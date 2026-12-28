@@ -55,10 +55,11 @@ test "a door that swings pushes loose things ahead of it, and makes the player g
         assert m.where_is(door)?.at.distance(leaf_at(angle)) < 1.0e-5
     }
     for _ in 0..30 { m.step(1.0 / 60.0)? }
-    // Both are on the side that the door came to last, and out of it.
-    let ahead: fn(math.Vec3) -> f32 = { at => turned(-1.6).conjugate().mul_vec3(at).x }
-    assert ahead(m.where_is(box)?.at) > 0.12
-    assert ahead(p.at) > 0.25 || p.at.x > 1.1
+    // The box is on the side that the door came to last. The player is there too, or beyond the end of the door.
+    let seen: fn(math.Vec3) -> math.Vec3 = { at => turned(-1.6).conjugate().mul_vec3(at) }
+    assert seen(m.where_is(box)?.at).x > 0.12
+    let beside = seen(p.at)
+    assert std.f32.hypot(std.f32.max(beside.x - 0.0225, 0.0), std.f32.max(beside.z - 0.9, 0.0)) > 0.22
     assert m.within(p.at.add(math.Vec3.new(0.0, 1.0, 0.0)), math.Vec3.new(0.1, 0.3, 0.1), 0.0, .None)?.things.len() == 0
 }
 
@@ -177,4 +178,46 @@ test "movers follow the form that a thing has" {
     }
     m.set_mode(n, .Gone)?
     for p in m.places()? { assert !p.shown }
+}
+
+priv fn slab(x: f32, y: f32, z: f32, at: (f32, f32, f32)) -> ichor.scene.Solid { ichor.scene.Solid { size: math.Vec3.new(x, y, z), middle: math.Vec3.new(at.0, at.1, at.2) } }
+
+/// A cupboard of 0.6 by 0.8 by 0.5 m that is open to -z, with a shelf whose top is at 0.4 m.
+priv fn cupboard() -> Form {
+    Form { solids: [
+        slab(0.05, 0.8, 0.5, (-0.275, 0.4, 0.0)), slab(0.05, 0.8, 0.5, (0.275, 0.4, 0.0)), slab(0.5, 0.05, 0.5, (0.0, 0.025, 0.0)), slab(0.5, 0.05, 0.5, (0.0, 0.775, 0.0))
+        slab(0.5, 0.7, 0.05, (0.0, 0.4, 0.225)), slab(0.5, 0.02, 0.45, (0.0, 0.39, -0.025))
+    ], ..box_of(0.6, 0.8, 0.5) }
+}
+
+test "things stand and lie in a thing that is open, and rays go into it" {
+    let m = hall()?
+    let safe = m.add_thing(thing("safe", cupboard(), .Still, math.Vec3.ZERO))?
+    let from = math.Vec3.new(0.0, 0.6, -2.0)
+    let back = m.cast(from, math.Vec3.new(0.0, 0.6, 1.0), .None)?
+    assert back is .Some(_)
+    if back is .Some(h) { assert h.thing == .Some(safe) && (h.at.z - 0.2).abs() < 0.002 }
+    if m.cast(math.Vec3.new(0.0, 0.6, 2.0), from, .None)? is .Some(h) { assert (h.at.z - 0.25).abs() < 0.002 }
+    // A box in it is in nobody's way until it is as wide as the walls are apart, and the safe is told once.
+    assert m.within(math.Vec3.new(0.0, 0.58, 0.0), math.Vec3.new(0.2, 0.15, 0.15), 0.0, .None)?.things.len() == 0
+    assert m.within(math.Vec3.new(0.0, 0.58, 0.0), math.Vec3.new(0.4, 0.15, 0.15), 0.0, .None)?.things.len() == 1
+    // What is thrown in stays there.
+    let cup = m.add_thing(Thing { weight: .Some(0.3), ..thing("cup", box_of(0.1, 0.1, 0.1), .Loose, math.Vec3.new(0.0, 0.55, -0.5)) })?
+    m.push_thing(cup, math.Vec3.new(0.0, 0.5, 2.0))?
+    for _ in 0..120 { m.step(1.0 / 60.0)? }
+    let w = m.where_is(cup)?
+    assert w.at.y > 0.38 && w.at.y < 0.52 && w.at.z > -0.3 && w.at.z < 0.2
+    m.set_mode(safe, .Thin)?
+    assert m.cast(from, math.Vec3.new(0.0, 0.6, 1.0), .Some(cup))? is .None
+}
+
+test "a loose thing of several pieces falls and lands as one" {
+    let m = hall()?
+    let n = m.add_thing(Thing { weight: .Some(20.0), ..thing("cupboard", cupboard(), .Loose, math.Vec3.new(0.0, 0.5, 0.0)) })?
+    for _ in 0..120 { m.step(1.0 / 60.0)? }
+    let w = m.where_is(n)?
+    assert w.at.length() < 0.03 && (w.turn.w.abs() - 1.0).abs() < 1.0e-3
+    let hit = m.cast(math.Vec3.new(0.0, 0.6, -2.0), math.Vec3.new(0.0, 0.6, 1.0), .None)?
+    assert hit is .Some(_)
+    if hit is .Some(h) { assert h.thing == .Some(n) && h.at.z > 0.1 }
 }

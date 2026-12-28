@@ -579,7 +579,8 @@ export class World {
     let best: string | null = null
     let most = -1
     const reach = this.hands.reach
-    const consider = (x: ThingState | PersonState, middle: V3, wide: number): void => {
+    // `near_side` is where a hand gets first, which is in the way of less than the middle is, such as in a safe.
+    const consider = (x: ThingState | PersonState, middle: V3, wide: number, near_side = middle): void => {
       const way = sub(middle, from)
       const d = size3(way)
       if (d > reach + wide) return
@@ -590,8 +591,9 @@ export class World {
       // Of two that are looked at, the smaller one counts, such as a book on a table that opens.
       const score = cos - wide * 0.02
       if (near <= 0 || cos <= AIM || score <= most) return
-      const hit = host.ray(from, middle, "home" in x ? this.number(x) : -1)
-      if (hit && (1 - hit.share) * d > wide + 0.1) return
+      const past = "home" in x ? this.number(x) : -1
+      const free = (to: V3, less: number): boolean => { const hit = host.ray(from, to, past); return !hit || (1 - hit.share) * distance(from, to) <= less }
+      if (!free(middle, wide + 0.1) && !free(near_side, 0.05)) return
       if (this.hint(x) === null) return
       most = score
       best = x.name
@@ -602,7 +604,9 @@ export class World {
       if (!def.carry && !def.on?.["use"]) continue
       const size = this.map.sizeOf(t.model)
       if (flat(t.at, from) > reach + Math.max(size[0], size[2])) continue
-      consider(t, add(t.at, turned(t.turn, [0, size[1] / 2, 0])), Math.min(Math.hypot(...size) / 2, 0.8))
+      const [x, y, z] = turned([-t.turn[0], -t.turn[1], -t.turn[2], t.turn[3]], sub(from, t.at))
+      const near_side = add(t.at, turned(t.turn, [clamp(x, -size[0] / 2, size[0] / 2), clamp(y, 0, size[1]), clamp(z, -size[2] / 2, size[2] / 2)]))
+      consider(t, add(t.at, turned(t.turn, [0, size[1] / 2, 0])), Math.min(Math.hypot(...size) / 2, 0.8), near_side)
     }
     for (const q of this.s.people) if (this.rule(q, "use") && flat(q.at, from) < reach + 0.4) consider(q, add(q.at, [0, 1.2, 0]), 0.4)
     return best

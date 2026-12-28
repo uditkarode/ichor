@@ -479,6 +479,7 @@ declare module "ichor" {
     size: Vec3
     /** A glTF file in assets/. It is scaled to `size`. */
     file?: string
+    /** Room that they leave free, as in a shelf, is free for rays, hands and other things. What sticks out of `size` is only seen. */
     parts?: readonly Part[]
     /** Where `turn` of a pose turns it: the middle by default, or its left or right edge as seen from the front. */
     hinge?: "middle" | "left" | "right"
