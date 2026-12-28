@@ -3,8 +3,8 @@ import type { Files } from "./defs.js"
 import { host } from "./host.js"
 import { fonts } from "./metrics.js"
 import { Refusal } from "./refusal.js"
-import { buttonNames, buttons, find, inspect, jsx, lay, paint, press, problems, same, written } from "./ui.js"
-import type { Act, Laid, Means, View } from "./ui.js"
+import { buttonNames, buttons, find, inspect, jsx, lay, mark_numbers, marks, paint, press, problems, same, written } from "./ui.js"
+import type { Act, Laid, Means, Sights, Target, View } from "./ui.js"
 import { clamp } from "./vec.js"
 import type { World } from "./world.js"
 
@@ -23,6 +23,16 @@ const noted = (line: string): JSX.Element => jsx("box", {
   children: jsx("box", { style: { padding: 14, borderRadius: 8, backgroundColor: "#000000cc" } satisfies JSX.Style, children: jsx("text", { style: { fontSize: 24, color: "#ffffff" } satisfies JSX.Style, children: line }) }),
 })
 
+/** What a mark is over, for the engine: a point, a thing by its number, or someone, who is counted as in `host.hold`. */
+function target(w: World, over: string | readonly [number, number, number]): Target {
+  if (typeof over !== "string") return [0, ...over]
+  const thing = w.numberOf(over)
+  if (thing >= 0) return [1, thing, 0, 0]
+  if (over === "player") return [2, 1, 0, 0]
+  const person = w.s.people.findIndex(p => p.name === over)
+  return person >= 0 ? [2, person + 2, 0, 0] : [0, ...w.point(over)]
+}
+
 export class Screens {
   private readonly files: Files
   private readonly means: Means
@@ -40,14 +50,16 @@ export class Screens {
   /** A line from the engine for the player, and for how many more frames it shows. It is no part of the game. */
   private line = ""
   private left = 0
+  private w: World | null = null
 
   constructor(files: Files) {
     this.files = files
-    this.means = { fonts, pictures: files.screens.size ? host.pictures() : [] }
+    this.means = { fonts, pictures: files.screens.size ? host.pictures() : [], find: over => target(this.w!, over) }
   }
 
   /** Works out what shows now. */
   update(w: World): void {
+    this.w = w
     const event = { world: w.face, player: w.playerFace }
     const views: View[] = []
     let paused = false
@@ -104,7 +116,16 @@ export class Screens {
   }
 
   /** All that can be read on the screens now, in one line. */
-  text(w: World): string { this.update(w); return this.laid ? written(this.laid) : "" }
+  text(w: World): string { this.update(w); return this.laid ? written(this.laid, this.sights(w)) : "" }
+  /** Where the marks are in a picture from the player's camera. */
+  private sights(w: World): Sights {
+    const all = this.laid ? marks(this.laid) : []
+    if (!all.length) return new Map()
+    const { heading, pitch } = w.s.player
+    const { width, height, scale } = this.laid!
+    const got = host.sights(width, height, heading, pitch, w.shoulder, all.map(m => mark_numbers(m, scale)))
+    return new Map(all.map((m, i) => [m, got[i]!]))
+  }
   /** The buttons that can be pressed now, by what `click` finds them with. */
   buttons(): string[] { return this.laid ? buttonNames(this.laid) : [] }
   /** Presses the button with that text, for bots. */
@@ -133,7 +154,7 @@ export class Screens {
   told(w: World): { screens: string; problems: { why: string; at: string; example: string }[] } {
     this.stale = true
     this.update(w)
-    return { screens: this.laid ? inspect(this.laid) : "", problems: this.wrong(w) }
+    return { screens: this.laid ? inspect(this.laid, this.sights(w)) : "", problems: this.wrong(w) }
   }
   private wrong(w: World): { why: string; at: string; example: string }[] {
     const { focus, scroll } = w.s.screens

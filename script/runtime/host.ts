@@ -3,6 +3,7 @@
  * numbers. Places are in meters, headings in radians clockwise from north, and turns are quaternions x, y, z, w.
  */
 import { Refusal } from "./refusal.js"
+import type { Sight } from "./ui.js"
 
 export type V3 = [number, number, number]
 export type Q4 = [number, number, number, number]
@@ -21,6 +22,9 @@ const numbers = (what: string, text = "", ...n: number[]): number[] => ask(what,
 
 /** A box that may be turned around its middle: middle, half sizes, heading. */
 export interface Block { at: V3; half: V3; turn: number }
+
+/** In the order of `Seen` in pkg/game/marks.blood. */
+const SEEN: readonly Sight["seen"][] = ["shows", "at the edge", "behind a wall", "out of view", "gone"]
 
 export const host = {
   // --- Questions about the world
@@ -112,6 +116,12 @@ export const host = {
   look(look: object): void { ask("look", JSON.stringify(look)) },
   /** The PNG files in assets/, in the order that `paint` counts them in. */
   pictures(): { name: string; width: number; height: number }[] { return JSON.parse(ask("pictures") as string) },
+  /** Where marks are in a picture of this size, which looks along `yaw` and `pitch` from the player's eyes or from behind
+   * their shoulder. A mark is given by the numbers that `paint` has for it. */
+  sights(width: number, height: number, yaw: number, pitch: number, shoulder: V3 | null, marks: number[][]): Sight[] {
+    const n = numbers("sights", "", width, height, yaw, pitch, shoulder ? 1 : 0, ...(shoulder ?? [0, 0, 0]), ...marks.flat())
+    return marks.map((_, i) => ({ seen: SEEN[n[i * 4]!]!, x: n[i * 4 + 1]!, y: n[i * 4 + 2]!, turn: n[i * 4 + 3]! }))
+  },
   /** A picture over the picture: see ui.ts. */
   paint(list: number[]): void { ask("paint", "", list) },
   sound(name: string, at: V3, loud: number): void { ask("sound", name, ...at, loud) },

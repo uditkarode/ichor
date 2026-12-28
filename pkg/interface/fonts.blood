@@ -209,7 +209,19 @@ priv fn add_line(l: Line, mut sums: Vec<f32>, across: u64, rows: u64) {
 
 /// The exact cover of the pixels by a letter at this size, `shift` pixels to the right of the corner of one.
 pub fn Font.cover(f: Font, character: u32, size: f32, shift: f32) -> Cover {
-    let lines = f.trace(f.glyph(character), size / f.em, shift)
+    cover_of(f.trace(f.glyph(character), size / f.em, shift))
+}
+
+/// An arrowhead whose middle is the point that it stands on, as long as `size`. It points `turn` radians clockwise from up.
+fn arrow(size: f32, turn: f32) -> Cover {
+    let (sin, cos) = (std.f32.sin(turn) * size, std.f32.cos(turn) * size)
+    let corners: [(f32, f32); 5] = [(0.0, -0.5), (0.42, 0.45), (0.0, 0.24), (-0.42, 0.45), (0.0, -0.5)]
+    let p = [(x.0 * cos - x.1 * sin, x.0 * sin + x.1 * cos) for x in corners]
+    cover_of([Line { x0: p[i].0, y0: p[i].1, x1: p[i + 1].0, y1: p[i + 1].1 } for i in 0..4u64])
+}
+
+/// What is inside of closed lines.
+priv fn cover_of(lines: [Line]) -> Cover {
     if lines.len() == 0 { return Cover { left: 0, top: 0, width: 0, height: 0, pixels: [] } }
     let (x0, y0, x1, y1) = (lines[0].x0, lines[0].y0, lines[0].x0, lines[0].y0)
     for l in lines {

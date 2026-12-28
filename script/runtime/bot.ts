@@ -105,13 +105,14 @@ export class Bot {
     watcher?.(this.w, this.screens, i)
     return i
   }
+  /** Fails with the first mistake that a rule or a screen made. */
+  private heed(): void { const bad = this.w.problems[0]; if (bad) throw new Failed(`the rule ${bad.rule} failed`, { from: bad.error }) }
   /** Lets one tick pass. */
   tick(more: Partial<Input> = {}): void {
     if (this.w.s.next) return
     this.act(more)
     this.judge()
-    const bad = this.w.problems[0]
-    if (bad) throw new Failed(`the rule ${bad.rule} failed`, { from: bad.error })
+    this.heed()
     if (this.def.always && !this.def.always({ world: this.w.face, player: this.w.playerFace })) throw new Failed("`always` is not true any more")
     this.over()
     if (this.w.s.time > (this.def.within ?? 600)) throw new Failed(`the test takes longer than ${this.def.within ?? 600} seconds in the game`)
@@ -285,7 +286,7 @@ export class Bot {
     this.judge()
     try { this.tick({ button }) } catch (e) { throw e instanceof Refusal ? new Failed(e.why, { ...(e.more.valid ? { valid: [...e.more.valid] } : {}) }) : e }
   }
-  reads(text: string): boolean { return this.screens.text(this.w).includes(text) }
+  reads(text: string): boolean { const all = this.screens.text(this.w); this.heed(); return all.includes(text) }
   happened(): string[] { return this.w.story.told(400) }
   sneak(on: boolean): void { this.low = on }
   wait(seconds: number): void { this.step = `wait ${seconds} seconds`; for (let left = seconds; left > 0; left -= TICK) this.tick() }

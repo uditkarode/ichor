@@ -188,3 +188,25 @@ test "a letter stands on its line and is as large as asked" { provide { std.sys.
     for p in moved.pixels { sum_moved += p.to_u64() }
     assert (sum.to_i64() - sum_moved.to_i64()).abs() < 200
 } }
+
+test "an arrow points where it is told to" { provide { std.sys.Host } {
+    let i = Interface.new(FONT_FOLDER, [])?
+    for turn in [0.0f64, 1.5707963, 3.1415927, 4.712389] {
+        let d = i.read([48.0, 48.0, 7.0, 24.0, 24.0, 40.0, turn, 4294967295.0])?
+        let picture: Vec<u32> = std.Vec.filled(48 * 48, 0xff00_0000u32)
+        i.paint(d, mut picture)
+        let (x, y) = (std.f64.sin(turn), -std.f64.cos(turn))
+        let red: Vec<u32> = [picture[(24.0 + y * far).to_u64() * 48 + (24.0 + x * far).to_u64()] & 255 for far in [12.0f64, -14.0]]
+        assert red == [255, 0]
+    }
+} }
+
+test "two drawings in one keep what is theirs" { provide { std.sys.Host } {
+    let i = Interface.new(FONT_FOLDER, [])?
+    let list: fn(f64) -> Vec<f64> = { x => [64.0, 16.0, 4.0, x, 0.0, 8.0, 8.0, 0.0, 1.0, x, 0.0, 16.0, 16.0, 0.0, 0.0, 4294967295.0, 0.0] }
+    let d = i.read(list(0.0))?
+    let first = d.append(i.read(list(32.0))?)
+    assert first == 1 && d.tiles.len() == 2 && d.tiles[1].x == 2
+    let s = d.shapes[d.marks[d.tiles[1].first.to_u64()].to_u64()]
+    assert s.x0 == 32.0 && d.shapes[s.clip.to_u64()].x0 == 32.0
+} }

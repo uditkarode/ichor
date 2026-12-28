@@ -683,6 +683,7 @@ declare module "ichor" {
    *     </box>
    *   ),
    * })
+   * // <mark over="guard">...</mark> follows something in the world: `ichor help mark`.
    */
   export function screen(def: ScreenDef): Screen
   export interface Screen { readonly screen: true }
@@ -825,6 +826,33 @@ declare namespace JSX {
   }
   /** Undefined counts as not there, so `color: hurt ? "#ff0000" : undefined` is fine. */
   type Loose<T> = { readonly [K in keyof T]?: T[K] | undefined }
+  /**
+   * Follows something in the world: a name or a line over someone's head, a health bar, a marker over the next goal. What is in it
+   * stands on the point above the thing, and moves with the picture in each frame. It is as large at every distance, and behind the
+   * rest of its screen. `bot.reads` and `ichor do screens` count it only while it shows.
+   * @example
+   * view: ({ world, player }) => <>
+   *   {world.all("neighbor").filter(n => player.distance(n) < 12).map(n => (
+   *     <mark key={n.name} over={n} behind_walls="hide"><text>{n.label}</text><bar value={n.health / 100} /></mark>
+   *   ))}
+   *   <mark over="front_door" up={0.4} out_of_view="edge" style={{ alignItems: "center", color: "#ffd24a" }}>
+   *     <text>Way out</text>
+   *     <arrow />
+   *   </mark>
+   * </>
+   */
+  interface Mark extends Shared {
+    /** A thing or someone, whose top it stands on, or a spot or a point. Something that is carried has it over whoever carries it, and what is gone has none. */
+    readonly over: import("ichor").Body | import("ichor").ThingName | "player" | import("ichor").Spot | import("ichor").Vec3
+    /** Meters above that. 0.1 by default. A spot is on the floor, so it takes about 2 to be over a door. */
+    readonly up?: number | undefined
+    /** "edge" keeps it at the edge of the picture while what it is over is beside or behind the camera. "hide" by default. */
+    readonly out_of_view?: "hide" | "edge" | undefined
+    /** Whether it hides while a wall or a thing is before the point that it stands on. "show" by default. */
+    readonly behind_walls?: "show" | "hide" | undefined
+    /** Boxes, texts, images, bars and arrows. */
+    readonly children?: Child
+  }
   interface Shared { readonly style?: Loose<Style> | undefined; readonly key?: string | number | undefined; /** What `try` calls it. */ readonly name?: string | undefined }
   interface IntrinsicElements {
     /** Holds others, in a column unless the style says otherwise. */
@@ -839,5 +867,9 @@ declare namespace JSX {
     list: Shared & { readonly children?: Child }
     /** A bar that is filled from 0 to 1, 160 by 8 without a size. `color` of the style fills it. */
     bar: Shared & { readonly value: number }
+    /** Follows something in the world. `ichor help mark` tells how. */
+    mark: Mark
+    /** In a mark, an arrow to what that is over: down while it is in view, and outwards at the edge of the picture. 24 by 24 without a size, in the `color` of the style. */
+    arrow: Shared
   }
 }
