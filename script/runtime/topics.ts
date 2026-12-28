@@ -1,4 +1,5 @@
 /** What `ichor help` says about words that are no names in ichor.d.ts: the commands, the sounds, the figures, and lamps. */
+import { standingIn } from "./areas.js"
 import type { Scene } from "./areas.js"
 import type { Library } from "./library.js"
 import { animalTopic } from "./animals.js"
@@ -19,8 +20,8 @@ export const COMMANDS: Record<string, { about: string; more?: string; example: s
   find: { about: "Lists the models or materials that fit a few words, of the game, the library and Poly Haven, and changes nothing", more: "kind=model|material and size=WxHxD narrow it down. What is in the library can be put by its name, and ichor make fetches one of the others.", example: 'ichor find "bread oven"' },
   make: { about: "Finds a model or a material by a few words, or writes a box that holds its place", more: "It looks in the game, the library and Poly Haven. The answer has its name and its size. picture=FILE.png saves how it looks from all sides, and size=WxHxD, name=, kind=model|material and from=library|polyhaven|box narrow it down.", example: 'ichor make "old leather armchair" game=games/cafe_night picture=out/chair.png' },
   add: { about: "Makes a figure for the game out of a model from a file, or a movement for all figures out of the animation in a file", more: 'add clip takes FBX, glTF, VRM and BVH with the bones of any person. clip= is the one to take when the file has several, name= what the game calls it, begin= and end= cut it in seconds, and loop=yes lets it go on. The game has it as self.act("salute"), and as self.stance("salute") when it goes on. Look at the pictures in out/NAME.png before you use it.', example: "ichor add clip from=salute.fbx game=games/cafe_night name=salute" },
-  try: { about: "Checks the types, whether all things fit where they go, and plays all tests, in seconds and without a picture", more: "place=NAME looks at one place only, test=WORD at the tests with that in their name, and seed=N gives world.random other numbers. Each mistake has the line, the right names and an example. It is ok when `ok` is true and each place has its goal reached by a test.", example: "ichor try game=games/cafe_night" },
-  run: { about: "Runs a piece of TypeScript at the first moment of a place, and tells what it returns", more: "The code can use world, player, bot and level, as in a test. Nothing that it changes stays. place=NAME is for another place than the first one, mark=N for the moment that the human marked, and replay=FILE runs a call of a kernel again.", example: "ichor run 'bot.take(\"key\"); return player.items' game=games/cafe_night" },
+  try: { about: "Checks the types, whether all things fit where they go, and plays all tests, in seconds and without a picture", more: "place=NAME looks at one place only, test=WORD at the tests with that in their name, and seed=N gives world.random other numbers. Each mistake has the line, the right names and an example. Each test has 20 seconds, and `timeout: 60` in its file gives it more. It is ok when `ok` is true and each place has its goal reached by a test.", example: "ichor try game=games/cafe_night" },
+  run: { about: "Runs a piece of TypeScript at the first moment of a place, and tells what it returns", more: "The code can use world, player, bot and level, as in a test. Nothing that it changes stays. It has 20 seconds, and timeout=60 gives it more. place=NAME is for another place than the first one, mark=N for the moment that the human marked, and replay=FILE runs a call of a kernel again.", example: "ichor run 'bot.take(\"key\"); return player.items' game=games/cafe_night" },
   plan: { about: "Draws a place from above with the names of all areas, things, characters and their ways, and tells the same as text", more: "Names of areas behind it show those alone, larger. place=NAME is for another place than the first one, and out=FILE.png says where the picture goes. Things without room for their name have a number that the text explains.", example: "ichor plan hall kitchen game=games/cafe_night" },
   bots: { about: "Lets many players play by themselves and tells where they got stuck, what failed, and what nobody ever used", more: "place=, runs=, seconds= and seed= can be told. Without runs= it takes about a minute at most, for all places together. Each finding has the replay that shows it.", example: "ichor bots game=games/cafe_night" },
   done: { about: "Tries the whole game, and when that is ok writes the sentence into journal.md, which brief tells", more: "mark=N takes a mark of the human off the list.", example: "ichor done 'The guard hears a glass that breaks' game=games/cafe_night" },
@@ -184,6 +185,35 @@ const FLOORS = `areas: {
   // Another place for the floor above, with a door or stairs that lead there: world.goTo("upstairs", { at: "landing.door" })
 }`
 
+const BUILDING = `export default place({
+  base: "honore",
+  without: ["square.kiosk", "square.bollards"],
+  areas: {
+    shop: room("8x6 m", {
+      at: [-24, 1], height: 3,
+      door_to: { to: "square", side: "east" },
+      windows: [{ side: "east", wide: 3.4, high: 2, low: 0.45 }, "south"],
+      walls: "#e6dcc6", outside: "brick", floor: "tiles", roof: "hip",
+    }),
+    kitchen: room("4x5 m", { west_of: "shop", door_to: { to: "shop", wide: 1.6, high: 2.3 }, height: 3, outside: "brick", roof: "hip" }),
+  },
+  things: {
+    desk: put("desk", { in: "shop", against: "north" }),
+    fridge: put("fridge", { in: "kitchen", corner: "south_west" }),
+    door: put("oak_door", { fills: "shop.door" }),
+  },
+  start: { at: "far_sidewalk.middle", facing: "shop" },
+})`
+
+/** What of a scene can be taken away: for each area how many there are of a kind. */
+function standsIn(scene: string, scenes: Readonly<Record<string, Scene>>): object {
+  const all = standingIn(scene, scenes)
+  if (!all.length) return {}
+  const areas: Record<string, string> = {}
+  for (const a of new Set(all.map(s => s.area))) areas[a] = [...new Set(all.filter(s => s.area === a).map(s => s.group))].map(g => { const of = all.filter(s => s.group === g); return of.length === 1 ? of[0]!.kind : `${g.slice(a.length + 1)} (${of.length})` }).join(", ")
+  return { without: { about: "What a place can take away. `without: [\"square.trees\"]` takes all of them, and `without: [\"square.tree_2\"]` one. ichor plan square draws where each one stands.", areas } }
+}
+
 /** The spots that every area has. */
 const SAVES = `export default rule({
   every: 0.5,
@@ -238,14 +268,26 @@ things: { desk: put("desk", { in: "office", against: "east" }), lamp: put("desk_
     ok: true, scene: w, about: scene.about, start: scene.start,
     areas: Object.fromEntries(Object.entries(scene.areas).map(([n, a]) => [n, Object.keys(a.spots ?? {}).filter(s => !EVERY.includes(s)).join(" ")])),
     spots: `Each area also has ${EVERY.join(", ")}, as in "${Object.keys(scene.areas)[0]}.middle".`, surfaces: Object.keys(scene.surfaces ?? {}).join(" "),
-    example: `base: "${w}"`,
+    ...standsIn(w, scenes),
+    houses: "A room can stand by itself on the street, a sidewalk or a square: ichor help buildings", example: `base: "${w}"`,
+  }
+  if (/^(buildings?|houses?|shops?|stores?|huts?|cabins?|walls?|roofs?|windows?|doors?|doorways?|openings?|facades?|fronts?|streets?|squares?)$/.test(w)) return {
+    ok: true,
+    about: "A house is one or more rooms. A room by itself stands with its middle `at` a point of open ground, or of a street, a sidewalk or a square of a base, and `turn` turns it by degrees. Others stand beside it with north_of, east_of, south_of and west_of, and are turned as it is. Lamp posts, trees and the like that are in the way of a room go by themselves. All rooms are on the ground floor.",
+    example: BUILDING,
+    outside: '`outside` is what the outer walls are of, by a material or a color. `roof: "flat"`, "gable" or "hip", or `{ is: "gable", of: "#7a3b2a", pitch: 40, eaves: 0.4 }`. Without them a room is a plain box, painted as inside.',
+    windows: '`windows: ["south"]` puts usual ones along that wall, and `{ side: "south", wide: 4, high: 2.2, low: 0.4 }` is the front of a shop. `shift` moves it along the wall, to the east or south.',
+    doorways: '`door_to: "square"` is an open doorway of 0.9 x 2.1 m, and a door is a thing that fills it. `{ to: "hall", side: "east", shift: 1, wide: 2.5, high: 2.4 }` tells more, and a wide one makes one large room of two.',
+    in_the_way: '`without: ["bar.tables", "square.lamp_post_2"]` takes away what the base has there. ichor help honore lists what can go, and ichor plan square draws it with the names.',
+    as_a_model: "A tent, a car or a house that is one model of parts works too: what is put at a point, and the start, can be between its parts. Things that lie flat with body: \"thin\" can be below others.",
+    more: "ichor help room has all options, ichor help stairs tells about more floors, and ichor help land about hills and yards. games/corner_shop is a game with the shop above.",
   }
   if (/^(land|ground|nature|outdoors?|outside|terrain|hills?|valleys?|cliffs?|paths?|roads?|fences?|features?)$/.test(w)) return {
     ok: true, about: "A place without `base` stands on open ground. `land` gives it a shape: features by name, each of which is an area with spots, and plants by rules. Without `land` it is 60 x 60 m of level grass with trees around it.",
     features: Object.fromEntries(Object.entries(FEATURES).map(([n, f]) => [n, `{ is: "${n}", ${f.needs} }`])),
     where: "x is meters to the east and z to the south of the middle. Heights come from the features: later ones lie on those before them. For a shape of your own give height: (x, z) => meters.",
     spots: "lake.north, hill.middle, trail.start and so on. A lake's north, east, south and west are on dry ground at its shore.",
-    rooms: "A new room stands on a level feature: room(..., { door_to: \"yard\" }).", example: LAND, more: "ichor help plants, ichor help water, ichor help day",
+    rooms: "A new room stands on a level feature: room(..., { door_to: \"yard\" }), or at a point where the ground is level: ichor help buildings.", example: LAND, more: "ichor help plants, ichor help water, ichor help day",
   }
   if (/^(plants?|trees?|grass|forests?|woods?|flowers?|rocks?|bush(es)?|reeds?)$/.test(w)) return {
     ok: true, about: "Rules in `plants` of a land, by any name. They keep away from water, ways, rooms and the start by themselves, and lean in the `wind` of the look. Trunks and rocks are solid, and the rest can be walked through.",
@@ -258,6 +300,13 @@ things: { desk: put("desk", { in: "office", against: "east" }), lamp: put("desk_
     lake: `{ is: "lake", ${FEATURES["lake"]!.needs} }`, river: `{ is: "river", ${FEATURES["river"]!.needs} }`, sea: `{ is: "sea", ${FEATURES["sea"]!.needs} }`,
     island: 'beyond: "sea" puts the whole land into the sea, whose water is at a height of -1.',
     example: WALKS_IN,
+  }
+  if (/^(time_?outs?|slow_?tests?|time_?limits?|hangs?)$/.test(w)) return {
+    timeout: "Each test has 20 seconds. A test that takes longer fails, with the step and the second of the game that it got to. `timeout: 60` in the file of a test gives it more, up to 120.",
+    what_counts: "Only the time that the computer works on this test, so other programs don't make it fail. Twenty seconds are about ten minutes in the game.",
+    what_to_do: "Begin nearer to what the test checks: player.put(\"office\"), world.thing(\"safe\").open = true or world.state.fuses = 3 at its start. One test plays the whole way to the goal, and the others check one rule each.",
+    see_also: "`seconds` in the answer of `ichor try` names the tests that take longest. `within` in a test is about seconds in the game.",
+    example: 'export default test({ place: "office", timeout: 60, play({ bot }) { bot.goTo("hall") } })',
   }
   if (/^(day|time of day|daytime|morning|evening|sunset|sunrise|fog)$/.test(w)) return {
     ok: true, about: "The time of day and the weather are parts of the look, which a rule can change in each tick. Fog is thickest in low places: fog: 0.004 fills a valley, and hills stand out of it.",

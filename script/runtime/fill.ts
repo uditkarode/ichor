@@ -5,12 +5,14 @@
  * doorways and the start free, keeps all free ground connected, and has room for a person before it if it can be used.
  */
 import type { Block, host, Q4, V3 } from "./host.js"
-import { axes, chance, freeSpans, HEADING, inward, meters, nearestFirst, outward, overlap, RADIANS, SIDES, sideOf, slab, towards, turned, within, wrap } from "./flat.js"
+import { axes, chance, freeSpans, HEADING, inward, meet, meters, nearestFirst, outward, overlap, RADIANS, SIDES, sideOf, slab, towards, turned, within, wrap } from "./flat.js"
 import type { Axes, Rect, Side, Slab, Span } from "./flat.js"
-import { areaOf, floorAt, isIn, outer } from "./areas.js"
+import { areaOf, floorAt, isIn, outer, pointIn } from "./areas.js"
 import { Ground, Scenery } from "./ground.js"
 import type { AreaAt, DoorAt, Facing, Layout, PlaceFacts, PutFacts, WhereFacts } from "./areas.js"
 import { Refusal, unknown } from "./refusal.js"
+import { inBlock } from "./scenery.js"
+import type { Solid } from "./solids.js"
 
 /** What has to be known about a kind to put things of it somewhere. */
 export interface KindFacts {
@@ -19,6 +21,8 @@ export interface KindFacts {
   readonly model: string
   /** Width, height and depth, for a kind whose size is known already: a box, or a person. */
   readonly size?: V3
+  /** The solid parts of its model, when the game made that out of some. */
+  readonly parts?: readonly Solid[]
   /** Meters above its bottom where things on it stand. Its top by default. */
   readonly top?: number
   readonly body: "still" | "loose" | "thin"
@@ -45,6 +49,8 @@ export interface Placed {
   readonly area: string | null
   /** The thing or surface that it stands on. */
   readonly on: string | null
+  /** Whether the place says where its front looks, for what stands on something. It is used from there. */
+  readonly faces?: boolean
   /** The height at which things on it stand. */
   readonly top: number
   /** Whether it has a wall at its back. */
@@ -73,8 +79,29 @@ const TOUCH = 0.005
 /** Heights that a foot steps over. */
 const STEP = 0.03
 
+/** A solid part of something, turned as that is. */
+interface Part { readonly at: Slab; readonly y0: number; readonly y1: number }
+/** What a model leaves free inside of the box around it. */
+interface Hollow {
+  readonly parts: readonly Solid[]
+  /** Someone can be inside, as in a house or a tent, so that things find a place there by themselves. */
+  readonly room: boolean
+  /** It is large enough for a gap that someone can walk through, as in a wall with a doorway. */
+  readonly gap: boolean
+}
+/** The model counts as solid where its parts fill more of its box than this, or where there are more parts than `MANY`. */
+const FULL = 0.6
+const MANY = 80
+/** How high a floor or a sill can be that someone steps over. */
+const SILL = 0.12
+/** Up to this much two walls can share where they meet at a corner. */
+const CORNER = 0.45
+
 /** Something that a new thing has to stay clear of, along the axes of an area. */
-interface Taken extends Rect { y0: number; y1: number; name: string; of: string; what: "thing" | "front" | "door" | "start" | "patrol" | "window"; hard: boolean }
+interface Taken extends Rect {
+  /** Its solid parts, when it leaves room inside of it. */
+  hollow?: { readonly parts: readonly Part[]; readonly room: boolean }
+ y0: number; y1: number; name: string; of: string; what: "thing" | "front" | "door" | "start" | "patrol" | "window"; hard: boolean }
 
 interface Item {
   name: string
@@ -83,6 +110,9 @@ interface Item {
   where: PutFacts["where"]
   size: V3
   middle: V3
+  hollow: Hollow | null
+  /** Whether it does not show at first, so that it is in the way of nothing. */
+  hidden: boolean
   /** Whether it belongs to the ways on the ground: it stands there, and nobody walks through or pushes it aside. */
   blocks: boolean
 }
@@ -102,8 +132,10 @@ interface Try {
   narrow: boolean
   /** Whether what is kept free for doors and for those who use things does not count. */
   passes: boolean
+  /** Whether the game told the point itself, which can be between the parts of another model, such as in a shelf. */
+  exact: boolean
 }
-const TRY: Try = { loose: true, beside: null, y: null, on: null, walled: null, doors: false, narrow: false, passes: false }
+const TRY: Try = { loose: true, beside: null, y: null, on: null, walled: null, doors: false, narrow: false, passes: false, exact: false }
 
 const isAlong = (s: Side): boolean => s === "north" || s === "south"
 const signOf = (s: Side): number => s === "south" || s === "east" ? 1 : -1
@@ -123,20 +155,22 @@ class Filler {
   /** How often each reason came up, when someone wants to know. */
   tally: Map<string, number> | null = null
   private readonly boards: Record<string, Board> = {}
-  private readonly sizes: Record<string, { size: V3; middle: V3 } | null>
+  private readonly sizes: Sizes
+  private readonly hidden: ReadonlySet<string>
   private readonly zones: { slab: Slab; name: string; of: string; what: Taken["what"]; hard: boolean; y0: number; y1: number }[] = []
 
   readonly ground: Ground
   /** While a place runs the engine tells what is in the way, and this is how it counts the things. */
   private readonly running: ((name: string) => number) | null
 
-  constructor(level: Layout, kinds: KindsFacts, host: Asked, scenery: Scenery, sizes: Record<string, { size: V3; middle: V3 } | null>, patrols: readonly (readonly [spot: string, who: string])[], running: ((name: string) => number) | null = null) {
+  constructor(level: Layout, kinds: KindsFacts, host: Asked, scenery: Scenery, sizes: Sizes, patrols: readonly (readonly [spot: string, who: string])[], running: ((name: string) => number) | null = null, hidden: ReadonlySet<string> = new Set()) {
     this.level = level
     this.ground = new Ground(scenery)
     this.running = running
     this.kinds = kinds
     this.host = host
     this.sizes = sizes
+    this.hidden = hidden
     if (running) return
     const s = level.start.at
     this.ground.need(s[0], s[2], "the start")
@@ -165,7 +199,7 @@ class Filler {
     }
     for (const n in this.level.areas) {
       const r = this.level.areas[n]!
-      if (r.kind !== "room" || r === it || Math.abs(inward(r.axes, a.axes.x, a.axes.z)[0]) < r.hu && Math.abs(inward(r.axes, a.axes.x, a.axes.z)[1]) < r.hv) continue
+      if (r.kind !== "room" || r === it || a.kind === "zone" && Math.abs(inward(r.axes, a.axes.x, a.axes.z)[0]) < r.hu && Math.abs(inward(r.axes, a.axes.x, a.axes.z)[1]) < r.hv) continue
       const o = within(a.axes, outer(r))
       add(o, { y0: r.floor, y1: r.floor + (r.height ?? 0), name: n, of: "", what: "thing", hard: true })
     }
@@ -182,17 +216,38 @@ class Filler {
   size(f: KindFacts): { size: V3; middle: V3 } | null {
     if (f.size) return { size: f.size, middle: [0, f.size[1] / 2, 0] }
     if (f.person) return { size: PERSON, middle: [0, PERSON[1] / 2, 0] }
-    return this.sizes[f.model] ??= this.host.size(f.model)
+    return this.sizes.whole[f.model] ??= this.host.size(f.model)
+  }
+  /** What a model leaves free, worked out once, or nothing for one that is solid or small. */
+  hollow(f: KindFacts): Hollow | null {
+    if (!f.parts) return null
+    const had = this.sizes.hollow[f.model]
+    if (had !== undefined) return had
+    const s = this.size(f)?.size, all = s && Math.max(...s) > 0.35 ? f.parts : [], solid = all.reduce((sum, p) => sum + p.size[0] * p.size[1] * p.size[2], 0)
+    return this.sizes.hollow[f.model] = !s || all.length < 1 || all.length > MANY || solid > FULL * s[0] * s[1] * s[2] ? null
+      : { parts: all, room: s[1] >= 1.6 && Math.min(s[0], s[2]) >= 1.5, gap: s[1] >= 1.6 && Math.max(s[0], s[2]) >= 1.2 }
+  }
+  /** The solid parts of a model whose origin is at a point. */
+  private partsAt(h: Hollow, at: V3, heading: number): Part[] {
+    const a = axes(at[0], at[2], heading)
+    return h.parts.map(({ size: [w, high, d], middle: [x, y, z] }) => { const [px, pz] = outward(a, x, z); return { at: { x: px, z: pz, hu: w / 2, hv: d / 2, turn: heading }, y0: at[1] + y - high / 2, y1: at[1] + y + high / 2 } })
+  }
+  /** The cells of the ground that a thing closes: those below it, or only below its parts where someone fits between them. */
+  private closing(h: Hollow | null, b: Block, at: V3, floor: number): number[] {
+    if (!h?.gap) return this.ground.under(b)
+    const out = new Set<number>()
+    for (const p of this.partsAt(h, at, b.turn)) if (p.y1 > floor + 0.25 && p.y0 < floor + 1.8) for (const c of this.ground.under({ at: [p.at.x, (p.y0 + p.y1) / 2, p.at.z], half: [p.at.hu, (p.y1 - p.y0) / 2, p.at.hv], turn: b.turn })) out.add(c)
+    return [...out]
   }
 
   /** Takes a thing into the picture, so that others stay clear of it. */
   add(p: Placed): void {
     this.placed[p.name] = p
-    if (this.running) return
+    if (this.running || this.hidden.has(p.name)) return
     for (const n in this.boards) this.mark(this.boards[n]!, p)
     if (p.person) this.ground.need(p.at[0], p.at[2], p.name)
     else if (isObstacle(p.person, p.body, p.block.half) && !this.level.doors.some(d => Math.hypot(d.at[0] - p.block.at[0], d.at[2] - p.block.at[2]) < 0.05)) {
-      const y0 = p.block.at[1] - p.block.half[1], floor = this.level.areas[p.area ?? ""]?.floor ?? y0, cells = this.ground.under(p.block), pockets: number[] = []
+      const y0 = p.block.at[1] - p.block.half[1], area = this.level.areas[p.area ?? ""], floor = area ? floorAt(area, p.at[0], p.at[2]) : y0, cells = this.closing(this.hollow(this.kinds[p.kind]!), p.block, p.at, floor), pockets: number[] = []
       if (y0 < floor + 1.8 && y0 + 2 * p.block.half[1] > floor + 0.25) {
         this.ground.cuts(cells, pockets)
         this.ground.close(cells)
@@ -224,11 +279,13 @@ class Filler {
     return null
   }
   private mark(b: Board, p: Placed): void {
+    if (this.hidden.has(p.name)) return
     const a = b.area, k = p.block
     const r = within(a.axes, { x: k.at[0], z: k.at[2], hu: k.half[0], hv: k.half[2], turn: k.turn }), mine = { u0: -a.hu, u1: a.hu, v0: -a.hv, v1: a.hv }
     if (!overlap(r, mine)) return
     const y0 = k.at[1] - k.half[1], y1 = k.at[1] + k.half[1]
-    b.taken.push({ ...r, y0, y1, name: p.name, of: p.name, what: "thing", hard: true })
+    const h = this.hollow(this.kinds[p.kind] ?? NOBODY)
+    b.taken.push({ ...r, y0, y1, name: p.name, of: p.name, what: "thing", hard: true, ...(h ? { hollow: { parts: this.partsAt(h, p.at, p.heading), room: h.room } } : {}) })
     if (p.swing) b.taken.push({ ...within(a.axes, p.swing), y0, y1, name: `the room that ${p.name} swings in`, of: p.name, what: "front", hard: true })
     if (p.front && !p.person) {
       const f = this.before(p.block, p.heading, p.block.half)
@@ -240,10 +297,17 @@ class Filler {
     const wide = Math.min(Math.max(half[0], BODY), 0.45), x = axes(b.at[0], b.at[2], heading)
     return slab(x, { u0: -wide, u1: wide, v0: -half[2] - FRONT, v1: -half[2] })
   }
+  /** The parts of something that count for a try, or nothing when it is solid for that. */
+  private open(o: Taken, how: Try): readonly Part[] | null { return o.hollow && (how.exact || !how.loose && o.hollow.room) ? o.hollow.parts : null }
+  /** Whether some of these parts share more than a touch with some of those. */
+  private crosses(these: readonly Part[], those: readonly Part[]): boolean {
+    return these.some(a => those.some(b => a.y0 < b.y1 - TOUCH && a.y1 > b.y0 + TOUCH && meet(a.at, b.at, TOUCH)))
+  }
   /** Whether no other thing is in the free ground before something. */
-  private isClear(b: Board, t: Item, at: Axes, half: V3, floor: number): boolean {
-    const r = within(b.area.axes, this.before({ at: [at.x, 0, at.z], half, turn: at.turn }, at.turn, half)), slack = 0.01
-    for (const o of b.taken) if (o.what === "thing" && o.of !== t.name && o.u0 < r.u1 - slack && o.u1 > r.u0 + slack && o.v0 < r.v1 - slack && o.v1 > r.v0 + slack && o.y0 < floor + 1.7 && o.y1 > floor + 0.25) { this.why = `nobody could stand before it, because ${o.name} is there`; return false }
+  private isClear(b: Board, t: Item, at: Axes, half: V3, floor: number, how: Try): boolean {
+    const front = this.before({ at: [at.x, 0, at.z], half, turn: at.turn }, at.turn, half), r = within(b.area.axes, front), slack = 0.01
+    const isIn = (o: Taken): boolean => { const parts = this.open(o, how); return !parts || this.crosses([{ at: front, y0: floor + 0.25, y1: floor + 1.7 }], parts) }
+    for (const o of b.taken) if (o.what === "thing" && o.of !== t.name && o.u0 < r.u1 - slack && o.u1 > r.u0 + slack && o.v0 < r.v1 - slack && o.v1 > r.v0 + slack && o.y0 < floor + 1.7 && o.y1 > floor + 0.25 && isIn(o)) { this.why = `nobody could stand before it, because ${o.name} is there`; return false }
     return true
   }
   /** What something with a hinge swings over up to 120 degrees: to its front, or to its back when what it belongs to is before it. */
@@ -284,12 +348,20 @@ class Filler {
       floor = h
     }
     if (a.height !== null && floor + high > a.floor + a.height + TOUCH) { this.why = `it is ${meters(high)} high, and the ceiling of ${a.name} is ${meters(a.height)} above the floor`; return null }
-    const air = how.loose && onGround && !t.facts.person ? 0.08 : 0, y0 = floor + (onGround ? STEP : TOUCH), y1 = floor + high
+    // On the floor of a house that is one model it stands as high as that is.
+    let lift = 0
+    if (onGround) for (const o of b.taken) if (u > o.u0 && u < o.u1 && v > o.v0 && v < o.v1) for (const p of this.open(o, how) ?? []) if (p.y1 > floor + lift && p.y1 < floor + 0.35 && p.y0 < floor + 0.05 && o.of !== t.name) { const [pu, pv] = inward(axes(p.at.x, p.at.z, p.at.turn), x, z); if (Math.abs(pu) < p.at.hu && Math.abs(pv) < p.at.hv) lift = p.y1 - floor }
+    const air = how.loose && onGround && !t.facts.person ? 0.08 : 0, y0 = floor + lift + (onGround ? STEP : TOUCH), y1 = floor + lift + high
+    const xz = axes(x, z, heading), [ox, oz] = outward(xz, -t.middle[0], -t.middle[2])
+    /** What it takes up itself: its parts, where it leaves room for others inside of it. */
+    const inner = t.hollow && (how.exact || !how.loose && t.hollow.room) ? t.hollow : null
+    let own: readonly Part[] | null = null
+    const mine = (): readonly Part[] => own ??= inner ? this.partsAt(inner, [ox, floor + lift + high / 2 - t.middle[1], oz], heading) : [{ at: { x, z, hu: t.size[0] / 2, hv: t.size[2] / 2, turn: heading }, y0, y1 }]
     // A rug lies where people walk, and a picture hangs beside them.
     const isThin = t.facts.body === "thin" && high < 0.1, isFlat = !onGround && t.size[2] < 0.3
     for (const o of b.taken) {
       if (o.u0 >= u + hu + air - TOUCH || o.u1 <= u - hu - air + TOUCH || o.v0 >= v + hv + air - TOUCH || o.v1 <= v - hv - air + TOUCH || o.y0 >= y1 - TOUCH || o.y1 <= y0) continue
-      if (o.of === t.name || o.what === "thing" && o.of === how.on) continue
+      if (o.of === t.name || o.what === "thing" && (o.of === how.on || t.hidden)) continue
       // A stain or a rug can be below someone's feet.
       if (o.what === "thing" && this.placed[o.of] && (t.facts.person && this.placed[o.of]!.body === "thin" || t.facts.body === "thin" && this.placed[o.of]!.person)) continue
       if (o.what !== "thing") {
@@ -297,16 +369,25 @@ class Filler {
         if (o.what === "door" && how.doors) continue
         if (o.what === "window" && onGround && y1 < o.y0 + 0.3) continue
       } else if (air && (o.u0 >= u + hu - TOUCH || o.u1 <= u - hu + TOUCH || o.v0 >= v + hv - TOUCH || o.v1 <= v - hv + TOUCH) && o.of === how.beside) continue
+      const there = this.open(o, how)
+      if (o.what === "thing" && (how.exact || !how.loose)) {
+        // A floor or a rug can be below what stands on the ground.
+        const other = this.placed[o.of], isLow = (body: string | undefined, tall: number): boolean => body === "thin" && tall < 0.1
+        if (onGround && other && other.on === null && (isLow(t.facts.body, high) || isLow(other.body, o.y1 - o.y0)) && Math.abs(o.y0 - floor) < 0.1) continue
+        // Walls meet at corners.
+        if (how.exact && other && isWall(t.facts, t.size) && isWall(this.kinds[other.kind]!, [2 * other.block.half[0], 2 * other.block.half[1], 2 * other.block.half[2]]) && Math.min(o.u1, u + hu) - Math.max(o.u0, u - hu) < CORNER && Math.min(o.v1, v + hv) - Math.max(o.v0, v - hv) < CORNER) continue
+      }
+      if ((there || inner) && !this.crosses(mine(), there ?? [{ at: slab(a.axes, o), y0: o.what === "thing" ? o.y0 : o.y0 + SILL, y1: o.y1 }])) continue
       this.why = o.what === "thing" ? `${o.name} is in the way` : o.what === "door" ? `it would block ${o.name}` : o.what === "front" ? `it would take ${o.name}` : `it would stand on ${o.name}`
       return null
     }
-    const xz = axes(x, z, heading), half: V3 = [t.size[0] / 2, high / 2, t.size[2] / 2]
+    const half: V3 = [t.size[0] / 2, high / 2, t.size[2] / 2]
     // What uses it has to have room before it.
     let front: V3 | null = null
     const faces = how.beside !== null && how.on === null && this.isBefore(xz, how.beside)
-    const wants = onGround && !t.facts.person && t.facts.body === "still" && !faces && (t.facts.use || how.loose && high > 0.3)
-    if (wants && !this.isClear(b, t, xz, half, floor)) return null
-    const closes = onGround && t.blocks ? this.ground.under({ at: [x, floor + high / 2, z], half, turn: heading }) : []
+    const wants = onGround && !t.facts.person && t.facts.body === "still" && !faces && !t.hidden && (t.facts.use || how.loose && high > 0.3)
+    if (wants && !this.isClear(b, t, xz, half, floor, how)) return null
+    const closes = onGround && t.blocks && !t.hidden ? this.closing(t.hollow, { at: [x, floor + high / 2, z], half, turn: heading }, [ox, floor + high / 2 - t.middle[1], oz], floor) : []
     if (wants) {
       const p = this.standing(a, xz, half, closes, false)
       if (p) front = [p[0], floor, p[1]]
@@ -326,12 +407,18 @@ class Filler {
       const slack = onGround ? (a.uneven ? 0.35 : 0.07) : 0.02, stands = onGround || how.on !== null && !this.placed[how.on]
       if (stands) {
         const h = this.host.floor([x, floor + 0.4, z])
-        if (h === null || Math.abs(h - floor) > (onGround ? 0.3 : slack)) { this.why = h === null || h < floor ? "nothing is below it there" : "the scenery is in the way"; return null }
+        if (h === null || Math.abs(h - floor) > (onGround ? 0.3 : slack)) { this.why = h === null || h < floor ? "nothing is below it there" : this.inTheWay({ at: [x, floor + high / 2, z], half, turn: heading }); return null }
         floor = h
       }
       const low = floor + (onGround ? (a.uneven ? 0.3 : 0.05) : 0.015)
       const block: Block = { at: [x, (low + floor + high) / 2, z], half: [Math.max(half[0] - 0.01, 0.005), Math.max((floor + high - low) / 2, 0.005), Math.max(half[2] - 0.01, 0.005)], turn: heading }
-      if (this.host.overlaps(block, this.running?.(t.name) ?? -1).some(n => n < 0 || n !== (how.on === null ? -1 : this.running?.(how.on)))) { this.why = !this.running ? "the scenery is in the way" : "something is in the way"; return null }
+      if (this.host.overlaps(block, this.running?.(t.name) ?? -1).some(n => n < 0 || n !== (how.on === null ? -1 : this.running?.(how.on)))) {
+        if (this.running) this.why = "something is in the way"
+        // Between the walls of a house that is one model there can be something of the scene.
+        else if (inner && !this.crossed(mine(), low)) this.why = ""
+        else this.why = this.inTheWay(block)
+        if (this.why) return null
+      }
       if (stands) {
         const h = this.under(xz, half, floor, slack, !!a.uneven)
         if (h === null) return null
@@ -339,7 +426,7 @@ class Filler {
       }
       if (how.walled && !this.hasWall(a, how.walled, x, z, floor + Math.min(high / 2, 1), isAlong(how.walled) ? hv : hu)) { this.why = `there is no wall to the ${how.walled}`; return null }
     }
-    if (onGround && t.blocks) {
+    if (onGround && t.blocks && !t.hidden) {
       if (!front && !this.standing(a, xz, half, closes)) { this.why = "nobody could get to it"; return null }
       const by = how.beside === null ? undefined : this.placed[how.beside]
       if (by?.front && this.kinds[by.kind]?.use && !this.standing(this.level.areas[by.area!]!, axes(by.block.at[0], by.block.at[2], by.heading), by.block.half, closes)) { this.why = `nobody could get to ${by.name}`; return null }
@@ -347,11 +434,20 @@ class Filler {
       if (cut) { this.why = `it would close the way to ${cut}`; return null }
     }
     if (front) front[1] = floor
-    const [ox, oz] = outward(xz, -t.middle[0], -t.middle[2])
+    floor += lift
     return {
       name: t.name, kind: t.kind, person: t.facts.person, body: t.facts.body, at: [ox, floor + high / 2 - t.middle[1], oz], heading, turn: turned(heading),
       block: { at: [x, floor + high / 2, z], half, turn: heading }, area: a.name, on: how.on, top: floor + (t.facts.top ?? high), walled: how.walled !== null, front, swing,
     }
+  }
+  /** Whether the scenery is in one of the parts, from a height on. */
+  private crossed(parts: readonly Part[], low: number): boolean {
+    return parts.some(p => p.y1 > low + 0.01 && this.host.overlaps({ at: [p.at.x, (Math.max(p.y0, low) + p.y1) / 2, p.at.z], half: [Math.max(p.at.hu - 0.01, 0.005), (p.y1 - Math.max(p.y0, low)) / 2, Math.max(p.at.hv - 0.01, 0.005)], turn: p.at.turn }).some(n => n < 0))
+  }
+  /** What of the scenery is in a block, with its place and how to get rid of it. */
+  private inTheWay(b: Block): string {
+    const s = inBlock(this.level.standing, b)
+    return s ? `${s.name} of the scene is in the way at [${Math.round(s.foot.x * 10) / 10}, ${Math.round(s.foot.z * 10) / 10}], which without: ["${s.name}"] takes away` : "the scenery is in the way"
   }
   /** The height of the ground below something, which has to be as high at its corners as in its middle. */
   private under(at: Axes, half: V3, y: number, slack: number, slopes: boolean): number | null {
@@ -569,15 +665,25 @@ class Filler {
   }
 
   private at(t: Item, w: WhereFacts, how: Try): Placed | null {
-    const at = w.at!
-    if (typeof at !== "string") {
+    if (typeof w.at !== "string") {
+      const [px, py, pz] = w.at!, at: V3 = this.running ? [px, py, pz] : pointIn(this.level.areas, [px, py, pz])
       const area = w.in ?? areaOf(this.level, [at[0], at[1] + 0.1, at[2]])
       if (!area) { this.why = `that point is in no area. Give the ground around it a name in the areas of the place, such as here: zone([${Math.floor(at[0]) - 2}, ${Math.floor(at[2]) - 2}], [${Math.floor(at[0]) + 3}, ${Math.floor(at[2]) + 3}])`; return null }
-      const b = this.board(area), [u, v] = inward(b.area.axes, at[0], at[2]), up = at[1] - floorAt(b.area, at[0], at[2])
-      // A point above the floor tells how high it is.
-      return this.free(t, w.height === undefined && !t.facts.person && up > 0.05 ? { ...w, height: up } : w, b, u, v, how)
+      // A house at a point of a yard may be larger than the yard, as long as the open ground around it has room.
+      const wider = w.in !== undefined ? [] : Object.values(this.level.areas).filter(a => a.name !== area && a.height === null && isIn(this.level, at, a.name)).sort((a, b) => a.hu * a.hv - b.hu * b.hv).map(a => a.name)
+      let why = ""
+      for (const name of [area, ...wider]) {
+        const b = this.board(name), [u, v] = inward(b.area.axes, at[0], at[2]), up = at[1] - floorAt(b.area, at[0], at[2])
+        // A point above the floor tells how high it is.
+        const got = this.free(t, w.height === undefined && !t.facts.person && up > 0.05 ? { ...w, height: up } : w, b, u, v, { ...how, exact: true })
+        if (got) return got
+        why = this.why
+        if (this.why !== `it would leave ${name}`) break
+      }
+      this.why = why
+      return null
     }
-    const p = this.level.spots[at]!, area = w.in ?? at.split(".")[0]!, b = this.board(area), [u, v] = inward(b.area.axes, p[0], p[2])
+    const at = w.at, p = this.level.spots[at]!, area = w.in ?? at.split(".")[0]!, b = this.board(area), [u, v] = inward(b.area.axes, p[0], p[2])
     return this.around(t, w, b, u, v, 0, 1.6, { ...how, doors: t.facts.person })
   }
 
@@ -632,7 +738,7 @@ class Filler {
     const tight = { ...TRY, loose: false, narrow: true }
     for (const how of [TRY, { ...TRY, loose: false }, ...(t.facts.person && !t.where.patrol ? [tight] : []), ...(t.facts.person && runs ? [{ ...tight, doors: true, passes: true }] : [])]) {
       const got = this.one(t, w, how)
-      if (got) return got
+      if (got) return got.on !== null && w.facing !== undefined ? { ...got, faces: true } : got
     }
     return null
   }
@@ -685,6 +791,11 @@ class Filler {
     return best
   }
 }
+
+/** For what is there and has no kind any more. */
+const NOBODY: KindFacts = { person: true, model: "", body: "thin", use: false }
+/** Whether something is as thin and as long as a wall. */
+const isWall = (f: KindFacts, [w, high, d]: V3): boolean => f.body === "still" && !f.use && !f.person && high >= 0.8 && Math.min(w, d) <= CORNER && Math.max(w, d) >= 3 * Math.min(w, d)
 
 const isObstacle = (person: boolean, body: string, half: V3): boolean => !person && body !== "thin" && !(body === "loose" && Math.max(half[0], half[2]) < 0.25)
 
@@ -788,6 +899,14 @@ function explain(f: Filler, t: Item, place: string): Refusal {
   } else if (w.fills !== undefined) {
     what = `${t.name} does not fit into the doorway ${w.fills}`
     for (const d of f.level.doors) for (const s of d.spots.slice(0, 1)) offer(`fills: "${s}"`, { fills: s })
+    // A doorway of a room of this place can be made to fit.
+    const d = f.level.doors.find(d => d.spots.includes(w.fills!)), room = d && [d.of, d.to].find(n => f.level.areas[n]?.kind === "room")
+    if (d && room && (t.size[0] > d.wide || t.size[1] > d.high)) {
+      const up = (n: number): number => Math.ceil(n * 100 - 0.5) / 100
+      const how = `door_to: { to: "${room === d.of ? d.to : d.of}", wide: ${up(Math.max(t.size[0], 0.7))}, high: ${up(Math.max(t.size[1], 1.9))} }`
+      valid.unshift(`${how} in ${room}`)
+      example ||= `${room}: room("${2 * f.level.areas[room]!.hu}x${2 * f.level.areas[room]!.hv} m", { ${how} })`
+    }
   } else if (w.in !== undefined) {
     const a = f.level.areas[w.in]!
     what = `${t.name} finds no place in ${w.in}, which is ${meters(2 * a.hu)} x ${meters(2 * a.hv)}`
@@ -807,22 +926,25 @@ function explain(f: Filler, t: Item, place: string): Refusal {
   return new Refusal(`${what}: ${why}`, { at, valid, ...(example ? { example } : {}) })
 }
 
-const itemOf = (f: Filler, name: string, put: PutFacts): Item | null => {
+/** The sizes of models, and what they leave free, for all attempts to fill a place. */
+interface Sizes { readonly whole: Record<string, { size: V3; middle: V3 } | null>; readonly hollow: Record<string, Hollow | null> }
+const itemOf = (f: Filler, name: string, put: PutFacts, hidden = false): Item | null => {
   const facts = f.kinds[put.put], s = facts && f.size(facts)
-  return s ? { name, kind: put.put, facts, where: put.where, size: s.size, middle: s.middle, blocks: isObstacle(facts.person, facts.body, [s.size[0] / 2, 0, s.size[2] / 2]) && s.size[1] > 0.25 } : null
+  return s ? { name, kind: put.put, facts, where: put.where, size: s.size, middle: s.middle, hollow: f.hollow(facts), hidden, blocks: isObstacle(facts.person, facts.body, [s.size[0] / 2, 0, s.size[2] / 2]) && s.size[1] > 0.25 } : null
 }
 /** What is bound the most comes first: doorways, points, corners, walls, what refers to others, and last what can be anywhere. */
 const rank = (w: WhereFacts): number => w.fills !== undefined ? 0 : w.at !== undefined ? (typeof w.at === "string" ? 2 : 1) : w.corner !== undefined ? 3 : w.on !== undefined ? 5 : w.against !== undefined ? (w.shift !== undefined ? 1 : 4) : w.next_to !== undefined ? 6 : 7
 
-export function fill(place: PlaceFacts, level: Layout, kinds: KindsFacts, host: Asked): Filled {
+/** `hidden` are the things that do not show at first. They take no room, so that several of them can be at one point. */
+export function fill(place: PlaceFacts, level: Layout, kinds: KindsFacts, host: Asked, hidden: ReadonlySet<string> = new Set()): Filled {
   const things = place.things, refused: Refusal[] = []
   const at = (n: string): string => `things.${n}`
   const patrols = Object.keys(things).flatMap(n => (things[n]!.where.patrol ?? []).map(s => [s, n] as const))
-  const sizes: Record<string, { size: V3; middle: V3 } | null> = {}
+  const sizes: Sizes = { whole: {}, hollow: {} }
 
   // Each put by itself: its names, its kind, and relations that go together.
   const scenery = new Scenery(host.open, host.cells())
-  const items: Record<string, Item> = {}, first = new Filler(level, kinds, host, scenery, sizes, patrols)
+  const items: Record<string, Item> = {}, first = new Filler(level, kinds, host, scenery, sizes, patrols, null, hidden)
   // What goes into a refused area waits for that one, and so does what goes on or beside it.
   const gone = refusedAreas(level), waits = new Set<string>()
   for (let before = -1; gone.length && before < waits.size;) {
@@ -837,7 +959,7 @@ export function fill(place: PlaceFacts, level: Layout, kinds: KindsFacts, host: 
     const { put: kind, where: w } = things[name]!, wrong = misnamed(name, kind, w, level, things, at(name))
     if (level.areas[name]) wrong.push(new Refusal(`both a thing and an area are called ${name}`, { at: at(name), example: written(`the_${name}`, kind, w) }))
     if (!kinds[kind]) wrong.push(unknown("kind", kind, Object.keys(kinds), { at: at(name) }))
-    const item = wrong.length ? null : itemOf(first, name, things[name]!)
+    const item = wrong.length ? null : itemOf(first, name, things[name]!, hidden.has(name))
     if (!item && !wrong.length) wrong.push(new Refusal(`${kind} has the model ${kinds[kind]!.model}, whose size is not known`, { at: at(name) }))
     for (const k in ALONE) if (w[k as keyof WhereFacts] !== undefined) {
       const bad = ALONE[k]!.filter(o => w[o] !== undefined && !(k === "on" && o === "height"))
@@ -869,7 +991,7 @@ export function fill(place: PlaceFacts, level: Layout, kinds: KindsFacts, host: 
 
   /** One way through all things, those in `early` first. */
   const run = (early: readonly string[]): { f: Filler; failed: string[]; left: string[] } => {
-    const f = new Filler(level, kinds, host, scenery, sizes, patrols), failed: string[] = [], waiting = new Set(Object.keys(items).filter(n => !inCircle.has(n)))
+    const f = new Filler(level, kinds, host, scenery, sizes, patrols, null, hidden), failed: string[] = [], waiting = new Set(Object.keys(items).filter(n => !inCircle.has(n)))
     // What an early one needs is early too.
     const soon = new Set<string>()
     const hurry = (n: string): void => { if (!soon.has(n)) { soon.add(n); for (const d of needs(items[n]!.where, items, n)) hurry(d) } }
@@ -971,7 +1093,7 @@ export function fill(place: PlaceFacts, level: Layout, kinds: KindsFacts, host: 
  * fits. `there` are the things as they are now, and `number` tells how the engine counts a thing, or -1.
  */
 export function settle(level: Layout, there: Readonly<Record<string, Placed>>, kinds: KindsFacts, host: Asked, name: string, put: PutFacts, number: (name: string) => number): Placed | Refusal {
-  const f = new Filler(level, kinds, host, new Scenery(host.open, host.cells()), {}, [], number), wrong = misnamed(name, put.put, put.where, level, there, name)
+  const f = new Filler(level, kinds, host, new Scenery(host.open, host.cells()), { whole: {}, hollow: {} }, [], number), wrong = misnamed(name, put.put, put.where, level, there, name)
   if (!kinds[put.put]) wrong.push(unknown("kind", put.put, Object.keys(kinds), { at: name }))
   if (wrong.length) return wrong[0]!
   for (const n in there) if (n !== name) f.add(there[n]!)

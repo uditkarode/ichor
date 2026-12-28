@@ -130,6 +130,10 @@ test "aiming with a stick goes slower with the left trigger and over what can be
 test "the pause screen and the screens of a game take a gamepad" {
     provide { std.sys.Host, ichor.script.Js } {
         let answer = pad_tried("tests/it.ts", plays_with_pad("""
+    world.state.asks = true
+    bot.wait(0.1)
+    bot.press("pad_a")
+    expect(world.state.pressed === "one", `the first press of a gamepad counts: $${world.state.pressed}`)
     bot.press("pad_menu")
     expect(world.menu === "pause", "the menu button pauses")
     const time = world.time

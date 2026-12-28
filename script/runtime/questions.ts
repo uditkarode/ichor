@@ -1,6 +1,6 @@
 /** What rules, tests and agents can ask about a place that is filled: where things are, who gets where, and who sees what. */
 import type { host, V3 } from "./host.js"
-import { axes, outward } from "./flat.js"
+import { axes, outward, within } from "./flat.js"
 import { settle } from "./fill.js"
 import type { Asked, KindsFacts, Placed } from "./fill.js"
 import { areaOf, isIn } from "./areas.js"
@@ -64,9 +64,10 @@ export function questions(level: Layout, now: Now, asked: Asked & Pick<typeof ho
     if (!p || p.person) { const [x, y, z] = p ? p.at : typeof what === "string" ? free(what) : what; return asked.open(x, z) === null ? [] : [[x, y, z]] }
     let base = p
     while (base.on && things[base.on]) base = things[base.on]!
-    const x = axes(base.block.at[0], base.block.at[2], base.heading), [hu, , hv] = base.block.half
+    // What stands on something is used from the side that its own front looks to, over the edge of that.
+    const x = axes(p.block.at[0], p.block.at[2], p.heading), e = within(x, { x: base.block.at[0], z: base.block.at[2], hu: base.block.half[0], hv: base.block.half[2], turn: base.block.turn })
     const out: V3[] = p.front ? onFloor(p.front[0], p.front[2]) : []
-    for (const more of [0.4, 0.8, 1.2, 1.6]) for (const [u, v] of [[0, -hv - more], [-hu - more, 0], [hu + more, 0], [-hu, -hv - more], [hu, -hv - more], [0, hv + more]] as const) for (const at of onFloor(...outward(x, u, v))) {
+    for (const more of [0.4, 0.8, 1.2, 1.6]) for (const [u, v] of [[0, e.v0 - more], [e.u0 - more, 0], [e.u1 + more, 0], [e.u0, e.v0 - more], [e.u1, e.v0 - more], [0, e.v1 + more]] as const) for (const at of onFloor(...outward(x, u, v))) {
       const flat = Math.hypot(at[0] - p.block.at[0], at[2] - p.block.at[2])
       // Far from what it stands on, the height counts too: a picture over a bed is in reach there and a cup on the floor is not.
       if ((more > 1 ? Math.hypot(flat, at[1] + EYES - p.block.at[1]) : flat) > REACH) continue
@@ -88,8 +89,8 @@ export function questions(level: Layout, now: Now, asked: Asked & Pick<typeof ho
     before(what, from) {
       if (!now.things()[what]) return now.spots()[what] ? free(what) : null
       const open = ground(what), t = now.things()[what]!
-      // What lies on a counter is used from the side where someone is, and close to it.
-      if (from && t.on) { const far = (p: V3): number => Math.hypot(p[0] - from[0], p[2] - from[2]) + 2 * Math.hypot(p[0] - t.block.at[0], p[2] - t.block.at[2]); open.sort((a, b) => far(a) - far(b)) }
+      // What lies on a counter is used from the side where someone is, and close to it, unless its front was told to look to one.
+      if (from && t.on && !t.faces) { const far = (p: V3): number => Math.hypot(p[0] - from[0], p[2] - from[2]) + 2 * Math.hypot(p[0] - t.block.at[0], p[2] - t.block.at[2]); open.sort((a, b) => far(a) - far(b)) }
       return (from && open.find(p => asked.way(from, p) !== null)) ?? open[0] ?? null
     },
     areaOf: what => areaOf(level, at(what)),

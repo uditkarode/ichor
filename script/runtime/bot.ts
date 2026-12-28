@@ -26,6 +26,8 @@ export const TICK = 1 / 60
 /** How far a trigger goes down before it counts as pressed, as in pkg/gpu/pad.blood. */
 const PRESSED = 0.35
 const LONGEST_WAY = 180
+/** Seconds that the computer works on a test when it has no `timeout`. */
+const TIMEOUT = 20
 /** Ticks of a cutscene that is skipped, for each tick that someone waits for its end. */
 const SKIPS = 240
 
@@ -99,6 +101,9 @@ export class Bot {
     this.doing = text
   }
   private count = 0
+  /** Seconds that the processor had worked when the test began, and after the last tick. */
+  private readonly from = breathe()
+  private worked = this.from
   /** Whether cutscenes run to their end, and where the pointer is in the picture. */
   private watches = false
   private aim: readonly [number, number] | null = null
@@ -131,7 +136,7 @@ export class Bot {
     const i: Input = { ...REST, dt: TICK, yaw: this.yaw, pitch: this.pitch, sneak: this.low, by_yaw: true, ...(this.aim ? { pointer: this.aim } : {}), ...more, down: [...this.held, ...more.down ?? []], ...(more.pad || this.buttons.length ? { pad: { ...more.pad, down: [...this.buttons, ...more.pad?.down ?? []] } } : {}) }
     // A player who has seen it all skips what they can.
     if (this.w.s.cutscene ? !this.watches : this.w.s.talk && !this.w.s.talk.chooses) i.skip = true
-    breathe()
+    this.worked = breathe()
     this.count++
     if (moment(this.w, this.screens, i) || i.looked || this.w.turned(i)) this.adopt()
     this.faced = this.w.s.player.heading
@@ -150,6 +155,9 @@ export class Bot {
     if (this.def.always && !this.def.always({ world: this.w.face, player: this.w.playerFace })) throw new Failed("`always` is not true any more")
     this.over()
     if (this.w.s.time > (this.def.within ?? 600)) throw new Failed(`the test takes longer than ${this.def.within ?? 600} seconds in the game`)
+    const most = this.def.timeout ?? TIMEOUT
+    // Whoever watches takes most of the time.
+    if (!watcher && this.worked - this.from > most) throw new Failed(`the test takes longer than its timeout of ${most} seconds`, { example: this.def.timeout === undefined ? "begin nearer to what it checks, as with player.put(\"office\") or world.thing(\"safe\").open = true, make two tests of it, or give it timeout: 60" : "begin nearer to what it checks, or make two tests of it" })
   }
   /** Whether there is nothing left to do, since the game is won or went on to another place. A lost game ends the test, unless it waits for that. */
   protected over(): boolean {

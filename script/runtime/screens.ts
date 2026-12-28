@@ -88,7 +88,10 @@ export class Screens {
   private readonly large: Readonly<Record<string, LargeFont>> = largeFonts(host.letters())
   private language = ""
   private views: View[] = []
-  private laid: Laid | null = null
+  /** Where all is that shows. It is worked out when something asks for it, which each picture does and most ticks of a test do not. */
+  private get laid(): Laid | null { if (this.due) this.lay(this.w!); return this.last }
+  private last: Laid | null = null
+  private due = false
   private size: [number, number] = [1920, 1080]
   /** Where the mouse is, in pixels of the picture, while it is free, and whether it moved since then. */
   private pointer: [number, number] | null = null
@@ -158,20 +161,28 @@ export class Screens {
       this.stale = true
     }
     const held = heldIn(w.s.screens), busy = this.moves.busy
-    if (!this.stale && !busy && !this.moving && this.laid && alike(held, this.laid.held) && same(views, this.views)) { w.s.screens.paused = paused; return }
+    if (!this.stale && !busy && !this.moving && (this.due || this.last && alike(held, this.last.held)) && same(views, this.views)) { w.s.screens.paused = paused; return }
     this.views = views
     this.stale = false
     this.moving = busy
+    w.s.screens = { ...w.s.screens, paused }
+    this.due = this.changed = true
+    // What moves, and what someone picked, goes on from one layout to the next.
+    if (!this.moves.rest || held.focus !== null || held.grab || held.lifted) this.lay(w)
+  }
+  private lay(w: World): void {
+    this.due = false
+    const held = heldIn(w.s.screens), { menu } = w.s.screens
     try {
-      this.laid = lay(views, ...this.size, this.means, held)
+      let all = lay(this.views, ...this.size, this.means, held)
       // The keys begin at the first button of the engine's own screens, and a gamepad does on all.
-      const chooses = w.s.talk?.chooses === true && !paused, all = this.laid.held.focus === null && (menu !== null || w.s.pad.by !== "keys" && (paused || chooses || w.s.stage !== "play")) ? buttons(this.laid) : []
-      const first = chooses ? all.find(b => b.path.startsWith("dialogue/")) : all[0]
-      if (first) this.laid = lay(views, ...this.size, this.means, { ...this.laid.held, focus: first.path })
-    } catch (error) { w.fail("screens", error); return }
-    w.s.screens = { ...holding(w.s.screens, this.laid.held), paused }
-    this.laid = { ...this.laid, held: heldIn(w.s.screens) }
-    this.changed = true
+      const { paused } = w.s.screens, chooses = w.s.talk?.chooses === true && !paused
+      const begins = all.held.focus === null && (menu !== null || (w.s.pad.by !== "keys" && (paused || chooses || w.s.stage !== "play")))
+      const first = begins ? buttons(all).find(b => !chooses || b.path.startsWith("dialogue/")) : undefined
+      if (first) all = lay(this.views, ...this.size, this.means, { ...all.held, focus: first.path })
+      w.s.screens = holding(w.s.screens, all.held)
+      this.last = { ...all, held: heldIn(w.s.screens) }
+    } catch (error) { w.fail("screens", error) }
   }
 
   /** What the escape key does: it opens the pause screen, and goes back in it. */
@@ -188,7 +199,13 @@ export class Screens {
 
   hasButtons(): boolean { return this.laid !== null && buttons(this.laid).length > 0 }
   /** Moves the focus, or presses what has it, for a gamepad. */
-  go(w: World, go: "up" | "down" | "left" | "right" | "enter"): void { this.pointed = false; this.changed = true; if (this.laid) this.act(w, { go }) }
+  go(w: World, go: "up" | "down" | "left" | "right" | "enter"): void {
+    this.pointed = false
+    this.changed = true
+    // The first button gets the focus in a layout made for a gamepad, and the last one may be from before the player took it.
+    if (go === "enter" && w.s.screens.focus === null) this.due = true
+    if (this.laid) this.act(w, { go })
+  }
   /** Puts the pointer somewhere, and clicks there, for a gamepad. Tells whether a button took the click. */
   pointAt(w: World, at: readonly [number, number], click: boolean): boolean {
     this.pointer = [at[0], at[1]]

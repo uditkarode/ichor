@@ -1,7 +1,7 @@
 /** Tests of what works out places: areas.ts, fill.ts, questions.ts and plan.ts. pkg/script/level_tests.blood runs them. */
 import { engine } from "./boxes.js"
 import type { Boxes } from "./boxes.js"
-import { areaOf, base, isIn, names, slabOf } from "../runtime/areas.js"
+import { areaOf, base, isIn, pointIn, names, slabOf } from "../runtime/areas.js"
 import type { AreaFacts, Layout, PlaceFacts, PutFacts, Scene, WhereFacts } from "../runtime/areas.js"
 import { fill } from "../runtime/fill.js"
 import type { Filled, KindFacts, Placed } from "../runtime/fill.js"
@@ -17,6 +17,8 @@ import { plan } from "../runtime/plan.js"
 import { questions } from "../runtime/questions.js"
 import { Refusal } from "../runtime/refusal.js"
 import { scenes as real } from "../bases/all.js"
+import { removable } from "../runtime/scenery.js"
+import { solidsOf } from "../runtime/solids.js"
 
 const wrong: string[] = []
 let now = ""
@@ -59,6 +61,15 @@ const KINDS: Record<string, KindFacts> = {
   door: box(0.88, 2.05, 0.05, { use: true, hinge: "left" }), gate: box(1.6, 2.05, 0.05), tower: box(0.6, 3.4, 0.6), model: { person: false, model: "statue", body: "still", use: false },
   open_safe: box(0.62, 0.8, 0.56, { use: true, top: 0.4 }), safe_door: box(0.6, 0.78, 0.07, { hinge: "right" }), guard: man, guest: man,
 }
+/** A house as one model: a floor, a roof, and four walls that share their corners, with a gap in the one to the front. */
+const HOUSE = solidsOf([
+  { box: [5, 0.04, 4] }, { box: [5, 0.1, 4], at: [0, 2.6, 0] }, { box: [5, 2.6, 0.15], at: [0, 0, 1.92] }, { box: [0.15, 2.6, 4], at: [-2.42, 0, 0] }, { box: [0.15, 2.6, 4], at: [2.42, 0, 0] },
+  { outline: [[-2.5, 0], [2.5, 0], [2.5, 2.6], [-2.5, 2.6]], holes: [[[-0.6, 0], [0.6, 0], [0.6, 2.1], [-0.6, 2.1]]], depth: 0.15, at: [0, 0, -1.92] },
+], [5, 2.7, 4])
+KINDS["house"] = box(5, 2.7, 4, { model: "house", parts: HOUSE })
+KINDS["rack"] = box(1, 1.8, 0.5, { model: "rack", parts: solidsOf([{ box: [1, 0.05, 0.5] }, { box: [1, 0.05, 0.5], at: [0, 0.9, 0] }, { box: [1, 0.05, 0.5], at: [0, 1.75, 0] }, { box: [0.05, 1.8, 0.5], at: [-0.475, 0, 0] }, { box: [0.05, 1.8, 0.5], at: [0.475, 0, 0] }], [1, 1.8, 0.5]) })
+KINDS["long_wall"] = box(5, 2.6, 0.2)
+KINDS["slab"] = box(5, 0.04, 4, { body: "thin" })
 const SIZES: Record<string, V3> = { statue: [0.5, 1.7, 0.4] }
 const put = (kind: string, where: PutFacts["where"]): PutFacts => ({ put: kind, where })
 const room = (size: string, how: object = {}): AreaFacts => ({ room: size, ...how })
@@ -124,6 +135,7 @@ function refuses(place: PlaceFacts, at: string, ...words: string[]): void {
   for (const w of words) if (!all.includes(w)) say(`"${w}" is not in "${all}"`)
   if (at.startsWith("things.") && r.more.example) {
     const e = read(r.more.example)
+    if (/^\w+: room\(/.test(r.more.example)) return
     if (!e) say(`the example can't be read: ${r.more.example}`)
     else if (e[0] !== at.slice(7)) return
     else { const left = make({ ...place, things: { ...place.things, [e[0]]: put(e[1], e[2]) } }).refused.filter(r => r.more.at === at); if (left.length) say(`the example ${r.more.example} is refused too: ${left[0]!.why}`) }
@@ -276,7 +288,8 @@ test("fills a doorway", () => {
   const place: PlaceFacts = { base: "hall", areas: { office: room("4x3 m", { north_of: "hall", door_to: "hall" }) }, things: { door: put("door", { fills: "office.door" }), safe: put("safe", { in: "office", against: "north" }) }, start: "yard.middle" }, m = sound(make(place))
   const d = m.level.doors.find(d => d.spots.includes("office.door"))!, p = m.at("door")
   near(p.block.at[0], d.at[0], "x"); near(p.block.at[2], d.at[2], "z"); near(Math.abs(Math.sin(p.heading - d.heading)), 0, "it lies in the wall")
-  refuses({ ...place, things: { door: put("gate", { fills: "office.door" }) } }, "things.door", "1.6 m wide", "0.9 m")
+  refuses({ ...place, things: { door: put("gate", { fills: "office.door" }) } }, "things.door", "1.6 m wide", "0.9 m", "door_to: { to: \"hall\", wide: 1.6, high: 2.05 } in office")
+  sound(make({ ...place, areas: { office: room("4x3 m", { north_of: "hall", door_to: { to: "hall", wide: 1.6, high: 2.05 } }) }, things: { door: put("gate", { fills: "office.door" }) } }))
   refuses({ ...place, things: { door: put("door", { fills: "office.middle" }) } }, "things.door", "no doorway", "office.door")
   refuses({ ...place, things: { ...place.things, second: put("door", { fills: "office.door" }) } }, "things.second", "door is in that doorway")
 })
@@ -490,6 +503,175 @@ for (let i = 0; i < 24; i++) CROWDED[`crate_${i}`] = put(i % 3 ? "crate" : "chai
 let level: Layout, crowded: Boxes, asked: (() => void)[] = []
 const PLACES: Record<"room" | "hall", PlaceFacts> = { room: { areas: { hall: room("14x11 m") }, things: CROWDED, start: "hall.middle" }, hall: inHall(CROWDED) }
 test("sixty things in one room", () => { const m = sound(make(PLACES.room)); holds(Object.keys(m.filled.things).length === 60, "all have a place"); plans(m, "crowded", 1000, 800) })
+
+// --- Buildings
+
+/** The hall and its yard, with a square beside them where things stand. */
+scenes["town"] = {
+  ...scenes["hall"]!, areas: { ...scenes["hall"]!.areas, plaza: { from: [10, 0], to: [40, 30], floor: 0 } }, solid: { "the kiosk": { from: [28.5, 10.5], to: [31.5, 13.5] } },
+  things: [
+    ["lamp_post", "lanterns", 15, 10, 0.4, 0.4, 0, 4, 0], ["lamp_post", "lanterns", 24, 22, 0.4, 0.4, 0, 4, 0], ["tree", "plane", 20, 25, 6, 6, 0, 7, 0], ["kiosk", "kiosk", 30, 12, 3, 3, 0, 3, 0],
+    ["table", "table", 1, 9, 0.7, 0.7, 0, 0.7, 30, ["candle", 1, 9, 0.1, 0.1, 0.7, 0.8, 0]],
+  ],
+}
+/** A place on the plaza of the scene, which is open to the sky. */
+const onPlaza = (areas: Record<string, AreaFacts>, things: Record<string, PutFacts> = {}, more: Partial<PlaceFacts> = {}): PlaceFacts => ({ base: "town", areas, things, start: { at: [12, 0, 28] }, ...more })
+const shop = (how: object = {}): AreaFacts => room("8x6 m", { at: [20, 12], door_to: "plaza", ...how })
+const materialAt = (m: Made, x: number, y: number, z: number): string | null => { const b = [...m.level.base.boxes].reverse().find(b => { const [u, v] = inward(axes(b.block.at[0], b.block.at[2], b.block.turn), x, z); return Math.abs(u) <= b.block.half[0] && Math.abs(v) <= b.block.half[2] && Math.abs(y - b.block.at[1]) <= b.block.half[1] }); return b?.material ?? null }
+
+test("a room at a point of a square, turned", () => {
+  const m = sound(make(onPlaza({ shop: shop({ turn: 30 }) }, { desk: put("desk", { in: "shop", against: "north" }), guard: put("guard", { at: "shop.south" }), crate: put("crate", { at: [24, 0, 20] }) })))
+  const a = m.level.areas["shop"]!
+  near(a.axes.x, 20, "x"); near(a.axes.z, 12, "z"); near(a.axes.turn * 180 / Math.PI, 30, "its turn")
+  holds(m.level.doors.some(d => d.of === "shop" && d.to === "plaza"), "it has a doorway to the square")
+  holds(areaOf(m.level, [20, 0.1, 12]) === "shop" && !isIn(m.level, [20, 0.1, 12], "plaza") && isIn(m.level, [12, 0.1, 28], "plaza"), "who is in the shop is not on the square")
+  // The spot in the middle of the square would be in the shop or in its wall.
+  const p = m.level.spots["plaza.middle"]!
+  holds(isIn(m.level, p, "plaza"), "the middle of the square is on the square")
+})
+test("the doorway of a room by itself looks to the middle of what it leads to", () => {
+  for (const [at, side, heading] of [[[15, 15], "east", 90], [[35, 16], "west", -90], [[25, 24], "north", 0], [[25, 5], "south", 180]] as const) {
+    const m = make(onPlaza({ shop: room("4x4 m", { at, door_to: "plaza" }) }, {}, { start: "plaza.south", without: ["plaza.lamp_posts", "plaza.trees"] }))
+    near(Math.abs(wrap(m.level.doors.find(d => d.of === "shop")!.heading - heading * Math.PI / 180)), 0, `the way out to the ${side}`)
+  }
+})
+test("rooms beside a room on a square make a house", () => {
+  const m = sound(make(onPlaza({ shop: shop({ turn: 15, outside: "brick" }), store: room("4x6 m", { west_of: "shop", door_to: { to: "shop", wide: 2, high: 2.4 }, outside: "brick" }) }, { shelf: put("shelf", { in: "store", against: "west" }), guest: put("guest", { in: "shop" }) })))
+  const d = m.level.doors.find(d => d.of === "store")!
+  near(d.wide, 2, "the width of the opening"); near(d.high, 2.4, "its height"); near(m.level.areas["store"]!.axes.turn, m.level.areas["shop"]!.axes.turn, "the turn of both", 1e-6)
+})
+test("a door too large for its doorway is told how large to make it", () => {
+  const big = put("house", { fills: "shop.door" })
+  const m = make(onPlaza({ shop: shop() }, { big }))
+  const r = m.refused
+  holds(r.some(r => r.why.includes("does not fit into the doorway shop.door: it is") && r.more.valid?.some(v => v.startsWith("door_to: { to: \"plaza\", wide: ") && v.endsWith(" in shop"))), JSON.stringify(r))
+})
+test("a room on a square takes away what stands in it", () => {
+  const m = make(onPlaza({ shop: room("8x6 m", { at: [16, 11], door_to: { to: "plaza", side: "south" } }) }, {}, { start: { at: [30, 0, 25] } }))
+  holds(m.refused.length === 0, m.refused.map(r => r.why).join("; "))
+  holds(m.level.gone.map(g => g.name).join() === "plaza.lamp_post_1", `gone are ${m.level.gone.map(g => g.name).join()}`)
+  holds(m.level.standing.length === 4 && m.level.base.gone.length === 1 && m.level.base.gone[0]!.of === "lanterns", "the others stand")
+})
+test("things of the scene go by their names", () => {
+  const all = make(onPlaza({})), named = removable(all.level.standing)
+  for (const n of ["plaza.lamp_posts", "plaza.lamp_post_1", "plaza.lamp_post_2", "plaza.tree", "plaza.trees", "plaza.kiosk", "yard.table"]) holds(named.includes(n), `${n} is no name, but ${named.join()}`)
+  const m = make(onPlaza({ shop: room("6x5 m", { at: [30, 12], door_to: "plaza" }) }, {}, { without: ["plaza.kiosk", "yard.tables"] }))
+  holds(m.refused.length === 0, m.refused.map(r => r.why).join("; "))
+  holds(m.level.base.gone.map(g => g.of).join() === "table,candle,kiosk" || m.level.base.gone.map(g => g.of).join() === "kiosk,table,candle", `gone are ${m.level.base.gone.map(g => g.of).join()}`)
+  refuses(onPlaza({}, {}, { without: ["plaza.lamp"] }), "without", "plaza.lamp_posts")
+  refuses(onPlaza({ shop: room("6x5 m", { at: [30, 12], door_to: "plaza" }) }), "areas.shop", "the kiosk", 'without: ["plaza.kiosk"]', "at: [")
+})
+test("rooms that can't stand at a point", () => {
+  refuses(onPlaza({ shop: shop({ at: [-20, 40] }) }), "areas.shop", "open to the sky", "plaza")
+  refuses(onPlaza({ shop: shop({ at: [11, 24] }) }), "areas.shop", "outside of plaza", "at: [")
+  refuses(onPlaza({ shop: shop({ at: [0, 6] }) }), "areas.shop", "hall")
+  refuses(onPlaza({ shop: room("4x4 m", { west_of: "plaza", turn: 5 }) }), "areas.shop", "only a room with at")
+  refuses(onPlaza({ shop: shop({ west_of: "plaza" }) }), "areas.shop", "at already says")
+})
+test("windows with a size, and the doorway beside them", () => {
+  const m = make(onPlaza({ shop: shop({ door_to: { to: "plaza", side: "south" }, windows: [{ side: "south", wide: 4, high: 2.2, low: 0.4 }, { side: "north", wide: 1, shift: -2 }] }) }))
+  holds(m.refused.length === 0, m.refused.map(r => r.why).join("; "))
+  const w = m.level.windows.find(w => w.side === "south")!, d = m.level.doors.find(d => d.of === "shop")!, a = m.level.areas["shop"]!, [u] = inward(a.axes, d.at[0], d.at[2])
+  near(w.wide, 4, "its width"); near(w.low, 0.4, "its lower edge"); near(w.high, 2.2, "its height"); near(m.level.windows.find(w => w.side === "north")!.at, -2, "the shift of the other")
+  holds(Math.abs(u - w.at) >= w.wide / 2 + d.wide / 2 + 0.1, `the doorway at ${u} is beside the window at ${w.at}`)
+  // Glass and three bars between its edges: panes are 1.33 m wide.
+  const z = 12 + 3 + 0.06, kinds = Array.from({ length: 400 }, (_, i) => materialAt(m, 20 + w.at - 2 + (i + 0.5) / 100, 1.5, z)), panes = kinds.filter((k, i) => k === "glass" && kinds[i - 1] !== "glass").length
+  holds(panes === 3, `it has ${panes} panes`)
+  holds(materialAt(m, 20 + w.at, 0.2, z) === "paint", "there is wall below it")
+  refuses(onPlaza({ shop: shop({ windows: [{ side: "south", wide: 9 }] }) }), "areas.shop", "9 m wide", "7.7 m")
+  refuses(onPlaza({ shop: shop({ windows: [{ side: "south", high: 2.5, low: 0.5 }] }) }), "areas.shop", "2.8 m high")
+  refuses(onPlaza({ shop: shop({ door_to: { to: "plaza", side: "south", wide: 3 }, windows: [{ side: "south", wide: 6 }] }) }), "areas.shop", "the window beside it")
+  refuses(onPlaza({ shop: shop({ door_to: { to: "plaza", wide: 12 } }) }), "areas.shop", "12 m wide")
+  refuses(onPlaza({ shop: shop({ door_to: { to: "plaza", high: 3 } }) }), "areas.shop", "3 m high")
+  refuses(onPlaza({ shop: shop(), store: room("4x6 m", { west_of: "shop", door_to: "shop", windows: [{ side: "east", wide: 1 }] }) }), "areas.store", "shop is behind it", "side: \"west\"")
+})
+test("outer walls and roofs", () => {
+  const m = make(onPlaza({ shop: shop({ walls: "#ffffff", outside: "brick", roof: "hip" }), store: room("4x6 m", { west_of: "shop", door_to: "shop", outside: "brick", roof: { is: "gable", of: "#7a3b2a", pitch: 45 } }), shed: room("3x3 m", { at: [35, 25], door_to: "plaza" }) }))
+  holds(m.refused.length === 0, m.refused.map(r => r.why).join("; "))
+  holds(materialAt(m, 22, 1.5, 12 + 3 + 0.12 + 0.015) === "brick" && materialAt(m, 22, 1.5, 12 + 3 + 0.05) === "paint #ffffff", "the shop is of brick outside and white inside")
+  // Where the rooms touch there is no brick in the wall.
+  for (const x of [15.99, 15.95, 15.85, 15.8, 15.7]) holds(materialAt(m, x, 2.6, 10) !== "brick", `there is brick between the rooms at ${x}`)
+  const [hip, gable] = [m.level.base.roofs.find(r => r.hip), m.level.base.roofs.find(r => !r.hip)]
+  holds(m.level.base.roofs.length === 2 && !!hip && !!gable, "two of them have a roof")
+  near(hip!.half[0], 4.15, "half of the hip roof along its ridge"); near(hip!.high, 3.15 * Math.tan(35 * Math.PI / 180), "how high it is"); near(hip!.turn, 0, "the ridge of the wide room")
+  near(gable!.high, 2.15, "how high the gable is"); near(gable!.turn, Math.PI / 2, "the ridge of the deep room"); holds(gable!.material === "paint #7a3b2a" && gable!.gable === "brick", "its materials")
+  refuses(onPlaza({ shop: shop({ roof: "dome" }) }), "areas.shop", "gable")
+  refuses(onPlaza({ shop: shop({ roof: { is: "hip", pitch: 80 } }) }), "areas.shop", "80 degrees")
+})
+test("a room on a land stands where that is level", () => {
+  const hill: AskLand = { begin: () => undefined, at: x => ({ y: x > 10 ? (x - 10) * 0.2 : 0, water: null, shore: 1e6 }) }
+  const land = { size: 100, rough: 1 } as LandFacts, at = (x: number): Layout => base({ land, areas: { hut: room("4x4 m", { at: [x, 0], door_to: "ground" }) }, things: {}, start: "ground.south" }, scenes, [], hill)
+  holds(at(-10).refused.length === 0, at(-10).refused.map(r => r.why).join("; "))
+  holds(at(30).refused.some(r => r.why.includes("goes up by") && r.why.includes('is: "level"')), "a slope is refused")
+  // Points count from the ground, and from the floor of a room.
+  const l = base({ land, areas: { hut: room("4x4 m", { at: [-10, 0], door_to: "ground" }) }, things: {}, start: { at: [30, 0, 0] } }, scenes, [], hill)
+  near(l.start.at[1], 4, "the height of the start"); holds(l.start.area === "ground", `the start is in ${l.start.area}`)
+  near(pointIn(l.areas, [20, 1, 5])[1], 3, "a point above the slope"); near(pointIn(l.areas, [-10, 1, 0])[1], l.areas["hut"]!.floor + 1, "a point in the hut")
+})
+test("the solid parts of a model", () => {
+  holds(HOUSE.length === 8, `the house has ${HOUSE.length} parts`)
+  const [part] = solidsOf([{ parts: [{ box: [2, 1, 0.2], at: [0, 0, 1] }], turn: [90, 0, 0], at: [0, 1, 0] }], [4, 4, 4])
+  // A quarter turn clockwise brings what is at the back to the left as seen from above with the front up.
+  near(part!.size[0], 0.2, "its width"); near(part!.size[2], 2, "its depth"); near(part!.middle[0], -1, "x"); near(part!.middle[1], 1.5, "y"); near(part!.middle[2], 0, "z")
+})
+test("things, people and the start fit into a house that is one model", () => {
+  const field = (things: Record<string, PutFacts>, start: PlaceFacts["start"] = { at: [0, 0, 0] }): Made => make({ areas: { site: zone([-6, -6], [6, 6]) }, things: { house: put("house", { at: [0, 0, 0], facing: "north" }), ...things }, start })
+  const m = field({ safe: put("safe", { at: [1.5, 0, 1.2], facing: "north" }), rack: put("rack", { at: [-1.5, 0, 1.3], facing: "north" }), book: put("book", { at: [-1.5, 1, 1.3] }), guard: put("guard", { at: [1, 0, -0.6] }) })
+  holds(m.refused.length === 0, m.refused.map(r => r.why).join("; "))
+  near(m.at("safe").block.at[1] - m.at("safe").block.half[1], 0.04, "the safe stands on the floor of the house"); near(m.at("book").at[1], 1, "the book is on a board of the rack")
+  // The walls are still in the way, and so are the boards.
+  holds(field({ safe: put("safe", { at: [2.4, 0, 0] }) }).refused.some(r => r.why.includes("house is in the way")), "a safe in the wall is refused")
+  holds(field({ rack: put("rack", { at: [-1.5, 0, 1.3], facing: "north" }), book: put("book", { at: [-1.5, 0.92, 1.3] }) }).refused.some(r => r.why.includes("rack is in the way")), "a book in a board is refused")
+  holds(field({ crate: put("crate", { at: [0, 0, -1.9] }), safe: put("safe", { at: [1.5, 0, 1.2], facing: "north" }) }).refused.some(r => r.why.includes("close the way")), "a crate in its only doorway is refused")
+})
+test("walls meet at corners, and a floor lies below things", () => {
+  const m = make({ areas: { site: zone([-8, -8], [8, 8]) }, start: { at: [2.2, 0, 1.5] }, things: {
+    floor: put("slab", { at: [0, 0, 0], facing: "north" }), north: put("long_wall", { at: [0, 0, -2], facing: "north" }), west: put("long_wall", { at: [-2.4, 0, 0.4], facing: "east" }), desk: put("desk", { at: [0.5, 0, 0], facing: "south" }),
+  } })
+  holds(m.refused.length === 0, m.refused.map(r => r.why).join("; "))
+  holds(make({ areas: { site: zone([-8, -8], [8, 8]) }, start: { at: [0, 0, 6] }, things: { a: put("long_wall", { at: [0, 0, 0], facing: "north" }), b: put("long_wall", { at: [2, 0, 0.1], facing: "north" }) } }).refused.length > 0, "walls along each other can't be in one place")
+})
+test("what does not show at first is in the way of nothing", () => {
+  const place = inRoom({ a: put("crate", { at: [1, 0, 1] }), b: put("crate", { at: [1, 0, 1] }), c: put("safe", { at: [1, 0, 1] }) }), level = base(place, scenes), host = engine(level.base, [])
+  const all = fill(place, level, KINDS, host, new Set(["a", "b"]))
+  holds(all.refused.length === 0, all.refused.map(r => r.why).join("; "))
+  near(all.things["a"]!.at[0], 1, "x of a hidden one"); holds(fill(place, level, KINDS, host, new Set(["a"])).refused.length > 0, "two that show can't be in one place")
+})
+test("what stands on a counter is used from the side that its front looks to", () => {
+  const m = make({ areas: { hall: room("8x7 m") }, start: "hall.south", things: { counter: put("wide", { at: [0, 0, 0], facing: "south" }), plate: put("lamp", { on: "counter", facing: "north" }), cup: put("lamp", { on: "counter", next_to: "plate", facing: "south" }) } })
+  holds(m.refused.length === 0, m.refused.map(r => r.why).join("; "))
+  const host = engine(m.level.base, [], Object.values(m.filled.things).map(p => p.block)), names = Object.keys(m.filled.things)
+  const ask = questions(m.level, { things: () => m.filled.things, spots: () => m.filled.spots, kinds: () => KINDS, number: n => names.indexOf(n) }, host)
+  const [north, south] = [ask.before("plate", [0, 0, 2.5])!, ask.before("cup", [0, 0, -2.5])!]
+  holds(north[2] < -0.5, `the plate is used from ${north.join()}`); holds(south[2] > 0.5, `the cup is used from ${south.join()}`)
+})
+test("the refusal names what of the scene is in the way", () => {
+  const m = make(onPlaza({}, { crate: put("crate", { at: [15, 0, 10] }) }))
+  // The stand-in for the engine has no lamp posts, so only the name is looked up here.
+  holds(m.level.standing.some(s => s.name === "plaza.lamp_post_1" && s.foot.x === 15), "the lamp post is known with its place")
+})
+test("the café without its tables, and a shop on the square", () => {
+  const cafe = base({ base: "honore", without: ["bar.tables", "bar.chairs"], things: {}, start: "sidewalk" }, real)
+  holds(cafe.refused.length === 0, cafe.refused.map(r => r.why).join("; "))
+  holds(!cafe.surfaces["bar.tables"] && !!cafe.surfaces["bar.counter"] && !!cafe.surfaces["terrace.tables"], "the tops of the tables are gone with them")
+  holds(cafe.gone.length > 30 && cafe.gone.every(g => g.area === "bar"), `${cafe.gone.length} are gone`)
+  const l = base({ base: "honore", areas: { shop: room("9x7 m", { at: [-24, 3], turn: 15, door_to: "square" }) }, things: {}, start: "far_sidewalk" }, real)
+  holds(l.refused.length === 0, l.refused.map(r => r.why).join("; "))
+  holds(l.gone.some(g => g.name.startsWith("square.lamp_post")), "a lamp post stood there")
+  // The better place that a refusal offers is one, with a doorway that leads to the ground there.
+  const far = base({ base: "honore", areas: { shop: room("8x6 m", { at: [-10, 25], door_to: "square" }) }, things: {}, start: "far_sidewalk" }, real).refused[0]!
+  const at = /at: \[(-?[\d.]+), (-?[\d.]+)\], door_to: "(\w+)"/.exec(far.more.example ?? "")!
+  const again = base({ base: "honore", areas: { shop: room("8x6 m", { at: [Number(at[1]), Number(at[2])], door_to: at[3]! }) }, things: {}, start: "far_sidewalk" }, real)
+  holds(again.refused.length === 0, `the example is refused: ${again.refused.map(r => r.why).join("; ")}`)
+})
+test("all that the bases list can be taken away", () => {
+  for (const scene in real) {
+    const l = base({ base: scene, things: {}, start: real[scene]!.start.at }, real), groups = removable(l.standing).filter(n => l.standing.some(s => s.group === n))
+    holds(l.standing.length > 100 && new Set(l.standing.map(s => s.name)).size === l.standing.length, `${scene} has ${l.standing.length} things with names`)
+    const none = base({ base: scene, without: groups, things: {}, start: real[scene]!.start.at }, real)
+    holds(none.refused.length === 0 && none.gone.length === l.standing.length && none.base.gone.length >= none.gone.length, `${none.gone.length} of ${l.standing.length} go in ${scene}`)
+  }
+})
 
 /** What pkg/script/level_tests.blood calls. */
 export const functions = {

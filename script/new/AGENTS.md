@@ -3,9 +3,9 @@
 This folder is a whole game. The engine reads it, and you write it: strict TypeScript, and nothing else. Below, `ichor` stands for the command `LAUNCHER`. Run it in this folder, or add `game=FOLDER`.
 
 1. `ichor brief` shows the game on one screen: what is in it, what the last check found, and moments that the human marked because something is wrong there.
-2. `ichor help` lists the commands and the files. `ichor help WORD` tells about one of them, with an example that works: `kind`, `place`, `put`, `character`, `screen`, `test`, `sounds`, `light`, `effects`, `models`, `saves`, `settings`, `texts`, `controls`, `gamepad`.
+2. `ichor help` lists the commands and the files. `ichor help WORD` tells about one of them, with an example that works: `kind`, `place`, `put`, `character`, `screen`, `test`, `buildings`, `sounds`, `light`, `effects`, `models`, `saves`, `settings`, `texts`, `controls`, `gamepad`.
 3. Write what the human asked for into `brief.md`, in their words, and below it what you decided since.
-4. Change files, then run `ichor try`. It takes seconds. It checks the types, whether things fit where they go, and plays all tests. Each mistake has its line and what would be right.
+4. Change files, then run `ichor try`. It takes seconds. It checks the types, whether things fit where they go, and plays all tests. Each mistake has its line and what would be right. A test has 20 seconds, so begin it near to what it checks, or give it `timeout: 60`.
 5. `ichor plan` draws the place from above with the names of all things, in a second. Look at it after each change of a place.
 6. Look at the game. `ichor serve size=1280x720` runs it without a window, so start it in the background. Then `ichor do shot out=out/now.png` takes a picture, `ichor do put SPOT` moves the player, and `ichor do replay TEST pictures=6 strip=1` shows a test. It reads changed files again by itself.
 7. `ichor bots` lets many players play and tells where they got stuck.

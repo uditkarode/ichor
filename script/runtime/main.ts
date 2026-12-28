@@ -583,14 +583,14 @@ const calls: Record<string, (text: string) => unknown> = {
 
   /** Runs a piece of code against a fresh place, and returns what it returns. */
   engine_run(text: string) {
-    const { seed, marked } = JSON.parse(text || "{}") as { seed?: number; marked?: boolean }
+    const { seed, marked, timeout } = JSON.parse(text || "{}") as { seed?: number; marked?: boolean; timeout?: number }
     const { files } = game()
     const f = (globalThis as unknown as { code_to_run: (e: object) => unknown }).code_to_run
     // At a mark, the place that runs is the one that someone played up to there.
     if (!marked) noSaves()
     const w = marked ? running() : (world = begin(seed ?? 1, null))
     if (!marked) screens = new Screens(files)
-    const bot = new Bot(w, files, { place: w.s.place, play() {} }, screens!)
+    const bot = new Bot(w, files, { place: w.s.place, ...(timeout ? { timeout } : {}), play() {} }, screens!)
     try {
       const result = f({ bot, world: w.face, player: w.playerFace, level: asked(laid!) })
       const problems = [...found.failed, ...takeProblems(w)]

@@ -73,7 +73,7 @@ export function help(word: string, text: string, names: string): object {
       },
       commands: Object.fromEntries(Object.entries(COMMANDS).map(([n, c]) => [n, c.about])),
       begin: "Write brief.md, then the files, and after each change run ichor try. Look at the game with ichor serve and ichor do shot",
-      lists: "ichor help scenes, models, materials, sounds, figures and animals list what is there, ichor help light tells about lamps and the dark, and ichor help shooting about spawning, aiming and what flies",
+      lists: "ichor help scenes, models, materials, sounds, figures and animals list what is there, ichor help buildings tells about houses, windows and what of a street can be taken away, ichor help light about lamps and the dark, and ichor help shooting about spawning, aiming and what flies",
       more: "ichor help WORD tells about one of: " + all.filter(e => e.example).map(e => e.name).join(", ") + ", or any word that a rule can use",
     }
   }
