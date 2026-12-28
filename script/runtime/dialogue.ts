@@ -40,7 +40,9 @@ export function talk(w: World, name: string): void {
 }
 /** Goes to a step, or ends the dialogue without one. */
 function go(w: World, to: string | null | undefined): void {
-  const t = w.s.talk!
+  const t = w.s.talk
+  // The rule that told the step can end the game.
+  if (!t) return
   const def = defOf(w, t.name)
   if (to === null || to === undefined) return stop(w, def)
   if (!Object.hasOwn(def.steps, to)) throw unknown(`step of the dialogue ${t.name}`, to, Object.keys(def.steps))

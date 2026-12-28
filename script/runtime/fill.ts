@@ -957,7 +957,7 @@ export function fill(place: PlaceFacts, level: Layout, kinds: KindsFacts, host: 
   for (const name in things) {
     if (waits.has(name)) continue
     const { put: kind, where: w } = things[name]!, wrong = misnamed(name, kind, w, level, things, at(name))
-    if (level.areas[name]) wrong.push(new Refusal(`both a thing and an area are called ${name}`, { at: at(name), example: written(`the_${name}`, kind, w) }))
+    if (Object.hasOwn(level.areas, name)) wrong.push(new Refusal(`both a thing and an area are called ${name}`, { at: at(name), example: written(`the_${name}`, kind, w) }))
     if (!kinds[kind]) wrong.push(unknown("kind", kind, Object.keys(kinds), { at: at(name) }))
     const item = wrong.length ? null : itemOf(first, name, things[name]!, hidden.has(name))
     if (!item && !wrong.length) wrong.push(new Refusal(`${kind} has the model ${kinds[kind]!.model}, whose size is not known`, { at: at(name) }))

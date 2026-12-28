@@ -496,7 +496,8 @@ declare module "ichor" {
     done?(e: CharacterEvent<S> & { readonly task: Task }): void
     /** The player clicks on them with the pointer. */
     click?(e: CharacterEvent<S> & { readonly by: Person }): void
-    /** They can't get where the task sends them. A shut door is in their way like a wall: `self.use("office_door")` opens it, and they can go through once it is open. */
+    /** They can't get where the task sends them. A shut door is in their way like a wall: `self.use("office_door")` opens it, and they can go through once it is open.
+     * goTo and other tasks end with that. Those who follow or patrol go on as soon as there is a way again. */
     stuck?(e: CharacterEvent<S> & { readonly task: Task }): void
     /** Something loose or something that flies hits them. */
     hit?(e: CharacterEvent<S> & Strike): void
