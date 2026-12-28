@@ -1,0 +1,32 @@
+/** What the scripts hand to the engine when a place is loaded, as JSON. The engine's side is app/game. */
+import type { Block, Q4, V3 } from "./host.js"
+
+/** What the place stands on. It comes first, and all questions in host.ts are about the world with it in place. */
+export interface Base {
+  /** A glTF file, or nothing for an open floor below the sky. */
+  scene: string | null
+  look: object
+  /** Where the player begins. The walkable ground is found from here. */
+  start: V3
+  /** Boxes in which the scene's own triangles are taken away, for doorways in its walls. */
+  cuts: Block[]
+  /** Walls, floors, ceilings and what else a room is made of. They are solid. */
+  boxes: { block: Block; material: string }[]
+  /** Lamps of rooms: a ball or a panel of glowing material with its light in lumen. */
+  lamps: { at: V3; lumen: number }[]
+}
+
+/** Things and characters in the order that the host's numbers count them in. */
+export interface Filling {
+  models: ModelMade[]
+  things: { name: string; kind: string; model: string; body: "still" | "loose" | "thin"; weight: number | null; at: V3; turn: Q4; shown: boolean }[]
+  people: { name: string; kind: string; figure: string; at: V3; heading: number }[]
+}
+
+/** A model that things use. Those with neither a file nor parts are in the library under their name. */
+export interface ModelMade {
+  name: string
+  size: V3
+  file: string | null
+  parts: object[] | null
+}

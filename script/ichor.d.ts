@@ -1,0 +1,625 @@
+/**
+ * What a game is written against. Lengths are in meters, times in seconds, angles in degrees clockwise from north.
+ * x is east, y is up and z is south, so north is -z.
+ *
+ * Every function of a game gets one object. Take out of it what you need: `({ self, by, world }) => ...`.
+ */
+declare module "ichor" {
+  // ---------------------------------------------------------------------------------------------------------------
+  // Names. The engine fills these in from the files of the game, so a wrong name is a type error that lists the right ones.
+
+  /** Kinds of things and characters, from kinds/. The file name is the name. */
+  export interface Kinds {}
+  /** Named things of all places, with their kind. */
+  export interface Things {}
+  /** Areas of all places and of their base scenes, with the names of their spots. */
+  export interface Areas {}
+  /** Surfaces of base scenes to put things on, such as "bar.counter". */
+  export interface Surfaces {}
+  /** Models, from assets/ and from the library. */
+  export interface Models {}
+  /** Figures that a character can have. */
+  export interface Figures {}
+  export interface Places {}
+  export interface Bases {}
+  export interface Sounds {}
+  /** What game.ts gives to `game`. */
+  export interface Shared {}
+
+  export type KindName = keyof Kinds & string
+  export type ThingName = keyof Things & string
+  export type AreaName = keyof Areas & string
+  export type SurfaceName = keyof Surfaces & string
+  export type ModelName = keyof Models & string
+  export type FigureName = keyof Figures & string
+  export type PlaceName = keyof Places & string
+  export type BaseName = keyof Bases & string
+  export type SoundName = keyof Sounds & string
+  /** An area, or a spot in it such as "office.door". Every area has the spots middle, north, east, south and west. */
+  export type Spot = { [A in AreaName]: A | `${A}.${Areas[A] & string}` }[AreaName]
+
+  export type Vec3 = readonly [x: number, y: number, z: number]
+  export type Color = `#${string}`
+  export type Direction = "north" | "east" | "south" | "west"
+
+  /** What state can be made of: plain data, so that it can be saved, printed and compared. */
+  export type Data = string | number | boolean | null | readonly Data[] | { readonly [key: string]: Data }
+  type Wide<T> = T extends boolean ? boolean : T extends number ? number : T extends string ? (string extends T ? string : T) : T
+  type IsUnion<T, U = T> = T extends unknown ? ([U] extends [T] ? false : true) : never
+  type State<S> = { -readonly [K in keyof S]: S[K] extends string ? (true extends IsUnion<S[K]> ? S[K] : string) : Wide<S[K]> }
+  type StateOf<K extends KindName> = Kinds[K] extends Kind<infer S> ? S : Kinds[K] extends CharacterKind<infer S> ? S : never
+  type ThingOf<K extends KindName> = Kinds[K] extends CharacterKind<infer S> ? Character<S> : Kinds[K] extends Kind<infer S> ? Thing<S> : never
+  type SharedState = Shared extends { readonly game: Game<infer S> } ? S : {}
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // The game
+
+  /**
+   * The game itself, the default export of game.ts.
+   * @example
+   * export default game({ title: "Night at the café", first: "cafe_night", state: { alarm: false } })
+   */
+  export function game<const S extends Record<string, Data> = {}>(def: GameDef<S>): Game<State<S>>
+  export interface Game<S> { readonly game: S }
+  export interface GameDef<S> {
+    title: string
+    /** The place that the game begins in. */
+    first: PlaceName
+    /** State that all places and rules share, as `world.state`. */
+    state?: S
+    player?: PlayerDef
+    /** More keys for the player, with a name for each. `on.press` of the place gets the name. */
+    keys?: Readonly<Record<string, Key>>
+  }
+  export type Key = "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k" | "l" | "m" | "n" | "o" | "p" | "q" | "r" | "s" | "t" | "u" | "v" | "w" | "x" | "y" | "z" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "0" | "tab" | "space" | "shift" | "ctrl" | "click"
+  export interface PlayerDef {
+    /** Whether the camera is in the player's eyes, or behind a figure. "eyes" by default. */
+    view?: "eyes" | "behind"
+    figure?: FigureName
+    /** Meters a second: 1.6, 4 and 0.9 by default. */
+    walk?: number
+    run?: number
+    sneak?: number
+    /** How far the player can reach. 2 by default. */
+    reach?: number
+    /** How hard they throw, in meters a second. 9 by default. */
+    throws?: number
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Kinds of things
+
+  /**
+   * A kind of thing, the default export of a file in kinds/. All that can change about it is in `state`.
+   * @example
+   * export default kind({
+   *   model: "oak_door",
+   *   state: { locked: true, open: false },
+   *   hint: ({ self }) => self.locked ? "Unlock" : self.open ? "Close" : "Open",
+   *   pose: ({ self }) => ({ turn: self.open ? 95 : 0, seconds: 0.7 }),
+   *   on: {
+   *     use({ self, by }) {
+   *       if (self.locked && !by.has("office_key")) return by.hint("Locked.")
+   *       self.locked = false
+   *       self.open = !self.open
+   *     },
+   *   },
+   * })
+   */
+  export function kind<const S extends Record<string, Data> = {}>(def: KindDef<S, State<NoInfer<S>>>): Kind<State<S>>
+  export interface Kind<S> { readonly kind: S }
+  export interface KindDef<S, T> {
+    /** A model from assets/ or the library, or a box with a color until there is one. */
+    model: ModelName | BoxModel
+    /** What the player reads. The file name by default. */
+    label?: string
+    state?: S
+    /**
+     * still: solid, and only its pose moves it. loose: it falls and rolls, and can be pushed. thin: it is drawn, but
+     * others go through it. "still" by default.
+     */
+    body?: "still" | "loose" | "thin"
+    /** Kilograms, for loose things. By default it comes from the size. */
+    weight?: number
+    /** Whether `use` puts it into the player's hands. */
+    carry?: boolean
+    /** What the player reads while they look at it and can use it. Nothing while it returns null. */
+    hint?: (e: ThingEvent<T>) => string | null
+    /** How the thing stands beside how it was placed, as a function of its state. The engine moves it there. */
+    pose?: (e: ThingEvent<T>) => Pose
+    /** Rules: what happens when. */
+    on?: ThingRules<T>
+    /** Rules of your own, for `after` and `send`. */
+    events?: Readonly<Record<string, (e: ThingEvent<T>) => void>>
+  }
+  export interface BoxModel { readonly box: Vec3; readonly color?: Color }
+  export interface Pose {
+    /** Degrees around its hinge, clockwise from above. The hinge is that of the model, or its middle. */
+    turn?: number
+    /** Degrees that its front goes up. */
+    tilt?: number
+    /** Meters to its right, up and to its front. */
+    slide?: Vec3
+    /** How long the way there takes. 0 by default. */
+    seconds?: number
+    /** Whether it is there at all. true by default. */
+    shown?: boolean
+    /** Another model for it, out of those named in `models` of its asset. */
+    model?: ModelName
+  }
+
+  /** What each rule gets. */
+  export interface Event { readonly world: World; readonly player: Player }
+  export interface ThingEvent<S> extends Event { readonly self: Thing<S> }
+  export interface ThingRules<S> {
+    /** Once, when the place begins. */
+    start?(e: ThingEvent<S>): void
+    /** Sixty times a second. Prefer the other rules: this one costs time in every tick. */
+    tick?(e: ThingEvent<S>): void
+    /** The player presses the use key at it, or a character uses it. */
+    use?(e: ThingEvent<S> & { readonly by: Person }): void
+    /** Someone begins to touch it. */
+    touch?(e: ThingEvent<S> & { readonly by: Person }): void
+    /** It strikes something, or something strikes it. `speed` is in meters a second. */
+    hit?(e: ThingEvent<S> & { readonly speed: number }): void
+    /** Someone took it, after it is in their hands. */
+    taken?(e: ThingEvent<S> & { readonly by: Person }): void
+  }
+
+  /** Where something is, and what can be done with it. */
+  export interface Body {
+    readonly name: ThingName
+    readonly kind: KindName
+    readonly at: Vec3
+    readonly heading: number
+    /** The area that it is in. */
+    readonly area: AreaName | null
+    readonly shown: boolean
+    /** Meters to something. */
+    distance(to: Body | Spot | Vec3): number
+    /** Calls one of `events` after some seconds. */
+    after(seconds: number, event: string): void
+    /** Calls one of `events` now. */
+    send(event: string): void
+    /** Makes a sound here, which characters hear too. `loud` is 1 for a voice, 0.1 for a whisper and 10 for a crash. */
+    sound(name: SoundName, how?: { readonly loud?: number }): void
+    /** Puts it somewhere else at once. */
+    put(where: Where): void
+  }
+  /** A thing with its state: `self.open`, `world.thing("safe").open`. */
+  export type Thing<S = {}> = S & Body & {
+    /** Who holds it. */
+    readonly holder: Person | null
+    /** Takes it out of the world. */
+    remove(): void
+    /** Changes its speed at once, for loose things. */
+    push(speed: Vec3): void
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Characters
+
+  /**
+   * A kind of character, the default export of a file in kinds/. It does one task at a time: goTo, follow, patrol and so on
+   * begin one, and the last one counts.
+   * @example
+   * export default character({
+   *   figure: "guard",
+   *   state: { calm: true },
+   *   sight: { far: 14, wide: 110 },
+   *   on: {
+   *     hear({ self, sound }) { self.goTo(sound.at) },
+   *     see({ self, who }) { if (who.is_player) self.follow(who, { run: true }) },
+   *     lose({ self }) { self.lookAround(4); self.after(4, "calm_down") },
+   *   },
+   *   events: { calm_down({ self }) { self.calm = true; self.patrol() } },
+   * })
+   */
+  export function character<const S extends Record<string, Data> = {}>(def: CharacterDef<S, State<NoInfer<S>>>): CharacterKind<State<S>>
+  export interface CharacterKind<S> { readonly character: S }
+  export interface CharacterDef<S, T> {
+    figure: FigureName
+    label?: string
+    state?: S
+    /** Meters a second: 1.3 and 3.6 by default. */
+    walk?: number
+    run?: number
+    /** How far they make someone out in good light, and the degrees from left to right that they take in. Darkness, distance
+     * and the edge of the eye make it slower. false for someone who takes no notice. */
+    sight?: { readonly far?: number; readonly wide?: number } | false
+    /** 1 by default, 0 for someone who hears nothing. */
+    hearing?: number
+    /** What they notice beside the player: kinds of things or characters. */
+    notices?: readonly KindName[]
+    hint?: (e: CharacterEvent<T>) => string | null
+    on?: CharacterRules<T>
+    events?: Readonly<Record<string, (e: CharacterEvent<T>) => void>>
+  }
+  export interface CharacterEvent<S> extends Event { readonly self: Character<S> }
+  export interface CharacterRules<S> {
+    start?(e: CharacterEvent<S>): void
+    tick?(e: CharacterEvent<S>): void
+    use?(e: CharacterEvent<S> & { readonly by: Person }): void
+    touch?(e: CharacterEvent<S> & { readonly by: Person }): void
+    /** They made someone or something out that they had not in sight before. */
+    see?(e: CharacterEvent<S> & { readonly who: Person | Thing }): void
+    /** What they saw is out of sight. `last` is where they saw it last. */
+    lose?(e: CharacterEvent<S> & { readonly who: Person | Thing; readonly last: Vec3 }): void
+    /** They heard something that they do not see. */
+    hear?(e: CharacterEvent<S> & { readonly sound: Heard }): void
+    /** Their task is done. */
+    done?(e: CharacterEvent<S> & { readonly task: Task }): void
+    /** They can't get where the task sends them. */
+    stuck?(e: CharacterEvent<S> & { readonly task: Task }): void
+    hit?(e: CharacterEvent<S> & { readonly speed: number }): void
+  }
+  export interface Heard { readonly name: SoundName; readonly at: Vec3; readonly area: AreaName | null; /** From 0 to 1. */ readonly level: number; readonly by: Person | Thing | null }
+  export type Task = "goTo" | "follow" | "flee" | "patrol" | "lookAt" | "lookAround" | "sit" | "say" | "wait" | "none"
+
+  /** The player or a character. */
+  export interface Person extends Body {
+    readonly is_player: boolean
+    /** Where they look, as a direction. */
+    readonly facing: Vec3
+    /** Meters a second. */
+    readonly speed: number
+    /** Things in their hands and pockets. */
+    readonly items: readonly Thing[]
+    /** Whether they have a thing, by its name or its kind. */
+    has(what: ThingName | KindName): boolean
+    /** Puts a thing into their pockets. */
+    give(what: Thing | ThingName): void
+    /** Takes it out of their pockets and puts it in front of their feet. */
+    drop(what: Thing | ThingName): void
+    /** Whether someone or something is in their sight right now, light and walls included. */
+    canSee(what: Body): boolean
+    /** Shows a line of text to the player. For characters nothing happens. */
+    hint(text: string): void
+  }
+  export type Character<S = {}> = S & Person & {
+    readonly task: Task
+    /** From 0 for calm to 1 for certain: how far they made out the player. */
+    readonly notice: number
+    goTo(where: Where | Spot | ThingName | Vec3, how?: { readonly run?: boolean }): void
+    follow(who: Person, how?: { readonly run?: boolean; readonly distance?: number }): void
+    flee(from: Person | Vec3, how?: { readonly meters?: number }): void
+    /** Goes from spot to spot again and again. Without spots, those that the place gave to it. */
+    patrol(spots?: readonly Spot[], how?: { readonly wait?: number }): void
+    lookAt(what: Body | Spot | Vec3): void
+    lookAround(seconds: number): void
+    sit(on: Thing | ThingName): void
+    /** Says a line, which the player reads and others near hear. */
+    say(text: string, how?: { readonly seconds?: number }): void
+    wait(seconds: number): void
+    use(what: Thing | ThingName): void
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // The world
+
+  export interface Player extends Person {
+    /** How much light falls on them, from 0 for pitch dark to 1 for a lit room. */
+    readonly lit: number
+    readonly sneaks: boolean
+    readonly runs: boolean
+    /** What they look at and can reach. */
+    readonly target: Thing | Character | null
+  }
+  export interface World {
+    /** Seconds since the place began. */
+    readonly time: number
+    /** Seconds of this tick. */
+    readonly dt: number
+    readonly place: PlaceName
+    /** The state in game.ts. */
+    readonly state: SharedState
+    /** "play" until `win` or `lose`. */
+    readonly stage: "play" | "won" | "lost"
+    /** What `win` or `lose` was told. */
+    readonly ending: string
+    thing<N extends ThingName>(name: N): ThingOf<Things[N] & KindName>
+    /** All things of a kind. */
+    all<K extends KindName>(kind: K): readonly ThingOf<K>[]
+    /** Whether someone or something is in an area. */
+    isIn(what: Body, area: AreaName): boolean
+    /** A place in the world for a spot. */
+    at(where: Spot | ThingName): Vec3
+    /** A number from 0 to 1, or from `low` to `high`. It is the same in every run of a test. */
+    random(low?: number, high?: number): number
+    pick<T>(list: readonly T[]): T
+    sound(name: SoundName, at: Vec3 | Spot, how?: { readonly loud?: number }): void
+    /** Lux at a point. A lit room has 100, a street at night 5, and moonlight 0.2. */
+    light(at: Vec3): number
+    win(text?: string): void
+    lose(text?: string): void
+    /** Goes to another place. The player keeps what they carry. */
+    goTo(place: PlaceName): void
+    restart(): void
+    /** Another time of day or weather, or parts of one. */
+    look(look: LookName | Look): void
+    /** Adds a line to what `try` and `run` tell. */
+    log(...what: readonly unknown[]): void
+  }
+  export type LookName = "clear" | "noon" | "golden" | "dusk" | "night" | "overcast" | "rain"
+  export interface Look { readonly from?: LookName; readonly sun?: { readonly height?: number; readonly heading?: number }; readonly clouds?: number; readonly fog?: number; readonly rain?: number; readonly wet?: number; readonly wind?: number; readonly exposure?: number; readonly warmth?: number; readonly lamps?: number }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Places
+
+  /**
+   * A place, the default export of a file in places/. Things are put by relations, and the engine works out where that is. It
+   * refuses what does not fit.
+   * @example
+   * export default place({
+   *   base: "honore",
+   *   look: "night",
+   *   areas: { office: room("4x3 m", { north_of: "bar", door_to: "bar" }) },
+   *   things: {
+   *     safe: put("safe", { in: "office", against: "north" }),
+   *     ledger: put("ledger", { on: "safe" }),
+   *     guard: put("guard", { at: "bar", patrol: ["bar", "terrace", "office.door"] }),
+   *   },
+   *   start: "street.south",
+   *   goal: ({ player, world }) => player.has("ledger") && world.isIn(player, "street"),
+   * })
+   */
+  export function place(def: PlaceDef): PlaceKind
+  export interface PlaceKind { readonly place: true }
+  export interface PlaceDef {
+    /** A scene to build on. Without one there is an open floor below the sky. */
+    base?: BaseName
+    look?: LookName | Look
+    areas?: Readonly<Record<string, Area>>
+    things: Readonly<Record<string, Put>>
+    /** Where the player begins, and where they look. */
+    start: Spot | { readonly at: Spot; readonly facing?: Facing }
+    /** When it is won. `try` calls a place unproven until a test gets there. */
+    goal?: (e: Event) => boolean
+    on?: {
+      start?(e: Event): void
+      tick?(e: Event): void
+      enter?(e: Event & { readonly who: Person; readonly area: AreaName }): void
+      leave?(e: Event & { readonly who: Person; readonly area: AreaName }): void
+      press?(e: Event & { readonly key: string }): void
+    }
+  }
+  export interface Put { readonly put: KindName }
+  /** Puts a thing or a character of a kind into a place. */
+  export function put<K extends KindName>(kind: K, where: Where & Start<K>): Put
+  type Start<K extends KindName> = { readonly state?: Partial<StateOf<K>> } & (Kinds[K] extends CharacterKind<infer _> ? { readonly patrol?: readonly Spot[]; readonly wait?: number; readonly items?: readonly KindName[] } : {})
+  export type Facing = Direction | ThingName | Spot | "wall" | "middle" | number
+  export interface Where {
+    /** In an area, anywhere that it fits. */
+    readonly in?: AreaName
+    /** On top of a thing or a surface. */
+    readonly on?: ThingName | SurfaceName
+    /** With its back to a wall of the area. */
+    readonly against?: Direction
+    /** In a corner of the area. */
+    readonly corner?: "north_east" | "south_east" | "south_west" | "north_west"
+    readonly next_to?: ThingName | SurfaceName | Spot
+    /** At a spot, or at a point of the world. */
+    readonly at?: Spot | Vec3
+    /** In a doorway, as a door is: "office.door". */
+    readonly fills?: Spot
+    /** Which side of `next_to`. */
+    readonly side?: Direction | "left" | "right" | "front" | "behind"
+    /** Meters between it and `next_to`, or from the wall. */
+    readonly gap?: number
+    /** Meters above the floor, for what hangs on a wall. */
+    readonly height?: number
+    /** Meters from the middle along the wall or the surface, to the right as one faces it. */
+    readonly shift?: number
+    /** Where its front looks. Away from the wall by default. */
+    readonly facing?: Facing
+  }
+  export type Area = Room | Zone
+  export interface Room { readonly room: string }
+  export interface Zone { readonly zone: true }
+  /** A new room with walls, a floor, a ceiling and a lamp. The size is that of the floor inside, west to east and north to south. */
+  export function room(size: `${number}x${number} m`, how: RoomDef): Room
+  export interface RoomDef {
+    readonly north_of?: AreaName
+    readonly east_of?: AreaName
+    readonly south_of?: AreaName
+    readonly west_of?: AreaName
+    /** The area that a doorway leads to. */
+    readonly door_to?: AreaName | readonly AreaName[]
+    /** Meters along the shared wall, from its middle to the east or south. */
+    readonly shift?: number
+    readonly height?: number
+    /** Materials, by name or color. */
+    readonly walls?: string
+    readonly floor?: string
+    readonly ceiling?: string
+    /** How bright its lamp is in lux on the floor, 150 by default, and 0 for a dark room. */
+    readonly light?: number
+    /** Windows to the outside. */
+    readonly windows?: readonly Direction[]
+  }
+  /** A part of the ground with a name, between two corners: x and z. */
+  export function zone(from: readonly [x: number, z: number], to: readonly [x: number, z: number], spots?: Readonly<Record<string, readonly [x: number, z: number]>>): Zone
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Models
+
+  /**
+   * A model of your own, the default export of a file in assets/: simple shapes, or a glTF file beside it.
+   * @example
+   * export default model({
+   *   size: [0.9, 2.05, 0.05],
+   *   hinge: "left",
+   *   parts: [
+   *     { box: [0.9, 2.05, 0.045], material: "oak" },
+   *     { ball: 0.03, at: [0.38, 1.0, 0.05], material: "brass" },
+   *   ],
+   * })
+   */
+  export function model(def: ModelDef): Model
+  export interface Model { readonly size: Vec3 }
+  export interface ModelDef {
+    /** Width, height and depth. Its front looks to -z, and it stands on y = 0. */
+    size: Vec3
+    /** A glTF file in assets/. It is scaled to `size`. */
+    file?: string
+    parts?: readonly Part[]
+    /** Where `turn` of a pose turns it: the middle by default, or its left or right edge as seen from the front. */
+    hinge?: "middle" | "left" | "right"
+    /** Where things on it stand, in meters above its bottom. Its top by default. */
+    top?: number
+    /** Who made it and the license, for files from elsewhere. */
+    credit?: string
+  }
+  export type Part = (
+    | { readonly box: Vec3; readonly round?: number }
+    | { readonly ball: number }
+    | { readonly cylinder: readonly [radius: number, height: number] }
+    | { readonly text: string; readonly height: number }
+  ) & {
+    /** The middle of its bottom. */
+    readonly at?: Vec3
+    /** Degrees around y, x and z. */
+    readonly turn?: Vec3
+    readonly material?: MaterialName | Material
+  }
+  export type MaterialName = "oak" | "walnut" | "pine" | "steel" | "brass" | "iron" | "paper" | "leather" | "plaster" | "brick" | "concrete" | "tiles" | "glass" | "rubber" | "cloth" | "plastic"
+  export interface Material { readonly color?: Color; readonly of?: MaterialName; /** From 0 for a mirror to 1 for chalk. */ readonly rough?: number; readonly metal?: boolean; /** Lux that it shines with. */ readonly glow?: number }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Screens
+
+  /**
+   * Something on the screen, the default export of a file in ui/. It is a function of the world, and has no state of its own.
+   * @example
+   * export default screen({
+   *   show: ({ world }) => world.stage === "play",
+   *   view: ({ player }) => (
+   *     <box style={{ position: "absolute", left: 32, bottom: 32, gap: 8 }}>
+   *       {player.items.map(i => <text>{i.name}</text>)}
+   *     </box>
+   *   ),
+   * })
+   */
+  export function screen(def: ScreenDef): Screen
+  export interface Screen { readonly screen: true }
+  export interface ScreenDef {
+    show?: (e: Event) => boolean
+    view: (e: Event) => JSX.Element
+    /** Whether the world stands still while it shows, and the mouse is free. */
+    pauses?: boolean
+    /** Those with a higher one are in front. */
+    layer?: number
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Tests
+
+  /**
+   * A test, the default export of a file in tests/. A bot plays through the controls that a player has, without drawing.
+   * @example
+   * export default test({
+   *   place: "cafe_night",
+   *   play({ bot, world, expect }) {
+   *     bot.take("office_key")
+   *     bot.use("office_door")
+   *     expect(world.thing("office_door").open, "the key opens the office")
+   *     bot.goTo("office")
+   *   },
+   * })
+   */
+  export function test(def: TestDef): Test
+  export interface Test { readonly test: true }
+  export interface TestDef {
+    place: PlaceName
+    /** Seconds that it may take in the game. 600 by default. */
+    within?: number
+    play(e: Event & { readonly bot: Bot; expect(fact: boolean, why: string): void }): void
+    /** Has to be true in every tick. */
+    always?: (e: Event) => boolean
+  }
+  export interface Bot {
+    /** Walks there as a player would. The test fails when there is no way. */
+    goTo(where: Spot | ThingName | Vec3, how?: { readonly run?: boolean; readonly sneak?: boolean; /** Meters. */ readonly near?: number }): void
+    lookAt(what: Spot | ThingName | Vec3): void
+    /** Goes to a thing or a character and presses the use key at it. */
+    use(what: ThingName): void
+    /** `use` for something that can be carried, and checks that the player has it then. */
+    take(what: ThingName): void
+    /** Throws what is in the player's hands. */
+    throwAt(what: Spot | ThingName | Vec3): void
+    /** Holds a key down. */
+    press(key: Key, seconds?: number): void
+    /** Presses a button of a screen, by its text. */
+    click(button: string): void
+    sneak(on: boolean): void
+    wait(seconds: number): void
+    /** Waits until something is true. The test fails when it takes longer than `within`, 30 seconds by default. */
+    waitUntil(fact: (e: Event) => boolean, why: string, within?: number): void
+  }
+}
+
+declare module "ichor/jsx-runtime" {
+  export function jsx(tag: unknown, props: unknown, key?: string): JSX.Element
+  export function jsxs(tag: unknown, props: unknown, key?: string): JSX.Element
+  export const Fragment: unique symbol
+}
+
+declare namespace JSX {
+  interface Element { readonly tag: string }
+  interface ElementChildrenAttribute { children: {} }
+  type Child = Element | string | number | boolean | null | undefined | readonly Child[]
+  type Size = number | `${number}%`
+  type Sides = number | readonly [number, number] | readonly [number, number, number, number]
+  /** CSS with the names of React. Lengths are pixels of a screen that is 1080 high, and grow with it. */
+  interface Style {
+    readonly display?: "flex" | "none"
+    readonly flexDirection?: "row" | "column"
+    readonly flexWrap?: "nowrap" | "wrap"
+    readonly justifyContent?: "flex-start" | "center" | "flex-end" | "space-between" | "space-around" | "space-evenly"
+    readonly alignItems?: "stretch" | "flex-start" | "center" | "flex-end"
+    readonly alignSelf?: "stretch" | "flex-start" | "center" | "flex-end"
+    readonly flex?: number
+    readonly flexGrow?: number
+    readonly flexShrink?: number
+    readonly gap?: number
+    readonly position?: "relative" | "absolute"
+    readonly left?: Size
+    readonly right?: Size
+    readonly top?: Size
+    readonly bottom?: Size
+    readonly width?: Size
+    readonly height?: Size
+    readonly minWidth?: Size
+    readonly minHeight?: Size
+    readonly maxWidth?: Size
+    readonly maxHeight?: Size
+    readonly padding?: Sides
+    readonly margin?: Sides
+    readonly backgroundColor?: import("ichor").Color
+    readonly borderColor?: import("ichor").Color
+    readonly borderWidth?: number
+    readonly borderRadius?: number
+    readonly opacity?: number
+    readonly color?: import("ichor").Color
+    readonly fontSize?: number
+    readonly fontWeight?: "normal" | "bold"
+    readonly fontFamily?: "sans" | "serif" | "mono"
+    readonly letterSpacing?: number
+    readonly lineHeight?: number
+    readonly textAlign?: "left" | "center" | "right"
+  }
+  interface Shared { readonly style?: Style; readonly key?: string | number; /** What `try` calls it. */ readonly name?: string }
+  interface IntrinsicElements {
+    /** Holds others, in a column unless the style says otherwise. */
+    box: Shared & { readonly children?: Child }
+    text: Shared & { readonly children?: Child }
+    /** A PNG file in assets/. */
+    image: Shared & { readonly src: string }
+    /** Can be pressed with the mouse, the enter key and a gamepad. */
+    button: Shared & { readonly press: () => void; readonly children?: Child }
+    /** Children in a column that scrolls when they are too long. */
+    list: Shared & { readonly children?: Child }
+    /** A bar that is filled from 0 to 1. `color` of the style fills it. */
+    bar: Shared & { readonly value: number }
+  }
+}

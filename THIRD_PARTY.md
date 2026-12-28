@@ -7,6 +7,15 @@
 | The street | [niagara_bistro](https://github.com/zeux/niagara_bistro), an edit of NVIDIA's [rtxdi-assets](https://github.com/NVIDIAGameWorks/rtxdi-assets), after [Amazon Lumberyard Bistro](https://developer.nvidia.com/orca/amazon-lumberyard-bistro) in the Open Research Content Archive | MIT; the original is CC-BY 4.0 |
 | The people and their motion | [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) | MIT |
 
+## Code in this repository
+
+| What | From | License |
+|---|---|---|
+| `pkg/script/quickjs` | [QuickJS-ng](https://github.com/quickjs-ng/quickjs) 0.19.0 by Fabrice Bellard, Charlie Gordon, Ben Noordhuis, Saúl Ibarra Corretgé and others | MIT |
+| `pkg/script/minicoro` | [minicoro](https://github.com/edubart/minicoro) by Eduardo Bart | Public domain or MIT-0 |
+
+`tools/fetch_tsrs.sh` downloads [tsrs](https://github.com/oxc-project/tsrs), a TypeScript compiler under Apache 2.0.
+
 ## Things in the street
 
 `tools/props.py` downloads these models, takes away triangles, makes their pictures smaller and compresses them. It repaints the cars, puts `car_dark` on the wheels of `car_red`, gives `car_dark` and `van_white` other number plates, leaves out parts of some scenes, and makes other props out of parts of some models: a slice of bread in a basket, a piece of a pizza on a plate.

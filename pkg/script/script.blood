@@ -1,0 +1,112 @@
+/// A JavaScript engine whose code can ask the program around it something and wait for the answer.
+///
+/// In a script, `ask(what, text, ...numbers)` is such a question, where one array can stand for the numbers. It ends the call for now, with `Event.Asks`, and
+/// `Script.answer` goes on with it.
+namespace ichor.script
+
+pub shareable extern service Js {
+    fn new() -> u64 = "ichor_script_new";
+    fn drop(s: u64) = "ichor_script_drop";
+    fn add(s: u64, name: [u8], source: [u8]) = "ichor_script_add";
+    fn call(s: u64, name: [u8], argument: [u8], is_module: i32, patience: i64) -> i32 = "ichor_script_call";
+    fn answer(s: u64, numbers: [f64], text: [u8], is_text: i32) -> i32 = "ichor_script_answer";
+    fn length(s: u64, which: i32) -> u64 = "ichor_script_length";
+    fn text(s: u64, which: i32, @ptr mut to: [u8]) = "ichor_script_text";
+    fn numbers(s: u64, @ptr mut to: [f64]) = "ichor_script_numbers";
+}
+
+pub enum Event {
+    /// The call is over, with what it returned.
+    Done { text: str }
+    /// The script waits for `Script.answer`.
+    Asks { what: str, text: str, numbers: Vec<f64> }
+    /// Something was thrown. `stack` has a line for each function that was running, with its file, line and column.
+    Failed { why: str, stack: str }
+}
+
+/// One engine with all that its scripts hold. It has to be dropped.
+pub linear struct Script { priv at: u64 }
+
+/// How often a call may be looked at before it counts as endless. Each time is some ten thousand steps of a script.
+pub const PATIENT: i64 = 3000
+
+pub fn Script.new() -> Script needs { Js } { Script { at: Js.new() } }
+
+pub fn Script.drop(move s: Script) needs { Js } {
+    let Script { at } = move s
+    Js.drop(at)
+}
+
+/// Gives the text of a module that others can import by `name`.
+pub fn Script.add(mut s: Script, name: str, source: str) needs { Js } { Js.add(s.at, std.bytes.of_str(name), std.bytes.of_str(source)) }
+
+/// Runs a module.
+pub fn Script.run(mut s: Script, name: str, source: str) -> Event needs { Js } { s.told(Js.call(s.at, std.bytes.of_str(name), std.bytes.of_str(source), 1, PATIENT)) }
+
+/// Calls a global function with one text. It returns a text or nothing.
+pub fn Script.call(mut s: Script, function: str, argument: str, patience: i64) -> Event needs { Js } { s.told(Js.call(s.at, std.bytes.of_str(function), std.bytes.of_str(argument), 0, patience)) }
+
+/// Answers a question with numbers.
+pub fn Script.answer(mut s: Script, numbers: [f64]) -> Event needs { Js } { s.told(Js.answer(s.at, numbers, [], 0)) }
+
+/// Answers a question with a text.
+pub fn Script.answer_text(mut s: Script, text: str) -> Event needs { Js } { s.told(Js.answer(s.at, [], std.bytes.of_str(text), 1)) }
+
+priv const RESULT: i32 = 0
+priv const TRACE: i32 = 1
+priv const NAME: i32 = 2
+priv const ASKED: i32 = 3
+priv const NUMBERS: i32 = 4
+
+priv fn Script.text(s: Script, which: i32) -> str needs { Js } {
+    let bytes: Vec<u8> = std.Vec.filled(Js.length(s.at, which), 0u8)
+    if bytes.len() > 0 { Js.text(s.at, which, mut bytes) }
+    std.text.from_utf8(bytes) ?? ""
+}
+
+priv fn Script.told(s: Script, state: i32) -> Event needs { Js } {
+    if state == 0 { return .Done { text: s.text(RESULT) } }
+    if state == 2 { return .Failed { why: s.text(RESULT), stack: s.text(TRACE) } }
+    let numbers: Vec<f64> = std.Vec.filled(Js.length(s.at, NUMBERS), 0.0f64)
+    if numbers.len() > 0 { Js.numbers(s.at, mut numbers) }
+    .Asks { what: s.text(NAME), text: s.text(ASKED), numbers }
+}
+
+priv fn in_words(e: Event) -> str {
+    match e {
+        .Done { text } => "done $text"
+        .Asks { what, text, numbers } => "asks $what $text $numbers"
+        .Failed { why, stack } => "failed $why at ${stack.trim()}"
+    }
+}
+
+test "a script asks in the middle of a function and goes on with the answer" { provide { Js } {
+    let s = Script.new()
+    defer s.drop()
+    s.add("lib/twice.js", "export const twice = x => x * 2")
+    assert in_words(s.run("lib/main.js", "import { twice } from './twice.js'\nglobalThis.go = t => { const [a, b] = ask('sum', t, 1.5, 2); return `$${twice(a)} $${b} $${ask('name')}` }")) == "done "
+    assert in_words(s.call("go", "é", PATIENT)) == "asks sum é [1.5, 2.0]"
+    assert in_words(s.answer([3.5, 7.0])) == "asks name  []"
+    assert in_words(s.answer_text("ok")) == "done 7 7 ok"
+    let _ = s.run("list.js", "globalThis.list = () => ask('all', '', [1, 2.5, 3]).length")
+    assert in_words(s.call("list", "", PATIENT)) == "asks all  [1.0, 2.5, 3.0]"
+    assert in_words(s.answer([])) == "done 0"
+} }
+
+test "what goes wrong comes back with its place" { provide { Js } {
+    let s = Script.new()
+    defer s.drop()
+    assert in_words(s.run("a.js", "globalThis.bad = () => {\n  null.x\n}\nglobalThis.endless = () => { for (;;) {} }")) == "done "
+    let told = in_words(s.call("bad", "", PATIENT))
+    assert told.contains("cannot read property 'x' of null") && told.contains("a.js:2:")
+    assert in_words(s.call("endless", "", 20)).starts_with("failed this never ends")
+    assert in_words(s.call("endless2", "", 20)).starts_with("failed ")
+    assert in_words(s.run("b.js", "import { no } from './none.js'")).contains("none.js")
+    assert in_words(s.run("c.js", "let x = ;")).contains("c.js:1")
+} }
+
+test "a script that waits for an answer can be dropped" { provide { Js } {
+    let s = Script.new()
+    let _ = s.run("a.js", "ask('never')")
+    s.drop()
+} }

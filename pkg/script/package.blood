@@ -1,0 +1,11 @@
+/// Runs JavaScript whose code can ask the program around it something and wait for the answer.
+Package {
+    name: "ichor_script"
+    ffi: Ffi {
+        symbols: ["ichor_script_*"]
+        common: Link {
+            c_sources: ["bridge.c", "quickjs/quickjs.c", "quickjs/libregexp.c", "quickjs/libunicode.c", "quickjs/dtoa.c"]
+            c_flags: ["-D_GNU_SOURCE", "-w"]
+        }
+    }
+}

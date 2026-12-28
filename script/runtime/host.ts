@@ -1,0 +1,98 @@
+/**
+ * What the engine does for the scripts. Each function is one question to the program, by its name, with a text and
+ * numbers. Places are in meters, headings in radians clockwise from north, and turns are quaternions x, y, z, w.
+ */
+export type V3 = [number, number, number]
+export type Q4 = [number, number, number, number]
+
+declare const ask: (what: string, text?: string, ...numbers: number[] | [number[]]) => number[] | string
+/** Tells the engine that a call that goes on for long is not stuck. */
+export declare const breathe: () => void
+
+const numbers = (what: string, text = "", ...n: number[]): number[] => ask(what, text, ...n) as number[]
+
+/** A box that may be turned around its middle: middle, half sizes, heading. */
+export interface Block { at: V3; half: V3; turn: number }
+
+export const host = {
+  // --- Questions about the world
+
+  /** The size of a model and where its middle is beside its origin, or nothing when there is no such model. */
+  size(model: string): { size: V3; middle: V3 } | null {
+    const n = numbers("size", model)
+    return n.length ? { size: [n[0]!, n[1]!, n[2]!], middle: [n[3]!, n[4]!, n[5]!] } : null
+  },
+  /** The height of the scenery's first surface below a point. */
+  floor(at: V3): number | null { return numbers("floor", "", ...at)[0] ?? null },
+  /** The same, where loose and placed things count too. */
+  top(at: V3): number | null { return numbers("top", "", ...at)[0] ?? null },
+  /** The height of the ground where a body can stand, or nothing. */
+  open(x: number, z: number): number | null { return numbers("open", "", x, z)[0] ?? null },
+  /** The corners of a way that a body can walk, the end included, or nothing when there is none. */
+  way(from: V3, to: V3): V3[] | null {
+    const n = numbers("way", "", ...from, ...to)
+    if (!n.length) return null
+    const out: V3[] = []
+    for (let i = 0; i < n.length; i += 3) out.push([n[i]!, n[i + 1]!, n[i + 2]!])
+    return out
+  },
+  /** The first solid thing on a straight way: how far it is, and the thing's number or -1 for the scenery. */
+  ray(from: V3, to: V3, past = -1): { share: number; thing: number } | null {
+    const n = numbers("ray", "", ...from, ...to, past)
+    return n.length ? { share: n[0]!, thing: n[1]! } : null
+  },
+  /** What is in the way of a box: the numbers of things, and -1 for the scenery. */
+  overlaps(b: Block, past = -1): number[] { return numbers("overlaps", "", ...b.at, ...b.half, b.turn, past) },
+  /** Lux at a point, from the sky and all lamps that reach it. */
+  light(at: V3): number { return numbers("light", "", ...at)[0]! },
+
+  // --- Things. They are numbered in the order that the place has them in.
+
+  /** Puts a thing somewhere at once. */
+  put(thing: number, at: V3, turn: Q4): void { ask("put", "", thing, ...at, ...turn) },
+  /** 0: gone. 1: solid and still. 2: loose. 3: drawn, but not solid. */
+  body(thing: number, as: 0 | 1 | 2 | 3): void { ask("body", "", thing, as) },
+  /** Another model for a thing. */
+  model(thing: number, model: string): void { ask("model", model, thing) },
+  /** Where a thing is, for loose ones, and how fast. */
+  where(thing: number): { at: V3; turn: Q4; speed: V3 } {
+    const n = numbers("where", "", thing)
+    return { at: [n[0]!, n[1]!, n[2]!], turn: [n[3]!, n[4]!, n[5]!, n[6]!], speed: [n[7]!, n[8]!, n[9]!] }
+  },
+  push(thing: number, speed: V3): void { ask("push", "", thing, ...speed) },
+  /** Moves all loose things on. Returns what struck something: thing, speed, place. */
+  step(seconds: number): { thing: number; speed: number; at: V3 }[] {
+    const n = numbers("step", "", seconds)
+    const out = []
+    for (let i = 0; i < n.length; i += 5) out.push({ thing: n[i]!, speed: n[i + 1]!, at: [n[i + 2]!, n[i + 3]!, n[i + 4]!] as V3 })
+    return out
+  },
+
+  // --- The player's body
+
+  stand(at: V3): void { ask("stand", "", ...at) },
+  /** Walks for a moment towards a speed over the ground, and jumps. Returns the feet, the speed, whether they are on the
+   * ground, and the thing that they stand against, or -1. */
+  walk(speedX: number, speedZ: number, jump: number, height: number, seconds: number): { at: V3; speed: V3; grounded: boolean; touches: number } {
+    const n = numbers("walk", "", speedX, speedZ, jump, height, seconds)
+    return { at: [n[0]!, n[1]!, n[2]!], speed: [n[3]!, n[4]!, n[5]!], grounded: n[6] !== 0, touches: n[7]! }
+  },
+
+  // --- What is shown and heard. Tests go without it.
+
+  /** Where a character is and what they do. `doing` is one of DOING. */
+  person(who: number, at: V3, heading: number, speed: number, doing: number, looks: V3 | null): void {
+    ask("person", "", who, ...at, heading, speed, doing, ...(looks ?? []))
+  },
+  camera(eye: V3, yaw: number, pitch: number): void { ask("camera", "", ...eye, yaw, pitch) },
+  look(look: object): void { ask("look", JSON.stringify(look)) },
+  /** A picture over the picture: see ui.ts. */
+  paint(list: number[]): void { ask("paint", "", list) },
+  sound(name: string, at: V3, loud: number): void { ask("sound", name, ...at, loud) },
+  /** Whether the mouse is free, for screens with buttons. */
+  mouse(free: boolean): void { ask("mouse", "", free ? 1 : 0) },
+  log(text: string): void { ask("log", text) },
+}
+
+/** What a character does beside walking. */
+export const DOING = { stand: 0, talk: 1, phone: 2, sit: 3, look: 4, reach: 5 } as const
