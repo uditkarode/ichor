@@ -17,6 +17,8 @@ pub struct Play {
     /// How the scripts told the scene and the things of the place. The world is made of these.
     priv base: str
     priv filling: str
+    /// What the pictures and the glTF files in assets/ were like when the world was made.
+    priv drawn: u64
     /// What the files of the game were like when they were read, and when they were last looked at.
     priv stamp: u64
     priv looked: u64 = 0
@@ -55,18 +57,24 @@ const INTO_HAND: f32 = 0.22
 /// Nanoseconds between two looks at the files of a game.
 const LOOKS_AGAIN: u64 = 200_000_000
 
-/// A number that changes when a file of the game does.
-priv fn stamp_of(game: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+/// A number that changes when a file of the game or a model of the engine's library does.
+priv fn stamp_of(f: ichor.game.Folders) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } { stamp_in([f.game.clone(), std.path.join(f.engine, "script/library")], "")? }
+
+/// A number that changes when a picture or a glTF file in the game's assets/ does.
+priv fn stamp_of_drawn(f: ichor.game.Folders) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } { stamp_in([std.path.join(f.game, "assets")], ".ts")? }
+
+/// A number that changes when a file in these folders does, but for those whose names end with `but`.
+priv fn stamp_in(move folders: Vec<str>, but: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
     let h: u64 = 14695981039346656037
-    let folders: Vec<str> = [game.clone()]
     let next: u64 = 0
     while next < folders.len() {
         let at = folders[next].clone()
         next += 1
+        if !std.sys.Fs.exists(at)? { continue }
         let entries = std.sys.Fs.list(at)?
         entries.sort_by { a, b => a.name.cmp(b.name) }
         for e in entries {
-            if e.name.starts_with(".") || e.name == "out" { continue }
+            if e.name.starts_with(".") || e.name == "out" || (but != "" && e.name.ends_with(but)) { continue }
             let path = std.path.join(at, e.name)
             if e.kind is .Dir {
                 folders.push(path)
@@ -96,7 +104,7 @@ priv struct Made {
 /// Makes a place: the scene that it stands on, its things and its people.
 priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library: str, place: str) -> Made needs { ichor.script.Js, std.sys.Fs } fails { ichor.game.Wrong, ichor.game.Broken, Refused, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
     let (base, base_text) = g.lay(place, library)?
-    let s = ichor.game.scene_of(base, folders.engine)?
+    let s = ichor.game.scene_of(base, folders)?
     let chairs = ichor.people.find_seats(s)
     let motion = ichor.motion.Motion.new(s, [], ichor.game.kinds_of(s), [])?
     let stage = ichor.game.Stage.new(s, s.view.eye.sub(math.Vec3.new(0.0, 1.6, 0.0)), library, folders.out("js"))
@@ -120,7 +128,7 @@ priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library:
 fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<str>, move settings: ichor.render.Settings) -> Session needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
     try {
         let library = library_of(folders.engine, folders.game)?
-        let stamp = stamp_of(folders.game)?
+        let stamp = stamp_of(folders)?
         let g = ichor.game.Game.open(folders, library, .None)?
         let mistakes = g.check_types()?
         if g.tell("engine_found", mistakes, library)? != "" { fail ichor.game.Wrong { json: g.tell("engine_answer", "", library)? } }
@@ -133,7 +141,7 @@ fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<s
         let session = Session.new(ichor.render.Renderer.new(dev, move world, view_, move settings, "shaders")?, move motion, move people, Hearing.new([]))
         for x in settings_ { session.put(x.0, x.1) }
         session.open_screens(folders)?
-        session.plays.push(Play { game: move g, stage: move stage, folders: folders.clone(), library, place: which, names, base, filling, stamp })
+        session.plays.push(Play { game: move g, stage: move stage, folders: folders.clone(), library, place: which, names, base, filling, drawn: stamp_of_drawn(folders)?, stamp })
         session.player.on = true
         session.give_body(bodied)?
         session.begin_play("{\"seed\":1}")?
@@ -178,6 +186,7 @@ priv fn Session.show_place(mut s: Session, move made: Made, place: str) needs { 
     s.plays[0].grasps = []
     s.plays[0].base = base
     s.plays[0].filling = filling
+    s.plays[0].drawn = stamp_of_drawn(s.plays[0].folders)?
     for x in settings_ { s.put(x.0, x.1) }
     s.give_body(bodied)?
     s.stale = true
@@ -438,7 +447,7 @@ priv fn Session.take_look(mut s: Session, text: str) { for c in ichor.light.chan
 pub fn Session.follow_files(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, ichor.gpu.GpuError } {
     if s.plays.len() == 0 || std.perf.now_ns() - s.plays[0].looked < LOOKS_AGAIN { return }
     s.plays[0].looked = std.perf.now_ns()
-    let stamp = stamp_of(s.plays[0].folders.game)?
+    let stamp = stamp_of(s.plays[0].folders)?
     if stamp == s.plays[0].stamp { return }
     s.plays[0].stamp = stamp
     let began = std.perf.now_ns()
@@ -490,7 +499,7 @@ priv fn Play.fits(mut p: Play, mut m: ichor.motion.Motion, keep: str) -> bool ne
     let (_, base) = p.game.lay(p.place, p.library)?
     p.stage.clear(mut m)?
     let filling = p.game.ask_filling(mut p.stage, mut m, p.place)?
-    base == p.base && filling == p.filling
+    base == p.base && filling == p.filling && stamp_of_drawn(p.folders)? == p.drawn
 }
 
 /// Hands the screens of the game to the renderer, for the next picture that is drawn.

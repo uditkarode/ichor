@@ -36,7 +36,7 @@ fn Faces.add_rows(mut s: Faces, points: [Point], wide: u64) {
             let (a, b) = (first + (r - 1) * wide + c - 1, first + r * wide + c - 1)
             for (x, y, z) in [(a, a + 1, b + 1), (a, b + 1, b)] {
                 // Where a row is a single point, half of the triangles are flat.
-                if s.points[y].p.sub(s.points[x].p).cross(s.points[z].p.sub(s.points[x].p)).length_sq() < 1.0e-18 { continue }
+                if s.points[y].p.sub(s.points[x].p).cross(s.points[z].p.sub(s.points[x].p)).length_sq() < 1.0e-24 { continue }
                 for k in [x, y, z] { s.corners.push(k.to_u32()) }
             }
         }

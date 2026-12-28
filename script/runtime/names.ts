@@ -29,6 +29,7 @@ declare module "ichor" {
   interface Areas { ${Object.entries(known.areas).map(([a, spots]) => `${JSON.stringify(a)}: ${quoted(spots)}`).join("; ")} }
   interface Surfaces { ${all(known.surfaces)} }
   interface Models { ${all(new Set([...files.models.keys(), ...known.models]))} }
+  interface Materials { ${all(files.materials.keys())} }
   interface Figures { ${all(known.figures)} }
   interface Places { ${all(files.places.keys())} }
   interface Bases { ${all(known.bases)} }
