@@ -1,6 +1,7 @@
 /** The functions that a game's files call. Each returns what it was given with a mark, and world.ts does the rest. */
 import { Refusal } from "./refusal.js"
 import type { V3 } from "./host.js"
+import type { ClipFacts } from "./stances.js"
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type Data = string | number | boolean | null | Data[] | { [key: string]: Data }
@@ -81,6 +82,8 @@ export interface Files {
   materials: Map<string, MaterialDef>
   screens: Map<string, ScreenDef>
   tests: Map<string, TestDef>
+  /** The movements in assets/clips. */
+  clips: Map<string, ClipFacts>
 }
 
 /** What the files of each folder have to export. */
@@ -94,7 +97,7 @@ const FOLDERS: Record<string, { is: readonly Made["of"][]; example: string }> = 
 
 /** Sorts the default exports of all files. `made` has them by path, without the ending. */
 export function sorted(made: Record<string, unknown>): { files: Files; problems: Refusal[] } {
-  const files: Files = { game: { title: "", first: "" }, kinds: new Map(), plain: new Set(), characters: new Map(), places: new Map(), models: new Map(), materials: new Map(), screens: new Map(), tests: new Map() }
+  const files: Files = { game: { title: "", first: "" }, kinds: new Map(), plain: new Set(), characters: new Map(), places: new Map(), models: new Map(), materials: new Map(), screens: new Map(), tests: new Map(), clips: new Map() }
   const problems: Refusal[] = []
   for (const [path, value] of Object.entries(made)) {
     const [folder, name] = path.includes("/") ? [path.slice(0, path.indexOf("/")), path.slice(path.lastIndexOf("/") + 1)] : ["", path]

@@ -2,13 +2,13 @@
 /// movement comes from whoever tells them to do it.
 namespace ichor.people
 
-@derive(Copy, Eq, Show) pub enum Deed { Reach, Take, Put, Give, Throw, Knock, Point, HandsUp, Startle, Nod, ShakeHead, Wave, Shrug, Clap, Cheer, Laugh, Think, Yawn, Cough, Stretch, Drink, Dance, Sit, Rise }
+@derive(Copy, Eq, Show) pub enum Deed { Reach, Take, Put, Give, Throw, Knock, Point, HandsUp, Startle, Nod, ShakeHead, Wave, Shrug, Clap, Cheer, Laugh, Think, Yawn, Cough, Stretch, Drink, Dance, Sit, Rise, Play }
 
-/// All of them by their names in games.
-pub const DEEDS: [(str, Deed); 24] = [
+/// All of them by their names in games. `play` is a clip, whose number is in `Act.clip`.
+pub const DEEDS: [(str, Deed); 25] = [
     ("reach", .Reach), ("take", .Take), ("put", .Put), ("give", .Give), ("throw", .Throw), ("knock", .Knock), ("point", .Point), ("hands_up", .HandsUp), ("startle", .Startle)
     ("nod", .Nod), ("shake_head", .ShakeHead), ("wave", .Wave), ("shrug", .Shrug), ("clap", .Clap), ("cheer", .Cheer), ("laugh", .Laugh), ("think", .Think), ("yawn", .Yawn), ("cough", .Cough)
-    ("stretch", .Stretch), ("drink", .Drink), ("dance", .Dance), ("sit", .Sit), ("rise", .Rise)
+    ("stretch", .Stretch), ("drink", .Drink), ("dance", .Dance), ("sit", .Sit), ("rise", .Rise), ("play", .Play)
 ]
 
 pub fn Deed.named(name: str) -> Option<Deed> {
@@ -27,6 +27,9 @@ pub fn Deed.named(name: str) -> Option<Deed> {
     pub to: Option<math.Vec3> = .None
     /// What they reach for.
     pub load: Option<Load> = .None
+    /// The clip that is played once, and whether it has the whole figure, whose feet are off the ground.
+    pub clip: u64 = 0
+    pub loose: bool = false
 }
 
 /// Seconds that a movement takes to come in and to go out, and to give way to another one.
@@ -48,7 +51,7 @@ priv const FIRST_KNOCK: f32 = 0.87
 
 /// The clip of something that is done as the library has it.
 priv fn Deed.clip(d: Deed) -> str {
-    match d { .Reach | .Take | .Put | .Give | .Throw | .Point | .HandsUp | .Startle | .Nod | .ShakeHead => "", _ => "act_${name_of(d)}" }
+    match d { .Reach | .Take | .Put | .Give | .Throw | .Point | .HandsUp | .Startle | .Nod | .ShakeHead | .Play => "", _ => "act_${name_of(d)}" }
 }
 priv fn name_of(d: Deed) -> str {
     for x in DEEDS { if x.1 == d { return x.0.clone() } }
@@ -65,7 +68,7 @@ priv fn Act.out(x: Act) -> f32 {
 }
 
 /// How far a movement of `seconds` has come in, and not gone out again yet.
-priv fn Act.shown(x: Act, comes: f32, goes: f32) -> f32 { std.f32.min(soft(x.since / comes), soft((x.seconds - x.since) / goes)) }
+fn Act.shown(x: Act, comes: f32, goes: f32) -> f32 { std.f32.min(soft(x.since / comes), soft((x.seconds - x.since) / goes)) }
 
 /// The place that the hand goes to, in the space of the figure.
 priv fn Actor.goal(a: Actor, x: Act) -> Option<math.Vec3> {
@@ -132,7 +135,7 @@ fn Actor.overlay(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, going:
     a.left_since += dt
     let act = a.now.act
     // What breaks off, and what follows on it, begins from the pose of the last moment.
-    let same = match (a.acted, act) { (.Some(x), .Some(y)) => x.deed == y.deed && y.since >= x.since, (.None, .None) => true, _ => false }
+    let same = match (a.acted, act) { (.Some(x), .Some(y)) => x.deed == y.deed && x.clip == y.clip && y.since >= x.since, (.None, .None) => true, _ => false }
     let unfinished = if a.acted is .Some(x) { x.since < x.seconds - 0.1 || x.deed.is_seat() } else { false }
     let sits_down = if act is .Some(x) { x.deed.is_seat() } else { false }
     if !same && (unfinished || sits_down) && a.before.len() > 0 {
@@ -140,7 +143,14 @@ fn Actor.overlay(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, going:
         a.left_since = 0.0
     }
     a.acted = act
-    let seated = a.seat is .Some(_)
+    let seated = a.seat is .Some(_) || a.carriage.loose > 0.5
+    a.carriage.arms = a.carriage.much
+    if act is .Some(x) { if x.deed == .Play {
+        let (t, much) = x.of_clip(c.moves[x.clip].clip)
+        lay_over(k, mut poses, c.pose(a.kind, x.clip, t), much, if x.loose { much } else if seated { 0.0 } else { much * (1.0 - going) })
+        a.carriage.arms = std.f32.max(a.carriage.arms, much)
+        if x.loose { a.carriage.loose = std.f32.max(a.carriage.loose, much) }
+    } }
     if act is .Some(x) {
         let name = x.deed.clip()
         if name != "" { if c.find(a.kind, name) is .Some(clip) {
@@ -268,7 +278,9 @@ fn Actor.use_hands(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, dt: 
     let b = k.body
     a.holding += std.f32.clamp((if a.now.load is .Some(_) { 1.0 } else { 0.0 }) - a.holding, -dt / 0.3, dt / 0.3)
     if a.now.load is .Some(_) { a.load = a.now.load } else if a.holding <= 0.0 { a.load = .None }
+    // A clip that moves the arms takes what they hold along.
     let has = soft(a.holding)
+    let own = has * (1.0 - soft(a.carriage.arms))
     a.fly(k, mut poses, dt)
     // The arm as the clip of a gesture has it, before what it holds moves it.
     let shown = frames(k.skeleton, poses)
@@ -277,7 +289,7 @@ fn Actor.use_hands(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, dt: 
     if a.load is .Some(l) {
         for hand in 0..2u64 {
             if hand == 0 && l.grip != .Both { continue }
-            put_hand(k, mut poses, hand, a.hold_of(k, poses, l, hand, has))
+            put_hand(k, mut poses, hand, a.hold_of(k, poses, l, hand, own))
             if a.now.act is .Some(x) { if x.deed == .Drink && (l.grip == .Around || l.grip == .Level) { put_hand(k, mut poses, hand, sip(k, poses, l, x)) } }
             fists[hand] = l.fist()
             closed[hand] = has
@@ -519,6 +531,18 @@ priv fn Actor.act_of(a: Actor, k: Kind, f: Frames, x: Act, hand: u64, first: u64
 
 priv fn Actor.in_world(a: Actor, at: math.Vec3, turn: math.Quat) -> ichor.scene.Place { ichor.scene.Place { at: a.worn.at.add(a.worn.turn.mul_vec3(at)), turn: a.worn.turn.mul(turn) } }
 
+/// What is longer than this, in meters, is aimed with both hands, along the line between them.
+priv const LONG_GUN: f32 = 0.4
+
+/// The turn of something whose front, which is at -z, looks along `way`, with its top up.
+priv fn pointing(way: math.Vec3) -> math.Quat {
+    let level = math.Vec3.new(way.x, 0.0, way.z).length()
+    math.Quat.from_rotation_y(std.f32.atan2(-way.x, -way.z)).mul(math.Quat.from_rotation_x(std.f32.atan2(way.y, level)))
+}
+
+/// Whether they aim with what is in their hands.
+priv fn Actor.points(a: Actor) -> bool { if a.carriage.last is .Some(s) { s.aims && a.carriage.much > 0.5 } else { false } }
+
 /// Where the thing in someone's hands is in the world, with its middle at the origin, or nothing without one.
 pub fn Actor.held(a: Actor, c: Cast) -> Option<ichor.scene.Place> {
     let .Some(l) = a.load else { return .None }
@@ -527,6 +551,15 @@ pub fn Actor.held(a: Actor, c: Cast) -> Option<ichor.scene.Place> {
     let bones = k.skeleton.bones(a.worn.poses)
     let palm: fn(ichor.scene.Place) -> math.Vec3 = { p => p.at.add(p.turn.mul_vec3(math.Vec3.new(PALM_AT, SKIN, 0.0))) }
     let (right, left) = (bones[k.body.arms[1][2]], bones[k.body.arms[0][2]])
+    let arms = a.carriage.arms > 0.5
+    if a.points() {
+        // It points where they aim. The hand has it near its back end, below its middle.
+        let way = right.turn.mul_vec3(math.Vec3.X)
+        let from_ = palm(right)
+        let ahead = if l.size.z > LONG_GUN { palm(left).sub(from_).normalize_or_zero() } else { math.Vec3.new(way.x, way.y, way.z).normalize_or_zero() }
+        let turn = pointing(ahead)
+        return .Some(a.in_world(from_.add(turn.mul_vec3(math.Vec3.new(0.0, 0.25 * l.size.y, -0.22 * l.size.z))), turn))
+    }
     if l.grip == .Both {
         let (p, q) = (palm(right), palm(left))
         let across = q.sub(p)
@@ -541,7 +574,7 @@ pub fn Actor.held(a: Actor, c: Cast) -> Option<ichor.scene.Place> {
         let hangs = math.Quat.from_rotation_arc(turn.mul_vec3(math.Vec3.Y), math.Vec3.Y).mul(turn)
         return .Some(a.in_world(right.at.add(right.turn.mul_vec3(HANDLE)).sub(math.Vec3.new(0.0, l.size.y * 0.5, 0.0)), hangs))
     }
-    if l.stands() {
+    if l.stands() && !arms {
         // Its top stays up, whatever the hand does on the way, and it is tipped with each sip.
         let along = right.turn.mul_vec3(math.Vec3.X)
         turn = math.Quat.from_rotation_y(std.f32.atan2(-along.z, along.x))

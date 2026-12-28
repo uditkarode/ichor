@@ -11,13 +11,15 @@ import type { Q4, V3 } from "./host.js"
 import { Held, NO_COPIES, State } from "./kernels.js"
 import type { Copies } from "./kernels.js"
 import type { Level } from "./map.js"
-import { GESTURES, handle, handOn, layDown, middleOf, pointOf, SEAT, startAct, touches, WHOLE } from "./moves.js"
+import { handle, handOn, layDown, middleOf, pointOf, SEAT, startAct, touches, WHOLE } from "./moves.js"
 import type { ActState } from "./moves.js"
 import { moveOn, resting } from "./people.js"
 import type { TaskState } from "./people.js"
 import { Story, short } from "./story.js"
 import { nearest, Refusal, unknown } from "./refusal.js"
 import { CLEAR, FAINT, SOUNDS } from "./sounds.js"
+import { gestureNames, isGesture, isStance, mostOf, secondsOf, showStance, STANCES, stanceNames } from "./stances.js"
+import type { StanceState } from "./stances.js"
 import { headingTo, wrapped, add, ahead, byHeading, byTilt, clamp, degrees, distance, dot, flat, headingOf, RADIANS, scale, sub, times, turned, unit } from "./vec.js"
 
 export interface ThingState {
@@ -57,6 +59,8 @@ export interface PersonState {
   seat: string | null
   /** What they do with their hands or their whole body right now. */
   act: ActState | null
+  /** How they carry their body until a rule tells otherwise. */
+  stance: StanceState | null
   items: string[]
   task: TaskState
   route: { spots: string[]; wait: number }
@@ -407,14 +411,22 @@ export class World {
       },
       knock: (o, on) => begin(o, { name: "knock", who: w.thingOf(on).name }),
       act: (o, gesture: string, how?: { at?: any; seconds?: number }) => {
-        if (!(gesture in GESTURES)) throw unknown("gesture", gesture, Object.keys(GESTURES))
+        if (!isGesture(w, gesture)) throw unknown("gesture", gesture, gestureNames(w))
         const p = me(o)
         const at = how?.at
         const who = typeof at === "string" ? (w.thing(at) ?? w.person(at))?.name ?? null : at && typeof at === "object" && STATE in at ? at[STATE].name as string : null
         const to = at === undefined || who ? null : [...w.point(at)] as V3
         const seconds = how?.seconds === undefined ? undefined : clamp(how.seconds, 0.3, 1e6)
-        if (p === w.s.player) startAct(w, p, gesture, { to, about: who, ...(seconds === undefined ? {} : { seconds }) })
+        if (p === w.s.player) startAct(w, p, gesture, { to, about: who, seconds: seconds ?? secondsOf(w, gesture) })
         else begin(o, { name: "act", gesture, who, to, distance: seconds ?? 0 })
+      },
+      stance: (o, name: string | null, how?: { at?: any }) => {
+        const p = me(o)
+        if (name === null) { if (p.stance?.to || p.stance?.about) p.looks = null; p.stance = null; return }
+        if (!isStance(w, name)) throw unknown("stance", name, stanceNames(w))
+        const at = how?.at
+        const about = typeof at === "string" ? (w.thing(at) ?? w.person(at))?.name ?? null : at && typeof at === "object" && STATE in at ? at[STATE].name as string : null
+        p.stance = { name, begun: p.stance?.name === name ? p.stance.begun : w.s.time, about, to: at === undefined || about ? null : [...w.point(at)] as V3 }
       },
       wait: (o, seconds: number) => begin(o, { name: "wait", until: w.s.time + seconds }),
       say: (o, text: string, how?: { seconds?: number }) => { const p = me(o); w.tale(`${p.name} says "${text}"`); p.saying = { text, until: w.s.time + (how?.seconds ?? 1.5 + text.length * 0.055) }; w.emit("voice", add(p.at, [0, 1.6, 0]), {}, p.name) },
@@ -757,9 +769,9 @@ export class World {
     p.runs = i.run && !i.sneak && i.ahead > 0
     const want = add(scale(ahead(p.heading), i.ahead), scale(ahead(p.heading + Math.PI / 2), i.side))
     const much = Math.min(size3(want), 1)
-    const pace = (p.sneaks ? h.sneak : p.runs ? h.run : i.ahead < 0 ? h.walk * 0.8 : h.walk) * much
+    const pace = Math.min(p.sneaks ? h.sneak : p.runs ? h.run : i.ahead < 0 ? h.walk * 0.8 : h.walk, mostOf(p)) * much
     const way = scale(unit(want), pace)
-    const goal = p.sneaks ? EYES_LOW : EYES
+    const goal = (p.stance ? STANCES[p.stance.name]?.eyes : null) ?? (p.sneaks ? EYES_LOW : EYES)
     p.height += (goal - p.height) * (1 - Math.exp(-10 * i.dt))
     const r = host.walk(way[0], way[2], i.jump ? 1 : 0, p.height, i.dt)
     const went = flat(p.at, r.at)
@@ -920,6 +932,7 @@ export class World {
     const names: string[] = []
     const numbers: number[] = []
     for (const [i, p] of [this.s.player, ...this.s.people].entries()) {
+      showStance(this, p, i + 1, names, numbers)
       if (!p.act) continue
       const to = pointOf(this, p.act)
       names.push(p.act.name)

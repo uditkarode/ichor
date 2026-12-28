@@ -10,6 +10,8 @@ export interface Known {
   /** What the library has. */
   models: string[]
   figures: string[]
+  /** The movements that the game brings itself. */
+  clips: string[]
 }
 
 const quoted = (names: Iterable<string>): string => [...names].map(n => JSON.stringify(n)).join(" | ") || "never"
@@ -31,6 +33,7 @@ declare module "ichor" {
   interface Models { ${all(new Set([...files.models.keys(), ...known.models]))} }
   interface Materials { ${all(files.materials.keys())} }
   interface Figures { ${all(known.figures)} }
+  interface Clips { ${all(known.clips)} }
   interface Places { ${all(files.places.keys())} }
   interface Bases { ${all(known.bases)} }
   interface Sounds { ${all(Object.keys(SOUNDS))} }

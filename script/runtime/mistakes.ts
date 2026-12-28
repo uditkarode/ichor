@@ -56,6 +56,7 @@ export function explain(text: string, game: { files: Files; library: Library } |
       ModelName: () => [...files.models.keys(), ...Object.keys(library.models)],
       MaterialName: () => [...files.materials.keys(), ...lists["EngineMaterial"]!()],
       FigureName: () => library.figures,
+      ClipName: () => [...files.clips.keys()],
       PlaceName: () => [...files.places.keys()],
       BaseName: () => knownPlaces(files).bases,
       SoundName: () => Object.keys(SOUNDS),

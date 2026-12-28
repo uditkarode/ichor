@@ -45,3 +45,20 @@ test "a look that a rule asks for at the start is added to that of the place" {
         assert set.stage.news.looks[0].contains("night") && set.stage.news.looks[1].contains("-2")
     }
 }
+
+test "people do movements of the game, and go on in a stance until it is over" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let library = "{\"models\":{},\"figures\":[\"Ann\"],\"clips\":{\"salute\":{\"seconds\":1.5,\"loops\":false,\"speed\":0}}}"
+        let guard = "import { character } from \"ichor\"\nexport default character({ figure: \"Ann\", sight: false })\n"
+        let yard = "import { place, put } from \"ichor\"\nexport default place({\n  things: { ann: put(\"guard\", { at: [0, 0, 0], facing: \"north\" }), bea: put(\"guard\", { at: [4, 0, 0], facing: \"north\" }) },\n  start: { at: [0, 0, 6] },\n})\n"
+        let test_ = "import { test } from \"ichor\"\nexport default test({\n  place: \"yard\",\n  play({ bot, world, player, expect }) {\n    const [ann, bea] = [world.thing(\"ann\"), world.thing(\"bea\")]\n    ann.act(\"salute\")\n    bot.wait(1.3)\n    expect(ann.task === \"act\", \"it takes as long as the clip\")\n    bot.wait(0.3)\n    expect(ann.task === \"none\", `it is over then: $${ann.task}`)\n    ann.stance(\"crawl\")\n    ann.goTo([0, 0, -5])\n    bea.goTo([4, 0, -5])\n    bot.wait(3)\n    expect(ann.at[2] > -1.8 && bea.at[2] < -2.5, `whoever crawls is slower: $${ann.at[2]} and $${bea.at[2]}`)\n    ann.stance(null)\n    bot.wait(2)\n    expect(ann.at[2] < -3, `and is not any more: $${ann.at[2]}`)\n    ann.stop()\n    ann.stance(\"aim_rifle\", { at: player })\n    bot.wait(2)\n    expect(Math.abs(ann.bearing(player)) < 5, `who aims at someone turns to them: $${ann.bearing(player)}`)\n  },\n})\n"
+        let folders = write_game([("game.ts", GAME), ("kinds/guard.ts", guard), ("places/yard.ts", yard), ("tests/moves.ts", test_)])?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        let answer = attempt(folders, library, Aim {})?
+        assert answer.contains("\"ok\":true,\"passed\":1")
+        // A name that there is not is a mistake, with those that there are.
+        std.sys.Fs.write(std.path.join(folders.game, "tests/moves.ts"), std.bytes.of_str(test_.replace("act(\"salute\")", "act(\"salut\")")))?
+        let wrong = attempt(folders, library, Aim {})?
+        assert wrong.contains("\"ok\":false") && wrong.contains("\"valid\":[\"salute\"")
+    }
+}

@@ -22,6 +22,8 @@ declare module "ichor" {
   export interface Materials {}
   /** Figures that a character can have: those of the library, and those that `ichor add character from=FILE game=FOLDER` made out of a model for this game. */
   export interface Figures {}
+  /** Movements that `ichor add clip from=FILE game=FOLDER` made for this game, for `act` and `stance`. */
+  export interface Clips {}
   export interface Places {}
   export interface Bases {}
   export interface Sounds {}
@@ -34,6 +36,7 @@ declare module "ichor" {
   export type SurfaceName = keyof Surfaces & string
   export type ModelName = keyof Models & string
   export type FigureName = keyof Figures & string
+  export type ClipName = keyof Clips & string
   export type PlaceName = keyof Places & string
   export type BaseName = keyof Bases & string
   export type SoundName = keyof Sounds & string
@@ -296,6 +299,15 @@ declare module "ichor" {
   export type Gesture =
     | "wave" | "point" | "nod" | "shake_head" | "shrug" | "clap" | "cheer" | "laugh" | "think" | "yawn" | "cough" | "stretch"
     | "hands_up" | "startle" | "drink" | "dance" | "phone"
+    /** To fight. The blow lands about 0.4 s after a punch or a kick begins, 0.55 s after a swing with both hands, as of a bat, and 0.5 s
+     * after a slash with one hand, as of a sword. `hit` is what someone does who was struck. */
+    | "punch" | "kick" | "swing" | "slash" | "hit"
+    /** They fit the stances aim_pistol and aim_rifle, and go on from there. */
+    | "shoot_pistol" | "reload_pistol" | "shoot_rifle" | "reload_rifle"
+    /** Those of this game, made by `ichor add clip`. */
+    | ClipName
+  /** How someone carries their whole body. `ichor help stance` tells about each. */
+  export type Stance = "aim_pistol" | "aim_rifle" | "block" | "crouch" | "crawl" | "climb" | "swim" | "push" | "drive" | "ride" | ClipName
 
   /** The player or a character. */
   export interface Person extends Body {
@@ -321,6 +333,10 @@ declare module "ichor" {
     /** Makes a gesture, and `at` tells what it is about: `self.act("point", { at: who })`. For a character it is a task, and the
      * player goes on meanwhile. `seconds` is for those that can go on for longer, such as hands_up. */
     act(gesture: Gesture, how?: { readonly at?: Body | Spot | ThingName | Vec3; readonly seconds?: number }): void
+    /** Carries their body another way from now on, until `stance(null)`, whatever else they do: `self.stance("aim_rifle", { at: who })`,
+     * and then `self.act("shoot_rifle")`. Tasks go on in it: with "crawl", `goTo` crawls there. It only shows, and makes them as slow as
+     * that is. With `at` they look there and turn to it. */
+    stance(how: Stance | null, more?: { readonly at?: Body | Spot | ThingName | Vec3 }): void
   }
   export type Character<S = {}> = S & Person & {
     readonly task: Task

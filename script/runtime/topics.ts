@@ -2,7 +2,9 @@
 import type { Scene } from "./areas.js"
 import type { Library } from "./library.js"
 import { LOOKS, SEATED } from "./figures.js"
+import { GESTURES } from "./moves.js"
 import { FAINT, SOUNDS } from "./sounds.js"
+import { readClips, STANCES } from "./stances.js"
 
 /** Each command in one line, with an example. `game=FOLDER` is the folder that the shell is in when it is left out. */
 export const COMMANDS: Record<string, { about: string; more?: string; example: string }> = {
@@ -10,7 +12,7 @@ export const COMMANDS: Record<string, { about: string; more?: string; example: s
   brief: { about: "The game on one screen: places, kinds, characters, tests, the last try, what is done, and what the human marked", example: "ichor brief game=games/cafe_night" },
   help: { about: "What there is to know about a word", example: "ichor help kind" },
   make: { about: "Finds a model or a material by a few words, or writes a box that holds its place", more: "It looks in the game, the library and Poly Haven. The answer has its name and its size. picture=FILE.png saves how it looks from all sides, and size=WxHxD, name=, kind=model|material and from=library|polyhaven|box narrow it down.", example: 'ichor make "old leather armchair" game=games/cafe_night picture=out/chair.png' },
-  add: { about: "Makes a figure for the game out of a model of a person from a file", example: "ichor add character from=thief.glb game=games/cafe_night" },
+  add: { about: "Makes a figure for the game out of a model from a file, or a movement for all figures out of the animation in a file", more: 'add clip takes FBX, glTF, VRM and BVH with the bones of any person. clip= is the one to take when the file has several, name= what the game calls it, begin= and end= cut it in seconds, and loop=yes lets it go on. The game has it as self.act("salute"), and as self.stance("salute") when it goes on. Look at the pictures in out/NAME.png before you use it.', example: "ichor add clip from=salute.fbx game=games/cafe_night name=salute" },
   try: { about: "Checks the types, whether all things fit where they go, and plays all tests, in seconds and without a picture", more: "place=NAME looks at one place only, test=WORD at the tests with that in their name, and seed=N gives world.random other numbers. Each mistake has the line, the right names and an example. It is ok when `ok` is true and each place has its goal reached by a test.", example: "ichor try game=games/cafe_night" },
   run: { about: "Runs a piece of TypeScript at the first moment of a place, and tells what it returns", more: "The code can use world, player, bot and level, as in a test. Nothing that it changes stays. place=NAME is for another place than the first one, mark=N for the moment that the human marked, and replay=FILE runs a call of a kernel again.", example: "ichor run 'bot.take(\"key\"); return player.items' game=games/cafe_night" },
   plan: { about: "Draws a place from above with the names of all areas, things, characters and their ways, and tells the same as text", more: "Names of areas behind it show those alone, larger. place=NAME is for another place than the first one, and out=FILE.png says where the picture goes. Things without room for their name have a number that the text explains.", example: "ichor plan hall kitchen game=games/cafe_night" },
@@ -79,6 +81,14 @@ export function topic(word: string, library: Library, scenes: Readonly<Record<st
     figures: Object.fromEntries(library.figures.filter(f => !SEATED.includes(f)).map(f => [f, LOOKS[f] ?? "a figure of this game"])),
     only_for_sitting: library.figures.filter(f => SEATED.includes(f)).join(", ") || undefined,
     more: "ichor add character from=FILE makes one out of a model of a person",
+  }
+  if (/^(stances?|aim|aiming|crawl|climb|swim|ride|drive|clips?|gestures?|fight|shoot)$/.test(w)) return {
+    ok: true, about: "stance is how someone carries their whole body until stance(null), and act is what they do once. Both only show: what a shot or a punch does is up to your rules.",
+    stances: Object.fromEntries(Object.entries(STANCES).map(([n, s]) => [n, s.about + (s.most ? `. Up to ${s.most} m/s` : "")])),
+    gestures: Object.fromEntries(Object.entries(GESTURES).filter(([n]) => n !== "pull_up").map(([n, s]) => [n, `${s} s`])),
+    of_this_game: Object.fromEntries([...readClips()].map(([n, c]) => [n, `${c.seconds} s${c.loops ? ", goes on again and again" : ""}${c.speed ? `, at ${c.speed} m/s` : ""}`])),
+    more: "ichor add clip from=FILE makes one out of an animation in FBX, glTF or BVH",
+    example: 'see({ self, who }) { self.stance("aim_pistol", { at: who }); self.act("shoot_pistol") }',
   }
   if (/^(lamps?|lights?|lit|glow|switch(es)?|dark|darkness)$/.test(w)) return {
     ok: true,

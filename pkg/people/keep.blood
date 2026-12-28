@@ -13,7 +13,7 @@ priv fn doing_on(mut t: ichor.scene.Tape, mut d: Doing) {
 
 pub fn Dice.keep(mut d: Dice, mut t: ichor.scene.Tape) { t.number(mut d.state) }
 
-priv fn Spring.keep(mut s: Spring, mut t: ichor.scene.Tape) {
+fn Spring.keep(mut s: Spring, mut t: ichor.scene.Tape) {
     t.real(mut s.at)
     t.real(mut s.speed)
 }
@@ -55,6 +55,8 @@ priv fn act_on(mut t: ichor.scene.Tape, mut x: Option<Act>) {
     t.real(mut a.touch)
     t.maybe_vector(mut a.to)
     load_on(mut t, mut a.load)
+    t.long(mut a.clip)
+    t.flag(mut a.loose)
     x = .Some(a)
 }
 
@@ -70,6 +72,7 @@ pub fn State.keep(mut s: State, mut t: ichor.scene.Tape) {
     t.maybe_vector(mut s.looks)
     act_on(mut t, mut s.act)
     load_on(mut t, mut s.load)
+    stance_on(mut t, mut s.stance)
 }
 
 priv fn Worn.keep(mut w: Worn, mut t: ichor.scene.Tape) {
@@ -216,4 +219,6 @@ pub fn Actor.keep(mut a: Actor, mut t: ichor.scene.Tape, c: Cast) {
     t.real(mut a.holding)
     t.poses(mut a.arms)
     t.real(mut a.arms_since)
+    a.carriage.keep(mut t)
+    a.only_known(c.moves.len())
 }

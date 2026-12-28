@@ -107,7 +107,7 @@ namespace ichor.scene
 @derive(std.Json) priv struct GTarget { node: Option<u64>, path: str }
 @derive(std.Json) priv struct GChannel { sampler: u64, target: GTarget }
 @derive(std.Json) priv struct GSampler { input: u64, output: u64, interpolation: str = "LINEAR" }
-@derive(std.Json) priv struct GClipExtras { speed: f64 = 0.0 }
+@derive(std.Json) priv struct GClipExtras { speed: f64 = 0.0, loops: bool = true }
 @derive(std.Json) priv struct GAnimation { name: str = "", channels: Vec<GChannel>, samplers: Vec<GSampler>, extras: Option<GClipExtras> }
 @derive(std.Json) priv struct GDds { source: u64 }
 @derive(std.Json) priv struct GTextureExtensions { @std.Json(rename: "MSFT_texture_dds") dds: Option<GDds> }
@@ -525,7 +525,7 @@ pub fn load_clips(path: str) -> Vec<Clip> needs { std.sys.Fs } fails { std.sys.I
             }
         }
         let speed = if a.extras is .Some(e) { e.speed.to_f32() } else { 0.0 }
-        out.push(Clip { name: a.name.clone(), seconds, speed, names: [o.g.nodes[n].name.clone() for n in nodes], poses })
+        out.push(Clip { name: a.name.clone(), seconds, speed, loops: if a.extras is .Some(e) { e.loops } else { true }, names: [o.g.nodes[n].name.clone() for n in nodes], poses })
     }
     out
 }
