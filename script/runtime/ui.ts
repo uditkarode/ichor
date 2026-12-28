@@ -1532,8 +1532,8 @@ function wrongs(laid: Laid, add: (what: string, b: Box, why: string, change: str
       let a = b.letters && !paints ? ink(b) : area_of(b)
       for (let p = b.parent; p.parent; p = p.parent) if (p.tag === "list") a = both(a, window_of(p))
       const sides = [root[0] - a[0], root[1] - a[1], a[2] - root[2], a[3] - root[3]], most = Math.max(...sides), side = SIDES[sides.indexOf(most)]!
-      // A box may be larger than the screen to fill it.
-      const fills = b.tag === "box" && (sides[0]! >= 0 && sides[2]! >= 0 || sides[1]! >= 0 && sides[3]! >= 0)
+      // A box may be larger than the screen to fill it, unless it has an edge that is to be seen.
+      const fills = b.tag === "box" && !s.borderWidth && s.borderRadius === undefined && (sides[0]! >= 0 && sides[2]! >= 0 || sides[1]! >= 0 && sides[3]! >= 0)
       if (most > 1 && wide(a) > 0 && high(a) > 0 && !fills) {
         told_out = true
         add("outside the screen", b, `it goes ${n(most)} px over the ${side} edge of the screen`, `move it ${n(most)} px to the ${{ left: "right", right: "left", top: "bottom", bottom: "top" }[side]!}, or make it smaller`)

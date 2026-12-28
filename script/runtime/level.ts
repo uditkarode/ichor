@@ -30,8 +30,8 @@ export interface Laid {
   fill(sizes: Record<string, V3>, problems: Refusal[]): Map<string, Placed>
   /** Tells how the engine counts the things, by the names of all in their order. */
   count(names: readonly string[]): void
-  /** Tells where the people are while the place runs, "player" among them. */
-  follow(someone: (name: string) => V3 | null, isHidden: (thing: string) => boolean): void
+  /** Tells where the people are while the place runs, "player" among them, and which things take no room: those that are hidden or in a hand. */
+  follow(someone: (name: string) => V3 | null, away: (name: string) => boolean): void
   /** A labelled picture and the facts of the place as it was filled. */
   plan(how: Omit<PlanDef, "name">): Plan
   /** The names of all areas. */
@@ -78,7 +78,8 @@ export function levelOf(files: Files, name: string): Laid {
   let numbers = new Map<string, number>()
   /** The same without what rules changed. */
   let placed = filled, counted = numbers
-  let someone: (name: string) => V3 | null = () => null, isHidden: (thing: string) => boolean = () => false
+  let someone: (name: string) => V3 | null = () => null
+  let away: (name: string) => boolean = () => false
   const number = (n: string): number => numbers.get(n) ?? -1
   /** The things as they are now, for those that a question is about. */
   const now = (): Record<string, Placed> => {
@@ -96,7 +97,7 @@ export function levelOf(files: Files, name: string): Laid {
     if (!moved && Math.abs(Math.sin((heading - p.heading) / 2)) < 0.02) return p
     const c = Math.cos(heading - p.heading), s = Math.sin(heading - p.heading), dx = p.block.at[0] - p.at[0], dz = p.block.at[2] - p.at[2]
     const middle: V3 = [at[0] + dx * c - dz * s, at[1] + p.block.at[1] - p.at[1], at[2] + dx * s + dz * c]
-    return { ...p, at, heading, turn: turned(heading), block: { ...p.block, at: middle, turn: heading }, area: areaOf(layout, [at[0], at[1] + 0.1, at[2]]), on: moved ? null : p.on, top: p.top + at[1] - p.at[1], walled: p.walled && !moved, front: null, swing: null }
+    return { ...p, at, heading, turn: turned(heading), block: { ...p.block, at: middle, turn: heading }, area: areaOf(layout, [at[0], at[1] + 0.1, at[2]]), on: moved ? null : p.on, ...(moved && p.faces ? { faces: false } : {}), top: p.top + at[1] - p.at[1], walled: p.walled && !moved, front: null, swing: null }
   }
   const spots = (): Record<string, V3> => { const player = someone("player"); return player ? { ...filled.spots, player } : filled.spots }
   const ask = questions(layout, { things: now, spots, kinds: () => kinds, number }, host)
@@ -109,8 +110,9 @@ export function levelOf(files: Files, name: string): Laid {
       isIn: (at, area) => isIn(layout, at, area),
       resolve(who, kind, where) {
         // The player has no kind of their own.
-        const there = Object.fromEntries(Object.entries(Object.getOwnPropertyDescriptors(now())).filter(([n]) => n === who || !isHidden(n)))
-        const got = settle({ ...layout, spots: filled.spots }, Object.defineProperties({}, there) as Record<string, Placed>, { player: PERSON, ...kinds }, host, who, { put: kind, where: where as WhereFacts & { facing?: Facing } }, number)
+        const things = now(), asked = Object.values(where)
+        for (const n in things) if (n !== who && !asked.includes(n) && away(n)) delete things[n]
+        const got = settle({ ...layout, spots: filled.spots }, things, { player: PERSON, ...kinds }, host, who, { put: kind, where: where as WhereFacts & { facing?: Facing } }, number)
         if (!(got instanceof Refusal)) return got
         const { at: _, ...more } = got.more
         throw new Refusal(got.why, more)
@@ -146,7 +148,7 @@ export function levelOf(files: Files, name: string): Laid {
       return new Map(Object.entries(filled.things))
     },
     count(names) { counted = new Map(names.map((n, i) => [n, i])); numbers = new Map(counted) },
-    follow(find, hidden) { someone = find; isHidden = hidden },
+    follow(find, isAway) { someone = find; away = isAway },
     plan: how => plan(place, layout, filled, { name, ...how }),
     areas: Object.keys(layout.areas),
   }

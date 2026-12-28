@@ -3,7 +3,7 @@
 namespace ichor.game
 
 /// How many players, from which seed on, and how many seconds each of them explores.
-pub struct Crew { pub runs: Option<u64> = .None, pub seconds: u64 = 60, pub seed: u64 = 1 }
+pub struct Crew { pub runs: Option<u64> = .None, pub seconds: u64 = 60, pub seed: u64 = 1, pub help: Option<Help> = .None }
 
 /// Players when nobody says how many. Where they are done soon, more of them play, until that many could have played for a minute.
 priv const PLAYERS: u64 = 30
@@ -31,21 +31,40 @@ pub fn play_alone(folders: Folders, library: str, place: Option<str>, crew: Crew
     } catch { Wrong { json } => json, _ => ? }
 }
 
-priv fn Game.play_place(mut g: Game, place: str, library: str, crew: Crew, long: u64) -> str needs { ichor.script.Js, std.sys.Fs } fails { Wrong, Broken, ichor.motion.MotionError } {
+priv fn Game.play_place(mut g: Game, place: str, library: str, crew: Crew, long: u64) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Wrong, Broken, std.sys.IoError, ichor.motion.MotionError } {
     let begun = std.perf.now_ns()
     let set = g.set(place, library)?
     let _ = g.call(mut set.stage, mut set.motion, "engine_bots", "{\"seconds\":${crew.seconds}}")?
+    let took = std.perf.now_ns() - begun
+    let left = if took < long { long - took } else { 1 }
+    // One more process is worth its start for some players.
+    let most = if crew.help is .Some(h) { h.most } else { 0 }
+    let more = if crew.runs is .Some(n) { std.num.min(most, (n - 1) / 2) } else { most }
+    let mine = Players { step: more + 1, runs: crew.runs ?? 0, seconds: crew.seconds, seed: crew.seed, long_ns: left }
+    let ways = g.call(mut set.stage, mut set.motion, "engine_bots_ways", "")?
+    let helpers: Vec<Helper> = if crew.help is .Some(h) { h.begin([Part { engine: g.folders.engine.clone(), game: g.folders.game.clone(), out: g.folders.out("part_${std.perf.now_ns()}_$i.json"), tests: [], seed: crew.seed, place: place.clone(), ways: ways.clone(), players: Players { first: i, ..mine } } for i in 1..more + 1])? } else { [] }
+    defer stop(move helpers)
+    g.play_seeds(mut set, mine)?
+    loop {
+        let .Some(h) = one_of(mut helpers) else { break }
+        let (part, told) = finished(move h)
+        // What stopped a helper shows again here.
+        if told is .Some(text) { let _ = g.call(mut set.stage, mut set.motion, "engine_bots_add", text)? } else { g.play_seeds(mut set, part.players)? }
+    }
+    g.call(mut set.stage, mut set.motion, "engine_bots_answer", if crew.runs is .None { "$PLAYERS" } else { "0" })?
+}
+
+/// Lets the players with these seeds play, one after the other.
+fn Game.play_seeds(mut g: Game, mut set: Set, p: Players) needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError } {
+    let begun = std.perf.now_ns()
     let played: u64 = 0
     let broken: u64 = 0
-    let note = ""
-    for k in 0..(crew.runs ?? MOST_PLAYERS) {
-        if crew.runs is .None && k >= PLAYERS && played > PLAYERS * crew.seconds { break }
-        if broken == ENOUGH_BROKEN { break }
-        if crew.runs is .None && k >= FEWEST && k < PLAYERS && std.perf.now_ns() - begun > long {
-            note = "a tick of this place takes long, so there was time for $k players only. More play with runs=$PLAYERS"
-            break
-        }
-        let seed = crew.seed + k
+    let k = p.first
+    while k < (if p.runs > 0 { p.runs } else { MOST_PLAYERS }) {
+        if p.runs == 0 && k >= PLAYERS && played * p.step > PLAYERS * p.seconds { break }
+        if broken * p.step >= ENOUGH_BROKEN { break }
+        if p.runs == 0 && k >= FEWEST && k < PLAYERS && std.perf.now_ns() - begun > p.long_ns { break }
+        let seed = p.seed + k
         try { played += std.num.parse_u64(g.call_within(mut set.stage, mut set.motion, "engine_bots_run", "{\"seed\":$seed}", PATIENCE)?) ?? 0 } catch {
             // A rule that never ends takes the whole call with it.
             Wrong { json } => {
@@ -54,6 +73,6 @@ priv fn Game.play_place(mut g: Game, place: str, library: str, crew: Crew, long:
             }
             _ => ?
         }
+        k += p.step
     }
-    g.call(mut set.stage, mut set.motion, "engine_bots_answer", std.json.encode(note))?
 }

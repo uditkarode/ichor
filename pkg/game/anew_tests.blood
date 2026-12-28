@@ -1,0 +1,49 @@
+/// Tests of what stays and what goes when a place begins anew, and when the files of a game changed while it runs.
+namespace ichor.game
+
+/// A yard below the sky without a look of its own.
+priv const SKY: str = "import { place } from \"ichor\"\nexport default place({ things: {}, start: { at: [0, 0, 1] } })\n"
+
+/// A test of the place yard with this in its `play`.
+priv fn test_of(play: str) -> str { "import { test } from \"ichor\"\nexport default test({\n  place: \"yard\",\n  play({ bot, world, player, expect }) {\n$play\n  },\n})\n" }
+
+/// Runs code at the first moment of the place that `set` has, and lets some ticks pass. Returns the state.
+priv fn state_after(mut g: Game, mut set: Set, ticks: u64) -> str needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError } {
+    for _ in 0..ticks { let _ = g.call(mut set.stage, mut set.motion, "engine_tick", STILL)? }
+    g.call(mut set.stage, mut set.motion, "engine_save", "")?
+}
+/// A frame of a player who does nothing.
+priv const STILL: str = "{\"dt\":0.0167,\"yaw\":0,\"pitch\":0,\"ahead\":0,\"side\":0,\"run\":false,\"sneak\":false,\"jump\":false,\"use\":false,\"throw\":false,\"keys\":[],\"mouse\":[0,0],\"click\":false,\"wheel\":0,\"size\":[1280,720]}"
+
+test "a look that a rule asked for is over when the place begins anew" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let dark = test_of("    world.look(\"night\")\n    bot.wait(0.3)\n    expect(player.lit < 0.5, \"it is night\")\n    world.restart()\n    bot.wait(0.3)\n    expect(player.lit > 0.5, \"it is day again\")\n    world.look(\"night\")\n    bot.wait(0.1)")
+        let day = test_of("    bot.wait(0.3)\n    expect(player.lit > 0.5, `the test before this one changes nothing here: $${player.lit}`)\n    void world")
+        let answer = tried([("places/yard.ts", SKY), ("tests/a_dark.ts", dark), ("tests/b_day.ts", day)])?
+        assert answer.contains("\"ok\":true,\"passed\":2")
+    }
+}
+
+test "a look that a rule asked for stays after the files changed" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let yard = SKY.replace("things: {}", "look: \"noon\", things: {}, on: { start({ world }) { world.look({ lamps: 0, sun: { height: 9 } }); world.look({ from: \"night\", sun: { heading: 5 } }) } }")
+        let folders = write_game([("game.ts", GAME), ("places/yard.ts", yard)])?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        let g = Game.open(folders, LIBRARY, .None)?
+        defer g.close()
+        let set = g.set("yard", LIBRARY)?
+        let _ = g.call(mut set.stage, mut set.motion, "engine_begin", "{\"seed\":1}")?
+        let keep = state_after(mut g, mut set, 2)?
+        assert keep.contains("\"look\":{\"lamps\":0,\"from\":\"night\",\"sun\":{\"heading\":5}}")
+        let _ = g.call(mut set.stage, mut set.motion, "engine_begin", "{\"seed\":1,\"keep\":$keep}")?
+        assert set.stage.news.scene_look && set.stage.news.looks.len() == 2
+        assert set.stage.news.looks[0].contains("noon") && set.stage.news.looks[1].contains("night")
+    }
+}
+
+test "a test that begins the place anew goes on from its start" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let answer = tried([("places/yard.ts", SKY), ("tests/anew.ts", test_of("    bot.goTo([0, 0, -3])\n    world.restart()\n    bot.wait(0.5)\n    expect(world.time > 0.4 && world.time < 0.6, `time goes on: $${world.time}`)\n    expect(player.at[2] > 0.9, \"the player is at the start\")"))])?
+        assert answer.contains("\"ok\":true,\"passed\":1")
+    }
+}

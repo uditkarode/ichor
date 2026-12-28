@@ -13,6 +13,9 @@ pub struct Font {
     priv is_long: bool
     /// The units in the size of a text.
     priv em: f32
+    /// Where the widths of glyphs begin, and how many there are. All glyphs after these are as wide as the last one.
+    priv widths: u64
+    priv width_count: u64
 }
 
 /// How far each pixel of a rectangle is covered, from 0 to 255, in rows from the top.
@@ -41,7 +44,10 @@ pub fn Font.new(move bytes: Vec<u8>) -> Font fails { BadFont } {
     if characters == 0 { fail BadFont { why: "it has no table of characters in format 4" } }
     let em = number(bytes, find[3] + 18).to_f32()
     let is_long = number(bytes, find[3] + 50) == 1
-    Font { characters, places: find[1], outlines: find[2], is_long, em, bytes: move bytes }
+    let width_count = number(bytes, table(bytes, "hhea")? + 34)
+    if width_count == 0 { fail BadFont { why: "it has no widths" } }
+    let widths = table(bytes, "hmtx")?
+    Font { characters, places: find[1], outlines: find[2], is_long, em, widths, width_count, bytes: move bytes }
 }
 
 priv fn table(b: [u8], name: str) -> u64 fails { BadFont } {
@@ -71,6 +77,9 @@ priv fn Font.glyph(f: Font, character: u32) -> u64 {
     }
     0
 }
+
+/// From where a character begins to where the next one does, for letters of size 1.
+fn Font.wide(f: Font, character: u32) -> f32 { number(f.bytes, f.widths + std.num.min(f.glyph(character), f.width_count - 1) * 4).to_f32() / f.em }
 
 /// Where a glyph's outline begins, which is where the one before it ends.
 priv fn Font.place(f: Font, glyph: u64) -> u64 { f.outlines + if f.is_long { std.bytes.load_u32_be(f.bytes, f.places + glyph * 4).to_u64() } else { number(f.bytes, f.places + glyph * 2) * 2 } }

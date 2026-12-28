@@ -89,13 +89,24 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
     pub fov_y: f32
     /// Radians that it leans to the right.
     pub roll: f32 = 0.0
+    pub section: Section = Section {}
+}
+
+/// What the camera's own rays do not see, so that it can look into a house from above, as shaders/core/section.h tells: all that is on
+/// the far side of the plane `way` at `from_`, and what never moves above the plane `slope` down to the height `least`.
+@derive(Copy) pub struct Section {
+    pub way: math.Vec3 = math.Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    pub from_: f32 = 1.0e9
+    pub slope: math.Vec3 = math.Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    pub slope_from: f32 = 1.0e9
+    pub least: f32 = 1.0e9
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 83] = [
+priv const KERNELS: [str; 84] = [
     "place_copies", "bend_figures", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
-    "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
+    "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "watch_lamps", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
     "see", "primary", "catch_thrown_sun", "size_list", "aim_mirrors", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "look_at_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "find_sun", "shade", "lay_shine", "steady_picture",
     "find_fog", "smooth_fog", "cover_fog", "light_plumes", "draw_plumes", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings", "clear_sparks", "draw_sparks",
@@ -132,6 +143,11 @@ priv const LAMP_CELLS: u32 = 65536
 /// Frames after which the structure over all instances is built anew, when none came or went before.
 priv const SCENE_LASTS: u32 = 8
 priv const LAMP_CELL_BYTES: u64 = 392
+/// As in `shaders/core/changes.h`.
+priv const LAMP_WATCH_BYTES: u64 = 64
+/// Frames in which light that bounces has followed a change of the lamps.
+priv const STIRRED_FOR: u32 = 60
+priv const LAMP_CHANGES_BYTES: u64 = 16 + 16 * 112
 /// How many lamps a frame weighs, counted anew for each cell, and how many when the camera jumped.
 priv const LAMPS_WEIGHED: u64 = 1000000
 priv const LAMPS_WEIGHED_AT_ONCE: u64 = 16000000
@@ -219,6 +235,8 @@ priv struct Store {
     calm: [ichor.gpu.Texture; 2]
     depth: ichor.gpu.Texture
     motion: ichor.gpu.Texture
+    /// The same for a denoiser outside of the engine, in the frames after lamps changed: pixels whose light is new have no past.
+    motion_lit: ichor.gpu.Texture
     normal: ichor.gpu.Texture
     roughness: ichor.gpu.Texture
     diffuse: ichor.gpu.Texture
@@ -283,6 +301,9 @@ priv struct Store {
     cells: ichor.gpu.Buffer
     sums: ichor.gpu.Buffer
     lamp_cells: ichor.gpu.Buffer
+    /// The lamps of the last frame, and the list of those that changed since.
+    lamps_watched: ichor.gpu.Buffer
+    changes: ichor.gpu.Buffer
     pairs: ichor.gpu.Buffer
     pair_first: ichor.gpu.Buffer
     pair_side: ichor.gpu.Buffer
@@ -382,6 +403,8 @@ pub struct Renderer {
     priv camera_before: Camera
     /// Whether the camera jumped, as at a cut in a film. The denoiser and the exposure start over then.
     priv cut: bool
+    /// Set for a picture that comes after a cut to another camera, however near that one is.
+    pub jumps: bool = false
     priv sky_of: Option<Look>
     /// How the rain fell in the last frame, when it did.
     priv rained: Option<math.Vec3>
@@ -395,6 +418,8 @@ pub struct Renderer {
     /// Frames since the light last changed.
     priv steady: u32
     priv relight: bool
+    /// For how many frames more the light still follows lamps that moved, appeared or went.
+    priv stirred: u32 = 0
     priv look_before: Look
     priv frame: u32
     priv reset: bool
@@ -572,6 +597,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("Cell", "cells", s.cells)
     b.buffer("CellSum", "sums", s.sums)
     b.buffer("LampCell", "lamp_cells", s.lamp_cells)
+    b.buffer("LampWatch", "lamps_watched", s.lamps_watched)
+    b.buffer("LampChanges", "changes", s.changes)
     b.buffer("uint", "pairs", s.pairs)
     b.buffer("uint", "pair_first", s.pair_first)
     b.buffer("uint", "pair_side", s.pair_side)
@@ -612,6 +639,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.image("depth_out", s.depth)
     b.texture("motion", s.motion)
     b.image("motion_out", s.motion)
+    b.image("motion_lit_out", s.motion_lit)
     b.texture("normal", s.normal)
     b.image("normal_out", s.normal)
     b.texture("roughness", s.roughness)
@@ -690,6 +718,12 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.float3("camera_forward_before", forward_before)
     b.float3("camera_right_before", right_before)
     b.float3("camera_up_before", up_before)
+    let section = m.camera.section
+    b.float3("section", section.way)
+    b.float("section_from", section.from_)
+    b.float("slope_from", section.slope_from)
+    b.float3("slope", section.slope)
+    b.float("slope_least", section.least)
     // The light that casts shadows is the sun by day and the moon by night.
     let sun = towards(look.sun_height, look.sun_heading)
     let moon = towards(look.moon_height, look.moon_heading)
@@ -816,6 +850,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         calm: [calm_picture(dev, set, width, height)?, calm_picture(dev, set, width, height)?]
         depth: storage(dev, width, height, .R32F)?
         motion: storage(dev, width, height, .RG16F)?
+        motion_lit: storage(dev, width, height, .RG16F)?
         normal: storage(dev, width, height, .RGBA16F)?
         roughness: storage(dev, width, height, .R8)?
         diffuse: storage(dev, width, height, .RGBA8Srgb)?
@@ -871,6 +906,8 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         cells: ichor.gpu.Gpu.new_buffer(dev, CACHE_CELLS.to_u64() * CELL_BYTES, .Private)?
         sums: ichor.gpu.Gpu.new_buffer(dev, CACHE_CELLS.to_u64() * CELL_BYTES, .Private)?
         lamp_cells: ichor.gpu.Gpu.new_buffer(dev, LAMP_CELLS.to_u64() * LAMP_CELL_BYTES, .Private)?
+        lamps_watched: ichor.gpu.Gpu.new_buffer(dev, LAMPS_NEAR.to_u64() * LAMP_WATCH_BYTES, .Private)?
+        changes: ichor.gpu.Gpu.new_buffer(dev, LAMP_CHANGES_BYTES, .Private)?
         pairs: upload(dev, tables)?
         pair_first: upload(dev, first)?
         pair_side: upload(dev, PAIR_SIDES)?
@@ -890,6 +927,7 @@ priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, own: bool, width: u32,
     if s.calm[0].width > 1 { for i in 0..2 { s.calm[i] = again(dev, s.calm[i], width, height)? } }
     s.depth = again(dev, s.depth, width, height)?
     s.motion = again(dev, s.motion, width, height)?
+    s.motion_lit = again(dev, s.motion_lit, width, height)?
     s.normal = again(dev, s.normal, width, height)?
     s.roughness = again(dev, s.roughness, width, height)?
     s.diffuse = again(dev, s.diffuse, width, height)?
@@ -948,7 +986,10 @@ priv fn new_cleaner(dev: ichor.gpu.Device, set: Settings, width: u32, height: u3
     if set.oidn { ichor.gpu.Gpu.new_cleaner(dev, width, height, false)? } else { ichor.gpu.Cleaner {} }
 }
 
-priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, shaders: str, declaration: str, blocks: ichor.gpu.Buffer) -> Map<str, ichor.gpu.Pipeline> needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+/// Shaders that are made in one call while something loads.
+priv const AT_ONCE: u64 = 24
+
+priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, shaders: str, declaration: str, blocks: ichor.gpu.Buffer, told: f32 -> ()) -> Map<str, ichor.gpu.Pipeline> needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let language = ichor.gpu.Gpu.language()
     let compiled = ichor.gpu.Gpu.compile(dev, shader_source(shaders, "$language/all.$language", declaration)?)?
     let out: Map<str, ichor.gpu.Pipeline> = Map.new()
@@ -960,8 +1001,17 @@ priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, shaders: str, declara
     if set.learned && !products { for k in NETWORK { names.push(k.clone()) } }
     let looking: Vec<str> = [k.clone() for k in HOLE_KERNELS]
     let plain: Vec<str> = [k.clone() for k in names if !looking.contains(k)]
-    let made = ichor.gpu.Gpu.new_pipelines(dev, compiled, plain)?
-    for i in 0..plain.len() { out.insert(plain[i].clone(), made[i]) }
+    let all = (plain.len() + looking.len()).to_f32()
+    told(0.02)
+    // Those that a backend makes at the same time come in one call, so each call has many of them.
+    let at: u64 = 0
+    while at < plain.len() {
+        let end = std.num.min(at + AT_ONCE, plain.len())
+        let made = ichor.gpu.Gpu.new_pipelines(dev, compiled, plain[at..end])?
+        for i in 0..made.len() { out.insert(plain[at + i].clone(), made[i]) }
+        at = end
+        told(at.to_f32() / all)
+    }
     let made = ichor.gpu.Gpu.new_ray_pipelines(dev, compiled, looking, HOLE_TESTS, blocks, BLOCK_BYTES)?
     for i in 0..looking.len() { out.insert(looking[i].clone(), made[i]) }
     if products {
@@ -979,7 +1029,10 @@ priv fn write_first_state(s: Store) needs { ichor.gpu.Gpu } {
     ichor.gpu.Gpu.write(s.state, 0, state)
 }
 
-pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene.View, move settings: Settings, shaders: str) -> Renderer needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene.View, move settings: Settings, shaders: str) -> Renderer needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } { Renderer.new_told(dev, move world, view_, move settings, shaders, |_| {})? }
+
+/// The same, and calls `told` now and then with how much of the work is done, from 0 to 1.
+pub fn Renderer.new_told(dev: ichor.gpu.Device, move world: World, view_: ichor.scene.View, move settings: Settings, shaders: str, told: f32 -> ()) -> Renderer needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let info = ichor.gpu.Gpu.info(dev)
     settings.upscaler = info.upscaler
     let paints = info.uses.contains("dlss5")
@@ -1018,7 +1071,7 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
         speed: 3.0
         samples: 0
         steps: []
-        kernels: load_kernels(dev, settings, shaders, b.declaration(), blocks)?
+        kernels: load_kernels(dev, settings, shaders, b.declaration(), blocks, told)?
         shaders: shaders.clone()
         denoiser: new_denoiser(dev, settings, width, height)?
         cleaner
@@ -1458,12 +1511,13 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     defer r.written_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
     let width = r.input_width
     let height = r.input_height
-    r.cut = r.camera.eye.distance(r.camera_before.eye) > 3.0 || r.camera.forward.dot(r.camera_before.forward) < 0.5
+    r.cut = std.mem.replace(mut r.jumps, false) || r.camera.eye.distance(r.camera_before.eye) > 3.0 || r.camera.forward.dot(r.camera_before.forward) < 0.5
     r.steady = if r.reset || light_differs(r.look, r.look_before) { 0 } else { std.num.min(r.steady + 1, CACHE_LONGEST) }
     r.relight = light_jumps(r.look, r.look_before)
     r.look_before = r.look
     let aspect = r.settings.width.to_f32() / r.settings.height.to_f32()
     let bending = r.world.settle_figures(r.camera, aspect, r.settings.height.to_f32())
+    r.stirred = if bending.lights_move { STIRRED_FOR } else if r.stirred > 0 { r.stirred - 1 } else { 0 }
     r.make_due(r.averaging)?
     let fresh = r.clouds_are_old()
     r.aim_clouds(seconds, fresh)
@@ -1504,6 +1558,8 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     if r.look.sun_height > DUSK && r.world.pane_ways.len() > 0 { lamps.push(task("catch_thrown_sun", width, height)) }
     let groups: Vec<Vec<Task>> = []
     if r.resized { groups.push([task("forget_pixels", width * height, 1)]) }
+    // The light cache goes by which lamps changed.
+    if r.world.lamps_near > 0 { groups.push([task("watch_lamps", r.world.lamps_near, 1)]) }
     groups.append_move([
         move begins
         [task("primary", width, height)]
@@ -1512,7 +1568,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         move finds
         [task_list("explore_paths", LIST_EXPLORE), task("cover_fog", width, height)]
         if plumes > 0 { [task_list("look_before", LIST_LOOK), task("draw_plumes", width, height)] } else { [task_list("look_before", LIST_LOOK)] }
-        [task("reuse_before", width, height)]
+        [task_with("reuse_before", if r.stirred > 0 { 1 } else { 0 }, width, height)]
         [task("share_paths", width, height)]
         [task_list("look_shared", LIST_SHARE)]
         [task("merge_paths", width, height)]
@@ -1696,7 +1752,7 @@ priv fn Renderer.denoise(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
     ichor.gpu.Gpu.denoise(w.cmd, r.dev, r.denoiser, ichor.gpu.DenoiseFrame {
         color: s
         depth: r.store.depth
-        motion: r.store.motion
+        motion: if r.stirred > 0 { r.store.motion_lit } else { r.store.motion }
         normal: r.store.normal
         roughness: r.store.roughness
         diffuse_albedo: r.store.diffuse
@@ -1939,11 +1995,18 @@ pub fn Renderer.source(r: Renderer, language: str) -> str needs { std.sys.Fs } f
     shader_source(r.shaders, "$language/all.$language", b.declaration())?
 }
 
+/// The sources of all shaders that a card can ask for, for one that compiles them ahead of time.
+pub fn Renderer.all_sources(r: Renderer, language: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let b = Block.new(true)
+    write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, Moment { look: r.look, camera: r.camera, camera_before: r.camera, frame: 0, samples: 0, reset: true, relight: true, resized: false, seconds: 0.0, time: r.time, blown: r.blown, cache_memory: 1, tune: r.tune, sky: r.clouds, drift: r.drift() })
+    [shader_source(r.shaders, "$language/all.$language", b.declaration())?, shader_source(r.shaders, "$language/matrices.$language", b.declaration())?, bake_source(r.shaders, language)?]
+}
+
 /// Shows another scene from the next frame on, seen from where the camera is. This is quick for one that has most of its pictures
 /// and of what stands still from the scene before, which goes on when the new one can't be loaded.
 pub fn Renderer.change_scene(mut r: Renderer, move s: ichor.scene.Scene) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
     r.land(0)?
-    let new = World.load_after(r.dev, move s, r.settings.texture_limit, r.shaders, r.world.kept)?
+    let new = World.load_after(r.dev, move s, r.settings.texture_limit, r.shaders, r.world.kept, |_| {})?
     let old = std.mem.replace(mut r.world, move new)
     old.free(r.dev, r.world.kept)
     r.forget()
@@ -1954,7 +2017,7 @@ pub fn Renderer.change_scene(mut r: Renderer, move s: ichor.scene.Scene) needs {
 pub fn Renderer.reload(mut r: Renderer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let b = Block.new(true)
     write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, Moment { look: r.look, camera: r.camera, camera_before: r.camera, frame: 0, samples: 0, reset: true, relight: true, resized: false, seconds: 0.0, time: r.time, blown: r.blown, cache_memory: 1, tune: r.tune, sky: r.clouds, drift: r.drift() })
-    r.kernels = load_kernels(r.dev, r.settings, r.shaders, b.declaration(), r.blocks)?
+    r.kernels = load_kernels(r.dev, r.settings, r.shaders, b.declaration(), r.blocks, |_| {})?
     r.sky_of = .None
     r.baked = false
     r.forget()

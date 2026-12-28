@@ -456,8 +456,23 @@ priv fn Land.lay_grid(mut l: Land) {
     for x in outer { l.lines.push(x) }
     let n = l.lines.len()
     let ys: Vec<f32> = Vec.with_capacity(n * n)
-    for z in l.lines { for x in l.lines { ys.push(l.at(x, z).y) } }
+    for z in l.lines { for x in l.lines { ys.push(l.at(x, z).y - (if l.is_clear(x, z, 0.0) { BELOW_FLOORS } else { 0.0 })) } }
     l.ys = ys
+}
+
+/// Meters that the ground is lower in rooms, whose floors are at its height.
+const BELOW_FLOORS: f32 = 0.03
+
+/// Whether a place is in one of the boxes that are kept clear, or within `more` meters of one.
+fn Land.is_clear(l: Land, x: f32, z: f32, more: f32) -> bool {
+    let c = l.def.clear
+    for k in 0..c.len() / 5 {
+        let (u, v, turn) = (x - c[k * 5].to_f32(), z - c[k * 5 + 1].to_f32(), c[k * 5 + 4].to_f32())
+        if u.abs() + v.abs() > 60.0 { continue }
+        let (p, q) = (std.f32.cos(turn), std.f32.sin(turn))
+        if (u * p + v * q).abs() < c[k * 5 + 2].to_f32() + more && (v * p - u * q).abs() < c[k * 5 + 3].to_f32() + more { return true }
+    }
+    false
 }
 
 /// The line of the grid at or before a place.

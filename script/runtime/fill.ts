@@ -49,6 +49,8 @@ export interface Placed {
   readonly area: string | null
   /** The thing or surface that it stands on. */
   readonly on: string | null
+  /** Whether the place says where its front looks, for what stands on something. It is used from there. */
+  readonly faces?: boolean
   /** The height at which things on it stand. */
   readonly top: number
   /** Whether it has a wall at its back. */
@@ -736,7 +738,7 @@ class Filler {
     const tight = { ...TRY, loose: false, narrow: true }
     for (const how of [TRY, { ...TRY, loose: false }, ...(t.facts.person && !t.where.patrol ? [tight] : []), ...(t.facts.person && runs ? [{ ...tight, doors: true, passes: true }] : [])]) {
       const got = this.one(t, w, how)
-      if (got) return got
+      if (got) return got.on !== null && w.facing !== undefined ? { ...got, faces: true } : got
     }
     return null
   }
