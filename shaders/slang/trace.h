@@ -26,8 +26,12 @@ bool query_solid(FRAME, RayDesc r, uint mask, uint flags, OUT(Hit) h) {
     return hit_of(F, q, h);
 }
 
-// The query stops at each triangle that is not opaque, for a look at its texture.
+// The query stops at each triangle that is not opaque, for a look at its texture. With micromaps it stops only where they leave
+// that open. NVIDIA's driver ignores them in shaders that do not declare the capability.
 bool query_holes(FRAME, RayDesc r, uint mask, uint flags, bool light, OUT(Hit) h) {
+#ifdef MICROMAPS
+    spirv_asm { OpCapability RayTracingOpacityMicromapEXT; OpExtension "SPV_EXT_opacity_micromap"; };
+#endif
     RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
     q.TraceRayInline(F.accel, flags, mask, r);
     while (q.Proceed()) {

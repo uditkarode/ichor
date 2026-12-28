@@ -326,6 +326,8 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
 
     fn new_ray_pipelines(dev: ichor.gpu.Device, shaders: ichor.gpu.Shaders, entries: [str], tests: [str], frames: ichor.gpu.Buffer, frame_bytes: u64) -> Vec<ichor.gpu.Pipeline> fails { ichor.gpu.GpuError } { [new_ray_pipeline(dev, shaders, e, tests, frames, frame_bytes)? for e in entries] }
 
+    fn new_hole_map(dev: ichor.gpu.Device, parts: ichor.gpu.Buffer, split: [(u32, u32)], triangles: [u32]) -> ichor.gpu.HoleMap fails { ichor.gpu.GpuError } { ichor.gpu.HoleMap {} }
+
     fn build_meshes(dev: ichor.gpu.Device, geometries: [ichor.gpu.TriangleGeometry], parts: [u32]) -> Vec<ichor.gpu.Accel> fails { ichor.gpu.GpuError } {
         let out: Vec<ichor.gpu.Accel> = Vec.with_capacity(parts.len())
         let descriptors: Vec<Obj> = []

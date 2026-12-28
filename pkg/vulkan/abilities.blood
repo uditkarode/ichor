@@ -5,7 +5,7 @@ namespace ichor.vulkan
 @repr(C) @derive(Copy) struct Abilities {
     /// The driver says how far the card came when it stops.
     checkpoints: bool = false
-    /// The card itself skips the holes of leaves and hair.
+    /// The card itself skips the holes of leaves.
     micromaps: bool = false
     /// Products of whole matrices, for the network of the denoiser. The threads of a group share matrices of many sizes.
     matrices: bool = false

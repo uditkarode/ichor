@@ -100,7 +100,19 @@ pub struct Info {
     /// Twelve floats for each transform: the x, y and z axes and the translation. Applied while building.
     pub transforms: Buffer = Buffer {}
     pub transform: u32 = 0
+    /// For triangles that are not opaque: where they begin in a map of their holes, if there is one.
+    pub holes: HoleMap = HoleMap {}
+    pub first_hole: u32 = 0
 }
+
+/// For triangles with holes, which of their parts rays pass and which they stop at, so that a shader only has to look at the
+/// others. This is for backends that list "micromaps" in `Info.uses`.
+@derive(Copy, Eq) pub struct HoleMap { pub raw: u64 = 0 }
+
+/// All of a triangle in a `HoleMap`: rays pass it, stop at it, or ask a shader.
+pub const HOLE_OPEN: u32 = 0xffff_ffff
+pub const HOLE_SOLID: u32 = 0xffff_fffe
+pub const HOLE_ASK: u32 = 0xffff_fffd
 
 @derive(Copy) pub struct DenoiserDesc {
     pub input_width: u32
@@ -216,6 +228,10 @@ pub service Gpu {
     /// `frame_bytes`.
     fn new_ray_pipelines(dev: Device, shaders: Shaders, entries: [str], tests: [str], frames: Buffer, frame_bytes: u64) -> Vec<Pipeline> fails { GpuError }
 
+    /// `parts` has two bits for each part of a triangle: 0 where rays pass, 1 where they stop and 2 where they ask. `split` says
+    /// in which word of it a triangle begins, and how often that is split into four. The parts follow each other as in Vulkan
+    /// and Direct3D 12. `triangles` holds places in `split`, or `HOLE_OPEN` and the like.
+    fn new_hole_map(dev: Device, parts: Buffer, split: [(u32, u32)], triangles: [u32]) -> HoleMap fails { GpuError }
     /// Builds one structure for each entry of `parts`, which says how many of `geometries` belong to it.
     fn build_meshes(dev: Device, geometries: [TriangleGeometry], parts: [u32]) -> Vec<Accel> fails { GpuError }
     /// One structure over triangles whose vertices change, as they are now.

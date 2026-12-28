@@ -1,0 +1,148 @@
+/// Which parts of triangles with holes rays pass and stop at, found out once for graphics cards that skip holes by themselves.
+namespace ichor.render
+
+/// Triangles are split into four until a part covers about this many texels, up to so many times.
+priv const TEXELS_OF_PART: f32 = 8.0
+priv const SPLITS_AT_MOST: u32 = 8
+/// Rays look at a smaller mip each time that their way doubles, from one meter on. So many mips have to agree on a part.
+priv const MIPS_THAT_AGREE: u32 = 5
+/// Words for the parts of all triangles, 16 to a word.
+priv const MOST_PART_WORDS: u64 = 16777216
+/// Words that one dispatch fills.
+priv const WORDS_AT_ONCE: u64 = 1048576
+
+/// The map, and where in it the triangles of each mesh begin that it has.
+struct Holes { map: ichor.gpu.HoleMap = ichor.gpu.HoleMap {}, first: Map<u32, u32> = Map.new() }
+
+/// The texture coordinates of a triangle's corners, as bits, and its material.
+@derive(Copy, Eq, Hash) priv struct Cut { u0: u32, v0: u32, u1: u32, v1: u32, u2: u32, v2: u32, material: u32 }
+
+/// The texels that it covers, out of so many.
+priv fn Cut.texels(l: Cut, size: f32) -> f32 {
+    let e1 = (f32.from_bits(l.u1) - f32.from_bits(l.u0), f32.from_bits(l.v1) - f32.from_bits(l.v0))
+    let e2 = (f32.from_bits(l.u2) - f32.from_bits(l.u0), f32.from_bits(l.v2) - f32.from_bits(l.v0))
+    0.5 * size * (e1.0 * e2.1 - e1.1 * e2.0).abs()
+}
+
+/// How often a triangle is split that covers so many texels.
+priv fn splits_for(texels: f32, wanted: f32) -> u32 {
+    let n: u32 = 0
+    let left = texels
+    while left > wanted && n < SPLITS_AT_MOST {
+        left /= 4.0
+        n += 1
+    }
+    n
+}
+
+/// The words of a triangle that is split so often.
+priv fn part_words(splits: u32) -> u64 { if splits > 2 { 1u64 << (2 * splits - 4) } else { 1 } }
+
+/// Triangles of all meshes with holes. Those that look the same count once.
+fn find_holes(dev: ichor.gpu.Device, bake: ichor.gpu.Shaders, s: ichor.scene.Scene, list: [ichor.gpu.Texture], textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer) -> Holes needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let first: Map<u32, u32> = Map.new()
+    let of: Vec<u32> = []
+    let cuts: Map<Cut, u32> = Map.new()
+    let texels: Vec<f32> = []
+    for m in 0..s.meshes.len() {
+        let mesh = s.meshes[m]
+        let material = s.materials[mesh.material.to_u64()]
+        if !Kind.has_holes(kind_of(s, mesh)) || material.flags & ichor.scene.MATERIAL_HAIR != 0 { continue }
+        first.insert(m.to_u32(), of.len().to_u32())
+        let texture = material.base_texture
+        let size: f32 = if texture == ichor.scene.NO_TEXTURE { 0.0 } else { list[texture.to_u64()].width.to_f32() * list[texture.to_u64()].height.to_f32() }
+        for t in 0..mesh.triangles.to_u64() {
+            let i = mesh.first_index.to_u64() + t * 3
+            let at = [(s.indices[i + k] + mesh.first_vertex).to_u64() * ichor.scene.ATTRIBUTE_WORDS + 2 for k in 0..3u64]
+            let cut = Cut { u0: s.attributes[at[0]], v0: s.attributes[at[0] + 1], u1: s.attributes[at[1]], v1: s.attributes[at[1] + 1], u2: s.attributes[at[2]], v2: s.attributes[at[2] + 1], material: mesh.material }
+            let n = cuts.lookup(cut) ?? cuts.len().to_u32()
+            if n.to_u64() == cuts.len() {
+                texels.push(cut.texels(size))
+                cuts.insert(cut, n)
+            }
+            of.push(n)
+        }
+    }
+    if of.len() == 0 { return Holes {} }
+
+    // Larger parts, until all fit.
+    let wanted = TEXELS_OF_PART
+    let words: u64 = 0
+    while true {
+        words = 0
+        for t in texels { words += part_words(splits_for(t, wanted)) }
+        if words <= MOST_PART_WORDS { break }
+        wanted *= 2.0
+    }
+
+    // Triangles that are split equally often follow each other.
+    let place: Vec<(u32, u32)> = std.Vec.filled(texels.len(), (0u32, 0u32))
+    let turn: Vec<u32> = std.Vec.filled(texels.len(), 0u32)
+    let work: Vec<u32> = Vec.with_capacity(texels.len() * WORK_WORDS)
+    let runs: Vec<(u32, u32, u32, u32)> = []
+    let at: u64 = 0
+    let done: u32 = 0
+    for splits in 0..SPLITS_AT_MOST + 1 {
+        let start = done
+        for n in 0..texels.len() {
+            if splits_for(texels[n], wanted) != splits { continue }
+            let l = cuts.keys_view()[n]
+            for x in [l.u0, l.v0, l.u1, l.v1, l.u2, l.v2, l.material, 0] { work.push(x) }
+            place[n] = ((at + (done - start).to_u64() * part_words(splits)).to_u32(), splits)
+            turn[n] = done
+            done += 1
+        }
+        // One dispatch takes whole triangles.
+        let most = std.num.max(WORDS_AT_ONCE / part_words(splits), 1).to_u32()
+        let from_ = start
+        while from_ < done {
+            let count = std.num.min(done - from_, most)
+            runs.push((from_, splits, (at + (from_ - start).to_u64() * part_words(splits)).to_u32(), count * part_words(splits).to_u32()))
+            from_ += count
+        }
+        at += (done - start).to_u64() * part_words(splits)
+    }
+
+    let kernel = ichor.gpu.Gpu.new_pipelines(dev, bake, ["bake_holes"])?[0]
+    let parts = ichor.gpu.Gpu.new_buffer(dev, words * 4, .Private)?
+    let found = ichor.gpu.Gpu.new_buffer(dev, texels.len() * 4, .Host)?
+    let works = upload(dev, work)?
+    let b = Block.new(false)
+    write_bake_block(mut b, textures, materials, works, found, parts)
+    let block = upload(dev, b.view_words())?
+    let cmd = ichor.gpu.Gpu.begin(dev)
+    let pass = ichor.gpu.Gpu.begin_pass(cmd, dev, "bake_holes", ichor.gpu.TIMER_SLOTS)
+    for r in runs { ichor.gpu.Gpu.dispatch(pass, kernel, block, 0, [r.0, r.1, r.2, MIPS_THAT_AGREE], r.3, 1) }
+    ichor.gpu.Gpu.end_pass(pass, dev)
+    ichor.gpu.Gpu.commit(cmd)
+    ichor.gpu.Gpu.wait(cmd)?
+    ichor.gpu.Gpu.release(cmd)
+    let states: Vec<u32> = std.Vec.filled(texels.len(), 0u32)
+    ichor.gpu.Gpu.read(found, 0, mut states)
+
+    // Those whose parts are all the same need no parts.
+    let split: Vec<(u32, u32)> = []
+    let index: Vec<u32> = Vec.with_capacity(texels.len())
+    for n in 0..texels.len() {
+        index.push(match states[turn[n].to_u64()] {
+            1 => ichor.gpu.HOLE_OPEN
+            2 => ichor.gpu.HOLE_SOLID
+            4 => ichor.gpu.HOLE_ASK
+            _ => {
+                split.push(place[n])
+                (split.len() - 1).to_u32()
+            }
+        })
+    }
+    let map = ichor.gpu.Gpu.new_hole_map(dev, parts, split, [index[n.to_u64()] for n in of])?
+    for x in [parts, found, works, block] { ichor.gpu.Gpu.free_buffer(dev, x) }
+    Holes { map, first }
+}
+
+test "a triangle is split until its parts are small" {
+    assert splits_for(0.0, 8.0) == 0
+    assert splits_for(8.0, 8.0) == 0
+    assert splits_for(9.0, 8.0) == 1
+    assert splits_for(1.0e30, 8.0) == SPLITS_AT_MOST
+    assert part_words(0) == 1 && part_words(2) == 1 && part_words(3) == 4 && part_words(5) == 64
+}

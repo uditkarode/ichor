@@ -47,6 +47,8 @@ priv const PLACE_INSTANCES: str = """
     }
     """
 
+/// The most that a plan takes on a desk for each geometry, and for itself.
+priv const PLAN_BYTES: u64 = 512
 /// What the sizes of a structure depend on, and what builds it.
 @derive(Copy) priv struct Plan { build: u64, ranges: u64, sizes: AccelSizes }
 
@@ -114,10 +116,11 @@ fn State.build(s: State, mut d: Desk, commands: u64, p: Plan, t: Tree, scratch: 
     s.barrier(mut d, commands)
 }
 
-priv fn mesh_geometry(g: ichor.gpu.TriangleGeometry, transform: u64) -> TriangleGeometryInfo {
+priv fn mesh_geometry(g: ichor.gpu.TriangleGeometry, transform: u64, next: u64) -> TriangleGeometryInfo {
     let from_ = g.first_vertex.to_u64() * 12
     TriangleGeometryInfo {
         triangles: TriangleData {
+            next
             vertices: g.positions.address + from_
             last_vertex: ((g.positions.size - from_) / 12 - 1).to_u32()
             indices: g.indices.address + g.first_index.to_u64() * 4
@@ -134,7 +137,7 @@ fn State.plan_mesh(s: State, mut d: Desk, flags: u32, geometries: [ichor.gpu.Tri
     let triangles: Vec<u32> = []
     for i in 0..geometries.len() {
         let g = geometries[i]
-        store(at + i * size, mesh_geometry(g, if g.transforms.raw == 0 { 0 } else { transforms + i * 48 }))
+        store(at + i * size, mesh_geometry(g, if g.transforms.raw == 0 { 0 } else { transforms + i * 48 }, holes_of(mut d, g)))
         triangles.push(g.triangles)
     }
     s.plan(mut d, MESH, flags, at, triangles)

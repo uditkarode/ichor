@@ -18,6 +18,7 @@
 #include "core/hair.h"
 #include "core/brdf.h"
 #include "core/fine.h"
+#include "core/holes.h"
 #include "core/scene.h"
 #include "core/lights.h"
 #include "slang/trace.h"

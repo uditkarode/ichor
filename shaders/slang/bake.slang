@@ -2,3 +2,5 @@
 #include "core/types.h"
 #include "frame"
 #include "passes/cutouts.h"
+#include "core/holes.h"
+#include "slang/micromaps.h"

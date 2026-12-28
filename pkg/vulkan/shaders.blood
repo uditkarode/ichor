@@ -27,10 +27,10 @@ priv fn spirv(source: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fail
     }
 }
 
-/// A shader module.
+/// A shader module. `MICROMAPS` is defined in its source where the card has them.
 fn State.compile(s: State, source: str) -> u64 needs { Sys, Call, std.Unsafe, std.sys.Fs, std.sys.Process } fails { ichor.gpu.GpuError } {
     let d = s.desk()
-    let bytes = spirv(source)?
+    let bytes = spirv(if s.has.micromaps { "#define MICROMAPS\n$source" } else { source })?
     let code = Sys.allocate(1, bytes.len())
     let _ = Sys.put_bytes(code, bytes, bytes.len())
     let out = d.result()

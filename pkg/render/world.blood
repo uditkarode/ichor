@@ -285,7 +285,7 @@ priv fn Kind.mask(k: Kind) -> u32 {
     }
 }
 
-priv fn Kind.has_holes(k: Kind) -> bool { k == .Holes || k == .Decal }
+fn Kind.has_holes(k: Kind) -> bool { k == .Holes || k == .Decal }
 
 priv fn kind_of(s: ichor.scene.Scene, mesh: ichor.scene.Mesh) -> Kind {
     let m = s.materials[mesh.material.to_u64()]
@@ -529,9 +529,10 @@ pub fn World.settle(mut w: World, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, tur
 }
 
 /// The triangles of a mesh in its own space.
-priv fn own_geometry(s: ichor.scene.Scene, m: u32, positions: ichor.gpu.Buffer, indices: ichor.gpu.Buffer) -> ichor.gpu.TriangleGeometry {
+priv fn own_geometry(s: ichor.scene.Scene, m: u32, positions: ichor.gpu.Buffer, indices: ichor.gpu.Buffer, holes: Holes) -> ichor.gpu.TriangleGeometry {
     let mesh = s.meshes[m.to_u64()]
-    ichor.gpu.TriangleGeometry { positions, first_vertex: mesh.first_vertex, indices, first_index: mesh.first_index, triangles: mesh.triangles, opaque: !kind_of(s, mesh).has_holes() }
+    let g = ichor.gpu.TriangleGeometry { positions, first_vertex: mesh.first_vertex, indices, first_index: mesh.first_index, triangles: mesh.triangles, opaque: !kind_of(s, mesh).has_holes() }
+    if holes.first.lookup(m) is .Some(first_hole) { ichor.gpu.TriangleGeometry { holes: holes.map, first_hole, ..g } } else { g }
 }
 
 pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limit: u32, shaders: str) -> World needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed, ichor.scene.BadFile } {
@@ -770,26 +771,17 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         facet_counts.push(triangles)
         facet_total += triangles
     }
+    let holes = if ichor.gpu.Gpu.info(dev).uses.contains("micromaps") { find_holes(dev, bake, s, list, textures, materials)? } else { Holes {} }
     let transform_buffer = ichor.gpu.Gpu.new_buffer(dev, transforms.len() * 4, .Host)?
     ichor.gpu.Gpu.write(transform_buffer, 0, transforms)
     let geometries: Vec<ichor.gpu.TriangleGeometry> = Vec.with_capacity(order.len())
     for n in 0..first_mover {
-        let mesh = s.meshes[s.instances[order[n]].mesh.to_u64()]
-        geometries.push(ichor.gpu.TriangleGeometry {
-            positions
-            first_vertex: mesh.first_vertex
-            indices
-            first_index: mesh.first_index
-            triangles: mesh.triangles
-            opaque: !kind_of(s, mesh).has_holes()
-            transforms: transform_buffer
-            transform: n.to_u32()
-        })
+        geometries.push(ichor.gpu.TriangleGeometry { transforms: transform_buffer, transform: n.to_u32(), ..own_geometry(s, s.instances[order[n]].mesh, positions, indices, holes) })
     }
-    for list in moving_meshes { for m in list { geometries.push(own_geometry(s, m, positions, indices)) } }
+    for list in moving_meshes { for m in list { geometries.push(own_geometry(s, m, positions, indices, holes)) } }
     let meshes = ichor.gpu.Gpu.build_meshes(dev, geometries, parts)?
     for n in 0..soft_parts.len() {
-        let list = [own_geometry(s, m, positions, indices) for m in soft_parts[n]]
+        let list = [own_geometry(s, m, positions, indices, holes) for m in soft_parts[n]]
         let a = ichor.gpu.Gpu.new_bending_mesh(dev, list)?
         if n < first_level_part { leafy[n].mesh = a } else {
             levels[level_of[n - first_level_part]].meshes.push(a)

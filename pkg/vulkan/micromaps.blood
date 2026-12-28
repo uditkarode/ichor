@@ -1,0 +1,96 @@
+/// Opacity micromaps, with which the card itself skips the holes of leaves: `VK_EXT_opacity_micromap`. Ray queries read them in
+/// shaders that declare the capability, as `shaders/slang/trace.h` does.
+namespace ichor.vulkan
+
+/// No triangle is split more often.
+priv const SPLITS: u64 = 12
+/// In place of how often a triangle is split, for one without parts.
+priv const WHOLE: u8 = 255
+priv const MICROMAP_INPUT: u32 = 0x80_0000
+priv const MICROMAP_STORAGE: u32 = 0x100_0000
+
+/// `format` 2 has two bits for each part, which can also say that a shader has to look.
+@repr(C) @derive(Copy) priv struct SplitCount { count: u32, splits: u32, format: u32 = 2 }
+@repr(C) @derive(Copy) priv struct SplitTriangle { at: u32, splits: u16, format: u16 = 2 }
+@repr(C) @derive(Copy) priv struct MicromapInfo { kind: u32 = 1000396007, next: u64 = 0, flags: u32 = 0, buffer: u64, at: u64 = 0, size: u64, what: u32 = 0, address: u64 = 0 }
+@repr(C) @derive(Copy) priv struct MicromapSizes { kind: u32 = 1000396008, next: u64 = 0, map: u64 = 0, scratch: u64 = 0, discardable: u32 = 0 }
+/// Flag 1 makes rays fast.
+@repr(C) @derive(Copy) priv struct MicromapBuild {
+    kind: u32 = 1000396000, next: u64 = 0, what: u32 = 0, flags: u32 = 1, mode: u32 = 0, to: u64 = 0, count_count: u32, counts: u64, pointers: u64 = 0
+    parts: u64 = 0, scratch: u64 = 0, triangles: u64 = 0, stride: u64 = 8
+}
+/// Follows the triangles of a geometry.
+@repr(C) @derive(Copy) priv struct GeometryMicromap { kind: u32 = 1000396009, next: u64 = 0, index_type: u32 = 1, indices: u64, stride: u64 = 4, base: u32 = 0, count_count: u32, counts: u64, pointers: u64 = 0, micromap: u64 }
+
+/// `HoleMap.raw` is its address. `indices` is where the card finds the place of each triangle, and `splits` holds a byte for
+/// each that says how often it is split.
+@repr(C) @derive(Copy) priv struct Micromap { micromap: u64 = 0, indices: u64, splits: u64 }
+
+/// How many triangles are split how often, out of a list of bytes. Returns the address and the length of what Vulkan wants to know.
+priv fn count_splits(mut d: Desk, splits: u64, triangles: u64) -> (u64, u32) needs { std.Unsafe } {
+    let counts: [u32; 256] = [0; 256]
+    for i in 0..triangles {
+        let n = load<u8>(splits + i).to_u64()
+        counts[n] += 1
+    }
+    let list = d.room(0, 4)
+    let used: u32 = 0
+    for n in 0..SPLITS + 1 {
+        if counts[n] == 0 { continue }
+        let _ = d.put(SplitCount { count: counts[n], splits: n.to_u32() })
+        used += 1
+    }
+    (list, used)
+}
+
+fn State.new_micromap(s: State, parts: ichor.gpu.Buffer, split: [(u32, u32)], triangles: [u32]) -> Micromap needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    let d = s.desk()
+    let indices = s.buffer(mut d, triangles.len() * 4, [FOR_HOST | IN_CARD, FOR_HOST], BUFFER_USES)?
+    let _ = Sys.put_words(indices.mapped, triangles, triangles.len() * 4)
+    let out = Micromap { indices: indices.address, splits: Sys.allocate(triangles.len(), 1) }
+    for i in 0..triangles.len() { store(out.splits + i, if triangles[i] >= ichor.gpu.HOLE_ASK { WHOLE } else { split[triangles[i].to_u64()].1.to_u8() }) }
+    if split.len() == 0 { return out }
+
+    let input = BUFFER_USES | MICROMAP_INPUT
+    let data = s.buffer(mut d, parts.size + SCRATCH_ALIGN, [IN_CARD, 0], input)?
+    let list = s.buffer(mut d, split.len() * 8 + SCRATCH_ALIGN, [FOR_HOST], input)?
+    let data_at = aligned(data.address)
+    let list_at = aligned(list.address)
+    let bytes = Sys.allocate(split.len(), 1)
+    for i in 0..split.len() {
+        store(list.mapped + (list_at - list.address) + i * 8, SplitTriangle { at: split[i].0 * 4, splits: split[i].1.to_u16() })
+        store(bytes + i, split[i].1.to_u8())
+    }
+    let (counts, count_count) = count_splits(mut d, bytes, split.len())
+    Sys.free(bytes)
+    let build = MicromapBuild { count_count, counts }
+    let sizes_at = d.put(MicromapSizes {})
+    let _ = Call.c4(s.calls.micromap_sizes, s.device, 1, d.put(build), sizes_at)
+    let sizes: MicromapSizes = load(sizes_at)
+    let room = s.buffer(mut d, sizes.map, [IN_CARD, 0], BUFFER_USES | MICROMAP_STORAGE)?
+    let scratch = s.buffer(mut d, sizes.scratch + SCRATCH_ALIGN, [IN_CARD, 0], BUFFER_USES)?
+    let made = d.result()
+    check(Call.c4(s.calls.new_micromap, s.device, d.put(MicromapInfo { buffer: room.buffer, size: sizes.map }), 0, made), "a micromap")?
+    out.micromap = load(made)
+
+    let commands = s.uploads(mut d)
+    let from_: Held = load(parts.raw)
+    let _ = Call.c5(s.calls.copy, commands, from_.buffer, data.buffer, 1, d.put(BufferPart { from_: 0, to: data_at - data.address, size: parts.size }))
+    s.barrier(mut d, commands)
+    let _ = Call.c3(s.calls.build_micromaps, commands, 1, d.put(MicromapBuild { to: out.micromap, parts: data_at, scratch: aligned(scratch.address), triangles: list_at, ..build }))
+    s.barrier(mut d, commands)
+    s.flush(mut d)
+    let m: Moving = load(s.moving)
+    check(m.trouble, "a micromap")?
+    for b in [data, list, scratch] { s.drop_buffer(b) }
+    out
+}
+
+/// What follows the triangles of a geometry: its part of a map, or nothing.
+priv fn holes_of(mut d: Desk, g: ichor.gpu.TriangleGeometry) -> u64 needs { std.Unsafe } {
+    if g.holes.raw == 0 { return 0 }
+    let m: Micromap = load(g.holes.raw)
+    let first = g.first_hole.to_u64()
+    let (counts, count_count) = count_splits(mut d, m.splits + first, g.triangles.to_u64())
+    d.put(GeometryMicromap { indices: m.indices + first * 4, count_count, counts, micromap: m.micromap })
+}
