@@ -419,7 +419,7 @@ const CHANGES: [str; 13] = ["replay", "set", "undo", "go", "look", "walk", "thro
 test "what changes the world is a command" { for c in CHANGES { assert commands().any(|x| x.name == c) } }
 
 /// Runs a command and returns its answer, without a line break.
-pub fn Session.run(mut s: Session, line: str) -> str needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } {
+pub fn Session.run(mut s: Session, line: str) -> str needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process } {
     let w = words_of(line)
     let j = std.json.Writer.new()
     j.begin_object()
@@ -493,7 +493,7 @@ fn Session.put_state(s: Session, mut j: std.json.Writer) {
     j.field_f64("gpu_ms", round_to(s.gpu_ms, 100.0))
 }
 
-priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, std.Malformed, image.Error } {
+priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, std.Malformed, image.Error } {
     match w.command {
         "help" => if w.plain.len() > 0 { explain(w.plain[0], mut j)? } else { put_names(mut j, "commands", ["${c.name}: ${c.what}" for c in commands()]) }
         "state" => {
@@ -796,10 +796,14 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             try { j.field_raw("shown", now)? } catch { std.json.Bad { .. } => {} }
         }
         "click" => {
-            let _ = s.ask_play("engine_click", w.plain[0])?
+            s.click(w.plain[0])?
             s.run_on(1, 1.0 / 60.0)?
         }
         "replay" => s.replay(w, mut j)?
+        "mark" => {
+            let n = s.mark("")?
+            j.field_u64("mark", n ?? 0)
+        }
         "reload" => s.r.reload()?
         "source" => {
             let language = w.text("language") ?? "metal"
@@ -862,8 +866,8 @@ fn Session.frames_in(s: Session, seconds: f32) -> u64 fails { Refused } {
     std.f32.round(seconds * 60.0).to_u64()
 }
 
-/// Saves a picture, `wide` pixels wide when that is smaller than it is. Returns its size.
-fn save_png(path: str, width: u32, height: u32, pixels: [u32], wide: u64) -> (u32, u32) needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
+/// The red, green, blue and cover of each pixel, one byte each.
+fn bytes_of(pixels: [u32]) -> Vec<u8> {
     let bytes: Vec<u8> = Vec.with_capacity(pixels.len() * 4)
     for p in pixels {
         bytes.push(p.to_u8())
@@ -871,6 +875,12 @@ fn save_png(path: str, width: u32, height: u32, pixels: [u32], wide: u64) -> (u3
         bytes.push((p >> 16).to_u8())
         bytes.push(255)
     }
+    bytes
+}
+
+/// Saves a picture, `wide` pixels wide when that is smaller than it is. Returns its size.
+fn save_png(path: str, width: u32, height: u32, pixels: [u32], wide: u64) -> (u32, u32) needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
+    let bytes = bytes_of(pixels)
     let folder = std.path.parent(path) ?? ""
     if folder != "" { std.sys.Fs.make_dir_all(folder)? }
     let full = image.Image { w: width, h: height, pixels: move bytes }

@@ -4,7 +4,7 @@ namespace ichor
 pub struct Play {
     priv game: ichor.game.Game
     pub stage: ichor.game.Stage
-    priv folders: ichor.game.Folders
+    pub folders: ichor.game.Folders
     priv library: str
     pub place: str
     /// How the scripts told the scene and the things of the place. The world is made of these.
@@ -13,8 +13,14 @@ pub struct Play {
     /// What the files of the game were like when they were read, and when they were last looked at.
     priv stamp: u64
     priv looked: u64 = 0
-    /// Whether a test is played again.
-    priv replays: bool = false
+    /// Where the inputs of the next steps come from, and all that were since the place began.
+    pub source: Source = .Player
+    pub played: Played = Played {}
+    /// The inputs that play again, and which one is next.
+    pub again: Vec<str> = []
+    pub again_at: u64 = 0
+    /// The key that someone pressed to mark the moment.
+    pub marking: Option<str> = .None
     /// Keys that went down since the last step, how far the mouse went, and how far its wheel turned.
     priv tapped: Vec<str> = []
     priv mouse: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }
@@ -182,7 +188,9 @@ priv fn role_of(p: ichor.game.Role) -> ichor.scene.Placed {
 }
 
 /// Begins the place that is loaded, anew or with the state in `how`.
-priv fn Session.begin_play(mut s: Session, how: str) needs { ichor.script.Js, std.sys.Fs } fails { ichor.game.Wrong, ichor.motion.MotionError } {
+fn Session.begin_play(mut s: Session, how: str) needs { ichor.script.Js, std.sys.Fs } fails { ichor.game.Wrong, ichor.motion.MotionError } {
+    s.plays[0].played.how = how.clone()
+    s.plays[0].played.lines = []
     let answer = s.plays[0].ask(mut s.motion, "engine_begin", how)?
     s.hear_out(answer)
     if s.player.body is .Some(_) { s.set_behind(answer.contains("\"behind\":true"))? }
@@ -266,6 +274,7 @@ priv fn Session.go_to(mut s: Session, place: str) needs { ichor.gpu.Gpu, ichor.s
     try {
         let now = s.plays[0].ask(mut s.motion, "engine_save", "")?
         let _ = s.plays[0].ask(mut s.motion, "engine_bring", now)?
+        s.plays[0].played.brought = now
         let made = make_place(mut s.plays[0].game, s.plays[0].folders.clone(), s.plays[0].library.clone(), place)?
         s.show_place(move made, place)?
         s.begin_play("{\"seed\":1}")?
@@ -290,11 +299,15 @@ priv fn Play.tell_once(mut p: Play, line: str) {
 fn Session.play_on(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     if seconds > 0.0 {
         s.people.brace(mut s.motion, seconds)?
-        let input = s.input(seconds)
-        try { s.hear_out(s.plays[0].ask(mut s.motion, if s.plays[0].replays { "engine_next" } else { "engine_tick" }, input)?) } catch { ichor.game.Wrong { json } => s.plays[0].tell_once(json), _ => ? }
+        let step = if s.plays[0].source is .Test { "engine_next" } else { "engine_tick" }
+        try {
+            let input = if s.plays[0].source is .Before { s.next_line()? } else { s.input(seconds) }
+            s.plays[0].played.lines.push(input.clone())
+            s.hear_out(s.plays[0].ask(mut s.motion, step, input)?)
+        } catch { ichor.game.Wrong { json } => s.plays[0].tell_once(json), _ => ? }
         s.player.pawn = s.plays[0].stage.pawn.clone()
         s.player.nod(seconds)
-        if std.mem.replace(mut s.plays[0].next, .None) is .Some(place) && !s.plays[0].replays { s.go_to(place)? }
+        if std.mem.replace(mut s.plays[0].next, .None) is .Some(place) && s.plays[0].source is .Player { s.go_to(place)? }
     }
     s.show_play(seconds)?
 }
@@ -414,50 +427,6 @@ priv fn Play.fits(mut p: Play, mut m: ichor.motion.Motion, keep: str) -> bool ne
     p.stage.clear(mut m)?
     let filling = p.game.ask_filling(mut p.stage, mut m, p.place)?
     base == p.base && filling == p.filling
-}
-
-/// How a test went that is played again.
-@derive(std.Json) priv struct Replay { ticks: u64, passed: bool }
-
-/// Frames that are drawn before a picture, so that what moves is as clean as in the running game.
-const LEAD: u64 = 24
-
-/// Plays a test again and saves pictures of it: at `at` seconds, or `count` of them up to its end. The game goes on from there.
-fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
-    let count = std.num.max(w.count("pictures", 1, 100)?, 1)
-    let wide = s.wide_of(w)?
-    let how = std.json.Writer.new()
-    how.begin_object()
-    how.field_str("name", w.plain[0])
-    how.field_u64("seed", w.count("seed", 1, 1000000)?)
-    how.end_object()
-    let told = s.ask_play("engine_replay", how.finish())?
-    let .Some(r) = (try std.json.decode<Replay>(told)).ok() else { fail Refused { why: "the test can't be read: $told" } }
-    let ends: Vec<u64> = [r.ticks * (k + 1) / count for k in 0..count]
-    if w.text("at") is .Some(_) { ends = [std.num.min((w.number("at", 0.0)? * 60.0).to_u64(), r.ticks)] }
-    try { j.field_raw("test", told)? } catch { std.json.Bad { .. } => {} }
-    s.plays[0].stage.news = ichor.game.News {}
-    s.plays[0].replays = true
-    defer s.plays[0].replays = false
-    s.time = 0.0
-    j.key("pictures")
-    j.begin_array()
-    let tick: u64 = 0
-    for k in 0..ends.len() {
-        while tick < ends[k] {
-            if ends[k] - tick <= LEAD { s.advance(1.0 / 60.0)? } else { s.live(1.0 / 60.0)? }
-            tick += 1
-        }
-        let path = w.text("out") ?? "out/${w.plain[0]}.png"
-        if ends.len() > 1 { path = path.replace(".png", "-${k + 1}.png") }
-        let p = s.r.picture()?
-        let _ = save_png(path, s.r.settings.width, s.r.settings.height, p, wide)?
-        j.begin_object()
-        j.field_str("path", std.path.join(s.folder, path))
-        j.field_f64("at", round_to(tick.to_f64() / 60.0, 100.0))
-        j.end_object()
-    }
-    j.end_array()
 }
 
 /// Hands the screens of the game to the renderer, for the next picture that is drawn.

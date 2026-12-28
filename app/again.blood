@@ -1,0 +1,239 @@
+/// Plays a game again: a test, or what someone played up to a moment that they marked. Saves pictures and films of it.
+namespace ichor
+
+/// All that someone did since the place began, from which the same world comes again.
+struct Played {
+    /// What `engine_begin` got, and what the player had with them when they came from another place.
+    how: str = ""
+    brought: str = ""
+    /// What `engine_tick` got, one entry for each step.
+    lines: Vec<str> = []
+}
+
+/// Where the inputs of the next steps come from.
+@derive(Eq) enum Source {
+    Player
+    /// A test that the scripts have.
+    Test
+    /// What someone did before, which `Play.again` has.
+    Before
+}
+
+/// The key that marks a moment, where the game has no use of its own for it.
+const MARK_KEY: str = "m"
+
+/// How the player looks in one step, and how long that is.
+@derive(std.Json) priv struct Step { dt: f64, yaw: f64, pitch: f64 }
+/// How a test went that is played again.
+@derive(std.Json) priv struct Tested { ticks: u64, passed: bool }
+
+/// Marks the moment that shows: keeps all that was done up to it, what the game is like, and a picture. `key` is the key that
+/// someone pressed for it. Returns the number of the mark, or none when the game has a use of its own for the key.
+fn Session.mark(mut s: Session, key: str) -> Option<u64> needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
+    let now = s.ask_play("engine_mark", key)?
+    if now == "" { return .None }
+    if s.plays[0].played.how == "" { fail Refused { why: "a test was played again here. After restart moments can be marked", example: "restart" } }
+    let folder = s.plays[0].folders.out("marks")
+    std.sys.Fs.make_dir_all(folder)?
+    let n: u64 = 1
+    while std.sys.Fs.exists(std.path.join(folder, "$n.play"))? { n += 1 }
+    let p = s.plays[0].played
+    let text = std.json.encode(ichor.game.Mark { place: s.plays[0].place.clone(), how: p.how.clone(), brought: p.brought.clone(), ticks: p.lines.len() })
+    text.push("\n")
+    text.push(std.text.join(p.lines, "\n"))
+    std.sys.Fs.write(std.path.join(folder, "$n.play"), std.bytes.of_str(text))?
+    std.sys.Fs.write(std.path.join(folder, "$n.json"), std.bytes.of_str(now))?
+    let picture = s.r.picture()?
+    let _ = save_png(std.path.join(folder, "$n.png"), s.r.settings.width, s.r.settings.height, picture, 0)?
+    .Some(n)
+}
+
+/// Seconds of the picture, for each tick of a test.
+const TEST_TICK: f32 = 1.0 / 60.0
+
+/// What plays again, and how long each step of it is.
+priv struct Again { told: str, steps: Vec<f32> }
+
+/// Begins what `w` names, a test or a mark, at its start.
+priv fn Session.begin_replay(mut s: Session, w: Words) -> Again needs { ichor.script.Js, std.sys.Fs } fails { Refused, ichor.motion.MotionError, std.sys.IoError } {
+    if s.plays.len() == 0 { fail Refused { why: "no game runs here", example: "ichor play game=games/cafe_night" } }
+    s.time = 0.0
+    s.plays[0].stage.news = ichor.game.News {}
+    if w.text("mark") is .Some(_) {
+        let n = w.count("mark", 1, 1000000)?
+        let .Some((m, all)) = ichor.game.read_mark(s.plays[0].folders, n) else { fail Refused { why: "there is no mark $n. ichor brief tells which there are" } }
+        if m.place != s.plays[0].place { fail Refused { why: "the mark $n is in the place ${m.place}, and ${s.plays[0].place} is open", example: "ichor serve place=${m.place}" } }
+        if m.brought != "" { let _ = s.ask_play("engine_bring", m.brought)? }
+        s.plays[0].played.brought = m.brought.clone()
+        try { s.begin_play(m.how)? } catch { ichor.game.Wrong { json } => fail refusal_in(json), _ => ? }
+        let steps = [match (try std.json.decode<Step>(l)).ok() { .Some(x) => x.dt.to_f32(), .None => TEST_TICK } for l in all if !l.starts_with(PRESSED)]
+        s.plays[0].again = move all
+        s.plays[0].again_at = 0
+        s.plays[0].source = .Before
+        return Again { told: "{\"mark\":$n,\"ticks\":${m.ticks}}", steps: move steps }
+    }
+    if w.plain.len() == 0 { fail Refused { why: "replay needs the name of a test, or mark=", example: "replay finish pictures=4" } }
+    let how = std.json.Writer.new()
+    how.begin_object()
+    how.field_str("name", w.plain[0])
+    how.field_u64("seed", w.count("seed", 1, 1000000)?)
+    how.end_object()
+    let told = s.ask_play("engine_replay", how.finish())?
+    let .Some(r) = (try std.json.decode<Tested>(told)).ok() else { fail Refused { why: "the test can't be read: $told" } }
+    s.plays[0].source = .Test
+    s.plays[0].played.how = ""
+    Again { told, steps: std.Vec.filled(r.ticks, TEST_TICK) }
+}
+
+/// How the entry of a button begins that `click` pressed between two steps.
+const PRESSED: str = "{\"pressed\":"
+
+/// Presses a button on a screen of the game.
+fn Session.click(mut s: Session, button: str) needs { ichor.script.Js, std.sys.Fs } fails { Refused, ichor.motion.MotionError } {
+    let line = "$PRESSED${std.json.encode(button)}}"
+    let _ = s.ask_play("engine_tick", line)?
+    s.plays[0].played.lines.push(line)
+}
+
+/// The next input of those that play again, for `engine_tick`. The camera looks where the player looked.
+fn Session.next_line(mut s: Session) -> str needs { ichor.script.Js, std.sys.Fs } fails { ichor.game.Wrong, ichor.motion.MotionError } {
+    let line = ""
+    loop {
+        let at = s.plays[0].again_at
+        if at >= s.plays[0].again.len() { return "" }
+        s.plays[0].again_at += 1
+        line = s.plays[0].again[at].clone()
+        if !line.starts_with(PRESSED) { break }
+        let _ = s.plays[0].ask(mut s.motion, "engine_tick", line)?
+        s.plays[0].played.lines.push(line.clone())
+    }
+    if (try std.json.decode<Step>(line)).ok() is .Some(x) {
+        s.yaw = x.yaw.to_f32() / RADIANS
+        s.pitch = x.pitch.to_f32() / RADIANS
+        s.aim()
+    }
+    line
+}
+
+/// Frames that are drawn before a picture, so that what moves is as clean as in the running game.
+const LEAD: u64 = 24
+
+/// Plays a test or the time before a mark again, and saves pictures or a film of it. The game goes on from there.
+fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
+    let count = std.num.max(w.count("pictures", 1, 100)?, 1)
+    let wide = s.wide_of(w)?
+    let a = s.begin_replay(w)?
+    defer s.plays[0].source = .Player
+    try { j.field_raw("again", a.told)? } catch { std.json.Bad { .. } => {} }
+    // Seconds up to the end of each step.
+    let ends: Vec<f64> = []
+    let all: f64 = 0.0
+    for d in a.steps {
+        all += d.to_f64()
+        ends.push(all)
+    }
+    let from_ = if w.text("last") is .Some(_) { std.f64.max(all - w.number("last", 0.0)?.to_f64(), 0.0) } else { 0.0 }
+    if w.text("film") is .Some(path) { return s.film(path, a.steps, from_, mut j)? }
+    let at: Vec<f64> = [from_ + (all - from_) * (k + 1).to_f64() / count.to_f64() for k in 0..count]
+    if w.text("at") is .Some(_) { at = [std.f64.min(w.number("at", 0.0)?.to_f64(), all)] }
+    let name = if w.text("mark") is .Some(n) { "mark-$n" } else { w.plain[0].clone() }
+    j.key("pictures")
+    j.begin_array()
+    let step: u64 = 0
+    for k in 0..at.len() {
+        let last = step
+        while last < ends.len() && ends[last] < at[k] - 0.001 { last += 1 }
+        if last < ends.len() { last += 1 }
+        while step < last {
+            if last - step <= LEAD { s.advance(a.steps[step])? } else { s.live(a.steps[step])? }
+            step += 1
+        }
+        let path = w.text("out") ?? "out/$name.png"
+        if at.len() > 1 { path = path.replace(".png", "-${k + 1}.png") }
+        let p = s.r.picture()?
+        let _ = save_png(path, s.r.settings.width, s.r.settings.height, p, wide)?
+        j.begin_object()
+        j.field_str("path", std.path.join(s.folder, path))
+        j.field_f64("at", round_to(if step > 0 { ends[step - 1] } else { 0.0 }, 100.0))
+        j.end_object()
+    }
+    j.end_array()
+}
+
+/// Pictures in each second of a film, and samples of sound for each of them.
+const FILMED: u64 = 30
+const SAMPLES: u64 = 1600
+/// Rounds of tracing sound for each picture.
+const ROUNDS_FILMED: u64 = 80
+
+/// Films the steps from `from_` seconds on, with their sound. ffmpeg puts the pictures and the sound into one file.
+priv fn Session.film(mut s: Session, path: str, steps: [f32], from_: f64, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError } {
+    let folder = std.path.parent(path) ?? ""
+    if folder != "" { std.sys.Fs.make_dir_all(folder)? }
+    let (silent, sound) = ("$path.pictures.mp4", "$path.wav")
+    let c = std.sys.command("ffmpeg")
+    c.args = ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "${s.r.settings.width}x${s.r.settings.height}", "-r", "$FILMED", "-i", "-", "-c:v", "libx264", "-crf", "21", "-pix_fmt", "yuv420p", silent.clone()]
+    let maker = try { std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .MergeStdout, own_group: false, reset_sigpipe: true })? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => fail Refused { why: "a film needs ffmpeg, which is not installed. pictures= works without it", example: "replay finish pictures=8" }
+        _ => ?
+    }
+    let was_on = s.hearing.on
+    s.hearing.begin()
+    let samples: Vec<f32> = []
+    let wrong: Option<str> = try {
+        let time: f64 = 0.0
+        let drawn: u64 = 0
+        for d in steps {
+            time += d.to_f64()
+            // One frame is drawn for each picture, and all of them right before the first one.
+            if time < from_ - LEAD.to_f64() * TEST_TICK.to_f64() || (drawn > 0 && time < from_ + drawn.to_f64() / FILMED.to_f64()) {
+                s.live(d)?
+                continue
+            }
+            s.advance(d)?
+            while from_ + drawn.to_f64() / FILMED.to_f64() <= time {
+                s.hearing.update(s.motion, s.r.camera.eye, s.r.look.wind, 1.0 / FILMED.to_f32(), ROUNDS_FILMED, std.u64.MAX / 2)
+                s.hearing.render(s.head(), mut samples, SAMPLES)
+                maker.write_all(bytes_of(s.r.picture()?))?
+                drawn += 1
+            }
+        }
+        j.field_u64("frames", drawn)
+        .None
+    } catch {
+        std.sys.IoError { kind, .. } => .Some("ffmpeg ended before the film did: $kind")
+        e => {
+            maker.abort()
+            s.hearing.on = was_on
+            fail e
+        }
+    }
+    s.hearing.on = was_on
+    if wrong is .Some(why) {
+        maker.abort()
+        fail Refused { why }
+    }
+    maker.close_stdin()
+    if maker.wait()? != (std.sys.Exit.Code { code: 0 }) { fail Refused { why: "ffmpeg could not make $silent" } }
+    std.sys.Fs.write(sound, ichor.sound.wav(samples))?
+    let both = std.sys.command("ffmpeg")
+    both.args = ["-v", "error", "-y", "-i", silent.clone(), "-i", sound.clone(), "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", path.clone()]
+    try { let _ = std.sys.Process.run(both)? } catch { std.sys.Nonzero { .. } => fail Refused { why: "ffmpeg could not join the pictures and the sound of $path" }, _ => ? }
+    std.sys.Fs.remove(silent)?
+    std.sys.Fs.remove(sound)?
+    j.field_str("film", std.path.join(s.folder, path))
+}
+
+/// Marks the moment for someone at the window, and tells about it like about all else in the game.
+fn Session.keep_mark(mut s: Session, key: str) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError } {
+    let line: Option<str> = try {
+        match s.mark(key)? { .Some(n) => .Some("{\"mark\":$n}"), .None => .None }
+    } catch {
+        Refused { why, .. } => .Some(Refused { why }.answer())
+        std.sys.IoError { path, kind } => .Some(Refused { why: "$path: $kind" }.answer())
+        ichor.motion.MotionError { what } => .Some(Refused { why: what }.answer())
+        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => .Some(Refused { why: "the picture of the mark can't be saved" }.answer())
+        _ => ?
+    }
+    if line is .Some(x) { s.plays[0].tells.push(x) }
+}

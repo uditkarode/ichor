@@ -39,7 +39,7 @@ const FIGURES: [str; 2] = ["assets/people", "assets/honore/people"]
 const OWN_FIGURES: str = "assets/figures"
 
 /// What the commands about games take.
-const GAME_OPTIONS: [str; 6] = ["game", "place", "test", "seed", "engine", "replay"]
+const GAME_OPTIONS: [str; 7] = ["game", "place", "test", "seed", "engine", "replay", "mark"]
 /// The commands about games.
 const GAME_COMMANDS: [str; 7] = ["new", "add", "brief", "help", "try", "run", "done"]
 
@@ -55,7 +55,7 @@ fn about_game(command: str, args: [str]) -> str needs { ichor.script.Js, std.sys
     if command == "add" { return add_to_game(option(args, "engine") ?? ".", args)? }
     let rest = rest_of(args)
     if rest != "" && (command == "try" || command == "brief") { fail Refused { why: "\"$rest\" is no option here. There are ${std.text.join([o.clone() for o in GAME_OPTIONS], ", ")}, each with a = behind it", example: "ichor $command game=games/cafe_night" } }
-    let aim = ichor.game.Aim { place: option(args, "place"), tests: option(args, "test"), seed: std.num.parse_u64(option(args, "seed") ?? "1") ?? 1 }
+    let aim = ichor.game.Aim { place: option(args, "place"), tests: option(args, "test"), seed: std.num.parse_u64(option(args, "seed") ?? "1") ?? 1, mark: whole_number(args, "mark", 1000000)? }
     let engine = whole(option(args, "engine") ?? ".")?
     let folders = ichor.game.Folders { engine: engine.clone(), game: whole(option(args, "game") ?? ".")? }
     let library = library_of(engine, folders.game)?
@@ -83,6 +83,8 @@ fn about_game(command: str, args: [str]) -> str needs { ichor.script.Js, std.sys
                 let path = std.path.join(folders.game, "journal.md")
                 let before = std.sys.Fs.read_text(path) ?? ""
                 std.sys.Fs.write(path, std.bytes.of_str("$before- $rest\n"))?
+                // What was wrong at that moment is right now.
+                if aim.mark is .Some(n) { for end in ["play", "json", "png"] { if std.sys.Fs.exists(folders.out("marks/$n.$end"))? { std.sys.Fs.remove(folders.out("marks/$n.$end"))? } } }
                 answer
             }
             _ => fail Refused { why: "there is no command $command", valid: [c.clone() for c in GAME_COMMANDS] }
@@ -92,6 +94,13 @@ fn about_game(command: str, args: [str]) -> str needs { ichor.script.Js, std.sys
         ichor.game.Wrong { json } => json
         _ => ?
     }
+}
+
+priv fn whole_number(args: [str], name: str, most: u64) -> Option<u64> fails { Refused } {
+    let .Some(text) = option(args, name) else { return .None }
+    let n = std.num.parse_u64(text) ?? 0
+    if n == 0 || n > most { fail Refused { why: "$name needs a whole number from 1 to $most, and not \"$text\"", example: "$name=30" } }
+    .Some(n)
 }
 
 /// Begins a game in a new folder: a room with a box in it, and a test that opens the box.
