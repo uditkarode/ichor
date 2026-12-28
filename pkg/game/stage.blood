@@ -44,6 +44,10 @@ pub const LIES: u64 = 4
 /// `touch` the moment that the hand is where it goes to, and `to` the point that it is about.
 pub struct Move { pub name: str, pub who: u64, pub since: f32, pub seconds: f32, pub touch: f32, pub thing: Option<u64>, pub to: Option<math.Vec3> }
 
+/// A part of the scene that moves in a clip: its thing, the shape that has the clip, which piece of that it is, and the way back from
+/// where it is without the clip.
+@derive(Copy) struct Reeled { thing: u64, shape: u64, piece: u64, back: math.Transform }
+
 pub struct Stage {
     pub ground: ichor.crowd.Ground
     pub pawn: ichor.motion.Pawn
@@ -86,6 +90,9 @@ pub struct Stage {
     pub clock: f64 = 0.0
     /// The parts of the scene that each lamp of an effect is made of, with their places in it.
     pub glows: Vec<Vec<(u64, math.Transform)>> = []
+    /// The seconds that the clips of each thing's model played, and the parts of the scene that move in one.
+    played: Vec<f32> = []
+    reels: Map<u64, Reeled> = Map.new()
     /// Models and figures that are there without a game, as JSON.
     pub library: str
     /// Where the compiler wrote the scripts of the game.
@@ -203,12 +210,21 @@ pub fn Stage.fill(mut st: Stage, mut m: ichor.motion.Motion, f: Filling, movers:
         st.matters.push(matters)
         let mode: ichor.motion.Mode = match t.body { "loose" => .Loose, "thin" => .Thin, _ => .Still }
         let _ = m.add_thing(ichor.motion.Thing { name: t.name.clone(), forms, mode, weight: if t.weight is .Some(w) { .Some(w.to_f32()) } else { .None }, at: vec(t.at, 0), turn: turn_in(t.turn, 0) })?
+        for n in 0..order.len() { if st.shapes[order[n]].reel is .Some(_) && i < movers.len() { for k in 0..movers[i][n].len() { st.reels.insert(movers[i][n][k].0, Reeled { thing: i, shape: order[n], piece: k, back: movers[i][n][k].1.inverse() }) } } }
+        st.played.push(0.0)
         st.forms.push(order)
         st.grips.push(if t.grip is .Some(x) { x.clone() } else { "" })
         st.closed.push(ichor.crowd.Closed.new())
         st.close(m, i)?
     }
     st.fresh = m.save()
+}
+
+/// Where a part of the scene is, whose thing has it at `to_world` while no clip plays.
+pub fn Stage.reeled(st: Stage, mover: u64, to_world: math.Transform) -> math.Transform {
+    let .Some(x) = st.reels.lookup(mover) else { return to_world }
+    if st.played[x.thing] == 0.0 { return to_world }
+    if st.shapes[x.shape].reel is .Some(r) { to_world.mul(x.back).mul(r.at(x.piece, st.played[x.thing])) } else { to_world }
 }
 
 /// Whether something is large enough to keep light away from what is behind it.
@@ -326,6 +342,11 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             }
             st.close(m, t)?
             mark(if found { [1.0] } else { [] })
+        }
+        "play" => {
+            let t = n[0].to_u64()
+            st.played[t] = n[1].to_f32()
+            mark(if st.shapes[st.forms[t][m.form(t)]].reel is .Some(_) { [1.0] } else { [] })
         }
         "where" => {
             let w = m.where_is(n[0].to_u64())?

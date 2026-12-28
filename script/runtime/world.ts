@@ -39,6 +39,8 @@ export interface ThingState {
   model: string
   /** Whether what glows on it does. */
   lit: boolean
+  /** Seconds that the clips of its model played. */
+  played?: number
   /** Copies of models that it shows, by the name of the model. */
   copies: Record<string, Copies>
   /** The last two ticks in which it showed copies of a model. */
@@ -630,6 +632,10 @@ export class World {
           t.lit = lit
           if (!host.model(this.number(t), lit ? model : unlit(model))) this.fail(`${t.kind}.pose`, new Refusal(`${t.name} can't have the model ${model}: the file of its kind does not name it`, { at: `kinds/${t.kind}`, example: `pose: ({ self }) => ({ model: self.full ? "${model}" : "${t.model}" })` }))
         }
+      }
+      if (want?.play !== undefined) {
+        t.played = (t.played ?? 0) + want.play * this.s.dt
+        if (!host.play(this.number(t), t.played)) this.fail(`${t.kind}.pose`, new Refusal(`${t.name} can't play: its model ${t.model} has no clip that moves its parts`, { at: `kinds/${t.kind}`, example: 'model({ size: [2, 3, 2], file: "windmill.glb" })' }))
       }
     }
     const p = t.pose

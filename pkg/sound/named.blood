@@ -9,7 +9,7 @@ pub const NAMED: [(str, f32, f32); 33] = [
     ("drawer", 50.0, -0.3), ("switch", 44.0, 4.3), ("voice", 60.0, -2.4), ("shout", 80.0, 2.5), ("whistle", 82.0, -0.2), ("bell", 78.0, 1.1)
     ("alarm", 95.0, 3.8), ("splash", 60.0, -2.1), ("engine", 72.0, -1.2), ("pop", 66.0, -1.5), ("whoosh", 50.0, -0.4), ("beep", 62.0, 9.0)
     ("buzz", 62.0, 0.5), ("chime", 62.0, 3.2), ("heartbeat", 40.0, -1.6), ("phone", 74.0, 4.0), ("tick", 40.0, 4.3), ("horn", 100.0, 1.6)
-    ("bang", 110.0, -2.7), ("bark", 84.0, 0.0), ("howl", 82.0, 0.0)
+    ("bang", 110.0, -2.7), ("bark", 84.0, -1.1), ("howl", 82.0, 0.0)
 ]
 
 /// How much higher the other tones are than the lowest one, for a bar and for a disc that are free at their edges.

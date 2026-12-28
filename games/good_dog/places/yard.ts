@@ -12,6 +12,7 @@ export default place({
     stick: put("stick", { at: [0, 0, 2.2] }),
     stranger: put("stranger", { at: "street.middle", facing: "south" }),
     kennel: put("kennel", { at: [4.6, 0, 4.4], facing: "west" }),
+    wind_wheel: put("wind_wheel", { at: [-4.6, 0, 1.6], facing: "north" }),
     crate: put("crate_low", { at: [-4.8, 0, 4.6] }),
     fence_1: put("fence", { at: [-4.5, 0, -6.2], facing: "north" }),
     fence_2: put("fence", { at: [4.5, 0, -6.2], facing: "north" }),

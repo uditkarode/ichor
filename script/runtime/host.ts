@@ -66,6 +66,8 @@ export const host = {
   body(thing: number, as: 0 | 1 | 2 | 3): void { ask("body", "", thing, as) },
   /** Another model for a thing. Tells whether it is one that the thing can have. */
   model(thing: number, model: string): boolean { return numbers("model", model, thing).length > 0 },
+  /** Shows the clips of a thing's model as they are after some seconds. Tells whether it has any. */
+  play(thing: number, seconds: number): boolean { return numbers("play", "", thing, seconds).length > 0 },
   /** Where a thing is, for loose ones, and how fast. */
   where(thing: number): { at: V3; turn: Q4; speed: V3 } {
     const n = numbers("where", "", thing)
