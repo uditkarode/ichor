@@ -108,6 +108,8 @@ const HINT_SECONDS = 3.5
 const EYES = 1.64
 const EYES_LOW = 1.05
 export const TOUCH = 0.8
+/** How far beside the middle of the view something can be to be used, as a cosine. */
+const AIM = Math.cos(24 * RADIANS)
 const EVERY = { light: 6, sight: 4, target: 3 }
 /** How deep rules can call rules. */
 const DEEPEST = 32
@@ -540,7 +542,7 @@ export class World {
     const from = this.eyes(p)
     const look = ahead(p.heading, p.pitch)
     let best: string | null = null
-    let least = Math.cos(24 * RADIANS)
+    let most = -1
     const reach = this.hands.reach
     const consider = (x: ThingState | PersonState, middle: V3, wide: number): void => {
       const way = sub(middle, from)
@@ -550,10 +552,13 @@ export class World {
       const near = Math.max(dot(way, look), 0)
       const miss = Math.max(size3(sub(way, scale(look, near))) - wide * 0.6, 0)
       const cos = Math.cos(Math.atan2(miss, Math.max(near, 0.05)))
-      if (near <= 0 || cos <= least) return
+      // Of two that are looked at, the smaller one counts, such as a book on a table that opens.
+      const score = cos - wide * 0.02
+      if (near <= 0 || cos <= AIM || score <= most) return
       const hit = host.ray(from, middle, "home" in x ? this.number(x) : -1)
       if (hit && (1 - hit.share) * d > wide + 0.1) return
-      least = cos
+      if (this.hint(x) === null) return
+      most = score
       best = x.name
     }
     for (const t of this.s.things) {
@@ -568,13 +573,14 @@ export class World {
     return best
   }
   private prompt(): string | null {
-    const name = this.s.player.target
-    if (!name || this.s.stage !== "play") return null
-    const t = this.thing(name)
-    const def = t ? this.kindOf(t) : this.characterOf(this.person(name)!)
-    if (def.hint) return (this.call(`${t?.kind ?? name}.hint`, def.hint, { self: this.faceOf(name) }) as string | null | undefined) ?? null
-    const label = def.label ?? words(t?.kind ?? name)
-    return t && this.kindOf(t).carry ? `Take the ${label}` : `Use the ${label}`
+    const x = this.s.stage === "play" && this.s.player.target ? this.thing(this.s.player.target) ?? this.person(this.s.player.target) : null
+    return x && this.hint(x)
+  }
+  /** What using something does now, in words, or null while it has no use. */
+  hint(x: ThingState | PersonState): string | null {
+    const def = this.files.kinds.get(x.kind) ?? this.files.characters.get(x.kind)!
+    if (def.hint) return (this.call(`${x.kind}.hint`, def.hint, { self: this.faceOf(x.name) }) as string | null | undefined) ?? null
+    return `${"carry" in def && def.carry ? "Take" : "Use"} the ${def.label ?? words(x.kind)}`
   }
   private play(i: Input): void {
     const p = this.s.player

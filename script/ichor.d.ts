@@ -123,7 +123,7 @@ declare module "ichor" {
     weight?: number
     /** Whether `use` puts it into the player's hands. */
     carry?: boolean
-    /** What the player reads while they look at it and can use it. Nothing while it returns null. */
+    /** What the player reads while they look at it and can use it. While it returns null it can't be used, and what is in or behind it can. */
     hint?: (e: ThingEvent<T>) => string | null
     /** How the thing stands beside how it was placed, as a function of its state. The engine moves it there. */
     pose?: (e: ThingEvent<T>) => Pose

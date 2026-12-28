@@ -181,6 +181,7 @@ export class Bot {
     const sees = w.s.player.target
     const def = t ? w.kindOf(t) : w.characterOf(w.person(name)!)
     if (!def.on?.["use"] && !("carry" in def && def.carry)) throw new Failed(`${name} can't be used: its kind ${x.kind} has no \`use\` rule and no \`carry\``, { example: "on: { use({ self, by }) { } }" })
+    if (w.hint(x) === null) throw new Failed(`${name} can't be used now: the hint of its kind ${x.kind} gives null`)
     throw new Failed(`the player can't reach ${name}: ${sees ? `${sees} is in front of it` : `it is ${flat(w.s.player.at, x.at).toFixed(1)} m away and ${(x.at[1] - w.s.player.at[1]).toFixed(1)} m high, or behind something`}`)
   }
   take(name: string): void {

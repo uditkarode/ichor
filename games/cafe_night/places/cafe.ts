@@ -13,7 +13,7 @@ export default place({
 
     safe: put("safe", { in: "office", against: "north" }),
     safe_door: put("safe_door", { next_to: "safe", side: "front", gap: 0, facing: "safe" }),
-    ledger: put("ledger", { on: "bar.tables" }),
+    ledger: put("ledger", { on: "safe" }),
 
     guard: put("guard", { at: "bar.middle", patrol: ["bar.north", "counter.west", "bar.west", "terrace.middle", "terrace.south", "bar.south"], wait: 3 }),
     mira: put("mira", { at: "far_sidewalk.middle" }),
