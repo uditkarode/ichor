@@ -115,7 +115,7 @@ pub fn commands() -> Vec<Command> { [
         out
     })
     cmd("list", "everything that set can change, with its value", "list", [])
-    cmd("set", "changes the camera, the light or the look", "set sun.height=5 sun.heading=120", set_args())
+    cmd("set", "changes the camera, the light or the look, and in a game its state, as in set state.fuses=3 safe.open=true", "set sun.height=5 sun.heading=120", set_args())
     cmd("undo", "takes back the last set, go, look or load, except for where things are", "undo", [])
     cmd("go", "moves the camera, in meters", "go forward=3 right=-1", [num("forward", "along the view"), num("right", "to the right"), num("up", "straight up")])
     takes(cmd("look", "turns the camera by degrees, or to face a point of the world, or in a game a thing, a character or a spot by its name", "look right=30", [
@@ -332,6 +332,8 @@ priv fn Command.fits(c: Command, w: Words) fails { Refused } {
             known = true
             a.check(n.1)?
         }
+        // Parts of a game's state have names of their own, which the session checks.
+        if c.name == "set" && n.0.contains(".") { known = true }
         if !known { fail Refused { why: if names.len() == 0 { "${c.name} takes no values" } else { "${c.name} does not take ${n.0}" }, valid: names } }
     }
     for a in c.args { if a.needed && w.text(a.name) is .None { fail Refused { why: "${c.name} needs ${a.name}=, ${a.what}" } } }

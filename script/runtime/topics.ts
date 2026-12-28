@@ -10,16 +10,17 @@ export const COMMANDS: Record<string, { about: string; more?: string; example: s
   new: { about: "Begins a game in a new folder: one room, one kind and one test", example: "ichor new games/lighthouse" },
   brief: { about: "The game on one screen: places, kinds, characters, tests, the last try, what is done, and what the human marked", example: "ichor brief game=games/cafe_night" },
   help: { about: "What there is to know about a word", example: "ichor help kind" },
+  find: { about: "Lists the models or materials that fit a few words, of the game, the library and Poly Haven, and changes nothing", more: "kind=model|material and size=WxHxD narrow it down. What is in the library can be put by its name, and ichor make fetches one of the others.", example: 'ichor find "bread oven"' },
   make: { about: "Finds a model or a material by a few words, or writes a box that holds its place", more: "It looks in the game, the library and Poly Haven. The answer has its name and its size. picture=FILE.png saves how it looks from all sides, and size=WxHxD, name=, kind=model|material and from=library|polyhaven|box narrow it down.", example: 'ichor make "old leather armchair" game=games/cafe_night picture=out/chair.png' },
   add: { about: "Makes a figure for the game out of a model of a person from a file", example: "ichor add character from=thief.glb game=games/cafe_night" },
   try: { about: "Checks the types, whether all things fit where they go, and plays all tests, in seconds and without a picture", more: "place=NAME looks at one place only, test=WORD at the tests with that in their name, and seed=N gives world.random other numbers. Each mistake has the line, the right names and an example. It is ok when `ok` is true and each place has its goal reached by a test.", example: "ichor try game=games/cafe_night" },
   run: { about: "Runs a piece of TypeScript at the first moment of a place, and tells what it returns", more: "The code can use world, player, bot and level, as in a test. Nothing that it changes stays. place=NAME is for another place than the first one, mark=N for the moment that the human marked, and replay=FILE runs a call of a kernel again.", example: "ichor run 'bot.take(\"key\"); return player.items' game=games/cafe_night" },
   plan: { about: "Draws a place from above with the names of all areas, things, characters and their ways, and tells the same as text", more: "Names of areas behind it show those alone, larger. place=NAME is for another place than the first one, and out=FILE.png says where the picture goes. Things without room for their name have a number that the text explains.", example: "ichor plan hall kitchen game=games/cafe_night" },
-  bots: { about: "Lets many players play by themselves and tells where they got stuck, what failed, and what nobody ever used", more: "place=, runs=, seconds= and seed= can be told. Each finding has the replay that shows it.", example: "ichor bots game=games/cafe_night" },
+  bots: { about: "Lets many players play by themselves and tells where they got stuck, what failed, and what nobody ever used", more: "place=, runs=, seconds= and seed= can be told. Without runs= it takes about a minute at most, for all places together. Each finding has the replay that shows it.", example: "ichor bots game=games/cafe_night" },
   done: { about: "Tries the whole game, and when that is ok writes the sentence into journal.md, which brief tells", more: "mark=N takes a mark of the human off the list.", example: "ichor done 'The guard hears a glass that breaks' game=games/cafe_night" },
   play: { about: "Opens the game in a window for a human", more: "place=NAME begins in another place. Files that change are read again while it runs, and what goes on stays. The M key marks a moment, which brief lists then. Commands of `ichor do` work with it too.", example: "ichor play game=games/cafe_night" },
   serve: { about: "Runs the game without a window, for `ichor do`", more: "It takes some seconds to begin, prints a line when it is ready and runs until `ichor do quit`, so start it in the background. name=NAME lets several run side by side, and then each command is ichor do name=NAME .... size=1280x720 makes it faster. Files that change are read again while it runs.", example: "ichor serve game=games/cafe_night size=1280x720 name=mine" },
-  do: { about: "Sends a command to the game that runs: look at it, press keys, take pictures", more: "In a game these are of use: game tells what goes on, shot out=FILE.png takes a picture, press w seconds=1 holds a key, put bar.middle puts the player somewhere, look right=30 turns the view, click \"Again\" presses a button, screens tells what the screens show, replay TEST pictures=6 strip=1 shows a test, strip of=guard count=8 shows a movement, cost tells what a frame takes and which rules take most of it, mark, restart and quit. `ichor do help shot` tells more about one of them.", example: "ichor do shot out=out/now.png" },
+  do: { about: "Sends a command to the game that runs: look at it, press keys, take pictures", more: "In a game these are of use: game tells what goes on, set state.fuses=3 safe.open=true changes the state so that a late moment can be looked at, shot out=FILE.png takes a picture, press w seconds=1 holds a key, put bar.middle puts the player somewhere, look right=30 turns the view, click \"Again\" presses a button, screens tells what the screens show, replay TEST pictures=6 strip=1 shows a test, strip of=guard count=8 shows a movement, cost tells what a frame takes and which rules take most of it, mark, restart and quit. `ichor do help shot` tells more about one of them.", example: "ichor do shot out=out/now.png" },
   mcp: { about: "Offers all this as tools of the Model Context Protocol", example: "ichor mcp game=games/cafe_night" },
 }
 
@@ -76,7 +77,20 @@ const EVERY = ["middle", "north", "east", "south", "west"]
 
 export function topic(word: string, library: Library, scenes: Readonly<Record<string, Scene>>): object | null {
   const w = word.trim().toLowerCase()
-  if (/^(scenes?|bases?|areas?|spots?|surfaces?)$/.test(w)) return {
+  if (/^(areas?|spots?|surfaces?|zones?)$/.test(w)) return {
+    ok: true,
+    area: "A part of a place with a name: a room or a zone from its `areas`, or an area of its base. Rules ask for it with world.isIn(who, \"office\") and who.area.",
+    spot: `A point with a name. Each area has ${EVERY.join(", ")}, as in "office.middle", and a room with a door has "office.door", or "office.door_to_hall" where it has several. A zone can name more of them.`,
+    surface: "The top of a counter or a table of the base, such as \"bar.counter\". What a place puts itself needs none: { on: \"desk\" } takes the thing by its name.",
+    example: `areas: {
+  hall: room("6x5 m", { windows: ["north"] }),
+  office: room("4x3 m", { east_of: "hall", door_to: "hall" }),
+  trap: zone([-1, 0], [1, 1.5], { edge: [0, 1.4] }),
+},
+things: { desk: put("desk", { in: "office", against: "east" }), lamp: put("desk_lamp", { on: "desk" }), guard: put("guard", { at: "office.door" }) },`,
+    of_the_bases: `ichor help ${Object.keys(scenes).join(" and ichor help ")} list those of the base scenes, ichor help room tells what a room can have, and ichor plan draws all of them`,
+  }
+  if (/^(scenes?|bases?)$/.test(w)) return {
     ok: true, about: "Scenes to build a place on, for its `base`. Each has areas with names and surfaces to put things on. Rooms and zones of the place add areas of its own.",
     scenes: Object.fromEntries(Object.entries(scenes).map(([n, s]) => [n, s.about])), more: `ichor help ${Object.keys(scenes)[0]} lists the areas, spots and surfaces of that scene`,
     without: "A place without `base` is an open floor below the sky.",
@@ -108,6 +122,15 @@ export function topic(word: string, library: Library, scenes: Readonly<Record<st
     about: "All rooms of a place are on one floor. Each floor of a house is a place of its own, and a door or stairs take the player there with world.goTo. What they carry and world.state come along.", example: FLOORS,
   }
   if (/^(effects?|particles?|sparks?|embers?|splinters?|chips?|shards?|drops?|dust|smoke|steam|fires?|flames?)$/.test(w)) return effectsHelp()
+  if (/^(keys?|keyboard|controls?|mouse|buttons?|input|wasd)$/.test(w)) return {
+    ok: true, about: "What the keys do for a player at the window. A game that explains its keys should name these.",
+    keys: { "w a s d": "walk", mouse: "look around", shift: "run while it is down", ctrl: "sneak while it is down", space: "jump", "e or a click": "use what is in front, take what can be carried", q: "throw what is in the hand", esc: "lets the mouse go", m: "marks the moment for the agent that makes the game" },
+    screens: "While a screen with a button shows, the mouse is free and a click presses the button.",
+    own: "Keys of the game's own have names in game.ts, and its places and screens get them by these names:", example: `export default game({ title: "Dark", first: "home", keys: { torch: "f" } })
+// places/home.ts
+on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torch"); t.on = !t.on } } }`,
+    try_them: "ichor do press w shift seconds=1 holds keys down in the game that runs, and bot.press(\"f\") does in a test.",
+  }
   if (/^figures?$/.test(w)) return {
     ok: true, about: "Figures for `figure:` of a character and of the player in game.ts.",
     figures: Object.fromEntries(library.figures.filter(f => !SEATED.includes(f)).map(f => [f, LOOKS[f] ?? "a figure of this game"])),
