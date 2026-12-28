@@ -333,6 +333,10 @@ struct Vessel { packed_float3 at; float radius; float height; uint frames; uint 
 #define PANE_COAT (1u << 26)
 struct Pane { packed_float3 p; uint dir; packed_float3 weight; uint tag; uint instance, primitive; packed_float2 bary; };
 
+// The lamp that a mirror image aims at, with its share of the weights of all lamps, and their sum. Nothing else uses the memory of
+// `Shift` until paths are shared.
+struct Aim { uint lamp; float share, all_; };
+
 // What is drawn in front of the finished picture, and what bounds it: see `pkg/interface/list.blood`.
 #define SCREEN_BOX 0u
 #define SCREEN_LETTER 1u

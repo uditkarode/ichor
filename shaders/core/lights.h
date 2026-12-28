@@ -90,43 +90,56 @@ struct LampLight {
     float by_chance;
 };
 
-// Light of one of the lamps, each picked by about how much of it is mirrored. `met` is the light that the mirror's own ray
-// meets along `dir` at the distance `t`, or `NO_LIGHT`. Each lamp can be found in both ways, which count by how likely they are:
-// Veach and Guibas 1995.
-LampLight aim_at_lamp(FRAME, Gloss g, uint met, float3 dir, float t, INOUT(uint) rng) {
+// About how much of a lamp's light is mirrored to the eye.
+float gloss_of_lamp(LampSpot l, Gloss g) {
+    float3 to = float3(l.at) - g.p;
+    if (!aims_at(l, g, to) || dot(to, g.n) <= -l.radius) return 0.0f;
+    // As if the mirror were rougher by the size of the lamp, some of which may be mirrored where its middle is not.
+    float d2 = dot(to, to);
+    Gloss wide = g;
+    wide.alpha = sqrt(sq(g.alpha) + 0.25f * sq(l.radius) / d2);
+    return l.strength * gloss_towards(wide, to / sqrt(d2)) / d2;
+}
+
+// Picks one of the lamps by that.
+Aim pick_aim(FRAME, Gloss g, float u) {
+    Aim o;
+    o.lamp = 0u;
+    o.all_ = 0.0f;
+    float best = 0.0f;
+    for (uint i = 0u; i < F.lamp_count; i++) {
+        float w = gloss_of_lamp(F.lamp_spots[i], g);
+        if (!(w > 0.0f)) continue;
+        o.all_ += w;
+        float q = w / o.all_;
+        if (u < q) { u /= q; o.lamp = i; best = w; } else u = (u - q) / (1.0f - q);
+    }
+    o.share = o.all_ > 0.0f ? best / o.all_ : 0.0f;
+    return o;
+}
+
+// Light of the lamp that `pick_aim` has picked. `met` is the light that the mirror's own ray meets along `dir` at the distance `t`,
+// or `NO_LIGHT`. Each lamp can be found in both ways, which count by how likely they are: Veach and Guibas 1995.
+LampLight aim_at_lamp(FRAME, Gloss g, Aim aim, uint met, float3 dir, float t, INOUT(uint) rng) {
     LampLight r;
     r.light = float3(0.0f);
     r.dir = g.n;
     r.reach = 0.0f;
     r.by_chance = 1.0f;
-    float u = random(rng), all_ = 0.0f, best = 0.0f, of_met = 0.0f;
-    uint lamp = 0u, met_lamp = met != NO_LIGHT && F.lights[met].share > 0.0f ? F.lights[met].lamp : NO_LIGHT;
-    for (uint i = 0u; i < F.lamp_count; i++) {
-        LampSpot l = F.lamp_spots[i];
-        float3 to = float3(l.at) - g.p;
-        if (!aims_at(l, g, to) || dot(to, g.n) <= -l.radius) continue;
-        // As if the mirror were rougher by the size of the lamp, some of which may be mirrored where its middle is not.
-        float d2 = dot(to, to);
-        Gloss wide = g;
-        wide.alpha = sqrt(sq(g.alpha) + 0.25f * sq(l.radius) / d2);
-        float w = l.strength * gloss_towards(wide, to / sqrt(d2)) / d2;
-        if (!(w > 0.0f)) continue;
-        all_ += w;
-        if (i == met_lamp) of_met = w;
-        float q = w / all_;
-        if (u < q) { u /= q; lamp = i; best = w; } else u = (u - q) / (1.0f - q);
-    }
-    if (best <= 0.0f) return r;
+    if (aim.share <= 0.0f) return r;
+    uint met_lamp = met != NO_LIGHT && F.lights[met].share > 0.0f ? F.lights[met].lamp : NO_LIGHT;
+    float of_met = met_lamp < F.lamp_count ? gloss_of_lamp(F.lamp_spots[met_lamp], g) : 0.0f;
     if (of_met > 0.0f) {
-        float mirrored = gloss_towards(g, dir), aimed = float(LAMP_POINTS) * aimed_pdf(F.lamps[met_lamp], F.lights[met], dir * t, of_met / all_);
+        float mirrored = gloss_towards(g, dir), aimed = float(LAMP_POINTS) * aimed_pdf(F.lamps[met_lamp], F.lights[met], dir * t, of_met / aim.all_);
         r.by_chance = mirrored / max(mirrored + aimed, 1e-20f);
     }
+    uint lamp = aim.lamp;
     Lamp l = F.lamps[lamp];
     float total = 0.0f;
     for (int i = 0; i < LAMP_POINTS; i++) {
         Light at = F.lights[part_of_lamp(F, l, random(rng))];
         float3 to = light_point(at, random2(rng)) - g.p;
-        float d = length(to), pdf = aimed_pdf(l, at, to, best / all_);
+        float d = length(to), pdf = aimed_pdf(l, at, to, aim.share);
         if (pdf <= 0.0f || dot(to, g.n) <= 0.0f) continue;
         float mirrored = gloss_towards(g, to / d), w = mirrored / (float(LAMP_POINTS) * pdf + mirrored);
         r.light += float3(at.radiance) * lamp_power(F, at.flags) * w;
