@@ -15,6 +15,7 @@
 | `pkg/script/minicoro` | [minicoro](https://github.com/edubart/minicoro) by Eduardo Bart | Public domain or MIT-0 |
 | `pkg/script/wasm3` | [wasm3](https://github.com/wasm3/wasm3) 0.9.1-beta.1 by Steven Massey, Volodymyr Shymanskyy and others | MIT |
 | `script/fonts` | parts of [Inter](https://github.com/rsms/inter) by the Inter Project Authors, [Source Serif 4](https://github.com/adobe-fonts/source-serif) by Adobe, and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) by the JetBrains Mono Project Authors | OFL 1.1 |
+| `assets/fonts` of a game, when `tools/fonts.py GAME` made them | parts of [Noto Sans JP, SC, TC and KR](https://github.com/notofonts/noto-cjk) by Adobe | OFL 1.1 |
 
 `pkg/script/quickjs/quickjs.c` has a change that is marked there: the count of work goes down for the length of loops and for new objects too.
 

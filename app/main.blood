@@ -167,7 +167,12 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.
     }
     check_options(args[1..])?
     let (width, height) = size_of(option(args, "size") ?? "1920x1080")?
-    let upscale = number("upscale", option(args, "upscale") ?? "2")?
+    // Whoever plays has their saved games apart from those of agents.
+    let folders = if option(args, "game") is .Some(folder) {
+        let game = std.path.resolve(folder)?
+        ichor.game.Folders { engine: std.path.resolve(".")?, game: game.clone(), user: std.path.join(game, if opens { "out/saves" } else { "out/saves_of_agents" }), ahead: ichor.game.clock_ahead() }
+    } else { ichor.game.Folders { engine: "", game: "" } }
+    let upscale = number("upscale", option(args, "upscale") ?? wanted_scale(folders))?
     if upscale < 1.0 || upscale > 3.0 { fail Refused { why: "upscale goes from 1 to 3" } }
     let textures = number("textures", option(args, "textures") ?? "2048")?
     if textures < 16.0 || textures > 16384.0 { fail Refused { why: "textures goes from 16 to 16384" } }
@@ -190,9 +195,8 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.
     for x in (option(args, "without") ?? "").split(",") { without.insert(x.clone()) }
     let dev = ichor.gpu.Gpu.open(without)?
     defer ichor.gpu.Gpu.close(dev)
-    let s = if option(args, "game") is .Some(folder) {
-        let engine = std.path.resolve(".")?
-        try { open_play(dev, ichor.game.Folders { engine, game: std.path.resolve(folder)? }, option(args, "place"), move settings)? } catch {
+    let s = if folders.game != "" {
+        try { open_play(dev, folders, option(args, "place"), move settings)? } catch {
             Refused { why, valid, example } => {
                 say(Refused { why, valid, example }.answer())?
                 return 1

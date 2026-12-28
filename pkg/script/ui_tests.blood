@@ -21,7 +21,7 @@ test "the screens of games are laid out, painted and pressed as they should be" 
     compile(folder.path(), "ui.tsx")?
     let s = Script.new()
     defer s.drop()
-    for name in ["runtime/ui.js", "runtime/refusal.js", "runtime/metrics.js", "tests/layouts.js"] { s.add(name, std.sys.Fs.read_text(folder.join(name)?)?) }
+    for name in ["runtime/ui.js", "runtime/moving.js", "runtime/refusal.js", "runtime/metrics.js", "tests/layouts.js"] { s.add(name, std.sys.Fs.read_text(folder.join(name)?)?) }
     s.add("ichor/jsx-runtime", "export { jsx, jsxs, Fragment } from 'runtime/ui.js'")
     if s.run("tests/ui.js", std.sys.Fs.read_text(folder.join("tests/ui.js")?)?) is .Failed { why, stack } { fail Wrong { why: "$why\n$stack" } }
 

@@ -21,14 +21,16 @@ const all = (names: Iterable<string>): string => [...names].map(n => `${JSON.str
 
 export function declared(files: Files, known: Known): string {
   const kinds = [...files.kinds.keys(), ...files.characters.keys()].filter(k => !files.plain.has(k)).sort()
+  const main = [...files.texts].find(([, t]) => t.main)?.[0]
   const things = new Map<string, Set<string>>()
   for (const p of files.places.values()) for (const [name, put] of Object.entries(p.things)) things.set(name, (things.get(name) ?? new Set()).add(put.put))
   return `// The engine writes this file from the files of the game. Changes to it are lost.
 ${kinds.map((k, i) => `import type kind_${i} from "../kinds/${k}.js"`).join("\n")}
 import type the_game from "../game.js"
-declare module "ichor" {
+${main === undefined ? "" : `import type the_texts from "../texts/${main}.js"\n`}declare module "ichor" {
   interface Shared { game: typeof the_game }
-  interface Kinds { ${[...kinds.map((k, i) => `${JSON.stringify(k)}: typeof kind_${i}`), ...[...files.plain].map(k => `${JSON.stringify(k)}: Kind<{}>`)].join("; ")} }
+  interface Languages { ${all(files.texts.keys())} }
+${main === undefined ? "" : "  interface TextFile { texts: typeof the_texts }\n"}  interface Kinds { ${[...kinds.map((k, i) => `${JSON.stringify(k)}: typeof kind_${i}`), ...[...files.plain].map(k => `${JSON.stringify(k)}: Kind<{}>`)].join("; ")} }
   interface Things { ${[...things].map(([n, k]) => `${JSON.stringify(n)}: ${quoted(k)}`).join("; ")} }
   interface Areas { ${Object.entries(known.areas).map(([a, spots]) => `${JSON.stringify(a)}: ${quoted(spots)}`).join("; ")} }
   interface Surfaces { ${all(known.surfaces)} }

@@ -6,6 +6,7 @@ pub shareable extern service Win {
     fn next(window: u64, event: u64) -> i32 = "ichor_window_next";
     fn about(window: u64, out: u64) = "ichor_window_about";
     fn grab(window: u64, yes: u64) = "ichor_window_grab";
+    fn fill(window: u64, yes: u64) = "ichor_window_fill";
     fn close(window: u64) = "ichor_window_close";
 }
 
@@ -45,6 +46,8 @@ pub layer WinWindow: ichor.gpu.Screen needs { Sys, Call, Win, std.Unsafe } {
                 2 => out.push(.Mouse { x: e.x, y: e.y })
                 3 => out.push(.Click)
                 4 => out.push(.Scroll { by: e.y })
+                6 => out.push(.Release)
+                7 => out.push(.Typed { text: std.text.from_scalar(e.code) })
                 _ => out.push(.Close)
             }
         }
@@ -55,6 +58,8 @@ pub layer WinWindow: ichor.gpu.Screen needs { Sys, Call, Win, std.Unsafe } {
     fn is_shown(w: ichor.gpu.Window) -> bool { load<WinPane>(w.raw).about().hidden == 0 && is_up(w.layer) }
 
     fn grab_mouse(w: ichor.gpu.Window, yes: bool) { Win.grab(load<WinPane>(w.raw).at, if yes { 1 } else { 0 }) }
+
+    fn fill_screen(w: ichor.gpu.Window, yes: bool) { Win.fill(load<WinPane>(w.raw).at, if yes { 1 } else { 0 }) }
 
     fn present(dev: ichor.gpu.Device, w: ichor.gpu.Window, t: ichor.gpu.Texture, hold: f64) {
         let x = load<WinPane>(w.raw).about()

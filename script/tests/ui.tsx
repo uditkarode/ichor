@@ -171,7 +171,7 @@ equal("buttons on each other, and one behind", facts(one(<box style={{ position:
 equal("a button nobody can get to", facts(one(<button press={() => {}} style={{ position: "absolute", width: 0, height: 0 }} />)), [`out of reach: <button> (s/0), the focus can't get to it, since it is 0 by 0 px. give it a size and a place on the screen. 3`])
 equal("small text in a mark, which nothing else is behind or before", facts(one(<><box style={{ width: 200, height: 40, backgroundColor: "#ffffff" }} />{over({}, <text style={{ fontSize: 11 }}>tiny</text>)}</>)), [
   `small text: <text> "tiny" (s/0.1/0), its letters are 11 px, and less than 14 px are hard to read. set its fontSize to 14 or more. 3`])
-equal("letters that no font has", facts(one(<text>漢字 A</text>)), [`missing letters: <text> "漢字 A" (s/0), no font has "漢", "字". use other characters, or a picture. 3`])
+equal("letters that no font has", facts(one(<text>漢字 A</text>)), [`missing letters: <text> "漢字 A" (s/0), no font has "漢", "字". run \`uv run tools/fonts.py GAME\` in the folder of the engine, which makes a font with the letters of texts/ja.ts, zh.ts, zh_tw.ts and ko.ts. 3`])
 
 if (wrong.length) throw new Error(`${wrong.length} are wrong\n${wrong.join("\n")}`)
 ;(globalThis as unknown as { shown: () => string }).shown = () => JSON.stringify(paint(lay(menu, 640, 360, means, { focus: "menu/0/0/1", scroll: {} })))
