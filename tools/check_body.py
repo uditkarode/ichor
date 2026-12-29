@@ -36,7 +36,7 @@ def main():
     p.add_argument("--height", type=float)
     args = p.parse_args()
     try:
-        answer = check(pathlib.Path(args.source), args.height)
+        answer = check(pathlib.Path(args.source).resolve(), args.height)
     except Refused as e:
         answer = e.answer(EXAMPLE)
     print(json.dumps(answer, ensure_ascii=False, separators=(",", ":")))

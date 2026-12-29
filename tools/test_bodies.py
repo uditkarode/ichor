@@ -28,6 +28,7 @@ import add_clip
 import check_body
 import figure_motion as motion
 import clip_says
+import licenses
 from figure_bones import MORE, REQUIRED
 from figure_fit import unit
 from figure_read import Refused
@@ -324,11 +325,11 @@ class Bodies(Case):
         node = lambda body, b: body.order.index(b)
         body = Body()
         body.g["extensions"] = {"VRMC_vrm": {
-            "humanoid": {"humanBones": {b: {"node": node(body, b)} for b in JOINTS}}, "meta": {"name": "Box", "authors": ["Ann", "Bob"], "licenseUrl": "https://vrm.dev/licenses/1.0/"},
+            "humanoid": {"humanBones": {b: {"node": node(body, b)} for b in JOINTS}}, "meta": {"name": "Box", "authors": ["Ann", "Bob"], "licenseUrl": "https://vrm.dev/licenses/1.0/", "allowRedistribution": True, "modification": "allowModificationRedistribution", "commercialUsage": "corporation"},
             "expressions": {"preset": {"blink": {"morphTargetBinds": [{"node": len(body.order), "index": 0, "weight": 1.0}]}}},
         }}  # fmt: skip
         out = self.add(body.write(self.folder / "one.vrm", said), "one")
-        self.assertEqual((out["source"], out["license"], out["face_moves"]), ("Box by Ann, Bob", "https://vrm.dev/licenses/1.0/", ["eyes", "lids"]))
+        self.assertEqual((out["source"], out["license"], out["face_moves"]), ("Box by Ann, Bob", "VRM 1.0", ["eyes", "lids"]))
         # VRM 0 has other names for the thumbs, and looks the other way.
         old = {"Metacarpal": "Proximal", "Proximal": "Intermediate", "Distal": "Distal"}
         body = Body()
@@ -338,7 +339,7 @@ class Bodies(Case):
             "meta": {"title": "Box", "author": "Ann", "licenseName": "CC_BY"}, "blendShapeMaster": {"blendShapeGroups": [{"presetName": "blink", "binds": [{"mesh": 0, "index": 0, "weight": 100}]}]},
         }}  # fmt: skip
         out = self.add(body.write(self.folder / "old.vrm", said), "old")
-        self.assertEqual((out["source"], out["license"], out["face_moves"]), ("Box by Ann", "CC-BY", ["eyes", "lids"]))
+        self.assertEqual((out["source"], out["license"], out["face_moves"]), ("Box by Ann", "CC BY 4.0", ["eyes", "lids"]))
         for name in ("one", "old"):
             at = self.figure(name)[1]
             for b in own:
@@ -466,7 +467,9 @@ class Clips(Case):
         body.clip("One", SALUTE)
         path = self.body(SALUTE, "Two", body=body)
         self.assertEqual(self.refused(lambda: self.add(path, name="hello"), "has 2 clips")["failed"][0]["valid"], ["One", "Two"])
-        self.assertTrue(self.add(path, clip="Two", name="hello", does="salutes", speed=0.0, loops="no")["ok"])
+        whole = {"clip": "Two", "name": "hello", "does": "salutes", "speed": 0.0, "loops": "no"}
+        self.assertTrue(self.add(path, **whole)["ok"])
+        self.refused(lambda: self.add(path, **whole, begin=0.5, end=0.52), "nothing of it is between begin=0.5 and end=0.52")
 
     def test_other_files_are_refused(self):
         (self.folder / "walk.fbx").write_bytes(b"x")
@@ -475,6 +478,22 @@ class Clips(Case):
 
 
 STILL = np.zeros((2, 3))
+
+
+class Licenses(Case):
+    def test_a_license_is_told_by_its_word_or_its_address(self):
+        for text, word in (("CC0", "CC0"), ("own work", "own work"), ("CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)", "CC BY 4.0"), ("CC-BY-NC-4.0 (http://creativecommons.org/licenses/by-nc/4.0/)", ""), ("free", "")):
+            self.assertEqual(licenses.named(text), word, text)
+        path = Body().write(self.folder / "man.glb", SAID | {"license": "free"})
+        out = self.refused(lambda: check_body.check(path), 'license is "free", which is not in the list')
+        self.assertIn("CC BY 4.0", out["failed"][0]["valid"])
+
+    def test_a_vrm_that_allows_less_is_not_to_pass_on(self):
+        whole = {"licenseUrl": "https://vrm.dev/licenses/1.0/", "allowRedistribution": True, "modification": "allowModificationRedistribution", "commercialUsage": "corporation"}
+        self.assertEqual(licenses.of_vrm(whole, "1"), "VRM 1.0")
+        for less in ({"allowRedistribution": False}, {"modification": "prohibited"}, {"commercialUsage": "personalNonProfit"}, {"otherLicenseUrl": "https://example.com"}):
+            self.assertEqual(licenses.of_vrm(whole | less, "1"), licenses.LESS, less)
+        self.assertEqual([licenses.of_vrm({"licenseName": n}, "0") for n in ("CC0", "CC_BY", "CC_BY_NC", "Redistribution_Prohibited", "")], ["CC0", "CC BY 4.0", licenses.LESS, licenses.LESS, ""])
 
 
 class Says(unittest.TestCase):

@@ -10,6 +10,7 @@ import re
 
 import numpy as np
 
+import licenses
 from figure_bones import MORE, REQUIRED, STANDARD, Rig
 from figure_read import Refused, inside, opened
 
@@ -191,14 +192,16 @@ class Reader:
             told.about = about
         else:
             self.refuse("about has to be a text, such as: a man with a gray beard in overalls")
-        for name, own, what in (("source", model.source, "where the body is from: a link, or who made it"), ("license", model.license, "the license that it may be used under, such as CC0, CC BY 4.0 or own work")):
-            x = said.get(name) or own
+        for name, own, what in (("source", model.source, "where the body is from: a link, or who made it"), ("license", model.license, f"the license that it is under. \"own work\" is for what you made yourself, and \"{licenses.LESS}\" for all that allows less than to pass it on in a game")):
+            x, words = said.get(name) or own, list(licenses.known()) if name == "license" else ()
             if not x:
-                self.lack(name, what, name)
+                self.lack(name, what, name, valid=words)
             elif not isinstance(x, str):
-                self.refuse(f"{name} has to be a text")
+                self.refuse(f"{name} has to be a text", words)
+            elif name == "license" and not licenses.named(x):
+                self.refuse(f"license is {json.dumps(x, ensure_ascii=False)}, which is not in the list of licenses", words)
             else:
-                setattr(told, name, x)
+                setattr(told, name, licenses.named(x) if name == "license" else x)
 
     # --- Materials
 
