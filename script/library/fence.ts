@@ -5,6 +5,10 @@ const wood = { of: "pine", color: "#a58a67" } as const
 
 export default model({
   size: [w, h, d],
+  weight: 22,
+  made_of: "wood",
+  stands: "floor",
+  joins: true,
   words: "picket fence, wooden fence, garden fence, yard fence, barrier",
   parts: [
     // Posts at both ends, so that fences stand side by side, two rails, and boards with points that differ a little.

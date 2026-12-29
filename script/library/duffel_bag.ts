@@ -7,6 +7,9 @@ const strap = { of: "cloth", color: "#15181a" } as const
 export default model({
   size: [w, h, d],
   hold: { grip: "handle", at: [0, 0.365, 0], thumb: "left", thick: 0.035 },
+  weight: 6,
+  made_of: "fabric",
+  stands: "floor",
   words: "bag, money bag, sports bag, holdall, gym bag, travel bag, black bag",
   parts: [
     // A soft roll with flat ends, seams around its ends and a zip on top.

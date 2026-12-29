@@ -8,6 +8,10 @@ const front = -d / 2
 
 export default model({
   size: [w, h, d],
+  weight: 45,
+  made_of: "metal",
+  stands: "floor",
+  handle: [0, 1.17, -0.33],
   words: "office cabinet, file drawers, archive cabinet, cabinet, drawer cabinet",
   parts: [
     { box: [w - 0.03, 0.04, d - 0.05], at: [0, 0, 0.01], material: { color: "#1c1d1c", rough: 0.6 } },

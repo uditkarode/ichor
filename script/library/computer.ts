@@ -8,6 +8,9 @@ const face = { of: "plastic", color: "#1b1c1e", rough: 0.5 } as const
 export default model({
   size: [w, h, d],
   hold: { grip: "two_hands", at: [0, 0.15, 0] },
+  weight: 8,
+  made_of: "metal",
+  stands: "floor",
   words: "pc, pc tower, desktop computer, server, computer case, workstation",
   parts: [
     each([-1, 1], x => each([-1, 1], z => ({ cylinder: [0.014, 0.014], round: 0.003, at: [x * 0.07, 0, z * 0.17], material: "rubber" }))),

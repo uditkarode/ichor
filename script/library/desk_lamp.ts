@@ -5,6 +5,9 @@ const paint = { of: "plastic", color: "#1f4a3d", rough: 0.28 } as const
 export default model({
   size: [0.18, 0.47, 0.3],
   hold: { grip: "around", at: [0, 0.06, 0.04], thumb: "top", thick: 0.034 },
+  weight: 1.8,
+  made_of: "metal",
+  stands: "floor",
   words: "table lamp, reading lamp, office lamp, desk light, work lamp",
   parts: [{ parts: [
     { lathe: [[0.088, 0], [0.09, 0.01], [0.084, 0.02], [0.03, 0.027], [0.018, 0.034]], round: 0.003, at: [0, 0, 0.09], material: paint },

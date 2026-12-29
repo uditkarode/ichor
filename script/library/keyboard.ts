@@ -23,6 +23,10 @@ const keys = rows.flatMap((row, r) => {
 export default model({
   size: [w, h, d],
   hold: { grip: "two_hands", at: [0, 0.017, 0] },
+  weight: 0.8,
+  made_of: "plastic",
+  stands: "floor",
+  body: "thin",
   words: "computer keyboard, pc keyboard",
   parts: [
     // It leans to the front on two feet.

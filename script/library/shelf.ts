@@ -5,6 +5,9 @@ const boards = [0.08, 0.44, 0.8, 1.16, 1.48]
 
 export default model({
   size: [w, h, d],
+  weight: 25,
+  made_of: "wood",
+  stands: "floor",
   words: "empty shelf, shelving, storage rack, metal shelf, rack",
   parts: [
     each([-1, 1], x => ({ box: [0.022, h - 0.024, d], round: 0.002, at: [x * (w / 2 - 0.011), 0, 0], material: "pine" })),

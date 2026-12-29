@@ -6,6 +6,9 @@ const ink = { color: "#16181b", rough: 0.6 } as const
 export default model({
   size: [0.112, 0.165, 0.056],
   hold: { grip: "around", at: [0, 0.07, 0], thumb: "top" },
+  weight: 0.35,
+  made_of: "metal",
+  stands: "floor",
   words: "bedside clock, bell clock",
   parts: [
     // A drum on two feet, with bells and a hammer on top.

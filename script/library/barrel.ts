@@ -13,6 +13,9 @@ const board = (i: number): (readonly [number, number])[] => {
 
 export default model({
   size: [0.63, high, 0.63],
+  weight: 45,
+  made_of: "wood",
+  stands: "floor",
   words: "wine barrel, wooden barrel, cask, keg",
   parts: [
     { lathe: [[wide(0) - 0.03, 0.035], [wide(0.45) - 0.02, 0.45], [wide(high) - 0.03, high - 0.035]], material: { color: "#1a1109", rough: 0.9 } },

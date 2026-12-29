@@ -5,6 +5,10 @@ const gold = { color: "#d39a2c", rough: 0.24, metal: true } as const
 export default model({
   size: [0.075, 0.038, 0.26],
   hold: { grip: "around", thumb: "back" },
+  weight: 12.5,
+  made_of: "metal",
+  stands: "floor",
+  body: "thin",
   words: "gold ingot, bullion, gold, treasure",
   parts: [
     // Narrower at the top, as it came out of its mold, with stamps in a frame.

@@ -238,7 +238,7 @@ declare module "ichor" {
      * still: solid, and only its pose moves it. loose: it falls and rolls, and can be pushed. thin: it is drawn, but
      * others go through it. flying: an arrow, a bullet or a ball of paint. After a `push`, a `launch` or a spawn with a `speed` it
      * flies with its front ahead, meets everything at any speed, stays where it hit, also on someone who walks on, and its `hit`
-     * rule tells what that is. "still" by default.
+     * rule tells what that is. As its model says by default, which is "still" for most.
      */
     body?: "still" | "loose" | "thin" | "flying"
     /** How many of it can be there at a time that rules spawned: 64 by default. The oldest one that flies or has `seconds` makes room for a new one. They are made ready when the place is loaded. */
@@ -270,8 +270,11 @@ declare module "ichor" {
      * in and out, and the walk keys drive. It is loose then. `ichor help vehicles` has examples.
      */
     drives?: boolean | Drives
-    /** Whether people climb it, as a ladder, a vine or a rope: `ichor help climbing`. */
-    climb?: boolean
+    /**
+     * Whether people climb it, and how: a "ladder" or a net from its front and its back, and a "rope" or a vine from all around. With true it is as its
+     * model says. `ichor help climbing`.
+     */
+    climb?: boolean | "ladder" | "rope"
     /** Rules: what happens when. */
     on?: ThingRules<T>
     /** Rules of your own, for `after` and `send`. */
@@ -319,6 +322,22 @@ declare module "ichor" {
     hold?: Hold
     /** How wide the opening at its top is that one drinks from, in meters: 0.08 for a cup, 0.03 for a bottle. `act("drink")` needs it. */
     rim?: number
+    /** The middle of the top of its seat, for what someone sits down on: [0, 0.45, 0] for a chair. Its front is where they look. */
+    seat?: Vec3
+    /** Where a hand has it to open or use it, such as the knob of a door. A door with a `use` rule needs it. Someone behind it has the same place on that side. */
+    handle?: Vec3
+    /**
+     * Where it goes when a place only says in which area it is, as in `{ in: "hall" }`. What is still needs it for that. "floor": along the walls, or else anywhere.
+     * "wall": it hangs on one, at the `height` of the put. "ceiling": it hangs in the middle. "rug": it lies anywhere, and other things stand on it, as on a rug or on the floor of a tent.
+     */
+    stands?: "floor" | "wall" | "ceiling" | "rug"
+    /**
+     * For a large model that is hollow: "room" when people and things can be inside of it, as in a house or a tent, and "way" when someone can walk through, as through an
+     * arch. Nobody walks into others, whatever is between their parts.
+     */
+    inside?: "room" | "way"
+    /** Whether it stands in a row with others that say so, as walls and fences do. They can share some centimeters where they meet. */
+    joins?: boolean
   }
   export type Stuff = "stone" | "plaster" | "brick" | "wood" | "glass" | "metal" | "fabric" | "grass" | "plastic" | "ceramic" | "rubber"
   /**
@@ -1136,7 +1155,7 @@ declare module "ichor" {
     readonly against?: Direction
     /** In a corner of the area. */
     readonly corner?: "north_east" | "south_east" | "south_west" | "north_west"
-    /** Beside something, as near as it fits. Small things beside what hangs on a wall hang at that height too, unless `height` tells another one. */
+    /** Beside something, as near as it fits. What `stands` on a "wall" hangs at the height of a neighbor that hangs there, unless `height` tells another one. */
     readonly next_to?: ThingName | SurfaceName | Spot
     /** At a spot, or at a point of the world, which can be above the floor. On a `land` the height of a point counts from the ground there. */
     readonly at?: Spot | Vec3
@@ -1488,6 +1507,10 @@ declare module "ichor" {
      * model: things, people and the start can be `at` points inside of it. What sticks out of `size` is only seen.
      */
     parts?: readonly Part[]
+    /** "thin" for what lies there and stops nobody, such as a key. A kind can say another one. */
+    body?: "thin"
+    /** How people climb it, where a kind says `climb: true`: a "ladder" from its front and its back, and a "rope" from all around. */
+    climb?: "ladder" | "rope"
     /** Where `turn` of a pose turns it: the middle by default, or its left or right edge as seen from the front. */
     hinge?: "middle" | "left" | "right"
     /** Where things on it stand, in meters above its bottom. Its top by default. */

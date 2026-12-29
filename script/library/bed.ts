@@ -6,6 +6,10 @@ const wood = "pine"
 export default model({
   size: [w, h, d],
   top: 0.55,
+  weight: 55,
+  made_of: "fabric",
+  stands: "floor",
+  seat: [0, 0.55, -0.3],
   words: "single bed, wooden bed, bunk",
   parts: [
     // The head is at the back, and the lower foot of the bed at the front.

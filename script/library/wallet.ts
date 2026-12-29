@@ -8,6 +8,10 @@ const note = { of: "paper", color: "#9fb08c" } as const
 export default model({
   size: [w, h, d],
   hold: { grip: "flat", thumb: "back" },
+  weight: 0.12,
+  made_of: "fabric",
+  stands: "floor",
+  body: "thin",
   words: "purse, billfold, leather wallet",
   parts: [
     // Folded once, with the fold on the left, and notes that stick out.

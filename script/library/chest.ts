@@ -12,6 +12,9 @@ const bow = (r: number, flat = 0.82): (readonly [number, number])[] => Array.fro
 export default model({
   size: [w, h, d],
   hold: { grip: "two_hands", at: [0, 0.2, 0] },
+  weight: 25,
+  made_of: "wood",
+  stands: "floor",
   words: "treasure chest, wooden chest, coffer, trunk, pirate chest",
   parts: [
     // The box, out of boards.

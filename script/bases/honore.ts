@@ -107,8 +107,8 @@ export const honore = {
     "the houses north of the narrow street": { from: [-84, -41], to: [-30, -32] },
     "the long house": { from: [-36, -110], to: [-16.1, -35.1] },
     "the small block in the square": { from: [-60.1, -24.6], to: [-39.9, -15.4] },
-    "the kiosk": { from: [-22.7, -8.3], to: [-20.4, -4.5] },
-    "the advertising column": { from: [-21.2, 8.8], to: [-19.6, 10.4] },
-    "the fountain": { from: [-30.5, -2.4], to: [-29.5, -1.4] },
+    "the kiosk": { thing: "square.kiosk", from: [-22.7, -8.3], to: [-20.4, -4.5] },
+    "the advertising column": { thing: "square.column", from: [-21.2, 8.8], to: [-19.6, 10.4] },
+    "the fountain": { thing: "square.fountain", from: [-30.5, -2.4], to: [-29.5, -1.4] },
   },
 } as const satisfies Scene

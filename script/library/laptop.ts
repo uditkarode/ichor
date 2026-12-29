@@ -8,6 +8,9 @@ const front = -d / 2
 export default model({
   size: [w, h, d],
   hold: { grip: "two_hands", at: [0, 0.015, 0] },
+  weight: 1.8,
+  made_of: "metal",
+  stands: "floor",
   words: "notebook computer, portable computer, laptop computer",
   parts: [
     // The base with its keys and the pad.

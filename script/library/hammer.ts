@@ -5,6 +5,10 @@ const steel = { color: "#8c8e90", rough: 0.3, metal: true } as const
 export default model({
   size: [0.13, 0.036, 0.33],
   hold: { grip: "around", at: [0.01, 0.0155, -0.1], thumb: "back", thick: 0.028 },
+  weight: 0.6,
+  made_of: "metal",
+  stands: "floor",
+  body: "thin",
   words: "claw hammer",
   parts: [
     // It lies on its side: the handle to the front, the face of the head to the left, the claw to the right.

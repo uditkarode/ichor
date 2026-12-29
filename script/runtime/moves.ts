@@ -3,7 +3,7 @@
  * the hand is where it goes to. The rules go by these, also in a test without a picture. The engine fits its clips to them.
  */
 import type { V3 } from "./host.js"
-import { holdOf } from "./facts.js"
+import { holdOf, told } from "./facts.js"
 import type { PersonState, ThingState, World } from "./world.js"
 import { add, clamp, headingTo, mix, sub, turned, wrapped } from "./vec.js"
 
@@ -40,9 +40,8 @@ export const GESTURES: Record<string, number> = {
 export const KNOCKS = [0.87, 1.13, 1.35]
 /** Movements that go on to their end, whatever comes. */
 export const WHOLE = new Set(["sit", "rise", "fall", "get_up", "pull_up"])
-/** From the middle of a chair to where someone stands who sits down on it or got up. */
+/** From the middle of a seat to where someone stands who sits down on it or got up. */
 export const CHAIR_FRONT = 0.42
-export const SEAT = 0.45
 
 /** How much someone has to bend for something at a height above their feet, from 0 to 1. */
 export const lowness = (height: number): number => clamp((0.72 - height) / 0.57, 0, 1)
@@ -90,17 +89,17 @@ export function pointOf(w: World, a: Pick<ActState, "to" | "about">): V3 | null 
 export const middleOf = (w: World, t: ThingState): V3 => add(t.at, turned(t.turn, [0, w.map.sizeOf(t.model)[1] / 2, 0]))
 /** Whether it takes both hands. */
 export const isLarge = (w: World, t: ThingState): boolean => holdOf(w.files, w.kindOf(t), t.model)?.grip === "two_hands"
-/** Where the hand of someone goes who uses a thing: to the edge across from its hinge, or to the nearest place of it. `high` is
- * how far above the feet they would like it. */
-export function handle(w: World, p: PersonState, t: ThingState, high: number, hinged = true): V3 {
+/** Where the hand of someone goes who uses a thing: to its handle, or to the nearest place of it. `high` is how far above the feet
+ * they would like it. With `anywhere` it goes past the handle, as that of someone who knocks. */
+export function handle(w: World, p: PersonState, t: ThingState, high: number, anywhere = false): V3 {
   const [wide, tall, deep] = w.map.sizeOf(t.model)
   const back: [number, number, number, number] = [-t.turn[0], -t.turn[1], -t.turn[2], t.turn[3]]
   const own = turned(back, sub(add(p.at, [0, high, 0]), t.at))
-  const hinge = hinged ? w.modelOf(t)?.hinge : undefined
+  const said = anywhere ? undefined : told(w.files, w.kindOf(t), t.model, "handle"), hinge = w.modelOf(t)?.hinge ?? "middle"
+  // A door has one on both of its sides.
+  if (said) return add(t.at, turned(t.turn, [said[0], said[1], hinge !== "middle" && own[2] * said[2] < 0 ? -said[2] : said[2]]))
   const within = (x: number, half: number): number => clamp(x, -Math.max(half - 0.02, 0), Math.max(half - 0.02, 0))
-  const x = hinge === "left" ? 0.07 - wide / 2 : hinge === "right" ? wide / 2 - 0.07 : within(own[0], wide / 2)
-  const y = hinge && hinge !== "middle" ? Math.min(1, tall / 2) : clamp(own[1], Math.min(0.02, tall / 2), Math.max(tall - 0.02, tall / 2))
-  return add(t.at, turned(t.turn, [x, y, clamp(own[2], -deep / 2, deep / 2)]))
+  return add(t.at, turned(t.turn, [within(own[0], wide / 2), clamp(own[1], Math.min(0.02, tall / 2), Math.max(tall - 0.02, tall / 2)), clamp(own[2], -deep / 2, deep / 2)]))
 }
 /** Meters over the ground from the feet to something that a hand goes to. */
 export const standOff = (height: number, half = 0): number => mix(0.5, 0.36, lowness(height)) + half

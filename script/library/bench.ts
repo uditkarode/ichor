@@ -7,6 +7,10 @@ const wood = { of: "oak", color: "#8a5e36" } as const
 export default model({
   size: [w, h, d],
   top: 0.44,
+  weight: 30,
+  made_of: "wood",
+  stands: "floor",
+  seat: [0, 0.44, 0],
   words: "park bench, wooden bench, garden bench",
   parts: [
     // Two sides of cast iron, and slats that follow the curve of the seat and the back.

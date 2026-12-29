@@ -10,6 +10,10 @@ const tilt = 8
 export default model({
   size: [w, h, d],
   hold: { grip: "flat", thumb: "back" },
+  weight: 0.005,
+  made_of: "fabric",
+  stands: "floor",
+  body: "thin",
   words: "paper, note, written letter, document, page, sheet of paper, handwritten note, contract",
   parts: [
     // It was folded in three, and its outer thirds stand up a little.

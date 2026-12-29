@@ -5,6 +5,7 @@ import { areaOf, base, baseNames, isIn, names, standingIn } from "./areas.js"
 import { removable } from "./scenery.js"
 import type { Facing, PlaceFacts, WhereFacts } from "./areas.js"
 import type { Files } from "./defs.js"
+import { told } from "./facts.js"
 import { fill, settle } from "./fill.js"
 import { onLand } from "./swimming.js"
 import type { Filled, KindFacts, Placed } from "./fill.js"
@@ -69,7 +70,7 @@ export function kindFacts(files: Files, sizes: Record<string, V3>): Record<strin
   for (const [name, k] of files.kinds) {
     const model = typeof k.model === "string" ? k.model : `box of ${name}`, own = files.models.get(model)
     const size = typeof k.model === "string" ? own?.size ?? sizes[model] : k.model.box
-    out[name] = { person: false, ...(own?.parts ? { parts: () => partsFor(own) } : {}), model, body: k.body === "flying" ? "thin" : k.body ?? "still", use: !!k.carry || k.on?.["use"] !== undefined, ...(size ? { size } : {}), ...(own?.top === undefined ? {} : { top: own.top }), ...(own?.hinge && own.hinge !== "middle" ? { hinge: own.hinge } : {}) }
+    out[name] = { person: false, ...(own?.parts ? { parts: () => partsFor(own) } : {}), model, body: k.body === "flying" ? "thin" : k.body ?? "still", use: !!k.carry || k.on?.["use"] !== undefined, ...(size ? { size } : {}), ...(own?.top === undefined ? {} : { top: own.top }), ...(own?.hinge && own.hinge !== "middle" ? { hinge: own.hinge } : {}), weight: told(files, k, k.model, "weight"), stands: told(files, k, k.model, "stands"), inside: told(files, k, k.model, "inside"), joins: told(files, k, k.model, "joins") }
   }
   for (const [name, c] of files.characters) out[name] = { person: true, model: c.figure, body: "still", use: false }
   return out
@@ -148,7 +149,7 @@ export function levelOf(files: Files, name: string): Laid {
       kinds = kindFacts(files, library)
       filled = placed = fill(place, layout, kinds, onLand(), new Set(Object.entries(place.things).filter(([n, p]) => hides(files, n, p.put, (p.where as { state?: object }).state ?? {})).map(([n]) => n)))
       this.start = filled.start
-      problems.push(...[...layout.refused, ...filled.refused].map(r => new Refusal(r.why, { ...r.more, at: entry(`places/${name}.js`, r.more.at ?? "") })))
+      problems.push(...[...layout.refused, ...filled.refused].map(r => new Refusal(r.why, { ...r.more, at: r.more.at?.startsWith("kinds/") ? r.more.at : entry(`places/${name}.js`, r.more.at ?? "") })))
       return new Map(Object.entries(filled.things))
     },
     count(names) { counted = new Map(names.map((n, i) => [n, i])); numbers = new Map(counted) },

@@ -6,6 +6,9 @@ const front = -d / 2
 
 export default model({
   size: [w, h, d],
+  weight: 55,
+  made_of: "wood",
+  stands: "floor",
   words: "writing desk, office desk, wooden desk, work table, bureau",
   parts: [
     // A top of leather in a wooden rim.

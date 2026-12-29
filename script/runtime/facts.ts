@@ -29,8 +29,11 @@ export interface Hold { grip: Grip; at?: V3; thumb?: Side; thick?: number; raise
 export const STUFFS = ["stone", "plaster", "brick", "wood", "glass", "metal", "fabric", "grass", "plastic", "ceramic", "rubber"] as const
 export type Stuff = (typeof STUFFS)[number]
 
+export const STANDS = ["floor", "wall", "ceiling", "rug"] as const
+export type Stands = (typeof STANDS)[number]
+
 /** What models say about themselves and kinds can say in their place. */
-export interface ThingFacts { hold?: Hold; rim?: number; weight?: number; made_of?: Stuff }
+export interface ThingFacts { hold?: Hold; rim?: number; weight?: number; made_of?: Stuff; seat?: V3; handle?: V3; stands?: Stands; inside?: "room" | "way"; joins?: boolean }
 
 /** What is said about a thing of a kind while it has a model. */
 export function told<K extends keyof ThingFacts>(files: Files, kind: KindDef, model: KindDef["model"], what: K): ThingFacts[K] | undefined {
@@ -59,12 +62,34 @@ export function wrongHold(name: string, hold: Hold | null): Refusal | null {
   return null
 }
 
+/** The seat of a thing that someone sits down on. */
+export function needSeat(files: Files, name: string, kind: KindDef, model: string): V3 {
+  const seat = told(files, kind, model, "seat")
+  if (seat) return seat
+  throw new Refusal(`nobody can sit on ${name}, because neither its kind nor its model says where: with \`seat\`, the middle of the top of its seat`, { at: `kinds/${name}`, example: "seat: [0, 0.45, 0]" })
+}
+
+/** Completes kinds with what their models say: what nobody runs into, and how something is climbed. */
+export function takeFacts(files: Files): Refusal[] {
+  const out: Refusal[] = []
+  for (const [name, k] of files.kinds) {
+    const own = typeof k.model === "string" ? files.models.get(k.model) : undefined
+    k.body ??= own?.body ?? "still"
+    if (k.climb !== true) continue
+    if (own?.climb) k.climb = own.climb
+    else out.push(new Refusal(`${name} is climbed, and neither its kind nor its model says how: as a ladder from two sides, or as a rope from all around`, { at: `kinds/${name}`, valid: ['climb: "ladder"', 'climb: "rope"'], example: 'climb: "ladder"' }))
+  }
+  return out
+}
+
 /** What the kinds of a game need and nobody says. */
 export function missingFacts(files: Files): Refusal[] {
   const out: Refusal[] = []
   for (const [folder, all] of [["kinds", files.kinds], ["assets", files.models]] as const) for (const [name, { made_of }] of all) if (made_of !== undefined && !STUFFS.includes(made_of)) out.push(unknown("material to be made of", made_of, STUFFS, { at: `${folder}/${name}` }))
   for (const [name, k] of files.kinds) {
     if ((k.body === "loose" || k.body === "flying") && told(files, k, k.model, "weight") === undefined) out.push(new Refusal(`${name} ${k.drives ? "drives" : k.body === "loose" ? "falls and can be pushed" : "flies"}, and neither its kind nor its model says how heavy it is: with \`weight\`, in kilograms`, { at: `kinds/${name}`, example: "weight: 2" }))
+    const own = typeof k.model === "string" ? files.models.get(k.model) : undefined
+    if (own?.hinge && own.hinge !== "middle" && k.on?.["use"] && !told(files, k, k.model, "handle")) out.push(new Refusal(`${name} turns on its hinge when someone uses it, and neither its kind nor its model says where a hand has it: with \`handle\``, { at: `kinds/${name}`, example: `handle: [${own.hinge === "left" ? -Math.round((own.size[0] / 2 - 0.07) * 100) / 100 : Math.round((own.size[0] / 2 - 0.07) * 100) / 100}, ${Math.round(Math.min(1, own.size[1] / 2) * 100) / 100}, ${-Math.round((own.size[2] / 2 + 0.04) * 100) / 100}]` }))
     if (k.carry && inHand(k)) { const bad = wrongHold(name, holdOf(files, k, k.model)); if (bad) out.push(bad) }
   }
   return out

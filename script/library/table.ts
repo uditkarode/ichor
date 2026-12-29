@@ -4,6 +4,9 @@ const [w, h, d] = [1.6, 0.75, 0.85]
 
 export default model({
   size: [w, h, d],
+  weight: 35,
+  made_of: "wood",
+  stands: "floor",
   words: "dining table, kitchen table, wooden table, meeting table",
   parts: [
     // Five boards make the top, with a cross piece at both ends.

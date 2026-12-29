@@ -12,7 +12,7 @@ import { sorted } from "./defs.js"
 import type { Data, Files, KindDef, ModelDef, PlaceDef, TestDef } from "./defs.js"
 import { isButton } from "./buttons.js"
 import { forEffects, makesEffects } from "./effects.js"
-import { holdOf, missingFacts, SIDES, told as factOf } from "./facts.js"
+import { holdOf, missingFacts, SIDES, takeFacts, told as factOf } from "./facts.js"
 import { saidOf, unlit } from "./handover.js"
 import type { Base, Filling, HoldMade, MaterialMade, ModelMade } from "./handover.js"
 import { drivesMade, factsOf, lampsOff, seatAll, takeVehicles, withWheels } from "./vehicles.js"
@@ -179,6 +179,7 @@ const calls: Record<string, (text: string) => unknown> = {
     plainKinds(files, library)
     if ([...files.kinds.values()].some(k => k.aim) && !files.kinds.has(FLASH)) { files.kinds.set(FLASH, { model: FLASH, body: "thin", most: 6 }); files.plain.add(FLASH) }
     takeUsed(files, library, Object.keys(made))
+    problems.push(...takeFacts(files))
     takeVehicles(files.kinds, m => (typeof m === "string" ? files.models.get(m)?.size ?? library.models[m] ?? null : m.box))
     loaded = { files, library, paths: Object.keys(made) }
     problems.push(...takeSounds(files, library.sounds), ...hidden(made), ...wrong(files), ...missingFacts(files))

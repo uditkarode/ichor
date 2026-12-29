@@ -53,12 +53,12 @@ const scenes: Record<string, Scene> = {
   },
 }
 
-const box = (w: number, h: number, d: number, more: Partial<KindFacts> = {}): KindFacts => ({ person: false, model: "", size: [w, h, d], body: "still", use: false, ...more })
+const box = (w: number, h: number, d: number, more: Partial<KindFacts> = {}): KindFacts => ({ person: false, model: "", size: [w, h, d], body: "still", use: false, stands: "floor", ...more })
 const man: KindFacts = { person: true, model: "", body: "still", use: false }
 const KINDS: Record<string, KindFacts> = {
   safe: box(0.6, 0.9, 0.6, { use: true }), desk: box(1.4, 0.75, 0.7, { use: true }), chair: box(0.45, 0.9, 0.45), shelf: box(1, 2, 0.35), crate: box(0.5, 0.5, 0.5), wide: box(2.6, 1, 0.5),
-  lamp: box(0.2, 0.4, 0.2), key: box(0.08, 0.02, 0.04, { use: true, body: "loose" }), book: box(0.3, 0.04, 0.22, { body: "loose" }), rug: box(2, 0.01, 1.4, { body: "thin" }), bed: box(2, 0.5, 1), painting: box(0.8, 0.6, 0.04),
-  door: box(0.88, 2.05, 0.05, { use: true, hinge: "left" }), gate: box(1.6, 2.05, 0.05), tower: box(0.6, 3.4, 0.6), model: { person: false, model: "statue", body: "still", use: false },
+  lamp: box(0.2, 0.4, 0.2), key: box(0.08, 0.02, 0.04, { use: true, body: "loose", weight: 0.1 }), book: box(0.3, 0.04, 0.22, { body: "loose", weight: 0.6 }), rug: box(2, 0.01, 1.4, { body: "thin", stands: "rug" }), bed: box(2, 0.5, 1), painting: box(0.8, 0.6, 0.04, { stands: "wall" }), dial: box(0.2, 0.4, 0.2, { stands: "wall" }), chandelier: box(0.8, 0.5, 0.8, { stands: "ceiling" }), thing: { person: false, model: "", size: [0.5, 0.5, 0.5], body: "still", use: false },
+  door: box(0.88, 2.05, 0.05, { use: true, hinge: "left" }), gate: box(1.6, 2.05, 0.05), tower: box(0.6, 3.4, 0.6), model: { person: false, model: "statue", body: "still", use: false, stands: "floor" },
   open_safe: box(0.62, 0.8, 0.56, { use: true, top: 0.4 }), safe_door: box(0.6, 0.78, 0.07, { hinge: "right" }), guard: man, guest: man,
 }
 /** A house as one model: a floor, a roof, and four walls that share their corners, with a gap in the one to the front. */
@@ -66,10 +66,11 @@ const HOUSE = solidsOf([
   { box: [5, 0.04, 4] }, { box: [5, 0.1, 4], at: [0, 2.6, 0] }, { box: [5, 2.6, 0.15], at: [0, 0, 1.92] }, { box: [0.15, 2.6, 4], at: [-2.42, 0, 0] }, { box: [0.15, 2.6, 4], at: [2.42, 0, 0] },
   { outline: [[-2.5, 0], [2.5, 0], [2.5, 2.6], [-2.5, 2.6]], holes: [[[-0.6, 0], [0.6, 0], [0.6, 2.1], [-0.6, 2.1]]], depth: 0.15, at: [0, 0, -1.92] },
 ], [5, 2.7, 4])
-KINDS["house"] = box(5, 2.7, 4, { model: "house", parts: () => HOUSE })
+KINDS["house"] = box(5, 2.7, 4, { model: "house", inside: "room", parts: () => HOUSE })
+KINDS["closed_house"] = box(5, 2.7, 4, { model: "closed_house", parts: () => HOUSE })
 KINDS["rack"] = box(1, 1.8, 0.5, { model: "rack", parts: () => solidsOf([{ box: [1, 0.05, 0.5] }, { box: [1, 0.05, 0.5], at: [0, 0.9, 0] }, { box: [1, 0.05, 0.5], at: [0, 1.75, 0] }, { box: [0.05, 1.8, 0.5], at: [-0.475, 0, 0] }, { box: [0.05, 1.8, 0.5], at: [0.475, 0, 0] }], [1, 1.8, 0.5]) })
-KINDS["long_wall"] = box(5, 2.6, 0.2)
-KINDS["slab"] = box(5, 0.04, 4, { body: "thin" })
+KINDS["long_wall"] = box(5, 2.6, 0.2, { joins: true })
+KINDS["slab"] = box(5, 0.04, 4, { body: "thin", stands: "rug" })
 const SIZES: Record<string, V3> = { statue: [0.5, 1.7, 0.4] }
 const put = (kind: string, where: PutFacts["where"]): PutFacts => ({ put: kind, where })
 const room = (size: string, how: object = {}): AreaFacts => ({ room: size, ...how })
@@ -94,7 +95,7 @@ function sound(m: Made): Made {
   for (const p of things) {
     const a = m.level.areas[p.area ?? ""], fills = m.place.things[p.name]!.where.fills !== undefined
     if (!a) { say(`${p.name} is in no area`); continue }
-    if (!fills && m.host.overlaps({ ...p.block, at: [p.block.at[0], p.block.at[1] + 0.02, p.block.at[2]], half: [p.block.half[0] - 0.01, p.block.half[1] - 0.015 > 0 ? p.block.half[1] - 0.015 : 0.001, p.block.half[2] - 0.01] }).length) say(`${p.name} cuts into a wall`)
+    if (!fills && m.host.overlaps({ ...p.block, at: [p.block.at[0], p.block.at[1] + (KINDS[p.kind]!.stands === "ceiling" ? 0 : 0.02), p.block.at[2]], half: [p.block.half[0] - 0.01, p.block.half[1] - 0.015 > 0 ? p.block.half[1] - 0.015 : 0.001, p.block.half[2] - 0.01] }).length) say(`${p.name} cuts into a wall`)
     for (const o of things) {
       if (o.name <= p.name || Math.abs(o.block.at[1] - p.block.at[1]) > o.block.half[1] + p.block.half[1] - 0.02 || !meet(solid(o.block), solid(p.block), 0.006)) continue
       if (!stacked(m, o, p) && !stacked(m, p, o) && o.body !== "thin" && p.body !== "thin") say(`${p.name} cuts into ${o.name}`)
@@ -256,11 +257,36 @@ test("inside what is open, and its door", () => both({ safe: put("open_safe", { 
   const d = edges(m, "door")
   for (const n of ["crate", "shelf"]) { const c = edges(m, n); holds(c.v0 > d.v1 + 0.59 || c.v1 < d.v1 + 0.01 || c.u1 < d.u0 - 0.29 && c.u0 < d.u0 || c.u0 > d.u1 + 0.29, `${n} leaves room for the door`) }
 }))
-test("beside what hangs on a wall", () => both({ painting: put("painting", { in: "hall", against: "north", height: 1.4 }), lamp: put("lamp", { next_to: "painting", side: "right" }), low: put("lamp", { next_to: "painting", side: "left", height: 0.5 }), chair: put("chair", { next_to: "painting", side: "front" }) }, m => {
-  near(m.at("lamp").block.at[1], m.at("painting").block.at[1], "the middle of the lamp")
+test("beside what hangs on a wall", () => both({ painting: put("painting", { in: "hall", against: "north", height: 1.4 }), dial: put("dial", { next_to: "painting", side: "right" }), low: put("lamp", { next_to: "painting", side: "left", height: 0.5 }), chair: put("chair", { next_to: "painting", side: "front" }) }, m => {
+  near(m.at("dial").block.at[1], m.at("painting").block.at[1], "the middle of the dial")
   near(m.at("low").block.at[1] - m.at("low").block.half[1], m.level.areas["hall"]!.floor + 0.5, "the lamp with a height")
   near(m.at("chair").block.at[1] - m.at("chair").block.half[1], m.level.areas["hall"]!.floor, "the chair stands on the floor")
 }))
+test("where something stands is what its kind says", () => {
+  both({ a: put("painting", { in: "hall", height: 1.5 }), b: put("chandelier", { in: "hall" }), carpet: put("rug", { in: "hall" }), desk: put("desk", { in: "hall" }) }, m => {
+    const { floor, height } = m.level.areas["hall"]!, a = m.at("a"), b = edges(m, "b")
+    holds(a.walled, "the painting is at a wall"); near(a.block.at[1] - a.block.half[1], floor + 1.5, "its height")
+    near(m.at("b").block.at[1] + m.at("b").block.half[1], floor + height!, "the chandelier hangs from the ceiling"); holds(Math.hypot(b.u, b.v) < 0.3, `it hangs in the middle, and not at ${b.u}, ${b.v}`)
+    holds(m.at("desk").walled, "the desk stands along a wall")
+  })
+  const asks = (things: Record<string, PutFacts>, at: string, ...words: string[]): void => {
+    const { refused } = make(inRoom(things)), r = refused.find(r => r.more.at === at), all = `${r?.why} | ${r?.more.valid?.join(" | ")} | ${r?.more.example}`
+    for (const w of words) if (!all.includes(w)) say(`"${w}" is not in "${all}", of ${refused.map(r => r.more.at).join()}`)
+    holds(refused.length === 1, `${refused.length} are refused`)
+  }
+  asks({ it: put("painting", { in: "hall" }) }, "things.it", "nobody says at which height", "height: 1.5")
+  asks({ it: put("thing", { in: "hall" }), other: put("thing", { in: "hall" }) }, "kinds/thing", "it is put anywhere in hall", 'stands: "floor"', 'stands: "wall"', 'stands: "ceiling"', 'stands: "rug"')
+  asks({ a: put("painting", { in: "hall", against: "north", height: 1.4 }), it: put("thing", { next_to: "a" }) }, "kinds/thing", "beside a, which hangs", "`stands`")
+  holds(make(inHall({ it: put("chandelier", { in: "yard" }) })).refused.some(r => r.why.includes("yard has none")), "nothing hangs from the sky")
+  for (const at of [put("thing", { at: "hall.middle" }), put("thing", { in: "hall", against: "north" }), put("thing", { in: "hall", corner: "north_west" })]) holds(make(inRoom({ it: at })).refused.length === 0, "a place that says where needs no more")
+})
+test("nobody is in a hollow model that does not say so", () => {
+  const field = (kind: string, start: PlaceFacts["start"], things: Record<string, PutFacts> = {}): string => make({ areas: { site: zone([-6, -6], [6, 6]) }, things: { house: put(kind, { at: [0, 0, 0], facing: "north" }), ...things }, start }).refused.map(r => r.why).join("; ")
+  const outside = { at: [0, 0, -4] as V3 }, guard = { guard: put("guard", { at: [1, 0, -0.6] }) }
+  holds(field("closed_house", { at: [0, 0, 0] }).includes('inside: "room"'), "the start in it")
+  holds(field("house", outside, guard) === "", field("house", outside, guard))
+  holds(field("closed_house", outside) === "", "by itself it is fine")
+})
 test("a doorway belongs to the area on each side", () => {
   const { level } = sound(make({ areas: { hall: room("6x5 m"), office: room("3x3 m", { east_of: "hall", door_to: "hall" }) }, things: {}, start: "hall" })), d = level.doors[0]!
   const [x, y, z] = d.at
@@ -508,7 +534,7 @@ test("sixty things in one room", () => { const m = sound(make(PLACES.room)); hol
 
 /** The hall and its yard, with a square beside them where things stand. */
 scenes["town"] = {
-  ...scenes["hall"]!, areas: { ...scenes["hall"]!.areas, plaza: { from: [10, 0], to: [40, 30], floor: 0 } }, solid: { "the kiosk": { from: [28.5, 10.5], to: [31.5, 13.5] } },
+  ...scenes["hall"]!, areas: { ...scenes["hall"]!.areas, plaza: { from: [10, 0], to: [40, 30], floor: 0 } }, solid: { "the kiosk": { thing: "plaza.kiosk", from: [28.5, 10.5], to: [31.5, 13.5] } },
   things: [
     ["lamp_post", "lanterns", 15, 10, 0.4, 0.4, 0, 4, 0], ["lamp_post", "lanterns", 24, 22, 0.4, 0.4, 0, 4, 0], ["tree", "plane", 20, 25, 6, 6, 0, 7, 0], ["kiosk", "kiosk", 30, 12, 3, 3, 0, 3, 0],
     ["table", "table", 1, 9, 0.7, 0.7, 0, 0.7, 30, ["candle", 1, 9, 0.1, 0.1, 0.7, 0.8, 0]],

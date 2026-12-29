@@ -6,6 +6,9 @@ export default model({
   size: [0.09, 0.145, 0.09],
   hold: { grip: "around", at: [0, 0.103, 0], thumb: "top", thick: 0.03 },
   rim: 0.036,
+  weight: 0.35,
+  made_of: "glass",
+  stands: "floor",
   words: "flask, magic potion, health potion, red potion, elixir, vial",
   parts: [
     // A round flask with a neck, what is in it with bubbles, and a cork.

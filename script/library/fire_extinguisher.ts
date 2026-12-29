@@ -6,6 +6,9 @@ const black = { of: "plastic", color: "#141516", rough: 0.4 } as const
 export default model({
   size: [0.22, 0.54, 0.17],
   hold: { grip: "handle", at: [0.045, 0.475, 0], thumb: "left", thick: 0.03 },
+  weight: 9,
+  made_of: "metal",
+  stands: "floor",
   words: "red extinguisher, extinguisher",
   parts: [
     { lathe: [[0.074, 0], [0.076, 0.003], [0.076, 0.028], [0.0735, 0.03]], round: 0.001, material: black },

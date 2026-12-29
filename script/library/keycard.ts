@@ -5,6 +5,10 @@ const dark = { color: "#16191d", rough: 0.5 } as const
 export default model({
   size: [0.054, 0.0016, 0.0856],
   hold: { grip: "flat", at: [0, 0.0008, -0.025], thumb: "right" },
+  weight: 0.006,
+  made_of: "plastic",
+  stands: "floor",
+  body: "thin",
   words: "access card, id card, badge, swipe card, door pass, credit card, hotel key",
   parts: [
     // It lies on its back, with the slot for a clip at the far end.

@@ -91,7 +91,8 @@ export interface Scene {
   readonly doorways?: Readonly<Record<string, SceneDoorway>>
   readonly surfaces?: Readonly<Record<string, SceneSurface>>
   /** What new rooms can't cut through, by what people call it. */
-  readonly solid?: Readonly<Record<string, SceneBlock>>
+  /** With `thing` it is one of those that `without` can take away, such as "square.kiosk". It is solid for as long as that stands there. */
+  readonly solid?: Readonly<Record<string, SceneBlock & { readonly thing?: string }>>
   /** What stands in it by itself and can be taken away. */
   readonly things?: readonly SceneThing[]
 }
@@ -388,9 +389,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   }
   const stands = standing(scene, areas), gone = takenAway(stands, place.without ?? [], refused)
   if (place.without?.length && !scene.things) refuse("without", "it takes away what stands in the scene of a base, such as lamp posts and tables, and this place has none", { example: `base: "honore", without: ["square.lamp_posts"]` })
-  /** What of a scene is only solid as long as a thing stands there that can be taken away. */
-  const isSmall = (s: Slab): boolean => Math.max(s.hu, s.hv) < 3, isOn = (s: Slab, t: StandsAt): boolean => isSmall(s) && meet(s, { ...t.foot, hu: 0.05, hv: 0.05 })
-  const solid = Object.entries(scene.solid ?? {}).map(([name, b]) => { const [a, hu, hv] = middleOf(b); return { name, at: { x: a.x, z: a.z, hu, hv, turn: a.turn } } }).filter(s => ![...gone].some(t => isOn(s.at, t))).map(s => ({ ...s, at: stands.find(t => isOn(s.at, t))?.foot ?? s.at }))
+  const solid = Object.entries(scene.solid ?? {}).map(([name, b]) => { const [a, hu, hv] = middleOf(b); return { name, thing: b.thing ?? null, at: { x: a.x, z: a.z, hu, hv, turn: a.turn } } }).filter(s => ![...gone].some(t => t.name === s.thing)).map(s => ({ ...s, at: stands.find(t => t.name === s.thing)?.foot ?? s.at }))
 
   // What the place adds, read and checked by itself.
   const plans: Record<string, Plan> = {}
@@ -438,8 +437,8 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   const inWay = (r: AreaAt, outdoor = false): string | null => {
     const mine = outer(r)
     for (const n in areas) if (n !== r.name && !areas[n]!.ground && !areas[n]!.uneven && areas[n]!.kind !== "zone" && !(outdoor && isOpen(areas[n]!)) && meet(mine, outer(areas[n]!), 0.01)) return n
-    const s = solid.find(s => meet(mine, s.at, 0.01)), on = s && stands.find(t => isOn(s.at, t))
-    return s ? on ? `${s.name}, which without: ["${on.name}"] takes away` : s.name : null
+    const s = solid.find(s => meet(mine, s.at, 0.01)), on = s?.thing
+    return s ? on ? `${s.name}, which without: ["${on}"] takes away` : s.name : null
   }
   /** The heights of the ground below a room that stands on a street, on a square or on open ground, or why it can't stand there. */
   const groundBelow = (r: AreaAt): { low: number; high: number; uneven: boolean } | string => {

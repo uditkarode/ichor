@@ -5,6 +5,9 @@ const r = 0.286
 
 export default model({
   size: [0.59, 0.88, 0.59],
+  weight: 20,
+  made_of: "metal",
+  stands: "floor",
   words: "drum, metal barrel, steel drum, fuel barrel, oil barrel, toxic waste barrel",
   parts: [
     // Two rings stick out of the wall, and the rims at both ends go beyond the lids.

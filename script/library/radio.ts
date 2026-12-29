@@ -7,6 +7,9 @@ const wood = "walnut"
 export default model({
   size: [w, h, d],
   hold: { grip: "two_hands", at: [0, 0.1, 0] },
+  weight: 2.5,
+  made_of: "wood",
+  stands: "floor",
   words: "old radio, vintage radio, music player, tuner",
   parts: [
     // A case of wood with a round-cornered front, on four feet.
