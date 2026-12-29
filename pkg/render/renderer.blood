@@ -122,8 +122,8 @@ priv const KERNELS: [str; 78] = [
     "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "shrink_to_paint", "carry_paint", "take_small", "lay_interface", "copy_picture", "show_view", "add_input", "note_exact", "seek", "hide_structures", "probe_rays",
 ]
 /// Steady light runs LAMPLIGHT in place of these.
-priv const PATH_KERNELS: [str; 12] = [
-    "aim_mirrors", "find_lamps", "send_paths", "find_paths", "explore_paths",
+priv const PATH_KERNELS: [str; 11] = [
+    "find_lamps", "send_paths", "find_paths", "explore_paths",
     "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies"
 ]
 /// Those whose rays look at the holes in leaves and hair, with the shaders that do so. `Holes` in `shaders/metal/platform.h`
@@ -204,7 +204,7 @@ priv const PANE_BYTES: u64 = 32
 priv const PANE_HIT_BYTES: u64 = 16
 priv fn pane_bytes(world: World, steady: bool) -> u64 {
     let images: u64 = if steady && world.layers { 2 } else { 1 }
-    let hits: u64 = if !world.transparent { 0 } else if steady { 1 } else { 2 }
+    let hits: u64 = if steady && world.transparent { 1 } else { 0 }
     PANE_BYTES * images + PANE_HIT_BYTES * hits
 }
 /// Words that a frame writes down for each traced pixel, and for each pixel of the picture. As in `shaders/passes/record.h`.
@@ -679,7 +679,10 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     let other = if set.steady && w.layers { capacity * PANE_BYTES } else { 0 }
     b.buffer_from("Pane", "other_panes", if set.steady { s.panes } else { s.paths[1] }, other)
     b.uint("pane_hits_saved", if w.transparent { 1 } else { 0 })
-    b.buffer_from("PaneHit", "pane_hits", s.panes, if w.transparent { capacity * PANE_BYTES + other } else { 0 })
+    // Both 16-byte triangle hits fit in a Pixel. In paths both images
+    // finish before send_paths replaces them with Met. Steady light
+    // keeps the first triangle next to the images to blur the reflection.
+    b.buffer_from("PaneHit", "pane_hits", if set.steady { s.panes } else { s.surfaces[now] }, if set.steady && w.transparent { capacity * PANE_BYTES + other } else { 0 })
     // In paths the last Pane reader is reflect_panes or cache_trace. Each
     // 32-byte Pane has room for Sharing (24) and the ID written by merge_paths.
     b.buffer("Sharing", "shifts", s.panes)
@@ -1964,10 +1967,6 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     // On a relight or after forget_pixels not a single path can use the past.
     let past = !r.reset && !r.relight && !r.resized
     let lights: Vec<Task> = []
-    if !steady && r.world.lamp_count > 0 {
-        lights.push(task_list("aim_mirrors", LIST_PANES))
-        if r.world.layers { lights.push(task_list("aim_mirrors", LIST_REST)) }
-    }
     if r.world.glass { lights.push(task_list("look_through_glass", LIST_GLASS)) }
     if steady {
         lights.push(task("trace_lamps", width, height))
@@ -2771,7 +2770,7 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                 assert r.store.lamplight.apart.size == 4
                 let images: u64 = if flags == 0 { 1 } else { 2 }
                 assert r.store.entries.size == (if person { r.store.surfaces[0].size / 32 * 20 } else { 20 })
-                let pane_size = if !steady && person { 32 } else if steady && !person && flags != 0 { 80 } else { images * 32 }
+                let pane_size = if !steady { 32 } else if steady && !person && flags != 0 { 80 } else { images * 32 }
                 assert r.store.panes.size == r.store.surfaces[0].size / 32 * pane_size
                 assert r.resize(1.0)? is .None
                 assert r.store.entries.size == (if person { 258 * 146 * 20 } else { 20 })

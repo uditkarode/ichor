@@ -428,17 +428,6 @@ Gloss gloss_of(FRAME, uint at, uint slot, Pane w, float rough) {
     return g;
 }
 
-// Picks the lamps that the mirror images in the list `push.a` aim at. That is a pass of its own, since the graphics card runs more
-// threads at once of a shader that keeps little in mind.
-KERNEL_LINE(aim_mirrors) {
-    if (px.x >= F.lists[push.a].count || !aims_at_lamps(F) || F.steady_light != 0u) return;
-    bool first = push.a == LIST_PANES;
-    uint at = list_get(F, push.a, px.x), other = uint(F.size.x) * uint(F.size.y), rng = random_seed(uint2(at, push.a), F.frame, 15u);
-    uint slot = first ? at : at + other;
-    Pane w = first ? F.panes[at] : F.other_panes[at];
-    if ((w.tag & PANE_SURFACE) != 0u) F.aims[slot] = pick_aim(F, gloss_of(F, at, slot, w, float((w.tag >> 16) & 0xffu) / 255.0f), random(rng));
-}
-
 // Finds the light of the mirror images in the list `push.a`.
 KERNEL_LINE_HOLES(reflect_panes) {
     if (px.x >= F.lists[push.a].count) return;
@@ -464,7 +453,11 @@ KERNEL_LINE_HOLES(reflect_panes) {
         Gloss g = gloss_of(F, at, slot, w, rough);
         uint met = sky ? NO_LIGHT : F.instances[h.instance].first_light;
         met = met >= UNLISTED ? NO_LIGHT : met + h.primitive;
-        LampLight l = aim_at_lamp(F, g, F.aims[slot], met, dir, h.t, rng);
+        // Keep the lamp choice independent of the ray's random stream.
+        // Both the choice and its weight use the same surface.
+        uint pick = random_seed(uint2(at, push.a), F.frame, 15u);
+        Aim aim = pick_aim(F, g, random(pick));
+        LampLight l = aim_at_lamp(F, g, aim, met, dir, h.t, rng);
         by_chance = l.by_chance;
         lamps = l.light * float3(w.weight);
         float keep = worth_a_ray(F, luminance(lamps));
