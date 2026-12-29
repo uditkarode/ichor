@@ -63,7 +63,7 @@ uint fog_end(FRAME, uint2 column) {
     uint2 end = ((column + 1u) * size + grid / 2u) / grid;
     uint far_power = 0u;
     for (uint y = begin.y; y < end.y; y++) {
-        for (uint x = begin.x; x < end.x; x++) far_power = max(far_power, (F.through[y * size.x + x] >> 24) & 63u);
+        for (uint x = begin.x; x < end.x; x++) far_power = max(far_power, (F.through[y * size.x + x] >> 24) & FOG_POWER_MASK);
     }
     return far_power + FOG_FIRST_POWER;
 }

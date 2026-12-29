@@ -131,6 +131,7 @@ KERNEL_HOLES(primary) {
     uint rng = random_seed(px, F.frame, 11u), at = pixel_index(F, px);
     Ray r = camera_ray(F, px);
     Seen first = F.seen[at];
+    uint lift = 0u;
     // `lamp` is what the denoiser does not get, which is laid over the clean picture.
     float3 through = float3(1.0f), base = float3(0.0f), lamp = float3(0.0f);
     Pixel x;
@@ -158,6 +159,9 @@ KERNEL_HOLES(primary) {
         h.t = first.t;
         if (pane == 0 ? h.instance == NO_HIT : !trace_closest(F, holes, r, mask_behind(pane), h)) break;
         Surface s = load_surface(F, h, r.dir, pixel_footprint(F, r.dir, hit_normal(F, h), h.t + gone));
+        // A ray through glass can finish on another material. find_sun
+        // uses the first hit for the correction to its origin.
+        if (pane == 0 && needs_lift(s.flags)) lift = FIRST_LIFT;
         if (wet) {
             float3 keeps = exp(-water_fades(strong) * h.t);
             base += through * water_light(F, r.origin, strong) * (1.0f - keeps);
@@ -332,10 +336,9 @@ KERNEL_HOLES(primary) {
     before = place_before(F, found ? float4(was, 1.0f) : float4(r.dir, 0.0f));
     // The pixel's center, not the jittered ray through it, is where the motion begins.
     float2 now = (float2(px) + 0.5f + F.jitter) / F.size;
-    // Six bits cover the powers of two from 2^-31 to well past the end of
-    // the fog. Round up, saturating for sky (negative t). See sum_fog.
-    uint far_power = clamp((asuint(x.t) >> 23) + 1u, FOG_FIRST_POWER, FOG_FIRST_POWER + 63u);
-    F.through[at] = pack_color(through, 0.0f) | image | ((far_power - FOG_FIRST_POWER) << 24);
+    // Round up to a power of two, saturating for sky (negative t). See sum_fog.
+    uint far_power = clamp((asuint(x.t) >> 23) + 1u, FOG_FIRST_POWER, FOG_FIRST_POWER + FOG_POWER_MASK);
+    F.through[at] = pack_color(through, 0.0f) | image | lift | ((far_power - FOG_FIRST_POWER) << 24);
     tex_write(F.specular_distance_out, px, float4(0.0f));
     if (F.denoiser != DENOISER_OWN) {
         // Two in alpha marks a lamp.

@@ -439,9 +439,11 @@ struct PlumeLight { packed_float3 light; float known; };
 #define PANE_SURFACE (1u << 24)
 #define PANE_SUN (1u << 25)
 #define PANE_COAT (1u << 26)
-// The top byte of through holds a fog depth bound and these two flags. primary
-// writes it for every pixel, so unwritten or recycled panes can never count.
-#define FOG_FIRST_POWER 96u
+// The top byte of through holds a fog depth bound and three flags.
+// Five bits cover 2^-18 through 8192 m, beyond either fog reach (400 or 3000 m).
+#define FOG_FIRST_POWER 109u
+#define FOG_POWER_MASK 31u
+#define FIRST_LIFT (1u << 29)
 #define HAS_PANE (1u << 31)
 // In games the image of a mirror that is a bit rough goes through the blur of dull reflections.
 #define PANE_BLURS (1u << 30)

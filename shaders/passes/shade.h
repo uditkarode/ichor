@@ -24,13 +24,14 @@ KERNEL_HOLES(find_sun) {
         if ((flags & PIXEL_IN_JOINT) != 0u) far_ = 0.01f;
         else if (hair || (flags & MATERIAL_PASSES) != 0u || (front && faces) || (skin && (front || faces))) {
             float3 from_ = offset_origin(x.p, front || skin ? ng : -ng);
-            Seen first = F.seen[pixel_index(F, px)];
-            if (first.instance != NO_HIT) {
+            uint at = pixel_index(F, px);
+            if ((F.through[at] & FIRST_LIFT) != 0u) {
+                Seen first = F.seen[at];
                 Hit h;
                 h.instance = first.instance;
                 h.primitive = first.primitive;
                 h.bary = first.bary;
-                from_ += hit_lift(F, h);
+                from_ += hit_lift(F, F.instances[h.instance], h);
             }
             if (hair) from_ += d * hair_depth(unpack_color(x.f0).rgb, random(rng));
             far_ = trace_until(F, holes, from_, d, SUN_OPEN);
@@ -55,8 +56,7 @@ float combed_weight(Combed c, float2 off) { return exp(-0.12f * sq(dot(off, c.al
 // The share of the sun that a pixel gets, from its own ray and those of its neighbors on the same surface. The farther away the
 // thing that casts a shadow is, the wider is the shadow's edge, and only pixels within that edge are averaged. `full` says that
 // no shadow is near, and `rays` how many rays that is the mean of, or zero away from the edges of shadows.
-float sun_around(FRAME, uint2 px, Pixel x, OUT(bool) full, OUT(float) rays) {
-    float own = tex_read(F.sun_far, px).x;
+float sun_around(FRAME, uint2 px, Pixel x, float own, OUT(bool) full, OUT(float) rays) {
     full = false;
     rays = 0.0f;
     if (own < 0.0f) return 0.0f;
@@ -74,11 +74,12 @@ float sun_around(FRAME, uint2 px, Pixel x, OUT(bool) full, OUT(float) rays) {
     }
     // Hair is finer than a pixel.
     full = open && !mixed && !hair;
+    if (!mixed) return open ? 1.0f : 0.0f;
     // Edges of up to two pixels are sharper without it.
     float spread = min(2.0f * SUN_RADIUS * (way / blocked) / (x.t * F.pixel_angle) * 0.25f, 2.0f);
     // How deep a ray starts in hair is up to chance.
     if (hair) spread = 1.0f;
-    if (!mixed || spread < 0.6f) return open ? 1.0f : 0.0f;
+    if (spread < 0.6f) return open ? 1.0f : 0.0f;
     // One over the depth changes evenly over the picture of a plane.
     float3 ng = unpack_direction(x.ng);
     float depth = tex_read(F.depth, px).x, away = dot(float3(x.p) - F.camera_position, ng);
@@ -305,9 +306,9 @@ void shade_pixel(FRAME, HOLES, uint2 px, bool clean) {
             Brdf m = plain_brdf(x, v);
             float3 d = sun_from(F, px);
             float pdf;
-            bool open = tex_read(F.sun_far, px).x >= SUN_OPEN;
-            bool full;
-            float rays, around = sun_around(F, px, x, full, rays);
+            float far_ = tex_read(F.sun_far, px).x;
+            bool open = far_ >= SUN_OPEN, full;
+            float rays, around = sun_around(F, px, x, far_, full, rays);
             if (F.steady_light != 0u) sunlit = around = sun_over_time(F, px, x, around, rays);
             if (around > 0.0f) {
                 float3 from_ = unpack_direction(x.ng);
