@@ -954,6 +954,9 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     let handles: Vec<u32> = []
     let keys: Vec<str> = Vec.with_capacity(s.textures.len())
     let step = std.num.max(s.textures.len() / 20, 1)
+    let packing = Packing {}
+    // Also release the last upload if a later file fails to decode.
+    defer { let _ = try { packing.finish(dev)? } }
     for f in s.textures {
         if list.len() % step == 0 { told(PICTURES_SHARE * list.len().to_f32() / s.textures.len().to_f32()) }
         if !needed[list.len()] {
@@ -968,7 +971,10 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
             .Some(t) => t
             .None => match kept.pictures.lookup(key) {
                 .Some(t) => t
-                .None => if f.is_dds()? { load_texture(dev, f, texture_limit)? } else { load_picture(dev, kept.bake.for_pictures(dev)?, f, texture_limit)? }
+                .None => if f.is_dds()? {
+                    packing.finish(dev)?
+                    load_texture(dev, f, texture_limit)?
+                } else { packing.load_picture(dev, kept.bake.for_pictures(dev)?, f, texture_limit)? }
             }
         }
         kept.pictures.insert(key.clone(), t)
@@ -977,6 +983,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         handles.push((t.handle >> 32).to_u32())
         list.push(t)
     }
+    packing.finish(dev)?
     told(PICTURES_SHARE)
     let ways = pane_ways(s)
     // Upload the intermediate table only to bake new stone maps. Keep
