@@ -2,6 +2,7 @@ import { each, model } from "ichor"
 
 export default model({
   size: [0.05, 0.044, 0.05],
+  hold: { grip: "around", thumb: "top" },
   words: "jewel, emerald, green gem, diamond, crystal, gemstone",
   parts: [
     // A cut stone with a flat top and a point below, in a ring with four claws.

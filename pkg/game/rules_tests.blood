@@ -7,7 +7,7 @@ priv const CELLAR: [(str, str); 12] = [
     ("kinds/lamp.ts", "import { kind } from \"ichor\"\nexport default kind({ model: \"ceiling_lamp\", body: \"thin\", state: { on: false }, pose: ({ self }) => ({ lit: self.on }) })\n")
     ("kinds/switch.ts", "import { kind } from \"ichor\"\nexport default kind({\n  model: \"light_switch\",\n  body: \"thin\",\n  on: { use({ world }) { const lamp = world.thing(\"lamp\"); lamp.on = !lamp.on } },\n})\n")
     ("kinds/lantern.ts", "import { kind } from \"ichor\"\nexport default kind({ model: \"lantern\", body: \"loose\", carry: true, pose: ({ self }) => ({ lit: self.holder !== null }) })\n")
-    ("kinds/coin.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.1, 0.02, 0.1] }, body: \"loose\", carry: true })\n")
+    ("kinds/coin.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.1, 0.02, 0.1] }, body: \"loose\", carry: true, hold: { grip: \"flat\", thumb: \"back\" } })\n")
     ("kinds/stain.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.8, 0.004, 0.8] }, body: \"thin\", state: { steps: 0 }, on: { touch({ self }) { self.steps += 1 } } })\n")
     ("assets/shelf.ts", "import { model } from \"ichor\"\nexport default model({ size: [0.5, 0.04, 0.3], parts: [{ box: [0.5, 0.04, 0.3] }] })\n")
     ("kinds/door.ts", "import { kind } from \"ichor\"\nexport default kind({\n  model: \"oak_door\",\n  state: { open: false },\n  pose: ({ self }) => ({ turn: self.open ? -95 : 0, seconds: 0.5 }),\n  on: { use({ self }) { self.open = !self.open } },\n})\n")

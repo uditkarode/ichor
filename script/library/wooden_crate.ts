@@ -5,6 +5,7 @@ const wood = { of: "pine", color: "#a98350", rough: 0.75 } as const
 
 export default model({
   size: [w, h, d],
+  hold: { grip: "two_hands", at: [0, 0.25, 0] },
   words: "crate, box, wooden box, shipping crate, cargo crate",
   parts: [
     // A dark box behind the gaps of the boards.

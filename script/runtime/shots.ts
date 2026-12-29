@@ -242,6 +242,10 @@ function follow(w: World, t: ThingState): void {
 
 // --- Aiming
 
+/** How something is made to be aimed: held as a rifle or as a pistol, the point of its model where shots leave it, and where the right hand and
+ * the left one have it. */
+export interface Aim { as: "rifle" | "pistol"; muzzle: V3; grip: V3; rest: V3 }
+
 /** What someone aims at, since when, and when they shot last. */
 export interface AimState { who: string | null; to: V3 | null; begun: number; shot: number; kick: number }
 
@@ -262,13 +266,6 @@ export function aimed(w: World, p: PersonState): ThingState | null {
 }
 /** From there someone looks along what they aim with. */
 const sightOf = (w: World, p: PersonState): V3 => (p === w.s.player ? w.eyes(p) : add(w.eyes(p), [0, -0.19, 0]))
-/** The parts of something that is aimed, in its own space: where it shoots from, where the right hand has it, and the left one. */
-function partsOf(w: World, t: ThingState): { muzzle: V3; grip: V3; rest: V3 } {
-  const [, tall, deep] = w.map.sizeOf(t.model), how = w.kindOf(t).aim
-  const long = deep > 0.42
-  const own = how && typeof how === "object" ? how : {}
-  return { muzzle: own.muzzle ?? [0, tall * (long ? 0.6 : 0.8), -deep / 2], grip: own.grip ?? [0, tall * 0.3, deep * (long ? 0.2 : 0.3)], rest: own.rest ?? (long ? [0, tall * 0.4, -deep * 0.18] : [0, tall * 0.22, deep * 0.3]) }
-}
 /** The point that a character aims at. */
 function goalOf(w: World, p: PersonState): V3 | null {
   const x = p.aim?.who ? w.person(p.aim.who) ?? w.thing(p.aim.who) : null
@@ -319,13 +316,13 @@ function raised(w: World, p: PersonState, way: V3): number {
 }
 /** Something that someone has in their hand to aim with: where it is once it is up, the place beside the hands where shots begin their way
  * along it, its muzzle, and which part of the way up it has come. */
-export interface HeldAim { thing: ThingState; at: V3; turn: Q4; muzzle: V3; bore: V3; grip: V3; rest: V3; much: number }
+export interface HeldAim { thing: ThingState; at: V3; turn: Q4; muzzle: V3; bore: V3; grip: V3; rest: V3; long: boolean; much: number }
 export function heldAim(w: World, p: PersonState): HeldAim | null {
   const t = aimed(w, p)
   if (!t || p.posture === "lies") return null
   const a = p.aim, now = w.s.time, isPlayer = p === w.s.player, isEyes = isPlayer && w.s.camera.view.name === "eyes"
-  const { muzzle, grip, rest } = partsOf(w, t)
-  const placed = (at: V3, turn: Q4, much: number): HeldAim => ({ thing: t, at, turn, much, muzzle: offsetOf(turn, muzzle, at), bore: offsetOf(turn, [muzzle[0], muzzle[1], 0], at), grip, rest })
+  const { as, muzzle, grip, rest } = w.kindOf(t).aim!, long = as === "rifle"
+  const placed = (at: V3, turn: Q4, much: number): HeldAim => ({ thing: t, at, turn, much, muzzle: offsetOf(turn, muzzle, at), bore: offsetOf(turn, [muzzle[0], muzzle[1], 0], at), grip, rest, long })
   // The player aims at what is in the middle of the picture, and a character at what they were told.
   const line = isPlayer ? aim(w, p) : null, way = line?.way ?? wayOf(w, p), much = raised(w, p, way)
   if (much <= 0) return placed(p.at, [0, 0, 0, 1], 0)
@@ -334,7 +331,7 @@ export function heldAim(w: World, p: PersonState): HeldAim | null {
   const goal = add(from, scale(way, Math.max(far, NEAREST)))
   const since = a ? now - a.shot : 9
   const kick = (a?.kick ?? 0) * clamp(since / 0.012, 0.6, 1)
-  const [, tall, deep] = w.map.sizeOf(t.model), long = deep > 0.42
+  const [, tall, deep] = w.map.sizeOf(t.model)
   const eyes = w.eyes(p), side = ahead(headingTo([0, 0, 0], way) + Math.PI / 2)
   // In front of the right shoulder. In the player's own eyes it is nearer to the middle, where they see it.
   const [right, on, up] = isEyes ? [long ? 0.16 : 0.12, long ? deep / 2 + 0.16 : 0.46, (long ? -0.19 : -0.15) - tall * 0.35] : [long ? 0.11 : 0.05, long ? 0.4 : 0.5, long ? -0.17 - tall * 0.3 : -0.1 - tall * 0.5]
@@ -350,7 +347,7 @@ export function heldAim(w: World, p: PersonState): HeldAim | null {
 /** Whether what someone aims with points there by now. */
 export const isOnTarget = (w: World, p: PersonState): boolean => (p === w.s.player ? aimed(w, p) !== null : !!p.aim && p.posture === "stands" && !p.act && !reloads(w, p) && aimed(w, p) !== null && raised(w, p, wayOf(w, p)) >= 1)
 
-const needsAim = (p: PersonState): Refusal => new Refusal(`${p.name} has nothing in their hand that can be aimed`, { example: 'kinds/blaster.ts: export default kind({ model: "blaster", carry: true, aim: true }), and then player.give(world.spawn("blaster", { at: player.at }))' })
+const needsAim = (p: PersonState): Refusal => new Refusal(`${p.name} has nothing in their hand that can be aimed`, { example: 'kinds/blaster.ts: export default kind({ model: "blaster", carry: true, aim: { as: "pistol", muzzle: [0, 0.13, -0.15], grip: [0, 0.05, 0.09], rest: [0, 0.04, 0.09] } }), and then player.give(world.spawn("blaster", { at: player.at }))' })
 
 export interface Shot { spread?: number; kick?: number; far?: number; flash?: boolean }
 
@@ -405,7 +402,7 @@ const FILLS = [2.5, 2.71] as const
 export function reload(w: World, p: PersonState, seconds?: number): void {
   const t = aimed(w, p)
   if (!t) throw needsAim(p)
-  p.reload = { begun: w.s.time, seconds: clamp(seconds ?? FILLS[w.map.sizeOf(t.model)[2] > 0.42 ? 1 : 0], 0.3, 60) }
+  p.reload = { begun: w.s.time, seconds: clamp(seconds ?? FILLS[w.kindOf(t).aim!.as === "rifle" ? 1 : 0], 0.3, 60) }
 }
 export const reloads = (w: World, p: PersonState): boolean => !!p.reload && p.posture !== "lies" && w.s.time < p.reload.begun + p.reload.seconds && aimed(w, p) !== null
 
@@ -421,7 +418,7 @@ export function showAims(w: World): void {
   const out: number[] = []
   for (const p of [w.s.player, ...w.s.people]) {
     const a = p.items.length ? heldAim(w, p) : null
-    if (a) out.push(p === w.s.player ? 1 : p.slot + 2, a.thing.slot, ...a.at, ...a.turn, ...a.grip, ...a.rest, a.much, ...w.eyes(p), w.s.time - (p.aim?.shot ?? -9), p.aim?.kick ?? 0)
+    if (a) out.push(p === w.s.player ? 1 : p.slot + 2, a.thing.slot, ...a.at, ...a.turn, ...a.grip, ...a.rest, a.long ? 1 : 0, a.much, ...w.eyes(p), w.s.time - (p.aim?.shot ?? -9), p.aim?.kick ?? 0)
   }
   if (out.length || w.aiming) host.aims(out)
   w.aiming = out.length > 0

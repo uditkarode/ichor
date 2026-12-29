@@ -6,27 +6,30 @@ import type { CameraDef } from "./camera.js"
 import type { PoseEffect } from "./effects.js"
 import type { LandFacts } from "./land.js"
 import type { V3 } from "./host.js"
+import type { ThingFacts } from "./facts.js"
 import type { Recording } from "./recordings.js"
 import type { AnimalBody } from "./animals.js"
 import type { ClipFacts } from "./stances.js"
 import type { Drives } from "./vehicles.js"
-import type { WornPlace } from "./worn.js"
+import type { Aim } from "./shots.js"
+import type { Worn, WornPlace } from "./worn.js"
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type Data = string | number | boolean | null | Data[] | { [key: string]: Data }
 export type Rule = (event: any) => void
 export interface Pose { turn?: number; tilt?: number; slide?: V3; seconds?: number; shown?: boolean; model?: string; lit?: boolean; effect?: string | PoseEffect | null; play?: number }
 
-export interface KindDef {
+export interface KindDef extends ThingFacts {
   model: string | { box: V3; color?: string }
   label?: string | ((event: any) => string)
   state?: Record<string, Data>
   body?: "still" | "loose" | "thin" | "flying"
   weight?: number
   most?: number
-  aim?: boolean | { muzzle?: V3; grip?: V3; rest?: V3 }
-  carry?: boolean | "one_hand" | "two_hands" | "by_handle"
-  worn?: WornPlace | { on: WornPlace; shift?: V3 }
+  aim?: Aim
+  target?: boolean
+  carry?: boolean
+  worn?: WornPlace | Worn
   hint?: (event: any) => string | null
   pose?: (event: any) => Pose
   travel?: (event: any) => Travel
@@ -76,7 +79,7 @@ export interface StepDef { says: string | Line | readonly Line[]; do?: Rule; cho
 export interface DialogueDef { with: string; start?: string; steps: Record<string, StepDef>; end?: Rule; camera?: "cuts" | "stays" }
 /** What a game says about a material of a model file, by its name there. */
 export type FileMaterials = Readonly<Record<string, { readonly is?: string; readonly like?: string; readonly fabric?: string }>>
-export interface ModelDef { size: V3; file?: string; turn?: number; materials?: FileMaterials; words?: string; parts?: object[]; hinge?: "middle" | "left" | "right"; top?: number; credit?: string }
+export interface ModelDef extends ThingFacts { size: V3; file?: string; turn?: number; materials?: FileMaterials; words?: string; parts?: object[]; hinge?: "middle" | "left" | "right"; top?: number; credit?: string }
 /** The name of a material, or what it is made of. */
 export interface MaterialDef { of?: string; color?: string; rough?: number; metal?: boolean; fabric?: string; glow?: number; beam?: number; pictures?: string; wide?: number; like?: string; credit?: string; words?: string }
 export interface ScreenDef { show?: (event: any) => boolean; view: (event: any) => any; pauses?: boolean; layer?: number; cutscenes?: boolean }

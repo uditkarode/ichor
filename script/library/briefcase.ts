@@ -6,6 +6,7 @@ const alu = { color: "#a9abad", rough: 0.32, metal: true } as const
 
 export default model({
   size: [w, h, d],
+  hold: { grip: "handle", at: [0, 0.351, 0], thumb: "left" },
   words: "attache case, black briefcase, money case, document case",
   parts: [
     // Shells of black leather in frames of aluminium.

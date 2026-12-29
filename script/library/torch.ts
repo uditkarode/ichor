@@ -4,6 +4,7 @@ const iron = { of: "iron", color: "#33363a", rough: 0.55 } as const
 
 export default model({
   size: [0.1, 0.605, 0.105],
+  hold: { grip: "around", at: [0, 0.12, 0], thumb: "top", thick: 0.035 },
   words: "burning torch, fire torch, flaming torch, wall torch, medieval torch",
   parts: [
     // A shaft of wood that gets wider, wound with cloth, in a basket of iron.

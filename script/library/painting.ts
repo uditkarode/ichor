@@ -8,6 +8,7 @@ const paint = (layer: number, color: Color, outline: readonly Vec2[], corners = 
 
 export default model({
   size: [w, h, d],
+  hold: { grip: "two_hands", at: [0, 0.32, 0] },
   words: "picture, framed picture, art, landscape painting, oil painting, picture frame, seascape",
   parts: [
     // A frame of steps with ornaments at its corners.

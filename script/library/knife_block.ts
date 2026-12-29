@@ -6,6 +6,7 @@ const lean = 28
 
 export default model({
   size: [w, h, d],
+  hold: { grip: "two_hands", at: [0, 0.08, 0] },
   words: "knives, kitchen knives, knife holder",
   parts: [
     // The block leans back, with a foot below it.

@@ -195,9 +195,9 @@ test "a body that the player leaves stands beside them" {
 
 test "a case hangs beside the leg, and a cup and a bottle stay upright" {
     let cast = group(0, 1)?.0.cast
-    let case_ = ichor.people.Load.of(math.Vec3.new(0.46, 0.34, 0.16), "by_handle")
-    let cup = ichor.people.Load.of(math.Vec3.new(0.125, 0.068, 0.124), "")
-    let bottle = ichor.people.Load.of(math.Vec3.new(0.072, 0.3, 0.072), "")
+    let case_ = ichor.people.Load { at: .Some(math.Vec3.new(0.0, 0.17, 0.0)), ..ichor.people.Load.new(math.Vec3.new(0.46, 0.34, 0.16), .Handle, math.Vec3.X) }
+    let cup = ichor.people.Load.new(math.Vec3.new(0.125, 0.068, 0.124), .Level, math.Vec3.Y)
+    let bottle = ichor.people.Load.new(math.Vec3.new(0.072, 0.3, 0.072), .Around, math.Vec3.Y)
     for load in [case_, cup, bottle] {
         let a = ichor.people.Actor.new(cast, 0, 1)
         a.now.speed = 1.3

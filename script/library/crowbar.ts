@@ -5,6 +5,7 @@ const steel = { color: "#8c8f91", rough: 0.32, metal: true } as const
 
 export default model({
   size: [0.092, 0.03, 0.62],
+  hold: { grip: "blade", at: [0.036, 0.0155, 0.15], thick: 0.02 },
   words: "pry bar, jimmy, iron bar",
   parts: [
     // It lies on its side: a hook at the back, a flat chisel at the front, and worn ends without paint.

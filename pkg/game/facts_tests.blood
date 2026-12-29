@@ -1,0 +1,71 @@
+/// Tries what games say about their things: what is missing is asked for with an example, and what is there arrives in the engine.
+namespace ichor.game
+
+/// A kind of a box of 10 x 20 x 10 cm, with more fields.
+priv fn box_with(more: str) -> str { "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.1, 0.2, 0.1] }, $more })\n" }
+
+/// What `try` says about a yard with one thing whose kind is this, and with more files.
+priv fn tried_kind(kind: str, more: [(str, str)]) -> str needs { ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+    let all: Vec<(str, str)> = [("kinds/jug.ts", kind.clone()), ("places/yard.ts", "import { place, put } from \"ichor\"\nexport default place({ things: { jug: put(\"jug\", { at: [0, 0, -1.2] }) }, start: { at: [0, 0, 1] } })\n")]
+    for f in more { all.push((f.0.clone(), f.1.clone())) }
+    tried(all)?
+}
+
+/// A test of the game, which does these things.
+priv fn playing(what: str) -> (str, str) { ("tests/all.ts", "import { test } from \"ichor\"\nexport default test({ place: \"yard\", play({ bot, world, player, expect }) {\n  expect(!!bot && !!world && !!player, \"all is there\")\n  $what\n} })\n") }
+
+test "what goes into a hand says how that has it" {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+        let nothing = tried_kind(box_with("carry: true"), [])?
+        assert nothing.contains("jug goes into a hand, and neither its kind nor its model says how that has it") && nothing.contains("\"at\":\"kinds/jug\"") && nothing.contains("\"example\":\"hold: { grip: \\\"around\\\", thumb: \\\"top\\\" }\"")
+        let odd = tried_kind(box_with("carry: true, hold: { grip: \"fist\" }"), [])?
+        assert odd.contains("there is no grip \\\"fist\\\"") && odd.contains("\"valid\":[\"around\",\"flat\",\"level\",\"handle\",\"two_hands\",\"ahead\",\"blade\"]")
+        let where = tried_kind(box_with("carry: true, hold: { grip: \"handle\", thumb: \"left\" }"), [])?
+        assert where.contains("the hold of jug lacks `at`")
+        let thumb = tried_kind(box_with("carry: true, hold: { grip: \"flat\" }"), [])?
+        assert thumb.contains("the hold of jug lacks `thumb`") && thumb.contains("\"valid\":[\"top\",\"bottom\",\"front\",\"back\",\"left\",\"right\"]")
+        // What is only given by a rule is asked for when that happens, and what is worn needs none.
+        let given = tried_kind(box_with("label: \"jug\""), [playing("player.give(\"jug\")")])?
+        assert given.contains("jug goes into a hand")
+        assert tried_kind(box_with("worn: \"head\""), [])?.contains("\"ok\":true")
+        assert tried_kind(box_with("carry: true, hold: { grip: \"level\" }"), [])?.contains("\"ok\":true")
+        // What is aimed is held at its grip.
+        assert tried_kind(box_with("carry: true, aim: { as: \"pistol\", muzzle: [0, 0.1, -0.05], grip: [0, 0.05, 0.03], rest: [0, 0.04, 0.03] }"), [])?.contains("\"ok\":true")
+        let aims = tried_kind(box_with("carry: true, aim: { muzzle: [0, 0.1, -0.05], grip: [0, 0.05, 0.03], rest: [0, 0.04, 0.03] }"), [])?
+        assert aims.contains("Property 'as' is missing")
+    }
+}
+
+test "someone drinks out of what has a rim" {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+        let jug = "carry: true, hold: { grip: \"around\", thumb: \"top\" }"
+        let drinks = playing("player.give(\"jug\"); player.act(\"drink\")")
+        let none = tried_kind(box_with(jug), [drinks.clone()])?
+        assert none.contains("rim") && none.contains("\"ok\":false")
+        assert tried_kind(box_with("$jug, rim: 0.07"), [drinks])?.contains("\"ok\":true,\"passed\":1")
+    }
+}
+
+test "how something is held and worn arrives in the engine, and a kind goes before its model" {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+        let folders = write_game([
+            ("game.ts", GAME)
+            ("assets/jug.ts", "import { model } from \"ichor\"\nexport default model({ size: [0.1, 0.2, 0.1], hold: { grip: \"handle\", at: [0.05, 0.1, 0], thumb: \"front\", thick: 0.02, raised: true }, rim: 0.07, parts: [{ box: [0.1, 0.2, 0.1], material: \"oak\" }] })\n")
+            ("kinds/jug.ts", "import { kind } from \"ichor\"\nexport default kind({ model: \"jug\", carry: true })\n")
+            ("kinds/crate.ts", "import { kind } from \"ichor\"\nexport default kind({ model: \"jug\", carry: true, hold: { grip: \"two_hands\", at: [0, 0.1, 0] } })\n")
+            ("kinds/rifle.ts", "import { kind } from \"ichor\"\nexport default kind({ model: \"jug\", worn: { on: \"back\", shift: [0, 0.1, 0], long: true } })\n")
+            ("places/yard.ts", "import { place, put } from \"ichor\"\nexport default place({ things: { jug: put(\"jug\", { at: [0, 0, -1] }), crate: put(\"crate\", { at: [1, 0, -1] }), rifle: put(\"rifle\", { at: [2, 0, -1] }) }, start: { at: [0, 0, 1] } })\n")
+        ])?
+        let l = live(folders)?
+        defer l.game.close()
+        let st = l.set.stage
+        assert st.holds.len() == 3
+        let jug = st.holds[0][0]
+        assert jug.grip == "handle" && jug.thumb == [0.0, 0.0, -1.0] && jug.at == .Some([0.05, 0.1, 0.0]) && jug.thick == .Some(0.02) && jug.raised && jug.rim == 0.07
+        let crate = st.holds[1][0]
+        assert crate.grip == "two_hands" && !crate.raised && crate.rim == 0.07
+        let .Some(worn) = st.worn[2] else { fail Broken { why: "nothing is worn" } }
+        assert worn.on == "back" && worn.shift == [0.0, 0.1, 0.0] && worn.long && st.worn[0] is .None
+        std.sys.Fs.remove_tree(folders.game)?
+    }
+}

@@ -2,6 +2,7 @@ import { each, model } from "ichor"
 
 export default model({
   size: [0.05, 0.088, 0.026],
+  hold: { grip: "around", at: [0, 0.025, 0], thumb: "top" },
   words: "lock, brass lock, brass padlock",
   parts: [
     // Plates of brass in a body, a shackle of steel, and the keyhole in front.

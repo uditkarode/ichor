@@ -4,6 +4,7 @@ const china = { color: "#e6e4dc", rough: 0.14 } as const
 
 export default model({
   size: [0.27, 0.024, 0.27],
+  hold: { grip: "level" },
   words: "dish, dinner plate, china plate, porcelain plate, white plate",
   parts: [
     { lathe: [[0.078, 0], [0.081, 0.0004], [0.082, 0.003], [0.1, 0.0065], [0.133, 0.0205], [0.135, 0.0226], [0.1335, 0.024], [0.131, 0.0236], [0.099, 0.0115], [0.088, 0.0066], [0.07, 0.0055], [0, 0.0055]], round: 0.0006, material: china },

@@ -6,6 +6,7 @@ const ink = { color: "#37503a", rough: 0.8 } as const
 
 export default model({
   size: [w, h, d],
+  hold: { grip: "flat", thumb: "back" },
   words: "money, cash, stack of money, bills, bundle of cash, dollars, loot",
   parts: [
     // Three bundles that do not lie quite on each other, each with a band of paper around it.

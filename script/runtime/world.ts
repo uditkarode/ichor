@@ -34,6 +34,7 @@ import { moveOn, resting } from "./people.js"
 import type { TaskState } from "./people.js"
 import { AUTO, checkSlot, list, read, write } from "./saves.js"
 import type { Kept } from "./saves.js"
+import { needHold, told as factOf } from "./facts.js"
 import { settings } from "./settings.js"
 import { Story, short } from "./story.js"
 import { nearest, noNumber, notNumber, Refusal, unknown } from "./refusal.js"
@@ -50,6 +51,7 @@ import type { Held as UiHeld } from "./ui.js"
 import { drive, driverOf, getIn, getOut, isVehicle, lampsOff, isLost, ride, ridersIn, seatLeft, SEATED_EYES, speedOf, vehicleOf, driveTask } from "./vehicles.js"
 import type { RideState } from "./vehicles.js"
 import { catchOn, climb, climbOnto, pullUpHere } from "./climbing.js"
+import { inHands } from "./worn.js"
 import type { ClimbState } from "./climbing.js"
 import { headingTo, wrapped, add, ahead, byHeading, byTilt, clamp, degrees, distance, dot, flat, headingOf, RADIANS, scale, sub, times, turned, unit } from "./vec.js"
 
@@ -747,6 +749,8 @@ export class World {
         const at = how?.at
         const who = typeof at === "string" ? (w.thing(at) ?? w.person(at))?.name ?? null : at && typeof at === "object" && STATE in at ? at[STATE].name as string : null
         const to = at === undefined || who ? null : [...w.point(at)] as V3
+        const cup = gesture === "drink" && !body ? inHands(w, p) : null
+        if (cup && !factOf(w.files, w.kindOf(cup), cup.model, "rim")) throw new Refusal(`${p.name} has ${cup.name} in their hand, and neither its kind nor its model says how wide the opening is that one drinks from: with \`rim\``, { at: `kinds/${cup.kind}`, example: "rim: 0.08" })
         const seconds = how?.seconds === undefined ? undefined : clamp(how.seconds, 0.3, 1e6)
         if (p === w.s.player) startAct(w, p, gesture, { to, about: who, seconds: seconds ?? secondsOf(w, gesture) })
         else begin(o, { name: "act", gesture, who, to, distance: seconds ?? 0 })
@@ -932,6 +936,7 @@ export class World {
     if (t.holder === who.name) return
     if (t.spawned && t.gone) throw new Refusal(`${t.name} was removed, and what was spawned does not come back`, { example: `world.spawn("${t.kind}", { at: self.at })` })
     if (!this.isThere(who)) throw new Refusal(`${who.name} was removed and can't have ${t.name}`)
+    needHold(this.files, t.kind, this.kindOf(t), t.model)
     const before = this.person(t.holder ?? "")
     this.letGo(t)
     t.gone = false

@@ -2,6 +2,8 @@ import { each, model } from "ichor"
 
 export default model({
   size: [0.075, 0.302, 0.075],
+  hold: { grip: "around", at: [0, 0.11, 0], thumb: "top" },
+  rim: 0.028,
   words: "bottle, bottle of red wine, red wine, wine",
   parts: [
     // Glass with a hollow bottom, and wine in it up to the neck.

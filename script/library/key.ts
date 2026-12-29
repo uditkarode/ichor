@@ -2,6 +2,7 @@ import { model } from "ichor"
 
 export default model({
   size: [0.03, 0.007, 0.082],
+  hold: { grip: "flat", at: [0, 0.0035, 0.025], thumb: "left" },
   words: "old key, door key, skeleton key, brass key, rusty key",
   parts: [
     // A bow of three rings, a shaft with collars, and the bit with its cuts.

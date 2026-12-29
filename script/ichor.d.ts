@@ -227,7 +227,8 @@ declare module "ichor" {
    */
   export function kind<const S extends Record<string, Data> = {}>(def: KindDef<S, State<NoInfer<S>>>): Kind<State<S>>
   export interface Kind<S> { readonly kind: S }
-  export interface KindDef<S, T> {
+  /** Beside what is here it can say all that a model says of itself, for a model that says it in another way or not at all: `ichor help ThingFacts`. */
+  export interface KindDef<S, T> extends ThingFacts {
     /** A model from assets/ or the library, or a box with a color until there is one. */
     model: ModelName | BoxModel
     /** What the player reads. The file name by default. */
@@ -245,24 +246,21 @@ declare module "ichor" {
     /** How many of it can be there at a time that rules spawned: 64 by default. The oldest one that flies or has `seconds` makes room for a new one. They are made ready when the place is loaded. */
     most?: number
     /**
-     * Whether it is made to be aimed, as a gun, a bow or a camera. Whoever has it in their hand points its front at what they aim
-     * at: the player at the middle of the picture, and a character at who `aimAt` names. Both hands go to it, as to a rifle when it is
-     * longer than 0.42 m from its front to its back, and else as to a pistol. It needs `carry`. The points are in meters of its model, and
-     * by default come from its size: where shots leave it, and where the right and the left hand have it. `ichor help aiming` has an example.
+     * For what is made to be aimed, as a gun, a bow or a camera: how it is held, and where. Whoever has it in their hand points its front at what they
+     * aim at: the player at the middle of the picture, and a character at who `aimAt` names. It needs `carry`. `ichor help aiming` has an example.
      */
-    aim?: boolean | { readonly muzzle?: Vec3; readonly grip?: Vec3; readonly rest?: Vec3 }
+    aim?: Aim
+    /** Whether the player gets help to aim at it: the view of a gamepad turns slower while it is in the middle, as it does for characters. */
+    target?: boolean
+    /** Whether `use` puts it into the player's hands. Its `hold`, or that of its model, says how they have it: `ichor help hands`. */
+    carry?: boolean
     /**
-     * Whether `use` puts it into the player's hands. With true its size decides how it is held: around it, on the flat hand, or
-     * between both hands when it is large. "by_handle" is for what hangs from the hand, as a bucket or a suitcase.
-     */
-    carry?: boolean | "one_hand" | "two_hands" | "by_handle"
-    /**
-     * Where it is worn, for a hat, a headlamp, a mask, a backpack, a holster, or a flashlight that stays in the left hand: `worn: "head"`.
-     * `use` and `give` put it on, and it shows there and shines for as long as it is among someone's `items`, whatever their hands do.
-     * Of several things for one place the last one shows. `shift` moves it by meters to its right, up and to its front.
+     * Where it is worn: `worn: "head"`. `use` and `give` put it on, and it shows there and shines for as long as it is among someone's `items`,
+     * whatever their hands do. Of several things for one place the last one shows. `shift` moves it by meters to its right, up and to its
+     * front. With `long: true` a rifle or a sword is across the back with its front up, or hangs from the belt with its front down.
      * `ichor help worn` has an example.
      */
-    worn?: WornPlace | { readonly on: WornPlace; readonly shift?: Vec3 }
+    worn?: WornPlace | { readonly on: WornPlace; readonly shift?: Vec3; readonly long?: boolean }
     /** What the player reads beside the use key, E, while they look at it and can use it. While it returns null it can't be used, and what is in or behind it can. */
     hint?: (e: ThingEvent<T>) => string | null
     /** How the thing stands beside how it was placed, as a function of its state. The engine moves it there. */
@@ -296,7 +294,55 @@ declare module "ichor" {
     /** The middles of its wheels, and their radius. */
     readonly wheels?: readonly { readonly at: Vec3; readonly radius: number }[]
   }
-  export type WornPlace = "head" | "face" | "back" | "belt" | "left_hand"
+  /** A hat goes around the "head", a headlamp to the "forehead", a mask before the "face", and glasses before the "eyes". What is in the "left_hand" stays there, and needs a `hold`. */
+  export type WornPlace = "head" | "forehead" | "face" | "eyes" | "back" | "belt" | "left_hand"
+  /** How something is made to be aimed. The points are in meters of its model, whose front is at -z. */
+  export interface Aim {
+    /** A rifle has the left hand below it all the time, and a pistol is in both hands before the eyes. */
+    readonly as: "rifle" | "pistol"
+    /** Where shots leave it. */
+    readonly muzzle: Vec3
+    /** Where the right hand has it, and where the left one does. */
+    readonly grip: Vec3
+    readonly rest: Vec3
+  }
+  /**
+   * What a model says of itself, and what a kind can say in its place. Each is needed only for what a game does with the thing, and `ichor try` asks for it then.
+   * @example
+   * // kinds/jug.ts, for a file of your own without a script
+   * export default kind({ model: "jug", body: "loose", carry: true, hold: { grip: "around", thumb: "top", at: [0.07, 0.12, 0] }, rim: 0.06 })
+   */
+  export interface ThingFacts {
+    /** How a hand has it, for what is carried. */
+    hold?: Hold
+    /** How wide the opening at its top is that one drinks from, in meters: 0.08 for a cup, 0.03 for a bottle. `act("drink")` needs it. */
+    rim?: number
+  }
+  /**
+   * How a hand has something. Left and right are as seen from the front of its model, which is at -z.
+   * @example
+   * hold: { grip: "around", thumb: "top" }                       // a bottle
+   * hold: { grip: "handle", at: [0, 0.35, 0], thumb: "left" }    // a suitcase, whose left side goes ahead
+   * hold: { grip: "two_hands", at: [0, 0.2, 0] }                 // a crate
+   */
+  export interface Hold {
+    /**
+     * around: the fingers go around it, as a bottle. flat: between the thumb and the fingers, as a book or a key. level: on the hand with its top up,
+     * as a plate. handle: it hangs from the hand, as a suitcase or a bucket. two_hands: before the belly, as a crate. ahead: its front looks to
+     * where they look, as that of a flashlight. blade: its front is up, as that of a sword.
+     */
+    readonly grip: "around" | "flat" | "level" | "handle" | "two_hands" | "ahead" | "blade"
+    /** The point of the model that the hand has, or for two hands the one between them. "handle", "two_hands", "ahead" and "blade" need it. Without it, it is the middle, or for "flat" the edge. */
+    readonly at?: Vec3
+    /** The side of it that is at the thumb. "around", "flat" and "handle" need it. The thumb looks up, and for "handle" ahead. */
+    readonly thumb?: Side
+    /** How thick it is there in meters, for the fingers. As thick as the whole model by default, and 0.022 for "handle". */
+    readonly thick?: number
+    /** Whether what hangs by its handle is held up before the eyes, as a lantern. By default it hangs beside the leg. */
+    readonly raised?: boolean
+  }
+  /** A side of a model. Left and right are as seen from its front, which is at -z: left is +x. */
+  export type Side = "top" | "bottom" | "front" | "back" | "left" | "right"
   export interface BoxModel { readonly box: Vec3; readonly color?: Color }
   export interface Pose {
     /** Degrees around its hinge, clockwise from above. The hinge is that of the model, or its middle. */
@@ -1424,7 +1470,8 @@ declare module "ichor" {
    */
   export function model(def: ModelDef): Model
   export interface Model { readonly size: Vec3 }
-  export interface ModelDef {
+  /** Beside what is here a model can say how it is held, what it weighs and more: `ichor help ThingFacts`. */
+  export interface ModelDef extends ThingFacts {
     /** Width, height and depth. Its front looks to -z, and it stands on y = 0. A model from a file has the size of its file without this. */
     size?: Vec3
     /** A .glb, .gltf or .fbx file in assets/. It is scaled to `size`. `play` in a pose runs its clips. */

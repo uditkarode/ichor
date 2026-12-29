@@ -8,6 +8,7 @@ const cross = (r: number, a: number) => [[-a, -r], [a, -r], [a, -a], [r, -a], [r
 
 export default model({
   size: [w, h, d],
+  hold: { grip: "handle", at: [0, 0.2185, 0.004], thumb: "left", thick: 0.013 },
   words: "medkit, medicine box, health kit, medical box, health pack, first aid box",
   parts: [
     // Two shells with a seam, ribs at the corners, and a cross on the front.

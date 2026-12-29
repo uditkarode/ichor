@@ -11,6 +11,7 @@ const hand = (minutes: number, long: number, wide: number, z: number) => ({
 
 export default model({
   size: [w, w, d],
+  hold: { grip: "two_hands", at: [0, 0.16, 0] },
   words: "clock, round clock, station clock, kitchen clock",
   parts: [
     // The case, lying on its back while it is turned, and the glass over the face.

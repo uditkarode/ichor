@@ -115,7 +115,7 @@ const SHOOTING = `// game.ts
 keys: { fire: "click" },
 
 // kinds/blaster.ts
-export default kind({ model: { box: [0.05, 0.16, 0.3], color: "#5a6672" }, body: "loose", carry: true, aim: true })
+export default kind({ model: { box: [0.05, 0.16, 0.3], color: "#5a6672" }, body: "loose", carry: true, aim: { as: "pistol", muzzle: [0, 0.13, -0.15], grip: [0, 0.05, 0.09], rest: [0, 0.04, 0.09] } })
 
 // kinds/drone.ts
 export default kind({
@@ -171,7 +171,7 @@ export default character({
 const WORN = `// kinds/headlamp.ts
 export default kind({
   model: { box: [0.07, 0.05, 0.04], color: "#30343a" },
-  worn: "head",
+  worn: "forehead",
   state: { on: true },
   pose: ({ self }) => ({ lit: self.on }),
 })
@@ -437,27 +437,29 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
     more: "ichor add character from=FILE game=FOLDER moves=man makes one out of a model of a person. moves= can also be woman or animal",
   }
   if (/^(aim|aiming|aims?_?at|reload(ing|s)?|rifles?|pistols?)$/.test(w)) return {
-    ok: true, about: "Whoever has a thing with `aim: true` in its kind in their hand aims with it: the player at the middle of the picture, and a character from self.aimAt(who) until self.aimAt(null). Body, arms and hands do it by themselves, also while they walk and sneak.",
+    ok: true, about: "Whoever has a thing with `aim` in its kind in their hand aims with it: the player at the middle of the picture, and a character from self.aimAt(who) until self.aimAt(null). Body, arms and hands do it by themselves, also while they walk and sneak.",
     a_character: "self.on_target tells when it is up and points there:", example: AIMS,
-    size: "What is longer than 0.42 m from its front, which is north, to its back is held as a rifle, and what is shorter as a pistol. `aim: { muzzle, grip, rest }` says where shots leave it and where the hands go on a model of your own.",
+    how: 'aim: { as: "rifle", muzzle: [0, 0.16, -0.4], grip: [0, 0.08, 0.15], rest: [0, 0.1, -0.12] } has all four parts: whether it is held as a "rifle" or as a "pistol", where shots leave it, and where the right and the left hand have it, in meters of its model, whose front is at -z.',
+    help_to_aim: "target: true in a kind slows down the view of a gamepad while the player aims at it, as for characters.",
     shots: "shoot() and launch() go along its barrel, and hands, shoulders and view kick by themselves. `ichor help shooting` tells what they hit.",
     reload: "player.reload() and self.reload() show how it is filled, and how much is left is up to your rules:", reload_example: RELOADS,
     left_hand: 'With something `worn: "left_hand"`, such as a flashlight, the right hand aims alone.', game: "games/paint_yard is a whole game of this",
   }
   if (/^(hands?|arms?|carry(ing)?|hold(ing)?|held|first.?person|body)$/.test(w)) return {
     ok: true, about: "`carry` in a kind lets `use` put it into the hands of the player, and pickUp into those of a character. The last one of player.items that is not worn is in the hands, and the others are in the pockets.",
-    how: "With carry: true its size decides: fingers go around a bottle, a plate lies on the flat hand, and a crate is between both hands. A lamp with a `beam` shines to where they look, whichever way its model is built, and what is long from its front to its back, as a wand, points there. \"by_handle\" is for a bucket or a suitcase, and \"one_hand\" and \"two_hands\" are for the rest.",
+    hold: "`hold` says how: grip \"around\" for a bottle, \"flat\" for a book or a key, \"level\" for a plate, \"handle\" for a suitcase, \"two_hands\" for a crate, \"ahead\" for a flashlight, whose front looks to where they look, and \"blade\" for a sword. The models of the library have it, and one of your own gets it in its file or in the kind. `ichor help Hold` has all parts.",
+    drink: "`rim` is how wide the opening is that they drink from, for player.act(\"drink\") with a cup or a bottle in the hand.",
     eyes: 'With a `figure` for the player in game.ts and view: "eyes", the player has their own arms, hands and body before them: what they carry, aim, throw, use and drink. Without a figure only the thing is to be seen.',
     example: `export default game({ title: "Bakery", first: "shop", player: { view: "eyes", figure: "Chef_Female_01" } })
 // kinds/tray.ts
-export default kind({ model: { box: [0.5, 0.04, 0.35], color: "#9aa0a6" }, body: "loose", carry: "two_hands" })`,
+export default kind({ model: { box: [0.5, 0.04, 0.35], color: "#9aa0a6" }, body: "loose", carry: true, hold: { grip: "two_hands", at: [0, 0.02, 0] } })`,
     movements: 'player.act("drink") and the others of `ichor help gestures` move the arms, too',
     aim: "ichor help aiming", worn: "ichor help worn",
   }
   if (/^(worn|wear(s|ing)?|hats?|helmets?|masks?|glasses|backpacks?|rucksacks?|holsters?|belts?|clothes|headlamps?|equip(ment)?)$/.test(w)) return {
-    ok: true, about: '`worn` in a kind is where on someone it is: "head", "face", "back", "belt" or "left_hand". It is among their `items` as any other thing, and shows there and shines while their hands do something else.', example: WORN,
+    ok: true, about: '`worn` in a kind is where on someone it is: around the "head" for a hat, at the "forehead" for a headlamp, "face" for a mask, "eyes" for glasses, "back", "belt" or "left_hand". It is among their `items` as any other thing, and shows there and shines while their hands do something else.', example: WORN,
     on_and_off: "The use key and pickUp put it on, and so does give. drop takes it off.",
-    fits: 'It fits figures of all sizes. Its front looks ahead, and on the back to the back. Around the head goes what is wider than 0.13 m, such as a hat of 0.26 m, and what is narrower is at the forehead. Something longer than 0.4 m, such as a rifle or a sword, goes across the back or hangs from the belt. `worn: { on: "head", shift: [0, 0.02, 0] }` moves it.',
+    fits: 'It fits figures of all sizes. Its front looks ahead, and on the back to the back. `worn: { on: "back", long: true }` is for a rifle or a sword, which goes across the back, or hangs from the belt. `worn: { on: "head", shift: [0, 0.02, 0] }` moves it.',
     own_eyes: "The player does not see what is on their own head, but its light, its shadow and it in a mirror.",
   }
   if (/^(cameras?|views?|isometric|top.?down|platformers?|third.?person|pointer|mouse|clicks?|strategy)$/.test(w)) return {

@@ -1,7 +1,7 @@
 /// Lets bots play small games that have one mistake each, and one that has none.
 namespace ichor.game
 
-priv const KEY: str = "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.12, 0.05, 0.04] }, body: \"thin\", carry: true })\n"
+priv const KEY: str = "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.12, 0.05, 0.04] }, body: \"thin\", carry: true, hold: { grip: \"flat\", thumb: \"back\" } })\n"
 priv const LEAF: str = "import { model } from \"ichor\"\nexport default model({ size: [0.9, 2.05, 0.05], hinge: \"left\", parts: [{ box: [0.9, 2.05, 0.045], material: \"oak\" }] })\n"
 priv const DOOR: str = """
     import { kind } from "ichor"
@@ -64,7 +64,7 @@ test "a game that is won counts as won when its last screen begins it anew" {
 test "a prize that shows when its box is opened, behind a locked door, is not lost" {
     provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
         let home = HOME.replace("world.thing(\"chest\").open,", "world.thing(\"prize\").holder !== null,").replace("chest: put(", "prize: put(\"prize\", { on: \"chest\" }),\n    chest: put(")
-        let prize = "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.2, 0.05, 0.2] }, body: \"thin\", carry: true, pose: ({ world }) => ({ shown: world.thing(\"chest\").open }) })\n"
+        let prize = "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.2, 0.05, 0.2] }, body: \"thin\", carry: true, hold: { grip: \"flat\", thumb: \"back\" }, pose: ({ world }) => ({ shown: world.thing(\"chest\").open }) })\n"
         let answer = played([("places/home.ts", home), ("kinds/prize.ts", prize), ("tests/finish.ts", FINISH.replace("bot.use(\"chest\")", "bot.use(\"chest\")\n  bot.take(\"prize\")"))], Crew { runs: .Some(24) })?
         assert answer.contains("\"way\":\"the test finish\"") && !answer.contains("lost goal")
     }

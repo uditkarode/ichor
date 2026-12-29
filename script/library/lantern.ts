@@ -4,6 +4,7 @@ const tin = { of: "iron", color: "#6e1f17", rough: 0.4 } as const
 
 export default model({
   size: [0.17, 0.27, 0.17],
+  hold: { grip: "handle", at: [0, 0.267, 0.006], thumb: "left", thick: 0.011, raised: true },
   words: "oil lamp, storm lantern, hand lamp, camping lantern, kerosene lamp",
   parts: [
     // The tank with its cap, and the burner.

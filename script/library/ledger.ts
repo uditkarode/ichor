@@ -8,6 +8,7 @@ const half = [[0, 0.004], [0.208, 0.004], [0.2095, 0.0075], [0.204, 0.0145], [0.
 
 export default model({
   size: [w, h, d],
+  hold: { grip: "two_hands", at: [0, 0.01, 0] },
   words: "open book, account book, logbook, register, record book, guest book",
   parts: [
     // The covers with corners of brass, and the pages that lie open.

@@ -11,6 +11,7 @@ const leaves = Array.from({ length: 34 }, (_, i) => {
 
 export default model({
   size: [0.55, 1.065, 0.6],
+  hold: { grip: "two_hands", at: [0, 0.2, 0] },
   words: "plant, pot plant, houseplant, green plant, office plant, ficus",
   parts: [
     // A pot of clay on its dish, with soil in it.

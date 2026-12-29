@@ -3,6 +3,7 @@
  * the hand is where it goes to. The rules go by these, also in a test without a picture. The engine fits its clips to them.
  */
 import type { V3 } from "./host.js"
+import { holdOf } from "./facts.js"
 import type { PersonState, ThingState, World } from "./world.js"
 import { add, clamp, headingTo, mix, sub, turned, wrapped } from "./vec.js"
 
@@ -88,11 +89,7 @@ export function pointOf(w: World, a: Pick<ActState, "to" | "about">): V3 | null 
 
 export const middleOf = (w: World, t: ThingState): V3 => add(t.at, turned(t.turn, [0, w.map.sizeOf(t.model)[1] / 2, 0]))
 /** Whether it takes both hands. */
-export function isLarge(w: World, t: ThingState): boolean {
-  const how = w.kindOf(t).carry
-  const [a, b, c] = [...w.map.sizeOf(t.model)].sort((x, y) => x - y) as V3
-  return how === "two_hands" || (how !== "one_hand" && how !== "by_handle" && a > 0 && (b > 0.24 || c > 1.6))
-}
+export const isLarge = (w: World, t: ThingState): boolean => holdOf(w.files, w.kindOf(t), t.model)?.grip === "two_hands"
 /** Where the hand of someone goes who uses a thing: to the edge across from its hinge, or to the nearest place of it. `high` is
  * how far above the feet they would like it. */
 export function handle(w: World, p: PersonState, t: ThingState, high: number, hinged = true): V3 {
