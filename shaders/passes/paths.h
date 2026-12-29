@@ -572,14 +572,25 @@ KERNEL(merge_paths) {
 
 // How many of the pixels around each one hold the same path. Many copies mean that the past is not to be trusted much.
 KERNEL(count_copies) {
-    uint id = F.path_ids[pixel_index(F, px)], same = 0u;
-    int2 size = int2(F.size);
-    for (int y = -8; y <= 8; y += 4) {
-        for (int x = -8; x <= 8; x += 4) {
-            int2 p = int2(px) + int2(x, y);
-            if ((x == 0 && y == 0) || p.x < 0 || p.y < 0 || p.x >= size.x || p.y >= size.y) continue;
-            if (F.path_ids[pixel_index(F, uint2(p))] == id) same++;
+    uint2 size = uint2(F.size);
+    uint at = pixel_index(F, px), id = F.path_ids[at], same = 0u;
+    if (all(px >= 8u) && all(px + 8u < size)) {
+        // Away from the border every row has exactly five pixels.
+        uint row = at - 8u * size.x;
+        for (uint i = 0u; i < 5u; i++, row += 4u * size.x) {
+            same += F.path_ids[row - 8u] == id ? 1u : 0u;
+            same += F.path_ids[row - 4u] == id ? 1u : 0u;
+            same += F.path_ids[row] == id ? 1u : 0u;
+            same += F.path_ids[row + 4u] == id ? 1u : 0u;
+            same += F.path_ids[row + 8u] == id ? 1u : 0u;
+        }
+    } else {
+        uint2 start = uint2(px.x < 8u ? px.x & 3u : px.x - 8u, px.y < 8u ? px.y & 3u : px.y - 8u);
+        uint2 end = min(px + 9u, size);
+        for (uint y = start.y; y < end.y; y += 4u) {
+            for (uint x = start.x; x < end.x; x += 4u) same += F.path_ids[y * size.x + x] == id ? 1u : 0u;
         }
     }
-    tex_write(F.copies_out, px, float4(float(same) / 24.0f));
+    // The center always matched.
+    tex_write(F.copies_out, px, float4(float(same - 1u) / 24.0f));
 }
