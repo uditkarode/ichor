@@ -84,27 +84,31 @@ float3 sample_cone(float2 u, float cos_max) {
 }
 float mis(float a, float b) { float x = a * a, y = b * b; return x / max(x + y, 1e-20f); }
 
+// The shared exponent e stands for a step of 2^(e-24). All 32 steps
+// and their reciprocals are exact powers of two in a float (bias 127).
+float light_step(uint e) { return asfloat((127u - 24u + e) << 23); }
+float light_scale(uint e) { return asfloat((127u + 24u - e) << 23); }
+
 // Three positive numbers in 32 bits: nine bits each and a shared exponent.
 uint pack_light(float3 c) {
     c = clamp(c, float3(0.0f), float3(65408.0f));
     float m = max(max3(c), 1.52587890625e-5f);
-    int e = max(-16, int(floor(log2(m)))) + 16;
-    float scale = exp2(float(24 - e));
-    if (uint(floor(m * scale + 0.5f)) == 512u) { scale *= 0.5f; e++; }
-    uint3 v = uint3(floor(c * scale + 0.5f));
-    return v.x | (v.y << 9) | (v.z << 18) | (uint(e) << 27);
+    // Round the largest component to nine significant bits before
+    // taking its exponent. A carry is exactly the case that rounds to 512.
+    uint e = ((asuint(m) + (1u << 14)) >> 23) - (127u - 16u);
+    uint3 v = uint3(c * light_scale(e) + 0.5f);
+    return v.x | (v.y << 9) | (v.z << 18) | (e << 27);
 }
-float3 unpack_light(uint p) { return float3(float(p & 511u), float((p >> 9) & 511u), float((p >> 18) & 511u)) * exp2(float(int(p >> 27) - 24)); }
+float3 unpack_light(uint p) { return float3(float(p & 511u), float((p >> 9) & 511u), float((p >> 18) & 511u)) * light_step(p >> 27); }
 // The same for numbers of any sign, with eight bits each. `u` picks one of the two nearest steps, so that averages stay right.
 uint pack_signed_light(float3 c, float u) {
     c = clamp(c, float3(-32000.0f), float3(32000.0f));
-    int e = clamp(int(floor(log2(max(max3(abs(c)), 1e-12f)))) + 17, 0, 31);
-    float scale = exp2(float(24 - e));
-    uint3 v = uint3(clamp(floor(abs(c) * scale + u), float3(0.0f), float3(255.0f)));
-    return v.x | (v.y << 9) | (v.z << 18) | (uint(e) << 27) | (c.x < 0.0f ? 0x100u : 0u) | (c.y < 0.0f ? 0x20000u : 0u) | (c.z < 0.0f ? 0x4000000u : 0u);
+    uint e = max(asuint(max3(abs(c))) >> 23, 127u - 17u) - (127u - 17u);
+    uint3 v = uint3(min(abs(c) * light_scale(e) + u, float3(255.0f)));
+    return v.x | (v.y << 9) | (v.z << 18) | (e << 27) | (c.x < 0.0f ? 0x100u : 0u) | (c.y < 0.0f ? 0x20000u : 0u) | (c.z < 0.0f ? 0x4000000u : 0u);
 }
 float3 unpack_signed_light(uint p) {
-    float3 v = float3(float(p & 255u), float((p >> 9) & 255u), float((p >> 18) & 255u)) * exp2(float(int(p >> 27) - 24));
+    float3 v = float3(float(p & 255u), float((p >> 9) & 255u), float((p >> 18) & 255u)) * light_step(p >> 27);
     return float3((p & 0x100u) != 0u ? -v.x : v.x, (p & 0x20000u) != 0u ? -v.y : v.y, (p & 0x4000000u) != 0u ? -v.z : v.z);
 }
 
