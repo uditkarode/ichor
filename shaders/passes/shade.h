@@ -135,8 +135,8 @@ float sun_over_time(FRAME, uint2 px, Pixel x, float around, float rays) {
     return mix(clamp(past / weight, around - stray, around + stray), around, 1.0f / SUN_KEPT);
 }
 
-// How far a pixel around is on the same surface.
-float tints_alike(Tint y, Pixel x, float3 n) { return saturate(4.0f * dot(unpack_direction(y.n), n) - 3.0f) * (abs(y.t - x.t) < 0.02f * x.t ? 1.0f : 0.0f); }
+// Compare normals only for neighbors close enough in depth.
+float tint_weight(Tint y, float3 n) { return saturate(4.0f * dot(unpack_direction(y.n), n) - 3.0f); }
 
 // The light of a pixel's paths without specks: no color of it is much brighter than in at least two of the pixels around, by
 // the colors of their surfaces. A tighter limit would take light from places that lamps reach by few paths. The tint of light
@@ -160,8 +160,9 @@ float3 paths_without_specks(FRAME, uint2 px, Pixel x, float3 light) {
             second = max(second, min(first, l));
             first = max(first, l);
         }
-        if (moving) continue;
-        float alike = tints_alike(y, x, n);
+        // The brightness limit above still includes neighbors at other depths.
+        if (moving || abs(y.t - x.t) >= 0.02f * x.t) continue;
+        float alike = tint_weight(y, n);
         // Each pixel counts by its tint more than by its strength, so that a speck does not color all others.
         sum += l * (alike / (luminance(l) + bias + 1e-9f));
     }
@@ -173,9 +174,9 @@ float3 paths_without_specks(FRAME, uint2 px, Pixel x, float3 light) {
             int2 off = int2(k % TINT_ACROSS, k / TINT_ACROSS) - TINT_ACROSS / 2, p = int2(px) + off;
             if (all(off == 0) || any(p < int2(0)) || any(p >= int2(F.size))) continue;
             Tint y = F.tints[pixel_index(F, uint2(p))];
-            if (y.t < 0.0f) continue;
+            if (abs(y.t - x.t) >= 0.02f * x.t) continue;
             float3 l = y.light;
-            all_ += float4(l * min(1.0f, most / max(luminance(l), 1e-9f)), 1.0f) * tints_alike(y, x, n);
+            all_ += float4(l * min(1.0f, most / max(luminance(l), 1e-9f)), 1.0f) * tint_weight(y, n);
         }
         return all_.rgb / all_.a * color;
     }
