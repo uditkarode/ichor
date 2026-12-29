@@ -775,7 +775,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("Found", "found", s.found)
     b.buffer("uint", "notes", s.notes)
     b.buffer("uint", "cleaned", s.cleaned)
-    b.buffer("float", "guides", s.guides)
+    b.buffer("uint", "guides", s.guides)
     let glass_box = w.glass_box ?? math.Aabb.new(math.Vec3.ZERO, math.Vec3.ZERO)
     b.float3("glass_min", glass_box.min)
     b.float3("glass_max", glass_box.max)
@@ -2625,21 +2625,37 @@ priv fn Renderer.put_notes(r: Renderer, count: u64, mut out: std.bytes.Bytes) ne
 /// Makes the reference frames from now on those of a photo, until `end_photo`. Where Open Image Denoise is in use, it cleans the
 /// photo in `develop`.
 pub fn Renderer.begin_photo(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    r.prepare_photo(true)?
+}
+
+/// Accumulates at least one sample and develops the picture once.
+/// This lets the denoiser use the same space as the accumulated guides.
+/// Use begin_photo for repeated developments.
+pub fn Renderer.take_photo(mut r: Renderer, samples: u64) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    defer r.end_photo()
+    r.prepare_photo(false)?
+    for _ in 0..std.num.max(samples, 1) { let _ = r.reference_frame()? }
+    r.develop()?
+}
+
+priv fn Renderer.prepare_photo(mut r: Renderer, keep: bool) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if r.photo { r.end_photo() }
     r.forget()
     r.photo = true
     if !r.cleans_photos { return }
     r.land(0)?
-    if r.store.guides.raw == 0 { r.store.guides = ichor.gpu.Gpu.new_buffer(r.dev, r.settings.width.to_u64() * r.settings.height.to_u64() * 24, .Private)? }
     r.photo_cleaner = ichor.gpu.Gpu.new_cleaner(r.dev, r.settings.width, r.settings.height, true, r.cleaner)?
+    r.store.guides = if keep {
+        ichor.gpu.Gpu.new_buffer(r.dev, r.settings.width.to_u64() * r.settings.height.to_u64() * 24, .Private)?
+    } else { r.photo_cleaner.light }
 }
 
 pub fn Renderer.end_photo(mut r: Renderer) needs { ichor.gpu.Gpu } {
     r.photo = false
+    if r.store.guides != r.photo_cleaner.light { ichor.gpu.Gpu.free_buffer(r.dev, r.store.guides) }
+    r.store.guides = ichor.gpu.Buffer {}
     ichor.gpu.Gpu.free_cleaner(r.dev, r.photo_cleaner)
     r.photo_cleaner = ichor.gpu.Cleaner {}
-    // Albedo and normals are needed only while accumulating and cleaning the photo.
-    ichor.gpu.Gpu.free_buffer(r.dev, r.store.guides)
-    r.store.guides = ichor.gpu.Buffer {}
 }
 
 /// Turns the reference image into the picture.
@@ -2659,7 +2675,9 @@ pub fn Renderer.develop(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.g
     // Reference samples use their own rays. Trace the camera hits for
     // primary again, just as when drawing an ordinary frame.
     r.step(w, "see", r.input_width, r.input_height)
-    r.step(w, "primary", r.input_width, r.input_height)
+    // No reflection or path lists are consumed here. A second
+    // reflection would also overwrite the photo guides.
+    r.step_with(w, "primary", [0, 1, 0, 0], r.input_width, r.input_height)
     if r.look.rain > 0.0 { r.run(w, "light_rain", [[light_rain(rain_begins)]]) }
     if cleans {
         r.step(w, "give_photo", r.settings.width, r.settings.height)
@@ -3071,8 +3089,13 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
             let _ = r.reference_frame()?
             r.develop()?
             assert [k.clone() for k in r.steps if k == "see" || k == "primary"] == ["see", "primary"]
+            let _ = r.reference_frame()?
+            r.develop()?
+            assert r.store.guides.size == 258 * 146 * 24
             r.end_photo()
             assert r.store.guides.raw == 0
+            r.take_photo(2)?
+            assert !r.photo && r.store.guides.raw == 0 && r.samples == 2
             r.look.shutter = 0.008
             r.world.show_glowing([Spark { at: math.Vec3.ONE, way: math.Vec3.ZERO, wide: 0.1, heat: 1.0 }], [])
             let _ = r.draw(0.016)?

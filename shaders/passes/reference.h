@@ -168,8 +168,9 @@ float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng, OUT(float3) firs
     return finite_or_zero(light);
 }
 
-// Where the guides of a pixel are added up: its color, then its normal.
-uint guide_place(FRAME, uint2 px) { return (px.y * uint(F.size_out.x) + px.x) * 6u; }
+// Each input picture of the denoiser has room for two float sums
+// per pixel until give_photo replaces them with four halves.
+uint cleaned_place(float2 size, uint2 px, uint picture) { return ((picture * uint(size.y) + px.y) * uint(size.x) + px.x) * 2u; }
 
 KERNEL_HOLES(reference) {
     uint rng = random_seed(px, F.sample_index, 77u + F.sample_noise);
@@ -179,8 +180,11 @@ KERNEL_HOLES(reference) {
     Guide guide;
     float3 first, c = reference_path(F, holes, float2(px) + 0.5f + tent, rng, first, guide);
     if (F.photo == PHOTO_CLEANED) {
-        uint at = guide_place(F, px);
-        for (uint i = 0u; i < 6u; i++) F.guides[at + i] = (F.sample_index == 0u ? 0.0f : F.guides[at + i]) + (i < 3u ? guide.color[i] : guide.normal[i - 3u]);
+        for (uint i = 0u; i < 6u; i++) {
+            uint at = cleaned_place(F.size_out, px, i / 2u) + (i & 1u);
+            float before = F.sample_index == 0u ? 0.0f : asfloat(F.guides[at]);
+            F.guides[at] = asuint(before + (i < 3u ? guide.color[i] : guide.normal[i - 3u]));
+        }
     }
     if (F.photo != 0u) {
         // A photo gives up some light of rare bright paths, which would show as white dots.

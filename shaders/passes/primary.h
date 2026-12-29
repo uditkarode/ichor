@@ -303,8 +303,9 @@ KERNEL_HOLES(primary) {
         break;
     }
     uint image = 0u;
-    if (solid) list_add(F, LIST_GLASS, at);
-    else {
+    // Developing a reference picture (push.b) uses only the camera guides.
+    if (push.b == 0u && solid) list_add(F, LIST_GLASS, at);
+    else if (push.b == 0u) {
         if (mirrors.sum > 0.0f) {
             // Dim images get their ray only now and then.
             float keep = F.steady_light != 0u ? 1.0f : min(mirrors.sum * 50.0f, 1.0f);
@@ -361,7 +362,7 @@ KERNEL_HOLES(primary) {
         // DLSS in paths already reads motion as shine_motion.
         if (max3(lamp) > 0.0f && (F.steady_light != 0u || F.denoiser == DENOISER_METALFX)) tex_write(F.shine_motion_out, px, float4(before - now, 0.0f, 0.0f));
     }
-    if (F.steady_light == 0u) {
+    if (push.b == 0u && F.steady_light == 0u) {
         bool due = found && !solid && paths_are_due(F, px, x, before - now);
         if (due) {
             list_add(F, LIST_PATHS, at);

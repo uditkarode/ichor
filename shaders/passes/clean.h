@@ -1,6 +1,5 @@
 // Hands light to a denoiser outside of the engine, and takes it back: that of a frame, or that of a photo. Their memory holds one
 // picture after the other: light, color, normal, and the clean light, with four half floats for each pixel.
-uint cleaned_place(float2 size, uint2 px, uint picture) { return ((picture * uint(size.y) + px.y) * uint(size.x) + px.x) * 2u; }
 void put_cleaned(FRAME, float2 size, uint2 px, uint picture, float3 c) {
     uint at = cleaned_place(size, px, picture);
     F.cleaned[at] = pack_half2(c.xy);
@@ -33,9 +32,12 @@ KERNEL(take_light) {
 
 KERNEL(give_photo) {
     float4 c = tex_read(F.accumulated, px);
-    uint at = guide_place(F, px);
+    uint a = cleaned_place(F.size_out, px, 0u), b = cleaned_place(F.size_out, px, 1u), n = cleaned_place(F.size_out, px, 2u);
+    // Each thread consumes its own six sums before replacing them.
+    float3 color = float3(asfloat(F.guides[a]), asfloat(F.guides[a + 1u]), asfloat(F.guides[b]));
+    float3 normal = float3(asfloat(F.guides[b + 1u]), asfloat(F.guides[n]), asfloat(F.guides[n + 1u]));
+    put_cleaned(F, F.size_out, px, 2u, normal / max(c.a, 1.0f));
+    put_cleaned(F, F.size_out, px, 1u, color / max(c.a, 1.0f));
     put_light(F, F.size_out, px, c.rgb / max(c.a, 1.0f));
-    put_cleaned(F, F.size_out, px, 1u, float3(F.guides[at], F.guides[at + 1u], F.guides[at + 2u]) / max(c.a, 1.0f));
-    put_cleaned(F, F.size_out, px, 2u, float3(F.guides[at + 3u], F.guides[at + 4u], F.guides[at + 5u]) / max(c.a, 1.0f));
 }
 KERNEL(take_photo) { tex_write(F.linear_out, px, float4(clean_light(F, F.size_out, px), 1.0f)); }
