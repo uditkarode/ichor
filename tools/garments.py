@@ -24,12 +24,16 @@ PEOPLE = pathlib.Path(__file__).resolve().parent.parent / "assets/people"
 WIDE = 1024
 
 
+def encoded(number, c, s):
+    """What the shaders read, as `fabric_texture` in shaders/core/types.h says: the number of the fabric, and twice the angle of the warp from
+    the way down in the texture. `c` and `s` are the cosine and the sine of twice the angle from the right on and down."""
+    return np.stack([number * 16, 128 - 127.5 * c, 128 + 127.5 * s], -1).clip(0, 255).astype(np.uint8)
+
+
 def fabrics(labels, threads):
-    """The picture that the shaders read, as `fabric_texture` in shaders/core/types.h says: the number of the fabric, and twice the angle
-    of the warp from the way down in the texture."""
-    c, s = people_labels.ways(threads, WIDE, 2)
+    """The picture of fabrics for the engine."""
     number = np.asarray(Image.fromarray(labels.fabrics()[labels.at].astype(np.uint8)).resize((WIDE, WIDE), Image.NEAREST))
-    return Image.fromarray(np.stack([number * 16, 128 - 127.5 * c, 128 + 127.5 * s], 2).clip(0, 255).astype(np.uint8))
+    return Image.fromarray(encoded(number, *people_labels.ways(threads, WIDE, 2)))
 
 
 def insert(g, kind, at, new):
@@ -63,6 +67,11 @@ def dress(path):
             for kind in ("images", "textures"):
                 if kind in grown:
                     grown[kind] += 1
+    for x in (m.get("extras", {}) for m in g["materials"]):
+        # The pictures of clothes stretch. The ways of the warp are those in pieces that are laid flat.
+        if "fabrics" in x or "fabric" in x:
+            x["threads"] = "flat"
+    people_labels.finished(g, path.stem)
     put(path, json.dumps(g).encode())
     return f"{path.stem}: dressed"
 

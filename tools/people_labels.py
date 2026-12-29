@@ -9,6 +9,11 @@ PICTURE.json            what each color of that picture is: {"#c08060": {"is": "
 PICTURE_strands.png     which way hair runs to its tips, as gray: 0 is to the right of the texture, 64 down, 128 to the left and 192 up
 PICTURE_threads.png     which way the warp of cloth runs, as gray: 0 is to the right, 64 to the lower right, 128 down and 192 to the lower left
 
+A folder ID for each scan of tools/scans.py has the first three, in the coordinates of the scan's own texture after `scans.taken` moved the parts of
+it that shared a place. Its warp runs along the bones, as that of sleeves and trousers does. It also has
+ID_bones.png, .json     which bone each place moves with: {"#4060c0": {"bone": "leftUpperArm"}}
+ID_strands.png          which way hair runs to its tips, as a direction in space: red, green and blue are x, y and z, from -1 at 0 to 1 at 255
+
 A color has these fields:
 is          one of `KINDS`
 garment     what the garment is called. `cloth` needs it
@@ -30,14 +35,16 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 FOLDER = ROOT / "tools/labels/people"
 # The names in pkg/scene/fabrics.blood. A picture for the engine has their numbers, which begin at 1.
 FABRICS = ("shirt", "twill", "denim", "jersey", "rib", "knit", "fleece", "wool", "corduroy", "nylon", "satin", "linen", "leather")
+# What a picture of a person shows of the body itself, without hair.
+BARE = ("skin", "eyes", "mouth", "nails")
 KINDS = ("skin", "eyes", "hair", "lashes", "mouth", "nails", "glasses", "cloth", "thing")
 FIELDS = ("is", "garment", "fabric", "part", "drop")
 PERSON = {
     "person": "\"woman\", \"man\" or \"child\"",
-    "bones": "the node, or the place and the turn, of each bone by its name in `BONES`, or the name of a file with that",
+    "bones": "the node of each bone by its name in `BONES`, or the name of a file with that. For a scan it has places, as `PLACES` says",
     "materials": "for each material of the model, its `layer` and its `labels`, the picture that says what is where",
     "hair": "the style of tools/hair.py for hair that is grown, and what differs from it",
-    "figures": "for each figure that the tools make out of a scan, its `hair` as above, and the `dyes` of its garments",
+    "figures": "for each figure that the tools make out of a scan, its `about` as below, and its `hair` as above if some is grown",
     "about": "a line about how they look, for whoever chooses a figure, like \"woman, brown hair, glasses, dark red blazer\"",
     "source": "where the model comes from",
     "license": "the license of the model, by its word in licenses/sources.json",
@@ -49,6 +56,16 @@ SIDED = ("UpperLeg", "LowerLeg", "Foot", "Toes", "Shoulder", "UpperArm", "LowerA
 FACE = ("UpperLid", "LowerLid", "InnerBrow", "OuterBrow", "Cheek", "Masseter", "UpperLip", "LowerLip", "LipCorner", "Canine")
 BONES = ("root", "hips", "spine", "chest", "upperChest", "neck", "head", "leftEye", "rightEye", "jaw", "middleBrow", "nose", "tongue", "upperLip", "lowerLip", *(f"{s}{b}" for b in (*SIDED, *FACE) for s in ("left", "right")))
 NEEDED = ("hips", "spine", "head", *(f"{s}{b}" for b in ("UpperLeg", "LowerLeg", "Foot", "UpperArm", "LowerArm", "Hand") for s in ("left", "right")))
+
+# What is said about the bones of a scan, in meters and as directions, with y up and the front of the scan towards -z.
+PLACES = {
+    "at": "where the bone begins", "up": "the way up through this part of the body", "front": "the way that this part of the body faces",
+    "fingers": "the way that the fingers point", "palm": "the way that the palm faces", "sole": "the way from the ankle straight to what the shoe stands on, as long as that is far",
+}
+PLACED = {
+    **{b: ("at", "up", "front") for b in ("hips", "spine", "chest", "upperChest", "neck", "head")}, "leftEye": ("at",), "rightEye": ("at",),
+    **{f"{s}{b}": ("at", *more) for s in ("left", "right") for b, more in (("UpperArm", ()), ("LowerArm", ()), ("Hand", ("fingers", "palm")), ("UpperLeg", ()), ("LowerLeg", ()), ("Foot", ("sole",)), ("Toes", ()))},
+}
 
 
 class Refused(Exception):
@@ -105,6 +122,14 @@ def check_color(where, color, x):
         raise Refused(f"{where}: {color} is {x['is']} and has a {listed(wrong)}, which only cloth has")
     if x.get("drop", True) is not True:
         raise Refused(f"{where}: `drop` of {color} is {x['drop']!r}. It is true, or is not there")
+
+
+def check_bone(where, color, x):
+    """Refuses what a color of a picture of bones cannot be."""
+    if not re.fullmatch("#[0-9a-f]{6}", color):
+        raise Refused(f"{where} has the color {color!r}. Colors are written as #rrggbb, in small letters")
+    if not isinstance(x, dict) or set(x) != {"bone"} or x["bone"] not in PLACED:
+        raise Refused(f'{where}: {color} is {x!r}. It needs an object such as {{"bone": "head"}}, with one of {listed(PLACED)}')
 
 
 class Labels:
@@ -175,6 +200,17 @@ def ways(path, size, turns=1):
     return c / long, s / long
 
 
+def directions(path):
+    """A picture of directions in space, as unit vectors."""
+    if not path.exists():
+        raise Refused(f"{short(path)} is missing, the picture of which way the hair of a scan runs. tools/people_labels.py says how it is read")
+    with Image.open(path) as img:
+        if img.mode != "RGB":
+            raise Refused(f"{short(path)} has to have red, green and blue with 8 bits each, and is {img.mode}")
+        d = np.asarray(img).astype(np.float32) / 127.5 - 1
+    return d / np.maximum(np.linalg.norm(d, axis=2, keepdims=True), 1e-6)
+
+
 class Person:
     """What a folder of tools/labels/people says about someone."""
 
@@ -225,6 +261,74 @@ class Person:
         return Labels(self.folder / picture, check)
 
 
+class Scanned(Person):
+    """What a folder of tools/labels/people says about someone who was scanned. The scan is one mesh, whose material is called "scan" there."""
+
+    def __init__(self, name, folder=FOLDER):
+        super().__init__(name, folder, ("person", "bones", "materials", "figures", "source", "license"))
+        look = self.material("scan")
+        if missing := [k for k in ("labels", "bones") if k not in look]:
+            raise Refused(f"{short(self.path)}: the material scan needs {listed(missing)}, the names of its label pictures")
+        for figure, x in self.said["figures"].items():
+            if wrong := [k for k in x if k not in ("hair", "about")]:
+                raise Refused(f"{short(self.path)}: {figure} has {listed(wrong)}, which nobody reads. It can have hair and about")
+            if not x.get("about"):
+                raise Refused(f"{short(self.path)}: {figure} needs `about`: {PERSON['about']}")
+            if "hair" in x and "strands" not in look:
+                raise Refused(f"{short(self.path)}: {figure} has hair, so the material scan needs `strands`, the picture of which way it runs")
+
+    def check_bones(self):
+        super().check_bones()
+        where = short(self.bones_in)
+        if missing := [b for b in PLACED if b not in self.bones]:
+            raise Refused(f"{where} does not say where the bones {listed(missing)} are")
+        for bone, x in self.bones.items():
+            needs = PLACED.get(bone, ("at",))
+            if not isinstance(x, dict) or set(x) != set(needs):
+                raise Refused(f"{where}: {bone} is {x!r}. A bone of a scan needs these and nothing else:\n" + "\n".join(f"{k}: {PLACES[k]}, as [x, y, z]" for k in needs))
+            for k, v in x.items():
+                if not isinstance(v, list) or len(v) != 3 or not all(isinstance(c, (int, float)) and abs(c) < 3 for c in v):
+                    raise Refused(f"{where}: `{k}` of {bone} is {v!r}, and has to be [x, y, z]: {PLACES[k]}")
+                if k in ("up", "front", "fingers", "palm") and abs(np.linalg.norm(v) - 1) > 0.01:
+                    raise Refused(f"{where}: `{k}` of {bone} is {np.linalg.norm(v):.3f} long. Directions are 1 long")
+
+    def place(self, bone, what="at"):
+        return np.array(self.bones[bone][what], float)
+
+    def along(self, bone):
+        """The way along a bone, towards its end."""
+        side = next((s for s in ("left", "right") if bone.startswith(s)), "")
+        after = {"UpperArm": "LowerArm", "LowerArm": "Hand", "UpperLeg": "LowerLeg", "LowerLeg": "Foot", "Foot": "Toes"}.get(bone.removeprefix(side))
+        way = self.place(side + after) - self.place(bone) if after else self.place(bone, "fingers") if bone.endswith("Hand") else -self.place(bone, "up")
+        return way / np.linalg.norm(way)
+
+
+# What the `extras` of a finished figure have to say for the engine, in its skin, and in a material by its layer. One of several is enough.
+OF_SKIN = ("person", "height", "eyes", "ball", "bones")
+OF_LAYER = {"body": (("gloss",), ("fabrics", "fabric")), "head": (("gloss",), ("strands",)), "skin": (), "cloth": (("fabric", "fabrics"),), "eyes": (), "hair": (("strands",),), "strands": (), "lashes": (), "glasses": (), "mouth": (), "thing": ()}
+
+
+def lacking(g):
+    """All that the glTF file of a finished figure does not say, a line for each."""
+    out = [f"asset.extras has no `{k}`" for k in ("about", "source", "license") if not g["asset"].get("extras", {}).get(k)]
+    out += [f"skins[0].extras has no `{k}`" for x in g.get("skins", [])[:1] for k in OF_SKIN if k not in x.get("extras", {})]
+    for m in g["materials"]:
+        x = m.get("extras", {})
+        if x.get("layer") not in OF_LAYER:
+            out.append(f"the `layer` of the material {m['name']} is {x.get('layer')!r}, which is not one of {listed(OF_LAYER)}")
+            continue
+        out += [f"the material {m['name']}, a {x['layer']}, has no {' or '.join(f'`{k}`' for k in some)}" for some in OF_LAYER[x["layer"]] if not any(k in x for k in some)]
+        if ("fabric" in x or "fabrics" in x) and "bolt" not in x and "threads" not in x:
+            out.append(f"the material {m['name']} has a fabric, but neither `bolt` nor `threads`, which say how its threads run")
+    return out
+
+
+def finished(g, name):
+    """Refuses a figure that lacks something."""
+    if missing := lacking(g):
+        raise Refused(f"{name} is not finished:\n" + "\n".join(missing))
+
+
 CLIP = {
     "clip": "the name of the file that it comes from",
     "for": "whose movement it is, \"woman\" or \"man\"",
@@ -262,11 +366,17 @@ def figures(folder=FOLDER):
     """Each figure that is made out of a scan: the scan, and what is said about the figure."""
     out = {}
     for name in those_with("figures", folder):
-        who = Person(name, folder)
+        who = Scanned(name, folder)
         for figure, said in who.said["figures"].items():
-            if wrong := [k for k in said if k not in ("hair", "dyes")]:
-                raise Refused(f"{short(who.path)}: {figure} has {listed(wrong)}, which nobody reads. It can have hair and dyes")
             if figure in out:
                 raise Refused(f"{short(who.path)}: {figure} is made out of {out[figure][0].name} already")
             out[figure] = who, said
     return out
+
+
+def who_is(figure, folder=FOLDER):
+    """Whose clips a figure plays, "woman" or "man"."""
+    who = Person(figure, folder) if (folder / figure).exists() else figures(folder).get(figure, (None,))[0]
+    if who is None:
+        raise Refused(f"Nobody says who {figure} is. There are {listed(sorted((*figures(folder), *(p.parent.name for p in folder.glob('*/*.body.json')))))}")
+    return "man" if who.said["person"] == "man" else "woman"

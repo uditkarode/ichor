@@ -17,11 +17,14 @@ import numpy as np
 from PIL import Image
 
 import people_labels
-from people_labels import NEEDED, Labels, Person, Refused
+from people_labels import NEEDED, PLACED, Labels, Person, Refused, Scanned
 
 SKIN, WOOL, NOTHING = (224, 160, 128, 255), (48, 96, 208, 255), (0, 0, 0, 0)
 KINDS = {"#e0a080": {"is": "skin"}, "#3060d0": {"is": "cloth", "garment": "vest", "fabric": "wool"}}
 WHO = {"person": "man", "bones": "all.bones.json", "materials": {"m_body": {"layer": "body", "labels": "m_body.png"}}, "source": "this test", "license": "CC0"}
+WAYS = {"at": [0.1, 1.2, 0.0], "up": [0, 1, 0], "front": [0, 0, -1], "fingers": [0, -1, 0], "palm": [1, 0, 0], "sole": [0, -0.08, 0.01]}
+PLACES = {b: {k: WAYS[k] for k in needs} for b, needs in PLACED.items()}
+SCAN = {"layer": "body", "labels": "Some_One.png", "bones": "Some_One_bones.png"}
 CLIP = {"clip": "f_wave_01", "for": "woman", "name": "wave", "does": "waves", "loops": False}
 
 
@@ -183,12 +186,107 @@ class People(Case):
         with self.refused("does not say what m_hat is", "m_body", "the model has m_hat, m_body"):
             self.person().material("m_hat", ("m_hat", "m_body"))
 
+
+class Scans(Case):
+    def scan(self, places=None, look=None, **said):
+        self.person(PLACES if places is None else places, **({"materials": {"scan": look or SCAN}, "figures": {"One": {"about": "man, gray vest"}}} | said))
+        return Scanned("Some_One", self.folder)
+
+    def test_reads(self):
+        who = self.scan()
+        self.assertEqual(who.place("leftFoot", "sole").tolist(), [0, -0.08, 0.01])
+        self.assertEqual(who.along("leftHand").tolist(), [0, -1, 0])
+        self.assertEqual(self.scan(PLACES | {"leftLowerArm": {"at": [0.1, 0.7, 0]}}).along("leftUpperArm").tolist(), [0, -1, 0])
+
     def test_figures(self):
-        self.person(figures={"One": {"hair": {"style": "short"}}, "Two": {}})
+        self.scan(figures={"One": {"about": "man"}, "Two": {"about": "man, brown hair"}})
         self.assertEqual(sorted(people_labels.figures(self.folder)), ["One", "Two"])
-        self.person(figures={"One": {"hat": "red"}})
         with self.refused("One has hat, which nobody reads"):
+            self.scan(figures={"One": {"about": "man", "hat": "red"}})
+        with self.refused("One needs `about`", "a line about how they look"):
+            self.scan(figures={"One": {}})
+        with self.refused("One has hair", "needs `strands`"):
+            self.scan(figures={"One": {"about": "man", "hair": {"style": "short"}}})
+
+    def test_a_figure_has_one_scan(self):
+        self.scan()
+        (self.folder / "Other").mkdir()
+        (self.folder / "Other/Other.body.json").write_text((self.folder / "Some_One/Some_One.body.json").read_text())
+        with self.refused("One is made out of", "already"):
             people_labels.figures(self.folder)
+
+    def test_whose_clips(self):
+        self.scan(person="child")
+        self.assertEqual(people_labels.who_is("One", self.folder), "woman")
+        self.assertEqual(people_labels.who_is("Some_One", self.folder), "woman")
+        self.scan()
+        self.assertEqual(people_labels.who_is("One", self.folder), "man")
+        with self.refused("Nobody says who Three is", "One"):
+            people_labels.who_is("Three", self.folder)
+
+    def test_what_a_scan_needs(self):
+        with self.refused("the material scan needs bones"):
+            self.scan(look={"layer": "body", "labels": "Some_One.png"})
+        with self.refused("needs `figures`"):
+            self.scan(figures=None)
+
+    def test_places(self):
+        with self.refused("does not say where the bones chest, leftToes are"):
+            self.scan({k: v for k, v in PLACES.items() if k not in ("chest", "leftToes")})
+        with self.refused("leftFoot is", "sole: the way from the ankle"):
+            self.scan(PLACES | {"leftFoot": {"at": [0, 0, 0]}})
+        with self.refused("head is 'Bip01 Head'", "front: the way"):
+            self.scan(PLACES | {"head": "Bip01 Head"})
+        with self.refused("`at` of head is [1, 2]", "[x, y, z]"):
+            self.scan(PLACES | {"head": WAYS | {"at": [1, 2]}} | {"head": {"at": [1, 2], "up": [0, 1, 0], "front": [0, 0, -1]}})
+        with self.refused("`up` of head is 2.000 long"):
+            self.scan(PLACES | {"head": {"at": [0, 1, 0], "up": [0, 2, 0], "front": [0, 0, -1]}})
+
+    def test_picture_of_bones(self):
+        kinds = {"#e0a080": {"bone": "head"}, "#3060d0": {"bone": "hips"}}
+        self.assertEqual([x["bone"] for x in Labels(self.picture(kinds), people_labels.check_bone).kinds], ["hips", "head"])
+        for wrong in ({"bone": "tail"}, {"is": "skin"}, {"bone": "head", "part": "nose"}, "head"):
+            with self.subTest(wrong), self.refused("m_body.json: #e0a080 is", "leftUpperLeg"):
+                Labels(self.picture(kinds | {"#e0a080": wrong}), people_labels.check_bone)
+
+    def test_directions(self):
+        path = self.folder / "ways.png"
+        with self.refused("ways.png is missing", "which way the hair of a scan runs"):
+            people_labels.directions(path)
+        Image.new("RGB", (4, 4), (255, 128, 128)).save(path)
+        np.testing.assert_allclose(people_labels.directions(path)[1, 2], (1, 0, 0), atol=0.01)
+        Image.new("L", (4, 4)).save(path)
+        with self.refused("ways.png has to have red, green and blue", "is L"):
+            people_labels.directions(path)
+
+
+class Finished(unittest.TestCase):
+    """What a finished figure has to say."""
+
+    def figure(self, **extras):
+        """One with a face and clothes, whose clothes say what is given here. None leaves something out."""
+        cloth = {"layer": "body", "gloss": {"index": 0}, "fabrics": {"index": 1}, "threads": "flat"} | extras
+        return {
+            "asset": {"extras": {"about": "man", "source": "this test", "license": "CC0"}},
+            "skins": [{"extras": {"person": "man", "height": 1.8, "eyes": 1.7, "ball": 0.02, "bones": {}}}],
+            "materials": [{"name": "face", "extras": {"layer": "head", "gloss": {"index": 0}, "strands": {"index": 2}}}, {"name": "clothes", "extras": {k: v for k, v in cloth.items() if v is not None}}],
+        }  # fmt: skip
+
+    def test_lacks_nothing(self):
+        self.assertEqual(people_labels.lacking(self.figure()), [])
+        self.assertEqual(people_labels.lacking(self.figure(fabrics=None, fabric="wool", threads=None, bolt=[0.5, 0.5])), [])
+
+    def test_names_what_is_missing(self):
+        lacks = lambda **extras: people_labels.lacking(self.figure(**extras))
+        self.assertEqual(lacks(threads=None), ["the material clothes has a fabric, but neither `bolt` nor `threads`, which say how its threads run"])
+        self.assertEqual(lacks(fabrics=None), ["the material clothes, a body, has no `fabrics` or `fabric`"])
+        self.assertEqual(lacks(gloss=None), ["the material clothes, a body, has no `gloss`"])
+        self.assertIn("the `layer` of the material clothes is 'coat', which is not one of body, head", lacks(layer="coat")[0])
+        g = self.figure(threads=None)
+        del g["skins"][0]["extras"]["ball"], g["asset"]["extras"]["license"]
+        self.assertEqual(len(people_labels.lacking(g)), 3)
+        with self.assertRaisesRegex(Refused, "(?s)Someone is not finished.*license.*ball.*threads"):
+            people_labels.finished(g, "Someone")
 
 
 class Clips(Case):
@@ -216,6 +314,8 @@ class Ours(unittest.TestCase):
         self.assertGreaterEqual(len(names), 17)
         for name in names:
             who = Person(name)
+            if "figures" in who.said:
+                continue
             for material, look in who.said["materials"].items():
                 with self.subTest(f"{name} {material}"):
                     labels = who.labels(look["labels"])
@@ -225,10 +325,22 @@ class Ours(unittest.TestCase):
                         if k in look:
                             people_labels.ways(who.folder / look[k], 64, turns)
 
+    def test_all_scans_can_be_read(self):
+        for name in people_labels.those_with("figures"):
+            with self.subTest(name):
+                who = Scanned(name)
+                look = who.material("scan")
+                labels, bones = who.labels(look["labels"]), who.labels(look["bones"], people_labels.check_bone)
+                self.assertEqual({x["bone"] for x in bones.kinds}, {b for b in PLACED if not b.endswith(("Eye", "Toes"))})
+                self.assertEqual(any("hair" in x for x in who.said["figures"].values()), "strands" in look)
+                if "strands" in look:
+                    self.assertEqual(people_labels.directions(who.folder / look["strands"]).shape[:2], bones.at.shape)
+                self.assertAlmostEqual(labels.at.shape[0] / labels.at.shape[1], bones.at.shape[0] / bones.at.shape[1], 2)
+
     def test_no_picture_is_left_over(self):
         for name in people_labels.those_with("materials"):
             who = Person(name)
-            said = {who.path.name} | {f for look in who.said["materials"].values() for k in ("labels", "strands", "threads") if k in look for f in (look[k], *([pathlib.Path(look[k]).with_suffix(".json").name] if k == "labels" else []))}
+            said = {who.path.name} | {f for look in who.said["materials"].values() for k in ("labels", "bones", "strands", "threads") if k in look for f in (look[k], *([pathlib.Path(look[k]).with_suffix(".json").name] if k in ("labels", "bones") else []))}
             self.assertEqual({p.name for p in who.folder.iterdir()}, said, name)
 
     def test_clips(self):

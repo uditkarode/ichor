@@ -352,7 +352,7 @@ def person(name, files):
                 textures["strands"] = texture(strands(people_labels.ways(who.folder / look["strands"], size), np.ones((size, size))), label + "_strands", "bc5", False)
         else:
             rgb = color.convert("RGB").resize((size, size), Image.LANCZOS)
-            mask = labels.share(size, 2.0, **{"is": ("skin", "eyes", "mouth", "nails")})
+            mask = labels.share(size, 2.0, **{"is": people_labels.BARE})
             if is_head:
                 rgb = clear_eyes(unlit(rgb, mask, facing(nor, uv, picked, size // 4)), look["eye"]["middle"], look["eye"]["wide"])
             textures["base"] = texture(rgb, label + "_color", "bc7", True)
