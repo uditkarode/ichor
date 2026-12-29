@@ -12,6 +12,7 @@ Use --validate to run with the Khronos validation layer and synchronization
 checks. Use --case to check other scenes, --clear to start without fog and
 --day to keep sunlight during the benchmark and ray counts.
 Use --case indices with --memory for mixed 16-bit and 32-bit mesh indices.
+Use --case wind with Pillow for moving leaves, cloth and a breathing body.
 After tools/people.py, use --case figures to test changing poses and levels
 of detail or --case portrait for close views of skin and hair in changing light.
 With --case fabric, use the same assets/fabrics in both checkouts. Optional
@@ -55,7 +56,7 @@ def scene(folder, case):
         for value in values:
             data.extend(struct.pack("<" + fmt, *value))
         views.append(dict(buffer=0, byteOffset=start, byteLength=len(data) - start))
-        accessors.append(dict(bufferView=len(views) - 1, componentType=5126 if fmt == "fff" else 5125,
+        accessors.append(dict(bufferView=len(views) - 1, componentType=5125 if fmt == "I" else 5126,
                               count=len(values), type=kind, min=list(map(min, zip(*values))),
                               max=list(map(max, zip(*values)))))
         return len(accessors) - 1
@@ -91,6 +92,27 @@ def scene(folder, case):
     box((1.05, 1, -1.2), (1, 2, 1), (.85, .76, .42), .07, 1)
     box((.4, 2.95, .4), (1.6, .18, .9), (1, 1, 1), .5, 0, None if case == "unlit" else [1, .83, .5])
     box((0, 1.4, -2.8), (.7, 1.6, .1), (.82, .83, .87), .04, 1)
+    if case == "wind":
+        # Different UVs at coincident positions, and two copies of the same plant.
+        from PIL import Image
+
+        pattern = Image.new("RGB", (4, 4))
+        pattern.putdata([(60 + x * 65, 255 - y * 60, 160) for y in range(4) for x in range(4)])
+        pattern.save(folder / "pattern.png")
+        for center, size, matter in [
+            ((-.67, 1.5, 1.2), (.26, .47, .03), "leaves"),
+            ((.1, 2.06, .94), (2.4, .32, .02), "awning"),
+            ((.68, .82, 1.15), (.45, 1.64, .42), "plain"),
+        ]:
+            box(center, size, (.9, .9, .9))
+            attributes = meshes[-1]["primitives"][0]["attributes"]
+            attributes["TEXCOORD_0"] = add([(0, 0), (1, 0), (1, 1), (0, 1)] * 6, "ff", "VEC2")
+            materials[-1]["pbrMetallicRoughness"]["baseColorTexture"] = dict(index=0)
+            materials[-1]["extras"] = {"is": matter}
+            if matter == "leaves":
+                nodes.append(dict(mesh=len(meshes) - 1, name="copy", translation=[.45, -.1, .12]))
+            elif matter == "plain":
+                nodes[-1]["extras"] = dict(alive=1)
     if case == "indices":
         # Three odd-length ranges. Truncating the wide index to 16 bits would
         # collapse the middle triangle. One index fits the short format exactly.
@@ -141,6 +163,8 @@ def scene(folder, case):
     model = dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=list(range(len(nodes))))],
                  meshes=meshes, nodes=nodes, materials=materials, buffers=[dict(uri="scene.bin", byteLength=len(data))],
                  bufferViews=views, accessors=accessors)
+    if case == "wind":
+        model.update(images=[dict(uri="pattern.png")], textures=[dict(source=0)])
     (folder / "scene.gltf").write_text(json.dumps(model))
 
 
@@ -210,7 +234,10 @@ def render(folder, mode, denoiser, args, run_number):
         frames[0] = ("start", 1, "set fog=0")
     if args.day:
         frames[3] = ("day", 2, "set sun.height=65 sun.heading=140")
-    if args.case == "figures":
+    if args.case == "wind":
+        frames.extend([("gust", 3, "set wind=24"), ("calm", 6, "set wind=0"),
+                       ("closer", 2, "go forward=1"), ("breeze", 3, "set wind=12")])
+    elif args.case == "figures":
         frames.extend([("close", 2, "go forward=1"), ("distant", 3, "go forward=-8"),
                        ("back", 3, "go forward=7"), ("pose", 2, "person 0 clip=f_act_dance")])
     elif args.case == "portrait":
@@ -308,10 +335,10 @@ def render(folder, mode, denoiser, args, run_number):
               f"{memory['buffer_copies']} buffer copies totaling {memory['copied_bytes']:,} bytes")
         if args.case == "indices":
             print(f"{label} triangles built with 16-bit indices {memory['triangles16']}, 32-bit {memory['triangles32']}")
-        if args.case in PEOPLE:
+        if args.case in PEOPLE or args.case == "wind":
             print(f"{label} {memory['mesh_builds']} mesh builds, {memory['mesh_updates']} mesh refits")
             if not memory["mesh_updates"]:
-                raise RuntimeError("The moving figures did not exercise any mesh refits")
+                raise RuntimeError("The scene did not exercise any mesh refits")
         if args.poison:
             print(f"{memory['poisoned']} of {memory['allocations']} allocations filled with nonzero bytes")
             if not memory["poisoned"]:
@@ -357,7 +384,7 @@ def main():
                         help="limits per reference image for changed pixels and channel difference (requires Pillow)")
     drivers = sorted(Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json"))
     parser.add_argument("--driver", type=Path, default=drivers[0] if drivers else None)
-    parser.add_argument("--case", choices=["room", "glass", "coat", "fabric", *PEOPLE, "indices", "unlit", "lamps", "many", "vessels"], default="room")
+    parser.add_argument("--case", choices=["room", "glass", "coat", "fabric", "wind", *PEOPLE, "indices", "unlit", "lamps", "many", "vessels"], default="room")
     parser.add_argument("--mode", choices=["steady", "paths"], help="only run one lighting mode")
     parser.add_argument("--size", default="160x96", help="output and initial trace size (WIDTHxHEIGHT)")
     parser.add_argument("--denoiser", choices=["own", "learned", "both"], default="own")
@@ -389,10 +416,11 @@ def main():
     if args.tolerance:
         if not args.compare or args.tolerance[0] < 0 or not 0 <= args.tolerance[1] <= 255:
             parser.error("--tolerance needs --compare, a nonnegative pixel limit and a channel limit in 0..255")
+    if args.tolerance or args.case == "wind":
         try:
             import PIL
         except ImportError:
-            parser.error("install Pillow or use uv run --with pillow for --tolerance")
+            parser.error("install Pillow or use uv run --with pillow for --case wind or --tolerance")
     folder = args.out.resolve()
     folder.mkdir(parents=True)
     if args.memory:
