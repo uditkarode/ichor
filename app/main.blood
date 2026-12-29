@@ -55,6 +55,10 @@ const USAGE: str = """
         Makes a movement for all figures of a game out of the animation of any person in an FBX, glTF, GLB, VRM or BVH file.
         The game plays it with self.act("NAME") or self.stance("NAME"). The answer tells how long it is, when feet are on the
         ground and whether it can go on without a jump, and has a picture of it in steps.
+    ichor add model FILE [game=.] [name=NAME]
+        Writes the script of a glTF file in the assets/ of a game, with empty fields for what only a person can know: what each
+        material is and how it sounds, which clips play and which nodes nobody shall see. The answer lists all materials,
+        nodes, clips and pictures that the file has, and what has to be stated before the model can be shown.
     ichor do [name=main] COMMAND ...
         Sends a command to either and prints the answer, one line of JSON. Begin with: ichor do help
     ichor mcp [name=main] [folder=.] [size=1920x1080] [upscale=2] [textures=2048] [scene=assets/bistro/bistro.gltf]

@@ -30,7 +30,7 @@ const WELCOME_GAME: str = """
 const WITH_GAME: [str; 21] = ["game", "cost", "stats", "press", "put", "click", "screens", "replay", "mark", "shot", "photo", "material", "listen", "step", "wait", "look", "go", "walk", "set", "list", "state"]
 
 /// The commands about games as tools: the command, what it is for, what it takes and whether it needs that.
-const GAME_TOOLS: [(str, str, str, str, str); 10] = [
+const GAME_TOOLS: [(str, str, str, str, str); 11] = [
     ("brief", "brief", "The game on one screen: places, kinds, characters, tests, how the last try went, and what is done", "", "")
     ("help", "help", "What the language of games has for a word, with an example", "word", "such as kind, sound or patrol. models and materials list all that there are, with sizes, and models lamp those that fit a word")
     ("make", "make", "Finds a model or a material by a few words, in the game, in the library and among free ones that it fetches, and makes it usable by a name. Where nothing fits it writes a box of that size with a label", "description", "such as: old leather armchair, or: mossy stone floor. Several names of models with commas between show them side by side")
@@ -40,6 +40,7 @@ const GAME_TOOLS: [(str, str, str, str, str); 10] = [
     ("run_code", "run", "Runs a piece of TypeScript at the first moment of a place and answers what it returns. It can use world, player, bot and level", "code", "such as: return world.thing(\"door\").at")
     ("add_character", "add", "Makes a figure for the game out of a model of a person, with or without bones, that all clips fit. Answers what was guessed, and where a picture of it in poses is", "from", "a file, folder or zip with glTF, GLB, VRM, FBX, OBJ or USD")
     ("add_clip", "add", "Makes a movement for all figures of the game out of the animation of a person in a file, for self.act(NAME) and self.stance(NAME). Answers how long it is, when feet are on the ground and whether it can go on without a jump, and where a picture of it in steps is", "from", "a file or zip with FBX, glTF, GLB, VRM or BVH")
+    ("add_model", "add", "Writes the script of a glTF file in the assets/ of the game, with empty fields for what only a person can know. Answers which materials, nodes, clips and pictures the file has, and what has to be stated before it can be shown", "file", "a .glb or .gltf file in assets/, such as assets/chairs/old_chair.glb")
     ("done", "done", "Tries the whole game, and writes the sentence into its journal when nothing fails", "sentence", "what works now, in a sentence")
 ]
 
@@ -161,8 +162,8 @@ priv fn Display.call_game(d: Display, name: str, arguments: str) -> mcp.Tool.Res
             for field in ["runs", "seconds", "seed"] { if v.get_view(field) is .Some(x) { if x.as_f64() is .Some(n) { args.push("$field=${n.to_u64()}") } } }
             for field in ["height", "begin", "end"] { if v.get_view(field) is .Some(x) { if x.as_f64() is .Some(n) { args.push("$field=$n") } } }
             if v.get_view("mark") is .Some(x) { if x.as_u64() is .Some(n) { args.push("mark=$n") } }
-            if t.3 != "" { if v.get_view(t.3) is .Some(x) { args.push("${if command == "add" { "from=" } else { "" }}${x.as_str() ?? ""}") } }
-            if command == "add" { args.push(if name == "add_clip" { "clip" } else { "character" }) }
+            if t.3 != "" { if v.get_view(t.3) is .Some(x) { args.push("${if name == "add_character" || name == "add_clip" { "from=" } else { "" }}${x.as_str() ?? ""}") } }
+            if command == "add" { args.push(name["add_".len()..].clone()) }
         }
         about_game(command, args)?
     } catch {

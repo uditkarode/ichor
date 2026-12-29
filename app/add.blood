@@ -1,5 +1,5 @@
 /// `ichor add character` and `ichor add clip`: a figure or a movement for a game out of a file from anywhere. tools/add_character.py and
-/// tools/add_clip.py do the work.
+/// tools/add_clip.py do the work. `ichor add model` is in add_model.blood.
 namespace ichor
 
 /// Something that can be added: its word, the tool for it, what it takes with the options of the tool for that, and an example.
@@ -47,7 +47,9 @@ priv fn arguments_of(args: [str]) -> Result<Vec<str>, str> {
     let known = additions()
     let fitting = [i for i in 0..known.len() if known[i].what == what]
     if fitting.len() == 0 {
-        return .Err { error: not_added(if what == "" { "add needs to know what" } else { "there is no way to add \"$what\"" }, [k.what.clone() for k in known], known[0].example) }
+        let all = [k.what.clone() for k in known]
+        all.push("model")
+        return .Err { error: not_added(if what == "" { "add needs to know what" } else { "there is no way to add \"$what\"" }, all, known[0].example) }
     }
     let k = known[fitting[0]]
     let out: Vec<str> = [k.tool.clone()]
@@ -63,8 +65,10 @@ priv fn arguments_of(args: [str]) -> Result<Vec<str>, str> {
     .Ok { value: out }
 }
 
-/// Makes a figure or a movement for a game and returns what the tool answers.
-fn add_to_game(engine: str, args: [str]) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+/// Makes a figure, a movement or the script of a model for a game and returns what there is to say about it.
+fn add_to_game(engine: str, args: [str]) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let words = [a.clone() for a in args if !a.contains("=")]
+    if words.len() > 0 && words[0] == "model" { return add_model(args)? }
     let given = match arguments_of(args) { .Ok { value } => value, .Err { error } => { return error } }
     let c = std.sys.command("uv")
     c.args = ["run", "--quiet"]
@@ -89,7 +93,7 @@ priv fn last_lines(text: str) -> str {
 
 test "add says what it takes" {
     let why: fn([str]) -> str = { args => match arguments_of(args) { .Ok { .. } => "", .Err { error } => error } }
-    assert why([]).contains("\"valid\":[\"character\",\"clip\"]")
+    assert why([]).contains("\"valid\":[\"character\",\"clip\",\"model\"]")
     assert why(["character", "from=a.glb"]).contains("needs game=")
     assert why(["character", "from=a.glb", "size=2"]).contains("\\\"size=2\\\" is no option")
     assert why(["character", "from=a.glb", "game=g"]).contains("\"valid\":[\"man\",\"woman\",\"animal\"]") && is_refusal(why(["character", "from=a.glb", "game=g", "moves=queen"]))

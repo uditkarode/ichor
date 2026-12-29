@@ -79,7 +79,7 @@ test "a file that a place puts by its name tells how to state what it leaves ope
         let yard = "import { place, put } from \"ichor\"\nexport default place({ things: { one: put(\"block\", { at: [0, 0, -2] }) }, start: { at: [0, 0, 1] } })\n"
         let folders = write_game([("game.ts", GAME), ("assets/files/block.gltf", file), ("places/yard.ts", yard)])?
         let answer = attempt(folders, with_files(folders.game)?, Aim {})?
-        assert answer.contains("Shade") && answer.contains("ichor add model from=assets/files/block.gltf") && answer.contains("\"at\":\"assets/files/block.gltf\"")
+        assert answer.contains("Shade") && answer.contains("ichor add model assets/files/block.gltf") && answer.contains("\"at\":\"assets/files/block.gltf\"")
         std.sys.Fs.remove_tree(folders.game)?
     }
 }
