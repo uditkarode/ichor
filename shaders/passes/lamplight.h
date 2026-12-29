@@ -256,10 +256,12 @@ float open_of(FRAME, uint2 px, Pixel x, float3 ng, INOUT(uint) rng) {
 }
 
 // Reflect and test openness for alternating pixels. The other half
-// have no sample (-1) until the next frame.
+// have no sample (-1) until the next frame. Consecutive pairs of
+// linear indices always contain one sample, even at odd widths
+// where the checkerboard alternates across row boundaries.
 float new_openness(FRAME, uint2 at) {
     if (((at.x + at.y + F.frame) & 1u) != 0u) return -1.0f;
-    return F.open_new[pixel_index(F, at)];
+    return F.open_new[pixel_index(F, at) >> 1u];
 }
 KERNEL(trace_gloss) {
     uint side = (px.y + F.frame) & 1u;
@@ -279,7 +281,7 @@ KERNEL(trace_gloss) {
         open = open_of(F, at, x, ng, rng);
     }
     if (!image) tex_write(F.gloss_new_out, at, found);
-    F.open_new[pixel_index(F, at)] = open;
+    F.open_new[pixel_index(F, at) >> 1u] = open;
 }
 
 // Frames that the slow and the quick average reach back.

@@ -25,18 +25,18 @@ KERNEL_HOLES(find_sun) {
             float3 from_ = offset_origin(x.p, front || skin ? ng : -ng);
             uint at = pixel_index(F, px);
             if ((F.through[at] & FIRST_LIFT) != 0u) {
-                Seen first = F.seen[at];
+                // Only the hit. look_before updates the last word of Seen.
                 Hit h;
-                h.instance = first.instance;
-                h.primitive = first.primitive;
-                h.bary = first.bary;
+                h.instance = F.seen[at].instance;
+                h.primitive = F.seen[at].primitive;
+                h.bary = F.seen[at].bary;
                 from_ += hit_lift(F, F.instances[h.instance], h);
             }
             if (hair) from_ += d * hair_depth(unpack_color(x.f0).rgb, random(rng));
             far_ = trace_until(F, holes, from_, d, SUN_OPEN);
         }
     }
-    tex_write(F.sun_far_out, px, float4(far_));
+    F.sun_far[pixel_index(F, px)] = half(far_);
 }
 
 // Neighbors along a strand count more for a pixel with hair than those beside it, which are other strands.
@@ -66,7 +66,7 @@ float sun_around(FRAME, uint2 px, Pixel x, float own, OUT(bool) full, OUT(float)
         int k = i & 7, reach = i < 8 ? 1 : 3;
         int2 p = int2(px) + int2(k < 3 ? -1 : k < 5 ? 0 : 1, k == 0 || k == 3 || k == 5 ? -1 : k == 1 || k == 6 ? 0 : 1) * reach;
         if (any(p < int2(0)) || any(p >= size)) continue;
-        float v = tex_read(F.sun_far, uint2(p)).x;
+        float v = float(F.sun_far[pixel_index(F, uint2(p))]);
         if (v < 0.0f) continue;
         mixed = mixed || (v >= SUN_OPEN) != open;
         if (v < SUN_OPEN) { way += v; blocked += 1.0f; }
@@ -89,7 +89,7 @@ float sun_around(FRAME, uint2 px, Pixel x, float own, OUT(bool) full, OUT(float)
         for (int k = -3; k <= 3; k++) {
             int2 p = int2(px) + int2(k, y);
             if (any(p < int2(0)) || any(p >= size)) continue;
-            float v = tex_read(F.sun_far, uint2(p)).x;
+            float v = float(F.sun_far[pixel_index(F, uint2(p))]);
             if (v < 0.0f) continue;
             float seen = v >= SUN_OPEN ? 1.0f : 0.0f, w = exp(-0.5f * float(k * k + y * y) / (spread * spread));
             // Strands beside each other can be in the light and in the shade.
@@ -313,7 +313,7 @@ void shade_pixel(FRAME, HOLES, uint2 px, bool clean) {
             Brdf m = plain_brdf(x, v);
             float3 d = sun_from(F, px);
             float pdf;
-            float far_ = tex_read(F.sun_far, px).x;
+            float far_ = float(F.sun_far[at]);
             bool open = far_ >= SUN_OPEN, full;
             float rays, around = sun_around(F, px, x, far_, full, rays);
             if (F.steady_light != 0u) sunlit = around = sun_over_time(F, px, x, around, rays);
