@@ -5,6 +5,7 @@ import { entries } from "./help.js"
 import { knownPlaces } from "./level.js"
 import type { Library } from "./library.js"
 import { nearest } from "./refusal.js"
+import { mostOf, unspawned } from "./spawn.js"
 import { STANCES } from "./stances.js"
 import type { Told } from "./trace.js"
 
@@ -48,6 +49,9 @@ function takenNames(files: Files, types: string): Told[] {
   return [...of(files.kinds, "Thing"), ...of(files.characters, "Person")]
 }
 
+/** How the name of something that rules spawn gets among those that a game knows. */
+const named = (name: string): string => `names: ["${name}"] in the file of its kind, when rules spawn it with that name`
+
 /**
  * What `text` tells, which is empty or has the `lines` of the compiler and the `types` of the engine. Each mistake is one line,
  * and the lines below it that begin with a space belong to it. `counts` tells which numbers of the compiler to tell about.
@@ -61,6 +65,7 @@ export function explain(text: string, game: { files: Files; library: Library } |
     const { files, library } = game
     Object.assign(lists, {
       KindName: () => [...new Set([...files.kinds.keys(), ...files.characters.keys(), ...files.models.keys(), ...Object.keys(library.models)])],
+      Spawns: () => [...files.kinds.keys(), ...files.characters.keys()].filter(k => !files.plain.has(k) && mostOf(files, k) !== undefined),
       ThingName: () => [...files.places.values()].flatMap(p => Object.keys(p.things)),
       AreaName: () => Object.keys(knownPlaces(files).areas),
       Spot: () => Object.entries(knownPlaces(files).areas).flatMap(([a, spots]) => [a, ...spots.map(s => `${a}.${s}`)]),
@@ -106,8 +111,19 @@ export function explain(text: string, game: { files: Files; library: Library } |
     if (word) {
       const names = Object.keys(lists).filter(n => new RegExp(`\\b${n}\\b`).test(word[2]!))
       const valid = names.length ? names.flatMap(n => lists[n]!()) : [...word[2]!.matchAll(/"([^"]*)"/g)].map(x => x[1]!)
-      if (valid.length) { t.valid = nearest(word[1]!, [...new Set(valid)]); t.why = `"${word[1]}" is not a name that fits here${names.length ? ` (${names.join(" or ")})` : ""}` }
+      // Where a single kind can be spawned, the compiler has the name of that one in place of the type.
+      const spawns = game ? lists["Spawns"]!() : [], spawned = names.includes("Spawns") || (!names.length && spawns.length === 1 && valid.length === 1 && valid[0] === spawns[0])
+      if (spawned && lists["KindName"]!().includes(word[1]!)) {
+        const { why: none, more } = unspawned(game!.files, word[1]!)
+        t.why = none
+        t.example = more.at ? `${more.example} in ${more.at}` : more.example!
+        skipped = true
+      }
+      else if (valid.length) { t.valid = nearest(word[1]!, [...new Set(valid)]); t.why = `"${word[1]}" is not a name that fits here${names.length ? ` (${names.join(" or ")})` : ""}` }
+      if (names.includes("ThingName")) t.example = named(word[1]!)
     }
+    const other = /types 'ThingName' and '"([^"]*)"' have no overlap/.exec(why)
+    if (other) { t.why = `nothing is named "${other[1]}"`; t.valid = nearest(other[1]!, lists["ThingName"]!()); t.example = named(other[1]!) }
     const absent = /'(\w+)' does not exist (?:on|in) type '(.*)'/.exec(why)
     if (absent && !/Did you mean/.test(why)) {
       const valid = membersOf(absent[2]!, types)
@@ -116,7 +132,11 @@ export function explain(text: string, game: { files: Files; library: Library } |
       else if (valid.length) t.valid = nearest(absent[1]!, valid.filter(v => v !== absent[1]))
     }
     if (absent?.[2] === "Put") [t.why, t.example] = ["each of the things is what put(...) returns: its kind, and where it goes", `lamp: put("lamp", { ${absent[1] === "in" ? "in: \"hall\", against: \"north\"" : "on: \"desk\""} })`]
-    if (/(?:parameter of )?type 'never'\.?$/.test(why) && /^Argument|^Type/.test(why)) t.example = "a list that begins empty says what it is for: names: [] as string[]"
+    if (/(?:parameter of )?type 'never'\.?$/.test(why) && /^Argument|^Type/.test(why)) {
+      t.example = "a list that begins empty says what it is for: names: [] as string[]"
+      // Where no kind can be spawned, the compiler says the same of a kind that is.
+      if (game && word && lists["KindName"]!().includes(word[1]!) && !lists["Spawns"]!().length) t.example = `to spawn it, most: 8 in kinds/${word[1]}.ts. Otherwise ${t.example}`
+    }
     const missing = /"ichor"' has no exported member (?:named )?'(\w+)'/.exec(why)
     if (missing) t.valid = nearest(missing[1]!, [...types.matchAll(/^ {2}export (?:function|const|interface|type) (\w+)/gm)].map(x => x[1]!))
     out.push(t)

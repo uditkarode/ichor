@@ -24,6 +24,9 @@ export interface KindDef {
   body?: "still" | "loose" | "thin" | "flying"
   weight?: number
   most?: number
+  names?: readonly string[]
+  forms?: readonly string[]
+  shows?: readonly string[]
   aim?: boolean | { muzzle?: V3; grip?: V3; rest?: V3 }
   carry?: boolean | "one_hand" | "two_hands" | "by_handle"
   worn?: WornPlace | { on: WornPlace; shift?: V3 }
@@ -38,6 +41,7 @@ export interface KindDef {
 export interface CharacterDef {
   figure: string
   most?: number
+  names?: readonly string[]
   label?: string | ((event: any) => string)
   state?: Record<string, Data>
   walk?: number
@@ -52,7 +56,7 @@ export interface CharacterDef {
 }
 export type ViewName = "eyes" | "behind" | "above" | "angle" | "side" | "fixed"
 export interface PlayerDef { view?: ViewName; label?: string; pointer?: boolean; click_to_walk?: boolean; camera_far?: number; camera_turn?: number; camera_down?: number; camera_fov?: number; camera_cut?: number | false; camera_back?: number; camera_right?: number; camera_up?: number; figure?: string; walk?: number; run?: number; sneak?: number; reach?: number; throws?: number; pulls_up?: number }
-export interface GameDef { title: string; first: string; state?: Record<string, Data>; player?: PlayerDef; keys?: Record<string, string | readonly string[]>; menu?: false | Partial<Record<"save" | "settings" | "restart" | "quit", boolean>> }
+export interface GameDef { title: string; first: string; state?: Record<string, Data>; player?: PlayerDef; keys?: Record<string, string | readonly string[]>; effects?: boolean; menu?: false | Partial<Record<"save" | "settings" | "restart" | "quit", boolean>> }
 export interface Put { put: string; where: Record<string, any> }
 export interface PlaceDef {
   base?: string
@@ -79,7 +83,9 @@ export type FileMaterials = Readonly<Record<string, { readonly is?: string; read
 export interface ModelDef { size: V3; file?: string; turn?: number; materials?: FileMaterials; words?: string; parts?: object[]; hinge?: "middle" | "left" | "right"; top?: number; credit?: string }
 /** The name of a material, or what it is made of. */
 export interface MaterialDef { of?: string; color?: string; rough?: number; metal?: boolean; fabric?: string; glow?: number; beam?: number; pictures?: string; wide?: number; like?: string; credit?: string; words?: string }
-export interface ScreenDef { show?: (event: any) => boolean; view: (event: any) => any; pauses?: boolean; layer?: number; cutscenes?: boolean }
+export interface ScreenDef { show?: (event: any) => boolean; view: (event: any) => any; pauses?: boolean; layer?: number; cutscenes?: boolean; shows?: readonly EngineLine[] }
+/** What the engine shows of a game by itself. */
+export type EngineLine = "prompt" | "message" | "lines"
 /** What a file in texts/ has. `main` is the one that says which texts there are. */
 export interface TextsDef { main: boolean; all: Record<string, string | ((...given: never[]) => string)> }
 export interface TestDef { place: string; within?: number; timeout?: number; play(event: any): void; always?: (event: any) => boolean }
@@ -124,8 +130,6 @@ export interface Files {
   /** Its own scenes to build places on. */
   bases: Map<string, Scene>
   screens: Map<string, ScreenDef>
-  /** What the screens show of what the engine has for them: "prompt", "message" and "lines". */
-  shows: ReadonlySet<string>
   tests: Map<string, TestDef>
   cutscenes: Map<string, CutsceneDef>
   dialogues: Map<string, DialogueDef>
@@ -157,7 +161,7 @@ const LONGEST_TIMEOUT = 120
 
 /** Sorts the default exports of all files. `made` has them by path, without the ending. */
 export function sorted(made: Record<string, unknown>): { files: Files; problems: Refusal[] } {
-  const files: Files = { game: { title: "", first: "" }, kinds: new Map(), plain: new Set(), characters: new Map(), places: new Map(), models: new Map(), materials: new Map(), bases: new Map(), screens: new Map(), shows: new Set(), tests: new Map(), clips: new Map(), texts: new Map(), sounds: new Map(), recordings: new Map(), cutscenes: new Map(), dialogues: new Map() }
+  const files: Files = { game: { title: "", first: "" }, kinds: new Map(), plain: new Set(), characters: new Map(), places: new Map(), models: new Map(), materials: new Map(), bases: new Map(), screens: new Map(), tests: new Map(), clips: new Map(), texts: new Map(), sounds: new Map(), recordings: new Map(), cutscenes: new Map(), dialogues: new Map() }
   const problems: Refusal[] = []
   for (const [path, value] of Object.entries(made)) {
     const [folder, name] = path.includes("/") ? [path.slice(0, path.indexOf("/")), path.slice(path.lastIndexOf("/") + 1)] : ["", path]

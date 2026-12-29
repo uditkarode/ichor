@@ -148,8 +148,8 @@ export class Screens {
       if (menu !== null || MENUS.includes(name)) continue
       // In a cutscene there are only the screens that say so, and these two are for what they are named after.
       if (name === "captions" ? !film : name === "dialogue" ? !w.s.talk : film && !def.cutscenes) continue
-      if (def.show && w.call(`${name}.show`, def.show, event) !== true) continue
-      const root = this.view(name, () => w.call(`${name}.view`, def.view, event)) as View["root"] | undefined
+      if (def.show && w.view(name, () => w.call(`${name}.show`, def.show, event)) !== true) continue
+      const root = this.view(name, () => w.view(name, () => w.call(`${name}.view`, def.view, event))) as View["root"] | undefined
       if (!root) continue
       views.push({ name, layer: def.layer ?? 0, root })
       if (def.pauses) paused = true
@@ -160,7 +160,7 @@ export class Screens {
       // Another game may be saved since the last time.
       if (!this.asked) { this.means = { ...this.means, pictures: this.pictures() }; this.asked = true }
       const own = this.files.screens.get(menu)
-      const root = this.view(menu, () => own ? w.call(`${menu}.view`, own.view, event) as View["root"] | undefined : menus[menu](w))
+      const root = this.view(menu, () => own ? w.view(menu, () => w.call(`${menu}.view`, own.view, event)) as View["root"] | undefined : menus[menu](w))
       if (root) views.push({ name: menu, layer: own?.layer ?? MENU_LAYER, root })
     }
     if (this.left > 0) {

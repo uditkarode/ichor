@@ -1,7 +1,7 @@
 /**
  * Things and characters that rules bring into a place while it runs.
  *
- * The bodies and the pictures of all things are made when a place is loaded. For each kind that a file spawns, some spare ones
+ * The bodies and the pictures of all things are made when a place is loaded. Of each kind that says `most`, as many spare ones
  * are made too, which nobody meets or draws until `spawn` gives them out. `remove` hands them back. The numbers of the spare
  * ones come after those of what the place itself has.
  */
@@ -19,70 +19,27 @@ import type { PersonState, ThingState, World } from "./world.js"
 export interface Spares { things: Record<string, readonly number[]>; people: Record<string, readonly number[]>; models: Record<string, string> }
 export const NO_SPARES: Spares = { things: {}, people: {}, models: {} }
 
-/** How many spawned ones of a kind there can be when it does not say. A character has a figure of its own, which takes memory. */
-const MOST = { thing: 64, person: 8 } as const
-export const mostOf = (files: Files, kind: string): number => {
-  const k = files.kinds.get(kind)
-  return Math.max(Math.round(k ? k.most ?? MOST.thing : files.characters.get(kind)?.most ?? MOST.person), 0)
+/** How many new ones of a kind rules can have in a place at a time, or nothing when its file does not say that they bring any. */
+export const mostOf = (files: Files, kind: string): number | undefined => {
+  const most = (files.kinds.get(kind) ?? files.characters.get(kind))?.most
+  return most === undefined ? undefined : Math.max(Math.round(most), 0)
 }
+/** Why a kind can't be spawned whose file says nothing about it. */
+export const unspawned = (files: Files, kind: string): Refusal => new Refusal(`rules can't spawn ${kind}, since no file says how many of it there can be at a time`, files.plain.has(kind) || !(files.kinds.has(kind) || files.characters.has(kind))
+  ? { example: `kinds/${kind}.ts: export default kind({ model: "${kind}", most: 8 })` }
+  : { at: `kinds/${kind}.ts`, example: "most: 8" })
 
 /** What a rule says about something new: where as in `put`, and the rest of it. */
 export type SpawnDef = Record<string, unknown> & { at?: string | V3; in?: string; facing?: string | number; state?: Record<string, Data>; name?: string; speed?: V3; seconds?: number; up?: V3; turn?: Q4; patrol?: string[]; wait?: number; items?: string[] }
 
-// --- What the files of a game spawn
+// --- What is made ready
 
-/** The part of a text from an open bracket up to the one that closes it. */
-function inBrackets(text: string, from: number): string {
-  let deep = 0
-  for (let i = from; i < text.length; i++) {
-    const c = text[i]!
-    if (c === '"' || c === "'" || c === "`") { for (i++; i < text.length && text[i] !== c; i++) if (text[i] === "\\") i++; continue }
-    if (c === "(" || c === "{" || c === "[") deep++
-    if ((c === ")" || c === "}" || c === "]") && --deep === 0) return text.slice(from + 1, i)
-  }
-  return text.slice(from + 1)
-}
-const quoted = (text: string): string[] => [...text.matchAll(/["'](\w+)["']/g)].map(m => m[1]!)
-
-/** The kinds in quotes that a file hands to its own functions, but for those that it only puts, asks for or compares. */
-const handed = (text: string): string[] => [...text.matchAll(/(\w*)([([,:?]\s*)["'](\w+)["']/g)].filter(m => !(m[2]!.startsWith("(") && ["put", "all", "has", "thing"].includes(m[1]!))).map(m => m[3]!)
-
-/**
- * The kinds that a file spawns, each with the names that it gives to them. A call whose first value has no kind in quotes, as in a
- * function that several files use, can be about any kind in `others`.
- */
-export function spawnedIn(text: string, isKind: (name: string) => boolean, others: () => readonly string[]): Map<string, Set<string>> {
-  const out = new Map<string, Set<string>>()
-  for (const m of text.matchAll(/\.(?:spawn|launch)\(/g)) {
-    const call = inBrackets(text, m.index + m[0].length - 1)
-    const first = quoted(call.split(/,(?=\s*[{[(\w])/)[0]!).filter(isKind)
-    const name = /\bname:\s*["'](\w+)["']/.exec(call)?.[1]
-    for (const kind of first.length ? first : others()) {
-      const names = out.get(kind) ?? new Set<string>()
-      if (name) names.add(name)
-      out.set(kind, names)
-    }
-    for (const item of quoted(/\bitems:\s*\[([^\]]*)\]/.exec(call)?.[1] ?? "").filter(isKind)) if (!out.has(item)) out.set(item, new Set())
-  }
-  return out
-}
-/** The same for all files that `place` can run rules of, or for the whole game without one. */
-export function spawnedBy(files: Files, paths: readonly string[], place?: string): Map<string, Set<string>> {
-  const out = new Map<string, Set<string>>()
+/** How many spare ones of each kind a place needs: as many as its file says, and one more for each that a character of the place comes with. */
+export function sparesIn(files: Files, place: string): Map<string, number> {
+  const out = new Map<string, number>()
   const isKind = (n: string): boolean => files.kinds.has(n) || files.characters.has(n)
-  const texts = paths.filter(path => {
-    const [folder, name] = path.split("/") as [string, string | undefined]
-    return place === undefined || !name || !((folder === "places" && name !== place) || (folder === "tests" && files.tests.get(name)?.place !== place))
-  }).map(path => host.file(`${path}.js`))
-  let all: string[] | null = null
-  const others = (): string[] => (all ??= [...new Set(texts.flatMap(handed).filter(isKind))])
-  for (const text of texts) {
-    for (const [kind, names] of spawnedIn(text, isKind, others)) out.set(kind, new Set([...out.get(kind) ?? [], ...names]))
-  }
-  // What characters have with them from the first moment on.
-  for (const [name, def] of files.places) if (place === undefined || name === place) for (const p of Object.values(def.things)) for (const item of itemsOf(p)) if (!out.has(item)) out.set(item, new Set())
-  // Something that is aimed gives light when it shoots.
-  if ([...files.kinds.values()].some(k => k.aim)) out.set(FLASH, new Set())
+  for (const kind of [...files.kinds.keys(), ...files.characters.keys()]) { const most = mostOf(files, kind); if (most !== undefined) out.set(kind, most) }
+  for (const p of Object.values(files.places.get(place)!.things)) for (const item of itemsOf(p)) if (isKind(item)) out.set(item, (out.get(item) ?? 0) + 1)
   return out
 }
 
@@ -198,13 +155,13 @@ export function upright(up: V3, heading = 0): Q4 {
   return times(q.map(v => v / n) as Q4, byHeading(heading))
 }
 
-/** Brings something new into the world. Returns what rules get of it. */
-export function spawn(w: World, kind: string, where: SpawnDef): any {
+/** Brings something new into the world. Returns what rules get of it. `along` is for what a character of the place comes with, of which a spare one is there without `most`. */
+export function spawn(w: World, kind: string, where: SpawnDef, along = false): any {
   const thing = w.files.kinds.get(kind)
   const role = w.files.characters.get(kind)
   if (!thing && !role) throw unknown("kind", kind, [...w.files.kinds.keys(), ...w.files.characters.keys()])
   const list = (thing ? w.spares.things : w.spares.people)[kind]
-  if (!list) throw new Refusal(`${kind} can't be spawned here, since nothing was made ready for it when the place was loaded`, { example: `world.spawn("${kind}", { at: "yard" }) with the name of the kind in quotes, in the file that does it` })
+  if (!list || !(along || mostOf(w.files, kind) !== undefined)) throw unspawned(w.files, kind)
   if (where === null || typeof where !== "object") throw new Refusal(`spawn needs to know where`, { example: `world.spawn("${kind}", { at: self.at })` })
   const slot = free(w, kind, list, n => (thing ? w.slots : w.roles)[n] !== undefined)
   const name = nameFor(w, kind, where.name)
@@ -240,7 +197,7 @@ function newPerson(w: World, kind: string, slot: number, name: string, at: V3, h
 }
 /** Gives someone what they come with, which is something new too. The last one is in their hand. */
 export function bring(w: World, p: PersonState, items: readonly string[]): void {
-  for (const item of items) w.take(p, w.stateOf(spawn(w, item, { at: p.at })) as ThingState, false)
+  for (const item of items) w.take(p, w.stateOf(spawn(w, item, { at: p.at }, !p.spawned)) as ThingState, false)
 }
 
 // --- Taking them away

@@ -115,11 +115,12 @@ const SHOOTING = `// game.ts
 keys: { fire: "click" },
 
 // kinds/blaster.ts
-export default kind({ model: { box: [0.05, 0.16, 0.3], color: "#5a6672" }, body: "loose", carry: true, aim: true })
+export default kind({ model: { box: [0.05, 0.16, 0.3], color: "#5a6672" }, body: "loose", carry: true, aim: true, most: 1 })
 
 // kinds/drone.ts
 export default kind({
   model: { box: [0.5, 0.2, 0.5] },
+  most: 3,
   state: { health: 2 },
   events: {
     shot({ self, world }) {
@@ -132,7 +133,7 @@ export default kind({
 })
 
 // kinds/shard.ts
-export default kind({ model: { box: [0.1, 0.02, 0.06] }, body: "loose" })
+export default kind({ model: { box: [0.1, 0.02, 0.06] }, body: "loose", most: 30 })
 
 // places/yard.ts
 on: {
@@ -176,7 +177,7 @@ export default kind({
   pose: ({ self }) => ({ lit: self.on }),
 })
 // kinds/backpack.ts
-export default kind({ model: { box: [0.3, 0.42, 0.18], color: "#4a5d3a" }, body: "loose", worn: "back" })
+export default kind({ model: { box: [0.3, 0.42, 0.18], color: "#4a5d3a" }, body: "loose", worn: "back", most: 4 })
 // kinds/torch.ts, which stays on in the left hand while the right one takes other things
 export default kind({ model: "flashlight", worn: "left_hand" })
 // kinds/guard.ts, in a character
@@ -479,7 +480,7 @@ export default kind({ model: { box: [0.5, 0.04, 0.35], color: "#9aa0a6" }, body:
     marks: 'world.spawn("mark", { at: hit.at, up: hit.normal, seconds: 30 }) lays something flat on what was hit.',
     lines: "world.ray(self, player)?.what === player tells whether nothing is between them, and world.near(at, meters) who and what is around a point. world.blast(at, { meters, speed }) pushes loose things and lets characters fall, but for those behind a wall.",
     held_down: 'player.isDown("fire") in a tick rule is for what goes on while the key is down, and on.release tells for how long it was.',
-    most: "The bodies and pictures of what files spawn are made when the place is loaded: 64 for each kind of thing and 8 for each kind of character, or `most` in the kind. A new one takes the place of the oldest that flies or has `seconds`.",
+    most: "Each kind that rules spawn or launch says with `most` how many of it there can be at a time, since their bodies and pictures are made when the place is loaded. A new one takes the place of the oldest that flies or has `seconds`. What a character of the place comes with needs no `most`.",
     bots: 'bot.press("click", 0.1, { at: "drone_1" }) aims and shoots in a test.', game: "games/paint_yard is a whole game of this",
   }
   if (/^(stances?|crawl|ride|clips?|gestures?|fight|shoot)$/.test(w)) return {

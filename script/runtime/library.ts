@@ -84,10 +84,8 @@ export function plainKinds(files: Files, library: Library): void {
   }
 }
 
-/** Adds the models out of parts that kinds of the game name to those of the game, for their model and for poses with another one. */
-export function takeUsed(files: Files, library: Library, paths: readonly string[]): void {
-  const text = paths.filter(p => p.startsWith("kinds/")).map(p => host.file(`${p}.js`)).join("\n")
-  const named = new Set([...text.matchAll(/["'`](\w+)["'`]/g)].map(m => m[1]!))
-  for (const k of files.kinds.values()) if (typeof k.model === "string") named.add(k.model)
+/** Adds the models out of parts that kinds of the game use to those of the game. */
+export function takeUsed(files: Files, library: Library): void {
+  const named = new Set([...files.kinds.values()].flatMap(k => [k.model, ...k.forms ?? [], ...k.shows ?? []]))
   for (const [name, def] of library.parts) if (named.has(name) && !files.models.has(name)) files.models.set(name, def)
 }

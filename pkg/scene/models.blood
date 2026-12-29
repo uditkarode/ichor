@@ -311,6 +311,9 @@ fn hull_corners(points: [math.Vec3], size: math.Vec3) -> Vec<math.Vec3> {
     out
 }
 
+/// Whether a model has a lamp or something else that gives light.
+pub fn Scene.glows(s: Scene, m: Model) -> bool { m.pieces.any(|p| s.materials[s.meshes[p.0.to_u64()].material.to_u64()].glows()) }
+
 /// The same model with all of its lamps off.
 pub fn Scene.without_glow(mut s: Scene, m: Model, name: str) -> Model {
     let pieces: Vec<(u32, math.Transform)> = []

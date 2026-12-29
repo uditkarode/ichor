@@ -1,0 +1,32 @@
+/// Tests of what files of a game say about what their rules do: the models of a thing, and what screens show.
+namespace ichor.game
+
+/// A thing that breaks.
+priv const VASE: str = "import { kind } from \"ichor\"\nexport default kind({\n  model: { box: [0.2, 0.4, 0.2] },\n  forms: [\"crate\"],\n  state: { broken: false },\n  pose: ({ self }) => (self.broken ? { model: \"crate\" } : {}),\n})\n"
+priv const SHELF: str = "import { place, put } from \"ichor\"\nexport default place({ things: { THING: put(\"THING\", { at: [0, 0, -2] }) }, start: { at: [0, 0, -0.6] } })\n"
+priv const BREAKS: str = "import { test } from \"ichor\"\nexport default test({ place: \"yard\", play({ bot, world }) { bot.wait(0.1); world.thing(\"vase\").broken = true; bot.wait(0.1) } })\n"
+
+test "a pose gives a thing only models that its kind names" {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+        let yard = SHELF.replace("THING", "vase")
+        assert tried([("kinds/vase.ts", VASE), ("places/yard.ts", yard.clone()), ("tests/breaks.ts", BREAKS)])?.contains("\"ok\":true,\"passed\":1")
+        let told = tried([("kinds/vase.ts", VASE.replace("  forms: [\"crate\"],\n", "")), ("places/yard.ts", yard.clone()), ("tests/breaks.ts", BREAKS)])?
+        assert told.contains("vase can't have the model crate, since the file of its kind does not say that it does") && told.contains("forms: [\\\"crate\\\"]")
+        assert tried([("kinds/vase.ts", VASE.replace("forms: [\"crate\"]", "forms: [\"crat\"]")), ("places/yard.ts", yard.clone())])?.contains("\"valid\":[\"crate\"")
+    }
+}
+
+/// A box with a hint, and a screen that reads what the use key does.
+priv const TEA: str = "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.4, 0.8, 0.4] }, hint: () => \"Drink the tea\", on: { use() { } } })\n"
+priv const HUD: str = "import { screen } from \"ichor\"\nexport default screen({\n  shows: [\"prompt\"],\n  view: ({ world }) => <text>{world.prompt ? \"HERE\" : \"\"}</text>,\n})\n"
+priv const READS: str = "import { test } from \"ichor\"\nexport default test({ place: \"yard\", play({ bot, expect }) { bot.lookAt(\"tea\"); bot.wait(0.3); expect(bot.reads(\"HERE\"), \"the own screen\"); expect(SHOWN, \"the engine\") } })\n"
+
+test "the engine shows what the use key does until a screen says that it does" {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+        let yard = SHELF.replace("THING", "tea")
+        assert tried([("kinds/tea.ts", TEA), ("places/yard.ts", yard.clone()), ("ui/hud.tsx", HUD), ("tests/reads.ts", READS.replace("SHOWN", "!bot.reads(\"Drink the tea\")"))])?.contains("\"ok\":true,\"passed\":1")
+        assert tried([("kinds/tea.ts", TEA), ("places/yard.ts", yard.clone()), ("ui/hud.tsx", HUD.replace("[\"prompt\"]", "[]")), ("tests/reads.ts", READS.replace("SHOWN", "bot.reads(\"Drink the tea\")"))])?.contains("\"ok\":true,\"passed\":1")
+        let told = tried([("kinds/tea.ts", TEA), ("places/yard.ts", yard.clone()), ("ui/hud.tsx", HUD.replace("  shows: [\"prompt\"],\n", "")), ("tests/reads.ts", READS.replace("SHOWN", "true"))])?
+        assert told.contains("the screen hud reads world.prompt and does not say whether it shows it in place of the engine") && told.contains("ui/hud.tsx")
+    }
+}
