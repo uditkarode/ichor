@@ -165,12 +165,13 @@ KERNEL_LINE(find_paths) {
             Pending w;
             w.p = a.p;
             w.n = pack_direction(a.lit);
-            w.white = pack_color(a.white, 0.0f);
-            w.flags = flags | (a.matte ? 0u : PATH_FIXED) | (dot(a.n, a.lit) < 0.0f ? PENDING_BEHIND : 0u);
+            uint kind = flags | (a.matte ? 0u : PATH_FIXED) | (dot(a.n, a.lit) < 0.0f ? PENDING_BEHIND : 0u);
+            w.white = pack_color(a.white, 0.0f) | (kind << 24);
+            w.pixel = at;
             w.sunny = pack_color(a.sunny * 0.25f, 0.0f);
             w.rng = rng;
-            F.pending[at] = w;
-            list_add(F, LIST_EXPLORE, at);
+            // Keep only the hits to be explored, together in dispatch order.
+            F.pending[atomic_add(F.lists[LIST_EXPLORE].count, 1u)] = w;
             return;
         } else {
             c = path_of(a.p, pack_direction(a.n), tame(F, a.light) / (1.0f - own), 0.0f, flags | (a.matte ? 0u : PATH_FIXED));
@@ -186,11 +187,11 @@ KERNEL_LINE(find_paths) {
 
 KERNEL_LINE(explore_paths) {
     if (px.x >= F.lists[LIST_EXPLORE].count) return;
-    uint at = list_get(F, LIST_EXPLORE, px.x);
-    uint rng = F.pending[at].rng;
-    float3 sun, sunless = explore(F, float3(F.pending[at].p), unpack_direction(F.pending[at].n), rng, sun);
+    uint rng = F.pending[px.x].rng;
+    float3 sun, sunless = explore(F, float3(F.pending[px.x].p), unpack_direction(F.pending[px.x].n), rng, sun);
     // Read after the rays, which are slower the more a shader holds on to.
-    Pending w = F.pending[at];
+    Pending w = F.pending[px.x];
+    uint at = w.pixel, flags = w.white >> 24;
     Pixel x = F.pixels[at];
     float3 n = unpack_direction(w.n);
     cache_add(F, float3(w.p), n, tame(F, sunless + sun), tame(F, sunless), float3(0.0f), rng);
@@ -198,8 +199,8 @@ KERNEL_LINE(explore_paths) {
     float3 v = normalize(F.camera_position - float3(x.p)), dir = normalize(float3(w.p) - float3(x.p));
     Brdf m = pixel_brdf(F, x, v);
     float pdf;
-    brdf_eval_layer(m, v, dir, (w.flags & PATH_SPECULAR) != 0u, pdf);
-    Reservoir c = path_of(float3(w.p), (w.flags & PENDING_BEHIND) != 0u ? pack_direction(-n) : w.n, light, 0.0f, w.flags & ~PENDING_BEHIND);
+    brdf_eval_layer(m, v, dir, (flags & PATH_SPECULAR) != 0u, pdf);
+    Reservoir c = path_of(float3(w.p), (flags & PENDING_BEHIND) != 0u ? pack_direction(-n) : w.n, light, 0.0f, flags & ~PENDING_BEHIND);
     add_path(F, at, x, v, m, c, pdf, rng);
 }
 

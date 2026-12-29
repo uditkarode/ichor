@@ -2,12 +2,13 @@
 
 // Keep list IDs stable since they seed the mirror rays. A pixel with solid
 // glass never enters the mirror lists, so glass can fill the first list from
-// the other end. Exploration reuses it, then sharing can use two whole lists.
+// the other end. Temporal reuse takes this slot next. Sharing uses the
+// first two slots once the path and temporal lists have both finished.
 uint list_index(FRAME, uint list, uint i) {
     uint n = uint(F.size.x) * uint(F.size.y);
     if (list == LIST_GLASS) return n - 1u - i;
-    if (list == LIST_PANES || list == LIST_EXPLORE || list == LIST_SHARE) return i;
-    uint slot = list == LIST_PATHS || F.steady_light != 0u ? 1u : list == LIST_LOOK ? 2u : 3u;
+    if (list == LIST_PANES || list == LIST_LOOK || list == LIST_SHARE) return i;
+    uint slot = list == LIST_PATHS || F.steady_light != 0u ? 1u : 2u;
     return slot * n + i;
 }
 
