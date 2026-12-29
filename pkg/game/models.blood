@@ -119,7 +119,10 @@ pub fn add_models(mut s: ichor.scene.Scene, folders: Folders, text: str) -> Vec<
 priv fn said_in(m: std.json.Value) -> Vec<ichor.scene.Said> {
     let out: Vec<ichor.scene.Said> = []
     let .Some(list) = m.get_view("said") else { return out }
-    for i in 0..list.len() { if list.at_view(i) is .Some(x) { out.push(ichor.scene.Said { name: word_in(x, "name") ?? "", is: word_in(x, "is") ?? "", like: word_in(x, "like") ?? "", fabric: word_in(x, "fabric") ?? "" }) } }
+    for i in 0..list.len() { if list.at_view(i) is .Some(x) {
+        let bolt: Vec<f64> = if x.get_view("bolt") is .Some(b) { [n.to_f64() for n in numbers_in(b)] } else { [] }
+        out.push(ichor.scene.Said { name: word_in(x, "name") ?? "", is: word_in(x, "is") ?? "", like: word_in(x, "like") ?? "", fabric: word_in(x, "fabric") ?? "", threads: word_in(x, "threads") ?? "", bolt })
+    } }
     out
 }
 

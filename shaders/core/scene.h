@@ -162,7 +162,7 @@ void weave(FRAME, INOUT(Surface) s, uint instance, uint3 v, float2 bary, float3 
     s.warp = b.warp;
     s.warp_share = t.warp;
     rest = t.mean;
-    if (F.threads == NO_TEXTURE || s.wide > THREADS_SEEN * t.wide) return;
+    if (!b.said || F.threads == NO_TEXTURE || s.wide > THREADS_SEEN * t.wide) return;
     float2 at = b.at / t.wide, other, lean, dx = float2(0.0f), dy = float2(0.0f);
     float lod = 0.0f, share = scatter(t, at, other);
     if (fp.width == 0.0f) {

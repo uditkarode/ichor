@@ -31,7 +31,7 @@ blood build ichor.main --release -o build/ichor
 build/ichor open
 ```
 
-If you have the people from before their clothes had fabrics, run `uv run tools/garments.py`. It adds the fabrics and downloads nothing.
+If you have the people from before their clothes said how their threads run, run `uv run tools/garments.py`. It adds the fabrics and downloads nothing.
 
 ### Controls
 

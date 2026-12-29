@@ -41,8 +41,8 @@ fn Matter.read(word: str) -> Matter {
 priv fn matter_of(m: GMaterial) -> Matter { if m.extras is .Some(e) { Matter.read(e.is) } else { .Plain } }
 
 /// What a game says about a material of a model file, by its name in the file: what it is, as `Matter.read` takes it, what it
-/// sounds like, and what it is woven or knitted of.
-@derive(std.Json) pub struct Said { pub name: str, pub is: str = "", pub like: str = "", pub fabric: str = "" }
+/// sounds like, what it is woven or knitted of, and how its threads run, as `Threads.read` takes that.
+@derive(std.Json) pub struct Said { pub name: str, pub is: str = "", pub like: str = "", pub fabric: str = "", pub threads: str = "", pub bolt: Vec<f64> = [] }
 
 /// Writes into the materials of a file what a game says about them, and refuses fabrics that there are none of.
 priv fn hear(mut g: GFile, path: str, said: [Said]) fails { BadFile } {
@@ -58,11 +58,20 @@ priv fn hear(mut g: GFile, path: str, said: [Said]) fails { BadFile } {
                 e.fabric = x.fabric.clone()
                 e.fabrics = .None
             }
+            if x.threads != "" || x.bolt.len() > 0 {
+                e.threads = x.threads.clone()
+                e.bolt = x.bolt.clone()
+            }
             m.extras = .Some(e)
         }
         if !found { fail BadFile { path: path.clone(), why: "it has no material \"${x.name}\". It has ${std.text.join(["\"${m.name}\"" for m in g.materials], ", ")}" } }
     }
-    for m in g.materials { if m.extras is .Some(e) { if e.fabric != "" && fabric_number(e.fabric) == 0 { fail no_fabric(path, e.fabric) } } }
+    for m in g.materials {
+        let .Some(e) = m.extras.clone() else { continue }
+        if e.fabric != "" && fabric_number(e.fabric) == 0 { fail no_fabric(path, e.fabric) }
+        if e.threads == "" && e.bolt.len() == 0 && said.any(|x| x.name == m.name && x.fabric != "") { fail BadFile { path: path.clone(), why: "nothing says how the threads of \"${m.name}\" run. $SAY_THREADS" } }
+        if Threads.read(e.threads, e.bolt) is .None { fail BadFile { path: path.clone(), why: "the material \"${m.name}\" says how its threads run in no way that there is. $SAY_THREADS" } }
+    }
 }
 
 /// Gray stone and plaster in the color of the limestone that Paris is built of. Photographs of it have about 1.2 times as
