@@ -27,6 +27,10 @@ pub struct Settings {
 /// Steady light is already filtered by the time shade writes color. Only enlarge runs then.
 fn Settings.filters_paths(s: Settings) -> bool { s.own_denoiser && (!s.steady || s.learned) }
 
+/// In paths DLSS sees just the lamps in shine, moving with their surface.
+/// MetalFX and steady lighting can follow a separate reflection there.
+priv fn Settings.dlss_paths(s: Settings) -> bool { !s.own_denoiser && !s.steady && s.upscaler == .Dlss }
+
 priv fn Settings.spots(s: Settings) -> u32 { if s.low { SPOTS_LOW } else { SPOTS } }
 
 /// The look of the scene, free to change between frames. Light is in units of 1000 lux and 1000 candela per square meter.
@@ -678,8 +682,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("Pending", "pending", s.panes)
     // For DLSS in paths, reuse_before is the last reader of the previous
     // surfaces. MetalFX uses the lists after look_shared instead.
-    let old = !set.own_denoiser && !set.steady && set.upscaler == .Dlss
-    b.buffer("Tint", "tints", if old { s.surfaces[1 - now] } else { s.listed })
+    b.buffer("Tint", "tints", if set.dlss_paths() { s.surfaces[1 - now] } else { s.listed })
     b.buffer("Pane", "panes", s.panes)
     // In paths, both images finish before find_lamps and send_paths
     // begin to use paths_shared. The first image remains in panes.
@@ -765,7 +768,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.texture("shine", s.shine)
     b.image("shine_out", s.shine)
     b.read_write("shine_both", s.shine)
-    b.texture("shine_motion", s.shine_motion)
+    b.texture("shine_motion", if set.dlss_paths() { s.motion } else { s.shine_motion })
     b.image("shine_motion_out", s.shine_motion)
     let (picture, previous, mirror) = picture_slots(set.own_denoiser, m.frame)
     b.texture("mirrored_before", s.linear[picture])
@@ -1019,7 +1022,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         specular: target(dev, width, height, .RGBA8Srgb)?
         specular_distance: target(dev, width, height, .R16F)?
         shine: storage(dev, guide_w, guide_h, .RGBA16F)?
-        shine_motion: storage(dev, guide_w, guide_h, .RG16F)?
+        shine_motion: if set.dlss_paths() { storage(dev, 1, 1, .RG16F)? } else { storage(dev, guide_w, guide_h, .RG16F)? }
         copies: if set.steady { storage(dev, 1, 1, .R8)? } else { target(dev, width, height, .R8)? }
         color: target(dev, width, height, .RGBA16F)?
         sun_far: if set.filters_paths() { storage(dev, 1, 1, .R16F)? } else { target(dev, width, height, .R16F)? }
@@ -1119,7 +1122,7 @@ priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, set: Settings, width: 
     if !set.own_denoiser {
         s.motion_lit = again(dev, s.motion_lit, width, height)?
         s.shine = again(dev, s.shine, width, height)?
-        s.shine_motion = again(dev, s.shine_motion, width, height)?
+        if !set.dlss_paths() { s.shine_motion = again(dev, s.shine_motion, width, height)? }
         if set.upscaler == .MetalFx {
             for i in 0..2 { s.calm[i] = again(dev, s.calm[i], width, height)? }
             s.settled = again(dev, s.settled, width, height)?
@@ -2715,9 +2718,15 @@ test "DLSS reuses the old surfaces and Open Image Denoise lends the space for ca
                 assert s.paths[1].size == (if oidn { 0 } else { n * PATH_BYTES })
                 assert s.listed.size == n * 8 && listed_bytes(set, true) == 12
                 assert s.surfaces[0].size >= n * 20
+                assert s.shine_motion.width == 1 && s.motion.width > 1
+                s.resize(dev, set, 130, 74)?
+                assert s.shine_motion.width == 1 && s.motion.width == 130
             }
         }
         assert listed_bytes(Settings { upscaler: .MetalFx }, false) == 20
+        let steady = Settings { upscaler: .Dlss, steady: true }
+        let metal = Settings { upscaler: .MetalFx }
+        assert !steady.dlss_paths() && !metal.dlss_paths()
     }
 }
 

@@ -340,7 +340,8 @@ KERNEL_HOLES(primary) {
     if (F.denoiser != DENOISER_OWN) {
         // Two in alpha marks a lamp.
         tex_write(F.shine_out, px, float4(lamp, max3(lamp) > 0.0f ? 2.0f : 0.0f));
-        if (max3(lamp) > 0.0f) tex_write(F.shine_motion_out, px, float4(before - now, 0.0f, 0.0f));
+        // DLSS in paths already reads motion as shine_motion.
+        if (max3(lamp) > 0.0f && (F.steady_light != 0u || F.denoiser == DENOISER_METALFX)) tex_write(F.shine_motion_out, px, float4(before - now, 0.0f, 0.0f));
     }
     if (F.steady_light == 0u) {
         bool due = found && !solid && paths_are_due(F, px, x, before - now);
