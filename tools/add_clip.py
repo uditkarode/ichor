@@ -275,7 +275,7 @@ def numbers(how, clip, facts):
 
 
 def add(args):
-    game, path = pathlib.Path(args.game), pathlib.Path(args.source)
+    game, path = pathlib.Path(args.game), pathlib.Path(args.source).resolve()
     if not game.is_dir():
         raise Refused(f"there is no game in {game}. Make one with: ichor new {game}", (), EXAMPLE)
     moves = motion.read(path)
