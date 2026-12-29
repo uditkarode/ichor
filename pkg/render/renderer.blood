@@ -2767,6 +2767,28 @@ pub fn Renderer.present_frame(r: Renderer, w: ichor.gpu.Window, hold: f64) -> u6
     r.made.to_u64() + 1
 }
 
+test "only solids and their proxies need bounce triangles" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        let s = ichor.scene.Scene.new()
+        for flags in [0u32, ichor.scene.MATERIAL_GLASS, ichor.scene.MATERIAL_BLEND, ichor.scene.MATERIAL_STRANDS, ichor.scene.MATERIAL_CUTOUT] {
+            let material = s.add_material("surface", ichor.scene.Material { flags })
+            let mesh = s.add_box(math.Vec3.ONE, material)
+            let object = s.add_object("box", false)
+            s.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
+            if flags == ichor.scene.MATERIAL_CUTOUT {
+                let proxy = s.add_box(math.Vec3.ONE, material)
+                s.meshes[proxy.to_u64()].proxy = true
+                s.instances.push(ichor.scene.Instance { mesh: proxy, object, to_world: math.Transform.IDENTITY })
+            }
+        }
+        let w = World.load(dev, move s, 64, "shaders")?
+        assert w.facet_counts == [12u32, 0, 0, 12, 0, 0]
+        assert w.facets.size == 24 * 12
+    }
+}
+
 test "DLSS reuses the old surfaces and Open Image Denoise lends the space for candidate paths" {
     provide { ichor.gpu.NoCard, std.sys.Host } {
         let dev = ichor.gpu.Gpu.open(Set.new(), "")?

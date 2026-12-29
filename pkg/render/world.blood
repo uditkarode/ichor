@@ -21,10 +21,10 @@ pub struct World {
     /// For each light the object that it moves with, and one more than that of all objects for those that stand still.
     priv bearers: Vec<u32>
     pub lights: ichor.gpu.Buffer
-    /// A short form of each triangle of each instance, and where those of an instance begin.
+    /// A short form of triangles that bounce rays can hit, and where those of each instance begin.
     pub facets: ichor.gpu.Buffer
     pub first_facet: ichor.gpu.Buffer
-    /// Triangles of each instance.
+    /// How many short forms to build for each instance.
     pub facet_counts: Vec<u32>
     pub aliases: ichor.gpu.Buffer
     /// The lights again, as whole lamps: see `group_lamps`.
@@ -1045,10 +1045,11 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     let with_facets: Vec<u32> = [s.instances[n].mesh for n in order]
     for p in mold_parts { with_facets.push(p.0) }
     for m in with_facets {
-        // No light bounces off strands.
+        // Only trace_bounce reads facets. Its masks cover solids (including
+        // the viewer's own body) and the solid proxies of cutouts.
         let mesh = s.meshes[m.to_u64()]
-        let triangles = if kind_of(s, mesh) == .Strands { 0 } else { mesh.triangles }
-        facet_counts.push(triangles)
+        let k = kind_of(s, mesh)
+        facet_counts.push(if k == .Solid || k == .Proxy { mesh.triangles } else { 0 })
     }
     let (first_facet, facet_bytes) = facet_ranges(facet_counts, first_figure)
     if ichor.gpu.Gpu.info(dev).uses.contains("micromaps") { kept.holes = find_holes(dev, bake, s, list, keys, textures, materials, had.holes)? }
@@ -1158,7 +1159,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         light_refs: upload(dev, refs)?
         bearers
         lights: ichor.gpu.Gpu.new_buffer(dev, light_count.to_u64() * LIGHT_WORDS * 4, .Private)?
-        facets: ichor.gpu.Gpu.new_buffer(dev, facet_bytes, .Private)?
+        facets: ichor.gpu.Gpu.new_buffer(dev, facet_bytes, .Scratch)?
         first_facet: upload(dev, first_facet)?
         facet_counts
         // The number of whole lamps and contributing triangles is known
