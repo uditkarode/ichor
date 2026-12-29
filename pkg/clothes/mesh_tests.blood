@@ -1,0 +1,188 @@
+/// Tests of cutting and sewing.
+namespace ichor.clothes
+
+priv struct Even { least: f32, mean: f32, shortest: f32, longest: f32 }
+
+/// Stops the test unless the garment is sewn as it has to be, and tells how even its triangles are.
+priv fn Made.check(m: Made, g: Garment) -> Even needs { std.test.Asserts } {
+    let e = Even { least: 180.0, mean: 0.0, shortest: 1.0, longest: 0.0 }
+    let triangles = m.sheet.triangles
+    let seen: Set<u64> = Set.new()
+    for t in triangles {
+        // No triangle is degenerate or turned inside out, on the bolt and in the sheet.
+        assert cross(t.bolt[1].sub(t.bolt[0]), t.bolt[2].sub(t.bolt[0])) > 1.0e-7
+        assert t.points[0] != t.points[1] && t.points[1] != t.points[2] && t.points[2] != t.points[0]
+        for p in t.points { assert p.to_u64() < m.sheet.points.len(); let _ = seen.insert(p.to_u64()) }
+        let angle = least_angle(t.bolt[0], t.bolt[1], t.bolt[2])
+        e.least = std.f32.min(e.least, angle)
+        e.mean += angle / triangles.len().to_f32()
+        for k in 0..3u64 { let l = t.bolt[k].distance(t.bolt[(k + 1) % 3]); e.shortest = std.f32.min(e.shortest, l); e.longest = std.f32.max(e.longest, l) }
+    }
+    assert seen.len() == m.sheet.points.len()
+    for i in 0..g.pieces().to_u32() {
+        let p = g.piece(i)
+        let c = m.cuts[i.to_u64()]
+        // Areas and lengths are kept.
+        let area: f32 = 0.0
+        for x in c.corners { area += cross(c.flat[x[1].to_u64()].sub(c.flat[x[0].to_u64()]), c.flat[x[2].to_u64()].sub(c.flat[x[0].to_u64()])).abs() * 0.5 }
+        if (area / p.area() - 1.0).abs() > 0.01 { std.test.fail_msg("${p.name} has $area square meters, and is ${p.area()}") }
+        for k in 0..p.edges.len() {
+            let long: f32 = 0.0
+            for n in 0..c.edges[k].len() - 1 { long += c.flat[c.edges[k][n].to_u64()].distance(c.flat[c.edges[k][n + 1].to_u64()]) }
+            if (long / p.length(k.to_u32()) - 1.0).abs() > 0.01 { std.test.fail_msg("edge $k of ${p.name} is $long, and was ${p.length(k.to_u32())}") }
+        }
+        for h in 0..c.corners.len() { for k in 0..3u64 { assert triangles[c.first.to_u64() + h].points[k] == c.points[c.corners[h][k].to_u64()] } }
+    }
+    // Every seam is closed all along.
+    for s in g.seams {
+        let (a, b) = (m.cuts[s.a.piece.to_u64()].joined(s.a.edge), m.cuts[s.b.piece.to_u64()].joined(s.b.edge))
+        if !s.turned { b = [b[b.len() - 1 - k] for k in 0..b.len()] }
+        assert a == b
+    }
+    e
+}
+
+/// The points of the sheet along an edge.
+priv fn Cut.joined(c: Cut, edge: u32) -> Vec<u32> { [c.points[x.to_u64()] for x in c.edges[edge.to_u64()]] }
+
+/// How many sides of triangles have so many triangles.
+priv fn Made.sides(m: Made) -> [u64; 5] {
+    let count: Map<u64, u64> = Map.new()
+    for t in m.sheet.triangles { for k in 0..3u64 { let key = pair_key(std.num.min(t.points[k], t.points[(k + 1) % 3]), std.num.max(t.points[k], t.points[(k + 1) % 3])); count.insert(key, (count.lookup(key) ?? 0) + 1) } }
+    let out: [u64; 5] = [0, 0, 0, 0, 0]
+    for k in count.keys_view() { out[std.num.min(count.lookup(k) ?? 0, 4)] += 1 }
+    out
+}
+
+/// How many rings of open edges a garment has: the waist, the neck, each sleeve and so on.
+priv fn Made.openings(m: Made) -> u64 {
+    let next: Map<u32, u32> = Map.new()
+    let sides: Set<u64> = Set.new()
+    for t in m.sheet.triangles { for k in 0..3u64 { let _ = sides.insert(pair_key(t.points[k], t.points[(k + 1) % 3])) } }
+    for s in sides.items_view() { let (a, b) = ((s >> 32).to_u32(), (s & 0xffff_ffff).to_u32()); if !sides.contains(pair_key(b, a)) { next.insert(a, b) } }
+    let rings: u64 = 0
+    let done: Set<u32> = Set.new()
+    for a in next.keys_view() {
+        if done.contains(a) { continue }
+        rings += 1
+        let at = a
+        while done.insert(at) { at = next.lookup(at) ?? break }
+    }
+    rings
+}
+
+test "patterns of GarmentCode are cut and sewn without a hole" {
+    provide { std.sys.Host } {
+        // The shirt is open at the neck, below and at both sleeves, as the dress is at its arms. The hood goes around the face.
+        for x in [("shirt_mean", 4u64), ("hoody_mean", 4), ("dress_pencil", 4)] {
+            let g = read_garment(sample(x.0)?).garment
+            for size in [0.012f32, 0.016, 0.02] {
+                let m = try { make(g, size)? } catch { f => { std.test.fail_msg("${x.0}: $f"); return } }
+                let e = m.check(g)
+                let s = m.sides()
+                assert s[3] == 0 && s[4] == 0
+                if m.openings() != x.1 { std.test.fail_msg("${x.0} has ${m.openings()} openings") }
+                if e.least < 8.0 || e.mean < 45.0 || e.longest > size * 1.9 { std.test.fail_msg("${x.0} at $size: angles from ${e.least}, ${e.mean} on average, sides from ${e.shortest} to ${e.longest}") }
+            }
+        }
+    }
+}
+
+/// A garment out of panels that each go around these corners, in centimeters.
+priv fn panels_of(panels: [(str, str)], stitches: str, more: str) -> str {
+    let all: Vec<str> = []
+    for p in panels {
+        let count = p.1.split("], [").len()
+        let edges = [ "{\"endpoints\": [$i, ${(i + 1) % count}]}" for i in 0..count ]
+        all.push("\"${p.0}\": {\"vertices\": [${p.1}], \"edges\": [${std.text.join(edges, ", ")}], \"around\": \"hips\", \"side\": \"front\"}")
+    }
+    "{\"ichor\": \"garment 1\", \"title\": \"Test\", \"source\": \"the tests\", \"license\": \"CC0\", \"order\": 10, \"fabric\": \"cotton\", \"dye\": \"#808080\", \"made_for\": {\"waist\": 0.8}, \"ease\": {\"waist\": 0.02},
+        \"pattern\": {\"units_in_meter\": 100, \"panels\": {${std.text.join(all, ", ")}}, \"stitches\": [$stitches]}, \"sits\": [{\"panel\": \"${panels[0].0}\", \"edge\": 2, \"at\": \"waist\"}]$more}"
+}
+
+priv fn made_of(text: str) -> (Garment, Made) needs { std.test.Asserts } {
+    let read = read_garment(text)
+    if read.faults.len() > 0 { std.test.fail_msg("${read.faults}") }
+    let m = try { make(read.garment, SIZE)? } catch { f => { std.test.fail_msg("$f"); Made { sheet: ichor.cloth.Sheet { name: "" }, cuts: [] } } }
+    let _ = m.check(read.garment)
+    (read.garment, m)
+}
+
+test "a dart and the tip of a cone are closed to their end" {
+    let (_, m) = made_of(panels_of([("front", "[0, 0], [41, 0], [41, 60], [24, 60], [22.5, 48], [21, 60], [0, 60]")], "[{\"panel\": \"front\", \"edge\": 3}, {\"panel\": \"front\", \"edge\": 4}], [{\"panel\": \"front\", \"edge\": 1}, {\"panel\": \"front\", \"edge\": 6}]", ""))
+    assert m.openings() == 2 && m.sides()[3] == 0
+    let (_, cone) = made_of(panels_of([("cone", "[0, 0], [30, 0], [26, 15], [15, 26], [0, 30]")], "[{\"panel\": \"cone\", \"edge\": 0}, {\"panel\": \"cone\", \"edge\": 4}]", ""))
+    assert cone.openings() == 1 && cone.sides()[3] == 0
+    // The tip is one point, with triangles all around it.
+    let tip = cone.cuts[0].points[cone.cuts[0].edges[0][0].to_u64()]
+    assert [t for t in cone.sheet.triangles if t.points.any(|p| p == tip)].len() >= 3
+}
+
+test "a longer edge is gathered onto a shorter one" {
+    let (g, m) = made_of(panels_of([("top", "[0, 0], [40, 0], [40, 20], [0, 20]"), ("ruffle", "[0, -30], [70, -30], [70, -10], [0, -10]")], "[{\"panel\": \"top\", \"edge\": 0}, {\"panel\": \"ruffle\", \"edge\": 2}]", ", \"sewing\": [{\"seam\": [0], \"gathers\": true}]"))
+    assert g.seams[0].gathers
+    let (a, b) = (m.cuts[0].edges[0].len(), m.cuts[1].edges[2].len())
+    // The longer side has points as near to each other as everywhere else.
+    assert a == b && (0.7 / (b - 1).to_f32() - SIZE).abs() < 0.002
+}
+
+test "a pocket is sewn on along three sides and open at the top" {
+    let patch = ", \"patches\": [{\"name\": \"pocket\", \"what\": \"pocket\", \"on\": \"back\", \"at\": [10, 20], \"vertices\": [[0, 0], [15, 0], [15, 16], [0, 16]], \"edges\": [{\"endpoints\": [0, 1]}, {\"endpoints\": [1, 2]}, {\"endpoints\": [2, 3]}, {\"endpoints\": [3, 0]}], \"open\": [2]}]"
+    let (_, m) = made_of(tube(patch))
+    let c = m.cuts[2].clone()
+    let seam: u64 = 0
+    for e in [0u32, 1, 3] { seam += c.edges[e.to_u64()].len() - 1 }
+    assert seam > 20 && m.sides()[3] == seam && m.sides()[4] == 0
+    // The points of the open edge belong to the pocket alone, but for its two ends.
+    let back: Set<u32> = Set.new()
+    for p in m.cuts[1].points { let _ = back.insert(p) }
+    let top = c.joined(2)
+    for i in 0..top.len() { assert back.contains(top[i]) == (i == 0 || i == top.len() - 1) }
+    // Where it is sewn on, the pocket bends against the back on both sides of the seam.
+    let (a, b) = (c.joined(0)[3], c.joined(0)[4])
+    assert [f for f in m.sheet.folds if (f.a == a && f.b == b) || (f.a == b && f.b == a)].len() == 2
+}
+
+test "a pocket that ends in a side seam is sewn into it" {
+    let patch = ", \"patches\": [{\"name\": \"pocket\", \"what\": \"pocket\", \"on\": \"front\", \"at\": [0, 30], \"vertices\": [[0, 0], [15, 0], [15, 16], [0, 16]], \"edges\": [{\"endpoints\": [0, 1]}, {\"endpoints\": [1, 2]}, {\"endpoints\": [2, 3]}, {\"endpoints\": [3, 0]}], \"open\": [2]}]"
+    let (_, m) = made_of(tube(patch))
+    let along = m.cuts[2].joined(3)
+    let side: Set<u32> = Set.new()
+    for p in m.cuts[0].joined(3) { let _ = side.insert(p) }
+    for p in along { assert side.contains(p) }
+    // Front, back and pocket meet there.
+    assert m.sides()[3] == [m.cuts[2].edges[e].len() - 1 for e in [0u64, 1, 3]].fold(0u64) { s, n => s + n }
+}
+
+test "a loop is sewn to two pieces and lies free between them" {
+    let more = ", \"patches\": [{\"name\": \"loop\", \"what\": \"loop\", \"on\": \"band\", \"at\": [20, 20], \"vertices\": [[0, 0], [1.2, 0], [1.2, 4.8], [0, 4.8]], \"edges\": [{\"endpoints\": [0, 1]}, {\"endpoints\": [1, 2]}, {\"endpoints\": [2, 3]}, {\"endpoints\": [3, 0]}], \"open\": [0, 1, 3],
+        \"ends\": [{\"edge\": 0, \"on\": \"front\", \"from\": [20, 19], \"to\": [21.2, 19]}]}]"
+    let (g, m) = made_of(panels_of([("front", "[0, 0], [40, 0], [40, 20], [0, 20]"), ("band", "[0, 22], [40, 22], [40, 26], [0, 26]")], "[{\"panel\": \"front\", \"edge\": 2}, {\"panel\": \"band\", \"edge\": 0}]", more))
+    assert g.patches[0].sewn.len() == 2
+    let c = m.cuts[2].clone()
+    for x in [(0u32, 0u64), (2, 1)] { for p in c.joined(x.0) { assert m.cuts[x.1].points.contains(p) } }
+    let side = c.joined(1)
+    for i in 1..side.len() - 1 { assert !m.cuts[0].points.contains(side[i]) && !m.cuts[1].points.contains(side[i]) }
+}
+
+test "creases bend, zips and buttons hold, and hems are thicker" {
+    let more = ", \"creases\": [{\"panel\": \"front\", \"from\": [20, 0], \"to\": [20, 60], \"angle\": 40, \"toward\": \"outside\"}],
+        \"hems\": [{\"panel\": \"front\", \"edge\": 0, \"fold\": 0.03, \"turns\": 2, \"rows\": 1, \"thread\": \"#ffffff\", \"from_edge\": 0.027, \"stitch\": 0.003}],
+        \"fastenings\": [{\"name\": \"fly\", \"kind\": \"zip\", \"at\": {\"panel\": \"front\", \"edge\": 2}, \"to\": {\"panel\": \"back\", \"edge\": 2}, \"size\": 0.005, \"of\": \"brass\"}, {\"kind\": \"button\", \"at\": {\"panel\": \"front\", \"at\": [3.3, 41.7]}, \"to\": {\"panel\": \"back\", \"at\": [30.1, 20.9]}, \"size\": 0.017, \"of\": \"brass\"}]"
+    let (g, m) = made_of(tube(more))
+    let bent = [f for f in m.sheet.folds if f.angle != 0.0]
+    assert (0.6 / bent.len().to_f32() - SIZE).abs() < 0.0005
+    for f in bent { assert (f.angle.abs() - 40.0 * std.f32.PI / 180.0).abs() < 1.0e-5 }
+    assert [f.name.clone() for f in m.sheet.fastenings] == ["fly", "button"]
+    assert m.sheet.fastenings[0].pairs.len() == 42
+    for x in [(m.sheet.fastenings[1].pairs[0].0, 0u64, math.Vec2.new(0.033, 0.417)), (m.sheet.fastenings[1].pairs[0].1, 1, math.Vec2.new(0.301, 0.209))] {
+        let (s, c) = (x.0, m.cuts[x.1].clone())
+        let t = [c.flat[k.to_u64()] for k in c.corners[(s.triangle - c.first).to_u64()]]
+        assert t[0].scale(1.0 - s.second - s.third).add(t[1].scale(s.second)).add(t[2].scale(s.third)).distance(x.2) < 1.0e-5
+    }
+    // Two more layers, three centimeters high.
+    let more_cloth: f32 = 0.0
+    for t in m.sheet.triangles[0..m.cuts[1].first.to_u64()] { more_cloth += cross(t.bolt[1].sub(t.bolt[0]), t.bolt[2].sub(t.bolt[0])) * 0.5 * (t.layers - 1.0) }
+    let seams = 0.6 * 2.0 * g.seams[0].sewing.allowance
+    if (more_cloth / (0.41 * 0.03 * 2.0 + seams) - 1.0).abs() > 0.06 { std.test.fail_msg("$more_cloth square meters more") }
+}
