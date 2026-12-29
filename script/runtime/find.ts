@@ -21,7 +21,7 @@ export interface Answer {
 }
 
 /** Words that mean one thing together. They become one word before anything is compared. */
-const TOGETHER: Record<string, string> = {
+const TOGETHER = Object.entries({
   "trash can": "bin", "garbage can": "bin", "litter bin": "bin", "waste basket": "bin", "wastepaper basket": "bin", "arm chair": "armchair", "easy chair": "armchair",
   "street lamp": "streetlamp", "street light": "streetlamp", "lamp post": "streetlamp", "flash light": "flashlight", "key card": "keycard", "key pad": "keypad", "note book": "notebook",
   "book shelf": "bookshelf", "book case": "bookshelf", "bookcase": "bookshelf", "filing cabinet": "filecabinet", "file cabinet": "filecabinet", "night stand": "nightstand", "bedside table": "nightstand",
@@ -29,7 +29,7 @@ const TOGETHER: Record<string, string> = {
   "house plant": "plant", "first aid kit": "medkit", "med kit": "medkit", "vending machine": "vendingmachine", "washing machine": "washer", "traffic cone": "trafficcone", "gas can": "jerrycan",
   "jerry can": "jerrycan", "tool box": "toolbox", "mail box": "mailbox", "post box": "mailbox", "letter box": "mailbox", "sauce pan": "pan", "tea pot": "teapot", "fire hydrant": "hydrant", "gold bar": "ingot", "candle holder": "candleholder", "candle stick": "candleholder", "music box": "musicbox",
   "tree stump": "stump", "tv": "television", "paving stone": "paving", "floor board": "plank", "floor tile": "tile",
-}
+}).map(([two, one]) => ({ begins: ` ${two}`, all: new RegExp(` ${two}s? `, "g"), one: ` ${one} ` }))
 /** Words for the same thing, or nearly. */
 const SAME = [
   "bin trashcan dustbin garbage rubbish waste", "sofa couch settee", "rug carpet", "television telly", "safe strongbox vault", "lamp light", "lantern", "box crate case parcel package carton cardboard", "cupboard wardrobe closet",
@@ -83,7 +83,7 @@ interface Words {
 
 export function inWords(text: string): Words {
   let t = ` ${text.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().replace(/[^a-z]+/g, " ")} `
-  for (const [two, one] of Object.entries(TOGETHER)) t = t.replaceAll(new RegExp(` ${two}s? `, "g"), ` ${one} `)
+  for (const { begins, all, one } of TOGETHER) if (t.includes(begins)) t = t.replaceAll(all, one)
   const words = t.trim().split(" ").filter(Boolean)
   const stop = words.findIndex((w, i) => i > 0 && DESCRIBES.has(w) && words.slice(0, i).some(x => !EMPTY.has(x)))
   const front = (stop < 0 ? words : words.slice(0, stop)).filter(w => !EMPTY.has(w))
@@ -147,12 +147,21 @@ interface Entry { name: string; authors?: Record<string, string>; tags?: string[
 const SOUNDS_LIKE = [["raw wood", "wood"], ["wood", "wood"], ["bark", "wood"], ["metal", "metal"], ["fabric", "fabric"], ["leather", "fabric"], ["carpet", "fabric"], ["grass", "grass"], ["tiles", "ceramic"], ["brick", "brick"], ["plaster", "plaster"]] as const
 function listed(text: string, surface: boolean): Candidate[] {
   const all = JSON.parse(text) as Record<string, Entry>
+  // Most tags belong to many things.
+  const known = new Map<string, string[]>()
+  const wordsOf = (tag: string): string[] => {
+    const had = known.get(tag)
+    if (had) return had
+    const made = inWords(tag).all
+    known.set(tag, made)
+    return made
+  }
   return Object.entries(all).filter(([id]) => /^\w+$/.test(id)).map(([id, e]) => {
     const d = (e.dimensions ?? []).map(x => Math.round(x) / 1000)
     const size: V3 | null = d.length >= (surface ? 2 : 3) ? (surface ? [d[0]!, 0, d[1]!] : [d[0]!, d[2]!, d[1]!]) : null
     const tags = [...(e.tags ?? []), ...(e.categories ?? []).filter(c => !c.startsWith("collection")), ...(e.category ?? "").split("/").slice(1)]
     return {
-      id: `polyhaven:${id}`, ...named(e.name), tags: new Set(tags.flatMap(t => inWords(t).all)), size, ...(e.polycount ? { triangles: e.polycount } : {}), loved: Math.log10(1 + (e.download_count ?? 0)) * 0.04,
+      id: `polyhaven:${id}`, ...named(e.name), tags: new Set(tags.flatMap(wordsOf)), size, ...(e.polycount ? { triangles: e.polycount } : {}), loved: Math.log10(1 + (e.download_count ?? 0)) * 0.04,
       source: { title: e.name, by: Object.keys(e.authors ?? {}).join(" and "), like: SOUNDS_LIKE.find(([c]) => e.categories?.includes(c))?.[1] ?? "stone" },
     }
   })
