@@ -165,9 +165,6 @@ KERNEL_LINE(exposure_resolve) {
     // Photographs have more contrast by day than by night. Cameras give flat scenes more of it and hold it back between sun and shade.
     float steep = F.contrast * clamp(pow(2.8f / max(bright - ev, 1.0f), 0.35f) * mix(1.0f, 1.14f, day), 0.95f, 1.25f), fast = 1.0f - exp(-F.delta_time * 2.0f);
     F.state[0].contrast = F.reset != 0u ? steep : mix(F.state[0].contrast, steep, fast);
-    // Between sun and shade, cameras even out more of the light, so that white cloth in the sun keeps its folds.
-    float even = F.local * mix(1.0f, 2.0f, day * smoothstep(1.5f, 3.0f, bright - ev));
-    F.state[0].even = F.reset != 0u ? even : mix(F.state[0].even, even, fast);
     // From some darkness on, the camera makes up for only a part of what is missing.
     float stops = mix(-2.45f - ev, 0.35f - bright, mix(0.5f, 0.3f, day)), used_to = mix(4.8f, 8.3f, min(F.adapts * 2.0f, 1.0f));
     if (stops > used_to) stops = used_to + (stops - used_to) * F.adapts;
@@ -186,7 +183,7 @@ KERNEL_LINE(exposure_resolve) {
 float local_exposure(FRAME, float2 uv) {
     // Each level holds the mean of itself and of all smaller ones, so two of them give the mean of those between.
     float around = (6.0f * tex_clamp(F.bloom_levels[3].t, uv).a - 3.0f * tex_clamp(F.bloom_levels[6].t, uv).a) / 3.0f;
-    return clamp(pow(max(around * F.state[0].exposure, 1e-6f) / 0.18f, -F.state[0].even), 0.4f, 2.0f);
+    return clamp(pow(max(around * F.state[0].exposure, 1e-6f) / 0.18f, -F.local), 0.4f, 2.0f);
 }
 
 // Noise with a deviation of one, whose colors go together for the most part.

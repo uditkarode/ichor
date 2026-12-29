@@ -24,9 +24,12 @@
 #define PATCH_CALMS 64u
 // A cell without rays for this many frames may lose its place to a new one.
 #define PATCH_SPARE 4u
-// How many rays the quick average has that finds out about changes, and how far off that has to be.
+// How many rays the averages have that find out about changes, and how far off they have to be: a share of the light, and by how much
+// more than the spread of single rays explains. The first finds large changes soon, the second one small ones.
 #define PATCH_QUICK 256.0f
+#define PATCH_MIDDLE 2048.0f
 #define PATCH_CHANGED 0.15f
+#define PATCH_BEYOND 4.5f
 // A cell with more rays than the first number shows a change over time, and at most over as many frames as the second.
 #define PATCH_SETTLED 128.0f
 #define PATCH_EASES 16.0f

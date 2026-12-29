@@ -128,9 +128,15 @@ PatchSum no_patch_sum() {
 void patch_average(FRAME, INOUT(Patch) c, INOUT(uint) have, PatchSum s, uint most) {
     float3 fresh = float3(float(s.r), float(s.g), float(s.b)) * (1.0f / (PATCH_UNIT * float(s.count) * max(F.state[0].exposure, 1e-9f)));
     float before = luminance(float3(c.light));
-    c.quick = mix(c.quick, luminance(fresh), clamp(float(s.count) / PATCH_QUICK, 1.0f / float(max(have, 1u)), 1.0f));
+    float now = luminance(fresh), rays = float(s.count), all = float(have) + rays, least = 1e-3f / max(F.state[0].exposure, 1e-9f);
+    c.quick = mix(c.quick, now, clamp(rays / PATCH_QUICK, rays / all, 1.0f));
+    c.middle = mix(c.middle, now, clamp(rays / PATCH_MIDDLE, rays / all, 1.0f));
+    // How much single rays differ from the mean, squared. Where only a small part of the sky lights a wall, that is a lot.
+    c.spread = mix(c.spread, rays * sq(now - before), clamp(rays / (2.0f * PATCH_MIDDLE), rays / all, 1.0f));
     // A door opened, or someone stands in the light.
-    if (have > uint(PATCH_QUICK) * 4u && abs(c.quick - before) > PATCH_CHANGED * before + 1e-3f / max(F.state[0].exposure, 1e-9f)) have = uint(PATCH_QUICK);
+    float2 off = abs(float2(c.quick, c.middle) - before), noise = PATCH_BEYOND * sqrt(c.spread * 0.5f / float2(PATCH_QUICK, PATCH_MIDDLE));
+    if (have > uint(PATCH_QUICK) * 4u && off.x > max(PATCH_CHANGED * before, noise.x) + least) have = uint(PATCH_QUICK);
+    else if (have > uint(PATCH_MIDDLE) * 4u && off.y > max(0.5f * PATCH_CHANGED * before, noise.y) + least) have = uint(PATCH_MIDDLE);
     have = min(have + s.count, max(most, 1u));
     float w = min(float(s.count) / float(have), 1.0f), k = w / (float(s.count) * max(F.state[0].exposure, 1e-9f));
     c.light = float3(c.light) * (1.0f - w) + fresh * w;
@@ -164,7 +170,7 @@ void resolve_apart(FRAME, uint at, uint age) {
     c.n = F.patches[at].n;
     c.count = a.count;
     c.taken = 0u;
-    c.open = c.quick = 0.0f;
+    c.open = c.quick = c.middle = c.spread = 0.0f;
     c.shown = 1.0f;
     float3 n = unpack_direction(c.n), light = float3(0.0f), way = float3(0.0f);
     float around = 0.0f;

@@ -3,7 +3,7 @@ namespace ichor.render
 
 /// Has to be a power of two.
 priv const PATCHES: u32 = 524288
-priv const PATCH_BYTES: u64 = 52
+priv const PATCH_BYTES: u64 = 60
 priv const PATCH_SUM_BYTES: u64 = 36
 priv const PATCH_APART_BYTES: u64 = 32
 /// How many spots there are, and with `Settings.low`. All of them are added up for each cell of light.

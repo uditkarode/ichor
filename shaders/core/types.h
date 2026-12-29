@@ -234,8 +234,6 @@ struct State {
     float focus;
     // The steepness of the curve from light to picture.
     float contrast;
-    // How much of the difference between bright and dark areas is evened out.
-    float even;
     // How fast clouds change the sunlight around the camera, as a share in a second.
     float fading;
     // The mean light from the sky without clouds, and from the ground, for clouds.
@@ -319,7 +317,7 @@ struct CellSum { uint r, g, b, sr, sg, sb, count, changed, ar, ag, ab, pad; };
 // the upper half. `taken` counts all of its rays, and
 // `quick` is the luminance of the last few.
 // `shown` is how much of `light` the picture has yet, as a share: what a single ray changes comes in over some frames.
-struct Patch { packed_float3 light; float around; packed_float3 way; float open; uint n, count, taken; float quick, shown; };
+struct Patch { packed_float3 light; float around; packed_float3 way; float open; uint n, count, taken; float quick, middle, spread, shown; };
 struct PatchSum { uint r, g, b, around, x, y, z, open, count; };
 // Of the light of lamps that are apart, a cell keeps where it adds up the spots, the share of their light that arrives, and what comes by
 // more than one bounce: see `core/spots.h`. `count` is how many rays that is from.
