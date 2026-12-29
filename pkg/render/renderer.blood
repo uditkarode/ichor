@@ -394,6 +394,15 @@ priv struct Store {
 /// the clouds at one moment, `shift` being how far they had drifted, in kilometers.
 @derive(Copy) priv struct Clouds { old: u64, new: u64, out: u64, part: u32, shift: [(f32, f32); 3] }
 
+/// Inputs to cast_cloud_shadows. The wind and the camera both enter the
+/// drift, but the shadow map also uses the camera's ground position directly.
+@derive(Copy, Eq) priv struct CloudShadow {
+    eye: (f32, f32)
+    drift: (f32, f32)
+    light: math.Vec3
+    cover: f32
+}
+
 priv fn no_clouds() -> Clouds { Clouds { old: 0, new: 0, out: 0, part: 0, shift: [(0.0, 0.0); 3] } }
 
 pub struct Renderer {
@@ -455,6 +464,8 @@ pub struct Renderer {
     priv sparked: bool
     /// Whether the patterns that clouds are made of are there.
     priv baked: bool
+    priv shape_baked: bool
+    priv shadow: Option<CloudShadow>
     priv clouds: Clouds
     /// How far the wind has carried the clouds, in kilometers.
     pub blown: (f64, f64)
@@ -970,11 +981,11 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         sky_transmittance: storage(dev, 256, 64, .RGBA16F)?
         sky_multiple: storage(dev, 32, 32, .RGBA16F)?
         sky: storage(dev, 512, 512, .RGBA16F)?
-        weather: storage(dev, 512, 512, .RGBA16F)?
-        cloud_shape: ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: 128, height: 128, depth: 128, format: .R8, storage: true })?
-        cloud_detail: ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: 64, height: 64, depth: 64, format: .R8, storage: true })?
-        cloud_shadow: storage(dev, CLOUD_SHADOW_SIDE, CLOUD_SHADOW_SIDE, .R16F)?
-        // `Renderer.make_due` makes them as large as they have to be.
+        // Renderer.make_due grows these at the first cloud or plume.
+        weather: storage(dev, 1, 1, .RGBA16F)?
+        cloud_shape: cloud_noise(dev, 1)?
+        cloud_detail: cloud_noise(dev, 1)?
+        cloud_shadow: storage(dev, 1, 1, .R16F)?
         clouds: [storage(dev, 1, 1, .RGBA16F)?, storage(dev, 1, 1, .RGBA16F)?, storage(dev, 1, 1, .RGBA16F)?]
         base: target(dev, width, height, .RGBA16F)?
         glare: [target(dev, width, height, .RGBA16F)?, target(dev, width, height, .RGBA16F)?]
@@ -1282,6 +1293,8 @@ pub fn Renderer.new_told(dev: ichor.gpu.Device, move world: World, view_: ichor.
         rained: .None
         sparked: false
         baked: false
+        shape_baked: false
+        shadow: .None
         clouds: no_clouds()
         blown: (0.0, 0.0)
         steady: 0
@@ -1330,6 +1343,18 @@ fn Renderer.land(mut r: Renderer, left: u64) needs { ichor.gpu.Gpu } fails { ich
 /// Waits until the graphics card can take the next frame. What is read after it, like the mouse, is on the screen sooner.
 pub fn Renderer.wait_turn(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } { r.land(FRAMES_ON_THEIR_WAY - 2)? }
 
+priv fn cloud_noise(dev: ichor.gpu.Device, side: u32) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    // Depth 2 keeps even the empty binding a volume.
+    ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: side, height: side, depth: std.num.max(2, side), format: .R8, storage: true })?
+}
+
+priv fn grow_noise(dev: ichor.gpu.Device, mut t: ichor.gpu.Texture, side: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if t.width != 1 { return }
+    let new = cloud_noise(dev, side)?
+    ichor.gpu.Gpu.free_texture(dev, t)
+    t = new
+}
+
 /// Replace the two tiny volumes individually, so a failed allocation can be retried.
 priv fn grow_volumes(dev: ichor.gpu.Device, mut pair: [ichor.gpu.Texture; 2], size: (u32, u32, u32)) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     for i in 0..2 {
@@ -1356,7 +1381,8 @@ priv fn Renderer.needs_apart(r: Renderer) -> bool {
 /// Makes the pictures of clouds, fog, rain, sparks and lens blur before their first use.
 /// The sums of exact images are needed when `sums`.
 priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    let clouds = r.look.clouds > 0.0 && r.store.clouds[0].width == 1
+    let clouds = r.look.clouds > 0.0 && r.store.weather.width == 1
+    let shape = r.store.cloud_shape.width == 1 && (clouds || r.world.plume_count() > 0)
     let bytes = r.settings.width.to_u64() * r.settings.height.to_u64() * 4
     let fog = r.look.fog != 0.0 && r.store.fog_sums.size <= 4
     let rain = r.look.rain > 0.0 && (r.store.rain_sum.size < bytes || r.store.roofs.width == 1)
@@ -1364,12 +1390,19 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } f
     let sum = sums && r.store.accumulated.width != r.settings.width
     let lens = r.look.has_lens() && r.store.blurred.width == 1
     let apart = r.needs_apart()
-    if !clouds && !fog && !rain && !sparks && !sum && !lens && !apart { return }
+    if !clouds && !shape && !fog && !rain && !sparks && !sum && !lens && !apart { return }
     r.land(0)?
     // The main light cache is already live. Start only its new tables empty.
     if apart { remake(r.dev, mut r.store.lamplight.apart, APART_BYTES, .Zeroed)? }
+    if shape { grow_noise(r.dev, mut r.store.cloud_shape, 128)? }
     if clouds {
-        for i in 0..3 { r.store.clouds[i] = again(r.dev, r.store.clouds[i], CLOUD_MAP_SIDE, CLOUD_MAP_SIDE)? }
+        // Grow weather last so a failed allocation can be retried.
+        grow_noise(r.dev, mut r.store.cloud_detail, 64)?
+        for i in 0..3 {
+            if r.store.clouds[i].width == 1 { r.store.clouds[i] = again(r.dev, r.store.clouds[i], CLOUD_MAP_SIDE, CLOUD_MAP_SIDE)? }
+        }
+        if r.store.cloud_shadow.width == 1 { r.store.cloud_shadow = again(r.dev, r.store.cloud_shadow, CLOUD_SHADOW_SIDE, CLOUD_SHADOW_SIDE)? }
+        r.store.weather = again(r.dev, r.store.weather, 512, 512)?
         r.sky_of = .None
     }
     if fog {
@@ -1560,6 +1593,41 @@ test "lamp tables grow with the number of nearby lamps" {
     assert hidden_bytes(33) == 524288 && hidden_bytes(2048) == 16777216
 }
 
+test "calm clouds keep their shadows until the camera, sun, cover or drift changes" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        let scene = ichor.scene.Scene.new()
+        let view_ = scene.view
+        let world = World.load(dev, move scene, 64, "shaders")?
+        let r = Renderer.new(dev, move world, view_, Settings { width: 160, height: 96, own_denoiser: true }, "shaders")?
+        r.apart = true
+        r.look.clouds = 0.0
+        r.look.wind = 0.0
+        r.look.sun_height = 0.6
+        let _ = r.draw(0.016)?
+        assert r.store.weather.width == 1 && r.store.cloud_shape.width == 1 && !r.steps.contains("cast_cloud_shadows")
+        r.look.clouds = 0.4
+        let _ = r.draw(0.016)?
+        assert r.store.cloud_shape.width == 128 && r.store.cloud_detail.width == 64 && r.store.weather.width == 512
+        assert r.steps.contains("cast_cloud_shadows") && r.steps.contains("bake_cloud_shape")
+        let _ = r.draw(0.016)?
+        assert !r.steps.contains("cast_cloud_shadows") && r.steps.contains("draw_clouds")
+        r.camera.eye.x += 0.1
+        let _ = r.draw(0.016)?
+        assert r.steps.contains("cast_cloud_shadows")
+        r.look.sun_heading += 0.01
+        let _ = r.draw(0.016)?
+        assert r.steps.contains("cast_cloud_shadows")
+        r.look.clouds += 0.01
+        let _ = r.draw(0.016)?
+        assert r.steps.contains("cast_cloud_shadows")
+        r.look.wind = 5.0
+        let _ = r.draw(0.016)?
+        assert r.steps.contains("cast_cloud_shadows") && !r.steps.contains("bake_weather")
+    }
+}
+
 test "glass keeps one light map per vessel but only one batch of sums" {
     provide { ichor.gpu.NoCard, std.sys.Host } {
         let dev = ichor.gpu.Gpu.open(Set.new(), "")?
@@ -1701,15 +1769,24 @@ priv fn light_differs(a: Look, b: Look) -> bool { sky_differs(a, b) || a.emissio
 /// Brings the sky up to date, and the values of it that the frame reads.
 priv fn Renderer.steps_sky(mut r: Renderer, w: Work, fresh: bool) needs { ichor.gpu.Gpu } {
     if r.sky_is_old() { r.draw_sky(w) }
-    // Smoke and fire have the pattern of clouds.
-    if !r.baked && (r.look.clouds > 0.0 || r.world.plume_count() > 0) {
-        r.step(w, "bake_weather", 512, 512)
+    // Smoke and fire use only the coarse noise volume.
+    if !r.shape_baked && (r.look.clouds > 0.0 || r.world.plume_count() > 0) {
         r.step(w, "bake_cloud_shape", 128, 128 * 128)
-        r.step(w, "bake_cloud_detail", 64, 64 * 64)
-        r.baked = true
+        r.shape_baked = true
     }
     if r.look.clouds > 0.0 {
-        r.step(w, "cast_cloud_shadows", CLOUD_SHADOW_SIDE, CLOUD_SHADOW_SIDE)
+        if !r.baked {
+            r.step(w, "bake_weather", 512, 512)
+            r.step(w, "bake_cloud_detail", 64, 64 * 64)
+            r.baked = true
+        }
+        let l = r.look
+        let light = if l.sun_height > DUSK { towards(l.sun_height, l.sun_heading) } else { towards(l.moon_height, l.moon_heading) }
+        let now = CloudShadow { eye: (r.camera.eye.x, r.camera.eye.z), drift: r.drift(), light, cover: l.clouds }
+        if r.shadow != .Some(now) {
+            r.step(w, "cast_cloud_shadows", CLOUD_SHADOW_SIDE, CLOUD_SHADOW_SIDE)
+            r.shadow = .Some(now)
+        }
     }
     let groups: Vec<Vec<Task>> = [[task("prepare", 1, 1), task("place_lamps", std.num.max(r.world.lamp_count, r.world.lamps_near), 1)]]
     r.run(w, "prepare", groups)
@@ -2533,6 +2610,8 @@ pub fn Renderer.reload(mut r: Renderer) needs { ichor.gpu.Gpu, std.sys.Fs } fail
     r.kernels = load_kernels(r.dev, r.settings, r.shaders, r.declaration(), r.blocks, |_| {})?
     r.sky_of = .None
     r.baked = false
+    r.shape_baked = false
+    r.shadow = .None
     r.forget()
 }
 
