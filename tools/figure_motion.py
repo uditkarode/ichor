@@ -23,7 +23,9 @@ class Motion:
     `joints` are the nodes that move skin."""
 
     def __init__(self, path):
-        self.path, self.names, self.parents, self.rest, self.joints, self.clips, self.extras, self.aims, self.humanoid = path, [], [], [], set(), {}, {}, {}, {}
+        self.path, self.names, self.parents, self.rest, self.joints, self.clips, self.extras, self.aims = path, [], [], [], set(), {}, {}, {}
+        # What a body has beside them, as figure_told.py reads it.
+        self.parts, self.looks, self.humanoid = [], [], {}
 
     def order(self):
         done, out = set(), []
@@ -35,7 +37,7 @@ class Motion:
             done |= set(more)
         return out
 
-    def world(self, local):
+    def placed(self, local):
         """Where all nodes are, from where they are beside their parents."""
         out = np.zeros_like(local)
         for i in self.order():
@@ -221,6 +223,9 @@ def nodes_for(rig, std):
 def length(places, bones):
     return sum(np.linalg.norm(places[b] - places[a], axis=-1).mean() for a, b in zip(bones, bones[1:]))
 
+# An arm that reaches this much of its length is as straight as in the file, and from the other one down its hand is where the file has it.
+STRAIGHT, BENT = 0.98, 0.93
+
 
 def bent(a, b, c, to):
     """Where the joint in the middle of a limb is when its end goes to `to`. The joint keeps its side."""
@@ -243,7 +248,7 @@ def give(source, local, std, fingers):
     fingers for models without them."""
     ways, still, ground = source.on(std)
     rig = source.rig
-    world = source.motion.world(local)
+    world = source.motion.placed(local)
     turns, before = flat_turns(world), flat_turns(source.pose)
     places = world[..., :3, 3] @ ways.T
     by = np.einsum("ab,fnbc,ndc,ed->fnae", ways, turns, before, ways)
@@ -284,7 +289,8 @@ def settle(std, m):
 
 
 def keep_hands(std, m, node, size):
-    """Puts the hands as far from the shoulders, and from each other, as they are in the file, for an arm of another length."""
+    """Puts the hands as far from the shoulders, and from each other, as they are in the file, for an arm of another length. An arm that is
+    straight in the file is straight here as well."""
     at = settle(std, m)
     i = std.index
     arm = lambda s: [i[f"{s} UpperArm"], i[f"{s} Forearm"], i[f"{s} Hand"]]
@@ -294,6 +300,12 @@ def keep_hands(std, m, node, size):
         long = np.linalg.norm(std.at[b] - std.at[a]) + np.linalg.norm(std.at[c] - std.at[b])
         own = np.linalg.norm(node(f"{s} Forearm")[0] - node(f"{s} UpperArm")[0]) + np.linalg.norm(node(f"{s} Hand")[0] - node(f"{s} Forearm")[0])
         goal = middle + (node(f"{s} Hand") - middle_own) * (long / own + size) / 2
+        # How much of its length an arm reaches. A straight one bends by many degrees when its hand comes nearer by a centimeter.
+        reach = np.linalg.norm(node(f"{s} Hand") - node(f"{s} UpperArm"), axis=1) / own
+        straight = np.clip((reach - BENT) / (STRAIGHT - BENT), 0, 1)
+        way = goal - at[:, a]
+        far = np.linalg.norm(way, axis=1)
+        goal = at[:, a] + way * (1 + straight * (reach * long / np.maximum(far, 1e-6) - 1))[:, None]
         for k in range(len(at)):
             elbow, hand = bent(at[k, a], at[k, b], at[k, c], goal[k])
             m.turn[k, a] = figure_fit.arc(at[k, b] - at[k, a], elbow - at[k, a]) @ m.turn[k, a]
