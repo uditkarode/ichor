@@ -46,7 +46,9 @@ pub const PLACE_INSTANCES: str = """
         r.index_and_mask = min(constants.groups[id.x], 0xffffffu) | (p.mask << 24);
         // Triangles count from both sides.
         r.options = (p.options | 1u) << 24;
-        r.mesh = constants.meshes[p.mesh];
+        // A zero reference makes the instance inactive, keeping its
+        // index. Vulkan rebuilds the scene when its visibility changes.
+        r.mesh = p.mask == 0u ? uint2(0u, 0u) : constants.meshes[p.mesh];
         constants.rows[id.x] = r;
     }
     """

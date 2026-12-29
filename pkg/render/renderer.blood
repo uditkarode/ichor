@@ -2791,6 +2791,7 @@ test "the scene follows transforms, jumps and masks but rests between changes" {
             r.world.place(0, place, show)
             let _ = r.draw(0.016)?
             assert r.steps.contains("build_scene") && r.world.scene_fits == 0
+            if !show { place.translation.x += 1.0 }
             r.world.place(0, place, show)
             let _ = r.draw(0.016)?
             assert !r.steps.contains("build_scene")

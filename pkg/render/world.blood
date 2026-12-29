@@ -635,6 +635,9 @@ pub fn World.settle(mut w: World, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, tur
         let m = w.movers[w.group_movers[g]]
         let mask = if !m.shown || m.bare { 0 } else if m.own { m.mask << MASK_SELF_SHIFT } else { m.mask }
         let at = g * PLACEMENT_WORDS
+        // Until it shows again the placement can stay where it was
+        // hidden. The transforms for shading and lights still move.
+        if mask == 0 && w.mover_placements[at + MASK_WORD] == 0 { continue }
         let was = vec3_at(w.mover_placements, at + 9)
         if m.shown && was.distance_sq(m.now.translation) > FAR_MOVE * FAR_MOVE { w.stayed = false }
         placed.transform(mut w.mover_placements, at, if mask == 0 { shrunk(m.now) } else { m.now })
