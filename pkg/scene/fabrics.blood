@@ -2,7 +2,7 @@
 namespace ichor.scene
 
 /// The place in this list is the number that `shaders/core/fabrics.h` has for it.
-pub const FABRICS: [str; 14] = ["", "shirt", "twill", "denim", "jersey", "rib", "knit", "fleece", "wool", "corduroy", "nylon", "satin", "linen", "leather"]
+pub const FABRICS: [str; 15] = ["", "cotton", "twill", "denim", "jersey", "rib", "knit", "fleece", "wool", "corduroy", "nylon", "satin", "linen", "leather", "silk"]
 
 /// The number of a fabric, or 0 for a name that is none.
 pub fn fabric_number(name: str) -> u32 {
@@ -14,12 +14,12 @@ pub fn fabric_number(name: str) -> u32 {
 fn no_fabric(path: str, name: str) -> BadFile { BadFile { path: path.clone(), why: "there is no fabric $name. The fabrics are ${std.text.join([FABRICS[i].clone() for i in 1..FABRICS.len()], ", ")}" } }
 
 /// How rough something of a fabric is when nobody said it.
-fn fabric_rough(fabric: u32) -> f32 { match FABRICS[fabric.to_u64()] { "satin" => 0.45, "nylon" | "leather" => 0.5, _ => 0.9 } }
+fn fabric_rough(fabric: u32) -> f32 { match FABRICS[fabric.to_u64()] { "satin" => 0.45, "nylon" | "leather" | "silk" => 0.5, _ => 0.9 } }
 
 /// Where tools/fabrics.py puts the pictures of threads, two for each fabric.
 priv const THREADS: str = "assets/fabrics"
 /// The fabrics that the masks of people number from 1 on where no material says it, as `worn_fabric` in the shaders has them.
-priv const WORN: [str; 3] = ["jersey", "twill", "shirt"]
+priv const WORN: [str; 3] = ["jersey", "twill", "cotton"]
 /// Rougher than this is what people wear, as `CLOTH_ROUGHNESS` in the shaders.
 priv const WORN_ROUGHNESS: f32 = 0.9
 
@@ -80,6 +80,7 @@ test "fabrics have the numbers that shaders know them by" {
     assert fabric_number("") == 0
     assert fabric_number("denim") == 3
     assert fabric_number("leather") == 13
+    assert fabric_number("silk") == 14
     assert fabric_number("tin") == 0
 }
 

@@ -1,8 +1,8 @@
 // What clothes are made of. `pkg/scene/fabrics.blood` has the same numbers.
 
 #define NO_FABRIC 0u
-// Woven of cotton, one thread over and one under: shirts.
-#define FABRIC_SHIRT 1u
+// Woven of cotton, one thread over and one under: shirts, sheets and tablecloths.
+#define FABRIC_COTTON 1u
 // Slanted ridges, as in chinos and work jackets.
 #define FABRIC_TWILL 2u
 // Twill of blue warp and white weft.
@@ -20,16 +20,18 @@
 #define FABRIC_CORDUROY 9u
 // Fine, smooth threads that shine: the shells of rain jackets and padded ones.
 #define FABRIC_NYLON 10u
-// Long threads on top that shine along one way: silk, ties and linings.
+// Long threads on top that shine along one way: ties and linings.
 #define FABRIC_SATIN 11u
 #define FABRIC_LINEN 12u
 #define FABRIC_LEATHER 13u
-#define FABRICS 14u
+// Fine threads without twist, one over and one under, with a soft gloss: scarves and light curtains.
+#define FABRIC_SILK 14u
+#define FABRICS 15u
 // What someone changed to be no fabric, whatever a mask says of it.
 #define NO_FABRIC_AT_ALL 15u
 
 // A mask of a person numbers what is worn from 1 on: see `tools/people.py`.
-uint worn_fabric(uint cloth) { return cloth == 1u ? FABRIC_JERSEY : cloth == 2u ? FABRIC_TWILL : cloth == 3u ? FABRIC_SHIRT : NO_FABRIC; }
+uint worn_fabric(uint cloth) { return cloth == 1u ? FABRIC_JERSEY : cloth == 2u ? FABRIC_TWILL : cloth == 3u ? FABRIC_COTTON : NO_FABRIC; }
 
 // Half a turn has so many ways for the warp to run. Where a garment turns slowly, its threads stay straight and break between two of them,
 // as they do where a tailor sews two pieces together.

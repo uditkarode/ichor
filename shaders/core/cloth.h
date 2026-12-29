@@ -20,7 +20,7 @@ struct Weave {
 // By the numbers of `core/fabrics.h`. Fitted to cloth that was measured from many sides: Matusik et al. 2003, Dupuy and Jakob 2018, and Li et al. 2026.
 SHARED_CONST Weave WEAVES[FABRICS] = {
     {0.0f, 0.5f, 0.5f, 0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 0.153f},
-    {0.404f, 0.650f, 0.484f, 0.622f, 1.000f, 0.342f, 0.089f, 0.690f, 0.109f},  // shirt
+    {0.404f, 0.650f, 0.484f, 0.622f, 1.000f, 0.342f, 0.089f, 0.690f, 0.109f},  // cotton
     {1.000f, 0.626f, 0.636f, 0.588f, 1.000f, 0.512f, 0.687f, 5.998f, 0.024f},  // twill
     {0.286f, 0.950f, 0.448f, 0.613f, 0.178f, 0.431f, 0.513f, 1.433f, 0.043f},  // denim
     {0.549f, 0.650f, 0.464f, 0.863f, 1.000f, 0.019f, -0.100f, 6.000f, 0.184f},  // jersey
@@ -33,8 +33,46 @@ SHARED_CONST Weave WEAVES[FABRICS] = {
     {1.000f, 0.950f, 0.276f, 0.471f, 1.000f, 1.000f, 0.312f, 6.000f, 0.078f},  // satin
     {1.000f, 0.650f, 0.424f, 0.405f, 1.000f, 0.385f, 0.347f, 1.143f, 0.068f},  // linen
     {0.0f, 0.5f, 0.5f, 0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 0.153f},  // leather
+    {1.000f, 0.500f, 0.320f, 0.400f, 1.000f, 0.600f, 0.312f, 3.000f, 0.060f},  // silk
 };
 bool is_cloth(uint fabric) { return fabric != NO_FABRIC && fabric != FABRIC_LEATHER && fabric < FABRICS; }
+
+// How much light passes a layer of cloth: the share that goes straight between the threads, and how often the rest turns around on its way through
+// them. `pkg/scene/measured.blood` has the same numbers, and says where they come from.
+struct Passing { float open, turns; };
+SHARED_CONST Passing PASSING[FABRICS] = {
+    {0.0f, 1000.0f},
+    {0.03f, 1.23f},  // cotton
+    {0.01f, 2.4f},  // twill
+    {0.0006f, 3.6f},  // denim
+    {0.02f, 1.6f},  // jersey
+    {0.01f, 3.0f},  // rib
+    {0.04f, 1.7f},  // knit
+    {0.005f, 2.3f},  // fleece
+    {0.002f, 2.5f},  // wool
+    {0.001f, 3.2f},  // corduroy
+    {0.005f, 0.46f},  // nylon
+    {0.003f, 0.84f},  // satin
+    {0.05f, 1.5f},  // linen
+    {0.0f, 25.0f},  // leather
+    {0.01f, 0.86f},  // silk
+};
+
+// The share of light that goes on straight between the threads, where `cosine` is that between the light and the normal. Threads are about as thick as
+// they are wide, so the gaps between them close for light that comes from the side.
+float cloth_open(uint fabric, float cosine) {
+    float c = saturate(abs(cosine));
+    return PASSING[fabric].open * c * c;
+}
+
+// The shares that a layer lets through between its fibers and that it gives back, both to all sides, after Kubelka and Munk 1931, "Ein Beitrag zur
+// Optik der Farbanstriche". `color` is what a pile of it gives back. Threads with dye take light at each turn, so dark cloth lets much less through than white.
+float3 cloth_spread(uint fabric, float3 color, OUT(float3) back) {
+    Passing p = PASSING[fabric];
+    float3 c = clamp(color, float3(0.001f), float3(0.995f)), y = exp((c - 1.0f / c) * (0.5f * p.turns)), k = (1.0f - p.open) / (1.0f - c * c * y * y);
+    back = c * (1.0f - y * y) * k;
+    return y * (1.0f - c * c) * k;
+}
 
 // One fiber lets more light through than cloth, where light meets many. This power of the cloth's color is the color of that.
 #define ONE_FIBER 0.4f
