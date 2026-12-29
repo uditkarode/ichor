@@ -40,7 +40,7 @@ import { isExact, keptIn, mended, noSaves, useSaves } from "./saves.js"
 import type { Kept, Row } from "./saves.js"
 import { NO_PAD } from "./pads.js"
 import { noRoom } from "./menu.js"
-import { keyboardKeys, ownKeys, settings, useSettings } from "./settings.js"
+import { keyboardKeys, ownKeys, settings, takenKeys, useSettings } from "./settings.js"
 import type { Settings } from "./settings.js"
 import { lettersWithoutFont, Screens } from "./screens.js"
 import type { Handling } from "./screens.js"
@@ -344,14 +344,16 @@ const calls: Record<string, (text: string) => unknown> = {
       w.film(0)
       return shown(w, true)
     }
-    const own = keyboardKeys(game().files), taken = Object.values(own).flat()
+    const { files } = game(), own = keyboardKeys(files), taken = takenKeys(files)
+    /** The game's own actions that are on some of these keys. */
+    const actionsOn = (keys: readonly string[]): string[] => (keys.length ? Object.keys(own).filter(name => own[name]!.some(k => keys.includes(k))) : [])
     const pressed = i.keys
     const down = i.down ?? []
     i.keyboard = pressed.length > 0 || !!i.raw?.length || i.click || i.mouse[0] !== 0 || i.mouse[1] !== 0
     i.escape = pressed.includes("escape")
     i.brake = down.includes("space")
-    i.keys = Object.keys(own).filter(name => own[name]!.some(k => pressed.includes(k)))
-    i.down = Object.keys(own).filter(name => own[name]!.some(k => down.includes(k)))
+    i.keys = actionsOn(pressed)
+    i.down = actionsOn(down)
     // A click that the game has a use for is that alone.
     if (taken.includes("click")) i.use = i.use && pressed.includes("e")
     screens!.resize(...i.size)
@@ -702,6 +704,7 @@ function playTest(def: TestDef, seed: number): { error: unknown; bot: Bot; w: Wo
 }
 
 const takeProblems = (w: World): (Told & { rule: string; count: number })[] => {
+  if (!w.problems.length) return []
   const out = w.problems.map(p => ({ rule: p.rule, count: p.count, ...told(p.error) }))
   w.problems = []
   return out
