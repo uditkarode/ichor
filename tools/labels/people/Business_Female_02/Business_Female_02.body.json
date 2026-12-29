@@ -7,7 +7,7 @@
     "f015_opacity": {"layer": "hair", "labels": "f015_opacity.png", "strands": "f015_opacity_strands.png"},
     "f015_glasses": {"layer": "glasses", "labels": "f015_glasses.png"}
   },
-  "hair": {"style": "straight", "long": 0.13, "short": 0.13},
+  "hair": {"style": "straight", "long": 0.13, "short": 0.13, "color": [0.22, 0.13, 0.075]},
   "about": "woman, brown hair, glasses, dark red blazer, black trousers",
   "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Professions/Business_Female_02, Copyright (c) 2020 Microsoft",
   "license": "MIT"
