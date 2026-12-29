@@ -3052,6 +3052,7 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
             for flags in [ichor.scene.MATERIAL_PERSON, ichor.scene.MATERIAL_GLASS, ichor.scene.MATERIAL_WATER, both, 0] {
                 let next = ichor.scene.Scene.new()
                 let person = flags & ichor.scene.MATERIAL_PERSON != 0
+                let unused = next.add_material("unused", ichor.scene.Material { flags: both, coat: 0.5 })
                 let material = next.add_material("test", ichor.scene.Material { flags, coat: if person { 0.5 } else { 0.0 }, emissive: if person { math.Vec3.ONE } else { math.Vec3.ZERO } })
                 let m = next.add_box(math.Vec3.ONE, material)
                 let o = next.add_object("test", false)
@@ -3061,6 +3062,8 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                 let images: u64 = if flags == 0 { 1 } else { 2 }
                 assert r.store.entries.size == (if person { r.store.surfaces[0].size / surface_bytes(steady) * 12 } else { 12 })
                 assert r.world.lifted_panes == (flags == both)
+                r.change_materials([(unused.to_u64(), ichor.scene.Tuned { fabric: .Some(3) })])?
+                assert !r.world.has_fabric() && r.store.fabrics.size == 4
                 let pane_size: u64 = if !steady { 32 } else if flags == 0 { 56 } else if flags == both { 80 } else { 64 }
                 assert r.store.panes.size == r.store.surfaces[0].size / surface_bytes(steady) * pane_size
                 assert r.resize(1.0)? is .None

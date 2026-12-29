@@ -13,6 +13,8 @@ pub struct World {
     pub materials: ichor.gpu.Buffer
     /// What is in that buffer, in the order of `Names.materials`.
     priv material_list: Vec<ichor.scene.Material>
+    /// Instance materials, including every part that can be copied in later.
+    priv used_materials: Vec<u64>
     /// What primary may see, including materials on moving objects and copies.
     skin: bool
     glass: bool
@@ -319,7 +321,7 @@ pub fn World.has_threads_for(w: World, changes: [(u64, ichor.scene.Tuned)]) -> b
 }
 
 /// A fabric can still shade the surface without its close-up thread pictures.
-fn World.has_fabric(w: World) -> bool { w.material_list.any(|m| m.is_cloth()) }
+fn World.has_fabric(w: World) -> bool { w.used_materials.any(|i| w.material_list[i].is_cloth()) }
 
 fn World.change_materials(mut w: World, dev: ichor.gpu.Device, changes: [(u64, ichor.scene.Tuned)]) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     for m in mut w.material_list { m.tuned = ichor.scene.Tuned {} }
@@ -1199,10 +1201,12 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     let facet_counts: Vec<u32> = Vec.with_capacity(order.len())
     let with_facets: Vec<u32> = [s.instances[n].mesh for n in order]
     for p in mold_parts { with_facets.push(p.0) }
+    let used: Vec<bool> = std.Vec.filled(s.materials.len(), false)
     for m in with_facets {
         // Only trace_bounce reads facets. Its masks cover solids (including
         // the viewer's own body) and the solid proxies of cutouts.
         let mesh = s.meshes[m.to_u64()]
+        used[mesh.material.to_u64()] = true
         let k = kind_of(s, mesh)
         facet_counts.push(if k == .Solid || k == .Proxy { mesh.triangles } else { 0 })
     }
@@ -1297,8 +1301,21 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         let name = s.objects[s.instances[order[groups[g].to_u64()]].object.to_u64()].name
         placed_names.push(if g < first_group { "${kinds[g]} parts of all that stands still, ${end - groups[g].to_u64()} from $name on" } else { name.clone() })
     }
-    let glass = s.materials.any(|m| m.flags & ichor.scene.MATERIAL_GLASS != 0)
-    let transparent = glass || s.materials.any(|m| m.flags & ichor.scene.MATERIAL_WATER != 0)
+    // The catalog can include materials no ray can reach. Keep all
+    // their numbers for tuning, but size per-pixel storage for the
+    // instances and possible copies in this world.
+    let used_materials: Vec<u64> = [i for i in 0..used.len() if used[i]]
+    let flags = 0u32
+    let coat = false
+    let lifted_panes = false
+    for i in used_materials {
+        let m = s.materials[i]
+        flags |= m.flags
+        if m.coat > 0.0 { coat = true }
+        if m.flags & ichor.scene.MATERIAL_PERSON != 0 && m.flags & (ichor.scene.MATERIAL_GLASS | ichor.scene.MATERIAL_WATER) != 0 { lifted_panes = true }
+    }
+    let glass = flags & ichor.scene.MATERIAL_GLASS != 0
+    let transparent = glass || flags & ichor.scene.MATERIAL_WATER != 0
     // Laying out the threads still needs the original vertex attributes.
     let cloth = ClothShown.new(dev, s, threads)?
     pack_vertices(mut s.attributes, coordinates)
@@ -1314,13 +1331,14 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         instances: upload(dev, instances)?
         materials
         material_list: [m for m in s.materials]
+        used_materials
         // Person textures can set MATERIAL_SKIN (bit 64) in core/scene.h.
-        skin: s.materials.any(|m| m.flags & (ichor.scene.MATERIAL_PERSON | 64) != 0)
+        skin: flags & (ichor.scene.MATERIAL_PERSON | 64) != 0
         glass
         transparent
-        lifted_panes: transparent && s.materials.any(|m| m.flags & ichor.scene.MATERIAL_PERSON != 0 && m.flags & (ichor.scene.MATERIAL_GLASS | ichor.scene.MATERIAL_WATER) != 0)
+        lifted_panes
         // Only glass, water and varnish can reflect in front of another image.
-        layers: transparent || s.materials.any(|m| m.coat > 0.0)
+        layers: transparent || coat
         textures
         light_refs: upload(dev, refs)?
         bearers
@@ -1491,6 +1509,25 @@ pub fn alias_table(weights: [f64]) -> Vec<u32> {
         out.push(share[other[i]].to_f32().to_bits())
     }
     out
+}
+
+test "a material used only by future copies still reserves its per-pixel storage" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        let s = ichor.scene.Scene.new()
+        let floor = s.add_material("floor", ichor.scene.Material {})
+        let box = s.add_box(math.Vec3.ONE, floor)
+        let object = s.add_object("floor", false)
+        s.instances.push(ichor.scene.Instance { mesh: box, object, to_world: math.Transform.IDENTITY })
+        let material = s.add_material("copy", ichor.scene.Material { flags: ichor.scene.MATERIAL_PERSON | ichor.scene.MATERIAL_GLASS })
+        let mesh = s.add_box(math.Vec3.ONE, material)
+        s.copied.push(ichor.scene.Model { name: "cube", size: math.Vec3.ONE, middle: math.Vec3.ZERO, material, pieces: [(mesh, math.Transform.IDENTITY)] })
+        let w = World.load(dev, move s, 64, "shaders")?
+        assert w.glass && w.skin && w.layers && w.lifted_panes
+        w.change_materials(dev, [(material.to_u64(), ichor.scene.Tuned { fabric: .Some(3) })])?
+        assert w.has_fabric()
+    }
 }
 
 test "the alias table gives every entry its share" {
