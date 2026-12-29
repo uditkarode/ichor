@@ -21,6 +21,18 @@ uint3 triangle_vertices(FRAME, Instance i, uint primitive) {
     return uint3(F.indices[at], F.indices[at + 1u], F.indices[at + 2u]) + i.first_vertex;
 }
 
+// Both kinds of animation copy whole meshes in vertex order. Keep the
+// coordinates on the original and move the three indices together.
+struct TriangleUV { float2 a, b, c; };
+TriangleUV triangle_uv(FRAME, uint instance, uint3 v) {
+    if (v.x >= F.coordinates) {
+        if (v.x >= F.first_blown) v -= v.x - F.blown[v.x - F.first_blown].from_;
+        else v -= F.rest_shifts[instance - F.first_figure];
+    }
+    TriangleUV t = { F.uvs[v.x], F.uvs[v.y], F.uvs[v.z] };
+    return t;
+}
+
 // What scales the light of a material with these flags.
 // Signs that dim themselves have so much of their light left at night.
 #define SIGN_AT_NIGHT 0.012f
@@ -83,8 +95,8 @@ bool alpha_stops(FRAME, uint instance, uint primitive, float2 bary, float t, boo
     Material m = F.materials[i.material];
     if (m.base_texture == NO_TEXTURE) return true;
     uint3 v = triangle_vertices(F, i, primitive);
-    float2 a = float2(F.vertices[v.x].u, F.vertices[v.x].v), b = float2(F.vertices[v.y].u, F.vertices[v.y].v), c = float2(F.vertices[v.z].u, F.vertices[v.z].v);
-    float2 uv = a + (b - a) * bary.x + (c - a) * bary.y;
+    TriangleUV coords = triangle_uv(F, instance, v);
+    float2 uv = coords.a + (coords.b - coords.a) * bary.x + (coords.c - coords.a) * bary.y;
     float chance = stop_chance(m, tex_repeat(F.textures[m.base_texture].t, uv, log2(max(t, 1.0f))).a, light);
     if (chance <= 0.0f || chance >= 1.0f) return chance > 0.0f;
     uint rng = hash1(asuint(bary.x) + hash1(asuint(bary.y) + hash1(primitive + hash1(instance + hash1(F.frame)))));
@@ -207,8 +219,8 @@ bool hit_is_skin(FRAME, Hit h) {
     Material m = F.materials[i.material];
     if ((m.flags & MATERIAL_PERSON) == 0u || m.specular_texture == NO_TEXTURE) return false;
     uint3 v = triangle_vertices(F, i, h.primitive);
-    Vertex a = F.vertices[v.x], b = F.vertices[v.y], c = F.vertices[v.z];
-    float2 uv = float2(a.u, a.v) * (1.0f - h.bary.x - h.bary.y) + float2(b.u, b.v) * h.bary.x + float2(c.u, c.v) * h.bary.y;
+    TriangleUV coords = triangle_uv(F, h.instance, v);
+    float2 uv = coords.a * (1.0f - h.bary.x - h.bary.y) + coords.b * h.bary.x + coords.c * h.bary.y;
     return tex_repeat(F.textures[m.specular_texture].t, uv, 2.0f).g > 0.5f;
 }
 
@@ -246,7 +258,8 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     t = instance_vector(i, t);
     float side = (a.tangent & 0x10000u) != 0u ? -1.0f : 1.0f;
 
-    float2 ua = float2(a.u, a.v), du1 = float2(b.u, b.v) - ua, du2 = float2(c.u, c.v) - ua;
+    TriangleUV coords = triangle_uv(F, h.instance, v);
+    float2 ua = coords.a, du1 = coords.b - ua, du2 = coords.c - ua;
     Texels at;
     at.uv = ua + du1 * h.bary.x + du2 * h.bary.y;
     if ((m.flags & MATERIAL_RUNS) != 0u) at.uv.x += floor(saturate(fract(F.time / 8.0f) * 4.0f - 3.0f) * SIGN_STEPS) / SIGN_STEPS;

@@ -17,8 +17,8 @@ KERNEL_LINE(build_lights) {
     l.flags = m.flags;
     float3 c = m.emissive;
     if (m.emissive_texture != NO_TEXTURE) {
-        Vertex a = F.vertices[v.x], b = F.vertices[v.y], d = F.vertices[v.z];
-        float2 ua = float2(a.u, a.v), d1 = float2(b.u, b.v) - ua, d2 = float2(d.u, d.v) - ua, size = tex_size(F.textures[m.emissive_texture].t);
+        TriangleUV coords = triangle_uv(F, r.instance, v);
+        float2 ua = coords.a, d1 = coords.b - ua, d2 = coords.c - ua, size = tex_size(F.textures[m.emissive_texture].t);
         float lod = max(0.0f, 0.5f * log2(max(0.5f * abs(d1.x * d2.y - d1.y * d2.x) * size.x * size.y, 1.0f)) - 1.0f);
         float3 sum = float3(0.0f);
         const float2 spots[4] = { float2(1.0f / 3.0f, 1.0f / 3.0f), float2(0.6f, 0.2f), float2(0.2f, 0.6f), float2(0.2f, 0.2f) };

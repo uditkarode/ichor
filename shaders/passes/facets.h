@@ -7,8 +7,8 @@ KERNEL_LINE(build_facets) {
     float3 e1 = instance_point(i, float3(F.positions[v.y])) - p0, e2 = instance_point(i, float3(F.positions[v.z])) - p0;
     float3 n = cross(e1, e2);
     float area = length(n);
-    Vertex a = F.vertices[v.x], b = F.vertices[v.y], c = F.vertices[v.z];
-    float2 ua = float2(a.u, a.v), d1 = float2(b.u, b.v) - ua, d2 = float2(c.u, c.v) - ua;
+    TriangleUV coords = triangle_uv(F, push.a, v);
+    float2 ua = coords.a, d1 = coords.b - ua, d2 = coords.c - ua;
     float texels = 0.5f * abs(d1.x * d2.y - d1.y * d2.x) / 15.0f;
 
     float3 base = float3(1.0f), spec = float3(1.0f);

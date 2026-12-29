@@ -4,7 +4,6 @@ struct Vertex {
     uint normal;
     // The lowest bit of the upper half is the side of the bitangent.
     uint tangent;
-    float u, v;
 };
 
 struct Instance {

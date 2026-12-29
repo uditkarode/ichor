@@ -640,7 +640,9 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
 
     b.accel("accel", w.accel)
     b.buffer("packed_float3", "positions", w.positions)
-    b.buffer("Vertex", "vertices", w.vertices)
+    b.uint("coordinates", w.coordinates)
+    b.buffer("packed_float2", "uvs", w.vertices)
+    b.buffer_from("Vertex", "vertices", w.vertices, w.coordinates.to_u64() * 8)
     b.buffer("uint", "indices", w.indices)
     b.uint("short_words", w.short_words)
     b.buffer("Instance", "instances", w.instances)

@@ -3,7 +3,9 @@ namespace ichor.render
 
 pub struct World {
     pub positions: ichor.gpu.Buffer
+    /// Texture coordinates followed by the normals and tangents for every pose.
     pub vertices: ichor.gpu.Buffer
+    pub coordinates: u32
     pub indices: ichor.gpu.Buffer
     /// The first part of indices holds two mesh-local indices per word.
     pub short_words: u32
@@ -746,6 +748,43 @@ test "staging changed transforms only copies the span that moved" {
     }
 }
 
+priv fn same_uv(words: [u32], a: u32, b: u32, n: u32) -> bool {
+    for i in 0..n.to_u64() {
+        let x = (a.to_u64() + i) * ichor.scene.ATTRIBUTE_WORDS
+        let y = (b.to_u64() + i) * ichor.scene.ATTRIBUTE_WORDS
+        if words[x + 2] != words[y + 2] || words[x + 3] != words[y + 3] { return false }
+    }
+    true
+}
+
+/// Normals and tangents change when vertices bend or sway. The coordinates
+/// stay with the source mesh. Keep both arrays in one upload.
+priv fn pack_vertices(mut words: Vec<u32>, coordinates: u32) {
+    let n = words.len() / ichor.scene.ATTRIBUTE_WORDS
+    let directions: Vec<u32> = Vec.with_capacity(n * 2)
+    for i in 0..n {
+        let k = i * ichor.scene.ATTRIBUTE_WORDS
+        directions.push(words[k])
+        directions.push(words[k + 1])
+        if i < coordinates.to_u64() {
+            words[2 * i] = words[k + 2]
+            words[2 * i + 1] = words[k + 3]
+        }
+    }
+    words.truncate(coordinates.to_u64() * 2)
+    words.append_move(directions)
+}
+
+test "only directions are repeated for animated vertices" {
+    let original: Vec<u32> = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 3, 4]
+    assert same_uv(original, 0, 2, 1) && !same_uv(original, 0, 1, 1)
+    let words = original.clone()
+    pack_vertices(mut words, 2)
+    assert words == [3u32, 4, 7, 8, 1, 2, 5, 6, 9, 10]
+    pack_vertices(mut original, 3)
+    assert original == [3u32, 4, 7, 8, 3, 4, 1, 2, 5, 6, 9, 10]
+}
+
 /// Figures of one rig have their own vertices, initially copied from
 /// the same mesh. Only share their colors when those copies still agree.
 priv fn same_corners(s: ichor.scene.Scene, a: ichor.scene.Mesh, b: ichor.scene.Mesh) -> bool {
@@ -1009,6 +1048,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     let first_figure = order.len()
     let bent_count = (s.bent.len() / ichor.scene.BENT_WORDS).to_u32()
     let rest_shifts: Vec<u32> = []
+    let coordinates = s.first_bent
     let levels: Vec<Level> = []
     let first_level_part = soft_parts.len()
     let level_of: Vec<u64> = []
@@ -1058,6 +1098,10 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
                     // original. Cloth and skin can find all three at once.
                     let original = s.meshes[s.rigs[r].parts[p].mesh.to_u64()]
                     rest_shifts.push(mesh.first_vertex - original.first_vertex)
+                    // A custom copy may have been given its own texture coordinates.
+                    if coordinates == s.first_bent && !same_uv(s.attributes, mesh.first_vertex, original.first_vertex, mesh.vertices) {
+                        coordinates = windy.first_vertex
+                    }
                     movers.push(Mover { now: math.Transform.IDENTITY, was: math.Transform.IDENTITY, mask: k.mask(), shown: false, crown })
                     low = std.num.min(low, mesh.first_vertex - s.first_bent)
                     high = std.num.max(high, mesh.first_vertex - s.first_bent + mesh.vertices)
@@ -1231,8 +1275,12 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     }
     let glass = s.materials.any(|m| m.flags & ichor.scene.MATERIAL_GLASS != 0)
     let transparent = glass || s.materials.any(|m| m.flags & ichor.scene.MATERIAL_WATER != 0)
+    // Laying out the threads still needs the original vertex attributes.
+    let cloth = ClothShown.new(dev, s, threads)?
+    pack_vertices(mut s.attributes, coordinates)
     let w = World {
         positions
+        coordinates
         vertices: upload(dev, s.attributes)?
         indices: indices.buffer
         short_words: indices.short_words
@@ -1300,7 +1348,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         fresh_of: (0, 0, 0)
         names: names_of(s, order)
         edges_map
-        cloth: ClothShown.new(dev, s, threads)?
+        cloth
         lacks
         land
         vessels: find_vessels(s, order, first_mover, s.movers().len())
