@@ -346,7 +346,7 @@ priv fn new_tables(mut d: Desk, get: u64, device: u64, life: Lifetime) -> (u64, 
     defer { if !made { Sys.free(sets) } }
     check(Call.c3(proc(get, device, c"vkAllocateDescriptorSets")?, device, d.put(SetsInfo { pool: load(out), count: 2, layouts }), sets), "no room for textures")?
 
-    let ranges = d.put(PushRange { size: std.mem.size_of<PushData>().to_u32() })
+    let ranges = d.put(PushRange { size: std.num.max(std.mem.size_of<PushData>(), std.mem.size_of<PlaceData>()).to_u32() })
     check(Call.c4(proc(get, device, c"vkCreatePipelineLayout")?, device, d.put(LayoutInfo { set_count: 3, sets: layouts, ranges }), 0, out), "no pipeline layout")?
     life.keep_handle(proc(get, device, c"vkDestroyPipelineLayout")?, load(out))
     made = true

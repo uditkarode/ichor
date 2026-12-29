@@ -359,7 +359,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         s.stamp(cmd.raw, timer, true)
     }
 
-    fn new_scene_accel(dev: ichor.gpu.Device, meshes: [ichor.gpu.Accel], instances: ichor.gpu.Buffer, most: u32) -> ichor.gpu.Accel fails { ichor.gpu.GpuError } {
+    fn new_scene_accel(dev: ichor.gpu.Device, meshes: [ichor.gpu.Accel], instances: ichor.gpu.Buffer, groups: ichor.gpu.Buffer, most: u32) -> ichor.gpu.Accel fails { ichor.gpu.GpuError } {
         let s: State = load(dev.raw)
         let m: Moving = load(s.moving)
         if m.placer == 0 {
@@ -382,6 +382,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let scratch = s.buffer(mut d, p.sizes.scratch + SCRATCH_ALIGN, [IN_CARD, 0], BUFFER_USES)?
         t.scratch = aligned(scratch.address)
         t.placements = instances.address
+        t.groups = groups.address
         t.rows = rows.address
         t.meshes = addresses.address
         t.pipeline = m.placer
@@ -410,7 +411,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let t: Tree = load(scene.raw)
         let o: Order = load(cmd.raw)
         let _ = Call.c3(s.calls.bind_pipeline, o.commands, COMPUTE, t.pipeline)
-        let data = d.put(PlaceData { placements: t.placements, rows: t.rows, meshes: t.meshes, count })
+        let data = d.put(PlaceData { placements: t.placements, rows: t.rows, meshes: t.meshes, groups: t.groups, count })
         let _ = Call.c6(s.calls.push, o.commands, s.layout, 32, 0, std.mem.size_of<PlaceData>(), data)
         let _ = Call.c4(s.calls.dispatch, o.commands, (count.to_u64() + 63) / 64, 1, 1)
         s.barrier(mut d, o.commands)

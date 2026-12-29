@@ -1058,6 +1058,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     let light_count = (refs.len() / 2).to_u32()
     if refs.len() == 0 { refs.push(0) }
     let placed = upload(dev, placements)?
+    let firsts = upload(dev, groups)?
     let placed_names: Vec<str> = []
     for g in 0..groups.len() {
         let end = if g + 1 < groups.len() { groups[g + 1].to_u64() } else { order.len() }
@@ -1095,8 +1096,8 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         lamp_count: 0
         lamps_near: 0
         placements: placed
-        groups: upload(dev, groups)?
-        accel: ichor.gpu.Gpu.new_scene_accel(dev, meshes, placed, groups.len().to_u32())?
+        groups: firsts
+        accel: ichor.gpu.Gpu.new_scene_accel(dev, meshes, placed, firsts, groups.len().to_u32())?
         placed_names
         structures: meshes
         copies: Copies { molds, first: (order.len() + mold_parts.len()).to_u32(), fixed: groups.len().to_u32(), structures: groups.len().to_u32() }

@@ -450,7 +450,7 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         Mtl.end(e)
     }
 
-    fn new_scene_accel(dev: ichor.gpu.Device, meshes: [ichor.gpu.Accel], instances: ichor.gpu.Buffer, most: u32) -> ichor.gpu.Accel fails { ichor.gpu.GpuError } {
+    fn new_scene_accel(dev: ichor.gpu.Device, meshes: [ichor.gpu.Accel], instances: ichor.gpu.Buffer, groups: ichor.gpu.Buffer, most: u32) -> ichor.gpu.Accel fails { ichor.gpu.GpuError } {
         let pool = Mtl.pool_push()
         defer Mtl.pool_pop(pool)
         let list = Mtl.new(Mtl.c_array())

@@ -25,7 +25,7 @@ priv const SHRUNK_SIZE: u32 = 1000150000
     /// Geometries of a mesh.
     count: u32 = 0
     /// For a scene: the instances as they come, as Vulkan takes them, the addresses of the meshes, and the shader between them.
-    placements: u64 = 0, rows: u64 = 0, meshes: u64 = 0, pipeline: u64 = 0
+    placements: u64 = 0, groups: u64 = 0, rows: u64 = 0, meshes: u64 = 0, pipeline: u64 = 0
     /// What goes with it: buffers, each as the address of its `Held`, and memory for a plan.
     holds: [u64; 3] = [0; 3], plan: u64 = 0
 }
@@ -34,14 +34,16 @@ priv const SHRUNK_SIZE: u32 = 1000150000
 pub const PLACE_INSTANCES: str = """
     struct Placement { float x[3], y[3], z[3], at[3]; uint options, mask, offset, mesh; };
     struct Row { float m[12]; uint index_and_mask, options; uint2 mesh; };
-    struct Constants { Placement* placements; Row* rows; uint2* meshes; uint count, pad; };
+    struct Constants { Placement* placements; Row* rows; uint2* meshes; uint* groups; uint count, pad; };
     [[vk::push_constant]] ConstantBuffer<Constants> constants;
     [shader("compute")] [numthreads(64, 1, 1)] void place_instances(uint3 id : SV_DispatchThreadID) {
         if (id.x >= constants.count) return;
         Placement p = constants.placements[id.x];
         Row r;
         for (int i = 0; i < 3; i++) { r.m[i * 4] = p.x[i]; r.m[i * 4 + 1] = p.y[i]; r.m[i * 4 + 2] = p.z[i]; r.m[i * 4 + 3] = p.at[i]; }
-        r.index_and_mask = id.x | (p.mask << 24);
+        // Ray queries get the first geometry directly in the 24-bit custom
+        // index. Larger groups still use the full table in slang/trace.h.
+        r.index_and_mask = min(constants.groups[id.x], 0xffffffu) | (p.mask << 24);
         // Triangles count from both sides.
         r.options = (p.options | 1u) << 24;
         r.mesh = constants.meshes[p.mesh];

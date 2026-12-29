@@ -164,7 +164,7 @@ fn World.make_room(mut w: World, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu } 
         made.push(placements)
         let copies = ichor.gpu.Gpu.new_buffer(dev, words * 4 * FRAMES_ON_THEIR_WAY, .Shared)?
         made.push(copies)
-        let accel = ichor.gpu.Gpu.new_scene_accel(dev, w.structures, placements, structures)?
+        let accel = ichor.gpu.Gpu.new_scene_accel(dev, w.structures, placements, groups, structures)?
         (new, facets, before, groups, placements, copies, accel)
     } catch {
         ichor.gpu.GpuError { what, lost, found } => {
