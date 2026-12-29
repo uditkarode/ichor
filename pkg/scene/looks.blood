@@ -1,10 +1,11 @@
-/// Brings the materials of files from elsewhere to what this engine has, and hides meshes that are only there for tools and physics.
+/// Brings what a file says about its materials to what this engine has. It goes by what is written, and never by what a picture shows.
 namespace ichor.scene
 
-/// From this share on something without a picture is there, and below it, it is glass.
-priv const THERE: f64 = 0.99
+/// A white picture of one pixel, as a TGA file. Shaders read out of the picture of a material how much of it is there, so what is
+/// see-through without one gets this.
+priv const WHITE: [u8; 22] = [0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 8, 255, 255, 255, 255]
 
-fn Opened.plain_materials(mut o: Opened) needs { std.sys.Fs } {
+fn Opened.plain_materials(mut o: Opened, path: str) fails { BadFile } {
     for i in 0..o.g.materials.len() {
         let m = o.g.materials[i].clone()
         if m.extensions is .Some(e) { if e.unlit is .Some(_) {
@@ -15,154 +16,109 @@ fn Opened.plain_materials(mut o: Opened) needs { std.sys.Fs } {
             more.specular = .Some(GSpecular { factor: 0.0 })
             m.extensions = .Some(more)
         } }
-        o.settle_glass(mut m)
-        o.settle_alpha(mut m)
+        settle_glass(mut m, path, i)?
+        o.settle_alpha(mut m, path, i)?
         o.g.materials[i] = m
     }
 }
 
-/// Has light go through a material as a whole or not at all, where a file has pictures of that. It goes through no metal.
-fn Opened.settle_glass(mut o: Opened, mut m: GMaterial) needs { std.sys.Fs } {
-    let .Some(e) = m.extensions.clone() else { return }
-    let .Some(t) = e.transmission.clone() else { return }
-    let through = t.factor.to_f32()
-    if through > 0.0 && t.texture is .Some(r) { through *= o.share_of(r, 0) }
-    if through > 0.0 && m.metal_rough is .Some(p) { through *= 1.0 - p.metallic.to_f32() * (if p.texture is .Some(r) { o.share_of(r, 2) } else { 1.0 }) }
-    e.transmission = if through >= 0.5 { .Some(GTransmission { factor: 1.0 }) } else { .None }
+/// What a message calls a material, by its name or its place in the file.
+priv fn called(m: GMaterial, i: u64) -> str { if m.name != "" { "its material \"${m.name}\"" } else { "its material $i, which has no name," } }
+
+/// Whether light goes through a material as through glass.
+priv fn is_glass(m: GMaterial) -> bool {
+    if m.extensions is .Some(e) { if e.transmission is .Some(t) { return t.factor > 0.0 } }
+    false
+}
+
+/// Has light go through a material as a whole or not at all. A share of it means nothing here, so whoever knows the material has to say
+/// which of both it is.
+priv fn settle_glass(mut m: GMaterial, path: str, i: u64) fails { BadFile } {
+    let told = matter_of(m) == .Glass
+    if !told && !is_glass(m) { return }
+    let e = m.extensions.clone() ?? no_extensions()
+    if !told {
+        let t = e.transmission.clone() ?? GTransmission {}
+        let p = m.metal_rough.clone() ?? GMetalRough {}
+        // No light goes through metal.
+        if e.spec_gloss is .None && p.metallic >= 1.0 && p.texture is .None {
+            e.transmission = .None
+            m.extensions = .Some(e)
+            return
+        }
+        let share = if t.texture is .Some(_) { "as much light through as a picture says" } else if t.factor < 1.0 { "${percent(t.factor)} of the light through" } else if e.spec_gloss is .None && p.metallic > 0.0 { "light through where it is no metal" } else { "" }
+        if share != "" { fail BadFile { path: path.clone(), why: "${called(m, i)} lets $share, and here all of it goes through glass and none through anything else. Say is: \"glass\" for it if one looks through it, and alpha: \"opaque\" if not, in the materials of the model" } }
+    }
+    e.transmission = .Some(GTransmission { factor: 1.0 })
     m.extensions = .Some(e)
 }
 
-/// How much of a channel a picture has on average, from 0 to 1, and 0 for one that can't be read here.
-fn Opened.share_of(o: Opened, r: GTextureRef, channel: u64) -> f32 needs { std.sys.Fs } {
-    let .Some(texture) = o.g.textures.get_view(r.index) else { return 0.0 }
-    let .Some(i) = picture_of(texture) else { return 0.0 }
-    if i >= o.pictures.len() || (o.pictures[i].is_dds() ?? true) { return 0.0 }
-    let .Some(p) = (try o.pictures[i].read()).ok() else { return 0.0 }
-    let (sum, count) = (0u64, p.pixels.len() / 4)
-    for k in 0..count { sum += p.pixels[k * 4 + channel].to_u64() }
-    sum.to_f32() / 255.0 / std.num.max(count, 1).to_f32()
+priv fn percent(share: f64) -> str { "${std.f64.round(share * 100.0).to_i64()} %" }
+
+priv fn no_extensions() -> GMaterialExtensions { GMaterialExtensions { spec_gloss: .None, transmission: .None, specular: .None, volume: .None, index: .None, thin: .None, coat: .None, strength: .None } }
+
+/// The color of a material with its alpha, and its picture.
+priv fn color_of(m: GMaterial) -> (math.Vec3, f64, Option<GTextureRef>) {
+    let alpha: fn(Vec<f64>) -> f64 = { v => if v.len() > 3 { std.f64.clamp(v[3], 0.0, 1.0) } else { 1.0 } }
+    if m.extensions is .Some(e) { if e.spec_gloss is .Some(p) { return (vec3_or(p.diffuse, math.Vec3.ONE), alpha(p.diffuse), p.diffuse_texture.clone()) } }
+    let p = m.metal_rough.clone() ?? GMetalRough {}
+    (vec3_or(p.base, math.Vec3.ONE), alpha(p.base), p.base_texture)
 }
 
 /// Decides how a material that is not all there is drawn.
-fn Opened.settle_alpha(mut o: Opened, mut m: GMaterial) needs { std.sys.Fs } {
-    if m.alpha_mode != "BLEND" && m.alpha_mode != "MASK" { return }
-    let much: f64 = 1.0
-    let picture: Option<GTextureRef> = .None
-    if m.metal_rough is .Some(p) {
-        if p.base.len() > 3 { much = p.base[3] }
-        picture = p.base_texture.clone()
-    }
-    if m.extensions is .Some(e) {
-        if e.spec_gloss is .Some(p) {
-            if p.diffuse.len() > 3 { much = p.diffuse[3] }
-            picture = p.diffuse_texture.clone()
-        }
-        // Light goes through it already.
-        if e.transmission is .Some(t) { if t.factor > 0.0 { m.alpha_mode = "OPAQUE"; return } }
-    }
-    let .Some(r) = picture else {
-        if m.alpha_mode == "MASK" || much >= THERE { m.alpha_mode = "OPAQUE" } else { become_glass(mut m, much.to_f32()) }
+fn Opened.settle_alpha(mut o: Opened, mut m: GMaterial, path: str, i: u64) fails { BadFile } {
+    let blends = m.alpha_mode == "BLEND"
+    if m.alpha_mode == "OPAQUE" { return }
+    if !blends && m.alpha_mode != "MASK" { fail BadFile { path: path.clone(), why: "${called(m, i)} has the alphaMode \"${m.alpha_mode}\", and glTF has OPAQUE, MASK and BLEND" } }
+    let (color, much, picture) = color_of(m)
+    if is_glass(m) {
+        if !blends { fail BadFile { path: path.clone(), why: "${called(m, i)} is glass with holes, which can't be shown. Say alpha: \"opaque\" for it, or that it is no glass, in the materials of the model" } }
+        o.tint(mut m, color, much, picture)
+        m.alpha_mode = "OPAQUE"
         return
     }
-    if m.alpha_mode == "MASK" {
-        if much > 0.0 { m.cutoff = m.cutoff / much }
-        return
+    if picture is .None {
+        if if blends { much >= 1.0 } else { much >= m.cutoff } { m.alpha_mode = "OPAQUE"; return }
+        let r = leading(m) ?? GTextureRef { index: 0 }
+        r.index = o.add_picture(TextureFile { path: "white", srgb: true, held: WHITE.to_vec() })
+        show_picture(mut m, r)
     }
-    let .Some(texture) = o.g.textures.get_view(r.index) else { return }
-    let .Some(i) = picture_of(texture) else { return }
-    if i >= o.pictures.len() { return }
-    let .Some(kind) = o.alpha_in(i) else { return }
-    match kind {
-        .Full if much >= THERE => m.alpha_mode = "OPAQUE"
-        .Holes if much >= THERE => {
-            m.alpha_mode = "MASK"
-            m.cutoff = 0.5
-        }
-        .Shares { mean } if matter_of(m) == .Glass => {
-            show_nothing(mut m)
-            become_glass(mut m, mean * much.to_f32())
-        }
-        _ if much < THERE => {
-            let own = o.pictures[i].clone()
-            let least = std.f64.round(std.f64.clamp(much, 0.0, 1.0) * 255.0).to_u8()
-            let fainter = TextureFile { path: own.path.clone(), srgb: true, sources: [own], channels: [Channel { source: .Some(0) }, Channel { source: .Some(0), channel: 1 }, Channel { source: .Some(0), channel: 2 }, Channel { source: .Some(0), channel: 3, much: least }] }
-            show_picture(mut m, o.add_picture(fainter))
-        }
-        _ => {}
-    }
+    // The alpha of the picture is multiplied with this for what blends, and has to be more than this for what has holes.
+    m.cutoff = if blends { much } else { m.cutoff / std.f64.max(much, 1.0e-6) }
 }
 
-/// What the alpha of a picture says, or nothing for one that only the graphics card reads.
-fn Opened.alpha_in(o: Opened, picture: u64) -> Option<Alpha> needs { std.sys.Fs } {
-    let f = o.pictures[picture]
-    if f.is_dds() ?? true { return .None }
-    let bytes = (try f.bytes()).ok() ?? { return .None }
-    // JPEG files have no alpha.
-    if bytes.len() > 2 && bytes[0] == 0xFF && bytes[1] == 0xD8 { return .Some(.Full) }
-    let .Some(p) = (try f.read_from(bytes)).ok() else { return .None }
-    .Some(alpha_of(p))
-}
-
-/// Takes the picture for the color of a material away.
-priv fn show_nothing(mut m: GMaterial) {
-    let p = m.metal_rough.clone() ?? GMetalRough {}
-    p.base_texture = .None
-    m.metal_rough = .Some(p)
-}
-
-/// Has a material show another picture as its color.
-priv fn show_picture(mut m: GMaterial, texture: u64) {
+/// Colors glass with what a color that covers a share `much` of what is behind it leaves of white light.
+fn Opened.tint(mut o: Opened, mut m: GMaterial, color: math.Vec3, much: f64, picture: Option<GTextureRef>) {
+    let own: Option<u64> = if picture is .Some(r) { picture_of(o.g.textures[r.index]) } else { .None }
+    let color = if own is .Some(p) {
+        let r = picture ?? GTextureRef { index: 0 }
+        r.index = o.add_picture(TextureFile { path: o.pictures[p].path.clone(), srgb: true, sources: [o.pictures[p].clone()], over: .Some(Over { color, much: much.to_f32() }) })
+        show_picture(mut m, r)
+        math.Vec3.ONE
+    } else { math.Vec3.ONE.lerp(color, much.to_f32()) }
+    let four: Vec<f64> = [color.x.to_f64(), color.y.to_f64(), color.z.to_f64(), 1.0]
     if m.extensions is .Some(e) { if e.spec_gloss is .Some(p) {
         let (gloss, more) = (p.clone(), e.clone())
-        gloss.diffuse_texture = .Some(GTextureRef { index: texture })
+        gloss.diffuse = four
         more.spec_gloss = .Some(gloss)
         m.extensions = .Some(more)
         return
     } }
     let p = m.metal_rough.clone() ?? GMetalRough {}
-    p.base_texture = .Some(GTextureRef { index: texture })
+    p.base = four
     m.metal_rough = .Some(p)
 }
 
-/// Turns a material that covers a share `much` of what is behind it into thin glass that is colored as much.
-priv fn become_glass(mut m: GMaterial, much: f32) {
-    m.alpha_mode = "OPAQUE"
+/// Has a material show another picture as its color.
+priv fn show_picture(mut m: GMaterial, r: GTextureRef) {
+    if m.extensions is .Some(e) { if e.spec_gloss is .Some(p) {
+        let (gloss, more) = (p.clone(), e.clone())
+        gloss.diffuse_texture = .Some(r.clone())
+        more.spec_gloss = .Some(gloss)
+        m.extensions = .Some(more)
+        return
+    } }
     let p = m.metal_rough.clone() ?? GMetalRough {}
-    let tint = math.Vec3.ONE.lerp(vec3_or(p.base, math.Vec3.ONE), std.f32.clamp(much, 0.0, 1.0))
-    p.base = [tint.x.to_f64(), tint.y.to_f64(), tint.z.to_f64(), 1.0]
-    p.metallic = 0.0
+    p.base_texture = .Some(r.clone())
     m.metal_rough = .Some(p)
-    let e = m.extensions.clone() ?? GMaterialExtensions { spec_gloss: .None, transmission: .None, specular: .None, volume: .None, index: .None, thin: .None, coat: .None, strength: .None }
-    e.spec_gloss = .None
-    e.transmission = .Some(GTransmission { factor: 1.0 })
-    m.extensions = .Some(e)
-}
-
-/// How the names of meshes begin and end that Unreal and Godot use for physics and paths, and that nobody is meant to see.
-priv const HELPER_STARTS: [str; 4] = ["ucx_", "ubx_", "ucp_", "usp_"]
-priv const HELPER_ENDS: [str; 5] = ["-colonly", "-convcolonly", "-occonly", "-navmesh", "-noimp"]
-
-/// The name of something without the level of detail at its end, and that level: `rock_LOD2` is level 2 of `rock_`.
-priv fn level_of(name: str) -> Option<(str, u64)> {
-    let low = std.text.ascii_lower_str(name)
-    let .Some(at) = (try low.rfind("lod")).ok() else { return .None }
-    let .Some(level) = (try std.text.parse_u64(low[at + 3..])).ok() else { return .None }
-    .Some((low[0..at].clone(), level))
-}
-
-/// Takes away meshes for physics, and the rough versions of things whose fine one is there.
-fn Opened.hide_helpers(mut o: Opened) {
-    let finest: Map<str, u64> = Map.new()
-    for n in o.g.nodes { if n.mesh is .Some(_) { if level_of(n.name) is .Some(l) { finest.insert(l.0.clone(), std.num.min(finest.lookup(l.0) ?? l.1, l.1)) } } }
-    let hidden: Vec<bool> = [false for _ in o.g.nodes]
-    let shown: u64 = 0
-    for i in 0..o.g.nodes.len() {
-        if o.g.nodes[i].mesh is .None { continue }
-        let name = std.text.ascii_lower_str(o.g.nodes[i].name)
-        hidden[i] = HELPER_STARTS.any(|x| name.starts_with(x)) || HELPER_ENDS.any(|x| name.ends_with(x))
-        if level_of(name) is .Some(l) { if (finest.lookup(l.0) ?? l.1) < l.1 { hidden[i] = true } }
-        if !hidden[i] { shown += 1 }
-    }
-    if shown == 0 { return }
-    for i in 0..hidden.len() { if hidden[i] { o.g.nodes[i].mesh = .None } }
 }

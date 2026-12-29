@@ -1,0 +1,86 @@
+/// Tries that what a file or a game says about a model arrives, and that what is missing or wrong in it is refused by its name.
+namespace ichor.scene
+
+/// The square of `write_square` with one material and a picture for its color, of which `m` says the rest.
+priv fn square_of(m: str, said: [Said]) -> Scene needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    write_square(("{\"normalTexture\":{\"index\":0}}", "{\"name\":\"it\",$m}"))?
+    load_model_as("a.gltf", said)?
+}
+
+/// Why that can't be read, or nothing.
+priv fn why_of(m: str, said: [Said]) -> str needs { std.sys.Fs } fails { std.sys.IoError } { try { let _ = square_of(m, said)?; "" } catch { BadFile { why, .. } => why, _ => ? } }
+
+priv const PICTURE: str = "\"baseColorTexture\":{\"index\":0}"
+
+test "how much of a surface is there goes by what is written" { provide { std.sys.MemFs } {
+    let seen = MATERIAL_BLEND | MATERIAL_CUTOUT | MATERIAL_GLASS
+    // The factor for alpha counts for what blends, and moves the edge of holes.
+    let blends = square_of("\"alphaMode\":\"BLEND\",\"pbrMetallicRoughness\":{$PICTURE,\"baseColorFactor\":[1,1,1,0.25]}", [])?.materials[0]
+    assert blends.flags & seen == MATERIAL_BLEND && blends.cutoff == 0.25
+    let holes = square_of("\"alphaMode\":\"MASK\",\"alphaCutoff\":0.4,\"pbrMetallicRoughness\":{$PICTURE,\"baseColorFactor\":[1,1,1,0.8]}", [])?.materials[0]
+    assert holes.flags & seen == MATERIAL_CUTOUT && holes.cutoff == 0.5
+    // Without a picture it is the same everywhere, and nobody makes glass of it.
+    let bare = square_of("\"alphaMode\":\"BLEND\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[1,1,1,0.25]}", [])?
+    assert bare.materials[0].flags & seen == MATERIAL_BLEND && bare.materials[0].cutoff == 0.25
+    let white = bare.textures[bare.materials[0].base_texture.to_u64()].read()?
+    assert white.w == 1 && white.pixels == [255u8, 255, 255, 255]
+    let gone = square_of("\"alphaMode\":\"MASK\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[1,1,1,0.25]}", [])?.materials[0]
+    assert gone.flags & seen == MATERIAL_CUTOUT && gone.cutoff > 1.0
+    for x in ["\"alphaMode\":\"BLEND\"", "\"alphaMode\":\"MASK\"", "\"pbrMetallicRoughness\":{$PICTURE,\"baseColorFactor\":[1,1,1,0.25]}"] { assert square_of(x, [])?.materials[0].flags & seen == 0 }
+    assert why_of("\"alphaMode\":\"blend\"", [])?.contains("material \"it\"") && why_of("\"alphaMode\":\"blend\"", [])?.contains("OPAQUE, MASK and BLEND")
+} }
+
+test "light goes through what says that it is glass, and a share of it is refused" { provide { std.sys.MemFs } {
+    let through: fn(str, str) -> str = { much, more => "\"pbrMetallicRoughness\":{\"metallicFactor\":0},\"extensions\":{\"KHR_materials_transmission\":{\"transmissionFactor\":$much$more}}" }
+    assert square_of(through("1", ""), [])?.materials[0].flags & MATERIAL_GLASS != 0
+    assert square_of(through("0", ""), [])?.materials[0].flags & MATERIAL_GLASS == 0
+    for x in [through("0.9", ""), through("1", ",\"transmissionTexture\":{\"index\":0}")] {
+        assert why_of(x, [])?.contains("material \"it\"") && why_of(x, [])?.contains("is: \"glass\"")
+        assert square_of("\"extras\":{\"is\":\"glass\"},$x", [])?.materials[0].flags & MATERIAL_GLASS != 0
+        assert square_of(x, [Said { name: "it", is: "glass" }])?.materials[0].flags & MATERIAL_GLASS != 0
+    }
+    // Metal lets nothing through, and a file that says no more is all metal.
+    assert square_of("\"extensions\":{\"KHR_materials_transmission\":{\"transmissionFactor\":1}}", [])?.materials[0].flags & MATERIAL_GLASS == 0
+    // A gray that covers a quarter leaves white light as it is but for an eighth.
+    let pane = square_of("\"alphaMode\":\"BLEND\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.5,0.5,0.5,0.25]}", [Said { name: "it", is: "glass" }])?.materials[0]
+    assert pane.flags & (MATERIAL_GLASS | MATERIAL_BLEND) == MATERIAL_GLASS && pane.base == math.Vec3.splat(0.875)
+    let pictured = square_of("\"alphaMode\":\"BLEND\",\"pbrMetallicRoughness\":{$PICTURE,\"baseColorFactor\":[0.5,0.5,0.5,0.25]}", [Said { name: "it", is: "glass" }])?
+    assert pictured.materials[0].base == math.Vec3.ONE && pictured.textures[pictured.materials[0].base_texture.to_u64()].over == .Some(Over { color: math.Vec3.splat(0.5), much: 0.25 })
+    assert why_of("\"alphaMode\":\"MASK\"", [Said { name: "it", is: "glass" }])?.contains("glass with holes")
+} }
+
+test "words and types in extras are checked by their names" { provide { std.sys.MemFs } {
+    for x in [
+        ("{\"is\":\"glas\"}", "is: \"glas\"", "curtain"), ("{\"shines\":\"always\"}", "shines: \"always\"", "night, dims"), ("{\"relief\":\"deep\"}", "relief: \"deep\"", "carved")
+        ("{\"is\":5}", "\"is\": 5", "a text"), ("{\"dust\":\"much\"}", "\"dust\": \"much\"", "a number"), ("{\"gloss\":\"a.png\"}", "\"gloss\"", "a picture"), ("[1]", "material \"it\"", "an object")
+    ] {
+        let why = why_of("\"extras\":${x.0}", [])?
+        assert why.contains(x.1) && why.contains(x.2) && why.contains("\"it\"")
+    }
+    assert why_not_node("\"extras\":{\"person\":true}")?.contains("node \"chair\" have \"person\": true, and that has to be a text")
+    // What other programs write there is theirs.
+    assert why_of("\"extras\":{\"author\":[1,2],\"id\":7,\"is\":\"plain\"}", [])? == ""
+} }
+
+/// Why the square can't be read when its node says something more, or nothing.
+priv fn why_not_node(more: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_square(("{\"mesh\":0}", "{\"name\":\"chair\",\"mesh\":0,$more}"))?
+    try { let _ = load_model("a.gltf")?; "" } catch { BadFile { why, .. } => why, _ => ? }
+}
+
+/// What a white light of the square is when a program of this name has written the file.
+priv fn light_by(program: str) -> math.Vec3 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, BadFile } {
+    write_square(("{\"buffers\"", "{\"asset\":{\"version\":\"2.0\",\"generator\":\"$program\"},\"buffers\""))?
+    std.sys.Fs.write("a.gltf", std.bytes.of_str(std.sys.Fs.read_text("a.gltf")?.replace("{\"normalTexture\"", "{\"emissiveFactor\":[1,1,1],\"normalTexture\"")))?
+    load_model("a.gltf")?.materials[0].emissive
+}
+
+test "the program that made a file changes nothing" { provide { std.sys.MemFs } { assert light_by("ichor tools/facts.py")? == light_by("Blender")? } }
+
+test "corners that a file paints black are black" { provide { std.sys.MemFs } {
+    // A list without a buffer is all zeros.
+    write_square(("\"TEXCOORD_0\":2", "\"TEXCOORD_0\":2,\"COLOR_0\":4"))?
+    std.sys.Fs.write("a.gltf", std.bytes.of_str(std.sys.Fs.read_text("a.gltf")?.replace("\"count\":6}]", "\"count\":6},{\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"}]")))?
+    let s = load_model("a.gltf")?
+    assert s.materials[s.meshes[0].material.to_u64()].base == math.Vec3.ZERO
+} }

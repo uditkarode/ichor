@@ -158,8 +158,6 @@ priv fn picture_of(t: GTexture) -> Option<u64> {
     cameras: Vec<GCamera> = []
     skins: Vec<GSkin> = []
     animations: Vec<GAnimation> = []
-    /// Whether other programs than the engine's tools have made it, so that its lamps are not made for the tint that all lamps get.
-    foreign: bool = false
 }
 
 /// Varnish from this roughness on is no mirror.
@@ -255,7 +253,8 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
         }
     }
     let shines = if m.extras is .Some(e) { e.shines.clone() } else { "" }
-    if shines == "" { out.emissive = if g.foreign { out.emissive.div(LAMP_TINT) } else { warm_light(out.emissive) } }
+    // All lamps get their tint later.
+    if shines == "" { out.emissive = out.emissive.div(LAMP_TINT) }
     if shines == "dims" { out.flags |= MATERIAL_SIGN }
     if shines == "runs" { out.flags |= MATERIAL_SIGN | MATERIAL_RUNS }
     if shines == "night" { out.flags |= MATERIAL_LANTERN } else { out.emissive = out.emissive.scale(lamp_gain(out.matter == .Lamp, out.emissive_texture != NO_TEXTURE)) }
@@ -767,7 +766,9 @@ test "a light says when it shines, and signs are less bright than lamps" {
     assert m[1].flags & MATERIAL_SIGN != 0 && m[1].flags & MATERIAL_LANTERN == 0 && m[1].flags & MATERIAL_RUNS == 0
     assert m[4].flags & MATERIAL_SIGN != 0 && m[4].flags & MATERIAL_RUNS != 0
     assert m[0].emissive == math.Vec3.new(2.0, 1.0, 0.5)
-    assert m[1].emissive == m[0].emissive.scale(LAMP_GAIN) && m[3].emissive == m[1].emissive && m[2].emissive == m[0].emissive
+    // The tint that all lamps get later is taken out of what shines always.
+    let always = m[0].emissive.div(LAMP_TINT)
+    assert m[1].emissive == m[0].emissive.scale(LAMP_GAIN) && m[2].emissive == always && m[3].emissive == always.scale(LAMP_GAIN)
 }
 
 test "dull varnish is a plain surface" {

@@ -54,6 +54,7 @@ pub const BEAM_SHIFT: u32 = 20
 
 @derive(Copy) pub struct Material {
     pub base: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    /// What alpha has to be more than where there are holes, or what it is multiplied with where something blends.
     pub cutoff: f32 = 0.5
     /// Reflectance at normal incidence, or see `MATERIAL_METAL_ROUGH`.
     pub specular: math.Vec3 = math.Vec3 { x: 0.04, y: 0.04, z: 0.04 }
@@ -134,7 +135,12 @@ pub struct TextureFile {
     /// The pictures that this one is mixed from, and where each of its four channels comes from. The path is that of the first.
     pub sources: Vec<TextureFile> = []
     pub channels: Vec<Channel> = []
+    /// For glass: how the first of `sources` colors what is behind it.
+    pub over: Option<Over> = .None
 }
+
+/// The color that a picture is multiplied with, and its alpha, before what it leaves of white light is worked out.
+@derive(Copy, Eq) pub struct Over { pub color: math.Vec3, pub much: f32 }
 
 /// A channel of a picture that is mixed from others.
 @derive(Copy, Eq) pub struct Channel {
@@ -157,7 +163,7 @@ pub fn TextureFile.paths(f: TextureFile) -> Vec<str> {
 }
 
 fn TextureFile.same(f: TextureFile, o: TextureFile) -> bool {
-    if f.srgb != o.srgb || f.at != o.at || f.size != o.size || f.path != o.path || f.channels != o.channels || f.sources.len() != o.sources.len() || f.held != o.held { return false }
+    if f.srgb != o.srgb || f.at != o.at || f.size != o.size || f.path != o.path || f.channels != o.channels || f.over != o.over || f.sources.len() != o.sources.len() || f.held != o.held { return false }
     for i in 0..f.sources.len() { if !f.sources[i].same(o.sources[i]) { return false } }
     true
 }

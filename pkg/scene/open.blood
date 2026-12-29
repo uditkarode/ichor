@@ -56,23 +56,51 @@ priv fn unread_in(required: [str]) -> Option<str> {
     .None
 }
 
-/// The text of a file as JSON. Programs may write whatever they like into `extras`, so a file whose extras have other types than
-/// those of `ichor` is read without them.
+/// The text of a file as JSON.
 priv fn parsed(path: str, text: [u8]) -> GFile fails { BadFile } {
     let text = if text.len() > 3 && text[0] == 0xEF && text[1] == 0xBB && text[2] == 0xBF { text[3..] } else { text }
     if (try std.json.decode_bytes<GFile>(text)).ok() is .Some(g) { if g.asset.version.starts_with("2") { return g } }
     let .Some(whole) = (try std.json.Value.parse_bytes(text)).ok() else { fail BadFile { path: path.clone(), why: "it is not valid glTF" } }
     if whole.get_view("asset") is .Some(a) { if a.get_view("version") is .Some(.Str { value }) { if !value.starts_with("2") { fail BadFile { path: path.clone(), why: "it is glTF $value, and only glTF 2.0 can be read" } } } }
-    try { std.json.decode<GFile>(without_extras(whole))? } catch { std.json.Bad { .. } => fail BadFile { path: path.clone(), why: "it is not valid glTF" } }
+    fail BadFile { path: path.clone(), why: wrong_extras(whole) ?? "it is not valid glTF" }
 }
 
-/// The text of a value without the members called `extras` in it.
-priv fn without_extras(v: std.json.Value) -> str {
-    match v {
-        .List { .. } => "[${std.text.join([if v.at_view(i) is .Some(x) { without_extras(x) } else { "null" } for i in 0..v.len()], ",")}]"
-        .Object { keys, values } => "{${std.text.join(["${std.json.encode(keys[i])}:${without_extras(values[i])}" for i in 0..keys.len() if keys[i] != "extras"], ",")}}"
-        _ => v.encode()
+/// The lists of a file whose things say something in `extras` that is read here, and what one of each is called.
+priv const TOLD_IN: [(str, str); 5] = [("nodes", "node"), ("materials", "material"), ("scenes", "scene"), ("skins", "skin"), ("animations", "clip")]
+/// A value of each type that a field in `extras` can have, and what the type is called.
+priv const TYPES: [(str, str); 5] = [("0.5", "a number"), ("\"\"", "a text"), ("true", "true or false"), ("{\"index\":0}", "a picture, as in {\"index\": 0}"), ("[]", "a list")]
+
+/// Whether the engine can read these `extras` of something in a list.
+priv fn fits(list: str, extras: str) -> bool {
+    match list {
+        "nodes" => (try std.json.decode<GNodeExtras>(extras)).ok() is .Some(_)
+        "materials" => (try std.json.decode<GMaterialExtras>(extras)).ok() is .Some(_)
+        "scenes" => (try std.json.decode<GSceneExtras>(extras)).ok() is .Some(_)
+        "skins" => (try std.json.decode<GFit>(extras)).ok() is .Some(_)
+        _ => (try std.json.decode<GClipExtras>(extras)).ok() is .Some(_)
     }
+}
+
+/// The first field in the `extras` of a file that is read here and holds something of another type.
+priv fn wrong_extras(file: std.json.Value) -> Option<str> {
+    for x in TOLD_IN {
+        let .Some(all) = file.get_view(x.0) else { continue }
+        for i in 0..all.len() {
+            let .Some(one) = all.at_view(i) else { continue }
+            let .Some(extras) = one.get_view("extras") else { continue }
+            let name = if one.get_view("name") is .Some(.Str { value }) { "\"$value\"" } else { "$i" }
+            match extras {
+                .Object { keys, values } => for k in 0..keys.len() {
+                    let field = std.json.encode(keys[k])
+                    let said = values[k].encode()
+                    if fits(x.0, "{$field:$said}") { continue }
+                    for t in TYPES { if fits(x.0, "{$field:${t.0}}") { return .Some("the extras of its ${x.1} $name have $field: ${if said.len() > 60 { "${said[0..said.floor_char_boundary(60)]}..." } else { said }}, and that has to be ${t.1}") } }
+                }
+                _ => return .Some("the extras of its ${x.1} $name have to be an object, as in {\"is\": \"wall\"}")
+            }
+        }
+    }
+    .None
 }
 
 /// Opens a `.gltf` or `.glb` file. `said` is what a game says about its materials.

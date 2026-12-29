@@ -253,7 +253,7 @@ priv fn listed(corners: [u32], mode: u64) -> Vec<u32> {
 }
 
 /// Checks a primitive and returns it in the plain form, as several ones when the colors of its corners need that.
-fn Opened.plain_parts(mut o: Opened, p: GPrimitive, path: str, ours: bool) -> Vec<GPrimitive> fails { BadFile } {
+fn Opened.plain_parts(mut o: Opened, p: GPrimitive, path: str) -> Vec<GPrimitive> fails { BadFile } {
     let position = p.attributes.position
     if !o.has(position, 3) { fail BadFile { path: path.clone(), why: "its corners are not all there" } }
     o.settle(position, 3, false)
@@ -298,7 +298,7 @@ fn Opened.plain_parts(mut o: Opened, p: GPrimitive, path: str, ours: bool) -> Ve
         corners = [x.to_u32() for x in o.read(i, 1)]
         if corners.any(|c| c.to_u64() >= count) { fail BadFile { path: path.clone(), why: "its triangles name corners that it does not have" } }
     }
-    let tints = if ours { [] } else { o.tints_of(a.color, count) }
+    let tints = o.tints_of(a.color, count)
     if p.mode == 4 && a.normal is .Some(_) && shift is .None && tints.len() == 0 && (p.indices is .None || o.g.accessors[p.indices ?? 0].sparse is .None) && std.num.max(corners.len(), count) >= 3 { return [GPrimitive { attributes: a, ..p.clone() }] }
 
     if p.indices is .None { corners = [i.to_u32() for i in 0..count] }
@@ -382,8 +382,6 @@ fn Opened.plain_clips(mut o: Opened, path: str) fails { BadFile } {
 
 /// Checks a file and brings all of it into the plain form.
 fn Opened.make_plain(mut o: Opened, path: str) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
-    let ours = o.g.asset.generator.starts_with("ichor ")
-    o.g.foreign = !ours
     o.check_nodes(path)?
     if o.g.scenes.len() == 0 {
         let below: Vec<bool> = std.Vec.filled(o.g.nodes.len(), false)
@@ -396,12 +394,11 @@ fn Opened.make_plain(mut o: Opened, path: str) needs { std.sys.Fs } fails { std.
         if r.index >= o.g.textures.len() || (picture_of(o.g.textures[r.index]) ?? std.u64.MAX) >= o.pictures.len() { fail BadFile { path: path.clone(), why: "it names a picture that it does not have" } }
     } }
     o.plain_clips(path)?
-    if !ours { o.plain_materials() }
+    o.plain_materials(path)?
     for m in 0..o.g.meshes.len() {
         let parts: Vec<GPrimitive> = []
         // Lines and points come before triangles in the list of modes.
-        for p in o.g.meshes[m].primitives.clone() { if p.mode >= 4 && p.mode <= 6 { parts.append_move(o.plain_parts(p, path, ours)?) } }
+        for p in o.g.meshes[m].primitives.clone() { if p.mode >= 4 && p.mode <= 6 { parts.append_move(o.plain_parts(p, path)?) } }
         o.g.meshes[m].primitives = parts
     }
-    if !ours { o.hide_helpers() }
 }

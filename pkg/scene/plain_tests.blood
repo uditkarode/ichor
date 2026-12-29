@@ -116,10 +116,3 @@ test "a bone has the size of what is above it" {
     // Joint 7 is not in the list, and joints 0 and 1 change places.
     assert renumber([0x0007_0100], slot) == [0x0100_0001]
 }
-
-test "shapes for physics and rough versions of a thing are left out" {
-    let g = std.json.decode<GFile>("{\"meshes\":[{\"primitives\":[]}],\"nodes\":[{\"name\":\"rock_LOD0\",\"mesh\":0},{\"name\":\"rock_LOD1\",\"mesh\":0},{\"name\":\"UCX_rock\",\"mesh\":0},{\"name\":\"tree_LOD1\",\"mesh\":0},{\"name\":\"door-colonly\",\"mesh\":0}]}")?
-    let o = Opened { g }
-    o.hide_helpers()
-    assert [n.mesh is .Some(_) for n in o.g.nodes] == [true, false, false, true, false]
-}
