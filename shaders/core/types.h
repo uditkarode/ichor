@@ -24,7 +24,7 @@ struct Placement { packed_float3 x, y, z, at; };
 struct Placed { Placement place; uint options, mask, offset, structure; };
 
 // What a vertex of a figure is made from: a vertex of its rig, and up to four bones with their weights, a byte each.
-struct Bent { uint from_, joints, weights, first_bone; };
+struct Bent { uint from_, joints, weights; };
 
 // What a vertex that the wind moves is made from: see `ichor.scene.BLOWN_WORDS`.
 struct Blown {

@@ -29,7 +29,7 @@ float threads_open(FRAME, Hit h, Surface s, float3 to, INOUT(uint) rng) {
     float3 e1 = instance_point(i, float3(F.positions[v.y])) - p0, e2 = instance_point(i, float3(F.positions[v.z])) - p0;
     Vertex va = F.vertices[v.x], vb = F.vertices[v.y], vc = F.vertices[v.z];
     float2 way = warp_at(F, m, float2(va.u, va.v) * (1.0f - h.bary.x - h.bary.y) + float2(vb.u, vb.v) * h.bary.x + float2(vc.u, vc.v) * h.bary.y);
-    Bolt b = bolt_at(F, v, h.bary, e1, e2, s.smooth_, way);
+    Bolt b = bolt_at(F, h.instance, v, h.bary, e1, e2, s.smooth_, way);
     float3 along = normalize(to - s.smooth_ * up);
     // As far as the highest thread can throw a shadow.
     float far_ = t.deep / rise, open_ = 1.0f;

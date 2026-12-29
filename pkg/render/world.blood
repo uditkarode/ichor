@@ -68,7 +68,8 @@ pub struct World {
     pub first_figure: u32
     pub first_bent: u32
     pub bent_count: u32
-    /// For each vertex of a figure, what it is made from: see `ichor.scene.Scene.bent`.
+    /// The rig vertices from Scene.bent followed by a shift to the
+    /// original mesh for each part of a figure.
     pub bent: ichor.gpu.Buffer
     /// All bones as they are now, then as they were in the last frame.
     pub bones: ichor.gpu.Buffer
@@ -165,10 +166,13 @@ test "the level with the biggest refit need not have the biggest rebuild" {
     assert figure_room(levels) == (50, 35)
 }
 
+/// One level of a figure. Its destination, rig and bones can all start at different offsets.
+pub struct Bend { pub first: u32, pub count: u32, pub source: u32, pub first_bone: u32 }
+
 /// A figure with its levels as a range. `bones` are those that it should have, `was` those that its vertices were bent with
 /// last, unless it is `stale`, and `stood` is its place in the last frame. `pivots` are where its bones begin in the pose
 /// that its mesh was made in.
-priv struct Bender { levels: (u64, u64), first_bone: u32, pivots: Vec<math.Vec3>, bones: Vec<u32>, was: Vec<u32>, stale: bool = true, moved: bool = false, to_world: math.Transform, stood: math.Transform, shown: bool, own: Own = .No, level: u64 }
+priv struct Bender { levels: (u64, u64), source_shift: u32, first_bone: u32, pivots: Vec<math.Vec3>, bones: Vec<u32>, was: Vec<u32>, stale: bool = true, moved: bool = false, to_world: math.Transform, stood: math.Transform, shown: bool, own: Own = .No, level: u64 }
 
 /// What of a figure the camera's own rays miss, while light and mirrors meet it: nothing, its head for a camera in its eyes, or all of it.
 @derive(Copy, Eq, Show) pub enum Own { No, Head, Whole }
@@ -176,7 +180,7 @@ priv struct Bender { levels: (u64, u64), first_bone: u32, pivots: Vec<math.Vec3>
 /// What has to be bent for a frame: vertices of figures, as their first one and how many there are, meshes in the wind, and
 /// the structures around them, of which the one at `fresh` is built anew. `rested` are vertices of figures that moved in the
 /// last frame and rest now, and `held` are such vertices in the wind.
-pub struct Bending { pub vertices: Vec<(u32, u32)>, pub rested: Vec<(u32, u32)>, pub blown: Vec<ichor.scene.Blown>, pub held: Vec<(u32, u32)>, pub meshes: Vec<ichor.gpu.Accel>, pub fresh: u64, pub lights_move: bool }
+pub struct Bending { pub vertices: Vec<Bend>, pub rested: Vec<(u32, u32)>, pub blown: Vec<ichor.scene.Blown>, pub held: Vec<(u32, u32)>, pub meshes: Vec<ichor.gpu.Accel>, pub fresh: u64, pub lights_move: bool }
 
 /// Figures rest until a part of them has moved this far, in pixels of the picture. Four times as far when it is not in view.
 priv const UNSEEN_STEP: f32 = 0.2
@@ -526,7 +530,10 @@ pub fn World.settle_figures(mut w: World, c: Camera, aspect: f32, height: f32) -
             if due {
                 if w.figures[i].stale { w.figures[i].was = w.figures[i].bones.clone() }
                 w.figures[i].stale = false
-                if w.levels[level].bent.1 > 0 { out.vertices.push(w.levels[level].bent) }
+                let (start, count) = w.levels[level].bent
+                if count > 0 {
+                    out.vertices.push(Bend { first: start, count, source: start - w.figures[i].source_shift, first_bone: w.figures[i].first_bone })
+                }
                 for m in 0..w.levels[level].meshes.len() {
                     let off = farthest_step(w.figures[i].pivots, w.figures[i].bones, w.levels[level].built[m])
                     if off > worst {
@@ -978,6 +985,8 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     // Each figure has one structure for its solid parts and one for its hair. Parts that move as one piece share theirs with
     // all other figures of the same rig.
     let first_figure = order.len()
+    let bent_count = (s.bent.len() / ichor.scene.BENT_WORDS).to_u32()
+    let rest_shifts: Vec<u32> = []
     let levels: Vec<Level> = []
     let first_level_part = soft_parts.len()
     let level_of: Vec<u64> = []
@@ -1009,6 +1018,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
                 stiff.push((movers.len(), bone))
                 movers.push(Mover { now: math.Transform.IDENTITY, was: math.Transform.IDENTITY, mask: kind.mask(), shown: false, crown: s.rigs[r].parts[p].crown })
                 order.push(n)
+                rest_shifts.push(0)
             }
             // A figure whose head can be left out has structures of their own for the head and for the rest.
             let halves: u64 = if f.parted { 2 } else { 1 }
@@ -1022,6 +1032,10 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
                     let mesh = s.meshes[s.instances[n].mesh.to_u64()]
                     if kind_of(s, mesh) != k { continue }
                     order.push(n)
+                    // Every corner of this part has the same shift from its
+                    // original. Cloth and skin can find all three at once.
+                    let original = s.meshes[s.rigs[r].parts[p].mesh.to_u64()]
+                    rest_shifts.push(mesh.first_vertex - original.first_vertex)
                     movers.push(Mover { now: math.Transform.IDENTITY, was: math.Transform.IDENTITY, mask: k.mask(), shown: false, crown })
                     low = std.num.min(low, mesh.first_vertex - s.first_bent)
                     high = std.num.max(high, mesh.first_vertex - s.first_bent + mesh.vertices)
@@ -1035,8 +1049,11 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
             }
             levels.push(Level { movers: (first, movers.len()), stiff, bent: if high > low { (low, high - low) } else { (0, 0) }, meshes: [], built: [] })
         }
-        figures.push(Bender { levels: (first_level, levels.len()), first_bone: f.first_bone, pivots: [m.inverse().translation for m in s.rigs[r].skeleton.inverse_bind], bones: [], was: [], to_world: math.Transform.IDENTITY, stood: math.Transform.IDENTITY, shown: false, level: first_level })
+        figures.push(Bender { levels: (first_level, levels.len()), source_shift: f.source_shift, first_bone: f.first_bone, pivots: [m.inverse().translation for m in s.rigs[r].skeleton.inverse_bind], bones: [], was: [], to_world: math.Transform.IDENTITY, stood: math.Transform.IDENTITY, shown: false, level: first_level })
     }
+
+    assert rest_shifts.len() == order.len() - first_figure
+    s.bent.append_move(rest_shifts)
 
     // Models that there can be copies of have their parts after all instances, once for all copies.
     let molds: Vec<Mold> = []
@@ -1243,7 +1260,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         group_movers
         first_figure: first_figure.to_u32()
         first_bent: s.first_bent
-        bent_count: (s.bent.len() / ichor.scene.BENT_WORDS).to_u32()
+        bent_count
         bent: upload(dev, s.bent)?
         bones: ichor.gpu.Gpu.new_buffer(dev, bone_words * 4, .Private)?
         all_bones: [0 for _ in 0..bone_words]

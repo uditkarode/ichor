@@ -23,11 +23,12 @@ Turned bend(FRAME, Bent b, uint first_bone) {
     return r;
 }
 
-// `push.a` is the first vertex among those that bend.
+// The destination starts at push.a. Figures share the rig at push.b
+// and have their own bones at push.c.
 KERNEL_LINE(bend_figures) {
     uint i = push.a + px.x, at = F.first_bent + i;
-    Bent b = F.bent[i];
-    Turned now = bend(F, b, b.first_bone), was = bend(F, b, b.first_bone + F.bone_count);
+    Bent b = F.bent[push.b + px.x];
+    Turned now = bend(F, b, push.c), was = bend(F, b, push.c + F.bone_count);
     F.positions[at] = packed_float3(now.p);
     F.positions_before[i] = packed_float3(was.p);
     F.vertices[at].normal = pack_direction(normalize(now.n));

@@ -212,9 +212,12 @@ pub struct Scene {
     pub instances: Vec<Instance> = []
     pub rigs: Vec<Rig> = []
     pub figures: Vec<Figure> = []
-    /// `BENT_WORDS` for each vertex of the figures, whose first one is `first_bent`.
+    /// `BENT_WORDS` for each flexible vertex of a rig, shared by its figures.
     pub bent: Vec<u32> = []
+    priv rig_sources: Map<u32, u32> = Map.new()
+    /// The figures themselves have separate positions, starting here.
     pub first_bent: u32 = 0
+    priv bent_vertices: u32 = 0
     /// Bones of all figures together.
     pub bones: u32 = 0
     pub view: View = View {}

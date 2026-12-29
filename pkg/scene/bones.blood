@@ -4,9 +4,8 @@ namespace ichor.scene
 pub const NO_BONE: u32 = 0xffff_ffff
 /// Words for each bone in what `Skeleton.matrices` returns: the x, y and z axes and the translation.
 pub const BONE_WORDS: u64 = 12
-/// Words for each vertex of a figure in `Scene.bent`: the vertex that it copies, four bones, their weights, and the
-/// figure's first bone.
-pub const BENT_WORDS: u64 = 4
+/// Each entry in `Scene.bent` holds the source vertex, four joints and their weights.
+pub const BENT_WORDS: u64 = 3
 /// Clips are kept as this many poses a second.
 priv const CLIP_RATE: f32 = 30.0
 
@@ -60,6 +59,8 @@ priv const LEAST_STIFF: u64 = 10000
     pub rig: u32
     pub object: u32
     pub first_bone: u32
+    /// Subtract from a flexible vertex number relative to first_bent to index Scene.bent.
+    pub source_shift: u32
     pub first_instance: u32
     pub instances: u32
     /// Whether its head can be left out of the picture without the rest of it.
@@ -149,10 +150,14 @@ pub fn Skeleton.matrices(s: Skeleton, places: [math.Transform], mut out: Vec<u32
 /// Adds a figure of a rig, an object of its own with a copy of the vertices that bend. All figures have to come last in the scene.
 pub fn Scene.add_figure(mut s: Scene, rig: u32, name: str, dye: Option<Dye>) -> u32 {
     if s.figures.len() == 0 { s.first_bent = s.vertex_count().to_u32() }
-    assert s.vertex_count() == s.first_bent.to_u64() + s.bent.len() / BENT_WORDS
+    assert s.vertex_count() == s.first_bent.to_u64() + s.bent_vertices.to_u64()
     let object = s.objects.len().to_u32()
     s.objects.push(Object { name: name.clone(), bends: true })
     let r = rig.to_u64()
+    let known = s.rig_sources.lookup(rig)
+    let source = known ?? (s.bent.len() / BENT_WORDS).to_u32()
+    if known is .None { s.rig_sources.insert(rig, source) }
+    let source_shift = s.bent_vertices - source
     let first_instance = s.instances.len().to_u32()
     let dyed: Map<u32, u32> = Map.new()
     for p in 0..s.rigs[r].parts.len() {
@@ -163,10 +168,11 @@ pub fn Scene.add_figure(mut s: Scene, rig: u32, name: str, dye: Option<Dye>) -> 
             let at = from_.first_vertex.to_u64() + v
             for k in 0..3 { s.positions.push(s.positions[at * 3 + k]) }
             for k in 0..ATTRIBUTE_WORDS { s.attributes.push(s.attributes[at * ATTRIBUTE_WORDS + k]) }
-            s.bent.push(at.to_u32())
-            s.bent.push(s.rigs[r].parts[p].joints[v])
-            s.bent.push(s.rigs[r].parts[p].weights[v])
-            s.bent.push(s.bones)
+            if known is .None {
+                s.bent.push(at.to_u32())
+                s.bent.push(s.rigs[r].parts[p].joints[v])
+                s.bent.push(s.rigs[r].parts[p].weights[v])
+            }
         }
         let material = from_.material
         let hair = s.materials[material.to_u64()].strand_texture != NO_TEXTURE || s.materials[material.to_u64()].flags & MATERIAL_STRANDS != 0
@@ -182,9 +188,35 @@ pub fn Scene.add_figure(mut s: Scene, rig: u32, name: str, dye: Option<Dye>) -> 
         s.meshes.push(Mesh { first_vertex: first, material, ..from_ })
         s.instances.push(Instance { mesh: (s.meshes.len() - 1).to_u32(), object, to_world: math.Transform.IDENTITY })
     }
-    s.figures.push(Figure { rig, object, first_bone: s.bones, first_instance, instances: s.rigs[r].parts.len().to_u32() })
+    s.bent_vertices = s.vertex_count().to_u32() - s.first_bent
+    s.figures.push(Figure { rig, object, source_shift, first_bone: s.bones, first_instance, instances: s.rigs[r].parts.len().to_u32() })
     s.bones += s.rigs[r].skeleton.names.len().to_u32()
     (s.figures.len() - 1).to_u32()
+}
+
+test "figures share the joints and weights of their rig but have separate vertices and bones" {
+    let s = Scene.new()
+    let material = s.add_material("cloth", Material {})
+    let mesh = s.add_box(math.Vec3.ONE, material)
+    let n = s.meshes[mesh.to_u64()].vertices.to_u64()
+    for joint in 0..2u32 {
+        let skeleton = Skeleton { names: ["a", "b"], parents: [NO_BONE, 0], rest: [Pose {}, Pose {}] }
+        s.rigs.push(Rig { name: "rig", skeleton, parts: [RigPart { mesh, detail: 0, joints: std.Vec.filled(n, joint), weights: std.Vec.filled(n, 255u32) }] })
+    }
+    for rig in [0u32, 0, 1, 0, 1] {
+        let i = s.add_figure(rig, "copy", .None).to_u64()
+        let f = s.figures[i]
+        let m = s.meshes[s.instances[f.first_instance.to_u64()].mesh.to_u64()]
+        assert f.first_bone.to_u64() == 2 * i
+        assert m.first_vertex.to_u64() == s.first_bent.to_u64() + i * n
+        let first = (m.first_vertex - s.first_bent - f.source_shift).to_u64()
+        assert first == rig.to_u64() * n
+        for j in 0..n {
+            let at = (first + j) * BENT_WORDS
+            assert s.bent[at] == j.to_u32() && s.bent[at + 1] == rig && s.bent[at + 2] == 255
+        }
+    }
+    assert s.bent.len() == 2 * n * BENT_WORDS
 }
 
 test "a bone carries the bones and vertices that hang on it" {

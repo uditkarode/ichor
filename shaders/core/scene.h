@@ -121,10 +121,10 @@ float3 leaf_place(FRAME, Instance i, uint instance, uint3 v, float2 bary) {
 float pores_seen(float wide) { return saturate(1.5f - wide * PORES * 0.8f); }
 // The slope of pores and creases for a pixel `wide` meters wide. They belong to a place on a person in the pose in which they were modeled,
 // and move with it. `seen` is how much of the relief is large enough for the pixel.
-float3 fine_slope(FRAME, uint3 v, float2 bary, float3 e1, float3 e2, float wide, OUT(float) seen) {
+float3 fine_slope(FRAME, uint instance, uint3 v, float2 bary, float3 e1, float3 e2, float wide, OUT(float) seen) {
     seen = saturate(1.5f - wide * CREASES * 0.8f);
     if (seen <= 0.0f) return float3(0.0f);
-    if (v.x >= F.first_bent) v = uint3(F.bent[v.x - F.first_bent].from_, F.bent[v.y - F.first_bent].from_, F.bent[v.z - F.first_bent].from_);
+    if (v.x >= F.first_bent && v.x < F.first_blown) v -= F.rest_shifts[instance - F.first_figure];
     float3 p = F.positions[v.x], r1 = float3(F.positions[v.y]) - p, r2 = float3(F.positions[v.z]) - p;
     p += r1 * bary.x + r2 * bary.y;
     float3 slope = pores(p * PORES) * (PORE_SLOPE * pores_seen(wide)) + creases(p * CREASES) * (CREASE_SLOPE * seen);
@@ -144,9 +144,9 @@ float4 threads_at(TEXTURE t, float2 at, float2 dx, float2 dy, float lod) {
 }
 
 // Puts threads on a surface of cloth. `rest` becomes the mean square of the slopes that are too small for the pixel.
-void weave(FRAME, INOUT(Surface) s, uint3 v, float2 bary, float3 e1, float3 e2, float2 way, Footprint fp, OUT(float) rest) {
+void weave(FRAME, INOUT(Surface) s, uint instance, uint3 v, float2 bary, float3 e1, float3 e2, float2 way, Footprint fp, OUT(float) rest) {
     Threads t = threads_of(s.fabric);
-    Bolt b = bolt_at(F, v, bary, e1, e2, s.smooth_, way);
+    Bolt b = bolt_at(F, instance, v, bary, e1, e2, s.smooth_, way);
     s.warp = b.warp;
     s.warp_share = t.warp;
     rest = t.mean;
@@ -346,12 +346,12 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     if (s.fabric != NO_FABRIC) {
         float rest;
         s.n = n;
-        weave(F, s, v, h.bary, e1, e2, warp_at(F, m, at.uv), fp, rest);
+        weave(F, s, h.instance, v, h.bary, e1, e2, warp_at(F, m, at.uv), fp, rest);
         n = s.n;
         s.relief = min(s.relief + rest, 0.3f);
     } else if (skin > 0.5f && wet < 0.5f) {
         float seen;
-        n = normalize(n + fine_slope(F, v, h.bary, e1, e2, s.wide, seen));
+        n = normalize(n + fine_slope(F, h.instance, v, h.bary, e1, e2, s.wide, seen));
         rough = sqrt(sqrt(sq(sq(rough)) + sq(PORE_SLOPE * 0.1f) * (1.0f - pores_seen(s.wide)) + sq(CREASE_SLOPE * 0.4f) * (1.0f - seen)));
     }
     s.coat = m.coat;

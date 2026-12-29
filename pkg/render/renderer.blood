@@ -649,6 +649,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("Placement", "placements_before", w.before)
     b.buffer("uint", "copy_words", w.copies.words)
     b.buffer("Bent", "bent", w.bent)
+    b.buffer_from("uint", "rest_shifts", w.bent, w.bent_count.to_u64() * ichor.scene.BENT_WORDS * 4)
     b.buffer("Blown", "blown", w.blown)
     b.buffer("packed_float2", "cloth", w.cloth.places)
     b.buffer("Placement", "bones", w.bones)
@@ -1983,7 +1984,7 @@ priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending) needs { ichor.gpu.Gp
     let .Some(hold) = r.kernels.get_view("hold_still") else { return }
     let .Some(lights) = r.kernels.get_view("move_lights") else { return }
     let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "bend", r.steps.len())
-    for v in b.vertices { ichor.gpu.Gpu.dispatch(pass, figures, r.blocks, w.block, [v.0, 0, 0, 0], v.1, 1) }
+    for v in b.vertices { ichor.gpu.Gpu.dispatch(pass, figures, r.blocks, w.block, [v.first, v.source, v.first_bone, 0], v.count, 1) }
     for v in b.blown {
         if v.hips is .Some(p) {
             ichor.gpu.Gpu.dispatch(pass, breathe, r.blocks, w.block, [v.first, p.x.to_bits(), p.y.to_bits(), p.z.to_bits()], v.vertices, 1)

@@ -63,9 +63,9 @@ float2 warp_at(FRAME, Material m, float2 uv) {
 // A place on a bolt of cloth, across its warp and along it in meters, how that changes over the surface, and which ways across and along
 // are in the world. `n` is the side that is seen.
 struct Bolt { float2 at; float3 dx, dy, across, warp; };
-Bolt bolt_at(FRAME, uint3 v, float2 bary, float3 e1, float3 e2, float3 n, float2 way) {
+Bolt bolt_at(FRAME, uint instance, uint3 v, float2 bary, float3 e1, float3 e2, float3 n, float2 way) {
     if (v.x >= F.first_blown) v = uint3(F.blown[v.x - F.first_blown].from_, F.blown[v.y - F.first_blown].from_, F.blown[v.z - F.first_blown].from_);
-    else if (v.x >= F.first_bent) v = uint3(F.bent[v.x - F.first_bent].from_, F.bent[v.y - F.first_bent].from_, F.bent[v.z - F.first_bent].from_);
+    else if (v.x >= F.first_bent) v -= F.rest_shifts[instance - F.first_figure];
     v -= F.first_cloth;
     float2 at = float2(0.0f), d1 = float2(0.0f), d2 = float2(0.0f);
     if (max(v.x, max(v.y, v.z)) < F.cloth_count) {
