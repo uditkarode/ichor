@@ -1086,10 +1086,12 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         facets: ichor.gpu.Gpu.new_buffer(dev, facet_total.to_u64() * 16, .Private)?
         first_facet: upload(dev, first_facet)?
         facet_counts
-        aliases: ichor.gpu.Gpu.new_buffer(dev, light_count.to_u64() * 16, .Private)?
-        lamps: ichor.gpu.Gpu.new_buffer(dev, light_count.to_u64() * LAMP_WORDS * 4, .Private)?
+        // The number of whole lamps and contributing triangles is known
+        // only after build_lights has measured the emissive textures.
+        aliases: if light_count == 0 { ichor.gpu.Gpu.new_buffer(dev, 16, .Zeroed)? } else { ichor.gpu.Buffer {} }
+        lamps: if light_count == 0 { ichor.gpu.Gpu.new_buffer(dev, LAMP_WORDS * 4, .Zeroed)? } else { ichor.gpu.Buffer {} }
         lamp_spots: ichor.gpu.Gpu.new_buffer(dev, LAMPS_NEAR.to_u64() * LAMP_SPOT_WORDS * 4, .Private)?
-        lamp_parts: ichor.gpu.Gpu.new_buffer(dev, light_count.to_u64() * LAMP_PART_WORDS * 4, .Private)?
+        lamp_parts: if light_count == 0 { ichor.gpu.Gpu.new_buffer(dev, LAMP_PART_WORDS * 4, .Zeroed)? } else { ichor.gpu.Buffer {} }
         lamp_count: 0
         lamps_near: 0
         placements: placed
@@ -1169,14 +1171,19 @@ pub fn World.weigh_lights(mut w: World, dev: ichor.gpu.Device) needs { ichor.gpu
     }
     let list = group_lamps(words, power, w.bearers)
     for i in 0..n { if list.of[i].1 <= 0.0 { power[i] = 0.0 } }
-    let table = upload(dev, alias_table(power))?
-    copy_now(dev, table, w.aliases)?
-    ichor.gpu.Gpu.free_buffer(dev, table)
+    // The uploads themselves can stay on the card. No second buffer or
+    // wait for each table is needed before the next frame.
+    ichor.gpu.Gpu.free_buffer(dev, std.mem.replace(mut w.aliases, upload(dev, alias_table(power))?))
 
     let lamps = (list.lamps.len() / LAMP_WORDS).to_u32()
     w.lamp_count = std.num.min(lamps, LAMPS_AIMED_AT)
     w.lamps_near = std.num.min(lamps, LAMPS_NEAR)
-    if w.lamp_count == 0 { return }
+    if w.lamp_count == 0 {
+        // A black emissive texture can leave no whole lamps.
+        ichor.gpu.Gpu.free_buffer(dev, std.mem.replace(mut w.lamps, ichor.gpu.Gpu.new_buffer(dev, LAMP_WORDS * 4, .Zeroed)?))
+        ichor.gpu.Gpu.free_buffer(dev, std.mem.replace(mut w.lamp_parts, ichor.gpu.Gpu.new_buffer(dev, LAMP_PART_WORDS * 4, .Zeroed)?))
+        return
+    }
     if w.first_loose_light == w.light_count {
         w.lamp_radius = 0.0
         for i in 0..w.lamps_near.to_u64() {
@@ -1191,11 +1198,9 @@ pub fn World.weigh_lights(mut w: World, dev: ichor.gpu.Device) needs { ichor.gpu
         words[i * LIGHT_WORDS + 11] = list.of[i].0
         words[i * LIGHT_WORDS + 15] = list.of[i].1.to_bits()
     }
-    for (data, to) in [(words, w.lights), (list.lamps, w.lamps), (list.parts, w.lamp_parts)] {
-        let from_ = upload(dev, data)?
-        copy_now(dev, from_, to)?
-        ichor.gpu.Gpu.free_buffer(dev, from_)
-    }
+    ichor.gpu.Gpu.free_buffer(dev, std.mem.replace(mut w.lights, upload(dev, words)?))
+    ichor.gpu.Gpu.free_buffer(dev, std.mem.replace(mut w.lamps, upload(dev, list.lamps)?))
+    ichor.gpu.Gpu.free_buffer(dev, std.mem.replace(mut w.lamp_parts, upload(dev, list.parts)?))
 }
 
 /// Copies a whole buffer, and waits for that.
