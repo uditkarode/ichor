@@ -109,7 +109,7 @@ test "a game names a picture for each role" { provide { std.sys.MemFs } {
     let mirrors = dot_of(s, m.specular_texture)?
     assert mirrors[1] == 200 && mirrors[2] == 60 && m.roughness == 1.0 && m.specular.x == 1.0
     assert dot_of(s, m.normal_texture)? == [100u8, 200, 250, 255]
-    assert dot_of(s, m.emissive_texture)? == [5u8, 6, 7, 255] && m.emissive.x == m.emissive.y
+    assert dot_of(s, m.emissive_texture)? == [5u8, 6, 7, 255] && (m.emissive.y / m.emissive.x - LAMP_TINT.x / LAMP_TINT.y).abs() < 1.0e-5
     // Without a picture of its own, metal stays as the file has it.
     let rough = square_of(gray, [Said { name: "it", pictures: Pictures { rough: "p/rough.tga" } }])?
     assert rough.materials[0].specular.x == 0.25 && dot_of(rough, rough.materials[0].specular_texture)?[2] == 255
