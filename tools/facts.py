@@ -14,6 +14,7 @@ A line [NAME] begins the materials of the model with that name. Whatever is unkn
 
 For all words and what they mean: uv run tools/facts.py words
 """
+import difflib
 import json
 import os
 import re
@@ -25,22 +26,22 @@ ENGINE = HERE.parent / "pkg"
 
 # What a material can be, in `is` of its extras. pkg/scene/wear.blood reads these words.
 MATERIALS = {
-    "plain": "none of the others: neither weather nor wind does anything to it",
-    "leaves": "leaves, grass and flowers, which pass light on and move in the wind",
-    "trunk": "the bark of a tree, which sways",
+    "plain": "none of the others: neither weather nor wear shows on it",
+    "leaves": "leaves, grass and flowers, which pass light on",
+    "trunk": "the bark of a tree",
     "twigs": "thin branches",
     "wood": "wood without paint or varnish",
     "paint": "painted wood",
-    "wall": "walls of stone, brick and plaster",
-    "road": "where cars go",
-    "sidewalk": "where people walk along a road",
-    "curb": "the stones between a road and a sidewalk",
-    "ground": "squares and paths that are neither road nor sidewalk",
+    "wall": "stone, brick and plaster, which rain and soot leave their traces on",
+    "road": "where cars drive",
+    "sidewalk": "where people walk, squares and terraces too",
+    "curb": "the edge of a sidewalk",
+    "ground": "any other floor outside: a court, a path, gravel",
     "pane": "the glass of a window or a door between a room and the open, see-through or with a picture of the room behind it",
     "door": "the leaf of a door between a room and the open, whatever it is made of",
-    "glass": "all other glass, and what is drunk out of it",
+    "glass": "all other glass that one looks through, and what is drunk out of it",
     "curtain": "curtains and blinds",
-    "awning": "cloth that is stretched out and moves in the wind",
+    "awning": "cloth that is stretched over a frame",
 }
 # What a node can be, in `is` of its extras. The kinds after the first two are those that script/runtime/scenery.ts takes away.
 NODES = {
@@ -192,7 +193,8 @@ def tell(g, facts, file, source):
 def tell_all(g, facts, file, source):
     """The same for a file that has to have all of the names."""
     if missing := tell(g, facts, file, source):
-        refuse(f"{source} has names that are not in {file}: {', '.join(missing)}. Its materials are {', '.join(m['name'] for m in g['materials'])}")
+        names = sorted({m["name"] for m in g["materials"]})
+        refuse(f"{source} has names that are not in {file}: {', '.join(missing)}. Take them out, or name what the file has. Most like {missing[0]} are: {', '.join(difflib.get_close_matches(missing[0], names, 5, 0))}")
 
 
 def main(name, files):

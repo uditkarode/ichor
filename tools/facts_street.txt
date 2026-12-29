@@ -1,255 +1,255 @@
 # What the materials and nodes of assets/bistro/bistro.gltf are, for tools/facts.py.
-LMBR_0000002_Mesh is=plain
-LMBR_0000006_Beams is=plain like=wood
-LMBR_0000007_Fabric is=awning like=fabric
-LMBR_000000a_Concrete is=wall
-LMBR_000000b_Plaster is=wall like=plaster
-LMBR_0000010_concrete is=wall
-LMBR_0000011_blue_wood is=plain like=wood
-LMBR_0000014_concrete_plaster_grey_01 is=wall like=plaster
-LMBR_0000015_concrete_smooth_03 is=wall
-LMBR_0000017_concrete_grooved_02 is=wall
-LMBR_0000019_glass_dirty_01 is=glass like=glass
-LMBR_000001a_wood_painted_green_01 is=paint like=wood
-LMBR_000001b_roofing_shingle_grey_01 is=plain like=stone
-LMBR_000001c_metal_grain_01 is=plain like=metal
-LMBR_000001d_wood_brown_01 is=wood like=wood varnish=0.07
-LMBR_000001e_forge_windows_01 is=plain like=glass
-LMBR_000001f_concrete_smooth_02 is=wall
-LMBR_0000020_glass_clean_01 is=glass like=glass
-LMBR_0000021_metal_clean_01 is=plain like=metal
-LMBR_0000022_brick_small_red_01 is=wall like=brick
-LMBR_0000023_brick_large_white_01 is=wall like=brick
-LMBR_0000024_brick_large_beige_01 is=wall like=brick
-LMBR_0000026_wood_painted_grey_01 is=paint like=wood
-LMBR_0000027_curtains_01 is=curtain like=fabric
-LMBR_0000028_brick_small_red_02 is=wall like=brick
-LMBR_0000029_roofing_metal_01 is=plain like=metal
-LMBR_000002a_wood_painted_cian_01 is=paint like=wood
-LMBR_000002b_awning_fabric_cian is=awning like=fabric
-LMBR_000002c_awning_beams_10 is=plain like=wood
-LMBR_000002d_wood_painted_red_01 is=paint like=wood
-LMBR_000002f_bronze_01 is=plain like=metal
-LMBR_0000030_doors is=plain like=wood varnish=0.07
-LMBR_0000033_awning_fabric_red is=awning like=fabric
-LMBR_0000034_wood_painted_red_bright is=paint like=wood
-LMBR_0000035_books_covers is=plain like=wood
-LMBR_0000036_frosted_glass is=plain like=glass
-LMBR_0000037_edge_decals is=wall
-LMBR_0000038_room_interior is=plain like=plaster
-LMBR_0000039_roofing_shingle_03 is=plain like=stone
-LMBR_000003a_Brick_Large_blend_01 is=wall like=brick
-LMBR_000003b_Brick_Large_blend_02 is=wall like=brick
-LMBR_000003c_Concrete_smooth_blend_03 is=wall
-LMBR_000003d_Wood_painted_green_blend is=paint like=wood
-LMBR_000003f_concrete_white is=wall
-LMBR_0000040_black_metal is=plain like=metal
-LMBR_0000043_Concrete is=wall
-LMBR_0000044_Concrete_Smooth is=wall
-LMBR_0000045_Concrete_Striped is=wall
-LMBR_0000046_Metal is=plain like=metal
-LMBR_0000049_Concrete_Plaster is=wall like=plaster
-LMBR_000004a_Concrete_Smooth_03 is=wall
-LMBR_000004b_Concrete_Yellow is=wall
-LMBR_000004c_Concrete_Grooved_02 is=wall
-LMBR_000004d_Roofing_Shingle_03 is=plain like=stone
-LMBR_000004e_Wood_painted_02 is=paint like=wood
-LMBR_000004f_Wiindows_Curtains_01 is=curtain like=fabric
-LMBR_0000050_Glass_Dirty_01 is=glass like=glass
-LMBR_0000054_Trim_Cornice is=wall
-LMBR_0000055_Wood_Painted_Flat_Grey_01 is=paint like=wood
-LMBR_0000056_Roofing_Shingle_01 is=plain like=stone
-LMBR_0000057_Grain_Metal_01 is=plain like=metal
-LMBR_0000058_Wood_Polished_01 is=plain like=wood varnish=0.07
-LMBR_000005c_Forge_Metal is=plain like=metal
-LMBR_000005e_Concrete_02 is=wall
-LMBR_0000062_Metal_Pipe is=plain like=metal
-LMBR_0000063_Plastic_01 is=plain like=plastic
-LMBR_0000066_wood_painted_02 is=paint like=wood
-LMBR_0000069_glass_focus is=glass like=glass
-LMBR_000006b_bulb_light is=plain like=glass
-LMBR_000006c_bistro_main_door is=plain like=wood varnish=0.07
-LMBR_000006d_concrete_a is=wall
-LMBR_000006e_Glass_Exterior is=glass like=glass
-LMBR_000006f_Glass_Interior is=glass like=glass
-LMBR_0000070_concrete_grooved is=wall
-LMBR_0000071_wood_painted_03 is=paint like=wood
-LMBR_0000072_Painted_wood is=paint like=wood
-LMBR_0000074_Metal is=plain like=metal
-LMBR_0000082_Mesh is=plain
-LMBR_0000085_Mesh is=plain
-LMBR_0000088_NapkinHolder_01 is=plain like=metal
-LMBR_000008b_Paris_LiquorBottle_01_Caps is=plain like=glass
-LMBR_000008c_Paris_LiquorBottle_01_Labels is=plain like=glass
-LMBR_000008d_Paris_LiquorBottle_01_Glass_Wine is=plain like=glass
-LMBR_0000094_Mesh is=plain
-LMBR_0000097_mesh is=plain
-LMBR_000009a_mesh is=plain
-LMBR_000009d_mesh is=plain
-LMBR_000009e_Glass is=glass like=glass
-LMBR_00000a1_Mesh is=plain
-LMBR_00000a4_branches is=twigs like=wood
-LMBR_00000a5_leaf_a is=leaves like=grass
-LMBR_00000a6_leaf_b is=leaves like=grass
-LMBR_00000a9_Bark is=trunk like=wood
-LMBR_00000aa_Leaves is=leaves like=grass
-LMBR_00000ad_Trunk is=trunk like=wood
-LMBR_00000ae_Green_Leaves is=leaves like=grass
-LMBR_00000af_Orange_Leaves is=leaves like=grass
-LMBR_00000b0_Branches is=twigs like=wood
-LMBR_00000b2_Paris_flowers is=leaves like=grass
-LMBR_00000b3_Foliage is=leaves like=grass
-LMBR_00000b6_Mesh is=plain
-LMBR_00000b9_mesh is=plain
-LMBR_00000bc_mesh is=plain
-LMBR_00000bf_Mesh is=plain
-LMBR_00000c2_vespa is=plain like=metal
-LMBR_00000c3_headlight is=glass like=glass
-LMBR_00000c5_odometer_glass is=plain like=glass
-LMBR_00000c6_tire is=plain like=rubber
-LMBR_00000c7_wheel_rim is=plain like=metal
-LMBR_00000c9_paris_doormat_01 is=plain like=fabric
-LMBR_00000cb_glass_ornament is=plain like=glass
-LMBR_00000d7_ElectricBox_01 is=plain like=metal
-LMBR_00000da_Metal is=plain like=metal
-LMBR_00000db_Plastic_blue is=plain like=plastic
-LMBR_00000dc_Plastic_Dark is=plain like=plastic
-LMBR_00000dd_Plastic is=plain like=plastic
-LMBR_00000e1_glass is=glass like=glass
-LMBR_00000e3_metal is=plain like=metal
-LMBR_00000e6_mesh is=plain
-LMBR_00000e9_mesh is=plain
-LMBR_00000ec_Paris_LiquorBottle_01_Caps is=plain like=glass
-LMBR_00000ed_Paris_LiquorBottle_01_Labels is=plain like=glass
-LMBR_00000ee_Paris_LiquorBottle_01_Glass_Wine is=plain like=glass
-LMBR_00000ef_Paris_LiquorBottle_01_Glass is=plain like=glass
-LMBR_00000f0_Paris_LiquorBottle_02_Glass is=plain like=glass
-LMBR_00000f1_Paris_LiquorBottle_03_Glass is=plain like=glass
-LMBR_00000f2_Paris_LiquorBottle_04_Glass is=plain like=glass
-LMBR_00000f5_Metal_Worn_01 is=plain like=metal
-LMBR_00000fb_Glass is=glass like=glass
-LMBR_00000fc_Metal is=plain like=metal
-LMBR_00000fe_Label is=plain like=wood
-LMBR_0000103_Paris_Glass_01 is=glass like=glass
-LMBR_0000106_Ceramic is=plain like=ceramic
-LMBR_000010a_NapkinHolder_01 is=plain like=metal
-LMBR_000010d_Paris_LiquorBottle_01_Glass is=glass like=glass
-LMBR_0000110_chrome is=plain like=metal
-LMBR_0000114_Mesh is=plain
-LMBR_0000117_Mesh is=plain
-LMBR_000011a_paris_beer_tap_01 is=plain like=metal
-LMBR_000011d_Mesh is=plain
-LMBR_0000122_Glass is=glass like=glass
-LMBR_0000125_Metal_Worn_01 is=plain like=metal
-LMBR_0000126_Wood_01 is=wood like=wood
-LMBR_0000127_Plastic_01 is=plain like=plastic
-LMBR_000012b_Paris_Glass_Detailed_01 is=glass like=glass
-LMBR_000012c_Paris_Glass_Detailed_Foam_01 is=plain like=glass
-LMBR_000012d_Paris_Glass_Detailed_Liquid_01 is=plain like=glass
-LMBR_000012e_Paris_Glass_Detailed_02 is=glass like=glass
-LMBR_0000134_Paris_Table_cloth_01 is=plain like=wood
-LMBR_0000137_Rubber_Bar_Mat_01 is=plain like=rubber
-LMBR_0000138_Plastic_01 is=plain like=plastic
-LMBR_000013b_Mesh is=plain
-LMBR_000013e_Metal_Chrome_01 is=plain like=metal
-LMBR_0000142_Mesh is=plain
-LMBR_0000146_Metal_Chrome is=plain like=metal
-LMBR_0000147_Wood_Painted is=paint like=wood
-LMBR_0000148_Plastic_01 is=plain like=plastic
-LMBR_000014d_Glass is=glass like=glass
-LMBR_000014e_Metal is=plain like=metal
-LMBR_0000150_Labels is=plain like=wood
-LMBR_0000153_Metal_Base_01 is=plain like=metal
-LMBR_0000154_plants is=leaves like=grass
-LMBR_0000157_mesh is=plain
-LMBR_0000158_Metal_Bronze_01 is=plain like=metal
-LMBR_0000159_Light_Bulb is=plain like=glass
-LMBR_000015d_scarf is=plain like=fabric
-LMBR_0000160_Pavement_Cobblestone_01 is=ground like=stone
-LMBR_0000161_Pavement_Brick_01 is=ground like=brick
-LMBR_0000162_Paris_Curbstones_01 is=ground like=stone
-LMBR_0000163_Cobblestone_02_Wet is=ground like=stone
-LMBR_0000165_Ground_Wet_01 is=ground
-LMBR_0000167_Manhole_Cover is=ground like=metal
-LMBR_0000168_Cobblestone_Wet_Leaves is=ground like=stone
-LMBR_000016a_Cobble_01_Leaves is=ground like=stone
-LMBR_000016b_Cobblestone_Big_01 is=ground like=stone
-LMBR_000016c_Cobblestone_Small_01 is=ground like=stone
-LMBR_000016d_Pavement_Cobblestone_03 is=ground like=stone
-LMBR_000016e_bricks_red_small is=wall like=brick
-LMBR_000016f_concrete is=wall
-LMBR_0000172_Paris_Streetpivot is=plain like=metal
-LMBR_000017b_leaf is=leaves like=grass
-LMBR_000017d_Paris_flowers is=leaves like=grass
-LMBR_000017e_Foliage is=leaves like=grass
-LMBR_0000180_leaf is=leaves like=grass
-LMBR_0000181_stone is=plain like=stone
-LMBR_0000184_Paris_Wall_Light_Interior_01 is=lamp
-LMBR_0000185_Paris_Wall_Bulb_Light is=plain like=glass
-LMBR_0000188_metal is=plain like=metal
-LMBR_0000189_glass is=glass like=glass
-LMBR_000018a_chains is=plain like=metal
-LMBR_000018b_bulb is=lamp like=glass
-LMBR_000018c_support_bulb is=plain like=glass
-LMBR_000018f_pharmacy_cross is=plain glow=0.012,0.3,0.085
-LMBR_0000190_metal is=plain like=metal
-LMBR_0000191_book_store is=plain like=wood
-LMBR_0000193_ties_shop is=plain like=fabric
-LMBR_0000197_Paris_StringLights_01_Red_Color is=bulbs base=0.78,0.74,0.66 glow=0.1066667,0.0566667,0.0216667
-LMBR_0000198_Paris_StringLights_01_Blue_Color is=bulbs base=0.78,0.74,0.66 glow=0.1066667,0.0566667,0.0216667
-LMBR_0000199_Paris_StringLights_01_Green_Color is=bulbs base=0.78,0.74,0.66 glow=0.1066667,0.0566667,0.0216667
-LMBR_000019a_Paris_StringLights_01_Pink_Color is=bulbs base=0.78,0.74,0.66 glow=0.1066667,0.0566667,0.0216667
-LMBR_000019b_Paris_StringLights_01_Orange_Color is=bulbs base=0.78,0.74,0.66 glow=0.1066667,0.0566667,0.0216667
-LMBR_000019c_Paris_StringLights_01_Yellow_Color is=bulbs base=0.78,0.74,0.66 glow=0.1066667,0.0566667,0.0216667
-LMBR_000019f_Mesh is=plain
-LMBR_00001a2_Mesh is=plain
-LMBR_00001a5_Paris_Ceiling_Lamp is=lamp like=metal
-LMBR_00001aa_Metal is=plain like=metal
-LMBR_00001ad_Brushed_Metal is=plain like=metal
-LMBR_00001ae_Wood is=wood like=wood
-LMBR_00001af_Plaster is=wall like=plaster
-LMBR_00001b0_Floor_Tile_Hexagonal is=plain like=ceramic
-LMBR_00001b2_Glass is=glass like=glass
-LMBR_00001b3_Wooden_stuco is=wood like=wood
-LMBR_00001b4_Plaster_Red is=wall like=plaster
-LMBR_00001b5_Wood_painted_01 is=paint like=wood
-LMBR_00001b6_Paris_courtain_01b is=plain like=fabric
-LMBR_00001b7_Paris_courtain_01a is=plain like=fabric
-LMBR_00001b8_White_Plastic is=plain like=plastic
-LMBR_00001b9_Grid is=plain like=metal
-LMBR_00001ba_Paris_MenuSign_01 is=plain like=wood
-LMBR_00001bb_Paris_Lantern_01 is=lamp like=metal
-LMBR_00001bc_Ceiling_Color is=plain like=plaster
-LMBR_00001bd_Frozen_Glass is=plain like=glass
-LMBR_0000003_noname is=plain
-LMBR_000000f_trims is=plain
-LMBR_000000e_ornament is=plain
-LMBR_000005f_Decals is=plain
-LMBR_0000060_Decal_Bottomdirt is=plain
-LMBR_0000061_Decal_Crack is=plain
-LMBR_0000068_focus is=plain
-LMBR_0000067_focus_ornament is=plain
-LMBR_0000073_Side_Letters is=plain
-LMBR_0000031_buildings_boulangerie is=plain
-LMBR_0000032_buildings_details is=plain
-LMBR_000003e_details_dark is=plain
-LMBR_00000c4_odometer is=plain
-LMBR_00000ce_fixtures is=plain
-LMBR_00000e0_main is=plain
-LMBR_00000e2_emissive is=plain
-LMBR_00000fd_Toffee is=plain
-LMBR_0000102_Paris_Paintings_01 is=plain
-LMBR_0000101_Paris_Painting_01 is=plain
-LMBR_0000107_Details is=plain
-LMBR_0000111_details is=plain
-LMBR_0000120_Paris_cashregister_A is=plain
-LMBR_0000121_Paris_cashregister_Buttons is=plain
-LMBR_0000131_Paris_Coasters_01 is=plain
-LMBR_0000149_Wheels_01 is=plain
-LMBR_000014f_Cookies is=plain
-LMBR_000015c_main is=plain
-LMBR_0000192_bakery is=plain
-LMBR_0000196_fixtures is=plain
-LMBR_00001a8_Main is=plain
-LMBR_00001a9_letters is=plain
-LMBR_00001b1_Paris_Bartrim_01 is=plain
+LMBR_0000002_Mesh                               is=plain   like=wood
+LMBR_0000006_Beams                              is=plain   like=wood
+LMBR_0000007_Fabric                             is=awning  like=fabric
+LMBR_000000a_Concrete                           is=wall    like=brick
+LMBR_000000b_Plaster                            is=wall    like=plaster
+LMBR_0000010_concrete                           is=wall    like=stone
+LMBR_0000011_blue_wood                          is=plain   like=wood
+LMBR_0000014_concrete_plaster_grey_01           is=wall    like=plaster
+LMBR_0000015_concrete_smooth_03                 is=wall    like=stone
+LMBR_0000017_concrete_grooved_02                is=wall    like=stone
+LMBR_0000019_glass_dirty_01                     is=glass   like=glass
+LMBR_000001a_wood_painted_green_01              is=paint   like=wood
+LMBR_000001b_roofing_shingle_grey_01            is=plain   like=stone
+LMBR_000001c_metal_grain_01                     is=plain   like=metal
+LMBR_000001d_wood_brown_01                      is=wood    like=wood    varnish=0.07
+LMBR_000001e_forge_windows_01                   is=plain   like=glass
+LMBR_000001f_concrete_smooth_02                 is=wall    like=stone
+LMBR_0000020_glass_clean_01                     is=glass   like=glass
+LMBR_0000021_metal_clean_01                     is=plain   like=metal
+LMBR_0000022_brick_small_red_01                 is=wall    like=brick
+LMBR_0000023_brick_large_white_01               is=wall    like=brick
+LMBR_0000024_brick_large_beige_01               is=wall    like=brick
+LMBR_0000026_wood_painted_grey_01               is=paint   like=wood
+LMBR_0000027_curtains_01                        is=curtain like=fabric
+LMBR_0000028_brick_small_red_02                 is=wall    like=brick
+LMBR_0000029_roofing_metal_01                   is=plain   like=metal
+LMBR_000002a_wood_painted_cian_01               is=paint   like=wood
+LMBR_000002b_awning_fabric_cian                 is=awning  like=fabric
+LMBR_000002c_awning_beams_10                    is=plain   like=wood
+LMBR_000002d_wood_painted_red_01                is=paint   like=wood
+LMBR_000002f_bronze_01                          is=plain   like=metal
+LMBR_0000030_doors                              is=plain   like=wood    varnish=0.07
+LMBR_0000033_awning_fabric_red                  is=awning  like=fabric
+LMBR_0000034_wood_painted_red_bright            is=paint   like=wood
+LMBR_0000035_books_covers                       is=plain   like=wood
+LMBR_0000036_frosted_glass                      is=plain   like=glass
+LMBR_0000037_edge_decals                        is=wall    like=stone
+LMBR_0000038_room_interior                      is=plain   like=plaster
+LMBR_0000039_roofing_shingle_03                 is=plain   like=stone
+LMBR_000003a_Brick_Large_blend_01               is=wall    like=brick
+LMBR_000003b_Brick_Large_blend_02               is=wall    like=brick
+LMBR_000003c_Concrete_smooth_blend_03           is=wall    like=stone
+LMBR_000003d_Wood_painted_green_blend           is=paint   like=wood
+LMBR_000003f_concrete_white                     is=wall    like=plaster
+LMBR_0000040_black_metal                        is=plain   like=metal
+LMBR_0000043_Concrete                           is=wall    like=stone
+LMBR_0000044_Concrete_Smooth                    is=wall    like=stone
+LMBR_0000045_Concrete_Striped                   is=wall    like=stone
+LMBR_0000046_Metal                              is=plain   like=metal
+LMBR_0000049_Concrete_Plaster                   is=wall    like=plaster
+LMBR_000004a_Concrete_Smooth_03                 is=wall    like=stone
+LMBR_000004b_Concrete_Yellow                    is=wall    like=plaster
+LMBR_000004c_Concrete_Grooved_02                is=wall    like=stone
+LMBR_000004d_Roofing_Shingle_03                 is=plain   like=stone
+LMBR_000004e_Wood_painted_02                    is=paint   like=wood
+LMBR_000004f_Wiindows_Curtains_01               is=curtain like=fabric
+LMBR_0000050_Glass_Dirty_01                     is=glass   like=glass
+LMBR_0000054_Trim_Cornice                       is=wall    like=stone
+LMBR_0000055_Wood_Painted_Flat_Grey_01          is=paint   like=wood
+LMBR_0000056_Roofing_Shingle_01                 is=plain   like=stone
+LMBR_0000057_Grain_Metal_01                     is=plain   like=metal
+LMBR_0000058_Wood_Polished_01                   is=plain   like=wood    varnish=0.07
+LMBR_000005c_Forge_Metal                        is=plain   like=metal
+LMBR_000005e_Concrete_02                        is=wall    like=stone
+LMBR_0000062_Metal_Pipe                         is=plain   like=metal
+LMBR_0000063_Plastic_01                         is=plain   like=plastic
+LMBR_0000066_wood_painted_02                    is=paint   like=wood
+LMBR_0000069_glass_focus                        is=glass   like=glass
+LMBR_000006b_bulb_light                         is=plain   like=glass
+LMBR_000006c_bistro_main_door                   is=plain   like=wood    varnish=0.07
+LMBR_000006d_concrete_a                         is=wall    like=stone
+LMBR_000006e_Glass_Exterior                     is=glass   like=glass
+LMBR_000006f_Glass_Interior                     is=glass   like=glass
+LMBR_0000070_concrete_grooved                   is=wall    like=stone
+LMBR_0000071_wood_painted_03                    is=paint   like=wood
+LMBR_0000072_Painted_wood                       is=paint   like=wood
+LMBR_0000074_Metal                              is=plain   like=metal
+LMBR_0000082_Mesh                               is=plain   like=ceramic
+LMBR_0000085_Mesh                               is=plain   like=wood
+LMBR_0000088_NapkinHolder_01                    is=plain   like=metal
+LMBR_000008b_Paris_LiquorBottle_01_Caps         is=plain   like=glass
+LMBR_000008c_Paris_LiquorBottle_01_Labels       is=plain   like=glass
+LMBR_000008d_Paris_LiquorBottle_01_Glass_Wine   is=plain   like=glass
+LMBR_0000094_Mesh                               is=plain   like=wood
+LMBR_0000097_mesh                               is=plain   like=metal
+LMBR_000009a_mesh                               is=plain   like=wood
+LMBR_000009d_mesh                               is=plain   like=metal
+LMBR_000009e_Glass                              is=glass   like=glass
+LMBR_00000a1_Mesh                               is=plain   like=wood
+LMBR_00000a4_branches                           is=twigs   like=wood
+LMBR_00000a5_leaf_a                             is=leaves  like=grass
+LMBR_00000a6_leaf_b                             is=leaves  like=grass
+LMBR_00000a9_Bark                               is=trunk   like=wood
+LMBR_00000aa_Leaves                             is=leaves  like=grass
+LMBR_00000ad_Trunk                              is=trunk   like=wood
+LMBR_00000ae_Green_Leaves                       is=leaves  like=grass
+LMBR_00000af_Orange_Leaves                      is=leaves  like=grass
+LMBR_00000b0_Branches                           is=twigs   like=wood
+LMBR_00000b2_Paris_flowers                      is=leaves  like=grass
+LMBR_00000b3_Foliage                            is=leaves  like=grass
+LMBR_00000b6_Mesh                               is=awning  like=fabric
+LMBR_00000b9_mesh                               is=plain   like=metal
+LMBR_00000bc_mesh                               is=plain   like=stone
+LMBR_00000bf_Mesh                               is=plain   like=wood
+LMBR_00000c2_vespa                              is=plain   like=metal
+LMBR_00000c3_headlight                          is=glass   like=glass
+LMBR_00000c5_odometer_glass                     is=plain   like=glass
+LMBR_00000c6_tire                               is=plain   like=rubber
+LMBR_00000c7_wheel_rim                          is=plain   like=metal
+LMBR_00000c9_paris_doormat_01                   is=plain   like=fabric
+LMBR_00000cb_glass_ornament                     is=plain   like=glass
+LMBR_00000d7_ElectricBox_01                     is=plain   like=metal
+LMBR_00000da_Metal                              is=plain   like=metal
+LMBR_00000db_Plastic_blue                       is=plain   like=plastic
+LMBR_00000dc_Plastic_Dark                       is=plain   like=plastic
+LMBR_00000dd_Plastic                            is=plain   like=plastic
+LMBR_00000e1_glass                              is=glass   like=glass
+LMBR_00000e3_metal                              is=plain   like=metal
+LMBR_00000e6_mesh                               is=plain   like=metal
+LMBR_00000e9_mesh                               is=plain   like=plastic
+LMBR_00000ec_Paris_LiquorBottle_01_Caps         is=plain   like=glass
+LMBR_00000ed_Paris_LiquorBottle_01_Labels       is=plain   like=glass
+LMBR_00000ee_Paris_LiquorBottle_01_Glass_Wine   is=plain   like=glass
+LMBR_00000ef_Paris_LiquorBottle_01_Glass        is=plain   like=glass
+LMBR_00000f0_Paris_LiquorBottle_02_Glass        is=plain   like=glass
+LMBR_00000f1_Paris_LiquorBottle_03_Glass        is=plain   like=glass
+LMBR_00000f2_Paris_LiquorBottle_04_Glass        is=plain   like=glass
+LMBR_00000f5_Metal_Worn_01                      is=plain   like=metal
+LMBR_00000fb_Glass                              is=glass   like=glass
+LMBR_00000fc_Metal                              is=plain   like=metal
+LMBR_00000fe_Label                              is=plain   like=wood
+LMBR_0000103_Paris_Glass_01                     is=glass   like=glass
+LMBR_0000106_Ceramic                            is=plain   like=ceramic
+LMBR_000010a_NapkinHolder_01                    is=plain   like=metal
+LMBR_000010d_Paris_LiquorBottle_01_Glass        is=glass   like=glass
+LMBR_0000110_chrome                             is=plain   like=metal
+LMBR_0000114_Mesh                               is=plain   like=wood
+LMBR_0000117_Mesh                               is=plain   like=wood
+LMBR_000011a_paris_beer_tap_01                  is=plain   like=metal
+LMBR_000011d_Mesh                               is=plain   like=wood
+LMBR_0000122_Glass                              is=glass   like=glass
+LMBR_0000125_Metal_Worn_01                      is=plain   like=metal
+LMBR_0000126_Wood_01                            is=wood    like=wood
+LMBR_0000127_Plastic_01                         is=plain   like=plastic
+LMBR_000012b_Paris_Glass_Detailed_01            is=glass   like=glass
+LMBR_000012c_Paris_Glass_Detailed_Foam_01       is=plain   like=glass
+LMBR_000012d_Paris_Glass_Detailed_Liquid_01     is=plain   like=glass
+LMBR_000012e_Paris_Glass_Detailed_02            is=glass   like=glass
+LMBR_0000134_Paris_Table_cloth_01               is=plain   like=wood
+LMBR_0000137_Rubber_Bar_Mat_01                  is=plain   like=rubber
+LMBR_0000138_Plastic_01                         is=plain   like=plastic
+LMBR_000013b_Mesh                               is=plain   like=metal
+LMBR_000013e_Metal_Chrome_01                    is=plain   like=metal
+LMBR_0000142_Mesh                               is=plain   like=wood
+LMBR_0000146_Metal_Chrome                       is=plain   like=metal
+LMBR_0000147_Wood_Painted                       is=paint   like=wood
+LMBR_0000148_Plastic_01                         is=plain   like=plastic
+LMBR_000014d_Glass                              is=glass   like=glass
+LMBR_000014e_Metal                              is=plain   like=metal
+LMBR_0000150_Labels                             is=plain   like=wood
+LMBR_0000153_Metal_Base_01                      is=plain   like=metal
+LMBR_0000154_plants                             is=leaves  like=grass
+LMBR_0000157_mesh                               is=plain   like=glass
+LMBR_0000158_Metal_Bronze_01                    is=plain   like=metal
+LMBR_0000159_Light_Bulb                         is=plain   like=glass
+LMBR_000015d_scarf                              is=plain   like=fabric
+LMBR_0000160_Pavement_Cobblestone_01            is=ground  like=stone
+LMBR_0000161_Pavement_Brick_01                  is=ground  like=brick
+LMBR_0000162_Paris_Curbstones_01                is=ground  like=stone
+LMBR_0000163_Cobblestone_02_Wet                 is=ground  like=stone
+LMBR_0000165_Ground_Wet_01                      is=ground  like=grass
+LMBR_0000167_Manhole_Cover                      is=ground  like=metal
+LMBR_0000168_Cobblestone_Wet_Leaves             is=ground  like=stone
+LMBR_000016a_Cobble_01_Leaves                   is=ground  like=stone
+LMBR_000016b_Cobblestone_Big_01                 is=ground  like=stone
+LMBR_000016c_Cobblestone_Small_01               is=ground  like=stone
+LMBR_000016d_Pavement_Cobblestone_03            is=ground  like=stone
+LMBR_000016e_bricks_red_small                   is=wall    like=brick
+LMBR_000016f_concrete                           is=wall    like=stone
+LMBR_0000172_Paris_Streetpivot                  is=plain   like=metal
+LMBR_000017b_leaf                               is=leaves  like=grass
+LMBR_000017d_Paris_flowers                      is=leaves  like=grass
+LMBR_000017e_Foliage                            is=leaves  like=grass
+LMBR_0000180_leaf                               is=leaves  like=grass
+LMBR_0000181_stone                              is=plain   like=stone
+LMBR_0000184_Paris_Wall_Light_Interior_01       is=plain   like=metal
+LMBR_0000185_Paris_Wall_Bulb_Light              is=plain   like=glass
+LMBR_0000188_metal                              is=plain   like=metal
+LMBR_0000189_glass                              is=glass   like=glass
+LMBR_000018a_chains                             is=plain   like=metal
+LMBR_000018b_bulb                               is=plain   like=glass
+LMBR_000018c_support_bulb                       is=plain   like=glass
+LMBR_000018f_pharmacy_cross                     is=plain   like=glass   glow=0.012,0.3,0.085
+LMBR_0000190_metal                              is=plain   like=metal
+LMBR_0000191_book_store                         is=plain   like=wood
+LMBR_0000193_ties_shop                          is=plain   like=fabric
+LMBR_0000197_Paris_StringLights_01_Red_Color    is=plain   like=glass   base=0.78,0.74,0.66 glow=0.1066667,0.0566667,0.0216667
+LMBR_0000198_Paris_StringLights_01_Blue_Color   is=plain   like=glass   base=0.78,0.74,0.66 glow=0.1066667,0.0566667,0.0216667
+LMBR_0000199_Paris_StringLights_01_Green_Color  is=plain   like=glass   base=0.78,0.74,0.66 glow=0.1066667,0.0566667,0.0216667
+LMBR_000019a_Paris_StringLights_01_Pink_Color   is=plain   like=glass   base=0.78,0.74,0.66 glow=0.1066667,0.0566667,0.0216667
+LMBR_000019b_Paris_StringLights_01_Orange_Color is=plain   like=glass   base=0.78,0.74,0.66 glow=0.1066667,0.0566667,0.0216667
+LMBR_000019c_Paris_StringLights_01_Yellow_Color is=plain   like=glass   base=0.78,0.74,0.66 glow=0.1066667,0.0566667,0.0216667
+LMBR_000019f_Mesh                               is=plain   like=glass
+LMBR_00001a2_Mesh                               is=plain   like=wood
+LMBR_00001a5_Paris_Ceiling_Lamp                 is=plain   like=metal
+LMBR_00001aa_Metal                              is=plain   like=metal
+LMBR_00001ad_Brushed_Metal                      is=plain   like=metal
+LMBR_00001ae_Wood                               is=wood    like=wood
+LMBR_00001af_Plaster                            is=wall    like=plaster
+LMBR_00001b0_Floor_Tile_Hexagonal               is=plain   like=ceramic
+LMBR_00001b2_Glass                              is=glass   like=glass
+LMBR_00001b3_Wooden_stuco                       is=wood    like=wood
+LMBR_00001b4_Plaster_Red                        is=wall    like=plaster
+LMBR_00001b5_Wood_painted_01                    is=paint   like=wood
+LMBR_00001b6_Paris_courtain_01b                 is=plain   like=fabric
+LMBR_00001b7_Paris_courtain_01a                 is=plain   like=fabric
+LMBR_00001b8_White_Plastic                      is=plain   like=plastic
+LMBR_00001b9_Grid                               is=plain   like=metal
+LMBR_00001ba_Paris_MenuSign_01                  is=plain   like=wood
+LMBR_00001bb_Paris_Lantern_01                   is=plain   like=metal
+LMBR_00001bc_Ceiling_Color                      is=plain   like=plaster
+LMBR_00001bd_Frozen_Glass                       is=plain   like=glass
+LMBR_0000003_noname                             is=plain   like=plastic
+LMBR_000000f_trims                              is=plain   like=stone
+LMBR_000000e_ornament                           is=plain   like=metal
+LMBR_000005f_Decals                             is=plain   like=plaster
+LMBR_0000060_Decal_Bottomdirt                   is=plain   like=plaster
+LMBR_0000061_Decal_Crack                        is=plain   like=plaster
+LMBR_0000068_focus                              is=plain   like=metal
+LMBR_0000067_focus_ornament                     is=plain   like=wood
+LMBR_0000073_Side_Letters                       is=plain   like=wood
+LMBR_0000031_buildings_boulangerie              is=plain   like=fabric
+LMBR_0000032_buildings_details                  is=plain   like=wood
+LMBR_000003e_details_dark                       is=plain   like=metal
+LMBR_00000c4_odometer                           is=plain   like=metal
+LMBR_00000ce_fixtures                           is=plain   like=metal
+LMBR_00000e0_main                               is=plain   like=metal
+LMBR_00000e2_emissive                           is=plain   like=glass
+LMBR_00000fd_Toffee                             is=plain   like=plastic
+LMBR_0000102_Paris_Paintings_01                 is=plain   like=fabric
+LMBR_0000101_Paris_Painting_01                  is=plain   like=wood
+LMBR_0000107_Details                            is=plain   like=ceramic
+LMBR_0000111_details                            is=plain   like=metal
+LMBR_0000120_Paris_cashregister_A               is=plain   like=metal
+LMBR_0000121_Paris_cashregister_Buttons         is=plain   like=plastic
+LMBR_0000131_Paris_Coasters_01                  is=plain   like=wood
+LMBR_0000149_Wheels_01                          is=plain   like=rubber
+LMBR_000014f_Cookies                            is=plain   like=fabric
+LMBR_000015c_main                               is=plain   like=fabric
+LMBR_0000192_bakery                             is=plain   like=wood
+LMBR_0000196_fixtures                           is=plain   like=plastic
+LMBR_00001a8_Main                               is=plain   like=metal
+LMBR_00001a9_letters                            is=plain   like=metal
+LMBR_00001b1_Paris_Bartrim_01                   is=plain   like=wood
