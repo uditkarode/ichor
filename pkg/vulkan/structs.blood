@@ -62,5 +62,5 @@ namespace ichor.vulkan
 /// What `PLACE_INSTANCES` gets.
 @repr(C) @derive(Copy) priv struct PlaceData { placements: u64, rows: u64, meshes: u64, groups: u64, count: u32, pad: u32 = 0 }
 /// What every shader gets besides the frame block. As `Constants` in `shaders/slang/platform.h`, whose size is a multiple of 16.
-@repr(C) @derive(Copy) priv struct PushData { a: u32, b: u32, c: u32, d: u32, width: u32, height: u32, pad: [u32; 2] = [0; 2] }
+@repr(C) @derive(Copy, Eq) priv struct PushData { a: u32, b: u32, c: u32, d: u32, width: u32, height: u32, pad: [u32; 2] = [0; 2] }
 @repr(C) @derive(Copy) priv struct PipelineCacheInfo { kind: u32 = 17, next: u64 = 0, flags: u32 = 0, size: u64, data: u64 }

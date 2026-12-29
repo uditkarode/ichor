@@ -87,8 +87,10 @@ priv const CACHED: u32 = 8
     sent: u32 = 0
     trouble: i32 = 0
     timer: u64 = 0
-    /// Descriptor set 2 stays bound between dispatches of a pass.
-    frame: u64 = 0, frame_at: u64 = 0
+    /// Compute state shared by the dispatches of a pass. A zero
+    /// frame at begin_pass invalidates all three bindings.
+    frame: u64 = 0, frame_at: u64 = 0, pipeline: u64 = 0
+    push: PushData = PushData { a: 0, b: 0, c: 0, d: 0, width: 0, height: 0 }
     /// How many timers this order sets, from the first one on.
     timed: u64 = 0
     /// When it ran, in seconds.

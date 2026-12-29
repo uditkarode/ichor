@@ -137,16 +137,23 @@ fn State.pipelines_of(s: State, compiled: ichor.gpu.Shaders, entries: [str]) -> 
 /// The most that shaders can read of the frame block.
 priv const FRAME_BYTES: u64 = 16384
 
-fn State.write_push(s: State, mut d: Desk, at: u64, o: Order, frame: ichor.gpu.Buffer, frame_at: u64, push: [u32], width: u32, height: u32) needs { Call, std.Unsafe } {
+fn State.prepare_dispatch(s: State, mut d: Desk, at: u64, o: Order, pipeline: u64, frame: ichor.gpu.Buffer, frame_at: u64, push: [u32], width: u32, height: u32) needs { Call, std.Unsafe } {
     let commands = o.commands
-    if o.frame != frame.raw || o.frame_at != frame_at {
+    let first = o.frame == 0
+    let change = first || o.pipeline != pipeline
+    if change { let _ = Call.c3(s.calls.bind_pipeline, commands, COMPUTE, pipeline) }
+    let bind = o.frame != frame.raw || o.frame_at != frame_at
+    if bind {
         let h: Held = load(frame.raw)
         let part = d.put(BufferRef { buffer: h.buffer, at: frame_at, size: std.num.min(h.size - frame_at, FRAME_BYTES) })
         let _ = Call.c6(s.calls.push_set, commands, COMPUTE, s.layout, 2, 1, d.put(SetWrite { set: 0, binding: 0, element: 0, resource: 6, buffers: part }))
-        store(at, Order { frame: frame.raw, frame_at, ..o })
     }
     let p: [u32; 4] = [0; 4]
     for i in 0..push.len() { p[i] = push[i] }
-    let data = d.put(PushData { a: p[0], b: p[1], c: p[2], d: p[3], width, height })
-    let _ = Call.c6(s.calls.push, commands, s.layout, 32, 0, std.mem.size_of<PushData>(), data)
+    let data = PushData { a: p[0], b: p[1], c: p[2], d: p[3], width, height }
+    // All steps in this pass use the same pipeline layout.
+    if first || o.push != data {
+        let _ = Call.c6(s.calls.push, commands, s.layout, 32, 0, std.mem.size_of<PushData>(), d.put(data))
+    } else if !bind && !change { return }
+    store(at, Order { frame: frame.raw, frame_at, pipeline, push: data, ..o })
 }
