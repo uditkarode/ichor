@@ -25,17 +25,19 @@ fn Reel.put(move r: Reel, by: math.Transform, still: [math.Transform]) -> Reel {
     Reel { seconds: r.seconds, places }
 }
 
-/// Where the meshes of a file are at each moment of all of its clips together, in the order in which `Scene.add_gltf` adds them, or
-/// nothing when no mesh moves.
-priv fn reel_of(o: Opened, path: str) -> Option<Reel> {
-    let clips = (try clips_of(o, path)).ok() ?? []
-    if clips.len() == 0 { return .None }
+/// Where the meshes of a file are at each moment of those of its clips that `names` has, together, in the order in which `Scene.add_gltf`
+/// adds them. There is nothing to play without names.
+priv fn reel_of(o: Opened, path: str, names: [str]) -> Option<Reel> fails { BadFile } {
+    if names.len() == 0 { return .None }
+    let clips = clips_of(o, path)?
+    for n in names { if !clips.any(|c| c.name == n) { fail BadFile { path: path.clone(), why: if clips.len() == 0 { "it has no clip \"$n\", nor any other" } else { "it has no clip \"$n\". It has ${quoted([c.name.clone() for c in clips])}" } } } }
+    let played = [i for i in 0..clips.len() if names.any(|n| n == clips[i].name)]
     let seconds: f32 = 0.0
-    for c in clips { seconds = std.f32.max(seconds, std.f32.min(c.seconds, LONGEST)) }
+    for i in played { seconds = std.f32.max(seconds, std.f32.min(clips[i].seconds, LONGEST)) }
     let nodes = Nodes { g: o.g.clone() }
     let places: Vec<Vec<math.Transform>> = []
     let count = std.f32.ceil(seconds * REEL_RATE).to_u64() + 1
-    for n in 0..count { places.push(nodes.meshes_at(clips, n.to_f32() / (count - 1).to_f32() * seconds)) }
-    if places[0].len() == 0 || !places.any(|m| m != places[0]) { return .None }
+    for n in 0..count { places.push(nodes.meshes_at(clips, played, n.to_f32() / (count - 1).to_f32() * seconds)) }
+    if places[0].len() == 0 || !places.any(|m| m != places[0]) { fail BadFile { path: path.clone(), why: "${quoted(names)} moves none of its meshes. Only whole nodes can play, and nothing that bends with bones" } }
     .Some(Reel { seconds, places })
 }

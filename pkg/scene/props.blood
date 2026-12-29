@@ -80,29 +80,22 @@ priv fn Scene.place_prop(mut s: Scene, p: Prop, at: math.Transform, loose: bool)
     for x in p.seats { s.seats.push(Seat { object, at: at.transform_point3(x.at), heading: x.heading + std.f32.atan2(turn.x, -turn.z), height: x.height * at.y_axis.length(), table: .None }) }
 }
 
-/// Adds the props that the file `list` names, each from its own folder in `folder`. Those that are not there are left out, which
-/// `Scene.notes` tells. Returns how many were added.
+/// Adds the props that the file `list` names, each from its own folder in `folder`, and returns how many.
 pub fn Scene.add_props(mut s: Scene, list: str, folder: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, BadFile } {
     let kinds: Map<str, Prop> = Map.new()
+    let places = read_placements(list, std.sys.Fs.read_text(list)?)?
     let missing: Vec<str> = []
+    for p in places { if !missing.contains(p.name) && !std.sys.Fs.exists(std.path.join(folder, "${p.name}/${p.name}.gltf"))? { missing.push(p.name.clone()) } }
+    if missing.len() > 0 { fail BadFile { path: list.clone(), why: "it names ${quoted(missing)}, which $folder does not have. Make them with: uv run tools/props.py, or open the scene without its props with props=" } }
     let view_ = s.view
     let count: u64 = 0
-    for p in read_placements(list, std.sys.Fs.read_text(list)?)? {
-        if kinds.get_view(p.name) is .None {
-            let path = std.path.join(folder, "${p.name}/${p.name}.gltf")
-            if missing.contains(p.name) { continue }
-            if !std.sys.Fs.exists(path)? {
-                missing.push(p.name.clone())
-                continue
-            }
-            kinds.insert(p.name.clone(), s.read_prop(p.name, path)?)
-        }
+    for p in places {
+        if kinds.get_view(p.name) is .None { kinds.insert(p.name.clone(), s.read_prop(p.name, std.path.join(folder, "${p.name}/${p.name}.gltf"))?) }
         let .Some(prop) = kinds.get_view(p.name) else { continue }
         if p.loose && !(prop.object.kg > 0.0) { fail BadFile { path: list.clone(), why: "${p.name} is loose, and its file ${std.path.join(folder, "${p.name}/${p.name}.gltf")} says no weight. Give a node of it kg" } }
         s.place_prop(prop, p.to_world, p.loose)
         count += 1
     }
-    if missing.len() > 0 { s.notes.push("$list names ${std.text.join(missing, ", ")}, which $folder does not have. They are left out") }
     s.view = view_
     count
 }
