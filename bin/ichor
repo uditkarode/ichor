@@ -23,7 +23,11 @@ for a in "$@"; do
   esac
   # The model of `add` and `check` has nothing in front of it.
   case $command in add | check)
-    case $a in character | clip | body) ;; *) [ -f "$here/$a" ] && a=$(whole "$a") ;; esac ;;
+    case $a in
+      character | clip | body) ;;
+      *=*) [ -f "$here/$a" ] && a=$(whole "$a") ;;
+      */* | *.*) a=$(whole "$a") ;;
+    esac ;;
   esac
   args+=("$a")
 done
