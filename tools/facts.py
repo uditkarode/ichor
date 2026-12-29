@@ -5,8 +5,8 @@
 
 Run it with: uv run tools/facts.py LIST FILE.gltf...
 A list is one of tools/facts_*.txt: street, cafe or props. Each line has the name of a material, and then:
-  is=WORD     what it is, which each material has to say
-  like=WORD   what it sounds like
+  is=WORD     what it is, and
+  like=WORD   what it sounds like, which each material has to say
   varnish=N   a layer of clear varnish that is this rough
   base=R,G,B  its color
   glow=R,G,B  the light that it gives off
@@ -82,6 +82,8 @@ NODES = {
 # What something can sound like. pkg/sound/stuff.blood reads these words.
 SOUNDS = ("stone", "plaster", "brick", "wood", "glass", "metal", "fabric", "grass", "plastic", "ceramic", "rubber")
 
+# What each material has to say.
+NEEDED = {"is": ("what it is", MATERIALS), "like": ("what it sounds like", SOUNDS)}
 NUMBERS = {"varnish": 1, "base": 3, "glow": 3}
 KEYS = ("is", "like", *NUMBERS)
 
@@ -145,8 +147,9 @@ def parse(text, file):
         facts = [fact(x, name, place) for x in said]
         if twice := {k for k, _ in facts if sum(k == other for other, _ in facts) > 1}:
             refuse(f"{place}: {name} says {', '.join(sorted(twice))} twice")
-        if "is" not in dict(facts):
-            refuse(f"{place}: {name} does not say what it is. The words are {', '.join(MATERIALS)}")
+        for key, (what, words) in NEEDED.items():
+            if key not in dict(facts):
+                refuse(f"{place}: {name} does not say {what}. Add {key}= with one of: {', '.join(words)}")
         out[model][name] = dict(facts)
     return out
 
@@ -160,7 +163,7 @@ def read(name):
 
 def put(m, facts):
     """Writes what holds for a material into it."""
-    m["extras"] = m.get("extras", {}) | {k: facts[k] for k in ("is", "like") if k in facts}
+    m["extras"] = m.get("extras", {}) | {k: facts[k] for k in NEEDED if k in facts}
     if "varnish" in facts:
         m.setdefault("extensions", {})["KHR_materials_clearcoat"] = {"clearcoatFactor": 1.0, "clearcoatRoughnessFactor": facts["varnish"][0]}
     if "glow" in facts:
@@ -173,18 +176,18 @@ def put(m, facts):
 
 def tell(g, facts, file, source):
     """Writes facts into the materials of a glTF file that is open as `g`, and returns the names that it does not have. A material
-    that does not say afterwards what it is, or with an unknown word, is refused. `file` and `source` are where the materials and
-    the facts are, for messages."""
+    that does not say afterwards what it is and what it sounds like, or that says it with an unknown word, is refused. `file` and
+    `source` are where the materials and the facts are, for messages."""
     names = [m.get("name", f"number {i}, which has no name") for i, m in enumerate(g["materials"])]
     for name, m in zip(names, g["materials"]):
         if name in facts:
             put(m, facts[name])
-    if silent := [n for n, m in zip(names, g["materials"]) if "is" not in m.get("extras", {})]:
-        refuse(f"{file}: nothing says what these materials are: {', '.join(silent)}. Add a line for each to {source}, such as \"{silent[0]} is=plain\". The words are {', '.join(MATERIALS)}")
+    for key, (what, words) in NEEDED.items():
+        if silent := [n for n, m in zip(names, g["materials"]) if key not in m.get("extras", {})]:
+            refuse(f"{file}: nothing says {what}, for these materials: {', '.join(silent)}. Add a line for each to {source}, such as \"{silent[0]} is=plain like=stone\". The words for {key}= are {', '.join(words)}")
     for name, m in zip(names, g["materials"]):
         material(m["extras"]["is"], f"{name} of {file}")
-        if "like" in m["extras"]:
-            sound(m["extras"]["like"], f"{name} of {file}")
+        sound(m["extras"]["like"], f"{name} of {file}")
     if any("KHR_materials_clearcoat" in m.get("extensions", {}) for m in g["materials"]):
         g["extensionsUsed"] = sorted({*g.get("extensionsUsed", []), "KHR_materials_clearcoat"})
     return sorted(set(facts) - set(names))
