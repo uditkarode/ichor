@@ -180,7 +180,7 @@ const calls: Record<string, (text: string) => unknown> = {
     if ([...files.kinds.values()].some(k => k.aim) && !files.kinds.has(FLASH)) { files.kinds.set(FLASH, { model: FLASH, body: "thin", most: 6 }); files.plain.add(FLASH) }
     takeUsed(files, library, Object.keys(made))
     problems.push(...takeFacts(files))
-    takeVehicles(files.kinds, m => (typeof m === "string" ? files.models.get(m)?.size ?? library.models[m] ?? null : m.box))
+    problems.push(...takeVehicles(files))
     loaded = { files, library, paths: Object.keys(made) }
     problems.push(...takeSounds(files, library.sounds), ...hidden(made), ...wrong(files), ...missingFacts(files))
     loadProblems = [...rustProblems, ...problems.map(told)]
@@ -235,7 +235,7 @@ const calls: Record<string, (text: string) => unknown> = {
       if (!kind) { people.push({ name: n, kind: p.put, figure: files.characters.get(p.put)!.figure, at: at.at, heading: at.heading }); continue }
       const model = modelName(p.put, kind.model), forms = formsOf(p.put, model, p.where["state"])
       models.add(model)
-      things.push({ name: n, kind: p.put, model, body: kind.body ?? "still", weight: kind.weight ?? null, made_of: kind.made_of ?? null, holds: holdsOf(kind, forms), worn: wornOf(kind), at: at.at, turn: at.turn, shown: true, forms, ...drivesOf(kind, model) })
+      things.push({ name: n, kind: p.put, model, body: kind.body ?? "still", weight: kind.weight ?? null, made_of: kind.made_of ?? null, holds: holdsOf(kind, forms), worn: wornOf(kind), at: at.at, turn: at.turn, shown: true, forms, ...drivesOf(kind) })
     }
     // Spare ones of the kinds that rules spawn here.
     spares = { things: {}, people: {}, models: {} }
@@ -245,7 +245,7 @@ const calls: Record<string, (text: string) => unknown> = {
       ;(k ? spares.things : spares.people)[kind] = at
       if (k) { spares.models[kind] = model; models.add(model) }
       for (let i = 0; i < most; i++) {
-        if (k) things.push({ name: `${kind} spare ${i}`, kind, model, spare: true, body: k.body ?? "still", weight: k.weight ?? null, made_of: k.made_of ?? null, holds: holdsOf(k, formsOf(kind, model)), worn: wornOf(k), at: BELOW, turn: [0, 0, 0, 1], shown: true, forms: formsOf(kind, model), ...drivesOf(k, model) })
+        if (k) things.push({ name: `${kind} spare ${i}`, kind, model, spare: true, body: k.body ?? "still", weight: k.weight ?? null, made_of: k.made_of ?? null, holds: holdsOf(k, formsOf(kind, model)), worn: wornOf(k), at: BELOW, turn: [0, 0, 0, 1], shown: true, forms: formsOf(kind, model), ...drivesOf(k) })
         else people.push({ name: `${kind} spare ${i}`, kind, figure: files.characters.get(kind)!.figure, at: laid!.start.at, heading: 0, spare: true })
       }
     }
@@ -261,7 +261,7 @@ const calls: Record<string, (text: string) => unknown> = {
     const seen = (files.game.player?.view ?? def.view ?? "eyes") !== "eyes" || (def.view ?? "eyes") !== "eyes"
     const plain = (m: string): ModelMade => (m.startsWith("box of ") ? boxMade(files, m) : modelMade(files.models.get(m), m, library.models[m]!))
     const drivers = new Map([...files.kinds].flatMap(([n, k]) => (k.drives ? [[modelName(n, k.model), k] as const] : [])))
-    const made = (m: string): ModelMade => { const k = drivers.get(m), x = plain(m), f = k && factsOf(k, m, x.size); return f ? withWheels(x, f, m.startsWith("box of ")) : x }
+    const made = (m: string): ModelMade => { const k = drivers.get(m), x = plain(m), f = k && factsOf(k); return f ? withWheels(x, f, m.startsWith("box of ")) : x }
     const lit = [...models].filter(m => !m.endsWith(unlit("")))
     filling = { models: [...lit.map(made), ...lit.filter(m => all.has(unlit(m))).map(m => ({ ...made(m), name: unlit(m), off: m }))], things, people, player: figure === "none" ? null : figure ?? (seen ? library.figures[0] ?? null : null) }
     filled = once(() => mark(`${name} ${JSON.stringify([things, people])}`))
@@ -736,11 +736,7 @@ function formsOf(kind: string, own: string, state: Record<string, Data> = {}): s
 }
 
 /** What the engine has to hear of how a kind drives, when it does. */
-function drivesOf(def: KindDef, model: string): { drives?: object } {
-  const { files, library } = game()
-  const made = def.drives ? drivesMade(def, model, typeof def.model === "string" ? files.models.get(model)?.size ?? library.models[model]! : def.model.box) : null
-  return made ? { drives: made } : {}
-}
+const drivesOf = (def: KindDef): { drives?: object } => { const drives = drivesMade(def); return drives ? { drives } : {} }
 
 /** A model that a kind describes as a box has the kind's name. */
 const modelName = (kind: string, m: string | { box: [number, number, number] }): string => (typeof m === "string" ? m : `box of ${kind}`)

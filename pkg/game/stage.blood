@@ -316,7 +316,7 @@ pub fn Stage.fill(mut st: Stage, mut m: ichor.motion.Motion, f: Filling, movers:
         for n in 0..order.len() {
             let s = st.shapes[order[n]]
             forms.push(ichor.motion.Form { size: s.size, middle: s.middle, corners: [c for c in s.corners], round: s.round, solids: s.solids.clone(), kind: ichor.sound.index_of(st.stuff_of(t, order, n)), weight: st.weight_of(t, order, n), movers: if i < movers.len() { movers[i][n].clone() } else { [] } })
-            if t.drives is .Some(d) { forms[n] = lifted(forms[n], d) }
+            if t.drives is .Some(_) { if s.rides is .Some(b) { put_on_wheels(mut forms[n], b) } }
         }
         let matters = t.body != "loose" && (order.any(|k| is_wide(st.shapes[k].size)) || (i < movers.len() && movers[i].any(|f| f.any(|x| st.light.shines(x.0)))))
         st.matters.push(matters)

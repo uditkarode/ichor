@@ -34,7 +34,10 @@ pub enum Shape {
 }
 
 /// A part of a model. `at` is the middle of its bottom, and `turn` has degrees around y, clockwise from above, x and z.
-pub struct ModelPart { pub shape: Shape, pub at: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, pub turn: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, pub finish: Finish = Finish {} }
+pub struct ModelPart { pub shape: Shape, pub at: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, pub turn: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, pub finish: Finish = Finish {}, pub wheel: Option<u64> = .None }
+
+/// What is solid of something: its box, the corners of its hull, and its parts, as in `Model`.
+pub struct Bulk { pub size: math.Vec3, pub middle: math.Vec3, pub corners: Vec<math.Vec3> = [], pub solids: Vec<Solid> = [] }
 
 /// What a thing looks like. It stands on y = 0 around the origin, and its front looks to -z. All models are made before people
 /// come into the scene, whose vertices are the last ones. `Scene.place_model` puts them there as often as they are needed.
@@ -51,8 +54,10 @@ pub struct Model {
     pub solids: Vec<Solid> = []
     /// Its meshes, with where each is on it.
     pub pieces: Vec<(u32, math.Transform)>
-    /// For each of these the wheel that it is a part of, once `Scene.part_wheels` found them.
+    /// For each of these the wheel that it is a part of, or nothing at all for what has none.
     pub wheels: Vec<Option<u64>> = []
+    /// What of it is solid without its wheels, for what has some.
+    pub rides: Option<Bulk> = .None
     /// How these move in the clips of its file, when it has any.
     pub reel: Option<Reel> = .None
     /// What is said of it: how many kilograms it weighs, and what most of it is made of, by the words of `ichor.sound.Stuff.read`.
@@ -159,15 +164,15 @@ fn Faces.add_ball(mut f: Faces, radius: f32, rows: u64, place: math.Transform) {
 }
 
 /// Adds the faces of parts to the lists for their materials.
-priv fn Scene.add_parts(mut s: Scene, mut lists: Vec<Faces>, mut letters: Option<Letters>, parts: [ModelPart], outer: math.Transform) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+priv fn Scene.add_parts(mut s: Scene, mut lists: Vec<Faces>, mut letters: Option<Letters>, parts: [ModelPart], outer: math.Transform, wheel: Option<u64>) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     for p in parts {
         let place = outer.mul(math.Transform.from_rotation_translation(turned(p.turn), p.at))
         if p.shape is .Group(own) {
-            s.add_parts(mut lists, mut letters, own, place)?
+            s.add_parts(mut lists, mut letters, own, place, if p.wheel is .Some(_) { p.wheel } else { wheel })?
             continue
         }
         let coating = s.add_finish(p.finish, false)
-        let f = faces_with(mut lists, coating)
+        let f = faces_of(mut lists, coating, if p.wheel is .Some(_) { p.wheel } else { wheel })
         // Which way the grain goes on something of this size.
         let along: fn(Coating, math.Vec3) -> math.Vec3 = { c, size => if !c.grained || size.y >= std.f32.max(size.x, size.z) { math.Vec3.Y } else if size.x >= size.z { math.Vec3.X } else { math.Vec3.Z } }
         match p.shape {
@@ -201,9 +206,15 @@ priv fn Scene.add_parts(mut s: Scene, mut lists: Vec<Faces>, mut letters: Option
 pub fn Scene.add_model(mut s: Scene, name: str, size: math.Vec3, parts: [ModelPart]) -> Model needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let lists: Vec<Faces> = []
     let letters: Option<Letters> = .None
-    s.add_parts(mut lists, mut letters, parts, math.Transform.IDENTITY)?
+    s.add_parts(mut lists, mut letters, parts, math.Transform.IDENTITY, .None)?
+    let wheels = [f.wheel for f in lists if f.corners.len() > 0]
     let pieces: Vec<(u32, math.Transform)> = [(s.add_faces(f), math.Transform.IDENTITY) for f in lists if f.corners.len() > 0]
-    s.model_of(name, move pieces, .Some(size), parts)
+    let m = s.model_of(name, move pieces, .Some(size), parts)
+    if wheels.any(|w| w is .Some(_)) {
+        m.wheels = move wheels
+        m.rides = .Some(s.without_wheels(m, but_wheels(parts)))
+    }
+    m
 }
 
 /// The largest size in meters that a file can have by itself.
@@ -274,6 +285,22 @@ priv fn Scene.model_of(s: Scene, name: str, move pieces: Vec<(u32, math.Transfor
     m
 }
 
+/// The parts of a model that are not of its wheels.
+priv fn but_wheels(parts: [ModelPart]) -> Vec<ModelPart> {
+    let out: Vec<ModelPart> = []
+    for p in parts {
+        if p.wheel is .Some(_) { continue }
+        out.push(if p.shape is .Group(own) { ModelPart { shape: .Group(but_wheels(own)), ..p.clone() } } else { p.clone() })
+    }
+    out
+}
+
+/// What of a model with wheels is solid without them. `parts` are the others that it was made from, or none for one from a file.
+pub fn Scene.without_wheels(s: Scene, m: Model, parts: [ModelPart]) -> Bulk {
+    let b = s.model_of(m.name, [m.pieces[k] for k in 0..m.pieces.len() if m.wheels[k] is .None], .None, parts)
+    Bulk { size: b.size, middle: b.middle, corners: b.corners.clone(), solids: b.solids.clone() }
+}
+
 /// The outermost points as seen from many sides, or nothing where a box is as good. `size` is that of the box around them.
 fn hull_corners(points: [math.Vec3], size: math.Vec3) -> Vec<math.Vec3> {
     if points.len() == 0 { return [] }
@@ -326,7 +353,7 @@ pub fn Scene.without_glow(mut s: Scene, m: Model, name: str) -> Model {
         s.meshes.push(mesh)
         pieces.push(((s.meshes.len() - 1).to_u32(), p.1))
     }
-    Model { name: name.clone(), size: m.size, middle: m.middle, corners: [c for c in m.corners], round: m.round, solids: m.solids.clone(), pieces, wheels: m.wheels.clone(), reel: m.reel.clone(), weight: m.weight, made_of: m.made_of.clone() }
+    Model { name: name.clone(), size: m.size, middle: m.middle, corners: [c for c in m.corners], round: m.round, solids: m.solids.clone(), pieces, wheels: m.wheels.clone(), rides: m.rides.clone(), reel: m.reel.clone(), weight: m.weight, made_of: m.made_of.clone() }
 }
 
 /// Puts a model into the scene as something that moves and begins at `at`. Returns its object, and its movers with the places

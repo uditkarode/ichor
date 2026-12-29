@@ -12,7 +12,7 @@ export interface ModelFile { file: string; size: V3; why: string; notes: string[
 export interface Library {
   /** The sizes of all of them, by name. */
   models: Record<string, V3>
-  /** Those out of parts. */
+  /** Those that script/library describes: those out of parts, and what is said there of those from files in assets/props. */
   parts: Map<string, ModelDef>
   figures: string[]
   /** The sound files and the model files of the game. */
@@ -26,7 +26,11 @@ export interface Library {
 export function readLibrary(): Library {
   const { models, figures, animals, sounds, files } = JSON.parse(host.library() || "{}") as { models?: Record<string, V3>; figures?: string[]; animals?: Record<string, AnimalBody>; sounds?: Recording[]; files?: ModelFile[] }
   const made = (globalThis as unknown as { files_of_library?: Record<string, Made> }).files_of_library ?? {}
-  const parts = new Map(Object.entries(made).flatMap(([name, m]) => (m.of === "model" ? [[name, m.def] as const] : [])))
+  const parts = new Map(Object.entries(made).flatMap(([name, m]) => {
+    if (m.of !== "model") return []
+    const size = m.def.parts ? m.def.size : models?.[name]
+    return size ? [[name, { ...m.def, size }] as const] : []
+  }))
   return { models: { ...models, ...Object.fromEntries([...parts].map(([name, def]) => [name, def.size])) }, parts, figures: figures ?? [], animals: animals ?? {}, sounds: sounds ?? [], files: files ?? [] }
 }
 
@@ -79,7 +83,7 @@ export function plainKinds(files: Files, library: Library): void {
   }
 }
 
-/** Adds the models out of parts that kinds of the game name to those of the game, for their model and for poses with another one. */
+/** Adds the models of the library that kinds of the game name to those of the game, for their model and for poses with another one. */
 export function takeUsed(files: Files, library: Library, paths: readonly string[]): void {
   const text = paths.filter(p => p.startsWith("kinds/")).map(p => host.file(`${p}.js`)).join("\n")
   const named = new Set([...text.matchAll(/["'`](\w+)["'`]/g)].map(m => m[1]!))

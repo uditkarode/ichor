@@ -266,10 +266,11 @@ declare module "ichor" {
     /** How it goes along the `way` that a place gives it, as a function of its state. */
     travel?: (e: ThingEvent<T>) => Travel
     /**
-     * Whether people can get into it and drive it, as a car, a van or a moped: `drives: true` finds its wheels and its seats. `use` gets
-     * in and out, and the walk keys drive. It is loose then. `ichor help vehicles` has examples.
+     * Whether people can get into it and drive it, as a car, a van or a moped. `drives: true` is for a model that says where its wheels and its seats are, as
+     * those of the library do. What the kind says goes before that, such as `drives: { speed: 20 }`. `use` gets in and out, and the walk keys drive. It is loose
+     * then, and needs a `weight`. `ichor help vehicles` has examples.
      */
-    drives?: boolean | Drives
+    drives?: boolean | Partial<Drives>
     /**
      * Whether people climb it, and how: a "ladder" or a net from its front and its back, and a "rope" or a vine from all around. With true it is as its
      * model says. `ichor help climbing`.
@@ -280,20 +281,31 @@ declare module "ichor" {
     /** Rules of your own, for `after` and `send`. */
     events?: Readonly<Record<string, (e: ThingEvent<T>) => void>>
   }
-  /** How something drives, where it is not as usual for its size. Points are in meters of its model, whose front is at -z. */
+  /** How something drives. Its wheels and its seats have to be there. Points are in meters of its model, whose front is at -z. */
   export interface Drives {
     /** The most meters a second that it gets to: 40 by default, which is 144 km/h. */
     readonly speed?: number
     /** Meters a second that it gains in a second at first. 4.5 by default. */
     readonly speeds_up?: number
-    /** Degrees that its front wheels turn. 34 by default. */
+    /** Degrees that the wheels turn that steer. 34 by default. */
     readonly steers?: number
     /** How well its tires hold: 1 by default, 0.5 for old ones and 1.6 for a race car. On gravel, grass and snow all of them hold less. */
     readonly grip?: number
     /** The tops of its seats, that of the driver first. */
-    readonly seats?: readonly Vec3[]
-    /** The middles of its wheels, and their radius. */
-    readonly wheels?: readonly { readonly at: Vec3; readonly radius: number }[]
+    readonly seats: readonly Vec3[]
+    /**
+     * Its wheels: the middle of each, its radius, how wide it is, which is 0.21 by default, and whether the driver steers it. The hand brake holds those that they don't
+     * steer. In a model out of parts, `wheel: 0` on a part says that it turns with the first of them, and so on. In a model file, `wheel` in the `extras` of a node does.
+     */
+    readonly wheels: readonly { readonly at: Vec3; readonly radius: number; readonly wide?: number; readonly steers?: boolean }[]
+    /** Where its lamps are: white ones that shine ahead, and red ones at its back. A driver has them on in the dark. Without them it has none. */
+    readonly lamps?: { readonly front?: readonly Vec3[]; readonly rear?: readonly Vec3[] }
+    /** Whether the driver sits astride and holds a handlebar, as on a moped. By default they sit behind a steering wheel. */
+    readonly astride?: boolean
+    /** Whether it stays upright by itself and leans into curves, as what has one wheel behind the other. */
+    readonly leans?: boolean
+    /** False when its model has the wheels in one piece with the rest, as a scan can. They don't turn in the picture then. */
+    readonly wheels_turn?: boolean
   }
   /** A hat goes around the "head", a headlamp to the "forehead", a mask before the "face", and glasses before the "eyes". What is in the "left_hand" stays there, and needs a `hold`. */
   export type WornPlace = "head" | "forehead" | "face" | "eyes" | "back" | "belt" | "left_hand"
@@ -1509,6 +1521,8 @@ declare module "ichor" {
     parts?: readonly Part[]
     /** "thin" for what lies there and stops nobody, such as a key. A kind can say another one. */
     body?: "thin"
+    /** How it drives, where a kind says `drives: true`. */
+    drives?: Drives
     /** How people climb it, where a kind says `climb: true`: a "ladder" from its front and its back, and a "rope" from all around. */
     climb?: "ladder" | "rope"
     /** Where `turn` of a pose turns it: the middle by default, or its left or right edge as seen from the front. */
@@ -1628,6 +1642,8 @@ declare module "ichor" {
     /** Degrees around y, clockwise from above, then x, which leans it back, and z. */
     readonly turn?: Vec3
     readonly material?: MaterialName | Color | Material
+    /** The wheel that it is, or a part of: 0 for the first one of `drives.wheels`. */
+    readonly wheel?: number
   }
   /**
    * Repeats parts: so many times, or once for each item of a list.

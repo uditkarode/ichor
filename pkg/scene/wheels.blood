@@ -86,6 +86,7 @@ pub fn Scene.part_wheels(mut s: Scene, mut m: Model, hubs: [Hub]) {
     }
     m.pieces = move pieces
     m.wheels = move wheels
+    m.rides = .Some(s.without_wheels(m, []))
 }
 
 /// Puts the pieces of one model on another one.

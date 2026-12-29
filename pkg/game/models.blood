@@ -2,7 +2,7 @@
 namespace ichor.game
 
 /// A model as the physics need it. `solids` are its pieces when it is not one, and `likes` what each of its materials sounds like.
-pub struct Shape { pub name: str, pub size: math.Vec3, pub middle: math.Vec3, pub corners: Vec<math.Vec3> = [], pub round: bool = false, pub solids: Vec<ichor.scene.Solid> = [], pub weight: Option<f32> = .None, pub made_of: str = "", pub likes: Vec<str> = [], pub reel: Option<ichor.scene.Reel> = .None, pub wheels: Vec<Option<u64>> = [] }
+pub struct Shape { pub name: str, pub size: math.Vec3, pub middle: math.Vec3, pub corners: Vec<math.Vec3> = [], pub round: bool = false, pub solids: Vec<ichor.scene.Solid> = [], pub weight: Option<f32> = .None, pub made_of: str = "", pub likes: Vec<str> = [], pub rides: Option<ichor.scene.Bulk> = .None, pub reel: Option<ichor.scene.Reel> = .None, pub wheels: Vec<Option<u64>> = [] }
 
 priv fn number_in(v: std.json.Value, name: str) -> Option<f32> { if v.get_view(name) is .Some(x) { if x.as_f64() is .Some(n) { return .Some(n.to_f32()) } }; .None }
 priv fn word_in(v: std.json.Value, name: str) -> Option<str> { if v.get_view(name) is .Some(x) { x.as_str() } else { .None } }
@@ -70,7 +70,7 @@ priv fn shape_in(v: std.json.Value) -> Option<ichor.scene.Shape> {
 priv fn part_in(v: std.json.Value) -> Option<ichor.scene.ModelPart> {
     let .Some(shape) = shape_in(v) else { return .None }
     let finish = if v.get_view("material") is .Some(m) { finish_in(m) } else { ichor.scene.Finish {} }
-    .Some(ichor.scene.ModelPart { shape, at: place_in(v, "at") ?? math.Vec3.ZERO, turn: place_in(v, "turn") ?? math.Vec3.ZERO, finish })
+    .Some(ichor.scene.ModelPart { shape, at: place_in(v, "at") ?? math.Vec3.ZERO, turn: place_in(v, "turn") ?? math.Vec3.ZERO, finish, wheel: if v.get_view("wheel") is .Some(n) { n.as_u64() } else { .None } })
 }
 
 priv fn parts_in(list: std.json.Value) -> Vec<ichor.scene.ModelPart> {
@@ -102,7 +102,7 @@ pub fn add_models(mut s: ichor.scene.Scene, folders: Folders, text: str) -> Vec<
             let x = if parts.len() > 0 { s.add_model(name, size, parts)? }
             else if word_in(m, "file") is .Some(file) { s.add_model_file(name, std.path.join(folders.game, "assets/$file"), .Some(size), number_in(m, "turn") ?? 0.0, said_in(m))? }
             else { s.add_library_model(name, std.path.join(folders.engine, "assets/props"), .None)? ?? s.add_model(name, size, [ichor.scene.ModelPart { shape: .Box(size, .None) }])? }
-            if m.get_view("wheels") is .Some(list) { s.part_wheels(mut x, hubs_in(list)) }
+            if m.get_view("wheels") is .Some(list) { if x.wheels.len() == 0 { s.part_wheels(mut x, hubs_in(list)) } }
             if m.get_view("more") is .Some(list) { if list.len() > 0 { x.add(s.add_model("$name more", size, parts_in(list))?) } }
             x.weight = number_in(m, "weight")
             x.made_of = word_in(m, "made_of") ?? ""
@@ -127,13 +127,13 @@ priv fn said_in(m: std.json.Value) -> Vec<ichor.scene.Said> {
 /// The wheels that a model has, as script/runtime/vehicles.ts tells them.
 priv fn hubs_in(list: std.json.Value) -> Vec<ichor.scene.Hub> {
     let out: Vec<ichor.scene.Hub> = []
-    for i in 0..list.len() { if list.at_view(i) is .Some(w) { out.push(ichor.scene.Hub { at: place_in(w, "at") ?? math.Vec3.ZERO, radius: number_in(w, "radius") ?? 0.3, wide: number_in(w, "wide") ?? 0.3 }) } }
+    for i in 0..list.len() { if list.at_view(i) is .Some(w) { if place_in(w, "at") is .Some(at) { out.push(ichor.scene.Hub { at, radius: number_in(w, "radius") ?? 0.0, wide: number_in(w, "wide") ?? 0.0 }) } } }
     out
 }
 
 /// The models as the physics need them.
 pub fn shapes_of(s: ichor.scene.Scene, models: [ichor.scene.Model]) -> Vec<Shape> {
-    [Shape { name: m.name.clone(), size: m.size, middle: m.middle, corners: [c for c in m.corners], round: m.round, solids: m.solids.clone(), weight: m.weight, made_of: m.made_of.clone(), likes: s.likes_of(m), reel: m.reel.clone(), wheels: m.wheels.clone() } for m in models]
+    [Shape { name: m.name.clone(), size: m.size, middle: m.middle, corners: [c for c in m.corners], round: m.round, solids: m.solids.clone(), weight: m.weight, made_of: m.made_of.clone(), likes: s.likes_of(m), rides: m.rides.clone(), reel: m.reel.clone(), wheels: m.wheels.clone() } for m in models]
 }
 
 /// What a thing with this shape is made of: what its model says, or all materials of that alike.
