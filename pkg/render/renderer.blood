@@ -957,7 +957,6 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.uint("thrown_suns", thrown.len().to_u32())
     for k in 0..THROWN_SUNS { b.float3("throwing_$k", if k < thrown.len() { thrown[k] } else { math.Vec3.Y }) }
     b.float3("edges", math.Vec3.new(w.edges.0, w.edges.1, w.edges.2))
-    b.uint("bone_count", w.bone_count)
     b.uint("cache_size", CACHE_CELLS)
     b.uint("cache_memory", m.cache_memory)
     b.float("near", NEAR)
@@ -1984,7 +1983,7 @@ priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending) needs { ichor.gpu.Gp
     let .Some(hold) = r.kernels.get_view("hold_still") else { return }
     let .Some(lights) = r.kernels.get_view("move_lights") else { return }
     let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "bend", r.steps.len())
-    for v in b.vertices { ichor.gpu.Gpu.dispatch(pass, figures, r.blocks, w.block, [v.first, v.source, v.first_bone, 0], v.count, 1) }
+    for v in b.vertices { ichor.gpu.Gpu.dispatch(pass, figures, r.blocks, w.block, [v.first, v.source, v.first_bone, v.previous], v.count, 1) }
     for v in b.blown {
         if v.hips is .Some(p) {
             ichor.gpu.Gpu.dispatch(pass, breathe, r.blocks, w.block, [v.first, p.x.to_bits(), p.y.to_bits(), p.z.to_bits()], v.vertices, 1)

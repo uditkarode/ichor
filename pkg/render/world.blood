@@ -71,11 +71,10 @@ pub struct World {
     /// The rig vertices from Scene.bent followed by a shift to the
     /// original mesh for each part of a figure.
     pub bent: ichor.gpu.Buffer
-    /// All bones as they are now, then as they were in the last frame.
+    /// Packed poses for the figures that will actually bend.
     pub bones: ichor.gpu.Buffer
-    pub bone_count: u32
-    priv all_bones: Vec<u32>
-    priv bones_changed: ChangedWords = ChangedWords {}
+    /// The poses needed for this frame's dispatches, in their order.
+    priv poses: Vec<u32>
     /// For each vertex that the wind moves on its own, how it does: see `ichor.scene.BLOWN_WORDS`. They follow those of
     /// the figures.
     pub blown: ichor.gpu.Buffer
@@ -167,12 +166,12 @@ test "the level with the biggest refit need not have the biggest rebuild" {
 }
 
 /// One level of a figure. Its destination, rig and bones can all start at different offsets.
-pub struct Bend { pub first: u32, pub count: u32, pub source: u32, pub first_bone: u32 }
+pub struct Bend { pub first: u32, pub count: u32, pub source: u32, pub first_bone: u32, pub previous: u32 }
 
 /// A figure with its levels as a range. `bones` are those that it should have, `was` those that its vertices were bent with
 /// last, unless it is `stale`, and `stood` is its place in the last frame. `pivots` are where its bones begin in the pose
 /// that its mesh was made in.
-priv struct Bender { levels: (u64, u64), source_shift: u32, first_bone: u32, pivots: Vec<math.Vec3>, bones: Vec<u32>, was: Vec<u32>, stale: bool = true, moved: bool = false, to_world: math.Transform, stood: math.Transform, shown: bool, own: Own = .No, level: u64 }
+priv struct Bender { levels: (u64, u64), source_shift: u32, pivots: Vec<math.Vec3>, bones: Vec<u32>, was: Vec<u32>, stale: bool = true, moved: bool = false, to_world: math.Transform, stood: math.Transform, shown: bool, own: Own = .No, level: u64 }
 
 /// What of a figure the camera's own rays miss, while light and mirrors meet it: nothing, its head for a camera in its eyes, or all of it.
 @derive(Copy, Eq, Show) pub enum Own { No, Head, Whole }
@@ -492,6 +491,34 @@ pub fn World.place_figure(mut w: World, figure: u64, to_world: math.Transform, b
     w.figures[figure].own = own
 }
 
+// A figure can move as a whole even when its pose hasn't changed.
+priv fn Bender.remember(mut f: Bender) {
+    if !f.shown { return }
+    if f.moved { f.was = f.bones.clone() }
+    f.stood = f.to_world
+}
+
+test "a resting pose still follows the figure through the world" {
+    let f = Bender { levels: (0, 1), source_shift: 0, pivots: [], bones: [1], was: [],
+        to_world: math.Transform.IDENTITY, stood: math.Transform.IDENTITY, shown: true, moved: true, level: 0 }
+    f.remember()
+    assert f.was[0] == 1
+    f.to_world = math.Transform.from_translation(math.Vec3.ONE)
+    f.moved = false
+    f.remember()
+    assert f.stood.translation.x == 1.0 && f.was[0] == 1
+    f.shown = false
+    f.to_world = math.Transform.IDENTITY
+    f.remember()
+    assert f.stood.translation.x == 1.0
+}
+
+priv fn add_pose(mut poses: Vec<u32>, pose: [u32]) -> u32 {
+    let first = (poses.len() / ichor.scene.BONE_WORDS).to_u32()
+    for x in pose { poses.push(x) }
+    first
+}
+
 /// The place of one of the bones that `ichor.scene.Skeleton.matrices` wrote.
 priv fn bone_place(words: [u32], bone: u32) -> math.Transform {
     let at = bone.to_u64() * ichor.scene.BONE_WORDS
@@ -503,7 +530,7 @@ priv fn vec3_at(words: [u32], at: u64) -> math.Vec3 { math.Vec3.new(f32.from_bit
 pub fn World.settle_figures(mut w: World, c: Camera, aspect: f32, height: f32) -> Bending {
     let out = Bending { vertices: [], rested: [], blown: [], held: [], meshes: [], fresh: 0xffff_ffff, lights_move: w.lights_moved }
     w.lights_moved = false
-    let all = w.all_bones.len() / 2
+    w.poses.clear()
     let (wide, zoom) = view_cone(c, aspect)
     let forward = c.forward.normalize_or_zero()
     // How far the worst structure is from the pose that it was built in.
@@ -528,11 +555,16 @@ pub fn World.settle_figures(mut w: World, c: Camera, aspect: f32, height: f32) -
             let step = UNSEEN_STEP * 2.0 * far_ / height * (if seen { 1.0 } else { 2.0 })
             let due = w.figures[i].stale || level != had || farthest_step(w.figures[i].pivots, w.figures[i].bones, w.figures[i].was) > step
             if due {
-                if w.figures[i].stale { w.figures[i].was = w.figures[i].bones.clone() }
+                let jump = w.figures[i].stale
+                if jump { w.figures[i].was = w.figures[i].bones.clone() }
                 w.figures[i].stale = false
                 let (start, count) = w.levels[level].bent
                 if count > 0 {
-                    out.vertices.push(Bend { first: start, count, source: start - w.figures[i].source_shift, first_bone: w.figures[i].first_bone })
+                    // The last pose is already in positions at this level.
+                    // Only a change of level needs the old bones as well.
+                    let bone = add_pose(mut w.poses, w.figures[i].bones)
+                    let previous = if jump { bone } else if level != had { add_pose(mut w.poses, w.figures[i].was) } else { ichor.scene.NO_BONE }
+                    out.vertices.push(Bend { first: start, count, source: start - w.figures[i].source_shift, first_bone: bone, previous })
                 }
                 for m in 0..w.levels[level].meshes.len() {
                     let off = farthest_step(w.figures[i].pivots, w.figures[i].bones, w.levels[level].built[m])
@@ -563,17 +595,7 @@ pub fn World.settle_figures(mut w: World, c: Camera, aspect: f32, height: f32) -
                 w.movers[m].was = stood.mul(bone_place(w.figures[i].was, bone))
             }
         }
-        if !shown { continue }
-        let at = w.figures[i].first_bone.to_u64() * ichor.scene.BONE_WORDS
-        let bones = w.figures[i].bones.clone()
-        for k in 0..bones.len() {
-            if w.all_bones[at + k] == bones[k] && w.all_bones[all + at + k] == w.figures[i].was[k] { continue }
-            w.all_bones[at + k] = bones[k]
-            w.all_bones[all + at + k] = w.figures[i].was[k]
-            w.bones_changed.include(at + k, all + at + k + 1)
-        }
-        w.figures[i].was = bones
-        w.figures[i].stood = to_world
+        w.figures[i].remember()
     }
     if worst < FITS_UP_TO.1 && w.turns % 8 != 0 { out.fresh = 0xffff_ffff }
     if out.fresh < out.meshes.len() {
@@ -690,7 +712,7 @@ pub fn World.settle(mut w: World, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, tur
             w.mover_placements[at + MASK_WORD] = mask
         }
     }
-    if before.end == 0 && changed.end == 0 && placed.end == 0 && w.bones_changed.end == 0 { return }
+    if before.end == 0 && changed.end == 0 && placed.end == 0 && w.poses.len() == 0 { return }
     if placed.end > 0 { w.scene_changed = true }
     let start = turn * w.waiting.size / 4 / FRAMES_ON_THEIR_WAY
     let instances = start + w.mover_before.len()
@@ -700,8 +722,8 @@ pub fn World.settle(mut w: World, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, tur
     before.stage(mut copies, w.mover_before, w.waiting, start, w.before, 0)
     changed.stage(mut copies, w.mover_instances, w.waiting, instances, w.instances, w.first_mover.to_u64() * INSTANCE_WORDS)
     placed.stage(mut copies, w.mover_placements, w.waiting, placements, w.placements, w.first_group * PLACEMENT_WORDS)
-    w.bones_changed.stage(mut copies, w.all_bones, w.waiting, bones, w.bones, 0)
-    w.bones_changed = ChangedWords {}
+    let poses = ChangedWords { end: w.poses.len() }
+    poses.stage(mut copies, w.poses, w.waiting, bones, w.bones, 0)
     ichor.gpu.Gpu.copy_buffers(cmd, dev, copies)
 }
 
@@ -1049,7 +1071,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
             }
             levels.push(Level { movers: (first, movers.len()), stiff, bent: if high > low { (low, high - low) } else { (0, 0) }, meshes: [], built: [] })
         }
-        figures.push(Bender { levels: (first_level, levels.len()), source_shift: f.source_shift, first_bone: f.first_bone, pivots: [m.inverse().translation for m in s.rigs[r].skeleton.inverse_bind], bones: [], was: [], to_world: math.Transform.IDENTITY, stood: math.Transform.IDENTITY, shown: false, level: first_level })
+        figures.push(Bender { levels: (first_level, levels.len()), source_shift: f.source_shift, pivots: [m.inverse().translation for m in s.rigs[r].skeleton.inverse_bind], bones: [], was: [], to_world: math.Transform.IDENTITY, stood: math.Transform.IDENTITY, shown: false, level: first_level })
     }
 
     assert rest_shifts.len() == order.len() - first_figure
@@ -1262,8 +1284,8 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         first_bent: s.first_bent
         bent_count
         bent: upload(dev, s.bent)?
-        bones: ichor.gpu.Gpu.new_buffer(dev, bone_words * 4, .Private)?
-        all_bones: [0 for _ in 0..bone_words]
+        bones: ichor.gpu.Gpu.new_buffer(dev, bone_words * 4, .Scratch)?
+        poses: Vec.with_capacity(bone_words)
         blown: upload(dev, windy.words)?
         first_blown: windy.first_vertex
         positions_before: ichor.gpu.Gpu.new_buffer(dev, (s.vertex_count() - s.first_bent.to_u64()) * 12, .Private)?
@@ -1276,7 +1298,6 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         levels
         figures
         fresh_of: (0, 0, 0)
-        bone_count: std.num.max(s.bones, 1)
         names: names_of(s, order)
         edges_map
         cloth: ClothShown.new(dev, s, threads)?

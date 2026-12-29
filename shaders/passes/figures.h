@@ -28,9 +28,15 @@ Turned bend(FRAME, Bent b, uint first_bone) {
 KERNEL_LINE(bend_figures) {
     uint i = push.a + px.x, at = F.first_bent + i;
     Bent b = F.bent[push.b + px.x];
-    Turned now = bend(F, b, push.c), was = bend(F, b, push.c + F.bone_count);
+    Turned now = bend(F, b, push.c);
+    // With the same level of detail, the previous vertex is still here.
+    // A jump starts at the new pose. A change of level needs the old pose.
+    float3 was;
+    if (push.d == 0xffffffffu) was = F.positions[at];
+    else if (push.d == push.c) was = now.p;
+    else was = bend(F, b, push.d).p;
+    F.positions_before[i] = packed_float3(was);
     F.positions[at] = packed_float3(now.p);
-    F.positions_before[i] = packed_float3(was.p);
     F.vertices[at].normal = pack_direction(normalize(now.n));
     F.vertices[at].tangent = (pack_direction(normalize(now.t)) & 0xfffeffffu) | (F.vertices[b.from_].tangent & 0x10000u);
 }
