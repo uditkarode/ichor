@@ -48,7 +48,7 @@ Bounce rough_bounce(FRAME, float3 p, float3 dir, Hit h) {
     Bounce b;
     b.p = p;
     Facet f;
-    if (h.instance >= F.first_figure) {
+    if (h.instance >= F.first_sheet) {
         f = F.facets[at];
         b.ng = hit_normal(F, h);
     } else {

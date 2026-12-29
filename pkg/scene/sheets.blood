@@ -1,0 +1,87 @@
+/// Sheets: pieces of cloth that the graphics card simulates, as the scene shows them.
+namespace ichor.scene
+
+/// An instance that shows a sheet, or a part of one that has several materials. Its vertices are places in the world, so the instance
+/// itself stays at the origin.
+@derive(Copy, Eq, Show) pub struct Drape { pub instance: u32, pub sheet: u32 }
+
+/// Shows a mesh as a part of a sheet. The threads of its cloth run along the second of its texture coordinates while it lies flat.
+pub fn Scene.add_drape(mut s: Scene, mesh: u32, object: u32, sheet: u32) {
+    assert !s.objects[object.to_u64()].moves && !s.objects[object.to_u64()].bends
+    // Bodies meet the cloth where it is now, and not a shape of where it began.
+    s.objects[object.to_u64()].thin = true
+    s.drapes.push(Drape { instance: s.instances.len().to_u32(), sheet })
+    s.instances.push(Instance { mesh, object, to_world: math.Transform.IDENTITY })
+}
+
+/// Adds a mesh of a flat piece of cloth that lies around the origin and faces up, `wide` meters across its warp and `long` meters along
+/// it, whose corners are at most `step` meters apart. Returns its index.
+pub fn Scene.add_cloth(mut s: Scene, wide: f32, long: f32, step: f32, material: u32) -> u32 {
+    let first_vertex = s.vertex_count()
+    let first_index = s.indices.len()
+    let columns = std.num.max(std.f32.ceil(wide / step - 0.001).to_u32(), 1)
+    let rows = std.num.max(std.f32.ceil(long / step - 0.001).to_u32(), 1)
+    for r in 0..rows + 1 {
+        for c in 0..columns + 1 {
+            let u = c.to_f32() / columns.to_f32()
+            let v = r.to_f32() / rows.to_f32()
+            s.add_vertex(math.Vec3.new((u - 0.5) * wide, 0.0, (0.5 - v) * long), math.Vec3.Y, math.Vec3.X, 1.0, u * wide, v * long)
+        }
+    }
+    let row = columns + 1
+    for r in 0..rows {
+        for c in 0..columns {
+            let a = r * row + c
+            // The diagonals take turns, so that no way across is stiffer than the other.
+            for i in if (r + c) % 2 == 0 { [a, a + 1, a + row + 1, a, a + row + 1, a + row] } else { [a, a + 1, a + row, a + 1, a + row + 1, a + row] } { s.indices.push(i) }
+        }
+    }
+    s.end_mesh(first_vertex, first_index, material, math.Vec3.new(wide * 0.5, 0.0, long * 0.5))
+}
+
+test "a flat cloth is as large as it says and faces up" {
+    let s = Scene.new()
+    let m = s.add_material("wool", Material {})
+    let mesh = s.meshes[s.add_cloth(1.0, 0.5, 0.25, m).to_u64()]
+    assert mesh.vertices == 5 * 3 && mesh.triangles == 4 * 2 * 2
+    let area: f32 = 0.0
+    for t in 0..mesh.triangles.to_u64() {
+        let (a, b, c) = (s.position(s.indices[t * 3].to_u64()), s.position(s.indices[t * 3 + 1].to_u64()), s.position(s.indices[t * 3 + 2].to_u64()))
+        let n = b.sub(a).cross(c.sub(a))
+        assert n.y > 0.0 && n.x == 0.0 && n.z == 0.0
+        area += n.y * 0.5
+    }
+    assert (area - 0.5).abs() < 1.0e-6
+    // The bitangent goes along the warp, which is where the second coordinate grows.
+    let up = math.Vec3.Y.cross(math.Vec3.X)
+    assert s.position(5).sub(s.position(0)).dot(up) > 0.24
+}
+
+test "each sheet has vertices of its own, after all others in the wind" {
+    let s = Scene.new()
+    let wool = s.add_material("wool", Material { fabric: 8 })
+    let leaf = s.add_material("leaves", Material { flags: MATERIAL_CUTOUT | MATERIAL_FOLIAGE, matter: .Leaves })
+    let cloth = s.add_cloth(1.0, 1.0, 0.5, wool)
+    let hem = s.add_box(math.Vec3.splat(0.1), wool)
+    for n in 0u32..2 {
+        let object = s.add_object("cloth", false)
+        s.add_drape(cloth, object, n)
+        if n == 1 { s.add_drape(hem, object, n) }
+    }
+    let plant = s.add_object("plant", false)
+    let green = s.add_box(math.Vec3.new(0.2, 0.1, 0.01), leaf)
+    s.instances.push(Instance { mesh: green, object: plant, to_world: math.Transform.IDENTITY })
+    let count = s.vertex_count()
+    assert s.objects[0].thin && !s.objects[2].thin
+    let w = s.find_windy()
+    assert w.sheets == 2 && w.swingers.len() == 3
+    assert [b.kind for b in w.blown] == [Blows.Leaves, .Sheet, .Sheet, .Sheet]
+    assert [b.sheet for b in w.blown] == [0u32, 0, 1, 1]
+    assert s.vertex_count() == count + 24 + 9 + 9 + 24
+    assert w.swingers[2].instances == [1u32, 2]
+    for b in w.blown {
+        assert s.instances[b.instance.to_u64()].mesh == b.mesh
+        assert s.meshes[b.mesh.to_u64()].first_vertex == w.first_vertex + b.first
+    }
+    assert w.blown[1].first != w.blown[2].first && w.blown[1].shift + 9 == w.blown[2].shift
+}

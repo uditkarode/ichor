@@ -210,6 +210,8 @@ pub struct Scene {
     pub objects: Vec<Object> = []
     pub textures: Vec<TextureFile> = []
     pub instances: Vec<Instance> = []
+    /// The instances that show sheets.
+    pub drapes: Vec<Drape> = []
     pub rigs: Vec<Rig> = []
     pub figures: Vec<Figure> = []
     /// `BENT_WORDS` for each flexible vertex of a rig, shared by its figures.

@@ -74,6 +74,8 @@ pub struct World {
     priv group_movers: Vec<u64>
     /// The first instance and the first vertex of a figure.
     pub first_figure: u32
+    /// The first instance of a sheet. Those of sheets come right before those of figures.
+    pub first_sheet: u32
     pub first_bent: u32
     pub bent_count: u32
     /// The rig vertices from Scene.bent followed by the offsets of
@@ -100,6 +102,8 @@ pub struct World {
     priv lights_moved: bool = false
     priv swingers: Vec<Swinging>
     priv leafy: Vec<Leafy>
+    /// Whether each sheet moves, by its number. The others lie still until something wakes them.
+    pub sheets_awake: Vec<bool>
     /// Where each instance of the scene is in `instances`.
     priv places: Vec<u32>
     /// Frames since the start, which say whose turn it is to bend.
@@ -222,8 +226,13 @@ priv fn view_cone(c: Camera, aspect: f32) -> (f32, f32) {
 /// Something that turns in the wind: its movers, and where each is at rest.
 priv struct Swinging { how: ichor.scene.Swinger, first_mover: u64, rest: Vec<math.Transform> }
 
-/// A structure whose vertices move with the wind. `users` are balls around the places that show it.
-priv struct Leafy { parts: Vec<ichor.scene.Blown>, mesh: ichor.gpu.Accel, users: Vec<(math.Vec3, f32)>, stale: bool, moved: bool }
+/// A structure whose vertices move with the wind, or with the solver for those of a sheet. `users` are balls around the places that show
+/// it, and `fitted` is how many frames it was only fitted since it was built.
+priv struct Leafy { parts: Vec<ichor.scene.Blown>, mesh: ichor.gpu.Accel, users: Vec<(math.Vec3, f32)>, stale: bool, moved: bool, fitted: u32 = 0 }
+
+/// Cloth crumples, and a structure that is only fitted gets worse with every fold. After so many frames that of a sheet is built anew,
+/// one of all sheets in each frame.
+priv const SHEET_LASTS: u32 = 4
 
 /// Meters for each meter a second of wind, as they look at a field of view of 90 degrees, up to which leaves move in each
 /// frame. Twice as far away they move in every second one, and so on, which keeps their steps shorter than a pixel.
@@ -634,8 +643,8 @@ pub fn World.settle_figures(mut w: World, c: Camera, aspect: f32, height: f32) -
     out
 }
 
-/// Turns what the wind turns, and adds the leaves whose turn it is to what has to be bent. `wind` is in meters a second,
-/// and `way` is how far it has carried the gusts.
+/// Turns what the wind turns, and adds the leaves whose turn it is and the sheets that are awake to what has to be bent. `wind` is in
+/// meters a second, and `way` is how far it has carried the gusts.
 pub fn World.settle_wind(mut w: World, mut b: Bending, c: Camera, aspect: f32, wind: math.Vec3, way: math.Vec3, time: f32, still: bool) {
     for i in 0..w.swingers.len() {
         let to = w.swingers[i].how.at(wind, way, time)
@@ -649,7 +658,35 @@ pub fn World.settle_wind(mut w: World, mut b: Bending, c: Camera, aspect: f32, w
     let calm = wind.length_sq() == 0.0
     let (wide, zoom) = view_cone(c, aspect)
     let forward = c.forward.normalize_or_zero()
+    let fresh = w.leafy.len()
+    // Someone's own structure comes first when it is built anew.
+    let oldest = if b.fresh < b.meshes.len() { 0xffff_ffff } else { SHEET_LASTS }
     for i in 0..w.leafy.len() {
+        if w.leafy[i].parts[0].kind == .Sheet {
+            let due = w.leafy[i].stale || (!still && w.sheets_awake[w.leafy[i].parts[0].sheet.to_u64()])
+            if due {
+                for p in w.leafy[i].parts { b.blown.push(p) }
+                w.leafy[i].fitted += 1
+                if w.leafy[i].fitted >= oldest {
+                    oldest = w.leafy[i].fitted + 1
+                    b.fresh = b.meshes.len()
+                    fresh = i
+                }
+                b.meshes.push(w.leafy[i].mesh)
+            } else {
+                if w.leafy[i].moved { for p in w.leafy[i].parts { b.held.push((p.first, p.vertices)) } }
+                // Rays meet it in this shape for as long as it lies there.
+                if !still && w.leafy[i].fitted > 0 && b.fresh >= b.meshes.len() {
+                    oldest = 0xffff_ffff
+                    b.fresh = b.meshes.len()
+                    fresh = i
+                    b.meshes.push(w.leafy[i].mesh)
+                }
+            }
+            w.leafy[i].moved = due
+            w.leafy[i].stale = false
+            continue
+        }
         let near: f32 = 1.0e30
         for (at, radius) in w.leafy[i].users {
             let d = at.sub(c.eye)
@@ -659,7 +696,7 @@ pub fn World.settle_wind(mut w: World, mut b: Bending, c: Camera, aspect: f32, w
         }
         let rest: u64 = 1
         while rest < LONGEST_REST && near > EACH_FRAME_UP_TO * wind.length() * rest.to_f32() { rest *= 2 }
-        let body = w.leafy[i].parts[0].body
+        let body = w.leafy[i].parts[0].kind == .Body
         if body {
             // Bodies move so slowly that one can hardly tell when they rest in between.
             rest = if near < 10.0 { 8 } else { 32 }
@@ -672,6 +709,7 @@ pub fn World.settle_wind(mut w: World, mut b: Bending, c: Camera, aspect: f32, w
         w.leafy[i].moved = due
         w.leafy[i].stale = !body && calm != w.calm && !due
     }
+    if fresh < w.leafy.len() { w.leafy[fresh].fitted = 0 }
     w.calm = calm
     w.turns += 1
 }
@@ -860,14 +898,14 @@ test "only equivalent rest meshes share bounce colors" {
     assert counts == [12u32, 12, 0, 0, 12, 12, 12]
 }
 
-/// RigidFacet has three words. For figures and copies, rough_bounce
+/// RigidFacet has three words. For sheets, figures and copies, rough_bounce
 /// gets the normal from the live triangle and needs only the two colors.
 /// Each first_facet is an index in the corresponding view of one buffer.
-priv fn facet_ranges(counts: [u32], first_figure: u64) -> (Vec<u32>, u64) {
+priv fn facet_ranges(counts: [u32], first_soft: u64) -> (Vec<u32>, u64) {
     let first: Vec<u32> = Vec.with_capacity(counts.len())
     let bytes: u64 = 0
     for i in 0..counts.len() {
-        let stride: u64 = if i < first_figure { 12 } else { 8 }
+        let stride: u64 = if i < first_soft { 12 } else { 8 }
         let at = (bytes + stride - 1) / stride
         first.push(at.to_u32())
         bytes = (at + counts[i].to_u64()) * stride
@@ -1087,7 +1125,10 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     let swingers: Vec<Swinging> = []
     let first_swing = order.len()
     let blown: Vec<u32> = []
-    for b in windy.swingers {
+    let first_sheet = order.len()
+    for number in 0..windy.swingers.len() {
+        let b = windy.swingers[number]
+        if number + windy.sheets == windy.swingers.len() { first_sheet = order.len() }
         let first = movers.len()
         let rests: Vec<math.Transform> = []
         for i in b.instances { if !rests.contains(s.instances[i.to_u64()].to_world) { rests.push(s.instances[i.to_u64()].to_world) } }
@@ -1143,6 +1184,9 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     // Each figure has one structure for its solid parts and one for its hair. Parts that move as one piece share theirs with
     // all other figures of the same rig.
     let first_figure = order.len()
+    if windy.sheets == 0 { first_sheet = first_figure }
+    let sheet_count: u64 = 0
+    for d in s.drapes { sheet_count = std.num.max(sheet_count, d.sheet.to_u64() + 1) }
     let bent_count = (s.bent.len() / ichor.scene.BENT_WORDS).to_u32()
     let figure_parts: Vec<u32> = []
     let before_blown: u32 = 0
@@ -1291,9 +1335,9 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         let k = kind_of(s, mesh)
         facet_counts.push(if k == .Solid || k == .Proxy { mesh.triangles } else { 0 })
     }
-    let shared = share_facets(s, with_facets, mut facet_counts, first_mover, first_figure)
-    shared.append_move(share_facets(s, with_facets, mut facet_counts, first_figure, order.len()))
-    let (first_facet, facet_bytes) = facet_ranges(facet_counts, first_figure)
+    let shared = share_facets(s, with_facets, mut facet_counts, first_mover, first_sheet)
+    shared.append_move(share_facets(s, with_facets, mut facet_counts, first_sheet, order.len()))
+    let (first_facet, facet_bytes) = facet_ranges(facet_counts, first_sheet)
     for pair in shared { first_facet[pair.0] = first_facet[pair.1] }
     if ichor.gpu.Gpu.info(dev).uses.contains("micromaps") { kept.holes = find_holes(dev, mut kept.bake, s, list, keys, textures, materials, had.holes)? }
     let holes = kept.holes.clone()
@@ -1340,20 +1384,21 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     let soft_geometries: Vec<ichor.gpu.TriangleGeometry> = []
     for list in soft_parts { for m in list { soft_geometries.push(own_geometry(s, m, positions, indices, holes)) } }
     let soft = ichor.gpu.Gpu.new_bending_meshes(dev, soft_geometries, [list.len().to_u32() for list in soft_parts])?
-    // All the wind meshes can move together. Only figures get full builds,
-    // and settle_figures chooses at most one mesh across all figures.
+    // All the wind meshes can move together. Only figures and sheets get full
+    // builds, and at most one mesh across all of them does in a frame.
     let refit: u64 = 0
+    let extra: u64 = 0
     for n in 0..soft.len() {
         if n < first_level_part {
             leafy[n].mesh = soft[n]
             refit += soft[n].refit
+            if leafy[n].parts[0].kind == .Sheet && soft[n].room > soft[n].refit { extra = std.num.max(extra, soft[n].room - soft[n].refit) }
         } else {
             levels[level_of[n - first_level_part]].meshes.push(soft[n])
             levels[level_of[n - first_level_part]].built.push([])
         }
         meshes.push(soft[n])
     }
-    let extra: u64 = 0
     for f in figures {
         let (fit, more) = figure_room(levels[f.levels.0..f.levels.1])
         refit += fit
@@ -1458,6 +1503,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         first_group
         group_movers
         first_figure: first_figure.to_u32()
+        first_sheet: first_sheet.to_u32()
         first_bent: s.first_bent
         bent_count
         bent: upload(dev, s.bent)?
@@ -1470,6 +1516,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         first_loose_light
         swingers
         leafy
+        sheets_awake: std.Vec.filled(sheet_count, true)
         places
         turns: 0
         calm: false
