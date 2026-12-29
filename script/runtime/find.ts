@@ -1,5 +1,5 @@
 /** Finds the model or the material that a few words mean, for `ichor make`. */
-import { readLibrary } from "./library.js"
+import { nameOf, readLibrary } from "./library.js"
 import type { V3 } from "./host.js"
 
 /** What `ichor make` asks. `own` are the files in the game's assets/, and `list` is what Poly Haven has, as its API gives it, or an empty text. */
@@ -200,6 +200,7 @@ export function listOf(word: string, own: Asked["own"]): object | null {
   if (want === "material") return { ok: true, of_the_game: mine.map(o => o.c.id).sort().join(", "), of_the_engine: Object.keys(SURFACES_HERE).join(", "), more: 'ichor make "mossy stone floor" finds another one' }
   const lines = (names: string[], size: (n: string) => V3 | null | undefined): string => names.sort().map(n => sized(n, size(n))).join(", ")
   const mySizes = new Map(mine.map(o => [o.c.id, o.c.size]))
+  for (const f of library.files) if (!f.why && !mySizes.has(nameOf(f.file))) mySizes.set(nameOf(f.file), f.size)
   return {
     ok: true, sizes: "width x height x depth in meters", of_the_game: lines([...mySizes.keys()], n => mySizes.get(n)),
     library: lines(Object.keys(library.models), n => library.models[n]),

@@ -1,0 +1,146 @@
+/// Finds the pictures of FBX files. These name them by where they were on the computer of whoever made them, and often leave out all but
+/// the color, so this looks for them by their names in the folders that models usually come with.
+namespace ichor.scene
+
+/// Folders for pictures, in small letters.
+priv const PICTURE_FOLDERS: [str; 12] = ["textures", "texture", "tex", "maps", "map", "materials", "material", "images", "image", "img", "source", "sources"]
+priv const PICTURE_ENDINGS: [str; 14] = ["png", "jpg", "jpeg", "tga", "tif", "tiff", "exr", "webp", "psd", "bmp", "dds", "gif", "ktx2", "hdr"]
+/// The most files that are looked through.
+priv const MOST_NEAR: u64 = 20_000
+
+/// A picture near a model: its name without the ending, that ending in small letters, and its path.
+priv struct Near { stem: str, ending: str, path: str }
+
+/// The name of a file without its folders, and its ending apart in small letters.
+priv fn split_name(path: str) -> (str, str) {
+    let name = last_part(path.replace("\\", "/"), "/")
+    let ending = if name.contains(".") { last_part(name, ".") } else { "" }
+    let stem = name[0..name.len() - ending.len() - (if name.contains(".") { 1u64 } else { 0 })]
+    ("$stem", std.text.ascii_lower_str(ending))
+}
+
+/// The pictures in the folder of a model and in those around it, the nearest first.
+priv fn pictures_near(path: str) -> Vec<Near> needs { std.sys.Fs } {
+    let out: Vec<Near> = []
+    let own = std.path.parent(path) ?? "."
+    let above = std.path.join(own, "..")
+    let folders: Vec<str> = [own.clone()]
+    for f in [own.clone(), above.clone(), std.path.join(above, "..")] { folders.append_move(picture_folders(f)) }
+    // Files of one kind are often in a folder each, below that for all pictures.
+    let i: u64 = 1
+    let first = folders.len()
+    while i < first {
+        folders.append_move(folders_in(folders[i]))
+        i += 1
+    }
+    folders.push(above)
+    for f in folders {
+        for e in entries_in(f) {
+            let (stem, ending) = split_name(e)
+            if PICTURE_ENDINGS.any(|x| x == ending) { out.push(Near { stem, ending, path: std.path.normalize(std.path.join(f, e)) }) }
+        }
+        if out.len() > MOST_NEAR { break }
+    }
+    out
+}
+
+/// Finds a picture by its name among those near a model. Packages often have the same picture as another kind of file, which is as good.
+priv fn find_picture(near: [Near], name: str) -> Option<TextureFile> {
+    let (stem, ending) = split_name(name)
+    let stem = std.text.ascii_lower_str(stem)
+    if stem == "" { return .None }
+    for same in [true, false] { for n in near { if (n.ending == ending || !same) && std.text.ascii_lower_str(n.stem) == stem { return .Some(TextureFile { path: n.path.clone(), srgb: false }) } } }
+    .None
+}
+
+/// What is in a folder in the order of the names, or nothing where there is none.
+priv fn entries_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let out = match (try std.sys.Fs.list(folder)).ok() { .Some(list) => [e.name.clone() for e in list], .None => [] }
+    out.sort()
+    out
+}
+
+priv fn folders_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    match (try std.sys.Fs.list(folder)).ok() { .Some(list) => [std.path.join(folder, e.name) for e in list if e.kind == .Dir], .None => [] }
+}
+
+/// The folders for pictures in a folder. FBX files bring theirs in one that ends with `.fbm`.
+priv fn picture_folders(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for f in folders_in(folder) {
+        let name = std.text.ascii_lower_str(last_part(f, "/"))
+        if PICTURE_FOLDERS.any(|x| x == name) || name.ends_with(".fbm") { out.push(f.clone()) }
+    }
+    out.sort()
+    out
+}
+
+/// What a picture is for, as its name says.
+@derive(Copy, Eq, Show) priv enum Role {
+    Color, Normal, NormalDown, Rough, Gloss, Metal
+    /// The same with occlusion in red, roughness in green and metal in blue.
+    Packed
+    /// Roughness, metal and occlusion in this order, or metal, roughness and occlusion.
+    RoughFirst, MetalFirst
+    /// Metal in red and smoothness in alpha, as Unity has them.
+    Smooth
+    Glow, Opacity
+    /// Pictures that have no use here, as those of occlusion and height.
+    Other
+}
+
+/// The ends of names for each role, in small letters and without what is between their words.
+priv const ROLES: [(str, Role); 89] = [
+    ("basecolor", .Color), ("basecolour", .Color), ("albedo", .Color), ("albedotransparency", .Color), ("diffuse", .Color), ("diffusemap", .Color), ("diffusecolor", .Color), ("diff", .Color), ("dif", .Color), ("color", .Color)
+    ("colour", .Color), ("col", .Color), ("alb", .Color), ("basemap", .Color), ("albedomap", .Color), ("bc", .Color), ("d", .Color), ("colormap", .Color), ("difuse", .Color), ("maintex", .Color)
+    ("normal", .Normal), ("normals", .Normal), ("normalmap", .Normal), ("nor", .Normal), ("nrm", .Normal), ("norm", .Normal), ("nml", .Normal), ("n", .Normal), ("normalgl", .Normal), ("norgl", .Normal)
+    ("normalopengl", .Normal), ("nm", .Normal), ("bumpnormal", .Normal), ("normaldx", .NormalDown), ("nordx", .NormalDown), ("normaldirectx", .NormalDown)
+    ("roughness", .Rough), ("rough", .Rough), ("rgh", .Rough), ("r", .Rough), ("roughnessmap", .Rough), ("roughmap", .Rough)
+    ("gloss", .Gloss), ("glossiness", .Gloss), ("smoothness", .Gloss), ("smooth", .Gloss), ("gls", .Gloss), ("glossmap", .Gloss)
+    ("metallic", .Metal), ("metalness", .Metal), ("metal", .Metal), ("met", .Metal), ("mtl", .Metal), ("m", .Metal), ("metallicmap", .Metal), ("metalnessmap", .Metal), ("metalic", .Metal)
+    ("orm", .Packed), ("arm", .Packed), ("occlusionroughnessmetallic", .Packed), ("metallicroughness", .Packed), ("metalroughness", .Packed), ("metalrough", .Packed), ("aoroughnessmetallic", .Packed), ("aorm", .Packed)
+    ("rma", .RoughFirst), ("rmo", .RoughFirst), ("roughnessmetallic", .RoughFirst), ("mra", .MetalFirst), ("mro", .MetalFirst)
+    ("metallicsmoothness", .Smooth), ("metalsmoothness", .Smooth), ("metallicgloss", .Smooth), ("maskmap", .Smooth), ("metallicglossmap", .Smooth)
+    ("emissive", .Glow), ("emission", .Glow), ("emit", .Glow), ("glow", .Glow), ("e", .Glow), ("emissivecolor", .Glow), ("emissionmap", .Glow)
+    ("opacity", .Opacity), ("alpha", .Opacity), ("transparency", .Opacity), ("cutout", .Opacity)
+    ("ao", .Other), ("height", .Other), ("disp", .Other)
+]
+/// More ends of names without a use here.
+priv const OTHERS: [str; 13] = ["ambientocclusion", "occlusion", "occ", "displacement", "bump", "parallax", "h", "specular", "spec", "s", "mixedao", "curvature", "heightmap"]
+
+/// What a name ends with that says how large the picture is, and nothing of what it is.
+priv fn is_size(word: str) -> bool {
+    if ["1k", "2k", "4k", "8k", "16k"].any(|x| x == word) { return true }
+    let n = (try std.text.parse_u64(word)).ok() ?? 0
+    n >= 128 && n % 128 == 0 && n <= 16384
+}
+
+/// The words of a name in small letters. A new one begins after `_`, `-`, `.` and spaces, and with a capital after a small letter.
+priv fn words_of(name: str) -> Vec<str> {
+    let out: Vec<str> = [""]
+    let small = false
+    for b in std.bytes.of_str(name) {
+        let between = b == 95 || b == 45 || b == 46 || b == 32
+        let capital = b >= 65 && b <= 90
+        if (between || (capital && small)) && out[out.len() - 1] != "" { out.push("") }
+        if !between { out[out.len() - 1].push_scalar(std.text.ascii_lower(b).to_u32()) }
+        small = b >= 97 && b <= 122
+    }
+    if out[out.len() - 1] == "" { let _ = (try out.pop()).ok() }
+    out
+}
+
+/// What a picture is for by the end of its name, and what is before that. `stone_wall_nor_gl_2k` are the directions of `stonewall`.
+priv fn role_in(name: str) -> (Option<Role>, str) {
+    let words = words_of(name)
+    while words.len() > 1 && is_size(words[words.len() - 1]) { let _ = (try words.pop()).ok() }
+    // As many words as fit, from three down to one.
+    for n in [3u64, 2, 1] {
+        if n > words.len() { continue }
+        let end = std.text.join([w.clone() for w in words[words.len() - n..]], "")
+        let rest = std.text.join([w.clone() for w in words[0..words.len() - n]], "")
+        for r in ROLES { if r.0 == end { return (.Some(r.1), rest) } }
+        if OTHERS.any(|x| x == end) { return (.Some(.Other), rest) }
+    }
+    (.None, std.text.join(words, ""))
+}

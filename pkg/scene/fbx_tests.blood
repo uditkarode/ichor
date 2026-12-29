@@ -1,0 +1,121 @@
+/// Tries FBX files with one that is written here as text.
+namespace ichor.scene
+
+/// A wall of 200 x 300 centimeters with one side of four corners, in a file whose z is up, with a picture on the computer of someone else.
+/// Its texture is upright on it.
+priv const WALL: [str; 41] = [
+    "; FBX 7.5.0 project file"
+    "FBXHeaderExtension: { FBXHeaderVersion: 1003"
+    "FBXVersion: 7500"
+    "Creator: 'test' }"
+    "GlobalSettings: { Version: 1000"
+    "Properties70: {"
+    "P: 'UpAxis', 'int', 'Integer', '',2"
+    "P: 'UpAxisSign', 'int', 'Integer', '',1"
+    "P: 'FrontAxis', 'int', 'Integer', '',1"
+    "P: 'FrontAxisSign', 'int', 'Integer', '',-1"
+    "P: 'CoordAxis', 'int', 'Integer', '',0"
+    "P: 'CoordAxisSign', 'int', 'Integer', '',1"
+    "P: 'UnitScaleFactor', 'double', 'Number', '',1"
+    "} }"
+    "Objects: {"
+    "Geometry: 10, 'Geometry::', 'Mesh' {"
+    "Vertices: *12 { a: 0,0,0,200,0,0,200,0,300,0,0,300 }"
+    "PolygonVertexIndex: *4 { a: 0,1,2,-4 }"
+    "GeometryVersion: 124"
+    "LayerElementUV: 0 { Version: 101"
+    "Name: 'map1'"
+    "MappingInformationType: 'ByPolygonVertex'"
+    "ReferenceInformationType: 'Direct'"
+    "UV: *8 { a: 0,0,1,0,1,1,0,1 } }"
+    "LayerElementMaterial: 0 { Version: 101"
+    "MappingInformationType: 'AllSame'"
+    "ReferenceInformationType: 'IndexToDirect'"
+    "Materials: *1 { a: 0 } }"
+    "Layer: 0 { Version: 100"
+    "LayerElement: { Type: 'LayerElementUV'"
+    "TypedIndex: 0 }"
+    "LayerElement: { Type: 'LayerElementMaterial'"
+    "TypedIndex: 0 } } }"
+    "Model: 11, 'Model::Wall', 'Mesh' { Version: 232 }"
+    "Material: 12, 'Material::Wall', '' { Version: 102"
+    "ShadingModel: 'phong'"
+    "Properties70: { P: 'DiffuseColor', 'Color', '', 'A',0.5,0.5,0.5"
+    "P: 'TransparencyFactor', 'Number', '', 'A',1 } }"
+    "Texture: 13, 'Texture::Wall', '' { FileName: 'C:\\work\\art\\Wall_BaseColor.png'"
+    "RelativeFilename: '..\\..\\art\\Wall_BaseColor.png' } }"
+    "Connections: { C: 'OO',11,0\nC: 'OO',10,11\nC: 'OO',12,11\nC: 'OP',13,12, 'DiffuseColor' }",
+]
+
+priv fn write_wall(from_: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("a")?
+    std.sys.Fs.write("a/wall.fbx", std.bytes.of_str(std.text.join([l.clone() for l in WALL], "\n").replace("'", "\"").replace(from_, to)))?
+}
+
+test "an FBX file has meters, y up, and its picture upright" { provide { std.sys.MemFs, Fbx } {
+    write_wall("?", "?")?
+    let s = Scene.new()
+    let m = s.add_model_file("wall", "a/wall.fbx", .None, 0.0)?
+    assert m.size.distance(math.Vec3.new(2.0, 3.0, 0.0)) < 0.001
+    let mesh = s.meshes[m.pieces[0].0.to_u64()]
+    assert mesh.triangles == 2
+    for i in 0..mesh.vertices.to_u64() {
+        let v = mesh.first_vertex.to_u64() + i
+        let p = m.pieces[0].1.transform_point3(s.position(v))
+        // The front looks to +z, as in glTF, and the top of a picture is where v is 0.
+        assert m.pieces[0].1.transform_vector3(unpack_direction(s.attributes[v * ATTRIBUTE_WORDS])).distance(math.Vec3.Z) < 0.001
+        let (u, w) = (std.f32.from_bits(s.attributes[v * ATTRIBUTE_WORDS + 2]), std.f32.from_bits(s.attributes[v * ATTRIBUTE_WORDS + 3]))
+        assert (p.x - (u * 2.0 - 1.0)).abs() < 0.001 && (p.y - (3.0 - w * 3.0)).abs() < 0.001
+    }
+} }
+
+test "pictures of an FBX file are found near it, and those that belong to them too" { provide { std.sys.MemFs, Fbx } {
+    write_wall("?", "?")?
+    let bare = Scene.new()
+    let _ = bare.add_model_file("wall", "a/wall.fbx", .None, 0.0)?
+    assert bare.textures.len() == 0 && bare.notes.len() == 1 && bare.notes[0].contains("Wall_BaseColor")
+    // A file that says that all of its light goes through has a black color for that, so none does.
+    assert bare.materials.all(|m| m.flags & (MATERIAL_GLASS | MATERIAL_BLEND) == 0)
+
+    std.sys.Fs.make_dir_all("a/Textures")?
+    for n in ["Wall_BaseColor.png", "Wall_Normal.png", "Wall_Roughness.png", "Wall_Metallic.png", "Wall_AO.png", "Door_Normal.png"] { std.sys.Fs.write("a/Textures/$n", [])? }
+    let s = Scene.new()
+    let m = s.add_model_file("wall", "a/wall.fbx", .None, 0.0)?
+    assert s.notes.len() == 0
+    let look = s.materials[s.meshes[m.pieces[0].0.to_u64()].material.to_u64()]
+    // The picture takes the place of the gray that the file has beside it.
+    assert look.base == math.Vec3.ONE
+    let file: fn(Scene, u32) -> TextureFile = { s, i => s.textures[i.to_u64()].clone() }
+    assert file(s, look.base_texture).path == "a/Textures/Wall_BaseColor.png" && file(s, look.base_texture).srgb
+    assert file(s, look.normal_texture).path == "a/Textures/Wall_Normal.png" && file(s, look.normal_texture).unsure
+    assert file(s, look.specular_texture).paths() == ["a/Textures/Wall_Roughness.png", "a/Textures/Wall_Metallic.png"]
+} }
+
+test "a scene and a check of its kind take FBX files too" { provide { std.sys.MemFs, Fbx } {
+    write_wall("?", "?")?
+    assert load_model("a/wall.fbx")?.instances.len() == 1
+    assert is_model_file("a/Wall.FBX") && is_model_file("b.glb") && is_model_file("c.gltf") && !is_model_file("d.obj")
+} }
+
+/// Why a file can't be read, or its number of meshes.
+priv fn told(path: str) -> str needs { Fbx, std.sys.Fs } fails { std.sys.IoError } { try { "${load_model(path)?.meshes.len()}" } catch { BadFile { why, .. } => why, _ => ? } }
+
+test "an FBX file that is damaged says why, and nothing worse" { provide { std.sys.MemFs, Fbx } {
+    std.sys.Fs.make_dir_all("a")?
+    std.sys.Fs.write("a/wall.fbx", std.bytes.of_str("no model at all"))?
+    assert told("a/wall.fbx")?.len() > 10
+    std.sys.Fs.write("a/wall.fbx", [])?
+    assert told("a/wall.fbx")?.contains("missing")
+    write_wall("Vertices: *12", "Vertices: *12000000000")?
+    let _ = told("a/wall.fbx")?
+    write_wall("?", "?")?
+    let whole = std.sys.Fs.read("a/wall.fbx")?
+    for n in 0..whole.len() / 7 {
+        std.sys.Fs.write("a/wall.fbx", whole[0..n * 7].to_vec())?
+        let _ = told("a/wall.fbx")?
+        let one = whole.clone()
+        one[n * 7] = (n % 251).to_u8()
+        std.sys.Fs.write("a/wall.fbx", one)?
+        let _ = told("a/wall.fbx")?
+    }
+} }

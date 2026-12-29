@@ -14,7 +14,7 @@ priv fn mill_bytes() -> Vec<u8> {
     out
 }
 
-test "the sail of a mill turns while its clip plays, and the rest stands still" { provide { std.sys.MemFs } {
+test "the sail of a mill turns while its clip plays, and the rest stands still" { provide { std.sys.MemFs, Fbx } {
     std.sys.Fs.write("mill.gltf", std.bytes.of_str(MILL))?
     std.sys.Fs.write("mill.bin", mill_bytes())?
     let s = Scene.new()
@@ -32,7 +32,7 @@ test "the sail of a mill turns while its clip plays, and the rest stands still" 
     assert r.at(1 - sail, 0.5) == m.pieces[1 - sail].1
 } }
 
-test "a model without a clip has nothing that plays" { provide { std.sys.MemFs } {
+test "a model without a clip has nothing that plays" { provide { std.sys.MemFs, Fbx } {
     std.sys.Fs.write("mill.gltf", std.bytes.of_str(MILL.replace("\"animations\"", "\"nothing\"")))?
     std.sys.Fs.write("mill.bin", mill_bytes())?
     let s = Scene.new()

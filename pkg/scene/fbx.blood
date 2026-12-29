@@ -1,0 +1,277 @@
+/// Opens FBX files. `pkg/scene/fbx/bridge.c` turns their meshes, bones and clips into glTF, and here come the materials and pictures.
+namespace ichor.scene
+
+/// What an FBX file says about one thing of a material: numbers, a picture, or both.
+@derive(std.Json) priv struct FMap { value: Vec<f64> = [], picture: Option<u64> = .None }
+@derive(std.Json) priv struct FMaterial {
+    name: str = ""
+    shader: str = ""
+    two_sided: bool = false
+    unlit: bool = false
+    base: FMap = FMap {}
+    base_factor: FMap = FMap {}
+    rough: FMap = FMap {}
+    gloss: FMap = FMap {}
+    metal: FMap = FMap {}
+    mirrors: FMap = FMap {}
+    clear: FMap = FMap {}
+    ior: FMap = FMap {}
+    opacity: FMap = FMap {}
+    glow: FMap = FMap {}
+    glow_factor: FMap = FMap {}
+    normal: FMap = FMap {}
+    bump: FMap = FMap {}
+    coat: FMap = FMap {}
+    coat_rough: FMap = FMap {}
+    transparent: FMap = FMap {}
+    transparent_factor: FMap = FMap {}
+}
+/// A picture: where it was, relative to the file and as a whole, and where its bytes are when the file has them.
+@derive(std.Json) priv struct FPicture { near: str = "", far: str = "", at: Option<u64> = .None, view: Option<u64> = .None, size: u64 = 0 }
+@derive(std.Json) priv struct FMore { materials: Vec<FMaterial> = [], pictures: Vec<FPicture> = [] }
+@derive(std.Json) priv struct FFile { fbx: FMore = FMore {} }
+
+/// Opens an `.fbx` file.
+priv fn open_fbx(path: str) -> Opened needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let all = std.sys.Fs.read(path)?
+    let why: Vec<u8> = std.Vec.filled(256, 0u8)
+    let file = Fbx.open(all, mut why)
+    if file == 0 { fail BadFile { path: path.clone(), why: std.text.from_utf8_lossy([b for b in why if b != 0]) } }
+    defer Fbx.drop(file)
+    let text = part_of(file, 0)
+    let g = try { std.json.decode_bytes<GFile>(text)? } catch { std.json.Bad { .. } => fail BadFile { path: path.clone(), why: "it is an FBX file that can't be read" } }
+    let more = try { std.json.decode_bytes<FFile>(text)? } catch { std.json.Bad { .. } => fail BadFile { path: path.clone(), why: "it is an FBX file that can't be read" } }
+    let o = Opened { g, files: [std.bytes.Bytes.from_vec(move part_of(file, 1))] }
+    o.add_materials(more.fbx, path)
+    o.make_plain(path)?
+    o
+}
+
+/// The text (0) or the numbers (1) of a file that `Fbx.open` has turned into glTF.
+priv fn part_of(file: u64, of: i32) -> Vec<u8> needs { Fbx } {
+    let out: Vec<u8> = std.Vec.filled(Fbx.size(file, of), 0u8)
+    Fbx.copy(file, of, mut out)
+    out
+}
+
+/// The pictures of a material by what they are for.
+struct Shown {
+    color: Option<TextureFile> = .None
+    normal: Option<TextureFile> = .None
+    rough: Option<TextureFile> = .None
+    gloss: Option<TextureFile> = .None
+    metal: Option<TextureFile> = .None
+    /// A picture with several of these, and which one.
+    packed: Option<TextureFile> = .None
+    packed_as: Role = .Packed
+    glow: Option<TextureFile> = .None
+    opacity: Option<TextureFile> = .None
+}
+
+/// Gives a picture to its role, if that has none yet.
+fn Shown.give(mut s: Shown, role: Role, f: TextureFile) {
+    match role {
+        .Color => { if s.color is .None { s.color = .Some(f.clone()) } }
+        .Normal | .NormalDown => { if s.normal is .None {
+            let n = f.clone()
+            if role == .NormalDown {
+                n = TextureFile { path: f.path.clone(), srgb: false, sources: [f.clone()], channels: [Channel { source: .Some(0) }, Channel { source: .Some(0), channel: 1, flip: true }, Channel { source: .Some(0), channel: 2 }] }
+            } else { n.unsure = !says_up(f.path) }
+            s.normal = .Some(n)
+        } }
+        .Rough => { if s.rough is .None { s.rough = .Some(f.clone()) } }
+        .Gloss => { if s.gloss is .None { s.gloss = .Some(f.clone()) } }
+        .Metal => { if s.metal is .None { s.metal = .Some(f.clone()) } }
+        .Packed | .RoughFirst | .MetalFirst | .Smooth => { if s.packed is .None {
+            s.packed = .Some(f.clone())
+            s.packed_as = role
+        } }
+        .Glow => { if s.glow is .None { s.glow = .Some(f.clone()) } }
+        .Opacity => { if s.opacity is .None { s.opacity = .Some(f.clone()) } }
+        .Other => {}
+    }
+}
+
+/// Whether the name of a picture of directions says that green goes up.
+priv fn says_up(path: str) -> bool {
+    let words = words_of(split_name(path).0)
+    words.contains("gl") || words.contains("opengl")
+}
+
+priv fn number(m: FMap, or: f64) -> f64 { if m.value.len() > 0 { m.value[0] } else { or } }
+priv fn color_in(m: FMap, or: math.Vec3) -> math.Vec3 { vec3_or(m.value, or) }
+priv fn average(v: math.Vec3) -> f64 { ((v.x + v.y + v.z) / 3.0).to_f64() }
+
+/// Words that begin the names of materials and pictures and say nothing about which one it is.
+priv fn without_start(name: str) -> str {
+    let words = words_of(name)
+    if words.len() > 1 && ["t", "m", "mi", "mat", "tex", "tx", "material"].any(|w| w == words[0]) { let _ = (try words.remove(0)).ok() }
+    std.text.join(words, "")
+}
+
+/// Gives a material all pictures whose names begin with `what`.
+fn Shown.take(mut s: Shown, near: [Near], what: str, folder: Option<str>) {
+    if what == "" { return }
+    for n in near {
+        if folder is .Some(f) { if (std.path.parent(n.path) ?? ".") != f { continue } }
+        let (role, rest) = role_in(n.stem)
+        if role is .Some(r) { if without_start(rest) == what || rest == what { s.give(r, TextureFile { path: n.path.clone(), srgb: false }) } }
+    }
+}
+
+/// Makes the materials of a file.
+fn Opened.add_materials(mut o: Opened, more: FMore, path: str) needs { std.sys.Fs } {
+    let near = if more.materials.len() > 0 { pictures_near(path) } else { [] }
+    let found: Vec<Option<TextureFile>> = []
+    for p in more.pictures {
+        found.append_move([if p.at is .Some(at) { Option.Some(TextureFile { path: path.clone(), srgb: false, at, size: p.size }) }
+            else if p.view is .Some(v) { let g = o.g.views[v]; Option.Some(TextureFile { path: path.clone(), srgb: false, held: o.files[0].view_range(g.offset, g.offset + g.bytes).to_vec() }) }
+            else {
+                // A path of another computer that is there by chance is another file.
+                let there = std.path.join(std.path.parent(path) ?? ".", p.near.replace("\\", "/"))
+                if p.near != "" && !std.path.is_abs(p.near) && !p.near.contains(":") && (std.sys.Fs.exists(there) ?? false) { Option.Some(TextureFile { path: std.path.normalize(there), srgb: false }) }
+                else if find_picture(near, p.near) is .Some(f) { Option.Some(f) } else { find_picture(near, p.far) }
+            }])
+    }
+    let missing: Vec<str> = []
+    for m in more.materials {
+        let shown = o.pictures_of(m, more, found, near, path, mut missing)
+        let made = o.material_of(m, shown)
+        o.g.materials.append_move([made])
+    }
+    if missing.len() > 0 { o.notes.push("$path has no picture ${std.text.join(missing, ", ")}. Put it beside the file, or into a folder textures there") }
+}
+
+/// The pictures of a material: those that the file names, and those near it whose names say that they belong to these.
+fn Opened.pictures_of(o: Opened, m: FMaterial, more: FMore, found: [Option<TextureFile>], near: [Near], path: str, mut missing: Vec<str>) -> Shown needs { std.sys.Fs } {
+    let s = Shown {}
+    let lost: Vec<str> = []
+    // Where the file says what a picture is for, its name may still say so better: many programs have no place for some of them.
+    for x in [(m.base.picture, Role.Color), (m.normal.picture, .Normal), (m.bump.picture, .Other), (m.rough.picture, .Rough), (m.gloss.picture, .Gloss), (m.metal.picture, .Metal), (m.mirrors.picture, .Other), (m.glow.picture, .Glow), (m.opacity.picture, .Opacity), (m.transparent.picture, .Opacity)] {
+        let .Some(i) = x.0 else { continue }
+        if i >= found.len() { continue }
+        let name = split_name(if more.pictures[i].near != "" { more.pictures[i].near } else { more.pictures[i].far }).0
+        let .Some(f) = found[i].clone() else {
+            if x.1 != .Other && !lost.contains(name) { lost.push(name) }
+            continue
+        }
+        let (named, _) = role_in(name)
+        let role = if x.1 == .Color || x.1 == .Glow || x.1 == .Opacity { x.1 } else { named ?? x.1 }
+        if x.1 == .Normal && role != .Normal && role != .NormalDown { continue }
+        s.give(role, f)
+    }
+    if s.color.clone() is .Some(c) {
+        // A picture inside the file has the name that it had outside.
+        let is_inside = c.size > 0 || c.held.len() > 0
+        let named = c.path.clone()
+        if is_inside { if m.base.picture is .Some(i) { named = if more.pictures[i].near != "" { more.pictures[i].near.clone() } else { more.pictures[i].far.clone() } } }
+        let stem = split_name(named).0
+        let (role, rest) = role_in(stem)
+        let what = if role == .Some(.Color) { rest } else { std.text.join(words_of(stem), "") }
+        // Files that are only called `color` and `normal` belong together when they are in one folder.
+        let folder = std.path.parent(c.path) ?? "."
+        for n in near {
+            let is_apart = (std.path.parent(n.path) ?? ".") != folder
+            if (is_inside && what == "") || (!is_inside && is_apart) { continue }
+            let (r, own) = role_in(n.stem)
+            if r is .Some(r) { if own == what && r != .Color { s.give(r, TextureFile { path: n.path.clone(), srgb: false }) } }
+        }
+    } else {
+        s.take(near, without_start(m.name), .None)
+        if s.color is .None && more.materials.len() == 1 { s.take(near, without_start(split_name(path).0), .None) }
+    }
+    if s.color is .None { for x in lost { if !missing.contains(x) { missing.push(x.clone()) } } }
+    s
+}
+
+/// A picture whose roughness and metal are in other channels of `f`.
+priv fn repacked(f: TextureFile, green: Channel, blue: Channel) -> TextureFile { TextureFile { path: f.path.clone(), srgb: false, sources: [f.clone()], channels: [Channel {}, green, blue] } }
+
+/// Makes one picture with roughness in green and metal in blue, as glTF has it, or takes the one that is like this already.
+fn Shown.surface(s: Shown, rough: f64, metal: f64) -> Option<TextureFile> {
+    let byte: fn(f64) -> u8 = { x => std.f64.round(std.f64.clamp(x, 0.0, 1.0) * 255.0).to_u8() }
+    if s.packed is .Some(p) {
+        let (red, green) = (Channel { source: .Some(0) }, Channel { source: .Some(0), channel: 1 })
+        if s.packed_as == .RoughFirst { return .Some(repacked(p, red, green)) }
+        if s.packed_as == .MetalFirst { return .Some(repacked(p, green, red)) }
+        if s.packed_as == .Smooth { return .Some(repacked(p, Channel { source: .Some(0), channel: 3, flip: true }, red)) }
+        return .Some(p.clone())
+    }
+    let sources: Vec<TextureFile> = []
+    let (green, blue) = (Channel { much: byte(rough) }, Channel { much: byte(metal) })
+    if (if s.rough is .Some(_) { s.rough.clone() } else { s.gloss.clone() }) is .Some(f) {
+        green = Channel { source: .Some(0), flip: s.rough is .None }
+        sources.push(f.clone())
+    }
+    if s.metal is .Some(f) {
+        blue = Channel { source: .Some(sources.len().to_u32()) }
+        sources.push(f.clone())
+    }
+    if sources.len() == 0 { return .None }
+    .Some(TextureFile { path: sources[0].path.clone(), srgb: false, sources, channels: [Channel {}, green, blue] })
+}
+
+/// The shaders whose color is multiplied with its picture. In all others the picture takes the place of the color.
+priv const MULTIPLIED: [str; 4] = ["gltf", "max_metal", "max_gloss", "openpbr"]
+
+/// Adds a picture for a material to refer to.
+fn Opened.reference(mut o: Opened, f: Option<TextureFile>) -> Option<GTextureRef> { if f is .Some(f) { .Some(GTextureRef { index: o.add_picture(f.clone()) }) } else { .None } }
+
+/// Turns a material of an FBX file into one of glTF.
+fn Opened.material_of(mut o: Opened, m: FMaterial, s: Shown) -> GMaterial needs { std.sys.Fs } {
+    // Lambert has no shine at all.
+    let rough = if m.rough.value.len() > 0 { number(m.rough, 0.5) } else if m.gloss.value.len() > 0 { 1.0 - number(m.gloss, 0.5) } else { 0.5 }
+    if m.shader == "lambert" { rough = 1.0 }
+    let metal = number(m.metal, 0.0)
+    let surface = s.surface(rough, metal)
+    let base = color_in(m.base, math.Vec3.splat(0.8)).scale(number(m.base_factor, 1.0).to_f32())
+    if s.color is .Some(_) && !MULTIPLIED.any(|x| x == m.shader) { base = math.Vec3.ONE }
+
+    let out = GMaterial { metal_rough: .None, name: m.name.clone(), two_sided: m.two_sided, normal: o.reference(s.normal), emissive_texture: .None, extensions: .None, extras: .None }
+    let more = GMaterialExtensions { spec_gloss: .None, transmission: .None, specular: .None, volume: .None, index: .None, thin: .None, coat: .None, strength: .None }
+    let there = share_there(m)
+    let color = s.color.clone()
+    if s.color is .Some(c) {
+        let named = role_in(split_name(c.path).0).0 == .Some(.Color) && std.text.ascii_lower_str(split_name(c.path).0).contains("transparency")
+        if s.opacity is .Some(x) && !x.same(c) {
+            color = .Some(TextureFile { path: c.path.clone(), srgb: true, sources: [c.clone(), x.clone()], channels: [Channel { source: .Some(0) }, Channel { source: .Some(0), channel: 1 }, Channel { source: .Some(0), channel: 2 }, Channel { source: .Some(1), channel: CHANNEL_THERE }] })
+        }
+        // Which of its alpha counts is found out by `Opened.settle_alpha`.
+        if s.opacity is .Some(_) || named || is_foliage(m.name) || is_foliage(split_name(c.path).0) { out.alpha_mode = "BLEND" }
+    }
+    out.metal_rough = .Some(GMetalRough {
+        base: [base.x.to_f64(), base.y.to_f64(), base.z.to_f64(), there]
+        metallic: if surface is .Some(_) { 1.0 } else { metal }
+        roughness: if surface is .Some(_) { 1.0 } else { rough }
+        base_texture: o.reference(color)
+        texture: o.reference(surface)
+    })
+    if there < THERE && out.alpha_mode == "OPAQUE" { out.alpha_mode = "BLEND" }
+
+    let much = number(m.glow_factor, 1.0)
+    let glow = if s.glow is .Some(_) && m.glow.picture is .Some(_) { math.Vec3.ONE.scale(much.to_f32()) } else { color_in(m.glow, math.Vec3.ZERO).scale(much.to_f32()) }
+    if s.glow is .Some(_) && m.glow.picture is .None && glow == math.Vec3.ZERO { glow = math.Vec3.ONE }
+    if glow.x + glow.y + glow.z > 0.0 {
+        out.emissive = [glow.x.to_f64(), glow.y.to_f64(), glow.z.to_f64()]
+        out.emissive_texture = o.reference(s.glow)
+    }
+    if s.color is .None && ((number(m.clear, 0.0) >= 0.5 && !is_old(m)) || (there >= THERE && is_glass(m.name))) {
+        more.transmission = .Some(GTransmission { factor: 1.0 })
+        out.alpha_mode = "OPAQUE"
+    }
+    if number(m.coat, 0.0) > 0.0 { more.coat = .Some(GCoat { factor: std.f64.min(number(m.coat, 0.0), 1.0), roughness: number(m.coat_rough, 0.0) }) }
+    if m.unlit { more.unlit = .Some(GUnlit {}) }
+    out.extensions = .Some(more)
+    out
+}
+
+/// Whether a material has one of the first shaders of FBX. The factor of what goes through these counts only with its color, and is
+/// often 1 where that is black.
+priv fn is_old(m: FMaterial) -> bool { ["lambert", "phong", "unknown"].any(|x| x == m.shader) }
+
+/// How much of a material is there, from 0 for clear to 1.
+priv fn share_there(m: FMaterial) -> f64 {
+    if m.opacity.picture is .Some(_) || m.transparent.picture is .Some(_) { return 1.0 }
+    let there = if is_old(m) { 1.0 - average(color_in(m.transparent, math.Vec3.ZERO)) * number(m.transparent_factor, 1.0) } else { average(vec3_or(m.opacity.value, math.Vec3.ONE)) }
+    if there <= 0.001 { 1.0 } else { std.f64.min(there, 1.0) }
+}

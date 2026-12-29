@@ -1,0 +1,166 @@
+/// Colors that a file gives to the corners of its triangles. This engine has colors on materials, so a mesh is split into one part for
+/// each color, or its colors are painted into a picture.
+namespace ichor.scene
+
+/// The most colors that a mesh is split by.
+priv const MOST_TINTS: u64 = 64
+/// The most triangles whose colors go into a picture. Each takes a block of 4x4 pixels there, and the picture is 2048 pixels wide at most.
+priv const MOST_PAINTED: u64 = 262_144
+/// Colors that differ by less look the same.
+priv const SAME_COLOR: f32 = 0.02
+
+/// The color of each corner as red, green and blue shares of light, or nothing when these change nothing.
+fn Opened.tints_of(o: Opened, color: Option<u64>, count: u64) -> Vec<f32> {
+    let .Some(i) = color else { return [] }
+    if i >= o.g.accessors.len() { return [] }
+    let width: u64 = if o.g.accessors[i].kind == "VEC3" { 3 } else { 4 }
+    if !all_there(o.g, o.files, i, width) || o.g.accessors[i].count != count { return [] }
+    let all = o.read(i, width)
+    // Bytes and shorts are fractions of one, also where a file leaves that out.
+    let whole = if o.g.accessors[i].normalized { 1.0 } else { whole_of(o.g.accessors[i].component) }
+    let out: Vec<f32> = Vec.with_capacity(count * 3)
+    let (least, most) = (1.0f32, 0.0f32)
+    for k in 0..count { for n in 0..3u64 {
+        let x = std.f64.clamp(all[k * width + n] / whole, 0.0, 1.0).to_f32()
+        least = std.f32.min(least, x)
+        most = std.f32.max(most, x)
+        out.push(x)
+    } }
+    // White leaves colors as they are, and black all over is a layer that nobody has painted.
+    if least > 1.0 - SAME_COLOR || most < SAME_COLOR { [] } else { out }
+}
+
+/// A share of light as a byte of a picture.
+fn coded(light: f32) -> u8 {
+    let x = std.f32.clamp(light, 0.0, 1.0)
+    std.f32.round((if x <= 0.0031308 { x * 12.92 } else { 1.055 * std.f32.pow(x, 1.0 / 2.4) - 0.055 }) * 255.0).to_u8()
+}
+
+priv fn has_pictures(m: GMaterial) -> bool { leading(m) is .Some(_) }
+
+priv fn times(v: Vec<f64>, by: math.Vec3) -> Vec<f64> {
+    let c = vec3_or(v, math.Vec3.ONE).mul(by)
+    [c.x.to_f64(), c.y.to_f64(), c.z.to_f64(), if v.len() > 3 { v[3] } else { 1.0 }]
+}
+
+/// The same material with its color multiplied by another one.
+priv fn dyed(m: GMaterial, by: math.Vec3) -> GMaterial {
+    let out = m.clone()
+    if m.extensions is .Some(e) { if e.spec_gloss is .Some(p) {
+        let gloss = p.clone()
+        gloss.diffuse = times(p.diffuse, by)
+        let more = e.clone()
+        more.spec_gloss = .Some(gloss)
+        out.extensions = .Some(more)
+        return out
+    } }
+    let p = m.metal_rough.clone() ?? GMetalRough {}
+    p.base = times(p.base, by)
+    out.metal_rough = .Some(p)
+    out
+}
+
+/// Has the materials of a mesh show the colors of its corners.
+fn Opened.dye(mut o: Opened, c: Corners, material: Option<u64>) -> Vec<GPrimitive> {
+    let m = if material is .Some(i) { if i < o.g.materials.len() { o.g.materials[i].clone() } else { plain_material() } } else { plain_material() }
+    let count = c.triangles.len() / 3
+    let middles: Vec<math.Vec3> = Vec.with_capacity(count)
+    let even = true
+    for t in 0..count {
+        let k = [three(c.colors, c.triangles[t * 3 + n].to_u64()) for n in 0..3u64]
+        middles.push(k[0].add(k[1]).add(k[2]).scale(1.0 / 3.0))
+        for n in 1..3u64 { let d = k[n].sub(k[0]).abs(); if std.f32.max(d.x, std.f32.max(d.y, d.z)) > SAME_COLOR * 2.0 { even = false } }
+    }
+    if !even && !has_pictures(m) && count <= MOST_PAINTED { return [o.paint(c, m)] }
+
+    // Colors share a part when the first bits of their bytes are the same: as many bits as give few enough parts.
+    let lists: Vec<Vec<u32>> = []
+    let sums: Vec<math.Vec3> = []
+    let drop: u32 = 0
+    let fits = false
+    while !fits {
+        fits = true
+        lists = []
+        sums = []
+        let slots: Map<u32, u64> = Map.new()
+        for t in 0..count {
+            let key = ((coded(middles[t].x).to_u32() >> drop) << 16) | ((coded(middles[t].y).to_u32() >> drop) << 8) | (coded(middles[t].z).to_u32() >> drop)
+            let slot = slots.lookup(key) ?? lists.len()
+            if slot == lists.len() {
+                if lists.len() == MOST_TINTS && drop < 7 {
+                    fits = false
+                    break
+                }
+                slots.insert(key, slot)
+                lists.push([])
+                sums.push(math.Vec3.ZERO)
+            }
+            for n in 0..3u64 { lists[slot].push(c.triangles[t * 3 + n]) }
+            sums[slot] = sums[slot].add(middles[t])
+        }
+        drop += 1
+    }
+    let out: Vec<GPrimitive> = []
+    for i in 0..lists.len() {
+        let color = sums[i].scale(3.0 / lists[i].len().to_f32())
+        // Meshes that have the same color on the same material share one.
+        let name = "${material ?? NO_MATERIAL} ${coded(color.x)} ${coded(color.y)} ${coded(color.z)}"
+        let at = o.dyed.lookup(name) ?? o.g.materials.len()
+        if at == o.g.materials.len() {
+            o.g.materials.append_move([dyed(m, color)])
+            o.dyed.insert(name, at)
+        }
+        out.append_move([o.keep(c.pick(lists[i], false), .Some(at))])
+    }
+    out
+}
+
+priv const NO_MATERIAL: u64 = std.u64.MAX
+
+priv fn plain_material() -> GMaterial { GMaterial { metal_rough: .Some(GMetalRough { metallic: 0.0 }), normal: .None, emissive_texture: .None, extensions: .None, extras: .None } }
+
+/// Puts the colors of all triangles into a picture, for a mesh on a material without one.
+fn Opened.paint(mut o: Opened, c: Corners, m: GMaterial) -> GPrimitive {
+    let count = c.triangles.len() / 3
+    let across = std.num.max(std.f32.ceil(std.f32.sqrt(count.to_f32())).to_u64(), 1)
+    let down = (count + across - 1) / across
+    let (width, height) = (across * 4, down * 4)
+    let head = "P6\n$width $height\n255\n"
+    let pixels = std.bytes.Bytes.new()
+    pixels.push_str(head)
+    pixels.resize(head.len() + width * height * 3, 255)
+    let apart = c.pick(c.triangles, true)
+    apart.coords = std.Vec.filled(count * 6, 0.0f32)
+    apart.tangents = []
+    for t in 0..count {
+        let (x, y) = (t % across * 4, t / across * 4)
+        let k = [three(apart.colors, t * 3 + n) for n in 0..3u64]
+        // The first corner is in the middle of the block's first pixel, and the others two pixels from there along its sides.
+        for n in 0..3u64 {
+            apart.coords[(t * 3 + n) * 2] = (x.to_f32() + (if n == 1 { 3.0 } else { 0.5 })) / width.to_f32()
+            apart.coords[(t * 3 + n) * 2 + 1] = (y.to_f32() + (if n == 2 { 3.0 } else { 0.5 })) / height.to_f32()
+        }
+        for j in 0..4u64 { for i in 0..4u64 {
+            let (a, b) = (i.to_f32() / 2.5, j.to_f32() / 2.5)
+            let p = k[0].add(k[1].sub(k[0]).scale(a)).add(k[2].sub(k[0]).scale(b))
+            let at = head.len() + ((y + j) * width + x + i) * 3
+            pixels.set(at, coded(p.x))
+            pixels.set(at + 1, coded(p.y))
+            pixels.set(at + 2, coded(p.z))
+        } }
+    }
+    apart.colors = []
+    let picture = o.add_picture(TextureFile { path: "colors", srgb: true, held: pixels.into_vec() })
+    let painted = m.clone()
+    show_picture(mut painted, picture)
+    o.g.materials.append_move([painted])
+    o.keep(apart, .Some(o.g.materials.len() - 1))
+}
+
+/// Adds a picture, and returns the texture that shows it.
+fn Opened.add_picture(mut o: Opened, move f: TextureFile) -> u64 {
+    o.pictures.append_move([f])
+    o.g.images.push(GImage { view: .None })
+    o.g.textures.push(GTexture { source: .Some(o.pictures.len() - 1), extensions: .None })
+    o.g.textures.len() - 1
+}

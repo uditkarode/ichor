@@ -12,64 +12,18 @@ pub fn is_beside(uri: str) -> bool {
     true
 }
 
-priv fn bytes_of(component: u64) -> u64 { match component { COMPONENT_U8 | 5120 => 1, COMPONENT_U16 | 5122 => 2, _ => 4 } }
-
-/// Whether all numbers of an accessor are in its buffer, `width` for each element.
-priv fn all_there(g: GFile, files: [std.bytes.Bytes], accessor: u64, width: u64) -> bool {
-    if accessor >= g.accessors.len() { return false }
-    let a = g.accessors[accessor]
-    if a.view >= g.views.len() || a.count == 0 || a.count > 1 << 28 { return false }
-    let v = g.views[a.view]
-    if v.buffer >= files.len() || v.offset > 1 << 32 || a.offset > 1 << 32 || v.stride > 1024 { return false }
-    let (_, at, step) = place(g, accessor, width * bytes_of(a.component))
-    at + (a.count - 1) * step + width * bytes_of(a.component) <= files[v.buffer].len()
-}
-
-/// Checks that everything a `.gltf` file refers to is there, and that its numbers are in range. Returns how many triangles it has.
+/// Opens a `.gltf` file from elsewhere to check it. All that it needs has to be in its folder, with plain names. Returns how many
+/// triangles it has.
 pub fn check_gltf(path: str, most: u64) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
-    let g = try { std.json.decode_bytes<GFile>(std.sys.Fs.read(path)?)? } catch { std.json.Bad { .. } => fail BadFile { path: path.clone(), why: "it is not valid glTF" }, _ => ? }
+    let g = parsed(path, std.sys.Fs.read(path)?)?
+    for b in g.buffers { if !is_beside(b.uri) { fail BadFile { path: path.clone(), why: "it has a buffer outside of its folder" } } }
     let dir = std.path.parent(path) ?? "."
-    let files: Vec<std.bytes.Bytes> = []
-    for b in g.buffers {
-        if !is_beside(b.uri) { fail BadFile { path: path.clone(), why: "it has a buffer outside of its folder" } }
-        files.push(std.bytes.Bytes.from_vec(move std.sys.Fs.read(std.path.join(dir, b.uri))?))
-    }
     for i in g.images { if !is_beside(i.uri) || !std.sys.Fs.exists(std.path.join(dir, i.uri))? { fail BadFile { path: path.clone(), why: "one of its pictures is missing" } } }
-    for t in g.textures { if (t.source ?? 0) >= g.images.len() { fail BadFile { path: path.clone(), why: "it names a picture that it does not have" } } }
     let triangles: u64 = 0
-    for m in g.meshes { for p in m.primitives {
-        if p.mode != 4 { fail BadFile { path: path.clone(), why: "it has lines or points, and only triangles can be drawn" } }
-        let at = p.attributes.position
-        if !all_there(g, files, at, 3) || g.accessors[at].component != 5126 { fail BadFile { path: path.clone(), why: "its corners are not all there" } }
-        let count = g.accessors[at].count
-        for x in [(p.attributes.normal, 3u64), (p.attributes.tangent, 4)] { if x.0 is .Some(i) { if !all_there(g, files, i, x.1) || g.accessors[i].count != count || g.accessors[i].component != 5126 { fail BadFile { path: path.clone(), why: "its normals are not all there" } } } }
-        if p.attributes.uv is .Some(i) { if !all_there(g, files, i, 2) || g.accessors[i].count != count { fail BadFile { path: path.clone(), why: "its texture coordinates are not all there" } } }
-        if (p.material ?? 0) >= std.num.max(g.materials.len(), 1) { fail BadFile { path: path.clone(), why: "it names a material that it does not have" } }
-        for v in numbers(g, files, at, 3) { if !std.f32.is_finite(v) || v.abs() > 1.0e5 { fail BadFile { path: path.clone(), why: "some of its corners are nowhere" } } }
-        if p.indices is .Some(i) {
-            if !all_there(g, files, i, 1) { fail BadFile { path: path.clone(), why: "its triangles are not all there" } }
-            let (buffer, from_, step) = place(g, i, bytes_of(g.accessors[i].component))
-            let b = files[buffer].view_of()
-            for k in 0..g.accessors[i].count {
-                let where_ = from_ + k * step
-                let corner = match g.accessors[i].component { COMPONENT_U8 => b[where_].to_u64(), COMPONENT_U16 => std.bytes.load_u16_le(b, where_).to_u64(), _ => std.bytes.load_u32_le(b, where_).to_u64() }
-                if corner >= count { fail BadFile { path: path.clone(), why: "its triangles name corners that it does not have" } }
-            }
-            triangles += g.accessors[i].count / 3
-        } else { triangles += count / 3 }
-    } }
+    let o = open_file(path)?
+    for m in o.g.meshes { for p in m.primitives { triangles += (if p.indices is .Some(i) { o.g.accessors[i].count } else { o.g.accessors[p.attributes.position].count }) / 3 } }
     if triangles == 0 { fail BadFile { path: path.clone(), why: "it has no triangles" } }
     if triangles > most { fail BadFile { path: path.clone(), why: "it has $triangles triangles, and $most is the most" } }
-    // Every node hangs below one other at most, and none below itself.
-    if g.scene >= g.scenes.len() { fail BadFile { path: path.clone(), why: "it has no scene" } }
-    let seen: Vec<bool> = std.Vec.filled(g.nodes.len(), false)
-    let open: Vec<u64> = [n for n in g.scenes[g.scene].nodes]
-    while (try open.pop()).ok() is .Some(n) {
-        if n >= g.nodes.len() || seen[n] { fail BadFile { path: path.clone(), why: "its nodes are no tree" } }
-        seen[n] = true
-        if (g.nodes[n].mesh ?? 0) >= g.meshes.len() { fail BadFile { path: path.clone(), why: "it names a mesh that it does not have" } }
-        for c in g.nodes[n].children { open.push(c) }
-    }
     triangles
 }
 

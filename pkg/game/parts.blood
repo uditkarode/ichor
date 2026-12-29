@@ -66,7 +66,7 @@ fn finished(move h: Helper) -> (Part, Option<str>) needs { std.sys.Fs, std.sys.P
 pub fn read_part(text: str) -> Part fails { Broken } { try { std.json.decode<Part>(text)? } catch { std.json.Bad { .. } => fail Broken { why: "a part of the work is not in the form that this engine gives it" } } }
 
 /// Does a part, and writes down what it found.
-pub fn do_part(p: Part, library: str) needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+pub fn do_part(p: Part, library: str) needs { ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
     let folders = Folders { engine: p.engine.clone(), game: p.game.clone(), helps: true }
     let found = try {
         let g = Game.open(folders, library, .None)?

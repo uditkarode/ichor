@@ -4,7 +4,7 @@ namespace ichor.game
 priv const FIELD: str = "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"field\" })\n"
 
 /// What `try` says about a game with these files.
-priv fn tried_field(files: [(str, str)]) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+priv fn tried_field(files: [(str, str)]) -> str needs { ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
     let all: Vec<(str, str)> = [(f.0.clone(), f.1.clone()) for f in files]
     if !files.any(|f| f.0 == "game.ts") { all.push(("game.ts", FIELD)) }
     let folders = write_game(all)?
@@ -14,7 +14,7 @@ priv fn tried_field(files: [(str, str)]) -> str needs { ichor.script.Js, std.sys
 }
 
 test "a lift takes the player and a crate up, a train goes its way and back, and nobody is crushed without a rule" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
         let answer = tried_field([
             ("kinds/lift.ts", """
                 import { kind } from "ichor"

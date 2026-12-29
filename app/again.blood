@@ -55,7 +55,7 @@ const TEST_TICK: f32 = 1.0 / 60.0
 priv struct Again { told: str, steps: Vec<f32> }
 
 /// Begins what `w` names, a test or a mark, at its start.
-priv fn Session.begin_replay(mut s: Session, w: Words) -> Again needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError } {
+priv fn Session.begin_replay(mut s: Session, w: Words) -> Again needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError } {
     if s.plays.len() == 0 { fail Refused { why: "no game runs here", example: "ichor play game=games/cafe_night" } }
     s.time = 0.0
     s.plays[0].stage.news = ichor.game.News {}
@@ -165,7 +165,7 @@ fn Session.next_line(mut s: Session) -> str needs { ichor.script.Js, std.sys.Fs 
 const LEAD: u64 = 24
 
 /// Plays a test or the time before a mark again, and saves pictures or a film of it. The game goes on from there.
-fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
+fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
     let count = std.num.max(w.count("pictures", 1, 100)?, 1)
     let wide = s.wide_of(w)?
     let a = s.begin_replay(w)?
@@ -235,7 +235,7 @@ const SAMPLES: u64 = 1600
 const ROUNDS_FILMED: u64 = 80
 
 /// Films the steps from `from_` seconds on, with their sound. ffmpeg puts the pictures and the sound into one file.
-priv fn Session.film(mut s: Session, path: str, steps: [f32], from_: f64, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError } {
+priv fn Session.film(mut s: Session, path: str, steps: [f32], from_: f64, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError } {
     let folder = std.path.parent(path) ?? ""
     if folder != "" { std.sys.Fs.make_dir_all(folder)? }
     let (silent, sound) = ("$path.pictures.mp4", "$path.wav")

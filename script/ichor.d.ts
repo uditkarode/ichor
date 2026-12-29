@@ -313,7 +313,7 @@ declare module "ichor" {
     model?: ModelName
     /** Whether what glows on its model gives light. true by default. `ichor help light` has a lamp with a switch. */
     lit?: boolean
-    /** How fast the clips in the glTF file of its model run: 1 as they were made, 0 to stand still, and less than 0 backwards. All parts
+    /** How fast the clips in the glTF or FBX file of its model run: 1 as they were made, 0 to stand still, and less than 0 backwards. All parts
      * with a clip of their own move, over and over, such as the sails of a windmill: `play: self.wind`. What is solid stays as it is without them. */
     play?: number
     /** An effect that goes on for as long as the pose has it, on top of the thing and as wide as that: `effect: self.burns ? "fire" : null`. `ichor help effects` lists them all. */
@@ -1409,7 +1409,8 @@ declare module "ichor" {
   // Models
 
   /**
-   * A model of your own, the default export of a file in assets/: simple shapes, or a glTF file beside it.
+   * A model of your own, the default export of a file in assets/: simple shapes, or a glTF or FBX file beside it. A place can put such a file
+   * without this too, by the name of the file: `put("Old_Chair", ...)` for assets/Old Chair.fbx. This is for another size, direction or `hinge`.
    * @example
    * export default model({
    *   size: [0.9, 2.05, 0.05],
@@ -1423,9 +1424,9 @@ declare module "ichor" {
   export function model(def: ModelDef): Model
   export interface Model { readonly size: Vec3 }
   export interface ModelDef {
-    /** Width, height and depth. Its front looks to -z, and it stands on y = 0. */
-    size: Vec3
-    /** A glTF file in assets/. It is scaled to `size`. `play` in a pose runs its clips. */
+    /** Width, height and depth. Its front looks to -z, and it stands on y = 0. A model from a file has the size of its file without this. */
+    size?: Vec3
+    /** A .glb, .gltf or .fbx file in assets/. It is scaled to `size`. `play` in a pose runs its clips. */
     file?: string
     /** Degrees that the file is turned by, clockwise from above, so that its front looks to -z. */
     turn?: number
@@ -1444,7 +1445,7 @@ declare module "ichor" {
     words?: string
   }
   /**
-   * A scene of your own to build places on, the default export of a file in assets/: a glTF file with a street, a yard or a whole house, and
+   * A scene of your own to build places on, the default export of a file in assets/: a glTF or FBX file with a street, a yard or a whole house, and
    * names for the parts of it. Places name it as their `base`, by the name of the file. What it looks like is what is solid.
    * @example
    * export default base({
@@ -1457,7 +1458,7 @@ declare module "ichor" {
   export function base(def: BaseDef): Base
   export interface Base { readonly base: true }
   export interface BaseDef {
-    /** A glTF file in assets/. It is used as it is: in meters, with y up and the ground near y = 0. */
+    /** A .glb, .gltf or .fbx file in assets/. It is used as it is: in meters, with y up and the ground near y = 0. An FBX file is turned and scaled to that. */
     file: string
     /** What it is, in a sentence. */
     about: string

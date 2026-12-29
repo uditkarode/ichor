@@ -125,7 +125,7 @@ At 2560x1440 this takes about 12 seconds on an RTX 5070. More samples give a bet
 
 ### Your own scenes
 
-You can open `.gltf` and `.glb` files. The textures can be DDS, PNG, JPEG or WebP. Characters with bones in these files do not move. Use `people=0` to remove the people who come with the street.
+You can open `.glb`, `.gltf` and `.fbx` files. Characters with bones in these files do not move. Use `people=0` to remove the people who come with the street.
 
 ```sh
 build/ichor open scene=Sponza/glTF/Sponza.gltf people=0
@@ -252,6 +252,22 @@ The agent uses these commands. Each one prints one line of JSON.
 
 When a file changes, the running game changes too. You do not have to start it again.
 
+### Models made for other engines
+
+You can use models that were made for Unity, Unreal, Godot or Blender:
+
+1. Put the file into the folder `assets` of the game, as `.glb`, `.gltf` or `.fbx`. If it came with a folder of textures, copy that too.
+2. Put it in a place by the name of the file. `put("Old_Chair", { at: [2, 0, 1] })` puts `assets/Old Chair.fbx` there. `ichor help models` lists the names and sizes.
+
+If a model comes in more than one of these formats, `.glb` is the best one, because it says the most about the materials.
+
+- **Size:** Ichor reads it from the file. To change the size, or which way the model faces, make a file for it in `assets`. `ichor help model` shows how.
+- **Textures:** they can be PNG, JPEG, TGA, WebP, BMP, TIFF, PSD, EXR or DDS files. Many FBX files name only some of their textures. Ichor finds the others by their names, like `Chair_Normal.png` or `Chair_ORM.png` next to `Chair_BaseColor.png`. If a color texture of an FBX file is missing, `ichor try` tells you which one.
+- **Movement:** parts that move in the file can move in the game, like the sails of a windmill. Look for `play` in `ichor help pose`.
+- **People and animals:** `ichor add character` makes a character out of a file, and `ichor add clip` adds a movement.
+
+Files that are packed with Draco or meshopt, or have KTX2 textures, do not work. Ichor says so, and what to change when you export them again.
+
 A test plays the game like a person would, but much faster and without a picture:
 
 ```ts
@@ -367,7 +383,7 @@ build/ichor do help                                # list all commands
 | `pkg/light` | Works out how bright a place is without a graphics card, for the tests of games |
 | `pkg/interface` | Letters and boxes over the picture, for the screens of games |
 | `pkg/gpu` | The interface for graphics cards. `pkg/metal` and `pkg/vulkan` are the two versions of it |
-| `pkg/scene` | Loads scene files |
+| `pkg/scene` | Loads scenes and models. `pkg/scene/fbx` has the reader for FBX files |
 | `pkg/motion` | Physics |
 | `pkg/crowd`, `pkg/people` | Where people go and how they move |
 | `pkg/sound` | Sound. `pkg/coreaudio` plays it on a Mac, and `pkg/speaker` on Linux and Windows |

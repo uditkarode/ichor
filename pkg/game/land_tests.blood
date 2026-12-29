@@ -48,21 +48,21 @@ priv const WADES: str = """
     """
 
 test "a hill, a lake and a cabin on open ground can be walked" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
         let answer = tried([("kinds/box.ts", BOX), ("places/yard.ts", MEADOW), ("tests/climbs.ts", CLIMBS), ("tests/wades.ts", WADES)])?
         assert answer.contains("\"ok\":true,\"passed\":2")
     }
 }
 
 test "a wrong word in a land is refused with the words that fit" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
         let word = tried([("kinds/box.ts", BOX), ("places/yard.ts", MEADOW.replace("\"spruce\"", "\"sprice\""))])?
         assert word.contains("\"ok\":false") && word.contains("\"spruce\"") && word.contains("\"at\":\"places/yard.ts:")
     }
 }
 
 test "a place without words about its ground has level grass, trees around it and hills in the distance" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, ichor.scene.Fbx } {
         let s = scene_of(Base { scene: .None, start: [0.0, 0.0, 0.0], cuts: [], doorways: [], boxes: [], lamps: [], clear: [0.0, 0.0, 4.0, 3.0, 0.0] }, Folders { engine: std.path.resolve(".")?, game: "" })?
         let .Some(l) = s.land else { fail odd("no land") }
         for (x, z) in [(10.0f32, 10.0f32), (20.0, -20.0), (-25.0, 10.0)] { assert l.height(x, z).abs() < 0.01 && l.water(x, z) is .None }
@@ -84,7 +84,7 @@ test "a place without words about its ground has level grass, trees around it an
 }
 
 test "people can walk in areas that no way leads to from the start" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
         let house = "import { place, room } from \"ichor\"\nexport default place({ areas: { hall: room(\"6x5 m\", {}), shed: room(\"4x3 m\", { west_of: \"hall\", door_to: \"ground\" }) }, things: {}, start: \"hall.middle\" })\n"
         let folders = write_game([("game.ts", GAME), ("places/yard.ts", house)])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }

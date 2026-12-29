@@ -35,7 +35,7 @@ priv const FINISH: str = "import { test } from \"ichor\"\nexport default test({ 
 priv const TITLE: str = "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"home\" })\n"
 
 /// What bots say about the game with the hall and the store, with `files` in place of its own or beside them.
-priv fn played(files: [(str, str)], crew: Crew) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+priv fn played(files: [(str, str)], crew: Crew) -> str needs { ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
     let own: [(str, str); 7] = [("game.ts", TITLE), ("kinds/key.ts", KEY), ("assets/leaf.ts", LEAF), ("kinds/door.ts", DOOR), ("kinds/chest.ts", CHEST), ("places/home.ts", HOME), ("tests/finish.ts", FINISH)]
     let all: Vec<(str, str)> = [(f.0.clone(), f.1.clone()) for f in files]
     for f in own { if !files.any(|x| x.0 == f.0) { all.push((f.0.clone(), f.1.clone())) } }
@@ -46,7 +46,7 @@ priv fn played(files: [(str, str)], crew: Crew) -> str needs { ichor.script.Js, 
 }
 
 test "bots find nothing wrong with a game that has no mistake, and play the same each time" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
         let answer = played([], Crew { runs: .Some(24) })?
         assert answer.starts_with("{\"ok\":true,\"place\":\"home\",\"runs\":24,\"won\":24,\"lost\":0,\"way\":\"the test finish\"")
         assert !answer.contains("outside") && !answer.contains("never")
@@ -55,14 +55,14 @@ test "bots find nothing wrong with a game that has no mistake, and play the same
 }
 
 test "a game that is won counts as won when its last screen begins it anew" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
         let end = "import { screen } from \"ichor\"\nexport default screen({ show: ({ world }) => world.stage !== \"play\", view: ({ world }) => <button press={() => world.restart()}><text>Again</text></button> })\n"
         assert played([("ui/end.tsx", end)], Crew { runs: .Some(12) })?.starts_with("{\"ok\":true,\"place\":\"home\",\"runs\":12,\"won\":12,\"lost\":0")
     }
 }
 
 test "a prize that shows when its box is opened, behind a locked door, is not lost" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
         let home = HOME.replace("world.thing(\"chest\").open,", "world.thing(\"prize\").holder !== null,").replace("chest: put(", "prize: put(\"prize\", { on: \"chest\" }),\n    chest: put(")
         let prize = "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.2, 0.05, 0.2] }, body: \"thin\", carry: true, pose: ({ world }) => ({ shown: world.thing(\"chest\").open }) })\n"
         let answer = played([("places/home.ts", home), ("kinds/prize.ts", prize), ("tests/finish.ts", FINISH.replace("bot.use(\"chest\")", "bot.use(\"chest\")\n  bot.take(\"prize\")"))], Crew { runs: .Some(24) })?
@@ -71,7 +71,7 @@ test "a prize that shows when its box is opened, behind a locked door, is not lo
 }
 
 test "a key that a chute swallows loses the goal" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
         let chute = "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.6, 0.9, 0.4] }, on: { use({ by }) { for (const i of by.items) { by.drop(i); i.remove() } } } })\n"
         let answer = played([("kinds/chute.ts", chute), ("places/home.ts", HOME.replace("chest: put(", "chute: put(\"chute\", { in: \"hall\", against: \"west\" }),\n    chest: put("))], Crew { runs: .Some(24) })?
         assert answer.contains("\"what\":\"lost goal\",\"why\":\"the goal can't be reached any more: key is gone\"") && answer.contains("ichor do replay bots seed=")
@@ -79,7 +79,7 @@ test "a key that a chute swallows loses the goal" {
 }
 
 test "a door that shuts behind a player without the key locks them in" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
         let door = DOOR.replace("locked: true, open: false", "locked: true, open: true").replace("self.locked = false", "").replace("self.locked && ", "").replace("on: { use", "events: { shut({ self }) { self.open = false } },\n  on: { use")
         let home = HOME.replace("{ in: \"store\", against: \"north\" }", "{ in: \"hall\", against: \"west\" }").replace("world.thing(\"chest\").open,", "world.thing(\"chest\").open,\n  on: { enter({ who, area, world }) { if (area === \"store\" && !who.has(\"key\")) world.thing(\"door\").after(1, \"shut\") } },")
         let answer = played([("kinds/door.ts", door), ("places/home.ts", home), ("tests/finish.ts", FINISH.replace("  bot.use(\"door\")\n", ""))], Crew { runs: .Some(36) })?
@@ -88,7 +88,7 @@ test "a door that shuts behind a player without the key locks them in" {
 }
 
 test "open ground without a fence, and a screen without a way out" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
         // The ground has an end that nobody gets past, and a deep valley is a part of it.
         let yard = "import { place, put } from \"ichor\"\nexport default place({ land: { size: 60, height: x => x > 8 ? -Math.min(x - 8, 12) * 0.8 : 0 }, things: { chest: put(\"chest\", { at: \"ground.north\" }) }, start: \"ground.south\", goal: ({ world }) => world.thing(\"chest\").open })\n"
         let open = "import { test } from \"ichor\"\nexport default test({ place: \"home\", play({ bot }) { bot.use(\"chest\") } })\n"
@@ -100,7 +100,7 @@ test "open ground without a fence, and a screen without a way out" {
 }
 
 test "rules that throw or never end are told with their line" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
         let twice = DOOR.replace("self.open = !self.open", "if (self.open) { const list: string[] = []; self.locked = list[2]!.length > 0 }\n    self.open = !self.open")
         let throws = played([("kinds/door.ts", twice)], Crew { runs: .Some(24) })?
         assert throws.contains("the rule door.use failed") && throws.contains("\"at\":\"kinds/door.ts:9\"")
@@ -111,7 +111,7 @@ test "rules that throw or never end are told with their line" {
 }
 
 test "without a test the bots find the way, and an area that nobody gets to is told" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
         let attic = HOME.replace("areas: { ", "areas: { attic: room(\"3x3 m\", { west_of: \"store\", door_to: \"ground\" }), ")
         let answer = played([("places/home.ts", attic), ("tests/finish.ts", "export {}\n")], Crew { runs: .Some(12) })?
         assert answer.contains("\"way\":\"a bot\"") && answer.contains("\"attic\":\"there is no way to it at the start\"")

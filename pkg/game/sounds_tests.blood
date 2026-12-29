@@ -12,7 +12,7 @@ priv fn library_with(folders: Folders) -> str needs { ichor.sound.Decoder, std.s
 
 /// What `try` says about the box in the yard and these files, with sound files out of pkg/sound/samples: the name in assets/,
 /// and the file that is copied there.
-priv fn tried_sounds(files: [(str, str)], sounds: [(str, str)]) -> str needs { ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+priv fn tried_sounds(files: [(str, str)], sounds: [(str, str)]) -> str needs { ichor.script.Js, ichor.sound.Decoder, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
     let all: Vec<(str, str)> = [("game.ts", GAME), ("places/yard.ts", YARD), ("tests/opens.ts", OPENS)]
     for f in files { all.push((f.0.clone(), f.1.clone())) }
     let folders = write_game(all)?
@@ -27,7 +27,7 @@ priv fn tried_sounds(files: [(str, str)], sounds: [(str, str)]) -> str needs { i
 priv const EAR: str = "import { character } from \"ichor\"\nexport default character({\n  figure: \"Ann\",\n  state: { heard: \"\" },\n  on: { hear({ self, sound }) { if (sound.name !== \"steps\") self.heard += `$${sound.name} ` } },\n})\n"
 
 test "a rule plays a file by its name, and characters hear it as far as it is loud" {
-    provide { std.sys.Host, ichor.script.Js, ichor.sound.Decoder } {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js, ichor.sound.Decoder } {
         // The file has 83 dB a meter away, and what comes with less than 30 dB is not heard.
         let yard = YARD.replace("[0, 0, -2] }) }", "[0, 0, -2] }), ear: put(\"ear\", { at: [0, 0, -12], facing: \"north\" }) }")
         let ends = "    expect(world.thing(\"ear\").heard === HEARD, `it heard $${world.thing(\"ear\").heard}`)\n  },\n})\n"
@@ -41,7 +41,7 @@ test "a rule plays a file by its name, and characters hear it as far as it is lo
 }
 
 test "a wrong name of a sound and a broken file are refused" {
-    provide { std.sys.Host, ichor.script.Js, ichor.sound.Decoder } {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js, ichor.sound.Decoder } {
         let typo = tried_sounds([("kinds/box.ts", BOX.replace("self.open = true", "self.sound(\"craek\")"))], [("creak.ogg", "tone.ogg")])?
         assert typo.contains("\"at\":\"kinds/box.ts:5\"") && typo.contains("\"creak\"")
         let broken = tried_sounds([("kinds/box.ts", BOX)], [("creak.mp3", "tone.mp3"), ("rain.ogg", ""), ("bell.wav", "tone_16.wav"), ("song.flac", "")])?
@@ -53,7 +53,7 @@ test "a wrong name of a sound and a broken file are refused" {
 priv const RADIO: str = "import { kind } from \"ichor\"\nexport default kind({\n  model: \"crate\",\n  state: { open: false },\n  on: { start({ self }) { self.sound(\"creak\", { on: true }); self.after(1, \"ends\"); self.after(2, \"again\"); self.after(3, \"goes\") }, use({ self }) { self.open = true } },\n  events: {\n    ends({ self }) { self.sound(\"creak\", { on: false }) },\n    again({ self, world }) { self.sound(\"creak\", { on: true, loud: 0.5 }); world.sound(\"creak\", [0, 1, 0], { on: true, only_player: true }) },\n    goes({ self }) { self.remove() },\n  },\n})\n"
 
 test "a sound of a rule goes on, is told to characters once each time it begins, and ends" {
-    provide { std.sys.Host, ichor.script.Js, ichor.sound.Decoder } {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js, ichor.sound.Decoder } {
         let all: Vec<(str, str)> = [("game.ts", GAME), ("kinds/box.ts", RADIO), ("kinds/ear.ts", EAR), ("places/yard.ts", YARD.replace("[0, 0, -2] }) }", "[0, 0, -2] }), ear: put(\"ear\", { at: [0, 0, -12], facing: \"north\" }) }").replace("  start:", "  music: \"creak\",\n  start:"))]
         let folders = write_game(all)?
         std.sys.Fs.make_dir_all(std.path.join(folders.game, "assets"))?
@@ -91,7 +91,7 @@ priv fn told_to_play(n: News) -> (str, f32, u64) {
 }
 
 test "music and sounds that go on are there again after a saved game is loaded" {
-    provide { std.sys.Host, ichor.script.Js, ichor.sound.Decoder } {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js, ichor.sound.Decoder } {
         let yard = YARD.replace("[0, 0, -2] }) }", "[0, 0, -2] }), ear: put(\"ear\", { at: [0, 0, -12], facing: \"north\" }) }").replace("  goal: ({ world }) => world.thing(\"box\").open,\n", "  on: { press({ world }) { world.load(\"middle\") } },\n")
         let folders = write_game([("game.ts", GAME.replace("first: \"yard\"", "first: \"yard\", keys: { again: \"f\" }")), ("kinds/box.ts", SAVED), ("kinds/ear.ts", EAR), ("places/yard.ts", yard)])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
@@ -138,7 +138,7 @@ test "music and sounds that go on are there again after a saved game is loaded" 
 }
 
 test "rain covers what is quiet, and characters hear it again when the outside is silent" {
-    provide { std.sys.Host, ichor.script.Js, ichor.sound.Decoder } {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js, ichor.sound.Decoder } {
         // A voice has 60 dB a meter away, which are 40 dB for someone who stands ten meters behind it.
         let rule = BOX.replace("self.open = true", "self.sound(\"voice\"); self.after(0.5, \"opens\")").replace("  on:", "  events: { opens({ self }) { self.open = true } },\n  on:")
         for x in [("{ from: \"night\" }", "\"voice \""), ("{ from: \"night\", rain: 1 }", "\"\""), ("{ from: \"night\", rain: 1, outside: \"none\" }", "\"voice \""), ("{ from: \"night\", rain: 1, outside_loud: 0.03 }", "\"voice \""), ("{ from: \"night\", wind: 30, outside: \"forest\" }", "\"\"")] {

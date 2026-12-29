@@ -1,0 +1,410 @@
+/// Checks what a glTF file holds and brings it into one form: triangles whose corners are floats and have normals, on materials
+/// that this engine has. The rest of the package reads only that form.
+namespace ichor.scene
+
+priv const COMPONENT_I8: u64 = 5120
+priv const COMPONENT_I16: u64 = 5122
+priv const COMPONENT_F32: u64 = 5126
+
+/// Files whose names and lights are made for this engine: what its tools have written, and the street that comes with it.
+fn is_ours(path: str, generator: str) -> bool { generator.starts_with("ichor ") || path.ends_with("assets/bistro/bistro.gltf") }
+
+/// The most elements that something in a file can have.
+priv const MOST_ELEMENTS: u64 = 1 << 28
+/// How far from its middle a mesh can reach, in the unit of its file.
+priv const FARTHEST: f32 = 1.0e7
+/// The most bones of a mesh. Each corner names its bones with a byte each.
+priv const MOST_BONES: u64 = 256
+/// The longest clip that can be read, in seconds.
+priv const LONGEST_CLIP: f32 = 600.0
+
+priv fn bytes_of(component: u64) -> u64 { match component { COMPONENT_U8 | COMPONENT_I8 => 1, COMPONENT_U16 | COMPONENT_I16 => 2, COMPONENT_U32 | COMPONENT_F32 => 4, _ => 0 } }
+
+priv fn width_of(kind: str) -> u64 { match kind { "SCALAR" => 1, "VEC2" => 2, "VEC3" => 3, "VEC4" => 4, "MAT4" => 16, _ => 0 } }
+
+/// Whether some elements of `bytes` bytes are all in a view.
+priv fn within_view(g: GFile, files: [std.bytes.Bytes], view_: u64, offset: u64, count: u64, step: u64, bytes: u64) -> bool {
+    if view_ >= g.views.len() { return false }
+    let v = g.views[view_]
+    if v.buffer >= files.len() || v.offset > 1 << 40 || offset > 1 << 40 || step > 1024 { return false }
+    v.offset + offset + (count - 1) * step + bytes <= files[v.buffer].len()
+}
+
+/// Whether an accessor is there with all of its numbers, `width` for each element.
+priv fn all_there(g: GFile, files: [std.bytes.Bytes], accessor: u64, width: u64) -> bool {
+    if accessor >= g.accessors.len() { return false }
+    let a = g.accessors[accessor]
+    let size = bytes_of(a.component) * width
+    if size == 0 || a.count == 0 || a.count > MOST_ELEMENTS || (a.kind != "" && width_of(a.kind) != width) { return false }
+    if a.view is .Some(v) {
+        if v >= g.views.len() { return false }
+        if !within_view(g, files, v, a.offset, a.count, if g.views[v].stride == 0 { size } else { g.views[v].stride }, size) { return false }
+    }
+    if a.sparse is .Some(s) {
+        let each = bytes_of(s.indices.component)
+        if s.count == 0 || s.count > a.count || each == 0 || !within_view(g, files, s.indices.view, s.indices.offset, s.count, each, each) || !within_view(g, files, s.values.view, s.values.offset, s.count, size, size) { return false }
+    }
+    true
+}
+
+/// Whether an accessor is there with `width` numbers for each element, and with no other width from here on.
+fn Opened.has(mut o: Opened, accessor: u64, width: u64) -> bool {
+    if !all_there(o.g, o.files, accessor, width) { return false }
+    o.g.accessors[accessor].kind = kind_of_width(width)
+    true
+}
+
+priv fn number_at(b: [u8], at: u64, component: u64) -> f64 {
+    match component {
+        COMPONENT_U8 => b[at].to_f64()
+        COMPONENT_I8 => b[at].to_f64() - (if b[at] >= 128 { 256.0 } else { 0.0 })
+        COMPONENT_U16 => std.bytes.load_u16_le(b, at).to_f64()
+        COMPONENT_I16 => { let n = std.bytes.load_u16_le(b, at).to_f64(); if n >= 32768.0 { n - 65536.0 } else { n } }
+        COMPONENT_U32 => std.bytes.load_u32_le(b, at).to_f64()
+        _ => f(b, at).to_f64()
+    }
+}
+
+/// What a whole number of this kind is divided by where it stands for a fraction of one.
+priv fn whole_of(component: u64) -> f64 { match component { COMPONENT_U8 => 255.0, COMPONENT_I8 => 127.0, COMPONENT_U16 => 65535.0, COMPONENT_I16 => 32767.0, _ => 1.0 } }
+
+/// All numbers of an accessor that is all there, in whichever form it holds them.
+fn Opened.read(o: Opened, accessor: u64, width: u64) -> Vec<f64> {
+    let a = o.g.accessors[accessor]
+    let size = bytes_of(a.component)
+    let out: Vec<f64> = std.Vec.filled(a.count * width, 0.0f64)
+    if a.view is .Some(_) {
+        let (buffer, at, step) = place(o.g, accessor, size * width)
+        let b = o.files[buffer].view_of()
+        for i in 0..a.count { for k in 0..width { out[i * width + k] = number_at(b, at + i * step + k * size, a.component) } }
+    }
+    if a.sparse is .Some(s) {
+        let (v, w) = (o.g.views[s.indices.view], o.g.views[s.values.view])
+        let (names, values) = (o.files[v.buffer].view_of(), o.files[w.buffer].view_of())
+        for i in 0..s.count {
+            let to = number_at(names, v.offset + s.indices.offset + i * bytes_of(s.indices.component), s.indices.component).to_u64()
+            if to < a.count { for k in 0..width { out[to * width + k] = number_at(values, w.offset + s.values.offset + (i * width + k) * size, a.component) } }
+        }
+    }
+    if a.normalized && a.component != COMPONENT_F32 { for x in mut out { x = std.f64.max(x / whole_of(a.component), -1.0) } }
+    out
+}
+
+priv fn kind_of_width(width: u64) -> str { match width { 1 => "SCALAR", 2 => "VEC2", 3 => "VEC3", 4 => "VEC4", _ => "MAT4" } }
+
+/// Adds bytes as a buffer of their own, and an accessor for them.
+fn Opened.add_buffer(mut o: Opened, move bytes: std.bytes.Bytes, component: u64, count: u64, width: u64) -> u64 {
+    o.g.views.push(GView { buffer: o.files.len(), bytes: bytes.len() })
+    o.g.buffers.push(GBuffer {})
+    o.files.push(move bytes)
+    o.g.accessors.push(GAccessor { view: .Some(o.g.views.len() - 1), component, count, kind: kind_of_width(width) })
+    o.g.accessors.len() - 1
+}
+
+fn Opened.add_floats(mut o: Opened, numbers: [f32], width: u64) -> u64 {
+    let bytes = std.bytes.Bytes.with_capacity(numbers.len() * 4)
+    for x in numbers { bytes.push_u32_le(x.to_bits()) }
+    o.add_buffer(move bytes, COMPONENT_F32, numbers.len() / width, width)
+}
+
+fn Opened.add_shorts(mut o: Opened, numbers: [f64], width: u64) -> u64 {
+    let bytes = std.bytes.Bytes.with_capacity(numbers.len() * 2)
+    for x in numbers { bytes.push_u16_le(std.f64.clamp(x, 0.0, 65535.0).to_u16()) }
+    o.add_buffer(move bytes, COMPONENT_U16, numbers.len() / width, width)
+}
+
+priv fn floats(v: [f64]) -> Vec<f32> { [x.to_f32() for x in v] }
+
+/// Has an accessor hold floats one after the other, or whole numbers up to 65535 for `whole`.
+fn Opened.settle(mut o: Opened, accessor: u64, width: u64, whole: bool) {
+    let a = o.g.accessors[accessor]
+    if a.sparse is .None && a.view is .Some(_) && (if whole { a.component == COMPONENT_U8 || a.component == COMPONENT_U16 } else { a.component == COMPONENT_F32 }) { return }
+    let numbers = o.read(accessor, width)
+    let new = if whole { o.add_shorts(numbers, width) } else { o.add_floats(floats(numbers), width) }
+    o.g.accessors[accessor] = o.g.accessors[new].clone()
+}
+
+/// The corners of a mesh, out of their buffers. What the file does not have is empty.
+struct Corners {
+    points: Vec<f32> = []
+    normals: Vec<f32> = []
+    tangents: Vec<f32> = []
+    coords: Vec<f32> = []
+    joints: Vec<f64> = []
+    weights: Vec<f32> = []
+    colors: Vec<f32> = []
+    triangles: Vec<u32> = []
+}
+
+priv fn picked<T: std.Clone>(from_: [T], order: [u32], width: u64) -> Vec<T> {
+    let out: Vec<T> = []
+    if from_.len() == 0 { return out }
+    for i in order { for k in 0..width { out.push(from_[i.to_u64() * width + k].clone()) } }
+    out
+}
+
+/// Some triangles with the corners that they use. With `apart` each triangle has three of its own.
+fn Corners.pick(c: Corners, triangles: [u32], apart: bool) -> Corners {
+    let new: Vec<u32> = std.Vec.filled(c.points.len() / 3, std.u32.MAX)
+    let order: Vec<u32> = []
+    let corners: Vec<u32> = Vec.with_capacity(triangles.len())
+    for i in triangles {
+        if apart || new[i.to_u64()] == std.u32.MAX {
+            new[i.to_u64()] = order.len().to_u32()
+            order.push(i)
+        }
+        corners.push(new[i.to_u64()])
+    }
+    Corners {
+        points: picked(c.points, order, 3), normals: picked(c.normals, order, 3), tangents: picked(c.tangents, order, 4), coords: picked(c.coords, order, 2)
+        joints: picked(c.joints, order, 4), weights: picked(c.weights, order, 4), colors: picked(c.colors, order, 3), triangles: corners
+    }
+}
+
+priv fn three(v: [f32], i: u64) -> math.Vec3 { math.Vec3.new(v[i * 3], v[i * 3 + 1], v[i * 3 + 2]) }
+
+/// Gives each triangle the direction that it faces, for files without normals.
+fn Corners.face(mut c: Corners) {
+    c.normals = []
+    for t in 0..c.triangles.len() / 3 {
+        let a = three(c.points, t * 3)
+        let n = three(c.points, t * 3 + 1).sub(a).cross(three(c.points, t * 3 + 2).sub(a)).normalize_or_zero()
+        let n = if n == math.Vec3.ZERO { math.Vec3.Y } else { n }
+        for _ in 0..3 { for x in [n.x, n.y, n.z] { c.normals.push(x) } }
+    }
+}
+
+/// Writes corners into buffers.
+fn Opened.keep(mut o: Opened, c: Corners, material: Option<u64>) -> GPrimitive {
+    let position = o.add_floats(c.points, 3)
+    let normal = o.add_floats(c.normals, 3)
+    let tangent: Option<u64> = if c.tangents.len() > 0 { .Some(o.add_floats(c.tangents, 4)) } else { .None }
+    let uv: Option<u64> = if c.coords.len() > 0 { .Some(o.add_floats(c.coords, 2)) } else { .None }
+    let joints: Option<u64> = if c.joints.len() > 0 { .Some(o.add_shorts(c.joints, 4)) } else { .None }
+    let weights: Option<u64> = if c.weights.len() > 0 { .Some(o.add_floats(c.weights, 4)) } else { .None }
+    let bytes = std.bytes.Bytes.with_capacity(c.triangles.len() * 4)
+    for x in c.triangles { bytes.push_u32_le(x) }
+    let indices = o.add_buffer(move bytes, COMPONENT_U32, c.triangles.len(), 1)
+    o.g.accessors[position].min = []
+    o.set_bounds(position)
+    GPrimitive { attributes: GAttributes { position, normal: .Some(normal), tangent, uv, joints, weights }, indices: .Some(indices), material }
+}
+
+/// Finds the box around some corners. Returns whether they are all somewhere.
+fn Opened.set_bounds(mut o: Opened, position: u64) -> bool {
+    let (buffer, at, step) = place(o.g, position, 12)
+    let b = o.files[buffer].view_of()
+    let (low, high) = (math.Vec3.splat(1.0e30), math.Vec3.splat(-1.0e30))
+    for i in 0..o.g.accessors[position].count {
+        let p = math.Vec3.new(f(b, at + i * step), f(b, at + i * step + 4), f(b, at + i * step + 8))
+        for x in [p.x, p.y, p.z] { if !std.f32.is_finite(x) || x.abs() > FARTHEST { return false } }
+        low = low.min(p)
+        high = high.max(p)
+    }
+    o.g.accessors[position].min = [low.x.to_f64(), low.y.to_f64(), low.z.to_f64()]
+    o.g.accessors[position].max = [high.x.to_f64(), high.y.to_f64(), high.z.to_f64()]
+    true
+}
+
+/// All pictures that a material names.
+priv fn named_by(m: GMaterial) -> Vec<GTextureRef> {
+    let all: Vec<Option<GTextureRef>> = [m.normal.clone(), m.emissive_texture.clone()]
+    if m.metal_rough is .Some(p) { all.append_move([p.base_texture.clone(), p.texture.clone()]) }
+    if m.extensions is .Some(e) {
+        if e.spec_gloss is .Some(p) { all.append_move([p.diffuse_texture.clone(), p.specular_texture.clone()]) }
+        if e.transmission is .Some(t) { all.push(t.texture.clone()) }
+    }
+    if m.extras is .Some(e) { all.append_move([e.gloss.clone(), e.strands.clone()]) }
+    let out: Vec<GTextureRef> = []
+    for r in all { if r is .Some(x) { out.push(x.clone()) } }
+    out
+}
+
+/// The reference to the picture whose texture coordinates count for a material. Its other pictures use the same.
+priv fn leading(m: GMaterial) -> Option<GTextureRef> {
+    if m.metal_rough is .Some(p) { if p.base_texture is .Some(r) { return .Some(r.clone()) } }
+    if m.extensions is .Some(e) { if e.spec_gloss is .Some(p) { if p.diffuse_texture is .Some(r) { return .Some(r.clone()) } } }
+    if m.normal is .Some(r) { return .Some(r.clone()) }
+    if m.metal_rough is .Some(p) { if p.texture is .Some(r) { return .Some(r.clone()) } }
+    m.emissive_texture.clone()
+}
+
+/// Moves texture coordinates as `KHR_texture_transform` says.
+priv fn shift_all(t: GShift, mut coords: Vec<f32>) {
+    let part: fn(Vec<f64>, u64, f64) -> f32 = { v, i, none => if v.len() < 2 { none.to_f32() } else { v[i].to_f32() } }
+    let (sin, cos) = (std.f32.sin(t.rotation.to_f32()), std.f32.cos(t.rotation.to_f32()))
+    for i in 0..coords.len() / 2 {
+        let (u, v) = (coords[i * 2] * part(t.scale, 0, 1.0), coords[i * 2 + 1] * part(t.scale, 1, 1.0))
+        coords[i * 2] = part(t.offset, 0, 0.0) + cos * u + sin * v
+        coords[i * 2 + 1] = part(t.offset, 1, 0.0) - sin * u + cos * v
+    }
+}
+
+/// The corners of the triangles of a primitive, whichever way it lists them.
+priv fn listed(corners: [u32], mode: u64) -> Vec<u32> {
+    let out: Vec<u32> = []
+    if mode == 4 {
+        for c in corners[0..corners.len() / 3 * 3] { out.push(c) }
+        return out
+    }
+    for i in 2..std.num.max(corners.len(), 2) {
+        // In a strip each second triangle is the other way around. In a fan all have the first corner.
+        let t = if mode == 6 { [corners[0], corners[i - 1], corners[i]] } else if i % 2 == 0 { [corners[i - 2], corners[i - 1], corners[i]] } else { [corners[i - 1], corners[i - 2], corners[i]] }
+        if t[0] != t[1] && t[1] != t[2] && t[0] != t[2] { for c in t { out.push(c) } }
+    }
+    out
+}
+
+/// Checks a primitive and returns it in the plain form, as several ones when the colors of its corners need that.
+fn Opened.plain_parts(mut o: Opened, p: GPrimitive, path: str, ours: bool) -> Vec<GPrimitive> fails { BadFile } {
+    let position = p.attributes.position
+    if !o.has(position, 3) { fail BadFile { path: path.clone(), why: "its corners are not all there" } }
+    o.settle(position, 3, false)
+    if !o.set_bounds(position) { fail BadFile { path: path.clone(), why: "some of its corners are nowhere" } }
+    let count = o.g.accessors[position].count
+    let a = GAttributes { ..p.attributes.clone() }
+    for x in [(a.normal, 3u64), (a.tangent, 4)] { if x.0 is .Some(i) {
+        if !o.has(i, x.1) || o.g.accessors[i].count != count { fail BadFile { path: path.clone(), why: "its normals are not all there" } }
+        o.settle(i, x.1, false)
+    } }
+    if (p.material ?? 0) >= std.num.max(o.g.materials.len(), 1) { fail BadFile { path: path.clone(), why: "it names a material that it does not have" } }
+
+    let shift: Option<GShift> = .None
+    let set: u64 = 0
+    if p.material is .Some(m) { if m < o.g.materials.len() { if leading(o.g.materials[m]) is .Some(r) {
+        set = r.set
+        if r.extensions is .Some(e) { shift = e.shift.clone() }
+        if shift is .Some(t) { set = t.set ?? set }
+    } } }
+    if shift is .Some(t) { if t.offset.all(|x| x == 0.0) && t.scale.all(|x| x == 1.0) && t.rotation == 0.0 { shift = .None } }
+    if set == 1 && a.second_uv is .Some(_) { a.uv = a.second_uv }
+    a.second_uv = .None
+    if a.uv is .Some(i) {
+        if !o.has(i, 2) || o.g.accessors[i].count != count { fail BadFile { path: path.clone(), why: "its texture coordinates are not all there" } }
+        let kind = o.g.accessors[i].component
+        // Shorts and bytes are fractions of one, unless the file says that it packs its numbers in other ways.
+        if o.g.accessors[i].sparse is .Some(_) || o.g.accessors[i].view is .None || (kind != COMPONENT_F32 && (o.g.accessors[i].normalized || kind == COMPONENT_I8 || kind == COMPONENT_I16 || o.g.required.contains("KHR_mesh_quantization"))) { o.settle(i, 2, false) }
+    }
+    if a.joints is .Some(j) && a.weights is .Some(w) {
+        for x in [j, w] { if !o.has(x, 4) || o.g.accessors[x].count != count { fail BadFile { path: path.clone(), why: "its bones are not all there" } } }
+        o.settle(j, 4, true)
+        o.settle(w, 4, false)
+    } else {
+        a.joints = .None
+        a.weights = .None
+    }
+
+    let corners: Vec<u32> = []
+    if p.indices is .Some(i) {
+        if !o.has(i, 1) || ![COMPONENT_U8, COMPONENT_U16, COMPONENT_U32].any(|x| x == o.g.accessors[i].component) { fail BadFile { path: path.clone(), why: "its triangles are not all there" } }
+        o.g.accessors[i].normalized = false
+        corners = [x.to_u32() for x in o.read(i, 1)]
+        if corners.any(|c| c.to_u64() >= count) { fail BadFile { path: path.clone(), why: "its triangles name corners that it does not have" } }
+    }
+    let tints = if ours { [] } else { o.tints_of(a.color, count) }
+    if p.mode == 4 && a.normal is .Some(_) && shift is .None && tints.len() == 0 && (p.indices is .None || o.g.accessors[p.indices ?? 0].sparse is .None) && std.num.max(corners.len(), count) >= 3 { return [GPrimitive { attributes: a, ..p.clone() }] }
+
+    if p.indices is .None { corners = [i.to_u32() for i in 0..count] }
+    let triangles = listed(corners, p.mode)
+    if triangles.len() == 0 { return [] }
+    let c = Corners { points: floats(o.read(position, 3)), colors: tints }
+    if a.normal is .Some(i) { c.normals = floats(o.read(i, 3)) }
+    if a.tangent is .Some(i) { c.tangents = floats(o.read(i, 4)) }
+    if a.uv is .Some(i) { c.coords = numbers(o.g, o.files, i, 2) }
+    if a.joints is .Some(i) { c.joints = o.read(i, 4) }
+    if a.weights is .Some(i) { c.weights = floats(o.read(i, 4)) }
+    if shift is .Some(t) {
+        shift_all(t, mut c.coords)
+        // Pictures that are turned or mirrored have other tangents, which `find_tangents` works out.
+        c.tangents = []
+    }
+    c = c.pick(triangles, a.normal is .None)
+    if a.normal is .None {
+        c.tangents = []
+        c.face()
+    }
+    if c.colors.len() > 0 { o.dye(c, p.material) } else { [o.keep(c, p.material)] }
+}
+
+/// Checks that each node hangs below one other at most, and that all they name is there.
+fn Opened.check_nodes(o: Opened, path: str) fails { BadFile } {
+    let g = o.g
+    let above: Vec<bool> = std.Vec.filled(g.nodes.len(), false)
+    for n in g.nodes {
+        for c in n.children {
+            if c >= g.nodes.len() || above[c] { fail BadFile { path: path.clone(), why: "its nodes are no tree" } }
+            above[c] = true
+        }
+        if (n.mesh ?? 0) >= std.num.max(g.meshes.len(), 1) || (n.skin ?? 0) >= std.num.max(g.skins.len(), 1) || (n.camera ?? 0) >= std.num.max(g.cameras.len(), 1) || (n.mesh is .Some(_) && g.meshes.len() == 0) { fail BadFile { path: path.clone(), why: "it names a mesh that it does not have" } }
+        if n.extensions is .Some(e) { if e.lod is .Some(l) { if l.ids.any(|x| x >= g.nodes.len()) { fail BadFile { path: path.clone(), why: "its nodes are no tree" } } } }
+    }
+    let reached: u64 = 0
+    let open: Vec<u64> = [i for i in 0..g.nodes.len() if !above[i]]
+    while (try open.pop()).ok() is .Some(n) {
+        reached += 1
+        for c in g.nodes[n].children { open.push(c) }
+    }
+    if reached < g.nodes.len() || g.scenes.any(|s| s.nodes.any(|n| n >= g.nodes.len())) { fail BadFile { path: path.clone(), why: "its nodes are no tree" } }
+}
+
+/// Checks the bones and the clips, and has them in floats. A clip without length moves nothing and is left out.
+fn Opened.plain_clips(mut o: Opened, path: str) fails { BadFile } {
+    for i in 0..o.g.skins.len() {
+        let joints = o.g.skins[i].joints
+        if joints.len() == 0 || joints.any(|j| j >= o.g.nodes.len()) { fail BadFile { path: path.clone(), why: "its bones are not all there" } }
+        if joints.len() > MOST_BONES { fail BadFile { path: path.clone(), why: "it has a mesh with ${joints.len()} bones, and $MOST_BONES are the most" } }
+        if o.g.skins[i].inverse_bind is .Some(a) {
+            if !o.has(a, 16) || o.g.accessors[a].count < joints.len() { fail BadFile { path: path.clone(), why: "its bones are not all there" } }
+            o.settle(a, 16, false)
+        }
+    }
+    let kept: Vec<GAnimation> = []
+    for a in o.g.animations {
+        let clip = a.clone()
+        clip.channels = []
+        let seconds: f32 = 0.0
+        for c in a.channels {
+            let width: u64 = match c.target.path { "rotation" => 4, "translation" | "scale" => 3, _ => continue }
+            if c.target.node is .None { continue }
+            if c.sampler >= a.samplers.len() || (c.target.node ?? 0) >= o.g.nodes.len() { fail BadFile { path: path.clone(), why: "it has a clip that moves what it does not have" } }
+            let s = a.samplers[c.sampler]
+            if !o.has(s.input, 1) || !o.has(s.output, width) || o.g.accessors[s.output].count < o.g.accessors[s.input].count * (if s.interpolation == "CUBICSPLINE" { 3u64 } else { 1 }) { fail BadFile { path: path.clone(), why: "it has a clip that is not all there" } }
+            o.settle(s.input, 1, false)
+            o.settle(s.output, width, false)
+            let last: f32 = 0.0
+            for t in numbers(o.g, o.files, s.input, 1) { last = std.f32.max(last, t) }
+            if !(last <= LONGEST_CLIP) { fail BadFile { path: path.clone(), why: "it has a clip that is longer than ${LONGEST_CLIP.to_u64()} seconds" } }
+            o.g.accessors[s.input].max = [last.to_f64()]
+            seconds = std.f32.max(seconds, last)
+            clip.channels.push(c.clone())
+        }
+        if seconds > 0.0 { kept.append_move([clip]) }
+    }
+    o.g.animations = kept
+}
+
+/// Checks a file and brings all of it into the plain form.
+fn Opened.make_plain(mut o: Opened, path: str) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let ours = is_ours(path, o.g.asset.generator)
+    o.g.foreign = !ours
+    o.check_nodes(path)?
+    if o.g.scenes.len() == 0 {
+        let below: Vec<bool> = std.Vec.filled(o.g.nodes.len(), false)
+        for n in o.g.nodes { for c in n.children { below[c] = true } }
+        o.g.scenes.push(GScene { nodes: [i for i in 0..o.g.nodes.len() if !below[i]], extras: .None })
+        o.g.scene = 0
+    }
+    if o.g.scene >= o.g.scenes.len() { fail BadFile { path: path.clone(), why: "it has no scene" } }
+    for m in o.g.materials { for r in named_by(m) {
+        if r.index >= o.g.textures.len() || (picture_of(o.g.textures[r.index]) ?? std.u64.MAX) >= o.pictures.len() { fail BadFile { path: path.clone(), why: "it names a picture that it does not have" } }
+    } }
+    o.plain_clips(path)?
+    if !ours { o.plain_materials() }
+    for m in 0..o.g.meshes.len() {
+        let parts: Vec<GPrimitive> = []
+        // Lines and points come before triangles in the list of modes.
+        for p in o.g.meshes[m].primitives.clone() { if p.mode >= 4 && p.mode <= 6 { parts.append_move(o.plain_parts(p, path, ours)?) } }
+        o.g.meshes[m].primitives = parts
+    }
+    if !ours { o.hide_helpers() }
+}

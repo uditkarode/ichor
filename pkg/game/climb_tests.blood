@@ -21,7 +21,7 @@ priv const KINDS: [(str, str); 4] = [
 priv const CLIMBERS: str = "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"field\", player: { pulls_up: 2 } })\n"
 
 test "the player climbs a ladder and a rope up and down, jumps off, and pulls up on a ledge" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
         let answer = tried_field([KINDS[0], KINDS[1], KINDS[2], KINDS[3], ("game.ts", CLIMBERS), ("places/field.ts", TOWER), ("tests/keys.ts", """
             import { test } from "ichor"
             export default test({ place: "field", within: 90, play({ bot, world, player, expect }) {
@@ -79,7 +79,7 @@ test "the player climbs a ladder and a rope up and down, jumps off, and pulls up
 }
 
 test "a character goes up a ladder to the ground above and comes down again" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
         let answer = tried_field([KINDS[1], ("kinds/man.ts", "import { character } from \"ichor\"\nexport default character({ figure: \"Ann\", state: { did: \"\" }, on: { done({ self, task }) { self.did += task + \" \" }, stuck({ self }) { self.did += \"stuck \" } } })\n"), ("places/field.ts", """
             import { place, put } from "ichor"
             export default place({

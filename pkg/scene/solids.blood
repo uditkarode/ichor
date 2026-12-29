@@ -239,6 +239,8 @@ priv const ROOMY: (f32, f32) = (0.3, 0.15)
 /// Cells along the longest side of a model from a file, and how small they are at least.
 priv const CELLS: f32 = 24.0
 priv const FINEST: f32 = 0.02
+/// Points along the longest side of a triangle at most, to find the cells that it goes through.
+priv const MOST_POINTS: u64 = 512
 /// So many cells at most are tried as the beginning of each piece.
 priv const TRIED: u64 = 160
 /// Pieces are found until there are so many, or until they leave out no more than this share of the cells.
@@ -277,7 +279,7 @@ priv fn Scene.cells_of(s: Scene, pieces: [(u32, math.Transform)], low: math.Vec3
             let i = mesh.first_index.to_u64() + t * 3
             let (a, b, d) = (points[s.indices[i].to_u64()], points[s.indices[i + 1].to_u64()], points[s.indices[i + 2].to_u64()])
             let (e, f) = (b.sub(a), d.sub(a))
-            let parts = std.f32.max(std.f32.ceil(std.f32.max(e.length(), std.f32.max(f.length(), e.distance(f))) / step), 1.0).to_u64()
+            let parts = std.num.min(std.f32.max(std.f32.ceil(std.f32.max(e.length(), std.f32.max(f.length(), e.distance(f))) / step), 1.0).to_u64(), MOST_POINTS)
             for u in 0..parts + 1 { for v in 0..parts + 1 - u {
                 let q = a.add(e.scale(u.to_f32() / parts.to_f32())).add(f.scale(v.to_f32() / parts.to_f32()))
                 // What sticks out of the size of the model is only seen.

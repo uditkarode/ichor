@@ -8,12 +8,12 @@ Package {
         Dep { name: "mcp.stdio", source: .Blood, caps: [.Stdio] }
         Dep { name: "ichor_gpu" }
         Dep { name: "ichor_interface", caps: [.Fs] }
-        Dep { name: "ichor_scene", caps: [.Fs] }
-        Dep { name: "ichor_render", caps: [.Fs] }
-        Dep { name: "ichor_light", caps: [.Fs, .Scheduler] }
-        Dep { name: "ichor_motion", caps: [.Fs, .Scheduler] }
-        Dep { name: "ichor_crowd", caps: [.Fs] }
-        Dep { name: "ichor_people", caps: [.Fs] }
+        Dep { name: "ichor_scene", caps: [.Fs], allow_ffi: true }
+        Dep { name: "ichor_render", caps: [.Fs], allow_ffi: true }
+        Dep { name: "ichor_light", caps: [.Fs, .Scheduler], allow_ffi: true }
+        Dep { name: "ichor_motion", caps: [.Fs, .Scheduler], allow_ffi: true }
+        Dep { name: "ichor_crowd", caps: [.Fs], allow_ffi: true }
+        Dep { name: "ichor_people", caps: [.Fs], allow_ffi: true }
         Dep { name: "ichor_sound", allow_ffi: true }
         Dep { name: "ichor_game", caps: [.Fs, .Process, .Scheduler], allow_ffi: true }
         Dep { name: "ichor_script", allow_ffi: true }

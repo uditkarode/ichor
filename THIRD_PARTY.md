@@ -14,6 +14,7 @@
 | `pkg/script/quickjs` | [QuickJS-ng](https://github.com/quickjs-ng/quickjs) 0.19.0 by Fabrice Bellard, Charlie Gordon, Ben Noordhuis, Saúl Ibarra Corretgé and others | MIT |
 | `pkg/script/minicoro` | [minicoro](https://github.com/edubart/minicoro) by Eduardo Bart | Public domain or MIT-0 |
 | `pkg/script/wasm3` | [wasm3](https://github.com/wasm3/wasm3) 0.9.1-beta.1 by Steven Massey, Volodymyr Shymanskyy and others | MIT |
+| `pkg/scene/fbx/ufbx.c`, `ufbx.h` | [ufbx](https://github.com/ufbx/ufbx) 0.25.0 by Samuli Raivio | MIT or public domain |
 | `pkg/sound/decode/stb_vorbis.c` | [stb_vorbis](https://github.com/nothings/stb) 1.25 by Sean Barrett and others | Public domain or MIT |
 | `pkg/sound/decode/dr_mp3.h` | [dr_mp3](https://github.com/mackron/dr_libs) 0.7.5 by David Reid, after [minimp3](https://github.com/lieff/minimp3) by Lion | Public domain or MIT-0 |
 | `script/fonts` | parts of [Inter](https://github.com/rsms/inter) by the Inter Project Authors, [Source Serif 4](https://github.com/adobe-fonts/source-serif) by Adobe, and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) by the JetBrains Mono Project Authors | OFL 1.1 |

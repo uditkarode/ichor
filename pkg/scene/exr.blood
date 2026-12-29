@@ -1,0 +1,445 @@
+/// Reads OpenEXR pictures, which Poly Haven has beside its FBX files: one part in lines, with half floats, floats or whole numbers,
+/// packed as RLE, ZIP, DWAA or DWAB, or not at all.
+namespace ichor.scene
+
+priv struct ExrChannel { name: str, kind: u32, linear: bool }
+priv struct ExrHeader { width: u64 = 0, height: u64 = 0, top: i64 = 0, packing: u8 = 255, channels: Vec<ExrChannel> = [], end: u64 = 0 }
+
+priv const EXR: u32 = 0x0131_2F76
+/// How samples are written.
+priv const EXR_WHOLE: u32 = 0
+priv const EXR_HALF: u32 = 1
+
+priv fn sample_bytes(kind: u32) -> u64 { if kind == EXR_HALF { 2 } else { 4 } }
+
+/// Bytes that are read one after the other. Whoever reads past their end gets nothing.
+priv struct Bits { from_: Vec<u8>, at: u64 = 0, held: u64 = 0, count: u32 = 0 }
+
+priv fn word_at(b: [u8], at: u64) -> Option<u32> { if at + 4 <= b.len() { .Some(std.bytes.load_u32_le(b, at)) } else { .None } }
+
+/// A name that ends with a zero, and where the bytes after it begin.
+priv fn name_at(b: [u8], at: u64) -> Option<(str, u64)> {
+    for i in at..std.num.min(b.len(), at + 256) { if b[i] == 0 { return .Some((std.text.from_utf8_lossy(b[at..i]), i + 1)) } }
+    .None
+}
+
+priv fn read_exr_header(b: [u8]) -> Option<ExrHeader> {
+    let h = ExrHeader {}
+    let at: u64 = 8
+    loop {
+        let .Some(name) = name_at(b, at) else { return .None }
+        if name.0 == "" {
+            h.end = name.1
+            break
+        }
+        let .Some(kind) = name_at(b, name.1) else { return .None }
+        let .Some(size) = word_at(b, kind.1) else { return .None }
+        at = kind.1 + 4
+        let end = at + size.to_u64()
+        if end > b.len() { return .None }
+        match name.0 {
+            "compression" => { if size > 0 { h.packing = b[at] } }
+            "dataWindow" => {
+                if size < 16 { return .None }
+                let side: fn([u8], u64) -> i64 = { b, at => std.bytes.load_u32_le(b, at).cast_signed().to_i64() }
+                let (wide, high) = (side(b, at + 8) - side(b, at) + 1, side(b, at + 12) - side(b, at + 4) + 1)
+                if wide < 1 || high < 1 { return .None }
+                h.width = wide.to_u64()
+                h.height = high.to_u64()
+                h.top = side(b, at + 4)
+            }
+            "channels" => {
+                let p = at
+                while p < end && b[p] != 0 {
+                    let .Some(n) = name_at(b, p) else { return .None }
+                    if n.1 + 16 > end { return .None }
+                    // Channels with fewer samples than pixels hold colors apart from brightness, which nothing else here has.
+                    if std.bytes.load_u32_le(b, n.1 + 8) != 1 || std.bytes.load_u32_le(b, n.1 + 12) != 1 || std.bytes.load_u32_le(b, n.1) > 2 { return .None }
+                    h.channels.push(ExrChannel { name: n.0.clone(), kind: std.bytes.load_u32_le(b, n.1), linear: b[n.1 + 4] != 0 })
+                    p = n.1 + 16
+                }
+            }
+            _ => {}
+        }
+        at = end
+    }
+    if h.width == 0 || h.channels.len() == 0 { .None } else { .Some(h) }
+}
+
+/// What comes after the last `by` in a text, or all of it.
+fn last_part(text: str, by: str) -> str { match (try text.rfind(by)).ok() { .Some(at) => text[at + by.len()..].clone(), .None => text.clone() } }
+
+/// The bytes of a zlib stream, when it has as many as it should.
+priv fn unzipped(b: [u8], size: u64) -> Option<Vec<u8>> { (try std.compress.deflate.inflate_into_exact(b, size, std.compress.deflate.DEFAULT_MAX_BLOCKS)).ok() }
+
+/// Undoes what makes bytes easier to pack: each is the difference from the one before it, and those at even places come first.
+priv fn put_back(move t: Vec<u8>) -> Vec<u8> {
+    for i in 1..std.num.max(t.len(), 1) { t[i] = t[i - 1].wrapping_add(t[i]).wrapping_sub(128) }
+    let half = (t.len() + 1) / 2
+    [if i % 2 == 0 { t[i / 2] } else { t[half + i / 2] } for i in 0..t.len()]
+}
+
+/// The bytes of runs, each as a count and one byte, or as a count below zero and so many bytes.
+priv fn unrolled(b: [u8], size: u64) -> Option<Vec<u8>> {
+    let out: Vec<u8> = Vec.with_capacity(size)
+    let at: u64 = 0
+    while at < b.len() && out.len() < size {
+        if b[at] >= 128 {
+            let n = 256 - b[at].to_u64()
+            if at + 1 + n > b.len() { return .None }
+            for x in b[at + 1..at + 1 + n] { out.push(x) }
+            at += 1 + n
+        } else {
+            if at + 1 >= b.len() { return .None }
+            for _ in 0..b[at].to_u64() + 1 { out.push(b[at + 1]) }
+            at += 2
+        }
+    }
+    if out.len() == size { .Some(out) } else { .None }
+}
+
+/// The next bits, the highest first. They are zeros past the end.
+priv fn Bits.take(mut b: Bits, n: u32) -> u64 {
+    while b.count < n {
+        b.held = (b.held << 8) | (if b.at < b.from_.len() { b.from_[b.at].to_u64() } else { 0 })
+        b.at += 1
+        b.count += 8
+    }
+    b.count -= n
+    let out = (b.held >> b.count) & ((1u64 << n) - 1)
+    b.held &= (1u64 << b.count) - 1
+    out
+}
+
+/// The most bits of a code.
+priv const LONGEST_CODE: u64 = 58
+/// Bits that a table finds a code by. Longer ones take one step for each bit more.
+priv const TABLE_BITS: u32 = 12
+
+/// Unpacks shorts from the Huffman codes of OpenEXR.
+priv fn unhuffed(b: [u8], size: u64) -> Option<Vec<u16>> {
+    if size == 0 { return .Some([]) }
+    if b.len() < 20 { return .None }
+    let (first, last) = (std.bytes.load_u32_le(b, 0).to_u64(), std.bytes.load_u32_le(b, 4).to_u64())
+    let bits = std.bytes.load_u32_le(b, 12).to_u64()
+    if first > last || last > 65536 { return .None }
+    let r = Bits { from_: b[20..].to_vec() }
+    // How long the code of each symbol is. 59 and more are runs of symbols without a code.
+    let lengths: Vec<u8> = std.Vec.filled(last + 1, 0u8)
+    let s = first
+    while s <= last {
+        if r.at > r.from_.len() { return .None }
+        let l = r.take(6)
+        if l == 63 { s += r.take(8) + 6 } else if l >= 59 { s += l - 57 } else {
+            lengths[s] = l.to_u8()
+            s += 1
+        }
+    }
+    let count: Vec<u64> = std.Vec.filled(LONGEST_CODE + 1, 0u64)
+    for l in lengths { count[l.to_u64()] += 1 }
+    count[0] = 0
+    // The first code of each length, where the longest codes are the smallest numbers.
+    let start: Vec<u64> = std.Vec.filled(LONGEST_CODE + 1, 0u64)
+    let c: u64 = 0
+    for i in 0..LONGEST_CODE {
+        let l = LONGEST_CODE - i
+        start[l] = c
+        c = (c + count[l]) >> 1
+    }
+    let begin: Vec<u64> = std.Vec.filled(LONGEST_CODE + 2, 0u64)
+    for l in 1..LONGEST_CODE + 1 { begin[l + 1] = begin[l] + count[l] }
+    let sorted: Vec<u32> = std.Vec.filled(begin[LONGEST_CODE + 1], 0u32)
+    let next = begin.clone()
+    // The length and the symbol of the code that so many bits begin with.
+    let table: Vec<u32> = std.Vec.filled(1 << TABLE_BITS.to_u64(), 0u32)
+    for i in 0..lengths.len() {
+        let l = lengths[i].to_u64()
+        if l == 0 { continue }
+        let code = start[l] + next[l] - begin[l]
+        sorted[next[l]] = i.to_u32()
+        next[l] += 1
+        if l <= TABLE_BITS.to_u64() {
+            let shift = TABLE_BITS - l.to_u32()
+            for k in code << shift..(code + 1) << shift { if k < table.len() { table[k] = (l.to_u32() << 20) | i.to_u32() } }
+        }
+    }
+    let d = Bits { from_: b[20 + r.at..].to_vec() }
+    let out: Vec<u16> = Vec.with_capacity(size)
+    let left = bits
+    while out.len() < size {
+        // The table answers with the bits that come next, of which the code gives back what is not its own.
+        let peek = d.take(TABLE_BITS)
+        let found = table[peek]
+        let (length, symbol) = (found >> 20, (found & 0xF_FFFF).to_u64())
+        if length > 0 {
+            d.held |= (peek & ((1u64 << (TABLE_BITS - length)) - 1)) << d.count
+            d.count += TABLE_BITS - length
+        } else {
+            let code = peek
+            length = TABLE_BITS
+            loop {
+                length += 1
+                if length.to_u64() > LONGEST_CODE { return .None }
+                code = (code << 1) | d.take(1)
+                let l = length.to_u64()
+                if count[l] > 0 && code >= start[l] && code - start[l] < count[l] {
+                    symbol = sorted[begin[l] + code - start[l]].to_u64()
+                    break
+                }
+            }
+        }
+        if left < length.to_u64() { return .None }
+        left -= length.to_u64()
+        if symbol == last {
+            // The last symbol says that the one before it comes again, as often as the next 8 bits say.
+            let n = d.take(8)
+            if out.len() == 0 || out.len() + n > size || left < 8 { return .None }
+            left -= 8
+            let x = out[out.len() - 1]
+            for _ in 0..n { out.push(x) }
+        } else { out.push(symbol.to_u16()) }
+    }
+    .Some(out)
+}
+
+priv fn shorts_of(b: [u8]) -> Vec<u16> { [std.bytes.load_u16_le(b, i * 2) for i in 0..b.len() / 2] }
+
+/// Where each number of a block goes that is written from its corner outwards.
+priv const ZIGZAG: [u8; 64] = [
+    0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28
+    35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63
+]
+
+/// The waves that blocks are made of: how high wave `k` is at place `x`, at `x * 8 + k`.
+priv fn waves() -> Vec<f32> {
+    let out: Vec<f32> = []
+    for x in 0..8u64 { for k in 0..8u64 { out.push(std.f32.cos((x.to_f32() * 2.0 + 1.0) * k.to_f32() * std.f32.PI / 16.0) * (if k == 0 { std.f32.sqrt(0.125) } else { 0.5 })) } }
+    out
+}
+
+/// Numbers in a block of 8x8 as pixels.
+priv fn unwaved(mut b: Vec<f32>, w: [f32], highest: u64) {
+    let half: Vec<f32> = std.Vec.filled(64, 0.0f32)
+    // Rows that hold only zeros stay zeros.
+    for y in 0..highest / 8 + 1 { for x in 0..8u64 {
+        let sum: f32 = 0.0
+        for k in 0..8u64 { sum += b[y * 8 + k] * w[x * 8 + k] }
+        half[y * 8 + x] = sum
+    } }
+    for x in 0..8u64 { for y in 0..8u64 {
+        let sum: f32 = 0.0
+        for k in 0..highest / 8 + 1 { sum += half[k * 8 + x] * w[y * 8 + k] }
+        b[y * 8 + x] = sum
+    } }
+}
+
+/// Undoes the curve that DWAA packs light with.
+priv fn uncurved(x: f32) -> f32 {
+    let a = x.abs()
+    let y = if a <= 1.0 { std.f32.pow(a, 2.2) } else { std.f32.pow(9.025013, a - 1.0) }
+    if x < 0.0 { -y } else { y }
+}
+
+/// How a channel is packed in DWAA: as waves, whose place among red, green and blue is `color`, as runs, or as it is.
+priv enum DwaWay { Waves { color: Option<u64> }, Runs, Plain }
+
+priv struct DwaRule { suffix: str, way: DwaWay, kind: u32, any_case: bool }
+
+priv fn old_rules() -> Vec<DwaRule> {
+    let out: Vec<DwaRule> = []
+    for kind in [EXR_HALF, 2u32] {
+        for x in [("r", 0u64), ("red", 0), ("g", 1), ("grn", 1), ("green", 1), ("b", 2), ("blu", 2), ("blue", 2)] { out.push(DwaRule { suffix: x.0.clone(), way: .Waves { color: .Some(x.1) }, kind, any_case: true }) }
+        for x in ["y", "by", "ry"] { out.push(DwaRule { suffix: x.clone(), way: .Waves { color: .None }, kind, any_case: true }) }
+    }
+    for kind in [EXR_WHOLE, EXR_HALF, 2u32] { out.push(DwaRule { suffix: "a", way: .Runs, kind, any_case: true }) }
+    out
+}
+
+/// Unpacks some lines of DWAA or DWAB. Returns the samples of each channel.
+priv fn undwa(b: [u8], h: ExrHeader, lines: u64) -> Option<Vec<Vec<f32>>> {
+    if b.len() < 88 { return .None }
+    let n = [std.bytes.load_u64_le(b, i * 8) for i in 0..11u64]
+    let at: u64 = 88
+    for x in n { if x > 1 << 32 { return .None } }
+    let rules = old_rules()
+    if n[0] >= 2 {
+        if b.len() < 90 { return .None }
+        let end = 88 + std.bytes.load_u16_le(b, 88).to_u64()
+        if end > b.len() || end < 90 { return .None }
+        rules = []
+        let p: u64 = 90
+        while p < end {
+            let .Some(name) = name_at(b, p) else { return .None }
+            if name.1 + 2 > end { return .None }
+            let v = b[name.1]
+            let color = (v >> 4).to_u64()
+            rules.push(DwaRule { suffix: name.0.clone(), way: match (v >> 2) & 3 { 1 => .Waves { color: if color == 0 || color > 3 { .None } else { .Some(color - 1) } }, 2 => .Runs, _ => .Plain }, kind: b[name.1 + 1].to_u32(), any_case: v & 1 != 0 })
+            p = name.1 + 2
+        }
+        at = end
+    }
+    let size = h.width * lines
+    if at + n[2] + n[3] + n[4] + n[5] > b.len() || n[1] > size * 4 * h.channels.len() || n[7] > size * 4 * h.channels.len() || n[8] > size * 2 * h.channels.len() + 64 || n[9] > size * h.channels.len() + 64 || n[6] > n[7] * 2 + 64 { return .None }
+    let plain: Vec<u8> = if n[2] == 0 { [] } else { unzipped(b[at..at + n[2]], n[1]) ?? { return .None } }
+    at += n[2]
+    let more: Vec<u16> = if n[3] == 0 { [] } else if n[10] == 0 { unhuffed(b[at..at + n[3]], n[8]) ?? { return .None } } else { shorts_of(unzipped(b[at..at + n[3]], n[8] * 2) ?? { return .None }) }
+    at += n[3]
+    let means: Vec<u16> = if n[4] == 0 { [] } else { shorts_of(put_back(unzipped(b[at..at + n[4]], n[9] * 2) ?? { return .None })) }
+    at += n[4]
+    let runs: Vec<u8> = if n[5] == 0 { [] } else { unrolled(unzipped(b[at..at + n[5]], n[6]) ?? { return .None }, n[7]) ?? { return .None } }
+
+    let ways: Vec<DwaWay> = []
+    let out: Vec<Vec<f32>> = []
+    for c in h.channels {
+        let suffix = last_part(c.name, ".")
+        let way = DwaWay.Plain
+        for r in rules { if r.kind == c.kind && (r.suffix == suffix || (r.any_case && std.text.ascii_lower_str(r.suffix) == std.text.ascii_lower_str(suffix))) {
+            way = r.way.clone()
+            break
+        } }
+        ways.push(way)
+        out.push(std.Vec.filled(size, 0.0f32))
+    }
+    // Red, green and blue of the same layer are packed together, as brightness and two differences from it.
+    let sets: Vec<Vec<u64>> = []
+    let done: Vec<bool> = std.Vec.filled(ways.len(), false)
+    let layer: fn(str) -> str = { name => name[0..name.len() - last_part(name, ".").len()].clone() }
+    for i in 0..ways.len() {
+        let own = layer(h.channels[i].name)
+        if done[i] { continue }
+        let of: Vec<Option<u64>> = [.None, .None, .None]
+        for k in 0..ways.len() { if ways[k] is .Waves { color: .Some(x) } { if layer(h.channels[k].name) == own { of[x] = .Some(k) } } }
+        if of.all(|x| x is .Some(_)) {
+            let set = [x ?? 0 for x in of]
+            for k in set { done[k] = true }
+            sets.push(set)
+        }
+    }
+    for i in 0..ways.len() { if !done[i] && ways[i] is .Waves { .. } { sets.push([i]) } }
+
+    let w = waves()
+    let (across, down) = ((h.width + 7) / 8, (lines + 7) / 8)
+    let (from_more, from_means) = (0u64, 0u64)
+    for set in sets {
+        if from_means + across * down * set.len() > means.len() { return .None }
+        let blocks: Vec<Vec<f32>> = [std.Vec.filled(64, 0.0f32) for _ in set]
+        for by in 0..down { for bx in 0..across {
+            for c in 0..set.len() {
+                for x in mut blocks[c] { x = 0.0 }
+                blocks[c][0] = std.f16.from_bits(means[from_means + c * across * down + by * across + bx]).to_f32()
+                let (k, highest) = (1u64, 0u64)
+                while k < 64 {
+                    if from_more >= more.len() { return .None }
+                    let v = more[from_more]
+                    from_more += 1
+                    // A run of zeros, which goes to the end of the block when it says no length.
+                    if v == 0xFF00 { k = 64 } else if v >> 8 == 0xFF { k += (v & 0xFF).to_u64() } else {
+                        let to = ZIGZAG[k].to_u64()
+                        blocks[c][to] = std.f16.from_bits(v).to_f32()
+                        highest = std.num.max(highest, to)
+                        k += 1
+                    }
+                }
+                unwaved(mut blocks[c], w, highest)
+            }
+            for y in 0..std.num.min(lines - by * 8, 8) { for x in 0..std.num.min(h.width - bx * 8, 8) {
+                let (i, to) = (y * 8 + x, (by * 8 + y) * h.width + bx * 8 + x)
+                if set.len() == 3 {
+                    let (l, cb, cr) = (blocks[0][i], blocks[1][i], blocks[2][i])
+                    out[set[0]][to] = uncurved(l + 1.5747 * cr)
+                    out[set[1]][to] = uncurved(l - 0.1873 * cb - 0.4682 * cr)
+                    out[set[2]][to] = uncurved(l + 1.8556 * cb)
+                } else { out[set[0]][to] = if h.channels[set[0]].linear { blocks[0][i] } else { uncurved(blocks[0][i]) } }
+            } }
+        } }
+        from_means += across * down * set.len()
+    }
+    let (from_plain, from_runs) = (0u64, 0u64)
+    for i in 0..ways.len() {
+        let bytes = sample_bytes(h.channels[i].kind)
+        match ways[i] {
+            .Plain => {
+                if from_plain + size * bytes > plain.len() { return .None }
+                for k in 0..size { out[i][k] = sample_at(plain, from_plain + k * bytes, h.channels[i].kind) }
+                from_plain += size * bytes
+            }
+            .Runs => {
+                if from_runs + size * bytes > runs.len() { return .None }
+                // First comes the first byte of all samples, then the second one.
+                let one: Vec<u8> = std.Vec.filled(bytes, 0u8)
+                for k in 0..size {
+                    for j in 0..bytes { one[j] = runs[from_runs + j * size + k] }
+                    out[i][k] = sample_at(one, 0, h.channels[i].kind)
+                }
+                from_runs += size * bytes
+            }
+            .Waves { .. } => {}
+        }
+    }
+    .Some(out)
+}
+
+priv fn sample_at(b: [u8], at: u64, kind: u32) -> f32 {
+    match kind {
+        EXR_WHOLE => std.bytes.load_u32_le(b, at).to_f32()
+        EXR_HALF => std.f16.from_bits(std.bytes.load_u16_le(b, at)).to_f32()
+        _ => f(b, at)
+    }
+}
+
+/// Reads an EXR picture. Its numbers become bytes, as shares of light when it holds a color.
+priv fn read_exr(b: [u8], color: bool) -> image.Image fails { Unread } {
+    let broken = "it is an EXR picture that is damaged"
+    if b.len() < 16 { fail Unread { why: broken.clone() } }
+    if std.bytes.load_u32_le(b, 4) & 0x1A00 != 0 { fail Unread { why: "it is an EXR picture in tiles or with several parts, and only one with lines can be read" } }
+    let h = read_exr_header(b) ?? { fail Unread { why: broken.clone() } }
+    if h.width * h.height > MOST_PIXELS { fail Unread { why: "it has ${h.width}x${h.height} pixels, and 8192x8192 is the most" } }
+    let step: u64 = match h.packing {
+        0 | 1 | 2 => 1
+        3 => 16
+        8 => 32
+        9 => 256
+        x => fail Unread { why: "it is an EXR picture packed as ${match x { 4 => "PIZ", 5 => "PXR24", 6 | 7 => "B44", _ => "something unknown" }}, which can't be read. Save it as PNG" }
+    }
+    // Which channel is red, green, blue and alpha. A single one is gray.
+    let find: fn(ExrHeader, str) -> Option<u64> = { h, name =>
+        for i in 0..h.channels.len() { if last_part(h.channels[i].name, ".") == name { return .Some(i) } }
+        .None
+    }
+    let gray = find(h, "Y") ?? 0
+    let shown: Vec<Option<u64>> = if find(h, "R") is .Some(r) { [.Some(r), find(h, "G"), find(h, "B"), find(h, "A")] } else { [.Some(gray), .Some(gray), .Some(gray), find(h, "A")] }
+    let line: u64 = 0
+    for c in h.channels { line += sample_bytes(c.kind) * h.width }
+    let pixels: Vec<u8> = std.Vec.filled(h.width * h.height * 4, 255u8)
+    for i in 0..(h.height + step - 1) / step {
+        if h.end + (i + 1) * 8 > b.len() { fail Unread { why: broken.clone() } }
+        let at = std.bytes.load_u64_le(b, h.end + i * 8)
+        if at > b.len() || b.len() - at < 8 { fail Unread { why: broken.clone() } }
+        let y = std.bytes.load_u32_le(b, at).cast_signed().to_i64() - h.top
+        let size = std.bytes.load_u32_le(b, at + 4).to_u64()
+        if y < 0 || y.to_u64() >= h.height || at + 8 + size > b.len() { fail Unread { why: broken.clone() } }
+        let first = y.to_u64()
+        let lines = std.num.min(step, h.height - first)
+        let packed = b[at + 8..at + 8 + size]
+        let parts: Vec<Vec<f32>> = if h.packing >= 8 && size < line * lines { undwa(packed, h, lines) ?? { fail Unread { why: broken.clone() } } } else {
+            let whole = if size >= line * lines { packed.to_vec() } else if h.packing == 1 { put_back(unrolled(packed, line * lines) ?? { fail Unread { why: broken.clone() } }) } else { put_back(unzipped(packed, line * lines) ?? { fail Unread { why: broken.clone() } }) }
+            let out: Vec<Vec<f32>> = []
+            let from_: u64 = 0
+            for c in h.channels {
+                let bytes = sample_bytes(c.kind)
+                let one: Vec<f32> = Vec.with_capacity(h.width * lines)
+                for l in 0..lines { for x in 0..h.width { one.push(sample_at(whole, l * line + from_ + x * bytes, c.kind)) } }
+                out.push(one)
+                from_ += h.width * bytes
+            }
+            out
+        }
+        for k in 0..4u64 { if shown[k] is .Some(c) {
+            for p in 0..h.width * lines {
+                let v = parts[c][p]
+                pixels[(first * h.width + p) * 4 + k] = if color && k < 3 { coded(v) } else { std.f32.round(std.f32.clamp(v, 0.0, 1.0) * 255.0).to_u8() }
+            }
+        } }
+    }
+    image.Image { w: h.width.to_u32(), h: h.height.to_u32(), pixels }
+}

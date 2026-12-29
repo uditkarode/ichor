@@ -33,7 +33,7 @@ fn Session.pixel_in(s: Session, w: Words) -> (f32, f32) fails { Refused } {
 }
 
 /// What is at a point of the picture.
-fn Session.pick(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
+fn Session.pick(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
     s.refresh()?
     let (x, y) = s.pixel_in(w)?
     let f = s.r.pick(x, y)?
@@ -94,7 +94,7 @@ priv fn neighbors(owner: [u64], row: u64, i: u64) -> u64 {
     n
 }
 
-fn Session.find(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
+fn Session.find(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
     s.refresh()?
     let scale = s.scale_of(w)?
     let word = std.text.ascii_lower_str(w.text("name") ?? "")

@@ -125,6 +125,39 @@ pub struct TextureFile {
     pub rough: bool = false
     /// Its color on average as shares of light, once `Scene.find_colors` has read it.
     pub mean: Option<math.Vec3> = .None
+    /// The bytes of the picture, where they are in no file as they are.
+    pub held: Vec<u8> = []
+    /// The pictures that this one is mixed from, and where each of its four channels comes from. The path is that of the first.
+    pub sources: Vec<TextureFile> = []
+    pub channels: Vec<Channel> = []
+    /// Whether nobody says if green goes up or down in a picture of directions, so that its pixels have to tell.
+    pub unsure: bool = false
+}
+
+/// A channel of a picture that is mixed from others.
+@derive(Copy, Eq) pub struct Channel {
+    /// The picture that it comes from, by its place in `TextureFile.sources`, or none for the same number everywhere.
+    pub source: Option<u32> = .None
+    /// The channel there, from 0 for red to 3 for alpha.
+    pub channel: u32 = 0
+    /// Whether it is turned around, as smoothness is into roughness.
+    pub flip: bool = false
+    /// What it is multiplied with, or the number itself, out of 255.
+    pub much: u8 = 255
+}
+
+/// The files that a picture is read from.
+pub fn TextureFile.paths(f: TextureFile) -> Vec<str> {
+    if f.sources.len() == 0 { return if f.held.len() > 0 { [] } else { [f.path.clone()] } }
+    let out: Vec<str> = []
+    for s in f.sources { out.append_move(s.paths()) }
+    out
+}
+
+fn TextureFile.same(f: TextureFile, o: TextureFile) -> bool {
+    if f.srgb != o.srgb || f.at != o.at || f.size != o.size || f.path != o.path || f.channels != o.channels || f.sources.len() != o.sources.len() || f.held != o.held { return false }
+    for i in 0..f.sources.len() { if !f.sources[i].same(o.sources[i]) { return false } }
+    true
 }
 
 @derive(Copy) pub struct View {
@@ -162,6 +195,8 @@ pub struct Scene {
     /// Relative to the mesh's first vertex.
     pub indices: Vec<u32> = []
     pub meshes: Vec<Mesh> = []
+    /// What its files lack, for whoever makes the game.
+    pub notes: Vec<str> = []
     pub materials: Vec<Material> = []
     pub material_names: Vec<str> = []
     pub objects: Vec<Object> = []
@@ -274,7 +309,7 @@ pub fn Scene.add_vertex(mut s: Scene, p: math.Vec3, n: math.Vec3, t: math.Vec3, 
 
 /// The path of a texture as an index, added once.
 pub fn Scene.add_texture(mut s: Scene, f: TextureFile) -> u32 {
-    for i in 0..s.textures.len() { if s.textures[i].srgb == f.srgb && s.textures[i].at == f.at && s.textures[i].path == f.path { return i.to_u32() } }
+    for i in 0..s.textures.len() { if s.textures[i].same(f) { return i.to_u32() } }
     s.textures.push(f.clone())
     (s.textures.len() - 1).to_u32()
 }

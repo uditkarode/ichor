@@ -271,12 +271,12 @@ priv fn gpu_format(f: ichor.scene.TextureFormat, srgb: bool) -> ichor.gpu.Format
     }
 }
 
-/// Loads a DDS file without the mips above `limit` pixels.
+/// Loads a DDS file, or one inside of another file, without the mips above `limit` pixels.
 priv fn load_texture(dev: ichor.gpu.Device, file: ichor.scene.TextureFile, limit: u32) -> ichor.gpu.Texture needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, ichor.scene.BadFile } {
     let fd = std.sys.Fs.open(file.path, .Read)?
     defer std.sys.Fs.close_quiet(move fd)
-    let size = std.sys.Fs.size(fd)?
-    let h = ichor.scene.read_dds_header(file.path, std.sys.Fs.read_exact_at(fd, 0, std.num.min(size, 148))?)?
+    let size = if file.size > 0 { file.size } else { std.sys.Fs.size(fd)? }
+    let h = ichor.scene.read_dds_header(file.path, std.sys.Fs.read_exact_at(fd, file.at, std.num.min(size, 148))?)?
     let limit = limit_of(file, h.width, h.height, limit)
     let first: u32 = 0
     while first + 1 < h.mips && std.num.max(h.width >> first, h.height >> first) > limit { first += 1 }
@@ -291,7 +291,7 @@ priv fn load_texture(dev: ichor.gpu.Device, file: ichor.scene.TextureFile, limit
     let need: u64 = 0
     for i in 0..mips.len() { if i < first.to_u64() { start += mips[i] } else { need += mips[i] } }
     if start + need > size { fail ichor.scene.BadFile { path: file.path.clone(), why: "it ends too early" } }
-    let bytes = std.sys.Fs.read_exact_at(fd, start, need)?
+    let bytes = std.sys.Fs.read_exact_at(fd, file.at + start, need)?
     let at: u64 = 0
     for i in first..h.mips {
         let n = mips[i.to_u64()]
@@ -627,7 +627,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
             .Some(t) => t
             .None => match kept.pictures.lookup(key) {
                 .Some(t) => t
-                .None => if f.path.ends_with(".dds") { load_texture(dev, f, texture_limit)? } else { load_picture(dev, packer, f, texture_limit)? }
+                .None => if f.is_dds()? { load_texture(dev, f, texture_limit)? } else { load_picture(dev, packer, f, texture_limit)? }
             }
         }
         kept.pictures.insert(key.clone(), t)

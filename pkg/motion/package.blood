@@ -3,7 +3,7 @@ Package {
     name: "ichor_motion"
     deps: [
         Dep { name: "math", source: .Blood }
-        Dep { name: "ichor_scene", caps: [.Fs] }
+        Dep { name: "ichor_scene", caps: [.Fs], allow_ffi: true }
         Dep { name: "bbox3d", source: .Git { url: "https://github.com/Joseluk/bbox3d.git", tag: "v0.2.2", path: "pkg/bbox3d" }, caps: [.Scheduler] }
     ]
     caps: [.Fs, .Scheduler]
