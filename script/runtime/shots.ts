@@ -3,6 +3,8 @@
  * a body and a head, which comes from where they are and how they stand. So a test without a picture gives the same.
  */
 import { bodyOf } from "./animals.js"
+import { STUFFS, told } from "./facts.js"
+import type { Stuff } from "./facts.js"
 import { host } from "./host.js"
 import type { Q4, V3 } from "./host.js"
 import { Refusal } from "./refusal.js"
@@ -12,10 +14,8 @@ import type { PersonState, ThingState, World } from "./world.js"
 import { inHands } from "./worn.js"
 
 /** A line and what it met: a thing, someone, or the level itself when both are null. */
-export interface Struck { at: V3; normal: V3; meters: number; like: string; thing: ThingState | null; person: PersonState | null; part: "head" | "body" | null }
+export interface Struck { at: V3; normal: V3; meters: number; like: Stuff | null; thing: ThingState | null; person: PersonState | null; part: "head" | "body" | null }
 
-/** What the numbers of materials mean, in the order of `Stuff` in pkg/sound/stuff.blood. */
-const LIKE = ["stone", "plaster", "brick", "wood", "glass", "metal", "fabric", "grass", "plastic", "ceramic", "rubber"] as const
 /** Meters that a line goes when nobody says how far. */
 export const FAR = 100
 
@@ -73,7 +73,7 @@ export function trace(w: World, from: V3, to: V3, past: readonly string[] = [], 
     const meters = begin + h.share * (far - begin)
     const thing = h.thing >= 0 ? w.slots[h.thing] ?? null : null
     if (thing && past.includes(thing.name)) { skipped = thing.slot; begin = meters; continue }
-    best = { at: add(from, scale(way, meters)), normal: h.normal, meters, like: LIKE[h.kind] ?? "stone", thing, person: null, part: null }
+    best = { at: add(from, scale(way, meters)), normal: h.normal, meters, like: STUFFS[h.kind] ?? null, thing, person: null, part: null }
     break
   }
   if (!people) return best
@@ -103,7 +103,7 @@ export function traceTo(w: World, from: V3, x: ThingState | PersonState, past: r
   if (h || ("home" in x ? x.gone : !w.isThere(x))) return h
   // Something with a hole in its middle, or that nobody can strike.
   const back = unit(sub(from, to))
-  return { at: to, normal: back, meters: distance(from, to), like: "home" in x ? "plastic" : "fabric", thing: "home" in x ? x : null, person: "home" in x ? null : x, part: "home" in x ? null : "body" }
+  return { at: to, normal: back, meters: distance(from, to), like: "home" in x ? STUFFS[host.madeOf(x.slot)] ?? null : "fabric", thing: "home" in x ? x : null, person: "home" in x ? null : x, part: "home" in x ? null : "body" }
 }
 
 /** What rules get of it. */
@@ -189,7 +189,7 @@ export function fly(w: World, dt: number): void {
     if (t.stuck?.to) { follow(w, t); continue }
     const f = t.flight
     if (!f) continue
-    if (w.kindOf(t).weight !== 0) f.speed = add(f.speed, [0, -FALLS * dt, 0])
+    if (told(w.files, w.kindOf(t), t.model, "weight") !== 0) f.speed = add(f.speed, [0, -FALLS * dt, 0])
     const speed = size(f.speed), from = frontOf(w, t), turn = speed > 0.01 ? along(f.speed) : t.turn
     const to = add(from, scale(f.speed, dt))
     const h = trace(w, from, to, f.by ? [t.name, f.by] : [t.name])

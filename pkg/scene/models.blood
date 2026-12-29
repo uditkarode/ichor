@@ -49,14 +49,15 @@ pub struct Model {
     pub round: bool = false
     /// What of it is solid, where that is not the whole of the box, the hull or the ball: see `Solid`.
     pub solids: Vec<Solid> = []
-    /// The material that most of it is made of.
-    pub material: u32
     /// Its meshes, with where each is on it.
     pub pieces: Vec<(u32, math.Transform)>
     /// For each of these the wheel that it is a part of, once `Scene.part_wheels` found them.
     pub wheels: Vec<Option<u64>> = []
     /// How these move in the clips of its file, when it has any.
     pub reel: Option<Reel> = .None
+    /// What is said of it: how many kilograms it weighs, and what most of it is made of, by the words of `ichor.sound.Stuff.read`.
+    pub weight: Option<f32> = .None
+    pub made_of: str = ""
 }
 
 fn turned(degrees: math.Vec3) -> math.Quat {
@@ -250,23 +251,11 @@ pub fn Scene.add_library_model(mut s: Scene, name: str, folder: str, size: Optio
     .Some(s.add_model_file(name, path, size, 0.0, [])?)
 }
 
-/// Finds out what most of the pieces is made of, and what of them is solid within `size`, or the size that they have. `parts`
+/// Finds out what of the pieces is solid within `size`, or the size that they have. `parts`
 /// are what they were made from, or none for those from a file.
 priv fn Scene.model_of(s: Scene, name: str, move pieces: Vec<(u32, math.Transform)>, size: Option<math.Vec3>, parts: [ModelPart]) -> Model {
     let points: Vec<math.Vec3> = []
-    let areas: Map<u32, f32> = Map.new()
-    let (material, most) = (0u32, -1.0f32)
-    for p in pieces {
-        let i = Instance { mesh: p.0, object: 0, to_world: p.1 }
-        for v in s.points(i) { points.push(v) }
-        let of = s.meshes[p.0.to_u64()].material
-        let area = (areas.lookup(of) ?? 0.0) + s.area(i)
-        areas.insert(of, area)
-        if area > most {
-            material = of
-            most = area
-        }
-    }
+    for p in pieces { for v in s.points(Instance { mesh: p.0, object: 0, to_world: p.1 }) { points.push(v) } }
     let low = if points.len() == 0 { math.Vec3.ZERO } else { points[0] }
     let high = low
     for p in points {
@@ -280,7 +269,7 @@ priv fn Scene.model_of(s: Scene, name: str, move pieces: Vec<(u32, math.Transfor
     }
     let from_parts: Option<Vec<Solid>> = if parts.len() > 0 { solids_of_parts(parts, points, low, high) } else { .None }
     let solids = from_parts ?? s.solids_of_file(pieces, points, low, high)
-    let m = Model { name: name.clone(), size: high.sub(low), middle: low.add(high).scale(0.5), round: parts.len() == 1 && parts[0].shape is .Ball(_), solids: move solids, material, pieces: move pieces }
+    let m = Model { name: name.clone(), size: high.sub(low), middle: low.add(high).scale(0.5), round: parts.len() == 1 && parts[0].shape is .Ball(_), solids: move solids, pieces: move pieces }
     m.corners = hull_corners(points, m.size)
     m
 }
@@ -311,6 +300,16 @@ fn hull_corners(points: [math.Vec3], size: math.Vec3) -> Vec<math.Vec3> {
     out
 }
 
+/// What the materials of a model sound like, each word once. One that does not say it counts as an empty word.
+pub fn Scene.likes_of(s: Scene, m: Model) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in m.pieces {
+        let like = s.material_likes[s.meshes[p.0.to_u64()].material.to_u64()]
+        if !out.contains(like) { out.push(like.clone()) }
+    }
+    out
+}
+
 /// The same model with all of its lamps off.
 pub fn Scene.without_glow(mut s: Scene, m: Model, name: str) -> Model {
     let pieces: Vec<(u32, math.Transform)> = []
@@ -327,7 +326,7 @@ pub fn Scene.without_glow(mut s: Scene, m: Model, name: str) -> Model {
         s.meshes.push(mesh)
         pieces.push(((s.meshes.len() - 1).to_u32(), p.1))
     }
-    Model { name: name.clone(), size: m.size, middle: m.middle, corners: [c for c in m.corners], round: m.round, solids: m.solids.clone(), material: m.material, pieces, wheels: m.wheels.clone(), reel: m.reel.clone() }
+    Model { name: name.clone(), size: m.size, middle: m.middle, corners: [c for c in m.corners], round: m.round, solids: m.solids.clone(), pieces, wheels: m.wheels.clone(), reel: m.reel.clone(), weight: m.weight, made_of: m.made_of.clone() }
 }
 
 /// Puts a model into the scene as something that moves and begins at `at`. Returns its object, and its movers with the places
@@ -354,7 +353,7 @@ test "parts stand where they are put, with the size that they say" { provide { s
         ModelPart { shape: .Box(math.Vec3.new(0.9, 2.05, 0.045), .None), finish: Finish.read("oak") }
         ModelPart { shape: .Ball(0.03), at: math.Vec3.new(0.38, 1.0, 0.05), finish: Finish.read("brass") }
     ])?
-    assert door.pieces.len() == 2 && door.corners.len() == 0 && s.material_names[door.material.to_u64()].contains("oak")
+    assert door.pieces.len() == 2 && door.corners.len() == 0 && s.likes_of(door) == ["wood", "metal"]
     let b = box_around(s, door)
     assert b.min.distance(math.Vec3.new(-0.45, 0.0, -0.0225)) < 1.0e-5 && b.max.distance(math.Vec3.new(0.45, 2.05, 0.08)) < 1.0e-3
     let ball = s.add_model("ball", math.Vec3.splat(0.22), [ModelPart { shape: .Ball(0.11) }])?

@@ -338,7 +338,7 @@ priv fn Scene.grow(mut s: Scene, kind: str, form: u64, detail: u64, looks: Looks
     }
     let pieces: Vec<(u32, math.Transform)> = []
     for f in [g.wood, g.leaves, g.more] { if f.corners.len() > 0 { pieces.push((s.add_faces(f), math.Transform.IDENTITY)) } }
-    s.copied.push(Model { name: name.clone(), size: math.Vec3.ONE, middle: math.Vec3.ZERO, material: leaves.material, pieces })
+    s.copied.push(Model { name: name.clone(), size: math.Vec3.ONE, middle: math.Vec3.ZERO, pieces })
     name
 }
 

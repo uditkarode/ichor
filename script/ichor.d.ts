@@ -241,8 +241,6 @@ declare module "ichor" {
      * rule tells what that is. "still" by default.
      */
     body?: "still" | "loose" | "thin" | "flying"
-    /** Kilograms, for loose things. By default it comes from the size. What flies goes straight on with 0. */
-    weight?: number
     /** How many of it can be there at a time that rules spawned: 64 by default. The oldest one that flies or has `seconds` makes room for a new one. They are made ready when the place is loaded. */
     most?: number
     /**
@@ -313,11 +311,16 @@ declare module "ichor" {
    * export default kind({ model: "jug", body: "loose", carry: true, hold: { grip: "around", thumb: "top", at: [0.07, 0.12, 0] }, rim: 0.06 })
    */
   export interface ThingFacts {
+    /** Kilograms, for what is loose, flies or drives. What flies goes straight on with 0. */
+    weight?: number
+    /** What most of it is made of, for how it sounds and what comes off it where it is hit. What is solid needs it, unless all of its materials are the same, as with one that is all oak. A box is plastic by default. */
+    made_of?: Stuff
     /** How a hand has it, for what is carried. */
     hold?: Hold
     /** How wide the opening at its top is that one drinks from, in meters: 0.08 for a cup, 0.03 for a bottle. `act("drink")` needs it. */
     rim?: number
   }
+  export type Stuff = "stone" | "plaster" | "brick" | "wood" | "glass" | "metal" | "fabric" | "grass" | "plastic" | "ceramic" | "rubber"
   /**
    * How a hand has something. Left and right are as seen from the front of its model, which is at -z.
    * @example
@@ -453,8 +456,8 @@ declare module "ichor" {
     readonly what: Met | null
     /** Which part of a person it is. */
     readonly part: "head" | "body" | null
-    /** What it is made of, by how it sounds. People are fabric. */
-    readonly like: "stone" | "plaster" | "brick" | "wood" | "glass" | "metal" | "fabric" | "grass" | "plastic" | "ceramic" | "rubber"
+    /** What it is made of. People are fabric. It is null for a thin thing whose kind and model do not say it. */
+    readonly like: Stuff | null
   }
 
   /** Where something is, and what can be done with it. */

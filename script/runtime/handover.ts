@@ -82,7 +82,7 @@ export interface HoldMade { grip: string; thumb: V3; at: V3 | null; thick: numbe
 /** Those with `spare` are not in the world until a rule spawns them, and come after all others. */
 export interface Filling {
   models: ModelMade[]
-  things: { name: string; kind: string; model: string; spare?: boolean; body: "still" | "loose" | "thin" | "flying"; weight: number | null; /** For what goes into a hand, one for each of `forms`. */ holds: HoldMade[]; worn: { on: string; shift: V3; long: boolean } | null; at: V3; turn: Q4; shown: boolean; /** The models that a pose can show it with, its own first. */ forms: string[]; /** For what drives: see `Drives` in pkg/game/machines.blood. */ drives?: object }[]
+  things: { name: string; kind: string; model: string; spare?: boolean; body: "still" | "loose" | "thin" | "flying"; /** What its kind says of these, which goes before what its models say. */ weight: number | null; made_of: string | null; /** For what goes into a hand, one for each of `forms`. */ holds: HoldMade[]; worn: { on: string; shift: V3; long: boolean } | null; at: V3; turn: Q4; shown: boolean; /** The models that a pose can show it with, its own first. */ forms: string[]; /** For what drives: see `Drives` in pkg/game/machines.blood. */ drives?: object }[]
   people: { name: string; kind: string; figure: string; at: V3; heading: number; spare?: boolean }[]
   /** The figure of the player, or nothing for a player whose body is not shown. */
   player: string | null
@@ -101,6 +101,9 @@ export interface ModelMade {
   /** What the game says about the materials of the file. */
   said?: SaidMade[]
   parts: object[] | null
+  /** What it says of itself: kilograms, and what most of it is made of. */
+  weight?: number | null
+  made_of?: string | null
   /** The model before it in the list that this one is, without any glow. */
   off?: string
   /** Its wheels, which turn, and more parts beside those of its file. */

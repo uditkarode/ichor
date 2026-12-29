@@ -24,7 +24,6 @@ export interface KindDef extends ThingFacts {
   label?: string | ((event: any) => string)
   state?: Record<string, Data>
   body?: "still" | "loose" | "thin" | "flying"
-  weight?: number
   most?: number
   aim?: Aim
   target?: boolean

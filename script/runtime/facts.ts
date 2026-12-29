@@ -4,7 +4,7 @@
  */
 import type { Files, KindDef } from "./defs.js"
 import type { V3 } from "./host.js"
-import { Refusal } from "./refusal.js"
+import { Refusal, unknown } from "./refusal.js"
 
 /** The sides of a model, left and right as seen from its front. */
 export const SIDES = { top: [0, 1, 0], bottom: [0, -1, 0], front: [0, 0, -1], back: [0, 0, 1], left: [1, 0, 0], right: [-1, 0, 0] } as const satisfies Record<string, V3>
@@ -25,8 +25,12 @@ const WITH_THUMB: readonly Grip[] = ["around", "flat", "handle"]
 const WITH_PLACE: readonly Grip[] = ["handle", "two_hands", "ahead", "blade"]
 export interface Hold { grip: Grip; at?: V3; thumb?: Side; thick?: number; raised?: boolean }
 
+/** The words of `Stuff.read` in pkg/sound/stuff.blood, in the order of `STUFFS` there. */
+export const STUFFS = ["stone", "plaster", "brick", "wood", "glass", "metal", "fabric", "grass", "plastic", "ceramic", "rubber"] as const
+export type Stuff = (typeof STUFFS)[number]
+
 /** What models say about themselves and kinds can say in their place. */
-export interface ThingFacts { hold?: Hold; rim?: number }
+export interface ThingFacts { hold?: Hold; rim?: number; weight?: number; made_of?: Stuff }
 
 /** What is said about a thing of a kind while it has a model. */
 export function told<K extends keyof ThingFacts>(files: Files, kind: KindDef, model: KindDef["model"], what: K): ThingFacts[K] | undefined {
@@ -58,7 +62,9 @@ export function wrongHold(name: string, hold: Hold | null): Refusal | null {
 /** What the kinds of a game need and nobody says. */
 export function missingFacts(files: Files): Refusal[] {
   const out: Refusal[] = []
+  for (const [folder, all] of [["kinds", files.kinds], ["assets", files.models]] as const) for (const [name, { made_of }] of all) if (made_of !== undefined && !STUFFS.includes(made_of)) out.push(unknown("material to be made of", made_of, STUFFS, { at: `${folder}/${name}` }))
   for (const [name, k] of files.kinds) {
+    if ((k.body === "loose" || k.body === "flying") && told(files, k, k.model, "weight") === undefined) out.push(new Refusal(`${name} ${k.drives ? "drives" : k.body === "loose" ? "falls and can be pushed" : "flies"}, and neither its kind nor its model says how heavy it is: with \`weight\`, in kilograms`, { at: `kinds/${name}`, example: "weight: 2" }))
     if (k.carry && inHand(k)) { const bad = wrongHold(name, holdOf(files, k, k.model)); if (bad) out.push(bad) }
   }
   return out
