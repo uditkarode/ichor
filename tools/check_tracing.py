@@ -12,6 +12,7 @@ Use --validate to run with the Khronos validation layer and synchronization
 checks. Use --case to check other scenes, --clear to start without fog and
 --day to keep sunlight during the benchmark and ray counts.
 Use --case indices with --memory for mixed 16-bit and 32-bit mesh indices.
+Use --case ground to sample the ground distance map around walls and posts.
 Use --case wind with Pillow for moving leaves, cloth and a breathing body.
 After tools/people.py, use --case figures to test changing poses and levels
 of detail or --case portrait for close views of skin and hair in changing light.
@@ -136,6 +137,9 @@ def scene(folder, case):
             nodes.append(dict(name=f"figure{i}", translation=[x, 0, z], rotation=[0, 1, 0, 0],
                               extras=dict(person="Business_Female_02", clip="f_walk_neutral_01",
                                           time=.4 * i, pace=1.0)))
+    if case == "ground":
+        materials[0]["extras"] = {"is": "ground", "like": "stone"}
+        box((.2, .25, 1.35), (.18, .5, .18), (.36, .38, .42))
     if case == "fabric":
         # Woven cloth, leather and untextured surfaces in the same frame.
         materials[1]["extras"] = dict(fabric="wool")
@@ -396,7 +400,7 @@ def main():
                         help="limits per reference image for changed pixels and channel difference (requires Pillow)")
     drivers = sorted(Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json"))
     parser.add_argument("--driver", type=Path, default=drivers[0] if drivers else None)
-    parser.add_argument("--case", choices=["room", "glass", "coat", "fabric", "wind", *PEOPLE, "indices", "unlit", "lamps", "many", "vessels"], default="room")
+    parser.add_argument("--case", choices=["room", "ground", "glass", "coat", "fabric", "wind", *PEOPLE, "indices", "unlit", "lamps", "many", "vessels"], default="room")
     parser.add_argument("--mode", choices=["steady", "paths"], help="only run one lighting mode")
     parser.add_argument("--size", default="160x96", help="output and initial trace size (WIDTHxHEIGHT)")
     parser.add_argument("--denoiser", choices=["own", "learned", "both", "dlss", "oidn"], default="own")
