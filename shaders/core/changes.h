@@ -43,7 +43,7 @@ float lamp_around(float3 at, float3 way, float strength, float radius, uint flag
 float share_seen(FRAME, uint cell, uint lamp) {
     if (cell == NO_HIT) return 1.0f;
     for (uint i = 0u; i < F.slots_per_cell; i++) {
-        uint x = F.cell_lamps[lamp_at(F, cell, i)];
+        uint x = lamp_entry(F, cell, i);
         if ((x & LAMP_INDEX) == lamp) return clamp(float(x >> 24) / 127.0f, LAMP_HIDDEN, 1.0f);
         if ((x & LAMP_INDEX) == LAMP_INDEX) break;
     }

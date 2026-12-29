@@ -742,11 +742,11 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("LampCell", "lamp_cells", s.lamp_cells)
     let slots = lamp_slots(w.lamps_near)
     let first_slot = if slots == 0 { 0 } else { hidden_bytes(w.lamps_near) }
-    let part = LAMP_CELLS.to_u64() * slots.to_u64() * 4
     b.uint("slots_per_cell", slots)
+    let chances = first_slot + lamp_id_bytes(w.lamps_near)
     b.buffer_from("uint", "cell_lamps", s.lamp_table, first_slot)
-    b.buffer_from("float", "cell_upto", s.lamp_table, first_slot + part)
-    b.buffer_from("uint", "cell_tried", s.lamp_table, first_slot + 2 * part)
+    b.buffer_from("float", "cell_upto", s.lamp_table, chances)
+    b.buffer_from("uint", "cell_tried", s.lamp_table, chances + lamp_edge_bytes(w.lamps_near))
     b.buffer("uint", "lamps_hidden", s.lamp_table)
     b.buffer("LampWatch", "lamps_watched", s.lamps_watched)
     b.buffer("LampChanges", "changes", s.changes)
@@ -1660,8 +1660,21 @@ priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ic
 /// At most one entry per lamp, up to LAMPS_KEPT in core/types.h.
 priv fn lamp_slots(lamps: u32) -> u32 { std.num.min(lamps, 32) }
 
+/// Up to 255 lamps, a byte for the number and a byte for the arrival
+/// rate. Each cell writes its own whole words, even with an odd count.
+priv fn lamp_id_bytes(lamps: u32) -> u64 {
+    let n = lamp_slots(lamps).to_u64()
+    LAMP_CELLS.to_u64() * (if lamps <= 255 { (n + 1) / 2 } else { n }) * 4
+}
+
+/// The last cumulative chance in each cell is always one.
+priv fn lamp_edge_bytes(lamps: u32) -> u64 {
+    if lamps == 0 { return 0 }
+    LAMP_CELLS.to_u64() * (lamp_slots(lamps) - 1).to_u64() * 4
+}
+
 priv fn lamp_bytes(lamps: u32) -> u64 {
-    hidden_bytes(lamps) + LAMP_CELLS.to_u64() * lamp_slots(lamps).to_u64() * 12
+    hidden_bytes(lamps) + lamp_id_bytes(lamps) + lamp_edge_bytes(lamps) + LAMP_CELLS.to_u64() * lamp_slots(lamps).to_u64() * 4
 }
 
 /// One bit per nearby lamp in each cell, rounded to words as in hidden_words in core/lamps.h.
@@ -1670,8 +1683,10 @@ priv fn hidden_bytes(lamps: u32) -> u64 { std.num.max(4, LAMP_CELLS.to_u64() * (
 test "lamp tables grow with the number of nearby lamps" {
     assert lamp_slots(0) == 0 && lamp_slots(1) == 1 && lamp_slots(3) == 3 && lamp_slots(8) == 8
     assert lamp_slots(17) == 17 && lamp_slots(33) == 32 && lamp_slots(2048) == 32
-    assert lamp_bytes(17) == 13631488
-    assert lamp_bytes(0) == 4 && lamp_bytes(8) == 6553600 && lamp_bytes(32) == 25427968
+    assert lamp_edge_bytes(0) == 0 && lamp_edge_bytes(1) == 0 && lamp_edge_bytes(2) == 262144
+    assert lamp_bytes(0) == 4 && lamp_bytes(1) == 786432
+    assert lamp_bytes(8) == 5242880 && lamp_bytes(17) == 11272192 && lamp_bytes(32) == 20971520
+    assert lamp_bytes(255) == 22806528 && lamp_bytes(256) == 27000832
     assert hidden_bytes(0) == 4
     assert hidden_bytes(1) == 262144 && hidden_bytes(32) == 262144
     assert hidden_bytes(33) == 524288 && hidden_bytes(2048) == 16777216

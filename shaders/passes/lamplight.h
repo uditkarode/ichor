@@ -125,7 +125,7 @@ KERNEL(trace_lamps) {
                 if (inside(F, was)) name_was = tex_read(F.lamp_before, uint2(was)).y;
             }
             for (uint i = 0u; i < F.slots_per_cell; i++) {
-                uint kept = F.cell_lamps[lamp_at(F, cell, i)], lamp = kept & LAMP_INDEX, k = i;
+                uint kept = lamp_entry(F, cell, i), lamp = kept & LAMP_INDEX, k = i;
                 if (lamp == LAMP_INDEX) break;
                 float seen = float(kept >> 24) / 255.0f;
                 float3 f = lamp_unshadowed(F, x, v, m, lamp, kept_ray);
@@ -153,7 +153,7 @@ KERNEL(trace_lamps) {
             others = finite_or_zero(others);
             u.x = min(u.x, 0.999999f);
             if (top != NO_HIT) {
-                uint lamp = F.cell_lamps[lamp_at(F, cell, top)] & LAMP_INDEX, light = part_of_lamp(F, F.lamps[lamp], w2.x);
+                uint lamp = lamp_entry(F, cell, top) & LAMP_INDEX, light = part_of_lamp(F, F.lamps[lamp], w2.x);
                 float2 on = float2(w2.y, random(rng));
                 strongest = finite_or_zero(lamp_even(F, x, v, m, lamp, kept_ray, top_light));
                 name = lamp_name(lamp);
@@ -165,7 +165,7 @@ KERNEL(trace_lamps) {
                 }
             }
             if (slot != NO_HIT && shows(F, others)) {
-                uint light = part_of_lamp(F, F.lamps[F.cell_lamps[lamp_at(F, cell, slot)] & LAMP_INDEX], u.x);
+                uint light = part_of_lamp(F, F.lamps[lamp_entry(F, cell, slot) & LAMP_INDEX], u.x);
                 float2 on = float2(u.y, random(rng));
                 float3 f = lamp_colored(F, x, v, m, light, on, kept_ray, other_light) * (total / best);
                 if (max3(f) > 0.0f) {

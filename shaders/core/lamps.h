@@ -71,11 +71,31 @@ struct LampPick {
 // Each cell has the same number of slots. Keep the lamp IDs (arrival rate in
 // the high byte), cumulative chances and trial counts in separate arrays.
 uint lamp_at(FRAME, uint cell, uint slot) { return cell * F.slots_per_cell + slot; }
+// With at most 255 nearby lamps, two slots fit in a word. The number
+// 255 stands for the end. Pad the final pair within its own cell.
+uint lamp_pairs_at(FRAME, uint cell) { return cell * ((F.slots_per_cell + 1u) >> 1); }
+uint lamp_entry(FRAME, uint cell, uint slot) {
+    if (F.lamps_near > 255u) return F.cell_lamps[lamp_at(F, cell, slot)];
+    uint pair = F.cell_lamps[lamp_pairs_at(F, cell) + (slot >> 1)];
+    uint entry = pair >> ((slot & 1u) * 16u), lamp = entry & 255u;
+    return lamp == 255u ? LAMP_INDEX : lamp | ((entry & 0xff00u) << 16);
+}
 float lamp_seen(uint entry) { return max(float(entry >> 24) / 255.0f, LAMP_HIDDEN); }
 float lamp_rest(FRAME, uint cell) { return cell == NO_HIT ? 1.0f : F.lamp_cells[cell].rest; }
 
 // Where a cell keeps a lamp, or NO_HIT.
 uint lamp_slot(FRAME, uint cell, uint lamp) {
+    if (lamp >= F.lamps_near) return NO_HIT;
+    if (F.lamps_near <= 255u) {
+        uint base = lamp_pairs_at(F, cell);
+        for (uint i = 0u; i < F.slots_per_cell; i += 2u) {
+            uint pair = F.cell_lamps[base + (i >> 1)];
+            uint a = pair & 255u, b = (pair >> 16) & 255u;
+            if (a == lamp || b == lamp) return a == lamp ? i : i + 1u;
+            if (b == 255u) break;
+        }
+        return NO_HIT;
+    }
     for (uint i = 0u; i < F.slots_per_cell; i++) {
         uint at = F.cell_lamps[lamp_at(F, cell, i)] & LAMP_INDEX;
         if (at == lamp) return i;
@@ -85,8 +105,10 @@ uint lamp_slot(FRAME, uint cell, uint lamp) {
 }
 // The chance that a pick is the lamp in this place.
 float slot_chance(FRAME, uint cell, uint slot) {
-    uint at = lamp_at(F, cell, slot);
-    return F.cell_upto[at] - (slot > 0u ? F.cell_upto[at - 1u] : F.lamp_cells[cell].rest);
+    // One fewer edge than slots per cell. The last edge is implicit.
+    uint at = lamp_at(F, cell, slot) - cell;
+    float high = slot + 1u < F.slots_per_cell ? F.cell_upto[at] : 1.0f;
+    return high - (slot > 0u ? F.cell_upto[at - 1u] : F.lamp_cells[cell].rest);
 }
 // The chance that `pick_lamp` picks this triangle.
 float lamp_chance(FRAME, uint cell, uint light) {
@@ -111,10 +133,10 @@ LampPick pick_lamp(FRAME, uint cell, float rest, float u, float v) {
         uint slot = lamp_slot(F, cell, F.lights[o.light].lamp);
         if (slot == NO_HIT) return o;
         o.chance += F.lights[o.light].share * slot_chance(F, cell, slot);
-        o.seen = lamp_seen(F.cell_lamps[lamp_at(F, cell, slot)]);
+        o.seen = lamp_seen(lamp_entry(F, cell, slot));
         return o;
     }
-    uint slot = 0u, base = lamp_at(F, cell, 0u);
+    uint slot = 0u, base = lamp_at(F, cell, 0u) - cell;
     // The search also finds the two ends of the slot's interval.
     // Keep the larger half on an odd split so every thread takes the
     // same number of steps, even without padding the table.
@@ -124,7 +146,7 @@ LampPick pick_lamp(FRAME, uint cell, float rest, float u, float v) {
         float edge = F.cell_upto[base + slot + step_ - 1u];
         if (u >= edge) { low = edge; slot += step_; } else high = edge;
     }
-    uint entry = F.cell_lamps[base + slot];
+    uint entry = lamp_entry(F, cell, slot);
     Lamp l = F.lamps[entry & LAMP_INDEX];
     o.light = part_of_lamp(F, l, v);
     o.common = F.aliases[o.light].pdf;

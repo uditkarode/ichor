@@ -190,10 +190,10 @@ KERNEL_LINE(weigh_lamps) {
         seen[k] = 1.0f;
         if (known) {
             // Most lamps keep their slot. Only search if this one changed.
-            uint i = (F.cell_lamps[lamp_at(F, at, k)] & LAMP_INDEX) == lamps[k] ? k : lamp_slot(F, at, lamps[k]);
+            uint i = (lamp_entry(F, at, k) & LAMP_INDEX) == lamps[k] ? k : lamp_slot(F, at, lamps[k]);
             if (i != NO_HIT) {
                 uint slot = lamp_at(F, at, i), tried = F.cell_tried[slot], n = tried & 0xffffu;
-                float before = float(F.cell_lamps[slot] >> 24) / 255.0f;
+                float before = float(lamp_entry(F, at, i) >> 24) / 255.0f;
                 seen[k] = n > 0u ? mix(before, float(tried >> 16) / float(n), float(n) / (float(n) + 12.0f)) : before;
                 // This pass uses the full mean. The next one uses its rounded
                 // byte, even when it gets no new observations.
@@ -243,11 +243,18 @@ KERNEL_LINE(weigh_lamps) {
     }
     others *= LAMP_UNKNOWN;
     float rest = kept == 0u ? 1.0f : others > 0.0f ? clamp(others / (others + total), 0.05f, 0.5f) : 0.0f, sum = 0.0f, apart = 0.0f;
+    uint pair = 0u;
     for (uint k = 0u; k < F.slots_per_cell; k++) {
         if (k < kept) sum += weights[k];
         uint slot = lamp_at(F, at, k);
-        F.cell_lamps[slot] = k < kept ? lamps[k] | (uint(round(seen[k] * 255.0f)) << 24) : LAMP_INDEX;
-        F.cell_upto[slot] = k + 1u < kept ? rest + (1.0f - rest) * (sum / total) : 1.0f;
+        uint rate = k < kept ? uint(round(seen[k] * 255.0f)) : 0u;
+        if (F.lamps_near <= 255u) {
+            uint half_ = k < kept ? lamps[k] | (rate << 8) : 255u;
+            if ((k & 1u) == 0u) pair = half_ | (255u << 16);
+            else pair = (pair & 65535u) | (half_ << 16);
+            if ((k & 1u) != 0u || k + 1u == F.slots_per_cell) F.cell_lamps[lamp_pairs_at(F, at) + (k >> 1)] = pair;
+        } else F.cell_lamps[slot] = k < kept ? lamps[k] | (rate << 24) : LAMP_INDEX;
+        if (k + 1u < F.slots_per_cell) F.cell_upto[slot - at] = k + 1u < kept ? rest + (1.0f - rest) * (sum / total) : 1.0f;
         F.cell_tried[slot] = 0u;
         if (k + 1u == front) apart = (1.0f - rest) * (sum / total);
     }
