@@ -855,7 +855,7 @@ class Model:
         for name, change in changes:
             if name in looks:
                 change(looks[name])
-        if thin := [k.name for k in looks.values() if k.kind == "cover" and k.color is None]:
+        if thin := [k.name for k in looks.values() if k.kind == "cover" and (k.color is None or "A" not in k.color.getbands())]:
             raise SystemExit(f"{self.title}: {', '.join(thin)} lets light through, and no picture says where. Say in `looks` of this model what it is: `glass`, `pane(COLOR)` or `solid`")
         parts = turned(laid(parts, self.axes) if self.axes else parts, *self.turn)
         if self.smooth:
@@ -1097,7 +1097,7 @@ PROPS = {
     "scooter": sketchfab("d8d0022e70d048b4a87f7248655f73bf", "000-123", "ae7d8a5b614135765e5fc1843cf008aab23902f7a7fa732987f782060dba2ba5", "alban", "Vespa px125", size=1.75, triangles=26000, off=0.0015),
     "hand_truck": poly_haven("hand_truck", "8k", MAPS, "cd1f924de1da6e151b53daa80cf1f27f2414427793f44cbbba724ead6fb0e35f", "Mutanzom3D"),
     "crate_red": poly_haven("plastic_crate_01", "4k", MAPS, "5529f8e81c043f8df3aefc4a3e8a16ac3bbb504deedeae78931311b3265e0d13", "PierreB3D"),
-    "crate_orange": poly_haven("plastic_crate_02", "4k", MAPS, "815ad12add84d1a3d1d05a9eadbcf34b4fcaffa347c2cfc085c5469f5a75f9d9", "Fabi_G"),
+    "crate_orange": poly_haven("plastic_crate_02", "4k", MAPS, "815ad12add84d1a3d1d05a9eadbcf34b4fcaffa347c2cfc085c5469f5a75f9d9", "Fabi_G", looks={"plastic_crate_02": solid}),
     "crate_low": poly_haven("plastic_crate_03", "8k", MAPS, "61aaccd0a6c5acbeec2290d8f849c2adce9e37ab6654c8cce85532634279ef6d", "Pacific Penguin"),
     "box": poly_haven("cardboard_box_01", "4k", MAPS, "0896669db1c39e463a9c7b604541662dec293b7e89208a558f999c58c25b842f", "Rahul Chaudhary"),
     "box_open": sketchfab("c4e96709c1c9469bace0dceec55ae608", "000-079", "d355b00d192b0afdb0f69c1ab4b8bd6c02443c86dc5085682f80fa396ac0bf57", "ArtDmitriyK", "Cardboard Box", down=("Material",), size=0.48, triangles=1500),

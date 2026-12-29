@@ -174,8 +174,10 @@ class Models(Case):
 
     def test_what_lets_light_through_says_how(self):
         parts = [box(props.Look("window", kind="cover"), (0, 0, 0), (1, 1, 1))]
-        with self.refused("a car: window lets light through, and no picture says where", "`glass`, `pane(COLOR)` or `solid`"):
-            self.model(parts).parts()
+        for picture in (None, props.Image.new("RGB", (4, 4))):
+            parts[0].look.color = picture
+            with self.refused("a car: window lets light through, and no picture says where", "`glass`, `pane(COLOR)` or `solid`"):
+                self.model(parts).parts()
         self.assertEqual(self.model(parts, looks={"window": props.pane((0.5, 0.5, 0.5))}).parts()[0].look.kind, "glass")
 
     def test_triangles_to_leave_out_are_said_by_node(self):
