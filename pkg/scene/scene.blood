@@ -190,6 +190,19 @@ pub fn Scene.triangle_count(s: Scene) -> u64 {
     n
 }
 
+/// The names of the things with the most triangles, all of the same name together, and how many those are.
+pub fn Scene.heaviest(s: Scene, most: u64) -> Vec<(str, u64)> {
+    let of: Map<str, u64> = Map.new()
+    for i in s.instances {
+        let name = s.objects[i.object.to_u64()].name
+        of.insert(name.clone(), (of.lookup(name) ?? 0) + s.meshes[i.mesh.to_u64()].triangles.to_u64())
+    }
+    let out: Vec<(str, u64)> = [(name.clone(), n) for (name, n) in of.entries()]
+    out.sort_by { a, b => if a.1 > b.1 { Ordering.Less } else if a.1 < b.1 { Ordering.Greater } else { a.0.cmp(b.0) } }
+    out.truncate(most)
+    out
+}
+
 priv fn snorm16(x: f32) -> u32 {
     let v = std.f32.round(std.f32.clamp(x, -1.0, 1.0) * 32767.0).to_i32()
     v.to_u32() & 0xffff

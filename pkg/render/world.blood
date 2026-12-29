@@ -32,6 +32,8 @@ pub struct World {
     pub accel: ichor.gpu.Accel
     pub instance_count: u32
     pub triangles: u64
+    /// The things with the most of them.
+    pub heaviest: Vec<(str, u64)>
     pub light_count: u32
     /// Movers come after all that stays, in the order of `ichor.scene.Scene.movers`, and then the parts of figures.
     pub first_mover: u32
@@ -590,6 +592,9 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
 /// The same, and calls `told` now and then with how much of the work is done, from 0 to 1.
 pub fn World.load_told(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limit: u32, shaders: str, told: f32 -> ()) -> World needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed, ichor.scene.BadFile } { World.load_after(dev, move s, texture_limit, shaders, Kept {}, told)? }
 
+/// How many of the things with the most triangles `stats` lists.
+priv const HEAVIEST: u64 = 12
+
 /// The share of the time to load a world that its pictures take.
 priv const PICTURES_SHARE: f32 = 0.6
 
@@ -986,6 +991,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         copies: Copies { molds, first: (order.len() + mold_parts.len()).to_u32(), fixed: groups.len().to_u32(), structures: groups.len().to_u32() }
         instance_count: s.instances.len().to_u32()
         triangles: s.triangle_count()
+        heaviest: s.heaviest(HEAVIEST)
         light_count
         first_mover: first_mover.to_u32()
         mover_count: movers.len().to_u32()

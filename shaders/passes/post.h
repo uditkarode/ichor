@@ -245,3 +245,17 @@ KERNEL(tonemap) {
     c = film(F, c) + (random(rng) - 0.5f) / 255.0f;
     tex_write(F.display_out, px, float4(c, 1.0f));
 }
+
+// DLSS 5 changes the light and the colors of whole areas, so it paints over a smaller picture when that of the screen is large.
+KERNEL(shrink_to_paint) {
+    float2 size = tex_size(F.painted), uv = (float2(px) + 0.5f) / size, d = 0.25f / size, e = float2(d.x, -d.y);
+    float3 c = (tex_clamp(F.display_now, uv + d).rgb + tex_clamp(F.display_now, uv - d).rgb + tex_clamp(F.display_now, uv + e).rgb + tex_clamp(F.display_now, uv - e).rgb) * 0.25f;
+    tex_write(F.painted_out, px, float4(c, 1.0f));
+    tex_write(F.unpainted_out, px, float4(c, 1.0f));
+}
+// Brings what it changed there to the picture of the screen, which keeps its fine detail.
+KERNEL(carry_paint) {
+    float2 uv = (float2(px) + 0.5f) / F.size_out;
+    float3 c = tex_read(F.display_both, px).rgb + tex_clamp(F.painted, uv).rgb - tex_clamp(F.unpainted, uv).rgb;
+    tex_write(F.display_both, px, float4(saturate(c), 1.0f));
+}

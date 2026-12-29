@@ -91,6 +91,10 @@ fn Session.put_stats(mut s: Session, rays: bool, things: bool, mut j: std.json.W
     let c = s.r.camera
     j.field_str("camera", "${round_to(c.eye.x.to_f64(), 100.0)} ${round_to(c.eye.y.to_f64(), 100.0)} ${round_to(c.eye.z.to_f64(), 100.0)}, yaw ${round_to((s.yaw * RADIANS).to_f64(), 1.0)}, pitch ${round_to((s.pitch * RADIANS).to_f64(), 1.0)}")
     j.field_u64("triangles", s.r.world.triangles)
+    j.key("most_triangles")
+    j.begin_object()
+    for (name, n) in s.r.world.heaviest { j.field_u64(name, n) }
+    j.end_object()
     j.field_u64("instances", s.r.world.instance_count.to_u64())
     j.field_u64("copies", s.r.world.copy_count())
     j.field_u64("lamps", s.r.world.lamp_count.to_u64())

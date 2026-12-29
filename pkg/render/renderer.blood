@@ -109,14 +109,14 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 89] = [
+priv const KERNELS: [str; 91] = [
     "place_copies", "bend_figures", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "watch_lamps", "build_facets", "reference", "reference_resolve", "give_photo", "take_photo", "clear_words", "forget_pixels",
     "see", "primary", "catch_thrown_sun", "size_list", "aim_mirrors", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "look_at_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "find_sun", "shade", "lay_shine", "steady_picture",
     "find_fog", "keep_fog", "sum_fog", "cover_fog", "light_plumes", "draw_plumes", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings", "clear_sparks", "draw_sparks",
-    "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "take_small", "lay_interface", "copy_picture", "show_view", "add_input", "note_exact", "seek", "hide_structures", "probe_rays",
+    "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "shrink_to_paint", "carry_paint", "take_small", "lay_interface", "copy_picture", "show_view", "add_input", "note_exact", "seek", "hide_structures", "probe_rays",
 ]
 /// Those whose rays look at the holes in leaves and hair, with the shaders that do so. `Holes` in `shaders/metal/platform.h`
 /// has them in the same order.
@@ -287,6 +287,8 @@ priv struct Store {
     blurred: ichor.gpu.Texture
     /// The pictures of the last frames, by whether their number is odd.
     display: [ichor.gpu.Texture; 2]
+    /// The smaller picture that the painter gets, after it and before, or one pixel each when it paints over that of the screen.
+    paint: [ichor.gpu.Texture; 2]
     /// The made-up pictures between those two.
     between: Vec<ichor.gpu.Texture>
     /// What is in front of all that.
@@ -731,6 +733,11 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.texture("blurred", s.blurred)
     b.image("blurred_out", s.blurred)
     b.image("display_out", s.display[now])
+    b.read_write("display_both", s.display[now])
+    b.texture("painted", s.paint[0])
+    b.image("painted_out", s.paint[0])
+    b.texture("unpainted", s.paint[1])
+    b.image("unpainted_out", s.paint[1])
     s.screens.write(mut b, m.frame)
     b.texture("display_now", s.display[now])
     b.buffer("uint", "small_words", s.small.words)
@@ -908,6 +915,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         sharp: [storage(dev, (set.width + 1) / 2, (set.height + 1) / 2, .RGBA16F)?, storage(dev, (set.width + 1) / 2, (set.height + 1) / 2, .RGBA16F)?]
         blurred: storage(dev, (set.width + 1) / 2, (set.height + 1) / 2, .RGBA16F)?
         display: [storage(dev, set.width, set.height, .BGRA8)?, storage(dev, set.width, set.height, .BGRA8)?]
+        paint: [storage(dev, 1, 1, .BGRA8)?, storage(dev, 1, 1, .BGRA8)?]
         between: []
         screens: new_screens(dev)?
         small: Small { words: ichor.gpu.Gpu.new_buffer(dev, SMALL_WIDTH.to_u64() * SMALL_HEIGHT.to_u64() * 4, .Shared)? }
@@ -1088,7 +1096,7 @@ pub fn Renderer.new_told(dev: ichor.gpu.Device, move world: World, view_: ichor.
     settings.upscaler = info.upscaler
     let paints = info.uses.contains("dlss5")
     // It takes seconds to start, while the rest is made.
-    let painter = if paints { ichor.gpu.Gpu.new_painter(dev, settings.width, settings.height)? } else { ichor.gpu.Painter {} }
+    let painter = if paints { ichor.gpu.Gpu.new_painter(dev, paint_size(settings).0, paint_size(settings).1)? } else { ichor.gpu.Painter {} }
     let there = info.uses.contains("oidn")
     if settings.oidn && !there { fail ichor.gpu.GpuError { what: "denoiser=oidn needs an RTX card, tools/fetch_dlss.sh and tools/fetch_oidn.sh" } }
     let asked = settings.oidn
@@ -1698,11 +1706,12 @@ pub fn Renderer.warm_up(r: Renderer, scales: [f32]) needs { ichor.gpu.Gpu } fail
 }
 
 /// Traces frames of another size from now on, between all of the picture and a third of it. The light cache stays, while
-/// the history of each pixel and that of the denoiser begin anew.
-pub fn Renderer.resize(mut r: Renderer, upscale: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+/// the history of each pixel and that of the denoiser begin anew. Returns false when the graphics card has no room for that size, and then
+/// the one before stays.
+pub fn Renderer.resize(mut r: Renderer, upscale: f32) -> bool needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let scale = std.f32.clamp(upscale, 1.0, COARSEST)
     let (width, height) = traced_size(r.settings.width, r.settings.height, scale)
-    if width == r.input_width && height == r.input_height { return }
+    if width == r.input_width && height == r.input_height { return true }
     r.land(0)?
     r.sizes.push(((r.input_width, r.input_height), r.denoiser, r.cleaner))
     let finest = std.f32.min(scale, r.usual)
@@ -1721,7 +1730,17 @@ pub fn Renderer.resize(mut r: Renderer, upscale: f32) needs { ichor.gpu.Gpu } fa
     }
     let old: Option<(ichor.gpu.Denoiser, ichor.gpu.Cleaner)> = .None
     for s in r.sizes { if s.0 == (width, height) { old = .Some((s.1, s.2)) } }
-    let (denoiser, cleaner) = match old { .Some(d) => d, .None => (new_denoiser(r.dev, r.settings, width, height)?, new_cleaner(r.dev, r.settings, width, height)?) }
+    let was = (r.input_width, r.input_height)
+    let (denoiser, cleaner) = match old {
+        .Some(d) => d
+        .None => try { (new_denoiser(r.dev, r.settings, width, height)?, new_cleaner(r.dev, r.settings, width, height)?) } catch {
+            ichor.gpu.GpuError { what } => {
+                if !r.sizes.any(|s| s.0 == was) { fail ichor.gpu.GpuError { what } }
+                r.sizes.retain({ s => s.0 != was })
+                return false
+            }
+        }
+    }
     r.denoiser = denoiser
     r.cleaner = cleaner
     r.store.cleaned = r.cleaner.light
@@ -1735,6 +1754,7 @@ pub fn Renderer.resize(mut r: Renderer, upscale: f32) needs { ichor.gpu.Gpu } fa
     r.input_width = width
     r.input_height = height
     r.resized = true
+    true
 }
 
 /// Makes what it takes to make up `count` pictures between two drawn ones, unless it is there. Returns why that does not
@@ -1759,7 +1779,9 @@ pub fn Renderer.prepare_between(mut r: Renderer, count: u32) -> Option<str> need
 pub fn Renderer.prepare_paint(mut r: Renderer) -> Option<str> needs { ichor.gpu.Gpu } {
     if r.no_paint is .None {
         try {
-            if r.painter.raw == 0 { r.painter = ichor.gpu.Gpu.new_painter(r.dev, r.settings.width, r.settings.height)? }
+            let (width, height) = paint_size(r.settings)
+            if r.painter.raw == 0 { r.painter = ichor.gpu.Gpu.new_painter(r.dev, width, height)? }
+            if height < r.settings.height && r.store.paint[0].width != width { for i in 0..2 { r.store.paint[i] = again(r.dev, r.store.paint[i], width, height)? } }
             ichor.gpu.Gpu.wait_painter(r.dev, r.painter)?
         } catch { ichor.gpu.GpuError { what, .. } => { r.no_paint = .Some(what) } }
     }
@@ -1779,14 +1801,24 @@ pub fn Renderer.renew_paint(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ich
     r.no_paint = .None
 }
 
+/// The most rows of a picture that the network paints over. It would take twice the time for 2160 of them, and that looks the same.
+priv const PAINT_ROWS: u32 = 1440
+
+/// The size of the picture that the network paints over.
+priv fn paint_size(s: Settings) -> (u32, u32) { if s.height <= PAINT_ROWS { (s.width, s.height) } else { (s.width * PAINT_ROWS / s.height / 2 * 2, PAINT_ROWS) } }
+
 /// Has the network paint over the picture of this frame. With `anew` it does not go by the ones before.
 priv fn Renderer.paint_over(mut r: Renderer, w: Work, anew: bool) needs { ichor.gpu.Gpu } {
     if r.paint <= 0.0 { return }
     let follows = match r.painted { .Some(n) => n + 1 == r.frame, .None => false }
     r.painted = .Some(r.frame)
-    let picture = r.store.display[(r.frame % 2).to_u64()]
+    let (width, height) = paint_size(r.settings)
+    let small = height < r.settings.height
+    if small { r.step(w, "shrink_to_paint", width, height) }
+    let picture = if small { r.store.paint[0] } else { r.store.display[(r.frame % 2).to_u64()] }
     ichor.gpu.Gpu.repaint(w.cmd, r.dev, r.painter, ichor.gpu.PaintFrame { picture, motion: r.store.motion, strength: r.paint, reset: anew || !follows }, r.steps.len())
     r.steps.push("repaint")
+    if small { r.step(w, "carry_paint", r.settings.width, r.settings.height) }
 }
 
 /// Makes up the pictures between this frame and the last, evenly spread in time.

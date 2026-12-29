@@ -5,8 +5,10 @@
 /// there with a chance equal to its cover.
 namespace ichor.render
 
-/// How often a triangle is split into four.
-priv const SPLITS: u64 = 1
+/// A triangle with holes is split into four when one of its sides has more meters than this.
+priv const SMALL: f32 = 0.02
+/// What covers more than this has no holes that count, and what covers less than one minus this is as good as not there.
+priv const SOLID: f32 = 0.98
 priv const WORK_WORDS: u64 = 8
 
 @derive(Copy) priv struct Piece { mesh: u32, a: u32, b: u32, c: u32 }
@@ -99,6 +101,11 @@ priv fn measure(dev: ichor.gpu.Device, bake: ichor.gpu.Shaders, s: ichor.scene.S
     out
 }
 
+priv fn longest_side(s: ichor.scene.Scene, p: Piece) -> f32 {
+    let (a, b, c) = (s.position(p.a.to_u64()), s.position(p.b.to_u64()), s.position(p.c.to_u64()))
+    std.f32.max(a.distance(b), std.f32.max(b.distance(c), c.distance(a)))
+}
+
 /// Adds a mesh of solid pieces for each mesh with holes, and an instance of it beside each instance that stays in its place.
 pub fn add_proxies(dev: ichor.gpu.Device, mut s: ichor.scene.Scene, textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer, bake: ichor.gpu.Shaders) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let pieces: Vec<Piece> = []
@@ -117,30 +124,37 @@ pub fn add_proxies(dev: ichor.gpu.Device, mut s: ichor.scene.Scene, textures: ic
         }
     }
     if pieces.len() == 0 { return }
-    for _ in 0..SPLITS { pieces = split(mut s, pieces) }
-
     let cover = measure(dev, bake, s, textures, materials, pieces)?
+    let whole: Vec<(Piece, f32)> = []
+    let coarse: Vec<Piece> = []
+    for i in 0..pieces.len() {
+        let share = f32.from_bits(cover[i])
+        if share > SOLID { whole.push((pieces[i], 1.0)) } else if share > 1.0 - SOLID {
+            if longest_side(s, pieces[i]) > SMALL { coarse.push(pieces[i]) } else { whole.push((pieces[i], share)) }
+        }
+    }
+    pieces = split(mut s, coarse)
+    if pieces.len() > 0 { cover = measure(dev, bake, s, textures, materials, pieces)? }
 
-    // The pieces of a mesh follow each other, so each run of them becomes one mesh.
     let proxy: Vec<Option<u32>> = [.None for _ in 0..count]
-    let i: u64 = 0
+    // Both lists are in the order of the meshes.
+    let (next, next_whole) = (0u64, 0u64)
     let dice: u32 = 1
-    while i < pieces.len() {
-        let m = pieces[i].mesh
-        let like = s.meshes[m.to_u64()]
+    for m in 0..count {
+        let like = s.meshes[m]
         let first = s.indices.len().to_u32()
-        while i < pieces.len() && pieces[i].mesh == m {
+        loop {
+            let of_whole = next_whole < whole.len() && whole[next_whole].0.mesh.to_u64() == m
+            if !of_whole && (next == pieces.len() || pieces[next].mesh.to_u64() != m) { break }
+            let (piece, share) = if of_whole { whole[next_whole] } else { (pieces[next], f32.from_bits(cover[next])) }
+            if of_whole { next_whole += 1 } else { next += 1 }
             dice = dice.wrapping_mul(1664525).wrapping_add(1013904223)
-            if (dice >> 8).to_f32() / 16777216.0 < f32.from_bits(cover[i]) {
-                s.indices.push(pieces[i].a - like.first_vertex)
-                s.indices.push(pieces[i].b - like.first_vertex)
-                s.indices.push(pieces[i].c - like.first_vertex)
-            }
-            i += 1
+            if (dice >> 8).to_f32() / 16777216.0 >= share { continue }
+            for v in [piece.a, piece.b, piece.c] { s.indices.push(v - like.first_vertex) }
         }
         let triangles = (s.indices.len().to_u32() - first) / 3
         if triangles == 0 { continue }
-        proxy[m.to_u64()] = .Some(s.meshes.len().to_u32())
+        proxy[m] = .Some(s.meshes.len().to_u32())
         s.meshes.push(ichor.scene.Mesh { first_index: first, triangles, proxy: true, ..like })
     }
     for n in 0..s.instances.len() {

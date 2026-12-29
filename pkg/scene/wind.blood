@@ -99,7 +99,7 @@ fn whole(x: f32) -> i32 { std.f32.floor(x).to_i32() }
 fn cell_key(x: i32, y: i32, z: i32) -> u64 { key_part(x) | (key_part(y) << 21) | (key_part(z) << 42) }
 priv fn key_part(v: i32) -> u64 { (v + 1048576).to_u64() & 0x1f_ffff }
 
-fn Scene.position(s: Scene, v: u64) -> math.Vec3 { math.Vec3.new(f32.from_bits(s.positions[v * 3]), f32.from_bits(s.positions[v * 3 + 1]), f32.from_bits(s.positions[v * 3 + 2])) }
+pub fn Scene.position(s: Scene, v: u64) -> math.Vec3 { math.Vec3.new(f32.from_bits(s.positions[v * 3]), f32.from_bits(s.positions[v * 3 + 1]), f32.from_bits(s.positions[v * 3 + 2])) }
 
 /// The vertices of a mesh in the world, as one of its instances has them.
 fn Scene.points(s: Scene, i: Instance) -> Vec<math.Vec3> {

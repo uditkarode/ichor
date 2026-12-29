@@ -230,6 +230,8 @@ priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.S
         _ => fail Refused { why: "detail must be low or high", example: "ichor play game=games/cafe_night detail=low" }
     }
     if settings.low && option(args, "textures") is .None { settings.texture_limit = LOW_TEXTURES }
+    // DLSS 5 brings its own detail and takes most of the time, so a trace that is finer than this would not last.
+    if plays && option(args, "upscale") is .None && wanted_scale(folders) is .None && ichor.gpu.Gpu.info(dev).uses.contains("dlss5") && option(args, "dlss5") != .Some("0") && width.to_u64() * height.to_u64() > PIXELS_1440 { settings.upscale = 2.0 }
     let s = if folders.game != "" {
         try { open_play(dev, folders, option(args, "place"), move settings, |_| {})? } catch {
             Refused { why, valid, example } => {
@@ -281,6 +283,9 @@ priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.S
 
 /// Milliseconds that a frame may take the graphics card for whoever plays without a choice of their own: 60 pictures a second, with some room.
 const PLAYED: f64 = 15.0
+
+/// Pixels of a screen with 2560x1440.
+const PIXELS_1440: u64 = 3_686_400
 
 /// What can move in the Bistro: chairs, tables, signs, trash cans and the scooter, by the names of objects and materials.
 const LOOSE: str = "_Mesh,_mesh,_Paris_Table_cloth_01,_vespa,TrashCan"
