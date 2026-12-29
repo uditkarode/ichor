@@ -11,10 +11,11 @@ pub fn Base.stands(b: Base) -> Vec<math.Vec3> { [vec(b.spots, k * 3) for k in 0.
 @derive(std.Json) pub struct Taken { pub of: str, pub block: Piece }
 /// The roof of a room. `half` is half the size of its walls along the ridge and across it.
 @derive(std.Json) pub struct Cover { pub at: Vec<f64>, pub half: Vec<f64>, pub turn: f64, pub high: f64, pub eaves: f64, pub hip: bool, pub material: str, pub gable: str }
-/// `thin` boxes are only seen, as skirting boards are.
-@derive(std.Json) pub struct Slab { pub block: Piece, pub material: str, pub thin: bool = false }
-@derive(std.Json) pub struct Lamp { pub at: Vec<f64>, pub lumen: f64 }
-@derive(std.Json) pub struct Surface { pub name: str, pub of: Option<str>, pub pictures: Option<str>, pub wide: Option<f64>, pub color: Option<str>, pub rough: Option<f64>, pub metal: Option<bool>, pub glow: Option<f64>, pub beam: Option<f64> = .None, pub like: Option<str>, pub fabric: Option<str> = .None }
+/// `thin` boxes are only seen, as skirting boards are. A `floor` is laid as one, and the boards of a box run along its own x, or along z.
+@derive(std.Json) pub struct Slab { pub block: Piece, pub material: str, pub thin: bool = false, pub floor: bool = false, pub along_z: bool = false }
+/// `hangs` is how far above its middle the ceiling is.
+@derive(std.Json) pub struct Lamp { pub at: Vec<f64>, pub lumen: f64, pub hangs: f64 }
+@derive(std.Json) pub struct Surface { pub name: str, pub of: Option<str>, pub pictures: Option<str>, pub wide: Option<f64>, pub color: Option<str>, pub rough: Option<f64>, pub metal: Option<bool>, pub glow: Option<f64>, pub beam: Option<f64> = .None, pub like: Option<str>, pub grain: Option<bool> = .None, pub fabric: Option<str> = .None, pub grip: Option<f64> = .None }
 
 /// The things and characters of a place.
 @derive(std.Json) pub struct Filling { pub things: Vec<Placement>, pub people: Vec<Role>, pub player: Option<str>, pub pieces: Vec<str> = [], pub glows: Option<Glows> = .None }
@@ -172,6 +173,8 @@ priv fn past(n: f64) -> Option<u64> { if n < 0.0 { .None } else { .Some(n.to_u64
 
 priv fn block_of(p: Piece) -> ichor.scene.Block { ichor.scene.Block { at: vec(p.at, 0), half: vec(p.half, 0), heading: p.turn.to_f32() } }
 
+priv fn slab_of(x: Slab) -> ichor.scene.Slab { ichor.scene.Slab { block: block_of(x.block), of: x.material.clone(), floor: x.floor, grain: if x.along_z { math.Vec3.Z } else { math.Vec3.X } } }
+
 /// Where the file of its scene is.
 pub fn Base.file(b: Base, folders: Folders) -> Option<str> { b.scene.clone().map({ move f => if b.own { std.path.join(folders.game, "assets/$f") } else { std.path.join(folders.engine, f) } }) }
 
@@ -181,12 +184,12 @@ pub fn scene_of(b: Base, folders: Folders) -> ichor.scene.Scene needs { ichor.sc
     let _ = s.settle_ground()
     let _ = s.take([ichor.scene.Gone { of: g.of.clone(), block: block_of(g.block) } for g in b.gone])
     if b.cuts.len() > 0 { let _ = s.cut([block_of(p) for p in b.cuts]) }
-    name_materials(mut s, folders, b.materials)
-    if b.scene is .None { s.add_land(ichor.scene.Land.new(ichor.scene.LandDef { clear: b.clear.clone(), pools: pools_of(b), ..(b.land.clone() ?? open_land()) })) }
-    s.add_blocks([(block_of(x.block), x.material.clone()) for x in b.boxes if !x.thin && x.material != "water"])
-    s.add_blocks_as("trim", true, [(block_of(x.block), x.material.clone()) for x in b.boxes if x.thin])
-    for r in b.roofs { s.add_roof(ichor.scene.Roof { at: vec(r.at, 0), half: math.Vec2.new(r.half[0].to_f32(), r.half[1].to_f32()), heading: r.turn.to_f32(), high: r.high.to_f32(), eaves: r.eaves.to_f32(), hip: r.hip, material: r.material.clone(), gable: r.gable.clone() }) }
-    for l in b.lamps { s.add_lamp(vec(l.at, 0), l.lumen.to_f32()) }
+    name_materials(mut s, folders, b.materials)?
+    if b.scene is .None { s.add_land(ichor.scene.Land.new(ichor.scene.LandDef { clear: b.clear.clone(), pools: pools_of(b), ..(b.land.clone() ?? open_land()) })?)? }
+    s.add_slabs("rooms", false, [slab_of(x) for x in b.boxes if !x.thin && x.material != "water"])?
+    s.add_slabs("trim", true, [slab_of(x) for x in b.boxes if x.thin])?
+    for r in b.roofs { s.add_roof(ichor.scene.Roof { at: vec(r.at, 0), half: math.Vec2.new(r.half[0].to_f32(), r.half[1].to_f32()), heading: r.turn.to_f32(), high: r.high.to_f32(), eaves: r.eaves.to_f32(), hip: r.hip, material: r.material.clone(), gable: r.gable.clone() })? }
+    for l in b.lamps { s.add_lamp(vec(l.at, 0), l.lumen.to_f32(), l.hangs.to_f32())? }
     let _ = s.light_lanterns()
     let _ = s.light_spots()
     let _ = s.light_windows()
@@ -205,13 +208,13 @@ priv fn pools_of(b: Base) -> Vec<f64> {
 }
 
 /// Makes the materials of a game known to a scene.
-fn name_materials(mut s: ichor.scene.Scene, folders: Folders, all: [Surface]) {
+fn name_materials(mut s: ichor.scene.Scene, folders: Folders, all: [Surface]) fails { ichor.scene.BadFile } {
     for x in all {
         s.name_material(ichor.scene.NewMaterial {
             name: x.name.clone(), of: x.of.clone() ?? "", pictures: if x.pictures is .Some(p) { std.path.join(folders.game, "assets/$p") } else { "" }
-            wide: x.wide.map({ move v => v.to_f32() }), color: if x.color is .Some(c) { ichor.scene.read_color(c) } else { .None }, rough: x.rough.map({ move v => v.to_f32() })
-            metal: x.metal, glow: (x.glow ?? 0.0).to_f32(), beam: (x.beam ?? 0.0).to_f32(), like: x.like.clone() ?? "", fabric: x.fabric.clone() ?? ""
-        })
+            wide: x.wide.map({ move v => v.to_f32() }), color: if x.color is .Some(c) { .Some(ichor.scene.need_color(c)?) } else { .None }, rough: x.rough.map({ move v => v.to_f32() })
+            metal: x.metal, glow: (x.glow ?? 0.0).to_f32(), beam: (x.beam ?? 0.0).to_f32(), like: x.like.clone() ?? "", grain: x.grain, grip: (x.grip ?? 1.0).to_f32(), fabric: x.fabric.clone() ?? ""
+        })?
     }
 }
 

@@ -15,7 +15,7 @@ priv fn room(of: str) -> ichor.scene.Scene needs { std.sys.Fs } {
         block((-12.0, 12.0), (-0.2, 0.0), (-12.0, 12.0)), block((-2.1, 2.1), (2.6, 2.7), (-1.6, 1.6)), block((-2.1, -2.0), (0.0, 2.6), (-1.6, 1.6)), block((2.0, 2.1), (0.0, 2.6), (-1.6, 1.6))
         block((-2.0, 2.0), (0.0, 2.6), (-1.6, -1.5)), block((-2.0, -0.45), (0.0, 2.6), (1.5, 1.6)), block((0.45, 2.0), (0.0, 2.6), (1.5, 1.6)), block((-0.45, 0.45), (2.1, 2.6), (1.5, 1.6))
     ] { all.push((b, of.clone())) }
-    s.add_blocks(all)
+    s.add_blocks(all)?
     s
 }
 
@@ -25,7 +25,7 @@ test "a lamp gives what its lumen say, and walls add to it" { provide { std.sys.
     let given: Vec<f32> = []
     for of in ["#000000", "plaster"] {
         let s = room(of)
-        s.add_lamp(math.Vec3.new(0.0, 2.0, 0.0), 1000.0)
+        s.add_lamp(math.Vec3.new(0.0, 2.0, 0.0), 1000.0, 0.0)?
         let m = motion_of(s)?
         let l = Light.new(s, NIGHT)
         given.push(l.lux(m, math.Vec3.new(0.0, 0.5, 0.0)))
@@ -37,7 +37,7 @@ test "a lamp gives what its lumen say, and walls add to it" { provide { std.sys.
 
 test "what stands in the way of a lamp makes a shadow, until it goes" { provide { std.sys.MemFs } {
     let s = room("#101010")
-    s.add_lamp(math.Vec3.new(-1.5, 1.2, 0.0), 1000.0)
+    s.add_lamp(math.Vec3.new(-1.5, 1.2, 0.0), 1000.0, 0.0)?
     let m = motion_of(s)?
     let l = Light.new(s, NIGHT)
     let at = math.Vec3.new(1.5, 1.0, 0.0)

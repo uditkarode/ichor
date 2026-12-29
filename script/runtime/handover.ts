@@ -18,10 +18,10 @@ export interface Base {
   /** Doorways that someone can walk through, with the way through along the depth. The ground is as wide there as a body needs. */
   doorways: Block[]
   /** Walls, floors, ceilings and what else a room is made of. They are solid. */
-  /** `thin` ones are only seen. */
-  boxes: { block: Block; material: string; thin?: boolean }[]
-  /** Lamps of rooms: a ball or a panel of glowing material with its light in lumen. */
-  lamps: { at: V3; lumen: number }[]
+  /** `thin` ones are only seen, those of a `floor` are laid as one, and boards run along x of the block, or along its z. */
+  boxes: { block: Block; material: string; thin?: boolean; floor?: boolean; along_z?: boolean }[]
+  /** Lamps of rooms: balls of glass with their light in lumen, and how many meters above their middle the ceiling is that they hang from. */
+  lamps: { at: V3; lumen: number; hangs: number }[]
   /** What the game calls a material of its own. */
   materials?: MaterialMade[]
   /** The open ground that the place declares. */
@@ -52,7 +52,7 @@ export interface LandMade {
   plants: PlantsMade[]
 }
 export interface LandShapeMade { name: string; is: string; line: number[]; wide: number; high: number; soft: number; height: number | null; of: string; side: number }
-export interface PlantsMade { kind: string; on: string[]; from_to: number[]; every: number; least: number; most: number; away: { of: string; meters: number }[]; groups: number; color: string | null }
+export interface PlantsMade { kind: string; on: string[]; from_to: number[]; every: number; least: number; most: number; away: { of: string; meters: number }[]; groups: number; dense: boolean; color: string | null }
 
 /** What a game says about a material of a file: its name there, what it is, what it sounds like, and what it is woven or knitted of. */
 export interface SaidMade { name: string; is: string; like: string; fabric: string }
@@ -71,6 +71,8 @@ export interface MaterialMade {
   fabric: string | null
   glow: number | null
   beam: number | null
+  grain: boolean | null
+  grip: number | null
   like: string | null
 }
 

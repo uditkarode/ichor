@@ -354,9 +354,9 @@ things: { desk: put("desk", { in: "office", against: "east" }), lamp: put("desk_
   }
   if (/^(beams?|flash_?lights?|torch(es)?|spot_?lights?|head_?lights?|search_?lights?|cones?)$/.test(w)) return {
     ok: true,
-    about: "A part of a model whose material has `glow` and `beam` shines one way, in a cone so many degrees wide: 25 for a flashlight, 40 for a headlight, 60 for a lamp over a stage. The flat side of the part looks where the light goes, so a cylinder shines along its height and a box along its thin side. The library's flashlight has one.",
+    about: "A part of a model whose material has `glow` and `beam` shines one way, in a cone so many degrees wide: 25 for a flashlight, 40 for a headlight, 60 for a lamp over a stage. `lens` says out of which of its sides, before it is turned, so a cylinder with `lens: \"top\"` shines along its height. The library's flashlight has one.",
     a_flashlight: "In someone's hand it points where they look. With worn: \"left_hand\" instead of carry: true it stays there when they take something else:", example: TORCH,
-    a_part: 'model({ size: [0.2, 0.2, 0.12], parts: [{ cylinder: [0.09, 0.01], at: [0, 0.1, -0.055], turn: [0, 90, 0], material: { color: "#fff1d6", glow: 200000, beam: 40 } }] })',
+    a_part: 'model({ size: [0.2, 0.2, 0.12], parts: [{ cylinder: [0.09, 0.01], at: [0, 0.1, -0.055], turn: [0, 90, 0], lens: "bottom", material: { color: "#fff1d6", glow: 200000, beam: 40 } }] })',
     dark: "`adapts: 0` in the look of the place keeps the camera from getting used to the dark, so that what the beam does not reach stays dark.",
   }
   if (/^(stairs?|steps_up|floors|storeys?|stories|upstairs|downstairs|cellars?|attics?)$/.test(w)) return {

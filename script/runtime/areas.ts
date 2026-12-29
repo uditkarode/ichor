@@ -49,6 +49,7 @@ export interface RoomFacts extends OpeningFacts {
   readonly walls?: string
   readonly outside?: string
   readonly floor?: string
+  readonly boards?: "north_south" | "east_west"
   readonly ceiling?: string
   readonly trim?: string
   readonly light?: number
@@ -681,7 +682,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   // Doorways. A hole is what they take out of the walls of rooms.
   const holes: { area: string; side: Side; at: number; half: number; low: number; high: number }[] = []
   const boxes: Base["boxes"] = [], cuts: Block[] = []
-  const box = (a: Axes, r: Rect, y0: number, y1: number, material: string, thin = false): void => { if (r.u1 - r.u0 > 0.001 && r.v1 - r.v0 > 0.001 && y1 - y0 > 0.001) boxes.push({ block: block(a, r, y0, y1), material, ...(thin ? { thin } : {}) }) }
+  const box = (a: Axes, r: Rect, y0: number, y1: number, material: string, how: { thin?: true; floor?: true; along_z?: boolean } = {}): void => { if (r.u1 - r.u0 > 0.001 && r.v1 - r.v0 > 0.001 && y1 - y0 > 0.001) boxes.push({ block: block(a, r, y0, y1), material, ...how }) }
   for (const [name, z] of zones) {
     const a = areas[name]
     if (!a || !z.water) continue
@@ -808,18 +809,19 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
     // What the room stands on goes, and its floor goes down to the lowest ground around it.
     for (const s of under(stands, outer(r), f - SLAB, top)) gone.add(s)
     const bottom = Math.min(f - SLAB, (outdoors.get(p.name) ?? f) - 0.05)
-    box(r.axes, whole, bottom, f, p.how.floor ?? "oak")
-    box(r.axes, whole, top, top + SLAB, painted(p.how.ceiling ?? WHITE))
+    const boards = { floor: true, along_z: p.how.boards !== "east_west" } as const
+    box(r.axes, whole, bottom, f, p.how.floor ?? "oak", boards)
+    box(r.axes, whole, top, top + SLAB, painted(p.how.ceiling ?? WHITE), boards)
     const walls = painted(p.how.walls ?? "paint"), trim = trimOf(p.how), frames = trim ?? "oak", outside = p.how.outside === undefined ? null : painted(p.how.outside)
     for (const side of SIDES) {
       const along = isAlong(side), sign = side === "south" || side === "east" ? 1 : -1, half = along ? r.hu + WALL : r.hv, face = along ? r.hv : r.hu
       const [n0, n1] = sign > 0 ? [face, face + WALL] : [-face - WALL, -face]
       const part = (a0: number, a1: number, y0: number, y1: number, material = walls, thin = 0): void =>
-        box(r.axes, along ? { u0: a0, u1: a1, v0: n0 + thin, v1: n1 - thin } : { u0: n0 + thin, u1: n1 - thin, v0: a0, v1: a1 }, f + y0, f + y1, material)
+        box(r.axes, along ? { u0: a0, u1: a1, v0: n0 + thin, v1: n1 - thin } : { u0: n0 + thin, u1: n1 - thin, v0: a0, v1: a1 }, f + y0, f + y1, material, { along_z: !along })
       /** Something on the inner side of the wall, that sticks out by `out`. */
       const inside = (a0: number, a1: number, y0: number, y1: number, out: number, material: string): void => {
         const [i0, i1] = sign > 0 ? [face - out, face] : [-face, -face + out]
-        box(r.axes, along ? { u0: a0, u1: a1, v0: i0, v1: i1 } : { u0: i0, u1: i1, v0: a0, v1: a1 }, f + y0, f + y1, material, true)
+        box(r.axes, along ? { u0: a0, u1: a1, v0: i0, v1: i1 } : { u0: i0, u1: i1, v0: a0, v1: a1 }, f + y0, f + y1, material, { thin: true, along_z: !along })
       }
       if (trim) {
         const ends = holes.filter(h => h.area === r.name && h.side === side && !h.low).map((h): Span => [h.at - h.half, h.at + h.half])
@@ -830,7 +832,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
       const skin = (a0: number, a1: number, y0: number, y1: number): void => {
         for (const [p0, p1] of out) {
           const from = Math.max(a0, p0), to = Math.min(a1, p1), [o0, o1] = sign > 0 ? [n1, n1 + SKIN] : [n0 - SKIN, n0]
-          if (to > from) box(r.axes, along ? { u0: from, u1: to, v0: o0, v1: o1 } : { u0: o0, u1: o1, v0: from, v1: to }, f + y0, f + y1, outside!)
+          if (to > from) box(r.axes, along ? { u0: from, u1: to, v0: o0, v1: o1 } : { u0: o0, u1: o1, v0: from, v1: to }, f + y0, f + y1, outside!, { along_z: !along })
         }
       }
       skin(-end, end, bottom - f, 0)
@@ -878,7 +880,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
       const all = 2 * (p.wide * p.deep + (p.wide + p.deep) * p.high), lumen = lux / (1 / (4 * Math.PI * down * down * n) + 0.6 / 0.4 / all) / n
       for (let i = 0; i < nu; i++) for (let k = 0; k < nv; k++) {
         const [x, z] = outward(r.axes, ((i + 0.5) / nu - 0.5) * p.wide, ((k + 0.5) / nv - 0.5) * p.deep)
-        lamps.push({ at: [x, f + down, z], lumen })
+        lamps.push({ at: [x, f + down, z], lumen, hangs: p.high - down })
       }
     }
   }

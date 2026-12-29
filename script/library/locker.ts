@@ -27,7 +27,7 @@ export default model({
     { box: [0.045, 0.14, 0.004], round: 0.0015, at: [-w / 2 + 0.055, 0.9, front - 0.006], material: "steel" },
     { tube: [[-w / 2 + 0.055, 0.925, front - 0.006], [-w / 2 + 0.055, 0.925, front - 0.028], [-w / 2 + 0.055, 1.0, front - 0.028], [-w / 2 + 0.055, 1.0, front - 0.006]], radius: 0.007, flat: 0.5, bend: 0.01, material: "steel" },
     { ring: [0.009, 0.0022], at: [-w / 2 + 0.055, 0.914, front - 0.015], turn: [0, 90, 90], material: "steel" },
-    { box: [0.055, 0.026, 0.002], round: 0.0008, at: [0, 1.5, front - 0.006], material: "steel" },
+    { box: [0.055, 0.026, 0.002], round: 0.0008, at: [0, 1.5, front - 0.006], grain: "x", material: "steel" },
     { text: "17", height: 0.014, at: [0, 1.506, front - 0.007], material: { color: "#101418" } },
   ],
 })

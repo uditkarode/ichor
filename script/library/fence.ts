@@ -14,9 +14,9 @@ export default model({
     // Posts at both ends, so that fences stand side by side, two rails, and boards with points that differ a little.
     each([-1, 1], x => [
       { box: [0.09, h - 0.05, 0.09], round: 0.006, at: [x * (w / 2 - 0.045), 0, 0.012], material: wood },
-      { outline: [[-0.053, 0], [0.053, 0], [0.053, 0.018], [0, 0.05], [-0.053, 0.018]], depth: 0.106, round: 0.003, corners: 0.003, at: [x * (w / 2 - 0.053), h - 0.05, 0.007], material: wood },
+      { outline: [[-0.053, 0], [0.053, 0], [0.053, 0.018], [0, 0.05], [-0.053, 0.018]], depth: 0.106, round: 0.003, corners: 0.003, at: [x * (w / 2 - 0.053), h - 0.05, 0.007], grain: "x", material: wood },
     ]),
-    each([0.24, 0.76], y => ({ box: [w - 0.16, 0.08, 0.032], round: 0.004, at: [0, y, 0.016], material: wood })),
+    each([0.24, 0.76], y => ({ box: [w - 0.16, 0.08, 0.032], round: 0.004, at: [0, y, 0.016], grain: "x", material: wood })),
     each(13, i => {
       const [x, lean, up] = [(i - 6) * 0.1385, Math.sin(i * 7.3) * 0.5, Math.sin(i * 3.1) * 0.006]
       return [

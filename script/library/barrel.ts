@@ -29,7 +29,7 @@ export default model({
       { lathe: [[wide(y) + 0.001, y], [wide(y + 0.04) + 0.001, y + 0.04], [wide(y + 0.04) + 0.0045, y + 0.04], [wide(y) + 0.0045, y], [wide(y) + 0.001, y]], round: 0.0008, material: "iron" },
       each([-1, 1], k => ({ parts: [{ ball: [0.011, 0.011, 0.007], at: [0, y + 0.0145, -wide(y + 0.02) - 0.005], material: "iron" }], turn: [i * 50 + k * 3, 0, 0] })),
     ]),
-    each([0.028, high - 0.045], y => each(6, i => ({ outline: board(i), depth: 0.018, round: 0.0015, at: [0, y + 0.009, 0], turn: [0, 90, 0], material: { of: "oak", color: "#8a6238", rough: 0.6 } }))),
+    each([0.028, high - 0.045], y => each(6, i => ({ outline: board(i), depth: 0.018, round: 0.0015, at: [0, y + 0.009, 0], turn: [0, 90, 0], grain: "x", material: { of: "oak", color: "#8a6238", rough: 0.6 } }))),
     { cylinder: [0.022, 0.012], at: [0, 0.45, -wide(0.45) + 0.002], turn: [0, -90, 0], material: "pine" },
   ],
 })

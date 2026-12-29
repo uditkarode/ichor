@@ -17,7 +17,7 @@ export default model({
     // The handles of knives in two rows, and of scissors.
     { parts: [
       each([[0.034, 0.026, 0.02, 0.118], [0.0, 0.026, 0.02, 0.122], [-0.034, 0.026, 0.018, 0.112], [0.036, -0.018, 0.016, 0.098], [0.013, -0.018, 0.016, 0.1]] as const, ([x, z, wide, long]) => ({ parts: [
-        { box: [0.0135, 0.008, wide + 0.004], round: 0.002, at: [0, -0.002, 0], material: "steel" },
+        { box: [0.0135, 0.008, wide + 0.004], round: 0.002, at: [0, -0.002, 0], grain: "z", material: "steel" },
         { outline: [[-wide / 2, 0.004], [wide / 2, 0.004], [wide * 0.46, long * 0.5], [wide * 0.62, long * 0.9], [wide * 0.4, long], [-wide * 0.42, long], [-wide * 0.5, long * 0.5]], depth: 0.0155, round: 0.005, corners: 0.004, turn: [90, 0, 0], material: handle },
         each([0.25, 0.55, 0.82], y => ({ cylinder: [0.0022, 0.016], at: [-0.008, long * y, 0], turn: [0, 0, -90], material: "steel" })),
       ], at: [x, 0, z] })),

@@ -473,7 +473,7 @@ test("the scenes of the engine", () => {
 const slope: AskLand & { told: LandMade | null } = {
   told: null,
   begin(land) { this.told = land },
-  at(x, z) { const shore = Math.hypot(x - 20, z) - 10; return { y: shore < 0 ? -3 : x / 10, water: shore < 30 ? -1 : null, shore } },
+  at(x, z) { const shore = Math.hypot(x - 20, z) - 10; return { y: shore < 0 ? -3 : x / 10, water: shore < 30 ? -1 : null, shore, whose: shore < 30 ? 0 : null } },
 }
 const LAND: LandFacts = {
   size: 120,
@@ -625,7 +625,7 @@ test("outer walls and roofs", () => {
   refuses(onPlaza({ shop: shop({ roof: { is: "hip", pitch: 80 } }) }), "areas.shop", "80 degrees")
 })
 test("a room on a land stands where that is level", () => {
-  const hill: AskLand = { begin: () => undefined, at: x => ({ y: x > 10 ? (x - 10) * 0.2 : 0, water: null, shore: 1e6 }) }
+  const hill: AskLand = { begin: () => undefined, at: x => ({ y: x > 10 ? (x - 10) * 0.2 : 0, water: null, shore: 1e6, whose: null }) }
   const land = { size: 100, rough: 1 } as LandFacts, at = (x: number): Layout => base({ land, areas: { hut: room("4x4 m", { at: [x, 0], door_to: "ground" }) }, things: {}, start: "ground.south" }, scenes, [], hill)
   holds(at(-10).refused.length === 0, at(-10).refused.map(r => r.why).join("; "))
   holds(at(30).refused.some(r => r.why.includes("goes up by") && r.why.includes('is: "level"')), "a slope is refused")

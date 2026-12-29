@@ -61,13 +61,18 @@ namespace ichor.scene
     pub away: Vec<AwayFrom> = []
     /// How much they stand in groups, from 0 to 1.
     pub groups: f64 = 0.0
+    /// Whether they are trees of a dense forest: those with others on all sides are slender there, and bare below.
+    pub dense: bool = false
     pub color: Option<str> = .None
 }
 @derive(std.Json) pub struct AwayFrom { pub of: str, pub meters: f64 }
 
 /// What ground is covered with. The order is that of the pictures and of the weights in `shaders/core/land.h`.
 pub const LAYERS: [str; 8] = ["grass", "soil", "rock", "sand", "snow", "gravel", "forest", "pebbles"]
-/// How many meters wide their pictures are, as in `shaders/core/land.h`.
+/// What a step on each sounds like, by the words of `ichor.sound.Stuff.read`: loose ground rustles as grass does.
+const LAYER_LIKES: [str; 8] = ["grass", "grass", "stone", "grass", "grass", "stone", "grass", "stone"]
+/// How well tires hold on each, beside dry asphalt.
+const LAYER_GRIPS: [f32; 8] = [0.55, 0.75, 1.0, 0.55, 0.3, 0.5, 0.75, 0.5]
 pub const GRASS: u64 = 0
 pub const ROCK: u64 = 2
 pub const SAND: u64 = 3
@@ -91,8 +96,14 @@ priv const GROWS: f32 = 1.17
 
 @derive(Copy, Eq) pub enum LandForm { Hill, Level, Lake, River, Sea, Cliff, Steps, Cover, Fence, Wall }
 
-priv fn form_of(name: str) -> LandForm {
-    match name { "hill" => .Hill, "level" => .Level, "lake" => .Lake, "river" => .River, "sea" => .Sea, "cliff" => .Cliff, "steps" => .Steps, "cover" => .Cover, "fence" => .Fence, _ => .Wall }
+priv const LAND_FORMS: [(str, LandForm); 10] = [("hill", .Hill), ("level", .Level), ("lake", .Lake), ("river", .River), ("sea", .Sea), ("cliff", .Cliff), ("steps", .Steps), ("cover", .Cover), ("fence", .Fence), ("wall", .Wall)]
+/// What there is behind the end of a land.
+priv const BEYOND: [str; 4] = ["flat", "hills", "mountains", "sea"]
+
+/// The place of a word in a list of those that `what` can have.
+priv fn one_of(what: str, word: str, all: Vec<str>) -> u64 fails { BadFile } {
+    for k in 0..all.len() { if all[k] == word { return k } }
+    fail BadFile { path: "land", why: "$what is \"$word\", and it can be ${std.text.join(all, ", ")}" }
 }
 
 /// A shape that is ready to be asked about.
@@ -122,8 +133,8 @@ priv const SQUARE_SIDE: f32 = 16.0
 @derive(Copy) priv struct Nearest { away: f32, y: f32, beyond: f32, side: f32 }
 
 /// The ground at a point: its height, the water next to it and how far away its shore is, below zero in the water, and how much
-/// of each layer covers it.
-@derive(Copy) pub struct GroundAt { pub y: f32, pub water: f32 = NO_WATER, pub shore: f32 = 1.0e6, pub flows: f32 = 0.0, pub cover: f32 = 0.0, pub layer: u64 = 0 }
+/// of each layer covers it. `whose` is the shape that this water belongs to, or nothing for the sea around a land.
+@derive(Copy) pub struct GroundAt { pub y: f32, pub water: f32 = NO_WATER, pub shore: f32 = 1.0e6, pub flows: f32 = 0.0, pub cover: f32 = 0.0, pub layer: u64 = 0, pub whose: Option<u64> = .None }
 
 pub struct Land {
     pub def: LandDef
@@ -355,7 +366,11 @@ priv fn Land.plain(l: Land, x: f32, z: f32) -> f32 {
 /// What the ground is like at a point, with the first `count` shapes.
 priv fn Land.shaped(l: Land, x: f32, z: f32, count: u64) -> GroundAt {
     let g = GroundAt { y: l.plain(x, z), layer: l.layer }
-    for i in 0..count { l.forms[i].shape(x, z, mut g) }
+    for i in 0..count {
+        let shore = g.shore
+        l.forms[i].shape(x, z, mut g)
+        if g.shore < shore { g.whose = .Some(i) }
+    }
     g
 }
 
@@ -364,8 +379,9 @@ pub fn Land.at(l: Land, x: f32, z: f32) -> GroundAt {
     let g = l.shaped(x, z, l.forms.len())
     if l.def.beyond == "sea" {
         // An island.
-        let (u, v) = (x * x, z * z)
+        let (u, v, shore) = (x * x, z * z, g.shore)
         coast(mut g, SEA_LEVEL, 14.0, 9.0, l.half * 0.90 - std.f32.sqrt(std.f32.sqrt(u * u + v * v)) + l.half * 0.09 * rolling(x / l.half * 2.2, z / l.half * 2.2, l.seed + 60, 4))
+        if g.shore < shore { g.whose = .None }
     }
     let out_ = std.f32.max(x.abs(), z.abs()) - l.half
     if out_ > 0.0 && l.def.beyond != "flat" && l.def.beyond != "sea" {
@@ -381,25 +397,24 @@ pub fn Land.at(l: Land, x: f32, z: f32) -> GroundAt {
 }
 
 /// Makes land out of what a game says about it.
-pub fn Land.new(def: LandDef) -> Land {
+pub fn Land.new(def: LandDef) -> Land fails { BadFile } {
     let seed = (std.f64.max(def.seed, 0.0)).to_u32()
     let half = (def.size * 0.5).to_f32()
-    let index: fn(str) -> Option<u64> = { name =>
-        for k in 0..LAYERS.len() { if LAYERS[k] == name { return .Some(k) } }
-        .None
-    }
-    let l = Land { half, forms: [], layer: index(def.ground) ?? 0, seed, step: 1.0, def: def.clone() }
+    let _ = one_of("what is beyond it", def.beyond, [x.clone() for x in BEYOND])?
+    let l = Land { half, forms: [], layer: one_of("its ground", def.ground, [x.clone() for x in LAYERS])?, seed, step: 1.0, def: def.clone() }
     // Ground that is level needs few cells.
     let cells: f32 = if def.shapes.all(|s| s.is == "cover" || s.is == "fence" || s.is == "wall") && def.rough <= 0.0 && def.heights.len() == 0 { 32.0 } else { LAND_CELLS.to_f32() }
     l.step = std.f32.max(half * 2.0 / cells, FINEST_CELL)
     for n in 0..def.shapes.len() {
         let s = def.shapes[n]
-        let is = form_of(s.is)
+        let is = LAND_FORMS[one_of("the shape ${s.name}", s.is, [f.0.clone() for f in LAND_FORMS])?].1
+        // Steps, fences and walls are of a material, and the others of a ground.
+        let of: Option<u64> = if s.of == "" || is == .Steps || is == .Fence || is == .Wall { .None } else { .Some(one_of("the ground of ${s.name}", s.of, [x.clone() for x in LAYERS])?) }
         let points = smooth_line(s.line, if is == .Steps { 1.0e6 } else { 3.0 })
         let a = (s.side * 0.017453292519943295).to_f32()
         let f = Form {
             is, name: s.name.clone(), ys: [l.shaped(p.x, p.y, n).y for p in points], points, half: s.wide.to_f32() * 0.5, high: s.high.to_f32(), soft: s.soft.to_f32()
-            layer: index(s.of), seed: seed + n.to_u32() * 101 + 7, way: math.Vec2.new(std.f32.sin(a), -std.f32.cos(a)), corner: math.Vec2.ZERO, across: 0, down: 0, near: []
+            layer: of, seed: seed + n.to_u32() * 101 + 7, way: math.Vec2.new(std.f32.sin(a), -std.f32.cos(a)), corner: math.Vec2.ZERO, across: 0, down: 0, near: []
         }
         match is {
             .Level if f.points.len() == 1 => { f.ys = [(s.height ?? f.ys[0].to_f64()).to_f32()] }
@@ -589,12 +604,12 @@ test "a hill, a lake and a path have the heights that they say" {
         LandShape { name: "hill", is: "hill", line: [30.0, 30.0], wide: 40.0, high: 8.0, soft: 0.0 }
         LandShape { name: "lake", is: "lake", line: [-25.0, 0.0], wide: 40.0, high: 4.0, soft: 10.0 }
         LandShape { name: "pad", is: "level", line: [30.0, 18.0], wide: 6.0, high: 0.0, soft: 2.0, height: .Some(2.0) }
-    ] })
+    ] })?
     assert (l.height(30.0, 30.0) - 8.0).abs() < 0.3
     assert (l.height(30.0, 18.0) - 2.0).abs() < 0.01 && (l.height(32.0, 19.0) - 2.0).abs() < 0.01
     let y = l.water(-25.0, 0.0) ?? 9.0
     assert y < 0.0 && y > -0.5 && l.height(-25.0, 0.0) < y - 3.5
-    assert l.water(30.0, -30.0) is .None
+    assert l.water(30.0, -30.0) is .None && l.at(-25.0, 0.0).whose == .Some(1)
     // The ground around the lake holds the water in.
     for k in 0..64 {
         let a = k.to_f32() * 0.0982
@@ -605,7 +620,7 @@ test "a hill, a lake and a path have the heights that they say" {
 }
 
 test "a river goes down only, and its banks are above it" {
-    let l = Land.new(LandDef { size: 200.0, ground: "grass", rough: 3.0, seed: 4.0, beyond: "hills", shapes: [LandShape { name: "river", is: "river", line: [-90.0, -40.0, 0.0, 10.0, 90.0, 30.0], wide: 7.0, high: 1.2, soft: 10.0 }] })
+    let l = Land.new(LandDef { size: 200.0, ground: "grass", rough: 3.0, seed: 4.0, beyond: "hills", shapes: [LandShape { name: "river", is: "river", line: [-90.0, -40.0, 0.0, 10.0, 90.0, 30.0], wide: 7.0, high: 1.2, soft: 10.0 }] })?
     let f = l.forms[0].clone()
     for i in 1..f.ys.len() { assert f.ys[i] <= f.ys[i - 1] }
     for i in 2..f.points.len() - 2 {
@@ -616,7 +631,7 @@ test "a river goes down only, and its banks are above it" {
 }
 
 test "the height is the same on both sides of a line of the grid" {
-    let l = Land.new(LandDef { size: 100.0, ground: "grass", rough: 4.0, seed: 9.0, beyond: "hills", shapes: [] })
+    let l = Land.new(LandDef { size: 100.0, ground: "grass", rough: 4.0, seed: 9.0, beyond: "hills", shapes: [] })?
     for k in 0..40 {
         let x = -48.0 + k.to_f32() * 2.37
         assert (l.height(x, 3.0 - 0.0005) - l.height(x, 3.0 + 0.0005)).abs() < 0.01
@@ -631,4 +646,21 @@ test "a path over sand has no grass at its rim" {
     assert g.layer == 3 && g.cover == 1.0
     laid(mut g, 1, 0.6)
     assert g.layer == 1 && g.cover == 1.0
+}
+
+priv fn refused(def: LandDef) -> str {
+    try {
+        let _ = Land.new(def)?
+        ""
+    } catch { BadFile { why } => why }
+}
+
+test "words that no land has are refused with those that there are" {
+    let def = LandDef { size: 60.0, ground: "gras", rough: 0.0, seed: 1.0, beyond: "flat", shapes: [] }
+    assert refused(def).contains("its ground is \"gras\", and it can be grass, soil, rock")
+    assert refused(LandDef { ground: "sand", beyond: "city", ..def.clone() }).contains("it can be flat, hills, mountains, sea")
+    let shape = LandShape { name: "top", is: "tower", line: [0.0, 0.0], wide: 8.0, high: 1.0, soft: 1.0 }
+    assert refused(LandDef { ground: "sand", shapes: [shape.clone()], ..def.clone() }).contains("the shape top is \"tower\", and it can be hill, level")
+    assert refused(LandDef { ground: "sand", shapes: [LandShape { is: "cover", of: "oak", ..shape.clone() }], ..def.clone() }).contains("the ground of top is \"oak\"")
+    assert refused(LandDef { ground: "sand", shapes: [LandShape { is: "fence", of: "oak", line: [0.0, 0.0, 5.0, 0.0], ..shape }], ..def.clone() }) == ""
 }

@@ -80,7 +80,7 @@ export interface DialogueDef { with: string; start?: string; steps: Record<strin
 export type FileMaterials = Readonly<Record<string, { readonly is?: string; readonly like?: string; readonly fabric?: string }>>
 export interface ModelDef extends ThingFacts { size: V3; file?: string; turn?: number; materials?: FileMaterials; words?: string; parts?: object[]; body?: "thin"; drives?: Drives; climb?: "ladder" | "rope"; hinge?: "middle" | "left" | "right"; top?: number; credit?: string }
 /** The name of a material, or what it is made of. */
-export interface MaterialDef { of?: string; color?: string; rough?: number; metal?: boolean; fabric?: string; glow?: number; beam?: number; pictures?: string; wide?: number; like?: string; credit?: string; words?: string }
+export interface MaterialDef { of?: string; color?: string; rough?: number; metal?: boolean; fabric?: string; glow?: number; beam?: number; grain?: boolean; grip?: number; pictures?: string; wide?: number; like?: string; credit?: string; words?: string }
 export interface ScreenDef { show?: (event: any) => boolean; view: (event: any) => any; pauses?: boolean; layer?: number; cutscenes?: boolean }
 /** What a file in texts/ has. `main` is the one that says which texts there are. */
 export interface TextsDef { main: boolean; all: Record<string, string | ((...given: never[]) => string)> }

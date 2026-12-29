@@ -1224,6 +1224,8 @@ declare module "ichor" {
     readonly roof?: RoofShape | Roof
     readonly floor?: string
     readonly ceiling?: string
+    /** Which way the boards or the tiles of the floor are laid, by the walls that the area names so: "north_south" by default. */
+    readonly boards?: "north_south" | "east_west"
     /** What skirting boards and the frames of doors and windows are of: white paint in a painted room. A room of brick, concrete or tiles has no skirting boards, and its frames are oak. */
     readonly trim?: string
     /** How bright its lamp is in lux on the floor, 150 by default, and 0 for a dark room. */
@@ -1342,7 +1344,7 @@ declare module "ichor" {
     | ({ readonly is: "fence" | "wall"; readonly along: readonly OnLand[]; readonly high?: number; readonly of?: string } & Lies)
   /**
    * Plants or stones that stand in many places, by a rule. They keep away from water, ways, steep rock, rooms and the start by
-   * themselves, and lean in the `wind` of the look. Trunks and rocks are solid.
+   * themselves, and lean in the `wind` of the look. Trunks, rocks and boulders are solid, and one walks over stones.
    */
   export interface Plants {
     readonly grow: "grass" | "tall_grass" | "flowers" | "clover" | "fern" | "reeds" | "bush" | "oak" | "birch" | "pine" | "spruce" | "rocks" | "boulders" | "stones"
@@ -1359,6 +1361,8 @@ declare module "ichor" {
     readonly away_from?: Readonly<Record<string, number>>
     /** From 0 for even to 1 for groups with open ground between them. */
     readonly groups?: number
+    /** Whether trees are a dense forest. Those with others on all sides are slender then, with bare trunks below, and those at its edge have branches down to the ground, as all have without it. */
+    readonly dense?: boolean
     /** The color of the blossoms of flowers, or of the leaves of others. */
     readonly color?: string
   }
@@ -1642,6 +1646,10 @@ declare module "ichor" {
     /** Degrees around y, clockwise from above, then x, which leans it back, and z. */
     readonly turn?: Vec3
     readonly material?: MaterialName | Color | Material
+    /** Along which of its own sides the grain of a box or an outline out of wood or steel runs, before it is turned: "y" by default, which is up. A shelf has "x". */
+    readonly grain?: "x" | "y" | "z"
+    /** The flat side that its light leaves through, for a material with a `beam`, before it is turned. `left` is that of +x, as one sees it from the front. */
+    readonly lens?: "front" | "back" | "left" | "right" | "top" | "bottom"
     /** The wheel that it is, or a part of: 0 for the first one of `drives.wheels`. */
     readonly wheel?: number
   }
@@ -1676,12 +1684,16 @@ declare module "ichor" {
     fabric?: Fabric
     /** The light that it gives off, in lux on its own surface: 500 for the screen of a phone, 15000 for a frosted bulb, 300000 for the lens of a flashlight. */
     glow?: number
-    /** Degrees that the light goes into, for a lamp that shines one way: 12 for a searchlight, 25 for a flashlight, 40 for a headlight, 60 for a lamp over a stage. It is as much light as without, so it is brighter there. The flat side of the part looks where the beam goes. */
+    /** Degrees that the light goes into, for a lamp that shines one way: 12 for a searchlight, 25 for a flashlight, 40 for a headlight, 60 for a lamp over a stage. It is as much light as without, so it is brighter there. The part says with `lens` out of which side it comes. */
     beam?: number
+    /** Whether it has a grain, as wood has: its pictures run up and down along it, and `grain` of a part says which way that is there. Without it, as in `of`. */
+    grain?: boolean
     /** A folder in assets/ with the pictures color, normal and shine, as jpg or png: its color, its relief, and how rough it is in green and whether it is metal in blue. */
     pictures?: string
     /** How many meters the pictures are wide. */
     wide?: number
+    /** How well tires hold on it: 1 as on dry asphalt, which is the default, 0.7 on wet stones and 0.15 on ice. */
+    grip?: number
     /** How it sounds. */
     like?: "stone" | "plaster" | "brick" | "wood" | "metal" | "fabric" | "ceramic" | "plastic" | "rubber" | "grass"
     /** Who made it and the license, for pictures from elsewhere. */

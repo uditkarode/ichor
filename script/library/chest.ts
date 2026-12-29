@@ -18,12 +18,12 @@ export default model({
   words: "treasure chest, wooden chest, coffer, trunk, pirate chest",
   parts: [
     // The box, out of boards.
-    each([-1, 1], z => each(3, i => ({ box: [w - 0.04, low / 3 - 0.0015, 0.02], round: 0.002, at: [0, 0.02 + i * ((low - 0.02) / 3), z * (half - 0.01)], material: wood }))),
-    each([-1, 1], x => each(3, i => ({ box: [0.02, low / 3 - 0.0015, d - 0.08], round: 0.002, at: [x * (w / 2 - 0.031), 0.02 + i * ((low - 0.02) / 3), 0], material: wood }))),
+    each([-1, 1], z => each(3, i => ({ box: [w - 0.04, low / 3 - 0.0015, 0.02], round: 0.002, at: [0, 0.02 + i * ((low - 0.02) / 3), z * (half - 0.01)], grain: "x", material: wood }))),
+    each([-1, 1], x => each(3, i => ({ box: [0.02, low / 3 - 0.0015, d - 0.08], round: 0.002, at: [x * (w / 2 - 0.031), 0.02 + i * ((low - 0.02) / 3), 0], grain: "z", material: wood }))),
     { box: [w - 0.05, low - 0.03, d - 0.07], at: [0, 0.022, 0], material: { color: "#160d06", rough: 0.9 } },
-    { box: [w, 0.035, d], round: 0.006, material: wood },
+    { box: [w, 0.035, d], round: 0.006, grain: "x", material: wood },
     // The lid is of long boards over two half round ends.
-    each([-1, 1], x => ({ outline: bow(half - 0.004), depth: 0.022, round: 0.002, at: [x * (w / 2 - 0.032), low + 0.004, 0], turn: [90, 0, 0], material: wood })),
+    each([-1, 1], x => ({ outline: bow(half - 0.004), depth: 0.022, round: 0.002, at: [x * (w / 2 - 0.032), low + 0.004, 0], turn: [90, 0, 0], grain: "x", material: wood })),
     each(8, i => ({
       outline: [...arc(i, half + 0.002), ...arc(i, half - 0.018).reverse()], depth: w - 0.02, round: 0.002,
       at: [0, low + 0.004, 0], turn: [90, 0, 0], material: wood,

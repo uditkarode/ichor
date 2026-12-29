@@ -21,7 +21,7 @@ export default model({
     // Locks with wheels of numbers.
     each([-1, 1], x => ({ parts: [
       { box: [0.052, 0.0045, 0.036], round: 0.0015, material: alu },
-      { box: [0.03, 0.005, 0.014], round: 0.0015, at: [x * -0.004, 0.0038, -0.007], material: "steel" },
+      { box: [0.03, 0.005, 0.014], round: 0.0015, at: [x * -0.004, 0.0038, -0.007], grain: "x", material: "steel" },
       each(3, i => ({ cylinder: [0.0048, 0.005], round: 0.0008, at: [-0.0055 + i * 0.0075, 0.003, 0.009], turn: [0, 0, 90], material: "brass" })),
     ], at: [x * 0.13, 0.3155, 0] })),
     // The handle on its mounts.

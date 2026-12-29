@@ -30,7 +30,7 @@ export default model({
         },
         { box: [0.07, 0.026, 0.001], at: [0, high * 0.72 + 0.004, -0.0105], material: { of: "paper", color: "#e9e4d2" } },
         { text: ["S-Z", "M-R", "G-L", "A-F"][i]!, height: 0.011, at: [0, high * 0.72 + 0.0115, -0.011], material: { color: "#23272b" } },
-        { box: [0.016, 0.011, 0.008], round: 0.002, at: [-0.075, high * 0.56 - 0.0055, -0.012], material: "steel" },
+        { box: [0.016, 0.011, 0.008], round: 0.002, at: [-0.075, high * 0.56 - 0.0055, -0.012], grain: "x", material: "steel" },
       ],
     })),
     { lathe: [[0.0095, 0], [0.0095, 0.005], [0.0075, 0.007], [0, 0.007]], at: [-w / 2 + 0.04, h - 0.024, front + 0.001], turn: [0, -90, 0], material: "steel" },

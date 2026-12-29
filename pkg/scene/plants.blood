@@ -16,6 +16,8 @@ pub struct Growth {
     pub every: f32 = 0.0
     /// Which of the rules of the land it follows.
     pub rule: u64 = 0
+    /// As in `PlantRule`.
+    pub dense: bool = false
 }
 /// `places` has eight numbers for each plant: x, y, z, its turn as a quaternion, and its size.
 pub struct PlantForm { pub models: Vec<str>, pub places: Vec<f32> = [] }
@@ -25,8 +27,9 @@ pub const PLANTS: [str; 14] = ["grass", "tall_grass", "flowers", "clover", "fern
 
 /// A trunk that nobody gets through, as a share of the plant's size: its radius and its height.
 pub fn trunk_of(kind: str) -> Option<(f32, f32)> { match kind { "oak" => .Some((0.30, 4.0)), "birch" => .Some((0.13, 4.0)), "pine" => .Some((0.20, 5.0)), "spruce" => .Some((0.19, 5.0)), _ => .None } }
-/// Meters that a grown plant needs around it at its foot.
-pub fn is_rock(kind: str) -> bool { kind == "rocks" || kind == "boulders" || kind == "stones" }
+pub fn is_rock(kind: str) -> bool { is_solid(kind) || kind == "stones" }
+/// Rocks stand in the way of others, and one goes over stones.
+pub fn is_solid(kind: str) -> bool { kind == "rocks" || kind == "boulders" }
 
 priv const FORMS: u64 = 3
 /// Where tools/nature.py puts its pictures.
@@ -343,9 +346,9 @@ priv fn Scene.grow(mut s: Scene, kind: str, form: u64, detail: u64, looks: Looks
 }
 
 /// The kinds that a rule of a land grows, each with its models but without places.
-fn Scene.growths_of(mut s: Scene, r: PlantRule, rule: u64, rock: Coating) -> Vec<Growth> needs { std.sys.Fs } {
+fn Scene.growths_of(mut s: Scene, r: PlantRule, rule: u64, rock: Coating) -> Vec<Growth> needs { std.sys.Fs } fails { BadFile } {
     let looks = looks_of(r.kind)
-    let color: Option<math.Vec3> = if r.color is .Some(c) { read_color(c) } else { .None }
+    let color: Option<math.Vec3> = if r.color is .Some(c) { .Some(need_color(c)?) } else { .None }
     if looks.every > 0.0 {
         let out: Vec<Growth> = [Growth { kind: r.kind.clone(), forms: [PlantForm { models: [s.grow(r.kind, f, 0, looks, color, rock)] } for f in 0..FORMS], upto: [looks.upto[0]], sway: looks.sway, every: looks.every, rule }]
         for d in 0..FAR_GRASS.len() { out.push(Growth { kind: r.kind.clone(), forms: [PlantForm { models: [s.grow(r.kind, f, d + 1, looks, color, rock)] } for f in 0..2u64], upto: [FAR_GRASS[d].1], sway: looks.sway * 0.8, every: FAR_GRASS[d].0, rule }) }
@@ -353,14 +356,14 @@ fn Scene.growths_of(mut s: Scene, r: PlantRule, rule: u64, rock: Coating) -> Vec
     }
     let ages = ages_of(r.kind).len()
     let forms: u64 = if ages > 0 { ages } else if r.kind == "flowers" && color is .None { 5 } else { FORMS }
-    [Growth { kind: r.kind.clone(), forms: [PlantForm { models: [s.grow(r.kind, f, d, looks, color, rock) for d in 0..looks.upto.len()] } for f in 0..forms], upto: looks.upto.clone(), sway: looks.sway, rule }]
+    [Growth { kind: r.kind.clone(), forms: [PlantForm { models: [s.grow(r.kind, f, d, looks, color, rock) for d in 0..looks.upto.len()] } for f in 0..forms], upto: looks.upto.clone(), sway: looks.sway, rule, dense: r.dense }]
 }
 
 test "each kind grows, with fewer triangles in each detail" { provide { std.sys.MemFs } {
     for kind in PLANTS {
         let s = Scene.new()
         let rock = Coating { material: s.add_material("rock", Material {}), wide: 1.0 }
-        let all = s.growths_of(PlantRule { kind: kind.clone(), every: 1.0, least: 1.0, most: 1.0 }, 0, rock)
+        let all = s.growths_of(PlantRule { kind: kind.clone(), every: 1.0, least: 1.0, most: 1.0 }, 0, rock)?
         for g in all { for f in g.forms {
             let before: u64 = 0xffff_ffff
             for name in f.models {

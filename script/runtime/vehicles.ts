@@ -87,7 +87,7 @@ export function factsOf(def: KindDef): Facts | null {
   const facts: Facts = {
     wheels: own.wheels.map(x => ({ at: [...x.at], radius: x.radius, wide: x.wide ?? WIDE, steers: x.steers ?? false })), seats: own.seats.map(x => [...x]),
     lamps: [
-      ...front.map(at => ({ cylinder: [0.042, 0.008], round: 0.002, at, turn: [0, -91.5, 0], material: { color: "#fff1d8", glow: 150000, beam: 30 } })),
+      ...front.map(at => ({ cylinder: [0.042, 0.008], round: 0.002, at, turn: [0, -91.5, 0], lens: "top", material: { color: "#fff1d8", glow: 150000, beam: 30 } })),
       ...rear.map(at => ({ box: [0.09, 0.05, 0.008], round: 0.002, at, material: { color: "#ff1a08", glow: 350 } })),
     ],
     speed: own.speed ?? 40, speeds_up: own.speeds_up ?? 4.5, steers: own.steers ?? 34, grip: own.grip ?? 1, stance: own.astride ? "ride" : "drive", leans: own.leans ?? false, wheels_turn: own.wheels_turn ?? true,
