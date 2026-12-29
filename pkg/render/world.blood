@@ -902,6 +902,44 @@ pub fn World.load_told(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture
 /// How many of the things with the most triangles `stats` lists.
 priv const HEAVIEST: u64 = 12
 
+/// Every detail of a figure has an instance. Copies have only their
+/// model here, and the wind and cutout proxies keep the same materials.
+priv fn shown_materials(s: ichor.scene.Scene) -> Vec<bool> {
+    let used: Vec<bool> = std.Vec.filled(s.materials.len(), false)
+    for instance in s.instances { used[s.meshes[instance.mesh.to_u64()].material.to_u64()] = true }
+    for model in s.copied {
+        for piece in model.pieces { used[s.meshes[piece.0.to_u64()].material.to_u64()] = true }
+    }
+    used
+}
+
+/// Keep picture indices stable. Only the pictures that shaders can
+/// sample, including the ones for baking, need actual textures.
+priv fn shown_pictures(s: ichor.scene.Scene, used: [bool], threads: u32) -> Vec<bool> {
+    let needed: Vec<bool> = std.Vec.filled(s.textures.len(), false)
+    for i in 0..used.len() {
+        let m = s.materials[i]
+        if !used[i] {
+            // Cutout proxies and hole maps are baked for all meshes.
+            if m.flags & (ichor.scene.MATERIAL_CUTOUT | ichor.scene.MATERIAL_BLEND) != 0 && m.base_texture != ichor.scene.NO_TEXTURE {
+                needed[m.base_texture.to_u64()] = true
+            }
+            continue
+        }
+        for t in [m.base_texture, m.specular_texture, m.normal_texture, m.emissive_texture, m.strand_texture, m.fabric_texture] {
+            if t != ichor.scene.NO_TEXTURE { needed[t.to_u64()] = true }
+        }
+        // A sample can blend any of the land layers.
+        if m.flags & ichor.scene.MATERIAL_LAND != 0 && m.strand_texture != ichor.scene.NO_TEXTURE {
+            for j in 0..ichor.scene.LAYERS.len() * 2 { needed[m.strand_texture.to_u64() + j] = true }
+        }
+    }
+    if threads != ichor.scene.NO_TEXTURE {
+        for i in threads.to_u64()..needed.len() { needed[i] = true }
+    }
+    needed
+}
+
 /// The share of the time to load a world that its pictures take.
 priv const PICTURES_SHARE: f32 = 0.6
 
@@ -912,12 +950,21 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     let packer = new_packer(dev, bake)?
     let lacks = s.bare_cloth()?
     let threads = s.add_threads()?
+    let used = shown_materials(s)
+    let needed = shown_pictures(s, used, threads)
     let list: Vec<ichor.gpu.Texture> = Vec.with_capacity(s.textures.len())
     let handles: Vec<u32> = []
     let keys: Vec<str> = Vec.with_capacity(s.textures.len())
     let step = std.num.max(s.textures.len() / 20, 1)
     for f in s.textures {
         if list.len() % step == 0 { told(PICTURES_SHARE * list.len().to_f32() / s.textures.len().to_f32()) }
+        if !needed[list.len()] {
+            handles.push(0)
+            handles.push(0)
+            keys.push("")
+            list.push(ichor.gpu.Texture {})
+            continue
+        }
         let key = picture_key(f, texture_limit)?
         let t = match had.pictures.lookup(key) {
             .Some(t) => t
@@ -940,7 +987,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     let maps: Map<str, u32> = Map.new()
     for i in 0..s.materials.len() {
         let m = s.materials[i]
-        if m.flags & (ichor.scene.MATERIAL_WALL | ichor.scene.MATERIAL_GROUND) == 0 || m.normal_texture == ichor.scene.NO_TEXTURE { continue }
+        if !used[i] || m.flags & (ichor.scene.MATERIAL_WALL | ichor.scene.MATERIAL_GROUND) == 0 || m.normal_texture == ichor.scene.NO_TEXTURE { continue }
         let key = keys[m.normal_texture.to_u64()].clone()
         if maps.lookup(key) is .Some(at) {
             s.materials[i].stones = at
@@ -1231,12 +1278,10 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     let facet_counts: Vec<u32> = Vec.with_capacity(order.len())
     let with_facets: Vec<u32> = [s.instances[n].mesh for n in order]
     for p in mold_parts { with_facets.push(p.0) }
-    let used: Vec<bool> = std.Vec.filled(s.materials.len(), false)
     for m in with_facets {
         // Only trace_bounce reads facets. Its masks cover solids (including
         // the viewer's own body) and the solid proxies of cutouts.
         let mesh = s.meshes[m.to_u64()]
-        used[mesh.material.to_u64()] = true
         let k = kind_of(s, mesh)
         facet_counts.push(if k == .Solid || k == .Proxy { mesh.triangles } else { 0 })
     }
@@ -1574,6 +1619,25 @@ test "ground distances use one byte per texel, and a single texel without ground
             assert w.edges_texture.width == side && w.edges_texture.height == side && w.edges_texture.format == .R8
         }
     }
+}
+
+test "only load pictures of instances, future copies, cutouts and indexed sets" {
+    let s = ichor.scene.Scene.new()
+    for i in 0..26 { s.textures.push(ichor.scene.TextureFile { path: "file$i", srgb: false }) }
+    let plain = s.add_material("plain", ichor.scene.Material { normal_texture: 0, specular_texture: 1, base_texture: 2 })
+    let part = s.add_material("part", ichor.scene.Material { emissive_texture: 3, strand_texture: 4, fabric_texture: 5 })
+    let land = s.add_material("land", ichor.scene.Material { flags: ichor.scene.MATERIAL_LAND, strand_texture: 7 })
+    let _ = s.add_material("unused", ichor.scene.Material { normal_texture: 6, base_texture: 23 })
+    let _ = s.add_material("holes", ichor.scene.Material { flags: ichor.scene.MATERIAL_CUTOUT, base_texture: 24 })
+    let object = s.add_object("box", false)
+    for material in [plain, land] {
+        let mesh = s.add_box(math.Vec3.ONE, material)
+        s.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
+    }
+    let mesh = s.add_box(math.Vec3.ONE, part)
+    s.copied.push(ichor.scene.Model { name: "part", size: math.Vec3.ONE, middle: math.Vec3.ZERO, material: part, pieces: [(mesh, math.Transform.IDENTITY)] })
+    let pictures = shown_pictures(s, shown_materials(s), 25)
+    for i in 0..pictures.len() { assert pictures[i] == (i != 6 && i != 23) }
 }
 
 test "a material used only by future copies still reserves its per-pixel storage" {
