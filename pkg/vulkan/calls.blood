@@ -4,7 +4,7 @@ namespace ichor.vulkan
 @repr(C) @derive(Copy) priv struct Calls {
     allocate: u64, free: u64, map: u64, bind_buffer: u64, bind_image: u64, buffer_needs: u64, image_needs: u64
     new_buffer: u64, delete_buffer: u64, buffer_address: u64, new_image: u64, delete_image: u64, new_view: u64, delete_view: u64
-    update_sets: u64, new_module: u64, free_module: u64, new_pipelines: u64, new_pipeline_cache: u64, pipeline_cache_data: u64
+    update_sets: u64, new_module: u64, free_module: u64, new_pipelines: u64, delete_pipeline: u64, new_pipeline_cache: u64, delete_pipeline_cache: u64, pipeline_cache_data: u64
     begin: u64, end: u64, submit: u64, wait_fences: u64, reset_fences: u64, wait_idle: u64, new_queries: u64, delete_queries: u64, query_results: u64
     reset_queries: u64, stamp: u64, bind_pipeline: u64, bind_sets: u64, push: u64, push_set: u64, dispatch: u64, dispatch_indirect: u64
     barrier: u64, fill: u64, copy: u64, clear: u64, copy_to_image: u64, copy_to_buffer: u64, blit: u64
@@ -42,7 +42,9 @@ priv fn load_calls(get: u64, dev: u64, has: Abilities) -> Calls needs { Call } f
         new_module: proc(get, dev, c"vkCreateShaderModule")?
         free_module: proc(get, dev, c"vkDestroyShaderModule")?
         new_pipelines: proc(get, dev, c"vkCreateComputePipelines")?
+        delete_pipeline: proc(get, dev, c"vkDestroyPipeline")?
         new_pipeline_cache: proc(get, dev, c"vkCreatePipelineCache")?
+        delete_pipeline_cache: proc(get, dev, c"vkDestroyPipelineCache")?
         pipeline_cache_data: proc(get, dev, c"vkGetPipelineCacheData")?
         begin: proc(get, dev, c"vkBeginCommandBuffer")?
         end: proc(get, dev, c"vkEndCommandBuffer")?

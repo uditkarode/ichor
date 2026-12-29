@@ -1,0 +1,332 @@
+"""Render a small scene without game assets and compare two builds on Mesa lavapipe.
+
+Run from each checkout with its own build/ichor and shaders, and slangc on PATH.
+    python3 tools/check_tracing.py /tmp/before
+    python3 tools/check_tracing.py /tmp/after --compare /tmp/before
+
+Use --rays for per-pass ray counts, or --bench 12 to time 12 warmed-up frames.
+Use --memory to measure peak Vulkan allocations, including host-visible
+buffers. It needs a C++17 compiler and the Vulkan development headers.
+Use --poison on the second run to fill fresh allocations with nonzero bytes.
+Use --validate to run with the Khronos validation layer and synchronization
+checks. Use --case to check other scenes, --clear to start without fog and
+--day to keep sunlight during the benchmark and ray counts.
+Use --extended for long histories, rain and changes of scale, --changes for
+abrupt and small lamp changes, --views for the renderer's debug
+views and --restart to check that replaying the same commands is deterministic.
+Use --runs 3 to repeat each test in three separate renderer processes.
+For the steady-light regression, use the same script from both checkouts.
+    check=/path/to/tools/check_tracing.py
+    opts="--mode steady --denoiser both --extended --changes --views --memory"
+    python3 "$check" /tmp/original $opts
+    python3 "$check" /tmp/candidate $opts --compare /tmp/original --restart --runs 3
+
+Use the same scene, frames, size, driver and denoisers on both runs. Cold
+shader compilation takes several minutes. CPU timings here do not predict
+frame rates on graphics cards.
+"""
+import argparse
+from itertools import product
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+
+
+def scene(folder, case):
+    """Matte surfaces, a metal box and mirror, and an area light."""
+    data = bytearray()
+    views, accessors, materials, nodes, meshes = [], [], [], [], []
+
+    def add(values, fmt, kind):
+        start = len(data)
+        for value in values:
+            data.extend(struct.pack("<" + fmt, *value))
+        views.append(dict(buffer=0, byteOffset=start, byteLength=len(data) - start))
+        accessors.append(dict(bufferView=len(views) - 1, componentType=5126 if fmt == "fff" else 5125,
+                              count=len(values), type=kind, min=list(map(min, zip(*values))),
+                              max=list(map(max, zip(*values)))))
+        return len(accessors) - 1
+
+    def box(center, size, color, rough=.6, metal=0, emission=None):
+        material = dict(pbrMetallicRoughness=dict(baseColorFactor=[*color, 1], metallicFactor=metal,
+                                                 roughnessFactor=rough))
+        if emission:
+            material.update(emissiveFactor=emission, extensions=dict(KHR_materials_emissive_strength=dict(emissiveStrength=10.)))
+        materials.append(material)
+        vertices, normals, indices = [], [], []
+        for axis in range(3):
+            for sign in (-1, 1):
+                normal = [0, 0, 0]
+                normal[axis] = sign
+                indices.extend((len(vertices) + i,) for i in [0, 1, 2, 2, 3, 0])
+                for x, y in [(-1, -1), (1, -1), (1, 1), (-1, 1)]:
+                    v = normal.copy()
+                    v[(axis + 1) % 3] = x
+                    v[(axis + 2) % 3] = y * sign
+                    vertices.append([p + c * r / 2 for p, c, r in zip(center, v, size)])
+                    normals.append(normal)
+        attributes = dict(POSITION=add(vertices, "fff", "VEC3"), NORMAL=add(normals, "fff", "VEC3"))
+        meshes.append(dict(primitives=[dict(attributes=attributes, indices=add(indices, "I", "SCALAR"),
+                                            material=len(materials) - 1)]))
+        nodes.append(dict(mesh=len(meshes) - 1, name=f"box{len(nodes)}"))
+
+    box((0, -.1, 0), (12, .2, 12), (.45, .44, .4))
+    box((0, 2, -3), (12, 4, .2), (.55, .53, .45))
+    box((-3, 2, 0), (.2, 4, 6), (.6, .12, .1))
+    box((3, 2, 0), (.2, 4, 6), (.1, .36, .15))
+    box((-.85, .65, 0), (1.2, 1.3, 1.2), (.08, .15, .65), .37)
+    box((1.05, 1, -1.2), (1, 2, 1), (.85, .76, .42), .07, 1)
+    box((.4, 2.95, .4), (1.6, .18, .9), (1, 1, 1), .5, 0, None if case == "unlit" else [1, .83, .5])
+    box((0, 1.4, -2.8), (.7, 1.6, .1), (.82, .83, .87), .04, 1)
+    if case in ("coat", "glass"):
+        # Clearcoat can reflect twice even without glass or water.
+        materials[-1]["extensions"] = dict(KHR_materials_clearcoat=dict(clearcoatFactor=1, clearcoatRoughnessFactor=.05))
+    if case == "glass":
+        # Solid glass with several small lights.
+        box((.85, 1.2, .5), (1.25, 2.4, .02), (.9, .92, .99), .02)
+        materials[-1]["extensions"] = dict(KHR_materials_transmission=dict(transmissionFactor=1))
+        box((-.5, 1.1, 1), (.55, 1.2, .4), (.6, .95, .85), .04)
+        materials[-1]["extensions"] = dict(KHR_materials_transmission=dict(transmissionFactor=1),
+                                           KHR_materials_volume=dict(thicknessFactor=.25, attenuationDistance=2))
+        for i in range(7):
+            box((.75 * (i - 3), 2.35, -2.5), (.08, .08, .08), (1, 1, 1), .5, 0, [.4, .6, 1])
+    if case in ("lamps", "many"):
+        # Exercise an uneven search range and the 32-lamp limit per cell.
+        for i in range(9 if case == "lamps" else 27):
+            box((.6 * (i % 9 - 4), 2.35, -2.5 + i // 9), (.08, .08, .08),
+                (1, 1, 1), .5, 0, [.4, .6, 1])
+    if case == "vessels":
+        # More solid glass objects than can have their caustics updated at once.
+        for i in range(9):
+            box((.54 * (i - 4), .34, 1.45), (.26, .68, .26), (.85, .95, 1), .03)
+            materials[-1]["extensions"] = dict(KHR_materials_transmission=dict(transmissionFactor=1),
+                                               KHR_materials_volume=dict(thicknessFactor=.2, attenuationDistance=2))
+    (folder / "scene.bin").write_bytes(data)
+    model = dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=list(range(len(nodes))))],
+                 meshes=meshes, nodes=nodes, materials=materials, buffers=[dict(uri="scene.bin", byteLength=len(data))],
+                 bufferViews=views, accessors=accessors)
+    (folder / "scene.gltf").write_text(json.dumps(model))
+
+
+def build_layer(folder):
+    layer = folder / "memory_layer"
+    layer.mkdir()
+    source = Path(__file__).with_name("trace_memory.cpp")
+    subprocess.run([os.environ.get("CXX", "c++"), "-std=c++17", "-fPIC", "-shared", "-O2",
+                    str(source), "-o", str(layer / "memory.so")], check=True)
+    manifest = dict(file_format_version="1.1.2",
+                    layer=dict(name="VK_LAYER_ICHOR_memory", type="GLOBAL", library_path="./memory.so",
+                               api_version="1.3.0", implementation_version="1", description="Ichor allocation counts"))
+    (layer / "memory.json").write_text(json.dumps(manifest))
+
+
+def driver_env(args, out):
+    driver = str(args.driver.resolve())
+    env = dict(os.environ, VK_DRIVER_FILES=driver, VK_ICD_FILENAMES=driver, LP_NUM_THREADS="1")
+    layers = []
+    if args.memory:
+        env.update(VK_ADD_LAYER_PATH=str(out.parent / "memory_layer"), ICHOR_TRACE_MEMORY=str(out / "memory.json"))
+        layers.append("VK_LAYER_ICHOR_memory")
+        if args.poison:
+            env["ICHOR_TRACE_POISON"] = "1"
+        else:
+            env.pop("ICHOR_TRACE_POISON", None)
+    if args.validate:
+        layers.append("VK_LAYER_KHRONOS_validation")
+        env.update(VK_LAYER_SETTINGS_PATH=str(out),
+                   VK_LAYER_ENABLES="VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT")
+        (out / "vk_layer_settings.txt").write_text(
+            f"khronos_validation.log_filename = {out / 'validation.log'}\n"
+            "khronos_validation.debug_action = VK_DBG_LAYER_ACTION_LOG_MSG\n"
+            "khronos_validation.report_flags = error\n")
+    if layers:
+        env["VK_INSTANCE_LAYERS"] = os.pathsep.join(layers)
+    return env
+
+
+def render(folder, mode, denoiser, args, run_number):
+    label = f"{mode}-{denoiser}" if args.denoiser == "both" else mode
+    original = label
+    if run_number > 1:
+        label += f"-run{run_number}"
+    out = folder / label
+    out.mkdir()
+    settings = {k: getattr(args, k) for k in ("case", "size", "detail", "clear", "day", "extended", "changes", "weather")}
+    settings.update(mode=mode, denoiser=denoiser)
+    (out / "settings.json").write_text(json.dumps(settings, indent=2) + "\n")
+    if args.compare and run_number == 1:
+        reference = args.compare / original
+        saved = reference / "settings.json"
+        if saved.exists():
+            expected = json.loads(saved.read_text())
+            expected.setdefault("weather", False)
+            different = [key for key in settings if settings[key] != expected[key]]
+            if different:
+                raise SystemExit(f"{label} differs from reference settings in {', '.join(different)}")
+        elif (reference / "run.txt").exists():
+            first = (reference / "run.txt").read_text().splitlines()[0]
+            if (first == "set fog=0") != args.clear:
+                raise SystemExit(f"{label} and its reference need the same --clear setting")
+    commands = []
+    frames = [("start", 1, ""), ("still", 7, ""), ("moved", 2, "go right=0.3"), ("night", 2, "set look=night")]
+    if args.clear:
+        frames[0] = ("start", 1, "set fog=0")
+    if args.day:
+        frames[3] = ("day", 2, "set sun.height=65 sun.heading=140")
+    if args.extended:
+        frames.extend([("settled", 28, ""), ("small", 3, "set upscale=1.5 fog=0"),
+                       ("rain", 4, "set upscale=2.5 rain=0.7 fog=0.01"),
+                       ("full", 4, "set upscale=1 rain=0 fog=0.0003")])
+    if args.changes:
+        # Reproject across sharp light changes, including an unlit frame.
+        frames.extend([("dim", 1, "set lamps=0.12 warmth=1"), ("off", 1, "set lamps=0"),
+                       ("on", 1, "set lamps=3 warmth=0"), ("after", 5, "set lamps=1"),
+                       # 6% triggers watch_lamps but stays below the full relight threshold.
+                       ("flicker", 1, "set lamps=1.06"), ("restored", 3, "set lamps=1")])
+    if args.weather:
+        frames.extend([("overcast", 1, "set clouds=0.5 wind=0"), ("calm", 4, ""),
+                       ("shift", 2, "go right=0.2"), ("breeze", 3, "set wind=10"),
+                       ("less", 1, "set clouds=0.49"), ("clear", 2, "set clouds=0"),
+                       ("overcast-again", 3, "set clouds=0.45 wind=0")])
+    shots = []
+    for repeat in range(3 if args.restart else 1):
+        prefix = f"repeat{repeat}-" if repeat else ""
+        if repeat:
+            commands.append("restart")
+        for name, steps, change in frames:
+            if change:
+                commands.append(change)
+            image = Path(label) / f"{prefix}{name}.png"
+            shots.append((image, Path(original) / f"{name}.png"))
+            path = json.dumps(str(folder / image), ensure_ascii=False)
+            commands.extend([f"step frames={steps}", f"shot out={path}"])
+    if args.views:
+        for view in ["input", "depth", "normal", "diffuse", "specular", "roughness", "motion", "copies", "reach"]:
+            image = Path(label) / f"{view}.png"
+            shots.append((image, Path(original) / image.name))
+            path = json.dumps(str(folder / image), ensure_ascii=False)
+            commands.append(f"shot view={view} out={path}")
+    if args.bench or args.rays:
+        commands.append("step frames=12")
+    if args.rays:
+        commands.append("stats rays=1 out=" + json.dumps(str(out / "stats.json"), ensure_ascii=False))
+    if args.bench:
+        commands.append(f"bench frames={args.bench}")
+    commands.append("quit")
+    script = out / "run.txt"
+    script.write_text("\n".join(commands) + "\n")
+    env = driver_env(args, out)
+    run = subprocess.run(["./build/ichor", "serve", f"name=trace{os.getpid()}", "people=0",
+                          f"scene={folder}/scene.gltf", f"light={mode}", f"size={args.size}", "upscale=1",
+                          f"denoiser={denoiser}", f"detail={args.detail}", "without=window", f"run={script}"], env=env,
+                         stdout=subprocess.PIPE, text=True)
+    if run.returncode:
+        (out / "responses.log").write_text(run.stdout)
+        missing = next((p.name for p, _ in shots if not (folder / p).exists()), None)
+        where = f"before {missing}" if missing else "after the last screenshot"
+        print(f"{label} stopped {where}. See {script} and {out / 'responses.log'}", flush=True)
+        run.check_returncode()
+    if args.validate:
+        log = out / "validation.log"
+        if not log.exists():
+            raise RuntimeError("Missing validation log. Check that VK_LAYER_KHRONOS_validation is installed")
+        if log.stat().st_size:
+            raise RuntimeError(f"Vulkan validation reported errors in {log}")
+    if args.memory:
+        memory = json.loads((out / "memory.json").read_text())
+        if not memory["allocations"]:
+            raise RuntimeError("No Vulkan allocations reported")
+        print(f"{label} peak {memory['peak_bytes']:,} bytes, {memory['device_waits']} device waits, "
+              f"{memory['image_clears']} image clears, {memory['buffer_fills']} buffer fills, "
+              f"{memory['live_at_close']} allocations live at close")
+        if args.poison:
+            print(f"{memory['poisoned']} of {memory['allocations']} allocations filled with nonzero bytes")
+            if not memory["poisoned"]:
+                raise RuntimeError("No host-visible coherent memory could be filled")
+        if args.validate and memory["live_at_close"]:
+            raise RuntimeError("Vulkan device memory leaked at shutdown")
+    for line in run.stdout.splitlines():
+        response = json.loads(line)
+        if not response.get("ok"):
+            raise RuntimeError(line)
+        if "median_ms" in response:
+            (out / "bench.json").write_text(json.dumps(response, indent=2) + "\n")
+            print(f"{label} on the CPU, {args.bench} frames at {args.size}, median {response['median_ms']} ms")
+    if args.bench and not (out / "bench.json").exists():
+        raise RuntimeError("No benchmark results returned")
+    if args.rays:
+        stats = json.loads((out / "stats.json").read_text())
+        counts = {step["step"]: step["rays"] for step in stats["steps"] if "rays" in step}
+        if not counts.get("see"):
+            raise RuntimeError(f"No primary rays reported in {out}")
+        print(f"{label} on {stats['card']} with {stats['lamps']} lamps, {sum(counts.values())} rays per frame", counts)
+    return shots
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("out", type=Path, help="new output folder")
+    parser.add_argument("--compare", type=Path, help="previous run on the same driver")
+    drivers = sorted(Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json"))
+    parser.add_argument("--driver", type=Path, default=drivers[0] if drivers else None)
+    parser.add_argument("--case", choices=["room", "glass", "coat", "unlit", "lamps", "many", "vessels"], default="room")
+    parser.add_argument("--mode", choices=["steady", "paths"], help="only run one lighting mode")
+    parser.add_argument("--size", default="160x96", help="output and initial trace size (WIDTHxHEIGHT)")
+    parser.add_argument("--denoiser", choices=["own", "learned", "both"], default="own")
+    parser.add_argument("--detail", choices=["low", "high"], default="high")
+    parser.add_argument("--runs", type=int, default=1, help="independent renderer processes per configuration")
+    parser.add_argument("--extended", action="store_true")
+    parser.add_argument("--changes", action="store_true", help="vary lamp brightness and warmth")
+    parser.add_argument("--clear", action="store_true", help="start without fog")
+    parser.add_argument("--day", action="store_true", help="rotate the sun instead of switching to night")
+    parser.add_argument("--weather", action="store_true", help="vary cloud cover, wind and camera position")
+    parser.add_argument("--memory", action="store_true", help="measure Vulkan allocations and device waits")
+    parser.add_argument("--poison", action="store_true", help="prefill fresh coherent memory (implies --memory)")
+    parser.add_argument("--validate", action="store_true", help="enable Vulkan synchronization validation")
+    parser.add_argument("--views", action="store_true")
+    parser.add_argument("--restart", action="store_true", help="replay the sequence twice and compare both to the first run")
+    measure = parser.add_mutually_exclusive_group()
+    measure.add_argument("--rays", action="store_true")
+    measure.add_argument("--bench", type=int, metavar="FRAMES", help="time full frames and individual passes")
+    args = parser.parse_args()
+    if args.poison:
+        args.memory = True
+    if args.driver is None or not args.driver.is_file():
+        parser.error("pass --driver with the path to the lavapipe Vulkan ICD")
+    if args.bench is not None and args.bench <= 0:
+        parser.error("--bench needs a positive frame count")
+    if args.runs < 1:
+        parser.error("--runs needs a positive process count")
+    folder = args.out.resolve()
+    folder.mkdir(parents=True)
+    if args.memory:
+        build_layer(folder)
+    scene(folder, args.case)
+    count = 0
+    different = []
+    modes = [args.mode] if args.mode else ("paths", "steady")
+    denoisers = ("own", "learned") if args.denoiser == "both" else [args.denoiser]
+    for run_number, mode, denoiser in product(range(1, args.runs + 1), modes, denoisers):
+        for path, original in render(folder, mode, denoiser, args, run_number):
+            count += 1
+            image = (folder / path).read_bytes()
+            if not image.startswith(b"\x89PNG\r\n\x1a\n"):
+                raise ValueError(path)
+            if path != original:
+                if image != (folder / original).read_bytes():
+                    different.append(str(path))
+            elif args.compare and image != (args.compare / path).read_bytes():
+                different.append(str(path))
+    if different:
+        raise SystemExit("PNG files differ: " + ", ".join(different))
+    print(f"All {count} PNG files match." if args.compare else f"Rendered {count} images in {folder}.")
+    if args.restart:
+        print("Replayed both restarts with identical images.")
+    if args.runs > 1:
+        print(f"Identical images across {args.runs} renderer processes per configuration.")
+
+
+if __name__ == "__main__":
+    main()

@@ -42,19 +42,26 @@ float3 develop(FRAME, float3 c) { return film(F, c / float3(F.state[0].white) * 
 #define VIEW_REACH 8u
 #define VIEW_AVERAGE 9u
 
+// Only an external upscaler gets the light of bright lamps separately.
+float3 input_light(FRAME, uint2 at) {
+    float3 c = tex_read(F.color, at).rgb;
+    if (F.denoiser != DENOISER_OWN) c += tex_read(F.shine, at).rgb;
+    return c;
+}
+
 // Shows something the picture is made of, `push.a`, in its place.
 KERNEL(show_view) {
     float2 uv = (float2(px) + 0.5f) / F.size_out;
     uint2 at = min(uint2(uv * F.size), uint2(F.size) - 1u);
     float3 c = float3(0.0f);
-    if (push.a == VIEW_INPUT) c = develop(F, tex_read(F.color, at).rgb + tex_read(F.shine, at).rgb);
+    if (push.a == VIEW_INPUT) c = develop(F, input_light(F, at));
     if (push.a == VIEW_DEPTH) c = float3(saturate(log2(max(F.near / max(tex_read(F.depth, at).x, 1e-6f), 0.1f)) * 0.1f + 0.3f));
     if (push.a == VIEW_NORMAL) c = tex_read(F.normal, at).xyz * 0.5f + 0.5f;
     if (push.a == VIEW_DIFFUSE) c = sqrt(tex_read(F.diffuse, at).rgb);
     if (push.a == VIEW_SPECULAR) c = sqrt(tex_read(F.specular, at).rgb);
     if (push.a == VIEW_ROUGHNESS) c = float3(tex_read(F.roughness, at).x);
     if (push.a == VIEW_MOTION) c = float3(abs(tex_read(F.motion, at).xy) * F.size * 0.1f, 0.0f);
-    if (push.a == VIEW_COPIES) c = float3(tex_read(F.copies, at).x);
+    if (push.a == VIEW_COPIES && F.steady_light == 0u) c = float3(tex_read(F.copies, at).x);
     if (push.a == VIEW_REACH) c = float3(saturate(log2(max(tex_read(F.specular_distance, at).x, 0.01f)) * 0.08f + 0.5f));
     if (push.a == VIEW_AVERAGE) { float4 sum = tex_read(F.accumulated, px); c = develop(F, sum.rgb / max(sum.a, 1.0f)); }
     tex_write(F.display_out, px, float4(saturate(c), 1.0f));
@@ -66,7 +73,7 @@ KERNEL(add_input) {
     uint2 at = min(uint2((float2(px) + 0.5f) / F.size_out * F.size), uint2(F.size) - 1u);
     float4 before = F.sample_index == 0u ? float4(0.0f) : tex_read(F.accumulated, px);
     float4 fog = tex_read(F.overlay, at);
-    float3 now = push.a == 1u ? tex_read(F.linear, px).rgb : (tex_read(F.color, at).rgb + tex_read(F.shine, at).rgb) * (1.0f - fog.a) + fog.rgb;
+    float3 now = push.a == 1u ? tex_read(F.linear, px).rgb : input_light(F, at) * (1.0f - fog.a) + fog.rgb;
     tex_write(F.accumulated, px, before + float4(now + tex_read(F.glare, at).rgb, 1.0f));
 }
 

@@ -6,8 +6,18 @@
 KERNEL(note_input) {
     uint at = pixel_index(F, px), to = at * NOTE_WORDS;
     Pixel x = F.pixels[at];
-    float4 light = tex_read(F.light_new, px), sun = tex_read(F.sun_new, px), base = tex_read(F.base, px), fog = tex_read(F.overlay, px);
-    Path way = F.paths[at];
+    float4 base = tex_read(F.base, px), fog = tex_read(F.overlay, px);
+    float4 light = float4(0.0f), sun = float4(0.0f);
+    // In steady light the old path held just the strongest lamp in p, with a zero tag.
+    Path way;
+    if (F.steady_light != 0u) {
+        way.p = F.lamp_totals[at].strongest;
+        way.tag = 0u;
+    } else {
+        way = F.paths[at];
+        light = tex_read(F.light_new, px);
+        sun = tex_read(F.sun_new, px);
+    }
     float3 d = (way.tag & PATH_SKY) != 0u ? float3(way.p) : normalize(float3(way.p) - float3(x.p) + 1e-6f);
     Past past = find_past(F, px, x);
     F.notes[to] = pack_half2(light.xy);

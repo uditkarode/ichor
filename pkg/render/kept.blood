@@ -47,10 +47,12 @@ priv fn structures_of(dev: ichor.gpu.Device, geometries: [ichor.gpu.TriangleGeom
     let new: Vec<ichor.gpu.TriangleGeometry> = []
     let new_parts: Vec<u32> = []
     let new_numbers: Vec<u64> = []
+    let pending: Set<u64> = Set.new()
     let at: u64 = 0
     for i in 0..parts.len() {
         let end = at + parts[i].to_u64()
-        if had.structures.lookup(numbers[i]) is .Some(a) { kept.structures.insert(numbers[i], a) } else if !new_numbers.contains(numbers[i]) {
+        if had.structures.lookup(numbers[i]) is .Some(a) { kept.structures.insert(numbers[i], a) } else if !pending.contains(numbers[i]) {
+            pending.insert(numbers[i])
             for g in geometries[at..end] { new.push(g) }
             new_parts.push(parts[i])
             new_numbers.push(numbers[i])
@@ -66,7 +68,7 @@ priv fn structures_of(dev: ichor.gpu.Device, geometries: [ichor.gpu.TriangleGeom
 
 /// Gives back what the graphics card holds for a world, apart from what `next` took over.
 fn World.free(w: World, dev: ichor.gpu.Device, next: Kept) needs { ichor.gpu.Gpu } {
-    for b in [w.positions, w.vertices, w.indices, w.instances, w.materials, w.textures, w.light_refs, w.lights, w.facets, w.first_facet, w.aliases, w.lamps, w.lamp_parts, w.placements, w.groups, w.before, w.waiting, w.bent, w.bones, w.blown, w.cloth.places, w.positions_before, w.vessel_words, w.room] {
+    for b in [w.positions, w.vertices, w.indices, w.instances, w.materials, w.textures, w.light_refs, w.lights, w.facets, w.first_facet, w.aliases, w.lamps, w.lamp_spots, w.lamp_parts, w.placements, w.groups, w.before, w.waiting, w.bent, w.bones, w.blown, w.cloth.places, w.positions_before, w.vessel_words, w.room] {
         ichor.gpu.Gpu.free_buffer(dev, b)
     }
     for b in w.glowing.buffers() { ichor.gpu.Gpu.free_buffer(dev, b) }
@@ -75,6 +77,8 @@ fn World.free(w: World, dev: ichor.gpu.Device, next: Kept) needs { ichor.gpu.Gpu
     for l in w.levels { for a in l.meshes { ichor.gpu.Gpu.free_accel(dev, a) } }
     for l in w.leafy { ichor.gpu.Gpu.free_accel(dev, l.mesh) }
     ichor.gpu.Gpu.free_texture(dev, w.edges_texture)
+    // The maps made for this land are separate from the shared file textures.
+    if w.land is .Some(land) { for t in land.textures { ichor.gpu.Gpu.free_texture(dev, t) } }
     for (key, t) in w.kept.pictures.entries() { if next.pictures.lookup(key) is .None { ichor.gpu.Gpu.free_texture(dev, t) } }
     for (key, t) in w.kept.stones.entries() { if next.stones.lookup(key) is .None { ichor.gpu.Gpu.free_texture(dev, t) } }
     for (key, a) in w.kept.structures.entries() { if next.structures.lookup(key) is .None { ichor.gpu.Gpu.free_accel(dev, a) } }

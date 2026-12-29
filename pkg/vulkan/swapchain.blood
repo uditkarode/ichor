@@ -136,10 +136,13 @@ priv fn shows_windows(mut d: Desk, get: u64) -> bool needs { Sys, Call, std.Unsa
 /// the program.
 fn State.open_chain(s: State, mut d: Desk, state: u64, display: u64, window: u64) -> u64 needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
     let what = "the window"
+    let ready = false
+    let delete_surface = proc(s.get, s.instance, c"vkDestroySurfaceKHR")?
     let out = d.result()
     let (make, kind) = if std.os.target() is .Windows { (c"vkCreateWin32SurfaceKHR", 1000009000u32) } else { (c"vkCreateWaylandSurfaceKHR", 1000006000u32) }
     check(Call.c4(proc(s.get, s.instance, make)?, s.instance, d.put(SurfaceInfo { kind, display, surface: window }), 0, out), what)?
     let surface: u64 = load(out)
+    defer { if !ready { let _ = Call.c3(delete_surface, s.instance, surface, 0) } }
     let _ = Call.c4(proc(s.get, s.instance, c"vkGetPhysicalDeviceSurfaceSupportKHR")?, s.physical, s.family.to_u64(), surface, out)
     let (formats, format_count) = listing(mut d, proc(s.get, s.instance, c"vkGetPhysicalDeviceSurfaceFormatsKHR")?, s.physical, .Some(surface), 8)
     // BGRA8 with the colors of sRGB, as the pictures are.
@@ -164,22 +167,32 @@ fn State.open_chain(s: State, mut d: Desk, state: u64, display: u64, window: u64
         delete_fence: proc(get, s.device, c"vkDestroyFence")?
         new_semaphore: proc(get, s.device, c"vkCreateSemaphore")?
         delete_semaphore: proc(get, s.device, c"vkDestroySemaphore")?
-        delete_surface: proc(s.get, s.instance, c"vkDestroySurfaceKHR")?
+        delete_surface
         delete_pool: proc(get, s.device, c"vkDestroyCommandPool")?
         wait: proc_if(s.has.pacing, get, s.device, c"vkWaitForPresentKHR")?
     }
     check(Call.c4(proc(get, s.device, c"vkCreateCommandPool")?, s.device, d.put(CommandPoolInfo { family: s.family }), 0, out), what)?
     let pool: u64 = load(out)
+    defer { if !ready { let _ = Call.c3(calls.delete_pool, s.device, pool, 0) } }
     let allocate = proc(get, s.device, c"vkAllocateCommandBuffers")?
     let c = Chain { state, calls, surface, count, pool, slots: Sys.allocate(MOST_PICTURES, std.mem.size_of<Slot>()) }
+    let made = 0u64
+    defer {
+        if !ready {
+            for i in 0..made { let _ = Call.c3(calls.delete_fence, s.device, load<Slot>(slot_at(c, i)).sent, 0) }
+            Sys.free(c.slots)
+        }
+    }
     for i in 0..MOST_PICTURES {
         check(Call.c3(allocate, s.device, d.put(CommandsInfo { pool, count: 1 }), out), what)?
         let commands: u64 = load(out)
         // Open, as if the commands had run.
         check(Call.c4(calls.new_fence, s.device, d.put(FenceInfo { flags: 1 }), 0, out), what)?
         store(slot_at(c, i), Slot { commands, sent: load(out) })
+        made += 1
     }
-    record(c)
+    ready = true
+    s.life.keep(.Window, c)
 }
 
 /// Ends the swapchain and what belongs to its images.
@@ -209,12 +222,19 @@ priv fn State.new_chain(s: State, mut d: Desk, mut c: Chain, width: u32, height:
     c.width = width
     c.height = height
     c.worn = false
-    let _ = Call.c4(c.calls.new_fence, s.device, d.put(FenceInfo {}), 0, out)
+    c.freed = 0
+    if Call.c4(c.calls.new_fence, s.device, d.put(FenceInfo {}), 0, out) < 0 {
+        s.drop_chain(mut c)
+        return false
+    }
     c.freed = load(out)
     let (images, n) = listing(mut d, c.calls.images, s.device, .Some(c.swapchain), 8)
     assert n.to_u64() <= MOST_PICTURES
     for i in 0..n.to_u64() {
-        let _ = Call.c4(c.calls.new_semaphore, s.device, d.put(SemaphoreInfo {}), 0, out)
+        if Call.c4(c.calls.new_semaphore, s.device, d.put(SemaphoreInfo {}), 0, out) < 0 {
+            s.drop_chain(mut c)
+            return false
+        }
         let x: Slot = load(slot_at(c, i))
         store(slot_at(c, i), Slot { image: load(images + i * 8), filled: load(out), ..x })
     }
@@ -298,6 +318,9 @@ priv fn State.put_up(s: State, mut c: Chain, t: ichor.gpu.Texture, size: (u32, u
     let _ = Call.c1(s.calls.end, x.commands)
     let filled = d.put(x.filled)
     let _ = Call.c4(s.calls.submit, s.queue, 1, d.put(SubmitInfo { commands: d.put(x.commands), signal_count: 1, signals: filled }), x.sent)
+    let moving: Moving = load(s.moving)
+    moving.busy = 1
+    store(s.moving, moving)
     c.last += 1
     c.of_frame += 1
     c.picture = t
@@ -352,12 +375,15 @@ priv fn State.frame_seconds(s: State) -> f64 needs { std.Unsafe } {
 }
 
 fn close_chain(at: u64) needs { Sys, Call, std.Unsafe } {
+    let s: State = load(load<Chain>(at).state)
+    s.release(at)
+}
+
+fn State.drop_window(s: State, at: u64) needs { Sys, Call, std.Unsafe } {
     let c: Chain = load(at)
-    let s: State = load(c.state)
     s.drop_chain(mut c)
     for i in 0..MOST_PICTURES { let _ = Call.c3(c.calls.delete_fence, s.device, load<Slot>(slot_at(c, i)).sent, 0) }
     let _ = Call.c3(c.calls.delete_pool, s.device, c.pool, 0)
     let _ = Call.c3(c.calls.delete_surface, s.instance, c.surface, 0)
     Sys.free(c.slots)
-    Sys.free(at)
 }

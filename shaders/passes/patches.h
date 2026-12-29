@@ -35,13 +35,12 @@ void patch_add_apart(FRAME, uint at, float3 rest, bool lit, bool arrives, float 
     float3 c = rest * F.state[0].exposure;
     c *= min(PATCH_BRIGHTEST / max(luminance(c), 1e-9f), 1.0f);
     uint3 a = uint3(c * PATCH_UNIT + up);
-    atomic_add(F.patch_sums[at].r, a.x);
-    atomic_add(F.patch_sums[at].g, a.y);
-    atomic_add(F.patch_sums[at].b, a.z);
-    atomic_add(F.patch_sums[at].count, 1u);
+    atomic_add(F.patch_spot_sums[at].r, a.x);
+    atomic_add(F.patch_spot_sums[at].g, a.y);
+    atomic_add(F.patch_spot_sums[at].b, a.z);
     if (!lit) return;
-    atomic_add(F.patch_sums[at].around, 1u);
-    if (arrives) atomic_add(F.patch_sums[at].open, 1u);
+    atomic_add(F.patch_spot_sums[at].around, 1u);
+    if (arrives) atomic_add(F.patch_spot_sums[at].open, 1u);
 }
 
 // One of four pixels sends a ray. In cells that have plenty, one of sixteen.
@@ -59,8 +58,8 @@ KERNEL(patch_trace) {
     if ((flags & MATERIAL_PASSES) != 0u && random(rng) < 0.5f) ng = -ng;
     bool moves = (flags & PIXEL_MOVED) != 0u;
     // Some of the rays are for what is seen in mirrors.
-    Pane w = F.panes[pixel_index(F, from_)];
-    if ((w.tag & 0xffffu) == (F.frame & 0xffffu) && random(rng) < PATCH_MIRRORED) {
+    if ((F.through[pixel_index(F, from_)] & HAS_PANE) != 0u && random(rng) < PATCH_MIRRORED) {
+        Pane w = F.panes[pixel_index(F, from_)];
         Hit m;
         float3 to = unpack_direction(w.dir);
         if (!trace_bounce(F, w.p, to, m)) return;
@@ -106,7 +105,7 @@ KERNEL(patch_trace) {
     float up = random(rng);
     // Larger cells stand in for smaller ones that are new.
     for (int k = 3; k >= 0; k = k == 1 ? 0 : k - 2) {
-        uint one = k == 0 ? at : patch_claim(F, p, ng, level + k), other = one + F.patch_count;
+        uint one = k == 0 ? at : patch_claim(F, p, ng, level + k);
         if (one == NO_HIT) continue;
         if (k > 0) atomic_add(F.patch_sums[one].count, 1u);
         // It stays with one normal and one place, so that its light rests on curved surfaces too.
@@ -114,7 +113,7 @@ KERNEL(patch_trace) {
         patch_add(F, one, light, dir, ng, open, up);
         if (apart) {
             if (F.patches_apart[one].count == 0u) F.patches_apart[one].p = patch_middle(F, p, ng, level + k);
-            patch_add_apart(F, other, rest, spot != NO_HIT, arrives, up);
+            patch_add_apart(F, one, rest, spot != NO_HIT, arrives, up);
         }
         if (k == 0) break;
     }
@@ -153,38 +152,49 @@ void patch_average(FRAME, INOUT(Patch) c, INOUT(uint) have, PatchSum s, uint mos
     c.taken += s.count;
 }
 
+PatchSpotSum no_spot_sum() {
+    PatchSpotSum s;
+    s.r = s.g = s.b = s.around = s.open = 0u;
+    return s;
+}
+
 // Adds up the spots at a cell, takes the share of their light that arrives, and adds what comes by more than one bounce.
-void resolve_apart(FRAME, uint at, uint age) {
-    uint other = at + F.patch_count;
+void resolve_apart(FRAME, uint at, uint age, uint normal, uint count) {
+    if (!lamps_apart(F)) {
+        if (F.patches_apart[at].count != 0u) {
+            F.patches_apart[at].count = 0u;
+            F.patch_spots[at].count = 0u;
+        }
+        return;
+    }
+    if (count == 0u && F.patches_apart[at].count == 0u) return;
     PatchApart a = F.patches_apart[at];
-    PatchSum s = F.patch_sums[other];
-    if (a.count == 0u && s.count == 0u) return;
-    if (s.count > 0u) F.patch_sums[other] = no_patch_sum();
     // Another lamp has other spots.
     if (F.relight != 0u || age > PATCH_STALE || F.patch_keys[at] == 0u || apart_anew(F) || F.changes[0].arrived > 0u) a.count = 0u;
-    if (!lamps_apart(F)) a.count = s.count = 0u;
     float3 rest = float3(a.rest) * apart_left(F);
-    if (s.count > 0u) {
-        a.count = min(a.count + s.count, min(PATCH_APART + F.changes[0].calm * PATCH_CALMS, PATCH_LONGEST));
-        float w = min(float(s.count) / float(a.count), 1.0f);
-        rest = rest * (1.0f - w) + float3(float(s.r), float(s.g), float(s.b)) * (w / (PATCH_UNIT * float(s.count) * max(F.state[0].exposure, 1e-9f)));
+    if (count > 0u) {
+        PatchSpotSum s = F.patch_spot_sums[at];
+        F.patch_spot_sums[at] = no_spot_sum();
+        a.count = min(a.count + count, min(PATCH_APART + F.changes[0].calm * PATCH_CALMS, PATCH_LONGEST));
+        float w = min(float(count) / float(a.count), 1.0f);
+        rest = rest * (1.0f - w) + float3(float(s.r), float(s.g), float(s.b)) * (w / (PATCH_UNIT * float(count) * max(F.state[0].exposure, 1e-9f)));
         a.share = a.share * (1.0f - w) + (s.around > 0u ? float(s.open) / float(s.around) : 0.0f) * w;
     }
     a.rest = rest;
     F.patches_apart[at] = a;
-    Patch c;
-    c.n = F.patches[at].n;
+    if (a.count == 0u) {
+        F.patch_spots[at].count = 0u;
+        return;
+    }
+    PatchSpot c;
     c.count = a.count;
-    c.taken = 0u;
-    c.open = c.quick = c.middle = c.spread = 0.0f;
-    c.shown = 1.0f;
-    float3 n = unpack_direction(c.n), light = float3(0.0f), way = float3(0.0f);
+    float3 n = unpack_direction(normal), light = float3(0.0f), way = float3(0.0f);
     float around = 0.0f;
-    if (a.count > 0u && a.share > 0.0f) {
+    if (a.share > 0.0f) {
         for (uint i = 0u; i < F.spot_count; i++) {
             float3 dir;
             float facing;
-            float3 e = light_of_spot(F.spots[i], a.p, n, dir, facing);
+            float3 e = light_of_spot(spot_at(F, i), a.p, n, dir, facing);
             float w = luminance(e) * min(1.0f / max(facing, 1e-3f), 6.0f);
             light += e;
             way += dir * w;
@@ -196,7 +206,7 @@ void resolve_apart(FRAME, uint at, uint age) {
     c.light = light * a.share + rest;
     c.way = (way * a.share + n * even_) * 3.0f;
     c.around = around * a.share + 2.0f * even_;
-    F.patches[other] = c;
+    F.patch_spots[at] = c;
 }
 
 KERNEL_LINE(patch_resolve) {
@@ -224,17 +234,32 @@ KERNEL_LINE(patch_resolve) {
     float bright = luminance(float3(c.light)), ease = age > PATCH_STALE ? 1.0f : clamp(PATCH_SETTLED / float(max(have, 1u)), 1.0f / PATCH_EASES, 1.0f);
     c.shown = bright > 0.0f ? mix(shown, bright, ease) / bright : 1.0f;
     c.count = min(have, 0xffffu) | (age << 16);
-    F.patches[at] = c;
+    // A patch without new rays changes only its age and the light it shows.
+    if (s.count == 0u) {
+        F.patches[at].count = c.count;
+        F.patches[at].shown = c.shown;
+    } else F.patches[at] = c;
 
-    resolve_apart(F, at, age);
+    if (has_apart_tables(F)) resolve_apart(F, at, age, c.n, s.count);
 }
 
 KERNEL_LINE(clear_patches) {
     F.patch_keys[px.x] = 0u;
-    for (uint i = 0u; i < 2u; i++) {
-        uint at = px.x + i * F.patch_count;
-        F.patch_sums[at] = no_patch_sum();
-        F.patches[at].count = F.patches[at].taken = 0u;
+    F.patch_sums[px.x] = no_patch_sum();
+    // The first average uses the old luminance to estimate the spread, and
+    // multiplying undefined floats by zero does not necessarily give zero.
+    Patch p;
+    p.light = p.way = float3(0.0f);
+    p.count = p.taken = p.n = 0u;
+    p.open = p.around = p.quick = p.middle = p.spread = p.shown = 0.0f;
+    F.patches[px.x] = p;
+    if (has_apart_tables(F)) {
+        F.patch_spot_sums[px.x] = no_spot_sum();
+        F.patch_spots[px.x].count = 0u;
+        PatchApart a;
+        a.p = a.rest = float3(0.0f);
+        a.share = 0.0f;
+        a.count = 0u;
+        F.patches_apart[px.x] = a;
     }
-    F.patches_apart[px.x].count = 0u;
 }

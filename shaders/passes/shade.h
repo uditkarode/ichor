@@ -29,7 +29,7 @@ KERNEL_HOLES(find_sun) {
                 Hit h;
                 h.instance = first.instance;
                 h.primitive = first.primitive;
-                h.bary = float3(first.bary_t).xy;
+                h.bary = first.bary;
                 from_ += hit_lift(F, h);
             }
             if (hair) from_ += d * hair_depth(unpack_color(x.f0).rgb, random(rng));
@@ -283,7 +283,7 @@ KERNEL_HOLES(shade) {
         else {
             light = max(unpack_signed_light(F.paths[at].color), float3(0.0f));
             Pixel y = F.surfaces[at];
-            if ((pixel_flags(y) & PIXEL_HELD) != 0u) light *= min(pixel_white(F, x, v) / pixel_white(F, y, normalize(F.camera_position - float3(y.p))), float3(WHITER_MOST));
+            if ((pixel_flags(y) & PIXEL_HELD) != 0u) light *= min(pixel_white(F, x, v) / float3(F.path_points[at].white), float3(WHITER_MOST));
             if ((pixel_flags(x) & MATERIAL_HAIR) != 0u) light = paths_on_hair(F, px, x);
             else if (F.denoiser != DENOISER_OWN) light = paths_without_specks(F, px, x, light);
             if (F.denoiser == DENOISER_METALFX && (pixel_flags(x) & PIXEL_MOVED) != 0u) light = paths_on_mover(F, px, x, light);
@@ -347,7 +347,7 @@ KERNEL_HOLES(shade) {
                 else {
                     a.rgb = a.rgb * dark + saturate(direct * PI / whole) * through * (around * (1.0f - dark));
                     // Full sun has no noise, and as long as all other light is weak beside it, there is nothing to clean.
-                    if (full && luminance(direct * through) > 4.0f * luminance(paths * through + color)) tex_write(F.settled_out, px, float4(1.0f));
+                    if (F.denoiser == DENOISER_METALFX && full && luminance(direct * through) > 4.0f * luminance(paths * through + color)) tex_write(F.settled_out, px, float4(1.0f));
                 }
                 // What a mirror shows is about as bright as the shade, whether the sun is on it or not.
                 float mirror = max(smoothstep(0.45f, 0.2f, pixel_roughness(x)), smoothstep(0.3f, 1.0f, dark)), least = dark * saturate(max3(b.rgb) * 4.0f - 0.3f);
@@ -360,11 +360,10 @@ KERNEL_HOLES(shade) {
     if (F.steady_light != 0u) tex_write(F.sunlit_out, px, float4(sunlit));
     color = min(finite_or_zero(color), float3(60000.0f));
     if (F.steady_light != 0u && F.denoiser != DENOISER_METALFX) {
-        if (luminance(image) > 0.5f * luminance(color)) tex_write(F.motion_lit_out, px, float4(tex_read(F.shine_motion, px).xy, 0.0f, 0.0f));
+        if (F.denoiser == DENOISER_DLSS && luminance(image) > 0.5f * luminance(color)) tex_write(F.motion_lit_out, px, float4(tex_read(F.shine_motion, px).xy, 0.0f, 0.0f));
         // What enlarges the picture gets it with the fog in front.
         float4 fog = tex_read(F.overlay, px);
         color = color * (1.0f - fog.a) + fog.rgb;
-        if (F.denoiser == DENOISER_OWN) tex_write(F.clean_out, px, float4(color, 1.0f));
     } else if (F.denoiser == DENOISER_OWN) {
         float3 through = unpack_color(F.through[at]).rgb;
         tex_write(F.light_new_out, px, float4(finite_or_zero(paths * through / light_color(F, px)), given));

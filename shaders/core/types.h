@@ -123,19 +123,12 @@ struct LampCell {
     uint place;
     // The chance to pick any lamp of the scene, by power.
     float rest;
-    // The lamp, and how often its light arrived in the last byte.
-    uint lamps[32];
-    // The sum of the chances up to each lamp, the rest first.
-    float upto[32];
-    // How often a ray looked for the lamp since the last time, and how often it arrived in the upper half.
-    uint tried[32];
-    // Whether a ray found a lamp that was crossed out.
+    // In steady light, whether a ray found a lamp that was crossed out.
+    // In paths, the revision of the lamps if this distribution can be reused.
     uint found;
-    // The sum of the chances of the first ones in `lamps`, which are apart: see `core/changes.h`.
+    // The sum of the chances of the first ones in cell_lamps, which are apart: see core/changes.h.
     float apart;
 };
-// A bit for each lamp that no ray from a cell ever found.
-#define HIDDEN_WORDS 64u
 
 // What a frame keeps of a lamp for the next one: where it is, which way it faces and how strong it is, the same for when its last
 // change began, and the frame of that. `apart` is zero, or one more than its place in `LampChanges::apart_of`, with
@@ -157,7 +150,14 @@ struct LampChange {
 // were in the last frame, or not turned as they were, and `arrived` those that were somewhere else entirely, or off. `calm` is for how
 // many frames none did any of that. `apart` counts the lamps in `apart_of`, which has one more than the number of each or zero, and
 // `apart_now` and `apart_before` add up how strong those are and were, in units of `APART_UNIT`.
-struct LampChanges { uint count, recent, moving, arrived, calm, apart, apart_now, apart_before; LampChange of[CHANGES_MOST]; uint apart_of[APART_MOST]; };
+struct LampChanges {
+    uint count, recent, moving, arrived, calm, apart, apart_now, apart_before;
+    LampChange of[CHANGES_MOST];
+    uint apart_of[APART_MOST];
+    // Changes to the exact inputs of weigh_lamps, even ones too small to
+    // warrant throwing out the lighting history. Cells can span many frames.
+    uint revision;
+};
 
 // What cleans the picture of a frame, in `denoiser`.
 #define DENOISER_METALFX 0u
@@ -226,7 +226,16 @@ struct Ray { float3 origin; float3 dir; float t_min; float t_max; };
 struct Hit { uint instance; uint primitive; float2 bary; float t; };
 
 // What a camera ray meets first. `instance` is NO_HIT for the sky.
-struct Seen { uint instance, primitive; packed_float3 bary_t; };
+struct Seen { uint instance, primitive; packed_float2 bary; float t; };
+
+// Camera-relative positions for repeated taps of the denoisers. LitPoint
+// leaves Seen.instance for the rain. FilterSurface fits in a single Pane.
+struct LitPoint { uint instance; packed_float3 p; uint ng; };
+// Similarly, reuse_before saves the exact reflectance for every neighbor
+// and for shade. instance remains intact for the rain in either mode.
+// history first holds the chosen pixel, then whether the filter must start over.
+struct PathPoint { uint instance; packed_float3 white; uint history; };
+struct FilterSurface { packed_float3 p; float t; packed_float3 n; float narrow; };
 
 // What one frame leaves for the next.
 struct State {
@@ -300,26 +309,33 @@ struct Reservoir {
 // the logarithm of `light_pdf` in 11.
 struct Path { packed_float3 p; uint n; uint light; uint color; float weight; uint tag; };
 
+// Steady light keeps the unoccluded contributions of the strongest lamp and the rest.
+struct LampTotals { packed_float3 strongest, others; };
+
 // What a path of one pixel is worth at its partner. `light` is packed.
 struct Shift { uint light; float jacobian; };
+// The path at this pixel and at each partner. Each displacement fits in two
+// signed bytes since the largest pairing table is 254 across.
+#define PAIRS 2
+struct Sharing { uint light, offsets; Shift to[PAIRS]; };
 
 // What the rays of a frame bring to a cell of the fog.
 struct FogSum { uint r, g, b, count; };
 
 // A cell of the light cache.
 struct Cell {
-    uint key;
     // The number of samples in the lower half, the frames since the last one in the next byte, and in the last byte what
     // `cell_fell` tells.
     uint count;
     // All light but that of lamps which are apart, and the same without what comes straight from the sun.
     packed_float3 light, sunless;
-    // What comes from lamps that are apart by way of other surfaces, and how many samples that averages. Below one it is out of date.
-    packed_float3 apart;
-    float apart_known;
 };
 // `changed` adds up how much of the light of each sample is not as it was, from 0 to 255.
-struct CellSum { uint r, g, b, sr, sg, sb, count, changed, ar, ag, ab, pad; };
+struct CellSum { uint r, g, b, sr, sg, sb, count, changed; };
+// In steady light only, what comes from lamps that are apart by way of other
+// surfaces, and how many samples that averages. Below one it is out of date.
+struct CellApart { packed_float3 light; float known; };
+struct CellApartSum { uint r, g, b; };
 
 // A cell of `core/patches.h`: the light on its surface, over all directions the mean light and three times the mean of light
 // and direction, how open it is to short rays, the normal, and how many rays it averages, with the frames since the last one in
@@ -328,7 +344,12 @@ struct CellSum { uint r, g, b, sr, sg, sb, count, changed, ar, ag, ab, pad; };
 // `shown` is how much of `light` the picture has yet, as a share: what a single ray changes comes in over some frames.
 struct Patch { packed_float3 light; float around; packed_float3 way; float open; uint n, count, taken; float quick, middle, spread, shown; };
 struct PatchSum { uint r, g, b, around, x, y, z, open, count; };
-// Of the light of lamps that are apart, a cell keeps where it adds up the spots, the share of their light that arrives, and what comes by
+// The light of lamps that are apart needs no history of brightness or sum of directions.
+struct PatchSpot { packed_float3 light; float around; packed_float3 way; uint count; };
+// Every ray contributes to both sums while a lamp is apart. Keep
+// their common count in PatchSum.
+struct PatchSpotSum { uint r, g, b, around, open; };
+// Where a cell adds up the spots, the share of their light that arrives, and what comes by
 // more than one bounce: see `core/spots.h`. `count` is how many rays that is from.
 struct PatchApart { packed_float3 p; float share; packed_float3 rest; uint count; };
 
@@ -351,12 +372,11 @@ struct Spot { packed_float3 p; float size2; packed_float3 n; float pad; packed_f
 #define LIST_PANES 1u
 #define LIST_PATHS 2u
 #define LIST_LOOK 3u
-#define LIST_LAMPS 4u
+// Sharing has room for each pixel twice.
+#define LIST_SHARE 4u
 #define LIST_GLASS 5u
 // Pixels that mirror more than one thing.
 #define LIST_REST 6u
-// The last one has room for each pixel twice.
-#define LIST_SHARE 7u
 struct List { uint count, groups, one, also_one; };
 
 // The pixel of the last frame whose path a pixel takes over, and whether the way is open: to its path from here, and to the
@@ -373,8 +393,7 @@ struct Entrance { packed_float3 p; uint n; uint weight; };
 // What a new path's ray met: PATH_SKY and `p` is the ray's direction, or PATH_EXISTS and `p` is on that triangle, or no flags
 // if there was no ray to send. PATH_SPECULAR tells the layer that the direction was picked for.
 struct Met { packed_float3 p; uint instance; uint primitive; uint bary; uint flags; uint rng; };
-// The light of a pixel's paths over the color of its surface, with the normal and the distance of what the pixel shows. It has
-// the place of `Met`, which nothing reads any more by then.
+// The light of a pixel's paths over the color of its surface, with the normal and the distance of what the pixel shows.
 struct Tint { packed_float3 light; uint n; float t; };
 // What is behind a point of the picture: the first thing that is not glass, or nothing when `t` is below zero.
 struct Found {
@@ -408,19 +427,24 @@ struct Plume { packed_float3 at; float size; packed_float3 color; float thick; p
 // The light at one height of a plume, and for how many frames it was gathered.
 struct PlumeLight { packed_float3 light; float known; };
 
-// A reflection in a pane of glass or in a smooth surface. The tag holds the frame in its lower half, then the roughness, and
+// A reflection in a pane of glass or in a smooth surface. The tag holds the roughness and
 // whether it is of a surface. PANE_SUN is for flat glass, where the ray also shows the sun and the moon. `shade` adds them in
 // smooth surfaces, and `sun_in_glass` in curved glass. PANE_COAT is for the varnish on a surface, which `Pixel` holds
-// nothing of. The rest is the place on the triangle that mirrors.
+// nothing of. PaneHit locates the mirror on its triangle when it can differ from Seen.
 #define PANE_SURFACE (1u << 24)
 #define PANE_SUN (1u << 25)
 #define PANE_COAT (1u << 26)
+// The top byte of through holds a fog depth bound and these two flags. primary
+// writes it for every pixel, so unwritten or recycled panes can never count.
+#define FOG_FIRST_POWER 96u
+#define HAS_PANE (1u << 31)
 // In games the image of a mirror that is a bit rough goes through the blur of dull reflections.
-#define PANE_BLURS (1u << 27)
-struct Pane { packed_float3 p; uint dir; packed_float3 weight; uint tag; uint instance, primitive; packed_float2 bary; };
+#define PANE_BLURS (1u << 30)
+struct Pane { packed_float3 p; uint dir; packed_float3 weight; uint tag; };
+struct PaneHit { uint instance, primitive; packed_float2 bary; };
 
-// The lamp that a mirror image aims at, with its share of the weights of all lamps, and their sum. Nothing else uses the memory of
-// `Shift` until paths are shared.
+// The lamp that a mirror image aims at, with its share of the weights of all lamps, and their sum.
+// Two of these fit in a Pixel until send_paths runs.
 struct Aim { uint lamp; float share, all_; };
 
 // What is drawn in front of the finished picture, and what bounds it: see `pkg/interface/list.blood`.

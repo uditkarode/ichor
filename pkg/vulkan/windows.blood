@@ -41,9 +41,13 @@ pub layer WinWindow: ichor.gpu.Screen needs { Sys, Call, Win, std.Unsafe } {
         let at = Win.open(c"ichor", desc.shown_width.to_u64(), desc.shown_height.to_u64(), if desc.focus { 1 } else { 0 })
         if at == 0 { fail ichor.gpu.GpuError { what: "Windows opens no window" } }
         let p = WinPane { at, place: Sys.allocate(1, 64) }
+        let ready = false
+        defer { if !ready { Win.close(at); Sys.free(p.place) } }
         let x = p.about()
         let d = s.desk()
-        ichor.gpu.Window { raw: record(p), layer: s.open_chain(mut d, dev.raw, x.program, x.window)? }
+        let layer_ = s.open_chain(mut d, dev.raw, x.program, x.window)?
+        ready = true
+        ichor.gpu.Window { raw: record(p), layer: layer_ }
     }
 
     fn input(w: ichor.gpu.Window) -> Vec<ichor.gpu.Input> {
@@ -85,6 +89,9 @@ pub layer WinWindow: ichor.gpu.Screen needs { Sys, Call, Win, std.Unsafe } {
 
     fn close_window(w: ichor.gpu.Window) {
         close_chain(w.layer)
-        Win.close(load<WinPane>(w.raw).at)
+        let p: WinPane = load(w.raw)
+        Win.close(p.at)
+        Sys.free(p.place)
+        Sys.free(w.raw)
     }
 }

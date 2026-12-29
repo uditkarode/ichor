@@ -13,8 +13,8 @@ KERNEL(cache_trace) {
     float3 dir = to_world(sample_cosine(random2(rng)), t, b, n), ng = unpack_direction(x.ng), origin = offset_origin(x.p, ng), end = float3(0.0f), end_apart = float3(0.0f);
     // Half of the paths from what mirrors begin at what is seen in it.
     if (random(rng) < 0.5f) {
-        Pane w = F.panes[pixel_index(F, at)];
-        if ((w.tag & 0xffffu) == (F.frame & 0xffffu)) {
+        if ((F.through[pixel_index(F, at)] & HAS_PANE) != 0u) {
+            Pane w = F.panes[pixel_index(F, at)];
             origin = w.p;
             dir = unpack_direction(w.dir);
         } else if (pixel_roughness(x) < 0.3f) {
@@ -68,17 +68,48 @@ KERNEL(cache_trace) {
 // How many samples a cell averages while light that came from a lamp has to leave it.
 #define CACHE_STIRRED 24u
 
+void clear_sums(FRAME, uint at) {
+    CellSum s;
+    s.r = s.g = s.b = s.sr = s.sg = s.sb = s.count = s.changed = 0u;
+    F.sums[at] = s;
+    if (has_apart_tables(F)) {
+        CellApartSum a;
+        a.r = a.g = a.b = 0u;
+        F.sums_apart[at] = a;
+    }
+}
+
+void resolve_cell_apart(FRAME, uint at, uint count) {
+    CellApart c;
+    if (F.relight != 0u || !lamps_apart(F) || apart_anew(F)) {
+        c.light = float3(0.0f);
+        c.known = 0.0f;
+    } else {
+        c = F.cells_apart[at];
+        float left = apart_left(F);
+        c.light = float3(c.light) * left;
+        c.known *= F.changes[0].calm > 8u ? APART_KEEPS_CALM : APART_KEEPS;
+        if (count > 0u) {
+            CellApartSum s = F.sums_apart[at];
+            float all = min(c.known + float(count), APART_SAMPLES), w = min(float(count) / all, 1.0f);
+            c.light = mix(float3(c.light), float3(float(s.r), float(s.g), float(s.b)) * (left / (CELL_UNIT * float(count) * max(F.state[0].exposure_before, 1e-9f))), w);
+            c.known = all;
+        }
+    }
+    F.cells_apart[at] = c;
+}
+
 // Each cell has its turn every other frame, as long as the exposure does not jump and no lamp changed.
 KERNEL_LINE(cache_resolve) {
     uint at = px.x;
     // Sums of two frames only go together while the exposure stays about the same.
     float jump = F.state[0].exposure / max(F.state[0].exposure_before, 1e-9f);
     if (F.relight == 0u && !lamps_changed(F) && jump > 0.8f && jump < 1.25f && (at >= F.cache_size / 2u) != ((F.frame & 1u) != 0u)) return;
+    if (F.cache_keys[at] == 0u) return;
     Cell c = F.cells[at];
-    if (c.key == 0u) return;
     CellSum s = F.sums[at];
     // What was gathered under another light is wrong now.
-    if (F.relight != 0u) { c.count = s.count = 0u; F.sums[at].r = F.sums[at].g = F.sums[at].b = F.sums[at].sr = F.sums[at].sg = F.sums[at].sb = F.sums[at].count = F.sums[at].changed = F.sums[at].ar = F.sums[at].ag = F.sums[at].ab = 0u; }
+    if (F.relight != 0u) { c.count = s.count = 0u; clear_sums(F, at); }
     uint have = c.count & 0xffffu, age = (c.count >> 16) & 0xffu;
     float fell = light_spreads(F) ? 0.75f * cell_fell(c) : 0.0f;
     // What a cell holds is worth less when a cloud has moved across the sun since.
@@ -86,22 +117,10 @@ KERNEL_LINE(cache_resolve) {
         uint rng = random_seed(uint2(at, 0u), F.frame, 22u);
         have = max(uint(float(have) * exp(-2.0f * F.delta_time * min(F.state[0].fading * 10.0f, 4.0f)) + random(rng)), 4u);
     }
-    if (F.relight != 0u || !lamps_apart(F) || apart_anew(F)) {
-        c.apart = float3(0.0f);
-        c.apart_known = 0.0f;
-    } else {
-        float left = apart_left(F);
-        c.apart = float3(c.apart) * left;
-        c.apart_known *= F.changes[0].calm > 8u ? APART_KEEPS_CALM : APART_KEEPS;
-        if (s.count > 0u) {
-            float all = min(c.apart_known + float(s.count), APART_SAMPLES), w = min(float(s.count) / all, 1.0f);
-            c.apart = mix(float3(c.apart), float3(float(s.ar), float(s.ag), float(s.ab)) * (left / (CELL_UNIT * float(s.count) * max(F.state[0].exposure_before, 1e-9f))), w);
-            c.apart_known = all;
-        }
-    }
+    if (has_apart_tables(F)) resolve_cell_apart(F, at, s.count);
     if (s.count == 0u) {
         age++;
-        if (age > 90u) c.key = have = age = 0u;
+        if (age > 90u) F.cache_keys[at] = have = age = 0u;
     } else {
         float k = 1.0f / (CELL_UNIT * float(s.count) * max(F.state[0].exposure_before, 1e-9f));
         float now = saturate(float(s.changed) / (255.0f * float(s.count)));
@@ -114,16 +133,26 @@ KERNEL_LINE(cache_resolve) {
         c.sunless = mix(float3(c.sunless), float3(float(s.sr), float(s.sg), float(s.sb)) * k, min(w, 1.0f));
         if (now > 0.02f && light_spreads(F)) fell += log2((before + 1e-9f) / (luminance(float3(c.light)) + 1e-9f));
         age = 0u;
-        s.r = s.g = s.b = s.sr = s.sg = s.sb = s.count = s.changed = s.ar = s.ag = s.ab = 0u;
-        F.sums[at] = s;
+        clear_sums(F, at);
     }
     c.count = have | (age << 16) | pack_fell(fell);
-    F.cells[at] = c;
+    if (s.count == 0u) F.cells[at].count = c.count;
+    else F.cells[at] = c;
 }
 
 KERNEL_LINE(clear_words) {
-    for (uint k = 0u; k < 3u; k++) {
-        ((DEVICE_PTR(uint))F.cells)[px.x * 3u + k] = 0u;
-        ((DEVICE_PTR(uint))F.sums)[px.x * 3u + k] = 0u;
+    if (px.x == 0u) F.changes[0].revision = 1u;
+    if (F.light_count > 0u && px.x < LAMP_CELLS * LAMP_LEVELS) F.lamp_cells[px.x].place = 0u;
+    F.cache_keys[px.x] = 0u;
+    Cell c;
+    c.count = 0u;
+    c.light = c.sunless = float3(0.0f);
+    F.cells[px.x] = c;
+    if (has_apart_tables(F)) {
+        CellApart a;
+        a.light = float3(0.0f);
+        a.known = 0.0f;
+        F.cells_apart[px.x] = a;
     }
+    clear_sums(F, px.x);
 }

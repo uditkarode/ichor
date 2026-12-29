@@ -72,6 +72,12 @@ priv fn forget(dev: ichor.gpu.Device, o: Obj) needs { Mtl } {
     Mtl.release(o)
 }
 
+priv fn forget_accel(dev: ichor.gpu.Device, a: ichor.gpu.Accel) needs { Mtl } {
+    if a.raw != 0 { forget(dev, obj(a.raw)) }
+    if a.scratch != 0 { forget(dev, obj(a.scratch)) }
+    if a.descriptor != 0 { Mtl.release(obj(a.descriptor)) }
+}
+
 priv fn raw_buffer(dev: ichor.gpu.Device, size: u64, options: u64) -> Obj needs { Mtl } fails { ichor.gpu.GpuError } {
     let bytes = if size < 16 { 16 } else { size }
     let .Some(b) = Mtl.new_buffer(obj(dev.raw), bytes, options | OPTION_UNTRACKED) else { fail ichor.gpu.GpuError { what: "out of graphics memory: a buffer of $bytes bytes" } }
@@ -289,7 +295,8 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
     fn language() -> str { "metal" }
 
     fn new_buffer(dev: ichor.gpu.Device, size: u64, memory: ichor.gpu.Memory) -> ichor.gpu.Buffer fails { ichor.gpu.GpuError } {
-        let b = raw_buffer(dev, size, if memory is .Private { OPTION_PRIVATE } else { 0 })?
+        let b = raw_buffer(dev, size, if memory is .Private || memory is .Scratch { OPTION_PRIVATE } else { 0 })?
+        if memory is .Zeroed { let _ = Mtl.fill(Mtl.contents(b), 0, size) }
         ichor.gpu.Buffer { raw: b.raw, address: Mtl.address(b), size }
     }
 
@@ -425,10 +432,11 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         out
     }
 
-    fn free_accel(dev: ichor.gpu.Device, a: ichor.gpu.Accel) {
-        if a.raw != 0 { forget(dev, obj(a.raw)) }
-        if a.scratch != 0 { forget(dev, obj(a.scratch)) }
-        if a.descriptor != 0 { Mtl.release(obj(a.descriptor)) }
+    fn free_accel(dev: ichor.gpu.Device, a: ichor.gpu.Accel) { forget_accel(dev, a) }
+
+    fn free_completed(dev: ichor.gpu.Device, scene: ichor.gpu.Accel, buffers: [ichor.gpu.Buffer]) {
+        forget_accel(dev, scene)
+        for b in buffers { if b.raw != 0 { forget(dev, obj(b.raw)) } }
     }
 
     fn bend_meshes(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, meshes: [ichor.gpu.Accel], fresh: u64, room: ichor.gpu.Buffer, timer: u64) {

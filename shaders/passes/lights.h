@@ -75,6 +75,12 @@ KERNEL_LINE(place_lamps) {
         float3 middle;
         F.lamp_shapes[px.x] = shape_of_lamp(F, l, middle);
         s.at = middle;
+    } else if (F.reset != 0u) {
+        if (px.x == 0u) atomic_add(F.changes[0].revision, 1u);
+    } else {
+        LampSpot old = F.lamp_spots[px.x];
+        if (any(float3(old.at) != float3(s.at)) || old.strength != s.strength || old.way != s.way || old.radius != s.radius)
+            atomic_add(F.changes[0].revision, 1u);
     }
     F.lamp_spots[px.x] = s;
 }
@@ -106,29 +112,35 @@ KERNEL_LINE(weigh_lamps) {
     uint at = push.a + px.x, level = at / LAMP_CELLS;
     float size = LAMP_CELL * float(1u << level);
     int3 corner = lamp_corner(F, size), way = int3(int(at & 31u), int((at >> 10) & 15u), int((at >> 5) & 31u)) - corner;
-    int3 c = corner + ((way % LAMP_SIDES) + LAMP_SIDES) % LAMP_SIDES;
+    int3 c = corner + (way & (LAMP_SIDES - 1));
     float3 p = (float3(c) + 0.5f) * size;
     bool known = push.b == 0u && F.lamp_cells[at].place == lamp_place(c);
     uint rng = random_seed(px, F.frame, 34u);
     bool steady = F.steady_light != 0u;
+    // For paths an untouched cell with the same lamps has exactly the same
+    // distribution. Still visit cells with hidden lamps for their random
+    // retries, and cells with new observations to update their probabilities.
+    uint revision = steady ? 0u : F.changes[0].revision;
+    // note_lamp invalidates the revision on the first new observation.
+    if (known && revision != 0u && F.lamp_cells[at].found == revision) return;
     if (known && steady) {
         // Only cells that rays found out more about, in turns, or all of them at once when a lamp goes on.
         bool arrived = F.changes[0].arrived > 0u;
         if (!arrived && ((at + F.frame) & 3u) != 0u) return;
         uint tries = 0u;
-        for (uint i = 0u; i < LAMPS_KEPT; i++) tries += F.lamp_cells[at].tried[i] & 0xffffu;
+        for (uint i = 0u; i < F.slots_per_cell; i++) tries += F.cell_tried[lamp_at(F, at, i)] & 0xffffu;
         if (!arrived && F.lamp_cells[at].found == 0u && tries < (lamps_changed(F) ? 1u : LAMP_TRIES)) return;
     }
     if (!known) {
         // A cell begins with what the larger one around it found out, or with what a few rays find.
         uint around = !steady && level + 1u < LAMP_LEVELS && push.b == 0u ? lamp_cell_of(F, p, float3(0.5f), level + 1u) : NO_HIT;
-        for (uint i = 0u; i < HIDDEN_WORDS; i++) F.lamps_hidden[at * HIDDEN_WORDS + i] = around == NO_HIT ? 0u : F.lamps_hidden[around * HIDDEN_WORDS + i];
+        for (uint i = 0u; i < hidden_words(F); i++) F.lamps_hidden[at * hidden_words(F) + i] = around == NO_HIT ? 0u : F.lamps_hidden[around * hidden_words(F) + i];
         if (steady) {
             float whole = 0.0f;
             for (uint i = 0u; i < F.lamps_near; i++) whole += lamp_near(F.lamp_spots[i], p, size);
             for (uint i = 0u; i < F.lamps_near; i++) {
                 if (lamp_near(F.lamp_spots[i], p, size) < 0.001f * whole) continue;
-                if (!lamp_reaches(F, float3(c) * size, size, i, LAMP_TESTS, rng)) F.lamps_hidden[at * HIDDEN_WORDS + i / 32u] |= 1u << (i & 31u);
+                if (!lamp_reaches(F, float3(c) * size, size, i, LAMP_TESTS, rng)) F.lamps_hidden[at * hidden_words(F) + i / 32u] |= 1u << (i & 31u);
             }
         }
     }
@@ -139,13 +151,14 @@ KERNEL_LINE(weigh_lamps) {
     // `low` is the weight of `least`.
     float others = 0.0f, low = 1e30f;
     for (uint i = 0u; i < F.lamps_near; i++) {
-        if ((F.lamps_hidden[at * HIDDEN_WORDS + i / 32u] >> (i & 31u) & 1u) != 0u) {
+        if ((F.lamps_hidden[at * hidden_words(F) + i / 32u] >> (i & 31u) & 1u) != 0u) {
+            revision = 0u;
             bool moved = F.frame - F.lamps_watched[i].since < CHANGE_KNOWN;
             if (!moved && (steady || random(rng) > 0.001f)) {
                 if (!steady) others += 0.01f * lamp_near(F.lamp_spots[i], p, size);
                 continue;
             }
-            F.lamps_hidden[at * HIDDEN_WORDS + i / 32u] &= ~(1u << (i & 31u));
+            F.lamps_hidden[at * hidden_words(F) + i / 32u] &= ~(1u << (i & 31u));
         }
         LampSpot l = F.lamp_spots[i];
         float3 d = float3(l.at) - p;
@@ -176,17 +189,22 @@ KERNEL_LINE(weigh_lamps) {
     for (uint k = 0u; k < kept; k++) {
         seen[k] = 1.0f;
         if (known) {
-            for (uint i = 0u; i < LAMPS_KEPT; i++) {
-                uint x = F.lamp_cells[at].lamps[i];
-                if ((x & LAMP_INDEX) != lamps[k]) continue;
-                uint tried = F.lamp_cells[at].tried[i], n = tried & 0xffffu;
-                float before = float(x >> 24) / 255.0f;
+            // Most lamps keep their slot. Only search if this one changed.
+            uint i = (F.cell_lamps[lamp_at(F, at, k)] & LAMP_INDEX) == lamps[k] ? k : lamp_slot(F, at, lamps[k]);
+            if (i != NO_HIT) {
+                uint slot = lamp_at(F, at, i), tried = F.cell_tried[slot], n = tried & 0xffffu;
+                float before = float(F.cell_lamps[slot] >> 24) / 255.0f;
                 seen[k] = n > 0u ? mix(before, float(tried >> 16) / float(n), float(n) / (float(n) + 12.0f)) : before;
-                break;
+                // This pass uses the full mean. The next one uses its rounded
+                // byte, even when it gets no new observations.
+                if (n > 0u) revision = 0u;
             }
         }
         bool moves = F.lamp_spots[lamps[k]].way != 0u || F.frame - F.lamps_watched[lamps[k]].since < CHANGE_KNOWN;
-        if (seen[k] < 0.002f && !moves) F.lamps_hidden[at * HIDDEN_WORDS + lamps[k] / 32u] |= 1u << (lamps[k] & 31u);
+        if (seen[k] < 0.002f) {
+            revision = 0u;
+            if (!moves) F.lamps_hidden[at * hidden_words(F) + lamps[k] / 32u] |= 1u << (lamps[k] & 31u);
+        }
         open_[k] = weights[k];
         weights[k] *= max(seen[k], LAMP_HIDDEN);
         total += weights[k];
@@ -225,15 +243,16 @@ KERNEL_LINE(weigh_lamps) {
     }
     others *= LAMP_UNKNOWN;
     float rest = kept == 0u ? 1.0f : others > 0.0f ? clamp(others / (others + total), 0.05f, 0.5f) : 0.0f, sum = 0.0f, apart = 0.0f;
-    for (uint k = 0u; k < LAMPS_KEPT; k++) {
+    for (uint k = 0u; k < F.slots_per_cell; k++) {
         if (k < kept) sum += weights[k];
-        F.lamp_cells[at].lamps[k] = k < kept ? lamps[k] | (uint(round(seen[k] * 255.0f)) << 24) : LAMP_INDEX;
-        F.lamp_cells[at].upto[k] = k + 1u < kept ? rest + (1.0f - rest) * (sum / total) : 1.0f;
-        F.lamp_cells[at].tried[k] = 0u;
+        uint slot = lamp_at(F, at, k);
+        F.cell_lamps[slot] = k < kept ? lamps[k] | (uint(round(seen[k] * 255.0f)) << 24) : LAMP_INDEX;
+        F.cell_upto[slot] = k + 1u < kept ? rest + (1.0f - rest) * (sum / total) : 1.0f;
+        F.cell_tried[slot] = 0u;
         if (k + 1u == front) apart = (1.0f - rest) * (sum / total);
     }
     F.lamp_cells[at].apart = apart;
     F.lamp_cells[at].rest = rest;
-    F.lamp_cells[at].found = 0u;
+    F.lamp_cells[at].found = revision;
     F.lamp_cells[at].place = lamp_place(c);
 }

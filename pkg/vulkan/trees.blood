@@ -70,39 +70,77 @@ fn State.plan(s: State, mut d: Desk, level: u32, flags: u32, geometries: u64, tr
 fn State.new_tree(s: State, mut d: Desk, level: u32, bytes: u64) -> Tree needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
     let b = s.buffer(mut d, bytes, [IN_CARD], STRUCTURE_USES)?
     let out = d.result()
-    check(Call.c4(s.calls.new_accel, s.device, d.put(AccelInfo { buffer: b.buffer, at: 0, size: bytes, level }), 0, out), "an acceleration structure")?
+    let result = Call.c4(s.calls.new_accel, s.device, d.put(AccelInfo { buffer: b.buffer, at: 0, size: bytes, level }), 0, out)
+    if result < 0 {
+        s.drop_buffer(b)
+        fail failed("an acceleration structure", result)
+    }
     let structure: u64 = load(out)
     Tree { structure, address: Call.address(s.calls.accel_address, s.device, d.put(AccelAddressInfo { structure })), buffer: b.buffer, memory: b.memory }
 }
 
-/// Copies of structures without the space that they turned out not to need. The originals go.
-fn State.shrink(s: State, trees: [Tree]) -> Vec<Tree> needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+/// As on Metal, limit the temporary space during a build. A larger
+/// individual structure gets its own batch.
+priv const BUILD_BATCH_BYTES: u64 = 128 * 1048576
+
+/// Build a batch and ask for its compacted sizes in the same submission.
+/// The caller owns the trees as soon as they enter the list, even on failure.
+fn State.build_static(s: State, plans: [Plan], mut trees: Vec<Tree>) needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    let n = plans.len()
+    let begin = trees.len()
+    let largest = 0u64
+    for p in plans {
+        let d = s.desk()
+        trees.push(s.new_tree(mut d, MESH, p.sizes.structure)?)
+        largest = std.num.max(largest, p.sizes.scratch)
+    }
     let d = s.desk()
-    let n = trees.len()
     let out = d.result()
     check(Call.c4(s.calls.new_queries, s.device, d.put(QueryPoolInfo { queries: SHRUNK_SIZE, count: n.to_u32() }), 0, out), "the sizes of acceleration structures")?
     let queries: u64 = load(out)
-    let list = d.room(n * 8, 8)
-    for i in 0..n { store(list + i * 8, trees[i].structure) }
+    defer { let _ = Call.c3(s.calls.delete_queries, s.device, queries, 0) }
+    let scratch = s.buffer(mut d, largest + SCRATCH_ALIGN, [IN_CARD, 0], BUFFER_USES)?
     let commands = s.uploads(mut d)
+    let list = d.room(n * 8, 8)
     let _ = Call.c4(s.calls.reset_queries, commands, queries, 0, n)
+    for i in 0..n {
+        let tree = trees[begin + i]
+        s.build(mut d, commands, plans[i], tree, aligned(scratch.address))
+        store(list + i * 8, tree.structure)
+    }
     let _ = Call.c6(s.calls.measure_accels, commands, n, list, SHRUNK_SIZE.to_u64(), queries, 0)
     s.flush(mut d)
+    s.drop_buffer(scratch)
+    check(load<Moving>(s.moving).trouble, "the acceleration structures")?
+
+    // Get one 64-bit size for each. Drivers can report no savings at all.
     let sizes = d.room(n * 8, 8)
-    // Sixty-four bits each, and wait for them.
-    let _ = Call.c8(s.calls.query_results, s.device, queries, 0, n, n * 8, sizes, 8, 3)
-    let small: Vec<Tree> = []
+    check(Call.c8(s.calls.query_results, s.device, queries, 0, n, n * 8, sizes, 8, 3), "the compacted sizes")?
+    let copies: Vec<(u64, Tree)> = []
+    let done = false
+    defer { if !done { for i in 0..copies.len() { s.drop_tree(copies[i].1) } } }
+    let used = d.used
     for i in 0..n {
-        let t = s.new_tree(mut d, MESH, load<u64>(sizes + i * 8))?
-        let _ = Call.c2(s.calls.copy_accel, s.uploads(mut d), d.put(AccelCopy { from_: trees[i].structure, to: t.structure }))
-        small.push(t)
+        let bytes: u64 = load(sizes + i * 8)
+        if bytes == 0 || bytes >= plans[i].sizes.structure { continue }
+        d.used = used
+        copies.push((begin + i, s.new_tree(mut d, MESH, bytes)?))
     }
-    let last = s.uploads(mut d)
-    s.barrier(mut d, last)
+    if copies.len() == 0 { return }
+    // Record only after every allocation succeeds, so a failed build
+    // cannot leave copies in the next frame's upload commands.
+    let commands = s.uploads(mut d)
+    for (i, t) in copies {
+        let _ = Call.c2(s.calls.copy_accel, commands, d.put(AccelCopy { from_: trees[i].structure, to: t.structure }))
+    }
+    s.barrier(mut d, commands)
     s.flush(mut d)
-    let _ = Call.c3(s.calls.delete_queries, s.device, queries, 0)
-    for t in trees { s.drop_tree(t) }
-    small
+    check(load<Moving>(s.moving).trouble, "copying the acceleration structures")?
+    for (i, t) in copies {
+        s.drop_tree(trees[i])
+        trees[i] = t
+    }
+    done = true
 }
 
 fn State.drop_tree(s: State, t: Tree) needs { Sys, Call, std.Unsafe } {

@@ -37,9 +37,14 @@ priv fn find_vessels(s: ichor.scene.Scene, order: [u64], first_mover: u64, mover
     out
 }
 
+/// New vessels always take the lowest free slot. Even after the camera
+/// moves, no slot can exceed the total number of vessels in the world.
+fn World.vessel_slots(w: World) -> u64 { std.num.min(w.vessels.len(), VESSELS) }
+
 /// Gives the vessels nearest to the camera a slot each, and returns their words for the shaders. Light that has changed, for
 /// all of them with `fresh`, is gathered anew. Without `casts` nobody's turn comes in this frame.
 fn World.settle_vessels(mut w: World, eye: math.Vec3, frame: u64, fresh: bool, casts: bool) -> Vec<u32> {
+    if w.vessels.len() == 0 { return [] }
     let near: Vec<(f32, u64)> = []
     for i in 0..w.vessels.len() {
         if w.vessels[i].mover is .Some(m) {
@@ -78,12 +83,12 @@ fn World.settle_vessels(mut w: World, eye: math.Vec3, frame: u64, fresh: bool, c
     }
     if !casts { due.clear() }
     w.vessels_due = due.len().to_u32()
-    let words: Vec<u32> = std.Vec.filled(VESSELS * VESSEL_WORDS, 0u32)
+    let words: Vec<u32> = std.Vec.filled(w.vessel_slots() * VESSEL_WORDS, 0u32)
     for k in 0..due.len() {
         words[k * VESSEL_WORDS + 6] = due[k].to_u32()
         if holds[due[k]] is .Some(i) { w.vessels[i].frames += 1 }
     }
-    for slot in 0..VESSELS {
+    for slot in 0..w.vessel_slots() {
         let i = match holds[slot] { .Some(i) => i, .None => { continue } }
         let v = w.vessels[i]
         let first = v.to_world.transform_point3(v.box.min)

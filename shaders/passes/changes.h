@@ -1,5 +1,3 @@
-// Lamps farther away than this are off: those that nothing shows are buried deep below the ground.
-#define LAMP_GONE 2000.0f
 // Meters that a lamp goes at most in a frame.
 #define LAMP_LEAP 1.0f
 
@@ -17,7 +15,7 @@ KERNEL_LINE(watch_lamps) {
     Light first = F.lights[l.light];
     LampWatch w = F.lamps_watched[at];
     float3 place = float3(first.p) + float3(l.middle), way = normalize(cross(float3(first.e1), float3(first.e2)));
-    float strength = length(place - F.camera_position) < LAMP_GONE ? l.power * luminance(lamp_power(F, l.flags)) : 0.0f;
+    float strength = length(place - F.camera_position) < F.lamp_gone ? l.power * luminance(lamp_power(F, l.flags)) : 0.0f;
     LampChange c;
     c.at = place;
     c.strength = strength;
@@ -53,7 +51,7 @@ KERNEL_LINE(watch_lamps) {
         w.way_first = F.lamps_watched[at].way;
         w.since = F.frame;
     }
-    if (F.steady_light != 0u) {
+    if (has_apart_tables(F)) {
         bool was = w.apart != 0u;
         if (!was && changes) {
             uint slot = claim_apart(F, at);

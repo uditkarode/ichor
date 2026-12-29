@@ -31,7 +31,7 @@ float3 caustic_light(FRAME, uint slot, float2 at) {
 
 // The vessel that a point is in or on, or `VESSELS`.
 uint vessel_at(FRAME, float3 p) {
-    for (uint i = 0u; i < uint(VESSELS); i++) {
+    for (uint i = 0u; i < F.vessel_count; i++) {
         Vessel v = F.vessels[i];
         float3 d = p - float3(v.at);
         if (v.radius > 0.0f && dot(d.xz, d.xz) < v.radius * v.radius && d.y > -0.001f && d.y < v.height + 0.001f) return i;
@@ -40,7 +40,7 @@ uint vessel_at(FRAME, float3 p) {
 }
 
 bool near_vessel(FRAME, float3 p) {
-    for (uint i = 0u; i < uint(VESSELS); i++) {
+    for (uint i = 0u; i < F.vessel_count; i++) {
         float3 d = p - float3(F.vessels[i].at);
         if (F.vessels[i].radius > 0.0f && dot(d, d) < 0.5f) return true;
     }
@@ -49,7 +49,7 @@ bool near_vessel(FRAME, float3 p) {
 
 // Whether a vessel may be between a point and the sun.
 bool behind_vessel(FRAME, float3 p) {
-    for (uint i = 0u; i < uint(VESSELS); i++) {
+    for (uint i = 0u; i < F.vessel_count; i++) {
         Vessel v = F.vessels[i];
         float3 d = float3(v.at) + float3(0.0f, v.height * 0.5f, 0.0f) - p, off = cross(d, F.sun_direction);
         if (v.radius > 0.0f && dot(d, F.sun_direction) > -v.height && dot(off, off) < sq(v.radius + v.height * 0.5f)) return true;
@@ -68,6 +68,7 @@ float way_out(Vessel v, float3 origin, float3 dir) {
 // what is in its way, up to a number of `surfaces`. What stands on the same table as a bottle or a glass gets what that throws
 // there in its place.
 float3 sun_past_glass(FRAME, float3 p, float3 n, float3 origin, float3 dir, int surfaces) {
+    if (F.has_glass == 0u) return float3(1.0f);
     float3 left = float3(1.0f), thrown = float3(0.0f);
     uint mapped = 0u;
     Ray r;

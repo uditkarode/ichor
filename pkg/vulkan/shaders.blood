@@ -45,7 +45,7 @@ priv fn spirv(source: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fail
 /// Memory with the number of bytes of SPIR-V and then these. `MICROMAPS` is defined in the source where the card has them.
 fn State.compile(s: State, source: str) -> u64 needs { Sys, Call, std.Unsafe, std.sys.Fs, std.sys.Process } fails { ichor.gpu.GpuError } {
     let bytes = spirv(source_for(source, s.has.micromaps))?
-    let out = Sys.allocate(1, bytes.len() + 8)
+    let out = s.life.host(bytes.len() + 8)
     store(out, bytes.len())
     let _ = Sys.put_bytes(out + 8, bytes, bytes.len())
     out
@@ -63,8 +63,10 @@ fn State.open_pipelines(s: State) -> u64 needs { Sys, Call, std.Unsafe, std.sys.
     let _ = Sys.put_bytes(data, bytes, bytes.len())
     let d = s.desk()
     let out = d.result()
-    let _ = Call.c4(s.calls.new_pipeline_cache, s.device, d.put(PipelineCacheInfo { size: bytes.len(), data }), 0, out)
+    let result = Call.c4(s.calls.new_pipeline_cache, s.device, d.put(PipelineCacheInfo { size: bytes.len(), data }), 0, out)
     Sys.free(data)
+    if result < 0 { return 0 }
+    s.life.keep_handle(s.calls.delete_pipeline_cache, load(out))
     let m: Moving = load(s.moving)
     m.kept = bytes.len()
     store(s.moving, m)
@@ -102,6 +104,7 @@ fn State.pipelines_of(s: State, compiled: u64, entries: [str]) -> Vec<u64> needs
     let codes = std.tasks.par_map_dynamic(entries, 1, |e| parts.entry(e))
     let d = s.desk()
     let modules: Vec<u64> = []
+    defer { for i in 0..modules.len() { let _ = Call.c3(s.calls.free_module, s.device, modules[i], 0) } }
     for i in 0..entries.len() {
         let size = codes[i].len() * 4
         let code = Sys.allocate(1, size + 4)
@@ -116,7 +119,10 @@ fn State.pipelines_of(s: State, compiled: u64, entries: [str]) -> Vec<u64> needs
     // Where the driver finds what one pipeline is made of, and where it leaves the pipeline.
     let orders = [(d.put(PipelineInfo { stage: StageInfo { module: modules[i], name: d.text(entries[i]) }, layout: s.layout }), out + i * 8) for i in 0..entries.len()]
     let answers = std.tasks.par_map_dynamic(orders, 1, |o| Call.c6(s.calls.new_pipelines, s.device, s.pipelines, 1, o.0, 0, o.1))
-    for m in modules { let _ = Call.c3(s.calls.free_module, s.device, m, 0) }
+    // Collect on the submitting thread, including successful siblings of a failed pipeline.
+    for i in 0..entries.len() {
+        if answers[i] >= 0 { s.life.keep_handle(s.calls.delete_pipeline, load(orders[i].1)) }
+    }
     for i in 0..entries.len() { check(answers[i], "the shader ${entries[i]}")? }
     let m: Moving = load(s.moving)
     m.made += entries.len().to_u32()

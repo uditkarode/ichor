@@ -19,6 +19,8 @@ bool light_spreads(FRAME) { return F.changes[0].recent > 0u; }
 // a shorter memory, so it can go at once when the lamp goes off, while all other light stays at rest. A lamp is apart from its first
 // change on, until it is off for a while.
 #define APART_UNIT 1024.0f
+// Allocated before the first possible change. See Renderer.needs_apart.
+bool has_apart_tables(FRAME) { return F.apart_tables != 0u; }
 bool lamps_apart(FRAME) { return F.changes[0].apart > 0u; }
 bool is_apart(FRAME, uint lamp) { return lamp < F.lamps_near && F.lamps_watched[lamp].apart != 0u; }
 // The share of the light of these lamps that is left since the last frame.
@@ -40,9 +42,10 @@ float lamp_around(float3 at, float3 way, float strength, float radius, uint flag
 // The share of a lamp's light that arrives in a cell, as far as that knows.
 float share_seen(FRAME, uint cell, uint lamp) {
     if (cell == NO_HIT) return 1.0f;
-    for (uint i = 0u; i < LAMPS_KEPT; i++) {
-        uint x = F.lamp_cells[cell].lamps[i];
+    for (uint i = 0u; i < F.slots_per_cell; i++) {
+        uint x = F.cell_lamps[lamp_at(F, cell, i)];
         if ((x & LAMP_INDEX) == lamp) return clamp(float(x >> 24) / 127.0f, LAMP_HIDDEN, 1.0f);
+        if ((x & LAMP_INDEX) == LAMP_INDEX) break;
     }
     return LAMP_UNKNOWN;
 }

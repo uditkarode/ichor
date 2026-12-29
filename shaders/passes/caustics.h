@@ -42,7 +42,8 @@ KERNEL_LINE(cast_light) {
                 int2 q = int2(base) + int2(k & 1, k >> 1);
                 if (!on_caustic(q)) continue;
                 uint3 give = uint3(left * (((k & 1) != 0 ? at.x : 1.0f - at.x) * ((k >> 1) != 0 ? at.y : 1.0f - at.y) / CAUSTIC_UNIT) + random(rng));
-                uint to = caustic_at(slot, q) * 3u;
+                // The sum belongs to this frame's batch, not the persistent map.
+                uint to = caustic_at(px.x / each, q) * 3u;
                 atomic_add(F.caustic_sums[to], give.x);
                 atomic_add(F.caustic_sums[to + 1u], give.y);
                 atomic_add(F.caustic_sums[to + 2u], give.z);
@@ -62,7 +63,7 @@ KERNEL_LINE(cast_light) {
 
 // Adds what a frame sent to the maps, for the number `px.x` of those that are due.
 KERNEL_LINE(gather_caustics) {
-    uint each = uint(CAUSTIC_LONG * CAUSTIC_WIDE), slot = F.vessels[px.x / each].due, to = slot * each + px.x % each, at = to * 3u;
+    uint each = uint(CAUSTIC_LONG * CAUSTIC_WIDE), slot = F.vessels[px.x / each].due, to = slot * each + px.x % each, at = px.x * 3u;
     float3 now = float3(float(F.caustic_sums[at]), float(F.caustic_sums[at + 1u]), float(F.caustic_sums[at + 2u])) * CAUSTIC_UNIT;
     F.caustic_sums[at] = F.caustic_sums[at + 1u] = F.caustic_sums[at + 2u] = 0u;
     F.caustics[to] = packed_float3(mix(float3(F.caustics[to]), now, 1.0f / min(float(max(F.vessels[slot].frames, 1u)), CAUSTIC_FRAMES)));

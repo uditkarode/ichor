@@ -4,7 +4,10 @@ namespace ichor.vulkan
 priv const MAX_TEXTURES: u32 = 16384
 /// Command buffers that can be on their way at once.
 priv const ORDERS: u64 = 8
-priv const STAGING_BYTES: u64 = 134217728
+/// Most frames upload little or nothing. While loading a world, keep the
+/// ability to send 128 MiB at once without reserving it for the entire game.
+priv const STAGING_BYTES: u64 = 4 * 1048576
+priv const STAGING_EXTRA: u64 = 124 * 1048576
 priv const DESK_BYTES: u64 = 67108864
 priv const FOREVER: u64 = 0xffff_ffff_ffff_ffff
 /// Every use that a buffer can have, apart from holding an acceleration structure.
@@ -26,6 +29,7 @@ priv const CACHED: u32 = 8
 /// What stays the same while the device is open. `Device.raw` is its address.
 @repr(C) @derive(Copy) struct State {
     calls: Calls
+    life: Lifetime
     has: Abilities
     dlss: Dlss
     dlss5: Dlss5
@@ -43,7 +47,8 @@ priv const CACHED: u32 = 8
     layout: u64, heap: u64, sets: u64
     /// `ORDERS + 1` of `Order`. The last one takes uploads.
     orders: u64
-    staging: u64, staging_at: u64
+    /// The first UploadBlock. Its successors last until the next frame.
+    staging: u64
     moving: u64
     /// Slots of textures that were freed, `Moving.spares` of them.
     spare: u64
@@ -59,7 +64,16 @@ priv const CACHED: u32 = 8
 
 /// `made` counts pipelines that may not be in the file of the cache yet, which has `kept` bytes, and `sent` the orders of the engine.
 /// `brush` is the `Brush` that is open, and `placer` the pipeline of `PLACE_INSTANCES`, once a scene needed it.
-@repr(C) @derive(Copy) priv struct Moving { next_texture: u32 = 1, uploading: u32 = 0, staged: u64 = 0, trouble: i32 = 0, made: u32 = 0, spares: u32 = 0, kept: u64 = 0, sent: u64 = 0, brush: u64 = 0, placer: u64 = 0 }
+@repr(C) @derive(Copy) priv struct Moving {
+    next_texture: u32 = 1, uploading: u32 = 0, staged: u64 = 0
+    /// Number of the current batch of uploads. Zero means a resource has none.
+    batch: u64 = 1
+    /// Current UploadBlock, or zero to use the first.
+    staging_at: u64 = 0
+    /// A frame or a presentation has been submitted since the last wait for the device.
+    busy: u32 = 0
+    trouble: i32 = 0, made: u32 = 0, spares: u32 = 0, kept: u64 = 0, sent: u64 = 0, brush: u64 = 0, placer: u64 = 0
+}
 
 /// A command buffer. `Cmd.raw` and `Pass.raw` are its address.
 @repr(C) @derive(Copy) priv struct Order {
@@ -173,7 +187,9 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
     let library = Sys.open_library(if std.os.target() is .Windows { c"vulkan-1.dll" } else { c"libvulkan.so.1" }, 2)
     if library == 0 { fail ichor.gpu.GpuError { what: "there is no Vulkan here. It comes with the driver of the graphics card" } }
     let get = Sys.find(library, c"vkGetInstanceProcAddr")
+    let ready = false
     let desk = Sys.allocate(1, DESK_BYTES)
+    defer { if !ready { Sys.free(desk) } }
     let d = Desk { at: desk, size: DESK_BYTES }
     let out = d.result()
 
@@ -190,6 +206,7 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
     }
     check(Call.c3(proc(get, 0, c"vkCreateInstance")?, d.put(InstanceInfo { application, extension_count: asked.len().to_u32(), extensions: d.list(asked) }), 0, out), "Vulkan does not start")?
     let instance: u64 = load(out)
+    defer { if !ready { close_instance(get, instance) } }
     let physical = choose(mut d, get, instance)?
 
     let (families, family_count) = listing(mut d, proc(get, instance, c"vkGetPhysicalDeviceQueueFamilyProperties")?, physical, .None, 24)
@@ -220,8 +237,15 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
     let info = d.put(DeviceInfo { next: wanted, queues: queue_info, extension_count: names.len().to_u32(), extensions })
     check(Call.c4(proc(get, instance, c"vkCreateDevice")?, physical, info, 0, out), "the graphics card does not open")?
     let device: u64 = load(out)
+    defer {
+        if !ready {
+            let close = Call.find(get, instance, c"vkDestroyDevice")
+            if close != 0 { let _ = Call.c2(close, device, 0) }
+        }
+    }
     let of_device = proc(get, instance, c"vkGetDeviceProcAddr")?
     has.dlss = dlss.begins(mut d, instance, physical, device, get, of_device)
+    defer { if !ready && has.dlss { let _ = Call.c0(dlss.close) } }
     if dlss5.can != 0 && (!has.dlss || Call.c0(dlss5.can) != 0) {
         has.dlss5 = false
         dlss5 = Dlss5 {}
@@ -232,32 +256,47 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
     let queue: u64 = load(out)
 
     let memory_kinds = Sys.allocate(1, 520)
+    defer { if !ready { Sys.free(memory_kinds) } }
     let _ = Call.c2(proc(get, instance, c"vkGetPhysicalDeviceMemoryProperties")?, physical, memory_kinds)
     let about = d.blank(1000059001, 840, 0)
     let _ = Call.c2(proc(get, instance, c"vkGetPhysicalDeviceProperties2")?, physical, about)
     let name = Sys.allocate(1, 256)
+    defer { if !ready { Sys.free(name) } }
     let title = c_text(about + 36, 255)
     let _ = Sys.put_bytes(name, title, title.len())
     let period: f32 = load(about + 736)
     let integrated: u32 = if load<u32>(about + 32) == 1 { 1 } else { 0 }
 
-    let (layout, heap, sets) = new_tables(mut d, of_device, device)?
+    let life = Lifetime.new()
+    defer { if !ready { life.finish(device) } }
+    let (layout, heap, sets) = new_tables(mut d, of_device, device, life)?
+    defer { if !ready { Sys.free(sets) } }
     let s = State {
         calls: load_calls(of_device, device, has)?
+        life
         has, dlss, dlss5, oidn
         get, instance, physical, device, queue, family: queues, memory_kinds, name, integrated, desk, layout, heap, sets
         nanoseconds: period.to_f64()
-        orders: new_orders(mut d, of_device, device, queues)?
-        staging: 0, staging_at: 0
+        orders: new_orders(mut d, of_device, device, queues, life)?
+        staging: 0
         moving: record(Moving {})
         spare: Sys.allocate(MAX_TEXTURES.to_u64(), 4)
         timers: Sys.allocate(ichor.gpu.TIMER_SLOTS, 8)
         labels: Sys.allocate(ichor.gpu.TIMER_SLOTS / 2 + 1, LABEL_BYTES)
     }
-    let staging = s.buffer(mut d, STAGING_BYTES, [FOR_HOST], BUFFER_USES)?
-    s.staging = staging.buffer
-    s.staging_at = staging.mapped
+    defer { if !ready { s.free_orders() } }
+    s.staging = record(UploadBlock { held: s.buffer(mut d, STAGING_BYTES, [FOR_HOST], BUFFER_USES)? })
+    ready = true
     s
+}
+
+priv fn close_instance(get: u64, instance: u64) needs { Call } {
+    let close = Call.find(get, instance, c"vkDestroyInstance")
+    if close != 0 { let _ = Call.c2(close, instance, 0) }
+}
+
+fn State.free_orders(s: State) needs { Sys } {
+    for p in [s.orders, s.moving, s.spare, s.timers, s.labels] { Sys.free(p) }
 }
 
 priv fn sampler(repeats: bool, anisotropy: f32) -> SamplerInfo {
@@ -266,13 +305,18 @@ priv fn sampler(repeats: bool, anisotropy: f32) -> SamplerInfo {
 }
 
 /// The tables of textures and samplers, as `shaders/slang/platform.h` reads them: the pipeline layout, the set of textures, and the address of both sets.
-priv fn new_tables(mut d: Desk, get: u64, device: u64) -> (u64, u64, u64) needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+priv fn new_tables(mut d: Desk, get: u64, device: u64, life: Lifetime) -> (u64, u64, u64) needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
     let out = d.result()
     let new_sampler = proc(get, device, c"vkCreateSampler")?
     let new_set_layout = proc(get, device, c"vkCreateDescriptorSetLayout")?
     let samplers = d.room(24, 8)
     let kinds: [SamplerInfo; 3] = [sampler(true, 1.0), sampler(true, 8.0), sampler(false, 1.0)]
-    for i in 0..kinds.len() { check(Call.c4(new_sampler, device, d.put(kinds[i]), 0, samplers + i * 8), "no sampler")? }
+    let drop_sampler = proc(get, device, c"vkDestroySampler")?
+    let drop_layout = proc(get, device, c"vkDestroyDescriptorSetLayout")?
+    for i in 0..kinds.len() {
+        check(Call.c4(new_sampler, device, d.put(kinds[i]), 0, samplers + i * 8), "no sampler")?
+        life.keep_handle(drop_sampler, load(samplers + i * 8))
+    }
 
     let layouts = d.room(24, 8)
     let images = d.put(Binding { binding: 2, kind: 2, count: MAX_TEXTURES })
@@ -282,42 +326,58 @@ priv fn new_tables(mut d: Desk, get: u64, device: u64) -> (u64, u64, u64) needs 
     let _ = d.put(5u32)
     let flag_info = d.put(BindingFlags { count: 2, flags })
     check(Call.c4(new_set_layout, device, d.put(SetLayoutInfo { next: flag_info, flags: 2, count: 2, bindings: images }), 0, layouts), "no table of textures")?
+    life.keep_handle(drop_layout, load(layouts))
     let first = d.put(Binding { binding: 0, kind: 0, count: 1, samplers })
     for i in 1..kinds.len() { let _ = d.put(Binding { binding: i.to_u32(), kind: 0, count: 1, samplers: samplers + i * 8 }) }
     check(Call.c4(new_set_layout, device, d.put(SetLayoutInfo { flags: 0, count: 3, bindings: first }), 0, layouts + 8), "no table of samplers")?
+    life.keep_handle(drop_layout, load(layouts + 8))
     // The frame block comes with the commands.
     let block = d.put(Binding { binding: 0, kind: 6, count: 1 })
     check(Call.c4(new_set_layout, device, d.put(SetLayoutInfo { flags: 1, count: 1, bindings: block }), 0, layouts + 16), "no place for the frame block")?
+    life.keep_handle(drop_layout, load(layouts + 16))
 
     let sizes = d.put(PoolSize { kind: 2, count: MAX_TEXTURES })
     let _ = d.put(PoolSize { kind: 3, count: MAX_TEXTURES })
     let _ = d.put(PoolSize { kind: 0, count: 3 })
     check(Call.c4(proc(get, device, c"vkCreateDescriptorPool")?, device, d.put(PoolInfo { sets: 2, count: 3, sizes }), 0, out), "no room for textures")?
+    life.keep_handle(proc(get, device, c"vkDestroyDescriptorPool")?, load(out))
+    let made = false
     let sets = Sys.allocate(2, 8)
+    defer { if !made { Sys.free(sets) } }
     check(Call.c3(proc(get, device, c"vkAllocateDescriptorSets")?, device, d.put(SetsInfo { pool: load(out), count: 2, layouts }), sets), "no room for textures")?
 
     let ranges = d.put(PushRange { size: std.mem.size_of<PushData>().to_u32() })
     check(Call.c4(proc(get, device, c"vkCreatePipelineLayout")?, device, d.put(LayoutInfo { set_count: 3, sets: layouts, ranges }), 0, out), "no pipeline layout")?
+    life.keep_handle(proc(get, device, c"vkDestroyPipelineLayout")?, load(out))
+    made = true
     (load(out), load(sets), sets)
 }
 
-priv fn new_orders(mut d: Desk, get: u64, device: u64, family: u32) -> u64 needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+priv fn new_orders(mut d: Desk, get: u64, device: u64, family: u32, life: Lifetime) -> u64 needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
     let out = d.result()
     check(Call.c4(proc(get, device, c"vkCreateCommandPool")?, device, d.put(CommandPoolInfo { family }), 0, out), "no command pool")?
     let pool: u64 = load(out)
+    life.keep_handle(proc(get, device, c"vkDestroyCommandPool")?, pool)
+    let drop_fence = proc(get, device, c"vkDestroyFence")?
+    let drop_queries = proc(get, device, c"vkDestroyQueryPool")?
     let allocate = proc(get, device, c"vkAllocateCommandBuffers")?
     let new_fence = proc(get, device, c"vkCreateFence")?
     let new_queries = proc(get, device, c"vkCreateQueryPool")?
     let all = d.room(PARTS * 8, 8)
+    let made = false
     let orders = Sys.allocate(ORDERS + 1, std.mem.size_of<Order>())
+    defer { if !made { Sys.free(orders) } }
     for i in 0..ORDERS + 1 {
         check(Call.c3(allocate, device, d.put(CommandsInfo { pool, count: PARTS.to_u32() }), all), "no command buffer")?
         let parts: [u64; 3] = load(all)
         check(Call.c4(new_fence, device, d.put(FenceInfo {}), 0, out), "no fence")?
         let fence: u64 = load(out)
+        life.keep_handle(drop_fence, fence)
         check(Call.c4(new_queries, device, d.put(QueryPoolInfo { queries: 2, count: QUERIES }), 0, out), "no timers")?
+        life.keep_handle(drop_queries, load(out))
         store(orders + i * std.mem.size_of<Order>(), Order { state: 0, commands: parts[0], parts, fence, queries: load(out) })
     }
+    made = true
     orders
 }
 

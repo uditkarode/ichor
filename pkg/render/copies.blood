@@ -30,6 +30,10 @@ priv struct Flock {
     far_: f32 = 0.0
 }
 
+/// The previous instance storage. The frame that copies from it releases it
+/// after its command has finished, even when newer frames are still in flight.
+priv struct Outgrown { buffers: [ichor.gpu.Buffer; 6], scene: ichor.gpu.Accel }
+
 /// All copies of a world.
 struct Copies {
     priv molds: Vec<Mold> = []
@@ -47,8 +51,7 @@ struct Copies {
     /// What a larger world still has to get from the one before it.
     priv pending: Vec<ichor.gpu.BufferCopy> = []
     /// What was too small. Frames on their way may read it.
-    priv outgrown: Vec<ichor.gpu.Buffer> = []
-    priv outgrown_accels: Vec<ichor.gpu.Accel> = []
+    priv outgrown: Vec<Outgrown> = []
 }
 
 priv const FLOCK_WORDS: u64 = 32
@@ -133,36 +136,60 @@ fn World.make_room(mut w: World, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu } 
     let words: u64 = 0
     let first = instances.to_u64() * INSTANCE_WORDS * 4
     let pending: Vec<(u64, u64, u64)> = [(0, 0, first)]
+    let rooms: Vec<(u32, u32)> = []
     for i in 0..w.copies.flocks.len() {
         let mold = w.copies.flocks[i].mold
         let parts = w.copies.molds[mold].parts
         if w.copies.flocks[i].had > 0 {
             pending.push((w.copies.flocks[i].first.to_u64() * INSTANCE_WORDS * 4, instances.to_u64() * INSTANCE_WORDS * 4, (w.copies.flocks[i].had * parts).to_u64() * INSTANCE_WORDS * 4))
         }
-        w.copies.flocks[i].first = instances
-        w.copies.flocks[i].room = std.num.max(room_for(w.copies.flocks[i].count), w.copies.flocks[i].room)
-        w.copies.flocks[i].fresh = true
-        instances += w.copies.flocks[i].room * parts
-        structures += w.copies.flocks[i].room * w.copies.molds[mold].structures.len().to_u32()
-        words += FLOCK_WORDS + w.copies.flocks[i].room.to_u64() * COPY_WORDS
+        let room = std.num.max(room_for(w.copies.flocks[i].count), w.copies.flocks[i].room)
+        rooms.push((instances, room))
+        instances += room * parts
+        structures += room * w.copies.molds[mold].structures.len().to_u32()
+        words += FLOCK_WORDS + room.to_u64() * COPY_WORDS
     }
-    for b in [w.instances, w.first_facet, w.before, w.groups, w.placements, w.copies.words] { w.copies.outgrown.push(b) }
-    w.copies.outgrown_accels.push(w.accel)
-    let new = ichor.gpu.Gpu.new_buffer(dev, instances.to_u64() * INSTANCE_WORDS * 4, .Private)?
+    // Leave the original buffers and offsets together if an allocation fails.
+    let made: Vec<ichor.gpu.Buffer> = []
+    let (new, facets, before, groups, placements, copies, accel) = try {
+        let new = ichor.gpu.Gpu.new_buffer(dev, instances.to_u64() * INSTANCE_WORDS * 4, .Private)?
+        made.push(new)
+        let facets = ichor.gpu.Gpu.new_buffer(dev, instances.to_u64() * 4, .Private)?
+        made.push(facets)
+        let before = ichor.gpu.Gpu.new_buffer(dev, (instances - w.first_mover).to_u64() * TRANSFORM_WORDS * 4, .Private)?
+        made.push(before)
+        let groups = ichor.gpu.Gpu.new_buffer(dev, structures.to_u64() * 4, .Private)?
+        made.push(groups)
+        let placements = ichor.gpu.Gpu.new_buffer(dev, structures.to_u64() * PLACEMENT_WORDS * 4, .Private)?
+        made.push(placements)
+        let copies = ichor.gpu.Gpu.new_buffer(dev, words * 4 * FRAMES_ON_THEIR_WAY, .Shared)?
+        made.push(copies)
+        let accel = ichor.gpu.Gpu.new_scene_accel(dev, w.structures, placements, structures)?
+        (new, facets, before, groups, placements, copies, accel)
+    } catch {
+        ichor.gpu.GpuError { what, lost, found } => {
+            for b in made { ichor.gpu.Gpu.free_buffer(dev, b) }
+            fail ichor.gpu.GpuError { what, lost, found }
+        }
+    }
+
+    w.copies.outgrown.push(Outgrown { buffers: [w.instances, w.first_facet, w.before, w.groups, w.placements, w.copies.words], scene: w.accel })
     for (from_at, to_at, size) in pending { w.copies.pending.push(ichor.gpu.BufferCopy { from_: w.instances, from_at, to: new, to_at, size }) }
-    w.instances = new
-    let facets = ichor.gpu.Gpu.new_buffer(dev, instances.to_u64() * 4, .Private)?
     w.copies.pending.push(ichor.gpu.BufferCopy { from_: w.first_facet, from_at: 0, to: facets, to_at: 0, size: w.copies.first.to_u64() * 4 })
-    w.first_facet = facets
-    w.before = ichor.gpu.Gpu.new_buffer(dev, (instances - w.first_mover).to_u64() * TRANSFORM_WORDS * 4, .Private)?
-    let groups = ichor.gpu.Gpu.new_buffer(dev, structures.to_u64() * 4, .Private)?
     w.copies.pending.push(ichor.gpu.BufferCopy { from_: w.groups, from_at: 0, to: groups, to_at: 0, size: w.copies.fixed.to_u64() * 4 })
-    w.groups = groups
-    let placements = ichor.gpu.Gpu.new_buffer(dev, structures.to_u64() * PLACEMENT_WORDS * 4, .Private)?
     w.copies.pending.push(ichor.gpu.BufferCopy { from_: w.placements, from_at: 0, to: placements, to_at: 0, size: w.copies.fixed.to_u64() * PLACEMENT_WORDS * 4 })
+    for i in 0..rooms.len() {
+        w.copies.flocks[i].first = rooms[i].0
+        w.copies.flocks[i].room = rooms[i].1
+        w.copies.flocks[i].fresh = true
+    }
+    w.instances = new
+    w.first_facet = facets
+    w.before = before
+    w.groups = groups
     w.placements = placements
-    w.copies.words = ichor.gpu.Gpu.new_buffer(dev, words * 4 * FRAMES_ON_THEIR_WAY, .Shared)?
-    w.accel = ichor.gpu.Gpu.new_scene_accel(dev, w.structures, placements, structures)?
+    w.copies.words = copies
+    w.accel = accel
 }
 
 /// Writes down the copies for frame `turn` of those on their way, and returns where the words of each flock begin that has to be
@@ -202,8 +229,10 @@ fn World.settle_copies(mut w: World, turn: u64) -> Vec<(u32, u32)> needs { ichor
 
 fn Copies.free(c: Copies, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu } {
     ichor.gpu.Gpu.free_buffer(dev, c.words)
-    for b in c.outgrown { ichor.gpu.Gpu.free_buffer(dev, b) }
-    for a in c.outgrown_accels { ichor.gpu.Gpu.free_accel(dev, a) }
+    for old in c.outgrown {
+        ichor.gpu.Gpu.free_accel(dev, old.scene)
+        for b in old.buffers { ichor.gpu.Gpu.free_buffer(dev, b) }
+    }
 }
 
 test "copies without a place are not shown" {
@@ -214,4 +243,41 @@ test "copies without a place are not shown" {
 
 test "room grows in steps" {
     assert room_for(1) == FEWEST && room_for(FEWEST) == FEWEST && room_for(20000) == 32768
+}
+
+test "instance storage lasts through the frame that copies from it" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        let s = ichor.scene.Scene.new()
+        let material = s.add_material("test", ichor.scene.Material { base: math.Vec3.ONE })
+        let mesh = s.add_box(math.Vec3.ONE, material)
+        let object = s.add_object("floor", false)
+        s.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
+        s.copied.push(ichor.scene.Model { name: "cube", size: math.Vec3.ONE, middle: math.Vec3.ZERO, material, pieces: [(mesh, math.Transform.IDENTITY)] })
+        let view_ = s.view
+        let world = World.load(dev, move s, 64, "shaders")?
+        let r = Renderer.new(dev, move world, view_, Settings { width: 128, height: 96, steady: true, own_denoiser: true }, "shaders")?
+        for n in [1u64, 257, 513] {
+            let places: Vec<f32> = std.Vec.filled(n * COPY_WORDS, 0.0f32)
+            for i in 0..n {
+                places[i * COPY_WORDS] = i.to_f32() * 0.25
+                places[i * COPY_WORDS + 6] = 1.0
+                places[i * COPY_WORDS + 7] = 0.1
+            }
+            let was = r.world.instances.size
+            r.world.show_copies(1, "cube", places)
+            r.draw_ahead(0.016)?
+            assert r.world.instances.size > was
+            assert r.world.copies.pending.len() == 0 && r.world.copies.outgrown.len() == 0
+            let last = r.flying.len() - 1
+            assert r.flying[last].old.len() == 1 && r.flying[last].old[0].buffers[0].size == was
+            if n > 1 { assert last == 1 && r.flying[0].old.len() == 1 }
+        }
+        r.draw_ahead(0.016)?
+        assert r.flying[0].old.len() == 1 && r.flying[1].old.len() == 0
+        r.wait_turn()?
+        assert r.flying.len() == 1 && r.flying[0].old.len() == 0
+        r.land(0)?
+    }
 }

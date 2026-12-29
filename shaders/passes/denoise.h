@@ -40,8 +40,15 @@ Past find_past(FRAME, uint2 px, Pixel x) {
     w.at = pixel_before(F, px, tex_read(F.motion, px).xy) - 0.5f;
     w.open = 0u;
     if (x.t < 0.0f || F.reset != 0u || F.relight != 0u) return w;
-    int2 was = int2(floor(w.at + 0.5f));
-    if (inside(F, was) && history_lost(F, pixel_index(F, px), pixel_index(F, uint2(was)), x) > MOSTLY_LOST) return w;
+    if (F.steady_light == 0u) {
+        if (F.path_points[pixel_index(F, px)].history != 0u) return w;
+    } else if (lamps_changed(F) && inside(F, int2(floor(w.at + 0.5f)))) {
+        // Steady lighting has no previous path. Only the change in
+        // illumination at this surface can invalidate its filter history.
+        float2 change = light_changed(F, x.p, unpack_direction(x.n), -1);
+        if (share_changed_from(0.0f, change) > MOSTLY_LOST ||
+            cells_lost(F, x.p, unpack_direction(x.ng), pixel_index(F, px)) > MOSTLY_LOST) return w;
+    }
     // Mirror images move with what they show, which lies behind the surface.
     float reach = tex_read(F.specular_distance, px).x;
     if (reach > 0.0f && mirror_share(F, px, x) > 0.5f) {
@@ -60,10 +67,35 @@ Past find_past(FRAME, uint2 px, Pixel x) {
     return w;
 }
 
+// Where a pixel is, seen from the camera.
+float3 place_at(FRAME, float2 px, float depth) {
+    float2 s = (px + 0.5f + F.jitter) / F.size * 2.0f - 1.0f;
+    return (F.camera_forward + F.camera_right * s.x - F.camera_up * s.y) * (F.near / max(depth, 1e-6f));
+}
+
+// Compute once for all filter steps. Read the same rounded normal and
+// depth as the temporal filter, including on curved or transparent surfaces.
+FilterSurface filter_surface(FRAME, uint2 px, Pixel x) {
+    FilterSurface s;
+    float depth = tex_read(F.depth, px).x;
+    s.p = place_at(F, float2(px), depth);
+    s.n = tex_read(F.normal, px).xyz;
+    s.t = x.t;
+    // A mirror image only spreads as far as the roughness blurs it.
+    float rough = pixel_roughness(x), radius = 100.0f;
+    if (rough < 0.4f) {
+        float mirror = mirror_share(F, px, x), reach = tex_read(F.specular_distance, px).x;
+        radius = mix(radius, rough * rough * 0.7f * reach / ((x.t + reach) * F.pixel_angle) + 0.4f, mirror);
+    }
+    s.narrow = depth > 0.0f ? 0.5f / (radius * radius) : -1.0f;
+    return s;
+}
+
 // Adds the new light of each pixel to what its place had before.
 KERNEL(gather_light) {
     uint at = pixel_index(F, px);
     Pixel x = F.pixels[at];
+    F.filter_surfaces[at] = filter_surface(F, px, x);
     if (x.t < 0.0f) {
         tex_write(F.light_out, px, float4(0.0f));
         tex_write(F.quick_out, px, float4(0.0f));
@@ -102,26 +134,20 @@ KERNEL(gather_light) {
     tex_write(F.spread_out, px, float4(sqrt(mix(spread * spread, l * l, share))));
 }
 
-// Where a pixel is, seen from the camera.
-float3 place_at(FRAME, float2 px, float depth) {
-    float2 s = (px + 0.5f + F.jitter) / F.size * 2.0f - 1.0f;
-    return (F.camera_forward + F.camera_right * s.x - F.camera_up * s.y) * (F.near / max(depth, 1e-6f));
-}
-
 // How far two pixels belong to the same surface, from 0 to 1.
 float same_surface(FRAME, float3 p, float3 n, float wide, int2 q, float hard) {
-    float depth = tex_read(F.depth, uint2(q)).x;
-    if (depth <= 0.0f) return 0.0f;
-    float off = abs(dot(place_at(F, float2(q), depth) - p, n)) / wide;
-    return exp(-off * off) * pow(saturate(dot(tex_read(F.normal, uint2(q)).xyz, n)), hard);
+    FilterSurface other = F.filter_surfaces[pixel_index(F, uint2(q))];
+    if (other.narrow < 0.0f) return 0.0f;
+    float off = abs(dot(float3(other.p) - p, n)) / wide;
+    return exp(-off * off) * pow(saturate(dot(float3(other.n), n)), hard);
 }
 
 // Keeps the slow average near the quick one, which follows changes, and finds out how noisy it still is.
 KERNEL(limit_light) {
-    Pixel x = F.pixels[pixel_index(F, px)];
+    FilterSurface x = F.filter_surfaces[pixel_index(F, px)];
     if (x.t < 0.0f) { tex_write(F.soft_a_out, px, float4(0.0f)); return; }
     float4 own = tex_read(F.quick, px);
-    float3 light = tex_read(F.light, px).rgb, n = tex_read(F.normal, px).xyz, p = place_at(F, float2(px), tex_read(F.depth, px).x);
+    float3 light = tex_read(F.light, px).rgb, n = x.n, p = x.p;
     float wide = x.t * F.pixel_angle * 3.0f + 0.002f, weight = 0.0f;
     // A place without a past looks farther around for light.
     int stride = own.a < 3.0f ? 3 : 1;
@@ -155,23 +181,29 @@ KERNEL(limit_light) {
 // One step of a filter whose steps reach ever farther: `far_` pixels between the ones it looks at.
 float4 soften(FRAME, TEXTURE from, uint2 px, int far_) {
     float4 own = tex_read(from, px);
-    Pixel x = F.pixels[pixel_index(F, px)];
+    FilterSurface x = F.filter_surfaces[pixel_index(F, px)];
     if (x.t < 0.0f) return own;
-    float3 n = tex_read(F.normal, px).xyz, p = place_at(F, float2(px), tex_read(F.depth, px).x);
+    float3 n = x.n, p = x.p;
     float l = luminance(own.rgb), wide = (x.t * F.pixel_angle * 2.0f + 0.001f) * float(far_);
     float sharp = 1.0f / (2.0f * sqrt(max(own.a, 0.0f)) + 0.01f * l + 1e-7f);
-    // A mirror image only spreads as far as the roughness blurs it.
-    float mirror = mirror_share(F, px, x), rough = pixel_roughness(x), reach = tex_read(F.specular_distance, px).x;
-    float radius = mix(100.0f, rough * rough * 0.7f * reach / ((x.t + reach) * F.pixel_angle) + 0.4f, mirror);
-    float narrow = 0.5f / (radius * radius), hard = 128.0f;
+    float narrow = x.narrow, hard = 128.0f;
+    // The 24 neighbors have only five distinct spatial weights. Compute
+    // each once, keeping the order of the samples and their accumulation.
+    float e = -float(far_ * far_) * narrow;
+    float w1 = 0.6667f * exp(e);
+    if (w1 < 1e-3f) return own;
+    float w2 = (0.6667f * 0.6667f) * exp(2.0f * e);
+    float w4 = 0.1667f * exp(4.0f * e);
+    float w5 = (0.6667f * 0.1667f) * exp(5.0f * e);
+    float w8 = (0.1667f * 0.1667f) * exp(8.0f * e);
     float3 sum = own.rgb;
     float variance = own.a, weight = 1.0f;
     for (int j = -2; j <= 2; j++) {
         for (int i = -2; i <= 2; i++) {
             int2 o = int2(i, j) * far_, q = int2(px) + o;
             if ((i == 0 && j == 0) || !inside(F, q)) continue;
-            float w = (i == 0 ? 1.0f : i * i == 1 ? 0.6667f : 0.1667f) * (j == 0 ? 1.0f : j * j == 1 ? 0.6667f : 0.1667f);
-            w *= exp(-float(o.x * o.x + o.y * o.y) * narrow);
+            int d = i * i + j * j;
+            float w = d == 1 ? w1 : d == 2 ? w2 : d == 4 ? w4 : d == 5 ? w5 : w8;
             if (w < 1e-3f) continue;
             float4 c = tex_read(from, uint2(q));
             w *= same_surface(F, p, n, wide, q, hard) * exp(-abs(luminance(c.rgb) - l) * sharp);
@@ -183,13 +215,13 @@ float4 soften(FRAME, TEXTURE from, uint2 px, int far_) {
     return float4(sum / weight, variance / (weight * weight));
 }
 
-// The first step also goes into the past, so that the next frame begins with less noise.
-KERNEL(soften_first) {
-    float4 c = soften(F, F.soft_a, px, 1);
-    tex_write(F.soft_b_out, px, c);
-    tex_write(F.light_out, px, float4(c.rgb, 1.0f));
+// Only RGB goes into the next frame's slow average. Use its spare
+// channel for the variance, so the second step can read it directly.
+KERNEL(soften_first) { tex_write(F.light_out, px, soften(F, F.soft_a, px, 1)); }
+KERNEL(soften_a) {
+    float4 c = push.a == 2u ? soften(F, F.light, px, 2) : soften(F, F.soft_b, px, int(push.a));
+    tex_write(F.soft_a_out, px, c);
 }
-KERNEL(soften_a) { tex_write(F.soft_a_out, px, soften(F, F.soft_b, px, int(push.a))); }
 KERNEL(soften_b) { tex_write(F.soft_b_out, px, soften(F, F.soft_a, px, int(push.a))); }
 
 // Puts the picture together again, with the fog in front of it.

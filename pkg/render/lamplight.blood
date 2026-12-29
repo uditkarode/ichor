@@ -6,6 +6,11 @@ priv const PATCHES: u32 = 524288
 priv const PATCH_BYTES: u64 = 60
 priv const PATCH_SUM_BYTES: u64 = 36
 priv const PATCH_APART_BYTES: u64 = 32
+priv const PATCH_SPOT_BYTES: u64 = 32
+priv const PATCH_SPOT_SUM_BYTES: u64 = 20
+/// Tables for the light of lamps that move or switch. Laid out in Lamplight.write.
+priv const APART_CELLS: u64 = CACHE_CELLS.to_u64() * (16 + 12)
+priv const APART_BYTES: u64 = APART_CELLS + PATCHES.to_u64() * (PATCH_APART_BYTES + PATCH_SPOT_BYTES + PATCH_SPOT_SUM_BYTES)
 /// How many spots there are, and with `Settings.low`. All of them are added up for each cell of light.
 const SPOTS: u32 = 256
 const SPOTS_LOW: u32 = 96
@@ -16,40 +21,26 @@ priv const LAMP_SHAPE_BYTES: u64 = 24
 struct Lamplight {
     /// The share of the light of lamps that arrives, all but the strongest, and how open a pixel is.
     lit_new: ichor.gpu.Texture
-    lit_soft: ichor.gpu.Texture
     lit: [ichor.gpu.Texture; 2]
     /// The share of the light of the strongest lamp, which one that is, and how much the others would bring with nothing in the way.
     lamp_new: ichor.gpu.Texture
-    lamp_soft: ichor.gpu.Texture
     lamp: [ichor.gpu.Texture; 2]
     /// What dull surfaces mirror.
     gloss_new: ichor.gpu.Texture
-    gloss_soft: ichor.gpu.Texture
     gloss: [ichor.gpu.Texture; 2]
     known: [ichor.gpu.Texture; 2]
     quick: [ichor.gpu.Texture; 2]
     /// The share of the sun that a pixel gets.
     sunlit: [ichor.gpu.Texture; 2]
-    /// How open a pixel is to short rays.
-    open: ichor.gpu.Texture
-    /// How far the quick average is from the slow one.
-    drift: ichor.gpu.Texture
-    /// How much noise is left.
-    calm: ichor.gpu.Texture
-    /// Which way the surface of a pixel faces, as four bytes.
-    facing: ichor.gpu.Texture
     patch_keys: ichor.gpu.Buffer
     patches: ichor.gpu.Buffer
     patch_sums: ichor.gpu.Buffer
-    patches_apart: ichor.gpu.Buffer
+    apart: ichor.gpu.Buffer
     /// What the lamps that move or were switched shine on.
     spots: ichor.gpu.Buffer
     /// How large each lamp looks from each side.
     shapes: ichor.gpu.Buffer
 }
-
-/// Which lamps no ray from a cell of lamps ever found, a bit for each. As in `shaders/core/types.h`.
-priv const HIDDEN_BYTES: u64 = 256
 
 priv fn new_lamplight(dev: ichor.gpu.Device, used: bool, width: u32, height: u32) -> Lamplight needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     // The shaders name them all, so there has to be something.
@@ -57,27 +48,19 @@ priv fn new_lamplight(dev: ichor.gpu.Device, used: bool, width: u32, height: u32
     let h = if used { height } else { 1 }
     let n = if used { PATCHES.to_u64() } else { 1 }
     Lamplight {
-        lit_new: storage(dev, w, h, .RGBA16F)?
-        lit_soft: storage(dev, w, h, .RGBA16F)?
-        lit: [storage(dev, w, h, .RGBA16F)?, storage(dev, w, h, .RGBA16F)?]
-        lamp_new: storage(dev, w, h, .RGBA16F)?
-        lamp_soft: storage(dev, w, h, .RGBA16F)?
-        lamp: [storage(dev, w, h, .RGBA16F)?, storage(dev, w, h, .RGBA16F)?]
-        gloss_new: storage(dev, w, h, .RGBA16F)?
-        gloss_soft: storage(dev, w, h, .RGBA16F)?
-        gloss: [storage(dev, w, h, .RGBA16F)?, storage(dev, w, h, .RGBA16F)?]
-        known: [storage(dev, w, h, .RGBA16F)?, storage(dev, w, h, .RGBA16F)?]
-        quick: [storage(dev, w, h, .RGBA16F)?, storage(dev, w, h, .RGBA16F)?]
-        sunlit: [storage(dev, w, h, .R16F)?, storage(dev, w, h, .R16F)?]
-        open: storage(dev, w, h, .R32F)?
-        drift: storage(dev, w, h, .RGBA16F)?
-        calm: storage(dev, w, h, .RGBA16F)?
-        facing: storage(dev, w, h, .RGBA8)?
+        lit_new: target(dev, w, h, .RGBA16F)?
+        lit: [target(dev, w, h, .RGBA16F)?, target(dev, w, h, .RGBA16F)?]
+        lamp_new: target(dev, w, h, .RGBA16F)?
+        lamp: [target(dev, w, h, .RGBA16F)?, target(dev, w, h, .RGBA16F)?]
+        gloss_new: target(dev, w, h, .RGBA16F)?
+        gloss: [target(dev, w, h, .RGBA16F)?, target(dev, w, h, .RGBA16F)?]
+        known: [target(dev, w, h, .RGBA16F)?, target(dev, w, h, .RGBA16F)?]
+        quick: [target(dev, w, h, .RGBA16F)?, target(dev, w, h, .RGBA16F)?]
+        sunlit: [target(dev, w, h, .R16F)?, target(dev, w, h, .R16F)?]
         patch_keys: ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?
-        // Two for each: the second one has the bounced light of lamps that move or were switched.
-        patches: ichor.gpu.Gpu.new_buffer(dev, 2 * n * PATCH_BYTES, .Private)?
-        patch_sums: ichor.gpu.Gpu.new_buffer(dev, 2 * n * PATCH_SUM_BYTES, .Private)?
-        patches_apart: ichor.gpu.Gpu.new_buffer(dev, n * PATCH_APART_BYTES, .Private)?
+        patches: ichor.gpu.Gpu.new_buffer(dev, n * PATCH_BYTES, .Private)?
+        patch_sums: ichor.gpu.Gpu.new_buffer(dev, n * PATCH_SUM_BYTES, .Private)?
+        apart: ichor.gpu.Buffer {}
         spots: ichor.gpu.Gpu.new_buffer(dev, SPOTS.to_u64() * SPOT_BYTES, .Private)?
         shapes: ichor.gpu.Gpu.new_buffer(dev, if used { LAMPS_NEAR.to_u64() * LAMP_SHAPE_BYTES } else { 4 }, .Private)?
     }
@@ -85,43 +68,42 @@ priv fn new_lamplight(dev: ichor.gpu.Device, used: bool, width: u32, height: u32
 
 /// Makes the pictures again at another size. The light in the world stays.
 fn Lamplight.resize(mut l: Lamplight, dev: ichor.gpu.Device, width: u32, height: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    l.lit_new = again(dev, l.lit_new, width, height)?
-    l.lit_soft = again(dev, l.lit_soft, width, height)?
-    l.lamp_new = again(dev, l.lamp_new, width, height)?
-    l.lamp_soft = again(dev, l.lamp_soft, width, height)?
-    l.gloss_new = again(dev, l.gloss_new, width, height)?
-    l.open = again(dev, l.open, width, height)?
-    l.drift = again(dev, l.drift, width, height)?
-    l.calm = again(dev, l.calm, width, height)?
-    l.facing = again(dev, l.facing, width, height)?
-    l.gloss_soft = again(dev, l.gloss_soft, width, height)?
+    l.lit_new = retarget(dev, l.lit_new, width, height)?
+    l.lamp_new = retarget(dev, l.lamp_new, width, height)?
+    l.gloss_new = retarget(dev, l.gloss_new, width, height)?
     for i in 0..2 {
-        l.lit[i] = again(dev, l.lit[i], width, height)?
-        l.lamp[i] = again(dev, l.lamp[i], width, height)?
-        l.gloss[i] = again(dev, l.gloss[i], width, height)?
-        l.known[i] = again(dev, l.known[i], width, height)?
-        l.quick[i] = again(dev, l.quick[i], width, height)?
-        l.sunlit[i] = again(dev, l.sunlit[i], width, height)?
+        l.lit[i] = retarget(dev, l.lit[i], width, height)?
+        l.lamp[i] = retarget(dev, l.lamp[i], width, height)?
+        l.gloss[i] = retarget(dev, l.gloss[i], width, height)?
+        l.known[i] = retarget(dev, l.known[i], width, height)?
+        l.quick[i] = retarget(dev, l.quick[i], width, height)?
+        l.sunlit[i] = retarget(dev, l.sunlit[i], width, height)?
     }
 }
 
-fn Lamplight.write(l: Lamplight, mut b: Block, now: u64) {
+fn Lamplight.write(l: Lamplight, mut b: Block, now: u64, color: ichor.gpu.Texture) {
+    // keep_light reads the previous history and writes the current one. After
+    // hold_light reads that, blur_first replaces it with the history to keep.
+    // Later blur steps can overwrite the previous frame with their soft result.
     b.texture("lit_new", l.lit_new)
     b.image("lit_new_out", l.lit_new)
-    b.texture("lit_soft", l.lit_soft)
-    b.image("lit_soft_out", l.lit_soft)
+    b.texture("lit_soft", l.lit[1 - now])
+    b.image("lit_soft_out", l.lit[1 - now])
+    b.texture("lit_now", l.lit[now])
     b.image("lit_out", l.lit[now])
     b.texture("lit_before", l.lit[1 - now])
     b.texture("lamp_new", l.lamp_new)
     b.image("lamp_new_out", l.lamp_new)
-    b.texture("lamp_soft", l.lamp_soft)
-    b.image("lamp_soft_out", l.lamp_soft)
+    b.texture("lamp_soft", l.lamp[1 - now])
+    b.image("lamp_soft_out", l.lamp[1 - now])
+    b.texture("lamp_now", l.lamp[now])
     b.image("lamp_out", l.lamp[now])
     b.texture("lamp_before", l.lamp[1 - now])
     b.texture("gloss_new", l.gloss_new)
     b.image("gloss_new_out", l.gloss_new)
-    b.texture("gloss_soft", l.gloss_soft)
-    b.image("gloss_soft_out", l.gloss_soft)
+    b.texture("gloss_soft", l.gloss[1 - now])
+    b.image("gloss_soft_out", l.gloss[1 - now])
+    b.texture("gloss_now", l.gloss[now])
     b.image("gloss_out", l.gloss[now])
     b.texture("gloss_before", l.gloss[1 - now])
     b.texture("lit_known", l.known[now])
@@ -132,18 +114,25 @@ fn Lamplight.write(l: Lamplight, mut b: Block, now: u64) {
     b.texture("lit_quick_before", l.quick[1 - now])
     b.image("sunlit_out", l.sunlit[now])
     b.texture("sunlit_before", l.sunlit[1 - now])
-    b.texture("open_new", l.open)
-    b.image("open_new_out", l.open)
-    b.texture("lit_drift", l.drift)
-    b.image("lit_drift_out", l.drift)
-    b.texture("lit_calm", l.calm)
-    b.image("lit_calm_out", l.calm)
-    b.texture("lit_facing", l.facing)
-    b.image("lit_facing_out", l.facing)
+    // The difference between quick and slow averages lasts only from
+    // keep_light to hold_light. The latter can write its noise estimate
+    // over the old history. shade writes color after both have been read.
+    b.texture("lit_drift", color)
+    b.image("lit_drift_out", color)
+    b.texture("lit_calm", l.known[1 - now])
+    b.image("lit_calm_out", l.known[1 - now])
     b.buffer("uint", "patch_keys", l.patch_keys)
     b.buffer("Patch", "patches", l.patches)
     b.buffer("PatchSum", "patch_sums", l.patch_sums)
-    b.buffer("PatchApart", "patches_apart", l.patches_apart)
+    // The light of moving lamps needs neither the main patch's history nor its direction sums.
+    let active = l.apart.size >= APART_BYTES
+    let first = if active { APART_CELLS } else { 0 }
+    let n = if active { PATCHES.to_u64() } else { 0 }
+    b.buffer("CellApart", "cells_apart", l.apart)
+    b.buffer_from("CellApartSum", "sums_apart", l.apart, if active { CACHE_CELLS.to_u64() * 16 } else { 0 })
+    b.buffer_from("PatchApart", "patches_apart", l.apart, first)
+    b.buffer_from("PatchSpot", "patch_spots", l.apart, first + n * PATCH_APART_BYTES)
+    b.buffer_from("PatchSpotSum", "patch_spot_sums", l.apart, first + n * (PATCH_APART_BYTES + PATCH_SPOT_BYTES))
     b.buffer("Spot", "spots", l.spots)
     b.uint("patch_count", PATCHES)
 }
