@@ -22,7 +22,7 @@
 float gloss_kept(FRAME, Pixel x) {
     if (x.t < 0.0f || is_mirror(F, x) || (pixel_flags(x) & (MATERIAL_SKIN | MATERIAL_HAIR)) != 0u) return 0.0f;
     // Light that grazes cloth or goes along its folds comes from too narrow a part of all ways for the cells, and what leather mirrors is most of its look.
-    if (x.cloth != 0u) return 1.0f;
+    if (pixel_fabric(x) != NO_FABRIC) return 1.0f;
     float4 f0 = unpack_color(x.f0);
     if (f0.a >= GLOSS_MOST) return 0.0f;
     float mirrors = luminance(specular_albedo(f0.rgb, f0.a, max(abs(dot(unpack_direction(x.n), normalize(F.camera_position - float3(x.p)))), 1e-3f)));
@@ -50,15 +50,16 @@ float3 lamp_unshadowed(FRAME, Pixel x, float3 v, Brdf m, uint lamp, float kept) 
     return f * (much * beam_share(beam, -dot(unpack_direction(l.way), to)) / min(2.42f * beam_width(beam), 1.0f));
 }
 
-// Whether light of a lamp arrives at a pixel, by a ray to one point of it. `light` is a triangle of the lamp.
-bool lamp_arrives(FRAME, Pixel x, Brdf m, uint light, float2 u, INOUT(uint) rng) {
+// What arrives of the light of a lamp at a pixel, by a ray to one point of it. `light` is a triangle of the lamp.
+float3 lamp_arrives(FRAME, Pixel x, Brdf m, uint light, float2 u, INOUT(uint) rng) {
     Light a = F.lights[light];
     float3 ng = unpack_direction(x.ng), point = light_point(a, u);
     bool front = dot(point - float3(x.p), ng) > 0.0f;
-    if (!front && m.back == 0.0f) return false;
+    if (!front && m.back == 0.0f) return float3(0.0f);
     float3 from_ = offset_origin(x.p, front ? ng : -ng), to = near_side(F, from_, a.lamp, point - from_);
     float far_ = length(to);
-    return trace_open(F, from_, to / far_, lamp_reach(far_)) && (!m.hair || hair_open(F, x, to / far_, rng));
+    float3 left = lamp_left(F, from_, to / far_, far_);
+    return !m.hair || (max3(left) > 0.0f && hair_open(F, x, to / far_, rng)) ? left : float3(0.0f);
 }
 // From nearby each point of a lamp is another light. From farther
 // away the selection loop already evaluated it, apart from its color.
@@ -100,11 +101,12 @@ float lamp_name(uint lamp) { return float(lamp % 2000u + 1u); }
 
 // Sends each pixel's rays to lamps: one to the lamp that brings the most, as far as the cell knows, and one to any of the others,
 // which stands for all of them. `lit_new` gets the share of the light of the others that arrives, by color, and `lamp_new` the share
-// of the first one's, and its name. `lamp_totals` holds what those are shares of.
+// of the first one's, and its name. `lamp_totals` holds what those are shares of. What comes of the first one through thin cloth has a color, and so it is
+// counted with the others, whose total then has all of the first one's light too.
 KERNEL(trace_lamps) {
     uint at = pixel_index(F, px);
     Pixel x = primary_pixel(F, at);
-    float3 others = float3(0.0f), share = float3(0.0f), strongest = float3(0.0f);
+    float3 others = float3(0.0f), share = float3(0.0f), strongest = float3(0.0f), past_cloth = float3(0.0f);
     float arrived = 0.0f, name = 0.0f;
     if (x.t >= 0.0f && ((x.diffuse | x.f0) & 0xffffffu) != 0u) {
         uint rng = random_seed(px, F.frame, 72u), flags = pixel_flags(x);
@@ -158,27 +160,33 @@ KERNEL(trace_lamps) {
                 strongest = finite_or_zero(lamp_even(F, x, v, m, lamp, kept_ray, top_light));
                 name = lamp_name(lamp);
                 if (shows(F, strongest)) {
-                    bool arrives = lamp_arrives(F, x, m, light, on, rng);
+                    float3 left = lamp_arrives(F, x, m, light, on, rng);
                     // A cell may have most of the picture, and its numbers have sixteen bits.
-                    if (random(rng) < 1.0f / 128.0f) note_lamp(F, cell, top, arrives);
-                    arrived = arrives ? 1.0f : 0.0f;
+                    if (random(rng) < 1.0f / 128.0f) note_lamp(F, cell, top, counts_as_arrived(left, rng));
+                    if (all(left >= 1.0f)) arrived = 1.0f;
+                    else past_cloth = strongest * left;
                 }
             }
-            if (slot != NO_HIT && shows(F, others)) {
+            bool others_show = shows(F, others);
+            if (F.has_cloth == CLOTH_OPEN) {
+                others += strongest;
+                share = past_cloth / max(others, float3(1e-12f));
+            }
+            if (slot != NO_HIT && others_show) {
                 uint light = part_of_lamp(F, F.lamps[lamp_entry(F, cell, slot) & LAMP_INDEX], u.x);
                 float2 on = float2(u.y, random(rng));
                 float3 f = lamp_colored(F, x, v, m, light, on, kept_ray, other_light) * (total / best);
                 if (max3(f) > 0.0f) {
-                    bool arrives = lamp_arrives(F, x, m, light, on, rng);
-                    if (random(rng) < 1.0f / 128.0f) note_lamp(F, cell, slot, arrives);
-                    if (arrives) share = min(f / max(others, float3(1e-12f)), float3(SHARE_MOST));
+                    float3 left = lamp_arrives(F, x, m, light, on, rng);
+                    if (random(rng) < 1.0f / 128.0f) note_lamp(F, cell, slot, counts_as_arrived(left, rng));
+                    share = min(share + left * f / max(others, float3(1e-12f)), float3(SHARE_MOST));
                 }
             }
             // A few pixels look for lamps that the cell has crossed out: a door may have opened.
             if (random(rng) < LAMP_SEARCH && F.lamps_near > 0u) {
                 uint lamp = min(uint(random(rng) * float(F.lamps_near)), F.lamps_near - 1u), word = cell * hidden_words(F) + lamp / 32u, bit_ = 1u << (lamp & 31u);
                 // Pixels can uncover different lamps in the same word.
-                if ((atomic_get(F.lamps_hidden[word]) & bit_) != 0u && lamp_arrives(F, x, m, part_of_lamp(F, F.lamps[lamp], random(rng)), random2(rng), rng)) {
+                if ((atomic_get(F.lamps_hidden[word]) & bit_) != 0u && max3(lamp_arrives(F, x, m, part_of_lamp(F, F.lamps[lamp], random(rng)), random2(rng), rng)) > 0.0f) {
                     atomic_and(F.lamps_hidden[word], ~bit_);
                     atomic_take(F.lamp_cells[cell].found, 1u);
                 }
@@ -419,7 +427,7 @@ KERNEL(keep_light) {
     float2 bright = max(float2(luminance(lit.rgb), luminance(gloss.rgb)), float2(1e-9f)), held = min(float2(1.0f), max(second * SPOT_MOST, float2(SPOT_LEAST, 0.02f / max(F.state[0].exposure, 1e-9f))) / bright);
     lit.rgb *= held.x;
     // Fabrics gather from far apart, where a few bright ways are no spots.
-    if (!image && x.cloth == 0u) gloss.rgb *= held.y;
+    if (!image && pixel_fabric(x) == NO_FABRIC) gloss.rgb *= held.y;
     // Without a ray in this frame the past stays as it is, or the pixels around stand in.
     bool rests = gloss.a < 0.0f && !image, open_rests = lit.a < 0.0f;
     if (rests) gloss = gloss_near / max(glosses, 1.0f);
@@ -574,14 +582,14 @@ KERNEL(hold_light) {
             float3 held = max(own + off * smoothstep(float3(2.0f), float3(4.0f), abs(off) / max(stray, float3(1e-6f))), float3(0.0f));
             lit.rgb = own.x > 1e-4f ? lit.rgb * (held.x / own.x) : lit.rgb + held.x;
             lamp.x = held.y;
-            if (!image && x.cloth == 0u) gloss.rgb = own.z > 1e-6f ? gloss.rgb * (held.z / own.z) : gloss.rgb + held.z / max(e, 1e-9f);
+            if (!image && pixel_fabric(x) == NO_FABRIC) gloss.rgb = own.z > 1e-6f ? gloss.rgb * (held.z / own.z) : gloss.rgb + held.z / max(e, 1e-9f);
         }
         // What is left of the noise after so many frames.
         bool glossy = has_gloss(F, x);
         noise = sqrt(noise / max(known.x, 1.0f));
         bool rests = (noise.x * shown.x + noise.y * shown.y) < 0.01f && lit.a > 0.98f && (!glossy || noise.z < 0.004f);
         if (image) calm = float4(noise.xy + 0.01f / shown.xy, IMAGE_BLURS, max(sq(float((F.pane_weights[at].tag >> 16) & 0xffu) / 255.0f), 1e-4f));
-        else if (!rests || known.x < 16.0f) calm = float4(noise.xy + 0.01f / shown.xy, x.cloth != 0u ? FABRIC_BLURS : noise.z + 0.003f / shown.z, leaf ? -1.0f : glossy ? max(sq(pixel_roughness(x)), 1e-3f) : 0.0f);
+        else if (!rests || known.x < 16.0f) calm = float4(noise.xy + 0.01f / shown.xy, pixel_fabric(x) != NO_FABRIC ? FABRIC_BLURS : noise.z + 0.003f / shown.z, leaf ? -1.0f : glossy ? max(sq(pixel_roughness(x)), 1e-3f) : 0.0f);
     }
     tex_write(F.lit_new_out, px, lit);
     tex_write(F.lamp_new_out, px, float4(lamp.xyz, lit.a));

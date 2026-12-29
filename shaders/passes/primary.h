@@ -260,8 +260,8 @@ KERNEL_HOLES(primary) {
         }
         bool joint = F.sun_illuminance.x > 0.0f && random(rng) >= relief_open(F, h, s, sun_sample(F, random2(rng)), rng);
         x.diffuse = pack_color(s.diffuse, float((((s.flags & ~MATERIAL_HAIR) | (hair ? MATERIAL_HAIR : 0u)) & PIXEL_FLAGS) | (moved ? PIXEL_MOVED : 0u) | ((s.flags & SURFACE_MATTE) != 0u ? PIXEL_MATTE : 0u) | (joint ? PIXEL_IN_JOINT : 0u)) / 255.0f);
-        x.f0 = pack_color(s.f0, s.roughness);
         x.cloth = hair ? 0u : pack_cloth(s, unpack_direction(x.n));
+        x.f0 = pack_color(pixel_is_cloth(x) && (s.flags & MATERIAL_CLOTH) != 0u ? s.through : s.f0, s.roughness);
         float3 glow = through * s.emissive;
         float bright = max3(glow) * F.state[0].exposure;
         if (F.denoiser != DENOISER_OWN && bright > DENOISED_MOST) lamp = glow * (1.0f - DENOISED_MOST / bright);
@@ -518,7 +518,8 @@ KERNEL_LINE_HOLES(reflect_panes) {
         q.dir = l.dir;
         q.t_max = min(l.reach, 1.0f);
         // Lamps behind bottles and glasses are left to the mirror's own ray.
-        if (!(max3(lamps) > 0.0f) || random(rng) > keep || (rough < 0.2f && near_vessel(F, r.origin) && trace_solid(F, q, MASK_GLASS, vessel)) || !trace_open(F, offset_origin(g.p, g.n), l.dir, l.reach)) lamps = float3(0.0f);
+        if (!(max3(lamps) > 0.0f) || random(rng) > keep || (rough < 0.2f && near_vessel(F, r.origin) && trace_solid(F, q, MASK_GLASS, vessel)) ) lamps = float3(0.0f);
+        else lamps *= light_left(F, offset_origin(g.p, g.n), l.dir, l.reach);
         lamps = finite_or_zero(tame(F, lamps / keep));
     }
     Hit glass;

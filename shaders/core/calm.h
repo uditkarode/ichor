@@ -55,7 +55,7 @@ float3 calm_lamps_on(FRAME, float3 p, float3 n, float3 ng) {
     if (top == NO_HIT || !shows(F, top_light)) return all;
     float3 from_ = offset_origin(p, ng), to = near_side(F, from_, top, float3(F.lamp_spots[top].at) - from_);
     float far_ = max(length(to), 1e-6f);
-    return trace_open(F, from_, to / far_, lamp_reach(far_)) ? all + top_light : all;
+    return all + top_light * lamp_left(F, from_, to / far_, far_);
 }
 
 // What the light cache has at a place, blended between the four cells around it.
@@ -75,7 +75,7 @@ float3 calm_cache_on(FRAME, float3 p, float3 n) {
 float3 calm_sun_on(FRAME, float3 p, float3 n, float3 ng) {
     if (dot(ng, F.sun_direction) <= 0.0f) return float3(0.0f);
     float3 light = sun_on(F, p, n);
-    return shows(F, light) && trace_open(F, offset_origin(p, ng), F.sun_direction, 1e6f) ? light : float3(0.0f);
+    return shows(F, light) ? light * light_left(F, offset_origin(p, ng), F.sun_direction, 1e6f) : float3(0.0f);
 }
 
 // Cells that are as sure as this need no help from the light cache.
