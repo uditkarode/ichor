@@ -355,8 +355,6 @@ priv struct Store {
     lamps_watched: ichor.gpu.Buffer
     changes: ichor.gpu.Buffer
     pairs: ichor.gpu.Buffer
-    pair_first: ichor.gpu.Buffer
-    pair_side: ichor.gpu.Buffer
     /// What frames write down for `Renderer.record`.
     notes: ichor.gpu.Buffer
     /// `Cleaner.light` of the one in use.
@@ -723,8 +721,10 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("LampWatch", "lamps_watched", s.lamps_watched)
     b.buffer("LampChanges", "changes", s.changes)
     b.buffer("uint", "pairs", s.pairs)
-    b.buffer("uint", "pair_first", s.pair_first)
-    b.buffer("uint", "pair_side", s.pair_side)
+    b.define_uint("PAIR_SIDE_A", PAIR_SIDES[0])
+    b.define_uint("PAIR_SIDE_B", PAIR_SIDES[1])
+    b.uint("pair_turn_a", pair_turn(m.frame, 0))
+    b.uint("pair_turn_b", pair_turn(m.frame, 1))
     b.buffer("Found", "found", s.found)
     b.buffer("uint", "notes", s.notes)
     b.buffer("uint", "cleaned", s.cleaned)
@@ -994,12 +994,8 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
     let n = width.to_u64() * height.to_u64()
     let for_paths = if set.steady { 1 } else { n }
     let tables: Vec<u32> = []
-    let first: Vec<u32> = []
-    if set.steady { first.push(0); tables.push(0) } else {
-        for i in 0..PAIR_SIDES.len() {
-            first.push(tables.len().to_u32())
-            tables.append_move(pair_table(PAIR_SIDES[i].to_u64(), 10.0, i.to_u32() + 1))
-        }
+    if set.steady { tables.push(0) } else {
+        for i in 0..PAIR_SIDES.len() { tables.append_move(short_pairs(PAIR_SIDES[i], i.to_u32() + 1)) }
     }
     let bloom: Vec<ichor.gpu.Texture> = []
     let bloom_handles: Vec<u32> = []
@@ -1084,8 +1080,6 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         lamps_watched: ichor.gpu.Gpu.new_buffer(dev, LAMPS_NEAR.to_u64() * LAMP_WATCH_BYTES, .Private)?
         changes: ichor.gpu.Gpu.new_buffer(dev, LAMP_CHANGES_BYTES, .Private)?
         pairs: upload(dev, tables)?
-        pair_first: upload(dev, first)?
-        pair_side: upload(dev, PAIR_SIDES)?
         notes: ichor.gpu.Gpu.new_buffer(dev, 16, .Host)?
         cleaned: ichor.gpu.Buffer {}
         guides: ichor.gpu.Buffer {}

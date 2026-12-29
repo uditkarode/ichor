@@ -7,6 +7,7 @@ namespace ichor.render
 pub struct Block {
     priv words: Vec<u32>
     priv fields: str
+    priv defines: str = ""
     /// Whether to write the declaration too.
     priv describe: bool
 }
@@ -103,7 +104,12 @@ pub fn Block.accel(mut b: Block, name: str, a: ichor.gpu.Accel) {
     b.long(a.handle)
 }
 
-pub fn Block.declaration(b: Block) -> str { "struct Frame {\n${b.fields}};\n" }
+/// A number that is fixed when the shaders are made.
+pub fn Block.define_uint(mut b: Block, name: str, value: u32) {
+    if b.describe { b.defines.push("#define $name ${value}u\n") }
+}
+
+pub fn Block.declaration(b: Block) -> str { "${b.defines}struct Frame {\n${b.fields}};\n" }
 
 pub fn Block.view_words(b: Block) -> [u32] from { b } { b.words.view_of() }
 

@@ -21,12 +21,13 @@ pub fn pair_table(side: u64, spread: f32, seed: u32) -> Vec<u32> {
     for round in 0..rounds {
         let shift = round % 2
         for by in 0..side / 2 {
+            let y = by * 2 + shift
+            let top = y * side
+            let bottom = if y + 1 == side { 0 } else { top + side }
             for bx in 0..side / 2 {
-                let x0 = (bx * 2 + shift) % side
-                let y0 = (by * 2 + shift) % side
-                let x1 = (x0 + 1) % side
-                let y1 = (y0 + 1) % side
-                let at: [u64; 4] = [y0 * side + x0, y0 * side + x1, y1 * side + x0, y1 * side + x1]
+                let x = bx * 2 + shift
+                let right = if x + 1 == side { 0 } else { x + 1 }
+                let at: [u64; 4] = [top + x, top + right, bottom + x, bottom + right]
                 for k in 0..3 {
                     let j = 3 - k
                     let i = (next_random(mut rng) % (j.to_u32() + 1)).to_u64()
@@ -84,4 +85,32 @@ test "every pair leads back" {
     assert wrong == 0
     let spread = std.f64.sqrt(sum / (side * side).to_f64())
     assert spread > 4.0 && spread < 6.0
+}
+
+/// Each direction fits in a signed byte for the tables used in paths.
+/// Pack two entries per word. `partner` in passes/paths.h reads them.
+priv fn short_way(v: u32) -> u32 { (v & 255) | ((v >> 8) & 0xff00) }
+
+fn short_pairs(side: u32, seed: u32) -> Vec<u32> {
+    assert side <= 254 && side % 2 == 0
+    let t = pair_table(side.to_u64(), 10.0, seed)
+    [short_way(t[2 * i]) | (short_way(t[2 * i + 1]) << 16) for i in 0..t.len() / 2]
+}
+
+/// As hash1(frame * PAIRS + k) in core/math.h, once for the frame.
+fn pair_turn(frame: u32, k: u32) -> u32 {
+    let seed = (frame << 1) | k
+    next_random(mut seed)
+}
+
+test "both offsets of each path pair keep their sign" {
+    let t = pair_table(62, 10.0, 2)
+    let packed = short_pairs(62, 2)
+    assert packed.len() * 2 == t.len()
+    for i in 0..t.len() {
+        let e = packed[i / 2] >> ((i % 2).to_u32() * 16)
+        assert (e << 24).to_i32() >> 24 == (t[i] << 16).to_i32() >> 16
+        assert (e << 16).to_i32() >> 24 == t[i].to_i32() >> 16
+    }
+    assert short_way(0xff81007f) == 0x817f && short_way(0x007fff81) == 0x7f81
 }

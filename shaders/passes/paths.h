@@ -382,18 +382,21 @@ KERNEL(reuse_before) {
 
 // The pixel that shares paths with this one. It names this one in return.
 uint partner(FRAME, uint2 px, uint k, OUT(uint) offset) {
-    uint side = F.pair_side[k];
-    uint mix_ = hash1(F.frame * PAIRS + k);
+    uint mix_ = k == 0u ? F.pair_turn_a : F.pair_turn_b;
     int2 p = int2(px);
     if ((mix_ & 1u) != 0u) p.x = -p.x;
     if ((mix_ & 2u) != 0u) p.y = -p.y;
     if ((mix_ & 4u) != 0u) p = p.yx;
-    int s = int(side);
-    int2 q = (p + int2(int((mix_ >> 8) & 0xfffu), int(mix_ >> 20))) % s;
+    // Keep both divisors constant. Each table holds two signed offsets
+    // per entry, in the same bytes used by shared_partner below.
+    int2 t = p + int2(int((mix_ >> 8) & 0xfffu), int(mix_ >> 20));
+    int2 q = k == 0u ? t % int(PAIR_SIDE_A) : t % int(PAIR_SIDE_B);
+    int s = int(k == 0u ? PAIR_SIDE_A : PAIR_SIDE_B);
     if (q.x < 0) q.x += s;
     if (q.y < 0) q.y += s;
-    int e = int(F.pairs[F.pair_first[k] + uint(q.y * s + q.x)]);
-    int2 d = int2((e << 16) >> 16, e >> 16);
+    uint i = (k == 0u ? 0u : PAIR_SIDE_A * PAIR_SIDE_A) + uint(q.y * s + q.x);
+    uint e = F.pairs[i >> 1u] >> ((i & 1u) * 16u);
+    int2 d = int2(int(e << 24) >> 24, int(e << 16) >> 24);
     if ((mix_ & 4u) != 0u) d = d.yx;
     if ((mix_ & 2u) != 0u) d.y = -d.y;
     if ((mix_ & 1u) != 0u) d.x = -d.x;
