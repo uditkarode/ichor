@@ -45,6 +45,8 @@ pub fn mip_size(full: u32, mip: u32) -> u32 { if (full >> mip) == 0 { 1 } else {
 @derive(Copy, Eq) pub enum Memory {
     /// Written by the CPU, read by the graphics card. Reading it back can be slow.
     Shared
+    /// Like Shared, with each range filled by the engine before it is read.
+    Upload
     /// Close to the CPU, for what it reads.
     Host
     /// Only the graphics card touches it.
