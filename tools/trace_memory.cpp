@@ -21,6 +21,8 @@ PFN_vkMapMemory mapMemory;
 PFN_vkUnmapMemory unmapMemory;
 PFN_vkCmdClearColorImage clearImage;
 PFN_vkCmdFillBuffer fillBuffer;
+PFN_vkCmdPushDescriptorSetKHR pushDescriptors;
+PFN_vkCmdPushConstants pushConstants;
 PFN_vkCmdCopyBuffer copyBuffer;
 PFN_vkCmdBuildAccelerationStructuresKHR buildStructures;
 PFN_vkQueueSubmit queueSubmit;
@@ -32,7 +34,7 @@ std::mutex mutex;
 std::unordered_map<VkDeviceMemory, uint64_t> sizes;
 uint64_t live, peak, allocations, waits, submits, cleared, filled, poisoned;
 uint64_t bufferCopies, copiedBytes, sceneBuilds, sceneUpdates, meshBuilds, meshUpdates;
-uint64_t triangles16, triangles32, pipelineCount;
+uint64_t triangles16, triangles32, pipelineCount, frameWrites, pushes;
 VkPhysicalDeviceMemoryProperties heaps;
 bool poison;
 
@@ -80,6 +82,8 @@ VkResult VKAPI_CALL createDevice(VkPhysicalDevice card, const VkDeviceCreateInfo
         mapMemory = reinterpret_cast<PFN_vkMapMemory>(nextDevice(*out, "vkMapMemory"));
         unmapMemory = reinterpret_cast<PFN_vkUnmapMemory>(nextDevice(*out, "vkUnmapMemory"));
     }
+    pushDescriptors = reinterpret_cast<PFN_vkCmdPushDescriptorSetKHR>(nextDevice(*out, "vkCmdPushDescriptorSetKHR"));
+    pushConstants = reinterpret_cast<PFN_vkCmdPushConstants>(nextDevice(*out, "vkCmdPushConstants"));
     makePipelines = reinterpret_cast<PFN_vkCreateComputePipelines>(nextDevice(*out, "vkCreateComputePipelines"));
     queueSubmit = reinterpret_cast<PFN_vkQueueSubmit>(nextDevice(*out, "vkQueueSubmit"));
     waitIdle = reinterpret_cast<PFN_vkDeviceWaitIdle>(nextDevice(*out, "vkDeviceWaitIdle"));
@@ -129,6 +133,22 @@ void VKAPI_CALL clear(VkCommandBuffer commands, VkImage image, VkImageLayout lay
                       const VkClearColorValue* color, uint32_t n, const VkImageSubresourceRange* ranges) {
     { std::lock_guard lock(mutex); ++cleared; }
     clearImage(commands, image, layout, color, n, ranges);
+}
+
+void VKAPI_CALL descriptors(VkCommandBuffer commands, VkPipelineBindPoint point, VkPipelineLayout layout,
+                            uint32_t set, uint32_t n, const VkWriteDescriptorSet* writes) {
+    // Set 2 holds the frame block shared by the steps of a pass.
+    if (point == VK_PIPELINE_BIND_POINT_COMPUTE && set == 2) {
+        std::lock_guard lock(mutex);
+        frameWrites += n;
+    }
+    pushDescriptors(commands, point, layout, set, n, writes);
+}
+
+void VKAPI_CALL constants(VkCommandBuffer commands, VkPipelineLayout layout, VkShaderStageFlags stages,
+                          uint32_t at, uint32_t size, const void* values) {
+    { std::lock_guard lock(mutex); ++pushes; }
+    pushConstants(commands, layout, stages, at, size, values);
 }
 
 void VKAPI_CALL fill(VkCommandBuffer commands, VkBuffer buffer, VkDeviceSize at, VkDeviceSize size, uint32_t value) {
@@ -199,10 +219,11 @@ void VKAPI_CALL close(VkDevice device, const VkAllocationCallbacks* a) {
                          ", \"scene_builds\": %" PRIu64 ", \"scene_updates\": %" PRIu64
                          ", \"mesh_builds\": %" PRIu64 ", \"mesh_updates\": %" PRIu64
                          ", \"triangles16\": %" PRIu64 ", \"triangles32\": %" PRIu64
+                         ", \"frame_writes\": %" PRIu64 ", \"pushes\": %" PRIu64
                          ", \"pipelines\": %" PRIu64 ", \"poisoned\": %" PRIu64 "}\n",
                          allocations, peak, sizes.size(), live, waits, submits, cleared, filled,
                          bufferCopies, copiedBytes, sceneBuilds, sceneUpdates, meshBuilds, meshUpdates,
-                         triangles16, triangles32, pipelineCount, poisoned);
+                         triangles16, triangles32, frameWrites, pushes, pipelineCount, poisoned);
             std::fclose(file);
         }
     }
@@ -216,6 +237,8 @@ PFN_vkVoidFunction VKAPI_CALL deviceProc(VkDevice device, const char* proc) {
     INTERCEPT(vkFreeMemory, release);
     INTERCEPT(vkCmdClearColorImage, clear);
     INTERCEPT(vkCmdFillBuffer, fill);
+    if (pushDescriptors) INTERCEPT(vkCmdPushDescriptorSetKHR, descriptors);
+    INTERCEPT(vkCmdPushConstants, constants);
     INTERCEPT(vkCmdCopyBuffer, copy);
     if (buildStructures) INTERCEPT(vkCmdBuildAccelerationStructuresKHR, build);
     INTERCEPT(vkQueueSubmit, submit);

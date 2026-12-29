@@ -154,7 +154,7 @@ The comparison checks PNG files byte for byte. The lamp sequence includes a 6% b
 
 Use `--case glass --motion --views` in both runs to check moving reflections and the lens. The test throws a steel ball, turns the camera, changes the field of view and switches depth of field and motion blur off and back on.
 
-`--memory` counts the top-level scene builds and refits recorded by Vulkan, along with buffer copies and the bytes they request. The totals include scene setup. Compare the same commands and number of frames in both checkouts. A camera move alone can leave the scene unchanged, while wind, animated meshes or new copies may require another build.
+`--memory` counts the top-level scene builds and refits recorded by Vulkan, along with buffer copies and the bytes they request. It also counts frame descriptor writes and push constant updates so changes to command recording can be measured without timing the driver. The totals include scene setup. Compare the same commands and number of frames in both checkouts. A camera move alone can leave the scene unchanged, while wind, animated meshes or new copies may require another build.
 
 To measure small differences, add `--tolerance PIXELS LEVELS` to a comparison and run the script with `uv run --with pillow`. Each image must stay within both limits, the number of pixels that differ and the largest change to any 8-bit channel. The script reports both values for every changed image. Use `--tolerance 0 0` to check exact pixel values. Restarts and repeated runs still require identical PNG files.
 
