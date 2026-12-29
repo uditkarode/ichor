@@ -238,7 +238,7 @@ KERNEL(tonemap) {
         c += light_of_sparks(F, px, F.state[0].exposure_before);
         F.sparks_on[px.y * uint(F.size_out.x) + px.x] = 0u;
     }
-    c = mix(c, tex_clamp(F.bloom_levels[0].t, uv).rgb, F.bloom);
+    c = mix(c, tex_clamp(F.bloom_levels[0].t, first_bloom_uv(F, uv)).rgb, F.bloom);
     // The fourth power of the cosine to the axis.
     float3 along = F.camera_right * from_middle.x - F.camera_up * from_middle.y;
     c *= pow(1.0f + dot(along, along), -2.0f * F.vignette);

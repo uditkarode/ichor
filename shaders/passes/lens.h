@@ -94,18 +94,26 @@ KERNEL(shrink_picture) {
     tex_write(F.radii_out, px, float4(now));
 }
 
+// Sample a picture in the top left of a full output. Stop at the
+// center of the last texel, including for an odd output dimension.
+float2 corner_uv(FRAME, float2 uv, float2 size) {
+    return min(uv * (size / F.size_out), (size - 0.5f) / F.size_out);
+}
+
 // Gathers the discs of the points around. After Dennis Gustafsson, "Bokeh depth of field in a single pass".
 // The fourth number is how much of the result replaces the sharp picture.
 KERNEL(open_aperture) {
     float reach = tex_read(F.reach, px / uint(TILE / 2.0f)).z * 0.5f;
     if (reach < 0.5f) { tex_write(F.blurred_out, px, float4(0.0f)); return; }
-    float2 size = tex_size(F.sharp), uv = (float2(px) + 0.5f) / size;
+    float2 size = tex_size(F.radii), uv = (float2(px) + 0.5f) / size;
     float4 here = tex_read(F.sharp, px);
     float own = abs(here.a) * 0.5f, step_ = max(0.55f, reach * reach / 110.0f), count = 1.0f, front = 0.0f;
     float3 c = here.rgb;
     float radius = step_, angle = 6.2831853f * interleaved_noise(float2(px));
     for (int i = 0; i < 64 && radius < reach; i++) {
-        float4 s = tex_clamp(F.sharp, uv + float2(cos(angle), sin(angle)) * radius / size);
+        float2 at = uv + float2(cos(angle), sin(angle)) * radius / size;
+        if (F.denoiser != DENOISER_OWN) at = corner_uv(F, at, size);
+        float4 s = tex_clamp(F.sharp, at);
         float spread = abs(s.a) * 0.5f;
         // What lies behind can not spill over what is in front of it.
         if (s.a > here.a) spread = min(spread, own * 2.0f);
@@ -120,11 +128,9 @@ KERNEL(open_aperture) {
     tex_write(F.blurred_out, px, float4(c / count, share));
 }
 
-// The blur occupies the top left of the old picture. Clamp at the
-// centers of the last texels, also for an odd output width or height.
+// The blur occupies the top left of the old picture.
 float4 blurred_at(FRAME, float2 uv) {
-    float2 size = tex_size(F.radii);
-    return tex_clamp(F.linear_before, min(uv * (size / F.size_out), (size - 0.5f) / F.size_out));
+    return tex_clamp(F.linear_before, corner_uv(F, uv, tex_size(F.radii)));
 }
 
 // What falls on a pixel of the sensor. The fourth number is how much it is blurred, from 0 to 1.

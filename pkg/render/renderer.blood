@@ -1067,6 +1067,11 @@ test "the two histories stay separate until the upscaler finishes with the previ
     }
 }
 
+/// The first level can occupy a corner of a larger picture.
+priv fn Settings.bloom_size(s: Settings, level: u32) -> (u32, u32) {
+    (ichor.gpu.mip_size(s.width, level + 1), ichor.gpu.mip_size(s.height, level + 1))
+}
+
 priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32, height: u32) -> Store needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError } {
     let n = width.to_u64() * height.to_u64()
     let for_paths = if set.steady { 1 } else { n }
@@ -1074,10 +1079,14 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
     if set.steady { tables.push(0) } else {
         for i in 0..PAIR_SIDES.len() { tables.append_move(short_pairs(PAIR_SIDES[i], i.to_u32() + 1)) }
     }
+    // steady_picture finishes reading the upscaler output before the
+    // lens or bloom needs its half-size picture.
+    let fresh = upscaler_picture(dev, set)?
     let bloom: Vec<ichor.gpu.Texture> = []
     let bloom_handles: Vec<u32> = []
     for i in 0..BLOOM_LEVELS {
-        let t = storage(dev, ichor.gpu.mip_size(set.width, i + 1), ichor.gpu.mip_size(set.height, i + 1), .RGBA16F)?
+        let (w, h) = set.bloom_size(i)
+        let t = if i == 0 && !set.own_denoiser { fresh } else { storage(dev, w, h, .RGBA16F)? }
         bloom_handles.push(t.handle.to_u32())
         bloom_handles.push((t.handle >> 32).to_u32())
         bloom.push(t)
@@ -1125,7 +1134,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         rain_sum: ichor.gpu.Gpu.new_buffer(dev, 4, .Private)?
         sparks_on: ichor.gpu.Gpu.new_buffer(dev, 4, .Private)?
         linear: [storage(dev, set.width, set.height, .RGBA16F)?, storage(dev, set.width, set.height, .RGBA16F)?, upscaler_picture(dev, set)?]
-        fresh: upscaler_picture(dev, set)?
+        fresh
         cleaning: new_cleaning(dev, set, width, height)?
         learned: new_learned(dev, set.learned, shaders, width, height)?
         tiles: storage(dev, 1, 1, .RGBA16F)?
@@ -1602,7 +1611,7 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } f
         r.store.reach = again(r.dev, r.store.reach, across, down)?
         // The lens finishes with the half-size picture before bloom
         // starts. For odd dimensions only the lens rounds up.
-        if r.store.shrunk.raw == 0 && (r.store.bloom[0].width != w || r.store.bloom[0].height != h) {
+        if r.store.shrunk.raw == 0 && (r.store.bloom[0].width < w || r.store.bloom[0].height < h) {
             r.store.shrunk = target(r.dev, w, h, .RGBA16F)?
         }
         for i in 0..2 { r.store.radii[i] = again(r.dev, r.store.radii[i], w, h)? }
@@ -2052,13 +2061,13 @@ priv fn Renderer.finish_picture(mut r: Renderer, w: Work, glare: bool) needs { i
     r.sparked = sparks > 0
     let groups: Vec<Vec<Task>> = []
     for i in 0..BLOOM_LEVELS {
-        let t = r.store.bloom[i.to_u64()]
-        groups.push([Task { name: "bloom_down", push: [i, if i == 0 && glare { 1 } else { 0 }, 0, 0], over: .Threads { width: t.width, height: t.height } }])
+        let (width, height) = r.settings.bloom_size(i)
+        groups.push([Task { name: "bloom_down", push: [i, if i == 0 && glare { 1 } else { 0 }, 0, 0], over: .Threads { width, height } }])
     }
     for k in 1..BLOOM_LEVELS {
         let i = BLOOM_LEVELS - 1 - k
-        let t = r.store.bloom[i.to_u64()]
-        groups.push([task_with("bloom_up", i, t.width, t.height)])
+        let (width, height) = r.settings.bloom_size(i)
+        groups.push([task_with("bloom_up", i, width, height)])
     }
     groups[0].push(task("exposure_clear", EXPOSURE_BINS, 1))
     if r.look.rain > 0.0 {
@@ -3115,6 +3124,22 @@ test "only MetalFX frame generation adds a display and keeps the latest picture"
             assert r.prepare_between(1) is .None
             assert r.store.display[side] == first && r.store.display[1 - side] != first
             assert r.prepare_between(2) is .None && r.store.display[side] == first
+        }
+    }
+}
+
+test "the lens and bloom fit in the upscaler output even when they round differently" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        for upscaler in [ichor.gpu.Upscaler.Dlss, .MetalFx] {
+            let set = Settings { width: 161, height: 97, upscaler }
+            let s = new_store(dev, set, "shaders", 108, 64)?
+            assert s.fresh.width == 161 && s.fresh.height == 97
+            assert s.bloom[0] == s.fresh
+            assert s.bloom[0].width >= (set.width + 1) / 2 && s.bloom[0].height >= (set.height + 1) / 2
+            assert set.bloom_size(0) == (80u32, 48u32)
+            assert set.bloom_size(BLOOM_LEVELS - 1) == (1u32, 1u32)
         }
     }
 }

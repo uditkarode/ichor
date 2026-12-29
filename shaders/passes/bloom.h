@@ -4,15 +4,21 @@
 // As in `pkg/render/renderer.blood`.
 #define BLOOM_LEVELS 9u
 
+// The same rounding as mip_size in ichor.gpu, including the 1 by 1 tail.
+float2 bloom_size(FRAME, uint level) { return float2(max(uint2(F.size_out) >> level, uint2(1u))); }
+
+// With an upscaler, level zero shares its full-size output.
+float2 first_bloom_uv(FRAME, float2 uv) {
+    return F.denoiser == DENOISER_OWN ? uv : corner_uv(F, uv, bloom_size(F, 1u));
+}
+
 // The fourth number is the brightness with lamps at no more than `LAMP_SHOWN`.
 float4 bloom_from(FRAME, bool first, uint level, float2 uv) {
-    if (!first) return tex_clamp(F.bloom_levels[level - 1u].t, uv);
+    if (!first) return tex_clamp(F.bloom_levels[level - 1u].t, level == 1u ? first_bloom_uv(F, uv) : uv);
     float3 c = tex_clamp(F.linear, uv).rgb;
     float bright = max(max3(c) * F.state[0].exposure, 1e-9f);
     return float4(c * min(LAMP_GLOWS / bright, 1.0f), luminance(c) * min(LAMP_SHOWN / bright, 1.0f));
 }
-// The same rounding as mip_size in ichor.gpu, including the 1 by 1 tail.
-float2 bloom_size(FRAME, uint level) { return float2(max(uint2(F.size_out) >> level, uint2(1u))); }
 
 // Fills level `push.a` from the one above it, and with the light kept from lamps if `push.b` is 1.
 void shrink_bloom(FRAME, Push push, uint2 px, bool first) {
