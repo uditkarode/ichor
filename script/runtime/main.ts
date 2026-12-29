@@ -66,9 +66,10 @@ let world: World | null = null
 let screens: Screens | null = null
 /** What the player brought to the place that is open. */
 let arrival: Arrival | null = null
-/** The saved game that the place begins with, and which filling is there, to tell whether a save fits it. */
+/** The saved game that the place begins with. */
 let coming: Kept | null = null
-let filled = ""
+/** Which filling is there, to tell whether a save fits it. That takes a while for many things, and most tests never ask. */
+let filled = (): string => ""
 /** Whoever plays: their settings and their saved games. A test has none. */
 interface Person { upscaler?: string; paints?: boolean; detail?: string; sizes?: string[]; resolution?: string; settings: Partial<Settings> | null; saves: Row[] }
 /** Whether the mouse was free in the last frame. */
@@ -198,7 +199,7 @@ const calls: Record<string, (text: string) => unknown> = {
       coming = keptIn(was.next.saved)
       arrival = coming.state.arrival
       // The place can stay as it was made when the save is about the same things.
-      return coming.filling === filled ? { stays: true } : undefined
+      return coming.filling === filled() ? { stays: true } : undefined
     }
     arrival = was.next && !was.next.anew ? { shared: was.shared, items: was.player.items.flatMap(n => was.things.find(t => t.name === n) ?? []), at: was.next.at ?? null } : was.arrival
     return undefined
@@ -256,7 +257,7 @@ const calls: Record<string, (text: string) => unknown> = {
     const made = (m: string): ModelMade => { const k = drivers.get(m), x = plain(m), f = k && factsOf(k, m, x.size); return f ? withWheels(x, f, m.startsWith("box of ")) : x }
     const lit = [...models].filter(m => !m.endsWith(unlit("")))
     filling = { models: [...lit.map(made), ...lit.filter(m => all.has(unlit(m))).map(m => ({ ...made(m), name: unlit(m), off: m }))], things, people, player: figure === "none" ? null : figure ?? (seen ? library.figures[0] ?? null : null) }
-    filled = mark(`${name} ${JSON.stringify([things, people])}`)
+    filled = once(() => mark(`${name} ${JSON.stringify([things, people])}`))
     if (scripts().some(f => makesEffects(host.file(`${f}.js`)))) {
       const { models: more, ...others } = forEffects()
       filling = { ...filling, ...others, models: [...filling.models, ...more] }
@@ -761,7 +762,7 @@ function begin(seed: number, keep: WorldState | null, kept: Kept | null = null, 
   w.shows = filling!.player !== null
   laid!.follow(name => w.person(name)?.at ?? null, name => { const t = w.thing(name); return !!t && (t.gone || !t.shown || t.holder !== null) })
   w.keeps = () => ({
-    filling: filled, motion: person && !w.wants.still ? "" : host.motion(), heard: w.heard,
+    filling: filled(), motion: person && !w.wants.still ? "" : host.motion(), heard: w.heard,
     moved: w.s.things.filter(t => { if (t.spawned) return false; const p = filling!.things[t.slot]!; return t.home.at.some((x, k) => x !== p.at[k]) || t.home.turn.some((x, k) => x !== p.turn[k]) }).map(t => t.name),
     speeds: Object.fromEntries(host.speeds().flatMap(({ thing, ...how }) => { const t = w.slots[thing]; return t ? [[t.name, how]] : [] })),
   })
@@ -776,6 +777,8 @@ function begin(seed: number, keep: WorldState | null, kept: Kept | null = null, 
   }
   if (from) goOn(w, kept)
   else w.begin()
+  // A save of a rule should not hold up whoever plays.
+  if (person) filled()
   return w
 }
 /** Tells the engine about a world that did not just begin. */
@@ -809,8 +812,10 @@ function goOn(w: World, kept: Kept | null): void {
   w.heard = kept.heard as World["heard"]
   host.standAs(s.player.at, s.player.velocity, s.player.grounded, !!s.player.swims)
   seatAll(w)
-  if (!isExact(kept, filled) || !host.bringMotion(kept.motion)) for (const [name, { speed, spin }] of Object.entries(kept.speeds)) { const t = w.thing(name); if (t && !t.holder && !t.gone) host.moveAs(w.number(t), speed, spin) }
+  if (!isExact(kept, filled()) || !host.bringMotion(kept.motion)) for (const [name, { speed, spin }] of Object.entries(kept.speeds)) { const t = w.thing(name); if (t && !t.holder && !t.gone) host.moveAs(w.number(t), speed, spin) }
 }
+/** Works something out when it is asked for, and not again. */
+function once<T extends string>(f: () => T): () => T { let made: T | null = null; return () => (made ??= f()) }
 /** A short text that is another one for another content. */
 function mark(text: string): string {
   let a = 0x811c9dc5, b = 0x9e3779b9
@@ -865,7 +870,7 @@ function carryOver(from: WorldState, to: WorldState, kept: Kept | null = null): 
   Object.assign(to, { turns: from.turns ?? {}, named: from.named ?? {}, time: from.time, tick: from.tick, dt: from.dt, dice: from.dice, stage: from.stage, ending: from.ending, touching: from.touching, inside: from.inside, pad: { ...to.pad, ...from.pad }, screens: { ...NO_SCREENS, ...from.screens }, look: from.look ?? null, camera: from.camera ?? to.camera, going: from.going ?? null, cutscene: from.cutscene ?? null, talk: from.talk ?? null })
   if (kept && from.next && from.next.saved === undefined && files.places.has(from.next.place)) to.next = from.next
   keepState(from.shared, to.shared)
-  const exact = kept !== null && isExact(kept, filled)
+  const exact = kept !== null && isExact(kept, filled())
   // All goes on as it was, beside the numbers of the engine and what the files tell.
   to.things = to.things.map(t => {
     const was = from.things.find(x => x.name === t.name && x.kind === t.kind)
