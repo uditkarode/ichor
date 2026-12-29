@@ -18,6 +18,8 @@ Use --case cutouts with Pillow for masked and blended triangles in front of mirr
 Use --case wind with Pillow for moving leaves, cloth and a breathing body.
 After tools/people.py, use --case figures to test changing poses and levels
 of detail or --case portrait for close views of skin and hair in changing light.
+Use --case cutout-figures with the same assets to include large masked
+triangles whose solid stand-ins have to share a scene with animated figures.
 With --case fabric, use the same assets/fabrics in both checkouts. Optional
 thread maps for wool, leather and denim affect the comparison.
 Use --extended for long histories, rain and changes of scale, --changes for
@@ -51,7 +53,8 @@ import struct
 import subprocess
 
 
-PEOPLE = ("figures", "portrait")
+PEOPLE = ("figures", "portrait", "cutout-figures")
+CUTOUTS = ("cutouts", "cutout-figures")
 
 
 def scene(folder, case):
@@ -139,7 +142,7 @@ def scene(folder, case):
             else:
                 field = "metallicRoughnessTexture" if i == 3 else "baseColorTexture"
                 materials[i]["pbrMetallicRoughness"][field] = dict(index=i)
-    if case == "cutouts":
+    if case in CUTOUTS:
         from PIL import Image
 
         pattern = Image.new("RGBA", (64, 64))
@@ -205,7 +208,7 @@ def scene(folder, case):
     model = dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=list(range(len(nodes))))],
                  meshes=meshes, nodes=nodes, materials=materials, buffers=[dict(uri="scene.bin", byteLength=len(data))],
                  bufferViews=views, accessors=accessors)
-    if case in ("wind", "cutouts"):
+    if case in ("wind", *CUTOUTS):
         model.update(images=[dict(uri="pattern.png")], textures=[dict(source=0)])
     if case == "textures":
         model.update(images=[dict(uri=f"texture-{i}.png") for i in range(len(pictures))],
@@ -283,7 +286,7 @@ def render(folder, mode, denoiser, args, run_number):
     if args.case == "wind":
         frames.extend([("gust", 3, "set wind=24"), ("calm", 6, "set wind=0"),
                        ("closer", 2, "go forward=1"), ("breeze", 3, "set wind=12")])
-    elif args.case == "figures":
+    elif args.case in ("figures", "cutout-figures"):
         frames.extend([("close", 2, "go forward=1"), ("distant", 3, "go forward=-8"),
                        ("back", 3, "go forward=7"), ("pose", 2, "person 0 clip=f_act_dance")])
     elif args.case == "portrait":
@@ -414,7 +417,7 @@ def render(folder, mode, denoiser, args, run_number):
         if not counts.get("see"):
             raise RuntimeError(f"No primary rays reported in {out}")
         print(f"{label} on {stats['card']} with {stats['lamps']} lamps, {sum(counts.values())} rays per frame", counts)
-        if args.case == "cutouts":
+        if args.case in CUTOUTS:
             tested = sum(step.get("holes_looked_at", 0) for step in stats["steps"])
             print(f"{label} tested {tested:,} masked or blended triangles")
     return shots
@@ -474,7 +477,7 @@ def main():
     if args.tolerance:
         if not args.compare or args.tolerance[0] < 0 or not 0 <= args.tolerance[1] <= 255:
             parser.error("--tolerance needs --compare, a nonnegative pixel limit and a channel limit in 0..255")
-    if args.tolerance or args.case in ("wind", "textures", "cutouts"):
+    if args.tolerance or args.case in ("wind", "textures", *CUTOUTS):
         try:
             import PIL
         except ImportError:
