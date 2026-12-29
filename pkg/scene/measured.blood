@@ -113,6 +113,12 @@ pub fn Measured.cloth(m: Measured) -> ichor.cloth.Fabric {
     }
 }
 
+/// The share of light that goes on straight between the threads, where `cosine` is that between the light and the normal: `cloth_open` in
+/// `shaders/core/cloth.h`, which says where the power comes from.
+pub fn Measured.open_at(m: Measured, cosine: f32) -> f32 {
+    m.open * std.f32.pow(std.f32.clamp(cosine.abs(), 0.0, 1.0), std.f32.max(-0.35 * std.f32.ln(std.f32.max(m.open, 0.01)), 0.35))
+}
+
 /// The shares of red, green and blue light that a layer lets through between its fibers, spread to all sides, and those that it gives back, by Kubelka and
 /// Munk 1931. `color` is what a pile of it gives back. Dyed threads take light at each turn, so dark cloth lets much less through than white.
 pub fn Measured.spread(m: Measured, color: [f32; 3]) -> ([f32; 3], [f32; 3]) {
@@ -155,6 +161,14 @@ test "cloth gives back and lets through no more light than arrives, and dye take
         assert through[0] > through[1] && through[1] > through[2] && back[0] > back[1] && back[1] > back[2]
         assert (through[0] - (1.0 - m.open) / (1.0 + m.turns)).abs() < 0.05
     }
+}
+
+test "gaps between threads close for light from the side, small ones sooner" {
+    let cotton = MEASURED[1]
+    let nylon = MEASURED[10]
+    assert cotton.open_at(1.0) == cotton.open && cotton.open_at(-1.0) == cotton.open && cotton.open_at(0.0) == 0.0
+    assert (cotton.open_at(0.5) / cotton.open - 0.427).abs() < 0.002
+    assert nylon.open_at(0.5) / nylon.open < cotton.open_at(0.5) / cotton.open
 }
 
 test "the shaders know the same shares of light" {
