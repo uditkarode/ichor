@@ -313,7 +313,8 @@ KERNEL_LINE(look_before) {
 
 KERNEL(reuse_before) {
     uint at = pixel_index(F, px);
-    uint past = F.relight != 0u || F.resized != 0u ? PAST_PIXEL : F.path_points[at].history, from = past & PAST_PIXEL;
+    bool valid = F.relight == 0u && F.resized == 0u;
+    uint past = valid ? F.path_points[at].history : PAST_PIXEL, from = past & PAST_PIXEL;
     Pixel x = primary_pixel(F, at);
     // Both denoisers check the nearest previous pixel after a lamp
     // change. This is often the very pixel temporal reuse picked.
@@ -327,7 +328,9 @@ KERNEL(reuse_before) {
         if (all(was >= 0.0f) && all(was < F.size)) nearest = pixel_index(F, uint2(was));
     }
     float lost = 0.0f;
-    if (nearest != PAST_PIXEL) lost = history_lost(F, at, nearest, x, nearest == from ? 1.0f : MOSTLY_LOST);
+    // After a reset or a resize even the nearest pixel has no
+    // previous path, though a moving lamp may still need motion_lit.
+    if (valid && nearest != PAST_PIXEL) lost = history_lost(F, at, nearest, x, nearest == from ? 1.0f : MOSTLY_LOST);
     // find_past reads the bit. DLSS and MetalFX reject history through motion.
     if (own) F.path_points[at].history = lost > MOSTLY_LOST ? 1u : 0u;
     if (push.a != 0u) {

@@ -1133,8 +1133,10 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         ray_counts: ichor.gpu.Gpu.new_buffer(dev, count_bytes(), .Shared)?
         histogram: ichor.gpu.Gpu.new_buffer(dev, EXPOSURE_BINS.to_u64() * 4, .Shared)?
         pixels: ichor.gpu.Gpu.new_buffer(dev, n * primary_bytes(set.steady), .Scratch)?
-        surfaces: [ichor.gpu.Gpu.new_buffer(dev, n * surface_bytes(set.steady), .Private)?, ichor.gpu.Gpu.new_buffer(dev, n * surface_bytes(set.steady), .Private)?]
-        paths: [if set.steady { ichor.gpu.Buffer {} } else { ichor.gpu.Gpu.new_buffer(dev, n * PATH_BYTES, .Private)? }, if set.oidn { ichor.gpu.Buffer {} } else { ichor.gpu.Gpu.new_buffer(dev, for_paths * PATH_BYTES, .Scratch)? }]
+        // After a reset or resize the previous surfaces and paths
+        // are invalid. Primary and reuse_before write fresh history.
+        surfaces: [ichor.gpu.Gpu.new_buffer(dev, n * surface_bytes(set.steady), .Scratch)?, ichor.gpu.Gpu.new_buffer(dev, n * surface_bytes(set.steady), .Scratch)?]
+        paths: [if set.steady { ichor.gpu.Buffer {} } else { ichor.gpu.Gpu.new_buffer(dev, n * PATH_BYTES, .Scratch)? }, if set.oidn { ichor.gpu.Buffer {} } else { ichor.gpu.Gpu.new_buffer(dev, for_paths * PATH_BYTES, .Scratch)? }]
         through: ichor.gpu.Gpu.new_buffer(dev, n * 4, .Scratch)?
         entries: ichor.gpu.Buffer {}
         fabrics: ichor.gpu.Buffer {}
@@ -1163,10 +1165,10 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
 /// Makes the buffers with something for each traced pixel again, for `n` of those.
 priv fn Store.make_room(mut s: Store, dev: ichor.gpu.Device, set: Settings, world: World, n: u64) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let steady = set.steady
-    for i in 0..2 { remake(dev, mut s.surfaces[i], n * surface_bytes(steady), .Private)? }
+    for i in 0..2 { remake(dev, mut s.surfaces[i], n * surface_bytes(steady), .Scratch)? }
     remake(dev, mut s.pixels, n * primary_bytes(steady), .Scratch)?
     if !steady {
-        remake(dev, mut s.paths[0], n * PATH_BYTES, .Private)?
+        remake(dev, mut s.paths[0], n * PATH_BYTES, .Scratch)?
         if !set.oidn { remake(dev, mut s.paths[1], n * PATH_BYTES, .Scratch)? }
     }
     remake(dev, mut s.through, n * 4, .Scratch)?
