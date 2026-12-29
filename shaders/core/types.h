@@ -221,7 +221,9 @@ struct Ray { float3 origin; float3 dir; float t_min; float t_max; };
 struct Hit { uint instance; uint primitive; float2 bary; float t; };
 
 // What a camera ray meets first. `instance` is NO_HIT for the sky.
-struct Seen { uint instance, primitive; packed_float2 bary; float t; };
+// For a reflection behind glass, primary can replace the distance with
+// the mirror instance. The first instance stays available to rain.
+struct Seen { uint instance, primitive; packed_float2 bary; uint distance_or_mirror; };
 
 // Camera-relative positions for repeated taps of the denoisers. LitPoint
 // leaves Seen.instance for the rain. FilterSurface fits in a single Pane.

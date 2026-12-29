@@ -43,12 +43,12 @@ KERNEL_HOLES(see) {
     s.instance = NO_HIT;
     s.primitive = 0u;
     s.bary = float2(0.0f);
-    s.t = 0.0f;
+    s.distance_or_mirror = 0u;
     if (trace_seen(F, holes, r, mask_behind(0), h)) {
         s.instance = h.instance;
         s.primitive = h.primitive;
         s.bary = h.bary;
-        s.t = h.t;
+        s.distance_or_mirror = asuint(h.t);
     }
     F.seen[pixel_index(F, px)] = s;
 }
@@ -101,10 +101,12 @@ Mirror image_of(FRAME, Hit h, Surface s, float3 to, float3 weight, float roughne
 
 // A reflection can be behind a different triangle only when the camera
 // ray has gone through water or glass. Otherwise see already saved the hit.
+#define PANE_SEPARATE 1u
+#define PANE_IN_SEEN 2u
 PaneHit pane_hit(FRAME, uint at, uint slot) {
-    if (F.pane_hits_saved != 0u) return F.pane_hits[slot];
+    if (F.pane_hit_mode == PANE_SEPARATE) return F.pane_hits[slot];
     PaneHit h;
-    h.instance = F.seen[at].instance;
+    h.instance = F.pane_hit_mode == PANE_IN_SEEN ? F.seen[at].distance_or_mirror : F.seen[at].instance;
     h.primitive = F.seen[at].primitive;
     h.bary = F.seen[at].bary;
     return h;
@@ -151,7 +153,7 @@ KERNEL_HOLES(primary) {
         h.instance = first.instance;
         h.primitive = first.primitive;
         h.bary = first.bary;
-        h.t = first.t;
+        h.t = asfloat(first.distance_or_mirror);
         if (pane == 0 ? h.instance == NO_HIT : !trace_closest(F, holes, r, mask_behind(pane), h)) break;
         Surface s = load_surface(F, h, r.dir, pixel_footprint(F, r.dir, hit_normal(F, h), h.t + gone));
         // A ray through glass can finish on another material. find_sun
@@ -316,12 +318,19 @@ KERNEL_HOLES(primary) {
                 mirrors.other.image.tag = at;
                 F.other_panes[j] = mirrors.other.image;
                 // The second image only uses its triangle to aim at lamps.
-                if (F.pane_hits_saved != 0u && F.steady_light == 0u) F.pane_hits[j + uint(F.size.x) * uint(F.size.y)] = mirrors.other.hit;
+                if (F.pane_hit_mode == PANE_SEPARATE && F.steady_light == 0u) F.pane_hits[j + uint(F.size.x) * uint(F.size.y)] = mirrors.other.hit;
             }
         }
         if (mirrors.most > 0.0f) {
             F.panes[at] = mirrors.first.image;
-            if (F.pane_hits_saved != 0u) F.pane_hits[at] = mirrors.first.hit;
+            if (F.pane_hit_mode == PANE_SEPARATE) F.pane_hits[at] = mirrors.first.hit;
+            else if (F.pane_hit_mode == PANE_IN_SEEN) {
+                // Solid glass has its own list and never comes here. For
+                // an opaque first hit the triangle and barycentrics agree.
+                F.seen[at].distance_or_mirror = mirrors.first.hit.instance;
+                F.seen[at].primitive = mirrors.first.hit.primitive;
+                F.seen[at].bary = mirrors.first.hit.bary;
+            }
             image = HAS_PANE | (mirrors.first.image.tag & PANE_BLURS);
             list_add(F, LIST_PANES, at);
         }
@@ -545,7 +554,7 @@ KERNEL_LINE_HOLES(look_through_glass) {
     h.instance = s.instance;
     h.primitive = s.primitive;
     h.bary = s.bary;
-    h.t = s.t;
+    h.t = asfloat(s.distance_or_mirror);
     GlassView v = look_along(F, holes, camera_ray(F, to), h, MASK_SEEN, 0.0f, random(group) < 0.03f, rng);
     tex_write(F.base_out, to, float4(v.light, 1.0f));
     tex_write(F.diffuse_out, to, float4(v.diffuse, 1.0f));

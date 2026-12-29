@@ -17,6 +17,8 @@ pub struct World {
     skin: bool
     glass: bool
     transparent: bool
+    /// A transparent surface that can also need the first hit for hit_lift.
+    lifted_panes: bool
     layers: bool
     pub textures: ichor.gpu.Buffer
     pub light_refs: ichor.gpu.Buffer
@@ -1316,6 +1318,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         skin: s.materials.any(|m| m.flags & (ichor.scene.MATERIAL_PERSON | 64) != 0)
         glass
         transparent
+        lifted_panes: transparent && s.materials.any(|m| m.flags & ichor.scene.MATERIAL_PERSON != 0 && m.flags & (ichor.scene.MATERIAL_GLASS | ichor.scene.MATERIAL_WATER) != 0)
         // Only glass, water and varnish can reflect in front of another image.
         layers: transparent || s.materials.any(|m| m.coat > 0.0)
         textures

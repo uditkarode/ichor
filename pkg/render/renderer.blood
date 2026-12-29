@@ -223,7 +223,7 @@ priv const PANE_HIT_BYTES: u64 = 16
 priv fn pane_bytes(world: World, steady: bool) -> u64 {
     if !steady { return PANE_BYTES }
     if !world.layers { return PANE_BYTES + LAMP_TOTAL_BYTES }
-    2 * PANE_BYTES + (if world.transparent { PANE_HIT_BYTES } else { 0 })
+    2 * PANE_BYTES + (if world.lifted_panes { PANE_HIT_BYTES } else { 0 })
 }
 /// Words that a frame writes down for each traced pixel, and for each pixel of the picture. As in `shaders/passes/record.h`.
 priv const NOTE_WORDS: u64 = 16
@@ -733,10 +733,12 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("Tint", "tints", if set.dlss_paths() { s.surfaces[1 - now] } else { s.listed })
     b.buffer("Pane", "panes", s.panes)
     b.buffer_from("Pane", "other_panes", if set.steady { s.panes } else { candidates }, if w.layers { other } else { 0 })
-    b.uint("pane_hits_saved", if w.transparent { 1 } else { 0 })
-    // In paths both 16-byte hits fit in a Pixel until send_paths.
-    // Steady light needs a triangle for the first reflection alone.
-    b.buffer_from("PaneHit", "pane_hits", if set.steady { s.panes } else { s.surfaces[now] }, if w.transparent { 2 * other } else { 0 })
+    // Paths have room for both hits until send_paths. Steady light
+    // needs just the first. It fits in Seen unless the pane itself
+    // could need its original triangle in find_sun.
+    let separate = w.transparent && (!set.steady || w.lifted_panes)
+    b.uint("pane_hit_mode", if separate { 1 } else if w.transparent { 2 } else { 0 })
+    b.buffer_from("PaneHit", "pane_hits", if set.steady { s.panes } else { s.surfaces[now] }, if separate { 2 * other } else { 0 })
     // In paths the last Pane reader is reflect_panes or cache_trace. Each
     // 32-byte Pane has room for Sharing (24) and the ID written by merge_paths.
     b.buffer("Sharing", "shifts", s.panes)
@@ -3038,9 +3040,10 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
             assert lens_order == ["shrink_picture", "open_aperture"]
             let _ = r.draw(0.016)?
             assert !r.steps.contains("clear_sparks") && r.steps.contains("draw_sparks")
-            for flags in [ichor.scene.MATERIAL_PERSON, ichor.scene.MATERIAL_GLASS, ichor.scene.MATERIAL_WATER, 0] {
+            let both = ichor.scene.MATERIAL_PERSON | ichor.scene.MATERIAL_GLASS
+            for flags in [ichor.scene.MATERIAL_PERSON, ichor.scene.MATERIAL_GLASS, ichor.scene.MATERIAL_WATER, both, 0] {
                 let next = ichor.scene.Scene.new()
-                let person = flags == ichor.scene.MATERIAL_PERSON
+                let person = flags & ichor.scene.MATERIAL_PERSON != 0
                 let material = next.add_material("test", ichor.scene.Material { flags, coat: if person { 0.5 } else { 0.0 }, emissive: if person { math.Vec3.ONE } else { math.Vec3.ZERO } })
                 let m = next.add_box(math.Vec3.ONE, material)
                 let o = next.add_object("test", false)
@@ -3049,7 +3052,8 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                 assert r.store.lamplight.apart.size == 4
                 let images: u64 = if flags == 0 { 1 } else { 2 }
                 assert r.store.entries.size == (if person { r.store.surfaces[0].size / surface_bytes(steady) * 12 } else { 12 })
-                let pane_size: u64 = if !steady { 32 } else if person { 64 } else if flags == 0 { 56 } else { 80 }
+                assert r.world.lifted_panes == (flags == both)
+                let pane_size: u64 = if !steady { 32 } else if flags == 0 { 56 } else if flags == both { 80 } else { 64 }
                 assert r.store.panes.size == r.store.surfaces[0].size / surface_bytes(steady) * pane_size
                 assert r.resize(1.0)? is .None
                 assert r.store.entries.size == (if person { 258 * 146 * 12 } else { 12 })
@@ -3070,7 +3074,7 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                 }
                 assert r.store.listed.size == 258 * 146 * (if steady { 4 } else { 8 })
                 let _ = r.draw(0.016)?
-                assert r.steps.contains("look_through_glass") == (flags == ichor.scene.MATERIAL_GLASS)
+                assert r.steps.contains("look_through_glass") == (flags & ichor.scene.MATERIAL_GLASS != 0)
                 if person && !steady {
                     assert r.world.first_loose_light > 0 && r.steps.contains("pack_lamp_paths")
                     let _ = r.draw(0.016)?
