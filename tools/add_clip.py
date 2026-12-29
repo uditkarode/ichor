@@ -1,51 +1,52 @@
 # /// script
 # requires-python = ">=3.12,<3.14"
 # dependencies = [
-#     "ufbx==0.0.13", "DracoPy==2.2.0", "meshoptimizer==0.2.30a0", "etcpak==0.9.15", "numba==0.68.1",
-#     "pillow==13.0.0", "numpy==2.5.5", "scipy==1.18.1", "usd-core==26.11",
+#     "DracoPy==2.2.0", "meshoptimizer==0.2.30a0", "etcpak==0.9.15", "numba==0.68.1", "pillow==13.0.0", "numpy==2.5.5", "scipy==1.18.1",
 # ]
 # ///
-"""Makes a clip that all figures can play out of the motion in a file, as `ichor add clip` does.
+"""Makes a clip that all people can play out of the motion in a glTF or VRM file, as `ichor add clip` does.
 
-Run it with: uv run tools/add_clip.py --from FILE --game GAME [--name NAME] [--clip CLIP] [--begin SECONDS] [--end SECONDS] [--loop yes|no]
-It writes GAME/assets/clips/NAME.gltf, with the clip for women and for men, and pictures of it to GAME/out/NAME.png. What it prints
-is JSON.
+Run it with: uv run tools/add_clip.py --from FILE --game GAME --name NAME --does WORDS --speed METERS_A_SECOND --loops yes|no [--way WAY]
+[--clip CLIP] [--begin SECONDS] [--end SECONDS] [--rest SECONDS]
+The file can say does, speed, loops and way itself, in the extras of its animation. It says what its bones are as a body does, with those of
+VRM or in NAME.body.json beside it. The tool writes GAME/assets/clips/NAME.gltf, with the clip for women and for men, and pictures of it to
+GAME/out/NAME.png. What it prints is JSON.
 """
 import argparse
 import json
 import pathlib
 import re
 import sys
-import tempfile
 import types
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from scipy.spatial.transform import Rotation
 
+import clip_says
 import figure_motion as motion
-import figure_read
 import figure_sheet
+import figure_told
 from figure_fit import FIGURES, Standard
 from figure_read import Refused
 from pack import Gltf, load_gltf
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PEOPLE = ROOT / "assets/people"
-EXAMPLE = "ichor add clip from=downloads/salute.fbx game=games/heist name=salute"
-# A clip whose last pose is this near to its first one, in meters for each joint, goes on without a jump.
-LOOPS, NEARLY = 0.03, 0.12
-MOST_CLIPS = 60
-# Feet on the ground that go back faster than this, in meters a second, are those of someone who walks without getting on.
-WALKS = 0.3
+EXAMPLE = 'ichor add clip downloads/salute.glb game=games/heist name=salute does="salutes with the right hand" speed=0 loops=no'
+# Clips whose last pose is this near to the first one, in meters for each joint, go on without a jump.
+SAME = 0.01
+# What is measured may be off from what is said by so much of it.
+AGREES = 0.15
 
 
 def options(**given):
-    """What there is to say about a clip beside its source. `speed` is "feet" to take it from the feet that are on the ground, `height`
-    is what the figure's place is: "ground", "seat" for the top of what they sit on, or "water" where they swim. `stands` is the part
-    of the clip in which the lower foot is on the ground, `stretch` how much longer it takes than in its file, and `change` a function
-    that changes the motion."""
-    base = {"begin": None, "end": None, "loop": None, "speed": "way", "height": "ground", "stretch": 1.0, "change": None, "stands": (0.0, 1.0)}
+    """What there is to say about a clip beside its source: what it `does`, its `speed` in meters a second as it goes in its file, or for each
+    of the two skeletons, whether it `loops`, and its `way`. `by_hips` turns it to where the hips look, and otherwise the pose at rest says
+    what is ahead. `height` is what the figure's place is: "ground", "seat" for the top of what they sit on, or "water" where they swim.
+    `stands` is the part of the clip in which the lower foot is on the ground, `stretch` how much longer it takes than in its file, and
+    `change` a function that changes the motion."""
+    base = {"does": "", "speed": 0.0, "loops": False, "way": "", "begin": None, "end": None, "by_hips": False, "height": "ground", "stretch": 1.0, "change": None, "stands": (0.0, 1.0)}
     return types.SimpleNamespace(**(base | given))
 
 
@@ -62,62 +63,72 @@ class Library:
             self.seat[like] = sits.move[0, 0, 1] - figure_sheet.SEATS[like]
 
 
-def make(library, source, name, clip, how):
-    """The motion for both skeletons, and what is to be told about it."""
+def span(source, clip, how):
+    """The seconds of a file that a clip is made of."""
     first, last = source.motion.clips[clip]
-    begin = first if how.begin is None else first + how.begin
-    end = last if how.end is None else min(first + how.end, last)
+    begin, end = first + (how.begin or 0.0), last if how.end is None else min(first + how.end, last)
     if end - begin < 0.1:
         raise Refused(f"the clip {clip} is {last - first:.2f} s long, so nothing is left between begin={how.begin or 0} and end={how.end}", (), EXAMPLE)
     if end - begin > motion.MOST_SECONDS:
         raise Refused(f"the clip {clip} is {end - begin:.0f} s long. Give begin= and end= for {motion.MOST_SECONDS:.0f} s of it or less", (), EXAMPLE)
-    count = max(int(round((end - begin) * how.stretch * motion.FPS)), 2) + 1
-    local = source.motion.at(clip, np.linspace(begin, end, count))
+    return begin, end
+
+
+def measured(library, source, clip, how):
+    """How fast the hips and the feet of someone in a file go, in meters a second, and how far the last pose is from the first one."""
+    begin, end = span(source, clip, how)
+    times = np.linspace(0, end - begin, max(int((end - begin) * motion.FPS), 2) + 1)
+    std = library.std["man"]
+    m = motion.give(source, source.motion.at(clip, begin + times), std, library.fingers["man"])
+    speeds = motion.on_ground(std, m, times, library.ball["man"])
+    hips = float(np.linalg.norm((m.root[-1] - m.root[0])[[0, 2]])) / times[-1] / m.size
+    feet = float(np.linalg.norm(np.median(speeds[:, [0, 2]], 0))) / m.size if len(speeds) else 0.0
+    return types.SimpleNamespace(hips=hips, feet=feet, apart=motion.gap(std, m))
+
+
+def make(library, source, name, clip, how):
+    """The motion for both skeletons with what each says about itself, and what is measured on it."""
+    begin, end = span(source, clip, how)
     seconds = (end - begin) * how.stretch
-    times = np.linspace(0, seconds, count)
+    count = max(int(round(seconds * motion.FPS)), 2) + 1
+    local, times = source.motion.at(clip, np.linspace(begin, end, count)), np.linspace(0, seconds, count)
     made, told = {}, {}
     for like, std in library.std.items():
         m = motion.give(source, local, std, library.fingers[like])
-        motion.face_front(std, m, not source.of_motion)
+        motion.face_front(std, m, how.speed != 0, how.by_hips)
         if how.change:
             how.change(std, m, times)
-        near, speeds = motion.on_ground(std, m, times, library.ball[like], how.stands)
+        speeds = motion.on_ground(std, m, times, library.ball[like], how.stands)
         if how.height == "water":
             m.root[:, 1] += std.beside[0][1] - m.root[:, 1].mean()
         elif how.height == "seat":
             m.root[:, 1] += library.seat[like] - m.root[:, 1].mean()
         apart = motion.gap(std, m)
-        loops = apart < LOOPS if how.loop is None else how.loop
-        if loops and apart >= LOOPS / 3:
+        if how.loops and apart >= SAME:
             motion.close(m, max(int(0.25 * motion.FPS), 4))
-        way = float(np.linalg.norm((m.root[-1] - m.root[0])[[0, 2]]))
-        speed = way / seconds if loops and way > 0.25 else 0.0
-        slip = None
-        if how.speed == "feet" and len(speeds):
-            speed = float(-np.median(speeds[:, 2]))
-        elif how.speed == "way" and loops and way <= 0.25 and len(speeds) and -np.median(speeds[:, 2]) > WALKS:
-            speed = float(-np.median(speeds[:, 2]))
-        elif isinstance(how.speed, (int, float)):
-            speed = how.speed
-        if len(speeds):
-            slip = float(np.median(np.linalg.norm(speeds[:, [0, 2]] + [0, speed if way <= 0.25 else 0], axis=1)))
-        made[like] = (std, m, speed)
+        # Someone with longer legs goes as much faster.
+        speed = how.speed[like] if isinstance(how.speed, dict) else round(how.speed * m.size, 4)
+        at, foot = motion.settle(std, m), [[std.index[f"{s} {b}"] for s in "LR"] for b in ("Toe0", "Foot")]
+        lead = clip_says.lead(at[:, foot[1]], times) if speed > 0 else None
+        says = clip_says.extras(like, how.does, speed, how.loops, seconds, clip_says.contacts(at[:, foot[0]], m.root, library.ball[like], times, speed, how.loops), lead, way=how.way)
+        made[like] = (std, m, says)
         if like == "man":
-            told = {"name": name, "clip": clip, "seconds": round(seconds, 2), "loops": loops, "speed": round(speed, 2)}
-            told["on_ground"] = {k: motion.spans(v, times) for k, v in near.items()}
-            if slip is not None:
-                told["foot_slide_cm_per_s"] = round(slip * 100, 1)
+            told = {"name": name, "clip": clip, "seconds": round(seconds, 2), **{k: v for k, v in says.items() if k != "for"}}
+            if len(speeds):
+                gone = float(np.linalg.norm((m.root[-1] - m.root[0])[[0, 2]]))
+                told["foot_slide_cm_per_s"] = round(float(np.median(np.linalg.norm(speeds[:, [0, 2]] + [0, speed if gone <= 0.25 else 0], axis=1))) * 100, 1)
             told["apart_cm"] = round(apart * 100, 1)
     return made, told, times
 
 
-def write(made, times, name, path, loops):
+def write(made, times, name, path):
     """One file with the clip for women and for men."""
     g = Gltf("tools/add_clip.py")
     g.g["nodes"], g.g["animations"] = [], []
-    for like, (std, m, speed) in made.items():
+    for std, m, says in made.values():
         first = len(g.g["nodes"])
-        kept = [i for i, b in enumerate(std.names) if not re.match(r"^[LRM][A-Z]", b)]
+        # The engine moves faces itself.
+        kept = [i for i, b in enumerate(std.names) if "Head" not in std.above(b)]
         slot = {i: first + k for k, i in enumerate(kept)}
         for i in kept:
             node = {"name": std.names[i], "translation": std.beside[i].tolist(), "rotation": std.nodes[i]["rotation"]}
@@ -138,7 +149,7 @@ def write(made, times, name, path, loops):
             if p < 0:
                 samplers.append({"input": at, "output": g.floats(m.root, "VEC3")})
                 channels.append({"sampler": len(samplers) - 1, "target": {"node": slot[i], "path": "translation"}})
-        g.g["animations"].append({"name": f"{like[0].replace('w', 'f')}_{name}", "channels": channels, "samplers": samplers, "extras": {"speed": speed, "loops": loops}})
+        g.g["animations"].append({"name": name, "channels": channels, "samplers": samplers, "extras": says})
     roots = [k for k, n in enumerate(g.g["nodes"]) if n["name"] == "Root"]
     g.g["scenes"], g.g["scene"] = [{"nodes": roots}], 0
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -184,7 +195,7 @@ class Doll:
         return Image.fromarray(a.reshape(h // n, n, w // n, n, 3).mean((1, 3)).astype(np.uint8))
 
 
-def sheet(doll, m, times, path, label, pictures=10, scale=205):
+def sheet(doll, m, times, path, label, pictures=10, scale=180):
     """Poses of a clip beside each other in time, from the right above and from the front below."""
     at = motion.settle(doll.std, m)
     wide, high = figure_sheet.WIDE, figure_sheet.HIGH
@@ -201,18 +212,6 @@ def sheet(doll, m, times, path, label, pictures=10, scale=205):
     out.save(path)
 
 
-def named(wanted, clip, path, one):
-    if wanted:
-        if not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", wanted):
-            raise Refused(f"{wanted!r} can't be the name of a clip. Names have small letters, digits and _, and begin with a letter", (), EXAMPLE)
-        return wanted
-    name = motion.slug(clip)
-    # Many files call their only clip "Take 001" or "mixamo.com".
-    if one and re.match(r"^(take|mixamo|scene|armature|animation|action|clip|untitled|default|anim|base_?layer)[_\d]*(com)?$", name):
-        name = motion.slug(path.stem)
-    return name if name[0].isalpha() else f"clip_{name}"
-
-
 def taken():
     """Names that the library has for gestures and stances."""
     text = re.sub(r"/\*.*?\*/", "", (ROOT / "script/ichor.d.ts").read_text(), flags=re.DOTALL)
@@ -222,63 +221,100 @@ def taken():
     return out
 
 
+def check_name(name, clip, library):
+    if not name:
+        return Refused(f"name= is not said for the clip {clip!r}: what the game calls it")
+    if not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", name):
+        return Refused(f"{name!r} can't be the name of a clip. Names have small letters, digits and _, and begin with a letter")
+    return Refused(f"the library has {name!r} already. Give name= another one") if name in library else None
+
+
+def source_of(moves, rest, clip):
+    """The motion with what its bones are, or a refusal. `rest` is the second of a clip at which the body stands in a T-pose."""
+    moves.world = moves.placed(moves.rest)
+    if rest is not None:
+        first, last = moves.clips[clip]
+        if not 0 <= rest <= last - first:
+            raise Refused(f"rest={rest} is not in the clip {clip}, which is {last - first:.2f} s long", (), EXAMPLE)
+        moves.world = moves.placed(moves.at(clip, np.array([first + rest])))[0]
+    return motion.Source(moves, figure_told.bones_of(moves, rest is not None), moves.world, rest is not None)
+
+
+def says_what(args, moves, clip, one):
+    """What the arguments and the file say about a clip, and refusals for what neither says or says wrongly."""
+    own, at, wrong = moves.extras[clip], f" for the clip {clip!r}", []
+    said = {k: getattr(args, k) if getattr(args, k) not in (None, "") else own.get(k) for k in ("does", "speed", "loops", "way")}
+    if isinstance(said["loops"], str):
+        said["loops"] = {"yes": True, "no": False}.get(said["loops"], said["loops"])
+    if not isinstance(said["does"], str) or not said["does"].strip():
+        wrong.append(Refused(f'does= is not said{at}: what someone does in it, for whoever chooses a clip, such as "salutes with the right hand"'))
+    if said["way"] and said["way"] not in clip_says.VALUES["way"]:
+        wrong.append(Refused(f"way={said['way']} is none of the ways in which a clip can be a stance", clip_says.VALUES["way"]))
+    return options(does=said["does"] or "", speed=said["speed"], loops=said["loops"], way=said["way"] or "", begin=args.begin, end=args.end), wrong
+
+
+def numbers(how, clip, facts):
+    """Refusals for a speed and an end that nobody says, or that are not what the motion does. `facts` is what is measured on it."""
+    at, wrong = f" for the clip {clip!r}", []
+    goes = f"Its hips go {facts.hips:.2f} m/s over the ground in the file" + (f", and its feet go back at {facts.feet:.2f} m/s below them" if facts.hips * 4 < facts.feet else "")
+    if how.speed is None:
+        wrong.append(Refused(f"speed= is not said{at}: how many meters a second it goes ahead, or 0 when it stays where it is. {goes}"))
+    elif isinstance(how.speed, bool) or not isinstance(how.speed, (int, float)) or not 0 <= how.speed < 20:
+        wrong.append(Refused(f"speed={how.speed}{at} is no speed in meters a second", ("0 to 20",)))
+    elif how.speed > 0 and facts.hips > 0.1 and abs(facts.hips - how.speed) > AGREES * how.speed:
+        wrong.append(Refused(f"speed={how.speed:g}{at} is not how fast it goes. {goes}"))
+    if how.loops is None:
+        wrong.append(Refused(f"loops= is not said{at}: whether its end goes over into its beginning. Its last pose is {facts.apart * 100:.0f} cm from its first one for each joint", ("yes", "no")))
+    elif not isinstance(how.loops, bool):
+        wrong.append(Refused(f"loops={how.loops}{at}", ("yes", "no")))
+    return wrong
+
+
 def add(args):
     game, path = pathlib.Path(args.game), pathlib.Path(args.source)
     if not game.is_dir():
         raise Refused(f"there is no game in {game}. Make one with: ichor new {game}", (), EXAMPLE)
-    with tempfile.TemporaryDirectory() as scratch:
-        if not path.exists():
-            raise Refused(f"there is no file {path}", (), EXAMPLE)
-        if path.suffix.lower() == ".zip":
-            folder = figure_read.unzip(path, pathlib.Path(scratch) / "unpacked")
-            files = sorted(p for p in folder.rglob("*") if p.suffix.lower() in motion.KINDS)
-            if len(files) != 1:
-                raise Refused(f"there are {len(files)} files with motion in {path.name}. Unpack it and name one of them", [str(f.relative_to(folder)) for f in files[:40]], EXAMPLE)
-            path = files[0]
-        moves = motion.read(path)
-        if args.clip and args.clip not in moves.clips:
-            raise Refused(f"{path.name} has no clip {args.clip!r}", list(moves.clips), f"{EXAMPLE} clip={next(iter(moves.clips))}")
-        clips = [args.clip] if args.clip else [c for c in moves.clips if not re.search(r"t[-_ ]?pose|rest[-_ ]?pose|bind", c, re.IGNORECASE)] or list(moves.clips)
-        if len(clips) > 1 and (args.name or args.begin is not None or args.end is not None):
-            raise Refused(f"{path.name} has {len(clips)} clips. Say with clip= which one name=, begin= and end= are about", clips, f'{EXAMPLE} clip="{clips[0]}"')
-        library, out = Library(), []
-        first, last = moves.clips[clips[0]]
-        source = motion.Source(moves, moves.at(clips[0], np.linspace(first, last, min(int((last - first) * 10) + 2, 300))))
-        how = options(begin=args.begin, end=args.end, loop=None if args.loop is None else args.loop == "yes")
-        doll = Doll(library.std["man"])
-        for clip in clips[:MOST_CLIPS]:
-            name = named(args.name, clip, path, len(clips) == 1)
-            if name in taken():
-                raise Refused(f"the library has {name!r} already. Give name= for another one", (), EXAMPLE)
-            made, told, times = make(library, source, name, clip, how)
-            write(made, times, name, game / "assets/clips" / f"{name}.gltf", told["loops"])
-            sheet(doll, made["man"][1], times, game / "out" / f"{name}.png", name)
-            told["file"], told["sheet"] = str(game / "assets/clips" / f"{name}.gltf"), str(game / "out" / f"{name}.png")
-            if not told["loops"] and told["apart_cm"] < NEARLY * 100:
-                told["hint"] = f"its end is {told['apart_cm']} cm from its beginning, so loop=yes would let it go on"
-            told["use"] = f'self.act("{name}")' + (f', or self.stance("{name}") for as long as it takes' if told["loops"] else "")
-            out.append(told)
-    answer = {"ok": True, "clips": out, "bones": source.rig.how, "guessed": source.rig.guessed}
-    if len(clips) > MOST_CLIPS:
-        answer["left_out"] = clips[MOST_CLIPS:]
-    license_, _ = figure_read.license_beside(pathlib.Path(args.source), pathlib.Path(args.source).parent)
-    return answer | ({"license": license_} if license_ else {"missing": ["a license: none is named beside the file, so find out whether the game may use it"]})
+    moves = motion.read(path)
+    if args.clip and args.clip not in moves.clips:
+        raise Refused(f"{path.name} has no clip {args.clip!r}", list(moves.clips), f"{EXAMPLE} clip={next(iter(moves.clips))}")
+    clips, about = [args.clip] if args.clip else list(moves.clips), ("name", "does", "speed", "loops", "way", "begin", "end", "rest")
+    if len(clips) > 1 and any(getattr(args, k) not in (None, "") for k in about):
+        raise Refused(f"{path.name} has {len(clips)} clips. Say with clip= which one {'=, '.join(about)}= are about", clips, f'{EXAMPLE} clip="{clips[0]}"')
+    source, library, of_library = source_of(moves, args.rest, clips[0]), Library(), taken()
+    wrong, plans = [], []
+    for clip in clips:
+        # The names of clips in a file are often good ones.
+        name = args.name or (clip if len(clips) > 1 or moves.extras[clip] else "")
+        how, lacks = says_what(args, moves, clip, len(clips) == 1)
+        if bad := check_name(name, clip, of_library):
+            lacks.append(bad)
+        wrong += lacks + numbers(how, clip, measured(library, source, clip, how))
+        plans.append((name, clip, how))
+    if wrong:
+        raise Refused(wrong[0].why, all=wrong, has={"clips": {c: f"{b - a:.2f} s" for c, (a, b) in moves.clips.items()}, "example": EXAMPLE})
+    out, doll = [], Doll(library.std["man"])
+    for name, clip, how in plans:
+        made, told, times = make(library, source, name, clip, how)
+        file, pictures = game / "assets/clips" / f"{name}.gltf", game / "out" / f"{name}.png"
+        write(made, times, name, file)
+        sheet(doll, made["man"][1], times, pictures, name)
+        use = f'self.act("{name}")' + (f', or self.stance("{name}") for as long as it takes' if how.way else "")
+        out.append(told | {"file": str(file), "sheet": str(pictures), "use": use})
+    return {"ok": True, "clips": out, "source": moves.source, "license": moves.license, "next": "Put a line for each file into credits.txt of the game: where it is from, and its license"}
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--from", dest="source", required=True)
     p.add_argument("--game", required=True)
-    p.add_argument("--name", default="")
-    p.add_argument("--clip", default="")
-    p.add_argument("--begin", type=float)
-    p.add_argument("--end", type=float)
-    p.add_argument("--loop", choices=("yes", "no"))
+    for word in ("--name", "--does", "--loops", "--way", "--clip"):
+        p.add_argument(word, default="")
+    for number in ("--speed", "--begin", "--end", "--rest"):
+        p.add_argument(number, type=float)
     try:
         answer = add(p.parse_args())
     except Refused as e:
-        failed = {"why": e.why} | ({"valid": [str(v) for v in e.valid]} if e.valid else {}) | {"example": e.example or EXAMPLE}
-        answer = {"ok": False, "failed": [failed]}
+        answer = e.answer(EXAMPLE)
     print(json.dumps(answer, ensure_ascii=False, separators=(",", ":")))
     sys.exit(0 if answer["ok"] else 1)
 

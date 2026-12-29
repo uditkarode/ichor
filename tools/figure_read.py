@@ -62,11 +62,6 @@ class Model:
     def __init__(self, path):
         self.path, self.kind = path, path.suffix.lower()[1:]
         self.names, self.parents, self.local, self.parts, self.looks = [], [], [], [], []
-        # The version of VRM, names of bones as VRM 1.0 has them with their nodes, and what the file says about where it is from.
-        self.vrm, self.humanoid, self.license, self.source, self.author, self.title, self.copyright = "", {}, "", "", "", "", ""
-        # For each expression of VRM 1.0 the node, the number of the blend shape and its share. `gaze` is how far the eyes of a VRM
-        # turn for each degree that someone looks aside.
-        self.expressions, self.gaze = {}, 1.0
         # Bones that always point at another one.
         self.aims = {}
         # Pictures that can't be read.
@@ -404,7 +399,10 @@ OLD_EXPRESSIONS = {"blink": "blink", "blink_l": "blinkLeft", "blink_r": "blinkRi
 
 
 def says(out, g):
-    """What a glTF file tells about where it is from, and what a VRM file tells about its bones and its face."""
+    """What a glTF file tells about where it is from, and what a VRM file tells about its bones and its face. `vrm` becomes the version of
+    VRM, `humanoid` the nodes of its bones, with the names of VRM 1.0, `expressions` the node, the number of the blend shape and its share
+    for each of those of VRM 1.0, and `gaze` how far the eyes turn for each degree that someone looks aside."""
+    out.vrm, out.humanoid, out.expressions, out.gaze = "", {}, {}, 1.0
     asset = g.get("asset", {})
     more = asset.get("extras") if isinstance(asset.get("extras"), dict) else {}
     out.title, out.author, out.source, out.license = (str(more.get(k, "")) for k in ("title", "author", "source", "license"))

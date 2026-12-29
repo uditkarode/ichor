@@ -9,7 +9,6 @@ import pathlib
 import re
 
 import numpy as np
-from PIL import Image
 
 from figure_bones import MORE, REQUIRED, STANDARD, Rig
 from figure_read import Refused, inside, opened
@@ -66,7 +65,7 @@ def empty(x):
 class Reader:
     """Reads what is said about a model, and collects all that is wrong or missing."""
 
-    def __init__(self, model):
+    def __init__(self, model, joints=()):
         self.model, self.wrong, self.lacks, self.offers, self.told = model, [], {}, set(), Told()
         self.path = file_of(model.path)
         self.said = {}
@@ -78,7 +77,7 @@ class Reader:
             if not isinstance(self.said, dict):
                 raise Refused(f"{self.path.name} has to be an object with {', '.join(FIELDS)}", file=self.path)
         self.skinned = sorted({int(j) for p in model.parts if p.joints is not None for j in np.unique(p.joints[p.weights > 0])})
-        self.joints = sorted({int(j) for p in model.parts for j in p.inverse} | set(self.skinned))
+        self.joints = sorted({int(j) for p in model.parts for j in p.inverse} | set(self.skinned) | set(joints))
 
     def refuse(self, why, valid=(), example=""):
         self.wrong.append(Refused(why, valid, example))
@@ -367,18 +366,38 @@ class Reader:
         if height is None and self.high is not None and not SMALLEST <= self.high <= LARGEST:
             self.refuse(f"{file} is {self.high:.4g} m high, and people are from {SMALLEST} to {LARGEST} m. Lengths in glTF are meters: export it at its real size, or give height=")
 
+    def stands(self, moment):
+        """Checks the pose that a motion is measured from. Arms may hang lower than in a T-pose, and with `moment` the body may look any way."""
+        at, unit = {b: self.model.world[n, :3, 3] for b, n in self.told.bones.items()}, lambda v: v / max(np.linalg.norm(v), 1e-9)
+        up = np.array([0.0, 1.0, 0.0])
+        left = at["leftUpperLeg"] - at["rightUpperLeg"] + at["leftUpperArm"] - at["rightUpperArm"]
+        left = unit(left * [1, 0, 1])
+        off = lambda a, b, way: float(np.degrees(np.arccos(np.clip(unit(at[b] - at[a]) @ way, -1, 1))))
+        when = "at that moment" if moment else "at rest"
+        hint = "Give rest= another second" if moment else "Say with rest= at which second of the clip someone stands in a T-pose, or give the armature that rest pose in Blender"
+        bent = [("the way from its hips to its head", d, "straight up") for d in [off("hips", "head", up)] if d > 30]
+        for s, x in (("left", 1.0), ("right", -1.0)):
+            bent += [(b, d, "straight down") for b, c in ((f"{s}UpperLeg", f"{s}LowerLeg"), (f"{s}LowerLeg", f"{s}Foot")) if (d := off(b, c, -up)) > 30]
+            bent += [(b, d, "straight out to the side") for b, c in ((f"{s}UpperArm", f"{s}LowerArm"), (f"{s}LowerArm", f"{s}Hand")) if (d := off(b, c, left * x)) > 65]
+        if bent:
+            self.refuse(f"nobody stands in a T-pose {when} in {self.model.path.name}: {'; '.join(f'{b} is {d:.0f} degrees off from {what}' for b, d, what in bent)}. {hint}")
+        elif not moment and left[0] < np.cos(np.radians(STRAIGHT)):
+            self.refuse(f"the left arm and leg in {self.model.path.name} are not at +x at rest, where they are for someone who looks along +z. Either the body looks another way, or left and right are swapped in bones. Turn it in Blender, apply that with Object > Apply > All Transforms, and export it again")
+
     # --- All of it
 
     def read(self, height=None):
         """Reads and checks everything. Returns what is said."""
         model = self.model
-        for m in model.missing:
-            self.refuse(m)
+        known = False
         if not self.skinned:
             self.refuse(f"no mesh in {model.path.name} hangs on bones, so nothing moves its skin. In Blender, select the mesh and then the armature, and use Object > Parent > With Automatic Weights")
         else:
             self.bones()
+            known = not self.wrong
             self.follows()
+        for m in model.missing:
+            self.refuse(m)
         for p in model.parts:
             if p.joints is not None and (bare := int((p.weights.sum(1) <= 0).sum())):
                 self.refuse(f'{bare} corners of the mesh "{p.name}" hang on no bone. Give each a weight')
@@ -389,7 +408,8 @@ class Reader:
         self.materials(rig)
         self.colors_known({k: np.concatenate(x) for k in self.told.matter if (x := [p.uv[p.tris] for p in model.parts if p.look == k and p.uv is not None])})
         self.face()
-        self.pose(height)
+        if known:
+            self.pose(height)
         return self.told
 
     def height(self, rig):
@@ -463,6 +483,21 @@ def read(model, writes=False, height=None):
     return told
 
 
+def bones_of(moves, moment=False):
+    """The bones of a file with movements, by the same rules as those of a body. Its `world` has where its nodes are when the body stands in
+    a T-pose: at rest, or with `moment` at a moment of a clip, when it may look any way."""
+    r = Reader(moves, moves.joints or range(len(moves.names)))
+    for name in r.said:
+        if name not in FIELDS:
+            r.refuse(f'there is no field "{name}"', alike(name, FIELDS) or FIELDS)
+    r.bones()
+    if not r.wrong:
+        r.stands(moment)
+    if r.wrong:
+        raise r.refusal(True)
+    return r.rig()
+
+
 def materials(model, told):
     """What each material is, in words."""
     word = lambda m: f"{m.word} of {m.fabric}" if m.fabric else m.word
@@ -486,6 +521,8 @@ def lacking(model, told):
         out.append("leftEye and rightEye, so it never turns its eyes")
     if not all(x in told.face for x in ("blinkLeft", "blinkRight")):
         out.append("blend shapes for blinkLeft and blinkRight, so it never blinks")
+    if not any(x in told.face for x in ("mouthSmileLeft", "mouthSmileRight")):
+        out.append("blend shapes for mouthSmileLeft and mouthSmileRight, so it never smiles")
     if "aa" not in told.face and "jaw" not in has:
         out.append("a jaw or a blend shape for aa, so its mouth stays shut when it talks")
     each = [(look, part) for k, m in told.matter.items() for look in [model.looks[k]] for part in (m.parts if m.labels is not None else [m])]

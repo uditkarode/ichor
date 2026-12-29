@@ -285,8 +285,12 @@ def arm(body, rig, std, at, made, s, shoulders):
     at[name("Clavicle")] = clavicle
     way = lambda p: sum(np.linalg.norm(p(name(b)) - p(name(a))) for a, b in (("UpperArm", "Forearm"), ("Forearm", "Hand")))
     at |= {b: rig.at[rig.of[b]] for b in std.names if b.startswith(name("Finger")) and b in rig.of}
+    # A hand without knuckles points to the mean of its farthest places.
+    reach = body.pos[on_limb(body, rig, s, "Hand")] - at[name("Hand")]
+    far = np.linalg.norm(reach, axis=1)
+    points = unit(reach[far > 0.85 * far.max()].mean(0)) if len(far) and far.max() > 1e-6 else None
     # Fingers that the body lacks are those of a standard hand, as large as the arm is long.
-    at[name("fingers")] = [b for b in std.names if b.startswith(name("Finger")) and b not in rig.of], way(at.get) / way(lambda b: std[b])
+    at[name("fingers")] = [b for b in std.names if b.startswith(name("Finger")) and b not in rig.of], way(at.get) / way(lambda b: std[b]), points
 
 
 def on_limb(body, rig, side, bone):
@@ -390,19 +394,20 @@ def hand_frame(p, s):
 
 
 def hand_turn(at, std, rig, s, forearm):
-    """How a hand is turned: as its knuckles lie, with two or more of them, along the one that it has, or as the forearm."""
+    """How a hand is turned: as its knuckles lie, with two or more of them, along the one that it has or to where it points, or as the forearm
+    when that would bend it far."""
     have = [f"{s} Finger{k}" for k in (1, 2, 3, 4) if f"{s} Finger{k}" in rig.of]
     frame = hand_frame({b: at[b] for b in [*have, f"{s} Hand"]}, s)
     if frame is not None:
         return frame @ hand_frame({b: std[b] for b in [*have, f"{s} Hand"]}, s).T
-    if not have:
-        return forearm
-    return arc(forearm @ unit(std[have[0]] - std[f"{s} Hand"]), at[have[0]] - at[f"{s} Hand"]) @ forearm
+    mine = have or [f"{s} Finger{k}" for k in (1, 2, 3, 4)]
+    usual, points = forearm @ unit(np.mean([std[b] for b in mine], 0) - std[f"{s} Hand"]), unit(at[have[0]] - at[f"{s} Hand"]) if have else at[f"{s} fingers"][2]
+    return forearm if points is None or points @ usual < 0.7 else arc(usual, points) @ forearm
 
 
 def fingers(at, std, by, s):
     """Turns the fingers along their bones, and gives a hand those that it lacks."""
-    missing, size = at.pop(f"{s} fingers")
+    missing, size, _ = at.pop(f"{s} fingers")
     hand = by[f"{s} Hand"]
     for f in range(5):
         chain = [f"{s} Finger{f}{k}" for k in ("", "1", "2")]

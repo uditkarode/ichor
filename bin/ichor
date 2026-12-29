@@ -21,6 +21,10 @@ for a in "$@"; do
     # These can also be something that is no file, or a file of the engine.
     from=* | replay=* | run=* | props=*) [ -e "$here/$value" ] && a="${a%%=*}=$(whole "$value")" ;;
   esac
+  # The model of `add` and `check` has nothing in front of it.
+  case $command in add | check)
+    case $a in character | clip | body) ;; *) [ -f "$here/$a" ] && a=$(whole "$a") ;; esac ;;
+  esac
   args+=("$a")
 done
 if [ "$command" = new ] && [ -n "$2" ]; then args[1]=$(whole "$2"); fi

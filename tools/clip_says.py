@@ -41,14 +41,15 @@ def extras(who, does, speed, loops, seconds, contacts, lead=None, **more):
     return out
 
 
-def contacts(toes, ball, times, speed, loops):
+def contacts(toes, root, ball, times, speed, loops):
     """When each foot stands on the ground. `toes` has the places of the joints leftToes and rightToes for each moment, with the ground at
-    y = 0 and ahead at +z, `ball` how high these joints are when the figure stands, and `times` the moments."""
-    gone = toes[-1].mean(0)[2] - toes[0].mean(0)[2]
-    # One that stays in place goes over the ground by its speed.
-    ground = toes + (np.zeros(3) if speed <= 0 or abs(gone) > 0.5 * speed * times[-1] else np.array([0, 0, speed]) * times[:, None, None])
-    v = np.gradient(ground, times, axis=0)
+    y = 0 and ahead at +z, and `root` those of the body. `ball` is how high the joints are when the figure stands, and `times` the moments."""
+    # The engine takes the way out of a clip and lets the body go ahead by its speed.
+    way = np.array([0, 0, speed]) * times[-1] - (root[-1] - root[0]) * [1, 0, 1] if speed > 0 else np.zeros(3)
+    v = np.gradient(toes + way * (times / times[-1])[:, None, None], times, axis=0)
     fast = np.hypot(v[..., 0], v[..., 2]) > SLIDES + speed / 2 if speed > 0 else np.zeros(toes.shape[:2], bool)
+    # The last moment is as long as the clip is, as its file has it.
+    moment = lambda i: float(np.float32(times[i])) if i == len(times) - 1 else round(float(times[i]), 3)
     out = {}
     for k, side in enumerate(("left", "right")):
         high = toes[:, k, 1] - ball
@@ -59,10 +60,11 @@ def contacts(toes, ball, times, speed, loops):
                 on = (on or high[i] < LANDS) and high[i] <= LIFTS and not fast[i, k]
                 stands[i] = on
         edges = np.flatnonzero(np.diff(np.concatenate([[0], stands.astype(int), [0]])))
-        out[side] = [[round(float(times[a]), 3), round(float(times[b - 1]), 3)] for a, b in zip(edges[::2], edges[1::2])]
+        out[side] = [[moment(a), moment(b - 1)] for a, b in zip(edges[::2], edges[1::2])]
     return out
 
 
 def lead(feet, times):
-    """The moment at which the left foot is farthest ahead of the right one. `feet` has the places of leftFoot and rightFoot for each moment."""
-    return round(float(times[np.argmax(feet[:, 0, 2] - feet[:, 1, 2])]), 3)
+    """The moment at which the left foot is farthest ahead of the right one, before the end of the clip. `feet` has the places of leftFoot and
+    rightFoot for each moment."""
+    return round(float(times[np.argmax(feet[:-1, 0, 2] - feet[:-1, 1, 2])]), 3)

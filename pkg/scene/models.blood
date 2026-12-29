@@ -213,7 +213,7 @@ priv const LARGEST: f32 = 100000.0
 pub fn Scene.add_model_file(mut s: Scene, name: str, path: str, size: Option<math.Vec3>, turn: f32, said: [Said]) -> Model needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let (first, objects, rigs, people, view_) = (s.instances.len(), s.objects.len(), s.rigs.len(), s.people.len(), s.view)
     let o = open_model(path, said)?
-    if o.g.animations.len() > 0 && !o.g.meshes.any(|m| m.primitives.len() > 0) { fail BadFile { path: path.clone(), why: "it has a movement and no meshes. Movements for people are added with: ichor add clip from=FILE game=FOLDER" } }
+    if o.g.animations.len() > 0 && !o.g.meshes.any(|m| m.primitives.len() > 0) { fail BadFile { path: path.clone(), why: "it has a movement and no meshes. Movements for people are added with: ichor add clip FILE game=FOLDER name=NAME" } }
     s.add_opened(o)
     s.view = view_
     let moving = s.instances.len() - first
