@@ -824,7 +824,7 @@ def furniture(s):
         ("wine_glass", None, None, 1.2, 4, 0.80, -8.52), ("wine_glass", None, None, 1.2, 4, 0.87, -8.45), ("wine_glass", "redwine", 0.128, 1.2, 4, 0.95, -8.52), ("wine_glass", None, None, 1.2, 4, 1.00, -8.44), ("wine_glass", None, None, 1.2, 4, 0.93, -8.17), ("bottle", "water", 0.165, 1.15, 4, 1.07, -8.36),
         ("ashtray", None, None, 1.0, 1, -0.775, -2.565), ("ashtray", None, None, 1.0, 0, 1.15, -4.07), ("ashtray", None, None, 1.0, 2, -0.62, -4.72),
     ):
-        s.add(f"{shape}_{drink}_{level}_{size}" if drink else f"{shape}_{size}", lambda: glass_model(shape, level, drink, size), "item", (x, place, z), on=tables[k])
+        s.add(f"{shape}_{drink}_{level}_{size}" if drink else f"{shape}_{size}", lambda: glass_model(shape, level, drink, size), "item", (x, place, z), on=tables[k], says={"vessel": True} if shape != "ashtray" else {})
     for x, z, turn in ((1.087, -3.873, 172), (1.502, -3.756, 353)):
         s.prop("place_setting", (x, place, z), turn, size=1.2, on=tables[0])
     s.prop("mustard_pot", (1.59, place, -3.915), 40, name="jar_black", paint=dict.fromkeys(("clay", "glaze", "mustard", "Steel_1", "Steel_2"), {"color": (0.02, 0.02, 0.022)}), on=tables[0])
@@ -973,14 +973,15 @@ class Scene:
         self.g.g["meshes"].append({"primitives": out})
         return len(self.g.g["meshes"]) - 1
 
-    def node(self, name, mesh, is_, at=(0, 0, 0), turn=0.0, size=1.0, on=None):
-        """Puts a mesh somewhere. `is_` is one of the words of tools/facts.py for nodes, and `on` the node that it stands, lies or
-        hangs on. Returns the name of the node, which no other has: from the second one of a kind on it gets a number."""
+    def node(self, name, mesh, is_, at=(0, 0, 0), turn=0.0, size=1.0, on=None, says={}):
+        """Puts a mesh somewhere. `is_` is one of the words of tools/facts.py for nodes, `on` the node that it stands, lies or
+        hangs on, and `says` what else its `extras` have. Returns the name of the node, which no other has: from the second one
+        of a kind on it gets a number."""
         self.count[name] = self.count.get(name, 0) + 1
         if self.count[name] > 1:
             name = f"{name}_{self.count[name]}"
         a = -np.radians(turn) / 2
-        extras = {"is": facts.node(is_, name)} | ({"on": on} if on else {})
+        extras = {"is": facts.node(is_, name)} | says | ({"on": on} if on else {})
         self.g.g["nodes"].append({"name": name, "mesh": mesh, "translation": [float(v) for v in at], "rotation": [0.0, float(np.sin(a)), 0.0, float(np.cos(a))], "scale": [size] * 3, "extras": extras})
         return name
 
@@ -991,24 +992,24 @@ class Scene:
         print(f"{name}: {b.triangles()} triangles", flush=True)
         return self.node(name, self.mesh(b), is_)
 
-    def add(self, name, make, is_, at, turn=0.0, on=None):
+    def add(self, name, make, is_, at, turn=0.0, on=None, says={}):
         """A thing that `make` gives in a bag, and that can be there many times."""
         if name not in self.models:
             b = make()
             self.models[name] = self.mesh(b)
             print(f"{name}: {b.triangles()} triangles", flush=True)
-        return self.node(name, self.models[name], is_, at, turn, on=on)
+        return self.node(name, self.models[name], is_, at, turn, on=on, says=says)
 
     def prop(self, model, at, turn, name=None, paint={}, size=1.0, on=None):
         """Puts a model of assets/props somewhere. `paint` has another color, metal or rough for some of its materials."""
         name = name or model
         if name not in self.models:
             self.models[name] = self.borrow(model, paint)
-        mesh, is_ = self.models[name]
-        return self.node(name, mesh, is_, at, turn, size, on)
+        mesh, says = self.models[name]
+        return self.node(name, mesh, says["is"], at, turn, size, on, says)
 
     def borrow(self, model, paint, kind="props"):
-        """Takes a model with its buffer and its pictures into this file. Returns its mesh, and what its node is."""
+        """Takes a model with its buffer and its pictures into this file. Returns its mesh, and what its node says."""
         folder = ROOT / "assets" / kind / model
         g = json.loads((folder / f"{model}.gltf").read_text())
         names = [m["name"] for m in g["materials"]]
@@ -1049,7 +1050,7 @@ class Scene:
             p["material"] += materials
         mine["meshes"].append(mesh)
         mine["extensionsUsed"] = sorted({*mine["extensionsUsed"], *g.get("extensionsUsed", [])})
-        return len(mine["meshes"]) - 1, g["nodes"][0].get("extras", {}).get("is")
+        return len(mine["meshes"]) - 1, g["nodes"][0].get("extras", {})
 
     def camera(self):
         yaw, pitch, roll = (np.radians(v) for v in (YAW, PITCH, ROLL))
