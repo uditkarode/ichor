@@ -40,10 +40,18 @@ KERNEL(bloom_down) {
 // Adds the level below `push.a` to it. In the end each has the same share: the light that glass scatters falls
 // off by the square of the distance, so every doubling of the radius holds as much, after King 1971.
 KERNEL(bloom_up) {
-    float2 uv = (float2(px) + 0.5f) / bloom_size(F, push.a + 1u), d = 1.0f / bloom_size(F, push.a + 2u);
-    float4 c = float4(0.0f);
-    for (int y = -1; y <= 1; y++) {
-        for (int x = -1; x <= 1; x++) c += tex_clamp(F.bloom_levels[push.a + 1u].t, uv + float2(float(x), float(y)) * d) * (float((2 - abs(x)) * (2 - abs(y))) / 16.0f);
-    }
+    float2 uv = (float2(px) + 0.5f) / bloom_size(F, push.a + 1u);
+    float2 size = bloom_size(F, push.a + 2u);
+    // A 1:2:1 tent over linearly sampled colors covers four texels
+    // per axis. At fraction f their weights are (1-f, 2-f, 1+f, f)/4.
+    // Sample each pair at its weighted center, even at odd sizes.
+    float2 at = uv * size - 0.5f, mid = floor(at), f = at - mid;
+    float2 high = 0.25f + 0.5f * f, low = 1.0f - high;
+    float2 a = (mid + 0.5f - (1.0f - f) * 0.25f / low) / size;
+    float2 b = (mid + 1.5f + f * 0.25f / high) / size;
+    uint next = push.a + 1u;
+    float4 top = mix(tex_clamp(F.bloom_levels[next].t, a), tex_clamp(F.bloom_levels[next].t, float2(b.x, a.y)), high.x);
+    float4 bottom = mix(tex_clamp(F.bloom_levels[next].t, float2(a.x, b.y)), tex_clamp(F.bloom_levels[next].t, b), high.x);
+    float4 c = mix(top, bottom, high.y);
     tex_write(F.bloom_images[push.a].t, px, mix(tex_read(F.bloom_images[push.a].t, px), c, float(BLOOM_LEVELS - 1u - push.a) / float(BLOOM_LEVELS - push.a)));
 }
