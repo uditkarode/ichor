@@ -290,6 +290,11 @@ class Movement:
         hind = self.soles()[:, next(k for k, leg in enumerate(self.own.legs) if leg.left and not leg.front), 2]
         return float(np.argmax(hind[:-1])) / max(len(hind) - 1, 1) * self.seconds
 
+    def eyes(self, spot):
+        """How high the eyes are, which are at `spot` beside the head: in the middle of its moments, or as it stays when it ends."""
+        high = moved(self.at[:, self.own.head], spot)[:, 1]
+        return float(np.median(high) if self.loops else high[-1])
+
     def contacts(self):
         """For each leg the spans in seconds in which its sole is on the ground."""
         soles, size, n = self.soles(), self.own.shoulder, len(self.at)

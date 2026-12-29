@@ -174,6 +174,8 @@ def whole(t):
     assert len(walk) == 4 and all(walk) and walk[0] == walk[3] and walk[0] != walk[1]
     assert clips["idle"]["contacts"] == [[[0.0, 1.0]]] * 4
     assert 0 < clips["walk"]["lead"] < 1
+    # A trot is made with a lower body than a walk.
+    assert abs(facts["hips_height"] - 0.5) < 0.001 and all(abs(clips[c]["eyes"] - 0.72) < 0.001 for c in ("idle", "walk")) and 0.68 < clips["trot"]["eyes"] < 0.715
     assert g["asset"]["extras"] == {"about": "animal of boxes", "source": "made for a test", "license": "CC0 1.0"}
     layers = {m["extras"]["layer"]: m["pbrMetallicRoughness"] for m in g["materials"]}
     assert layers["hide"]["metallicFactor"] == 0 and layers["thing"]["metallicFactor"] == 1

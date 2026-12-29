@@ -132,11 +132,11 @@ def facts(own):
     return {
         "height": own.height, "shoulder": own.shoulder, "long": float(np.ptp(own.pos[:, 2])), "wide": float(np.ptp(own.pos[trunk, 0])),
         "reach": float(mouth[2] - at[[own.hips, own.chest], 2].mean()),
-        "eyes": on_head(eyes), "eye_height": float(eyes[1]), "mouth": on_head(mouth),
+        "eyes": on_head(eyes), "eye_height": float(eyes[1]), "mouth": on_head(mouth), "hips_height": float(at[own.hips, 1]),
         "hips": own.hips, "chest": own.chest, "spine": own.spine, "neck": own.neck, "head": own.head, "jaw": own.jaw, "tail": own.tail, "wings": bool(own.wings),
         "legs": [{"front": leg.front, "bones": leg.bones, "bend": leg.joints or [], "ahead": leg.ahead, "sole": [float(x) for x in leg.sole]} for leg in own.legs],
         "speeds": own.told.speeds,
-        "clips": [{"name": m.label, "does": m.does, "seconds": m.seconds, "speed": m.speed, "lead": m.lead(), "loops": m.loops, "contacts": m.contacts()} for m in own.clips],
+        "clips": [{"name": m.label, "does": m.does, "seconds": m.seconds, "speed": m.speed, "lead": m.lead(), "loops": m.loops, "eyes": m.eyes(np.array(on_head(eyes))), "contacts": m.contacts()} for m in own.clips],
     }
 
 
