@@ -181,7 +181,7 @@ fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<s
         session.hearing.grounds = session.plays[0].stage.grounds.clone()
         session.player.on = true
         session.give_body(bodied)?
-        session.plays[0].keeping = Keeping.read(folders, session.r.settings.upscale)?
+        session.plays[0].keeping = Keeping.read(folders, session.r.settings.upscale, ichor.gpu.Gpu.info(session.r.dev).uses.contains("dlss5"))?
         session.begin_play("{\"seed\":1}")?
         session
     } catch {

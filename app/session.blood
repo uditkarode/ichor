@@ -33,6 +33,8 @@ pub struct Session {
     priv shots: u64 = 0
     /// How many pictures to make up between every two drawn ones.
     pub between: u32 = 0
+    /// Whether to make up one more picture for each drawn one in a game that draws fewer than 60 a second.
+    pub fills_in: bool = false
     /// Milliseconds that a frame may take the graphics card, or 0 to keep the traced size as it is.
     pub budget: f64 = 0.0
     /// Whether whoever plays chose the traced size, which a budget then leaves alone.
@@ -47,6 +49,9 @@ pub struct Session {
     priv halved: bool = false
     /// The scale before the last change by `fit`, and how long a frame took there.
     priv other: Option<(f32, f64)> = .None
+    /// Whether DLSS 5 was on then, and how many pictures were made up, which take time too.
+    priv with_paint: bool = false
+    priv with_made: u32 = 0
     /// Whether the last picture shows another world, camera or light than those of now.
     stale: bool = true
     /// Pictures that a window has shown.
@@ -362,7 +367,9 @@ pub fn Session.flow(mut s: Session, seconds: f32, rate: f64) needs { ichor.gpu.G
     s.frames += 1
     s.fit()?
     s.r.indoors = s.room_around(s.r.camera.eye)
-    s.r.between = worth_making(s.load * rate / 1000.0, s.between, s.r.between)
+    // With a fixed size, only the time of a frame tells that a game is slow. Making pictures up takes time too, so it stays on.
+    let slow = s.halved || (s.fixed && s.load > 18.0)
+    s.r.between = worth_making(s.load * rate / 1000.0, if s.fills_in && slow { std.num.max(s.between, 1) } else { s.between }, s.r.between)
     s.paint_screens()?
     s.r.draw_ahead(seconds)?
     s.stale = false
@@ -461,6 +468,12 @@ test "the traced size follows the speed" {
 /// Sets the traced size: as asked for, or as large as the budget allows.
 priv fn Session.fit(mut s: Session) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     s.settled += 1
+    if (s.r.paint > 0.0) != s.with_paint || s.r.between != s.with_made {
+        s.with_paint = s.r.paint > 0.0
+        s.with_made = s.r.between
+        s.other = .None
+        s.settled = 0
+    }
     if s.budget > 0.0 && !s.fixed && s.settled > SETTLE {
         let now = s.r.settings.upscale
         let (scale, halved) = fitting(s.load, s.budget, now, s.r.finest, s.halved, cost_of((now, s.load), s.other))

@@ -4,7 +4,7 @@
  */
 import { AUTO, list } from "./saves.js"
 import type { Listed } from "./saves.js"
-import { actionsOf, detailNow, DETAILS, settings, upscalerName, UPSCALINGS } from "./settings.js"
+import { actionsOf, detailNow, DETAILS, GENERATIONS, hasPhotoLook, settings, upscalerName, UPSCALINGS } from "./settings.js"
 import type { Upscaling } from "./settings.js"
 import { nameOf, wordsIn } from "./words.js"
 import type { Words } from "./words.js"
@@ -170,6 +170,8 @@ function options(w: World): JSX.Element {
         </>}
         {page === "picture" && <>
           <Row label={upscalerName() || t.upscaling}><choice name={upscalerName() || t.upscaling} value={s.upscaling} of={UPSCALINGS} say={v => (v === "auto" ? t.on_its_own : t[v as Exclude<Upscaling, "auto">])} set={v => { s.upscaling = v }} /></Row>
+          {upscalerName() !== "" && <Row label={t.frame_generation}><choice name={t.frame_generation} value={s.frame_generation} of={GENERATIONS} say={v => (v === "auto" ? t.on_its_own : t[v as "on" | "off"])} set={v => { s.frame_generation = v }} /></Row>}
+          {hasPhotoLook() && <Row label={t.photo_look}><switch name={t.photo_look} on={s.photo_look} set={v => { s.photo_look = v }} /></Row>}
           <Row label={t.detail}><choice name={t.detail} value={s.detail} of={DETAILS} say={v => (v === "auto" ? t.on_its_own : t[v as "high" | "low"])} set={v => { s.detail = v }} /></Row>
           {s.detail !== detailNow() && <text style={{ fontSize: 18, color: QUIET, padding: [10, 24] }}>{t.next_start}</text>}
           <Row label={t.full_screen}><switch name={t.full_screen} on={s.full_screen} set={v => { s.full_screen = v }} /></Row>

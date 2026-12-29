@@ -234,6 +234,8 @@ struct State {
     float focus;
     // The steepness of the curve from light to picture.
     float contrast;
+    // How much of the difference between bright and dark areas is evened out.
+    float even;
     // How fast clouds change the sunlight around the camera, as a share in a second.
     float fading;
     // The mean light from the sky without clouds, and from the ground, for clouds.

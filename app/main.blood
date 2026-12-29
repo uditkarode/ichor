@@ -245,6 +245,7 @@ priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.S
     let between = number("between", option(args, "between") ?? "0")?
     s.need_between(between)?
     s.between = between.to_u32()
+    s.fills_in = plays && option(args, "between") is .None && s.r.settings.upscaler == .Dlss
     s.budget = if option(args, "budget") is .Some(x) { number("budget", x)?.to_f64() } else if plays && option(args, "upscale") is .None { PLAYED } else { 0.0 }
     if s.budget > 0.0 { s.r.warm_up(SCALES)? }
     if s.r.no_cleaner is .Some(why) { let _ = wrong("The pictures have more grain: $why") }
