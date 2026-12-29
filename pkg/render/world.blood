@@ -90,6 +90,11 @@ pub struct World {
     pub before_blown: u32
     /// Where the vertices of figures, and then those that the wind moves, were in the last frame.
     pub positions_before: ichor.gpu.Buffer
+    /// The thin cloth in parts, those that can move first, and two boxes for each of them: see `ClothPart` and `ClothBox` in the shaders.
+    cloth_parts: ichor.gpu.Buffer
+    cloth_boxes: ichor.gpu.Buffer
+    cloth_part_count: u32
+    cloth_parts_moving: u32
     /// Lamps that move come after all other lights.
     pub first_loose_light: u32
     /// A sphere containing the centers checked by watch_lamps. Used only
@@ -337,7 +342,43 @@ fn World.has_fabric(w: World) -> bool { w.used_materials.any(|i| w.material_list
 /// What the shaders have to know of thin cloth: 0 where there is none, 1 where it only passes light on to all sides, and 2 where some also goes straight
 /// on between its threads, as `CLOTH_CLOSED` and `CLOTH_OPEN` in `shaders/core/thin.h`.
 fn World.thin_cloth(w: World) -> u32 {
-    if w.used_materials.any(|i| w.material_list[i].opens()) { 2 } else if w.used_materials.any(|i| w.material_list[i].is_thin()) { 1 } else { 0 }
+    if w.used_materials.any(|i| w.material_list[i].opens()) { CLOTH_OPEN } else if w.used_materials.any(|i| w.material_list[i].is_thin()) { 1 } else { 0 }
+}
+const CLOTH_OPEN: u32 = 2
+
+/// So many triangles of thin cloth share a box at least, a mesh that moves has so many boxes at most, and a world so many.
+priv const CLOTH_PART_LEAST: u32 = 128
+priv const CLOTH_PARTS_OF_MESH: u32 = 16
+const CLOTH_PARTS_MOST: u64 = 1024
+const CLOTH_BOX_BYTES: u64 = 32
+
+/// Splits the thin cloth of a world into parts, in the order of its triangles, where those that follow each other lie together. Returns three words for
+/// each, and how many of them can move. Those come first.
+priv fn thin_parts(s: ichor.scene.Scene, order: [u64], first_mover: u64) -> (Vec<u32>, u32) {
+    let cloth: Vec<(u32, u32)> = []
+    for n in 0..order.len() {
+        let k = (first_mover + n) % order.len()
+        let mesh = s.meshes[s.instances[order[k]].mesh.to_u64()]
+        if !mesh.proxy && mesh.triangles > 0 && s.materials[mesh.material.to_u64()].is_thin() { cloth.push((k.to_u32(), mesh.triangles)) }
+    }
+    let least = CLOTH_PART_LEAST
+    loop {
+        let words: Vec<u32> = []
+        let moving: u32 = 0
+        for (k, triangles) in cloth {
+            let moves = k.to_u64() >= first_mover
+            let most = if moves { std.num.max(least, (triangles + CLOTH_PARTS_OF_MESH - 1) / CLOTH_PARTS_OF_MESH) } else { least }
+            let first: u32 = 0
+            while first < triangles {
+                let count = std.num.min(most, triangles - first)
+                for x in [k, first, count] { words.push(x) }
+                if moves { moving += 1 }
+                first += count
+            }
+        }
+        if words.len() / 3 <= CLOTH_PARTS_MOST || least >= 1 << 24 { return (words, moving) }
+        least *= 2
+    }
 }
 
 fn World.change_materials(mut w: World, dev: ichor.gpu.Device, changes: [(u64, ichor.scene.Tuned)]) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
@@ -1417,6 +1458,8 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     pack_vertices(mut s.attributes, coordinates)
     assert blown.len() == first_figure - first_swing
     blown.append_move(windy.motions)
+    let (cloth_words, cloth_parts_moving) = thin_parts(s, order, first_mover)
+    let cloth_part_count = (cloth_words.len() / 3).to_u32()
     let w = World {
         positions
         first_swing: first_swing.to_u32()
@@ -1482,6 +1525,10 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         first_blown: windy.first_vertex
         before_blown
         positions_before: ichor.gpu.Gpu.new_buffer(dev, (s.vertex_count() - windy.first_vertex.to_u64() + before_blown.to_u64()) * 12, .Private)?
+        cloth_parts: if cloth_part_count == 0 { ichor.gpu.Gpu.new_buffer(dev, 12, .Private)? } else { upload(dev, cloth_words)? }
+        cloth_boxes: ichor.gpu.Gpu.new_buffer(dev, std.num.max(cloth_part_count.to_u64(), 1) * 2 * CLOTH_BOX_BYTES, .Private)?
+        cloth_part_count
+        cloth_parts_moving
         first_loose_light
         swingers
         leafy
@@ -1663,6 +1710,7 @@ test "only load pictures of instances, future copies, cutouts and indexed sets" 
 }
 
 const OMIT_SOLID: u32 = 32
+const OMIT_CLOTH: u32 = 64
 
 // Matches OMIT_* in core/types.h. Include any material that a copy
 // could introduce. Material tuning can change fabric, never these bits.
@@ -1674,7 +1722,7 @@ priv fn camera_omits(flags: u32, coat: bool, land: bool) -> u32 {
     if !land && flags & ichor.scene.MATERIAL_LAND == 0 { omit |= 8 }
     if !coat { omit |= 16 }
     if flags & ichor.scene.MATERIAL_SOLID == 0 { omit |= OMIT_SOLID }
-    if flags & ichor.scene.MATERIAL_CLOTH == 0 { omit |= 64 }
+    if flags & ichor.scene.MATERIAL_CLOTH == 0 { omit |= OMIT_CLOTH }
     omit
 }
 
@@ -1718,4 +1766,27 @@ test "the alias table gives every entry its share" {
         got[o] = got[o] + (1.0 - keep) / 4.0
     }
     for i in 0..4 { assert (got[i] - weights[i] / 8.0).abs() < 1.0e-6 }
+}
+
+test "thin cloth is split into parts, those that can move first" {
+    let s = ichor.scene.Scene.new()
+    let silk = s.add_material("silk", ichor.scene.Material { flags: ichor.scene.MATERIAL_CLOTH, fabric: ichor.scene.fabric_number("silk") })
+    let wool = s.add_material("wool", ichor.scene.Material { fabric: ichor.scene.fabric_number("wool") })
+    for material in [silk, wool, silk] {
+        let mesh = s.add_box(math.Vec3.ONE, material)
+        let object = s.add_object("cloth", false)
+        s.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
+    }
+    assert thin_parts(s, [0, 1, 2], 2) == ([2u32, 0, 12, 0, 0, 12], 1u32)
+    // A large sheet has several boxes, and there are never more than the shaders have room for.
+    s.meshes[2].triangles = 10000
+    s.meshes[0].triangles = 1000000
+    let (words, moving) = thin_parts(s, [0, 1, 2], 2)
+    assert moving == 16 && words.len() / 3 > 500 && words.len() / 3 <= CLOTH_PARTS_MOST
+    let covered: [u32; 3] = [0, 0, 0]
+    for i in 0..words.len() / 3 {
+        assert words[i * 3 + 1] == covered[words[i * 3].to_u64()]
+        covered[words[i * 3].to_u64()] += words[i * 3 + 2]
+    }
+    assert covered == [1000000u32, 0, 10000]
 }

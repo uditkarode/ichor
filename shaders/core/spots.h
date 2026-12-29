@@ -41,7 +41,7 @@ SpotsAround spots_around(FRAME, float3 p, float3 n, float u) {
 float3 spot_arrives(FRAME, float3 p, float3 n, uint spot) {
     Spot s = spot_at(F, spot);
     float3 from_ = offset_origin(p, n), at = float3(s.p), up = float3(s.n);
-    float3 to = at + up * (dot(up, from_ - at) > 0.0f ? 0.004f : -0.004f) - from_;
+    float3 to = at + up * (dot(up, from_ - at) > 0.0f ? 0.004f + s.deep : -0.004f) - from_;
     float far_ = max(length(to), 1e-6f);
     return lamp_left(F, from_, to / far_, far_);
 }
