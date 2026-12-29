@@ -1,5 +1,5 @@
 /** Tests of runtime/ui.ts. pkg/script/ui_tests.blood runs them. */
-import { buttons, find, inspect, lay, marks, paint, press, problems, same, UNTOUCHED, written, type Act, type Box, type Held, type Means, type Sights, type View } from "../runtime/ui.js"
+import { again, buttons, find, inspect, lay, marks, paint, press, problems, same, UNTOUCHED, written, type Act, type Box, type Held, type Means, type Past, type Sights, type View } from "../runtime/ui.js"
 import { Refusal } from "../runtime/refusal.js"
 import { fonts } from "../runtime/metrics.js"
 import { layouts } from "./layouts.js"
@@ -55,6 +55,16 @@ refused("a button in a button", () => lay([one(<button press={() => {}}><box><bu
 
 const same_view = (n: number): View[] => [one(<box style={{ gap: 4 }}><text>{n}</text><button press={() => { throw n }}>Go</button></box>)]
 equal("the same view", [same(same_view(1), same_view(1)), same(same_view(1), same_view(2)), same(same_view(1), [])], [true, false, false])
+{
+  const past: Past = [], press = (): void => {}
+  type Look = { readonly wide?: number; readonly say?: string; readonly does?: () => void; readonly more?: JSX.Style }
+  const view = ({ wide = 4, say = "a", does = press, more = {} }: Look = {}): JSX.Element[] => again(past, () => [<box style={{ width: wide, padding: [1, 2], ...more }}><text>b</text></box>, <text>{say}</text>, <button press={does}><text>c</text></button>])
+  let last = view()
+  const kept = (look?: Look): boolean[] => { const now = view(look), same = now.map((e, i) => e === last[i]); last = now; return same }
+  equal("elements that are made again", [kept(), kept({ wide: 5 }), kept({ wide: 5, say: "x" }), kept({ wide: 5, say: "x", does: () => {} }), kept(), kept({ more: { opacity: 0.5 } }), kept(), kept({ more: { padding: [1, 3] } })],
+    [[true, true, true], [false, true, true], [true, false, true], [true, true, false], [false, false, false], [false, true, true], [false, true, true], [false, true, true]])
+  refused("a style that is wrong the second time", () => view({ wide: NaN }), "width")
+}
 
 // --- Painting, whose numbers are explained in ui.ts
 
