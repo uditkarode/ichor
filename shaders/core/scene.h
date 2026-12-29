@@ -87,6 +87,8 @@ bool alpha_stops(FRAME, uint instance, uint primitive, float2 bary, float t, boo
 // Whether a person's material is what they wear. Heads have hair, and its strands, and cloth is rougher than either.
 #define CLOTH_ROUGHNESS 0.9f
 bool is_worn(Material m) { return (m.flags & MATERIAL_PERSON) != 0u && (m.strand_texture == NO_TEXTURE || m.roughness > CLOTH_ROUGHNESS); }
+// Whether the lower layer sends light back as `matte_share` says, where `skin` is how much of it is skin.
+bool is_matte(Material m, float skin) { return is_worn(m) ? skin < 0.5f : (m.flags & (MATERIAL_PERSON | MATERIAL_FOLIAGE | MATERIAL_HAIR)) == 0u; }
 float3 dye_of(uint x) { return float3(float(x & 1023u), float((x >> 10) & 1023u), float((x >> 20) & 1023u)) / 256.0f; }
 // The color of a person's clothes and hair, whose skin stays as it is.
 float3 dyed(Material m, float3 base, float skin) {
@@ -110,36 +112,63 @@ float3 leaf_place(FRAME, Instance i, uint instance, uint3 v, float2 bary) {
 }
 
 float pores_seen(float wide) { return saturate(1.5f - wide * PORES * 0.8f); }
-// The slope of threads, or of pores and creases where `cloth` is zero, for a pixel `wide` meters wide. They belong to a place on a person
-// in the pose in which they were modeled, and move with it. `shade` is how much light the threads there reflect, and `seen`
-// how much of the relief is large enough for the pixel.
-float3 fine_slope(FRAME, uint3 v, float2 bary, float3 e1, float3 e2, uint cloth, float wide, OUT(float) shade, OUT(float) seen) {
-    seen = cloth == 0u ? saturate(1.5f - wide * CREASES * 0.8f) : saturate(1.6f - wide * (cloth == JERSEY ? 2.6f : 1.1f) / thread_width(cloth));
-    shade = 1.0f;
-    float flecks = cloth == 0u ? 0.0f : shown(0.004f, wide);
-    if (seen + flecks <= 0.0f) return float3(0.0f);
+// The slope of pores and creases for a pixel `wide` meters wide. They belong to a place on a person in the pose in which they were modeled,
+// and move with it. `seen` is how much of the relief is large enough for the pixel.
+float3 fine_slope(FRAME, uint3 v, float2 bary, float3 e1, float3 e2, float wide, OUT(float) seen) {
+    seen = saturate(1.5f - wide * CREASES * 0.8f);
+    if (seen <= 0.0f) return float3(0.0f);
     if (v.x >= F.first_bent) v = uint3(F.bent[v.x - F.first_bent].from_, F.bent[v.y - F.first_bent].from_, F.bent[v.z - F.first_bent].from_);
-    float3 p = F.positions[v.x], r1 = float3(F.positions[v.y]) - p, r2 = float3(F.positions[v.z]) - p, slope;
+    float3 p = F.positions[v.x], r1 = float3(F.positions[v.y]) - p, r2 = float3(F.positions[v.z]) - p;
     p += r1 * bary.x + r2 * bary.y;
-    if (cloth == 0u) slope = pores(p * PORES) * (PORE_SLOPE * pores_seen(wide)) + creases(p * CREASES) * (CREASE_SLOPE * seen);
-    else {
-        // Cloth is cut so that its threads run along the body and, always the same way, around it.
-        float3 n = cross(r1, r2);
-        bool top = abs(n.y) > max(abs(n.x), abs(n.z)), flank = abs(n.x) > abs(n.z);
-        float round_ = (top ? false : flank ? n.x > 0.0f : n.z < 0.0f) ? -1.0f : 1.0f;
-        float2 at = (top ? p.xz : flank ? p.zy : p.xy) * float2(round_, 1.0f), q = at / thread_width(cloth);
-        float h = thread_height(cloth, q), step_ = 0.08f;
-        float2 d = (h - float2(thread_height(cloth, q + float2(step_, 0.0f)), thread_height(cloth, q + float2(0.0f, step_)))) * (0.22f / step_);
-        d.x *= round_;
-        slope = top ? float3(d.x, 0.0f, d.y) : flank ? float3(0.0f, d.y, d.x) : float3(d, 0.0f);
-        shade = mix(1.0f, 0.55f + 0.9f * h, seen);
-        // Fibers take up dye unevenly, which shows as flecks along the yarn.
-        float4 a = noise4(float3(at.x * 620.0f, at.y * 130.0f, float(cloth))), b = noise4(float3(at.x * 210.0f, at.y * 40.0f, float(cloth) + 0.5f));
-        shade *= 1.0f + flecks * (0.16f * (a.x - 0.5f) + 0.1f * (b.x - 0.5f));
-    }
+    float3 slope = pores(p * PORES) * (PORE_SLOPE * pores_seen(wide)) + creases(p * CREASES) * (CREASE_SLOPE * seen);
     // The same mix of the triangle's edges as it is now.
-    float a = dot(r1, r1), b = dot(r1, r2), c = dot(r2, r2), x = dot(slope, r1), y = dot(slope, r2), k = (cloth == 0u ? 1.0f : seen) / max(a * c - b * b, 1e-20f);
+    float a = dot(r1, r1), b = dot(r1, r2), c = dot(r2, r2), x = dot(slope, r1), y = dot(slope, r2), k = 1.0f / max(a * c - b * b, 1e-20f);
     return e1 * ((x * c - y * b) * k) + e2 * ((y * a - x * b) * k);
+}
+
+// How rough leather is where a picture says that it is there. The picture of the roughness of a garment is that of its cloth.
+#define LEATHER_ROUGHNESS 0.45f
+// The most of the light that a weft without dye gives back beside a dark warp.
+#define WEFT_MOST 0.4f
+
+// Reads a picture of threads over the footprint `dx` and `dy`, or where these are zero at a mip.
+float4 threads_at(TEXTURE t, float2 at, float2 dx, float2 dy, float lod) {
+    return dot(dx, dx) + dot(dy, dy) > 0.0f ? tex_aniso(t, at, dx, dy) : tex_repeat(t, at, lod);
+}
+
+// Puts threads on a surface of cloth. `rest` becomes the mean square of the slopes that are too small for the pixel.
+void weave(FRAME, INOUT(Surface) s, uint3 v, float2 bary, float3 e1, float3 e2, float2 way, Footprint fp, OUT(float) rest) {
+    Threads t = threads_of(s.fabric);
+    Bolt b = bolt_at(F, v, bary, e1, e2, s.smooth_, way);
+    s.warp = b.warp;
+    s.warp_share = t.warp;
+    rest = t.mean;
+    if (F.threads == NO_TEXTURE || s.wide > THREADS_SEEN * t.wide) return;
+    float2 at = b.at / t.wide, other, lean, dx = float2(0.0f), dy = float2(0.0f);
+    float lod = 0.0f, share = scatter(t, at, other);
+    if (fp.width == 0.0f) {
+        // Threads repeat, and flicker where a frame has fewer rays than threads. So their detail is that of the rays, not of the finished
+        // picture, which has more pixels.
+        float k = 1.0f / (F.detail * t.wide);
+        dx = float2(dot(b.dx, fp.dx), dot(b.dy, fp.dx)) * k;
+        dy = float2(dot(b.dx, fp.dy), dot(b.dy, fp.dy)) * k;
+    } else lod = log2(max(fp.width / t.wide * tex_size(FABRIC_LOOK(s.fabric)).x, 1.0f));
+    float4 look = threads_at(FABRIC_LOOK(s.fabric), at, dx, dy, lod);
+    lean = threads_at(FABRIC_LEAN(s.fabric), at, dx, dy, lod).xy;
+    if (share > 0.0f) {
+        look = mix(look, threads_at(FABRIC_LOOK(s.fabric), other, dx, dy, lod), share);
+        lean += (threads_at(FABRIC_LEAN(s.fabric), other, dx, dy, lod).xy - lean) * share;
+    }
+    lean = (lean * 2.0f - 1.0f) * t.lean;
+    rest = clamp(look.b * t.square - dot(lean, lean), 0.0f, t.mean * 2.0f);
+    s.n = normalize(s.n + b.across * lean.x + b.warp * lean.y);
+    s.warp_share = look.g;
+    if (t.weft > 0.0f) {
+        float3 weft = min(float3(t.weft), s.diffuse * (WEFT_MOST / (1.0f - t.warp)));
+        s.diffuse = mix(weft, (s.diffuse - weft * (1.0f - t.warp)) / t.warp, look.g);
+    }
+    // Slopes turn away from light by as much from far away, where they are only a number.
+    s.diffuse = min(s.diffuse * (look.r * 2.0f * mix(1.0f, t.facing, min(rest / t.mean, 1.0f)) / t.facing), float3(0.95f));
 }
 
 // Hanika 2021, "Hacking the Shadow Terminator": how far the smooth surface that the normals of a triangle's corners describe
@@ -223,7 +252,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
 
     float3 base = m.base, spec = m.specular;
     float rough = m.roughness, skin = 0.0f, wet = 0.0f;
-    uint cloth = 0u;
+    uint cloth = NO_FABRIC;
     if (m.base_texture != NO_TEXTURE && (m.flags & MATERIAL_LAND) == 0u) base *= texture_rgb(F, m.base_texture, at);
     if (m.specular_texture != NO_TEXTURE) {
         float4 x = texture_rgba(F, m.specular_texture, at);
@@ -231,11 +260,14 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
             skin = x.g;
             rough = person_roughness(m, x.r, skin);
             wet = skin * is_wet(x.r);
-            if (is_worn(m) && skin < 0.5f) cloth = uint(x.b * 3.0f + 0.5f);
+            if (is_worn(m)) cloth = worn_fabric(uint(x.b * 3.0f + 0.5f));
         }
         else if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) { rough *= x.g; spec.x *= x.b; }
         else { spec *= x.rgb; rough = 1.0f - (1.0f - rough) * x.a; }
     }
+    s.fabric = fabric_at(F, m, at.uv);
+    if (s.fabric == NO_FABRIC) s.fabric = cloth;
+    if (skin >= 0.5f || s.fabric == NO_FABRIC_AT_ALL) s.fabric = NO_FABRIC;
     base = dyed(m, base, skin);
     if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) {
         float metal = spec.x;
@@ -247,8 +279,9 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         s.diffuse = base * (1.0f - max3(s.f0));
     }
     // What one yarn mirrors falls on the next, so dark cloth keeps most of it.
-    if (is_worn(m)) s.f0 *= mix(0.3f, 1.0f, saturate(luminance(s.diffuse) * 4.0f));
+    if (is_worn(m) && s.fabric == NO_FABRIC) s.f0 *= mix(0.3f, 1.0f, saturate(luminance(s.diffuse) * 4.0f));
     if (skin > 0.0f) s.f0 = mix(s.f0, float3(0.028f), skin);
+    if (s.fabric == FABRIC_LEATHER && m.fabric_texture != NO_TEXTURE) { rough = min(rough, LEATHER_ROUGHNESS); s.f0 = max(s.f0, float3(0.04f)); }
     if ((m.flags & MATERIAL_EYE) != 0u) rough = EYE_ROUGHNESS;
     if ((m.flags & MATERIAL_PAINT) != 0u) { rough = gloss_paint(rough); s.f0 = max(s.f0, float3(0.04f)); }
 
@@ -269,7 +302,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     rough = saturate(rough + m.rougher * (1.0f - wet));
     if (m.shine != 1.0f) s.f0 = min(s.f0 * mix(m.shine, 1.0f, (m.flags & MATERIAL_METAL_ROUGH) != 0u && !ground ? spec.x : 0.0f), float3(1.0f));
 
-    bool matte = is_worn(m) ? skin < 0.5f : (m.flags & (MATERIAL_PERSON | MATERIAL_FOLIAGE | MATERIAL_HAIR)) == 0u;
+    bool matte = is_matte(m, skin);
     s.relief = 0.0f;
 
     // Both normals turn to the side that is seen. That of a strand points out of the hair, whichever way its ribbon lies.
@@ -296,13 +329,19 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         }
     }
     s.wide = fp.width > 0.0f ? fp.width : max(length(fp.dx), length(fp.dy));
-    if ((skin > 0.5f && wet < 0.5f) || cloth != 0u) {
-        float shade, seen;
-        n = normalize(n + fine_slope(F, v, h.bary, e1, e2, cloth, s.wide, shade, seen));
-        s.diffuse *= shade;
-        // What is too small for the pixel makes the surface rougher.
-        float lost = skin > 0.5f ? sq(PORE_SLOPE * 0.1f) * (1.0f - pores_seen(s.wide)) + sq(CREASE_SLOPE * 0.4f) * (1.0f - seen) : 0.04f * (1.0f - seen);
-        rough = sqrt(sqrt(sq(sq(rough)) + lost));
+    s.warp = float3(0.0f);
+    s.warp_share = 0.0f;
+    // What is too small for the pixel makes the surface rougher.
+    if (s.fabric != NO_FABRIC) {
+        float rest;
+        s.n = n;
+        weave(F, s, v, h.bary, e1, e2, warp_at(F, m, at.uv), fp, rest);
+        n = s.n;
+        s.relief = min(s.relief + rest, 0.3f);
+    } else if (skin > 0.5f && wet < 0.5f) {
+        float seen;
+        n = normalize(n + fine_slope(F, v, h.bary, e1, e2, s.wide, seen));
+        rough = sqrt(sqrt(sq(sq(rough)) + sq(PORE_SLOPE * 0.1f) * (1.0f - pores_seen(s.wide)) + sq(CREASE_SLOPE * 0.4f) * (1.0f - seen)));
     }
     s.coat = m.coat;
     s.coat_roughness = m.coat_roughness;
@@ -325,7 +364,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     if (facing < 0.02f) n = normalize(n + dir * (facing - 0.02f));
     s.n = n;
     // Fibers that stand off cloth catch light where it is seen from the side, in the color of the cloth.
-    if (is_worn(m) && skin < 0.5f) s.diffuse *= 1.0f + 0.7f * saturate(rough * 2.0f - 1.0f) * pow(saturate(1.0f + dot(n, dir)), 3.0f);
+    if (is_worn(m) && skin < 0.5f && s.fabric == NO_FABRIC) s.diffuse *= 1.0f + 0.7f * saturate(rough * 2.0f - 1.0f) * pow(saturate(1.0f + dot(n, dir)), 3.0f);
 
     s.emissive = float3(0.0f);
     s.light = NO_LIGHT;

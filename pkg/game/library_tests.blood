@@ -63,6 +63,26 @@ test "a game names a material of its own in models and rooms" {
     }
 }
 
+test "a game says what cloth is made of, and a wrong word tells the right ones" {
+    provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
+        let coat = "import { material } from \"ichor\"\nexport default material({ color: \"#24405c\", fabric: \"wool\" })\n"
+        let crate = "import { model } from \"ichor\"\nexport default model({ size: [0.5, 0.5, 0.5], parts: [{ box: [0.5, 0.5, 0.5], material: { of: \"coat\", fabric: \"denim\" } }] })\n"
+        let game: fn(str, str) -> Vec<(str, str)> = { coat, crate => [("assets/coat.ts", coat.clone()), ("assets/crate.ts", crate.clone()), ("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("tests/opens.ts", OPENS)] }
+        assert tried(game(coat, crate))?.contains("\"ok\":true")
+        let odd = tried(game(coat.replace("wool", "wol"), crate))?
+        assert odd.contains("\"at\":\"assets/coat.ts:2\"") && odd.contains("wool")
+        assert tried(game(coat, crate.replace("denim", "jeans")))?.contains("\"at\":\"assets/crate.ts:2\"")
+    }
+}
+
+test "games can name all fabrics" {
+    provide { std.sys.Host } {
+        let types = std.sys.Fs.read_text("script/ichor.d.ts")?
+        let names = ["\"$f\"" for f in ichor.scene.FABRICS if f != ""]
+        assert types.contains("export type Fabric = ${std.text.join(names, " | ")}\n")
+    }
+}
+
 test "rooms can be made of a material of the game" {
     provide { std.sys.MemFs, ichor.scene.Fbx } {
         for x in ["color", "normal", "shine"] {

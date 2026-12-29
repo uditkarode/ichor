@@ -739,7 +739,7 @@ function boxMade(files: Files, name: string): ModelMade {
 }
 /** The materials that files in assets/ describe. */
 const materialsMade = (files: Files): MaterialMade[] => [...files.materials].map(([name, m]) => ({
-  name, of: m.of ?? null, pictures: m.pictures ?? null, wide: m.wide ?? null, color: m.color ?? null, rough: m.rough ?? null, metal: m.metal ?? null, glow: m.glow ?? null, beam: m.beam ?? null, like: m.like ?? null,
+  name, of: m.of ?? null, pictures: m.pictures ?? null, wide: m.wide ?? null, color: m.color ?? null, rough: m.rough ?? null, metal: m.metal ?? null, fabric: m.fabric ?? null, glow: m.glow ?? null, beam: m.beam ?? null, like: m.like ?? null,
 }))
 /** A model as the engine makes it. One without a definition is a file of the library, with the size `size`. */
 const modelMade = (def: ModelDef | undefined, name: string, size: [number, number, number]): ModelMade => ({ name, size: def?.size ?? size, file: def?.file ?? null, turn: def?.turn ?? 0, parts: def?.parts ?? null, said: saidOf(def?.materials) })

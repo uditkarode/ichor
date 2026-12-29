@@ -21,6 +21,8 @@
 // the light of the cells.
 float gloss_kept(FRAME, Pixel x) {
     if (x.t < 0.0f || is_mirror(F, x) || (pixel_flags(x) & (MATERIAL_SKIN | MATERIAL_HAIR)) != 0u) return 0.0f;
+    // Light that grazes cloth or goes along its folds comes from too narrow a part of all ways for the cells, and what leather mirrors is most of its look.
+    if (x.cloth != 0u) return 1.0f;
     float4 f0 = unpack_color(x.f0);
     float mirrors = luminance(specular_albedo(f0.rgb, f0.a, max(abs(dot(unpack_direction(x.n), normalize(F.camera_position - float3(x.p)))), 1e-3f)));
     return (1.0f - smoothstep(GLOSS_FADES, GLOSS_MOST, f0.a)) * smoothstep(GLOSS_LEAST, 1.6f * GLOSS_LEAST, mirrors + 0.1f * saturate(0.3f - f0.a));
@@ -32,12 +34,12 @@ float lamp_mirrored(LampSpot l, float3 p, float alpha) { return smoothstep(1.0f,
 // The light that a lamp brings to a pixel if nothing is in the way, as if the lamp were gray and at one point. `kept` is `gloss_kept`.
 float3 lamp_unshadowed(FRAME, Pixel x, float3 v, Brdf m, uint lamp, float kept) {
     LampSpot l = F.lamp_spots[lamp];
-    if (kept > 0.0f) m.gain *= 1.0f - kept * lamp_mirrored(l, x.p, m.alpha);
+    if (kept > 0.0f) dim_shine(m, 1.0f - kept * lamp_mirrored(l, x.p, m.alpha));
     float3 to = float3(l.at) - float3(x.p);
     float d2 = max(dot(to, to), 1e-6f), r2 = sq(l.radius);
     to *= 1.0f / sqrt(d2);
     // A lamp's own size widens its highlight.
-    if (!m.hair) m.alpha = min(sqrt(sq(m.alpha) + 0.25f * r2 / (d2 + r2)), 1.0f);
+    spread_shine(m, 0.25f * r2 / (d2 + r2));
     float pdf, much = l.strength * lamp_shows_of(F.lamp_shapes[lamp], to) / (d2 + r2);
     // Some of a large lamp is above the horizon when its middle is not.
     float3 f = brdf_eval(m, v, to, pdf) + m.diffuse * (0.02f * INV_PI * r2 / (d2 + r2));
@@ -63,7 +65,7 @@ float3 lamp_colored(FRAME, Pixel x, float3 v, Brdf m, uint light, float2 u, floa
     float3 power = lamp_power(F, a.flags), to = float3(F.lamp_spots[a.lamp].at) - float3(x.p);
     if (sq(l.radius) < NEAR_LAMP * dot(to, to)) return lamp_unshadowed(F, x, v, m, a.lamp, kept) * float3(a.radiance) * power / max(luminance(float3(a.radiance)) * luminance(power), 1e-9f);
     LightSample s = light_from(F, a, light_point(a, u) - float3(x.p), a.share * (l.closed != 0u ? 2.0f : 1.0f));
-    if (kept > 0.0f) m.gain *= 1.0f - kept * lamp_mirrored(F.lamp_spots[a.lamp], x.p, m.alpha);
+    if (kept > 0.0f) dim_shine(m, 1.0f - kept * lamp_mirrored(F.lamp_spots[a.lamp], x.p, m.alpha));
     float pdf;
     return s.pdf > 0.0f ? brdf_eval(m, v, s.dir, pdf) * s.radiance / s.pdf : float3(0.0f);
 }
@@ -76,8 +78,8 @@ float3 lamp_even(FRAME, Pixel x, float3 v, Brdf m, uint lamp, float kept) {
     float near_ = m.hair ? 0.0f : smoothstep(0.5f * NEAR_LAMP, NEAR_LAMP, sq(l.radius) / max(dot(to, to), 1e-6f));
     if (near_ <= 0.0f) return lamp_unshadowed(F, x, v, m, lamp, kept) * color;
     Brdf shine = m, under = m;
-    shine.diffuse = shine.through = float3(0.0f);
-    under.gain = float3(0.0f);
+    only_shine(shine);
+    without_shine(under);
     float3 round_ = lamp_unshadowed(F, x, v, under, lamp, 0.0f) * color, points = float3(0.0f);
     for (int i = 0; i < NEAR_POINTS; i++) {
         Light part = F.lights[part_of_lamp(F, l, (float(i) + 0.5f) / float(NEAR_POINTS))];
@@ -185,28 +187,52 @@ KERNEL(trace_lamps) {
 
 bool has_gloss(FRAME, Pixel x) { return gloss_kept(F, x) > 0.0f; }
 
+// How many ways a ray off cloth is picked from.
+#define FIBER_TRIES 4
 // What a dull surface mirrors, over what it gives back of it, and how far that is.
 float4 gloss_of(FRAME, uint2 px, Pixel x, float3 ng, INOUT(uint) rng) {
     float3 v = normalize(F.camera_position - float3(x.p));
     Brdf m = whole_brdf(x, v);
     m.specular_chance = 1.0f;
     float2 u = steady2(px, F.frame, 76u);
-    float3 dir = brdf_direction(m, v, float3(u, 0.0f), true), origin = offset_origin(x.p, ng), light;
-    float below = dot(dir, ng), pdf;
-    float3 f = brdf_eval_layer(m, v, dir, true, pdf);
+    float3 origin = offset_origin(x.p, ng), dir, f, whole, light;
+    float pdf = 1.0f;
+    if (m.woven) {
+        // About half of the ways that fibers send light lead into the cloth. So one of a few is taken by how much each brings: Talbot et al. 2005,
+        // "Importance Resampling for Global Illumination".
+        float sum = 0.0f;
+        dir = ng;
+        f = float3(0.0f);
+        for (int i = 0; i < FIBER_TRIES; i++) {
+            float3 l, much = fibers_sample(m, v, float3(i == 0 ? u : random2(rng), random(rng)), random(rng), l);
+            float w = dot(l, ng) > 0.0f ? luminance(much) : 0.0f;
+            sum += w;
+            if (random(rng) * sum < w) {
+                dir = l;
+                f = much / w;
+            }
+        }
+        f *= sum / float(FIBER_TRIES);
+        whole = fibers_albedo(m);
+    } else {
+        float4 f0 = unpack_color(x.f0);
+        dir = brdf_direction(m, v, float3(u, 0.0f), true);
+        f = brdf_eval_layer(m, v, dir, true, pdf);
+        whole = specular_albedo(f0.rgb, f0.a, m.nov);
+    }
+    whole = max(whole, float3(1e-3f));
+    float below = dot(dir, ng);
     if (below < 0.01f) dir = normalize(dir + ng * (0.02f - below));
     Hit h;
     float far_ = 1000.0f;
     if (!trace_bounce(F, origin, dir, h)) light = sky_radiance(F, dir);
     else {
-        Bounce s = sharp_bounce(F, dir, h, sq(pixel_roughness(x)) * 0.5f);
+        Bounce s = sharp_bounce(F, dir, h, (m.woven ? m.alpha : sq(pixel_roughness(x))) * 0.5f);
         // Small lamps are in the light of `trace_lamps`.
         if (s.light != NO_LIGHT) s.glow *= lamp_mirrored(F.lamp_spots[F.lights[s.light].lamp], x.p, m.alpha);
         light = dull_light(F, s, dir, h.instance >= F.first_mover, rng);
         far_ = h.t;
     }
-    float4 f0 = unpack_color(x.f0);
-    float3 whole = max(specular_albedo(f0.rgb, f0.a, m.nov), float3(1e-3f));
     light = pdf > 0.0f ? light * min(f / (pdf * whole), float3(3.0f)) : float3(0.0f);
     float most = PATCH_BRIGHTEST / max(F.state[0].exposure, 1e-9f), bright = luminance(light);
     return float4(finite_or_zero(bright > most ? light * (most / bright) : light), far_);
@@ -382,7 +408,8 @@ KERNEL(keep_light) {
     }
     float2 bright = max(float2(luminance(lit.rgb), luminance(gloss.rgb)), float2(1e-9f)), held = min(float2(1.0f), max(second * SPOT_MOST, float2(SPOT_LEAST, 0.02f / max(F.state[0].exposure, 1e-9f))) / bright);
     lit.rgb *= held.x;
-    if (!image) gloss.rgb *= held.y;
+    // Fabrics gather from far apart, where a few bright ways are no spots.
+    if (!image && x.cloth == 0u) gloss.rgb *= held.y;
     // Without a ray in this frame the past stays as it is, or the pixels around stand in.
     bool rests = gloss.a < 0.0f && !image, open_rests = lit.a < 0.0f;
     if (rests) gloss = gloss_near / max(glosses, 1.0f);
@@ -471,6 +498,8 @@ KERNEL(keep_light) {
 
 // Stands for the noise of an image, which is blurred by its mirror's roughness alone.
 #define IMAGE_BLURS 1e4f
+// The same for what fabrics mirror. Few of their rays bring most of the light, and a blur that leaves out what is much brighter would lose it.
+#define FABRIC_BLURS 1e3f
 
 // Moves the slow average to where the quick one is, which follows shadows that move, as far as the pixels around agree. And
 // writes down for the blur how much noise is left in each pixel: `lit_calm` has what two pixels may differ by, for the shares of the
@@ -533,14 +562,14 @@ KERNEL(hold_light) {
             float3 held = max(own + off * smoothstep(float3(2.0f), float3(4.0f), abs(off) / max(stray, float3(1e-6f))), float3(0.0f));
             lit.rgb = own.x > 1e-4f ? lit.rgb * (held.x / own.x) : lit.rgb + held.x;
             lamp.x = held.y;
-            if (!image) gloss.rgb = own.z > 1e-6f ? gloss.rgb * (held.z / own.z) : gloss.rgb + held.z / max(e, 1e-9f);
+            if (!image && x.cloth == 0u) gloss.rgb = own.z > 1e-6f ? gloss.rgb * (held.z / own.z) : gloss.rgb + held.z / max(e, 1e-9f);
         }
         // What is left of the noise after so many frames.
         bool glossy = has_gloss(F, x);
         noise = sqrt(noise / max(known.x, 1.0f));
         bool rests = (noise.x * shown.x + noise.y * shown.y) < 0.01f && lit.a > 0.98f && (!glossy || noise.z < 0.004f);
         if (image) calm = float4(noise.xy + 0.01f / shown.xy, IMAGE_BLURS, max(sq(float((F.panes[at].tag >> 16) & 0xffu) / 255.0f), 1e-4f));
-        else if (!rests || known.x < 16.0f) calm = float4(noise + float3(0.01f, 0.01f, 0.003f) / shown, leaf ? -1.0f : glossy ? max(sq(pixel_roughness(x)), 1e-3f) : 0.0f);
+        else if (!rests || known.x < 16.0f) calm = float4(noise.xy + 0.01f / shown.xy, x.cloth != 0u ? FABRIC_BLURS : noise.z + 0.003f / shown.z, leaf ? -1.0f : glossy ? max(sq(pixel_roughness(x)), 1e-3f) : 0.0f);
     }
     tex_write(F.lit_new_out, px, lit);
     tex_write(F.lamp_new_out, px, lamp);
@@ -646,7 +675,6 @@ float3 steady_light(FRAME, uint2 px, Pixel x, float3 v) {
     float4 lit = tex_read(F.lit_soft, px), f0 = unpack_color(x.f0);
     uint at = pixel_index(F, px);
     float3 light = float3(F.paths[at].p) * tex_read(F.lamp_soft, px).x + float3(F.paths_shared[at].p) * lit.rgb, ng = unpack_direction(x.ng), n = unpack_direction(x.n);
-    Brdf m = pixel_brdf(F, x, v);
     bool hair = (flags & MATERIAL_HAIR) != 0u, moves = (flags & PIXEL_MOVED) != 0u;
     if (hair) n = ng;
     // Most of what a rough surface mirrors comes from between the way of a mirror and its normal: Lagarde and de Rousiers 2014, "Moving
@@ -658,6 +686,13 @@ float3 steady_light(FRAME, uint2 px, Pixel x, float3 v) {
     float3 color = min(pixel_diffuse(x), float3(0.95f)), corner = min(corner_light(saturate(lit.a), color) / corner_light(clamp(b.open, 0.05f, 1.0f), color), float3(1.3f));
     // What comes from one half of all directions counts by three quarters for hair, as the mean of `hair_spread` over that half.
     LitFrom from_ = lit_from(b.way / max(b.much, 1e-9f), ng);
+    if (pixel_is_cloth(x)) {
+        Brdf m = woven_brdf(x, v);
+        light += m.diffuse * (m.cloth.past - m.cloth.past_grazing * GRAZING_MEAN) * b.light * (lit_turned(from_, ng, n) * corner) + fibers_albedo(m) * tex_read(F.gloss_soft, px).rgb;
+        if (max3(m.through) > 0.0f) light += m.through * bounced_at(F, x.p, -ng, -n, -n, 1.0f, moves).light;
+        return light;
+    }
+    Brdf m = without_mirror(F, x, plain_brdf(x, v));
     light += m.diffuse * b.light * (hair ? float3(0.75f) : matte_share_of(m, v, from_.even_, from_.way) * lit_turned(from_, ng, n) * corner);
     if (max3(m.through) > 0.0f && !hair) light += m.through * bounced_at(F, x.p, -ng, -n, -n, 1.0f, moves).light;
     if (hair) return light + m.f0 * b.light * 0.3f;

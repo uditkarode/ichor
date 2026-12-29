@@ -378,7 +378,7 @@ def save(fitted, groups, to, name, clips=()):
     for k, (part, meshes) in enumerate(zip(groups, levels)):
         label = f"{part.layer or 'gear'}_{k}"
         pbr = {"baseColorFactor": [float(x) for x in part.color], "metallicFactor": part.metallic, "roughnessFactor": float(part.roughness)}
-        made = {"name": f"figure_{label}", "pbrMetallicRoughness": pbr, "extras": {}}
+        made = {"name": f"{name}_{label}", "pbrMetallicRoughness": pbr, "extras": {}}
         if part.layer:
             made["extras"]["layer"] = part.layer
         if part.base is not None:

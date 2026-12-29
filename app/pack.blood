@@ -19,6 +19,8 @@ priv struct Cargo {
     inside: Inside = Inside {}
     /// Files of the game that nobody says where they come from.
     unknown: Vec<str> = []
+    /// What the pictures of its places are without.
+    lacks: Vec<str> = []
 }
 
 /// The whole path of a file, by which it is listed once. Links in it stay as they are.
@@ -87,6 +89,8 @@ priv fn Cargo.add_place(mut c: Cargo, made: Made) needs { std.sys.Fs } fails { R
             for e in std.sys.Fs.list(clips)? { if e.name.ends_with(".gltf") && women.any(|w| ichor.people.is_for(e.name, w)) { c.add_model(std.path.join(clips, e.name), "movements")? } }
         }
     }
+    for t in made.scene.threads()? { c.add(t.path, "materials") }
+    if made.scene.bare_cloth()? is .Some(why) { if !c.lacks.contains(why) { c.lacks.push(why.clone()) } }
     let pictures: Vec<str> = []
     for t in made.scene.textures { pictures.append_move(t.paths()) }
     for file in pictures {
@@ -382,6 +386,7 @@ priv fn pack_game(args: [str]) -> str needs { std.os.Libc, ichor.script.Js, icho
     if cargo.inside.dlss { notes.push(NVIDIA_ASKS.clone()) }
     if cargo.inside.dlss5 { notes.push(NO_SDK.clone()) }
     if missing.len() > 0 { notes.push("RTX cards get a better picture with ${names_of(missing)}, which the package is without. ${fetches(system, built)}") }
+    for why in cargo.lacks { notes.push(why.clone()) }
     if system == "mac" { notes.push("It has a local signature. macOS stops it once when it comes from the internet: the player opens System Settings, Privacy & Security, and clicks Open Anyway") }
     if system == "windows" { notes.push("Windows may say that it protected the PC. The player clicks More info, and then Run anyway") }
     if notes.len() > 0 {

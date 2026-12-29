@@ -125,8 +125,8 @@ priv fn picture_of(t: GTexture) -> Option<u64> {
 /// about the materials of people, when something shines ("night" for from dusk to dawn, and "dims" for what has less light then, "runs" for
 /// that with a pattern that moves), the index of refraction of what is around solid glass, how much dust lies on it, and what its bumps do:
 /// with "shadows" those of its normal map cast shadows on it in the sun, as those of walls and ground do, and with "carved" its triangles
-/// have their shape.
-@derive(std.Json) priv struct GMaterialExtras { is: str = "", like: str = "", layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, relief: str = "" }
+/// have their shape. `fabric` is what it is woven or knitted of, and `fabrics` a picture that says it for each place.
+@derive(std.Json) priv struct GMaterialExtras { is: str = "", like: str = "", layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, relief: str = "", fabric: str = "", fabrics: Option<GTextureRef> }
 @derive(std.Json) priv struct GSkin { joints: Vec<u64>, @std.Json(rename: "inverseBindMatrices") inverse_bind: Option<u64>, extras: Option<GFit> }
 /// What `tools/add_character.py` says about how clips fit a figure. `shifts` has x, y and z for each joint.
 @derive(std.Json) priv struct GFit { size: f64 = 1.0, shifts: Vec<f64> = [], face: f64 = 1.0, woman: bool = false }
@@ -220,6 +220,8 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
         if e.layer == "strands" { out.flags |= MATERIAL_HAIR | MATERIAL_STRANDS }
         if e.layer == "eyes" { out.flags |= MATERIAL_EYE }
         out.strand_texture = use_texture(mut s, g, pictures, e.strands, false)
+        out.fabric = fabric_number(e.fabric)
+        out.fabric_texture = use_texture(mut s, g, pictures, e.fabrics, false)
         if e.layer == "head" || e.layer == "body" { out.flags |= MATERIAL_PERSON }
     }
     let spec_gloss = false
@@ -746,6 +748,15 @@ test "walls, ground and what asks for it have shadows in their joints" {
     let made = [material(mut s, g, pictures, x) for x in g.materials]
     assert [x.flags & MATERIAL_RELIEF != 0 for x in made] == [true, true, true, false, false, false]
     assert [x.flags & MATERIAL_CARVED != 0 for x in made] == [false, false, false, true, false, false]
+}
+
+test "a model says what its clothes are made of" {
+    let s = Scene.new()
+    let g = std.json.decode<GFile>("{\"textures\":[{\"source\":0}],\"materials\":[{\"extras\":{\"fabric\":\"denim\"}},{\"extras\":{\"fabrics\":{\"index\":0}}},{}]}")?
+    let pictures = [TextureFile { path: "a.png", srgb: false }]
+    let made = [material(mut s, g, pictures, x) for x in g.materials]
+    assert [x.fabric for x in made] == [3, 0, 0]
+    assert [x.fabric_texture for x in made] == [NO_TEXTURE, 0, NO_TEXTURE]
 }
 
 test "a light says when it shines, and signs are less bright than lamps" {

@@ -7,6 +7,8 @@ struct Bounce {
     float3 ng, n;
     float3 white, diffuse, f0, through;
     float roughness;
+    // Whether the lower layer is a matte one, and not a plain one.
+    bool matte;
     // What it gives off by itself, which only `sharp_bounce` fills in.
     float3 glow;
     uint light;
@@ -29,6 +31,7 @@ void turn_over(INOUT(Bounce) s) {
     s.n = -s.n;
     s.white = s.diffuse = s.through;
     s.f0 = float3(0.0f);
+    s.matte = false;
 }
 // Picks one of the sides, which counts twice.
 void pick_side(INOUT(Bounce) s, INOUT(uint) rng) {
@@ -53,7 +56,9 @@ Bounce rough_bounce(FRAME, float3 p, float3 dir, Hit h) {
     b.n = b.ng;
     float4 diffuse = unpack_color(f.diffuse);
     set_layers(b, diffuse.rgb, f0.rgb, f0.a);
-    b.through = light_through(b.diffuse, uint(diffuse.a * 255.0f + 0.5f));
+    uint flags = uint(diffuse.a * 255.0f + 0.5f);
+    b.through = light_through(b.diffuse, flags);
+    b.matte = (flags & PIXEL_MATTE) != 0u;
     b.glow = float3(0.0f);
     b.light = f.light;
     return b;
@@ -69,9 +74,12 @@ Bounce sharp_bounce(FRAME, float3 dir, Hit h, float cone) {
     b.p = s.p;
     b.ng = s.ng;
     b.n = s.n;
+    // The color of cloth holds all that it gives back.
+    if (is_cloth(s.fabric)) s.f0 = float3(0.0f);
     under_varnish(s.f0, s.roughness, s.coat, s.coat_roughness);
     set_layers(b, s.diffuse, s.f0, s.roughness);
     b.through = light_through(b.diffuse, s.flags);
+    b.matte = (s.flags & SURFACE_MATTE) != 0u && !is_cloth(s.fabric);
     b.glow = s.emissive;
     b.light = s.light;
     return b;
@@ -173,14 +181,20 @@ bool cache_light(FRAME, float3 p, float3 n, float t, INOUT(uint) rng, OUT(float3
 }
 
 // The light that a surface sends back along a ray `dir` towards it. `sun` is the part that comes from the sun: its mirrored
-// share is brightest on the far side, which is how sunny walls light the ground in front of them.
+// share is brightest on the far side, which is how sunny walls light the ground in front of them. What a matte surface
+// sends back of it is brightest on the sun's own side.
 float3 sent_back(FRAME, Bounce s, float3 dir, float3 sunless, float3 sun) {
     float nol = dot(s.n, F.sun_direction), nov = max(-dot(s.n, dir), 0.05f);
     if (nol <= 0.0f || max3(sun) <= 0.0f) return s.white * (sunless + sun);
     float3 h = normalize(F.sun_direction - dir);
     float a = sq(max(s.roughness, 0.25f)), a2 = a * a;
     float3 mirrored = fresnel(s.f0, saturate(-dot(dir, h))) * min(PI * ggx_d(a2, saturate(dot(s.n, h))) * smith_v(a2, nol, nov), 16.0f);
-    return s.white * sunless + (s.diffuse + mirrored) * sun;
+    float3 below = s.diffuse;
+    if (s.matte) {
+        float matte = matte_roughness(s.roughness);
+        below *= matte_turned(matte, matte_inside(matte, s.diffuse, nov), nol, nov, -dot(dir, F.sun_direction));
+    }
+    return s.white * sunless + (below + mirrored) * sun;
 }
 
 struct Arrival {

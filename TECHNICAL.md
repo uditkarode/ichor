@@ -25,10 +25,13 @@ tools/fetch_bistro.sh       # downloads the street, 2.3 GB
 uv run tools/people.py      # downloads the people, 700 MB
 uv run tools/props.py       # downloads the objects, like food and bikes, 240 MB
 uv run tools/materials.py   # downloads the materials that games build rooms with, 290 MB
+uv run tools/fabrics.py     # downloads scans of cloth and makes its threads and stitches out of them, 1.2 GB
 uv run tools/nature.py      # downloads the ground and bark of open land, 200 MB
 blood build ichor.main --release -o build/ichor
 build/ichor open
 ```
+
+If you have the people from before their clothes had fabrics, run `uv run tools/garments.py`. It adds the fabrics and downloads nothing.
 
 ### Controls
 
@@ -166,7 +169,7 @@ If something looks wrong while you play, press `m` at that moment, and then tell
 
 If a game is slow, press `F3` while you play. Ichor then writes a file that tells how long each step of a frame takes and how much memory it uses. It is in the folder `out/stats` of the game.
 
-To change how a material looks, press `F4` while you play and look at it. Its name shows at the top. The up and down arrows change how rough it is, left and right how much it shines, and `-` and `=` how bright it is. Backspace undoes all of that, and `F4` closes the line. Ichor saves the changes in the file `materials.json` of the game. A packed game uses them too, but it has no `F4`.
+To change how a material looks, press `F4` while you play and look at it. Its name shows at the top. The up and down arrows change how rough it is, left and right how much it shines, and `-` and `=` how bright it is. `f` goes through the fabrics, such as denim or wool. Backspace undoes all of that, and `F4` closes the line. Ichor saves the changes in the file `materials.json` of the game. A packed game uses them too, but it has no `F4`.
 
 On a computer with little graphics memory, like many laptops, games start with smaller textures and simpler light. You can change this in the settings under "Detail", or start the game with `detail=high` or `detail=low`.
 

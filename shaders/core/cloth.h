@@ -1,0 +1,165 @@
+// How cloth gives back light, for threads that are thinner than a pixel, in three parts:
+// - Threads: fibers that lie along the warp and along the weft, and mirror light across the way they run. Wang et al. 2022, "SpongeCake: A Layered
+//   Microflake Surface Appearance Model", with the flakes of Heitz et al. 2015, "The SGGX Microflake Distribution". Like the yarns of Sadeghi et
+//   al. 2013, "A Practical Microcylinder Appearance Model for Cloth Rendering", they mirror white light off their outside, and send some back that has been inside.
+// - Loose fibers on top, which send light on more than back, and so shine at the rim. Zeltner et al. 2022, "Practical Multiple-Scattering Sheen
+//   Using Linearly Transformed Cosines", has the same layer.
+// - The body: light that went from thread to thread until it had no direction any more.
+// Swapping light and eye changes nothing, and all parts together give back no more than arrives.
+
+struct Weave {
+    // The share of the cloth's surface that is threads, the warp's part of them, and how widely each spreads light along itself, from 0 for a clean
+    // cylinder to 1 for no direction.
+    float threads, warp, warp_wide, weft_wide;
+    // How much of the light that enters threads comes back out after one of them, and the same for the loose fibers.
+    float inside, loose;
+    // How far loose fibers send light on, as the mean cosine of the turn it takes, how thick they lie, and what they give back of light from straight ahead.
+    float onward, thick, front;
+};
+
+// By the numbers of `core/fabrics.h`. Fitted to cloth that was measured from many sides: Matusik et al. 2003, Dupuy and Jakob 2018, and Li et al. 2026.
+SHARED_CONST Weave WEAVES[FABRICS] = {
+    {0.0f, 0.5f, 0.5f, 0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 0.153f},
+    {0.404f, 0.650f, 0.484f, 0.622f, 1.000f, 0.342f, 0.089f, 0.690f, 0.109f},  // shirt
+    {1.000f, 0.626f, 0.636f, 0.588f, 1.000f, 0.512f, 0.687f, 5.998f, 0.024f},  // twill
+    {0.286f, 0.950f, 0.448f, 0.613f, 0.178f, 0.431f, 0.513f, 1.433f, 0.043f},  // denim
+    {0.549f, 0.650f, 0.464f, 0.863f, 1.000f, 0.019f, -0.100f, 6.000f, 0.184f},  // jersey
+    {0.549f, 0.650f, 0.464f, 0.863f, 1.000f, 0.019f, -0.100f, 6.000f, 0.184f},  // rib
+    {1.000f, 0.650f, 0.523f, 0.658f, 0.715f, 1.000f, 0.844f, 2.193f, 0.010f},  // knit
+    {1.000f, 0.503f, 0.378f, 0.354f, 0.447f, 1.000f, 0.436f, 0.974f, 0.052f},  // fleece
+    {1.000f, 0.578f, 0.601f, 0.537f, 1.000f, 0.556f, 0.670f, 4.449f, 0.025f},  // wool
+    {0.926f, 0.906f, 0.510f, 0.308f, 0.696f, 0.699f, 0.397f, 0.943f, 0.057f},  // corduroy
+    {1.000f, 0.650f, 0.267f, 1.000f, 1.000f, 0.189f, 0.646f, 4.928f, 0.028f},  // nylon
+    {1.000f, 0.950f, 0.276f, 0.471f, 1.000f, 1.000f, 0.312f, 6.000f, 0.078f},  // satin
+    {1.000f, 0.650f, 0.424f, 0.405f, 1.000f, 0.385f, 0.347f, 1.143f, 0.068f},  // linen
+    {0.0f, 0.5f, 0.5f, 0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 0.153f},  // leather
+};
+bool is_cloth(uint fabric) { return fabric != NO_FABRIC && fabric != FABRIC_LEATHER && fabric < FABRICS; }
+
+// One fiber lets more light through than cloth, where light meets many. This power of the cloth's color is the color of that.
+#define ONE_FIBER 0.4f
+#define FIBER_F0 0.04f
+// What threads give back of light with the cosine c is `x + y (1 - c)^2` with these, for light from inside and for what their outside mirrors. That holds
+// for the loose fibers too, which give back `GRAZING_MOST` where light grazes them.
+#define THREADS_INSIDE float2(0.27f, 0.21f)
+#define THREADS_OUTSIDE float2(0.012f, 0.11f)
+#define GRAZING_MOST 0.46f
+// The mean of (1 - c)^2 for light from all sides.
+#define GRAZING_MEAN 0.1666667f
+
+struct Cloth {
+    // The way of the warp, and the color of the light from inside of threads and from loose fibers.
+    float3 warp, threads, loose;
+    // What gets past both to the body is `past - past_grazing (1 - c)^2`.
+    float3 past, past_grazing;
+    // How much warp and weft there is, and how widely they spread light along themselves.
+    float2 share, wide;
+    // What the outside of threads mirrors, over what it mirrors when dry.
+    float mirrors;
+    float onward, thick, front;
+};
+
+// `color` is what the cloth gives back of light from all sides, and `body` gets what is left of that for the lowest part. `warp_share` is the share of what is seen that is warp.
+Cloth make_cloth(uint fabric, float3 color, float3 warp, float warp_share, float mirrors, OUT(float3) body) {
+    Weave w = WEAVES[fabric];
+    Cloth c;
+    float3 one = pow(max(color, float3(1e-6f)), float3(ONE_FIBER));
+    // The table is for the mean of all threads.
+    float mean_share = threads_of(fabric).warp;
+    float2 seen = float2(warp_share, 1.0f - warp_share) / float2(mean_share, 1.0f - mean_share) * float2(w.warp, 1.0f - w.warp);
+    float threads = w.threads * min(seen.x + seen.y, 1.0f / w.threads);
+    c.warp = warp;
+    c.share = seen * (threads / max(seen.x + seen.y, 1e-6f));
+    c.wide = float2(w.warp_wide, w.weft_wide);
+    c.onward = w.onward;
+    c.thick = w.thick;
+    c.front = w.front;
+    c.threads = one * w.inside;
+    c.loose = one * w.loose;
+    float3 flat_ = c.threads * (threads * THREADS_INSIDE.x) + c.loose * w.front, grazing = c.threads * (threads * THREADS_INSIDE.y) + c.loose * (GRAZING_MOST - w.front);
+    // Dark cloth gives back less than its fibers would one by one.
+    float3 kept = min(0.85f * color / max(flat_ + grazing * GRAZING_MEAN, float3(1e-6f)), float3(1.0f));
+    c.threads *= kept;
+    c.loose *= kept;
+    flat_ *= kept;
+    grazing *= kept;
+    float outside = threads * (THREADS_OUTSIDE.x + THREADS_OUTSIDE.y);
+    c.mirrors = min(mirrors, (1.0f - max3(flat_ + grazing)) / max(outside, 1e-6f));
+    flat_ += threads * c.mirrors * THREADS_OUTSIDE.x;
+    grazing += threads * c.mirrors * THREADS_OUTSIDE.y;
+    float3 mean = flat_ + grazing * GRAZING_MEAN;
+    body = saturate((color - mean) / (1.0f - mean));
+    c.past = 1.0f - flat_;
+    c.past_grazing = grazing;
+    // So that the body gives back all that gets there.
+    body /= 1.0f - mean;
+    return c;
+}
+
+Cloth no_cloth() {
+    Cloth c;
+    c.warp = c.threads = c.loose = c.past = c.past_grazing = float3(0.0f);
+    c.share = c.wide = float2(0.0f);
+    c.mirrors = c.onward = c.thick = c.front = 0.0f;
+    return c;
+}
+
+float3 cloth_past(Cloth c, float cosine) { float x = 1.0f - cosine; return c.past - c.past_grazing * (x * x); }
+
+// What fibers along one way mirror, times the cosine of the light. `al`, `av` and `ah` are the cosines between the fiber and the light, the eye, and the way halfway between.
+float fibers_mirror(float wide, float al, float av, float ah, float nol, float nov) {
+    float w2 = wide * wide, q = 1.0f - w2, d = w2 + q * ah * ah;
+    return w2 * wide * nol * (0.25f * INV_PI) / (d * d * (sqrt(1.0f - q * al * al) * nov + sqrt(1.0f - q * av * av) * nol));
+}
+// The chance to pick a way with `fibers_direction`.
+float fibers_pdf(float wide, float av, float ah) {
+    float w2 = wide * wide, q = 1.0f - w2, d = w2 + q * ah * ah;
+    return w2 * wide * (0.25f * INV_PI) / (d * d * sqrt(1.0f - q * av * av));
+}
+// Mirrors `v` off a flake that is seen from there, as Heitz et al. pick it.
+float3 fibers_direction(float wide, float3 along, float3 v, float2 u) {
+    float3 s = normalize(v - along * ((1.0f - wide) * dot(v, along))), t, b;
+    basis(s, t, b);
+    float3 h = to_world(sample_cosine(u), t, b, s);
+    h = normalize(h - along * ((1.0f - wide) * dot(h, along)));
+    return 2.0f * dot(v, h) * h - v;
+}
+
+// Henyey and Greenstein 1941. `c` is the cosine between light and eye, which is -1 for light that goes straight on.
+float turned_share(float onward, float c) {
+    float x = max(1.0f + onward * onward + 2.0f * onward * c, 1e-4f);
+    return (1.0f - onward * onward) * (0.25f * INV_PI) / (x * sqrt(x));
+}
+float3 turned_direction(float onward, float3 v, float2 u) {
+    float x = (1.0f - onward * onward) / (1.0f - onward + 2.0f * onward * u.x), z = abs(onward) < 1e-3f ? 2.0f * u.x - 1.0f : clamp((1.0f + onward * onward - x * x) / (2.0f * onward), -1.0f, 1.0f), r = sqrt(max(1.0f - z * z, 0.0f)), phi = TAU * u.y;
+    float3 t, b;
+    basis(-v, t, b);
+    return to_world(float3(r * cos(phi), r * sin(phi), z), t, b, -v);
+}
+
+// The light of the threads and that of the loose fibers from `l` to `v`, times the cosine of the light. `chance` is that of `threads_direction`.
+float3 threads_eval(Cloth c, float3 n, float3 v, float3 l, float nol, float nov, OUT(float) chance) {
+    float3 weft = cross(n, c.warp);
+    // Half of the length of l + v is the cosine between either and the way halfway between.
+    float u = sqrt(max(0.5f + 0.5f * dot(l, v), 1e-6f));
+    float2 al = float2(dot(l, c.warp), dot(l, weft)), av = float2(dot(v, c.warp), dot(v, weft)), ah = (al + av) * (0.5f / u);
+    float share = c.share.x / max(c.share.x + c.share.y, 1e-6f);
+    chance = mix(fibers_pdf(c.wide.y, av.y, ah.y), fibers_pdf(c.wide.x, av.x, ah.x), share);
+    if (nol <= 0.0f) return float3(0.0f);
+    float much = c.share.x * fibers_mirror(c.wide.x, al.x, av.x, ah.x, nol, nov) + c.share.y * fibers_mirror(c.wide.y, al.y, av.y, ah.y, nol, nov);
+    return (c.threads + c.mirrors * (FIBER_F0 + (1.0f - FIBER_F0) * pow5(1.0f - u))) * much;
+}
+float3 threads_direction(Cloth c, float3 n, float3 v, float3 u) {
+    bool warp = u.z * (c.share.x + c.share.y) < c.share.x;
+    return fibers_direction(warp ? c.wide.x : c.wide.y, warp ? c.warp : cross(n, c.warp), v, u.xy);
+}
+float3 loose_eval(Cloth c, float turned, float nol, float nov) {
+    return c.loose * (turned * nol / (nol + nov) * (1.0f - exp(-c.thick * (1.0f / max(nol, 1e-4f) + 1.0f / nov))));
+}
+
+// What the threads give back of light that comes from all sides alike, and the loose fibers over their color.
+float3 threads_albedo(Cloth c, float nov) {
+    float x2 = sq(1.0f - nov), much = c.share.x + c.share.y;
+    return c.threads * (much * (THREADS_INSIDE.x + THREADS_INSIDE.y * x2)) + c.mirrors * much * (THREADS_OUTSIDE.x + THREADS_OUTSIDE.y * x2);
+}
+float loose_albedo(Cloth c, float nov) { return c.front + (GRAZING_MOST - c.front) * sq(1.0f - nov); }

@@ -127,6 +127,25 @@ The models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) come 
 | leather | [Brown Leather](https://polyhaven.com/a/brown_leather) by Rob Tuytel |
 | cloth | [Rough Linen](https://polyhaven.com/a/rough_linen) by colormass and Rico Cilliers |
 
+## Fabrics
+
+`tools/fabrics.py` makes the threads, stitches and pile that clothes have up close out of scans of real cloth, which are CC0. It cuts a square out of each that repeats, takes its color away, and makes its relief deeper. Nylon is its own work, and the folds of ribs are too.
+
+| Fabric | From |
+|---|---|
+| shirt | [Stretch Poplin](https://polyhaven.com/a/stretch_poplin) by colormass and Rico Cilliers |
+| twill | [Terlenka](https://polyhaven.com/a/terlenka) by colormass and Rico Cilliers |
+| denim | [Denim Fabric 05](https://polyhaven.com/a/denim_fabric_05) by colormass and Rico Cilliers |
+| jersey | [Cotton Jersey](https://polyhaven.com/a/cotton_jersey) by colormass and Rico Cilliers |
+| rib | [Jogging Melange](https://polyhaven.com/a/jogging_melange) by colormass and Rico Cilliers |
+| knit | [Knitted Fleece](https://polyhaven.com/a/knitted_fleece) by colormass and Rico Cilliers |
+| fleece | [Polar Fleece](https://polyhaven.com/a/polar_fleece) by colormass and Rico Cilliers |
+| wool | [Caban](https://polyhaven.com/a/caban) by colormass and Rico Cilliers |
+| corduroy | [Ribbed Corduroy](https://polyhaven.com/a/ribbed_corduroy) by colormass and Rico Cilliers |
+| satin | [Crepe Satin](https://polyhaven.com/a/crepe_satin) by colormass and Rico Cilliers |
+| linen | [Rough Linen](https://polyhaven.com/a/rough_linen) by colormass and Rico Cilliers |
+| leather | [Leather 030](https://ambientcg.com/a/Leather030) by ambientCG |
+
 ## The café
 
 The scene is modeled after the photograph [Paris 75001 Rue Saint-Honoré Sidewalk café](https://commons.wikimedia.org/wiki/File:Paris_75001_Rue_Saint-Honor%C3%A9_Sidewalk_caf%C3%A9.jpg) by Maria Eklind, [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/). The photograph gave the camera, the place of things and their colors.
@@ -201,6 +220,11 @@ The player on foot follows the geometric character mover that [Box2D's documenta
 - Heitz 2014, "Understanding the Masking-Shadowing Function in Microfacet-Based BRDFs"
 - Dupuy and Benyoub 2023, "Sampling Visible GGX Normals with Spherical Caps"
 - Portsmouth et al. 2025, "EON: A Practical Energy-Preserving Rough Diffuse BRDF"
+- Wang et al. 2022, "SpongeCake: A Layered Microflake Surface Appearance Model"; Heitz et al. 2015, "The SGGX Microflake Distribution", for the threads of cloth
+- Sadeghi et al. 2013, "A Practical Microcylinder Appearance Model for Cloth Rendering"
+- Zeltner et al. 2022, "Practical Multiple-Scattering Sheen Using Linearly Transformed Cosines"
+- Henyey and Greenstein 1941, "Diffuse radiation in the Galaxy"
+- Matusik et al. 2003, "A Data-Driven Reflectance Model", whose [data](https://zenodo.org/records/8101680) is under CC BY-SA 4.0; Dupuy and Jakob 2018, "An Adaptive Parameterization for Efficient Material Acquisition and Rendering"; Li et al. 2026, "RoboCloth": the numbers of `shaders/core/cloth.h` are fitted to what these measured
 - Stewart and Langer 1997, "Towards Accurate Recovery of Shape from Shading under Diffuse Lighting", for the light in corners
 - Turquin 2019, "Practical multiple scattering compensation for microfacet models"
 - Christensen and Burley 2015, "Approximate Reflectance Profiles for Efficient Subsurface Scattering"
@@ -208,6 +232,7 @@ The player on foot follows the geometric character mover that [Box2D's documenta
 - Hanika 2021, "Hacking the Shadow Terminator"
 - Banerjee et al. 2005, "Clustering on the Unit Hypersphere using von Mises-Fisher Distributions"; Toksvig 2005, "Mipmapping Normal Maps"
 - Finlayson and Trezzi 2004, "Shades of Gray and Colour Constancy"
+- Talbot et al. 2005, "Importance Resampling for Global Illumination"
 - Veach and Guibas 1995, "Optimally Combining Sampling Techniques for Monte Carlo Rendering"
 - O'Neill 2014, "PCG: A Family of Simple Fast Space-Efficient Statistically Good Algorithms for Random Number Generation"
 - Vose 1991, "A linear algorithm for generating random numbers with a given distribution"

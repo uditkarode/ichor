@@ -4,6 +4,8 @@
 #include "core/wear.h"
 #include "core/leaf.h"
 #include "core/hair.h"
+#include "core/fabrics.h"
+#include "core/cloth.h"
 #include "core/brdf.h"
 #include "core/sky.h"
 #include "core/clouds.h"

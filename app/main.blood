@@ -258,6 +258,7 @@ priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.S
     s.budget = if option(args, "budget") is .Some(x) { number("budget", x)?.to_f64() } else if plays && option(args, "upscale") is .None { PLAYED } else { 0.0 }
     if s.budget > 0.0 { s.r.warm_up(SCALES)? }
     if s.r.no_cleaner is .Some(why) { let _ = wrong("The pictures have more grain: $why") }
+    if s.r.world.lacks is .Some(why) { let _ = wrong("The pictures lack something: $why") }
     if option(args, "dlss5") is .Some(x) {
         let strength = number("dlss5", x)?
         s.need_paint(strength)?

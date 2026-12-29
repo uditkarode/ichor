@@ -106,7 +106,7 @@ KERNEL_HOLES(primary) {
     Pixel x;
     x.p = r.dir;
     x.t = -1.0f;
-    x.ng = x.n = x.diffuse = x.f0 = 0u;
+    x.ng = x.n = x.diffuse = x.f0 = x.cloth = 0u;
     float gone = 0.0f;
     float3 diffuse = float3(0.0f), specular = float3(0.0f), n = -r.dir;
     // `settled` is the share of a pixel that the denoiser leaves as it is.
@@ -228,12 +228,13 @@ KERNEL_HOLES(primary) {
         bool joint = F.sun_illuminance.x > 0.0f && random(rng) >= relief_open(F, h, s, sun_sample(F, random2(rng)), rng);
         x.diffuse = pack_color(s.diffuse, float((((s.flags & ~MATERIAL_HAIR) | (hair ? MATERIAL_HAIR : 0u)) & PIXEL_FLAGS) | (moved ? PIXEL_MOVED : 0u) | ((s.flags & SURFACE_MATTE) != 0u ? PIXEL_MATTE : 0u) | (joint ? PIXEL_IN_JOINT : 0u)) / 255.0f);
         x.f0 = pack_color(s.f0, s.roughness);
+        x.cloth = hair ? 0u : pack_cloth(s, unpack_direction(x.n));
         float3 glow = through * s.emissive;
         float bright = max3(glow) * F.state[0].exposure;
         if (F.denoiser != DENOISER_OWN && bright > DENOISED_MOST) lamp = glow * (1.0f - DENOISED_MOST / bright);
         base += glow - lamp;
         if (is_mirror(F, x)) {
-            Brdf m = whole_brdf(x, -r.dir);
+            Brdf m = plain_brdf(x, -r.dir);
             m.specular_chance = 1.0f;
             float pdf;
             float3 to = brdf_direction(m, -r.dir, float3(random2(rng), 0.0f), true), f = brdf_eval_layer(m, -r.dir, to, true, pdf);
@@ -246,6 +247,12 @@ KERNEL_HOLES(primary) {
         }
         diffuse = s.diffuse;
         specular = specular_albedo(f0, rough, max(-dot(seen, r.dir), 1e-3f));
+        if (pixel_is_cloth(x)) {
+            Brdf m = woven_brdf(x, -r.dir);
+            specular = threads_albedo(m.cloth, m.nov);
+            diffuse = max(diffuse - specular, float3(0.0f));
+            rough = sqrt(m.alpha);
+        }
         n = seen;
         // MetalFX keeps the grain of all that is as smooth as a mirror. Where a surface gives back more light from below its
         // gloss, as paint does, that is noise. What it mirrors comes on its own.

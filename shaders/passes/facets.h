@@ -54,6 +54,8 @@ KERNEL_LINE(build_facets) {
         rough = 1.0f - (1.0f - rough) * gloss;
     }
     if ((m.flags & MATERIAL_PAINT) != 0u) { rough = gloss_paint(rough); f0 = max(f0, float3(0.04f)); }
+    bool woven = is_cloth(fabric_at(F, m, ua + (d1 + d2) / 3.0f)) && skin < 0.5f;
+    if (woven) { f0 = float3(0.0f); diffuse = base; }
     f0 = mix(f0, below, m.coat);
     under_varnish(f0, rough, m.coat, m.coat_roughness);
     if (m.dust > 0.0f) {
@@ -75,7 +77,7 @@ KERNEL_LINE(build_facets) {
     }
     Facet f;
     f.normal = pack_direction(area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f));
-    f.diffuse = pack_color(diffuse, float(m.flags & 0xffu) / 255.0f);
+    f.diffuse = pack_color(diffuse, float((m.flags & MATERIAL_PASSES) | (is_matte(m, skin) && !woven ? PIXEL_MATTE : 0u)) / 255.0f);
     f.f0 = pack_color(f0, rough);
     f.light = i.first_light >= UNLISTED ? NO_LIGHT : i.first_light + px.x;
     F.facets[push.b + px.x] = f;

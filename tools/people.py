@@ -1,6 +1,6 @@
 # /// script
-# requires-python = ">=3.12,<3.14"
-# dependencies = ["ufbx==0.0.13", "etcpak==0.9.15", "pillow", "numpy", "scipy"]
+# requires-python = ">=3.12,<3.13"
+# dependencies = ["ufbx==0.0.13", "mediapipe==1.5.0", "open3d==0.20.0", "etcpak==0.9.15", "meshoptimizer==0.2.30a0", "pillow", "numpy", "scipy"]
 # ///
 """Turns people from Microsoft's Rocketbox library (MIT) into glTF with compressed textures, in assets/people.
 
@@ -57,8 +57,8 @@ DETAILS = ((2, 1), (1, 0), (0, 0))
 # Bones whose skin may be bare. The rest of the body counts as clothes.
 BARE = ("Head", "Neck", "Hand", "Finger", "Forearm", "UpperArm", "Clavicle", "Calf", "Thigh", "Foot", "Spine2")
 FPS = 30
-# What people wear above and below the waist, as shaders/core/fine.h numbers it: 1 is jersey, 2 twill or denim, 3 plain weave,
-# and 0 is leather, or knitwear that is in the textures already.
+# What people wear above and below the waist where tools/garments.py finds no fabric, as `worn_fabric` in shaders/core/fabrics.h has it: 1 is jersey,
+# 2 twill or denim, 3 plain weave, and 0 is leather, or knitwear that is in the textures already.
 CLOTH = {
     "Business_Female_02": (3, 2), "Business_Male_04": (3, 2), "Business_Male_07": (3, 2), "Chef_Female_01": (2, 2),
     "Female_Adult_01": (2, 2), "Female_Adult_02": (0, 2), "Female_Adult_07": (0, 2), "Female_Adult_15": (2, 2),
@@ -509,7 +509,11 @@ def clip(name):
 
 
 def main():
+    # Files that only import this one go without the packages that it needs.
+    import garments
+
     people = sys.argv[1:] or PEOPLE
+    garments.check(people)
     files = download(people)
     (OUT / "clips").mkdir(parents=True, exist_ok=True)
     (OUT / "LICENSE.md").write_bytes((CACHE / "LICENSE.md").read_bytes())
@@ -519,6 +523,7 @@ def main():
         for j in jobs:
             print(j.result(), flush=True)
     hair.main(people)
+    garments.main(people)
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@ priv fn place_in(v: std.json.Value, name: str) -> Option<math.Vec3> {
 /// A material: its name, or an object with a color and more.
 priv fn finish_in(v: std.json.Value) -> ichor.scene.Finish {
     if v.as_str() is .Some(name) { return ichor.scene.Finish.read(name) }
-    let f = ichor.scene.Finish { of: word_in(v, "of") ?? "", rough: number_in(v, "rough"), glow: number_in(v, "glow") ?? 0.0, beam: number_in(v, "beam") ?? 0.0 }
+    let f = ichor.scene.Finish { of: word_in(v, "of") ?? "", rough: number_in(v, "rough"), glow: number_in(v, "glow") ?? 0.0, beam: number_in(v, "beam") ?? 0.0, fabric: word_in(v, "fabric") ?? "" }
     if word_in(v, "color") is .Some(c) { f.color = ichor.scene.read_color(c) }
     if v.get_view("metal") is .Some(x) { f.metal = x.as_bool() }
     f
@@ -119,7 +119,7 @@ pub fn add_models(mut s: ichor.scene.Scene, folders: Folders, text: str) -> Vec<
 priv fn said_in(m: std.json.Value) -> Vec<ichor.scene.Said> {
     let out: Vec<ichor.scene.Said> = []
     let .Some(list) = m.get_view("said") else { return out }
-    for i in 0..list.len() { if list.at_view(i) is .Some(x) { out.push(ichor.scene.Said { name: word_in(x, "name") ?? "", is: word_in(x, "is") ?? "", like: word_in(x, "like") ?? "" }) } }
+    for i in 0..list.len() { if list.at_view(i) is .Some(x) { out.push(ichor.scene.Said { name: word_in(x, "name") ?? "", is: word_in(x, "is") ?? "", like: word_in(x, "like") ?? "", fabric: word_in(x, "fabric") ?? "" }) } }
     out
 }
 

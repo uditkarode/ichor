@@ -159,7 +159,7 @@ priv const LAMP_CHANGES_BYTES: u64 = 32 + 16 * 112 + 16 * 4
 /// How many lamps a frame weighs, counted anew for each cell, and how many when the camera jumped.
 priv const LAMPS_WEIGHED: u64 = 1000000
 priv const LAMPS_WEIGHED_AT_ONCE: u64 = 16000000
-priv const PIXEL_BYTES: u64 = 32
+priv const PIXEL_BYTES: u64 = 36
 priv const PATH_BYTES: u64 = 32
 priv const SHIFT_BYTES: u64 = 8
 /// As in `shaders/passes/paths.h`.
@@ -580,6 +580,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("uint", "copy_words", w.copies.words)
     b.buffer("Bent", "bent", w.bent)
     b.buffer("Blown", "blown", w.blown)
+    b.buffer("packed_float2", "cloth", w.cloth.places)
     b.buffer("Placement", "bones", w.bones)
     b.buffer("packed_float3", "positions_before", w.positions_before)
     b.buffer("Material", "materials", w.materials)
@@ -799,6 +800,9 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.uint("first_bent", w.first_bent)
     b.uint("first_blown", w.first_blown)
     b.uint("edges_map", w.edges_map)
+    b.uint("threads", w.cloth.pictures)
+    b.uint("first_cloth", w.cloth.first)
+    b.uint("cloth_count", w.cloth.count)
     let thrown = if look.sun_height > DUSK { throwing(w.pane_ways, sun) } else { [] }
     b.buffer("uint", "thrown_places", s.thrown_places)
     b.uint("thrown_suns", thrown.len().to_u32())

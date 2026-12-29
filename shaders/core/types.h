@@ -59,6 +59,9 @@ struct Material {
     float dust;
     // What someone changed by eye: see `Tuned` in `pkg/scene/scene.blood`.
     float rougher, shine, bright;
+    // The number of what it is woven or knitted of in `core/fabrics.h`, or 0. With a texture each place has its own: 16 times that is
+    // in its red.
+    uint fabric, fabric_texture;
 };
 
 struct Light {
@@ -102,7 +105,7 @@ struct LightRef { uint instance, primitive; };
 // A triangle in short, for light that bounces off it: its material averaged over its area.
 struct Facet {
     uint normal;
-    // The last byte holds the material's flags.
+    // The last byte holds the material's flags for what passes light on, and `PIXEL_MATTE`.
     uint diffuse;
     // The last byte holds the roughness.
     uint f0;
@@ -272,6 +275,8 @@ struct Pixel {
     uint diffuse;
     // The last byte holds the roughness.
     uint f0;
+    // What `pack_cloth` makes of a fabric, or zero.
+    uint cloth;
 };
 
 // A path that stands for all the paths of a pixel. It leaves the pixel's surface, meets `p` and brings `light` from there.

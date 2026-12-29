@@ -292,7 +292,7 @@ KERNEL_HOLES(shade) {
         paths = light;
         float3 whole = sun_at(F, x.p), sun = whole;
         if (min(whole.x, min(whole.y, whole.z)) > 0.0f) {
-            Brdf m = whole_brdf(x, v);
+            Brdf m = plain_brdf(x, v);
             float3 d = sun_from(F, px);
             float pdf;
             bool open = tex_read(F.sun_far, px).x >= SUN_OPEN;
@@ -332,7 +332,7 @@ KERNEL_HOLES(shade) {
                 direct = light - paths;
                 given = 1.0f;
             } else {
-                direct = brdf_eval(m, v, d, pdf) * sun;
+                direct = (pixel_is_cloth(x) ? brdf_eval(woven_brdf(x, v), v, d, pdf) : brdf_eval(m, v, d, pdf)) * sun;
                 if (m.hair || F.steady_light != 0u) light += direct * around;
                 else if (open) light += direct;
                 given = around;

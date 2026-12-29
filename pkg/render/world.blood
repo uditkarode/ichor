@@ -103,6 +103,9 @@ pub struct World {
     /// The structures that `accel` is over.
     structures: Vec<ichor.gpu.Accel>
     copies: Copies
+    cloth: ClothShown
+    /// What to tell someone about pictures that have not been made.
+    pub lacks: Option<str>
     /// The open ground, if there is some.
     land: Option<LandShown> = .None
     /// Sparks, fire and smoke.
@@ -217,8 +220,11 @@ priv fn push_vec3(mut out: Vec<u32>, v: math.Vec3) {
     out.push(v.z.to_bits())
 }
 
+/// What the shaders have for something that someone changed to be no fabric, whatever a mask says of it.
+priv const NO_FABRIC_AT_ALL: u32 = 15
+
 priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
-    let out: Vec<u32> = Vec.with_capacity(materials.len() * 28)
+    let out: Vec<u32> = Vec.with_capacity(materials.len() * 30)
     for m in materials {
         push_vec3(mut out, m.base)
         out.push(m.cutoff.to_bits())
@@ -242,8 +248,18 @@ priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
         out.push(m.tuned.rough.to_bits())
         out.push(m.tuned.shine.to_bits())
         out.push(m.tuned.bright.to_bits())
+        out.push(if m.tuned.fabric == .Some(0) { NO_FABRIC_AT_ALL } else { m.fabric_now() })
+        out.push(m.fabric_picture())
     }
     out
+}
+
+/// Whether the threads for such changes are there. Otherwise the scene has to be loaded again with them.
+pub fn World.has_threads_for(w: World, changes: [(u64, ichor.scene.Tuned)]) -> bool {
+    changes.all(|c| match c.1.fabric {
+        .None => true
+        .Some(f) => f == 0 || (w.cloth.hung[c.0] && w.cloth.loaded.contains(ichor.scene.FABRICS[f.to_u64()]))
+    })
 }
 
 fn World.change_materials(mut w: World, dev: ichor.gpu.Device, changes: [(u64, ichor.scene.Tuned)]) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
@@ -616,6 +632,8 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     let kept = Kept {}
     let bake = bake_shaders(dev, shaders)?
     let packer = new_packer(dev, bake)?
+    let lacks = s.bare_cloth()?
+    let threads = s.add_threads()?
     let list: Vec<ichor.gpu.Texture> = Vec.with_capacity(s.textures.len())
     let handles: Vec<u32> = []
     let keys: Vec<str> = Vec.with_capacity(s.textures.len())
@@ -1037,6 +1055,8 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         bone_count: std.num.max(s.bones, 1)
         names: names_of(s, order)
         edges_map
+        cloth: ClothShown.new(dev, s, threads)?
+        lacks
         land
         vessels: find_vessels(s, order, first_mover, s.movers().len())
         vessel_words: ichor.gpu.Gpu.new_buffer(dev, FRAMES_ON_THEIR_WAY * VESSELS * VESSEL_WORDS * 4, .Shared)?

@@ -3,6 +3,8 @@
 // Side of a tile, in output pixels, and the largest radius of a blurred point.
 #define TILE 16.0f
 #define LARGEST_BLUR 24.0f
+// The nearest that it focuses, in meters.
+#define NEAREST_FOCUS 0.1f
 
 // The radius in output pixels that a point spreads to, from the texture of NEAR / depth. Below zero in front of the
 // focus. The thin lens: radius = focal^2 / (2 * stop) * (1 / focus - 1 / depth) / (1 - focal / focus).
@@ -24,7 +26,7 @@ KERNEL_LINE(find_focus) {
         if (nearer == 16) best = near_[i];
     }
     if (F.focus > 0.0f) best = 1.0f / F.focus;
-    best = min(best, 2.5f);
+    best = min(best, 1.0f / NEAREST_FOCUS);
     F.state[0].focus = F.reset != 0u ? best : mix(F.state[0].focus, best, 1.0f - exp(-F.delta_time * 5.0f));
 }
 

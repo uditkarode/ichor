@@ -29,6 +29,8 @@ pub struct Play {
     /// What the files of the game were like when they were read, and when they were last looked at.
     priv stamp: u64
     priv looked: u64 = 0
+    /// Whether the place has to be made anew, since someone picked a fabric whose threads are not loaded.
+    outworn: bool = false
     /// Where the inputs of the next steps come from, and all that were since the place began.
     pub source: Source = .Player
     pub played: Played = Played {}
@@ -153,6 +155,7 @@ priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library:
     motion.host(people.all.len(), ichor.sound.Stuff.Cloth.index())?
     stage.first = people.first_role()
     stage.fill(mut motion, filling, movers)?
+    dress(mut s, folders)?
     Made { scene: move s, stage: move stage, motion: move motion, people: move people, names: [p.name.clone() for p in filling.people], base: base_text, filling: filling_text, bodied: filling.player is .Some(_) }
 }
 
@@ -217,6 +220,7 @@ priv fn Session.show_place(mut s: Session, move made: Made, place: str) needs { 
     let Made { scene, stage, motion, people, names, base, filling, bodied } = made
     let settings_ = [(x.0.clone(), x.1) for x in scene.settings]
     s.r.change_scene(move scene)?
+    s.plays[0].outworn = false
     s.set_body(.None)?
     s.motion = move motion
     s.people = move people
@@ -231,6 +235,7 @@ priv fn Session.show_place(mut s: Session, move made: Made, place: str) needs { 
     s.plays[0].drawn = stamp_of_drawn(s.plays[0].folders)?
     s.plays[0].scene_look = look_in(settings_)
     for x in settings_ { s.put(x.0, x.1) }
+    if s.r.world.lacks is .Some(why) { s.plays[0].tells.push(Refused { why: why.clone() }.answer()) }
     s.read_tuned(true)?
     s.give_body(bodied)?
     s.stale = true
@@ -676,11 +681,11 @@ priv fn Session.take_look(mut s: Session, text: str) { for c in ichor.light.chan
 /// Reads the files of the game again when one of them changed. What goes on in the game stays, as far as the new files have a
 /// place for it. Files that can't run change nothing.
 pub fn Session.follow_files(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, ichor.gpu.GpuError } {
-    if s.plays.len() == 0 || s.plays[0].folders.packed || std.perf.now_ns() - s.plays[0].looked < LOOKS_AGAIN { return }
+    if s.plays.len() == 0 || s.plays[0].folders.packed || (!s.plays[0].outworn && std.perf.now_ns() - s.plays[0].looked < LOOKS_AGAIN) { return }
     s.plays[0].looked = std.perf.now_ns()
     s.read_tuned(false)?
     let stamp = stamp_of(s.plays[0].folders)?
-    if stamp == s.plays[0].stamp { return }
+    if stamp == s.plays[0].stamp && !s.plays[0].outworn { return }
     s.plays[0].stamp = stamp
     let began = std.perf.now_ns()
     let wrong: Option<str> = try {
@@ -735,7 +740,7 @@ priv fn Play.fits(mut p: Play, mut m: ichor.motion.Motion, keep: str) -> bool ne
     let (_, base) = p.game.lay(p.place, p.library)?
     p.stage.clear(mut m)?
     let filling = p.game.ask_filling(mut p.stage, mut m, p.place)?
-    base == p.base && filling == p.filling && stamp_of_drawn(p.folders)? == p.drawn
+    base == p.base && filling == p.filling && stamp_of_drawn(p.folders)? == p.drawn && !p.outworn
 }
 
 /// The top of someone's head as it is drawn. Their steps and small movements don't count, so that what stands on it is steady.

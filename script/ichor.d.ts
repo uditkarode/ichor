@@ -505,6 +505,7 @@ declare module "ichor" {
   export interface CharacterKind<S> { readonly character: S }
   export interface CharacterDef<S, T> {
     /** Of the library, or made for this game out of a model from anywhere: ichor add character from=thief.glb game=games/heist moves=man
+     * Its clothes get the threads of a fabric with ichor do material thief_body_0 fabric=wool, which materials.json keeps. Skin stays as it is.
      * With the figure of an animal, such as "dog", the character walks on four legs, carries things in its mouth and does an AnimalAct. ichor help animals */
     figure: FigureName
     label?: string | ((e: Event) => string)
@@ -1463,6 +1464,8 @@ declare module "ichor" {
     readonly is?: "leaves" | "trunk" | "twigs" | "wood" | "paint" | "wall" | "ground" | "glass" | "curtain" | "awning" | "bulbs" | "lamp"
     /** How it sounds. */
     readonly like?: "stone" | "plaster" | "brick" | "wood" | "glass" | "metal" | "fabric" | "ceramic" | "plastic" | "rubber" | "grass"
+    /** What it is woven or knitted of. */
+    readonly fabric?: Fabric
   }>>
   /**
    * A scene of your own to build places on, the default export of a file in assets/: a glTF or FBX file with a street, a yard or a whole house, and
@@ -1580,6 +1583,8 @@ declare module "ichor" {
     /** From 0 for a mirror to 1 for chalk, or the average of `pictures`. */
     rough?: number
     metal?: boolean
+    /** What it is woven or knitted of. Its threads run up and down, as they do in clothes. */
+    fabric?: Fabric
     /** The light that it gives off, in lux on its own surface: 500 for the screen of a phone, 15000 for a frosted bulb, 300000 for the lens of a flashlight. */
     glow?: number
     /** Degrees that the light goes into, for a lamp that shines one way: 12 for a searchlight, 25 for a flashlight, 40 for a headlight, 60 for a lamp over a stage. It is as much light as without, so it is brighter there. The flat side of the part looks where the beam goes. */
@@ -1596,9 +1601,20 @@ declare module "ichor" {
     words?: string
   }
   export type EngineMaterial = "oak" | "walnut" | "pine" | "steel" | "brass" | "iron" | "paper" | "leather" | "plaster" | "brick" | "concrete" | "tiles" | "glass" | "rubber" | "cloth" | "plastic" | "paint"
+  /**
+   * What cloth is made of. It says how it takes the light and which threads or stitches one sees up close: "shirt" is plain cotton, "twill" that
+   * of chinos, "jersey" that of T-shirts, "rib" that of cuffs, "knit" that of sweaters, "fleece" that of hoodies, "wool" that of coats, and "nylon"
+   * that of rain jackets and padded ones. Its color is that of the material. For a model from a file, `materials` says it for each of
+   * its materials. While the game runs, `ichor do material NAME fabric=wool` changes it and keeps it in `materials.json`.
+   * @example
+   * export default model({ size: [0.5, 0.15, 0.4], parts: [{ box: [0.5, 0.15, 0.4], swell: 0.02, material: { color: "#7a2f2a", fabric: "corduroy" } }] })
+   * // assets/scarecrow.ts, for assets/scarecrow.glb with the materials Coat and Trousers
+   * export default model({ size: [0.7, 1.8, 0.4], file: "scarecrow.glb", materials: { Coat: { fabric: "wool" }, Trousers: { fabric: "denim" } } })
+   */
+  export type Fabric = "shirt" | "twill" | "denim" | "jersey" | "rib" | "knit" | "fleece" | "wool" | "corduroy" | "nylon" | "satin" | "linen" | "leather"
   /** The materials of the engine, and those of the game. */
   export type MaterialName = EngineMaterial | keyof Materials
-  export interface Material { readonly color?: Color; readonly of?: MaterialName; /** From 0 for a mirror to 1 for chalk. */ readonly rough?: number; readonly metal?: boolean; /** The light that it gives off, in lux on its own surface: 500 for the screen of a phone, 15000 for a frosted bulb, 300000 for the lens of a flashlight. */ readonly glow?: number; /** Degrees that the light goes into, for a lamp that shines one way: 25 for a flashlight. `ichor help beam` has one. */ readonly beam?: number }
+  export interface Material { readonly color?: Color; readonly of?: MaterialName; /** From 0 for a mirror to 1 for chalk. */ readonly rough?: number; readonly metal?: boolean; readonly fabric?: Fabric; /** The light that it gives off, in lux on its own surface: 500 for the screen of a phone, 15000 for a frosted bulb, 300000 for the lens of a flashlight. */ readonly glow?: number; /** Degrees that the light goes into, for a lamp that shines one way: 25 for a flashlight. `ichor help beam` has one. */ readonly beam?: number }
 
   // ---------------------------------------------------------------------------------------------------------------
   // Screens

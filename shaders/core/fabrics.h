@@ -1,0 +1,105 @@
+// What clothes are made of. `pkg/scene/fabrics.blood` has the same numbers.
+
+#define NO_FABRIC 0u
+// Woven of cotton, one thread over and one under: shirts.
+#define FABRIC_SHIRT 1u
+// Slanted ridges, as in chinos and work jackets.
+#define FABRIC_TWILL 2u
+// Twill of blue warp and white weft.
+#define FABRIC_DENIM 3u
+// Fine stitches in columns: T-shirts.
+#define FABRIC_JERSEY 4u
+// Columns that stand out and lie deep by turns: cuffs, hems and collars.
+#define FABRIC_RIB 5u
+// Thick yarn in large stitches: sweaters and hats of wool.
+#define FABRIC_KNIT 6u
+// Brushed until the fibers stand up: hoodies and fleece jackets.
+#define FABRIC_FLEECE 7u
+// Woven of wool and milled until the threads hardly show: coats.
+#define FABRIC_WOOL 8u
+#define FABRIC_CORDUROY 9u
+// Fine, smooth threads that shine: the shells of rain jackets and padded ones.
+#define FABRIC_NYLON 10u
+// Long threads on top that shine along one way: silk, ties and linings.
+#define FABRIC_SATIN 11u
+#define FABRIC_LINEN 12u
+#define FABRIC_LEATHER 13u
+#define FABRICS 14u
+// What someone changed to be no fabric, whatever a mask says of it.
+#define NO_FABRIC_AT_ALL 15u
+
+// A mask of a person numbers what is worn from 1 on: see `tools/people.py`.
+uint worn_fabric(uint cloth) { return cloth == 1u ? FABRIC_JERSEY : cloth == 2u ? FABRIC_TWILL : cloth == 3u ? FABRIC_SHIRT : NO_FABRIC; }
+
+// Half a turn has so many ways for the warp to run. Where a garment turns slowly, its threads stay straight and break between two of them,
+// as they do where a tailor sews two pieces together.
+#define WARP_WAYS 32.0f
+// The mip that says it, without the errors of single texels.
+#define WARP_LOD 4.0f
+
+// The fabric at a place of a texture.
+uint fabric_at(FRAME, Material m, float2 uv) {
+    if (m.fabric_texture == NO_TEXTURE) return m.fabric;
+    float2 size = tex_size(F.textures[m.fabric_texture].t);
+    return min(uint(tex_read(F.textures[m.fabric_texture].t, uint2(min(fract(uv) * size, size - 1.0f))).r * (255.0f / 16.0f) + 0.5f), FABRICS - 1u);
+}
+
+// Which way its warp runs there.
+float2 warp_at(FRAME, Material m, float2 uv) {
+    if (m.fabric_texture == NO_TEXTURE) return float2(0.0f, 1.0f);
+    float2 x = tex_repeat(F.textures[m.fabric_texture].t, uv, WARP_LOD).gb - 0.5f;
+    float turn = floor(0.5f * atan2(x.y, x.x) * (WARP_WAYS / PI) + 0.5f) * (PI / WARP_WAYS);
+    return float2(sin(turn), cos(turn));
+}
+
+#include "core/threads.h"
+
+// The pictures: how the surface leans, and its shade, its share of warp, the square of its slope and its height.
+#define FABRIC_LEAN(fabric) F.textures[F.threads + 2u * (fabric) - 2u].t
+#define FABRIC_LOOK(fabric) F.textures[F.threads + 2u * (fabric) - 1u].t
+// Pixels wider than this share of a picture show the mean of all threads.
+#define THREADS_SEEN 0.08f
+
+// A place on a bolt of cloth, across its warp and along it in meters, how that changes over the surface, and which ways across and along
+// are in the world. `n` is the side that is seen.
+struct Bolt { float2 at; float3 dx, dy, across, warp; };
+Bolt bolt_at(FRAME, uint3 v, float2 bary, float3 e1, float3 e2, float3 n, float2 way) {
+    if (v.x >= F.first_blown) v = uint3(F.blown[v.x - F.first_blown].from_, F.blown[v.y - F.first_blown].from_, F.blown[v.z - F.first_blown].from_);
+    else if (v.x >= F.first_bent) v = uint3(F.bent[v.x - F.first_bent].from_, F.bent[v.y - F.first_bent].from_, F.bent[v.z - F.first_bent].from_);
+    v -= F.first_cloth;
+    float2 at = float2(0.0f), d1 = float2(0.0f), d2 = float2(0.0f);
+    if (max(v.x, max(v.y, v.z)) < F.cloth_count) {
+        at = F.cloth[v.x];
+        d1 = float2(F.cloth[v.y]) - at;
+        d2 = float2(F.cloth[v.z]) - at;
+        at += d1 * bary.x + d2 * bary.y;
+    }
+    float2 side = float2(way.y, -way.x);
+    float3 area = cross(e1, e2);
+    float k = 1.0f / max(dot(area, area), 1e-20f);
+    float3 g1 = cross(e2, area) * k, g2 = cross(area, e1) * k;
+    Bolt b;
+    b.at = float2(dot(at, side), dot(at, way));
+    b.dx = g1 * dot(d1, side) + g2 * dot(d2, side);
+    b.dy = g1 * dot(d1, way) + g2 * dot(d2, way);
+    b.warp = normalize(b.dy - n * dot(n, b.dy) + float3(1e-9f));
+    b.across = cross(n, b.warp);
+    // A piece whose picture is a mirror image has slants that go the right way too.
+    if (dot(b.dx, b.across) < 0.0f) {
+        b.at.x = -b.at.x;
+        b.dx = -b.dx;
+    }
+    return b;
+}
+
+// Pile and grain have no threads that would break, so their picture is moved from spot to spot, which hides that it repeats: after Quilez
+// 2015, "Texture repetition". `at` becomes the place in the picture for this spot, and `other` that for the one that it goes over into,
+// whose share comes back.
+float scatter(Threads t, INOUT(float2) at, OUT(float2) other) {
+    other = at;
+    if (!t.grain) return 0.0f;
+    float k = noise4(float3(at * 1.3f, 0.5f)).x * 7.0f, i = floor(k);
+    other += dice4(hash1(uint(i) + 1u)).xy;
+    at += dice4(hash1(uint(i))).xy;
+    return smoothstep(0.3f, 0.7f, k - i);
+}

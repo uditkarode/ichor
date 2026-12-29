@@ -80,11 +80,14 @@ pub const BEAM_SHIFT: u32 = 20
     pub dust: f32 = 0.0
     pub tuned: Tuned = Tuned {}
     pub matter: Matter = Matter.Plain
+    /// The place of what it is woven or knitted of in `FABRICS`, or 0. With a texture each place has its own, 16 times that in its red.
+    pub fabric: u32 = 0
+    pub fabric_texture: u32 = NO_TEXTURE
 }
 
 /// What someone changed of a material by eye: what is added to its roughness, after its pictures, and factors for what it mirrors
-/// where it is no metal, and for its color.
-@derive(Copy, Eq, Show) pub struct Tuned { pub rough: f32 = 0.0, pub shine: f32 = 1.0, pub bright: f32 = 1.0 }
+/// where it is no metal, and for its color. `fabric` is the place in `FABRICS` of what all of it is made of now.
+@derive(Copy, Eq, Show) pub struct Tuned { pub rough: f32 = 0.0, pub shine: f32 = 1.0, pub bright: f32 = 1.0, pub fabric: Option<u32> = .None }
 
 /// What the clothes and the hair of a person are dyed with: factors for each color up to 4, and how much of their own color
 /// clothes keep.
@@ -199,6 +202,8 @@ pub struct Scene {
     /// What its files lack, for whoever makes the game.
     pub notes: Vec<str> = []
     pub materials: Vec<Material> = []
+    /// Whether someone picks fabrics while they look at it, so that the threads of all of them are loaded.
+    pub tunes: bool = false
     pub material_names: Vec<str> = []
     /// What each material sounds like, as `ichor.sound.Stuff.read` takes it, or an empty text where nobody says it.
     pub material_likes: Vec<str> = []

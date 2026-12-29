@@ -25,6 +25,11 @@ pub struct Command {
 priv fn num(name: str, what: str) -> Arg { Arg { name: name.clone(), kind: .Number, what: what.clone() } }
 priv fn text(name: str, what: str) -> Arg { Arg { name: name.clone(), kind: .Text, what: what.clone() } }
 priv fn choice(name: str, of: [str], what: str) -> Arg { Arg { name: name.clone(), kind: .Choice { of: [x.clone() for x in of] }, what: what.clone() } }
+priv fn fabric_choices() -> Vec<str> {
+    let out = fabric_names()
+    out.push("as_made")
+    out
+}
 priv fn needed(move a: Arg) -> Arg {
     a.needed = true
     a
@@ -153,6 +158,7 @@ pub fn commands() -> Vec<Command> { [
     ])
     takes(cmd("material", "tells or changes how rough and bright a material is and how much it mirrors: the one of that name, or the one at a point of the picture. A game keeps it in its file materials.json", "material alley_floor rough=-0.1 shine=1.2", [
         num("rough", "added to its roughness, from -1 to 1, where 0 is as it was made"), num("shine", "how much it mirrors beside how it was made, from 0 to 10. Metal stays as it is"), num("bright", "a factor for its color, from 0 to 10")
+        choice("fabric", fabric_choices(), "what all of it is woven or knitted of, none for no fabric, or as_made")
         num("x", "pixels from the left, the middle by default"), num("y", "pixels from the top, the middle by default")
         num("wide", "the width of the picture that x and y come from, when it was saved smaller than the display")
     ]), text("name", "the material, as pick and find tell it"), false)

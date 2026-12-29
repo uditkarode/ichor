@@ -392,3 +392,22 @@ test "movers of models are counted on from those that are there" { provide { std
     assert a != b && b == c && first[0].0 == 0 && second[0].0 == 2 && third[1].0 == 5
     assert s.movers().len() == 6
 } }
+
+test "a game says what the materials of a model from a file are made of" { provide { std.sys.MemFs, Fbx } {
+    // A triangle whose material is called Coat.
+    let triangle = "{\"asset\":{\"version\":\"2.0\"},\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[{\"name\":\"Coat\"}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],\"buffers\":[{\"uri\":\"a.bin\",\"byteLength\":36}]}"
+    std.sys.Fs.write("a.gltf", std.bytes.of_str(triangle))?
+    // The corners 0 0 0, 1 0 0 and 0 1 0.
+    let corners: Vec<u8> = [if (i == 14 || i == 30) { 128 } else if (i == 15 || i == 31) { 63 } else { 0 } for i in 0..36]
+    std.sys.Fs.write("a.bin", corners)?
+    let s = Scene.new()
+    s.add_model_file("a", "a.gltf", .None, 0.0, [Said { name: "Coat", fabric: "wool" }])?
+    assert [s.materials[i].fabric for i in 0..s.materials.len() if s.material_names[i] == "Coat"] == [fabric_number("wool")]
+    let told = try { let _ = s.add_model_file("b", "a.gltf", .None, 0.0, [Said { name: "Cloak", fabric: "wool" }])?; "" } catch { BadFile { why, .. } => why, _ => ? }
+    assert told == "it has no material \"Cloak\". It has \"Coat\""
+    let wrong = try { let _ = s.add_model_file("c", "a.gltf", .None, 0.0, [Said { name: "Coat", fabric: "tin" }])?; "" } catch { BadFile { why, .. } => why, _ => ? }
+    assert wrong.starts_with("there is no fabric tin. The fabrics are shirt, ")
+    std.sys.Fs.write("b.gltf", std.bytes.of_str(triangle.replace("\"name\":\"Coat\"", "\"name\":\"Coat\",\"extras\":{\"fabric\":\"tin\"}")))?
+    let odd = try { s.add_gltf("b.gltf")?; "" } catch { BadFile { why, .. } => why, _ => ? }
+    assert odd == wrong
+} }

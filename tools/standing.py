@@ -11,11 +11,12 @@ and FOLDER/NAME.ts, which makes it a model of a game when both are in the game's
 games/still. Downloads and what tools/scan_maps.py finds out go to assets/cache/scans.
 
 The shape and the color come from a scan of a million triangles. Skin and heads have half of the triangles and a picture of
-their own. What gets lost of the shape is in a normal map.
+their own. What gets lost of the shape is in a normal map. tools/garments.py finds out what the clothes are made of.
 """
 import argparse
 import concurrent.futures as futures
 import io
+import json
 import multiprocessing
 import pathlib
 import zipfile
@@ -27,7 +28,9 @@ from scipy import ndimage, sparse
 from scipy.sparse.csgraph import connected_components, dijkstra
 from scipy.sparse.linalg import cg
 
+import garments
 import hair
+import joints
 import people
 import props
 import scan_maps
@@ -398,12 +401,14 @@ class Person:
         lum = light @ np.array([0.2126, 0.7152, 0.0722], np.float32)
         return light * (1 - skin * np.clip(0.36 - 0.6 * lum, 0.12, 0.3))[..., None]
 
-    def pictures(self, new, color, slope, maps, geometry):
-        """The color, the normal map, the gloss and which way hair runs."""
+    def pictures(self, new, color, slope, maps, geometry, number):
+        """The color, the normal map, the gloss and which way hair runs. `number` has the fabric of each pixel."""
+        size = 1 / new.scale / WIDE
+        color = garments.without_threads(color, number, size)
         as_picture = lambda a: Image.fromarray((np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8))
         mask, raw = maps["mask"], as_picture(color / 255)
         picture = as_picture(self.toned(props.linear(scans.with_darks(scans.unlit(raw, as_picture(maps["light"])))), mask[..., 0]) ** (1 / 2.2))
-        size, luma = 1 / new.scale / WIDE, np.array([0.2126, 0.7152, 0.0722], np.float32)
+        luma = np.array([0.2126, 0.7152, 0.0722], np.float32)
         p, _, _, uv, faces, grows = geometry
         light, skin, hairy = props.linear(picture), mask[..., 0] * (1 - mask[..., 1]), mask[..., 1]
         if (hairy[new.at] > 0.9).mean() > 0.01:
@@ -433,7 +438,7 @@ class Person:
             # Scans of hair have dark pits.
             light = np.maximum(light, 0.5 * near(light, 0.003) * hairy[..., None])
             picture = as_picture(light ** (1 / 2.2))
-        # Threads and stitches in clothes, pores and lines in skin.
+        # Seams of clothes, pores and lines in skin.
         used = np.zeros((WIDE, WIDE), bool)
         used[new.at] = True
         fine = scan_maps.fine_heights(np.asarray(raw), used, size) * (1 - mask[..., 1])
@@ -454,6 +459,43 @@ class Person:
             hangs = people.hanging(p, uv, faces, WIDE // 2)
             out.append(people.strands(raw.resize((WIDE // 2, WIDE // 2), Image.BOX), hair, hangs))
         return out
+
+
+def cut(geometry, metal):
+    """What is metal gets triangles of its own. Returns the geometry of the rest and that of the metal."""
+    p, n, along, uv, faces, grows = geometry
+    of = lambda at: metal[tuple(np.clip((at * len(metal)).astype(int), 0, len(metal) - 1).T[::-1])]
+    # Triangles into which one is cut, as the weights of its corners.
+    k = 6
+    up = [(i, j) for i in range(k) for j in range(k - i)]
+    pieces = [((i, j), (i + 1, j), (i, j + 1)) for i, j in up] + [((i + 1, j), (i + 1, j + 1), (i, j + 1)) for i, j in up if i + j < k - 1]
+    share = np.array([[(k - i - j, i, j) for i, j in piece] for piece in pieces]) / k
+    inside = of(np.einsum("sk,fkc->fsc", share.mean(1), uv[faces]).reshape(-1, 2)).reshape(len(faces), -1)
+    some = inside.any(1) & ~inside.all(1)
+    small = np.einsum("sck,fkd->fscd", share, np.column_stack([p, n, along, uv, grows])[faces[some]])
+    split = lambda a: (a[:, :3], props.unit(a[:, 3:6]), np.column_stack([props.unit(a[:, 6:9]), np.sign(a[:, 9])]), a[:, 10:12], np.arange(len(a)).reshape(-1, 3), a[:, 12])
+
+    def joined(whole, parts):
+        q = split(parts.reshape(-1, 13))
+        used, back = np.unique(whole, return_inverse=True)
+        old = [a[used] for a in (p, n, along, uv)]
+        return (*(np.concatenate([a, b]) for a, b in zip(old, q)), np.concatenate([back.reshape(-1, 3), q[4] + len(used)]), np.concatenate([grows[used], q[5]]))
+
+    return joined(faces[~inside.any(1)], small[~inside[some]]), joined(faces[inside.all(1)], small[inside[some]])
+
+
+def surface(g, geometry, material):
+    p, n, along, uv, faces, _ = geometry
+    return {
+        "attributes": {
+            "POSITION": g.floats(p, "VEC3", {"min": p.min(0).tolist(), "max": p.max(0).tolist()}),
+            "NORMAL": g.floats(n, "VEC3"),
+            "TANGENT": g.floats(along, "VEC4"),
+            "TEXCOORD_0": g.floats(uv, "VEC2"),
+        },
+        "indices": g.add(faces.astype(np.uint32).ravel(), "SCALAR", 5125),
+        "material": material,
+    }
 
 
 def of_hair(picture, hairy, size):
@@ -538,28 +580,37 @@ def make(job):
     high = person.pos[np.unique(np.concatenate(person.parts))].max(0)
     middle = np.array([(low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2])
     g.g |= {"materials": [], "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"name": name, "mesh": 0}]}
-    for part, tris in zip(("near", "clothes"), person.parts):
-        new, geometry, color, slope, maps = person.baked(tris)
+    baked = []
+    for tris in person.parts:
+        baked.append(person.baked(tris))
         off.append(person.wrong)
-        pictures = person.pictures(new, color, slope, maps, geometry)
+    known = json.loads(joints.FILE.read_text())
+    body = np.array((known[name] if name in known else joints.find(name))["body"]) * [-1, 1, -1] - middle
+    as_bytes = lambda a: np.clip(a, 0, 255).astype(np.uint8)
+    parts = [dict(pos=x[0] - middle, nor=x[1], uv=x[3], tris=x[4], color=as_bytes(color), mask=as_bytes(maps["mask"] * 255)) for _, x, color, _, maps in baked]
+    for part, (new, geometry, color, slope, maps), (fabric, metal, clothed) in zip(("near", "clothes"), baked, garments.find(name, parts, body)):
+        wide = lambda a: a.repeat(WIDE // len(a), 0).repeat(WIDE // len(a), 1)
+        # Skin ends where a garment begins.
+        maps["mask"][..., 0] *= ~wide(clothed)
+        maps["gloss"][..., 1] *= ~wide(clothed)
+        number = fabric[..., 0] // 16
+        pictures = person.pictures(new, color, slope, maps, geometry, wide(number))
         if part == "near" and name.split("-")[0] in HAIR:
             colors, strands, pictures[0] = grown(name, geometry, pictures[0], of_hair(pictures[0], maps["mask"][..., 1], 1 / new.scale / WIDE))
-        kinds = [dict(format="JPEG", quality=93, subsampling=0)] * 2 + [dict(format="PNG")] * 2
-        texture = [{"index": g.picture(img, **how)} for img, how in zip(pictures, kinds)]
-        look = {"layer": "body", "gloss": texture[2]} | ({"strands": texture[3]} if len(texture) > 3 else {})
+        kinds = [dict(format="JPEG", quality=93, subsampling=0)] * 2 + [dict(format="PNG")] * 3
+        texture = [{"index": g.picture(img, **how)} for img, how in zip([*pictures[:3], Image.fromarray(fabric), *pictures[3:]], kinds)]
+        look = {"layer": "body", "gloss": texture[2], "fabrics": texture[3]} | ({"strands": texture[4]} if len(texture) > 4 else {})
         g.g["materials"].append({"name": f"{name}_{part}", "extras": look, "normalTexture": texture[1], "pbrMetallicRoughness": {"baseColorTexture": texture[0], "metallicFactor": 0.0, "roughnessFactor": 0.8}})
-        p, n, along, uv, faces, _ = geometry
-        p = p - middle
-        meshes.append({
-            "attributes": {
-                "POSITION": g.floats(p, "VEC3", {"min": p.min(0).tolist(), "max": p.max(0).tolist()}),
-                "NORMAL": g.floats(n, "VEC3"),
-                "TANGENT": g.floats(along, "VEC4"),
-                "TEXCOORD_0": g.floats(uv, "VEC2"),
-            },
-            "indices": g.add(faces.astype(np.uint32).ravel(), "SCALAR", 5125),
-            "material": len(meshes),
-        })
+        geometry = (geometry[0] - middle, *geometry[1:])
+        soft = garments.fuzz(*geometry[:2], *geometry[3:5], number, sum(name.encode()))
+        plain, shiny = cut(geometry, metal) if metal.any() else (geometry, None)
+        meshes.append(surface(g, plain, len(g.g["materials"]) - 1))
+        if shiny is not None:
+            g.g["materials"].append({"name": f"{name}_{part}_metal", "normalTexture": texture[1], "pbrMetallicRoughness": {"baseColorTexture": texture[0], "metallicFactor": 1.0, "roughnessFactor": 0.35}})
+            meshes.append(surface(g, shiny, len(g.g["materials"]) - 1))
+        if soft:
+            g.g["materials"].append({"name": f"{name}_{part}_fibers", "doubleSided": True, "extras": {"layer": "strands"}, "pbrMetallicRoughness": {"baseColorTexture": texture[0], "metallicFactor": 0.0, "roughnessFactor": 0.5}})
+            meshes.append(hair.strands_of(g, soft))
     if strands:
         look = {"baseColorTexture": {"index": g.picture(colors, format="PNG")}, "metallicFactor": 0.0, "roughnessFactor": 0.4}
         g.g["materials"].append({"name": f"{name}_strands", "doubleSided": True, "extras": {"layer": "strands"}, "pbrMetallicRoughness": look})
@@ -597,9 +648,9 @@ def main():
     a.add_argument("--out", type=pathlib.Path, default=scans.ROOT / "games/still/assets")
     a = a.parse_args()
     jobs = [(pose, name or pose, a.out) for pose, _, name in (p.partition("=") for p in a.poses)]
+    garments.check([pose for pose, _, _ in jobs])
     with futures.ProcessPoolExecutor(min(3, len(jobs)), multiprocessing.get_context("spawn")) as pool:
-        for line in pool.map(make, jobs):
-            print(line, flush=True)
+        garments.told([pool.submit(make, job) for job in jobs])
 
 
 if __name__ == "__main__":

@@ -10,18 +10,40 @@ int light_tries(FRAME) { return lamps_matter(F) ? 8 : 2; }
 
 uint pixel_flags(Pixel x) { return x.diffuse >> 24; }
 float3 pixel_diffuse(Pixel x) { return unpack_color(x.diffuse).rgb; }
-Brdf whole_brdf(Pixel x, float3 v) {
+// What a pixel keeps of cloth, or the fabric alone for leather: from the lowest bit, the fabric in 4 bits, the warp's share in 8, the way of the warp around the normal in 12, which
+// goes once around for half a turn since both ends of a thread are alike, and what the threads mirror, as `Cloth` has it, in 8, up to 4.
+uint pack_cloth(Surface s, float3 n) {
+    if (!is_cloth(s.fabric)) return s.fabric;
+    float3 t, b;
+    basis(n, t, b);
+    float turn = fract(atan2(dot(s.warp, b), dot(s.warp, t)) / PI + 1.0f);
+    return s.fabric | (uint(saturate(s.warp_share) * 255.0f + 0.5f) << 4) | ((uint(turn * 4096.0f + 0.5f) & 4095u) << 12) | (uint(saturate(luminance(s.f0) / (4.0f * FIBER_F0)) * 255.0f + 0.5f) << 24);
+}
+bool pixel_is_cloth(Pixel x) { return is_cloth(x.cloth & 15u); }
+// For pixels that are cloth.
+Brdf woven_brdf(Pixel x, float3 v) {
+    float3 n = unpack_direction(x.n), t, b;
+    basis(n, t, b);
+    float turn = float((x.cloth >> 12) & 4095u) * (PI / 4096.0f);
+    return cloth_brdf(n, v, pixel_diffuse(x), x.cloth & 15u, t * cos(turn) + b * sin(turn), float((x.cloth >> 4) & 255u) / 255.0f, float(x.cloth >> 24) * (4.0f / 255.0f), pixel_flags(x) & MATERIAL_PASSES);
+}
+// And for all others. Passes that take the two apart are faster where there is no cloth.
+Brdf plain_brdf(Pixel x, float3 v) {
     float4 f = unpack_color(x.f0);
     uint flags = pixel_flags(x);
     float3 n = unpack_direction(x.n);
     return make_brdf(n, (flags & (MATERIAL_SKIN | MATERIAL_HAIR)) != 0u ? unpack_direction(x.ng) : n, v, pixel_diffuse(x), f.rgb, f.a, flags, (flags & PIXEL_MATTE) != 0u);
+}
+Brdf whole_brdf(Pixel x, float3 v) {
+    if (pixel_is_cloth(x)) return woven_brdf(x, v);
+    return plain_brdf(x, v);
 }
 float pixel_roughness(Pixel x) { return float(x.f0 >> 24) / 255.0f; }
 // Smooth surfaces show what they mirror with a ray of its own in each frame, as panes of glass do. The image then
 // belongs to this pixel and has no noise from a choice between both layers.
 // Water that rain ruffles is too rough for that: one ray would miss most of the lamps in it. Games have their own rays for what is
 // less smooth.
-bool is_mirror(FRAME, Pixel x) { return pixel_roughness(x) < (F.rain > 0.0f || F.steady_light != 0u ? 0.1f : MIN_CONNECT_ROUGHNESS) && (pixel_flags(x) & (MATERIAL_SKIN | MATERIAL_HAIR)) == 0u; }
+bool is_mirror(FRAME, Pixel x) { return pixel_roughness(x) < (F.rain > 0.0f || F.steady_light != 0u ? 0.1f : MIN_CONNECT_ROUGHNESS) && (pixel_flags(x) & (MATERIAL_SKIN | MATERIAL_HAIR)) == 0u && !pixel_is_cloth(x); }
 // Below this roughness what a surface mirrors is a clear image, which `passes/shine.h` puts together.
 #define SHINE_ROUGHNESS 0.1f
 // The least roughness whose blur is as wide as a pixel.
@@ -29,18 +51,19 @@ bool is_mirror(FRAME, Pixel x) { return pixel_roughness(x) < (F.rain > 0.0f || F
 // Whether what a pixel mirrors is an image that has to be blurred, which `gloss_new` holds.
 bool has_image(FRAME, uint at) { uint tag = F.panes[at].tag; return F.steady_light != 0u && (tag & 0xffffu) == (F.frame & 0xffffu) && (tag & PANE_BLURS) != 0u; }
 // What the paths of a pixel reflect off.
-Brdf pixel_brdf(FRAME, Pixel x, float3 v) {
-    Brdf m = whole_brdf(x, v);
+Brdf without_mirror(FRAME, Pixel x, Brdf m) {
     if (is_mirror(F, x)) {
         m.f0 = float3(0.0f);
         m.specular_chance = 0.0f;
     }
     return m;
 }
+Brdf pixel_brdf(FRAME, Pixel x, float3 v) { return without_mirror(F, x, whole_brdf(x, v)); }
 
 // The share of light that a surface gives back, for scaling the light of one pixel to another.
 float3 pixel_white(FRAME, Pixel x, float3 v) {
     if ((pixel_flags(x) & MATERIAL_HAIR) != 0u) return pixel_diffuse(x) + 0.1f;
+    if (pixel_is_cloth(x)) return max(pixel_diffuse(x), float3(0.01f));
     if (is_mirror(F, x)) return max(pixel_diffuse(x), float3(0.01f));
     float4 f = unpack_color(x.f0);
     return max(pixel_diffuse(x) + specular_albedo(f.rgb, f.a, max(abs(dot(unpack_direction(x.n), v)), 1e-3f)), float3(0.01f));

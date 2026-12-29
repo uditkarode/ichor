@@ -5,7 +5,7 @@ namespace ichor
 const TUNED_FILE: str = "materials.json"
 /// The key that shows a window's material in the middle of the picture, and those that change it by one step.
 const TUNE_KEY: str = "f4"
-const TUNE_KEYS: [str; 7] = ["up", "down", "left", "right", "-", "=", "back"]
+const TUNE_KEYS: [str; 8] = ["up", "down", "left", "right", "-", "=", "f", "back"]
 priv const ROUGH_STEP: f32 = 0.05
 priv const FACTOR_STEP: f32 = 0.1
 priv const MOST_FACTOR: f32 = 10.0
@@ -13,24 +13,44 @@ priv const MOST_FACTOR: f32 = 10.0
 priv const LOOK_FRAMES: u64 = 6
 priv const TELL_FRAMES: u64 = 120
 
-priv fn fitted(t: ichor.scene.Tuned) -> ichor.scene.Tuned {
-    let near: fn(f32, f32, f32) -> f32 = { x, low, high => std.f32.clamp(std.f32.round(x * 1000.0) / 1000.0, low, high) }
-    ichor.scene.Tuned { rough: near(t.rough, -1.0, 1.0), shine: near(t.shine, 0.0, MOST_FACTOR), bright: near(t.bright, 0.0, MOST_FACTOR) }
+/// What a material is called in the file that is no fabric.
+priv const NO_FABRIC: str = "none"
+
+priv fn fabric_name(f: u32) -> str { if f == 0 { NO_FABRIC } else { ichor.scene.FABRICS[f.to_u64()] } }
+
+fn fabric_names() -> Vec<str> { [fabric_name(i.to_u32()) for i in 0..ichor.scene.FABRICS.len()] }
+
+priv fn fabric_named(name: str) -> u32 fails { Refused } {
+    for i in 0..ichor.scene.FABRICS.len() { if fabric_name(i.to_u32()) == name { return i.to_u32() } }
+    fail Refused { why: "there is no fabric $name", valid: fabric_names(), example: "material coat fabric=wool" }
 }
 
-/// The materials in the text of such a file, or none when it can't be read.
-priv fn tuned_in(text: str) -> Option<Vec<(str, ichor.scene.Tuned)>> {
-    let .Some(v) = (try std.json.Value.parse(text)).ok() else { return .None }
-    let .Object { keys, values } = v else { return .None }
+/// The one after it in the list. After the last one, the material is as it was made again.
+priv fn next_fabric(f: Option<u32>) -> Option<u32> {
+    let .Some(x) = f else { return .Some(0) }
+    if x + 1 < ichor.scene.FABRICS.len().to_u32() { .Some(x + 1) } else { .None }
+}
+
+priv fn fitted(t: ichor.scene.Tuned) -> ichor.scene.Tuned {
+    let near: fn(f32, f32, f32) -> f32 = { x, low, high => std.f32.clamp(std.f32.round(x * 1000.0) / 1000.0, low, high) }
+    ichor.scene.Tuned { rough: near(t.rough, -1.0, 1.0), shine: near(t.shine, 0.0, MOST_FACTOR), bright: near(t.bright, 0.0, MOST_FACTOR), fabric: t.fabric }
+}
+
+/// The materials in the text of such a file.
+priv fn tuned_in(text: str) -> Vec<(str, ichor.scene.Tuned)> fails { Refused } {
+    let odd = Refused { why: "it can't be read", example: "{ \"alley_floor\": { \"rough\": 0.1, \"shine\": 1.2 }, \"coat\": { \"fabric\": \"wool\" } }" }
+    let .Some(v) = (try std.json.Value.parse(text)).ok() else { fail odd }
+    let .Object { keys, values } = v else { fail odd }
     let out: Vec<(str, ichor.scene.Tuned)> = []
     for i in 0..keys.len() {
         let t = ichor.scene.Tuned {}
         if values[i].get_view("rough") is .Some(x) { t.rough = (x.as_f64() ?? 0.0).to_f32() }
         if values[i].get_view("shine") is .Some(x) { t.shine = (x.as_f64() ?? 1.0).to_f32() }
         if values[i].get_view("bright") is .Some(x) { t.bright = (x.as_f64() ?? 1.0).to_f32() }
+        if values[i].get_view("fabric") is .Some(x) { t.fabric = .Some(fabric_named(x.as_str() ?? "")?) }
         out.push((keys[i].clone(), fitted(t)))
     }
-    .Some(out)
+    out
 }
 
 /// The text of such a file, with a line for each material.
@@ -42,6 +62,7 @@ priv fn tuned_text(all: [(str, ichor.scene.Tuned)]) -> str {
         if t.rough != 0.0 { j.field_f64("rough", round_to(t.rough.to_f64(), 1000.0)) }
         if t.shine != 1.0 { j.field_f64("shine", round_to(t.shine.to_f64(), 1000.0)) }
         if t.bright != 1.0 { j.field_f64("bright", round_to(t.bright.to_f64(), 1000.0)) }
+        if t.fabric is .Some(f) { j.field_str("fabric", fabric_name(f)) }
         j.end_object()
         lines.push("  ${std.json.encode(name)}: ${j.finish()}")
     }
@@ -58,11 +79,21 @@ priv fn Session.apply_tuned(mut s: Session) needs { ichor.gpu.Gpu } fails { icho
     let changes: Vec<(u64, ichor.scene.Tuned)> = []
     let names = s.r.world.names.materials
     for (name, t) in s.tuned { for i in 0..names.len() { if names[i] == name { changes.push((i, t)) } } }
+    if s.plays.len() > 0 && !s.r.world.has_threads_for(changes) { s.plays[0].outworn = true }
     s.r.change_materials(changes)?
     s.stale = true
 }
 
 priv fn Session.tuned_path(s: Session) -> Option<str> { if s.plays.len() == 0 { .None } else { .Some(std.path.join(s.plays[0].folders.game, TUNED_FILE)) } }
+
+/// Gives the materials of a scene that does not show yet what the file of the game has for them. What is wrong with the file is told once it shows.
+fn dress(mut s: ichor.scene.Scene, folders: ichor.game.Folders) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = std.path.join(folders.game, TUNED_FILE)
+    if !std.sys.Fs.exists(path)? { return }
+    let .Some(all) = (try tuned_in(std.sys.Fs.read_text(path) ?? "")).ok() else { return }
+    for (name, t) in all { for i in 0..s.materials.len() { if s.material_names[i] == name { s.materials[i].tuned = t } } }
+    s.tunes = !folders.packed && all.any(|x| x.1.fabric is .Some(_))
+}
 
 /// Reads the file of the game, when it is another one than last time or the scene is new.
 fn Session.read_tuned(mut s: Session, fresh: bool) needs { ichor.gpu.Gpu, std.sys.Fs } fails { std.sys.IoError, ichor.gpu.GpuError } {
@@ -71,13 +102,15 @@ fn Session.read_tuned(mut s: Session, fresh: bool) needs { ichor.gpu.Gpu, std.sy
     let stamp = if there { std.sys.Fs.stat(path)?.modified.ns } else { 0 }
     if !fresh && stamp == s.tuned_stamp { return }
     s.tuned_stamp = stamp
-    let all: Option<Vec<(str, ichor.scene.Tuned)>> = if there { tuned_in(std.sys.Fs.read_text(path) ?? "") } else { .Some([]) }
-    if all is .None {
-        s.plays[0].tells.push(Refused { why: "$TUNED_FILE can't be read", example: "{ \"alley_floor\": { \"rough\": 0.1, \"shine\": 1.2 } }" }.answer())
-        return
+    let all: Vec<(str, ichor.scene.Tuned)> = []
+    if there {
+        try { all = tuned_in(std.sys.Fs.read_text(path) ?? "")? } catch { Refused { why, valid, example } => {
+            s.plays[0].tells.push(Refused { why: "$TUNED_FILE: $why", valid, example }.answer())
+            return
+        } }
     }
     let had = s.tuned.len()
-    s.tuned = all ?? []
+    s.tuned = all
     if had + s.tuned.len() > 0 { s.apply_tuned()? }
 }
 
@@ -108,6 +141,7 @@ priv fn put_tuned(mut j: std.json.Writer, name: str, t: ichor.scene.Tuned) {
     j.field_f64("rough", round_to(t.rough.to_f64(), 1000.0))
     j.field_f64("shine", round_to(t.shine.to_f64(), 1000.0))
     j.field_f64("bright", round_to(t.bright.to_f64(), 1000.0))
+    if t.fabric is .Some(f) { j.field_str("fabric", fabric_name(f)) }
 }
 
 /// The command.
@@ -128,7 +162,8 @@ fn Session.material(mut s: Session, w: Words, mut j: std.json.Writer) needs { ic
         name = s.material_at(x, y)? ?? fail Refused { why: "there is only sky or a copy of something small at this point. A name works everywhere", example: "find name=brick" }
     }
     let t = s.tuned_of(name)
-    let to = ichor.scene.Tuned { rough: w.number("rough", t.rough)?, shine: w.number("shine", t.shine)?, bright: w.number("bright", t.bright)? }
+    let to = ichor.scene.Tuned { rough: w.number("rough", t.rough)?, shine: w.number("shine", t.shine)?, bright: w.number("bright", t.bright)?, fabric: t.fabric }
+    if w.text("fabric") is .Some(f) { to.fabric = if f == "as_made" { .None } else { .Some(fabric_named(f)?) } }
     if fitted(to) != t {
         s.tune(name, to)?
         s.r.forget()
@@ -162,12 +197,13 @@ fn Session.show_tuning(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, s
                 "left" => { t.shine -= FACTOR_STEP }
                 "=" => { t.bright += FACTOR_STEP }
                 "-" => { t.bright -= FACTOR_STEP }
+                "f" => { t.fabric = next_fabric(t.fabric) }
                 _ => { t = ichor.scene.Tuned {} }
             }
         }
         if keys.len() > 0 { s.tune(name, t)? }
         t = fitted(t)
-        line = "$name · ↑↓ roughness ${if t.rough > 0.0 { "+" } else { "" }}${round_to(t.rough.to_f64(), 100.0)} · ←→ shine ${round_to(t.shine.to_f64(), 100.0)} · −+ brightness ${round_to(t.bright.to_f64(), 100.0)}"
+        line = "$name · ↑↓ roughness ${if t.rough > 0.0 { "+" } else { "" }}${round_to(t.rough.to_f64(), 100.0)} · ←→ shine ${round_to(t.shine.to_f64(), 100.0)} · −+ brightness ${round_to(t.bright.to_f64(), 100.0)} · F fabric ${if t.fabric is .Some(f) { fabric_name(f) } else { "as made" }}"
     }
     if line != s.tuning_line || s.tuning_frames % TELL_FRAMES == 0 { s.tell_line(line)? }
     s.tuning_line = line
@@ -186,9 +222,12 @@ fn Session.turn_tuning(mut s: Session) needs { ichor.script.Js, std.sys.Fs } fai
 }
 
 test "what is changed of materials is read as it was written" {
-    let all: Vec<(str, ichor.scene.Tuned)> = [("a \"wall\"", ichor.scene.Tuned { rough: -0.15 }), ("floor", ichor.scene.Tuned { rough: 0.1, shine: 1.2, bright: 1.4 })]
+    let all: Vec<(str, ichor.scene.Tuned)> = [("a \"wall\"", ichor.scene.Tuned { rough: -0.15 }), ("floor", ichor.scene.Tuned { rough: 0.1, shine: 1.2, bright: 1.4, fabric: .Some(8) })]
     let text = tuned_text(all)
-    assert text == "{\n  \"a \\\"wall\\\"\": {\"rough\":-0.15},\n  \"floor\": {\"rough\":0.1,\"shine\":1.2,\"bright\":1.4}\n}\n"
-    assert tuned_in(text) == .Some(all)
-    assert tuned_in("{}") == .Some([]) && tuned_in("oops") is .None
+    assert text == "{\n  \"a \\\"wall\\\"\": {\"rough\":-0.15},\n  \"floor\": {\"rough\":0.1,\"shine\":1.2,\"bright\":1.4,\"fabric\":\"wool\"}\n}\n"
+    assert tuned_in(text)? == all
+    assert tuned_in("{}")? == [] && (try tuned_in("oops")).is_err()
+    assert tuned_in("{\"hat\":{\"fabric\":\"none\"}}")? == [("hat", ichor.scene.Tuned { fabric: .Some(0) })]
+    let valid = try { let _ = tuned_in("{\"hat\":{\"fabric\":\"tin\"}}")?; [] } catch { Refused { valid, .. } => valid }
+    assert valid.contains("none") && valid.contains("wool")
 }
