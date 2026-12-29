@@ -507,6 +507,9 @@ const calls: Record<string, (text: string) => unknown> = {
     return told
   },
 
+  /** Shows a line from the engine for some seconds, or takes it away when it is empty. */
+  engine_note(line: string) { screens?.note(line); return undefined },
+
   /** Plays one test from the start of its place, or without a name one second of a place that no test is about, to find rules that fail. */
   engine_test(text: string) {
     const { name, seed } = JSON.parse(text) as { name?: string; seed?: number }

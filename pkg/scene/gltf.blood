@@ -238,6 +238,7 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
         out.roughness = p.roughness.to_f32()
         out.base_texture = use_texture(mut s, g, pictures, p.base_texture, true)
         out.specular_texture = use_texture(mut s, g, pictures, p.texture, false)
+        if out.specular_texture != NO_TEXTURE { s.textures[out.specular_texture.to_u64()].rough = true }
     }
     // Varnish this rough shows no images. On what is no metal it is the same as a plain surface as rough as the varnish.
     if out.coat > 0.0 && out.coat_roughness >= DULL_VARNISH && !spec_gloss && out.specular.x == 0.0 {

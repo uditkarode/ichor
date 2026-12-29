@@ -23,7 +23,7 @@ fn number_of(start: u64, words: [u32]) -> u64 {
 /// What tells a picture from all others, and from itself after its file was written again.
 priv fn picture_key(f: ichor.scene.TextureFile, limit: u32) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let at = std.sys.Fs.stat(f.path)?
-    "${f.path} ${f.srgb} ${f.normals} ${f.at} $limit ${at.len} ${at.modified}"
+    "${f.path} ${f.srgb} ${f.normals} ${f.rough} ${f.at} $limit ${at.len} ${at.modified}"
 }
 
 /// The number of a mesh in its own space.

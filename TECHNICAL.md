@@ -166,6 +166,8 @@ If something looks wrong while you play, press `m` at that moment, and then tell
 
 If a game is slow, press `F3` while you play. Ichor then writes a file that tells how long each step of a frame takes and how much memory it uses. It is in the folder `out/stats` of the game.
 
+To change how a material looks, press `F4` while you play and look at it. Its name shows at the top. The up and down arrows change how rough it is, left and right how much it shines, and `-` and `=` how bright it is. Backspace undoes all of that, and `F4` closes the line. Ichor saves the changes in the file `materials.json` of the game. A packed game uses them too, but it has no `F4`.
+
 On a computer with little graphics memory, like many laptops, games start with smaller textures and simpler light. You can change this in the settings under "Detail", or start the game with `detail=high` or `detail=low`.
 
 ### What a game can have

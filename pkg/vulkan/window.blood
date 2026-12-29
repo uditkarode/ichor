@@ -26,6 +26,7 @@ priv fn key_name(code: u64) -> str {
         42 | 54 => "shift"
         57 => "space"
         61 => "f3"
+        62 => "f4"
         _ => if code >= 2 && code - 2 < KEYS.len() { KEYS[code - 2..code - 1].clone() } else { "?" }
     }
 }
@@ -103,7 +104,7 @@ test "a picture keeps its shape in a window" {
 
 test "keys have the names of their places" {
     assert key_name(17) == "w" && key_name(33) == "f" && key_name(12) == "-" && key_name(43) == "\\" && key_name(53) == "/"
-    assert key_name(1) == "escape" && key_name(54) == "shift" && key_name(97) == "ctrl" && key_name(57) == "space" && key_name(61) == "f3" && key_name(87) == "?"
+    assert key_name(1) == "escape" && key_name(54) == "shift" && key_name(97) == "ctrl" && key_name(57) == "space" && key_name(61) == "f3" && key_name(62) == "f4" && key_name(87) == "?"
 }
 
 /// Takes on the size that the desktop asked for, or one pixel of the picture to one of the screen.

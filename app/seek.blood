@@ -19,9 +19,8 @@ priv fn Session.thing_of(s: Session, instance: u64) -> Option<u64> {
     if instance < first { .None } else { s.motion.body_of(instance - first) }
 }
 
-/// What is at a point of the picture.
-fn Session.pick(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
-    s.refresh()?
+/// The pixel of the display that a command's x and y are at, or the one in the middle.
+fn Session.pixel_in(s: Session, w: Words) -> (f32, f32) fails { Refused } {
     let scale = s.scale_of(w)?
     let width = s.r.settings.width.to_f32()
     let height = s.r.settings.height.to_f32()
@@ -30,7 +29,14 @@ fn Session.pick(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.
     if x < 0.0 || y < 0.0 || x * scale >= width || y * scale >= height {
         fail Refused { why: "the picture goes from 0 to ${(width / scale).to_u64()} in x and from 0 to ${(height / scale).to_u64()} in y" }
     }
-    let f = s.r.pick((x + 0.5) * scale, (y + 0.5) * scale)?
+    ((x + 0.5) * scale, (y + 0.5) * scale)
+}
+
+/// What is at a point of the picture.
+fn Session.pick(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
+    s.refresh()?
+    let (x, y) = s.pixel_in(w)?
+    let f = s.r.pick(x, y)?
     let names = s.r.world.names
     if f.pane is .Some(p) { j.field_str("through_glass", if p < names.material.len() { names.materials[names.material[p].to_u64()] } else { "glass" }) }
     if f.distance < 0.0 {

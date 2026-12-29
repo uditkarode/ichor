@@ -25,6 +25,7 @@ priv fn key_name(code: u16) -> str {
         49 => "space"
         53 => "escape"
         99 => "f3"
+        118 => "f4"
         _ => {
             let at = code.to_u64()
             if at < LETTERS.len() { LETTERS[at..at + 1].clone() } else { "?" }

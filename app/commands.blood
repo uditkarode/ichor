@@ -151,6 +151,11 @@ pub fn commands() -> Vec<Command> { [
         needed(text("name", "the word, in small or large letters")), num("count", "how many at most, 10 by default")
         num("wide", "the width of the picture that places in it are for, when it was saved smaller than the display")
     ])
+    takes(cmd("material", "tells or changes how rough and bright a material is and how much it mirrors: the one of that name, or the one at a point of the picture. A game keeps it in its file materials.json", "material alley_floor rough=-0.1 shine=1.2", [
+        num("rough", "added to its roughness, from -1 to 1, where 0 is as it was made"), num("shine", "how much it mirrors beside how it was made, from 0 to 10. Metal stays as it is"), num("bright", "a factor for its color, from 0 to 10")
+        num("x", "pixels from the left, the middle by default"), num("y", "pixels from the top, the middle by default")
+        num("wide", "the width of the picture that x and y come from, when it was saved smaller than the display")
+    ]), text("name", "the material, as pick and find tell it"), false)
     cmd("step", "draws frames one by one", "step frames=30", [num("frames", "how many, 1 by default"), num("seconds", "of world time for each, 1/60 by default")])
     cmd("wait", "lets the world run on for some seconds of its own time", "wait seconds=2", [num("seconds", "how long, 1 by default")])
     cmd("play", "lets time run by itself, also without a window", "play", [])

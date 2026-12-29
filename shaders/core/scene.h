@@ -109,18 +109,19 @@ float3 leaf_place(FRAME, Instance i, uint instance, uint3 v, float2 bary) {
     return p * length(float3(i.x)) + dice4(hash1(instance)).xyz * 97.0f;
 }
 
-// The slope of threads, or of pores where `cloth` is zero, for a pixel `wide` meters wide. They belong to a place on a person
+float pores_seen(float wide) { return saturate(1.5f - wide * PORES * 0.8f); }
+// The slope of threads, or of pores and creases where `cloth` is zero, for a pixel `wide` meters wide. They belong to a place on a person
 // in the pose in which they were modeled, and move with it. `shade` is how much light the threads there reflect, and `seen`
 // how much of the relief is large enough for the pixel.
 float3 fine_slope(FRAME, uint3 v, float2 bary, float3 e1, float3 e2, uint cloth, float wide, OUT(float) shade, OUT(float) seen) {
-    seen = cloth == 0u ? saturate(1.5f - wide * PORES * 0.8f) : saturate(1.6f - wide * (cloth == JERSEY ? 2.6f : 1.1f) / thread_width(cloth));
+    seen = cloth == 0u ? saturate(1.5f - wide * CREASES * 0.8f) : saturate(1.6f - wide * (cloth == JERSEY ? 2.6f : 1.1f) / thread_width(cloth));
     shade = 1.0f;
     float flecks = cloth == 0u ? 0.0f : shown(0.004f, wide);
     if (seen + flecks <= 0.0f) return float3(0.0f);
     if (v.x >= F.first_bent) v = uint3(F.bent[v.x - F.first_bent].from_, F.bent[v.y - F.first_bent].from_, F.bent[v.z - F.first_bent].from_);
     float3 p = F.positions[v.x], r1 = float3(F.positions[v.y]) - p, r2 = float3(F.positions[v.z]) - p, slope;
     p += r1 * bary.x + r2 * bary.y;
-    if (cloth == 0u) slope = pores(p * PORES) * PORE_SLOPE;
+    if (cloth == 0u) slope = pores(p * PORES) * (PORE_SLOPE * pores_seen(wide)) + creases(p * CREASES) * (CREASE_SLOPE * seen);
     else {
         // Cloth is cut so that its threads run along the body and, always the same way, around it.
         float3 n = cross(r1, r2);
@@ -137,7 +138,7 @@ float3 fine_slope(FRAME, uint3 v, float2 bary, float3 e1, float3 e2, uint cloth,
         shade *= 1.0f + flecks * (0.16f * (a.x - 0.5f) + 0.1f * (b.x - 0.5f));
     }
     // The same mix of the triangle's edges as it is now.
-    float a = dot(r1, r1), b = dot(r1, r2), c = dot(r2, r2), x = dot(slope, r1), y = dot(slope, r2), k = seen / max(a * c - b * b, 1e-20f);
+    float a = dot(r1, r1), b = dot(r1, r2), c = dot(r2, r2), x = dot(slope, r1), y = dot(slope, r2), k = (cloth == 0u ? 1.0f : seen) / max(a * c - b * b, 1e-20f);
     return e1 * ((x * c - y * b) * k) + e2 * ((y * a - x * b) * k);
 }
 
@@ -263,6 +264,10 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         if (F.land_map != NO_TEXTURE) land_by_water(F, s.p, base, rough, s.f0);
         s.diffuse = base;
     }
+    // What someone changed by eye. Eyes stay as wet as they are, and metal mirrors as much as before.
+    s.diffuse = min(s.diffuse * m.bright, max(s.diffuse, float3(0.9f)));
+    rough = saturate(rough + m.rougher * (1.0f - wet));
+    if (m.shine != 1.0f) s.f0 = min(s.f0 * mix(m.shine, 1.0f, (m.flags & MATERIAL_METAL_ROUGH) != 0u && !ground ? spec.x : 0.0f), float3(1.0f));
 
     bool matte = is_worn(m) ? skin < 0.5f : (m.flags & (MATERIAL_PERSON | MATERIAL_FOLIAGE | MATERIAL_HAIR)) == 0u;
     s.relief = 0.0f;
@@ -294,7 +299,8 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         n = normalize(n + fine_slope(F, v, h.bary, e1, e2, cloth, s.wide, shade, seen));
         s.diffuse *= shade;
         // What is too small for the pixel makes the surface rougher.
-        rough = sqrt(sqrt(sq(sq(rough)) + sq(skin > 0.5f ? PORE_SLOPE * 0.16f : 0.2f) * (1.0f - seen)));
+        float lost = skin > 0.5f ? sq(PORE_SLOPE * 0.1f) * (1.0f - pores_seen(s.wide)) + sq(CREASE_SLOPE * 0.4f) * (1.0f - seen) : 0.04f * (1.0f - seen);
+        rough = sqrt(sqrt(sq(sq(rough)) + lost));
     }
     s.coat = m.coat;
     s.coat_roughness = m.coat_roughness;

@@ -99,7 +99,7 @@ priv fn stamp_in(move folders: Vec<str>, but: str) -> u64 needs { std.sys.Fs } f
         let entries = std.sys.Fs.list(at)?
         entries.sort_by { a, b => a.name.cmp(b.name) }
         for e in entries {
-            if e.name.starts_with(".") || e.name == "out" || (but != "" && e.name.ends_with(but)) { continue }
+            if e.name.starts_with(".") || e.name == "out" || e.name == TUNED_FILE || (but != "" && e.name.ends_with(but)) { continue }
             let path = std.path.join(at, e.name)
             if e.kind is .Dir {
                 folders.push(path)
@@ -182,6 +182,7 @@ fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<s
         session.player.on = true
         session.give_body(bodied)?
         session.plays[0].keeping = Keeping.read(folders, session.r.settings.upscale, ichor.gpu.Gpu.info(session.r.dev).uses.contains("dlss5"), screen)?
+        session.read_tuned(true)?
         session.begin_play("{\"seed\":1}")?
         session
     } catch {
@@ -230,6 +231,7 @@ priv fn Session.show_place(mut s: Session, move made: Made, place: str) needs { 
     s.plays[0].drawn = stamp_of_drawn(s.plays[0].folders)?
     s.plays[0].scene_look = look_in(settings_)
     for x in settings_ { s.put(x.0, x.1) }
+    s.read_tuned(true)?
     s.give_body(bodied)?
     s.stale = true
 }
@@ -676,6 +678,7 @@ priv fn Session.take_look(mut s: Session, text: str) { for c in ichor.light.chan
 pub fn Session.follow_files(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, ichor.gpu.GpuError } {
     if s.plays.len() == 0 || s.plays[0].folders.packed || std.perf.now_ns() - s.plays[0].looked < LOOKS_AGAIN { return }
     s.plays[0].looked = std.perf.now_ns()
+    s.read_tuned(false)?
     let stamp = stamp_of(s.plays[0].folders)?
     if stamp == s.plays[0].stamp { return }
     s.plays[0].stamp = stamp

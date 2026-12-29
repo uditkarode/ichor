@@ -92,8 +92,13 @@ priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool, mut focused: 
     for i in ichor.gpu.Screen.input(w) {
         match i {
             .Key { name, down } if name == STATS_KEY => { s.asks_stats = s.asks_stats || down }
+            .Key { name, down } if name == TUNE_KEY && s.plays.len() > 0 && !s.plays[0].folders.packed => { if down { s.turns_tuning = !s.turns_tuning } }
             .Key { name, down } if s.plays.len() > 0 => {
                 s.stale = true
+                if s.tunes && !s.plays[0].mouse_free && TUNE_KEYS.any(|k| k == name) {
+                    if down { s.tuning_keys.push(name.clone()) }
+                    continue
+                }
                 // The keys belong to the screens of the game first.
                 if down { s.plays[0].raw.push(name.clone()) }
                 let counts = s.plays[0].keeping.counts_as(name)
@@ -188,6 +193,8 @@ pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool
             for line in std.mem.replace(mut s.plays[0].tells, []) { std.sys.Stdio.write_out("$line\n")? }
         }
         if std.mem.replace(mut s.asks_stats, false) { s.keep_stats()? }
+        if std.mem.replace(mut s.turns_tuning, false) { s.turn_tuning()? }
+        s.show_tuning()?
         if s.playing && window is .Some(_) { s.r.wait_turn()? }
         if window is .Some(w) { grabbed = follow(mut s, w, grabbed, mut focused)? }
         let shown = if window is .Some(w) { ichor.gpu.Screen.is_shown(w) } else { false }

@@ -57,6 +57,8 @@ struct Material {
     float coat, coat_roughness;
     // The share of it that dust covers where it faces up.
     float dust;
+    // What someone changed by eye: see `Tuned` in `pkg/scene/scene.blood`.
+    float rougher, shine, bright;
 };
 
 struct Light {

@@ -342,7 +342,7 @@ export class Screens {
   }
 
   /** Shows a line at the top of the picture for a while. */
-  note(line: string): void { this.line = line; this.left = NOTED; this.stale = true }
+  note(line: string): void { this.line = line; this.left = line ? NOTED : 0; this.stale = true }
 
   /** The picture of the screens, with the mouse when it is free. */
   picture(free: boolean): number[] {

@@ -35,6 +35,12 @@ priv fn levels_of(width: u32, height: u32, limit: u32) -> Vec<Mip> {
 /// The most pixels that a picture can have: 8192x8192, for walls and ground that are one picture.
 priv const MOST_PIXELS: u64 = 67_108_864
 
+/// Pictures of roughness get half their size in the memory of the graphics card, unless they are no larger than this.
+priv const ROUGH_LEAST: u32 = 1024
+
+/// The most pixels that a picture of this size keeps where others may have `limit`.
+fn limit_of(file: ichor.scene.TextureFile, width: u32, height: u32, limit: u32) -> u32 { if file.rough { std.num.min(limit, std.num.max(std.num.max(width, height) / 2, ROUGH_LEAST)) } else { limit } }
+
 /// Loads a picture without the mips above `limit` pixels.
 fn load_picture(dev: ichor.gpu.Device, packer: Packer, file: ichor.scene.TextureFile, limit: u32) -> ichor.gpu.Texture needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, ichor.scene.BadFile } {
     let bytes = if file.size == 0 { std.sys.Fs.read(file.path)? } else {
@@ -43,7 +49,7 @@ fn load_picture(dev: ichor.gpu.Device, packer: Packer, file: ichor.scene.Texture
         std.sys.Fs.read_exact_at(fd, file.at, file.size)?
     }
     let picture = try { image.decode(bytes, image.Caps { max_pixels: MOST_PIXELS })? } catch { _ => fail ichor.scene.BadFile { path: file.path.clone(), why: "it is no picture that can be read" } }
-    pack(dev, packer, picture, file, limit)?
+    pack(dev, packer, picture, file, limit_of(file, picture.w, picture.h, limit))?
 }
 
 priv fn pack(dev: ichor.gpu.Device, packer: Packer, picture: image.Image, file: ichor.scene.TextureFile, limit: u32) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
@@ -86,4 +92,10 @@ test "mips follow each other, and those above the limit get no blocks" {
     assert [(x.width, x.height) for x in l] == [(20, 8), (10, 4), (5, 2), (2, 1), (1, 1)]
     assert [x.texel for x in l] == [0, 160, 200, 210, 212]
     assert [x.block for x in l] == [0, 0, 3, 5, 6]
+}
+
+test "pictures of roughness keep half their size, and small ones all of it" {
+    let f = ichor.scene.TextureFile { path: "", srgb: false, rough: true }
+    assert limit_of(f, 8192, 4096, 16384) == 4096 && limit_of(f, 2048, 2048, 512) == 512 && limit_of(f, 1024, 512, 16384) == 1024 && limit_of(f, 256, 256, 16384) == 1024
+    assert limit_of(ichor.scene.TextureFile { path: "", srgb: false }, 8192, 4096, 16384) == 16384
 }

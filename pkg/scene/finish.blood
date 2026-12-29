@@ -204,7 +204,7 @@ pub fn Scene.add_finish(mut s: Scene, f: Finish, floor: bool) -> Coating needs {
         } }
         // The picture of the shine says that all of it is metal, or that none of it is.
         if k.shines && metal == k.metal { if k.picture("shine") is .Some(path) {
-            m.specular_texture = s.add_texture(TextureFile { path, srgb: false })
+            m.specular_texture = s.add_texture(TextureFile { path, srgb: false, rough: true })
             m.roughness = rough / k.rough
         } }
     }

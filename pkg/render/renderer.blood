@@ -2172,6 +2172,12 @@ pub fn Renderer.all_sources(r: Renderer, language: str) -> Vec<str> needs { std.
     [shader_source(r.shaders, "$language/all.$language", b.declaration())?, shader_source(r.shaders, "$language/matrices.$language", b.declaration())?, bake_source(r.shaders, language)?]
 }
 
+/// Changes materials by their numbers in `Names.materials`. All others get back what they came with.
+pub fn Renderer.change_materials(mut r: Renderer, changes: [(u64, ichor.scene.Tuned)]) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    r.land(0)?
+    r.world.change_materials(r.dev, changes)?
+}
+
 /// Shows another scene from the next frame on, seen from where the camera is. This is quick for one that has most of its pictures
 /// and of what stands still from the scene before, which goes on when the new one can't be loaded.
 pub fn Renderer.change_scene(mut r: Renderer, move s: ichor.scene.Scene) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {

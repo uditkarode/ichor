@@ -7,7 +7,7 @@ This folder is a whole game. The engine reads it, and you write it: strict TypeS
 3. Write what the human asked for into `brief.md`, in their words, and below it what you decided since.
 4. Change files, then run `ichor try`. It takes seconds. It checks the types, whether things fit where they go, and plays all tests. Each mistake has its line and what would be right. A test has 20 seconds, so begin it near to what it checks, or give it `timeout: 60`.
 5. `ichor plan` draws the place from above with the names of all things, in a second. Look at it after each change of a place.
-6. Look at the game. `ichor serve size=1280x720` runs it without a window, so start it in the background. Then `ichor do shot out=out/now.png` takes a picture, `ichor do put SPOT` moves the player, and `ichor do replay TEST pictures=6 strip=1` shows a test. It reads changed files again by itself.
+6. Look at the game. `ichor serve size=1280x720` runs it without a window, so start it in the background. Then `ichor do shot out=out/now.png` takes a picture, `ichor do put SPOT` moves the player, and `ichor do replay TEST pictures=6 strip=1` shows a test. It reads changed files again by itself. If something looks too shiny, too dull or too dark, `ichor do material x=640 y=360 rough=0.1 shine=0.8 bright=1.2` changes the material at that point of the picture and keeps it in `materials.json`.
 7. `ichor bots` lets many players play and tells where they got stuck.
 8. `ichor done "SENTENCE"` checks once more and writes down what works now.
 

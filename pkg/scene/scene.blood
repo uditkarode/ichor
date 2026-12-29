@@ -74,7 +74,12 @@ pub const BEAM_SHIFT: u32 = 20
     pub coat_roughness: f32 = 0.0
     /// The share of it that dust covers where it faces up.
     pub dust: f32 = 0.0
+    pub tuned: Tuned = Tuned {}
 }
+
+/// What someone changed of a material by eye: what is added to its roughness, after its pictures, and factors for what it mirrors
+/// where it is no metal, and for its color.
+@derive(Copy, Eq, Show) pub struct Tuned { pub rough: f32 = 0.0, pub shine: f32 = 1.0, pub bright: f32 = 1.0 }
 
 /// What the clothes and the hair of a person are dyed with: factors for each color up to 4, and how much of their own color
 /// clothes keep.
@@ -112,6 +117,8 @@ pub struct TextureFile {
     pub size: u64 = 0
     /// Whether it holds the directions that a surface faces.
     pub normals: bool = false
+    /// Whether it holds how rough a surface is and whether it is metal, for which half the size is enough.
+    pub rough: bool = false
     /// Its color on average as shares of light, once `Scene.find_colors` has read it.
     pub mean: Option<math.Vec3> = .None
 }

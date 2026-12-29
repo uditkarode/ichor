@@ -279,6 +279,8 @@ priv fn pack_game(args: [str]) -> str needs { std.os.Libc, ichor.script.Js, icho
     let own_words = ""
     let words_at = std.path.join(folders.game, "credits.txt")
     if std.sys.Fs.exists(words_at)? { own_words = "${std.sys.Fs.read_text(words_at)?.trim()}\n" }
+    let tuned = std.path.join(folders.game, TUNED_FILE)
+    if std.sys.Fs.exists(tuned)? { cargo.add(tuned, "scene") }
     let assets = std.path.join(folders.game, "assets")
     if std.sys.Fs.exists(assets)? { for e in std.sys.Fs.list(assets)? {
         let path = std.path.join(assets, e.name)
