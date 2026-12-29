@@ -1,0 +1,122 @@
+# Builds the engine for Linux and Windows, packs a game for both, and puts the zip files into a new release.
+# Run it by hand from the Actions tab.
+name: Release a game
+run-name: Release ${{ inputs.game }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      game:
+        description: The name of the game's folder in games, such as still
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  GAME: ${{ inputs.game }}
+  # Some packages are compiled, for which uv's own Python has all that it takes.
+  UV_PYTHON_PREFERENCE: only-managed
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Look for the game
+        run: |
+          case $GAME in *[!A-Za-z0-9_-]*) echo "::error::\"$GAME\" is not the name of a folder in games"; exit 1 ;; esac
+          [ -f "games/$GAME/game.ts" ] || { echo "::error::There is no game in games/$GAME. There are: $(ls games | tr '\n' ' ')"; exit 1; }
+
+      - name: Make room on the disk
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      # The libraries are for Blender, MediaPipe and Open3D, which make the models of some games.
+      - name: Install the tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy clang zip libegl1 libgl1 libgles2 libglib2.0-0t64 libgomp1 libice6 libsm6 libusb-1.0-0 libx11-6 libxext6 libxfixes3 libxi6 libxkbcommon0 libxrender1 libxxf86vm1
+          get() {
+            mkdir -p "$HOME/tools/$1"
+            curl -fsSL -o "$HOME/tools/$1.archive" "$2"
+            echo "$3  $HOME/tools/$1.archive" | sha256sum -c -
+            tar -xf "$HOME/tools/$1.archive" -C "$HOME/tools/$1" --strip-components "$4"
+            rm "$HOME/tools/$1.archive"
+          }
+          get blood https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6 0 &
+          get slang https://github.com/shader-slang/slang/releases/download/v2026.24.2/slang-2026.24.2-linux-x86_64.tar.gz 3f44ec49175057f46ec4391d632c0ee32088e44c84b621694f744684cf39bafc 0 &
+          get mingw https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz 7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be 1 &
+          get uv https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz 5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9 1 &
+          sh tools/fetch_tsrs.sh &
+          for job in $(jobs -p); do wait "$job"; done
+          printf '%s\n' "$HOME/tools/blood" "$HOME/tools/slang/bin" "$HOME/tools/uv" >> "$GITHUB_PATH"
+
+      - name: Build the engine
+        run: |
+          blood build ichor.main --release -o build/ichor
+          MINGW=$HOME/tools/mingw sh tools/windows/build.sh
+
+      - name: Look for models from an earlier run
+        id: models
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            assets/*
+            !assets/cache
+            games/${{ inputs.game }}/assets
+          key: models-${{ inputs.game }}-${{ hashFiles('tools/*.py', 'tools/*.sh', 'tools/*.json', 'games/*/fetch.sh') }}
+
+      # The list of files comes from here because GitHub answers few questions without a token.
+      - name: Download and make the models
+        if: steps.models.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p assets/cache/rocketbox
+          gh api 'repos/microsoft/Microsoft-Rocketbox/git/trees/master?recursive=1' > assets/cache/rocketbox/tree.json
+          for x in people props materials nature; do uv run -q "tools/$x.py"; done
+          if [ -f "games/$GAME/fetch.sh" ]; then sh "games/$GAME/fetch.sh"; fi
+
+      - name: Keep the models for the next run
+        if: steps.models.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            assets/*
+            !assets/cache
+            games/${{ inputs.game }}/assets
+          key: ${{ steps.models.outputs.cache-primary-key }}
+
+      # Files of the repository that came with the models may be older than this commit.
+      - name: Pack the game
+        run: |
+          rm -rf assets/cache
+          git checkout -q -- assets games
+          mkdir -p out/release
+          for system in linux windows; do
+            ./build/ichor pack "game=games/$GAME" "for=$system" "out=$PWD/out/pack" | tee "out/$system.json"
+            mv out/pack/"$system"/*.zip "out/release/$GAME-$system.zip"
+          done
+          ls -l out/release
+
+      - name: Make the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title=$(basename "$(jq -r .folder out/linux.json)")
+          cat > out/notes.md <<END
+          **Windows:** unpack \`$GAME-windows.zip\` and open \`$title.exe\`. If Windows shows a warning, click "More info" and then "Run anyway".
+
+          **Linux:** unpack \`$GAME-linux.zip\` and open \`$title\`. It needs a Wayland desktop.
+
+          You need a graphics card with ray tracing.
+          END
+          gh release create "$GAME-$GITHUB_RUN_NUMBER" out/release/*.zip --target "$GITHUB_SHA" --title "$title" --notes-file out/notes.md

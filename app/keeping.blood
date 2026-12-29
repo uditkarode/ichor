@@ -37,6 +37,9 @@ pub struct Keeping {
     priv paints: bool = false
     /// What was chosen for the detail when the game was opened.
     priv detail: str = "auto"
+    /// The sizes of the picture that the settings offer, and what was chosen when the game was opened.
+    priv sizes: Vec<str> = []
+    priv resolution: str = "auto"
 }
 
 priv const FILE: str = "settings.json"
@@ -56,6 +59,42 @@ priv fn scale_of(choice: str) -> Option<f32> {
 fn opening_scale(f: ichor.game.Folders, usual: f32) -> f32 needs { std.sys.Fs } {
     let .Some(v) = (try std.json.Value.parse(settings_of(f))).ok() else { return usual }
     std.f32.max(scale_of(text_in(v, "upscaling")) ?? usual, usual)
+}
+
+/// Sizes of a picture that most screens can show, from the smallest.
+priv const SIZES: [(u32, u32); 4] = [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)]
+/// Those that fit on a screen, and last the size of the screen itself.
+priv fn sizes_for(screen: Option<(u32, u32)>) -> Vec<str> {
+    let out: Vec<str> = []
+    let most = screen ?? (u32.MAX, u32.MAX)
+    for x in SIZES { if x != most && x.0 <= most.0 && x.1 <= most.1 { out.push("${x.0}x${x.1}") } }
+    if screen is .Some(m) { out.push("${m.0}x${m.1}") }
+    out
+}
+
+test "the settings offer the sizes that fit on the screen" {
+    assert sizes_for(.None) == ["1280x720", "1920x1080", "2560x1440", "3840x2160"]
+    assert sizes_for(.Some((1920, 1080))) == ["1280x720", "1920x1080"]
+    assert sizes_for(.Some((2880, 1800))) == ["1280x720", "1920x1080", "2560x1440", "2880x1800"]
+    assert sizes_for(.Some((1366, 768))) == ["1280x720", "1366x768"]
+}
+
+priv fn resolution_of(f: ichor.game.Folders) -> str needs { std.sys.Fs } {
+    let .Some(v) = (try std.json.Value.parse(settings_of(f))).ok() else { return "auto" }
+    let choice = text_in(v, "resolution")
+    if choice == "" { "auto" } else { choice }
+}
+/// The size of the picture that someone chose, or none where the engine picks it.
+fn size_chosen(f: ichor.game.Folders) -> Option<(u32, u32)> needs { std.sys.Fs } { (try size_of(resolution_of(f))).ok() }
+
+/// Goes back to the size that the engine picks, since the graphics card can't open the game with the one that was chosen.
+fn forget_size(f: ichor.game.Folders) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic(std.path.join(f.user, FILE), std.bytes.of_str(without_size(settings_of(f), resolution_of(f))))?
+}
+priv fn without_size(settings: str, choice: str) -> str { settings.replace("\"resolution\":\"$choice\"", "\"resolution\":\"auto\"").clone() }
+
+test "a size that the graphics card can't do is forgotten, and the other settings stay" {
+    assert without_size("{\"volume\":0.5,\"resolution\":\"3840x2160\",\"detail\":\"low\"}", "3840x2160") == "{\"volume\":0.5,\"resolution\":\"auto\",\"detail\":\"low\"}"
 }
 
 /// The longest side of a picture on a surface, with little detail.
@@ -83,11 +122,13 @@ priv fn text_in(v: std.json.Value, name: str) -> str { if v.get_view(name) is .S
 priv fn share_in(v: std.json.Value, name: str) -> f32 { if v.get_view(name) is .Some(x) { (x.as_f64() ?? 1.0).to_f32() } else { 1.0 } }
 priv fn yes_in(v: std.json.Value, name: str) -> bool { if v.get_view(name) is .Some(x) { x.as_bool() ?? false } else { false } }
 
-fn Keeping.read(f: ichor.game.Folders, scale: f32, paints: bool) -> Keeping needs { std.sys.Fs } fails { std.sys.IoError } { Keeping { settings: settings_of(f), scale, paints, detail: detail_of(f) } }
+fn Keeping.read(f: ichor.game.Folders, scale: f32, paints: bool, screen: Option<(u32, u32)>) -> Keeping needs { std.sys.Fs } fails { std.sys.IoError } {
+    Keeping { settings: settings_of(f), scale, paints, detail: detail_of(f), sizes: sizes_for(screen), resolution: resolution_of(f) }
+}
 
 /// What the scripts get about whoever plays.
 fn Keeping.person(k: Keeping, f: ichor.game.Folders, upscaler: str) -> str needs { std.sys.Fs } {
-    "{\"upscaler\":\"$upscaler\",\"paints\":${k.paints},\"detail\":${std.json.encode(k.detail)},\"settings\":${k.settings},\"saves\":${std.json.encode(ichor.game.saved_games(f) ?? [])}}"
+    "{\"upscaler\":\"$upscaler\",\"paints\":${k.paints},\"detail\":${std.json.encode(k.detail)},\"sizes\":${std.json.encode(k.sizes)},\"resolution\":${std.json.encode(k.resolution)},\"settings\":${k.settings},\"saves\":${std.json.encode(ichor.game.saved_games(f) ?? [])}}"
 }
 
 /// What a key counts as for the game: another one, or an empty text for none.

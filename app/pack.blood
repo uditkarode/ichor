@@ -179,7 +179,7 @@ priv fn copy_some(from_: str, to: str, ends: [str]) -> u64 needs { std.sys.Fs } 
 priv fn own_system() -> str { if std.os.target() is .MacOs { "mac" } else if std.os.target() is .Windows { "windows" } else { "linux" } }
 
 /// Makes the package and tells about it.
-fn pack(args: [str]) -> str needs { std.os.Libc, ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Env, std.sys.Process } {
+fn pack(args: [str]) -> str needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Env, std.sys.Process } {
     try { pack_game(args)? } catch {
         Refused { why, valid, example } => Refused { why, valid, example }.answer()
         ichor.game.Wrong { json } => json
@@ -239,7 +239,18 @@ fn without_maker(files: [str], assets: str, words: str) -> Vec<str> {
     out
 }
 
-priv fn pack_game(args: [str]) -> str needs { std.os.Libc, ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Env, std.sys.Process } fails { Refused, ichor.game.Wrong, ichor.game.Broken, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
+/// What a line of a model says about who made it.
+fn credit_in(line: str) -> Option<str> {
+    let parts = line.split("credit: \"")
+    if parts.len() < 2 { return .None }
+    let (quote, slash) = (0x22u8, 0x5cu8)
+    let end: u64 = 0
+    while end < parts[1].len() && (parts[1].byte(end) != quote || (end > 0 && parts[1].byte(end - 1) == slash)) { end += 1 }
+    let text = parts[1][0..end].clone()
+    if text == "" || text.contains(HOLDS_PLACE) { .None } else { .Some("${text.replace("\\\"", "\"")}") }
+}
+
+priv fn pack_game(args: [str]) -> str needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Env, std.sys.Process } fails { Refused, ichor.game.Wrong, ichor.game.Broken, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
     let Order { system, folders, anyway, dlss, limit, tried } = order_of(args)?
     let engine = folders.engine.clone()
     // The program and what it loads besides, which other systems have in a folder of their own.
@@ -269,10 +280,7 @@ priv fn pack_game(args: [str]) -> str needs { std.os.Libc, ichor.gpu.Gpu, ichor.
         let path = std.path.join(assets, e.name)
         if e.name.ends_with(".png") { cargo.add(path, "pictures") }
         if !e.name.ends_with(".ts") { continue }
-        for l in std.sys.Fs.read_text(path)?.split("\n") { if l.trim().starts_with("credit:") {
-            let text = l.trim()["credit:".len()..].trim()
-            if text.len() > 3 && !text.contains(HOLDS_PLACE) { own_words.push("\n${e.name[0..e.name.len() - 3]}: ${text[1..text.len() - if text.ends_with(",") { 2u64 } else { 1 }]}\n") }
-        } }
+        for l in std.sys.Fs.read_text(path)?.split("\n") { if credit_in(l) is .Some(text) { own_words.push("\n${e.name[0..e.name.len() - 3]}: $text\n") } }
     } }
     if std.sys.Fs.exists(assets)? { for f in ichor.game.sound_files(assets)? { cargo.add(std.path.join(assets, f), "sounds") } }
     let fonts = std.path.join(assets, "fonts")
@@ -317,7 +325,7 @@ priv fn pack_game(args: [str]) -> str needs { std.os.Libc, ichor.gpu.Gpu, ichor.
     let _ = copy_some(std.path.join(engine, "shaders"), std.path.join(data, "shaders"), [".h", ".bin", if system == "mac" { ".metal" } else { ".slang" }])?
     let _ = copy_some(std.path.join(engine, "script/fonts"), std.path.join(data, "script/fonts"), [".ttf"])?
     if system != "mac" {
-        for f in shaders_for_cards(folders)? { copy_to(std.path.join(engine, "${ichor.vulkan.CACHE}/$f"), std.path.join(data, "${ichor.vulkan.CACHE}/$f"))? }
+        for f in shaders_for_cards()? { copy_to(std.path.join(engine, "${ichor.vulkan.CACHE}/$f"), std.path.join(data, "${ichor.vulkan.CACHE}/$f"))? }
     }
     let texts: Vec<(str, str)> = []
     for t in LICENSES { if t.2 == "" || t.2 == system || (t.2 == "scene" && cargo.inside.scenes.contains("assets/bistro/bistro.gltf")) || (t.2 == "people" && cargo.inside.figures.len() > 0) { texts.push((t.0.clone(), std.sys.Fs.read_text(std.path.join(engine, t.1))?)) } }
@@ -411,10 +419,16 @@ fn newer_than(when: i64, engine: str, folders: [str]) -> Option<str> needs { std
     .None
 }
 
-/// The compiled shaders for the cards of Windows and Linux, by their names in `ichor.vulkan.CACHE`. A small world tells what
-/// they are made of.
-priv fn shaders_for_cards(folders: ichor.game.Folders) -> Vec<str> needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Process } fails { ichor.gpu.GpuError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
-    let dev = ichor.gpu.Gpu.open(Set.new(), ichor.vulkan.CACHE)?
+/// The compiled shaders for the cards of Windows and Linux, by their names in `ichor.vulkan.CACHE`.
+priv fn shaders_for_cards() -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { ichor.gpu.GpuError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
+    let out = ichor.vulkan.compiled(ichor.vulkan.PLACE_INSTANCES)?
+    for x in provide { ichor.gpu.NoCard } { shader_sources()? } { out.append_move(ichor.vulkan.compiled(x)?) }
+    out
+}
+
+/// What these shaders are made of, which a small world tells.
+fn shader_sources() -> Vec<str> needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
+    let dev = ichor.gpu.Gpu.open(Set.new(), "")?
     defer ichor.gpu.Gpu.close(dev)
     let s = ichor.scene.Scene.new()
     let gray = s.add_material("floor", ichor.scene.Material { base: math.Vec3.splat(0.4) })
@@ -423,10 +437,7 @@ priv fn shaders_for_cards(folders: ichor.game.Folders) -> Vec<str> needs { ichor
     s.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
     let view_ = s.view
     let world = ichor.render.World.load(dev, move s, 64, "shaders")?
-    let r = ichor.render.Renderer.new(dev, move world, view_, ichor.render.Settings { width: 256, height: 144 }, "shaders")?
-    let out = ichor.vulkan.compiled(ichor.vulkan.PLACE_INSTANCES)?
-    for x in r.all_sources("slang")? { out.append_move(ichor.vulkan.compiled(x)?) }
-    out
+    ichor.render.Renderer.new(dev, move world, view_, ichor.render.Settings { width: 256, height: 144 }, "shaders")?.all_sources("slang")?
 }
 
 /// Puts NVIDIA's and Intel's networks into a package. Returns their licenses.
@@ -437,7 +448,7 @@ priv fn add_networks(system: str, built: str, data: str) -> Vec<(str, str)> need
     for x in [("dlss", "License of NVIDIA DLSS"), ("oidn", "License of Open Image Denoise")] {
         let from_ = std.path.join(built, "build/${x.0}")
         let license = std.path.join(from_, "LICENSE.txt")
-        if !std.sys.Fs.exists(license)? { fail Refused { why: "$license is missing. tools/fetch_${x.0}.sh fetches it for Linux with the files that it is for, and the README tells where the files for Windows come from" } }
+        if !std.sys.Fs.exists(license)? { fail Refused { why: "$license is missing. tools/fetch_${x.0}.sh fetches it for Linux with the files that it is for, and TECHNICAL.md tells where the files for Windows come from" } }
         let _ = copy_some(from_, std.path.join(data, "build/${x.0}"), ends)?
         out.push((x.1.clone(), std.sys.Fs.read_text(license)?))
         let more = std.path.join(from_, "third-party-programs.txt")

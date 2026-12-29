@@ -4,7 +4,7 @@
  */
 import { AUTO, list } from "./saves.js"
 import type { Listed } from "./saves.js"
-import { actionsOf, detailNow, DETAILS, GENERATIONS, hasPhotoLook, settings, upscalerName, UPSCALINGS } from "./settings.js"
+import { actionsOf, detailNow, DETAILS, GENERATIONS, hasPhotoLook, resolutionNow, resolutions, settings, upscalerName, UPSCALINGS } from "./settings.js"
 import type { Upscaling } from "./settings.js"
 import { nameOf, wordsIn } from "./words.js"
 import type { Words } from "./words.js"
@@ -187,6 +187,8 @@ function options(w: World): JSX.Element {
           ))}
         </>}
         {page === "picture" && <>
+          {resolutions().length > 0 && <Row label={t.resolution}><choice name={t.resolution} value={s.resolution} of={resolutions()} say={v => (v === "auto" ? t.on_its_own : v.replace("x", " × "))} set={v => { s.resolution = v }} /></Row>}
+          {s.resolution !== resolutionNow() && <text style={{ fontSize: 18, color: QUIET, padding: [10, 24] }}>{t.next_start}</text>}
           <Row label={upscalerName() || t.upscaling}><choice name={upscalerName() || t.upscaling} value={s.upscaling} of={UPSCALINGS} say={v => (v === "auto" ? t.on_its_own : t[v as Exclude<Upscaling, "auto">])} set={v => { s.upscaling = v }} /></Row>
           {noRoom() !== null && <text style={{ fontSize: 18, color: QUIET, padding: [10, 24] }}>{noRoom()}</text>}
           {upscalerName() !== "" && <Row label={t.frame_generation}><choice name={t.frame_generation} value={s.frame_generation} of={GENERATIONS} say={v => (v === "auto" ? t.on_its_own : t[v as "on" | "off"])} set={v => { s.frame_generation = v }} /></Row>}

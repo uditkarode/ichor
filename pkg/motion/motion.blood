@@ -138,7 +138,7 @@ priv fn join(points: [math.Vec3]) -> (Vec<math.Vec3>, Vec<u32>) {
     for p in points {
         let c = [(std.f32.floor(x / JOINED_WITHIN).to_i64() + 1048576).to_u64() & 0x1fffff for x in [p.x, p.y, p.z]]
         let cell = c[0] | (c[1] << 21) | (c[2] << 42)
-        if cells.get_view(cell) is .Some(n) { of.push(n.to_owned()) } else {
+        if cells.get_view(cell) is .Some(n) { of.push(n) } else {
             cells.insert(cell, kept.len().to_u32())
             of.push(kept.len().to_u32())
             kept.push(p)
@@ -324,7 +324,7 @@ priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8],
     let movers = s.movers()
     for k in 0..movers.len() {
         let o = s.instances[movers[k].to_u64()].object
-        let at = match of_object.get_view(o) { .Some(v) => v.to_owned(), .None => lists.len() }
+        let at = match of_object.get_view(o) { .Some(v) => v, .None => lists.len() }
         if at == lists.len() {
             lists.push([])
             of_object.insert(o, at)

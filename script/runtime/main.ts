@@ -70,7 +70,7 @@ let arrival: Arrival | null = null
 let coming: Kept | null = null
 let filled = ""
 /** Whoever plays: their settings and their saved games. A test has none. */
-interface Person { upscaler?: string; paints?: boolean; detail?: string; settings: Partial<Settings> | null; saves: Row[] }
+interface Person { upscaler?: string; paints?: boolean; detail?: string; sizes?: string[]; resolution?: string; settings: Partial<Settings> | null; saves: Row[] }
 /** Whether the mouse was free in the last frame. */
 let free = false
 let loadProblems: Told[] = []
@@ -745,7 +745,7 @@ const modelMade = (def: ModelDef | undefined, name: string, size: [number, numbe
  */
 function begin(seed: number, keep: WorldState | null, kept: Kept | null = null, person: Person | null = null): World {
   const { files } = game()
-  useSettings(files, person?.settings ?? null, person !== null, person?.upscaler, person?.detail, person?.paints)
+  useSettings(files, person?.settings ?? null, person !== null, person?.upscaler, person?.detail, person?.paints, person?.sizes, person?.resolution)
   useSaves(person?.saves ?? null)
   const s = fresh(seed), from = kept?.state ?? (keep && revived(keep))
   if (from) carryOver(from, s, kept)

@@ -908,6 +908,8 @@ declare module "ichor" {
     photo_look: boolean
     /** "low" has small textures and simpler light, for computers that are slow or have little memory. "auto" picks it on graphics cards that have less than 6 GB or share the memory of the computer. Another choice counts from the next start of the game on. */
     detail: "auto" | "low" | "high"
+    /** The width and the height of the picture in pixels, such as "1920x1080". "auto" goes by the speed of the graphics card. Another choice counts from the next start of the game on. */
+    resolution: string
     full_screen: boolean
     /** How large texts with `subtitles` are, and all screens: 1 is as the game has them. */
     subtitles: number

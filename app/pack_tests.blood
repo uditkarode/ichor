@@ -38,9 +38,24 @@ test "what may not be passed on stays out" {
     assert without_maker(files, "/g/assets", "$words\nchair, walk, radio and yuna: made for this game").len() == 0
 }
 
+test "a model tells who made it" {
+    assert credit_in("  credit: \"CC0, Vase, by Ann\",") == .Some("CC0, Vase, by Ann")
+    assert credit_in("export default model({ file: \"a.glb\", credit: \"Chairs by Ann, CC BY 4.0\" })") == .Some("Chairs by Ann, CC BY 4.0")
+    assert credit_in("  credit: \"The \\\"Old\\\" Chair\",") == .Some("The \"Old\" Chair")
+    assert credit_in("  credit: \"$HOLDS_PLACE of: a chair\",") is .None && credit_in("export default model({})") is .None
+}
+
 test "an engine for another system that is older than the sources is told" {
     provide { std.sys.Host } {
         assert newer_than(0, ".", ["app"])? is .Some(_)
         assert newer_than(std.i64.MAX, ".", ["app", "pkg", "shaders"])? is .None
+    }
+}
+
+test "the shaders of a package are found without a graphics card" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let sources = shader_sources()?
+        assert sources.len() == 3
+        for x in sources { assert x.contains("struct") && !x.contains("#include \"") }
     }
 }

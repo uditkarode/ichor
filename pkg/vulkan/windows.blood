@@ -8,6 +8,7 @@ pub shareable extern service Win {
     fn grab(window: u64, yes: u64) = "ichor_window_grab";
     fn fill(window: u64, yes: u64) = "ichor_window_fill";
     fn close(window: u64) = "ichor_window_close";
+    fn screen() -> u64 = "ichor_screen_size";
     fn pad(number: u64, state: u64) -> i32 = "ichor_pad_read";
     fn rumble(number: u64, strong: u64, milliseconds: u64) = "ichor_pad_rumble";
 }
@@ -29,7 +30,10 @@ priv fn WinPane.about(p: WinPane) -> WinAbout needs { Win, std.Unsafe } {
 }
 
 pub layer WinWindow: ichor.gpu.Screen needs { Sys, Call, Win, std.Unsafe } {
-    fn screen_size() -> Option<(u32, u32)> { .None }
+    fn screen_size() -> Option<(u32, u32)> {
+        let both = Win.screen()
+        if both == 0 { .None } else { .Some(((both >> 32).to_u32(), (both & 0xffff_ffff).to_u32())) }
+    }
 
     fn open_window(dev: ichor.gpu.Device, title: str, desc: ichor.gpu.WindowDesc) -> ichor.gpu.Window fails { ichor.gpu.GpuError } {
         let s: State = load(dev.raw)

@@ -2,4 +2,7 @@
 Package {
     name: "ichor_gpu"
     caps: []
+    deps: [
+        Dep { name: "math", source: .Blood }
+    ]
 }

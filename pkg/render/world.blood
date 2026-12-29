@@ -695,7 +695,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     for i in s.movers() {
         let instance = s.instances[i.to_u64()]
         let kind = kind_of(s, s.meshes[instance.mesh.to_u64()])
-        let part = match part_of.get_view(instance.mesh) { .Some(v) => v.to_owned(), .None => parts.len().to_u32() }
+        let part = match part_of.get_view(instance.mesh) { .Some(v) => v, .None => parts.len().to_u32() }
         if part.to_u64() == parts.len() {
             parts.push(1)
             moving_meshes.push([instance.mesh])
@@ -782,7 +782,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
                 let mesh = s.instances[n].mesh
                 let original = s.rigs[r].parts[p].mesh
                 let kind = kind_of(s, s.meshes[mesh.to_u64()])
-                let part = match part_of.get_view(original) { .Some(v) => v.to_owned(), .None => parts.len().to_u32() }
+                let part = match part_of.get_view(original) { .Some(v) => v, .None => parts.len().to_u32() }
                 if part.to_u64() == parts.len() {
                     parts.push(1)
                     moving_meshes.push([original])

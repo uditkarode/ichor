@@ -1,0 +1,66 @@
+/// A graphics card that takes all work and does none of it, for computers without one. The renderer can be made on it, which
+/// tells what its shaders are.
+namespace ichor.gpu
+
+priv const DONE: Cmd = Cmd { raw: 1 }
+
+pub layer NoCard: Gpu {
+    fn open(without: Set<str>, keeps: str) -> Device fails { GpuError } { Device { raw: 1, queue: 0, residency: 0, fence: 0, timers: 0 } }
+    fn close(dev: Device) {}
+    fn info(dev: Device) -> Info { Info { name: "none", ray_tracing: true, upscaler: .None, uses: [], shares_memory: false } }
+    fn memory(dev: Device) -> MemoryUse { MemoryUse {} }
+    fn language() -> str { "slang" }
+
+    fn new_buffer(dev: Device, size: u64, memory: Memory) -> Buffer fails { GpuError } { Buffer { raw: 1, address: 256, size } }
+    fn new_filled_buffer(dev: Device, words: [u32]) -> Buffer fails { GpuError } { Buffer { raw: 1, address: 256, size: words.len() * 4 } }
+    fn write(b: Buffer, at: u64, words: [u32]) {}
+    fn write_bytes(b: Buffer, at: u64, bytes: [u8]) {}
+    fn read(b: Buffer, at: u64, mut words: [u32]) { for i in 0..words.len() { words[i] = 0 } }
+    fn free_buffer(dev: Device, b: Buffer) {}
+
+    fn new_texture(dev: Device, desc: TextureDesc) -> Texture fails { GpuError } { Texture { raw: 1, handle: 1, width: desc.width, height: desc.height, format: desc.format } }
+    fn write_texture(t: Texture, mip: u32, bytes: [u8]) {}
+    fn free_texture(dev: Device, t: Texture) {}
+
+    fn compile(dev: Device, source: str) -> Shaders fails { GpuError } { Shaders { raw: 1 } }
+    fn new_pipelines(dev: Device, shaders: Shaders, entries: [str]) -> Vec<Pipeline> fails { GpuError } { [Pipeline { raw: 1 } for _ in entries] }
+    fn new_ray_pipelines(dev: Device, shaders: Shaders, entries: [str], tests: [str], frames: Buffer, frame_bytes: u64) -> Vec<Pipeline> fails { GpuError } { [Pipeline { raw: 1 } for _ in entries] }
+
+    fn new_hole_map(dev: Device, parts: Buffer, split: [(u32, u32)], triangles: [u32]) -> HoleMap fails { GpuError } { HoleMap { raw: 1 } }
+    fn free_hole_map(dev: Device, map: HoleMap) {}
+    fn build_meshes(dev: Device, geometries: [TriangleGeometry], parts: [u32]) -> Vec<Accel> fails { GpuError } { [Accel { raw: 1, handle: 1 } for _ in parts] }
+    fn new_bending_meshes(dev: Device, geometries: [TriangleGeometry], parts: [u32]) -> Vec<Accel> fails { GpuError } { [Accel { raw: 1, handle: 1 } for _ in parts] }
+    fn bend_meshes(cmd: Cmd, dev: Device, meshes: [Accel], fresh: u64, room: Buffer, timer: u64) {}
+    fn new_scene_accel(dev: Device, meshes: [Accel], instances: Buffer, most: u32) -> Accel fails { GpuError } { Accel { raw: 1, handle: 1 } }
+    fn build_scene(cmd: Cmd, dev: Device, scene: Accel, count: u32, fit: bool, timer: u64) {}
+    fn free_accel(dev: Device, a: Accel) {}
+
+    fn begin(dev: Device) -> Cmd { DONE }
+    fn begin_pass(cmd: Cmd, dev: Device, label: str, timer: u64) -> Pass { Pass { raw: 1 } }
+    fn dispatch(pass: Pass, pipeline: Pipeline, frame: Buffer, frame_at: u64, push: [u32], width: u32, height: u32) {}
+    fn dispatch_indirect(pass: Pass, pipeline: Pipeline, frame: Buffer, frame_at: u64, push: [u32], args: Buffer, args_at: u64) {}
+    fn barrier(pass: Pass) {}
+    fn copy_texture_to_buffer(cmd: Cmd, dev: Device, t: Texture, b: Buffer) {}
+    fn copy_buffer_to_texture(cmd: Cmd, dev: Device, b: Buffer, at: u64, t: Texture, mip: u32) {}
+    fn copy_buffers(cmd: Cmd, dev: Device, copies: [BufferCopy]) {}
+    fn end_pass(pass: Pass, dev: Device) {}
+    fn commit(cmd: Cmd) {}
+    fn wait(cmd: Cmd) fails { GpuError } {}
+    fn gpu_span(cmd: Cmd) -> (f64, f64) { (0.0, 0.0) }
+    fn timers_ms(dev: Device, count: u64) -> Vec<f64> { [0.0 for _ in 0..count] }
+    fn release(cmd: Cmd) {}
+
+    fn new_denoiser(dev: Device, desc: DenoiserDesc) -> Denoiser fails { GpuError } { Denoiser {} }
+    fn denoise(cmd: Cmd, dev: Device, d: Denoiser, frame: DenoiseFrame, timer: u64) {}
+    fn free_denoiser(d: Denoiser) {}
+    fn new_cleaner(dev: Device, width: u32, height: u32, fine: bool) -> Cleaner fails { GpuError } { Cleaner {} }
+    fn clean(cmd: Cmd, dev: Device, c: Cleaner, timer: u64) {}
+    fn free_cleaner(dev: Device, c: Cleaner) {}
+    fn new_interpolator(dev: Device, desc: InterpolatorDesc) -> Interpolator fails { GpuError } { Interpolator {} }
+    fn interpolate(cmd: Cmd, dev: Device, i: Interpolator, frame: InterpolateFrame, timer: u64) {}
+    fn free_interpolator(i: Interpolator) {}
+    fn new_painter(dev: Device, width: u32, height: u32) -> Painter fails { GpuError } { Painter {} }
+    fn wait_painter(dev: Device, p: Painter) fails { GpuError } {}
+    fn repaint(cmd: Cmd, dev: Device, p: Painter, frame: PaintFrame, timer: u64) {}
+    fn free_painter(dev: Device, p: Painter) {}
+}

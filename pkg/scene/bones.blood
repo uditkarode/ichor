@@ -86,7 +86,7 @@ pub fn Pose.mix(a: Pose, b: Pose, t: f32) -> Pose { Pose { at: a.at.lerp(b.at, t
 pub fn Skeleton.tracks(s: Skeleton, c: Clip) -> Vec<u32> {
     let where_: Map<str, u32> = Map.new()
     for i in 0..c.names.len() { where_.insert(c.names[i].clone(), i.to_u32()) }
-    [match where_.get_view(n) { .Some(v) => v.to_owned(), .None => NO_BONE } for n in s.names]
+    [match where_.get_view(n) { .Some(v) => v, .None => NO_BONE } for n in s.names]
 }
 
 /// The pose of a skeleton at a moment of a clip, which begins again at its end.

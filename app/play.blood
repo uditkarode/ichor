@@ -157,7 +157,7 @@ priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library:
 }
 
 /// Opens a place of a game: the first one when `place` is none. `told` hears now and then how much of the work is done, from 0 to 1.
-fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<str>, move settings: ichor.render.Settings, told: f32 -> ()) -> Session needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
+fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<str>, move settings: ichor.render.Settings, screen: Option<(u32, u32)>, told: f32 -> ()) -> Session needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
     try {
         // A packed game has only the models that it can use inside, and its rules go by the list that there was before.
         let library = if folders.packed { ichor.game.read_pack(folders.engine)?.library.clone() } else { library_of(folders.engine, folders.game)? }
@@ -181,7 +181,7 @@ fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<s
         session.hearing.grounds = session.plays[0].stage.grounds.clone()
         session.player.on = true
         session.give_body(bodied)?
-        session.plays[0].keeping = Keeping.read(folders, session.r.settings.upscale, ichor.gpu.Gpu.info(session.r.dev).uses.contains("dlss5"))?
+        session.plays[0].keeping = Keeping.read(folders, session.r.settings.upscale, ichor.gpu.Gpu.info(session.r.dev).uses.contains("dlss5"), screen)?
         session.begin_play("{\"seed\":1}")?
         session
     } catch {

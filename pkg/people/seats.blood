@@ -93,7 +93,7 @@ pub fn find_seats(s: ichor.scene.Scene) -> Vec<Seat> {
     for i in s.movers() {
         let x = s.instances[i.to_u64()]
         let b = s.bounds(x)
-        let at = match of_object.get_view(x.object) { .Some(v) => v.to_owned(), .None => shapes.len() }
+        let at = match of_object.get_view(x.object) { .Some(v) => v, .None => shapes.len() }
         if at == shapes.len() {
             of_object.insert(x.object, at)
             objects.push(x.object)

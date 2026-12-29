@@ -149,6 +149,13 @@ static LRESULT CALLBACK heed(HWND window, UINT message, WPARAM a, LPARAM b) {
     return DefWindowProcW(window, message, a, b);
 }
 
+// The pixels of the main screen: the width in the upper half and the height in the lower one, or 0 when Windows does not tell.
+extern "C" uint64_t ichor_screen_size() {
+    DEVMODEW m = {};
+    m.dmSize = sizeof m;
+    return EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &m) ? (uint64_t)m.dmPelsWidth << 32 | m.dmPelsHeight : 0;
+}
+
 // Opens a window for pictures of that size, one pixel to one of the screen, or smaller where they do not fit. Null when Windows
 // gives none.
 extern "C" Pane *ichor_window_open(const char *title, uint64_t width, uint64_t height, uint64_t focus) {

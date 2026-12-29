@@ -17,7 +17,7 @@ priv fn has_holes(m: ichor.scene.Material) -> bool { m.flags & ichor.scene.MATER
 
 priv fn split_at(mut s: ichor.scene.Scene, mut made: Map<u64, u32>, a: u32, b: u32) -> u32 {
     let key = (std.num.min(a, b).to_u64() << 32) | std.num.max(a, b).to_u64()
-    if made.get_view(key) is .Some(v) { return v.to_owned() }
+    if made.get_view(key) is .Some(v) { return v }
     let n = s.add_middle(a, b)
     made.insert(key, n)
     n

@@ -58,7 +58,7 @@ test "a translation that lacks a text tells where, and one of more texts what th
 }
 
 /// A folder with a saved game, for someone who plays the place `yard`.
-priv const PLAYS: str = "{\"seed\":1,\"person\":{\"settings\":{\"music\":0.25,\"upscaling\":\"best\",\"keys\":{\"use\":\"x\"}},\"saves\":SAVES}}"
+priv const PLAYS: str = "{\"seed\":1,\"person\":{\"settings\":{\"music\":0.25,\"upscaling\":\"best\",\"resolution\":\"huge\",\"keys\":{\"use\":\"x\"}},\"saves\":SAVES}}"
 
 /// A game that someone plays, up to the end of the call `f`.
 struct Run { game: Game, stage: Stage, motion: ichor.motion.Motion }
@@ -161,7 +161,7 @@ test "settings that do not fit are the usual ones, and the others hold" {
         defer r.game.close()
         r.begin()?
         let told = r.stage.news.settings.clone() ?? ""
-        assert told.contains("\"music\":0.25") && told.contains("\"upscaling\":\"auto\"")
+        assert told.contains("\"music\":0.25") && told.contains("\"upscaling\":\"auto\"") && told.contains("\"resolution\":\"auto\"")
         // What is on the keyboard counts as the key that the rules go by, and that one is free.
         assert told.contains("\"counts\":{") && told.contains("\"x\":\"e\"") && told.contains("\"e\":\"\"")
     }
@@ -175,8 +175,9 @@ test "a graphics card without room for the upscaling gets the one before, or the
         folders.user = std.path.join(folders.game, "out/saves")
         let r = run_in(folders)?
         defer r.game.close()
-        let _ = r.ask("engine_begin", "{\"seed\":1,\"person\":{\"upscaler\":\"DLSS\",\"settings\":{\"upscaling\":\"native\"},\"saves\":[]}}")?
-        assert (r.stage.news.settings.clone() ?? "").contains("\"upscaling\":\"native\"")
+        let _ = r.ask("engine_begin", "{\"seed\":1,\"person\":{\"upscaler\":\"DLSS\",\"settings\":{\"upscaling\":\"native\",\"resolution\":\"2560x1440\"},\"saves\":[]}}")?
+        let first = r.stage.news.settings.clone() ?? ""
+        assert first.contains("\"upscaling\":\"native\"") && first.contains("\"resolution\":\"2560x1440\"")
         let _ = r.ask("engine_no_room", "")?
         let _ = r.tick(1, "")?
         assert (r.stage.news.settings.clone() ?? "").contains("\"upscaling\":\"auto\"")
