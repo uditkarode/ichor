@@ -18,7 +18,7 @@ float3 turned(float3 v, float3 axis, float angle) {
 }
 
 void put_blown(FRAME, Blown b, uint at, float3 p, float3 n, float3 t) {
-    F.positions_before[at - F.first_bent] = F.positions[at];
+    F.positions_before[at - F.first_blown + F.before_blown] = F.positions[at];
     F.positions[at] = packed_float3(p);
     F.vertices[at].normal = pack_direction(n);
     F.vertices[at].tangent = (pack_direction(t) & 0xfffeffffu) | (F.vertices[b.from_].tangent & 0x10000u);
@@ -106,11 +106,16 @@ KERNEL_LINE(breathe) {
     put_blown(F, b, at, p, n, t);
 }
 
-// Vertices that stay where the last frame put them. `push.a` is the first one among those that the wind moves, or among
-// all that bend with 1 in `push.b`.
+// Vertices that stay where the last frame put them. push.a names
+// the first vertex in the wind or the first flexible part of a figure.
 KERNEL_LINE(hold_still) {
-    uint at = (push.b != 0u ? F.first_bent : F.first_blown) + push.a + px.x;
-    F.positions_before[at - F.first_bent] = F.positions[at];
+    uint at = F.first_blown + push.a, before = F.before_blown + push.a;
+    if (push.b != 0u) {
+        FigurePart part = F.figure_parts[push.a];
+        at = F.first_bent + part.first;
+        before = part.before;
+    }
+    F.positions_before[before + px.x] = F.positions[at + px.x];
 }
 
 // `push.a` is the first light that moves.

@@ -35,7 +35,11 @@ float3 place_of_hit_before(FRAME, Hit h, float3 p) {
     float3 p0, p1, p2;
     // Vertices that move on their own come after all others.
     if (v.x >= F.first_bent) {
-        v -= F.first_bent;
+        if (v.x >= F.first_blown) v -= F.first_blown - F.before_blown;
+        else {
+            FigurePart part = F.figure_parts[h.instance - F.first_figure];
+            v -= F.first_bent + part.first - part.before;
+        }
         p0 = F.positions_before[v.x];
         p1 = F.positions_before[v.y];
         p2 = F.positions_before[v.z];

@@ -27,7 +27,7 @@ struct TriangleUV { float2 a, b, c; };
 TriangleUV triangle_uv(FRAME, uint instance, uint3 v) {
     if (v.x >= F.coordinates) {
         if (v.x >= F.first_blown) v -= v.x - F.blown[v.x - F.first_blown].from_;
-        else v -= F.rest_shifts[instance - F.first_figure];
+        else v -= F.figure_parts[instance - F.first_figure].rest_shift;
     }
     TriangleUV t = { F.uvs[v.x], F.uvs[v.y], F.uvs[v.z] };
     return t;
@@ -136,7 +136,7 @@ float pores_seen(float wide) { return saturate(1.5f - wide * PORES * 0.8f); }
 float3 fine_slope(FRAME, uint instance, uint3 v, float2 bary, float3 e1, float3 e2, float wide, OUT(float) seen) {
     seen = saturate(1.5f - wide * CREASES * 0.8f);
     if (seen <= 0.0f) return float3(0.0f);
-    if (v.x >= F.first_bent && v.x < F.first_blown) v -= F.rest_shifts[instance - F.first_figure];
+    if (v.x >= F.first_bent && v.x < F.first_blown) v -= F.figure_parts[instance - F.first_figure].rest_shift;
     float3 p = F.positions[v.x], r1 = float3(F.positions[v.y]) - p, r2 = float3(F.positions[v.z]) - p;
     p += r1 * bary.x + r2 * bary.y;
     float3 slope = pores(p * PORES) * (PORE_SLOPE * pores_seen(wide)) + creases(p * CREASES) * (CREASE_SLOPE * seen);

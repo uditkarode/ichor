@@ -23,11 +23,12 @@ Turned bend(FRAME, Bent b, uint first_bone) {
     return r;
 }
 
-// The destination starts at push.a. Figures share the rig at push.b
-// and have their own bones at push.c.
+// The first part gives both destinations. Subtract the figure's
+// shift to find its rig, and use its own bones at push.c.
 KERNEL_LINE(bend_figures) {
-    uint i = push.a + px.x, at = F.first_bent + i;
-    Bent b = F.bent[push.b + px.x];
+    FigurePart part = F.figure_parts[push.a];
+    uint i = part.first + px.x, at = F.first_bent + i;
+    Bent b = F.bent[i - push.b];
     Turned now = bend(F, b, push.c);
     // With the same level of detail, the previous vertex is still here.
     // A jump starts at the new pose. A change of level needs the old pose.
@@ -35,7 +36,7 @@ KERNEL_LINE(bend_figures) {
     if (push.d == 0xffffffffu) was = F.positions[at];
     else if (push.d == push.c) was = now.p;
     else was = bend(F, b, push.d).p;
-    F.positions_before[i] = packed_float3(was);
+    F.positions_before[part.before + px.x] = packed_float3(was);
     F.positions[at] = packed_float3(now.p);
     F.vertices[at].normal = pack_direction(normalize(now.n));
     F.vertices[at].tangent = (pack_direction(normalize(now.t)) & 0xfffeffffu) | (F.vertices[b.from_].tangent & 0x10000u);
