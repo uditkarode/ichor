@@ -406,13 +406,20 @@ priv struct Store {
 /// the clouds at one moment, `shift` being how far they had drifted, in kilometers.
 @derive(Copy) priv struct Clouds { old: u64, new: u64, out: u64, part: u32, shift: [(f32, f32); 3] }
 
-/// Inputs to cast_cloud_shadows. The wind and the camera both enter the
-/// drift, but the shadow map also uses the camera's ground position directly.
+/// Camera movement only changes the shadow pattern when the map center snaps to a new position.
 @derive(Copy, Eq) priv struct CloudShadow {
-    eye: (f32, f32)
-    drift: (f32, f32)
+    shift: (f32, f32)
     light: math.Vec3
     cover: f32
+}
+
+priv fn shadow_center(c: Camera) -> (f32, f32) {
+    (std.f32.round(c.eye.x / CLOUD_SHADOW_STEP) * CLOUD_SHADOW_STEP, std.f32.round(c.eye.z / CLOUD_SHADOW_STEP) * CLOUD_SHADOW_STEP)
+}
+
+/// Position in the drifting cloud pattern, in kilometers.
+priv fn cloud_shift(center: (f32, f32), blown: (f64, f64)) -> (f32, f32) {
+    ((center.0.to_f64() * 0.001 - blown.0).to_f32(), (center.1.to_f64() * 0.001 - blown.1).to_f32())
 }
 
 priv fn no_clouds() -> Clouds { Clouds { old: 0, new: 0, out: 0, part: 0, shift: [(0.0, 0.0); 3] } }
@@ -899,11 +906,13 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     let old = m.sky.shift[m.sky.old]
     let new = m.sky.shift[m.sky.new]
     let out = m.sky.shift[m.sky.out]
-    b.float2("cloud_shift", m.drift.0, m.drift.1)
+    let center = shadow_center(m.camera)
+    let shift = cloud_shift(center, m.blown)
+    b.float2("cloud_shadow_shift", shift.0, shift.1)
     b.float2("cloud_shift_out", out.0, out.1)
     b.float2("cloud_since_old", m.drift.0 - old.0, m.drift.1 - old.1)
     b.float2("cloud_since_new", m.drift.0 - new.0, m.drift.1 - new.1)
-    b.float2("cloud_shadow_center", std.f32.round(m.camera.eye.x / CLOUD_SHADOW_STEP) * CLOUD_SHADOW_STEP, std.f32.round(m.camera.eye.z / CLOUD_SHADOW_STEP) * CLOUD_SHADOW_STEP)
+    b.float2("cloud_shadow_center", center.0, center.1)
     b.float2("size", width.to_f32(), height.to_f32())
     b.float2("size_out", set.width.to_f32(), set.height.to_f32())
     b.float2("jitter", jx, jy)
@@ -1640,7 +1649,7 @@ test "lamp tables grow with the number of nearby lamps" {
     assert hidden_bytes(33) == 524288 && hidden_bytes(2048) == 16777216
 }
 
-test "calm clouds keep their shadows until the camera, sun, cover or drift changes" {
+test "calm clouds keep their shadows until the map center, sun, cover or drift changes" {
     provide { ichor.gpu.NoCard, std.sys.Host } {
         let dev = ichor.gpu.Gpu.open(Set.new(), "")?
         defer ichor.gpu.Gpu.close(dev)
@@ -1661,6 +1670,9 @@ test "calm clouds keep their shadows until the camera, sun, cover or drift chang
         let _ = r.draw(0.016)?
         assert !r.steps.contains("cast_cloud_shadows") && r.steps.contains("draw_clouds")
         r.camera.eye.x += 0.1
+        let _ = r.draw(0.016)?
+        assert !r.steps.contains("cast_cloud_shadows")
+        r.camera.eye.x += CLOUD_SHADOW_STEP
         let _ = r.draw(0.016)?
         assert r.steps.contains("cast_cloud_shadows")
         r.look.sun_heading += 0.01
@@ -1757,7 +1769,7 @@ priv fn Renderer.sky_is_old(r: Renderer) -> bool {
 }
 
 /// How far the clouds have moved over the camera, by the wind or by its own way.
-priv fn Renderer.drift(r: Renderer) -> (f32, f32) { ((r.camera.eye.x.to_f64() * 0.001 - r.blown.0).to_f32(), (r.camera.eye.z.to_f64() * 0.001 - r.blown.1).to_f32()) }
+priv fn Renderer.drift(r: Renderer) -> (f32, f32) { cloud_shift((r.camera.eye.x, r.camera.eye.z), r.blown) }
 
 /// How far the wind has carried the clouds, in kilometers.
 pub fn Renderer.wind_east(r: Renderer) -> f32 { r.blown.0.to_f32() }
@@ -1833,7 +1845,7 @@ priv fn Renderer.steps_sky(mut r: Renderer, w: Work, fresh: bool) needs { ichor.
         }
         let l = r.look
         let light = if l.sun_height > DUSK { towards(l.sun_height, l.sun_heading) } else { towards(l.moon_height, l.moon_heading) }
-        let now = CloudShadow { eye: (r.camera.eye.x, r.camera.eye.z), drift: r.drift(), light, cover: l.clouds }
+        let now = CloudShadow { shift: cloud_shift(shadow_center(r.camera), r.blown), light, cover: l.clouds }
         if r.shadow != .Some(now) {
             r.step(w, "cast_cloud_shadows", CLOUD_SHADOW_SIDE, CLOUD_SHADOW_SIDE)
             r.shadow = .Some(now)
