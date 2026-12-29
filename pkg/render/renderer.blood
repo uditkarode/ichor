@@ -131,14 +131,14 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 75] = [
+priv const KERNELS: [str; 64] = [
     "place_copies", "bend_figures", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
-    "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "watch_lamps", "build_facets", "reference", "reference_resolve", "give_photo", "take_photo", "clear_words",
+    "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "watch_lamps", "build_facets", "clear_words",
     "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "cache_trace", "cache_resolve", "find_sun", "shade",
     "find_fog", "keep_fog", "sum_fog", "cover_fog", "light_plumes", "draw_plumes", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings", "clear_sparks", "draw_sparks",
-    "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "shrink_to_paint", "carry_paint", "take_small", "lay_interface", "copy_picture", "show_view", "add_input", "note_exact", "seek", "hide_structures", "probe_rays",
+    "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "take_small", "lay_interface", "copy_picture", "seek",
 ]
 /// Steady light runs LAMPLIGHT in place of these.
 priv const PATH_KERNELS: [str; 11] = [
@@ -147,7 +147,7 @@ priv const PATH_KERNELS: [str; 11] = [
 ]
 /// Those whose rays look at the holes in leaves and hair, with the shaders that do so. `Holes` in `shaders/metal/platform.h`
 /// has them in the same order.
-priv const HOLE_KERNELS: [str; 8] = ["see", "primary", "reflect_panes", "look_through_glass", "find_sun", "shade", "reference", "seek"]
+priv const HOLE_KERNELS: [str; 7] = ["see", "primary", "reflect_panes", "look_through_glass", "find_sun", "shade", "seek"]
 priv const HOLE_TESTS: [str; 2] = ["stops_sight", "stops_light"]
 /// Those of our own denoiser, and of the network that steers it.
 priv const CLEANING: [str; 6] = [
@@ -461,7 +461,7 @@ pub struct Renderer {
     noise: u32 = 0
     /// Names of the timed steps, in the order of `ichor.gpu.Gpu.timers_ms`.
     pub steps: Vec<str>
-    priv kernels: Map<str, ichor.gpu.Pipeline>
+    priv kernels: Kernels
     /// The folder that the shaders come from.
     priv shaders: str
     priv store: Store
@@ -1273,17 +1273,30 @@ priv fn new_cleaner(dev: ichor.gpu.Device, set: Settings, width: u32, height: u3
 /// Shaders that are made in one call while something loads.
 priv const AT_ONCE: u64 = 24
 
-priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, shaders: str, declaration: str, blocks: ichor.gpu.Buffer, told: f32 -> ()) -> Map<str, ichor.gpu.Pipeline> needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+/// Keep the library with the pipelines made from it. Counting rays
+/// and reloading shaders both switch the whole set together.
+priv struct Kernels {
+    library: ichor.gpu.Shaders = ichor.gpu.Shaders { raw: 0 }
+    made: Map<str, ichor.gpu.Pipeline> = Map.new()
+}
+
+/// Reference photos, diagnostics and recording need no pipelines
+/// during ordinary play. Build each only on first use.
+fn Renderer.need_kernels(mut r: Renderer, names: [str]) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let missing: Vec<str> = [k.clone() for k in names if r.kernels.made.get_view(k) is .None]
+    if missing.len() == 0 { return }
+    let made = ichor.gpu.Gpu.new_pipelines(r.dev, r.kernels.library, missing)?
+    for i in 0..missing.len() { r.kernels.made.insert(missing[i].clone(), made[i]) }
+}
+
+priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, shaders: str, declaration: str, blocks: ichor.gpu.Buffer, told: f32 -> ()) -> Kernels needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let language = ichor.gpu.Gpu.language()
     let compiled = ichor.gpu.Gpu.compile(dev, shader_source(shaders, "$language/all.$language", declaration)?)?
     let out: Map<str, ichor.gpu.Pipeline> = Map.new()
     let names: Vec<str> = [k.clone() for k in KERNELS]
-    if set.own_denoiser {
-        names.append_move(["note_input", "note_own"])
-        if !set.learned {
-            names.push("enlarge")
-            if !set.steady { for k in CLEANING { names.push(k.clone()) } }
-        }
+    if set.own_denoiser && !set.learned {
+        names.push("enlarge")
+        if !set.steady { for k in CLEANING { names.push(k.clone()) } }
     }
     if !set.own_denoiser { names.append_move([set.shine_step(), "steady_picture"]) }
     if set.oidn { names.push("take_light") }
@@ -1315,7 +1328,7 @@ priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, shaders: str, declara
         let made = ichor.gpu.Gpu.new_pipelines(dev, compiled, PRODUCTS)?
         for i in 0..PRODUCTS.len() { out.insert(PRODUCTS[i].clone(), made[i]) }
     }
-    out
+    Kernels { library: compiled, made: move out }
 }
 
 /// Something to begin with, until the first frame has measured the light.
@@ -1419,7 +1432,7 @@ pub fn Renderer.new_told(dev: ichor.gpu.Device, move world: World, view_: ichor.
         time: 0.0
         settles: false
         apart: false
-        counting: Counting { others: Map.new() }
+        counting: Counting { others: Kernels {} }
         noting: false
         tune: [0.0; 4]
         store: move store
@@ -1610,7 +1623,7 @@ fn Renderer.run(mut r: Renderer, w: Work, label: str, groups: [Vec<Task>]) needs
 
 priv fn Renderer.dispatch(r: Renderer, w: Work, pass: ichor.gpu.Pass, tasks: [Task]) needs { ichor.gpu.Gpu } {
     for t in tasks {
-        let .Some(kernel) = r.kernels.get_view(t.name) else { continue }
+        let .Some(kernel) = r.kernels.made.get_view(t.name) else { continue }
         match t.over {
             .Threads { width, height } => ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, t.push, width, height)
             .List { id } => ichor.gpu.Gpu.dispatch_indirect(pass, kernel, r.blocks, w.block, t.push, r.store.lists, id.to_u64() * LIST_BYTES + 4)
@@ -1625,7 +1638,7 @@ priv fn Renderer.step(mut r: Renderer, w: Work, name: str, width: u32, height: u
 }
 
 priv fn Renderer.step_with(mut r: Renderer, w: Work, name: str, push: [u32], width: u32, height: u32) needs { ichor.gpu.Gpu } {
-    let .Some(kernel) = r.kernels.get_view(name) else { return }
+    let .Some(kernel) = r.kernels.made.get_view(name) else { return }
     let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, name, r.steps.len())
     ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, push, width, height)
     ichor.gpu.Gpu.end_pass(pass, r.dev)
@@ -1672,7 +1685,7 @@ priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ic
     ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel, r.world.copies.structures, false, ichor.gpu.TIMER_SLOTS)
     r.step(w, "clear_words", CACHE_CELLS, 1)
     if r.settings.steady { r.step(w, "clear_patches", PATCHES, 1) }
-    let .Some(kernel) = r.kernels.get_view("build_facets") else { return }
+    let .Some(kernel) = r.kernels.made.get_view("build_facets") else { return }
     let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "build_facets", ichor.gpu.TIMER_SLOTS)
     for i in 0..r.world.facet_counts.len() {
         let n = r.world.facet_counts[i]
@@ -1872,7 +1885,7 @@ priv fn Renderer.aim_clouds(mut r: Renderer, seconds: f32, fresh: bool) {
 priv fn Renderer.draw_clouds(mut r: Renderer, w: Work, fresh: bool) needs { ichor.gpu.Gpu } {
     if r.look.clouds <= 0.0 { return }
     if r.settings.low && !fresh && r.steady >= CLOUD_MAP_PARTS && r.frame % 2 == 1 { return }
-    let .Some(kernel) = r.kernels.get_view("draw_clouds") else { return }
+    let .Some(kernel) = r.kernels.made.get_view("draw_clouds") else { return }
     let parts: u32 = if fresh { CLOUD_MAP_PARTS } else if r.steady < CLOUD_MAP_PARTS { 4 } else { 1 }
     // One grid keeps neighboring rays together. A change of pace mid-map
     // can leave four parts out of alignment, so draw those one by one.
@@ -2020,7 +2033,7 @@ priv fn Renderer.finish_picture(mut r: Renderer, w: Work, glare: bool) needs { i
 /// Puts copies of models where they are now.
 priv fn Renderer.place_copies(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
     let flocks = r.world.settle_copies(w.block / BLOCK_BYTES)
-    let .Some(kernel) = r.kernels.get_view("place_copies") else { return }
+    let .Some(kernel) = r.kernels.made.get_view("place_copies") else { return }
     if flocks.len() == 0 { return }
     let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "place_copies", r.steps.len())
     for f in flocks { ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [f.0, 0, 0, 0], f.1, 1) }
@@ -2030,12 +2043,12 @@ priv fn Renderer.place_copies(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } 
 
 /// Moves the vertices of figures and of leaves, and fits the structures for rays to them.
 priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending) needs { ichor.gpu.Gpu } {
-    let .Some(figures) = r.kernels.get_view("bend_figures") else { return }
-    let .Some(leaves) = r.kernels.get_view("sway_leaves") else { return }
-    let .Some(cloth) = r.kernels.get_view("sway_cloth") else { return }
-    let .Some(breathe) = r.kernels.get_view("breathe") else { return }
-    let .Some(hold) = r.kernels.get_view("hold_still") else { return }
-    let .Some(lights) = r.kernels.get_view("move_lights") else { return }
+    let .Some(figures) = r.kernels.made.get_view("bend_figures") else { return }
+    let .Some(leaves) = r.kernels.made.get_view("sway_leaves") else { return }
+    let .Some(cloth) = r.kernels.made.get_view("sway_cloth") else { return }
+    let .Some(breathe) = r.kernels.made.get_view("breathe") else { return }
+    let .Some(hold) = r.kernels.made.get_view("hold_still") else { return }
+    let .Some(lights) = r.kernels.made.get_view("move_lights") else { return }
     let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "bend", r.steps.len())
     for v in b.vertices { ichor.gpu.Gpu.dispatch(pass, figures, r.blocks, w.block, [v.part, v.source_shift, v.first_bone, v.previous], v.count, 1) }
     for v in b.blown {
@@ -2077,6 +2090,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     let bending = r.world.settle_figures(r.camera, aspect, r.settings.height.to_f32())
     r.stirred = if bending.lights_move { STIRRED_FOR } else if r.stirred > 0 { r.stirred - 1 } else { 0 }
     if r.stirred > 0 { r.store.need_lit_motion(r.dev)? }
+    if r.averaging { r.need_kernels(["add_input"])? }
     r.make_due(r.averaging)?
     r.look_before = r.look
     let fresh = r.clouds_are_old()
@@ -2400,6 +2414,7 @@ pub fn Renderer.prepare_paint(mut r: Renderer) -> Option<str> needs { ichor.gpu.
     if r.no_paint is .None {
         try {
             let (width, height) = paint_size(r.settings)
+            if height < r.settings.height { r.need_kernels(["shrink_to_paint", "carry_paint"])? }
             if r.painter.raw == 0 { r.painter = ichor.gpu.Gpu.new_painter(r.dev, width, height)? }
             if height < r.settings.height && r.store.paint[0].width != width { for i in 0..2 { r.store.paint[i] = again(r.dev, r.store.paint[i], width, height)? } }
             ichor.gpu.Gpu.wait_painter(r.dev, r.painter)?
@@ -2566,6 +2581,10 @@ pub fn Renderer.forget(mut r: Renderer) {
 
 /// Adds one sample for each pixel to the reference image. Returns the milliseconds it took.
 pub fn Renderer.reference_frame(mut r: Renderer) -> f64 needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if r.kernels.made.get_view("reference") is .None {
+        let pipeline = ichor.gpu.Gpu.new_ray_pipelines(r.dev, r.kernels.library, ["reference"], HOLE_TESTS, r.blocks, BLOCK_BYTES)?[0]
+        r.kernels.made.insert("reference", pipeline)
+    }
     r.make_due(true)?
     let fresh = r.samples == 0 || r.sky_is_old()
     if fresh { r.aim_clouds(0.0, true) }
@@ -2584,6 +2603,9 @@ pub fn Renderer.reference_frame(mut r: Renderer) -> f64 needs { ichor.gpu.Gpu } 
 /// A frame has 16 numbers first: the jitter, the exposure, the near plane, and the camera's axes. Then come the words of the traced
 /// pixels, and those of the exact picture.
 pub fn Renderer.record(mut r: Renderer, seconds: f32, samples: Option<u32>, mut out: std.bytes.Bytes) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if samples is .Some(n) {
+        r.need_kernels(["note_input", if n > 0 { "note_exact" } else { "note_own" }])?
+    }
     let traced = r.input_width.to_u64() * r.input_height.to_u64() * NOTE_WORDS
     let whole = r.settings.width.to_u64() * r.settings.height.to_u64() * EXACT_WORDS
     if samples is .Some(_) { r.make_notes(std.num.max(traced, whole))? }
@@ -2622,6 +2644,7 @@ priv fn Renderer.make_notes(mut r: Renderer, words: u64) needs { ichor.gpu.Gpu }
 
 /// The average light of what the reference or `averaging` added up, for each pixel of the picture as `pack_exact` packs it.
 pub fn Renderer.light_added(mut r: Renderer) -> Vec<u32> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    r.need_kernels(["note_exact"])?
     let whole = r.settings.width.to_u64() * r.settings.height.to_u64() * EXACT_WORDS
     r.make_notes(whole)?
     let w = r.start(0.0, false)?
@@ -2676,6 +2699,8 @@ pub fn Renderer.end_photo(mut r: Renderer) needs { ichor.gpu.Gpu } {
 
 /// Turns the reference image into the picture.
 pub fn Renderer.develop(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if r.photo_cleaner.raw != 0 { r.need_kernels(["give_photo", "take_photo"])? }
+    else { r.need_kernels(["reference_resolve"])? }
     r.make_due(true)?
     let reset = r.reset
     r.reset = true
@@ -2722,6 +2747,7 @@ pub const VIEWS: [str; 10] = ["input", "depth", "normal", "diffuse", "specular",
 
 /// Puts the view of that name in the place of the picture, until the next frame.
 pub fn Renderer.show(mut r: Renderer, view_: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    r.need_kernels(["show_view"])?
     r.land(0)?
     if r.frame == 0 { fail ichor.gpu.GpuError { what: "no frame was drawn yet" } }
     // The views belong to the frame that was drawn last.
@@ -2813,7 +2839,7 @@ fn Renderer.declaration(r: Renderer) -> str {
 /// Reads the shaders again. The scene stays as it is.
 pub fn Renderer.reload(mut r: Renderer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     r.count_rays(false)?
-    r.counting.others = Map.new()
+    r.counting.others = Kernels {}
     r.kernels = load_kernels(r.dev, r.settings, r.shaders, r.declaration(), r.blocks, |_| {})?
     r.sky_of = .None
     r.baked = false
@@ -3105,9 +3131,13 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
             assert r.readback.raw == 0
             let picture = r.picture()?
             assert picture.len() == 258 * 146 && r.readback.size == picture.len() * 4
+            for k in ["reference", "give_photo", "take_photo", "probe_rays"] { assert r.kernels.made.get_view(k) is .None }
             r.cleans_photos = true
             r.begin_photo()?
             assert r.store.guides.size == 258 * 146 * 24
+            // NoCard returns an empty cleaner. Stand in for an active
+            // filter here, then exercise the unfiltered path below.
+            r.photo_cleaner = ichor.gpu.Cleaner { raw: 1, light: ichor.gpu.Buffer { raw: 2, address: 512, size: r.store.guides.size } }
             let _ = r.reference_frame()?
             r.develop()?
             assert [k.clone() for k in r.steps if k == "see" || k == "primary"] == ["see", "primary"]
@@ -3116,8 +3146,16 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
             assert r.store.guides.size == 258 * 146 * 24
             r.end_photo()
             assert r.store.guides.raw == 0
+            for k in ["reference", "give_photo", "take_photo"] { assert r.kernels.made.get_view(k) is .Some }
+            assert r.kernels.made.get_view("reference_resolve") is .None
             r.take_photo(2)?
             assert !r.photo && r.store.guides.raw == 0 && r.samples == 2
+            assert r.kernels.made.get_view("reference_resolve") is .Some
+            r.count_rays(true)?
+            assert r.kernels.made.get_view("reference") is .None
+            r.count_rays(false)?
+            r.apart = true
+            assert r.kernels.made.get_view("reference") is .Some
             r.look.shutter = 0.008
             r.world.show_glowing([Spark { at: math.Vec3.ONE, way: math.Vec3.ZERO, wide: 0.1, heat: 1.0 }], [])
             let _ = r.draw(0.016)?
