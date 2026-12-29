@@ -10,6 +10,13 @@ float3 instance_normal(Instance i, float3 n) {
 }
 
 uint3 triangle_vertices(FRAME, Instance i, uint primitive) {
+    if (i.first_index < F.short_words) {
+        // The three indices straddle two words in either order.
+        uint pair = i.first_index + ((primitive * 3u) >> 1);
+        uint a = F.indices[pair], b = F.indices[pair + 1u];
+        uint3 v = (primitive & 1u) == 0u ? uint3(a & 65535u, a >> 16, b & 65535u) : uint3(a >> 16, b & 65535u, b >> 16);
+        return v + i.first_vertex;
+    }
     uint at = i.first_index + primitive * 3u;
     return uint3(F.indices[at], F.indices[at + 1u], F.indices[at + 2u]) + i.first_vertex;
 }

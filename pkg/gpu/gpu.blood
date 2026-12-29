@@ -111,7 +111,9 @@ pub struct Info {
     pub positions: Buffer
     pub first_vertex: u32
     pub indices: Buffer
+    /// Offset in four-byte words, also for pairs of 16-bit indices.
     pub first_index: u32
+    pub short_indices: bool = false
     pub triangles: u32
     /// Rays stop at opaque triangles without a test.
     pub opaque: bool

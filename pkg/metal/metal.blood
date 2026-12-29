@@ -15,6 +15,7 @@ priv const OPTION_PRIVATE: u64 = 32
 priv const OPTION_UNTRACKED: u64 = 256
 priv const ACCEL_FAST_INTERSECTION: u64 = 16
 priv const ACCEL_REFIT: u64 = 1
+priv const INDEX_UINT16: u64 = 0
 priv const INDEX_UINT32: u64 = 1
 priv const MSL_3_2: u64 = 196610
 priv const MATH_RELAXED: i64 = 1
@@ -123,7 +124,7 @@ priv fn mesh_descriptor(g: ichor.gpu.TriangleGeometry) -> Obj needs { Mtl } {
     Mtl.set_vertex_stride(t, 12)
     Mtl.set_index_buffer(t, obj(g.indices.raw))
     Mtl.set_index_offset(t, g.first_index.to_u64() * 4)
-    Mtl.set_index_type(t, INDEX_UINT32)
+    Mtl.set_index_type(t, if g.short_indices { INDEX_UINT16 } else { INDEX_UINT32 })
     Mtl.set_triangle_count(t, g.triangles.to_u64())
     Mtl.set_opaque(t, g.opaque)
     if g.transforms.raw != 0 {

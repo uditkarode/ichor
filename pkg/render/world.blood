@@ -5,6 +5,8 @@ pub struct World {
     pub positions: ichor.gpu.Buffer
     pub vertices: ichor.gpu.Buffer
     pub indices: ichor.gpu.Buffer
+    /// The first part of indices holds two mesh-local indices per word.
+    pub short_words: u32
     pub instances: ichor.gpu.Buffer
     pub materials: ichor.gpu.Buffer
     /// What is in that buffer, in the order of `Names.materials`.
@@ -739,9 +741,14 @@ test "compact facets align the first flexible mesh after an odd number of rigid 
 }
 
 /// The triangles of a mesh in its own space.
-priv fn own_geometry(s: ichor.scene.Scene, m: u32, positions: ichor.gpu.Buffer, indices: ichor.gpu.Buffer, holes: Holes) -> ichor.gpu.TriangleGeometry {
+priv fn own_geometry(s: ichor.scene.Scene, m: u32, positions: ichor.gpu.Buffer, indices: Indices, holes: Holes) -> ichor.gpu.TriangleGeometry {
     let mesh = s.meshes[m.to_u64()]
-    let g = ichor.gpu.TriangleGeometry { positions, first_vertex: mesh.first_vertex, indices, first_index: mesh.first_index, triangles: mesh.triangles, opaque: !kind_of(s, mesh).has_holes() }
+    let first_index = indices.first[m.to_u64()]
+    let g = ichor.gpu.TriangleGeometry {
+        positions, first_vertex: mesh.first_vertex
+        indices: indices.buffer, first_index, short_indices: first_index < indices.short_words
+        triangles: mesh.triangles, opaque: !kind_of(s, mesh).has_holes()
+    }
     if holes.first.lookup(m) is .Some(first_hole) { ichor.gpu.TriangleGeometry { holes: holes.map, first_hole, ..g } } else { g }
 }
 
@@ -821,7 +828,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     let sways: Vec<bool> = std.Vec.filled(s.instances.len(), false)
     for b in windy.swingers { for i in b.instances { sways[i.to_u64()] = true } }
     let positions = upload(dev, s.positions)?
-    let indices = upload(dev, s.indices)?
+    let indices = upload_indices(dev, s)?
 
     let order: Vec<u64> = Vec.with_capacity(s.instances.len())
     let groups: Vec<u32> = []
@@ -1010,7 +1017,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         push_transform(mut transforms, i.to_world)
         // The short forms of a mover's triangles are made while it stands at the origin.
         push_transform(mut instances, if n < first_mover { i.to_world } else { math.Transform.IDENTITY })
-        instances.push(mesh.first_index)
+        instances.push(indices.first[i.mesh.to_u64()])
         instances.push(mesh.first_vertex)
         instances.push(mesh.material)
         if s.materials[mesh.material.to_u64()].glows() && !mesh.proxy && (n < first_mover || sways[order[n]] || s.objects[i.object.to_u64()].moves) {
@@ -1029,7 +1036,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         let mesh = s.meshes[p.0.to_u64()]
         push_transform(mut transforms, p.1)
         push_transform(mut instances, p.1)
-        for x in [mesh.first_index, mesh.first_vertex, mesh.material, if s.materials[mesh.material.to_u64()].glows() { UNLISTED } else { NO_LIGHT }] { instances.push(x) }
+        for x in [indices.first[p.0.to_u64()], mesh.first_vertex, mesh.material, if s.materials[mesh.material.to_u64()].glows() { UNLISTED } else { NO_LIGHT }] { instances.push(x) }
     }
 
     let places: Vec<u32> = std.Vec.filled(s.instances.len(), 0u32)
@@ -1136,7 +1143,8 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     let w = World {
         positions
         vertices: upload(dev, s.attributes)?
-        indices
+        indices: indices.buffer
+        short_words: indices.short_words
         instances: upload(dev, instances)?
         materials
         material_list: [m for m in s.materials]

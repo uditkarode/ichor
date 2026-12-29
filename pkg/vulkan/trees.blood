@@ -6,6 +6,9 @@ priv const SCRATCH_ALIGN: u64 = 256
 priv fn aligned(address: u64) -> u64 { (address + SCRATCH_ALIGN - 1) / SCRATCH_ALIGN * SCRATCH_ALIGN }
 priv const MESH: u32 = 1
 priv const SCENE: u32 = 0
+/// `VkIndexType`.
+priv const INDEX_UINT16: u32 = 0
+priv const INDEX_UINT32: u32 = 1
 
 /// `VkBuildAccelerationStructureFlagsKHR`.
 priv const MAY_CHANGE: u32 = 1
@@ -175,6 +178,7 @@ priv fn mesh_geometry(g: ichor.gpu.TriangleGeometry, transform: u64, next: u64) 
             next
             vertices: g.positions.address + from_
             last_vertex: ((g.positions.size - from_) / 12 - 1).to_u32()
+            index_type: if g.short_indices { INDEX_UINT16 } else { INDEX_UINT32 }
             indices: g.indices.address + g.first_index.to_u64() * 4
             transform
         }

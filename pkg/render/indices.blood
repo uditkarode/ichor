@@ -1,0 +1,76 @@
+/// A single index buffer for both acceleration structures and shading.
+namespace ichor.render
+
+/// Pack mesh-local indices that fit in 16 bits. Start each range on a
+/// word, including after an odd number of triangles. Shared index ranges
+/// (different poses, for example) still have just one copy.
+priv struct IndexData { words: Vec<u32>, first: Vec<u32>, short_words: u32 }
+priv fn index_data(meshes: [ichor.scene.Mesh], source: [u32]) -> IndexData {
+    let seen: Map<u64, u64> = Map.new()
+    let short: Vec<u64> = []
+    let wide: Vec<u64> = []
+    let copies: Vec<(u64, u64)> = []
+    let size: u64 = 0
+    for i in 0..meshes.len() {
+        let m = meshes[i]
+        let begin = m.first_index.to_u64()
+        let key = (begin << 32) | m.triangles.to_u64()
+        if seen.lookup(key) is .Some(j) { copies.push((i, j)); continue }
+        seen.insert(key, i)
+        let n = m.triangles.to_u64() * 3
+        if source[begin..begin + n].all(|x| x <= 0xffff) {
+            short.push(i)
+            size += (n + 1) / 2
+        } else {
+            wide.push(i)
+            size += n
+        }
+    }
+    // Overlapping ranges may cost more to separate than packing saves.
+    if size >= source.len() || short.len() == 0 {
+        return IndexData { words: [], first: [m.first_index for m in meshes], short_words: 0 }
+    }
+    let first = std.Vec.filled(meshes.len(), 0u32)
+    let words: Vec<u32> = Vec.with_capacity(size)
+    for i in short {
+        first[i] = words.len().to_u32()
+        let begin = meshes[i].first_index.to_u64()
+        let n = meshes[i].triangles.to_u64() * 3
+        for k in 0..n / 2 {
+            let at = begin + 2 * k
+            words.push(source[at] | (source[at + 1] << 16))
+        }
+        if n % 2 != 0 { words.push(source[begin + n - 1]) }
+    }
+    let short_words = words.len().to_u32()
+    for i in wide {
+        first[i] = words.len().to_u32()
+        let begin = meshes[i].first_index.to_u64()
+        for x in source[begin..begin + meshes[i].triangles.to_u64() * 3] { words.push(x) }
+    }
+    for pair in copies { first[pair.0] = first[pair.1] }
+    IndexData { words, first, short_words }
+}
+
+test "short and wide triangle indices share a buffer without changing the primitive order" {
+    let a = ichor.scene.Mesh {
+        first_vertex: 0, vertices: 65537, first_index: 0, triangles: 1, material: 0
+        bounds: math.Aabb.new(math.Vec3.ZERO, math.Vec3.ONE)
+    }
+    let b = ichor.scene.Mesh { first_index: 3, ..a }
+    let c = ichor.scene.Mesh { first_index: 6, triangles: 2, ..a }
+    let d = index_data([a, b, c, b, a], [0, 1, 65536, 2, 65535, 1, 0, 1, 2, 3, 4, 5])
+    assert d.first == [5u32, 0, 2, 0, 5] && d.short_words == 5
+    assert d.words == [0xffff0002u32, 1, 0x10000, 0x30002, 0x50004, 0, 1, 65536]
+    let wide = index_data([a], [0, 1, 65536])
+    assert wide.short_words == 0 && wide.words.len() == 0 && wide.first == [0u32]
+    let overlap = index_data([a, b, ichor.scene.Mesh { triangles: 2, ..a }], [0, 1, 2, 3, 4, 5])
+    assert overlap.short_words == 0 && overlap.first == [0u32, 3, 0]
+}
+
+priv struct Indices { buffer: ichor.gpu.Buffer, first: Vec<u32>, short_words: u32 }
+priv fn upload_indices(dev: ichor.gpu.Device, s: ichor.scene.Scene) -> Indices needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let data = index_data(s.meshes, s.indices)
+    let buffer = if data.short_words == 0 { upload(dev, s.indices)? } else { upload(dev, data.words)? }
+    Indices { buffer, first: data.first, short_words: data.short_words }
+}
