@@ -1,3 +1,9 @@
+// Clear air needs neither a screen-sized picture nor a full pass to zero it.
+float4 overlay_at(FRAME, uint2 px) {
+    if (F.covered == 0u) return float4(0.0f);
+    return tex_read(F.overlay, px);
+}
+
 // Fog near the ground, and what rain does to it.
 
 #define FOG_HEIGHT 25.0f

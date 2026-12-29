@@ -227,7 +227,7 @@ KERNEL(soften_b) { tex_write(F.soft_b_out, px, soften(F, F.soft_a, px, int(push.
 // Puts the picture together again, with the fog in front of it.
 KERNEL(join_light) {
     float3 c = tex_read(F.base, px).rgb + tex_read(F.sun_new, px).rgb * tex_read(F.light_new, px).a + tex_read(F.soft_b, px).rgb * light_color(F, px);
-    float4 fog = tex_read(F.overlay, px);
+    float4 fog = overlay_at(F, px);
     tex_write(F.clean_out, px, float4(min(finite_or_zero(c * (1.0f - fog.a) + fog.rgb), float3(60000.0f)), 1.0f));
 }
 

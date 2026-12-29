@@ -294,6 +294,8 @@ priv struct Store {
     fog_known: bool = false
     settled: ichor.gpu.Texture
     overlay: ichor.gpu.Texture
+    /// Whether the last picture has fog or smoke, also for the debug views.
+    covered: bool = false
     bloom: Vec<ichor.gpu.Texture>
     bloom_handles: ichor.gpu.Buffer
     exposure: ichor.gpu.Texture
@@ -789,6 +791,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.uint("fog_known", if s.fog_known { 1 } else { 0 })
     b.image("settled_out", s.settled)
     b.image("overlay_out", s.overlay)
+    b.uint("covered", if s.covered { 1 } else { 0 })
     b.buffer("Tex", "bloom_levels", s.bloom_handles)
     b.buffer("Image", "bloom_images", s.bloom_handles)
     b.read_write("accumulated", s.accumulated)
@@ -812,7 +815,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.texture("overlay", s.overlay)
     b.read_write("overlay_both", s.overlay)
     s.cleaning.write(mut b, now, set.filters_paths(), s.color)
-    s.lamplight.write(mut b, now, s.color)
+    s.lamplight.write(mut b, now, s.color, s.glare[now], s.overlay)
     b.uint("steady_light", if set.steady { 1 } else { 0 })
     b.uint("spot_count", set.spots())
     b.uint("denoiser", if set.own_denoiser { DENOISER_OWN } else if set.upscaler == .Dlss { DENOISER_DLSS } else { DENOISER_METALFX })
@@ -1018,7 +1021,8 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         fog: [volume(dev, (1, 1, 2))?, volume(dev, (1, 1, 2))?]
         fog_sums: ichor.gpu.Gpu.new_buffer(dev, 4, .Scratch)?
         settled: if set.upscaler == .MetalFx { storage(dev, guide_w, guide_h, .R8)? } else { storage(dev, 1, 1, .R8)? }
-        overlay: target(dev, width, height, .RGBA16F)?
+        // Steady light also uses the overlay until hold_light.
+        overlay: if set.steady { target(dev, width, height, .RGBA16F)? } else { target(dev, guide_w, guide_h, .RGBA16F)? }
         bloom
         bloom_handles: upload(dev, bloom_handles)?
         accumulated: storage(dev, 1, 1, .RGBA32F)?
@@ -1125,7 +1129,9 @@ priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, set: Settings, width: 
     if !set.steady { s.copies = retarget(dev, s.copies, width, height)? }
     s.color = retarget(dev, s.color, width, height)?
     if !set.filters_paths() { s.sun_far = retarget(dev, s.sun_far, width, height)? }
-    s.overlay = retarget(dev, s.overlay, width, height)?
+    if set.steady || !set.own_denoiser || s.overlay.width > 1 || s.overlay.height > 1 {
+        s.overlay = retarget(dev, s.overlay, width, height)?
+    }
     if set.steady { s.lamplight.resize(dev, width, height)? }
     if set.filters_paths() {
         s.cleaning.resize(dev, set.steady, width, height)?
@@ -1396,12 +1402,13 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } f
     let shape = r.store.cloud_shape.width == 1 && (clouds || r.world.plume_count() > 0)
     let bytes = r.settings.width.to_u64() * r.settings.height.to_u64() * 4
     let fog = r.look.fog != 0.0 && r.store.fog_sums.size <= 4
+    let overlay = (r.look.fog != 0.0 || r.world.plume_count() > 0) && (r.store.overlay.width != r.store.color.width || r.store.overlay.height != r.store.color.height)
     let rain = r.look.rain > 0.0 && (r.store.rain_sum.size < bytes || r.store.roofs.width == 1)
     let sparks = r.world.spark_count() > 0 && r.store.sparks_on.size < bytes
     let sum = sums && r.store.accumulated.width != r.settings.width
     let lens = r.look.has_lens() && r.store.blurred.width == 1
     let apart = r.needs_apart()
-    if !clouds && !shape && !fog && !rain && !sparks && !sum && !lens && !apart { return }
+    if !clouds && !shape && !fog && !overlay && !rain && !sparks && !sum && !lens && !apart { return }
     r.land(0)?
     // The main light cache is already live. Start only its new tables empty.
     if apart { remake(r.dev, mut r.store.lamplight.apart, APART_BYTES, .Zeroed)? }
@@ -1416,6 +1423,7 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } f
         r.store.weather = again(r.dev, r.store.weather, 512, 512)?
         r.sky_of = .None
     }
+    if overlay { r.store.overlay = retarget(r.dev, r.store.overlay, r.store.color.width, r.store.color.height)? }
     if fog {
         grow_volumes(r.dev, mut r.store.fog, FOG_CELLS)?
         if r.settings.steady { remake(r.dev, mut r.store.fog_sums, FOG_COLUMNS * 4, .Scratch)? }
@@ -1958,6 +1966,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.world.settle_wind(mut bending, r.camera, aspect, street_wind(r.look), street_way(r.blown), r.time.to_f32(), seconds == 0.0)
     r.world.settle_land(r.camera.eye, seconds)
     r.world.make_room(r.dev)?
+    r.store.covered = !r.settings.own_denoiser || r.look.fog != 0.0 || r.world.plume_count() > 0
     let w = r.start(seconds, true)?
     r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)
     r.place_copies(w)
@@ -2046,19 +2055,25 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     groups.push(move lamps)
     groups.push(move finds)
     if steady {
+        groups.push([task("keep_light", width, height), task("patch_resolve", PATCHES, 1)])
+        groups.push([task("hold_light", width, height)])
+    } else { groups.push([task_list("find_paths", LIST_PATHS)]) }
+    // Overlay stores the difference of the two histories up to hold_light.
+    // Fog comes first, then smoke. Both can overlap the blur.
+    let cover: Vec<Task> = [if steady { task("blur_first", width, height) } else { size_lists([LIST_EXPLORE, LIST_LOOK]) }]
+    if r.store.covered { cover.push(task("cover_fog", width, height)) }
+    groups.push(move cover)
+    if steady {
+        let next: Vec<Task> = [task_with("blur_a", 2, width, height)]
+        if plumes > 0 { next.push(task("draw_plumes", width, height)) }
         groups.append_move([
-            [task("keep_light", width, height), task("patch_resolve", PATCHES, 1), task("cover_fog", width, height)]
-            if plumes > 0 { [task("hold_light", width, height), task("draw_plumes", width, height)] } else { [task("hold_light", width, height)] }
-            [task("blur_first", width, height)]
-            [task_with("blur_a", 2, width, height)]
+            move next
             [task_with("blur_b", 4, width, height)]
             [task_with("blur_a", 8, width, height)]
             [task_with("blur_b", 16, width, height)]
             [task("shade", width, height)]
         ])
     } else {
-        groups.push([task_list("find_paths", LIST_PATHS)])
-        groups.push([size_lists([LIST_EXPLORE, LIST_LOOK]), task("cover_fog", width, height)])
         groups.push([task_list("explore_paths", LIST_EXPLORE)])
         if past || plumes > 0 {
             let look: Vec<Task> = []
@@ -2737,6 +2752,15 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
             let _ = r.draw(0.016)?
             assert r.store.fog[0].width == 1 && r.store.fog_sums.size == 4 && !r.steps.contains("keep_fog")
             assert r.store.rain_light[1].width == 1 && r.store.roofs.width == 1
+            assert r.store.overlay.width == (if steady { r.store.color.width } else { 1 }) && !r.steps.contains("cover_fog")
+            r.world.show_glowing([], [Plume { id: 1, kind: .Smoke, at: math.Vec3.ZERO, size: 1.0, rise: 1.0, since: 0.3, lasts: 1.0 }])
+            let _ = r.draw(0.016)?
+            assert r.store.overlay.width == r.store.color.width && r.steps.contains("cover_fog") && r.steps.contains("draw_plumes")
+            if steady {
+                let used: Vec<str> = [x.clone() for x in r.steps if x == "keep_light" || x == "hold_light" || x == "cover_fog" || x == "draw_plumes" || x == "blur_b" || x == "shade"]
+                assert used == ["keep_light", "hold_light", "cover_fog", "draw_plumes", "blur_b", "blur_b", "shade"]
+            }
+            r.world.show_glowing([], [])
             r.look.fog = 0.005
             let _ = r.draw(0.016)?
             assert r.store.fog[1].width == 160 && r.steps.contains("find_fog") && r.steps.contains("keep_fog")
@@ -2747,7 +2771,7 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
             } else { assert r.store.fog_sums.size == (FOG_WORDS + FOG_COLUMNS) * 4 }
             r.look.fog = 0.0
             let _ = r.draw(0.016)?
-            assert !r.steps.contains("find_fog") && r.steps.contains("keep_fog") && !r.steps.contains("sum_fog")
+            assert !r.steps.contains("find_fog") && r.steps.contains("keep_fog") && !r.steps.contains("sum_fog") && !r.steps.contains("cover_fog")
             r.look.rain = 0.3
             let _ = r.draw(0.016)?
             assert r.store.rain_light[1].width == 64 && r.store.roofs.width == ROOF_SIDE

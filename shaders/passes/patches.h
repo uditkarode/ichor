@@ -112,7 +112,7 @@ KERNEL(patch_trace) {
         if ((F.patches[one].count & 0xffffu) == 0u) F.patches[one].n = pack_direction(ng);
         patch_add(F, one, light, dir, ng, open, up);
         if (apart) {
-            if (F.patches_apart[one].count == 0u) F.patches_apart[one].p = patch_middle(F, p, ng, level + k);
+            if (F.patch_spots[one].count == 0u) F.patches_apart[one].p = patch_middle(F, p, ng, level + k);
             patch_add_apart(F, one, rest, spot != NO_HIT, arrives, up);
         }
         if (k == 0) break;
@@ -160,34 +160,32 @@ PatchSpotSum no_spot_sum() {
 
 // Adds up the spots at a cell, takes the share of their light that arrives, and adds what comes by more than one bounce.
 void resolve_apart(FRAME, uint at, uint age, uint normal, uint count) {
+    uint known = F.patch_spots[at].count;
     if (!lamps_apart(F)) {
-        if (F.patches_apart[at].count != 0u) {
-            F.patches_apart[at].count = 0u;
-            F.patch_spots[at].count = 0u;
-        }
+        if (known != 0u) F.patch_spots[at].count = 0u;
         return;
     }
-    if (count == 0u && F.patches_apart[at].count == 0u) return;
+    if (count == 0u && known == 0u) return;
     PatchApart a = F.patches_apart[at];
     // Another lamp has other spots.
-    if (F.relight != 0u || age > PATCH_STALE || F.patch_keys[at] == 0u || apart_anew(F) || F.changes[0].arrived > 0u) a.count = 0u;
+    if (F.relight != 0u || age > PATCH_STALE || F.patch_keys[at] == 0u || apart_anew(F) || F.changes[0].arrived > 0u) known = 0u;
     float3 rest = float3(a.rest) * apart_left(F);
     if (count > 0u) {
         PatchSpotSum s = F.patch_spot_sums[at];
         F.patch_spot_sums[at] = no_spot_sum();
-        a.count = min(a.count + count, min(PATCH_APART + F.changes[0].calm * PATCH_CALMS, PATCH_LONGEST));
-        float w = min(float(count) / float(a.count), 1.0f);
+        known = min(known + count, min(PATCH_APART + F.changes[0].calm * PATCH_CALMS, PATCH_LONGEST));
+        float w = min(float(count) / float(known), 1.0f);
         rest = rest * (1.0f - w) + float3(float(s.r), float(s.g), float(s.b)) * (w / (PATCH_UNIT * float(count) * max(F.state[0].exposure, 1e-9f)));
         a.share = a.share * (1.0f - w) + (s.around > 0u ? float(s.open) / float(s.around) : 0.0f) * w;
     }
     a.rest = rest;
     F.patches_apart[at] = a;
-    if (a.count == 0u) {
+    if (known == 0u) {
         F.patch_spots[at].count = 0u;
         return;
     }
     PatchSpot c;
-    c.count = a.count;
+    c.count = known;
     float3 n = unpack_direction(normal), light = float3(0.0f), way = float3(0.0f);
     float around = 0.0f;
     if (a.share > 0.0f) {
@@ -259,7 +257,6 @@ KERNEL_LINE(clear_patches) {
         PatchApart a;
         a.p = a.rest = float3(0.0f);
         a.share = 0.0f;
-        a.count = 0u;
         F.patches_apart[px.x] = a;
     }
 }

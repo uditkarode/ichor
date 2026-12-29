@@ -19,7 +19,7 @@ KERNEL(give_light) {
 }
 // Fog has no noise, so it comes on top after that.
 KERNEL(take_light) {
-    float4 fog = tex_read(F.overlay, px);
+    float4 fog = overlay_at(F, px);
     tex_write(F.color_out, px, float4(clean_light(F, F.size, px) * (1.0f - fog.a) + fog.rgb, 1.0f));
 }
 

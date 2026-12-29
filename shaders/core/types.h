@@ -350,8 +350,9 @@ struct PatchSpot { packed_float3 light; float around; packed_float3 way; uint co
 // their common count in PatchSum.
 struct PatchSpotSum { uint r, g, b, around, open; };
 // Where a cell adds up the spots, the share of their light that arrives, and what comes by
-// more than one bounce: see `core/spots.h`. `count` is how many rays that is from.
-struct PatchApart { packed_float3 p; float share; packed_float3 rest; uint count; };
+// more than one bounce: see `core/spots.h`. The sample count is shared
+// with the result in PatchSpot.
+struct PatchApart { packed_float3 p; float share; packed_float3 rest; };
 
 // A place that a lamp shines on, as a small lamp itself. `front` is its light along the normal, for white surfaces over pi, and `back` that
 // on its other side. `size2` is the square of its radius.
