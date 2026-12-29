@@ -114,19 +114,32 @@ fn open_file(path: str, said: [Said]) -> Opened needs { std.sys.Fs } fails { std
     o
 }
 
+/// Where the text of a file begins and ends. A `.glb` file has the text and one buffer behind each other, each with its length and its kind
+/// before it.
+priv fn text_in(path: str, all: [u8]) -> (u64, u64) fails { BadFile } {
+    if OTHER_ENDINGS.any(|e| has_ending(path, e)) { fail BadFile { path: path.clone(), why: "it is no glTF file, and only those are read, because they say what each picture is for. Open it in Blender and export it as glTF 2.0 (.glb)" } }
+    if all.len() < 20 || std.bytes.load_u32_le(all, 0) != GLB { return (0, all.len()) }
+    if std.bytes.load_u32_le(all, 4) != 2 { fail BadFile { path: path.clone(), why: "it is glTF ${std.bytes.load_u32_le(all, 4)}, and only glTF 2.0 can be read" } }
+    let end = 20 + std.bytes.load_u32_le(all, 12).to_u64()
+    if end > all.len() { fail BadFile { path: path.clone(), why: "it ends too early" } }
+    (20, end)
+}
+
+/// What the text of a file says, without its buffers and pictures.
+fn read_words(path: str) -> GFile needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let all = std.sys.Fs.read(path)?
+    let (begin, end) = text_in(path, all)?
+    parsed(path, all[begin..end])?
+}
+
 /// Reads a `.gltf` or `.glb` file as it is, with its buffers.
 fn read_file(path: str) -> Opened needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
-    if OTHER_ENDINGS.any(|e| has_ending(path, e)) { fail BadFile { path: path.clone(), why: "it is no glTF file, and only those are read, because they say what each picture is for. Open it in Blender and export it as glTF 2.0 (.glb)" } }
     let dir = std.path.parent(path) ?? "."
     let all = std.sys.Fs.read(path)?
-    // A `.glb` file has the text and one buffer behind each other, each with its length and its kind before it.
-    let packed = all.len() >= 20 && std.bytes.load_u32_le(all, 0) == GLB
-    if packed && std.bytes.load_u32_le(all, 4) != 2 { fail BadFile { path: path.clone(), why: "it is glTF ${std.bytes.load_u32_le(all, 4)}, and only glTF 2.0 can be read" } }
-    let end = if packed { 20 + std.bytes.load_u32_le(all, 12).to_u64() } else { all.len() }
-    if end > all.len() { fail BadFile { path: path.clone(), why: "it ends too early" } }
-    let g = parsed(path, all[if packed { 20u64 } else { 0 }..end])?
+    let (begin, end) = text_in(path, all)?
+    let g = parsed(path, all[begin..end])?
     if unread_in(g.required) is .Some(why) { fail BadFile { path: path.clone(), why } }
-    let within = packed && end + 8 <= all.len() && std.bytes.load_u32_le(all, end + 4) == BINARY
+    let within = begin > 0 && end + 8 <= all.len() && std.bytes.load_u32_le(all, end + 4) == BINARY
     let files: Vec<std.bytes.Bytes> = []
     for b in g.buffers {
         files.push(std.bytes.Bytes.from_vec(move if b.uri.starts_with("data:") { held_in(b.uri) ?? { fail BadFile { path: path.clone(), why: "it has a buffer that can't be read" } } }

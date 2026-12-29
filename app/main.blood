@@ -248,7 +248,11 @@ priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.S
             }
             _ => ?
         }
-    } else { open_session(dev, scene, option(args, "props"), option(args, "loose") ?? "", people.to_u64(), move settings)? }
+    } else {
+        let open_ = ichor.scene.left_open(scene)?
+        if open_.len() > 0 { std.sys.Stdio.eprintln("$scene does not say everything about itself, and what it does not say does not happen. It can have these in the extras of glTF, which are the custom properties of Blender:\n  ${std.text.join(open_, "\n  ")}") }
+        open_session(dev, scene, option(args, "props"), option(args, "loose") ?? "", people.to_u64(), move settings)?
+    }
     s.folder = std.path.resolve(".")?
     let between = number("between", option(args, "between") ?? "0")?
     s.need_between(between)?

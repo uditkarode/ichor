@@ -13,7 +13,7 @@ namespace ichor.scene
 /// What the wind does with something: a plant leans about its foot, a lamp hangs from its root, a string turns about the line between
 /// its ends. What `Stays` stands still below something that moves, such as the pot of a plant.
 @derive(Copy, Eq, Show) pub enum Moves { Leans, Hangs, Swings, Stays }
-priv const MOVES: [(str, Moves); 4] = [("leans", .Leans), ("hangs", .Hangs), ("string", .Swings), ("stays", .Stays)]
+const MOVES: [(str, Moves); 4] = [("leans", .Leans), ("hangs", .Hangs), ("string", .Swings), ("stays", .Stays)]
 
 /// How the wind turns some instances, which are one piece, in the world.
 @derive(Copy) pub struct Wind {
@@ -61,7 +61,7 @@ fn Solidity.read(word: str) -> Option<Solidity> {
 }
 
 /// How much light the room behind a curtain has.
-priv const LITS: [str; 3] = ["dim", "some", "bright"]
+const LITS: [str; 3] = ["dim", "some", "bright"]
 
 /// What holds for all that is below a node, since it or a node above it says so.
 @derive(Copy) struct Below {
