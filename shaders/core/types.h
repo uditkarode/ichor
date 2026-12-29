@@ -395,6 +395,9 @@ struct List { uint count, groups, one, also_one; };
 struct Pending { packed_float3 p; uint n; uint white; uint pixel; uint sunny; uint rng; };
 // Sunlight at the first point where light enters the skin, and the share of each color reaching the pixel.
 struct Entrance { packed_float2 sun; uint weight; };
+// Same 32 bytes as PixelData. In steady light the last three words of
+// the previous surface are free from primary through shade.
+struct PastPoint { packed_float3 p; float t; uint ng; Entrance entry; };
 // What a new path's ray met: PATH_SKY and `p` is the ray's direction, or PATH_EXISTS and `p` is on that triangle, or no flags
 // if there was no ray to send. PATH_SPECULAR tells the layer that the direction was picked for.
 struct Met { packed_float3 p; uint instance; uint primitive; uint bary; uint flags; uint rng; };

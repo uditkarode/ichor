@@ -255,7 +255,8 @@ KERNEL_HOLES(primary) {
             o.sun = float2(0.0f);
             if (min(sun.x, min(sun.y, sun.z)) > 0.0f) o.sun = skin_sun(F, holes, e.p, unpack_direction(pack_direction(e.n)), sun_from(F, px));
             o.weight = pack_light(e.weight);
-            F.entries[at] = o;
+            if (F.steady_light != 0u) F.past_points[at].entry = o;
+            else F.entries[at] = o;
             x.ng = pack_direction(skin_normal(s));
         }
         bool joint = F.sun_illuminance.x > 0.0f && random(rng) >= relief_open(F, h, s, sun_sample(F, random2(rng)), rng);
