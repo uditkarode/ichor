@@ -58,8 +58,12 @@ const ARM = 0.9
 const KNOCKS_FROM = 0.62
 const BETWEEN = 0.95
 const APART = 0.65
+/** From here on nobody is walked around. */
+const ASIDE_FROM = 1.4
 /** Meters a second of the last small steps to a place. */
 const SMALL_STEPS = 0.7
+/** Meters a second of a person, for what their character does not say. */
+const PACES = { walk: 1.3, trot: 1.3, run: 3.6, sneak: 0.9 }
 /** Animals trot when they have farther to go than this. */
 const TROTS_FROM = 2.5
 /** Seconds without a way until it is told that someone who follows is stuck. */
@@ -125,7 +129,6 @@ function walkTo(w: World, p: PersonState, to: V3, near: number, dt: number): "th
   const t = p.task
   const now = w.s.time
   const body = bodyOf(w, p)
-  const def = { ...(body ? speedsOf(body) : { walk: 1.3, trot: 1.3, run: 3.6, sneak: 0.9 }), ...w.characterOf(p) }
   if (flat(p.at, to) <= near) { t.way = null; return "there" }
   const last = t.way?.at(-1)
   // A goal that moves needs a new way now and then, and so does someone who does not get on.
@@ -146,12 +149,17 @@ function walkTo(w: World, p: PersonState, to: V3, near: number, dt: number): "th
   let slow = 1
   const pass = (at: V3, wide: number): number => {
     const d = flat(p.at, at) - wide
+    if (d > ASIDE_FROM) return 9
     const off = wrapped(headingTo(p.at, at) - way)
-    if (d > 1.4 || Math.abs(off) > 1.2) return 9
-    way -= (off >= 0 ? 1 : -1) * 0.9 * (1 - Math.max(d, 0) / 1.4)
+    if (Math.abs(off) > 1.2) return 9
+    way -= (off >= 0 ? 1 : -1) * 0.9 * (1 - Math.max(d, 0) / ASIDE_FROM)
     return d
   }
-  for (const o of [w.s.player, ...w.s.people]) if (o !== p && o.name !== t.who && pass(o.at, 0) < APART) slow = 0.35
+  const meet = (o: PersonState): void => { if (o !== p && o.name !== t.who && pass(o.at, 0) < APART) slow = 0.35 }
+  meet(w.s.player)
+  // Most people of a crowd are too far to the east or the west alone.
+  const x = p.at[0]
+  for (const o of w.s.people) { const east = o.at[0] - x; if (east < ASIDE_FROM && east > -ASIDE_FROM) meet(o) }
   for (const o of w.looseNear(p.at)) {
     if (o.name === t.who || flat(p.at, o.at) > 2.5) continue
     const [wide, tall, deep] = w.map.sizeOf(o.model)
@@ -162,7 +170,9 @@ function walkTo(w: World, p: PersonState, to: V3, near: number, dt: number): "th
   const off = turn(p, way, dt)
   p.sneaks = t.sneak
   // Whoever has to turn far does that first, on the spot.
-  const pace = Math.min(t.sneak ? def.sneak : t.run ? def.run : body && t.name === "follow" ? alongside(speedOf(w, t.who!), left - near, def.walk, def.run) : body && left > TROTS_FROM && w.characterOf(p).walk === undefined ? def.trot : def.walk, mostOf(p)) * clamp((1.25 - off) / 0.7, 0, 1) * slow
+  const own = w.characterOf(p), usual = body ? speedsOf(body) : PACES
+  const walks = own.walk ?? usual.walk, runs = own.run ?? usual.run
+  const pace = Math.min(t.sneak ? own.sneak ?? usual.sneak : t.run ? runs : body && t.name === "follow" ? alongside(speedOf(w, t.who!), left - near, walks, runs) : body && left > TROTS_FROM && own.walk === undefined ? usual.trot : walks, mostOf(p)) * clamp((1.25 - off) / 0.7, 0, 1) * slow
   const up = t.run || (body && t.name === "follow") ? RUN_UP : WALK_UP
   const most = Math.min(pace, Math.sqrt(2 * up * Math.max(left - near, 0)) + 0.15)
   p.speed += clamp(most - p.speed, -(up + STOPS) * dt, up * dt)
