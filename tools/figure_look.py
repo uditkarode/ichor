@@ -357,13 +357,15 @@ def write(fitted, to, name):
     return save(fitted, groups, to, name), groups, tone
 
 
-def save(fitted, groups, to, name, clips=()):
+def save(fitted, groups, to, name, clips=(), about=None):
     """Writes the skin and the bones of a figure, and clips of its own. Returns how many triangles it has at each distance."""
     std = fitted.std
     to.mkdir(parents=True, exist_ok=True)
     levels = levels_of(fitted, groups)
 
     g = Gltf("tools/add_character.py")
+    if about:
+        g.g["asset"]["extras"] = about
     g.g["nodes"] = [{**{k: v for k, v in n.items() if k == "children"}, "name": n["name"], "translation": fitted.beside[i].tolist(), "rotation": n["rotation"]} for i, n in enumerate(std.nodes)]
     g.g |= {"materials": [], "textures": [], "images": [], "meshes": [{"primitives": []} for _ in DETAILS], "extensionsUsed": ["MSFT_texture_dds", "MSFT_lod"]}
 

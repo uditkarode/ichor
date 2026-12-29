@@ -7,7 +7,7 @@
 # ///
 """Makes a figure for a game out of a model of a person or an animal from anywhere, as `ichor add character` does.
 
-Run it with: uv run tools/add_character.py --from FILE_OR_FOLDER_OR_ZIP --game GAME --moves man|woman|animal [--name NAME] [--height METERS] [--legs NUMBER]
+Run it with: uv run tools/add_character.py --from FILE_OR_FOLDER_OR_ZIP --game GAME --moves man|woman|animal [--name NAME] [--height METERS]
 It writes GAME/assets/figures/NAME with NAME.gltf, its textures and recipe.json, and a sheet of poses to GAME/out/NAME.png. What
 it prints is JSON.
 """
@@ -124,9 +124,13 @@ def add(args):
     game = pathlib.Path(args.game)
     if not game.is_dir():
         raise Refused(f"there is no game in {game}. Make one with: ichor new {game}", (), EXAMPLE)
+    source = pathlib.Path(args.source)
+    if args.moves == "animal":
+        if not args.name:
+            raise Refused("an animal needs name=, which characters of the game call it by", (), creature_add.EXAMPLE)
+        return creature_add.add(source, game, name_for(args.name, source, source, ""), args.height)
     if args.height is not None and not figure_fit.SMALLEST <= args.height <= figure_fit.LARGEST:
         raise Refused(f"height={args.height} is no height in meters for someone who walks like a person", [f"{figure_fit.SMALLEST} to {figure_fit.LARGEST}"], EXAMPLE)
-    source = pathlib.Path(args.source)
     with tempfile.TemporaryDirectory() as scratch:
         scratch = pathlib.Path(scratch)
         path, folder = figure_read.find_model(source, scratch / "unpacked" if source.suffix.lower() == ".zip" else scratch)
@@ -135,10 +139,6 @@ def add(args):
         body = figure_fit.joined(model)
         away = figure_fit.left_out(model, body)
         boned = any(p.joints is not None for p in model.parts)
-        if args.moves == "animal":
-            if not boned:
-                raise Refused(f"the model in {path.name} has no bones, and an animal needs them to move", (), EXAMPLE)
-            return add_creature(args, game, scratch / "made", model, source, name)
         try:
             fitted, told = fit(model, body, args.height, args.moves)
         except Refused as e:
@@ -171,23 +171,6 @@ def add(args):
     return answer | {"sheet": str(sheet), "use": f'figure: "{name}"'}
 
 
-def add_creature(args, game, made, model, source, name):
-    """Makes the figure of an animal."""
-    sheet = game / "out" / f"{name}.png"
-    sheet.parent.mkdir(parents=True, exist_ok=True)
-    told = creature_add.make(model, made, name, args.height, legs=args.legs, sheet=sheet)
-    (made / "recipe.json").write_text(creature_add.recipe(model, source.name, told))
-    to = game / "assets/figures" / name
-    if to.exists():
-        shutil.rmtree(to)
-    to.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(made, to)
-    if not model.license:
-        told["missing"].append("a license: none is named in the file or beside it, so find out whether the game may use it")
-    more = {"license": model.license} if model.license else {}
-    return {"ok": True, "name": name, "is": "an animal", "file": str(to / f"{name}.gltf"), **told, **more, "sheet": str(sheet), "use": f'figure: "{name}"', "more": "ichor help animals"}
-
-
 def refusal(e):
     """The answer that says all that is wrong, and which file to change."""
     failed = []
@@ -204,7 +187,6 @@ def main():
     p.add_argument("--name", default="")
     p.add_argument("--height", type=float)
     p.add_argument("--moves", choices=(*figure_fit.FIGURES, "animal"), required=True)
-    p.add_argument("--legs", type=int, default=0)
     try:
         answer = add(p.parse_args())
     except Refused as e:
