@@ -133,10 +133,10 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 64] = [
+priv const KERNELS: [str; 65] = [
     "place_copies", "bend_figures", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
-    "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "watch_lamps", "build_facets", "clear_words",
+    "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "watch_cloth", "watch_lamps", "build_facets", "clear_words",
     "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "cache_trace", "cache_resolve", "find_sun", "shade",
     "find_fog", "keep_fog", "sum_fog", "cover_fog", "light_plumes", "draw_plumes", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings", "clear_sparks", "draw_sparks",
@@ -181,12 +181,12 @@ priv const LAMP_CELLS: u32 = 65536
 priv const SCENE_LASTS: u32 = 8
 priv const LAMP_CELL_BYTES: u64 = 16
 /// As in `shaders/core/changes.h`.
-priv const LAMP_WATCH_BYTES: u64 = 64
+priv const LAMP_WATCH_BYTES: u64 = 80
 /// Beyond this distance watch_lamps counts a lamp as switched off.
 priv const LAMP_GONE: f32 = 2000.0
 /// Frames in which light that bounces has followed a change of the lamps.
 priv const STIRRED_FOR: u32 = 60
-priv const LAMP_CHANGES_BYTES: u64 = 32 + 16 * 112 + 16 * 4 + 4
+priv const LAMP_CHANGES_BYTES: u64 = 32 + 16 * 112 + 16 * 4 + 8
 /// How many lamps a frame weighs, counted anew for each cell, and how many when the camera jumped.
 priv const LAMPS_WEIGHED: u64 = 1000000
 priv const LAMPS_WEIGHED_AT_ONCE: u64 = 16000000
@@ -339,6 +339,8 @@ priv struct Store {
     roofs: ichor.gpu.Texture
     rain_light: [ichor.gpu.Texture; 2]
     rain_sum: ichor.gpu.Buffer
+    /// The share of the sun that reaches each pixel through thin cloth, for worlds that have some with light between its threads.
+    sun_left: ichor.gpu.Buffer
     /// The brightest spark on each pixel of the picture.
     sparks_on: ichor.gpu.Buffer
     /// Two frames of light at output size. With an upscaler, one more for the mirrors.
@@ -771,6 +773,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     // pixel after its checkerboard of openness samples.
     if set.steady { b.buffer_from("half", "sun_far", s.listed, (capacity + 1) / 2 * 4) }
     else { b.buffer_from("half", "sun_far", s.panes, capacity * (PANE_BYTES - 8)) }
+    b.buffer("half", "sun_left", s.sun_left)
     // Pack the eight neighboring keys of a cache probe together.
     b.buffer("uint", "cache_keys", s.cells)
     b.buffer_from("Cell", "cells", s.cells, CACHE_CELLS.to_u64() * 4)
@@ -786,6 +789,10 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("uint", "lamps_hidden", s.lamp_table)
     b.buffer("LampWatch", "lamps_watched", s.lamps_watched)
     b.buffer("LampChanges", "changes", s.changes)
+    b.buffer("ClothPart", "cloth_parts", w.cloth_parts)
+    b.buffer("ClothBox", "cloth_boxes", w.cloth_boxes)
+    b.buffer_from("ClothBox", "cloth_moving", w.cloth_boxes, w.cloth_part_count.to_u64() * CLOTH_BOX_BYTES)
+    b.uint("cloth_part_count", w.cloth_part_count)
     b.buffer("uint", "pairs", s.pairs)
     b.define_uint("PAIR_SIDE_A", PAIR_SIDES[0])
     b.define_uint("PAIR_SIDE_B", PAIR_SIDES[1])
@@ -1122,6 +1129,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         roofs: storage(dev, 1, 1, .R32F)?
         rain_light: [volume(dev, (1, 1, 2))?, volume(dev, (1, 1, 2))?]
         rain_sum: ichor.gpu.Gpu.new_buffer(dev, 4, .Private)?
+        sun_left: ichor.gpu.Gpu.new_buffer(dev, 4, .Private)?
         sparks_on: ichor.gpu.Gpu.new_buffer(dev, 4, .Private)?
         linear: [storage(dev, set.width, set.height, .RGBA16F)?, storage(dev, set.width, set.height, .RGBA16F)?, upscaler_picture(dev, set)?]
         fresh: upscaler_picture(dev, set)?
@@ -1296,6 +1304,7 @@ priv struct Kernels {
     library: ichor.gpu.Shaders = ichor.gpu.Shaders { raw: 0 }
     made: Map<str, ichor.gpu.Pipeline> = Map.new()
     cameras: Map<u32, Vec<ichor.gpu.Pipeline>> = Map.new()
+    lamps: Map<u32, Vec<ichor.gpu.Pipeline>> = Map.new()
 }
 
 /// These passes read detailed materials, so only build variants
@@ -1305,8 +1314,26 @@ priv fn camera_passes(library: ichor.gpu.Shaders) -> Vec<str> {
     ["primary", "reflect_panes", if mode & 1 == 0 { "find_paths" } else { "trace_gloss" }, "look_through_glass"]
 }
 
+/// These send most of the rays to lamps. Without thin cloth in a scene they are quicker when they can not follow a ray through it.
+priv fn lamp_passes(library: ichor.gpu.Shaders) -> Vec<str> {
+    let .Some(mode) = library.specialization else { return [] }
+    if mode & 1 == 0 { ["cache_trace"] } else { ["cache_trace", "patch_trace", "trace_lamps"] }
+}
+
+priv fn select_lamps(mut k: Kernels, dev: ichor.gpu.Device, omit: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let .Some(mode) = k.library.specialization else { return }
+    let passes = lamp_passes(k.library)
+    let cloth = omit & OMIT_CLOTH
+    if k.lamps.lookup(cloth) is .None {
+        let shaders = ichor.gpu.Shaders { raw: k.library.raw, specialization: .Some(mode | (cloth << 4)) }
+        k.lamps.insert(cloth, ichor.gpu.Gpu.new_pipelines(dev, shaders, passes)?)
+    }
+    if k.lamps.lookup(cloth) is .Some(made) { for i in 0..passes.len() { k.made.insert(passes[i].clone(), made[i]) } }
+}
+
 priv fn select_camera(mut k: Kernels, dev: ichor.gpu.Device, blocks: ichor.gpu.Buffer, omit: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let .Some(mode) = k.library.specialization else { return }
+    select_lamps(mut k, dev, omit)?
     let passes = camera_passes(k.library)
     // Only solid glass puts pixels on the last pass's list.
     let count = if omit & OMIT_SOLID != 0 { passes.len() - 1 } else { passes.len() }
@@ -1347,6 +1374,7 @@ priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, omit: u32, shaders: s
     if set.learned { for k in LEARNING { names.push(k.clone()) } }
     if set.learned && !products { for k in NETWORK { names.push(k.clone()) } }
     let per_scene = camera_passes(compiled)
+    per_scene.append_move(lamp_passes(compiled))
     let looking: Vec<str> = [k.clone() for k in HOLE_KERNELS if !per_scene.contains(k)]
     let plain: Vec<str> = [k.clone() for k in names if !looking.contains(k) && !per_scene.contains(k)]
     let all = (plain.len() + looking.len()).to_f32()
@@ -1568,7 +1596,8 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } f
     let sum = sums && r.store.accumulated.width != r.settings.width
     let lens = r.look.has_lens() && r.store.sharp[0].width == 1
     let apart = r.needs_apart()
-    if !clouds && !shape && !fog && !overlay && !rain && !sparks && !sum && !lens && !apart { return }
+    let threads = r.world.thin_cloth() == CLOTH_OPEN && r.store.sun_left.size < bytes / 2
+    if !clouds && !shape && !fog && !overlay && !rain && !sparks && !sum && !lens && !apart && !threads { return }
     r.land(0)?
     // The main light cache is already live. Start only its new tables empty.
     if apart { remake(r.dev, mut r.store.lamplight.apart, APART_BYTES, .Zeroed)? }
@@ -1595,6 +1624,7 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } f
         remake(r.dev, mut r.store.rain_sum, bytes, .Private)?
     }
     if sparks { remake(r.dev, mut r.store.sparks_on, bytes, .Private)? }
+    if threads { remake(r.dev, mut r.store.sun_left, bytes / 2, .Private)? }
     if lens {
         let across = (r.settings.width + LENS_TILE - 1) / LENS_TILE
         let down = (r.settings.height + LENS_TILE - 1) / LENS_TILE
@@ -1719,7 +1749,8 @@ priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ic
     if r.store.caustics.size != maps { remake(r.dev, mut r.store.caustics, maps, .Zeroed)? }
     if r.store.caustic_sums.size != sums { remake(r.dev, mut r.store.caustic_sums, sums, .Zeroed)? }
     // Fixed lights can wait for the first change. See needs_apart.
-    let apart = if r.settings.steady && r.world.first_loose_light < r.world.light_count { APART_BYTES } else { 4 }
+    // Those near thin cloth change when that moves.
+    let apart = if r.settings.steady && (r.world.first_loose_light < r.world.light_count || (r.world.cloth_part_count > 0 && r.world.light_count > 0)) { APART_BYTES } else { 4 }
     if r.store.lamplight.apart.size != apart { remake(r.dev, mut r.store.lamplight.apart, apart, .Private)? }
     // clear_words invalidates the headers, even when the first weigh_lamps
     // only covers part of the grid. A previous world can have different IDs.
@@ -1887,6 +1918,39 @@ test "a small change to fixed lamps updates steady lighting without a full relig
                 let order: Vec<str> = [s.clone() for s in r.steps if s == "watch_lamps" || s == "cast_spots" || s == "patch_trace" || s == "patch_resolve" || s == "shade"]
                 assert order == ["watch_lamps", "cast_spots", "patch_trace", "patch_resolve", "shade"]
             }
+        }
+    }
+}
+
+test "thin cloth is watched in each frame when it can move, and only in the first one when it can not" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        for (thin, moves) in [(false, true), (true, false), (true, true)] {
+            let scene = ichor.scene.Scene.new()
+            let glow = scene.add_material("lamp", ichor.scene.Material { emissive: math.Vec3.ONE })
+            let silk = scene.add_material("silk", ichor.scene.Material { flags: if thin { ichor.scene.MATERIAL_CLOTH } else { 0 }, fabric: ichor.scene.fabric_number("silk") })
+            for (material, moving) in [(glow, false), (silk, moves)] {
+                let mesh = scene.add_box(math.Vec3.splat(0.25), material)
+                let object = scene.add_object("a part", moving)
+                scene.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
+            }
+            let view_ = scene.view
+            let world = World.load(dev, move scene, 64, "shaders")?
+            let r = Renderer.new(dev, move world, view_, Settings { width: 160, height: 96, steady: true, own_denoiser: true }, "shaders")?
+            r.world.lamp_count = 1
+            r.world.lamps_near = 1
+            remake(dev, mut r.store.lamp_table, lamp_bytes(1), .Private)?
+            r.apart = true
+            for frame in 0..3 {
+                let _ = r.draw(0.016)?
+                let order: Vec<str> = [s.clone() for s in r.steps if s == "watch_cloth" || s == "watch_lamps" || s == "cast_spots"]
+                if !thin { assert !order.contains("watch_cloth") && !order.contains("cast_spots") }
+                else if frame == 0 || moves { assert order == ["watch_cloth", "watch_lamps", "cast_spots"] }
+                else { assert order == ["watch_lamps", "cast_spots"] }
+            }
+            assert (r.store.lamplight.apart.size == APART_BYTES) == thin
+            assert r.store.sun_left.size == if thin { 160 * 96 * 2 } else { 4 }
         }
     }
 }
@@ -2205,6 +2269,8 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     if keep_fog { lights.push(task_with("keep_fog", FOG_LAYERS, FOG_CELLS.0, FOG_CELLS.1 * (FOG_CELLS.2 / FOG_LAYERS))) }
     if steady { lamps.push(task("patch_trace", (width + 1) / 2, (height + 1) / 2)) }
     let groups: Vec<Vec<Task>> = []
+    let parts = if r.reset || r.relight { r.world.cloth_part_count } else { r.world.cloth_parts_moving }
+    if parts > 0 { groups.push([task("watch_cloth", parts, 1)]) }
     // The light cache goes by which lamps changed.
     let apart = r.store.lamplight.apart.size >= APART_BYTES
     if r.world.lamps_near > 0 && (!steady || apart || r.reset || r.relight) {

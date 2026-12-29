@@ -1,8 +1,47 @@
 // Meters that a lamp goes at most in a frame.
 #define LAMP_LEAP 1.0f
 
-uint claim_apart(FRAME, uint lamp) {
-    for (uint i = 0u; i < APART_MOST; i++) if (atomic_get(F.changes[0].apart_of[i]) == 0u && atomic_claim(F.changes[0].apart_of[i], 0u, lamp + 1u) == 0u) return i + 1u;
+// A lamp whose light mostly goes into thin cloth right around it is apart from the start: few rays from the room would find that small cloth. Some places
+// stay free for lamps that change.
+#define SHADED_LEAST 0.35f
+#define SHADED_MOST 12u
+
+// Puts a box around each part of the thin cloth, and lists those that have moved.
+KERNEL_LINE(watch_cloth) {
+    ClothPart c = F.cloth_parts[px.x];
+    Instance i = F.instances[c.instance];
+    float3 low = float3(1e30f), high = float3(-1e30f), low_before = low, high_before = high;
+    float moved = 0.0f;
+    Hit h;
+    h.instance = c.instance;
+    h.t = 0.0f;
+    for (uint k = 0u; k < c.count; k++) {
+        h.primitive = c.first + k;
+        uint3 v = triangle_vertices(F, i, h.primitive);
+        for (uint n = 0u; n < 3u; n++) {
+            h.bary = float2(n == 1u ? 1.0f : 0.0f, n == 2u ? 1.0f : 0.0f);
+            float3 p = instance_point(i, float3(F.positions[v[n]])), was = F.relight != 0u ? p : place_of_hit_before(F, h, p);
+            low = min(low, p);
+            high = max(high, p);
+            low_before = min(low_before, was);
+            high_before = max(high_before, was);
+            moved = max(moved, length(p - was));
+        }
+    }
+    ClothBox b;
+    b.low = packed_float3(low);
+    b.high = packed_float3(high);
+    b.moved = moved;
+    b.pad = 0u;
+    F.cloth_boxes[px.x] = b;
+    if (moved < 1e-5f) return;
+    b.low = packed_float3(min(low, low_before));
+    b.high = packed_float3(max(high, high_before));
+    F.cloth_moving[atomic_add(F.changes[0].cloth_moves, 1u)] = b;
+}
+
+uint claim_apart(FRAME, uint lamp, uint most) {
+    for (uint i = 0u; i < most; i++) if (atomic_get(F.changes[0].apart_of[i]) == 0u && atomic_claim(F.changes[0].apart_of[i], 0u, lamp + 1u) == 0u) return i + 1u;
     return 0u;
 }
 uint apart_units(FRAME, float strength) { return uint(min(strength * F.state[0].exposure * APART_UNIT, 1e8f)); }
@@ -28,9 +67,17 @@ KERNEL_LINE(watch_lamps) {
     c.way_before = w.way;
     c.apart = 0u;
     bool beam = (l.flags & MATERIAL_BEAM) != 0u;
-    float turned = saturate(length(way - float3(w.way)) / LAMP_BEAM), went = length(place - float3(w.at));
-    c.turned = beam ? 0.0f : turned;
-    bool changes = went > 0.002f || abs(strength - w.strength) > 0.03f * max(strength, w.strength) || turned > 0.03f;
+    float turned = saturate(length(way - float3(w.way)) / LAMP_BEAM), went = length(place - float3(w.at)), swept = 0.0f;
+    bool shaded = false;
+    if (cloth_here(F) != 0u && strength > 0.0f) {
+        swept = swept_by_cloth(F, place, l.radius);
+        shaded = has_apart_tables(F) && w.apart == 0u && shaded_by_cloth(F, place, l.radius) > SHADED_LEAST;
+        if (swept > 1e-3f && F.relight == 0u) atomic_add(F.changes[0].moving, 1u);
+    }
+    // Over some frames, so that cloth which moves slowly counts too, and cloth that only trembles does not.
+    w.swept = F.relight != 0u ? 0.0f : 0.9f * w.swept + swept;
+    c.turned = max(beam ? 0.0f : turned, swept);
+    bool changes = went > 0.002f || abs(strength - w.strength) > 0.03f * max(strength, w.strength) || turned > 0.03f || w.swept > 0.03f;
     if (F.relight == 0u) {
         if (went > 1e-4f || length(way - float3(w.way)) > 1e-4f) atomic_add(F.changes[0].moving, 1u);
         if (strength > 0.0f && (went > LAMP_LEAP || w.strength < 0.5f * strength)) atomic_add(F.changes[0].arrived, 1u);
@@ -42,6 +89,12 @@ KERNEL_LINE(watch_lamps) {
     if (F.relight != 0u) {
         w.since = F.frame - CHANGE_KNOWN;
         w.apart = 0u;
+        uint slot = shaded ? claim_apart(F, at, SHADED_MOST) : 0u;
+        if (slot != 0u) {
+            w.apart = slot | (F.frame << 8);
+            atomic_add(F.changes[0].apart, 1u);
+            atomic_add(F.changes[0].apart_now, apart_units(F, strength));
+        }
         F.lamps_watched[at] = w;
         return;
     }
@@ -53,8 +106,8 @@ KERNEL_LINE(watch_lamps) {
     }
     if (has_apart_tables(F)) {
         bool was = w.apart != 0u;
-        if (!was && changes) {
-            uint slot = claim_apart(F, at);
+        if (!was && (changes || shaded)) {
+            uint slot = claim_apart(F, at, changes ? APART_MOST : SHADED_MOST);
             if (slot != 0u) w.apart = slot | (c.strength_before > 0.0f ? APART_LIT : 0u) | (F.frame << 8);
         } else if (was && !changes && strength <= 0.0f && F.frame - w.since >= CHANGE_KNOWN) {
             F.changes[0].apart_of[(w.apart & (APART_LIT - 1u)) - 1u] = 0u;
@@ -73,7 +126,7 @@ KERNEL_LINE(watch_lamps) {
     c.at_first = w.at_first;
     c.strength_first = w.strength_first;
     c.way_first = w.way_first;
-    c.turned_first = beam ? 0.0f : saturate(length(way - float3(w.way_first)) / LAMP_BEAM);
+    c.turned_first = max(beam ? 0.0f : saturate(length(way - float3(w.way_first)) / LAMP_BEAM), saturate(w.swept));
     // What a lamp gave before it was apart has to go from the light of the others.
     // The low half counts changes still spreading through the cache,
     // the high half changes to the last frame. At most 2048 lamps.

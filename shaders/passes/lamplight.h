@@ -168,7 +168,7 @@ KERNEL(trace_lamps) {
                 }
             }
             bool others_show = shows(F, others);
-            if (F.has_cloth == CLOTH_OPEN) {
+            if (cloth_here(F) == CLOTH_OPEN) {
                 others += strongest;
                 share = past_cloth / max(others, float3(1e-12f));
             }

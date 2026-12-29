@@ -1585,6 +1585,12 @@ declare module "ichor" {
     metal?: boolean
     /** What it is woven or knitted of. Its threads run up and down, as they do in clothes. */
     fabric?: Fabric
+    /**
+     * Whether it is a single layer of its `fabric`, which light gets through, for curtains, flags and lampshades. A lamp behind red silk makes a room red, and
+     * denim keeps nearly all of it back. The light is weaker behind two layers: a box or an outline has two, its front and its back, and a lathe has one when
+     * its line of points only goes up, as for a lampshade. Without `thin`, cloth covers something and lets no light through.
+     */
+    thin?: boolean
     /** The light that it gives off, in lux on its own surface: 500 for the screen of a phone, 15000 for a frosted bulb, 300000 for the lens of a flashlight. */
     glow?: number
     /** Degrees that the light goes into, for a lamp that shines one way: 12 for a searchlight, 25 for a flashlight, 40 for a headlight, 60 for a lamp over a stage. It is as much light as without, so it is brighter there. The flat side of the part looks where the beam goes. */
@@ -1614,7 +1620,7 @@ declare module "ichor" {
   export type Fabric = "cotton" | "twill" | "denim" | "jersey" | "rib" | "knit" | "fleece" | "wool" | "corduroy" | "nylon" | "satin" | "linen" | "leather" | "silk"
   /** The materials of the engine, and those of the game. */
   export type MaterialName = EngineMaterial | keyof Materials
-  export interface Material { readonly color?: Color; readonly of?: MaterialName; /** From 0 for a mirror to 1 for chalk. */ readonly rough?: number; readonly metal?: boolean; readonly fabric?: Fabric; /** The light that it gives off, in lux on its own surface: 500 for the screen of a phone, 15000 for a frosted bulb, 300000 for the lens of a flashlight. */ readonly glow?: number; /** Degrees that the light goes into, for a lamp that shines one way: 25 for a flashlight. `ichor help beam` has one. */ readonly beam?: number }
+  export interface Material { readonly color?: Color; readonly of?: MaterialName; /** From 0 for a mirror to 1 for chalk. */ readonly rough?: number; readonly metal?: boolean; readonly fabric?: Fabric; /** Whether it is a single layer of its fabric, which light gets through. */ readonly thin?: boolean; /** The light that it gives off, in lux on its own surface: 500 for the screen of a phone, 15000 for a frosted bulb, 300000 for the lens of a flashlight. */ readonly glow?: number; /** Degrees that the light goes into, for a lamp that shines one way: 25 for a flashlight. `ichor help beam` has one. */ readonly beam?: number }
 
   // ---------------------------------------------------------------------------------------------------------------
   // Screens

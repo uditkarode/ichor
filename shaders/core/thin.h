@@ -3,12 +3,14 @@
 
 // The most layers that a ray goes through, and the least share of light that is followed.
 #define LAYERS_MOST 24
-#define LAYERS_LEAST 1e-4f
+#define LAYERS_LEAST 1e-6f
 
 // What `F.has_cloth` says of the scene's thin cloth.
 #define CLOTH_CLOSED 1u
 #define CLOTH_OPEN 2u
 
+// Pipelines for scenes without thin cloth leave out all that is for it.
+uint cloth_here(FRAME) { return (CAMERA_OMITS & OMIT_CLOTH) != 0u ? 0u : F.has_cloth; }
 bool is_thin_cloth(FRAME, Hit h) { return (F.materials[F.instances[h.instance].material].flags & MATERIAL_CLOTH) != 0u; }
 
 // The share of light along `dir` that goes on straight through what a ray has met, by color: zero for all but thin cloth.
@@ -31,8 +33,8 @@ float behind_layer(float t) { return t * 1.00001f + 1e-5f; }
 // farther than `solid_to`, and all else up to there.
 float3 light_left_to(FRAME, float3 origin, float3 dir, float solid_to, float cloth_to) {
     Hit h;
-    if (!trace_any(F, origin, dir, F.has_cloth != 0u ? cloth_to : solid_to, h)) return float3(1.0f);
-    if (F.has_cloth == 0u || (h.t <= solid_to && max3(straight_through(F, h, dir)) <= 0.0f)) return float3(0.0f);
+    if (!trace_any(F, origin, dir, cloth_here(F) != 0u ? cloth_to : solid_to, h)) return float3(1.0f);
+    if (cloth_here(F) == 0u || (h.t <= solid_to && max3(straight_through(F, h, dir)) <= 0.0f)) return float3(0.0f);
     float3 left = float3(1.0f);
     Ray r;
     r.origin = origin;
@@ -50,8 +52,8 @@ float3 light_left_to(FRAME, float3 origin, float3 dir, float solid_to, float clo
 // The same with every hole in every leaf.
 float3 light_left_to_holes(FRAME, HOLES, float3 origin, float3 dir, float solid_to, float cloth_to) {
     Hit h;
-    if (!trace_any_holes(F, holes, origin, dir, F.has_cloth != 0u ? cloth_to : solid_to, h)) return float3(1.0f);
-    if (F.has_cloth == 0u || (h.t <= solid_to && max3(straight_through(F, h, dir)) <= 0.0f)) return float3(0.0f);
+    if (!trace_any_holes(F, holes, origin, dir, cloth_here(F) != 0u ? cloth_to : solid_to, h)) return float3(1.0f);
+    if (cloth_here(F) == 0u || (h.t <= solid_to && max3(straight_through(F, h, dir)) <= 0.0f)) return float3(0.0f);
     float3 left = float3(1.0f);
     Ray r;
     r.origin = origin;
@@ -68,6 +70,20 @@ float3 light_left_to_holes(FRAME, HOLES, float3 origin, float3 dir, float solid_
 }
 float3 light_left(FRAME, float3 origin, float3 dir, float t_max) { return light_left_to(F, origin, dir, t_max, t_max); }
 float3 light_left_holes(FRAME, HOLES, float3 origin, float3 dir, float t_max) { return light_left_to_holes(F, holes, origin, dir, t_max, t_max); }
+
+// How many meters thin cloth has moved since the last frame that is, or was, about between two points: the most of all, and zero when none did.
+float cloth_moved_between(FRAME, float3 p, float3 to) {
+    uint count = cloth_here(F) == 0u ? 0u : min(F.changes[0].cloth_moves, F.cloth_part_count);
+    float most = 0.0f;
+    if (count == 0u) return most;
+    float3 d = to - p, over = 1.0f / float3(abs(d.x) < 1e-9f ? 1e-9f : d.x, abs(d.y) < 1e-9f ? 1e-9f : d.y, abs(d.z) < 1e-9f ? 1e-9f : d.z);
+    for (uint i = 0u; i < count; i++) {
+        ClothBox b = F.cloth_moving[i];
+        float3 x = (float3(b.low) - p) * over, y = (float3(b.high) - p) * over, near_ = min(x, y), far_ = max(x, y);
+        if (max(max3(near_), 0.0f) <= min(min(far_.x, min(far_.y, far_.z)), 1.0f)) most = max(most, b.moved);
+    }
+    return most;
+}
 
 // Up to where cloth counts on the way to a point on a lamp, so that cloth which lies on the lamp does.
 float cloth_reach(float far_) { return max(far_ - max(2e-4f, far_ * 2e-5f), 0.5f * far_); }

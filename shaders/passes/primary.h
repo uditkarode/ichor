@@ -263,6 +263,7 @@ KERNEL_HOLES(primary) {
         x.cloth = hair ? 0u : pack_cloth(s, unpack_direction(x.n));
         x.f0 = pack_color(pixel_is_cloth(x) && (s.flags & MATERIAL_CLOTH) != 0u ? s.through : s.f0, s.roughness);
         float3 glow = through * s.emissive;
+        if (cloth_here(F) == CLOTH_OPEN && (s.flags & MATERIAL_CLOTH) != 0u) glow += through * finite_or_zero(seen_through_cloth(F, r, h.t, straight_through(F, h, r.dir), rng));
         float bright = max3(glow) * F.state[0].exposure;
         if (F.denoiser != DENOISER_OWN && bright > DENOISED_MOST) lamp = glow * (1.0f - DENOISED_MOST / bright);
         base += glow - lamp;
@@ -536,6 +537,8 @@ KERNEL_LINE_HOLES(reflect_panes) {
         Bounce s = sharp_bounce(F, dir, h, max(rough * rough * 0.5f, F.pixel_angle));
         s.glow *= by_chance;
         light = calm ? calm_light(F, s, dir, h.instance >= F.first_mover) : light_in_mirror(F, s, dir, h.t, rng);
+        // The ray that aims at lamps has gone through cloth already.
+        if (cloth_here(F) == CLOTH_OPEN && !aims) light += seen_through_cloth(F, r, h.t, straight_through(F, h, dir), rng);
     }
     float3 p = float3(w.p) + dir * h.t;
     // What enlarges the picture follows the image where that is most of what a pixel shows.
