@@ -189,11 +189,11 @@ priv const LAMP_TOTAL_BYTES: u64 = 24
 
 /// The glass and first reflection lists fill one slot from opposite ends.
 /// Temporal reuse takes that slot after the first reflections. Paths
-/// have one more list for tracing. Only an external denoiser needs
-/// the 20-byte Tint after sharing.
+/// have one more list for tracing. MetalFX still reads the old surface
+/// during shade, so the lists give way to the 20-byte Tint there.
 priv fn listed_bytes(set: Settings, layers: bool) -> u64 {
     if set.steady { return if layers { 8 } else { 4 } }
-    if !set.own_denoiser { return 20 }
+    if !set.own_denoiser && set.upscaler != .Dlss { return 20 }
     if layers { 12 } else { 8 }
 }
 
@@ -648,7 +648,11 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     // The last frame's paths live up to reuse_before. merge_paths then
     // replaces them, reading only the candidates in paths_shared.
     b.buffer("Path", "paths", s.paths[0])
-    b.buffer("Path", "paths_shared", s.paths[1])
+    // Open Image Denoise gets four pictures of 8 bytes per traced pixel
+    // in give_light, after merge_paths has finished with the 32-byte Path.
+    // The active cleaner follows the traced size, including on resize.
+    let candidates = if set.oidn { s.cleaned } else { s.paths[1] }
+    b.buffer("Path", "paths_shared", candidates)
     b.buffer("LampTotals", "lamp_totals", s.paths[0])
     // Two Aims (12 bytes each) fit in a Pixel. Both reflections
     // finish before send_paths writes Met.
@@ -672,13 +676,15 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     // surfaces. Pending lives between the pane and spatial sharing passes.
     b.buffer("Met", "met", s.surfaces[now])
     b.buffer("Pending", "pending", s.panes)
-    // merge_paths follows the last list reader (look_shared).
-    b.buffer("Tint", "tints", s.listed)
+    // For DLSS in paths, reuse_before is the last reader of the previous
+    // surfaces. MetalFX uses the lists after look_shared instead.
+    let old = !set.own_denoiser && !set.steady && set.upscaler == .Dlss
+    b.buffer("Tint", "tints", if old { s.surfaces[1 - now] } else { s.listed })
     b.buffer("Pane", "panes", s.panes)
     // In paths, both images finish before find_lamps and send_paths
     // begin to use paths_shared. The first image remains in panes.
     let other = if set.steady && w.layers { capacity * PANE_BYTES } else { 0 }
-    b.buffer_from("Pane", "other_panes", if set.steady { s.panes } else { s.paths[1] }, other)
+    b.buffer_from("Pane", "other_panes", if set.steady { s.panes } else { candidates }, other)
     b.uint("pane_hits_saved", if w.transparent { 1 } else { 0 })
     // In paths both 16-byte triangle hits fit in a Pixel until send_paths.
     // In steady light only the first reflection needs a triangle, and
@@ -1048,7 +1054,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         histogram: ichor.gpu.Gpu.new_buffer(dev, EXPOSURE_BINS.to_u64() * 4, .Shared)?
         pixels: ichor.gpu.Gpu.new_buffer(dev, for_paths * PIXEL_BYTES, .Scratch)?
         surfaces: [ichor.gpu.Gpu.new_buffer(dev, n * PIXEL_BYTES, .Private)?, ichor.gpu.Gpu.new_buffer(dev, n * PIXEL_BYTES, .Private)?]
-        paths: [ichor.gpu.Gpu.new_buffer(dev, n * path_bytes(set.steady), .Private)?, ichor.gpu.Gpu.new_buffer(dev, for_paths * PATH_BYTES, .Scratch)?]
+        paths: [ichor.gpu.Gpu.new_buffer(dev, n * path_bytes(set.steady), .Private)?, if set.oidn { ichor.gpu.Buffer {} } else { ichor.gpu.Gpu.new_buffer(dev, for_paths * PATH_BYTES, .Scratch)? }]
         through: ichor.gpu.Gpu.new_buffer(dev, n * 4, .Scratch)?
         entries: ichor.gpu.Buffer {}
         lists: ichor.gpu.Gpu.new_buffer(dev, LISTS * LIST_BYTES, .Private)?
@@ -1082,7 +1088,7 @@ priv fn Store.make_room(mut s: Store, dev: ichor.gpu.Device, set: Settings, worl
     remake(dev, mut s.paths[0], n * path_bytes(steady), .Private)?
     if !steady {
         remake(dev, mut s.pixels, n * PIXEL_BYTES, .Scratch)?
-        remake(dev, mut s.paths[1], n * PATH_BYTES, .Scratch)?
+        if !set.oidn { remake(dev, mut s.paths[1], n * PATH_BYTES, .Scratch)? }
     }
     remake(dev, mut s.through, n * 4, .Scratch)?
     remake(dev, mut s.seen, n * SEEN_BYTES, .Scratch)?
@@ -2693,6 +2699,26 @@ pub fn Renderer.present_frame(r: Renderer, w: ichor.gpu.Window, hold: f64) -> u6
     for k in 0..r.made.to_u64() { ichor.gpu.Screen.present(r.dev, w, r.store.between[k], hold) }
     ichor.gpu.Screen.present(r.dev, w, r.seen(), if r.made > 0 { hold } else { 0.0 })
     r.made.to_u64() + 1
+}
+
+test "DLSS reuses the old surfaces and Open Image Denoise lends the space for candidate paths" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        let world = World.load(dev, ichor.scene.Scene.new(), 64, "shaders")?
+        for oidn in [false, true] {
+            let set = Settings { width: 258, height: 146, upscaler: .Dlss, oidn }
+            let s = new_store(dev, set, "shaders", 258, 146)?
+            for n in [258u64 * 146, 130 * 74] {
+                s.make_room(dev, set, world, n)?
+                assert s.paths[0].size == n * PATH_BYTES
+                assert s.paths[1].size == (if oidn { 0 } else { n * PATH_BYTES })
+                assert s.listed.size == n * 8 && listed_bytes(set, true) == 12
+                assert s.surfaces[0].size >= n * 20
+            }
+        }
+        assert listed_bytes(Settings { upscaler: .MetalFx }, false) == 20
+    }
 }
 
 test "tracing reuses scratch only after its last reader, also after resizing" {
