@@ -6,7 +6,7 @@
 KERNEL(cache_trace) {
     uint rng = random_seed(px, F.frame, 21u);
     uint2 at = min(px * CACHE_SPREAD + uint2(random2(rng) * float(CACHE_SPREAD)), uint2(F.size) - 1u);
-    Pixel x = F.pixels[pixel_index(F, at)];
+    Pixel x = primary_pixel(F, pixel_index(F, at));
     if (x.t < 0.0f) return;
     float3 n = unpack_direction(x.n), t, b, ps[CACHE_BOUNCES], ns[CACHE_BOUNCES], white[CACHE_BOUNCES], sun[CACHE_BOUNCES], sunny[CACHE_BOUNCES], lamps[CACHE_BOUNCES], apart[CACHE_BOUNCES];
     basis(n, t, b);

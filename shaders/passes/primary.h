@@ -353,7 +353,7 @@ KERNEL_HOLES(primary) {
             x.diffuse |= PIXEL_HELD << 24;
         }
     }
-    F.pixels[at] = x;
+    write_primary_pixel(F, at, x);
     tex_write(F.base_out, px, float4(base, 1.0f));
     tex_write(F.depth_out, px, float4(depth));
     tex_write(F.motion_out, px, float4(before - now, 0.0f, 0.0f));

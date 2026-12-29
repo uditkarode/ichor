@@ -8,6 +8,38 @@
 int light_tries(FRAME) { return lamps_matter(F) ? 8 : 2; }
 #define MIN_CONNECT_ROUGHNESS 0.25f
 
+PixelData pixel_data(Pixel x) {
+    PixelData data = { x.p, x.t, x.ng, x.n, x.diffuse, x.f0 };
+    return data;
+}
+Pixel read_pixel(PixelData data, uint cloth) {
+    Pixel x = { data.p, data.t, data.ng, data.n, data.diffuse, data.f0, cloth };
+    return x;
+}
+Pixel primary_pixel(FRAME, uint at) {
+    uint cloth = 0u;
+    if (F.has_fabric != 0u) cloth = F.pixel_cloth[at];
+    return read_pixel(F.pixels[at], cloth);
+}
+Pixel path_surface(FRAME, uint at) {
+    uint cloth = 0u;
+    if (F.has_fabric != 0u) cloth = F.surface_cloth[at];
+    return read_pixel(F.surfaces[at], cloth);
+}
+Pixel previous_surface(FRAME, uint at) {
+    uint cloth = 0u;
+    if (F.has_fabric != 0u) cloth = F.cloth_before[at];
+    return read_pixel(F.surfaces_before[at], cloth);
+}
+void write_primary_pixel(FRAME, uint at, Pixel x) {
+    F.pixels[at] = pixel_data(x);
+    if (F.has_fabric != 0u) F.pixel_cloth[at] = x.cloth;
+}
+void write_path_surface(FRAME, uint at, Pixel x) {
+    F.surfaces[at] = pixel_data(x);
+    if (F.has_fabric != 0u) F.surface_cloth[at] = x.cloth;
+}
+
 uint pixel_flags(Pixel x) { return x.diffuse >> 24; }
 float3 pixel_diffuse(Pixel x) { return unpack_color(x.diffuse).rgb; }
 // What a pixel keeps of cloth, or the fabric alone for leather: from the lowest bit, the fabric in 4 bits, the warp's share in 8, the way of the warp around the normal in 12, which
@@ -258,7 +290,7 @@ bool paths_are_due(FRAME, uint2 px, Pixel x, float2 motion) {
     float2 p = pixel_before(F, px, motion);
     if (any(p < 0.0f) || any(p >= F.size)) return true;
     uint j = pixel_index(F, uint2(p));
-    Pixel y = F.surfaces_before[j];
+    Pixel y = previous_surface(F, j);
     if ((pixel_flags(y) & PIXEL_HELD) != 0u || compatibility(x, y) < SAME_PLACE || history_worth(F, j, tag_count(F.paths[j].tag)) < MOST_PATHS * 0.4f) return true;
     if (history_lost(F, pixel_index(F, px), j, x) > 0.05f) return true;
     return any(pixel_white(F, x, normalize(F.camera_position - float3(x.p))) > WHITER_MOST * pixel_white(F, y, normalize(F.camera_position - float3(y.p))));

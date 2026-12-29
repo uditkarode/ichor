@@ -103,7 +103,7 @@ float lamp_name(uint lamp) { return float(lamp % 2000u + 1u); }
 // of the first one's, and its name. `lamp_totals` holds what those are shares of.
 KERNEL(trace_lamps) {
     uint at = pixel_index(F, px);
-    Pixel x = F.pixels[at];
+    Pixel x = primary_pixel(F, at);
     float3 others = float3(0.0f), share = float3(0.0f), strongest = float3(0.0f);
     float arrived = 0.0f, name = 0.0f;
     if (x.t >= 0.0f && ((x.diffuse | x.f0) & 0xffffffu) != 0u) {
@@ -268,7 +268,7 @@ KERNEL(trace_gloss) {
         if (!has_image(F, pixel_index(F, rests))) tex_write(F.gloss_new_out, rests, float4(0.0f, 0.0f, 0.0f, -1.0f));
     }
     if (!inside(F, int2(at))) return;
-    Pixel x = F.pixels[pixel_index(F, at)];
+    Pixel x = primary_pixel(F, pixel_index(F, at));
     bool image = has_image(F, pixel_index(F, at));
     float4 found = float4(0.0f);
     float open = 1.0f;
@@ -341,7 +341,7 @@ LitAround lit_around(FRAME, uint2 px, Pixel x, float4 lamp) {
 // frames spread, squared: the share of the light of all lamps but the strongest, that of the strongest, and the reflection.
 KERNEL(keep_light) {
     uint at = pixel_index(F, px);
-    Pixel x = F.pixels[at];
+    Pixel x = primary_pixel(F, at);
     // The camera origin is on no visible surface. Mark sky with it.
     float depth = tex_read(F.depth, px).x;
     F.lit_points[at].p = depth > 0.0f ? place_at(F, float2(px), depth) : float3(0.0f);
@@ -372,7 +372,7 @@ KERNEL(keep_light) {
             float w = i > 3 ? 1.0f : ((i & 1) != 0 ? u.x : 1.0f - u.x) * ((i >> 1) != 0 ? u.y : 1.0f - u.y);
             int2 q = i > 3 ? int2(round(was)) + int2((i - 4) % 3 - 1, (i - 4) / 3 - 1) : int2(base) + int2(i & 1, i >> 1);
             if (w < 0.002f || !inside(F, q)) continue;
-            Pixel y = F.surfaces_before[pixel_index(F, uint2(q))];
+            Pixel y = previous_surface(F, pixel_index(F, uint2(q)));
             // Leaves and grass are smaller than what they move by.
             if (y.t < 0.0f || (!leaf && dot(unpack_direction(y.ng), n) < 0.7f)) continue;
             // What moves has gone on since, so only its distance tells whether it is the same.
@@ -517,7 +517,7 @@ KERNEL(keep_light) {
 // for leaves. It is 0 all over where there is nothing to blur.
 KERNEL(hold_light) {
     uint at = pixel_index(F, px);
-    Pixel x = F.pixels[at];
+    Pixel x = primary_pixel(F, at);
     float4 lit = tex_read(F.lit_now, px), gloss = tex_read(F.gloss_now, px), lamp = tex_read(F.lamp_now, px), calm = float4(0.0f);
     if (x.t >= 0.0f) {
         float4 known = tex_read(F.lit_known, px), own_drift = tex_read(F.lit_drift, px);

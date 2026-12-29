@@ -184,7 +184,7 @@ priv const LAMP_CHANGES_BYTES: u64 = 32 + 16 * 112 + 16 * 4 + 4
 /// How many lamps a frame weighs, counted anew for each cell, and how many when the camera jumped.
 priv const LAMPS_WEIGHED: u64 = 1000000
 priv const LAMPS_WEIGHED_AT_ONCE: u64 = 16000000
-priv const PIXEL_BYTES: u64 = 36
+priv const PIXEL_BYTES: u64 = 32
 priv const PATH_BYTES: u64 = 32
 /// Different even sizes so the tables do not repeat together. Signed byte offsets fit up to 254.
 priv const PAIR_SIDES: [u32; 2] = [254, 230]
@@ -340,6 +340,8 @@ priv struct Store {
     ray_counts: ichor.gpu.Buffer
     histogram: ichor.gpu.Buffer
     pixels: ichor.gpu.Buffer
+    /// The fabric word of each pixel and both histories, only for scenes with fabric.
+    fabrics: ichor.gpu.Buffer
     surfaces: [ichor.gpu.Buffer; 2]
     paths: [ichor.gpu.Buffer; 2]
     through: ichor.gpu.Buffer
@@ -656,9 +658,15 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("uint", "histogram", s.histogram)
     // Steady light keeps the exact pixel that primary writes. Only paths can
     // keep an older surface instead, and need both until shade has run.
-    b.buffer("Pixel", "pixels", if set.steady { s.surfaces[now] } else { s.pixels })
-    b.buffer("Pixel", "surfaces", s.surfaces[now])
-    b.buffer("Pixel", "surfaces_before", s.surfaces[1 - now])
+    b.buffer("PixelData", "pixels", if set.steady { s.surfaces[now] } else { s.pixels })
+    b.buffer("PixelData", "surfaces", s.surfaces[now])
+    b.buffer("PixelData", "surfaces_before", s.surfaces[1 - now])
+    let capacity = s.surfaces[0].size / PIXEL_BYTES
+    let cloth = if s.fabrics.size > 4 { capacity * 4 } else { 0 }
+    b.uint("has_fabric", if cloth > 0 { 1 } else { 0 })
+    b.buffer_from("uint", "pixel_cloth", s.fabrics, (if set.steady { now } else { 2 }) * cloth)
+    b.buffer_from("uint", "surface_cloth", s.fabrics, now * cloth)
+    b.buffer_from("uint", "cloth_before", s.fabrics, (1 - now) * cloth)
     // The last frame's paths live up to reuse_before. merge_paths then
     // replaces them, reading only the candidates in paths_shared.
     b.buffer("Path", "paths", s.paths[0])
@@ -668,10 +676,6 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     let candidates = if set.oidn { s.cleaned } else { s.paths[1] }
     b.buffer("Path", "paths_shared", candidates)
     b.buffer("LampTotals", "lamp_totals", s.paths[0])
-    // Two Aims (12 bytes each) fit in a Pixel. Both reflections
-    // finish before send_paths writes Met.
-    let capacity = s.surfaces[0].size / PIXEL_BYTES
-    b.buffer("Aim", "aims", s.surfaces[now])
     b.buffer("uint", "through", s.through)
     b.buffer("Entrance", "entries", s.entries)
     b.buffer("List", "lists", s.lists)
@@ -1070,6 +1074,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         paths: [ichor.gpu.Gpu.new_buffer(dev, n * path_bytes(set.steady), .Private)?, if set.oidn { ichor.gpu.Buffer {} } else { ichor.gpu.Gpu.new_buffer(dev, for_paths * PATH_BYTES, .Scratch)? }]
         through: ichor.gpu.Gpu.new_buffer(dev, n * 4, .Scratch)?
         entries: ichor.gpu.Buffer {}
+        fabrics: ichor.gpu.Buffer {}
         lists: ichor.gpu.Gpu.new_buffer(dev, LISTS * LIST_BYTES, .Private)?
         listed: ichor.gpu.Buffer {}
         seen: ichor.gpu.Gpu.new_buffer(dev, n * SEEN_BYTES, .Scratch)?
@@ -1110,6 +1115,8 @@ priv fn Store.make_room(mut s: Store, dev: ichor.gpu.Device, set: Settings, worl
 priv fn Store.make_material_room(mut s: Store, dev: ichor.gpu.Device, set: Settings, world: World) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let n = s.surfaces[0].size / PIXEL_BYTES
     let entries = if world.skin { n * 20 } else { 20 }
+    let fabrics = if world.has_fabric() { n * (if set.steady { 8 } else { 12 }) } else { 4 }
+    if s.fabrics.size != fabrics { remake(dev, mut s.fabrics, fabrics, .Zeroed)? }
     let panes = n * pane_bytes(world, set.steady)
     let listed = n * listed_bytes(set, world.layers)
     if s.entries.size != entries { remake(dev, mut s.entries, entries, .Scratch)? }
@@ -2643,6 +2650,9 @@ pub fn Renderer.all_sources(r: Renderer, language: str) -> Vec<str> needs { std.
 pub fn Renderer.change_materials(mut r: Renderer, changes: [(u64, ichor.scene.Tuned)]) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     r.land(0)?
     r.world.change_materials(r.dev, changes)?
+    // A first fabric needs zero cloth words for the previous surfaces.
+    // Keep the history if the last fabric was just removed.
+    if r.store.fabrics.size <= 4 && r.world.has_fabric() { r.store.make_material_room(r.dev, r.settings, r.world)? }
 }
 
 /// Shows another scene from the next frame on, seen from where the camera is. This is quick for one that has most of its pictures
@@ -2861,6 +2871,7 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                 assert s.paths[0].size == n * (if steady { 24 } else { 32 })
                 let paths = if steady { 1 } else { n }
                 assert s.pixels.size == paths * PIXEL_BYTES && s.sparks_on.size == 4 && s.entries.size == 20
+                assert s.fabrics.size == 4 && PIXEL_BYTES == 32
                 assert s.paths[1].size == paths * 32
                 assert s.panes.size == n * 32
                 assert s.display[0] == s.display[1]
@@ -2946,6 +2957,14 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                 assert r.store.panes.size == r.store.surfaces[0].size / PIXEL_BYTES * pane_size
                 assert r.resize(1.0)? is .None
                 assert r.store.entries.size == (if person { 258 * 146 * 20 } else { 20 })
+                assert r.store.fabrics.size == 4
+                if person {
+                    r.change_materials([(material.to_u64(), ichor.scene.Tuned { fabric: .Some(3) })])?
+                    let bytes = 258u64 * 146 * (if steady { 8 } else { 12 })
+                    assert r.store.fabrics.size == bytes
+                    r.change_materials([])?
+                    assert r.store.fabrics.size == bytes
+                }
                 assert r.store.panes.size == 258 * 146 * pane_size
                 assert r.store.listed.size == 258 * 146 * (if steady { images * 4 } else { 4 + images * 4 })
                 let _ = r.draw(0.016)?

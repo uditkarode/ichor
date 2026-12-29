@@ -14,7 +14,7 @@ float3 sun_from(FRAME, uint2 px) { return sun_sample(F, steady2(px, F.frame, 61u
 
 // How far a ray to the sun gets from each pixel, or a negative number where none is sent.
 KERNEL_HOLES(find_sun) {
-    Pixel x = F.pixels[pixel_index(F, px)];
+    Pixel x = primary_pixel(F, pixel_index(F, px));
     float far_ = -1.0f;
     // Solid glass gives back no light of its own.
     if (x.t >= 0.0f && ((x.diffuse | x.f0) & 0xffffffu) != 0u && shows(F, sun_at(F, x.p))) {
@@ -96,7 +96,7 @@ float sun_around(FRAME, uint2 px, Pixel x, OUT(bool) full, OUT(float) rays) {
             if (hair) w = combed_weight(c, float2(float(k), float(y)));
             all_sum += seen * w;
             all += w;
-            if (hair ? (pixel_flags(F.pixels[pixel_index(F, uint2(p))]) & MATERIAL_HAIR) == 0u
+            if (hair ? (pixel_flags(primary_pixel(F, pixel_index(F, uint2(p)))) & MATERIAL_HAIR) == 0u
                      : abs(tex_read(F.depth, uint2(p)).x - depth - dot(slope, float2(float(k), float(y)))) > 0.02f * depth) continue;
             sum += seen * w;
             weight += w;
@@ -123,7 +123,7 @@ float sun_over_time(FRAME, uint2 px, Pixel x, float around, float rays) {
         int2 q = int2(base) + int2(i & 1, i >> 1);
         if (!inside(F, q)) continue;
         float s = tex_read(F.sunlit_before, uint2(q)).x;
-        Pixel y = F.surfaces_before[pixel_index(F, uint2(q))];
+        Pixel y = previous_surface(F, pixel_index(F, uint2(q)));
         if (s < 0.0f || y.t < 0.0f || abs(y.t - x.t) > 0.03f * x.t || dot(unpack_direction(y.ng), n) < 0.7f) continue;
         float w = ((i & 1) != 0 ? u.x : 1.0f - u.x) * ((i >> 1) != 0 ? u.y : 1.0f - u.y);
         past += s * w;
@@ -221,7 +221,7 @@ float3 paths_on_hair(FRAME, uint2 px, Pixel x) {
         int2 off = int2(i % 5 - 2, i / 5 - 2), p = int2(px) + off;
         if (any(p < int2(0)) || any(p >= int2(F.size))) continue;
         uint j = pixel_index(F, uint2(p));
-        if (F.pixels[j].t < 0.0f || (pixel_flags(F.pixels[j]) & MATERIAL_HAIR) == 0u) continue;
+        if (F.pixels[j].t < 0.0f || (pixel_flags(primary_pixel(F, j)) & MATERIAL_HAIR) == 0u) continue;
         float3 l = max(unpack_signed_light(F.paths[j].color), float3(0.0f)) / (unpack_color(F.surfaces[j].diffuse).rgb + unpack_color(F.surfaces[j].f0).rgb + 0.02f);
         light[i] = float4(l, combed_weight(c, float2(off)));
         float bright = luminance(l);
@@ -252,7 +252,7 @@ float3 paths_on_mover(FRAME, uint2 px, Pixel x, float3 light) {
             int2 q = int2(base) + int2(i & 1, i >> 1);
             if (any(q < int2(0)) || any(q >= int2(F.size))) continue;
             float4 l = tex_read(F.calm_before, uint2(q));
-            Pixel y = F.surfaces_before[pixel_index(F, uint2(q))];
+            Pixel y = previous_surface(F, pixel_index(F, uint2(q)));
             if (l.a <= 0.0f || y.t < 0.0f || abs(y.t - x.t) > 0.02f * x.t || dot(unpack_direction(y.ng), n) < 0.7f) continue;
             float w = ((i & 1) != 0 ? u.x : 1.0f - u.x) * ((i >> 1) != 0 ? u.y : 1.0f - u.y);
             past += l * w;
@@ -277,7 +277,7 @@ float3 paths_on_mover(FRAME, uint2 px, Pixel x, float3 light) {
 // Puts the light of a pixel together: what it gives off, the sun, and the paths.
 KERNEL_HOLES(shade) {
     uint at = pixel_index(F, px);
-    Pixel x = F.pixels[at];
+    Pixel x = primary_pixel(F, at);
     float3 image = has_image(F, at) ? tex_read(F.gloss_soft, px).rgb * float3(F.panes[at].weight) : float3(0.0f);
     float3 color = light_given_off(F, px, image), paths = float3(0.0f), direct = float3(0.0f);
     // The share of the sun's light that arrives.
@@ -288,7 +288,7 @@ KERNEL_HOLES(shade) {
         if (F.steady_light != 0u) light = steady_light(F, px, x, v);
         else {
             light = max(unpack_signed_light(F.paths[at].color), float3(0.0f));
-            Pixel y = F.surfaces[at];
+            Pixel y = path_surface(F, at);
             if ((pixel_flags(y) & PIXEL_HELD) != 0u) light *= min(pixel_white(F, x, v) / float3(F.path_points[at].white), float3(WHITER_MOST));
             if ((pixel_flags(x) & MATERIAL_HAIR) != 0u) light = paths_on_hair(F, px, x);
             else if (F.denoiser != DENOISER_OWN) light = paths_without_specks(F, px, x, light);

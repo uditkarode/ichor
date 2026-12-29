@@ -276,6 +276,9 @@ pub fn World.has_threads_for(w: World, changes: [(u64, ichor.scene.Tuned)]) -> b
     })
 }
 
+/// A fabric can still shade the surface without its close-up thread pictures.
+fn World.has_fabric(w: World) -> bool { w.material_list.any(|m| m.is_cloth()) }
+
 fn World.change_materials(mut w: World, dev: ichor.gpu.Device, changes: [(u64, ichor.scene.Tuned)]) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     for m in mut w.material_list { m.tuned = ichor.scene.Tuned {} }
     for (i, t) in changes { w.material_list[i].tuned = t }

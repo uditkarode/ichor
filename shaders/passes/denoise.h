@@ -60,7 +60,7 @@ Past find_past(FRAME, uint2 px, Pixel x) {
     for (uint i = 0u; i < 4u; i++) {
         int2 q = base + int2(int(i & 1u), int(i >> 1));
         if (!inside(F, q)) continue;
-        Pixel y = F.surfaces_before[pixel_index(F, uint2(q))];
+        Pixel y = previous_surface(F, pixel_index(F, uint2(q)));
         if (y.t < 0.0f || abs(dot(float3(y.p) - float3(x.p), n)) > 0.01f * x.t + 0.02f || dot(unpack_direction(y.ng), n) < 0.7f) continue;
         w.open |= 1u << i;
     }
@@ -94,7 +94,7 @@ FilterSurface filter_surface(FRAME, uint2 px, Pixel x) {
 // Adds the new light of each pixel to what its place had before.
 KERNEL(gather_light) {
     uint at = pixel_index(F, px);
-    Pixel x = F.pixels[at];
+    Pixel x = primary_pixel(F, at);
     F.filter_surfaces[at] = filter_surface(F, px, x);
     if (x.t < 0.0f) {
         tex_write(F.light_out, px, float4(0.0f));

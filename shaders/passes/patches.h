@@ -51,7 +51,7 @@ void patch_add_apart(FRAME, uint at, float3 rest, bool lit, bool arrives, float 
 KERNEL(patch_trace) {
     uint rng = random_seed(px, F.frame, 71u);
     uint2 from_ = min(px * PATCH_SPREAD + uint2(random2(rng) * float(PATCH_SPREAD)), uint2(F.size) - 1u);
-    Pixel x = F.pixels[pixel_index(F, from_)];
+    Pixel x = primary_pixel(F, pixel_index(F, from_));
     if (x.t < 0.0f || ((x.diffuse | x.f0) & 0xffffffu) == 0u) return;
     uint flags = pixel_flags(x);
     float3 ng = unpack_direction(x.ng), p = x.p, t, b;

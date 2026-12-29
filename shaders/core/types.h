@@ -274,6 +274,9 @@ struct CutoutWork { float u0, v0, u1, v1, u2, v2; uint material; uint pad; };
 #define MOVED_LEAST 2e-5f
 
 // The surface behind a pixel, as reuse between pixels and frames needs it.
+// The eight words on the card. The fabric word lives in a separate
+// array so a scene with no fabric never needs to store it.
+struct PixelData { packed_float3 p; float t; uint ng, n, diffuse, f0; };
 struct Pixel {
     packed_float3 p;
     // The distance from the camera, or a negative number for the sky.
@@ -446,7 +449,6 @@ struct Pane { packed_float3 p; uint dir; packed_float3 weight; uint tag; };
 struct PaneHit { uint instance, primitive; packed_float2 bary; };
 
 // The lamp that a mirror image aims at, with its share of the weights of all lamps, and their sum.
-// Two of these fit in a Pixel until send_paths runs.
 struct Aim { uint lamp; float share, all_; };
 
 // What is drawn in front of the finished picture, and what bounds it: see `pkg/interface/list.blood`.
