@@ -11,6 +11,8 @@ Use --poison on the second run to fill fresh allocations with nonzero bytes.
 Use --validate to run with the Khronos validation layer and synchronization
 checks. Use --case to check other scenes, --clear to start without fog and
 --day to keep sunlight during the benchmark and ray counts.
+With --case fabric, use the same assets/fabrics in both checkouts. Optional
+thread maps for wool, leather and denim affect the comparison.
 Use --extended for long histories, rain and changes of scale, --changes for
 abrupt and small lamp changes, --views for the renderer's debug
 views and --restart to check that replaying the same commands is deterministic.
@@ -83,6 +85,11 @@ def scene(folder, case):
     box((1.05, 1, -1.2), (1, 2, 1), (.85, .76, .42), .07, 1)
     box((.4, 2.95, .4), (1.6, .18, .9), (1, 1, 1), .5, 0, None if case == "unlit" else [1, .83, .5])
     box((0, 1.4, -2.8), (.7, 1.6, .1), (.82, .83, .87), .04, 1)
+    if case == "fabric":
+        # Woven cloth, leather and untextured surfaces in the same frame.
+        materials[1]["extras"] = dict(fabric="wool")
+        materials[2]["extras"] = dict(fabric="leather")
+        materials[4]["extras"] = dict(fabric="denim")
     if case in ("coat", "glass"):
         # Clearcoat can reflect twice even without glass or water.
         materials[-1]["extensions"] = dict(KHR_materials_clearcoat=dict(clearcoatFactor=1, clearcoatRoughnessFactor=.05))
@@ -301,7 +308,7 @@ def main():
                         help="limits per reference image for changed pixels and channel difference (requires Pillow)")
     drivers = sorted(Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json"))
     parser.add_argument("--driver", type=Path, default=drivers[0] if drivers else None)
-    parser.add_argument("--case", choices=["room", "glass", "coat", "unlit", "lamps", "many", "vessels"], default="room")
+    parser.add_argument("--case", choices=["room", "glass", "coat", "fabric", "unlit", "lamps", "many", "vessels"], default="room")
     parser.add_argument("--mode", choices=["steady", "paths"], help="only run one lighting mode")
     parser.add_argument("--size", default="160x96", help="output and initial trace size (WIDTHxHEIGHT)")
     parser.add_argument("--denoiser", choices=["own", "learned", "both"], default="own")
