@@ -258,9 +258,10 @@ fn Scene.add_held(mut s: Scene, move pivots: Vec<math.Vec3>, move along: Vec<mat
     s.held.len().to_u32()
 }
 
-/// Whether an instance is solid. Where nobody says it, people walk around leaves and what is thrown goes through them, nothing meets
-/// what is painted onto other surfaces, and all else is solid.
+/// Whether an instance is solid. Where nobody says it, people walk around leaves, thin branches and cloth and what is thrown goes through
+/// them, nothing meets what is painted onto other surfaces, and all else is solid.
 pub fn Scene.solidity(s: Scene, i: Instance) -> Solidity {
     let m = s.materials[s.meshes[i.mesh.to_u64()].material.to_u64()]
-    i.solid ?? m.solid ?? (if m.flags & MATERIAL_BLEND != 0 { Solidity.No } else if m.flags & (MATERIAL_FOLIAGE | MATERIAL_CLOTH) != 0 { Solidity.Walk } else { Solidity.Yes })
+    let gives_way = match m.matter { .Leaves | .Twigs | .Curtain | .Awning => true, _ => m.flags & MATERIAL_CLOTH != 0 }
+    i.solid ?? m.solid ?? (if m.flags & MATERIAL_BLEND != 0 { Solidity.No } else if gives_way { Solidity.Walk } else { Solidity.Yes })
 }
