@@ -258,7 +258,7 @@ float cells_lost(FRAME, float3 p, float3 n, uint at) {
         float2 u = (random2(rng) - 0.5f) * LOST_REACH;
         uint cell = cache_find(F, cell_place(F, p + t * u.x + b * u.y, n, float3(random2(rng), random(rng))));
         if (cell == NO_HIT) continue;
-        sum += 1.0f - exp2(-abs(cell_fell(F.cells[cell])));
+        sum += 1.0f - exp2(-abs(cell_fell(F.cells[cell].count)));
         known += 1.0f;
     }
     return known > 0.0f ? sum / known : 0.0f;

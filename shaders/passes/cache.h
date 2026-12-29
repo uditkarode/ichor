@@ -106,38 +106,39 @@ KERNEL_LINE(cache_resolve) {
     float jump = F.state[0].exposure / max(F.state[0].exposure_before, 1e-9f);
     if (F.relight == 0u && !lamps_changed(F) && jump > 0.8f && jump < 1.25f && (at >= F.cache_size / 2u) != ((F.frame & 1u) != 0u)) return;
     if (F.cache_keys[at] == 0u) return;
-    Cell c = F.cells[at];
-    CellSum s = F.sums[at];
+    // Only the two count words matter until another ray arrives.
+    uint count = F.cells[at].count, samples = F.sums[at].count;
     // What was gathered under another light is wrong now.
-    if (F.relight != 0u) { c.count = s.count = 0u; clear_sums(F, at); }
-    uint have = c.count & 0xffffu, age = (c.count >> 16) & 0xffu;
-    float fell = light_spreads(F) ? 0.75f * cell_fell(c) : 0.0f;
+    if (F.relight != 0u) { count = samples = 0u; clear_sums(F, at); }
+    uint have = count & 0xffffu, age = (count >> 16) & 0xffu;
+    float fell = light_spreads(F) ? 0.75f * cell_fell(count) : 0.0f;
     // What a cell holds is worth less when a cloud has moved across the sun since.
     if (F.state[0].fading > 0.01f && have > 4u) {
         uint rng = random_seed(uint2(at, 0u), F.frame, 22u);
         have = max(uint(float(have) * exp(-2.0f * F.delta_time * min(F.state[0].fading * 10.0f, 4.0f)) + random(rng)), 4u);
     }
-    if (has_apart_tables(F)) resolve_cell_apart(F, at, s.count);
-    if (s.count == 0u) {
+    if (has_apart_tables(F)) resolve_cell_apart(F, at, samples);
+    if (samples == 0u) {
         age++;
         if (age > 90u) F.cache_keys[at] = have = age = 0u;
-    } else {
-        float k = 1.0f / (CELL_UNIT * float(s.count) * max(F.state[0].exposure_before, 1e-9f));
-        float now = saturate(float(s.changed) / (255.0f * float(s.count)));
-        have = min(have + s.count, F.steady_light != 0u && light_spreads(F) ? min(F.cache_memory, CACHE_STIRRED) : F.cache_memory);
-        float w = max(float(s.count) / float(have), now);
-        // The new light counts for more, and the cell is as if it had fewer samples.
-        have = clamp(uint(float(s.count) / w + 0.5f), min(have, 4u), have);
-        float before = luminance(float3(c.light));
-        c.light = mix(float3(c.light), float3(float(s.r), float(s.g), float(s.b)) * k, min(w, 1.0f));
-        c.sunless = mix(float3(c.sunless), float3(float(s.sr), float(s.sg), float(s.sb)) * k, min(w, 1.0f));
-        if (now > 0.02f && light_spreads(F)) fell += log2((before + 1e-9f) / (luminance(float3(c.light)) + 1e-9f));
-        age = 0u;
-        clear_sums(F, at);
+        F.cells[at].count = have | (age << 16) | pack_fell(fell);
+        return;
     }
-    c.count = have | (age << 16) | pack_fell(fell);
-    if (s.count == 0u) F.cells[at].count = c.count;
-    else F.cells[at] = c;
+    Cell c = F.cells[at];
+    CellSum s = F.sums[at];
+    float k = 1.0f / (CELL_UNIT * float(s.count) * max(F.state[0].exposure_before, 1e-9f));
+    float now = saturate(float(s.changed) / (255.0f * float(s.count)));
+    have = min(have + s.count, F.steady_light != 0u && light_spreads(F) ? min(F.cache_memory, CACHE_STIRRED) : F.cache_memory);
+    float w = max(float(s.count) / float(have), now);
+    // The new light counts for more, and the cell is as if it had fewer samples.
+    have = clamp(uint(float(s.count) / w + 0.5f), min(have, 4u), have);
+    float before = luminance(float3(c.light));
+    c.light = mix(float3(c.light), float3(float(s.r), float(s.g), float(s.b)) * k, min(w, 1.0f));
+    c.sunless = mix(float3(c.sunless), float3(float(s.sr), float(s.sg), float(s.sb)) * k, min(w, 1.0f));
+    if (now > 0.02f && light_spreads(F)) fell += log2((before + 1e-9f) / (luminance(float3(c.light)) + 1e-9f));
+    clear_sums(F, at);
+    c.count = have | pack_fell(fell);
+    F.cells[at] = c;
 }
 
 KERNEL_LINE(clear_words) {

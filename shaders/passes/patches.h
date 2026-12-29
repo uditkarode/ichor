@@ -207,38 +207,40 @@ void resolve_apart(FRAME, uint at, uint age, uint normal, uint count) {
     F.patch_spots[at] = c;
 }
 
+float patch_shown(float shown, float bright, uint age, uint have) {
+    float ease = age > PATCH_STALE ? 1.0f : clamp(PATCH_SETTLED / float(max(have, 1u)), 1.0f / PATCH_EASES, 1.0f);
+    return bright > 0.0f ? mix(shown, bright, ease) / bright : 1.0f;
+}
+
 KERNEL_LINE(patch_resolve) {
     uint at = px.x;
     if (F.patch_keys[at] == 0u) return;
-    Patch c = F.patches[at];
-    PatchSum s = F.patch_sums[at];
-    uint have = c.count & 0xffffu, age = c.count >> 16;
-    if (F.relight != 0u) have = 0u;
-    float shown = luminance(float3(c.light)) * c.shown;
-    if (s.count == 0u) {
+    uint count = F.patches[at].count, samples = F.patch_sums[at].count;
+    uint have = F.relight == 0u ? count & 0xffffu : 0u, age = count >> 16;
+    float before = luminance(float3(F.patches[at].light));
+    float shown = before * F.patches[at].shown;
+    if (samples == 0u) {
+        // A patch without new rays changes only its age and the light it shows.
         age++;
         if (age > PATCH_KEPT) {
             F.patch_keys[at] = 0u;
             have = age = 0u;
         }
+        F.patches[at].count = have | (age << 16);
+        F.patches[at].shown = patch_shown(shown, before, age, have);
     } else {
+        Patch c = F.patches[at];
         uint most = light_spreads(F) ? PATCH_STIRRED : F.cache_memory < 1024u ? max(F.cache_memory * 2u, PATCH_STIRRED) : PATCH_LONGEST;
         if (age > PATCH_STALE) most = min(most, 64u);
         if (F.state[0].fading > 0.01f) most = min(most, PATCH_STIRRED);
-        patch_average(F, c, have, s, most);
+        patch_average(F, c, have, F.patch_sums[at], most);
         age = 0u;
         F.patch_sums[at] = no_patch_sum();
+        c.shown = patch_shown(shown, luminance(float3(c.light)), age, have);
+        c.count = min(have, 0xffffu);
+        F.patches[at] = c;
     }
-    float bright = luminance(float3(c.light)), ease = age > PATCH_STALE ? 1.0f : clamp(PATCH_SETTLED / float(max(have, 1u)), 1.0f / PATCH_EASES, 1.0f);
-    c.shown = bright > 0.0f ? mix(shown, bright, ease) / bright : 1.0f;
-    c.count = min(have, 0xffffu) | (age << 16);
-    // A patch without new rays changes only its age and the light it shows.
-    if (s.count == 0u) {
-        F.patches[at].count = c.count;
-        F.patches[at].shown = c.shown;
-    } else F.patches[at] = c;
-
-    if (has_apart_tables(F)) resolve_apart(F, at, age, c.n, s.count);
+    if (has_apart_tables(F)) resolve_apart(F, at, age, F.patches[at].n, samples);
 }
 
 KERNEL_LINE(clear_patches) {

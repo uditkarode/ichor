@@ -55,7 +55,7 @@ uint cache_claim(FRAME, CellPlace c) {
 }
 
 // How many times brighter a cell was before its light changed a moment ago, as a power of two.
-float cell_fell(Cell c) { return (c.count >> 24) == 0u ? 0.0f : (float(c.count >> 24) - 128.0f) / 16.0f; }
+float cell_fell(uint count) { return (count >> 24) == 0u ? 0.0f : (float(count >> 24) - 128.0f) / 16.0f; }
 uint pack_fell(float fell) { return abs(fell) < 0.03f ? 0u : uint(clamp(fell * 16.0f + 128.5f, 1.0f, 255.0f)) << 24; }
 
 // `all` is the light on a white surface at `p`, over pi. Fails where too little is known, and close to the ray's origin,
@@ -74,7 +74,7 @@ bool cache_light_changed(FRAME, float3 p, float3 n, float t, INOUT(uint) rng, OU
     all = cell.light;
     sunless = cell.sunless;
     if (lamps_apart(F)) apart = F.cells_apart[at].known < 1.0f ? float3(-1.0f) : float3(F.cells_apart[at].light);
-    float now = luminance(all), before = now * exp2(cell_fell(cell));
+    float now = luminance(all), before = now * exp2(cell_fell(cell.count));
     changed = float2(max(before - now, 0.0f), max(now - before, 0.0f));
     return true;
 }
