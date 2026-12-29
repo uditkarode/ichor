@@ -78,7 +78,10 @@ KERNEL_LINE(find_lamps) {
 
 // Lets a new path compete with the ones that the pixel has, and settles the pixel's choice.
 void add_path(FRAME, uint at, Pixel x, float3 v, Brdf m, Reservoir c, float pdf, INOUT(uint) rng) {
-    Reservoir r = unpack_path(F.paths_shared[at]);
+    // Without light sources there is no find_lamps pass. Start empty
+    // here, without sending an empty candidate through memory.
+    Reservoir r = no_path();
+    if (F.light_count != 0u) r = unpack_path(F.paths_shared[at]);
     Leg leg;
     float total = r.weight;
     float3 color = float3(r.color), f = float3(0.0f);
@@ -140,15 +143,15 @@ KERNEL_LINE(send_paths) {
             w.flags |= PATH_EXISTS;
         } else w.flags |= PATH_SKY;
     }
-    F.met[at] = w;
-    // find_lamps initializes this slot when the scene has light sources.
-    if (F.light_count == 0u) F.paths_shared[at] = pack_path(no_path(), 0.0f);
+    // Both passes walk the same list. Keep the ray results contiguous
+    // even when only a few distant pixels need new paths.
+    F.met[px.x] = w;
 }
 
 KERNEL_LINE(find_paths) {
     if (px.x >= F.lists[LIST_PATHS].count) return;
     uint at = list_get(F, LIST_PATHS, px.x);
-    Met o = F.met[at];
+    Met o = F.met[px.x];
     uint rng = o.rng;
     Pixel x = primary_pixel(F, at);
     Reservoir c = no_path();
@@ -194,6 +197,7 @@ KERNEL_LINE(find_paths) {
     float pdf = 0.0f;
     if ((o.flags & (PATH_EXISTS | PATH_SKY)) != 0u) brdf_eval_layer(m, v, dir, specular, pdf);
     if (pdf >= 0.0f) add_path(F, at, x, v, m, c, pdf, rng);
+    else if (F.light_count == 0u) F.paths_shared[at] = pack_path(no_path(), 0.0f);
 }
 
 KERNEL_LINE(explore_paths) {
