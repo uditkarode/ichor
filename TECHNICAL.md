@@ -149,6 +149,8 @@ python3 "$check" /tmp/ichor-lamps $opts --mode steady --compare /tmp/ichor-befor
 
 The comparison checks PNG files byte for byte. The lamp sequence includes a 6% brightness change after large changes. `--restart` replays the scene twice within each process. `--runs` starts fresh renderer processes. A failed render leaves the commands and responses in its output folder.
 
+To measure small differences, add `--tolerance PIXELS LEVELS` to a comparison and run the script with `uv run --with pillow`. Each image must stay within both limits, the number of pixels that differ and the largest change to any 8-bit channel. The script reports both values for every changed image. Use `--tolerance 0 0` to check exact pixel values. Restarts and repeated runs still require identical PNG files.
+
 For timing, run `--size 320x192 --bench 18` in each checkout on an otherwise idle machine. Use `--rays` separately to count rays by pass, and `--day` to include sunlight. The first shader compilation can take several minutes. CPU times depend on the software driver. Peak Vulkan allocations include host-visible memory, so measure frame times and resident VRAM on the target card as well.
 
 ## Make a game

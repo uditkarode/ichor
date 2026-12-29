@@ -15,6 +15,9 @@ Use --extended for long histories, rain and changes of scale, --changes for
 abrupt and small lamp changes, --views for the renderer's debug
 views and --restart to check that replaying the same commands is deterministic.
 Use --runs 3 to repeat each test in three separate renderer processes.
+With Pillow installed, --tolerance PIXELS LEVELS reports differences and
+allows up to PIXELS changed pixels per image, each by at most LEVELS on
+an 8-bit channel. Replays and repeated runs must still match exactly.
 For the steady-light regression, use the same script from both checkouts.
     check=/path/to/tools/check_tracing.py
     opts="--mode steady --denoiser both --extended --changes --views --memory"
@@ -265,10 +268,25 @@ def render(folder, mode, denoiser, args, run_number):
     return shots
 
 
+def pixel_difference(before, after):
+    """Count a changed pixel once even if all of its channels changed."""
+    from functools import reduce
+    from PIL import Image, ImageChops
+
+    with Image.open(before) as a, Image.open(after) as b:
+        if a.size != b.size or a.mode != b.mode or a.mode not in ("RGB", "RGBA", "L"):
+            raise ValueError(f"Images differ in size or format, or use an unsupported format in {after}")
+        channels = ImageChops.difference(a, b).split()
+        largest = reduce(ImageChops.lighter, channels)
+        return a.width * a.height - largest.histogram()[0], largest.getextrema()[1]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("out", type=Path, help="new output folder")
     parser.add_argument("--compare", type=Path, help="previous run on the same driver")
+    parser.add_argument("--tolerance", nargs=2, type=int, metavar=("PIXELS", "LEVELS"),
+                        help="limits per reference image for changed pixels and channel difference (requires Pillow)")
     drivers = sorted(Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json"))
     parser.add_argument("--driver", type=Path, default=drivers[0] if drivers else None)
     parser.add_argument("--case", choices=["room", "glass", "coat", "unlit", "lamps", "many", "vessels"], default="room")
@@ -299,12 +317,19 @@ def main():
         parser.error("--bench needs a positive frame count")
     if args.runs < 1:
         parser.error("--runs needs a positive process count")
+    if args.tolerance:
+        if not args.compare or args.tolerance[0] < 0 or not 0 <= args.tolerance[1] <= 255:
+            parser.error("--tolerance needs --compare, a nonnegative pixel limit and a channel limit in 0..255")
+        try:
+            import PIL
+        except ImportError:
+            parser.error("install Pillow or use uv run --with pillow for --tolerance")
     folder = args.out.resolve()
     folder.mkdir(parents=True)
     if args.memory:
         build_layer(folder)
     scene(folder, args.case)
-    count = 0
+    count = accepted = 0
     different = []
     modes = [args.mode] if args.mode else ("paths", "steady")
     denoisers = ("own", "learned") if args.denoiser == "both" else [args.denoiser]
@@ -318,10 +343,19 @@ def main():
                 if image != (folder / original).read_bytes():
                     different.append(str(path))
             elif args.compare and image != (args.compare / path).read_bytes():
+                if args.tolerance:
+                    changed, largest = pixel_difference(args.compare / path, folder / path)
+                    print(f"{path} changed pixels {changed}, largest channel difference {largest}/255")
+                    if changed <= args.tolerance[0] and largest <= args.tolerance[1]:
+                        accepted += 1
+                        continue
                 different.append(str(path))
     if different:
         raise SystemExit("PNG files differ: " + ", ".join(different))
-    print(f"All {count} PNG files match." if args.compare else f"Rendered {count} images in {folder}.")
+    if accepted:
+        print(f"{count - accepted} PNG files match exactly, {accepted} differ within tolerance.")
+    else:
+        print(f"All {count} PNG files match." if args.compare else f"Rendered {count} images in {folder}.")
     if args.restart:
         print("Replayed both restarts with identical images.")
     if args.runs > 1:
