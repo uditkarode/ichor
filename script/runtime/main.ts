@@ -126,9 +126,9 @@ function wrong(files: Files): Refusal[] {
   if (files.places.size && !files.places.has(files.game.first)) out.push(new Refusal(`game.ts begins with the place "${files.game.first}", which is not there`, { at: "game.ts", valid: [...files.places.keys()] }))
   for (const [name, all] of Object.entries(ownKeys(files))) if (!all.some(k => !isButton(k))) out.push(new Refusal(`${name} is on no key, so that only someone with a gamepad has it`, { at: "game.ts", example: `keys: { ${name}: ["f", "${all[0] ?? "right_trigger"}"] }` }))
   for (const name of files.kinds.keys()) if (files.characters.has(name)) out.push(new Refusal(`two files have the name ${name}`, { at: `kinds/${name}` }))
-  const named = (name: string, at: string): void => { const bad = badName(name); if (bad) out.push(new Refusal(bad.why, { ...bad.more, at })) }
-  for (const name of [...files.kinds.keys(), ...files.characters.keys()]) if (!files.plain.has(name)) named(name, `kinds/${name}.ts`)
-  for (const [place, p] of files.places) for (const part of ["things", "areas"] as const) for (const name of Object.keys(p[part] ?? {})) named(name, entry(`places/${place}.js`, `${part}.${name}`))
+  const named = (name: string, at: () => string): void => { const bad = badName(name); if (bad) out.push(new Refusal(bad.why, { ...bad.more, at: at() })) }
+  for (const name of [...files.kinds.keys(), ...files.characters.keys()]) if (!files.plain.has(name)) named(name, () => `kinds/${name}.ts`)
+  for (const [place, p] of files.places) for (const part of ["things", "areas"] as const) for (const name of Object.keys(p[part] ?? {})) named(name, () => entry(`places/${place}.js`, `${part}.${name}`))
   return out
 }
 
