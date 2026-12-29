@@ -8,6 +8,6 @@
   },
   "hair": {"style": "wavy", "wave": [0.004, 0.08]},
   "about": "woman, dark red hair, blue blouse, black skirt, boots",
-  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Adults/Female_Adult_15",
-  "license": "MIT, Copyright (c) 2020 Microsoft"
+  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Adults/Female_Adult_15, Copyright (c) 2020 Microsoft",
+  "license": "MIT"
 }

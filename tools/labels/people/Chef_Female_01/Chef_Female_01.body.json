@@ -7,6 +7,6 @@
   },
   "hair": {"style": "straight", "long": 0.09, "short": 0.09},
   "about": "woman, a cook in white with a cap and a long apron",
-  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Professions/Chef_Female_01",
-  "license": "MIT, Copyright (c) 2020 Microsoft"
+  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Professions/Chef_Female_01, Copyright (c) 2020 Microsoft",
+  "license": "MIT"
 }

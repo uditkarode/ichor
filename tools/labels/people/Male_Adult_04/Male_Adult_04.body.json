@@ -8,6 +8,6 @@
   },
   "hair": {"style": "curly", "long": 0.05, "short": 0.03, "lift": 0.022, "wave": [0.004, 0.014]},
   "about": "man, large black curls, short beard, black hooded jacket, white sneakers",
-  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Adults/Male_Adult_04",
-  "license": "MIT, Copyright (c) 2020 Microsoft"
+  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Adults/Male_Adult_04, Copyright (c) 2020 Microsoft",
+  "license": "MIT"
 }

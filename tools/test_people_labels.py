@@ -164,6 +164,8 @@ class People(Case):
             self.person(woman=True)
         with self.refused("`person` is 'lady'", "woman, man, child"):
             self.person(person="lady")
+        with self.refused("`license` is 'free'", "licenses/sources.json", "MIT, CC0"):
+            self.person(license="free")
 
     def test_bones(self):
         whole = {b: f"Bone {b}" for b in NEEDED}

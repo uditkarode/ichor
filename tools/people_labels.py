@@ -24,6 +24,8 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
+import licenses
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FOLDER = ROOT / "tools/labels/people"
 # The names in pkg/scene/fabrics.blood. A picture for the engine has their numbers, which begin at 1.
@@ -38,7 +40,7 @@ PERSON = {
     "figures": "for each figure that the tools make out of a scan, its `hair` as above, and the `dyes` of its garments",
     "about": "a line about how they look, for whoever chooses a figure, like \"woman, brown hair, glasses, dark red blazer\"",
     "source": "where the model comes from",
-    "license": "the license of the model",
+    "license": "the license of the model, by its word in licenses/sources.json",
 }
 WHO = ("woman", "man", "child")
 # The bones of VRM 1.0, `root` for what carries them all, and the joints of a face, which VRM has no names for. Then those that every person
@@ -189,6 +191,8 @@ class Person:
             raise Refused("\n".join(f"{short(self.path)} needs `{k}`: {PERSON[k]}" for k in missing))
         if self.said["person"] not in WHO:
             raise Refused(f"{short(self.path)}: `person` is {self.said['person']!r}, which is not one of {listed(WHO)}")
+        if "license" in self.said and self.said["license"] not in licenses.known():
+            raise Refused(f"{short(self.path)}: `license` is {self.said['license']!r}, which licenses/sources.json does not have. It has {listed(licenses.known())}")
         self.woman = self.said["person"] == "woman"
         bones, self.bones_in = self.said["bones"], self.path
         if isinstance(bones, str):

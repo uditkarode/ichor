@@ -8,6 +8,6 @@
   },
   "hair": {"style": "tied"},
   "about": "woman, black hair, light gray sweater, denim skirt",
-  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Adults/Female_Adult_02",
-  "license": "MIT, Copyright (c) 2020 Microsoft"
+  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Adults/Female_Adult_02, Copyright (c) 2020 Microsoft",
+  "license": "MIT"
 }

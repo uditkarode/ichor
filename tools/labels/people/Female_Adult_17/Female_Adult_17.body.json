@@ -8,6 +8,6 @@
   },
   "hair": {"style": "tied"},
   "about": "woman, red hair in a bun, green T-shirt, light jeans",
-  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Adults/Female_Adult_17",
-  "license": "MIT, Copyright (c) 2020 Microsoft"
+  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Adults/Female_Adult_17, Copyright (c) 2020 Microsoft",
+  "license": "MIT"
 }

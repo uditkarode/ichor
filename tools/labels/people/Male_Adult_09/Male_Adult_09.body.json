@@ -8,6 +8,6 @@
   },
   "hair": {"style": "tied"},
   "about": "man, short black hair, black T-shirt, jeans",
-  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Adults/Male_Adult_09",
-  "license": "MIT, Copyright (c) 2020 Microsoft"
+  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Adults/Male_Adult_09, Copyright (c) 2020 Microsoft",
+  "license": "MIT"
 }

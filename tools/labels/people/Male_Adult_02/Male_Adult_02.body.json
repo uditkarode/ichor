@@ -8,6 +8,6 @@
   },
   "hair": {"style": "short", "mess": 0.25},
   "about": "young man, black hair, beige sweater, black trousers",
-  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Adults/Male_Adult_02",
-  "license": "MIT, Copyright (c) 2020 Microsoft"
+  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Adults/Male_Adult_02, Copyright (c) 2020 Microsoft",
+  "license": "MIT"
 }

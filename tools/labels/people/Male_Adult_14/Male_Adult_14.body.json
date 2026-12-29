@@ -7,6 +7,6 @@
   },
   "hair": {"style": "cropped"},
   "about": "older man, thin hair, gray shirt, beige trousers",
-  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Adults/Male_Adult_14",
-  "license": "MIT, Copyright (c) 2020 Microsoft"
+  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Adults/Male_Adult_14, Copyright (c) 2020 Microsoft",
+  "license": "MIT"
 }

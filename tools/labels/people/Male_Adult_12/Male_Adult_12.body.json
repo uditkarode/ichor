@@ -7,6 +7,6 @@
   },
   "hair": {"style": "cropped", "long": 0.007, "short": 0.006, "lift": 0.005},
   "about": "man, short black hair, denim jacket, jeans, white sneakers",
-  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Adults/Male_Adult_12",
-  "license": "MIT, Copyright (c) 2020 Microsoft"
+  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Adults/Male_Adult_12, Copyright (c) 2020 Microsoft",
+  "license": "MIT"
 }

@@ -8,6 +8,6 @@
   },
   "hair": {"style": "cropped", "long": 0.03, "short": 0.01, "lift": 0.016},
   "about": "man with a gray beard, beige vest over a green sweater, brown trousers",
-  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Adults/Male_Adult_05",
-  "license": "MIT, Copyright (c) 2020 Microsoft"
+  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Adults/Male_Adult_05, Copyright (c) 2020 Microsoft",
+  "license": "MIT"
 }
