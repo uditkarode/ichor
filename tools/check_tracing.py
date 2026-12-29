@@ -12,8 +12,8 @@ Use --validate to run with the Khronos validation layer and synchronization
 checks. Use --case to check other scenes, --clear to start without fog and
 --day to keep sunlight during the benchmark and ray counts.
 Use --case indices with --memory for mixed 16-bit and 32-bit mesh indices.
-Use --case figures after tools/people.py to test changing poses and levels
-of detail with two animated figures.
+After tools/people.py, use --case figures to test changing poses and levels
+of detail or --case portrait for close views of skin and hair in changing light.
 With --case fabric, use the same assets/fabrics in both checkouts. Optional
 thread maps for wool, leather and denim affect the comparison.
 Use --extended for long histories, rain and changes of scale, --changes for
@@ -40,6 +40,9 @@ import os
 from pathlib import Path
 import struct
 import subprocess
+
+
+PEOPLE = ("figures", "portrait")
 
 
 def scene(folder, case):
@@ -100,7 +103,7 @@ def scene(folder, case):
             primitive = dict(attributes=dict(POSITION=positions, NORMAL=normals), indices=indices, material=2 + i)
             meshes.append(dict(primitives=[primitive]))
             nodes.append(dict(mesh=len(meshes) - 1, name=f"triangle{i}"))
-    if case == "figures":
+    if case in PEOPLE:
         # Two different poses and distances, sharing the same rig.
         for i, (x, z) in enumerate([(.1, 2.2), (-1.35, 1.35)]):
             nodes.append(dict(name=f"figure{i}", translation=[x, 0, z], rotation=[0, 1, 0, 0],
@@ -210,6 +213,17 @@ def render(folder, mode, denoiser, args, run_number):
     if args.case == "figures":
         frames.extend([("close", 2, "go forward=1"), ("distant", 3, "go forward=-8"),
                        ("back", 3, "go forward=7"), ("pose", 2, "person 0 clip=f_act_dance")])
+    elif args.case == "portrait":
+        # Bring the skin scattering profile above pixel size, then change
+        # which side of the face is lit and whether the sun is behind it.
+        frames = [("wide", 1, "set sun.height=55 sun.heading=140" + (" fog=0" if args.clear else "")),
+                  ("closer", 1, "go forward=1 right=0.10"), ("face", 4, "set fov=14"), ("still", 6, ""),
+                  ("ear", 2, "set sun.heading=235 sun.height=23"), ("side", 2, "go right=0.05"),
+                  ("behind", 3, "set sun.height=35 sun.heading=320"),
+                  ("shallow", 3, "set sun.heading=90 sun.height=7"),
+                  ("eyes", 2, "set fov=10"), ("cloudy", 3, "set clouds=1"),
+                  ("day", 4, "set clouds=0 sun.heading=210 sun.height=70") if args.day else ("night", 4, "set look=night"),
+                  ("open", 3, "set fov=32")]
     if args.extended:
         frames.extend([("settled", 28, ""), ("small", 3, "set upscale=1.5 fog=0"),
                        ("rain", 4, "set upscale=2.5 rain=0.7 fog=0.01"),
@@ -267,7 +281,7 @@ def render(folder, mode, denoiser, args, run_number):
     script = out / "run.txt"
     script.write_text("\n".join(commands) + "\n")
     env = driver_env(args, out)
-    run = subprocess.run(["./build/ichor", "serve", f"name=trace{os.getpid()}", f"people={2 if args.case == 'figures' else 0}",
+    run = subprocess.run(["./build/ichor", "serve", f"name=trace{os.getpid()}", f"people={2 if args.case in PEOPLE else 0}",
                           f"scene={folder}/scene.gltf", f"light={mode}", f"size={args.size}", "upscale=1",
                           f"denoiser={denoiser}", f"detail={args.detail}", "without=window", f"run={script}"], env=env,
                          stdout=subprocess.PIPE, text=True)
@@ -294,7 +308,7 @@ def render(folder, mode, denoiser, args, run_number):
               f"{memory['buffer_copies']} buffer copies totaling {memory['copied_bytes']:,} bytes")
         if args.case == "indices":
             print(f"{label} triangles built with 16-bit indices {memory['triangles16']}, 32-bit {memory['triangles32']}")
-        if args.case == "figures":
+        if args.case in PEOPLE:
             print(f"{label} {memory['mesh_builds']} mesh builds, {memory['mesh_updates']} mesh refits")
             if not memory["mesh_updates"]:
                 raise RuntimeError("The moving figures did not exercise any mesh refits")
@@ -343,7 +357,7 @@ def main():
                         help="limits per reference image for changed pixels and channel difference (requires Pillow)")
     drivers = sorted(Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json"))
     parser.add_argument("--driver", type=Path, default=drivers[0] if drivers else None)
-    parser.add_argument("--case", choices=["room", "glass", "coat", "fabric", "figures", "indices", "unlit", "lamps", "many", "vessels"], default="room")
+    parser.add_argument("--case", choices=["room", "glass", "coat", "fabric", *PEOPLE, "indices", "unlit", "lamps", "many", "vessels"], default="room")
     parser.add_argument("--mode", choices=["steady", "paths"], help="only run one lighting mode")
     parser.add_argument("--size", default="160x96", help="output and initial trace size (WIDTHxHEIGHT)")
     parser.add_argument("--denoiser", choices=["own", "learned", "both"], default="own")
