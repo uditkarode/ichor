@@ -20,7 +20,7 @@ Threads threads(float wide, float lean, float square, float mean, float deep, fl
 }
 Threads threads_of(uint fabric) {
     switch (fabric) {
-        case FABRIC_SHIRT: return threads(0.045f, 0.5851f, 0.4114f, 0.07901f, 0.00007519f, 0.62f, 0.9645f, 0.0f, false);
+        case FABRIC_COTTON: return threads(0.045f, 0.5851f, 0.4114f, 0.07901f, 0.00007519f, 0.62f, 0.9645f, 0.0f, false);
         case FABRIC_TWILL: return threads(0.045f, 0.6361f, 0.5576f, 0.1353f, 0.0001523f, 0.67f, 0.9423f, 0.0f, false);
         case FABRIC_DENIM: return threads(0.065f, 0.7065f, 0.5987f, 0.1312f, 0.000246f, 0.85f, 0.9437f, 0.45f, false);
         case FABRIC_JERSEY: return threads(0.045f, 0.5337f, 0.3039f, 0.07389f, 0.0001128f, 0.8f, 0.9663f, 0.0f, false);
@@ -33,6 +33,7 @@ Threads threads_of(uint fabric) {
         case FABRIC_SATIN: return threads(0.04f, 0.3631f, 0.1344f, 0.01692f, 0.00003837f, 0.92f, 0.9918f, 0.0f, false);
         case FABRIC_LINEN: return threads(0.06f, 0.5883f, 0.5162f, 0.1101f, 0.0002596f, 0.5f, 0.9515f, 0.0f, false);
         case FABRIC_LEATHER: return threads(0.1f, 0.2963f, 0.1107f, 0.01621f, 0.000123f, 0.5f, 0.9921f, 0.0f, true);
+        case FABRIC_SILK: return threads(0.04f, 0.3631f, 0.1344f, 0.01692f, 0.00003837f, 0.5f, 0.9918f, 0.0f, false);
         default: return threads(1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.5f, 1.0f, 0.0f, false);
     }
 }

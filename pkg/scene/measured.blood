@@ -1,0 +1,168 @@
+/// What fabrics weigh, how stiff and slippery they are, and how much air and light they let through. Simulated cloth and the light behind
+/// cloth take their numbers from here.
+///
+/// Warp runs along a bolt of cloth, and weft across it. Of knitted cloth these are the columns of stitches (wales) and the rows (courses).
+///
+/// Where the numbers come from, by the words in brackets at each fabric:
+/// - [Wang]: Wang, O'Brien and Ramamoorthi 2011, "Data-Driven Elastic Models for Cloth", table 1 and its database. Its stretching is the mean of the six
+///   samples. Its k is for a force of k sin(turn / 2) / (h1 + h2) at an edge, which is a quarter of k as the moment over the curvature of a sheet, and is
+///   the mean of the five curvatures. The way that stretches least there is the warp.
+/// - [Leeds]: Y. Wang 2016, thesis at the University of Leeds, tables 3.1, 5.19, 6.1 and 7.17, measured with KES-F, FAST and cloth that rubs on itself.
+/// - [Shinshu]: thesis 18HS113F at Shinshu University, table 4.1, measured with KES-FB.
+/// - [Kaunas]: thesis on denim at Kaunas University of Technology, tables 1 and 2, measured with KES-FB.
+/// - [Zagreb]: Materials 2021, 14, 6259, tables 1 to 3, nine fabrics measured with FAST and KES-FB, and their drape.
+/// - [Hu]: Hu et al. 2020, "Comparison of silk fabric dynamic drapability", Industria Textila 71, tables 1 to 5, fifteen silks measured with KES-FB.
+/// - [Nakajima]: Nakajima and Miura 2013, JARQ 47, table 6, silk measured with KES-FB.
+/// - [Linen]: Materials Science (Kaunas), article 26340, tables 1 to 4 and figure 3, linen before and after finishing, measured with KES-FB.
+/// - [Leather]: JALCA 105, 2010, page 72, "Influence of Chromium on Drape of Leathers", tables 2 and 3, goat suede for clothes.
+/// - [Tallinn]: Materials Science (Kaunas), article 27532, denim with 100 Pa of air behind it.
+/// - [Kit]: the fabrics that CLO shows for its zFab Kit, with weight and thickness.
+/// - [Cotton light]: Polymers 2023, 15, 1310, table 1 and figures 2 and 3, light through nine woven cottons with and without dye. Red light turns around
+///   11 times for each kilogram of a square meter in plain, twill and satin alike, which gives `turns` for all cotton here. What passes when dye takes all
+///   light that meets a thread, as beet does at 290 nm, is `open`. Where nothing else is said, `turns` and `open` of the others are derived from these.
+/// What says "derived" was not measured on this fabric, but follows from the ones that are named there.
+namespace ichor.scene
+
+/// All lengths are in meters, and forces in newtons for each meter of width.
+@derive(Copy) pub struct Measured {
+    /// Kilograms of a square meter.
+    pub weight: f32 = 0.0
+    /// How thick it is under the lightest touch.
+    pub thick: f32 = 0.0
+    /// The force over the share by which it gets longer, along the warp and along the weft, for the small forces of hanging and wearing. `both` is
+    /// the force along one of them over the stretch along the other.
+    pub warp: f32 = 0.0, pub weft: f32 = 0.0, pub both: f32 = 0.0
+    /// The force over the angle in radians between warp and weft.
+    pub shear: f32 = 0.0
+    /// The moment of a meter of width over its curvature, in newton meters, for cloth that bends along the warp, along the bias and along the weft.
+    pub bend_warp: f32 = 0.0, pub bend_bias: f32 = 0.0, pub bend_weft: f32 = 0.0
+    /// Seconds: the force against the speed of a stretch over the force against the stretch itself, and the same for bending. Yarns rub on each
+    /// other, which takes a share of the energy each time that cloth moves there and back, and this takes as much at 3 swings a second.
+    pub damp_stretch: f32 = 0.0, pub damp_bend: f32 = 0.0
+    /// Friction against the same fabric, and against what is smooth, such as polished metal.
+    pub grips: f32 = 0.0, pub slides: f32 = 0.0
+    /// Meters per second of air that 100 pascals press through it.
+    pub air: f32 = 0.0
+    /// The share of light from straight ahead that passes between the threads without meeting one.
+    pub open: f32 = 0.0
+    /// How often light turns around on its way through the threads: without any dye they let through 1 / (1 + turns) of it.
+    pub turns: f32 = 0.0
+    /// What a pile of it gives back of red, green and blue light before it is bleached or dyed.
+    pub undyed: [f32; 3] = [0.0, 0.0, 0.0]
+}
+
+/// By the numbers of `FABRICS`.
+priv const MEASURED: [Measured; 15] = [
+    Measured {},
+    // Cotton broadcloth [Shinshu]. Stretch derived from wool of the same weave [Zagreb, F4]. Friction [Leeds, W12]. Air derived from denim by its weight.
+    Measured { weight: 0.112, thick: 0.00043, warp: 7000.0, weft: 2000.0, both: 300.0, shear: 46.0, bend_warp: 5.23e-6, bend_bias: 3.47e-6, bend_weft: 4.01e-6,
+        damp_stretch: 0.004, damp_bend: 0.026, grips: 0.6, slides: 0.17, air: 0.15, open: 0.03, turns: 1.23, undyed: [0.93, 0.8, 0.57] },
+    // Royal target, for trousers [Wang]. Thickness [Leeds, W8]. Friction [Leeds, W12]. Air derived from denim by its weight.
+    Measured { weight: 0.22, thick: 0.00051, warp: 2147.0, weft: 2094.0, both: 46.0, shear: 59.0, bend_warp: 47.5e-6, bend_bias: 33.3e-6, bend_weft: 47.3e-6,
+        damp_stretch: 0.004, damp_bend: 0.026, grips: 0.6, slides: 0.17, air: 0.06, open: 0.01, turns: 2.4, undyed: [0.93, 0.8, 0.57] },
+    // 11 oz black denim of jeans [Wang]. Thickness from those with 357 and 232 g [Kaunas], as is its friction against metal. Friction [Leeds, W12]. Air [Tallinn].
+    Measured { weight: 0.324, thick: 0.00065, warp: 1048.0, weft: 223.0, both: 39.0, shear: 69.0, bend_warp: 25.9e-6, bend_bias: 14.9e-6, bend_weft: 13.4e-6,
+        damp_stretch: 0.004, damp_bend: 0.026, grips: 0.6, slides: 0.17, air: 0.035, open: 0.0006, turns: 3.6, undyed: [0.93, 0.8, 0.57] },
+    // Cotton jersey [Leeds, K6], and the stretch of gray interlock for T-shirts [Wang]. Air and friction derived.
+    Measured { weight: 0.145, thick: 0.00068, warp: 281.0, weft: 84.0, both: 65.0, shear: 34.0, bend_warp: 2.2e-6, bend_bias: 1.9e-6, bend_weft: 1.6e-6,
+        damp_stretch: 0.008, damp_bend: 0.026, grips: 0.7, slides: 0.2, air: 0.8, open: 0.02, turns: 1.6, undyed: [0.93, 0.8, 0.57] },
+    // Ivory rib knit [Wang], with the stiffer bending along the ribs. Thickness and shear [Leeds, K3 and K7]. Air and friction derived.
+    Measured { weight: 0.276, thick: 0.00146, warp: 158.0, weft: 62.0, both: 1.0, shear: 30.0, bend_warp: 18.5e-6, bend_bias: 7.3e-6, bend_weft: 8.9e-6,
+        damp_stretch: 0.008, damp_bend: 0.026, grips: 0.7, slides: 0.2, air: 0.9, open: 0.01, turns: 3.0, undyed: [0.93, 0.8, 0.57] },
+    // Interlock of wool and polyester [Leeds, K2], and the stretch of the sweater "navy sparkle sweat" [Wang]. Air and friction derived.
+    Measured { weight: 0.249, thick: 0.00127, warp: 184.0, weft: 65.0, both: 56.0, shear: 32.0, bend_warp: 11.0e-6, bend_bias: 6.0e-6, bend_weft: 3.2e-6,
+        damp_stretch: 0.008, damp_bend: 0.021, grips: 0.8, slides: 0.22, air: 1.5, open: 0.04, turns: 1.7, undyed: [0.75, 0.7, 0.58] },
+    // "Pink ribbon brown" for blankets, all polyester [Wang]. Thickness, air and friction derived.
+    Measured { weight: 0.228, thick: 0.0025, warp: 271.0, weft: 146.0, both: 97.0, shear: 34.0, bend_warp: 55.0e-6, bend_bias: 20.8e-6, bend_weft: 14.9e-6,
+        damp_stretch: 0.008, damp_bend: 0.021, grips: 0.8, slides: 0.22, air: 0.6, open: 0.005, turns: 2.3, undyed: [0.92, 0.92, 0.92] },
+    // Twill of wool and viscose for coats [Leeds, W11]. Stretch of wool [Zagreb, F4 and F5]. Friction of plain wool [Leeds, W4]. Air derived.
+    Measured { weight: 0.358, thick: 0.00099, warp: 2000.0, weft: 1660.0, both: 100.0, shear: 49.0, bend_warp: 23.8e-6, bend_bias: 21.0e-6, bend_weft: 20.7e-6,
+        damp_stretch: 0.004, damp_bend: 0.014, grips: 0.85, slides: 0.18, air: 0.15, open: 0.002, turns: 2.5, undyed: [0.75, 0.7, 0.58] },
+    // Weight and thickness of all-cotton corduroy [Kit]. The rest derived from a satin of cotton with 256 g [Leeds, W6] and a twill with 253 g [Zagreb, F8].
+    Measured { weight: 0.287, thick: 0.00094, warp: 6100.0, weft: 920.0, both: 100.0, shear: 80.0, bend_warp: 32.0e-6, bend_bias: 16.0e-6, bend_weft: 10.8e-6,
+        damp_stretch: 0.004, damp_bend: 0.026, grips: 0.75, slides: 0.2, air: 0.1, open: 0.001, turns: 3.2, undyed: [0.93, 0.8, 0.57] },
+    // Ripstop of nylon [Leeds, W1]. Stretch and air derived.
+    Measured { weight: 0.058, thick: 0.0001, warp: 4900.0, weft: 4900.0, both: 300.0, shear: 24.0, bend_warp: 0.68e-6, bend_bias: 1.2e-6, bend_weft: 3.0e-6,
+        damp_stretch: 0.003, damp_bend: 0.01, grips: 0.37, slides: 0.15, air: 0.004, open: 0.005, turns: 0.46, undyed: [0.92, 0.92, 0.92] },
+    // Pearl satin of silk [Hu, 12]. Friction against itself [Leeds, W7 along the warp]. Air derived.
+    Measured { weight: 0.07, thick: 0.00026, warp: 5700.0, weft: 3000.0, both: 100.0, shear: 14.0, bend_warp: 4.9e-6, bend_bias: 3.0e-6, bend_weft: 1.9e-6,
+        damp_stretch: 0.003, damp_bend: 0.013, grips: 0.33, slides: 0.13, air: 0.15, open: 0.003, turns: 0.84, undyed: [0.88, 0.86, 0.78] },
+    // Plain weave of flax after softening [Linen, IM_2]. Its stretch for 98 N/m as for habotai below. The bias has the share of the others that it has in
+    // cotton [Shinshu]. Friction and air derived.
+    Measured { weight: 0.161, thick: 0.00048, warp: 3900.0, weft: 6300.0, both: 200.0, shear: 14.3, bend_warp: 20.0e-6, bend_bias: 12.0e-6, bend_weft: 12.0e-6,
+        damp_stretch: 0.004, damp_bend: 0.026, grips: 0.5, slides: 0.16, air: 0.5, open: 0.05, turns: 1.3, undyed: [0.55, 0.48, 0.38] },
+    // Goat suede tanned with chrome [Leather, FC]: bending from its bending lengths of 24.4 and 19.7 mm. Stretch and shear derived from bending as for a
+    // sheet that is the same all through: 12 times the bending over the square of the thickness, and 0.35 of a stretch goes across. Friction derived.
+    Measured { weight: 0.288, thick: 0.00061, warp: 1320.0, weft: 700.0, both: 340.0, shear: 360.0, bend_warp: 41.0e-6, bend_bias: 30.0e-6, bend_weft: 21.6e-6,
+        damp_stretch: 0.008, damp_bend: 0.026, grips: 0.6, slides: 0.35, air: 0.0, open: 0.0, turns: 25.0, undyed: [0.65, 0.52, 0.4] },
+    // Habotai [Hu, 8]. Its stretch for 98 N/m follows from the stretch at 490 N/m and how straight the curve is there. Loss in bending [Nakajima, E].
+    // Friction against itself derived from the satin. Air derived.
+    Measured { weight: 0.072, thick: 0.00022, warp: 2550.0, weft: 19500.0, both: 100.0, shear: 13.8, bend_warp: 1.86e-6, bend_bias: 3.0e-6, bend_weft: 6.18e-6,
+        damp_stretch: 0.003, damp_bend: 0.013, grips: 0.35, slides: 0.12, air: 0.35, open: 0.01, turns: 0.86, undyed: [0.88, 0.86, 0.78] },
+]
+
+/// The numbers of a fabric. There are none for cloth that does not say what it is made of.
+pub fn measured(fabric: u32) -> Option<Measured> { if fabric == 0 || fabric.to_u64() >= MEASURED.len() { .None } else { .Some(MEASURED[fabric.to_u64()]) } }
+
+/// How it moves. Wind of 5 m/s presses with about 18 pascals on cloth that stands in its way, and what goes through at that does not push.
+pub fn Measured.cloth(m: Measured) -> ichor.cloth.Fabric {
+    ichor.cloth.Fabric {
+        weight: m.weight, thickness: m.thick, warp: m.warp, weft: m.weft, both: m.both, shear: m.shear
+        bend_warp: m.bend_warp, bend_bias: m.bend_bias, bend_weft: m.bend_weft, damp_stretch: m.damp_stretch, damp_bend: m.damp_bend
+        grips: m.grips, slides: m.slides, air: 1.0 - 0.18 * m.air / 5.0
+    }
+}
+
+/// The shares of red, green and blue light that a layer lets through between its fibers, spread to all sides, and those that it gives back, by Kubelka and
+/// Munk 1931. `color` is what a pile of it gives back. Dyed threads take light at each turn, so dark cloth lets much less through than white.
+pub fn Measured.spread(m: Measured, color: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+    let through: [f32; 3] = [0.0, 0.0, 0.0]
+    let back: [f32; 3] = [0.0, 0.0, 0.0]
+    for i in 0..3 {
+        let c = std.f32.clamp(color[i], 0.001, 0.995)
+        let y = std.f32.exp(-0.5 * m.turns * (1.0 / c - c))
+        let k = (1.0 - m.open) / (1.0 - c * c * y * y)
+        through[i] = y * (1.0 - c * c) * k
+        back[i] = c * (1.0 - y * y) * k
+    }
+    (through, back)
+}
+
+test "every fabric has numbers that cloth can have" {
+    assert MEASURED.len() == FABRICS.len() && measured(0) is .None && measured(FABRICS.len().to_u32()) is .None
+    for i in 1..FABRICS.len() {
+        let m = MEASURED[i]
+        assert m.weight > 0.02 && m.weight < 1.0 && m.thick > 0.00005 && m.thick < 0.005
+        assert m.both * m.both < m.warp * m.weft && m.shear > 0.0
+        for b in [m.bend_warp, m.bend_bias, m.bend_weft] { assert b > 1.0e-7 && b < 3.0e-4 }
+        assert m.grips > m.slides && m.slides > 0.0
+        assert m.open >= 0.0 && m.open < 0.2 && m.turns > 0.0
+    }
+}
+
+test "a knit lets some wind through and denim hardly any" {
+    let knit = MEASURED[6].cloth()
+    let denim = MEASURED[3].cloth()
+    assert knit.air > 0.9 && knit.air < 0.96 && denim.air > 0.99
+    assert denim.weight == 0.324 && denim.bend_warp == MEASURED[3].bend_warp && denim.slides < denim.grips
+}
+
+test "cloth gives back and lets through no more light than arrives, and dye takes from both" {
+    for i in 1..FABRICS.len() {
+        let m = MEASURED[i]
+        let (through, back) = m.spread([0.99, 0.5, 0.05])
+        for k in 0..3 { assert through[k] + back[k] + m.open <= 1.0001 }
+        assert through[0] > through[1] && through[1] > through[2] && back[0] > back[1] && back[1] > back[2]
+        assert (through[0] - (1.0 - m.open) / (1.0 + m.turns)).abs() < 0.05
+    }
+}
+
+test "the shaders know the same shares of light" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("shaders/core/cloth.h")?
+        for i in 1..FABRICS.len() {
+            let m = MEASURED[i]
+            assert text.contains("{${m.open}f, ${m.turns}f},  // ${FABRICS[i]}")
+        }
+    }
+}

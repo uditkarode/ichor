@@ -133,7 +133,7 @@ The models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) come 
 
 | Fabric | From |
 |---|---|
-| shirt | [Stretch Poplin](https://polyhaven.com/a/stretch_poplin) by colormass and Rico Cilliers |
+| cotton | [Stretch Poplin](https://polyhaven.com/a/stretch_poplin) by colormass and Rico Cilliers |
 | twill | [Terlenka](https://polyhaven.com/a/terlenka) by colormass and Rico Cilliers |
 | denim | [Denim Fabric 05](https://polyhaven.com/a/denim_fabric_05) by colormass and Rico Cilliers |
 | jersey | [Cotton Jersey](https://polyhaven.com/a/cotton_jersey) by colormass and Rico Cilliers |

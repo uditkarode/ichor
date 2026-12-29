@@ -406,7 +406,7 @@ test "a game says what the materials of a model from a file are made of" { provi
     let told = try { let _ = s.add_model_file("b", "a.gltf", .None, 0.0, [Said { name: "Cloak", fabric: "wool" }])?; "" } catch { BadFile { why, .. } => why, _ => ? }
     assert told == "it has no material \"Cloak\". It has \"Coat\""
     let wrong = try { let _ = s.add_model_file("c", "a.gltf", .None, 0.0, [Said { name: "Coat", fabric: "tin" }])?; "" } catch { BadFile { why, .. } => why, _ => ? }
-    assert wrong.starts_with("there is no fabric tin. The fabrics are shirt, ")
+    assert wrong.starts_with("there is no fabric tin. The fabrics are cotton, ")
     std.sys.Fs.write("b.gltf", std.bytes.of_str(triangle.replace("\"name\":\"Coat\"", "\"name\":\"Coat\",\"extras\":{\"fabric\":\"tin\"}")))?
     let odd = try { s.add_gltf("b.gltf")?; "" } catch { BadFile { why, .. } => why, _ => ? }
     assert odd == wrong
