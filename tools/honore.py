@@ -53,6 +53,8 @@ s = np.sin(np.radians(-2.66))
 c = np.cos(np.radians(-2.66))
 # Along the front of the café, away from the camera, and out of it towards the street.
 CAFE = Frame((2.45, 0, 0), (s, 0, -c), (-c, 0, -s))
+# What a material can say in the tables of MATERIALS.
+SAYS = set("color rough metal maps size project glow shines coat mirror thin cut glass depth index around drink".split())
 MATERIALS = honore_night.materials(honore_textures.MATERIALS | honore_quarter_textures.MATERIALS | chairs.MATERIALS | pharmacy.MATERIALS)
 
 
@@ -910,7 +912,11 @@ class Scene:
         if name in self.materials:
             return self.materials[name]
         x = MATERIALS[name]
-        m = {"name": name, "pbrMetallicRoughness": {"baseColorFactor": [*x.get("color", (1, 1, 1)), 1.0], "metallicFactor": x.get("metal", 0.0), "roughnessFactor": x.get("rough", 0.6)}}
+        if wrong := sorted(set(x) - SAYS):
+            raise SystemExit(f"the material {name} says {', '.join(wrong)}, which nothing reads. It can say {', '.join(sorted(SAYS))}")
+        if "rough" not in x:
+            raise SystemExit(f"the material {name} does not say how rough it is. Give it `rough`, from 0 to 1")
+        m = {"name": name, "pbrMetallicRoughness": {"baseColorFactor": [*x.get("color", (1, 1, 1)), 1.0], "metallicFactor": x.get("metal", 0.0), "roughnessFactor": x["rough"]}}
         maps = x.get("maps", {})
         if "color" in maps:
             m["pbrMetallicRoughness"]["baseColorTexture"] = self.texture(maps["color"])
@@ -1005,11 +1011,17 @@ class Scene:
         name = name or model
         if name not in self.models:
             self.models[name] = self.borrow(model, paint)
-        mesh, says = self.models[name]
-        return self.node(name, mesh, says["is"], at, turn, size, on, says)
+        mesh, says, below = self.models[name]
+        name = self.node(name, mesh, says["is"], at, turn, size, on, says)
+        if below:
+            nodes = self.g.g["nodes"]
+            nodes[-1]["children"] = list(range(len(nodes), len(nodes) + len(below)))
+            nodes += [{"name": f"{name}_{part}", "mesh": mesh, "translation": place} for part, mesh, place in below]
+        return name
 
     def borrow(self, model, paint, kind="props"):
-        """Takes a model with its buffer and its pictures into this file. Returns its mesh, and what its node says."""
+        """Takes a model with its buffer and its pictures into this file. Returns its mesh, what its node says, and the wheels below
+        it: how they are called, their mesh and where they are. They do not say `wheel` here, since nothing in this scene drives."""
         folder = ROOT / "assets" / kind / model
         g = json.loads((folder / f"{model}.gltf").read_text())
         names = [m["name"] for m in g["materials"]]
@@ -1043,14 +1055,16 @@ class Scene:
                 if "map" in x:
                     m["emissiveTexture"] = self.texture(x["map"])
             mine["materials"].append(m)
-        mesh = json.loads(json.dumps(g["meshes"][g["nodes"][0]["mesh"]]))
-        for p in mesh["primitives"]:
-            p["attributes"] = {k: v + accessors for k, v in p["attributes"].items()}
-            p["indices"] += accessors
-            p["material"] += materials
-        mine["meshes"].append(mesh)
+        first = len(mine["meshes"])
+        for mesh in g["meshes"]:
+            for p in mesh["primitives"]:
+                p["attributes"] = {k: v + accessors for k, v in p["attributes"].items()}
+                p["indices"] += accessors
+                p["material"] += materials
+            mine["meshes"].append(mesh)
         mine["extensionsUsed"] = sorted({*mine["extensionsUsed"], *g.get("extensionsUsed", [])})
-        return len(mine["meshes"]) - 1, g["nodes"][0].get("extras", {})
+        whole, *wheels = g["nodes"]
+        return first + whole["mesh"], whole.get("extras", {}), [(n["name"].removeprefix(f"{model}_"), first + n["mesh"], n["translation"]) for n in wheels]
 
     def camera(self):
         yaw, pitch, roll = (np.radians(v) for v in (YAW, PITCH, ROLL))
@@ -1084,7 +1098,8 @@ class Scene:
     def save(self):
         OUT.mkdir(parents=True, exist_ok=True)
         extras = {"settings": [{"name": k, "value": v} for k, v in SETTINGS.items()]}
-        self.g.g["scenes"], self.g.g["scene"] = [{"nodes": list(range(len(self.g.g["nodes"]))), "extras": extras}], 0
+        below = {c for n in self.g.g["nodes"] for c in n.get("children", [])}
+        self.g.g["scenes"], self.g.g["scene"] = [{"nodes": [i for i in range(len(self.g.g["nodes"])) if i not in below], "extras": extras}], 0
         names = [n["name"] for n in self.g.g["nodes"]]
         if twice := sorted({n for n in names if names.count(n) > 1}):
             raise SystemExit(f"these nodes have the same name: {', '.join(twice)}. Give one of each two another")

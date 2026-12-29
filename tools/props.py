@@ -64,10 +64,11 @@ class Look:
 
 
 class Part:
-    """Triangles of one look. `node` is the name of the node that they come from."""
+    """Triangles of one look. `node` is the name of the node that they come from, and `wheel` the number of the wheel that they are
+    a part of."""
 
-    def __init__(self, look, pos, nor, uv, tris, node=""):
-        self.look, self.pos, self.nor, self.uv, self.tris, self.node = look, pos, nor, uv, tris, node
+    def __init__(self, look, pos, nor, uv, tris, node="", wheel=None):
+        self.look, self.pos, self.nor, self.uv, self.tris, self.node, self.wheel = look, pos, nor, uv, tris, node, wheel
 
 
 def fetch(name, urls, sha):
@@ -266,10 +267,10 @@ def bounds(parts):
 
 
 def merged(parts):
-    """One part for each look, without vertices that are the same."""
+    """One part for each look, and for each look of each wheel, without vertices that are the same."""
     out = {}
     for p in parts:
-        out.setdefault(id(p.look), []).append(p)
+        out.setdefault((id(p.look), p.wheel), []).append(p)
     result = []
     for same in out.values():
         firsts, k = np.cumsum([0] + [len(p.pos) for p in same]), same[0].look
@@ -285,7 +286,7 @@ def merged(parts):
         slot[used] = back.ravel()
         tris = slot[tris]
         area = np.linalg.norm(np.cross(pos[used][first][tris[:, 1]] - pos[used][first][tris[:, 0]], pos[used][first][tris[:, 2]] - pos[used][first][tris[:, 0]]), axis=1)
-        result.append(Part(k, pos[used][first], nor[used][first], uv[used][first], tris[area > 1e-14]))
+        result.append(Part(k, pos[used][first], nor[used][first], uv[used][first], tris[area > 1e-14], wheel=same[0].wheel))
     return result
 
 
@@ -305,7 +306,7 @@ def simplified(p, share, most_off):
     out, weights = np.zeros_like(index), np.array([0.5, 0.5, 0.5, 0.2, 0.2], np.float32)
     options = meshoptimizer.SIMPLIFY_ERROR_ABSOLUTE | meshoptimizer.SIMPLIFY_PRUNE
     n = SIMPLIFY(out.ctypes, index.ctypes, len(index), pos.ctypes, len(pos), 12, attributes.ctypes, 20, weights.ctypes, 5, None, int(len(index) * share) // 3 * 3, most_off, options, None)
-    return Part(p.look, p.pos, p.nor, p.uv, out[:n].astype(np.int64).reshape(-1, 3))
+    return Part(p.look, p.pos, p.nor, p.uv, out[:n].astype(np.int64).reshape(-1, 3), wheel=p.wheel)
 
 
 # --- Writing them
@@ -331,13 +332,16 @@ def write(name, parts, most, triangles, most_off, centered=True):
         lo, hi = bounds(parts)
         parts = moved(parts, -(lo[0] + hi[0]) / 2, -lo[1], -(lo[2] + hi[2]) / 2)
     parts = merged(parts)
+    # The body, and then the wheels, whose origin is in their middle.
+    groups = [None, *sorted({p.wheel for p in parts} - {None})]
+    middle = {n: np.mean(bounds([p for p in parts if p.wheel == n]), 0) for n in groups[1:]}
     count = sum(len(p.tris) for p in parts)
     if triangles:
         parts = merged([simplified(p, triangles / count, most_off) for p in parts])
     to = OUT / name
     to.mkdir(parents=True, exist_ok=True)
     g = Gltf("tools/props.py")
-    g.g |= {"materials": [], "textures": [], "images": [], "meshes": [{"primitives": []}], "extensionsUsed": ["MSFT_texture_dds", "KHR_materials_clearcoat", "KHR_materials_diffuse_transmission", "KHR_materials_ior", "KHR_materials_specular", "KHR_materials_transmission", "KHR_materials_volume"]}
+    g.g |= {"materials": [], "textures": [], "images": [], "meshes": [{"primitives": []} for _ in groups], "extensionsUsed": ["MSFT_texture_dds", "KHR_materials_clearcoat", "KHR_materials_diffuse_transmission", "KHR_materials_ior", "KHR_materials_specular", "KHR_materials_transmission", "KHR_materials_volume"]}
     known = {}
 
     def texture(img, label, kind, srgb):
@@ -349,8 +353,8 @@ def write(name, parts, most, triangles, most_off, centered=True):
             known[key] = len(g.g["textures"]) - 1
         return {"index": known[key]}
 
-    for i, p in enumerate(parts):
-        k = p.look
+    looks = list(dict.fromkeys(p.look for p in parts))
+    for i, k in enumerate(looks):
         made = {"name": f"{name}_{re.sub(r'[^A-Za-z0-9]+', '_', k.name)}", "pbrMetallicRoughness": {"baseColorFactor": [*map(float, k.base), 1.0], "metallicFactor": float(k.metal), "roughnessFactor": float(k.rough)}}
         if k.kind == "glass":
             made["extensions"] = {"KHR_materials_transmission": {"transmissionFactor": 1.0}}
@@ -384,17 +388,22 @@ def write(name, parts, most, triangles, most_off, centered=True):
         if k.drink:
             made.setdefault("extras", {})["drink"] = True
         g.g["materials"].append(made)
-        g.g["meshes"][0]["primitives"].append({
+    for p in parts:
+        pos = p.pos - middle[p.wheel] if p.wheel is not None else p.pos
+        g.g["meshes"][groups.index(p.wheel)]["primitives"].append({
             "attributes": {
-                "POSITION": g.floats(p.pos, "VEC3", {"min": p.pos.min(0).tolist(), "max": p.pos.max(0).tolist()}),
+                "POSITION": g.floats(pos, "VEC3", {"min": pos.min(0).tolist(), "max": pos.max(0).tolist()}),
                 "NORMAL": g.floats(p.nor, "VEC3"),
                 "TANGENT": g.floats(tangents(p.pos, p.nor, p.uv, p.tris), "VEC4"),
                 "TEXCOORD_0": g.floats(p.uv, "VEC2"),
             },
             "indices": g.add(p.tris.astype(np.uint32).ravel(), "SCALAR", 5125),
-            "material": i,
+            "material": looks.index(p.look),
         })
     g.g["nodes"], g.g["scenes"], g.g["scene"] = [{"name": name, "mesh": 0, "extras": {"is": facts.node(THINGS[name], name)}}], [{"nodes": [0]}], 0
+    if middle:
+        g.g["nodes"][0]["children"] = [groups.index(n) for n in middle]
+        g.g["nodes"] += [{"name": f"{name}_wheel_{n}", "mesh": groups.index(n), "translation": at.tolist(), "extras": {"wheel": n}} for n, at in middle.items()]
     said = facts.read("props").get(name)
     if said is None:
         raise SystemExit(f"tools/facts_props.txt says nothing about {name}. Add [{name}] and below it what its materials are: {', '.join(m['name'].removeprefix(name + '_') for m in g.g['materials'])}")
@@ -823,14 +832,16 @@ class Model:
     `depth` makes it flatter from front to back. `only` and `drop` name the materials whose parts to take or to leave, and
     `looks` has changes of materials, for the name of one or for several. `metal` and `down` are those of `read_model`. `axes`
     are the directions of the model that come to lie to the right, up and to the back, before `turn` turns it, in degrees
-    around x, y and z. `wheels` puts a car on those of another one, see `on_wheels_of`. `sheets` is the name of a file in
-    LABELS with triangles to leave out, since a pane that is made of two sheets needs only the outer one: it mirrors light on
-    both of its faces already."""
+    around x, y and z. `wheels` are those of `with_wheels`, and `axles` says how far the front ones and the back ones are along the
+    model. `lent` puts a car on the wheels of another one, see `on_wheels_of`, and `straight` is for one whose front wheels are
+    turned: it gets copies of the back ones there. `sheets` is the name of a file in LABELS with triangles to leave out, since a
+    pane that is made of two sheets needs only the outer one: it mirrors light on both of its faces already."""
 
-    def __init__(self, title, by, url, files, sha, license=CC_BY, size=None, turn=(0, 0, 0), only=None, drop=(), looks={}, metal={}, down=(), triangles=8000, most=1024, off=0.002, axes=None, smooth=False, depth=1.0, wheels=None, sheets=None):
+    def __init__(self, title, by, url, files, sha, license=CC_BY, size=None, turn=(0, 0, 0), only=None, drop=(), looks={}, metal={}, down=(), triangles=8000, most=1024, off=0.002, axes=None, smooth=False, depth=1.0, wheels=(), axles=None, straight=False, lent=None, sheets=None):
         self.title, self.by, self.url, self.files, self.sha, self.license, self.size, self.turn = title, by, url, files, sha, license, size, turn
         self.only, self.drop, self.looks, self.metal, self.down, self.triangles, self.most, self.off = only, drop, looks, metal, down, triangles, most, off
-        self.axes, self.smooth, self.depth, self.wheels, self.sheets = axes, smooth, depth, wheels, sheets
+        self.axes, self.smooth, self.depth, self.sheets = axes, smooth, depth, sheets
+        self.wheels, self.axles, self.straight, self.lent = wheels, axles, straight, lent
 
     def parts(self):
         parts = read_model(fetch(self.sha[:12], self.files, self.sha)[0], self.title, self.metal, self.down)
@@ -857,34 +868,68 @@ class Model:
             for p in parts:
                 p.pos = p.pos * (self.size / (hi - lo).max()) * [1, 1, self.depth]
                 p.nor = unit(p.nor / [1, 1, self.depth])
-        return on_wheels_of(parts, *self.wheels) if self.wheels else parts
+        if self.wheels:
+            parts = with_wheels(parts, self.wheels, self.title)
+        if self.straight:
+            back = [Part(p.look, p.pos + [0, 0, self.axles[0] - self.axles[1]], p.nor, p.uv, p.tris, p.node, p.wheel - 2) for p in parts if p.wheel in (2, 3)]
+            parts = [p for p in parts if p.wheel not in (0, 1)] + back
+        return on_wheels_of(parts, self.axles, *self.lent) if self.lent else parts
 
 
-# The wheels of cars, the front ones first: how far their axle is along the car, and the nodes that turn on it.
-AXLES = {
-    "car_dark": (
-        (-1.158, ("Tyre_low.023_TyreTread_0", "Tyre_low.023_TyreWall_0", *(f"Badge2_front.078_{m}_0" for m in ("Paint", "GlassHeadlight", "Chrome", "Wheel", "BlackGloss", "BrakeDisc", "BrakeDiscInner", "Chrome.001", "BrakeCaliber")))),
-        (1.339, ("Tyre_low.024_TyreTread_0", "Tyre_low.024_TyreWall_0", *(f"WheelRimBack.012_{m}_0" for m in ("Paint", "GlassHeadlight", "Chrome", "Wheel", "BlackGloss", "BrakeDisc", "BrakeDiscInner", "Chrome.001", "BrakeCaliber")))),
-    ),
-    "car_red": (
-        (-1.208, ("tire_group_front_wheelgroup_0", "jante_part5_alloy_0", "jante_part5_Chromes_0", "jante_part5_alloy_insert_0")),
-        (1.305, ("tire_group_rear_wheelgroup_0", "jante_rear_alloy_0", "jante_rear_Chromes_0", "jante_rear_alloy_insert_0")),
-    ),
-}
+def with_wheels(parts, wheels, of):
+    """Says which triangles belong to which wheel. `wheels` has them in the order of script/runtime/vehicles.ts: front left, front
+    right, back left and back right, or front and back. Each has the names of its nodes, or of its materials, and which of their
+    triangles are its own: all for None, those on one side of the model for "left", "right", "front" and "back", or runs of them
+    with the first and last number of each."""
+    known([n for names, _ in wheels for n in names], [x for p in parts for x in (p.node, p.look.name)], "node or material", of)
+    low, high = bounds(parts)
+    out = []
+    for p in parts:
+        at, number = p.pos[p.tris].mean(1) - (low + high) / 2, np.full(len(p.tris), -1)
+        for n, (names, where) in enumerate(wheels):
+            if p.node not in names and p.look.name not in names:
+                continue
+            if where is None:
+                number[:] = n
+            elif isinstance(where, str):
+                number[{"left": at[:, 0] < 0, "right": at[:, 0] >= 0, "front": at[:, 2] < 0, "back": at[:, 2] >= 0}[where]] = n
+            else:
+                for first, last in where:
+                    number[first : last + 1] = n
+        out += [Part(p.look, p.pos, p.nor, p.uv, p.tris[number == n], p.node, int(n) if n >= 0 else None) for n in np.unique(number)]
+    if none := [n for n in range(len(wheels)) if not any(p.wheel == n for p in out)]:
+        raise SystemExit(f"{of}: its nodes have nothing for the wheel {none[0]}")
+    return out
 
 
-def on_wheels_of(parts, car, other, lift):
+def on_wheels_of(parts, axles, other, lift):
     """A car on the wheels of another one, with its body higher by `lift`."""
     lent = PROPS[other].parts()
     ground, level = bounds(parts)[0][1], bounds(lent)[0][1]
-    for name, have in ((car, parts), (other, lent)):
-        known([n for _, nodes in AXLES[name] for n in nodes], [p.node for p in have], "node", name)
-    out = [p for p in parts if not any(p.node in nodes for _, nodes in AXLES[car])]
+    out = [p for p in parts if p.wheel is None]
     for p in out:
         p.pos = p.pos + [0, lift, 0]
-    for (to, _), (at, nodes) in zip(AXLES[car], AXLES[other]):
-        out += moved([p for p in lent if p.node in nodes], 0, ground - level, to - at)
+    for k, (to, at) in enumerate(zip(axles, PROPS[other].axles)):
+        out += moved([p for p in lent if p.wheel in (2 * k, 2 * k + 1)], 0, ground - level, to - at)
     return out
+
+
+def pair(*nodes):
+    """The two wheels of an axle, when each of these nodes has something of both."""
+    return (nodes, "left"), (nodes, "right")
+
+
+def numbered(*numbers):
+    """The names of nodes of models that only have numbers."""
+    return tuple(f"Object_{n}" for n in numbers)
+
+
+# The wheels of the models whose nodes have many parts in them.
+GOLF_WHEELS = [w for tire, rim in ((".023", "Badge2_front.078"), (".024", "WheelRimBack.012")) for w in pair(f"Tyre_low{tire}_TyreTread_0", f"Tyre_low{tire}_TyreWall_0", *(f"{rim}_{m}_0" for m in ("Paint", "GlassHeadlight", "Chrome", "Wheel", "BlackGloss", "BrakeDisc", "BrakeDiscInner", "Chrome.001", "BrakeCaliber")))]
+VERONA_WHEELS = [
+    (("vtulka_pered_low_lambert2_0", *(f"polySurface{n}_0" for n in ("14_lambert3", "17_lambert2", "18_lambert3", "19_lambert2", "20_lambert3"))), None),
+    (("vtulka_zad_low_lambert2_0", "spizi_low_lambert3_0", "zvezda_zad_low_lambert3_0", "nipel_low_lambert3_0", "rama_kolesa_low1_lambert2_0", "shyna2_low1_lambert2_0", "polySurface21_lambert3_0"), None),
+]
 
 
 def sketchfab(uid, folder, sha, by, title, **more):
@@ -1043,12 +1088,12 @@ PROPS = {
     "coat_leather": sketchfab("7a83e42df056449cae4465039a73a691", "000-041", "9395757fb0086a49c5a098835bb76a990bd228e6ae0d148d901cd47543b992de", "nebulousflynn", "Cheap Shearling Jacket #AgisoftClothesChallenge", turn=(0, 180, 0), size=0.72, depth=0.55, triangles=14000, smooth=True),
     "coat_army": sketchfab("730e9269cdb647f1898b2b87190d6b4e", "000-083", "e9a1c84ec9ccfed6ba88d1d09e5a86ae0b352ef838ac7ca2ded276180690b8c7", "csheffield", "REAL Army Jacket", turn=(0, 180, 0), size=0.72, depth=0.55, triangles=14000, smooth=True),
     "coat_denim": sketchfab("4348be24475c45dd9a5bdf6e62ba7ebc", "000-039", "7c6c9651013166e0d6b6fea2ff28f40bf88f15e34465e78591433ea6ef52e918", "Sircher", "Jeans Jacket #AgisoftClothesChallenge", down=("material0",), turn=(0, 180, 0), size=0.66, depth=0.75, triangles=14000, smooth=True),
-    "car_red": sketchfab("66aa00a8fd2c44498d1541c399df3673", "000-029", "f6972787f09dffce285312dba9c150fa2c3bb7e4469c84ad36d99ac7250441ea", "NissanFR", "- NISSAN MICRA -", size=3.99, turn=(0, -90, 0), drop=("ground_occlu",), metal=MICRA, triangles=45000, most=512, off=0.004, looks={"material": varnished(0.05, (0.42, 0.006, 0.012), 0.5, 0.0, 0.025, WORN), ("Glass", "Glass_Tinted"): pane((0.74, 0.79, 0.76)), ("Lights", "LightGlass", "LightGlassRed"): pane((0.85, 0.85, 0.85)), "GlassClear": pane(CLEAR), "alloy": paint((0.45, 0.45, 0.46), 0.3, 1.0), "Interior": CABIN, "plastics_gum": RUBBER, ("CarPlastics", "BlackMatte"): PLASTIC}),
-    "car_dark": sketchfab("8171332b39be45e896a7fdf3c3e66354", "000-060", "cc53aa1b3b673227ca1fde1a503df9a2a31ab083d654038e4a689d72dac9b8df", "nickbroad", "Golf R32", size=4.15, turn=(0, 180, 0), triangles=50000, most=1024, off=0.004, wheels=("car_dark", "car_red", 0.055), sheets="car_dark", drop=("GlassHeater",), down=("TyreTread", "TyreWall"), looks={"FrontBumper": paint((0.01, 0.01, 0.011), 0.4), "Seat": CABIN, "Rubber": RUBBER, "PlasticBlack": PLASTIC, ("Paint", "Paint2"): varnished(0.05, (0.006, 0.007, 0.009), 0.5, 0.0, 0.07, WORN), "Glass": pane((0.74, 0.79, 0.76)), "GlassTinted": pane((0.5, 0.53, 0.51)), "GlassHeadlight": pane((0.9, 0.9, 0.9)), "GlassTaillight": pane((0.6, 0.02, 0.02)), "GlassTaillightAmber": pane((0.7, 0.25, 0.02)), ("LicenseWhite", "LicenseYellow"): with_plate("DK-418-RN", (0, 0.4, 1, 0.6), FLIP)}),
-    "van_white": sketchfab("5c0007c0c6ed4d298b8c80646efa09d2", "000-032", "d16b32f3e47dc8716217c46dee08b6afc8b38bb430d06f260b28344375d1b6ec", "ProPolyModels", "Suzuki Carry Minivan", size=3.25, turn=(0, -135, 0), triangles=45000, off=0.004, looks={"S_Boya": varnished(0.05, (0.8, 0.8, 0.78), 0.5, 0.0, 0.05, WORN), "Material_326": pane((0.7, 0.74, 0.72)), "Zemin": with_plate("BX-902-QM", (0.01, 0.553, 0.71, 0.78), MIRROR)}),
-    "bicycle": sketchfab("99d6dce2e49e4ba185ac108ab044524d", "000-054", "ea89f5da6545ea57e4e14fc4e267e15e2a198c5a37f0bec470100b0b24f47e06", "oksana_grym", "Bike Ardis Verona 28\"", size=1.8, triangles=35000, most=1024, off=0.0015),
-    "racing_bicycle": sketchfab("223901fe94de4d55b6324e7d7e273469", "000-115", "1a962b683f4b776d56a9a5a12d55e9a1461e7bc0685918c056b8789e0c7b5b8a", "topfrank2013", "Racing Bicycle", metal={"BiciCorsa_A1": "picture"}, size=1.68, turn=(0, 180, 0), triangles=40000, off=0.0015),
-    "moped": sketchfab("bb7549d851784b238b917ade58dad1c5", "000-047", "84597451be90ca37caff5a47064464c16f7abb36fed20c8f669b49acb5d03b17", "kird3rf", "Moped - Vespa Piaggio Bravo", size=1.7, triangles=40000, down=("Main", "Motor_og_dempere", "Hjul"), looks={"Main": solid}, off=0.0015),
+    "car_red": sketchfab("66aa00a8fd2c44498d1541c399df3673", "000-029", "f6972787f09dffce285312dba9c150fa2c3bb7e4469c84ad36d99ac7250441ea", "NissanFR", "- NISSAN MICRA -", size=3.99, turn=(0, -90, 0), drop=("ground_occlu",), metal=MICRA, wheels=[*pair("tire_group_front_wheelgroup_0", "jante_part5_alloy_0", "jante_part5_Chromes_0", "jante_part5_alloy_insert_0"), *pair("tire_group_rear_wheelgroup_0", "jante_rear_alloy_0", "jante_rear_Chromes_0", "jante_rear_alloy_insert_0")], axles=(-1.208, 1.305), triangles=45000, most=512, off=0.004, looks={"material": varnished(0.05, (0.42, 0.006, 0.012), 0.5, 0.0, 0.025, WORN), ("Glass", "Glass_Tinted"): pane((0.74, 0.79, 0.76)), ("Lights", "LightGlass", "LightGlassRed"): pane((0.85, 0.85, 0.85)), "GlassClear": pane(CLEAR), "alloy": paint((0.45, 0.45, 0.46), 0.3, 1.0), "Interior": CABIN, "plastics_gum": RUBBER, ("CarPlastics", "BlackMatte"): PLASTIC}),
+    "car_dark": sketchfab("8171332b39be45e896a7fdf3c3e66354", "000-060", "cc53aa1b3b673227ca1fde1a503df9a2a31ab083d654038e4a689d72dac9b8df", "nickbroad", "Golf R32", size=4.15, turn=(0, 180, 0), triangles=50000, most=1024, off=0.004, wheels=GOLF_WHEELS, axles=(-1.158, 1.339), lent=("car_red", 0.055), sheets="car_dark", drop=("GlassHeater",), down=("TyreTread", "TyreWall"), looks={"FrontBumper": paint((0.01, 0.01, 0.011), 0.4), "Seat": CABIN, "Rubber": RUBBER, "PlasticBlack": PLASTIC, ("Paint", "Paint2"): varnished(0.05, (0.006, 0.007, 0.009), 0.5, 0.0, 0.07, WORN), "Glass": pane((0.74, 0.79, 0.76)), "GlassTinted": pane((0.5, 0.53, 0.51)), "GlassHeadlight": pane((0.9, 0.9, 0.9)), "GlassTaillight": pane((0.6, 0.02, 0.02)), "GlassTaillightAmber": pane((0.7, 0.25, 0.02)), ("LicenseWhite", "LicenseYellow"): with_plate("DK-418-RN", (0, 0.4, 1, 0.6), FLIP)}),
+    "van_white": sketchfab("5c0007c0c6ed4d298b8c80646efa09d2", "000-032", "d16b32f3e47dc8716217c46dee08b6afc8b38bb430d06f260b28344375d1b6ec", "ProPolyModels", "Suzuki Carry Minivan", wheels=[(numbered(51, 52, 55, 58, 61), None), (numbered(5, 6, 9, 12, 15), None), (numbered(38, 41, 44, 47, 48), None), (numbered(25, 26, 29, 32, 35), None)], axles=(-0.874, 0.938), straight=True, size=3.25, turn=(0, -135, 0), triangles=45000, off=0.004, looks={"S_Boya": varnished(0.05, (0.8, 0.8, 0.78), 0.5, 0.0, 0.05, WORN), "Material_326": pane((0.7, 0.74, 0.72)), "Zemin": with_plate("BX-902-QM", (0.01, 0.553, 0.71, 0.78), MIRROR)}),
+    "bicycle": sketchfab("99d6dce2e49e4ba185ac108ab044524d", "000-054", "ea89f5da6545ea57e4e14fc4e267e15e2a198c5a37f0bec470100b0b24f47e06", "oksana_grym", "Bike Ardis Verona 28\"", wheels=VERONA_WHEELS, size=1.8, triangles=35000, most=1024, off=0.0015),
+    "racing_bicycle": sketchfab("223901fe94de4d55b6324e7d7e273469", "000-115", "1a962b683f4b776d56a9a5a12d55e9a1461e7bc0685918c056b8789e0c7b5b8a", "topfrank2013", "Racing Bicycle", metal={"BiciCorsa_A1": "picture"}, wheels=[(("Object_3",), [(5148, 6107)]), (("Object_3",), [(6108, 7787)])], size=1.68, turn=(0, 180, 0), triangles=40000, off=0.0015),
+    "moped": sketchfab("bb7549d851784b238b917ade58dad1c5", "000-047", "84597451be90ca37caff5a47064464c16f7abb36fed20c8f669b49acb5d03b17", "kird3rf", "Moped - Vespa Piaggio Bravo", wheels=[(("Hjul",), "front"), (("Hjul",), "back")], size=1.7, triangles=40000, down=("Main", "Motor_og_dempere", "Hjul"), looks={"Main": solid}, off=0.0015),
     "scooter": sketchfab("d8d0022e70d048b4a87f7248655f73bf", "000-123", "ae7d8a5b614135765e5fc1843cf008aab23902f7a7fa732987f782060dba2ba5", "alban", "Vespa px125", size=1.75, triangles=26000, off=0.0015),
     "hand_truck": poly_haven("hand_truck", "8k", MAPS, "cd1f924de1da6e151b53daa80cf1f27f2414427793f44cbbba724ead6fb0e35f", "Mutanzom3D"),
     "crate_red": poly_haven("plastic_crate_01", "4k", MAPS, "5529f8e81c043f8df3aefc4a3e8a16ac3bbb504deedeae78931311b3265e0d13", "PierreB3D"),
@@ -1091,7 +1136,7 @@ def make(name):
     prop = PROPS[name]
     if isinstance(prop, Model):
         size, count = write(name, prop.parts(), prop.most, prop.triangles, prop.off)
-        models = [prop, PROPS[prop.wheels[1]]] if prop.wheels else [prop]
+        models = [prop, PROPS[prop.lent[0]]] if prop.lent else [prop]
         source = f"{prop.license} | {'; '.join(f'{m.title}, by {m.by}, {m.url}' for m in models)}"
     elif isinstance(prop, Made):
         parts = getattr(importlib.import_module(prop.module), name)()
