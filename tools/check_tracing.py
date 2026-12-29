@@ -187,6 +187,7 @@ def scene(folder, case):
             box((.54 * (i - 4), .34, 1.45), (.26, .68, .26), (.85, .95, 1), .03)
             materials[-1]["extensions"] = dict(KHR_materials_transmission=dict(transmissionFactor=1),
                                                KHR_materials_volume=dict(thicknessFactor=.2, attenuationDistance=2))
+            nodes[-1]["extras"] = dict(vessel=True)
     (folder / "scene.bin").write_bytes(data)
     model = dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=list(range(len(nodes))))],
                  meshes=meshes, nodes=nodes, materials=materials, buffers=[dict(uri="scene.bin", byteLength=len(data))],

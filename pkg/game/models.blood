@@ -103,6 +103,7 @@ pub fn add_models(mut s: ichor.scene.Scene, folders: Folders, text: str) -> Vec<
             let x = if parts.len() > 0 { s.add_model(name, size, parts)? }
             else if word_in(m, "file") is .Some(file) { s.add_model_file(name, file_model(folders, file, .Some(size), number_in(m, "turn") ?? 0.0, m)?)? }
             else { s.add_library_model(name, std.path.join(folders.engine, "assets/props"), .None)? ?? s.add_model(name, size, [ichor.scene.ModelPart { shape: .Box(size, .None) }])? }
+            if m.get_view("vessel") is .Some(.Bool { value: true }) { x.vessel = true }
             if m.get_view("wheels") is .Some(list) { s.part_wheels(mut x, hubs_in(list)) }
             if m.get_view("more") is .Some(list) { if list.len() > 0 { x.add(s.add_model("$name more", size, parts_in(list))?) } }
             x

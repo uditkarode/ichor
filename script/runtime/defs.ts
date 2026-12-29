@@ -76,7 +76,7 @@ export interface StepDef { says: string | Line | readonly Line[]; do?: Rule; cho
 export interface DialogueDef { with: string; start?: string; steps: Record<string, StepDef>; end?: Rule; camera?: "cuts" | "stays" }
 /** What a game says about a material of a model file, by its name there. */
 export type FileMaterials = Readonly<Record<string, { readonly is?: string; readonly like?: string; readonly fabric?: string; readonly pictures?: Readonly<Record<string, string>>; readonly normal?: string; readonly alpha?: string; readonly bright?: number; readonly vertex_colors?: boolean }>>
-export interface ModelDef { size: V3; file?: string; turn?: number; materials?: FileMaterials; hidden?: readonly string[]; clips?: readonly string[]; words?: string; parts?: object[]; hinge?: "middle" | "left" | "right"; top?: number; credit?: string }
+export interface ModelDef { size: V3; file?: string; turn?: number; materials?: FileMaterials; hidden?: readonly string[]; clips?: readonly string[]; words?: string; parts?: object[]; vessel?: boolean; hinge?: "middle" | "left" | "right"; top?: number; credit?: string }
 /** The name of a material, or what it is made of. */
 export interface MaterialDef { of?: string; color?: string; rough?: number; metal?: boolean; fabric?: string; glow?: number; beam?: number; pictures?: string; wide?: number; like?: string; credit?: string; words?: string }
 export interface ScreenDef { show?: (event: any) => boolean; view: (event: any) => any; pauses?: boolean; layer?: number; cutscenes?: boolean }

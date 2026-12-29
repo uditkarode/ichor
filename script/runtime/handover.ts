@@ -100,6 +100,8 @@ export interface ModelMade {
   hidden?: readonly string[]
   clips?: readonly string[]
   parts: object[] | null
+  /** Whether it is a bottle, a glass or the like: see `Object.vessel` in pkg/scene/objects.blood. */
+  vessel?: boolean
   /** The model before it in the list that this one is, without any glow. */
   off?: string
   /** Its wheels, which turn, and more parts beside those of its file. */

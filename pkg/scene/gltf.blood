@@ -54,8 +54,8 @@ namespace ichor.scene
 }
 /// Someone who sits or stands at a node and looks along its -z, as `Placed` has it. `way` has x and z of each corner. What is below a node that
 /// `swings` hangs from its top and moves in the wind, and a mesh that is `loose` can be pushed. What is `hidden` is not there, with all
-/// that is below it.
-@derive(std.Json) priv struct GNodeExtras { person: str = "", clip: str = "", time: f64 = 0.0, pace: f64 = 1.0, seat: f64 = 0.0, dye: Vec<f64> = [], keeps: f64 = 1.0, hair: Vec<f64> = [], alive: f64 = 0.0, swings: f64 = 0.0, loose: f64 = 0.0, walk: str = "", way: Vec<f64> = [], hidden: bool = false }
+/// that is below it. A `vessel` is a bottle, a glass or the like, through which the sun throws a pattern of light.
+@derive(std.Json) priv struct GNodeExtras { person: str = "", clip: str = "", time: f64 = 0.0, pace: f64 = 1.0, seat: f64 = 0.0, dye: Vec<f64> = [], keeps: f64 = 1.0, hair: Vec<f64> = [], alive: f64 = 0.0, swings: f64 = 0.0, loose: f64 = 0.0, walk: str = "", way: Vec<f64> = [], hidden: bool = false, vessel: bool = false }
 @derive(std.Json) priv struct GSetting { name: str, value: f64 }
 @derive(std.Json) priv struct GSceneExtras { settings: Vec<GSetting> = [] }
 @derive(std.Json) priv struct GScene { nodes: Vec<u64> = [], extras: Option<GSceneExtras> }
@@ -480,6 +480,8 @@ priv fn nodes_in(a: GAnimation) -> Vec<u64> {
 /// Whether nobody is meant to see a node and what is below it.
 fn is_hidden(n: GNode) -> bool { if n.extras is .Some(e) { e.hidden } else { false } }
 
+fn is_vessel(n: GNode) -> bool { if n.extras is .Some(e) { e.vessel } else { false } }
+
 /// The nodes of a file, to ask where its meshes are while its clips play.
 struct Nodes { g: GFile }
 
@@ -703,6 +705,7 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
                 if e.loose != 0.0 { s.objects[object.to_u64()].loose = true }
             }
             if swings { s.objects[object.to_u64()].swings = true }
+            if is_vessel(node) || is_vessel(g.nodes[owner]) { s.objects[object.to_u64()].vessel = true }
             let (from_, to) = ranges[m]
             for k in from_..to { s.instances.push(Instance { mesh: k.to_u32(), object, to_world: world }) }
         }

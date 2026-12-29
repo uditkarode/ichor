@@ -1446,6 +1446,8 @@ declare module "ichor" {
     hinge?: "middle" | "left" | "right"
     /** Where things on it stand, in meters above its bottom. Its top by default. */
     top?: number
+    /** `true` for a bottle, a drinking glass and other small round things of clear glass: the sun throws a pattern of light through it on what is around it. */
+    vessel?: true
     /** Who made it and the license, for files from elsewhere. */
     credit?: string
     /** Other names of it, with commas between them, that `ichor make` finds it by. */

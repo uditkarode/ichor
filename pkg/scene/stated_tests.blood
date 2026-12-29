@@ -174,6 +174,19 @@ test "a file hides nodes itself" { provide { std.sys.MemFs } {
     }
 } }
 
+test "a file says which of its things are vessels" { provide { std.sys.MemFs } {
+    write_room()?
+    let text = std.sys.Fs.read_text("a.gltf")?.replace("{\"name\":\"floor\"", "{\"extras\":{\"vessel\":true},\"name\":\"floor\"")
+    std.sys.Fs.write("a.gltf", std.bytes.of_str(text))?
+    let s = load_model("a.gltf")?
+    assert [o.name.clone() for o in s.objects if o.vessel] == ["floor"]
+    // A model that is made of it is one as a whole.
+    let into = Scene.new()
+    let m = into.add_model_file("cup", FileModel { file: "a.gltf" })?
+    let (object, _) = into.place_model(m, .None, math.Transform.IDENTITY)
+    assert into.objects[object.to_u64()].vessel
+} }
+
 test "colors at corners that mean something else don't show" { provide { std.sys.MemFs } {
     // A list without a buffer is all zeros, which is black.
     write_square(("\"count\":6}]", "\"count\":6},{\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"}]"))?

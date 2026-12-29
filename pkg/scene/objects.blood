@@ -15,6 +15,8 @@ pub struct Object {
     pub thin: bool = false
     /// Whether it hangs and swings in the wind.
     pub swings: bool = false
+    /// Whether it is a bottle, a glass or the like, through which the sun throws a pattern of light on what is around it.
+    pub vessel: bool = false
     /// Whether its file says that it can be pushed, which `Scene.loosen` goes by.
     pub loose: bool = false
 }
