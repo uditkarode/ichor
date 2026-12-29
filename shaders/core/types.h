@@ -320,7 +320,7 @@ struct Shift { uint light; float jacobian; };
 struct Sharing { uint light, offsets; Shift to[PAIRS]; };
 
 // What the rays of a frame bring to a cell of the fog.
-struct FogSum { uint r, g, b, count; };
+struct FogSum { uint r, g, b; };
 
 // A cell of the light cache.
 struct Cell {
