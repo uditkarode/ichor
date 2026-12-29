@@ -253,7 +253,7 @@ KERNEL(pick_before) {
         if (random(rng) * sum < w) from = j;
         if (i == 0 && w > 16.0f * SAME_PLACE * 0.99f) break;
     }
-    if (from == PAST_PIXEL || history_lost(F, at, from, x) > ALL_LOST) return;
+    if (from == PAST_PIXEL || history_lost(F, at, from, x, ALL_LOST) > ALL_LOST) return;
     // A past reservoir with no samples has zero weight in both directions.
     if ((pixel_flags(x) & PIXEL_HELD) != 0u || tag_count(F.paths[from].tag) == 0u) {
         F.path_points[at].history = from;
@@ -327,7 +327,7 @@ KERNEL(reuse_before) {
         if (all(was >= 0.0f) && all(was < F.size)) nearest = pixel_index(F, uint2(was));
     }
     float lost = 0.0f;
-    if (nearest != PAST_PIXEL) lost = history_lost(F, at, nearest, x);
+    if (nearest != PAST_PIXEL) lost = history_lost(F, at, nearest, x, nearest == from ? 1.0f : MOSTLY_LOST);
     // find_past reads the bit. DLSS and MetalFX reject history through motion.
     if (own) F.path_points[at].history = lost > MOSTLY_LOST ? 1u : 0u;
     if (push.a != 0u) {
@@ -351,7 +351,7 @@ KERNEL(reuse_before) {
         F.paths_shared[at] = F.paths[from];
         return;
     }
-    if (nearest != from) lost = history_lost(F, at, from, x);
+    if (nearest != from) lost = history_lost(F, at, from, x, 1.0f);
     Path here = F.paths_shared[at], there = F.paths[from];
     Reservoir r = unpack_path(here);
     uint rng = random_seed(px, F.frame, 42u);

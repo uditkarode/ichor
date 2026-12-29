@@ -141,7 +141,8 @@ struct LampChange {
 #define CHANGES_MOST 16u
 #define APART_MOST 16u
 #define APART_LIT 128u
-// `recent` counts those whose light may still be on its way from surface to surface, `moving` those that are not where they
+// The low half of `recent` counts changes still spreading across surfaces. Its high half counts changes since the last frame.
+// `moving` counts the lamps that are not where they
 // were in the last frame, or not turned as they were, and `arrived` those that were somewhere else entirely, or off. `calm` is for how
 // many frames none did any of that. `apart` counts the lamps in `apart_of`, which has one more than the number of each or zero, and
 // `apart_now` and `apart_before` add up how strong those are and were, in units of `APART_UNIT`.

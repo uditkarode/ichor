@@ -279,13 +279,20 @@ float cells_lost(FRAME, float3 p, float3 n, uint at) {
 
 // How much of the light that a pixel had in the last frame is no longer right, from 0 to 1, since lamps changed: from what they
 // do to its surface, and from what the light cache found out about all light around it.
-float history_lost(FRAME, uint at, uint before, Pixel x) {
+// When only a threshold matters, a direct change over that threshold
+// settles the question without the eight cache probes. Use 1 for the
+// exact share that weights a reservoir.
+float history_lost(FRAME, uint at, uint before, Pixel x, float limit) {
     if (F.steady_light != 0u || !lamps_changed(F) || x.t < 0.0f) return 0.0f;
-    float3 n = unpack_direction(x.n), v = normalize(F.camera_position - float3(x.p));
-    float white = max(luminance(pixel_white(F, x, v)), 0.01f);
-    Path q = F.paths[before];
-    if ((q.tag & PATH_LIGHT) != 0u && is_from_changed(F, float3(q.p))) return 1.0f;
-    float lost = share_changed_from(luminance(max(unpack_signed_light(q.color), float3(0.0f))) / white, light_changed(F, x.p, n, -1));
+    float lost = 0.0f;
+    if (changed_now(F)) {
+        Path q = F.paths[before];
+        if ((q.tag & PATH_LIGHT) != 0u && is_from_changed(F, float3(q.p))) return 1.0f;
+        float3 n = unpack_direction(x.n), v = normalize(F.camera_position - float3(x.p));
+        float white = max(luminance(pixel_white(F, x, v)), 0.01f);
+        lost = share_changed_from(luminance(max(unpack_signed_light(q.color), float3(0.0f))) / white, light_changed(F, x.p, n, -1));
+        if (lost > limit || lost == 1.0f) return lost;
+    }
     return max(lost, cells_lost(F, x.p, unpack_direction(x.ng), at));
 }
 // From here on the past of a pixel is not worth a look.
@@ -314,6 +321,6 @@ bool paths_are_due(FRAME, uint2 px, Pixel x, float2 motion) {
     if (!can_hold(F, uint2(p), tag_count(F.paths[j].tag))) return true;
     Pixel y = previous_surface(F, j);
     if ((pixel_flags(y) & PIXEL_HELD) != 0u || compatibility(x, y) < SAME_PLACE) return true;
-    if (history_lost(F, pixel_index(F, px), j, x) > 0.05f) return true;
+    if (history_lost(F, pixel_index(F, px), j, x, 0.05f) > 0.05f) return true;
     return any(pixel_white(F, x, normalize(F.camera_position - float3(x.p))) > WHITER_MOST * pixel_white(F, y, normalize(F.camera_position - float3(y.p))));
 }

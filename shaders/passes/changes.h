@@ -75,7 +75,10 @@ KERNEL_LINE(watch_lamps) {
     c.way_first = w.way_first;
     c.turned_first = beam ? 0.0f : saturate(length(way - float3(w.way_first)) / LAMP_BEAM);
     // What a lamp gave before it was apart has to go from the light of the others.
-    if (c.apart == 0u ? c.age < CHANGE_SPREADS : (w.apart & APART_LIT) != 0u && ((F.frame - (w.apart >> 8)) & 0xffffffu) < CHANGE_SPREADS) atomic_add(F.changes[0].recent, 1u);
+    // The low half counts changes still spreading through the cache,
+    // the high half changes to the last frame. At most 2048 lamps.
+    bool spreads = c.apart == 0u ? c.age < CHANGE_SPREADS : (w.apart & APART_LIT) != 0u && ((F.frame - (w.apart >> 8)) & 0xffffffu) < CHANGE_SPREADS;
+    if (spreads || c.age == 0u) atomic_add(F.changes[0].recent, (spreads ? 1u : 0u) + (c.age == 0u ? 65536u : 0u));
     uint slot = atomic_add(F.changes[0].count, 1u);
     if (slot < CHANGES_MOST) F.changes[0].of[slot] = c;
 }
