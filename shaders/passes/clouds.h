@@ -74,8 +74,11 @@ KERNEL(cast_cloud_shadows) {
     float2 ground = ((float2(px) + 0.5f) / CLOUD_SHADOW_SIDE - 0.5f) * CLOUD_SHADOW_WIDTH;
     float3 d = normalize(float3(F.sun_direction.x, max(F.sun_direction.y, 0.03f), F.sun_direction.z));
     float near_ = reach_height(d, 0.9f), far_ = min(reach_height(d, CLOUD_TOP), near_ + 40.0f), dt = (far_ - near_) / 32.0f, depth = 0.0f;
-    float ceiling = cloud_ceiling(smoothstep(0.65f, 1.0f, F.clouds));
-    for (int i = 0; i < 32; i++) {
+    float layer = smoothstep(0.65f, 1.0f, F.clouds);
+    float ceiling = cloud_ceiling(layer, F.clouds);
+    float bottom = cloud_start(d, layer);
+    int start = max(int((bottom - near_) / dt), 0);
+    for (int i = start; i < 32; i++) {
         float3 p = d * (near_ + (float(i) + 0.5f) * dt);
         float h = height_above(p);
         if (h >= ceiling) break;

@@ -23,14 +23,23 @@ float reach_height(float3 d, float height) {
 }
 float3 above_ground(float3 p) { return p + float3(0.0f, GROUND_RADIUS, 0.0f); }
 
-// Even the tallest column (cover and weather.y both one) ends here.
-// Allow for rounding in the two interpolations of the local top.
-float cloud_ceiling(float layer) { return mix(CLOUD_BASE + 2.1f, 0.9f + 1.4f, layer) + 1e-4f; }
+// The tallest column has both weather channels at one. In sparse
+// skies even that column does not reach full cover. Allow for rounding
+// in the two interpolations of the top.
+float cloud_ceiling(float layer, float clouds) {
+    float cover = saturate(clouds * 1.2f / 0.55f);
+    return mix(CLOUD_BASE + mix(0.35f, 2.1f, cover), 0.9f + 1.4f, layer) + 1e-4f;
+}
+
+// Start looking a meter before the base to allow for rounding near the horizon.
+float cloud_start(float3 d, float layer) {
+    return reach_height(d, mix(CLOUD_BASE, 0.9f, layer)) - 0.001f;
+}
 
 // What clouds take from light in a kilometer. `at` is the place in the pattern, which the wind carries along.
 float cloud_extinction(FRAME, float2 at, float height, bool fine) {
     float layer = smoothstep(0.65f, 1.0f, F.clouds), base = mix(CLOUD_BASE, 0.9f, layer);
-    if (height <= base || height >= cloud_ceiling(layer)) return 0.0f;
+    if (height <= base || height >= cloud_ceiling(layer, F.clouds)) return 0.0f;
     float2 weather = tex_repeat(F.weather, at / WEATHER_TILE, 0.0f).xy;
     float cover = saturate((weather.x - 1.0f + F.clouds * 1.2f) / 0.55f);
     if (cover <= 0.0f) return 0.0f;
@@ -105,14 +114,20 @@ float4 cloud_view(FRAME, float3 d, float2 shift, float jitter) {
     {
         far_ = min(far_, near_ + 40.0f);
         // Keep the same step lengths and lighting even when the sheet is low.
-        float ceiling = cloud_ceiling(smoothstep(0.65f, 1.0f, F.clouds));
+        float layer = smoothstep(0.65f, 1.0f, F.clouds);
+        float ceiling = cloud_ceiling(layer, F.clouds);
         // Wide steps look for a cloud, and narrow ones go through it.
         float wide = (far_ - near_) / 64.0f, narrow = max(wide * 0.3f, 0.016f), dt = wide, t = near_ + jitter * narrow;
         float sum = 0.0f;
         int empty = 0;
         float3 low = sun_transmittance(F, above_ground(d * near_), sun) * F.cloud_sun_illuminance;
         float3 high = sun_transmittance(F, above_ground(d * far_), sun) * F.cloud_sun_illuminance;
-        for (int i = 0; i < 160 && through > 0.01f && t < far_; i++, t += dt) {
+        // Leave the jitter and the later positions alone. Below the
+        // base the search always takes wide steps.
+        float bottom = cloud_start(d, layer);
+        int start = 0;
+        while (t < bottom && start < 64) { start++; t += wide; }
+        for (int i = start; i < 160 && through > 0.01f && t < far_; i++, t += dt) {
             float3 p = d * t;
             float h = height_above(p);
             if (h >= ceiling) break;
