@@ -1,0 +1,13 @@
+{
+  "person": "woman",
+  "bones": "rocketbox.bones.json",
+  "materials": {
+    "f018_body": {"layer": "body", "labels": "f018_body.png", "threads": "f018_body_threads.png"},
+    "f018_head": {"layer": "head", "labels": "f018_head.png", "strands": "f018_head_strands.png", "eye": {"middle": [0.2637, 0.9325], "wide": 0.045}},
+    "f018_opacity": {"layer": "hair", "labels": "f018_opacity.png", "strands": "f018_opacity_strands.png"}
+  },
+  "hair": {"style": "wavy", "wave": [0.004, 0.08]},
+  "about": "woman, dark red hair, blue blouse, black skirt, boots",
+  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Adults/Female_Adult_15",
+  "license": "MIT, Copyright (c) 2020 Microsoft"
+}

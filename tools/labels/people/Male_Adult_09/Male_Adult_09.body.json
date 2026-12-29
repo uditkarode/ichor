@@ -1,0 +1,13 @@
+{
+  "person": "man",
+  "bones": "rocketbox.bones.json",
+  "materials": {
+    "m017_body": {"layer": "body", "labels": "m017_body.png", "threads": "m017_body_threads.png"},
+    "m017_head": {"layer": "head", "labels": "m017_head.png", "strands": "m017_head_strands.png", "eye": {"middle": [0.2637, 0.9325], "wide": 0.045}},
+    "m017_opacity": {"layer": "hair", "labels": "m017_opacity.png", "strands": "m017_opacity_strands.png"}
+  },
+  "hair": {"style": "tied"},
+  "about": "man, short black hair, black T-shirt, jeans",
+  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Adults/Male_Adult_09",
+  "license": "MIT, Copyright (c) 2020 Microsoft"
+}

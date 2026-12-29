@@ -1,0 +1,11 @@
+{
+  "person": "man",
+  "bones": "rocketbox.bones.json",
+  "materials": {
+    "m015_body": {"layer": "body", "labels": "m015_body.png", "threads": "m015_body_threads.png"},
+    "m015_head": {"layer": "head", "labels": "m015_head.png", "strands": "m015_head_strands.png", "eye": {"middle": [0.2637, 0.9325], "wide": 0.045}, "cropped": true}
+  },
+  "about": "bald man, gray shirt, black vest, black trousers",
+  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Professions/Business_Male_04",
+  "license": "MIT, Copyright (c) 2020 Microsoft"
+}

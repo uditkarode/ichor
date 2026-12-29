@@ -1,0 +1,11 @@
+{
+  "person": "man",
+  "bones": "rocketbox.bones.json",
+  "materials": {
+    "m018_body": {"layer": "body", "labels": "m018_body.png", "threads": "m018_body_threads.png"},
+    "m018_head": {"layer": "head", "labels": "m018_head.png", "strands": "m018_head_strands.png", "eye": {"middle": [0.2637, 0.9325], "wide": 0.045}, "cropped": true}
+  },
+  "about": "older bald man, white shirt with a tie, jeans",
+  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Professions/Business_Male_07",
+  "license": "MIT, Copyright (c) 2020 Microsoft"
+}

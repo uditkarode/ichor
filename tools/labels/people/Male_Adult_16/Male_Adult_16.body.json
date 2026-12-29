@@ -1,0 +1,12 @@
+{
+  "person": "man",
+  "bones": "rocketbox.bones.json",
+  "materials": {
+    "m019_body": {"layer": "body", "labels": "m019_body.png", "threads": "m019_body_threads.png"},
+    "m019_head": {"layer": "head", "labels": "m019_head.png", "strands": "m019_head_strands.png", "eye": {"middle": [0.2637, 0.9325], "wide": 0.045}, "cropped": true}
+  },
+  "hair": {"style": "cropped", "long": 0.022, "short": 0.01, "lift": 0.012},
+  "about": "young man, red-blond hair, blue T-shirt, jeans",
+  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Adults/Male_Adult_16",
+  "license": "MIT, Copyright (c) 2020 Microsoft"
+}

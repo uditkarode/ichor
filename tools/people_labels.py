@@ -32,17 +32,20 @@ KINDS = ("skin", "eyes", "hair", "lashes", "mouth", "nails", "glasses", "cloth",
 FIELDS = ("is", "garment", "fabric", "part", "drop")
 PERSON = {
     "person": "\"woman\", \"man\" or \"child\"",
-    "bones": "the node, or the place and the turn, of each bone by its name in VRM 1.0, or the name of a file with that",
+    "bones": "the node, or the place and the turn, of each bone by its name in `BONES`, or the name of a file with that",
     "materials": "for each material of the model, its `layer` and its `labels`, the picture that says what is where",
     "hair": "the style of tools/hair.py for hair that is grown, and what differs from it",
     "figures": "for each figure that the tools make out of a scan, its `hair` as above, and the `dyes` of its garments",
+    "about": "a line about how they look, for whoever chooses a figure, like \"woman, brown hair, glasses, dark red blazer\"",
     "source": "where the model comes from",
     "license": "the license of the model",
 }
 WHO = ("woman", "man", "child")
-# The bones of VRM 1.0, and those that every person has to have.
+# The bones of VRM 1.0, `root` for what carries them all, and the joints of a face, which VRM has no names for. Then those that every person
+# has to have.
 SIDED = ("UpperLeg", "LowerLeg", "Foot", "Toes", "Shoulder", "UpperArm", "LowerArm", "Hand", *(f"{f}{k}" for f, ks in (("Thumb", ("Metacarpal", "Proximal", "Distal")), *((f, ("Proximal", "Intermediate", "Distal")) for f in ("Index", "Middle", "Ring", "Little"))) for k in ks))
-BONES = ("hips", "spine", "chest", "upperChest", "neck", "head", "leftEye", "rightEye", "jaw", *(f"{s}{b}" for b in SIDED for s in ("left", "right")))
+FACE = ("UpperLid", "LowerLid", "InnerBrow", "OuterBrow", "Cheek", "Masseter", "UpperLip", "LowerLip", "LipCorner", "Canine")
+BONES = ("root", "hips", "spine", "chest", "upperChest", "neck", "head", "leftEye", "rightEye", "jaw", "middleBrow", "nose", "tongue", "upperLip", "lowerLip", *(f"{s}{b}" for b in (*SIDED, *FACE) for s in ("left", "right")))
 NEEDED = ("hips", "spine", "head", *(f"{s}{b}" for b in ("UpperLeg", "LowerLeg", "Foot", "UpperArm", "LowerArm", "Hand") for s in ("left", "right")))
 
 
@@ -161,10 +164,10 @@ def ways(path, size, turns=1):
     the angles that come out are twice as large."""
     if not path.exists():
         raise Refused(f"{short(path)} is missing, the picture of which way {'threads' if turns == 2 else 'hair'} runs. tools/people_labels.py says how it is read")
-    img = Image.open(path)
-    if img.mode != "L":
-        raise Refused(f"{short(path)} has to be gray with 8 bits, and is {img.mode}")
-    a = np.asarray(img).astype(np.float32) * (np.pi / 128)
+    with Image.open(path) as img:
+        if img.mode != "L":
+            raise Refused(f"{short(path)} has to be gray with 8 bits, and is {img.mode}")
+        a = np.asarray(img).astype(np.float32) * (np.pi / 128)
     c, s = (np.asarray(Image.fromarray(x).resize((size, size), Image.BILINEAR)) for x in (np.cos(a), np.sin(a)))
     long = np.maximum(np.hypot(c, s), 1e-6)
     return c / long, s / long
@@ -191,22 +194,21 @@ class Person:
         if isinstance(bones, str):
             self.bones_in = folder / bones
             bones = read_json(self.bones_in)
-        self.bones = bones.get("bones", bones)
-        self.follows = bones.get("follows", {})
+        self.bones = bones
         self.check_bones()
 
     def check_bones(self):
         if wrong := [k for k in self.bones if k not in BONES]:
-            raise Refused(f"{short(self.bones_in)}: {listed(wrong)} is no bone of VRM 1.0. Those are {listed(BONES)}")
+            raise Refused(f"{short(self.bones_in)}: {listed(wrong)} is no bone. The bones are {listed(BONES)}")
         if missing := [k for k in NEEDED if not self.bones.get(k)]:
             raise Refused(f"{short(self.bones_in)} does not say which bones are {listed(missing)}")
-        if wrong := {v for v in self.follows.values() if v not in self.bones}:
-            raise Refused(f"{short(self.bones_in)}: `follows` names {listed(sorted(wrong))}, which `bones` does not have")
 
     def check_nodes(self, there):
-        """Refuses bones that the model does not have, and nodes of the model that nobody says anything about."""
-        if gone := [f"{k}: {v}" for k, v in self.bones.items() if v not in there] + [k for k in self.follows if k not in there]:
+        """Refuses bones that the model does not have, and nodes of the model that nobody says what they are."""
+        if gone := [f"{k}: {v}" for k, v in self.bones.items() if v not in there]:
             raise Refused(f"{short(self.bones_in)} names {listed(gone)}, which the model does not have. Its nodes are {listed(there)}")
+        if more := [n for n in there if n not in self.bones.values()]:
+            raise Refused(f"{short(self.bones_in)} does not say which bones {listed(more)} of the model are")
 
     def material(self, name, there=()):
         """What is said about a material of the model, whose materials are `there`."""
@@ -217,6 +219,34 @@ class Person:
 
     def labels(self, picture, check=check_color):
         return Labels(self.folder / picture, check)
+
+
+CLIP = {
+    "clip": "the name of the file that it comes from",
+    "for": "whose movement it is, \"woman\" or \"man\"",
+    "name": "the name by which the engine and games ask for it",
+    "does": "a sentence about what someone does in it, like \"stands and waits\"",
+    "loops": "true when its end goes over into its beginning, false for what is done once",
+}
+CLIP_MORE = {
+    "from": "the second of the file at which it begins", "to": "the second at which it ends", "holds": "\"phone\" or \"cup\", what the engine puts into the right hand",
+    "at": "\"ear\" or \"fingers\", where a phone is", "looks": "\"hand\" when the eyes stay on what the hand holds", "speaks": "true when the lips move in the clip itself",
+}
+
+
+def clips(path=FOLDER / "rocketbox.clips.json"):
+    """What each clip is that tools/people.py makes, by the name of its file."""
+    out = read_json(path)
+    for name, x in out.items():
+        if wrong := [k for k in x if k not in CLIP and k not in CLIP_MORE]:
+            raise Refused(f"{short(path)}: {name} has {listed(wrong)}, which nobody reads. A clip can have {listed((*CLIP, *CLIP_MORE))}")
+        if missing := [k for k in CLIP if k not in x]:
+            raise Refused("\n".join(f"{short(path)}: {name} needs `{k}`: {CLIP[k]}" for k in missing))
+        if x["for"] not in ("woman", "man"):
+            raise Refused(f"{short(path)}: {name} is `for` {x['for']!r}, which is not one of woman, man")
+        if ("from" in x) != ("to" in x) or not 0 <= x.get("from", 0) < x.get("to", 1):
+            raise Refused(f"{short(path)}: {name} goes on from {x.get('from')} to {x.get('to')}. It needs both, and the first has to be before the second, or neither")
+    return out
 
 
 def those_with(field, folder=FOLDER):

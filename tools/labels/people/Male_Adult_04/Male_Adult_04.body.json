@@ -1,0 +1,13 @@
+{
+  "person": "man",
+  "bones": "rocketbox.bones.json",
+  "materials": {
+    "m006_body": {"layer": "body", "labels": "m006_body.png", "threads": "m006_body_threads.png"},
+    "m006_head": {"layer": "head", "labels": "m006_head.png", "strands": "m006_head_strands.png", "eye": {"middle": [0.2637, 0.9325], "wide": 0.045}},
+    "m006_opacity": {"layer": "hair", "labels": "m006_opacity.png", "strands": "m006_opacity_strands.png"}
+  },
+  "hair": {"style": "curly", "long": 0.05, "short": 0.03, "lift": 0.022, "wave": [0.004, 0.014]},
+  "about": "man, large black curls, short beard, black hooded jacket, white sneakers",
+  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Adults/Male_Adult_04",
+  "license": "MIT, Copyright (c) 2020 Microsoft"
+}
