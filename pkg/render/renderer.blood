@@ -620,6 +620,13 @@ priv fn Camera.up(c: Camera) -> math.Vec3 {
     right.cross(forward).scale(std.f32.cos(c.roll)).add(right.scale(std.f32.sin(c.roll)))
 }
 
+/// Open Image Denoise takes its input straight from shade. By the time
+/// take_light writes the cleaned color, shade has read the previous glare.
+/// The next frame writes new glare there after upscaling is finished.
+priv fn Store.color_at(s: Store, now: u64) -> ichor.gpu.Texture {
+    if s.color.raw == 0 { s.glare[1 - now] } else { s.color }
+}
+
 priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: World, s: Store, m: Moment) {
     let aspect = set.width.to_f32() / set.height.to_f32()
     let (forward, right, up) = axes(m.camera, aspect)
@@ -799,8 +806,9 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.image("mirrored_out", s.linear[mirror])
     b.texture("copies", s.copies)
     b.image("copies_out", s.copies)
-    b.texture("color", s.color)
-    b.image("color_out", s.color)
+    let color = s.color_at(now)
+    b.texture("color", color)
+    b.image("color_out", color)
     // shade is the last reader of the distance to a sun blocker.
     // Only then does the denoiser write this frame's spread.
     let sun_far = if set.filters_paths() { s.cleaning.spread[now] } else { s.sun_far }
@@ -843,8 +851,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.texture("linear_before", s.linear[previous])
     b.texture("overlay", s.overlay)
     b.read_write("overlay_both", s.overlay)
-    s.cleaning.write(mut b, now, set.filters_paths(), s.color)
-    s.lamplight.write(mut b, now, s.color, s.glare[now], s.overlay, s.linear[mirror])
+    s.cleaning.write(mut b, now, set.filters_paths(), color)
+    s.lamplight.write(mut b, now, color, s.glare[now], s.overlay, s.linear[mirror])
     b.uint("steady_light", if set.steady { 1 } else { 0 })
     b.uint("spot_count", set.spots())
     b.uint("denoiser", if set.own_denoiser { DENOISER_OWN } else if set.upscaler == .Dlss { DENOISER_DLSS } else { DENOISER_METALFX })
@@ -1046,7 +1054,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         shine: storage(dev, guide_w, guide_h, .RGBA16F)?
         shine_motion: if set.dlss_paths() { storage(dev, 1, 1, .RG16F)? } else { storage(dev, guide_w, guide_h, .RG16F)? }
         copies: if set.steady { storage(dev, 1, 1, .R8)? } else { target(dev, width, height, .R8)? }
-        color: target(dev, width, height, .RGBA16F)?
+        color: if set.oidn { ichor.gpu.Texture {} } else { target(dev, width, height, .RGBA16F)? }
         sun_far: if set.filters_paths() { storage(dev, 1, 1, .R16F)? } else { target(dev, width, height, .R16F)? }
         exposure: storage(dev, 1, 1, .R16F)?
         fog: [volume(dev, (1, 1, 2))?, volume(dev, (1, 1, 2))?]
@@ -1158,7 +1166,7 @@ priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, set: Settings, width: 
     s.specular = retarget(dev, s.specular, width, height)?
     s.specular_distance = retarget(dev, s.specular_distance, width, height)?
     if !set.steady { s.copies = retarget(dev, s.copies, width, height)? }
-    s.color = retarget(dev, s.color, width, height)?
+    if s.color.raw != 0 { s.color = retarget(dev, s.color, width, height)? }
     if !set.filters_paths() { s.sun_far = retarget(dev, s.sun_far, width, height)? }
     if set.steady || set.takes_overlay() || s.overlay.width > 1 || s.overlay.height > 1 {
         s.overlay = retarget(dev, s.overlay, width, height)?
@@ -1440,7 +1448,7 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } f
     let shape = r.store.cloud_shape.width == 1 && (clouds || r.world.plume_count() > 0)
     let bytes = r.settings.width.to_u64() * r.settings.height.to_u64() * 4
     let fog = r.look.fog != 0.0 && r.store.fog_sums.size <= 4
-    let overlay = (r.look.fog != 0.0 || r.world.plume_count() > 0) && (r.store.overlay.width != r.store.color.width || r.store.overlay.height != r.store.color.height)
+    let overlay = (r.look.fog != 0.0 || r.world.plume_count() > 0) && (r.store.overlay.width != r.store.depth.width || r.store.overlay.height != r.store.depth.height)
     let rain = r.look.rain > 0.0 && (r.store.rain_sum.size < bytes || r.store.roofs.width == 1)
     let sparks = r.world.spark_count() > 0 && r.store.sparks_on.size < bytes
     let sum = sums && r.store.accumulated.width != r.settings.width
@@ -1461,7 +1469,7 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } f
         r.store.weather = again(r.dev, r.store.weather, 512, 512)?
         r.sky_of = .None
     }
-    if overlay { r.store.overlay = retarget(r.dev, r.store.overlay, r.store.color.width, r.store.color.height)? }
+    if overlay { r.store.overlay = retarget(r.dev, r.store.overlay, r.store.depth.width, r.store.depth.height)? }
     if fog {
         grow_volumes(r.dev, mut r.store.fog, FOG_CELLS)?
         if r.settings.steady { remake(r.dev, mut r.store.fog_sums, FOG_COLUMNS * 4, .Scratch)? }
@@ -2394,7 +2402,7 @@ priv fn Renderer.clean_as_learned(mut r: Renderer, w: Work) needs { ichor.gpu.Gp
 }
 
 priv fn Renderer.denoise(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
-    let s = r.store.color
+    let s = r.store.color_at((r.frame % 2).to_u64())
     let (jx, jy) = jitter(r.frame)
     let c = r.camera
     let aspect = r.settings.width.to_f32() / r.settings.height.to_f32()
@@ -2766,6 +2774,11 @@ test "DLSS reuses the old surfaces and Open Image Denoise lends the space for ca
                 assert s.surfaces[0].size >= n * 20
                 assert s.base.raw == 0 && s.fresh.width == set.width
                 assert s.shine_motion.width == 1 && s.motion.width > 1
+                assert (s.color.raw == 0) == oidn
+                for i in 0..2 {
+                    let color = s.color_at(i)
+                    assert color.width.to_u64() * color.height.to_u64() == n && color.format == .RGBA16F
+                }
                 s.resize(dev, set, 130, 74)?
                 assert s.shine_motion.width == 1 && s.motion.width == 130
                 assert s.overlay.width == (if oidn { 1 } else { 130 })
