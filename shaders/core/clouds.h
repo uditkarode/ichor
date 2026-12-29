@@ -12,8 +12,6 @@
 #define SHAPE_TILE 6.0f
 #define DETAIL_TILE 0.8f
 #define CLOUD_MAP_SIDE 2048u
-// How much of its size a frame fills in, along one side.
-#define CLOUD_MAP_SHARE 8u
 #define CLOUD_SHADOW_SIDE 256.0f
 #define CLOUD_SHADOW_WIDTH 4.096f
 
@@ -25,10 +23,14 @@ float reach_height(float3 d, float height) {
 }
 float3 above_ground(float3 p) { return p + float3(0.0f, GROUND_RADIUS, 0.0f); }
 
+// Even the tallest column (cover and weather.y both one) ends here.
+// Allow for rounding in the two interpolations of the local top.
+float cloud_ceiling(float layer) { return mix(CLOUD_BASE + 2.1f, 0.9f + 1.4f, layer) + 1e-4f; }
+
 // What clouds take from light in a kilometer. `at` is the place in the pattern, which the wind carries along.
 float cloud_extinction(FRAME, float2 at, float height, bool fine) {
     float layer = smoothstep(0.65f, 1.0f, F.clouds), base = mix(CLOUD_BASE, 0.9f, layer);
-    if (height <= base || height >= CLOUD_TOP) return 0.0f;
+    if (height <= base || height >= cloud_ceiling(layer)) return 0.0f;
     float2 weather = tex_repeat(F.weather, at / WEATHER_TILE, 0.0f).xy;
     float cover = saturate((weather.x - 1.0f + F.clouds * 1.2f) / 0.55f);
     if (cover <= 0.0f) return 0.0f;
@@ -102,6 +104,8 @@ float4 cloud_view(FRAME, float3 d, float2 shift, float jitter) {
     float phase = phase_cloud(dot(d, sun)), through = 1.0f, near_ = reach_height(d, 0.9f), far_ = reach_height(d, CLOUD_TOP);
     {
         far_ = min(far_, near_ + 40.0f);
+        // Keep the same step lengths and lighting even when the sheet is low.
+        float ceiling = cloud_ceiling(smoothstep(0.65f, 1.0f, F.clouds));
         // Wide steps look for a cloud, and narrow ones go through it.
         float wide = (far_ - near_) / 64.0f, narrow = max(wide * 0.3f, 0.016f), dt = wide, t = near_ + jitter * narrow;
         float sum = 0.0f;
@@ -110,7 +114,9 @@ float4 cloud_view(FRAME, float3 d, float2 shift, float jitter) {
         float3 high = sun_transmittance(F, above_ground(d * far_), sun) * F.cloud_sun_illuminance;
         for (int i = 0; i < 160 && through > 0.01f && t < far_; i++, t += dt) {
             float3 p = d * t;
-            float h = height_above(p), s = cloud_extinction(F, p.xz + shift, h, dt == narrow && narrow < 0.4f);
+            float h = height_above(p);
+            if (h >= ceiling) break;
+            float s = cloud_extinction(F, p.xz + shift, h, dt == narrow && narrow < 0.4f);
             if (s < 0.05f) {
                 if (dt == narrow && ++empty > 5) dt = wide;
                 continue;
@@ -165,7 +171,9 @@ float4 clouds_over(FRAME, float3 d) {
     // The horizon lies a little below the level. Beyond it is the ground, which clouds darken.
     if (d.y <= -0.004f) return float4(0.0f, 0.0f, 0.0f, 1.0f - 0.7f * F.clouds * F.clouds);
     d.y = max(d.y, 0.0f);
-    return mix(tex_clamp(F.clouds_old, cloud_uv(d, F.cloud_since_old)), tex_clamp(F.clouds_new, cloud_uv(d, F.cloud_since_new)), F.cloud_blend);
+    float4 older = tex_clamp(F.clouds_old, cloud_uv(d, F.cloud_since_old));
+    if (F.cloud_blend == 0.0f) return older;
+    return mix(older, tex_clamp(F.clouds_new, cloud_uv(d, F.cloud_since_new)), F.cloud_blend);
 }
 
 // The share of sunlight, or moonlight, that the clouds leave for a place in the scene, in meters.

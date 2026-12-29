@@ -891,7 +891,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.float("moon", look.moon)
     b.float("stars", look.stars)
     b.float("clouds", look.clouds)
-    b.float("cloud_blend", m.sky.part.to_f32() / CLOUD_MAP_PARTS.to_f32())
+    b.float("cloud_blend", if m.sky.old == m.sky.new { 0.0 } else { m.sky.part.to_f32() / CLOUD_MAP_PARTS.to_f32() })
     let old = m.sky.shift[m.sky.old]
     let new = m.sky.shift[m.sky.new]
     let out = m.sky.shift[m.sky.out]
@@ -1777,9 +1777,13 @@ priv fn Renderer.draw_clouds(mut r: Renderer, w: Work, fresh: bool) needs { icho
     if r.settings.low && !fresh && r.steady >= CLOUD_MAP_PARTS && r.frame % 2 == 1 { return }
     let .Some(kernel) = r.kernels.get_view("draw_clouds") else { return }
     let parts: u32 = if fresh { CLOUD_MAP_PARTS } else if r.steady < CLOUD_MAP_PARTS { 4 } else { 1 }
-    let side = CLOUD_MAP_SIDE / CLOUD_MAP_SHARE
+    // One grid keeps neighboring rays together. A change of pace mid-map
+    // can leave four parts out of alignment, so draw those one by one.
+    let stride: u32 = if fresh { 1 } else if parts == 4 && r.clouds.part % 4 == 0 { CLOUD_MAP_SHARE / 2 } else { CLOUD_MAP_SHARE }
+    let grids: u32 = if stride == CLOUD_MAP_SHARE { parts } else { 1 }
+    let side = CLOUD_MAP_SIDE / stride
     let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "draw_clouds", r.steps.len())
-    for i in 0..parts { ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [r.clouds.part + i, 0, 0, 0], side, side) }
+    for i in 0..grids { ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [r.clouds.part + i, stride, 0, 0], side, side) }
     ichor.gpu.Gpu.end_pass(pass, r.dev)
     r.steps.push("draw_clouds")
     r.clouds.part += parts
