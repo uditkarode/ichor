@@ -197,7 +197,8 @@ struct Order {
     system: str
     folders: ichor.game.Folders
     anyway: bool
-    dlss: bool
+    /// Whether NVIDIA's and Intel's networks go inside. Those that are there do when nobody says it.
+    dlss: Option<bool>
     /// The most pixels that a picture has on a side.
     limit: u32
     /// What `ichor try` said.
@@ -218,7 +219,8 @@ fn order_of(args: [str]) -> Order needs { std.os.Libc, ichor.script.Js, ichor.so
     if !std.sys.Fs.exists(std.path.join(folders.game, "game.ts"))? { fail Refused { why: "there is no game in ${folders.game}", example: PACK_EXAMPLE } }
     let tried = about_game("try", ["game=${folders.game}", "engine=$engine"])?
     if is_refusal(tried) && !anyway { fail ichor.game.Wrong { json: "{\"ok\":false,\"error\":\"ichor try finds mistakes, so players would too. Mend them, or pack it all the same with anyway=1\",\"try\":$tried}" } }
-    Order { system, folders, anyway, dlss: (option(args, "dlss") ?? "0") != "0", limit: limit.to_u32(), tried }
+    let dlss: Option<bool> = if option(args, "dlss") is .Some(x) { .Some(x != "0") } else { .None }
+    Order { system, folders, anyway, dlss, limit: limit.to_u32(), tried }
 }
 
 /// Refuses a figure that nobody may pass on.
@@ -260,6 +262,8 @@ priv fn pack_game(args: [str]) -> str needs { std.os.Libc, ichor.script.Js, icho
     if !std.sys.Fs.exists(program)? { fail Refused { why: "$program is missing. ${if system == "windows" { "tools/windows/build.sh makes it" } else { "Build the engine on Linux, and copy build/ichor from there" }}" } }
 
     if !is_own && !anyway { if newer_than(std.sys.Fs.stat(program)?.modified.ns, engine, ["app", "pkg", "shaders"])? is .Some(f) { fail Refused { why: "$program is older than $f, so it may ask for shaders that the package does not have. Build it again, or pack it all the same with anyway=1" } } }
+
+    let (networks, missing) = networks_for(system, built, dlss)?
 
     let library = library_of(engine, folders.game)?
     let cargo = Cargo { folders: folders.clone() }
@@ -329,10 +333,9 @@ priv fn pack_game(args: [str]) -> str needs { std.os.Libc, ichor.script.Js, icho
     }
     let texts: Vec<(str, str)> = []
     for t in LICENSES { if t.2 == "" || t.2 == system || (t.2 == "scene" && cargo.inside.scenes.contains("assets/bistro/bistro.gltf")) || (t.2 == "people" && cargo.inside.figures.len() > 0) { texts.push((t.0.clone(), std.sys.Fs.read_text(std.path.join(engine, t.1))?)) } }
-    if dlss {
-        cargo.inside.dlss = true
-        texts.append_move(add_networks(system, built, data)?)
-    }
+    cargo.inside.dlss = networks.contains("dlss")
+    cargo.inside.dlss5 = networks.contains("dlss5")
+    texts.append_move(add_networks(system, built, data, networks)?)
     if has_fonts && std.sys.Fs.exists(std.path.join(fonts, "license.txt"))? { texts.push(("License of the font Noto Sans", std.sys.Fs.read_text(std.path.join(fonts, "license.txt"))?)) }
     if has_fonts { for e in std.sys.Fs.list(fonts)? { if e.name.ends_with(".license.txt") { texts.push(("License of the font ${e.name[0..e.name.len() - 12]} of the game", std.sys.Fs.read_text(std.path.join(fonts, e.name))?)) } } }
     let third_party = std.sys.Fs.read_text(std.path.join(engine, "THIRD_PARTY.md"))?
@@ -348,7 +351,7 @@ priv fn pack_game(args: [str]) -> str needs { std.os.Libc, ichor.script.Js, icho
     let around = std.path.parent(made) ?? out
     if own_system() == "mac" { tool("ditto", ["-c", "-k", "--norsrc", "--keepParent", made.clone(), zip.clone()], "")? }
     else if own_system() == "windows" { tool("tar", ["-a", "-c", "-f", zip.clone(), name.clone()], around)? }
-    else { tool("zip", ["-q", "-r", "-X", zip.clone(), name.clone()], around)? }
+    else { tool("zip", ["-q", "-r", "-X", "-y", zip.clone(), name.clone()], around)? }
 
     let j = std.json.Writer.new()
     j.begin_object()
@@ -371,7 +374,9 @@ priv fn pack_game(args: [str]) -> str needs { std.os.Libc, ichor.script.Js, icho
     let notes: Vec<str> = []
     if is_refusal(tried) { notes.push("ichor try finds mistakes in this game") }
     if cargo.unknown.len() > 0 { notes.push("nobody says who made ${std.text.join(cargo.unknown.clone(), ", ")}, so do not pass this package on") }
-    if dlss { notes.push(NVIDIA_ASKS.clone()) } else if system != "mac" { notes.push("The engine's own denoiser cleans the picture. dlss=1 puts NVIDIA's DLSS and Open Image Denoise inside, for a better picture on RTX cards. NVIDIA's license has rules for that, which the answer then tells") }
+    if cargo.inside.dlss { notes.push(NVIDIA_ASKS.clone()) }
+    if cargo.inside.dlss5 { notes.push(NO_SDK.clone()) }
+    if missing.len() > 0 { notes.push("RTX cards get a better picture with ${names_of(missing)}, which the package is without. ${fetches(system, built)}") }
     if system == "mac" { notes.push("It has a local signature. macOS stops it once when it comes from the internet: the player opens System Settings, Privacy & Security, and clicks Open Anyway") }
     if system == "windows" { notes.push("Windows may say that it protected the PC. The player clicks More info, and then Run anyway") }
     if notes.len() > 0 {
@@ -384,7 +389,8 @@ priv fn pack_game(args: [str]) -> str needs { std.os.Libc, ichor.script.Js, icho
     j.finish()
 }
 
-priv const NVIDIA_ASKS: str = "NVIDIA's license lets DLSS be passed on inside of a game, and not by itself. It asks for NVIDIA's marks on the start screen and in the credits, and for a notice to NVIDIA before a commercial release: https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt. DLSS 5 stays out, because NVIDIA gives it away only as a part of RTX Remix"
+priv const NVIDIA_ASKS: str = "NVIDIA's license lets DLSS be passed on inside of a game, and not by itself. The screen that shows while the game loads and CREDITS.txt name NVIDIA, as it asks. It also asks to send NVIDIA a sample of that first, and a notice before a commercial release: https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt. dlss=0 leaves DLSS out"
+priv const NO_SDK: str = "DLSS 5 is inside too. NVIDIA has no public SDK with it yet, and this file is out of NVIDIA's RTX Remix. So ask NVIDIA before you release a game with it"
 
 /// Licenses whose text has to come along, with the file that has it, and what it is for when it is not for all packages.
 priv const LICENSES: [(str, str, str); 11] = [
@@ -440,19 +446,54 @@ fn shader_sources() -> Vec<str> needs { ichor.gpu.Gpu, std.sys.Fs } fails { icho
     ichor.render.Renderer.new(dev, move world, view_, ichor.render.Settings { width: 256, height: 144 }, "shaders")?.all_sources("slang")?
 }
 
-/// Puts NVIDIA's and Intel's networks into a package. Returns their licenses.
-priv fn add_networks(system: str, built: str, data: str) -> Vec<(str, str)> needs { std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed } {
-    if system == "mac" { fail Refused { why: "DLSS is for NVIDIA cards, and Macs have none. On a Mac, MetalFX does the same work" } }
+/// NVIDIA's and Intel's networks for RTX cards: the folder below `build`, the name, and the files that it takes on Windows and on Linux.
+priv const NETWORKS: [(str, str, str, str); 3] = [
+    ("dlss", "DLSS", "LICENSE.txt ichor_dlss.dll nvngx_dlss.dll nvngx_dlssd.dll nvngx_dlssg.dll", "LICENSE.txt libichor_dlss.so")
+    ("oidn", "Open Image Denoise", "LICENSE.txt ichor_oidn.dll OpenImageDenoise.dll", "LICENSE.txt libichor_oidn.so")
+    ("dlss5", "DLSS 5", "nvngx_dlssnr.dll", "nvngx_dlssnr.dll ichor_dlss5.exe libichor_dlss5.so proton/proton")
+]
+
+priv fn names_of(folders: [str]) -> str { std.text.join([n.1.clone() for n in NETWORKS if folders.any(|f| f == n.0)], ", ") }
+
+/// Says where the networks for a system come from.
+priv fn fetches(system: str, built: str) -> str { "${if system == "windows" { "tools/windows/fetch_dlss.sh and then tools/windows/build.sh put it" } else { "On Linux, tools/fetch_dlss.sh, tools/fetch_oidn.sh and tools/fetch_dlss5.sh put it" }} into ${std.path.join(built, "build")}" }
+
+/// The folders of the networks that go into a package, and of those that are missing in `built`. The others do not work without DLSS.
+priv fn networks_for(system: str, built: str, wanted: Option<bool>) -> (Vec<str>, Vec<str>) needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    if system == "mac" && wanted == .Some(true) { fail Refused { why: "DLSS is for NVIDIA cards, and Macs have none. On a Mac, MetalFX does the same work" } }
+    let there: Vec<str> = []
+    let missing: Vec<str> = []
+    if system == "mac" || wanted == .Some(false) { return (there, missing) }
+    for n in NETWORKS {
+        let whole = n.0 == "dlss" || there.contains("dlss")
+        for f in (if system == "windows" { n.2 } else { n.3 }).split(" ") { whole = whole && std.sys.Fs.exists(std.path.join(built, "build/${n.0}/$f"))? }
+        if whole { there.push(n.0.clone()) } else { missing.push(n.0.clone()) }
+    }
+    if wanted == .Some(true) && missing.len() > 0 { fail Refused { why: "${names_of(missing)}: not all files are there. ${fetches(system, built)}" } }
+    (there, missing)
+}
+
+/// Puts these networks into a package. Returns their licenses.
+priv fn add_networks(system: str, built: str, data: str, networks: [str]) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError, std.Malformed } {
     let out: Vec<(str, str)> = []
-    let ends = if system == "windows" { [".dll"] } else { [".so"] }
-    for x in [("dlss", "License of NVIDIA DLSS"), ("oidn", "License of Open Image Denoise")] {
-        let from_ = std.path.join(built, "build/${x.0}")
-        let license = std.path.join(from_, "LICENSE.txt")
-        if !std.sys.Fs.exists(license)? { fail Refused { why: "$license is missing. tools/fetch_${x.0}.sh fetches it for Linux with the files that it is for, and TECHNICAL.md tells where the files for Windows come from" } }
-        let _ = copy_some(from_, std.path.join(data, "build/${x.0}"), ends)?
-        out.push((x.1.clone(), std.sys.Fs.read_text(license)?))
+    for n in NETWORKS {
+        if !networks.any(|x| x == n.0) { continue }
+        let from_ = std.path.join(built, "build/${n.0}")
+        let to = std.path.join(data, "build/${n.0}")
+        if n.0 == "dlss5" {
+            for f in (if system == "windows" { n.2 } else { n.3 }).split(" ") { if !f.contains("/") { copy_to(std.path.resolve(std.path.join(from_, f))?, std.path.join(to, f))? } }
+            if system == "linux" {
+                // Proton has programs and links inside. Its own files go into `data` when it starts.
+                std.sys.Fs.make_dir_all(std.path.join(to, "data"))?
+                std.sys.Fs.make_dir_all(std.path.join(to, "proton"))?
+                tool("cp", ["-a", "${std.path.join(from_, "proton")}/.", std.path.join(to, "proton")], "")?
+            }
+            continue
+        }
+        let _ = copy_some(from_, to, if system == "windows" { [".dll"] } else { [".so"] })?
+        out.push(("License of ${if n.0 == "dlss" { "NVIDIA DLSS" } else { n.1.clone() }}", std.sys.Fs.read_text(std.path.join(from_, "LICENSE.txt"))?))
         let more = std.path.join(from_, "third-party-programs.txt")
-        if std.sys.Fs.exists(more)? { out.push(("Licenses inside of Open Image Denoise", std.sys.Fs.read_text(more)?)) }
+        if std.sys.Fs.exists(more)? { out.push(("Licenses inside of ${n.1}", std.sys.Fs.read_text(more)?)) }
     }
     out
 }

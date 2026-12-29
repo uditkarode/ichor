@@ -1,7 +1,9 @@
 """Writes textures and glTF files in the form that `ichor.scene` reads. The tools that convert assets share it."""
 import io
 import json
+import os
 import struct
+import threading
 
 import etcpak
 import numpy as np
@@ -35,7 +37,8 @@ def picture(path):
 
 def put(path, data):
     """Writes a file that gets its name once it is complete, so that a stop in the middle leaves none that looks whole."""
-    part = path.with_name(path.name + ".part")
+    # Several processes can write the same file at once.
+    part = path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.part")
     part.write_bytes(data)
     part.replace(path)
 

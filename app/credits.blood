@@ -13,6 +13,7 @@ struct Inside {
     land: bool = false
     system: str = ""
     dlss: bool = false
+    dlss5: bool = false
 }
 
 /// Text without the marks of Markdown. A link has its address behind it.
@@ -126,7 +127,7 @@ fn credits_of(title: str, third_party: str, x: Inside, own: str, texts: [(str, s
     let code: Vec<str> = ["${plain(r[1])}. License: ${plain(r[2])}" for r in rows(section(third_party, "Code in this repository")) if r.len() > 2]
     let packages = section(third_party, "Packages")
     for r in rows(packages) { if r.len() > 1 && !r[0].contains("used by") { code.push("${plain(r[0])}. License: ${plain(r[1])}") } }
-    if x.dlss { for l in prose(packages) { if l.starts_with("DLSS (") || l.starts_with("Open Image Denoise") { code.push(l.clone()) } } }
+    if x.dlss { for l in prose(packages) { if l.starts_with("DLSS (") || l.starts_with("Open Image Denoise") || (x.dlss5 && l.starts_with("DLSS 5 ")) { code.push(l.clone()) } } }
     add_part(mut out, "The engine", code)
 
     for t in texts { add_part(mut out, t.0, [t.1.trim().clone()]) }
@@ -159,6 +160,8 @@ test "credits name what is inside and leave out the rest" {
         | [paint](https://p.r), used by the tools | MIT |
 
         [DLSS](https://n.v) is of NVIDIA.
+
+        DLSS 5 is out of [Remix](https://r.m).
         """
     let x = Inside {}
     x.models.insert("fork")
@@ -168,5 +171,8 @@ test "credits name what is inside and leave out the rest" {
     x.dlss = true
     x.scenes.insert("assets/bistro/bistro.gltf")
     let c = credits_of("Game", text, x, "", [])
+    assert !c.contains("Remix")
+    x.dlss5 = true
+    assert credits_of("Night", text, x, "", []).contains("DLSS 5 is out of Remix (https://r.m).")
     assert c.contains("DLSS (https://n.v) is of NVIDIA.") && c.contains("bistro") && !c.contains("THIS GAME")
 }

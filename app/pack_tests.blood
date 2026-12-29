@@ -45,6 +45,46 @@ test "a model tells who made it" {
     assert credit_in("  credit: \"$HOLDS_PLACE of: a chair\",") is .None && credit_in("export default model({})") is .None
 }
 
+priv fn put_files(built: str, names: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for f in names.split(" ") {
+        let path = std.path.join(built, "build/$f")
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+        std.sys.Fs.write(path, std.bytes.of_str("x"))?
+    }
+}
+
+test "networks for RTX cards go inside when they are whole, and DLSS has to be one of them" {
+    provide { std.sys.Host } {
+        let built = std.path.resolve("out/networks-${std.perf.now_ns()}")?
+        put_files(built, "dlss5/nvngx_dlssnr.dll oidn/LICENSE.txt oidn/ichor_oidn.dll")?
+        assert networks_for("windows", built, .None)? == ([], ["dlss", "oidn", "dlss5"])
+        put_files(built, "dlss/LICENSE.txt dlss/ichor_dlss.dll dlss/nvngx_dlss.dll dlss/nvngx_dlssd.dll dlss/nvngx_dlssg.dll")?
+        assert networks_for("windows", built, .None)? == (["dlss", "dlss5"], ["oidn"])
+        assert networks_for("windows", built, .Some(false))? == ([], [])
+        assert (try networks_for("windows", built, .Some(true))).ok() is .None
+        assert networks_for("linux", built, .None)?.0.len() == 0
+        assert networks_for("mac", built, .None)? == ([], []) && (try networks_for("mac", built, .Some(true))).ok() is .None
+        std.sys.Fs.remove_tree(built)?
+    }
+}
+
+test "Proton keeps its links and its programs in a package" {
+    provide { std.sys.Host } {
+        let built = std.path.resolve("out/proton-${std.perf.now_ns()}")?
+        put_files(built, "dlss5/nvngx_dlssnr.dll dlss5/ichor_dlss5.exe dlss5/libichor_dlss5.so dlss5/log.txt dlss5/proton/proton")?
+        let proton = std.path.join(built, "build/dlss5/proton")
+        make_runnable(std.path.join(proton, "proton"))?
+        std.sys.Fs.symlink("/", std.path.join(proton, "z:"))?
+        let data = std.path.join(built, "data")
+        assert add_networks("linux", built, data, ["dlss5"])?.len() == 0
+        let to = std.path.join(data, "build/dlss5")
+        assert std.sys.Fs.stat(std.path.join(to, "proton/z:"))?.kind is .Symlink && std.sys.Fs.stat(std.path.join(to, "proton/proton"))?.mode & 0o111 != 0
+        assert std.sys.Fs.stat(std.path.join(to, "data"))?.kind is .Dir && !std.sys.Fs.exists(std.path.join(to, "log.txt"))?
+        assert weight(to)? == 5
+        std.sys.Fs.remove_tree(built)?
+    }
+}
+
 test "an engine for another system that is older than the sources is told" {
     provide { std.sys.Host } {
         assert newer_than(0, ".", ["app"])? is .Some(_)

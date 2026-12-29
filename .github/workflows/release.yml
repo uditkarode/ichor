@@ -56,8 +56,19 @@ jobs:
           get mingw https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz 7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be 1 &
           get uv https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz 5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9 1 &
           sh tools/fetch_tsrs.sh &
+          rustup target add wasm32-unknown-unknown &
           for job in $(jobs -p); do wait "$job"; done
           printf '%s\n' "$HOME/tools/blood" "$HOME/tools/slang/bin" "$HOME/tools/uv" >> "$GITHUB_PATH"
+
+      # Whoever runs this accepts NVIDIA's license, which is in the CREDITS.txt of each package.
+      - name: Download DLSS, DLSS 5 and Open Image Denoise
+        run: |
+          sh tools/windows/fetch_dlss.sh
+          export VULKAN=$PWD/build/windows/sdk/vulkan/include
+          export CXXFLAGS=-I$VULKAN WINDOWS=$HOME/tools/mingw/bin/x86_64-w64-mingw32-clang++ NETWORK=$PWD/build/windows/build/dlss5/nvngx_dlssnr.dll
+          sh tools/fetch_dlss.sh
+          sh tools/fetch_oidn.sh
+          sh tools/fetch_dlss5.sh
 
       - name: Build the engine
         run: |
@@ -102,7 +113,7 @@ jobs:
           git checkout -q -- assets games
           mkdir -p out/release
           for system in linux windows; do
-            ./build/ichor pack "game=games/$GAME" "for=$system" "out=$PWD/out/pack" | tee "out/$system.json"
+            ./build/ichor pack "game=games/$GAME" "for=$system" dlss=1 "out=$PWD/out/pack" | tee "out/$system.json"
             mv out/pack/"$system"/*.zip "out/release/$GAME-$system.zip"
           done
           ls -l out/release

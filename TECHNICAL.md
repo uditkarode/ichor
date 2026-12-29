@@ -73,27 +73,18 @@ Pick the settings that fit your screen:
 
 ### On Windows
 
-You build the Windows version on a Mac or on Linux. Download these first:
-
-- [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases), the compiler
-- [DLSS](https://github.com/NVIDIA/DLSS)
-- [Open Image Denoise](https://github.com/RenderKit/oidn/releases) for Windows
-- the [Vulkan headers](https://github.com/KhronosGroup/Vulkan-Headers)
-
-Then give the script their folders:
+You build the Windows version on a Mac or on Linux. Download [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases), the compiler, and give the script its folder:
 
 ```sh
-MINGW=llvm-mingw DLSS=DLSS OIDN=oidn VULKAN=Vulkan-Headers/include sh tools/windows/build.sh
+tools/windows/fetch_dlss.sh     # downloads DLSS, DLSS 5 and Open Image Denoise, 0.8 GB
+MINGW=llvm-mingw sh tools/windows/build.sh
 ```
 
-If you do not need DLSS, you only have to download llvm-mingw: `MINGW=llvm-mingw sh tools/windows/build.sh`.
+Without the first line, the game uses the denoiser of Ichor.
 
 This makes `build/windows`. Copy these into it:
 
 - `shaders`, `script`, `games` and `assets`
-- the `nvngx_dlss` files from `lib/Windows_x86_64/rel` of DLSS, into `build/dlss`
-- the `OpenImageDenoise` files from `bin` of Open Image Denoise, into `build/oidn`
-- `nvngx_dlssnr.dll`, which `tools/fetch_dlss5.sh` downloads, into `build/dlss5`
 - your `build/spirv` folder from Linux, into `build`. Without it, you need `slangc` on Windows
 
 To play games, it also needs the TypeScript compiler for Windows:
@@ -300,7 +291,7 @@ The files are in `out/pack` in the folder of your game. Use `out=` to choose ano
 - **Size:** only the models, pictures, people and sounds that your game uses go into the package. The answer lists what takes up the most space. Use `textures=1024` to make it smaller. The normal value is 2048.
 - **Icon:** save a square picture as `icon.png` next to `game.ts`. Without one, the icon is the first letter of the title.
 - **Credits:** `pack` writes a `CREDITS.txt` with everyone whose work is inside. If your game has its own models, movements or sound files, write who made each one in a file called `credits.txt` next to `game.ts`. Use one line for each, with the name of its file. If a line is missing, `pack` stops, because maybe you are not allowed to share that file.
-- **DLSS:** on RTX cards, `dlss=1` puts DLSS and Open Image Denoise into the package. NVIDIA has rules for sharing DLSS, and the answer tells you about them. Without `dlss=1`, the game uses the denoiser of Ichor.
+- **DLSS:** if you ran the scripts that download DLSS, DLSS 5 and Open Image Denoise, `pack` puts them into the package, and the game uses them on RTX cards. On Linux, DLSS 5 comes with Proton, which makes the zip about 0.6 GB bigger. NVIDIA has rules for sharing DLSS, and the answer tells you about them. Use `dlss=0` to leave all of it out. The game then uses the denoiser of Ichor.
 
 The first time that someone starts the game, it measures how fast the graphics card is. Then it picks a picture size that runs at 60 frames per second, or at 30 on slow cards. Players can choose another size in the settings under "Resolution". It changes with the next start. If the game cannot start, a window says why. A file called `log.txt` says more. It is in a folder with the name of your game, together with the saved games and settings. You find that folder here:
 
