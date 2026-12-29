@@ -61,7 +61,12 @@ pub fn mip_size(full: u32, mip: u32) -> u32 { if (full >> mip) == 0 { 1 } else {
 @derive(Copy, Eq) pub struct Texture { pub raw: u64 = 0, pub handle: u64 = 0, pub width: u32 = 0, pub height: u32 = 0, pub format: Format = .RGBA8 }
 @derive(Copy, Eq) pub struct Shaders { pub raw: u64 }
 /// `tests` is what a backend needs to run the `tests` of `new_ray_pipeline`.
-@derive(Copy, Eq) pub struct Pipeline { pub raw: u64 = 0, pub tests: u64 = 0 }
+@derive(Copy, Eq) pub struct Pipeline {
+    pub raw: u64 = 0
+    pub tests: u64 = 0
+    /// Threads across a group when dispatching a single row on Vulkan.
+    pub row_width: u32 = 64
+}
 /// The storage of an acceleration structure, and what is needed to refit it. `room` is how many bytes a build of it needs.
 @derive(Copy, Eq) pub struct Accel {
     pub raw: u64 = 0, pub handle: u64 = 0, pub scratch: u64 = 0, pub descriptor: u64 = 0

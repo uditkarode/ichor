@@ -13,6 +13,7 @@ checks. Use --case to check other scenes, --clear to start without fog and
 --day to keep sunlight during the benchmark and ray counts.
 Use --case indices with --memory for mixed 16-bit and 32-bit mesh indices.
 Use --case ground to sample the ground distance map around walls and posts.
+Use --case textures with Pillow for odd and single-row mips and BC7 packing.
 Use --case wind with Pillow for moving leaves, cloth and a breathing body.
 After tools/people.py, use --case figures to test changing poses and levels
 of detail or --case portrait for close views of skin and hair in changing light.
@@ -119,6 +120,24 @@ def scene(folder, case):
                 nodes.append(dict(mesh=len(meshes) - 1, name="copy", translation=[.45, -.1, .12]))
             elif matter == "plain":
                 nodes[-1]["extras"] = dict(alive=1)
+    if case == "textures":
+        from PIL import Image
+
+        # 33 texels need nine BC7 blocks in a single row. The normal
+        # map also halves to a single row, and roughness loses its top mip.
+        pictures = [(33, 1), (1, 65), (129, 3), (1031, 67), (1, 1)]
+        uv = add([(0, 0), (1, 0), (1, 1), (0, 1)] * 6, "ff", "VEC2")
+        for i, (w, h) in enumerate(pictures):
+            image = Image.new("RGB", (w, h))
+            image.putdata([((x * 37 + y * 7) % 256, (x * 11 + y * 41) % 256, 226)
+                           for y in range(h) for x in range(w)])
+            image.save(folder / f"texture-{i}.png")
+            meshes[i]["primitives"][0]["attributes"]["TEXCOORD_0"] = uv
+            if i == 2:
+                materials[i]["normalTexture"] = dict(index=i)
+            else:
+                field = "metallicRoughnessTexture" if i == 3 else "baseColorTexture"
+                materials[i]["pbrMetallicRoughness"][field] = dict(index=i)
     if case == "indices":
         # Three odd-length ranges. Truncating the wide index to 16 bits would
         # collapse the middle triangle. One index fits the short format exactly.
@@ -174,6 +193,9 @@ def scene(folder, case):
                  bufferViews=views, accessors=accessors)
     if case == "wind":
         model.update(images=[dict(uri="pattern.png")], textures=[dict(source=0)])
+    if case == "textures":
+        model.update(images=[dict(uri=f"texture-{i}.png") for i in range(len(pictures))],
+                     textures=[dict(source=i) for i in range(len(pictures))])
     (folder / "scene.gltf").write_text(json.dumps(model))
 
 
@@ -401,7 +423,7 @@ def main():
                         help="limits per reference image for changed pixels and channel difference (requires Pillow)")
     drivers = sorted(Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json"))
     parser.add_argument("--driver", type=Path, default=drivers[0] if drivers else None)
-    parser.add_argument("--case", choices=["room", "ground", "glass", "coat", "fabric", "wind", *PEOPLE, "indices", "unlit", "lamps", "many", "vessels"], default="room")
+    parser.add_argument("--case", choices=["room", "ground", "textures", "glass", "coat", "fabric", "wind", *PEOPLE, "indices", "unlit", "lamps", "many", "vessels"], default="room")
     parser.add_argument("--mode", choices=["steady", "paths"], help="only run one lighting mode")
     parser.add_argument("--size", default="160x96", help="output and initial trace size (WIDTHxHEIGHT)")
     parser.add_argument("--denoiser", choices=["own", "learned", "both", "dlss", "oidn"], default="own")

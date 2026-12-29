@@ -113,6 +113,44 @@ fn Parts.entry(p: Parts, name: str) -> Vec<u32> {
     out
 }
 
+/// Read LocalSize from the single entry left by Parts.entry. A row
+/// of mip texels still runs an 8 by 8 shader, even at height one.
+fn row_width(words: [u32]) -> u32 {
+    let at = HEADER
+    while at < words.len() {
+        let code = words[at] & 0xffff
+        let n = (words[at] >> 16).to_u64()
+        if code == FUNCTION || n == 0 || at + n > words.len() { break }
+        if code == 16 && n == 6 && words[at + 2] == 17 { return std.num.max(1, words[at + 3]) }
+        at += n
+    }
+    64
+}
+
+fn workgroups(row_width: u32, width: u32, height: u32) -> (u32, u32) {
+    if height == 1 { return ((width + row_width - 1) / row_width, 1) }
+    // Two-dimensional dispatches specify groups in 8 by 8 tiles,
+    // including cooperative matrix kernels that consume whole tiles.
+    ((width + 7) / 8, (height + 7) / 8)
+}
+
+test "dispatch a single row of a picture with the picture kernel's group size" {
+    let modes = Parts.new([
+        0x07230203, 0x10600, 0, 8, 0
+        (4 << 16) | ENTRY, 5, 3, 0x61
+        (4 << 16) | ENTRY, 5, 4, 0x62
+        (6 << 16) | 16, 3, 17, 64, 1, 1
+        (6 << 16) | 16, 4, 17, 8, 8, 1
+    ])
+    let row = row_width(modes.entry("a"))
+    let picture = row_width(modes.entry("b"))
+    assert workgroups(row, 65, 1) == (2, 1)
+    assert workgroups(row, 24, 16) == (3, 2)
+    assert workgroups(picture, 9, 1) == (2, 1)
+    assert workgroups(picture, 65, 1) == (9, 1)
+    assert workgroups(picture, 65, 17) == (9, 3)
+}
+
 test "an entry keeps the functions that it calls and what is said about them" {
     let op: fn(u32, u32) -> u32 = { code, length => (length << 16) | code }
     // Two entries, "a" and "b". The first calls 5, which makes the decorated value 7. The other one makes the value 9.

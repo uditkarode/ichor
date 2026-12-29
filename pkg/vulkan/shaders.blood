@@ -96,7 +96,7 @@ fn State.keep_pipelines(s: State) needs { Sys, Call, std.Unsafe, std.sys.Fs } {
 
 /// A compute pipeline for each entry of what `compile` returned. The driver takes about a second for a new one, so all threads
 /// share the work.
-fn State.pipelines_of(s: State, compiled: u64, entries: [str]) -> Vec<u64> needs { Sys, Call, std.Unsafe, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
+fn State.pipelines_of(s: State, compiled: u64, entries: [str]) -> Vec<ichor.gpu.Pipeline> needs { Sys, Call, std.Unsafe, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
     let bytes: u64 = load(compiled)
     let words: Vec<u32> = std.Vec.filled(bytes / 4, 0)
     let _ = Sys.get_words(mut words, compiled + 8, bytes)
@@ -127,7 +127,7 @@ fn State.pipelines_of(s: State, compiled: u64, entries: [str]) -> Vec<u64> needs
     let m: Moving = load(s.moving)
     m.made += entries.len().to_u32()
     store(s.moving, m)
-    [load<u64>(o.1) for o in orders]
+    [ichor.gpu.Pipeline { raw: load(orders[i].1), row_width: row_width(codes[i]) } for i in 0..orders.len()]
 }
 
 /// The most that shaders can read of the frame block.

@@ -224,9 +224,9 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
 
     fn compile(dev: ichor.gpu.Device, source: str) -> ichor.gpu.Shaders fails { ichor.gpu.GpuError } { ichor.gpu.Shaders { raw: load<State>(dev.raw).compile(source)? } }
 
-    fn new_pipelines(dev: ichor.gpu.Device, shaders: ichor.gpu.Shaders, entries: [str]) -> Vec<ichor.gpu.Pipeline> fails { ichor.gpu.GpuError } { [ichor.gpu.Pipeline { raw: p } for p in load<State>(dev.raw).pipelines_of(shaders.raw, entries)?] }
+    fn new_pipelines(dev: ichor.gpu.Device, shaders: ichor.gpu.Shaders, entries: [str]) -> Vec<ichor.gpu.Pipeline> fails { ichor.gpu.GpuError } { load<State>(dev.raw).pipelines_of(shaders.raw, entries)? }
 
-    fn new_ray_pipelines(dev: ichor.gpu.Device, shaders: ichor.gpu.Shaders, entries: [str], tests: [str], frames: ichor.gpu.Buffer, frame_bytes: u64) -> Vec<ichor.gpu.Pipeline> fails { ichor.gpu.GpuError } { [ichor.gpu.Pipeline { raw: p } for p in load<State>(dev.raw).pipelines_of(shaders.raw, entries)?] }
+    fn new_ray_pipelines(dev: ichor.gpu.Device, shaders: ichor.gpu.Shaders, entries: [str], tests: [str], frames: ichor.gpu.Buffer, frame_bytes: u64) -> Vec<ichor.gpu.Pipeline> fails { ichor.gpu.GpuError } { load<State>(dev.raw).pipelines_of(shaders.raw, entries)? }
 
     fn new_hole_map(dev: ichor.gpu.Device, parts: ichor.gpu.Buffer, split: [(u32, u32)], triangles: [u32]) -> ichor.gpu.HoleMap fails { ichor.gpu.GpuError } {
         let s: State = load(dev.raw)
@@ -368,7 +368,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         if m.placer == 0 {
             let made = s.pipelines_of(s.compile(PLACE_INSTANCES)?, ["place_instances"])?[0]
             m = load(s.moving)
-            m.placer = made
+            m.placer = made.raw
             store(s.moving, m)
         }
         let d = s.desk()
@@ -464,7 +464,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let d = s.desk()
         let _ = Call.c3(s.calls.bind_pipeline, o.commands, COMPUTE, pipeline.raw)
         s.write_push(mut d, o.commands, frame, frame_at, push, width, height)
-        let (w, h) = if height == 1 { ((width + 63) / 64, 1u32) } else { ((width + 7) / 8, (height + 7) / 8) }
+        let (w, h) = workgroups(pipeline.row_width, width, height)
         let _ = Call.c4(s.calls.dispatch, o.commands, w.to_u64(), h.to_u64(), 1)
     }
 
