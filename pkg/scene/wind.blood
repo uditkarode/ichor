@@ -28,6 +28,8 @@ pub struct Swinger {
     pub first: u32
     pub vertices: u32
     pub cloth: bool
+    /// For cloth: whether the frame of an awning is behind it, which it does not blow through.
+    pub framed: bool
     /// The instance whose wind it takes, and whether that is the only one.
     pub instance: u32
     pub alone: bool
@@ -272,7 +274,7 @@ priv fn Scene.add_blown(mut s: Scene, mut w: Windy, instance: u32, moves: [Move]
         if !cloth { w.motions.push(m.begin.to_bits()) }
     }
     s.meshes.push(Mesh { first_vertex: first, ..from_ })
-    Blown { mesh: (s.meshes.len() - 1).to_u32(), first: first - w.first_vertex, vertices: from_.vertices, cloth, instance, alone: true, motion: motion.to_u32(), shift: first - from_.first_vertex, body: hips is .Some }
+    Blown { mesh: (s.meshes.len() - 1).to_u32(), first: first - w.first_vertex, vertices: from_.vertices, cloth, framed: cloth && s.materials[from_.material.to_u64()].matter == .Awning, instance, alone: true, motion: motion.to_u32(), shift: first - from_.first_vertex, body: hips is .Some }
 }
 
 /// From 0 below `from_` to 1 above `to`, without a kink.
@@ -485,6 +487,10 @@ test "cloth moves below the edge that holds it" {
     s.meshes[mesh.to_u64()].held = s.add_held([math.Vec3.new(p.x, 0.2, p.z) for p in points], [if p.y > 0.0 { math.Vec3.ZERO } else { math.Vec3.X } for p in points])
     s.instances.push(Instance { mesh, object: s.add_object("awning", false), to_world: math.Transform.IDENTITY })
     let w = s.find_windy()
-    assert w.blown.len() == 1 && w.blown[0].cloth && w.swingers.len() == 1 && w.swingers[0].lean == 0.0
+    assert w.blown.len() == 1 && w.blown[0].cloth && w.blown[0].framed && w.swingers.len() == 1 && w.swingers[0].lean == 0.0
     for v in 0..24u64 { assert (f32.from_bits(w.motions[v * 6 + 4]) > 0.0) == (points[v].y < 0.0) }
+    // A curtain that hangs in the open has no frame.
+    s.materials[cloth.to_u64()].matter = .Curtain
+    let other = s.find_windy()
+    assert other.blown.len() == 1 && other.blown[0].cloth && !other.blown[0].framed
 }

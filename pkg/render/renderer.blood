@@ -2090,7 +2090,8 @@ priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending) needs { ichor.gpu.Gp
     for v in b.vertices { ichor.gpu.Gpu.dispatch(pass, figures, r.blocks, w.block, [v.part, v.source_shift, v.first_bone, v.previous], v.count, 1) }
     for v in b.blown {
         let kernel = if v.body { breathe } else if v.cloth { cloth } else { leaves }
-        ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [v.first, r.world.place_of(v.instance), if v.alone { 1 } else { 0 }, v.motion], v.vertices, 1)
+        let tells = if v.cloth { v.framed } else { v.alone }
+        ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [v.first, r.world.place_of(v.instance), if tells { 1 } else { 0 }, v.motion], v.vertices, 1)
     }
     for v in b.held { ichor.gpu.Gpu.dispatch(pass, hold, r.blocks, w.block, [v.0, 0, 0, 0], v.1, 1) }
     for v in b.rested { ichor.gpu.Gpu.dispatch(pass, hold, r.blocks, w.block, [v.0, 1, 0, 0], v.1, 1) }
