@@ -320,7 +320,7 @@ struct Shift { uint light; float jacobian; };
 struct Sharing { uint light, offsets; Shift to[PAIRS]; };
 
 // What the rays of a frame bring to a cell of the fog.
-struct FogSum { uint r, g, b, count; };
+struct FogSum { uint r, g, b; };
 
 // A cell of the light cache.
 struct Cell {
@@ -350,8 +350,9 @@ struct PatchSpot { packed_float3 light; float around; packed_float3 way; uint co
 // their common count in PatchSum.
 struct PatchSpotSum { uint r, g, b, around, open; };
 // Where a cell adds up the spots, the share of their light that arrives, and what comes by
-// more than one bounce: see `core/spots.h`. `count` is how many rays that is from.
-struct PatchApart { packed_float3 p; float share; packed_float3 rest; uint count; };
+// more than one bounce: see `core/spots.h`. The sample count is shared
+// with the result in PatchSpot.
+struct PatchApart { packed_float3 p; float share; packed_float3 rest; };
 
 // A place that a lamp shines on, as a small lamp itself. `front` is its light along the normal, for white surfaces over pi, and `back` that
 // on its other side. `size2` is the square of its radius.
@@ -387,7 +388,8 @@ struct List { uint count, groups, one, also_one; };
 
 // A first hit whose light is not known yet. `n` is on the side that gets the light, which PENDING_BEHIND says is the far one.
 #define PENDING_BEHIND 32u
-struct Pending { packed_float3 p; uint n; uint white; uint flags; uint sunny; uint rng; };
+// The high byte of white holds the flags, leaving a word for the pixel.
+struct Pending { packed_float3 p; uint n; uint white; uint pixel; uint sunny; uint rng; };
 // Where light enters skin that leaves it at a pixel, and how much of each color does.
 struct Entrance { packed_float3 p; uint n; uint weight; };
 // What a new path's ray met: PATH_SKY and `p` is the ray's direction, or PATH_EXISTS and `p` is on that triangle, or no flags

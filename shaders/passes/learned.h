@@ -36,7 +36,7 @@ float4 network_light(FRAME, uint2 px) {
 
 float3 put_together(FRAME, uint2 px, float4 light) {
     float3 c = tex_read(F.base, px).rgb + network_sun(F, px) * light.a + light.rgb * light_color(F, px);
-    float4 fog = tex_read(F.overlay, px);
+    float4 fog = overlay_at(F, px);
     return clamp(finite_or_zero(c * (1.0f - fog.a) + fog.rgb), float3(0.0f), float3(60000.0f));
 }
 

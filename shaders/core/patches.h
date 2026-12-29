@@ -80,7 +80,7 @@ uint patch_claim(FRAME, float3 p, float3 ng, int level) {
     uint found = atomic_claim(F.patch_keys[at], before, k.key);
     if (found != before) return found == k.key ? at : NO_HIT;
     F.patches[at].count = 0u;
-    if (has_apart_tables(F)) F.patch_spots[at].count = F.patches_apart[at].count = 0u;
+    if (has_apart_tables(F)) F.patch_spots[at].count = 0u;
     return at;
 }
 // The middle of a cell on the plane of a surface in it, or the point `p` of the surface where something is in between.

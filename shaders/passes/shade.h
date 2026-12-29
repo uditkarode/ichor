@@ -183,7 +183,7 @@ float3 light_given_off(FRAME, uint2 px, float3 image) {
     float3 light = min(tex_read(F.base_both, px).rgb + image, float3(60000.0f)), more = float3(0.0f);
     float most = LAMP_SHOWN / max(F.state[0].exposure, 1e-9f), bright = max3(light);
     if (bright > most) {
-        more = light * ((1.0f - most / bright) * min(LAMP_GLOWS / LAMP_SHOWN * most / bright, 1.0f) * (1.0f - tex_read(F.overlay, px).a));
+        more = light * ((1.0f - most / bright) * min(LAMP_GLOWS / LAMP_SHOWN * most / bright, 1.0f) * (1.0f - overlay_at(F, px).a));
         light *= most / bright;
         tex_write(F.base_both, px, float4(light, 1.0f));
     }
@@ -362,7 +362,7 @@ KERNEL_HOLES(shade) {
     if (F.steady_light != 0u && F.denoiser != DENOISER_METALFX) {
         if (F.denoiser == DENOISER_DLSS && luminance(image) > 0.5f * luminance(color)) tex_write(F.motion_lit_out, px, float4(tex_read(F.shine_motion, px).xy, 0.0f, 0.0f));
         // What enlarges the picture gets it with the fog in front.
-        float4 fog = tex_read(F.overlay, px);
+        float4 fog = overlay_at(F, px);
         color = color * (1.0f - fog.a) + fog.rgb;
     } else if (F.denoiser == DENOISER_OWN) {
         float3 through = unpack_color(F.through[at]).rgb;

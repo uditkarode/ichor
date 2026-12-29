@@ -6,7 +6,7 @@
 KERNEL(note_input) {
     uint at = pixel_index(F, px), to = at * NOTE_WORDS;
     Pixel x = F.pixels[at];
-    float4 base = tex_read(F.base, px), fog = tex_read(F.overlay, px);
+    float4 base = tex_read(F.base, px), fog = overlay_at(F, px);
     float4 light = float4(0.0f), sun = float4(0.0f);
     // In steady light the old path held just the strongest lamp in p, with a zero tag.
     Path way;

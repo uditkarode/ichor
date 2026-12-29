@@ -72,7 +72,7 @@ KERNEL(show_view) {
 KERNEL(add_input) {
     uint2 at = min(uint2((float2(px) + 0.5f) / F.size_out * F.size), uint2(F.size) - 1u);
     float4 before = F.sample_index == 0u ? float4(0.0f) : tex_read(F.accumulated, px);
-    float4 fog = tex_read(F.overlay, at);
+    float4 fog = overlay_at(F, at);
     float3 now = push.a == 1u ? tex_read(F.linear, px).rgb : input_light(F, at) * (1.0f - fog.a) + fog.rgb;
     tex_write(F.accumulated, px, before + float4(now + tex_read(F.glare, at).rgb, 1.0f));
 }

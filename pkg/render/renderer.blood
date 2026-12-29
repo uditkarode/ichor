@@ -27,6 +27,10 @@ pub struct Settings {
 /// Steady light is already filtered by the time shade writes color. Only enlarge runs then.
 fn Settings.filters_paths(s: Settings) -> bool { s.own_denoiser && (!s.steady || s.learned) }
 
+/// In paths DLSS sees just the lamps in shine, moving with their surface.
+/// MetalFX and steady lighting can follow a separate reflection there.
+priv fn Settings.dlss_paths(s: Settings) -> bool { !s.own_denoiser && !s.steady && s.upscaler == .Dlss }
+
 priv fn Settings.spots(s: Settings) -> u32 { if s.low { SPOTS_LOW } else { SPOTS } }
 
 /// The look of the scene, free to change between frames. Light is in units of 1000 lux and 1000 candela per square meter.
@@ -188,24 +192,21 @@ priv const LIST_BYTES: u64 = 16
 priv const LAMP_TOTAL_BYTES: u64 = 24
 
 /// The glass and first reflection lists fill one slot from opposite ends.
-/// Paths also keep a ray list and a list for temporal reuse. Only an
-/// external denoiser needs the 20-byte Tint after sharing.
+/// Temporal reuse takes that slot after the first reflections. Paths
+/// have one more list for tracing. MetalFX still reads the old surface
+/// during shade, so the lists give way to the 20-byte Tint there.
 priv fn listed_bytes(set: Settings, layers: bool) -> u64 {
     if set.steady { return if layers { 8 } else { 4 } }
-    if !set.own_denoiser { return 20 }
-    if layers { 16 } else { 12 }
+    if !set.own_denoiser && set.upscaler != .Dlss { return 20 }
+    if layers { 12 } else { 8 }
 }
 
 priv fn path_bytes(steady: bool) -> u64 { if steady { LAMP_TOTAL_BYTES } else { PATH_BYTES } }
 
 /// A second Pane can use the new path reservoir before find_lamps.
-/// Glass and water also need the triangle of each image that aims at lamps.
 priv const PANE_BYTES: u64 = 32
-priv const PANE_HIT_BYTES: u64 = 16
 priv fn pane_bytes(world: World, steady: bool) -> u64 {
-    let images: u64 = if steady && world.layers { 2 } else { 1 }
-    let hits: u64 = if steady && world.transparent { 1 } else { 0 }
-    PANE_BYTES * images + PANE_HIT_BYTES * hits
+    if steady && world.layers { 2 * PANE_BYTES } else { PANE_BYTES }
 }
 /// Words that a frame writes down for each traced pixel, and for each pixel of the picture. As in `shaders/passes/record.h`.
 priv const NOTE_WORDS: u64 = 16
@@ -246,7 +247,8 @@ priv const FOG_CELLS: (u32, u32, u32) = (160, 90, 64)
 /// Depth slices which reuse a camera direction in keep_fog.
 priv const FOG_LAYERS: u32 = 8
 priv const FOG_COLUMNS: u64 = FOG_CELLS.0.to_u64() * FOG_CELLS.1.to_u64()
-priv const FOG_WORDS: u64 = FOG_COLUMNS * FOG_CELLS.2.to_u64() * 4
+priv const FOG_VOXELS: u64 = FOG_COLUMNS * FOG_CELLS.2.to_u64()
+priv const FOG_WORDS: u64 = FOG_VOXELS * 4
 /// Seconds.
 priv const RAIN_CLOCK: f64 = 64.0
 /// Boxes of rain in front of the camera, each twice as large as the one before: their sides in meters, and the smallest and
@@ -296,6 +298,8 @@ priv struct Store {
     fog_known: bool = false
     settled: ichor.gpu.Texture
     overlay: ichor.gpu.Texture
+    /// Whether the last picture has fog or smoke, also for the debug views.
+    covered: bool = false
     bloom: Vec<ichor.gpu.Texture>
     bloom_handles: ichor.gpu.Buffer
     exposure: ichor.gpu.Texture
@@ -648,7 +652,11 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     // The last frame's paths live up to reuse_before. merge_paths then
     // replaces them, reading only the candidates in paths_shared.
     b.buffer("Path", "paths", s.paths[0])
-    b.buffer("Path", "paths_shared", s.paths[1])
+    // Open Image Denoise gets four pictures of 8 bytes per traced pixel
+    // in give_light, after merge_paths has finished with the 32-byte Path.
+    // The active cleaner follows the traced size, including on resize.
+    let candidates = if set.oidn { s.cleaned } else { s.paths[1] }
+    b.buffer("Path", "paths_shared", candidates)
     b.buffer("LampTotals", "lamp_totals", s.paths[0])
     // Two Aims (12 bytes each) fit in a Pixel. Both reflections
     // finish before send_paths writes Met.
@@ -672,18 +680,19 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     // surfaces. Pending lives between the pane and spatial sharing passes.
     b.buffer("Met", "met", s.surfaces[now])
     b.buffer("Pending", "pending", s.panes)
-    // merge_paths follows the last list reader (look_shared).
-    b.buffer("Tint", "tints", s.listed)
+    // For DLSS in paths, reuse_before is the last reader of the previous
+    // surfaces. MetalFX uses the lists after look_shared instead.
+    b.buffer("Tint", "tints", if set.dlss_paths() { s.surfaces[1 - now] } else { s.listed })
     b.buffer("Pane", "panes", s.panes)
     // In paths, both images finish before find_lamps and send_paths
     // begin to use paths_shared. The first image remains in panes.
     let other = if set.steady && w.layers { capacity * PANE_BYTES } else { 0 }
-    b.buffer_from("Pane", "other_panes", if set.steady { s.panes } else { s.paths[1] }, other)
+    b.buffer_from("Pane", "other_panes", if set.steady { s.panes } else { candidates }, other)
     b.uint("pane_hits_saved", if w.transparent { 1 } else { 0 })
-    // Both 16-byte triangle hits fit in a Pixel. In paths both images
-    // finish before send_paths replaces them with Met. Steady light
-    // keeps the first triangle next to the images to blur the reflection.
-    b.buffer_from("PaneHit", "pane_hits", if set.steady { s.panes } else { s.surfaces[now] }, if set.steady && w.transparent { capacity * PANE_BYTES + other } else { 0 })
+    // In paths both 16-byte triangle hits fit in a Pixel until send_paths.
+    // In steady light only the first reflection needs a triangle, and
+    // trace_lamps can replace it with the two colors once that image is done.
+    b.buffer("PaneHit", "pane_hits", if set.steady { s.paths[0] } else { s.surfaces[now] })
     // In paths the last Pane reader is reflect_panes or cache_trace. Each
     // 32-byte Pane has room for Sharing (24) and the ID written by merge_paths.
     b.buffer("Sharing", "shifts", s.panes)
@@ -759,7 +768,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.texture("shine", s.shine)
     b.image("shine_out", s.shine)
     b.read_write("shine_both", s.shine)
-    b.texture("shine_motion", s.shine_motion)
+    b.texture("shine_motion", if set.dlss_paths() { s.motion } else { s.shine_motion })
     b.image("shine_motion_out", s.shine_motion)
     let (picture, previous, mirror) = picture_slots(set.own_denoiser, m.frame)
     b.texture("mirrored_before", s.linear[picture])
@@ -782,11 +791,16 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.volume_out("fog_whole_out", s.fog[1 - now])
     // In steady light keep_fog and patch_resolve each leave the sums
     // empty for the other. Column depths live through sum_fog.
-    b.buffer("FogSum", "fog_sums", if set.steady { s.lamplight.patch_sums } else { s.fog_sums })
+    let fog = if set.steady { s.lamplight.patch_sums } else { s.fog_sums }
+    // Adjacent cells have adjacent counts. Most of them get no sample
+    // in a frame and keep_fog can leave the three color sums alone.
+    b.buffer("FogSum", "fog_sums", fog)
+    b.buffer_from("uint", "fog_counts", fog, if fog.size > 4 { FOG_VOXELS * 12 } else { 0 })
     b.buffer_from("uint", "fog_ends", s.fog_sums, if !set.steady && s.fog_sums.size > 4 { FOG_WORDS * 4 } else { 0 })
     b.uint("fog_known", if s.fog_known { 1 } else { 0 })
     b.image("settled_out", s.settled)
     b.image("overlay_out", s.overlay)
+    b.uint("covered", if s.covered { 1 } else { 0 })
     b.buffer("Tex", "bloom_levels", s.bloom_handles)
     b.buffer("Image", "bloom_images", s.bloom_handles)
     b.read_write("accumulated", s.accumulated)
@@ -810,7 +824,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.texture("overlay", s.overlay)
     b.read_write("overlay_both", s.overlay)
     s.cleaning.write(mut b, now, set.filters_paths(), s.color)
-    s.lamplight.write(mut b, now, s.color)
+    s.lamplight.write(mut b, now, s.color, s.glare[now], s.overlay)
     b.uint("steady_light", if set.steady { 1 } else { 0 })
     b.uint("spot_count", set.spots())
     b.uint("denoiser", if set.own_denoiser { DENOISER_OWN } else if set.upscaler == .Dlss { DENOISER_DLSS } else { DENOISER_METALFX })
@@ -1008,7 +1022,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         specular: target(dev, width, height, .RGBA8Srgb)?
         specular_distance: target(dev, width, height, .R16F)?
         shine: storage(dev, guide_w, guide_h, .RGBA16F)?
-        shine_motion: storage(dev, guide_w, guide_h, .RG16F)?
+        shine_motion: if set.dlss_paths() { storage(dev, 1, 1, .RG16F)? } else { storage(dev, guide_w, guide_h, .RG16F)? }
         copies: if set.steady { storage(dev, 1, 1, .R8)? } else { target(dev, width, height, .R8)? }
         color: target(dev, width, height, .RGBA16F)?
         sun_far: if set.filters_paths() { storage(dev, 1, 1, .R16F)? } else { target(dev, width, height, .R16F)? }
@@ -1016,7 +1030,8 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         fog: [volume(dev, (1, 1, 2))?, volume(dev, (1, 1, 2))?]
         fog_sums: ichor.gpu.Gpu.new_buffer(dev, 4, .Scratch)?
         settled: if set.upscaler == .MetalFx { storage(dev, guide_w, guide_h, .R8)? } else { storage(dev, 1, 1, .R8)? }
-        overlay: target(dev, width, height, .RGBA16F)?
+        // Steady light also uses the overlay until hold_light.
+        overlay: if set.steady { target(dev, width, height, .RGBA16F)? } else { target(dev, guide_w, guide_h, .RGBA16F)? }
         bloom
         bloom_handles: upload(dev, bloom_handles)?
         accumulated: storage(dev, 1, 1, .RGBA32F)?
@@ -1042,7 +1057,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         histogram: ichor.gpu.Gpu.new_buffer(dev, EXPOSURE_BINS.to_u64() * 4, .Shared)?
         pixels: ichor.gpu.Gpu.new_buffer(dev, for_paths * PIXEL_BYTES, .Scratch)?
         surfaces: [ichor.gpu.Gpu.new_buffer(dev, n * PIXEL_BYTES, .Private)?, ichor.gpu.Gpu.new_buffer(dev, n * PIXEL_BYTES, .Private)?]
-        paths: [ichor.gpu.Gpu.new_buffer(dev, n * path_bytes(set.steady), .Private)?, ichor.gpu.Gpu.new_buffer(dev, for_paths * PATH_BYTES, .Scratch)?]
+        paths: [ichor.gpu.Gpu.new_buffer(dev, n * path_bytes(set.steady), .Private)?, if set.oidn { ichor.gpu.Buffer {} } else { ichor.gpu.Gpu.new_buffer(dev, for_paths * PATH_BYTES, .Scratch)? }]
         through: ichor.gpu.Gpu.new_buffer(dev, n * 4, .Scratch)?
         entries: ichor.gpu.Buffer {}
         lists: ichor.gpu.Gpu.new_buffer(dev, LISTS * LIST_BYTES, .Private)?
@@ -1076,7 +1091,7 @@ priv fn Store.make_room(mut s: Store, dev: ichor.gpu.Device, set: Settings, worl
     remake(dev, mut s.paths[0], n * path_bytes(steady), .Private)?
     if !steady {
         remake(dev, mut s.pixels, n * PIXEL_BYTES, .Scratch)?
-        remake(dev, mut s.paths[1], n * PATH_BYTES, .Scratch)?
+        if !set.oidn { remake(dev, mut s.paths[1], n * PATH_BYTES, .Scratch)? }
     }
     remake(dev, mut s.through, n * 4, .Scratch)?
     remake(dev, mut s.seen, n * SEEN_BYTES, .Scratch)?
@@ -1107,7 +1122,7 @@ priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, set: Settings, width: 
     if !set.own_denoiser {
         s.motion_lit = again(dev, s.motion_lit, width, height)?
         s.shine = again(dev, s.shine, width, height)?
-        s.shine_motion = again(dev, s.shine_motion, width, height)?
+        if !set.dlss_paths() { s.shine_motion = again(dev, s.shine_motion, width, height)? }
         if set.upscaler == .MetalFx {
             for i in 0..2 { s.calm[i] = again(dev, s.calm[i], width, height)? }
             s.settled = again(dev, s.settled, width, height)?
@@ -1123,7 +1138,9 @@ priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, set: Settings, width: 
     if !set.steady { s.copies = retarget(dev, s.copies, width, height)? }
     s.color = retarget(dev, s.color, width, height)?
     if !set.filters_paths() { s.sun_far = retarget(dev, s.sun_far, width, height)? }
-    s.overlay = retarget(dev, s.overlay, width, height)?
+    if set.steady || !set.own_denoiser || s.overlay.width > 1 || s.overlay.height > 1 {
+        s.overlay = retarget(dev, s.overlay, width, height)?
+    }
     if set.steady { s.lamplight.resize(dev, width, height)? }
     if set.filters_paths() {
         s.cleaning.resize(dev, set.steady, width, height)?
@@ -1394,12 +1411,13 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } f
     let shape = r.store.cloud_shape.width == 1 && (clouds || r.world.plume_count() > 0)
     let bytes = r.settings.width.to_u64() * r.settings.height.to_u64() * 4
     let fog = r.look.fog != 0.0 && r.store.fog_sums.size <= 4
+    let overlay = (r.look.fog != 0.0 || r.world.plume_count() > 0) && (r.store.overlay.width != r.store.color.width || r.store.overlay.height != r.store.color.height)
     let rain = r.look.rain > 0.0 && (r.store.rain_sum.size < bytes || r.store.roofs.width == 1)
     let sparks = r.world.spark_count() > 0 && r.store.sparks_on.size < bytes
     let sum = sums && r.store.accumulated.width != r.settings.width
     let lens = r.look.has_lens() && r.store.blurred.width == 1
     let apart = r.needs_apart()
-    if !clouds && !shape && !fog && !rain && !sparks && !sum && !lens && !apart { return }
+    if !clouds && !shape && !fog && !overlay && !rain && !sparks && !sum && !lens && !apart { return }
     r.land(0)?
     // The main light cache is already live. Start only its new tables empty.
     if apart { remake(r.dev, mut r.store.lamplight.apart, APART_BYTES, .Zeroed)? }
@@ -1414,6 +1432,7 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } f
         r.store.weather = again(r.dev, r.store.weather, 512, 512)?
         r.sky_of = .None
     }
+    if overlay { r.store.overlay = retarget(r.dev, r.store.overlay, r.store.color.width, r.store.color.height)? }
     if fog {
         grow_volumes(r.dev, mut r.store.fog, FOG_CELLS)?
         if r.settings.steady { remake(r.dev, mut r.store.fog_sums, FOG_COLUMNS * 4, .Scratch)? }
@@ -1956,6 +1975,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.world.settle_wind(mut bending, r.camera, aspect, street_wind(r.look), street_way(r.blown), r.time.to_f32(), seconds == 0.0)
     r.world.settle_land(r.camera.eye, seconds)
     r.world.make_room(r.dev)?
+    r.store.covered = !r.settings.own_denoiser || r.look.fog != 0.0 || r.world.plume_count() > 0
     let w = r.start(seconds, true)?
     r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)
     r.place_copies(w)
@@ -1973,7 +1993,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     let lights: Vec<Task> = []
     if r.world.glass { lights.push(task_list("look_through_glass", LIST_GLASS)) }
     if steady {
-        lights.push(task("trace_lamps", width, height))
+        if !r.world.transparent { lights.push(task("trace_lamps", width, height)) }
         // Read the old patches before patch_trace can evict them. Glass and
         // reflections write disjoint pixels and can run together.
         lights.push(task_list("reflect_panes", LIST_PANES))
@@ -2026,35 +2046,43 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     let rest = task_list("reflect_panes", LIST_REST)
     let thrown = r.look.sun_height > DUSK && r.world.pane_ways.len() > 0
     if steady {
+        if r.world.transparent { lamps.push(task("trace_lamps", width, height)) }
         if thrown { lamps.push(task("catch_thrown_sun", width, height)) }
         if r.world.layers { finds.push(move rest) }
     } else {
-        let next: Vec<Task> = [task_list("reflect_panes", LIST_PANES)]
-        if past {
-            // Glass has consumed the distance of the first hit.
-            next.push(task("pick_before", width, height))
-            lamps.push(size_lists([LIST_LOOK]))
+        groups.push([task_list("reflect_panes", LIST_PANES)])
+        // The temporal list takes the first image list's slot. Check
+        // changed light before cache_trace can add new cells.
+        if past || thrown {
+            let next: Vec<Task> = []
+            if past { next.push(task("pick_before", width, height)) }
+            if thrown { next.push(task("catch_thrown_sun", width, height)) }
+            groups.push(move next)
         }
-        groups.push(move next)
-        if thrown { groups.push([task("catch_thrown_sun", width, height)]) }
         if r.world.layers { lamps.push(move rest) }
     }
     groups.push(move lamps)
     groups.push(move finds)
     if steady {
+        groups.push([task("keep_light", width, height), task("patch_resolve", PATCHES, 1)])
+        groups.push([task("hold_light", width, height)])
+    } else { groups.push([task_list("find_paths", LIST_PATHS)]) }
+    // Overlay stores the difference of the two histories up to hold_light.
+    // Fog comes first, then smoke. Both can overlap the blur.
+    let cover: Vec<Task> = [if steady { task("blur_first", width, height) } else { size_lists([LIST_EXPLORE, LIST_LOOK]) }]
+    if r.store.covered { cover.push(task("cover_fog", width, height)) }
+    groups.push(move cover)
+    if steady {
+        let next: Vec<Task> = [task_with("blur_a", 2, width, height)]
+        if plumes > 0 { next.push(task("draw_plumes", width, height)) }
         groups.append_move([
-            [task("keep_light", width, height), task("patch_resolve", PATCHES, 1), task("cover_fog", width, height)]
-            if plumes > 0 { [task("hold_light", width, height), task("draw_plumes", width, height)] } else { [task("hold_light", width, height)] }
-            [task("blur_first", width, height)]
-            [task_with("blur_a", 2, width, height)]
+            move next
             [task_with("blur_b", 4, width, height)]
             [task_with("blur_a", 8, width, height)]
             [task_with("blur_b", 16, width, height)]
             [task("shade", width, height)]
         ])
     } else {
-        groups.push([task_list("find_paths", LIST_PATHS)])
-        groups.push([size_lists([LIST_EXPLORE]), task("cover_fog", width, height)])
         groups.push([task_list("explore_paths", LIST_EXPLORE)])
         if past || plumes > 0 {
             let look: Vec<Task> = []
@@ -2676,6 +2704,32 @@ pub fn Renderer.present_frame(r: Renderer, w: ichor.gpu.Window, hold: f64) -> u6
     r.made.to_u64() + 1
 }
 
+test "DLSS reuses the old surfaces and Open Image Denoise lends the space for candidate paths" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        let world = World.load(dev, ichor.scene.Scene.new(), 64, "shaders")?
+        for oidn in [false, true] {
+            let set = Settings { width: 258, height: 146, upscaler: .Dlss, oidn }
+            let s = new_store(dev, set, "shaders", 258, 146)?
+            for n in [258u64 * 146, 130 * 74] {
+                s.make_room(dev, set, world, n)?
+                assert s.paths[0].size == n * PATH_BYTES
+                assert s.paths[1].size == (if oidn { 0 } else { n * PATH_BYTES })
+                assert s.listed.size == n * 8 && listed_bytes(set, true) == 12
+                assert s.surfaces[0].size >= n * 20
+                assert s.shine_motion.width == 1 && s.motion.width > 1
+                s.resize(dev, set, 130, 74)?
+                assert s.shine_motion.width == 1 && s.motion.width == 130
+            }
+        }
+        assert listed_bytes(Settings { upscaler: .MetalFx }, false) == 20
+        let steady = Settings { upscaler: .Dlss, steady: true }
+        let metal = Settings { upscaler: .MetalFx }
+        assert !steady.dlss_paths() && !metal.dlss_paths()
+    }
+}
+
 test "tracing reuses scratch only after its last reader, also after resizing" {
     provide { ichor.gpu.NoCard, std.sys.Host } {
         let dev = ichor.gpu.Gpu.open(Set.new(), "")?
@@ -2709,7 +2763,7 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                 assert s.panes.size == n * 32
                 assert s.cells.size == CACHE_CELLS.to_u64() * 32 && s.sums.size == s.cells.size
                 assert s.lamplight.apart.size == 4
-                assert s.listed.size == n * (if steady { 4 } else { 12 })
+                assert s.listed.size == n * (if steady { 4 } else { 8 })
                 assert s.caustics.size == 4 && s.caustic_sums.size == 4
                 assert !r.steps.contains("look_through_glass")
                 assert s.cleaning.light[0].width == (if steady { 1 } else { r.input_width })
@@ -2718,12 +2772,12 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                 assert s.sun_far.width == (if steady { r.input_width } else { 1 })
                 assert s.linear[2].width == 1 && s.blurred.width == 1 && !r.steps.contains("find_focus")
                 let kernels: Vec<str> = [x.clone() for x in PATH_KERNELS]
-                let order: Vec<str> = [x.clone() for x in r.steps if kernels.contains(x) || x == "size_list" || x == "reflect_panes" || x == "trace_lamps" || x == "shade"]
+                let order: Vec<str> = [x.clone() for x in r.steps if kernels.contains(x) || x == "size_list" || x == "reflect_panes" || x == "trace_lamps" || x == "shade" || (!steady && x == "cache_trace")]
                 if steady {
                     assert order == ["size_list", "trace_lamps", "reflect_panes", "shade"]
                 } else {
                     assert order == [
-                        "size_list", "reflect_panes", "pick_before", "size_list", "send_paths",
+                        "size_list", "reflect_panes", "pick_before", "cache_trace", "send_paths",
                         "find_paths", "size_list", "explore_paths",
                         "look_before", "reuse_before", "share_paths", "size_list", "look_shared",
                         "merge_paths", "shade", "count_copies"
@@ -2733,6 +2787,15 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
             let _ = r.draw(0.016)?
             assert r.store.fog[0].width == 1 && r.store.fog_sums.size == 4 && !r.steps.contains("keep_fog")
             assert r.store.rain_light[1].width == 1 && r.store.roofs.width == 1
+            assert r.store.overlay.width == (if steady { r.store.color.width } else { 1 }) && !r.steps.contains("cover_fog")
+            r.world.show_glowing([], [Plume { id: 1, kind: .Smoke, at: math.Vec3.ZERO, size: 1.0, rise: 1.0, since: 0.3, lasts: 1.0 }])
+            let _ = r.draw(0.016)?
+            assert r.store.overlay.width == r.store.color.width && r.steps.contains("cover_fog") && r.steps.contains("draw_plumes")
+            if steady {
+                let used: Vec<str> = [x.clone() for x in r.steps if x == "keep_light" || x == "hold_light" || x == "cover_fog" || x == "draw_plumes" || x == "blur_b" || x == "shade"]
+                assert used == ["keep_light", "hold_light", "cover_fog", "draw_plumes", "blur_b", "blur_b", "shade"]
+            }
+            r.world.show_glowing([], [])
             r.look.fog = 0.005
             let _ = r.draw(0.016)?
             assert r.store.fog[1].width == 160 && r.steps.contains("find_fog") && r.steps.contains("keep_fog")
@@ -2743,7 +2806,7 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
             } else { assert r.store.fog_sums.size == (FOG_WORDS + FOG_COLUMNS) * 4 }
             r.look.fog = 0.0
             let _ = r.draw(0.016)?
-            assert !r.steps.contains("find_fog") && r.steps.contains("keep_fog") && !r.steps.contains("sum_fog")
+            assert !r.steps.contains("find_fog") && r.steps.contains("keep_fog") && !r.steps.contains("sum_fog") && !r.steps.contains("cover_fog")
             r.look.rain = 0.3
             let _ = r.draw(0.016)?
             assert r.store.rain_light[1].width == 64 && r.store.roofs.width == ROOF_SIDE
@@ -2774,15 +2837,19 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                 assert r.store.lamplight.apart.size == 4
                 let images: u64 = if flags == 0 { 1 } else { 2 }
                 assert r.store.entries.size == (if person { r.store.surfaces[0].size / PIXEL_BYTES * 20 } else { 20 })
-                let pane_size = if !steady { 32 } else if steady && !person && flags != 0 { 80 } else { images * 32 }
+                let pane_size = if steady { images * 32 } else { 32 }
                 assert r.store.panes.size == r.store.surfaces[0].size / PIXEL_BYTES * pane_size
                 assert r.resize(1.0)? is .None
                 assert r.store.entries.size == (if person { 258 * 146 * 20 } else { 20 })
                 assert r.store.panes.size == 258 * 146 * pane_size
-                assert r.store.listed.size == 258 * 146 * (if steady { images * 4 } else { 8 + images * 4 })
+                assert r.store.listed.size == 258 * 146 * (if steady { images * 4 } else { 4 + images * 4 })
                 let _ = r.draw(0.016)?
                 assert r.steps.contains("look_through_glass") == (flags == ichor.scene.MATERIAL_GLASS)
                 assert [x.clone() for x in r.steps if x == "reflect_panes"].len() == images
+                if steady && r.world.transparent {
+                    let reads: Vec<str> = [x.clone() for x in r.steps if x == "reflect_panes" || x == "trace_lamps"]
+                    assert reads == ["reflect_panes", "trace_lamps", "reflect_panes"]
+                }
             }
             r.start_over()?
             assert r.frame == first_frame && r.steps.contains("clear_patches") == steady
