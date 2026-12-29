@@ -124,8 +124,8 @@ pub struct World {
     land: Option<LandShown> = .None
     /// Sparks, fire and smoke.
     glowing: Glowing
-    /// Where the structures that bend are fitted or built anew, one level per figure.
-    room: ichor.gpu.Buffer
+    /// Temporary bytes to fit or build the structures that bend, one level per figure.
+    bending_bytes: u64
 }
 
 /// One level of detail of a figure: its movers, those that move as one piece with their bone, its vertices among all that
@@ -1089,7 +1089,6 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         extra = std.num.max(extra, more)
     }
     ichor.gpu.Gpu.free_buffer(dev, transform_buffer)
-    let room = ichor.gpu.Gpu.new_buffer(dev, std.num.max(16, refit + extra), .Private)?
 
     let placements: Vec<u32> = []
     for g in 0..kinds.len() {
@@ -1193,7 +1192,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         edges: (edges.x, edges.z, 1.0 / (edges.step * ichor.scene.EDGES_SIDE.to_f32()))
         edges_texture
         kept: move kept
-        room
+        bending_bytes: refit + extra
     }
     w.plant()
     w
