@@ -9,14 +9,14 @@ LMBR_0000011_blue_wood                          is=plain   like=wood
 LMBR_0000014_concrete_plaster_grey_01           is=wall    like=plaster
 LMBR_0000015_concrete_smooth_03                 is=wall    like=stone
 LMBR_0000017_concrete_grooved_02                is=wall    like=stone
-LMBR_0000019_glass_dirty_01                     is=glass   like=glass
+LMBR_0000019_glass_dirty_01                     is=pane    like=glass
 LMBR_000001a_wood_painted_green_01              is=paint   like=wood
 LMBR_000001b_roofing_shingle_grey_01            is=plain   like=stone
 LMBR_000001c_metal_grain_01                     is=plain   like=metal
 LMBR_000001d_wood_brown_01                      is=wood    like=wood    varnish=0.07
-LMBR_000001e_forge_windows_01                   is=plain   like=glass
+LMBR_000001e_forge_windows_01                   is=pane    like=glass
 LMBR_000001f_concrete_smooth_02                 is=wall    like=stone
-LMBR_0000020_glass_clean_01                     is=glass   like=glass
+LMBR_0000020_glass_clean_01                     is=pane    like=glass
 LMBR_0000021_metal_clean_01                     is=plain   like=metal
 LMBR_0000022_brick_small_red_01                 is=wall    like=brick
 LMBR_0000023_brick_large_white_01               is=wall    like=brick
@@ -30,11 +30,11 @@ LMBR_000002b_awning_fabric_cian                 is=awning  like=fabric
 LMBR_000002c_awning_beams_10                    is=plain   like=wood
 LMBR_000002d_wood_painted_red_01                is=paint   like=wood
 LMBR_000002f_bronze_01                          is=plain   like=metal
-LMBR_0000030_doors                              is=plain   like=wood    varnish=0.07
+LMBR_0000030_doors                              is=door    like=wood    varnish=0.07
 LMBR_0000033_awning_fabric_red                  is=awning  like=fabric
 LMBR_0000034_wood_painted_red_bright            is=paint   like=wood
 LMBR_0000035_books_covers                       is=plain   like=wood
-LMBR_0000036_frosted_glass                      is=plain   like=glass
+LMBR_0000036_frosted_glass                      is=pane    like=glass
 LMBR_0000037_edge_decals                        is=wall    like=stone
 LMBR_0000038_room_interior                      is=plain   like=plaster
 LMBR_0000039_roofing_shingle_03                 is=plain   like=stone
@@ -55,7 +55,7 @@ LMBR_000004c_Concrete_Grooved_02                is=wall    like=stone
 LMBR_000004d_Roofing_Shingle_03                 is=plain   like=stone
 LMBR_000004e_Wood_painted_02                    is=paint   like=wood
 LMBR_000004f_Wiindows_Curtains_01               is=curtain like=fabric
-LMBR_0000050_Glass_Dirty_01                     is=glass   like=glass
+LMBR_0000050_Glass_Dirty_01                     is=pane    like=glass
 LMBR_0000054_Trim_Cornice                       is=wall    like=stone
 LMBR_0000055_Wood_Painted_Flat_Grey_01          is=paint   like=wood
 LMBR_0000056_Roofing_Shingle_01                 is=plain   like=stone
@@ -68,10 +68,10 @@ LMBR_0000063_Plastic_01                         is=plain   like=plastic
 LMBR_0000066_wood_painted_02                    is=paint   like=wood
 LMBR_0000069_glass_focus                        is=glass   like=glass
 LMBR_000006b_bulb_light                         is=plain   like=glass
-LMBR_000006c_bistro_main_door                   is=plain   like=wood    varnish=0.07
+LMBR_000006c_bistro_main_door                   is=door    like=wood    varnish=0.07
 LMBR_000006d_concrete_a                         is=wall    like=stone
-LMBR_000006e_Glass_Exterior                     is=glass   like=glass
-LMBR_000006f_Glass_Interior                     is=glass   like=glass
+LMBR_000006e_Glass_Exterior                     is=pane    like=glass
+LMBR_000006f_Glass_Interior                     is=pane    like=glass
 LMBR_0000070_concrete_grooved                   is=wall    like=stone
 LMBR_0000071_wood_painted_03                    is=paint   like=wood
 LMBR_0000072_Painted_wood                       is=paint   like=wood
@@ -165,17 +165,17 @@ LMBR_0000157_mesh                               is=plain   like=glass
 LMBR_0000158_Metal_Bronze_01                    is=plain   like=metal
 LMBR_0000159_Light_Bulb                         is=plain   like=glass
 LMBR_000015d_scarf                              is=plain   like=fabric
-LMBR_0000160_Pavement_Cobblestone_01            is=ground  like=stone
-LMBR_0000161_Pavement_Brick_01                  is=ground  like=brick
-LMBR_0000162_Paris_Curbstones_01                is=ground  like=stone
-LMBR_0000163_Cobblestone_02_Wet                 is=ground  like=stone
+LMBR_0000160_Pavement_Cobblestone_01            is=road    like=stone
+LMBR_0000161_Pavement_Brick_01                  is=sidewalk like=brick
+LMBR_0000162_Paris_Curbstones_01                is=curb    like=stone
+LMBR_0000163_Cobblestone_02_Wet                 is=road    like=stone
 LMBR_0000165_Ground_Wet_01                      is=ground  like=grass
-LMBR_0000167_Manhole_Cover                      is=ground  like=metal
-LMBR_0000168_Cobblestone_Wet_Leaves             is=ground  like=stone
-LMBR_000016a_Cobble_01_Leaves                   is=ground  like=stone
-LMBR_000016b_Cobblestone_Big_01                 is=ground  like=stone
-LMBR_000016c_Cobblestone_Small_01               is=ground  like=stone
-LMBR_000016d_Pavement_Cobblestone_03            is=ground  like=stone
+LMBR_0000167_Manhole_Cover                      is=road    like=metal
+LMBR_0000168_Cobblestone_Wet_Leaves             is=road    like=stone
+LMBR_000016a_Cobble_01_Leaves                   is=road    like=stone
+LMBR_000016b_Cobblestone_Big_01                 is=sidewalk like=stone
+LMBR_000016c_Cobblestone_Small_01               is=sidewalk like=stone
+LMBR_000016d_Pavement_Cobblestone_03            is=sidewalk like=stone
 LMBR_000016e_bricks_red_small                   is=wall    like=brick
 LMBR_000016f_concrete                           is=wall    like=stone
 LMBR_0000172_Paris_Streetpivot                  is=plain   like=metal
