@@ -641,7 +641,10 @@ float3 steady_light(FRAME, uint2 px, Pixel x, float3 v) {
     Brdf m = pixel_brdf(F, x, v);
     bool hair = (flags & MATERIAL_HAIR) != 0u, moves = (flags & PIXEL_MOVED) != 0u;
     if (hair) n = ng;
-    float3 to = reflect(-v, n);
+    // Most of what a rough surface mirrors comes from between the way of a mirror and its normal: Lagarde and de Rousiers 2014, "Moving
+    // Frostbite to Physically Based Rendering".
+    float alpha = sq(f0.a);
+    float3 to = normalize(mix(n, reflect(-v, n), (1.0f - alpha) * (sqrt(1.0f - alpha) + alpha)));
     Bounced b = bounced_at(F, x.p, ng, n, to, f0.a, moves);
     // Light that comes from the corner itself makes up for some of what it keeps away.
     float corner = clamp((lit.a + 0.3f) / (b.open + 0.3f), 0.0f, 1.3f);

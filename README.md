@@ -71,11 +71,11 @@ You need a C++ compiler and the Vulkan headers for this.
 
 DLSS 5 changes each finished picture so that skin, cloth and light look more real. It needs driver 615 or newer. NVIDIA only made it for Windows, so on Linux Ichor runs it with [Proton](https://github.com/GloriousEggroll/proton-ge-custom). This starts by itself, but `DISPLAY` must be set on your desktop. Use `dlss5=0.5` to make the effect half as strong, or `dlss5=0` to turn it off. In a game, you can also turn it off in the graphics settings. There you can turn on frame generation too, which makes an extra picture between every two drawn ones. If you leave it on automatic, a game uses it when it draws fewer than 60 pictures per second.
 
-With the command above, one frame of the café takes 28 ms on an RTX 5070. Open Image Denoise is 6 ms of that, and DLSS 5 is 8.5 ms.
+With the command above, one frame of the café takes 30 ms on an RTX 5070. Open Image Denoise is 6 ms of that, and DLSS 5 is 5.6 ms.
 
 Pick the settings that fit your screen:
 
-- **60 Hz:** use `upscale=1.5 between=1`. Ichor draws 30 frames per second, and DLSS adds one extra frame between every two, so you get 60. Without `between=1`, you get 37 frames per second and no extra frames.
+- **60 Hz:** use `upscale=1.5 between=1`. Ichor draws 30 frames per second, and DLSS adds one extra frame between every two, so you get 60. Without `between=1`, you get 33 frames per second and no extra frames.
 - **60 Hz without DLSS 5:** use `dlss5=0 upscale=1.5 budget=15`. Ichor draws 60 frames per second and changes the quality to keep that speed.
 - **120 Hz or more:** use `upscale=2 between=1`. One drawn frame and one extra frame take 22 ms together. RTX 50 cards can add up to 5 extra frames.
 
