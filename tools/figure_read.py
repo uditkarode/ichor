@@ -23,11 +23,12 @@ PICTURES = (".png", ".jpg", ".jpeg", ".webp", ".tga", ".bmp", ".tif", ".tiff", "
 
 
 class Refused(Exception):
-    """Why something can't be done, what would be possible, and an example."""
+    """Why something can't be done, what would be possible, and an example. Where several things are wrong at once, `all` has one
+    of these for each of them, and `file` is the one to change."""
 
-    def __init__(self, why, valid=(), example=""):
+    def __init__(self, why, valid=(), example="", all=(), file=""):
         super().__init__(why)
-        self.why, self.valid, self.example = why, list(valid), example
+        self.why, self.valid, self.example, self.all, self.file = why, list(valid), example, list(all), file
 
 
 class Look:

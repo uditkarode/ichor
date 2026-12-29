@@ -188,6 +188,15 @@ def add_creature(args, game, made, model, source, name):
     return {"ok": True, "name": name, "is": "an animal", "file": str(to / f"{name}.gltf"), **told, **more, "sheet": str(sheet), "use": f'figure: "{name}"', "more": "ichor help animals"}
 
 
+def refusal(e):
+    """The answer that says all that is wrong, and which file to change."""
+    failed = []
+    for r in e.all or [e]:
+        example = r.example or ("" if e.all else EXAMPLE)
+        failed.append({"why": r.why} | ({"valid": [str(v) for v in r.valid]} if r.valid else {}) | ({"example": example} if example else {}))
+    return {"ok": False, "failed": failed} | ({"file": str(e.file)} if e.file else {})
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--from", dest="source", required=True)
@@ -199,11 +208,7 @@ def main():
     try:
         answer = add(p.parse_args())
     except Refused as e:
-        failed = {"why": e.why}
-        if e.valid:
-            failed["valid"] = [str(v) for v in e.valid]
-        failed["example"] = e.example or EXAMPLE
-        answer = {"ok": False, "failed": [failed]}
+        answer = refusal(e)
     print(json.dumps(answer, ensure_ascii=False, separators=(",", ":")))
     sys.exit(0 if answer["ok"] else 1)
 
