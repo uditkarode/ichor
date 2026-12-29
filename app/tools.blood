@@ -58,7 +58,7 @@ pub struct Display {
 }
 
 /// Answers messages until stdin ends.
-pub fn serve_tools(move d: Display) needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, ichor.scene.Fbx, std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, mcp.Error, mcp.stdio.Error } {
+pub fn serve_tools(move d: Display) needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, mcp.Error, mcp.stdio.Error } {
     let all = commands()
     let config = mcp.Session.Config.new("ichor", "0.1.0")
     config.instructions = .Some(if d.game == "" { WELCOME.trim() } else { WELCOME_GAME.trim() })
@@ -148,7 +148,7 @@ priv fn Display.make(d: Display, arguments: str) -> str needs { std.sys.Fs, std.
 }
 
 /// Runs a command about the game.
-priv fn Display.call_game(d: Display, name: str, arguments: str) -> mcp.Tool.Result needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } {
+priv fn Display.call_game(d: Display, name: str, arguments: str) -> mcp.Tool.Result needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } {
     let answer = try {
         if name == "make" { return shown(d.make(if arguments.trim() == "" { "{}" } else { arguments })?) }
         let v = try { std.json.Value.parse(if arguments.trim() == "" { "{}" } else { arguments })? } catch { std.json.Bad { .. } => fail Refused { why: "the arguments are not JSON" } }

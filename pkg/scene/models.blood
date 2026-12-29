@@ -208,11 +208,11 @@ pub fn Scene.add_model(mut s: Scene, name: str, size: math.Vec3, parts: [ModelPa
 /// The largest size in meters that a file can have by itself.
 priv const LARGEST: f32 = 100000.0
 
-/// Makes a model out of a glTF or FBX file, which is turned by degrees around y, clockwise from above, and then gets the size `size`, or keeps its
+/// Makes a model out of a glTF file, which is turned by degrees around y, clockwise from above, and then gets the size `size`, or keeps its
 /// own. `said` is what the game says about its materials.
-pub fn Scene.add_model_file(mut s: Scene, name: str, path: str, size: Option<math.Vec3>, turn: f32, said: [Said]) -> Model needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
+pub fn Scene.add_model_file(mut s: Scene, name: str, path: str, size: Option<math.Vec3>, turn: f32, said: [Said]) -> Model needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let (first, objects, rigs, people, view_) = (s.instances.len(), s.objects.len(), s.rigs.len(), s.people.len(), s.view)
-    let o = open_model(path, said)?
+    let o = open_file(path, said)?
     if o.g.animations.len() > 0 && !o.g.meshes.any(|m| m.primitives.len() > 0) { fail BadFile { path: path.clone(), why: "it has a movement and no meshes. Movements for people are added with: ichor add clip from=FILE game=FOLDER" } }
     s.add_opened(o)
     s.view = view_
@@ -244,7 +244,7 @@ pub fn Scene.add_model_file(mut s: Scene, name: str, path: str, size: Option<mat
 }
 
 /// Makes a model out of a thing in the library in `folder`, or returns nothing where it is not there.
-pub fn Scene.add_library_model(mut s: Scene, name: str, folder: str, size: Option<math.Vec3>) -> Option<Model> needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
+pub fn Scene.add_library_model(mut s: Scene, name: str, folder: str, size: Option<math.Vec3>) -> Option<Model> needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let path = std.path.join(folder, "$name/$name.gltf")
     if !std.sys.Fs.exists(path)? { return .None }
     .Some(s.add_model_file(name, path, size, 0.0, [])?)
@@ -393,7 +393,7 @@ test "movers of models are counted on from those that are there" { provide { std
     assert s.movers().len() == 6
 } }
 
-test "a game says what the materials of a model from a file are made of" { provide { std.sys.MemFs, Fbx } {
+test "a game says what the materials of a model from a file are made of" { provide { std.sys.MemFs } {
     // A triangle whose material is called Coat.
     let triangle = "{\"asset\":{\"version\":\"2.0\"},\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[{\"name\":\"Coat\"}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],\"buffers\":[{\"uri\":\"a.bin\",\"byteLength\":36}]}"
     std.sys.Fs.write("a.gltf", std.bytes.of_str(triangle))?

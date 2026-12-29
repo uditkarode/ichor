@@ -134,8 +134,6 @@ pub struct TextureFile {
     /// The pictures that this one is mixed from, and where each of its four channels comes from. The path is that of the first.
     pub sources: Vec<TextureFile> = []
     pub channels: Vec<Channel> = []
-    /// Whether nobody says if green goes up or down in a picture of directions, so that its pixels have to tell.
-    pub unsure: bool = false
 }
 
 /// A channel of a picture that is mixed from others.

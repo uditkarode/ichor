@@ -17,7 +17,7 @@ priv const LIBRARY: str = "{\"models\":{\"crate\":[0.6,0.5,0.5]},\"figures\":[\"
 priv const GAME: str = "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"yard\" })\n"
 
 /// What `try` says about a game with these files beside game.ts.
-priv fn tried(files: [(str, str)]) -> str needs { ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+priv fn tried(files: [(str, str)]) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
     let all: Vec<(str, str)> = [("game.ts", GAME)]
     for f in files { all.push((f.0.clone(), f.1.clone())) }
     let folders = write_game(all)?
@@ -32,7 +32,7 @@ priv const YARD: str = "import { place, put } from \"ichor\"\nexport default pla
 priv const OPENS: str = "import { test } from \"ichor\"\nexport default test({\n  place: \"yard\",\n  play({ bot, world, expect }) {\n    bot.use(\"box\")\n    expect(world.thing(\"box\").open, \"the box is open\")\n  },\n})\n"
 
 test "a small game passes" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let answer = tried([("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("tests/opens.ts", OPENS)])?
         assert answer.contains("\"ok\":true,\"passed\":1")
         assert answer.contains("reached by a test")
@@ -40,7 +40,7 @@ test "a small game passes" {
 }
 
 test "mistakes are told with their line and with what would fit" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let typo = tried([("kinds/box.ts", BOX.replace("\"crate\"", "\"crat\"")), ("places/yard.ts", YARD)])?
         assert typo.contains("\"at\":\"kinds/box.ts:3\",\"valid\":[\"crate\"")
         let missing = tried([("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("tests/opens.ts", OPENS.replace("bot.use(\"box\")", "bot.use(\"bax\")"))])?
@@ -55,7 +55,7 @@ test "mistakes are told with their line and with what would fit" {
 }
 
 test "a rule that fails and a test that fails tell where" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let rule = tried([("kinds/box.ts", BOX.replace("self.open = true", "const list: string[] = []\n    self.open = list[2]!.length > 0")), ("places/yard.ts", YARD), ("tests/opens.ts", OPENS)])?
         assert rule.contains("the rule box.use failed") && rule.contains("\"at\":\"kinds/box.ts:6\"")
         let fact = tried([("kinds/box.ts", BOX.replace("self.open = true", "self.open = false")), ("places/yard.ts", YARD), ("tests/opens.ts", OPENS)])?
@@ -64,7 +64,7 @@ test "a rule that fails and a test that fails tell where" {
 }
 
 test "what would make two runs differ is refused" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let dice = tried([("kinds/box.ts", BOX.replace("self.open = true", "self.open = Math.random() > 0.5")), ("places/yard.ts", YARD), ("tests/opens.ts", OPENS)])?
         assert dice.contains("Math.random differs from run to run") && dice.contains("world.random()")
         let hidden = tried([("kinds/box.ts", "let count = 0\n$BOX".replace("self.open = true", "count += 1; self.open = count > 0")), ("places/yard.ts", YARD)])?
@@ -73,14 +73,14 @@ test "what would make two runs differ is refused" {
 }
 
 test "an endless loop ends with its line" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let answer = tried([("kinds/box.ts", BOX.replace("self.open = true", "while (!self.open) { self.open = false }")), ("places/yard.ts", YARD), ("tests/opens.ts", OPENS)])?
         assert answer.contains("\"ok\":false") && answer.contains("kinds/box.ts:5")
     }
 }
 
 test "a test that takes too long ends with the step it got to" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let slow = OPENS.replace("bot.use(\"box\")", "for (let i = 0; i < 1e6; i++) bot.wait(1)")
         let long = tried([("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("tests/opens.ts", slow.replace("place: \"yard\",", "place: \"yard\", within: 100000, timeout: 0.3,"))])?
         assert long.contains("the test takes longer than its timeout of 0.3 seconds") && long.contains("\"at\":\"tests/opens.ts:5\"") && long.contains("\"step\":\"wait")
@@ -93,7 +93,7 @@ test "a test that takes too long ends with the step it got to" {
 priv const PANEL: str = "import { screen } from \"ichor\"\nexport default screen({\n  show: ({ world }) => !world.thing(\"box\").open,\n  view: ({ world }) => (\n    <box style={{ width: 300, height: 200, backgroundColor: \"#101418\", padding: 20 }}>\n      <button press={() => { world.thing(\"box\").open = true }}><text style={{ fontSize: 20 }}>Open</text></button>\n    </box>\n  ),\n})\n"
 
 test "a bot presses the button of a screen, and a screen that can't be read is told" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let clicks = OPENS.replace("bot.use(\"box\")", "bot.click(\"Open\")")
         let answer = tried([("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("ui/panel.tsx", PANEL), ("tests/opens.ts", clicks.clone())])?
         assert answer.contains("\"ok\":true,\"passed\":1")
@@ -105,7 +105,7 @@ test "a bot presses the button of a screen, and a screen that can't be read is t
 }
 
 test "a text that fades in is read when it is there, and one that stays faint is told" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let view_ = "import { screen } from \"ichor\"\nexport default screen({\n  view: ({ world }) => <box style={{ width: 400, padding: 20, backgroundColor: \"#101418\" }}><text style={{ fontSize: 24, color: \"#ffffff\", opacity: OPACITY }}>Night falls</text></box>,\n})\n"
         let waits = "import { test } from \"ichor\"\nexport default test({ place: \"yard\", play({ bot }) { bot.wait(5) } })\n"
         let fades = tried([("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("ui/line.tsx", view_.replace("OPACITY", "Math.min(1, 0.05 + world.time / 3)")), ("tests/waits.ts", waits.clone())])?
@@ -116,7 +116,7 @@ test "a text that fades in is read when it is there, and one that stays faint is
 }
 
 test "a game can build on a scene of its own" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let corners: [f32; 12] = [-10.0, 0.0, -10.0, -10.0, 0.0, 10.0, 10.0, 0.0, 10.0, 10.0, 0.0, -10.0]
         let shape = std.bytes.Bytes.new()
         for x in corners { shape.push_u32_le(x.to_bits()) }

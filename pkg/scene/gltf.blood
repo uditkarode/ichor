@@ -1,4 +1,4 @@
-/// Makes scenes and clips out of model files, which `open_file` and `open_model` have brought into a plain form of glTF 2.0.
+/// Makes scenes and clips out of model files, which `open_file` has brought into a plain form of glTF 2.0.
 namespace ichor.scene
 
 @derive(std.Json) priv struct GBuffer { uri: str = "" }
@@ -552,12 +552,12 @@ priv fn clips_of(o: Opened, path: str) -> Vec<Clip> fails { BadFile } {
 }
 
 /// Loads a model file as a scene. What has bones there stands still, as its file leaves it.
-pub fn load_model(path: str) -> Scene needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } { load_model_as(path, [])? }
+pub fn load_model(path: str) -> Scene needs { std.sys.Fs } fails { std.sys.IoError, BadFile } { load_model_as(path, [])? }
 
 /// The same for a file about whose materials a game says something.
-pub fn load_model_as(path: str, said: [Said]) -> Scene needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
+pub fn load_model_as(path: str, said: [Said]) -> Scene needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let s = Scene.new()
-    s.add_opened(open_model(path, said)?)
+    s.add_opened(open_file(path, said)?)
     let rigs = move s.rigs
     s.rigs = []
     for r in rigs { s.add_statue(r) }

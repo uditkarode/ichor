@@ -8,9 +8,6 @@ priv struct Unread { why: str }
 /// The most pixels that a picture can have: 8192x8192, for walls and ground that are one picture.
 priv const MOST_PIXELS: u64 = 67_108_864
 
-/// The channel of a picture that says how much of the surface is there: its alpha when that is not the same everywhere, or its red.
-pub const CHANNEL_THERE: u32 = 4
-
 priv const PSD: u32 = 0x5350_4238
 priv const KTX: u32 = 0x5854_4BAB
 
@@ -43,9 +40,7 @@ pub fn TextureFile.read_from(f: TextureFile, bytes: [u8]) -> image.Image needs {
         for s in f.sources { sources.append_move([s.read()?]) }
         return put_together(sources, f.channels)
     }
-    let p = try { decoded(bytes, f.path, f.srgb)? } catch { Unread { why } => fail BadFile { path: f.path.clone(), why: "$why${if f.size > 0 || f.held.len() > 0 { " (a picture inside of this file)" } else { "" }}" } }
-    if f.unsure && points_down(p) { for i in 0..p.pixels.len() / 4 { p.pixels[i * 4 + 1] = 255 - p.pixels[i * 4 + 1] } }
-    p
+    try { decoded(bytes, f.path, f.srgb)? } catch { Unread { why } => fail BadFile { path: f.path.clone(), why: "$why${if f.size > 0 || f.held.len() > 0 { " (a picture inside of this file)" } else { "" }}" } }
 }
 
 /// Turns the bytes of a picture into pixels. `path` is only for its ending, and `color` says whether its bytes are colors.
@@ -118,12 +113,6 @@ priv fn read_psd(b: [u8]) -> image.Image fails { Unread } {
     image.Image { w: width.to_u32(), h: height.to_u32(), pixels }
 }
 
-/// Whether the alpha of a picture is not the same everywhere.
-priv fn has_holes(p: image.Image) -> bool {
-    for i in 0..p.pixels.len() / 4 { if p.pixels[i * 4 + 3] != p.pixels[3] { return true } }
-    false
-}
-
 /// Puts a picture together from channels of others. It is as large as the largest of them.
 priv fn put_together(sources: [image.Image], channels: [Channel]) -> image.Image {
     let (width, height) = (1u32, 1u32)
@@ -140,7 +129,7 @@ priv fn put_together(sources: [image.Image], channels: [Channel]) -> image.Image
             continue
         }
         let s = sources[n.to_u64()]
-        let channel: u64 = if c.channel != CHANNEL_THERE { c.channel.to_u64() } else if has_holes(s) { 3 } else { 0 }
+        let channel = c.channel.to_u64()
         for y in 0..height.to_u64() {
             let row = y * s.h.to_u64() / height.to_u64() * s.w.to_u64()
             for x in 0..width.to_u64() {
@@ -151,28 +140,6 @@ priv fn put_together(sources: [image.Image], channels: [Channel]) -> image.Image
         }
     }
     image.Image { w: width, h: height, pixels }
-}
-
-/// How much more the slopes of a picture have to fit with green down than up.
-priv const FITS_DOWN: f32 = 0.1
-
-/// Whether green goes down in a picture of directions, as it does for DirectX, and not up as for OpenGL. The slopes of a surface along x
-/// and y belong together: how the one changes along y is how the other changes along x.
-priv fn points_down(p: image.Image) -> bool {
-    let (w, h) = (p.w.to_u64(), p.h.to_u64())
-    if w < 4 || h < 4 { return false }
-    let slope: fn([u8], u64, u64) -> f32 = { b, i, k => (b[i * 4 + k].to_f32() - 128.0) / std.f32.max(b[i * 4 + 2].to_f32() - 128.0, 16.0) }
-    let (both, one, other) = (0.0f64, 0.0f64, 0.0f64)
-    let step = std.num.max(std.num.min(w, h) / 512, 1)
-    for y in 1..(h - 1) / step { for x in 1..(w - 1) / step {
-        let i = y * step * w + x * step
-        let a = (slope(p.pixels, i + w, 0) - slope(p.pixels, i - w, 0)).to_f64()
-        let b = (slope(p.pixels, i + 1, 1) - slope(p.pixels, i - 1, 1)).to_f64()
-        both += a * b
-        one += a * a
-        other += b * b
-    } }
-    both > FITS_DOWN.to_f64() * std.f64.sqrt(one * other)
 }
 
 /// What the alpha of a picture is used for.

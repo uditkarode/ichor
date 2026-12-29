@@ -52,9 +52,9 @@ export function takeModels(files: Files, library: Library): Refusal[] {
     else if ((def.turn ?? 0) % 90) out.push(new Refusal("a file with a turn other than 90, 180 and 270 needs a size", { at, example: `size: ${JSON.stringify(f.size.map(x => Number(x.toPrecision(3))))}` }))
     files.models.set(name, { ...def, size: f && !f.why ? turnedSize(f.size, def.turn ?? 0) : [1, 1, 1] })
   }
-  // Packages often have the same model as several kinds of file, of which .glb and .gltf say more about materials than .fbx.
-  const kinds = [".glb", ".gltf", ".fbx"], rank = (f: ModelFile): number => kinds.findIndex(k => f.file.toLowerCase().endsWith(k))
-  for (const f of [...library.files].sort((a, b) => rank(a) - rank(b))) {
+  // Packages often have the same model as both kinds of file, and a .glb is whole by itself.
+  const isWhole = (f: ModelFile): number => (f.file.toLowerCase().endsWith(".glb") ? 0 : 1)
+  for (const f of [...library.files].sort((a, b) => isWhole(a) - isWhole(b))) {
     const name = nameOf(f.file)
     if (f.why || files.models.has(name) || files.materials.has(name) || files.bases.has(name)) continue
     files.models.set(name, { size: f.size, file: f.file, turn: 180 })

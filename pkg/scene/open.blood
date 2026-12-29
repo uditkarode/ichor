@@ -1,15 +1,5 @@
-/// Opens model files: glTF 2.0 as `.gltf` and `.glb`, and FBX. What comes out is glTF in a plain form that has been checked.
+/// Opens model files: glTF 2.0 as `.gltf` and `.glb`. What comes out is glTF in a plain form that has been checked.
 namespace ichor.scene
-
-/// Reads FBX files with the C library ufbx. The functions are those of `pkg/scene/fbx/bridge.c`.
-pub shareable extern service Fbx {
-    /// Turns a file into glTF. Returns 0 when it can't be read, and writes the reason.
-    fn open(bytes: [u8], mut why: [u8]) -> u64 = "ichor_fbx_open";
-    /// The bytes of its text (0) or of its numbers (1).
-    fn size(file: u64, of: i32) -> u64 = "ichor_fbx_size";
-    fn copy(file: u64, of: i32, @ptr mut to: [u8]) = "ichor_fbx_copy";
-    fn drop(file: u64) = "ichor_fbx_drop";
-}
 
 /// A file with its buffers, and where its pictures are.
 struct Opened {
@@ -27,11 +17,14 @@ priv const GLB: u32 = 0x4654_6C67
 priv const BINARY: u32 = 0x004E_4942
 
 /// The endings of the model files that can be read.
-pub const MODEL_ENDINGS: [str; 3] = [".gltf", ".glb", ".fbx"]
+priv const MODEL_ENDINGS: [str; 2] = [".gltf", ".glb"]
+/// Those of other programs. None of them says for sure what its pictures are for, so they are refused with a way out.
+priv const OTHER_ENDINGS: [str; 4] = [".fbx", ".obj", ".blend", ".dae"]
 
 fn has_ending(path: str, ending: str) -> bool { std.text.ascii_lower_str(path).ends_with(ending) }
 
-pub fn is_model_file(path: str) -> bool { MODEL_ENDINGS.any(|e| has_ending(path, e)) }
+/// Whether a file is a model, also when it is one that `open_file` refuses.
+pub fn is_model_file(path: str) -> bool { MODEL_ENDINGS.any(|e| has_ending(path, e)) || OTHER_ENDINGS.any(|e| has_ending(path, e)) }
 
 /// A file beside the one in `dir`. Its name in the model has `%20` for a space, and some programs write `\` between folders.
 priv fn file_beside(dir: str, uri: str) -> str {
@@ -84,6 +77,7 @@ priv fn without_extras(v: std.json.Value) -> str {
 
 /// Opens a `.gltf` or `.glb` file. `said` is what a game says about its materials.
 priv fn open_file(path: str, said: [Said]) -> Opened needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    if OTHER_ENDINGS.any(|e| has_ending(path, e)) { fail BadFile { path: path.clone(), why: "it is no glTF file, and only those are read, because they say what each picture is for. Open it in Blender and export it as glTF 2.0 (.glb)" } }
     let dir = std.path.parent(path) ?? "."
     let all = std.sys.Fs.read(path)?
     // A `.glb` file has the text and one buffer behind each other, each with its length and its kind before it.
@@ -116,20 +110,17 @@ priv fn open_file(path: str, said: [Said]) -> Opened needs { std.sys.Fs } fails 
         pictures.append_move([f])
     }
     let o = Opened { g: move g, files: move files, pictures: move pictures }
-    o.find_pictures(path)?
+    o.check_pictures(path)?
     o.make_plain(path)?
     o
 }
 
-/// Looks near the file for pictures that are not where it says, as packages have them in a folder of their own.
-fn Opened.find_pictures(mut o: Opened, path: str) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
-    let near: Option<Vec<Near>> = .None
+/// Refuses a file that names a picture that is not there.
+priv fn Opened.check_pictures(o: Opened, path: str) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     for t in o.g.textures {
         let .Some(i) = picture_of(t) else { continue }
         if i >= o.pictures.len() || o.g.images[i].uri == "" || o.pictures[i].held.len() > 0 || std.sys.Fs.exists(o.pictures[i].path)? { continue }
-        if near is .None { near = .Some(pictures_near(path)) }
-        let .Some(f) = find_picture(near ?? [], o.pictures[i].path) else { fail BadFile { path: path.clone(), why: "its picture ${o.pictures[i].path} is missing" } }
-        o.pictures[i] = f
+        fail BadFile { path: path.clone(), why: "its picture ${o.pictures[i].path} is missing" }
     }
 }
 
@@ -138,12 +129,9 @@ priv fn read_beside(path: str, file: str) -> Vec<u8> needs { std.sys.Fs } fails 
     std.sys.Fs.read(file)?
 }
 
-/// Opens a model file of any kind that can be read.
-priv fn open_model(path: str, said: [Said]) -> Opened needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } { if has_ending(path, ".fbx") { open_fbx(path, said)? } else { open_file(path, said)? } }
-
 @derive(std.Json) priv struct GBuffers { buffers: Vec<GBuffer> = [] }
 
-/// The files with the buffers of a `.gltf` file. One that holds its buffer itself, as `.glb` and `.fbx` files do, has none.
+/// The files with the buffers of a `.gltf` file. One that holds its buffer itself, as `.glb` files do, has none.
 pub fn buffers_of(path: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     if !has_ending(path, ".gltf") { return [] }
     let g = try { std.json.decode_bytes<GBuffers>(std.sys.Fs.read(path)?)? } catch { std.json.Bad { .. } => fail BadFile { path: path.clone(), why: "it is not valid glTF" }, _ => ? }

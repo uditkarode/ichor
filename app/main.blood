@@ -108,15 +108,15 @@ fn quote_arg(a: str) -> str {
 pub fn main() -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } {
     let args = std.os.args()
     if std.os.target() is .MacOs {
-        provide { ichor.metal.Mtl, ichor.metal.Pads, ichor.metal.Metal, ichor.metal.Window, ichor.coreaudio.Av, ichor.coreaudio.CoreAudio, ichor.scene.Fbx, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start } { report(args) }
+        provide { ichor.metal.Mtl, ichor.metal.Pads, ichor.metal.Metal, ichor.metal.Window, ichor.coreaudio.Av, ichor.coreaudio.CoreAudio, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start } { report(args) }
     } else if std.os.target() is .Windows {
-        provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Win, ichor.vulkan.Vulkan, ichor.vulkan.WinWindow, ichor.speaker.Lib, ichor.speaker.Memory, ichor.speaker.Call, ichor.speaker.Wasapi, ichor.sound.Desktop, ichor.scene.Fbx, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start } { report(args) } }
+        provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Win, ichor.vulkan.Vulkan, ichor.vulkan.WinWindow, ichor.speaker.Lib, ichor.speaker.Memory, ichor.speaker.Call, ichor.speaker.Wasapi, ichor.sound.Desktop, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start } { report(args) } }
     } else {
-        provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Vulkan, ichor.vulkan.Files, ichor.vulkan.Window, ichor.speaker.Lib, ichor.speaker.Memory, ichor.speaker.Call, ichor.speaker.Quiet, ichor.speaker.Linux, ichor.sound.Desktop, ichor.scene.Fbx, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start } { report(args) } }
+        provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Vulkan, ichor.vulkan.Files, ichor.vulkan.Window, ichor.speaker.Lib, ichor.speaker.Memory, ichor.speaker.Call, ichor.speaker.Quiet, ichor.speaker.Linux, ichor.sound.Desktop, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start } { report(args) } }
     }
 }
 
-priv fn report(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, ichor.scene.Fbx, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } {
+priv fn report(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } {
     if packed_game() is .Some(folder) { return start_packed(folder, args) }
     try { start(args)? } catch {
         ichor.gpu.GpuError { what, found, .. } => wrong(if found == "" { what } else { "$what. This computer has: $found" })
@@ -136,7 +136,7 @@ priv fn wrong(what: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, ichor.scene.Fbx, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, ichor.sound.SoundError, std.sys.IoError, std.Malformed, Refused, mcp.Error, mcp.stdio.Error } {
+priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, ichor.sound.SoundError, std.sys.IoError, std.Malformed, Refused, mcp.Error, mcp.stdio.Error } {
     let command = if args.len() > 0 { args[0].clone() } else { "" }
     if GAME_COMMANDS.any(|c| c == command) {
         let answer = about_game(command, args[1..])?
@@ -325,7 +325,7 @@ priv fn add_props(mut s: ichor.scene.Scene) -> Vec<(str, u64, ichor.motion.PropS
     out
 }
 
-priv fn open_session(dev: ichor.gpu.Device, scene: str, list: str, loose: str, count: u64, move settings: ichor.render.Settings) -> Session needs { ichor.gpu.Gpu, ichor.scene.Fbx, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
+priv fn open_session(dev: ichor.gpu.Device, scene: str, list: str, loose: str, count: u64, move settings: ichor.render.Settings) -> Session needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
     let s = ichor.scene.load_model(scene)?
     let _ = s.settle_ground()
     let _ = s.light_lanterns()
