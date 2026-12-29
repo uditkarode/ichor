@@ -49,11 +49,15 @@ pub struct World {
     pub before: ichor.gpu.Buffer
     /// What frames on their way are still to copy to `before`, `instances` and `placements`, one part for each.
     priv waiting: ichor.gpu.Buffer
-    /// The movers' words in `instances` and `placements`.
+    /// The last words sent to each of the three mover buffers.
+    priv mover_before: Vec<u32>
     priv mover_instances: Vec<u32>
     priv mover_placements: Vec<u32>
     /// Whether what is shown is the same as in the last frame, and nearly where it was.
     pub stayed: bool = false
+    /// Changes since the last build, including placements written at scene load.
+    scene_changed: bool = false
+    scene_fits: u32 = 0
     priv movers: Vec<Mover>
     /// The first structure in `accel` that belongs to a mover, and the first mover in each one from there on.
     priv first_group: u64
@@ -68,6 +72,7 @@ pub struct World {
     pub bones: ichor.gpu.Buffer
     pub bone_count: u32
     priv all_bones: Vec<u32>
+    priv bones_changed: ChangedWords = ChangedWords {}
     /// For each vertex that the wind moves on its own, how it does: see `ichor.scene.BLOWN_WORDS`. They follow those of
     /// the figures.
     pub blown: ichor.gpu.Buffer
@@ -363,13 +368,34 @@ priv fn push_transform(mut out: Vec<u32>, t: math.Transform) {
     push_vec3(mut out, t.translation)
 }
 
-/// Writes a transform over the words from `at` on.
-priv fn put_transform(mut to: Vec<u32>, at: u64, t: math.Transform) {
+/// One copy per buffer at most, even if many movers changed.
+/// Offsets here and in the source arrays count words.
+@derive(Copy) priv struct ChangedWords { first: u64 = 0, end: u64 = 0 }
+
+priv fn ChangedWords.include(mut c: ChangedWords, first: u64, end: u64) {
+    if c.end == 0 || first < c.first { c.first = first }
+    if end > c.end { c.end = end }
+}
+
+priv fn ChangedWords.stage(c: ChangedWords, mut copies: Vec<ichor.gpu.BufferCopy>, words: [u32], from_: ichor.gpu.Buffer, from_at: u64, to: ichor.gpu.Buffer, to_at: u64) needs { ichor.gpu.Gpu } {
+    if c.end == 0 { return }
+    let start = (from_at + c.first) * 4
+    ichor.gpu.Gpu.write(from_, start, words[c.first..c.end])
+    copies.push(ichor.gpu.BufferCopy { from_, from_at: start, to, to_at: (to_at + c.first) * 4, size: (c.end - c.first) * 4 })
+}
+
+/// Compare with the last words sent to the card. A jump can set
+/// `Mover.was` and `Mover.now` to the same, new transform.
+priv fn ChangedWords.transform(mut c: ChangedWords, mut to: Vec<u32>, at: u64, t: math.Transform) {
     let columns: [math.Vec3; 4] = [t.x_axis, t.y_axis, t.z_axis, t.translation]
     for k in 0..4 {
-        to[at + k * 3] = columns[k].x.to_bits()
-        to[at + k * 3 + 1] = columns[k].y.to_bits()
-        to[at + k * 3 + 2] = columns[k].z.to_bits()
+        let i = at + k * 3
+        let v = columns[k]
+        if to[i] == v.x.to_bits() && to[i + 1] == v.y.to_bits() && to[i + 2] == v.z.to_bits() { continue }
+        to[i] = v.x.to_bits()
+        to[i + 1] = v.y.to_bits()
+        to[i + 2] = v.z.to_bits()
+        c.include(i, i + 3)
     }
 }
 
@@ -498,8 +524,10 @@ pub fn World.settle_figures(mut w: World, c: Camera, aspect: f32, height: f32) -
         let at = w.figures[i].first_bone.to_u64() * ichor.scene.BONE_WORDS
         let bones = w.figures[i].bones.clone()
         for k in 0..bones.len() {
+            if w.all_bones[at + k] == bones[k] && w.all_bones[all + at + k] == w.figures[i].was[k] { continue }
             w.all_bones[at + k] = bones[k]
             w.all_bones[all + at + k] = w.figures[i].was[k]
+            w.bones_changed.include(at + k, all + at + k + 1)
         }
         w.figures[i].was = bones
         w.figures[i].stood = to_world
@@ -566,6 +594,7 @@ pub fn World.place_of(w: World, instance: u32) -> u32 { w.places[instance.to_u64
 /// Lets the next frame put all leaves where they belong, as the first one did.
 pub fn World.start_over(mut w: World) {
     w.turns = 0
+    if w.scene_fits > 0 { w.scene_changed = true }
     for i in 0..w.leafy.len() { w.leafy[i].stale = true }
     for i in 0..w.figures.len() {
         w.figures[i].stale = true
@@ -580,42 +609,73 @@ pub fn World.start_over(mut w: World) {
 /// Hands the movers' places to the graphics card, as the first thing that a frame does. Frames that are on their way at
 /// the same time need different values of `turn`, which goes from 0 to `FRAMES_ON_THEIR_WAY`.
 pub fn World.settle(mut w: World, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, turn: u64) needs { ichor.gpu.Gpu } {
-    if w.copies.pending.len() > 0 {
+    let grew = w.copies.pending.len() > 0
+    w.stayed = !grew && !w.scene_changed
+    if grew {
         ichor.gpu.Gpu.copy_buffers(cmd, dev, w.copies.pending)
         w.copies.pending = []
+        w.scene_changed = true
     }
     let n = w.movers.len()
     if n == 0 { return }
-    let words: Vec<u32> = Vec.with_capacity(n * TRANSFORM_WORDS)
-    w.stayed = true
+    // Growing the copies kept the current instances and placements, but
+    // replaced the buffer of previous transforms with an empty one.
+    let before = ChangedWords {}
+    if grew { before.include(0, w.mover_before.len()) }
+    let changed = ChangedWords {}
+    let placed = ChangedWords {}
     for i in 0..n {
         let m = w.movers[i]
-        push_transform(mut words, m.was)
-        put_transform(mut w.mover_instances, i * INSTANCE_WORDS, if m.glows && !m.shown { math.Transform { translation: m.now.translation.add(BURIED), ..m.now } } else { m.now })
+        before.transform(mut w.mover_before, i * TRANSFORM_WORDS, m.was)
+        let now = if m.glows && !m.shown { math.Transform { translation: m.now.translation.add(BURIED), ..m.now } } else { m.now }
+        changed.transform(mut w.mover_instances, i * INSTANCE_WORDS, now)
         w.movers[i].was = m.now
-        if m.shown && m.was.translation.distance_sq(m.now.translation) > FAR_MOVE * FAR_MOVE { w.stayed = false }
     }
     for g in 0..w.group_movers.len() {
         let m = w.movers[w.group_movers[g]]
         let mask = if !m.shown || m.bare { 0 } else if m.own { m.mask << MASK_SELF_SHIFT } else { m.mask }
-        put_transform(mut w.mover_placements, g * PLACEMENT_WORDS, if mask == 0 { shrunk(m.now) } else { m.now })
-        if w.mover_placements[g * PLACEMENT_WORDS + MASK_WORD] != mask { w.stayed = false }
-        w.mover_placements[g * PLACEMENT_WORDS + MASK_WORD] = mask
+        let at = g * PLACEMENT_WORDS
+        let was = vec3_at(w.mover_placements, at + 9)
+        if m.shown && was.distance_sq(m.now.translation) > FAR_MOVE * FAR_MOVE { w.stayed = false }
+        placed.transform(mut w.mover_placements, at, if mask == 0 { shrunk(m.now) } else { m.now })
+        if w.mover_placements[at + MASK_WORD] != mask {
+            placed.include(at + MASK_WORD, at + MASK_WORD + 1)
+            w.stayed = false
+            w.mover_placements[at + MASK_WORD] = mask
+        }
     }
-    let start = turn * w.waiting.size / FRAMES_ON_THEIR_WAY
-    let instances = start + words.len() * 4
-    let placements = instances + w.mover_instances.len() * 4
-    let bones = placements + w.mover_placements.len() * 4
-    ichor.gpu.Gpu.write(w.waiting, start, words)
-    ichor.gpu.Gpu.write(w.waiting, instances, w.mover_instances)
-    ichor.gpu.Gpu.write(w.waiting, placements, w.mover_placements)
-    ichor.gpu.Gpu.write(w.waiting, bones, w.all_bones)
-    ichor.gpu.Gpu.copy_buffers(cmd, dev, [
-        ichor.gpu.BufferCopy { from_: w.waiting, from_at: start, to: w.before, to_at: 0, size: words.len() * 4 }
-        ichor.gpu.BufferCopy { from_: w.waiting, from_at: instances, to: w.instances, to_at: w.first_mover.to_u64() * INSTANCE_WORDS * 4, size: w.mover_instances.len() * 4 }
-        ichor.gpu.BufferCopy { from_: w.waiting, from_at: placements, to: w.placements, to_at: w.first_group * PLACEMENT_WORDS * 4, size: w.mover_placements.len() * 4 }
-        ichor.gpu.BufferCopy { from_: w.waiting, from_at: bones, to: w.bones, to_at: 0, size: w.all_bones.len() * 4 }
-    ])
+    if before.end == 0 && changed.end == 0 && placed.end == 0 && w.bones_changed.end == 0 { return }
+    if placed.end > 0 { w.scene_changed = true }
+    let start = turn * w.waiting.size / 4 / FRAMES_ON_THEIR_WAY
+    let instances = start + w.mover_before.len()
+    let placements = instances + w.mover_instances.len()
+    let bones = placements + w.mover_placements.len()
+    let copies: Vec<ichor.gpu.BufferCopy> = Vec.with_capacity(4)
+    before.stage(mut copies, w.mover_before, w.waiting, start, w.before, 0)
+    changed.stage(mut copies, w.mover_instances, w.waiting, instances, w.instances, w.first_mover.to_u64() * INSTANCE_WORDS)
+    placed.stage(mut copies, w.mover_placements, w.waiting, placements, w.placements, w.first_group * PLACEMENT_WORDS)
+    w.bones_changed.stage(mut copies, w.all_bones, w.waiting, bones, w.bones, 0)
+    w.bones_changed = ChangedWords {}
+    ichor.gpu.Gpu.copy_buffers(cmd, dev, copies)
+}
+
+test "staging changed transforms only copies the span that moved" {
+    provide { ichor.gpu.NoCard } {
+        let copies: Vec<ichor.gpu.BufferCopy> = []
+        let b = ichor.gpu.Buffer { raw: 1, address: 256, size: 1024 }
+        let words: Vec<u32> = []
+        for _ in 0..4 { push_transform(mut words, math.Transform.IDENTITY) }
+        let c = ChangedWords {}
+        c.transform(mut words, 0, math.Transform.IDENTITY)
+        c.stage(mut copies, words, b, 16, b, 96)
+        assert copies.len() == 0
+        let t = math.Transform { translation: math.Vec3.splat(1.0), ..math.Transform.IDENTITY }
+        c.transform(mut words, 2 * TRANSFORM_WORDS, t)
+        c.transform(mut words, TRANSFORM_WORDS, t)
+        c.stage(mut copies, words, b, 16, b, 96)
+        assert copies.len() == 1 && copies[0].size == (TRANSFORM_WORDS + 3) * 4
+        assert copies[0].from_at == (16 + TRANSFORM_WORDS + 9) * 4 && copies[0].to_at == (96 + TRANSFORM_WORDS + 9) * 4
+    }
 }
 
 /// The triangles of a mesh in its own space.
@@ -1046,6 +1106,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         mover_count: movers.len().to_u32()
         before: ichor.gpu.Gpu.new_buffer(dev, std.num.max(movers.len(), 1) * TRANSFORM_WORDS * 4, .Private)?
         waiting: ichor.gpu.Gpu.new_buffer(dev, (movers.len() * TRANSFORM_WORDS + mover_instances.len() + mover_placements.len() + bone_words) * 4 * FRAMES_ON_THEIR_WAY, .Shared)?
+        mover_before: [0 for _ in 0..movers.len() * TRANSFORM_WORDS]
         mover_instances
         mover_placements
         movers

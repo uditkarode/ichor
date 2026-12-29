@@ -161,7 +161,8 @@ priv const CACHE_LONGEST: u32 = 1024
 priv const CACHE_SAMPLES: u32 = 4
 /// Cells that keep the lamps that matter to them, as in `shaders/core/lamps.h`, and the bytes of each.
 priv const LAMP_CELLS: u32 = 65536
-/// Frames after which the structure over all instances is built anew, when none came or went before.
+/// Build the structure over all instances anew after this many updates.
+/// Frames with nothing to refit do not count.
 priv const SCENE_LASTS: u32 = 8
 priv const LAMP_CELL_BYTES: u64 = 16
 /// As in `shaders/core/changes.h`.
@@ -1975,9 +1976,12 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)
     r.place_copies(w)
     if bending.vertices.len() + bending.rested.len() + bending.blown.len() + bending.held.len() > 0 || bending.lights_move { r.bend(w, bending) }
-    if r.world.mover_count > 0 || r.world.copies.move_now {
-        let fit = (r.world.stayed || r.world.mover_count == 0) && r.world.copies.same && r.frame % SCENE_LASTS != 0
+    // The bounds can change without any transform changing when meshes bend.
+    if r.world.scene_changed || bending.meshes.len() > 0 || r.world.copies.move_now || !r.world.copies.same {
+        let fit = r.world.stayed && r.world.copies.same && r.world.scene_fits + 1 < SCENE_LASTS
         ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel, r.world.copies.structures, fit, r.steps.len())
+        r.world.scene_fits = if fit { r.world.scene_fits + 1 } else { 0 }
+        r.world.scene_changed = false
         r.steps.push("build_scene")
     }
     r.steps_sky(w, fresh)
@@ -2722,6 +2726,50 @@ test "DLSS reuses the old surfaces and Open Image Denoise lends the space for ca
         let steady = Settings { upscaler: .Dlss, steady: true }
         let metal = Settings { upscaler: .MetalFx }
         assert !steady.dlss_paths() && !metal.dlss_paths()
+    }
+}
+
+test "the scene follows transforms, jumps and masks but rests between changes" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        let scene = ichor.scene.Scene.new()
+        let gray = scene.add_material("matte", ichor.scene.Material { base: math.Vec3.splat(0.4) })
+        let mesh = scene.add_box(math.Vec3.splat(0.5), gray)
+        let object = scene.add_object("box", true)
+        scene.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
+        let view_ = scene.view
+        let world = World.load(dev, move scene, 64, "shaders")?
+        let r = Renderer.new(dev, move world, view_, Settings { width: 160, height: 96, own_denoiser: true }, "shaders")?
+        let _ = r.draw(0.016)?
+        for _ in 0..SCENE_LASTS + 1 {
+            let _ = r.draw(0.016)?
+            assert !r.steps.contains("build_scene")
+        }
+        let place = math.Transform.IDENTITY
+        for x in [0.125f32, 8.0] {
+            place.translation.x = x
+            r.world.place(0, place, true)
+            let _ = r.draw(0.016)?
+            assert r.steps.contains("build_scene")
+            assert r.world.scene_fits == (if x < 1.0 { 1 } else { 0 })
+            let _ = r.draw(0.016)?
+            assert !r.steps.contains("build_scene")
+        }
+        for show in [false, true] {
+            r.world.place(0, place, show)
+            let _ = r.draw(0.016)?
+            assert r.steps.contains("build_scene") && r.world.scene_fits == 0
+            r.world.place(0, place, show)
+            let _ = r.draw(0.016)?
+            assert !r.steps.contains("build_scene")
+        }
+        r.world.place_unseen(0, place, true)
+        let _ = r.draw(0.016)?
+        assert r.steps.contains("build_scene")
+        r.world.unhide(0)
+        let _ = r.draw(0.016)?
+        assert r.steps.contains("build_scene")
     }
 }
 
