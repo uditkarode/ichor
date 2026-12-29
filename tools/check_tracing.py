@@ -11,6 +11,7 @@ Use --poison on the second run to fill fresh allocations with nonzero bytes.
 Use --validate to run with the Khronos validation layer and synchronization
 checks. Use --case to check other scenes, --clear to start without fog and
 --day to keep sunlight during the benchmark and ray counts.
+Use --case indices with --memory for mixed 16-bit and 32-bit mesh indices.
 Use --case figures after tools/people.py to test changing poses and levels
 of detail with two animated figures.
 With --case fabric, use the same assets/fabrics in both checkouts. Optional
@@ -87,6 +88,18 @@ def scene(folder, case):
     box((1.05, 1, -1.2), (1, 2, 1), (.85, .76, .42), .07, 1)
     box((.4, 2.95, .4), (1.6, .18, .9), (1, 1, 1), .5, 0, None if case == "unlit" else [1, .83, .5])
     box((0, 1.4, -2.8), (.7, 1.6, .1), (.82, .83, .87), .04, 1)
+    if case == "indices":
+        # Three odd-length ranges. Truncating the wide index to 16 bits would
+        # collapse the middle triangle. One index fits the short format exactly.
+        for i, last in enumerate((65535, 65536, 2)):
+            x = i - 1
+            vertices = [(x - .43, .2, 1.25), (x + .43, .2, 1.25)] + [(x, 1.65, 1.25)] * (last - 1)
+            positions = add(vertices, "fff", "VEC3")
+            normals = add([(0, 0, 1)] * len(vertices), "fff", "VEC3")
+            indices = add([(0,), (1,), (last,)], "I", "SCALAR")
+            primitive = dict(attributes=dict(POSITION=positions, NORMAL=normals), indices=indices, material=2 + i)
+            meshes.append(dict(primitives=[primitive]))
+            nodes.append(dict(mesh=len(meshes) - 1, name=f"triangle{i}"))
     if case == "figures":
         # Two different poses and distances, sharing the same rig.
         for i, (x, z) in enumerate([(.1, 2.2), (-1.35, 1.35)]):
@@ -279,6 +292,8 @@ def render(folder, mode, denoiser, args, run_number):
               f"{memory['live_at_close']} allocations live at close")
         print(f"{label} {memory['scene_builds']} scene builds, {memory['scene_updates']} scene refits, "
               f"{memory['buffer_copies']} buffer copies totaling {memory['copied_bytes']:,} bytes")
+        if args.case == "indices":
+            print(f"{label} triangles built with 16-bit indices {memory['triangles16']}, 32-bit {memory['triangles32']}")
         if args.case == "figures":
             print(f"{label} {memory['mesh_builds']} mesh builds, {memory['mesh_updates']} mesh refits")
             if not memory["mesh_updates"]:
@@ -328,7 +343,7 @@ def main():
                         help="limits per reference image for changed pixels and channel difference (requires Pillow)")
     drivers = sorted(Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json"))
     parser.add_argument("--driver", type=Path, default=drivers[0] if drivers else None)
-    parser.add_argument("--case", choices=["room", "glass", "coat", "fabric", "figures", "unlit", "lamps", "many", "vessels"], default="room")
+    parser.add_argument("--case", choices=["room", "glass", "coat", "fabric", "figures", "indices", "unlit", "lamps", "many", "vessels"], default="room")
     parser.add_argument("--mode", choices=["steady", "paths"], help="only run one lighting mode")
     parser.add_argument("--size", default="160x96", help="output and initial trace size (WIDTHxHEIGHT)")
     parser.add_argument("--denoiser", choices=["own", "learned", "both"], default="own")

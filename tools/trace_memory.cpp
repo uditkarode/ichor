@@ -31,6 +31,7 @@ std::mutex mutex;
 std::unordered_map<VkDeviceMemory, uint64_t> sizes;
 uint64_t live, peak, allocations, waits, submits, cleared, filled, poisoned;
 uint64_t bufferCopies, copiedBytes, sceneBuilds, sceneUpdates, meshBuilds, meshUpdates;
+uint64_t triangles16, triangles32;
 VkPhysicalDeviceMemoryProperties heaps;
 bool poison;
 
@@ -152,8 +153,15 @@ void VKAPI_CALL build(VkCommandBuffer commands, uint32_t n, const VkAcceleration
                 if (update) ++sceneUpdates;
                 else ++sceneBuilds;
             } else {
-                if (update) ++meshUpdates;
-                else ++meshBuilds;
+                if (update) { ++meshUpdates; continue; }
+                ++meshBuilds;
+                for (uint32_t j = 0; j < info[i].geometryCount; ++j) {
+                    const auto& g = info[i].pGeometries ? info[i].pGeometries[j] : *info[i].ppGeometries[j];
+                    if (g.geometryType != VK_GEOMETRY_TYPE_TRIANGLES_KHR) continue;
+                    auto type = g.geometry.triangles.indexType;
+                    if (type == VK_INDEX_TYPE_UINT16) triangles16 += ranges[i][j].primitiveCount;
+                    if (type == VK_INDEX_TYPE_UINT32) triangles32 += ranges[i][j].primitiveCount;
+                }
             }
         }
     }
@@ -180,9 +188,11 @@ void VKAPI_CALL close(VkDevice device, const VkAllocationCallbacks* a) {
                          ", \"buffer_copies\": %" PRIu64 ", \"copied_bytes\": %" PRIu64
                          ", \"scene_builds\": %" PRIu64 ", \"scene_updates\": %" PRIu64
                          ", \"mesh_builds\": %" PRIu64 ", \"mesh_updates\": %" PRIu64
+                         ", \"triangles16\": %" PRIu64 ", \"triangles32\": %" PRIu64
                          ", \"poisoned\": %" PRIu64 "}\n",
                          allocations, peak, sizes.size(), live, waits, submits, cleared, filled,
-                         bufferCopies, copiedBytes, sceneBuilds, sceneUpdates, meshBuilds, meshUpdates, poisoned);
+                         bufferCopies, copiedBytes, sceneBuilds, sceneUpdates, meshBuilds, meshUpdates,
+                         triangles16, triangles32, poisoned);
             std::fclose(file);
         }
     }
