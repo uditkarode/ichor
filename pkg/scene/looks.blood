@@ -5,6 +5,7 @@ namespace ichor.scene
 /// see-through without one gets this.
 priv const WHITE: [u8; 22] = [0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 8, 255, 255, 255, 255]
 
+/// What nobody has stated is refused, or noted while the file is only looked at.
 fn Opened.plain_materials(mut o: Opened, path: str) fails { BadFile } {
     for i in 0..o.g.materials.len() {
         let m = o.g.materials[i].clone()
@@ -16,14 +17,16 @@ fn Opened.plain_materials(mut o: Opened, path: str) fails { BadFile } {
             more.specular = .Some(GSpecular { factor: 0.0 })
             m.extensions = .Some(more)
         } }
-        settle_glass(mut m, path, i)?
-        o.settle_alpha(mut m, path, i)?
+        try {
+            settle_glass(mut m, path, i)?
+            o.settle_alpha(mut m, path, i)?
+        } catch { BadFile { why, .. } if o.looks => { o.missing.push(why.clone()) }, _ => ? }
         o.g.materials[i] = m
     }
 }
 
 /// What a message calls a material, by its name or its place in the file.
-priv fn called(m: GMaterial, i: u64) -> str { if m.name != "" { "its material \"${m.name}\"" } else { "its material $i, which has no name," } }
+fn called(m: GMaterial, i: u64) -> str { if m.name != "" { "its material \"${m.name}\"" } else { "its material $i, which has no name," } }
 
 /// Whether light goes through a material as through glass.
 priv fn is_glass(m: GMaterial) -> bool {
@@ -55,10 +58,10 @@ priv fn settle_glass(mut m: GMaterial, path: str, i: u64) fails { BadFile } {
 
 priv fn percent(share: f64) -> str { "${std.f64.round(share * 100.0).to_i64()} %" }
 
-priv fn no_extensions() -> GMaterialExtensions { GMaterialExtensions { spec_gloss: .None, transmission: .None, specular: .None, volume: .None, index: .None, thin: .None, coat: .None, strength: .None } }
+fn no_extensions() -> GMaterialExtensions { GMaterialExtensions { spec_gloss: .None, transmission: .None, specular: .None, volume: .None, index: .None, thin: .None, coat: .None, strength: .None } }
 
 /// The color of a material with its alpha, and its picture.
-priv fn color_of(m: GMaterial) -> (math.Vec3, f64, Option<GTextureRef>) {
+fn color_of(m: GMaterial) -> (math.Vec3, f64, Option<GTextureRef>) {
     let alpha: fn(Vec<f64>) -> f64 = { v => if v.len() > 3 { std.f64.clamp(v[3], 0.0, 1.0) } else { 1.0 } }
     if m.extensions is .Some(e) { if e.spec_gloss is .Some(p) { return (vec3_or(p.diffuse, math.Vec3.ONE), alpha(p.diffuse), p.diffuse_texture.clone()) } }
     let p = m.metal_rough.clone() ?? GMetalRough {}
@@ -96,7 +99,12 @@ fn Opened.tint(mut o: Opened, mut m: GMaterial, color: math.Vec3, much: f64, pic
         show_picture(mut m, r)
         math.Vec3.ONE
     } else { math.Vec3.ONE.lerp(color, much.to_f32()) }
-    let four: Vec<f64> = [color.x.to_f64(), color.y.to_f64(), color.z.to_f64(), 1.0]
+    set_color(mut m, color, 1.0)
+}
+
+/// Gives a material another color and alpha.
+fn set_color(mut m: GMaterial, color: math.Vec3, alpha: f64) {
+    let four: Vec<f64> = [color.x.to_f64(), color.y.to_f64(), color.z.to_f64(), alpha]
     if m.extensions is .Some(e) { if e.spec_gloss is .Some(p) {
         let (gloss, more) = (p.clone(), e.clone())
         gloss.diffuse = four
@@ -110,7 +118,7 @@ fn Opened.tint(mut o: Opened, mut m: GMaterial, color: math.Vec3, much: f64, pic
 }
 
 /// Has a material show another picture as its color.
-priv fn show_picture(mut m: GMaterial, r: GTextureRef) {
+fn show_picture(mut m: GMaterial, r: GTextureRef) {
     if m.extensions is .Some(e) { if e.spec_gloss is .Some(p) {
         let (gloss, more) = (p.clone(), e.clone())
         gloss.diffuse_texture = .Some(r.clone())

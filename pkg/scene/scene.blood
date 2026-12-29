@@ -203,8 +203,6 @@ pub struct Scene {
     /// Relative to the mesh's first vertex.
     pub indices: Vec<u32> = []
     pub meshes: Vec<Mesh> = []
-    /// What its files lack, for whoever makes the game.
-    pub notes: Vec<str> = []
     pub materials: Vec<Material> = []
     /// Whether someone picks fabrics while they look at it, so that the threads of all of them are loaded.
     pub tunes: bool = false

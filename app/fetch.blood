@@ -165,7 +165,7 @@ priv fn checked_model(c: Choice, name: str, wanted: Option<math.Vec3>, stage: st
     let triangles = ichor.scene.check_gltf(path, MOST_TRIANGLES)?
     read_pictures(stage)?
     let s = ichor.scene.Scene.new()
-    let size = s.add_model_file(name, path, .None, FRONT_AT, [])?.size
+    let size = s.add_model_file(name, ichor.scene.FileModel { file: path, turn: FRONT_AT })?.size
     if wanted is .Some(w) { size = size.scale(std.f32.min(w.x / size.x, std.f32.min(w.y / size.y, w.z / size.z))) }
     let script = """
         import { model } from "ichor"

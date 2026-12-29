@@ -298,7 +298,8 @@ fn Opened.plain_parts(mut o: Opened, p: GPrimitive, path: str) -> Vec<GPrimitive
         corners = [x.to_u32() for x in o.read(i, 1)]
         if corners.any(|c| c.to_u64() >= count) { fail BadFile { path: path.clone(), why: "its triangles name corners that it does not have" } }
     }
-    let tints = o.tints_of(a.color, count)
+    let painted = if p.material is .Some(m) && m < o.g.materials.len() { (o.g.materials[m].extras.clone() ?? no_extras()).vertex_colors } else { true }
+    let tints = if painted { o.tints_of(a.color, count) } else { [] }
     if p.mode == 4 && a.normal is .Some(_) && shift is .None && tints.len() == 0 && (p.indices is .None || o.g.accessors[p.indices ?? 0].sparse is .None) && std.num.max(corners.len(), count) >= 3 { return [GPrimitive { attributes: a, ..p.clone() }] }
 
     if p.indices is .None { corners = [i.to_u32() for i in 0..count] }
@@ -380,9 +381,27 @@ fn Opened.plain_clips(mut o: Opened, path: str) fails { BadFile } {
     o.g.animations = kept
 }
 
+/// Marks the nodes that the file itself doesn't show: those that it says are not visible, and the rougher versions of others. A mesh with
+/// bones finds its rougher versions through its own node.
+fn Opened.hide_nodes(mut o: Opened) {
+    let hidden: Vec<bool> = std.Vec.filled(o.g.nodes.len(), false)
+    for i in 0..o.g.nodes.len() {
+        let .Some(e) = o.g.nodes[i].extensions else { continue }
+        if e.visibility is .Some(v) { if !v.visible { hidden[i] = true } }
+        if e.lod is .Some(l) { for x in l.ids { hidden[x] = true } }
+    }
+    for i in 0..hidden.len() {
+        if !hidden[i] { continue }
+        let e = o.g.nodes[i].extras.clone() ?? GNodeExtras {}
+        e.hidden = true
+        o.g.nodes[i].extras = .Some(e)
+    }
+}
+
 /// Checks a file and brings all of it into the plain form.
 fn Opened.make_plain(mut o: Opened, path: str) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     o.check_nodes(path)?
+    o.hide_nodes()
     if o.g.scenes.len() == 0 {
         let below: Vec<bool> = std.Vec.filled(o.g.nodes.len(), false)
         for n in o.g.nodes { for c in n.children { below[c] = true } }

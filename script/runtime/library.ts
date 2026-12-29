@@ -6,8 +6,8 @@ import type { V3 } from "./host.js"
 import type { Recording } from "./recordings.js"
 import type { AnimalBody } from "./animals.js"
 
-/** A model file in assets/, as the engine measured it, why it can't be read or an empty text, and what is missing in it. */
-export interface ModelFile { file: string; size: V3; why: string; notes: string[] }
+/** A model file in assets/, as the engine measured it, why it can't be read or an empty text, its clips, and what somebody has to state before it can be shown. */
+export interface ModelFile { file: string; size: V3; why: string; clips: string[]; missing: string[] }
 
 export interface Library {
   /** The sizes of all of them, by name. */
@@ -33,6 +33,8 @@ export function readLibrary(): Library {
 /** The name of a model file: that of the file without its folder and its ending, with _ for all that no name can have. */
 export const nameOf = (file: string): string => file.slice(file.lastIndexOf("/") + 1).replace(/\.\w+$/, "").replace(/\W+/g, "_").replace(/^(?=\d)/, "_")
 
+const rounded = (size: V3): string => JSON.stringify(size.map(x => Number(x.toPrecision(3))))
+
 /** The size of a file that is turned by some degrees. */
 const turnedSize = ([wide, high, deep]: V3, turn: number): V3 => (Math.abs(turn) % 180 === 90 ? [deep, high, wide] : [wide, high, deep])
 
@@ -46,10 +48,12 @@ export function takeModels(files: Files, library: Library): Refusal[] {
   for (const [name, def] of files.models) {
     const at = `assets/${name}`, f = def.file === undefined ? null : known.get(def.file.replace(/^\.\//, ""))
     if (f?.why) out.push(new Refusal(`the file ${f.file} can't be read: ${f.why}`, { at }))
+    if (f) files.clips_there.set(name, f.clips)
     if (def.size) continue
     if (def.file === undefined) out.push(new Refusal("a model out of parts needs a size", { at, example: "size: [1, 1, 1]" }))
     else if (!f) out.push(new Refusal(`there is no file assets/${def.file}`, { at, ...(known.size ? { valid: [...known.keys()] } : {}) }))
-    else if ((def.turn ?? 0) % 90) out.push(new Refusal("a file with a turn other than 90, 180 and 270 needs a size", { at, example: `size: ${JSON.stringify(f.size.map(x => Number(x.toPrecision(3))))}` }))
+    else if (def.hidden?.length) out.push(new Refusal("a file with hidden nodes needs a size, because that of its file has them in it", { at, example: `size: ${rounded(f.size)}` }))
+    else if ((def.turn ?? 0) % 90) out.push(new Refusal("a file with a turn other than 90, 180 and 270 needs a size", { at, example: `size: ${rounded(f.size)}` }))
     files.models.set(name, { ...def, size: f && !f.why ? turnedSize(f.size, def.turn ?? 0) : [1, 1, 1] })
   }
   // Packages often have the same model as both kinds of file, and a .glb is whole by itself.
@@ -58,17 +62,16 @@ export function takeModels(files: Files, library: Library): Refusal[] {
     const name = nameOf(f.file)
     if (f.why || files.models.has(name) || files.materials.has(name) || files.bases.has(name)) continue
     files.models.set(name, { size: f.size, file: f.file, turn: 180 })
+    files.clips_there.set(name, f.clips)
+    if (f.missing.length && used(files).has(name)) out.push(new Refusal(f.missing.join(". "), { at: `assets/${f.file}`, example: `ichor add model from=assets/${f.file} game=GAME` }))
   }
-  const named = new Set([...[...files.places.values()].flatMap(p => Object.values(p.things).map(t => t.put)), ...[...files.kinds.values()].map(k => k.model)])
+  const named = used(files)
   for (const f of library.files) if (f.why && named.has(nameOf(f.file)) && !files.models.has(nameOf(f.file)) && !files.kinds.has(nameOf(f.file))) out.push(new Refusal(`it can't be read: ${f.why}`, { at: `assets/${f.file}` }))
   return out
 }
 
-/** What is missing in the model files that the kinds of a game use, such as pictures. */
-export function missingIn(files: Files, library: Library): string[] {
-  const used = new Set([...files.kinds.values()].map(k => (typeof k.model === "string" ? files.models.get(k.model)?.file : undefined)))
-  return library.files.filter(f => used.has(f.file)).flatMap(f => f.notes)
-}
+/** The names of the models that places and kinds ask for. */
+const used = (files: Files): Set<unknown> => new Set([...[...files.places.values()].flatMap(p => Object.values(p.things).map(t => t.put)), ...[...files.kinds.values()].map(k => k.model)])
 
 /** What is lower than this many meters is in nobody's way. */
 const WALKED_OVER = 0.05

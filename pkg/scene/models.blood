@@ -208,11 +208,17 @@ pub fn Scene.add_model(mut s: Scene, name: str, size: math.Vec3, parts: [ModelPa
 /// The largest size in meters that a file can have by itself.
 priv const LARGEST: f32 = 100000.0
 
-/// Makes a model out of a glTF file, which is turned by degrees around y, clockwise from above, and then gets the size `size`, or keeps its
-/// own. `said` is what the game says about its materials.
-pub fn Scene.add_model_file(mut s: Scene, name: str, path: str, size: Option<math.Vec3>, turn: f32, said: [Said]) -> Model needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+/// Makes a model out of a glTF file and what a game states about it.
+pub fn Scene.add_model_file(mut s: Scene, name: str, m: FileModel) -> Model needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let o = open_file(m.file, m.said)?
+    o.leave_out(m.file, m.hidden)?
+    s.add_opened_model(name, m, o)?
+}
+
+/// The same for a file that is open.
+fn Scene.add_opened_model(mut s: Scene, name: str, m: FileModel, o: Opened) -> Model fails { BadFile } {
+    let (path, size) = (m.file.clone(), m.size)
     let (first, objects, rigs, people, view_) = (s.instances.len(), s.objects.len(), s.rigs.len(), s.people.len(), s.view)
-    let o = open_file(path, said)?
     if o.g.animations.len() > 0 && !o.g.meshes.any(|m| m.primitives.len() > 0) { fail BadFile { path: path.clone(), why: "it has a movement and no meshes. Movements for people are added with: ichor add clip from=FILE game=FOLDER" } }
     s.add_opened(o)
     s.view = view_
@@ -221,7 +227,7 @@ pub fn Scene.add_model_file(mut s: Scene, name: str, path: str, size: Option<mat
     let bent = s.rigs[rigs..].to_vec()
     s.rigs.truncate(rigs)
     for r in bent { s.add_statue(r) }
-    let around = math.Transform.from_quat(turned(math.Vec3.new(turn, 0.0, 0.0)))
+    let around = math.Transform.from_quat(turned(math.Vec3.new(m.turn, 0.0, 0.0)))
     let found = [Instance { to_world: around.mul(s.instances[i].to_world), ..s.instances[i] } for i in first..s.instances.len()]
     s.people.truncate(people)
     s.instances.truncate(first)
@@ -238,16 +244,16 @@ pub fn Scene.add_model_file(mut s: Scene, name: str, path: str, size: Option<mat
     // It stands on the middle of its bottom.
     let bottom = math.Vec3.new((low.x + high.x) * 0.5, low.y, (low.z + high.z) * 0.5)
     let fit = math.Transform.from_scale_rotation_translation(scale, math.Quat.IDENTITY, bottom.mul(scale).scale(-1.0))
-    let m = s.model_of(name, [(i.mesh, fit.mul(i.to_world)) for i in found], .None, [])
-    if reel_of(o, path) is .Some(r) { m.reel = .Some(r.put(fit.mul(around), [m.pieces[i].1 for i in moving..m.pieces.len()])) }
-    m
+    let made = s.model_of(name, [(i.mesh, fit.mul(i.to_world)) for i in found], .None, [])
+    if reel_of(o, path, m.clips)? is .Some(r) { made.reel = .Some(r.put(fit.mul(around), [made.pieces[i].1 for i in moving..made.pieces.len()])) }
+    made
 }
 
 /// Makes a model out of a thing in the library in `folder`, or returns nothing where it is not there.
 pub fn Scene.add_library_model(mut s: Scene, name: str, folder: str, size: Option<math.Vec3>) -> Option<Model> needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let path = std.path.join(folder, "$name/$name.gltf")
     if !std.sys.Fs.exists(path)? { return .None }
-    .Some(s.add_model_file(name, path, size, 0.0, [])?)
+    .Some(s.add_model_file(name, FileModel { file: path, size })?)
 }
 
 /// Finds out what most of the pieces is made of, and what of them is solid within `size`, or the size that they have. `parts`
@@ -401,11 +407,11 @@ test "a game says what the materials of a model from a file are made of" { provi
     let corners: Vec<u8> = [if (i == 14 || i == 30) { 128 } else if (i == 15 || i == 31) { 63 } else { 0 } for i in 0..36]
     std.sys.Fs.write("a.bin", corners)?
     let s = Scene.new()
-    s.add_model_file("a", "a.gltf", .None, 0.0, [Said { name: "Coat", fabric: "wool" }])?
+    s.add_model_file("a", FileModel { file: "a.gltf", said: [Said { name: "Coat", fabric: "wool" }] })?
     assert [s.materials[i].fabric for i in 0..s.materials.len() if s.material_names[i] == "Coat"] == [fabric_number("wool")]
-    let told = try { let _ = s.add_model_file("b", "a.gltf", .None, 0.0, [Said { name: "Cloak", fabric: "wool" }])?; "" } catch { BadFile { why, .. } => why, _ => ? }
+    let told = try { let _ = s.add_model_file("b", FileModel { file: "a.gltf", said: [Said { name: "Cloak", fabric: "wool" }] })?; "" } catch { BadFile { why, .. } => why, _ => ? }
     assert told == "it has no material \"Cloak\". It has \"Coat\""
-    let wrong = try { let _ = s.add_model_file("c", "a.gltf", .None, 0.0, [Said { name: "Coat", fabric: "tin" }])?; "" } catch { BadFile { why, .. } => why, _ => ? }
+    let wrong = try { let _ = s.add_model_file("c", FileModel { file: "a.gltf", said: [Said { name: "Coat", fabric: "tin" }] })?; "" } catch { BadFile { why, .. } => why, _ => ? }
     assert wrong.starts_with("there is no fabric tin. The fabrics are shirt, ")
     std.sys.Fs.write("b.gltf", std.bytes.of_str(triangle.replace("\"name\":\"Coat\"", "\"name\":\"Coat\",\"extras\":{\"fabric\":\"tin\"}")))?
     let odd = try { s.add_gltf("b.gltf")?; "" } catch { BadFile { why, .. } => why, _ => ? }
