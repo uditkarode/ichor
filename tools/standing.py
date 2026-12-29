@@ -25,6 +25,7 @@ import open3d as o3d
 from PIL import Image, ImageDraw
 from scipy import ndimage, sparse
 from scipy.sparse.csgraph import connected_components, dijkstra
+from scipy.sparse.linalg import cg
 
 import hair
 import people
@@ -79,6 +80,9 @@ PHONE = np.array([0.072, 0.150, 0.009])
 SCREEN_GLOW = 500
 # How far apart the surfaces of the scan and of the model can be, in meters.
 REACH = 0.006
+# How much the colors of patches change to be alike at a seam: how even a change is within a patch, how much a color stays as it is,
+# and the largest difference that is of light, as a logarithm. Beyond it, two photos show something else.
+EVEN, STAY, OF_LIGHT = 0.6, 5e-5, 0.3
 
 
 def fine_scan(name):
@@ -151,6 +155,35 @@ def links(count, tris):
     return sparse.diags(1 / np.maximum(np.asarray(m.sum(1)).ravel(), 1)) @ m
 
 
+def evened(f):
+    """What the colors of a scan are multiplied by at each corner of its layout, as logarithms, so that no seam shows.
+    Its patches come from different photos, each with its own light. At a seam both sides show the same place, and what they differ
+    by is spread over the patches beside it, after Waechter et al. 2014, "Let There Be Color!"."""
+    n = len(f.uv)
+    # A little inside of the triangles, since what is beside a patch in the picture belongs to other places.
+    color, times = np.zeros((n, 3)), np.maximum(np.bincount(f.corners.ravel(), minlength=n), 1)[:, None]
+    for k in range(3):
+        c = shown(f.picture, 0.6 * f.uv[f.corners[:, k]] + 0.2 * f.uv[f.corners[:, k - 1]] + 0.2 * f.uv[f.corners[:, k - 2]])
+        for d in range(3):
+            color[:, d] += np.bincount(f.corners[:, k], c[:, d], n)
+    color, near = np.log(np.maximum(color / times, 4)), links(n, f.corners)
+    for _ in range(4):
+        color = 0.5 * (color + near @ color)
+    both = np.unique(np.stack([f.tris.ravel(), f.corners.ravel()], 1), axis=0)
+    same = both[1:, 0] == both[:-1, 0]
+    a, b = both[1:, 1][same], both[:-1, 1][same]
+    off = color[b] - color[a]
+    sure = np.exp(-((np.abs(off).max(1) / OF_LIGHT) ** 4))
+    edges = np.concatenate([f.corners[:, [0, 1]], f.corners[:, [1, 2]], f.corners[:, [2, 0]]])
+    edges = np.unique(np.sort(edges, 1), axis=0)
+    i, j, w = (np.concatenate(x) for x in ((a, edges[:, 0]), (b, edges[:, 1]), (sure, np.full(len(edges), EVEN))))
+    m = sparse.coo_matrix((np.concatenate([w, w, -w, -w]), (np.concatenate([i, j, i, j]), np.concatenate([i, j, j, i]))), (n, n)).tocsr() + sparse.identity(n) * STAY
+    change, scale = np.zeros((n, 3), np.float32), sparse.diags(1 / m.diagonal())
+    for d in range(3):
+        change[:, d] = cg(m, np.bincount(a, sure * off[:, d], n) - np.bincount(b, sure * off[:, d], n), rtol=1e-4, maxiter=3000, M=scale)[0]
+    return change
+
+
 def along_edges(pos, tris, begin, most):
     """How far it is along the edges of a surface from the vertices in `begin` to the others, up to `most` meters."""
     pairs = np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]])
@@ -212,7 +245,7 @@ class Person:
         without_floor(f)
         if name in PHONES:
             self.without_phone()
-        self.fine_scene, self.fine_nor = scan_maps.rays(f.pos, f.tris), props.normals(f.pos, f.tris)
+        self.fine_scene, self.fine_nor, self.tints = scan_maps.rays(f.pos, f.tris), props.normals(f.pos, f.tris), evened(f)
         self.shape()
 
     def without_phone(self):
@@ -323,7 +356,7 @@ class Person:
         p, n = pos[key[:, 0]], nor[key[:, 0]]
         along = tangents(p, n, uv, faces)
         count, step = len(new.ids), 1 << 20
-        color = np.zeros((count, 3), np.float32)
+        color, tint = np.zeros((count, 3), np.float32), np.zeros((count, 3), np.float32)
         slope, maps = np.zeros((count, 2), np.float32), {k: np.zeros((count, 3), np.float32) for k in self.maps}
         # A pixel here covers several of the scan's where the layout is coarser.
         pixel = 1 / new.scale / WIDE
@@ -339,6 +372,7 @@ class Person:
                 ids, share = hit(self.fine_scene, at + (x * dx + y * dy) * pixel, z, reach)
                 color[some] += shown(self.fine.picture, mixed(self.fine.uv, self.fine.corners, ids, share)) / 4
             ids, share = hit(self.fine_scene, at, z, reach)
+            tint[some] = np.exp(mixed(self.tints, self.fine.corners, ids, share))
             m = props.unit(mixed(self.fine_nor, self.fine.tris, ids, share))
             up = np.maximum(np.sum(m * z, 1), 0.25)
             slope[some] = np.stack([np.sum(m * x, 1) / up, np.sum(m * y, 1) / up], 1) * (np.sum(m * z, 1) > 0)[:, None]
@@ -346,7 +380,7 @@ class Person:
                 maps[k][some] = self.of_coarse(k, at, z, reach)
         maps["mask"][:, 1] = np.maximum(maps["mask"][:, 1], new.mix(self.fur[used][:, None], tris)[:, 0])
         maps = {k: new.filled(v) for k, v in maps.items()}
-        color = self.repaired(new, new.filled(color), maps.pop("color") * 255)
+        color = np.minimum(self.repaired(new, new.filled(color), maps.pop("color") * 255) * new.filled(tint), 255)
         shaved = new.filled(new.mix(self.shaved[used][:, None], tris))
         return new, (p, n, along, uv, faces, self.grows[used][key[:, 0]]), color, new.filled(slope) * (1 - shaved), maps
 

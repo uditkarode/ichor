@@ -35,6 +35,8 @@
 #define PATCH_EASES 16.0f
 // With fewer rays than this a cell leaves a part of its say to larger cells.
 #define PATCH_SURE 32.0f
+// A surface belongs to the cells of the axis that it faces most. Where a second axis is this close to that, both blend.
+#define PATCH_TURNS 0.35f
 
 float patch_level(FRAME, float3 p, bool moves) { return log2(max(length(p - F.camera_position) * PATCH_GROWTH / PATCH_SMALLEST, 1.0f)) + (moves ? 2.0f : 0.0f); }
 float patch_size(int level) { return PATCH_SMALLEST * exp2(float(level)); }
@@ -128,26 +130,31 @@ BouncedBoth patches_of(FRAME, float3 p, float3 ng, float3 n, float3 to, float ro
     b.most = b.apart = no_bounced();
     bool both = lamps_apart(F);
     float size = patch_size(level), found = 0.0f, bend = mix(1.1f, 0.667f, rough);
-    uint side = side_of(ng), axis = side >> 1;
-    float3 q = patch_place(p, ng, size), f = q - 0.5f, base = floor(f), u = f - base;
-    // A surface along the axes is in one layer of cells only.
-    bool flat_ = abs(ng[axis]) > 0.985f;
-    float layer = floor(q[axis]);
-    for (uint i = 0u; i < 8u; i++) {
-        float3 o = float3(float(i & 1u), float((i >> 1) & 1u), float(i >> 2)), c = base + o, w3 = 1.0f - u + o * (2.0f * u - 1.0f);
-        if (flat_) {
-            if (c[axis] != layer) continue;
-            w3[axis] = 1.0f;
+    float3 q = patch_place(p, ng, size), f = q - 0.5f, base = floor(f), u = f - base, faces = abs(ng);
+    faces = saturate((faces - max3(faces)) / PATCH_TURNS + 1.0f);
+    faces /= faces.x + faces.y + faces.z;
+    for (uint axis = 0u; axis < 3u; axis++) {
+        if (faces[axis] < 0.01f) continue;
+        uint side = axis * 2u + (ng[axis] > 0.0f ? 0u : 1u);
+        // A surface along the axes is in one layer of cells only.
+        bool flat_ = abs(ng[axis]) > 0.985f;
+        float layer = floor(q[axis]);
+        for (uint i = 0u; i < 8u; i++) {
+            float3 o = float3(float(i & 1u), float((i >> 1) & 1u), float(i >> 2)), c = base + o, w3 = 1.0f - u + o * (2.0f * u - 1.0f);
+            if (flat_) {
+                if (c[axis] != layer) continue;
+                w3[axis] = 1.0f;
+            }
+            float w = w3.x * w3.y * w3.z * faces[axis];
+            if (w < 0.004f) continue;
+            uint at = patch_find(F, patch_key(F, int3(c), level, side));
+            if (at == NO_HIT) continue;
+            Patch s = F.patches[at];
+            if ((s.count & 0xffffu) == 0u) continue;
+            found += w;
+            add_patch(b.most, s, w, n, to, bend);
+            if (both) add_patch(b.apart, F.patches[at + F.patch_count], w, n, to, bend);
         }
-        float w = w3.x * w3.y * w3.z;
-        if (w < 0.004f) continue;
-        uint at = patch_find(F, patch_key(F, int3(c), level, side));
-        if (at == NO_HIT) continue;
-        Patch s = F.patches[at];
-        if ((s.count & 0xffffu) == 0u) continue;
-        found += w;
-        add_patch(b.most, s, w, n, to, bend);
-        if (both) add_patch(b.apart, F.patches[at + F.patch_count], w, n, to, bend);
     }
     settle_bounced(b.most, found);
     settle_bounced(b.apart, found);
@@ -200,7 +207,7 @@ Bounced bounced_at(FRAME, float3 p, float3 ng, float3 n, float3 to, float rough,
 }
 
 // The light on a white surface from one cell, that around the point moved by chance: `u` is from 0 to 1. The mean over many rays is the
-// blend of `bounced_at`.
+// blend of `bounced_at` for the axis that the surface faces most.
 Bounced bounced_by_chance(FRAME, float3 p, float3 ng, float3 n, bool moves, float3 u, float pick) {
     float l = patch_level(F, p, moves);
     int level = int(floor(l)) + (pick < smoothstep(0.6f, 1.0f, fract(l)) ? 1 : 0);

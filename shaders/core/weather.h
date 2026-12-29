@@ -99,15 +99,27 @@ float value_noise(float2 p) {
     return mix(mix(lattice(i), lattice(i + int2(1, 0)), u.x), mix(lattice(i + int2(0, 1)), lattice(i + int2(1, 1)), u.x), u.y);
 }
 
+// Whether rain gets to a place. People leave no dry shadow: cloth spreads the water, and they rarely stand still for long.
+bool rained_on(FRAME, float3 p) {
+    for (int i = 0; i < 8; i++) {
+        Hit h;
+        if (!trace_bounce(F, p, float3(0.0f, 1.0f, 0.0f), h)) return true;
+        if ((F.materials[F.instances[h.instance].material].flags & (MATERIAL_PERSON | MATERIAL_STRANDS)) == 0u) return false;
+        p.y += h.t + 1e-3f;
+    }
+    return true;
+}
+
 // Rain makes what lies under the open sky darker and smoother, and fills hollows with water.
 void soak(FRAME, INOUT(Surface) s, bool still) {
-    float open_ = F.wet * smoothstep(0.25f, 0.65f, s.smooth_.y);
+    bool person = (s.flags & MATERIAL_PERSON) != 0u;
+    float open_ = F.wet * (person ? smoothstep(0.0f, 1.0f, s.smooth_.y) : smoothstep(0.25f, 0.65f, s.smooth_.y));
     if (open_ <= 0.0f || (s.flags & MATERIAL_PASSES) != 0u) return;
-    if (!trace_open(F, offset_origin(s.p, s.ng), float3(0.0f, 1.0f, 0.0f), 100.0f)) return;
+    if (!rained_on(F, offset_origin(s.p, s.ng))) return;
     float n = value_noise(s.p.xz * 0.45f) * 0.6f + value_noise(s.p.xz * 1.3f + 17.0f) * 0.3f + value_noise(s.p.xz * 5.0f + 31.0f) * 0.1f;
     // Water runs off metal and varnish, and off all that moves.
     float metal = smoothstep(0.08f, 0.25f, max3(s.f0)), pores = (s.flags & MATERIAL_SKIN) != 0u ? 0.0f : 0.3f;
-    bool clothes = (s.flags & MATERIAL_PERSON) != 0u && (s.flags & SURFACE_MATTE) != 0u;
+    bool clothes = person && (s.flags & SURFACE_MATTE) != 0u;
     if ((s.flags & SURFACE_MATTE) != 0u) pores = clothes ? 1.0f : mix(pores, 1.0f, matte_of(s.roughness, s.f0));
     // Open ground lets it run off where a floor would hold it.
     float level_ = (s.flags & MATERIAL_LAND) != 0u ? smoothstep(0.985f, 0.998f, s.ng.y) : smoothstep(0.9f, 0.97f, s.ng.y);
