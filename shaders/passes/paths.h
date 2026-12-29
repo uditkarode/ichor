@@ -561,7 +561,7 @@ KERNEL(merge_paths) {
     Path m = merged(F, px, at, x);
     F.paths[at] = m;
     F.path_ids[at] = tag_id(m.tag);
-    // Only paths_without_specks reads tints.
+    // paths_without_specks and paths_on_hair can share these colors.
     if (F.denoiser == DENOISER_OWN) return;
     Tint o;
     o.light = max(unpack_signed_light(m.color), float3(0.0f)) / (unpack_color(x.diffuse).rgb + unpack_color(x.f0).rgb + 0.02f);

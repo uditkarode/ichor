@@ -223,8 +223,10 @@ float3 paths_on_hair(FRAME, uint2 px, Pixel x) {
         int2 off = int2(i % 5 - 2, i / 5 - 2), p = int2(px) + off;
         if (any(p < int2(0)) || any(p >= int2(F.size))) continue;
         uint j = pixel_index(F, uint2(p));
-        if (F.pixels[j].t < 0.0f || (pixel_flags(primary_pixel(F, j)) & MATERIAL_HAIR) == 0u) continue;
-        float3 l = max(unpack_signed_light(F.paths[j].color), float3(0.0f)) / (unpack_color(F.surfaces[j].diffuse).rgb + unpack_color(F.surfaces[j].f0).rgb + 0.02f);
+        if (((F.pixels[j].diffuse >> 24) & MATERIAL_HAIR) == 0u) continue;
+        float3 l;
+        if (F.denoiser != DENOISER_OWN) l = F.tints[j].light;
+        else l = max(unpack_signed_light(F.paths[j].color), float3(0.0f)) / (unpack_color(F.surfaces[j].diffuse).rgb + unpack_color(F.surfaces[j].f0).rgb + 0.02f);
         light[i] = float4(l, combed_weight(c, float2(off)));
         float bright = luminance(l);
         if (bright > most.x) most = float4(bright, most.xyz);
