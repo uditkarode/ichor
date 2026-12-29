@@ -29,6 +29,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from deepen import deepen  # noqa: E402
 from pack import Gltf, put, tangents  # noqa: E402
 
+import scenery  # noqa: E402
+
 Image.MAX_IMAGE_PIXELS = None
 
 LEFT_OUT = ("LightBlocker_100Percent", "Sky", "paralax_interiors", "security_light_glass")
@@ -886,6 +888,7 @@ def main() -> None:
 
     tell("writing")
     alley.save()
+    scenery.main("alley", alley.out / "alley.gltf")
     g = alley.g.g
     tell(len(g["nodes"]), "nodes,", len(g["meshes"]), "meshes,", len(g["materials"]), "materials,", len(alley.g.data) // 1000000, "MB of shapes")
 

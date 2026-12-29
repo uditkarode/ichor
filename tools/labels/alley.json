@@ -1,0 +1,28 @@
+{
+ "scene": {"start": [0.5, 0, -6]},
+ "groups": {
+  "tree by the fence": {"tree_small_02.003": 1, "tree_small_02_branches.003": 1},
+  "tree behind the car": {"tree_small_02.002": 1, "tree_small_02_branches.001": 2440},
+  "plant by the door": {"potted_plant_01_stem.001": 1, "potted_plant_01_leaves.001": 1},
+  "plant by the bench": {"potted_plant_01_stem.002": 1, "potted_plant_01_leaves.002": 1}
+ },
+ "nodes": {
+  "tree by the fence": {"wind": {"moves": "leans", "root": [-2.35, 0, -9.24], "reach": 6.5, "stiff": 0.7}},
+  "tree behind the car": {"wind": {"moves": "leans", "root": [3.62, 0, 10.38], "reach": 5.1, "stiff": 0.7}},
+  "plant by the door": {"wind": {"moves": "leans", "root": [-1.82, 0.45, -13.75], "reach": 0.85, "stiff": 0.2}},
+  "plant by the bench": {"wind": {"moves": "leans", "root": [-3.26, 0.45, -5.9], "reach": 0.85, "stiff": 0.2}}
+ },
+ "leaves": {
+  "tree by the fence": {"of": {"alley_leaves_96": 0}, "held_by": ["alley_part_95", "alley_part_94"]},
+  "tree behind the car": {"of": {"alley_leaves_24": 0}, "held_by": ["alley_part_23"]},
+  "plant by the door": {"of": {"alley_leaves_56": 0}, "held_by": ["alley_part_55"]},
+  "plant by the bench": {"of": {"alley_leaves_56": 0}, "held_by": ["alley_part_55"]},
+  "ivy": {"of": {"alley_leaves_98": 0}, "held_by": ["alley_part_97"]},
+  "grass": {"of": {"alley_leaves_101": 0}, "held_by": "foot"},
+  "weed_plants": {"of": {"alley_leaves_102": 0}, "held_by": "foot"}
+ },
+ "lamps": [
+  {"nodes": {"street_lamp_01.#": 2}, "glass": "alley_part_82", "bulb": "alley_bulb_83", "outer": true, "material": {"name": "alley_lamp_01", "pbrMetallicRoughness": {"baseColorFactor": [0.6, 0.6, 0.6, 1], "metallicFactor": 0, "roughnessFactor": 0.6}, "emissiveFactor": [1, 0.6206, 0.2837], "doubleSided": true, "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": 6.15}}, "extras": {"is": "plain", "like": "glass", "shines": "night"}}},
+  {"nodes": {"street_lamp_02.#": 2}, "glass": "alley_part_85", "bulb": "alley_bulb_86", "outer": true, "material": {"name": "alley_lamp_02", "pbrMetallicRoughness": {"baseColorFactor": [0.6, 0.6, 0.6, 1], "metallicFactor": 0, "roughnessFactor": 0.6}, "emissiveFactor": [1, 0.6206, 0.2837], "doubleSided": true, "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": 6.15}}, "extras": {"is": "plain", "like": "glass", "shines": "night"}}}
+ ]
+}
