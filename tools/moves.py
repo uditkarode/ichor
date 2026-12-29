@@ -115,7 +115,7 @@ def fetch(name):
 def main():
     wanted = sys.argv[1:] or list(MOVES)
     CACHE.mkdir(parents=True, exist_ok=True)
-    library, told = Library(), {}
+    library = Library()
     doll = Doll(library.std["man"])
     for name in wanted:
         file, given = MOVES[name]

@@ -12,6 +12,7 @@ import urllib.parse
 import numpy as np
 from PIL import Image, ImageOps
 
+import licenses
 from figure_bones import THUMBS_OF_VRM_0
 
 Image.MAX_IMAGE_PIXELS = 1 << 28
@@ -415,7 +416,7 @@ def says(out, g):
         out.vrm, out.humanoid = "1", {k: v["node"] for k, v in x.get("humanoid", {}).get("humanBones", {}).items()}
         meta = x.get("meta", {})
         out.title, out.author = str(meta.get("name", "")), ", ".join(map(str, meta.get("authors", [])))
-        out.license = str(meta.get("licenseUrl", ""))
+        out.license = licenses.of_vrm(meta, "1")
         out.expressions = {k: [(b["node"], b["index"], b.get("weight", 1.0)) for b in v.get("morphTargetBinds", [])] for k, v in x.get("expressions", {}).get("preset", {}).items()}
         look = x.get("lookAt", {})
         out.gaze = gaze_of(look.get("type", "bone") == "bone", look.get("rangeMapHorizontalOuter", {}), "inputMaxValue", "outputScale")
@@ -428,8 +429,7 @@ def says(out, g):
         out.expressions = {OLD_EXPRESSIONS[b["presetName"]]: [(holder.get(y["mesh"], -1), y["index"], y.get("weight", 100) / 100) for y in b.get("binds", [])] for b in groups if b.get("presetName") in OLD_EXPRESSIONS}
         meta = x.get("meta", {})
         out.title, out.author = str(meta.get("title", "")), str(meta.get("author", ""))
-        name = str(meta.get("licenseName", ""))
-        out.license = str(meta.get("otherLicenseUrl", "")) if name == "Other" else name.replace("_", "-")
+        out.license = licenses.of_vrm(meta, "0")
         look = x.get("firstPerson", {})
         out.gaze = gaze_of(look.get("lookAtTypeName", "Bone") == "Bone", look.get("lookAtHorizontalOuter", {}), "xRange", "yRange")
     if out.vrm and out.title:

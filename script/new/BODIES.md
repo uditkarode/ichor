@@ -99,6 +99,7 @@ It writes `body.body.json` beside the model, with an empty field for all that th
 
 - `person` is `woman`, `man` or `child`: whose movements the body gets. A child gets those of a woman, in its own size.
 - `about` is a line for `ichor help figures`. It can be left out.
+- `license` is one of the words in `licenses/sources.json`, such as `CC0` or `CC BY 4.0`. What you made yourself is your `own work`. What allows less than to pass it on in a game is `not to pass on`: it works at home, and `ichor pack` refuses it.
 
 A model whose bones, shapes or materials have other names says here which is which, with `bones`, `face` and `materials`. `ichor help bodies` has an example. Fill in the fields and run the command again.
 

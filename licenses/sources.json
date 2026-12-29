@@ -8,6 +8,7 @@
     {"name": "CC BY-SA 2.0", "url": "https://creativecommons.org/licenses/by-sa/2.0/", "passes_on": true},
     {"name": "OFL 1.1", "url": "https://openfontlicense.org/", "passes_on": true},
     {"name": "Apache 2.0", "url": "https://www.apache.org/licenses/LICENSE-2.0", "passes_on": true},
+    {"name": "own work", "passes_on": true},
     {"name": "VRM 1.0", "url": "https://vrm.dev/licenses/1.0/", "passes_on": true},
     {"name": "MIT or public domain", "url": "https://opensource.org/license/mit", "passes_on": true},
     {"name": "public domain or MIT-0", "url": "https://opensource.org/license/mit-0", "passes_on": true},
