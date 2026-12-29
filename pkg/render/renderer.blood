@@ -2622,6 +2622,9 @@ pub fn Renderer.develop(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.g
     // The lens and the camera go by the depth and the colors of the surfaces.
     r.step(w, "prepare", 1, 1)
     let rain_begins = r.begin_rain(w)
+    // Reference samples use their own rays. Trace the camera hits for
+    // primary again, just as when drawing an ordinary frame.
+    r.step(w, "see", r.input_width, r.input_height)
     r.step(w, "primary", r.input_width, r.input_height)
     if r.look.rain > 0.0 { r.run(w, "light_rain", [[light_rain(rain_begins)]]) }
     if cleans {
@@ -3031,6 +3034,9 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
             r.cleans_photos = true
             r.begin_photo()?
             assert r.store.guides.size == 258 * 146 * 24
+            let _ = r.reference_frame()?
+            r.develop()?
+            assert [k.clone() for k in r.steps if k == "see" || k == "primary"] == ["see", "primary"]
             r.end_photo()
             assert r.store.guides.raw == 0
             r.look.shutter = 0.008

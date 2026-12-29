@@ -20,7 +20,12 @@ thread maps for wool, leather and denim affect the comparison.
 Use --extended for long histories, rain and changes of scale, --changes for
 abrupt and small lamp changes, --views for the renderer's debug
 views and --restart to check that replaying the same commands is deterministic.
-Use --runs 3 to repeat each test in three separate renderer processes.
+Use --photo to take a three-sample photo and resume tracing, also at a
+coarser scale with --extended. Use --runs 3 to repeat each test in three
+separate renderer processes.
+On a supported card, pass its Vulkan ICD with --driver and select
+--denoiser dlss or --denoiser oidn. OIDN cleans paths and photos, while
+steady light only uses it for photos.
 With Pillow installed, --tolerance PIXELS LEVELS reports differences and
 allows up to PIXELS changed pixels per image, each by at most LEVELS on
 an 8-bit channel. Replays and repeated runs must still match exactly.
@@ -211,7 +216,7 @@ def render(folder, mode, denoiser, args, run_number):
         label += f"-run{run_number}"
     out = folder / label
     out.mkdir()
-    settings = {k: getattr(args, k) for k in ("case", "size", "detail", "clear", "day", "extended", "changes", "weather", "motion")}
+    settings = {k: getattr(args, k) for k in ("case", "size", "detail", "clear", "day", "extended", "changes", "weather", "motion", "photo")}
     settings.update(mode=mode, denoiser=denoiser)
     (out / "settings.json").write_text(json.dumps(settings, indent=2) + "\n")
     if args.compare and run_number == 1:
@@ -221,6 +226,7 @@ def render(folder, mode, denoiser, args, run_number):
             expected = json.loads(saved.read_text())
             expected.setdefault("weather", False)
             expected.setdefault("motion", False)
+            expected.setdefault("photo", False)
             different = [key for key in settings if settings[key] != expected[key]]
             if different:
                 raise SystemExit(f"{label} differs from reference settings in {', '.join(different)}")
@@ -281,23 +287,29 @@ def render(folder, mode, denoiser, args, run_number):
                        ("focus", 1, "set focus=1.5 aperture=2 shutter=0.008"),
                        ("track", 4, "go forward=0.2")])
     shots = []
+
+    def capture(name, command, prefix=""):
+        image = Path(label) / f"{prefix}{name}.png"
+        shots.append((image, Path(original) / f"{name}.png"))
+        path = json.dumps(str(folder / image), ensure_ascii=False)
+        commands.append(f"{command} out={path}")
+
     for repeat in range(3 if args.restart else 1):
         prefix = f"repeat{repeat}-" if repeat else ""
         if repeat:
             commands.append("restart")
-        for name, steps, change in frames:
+        for i, (name, steps, change) in enumerate(frames):
             if change:
                 commands.append(change)
-            image = Path(label) / f"{prefix}{name}.png"
-            shots.append((image, Path(original) / f"{name}.png"))
-            path = json.dumps(str(folder / image), ensure_ascii=False)
-            commands.extend([f"step frames={steps}", f"shot out={path}"])
+            commands.append(f"step frames={steps}")
+            capture(name, "shot", prefix)
+            if args.photo and (name == "small" or i == len(frames) - 1):
+                capture(f"{name}-photo", "photo samples=3", prefix)
+                commands.append("step frames=2")
+                capture(f"{name}-resumed", "shot", prefix)
     if args.views:
         for view in ["input", "depth", "normal", "diffuse", "specular", "roughness", "motion", "copies", "reach"]:
-            image = Path(label) / f"{view}.png"
-            shots.append((image, Path(original) / image.name))
-            path = json.dumps(str(folder / image), ensure_ascii=False)
-            commands.append(f"shot view={view} out={path}")
+            capture(view, f"shot view={view}")
     if args.bench or args.rays:
         commands.append("step frames=12")
     if args.rays:
@@ -351,7 +363,7 @@ def render(folder, mode, denoiser, args, run_number):
             raise RuntimeError(line)
         if "median_ms" in response:
             (out / "bench.json").write_text(json.dumps(response, indent=2) + "\n")
-            print(f"{label} on the CPU, {args.bench} frames at {args.size}, median {response['median_ms']} ms")
+            print(f"{label} on {args.driver.name}, {args.bench} frames at {args.size}, median {response['median_ms']} ms")
     if args.bench and not (out / "bench.json").exists():
         raise RuntimeError("No benchmark results returned")
     if args.rays:
@@ -387,7 +399,7 @@ def main():
     parser.add_argument("--case", choices=["room", "glass", "coat", "fabric", "wind", *PEOPLE, "indices", "unlit", "lamps", "many", "vessels"], default="room")
     parser.add_argument("--mode", choices=["steady", "paths"], help="only run one lighting mode")
     parser.add_argument("--size", default="160x96", help="output and initial trace size (WIDTHxHEIGHT)")
-    parser.add_argument("--denoiser", choices=["own", "learned", "both"], default="own")
+    parser.add_argument("--denoiser", choices=["own", "learned", "both", "dlss", "oidn"], default="own")
     parser.add_argument("--detail", choices=["low", "high"], default="high")
     parser.add_argument("--runs", type=int, default=1, help="independent renderer processes per configuration")
     parser.add_argument("--extended", action="store_true")
@@ -400,6 +412,7 @@ def main():
     parser.add_argument("--poison", action="store_true", help="prefill fresh coherent memory (implies --memory)")
     parser.add_argument("--validate", action="store_true", help="enable Vulkan synchronization validation")
     parser.add_argument("--views", action="store_true")
+    parser.add_argument("--photo", action="store_true", help="take a photo and check the return to tracing")
     parser.add_argument("--restart", action="store_true", help="replay the sequence twice and compare both to the first run")
     measure = parser.add_mutually_exclusive_group()
     measure.add_argument("--rays", action="store_true")
@@ -408,7 +421,7 @@ def main():
     if args.poison:
         args.memory = True
     if args.driver is None or not args.driver.is_file():
-        parser.error("pass --driver with the path to the lavapipe Vulkan ICD")
+        parser.error("pass --driver with the path to a Vulkan ICD")
     if args.bench is not None and args.bench <= 0:
         parser.error("--bench needs a positive frame count")
     if args.runs < 1:
