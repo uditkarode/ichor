@@ -70,8 +70,9 @@ priv const CACHED: u32 = 8
     batch: u64 = 1
     /// Current UploadBlock, or zero to use the first.
     staging_at: u64 = 0
-    /// A frame or a presentation has been submitted since the last wait for the device.
-    busy: u32 = 0
+    /// Latest order on the device queue, 1 for presentation, 0 once
+    /// a wait has covered it. Older frames may be waited for first.
+    busy: u64 = 0
     trouble: i32 = 0, made: u32 = 0, spares: u32 = 0, kept: u64 = 0, sent: u64 = 0, brush: u64 = 0, placer: u64 = 0
 }
 

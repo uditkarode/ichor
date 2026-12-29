@@ -534,7 +534,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let d = s.desk()
         s.send(mut d, cmd.raw)
         let m: Moving = load(s.moving)
-        m.busy = 1
+        m.busy = cmd.raw
         m.sent += 1
         store(s.moving, m)
     }
@@ -546,7 +546,14 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let trouble = load<Order>(cmd.raw).trouble
         if trouble == LOST { fail failed("a frame, in ${s.where_stopped(mut d)}", trouble) }
         check(trouble, "a frame")?
-        check(load<Moving>(s.moving).trouble, "an upload")?
+        let m: Moving = load(s.moving)
+        check(m.trouble, "an upload")?
+        // All commands use the same queue. Once the latest fence
+        // completes, freeing buffers needs no further device wait.
+        if m.busy == cmd.raw {
+            m.busy = 0
+            store(s.moving, m)
+        }
     }
 
     fn gpu_span(cmd: ichor.gpu.Cmd) -> (f64, f64) {
