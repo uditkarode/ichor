@@ -284,7 +284,7 @@ priv fn push_vec3(mut out: Vec<u32>, v: math.Vec3) {
 priv const NO_FABRIC_AT_ALL: u32 = 15
 
 priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
-    let out: Vec<u32> = Vec.with_capacity(materials.len() * 30)
+    let out: Vec<u32> = Vec.with_capacity(materials.len() * 32)
     for m in materials {
         push_vec3(mut out, m.base)
         out.push(m.cutoff.to_bits())
@@ -310,8 +310,17 @@ priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
         out.push(m.tuned.bright.to_bits())
         out.push(if m.tuned.fabric == .Some(0) { NO_FABRIC_AT_ALL } else { m.fabric_now() })
         out.push(m.fabric_picture())
+        out.push(m.passes.to_bits())
+        out.push(if m.passes_color is .Some(c) { color_word(c) } else { 0 })
     }
     out
+}
+
+/// A color as `unpack_color` in the shaders reads it, with 1 in its last byte.
+priv fn color_word(c: math.Vec3) -> u32 {
+    let word: u32 = 255 << 24
+    for (x, at) in [(c.x, 0u32), (c.y, 8), (c.z, 16)] { word |= std.f32.round(std.f32.sqrt(std.f32.clamp(x, 0.0, 1.0)) * 255.0).to_u32() << at }
+    word
 }
 
 /// Whether the threads for such changes are there. Otherwise the scene has to be loaded again with them.
@@ -323,7 +332,13 @@ pub fn World.has_threads_for(w: World, changes: [(u64, ichor.scene.Tuned)]) -> b
 }
 
 /// A fabric can still shade the surface without its close-up thread pictures.
-fn World.has_fabric(w: World) -> bool { w.used_materials.any(|i| w.material_list[i].is_cloth()) }
+fn World.has_fabric(w: World) -> bool { w.used_materials.any(|i| w.material_list[i].is_cloth() || w.material_list[i].is_thin()) }
+
+/// What the shaders have to know of thin cloth: 0 where there is none, 1 where it only passes light on to all sides, and 2 where some also goes straight
+/// on between its threads, as `CLOTH_CLOSED` and `CLOTH_OPEN` in `shaders/core/thin.h`.
+fn World.thin_cloth(w: World) -> u32 {
+    if w.used_materials.any(|i| w.material_list[i].opens()) { 2 } else if w.used_materials.any(|i| w.material_list[i].is_thin()) { 1 } else { 0 }
+}
 
 fn World.change_materials(mut w: World, dev: ichor.gpu.Device, changes: [(u64, ichor.scene.Tuned)]) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     for m in mut w.material_list { m.tuned = ichor.scene.Tuned {} }
@@ -1659,15 +1674,16 @@ priv fn camera_omits(flags: u32, coat: bool, land: bool) -> u32 {
     if !land && flags & ichor.scene.MATERIAL_LAND == 0 { omit |= 8 }
     if !coat { omit |= 16 }
     if flags & ichor.scene.MATERIAL_SOLID == 0 { omit |= OMIT_SOLID }
+    if flags & ichor.scene.MATERIAL_CLOTH == 0 { omit |= 64 }
     omit
 }
 
 test "camera features include the terrain map and skin set by a texture" {
-    assert camera_omits(0, false, false) == 63
-    assert camera_omits(ichor.scene.MATERIAL_PERSON, false, false) == 59
-    assert camera_omits(64, true, true) == 35
-    assert camera_omits(ichor.scene.MATERIAL_LAND, false, false) == 55
-    assert camera_omits(ichor.scene.MATERIAL_WATER | ichor.scene.MATERIAL_GLASS | ichor.scene.MATERIAL_PERSON | ichor.scene.MATERIAL_SOLID, true, true) == 0
+    assert camera_omits(0, false, false) == 127
+    assert camera_omits(ichor.scene.MATERIAL_PERSON, false, false) == 123
+    assert camera_omits(64, true, true) == 99
+    assert camera_omits(ichor.scene.MATERIAL_LAND, false, false) == 119
+    assert camera_omits(ichor.scene.MATERIAL_WATER | ichor.scene.MATERIAL_GLASS | ichor.scene.MATERIAL_PERSON | ichor.scene.MATERIAL_SOLID | ichor.scene.MATERIAL_CLOTH, true, true) == 0
 }
 
 test "a material used only by future copies still reserves its per-pixel storage" {
@@ -1684,7 +1700,7 @@ test "a material used only by future copies still reserves its per-pixel storage
         s.copied.push(ichor.scene.Model { name: "cube", size: math.Vec3.ONE, middle: math.Vec3.ZERO, material, pieces: [(mesh, math.Transform.IDENTITY)] })
         let w = World.load(dev, move s, 64, "shaders")?
         assert w.glass && w.skin && w.layers && w.lifted_panes
-        assert w.camera_omits == 57
+        assert w.camera_omits == 121
         assert w.glass_box is .None
         w.change_materials(dev, [(material.to_u64(), ichor.scene.Tuned { fabric: .Some(3) })])?
         assert w.has_fabric()

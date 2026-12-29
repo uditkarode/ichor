@@ -53,10 +53,17 @@ bool trace_closest(FRAME, HOLES, Ray r, uint mask, OUT(Hit) h) {
     return query_holes(F, ray_desc(r.origin, r.dir, r.t_min, r.t_max), mask, RAY_FLAG_NONE, false, h);
 }
 
-float trace_until(FRAME, HOLES, float3 origin, float3 dir, float t_max) {
+bool trace_any_holes(FRAME, HOLES, float3 origin, float3 dir, float t_max, OUT(Hit) h) {
     COUNT_RAY(COUNT_SUN, origin, dir)
+    return query_holes(F, ray_desc(origin, dir, 0.0f, t_max), MASK_LIGHT_HOLES, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, true, h);
+}
+bool trace_first_holes(FRAME, HOLES, Ray r, OUT(Hit) h) {
+    COUNT_RAY(COUNT_SUN, r.origin, r.dir)
+    return query_holes(F, ray_desc(r.origin, r.dir, r.t_min, r.t_max), MASK_LIGHT_HOLES, RAY_FLAG_NONE, true, h);
+}
+float trace_until(FRAME, HOLES, float3 origin, float3 dir, float t_max) {
     Hit h;
-    return query_holes(F, ray_desc(origin, dir, 0.0f, t_max), MASK_SOLID | MASK_SELF | MASK_HOLES | MASK_SELF_HOLES, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, true, h) ? min(h.t, t_max * 0.999f) : t_max;
+    return trace_any_holes(F, holes, origin, dir, t_max, h) ? min(h.t, t_max * 0.999f) : t_max;
 }
 bool trace_visible(FRAME, HOLES, float3 origin, float3 dir, float t_max) { return trace_until(F, holes, origin, dir, t_max) == t_max; }
 
@@ -78,8 +85,12 @@ bool trace_near(FRAME, float3 origin, float3 dir, float t_max, OUT(Hit) h) {
     COUNT_RAY(COUNT_CORNERS, origin, dir)
     return query_solid(F, ray_desc(origin, dir, 0.0f, t_max), MASK_SOLID, RAY_FLAG_NONE, h);
 }
-bool trace_open(FRAME, float3 origin, float3 dir, float t_max) {
+bool trace_any(FRAME, float3 origin, float3 dir, float t_max, OUT(Hit) h) {
     COUNT_RAY(COUNT_LAMPS, origin, dir)
-    Hit h;
-    return !query_solid(F, ray_desc(origin, dir, 0.0f, t_max), MASK_SOLID | MASK_PROXY | MASK_SELF, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, h);
+    return query_solid(F, ray_desc(origin, dir, 0.0f, t_max), MASK_LIGHT, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, h);
 }
+bool trace_first(FRAME, Ray r, OUT(Hit) h) {
+    COUNT_RAY(COUNT_LAMPS, r.origin, r.dir)
+    return query_solid(F, ray_desc(r.origin, r.dir, r.t_min, r.t_max), MASK_LIGHT, RAY_FLAG_NONE, h);
+}
+bool trace_open(FRAME, float3 origin, float3 dir, float t_max) { Hit h; return !trace_any(F, origin, dir, t_max, h); }

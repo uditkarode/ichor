@@ -57,6 +57,10 @@ struct Material {
     // The number of what it is woven or knitted of in `core/fabrics.h`, or 0. With a texture each place has its own: 16 times that is
     // in its red.
     uint fabric, fabric_texture;
+    // For thin cloth of no fabric: the share of light that it passes on, and the color of that as `pack_color` has it, whose last byte is
+    // zero where it is that of the cloth.
+    float passes;
+    uint passes_color;
 };
 
 struct Light {
@@ -102,7 +106,7 @@ struct LightRef { uint instance, primitive; };
 struct Facet {
     // The last byte holds MATERIAL_PASSES, PIXEL_MATTE and FACET_LAMP.
     uint diffuse;
-    // The last byte holds the roughness.
+    // The last byte holds the roughness. Thin cloth has what it passes on to its other side in place of what it mirrors.
     uint f0;
 };
 struct RigidFacet { uint normal; Facet colors; };
@@ -163,6 +167,7 @@ struct LampChanges {
 #define OMIT_LAND 8u
 #define OMIT_COAT 16u
 #define OMIT_SOLID 32u
+#define OMIT_CLOTH 64u
 #ifndef CAMERA_OMITS
 #define CAMERA_OMITS 0u
 #endif
@@ -233,6 +238,9 @@ struct LampChanges {
 // The person whose eyes the camera has, whom only the camera's own rays miss. These are the bits above, moved up by 5.
 #define MASK_SELF 32u
 #define MASK_SELF_HOLES 128u
+// What is in the way of light, with solid pieces for leaves, and with the leaves themselves.
+#define MASK_LIGHT (MASK_SOLID | MASK_PROXY | MASK_SELF)
+#define MASK_LIGHT_HOLES (MASK_SOLID | MASK_SELF | MASK_HOLES | MASK_SELF_HOLES)
 
 struct Ray { float3 origin; float3 dir; float t_min; float t_max; };
 struct Hit { uint instance; uint primitive; float2 bary; float t; };
@@ -304,7 +312,7 @@ struct Pixel {
     uint diffuse;
     // The last byte holds the roughness.
     uint f0;
-    // What `pack_cloth` makes of a fabric, or zero.
+    // What `pack_cloth` makes of a fabric or of thin cloth, or zero.
     uint cloth;
 };
 

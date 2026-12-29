@@ -64,7 +64,7 @@ KERNEL_LINE(find_lamps) {
             r.color = light * (sum / luminance(light));
             // Test the chosen lamp while its position, cell and surface
             // are still here. A blocked candidate contributes nothing.
-            bool arrives = lamp_shows(F, x.p, unpack_direction(x.ng), r.p);
+            bool arrives = counts_as_arrived(lamp_shows(F, x.p, unpack_direction(x.ng), r.p), rng);
             note_lamp(F, cell, r.id - 1u, arrives);
             if (arrives && (pixel_flags(x) & MATERIAL_HAIR) != 0u) {
                 uint hair_rng = random_seed(index_pixel(F, at), F.frame, 63u);

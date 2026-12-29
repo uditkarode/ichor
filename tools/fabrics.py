@@ -40,7 +40,7 @@ Image.MAX_IMAGE_PIXELS = None
 # the share of what is seen that is warp. Scans show soft yarn flatter than it is, since light goes on inside of it: with these numbers the
 # relief is about half as deep as the yarn is thick.
 SCANS = {
-    "shirt": ("stretch_poplin", 291.02, 45.0, 0.47, 0, 1.0, 1.9, 0.62),
+    "cotton": ("stretch_poplin", 291.02, 45.0, 0.47, 0, 1.0, 1.9, 0.62),
     "twill": ("terlenka", 265.71, 45.0, 0.55, 0, 1.0, 1.7, 0.67),
     # The denim of jeans has about 60 threads of warp and 40 of weft to an inch, and the scan has 79 and 56.
     "denim": ("denim_fabric_05", 270.15, 50.0, 0.70, 0, 1.3, 1.3, 0.85),

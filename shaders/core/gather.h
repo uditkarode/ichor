@@ -61,9 +61,10 @@ Bounce rough_bounce(FRAME, float3 p, float3 dir, Hit h) {
     if (dot(b.ng, dir) > 0.0f) b.ng = -b.ng;
     b.n = b.ng;
     float4 diffuse = unpack_color(f.diffuse);
-    set_layers(b, diffuse.rgb, f0.rgb, f0.a);
     uint flags = f.diffuse >> 24;
-    b.through = light_through(b.diffuse, flags);
+    bool thin = (flags & MATERIAL_CLOTH) != 0u;
+    set_layers(b, diffuse.rgb, thin ? float3(0.0f) : f0.rgb, f0.a);
+    b.through = light_through(b.diffuse, thin ? f0.rgb : float3(0.0f), flags);
     b.matte = (flags & PIXEL_MATTE) != 0u;
     b.glow = float3(0.0f);
     // Only emitters need their instance's first light.
@@ -86,7 +87,7 @@ Bounce sharp_bounce(FRAME, float3 dir, Hit h, float cone) {
     if (is_cloth(s.fabric)) s.f0 = float3(0.0f);
     under_varnish(s.f0, s.roughness, s.coat, s.coat_roughness);
     set_layers(b, s.diffuse, s.f0, s.roughness);
-    b.through = light_through(b.diffuse, s.flags);
+    b.through = light_through(b.diffuse, s.through, s.flags);
     b.matte = (s.flags & SURFACE_MATTE) != 0u && !is_cloth(s.fabric);
     b.glow = s.emissive;
     b.light = s.light;
@@ -114,17 +115,17 @@ bool shows(FRAME, float3 light) { return max3(light) * F.state[0].exposure > 2e-
 float3 sun_shadowed(FRAME, float3 p, float3 n, float3 ng, INOUT(uint) rng) {
     if (dot(ng, F.sun_direction) <= 0.0f) return float3(0.0f);
     float3 light = sun_on(F, p, n);
-    return shows(F, light) && trace_open(F, offset_origin(p, ng), sun_sample(F, random2(rng)), 1e6f) ? light : float3(0.0f);
+    return shows(F, light) ? light * light_left(F, offset_origin(p, ng), sun_sample(F, random2(rng)), 1e6f) : float3(0.0f);
 }
 
 // The chance to look whether light arrives, by how bright it would be in the picture. By day that spares most rays to lamps.
 float worth_a_ray(FRAME, float light) { return clamp(light * F.state[0].exposure * 50.0f, 0.05f, 1.0f); }
 
-// Whether a surface gets light from a point on a lamp that was just picked for it.
-bool lamp_shows(FRAME, float3 p, float3 ng, float3 lamp) {
+// What is left at a surface of the light from a point on a lamp that was just picked for it.
+float3 lamp_shows(FRAME, float3 p, float3 ng, float3 lamp) {
     float3 origin = offset_origin(p, dot(lamp - p, ng) > 0.0f ? ng : -ng), d = lamp - origin;
     float far_ = length(d);
-    return trace_open(F, origin, d / far_, lamp_reach(far_));
+    return lamp_left(F, origin, d / far_, far_);
 }
 
 // Light of the lamps that are not apart on a white surface over pi, from one shadow ray to the best of a few of them.
@@ -147,10 +148,9 @@ float3 fixed_lamps_on(FRAME, float3 p, float3 n, float3 ng, int tries, INOUT(uin
     }
     float keep = worth_a_ray(F, total / float(tries) * 0.5f);
     if (best <= 0.0f || random(rng) > keep) return float3(0.0f);
-    bool arrives = lamp_shows(F, p, ng, lamp);
-    note_lamp(F, cell, slot, arrives);
-    if (!arrives) return float3(0.0f);
-    return light * (total / (best * float(tries) * keep));
+    float3 left = lamp_shows(F, p, ng, lamp);
+    note_lamp(F, cell, slot, counts_as_arrived(left, rng));
+    return light * left * (total / (best * float(tries) * keep));
 }
 
 // The same for the lamps that are apart. There are few, so each one is looked at.
@@ -172,8 +172,8 @@ float3 apart_lamps_on(FRAME, float3 p, float3 n, float3 ng, INOUT(uint) rng) {
     Light l = F.lights[part_of_lamp(F, F.lamps[lamp], random(rng))];
     LightSample s = light_from(F, l, light_point(l, random2(rng)) - p, l.share);
     float3 light = s.radiance * (saturate(dot(n, s.dir)) * INV_PI);
-    if (s.pdf <= 0.0f || max3(light) <= 0.0f || !lamp_shows(F, p, ng, p + s.dir * s.distance)) return float3(0.0f);
-    return light * (total / (best * s.pdf * keep));
+    if (s.pdf <= 0.0f || max3(light) <= 0.0f) return float3(0.0f);
+    return light * lamp_shows(F, p, ng, p + s.dir * s.distance) * (total / (best * s.pdf * keep));
 }
 // The light of all lamps.
 float3 lamps_on(FRAME, float3 p, float3 n, float3 ng, int tries, INOUT(uint) rng) { return fixed_lamps_on(F, p, n, ng, tries, rng) + apart_lamps_on(F, p, n, ng, rng); }

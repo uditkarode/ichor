@@ -100,7 +100,7 @@ KERNEL(patch_trace) {
     uint spot = NO_HIT;
     if (apart) {
         spot = spots_around(F, p, ng, random(rng)).picked;
-        arrives = spot != NO_HIT && spot_arrives(F, p, ng, spot);
+        arrives = spot != NO_HIT && counts_as_arrived(spot_arrives(F, p, ng, spot), rng);
     }
     float up = random(rng);
     // Larger cells stand in for smaller ones that are new.
