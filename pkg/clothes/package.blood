@@ -1,0 +1,9 @@
+/// Clothes: reads garment files, checks them, cuts and sews their pieces, and fits them to any body.
+Package {
+    name: "ichor_clothes"
+    deps: [
+        Dep { name: "math", source: .Blood }
+        Dep { name: "ichor_scene", caps: [.Fs], allow_ffi: true }
+    ]
+    caps: [.Fs]
+}
