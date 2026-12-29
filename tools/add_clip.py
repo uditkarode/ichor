@@ -244,7 +244,7 @@ def source_of(moves, rest, clip):
     return motion.Source(moves, figure_told.bones_of(moves, rest is not None), moves.world, rest is not None)
 
 
-def says_what(args, moves, clip, one):
+def says_what(args, moves, clip):
     """What the arguments and the file say about a clip, and refusals for what neither says or says wrongly."""
     own, at, wrong = moves.extras[clip], f" for the clip {clip!r}", []
     said = {k: getattr(args, k) if getattr(args, k) not in (None, "") else own.get(k) for k in ("does", "speed", "loops", "way")}
@@ -289,7 +289,7 @@ def add(args):
     for clip in clips:
         # The names of clips in a file are often good ones.
         name = args.name or (clip if len(clips) > 1 or moves.extras[clip] else "")
-        how, lacks = says_what(args, moves, clip, len(clips) == 1)
+        how, lacks = says_what(args, moves, clip)
         if bad := check_name(name, clip, of_library):
             lacks.append(bad)
         try:

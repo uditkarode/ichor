@@ -217,7 +217,7 @@ class Bodies(Case):
         self.refused(lambda: self.check(said=SAID | {"bones": SAID["bones"] | {"rightHand": "Bone.leftHand"}}), "can't be leftHand and rightHand at once")
         self.assertIn("woman", self.refused(lambda: self.check(said=SAID | {"person": "boy"}), 'person is "boy"')["failed"][0]["valid"])
         self.refused(lambda: self.check(said=SAID | {"hight": 2}), 'no field "hight"')
-        for entry, words in (({"is": "flesh"}, 'is "flesh"'), ({"is": "cloth", "fabric": "tin"}, 'fabric is "tin"'), ({"is": "skin", "fabric": "wool"}, "has a fabric"), ({"is": "skin", "color": "red"}, 'no field "color"'), ({"is": "skin", "runs": "u"}, "has runs"), ({"is": "lashes", "runs": "u"}, "has runs"), ({"is": "hair", "runs": "up"}, 'runs is "up"')):
+        for entry, words in (({"is": "flesh"}, 'is "flesh"'), ({"is": "cloth", "fabric": "tin"}, 'fabric is "tin"'), ({"is": "skin", "fabric": "wool"}, "has a fabric"), ({"is": "skin", "color": "red"}, 'no field "color"'), ({"is": "skin", "runs": "u"}, "has runs"), ({"is": "lashes", "runs": "u"}, "has runs"), ({"is": "hair", "runs": "up"}, 'runs is "up"'), ({"is": ["skin"]}, 'is ["skin"]')):
             self.refused(lambda e=entry: self.check(said=SAID | {"materials": SAID["materials"] | {"skin": e}}), words)
         self.refused(lambda: self.check(said=SAID | {"materials": SAID["materials"] | {"hair": {"is": "hair"}}}), 'materials has "hair"')
         self.refused(lambda: self.check(said=SAID | {"face": SAID["face"] | {"aa": "open"}}), 'face.aa is "open"', "no blend shape")
@@ -260,6 +260,15 @@ class Bodies(Case):
         (self.folder / "bad.glb").write_bytes(b"glTF" + bytes(20))
         self.refused(lambda: self.add(self.folder / "bad.glb"), "is damaged")
         self.refused(lambda: self.add(self.folder / "man.glb", name=""), "name= is missing")
+
+    def test_a_damaged_model_is_refused(self):
+        for way, x in ((("meshes", 0), []), (("skins", 0, "joints", 3), 999), (("nodes", 2), 7), (("materials", 1, "pbrMetallicRoughness"), {"baseColorFactor": [1, 1]}), (("accessors", 3, "count"), 0), (("asset",), 2.5)):
+            body = Body()
+            here = body.g
+            for k in way[:-1]:
+                here = here[k]
+            here[way[-1]] = x
+            self.refused(lambda b=body: self.check(b), "man.glb is damaged")
 
     def test_the_pose_is_checked(self):
         body = Body()
@@ -483,6 +492,12 @@ class Clips(Case):
         (self.folder / "walk.fbx").write_bytes(b"x")
         self.refused(lambda: self.add(self.folder / "walk.fbx"), "export it as glTF")
         self.refused(lambda: self.add(Body().write(self.folder / "still.glb")), "has no animation in it")
+        for f in (lambda t: [0, 0, 0, 0], lambda t: [0, 0, 0, np.nan]):
+            self.refused(lambda f=f: self.add(self.body({("head", "rotation"): f})), "moves.glb is damaged")
+        body = Body()
+        body.clip("hello", SALUTE)
+        body.g["animations"][0]["channels"][0]["target"]["path"] = "translation"
+        self.refused(lambda: self.add(body.write(self.folder / "moves.glb")), "moves.glb is damaged")
 
 
 STILL = np.zeros((2, 3))

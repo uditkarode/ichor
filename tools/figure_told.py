@@ -155,7 +155,7 @@ class Reader:
             node = self.node(name, "the name in follows")
             if bone == "":
                 self.lack(f'follows["{name}"]', "the bone that it moves with, or null when it is no part of the body", "follows", name, valid=told.bones)
-            elif bone is not None and bone not in told.bones:
+            elif bone is not None and bone not in list(told.bones):
                 self.refuse(f'follows["{name}"] is {json.dumps(bone)}, which is none of the bones of this body', alike(bone, told.bones) or list(told.bones))
             elif node is not None:
                 told.follows[node] = bone
@@ -248,7 +248,7 @@ class Reader:
             else:
                 self.refuse(f"{at}.is is not said", WORDS)
             return out
-        if word not in WORDS:
+        if word not in list(WORDS):
             self.refuse(f"{at}.is is {json.dumps(word)}", WORDS)
             return out
         out.word, fabric, runs, garment = word, entry.get("fabric", ""), entry.get("runs", ""), entry.get("garment", "")
@@ -262,7 +262,7 @@ class Reader:
             out.fabric = fabric
         if runs and word != "hair":
             self.refuse(f"{at} has runs, which is the way that hair runs along its texture")
-        elif runs and runs not in RUNS:
+        elif runs and runs not in list(RUNS):
             self.refuse(f"{at}.runs is {json.dumps(runs)}. It is the way that the hair runs along its texture", RUNS)
         elif runs:
             out.runs = RUNS[runs]
