@@ -776,8 +776,10 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     // keep_fog finishes reading the old air before sum_fog integrates the new.
     b.volume("fog_whole", s.fog[1 - now])
     b.volume_out("fog_whole_out", s.fog[1 - now])
-    b.buffer("FogSum", "fog_sums", s.fog_sums)
-    b.buffer_from("uint", "fog_ends", s.fog_sums, if s.fog_sums.size > 4 { FOG_WORDS * 4 } else { 0 })
+    // In steady light keep_fog and patch_resolve each leave the sums
+    // empty for the other. Column depths live through sum_fog.
+    b.buffer("FogSum", "fog_sums", if set.steady { s.lamplight.patch_sums } else { s.fog_sums })
+    b.buffer_from("uint", "fog_ends", s.fog_sums, if !set.steady && s.fog_sums.size > 4 { FOG_WORDS * 4 } else { 0 })
     b.uint("fog_known", if s.fog_known { 1 } else { 0 })
     b.image("settled_out", s.settled)
     b.image("overlay_out", s.overlay)
@@ -1407,7 +1409,8 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } f
     }
     if fog {
         grow_volumes(r.dev, mut r.store.fog, FOG_CELLS)?
-        remake(r.dev, mut r.store.fog_sums, (FOG_WORDS + FOG_COLUMNS) * 4, .Zeroed)?
+        if r.settings.steady { remake(r.dev, mut r.store.fog_sums, FOG_COLUMNS * 4, .Scratch)? }
+        else { remake(r.dev, mut r.store.fog_sums, (FOG_WORDS + FOG_COLUMNS) * 4, .Zeroed)? }
     }
     if rain {
         grow_volumes(r.dev, mut r.store.rain_light, RAIN_LIGHT)?
@@ -1966,8 +1969,6 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         if r.world.layers { lights.push(task_list("aim_mirrors", LIST_REST)) }
     }
     if r.world.glass { lights.push(task_list("look_through_glass", LIST_GLASS)) }
-    // A history can still be needed if the fog lifts, then returns.
-    if r.look.fog != 0.0 { lights.push(task("find_fog", (width + 1) / 2, (height + 1) / 2)) }
     if steady {
         lights.push(task("trace_lamps", width, height))
         // Read the old patches before patch_trace can evict them. Glass and
@@ -1996,8 +1997,12 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         lists.push(task("gather_caustics", r.world.vessels_due * VESSEL_TEXELS, 1))
     }
     let lamps: Vec<Task> = [task("cache_trace", (width + 7) / 8, (height + 7) / 8)]
+    // Fog can start as soon as primary has written the distances.
+    // Finish and empty its sums before patch_trace needs them.
+    if r.look.fog != 0.0 { lists.push(task("find_fog", (width + 1) / 2, (height + 1) / 2)) }
+    // A history can still be needed if the fog lifts, then returns.
     let keep_fog = r.look.fog != 0.0 || (r.store.fog_known && !r.reset && !r.relight && !r.cut)
-    if keep_fog { lamps.push(task_with("keep_fog", FOG_LAYERS, FOG_CELLS.0, FOG_CELLS.1 * (FOG_CELLS.2 / FOG_LAYERS))) }
+    if keep_fog { lights.push(task_with("keep_fog", FOG_LAYERS, FOG_CELLS.0, FOG_CELLS.1 * (FOG_CELLS.2 / FOG_LAYERS))) }
     if steady { lamps.push(task("patch_trace", (width + 1) / 2, (height + 1) / 2)) }
     let groups: Vec<Vec<Task>> = []
     if r.resized { groups.push([task("forget_pixels", width * height, 1)]) }
@@ -2728,6 +2733,11 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
             r.look.fog = 0.005
             let _ = r.draw(0.016)?
             assert r.store.fog[1].width == 160 && r.steps.contains("find_fog") && r.steps.contains("keep_fog")
+            if steady {
+                assert r.store.fog_sums.size == FOG_COLUMNS * 4 && r.store.lamplight.patch_sums.size >= FOG_WORDS * 4
+                let fog_steps: Vec<str> = [x.clone() for x in r.steps if x == "find_fog" || x == "keep_fog" || x == "patch_trace" || x == "patch_resolve"]
+                assert fog_steps == ["find_fog", "keep_fog", "patch_trace", "patch_resolve"]
+            } else { assert r.store.fog_sums.size == (FOG_WORDS + FOG_COLUMNS) * 4 }
             r.look.fog = 0.0
             let _ = r.draw(0.016)?
             assert !r.steps.contains("find_fog") && r.steps.contains("keep_fog") && !r.steps.contains("sum_fog")
