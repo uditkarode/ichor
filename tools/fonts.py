@@ -136,16 +136,16 @@ def kerning(data, cmap):
 
 
 def numbers(table):
-    return "{" + ",".join(f"{k}:{v}" for k, v in sorted(table.items())) + "}"
+    return json.dumps(dict(sorted(table.items())), separators=(",", ":"))
 
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    lines = []
+    families = []
     for number, (family, folder, name, axes, digest, license_digest) in enumerate(FAMILIES):
         source = fetch(folder, name, digest)
         (OUT / f"{family}.license.txt").write_bytes(fetch(folder, "OFL.txt", license_digest))
-        lines.append(f"  {family}: {{")
+        weights = []
         for k, (weight, value) in enumerate(WEIGHTS):
             whole = instancer.instantiateVariableFont(TTFont(io.BytesIO(source)), {**axes, "wght": value}, inplace=True)
             kern = kerning(saved(whole), whole.getBestCmap())
@@ -155,25 +155,25 @@ def main():
             cmap = font.getBestCmap()
             widths = {c: font["hmtx"][g][0] for c, g in cmap.items()}
             h = font["hhea"]
-            between = "[" + ",".join("[" + ",".join(map(str, row)) + "]" for row in kern["between"]) + "]"
-            lines += [
-                f"    {weight}: {{",
-                f"      number: {number * 2 + k}, em: {font['head'].unitsPerEm}, up: {h.ascent}, down: {-h.descent}, gap: {h.lineGap},",
-                f"      widths: {numbers(widths)},",
-                f"      first: {numbers(kern['first'])},",
-                f"      second: {numbers(kern['second'])},",
-                f"      between: {between},",
-                "    },",
-            ]
+            weights.append("\n".join([
+                f'    "{weight}": {{',
+                f'      "number": {number * 2 + k}, "em": {font["head"].unitsPerEm}, "up": {h.ascent}, "down": {-h.descent}, "gap": {h.lineGap},',
+                f'      "widths": {numbers(widths)},',
+                f'      "first": {numbers(kern["first"])},',
+                f'      "second": {numbers(kern["second"])},',
+                f'      "between": {json.dumps(kern["between"], separators=(",", ":"))}',
+                "    }",
+            ]))
             print(f"{path.name}: {path.stat().st_size // 1024} KB, {len(widths)} characters, {len(kern['between'])} by {max(map(len, kern['between']), default=0)} classes of kerning")
-        lines.append("  },")
+        families.append(f'  "{family}": {{\n' + ",\n".join(weights) + "\n  }")
     text = "\n".join([
         "/** The sizes of the letters in script/fonts, in units of which `em` make up the size of a text. tools/fonts.py writes this file. */",
         'import type { Fonts } from "./ui.js"',
         "",
-        "export const fonts: Fonts = {",
-        *lines,
-        "}",
+        "// The scripts read so many numbers from JSON in a fraction of the time that they take as code.",
+        "export const fonts = JSON.parse(`{",
+        ",\n".join(families),
+        "}`) as Fonts",
         "",
     ])
     path = ROOT / "script/runtime/metrics.ts"
