@@ -14,6 +14,13 @@ bool hair_open(FRAME, Pixel x, float3 dir, INOUT(uint) rng) {
     return random(rng) < luminance(tint) || !trace_solid(F, r, MASK_HOLES | MASK_SELF_HOLES, h);
 }
 
+// A fixed triangle gives the same normal and radiance to every
+// candidate, until the lamp power changes.
+uint2 packed_lamp_path(FRAME, Light l) {
+    return uint2(pack_lamp_normal(normalize(light_normal(l)), l.flags), pack_light(float3(l.radiance) * lamp_power(F, l.flags)));
+}
+KERNEL_LINE(pack_lamp_paths) { F.lamp_paths[px.x] = packed_lamp_path(F, F.lights[px.x]); }
+
 // Each step writes the weight times its value, as long as other steps may still add to the choice.
 KERNEL_LINE(find_lamps) {
     if (px.x >= F.lists[LIST_PATHS].count || F.light_count == 0u) return;
@@ -32,8 +39,11 @@ KERNEL_LINE(find_lamps) {
         Light l = F.lights[k.light];
         Reservoir c = no_path();
         c.p = light_point(l, random2(rng));
-        c.n = pack_lamp_normal(normalize(light_normal(l)), l.flags);
-        c.light = pack_light(float3(l.radiance) * lamp_power(F, l.flags));
+        uint2 packed;
+        if (k.light < F.fixed_lights) packed = F.lamp_paths[k.light];
+        else packed = packed_lamp_path(F, l);
+        c.n = packed.x;
+        c.light = packed.y;
         // Rays that find lamps by themselves are weighed against the chance that a lamp has everywhere.
         c.light_pdf = k.common / max(l.area, 1e-12f);
         c.flags = PATH_EXISTS | PATH_LIGHT;

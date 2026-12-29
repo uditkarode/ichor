@@ -133,8 +133,8 @@ priv const KERNELS: [str; 78] = [
     "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "shrink_to_paint", "carry_paint", "take_small", "lay_interface", "copy_picture", "show_view", "add_input", "note_exact", "seek", "hide_structures", "probe_rays",
 ]
 /// Steady light runs LAMPLIGHT in place of these.
-priv const PATH_KERNELS: [str; 11] = [
-    "find_lamps", "send_paths", "find_paths", "explore_paths",
+priv const PATH_KERNELS: [str; 12] = [
+    "pack_lamp_paths", "find_lamps", "send_paths", "find_paths", "explore_paths",
     "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies"
 ]
 /// Those whose rays look at the holes in leaves and hair, with the shaders that do so. `Holes` in `shaders/metal/platform.h`
@@ -638,6 +638,10 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("Material", "materials", w.materials)
     b.buffer("Tex", "textures", w.textures)
     b.buffer("LightRef", "light_refs", w.light_refs)
+    // After build_lights only the moving triangles at the end need
+    // their references. Fixed triangles can keep a packed sample there.
+    b.buffer("uint2", "lamp_paths", w.light_refs)
+    b.uint("fixed_lights", w.first_loose_light)
     b.buffer("Light", "lights", w.lights)
     b.buffer("Alias", "aliases", w.aliases)
     b.buffer("Lamp", "lamps", w.lamps)
@@ -1403,8 +1407,11 @@ priv fn Renderer.needs_apart(r: Renderer) -> bool {
     if !r.settings.steady || r.world.lamps_near == 0 || r.store.lamplight.apart.size >= APART_BYTES { return false }
     if !(r.camera.eye.distance(r.world.lamp_center) + r.world.lamp_radius < LAMP_GONE - 1.0) { return true }
     if r.reset || r.relight { return false }
-    let a = r.look
-    let b = r.look_before
+    lamp_power_differs(r.look, r.look_before)
+}
+
+/// The three controls of lamp_power, including changes smaller than a relight.
+priv fn lamp_power_differs(a: Look, b: Look) -> bool {
     a.emission != b.emission || a.warmth != b.warmth || lanterns_at(a.sun_height) != lanterns_at(b.sun_height)
 }
 
@@ -1966,6 +1973,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.cut = std.mem.replace(mut r.jumps, false) || r.camera.eye.distance(r.camera_before.eye) > 3.0 || r.camera.forward.dot(r.camera_before.forward) < 0.5
     r.steady = if r.reset || light_differs(r.look, r.look_before) { 0 } else { std.num.min(r.steady + 1, CACHE_LONGEST) }
     r.relight = light_jumps(r.look, r.look_before)
+    let pack_lamps = r.reset || lamp_power_differs(r.look, r.look_before)
     let aspect = r.settings.width.to_f32() / r.settings.height.to_f32()
     let bending = r.world.settle_figures(r.camera, aspect, r.settings.height.to_f32())
     r.stirred = if bending.lights_move { STIRRED_FOR } else if r.stirred > 0 { r.stirred - 1 } else { 0 }
@@ -2018,6 +2026,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     // The lamps run on beside the others when they start first.
     let begins: Vec<Task> = []
     if r.world.lamps_near > 0 { begins.push(r.weigh_lamps()) }
+    if !steady && pack_lamps && r.world.first_loose_light > 0 { begins.push(task("pack_lamp_paths", r.world.first_loose_light, 1)) }
     begins.append_move([task("see", width, height), task("cache_resolve", CACHE_CELLS, 1)])
     let lists: Vec<Task> = [size_lists([LIST_PANES, LIST_REST, LIST_GLASS, LIST_PATHS])]
     if r.world.vessels_due > 0 {
@@ -2929,6 +2938,14 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                 assert r.store.listed.size == 258 * 146 * (if steady { images * 4 } else { 4 + images * 4 })
                 let _ = r.draw(0.016)?
                 assert r.steps.contains("look_through_glass") == (flags == ichor.scene.MATERIAL_GLASS)
+                if person && !steady {
+                    assert r.world.first_loose_light > 0 && r.steps.contains("pack_lamp_paths")
+                    let _ = r.draw(0.016)?
+                    assert !r.steps.contains("pack_lamp_paths")
+                    r.look.emission += 0.01
+                    let _ = r.draw(0.016)?
+                    assert r.steps.contains("pack_lamp_paths")
+                }
                 assert [x.clone() for x in r.steps if x == "reflect_panes"].len() == images
                 if steady && r.world.transparent {
                     let reads: Vec<str> = [x.clone() for x in r.steps if x == "reflect_panes" || x == "trace_lamps"]
