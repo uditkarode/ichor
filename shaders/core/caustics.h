@@ -70,9 +70,12 @@ float way_out(Vessel v, float3 origin, float3 dir) {
 float3 sun_past_glass(FRAME, float3 p, float3 n, float3 origin, float3 dir, int surfaces) {
     if (F.has_glass == 0u) return float3(1.0f);
     if (F.has_glass == 2u) {
-        // If both faces on any axis are behind us, the whole box is.
-        float3 ahead = max((F.glass_min - origin) * dir, (F.glass_max - origin) * dir);
-        if (any(ahead < 0.0f)) return float3(1.0f);
+        // The glass must be ahead on every axis. Project its box onto
+        // the other three separating axes, perpendicular to the ray.
+        float3 to = 0.5f * (F.glass_max + F.glass_min) - origin;
+        float3 extent = 0.5f * (F.glass_max - F.glass_min) + 0.00001f * abs(to);
+        float3 d = abs(dir);
+        if (any(to * dir < -extent * d) || any(abs(cross(to, dir)) > extent.yzx * d.zxy + extent.zxy * d.yzx)) return float3(1.0f);
     }
     float3 left = float3(1.0f), thrown = float3(0.0f);
     uint mapped = 0u;
