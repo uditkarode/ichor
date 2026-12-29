@@ -11,6 +11,8 @@ Use --poison on the second run to fill fresh allocations with nonzero bytes.
 Use --validate to run with the Khronos validation layer and synchronization
 checks. Use --case to check other scenes, --clear to start without fog and
 --day to keep sunlight during the benchmark and ray counts.
+Use --case figures after tools/people.py to test changing poses and levels
+of detail with two animated figures.
 With --case fabric, use the same assets/fabrics in both checkouts. Optional
 thread maps for wool, leather and denim affect the comparison.
 Use --extended for long histories, rain and changes of scale, --changes for
@@ -85,6 +87,12 @@ def scene(folder, case):
     box((1.05, 1, -1.2), (1, 2, 1), (.85, .76, .42), .07, 1)
     box((.4, 2.95, .4), (1.6, .18, .9), (1, 1, 1), .5, 0, None if case == "unlit" else [1, .83, .5])
     box((0, 1.4, -2.8), (.7, 1.6, .1), (.82, .83, .87), .04, 1)
+    if case == "figures":
+        # Two different poses and distances, sharing the same rig.
+        for i, (x, z) in enumerate([(.1, 2.2), (-1.35, 1.35)]):
+            nodes.append(dict(name=f"figure{i}", translation=[x, 0, z], rotation=[0, 1, 0, 0],
+                              extras=dict(person="Business_Female_02", clip="f_walk_neutral_01",
+                                          time=.4 * i, pace=1.0)))
     if case == "fabric":
         # Woven cloth, leather and untextured surfaces in the same frame.
         materials[1]["extras"] = dict(fabric="wool")
@@ -186,6 +194,9 @@ def render(folder, mode, denoiser, args, run_number):
         frames[0] = ("start", 1, "set fog=0")
     if args.day:
         frames[3] = ("day", 2, "set sun.height=65 sun.heading=140")
+    if args.case == "figures":
+        frames.extend([("close", 2, "go forward=1"), ("distant", 3, "go forward=-8"),
+                       ("back", 3, "go forward=7"), ("pose", 2, "person 0 clip=f_act_dance")])
     if args.extended:
         frames.extend([("settled", 28, ""), ("small", 3, "set upscale=1.5 fog=0"),
                        ("rain", 4, "set upscale=2.5 rain=0.7 fog=0.01"),
@@ -243,7 +254,7 @@ def render(folder, mode, denoiser, args, run_number):
     script = out / "run.txt"
     script.write_text("\n".join(commands) + "\n")
     env = driver_env(args, out)
-    run = subprocess.run(["./build/ichor", "serve", f"name=trace{os.getpid()}", "people=0",
+    run = subprocess.run(["./build/ichor", "serve", f"name=trace{os.getpid()}", f"people={2 if args.case == 'figures' else 0}",
                           f"scene={folder}/scene.gltf", f"light={mode}", f"size={args.size}", "upscale=1",
                           f"denoiser={denoiser}", f"detail={args.detail}", "without=window", f"run={script}"], env=env,
                          stdout=subprocess.PIPE, text=True)
@@ -268,6 +279,10 @@ def render(folder, mode, denoiser, args, run_number):
               f"{memory['live_at_close']} allocations live at close")
         print(f"{label} {memory['scene_builds']} scene builds, {memory['scene_updates']} scene refits, "
               f"{memory['buffer_copies']} buffer copies totaling {memory['copied_bytes']:,} bytes")
+        if args.case == "figures":
+            print(f"{label} {memory['mesh_builds']} mesh builds, {memory['mesh_updates']} mesh refits")
+            if not memory["mesh_updates"]:
+                raise RuntimeError("The moving figures did not exercise any mesh refits")
         if args.poison:
             print(f"{memory['poisoned']} of {memory['allocations']} allocations filled with nonzero bytes")
             if not memory["poisoned"]:
@@ -313,7 +328,7 @@ def main():
                         help="limits per reference image for changed pixels and channel difference (requires Pillow)")
     drivers = sorted(Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json"))
     parser.add_argument("--driver", type=Path, default=drivers[0] if drivers else None)
-    parser.add_argument("--case", choices=["room", "glass", "coat", "fabric", "unlit", "lamps", "many", "vessels"], default="room")
+    parser.add_argument("--case", choices=["room", "glass", "coat", "fabric", "figures", "unlit", "lamps", "many", "vessels"], default="room")
     parser.add_argument("--mode", choices=["steady", "paths"], help="only run one lighting mode")
     parser.add_argument("--size", default="160x96", help="output and initial trace size (WIDTHxHEIGHT)")
     parser.add_argument("--denoiser", choices=["own", "learned", "both"], default="own")

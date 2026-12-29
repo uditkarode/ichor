@@ -30,7 +30,7 @@ PFN_vkDestroyDevice destroyDevice;
 std::mutex mutex;
 std::unordered_map<VkDeviceMemory, uint64_t> sizes;
 uint64_t live, peak, allocations, waits, submits, cleared, filled, poisoned;
-uint64_t bufferCopies, copiedBytes, sceneBuilds, sceneUpdates;
+uint64_t bufferCopies, copiedBytes, sceneBuilds, sceneUpdates, meshBuilds, meshUpdates;
 VkPhysicalDeviceMemoryProperties heaps;
 bool poison;
 
@@ -147,9 +147,14 @@ void VKAPI_CALL build(VkCommandBuffer commands, uint32_t n, const VkAcceleration
     {
         std::lock_guard lock(mutex);
         for (uint32_t i = 0; i < n; ++i) {
-            if (info[i].type != VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR) continue;
-            if (info[i].mode == VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR) ++sceneUpdates;
-            else ++sceneBuilds;
+            bool update = info[i].mode == VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR;
+            if (info[i].type == VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR) {
+                if (update) ++sceneUpdates;
+                else ++sceneBuilds;
+            } else {
+                if (update) ++meshUpdates;
+                else ++meshBuilds;
+            }
         }
     }
     buildStructures(commands, n, info, ranges);
@@ -174,9 +179,10 @@ void VKAPI_CALL close(VkDevice device, const VkAllocationCallbacks* a) {
                          ", \"image_clears\": %" PRIu64 ", \"buffer_fills\": %" PRIu64
                          ", \"buffer_copies\": %" PRIu64 ", \"copied_bytes\": %" PRIu64
                          ", \"scene_builds\": %" PRIu64 ", \"scene_updates\": %" PRIu64
+                         ", \"mesh_builds\": %" PRIu64 ", \"mesh_updates\": %" PRIu64
                          ", \"poisoned\": %" PRIu64 "}\n",
                          allocations, peak, sizes.size(), live, waits, submits, cleared, filled,
-                         bufferCopies, copiedBytes, sceneBuilds, sceneUpdates, poisoned);
+                         bufferCopies, copiedBytes, sceneBuilds, sceneUpdates, meshBuilds, meshUpdates, poisoned);
             std::fclose(file);
         }
     }
