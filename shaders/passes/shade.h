@@ -122,7 +122,7 @@ float sun_over_time(FRAME, uint2 px, Pixel x, float around, float rays) {
     for (int i = 0; i < 4; i++) {
         int2 q = int2(base) + int2(i & 1, i >> 1);
         if (!inside(F, q)) continue;
-        float s = tex_read(F.sunlit_before, uint2(q)).x;
+        float s = tex_read(F.glare_before, uint2(q)).a;
         PointData y = F.past_points[pixel_index(F, uint2(q))];
         if (s < 0.0f || y.t < 0.0f || abs(y.t - x.t) > 0.03f * x.t || dot(unpack_direction(y.ng), n) < 0.7f) continue;
         float w = ((i & 1) != 0 ? u.x : 1.0f - u.x) * ((i >> 1) != 0 ? u.y : 1.0f - u.y);
@@ -186,7 +186,7 @@ float3 paths_without_specks(FRAME, uint2 px, Pixel x, float3 light) {
 
 // What a pixel gives off, with lamps at no more than `LAMP_SHOWN`. The rest of their light is kept for the glow, averaged
 // over time. `image` is what it mirrors, where that is apart from the rest.
-float3 light_given_off(FRAME, uint2 px, float3 image) {
+float3 light_given_off(FRAME, uint2 px, float3 image, OUT(float3) glare) {
     float3 light = min(tex_read(F.base_both, px).rgb + image, float3(60000.0f)), more = float3(0.0f);
     float most = LAMP_SHOWN / max(F.state[0].exposure, 1e-9f), bright = max3(light);
     if (bright > most) {
@@ -206,7 +206,7 @@ float3 light_given_off(FRAME, uint2 px, float3 image) {
         }
         more = mix(more, past, keep);
     }
-    tex_write(F.glare_out, px, float4(more, 1.0f));
+    glare = more;
     return light;
 }
 
@@ -282,7 +282,9 @@ void shade_pixel(FRAME, HOLES, uint2 px, bool clean) {
     uint at = pixel_index(F, px);
     Pixel x = primary_pixel(F, at);
     float3 image = has_image(F, at) ? tex_read(F.gloss_soft, px).rgb * float3(F.panes[at].weight) : float3(0.0f);
-    float3 color = light_given_off(F, px, image), paths = float3(0.0f), direct = float3(0.0f);
+    float3 glare;
+    float3 color = light_given_off(F, px, image, glare), paths = float3(0.0f), direct = float3(0.0f);
+    if (F.steady_light == 0u) tex_write(F.glare_out, px, float4(glare, 1.0f));
     // The share of the sun's light that arrives.
     float given = 0.0f, sunlit = -1.0f;
     float4 guide = float4(0.0f);
@@ -376,7 +378,8 @@ void shade_pixel(FRAME, HOLES, uint2 px, bool clean) {
         }
         color += light * unpack_color(F.through[at]).rgb;
     } else if (F.denoiser == DENOISER_METALFX) tex_write(F.calm_out, px, float4(0.0f));
-    if (F.steady_light != 0u) tex_write(F.sunlit_out, px, float4(sunlit));
+    // Keep sun history in the fourth half of the same pixel as glare.
+    if (F.steady_light != 0u) tex_write(F.glare_out, px, float4(glare, sunlit));
     color = min(finite_or_zero(color), float3(60000.0f));
     if (F.steady_light != 0u && F.denoiser != DENOISER_METALFX) {
         if (F.denoiser == DENOISER_DLSS && luminance(image) > 0.5f * luminance(color)) tex_write(F.motion_lit_out, px, float4(tex_read(F.shine_motion, px).xy, 0.0f, 0.0f));

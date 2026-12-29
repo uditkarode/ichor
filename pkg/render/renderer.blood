@@ -796,6 +796,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.texture("base", base)
     b.image("base_out", base)
     b.read_write("base_both", base)
+    // Bloom uses RGB. In steady light the alpha channel carries the
+    // share of sunlight that reached the pixel, also kept in half precision.
     b.texture("glare", s.glare[now])
     b.image("glare_out", s.glare[now])
     b.texture("glare_before", s.glare[1 - now])

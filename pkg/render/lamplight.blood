@@ -28,8 +28,6 @@ struct Lamplight {
     gloss: [ichor.gpu.Texture; 2]
     known: [ichor.gpu.Texture; 2]
     quick: [ichor.gpu.Texture; 2]
-    /// The share of the sun that a pixel gets.
-    sunlit: [ichor.gpu.Texture; 2]
     patch_keys: ichor.gpu.Buffer
     patches: ichor.gpu.Buffer
     patch_sums: ichor.gpu.Buffer
@@ -52,7 +50,6 @@ priv fn new_lamplight(dev: ichor.gpu.Device, used: bool, share: bool, width: u32
         gloss: [target(dev, w, h, .RGBA16F)?, target(dev, w, h, .RGBA16F)?]
         known: [target(dev, w, h, .RGBA16F)?, target(dev, w, h, .RGBA16F)?]
         quick: [target(dev, w, h, .RGBA16F)?, target(dev, w, h, .RGBA16F)?]
-        sunlit: [target(dev, w, h, .R16F)?, target(dev, w, h, .R16F)?]
         patch_keys: ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?
         patches: ichor.gpu.Gpu.new_buffer(dev, n * PATCH_BYTES, .Private)?
         patch_sums: ichor.gpu.Gpu.new_buffer(dev, n * PATCH_SUM_BYTES, .Private)?
@@ -71,7 +68,6 @@ fn Lamplight.resize(mut l: Lamplight, dev: ichor.gpu.Device, width: u32, height:
         l.gloss[i] = retarget(dev, l.gloss[i], width, height)?
         l.known[i] = retarget(dev, l.known[i], width, height)?
         l.quick[i] = retarget(dev, l.quick[i], width, height)?
-        l.sunlit[i] = retarget(dev, l.sunlit[i], width, height)?
     }
 }
 
@@ -111,8 +107,6 @@ fn Lamplight.write(l: Lamplight, mut b: Block, now: u64, color: ichor.gpu.Textur
     b.texture("lit_quick", l.quick[now])
     b.image("lit_quick_out", l.quick[now])
     b.texture("lit_quick_before", l.quick[1 - now])
-    b.image("sunlit_out", l.sunlit[now])
-    b.texture("sunlit_before", l.sunlit[1 - now])
     // The difference between quick and slow averages lasts only from
     // keep_light to hold_light. Then cover_fog can fill the overlay.
     // The noise estimate goes over the old history.
