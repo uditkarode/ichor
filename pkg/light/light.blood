@@ -19,8 +19,11 @@ priv const ROOM: f32 = 0.08
 /// Rays from each point of the grid, and how far rays go.
 priv const LOOKS: u64 = 96
 priv const FAR: f32 = 80.0
-/// Rays end so many meters before a lamp, since what it is fixed to is not as exact.
+/// Nothing solid counts so many meters before a lamp, since what it is fixed to is not as exact, but cloth does that lies on it.
 priv const BEFORE_LAMP: f32 = 0.04
+/// Behind cloth they go on after so many meters, as long as at least this share of the light is left.
+priv const BEHIND_CLOTH: f32 = 0.0002
+priv const LEAST_LEFT: f32 = 0.01
 /// Signs dim themselves at night, and those that run have most of their lamps off, as in `shaders/core/scene.h`.
 priv const SIGN_AT_NIGHT: f32 = 0.012
 priv const RUNS_AT_NIGHT: f32 = 0.006
@@ -146,7 +149,7 @@ priv fn Light.straight(l: Light, m: ichor.motion.Motion, at: math.Vec3, rays: u6
             best[k] = best[k - 1]
             k -= 1
         }
-        best[k] = (lux, way, std.f32.max(far - x.shining.radius - BEFORE_LAMP, 0.0))
+        best[k] = (lux, way, std.f32.max(far - x.shining.radius, 0.0))
     }
     let weaker = Sides {}
     let sum: f32 = 0.0
@@ -154,14 +157,15 @@ priv fn Light.straight(l: Light, m: ichor.motion.Motion, at: math.Vec3, rays: u6
         let (lux, way, far) = best[k]
         if lux <= 0.0 { break }
         if k > 0 { sum += lux }
-        if far > 0.0 && m.glance(at, at.add(way.scale(far)), meets) is .Some(_) { continue }
-        if k > 0 { weaker.add(way, lux) } else { out.add(way, lux) }
+        let left = if far > 0.0 { m.light_left(at, at.add(way.scale(far)), meets, 1.0 - BEFORE_LAMP / far) } else { 1.0 }
+        if left <= 0.0 { continue }
+        if k > 0 { weaker.add(way, lux * left) } else { out.add(way, lux * left) }
     }
     // As much of the others is hidden as of the weaker ones here, and they come from the same sides. The strongest lamp tells
     // little about them, since it may be the only one in a room.
     out.mix(weaker, if sum > 0.0 { 1.0 + rest / sum } else { 1.0 })
     let (high, lux) = l.sky.high_light()
-    if lux > 0.0 && high.y > 0.0 && (if side is .Some(n) { high.dot(n) > 0.0 } else { true }) && m.glance(at, at.add(high.scale(FAR * 2.0)), meets) is .None { out.add(high, lux) }
+    if lux > 0.0 && high.y > 0.0 && (if side is .Some(n) { high.dot(n) > 0.0 } else { true }) { out.add(high, lux * m.light_left(at, at.add(high.scale(FAR * 2.0)), meets)) }
     out
 }
 
@@ -173,30 +177,42 @@ priv fn spread(k: u64, count: u64) -> math.Vec3 {
     math.Vec3.new(r * std.f32.cos(a), y, r * std.f32.sin(a))
 }
 
+/// The lux on one side of a surface, where `n` points away from it on that side. `k` is the number of the ray that found it.
+priv fn Light.on_side(l: Light, m: ichor.motion.Motion, at: math.Vec3, n: math.Vec3, k: u64) -> f32 {
+    let from_ = at.add(n.scale(0.02))
+    let light = l.straight(m, from_, BOUNCE_RAYS, .Standing, .Some(n), [])
+    let lux = light.to.dot(n.max(math.Vec3.ZERO)) + light.back.dot(n.scale(-1.0).max(math.Vec3.ZERO))
+    // One look at the sky, more often where more of its light comes from.
+    let up = n.add(spread((k * 29 + 7) % LOOKS, LOOKS).scale(0.98)).normalize_or_zero()
+    if up.y > 0.0 { lux += l.sky.open_light() * m.light_left(from_, from_.add(up.scale(FAR)), .Standing) }
+    lux
+}
+
 /// The light that comes to a place from the sky and from all surfaces around it, as they are without what is loose.
 priv fn Light.around(l: Light, m: ichor.motion.Motion, at: math.Vec3) -> Sides {
     let out = Sides {}
     let sky = Sides {}
     let open = l.sky.open_light()
-    let (hits, white) = (0.0f32, 0.0f32)
+    let white: f32 = 0.0
     // Lux from each direction, for what has the brightness of one lux on white.
     let part = 4.0 / LOOKS.to_f32()
     for k in 0..LOOKS {
         let way = spread(k, LOOKS)
-        let .Some(h) = m.glance(at, at.add(way.scale(FAR)), .Standing) else {
-            if way.y > 0.0 { sky.add(way, open * part) }
-            continue
+        // What of the light along this way goes on between the threads of cloth, whose light adds to that.
+        let (from_, left) = (at, 1.0f32)
+        while left > LEAST_LEFT {
+            let .Some(h) = m.glance(from_, at.add(way.scale(FAR)), .Standing) else {
+                if way.y > 0.0 { sky.add(way, open * part * left) }
+                break
+            }
+            let n = if h.normal.dot(way) > 0.0 { h.normal.scale(-1.0) } else { h.normal }
+            let lux = l.on_side(m, h.at, n, k) * h.white
+            if h.through > 0.0 { lux += l.on_side(m, h.at, n.scale(-1.0), k) * h.through }
+            white += h.white * left
+            out.add(way, lux * part * left)
+            left *= h.open
+            from_ = h.at.add(way.scale(BEHIND_CLOTH))
         }
-        let n = if h.normal.dot(way) > 0.0 { h.normal.scale(-1.0) } else { h.normal }
-        let from_ = h.at.add(n.scale(0.02))
-        let light = l.straight(m, from_, BOUNCE_RAYS, .Standing, .Some(n), [])
-        let lux = light.to.dot(n.max(math.Vec3.ZERO)) + light.back.dot(n.scale(-1.0).max(math.Vec3.ZERO))
-        // One look at the sky, more often where more of its light comes from.
-        let up = n.add(spread((k * 29 + 7) % LOOKS, LOOKS).scale(0.98)).normalize_or_zero()
-        if up.y > 0.0 && m.glance(from_, from_.add(up.scale(FAR)), .Standing) is .None { lux += open }
-        hits += 1.0
-        white += h.white
-        out.add(way, lux * h.white * part)
     }
     // What bounces on: each time as much less as surfaces swallow or the sky takes.
     let again = white / LOOKS.to_f32()
