@@ -591,7 +591,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         if d.raw == 0 { return }
         let r: Reconstruction = load(d.raw)
         let s: State = load(r.state)
-        let _ = Call.c1(s.calls.wait_idle, s.device)
+        s.wait_if_busy()
         s.release(d.raw)
     }
 
@@ -608,7 +608,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
     fn free_cleaner(dev: ichor.gpu.Device, c: ichor.gpu.Cleaner) {
         if c.raw == 0 { return }
         let s: State = load(dev.raw)
-        let _ = Call.c1(s.calls.wait_idle, s.device)
+        s.wait_if_busy()
         s.release(c.raw)
     }
 
@@ -627,7 +627,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         if i.raw == 0 { return }
         let g: Reconstruction = load(i.raw)
         let s: State = load(g.state)
-        let _ = Call.c1(s.calls.wait_idle, s.device)
+        s.wait_if_busy()
         s.release(i.raw)
     }
 
@@ -646,7 +646,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
     fn free_painter(dev: ichor.gpu.Device, p: ichor.gpu.Painter) {
         if p.raw == 0 { return }
         let s: State = load(dev.raw)
-        let _ = Call.c1(s.calls.wait_idle, s.device)
+        s.wait_if_busy()
         s.drop_brush(p.raw)
     }
 }
