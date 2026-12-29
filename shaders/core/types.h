@@ -445,6 +445,9 @@ struct PlumeLight { packed_float3 light; float known; };
 #define HAS_PANE (1u << 31)
 // In games the image of a mirror that is a bit rough goes through the blur of dull reflections.
 #define PANE_BLURS (1u << 30)
+// The first image's tag holds its own flags and roughness in the high
+// half and those of the second in the low half. The second uses tag for
+// its pixel index until reflect_panes restores the flags and roughness.
 struct Pane { packed_float3 p; uint dir; packed_float3 weight; uint tag; };
 struct PaneHit { uint instance, primitive; packed_float2 bary; };
 

@@ -203,10 +203,10 @@ priv const LAMP_TOTAL_BYTES: u64 = 24
 /// Temporal reuse takes that slot after the first reflections. Paths
 /// have one more list for tracing. MetalFX still reads the old surface
 /// during shade, so the lists give way to the 20-byte Tint there.
-priv fn listed_bytes(set: Settings, layers: bool) -> u64 {
-    if set.steady { return if layers { 8 } else { 4 } }
+priv fn listed_bytes(set: Settings) -> u64 {
+    if set.steady { return 4 }
     if !set.own_denoiser && set.upscaler != .Dlss { return 20 }
-    if layers { 12 } else { 8 }
+    8
 }
 
 /// In paths, a second reflection uses the candidate path before find_lamps.
@@ -708,8 +708,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("Entrance", "entries", s.entries)
     b.buffer("List", "lists", s.lists)
     b.buffer("uint", "listed", s.listed)
-    // Steady light reuses the first list after glass and the first
-    // reflection. LIST_REST can still run beside trace_gloss in slot 1.
+    // Steady light reuses the list after glass and the first
+    // reflection. The second reflection carries its own pixel index.
     b.buffer("float", "open_new", s.listed)
     b.buffer("Seen", "seen", s.seen)
     // pick_before takes the distance word after glass. Only the first
@@ -1150,7 +1150,7 @@ priv fn Store.make_material_room(mut s: Store, dev: ichor.gpu.Device, set: Setti
     // Bending is finished before primary writes the first Pane. Nothing
     // in this buffer survives to the next frame, even across scenes.
     let panes = std.num.max(n * pane_bytes(world, set.steady), world.bending_bytes)
-    let listed = n * listed_bytes(set, world.layers)
+    let listed = n * listed_bytes(set)
     if s.entries.size != entries { remake(dev, mut s.entries, entries, .Scratch)? }
     if s.panes.size != panes { remake(dev, mut s.panes, panes, .Scratch)? }
     if s.listed.size != listed { remake(dev, mut s.listed, listed, .Scratch)? }
@@ -2828,7 +2828,7 @@ test "DLSS reuses the old surfaces and Open Image Denoise lends the space for ca
                 s.make_room(dev, set, world, n)?
                 assert s.paths[0].size == n * PATH_BYTES
                 assert s.paths[1].size == (if oidn { 0 } else { n * PATH_BYTES })
-                assert s.listed.size == n * 8 && listed_bytes(set, true) == 12
+                assert s.listed.size == n * 8
                 assert s.surfaces[0].size >= n * 20
                 assert s.base.raw == 0 && s.fresh.width == set.width
                 assert s.shine_motion.width == 1 && s.motion.width > 1
@@ -2848,7 +2848,7 @@ test "DLSS reuses the old surfaces and Open Image Denoise lends the space for ca
             s.resize(dev, set, 258, 146)?
             assert s.motion_lit.width == 258 && s.motion_lit.height == 146
         }
-        assert listed_bytes(Settings { upscaler: .MetalFx }, false) == 20
+        assert listed_bytes(Settings { upscaler: .MetalFx }) == 20
         let steady = Settings { width: 258, height: 146, upscaler: .Dlss, steady: true }
         let s = new_store(dev, steady, "shaders", 258, 146)?
         assert s.base.raw == 0 && s.lamplight.gloss_new.raw == 0 && s.motion_lit.width == 258
@@ -3061,7 +3061,7 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                     r.store.make_material_room(dev, r.settings, r.world)?
                     assert r.store.panes.size == r.world.bending_bytes
                 }
-                assert r.store.listed.size == 258 * 146 * (if steady { images * 4 } else { 4 + images * 4 })
+                assert r.store.listed.size == 258 * 146 * (if steady { 4 } else { 8 })
                 let _ = r.draw(0.016)?
                 assert r.steps.contains("look_through_glass") == (flags == ichor.scene.MATERIAL_GLASS)
                 if person && !steady {

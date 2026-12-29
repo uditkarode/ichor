@@ -7,9 +7,7 @@
 uint list_index(FRAME, uint list, uint i) {
     uint n = uint(F.size.x) * uint(F.size.y);
     if (list == LIST_GLASS) return n - 1u - i;
-    if (list == LIST_PANES || list == LIST_LOOK || list == LIST_SHARE) return i;
-    uint slot = list == LIST_PATHS || F.steady_light != 0u ? 1u : 2u;
-    return slot * n + i;
+    return list == LIST_PATHS ? n + i : i;
 }
 
 void list_add(FRAME, uint list, uint pixel) { F.listed[list_index(F, list, atomic_add(F.lists[list].count, 1u))] = pixel; }
@@ -306,23 +304,27 @@ KERNEL_HOLES(primary) {
     uint image = 0u;
     if (solid) list_add(F, LIST_GLASS, at);
     else {
-        if (mirrors.most > 0.0f) {
-            F.panes[at] = mirrors.first.image;
-            if (F.pane_hits_saved != 0u) F.pane_hits[at] = mirrors.first.hit;
-            image = HAS_PANE | (mirrors.first.image.tag & PANE_BLURS);
-            list_add(F, LIST_PANES, at);
-        }
         if (mirrors.sum > 0.0f) {
             // Dim images get their ray only now and then.
             float keep = F.steady_light != 0u ? 1.0f : min(mirrors.sum * 50.0f, 1.0f);
             if (F.steady_light != 0u ? mirrors.sum > 0.004f : random(rng) < keep) {
                 mirrors.other.image.weight = float3(mirrors.other.image.weight) * (mirrors.sum / (keep * luminance(float3(mirrors.other.image.weight))));
-                uint slot = at + uint(F.size.x) * uint(F.size.y);
-                F.other_panes[at] = mirrors.other.image;
+                // The second reflection always has a first one. Store both
+                // tags in the first, leaving room for the full pixel index
+                // in the second. Write the latter in dispatch order.
+                uint j = atomic_add(F.lists[LIST_REST].count, 1u);
+                mirrors.first.image.tag |= mirrors.other.image.tag >> 16;
+                mirrors.other.image.tag = at;
+                F.other_panes[j] = mirrors.other.image;
                 // The second image only uses its triangle to aim at lamps.
-                if (F.pane_hits_saved != 0u && F.steady_light == 0u) F.pane_hits[slot] = mirrors.other.hit;
-                list_add(F, LIST_REST, at);
+                if (F.pane_hits_saved != 0u && F.steady_light == 0u) F.pane_hits[j + uint(F.size.x) * uint(F.size.y)] = mirrors.other.hit;
             }
+        }
+        if (mirrors.most > 0.0f) {
+            F.panes[at] = mirrors.first.image;
+            if (F.pane_hits_saved != 0u) F.pane_hits[at] = mirrors.first.hit;
+            image = HAS_PANE | (mirrors.first.image.tag & PANE_BLURS);
+            list_add(F, LIST_PANES, at);
         }
     }
     // The air in front of distant hills has the light of the sky above the horizon.
@@ -446,9 +448,18 @@ Gloss gloss_of(FRAME, uint at, uint slot, Pane w, float rough) {
 KERNEL_LINE_HOLES(reflect_panes) {
     if (px.x >= F.lists[push.a].count) return;
     bool first = push.a == LIST_PANES;
-    uint at = list_get(F, push.a, px.x), rng = random_seed(uint2(at, push.a), F.frame, 12u);
-    uint slot = first ? at : at + uint(F.size.x) * uint(F.size.y);
-    Pane w = first ? F.panes[at] : F.other_panes[at];
+    uint at;
+    Pane w;
+    if (first) {
+        at = list_get(F, LIST_PANES, px.x);
+        w = F.panes[at];
+    } else {
+        w = F.other_panes[px.x];
+        at = w.tag;
+        w.tag = F.panes[at].tag << 16;
+    }
+    uint rng = random_seed(uint2(at, push.a), F.frame, 12u);
+    uint slot = first ? at : px.x + uint(F.size.x) * uint(F.size.y);
     float rough = float((w.tag >> 16) & 0xffu) / 255.0f;
     Ray r;
     r.origin = w.p;
