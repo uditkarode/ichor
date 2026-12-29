@@ -313,6 +313,11 @@ class Bodies(Case):
         self.assertEqual(out["face_moves"], ["eyes", "lids"])
         self.assertTrue((self.game / "out/man.png").exists())
 
+    def test_cloth_without_threads_says_so(self):
+        out = self.add(Body().write(self.folder / "man.glb", SAID | {"materials": SAID["materials"] | {"shirt": {"is": "cloth", "fabric": "none"}}}))
+        made = next(m for m in self.figure()[0]["materials"] if m["name"].startswith("man_cloth_2"))
+        self.assertEqual((made["extras"]["layer"], made["extras"]["fabric"], out["materials"]["shirt"]), ("cloth", "none", "cloth"))
+
     def test_a_child_moves_as_a_woman_does(self):
         self.add(Body().write(self.folder / "kid.glb", SAID | {"person": "child"}), "kid", height=1.1)
         says = self.figure("kid")[0]["skins"][0]["extras"]
@@ -363,6 +368,9 @@ class Bodies(Case):
         file = g["images"][g["textures"][made["extras"]["fabrics"]["index"]]["source"]]["uri"]
         fabrics = np.asarray(Image.open(self.game / "assets/figures/man" / file))
         self.assertEqual((fabrics[10, 10].tolist(), fabrics[-10, 10].tolist()), ([16 * 8, 255, 128], [0, 128, 128]))
+        table.write_text(json.dumps({"#ff0000": {"is": "cloth", "garment": "cape", "fabric": "none"}, "#00ff00": {"is": "skin"}}))
+        self.add(self.folder / "man.glb")
+        self.assertEqual(np.asarray(Image.open(self.game / "assets/figures/man" / file))[10, 10].tolist(), [0, 128, 128])
         # Hair in the same picture is a mesh of its own.
         table.write_text(json.dumps({"#ff0000": {"is": "hair", "runs": "v"}, "#00ff00": {"is": "skin"}}))
         self.add(self.folder / "man.glb")

@@ -223,6 +223,7 @@ def nodes_for(rig, std):
 def length(places, bones):
     return sum(np.linalg.norm(places[b] - places[a], axis=-1).mean() for a, b in zip(bones, bones[1:]))
 
+
 # An arm that reaches this much of its length is as straight as in the file, and from the other one down its hand is where the file has it.
 STRAIGHT, BENT = 0.98, 0.93
 

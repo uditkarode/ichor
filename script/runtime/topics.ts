@@ -457,7 +457,7 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
     says_it: "NAME.body.json beside NAME.glb says what is what. ichor add character writes it with empty fields when it is missing, and tells for each of them what goes there. A VRM says its bones, its face, its source and its license itself.",
     needed_bones: "hips, spine, head, and with left and right before them UpperArm, LowerArm, Hand, UpperLeg, LowerLeg, Foot. They have the names of VRM 1.0, and so do the others that it can have, down to leftIndexDistal.",
     materials: BODY_WORDS,
-    fabrics: "shirt, twill, denim, jersey, rib, knit, fleece, wool, corduroy, nylon, satin, linen, leather",
+    fabrics: "ichor help fabric lists them, such as denim, jersey, wool and leather. none is for what has no threads that one could see, such as a cape of plastic",
     labels: 'Where one material is several things, { labels: "what.png" } names a picture of flat colors on the same texture coordinates, and what.json beside it says what each color is: {"#ff0000": {"is": "cloth", "garment": "jacket", "fabric": "wool"}, "#00ff00": {"is": "skin"}}',
     follows: 'Skin and things that hang on no bone need one: "follows": {"scarf_end": "chest"}. null leaves a thing out that is no part of the body.',
     face: "Names of blend shapes for blinkLeft, blinkRight, aa (the mouth opens), mouthSmileLeft and mouthSmileRight, or null.",

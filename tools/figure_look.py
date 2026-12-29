@@ -151,7 +151,7 @@ def worn(g, m, parts):
         here = at == k
         glossy[here] = np.broadcast_to(shine(part.word, rough), here.shape)[here]
         skin[here] = part.word in SKIN
-        number[here] = 16 * (FABRICS.index(part.fabric) + 1) if part.fabric else 0
+        number[here] = 16 * (FABRICS.index(part.fabric) + 1) if part.fabric not in ("", "none") else 0
     g.gloss = picture(glossy, skin, np.zeros_like(skin))
     if any(part.fabric for part in parts):
         # The warp runs up the picture.
@@ -187,7 +187,7 @@ def painted(fitted, g):
 def groups_of(fitted, matter):
     """Sorts the triangles of a figure by their materials and by what these are."""
     b, std, out = fitted.body, fitted.std, []
-    on_head = fitted.weights[:, [i for i, n in enumerate(std.names) if n == "Head" or n[1:2].isupper()]].sum(1)
+    on_head = fitted.weights[:, std.head()].sum(1)
     for k in np.unique(b.look):
         look, m, all_ = b.looks[k], matter[k], b.tris[b.look == k]
         for mine, parts in pieces(all_, b.uv[all_], m):

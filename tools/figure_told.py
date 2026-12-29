@@ -15,7 +15,8 @@ from figure_bones import MORE, REQUIRED, STANDARD, Rig
 from figure_read import Refused, inside, opened
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-FABRICS = [f for f in json.loads(re.search(r"FABRICS: \[str; \d+\] = (\[.*?\])", (ROOT / "pkg/scene/fabrics.blood").read_text())[1]) if f]
+# The fabrics in the order of their numbers from 1 on, and "none" for cloth without threads of its own.
+FABRICS = [*(f for f in json.loads(re.search(r"FABRICS: \[str; \d+\] = (\[.*?\])", (ROOT / "pkg/scene/fabrics.blood").read_text())[1]) if f), "none"]
 FIELDS = ("bones", "follows", "person", "materials", "face", "about", "source", "license")
 PEOPLE = ("woman", "man", "child")
 WORDS = {
@@ -252,7 +253,7 @@ class Reader:
             return out
         out.word, fabric, runs, garment = word, entry.get("fabric", ""), entry.get("runs", ""), entry.get("garment", "")
         if word == "cloth" and not fabric:
-            self.refuse(f"{at}.fabric is not said: what the cloth is", FABRICS)
+            self.refuse(f"{at}.fabric is not said: what the cloth is, or none when it has no threads that one could see", FABRICS)
         elif fabric and word != "cloth":
             self.refuse(f'{at} has a fabric, and only "is": "cloth" has one')
         elif fabric and fabric not in FABRICS:
@@ -503,7 +504,7 @@ def bones_of(moves, moment=False):
 
 def materials(model, told):
     """What each material is, in words."""
-    word = lambda m: f"{m.word} of {m.fabric}" if m.fabric else m.word
+    word = lambda m: f"{m.word} of {m.fabric}" if m.fabric not in ("", "none") else m.word
     return {model.looks[k].name: word(m) if m.labels is None else {f"{p.garment}, {word(p)}" if p.garment else word(p): m.file.name for p in m.parts} for k, m in told.matter.items()}
 
 

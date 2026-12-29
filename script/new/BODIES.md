@@ -62,7 +62,7 @@ Say of each material what it is. In *Material Properties > Custom Properties*, a
 | `mouth` | teeth, tongue and gums |
 | `nails` | nails |
 | `glasses` | glasses |
-| `cloth` | clothes. A property `fabric` says of what: `shirt`, `twill`, `denim`, `jersey`, `rib`, `knit`, `fleece`, `wool`, `corduroy`, `nylon`, `satin`, `linen` or `leather` |
+| `cloth` | clothes. A property `fabric` says of what, such as `denim`, `jersey`, `wool` or `leather`. `ichor help fabric` lists them all, and `none` is for what has no threads that one could see, such as a cape of plastic |
 | `thing` | anything else |
 
 - Give each material a name of its own, and give skin a material of its own. A body that is to wear garments of the engine has no clothes of its own.
