@@ -787,7 +787,9 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.image("depth_out", s.depth)
     b.texture("motion", s.motion)
     b.image("motion_out", s.motion)
-    b.image("motion_lit_out", s.motion_lit)
+    // Paths only write corrected motion while a lamp is in motion or has
+    // just stopped. Until then the spare binding can use the motion itself.
+    b.image("motion_lit_out", if s.motion_lit.raw == 0 { s.motion } else { s.motion_lit })
     b.texture("normal", s.normal)
     b.image("normal_out", s.normal)
     b.texture("roughness", s.roughness)
@@ -1047,13 +1049,13 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         calm: [calm_picture(dev, set, width, height)?, calm_picture(dev, set, width, height)?]
         depth: target(dev, width, height, .R32F)?
         motion: target(dev, width, height, .RG16F)?
-        motion_lit: storage(dev, guide_w, guide_h, .RG16F)?
+        motion_lit: if !set.steady && !set.own_denoiser { ichor.gpu.Texture {} } else { target(dev, guide_w, guide_h, .RG16F)? }
         normal: target(dev, width, height, .RGBA16F)?
         roughness: target(dev, width, height, .R8)?
         diffuse: target(dev, width, height, .RGBA8Srgb)?
         specular: target(dev, width, height, .RGBA8Srgb)?
         specular_distance: target(dev, width, height, .R16F)?
-        shine: storage(dev, guide_w, guide_h, .RGBA16F)?
+        shine: target(dev, guide_w, guide_h, .RGBA16F)?
         shine_motion: if set.dlss_paths() { storage(dev, 1, 1, .RG16F)? } else { storage(dev, guide_w, guide_h, .RG16F)? }
         copies: if set.steady { storage(dev, 1, 1, .R8)? } else { target(dev, width, height, .R8)? }
         color: if set.oidn { ichor.gpu.Texture {} } else { target(dev, width, height, .RGBA16F)? }
@@ -1154,8 +1156,8 @@ priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, set: Settings, width: 
     if s.base.raw != 0 { s.base = retarget(dev, s.base, width, height)? }
     for i in 0..2 { s.glare[i] = retarget(dev, s.glare[i], width, height)? }
     if !set.own_denoiser {
-        s.motion_lit = again(dev, s.motion_lit, width, height)?
-        s.shine = again(dev, s.shine, width, height)?
+        if s.motion_lit.raw != 0 { s.motion_lit = retarget(dev, s.motion_lit, width, height)? }
+        s.shine = retarget(dev, s.shine, width, height)?
         if !set.dlss_paths() { s.shine_motion = again(dev, s.shine_motion, width, height)? }
         if set.upscaler == .MetalFx {
             for i in 0..2 { s.calm[i] = again(dev, s.calm[i], width, height)? }
@@ -1443,6 +1445,12 @@ priv fn Renderer.needs_apart(r: Renderer) -> bool {
 /// The three controls of lamp_power, including changes smaller than a relight.
 priv fn lamp_power_differs(a: Look, b: Look) -> bool {
     a.emission != b.emission || a.warmth != b.warmth || lanterns_at(a.sun_height) != lanterns_at(b.sun_height)
+}
+
+/// A moving lamp can invalidate history for only part of a picture.
+/// Keep the second motion image from the first time reuse_before needs it.
+priv fn Store.need_lit_motion(mut s: Store, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if s.motion_lit.raw == 0 { s.motion_lit = target(dev, s.motion.width, s.motion.height, .RG16F)? }
 }
 
 /// Makes the pictures of clouds, fog, rain, sparks and lens blur before their first use.
@@ -2011,6 +2019,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     let aspect = r.settings.width.to_f32() / r.settings.height.to_f32()
     let bending = r.world.settle_figures(r.camera, aspect, r.settings.height.to_f32())
     r.stirred = if bending.lights_move { STIRRED_FOR } else if r.stirred > 0 { r.stirred - 1 } else { 0 }
+    if r.stirred > 0 { r.store.need_lit_motion(r.dev)? }
     r.make_due(r.averaging)?
     r.look_before = r.look
     let fresh = r.clouds_are_old()
@@ -2781,13 +2790,19 @@ test "DLSS reuses the old surfaces and Open Image Denoise lends the space for ca
                 }
                 s.resize(dev, set, 130, 74)?
                 assert s.shine_motion.width == 1 && s.motion.width == 130
+                assert s.motion_lit.raw == 0
                 assert s.overlay.width == (if oidn { 1 } else { 130 })
             }
+            s.need_lit_motion(dev)?
+            assert s.motion_lit.width == 130 && s.motion_lit.height == 74
+            s.make_room(dev, set, world, 258 * 146)?
+            s.resize(dev, set, 258, 146)?
+            assert s.motion_lit.width == 258 && s.motion_lit.height == 146
         }
         assert listed_bytes(Settings { upscaler: .MetalFx }, false) == 20
         let steady = Settings { width: 258, height: 146, upscaler: .Dlss, steady: true }
         let s = new_store(dev, steady, "shaders", 258, 146)?
-        assert s.base.raw == 0 && s.lamplight.gloss_new.raw == 0
+        assert s.base.raw == 0 && s.lamplight.gloss_new.raw == 0 && s.motion_lit.width == 258
         s.resize(dev, steady, 130, 74)?
         assert s.base.raw == 0 && s.lamplight.gloss_new.raw == 0 && s.lamplight.gloss[0].width == 130
         let metal = Settings { upscaler: .MetalFx }
