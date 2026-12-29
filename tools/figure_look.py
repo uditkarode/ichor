@@ -3,7 +3,6 @@ distances, and writes it as glTF with compressed textures."""
 import concurrent.futures as futures
 import math
 
-import numba
 import numpy as np
 from PIL import Image
 from scipy import ndimage
@@ -35,39 +34,6 @@ class Group:
         self.base = self.normal = self.gloss = self.metal_rough = self.strands = self.fabrics = self.emissive = None
         self.color, self.metallic, self.roughness, self.glow, self.alpha, self.cutoff = [1, 1, 1, 1], 0.0, 0.6, None, "OPAQUE", 0.5
         self.fabric, self.passes, self.two_sided = "", 0.0, False
-
-
-@numba.njit(cache=True)
-def spread_out(uv, values, out, size):
-    """Draws triangles into the layout of their texture, which goes on beyond its edges. `uv` has pixels, and `values` what
-    each corner has."""
-    for f in range(len(uv)):
-        a, b, c = uv[f, 0], uv[f, 1], uv[f, 2]
-        area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
-        x0, x1 = int(math.floor(min(a[0], b[0], c[0]) - 0.5)), int(math.ceil(max(a[0], b[0], c[0]) + 0.5))
-        y0, y1 = int(math.floor(min(a[1], b[1], c[1]) - 0.5)), int(math.ceil(max(a[1], b[1], c[1]) + 0.5))
-        x1, y1 = min(x1, x0 + size), min(y1, y0 + size)
-        for y in range(y0, y1):
-            for x in range(x0, x1):
-                if abs(area) < 1e-9:
-                    u = v = 1 / 3
-                else:
-                    px, py = x + 0.5 - a[0], y + 0.5 - a[1]
-                    u = (px * (c[1] - a[1]) - (c[0] - a[0]) * py) / area
-                    v = ((b[0] - a[0]) * py - px * (b[1] - a[1])) / area
-                    # Half a pixel around a triangle counts as well, so that thin ones leave a mark.
-                    if u < -0.1 or v < -0.1 or u + v > 1.1:
-                        continue
-                for k in range(values.shape[2]):
-                    out[y % size, x % size, k] = values[f, 0, k] * (1 - u - v) + values[f, 1, k] * u + values[f, 2, k] * v
-
-
-def drawn(uv, values, size):
-    """What the corners of triangles have, as a picture in the layout of their texture. Its last layer tells where it is used."""
-    values = np.concatenate([values, np.ones((*values.shape[:2], 1))], 2).astype(np.float32)
-    out = np.zeros((size, size, values.shape[2]), np.float32)
-    spread_out((uv * size).astype(np.float64), values, out, size)
-    return out
 
 
 def power(img, most=LARGEST_PICTURE):
