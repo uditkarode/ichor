@@ -466,7 +466,9 @@ class Clips(Case):
         body.clip("One", SALUTE)
         path = self.body(SALUTE, "Two", body=body)
         self.assertEqual(self.refused(lambda: self.add(path, name="hello"), "has 2 clips")["failed"][0]["valid"], ["One", "Two"])
-        self.assertTrue(self.add(path, clip="Two", name="hello", does="salutes", speed=0.0, loops="no")["ok"])
+        whole = {"clip": "Two", "name": "hello", "does": "salutes", "speed": 0.0, "loops": "no"}
+        self.assertTrue(self.add(path, **whole)["ok"])
+        self.refused(lambda: self.add(path, **whole, begin=0.5, end=0.52), "nothing of it is between begin=0.5 and end=0.52")
 
     def test_other_files_are_refused(self):
         (self.folder / "walk.fbx").write_bytes(b"x")

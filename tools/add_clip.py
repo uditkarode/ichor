@@ -34,6 +34,8 @@ from pack import Gltf, load_gltf
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PEOPLE = ROOT / "assets/people"
 EXAMPLE = 'ichor add clip downloads/salute.glb game=games/heist name=salute does="salutes with the right hand" speed=0 loops=no'
+# Seconds that a movement takes at least.
+SHORTEST = 0.1
 # Clips whose last pose is this near to the first one, in meters for each joint, go on without a jump.
 SAME = 0.01
 # What is measured may be off from what is said by so much of it.
@@ -67,10 +69,12 @@ def span(source, clip, how):
     """The seconds of a file that a clip is made of."""
     first, last = source.motion.clips[clip]
     begin, end = first + (how.begin or 0.0), last if how.end is None else min(first + how.end, last)
-    if end - begin < 0.1:
-        raise Refused(f"the clip {clip} is {last - first:.2f} s long, so nothing is left between begin={how.begin or 0} and end={how.end}", (), EXAMPLE)
+    if last - first < SHORTEST:
+        raise Refused(f"the clip {clip!r} is {last - first:.2f} s long, which is a pose and no movement")
+    if end - begin < SHORTEST:
+        raise Refused(f"the clip {clip!r} is {last - first:.2f} s long, so nothing of it is between begin={begin - first:g} and end={end - first:g}")
     if end - begin > motion.MOST_SECONDS:
-        raise Refused(f"the clip {clip} is {end - begin:.0f} s long. Give begin= and end= for {motion.MOST_SECONDS:.0f} s of it or less", (), EXAMPLE)
+        raise Refused(f"the clip {clip!r} is {end - begin:.0f} s long. Give begin= and end= for {motion.MOST_SECONDS:.0f} s of it or less")
     return begin, end
 
 
@@ -288,7 +292,11 @@ def add(args):
         how, lacks = says_what(args, moves, clip, len(clips) == 1)
         if bad := check_name(name, clip, of_library):
             lacks.append(bad)
-        wrong += lacks + numbers(how, clip, measured(library, source, clip, how))
+        try:
+            lacks += numbers(how, clip, measured(library, source, clip, how))
+        except Refused as e:
+            lacks = [e]
+        wrong += lacks
         plans.append((name, clip, how))
     if wrong:
         raise Refused(wrong[0].why, all=wrong, has={"clips": {c: f"{b - a:.2f} s" for c, (a, b) in moves.clips.items()}, "example": EXAMPLE})
