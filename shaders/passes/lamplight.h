@@ -648,7 +648,8 @@ float3 steady_light(FRAME, uint2 px, Pixel x, float3 v) {
     Bounced b = bounced_at(F, x.p, ng, n, to, f0.a, moves);
     // Light that comes from the corner itself makes up for some of what it keeps away.
     float corner = clamp((lit.a + 0.3f) / (b.open + 0.3f), 0.0f, 1.3f);
-    light += m.diffuse * b.light * corner;
+    // What comes from one half of all directions counts by three quarters for hair, as the mean of `hair_spread` over that half.
+    light += m.diffuse * b.light * (hair ? 0.75f : corner);
     if (max3(m.through) > 0.0f && !hair) light += m.through * bounced_at(F, x.p, -ng, -n, -n, 1.0f, moves).light;
     if (hair) return light + m.f0 * b.light * 0.3f;
     if (is_mirror(F, x)) return light;
