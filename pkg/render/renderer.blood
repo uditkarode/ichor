@@ -767,7 +767,10 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("uint", "notes", s.notes)
     b.buffer("uint", "cleaned", s.cleaned)
     b.buffer("float", "guides", s.guides)
-    b.uint("has_glass", if w.glass { 1 } else { 0 })
+    let glass_box = w.glass_box ?? math.Aabb.new(math.Vec3.ZERO, math.Vec3.ZERO)
+    b.float3("glass_min", glass_box.min)
+    b.float3("glass_max", glass_box.max)
+    b.uint("has_glass", if w.glass_box is .Some { 2 } else if w.glass { 1 } else { 0 })
     b.uint("vessel_count", w.vessel_slots().to_u32())
     b.buffer_from("Vessel", "vessels", w.vessel_words, m.frame.to_u64() % RING * VESSELS * VESSEL_WORDS * 4)
     b.buffer("uint", "caustic_sums", s.caustic_sums)
@@ -3085,6 +3088,7 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                 let images: u64 = if flags == 0 { 1 } else { 2 }
                 assert r.store.entries.size == (if person { r.store.surfaces[0].size / surface_bytes(steady) * 12 } else { 12 })
                 assert r.world.lifted_panes == (flags == both)
+                assert (r.world.glass_box is .Some) == (flags & ichor.scene.MATERIAL_GLASS != 0)
                 r.change_materials([(unused.to_u64(), ichor.scene.Tuned { fabric: .Some(3) })])?
                 assert !r.world.has_fabric() && r.store.fabrics.size == 4
                 let pane_size: u64 = if !steady { 32 } else if flags == 0 { 56 } else if flags == both { 80 } else { 64 }
