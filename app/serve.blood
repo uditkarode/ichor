@@ -217,8 +217,9 @@ pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool
                     let rate = ichor.gpu.Screen.screen_rate(w)
                     s.flow(seconds, rate)?
                     rhythm += (gone - rhythm) * 0.1
-                    // Half a refresh less than its share of the time between frames, so that the screen rounds it well.
-                    s.shown += s.r.present_frame(w, std.f64.max(rhythm / (s.r.made_up() + 1).to_f64() - 0.5 / rate, 0.1 / rate))
+                    // Half a refresh less than its share of the refreshes of a frame, so that the screen rounds it well.
+                    let share = refreshes_of(s.load, rhythm * 1000.0, rate).to_f64() / (s.r.made_up() + 1).to_f64()
+                    s.shown += s.r.present_frame(w, std.f64.max(share - 0.5, 0.1) / rate)
                 } else {
                     s.r.present(w)
                     s.shown += 1

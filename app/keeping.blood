@@ -165,7 +165,8 @@ priv fn Session.take_settings(mut s: Session, text: str) needs { std.sys.Fs } fa
     let generation = text_in(v, "frame_generation")
     if generation != k.generation {
         k.generation = generation.clone()
-        s.between = if generation == "on" { 1 } else { 0 }
+        s.between = 0
+        s.fills_all = generation == "on"
         s.fills_in = generation == "auto" && s.r.settings.upscaler == .Dlss
     }
     let photo_look = yes_in(v, "photo_look")

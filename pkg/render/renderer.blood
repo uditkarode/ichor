@@ -1801,8 +1801,11 @@ pub fn Renderer.renew_paint(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ich
     r.no_paint = .None
 }
 
-/// The most rows of a picture that the network paints over. It would take twice the time for 2160 of them, and that looks the same.
-priv const PAINT_ROWS: u32 = 1440
+/// More made-up pictures than this between two drawn ones would show their mistakes for too long.
+priv const FILL_IN: u32 = 3
+
+/// The most rows of a picture that the network paints over. It would take three times as long for 2160 of them, and that looks the same.
+priv const PAINT_ROWS: u32 = 1080
 
 /// The size of the picture that the network paints over.
 priv fn paint_size(s: Settings) -> (u32, u32) { if s.height <= PAINT_ROWS { (s.width, s.height) } else { (s.width * PAINT_ROWS / s.height / 2 * 2, PAINT_ROWS) } }
@@ -2178,6 +2181,8 @@ pub fn Renderer.made_up(r: Renderer) -> u32 { r.made }
 
 /// How many this graphics card can make, once `prepare_between` made what that takes.
 pub fn Renderer.most_between(r: Renderer) -> u32 { r.interpolator.most }
+/// How many to ask for so that the time of a slow frame is full of them. Before the first is made, it is not known how many are possible.
+pub fn Renderer.fill_in(r: Renderer) -> u32 { std.num.clamp(r.interpolator.most, 1, FILL_IN) }
 
 /// Made-up picture `at` between the last two, from 1 on, when it is there.
 pub fn Renderer.picture_between(mut r: Renderer, at: u32) -> Option<Vec<u32>> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } { if at >= 1 && at <= r.made { .Some(r.pixels_of(r.store.between[at.to_u64() - 1])?) } else { .None } }
