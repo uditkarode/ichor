@@ -38,6 +38,8 @@ priv fn Settings.takes_overlay(s: Settings) -> bool {
     !s.own_denoiser && !(s.upscaler == .Dlss && (s.oidn || s.steady))
 }
 
+priv fn Settings.shine_step(s: Settings) -> str { if s.upscaler == .Dlss { "lay_lamps" } else { "lay_shine" } }
+
 priv fn Settings.spots(s: Settings) -> u32 { if s.low { SPOTS_LOW } else { SPOTS } }
 
 /// The look of the scene, free to change between frames. Light is in units of 1000 lux and 1000 candela per square meter.
@@ -123,11 +125,11 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 78] = [
+priv const KERNELS: [str; 76] = [
     "place_copies", "bend_figures", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "watch_lamps", "build_facets", "reference", "reference_resolve", "give_photo", "take_photo", "clear_words", "forget_pixels",
-    "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "cache_trace", "cache_resolve", "find_sun", "shade", "lay_shine", "steady_picture",
+    "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "cache_trace", "cache_resolve", "find_sun", "shade",
     "find_fog", "keep_fog", "sum_fog", "cover_fog", "light_plumes", "draw_plumes", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings", "clear_sparks", "draw_sparks",
     "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "shrink_to_paint", "carry_paint", "take_small", "lay_interface", "copy_picture", "show_view", "add_input", "note_exact", "seek", "hide_structures", "probe_rays",
@@ -971,7 +973,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     assert b.view_words().len() * 4 <= BLOCK_BYTES
 }
 
-/// lay_shine reads the previous mirror and writes the new one. After that
+/// The shine pass reads the previous mirror and writes the new one. Then
 /// steady_picture can replace the previous mirror with the current picture.
 /// With our own denoiser there are just two pictures and no separate mirror.
 priv fn picture_slots(own: bool, frame: u32) -> (u64, u64, u64) {
@@ -1210,6 +1212,7 @@ priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, shaders: str, declara
             if !set.steady { for k in CLEANING { names.push(k.clone()) } }
         }
     }
+    if !set.own_denoiser { names.append_move([set.shine_step(), "steady_picture"]) }
     if set.oidn { for k in HANDING { names.push(k.clone()) } }
     if set.steady { for k in LAMPLIGHT { names.push(k.clone()) } } else { for k in PATH_KERNELS { names.push(k.clone()) } }
     if declaration.starts_with("#define COUNT_RAYS") { names.push("keep_counts") }
@@ -2122,7 +2125,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
             r.step(w, "take_light", width, height)
         }
         r.denoise(w)
-        r.step(w, "lay_shine", r.settings.width, r.settings.height)
+        r.step(w, r.settings.shine_step(), r.settings.width, r.settings.height)
         r.step(w, "steady_picture", r.settings.width, r.settings.height)
     }
     if r.averaging { r.step_with(w, "add_input", [if r.averaging_clean { 1 } else { 0 }, 0, 0, 0], r.settings.width, r.settings.height) }
@@ -2751,6 +2754,7 @@ test "DLSS reuses the old surfaces and Open Image Denoise lends the space for ca
         let metal = Settings { upscaler: .MetalFx }
         assert !steady.dlss_paths() && !metal.dlss_paths()
         assert !steady.takes_overlay() && metal.takes_overlay()
+        assert steady.shine_step() == "lay_lamps" && metal.shine_step() == "lay_shine"
     }
 }
 

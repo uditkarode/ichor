@@ -96,7 +96,7 @@ fn Lamplight.write(l: Lamplight, mut b: Block, now: u64, color: ichor.gpu.Textur
     b.image("lamp_out", l.lamp[now])
     b.texture("lamp_before", l.lamp[1 - now])
     // The last blur reads gloss_new by traced pixel. Only after
-    // upscaling does lay_shine write the new mirror here.
+    // upscaling does the shine pass write the new mirror here.
     let gloss_new = if l.gloss_new.raw == 0 { mirror } else { l.gloss_new }
     b.texture("gloss_new", gloss_new)
     b.image("gloss_new_out", gloss_new)
