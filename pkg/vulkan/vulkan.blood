@@ -415,8 +415,12 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let _ = Call.c4(s.calls.dispatch, o.commands, (count.to_u64() + 63) / 64, 1, 1)
         s.barrier(mut d, o.commands)
         let geometry = d.put(InstanceGeometryInfo { data: InstanceData { instances: t.rows } })
-        let p = s.plan(mut d, SCENE, FAST_TRACE, geometry, [count])
-        s.build(mut d, o.commands, p, t, t.scratch)
+        // new_scene_accel already sized both buffers for the largest
+        // instance count. Only the build range changes from frame to frame.
+        let build = d.put(AccelBuild { level: SCENE, flags: FAST_TRACE, to: t.structure, count: 1, geometries: geometry, scratch: t.scratch })
+        let range = d.put(BuildRange { triangles: count })
+        let _ = Call.c4(s.calls.build_accels, o.commands, 1, build, d.put(range))
+        s.barrier(mut d, o.commands)
         s.stamp(cmd.raw, timer, true)
     }
 
