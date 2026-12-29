@@ -22,6 +22,7 @@ pub shareable extern service Call {
     @indirect fn c2(f: u64, a: u64, b: u64) -> i32;
     @indirect fn c3(f: u64, a: u64, b: u64, c: u64) -> i32;
     @indirect fn c4(f: u64, a: u64, b: u64, c: u64, d: u64) -> i32;
+    @indirect fn pipeline_bytes(f: u64, device: u64, cache: u64, size: u64, @ptr mut bytes: [u8]) -> i32;
     @indirect fn c5(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> i32;
     @indirect fn c6(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64) -> i32;
     @indirect fn c7(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, h: u64) -> i32;

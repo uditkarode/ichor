@@ -81,17 +81,13 @@ fn State.keep_pipelines(s: State) needs { Sys, Call, std.Unsafe, std.sys.Fs } {
     let count: u64 = load(size)
     let m: Moving = load(s.moving)
     if count == m.kept { return }
+    // Let the driver write the file bytes directly. Pipeline caches
+    // are opaque and need neither word conversion nor padding.
+    let bytes: Vec<u8> = std.Vec.filled(count, 0u8)
+    if Call.pipeline_bytes(s.calls.pipeline_cache_data, s.device, s.pipelines, size, mut bytes) != 0 || load<u64>(size) != count { return }
+    try { std.sys.Fs.write(s.pipelines_file(), bytes)? } catch { _ => { return } }
     m.kept = count
     store(s.moving, m)
-    let data = Sys.allocate(1, count + 4)
-    let _ = Call.c4(s.calls.pipeline_cache_data, s.device, s.pipelines, size, data)
-    let words: Vec<u32> = std.Vec.filled((count + 3) / 4, 0u32)
-    let _ = Sys.get_words(mut words, data, count)
-    Sys.free(data)
-    let out = std.bytes.Bytes.with_capacity(count + 4)
-    for w in words { out.push_u32_le(w) }
-    // Without the file the next start only takes longer.
-    try { std.sys.Fs.write(s.pipelines_file(), out.into_vec())? } catch { _ => {} }
 }
 
 /// A compute pipeline for each entry of what `compile` returned. The driver takes about a second for a new one, so all threads
