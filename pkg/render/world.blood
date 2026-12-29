@@ -715,6 +715,29 @@ test "staging changed transforms only copies the span that moved" {
     }
 }
 
+/// RigidFacet has three words. For figures and copies, rough_bounce
+/// gets the normal from the live triangle and needs only the two colors.
+/// Each first_facet is an index in the corresponding view of one buffer.
+priv fn facet_ranges(counts: [u32], first_figure: u64) -> (Vec<u32>, u64) {
+    let first: Vec<u32> = Vec.with_capacity(counts.len())
+    let bytes: u64 = 0
+    for i in 0..counts.len() {
+        let stride: u64 = if i < first_figure { 12 } else { 8 }
+        let at = (bytes + stride - 1) / stride
+        first.push(at.to_u32())
+        bytes = (at + counts[i].to_u64()) * stride
+    }
+    (first, bytes)
+}
+
+test "compact facets align the first flexible mesh after an odd number of rigid triangles" {
+    let (first, bytes) = facet_ranges([3, 0, 2, 7, 0, 5], 3)
+    assert first == [0u32, 3, 3, 8, 15, 15]
+    assert bytes == 64 + 12 * 8
+    assert facet_ranges([7, 4], 0).1 == 11 * 8
+    assert facet_ranges([9], 1).1 == 9 * 12
+}
+
 /// The triangles of a mesh in its own space.
 priv fn own_geometry(s: ichor.scene.Scene, m: u32, positions: ichor.gpu.Buffer, indices: ichor.gpu.Buffer, holes: Holes) -> ichor.gpu.TriangleGeometry {
     let mesh = s.meshes[m.to_u64()]
@@ -1012,18 +1035,15 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     let places: Vec<u32> = std.Vec.filled(s.instances.len(), 0u32)
     for n in 0..order.len() { places[order[n]] = n.to_u32() }
     let facet_counts: Vec<u32> = Vec.with_capacity(order.len())
-    let first_facet: Vec<u32> = Vec.with_capacity(order.len())
-    let facet_total: u32 = 0
     let with_facets: Vec<u32> = [s.instances[n].mesh for n in order]
     for p in mold_parts { with_facets.push(p.0) }
     for m in with_facets {
         // No light bounces off strands.
         let mesh = s.meshes[m.to_u64()]
         let triangles = if kind_of(s, mesh) == .Strands { 0 } else { mesh.triangles }
-        first_facet.push(facet_total)
         facet_counts.push(triangles)
-        facet_total += triangles
     }
+    let (first_facet, facet_bytes) = facet_ranges(facet_counts, first_figure)
     if ichor.gpu.Gpu.info(dev).uses.contains("micromaps") { kept.holes = find_holes(dev, bake, s, list, keys, textures, materials, had.holes)? }
     let holes = kept.holes.clone()
     let transform_buffer = ichor.gpu.Gpu.new_buffer(dev, transforms.len() * 4, .Host)?
@@ -1130,7 +1150,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         light_refs: upload(dev, refs)?
         bearers
         lights: ichor.gpu.Gpu.new_buffer(dev, light_count.to_u64() * LIGHT_WORDS * 4, .Private)?
-        facets: ichor.gpu.Gpu.new_buffer(dev, facet_total.to_u64() * 16, .Private)?
+        facets: ichor.gpu.Gpu.new_buffer(dev, facet_bytes, .Private)?
         first_facet: upload(dev, first_facet)?
         facet_counts
         // The number of whole lamps and contributing triangles is known

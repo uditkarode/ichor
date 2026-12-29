@@ -103,14 +103,14 @@ struct LampPart { uint light; float upto; };
 struct LightRef { uint instance, primitive; };
 
 // A triangle in short, for light that bounces off it: its material averaged over its area.
+#define FACET_LAMP 1u
 struct Facet {
-    uint normal;
-    // The last byte holds the material's flags for what passes light on, and `PIXEL_MATTE`.
+    // The last byte holds MATERIAL_PASSES, PIXEL_MATTE and FACET_LAMP.
     uint diffuse;
     // The last byte holds the roughness.
     uint f0;
-    uint light;
 };
+struct RigidFacet { uint normal; Facet colors; };
 
 // One slot of the alias table: keep this light with chance `keep`, else take `other`.
 struct Alias { float keep; uint other; float pdf; float other_pdf; };

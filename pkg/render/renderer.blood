@@ -662,6 +662,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("LampSpot", "lamp_spots", w.lamp_spots)
     b.buffer("LampShape", "lamp_shapes", s.lamplight.shapes)
     b.buffer("LampPart", "lamp_parts", w.lamp_parts)
+    b.buffer("RigidFacet", "rigid_facets", w.facets)
     b.buffer("Facet", "facets", w.facets)
     b.buffer("uint", "first_facet", w.first_facet)
 
@@ -1619,13 +1620,10 @@ priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ic
     if r.settings.steady { r.step(w, "clear_patches", PATCHES, 1) }
     let .Some(kernel) = r.kernels.get_view("build_facets") else { return }
     let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "build_facets", ichor.gpu.TIMER_SLOTS)
-    let first: u32 = 0
     for i in 0..r.world.facet_counts.len() {
         let n = r.world.facet_counts[i]
         if n == 0 { continue }
-        let push: [u32; 4] = [i.to_u32(), first, 0, 0]
-        ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, push, n, 1)
-        first += n
+        ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [i.to_u32(), 0, 0, 0], n, 1)
     }
     ichor.gpu.Gpu.end_pass(pass, r.dev)
     let _ = r.finish(w)?
