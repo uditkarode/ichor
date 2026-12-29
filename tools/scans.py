@@ -1,13 +1,14 @@
 # /// script
 # requires-python = ">=3.12,<3.14"
-# dependencies = ["etcpak==0.9.15", "meshoptimizer==0.2.30a0", "pillow", "numpy", "scipy"]
+# dependencies = ["etcpak==0.9.15", "meshoptimizer==0.2.30a0", "pillow==13.0.0", "numpy", "scipy"]
 # ///
 """Makes people in assets/scans out of HSRD-100, photogrammetry scans of people in their clothes by Digital Reality Lab (CC BY 4.0).
 
 Run it with: uv run tools/scans.py [ID ...]
 Each scan becomes assets/scans/ID/ID.gltf in meters, with its feet on the ground and its front towards -z.
-Downloads go to assets/cache/scans. Maps that tools/scan_maps.py puts into assets/cache/scans/maps before make skin and
-cloth look better. ID/mask.png is green where hair is, for tools/hair.py.
+Downloads go to assets/cache/scans. What is skin, hair, which garment or the scanner's floor is in tools/labels/people, which
+tools/people_labels.py reads, and the maps that tools/scan_maps.py makes have to be in assets/cache/scans/maps. ID/mask.png is for
+tools/hair.py: green where hair is, red which way it runs, and blue where its whorl is.
 """
 import concurrent.futures as futures
 import io
@@ -21,9 +22,12 @@ from PIL import Image, ImageDraw
 from scipy import ndimage, sparse
 from scipy.sparse.csgraph import connected_components, dijkstra
 
+import garments
 import hair
+import people_labels
 import props
 from pack import Gltf, put, tangents, to_dds
+from people_labels import Refused, listed, short
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CACHE = ROOT / "assets/cache/scans"
@@ -32,7 +36,7 @@ OUT = ROOT / "assets/scans"
 SOURCE = "https://huggingface.co/datasets/digitalrealitylab/HSRD-100/resolve/30afa4d7d40a2096bd9394c1d62a27002928a381/data/"
 Image.MAX_IMAGE_PIXELS = None
 
-WIDE = 4096
+WIDE, SMALL = 4096, 1024
 TRIANGLES = 60000
 PEOPLE = """HSR0015-Body-009 HSR0027-Body-025 HSR0028-Body-010 HSR0040-Body-012 HSR0081-Body-004 HSR0102-Body-019 HSR0112-Body-062
 HSR0161-Body-015""".split()
@@ -72,31 +76,10 @@ def drawn(uv, corners, size, faces):
     return np.asarray(img)
 
 
-def without_floor(s):
-    """Takes away the scraps of the scanner's floor around the shoes."""
-    fine = 0.002
-    lo = s.pos[:, [0, 2]].min(0) - 0.02
-    wide = np.ceil((s.pos[:, [0, 2]].max(0) + 0.02 - lo) / fine).astype(int)
-    shoes = np.zeros(wide, bool)
-    mid = s.pos[s.tris].mean(1)
-    at = ((mid[:, [0, 2]] - lo) / fine).astype(int)
-    of_shoe = (mid[:, 1] > 0.02) & (mid[:, 1] < 0.07)
-    shoes[at[of_shoe, 0], at[of_shoe, 1]] = True
-    shoes = ndimage.binary_erosion(ndimage.binary_fill_holes(ndimage.binary_closing(shoes, iterations=6)), iterations=1)
-    keep = (s.pos[s.tris][:, :, 1].max(1) > 0.02) | shoes[at[:, 0], at[:, 1]]
-    s.tris, s.corners = s.tris[keep], s.corners[keep]
-    # Small pieces that this cut off go as well.
-    n = len(s.pos)
-    pairs = np.concatenate([s.tris[:, [0, 1]], s.tris[:, [1, 2]]])
-    _, piece = connected_components(sparse.coo_matrix((np.ones(len(pairs)), pairs.T), (n, n)), False)
-    of_face = piece[s.tris[:, 0]]
-    keep = np.bincount(of_face)[of_face] > 300
-    s.tris, s.corners = s.tris[keep], s.corners[keep]
-
-
 def repaired(s):
     """Some of the pictures use one place for two parts of the body, and show only one of them there. One part of each two
-    moves to new rows below the picture, and whatever does not look like the colors of its vertices is painted with those."""
+    moves to new rows below the picture, and whatever does not look like the colors of its vertices is painted with those.
+    The labels are drawn for what comes out of this, so it must not depend on them."""
     size, count = s.picture.width, len(s.tris)
     mid, center = s.pos[s.tris].mean(1), np.clip((s.uv[s.corners].mean(1) * size).astype(int), 0, size - 1)
     clash = []
@@ -275,49 +258,123 @@ class Layout:
         return new[self.near[0], self.near[1]]
 
 
-def laid_out(s):
-    """Lays a scan out again. Returns a function that brings pictures of the old layout into the new one."""
-    new = Layout(s.pos, s.tris, WIDE)
-    old = new.mix(s.uv, s.corners)
-
-    def carried(picture, first=None, colors=None):
-        """Triangles from the number `first` on get `colors` of vertices instead of what the picture has."""
-        a = np.asarray(picture).astype(np.float32)
-        spot = (old * [a.shape[1], a.shape[0]] - 0.5).T[::-1]
-        out = np.stack([ndimage.map_coordinates(a[..., k], spot, order=1, mode="nearest") for k in range(a.shape[2])], 1)
-        if colors is not None:
-            fresh = new.ids >= first
-            out[fresh] = new.mix(colors, s.tris, fresh)
-        return Image.fromarray((new.filled(out) + 0.5).astype(np.uint8))
-
-    s.uv, s.corners = new.uv, new.corners
-    return carried
+def taken(name):
+    """The scan as it was made, with a picture without faults. This is the layout that its labels are drawn in."""
+    s = read(name)
+    s.picture = s.picture.resize((WIDE, WIDE), Image.LANCZOS)
+    repaired(s)
+    return s
 
 
-def skin(picture):
-    """How much each pixel looks like skin by its hue."""
-    c = ndimage.gaussian_filter(props.linear(picture), (2, 2, 0))
-    r, g, b = np.moveaxis(c / (c.sum(2, keepdims=True) + 1e-4), 2, 0)
-    like = np.clip(1.5 - np.hypot((r - 0.50) / 0.07, (g - 0.29) / 0.035), 0, 1) * (c.mean(2) > 0.02)
-    return ndimage.median_filter(like, 9)
+def most(s, labels):
+    """The number of the label that most corners of each vertex have. It looks a bit inside of each triangle, since others can begin at its rim."""
+    uv = s.uv[s.corners]
+    of, count = labels.of(uv + 0.2 * (uv.mean(1, keepdims=True) - uv)), len(labels.kinds)
+    return np.bincount(s.tris.ravel() * count + of.ravel(), minlength=len(s.pos) * count).reshape(-1, count).argmax(1)
 
 
 def prepared(name, shaped=True):
-    """The scan with a picture `WIDE` across that has no faults, in the shape that tools/scan_maps.py gave it, if it did."""
-    s = read(name)
-    if shaped and (MAPS / f"{name}_shape.npy").exists():
-        s.pos = np.load(MAPS / f"{name}_shape.npy").astype(float)
-    s.picture = s.picture.resize((WIDE, WIDE), Image.LANCZOS)
-    without_floor(s)
-    repaired(s)
+    """The scan without the scanner's floor, with a picture `WIDE` across that has no faults, in the shape that tools/scan_maps.py gave it. `who`
+    has what tools/labels/people says about it, `labels` what is where, `kind` the number of that for each vertex, and `along` the way
+    of the bone that it moves with."""
+    who = people_labels.Scanned(name)
+    look, s = who.material("scan"), taken(name)
+    labels, bones = who.labels(look["labels"]), who.labels(look["bones"], people_labels.check_bone)
+    for x in (labels, bones):
+        high, wide = x.at.shape
+        if abs(high / wide - s.picture.height / s.picture.width) * wide > 1:
+            raise Refused(f"{short(x.path)} is {wide} x {high}, and the picture of the scan {s.picture.width} x {s.picture.height}, so it was drawn for another layout")
+    s.who, s.labels, s.kind, s.bone = who, labels, most(s, labels), most(s, bones)
+    s.bones = [x["bone"] for x in bones.kinds]
+    s.along = np.array([who.along(b) for b in s.bones])[s.bone]
+    if shaped:
+        s.pos = np.load(made(name, "shape.npy")).astype(float)
+    keep = ~labels.which(part="floor")[labels.of(s.uv[s.corners].mean(1))]
+    s.tris, s.corners = s.tris[keep], s.corners[keep]
     s.picture = filled(s.picture.resize((WIDE, WIDE), Image.LANCZOS), s.uv, s.corners)
     return s
 
 
+class Relaid(Layout):
+    """A scan in a new layout, and what brings the pictures of the old one there. The triangles from the number `first` on are not
+    in the old one. Pictures of numbers and angles, which have nothing between them, are `SMALL` across."""
+
+    def __init__(self, s, first=None):
+        super().__init__(s.pos, s.tris, WIDE)
+        self.s, self.first = s, len(s.tris) if first is None else first
+        self.old = self.mix(s.uv, s.corners)
+        s.uv, s.corners = self.uv, self.corners
+        step = WIDE // SMALL
+        y, x = self.at
+        self.few = np.flatnonzero((y % step == step // 2) & (x % step == step // 2))
+        self.rows, self.columns = y[self.few] // step, x[self.few] // step
+
+    def picture(self, picture, colors=None):
+        """A picture of the old layout. New triangles get `colors` of vertices."""
+        a = np.asarray(picture).astype(np.float32)
+        spot = (self.old * [a.shape[1], a.shape[0]] - 0.5).T[::-1]
+        out = np.stack([ndimage.map_coordinates(a[..., k], spot, order=1, mode="nearest") for k in range(a.shape[2])], 1)
+        if colors is not None:
+            fresh = self.ids >= self.first
+            out[fresh] = self.mix(colors, self.s.tris, fresh)
+        return Image.fromarray((self.filled(out) + 0.5).astype(np.uint8))
+
+    def small(self, values):
+        """A picture that is `SMALL` across, out of a row of numbers for each of `few`. Places that are not used take the nearest."""
+        out, off = np.zeros((SMALL, SMALL, values.shape[1]), np.uint8), np.ones((SMALL, SMALL), bool)
+        out[self.rows, self.columns], off[self.rows, self.columns] = values, False
+        near = ndimage.distance_transform_edt(off, return_distances=False, return_indices=True)
+        return Image.fromarray(out[near[0], near[1]].squeeze())
+
+    def angles(self, ways):
+        """The cosine and the sine of the angle that directions in space have in the picture, for each of `few`: from the right on and down."""
+        t = self.ids[self.few]
+        p, uv = self.s.pos[self.s.tris], self.uv[self.corners]
+        a, b = (p[:, k] - p[:, 0] for k in (1, 2))
+        aa, ab, bb = (np.sum(x * y, 1) for x, y in ((a, a), (a, b), (b, b)))
+        whole = np.maximum(aa * bb - ab * ab, 1e-18)
+        u, v = np.sum(ways * a[t], 1), np.sum(ways * b[t], 1)
+        i, j = (bb[t] * u - ab[t] * v) / whole[t], (aa[t] * v - ab[t] * u) / whole[t]
+        way = i[:, None] * (uv[t, 1] - uv[t, 0]) + j[:, None] * (uv[t, 2] - uv[t, 0])
+        return (way / np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-12)).T
+
+    def nearest(self, values):
+        """What the nearest corner of a triangle has, for each of `few`."""
+        t = self.ids[self.few]
+        return values[self.s.tris[t, self.share[self.few].argmax(1)]]
+
+    def kinds(self, labels, kind):
+        """The number of the label at each of `few`. New triangles take it from `kind`, which has it for each vertex."""
+        fresh = self.ids[self.few] >= self.first
+        return np.where(fresh, self.nearest(kind), labels.of(self.old[self.few]))
+
+    def fabrics(self, labels, kind, along):
+        """The picture of fabrics for the engine. The warp runs `along` a direction for each vertex."""
+        number, (c, s) = labels.fabrics()[self.kinds(labels, kind)], self.angles(self.nearest(along))
+        return self.small(garments.encoded(number, 2 * c * c - 1, 2 * c * s))
+
+    def hair(self, labels, ways):
+        """The picture mask.png. `ways` has which way hair runs, as people_labels.directions reads it. No hair grows on new triangles."""
+        said = lambda **x: np.uint8(255) * labels.where(**x)
+        there = np.dstack([np.zeros(labels.at.shape, np.uint8), said(part=(None, "whorl"), **{"is": "hair"}), said(part="whorl")])
+        soft = np.asarray(self.picture(there, np.zeros((len(self.s.pos), 3))).resize((SMALL, SMALL), Image.BOX))
+        at = np.clip((self.old[self.few] * ways.shape[1::-1]).astype(int), 0, np.array(ways.shape[1::-1]) - 1)
+        c, s = self.angles(ways[at[:, 1], at[:, 0]])
+        way = np.asarray(self.small((np.arctan2(s, c) * (128 / np.pi)).round().astype(int)[:, None] % 256))
+        return Image.fromarray(np.dstack([way, soft[..., 1:]]))
+
+
+def made(name, kind):
+    """The file of a map that tools/scan_maps.py makes of a scan."""
+    path = MAPS / f"{name}_{kind}"
+    if not path.exists():
+        raise Refused(f"{short(path)} is missing. Make it first with: uv run tools/scan_maps.py {name}")
+    return path
+
+
 def map_of(name, kind):
-    """A map that tools/scan_maps.py made of a scan, or None."""
-    path = MAPS / f"{name}_{kind}.png"
-    return Image.open(path).convert("RGB") if path.exists() else None
+    """A map that tools/scan_maps.py made of a scan, as a picture."""
+    return Image.open(made(name, f"{kind}.png"))
 
 
 def unlit(picture, light):
@@ -352,10 +409,10 @@ def with_darks(picture):
     return props.picture(a + 0.01 * (1 - a), True)
 
 
-def tanned(picture, mask):
+def tanned(picture, bare):
     """The picture with skin as dark and as warm as in photos of people in the evening sun. The scanner's soft light from all
-    sides makes skin paler than it is, light skin more so than dark skin."""
-    a, bare = props.linear(picture), np.asarray(mask.resize(picture.size, Image.BICUBIC))[..., 0].astype(np.float32) / 255
+    sides makes skin paler than it is, light skin more so than dark skin. `bare` is how much of each pixel is skin."""
+    a = props.linear(picture)
     if not (bare > 0.9).any():
         return picture
     light = np.median(a[bare > 0.9], 0) @ [0.2126, 0.7152, 0.0722]
@@ -363,20 +420,38 @@ def tanned(picture, mask):
     return props.picture(a * (1 + bare[..., None] * (tone - 1)), True)
 
 
+def bare(labels):
+    """How much of each pixel of a scan's picture is skin."""
+    return labels.share(WIDE, 1.5, **{"is": people_labels.BARE})
+
+
+def look_of(g, name, files, more=()):
+    """Gives a glTF file the material of a scan with its pictures. `more` has what else its extras say."""
+    g.g |= {
+        "extensionsUsed": ["MSFT_texture_dds"],
+        "images": [{"uri": f} for f in files],
+        "textures": [{"extensions": {"MSFT_texture_dds": {"source": i}}} if f.endswith(".dds") else {"source": i} for i, f in enumerate(files)],
+        "materials": [{
+            "name": f"{name}_body", "extras": {"layer": "body", "gloss": {"index": 1}, "fabrics": {"index": 2}, "threads": "flat", "scanned": True, **dict(more)},
+            "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0.0, "roughnessFactor": 0.8},
+        }],
+    }  # fmt: skip
+    return g.g["materials"][0]
+
+
+def about(who, figure):
+    """What the file of a figure says about where it is from."""
+    return {"about": who.said["figures"][figure]["about"], "source": who.said["source"], "license": who.said["license"]}
+
+
 def make(name):
     s = prepared(name)
-    picture, light, gloss, mask = s.picture, *(map_of(name, kind) for kind in ("light", "gloss", "mask"))
-    if light:
-        picture = unlit(picture, light)
-    picture = with_darks(picture)
-    if mask:
-        picture = tanned(picture, mask)
-    if gloss is None:
-        bare = skin(picture.resize((WIDE // 4, WIDE // 4), Image.LANCZOS))
-        shine = np.full_like(bare, 0.1)
-        gloss = props.picture(np.dstack([shine, bare, shine]))
-    carried = laid_out(s)
-    picture, gloss = carried(picture), carried(gloss).resize((WIDE // 2, WIDE // 2), Image.BOX)
+    said, look = s.who.said["figures"], s.who.material("scan")
+    if name not in said:
+        raise Refused(f"{short(s.who.path)}: `figures` does not say how {name} looks as it was scanned. It has {listed(said)}")
+    picture = tanned(with_darks(unlit(s.picture, map_of(name, "light"))), bare(s.labels))
+    new = Relaid(s)
+    picture, gloss = new.picture(picture), new.picture(map_of(name, "gloss")).resize((WIDE // 2, WIDE // 2), Image.BOX)
 
     nor = props.normals(s.pos, s.tris)
     key, back = np.unique(np.stack([s.tris.ravel(), s.corners.ravel()], 1), axis=0, return_inverse=True)
@@ -387,21 +462,14 @@ def make(name):
     to = OUT / name
     to.mkdir(parents=True, exist_ok=True)
     to_dds(picture, to / "color.dds", "bc7", True)
-    to_dds(gloss, to / "gloss.dds", "bc5", False)
-    if mask:
-        carried(mask).resize((WIDE // 4, WIDE // 4), Image.BOX).save(to / "mask.png")
-    files = ["color.dds", "gloss.dds"]
-    look = {"name": f"{name}_body", "extras": {"layer": "body", "gloss": {"index": 1}}, "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0.0, "roughnessFactor": 0.8}}
+    to_dds(gloss, to / "gloss.dds", "bc7", False)
+    new.fabrics(s.labels, s.kind, s.along).save(to / "fabrics.png")
+    if "hair" in said[name]:
+        new.hair(s.labels, people_labels.directions(s.who.folder / look["strands"])).save(to / "mask.png")
     g = Gltf("tools/scans.py")
-    g.g |= {
-        "extensionsUsed": ["MSFT_texture_dds"],
-        "images": [{"uri": f} for f in files],
-        "textures": [{"extensions": {"MSFT_texture_dds": {"source": i}}} for i in range(len(files))],
-        "materials": [look],
-        "nodes": [{"name": name, "mesh": 0}],
-        "scenes": [{"nodes": [0]}],
-        "scene": 0,
-    }
+    look_of(g, name, ["color.dds", "gloss.dds", "fabrics.png"])
+    g.g["asset"]["extras"] = about(s.who, name)
+    g.g |= {"nodes": [{"name": name, "mesh": 0}], "scenes": [{"nodes": [0]}], "scene": 0}
     g.g["meshes"] = [{"primitives": [{
         "attributes": {
             "POSITION": g.floats(part.pos, "VEC3", {"min": part.pos.min(0).tolist(), "max": part.pos.max(0).tolist()}),
@@ -412,8 +480,9 @@ def make(name):
         "indices": g.add(part.tris.astype(np.uint32).ravel(), "SCALAR", 5125),
         "material": 0,
     }]}]
+    people_labels.finished(g.g, name)
     g.save(to / f"{name}.gltf")
-    if name in hair.SCANS:
+    if "hair" in said[name]:
         hair.grow_scan(to / f"{name}.gltf")
     return f"{name}: {len(part.tris)} triangles, {part.pos[:, 1].max():.2f} m high, mean color {np.round(props.linear(picture).mean((0, 1)), 3)}"
 
