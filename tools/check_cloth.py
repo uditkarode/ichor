@@ -18,6 +18,7 @@ WRAPPER is a command that gets the one of Ichor behind it, for computers whose g
 import argparse
 import json
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
@@ -34,18 +35,22 @@ CLEAR = "set fog=0 clouds=0 wind=0 rain=0 bloom=0 wet=0"
 VIEWS = {
     "tunnel": ((0, 1.5, -1.4), (0, 0, -1), 80),
     "lamp": ((.15, 1.6, .9), (0, 0, -1), 5),
-    "furnace": ((0, 1.5, .5), (0, 0, -1), 20),
-    "well": ((0, .95, 0), (0, -1, 0), 80),
-    "card": ((0, 2.2, 0), (0, -1, 0), 40),
+    "furnace": ((0, 1.5, .5), (0, 0, -1), 60),
+    "well": ((0, .9, 1.3), (0, -.8, -.6), 60),
+    "card": ((0, 2.4, 1.3), (0, -.8, -.6), 40),
 }
+# Where the sun stands above the well, in degrees.
+SUN_HEIGHT, SUN_HEADING = 65, 140
 
-# How cloth divides light, as `core/leaf.h` has it: the share that goes straight through, and the rest by the color of the cloth.
-PASSES = .45
+# How cloth divides light, as `core/cloth.h` and `thin_spread` have it. Black linen only leaves the light between its threads. The threads of other fabrics
+# send light back in ways of their own, for which there are no numbers here, so those cases only compare the two tracers.
+OPEN = float(re.search(r"\{([\d.]+)f, [\d.]+f\},  // linen", Path("shaders/core/cloth.h").read_text())[1])
+is_black = False
 
 
-def spread_through(color): return PASSES * np.asarray(color, float)
-def sent_back(color): return (1 - PASSES) * np.asarray(color, float)
-def straight(color, cosine): return np.zeros(np.shape(cosine) + (3,))
+def spread_through(color): return (0 if is_black else scenes.SHEET_PASSES) * np.asarray(color, float)
+def sent_back(color): return (0 if is_black else 1 - scenes.SHEET_PASSES) * np.asarray(color, float)
+def straight(color, cosine): return (OPEN if is_black else 0) * (np.abs(cosine) ** max(-.35 * np.log(max(OPEN, .01)), .35))[..., None] * np.ones(3)
 
 
 # The matte layer of `core/brdf.h`.
@@ -146,7 +151,7 @@ def wall_of(case, eye):
     back = [matte_mean(CLOTH_ROUGH, sent_back(c)) for _, c in sheets] + [matte_mean(scenes.WALL_ROUGH, np.array(scenes.WALL_COLOR))]
     passes = [spread_through(c) for _, c in sheets] + [np.zeros(3)]
     lamps = [(center, radius, 1., None)]
-    if case == "shroud":
+    if case in ("shroud", "cocoon"):
         # The sheet is a second lamp around the first, which hides that. What it does not pass on goes back to a black lamp, or on to
         # another part of itself.
         color, outer = np.array(scenes.SHEETS[0][1]), radius + scenes.SHROUD_GAP
@@ -207,7 +212,7 @@ def pixels(view):
     """The middles of the blocks of a picture, as directions from its camera."""
     eye, forward, fov = VIEWS[view]
     forward = np.array(forward, float)
-    right = np.array([1., 0, 0]) if forward[2] <= 0 else np.array([-1., 0, 0])
+    right = np.array([1., 0, 0])
     up = np.cross(right, forward)
     across, down = WIDE // BLOCK, TALL // BLOCK
     fine = 3
@@ -236,16 +241,52 @@ def expected_wall(case):
     return blocks_of(out, fine), blocks_of(np.repeat(inside[..., None], 3, -1).astype(float), fine)[..., 0] > .999
 
 
+def expected_floor(open_floor, card):
+    """The light on the floor of a well with a lid of cloth, from what the floor has without a lid and what a white card has in place of it."""
+    wall, rough, cloth = np.array(scenes.WALL_COLOR), scenes.WALL_ROUGH, np.array(scenes.SHEETS[0][1])
+    h, a = np.radians(SUN_HEIGHT), np.radians(SUN_HEADING)
+    # Here and below the floor is the plane of x and y.
+    sun = np.array([np.cos(h) * np.sin(a), np.cos(h) * np.cos(a), np.sin(h)])
+    look = -np.array([0, .6, -.8])
+    sends = matte(rough, wall, np.array(sun[2]), np.array(look[2]), np.array(sun @ look))
+    top = card / sends
+    kernel = spreads(1., lambda c: np.ones(np.shape(c) + (3,)))
+    lid_back, floor_back, ones = matte_mean(CLOTH_ROUGH, sent_back(cloth)), matte_mean(rough, wall), np.ones((N, N, 3))
+    left = straight(cloth, np.array(sun[2]))
+    # What each square of the lid and of the floor gives off, begun with an even floor, whose edges hardly matter.
+    lid = ones * top * spread_through(cloth)
+    base = ones * open_floor.mean((0, 1)) * np.pi * left
+    floor = base
+    for _ in range(12):
+        floor = base + floor_back * carry(kernel, lid)
+        lid = ones * top * spread_through(cloth) + lid_back * carry(kernel, floor)
+    eye, way, fine = pixels("well")
+    flat = np.array([1., -1, 1])
+    p = eye + way * (-eye[1] / way[..., 1])[..., None]
+    p, eye = p[..., [0, 2, 1]] * flat + [0, 1.5, 0], eye[[0, 2, 1]] * flat + [0, 1.5, 0]
+    inside = (np.abs(p[..., 0]) < 1.4) & (p[..., 1] > .1) & (p[..., 1] < 2.9)
+    v = (eye - p) / np.linalg.norm(eye - p, axis=-1, keepdims=True)
+    out = np.zeros(p.shape)
+    squares = plane(1.).reshape(-1, 3)
+    for y in range(p.shape[0]):
+        to = squares - p[y][:, None]
+        far = np.linalg.norm(to, axis=-1)
+        to = to / far[..., None]
+        light = lid.reshape(-1, 3) / np.pi * (to[..., 2] ** 2 / far ** 2 * STEP ** 2)[..., None]
+        out[y] = (matte(rough, wall, to[..., 2], v[y][:, None, 2] * np.ones(far.shape), (to * v[y][:, None]).sum(-1)) * light).sum(1)
+    return open_floor * left + blocks_of(out, fine), blocks_of(np.repeat(inside[..., None], 3, -1).astype(float), fine)[..., 0] > .999
+
+
+def unpacked(words):
+    c = np.stack([words & 511, words >> 9 & 511, words >> 18 & 511], -1).astype(np.float64)
+    return c * np.exp2((words >> 27).astype(np.float64) - 24)[..., None]
+
 
 def light_of(path):
     raw = np.fromfile(path, "<u4")
     w, h = int(raw[0]), int(raw[1])
 
-    def one(words):
-        c = np.stack([words & 511, words >> 9 & 511, words >> 18 & 511], -1).astype(np.float64)
-        return c * np.exp2((words >> 27).astype(np.float64) - 24)[..., None]
-
-    return [one(raw[2 + i * w * h:2 + (i + 1) * w * h].reshape(h, w)) for i in range(2)]
+    return [unpacked(raw[2 + i * w * h:2 + (i + 1) * w * h].reshape(h, w)) for i in range(2)]
 
 
 def render(args, case, view, extra=""):
@@ -255,13 +296,18 @@ def render(args, case, view, extra=""):
         folder.mkdir(parents=True, exist_ok=True)
         scenes.scene(folder, case)
     eye, forward, fov = VIEWS[view]
-    pitch = np.degrees(np.arcsin(forward[1]))
-    yaw = 0 if abs(pitch) > 80 else np.degrees(np.arctan2(forward[0], -forward[2]))
+    pitch, yaw = np.degrees(np.arcsin(forward[1])), np.degrees(np.arctan2(forward[0], -forward[2]))
     to = folder / f"{view}-{args.mode}.light"
     lines = [CLEAR, f"set eye.x={eye[0]} eye.y={eye[1]} eye.z={eye[2]} yaw={yaw} pitch={pitch} fov={fov} {extra}", "step frames=60",
              f"compare what=input fresh=1 samples={args.samples} frames={args.frames} light={to} out={folder}/{view}-{args.mode}.png", "quit"]
     script = folder / f"{view}-{args.mode}.txt"
     script.write_text("\n".join(lines) + "\n")
+    start(args, case, folder, script, to)
+    return light_of(to)
+
+
+def start(args, case, folder, script, to):
+    """Runs the commands in `script`, which have to write the file `to`."""
     run = subprocess.run([*shlex.split(args.run), "./build/ichor", "serve", f"name=cloth{case}", "people=0", f"scene={folder}/scene.gltf", f"light={args.mode}",
                           f"size={WIDE}x{TALL}", "upscale=1", "denoiser=own", "without=window", "sound=0", "dlss5=0", f"run={script}"], stdout=subprocess.PIPE, text=True)
     for line in run.stdout.splitlines():
@@ -269,7 +315,28 @@ def render(args, case, view, extra=""):
             raise SystemExit(f"{case}: {line}")
     if run.returncode or not to.exists():
         raise SystemExit(f"{case} stopped: {run.stdout[-600:]}")
-    return light_of(to)
+
+
+def in_motion(args, case, view, wind):
+    """The light on the way to the denoiser over what the reference sees, for each frame and block, while the wind blows."""
+    folder = args.out / case
+    folder.mkdir(parents=True, exist_ok=True)
+    scenes.scene(folder, case)
+    eye = VIEWS[view][0]
+    to, script = folder / f"wind{wind}.record", folder / f"wind{wind}.txt"
+    script.write_text("\n".join([CLEAR.replace("wind=0", f"wind={wind}"), f"set eye.x={eye[0]} eye.y={eye[1]} eye.z={eye[2]} yaw=0 pitch=0 fov={VIEWS[view][2]}", "step frames=60",
+                                 f"record out={to} frames=48 lead=60 samples={args.samples // 4}", "quit"]) + "\n")
+    start(args, case, folder, script, to)
+    raw = np.fromfile(to, "<u4")
+    size, frames = WIDE * TALL, int(raw[5])
+    if tuple(raw[1:5]) != (WIDE, TALL, WIDE, TALL):
+        raise SystemExit(f"{to} has pictures of another size")
+    out, exact = [], []
+    for part in raw[8:].reshape(frames, -1):
+        halves = part[16:16 + size * 16].reshape(size, 16)[:, :4].copy().view("<f2").astype(np.float64)
+        out.append(in_blocks((halves[:, :3] + halves[:, 4:7]).reshape(TALL, WIDE, 3)))
+        exact.append(in_blocks(unpacked(part[16 + size * 16:]).reshape(TALL, WIDE, 3)))
+    return np.array(out), np.array(exact)
 
 
 def in_blocks(light): return light.reshape(TALL // BLOCK, BLOCK, WIDE // BLOCK, BLOCK, 3).mean((1, 3))
@@ -295,18 +362,43 @@ def main():
     args = a.parse_args()
     args.out = args.out.resolve()
     lamp = None
-    for case in args.cases or ["open", "veil", "veils", "veils3", "shroud", "furnace"]:
+    global is_black
+    for case in args.cases or [c for c in scenes.VEILS if c not in ("sunny", "card")]:
         print(case, flush=True)
-        if case == "furnace":
+        is_black = case in scenes.BLACK
+        if case == "billow":
+            # What the denoiser gets is light without the color of the wall, so the same wall without wind tells how the two go together.
+            still, exact = in_motion(args, case, "tunnel", 0)
+            as_one = still.mean(0) / np.maximum(exact.mean(0), 1e-30)
+            where = expected_wall("open")[1]
+            for wind in (0, 9, 36):
+                ours, exact = (still, exact) if wind == 0 else in_motion(args, case, "tunnel", wind)
+                right = exact * as_one
+                off = np.sqrt(((ours - right)[:, where] ** 2).mean()) / right[:, where].mean()
+                share = ours[:, where].sum((0, 1)) / right[:, where].sum((0, 1))
+                sway = np.abs(np.diff(exact[:, where], axis=0)).mean() / exact[:, where].mean()
+                print(f"  wind {wind:2}: {args.mode} / reference " + " ".join(f"{v:6.3f}" for v in share) + f"   a block in a frame is off by {off:.3f}, and changes by {sway:.4f} a frame", flush=True)
+            continue
+        if case == "shade":
+            sun = f"sun.height={SUN_HEIGHT} sun.heading={SUN_HEADING} haze=0"
+            card = in_blocks(render(args, "card", "card", sun)[1])[4:8, 8:12].mean((0, 1))
+            open_floor = in_blocks(render(args, "sunny", "well", sun)[1])
+            ours, exact = render(args, case, "well", sun)
+            right, where = expected_floor(open_floor, card)
+        elif case in ("furnace", "bleached"):
             ours, exact = render(args, case, "furnace")
             # The middle of the picture is cloth, and its rim the glowing wall behind.
             wall = np.concatenate([exact[:8].reshape(-1, 3), exact[-8:].reshape(-1, 3)]).mean(0)
             color = np.array([.9] * 3)
-            most = matte_all(CLOTH_ROUGH, sent_back(color), .999) + spread_through(color) + straight(color, np.array(.999))
+            most = matte_all(CLOTH_ROUGH, sent_back(color), .999) + spread_through(color)
             right = np.broadcast_to(wall * most, (TALL // BLOCK, WIDE // BLOCK, 3))
             where = np.zeros((TALL // BLOCK, WIDE // BLOCK), bool)
             where[4:8, 8:12] = True
-            print("  the cloth has to look", " ".join(f"{v:.3f}" for v in most), "as bright as the light around it")
+            if case == "bleached":
+                right = np.broadcast_to(wall, right.shape)
+                print("  cloth may give back and let through at most all light, which is 1 here")
+            else:
+                print("  the cloth has to look", " ".join(f"{v:.3f}" for v in most), "as bright as the light around it")
         else:
             if lamp is None:
                 lamp = render(args, "open", "lamp")[1][TALL // 2 - 8:TALL // 2 + 8, WIDE // 2 - 8:WIDE // 2 + 8].mean((0, 1))
@@ -314,6 +406,9 @@ def main():
             ours, exact = render(args, case, "tunnel")
             right, where = expected_wall(case)
             right = right * lamp
+        if case in scenes.WOVEN and not is_black and case != "bleached":
+            tell(f"{args.mode} / reference", in_blocks(ours), in_blocks(exact), where)
+            continue
         tell("reference / right", in_blocks(exact), right, where)
         tell(f"{args.mode} / right", in_blocks(ours), right, where)
         tell(f"{args.mode} / reference", in_blocks(ours), in_blocks(exact), where)

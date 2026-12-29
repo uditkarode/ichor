@@ -62,8 +62,14 @@ SHEETS = [(-1., (.8, .3, .25)), (-1.05, (.8, .7, .2)), (-1.1, (.3, .5, .8))]
 # The sheet that lies on the lamp, so far from its glass.
 SHROUD_GAP = .001
 WALL_COLOR, WALL_ROUGH = (.5, .5, .5), .3
+# The share of light that sheets of no fabric pass on to all sides of their other side.
+SHEET_PASSES = .45
 # Sheets of a tunnel, or None where the scene is another one.
-VEILS = {"open": 0, "veil": 1, "veils": 2, "veils3": 3, "shroud": 0, "billow": 0, "furnace": None, "shade": None, "sunny": None, "card": None}
+VEILS = {"open": 0, "veil": 1, "veils": 2, "veils3": 3, "shroud": 0, "gauze": 1, "gauze2": 2, "gauze3": 3, "cocoon": 0, "cotton": 1, "silks": 3, "billow": 0,
+         "furnace": None, "bleached": None, "shade": None, "sunny": None, "card": None}
+# What sheets are woven of. Black linen only lets light through between its threads.
+WOVEN = {"gauze": "linen", "gauze2": "linen", "gauze3": "linen", "cocoon": "linen", "cotton": "cotton", "silks": "silk", "bleached": "cotton", "billow": "cotton"}
+BLACK = ("gauze", "gauze2", "gauze3", "cocoon")
 
 
 def ball(center, radius, steps=3):
@@ -104,7 +110,7 @@ def veil(case, shape):
 
     def sheet(corners, color, matter=None):
         normal = (0, 1, 0) if case == "shade" else (0, 0, 1)
-        shape(corners, [normal] * 4, [(0, 1, 2), (0, 2, 3)], color, .9, specular=0, cloth=True, matter=matter)
+        shape(corners, [normal] * 4, [(0, 1, 2), (0, 2, 3)], (0, 0, 0) if case in BLACK else color, .9, specular=0, cloth=True, matter=matter, fabric=WOVEN.get(case))
 
     if case in ("shade", "sunny", "card"):
         # A well that the sun shines into, one meter deep. Its lid is cloth, or open, or white.
@@ -116,25 +122,25 @@ def veil(case, shape):
         floor = 1 if case == "card" else 0
         shape([(x, floor, z) for x, _, z in lid], [(0, 1, 0)] * 4, [(0, 1, 2), (0, 2, 3)], WALL_COLOR, WALL_ROUGH, specular=0)
         return
-    glow = [1, 1, 1] if case == "furnace" else None
+    glow = [1, 1, 1] if case in ("furnace", "bleached") else None
     x, y, long, middle = wide / 2, high / 2, back - wall, (back + wall) / 2
     for center, size in [((-x - .05, y, middle), (.1, high, long)), ((x + .05, y, middle), (.1, high, long)), ((0, -.05, middle), (wide, .1, long)),
                          ((0, high + .05, middle), (wide, .1, long)), ((0, y, back + .05), (wide, high, .1))]:
         black(center, size, glow)
     across = [(-x, 0), (x, 0), (x, high), (-x, high)]
-    if case == "furnace":
+    if case in ("furnace", "bleached"):
         # Light of the same strength from all sides. A sheet in it may never look brighter than that.
         black((0, y, wall - .05), (wide, high, .1), glow)
         sheet([(u / 3, 1 + v / 3, SHEETS[0][0]) for u, v in across], (.9, .9, .9))
         return
     shape([(u, v, wall) for u, v in across], [(0, 0, 1)] * 4, [(0, 1, 2), (0, 2, 3)], WALL_COLOR, WALL_ROUGH, specular=0)
     shape(*ball(LAMP, LAMP_RADIUS), (0, 0, 0), .9, emission=[1, 1, 1], specular=0)
-    if case == "shroud":
-        shape(*ball(LAMP, LAMP_RADIUS + SHROUD_GAP), SHEETS[0][1], .9, specular=0, cloth=True)
+    if case in ("shroud", "cocoon"):
+        shape(*ball(LAMP, LAMP_RADIUS + SHROUD_GAP), (0, 0, 0) if case in BLACK else SHEETS[0][1], .9, specular=0, cloth=True, fabric=WOVEN.get(case))
     if case == "billow":
         # A hem that wind swings, whose shadow moves over the wall.
         corners, normals, sides = box_shape((0, 1.6, SHEETS[0][0]), (2.4, .5, .004))
-        shape([p for p in corners], normals, sides, SHEETS[0][1], .9, specular=0, cloth=True, matter="awning")
+        shape([p for p in corners], normals, sides, SHEETS[0][1], .9, specular=0, cloth=True, matter="awning", fabric=WOVEN[case])
     for z, color in SHEETS[:VEILS[case]]:
         sheet([(u, v, z) for u, v in across], color)
 
@@ -185,17 +191,17 @@ def scene(folder, case):
                                             material=len(materials) - 1)]))
         nodes.append(dict(mesh=len(meshes) - 1, name=name))
 
-    def shape(vertices, normals, sides, color, rough, emission=None, specular=1, cloth=False, matter=None):
-        """A mesh of its own, whose surface mirrors `specular` of what others do. Light shines through `cloth`."""
+    def shape(vertices, normals, sides, color, rough, emission=None, specular=1, cloth=False, matter=None, fabric=None):
+        """A mesh of its own, whose surface mirrors `specular` of what others do. Light shines through `cloth`, as much as the fabric lets it."""
         material = dict(doubleSided=True, pbrMetallicRoughness=dict(baseColorFactor=[*color, 1], metallicFactor=0, roughnessFactor=rough),
                         extensions=dict(KHR_materials_specular=dict(specularFactor=specular)))
         if emission:
             material["emissiveFactor"] = emission
             material["extensions"]["KHR_materials_emissive_strength"] = dict(emissiveStrength=10.)
         if cloth:
-            material["extensions"]["KHR_materials_diffuse_transmission"] = dict(diffuseTransmissionFactor=1)
-        if matter:
-            material["extras"] = {"is": matter}
+            material["extensions"]["KHR_materials_diffuse_transmission"] = dict(diffuseTransmissionFactor=SHEET_PASSES)
+        if matter or fabric:
+            material["extras"] = {k: v for k, v in (("is", matter), ("fabric", fabric)) if v}
         materials.append(material)
         place(vertices, normals, sides, f"shape{len(nodes)}")
 
