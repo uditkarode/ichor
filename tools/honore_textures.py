@@ -3,6 +3,7 @@
 Colors are the share of light that a surface reflects. The pictures are made here, with details from scans of Poly Haven
 (CC0) that are downloaded to assets/cache/honore. Large surfaces have one picture for all of them, so that nothing repeats.
 """
+import functools
 import pathlib
 import urllib.request
 
@@ -12,10 +13,10 @@ from scipy import ndimage
 
 import glassware
 from pack import put, to_dds
+from props import FONTS, fetch
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CACHE = ROOT / "assets/cache/honore"
-FONTS = pathlib.Path("/System/Library/Fonts/Supplemental")
 
 STREET, CORNER, CURB = -16.2, -35.2, -2.81
 
@@ -98,7 +99,7 @@ MATERIALS = {
     "display": {"color": (0.008, 0.010, 0.010), "rough": 0.6, "mirror": 0.01},
     "windowpane": {"color": (0.88, 0.92, 0.90), "rough": 0.03, "glass": True},
     "tubelight": {"color": (0.8, 0.8, 0.8), "glow": (3.2, 3.3, 3.0)},
-    "curtain": {"color": (0.38, 0.38, 0.35), "rough": 0.9},
+    "blind": {"color": (0.38, 0.38, 0.35), "rough": 0.9},
     "shutter": {"color": (0.33, 0.35, 0.35), "rough": 0.35, "maps": {"color": "shutter"}},
     "film": {"color": (0.40, 0.66, 0.74), "rough": 0.45, "maps": {"color": "film"}, "size": 2.1},
     "film_ochre": {"color": (0.42, 0.26, 0.10), "rough": 0.45, "maps": {"color": "film"}, "size": 2.1},
@@ -178,10 +179,14 @@ MATERIALS = {
     "papermat": {"rough": 0.1, "maps": {"color": "papermat"}},
     "china": {"color": (0.75, 0.74, 0.72), "rough": 0.6, "coat": 0.04},
 }
+# The same looks for what is something else: panes between a room and the street, and a door.
+MATERIALS |= {"front_glass": MATERIALS["glass"], "delivery_door": MATERIALS["frame_side"]}
 # A drink meets the air at its top and glass everywhere else.
 for name, (_, tint, depth, index) in {"water": glassware.WATER, "redwine": glassware.RED_WINE, "beer": glassware.BEER}.items():
-    MATERIALS[name] = {"color": tint, "depth": depth, "index": index, "rough": 0.03, "glass": True}
+    MATERIALS[name] = {"color": tint, "depth": depth, "index": index, "rough": 0.03, "glass": True, "drink": True}
     MATERIALS[f"{name}_wet"] = MATERIALS[name] | {"around": glassware.GLASS}
+# What runs out of the fountain.
+MATERIALS["spout"] = MATERIALS["water"]
 
 
 # --- Helpers
@@ -266,11 +271,32 @@ def courses(rng, size, per_meter, height, lengths, joint=0.008):
     return ident, np.maximum(seam, np.clip(1.5 - down / soft, 0, 1)[:, None])
 
 
-def font(size, name="Georgia Bold.ttf"):
-    for n in (name, "Arial Bold.ttf", "Arial.ttf"):
-        if (FONTS / n).exists():
-            return ImageFont.truetype(str(FONTS / n), size)
-    return ImageFont.load_default(size)
+# The letters on signs, from Google Fonts: the file, its checksum, and the values of its axes in the order that it has them.
+LETTERS = {
+    "gelasio": ("gelasio/Gelasio%5Bwght%5D.ttf", "4daecea457258c9ebeb8bc99ed3fd24353618bfad3ea4b93fa0b5d0468fc04e4", (700,)),
+    "arimo_bold": ("arimo/Arimo%5Bwght%5D.ttf", "e43898b143ec826ac8cb4034816458a7047fbe0836558de2a1f8c6223ae3e0ca", (700,)),
+    "arimo": ("arimo/Arimo%5Bwght%5D.ttf", "e43898b143ec826ac8cb4034816458a7047fbe0836558de2a1f8c6223ae3e0ca", (400,)),
+    "archivo_black": ("archivoblack/ArchivoBlack-Regular.ttf", "dd9a89a019b4849f66ab75455fe7bdf931311042cbb0f0f97acc061539703180", ()),
+    "pinyon_script": ("pinyonscript/PinyonScript-Regular.ttf", "4aab130a6ed27f8b8117738c84a5602edf9300cdcc0651a9a65bf96f451ac29a", ()),
+    "kaushan_script": ("kaushanscript/KaushanScript-Regular.ttf", "6d8d379d9bba98178bee476d68114c8f83812c18005ecccf679e70f60e03d8f6", ()),
+    "tinos_bold": ("tinos/Tinos-Bold.ttf", "393269dbab8899f938db19783eca5eac92eb431f7ae0ab45b8349ca895f1a06b", ()),
+    "bodoni_moda": ("bodonimoda/BodoniModa%5Bopsz,wght%5D.ttf", "550f5e34ee0a828d7941b1fe9bc58b34e5260d3f33a61532e6d0a0114e79a5cf", (400, 11)),
+    "libre_baskerville": ("librebaskerville/LibreBaskerville%5Bwght%5D.ttf", "05a95421961341c5b2556285e8415df9db27dab4f4abe22b446b3c6a8b916c5d", (400,)),
+    "cabin": ("cabin/Cabin%5Bwdth,wght%5D.ttf", "a16576e6cec01cf994c46838ed1c17ffdb62cf6da8430edfbcb011f57dd62457", (400, 100)),
+    "rokkitt": ("rokkitt/Rokkitt%5Bwght%5D.ttf", "737b2881d2e98f85424b473ab049da3216289a1f84266becb972c87664de2b40", (500,)),
+    "caveat_brush": ("caveatbrush/CaveatBrush-Regular.ttf", "e565bd7bffd895ca64f8d1cb77c816b9b38d9c010246386a07c9648592f6f282", ()),
+}
+
+
+@functools.cache
+def font(size, name):
+    if name not in LETTERS:
+        raise SystemExit(f"there are no letters {name!r}, only {', '.join(LETTERS)}")
+    path, sha, axes = LETTERS[name]
+    out = ImageFont.truetype(fetch(sha[:12], [(FONTS + path, "font.ttf")], sha)[0], size)
+    if axes:
+        out.set_variation_by_axes(list(axes))
+    return out
 
 
 # --- The pictures
@@ -405,9 +431,9 @@ def plate(save):
     d = ImageDraw.Draw(im)
     d.rectangle([14, 150, w - 14, h - 14], fill=(24, 44, 98), outline=(225, 228, 230), width=5)
     d.pieslice([70, 14, w - 70, 270], 180, 360, fill=(24, 44, 98), outline=(225, 228, 230), width=5)
-    d.text((w / 2, 100), "1er Arrt", font=font(40, "Arial Bold.ttf"), fill=(235, 238, 240), anchor="mm")
+    d.text((w / 2, 100), "1er Arrt", font=font(40, "arimo_bold"), fill=(235, 238, 240), anchor="mm")
     for y, word in ((225, "RUE"), (310, "DES"), (400, "MERLES")):
-        d.text((w / 2, y), word, font=font(78, "Arial Bold.ttf"), fill=(235, 238, 240), anchor="mm")
+        d.text((w / 2, y), word, font=font(78, "arimo_bold"), fill=(235, 238, 240), anchor="mm")
     save("plate", im, "bc7", True)
 
 
@@ -554,20 +580,20 @@ def printed(save):
         white = Image.new("RGB", size, (232, 230, 224))
         save(name, Image.merge("RGBA", (*white.split(), im)), "bc3", True)
 
-    text((2048, 256), [((1024, 122), "Le Merle Bavard", font(208, "Arial Black.ttf"))], "print_hem")
+    text((2048, 256), [((1024, 122), "Le Merle Bavard", font(208, "archivo_black"))], "print_hem")
     # The hem that hangs in the sun, bleached, with letters that wear off at their edges.
     im = Image.new("L", (2048, 416), 0)
-    ImageDraw.Draw(im).text((1024, 206), "Le Merle Bavard", fill=255, font=font(222, "Arial Black.ttf"), anchor="mm")
+    ImageDraw.Draw(im).text((1024, 206), "Le Merle Bavard", fill=255, font=font(222, "archivo_black"), anchor="mm")
     letters = np.asarray(im.filter(ImageFilter.GaussianBlur(5))).astype(np.float32)[..., None] / 255
     worn = 0.85 + 0.15 * noise(np.random.default_rng(18), (416, 2048), 90, 5)[..., None]
     save("hem_front", picture(np.array([0.58, 0.014, 0.014]) * (1 - 0.8 * letters * worn) + np.array([0.66, 0.62, 0.60]) * 0.8 * letters * worn), "bc7", True)
-    f = font(140, "Arial.ttf")
+    f = font(140, "arimo")
     text((2048, 1408), [((1150, 896), "Salle au 1er Etage", f), ((1024, 1084), "Réception Privatisation", f), ((1100, 1272), "01 99 00 27 66", f)], "print_flank")
-    text((1024, 320), [((512, 160), "Cocktails", font(270, "SnellRoundhand.ttc"))], "word_white")
-    text((1024, 160), [((512, 78), "Vins & Liqueurs", font(158, "Brush Script.ttf"))], "word_gold")
-    text((512, 128), [((256, 64), "BIÈRES", font(112, "Times New Roman Bold.ttf"))], "word_beer")
+    text((1024, 320), [((512, 160), "Cocktails", font(270, "pinyon_script"))], "word_white")
+    text((1024, 160), [((512, 78), "Vins & Liqueurs", font(148, "kaushan_script"))], "word_gold")
+    text((512, 128), [((256, 64), "BIÈRES", font(112, "tinos_bold"))], "word_beer")
     im = Image.new("L", (256, 48), 0)
-    ImageDraw.Draw(im).text((128, 24), "72 PLACE BAVARDE", fill=255, font=font(24, "Arial Bold.ttf"), anchor="mm")
+    ImageDraw.Draw(im).text((128, 24), "72 PLACE BAVARDE", fill=255, font=font(24, "arimo_bold"), anchor="mm")
     save("destination", im.convert("RGB"), "bc7", True)
 
 
@@ -619,10 +645,10 @@ def posters(save):
     d = ImageDraw.Draw(im)
     d.rectangle([0, 0, w, 210], fill=(238, 244, 248))
     d.rectangle([24, 40, 60, 110], fill=(30, 130, 205))
-    d.text((80, 60), "LUNARIA", font=font(44, "Arial Bold.ttf"), fill=(30, 60, 110))
-    d.text((22, 260), "VELOUR", font=font(96, "Arial Bold.ttf"), fill=(14, 30, 70))
+    d.text((80, 60), "LUNARIA", font=font(44, "arimo_bold"), fill=(30, 60, 110))
+    d.text((22, 260), "VELOUR", font=font(96, "arimo_bold"), fill=(14, 30, 70))
     for k, words in enumerate(("Une crème légère", "pour les jours froids", "et les peaux claires")):
-        d.text((60, 390 + 46 * k), words, font=font(36, "Arial.ttf"), fill=(225, 240, 250))
+        d.text((60, 390 + 46 * k), words, font=font(36, "arimo"), fill=(225, 240, 250))
     d.ellipse([120, 640, 420, 940], fill=(236, 240, 244))
     d.ellipse([160, 600, 380, 700], fill=(250, 250, 250))
     save("poster_care", im.filter(ImageFilter.GaussianBlur(1)), "bc7", True)
@@ -632,9 +658,9 @@ def signs(save):
     w, h = 512, 430
     im = Image.new("RGB", (w, h), (58, 18, 62))
     d = ImageDraw.Draw(im)
-    d.text((w / 2, 150), "Chez Odile", font=font(140, "Brush Script.ttf"), fill=(214, 206, 214), anchor="mm")
-    d.text((w / 2, 260), "Restaurant", font=font(70, "Arial.ttf"), fill=(196, 184, 200), anchor="mm")
-    d.text((w / 2, 350), "Bar à Tisanes", font=font(66, "Arial.ttf"), fill=(196, 184, 200), anchor="mm")
+    d.text((w / 2, 150), "Chez Odile", font=font(106, "kaushan_script"), fill=(214, 206, 214), anchor="mm")
+    d.text((w / 2, 260), "Restaurant", font=font(70, "arimo"), fill=(196, 184, 200), anchor="mm")
+    d.text((w / 2, 350), "Bar à Tisanes", font=font(66, "arimo"), fill=(196, 184, 200), anchor="mm")
     save("sign", im, "bc7", True)
     w, h = 256, 1408
     im = Image.new("RGB", (w, h), (206, 208, 212))
@@ -664,16 +690,16 @@ def signs(save):
     im = Image.new("RGB", (w, h), (222, 222, 218))
     d = ImageDraw.Draw(im)
     d.rectangle([12, 12, w - 12, h - 12], outline=(40, 40, 44), width=14)
-    d.text((w / 2, 74), "FIN DE ZONE", font=font(62, "Arial Bold.ttf"), fill=(36, 36, 40), anchor="mm")
+    d.text((w / 2, 74), "FIN DE ZONE", font=font(62, "arimo_bold"), fill=(36, 36, 40), anchor="mm")
     d.line([(60, 585), (452, 150)], fill=(30, 30, 34), width=70)
     d.ellipse([106, 210, 406, 510], fill=(206, 206, 204), outline=(84, 84, 90), width=46)
-    d.text((w / 2, 360), "30", font=font(170, "Arial Bold.ttf"), fill=(34, 34, 38), anchor="mm")
+    d.text((w / 2, 360), "30", font=font(170, "arimo_bold"), fill=(34, 34, 38), anchor="mm")
     save("zone", im, "bc7", True)
     w, h = 512, 288
     im = Image.new("RGB", (w, h), (17, 20, 24))
     d = ImageDraw.Draw(im)
-    d.text((w / 2, 110), "SORBIER", font=font(92, "Arial Bold.ttf"), fill=(222, 224, 226), anchor="mm")
-    d.text((w / 2, 210), "soins & parfums", font=font(44, "Arial.ttf"), fill=(170, 176, 180), anchor="mm")
+    d.text((w / 2, 110), "SORBIER", font=font(92, "arimo_bold"), fill=(222, 224, 226), anchor="mm")
+    d.text((w / 2, 210), "soins & parfums", font=font(44, "arimo"), fill=(170, 176, 180), anchor="mm")
     save("poster_shop", im, "bc7", True)
     rng = np.random.default_rng(19)
     w, h = 256, 2048
@@ -692,7 +718,7 @@ def papermat(save):
     im = Image.new("RGB", (w, h), (18, 11, 11))
     d = ImageDraw.Draw(im)
     for k, words in enumerate(("Le Merle", "Bavard")):
-        d.text((w / 2, 200 + k * 300), words, font=font(215 + 25 * k, "Arial Black.ttf"), fill=(214, 22, 40), anchor="mm")
+        d.text((w / 2, 200 + k * 300), words, font=font(200 + 25 * k, "archivo_black"), fill=(214, 22, 40), anchor="mm")
     save("papermat", im, "bc7", True)
 
 
