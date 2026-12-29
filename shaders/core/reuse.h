@@ -87,6 +87,15 @@ Path pack_path(Reservoir r, float u) {
     m.tag = (r.flags & 31u) | (min(r.flags >> 16, 63u) << 5) | ((r.id & 1023u) << 11) | (pdf << 21);
     return m;
 }
+// A reused path keeps the winning sample, including its already quantized
+// light density and ID. Only the count, weight and running color change.
+Path updated_path(Path winner, uint count, float weight, float3 color, float u) {
+    winner.tag = (winner.tag & ~(63u << 5)) | (min(count, 63u) << 5);
+    winner.weight = weight;
+    winner.color = pack_signed_light(color, u);
+    return winner;
+}
+
 Reservoir unpack_path(Path m) {
     uint pdf = m.tag >> 21;
     Reservoir r;

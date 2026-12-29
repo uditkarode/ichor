@@ -345,11 +345,12 @@ KERNEL(reuse_before) {
         F.paths_shared[at] = F.paths[from];
         return;
     }
-    Reservoir r = unpack_path(F.paths_shared[at]);
+    Path here = F.paths_shared[at], there = F.paths[from];
+    Reservoir r = unpack_path(here);
     uint rng = random_seed(px, F.frame, 42u);
     F.surfaces[at] = x;
     y.diffuse &= ~(PIXEL_HELD << 24);
-    Reservoir q = unpack_path(F.paths[from]);
+    Reservoir q = unpack_path(there);
     float3 v = normalize(F.camera_position - float3(x.p)), vy = normalize(F.camera_position_before - float3(y.p));
     Brdf m = pixel_brdf(F, x, v), my = pixel_brdf(F, y, vy);
     Leg lx, ly;
@@ -370,14 +371,11 @@ KERNEL(reuse_before) {
     float3 color = (mx * float3(r.color) + mq * (scale * float3(q.color) + change)) / (mx + mq);
 
     float wx = share_x * a * r.weight, wy = share_y * d * q.weight, total = wx + wy;
-    Reservoir o = r;
-    float value = a;
-    if (random(rng) * total < wy) { o = q; value = luminance(yx); }
-    o.weight = value > 0.0f ? total / value : 0.0f;
-    o.flags = (o.flags & 0xffffu) | (uint(mx + mq + 0.5f) << 16);
-    o.color = finite_or_same(color, float3(r.color));
-    if (!(o.weight < 1e18f)) o.weight = 0.0f;
-    F.paths_shared[at] = pack_path(o, random(rng));
+    bool take = random(rng) * total < wy;
+    float value = take ? luminance(yx) : a;
+    float weight = value > 0.0f ? total / value : 0.0f;
+    if (!(weight < 1e18f)) weight = 0.0f;
+    F.paths_shared[at] = updated_path(take ? there : here, uint(mx + mq + 0.5f), weight, finite_or_same(color, float3(r.color)), random(rng));
 }
 
 // The pixel that shares paths with this one. It names this one in return.
@@ -499,35 +497,37 @@ float3 light_around(FRAME, uint2 px, Pixel x, float3 white, float3 color, float 
 }
 
 Path merged(FRAME, uint2 px, uint at, Pixel x) {
-    if (x.t < 0.0f) return F.paths_shared[at];
+    Path r = F.paths_shared[at];
+    if (x.t < 0.0f) return r;
     uint offsets = F.shifts[at].offsets;
-    if (offsets == 0u && tag_count(F.paths_shared[at].tag) >= uint(YOUNG_PATHS)) return F.paths_shared[at];
+    if (offsets == 0u && tag_count(r.tag) >= uint(YOUNG_PATHS)) return r;
     uint rng = random_seed(px, F.frame, 51u), js[PAIRS];
     float others = 0.0f;
     for (uint k = 0u; k < PAIRS; k++) {
         js[k] = shared_partner(F, at, offsets, k);
         if (js[k] != NO_HIT) others += float(tag_count(F.paths_shared[js[k]].tag));
     }
-    Reservoir r = unpack_path(F.paths_shared[at]);
+    uint count = tag_count(r.tag);
+    float3 original = unpack_signed_light(r.color);
     float3 white = F.path_points[at].white;
     if (others == 0.0f) {
-        if (path_count(r) > 0u && float(path_count(r)) < YOUNG_PATHS) {
-            r.color = light_around(F, px, x, white, float3(r.color), float(path_count(r)), rng);
-            return pack_path(r, random(rng));
+        if (count > 0u && float(count) < YOUNG_PATHS) {
+            float3 color = light_around(F, px, x, white, original, float(count), rng);
+            r.color = pack_signed_light(color, random(rng));
         }
-        return F.paths_shared[at];
+        return r;
     }
 
     float3 xx = unpack_light(F.shifts[at].light);
-    float mx = float(path_count(r)), a = luminance(xx), total = 0.0f, keep = 0.0f, value = 0.0f;
-    float3 color = float3(r.color) * mx;
-    Reservoir o = r;
+    float mx = float(count), a = luminance(xx), total = 0.0f, keep = 0.0f, value = 0.0f;
+    float3 color = original * mx;
+    Path o = r;
     for (uint k = 0u; k < PAIRS; k++) {
         if (js[k] == NO_HIT) continue;
-        Reservoir q = unpack_path(F.paths_shared[js[k]]);
+        Path q = F.paths_shared[js[k]];
         Shift to = F.shifts[at].to[k], back = F.shifts[js[k]].to[k];
         float3 yy = unpack_light(F.shifts[js[k]].light), yx = unpack_light(back.light), xy = unpack_light(to.light);
-        float mq = float(path_count(q)), part = mq / others;
+        float mq = float(tag_count(q.tag)), part = mq / others;
         float b = luminance(xy) * to.jacobian, c = luminance(yy), d = luminance(yx) * back.jacobian;
         // Pairwise weights: this pixel is compared with one partner at a time, as if that one held all the others' paths.
         if (a > 0.0f) keep += part * mx * a / (mx * a + others * b);
@@ -537,17 +537,16 @@ Path merged(FRAME, uint2 px, uint at, Pixel x) {
 
         float share_x = a > 0.0f ? mx * a / (mx * a + mq * b) : 0.0f, share_y = c > 0.0f ? mq * c / (mq * c + mx * d) : 0.0f;
         float3 scale = min(white / float3(F.path_points[js[k]].white), float3(WHITER_MOST));
-        color += mq * (scale * float3(q.color) + (xx - scale * xy * to.jacobian) * (share_x * r.weight) - (scale * yy - yx * back.jacobian) * (share_y * q.weight));
+        color += mq * (scale * unpack_signed_light(q.color) + (xx - scale * xy * to.jacobian) * (share_x * r.weight) - (scale * yy - yx * back.jacobian) * (share_y * q.weight));
     }
     float w = keep * a * r.weight;
     total += w;
     if (w > 0.0f && random(rng) * total < w) { o = r; value = a; }
-    o.weight = value > 0.0f ? total / value : 0.0f;
-    if (!(o.weight < 1e18f)) o.weight = 0.0f;
-    o.flags = (o.flags & 0xffffu) | (uint(mx + others) << 16);
-    o.color = finite_or_same(color / (mx + others), float3(r.color));
-    if (mx + others < YOUNG_PATHS) o.color = light_around(F, px, x, white, float3(o.color), mx + others, rng);
-    return pack_path(o, random(rng));
+    float weight = value > 0.0f ? total / value : 0.0f;
+    if (!(weight < 1e18f)) weight = 0.0f;
+    color = finite_or_same(color / (mx + others), original);
+    if (mx + others < YOUNG_PATHS) color = light_around(F, px, x, white, color, mx + others, rng);
+    return updated_path(o, uint(mx + others), weight, color, random(rng));
 }
 
 KERNEL(merge_paths) {
