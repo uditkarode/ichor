@@ -454,7 +454,7 @@ fn shader_sources() -> Vec<str> needs { ichor.gpu.Gpu, std.sys.Fs } fails { icho
     s.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
     let view_ = s.view
     let world = ichor.render.World.load(dev, move s, 64, "shaders")?
-    ichor.render.Renderer.new(dev, move world, view_, ichor.render.Settings { width: 256, height: 144 }, "shaders")?.all_sources("slang")?
+    ichor.render.Renderer.new(dev, move world, view_, ichor.render.Settings { width: 256, height: 144, paints: false }, "shaders")?.all_sources("slang")?
 }
 
 /// NVIDIA's and Intel's networks for RTX cards: the folder below `build`, the name, and the files that it takes on Windows and on Linux.
