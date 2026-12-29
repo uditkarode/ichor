@@ -55,12 +55,12 @@ class Look:
     on the other side of its surface. `coat` is the roughness of a layer of clear varnish on top, and `gloss` the share
     of its shine that wear has left. The rest is lost in the dirt. `glow` is the light of
     a lamp behind it, `lit` a picture of that light, and `shines` is "night" for what burns only then. `dust` is the share of it
-    that dust covers where it faces up."""
+    that dust covers where it faces up. A `drink` has neither dust nor marks of fingers on it."""
 
-    def __init__(self, name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, kind="solid", color=None, orm=None, normal=None, two=False, depth=0.0, index=1.5, around=1.0, coat=None, gloss=1.0, glow=None, lit=None, shines=None, dust=0.0):
+    def __init__(self, name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, kind="solid", color=None, orm=None, normal=None, two=False, depth=0.0, index=1.5, around=1.0, coat=None, gloss=1.0, glow=None, lit=None, shines=None, dust=0.0, drink=False):
         self.name, self.base, self.rough, self.metal, self.kind = name, tuple(base), rough, metal, kind
         self.color, self.orm, self.normal, self.two, self.depth, self.index, self.around, self.coat, self.gloss = color, orm, normal, two, depth, index, around, coat, gloss
-        self.glow, self.lit, self.shines, self.dust = glow, lit, shines, dust
+        self.glow, self.lit, self.shines, self.dust, self.drink = glow, lit, shines, dust, drink
 
 
 class Part:
@@ -316,6 +316,16 @@ def fitted(img, most):
     return img if list(img.size) == size else img.resize(size, Image.LANCZOS)
 
 
+def weight(name, likes):
+    """What a prop weighs, and which of the sounds of its materials it makes when it falls. One with a single sound makes that."""
+    kg, made_of = WEIGHTS[name]
+    if made_of is None and len(likes) > 1:
+        raise SystemExit(f"{name} is made of {', '.join(sorted(likes))}. Say in WEIGHTS which of them it sounds like when it falls")
+    if made_of is not None and made_of not in likes:
+        raise SystemExit(f"WEIGHTS says that {name} is made of {made_of}, and its materials are {', '.join(sorted(likes))}")
+    return {"kg": kg} | ({"made_of": made_of} if made_of else {})
+
+
 def write(name, parts, most, triangles, most_off, centered=True):
     if centered:
         lo, hi = bounds(parts)
@@ -371,6 +381,8 @@ def write(name, parts, most, triangles, most_off, centered=True):
             made.setdefault("extras", {})["shines"] = k.shines
         if k.dust:
             made.setdefault("extras", {})["dust"] = k.dust
+        if k.drink:
+            made.setdefault("extras", {})["drink"] = True
         g.g["materials"].append(made)
         g.g["meshes"][0]["primitives"].append({
             "attributes": {
@@ -387,6 +399,8 @@ def write(name, parts, most, triangles, most_off, centered=True):
     if said is None:
         raise SystemExit(f"tools/facts_props.txt says nothing about {name}. Add [{name}] and below it what its materials are: {', '.join(m['name'].removeprefix(name + '_') for m in g.g['materials'])}")
     facts.tell_all(g.g, {f"{name}_{k}": v for k, v in said.items()}, f"{name}.gltf", f"tools/facts_props.txt under [{name}]")
+    if name in WEIGHTS:
+        g.g["nodes"][0]["extras"] |= weight(name, {m["extras"]["like"] for m in g.g["materials"]})
     g.save(to / f"{name}.gltf")
     lo, hi = bounds(parts)
     return hi - lo, sum(len(p.tris) for p in parts)
@@ -510,8 +524,8 @@ def drinking(shape, drink=None):
     name, tint, depth, index = drink or glassware.WATER
     looks = {
         "glass": Look("glass", glassware.TINT[0], 0.0, 0.0, "glass", depth=glassware.TINT[1], index=glassware.GLASS),
-        "wet": Look(f"{name}_wet", tint, 0.0, 0.0, "glass", depth=depth, index=index, around=glassware.GLASS),
-        "top": Look(name, tint, 0.0, 0.0, "glass", depth=depth, index=index),
+        "wet": Look(f"{name}_wet", tint, 0.0, 0.0, "glass", depth=depth, index=index, around=glassware.GLASS, drink=True),
+        "top": Look(name, tint, 0.0, 0.0, "glass", depth=depth, index=index, drink=True),
     }
     return [Part(looks[k], *v) for k, v in shape.items()]
 
@@ -919,6 +933,54 @@ THINGS = {
     }.items()
     for name in names.split()
 }
+# What props weigh that someone can push over or carry, in kilograms, with what is in them. After "=" is which of the sounds of
+# its materials the whole makes when it falls, for those whose materials do not all sound the same.
+WEIGHTS = {
+    name.partition("=")[0]: (kg, name.partition("=")[2] or None)
+    for kg, names in {
+        0.0005: "butt",
+        0.002: "receipt",
+        0.005: "crumbs",
+        0.012: "napkin_red napkin_white napkin_used_red napkin_used_white",
+        0.02: "mat lighter",
+        0.025: "cigarette_pack",
+        0.03: "spoon bread sunglasses=plastic sunglasses_folded=plastic",
+        0.05: "fork",
+        0.06: "croissant keys",
+        0.08: "knife",
+        0.1: "straw_hat",
+        0.15: "bill=ceramic",
+        0.16: "wineglass",
+        0.2: "newspaper scarf place_setting=metal",
+        0.24: "phone=glass",
+        0.25: "menu baguette",
+        0.3: "salt_pepper=glass sauce_jar=glass",
+        0.31: "wineglass_red wineglass_white",
+        0.32: "espresso=ceramic",
+        0.35: "tumbler ashtray=ceramic mustard_pot=ceramic pepper_mill=wood",
+        0.4: "apple_pie bread_basket=wood",
+        0.45: "beer_low sandwich",
+        0.5: "cappuccino vienna_coffee cardigan sweatshirt box box_open",
+        0.55: "plate_used=ceramic",
+        0.6: "jacket_beige",
+        0.65: "beer",
+        0.7: "pizza=wood jacket_navy",
+        0.8: "water_bottle_low salad quiche=ceramic tray=metal bag_canvas",
+        0.9: "burger pizza_eaten=wood steak=ceramic",
+        1.1: "coat_denim bag_suede pizza_plate=ceramic steak_frites=ceramic crate_low",
+        1.2: "water_bottle handbag=fabric",
+        1.3: "cheese_board",
+        1.4: "coat_army",
+        1.5: "oysters",
+        1.6: "coat_wool crate_red crate_orange",
+        1.8: "satchel",
+        2: "coat_leather tray_used=metal",
+        4: "travel_bag backpack",
+        5: "bin_bag",
+        10: "hand_truck",
+    }.items()
+    for name in names.split()
+}
 PROPS = {
     "wineglass": lambda: drinking(glassware.wine_glass()),
     "wineglass_red": lambda: drinking(glassware.wine_glass(0.132), glassware.RED_WINE),
@@ -1038,6 +1100,9 @@ def make(name):
 def main():
     if set(PROPS) != set(THINGS):
         raise SystemExit(f"THINGS and PROPS have not the same names. Only in one of them: {', '.join(sorted(set(PROPS) ^ set(THINGS)))}")
+    carried = {n for n, kind in THINGS.items() if kind in ("item", "hand_truck", "crate", "box", "bin_bag")}
+    if set(WEIGHTS) != carried:
+        raise SystemExit(f"WEIGHTS has to have all things that can be pushed or carried, and only those. Wrong are: {', '.join(sorted(set(WEIGHTS) ^ carried))}")
     names = sys.argv[1:] or list(PROPS)
     for name in names:
         if name not in PROPS:
