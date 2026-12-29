@@ -133,7 +133,7 @@ float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng, OUT(float3) firs
             uint i;
             float chance;
             if (random(rng) < REFERENCE_OPEN_PICKS) i = pick_light(F, random(rng), chance);
-            else i = pick_lamp(F, cell, random(rng), random(rng)).light;
+            else i = pick_lamp(F, cell, lamp_rest(F, cell), random(rng), random(rng)).light;
             Light l = F.lights[i];
             LightSample ls = light_from(F, l, light_point(l, random2(rng)) - s.p, reference_chance(F, cell, i));
             float3 f = brdf_eval(m, v, ls.dir, pdf);

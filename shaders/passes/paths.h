@@ -34,8 +34,9 @@ KERNEL_LINE(find_lamps) {
     int tries = light_tries(F);
     uint seed = random_seed(index_pixel(F, at), F.frame, 35u);
     uint cell = lamp_cell(F, x.p, float3(random2(seed), random(seed)));
+    float rest = lamp_rest(F, cell);
     for (int i = 0; i < tries; i++) {
-        LampPick k = pick_lamp(F, cell, (float(i) + random(rng)) / float(tries), random(rng));
+        LampPick k = pick_lamp(F, cell, rest, (float(i) + random(rng)) / float(tries), random(rng));
         Light l = F.lights[k.light];
         Reservoir c = no_path();
         c.p = light_point(l, random2(rng));
