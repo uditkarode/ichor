@@ -401,6 +401,10 @@ def write(name, parts, most, triangles, most_off, centered=True):
     facts.tell_all(g.g, {f"{name}_{k}": v for k, v in said.items()}, f"{name}.gltf", f"tools/facts_props.txt under [{name}]")
     if name in WEIGHTS:
         g.g["nodes"][0]["extras"] |= weight(name, {m["extras"]["like"] for m in g.g["materials"]})
+    if name in VESSELS:
+        if not any(p.look.depth for p in parts):
+            raise SystemExit(f"{name} is in VESSELS, and none of its materials is solid glass, which a `depth` makes it")
+        g.g["nodes"][0]["extras"]["vessel"] = True
     g.save(to / f"{name}.gltf")
     lo, hi = bounds(parts)
     return hi - lo, sum(len(p.tris) for p in parts)
@@ -933,6 +937,8 @@ THINGS = {
     }.items()
     for name in names.split()
 }
+# Glasses and bottles, which throw a pattern of light when the sun goes through them.
+VESSELS = "wineglass wineglass_red wineglass_white tumbler water_bottle water_bottle_low beer beer_low".split()
 # What props weigh that someone can push over or carry, in kilograms, with what is in them. After "=" is which of the sounds of
 # its materials the whole makes when it falls, for those whose materials do not all sound the same.
 WEIGHTS = {
