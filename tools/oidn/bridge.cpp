@@ -130,19 +130,28 @@ static void after_import(uint64_t file, bool imported) {
 }
 
 // Null when it does not work, and then `why` says why.
-SHOWN Cleaner *ichor_oidn_new(const Desc *d, char *why, unsigned room) {
+static Cleaner *make_cleaner(const Desc *d, char *why, unsigned room, const Cleaner *idle) {
     Cleaner *c = new Cleaner;
     c->d = *d;
-    c->device = oidnNewDeviceByUUID(d->card);
-    if (c->device) {
-        oidnCommitDevice(c->device);
+    if (idle) {
+        // Each size has its own filters and semaphore. They use the same
+        // device and pictures, and can be released in either order.
+        c->device = idle->device;
+        oidnRetainDevice(c->device);
+        c->memory = idle->memory;
+        oidnRetainBuffer(c->memory);
+    } else {
+        c->device = oidnNewDeviceByUUID(d->card);
+        if (c->device) {
+            oidnCommitDevice(c->device);
 #ifdef _WIN32
-        c->memory = oidnNewSharedBufferFromWin32Handle(c->device, OIDN_EXTERNAL_MEMORY_TYPE_FLAG_OPAQUE_WIN32, (void *)d->file, nullptr, d->bytes);
+            c->memory = oidnNewSharedBufferFromWin32Handle(c->device, OIDN_EXTERNAL_MEMORY_TYPE_FLAG_OPAQUE_WIN32, (void *)d->file, nullptr, d->bytes);
 #else
-        c->memory = oidnNewSharedBufferFromFD(c->device, OIDN_EXTERNAL_MEMORY_TYPE_FLAG_OPAQUE_FD, (int)d->file, d->bytes);
+            c->memory = oidnNewSharedBufferFromFD(c->device, OIDN_EXTERNAL_MEMORY_TYPE_FLAG_OPAQUE_FD, (int)d->file, d->bytes);
 #endif
+        }
+        after_import(d->file, c->memory != nullptr);
     }
-    after_import(d->file, c->memory != nullptr);
     if (c->memory) {
         if (d->fine) {
             add_filter(c, 1, 1, 1);
@@ -169,6 +178,14 @@ SHOWN Cleaner *ichor_oidn_new(const Desc *d, char *why, unsigned room) {
     }
     if (!c->turns) c->thread = std::thread(follow, c);
     return c;
+}
+
+SHOWN Cleaner *ichor_oidn_new(const Desc *d, char *why, unsigned room) {
+    return make_cleaner(d, why, room, nullptr);
+}
+
+SHOWN Cleaner *ichor_oidn_share(const Desc *d, char *why, unsigned room, const Cleaner *idle) {
+    return make_cleaner(d, why, room, idle);
 }
 
 // Has it work once the semaphore has `turn`, and sets that to one more after that.

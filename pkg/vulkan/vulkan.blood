@@ -581,7 +581,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         s.release(d.raw)
     }
 
-    fn new_cleaner(dev: ichor.gpu.Device, width: u32, height: u32, fine: bool) -> ichor.gpu.Cleaner fails { ichor.gpu.GpuError } { load<State>(dev.raw).new_cleaner(dev.raw, width, height, fine)? }
+    fn new_cleaner(dev: ichor.gpu.Device, width: u32, height: u32, fine: bool, idle: ichor.gpu.Cleaner) -> ichor.gpu.Cleaner fails { ichor.gpu.GpuError } { load<State>(dev.raw).new_cleaner(dev.raw, width, height, fine, idle)? }
 
     fn clean(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, c: ichor.gpu.Cleaner, timer: u64) {
         let s: State = load(dev.raw)
@@ -596,7 +596,6 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let s: State = load(dev.raw)
         let _ = Call.c1(s.calls.wait_idle, s.device)
         s.release(c.raw)
-        s.release(c.light.raw)
     }
 
     fn new_interpolator(dev: ichor.gpu.Device, desc: ichor.gpu.InterpolatorDesc) -> ichor.gpu.Interpolator fails { ichor.gpu.GpuError } { load<State>(dev.raw).new_generation(dev.raw, desc)? }

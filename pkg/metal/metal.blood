@@ -679,7 +679,7 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
 
     fn free_interpolator(i: ichor.gpu.Interpolator) { if i.raw != 0 { Mtl.release(obj(i.raw)) } }
 
-    fn new_cleaner(dev: ichor.gpu.Device, width: u32, height: u32, fine: bool) -> ichor.gpu.Cleaner fails { ichor.gpu.GpuError } { fail ichor.gpu.GpuError { what: "Open Image Denoise is for RTX cards" } }
+    fn new_cleaner(dev: ichor.gpu.Device, width: u32, height: u32, fine: bool, idle: ichor.gpu.Cleaner) -> ichor.gpu.Cleaner fails { ichor.gpu.GpuError } { fail ichor.gpu.GpuError { what: "Open Image Denoise is for RTX cards" } }
     fn clean(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, c: ichor.gpu.Cleaner, timer: u64) {}
     fn free_cleaner(dev: ichor.gpu.Device, c: ichor.gpu.Cleaner) {}
 

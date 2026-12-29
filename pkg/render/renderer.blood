@@ -1242,8 +1242,8 @@ priv fn new_denoiser(dev: ichor.gpu.Device, set: Settings, width: u32, height: u
     ichor.gpu.Gpu.new_denoiser(dev, ichor.gpu.DenoiserDesc { input_width: width, input_height: height, output_width: set.width, output_height: set.height, cleaned: set.oidn || set.steady })?
 }
 
-priv fn new_cleaner(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32) -> ichor.gpu.Cleaner needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    if set.oidn { ichor.gpu.Gpu.new_cleaner(dev, width, height, false)? } else { ichor.gpu.Cleaner {} }
+priv fn new_cleaner(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32, idle: ichor.gpu.Cleaner) -> ichor.gpu.Cleaner needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if set.oidn { ichor.gpu.Gpu.new_cleaner(dev, width, height, false, idle)? } else { ichor.gpu.Cleaner {} }
 }
 
 /// Shaders that are made in one call while something loads.
@@ -1321,7 +1321,7 @@ pub fn Renderer.new_told(dev: ichor.gpu.Device, move world: World, view_: ichor.
     }
     let (width, height) = traced_size(settings.width, settings.height, settings.upscale)
     let no_cleaner: Option<str> = .None
-    let cleaner = try { new_cleaner(dev, settings, width, height)? } catch {
+    let cleaner = try { new_cleaner(dev, settings, width, height, ichor.gpu.Cleaner {})? } catch {
         ichor.gpu.GpuError { what, lost } => {
             if asked || lost { fail ichor.gpu.GpuError { what, lost } }
             settings.oidn = false
@@ -2251,7 +2251,7 @@ pub fn Renderer.warm_up(r: Renderer, scales: [f32]) needs { ichor.gpu.Gpu } fail
         if x <= r.finest { continue }
         let (width, height) = traced_size(r.settings.width, r.settings.height, x)
         ichor.gpu.Gpu.free_denoiser(new_denoiser(r.dev, r.settings, width, height)?)
-        ichor.gpu.Gpu.free_cleaner(r.dev, new_cleaner(r.dev, r.settings, width, height)?)
+        ichor.gpu.Gpu.free_cleaner(r.dev, new_cleaner(r.dev, r.settings, width, height, ichor.gpu.Cleaner {})?)
     }
 }
 
@@ -2286,16 +2286,36 @@ pub fn Renderer.resize(mut r: Renderer, upscale: f32) -> Option<str> needs { ich
     }
 }
 
+/// When a much larger filter has gone, avoid keeping its pictures
+/// through a chain of smaller sizes if two separate sets would be cheaper.
+priv fn keep_cleaner(c: ichor.gpu.Cleaner, was: (u32, u32), next: (u32, u32)) -> bool {
+    let room = c.light.size / ichor.gpu.CLEANER_BYTES
+    let old = was.0.to_u64() * was.1.to_u64()
+    let new_pixels = next.0.to_u64() * next.1.to_u64()
+    room <= old || (room >= new_pixels && room <= old + new_pixels)
+}
+
+test "cached denoisers share pictures without keeping oversized ones" {
+    let c = ichor.gpu.Cleaner { light: ichor.gpu.Buffer { size: 1920 * 1080 * ichor.gpu.CLEANER_BYTES } }
+    assert keep_cleaner(c, (1920, 1080), (1280, 720))
+    assert keep_cleaner(c, (1280, 720), (1920, 1080))
+    assert keep_cleaner(c, (1600, 900), (1280, 720))
+    assert !keep_cleaner(c, (1280, 720), (960, 540))
+    assert !keep_cleaner(c, (1280, 720), (2560, 1440))
+}
+
 /// Makes all that depends on the traced size, and takes the denoiser out of `sizes` when one for that size is there. `keeps` others stay.
 /// When it fails for lack of memory, it can be called again with another size.
 priv fn Renderer.trace_at(mut r: Renderer, scale: f32, keeps: u64) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let size = traced_size(r.settings.width, r.settings.height, scale)
     let (width, height) = size
-    for i in 0..r.sizes.len() { if r.sizes[i].0 != size && r.sizes.len() - i > keeps {
+    for i in 0..r.sizes.len() {
+        if r.sizes[i].0 == size { continue }
+        if r.sizes.len() - i <= keeps && keep_cleaner(r.sizes[i].2, r.sizes[i].0, size) { continue }
         ichor.gpu.Gpu.free_denoiser(r.sizes[i].1)
         ichor.gpu.Gpu.free_cleaner(r.dev, r.sizes[i].2)
         r.sizes[i].0 = (0, 0)
-    } }
+    }
     r.sizes.retain({ s => s.0.0 != 0 })
     let finest = std.f32.min(scale, r.usual)
     if finest != r.finest {
@@ -2307,8 +2327,11 @@ priv fn Renderer.trace_at(mut r: Renderer, scale: f32, keeps: u64) needs { ichor
     }
     if !r.sizes.any(|s| s.0 == size) {
         let denoiser = new_denoiser(r.dev, r.settings, width, height)?
+        // resize waited for the old frames. Only one of these filters
+        // is active at a time, even when their sizes differ.
+        let idle = if r.sizes.len() > 0 { r.sizes[0].2 } else { ichor.gpu.Cleaner {} }
         r.sizes.push((size, denoiser, ichor.gpu.Cleaner {}))
-        r.sizes[r.sizes.len() - 1].2 = new_cleaner(r.dev, r.settings, width, height)?
+        r.sizes[r.sizes.len() - 1].2 = new_cleaner(r.dev, r.settings, width, height, idle)?
     }
     r.store.resize(r.dev, r.settings, width, height)?
     for s in r.sizes { if s.0 == size {
@@ -2596,7 +2619,7 @@ pub fn Renderer.begin_photo(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ich
     if !r.cleans_photos { return }
     r.land(0)?
     if r.store.guides.raw == 0 { r.store.guides = ichor.gpu.Gpu.new_buffer(r.dev, r.settings.width.to_u64() * r.settings.height.to_u64() * 24, .Private)? }
-    r.photo_cleaner = ichor.gpu.Gpu.new_cleaner(r.dev, r.settings.width, r.settings.height, true)?
+    r.photo_cleaner = ichor.gpu.Gpu.new_cleaner(r.dev, r.settings.width, r.settings.height, true, r.cleaner)?
 }
 
 pub fn Renderer.end_photo(mut r: Renderer) needs { ichor.gpu.Gpu } {
