@@ -34,8 +34,62 @@ fn library_of(engine: str, game: str) -> str needs { ichor.scene.Fbx, ichor.soun
     j.key("clips")
     put_clips(mut j, std.path.join(game, OWN_CLIPS))?
     put_animals(mut j, folders)?
+    put_bodies(mut j, folders)?
+    put_garments(mut j, [std.path.join(f, CLOTHES) for f in [engine, game]])?
     j.end_object()
     j.finish()
+}
+
+/// Which of the figures garments fit.
+priv fn put_bodies(mut j: std.json.Writer, folders: [str]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    j.key("bodies")
+    j.begin_array()
+    for path in folders {
+        if !std.sys.Fs.exists(path)? { continue }
+        for e in std.sys.Fs.list(path)? {
+            let own = std.path.join(path, e.name)
+            // One whose file is wrong is told about when somebody has it.
+            let bare = try { if ichor.people.read_body(own, e.name)? is .Some(b) { b.is_bare(own)? } else { false } } catch { ichor.scene.BadFile { .. } => false, _ => ? }
+            if bare { j.str(e.name) }
+        }
+    }
+    j.end_array()
+}
+
+/// The garments in some folders, by name. One of the game goes before one of the engine with the same name.
+fn put_garments(mut j: std.json.Writer, folders: [str]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all: Map<str, GarmentHead> = Map.new()
+    for path in folders {
+        if !std.sys.Fs.exists(path)? { continue }
+        for e in std.sys.Fs.list(path)? {
+            let file = std.path.join(path, "${e.name}/${e.name}.garment.json")
+            if std.sys.Fs.exists(file)? { all.insert(e.name.clone(), garment_head(std.sys.Fs.read_text(file) ?? "")) }
+        }
+    }
+    let names = [n.clone() for n in all.keys_view()]
+    names.sort()
+    j.key("garments")
+    j.begin_object()
+    for n in names {
+        let .Some(g) = all.lookup(n) else { continue }
+        j.key(n)
+        j.begin_object()
+        j.field_str("title", g.title)
+        j.field_f64("order", g.order)
+        j.field_str("fabric", g.fabric)
+        if g.why != "" { j.field_str("why", g.why) }
+        j.end_object()
+    }
+    j.end_object()
+}
+
+/// What the list of garments tells about one, and why its file can't be read.
+@derive(std.Json) priv struct GarmentHead { ichor: str = "", title: str = "", order: f64 = -1.0, fabric: str = "", why: str = "" }
+
+priv fn garment_head(text: str) -> GarmentHead {
+    let g = (try std.json.decode<GarmentHead>(text)).ok() ?? return GarmentHead { why: "it is no JSON of a garment" }
+    g.why = if g.ichor != GARMENT_FORMAT { "it has to begin with \"ichor\": \"$GARMENT_FORMAT\"" } else if g.order < 0.0 { "it has no \"order\", which says what it lies over: underwear 0, trousers 10, shirt 20, jumper 30, jacket 40, coat 50" } else { "" }
+    g
 }
 
 /// The movements in a folder, by name: how long each takes, whether it goes on, and at how many meters a second.
@@ -91,6 +145,9 @@ const FIGURES: [str; 3] = ["assets/people", "assets/honore/people", "assets/anim
 const OWN_FIGURES: str = "assets/figures"
 /// And the movements that `ichor add clip` made for it.
 const OWN_CLIPS: str = "assets/clips"
+/// The garments, in the folder of the engine and in that of a game, each in a folder with its name.
+const CLOTHES: str = "assets/clothes"
+priv const GARMENT_FORMAT: str = "garment 1"
 
 /// What the commands about games take.
 const GAME_OPTIONS: [str; 11] = ["game", "place", "test", "seed", "engine", "runs", "seconds", "timeout", "replay", "mark", "out"]
