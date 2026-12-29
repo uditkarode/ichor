@@ -2,6 +2,7 @@
 namespace ichor.render
 
 pub struct Kept {
+    priv bake: Bake = Bake {}
     /// Pictures by their file, and the maps of their stones.
     priv pictures: Map<str, ichor.gpu.Texture> = Map.new()
     priv stones: Map<str, ichor.gpu.Texture> = Map.new()

@@ -945,9 +945,7 @@ priv const PICTURES_SHARE: f32 = 0.6
 
 /// Loads a scene and takes over what the world before it has too.
 fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limit: u32, shaders: str, had: Kept, told: f32 -> ()) -> World needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed, ichor.scene.BadFile } {
-    let kept = Kept {}
-    let bake = bake_shaders(dev, shaders)?
-    let packer = new_packer(dev, bake)?
+    let kept = Kept { bake: Bake.after(had.bake, bake_source(shaders, ichor.gpu.Gpu.language())?) }
     let lacks = s.bare_cloth()?
     let threads = s.add_threads()?
     let used = shown_materials(s)
@@ -970,7 +968,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
             .Some(t) => t
             .None => match kept.pictures.lookup(key) {
                 .Some(t) => t
-                .None => if f.is_dds()? { load_texture(dev, f, texture_limit)? } else { load_picture(dev, packer, f, texture_limit)? }
+                .None => if f.is_dds()? { load_texture(dev, f, texture_limit)? } else { load_picture(dev, kept.bake.for_pictures(dev)?, f, texture_limit)? }
             }
         }
         kept.pictures.insert(key.clone(), t)
@@ -997,7 +995,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
             .Some(t) => t
             .None => {
                 if first_textures.raw == 0 { first_textures = upload(dev, handles)? }
-                stones_texture(dev, bake, first_textures, m.normal_texture)?
+                stones_texture(dev, mut kept.bake, first_textures, m.normal_texture)?
             }
         }
         kept.stones.insert(key.clone(), t)
@@ -1022,7 +1020,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     let land: Option<LandShown> = if s.land is .Some(l) { .Some(LandShown.new(dev, l, mut list, mut handles)?) } else { .None }
     let textures = upload(dev, handles)?
     let materials = upload(dev, material_words(s.materials))?
-    add_proxies(dev, mut s, textures, materials, bake)?
+    kept.bake.add_proxies(dev, mut s, textures, materials)?
     let windy = s.find_windy()
     let sways: Vec<bool> = std.Vec.filled(s.instances.len(), false)
     for b in windy.swingers { for i in b.instances { sways[i.to_u64()] = true } }
@@ -1289,7 +1287,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     shared.append_move(share_facets(s, with_facets, mut facet_counts, first_figure, order.len()))
     let (first_facet, facet_bytes) = facet_ranges(facet_counts, first_figure)
     for pair in shared { first_facet[pair.0] = first_facet[pair.1] }
-    if ichor.gpu.Gpu.info(dev).uses.contains("micromaps") { kept.holes = find_holes(dev, bake, s, list, keys, textures, materials, had.holes)? }
+    if ichor.gpu.Gpu.info(dev).uses.contains("micromaps") { kept.holes = find_holes(dev, mut kept.bake, s, list, keys, textures, materials, had.holes)? }
     let holes = kept.holes.clone()
     let transform_buffer = ichor.gpu.Gpu.new_buffer(dev, transforms.len() * 4, .Host)?
     ichor.gpu.Gpu.write(transform_buffer, 0, transforms)

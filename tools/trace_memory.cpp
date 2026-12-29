@@ -24,6 +24,7 @@ PFN_vkCmdFillBuffer fillBuffer;
 PFN_vkCmdCopyBuffer copyBuffer;
 PFN_vkCmdBuildAccelerationStructuresKHR buildStructures;
 PFN_vkQueueSubmit queueSubmit;
+PFN_vkCreateComputePipelines makePipelines;
 PFN_vkDeviceWaitIdle waitIdle;
 PFN_vkDestroyDevice destroyDevice;
 
@@ -31,7 +32,7 @@ std::mutex mutex;
 std::unordered_map<VkDeviceMemory, uint64_t> sizes;
 uint64_t live, peak, allocations, waits, submits, cleared, filled, poisoned;
 uint64_t bufferCopies, copiedBytes, sceneBuilds, sceneUpdates, meshBuilds, meshUpdates;
-uint64_t triangles16, triangles32;
+uint64_t triangles16, triangles32, pipelineCount;
 VkPhysicalDeviceMemoryProperties heaps;
 bool poison;
 
@@ -79,6 +80,7 @@ VkResult VKAPI_CALL createDevice(VkPhysicalDevice card, const VkDeviceCreateInfo
         mapMemory = reinterpret_cast<PFN_vkMapMemory>(nextDevice(*out, "vkMapMemory"));
         unmapMemory = reinterpret_cast<PFN_vkUnmapMemory>(nextDevice(*out, "vkUnmapMemory"));
     }
+    makePipelines = reinterpret_cast<PFN_vkCreateComputePipelines>(nextDevice(*out, "vkCreateComputePipelines"));
     queueSubmit = reinterpret_cast<PFN_vkQueueSubmit>(nextDevice(*out, "vkQueueSubmit"));
     waitIdle = reinterpret_cast<PFN_vkDeviceWaitIdle>(nextDevice(*out, "vkDeviceWaitIdle"));
     destroyDevice = reinterpret_cast<PFN_vkDestroyDevice>(nextDevice(*out, "vkDestroyDevice"));
@@ -173,6 +175,14 @@ VkResult VKAPI_CALL submit(VkQueue queue, uint32_t n, const VkSubmitInfo* info, 
     return queueSubmit(queue, n, info, fence);
 }
 
+VkResult VKAPI_CALL pipelines(VkDevice device, VkPipelineCache cache, uint32_t n,
+                              const VkComputePipelineCreateInfo* info, const VkAllocationCallbacks* a,
+                              VkPipeline* out) {
+    VkResult result = makePipelines(device, cache, n, info, a, out);
+    if (result == VK_SUCCESS) { std::lock_guard lock(mutex); pipelineCount += n; }
+    return result;
+}
+
 VkResult VKAPI_CALL wait(VkDevice device) {
     { std::lock_guard lock(mutex); ++waits; }
     return waitIdle(device);
@@ -189,10 +199,10 @@ void VKAPI_CALL close(VkDevice device, const VkAllocationCallbacks* a) {
                          ", \"scene_builds\": %" PRIu64 ", \"scene_updates\": %" PRIu64
                          ", \"mesh_builds\": %" PRIu64 ", \"mesh_updates\": %" PRIu64
                          ", \"triangles16\": %" PRIu64 ", \"triangles32\": %" PRIu64
-                         ", \"poisoned\": %" PRIu64 "}\n",
+                         ", \"pipelines\": %" PRIu64 ", \"poisoned\": %" PRIu64 "}\n",
                          allocations, peak, sizes.size(), live, waits, submits, cleared, filled,
                          bufferCopies, copiedBytes, sceneBuilds, sceneUpdates, meshBuilds, meshUpdates,
-                         triangles16, triangles32, poisoned);
+                         triangles16, triangles32, pipelineCount, poisoned);
             std::fclose(file);
         }
     }
@@ -209,6 +219,7 @@ PFN_vkVoidFunction VKAPI_CALL deviceProc(VkDevice device, const char* proc) {
     INTERCEPT(vkCmdCopyBuffer, copy);
     if (buildStructures) INTERCEPT(vkCmdBuildAccelerationStructuresKHR, build);
     INTERCEPT(vkQueueSubmit, submit);
+    INTERCEPT(vkCreateComputePipelines, pipelines);
     INTERCEPT(vkDeviceWaitIdle, wait);
     INTERCEPT(vkDestroyDevice, close);
     return nextDevice(device, proc);

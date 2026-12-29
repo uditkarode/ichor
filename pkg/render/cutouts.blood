@@ -50,8 +50,40 @@ fn write_bake_block(mut b: Block, textures: ichor.gpu.Buffer, materials: ichor.g
     b.buffer("uint", "blocks", blocks)
 }
 
-/// The shaders that prepare a scene once.
-fn bake_shaders(dev: ichor.gpu.Device, shaders: str) -> ichor.gpu.Shaders needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } { ichor.gpu.Gpu.compile(dev, bake_source(shaders, ichor.gpu.Gpu.language())?)? }
+/// Build only the pipelines needed for new pictures or geometry. They
+/// belong to the device, so later scenes can use them again.
+struct Bake {
+    source: str = ""
+    library: ichor.gpu.Shaders = ichor.gpu.Shaders { raw: 0 }
+    packer: Option<Packer> = .None
+    kernels: Map<str, ichor.gpu.Pipeline> = Map.new()
+}
+
+fn Bake.after(had: Bake, source: str) -> Bake {
+    if had.source != source { return Bake { source: source.clone() } }
+    let b = Bake { source: source.clone(), library: had.library, packer: had.packer }
+    for (name, kernel) in had.kernels.entries() { b.kernels.insert(name.clone(), kernel) }
+    b
+}
+
+fn Bake.shaders(mut b: Bake, dev: ichor.gpu.Device) -> ichor.gpu.Shaders needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if b.library.raw == 0 { b.library = ichor.gpu.Gpu.compile(dev, b.source)? }
+    b.library
+}
+
+fn Bake.for_pictures(mut b: Bake, dev: ichor.gpu.Device) -> Packer needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if b.packer is .Some(p) { return p }
+    let p = new_packer(dev, b.shaders(dev)?)?
+    b.packer = .Some(p)
+    p
+}
+
+fn Bake.kernel(mut b: Bake, dev: ichor.gpu.Device, name: str) -> ichor.gpu.Pipeline needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if b.kernels.lookup(name) is .Some(p) { return p }
+    let p = ichor.gpu.Gpu.new_pipelines(dev, b.shaders(dev)?, [name.clone()])?[0]
+    b.kernels.insert(name.clone(), p)
+    p
+}
 
 fn bake_source(shaders: str, language: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let d = Block.new(true)
@@ -61,8 +93,8 @@ fn bake_source(shaders: str, language: str) -> str needs { std.sys.Fs } fails { 
 }
 
 /// Runs one of them, and returns the word that it has written for each of `width` times `height` places.
-fn run_bake(dev: ichor.gpu.Device, bake: ichor.gpu.Shaders, name: str, textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer, work: ichor.gpu.Buffer, push: [u32; 4], width: u32, height: u32) -> Vec<u32> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    let kernel = ichor.gpu.Gpu.new_pipelines(dev, bake, [name.clone()])?[0]
+fn run_bake(dev: ichor.gpu.Device, mut bake: Bake, name: str, textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer, work: ichor.gpu.Buffer, push: [u32; 4], width: u32, height: u32) -> Vec<u32> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let kernel = bake.kernel(dev, name)?
     let n = width.to_u64() * height.to_u64()
     let found = ichor.gpu.Gpu.new_buffer(dev, n * 4, .Host)?
     let b = Block.new(false)
@@ -83,7 +115,7 @@ fn run_bake(dev: ichor.gpu.Device, bake: ichor.gpu.Shaders, name: str, textures:
 }
 
 /// How much of each piece its texture leaves standing, as bits.
-priv fn measure(dev: ichor.gpu.Device, bake: ichor.gpu.Shaders, s: ichor.scene.Scene, textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer, pieces: [Piece]) -> Vec<u32> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+priv fn measure(dev: ichor.gpu.Device, mut bake: Bake, s: ichor.scene.Scene, textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer, pieces: [Piece]) -> Vec<u32> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let words: Vec<u32> = Vec.with_capacity(pieces.len() * WORK_WORDS)
     for p in pieces {
         let corners: [u32; 3] = [p.a, p.b, p.c]
@@ -96,7 +128,7 @@ priv fn measure(dev: ichor.gpu.Device, bake: ichor.gpu.Shaders, s: ichor.scene.S
     }
     let work = upload(dev, words)?
     let none: [u32; 4] = [0; 4]
-    let out = run_bake(dev, bake, "measure_cover", textures, materials, work, none, pieces.len().to_u32(), 1)?
+    let out = run_bake(dev, mut bake, "measure_cover", textures, materials, work, none, pieces.len().to_u32(), 1)?
     ichor.gpu.Gpu.free_buffer(dev, work)
     out
 }
@@ -108,6 +140,11 @@ priv fn longest_side(s: ichor.scene.Scene, p: Piece) -> f32 {
 
 /// Adds a mesh of solid pieces for each mesh with holes, and an instance of it beside each instance that stays in its place.
 pub fn add_proxies(dev: ichor.gpu.Device, mut s: ichor.scene.Scene, textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer, bake: ichor.gpu.Shaders) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let b = Bake { library: bake }
+    b.add_proxies(dev, mut s, textures, materials)?
+}
+
+fn Bake.add_proxies(mut bake: Bake, dev: ichor.gpu.Device, mut s: ichor.scene.Scene, textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let pieces: Vec<Piece> = []
     let count = s.meshes.len()
     for m in 0..count {
@@ -124,7 +161,7 @@ pub fn add_proxies(dev: ichor.gpu.Device, mut s: ichor.scene.Scene, textures: ic
         }
     }
     if pieces.len() == 0 { return }
-    let cover = measure(dev, bake, s, textures, materials, pieces)?
+    let cover = measure(dev, mut bake, s, textures, materials, pieces)?
     let whole: Vec<(Piece, f32)> = []
     let coarse: Vec<Piece> = []
     for i in 0..pieces.len() {
@@ -134,7 +171,7 @@ pub fn add_proxies(dev: ichor.gpu.Device, mut s: ichor.scene.Scene, textures: ic
         }
     }
     pieces = split(mut s, coarse)
-    if pieces.len() > 0 { cover = measure(dev, bake, s, textures, materials, pieces)? }
+    if pieces.len() > 0 { cover = measure(dev, mut bake, s, textures, materials, pieces)? }
 
     let proxy: Vec<Option<u32>> = [.None for _ in 0..count]
     // Both lists are in the order of the meshes.
@@ -162,5 +199,20 @@ pub fn add_proxies(dev: ichor.gpu.Device, mut s: ichor.scene.Scene, textures: ic
         let o = s.objects[old.object.to_u64()]
         if o.moves || o.bends { continue }
         if proxy[old.mesh.to_u64()] is .Some(x) { s.instances.push(ichor.scene.Instance { mesh: x, ..old }) }
+    }
+}
+
+test "keep only matching preparation pipelines when changing scenes" {
+    provide { ichor.gpu.NoCard } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        let b = Bake.after(Bake {}, "first")
+        assert b.library.raw == 0 && b.kernels.len() == 0 && b.packer is .None
+        let _ = b.kernel(dev, "measure_cover")?
+        let _ = b.for_pictures(dev)?
+        let again = Bake.after(b, "first")
+        assert again.library.raw != 0 && again.kernels.len() == 1 && again.packer is .Some
+        let other = Bake.after(b, "second")
+        assert other.library.raw == 0 && other.kernels.len() == 0 && other.packer is .None
     }
 }
