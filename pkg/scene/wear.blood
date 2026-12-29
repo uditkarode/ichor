@@ -3,6 +3,7 @@ namespace ichor.scene
 
 /// What a material is. Its file says it, with the word `is` in the `extras` of the material, or the game that uses the file.
 @derive(Copy, Eq, Show) pub enum Matter {
+    /// None of the others.
     Plain
     /// Leaves, grass and flowers, which pass light on and move in the wind.
     Leaves
@@ -15,9 +16,19 @@ namespace ichor.scene
     Paint
     /// Walls of stone, brick and plaster.
     Wall
-    /// Streets and pavements.
+    /// Any floor outside that is none of the next three.
     Ground
+    /// Where cars drive.
+    Road
+    /// Where people walk.
+    Sidewalk
+    /// The edge of a sidewalk.
+    Curb
     Glass
+    /// The glass of a window or of a glazed door between a room and the open.
+    Pane
+    /// The leaf of a door between a room and the open.
+    Door
     /// Curtains, some of which have a lit room behind them at night.
     Curtain
     /// Cloth that is stretched out and moves in the wind.
@@ -28,8 +39,8 @@ namespace ichor.scene
     Lamp
 }
 
-const MATTERS: [(str, Matter); 12] = [
-    ("leaves", .Leaves), ("trunk", .Trunk), ("twigs", .Twigs), ("wood", .Wood), ("paint", .Paint), ("wall", .Wall), ("ground", .Ground), ("glass", .Glass), ("curtain", .Curtain), ("awning", .Awning), ("bulbs", .Bulbs), ("lamp", .Lamp),
+const MATTERS: [(str, Matter); 18] = [
+    ("plain", .Plain), ("leaves", .Leaves), ("trunk", .Trunk), ("twigs", .Twigs), ("wood", .Wood), ("paint", .Paint), ("wall", .Wall), ("ground", .Ground), ("road", .Road), ("sidewalk", .Sidewalk), ("curb", .Curb), ("glass", .Glass), ("pane", .Pane), ("door", .Door), ("curtain", .Curtain), ("awning", .Awning), ("bulbs", .Bulbs), ("lamp", .Lamp),
 ]
 
 fn Matter.read(word: str) -> Matter {

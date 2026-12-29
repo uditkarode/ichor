@@ -33,6 +33,9 @@ namespace ichor.scene
     @std.Json(rename: "COLOR_0") color: Option<u64> = .None
     @std.Json(rename: "JOINTS_0") joints: Option<u64>
     @std.Json(rename: "WEIGHTS_0") weights: Option<u64>
+    /// What holds each vertex, and which way the edge runs that holds it: see `Held`.
+    @std.Json(rename: "_PIVOT") pivot: Option<u64> = .None
+    @std.Json(rename: "_ALONG") along: Option<u64> = .None
 }
 @derive(std.Json) priv struct GPrimitive { attributes: GAttributes, indices: Option<u64>, material: Option<u64>, mode: u64 = 4 }
 @derive(std.Json) priv struct GMesh { name: str = "", primitives: Vec<GPrimitive> }
@@ -51,11 +54,20 @@ namespace ichor.scene
     extensions: Option<GNodeExtensions>
     extras: Option<GNodeExtras>
 }
-/// Someone who sits or stands at a node and looks along its -z, as `Placed` has it. `way` has x and z of each corner. What is below a node that
-/// `swings` hangs from its top and moves in the wind, and a mesh that is `loose` can be pushed.
-@derive(std.Json) priv struct GNodeExtras { person: str = "", clip: str = "", time: f64 = 0.0, pace: f64 = 1.0, seat: f64 = 0.0, dye: Vec<f64> = [], keeps: f64 = 1.0, hair: Vec<f64> = [], alive: f64 = 0.0, swings: f64 = 0.0, loose: f64 = 0.0, walk: str = "", way: Vec<f64> = [] }
+/// What a node says about itself.
+@derive(std.Json) priv struct GNodeExtras {
+    /// Someone who sits or stands at the node and looks along its -z, as `Placed` has it. `sits` is how high they sit, and `chair` the name of
+    /// the node that they sit on. `way` has x and z of each corner.
+    person: str = "", clip: str = "", time: f64 = 0.0, pace: f64 = 1.0, sits: f64 = 0.0, chair: str = "", dye: Vec<f64> = [], keeps: f64 = 1.0, hair: Vec<f64> = [], walk: str = "", way: Vec<f64> = []
+    /// What all that is below it is: a word for scripts. It makes one object of it, as the facts in the next line do.
+    is: str = ""
+    alive: Option<GBody> = .None, seat: Option<GSeat> = .None, table: bool = false, wheel: Option<u64> = .None, loose: bool = false, kg: f64 = 0.0, made_of: str = ""
+    /// What holds for all that is below it. See `told.blood`.
+    wind: Option<GWind> = .None, solid: str = "", lit: str = ""
+}
 @derive(std.Json) priv struct GSetting { name: str, value: f64 }
-@derive(std.Json) priv struct GSceneExtras { settings: Vec<GSetting> = [] }
+/// Values that a session starts with, a point on the ground where someone can stand, and a list of props beside the file.
+@derive(std.Json) priv struct GSceneExtras { settings: Vec<GSetting> = [], start: Vec<f64> = [], props: str = "" }
 @derive(std.Json) priv struct GScene { nodes: Vec<u64> = [], extras: Option<GSceneExtras> }
 priv fn picture_of(t: GTexture) -> Option<u64> {
     if t.extensions is .Some(e) {
@@ -126,7 +138,7 @@ priv fn picture_of(t: GTexture) -> Option<u64> {
 /// that with a pattern that moves), the index of refraction of what is around solid glass, how much dust lies on it, and what its bumps do:
 /// with "shadows" those of its normal map cast shadows on it in the sun, as those of walls and ground do, and with "carved" its triangles
 /// have their shape. `fabric` is what it is woven or knitted of, and `fabrics` a picture that says it for each place.
-@derive(std.Json) priv struct GMaterialExtras { is: str = "", like: str = "", layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, relief: str = "", fabric: str = "", fabrics: Option<GTextureRef> }
+@derive(std.Json) priv struct GMaterialExtras { is: str = "", like: str = "", layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, relief: str = "", solid: str = "", fabric: str = "", fabrics: Option<GTextureRef> }
 @derive(std.Json) priv struct GSkin { joints: Vec<u64>, @std.Json(rename: "inverseBindMatrices") inverse_bind: Option<u64>, extras: Option<GFit> }
 /// What `tools/add_character.py` says about how clips fit a figure. `shifts` has x, y and z for each joint.
 @derive(std.Json) priv struct GFit { size: f64 = 1.0, shifts: Vec<f64> = [], face: f64 = 1.0, woman: bool = false }
@@ -202,7 +214,9 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
     match out.matter {
         .Leaves => out.flags |= MATERIAL_FOLIAGE
         .Wall => out.flags |= MATERIAL_WALL
-        .Ground => out.flags |= MATERIAL_GROUND
+        .Ground | .Sidewalk | .Curb => out.flags |= MATERIAL_GROUND
+        .Road => out.flags |= MATERIAL_GROUND | MATERIAL_ROAD
+        .Curtain => out.flags |= MATERIAL_CURTAIN
         .Paint => out.flags |= MATERIAL_PAINT
         _ => {}
     }
@@ -216,6 +230,7 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
     out.emissive_texture = use_texture(mut s, g, pictures, m.emissive_texture, true)
     if m.extras is .Some(e) {
         out.dust = e.dust.to_f32()
+        out.solid = Solidity.read(e.solid)
         if e.layer == "hair" { out.flags |= MATERIAL_HAIR }
         if e.layer == "strands" { out.flags |= MATERIAL_HAIR | MATERIAL_STRANDS }
         if e.layer == "eyes" { out.flags |= MATERIAL_EYE }
@@ -341,6 +356,12 @@ priv fn numbers(g: GFile, files: [std.bytes.Bytes], accessor: u64, width: u64) -
         }
     }
     out
+}
+
+/// An accessor of points.
+priv fn vectors(g: GFile, files: [std.bytes.Bytes], accessor: u64) -> Vec<math.Vec3> {
+    let v = numbers(g, files, accessor, 3)
+    [math.Vec3.new(v[i * 3], v[i * 3 + 1], v[i * 3 + 2]) for i in 0..v.len() / 3]
 }
 
 /// The four bones of each vertex, a byte each.
@@ -652,24 +673,38 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
                 triangles: ((s.indices.len() - first_index) / 3).to_u32()
                 material: (if p.material is .Some(m) { first_material + m } else { plain }).to_u32()
                 bounds: math.Aabb.new(vec3_or(a.min, math.Vec3.ZERO), vec3_or(a.max, math.Vec3.ZERO))
+                held: if p.attributes.pivot is .Some(held) { s.add_held(vectors(g, files, held), if p.attributes.along is .Some(x) { vectors(g, files, x) } else { [] }) } else { 0 }
             })
         }
         ranges.push((first, s.meshes.len()))
     }
 
-    // A node's meshes are parts of one object with those of its siblings, which goes by their parent's name.
+    // What is below a node that says what it is, is one object with its name. A mesh without such a node is part of one object with its
+    // siblings, which goes by their parent's name.
     let objects: Map<u64, u32> = Map.new()
-    // Each node with where what is above it is, the node that its object goes by, and whether something above it swings.
-    let todo: Vec<(u64, math.Transform, u64, bool)> = []
+    let lit: Map<(u64, u64), u32> = Map.new()
+    // Where the nodes are that are one object with all below them, and for each person of the file the name of their chair.
+    let places: Map<u64, math.Transform> = Map.new()
+    let chairs: Vec<str> = []
+    // Each node with where what is above it is, the node that its object goes by, and what holds for it since it is said further up.
+    let todo: Vec<(u64, math.Transform, u64, Below)> = []
     if g.scene < g.scenes.len() {
-        for n in g.scenes[g.scene].nodes { todo.push((n, math.Transform.IDENTITY, n, false)) }
-        if g.scenes[g.scene].extras is .Some(e) { for x in e.settings { s.settings.push((x.name.clone(), x.value.to_f32())) } }
+        for n in g.scenes[g.scene].nodes { todo.push((n, math.Transform.IDENTITY, n, Below {})) }
+        if g.scenes[g.scene].extras is .Some(e) {
+            for x in e.settings { s.settings.push((x.name.clone(), x.value.to_f32())) }
+            if e.start.len() == 3 { s.start = .Some(point(e.start)) }
+            s.props = e.props.clone()
+        }
     }
     while (try todo.pop()).ok() is .Some(next) {
-        let (index, parent, owner, swings) = next
+        let (index, parent, owner, below) = next
         let node = g.nodes[index]
-        if node.extras is .Some(e) { swings = swings || e.swings != 0.0 }
         let world = parent.mul(local(node))
+        if node.extras is .Some(e) {
+            below = s.told_by(index, e, world, below)
+            if below.whole == .Some(index) { places.insert(index, world) }
+        }
+        let owner = below.whole ?? owner
         if node.mesh is .Some(m) && node.skin is .Some(k) {
             let (bones, slot) = skeleton(g, files, g.skins[k])
             let levels: Vec<u64> = [m]
@@ -689,13 +724,15 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
         } else if node.mesh is .Some(m) {
             let object = match objects.get_view(owner) { .Some(v) => v, .None => s.add_object(g.nodes[owner].name, false) }
             objects.insert(owner, object)
-            if node.extras is .Some(e) {
-                if e.alive != 0.0 { s.objects[object.to_u64()].alive = true }
-                if e.loose != 0.0 { s.objects[object.to_u64()].loose = true }
-            }
-            if swings { s.objects[object.to_u64()].swings = true }
             let (from_, to) = ranges[m]
-            for k in from_..to { s.instances.push(Instance { mesh: k.to_u32(), object, to_world: world }) }
+            for k in from_..to {
+                let mesh = k.to_u32()
+                if below.lit > 0 && s.materials[s.meshes[k].material.to_u64()].flags & MATERIAL_CURTAIN != 0 {
+                    mesh = lit.lookup((k, below.lit)) ?? s.add_lit(mesh, below.lit)
+                    lit.insert((k, below.lit), mesh)
+                }
+                s.instances.push(Instance { mesh, object, to_world: world, wind: below.wind, solid: below.solid })
+            }
         }
         if node.camera is .Some(c) {
             s.view.eye = world.translation
@@ -707,15 +744,17 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
         if node.extras is .Some(e) {
             if e.person != "" {
                 let to = world.transform_vector3(math.Vec3.NEG_Z)
+                chairs.push(e.chair.clone())
                 s.people.push(Placed {
-                    name: e.person.clone(), clip: e.clip.clone(), time: e.time.to_f32(), pace: e.pace.to_f32(), seat: e.seat.to_f32()
+                    name: e.person.clone(), clip: e.clip.clone(), time: e.time.to_f32(), pace: e.pace.to_f32(), seat: e.sits.to_f32()
                     at: world.translation, heading: std.f32.atan2(to.x, -to.z), dye: Dye { color: vec3_or(e.dye, math.Vec3.ONE), keeps: e.keeps.to_f32(), hair: vec3_or(e.hair, math.Vec3.ONE) }
                     walk: e.walk.clone(), way: [math.Vec3.new(e.way[k * 2].to_f32(), world.translation.y, e.way[k * 2 + 1].to_f32()) for k in 0..e.way.len() / 2]
                 })
             }
         }
-        for c in node.children { todo.push((c, world, index, swings)) }
+        for c in node.children { todo.push((c, world, index, below)) }
     }
+    s.hear_objects(g, objects, places, chairs)
 }
 
 test "a matrix and its pose do the same" {

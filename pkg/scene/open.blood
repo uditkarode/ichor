@@ -118,6 +118,7 @@ priv fn open_file(path: str, said: [Said]) -> Opened needs { std.sys.Fs } fails 
     let o = Opened { g: move g, files: move files, pictures: move pictures }
     o.find_pictures(path)?
     o.make_plain(path)?
+    check_told(o.g, path)?
     o
 }
 

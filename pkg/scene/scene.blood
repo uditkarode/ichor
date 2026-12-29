@@ -49,6 +49,10 @@ pub const MATERIAL_GROWN: u32 = 33554432
 pub const MATERIAL_RELIEF: u32 = 67108864
 /// Its triangles have the shape of its bumps, and their corners the normals of the flat surface without them, on which its normal map lies.
 pub const MATERIAL_CARVED: u32 = 134217728
+/// Where cars drive.
+pub const MATERIAL_ROAD: u32 = 268435456
+/// A curtain or a blind.
+pub const MATERIAL_CURTAIN: u32 = 536870912
 /// Lamps that shine one way have the number of their beam in the four bits from here on, or 0 for those that shine all around.
 pub const BEAM_SHIFT: u32 = 20
 
@@ -78,6 +82,8 @@ pub const BEAM_SHIFT: u32 = 20
     pub coat_roughness: f32 = 0.0
     /// The share of it that dust covers where it faces up.
     pub dust: f32 = 0.0
+    /// Whether it is solid, where its file says it: see `Scene.solidity`.
+    pub solid: Option<Solidity> = .None
     pub tuned: Tuned = Tuned {}
     pub matter: Matter = Matter.Plain
     /// The place of what it is woven or knitted of in `FABRICS`, or 0. With a texture each place has its own, 16 times that in its red.
@@ -108,6 +114,8 @@ pub fn Material.glows(m: Material) -> bool { m.emissive.x + m.emissive.y + m.emi
     pub bounds: math.Aabb
     /// Whether it is made of solid pieces that stand for a mesh with holes.
     pub proxy: bool = false
+    /// What holds its vertices in the wind, as a place in `Scene.held` counted from 1, or 0 for a mesh that does not bend.
+    pub held: u32 = 0
 }
 
 @derive(Copy) pub struct Instance {
@@ -115,6 +123,10 @@ pub fn Material.glows(m: Material) -> bool { m.emissive.x + m.emissive.y + m.emi
     /// The object that it is a part of.
     pub object: u32
     pub to_world: math.Transform
+    /// The wind that turns it, as a place in `Scene.winds` counted from 1, or 0 for none.
+    pub wind: u32 = 0
+    /// What its node says about whether it is solid, which goes before what `Scene.solidity` takes from its material.
+    pub solid: Option<Solidity> = .None
 }
 
 pub struct TextureFile {
@@ -186,6 +198,8 @@ pub struct Placed {
     /// The way they face, in radians clockwise from north.
     pub heading: f32
     pub dye: Dye
+    /// The object that they sit on, if the scene has it.
+    pub chair: Option<u32> = .None
     /// The clip that they walk with, and the corners of the way that they go again and again. Those without a way stay.
     pub walk: str = ""
     pub way: Vec<math.Vec3> = []
@@ -224,6 +238,14 @@ pub struct Scene {
     /// Values that a session starts with, by the names that the command `set` has for them.
     pub settings: Vec<(str, f32)> = []
     pub people: Vec<Placed> = []
+    /// A point on the ground where someone can stand, if its file says one.
+    pub start: Option<math.Vec3> = .None
+    /// The list of props that belongs to it, by its path from the folder of its file.
+    pub props: str = ""
+    pub seats: Vec<Seat> = []
+    /// What turns in the wind as one piece, which instances name, and what holds the vertices of a mesh, which meshes name.
+    pub winds: Vec<Wind> = []
+    pub held: Vec<Held> = []
     /// Models that there can be copies of beside what is in the scene: see `ichor.render.World.show_copies`.
     pub copied: Vec<Model> = []
     /// Materials beside those of the engine, for rooms and models that name them.

@@ -130,6 +130,8 @@ struct Corners {
     joints: Vec<f64> = []
     weights: Vec<f32> = []
     colors: Vec<f32> = []
+    pivots: Vec<f32> = []
+    along: Vec<f32> = []
     triangles: Vec<u32> = []
 }
 
@@ -154,7 +156,8 @@ fn Corners.pick(c: Corners, triangles: [u32], apart: bool) -> Corners {
     }
     Corners {
         points: picked(c.points, order, 3), normals: picked(c.normals, order, 3), tangents: picked(c.tangents, order, 4), coords: picked(c.coords, order, 2)
-        joints: picked(c.joints, order, 4), weights: picked(c.weights, order, 4), colors: picked(c.colors, order, 3), triangles: corners
+        joints: picked(c.joints, order, 4), weights: picked(c.weights, order, 4), colors: picked(c.colors, order, 3)
+        pivots: picked(c.pivots, order, 3), along: picked(c.along, order, 3), triangles: corners
     }
 }
 
@@ -179,12 +182,14 @@ fn Opened.keep(mut o: Opened, c: Corners, material: Option<u64>) -> GPrimitive {
     let uv: Option<u64> = if c.coords.len() > 0 { .Some(o.add_floats(c.coords, 2)) } else { .None }
     let joints: Option<u64> = if c.joints.len() > 0 { .Some(o.add_shorts(c.joints, 4)) } else { .None }
     let weights: Option<u64> = if c.weights.len() > 0 { .Some(o.add_floats(c.weights, 4)) } else { .None }
+    let pivot: Option<u64> = if c.pivots.len() > 0 { .Some(o.add_floats(c.pivots, 3)) } else { .None }
+    let along: Option<u64> = if c.along.len() > 0 { .Some(o.add_floats(c.along, 3)) } else { .None }
     let bytes = std.bytes.Bytes.with_capacity(c.triangles.len() * 4)
     for x in c.triangles { bytes.push_u32_le(x) }
     let indices = o.add_buffer(move bytes, COMPONENT_U32, c.triangles.len(), 1)
     o.g.accessors[position].min = []
     o.set_bounds(position)
-    GPrimitive { attributes: GAttributes { position, normal: .Some(normal), tangent, uv, joints, weights }, indices: .Some(indices), material }
+    GPrimitive { attributes: GAttributes { position, normal: .Some(normal), tangent, uv, joints, weights, pivot, along }, indices: .Some(indices), material }
 }
 
 /// Finds the box around some corners. Returns whether they are all somewhere.
@@ -264,6 +269,7 @@ fn Opened.plain_parts(mut o: Opened, p: GPrimitive, path: str, ours: bool) -> Ve
         if !o.has(i, x.1) || o.g.accessors[i].count != count { fail BadFile { path: path.clone(), why: "its normals are not all there" } }
         o.settle(i, x.1, false)
     } }
+    for x in [a.pivot, a.along] { if x is .Some(i) { if !o.has(i, 3) || o.g.accessors[i].count != count { fail BadFile { path: path.clone(), why: "its _PIVOT or _ALONG has to be a VEC3 for each corner" } } } }
     if (p.material ?? 0) >= std.num.max(o.g.materials.len(), 1) { fail BadFile { path: path.clone(), why: "it names a material that it does not have" } }
 
     let shift: Option<GShift> = .None
@@ -310,6 +316,8 @@ fn Opened.plain_parts(mut o: Opened, p: GPrimitive, path: str, ours: bool) -> Ve
     if a.uv is .Some(i) { c.coords = numbers(o.g, o.files, i, 2) }
     if a.joints is .Some(i) { c.joints = o.read(i, 4) }
     if a.weights is .Some(i) { c.weights = floats(o.read(i, 4)) }
+    if a.pivot is .Some(i) { c.pivots = floats(o.read(i, 3)) }
+    if a.along is .Some(i) { c.along = floats(o.read(i, 3)) }
     if shift is .Some(t) {
         shift_all(t, mut c.coords)
         // Pictures that are turned or mirrored have other tangents, which `find_tangents` works out.

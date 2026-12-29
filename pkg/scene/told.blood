@@ -1,0 +1,266 @@
+/// What the nodes of a file say in their `extras`: what the wind turns and about which point, who breathes, where one sits, what can be
+/// pushed. All of it is checked before a scene is made of it.
+namespace ichor.scene
+
+/// How the wind turns all that is below a node. Points and lengths are in the space of the node.
+@derive(std.Json) priv struct GWind { moves: str = "", root: Vec<f64> = [], axis: Vec<f64> = [], reach: f64 = 0.0, stiff: f64 = 0.0 }
+/// Between the hips of a body without a skeleton, and where its head turns.
+@derive(std.Json) priv struct GBody { hips: Vec<f64> = [], neck: Vec<f64> = [] }
+/// On the floor below the hips of who sits there, which way they look in degrees clockwise from -z, how high the seat is, and the name
+/// of the node with the table in front.
+@derive(std.Json) priv struct GSeat { at: Vec<f64> = [], heading: f64 = 0.0, height: f64 = 0.0, table: str = "" }
+
+/// What the wind does with something: a plant leans about its foot, a lamp hangs from its root, a string turns about the line between
+/// its ends. What `Stays` stands still below something that moves, such as the pot of a plant.
+@derive(Copy, Eq, Show) pub enum Moves { Leans, Hangs, Swings, Stays }
+priv const MOVES: [(str, Moves); 4] = [("leans", .Leans), ("hangs", .Hangs), ("string", .Swings), ("stays", .Stays)]
+
+/// How the wind turns some instances, which are one piece, in the world.
+@derive(Copy) pub struct Wind {
+    pub moves: Moves
+    /// The point that stays where it is: a foot, a hook, or one end of a string.
+    pub root: math.Vec3
+    /// For a string, the way to its other end.
+    pub axis: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// Meters: how high a plant is, how long a lamp hangs down, and how far a string sags.
+    pub reach: f32
+    /// From 0 to 1: how much less it moves than a tree, a lamp or a string does.
+    pub stiff: f32 = 0.0
+}
+
+/// What holds something for each of its vertices, in the space of the mesh.
+pub struct Held {
+    /// The point that holds the leaf, or the hem, that a vertex belongs to.
+    pub pivots: Vec<math.Vec3>
+    /// Only for cloth: which way the edge runs that holds it, with its free side to the left seen from above. Zero where it is stretched.
+    pub along: Vec<math.Vec3> = []
+}
+
+/// A body without a skeleton, in the world: the point between its hips, and where its head turns.
+@derive(Copy) pub struct Body { pub hips: math.Vec3, pub neck: math.Vec3 }
+
+/// Something to sit on.
+@derive(Copy) pub struct Seat {
+    pub object: u32
+    /// On the floor, below the hips of someone who sits there.
+    pub at: math.Vec3
+    /// The way they face, in radians clockwise from north.
+    pub heading: f32
+    /// From the floor to the top of the seat.
+    pub height: f32
+    /// The object that is the table in front, if there is one.
+    pub table: Option<u32> = .None
+}
+
+/// Whether something is solid. Around what is `Walk` people walk, and what is thrown goes through it, as through a hedge.
+@derive(Copy, Eq, Show) pub enum Solidity { Yes, No, Walk }
+priv const SOLIDS: [(str, Solidity); 3] = [("yes", .Yes), ("no", .No), ("walk", .Walk)]
+fn Solidity.read(word: str) -> Option<Solidity> {
+    for x in SOLIDS { if x.0 == word { return .Some(x.1) } }
+    .None
+}
+
+/// How much light the room behind a curtain has.
+priv const LITS: [str; 3] = ["dim", "some", "bright"]
+
+/// What holds for all that is below a node, since it or a node above it says so.
+@derive(Copy) struct Below {
+    /// The place of a wind in `Scene.winds`, counted from 1, or 0 for what stands still.
+    wind: u32 = 0
+    solid: Option<Solidity> = .None
+    /// The place of a word in `LITS`, counted from 1, or 0 for a dark room.
+    lit: u64 = 0
+    /// The node that is one thing together with all below it.
+    whole: Option<u64> = .None
+}
+
+priv fn listed_words(all: [str]) -> str { std.text.join(["\"$x\"" for x in all], ", ") }
+
+/// Whether a list of numbers is a point.
+priv fn is_point(v: [f64]) -> bool { v.len() == 3 && v.all(|x| x.abs() < 1.0e6) }
+priv fn point(v: [f64]) -> math.Vec3 { math.Vec3.new(v[0].to_f32(), v[1].to_f32(), v[2].to_f32()) }
+
+priv fn Moves.read(word: str) -> Option<Moves> {
+    for m in MOVES { if m.0 == word { return .Some(m.1) } }
+    .None
+}
+
+/// What is wrong with what a node says about the wind.
+priv fn wrong_wind(w: GWind) -> Option<str> {
+    let .Some(moves) = Moves.read(w.moves) else { return .Some("its wind has moves \"${w.moves}\", which can be ${listed_words([m.0.clone() for m in MOVES])}") }
+    if moves == .Stays { return .None }
+    if !is_point(w.root) { return .Some("its wind needs a root, a point [x, y, z] that stays where it is") }
+    if !(w.reach > 0.0) { return .Some("its wind needs a reach above 0: ${if moves == .Leans { "how high it is" } else if moves == .Hangs { "how long it hangs down" } else { "how far it sags" }}, in the units of the node") }
+    if !(w.stiff >= 0.0 && w.stiff <= 1.0) { return .Some("its wind has stiff ${w.stiff}, which can be from 0 to 1") }
+    if moves == .Swings && (!is_point(w.axis) || point(w.axis).length() == 0.0) { return .Some("its wind is a string, which needs an axis: the way [x, y, z] from its root to its other end") }
+    if moves != .Swings && w.axis.len() > 0 { return .Some("its wind has an axis, which only a string has") }
+    .None
+}
+
+priv fn wrong_seat(g: GFile, x: GSeat) -> Option<str> {
+    if !is_point(x.at) { return .Some("its seat needs at, the point [x, y, z] on the floor below the hips of who sits there") }
+    if !(x.height > 0.0) { return .Some("its seat needs a height above 0, from the floor to the top of the seat") }
+    if x.table != "" { return wrong_name("its seat has table \"${x.table}\"", x.table, "table: true", [n.name.clone() for n in g.nodes if tells_table(n)]) }
+    .None
+}
+priv fn tells_table(n: GNode) -> bool { if n.extras is .Some(e) { e.table } else { false } }
+priv fn tells_seat(n: GNode) -> bool { if n.extras is .Some(e) { e.seat is .Some(_) } else { false } }
+
+/// Some names for a message, which does not get longer than one can read.
+priv fn named_nodes(names: [str]) -> str {
+    if names.len() == 0 { return "none" }
+    let first = std.text.join(["\"$x\"" for x in names[0..std.num.min(names.len(), 12)]], ", ")
+    if names.len() > 12 { "$first and ${names.len() - 12} more" } else { first }
+}
+
+/// What is wrong when `said` means the one node of `all` that has a name.
+priv fn wrong_name(said: str, name: str, needs_: str, all: [str]) -> Option<str> {
+    let count: u64 = 0
+    for x in all { if x == name { count += 1 } }
+    if count == 1 { .None } else if count > 1 { .Some("$said, and $count nodes of that name say $needs_. Give each a name of its own") } else { .Some("$said, and no node of that name says $needs_. Those that do are ${named_nodes(all)}") }
+}
+
+/// Adds what the materials of a node and of those below it sound like, each word once.
+priv fn likes_below(g: GFile, node: u64, mut all: Vec<str>) {
+    if g.nodes[node].mesh is .Some(m) { for p in g.meshes[m].primitives {
+        let like = if p.material is .Some(x) { if g.materials[x].extras is .Some(e) { e.like.clone() } else { "" } } else { "" }
+        if !all.contains(like) { all.push(like) }
+    } }
+    for c in g.nodes[node].children { likes_below(g, c, mut all) }
+}
+
+/// What is wrong with what a node says, if something is.
+priv fn wrong_node(g: GFile, i: u64, e: GNodeExtras) -> Option<str> {
+    if e.wind is .Some(w) { if wrong_wind(w) is .Some(why) { return .Some(why) } }
+    if e.alive is .Some(b) { if !is_point(b.hips) || !is_point(b.neck) { return .Some("alive needs hips and neck, each a point [x, y, z]") } }
+    if e.seat is .Some(x) { if wrong_seat(g, x) is .Some(why) { return .Some(why) } }
+    if e.solid != "" && Solidity.read(e.solid) is .None { return .Some("it has solid \"${e.solid}\", which can be ${listed_words([x.0.clone() for x in SOLIDS])}") }
+    if e.lit != "" && !LITS.any(|x| x == e.lit) { return .Some("it has lit \"${e.lit}\", which can be ${listed_words(LITS)}") }
+    if e.kg < 0.0 { return .Some("it has kg ${e.kg}, which has to be above 0") }
+    if e.loose && !(e.kg > 0.0) { return .Some("it is loose, and needs its weight as kg") }
+    if e.loose || e.made_of != "" {
+        let all: Vec<str> = []
+        likes_below(g, i, mut all)
+        if e.made_of != "" && !all.contains(e.made_of) { return .Some("it has made_of \"${e.made_of}\", and none of its materials says that as like. They say ${listed_words(all)}") }
+        if e.made_of == "" && all.len() > 1 { return .Some("it is loose, and its materials are like ${listed_words(all)}. Say with made_of which of these it sounds like when it falls") }
+    }
+    if e.chair != "" {
+        let chairs: Vec<str> = [x.name.clone() for x in g.nodes if tells_seat(x)]
+        if wrong_name("someone sits on the chair \"${e.chair}\"", e.chair, "seat", chairs) is .Some(why) { return .Some(why) }
+    }
+    .None
+}
+
+/// Whether a node, or one below it, has a mesh with a curtain.
+priv fn has_curtain(g: GFile, node: u64) -> bool {
+    if g.nodes[node].mesh is .Some(m) { for p in g.meshes[m].primitives { if p.material is .Some(x) { if matter_of(g.materials[x]) == .Curtain { return true } } } }
+    g.nodes[node].children.any(|c| has_curtain(g, c))
+}
+
+/// What is wrong with the vertices of cloth and leaves.
+priv fn wrong_held(g: GFile, p: GPrimitive) -> Option<str> {
+    let count = g.accessors[p.attributes.position].count
+    for (name, of) in [("_PIVOT", p.attributes.pivot), ("_ALONG", p.attributes.along)] {
+        let .Some(a) = of else { continue }
+        if a >= g.accessors.len() || g.accessors[a].kind != "VEC3" || g.accessors[a].component != COMPONENT_F32 || g.accessors[a].count != count { return .Some("its $name has to be a VEC3 of floats for each vertex") }
+    }
+    if p.attributes.along is .Some(_) && p.attributes.pivot is .None { return .Some("it has _ALONG, which needs _PIVOT beside it") }
+    .None
+}
+
+/// Refuses a file whose nodes say something that nobody can follow.
+fn check_told(g: GFile, path: str) fails { BadFile } {
+    for i in 0..g.nodes.len() {
+        let .Some(e) = g.nodes[i].extras else { continue }
+        let why = wrong_node(g, i, e)
+        if why is .None && e.lit != "" && !has_curtain(g, i) { why = .Some("it is lit, and below it is no material that says is: curtain") }
+        if why is .Some(why) { fail BadFile { path: path.clone(), why: "node \"${g.nodes[i].name}\" (number $i): $why" } }
+    }
+    for m in g.materials { if m.extras is .Some(e) { if e.solid != "" && Solidity.read(e.solid) is .None { fail BadFile { path: path.clone(), why: "material \"${m.name}\" has solid \"${e.solid}\", which can be ${listed_words([x.0.clone() for x in SOLIDS])}" } } } }
+    for m in g.meshes { for p in m.primitives { if wrong_held(g, p) is .Some(why) { fail BadFile { path: path.clone(), why: "mesh \"${m.name}\": $why" } } } }
+    for s in g.scenes { if s.extras is .Some(e) { if e.start.len() > 0 && !is_point(e.start) { fail BadFile { path: path.clone(), why: "its scene has a start that is no point [x, y, z] on the ground" } } } }
+}
+
+/// Adds what a node says about the wind to a scene, in the world, and returns the place of it as `Below.wind` has it.
+priv fn Scene.add_wind(mut s: Scene, w: GWind, world: math.Transform) -> u32 {
+    let moves = Moves.read(w.moves) ?? Moves.Stays
+    if moves == .Stays { return 0 }
+    // Nodes are scaled alike to all sides.
+    let long = world.y_axis.length()
+    s.winds.push(Wind { moves, root: world.transform_point3(point(w.root)), axis: if moves == .Swings { world.transform_vector3(point(w.axis)) } else { math.Vec3.ZERO }, reach: w.reach.to_f32() * long, stiff: w.stiff.to_f32() })
+    s.winds.len().to_u32()
+}
+
+/// What holds below a node, from what does above it.
+fn Scene.told_by(mut s: Scene, node: u64, e: GNodeExtras, world: math.Transform, above: Below) -> Below {
+    let out = above
+    if e.wind is .Some(w) { out.wind = s.add_wind(w, world) }
+    if Solidity.read(e.solid) is .Some(x) { out.solid = .Some(x) }
+    for k in 0..LITS.len() { if LITS[k] == e.lit { out.lit = k + 1 } }
+    if e.is != "" || e.loose || e.table || e.alive is .Some(_) || e.seat is .Some(_) || e.wheel is .Some(_) { out.whole = .Some(node) }
+    out
+}
+
+/// The way that a heading of a node looks in the world, in radians clockwise from north.
+priv fn heading_in(world: math.Transform, degrees: f64) -> f32 {
+    let a = degrees.to_f32() * RADIANS
+    let to = world.transform_vector3(math.Vec3.new(std.f32.sin(a), 0.0, -std.f32.cos(a)))
+    std.f32.atan2(to.x, -to.z)
+}
+
+/// Writes onto an object what its node says about it.
+fn Scene.hear_object(mut s: Scene, object: u32, e: GNodeExtras, world: math.Transform) {
+    let body: Option<u32> = .None
+    if e.made_of != "" {
+        for i in s.instances {
+            let m = s.meshes[i.mesh.to_u64()].material
+            if i.object == object && s.material_likes[m.to_u64()] == e.made_of { body = .Some(m) }
+        }
+    }
+    let alive: Option<Body> = if e.alive is .Some(b) { .Some(Body { hips: world.transform_point3(point(b.hips)), neck: world.transform_point3(point(b.neck)) }) } else { .None }
+    let o = object.to_u64()
+    s.objects[o].body = body
+    s.objects[o].alive = alive
+    s.objects[o].loose = e.loose
+    s.objects[o].kg = e.kg.to_f32()
+    s.objects[o].table = e.table
+    s.objects[o].wheel = e.wheel
+}
+
+/// Writes onto the objects of a file what their nodes say about them. `objects` has them by their node, `places` where those nodes are, and
+/// `chairs` for each person of the file the name of what they sit on.
+fn Scene.hear_objects(mut s: Scene, g: GFile, objects: Map<u64, u32>, places: Map<u64, math.Transform>, chairs: [str]) {
+    let tables: Map<str, u32> = Map.new()
+    let seats: Map<str, u32> = Map.new()
+    let sit: Vec<(u32, str)> = []
+    for (node, world) in places.entries() {
+        let .Some(object) = objects.lookup(node) else { continue }
+        let .Some(e) = g.nodes[node].extras else { continue }
+        s.hear_object(object, e, world)
+        if e.table { tables.insert(g.nodes[node].name.clone(), object) }
+        if e.seat is .Some(x) {
+            seats.insert(g.nodes[node].name.clone(), object)
+            sit.push((s.seats.len().to_u32(), x.table.clone()))
+            s.seats.push(Seat { object, at: world.transform_point3(point(x.at)), heading: heading_in(world, x.heading), height: x.height.to_f32() * world.y_axis.length() })
+        }
+    }
+    for x in sit { s.seats[x.0.to_u64()].table = tables.lookup(x.1) }
+    let first = s.people.len() - chairs.len()
+    for k in 0..chairs.len() {
+        let chair = seats.lookup(chairs[k])
+        s.people[first + k].chair = chair
+    }
+}
+
+/// Keeps what holds the vertices of a mesh, and returns the place of it as `Mesh.held` has it.
+fn Scene.add_held(mut s: Scene, move pivots: Vec<math.Vec3>, move along: Vec<math.Vec3>) -> u32 {
+    s.held.push(Held { pivots: move pivots, along: move along })
+    s.held.len().to_u32()
+}
+
+/// Whether an instance is solid. Where nobody says it, people walk around leaves and what is thrown goes through them, nothing meets
+/// what is painted onto other surfaces, and all else is solid.
+pub fn Scene.solidity(s: Scene, i: Instance) -> Solidity {
+    let m = s.materials[s.meshes[i.mesh.to_u64()].material.to_u64()]
+    i.solid ?? m.solid ?? (if m.flags & MATERIAL_BLEND != 0 { Solidity.No } else if m.flags & (MATERIAL_FOLIAGE | MATERIAL_CLOTH) != 0 { Solidity.Walk } else { Solidity.Yes })
+}
