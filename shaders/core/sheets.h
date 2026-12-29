@@ -29,5 +29,8 @@ struct SheetSolid {
 // Where the points of all solid meshes are in the world, at the end of this frame and at its start. Those of a mesh that bends come from whoever bends it.
 struct SolidPoint { packed_float3 now, before; };
 
+// A point of the solid of a figure before it is bent, and up to four bones that it moves with and their weights, a byte each.
+struct SolidRest { packed_float3 p; uint joints, weights; };
+
 // What cloth did to a solid over the last frame: the mean force in newtons, and the mean turning force about its place in newton meters.
 struct SolidPush { packed_float3 force, turning; };
