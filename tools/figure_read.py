@@ -24,11 +24,11 @@ PICTURES = (".png", ".jpg", ".jpeg", ".webp", ".tga", ".bmp", ".tif", ".tiff", "
 
 class Refused(Exception):
     """Why something can't be done, what would be possible, and an example. Where several things are wrong at once, `all` has one
-    of these for each of them, and `file` is the one to change."""
+    of these for each of them. `file` is the one to change, and `has` what there is to choose from, such as its nodes."""
 
-    def __init__(self, why, valid=(), example="", all=(), file=""):
+    def __init__(self, why, valid=(), example="", all=(), file="", has=None):
         super().__init__(why)
-        self.why, self.valid, self.example, self.all, self.file = why, list(valid), example, list(all), file
+        self.why, self.valid, self.example, self.all, self.file, self.has = why, list(valid), example, list(all), file, has or {}
 
 
 class Look:
@@ -856,9 +856,9 @@ def read_usd(path):
     return out
 
 
-def read(path, folder):
-    """The model in a file. Files that are damaged are refused."""
-    kind = path.suffix.lower()
+def read(path, folder=None):
+    """The model in a file, whose pictures may be anywhere in `folder`, or beside it. Files that are damaged are refused."""
+    kind, folder = path.suffix.lower(), folder or path.parent
     try:
         out = read_gltf(path) if kind in (".glb", ".gltf", ".vrm") else read_usd(path) if kind.startswith(".usd") else read_fbx(path, folder)
     except (KeyError, IndexError, ValueError, TypeError, struct.error, UnicodeDecodeError, RecursionError) as e:

@@ -194,7 +194,7 @@ def refusal(e):
     for r in e.all or [e]:
         example = r.example or ("" if e.all else EXAMPLE)
         failed.append({"why": r.why} | ({"valid": [str(v) for v in r.valid]} if r.valid else {}) | ({"example": example} if example else {}))
-    return {"ok": False, "failed": failed} | ({"file": str(e.file)} if e.file else {})
+    return {"ok": False, "failed": failed} | ({"file": str(e.file)} if e.file else {}) | e.has
 
 
 def main():
