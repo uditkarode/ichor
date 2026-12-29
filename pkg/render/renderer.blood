@@ -147,8 +147,6 @@ priv const HOLE_TESTS: [str; 2] = ["stops_sight", "stops_light"]
 priv const CLEANING: [str; 6] = [
     "gather_light", "limit_light", "soften_first", "soften_a", "soften_b", "join_light"
 ]
-/// Those before and after Open Image Denoise.
-priv const HANDING: [str; 2] = ["give_light", "take_light"]
 /// Those of the light for games.
 priv const LAMPLIGHT: [str; 11] = ["cast_spots", "patch_trace", "patch_resolve", "clear_patches", "trace_lamps", "trace_gloss", "keep_light", "hold_light", "blur_first", "blur_a", "blur_b"]
 priv const LEARNING: [str; 4] = ["recall_light", "learned_soften", "learned_join", "learned_enlarge"]
@@ -678,7 +676,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     // replaces them, reading only the candidates in paths_shared.
     b.buffer("Path", "paths", s.paths[0])
     // Open Image Denoise gets four pictures of 8 bytes per traced pixel
-    // in give_light, after merge_paths has finished with the 32-byte Path.
+    // in shade, after merge_paths has finished with the 32-byte Path.
     // The active cleaner follows the traced size, including on resize.
     let candidates = if set.oidn { s.cleaned } else { s.paths[1] }
     b.buffer("Path", "paths_shared", candidates)
@@ -1229,7 +1227,7 @@ priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, shaders: str, declara
         }
     }
     if !set.own_denoiser { names.append_move([set.shine_step(), "steady_picture"]) }
-    if set.oidn { for k in HANDING { names.push(k.clone()) } }
+    if set.oidn { names.push("take_light") }
     if set.steady { for k in LAMPLIGHT { names.push(k.clone()) } } else { for k in PATH_KERNELS { names.push(k.clone()) } }
     if declaration.starts_with("#define COUNT_RAYS") { names.push("keep_counts") }
     let products = set.learned && multiplies(dev)
@@ -1248,7 +1246,10 @@ priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, shaders: str, declara
         at = end
         told(at.to_f32() / all)
     }
-    let made = ichor.gpu.Gpu.new_ray_pipelines(dev, compiled, looking, HOLE_TESTS, blocks, BLOCK_BYTES)?
+    // Both shade entry points ship in one library. Keep a single step
+    // named shade in timings and only create the pipeline we will use.
+    let entries: Vec<str> = [if set.oidn && k == "shade" { "shade_clean" } else { k.clone() } for k in looking]
+    let made = ichor.gpu.Gpu.new_ray_pipelines(dev, compiled, entries, HOLE_TESTS, blocks, BLOCK_BYTES)?
     for i in 0..looking.len() { out.insert(looking[i].clone(), made[i]) }
     if products {
         let compiled = ichor.gpu.Gpu.compile(dev, shader_source(shaders, "$language/matrices.$language", declaration)?)?
@@ -2076,7 +2077,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     }
     groups.append_move([
         move begins
-        [task("primary", width, height)]
+        [task_with("primary", if r.settings.oidn { 1 } else { 0 }, width, height)]
         move lists
         move lights
     ])
@@ -2142,7 +2143,6 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     if r.noting { r.step(w, "note_input", width, height) }
     if r.settings.learned { r.clean_as_learned(w) } else if r.settings.own_denoiser && steady { r.step(w, "enlarge", r.settings.width, r.settings.height) } else if r.settings.own_denoiser { r.clean(w) } else {
         if r.settings.oidn {
-            r.step(w, "give_light", width, height)
             ichor.gpu.Gpu.clean(w.cmd, r.dev, r.cleaner, r.steps.len())
             r.steps.push("clean")
             r.step(w, "take_light", width, height)

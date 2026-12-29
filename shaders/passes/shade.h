@@ -275,13 +275,17 @@ float3 paths_on_mover(FRAME, uint2 px, Pixel x, float3 light) {
 #define SKIN_ENTRIES 4
 
 // Puts the light of a pixel together: what it gives off, the sun, and the paths.
-KERNEL_HOLES(shade) {
+void shade_pixel(FRAME, HOLES, uint2 px, bool clean) {
     uint at = pixel_index(F, px);
     Pixel x = primary_pixel(F, at);
     float3 image = has_image(F, at) ? tex_read(F.gloss_soft, px).rgb * float3(F.panes[at].weight) : float3(0.0f);
     float3 color = light_given_off(F, px, image), paths = float3(0.0f), direct = float3(0.0f);
     // The share of the sun's light that arrives.
     float given = 0.0f, sunlit = -1.0f;
+    float4 guide = float4(0.0f);
+    float3 albedo = float3(0.0f);
+    bool updated = false;
+    if (clean) guide = tex_read(F.normal, px);
     if (x.t >= 0.0f) {
         uint rng = random_seed(px, F.frame, 62u);
         float3 v = normalize(F.camera_position - float3(x.p)), light;
@@ -357,8 +361,13 @@ KERNEL_HOLES(shade) {
                 }
                 // What a mirror shows is about as bright as the shade, whether the sun is on it or not.
                 float mirror = max(smoothstep(0.45f, 0.2f, pixel_roughness(x)), smoothstep(0.3f, 1.0f, dark)), least = dark * saturate(max3(b.rgb) * 4.0f - 0.3f);
+                b.rgb *= mix(mix(least, 1.0f, r), dark, mirror);
                 tex_write(F.diffuse_out, px, float4(a.rgb, share));
-                tex_write(F.specular_out, px, float4(b.rgb * mix(mix(least, 1.0f, r), dark, mirror), b.a));
+                tex_write(F.specular_out, px, b);
+                if (clean) {
+                    albedo = guide_half(a.rgb, guide.w) + guide_half(b.rgb, guide.w);
+                    updated = true;
+                }
             }
         }
         color += light * unpack_color(F.through[at]).rgb;
@@ -375,5 +384,14 @@ KERNEL_HOLES(shade) {
         tex_write(F.light_new_out, px, float4(finite_or_zero(paths * through / light_color(F, px)), given));
         tex_write(F.sun_new_out, px, float4(finite_or_zero(max(direct, float3(0.0f)) * through), 1.0f));
     }
-    tex_write(F.color_out, px, float4(color, 1.0f));
+    if (clean) {
+        // merge_paths has consumed all the candidates in this buffer.
+        if (!updated) albedo = tex_read(F.diffuse, px).rgb + tex_read(F.specular, px).rgb;
+        put_light(F, F.size, px, guide_half(color, guide.w));
+        put_cleaned(F, F.size, px, 1u, saturate(albedo));
+        put_cleaned(F, F.size, px, 2u, guide.xyz);
+    } else tex_write(F.color_out, px, float4(color, 1.0f));
 }
+
+KERNEL_HOLES(shade) { shade_pixel(F, holes, px, false); }
+KERNEL_HOLES(shade_clean) { shade_pixel(F, holes, px, true); }

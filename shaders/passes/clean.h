@@ -12,11 +12,19 @@ float3 clean_light(FRAME, float2 size, uint2 px) {
     return finite_or_zero(float3(unpack_half2(F.cleaned[at]), unpack_half2(F.cleaned[at + 1u]).x) / F.state[0].exposure);
 }
 
-KERNEL(give_light) {
-    put_light(F, F.size, px, tex_read(F.color, px).rgb);
-    put_cleaned(F, F.size, px, 1u, saturate(tex_read(F.diffuse, px).rgb + tex_read(F.specular, px).rgb));
-    put_cleaned(F, F.size, px, 2u, tex_read(F.normal, px).xyz);
+// Match the RGBA16F images that shade used to hand to a second pass.
+// Storage can round to nearest or truncate. Normal.w goes through the
+// same conversion in primary and is unused by the cleaner.
+float truncate_half(float x) {
+    // Below the smallest normal half, steps have a fixed width of 2^-24.
+    if (abs(x) < 1.0f / 16384.0f) return trunc(x * 16777216.0f) / 16777216.0f;
+    return asfloat(asuint(clamp(x, -65504.0f, 65504.0f)) & 0xffffe000u);
 }
+float3 guide_half(float3 c, float probe) {
+    if (probe > 1.0f) return float3(unpack_half2(pack_half2(c.xy)), unpack_half2(pack_half2(c.zz)).x);
+    return float3(truncate_half(c.x), truncate_half(c.y), truncate_half(c.z));
+}
+
 // Fog has no noise, so it comes on top after that.
 KERNEL(take_light) {
     float4 fog = overlay_at(F, px);

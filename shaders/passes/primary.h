@@ -357,7 +357,9 @@ KERNEL_HOLES(primary) {
     tex_write(F.base_out, px, float4(base, 1.0f));
     tex_write(F.depth_out, px, float4(depth));
     tex_write(F.motion_out, px, float4(before - now, 0.0f, 0.0f));
-    tex_write(F.normal_out, px, float4(n, 0.0f));
+    // With Open Image Denoise (push.a) the spare channel tells shade_clean
+    // how this device rounds half floats. This is 3/4 of a step above one.
+    tex_write(F.normal_out, px, float4(n, push.a != 0u ? 1.0f + 3.0f / 4096.0f : 0.0f));
     // MetalFX leaves blotches on surfaces whose roughness is close to one.
     tex_write(F.roughness_out, px, float4(F.denoiser == DENOISER_METALFX && found ? min(roughness, 0.5f) : roughness));
     if (F.denoiser == DENOISER_METALFX) tex_write(F.settled_out, px, float4(settled));
