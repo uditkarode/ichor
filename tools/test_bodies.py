@@ -217,7 +217,7 @@ class Bodies(Case):
         self.refused(lambda: self.check(said=SAID | {"bones": SAID["bones"] | {"rightHand": "Bone.leftHand"}}), "can't be leftHand and rightHand at once")
         self.assertIn("woman", self.refused(lambda: self.check(said=SAID | {"person": "boy"}), 'person is "boy"')["failed"][0]["valid"])
         self.refused(lambda: self.check(said=SAID | {"hight": 2}), 'no field "hight"')
-        for entry, words in (({"is": "flesh"}, 'is "flesh"'), ({"is": "cloth", "fabric": "tin"}, 'fabric is "tin"'), ({"is": "skin", "fabric": "wool"}, "has a fabric"), ({"is": "skin", "color": "red"}, 'no field "color"'), ({"is": "skin", "runs": "u"}, "has runs")):
+        for entry, words in (({"is": "flesh"}, 'is "flesh"'), ({"is": "cloth", "fabric": "tin"}, 'fabric is "tin"'), ({"is": "skin", "fabric": "wool"}, "has a fabric"), ({"is": "skin", "color": "red"}, 'no field "color"'), ({"is": "skin", "runs": "u"}, "has runs"), ({"is": "lashes", "runs": "u"}, "has runs"), ({"is": "hair", "runs": "up"}, 'runs is "up"')):
             self.refused(lambda e=entry: self.check(said=SAID | {"materials": SAID["materials"] | {"skin": e}}), words)
         self.refused(lambda: self.check(said=SAID | {"materials": SAID["materials"] | {"hair": {"is": "hair"}}}), 'materials has "hair"')
         self.refused(lambda: self.check(said=SAID | {"face": SAID["face"] | {"aa": "open"}}), 'face.aa is "open"', "no blend shape")

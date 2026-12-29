@@ -260,7 +260,7 @@ class Reader:
             self.refuse(f"{at}.fabric is {json.dumps(fabric)}", FABRICS)
         else:
             out.fabric = fabric
-        if runs and word not in ("hair", "lashes"):
+        if runs and word != "hair":
             self.refuse(f"{at} has runs, which is the way that hair runs along its texture")
         elif runs and runs not in RUNS:
             self.refuse(f"{at}.runs is {json.dumps(runs)}. It is the way that the hair runs along its texture", RUNS)
