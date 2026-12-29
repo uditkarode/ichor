@@ -290,7 +290,10 @@ void shade_pixel(FRAME, HOLES, uint2 px, bool clean) {
     float4 guide = float4(0.0f);
     float3 albedo = float3(0.0f);
     bool updated = false;
-    if (clean) guide = tex_read(F.normal, px);
+    if (clean) {
+        guide = tex_read(F.normal, px);
+        if (F.packed_guides != 0u) guide.w = tex_read(F.specular_distance, uint2(0u)).x;
+    }
     if (x.t >= 0.0f) {
         uint rng = random_seed(px, F.frame, 62u);
         float3 v = normalize(F.camera_position - float3(x.p)), light;

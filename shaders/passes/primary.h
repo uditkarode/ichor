@@ -355,7 +355,7 @@ KERNEL_HOLES(primary) {
     // Round up to a power of two, saturating for sky (negative t). See sum_fog.
     uint far_power = clamp((asuint(x.t) >> 23) + 1u, FOG_FIRST_POWER, FOG_FIRST_POWER + FOG_POWER_MASK);
     F.through[at] = pack_color(through, 0.0f) | image | lift | ((far_power - FOG_FIRST_POWER) << 24);
-    tex_write(F.specular_distance_out, px, float4(0.0f));
+    if (F.packed_guides == 0u) tex_write(F.specular_distance_out, px, float4(0.0f));
     if (F.denoiser != DENOISER_OWN) {
         // Two in alpha marks a lamp.
         tex_write(F.shine_out, px, float4(lamp, max3(lamp) > 0.0f ? 2.0f : 0.0f));
@@ -376,14 +376,20 @@ KERNEL_HOLES(primary) {
     tex_write(F.base_out, px, float4(base, 1.0f));
     tex_write(F.depth_out, px, float4(depth));
     tex_write(F.motion_out, px, float4(before - now, 0.0f, 0.0f));
-    // With Open Image Denoise (push.a) the spare channel tells shade_clean
-    // how this device rounds half floats. This is 3/4 of a step above one.
-    tex_write(F.normal_out, px, float4(n, push.a != 0u ? 1.0f + 3.0f / 4096.0f : 0.0f));
-    // MetalFX leaves blotches on surfaces whose roughness is close to one.
-    tex_write(F.roughness_out, px, float4(F.denoiser == DENOISER_METALFX && found ? min(roughness, 0.5f) : roughness));
+    // DLSS Super Resolution leaves the alpha channels free. A normal
+    // has a half for the hit distance, specular a byte for roughness.
+    float probe = push.a != 0u ? 1.0f + 3.0f / 4096.0f : 0.0f;
+    tex_write(F.normal_out, px, float4(n, F.packed_guides != 0u ? 0.0f : probe));
+    if (F.packed_guides != 0u) {
+        // Tell shade_clean how RGBA16F rounds 3/4 of a step above one.
+        if (push.a != 0u && all(px == 0u)) tex_write(F.specular_distance_out, px, float4(probe));
+    } else {
+        // MetalFX leaves blotches on surfaces whose roughness is close to one.
+        tex_write(F.roughness_out, px, float4(F.denoiser == DENOISER_METALFX && found ? min(roughness, 0.5f) : roughness));
+    }
     if (F.denoiser == DENOISER_METALFX) tex_write(F.settled_out, px, float4(settled));
     tex_write(F.diffuse_out, px, float4(diffuse * through, 1.0f));
-    tex_write(F.specular_out, px, float4(specular * through, 1.0f));
+    tex_write(F.specular_out, px, float4(specular * through, F.packed_guides != 0u ? roughness : 1.0f));
 }
 
 // Where the last frame showed the place that a mirror shows now, relative to where it is now. `q` and `q_before` are the
@@ -551,7 +557,11 @@ KERNEL_LINE_HOLES(reflect_panes) {
         if (lamp.a == 0.0f) tex_write(F.shine_motion_out, to, float4(motion, 0.0f, 0.0f));
         if (image) return;
     } else light += lamps;
-    if (first && (w.tag & PANE_SURFACE) != 0u) tex_write(F.specular_distance_out, to, float4(sky ? 60000.0f : h.t));
+    if (first && (w.tag & PANE_SURFACE) != 0u) {
+        float reach = sky ? 60000.0f : h.t;
+        if (F.packed_guides != 0u) tex_write(F.normal_out, to, float4(tex_read(F.normal, to).xyz, reach));
+        else tex_write(F.specular_distance_out, to, float4(reach));
+    }
     tex_write(F.base_both, to, tex_read(F.base_both, to) + float4(light, 0.0f));
 }
 
@@ -571,5 +581,6 @@ KERNEL_LINE_HOLES(look_through_glass) {
     GlassView v = look_along(F, holes, camera_ray(F, to), h, MASK_SEEN, 0.0f, random(group) < 0.03f, rng);
     tex_write(F.base_out, to, float4(v.light, 1.0f));
     tex_write(F.diffuse_out, to, float4(v.diffuse, 1.0f));
-    tex_write(F.specular_out, to, float4(v.specular, 1.0f));
+    // Solid glass has zero roughness in primary.
+    tex_write(F.specular_out, to, float4(v.specular, F.packed_guides != 0u ? 0.0f : 1.0f));
 }

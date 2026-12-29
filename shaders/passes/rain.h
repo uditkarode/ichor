@@ -279,7 +279,7 @@ float water_share(float roughness) { return smoothstep(0.4f, 0.25f, roughness); 
 #define RING_TURNS 0.05f
 #define RING_CONTRAST 0.07f
 KERNEL(draw_rings) {
-    float water = water_share(tex_read(F.roughness, px).x), z = F.near / max(tex_read(F.depth, px).x, 1e-6f);
+    float water = water_share(roughness_at(F, px)), z = F.near / max(tex_read(F.depth, px).x, 1e-6f);
     // The size of a pixel on the water, across the view and along it. Waves finer than that are part of the roughness of the
     // ground.
     float wide = z * 2.0f * length(F.camera_up) / F.size_out.y;
@@ -329,7 +329,7 @@ KERNEL(draw_rings) {
                 float2 here = on / F.size_out, away_ = rain_on_picture(F, F.camera_position + other).xy / F.size_out - here, there = here + away_ * min(1.0f, RING_TURNS / max(length(away_), 1e-5f));
                 float inside = min(min(there.x, there.y), min(1.0f - there.x, 1.0f - there.y));
                 if (dot(slope, slope) < 4e-6f || inside <= 0.0f) continue;
-                float seen = smoothstep(0.0f, 0.06f, inside) * water_share(tex_read(F.roughness, uint2(there * F.size)).x);
+                float seen = smoothstep(0.0f, 0.06f, inside) * water_share(roughness_at(F, uint2(there * F.size)));
                 change += (rain_code(tex_clamp(F.bloom_levels[2].t, there).rgb * k) - rain_code(tex_clamp(F.bloom_levels[2].t, here).rgb * k)) * seen;
             }
             uint sum = pack_rain(clamp(change * 0.25f, float3(-RING_CONTRAST), float3(RING_CONTRAST)) * (water * clear), random(rng));
