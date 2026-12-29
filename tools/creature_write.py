@@ -1,7 +1,7 @@
 """Writes an animal or another creature as a figure of a game: its skin, its bones and its clips in one glTF file, and creature.json
 with what pkg/people/creature.blood and the scripts have to know about its body."""
 import json
-import re
+import math
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -9,10 +9,9 @@ from scipy.spatial.transform import Rotation
 
 import figure_look
 import figure_sheet
-from creature import GAITS, rigid
+from creature import moved, rigid
+from creature_file import GAITS
 from figure_look import Group
-
-FUR = re.compile(r"fur|hair|mane|coat|wolf|fox|dog|cat|bear", re.IGNORECASE)
 
 
 class Bones:
@@ -46,7 +45,7 @@ class Track:
 
     def __init__(self, own, movement):
         parents = own.tree.parents
-        self.name, self.seconds, self.speed = movement.label, movement.seconds, movement.speed
+        self.name, self.seconds, self.extras = movement.label, movement.seconds, {"does": movement.does, "speed": movement.speed, "loops": movement.loops}
         at = movement.at
         self.local = np.stack([at[:, i] if p < 0 else np.linalg.inv(at[:, p]) @ at[:, i] for i, p in enumerate(parents)], 1)
 
@@ -68,73 +67,95 @@ class Track:
             place = self.local[:, i, :3, 3]
             if np.abs(place - fitted.beside[i]).max() > 0.0005 * fitted.body.height:
                 add(i, "translation", place, "VEC3")
-        g.g.setdefault("animations", []).append({"name": self.name, "samplers": samplers, "channels": channels, "extras": {"speed": self.speed}})
+        g.g.setdefault("animations", []).append({"name": self.name, "samplers": samplers, "channels": channels, "extras": self.extras})
 
 
-def groups_of(fitted, fur):
-    """The skin in parts of one material each. Those that are fur are lit as hair is."""
-    b, out = fitted.body, []
+def painted(b, tris, color):
+    """A picture with a block for each color that triangles without a picture have, and where each triangle is in it."""
+    own = np.repeat(np.array(color[:3], float)[None], len(tris), 0) * (b.color[tris].mean(1)[:, :3] if b.colored else 1.0)
+    colors, which = np.unique(np.round(np.clip(own, 0, 1) ** (1 / 2.2) * 255).astype(np.uint8), axis=0, return_inverse=True)
+    which = which.ravel()
+    wide = 2 ** math.ceil(math.log2(max(math.sqrt(len(colors)), 1)))
+    blocks = np.resize(colors, (wide * wide, 3)).reshape(wide, wide, 3)
+    uv = np.stack([(which % wide + 0.5) / wide, (which // wide + 0.5) / wide], 1)
+    return Image.fromarray(np.repeat(np.repeat(blocks, 8, 0), 8, 1)), np.repeat(uv[:, None], 3, 1)
+
+
+def group_of(b, tris, look, word):
+    """The triangles of one material as a material of the figure. `word` is what the file of the animal says that it is."""
+    g = Group(word, tris, b.uv[tris], look)
+    if look is None or look.base is None:
+        img, g.uv = painted(b, tris, look.color if look else [1, 1, 1])
+    else:
+        img = figure_look.colored(look)
+    g.base = img.convert("RGB")
+    if look is None:
+        return g
+    g.two_sided = look.two_sided
+    if look.alpha != "OPAQUE" and "A" in img.getbands() and (np.asarray(img.getchannel("A")) < 128).any():
+        # Fur and feathers are never glass, so what can't be seen of them is a hole.
+        g.base, g.alpha = figure_look.filled(img), look.alpha if word == "thing" else "MASK"
+    if look.normal is not None and word not in ("eyes", "hair"):
+        g.normal = figure_look.power(look.normal.convert("RGB"))
+    # Exporters leave out what is no metal, and glTF takes that for metal, so only things are believed.
+    metal = look.metallic if word == "thing" else 0.0
+    g.metallic, g.roughness = metal, look.roughness
+    if look.rough is not None or (look.metal is not None and metal):
+        shape = look.rough or look.metal
+        channel = lambda img, much: Image.new("L", shape.size, 255) if img is None or not much else img.convert("L").resize(shape.size)
+        g.metal_rough = figure_look.power(Image.merge("RGB", (Image.new("L", shape.size), channel(look.rough, 1), channel(look.metal, metal))))
+    if word in ("eyes", "thing") and max(look.glow) > 0:
+        g.emissive = figure_look.power(look.emissive.convert("RGB"), 1024) if look.emissive is not None else Image.new("RGB", (4, 4), (255, 255, 255))
+        g.glow = [float(x) for x in look.glow]
+    return g
+
+
+def groups_of(own):
+    b, out = own.body, []
     for k in np.unique(b.look):
         look = b.looks[k] if k >= 0 else None
-        tris = b.tris[b.look == k]
-        if look is None or look.base is None:
-            out += figure_look.plain_groups(fitted, [(look, tris)], None)
-            for g in out[-1:]:
-                g.layer = ""
-            continue
-        name = look.name
-        layer = "eyes" if re.search(figure_look.EYES, name.lower()) else "hair" if fur and FUR.search(name) else ""
-        g = Group(layer, tris, b.uv[tris], look)
-        figure_look.finish(fitted, g, None)
-        if layer == "" and g.gloss is not None:
-            # Hide and feathers have the roughness that their file gives them.
-            g.gloss, g.layer = None, ""
-            g.roughness = float(np.clip(look.roughness, 0.45, 1.0))
-        out.append(g)
+        out.append(group_of(b, b.tris[b.look == k], look, own.words[k]))
     return out
 
 
-def facts(own, kind):
-    """What the engine and the scripts know about a body."""
+def spot(own, told):
+    """The middle of some bones, or a place of the file, on the creature."""
+    return own.rest[[own.tree.slot[n] for n in told], :3, 3].mean(0) if isinstance(told, list) else moved(own.to, told)
+
+
+def facts(own):
+    """What the engine and the scripts know about a body, as `CreatureFacts` in pkg/people/creature.blood reads it."""
     at = own.rest[:, :3, 3]
-    head = np.isin(own.main, np.flatnonzero(own.tree.below(own.head)))
-    face = own.pos[head] if head.any() else at[[own.head]]
-    long = np.ptp(face[:, 2])
-    snout = face[face[:, 2] >= face[:, 2].max() - 0.2 * long]
-    mouth = np.array([0.0, np.percentile(snout[:, 1], 30), snout[:, 2].max() - 0.12 * long])
-    names = own.tree.names
-    eyes = [i for i, n in enumerate(names) if re.search(r"eye|\baug", n, re.IGNORECASE) and not re.search(r"lid|brow|braun", n, re.IGNORECASE)]
-    eye = at[eyes].mean(0) if eyes else np.array([0.0, np.percentile(face[:, 1], 70), np.percentile(face[:, 2], 60)])
+    eyes, mouth = spot(own, own.told.eyes), spot(own, own.told.mouth)
     trunk = np.isin(own.main, [*own.spine, own.hips, own.chest])
-    wide = float(np.ptp(own.pos[trunk, 0])) if trunk.any() else float(np.ptp(own.pos[:, 0]))
-    back = np.linalg.inv(own.rest[own.head])
+    on_head = lambda p: [float(x) for x in own.rest[own.head][:3, :3].T @ (p - at[own.head])]
     return {
-        "kind": kind, "height": own.height, "shoulder": own.shoulder, "long": float(np.ptp(own.pos[:, 2])), "wide": wide,
+        "height": own.height, "shoulder": own.shoulder, "long": float(np.ptp(own.pos[:, 2])), "wide": float(np.ptp(own.pos[trunk, 0])),
         "reach": float(mouth[2] - at[[own.hips, own.chest], 2].mean()),
-        "eyes": [float(x) for x in (back[:3, :3] @ (eye - at[own.head]))], "eye_height": float(eye[1]), "mouth": [float(x) for x in back[:3, :3] @ (mouth - at[own.head])],
-        "hips": own.hips, "chest": own.chest, "spine": own.spine, "neck": own.neck, "head": own.head, "jaw": own.jaw, "tail": own.tail,
-        "legs": [{"bones": leg.bones, "bend": leg.bend or [], "sole": [float(x) for x in leg.sole]} for leg in own.legs],
-        "wings": len(own.wings) > 1,
-        "clips": [{"name": m.label, "does": m.role, "seconds": m.seconds, "speed": m.speed, "lead": m.lead, "loops": m.loops} for m in own.clips],
+        "eyes": on_head(eyes), "eye_height": float(eyes[1]), "mouth": on_head(mouth), "hips_height": float(at[own.hips, 1]),
+        "hips": own.hips, "chest": own.chest, "spine": own.spine, "neck": own.neck, "head": own.head, "jaw": own.jaw, "tail": own.tail, "wings": bool(own.wings),
+        "legs": [{"front": leg.front, "bones": leg.bones, "bend": leg.joints or [], "ahead": leg.ahead, "sole": [float(x) for x in leg.sole]} for leg in own.legs],
+        "speeds": own.told.speeds,
+        "clips": [{"name": m.label, "does": m.does, "seconds": m.seconds, "speed": m.speed, "lead": m.lead(), "loops": m.loops, "eyes": m.eyes(np.array(on_head(eyes))), "contacts": m.contacts()} for m in own.clips],
     }
 
 
-def write(own, to, name, kind, fur):
+def write(own, to, name):
     fitted = Beast(own)
-    groups = groups_of(fitted, fur)
-    counts = figure_look.save(fitted, groups, to, name, [Track(own, m) for m in own.clips])
-    (to / "creature.json").write_text(json.dumps(facts(own, kind), default=lambda x: x.item()) + "\n")
+    about = {"about": own.told.about, "source": own.told.source, "license": own.told.license}
+    counts = figure_look.save(fitted, groups_of(own), to, name, [Track(own, m) for m in own.clips], about)
+    (to / "creature.json").write_text(json.dumps(facts(own), default=lambda x: x.item()) + "\n")
     return fitted, counts
 
 
 def sheet(own, fitted, path):
-    """Draws a moment of each clip from the side, and of those that walk three moments, with the soles that touch the ground."""
+    """Draws a moment of each clip from the side, and of those that walk three moments, with the soles that touch the ground. How it
+    stands comes first, with its eyes in red and its mouth in blue."""
     shown = [("rest", own.rest)]
     for m in own.clips:
         n = len(m.at)
-        for k in ((0, n // 3, 2 * n // 3) if m.role in GAITS else (n // 2,)):
+        for k in ((0, n // 3, 2 * n // 3) if m.does in GAITS else (n // 2,)):
             shown.append((f"{m.label} {k / max(n - 1, 1) * m.seconds:.2f}", m.at[k]))
-    shown = shown[:24]
     wide, high, row = 380, 300, 6
     rows = (len(shown) + row - 1) // row
     out = Image.new("RGB", (wide * min(row, len(shown)), high * rows), (236, 236, 236))
@@ -152,5 +173,9 @@ def sheet(own, fitted, path):
         out.paste(Image.fromarray(a.reshape(high, 2, wide, 2, 3).mean((1, 3)).astype(np.uint8)), (x, y))
         pen.line([(x + 6, y + high - 30), (x + wide - 6, y + high - 30)], fill=(120, 120, 120))
         pen.text((x + 8, y + high - 24), label, fill=(40, 40, 40), font=font)
+        if i == 0:
+            for told, color in ((own.told.eyes, (220, 30, 30)), (own.told.mouth, (30, 70, 230))):
+                _, up, ahead = spot(own, told)
+                pen.circle((x + (wide + ahead * scale) / 2, y + (high * 2 - 60 - up * scale) / 2), 3, fill=color)
     path.parent.mkdir(parents=True, exist_ok=True)
     out.save(path)

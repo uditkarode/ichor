@@ -294,9 +294,9 @@ def facts(fitted, told):
     }  # fmt: skip
 
 
-def save(fitted, groups, to, name, clips=(), facts=None, about=None):
-    """Writes the skin and the bones of a figure, and clips of its own. `facts` is what the skin says about the body beside its sizes, and
-    `about` what the file says about where it is from. Returns how many triangles it has at each distance."""
+def save(fitted, groups, to, name, clips=(), about=None, facts=None):
+    """Writes the skin and the bones of a figure, and clips of its own. `about` is what the file says about where it is from, and
+    `facts` what the skin says about the body beside its sizes. Returns how many triangles it has at each distance."""
     std = fitted.std
     to.mkdir(parents=True, exist_ok=True)
     levels = levels_of(fitted, groups)
