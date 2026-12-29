@@ -70,7 +70,7 @@ KERNEL(cache_trace) {
 
 void clear_sums(FRAME, uint at) {
     CellSum s;
-    s.r = s.g = s.b = s.sr = s.sg = s.sb = s.count = s.changed = 0u;
+    s.r = s.g = s.b = s.dr = s.dg = s.db = s.count = s.changed = 0u;
     F.sums[at] = s;
     if (has_apart_tables(F)) {
         CellApartSum a;
@@ -134,7 +134,7 @@ KERNEL_LINE(cache_resolve) {
     have = clamp(uint(float(s.count) / w + 0.5f), min(have, 4u), have);
     float before = luminance(float3(c.light));
     c.light = mix(float3(c.light), float3(float(s.r), float(s.g), float(s.b)) * k, min(w, 1.0f));
-    c.sunless = mix(float3(c.sunless), float3(float(s.sr), float(s.sg), float(s.sb)) * k, min(w, 1.0f));
+    c.sunless = mix(float3(c.sunless), float3(float(s.r - s.dr), float(s.g - s.dg), float(s.b - s.db)) * k, min(w, 1.0f));
     if (now > 0.02f && light_spreads(F)) fell += log2((before + 1e-9f) / (luminance(float3(c.light)) + 1e-9f));
     clear_sums(F, at);
     c.count = have | pack_fell(fell);

@@ -334,7 +334,8 @@ struct Cell {
     packed_float3 light, sunless;
 };
 // `changed` adds up how much of the light of each sample is not as it was, from 0 to 255.
-struct CellSum { uint r, g, b, sr, sg, sb, count, changed; };
+// Total light and the difference from the light without sun.
+struct CellSum { uint r, g, b, dr, dg, db, count, changed; };
 // In steady light only, what comes from lamps that are apart by way of other
 // surfaces, and how many samples that averages. Below one it is out of date.
 struct CellApart { packed_float3 light; float known; };

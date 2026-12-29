@@ -36,19 +36,29 @@ CellPlace cell_place(FRAME, float3 p, float3 n, float3 u) {
 }
 
 // Cells that were given up leave empty places in front of others, so all of a key's places count.
-uint cache_find(FRAME, CellPlace c) {
+uint cache_probe(FRAME, CellPlace c, OUT(uint) vacant) {
+    vacant = CACHE_PROBES;
     for (uint i = 0u; i < CACHE_PROBES; i++) {
         uint at = (c.slot + i) & (F.cache_size - 1u);
-        if (F.cache_keys[at] == c.key) return at;
+        uint key = F.cache_keys[at];
+        if (key == c.key) return at;
+        if (key == 0u) vacant = min(vacant, i);
     }
     return NO_HIT;
 }
+uint cache_find(FRAME, CellPlace c) {
+    uint unused;
+    return cache_probe(F, c, unused);
+}
 uint cache_claim(FRAME, CellPlace c) {
-    uint known = cache_find(F, c);
+    // Only cache_resolve frees cells. Skip the occupied prefix, and
+    // try the first vacancy even if another ray might have got there.
+    uint first;
+    uint known = cache_probe(F, c, first);
     if (known != NO_HIT) return known;
-    for (uint i = 0u; i < CACHE_PROBES; i++) {
-        uint at = (c.slot + i) & (F.cache_size - 1u), key = atomic_get(F.cache_keys[at]);
-        if (key == 0u) key = atomic_claim(F.cache_keys[at], 0u, c.key);
+    for (uint i = first; i < CACHE_PROBES; i++) {
+        uint at = (c.slot + i) & (F.cache_size - 1u);
+        uint key = atomic_claim(F.cache_keys[at], 0u, c.key);
         if (key == 0u || key == c.key) return at;
     }
     return NO_HIT;
@@ -87,17 +97,27 @@ float2 cache_add_changed(FRAME, float3 p, float3 n, float3 all, float3 sunless, 
     // Rounded by chance. Up from one half, light that only goes from cell to cell would stay for ever.
     float up = random(rng);
     uint3 a = uint3(min(all * k, float3(CELL_BRIGHTEST)) * CELL_UNIT + up), s = uint3(min(sunless * k, float3(CELL_BRIGHTEST)) * CELL_UNIT + up);
-    atomic_add(F.sums[at].r, a.x);
-    atomic_add(F.sums[at].g, a.y);
-    atomic_add(F.sums[at].b, a.z);
-    atomic_add(F.sums[at].sr, s.x);
-    atomic_add(F.sums[at].sg, s.y);
-    atomic_add(F.sums[at].sb, s.z);
+    if ((a.x | a.y | a.z) != 0u) {
+        atomic_add(F.sums[at].r, a.x);
+        atomic_add(F.sums[at].g, a.y);
+        atomic_add(F.sums[at].b, a.z);
+    }
+    // Most samples without direct sun round to the same two colors.
+    // Subtract after rounding so unsigned subtraction in cache_resolve
+    // recovers the exact sum, even across wraparound.
+    uint3 d = a - s;
+    if ((d.x | d.y | d.z) != 0u) {
+        atomic_add(F.sums[at].dr, d.x);
+        atomic_add(F.sums[at].dg, d.y);
+        atomic_add(F.sums[at].db, d.z);
+    }
     if (lamps_apart(F)) {
         uint3 o = uint3(min(apart * k, float3(CELL_BRIGHTEST)) * CELL_UNIT + up);
-        atomic_add(F.sums_apart[at].r, o.x);
-        atomic_add(F.sums_apart[at].g, o.y);
-        atomic_add(F.sums_apart[at].b, o.z);
+        if ((o.x | o.y | o.z) != 0u) {
+            atomic_add(F.sums_apart[at].r, o.x);
+            atomic_add(F.sums_apart[at].g, o.y);
+            atomic_add(F.sums_apart[at].b, o.z);
+        }
     }
     atomic_add(F.sums[at].count, 1u);
     if (lamps_changed(F)) changed += light_changed(F, p, n, int((F.cells[at].count >> 16) & 0xffu));
