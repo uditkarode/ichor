@@ -3,6 +3,7 @@ namespace ichor.scene
 
 /// What a material is. Its file says it, with the word `is` in the `extras` of the material, or the game that uses the file.
 @derive(Copy, Eq, Show) pub enum Matter {
+    /// None of the others.
     Plain
     /// Leaves, grass and flowers, which pass light on and move in the wind.
     Leaves
@@ -15,9 +16,19 @@ namespace ichor.scene
     Paint
     /// Walls of stone, brick and plaster.
     Wall
-    /// Streets and pavements.
+    /// Any floor outside that is none of the next three.
     Ground
+    /// Where cars drive.
+    Road
+    /// Where people walk.
+    Sidewalk
+    /// The edge of a sidewalk.
+    Curb
     Glass
+    /// The glass of a window or of a glazed door between a room and the open.
+    Pane
+    /// The leaf of a door between a room and the open.
+    Door
     /// Curtains, some of which have a lit room behind them at night.
     Curtain
     /// Cloth that is stretched out and moves in the wind.
@@ -28,10 +39,15 @@ namespace ichor.scene
     Lamp
 }
 
-const MATTERS: [(str, Matter); 12] = [
-    ("leaves", .Leaves), ("trunk", .Trunk), ("twigs", .Twigs), ("wood", .Wood), ("paint", .Paint), ("wall", .Wall), ("ground", .Ground), ("glass", .Glass), ("curtain", .Curtain), ("awning", .Awning), ("bulbs", .Bulbs), ("lamp", .Lamp),
+const MATTERS: [(str, Matter); 18] = [
+    ("plain", .Plain), ("leaves", .Leaves), ("trunk", .Trunk), ("twigs", .Twigs), ("wood", .Wood), ("paint", .Paint), ("wall", .Wall), ("ground", .Ground), ("road", .Road), ("sidewalk", .Sidewalk), ("curb", .Curb), ("glass", .Glass), ("pane", .Pane), ("door", .Door), ("curtain", .Curtain), ("awning", .Awning), ("bulbs", .Bulbs), ("lamp", .Lamp),
 ]
 
+/// The words for when something shines, and for what its bumps do: see `GMaterialExtras`.
+const SHINES: [str; 4] = ["night", "dims", "runs", "screen"]
+const RELIEFS: [str; 2] = ["shadows", "carved"]
+
+/// What a word says, and `Plain` for none. `Opened.hear` refuses all others.
 fn Matter.read(word: str) -> Matter {
     for m in MATTERS { if m.0 == word { return m.1 } }
     .Plain
@@ -39,31 +55,6 @@ fn Matter.read(word: str) -> Matter {
 
 /// What the file of a material, or the game, says that it is.
 priv fn matter_of(m: GMaterial) -> Matter { if m.extras is .Some(e) { Matter.read(e.is) } else { .Plain } }
-
-/// What a game says about a material of a model file, by its name in the file: what it is, as `Matter.read` takes it, what it
-/// sounds like, and what it is woven or knitted of.
-@derive(std.Json) pub struct Said { pub name: str, pub is: str = "", pub like: str = "", pub fabric: str = "" }
-
-/// Writes into the materials of a file what a game says about them, and refuses fabrics that there are none of.
-priv fn hear(mut g: GFile, path: str, said: [Said]) fails { BadFile } {
-    for x in said {
-        let found = false
-        for m in mut g.materials {
-            if m.name != x.name { continue }
-            found = true
-            let e = m.extras.clone() ?? GMaterialExtras { gloss: .None, strands: .None, fabrics: .None }
-            if x.is != "" { e.is = x.is.clone() }
-            if x.like != "" { e.like = x.like.clone() }
-            if x.fabric != "" {
-                e.fabric = x.fabric.clone()
-                e.fabrics = .None
-            }
-            m.extras = .Some(e)
-        }
-        if !found { fail BadFile { path: path.clone(), why: "it has no material \"${x.name}\". It has ${std.text.join(["\"${m.name}\"" for m in g.materials], ", ")}" } }
-    }
-    for m in g.materials { if m.extras is .Some(e) { if e.fabric != "" && fabric_number(e.fabric) == 0 { fail no_fabric(path, e.fabric) } } }
-}
 
 /// Gray stone and plaster in the color of the limestone that Paris is built of. Photographs of it have about 1.2 times as
 /// much red as blue. What has a color of its own keeps it.

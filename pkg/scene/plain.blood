@@ -130,6 +130,8 @@ struct Corners {
     joints: Vec<f64> = []
     weights: Vec<f32> = []
     colors: Vec<f32> = []
+    pivots: Vec<f32> = []
+    along: Vec<f32> = []
     triangles: Vec<u32> = []
 }
 
@@ -154,7 +156,8 @@ fn Corners.pick(c: Corners, triangles: [u32], apart: bool) -> Corners {
     }
     Corners {
         points: picked(c.points, order, 3), normals: picked(c.normals, order, 3), tangents: picked(c.tangents, order, 4), coords: picked(c.coords, order, 2)
-        joints: picked(c.joints, order, 4), weights: picked(c.weights, order, 4), colors: picked(c.colors, order, 3), triangles: corners
+        joints: picked(c.joints, order, 4), weights: picked(c.weights, order, 4), colors: picked(c.colors, order, 3)
+        pivots: picked(c.pivots, order, 3), along: picked(c.along, order, 3), triangles: corners
     }
 }
 
@@ -179,12 +182,14 @@ fn Opened.keep(mut o: Opened, c: Corners, material: Option<u64>) -> GPrimitive {
     let uv: Option<u64> = if c.coords.len() > 0 { .Some(o.add_floats(c.coords, 2)) } else { .None }
     let joints: Option<u64> = if c.joints.len() > 0 { .Some(o.add_shorts(c.joints, 4)) } else { .None }
     let weights: Option<u64> = if c.weights.len() > 0 { .Some(o.add_floats(c.weights, 4)) } else { .None }
+    let pivot: Option<u64> = if c.pivots.len() > 0 { .Some(o.add_floats(c.pivots, 3)) } else { .None }
+    let along: Option<u64> = if c.along.len() > 0 { .Some(o.add_floats(c.along, 3)) } else { .None }
     let bytes = std.bytes.Bytes.with_capacity(c.triangles.len() * 4)
     for x in c.triangles { bytes.push_u32_le(x) }
     let indices = o.add_buffer(move bytes, COMPONENT_U32, c.triangles.len(), 1)
     o.g.accessors[position].min = []
     o.set_bounds(position)
-    GPrimitive { attributes: GAttributes { position, normal: .Some(normal), tangent, uv, joints, weights }, indices: .Some(indices), material }
+    GPrimitive { attributes: GAttributes { position, normal: .Some(normal), tangent, uv, joints, weights, pivot, along }, indices: .Some(indices), material }
 }
 
 /// Finds the box around some corners. Returns whether they are all somewhere.
@@ -253,7 +258,7 @@ priv fn listed(corners: [u32], mode: u64) -> Vec<u32> {
 }
 
 /// Checks a primitive and returns it in the plain form, as several ones when the colors of its corners need that.
-fn Opened.plain_parts(mut o: Opened, p: GPrimitive, path: str, ours: bool) -> Vec<GPrimitive> fails { BadFile } {
+fn Opened.plain_parts(mut o: Opened, p: GPrimitive, path: str) -> Vec<GPrimitive> fails { BadFile } {
     let position = p.attributes.position
     if !o.has(position, 3) { fail BadFile { path: path.clone(), why: "its corners are not all there" } }
     o.settle(position, 3, false)
@@ -264,6 +269,7 @@ fn Opened.plain_parts(mut o: Opened, p: GPrimitive, path: str, ours: bool) -> Ve
         if !o.has(i, x.1) || o.g.accessors[i].count != count { fail BadFile { path: path.clone(), why: "its normals are not all there" } }
         o.settle(i, x.1, false)
     } }
+    for x in [a.pivot, a.along] { if x is .Some(i) { if !o.has(i, 3) || o.g.accessors[i].count != count { fail BadFile { path: path.clone(), why: "its _PIVOT or _ALONG has to be a VEC3 for each corner" } } } }
     if (p.material ?? 0) >= std.num.max(o.g.materials.len(), 1) { fail BadFile { path: path.clone(), why: "it names a material that it does not have" } }
 
     let shift: Option<GShift> = .None
@@ -298,7 +304,8 @@ fn Opened.plain_parts(mut o: Opened, p: GPrimitive, path: str, ours: bool) -> Ve
         corners = [x.to_u32() for x in o.read(i, 1)]
         if corners.any(|c| c.to_u64() >= count) { fail BadFile { path: path.clone(), why: "its triangles name corners that it does not have" } }
     }
-    let tints = if ours { [] } else { o.tints_of(a.color, count) }
+    let painted = if p.material is .Some(m) && m < o.g.materials.len() { (o.g.materials[m].extras.clone() ?? no_extras()).vertex_colors } else { true }
+    let tints = if painted { o.tints_of(a.color, count) } else { [] }
     if p.mode == 4 && a.normal is .Some(_) && shift is .None && tints.len() == 0 && (p.indices is .None || o.g.accessors[p.indices ?? 0].sparse is .None) && std.num.max(corners.len(), count) >= 3 { return [GPrimitive { attributes: a, ..p.clone() }] }
 
     if p.indices is .None { corners = [i.to_u32() for i in 0..count] }
@@ -310,6 +317,8 @@ fn Opened.plain_parts(mut o: Opened, p: GPrimitive, path: str, ours: bool) -> Ve
     if a.uv is .Some(i) { c.coords = numbers(o.g, o.files, i, 2) }
     if a.joints is .Some(i) { c.joints = o.read(i, 4) }
     if a.weights is .Some(i) { c.weights = floats(o.read(i, 4)) }
+    if a.pivot is .Some(i) { c.pivots = floats(o.read(i, 3)) }
+    if a.along is .Some(i) { c.along = floats(o.read(i, 3)) }
     if shift is .Some(t) {
         shift_all(t, mut c.coords)
         // Pictures that are turned or mirrored have other tangents, which `find_tangents` works out.
@@ -380,11 +389,27 @@ fn Opened.plain_clips(mut o: Opened, path: str) fails { BadFile } {
     o.g.animations = kept
 }
 
+/// Marks the nodes that the file itself doesn't show: those that it says are not visible, and the rougher versions of others. A mesh with
+/// bones finds its rougher versions through its own node.
+fn Opened.hide_nodes(mut o: Opened) {
+    let hidden: Vec<bool> = std.Vec.filled(o.g.nodes.len(), false)
+    for i in 0..o.g.nodes.len() {
+        let .Some(e) = o.g.nodes[i].extensions else { continue }
+        if e.visibility is .Some(v) { if !v.visible { hidden[i] = true } }
+        if e.lod is .Some(l) { for x in l.ids { hidden[x] = true } }
+    }
+    for i in 0..hidden.len() {
+        if !hidden[i] { continue }
+        let e = o.g.nodes[i].extras.clone() ?? GNodeExtras {}
+        e.hidden = true
+        o.g.nodes[i].extras = .Some(e)
+    }
+}
+
 /// Checks a file and brings all of it into the plain form.
 fn Opened.make_plain(mut o: Opened, path: str) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
-    let ours = o.g.asset.generator.starts_with("ichor ")
-    o.g.foreign = !ours
     o.check_nodes(path)?
+    o.hide_nodes()
     if o.g.scenes.len() == 0 {
         let below: Vec<bool> = std.Vec.filled(o.g.nodes.len(), false)
         for n in o.g.nodes { for c in n.children { below[c] = true } }
@@ -396,12 +421,11 @@ fn Opened.make_plain(mut o: Opened, path: str) needs { std.sys.Fs } fails { std.
         if r.index >= o.g.textures.len() || (picture_of(o.g.textures[r.index]) ?? std.u64.MAX) >= o.pictures.len() { fail BadFile { path: path.clone(), why: "it names a picture that it does not have" } }
     } }
     o.plain_clips(path)?
-    if !ours { o.plain_materials() }
+    o.plain_materials(path)?
     for m in 0..o.g.meshes.len() {
         let parts: Vec<GPrimitive> = []
         // Lines and points come before triangles in the list of modes.
-        for p in o.g.meshes[m].primitives.clone() { if p.mode >= 4 && p.mode <= 6 { parts.append_move(o.plain_parts(p, path, ours)?) } }
+        for p in o.g.meshes[m].primitives.clone() { if p.mode >= 4 && p.mode <= 6 { parts.append_move(o.plain_parts(p, path)?) } }
         o.g.meshes[m].primitives = parts
     }
-    if !ours { o.hide_helpers() }
 }

@@ -43,7 +43,7 @@ Stone stone_at(FRAME, uint map, float2 uv, float lod) {
 #define SOOT float3(0.060f, 0.052f, 0.042f)
 
 // The color of a wall at `p`. `below` is the distance down from a ledge, or a large number.
-float3 wall_color(float3 c, float3 p, float3 n, Stone stone, float wide, float below) {
+float3 wall_color(FRAME, float3 c, float3 p, float3 n, Stone stone, float wide, float below) {
     float4 broad = noise4(p * 0.33f), patchy = noise4(p * 1.7f + 11.0f), fine = noise4(p * 9.0f + 5.0f);
     float near_ = shown(0.35f, wide), upright = saturate(1.4f - 2.0f * abs(n.y));
     // Broad changes from ocher to gray, and a shade for each stone.
@@ -59,7 +59,7 @@ float3 wall_color(float3 c, float3 p, float3 n, Stone stone, float wide, float b
     dirt += upright * (0.16f * runs * smoothstep(0.35f, 0.7f, patchy.w) + exp(-below * 2.2f) * (0.14f + 0.55f * runs * column.y * 1.6f));
     // Dust lies on what is level, and rain that hits the street splashes the foot of a wall.
     dirt += 0.30f * saturate(n.y) * (0.6f + 0.8f * patchy.z) + 0.10f * saturate(-n.y);
-    dirt += upright * 0.45f * exp(-max(p.y - 0.2f, 0.0f) / (0.12f + 0.55f * patchy.w * broad.w));
+    dirt += upright * 0.45f * exp(-max(p.y - F.street, 0.0f) / (0.12f + 0.55f * patchy.w * broad.w));
     dirt += 0.30f * stone.joint;
     return mix(c, SOOT, saturate(dirt));
 }

@@ -396,7 +396,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         s.emissive = float3(m.emissive) * lamp_power(F, m.flags);
         if (m.emissive_texture != NO_TEXTURE) s.emissive *= texture_rgb(F, m.emissive_texture, at);
         // Curtains are brighter where a lamp is near behind them.
-        if (m.emissive_texture != NO_TEXTURE && m.emissive_texture == m.base_texture && (m.flags & MATERIAL_LANTERN) != 0u) s.emissive *= exp2(4.0f * (noise4(s.p * float3(1.1f, 0.7f, 1.1f)).x - 0.55f));
+        if ((m.flags & MATERIAL_CURTAIN) != 0u) s.emissive *= exp2(4.0f * (noise4(s.p * float3(1.1f, 0.7f, 1.1f)).x - 0.55f));
         s.emissive *= beam_towards(m.flags, cross(e1, e2), -dir);
         s.light = i.first_light == UNLISTED ? NO_LIGHT : i.first_light + h.primitive;
     }

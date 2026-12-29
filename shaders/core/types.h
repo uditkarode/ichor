@@ -213,6 +213,8 @@ struct LampChanges {
 #define MATERIAL_GROWN 33554432u
 #define MATERIAL_RELIEF 67108864u
 #define MATERIAL_CARVED 134217728u
+#define MATERIAL_ROAD 268435456u
+#define MATERIAL_CURTAIN 536870912u
 #define SIGN_STEPS 8.0f
 // How wide the beam of a lamp is that shines one way: a number from 1 to 15 in these bits, or 0 for one that shines all around.
 #define BEAM_SHIFT 20u

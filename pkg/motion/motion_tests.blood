@@ -57,6 +57,7 @@ priv fn chair_and_ball() -> Motion fails { MotionError } {
     let floor = s.add_box(math.Vec3.new(10.0, 0.5, 10.0), wood)
     s.instances.push(ichor.scene.Instance { mesh: floor, object: s.add_object("floor", false), to_world: math.Transform.from_translation(math.Vec3.new(0.0, -0.5, 0.0)) })
     let chair = s.add_object("chair", true)
+    s.objects[chair.to_u64()].kg = 6.0
     s.instances.push(ichor.scene.Instance { mesh: s.add_box(math.Vec3.new(0.2, 0.23, 0.2), wood), object: chair, to_world: math.Transform.from_translation(math.Vec3.new(0.0, 0.23, 0.0)) })
     s.instances.push(ichor.scene.Instance { mesh: s.add_box(math.Vec3.new(0.2, 0.45, 0.02), wood), object: chair, to_world: math.Transform.from_translation(math.Vec3.new(0.0, 0.45, 0.22)) })
     for side in [-0.24f32, 0.24] { s.instances.push(ichor.scene.Instance { mesh: s.add_box(math.Vec3.new(0.02, 0.35, 0.2), wood), object: chair, to_world: math.Transform.from_translation(math.Vec3.new(side, 0.35, 0.0)) }) }
