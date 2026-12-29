@@ -314,6 +314,8 @@ pub layer Window: ichor.gpu.Screen needs { Sys, Files, Call, std.Unsafe } {
         let s: State = load(dev.raw)
         if !s.has.window { fail ichor.gpu.GpuError { what: "a window needs a Wayland desktop, and there is none here. Use serve" } }
         let p = Pane { t: open_desktop()?, picture_width: desc.shown_width, picture_height: desc.shown_height }
+        let ready = false
+        defer { if !ready { let _ = Call.c1(p.t.calls.disconnect, p.t.display) } }
         let out: Vec<ichor.gpu.Input> = []
         // First comes what the desktop offers, and then what its parts have to say.
         for _ in 0..2 {
@@ -335,8 +337,10 @@ pub layer Window: ichor.gpu.Screen needs { Sys, Files, Call, std.Unsafe } {
         t.ask(p.surface, 6, [])
         for _ in 0..100 { if !p.ready { let _ = p.listen(50) } }
         if !p.ready { fail ichor.gpu.GpuError { what: "the desktop gives the window no place" } }
+        let layer_ = s.open_chain(mut d, dev.raw, t.display, p.surface)?
         p.plugs.room = Sys.allocate(1, PIECE)
-        ichor.gpu.Window { raw: record(p), layer: s.open_chain(mut d, dev.raw, t.display, p.surface)? }
+        ready = true
+        ichor.gpu.Window { raw: record(p), layer: layer_ }
     }
 
     fn input(w: ichor.gpu.Window) -> Vec<ichor.gpu.Input> {
@@ -386,5 +390,6 @@ pub layer Window: ichor.gpu.Screen needs { Sys, Files, Call, std.Unsafe } {
         for x in [p.toplevel, p.frame, p.stretch, p.surface] { p.t.end(x, 0) }
         let _ = Call.c1(p.t.calls.round_trip, p.t.display)
         let _ = Call.c1(p.t.calls.disconnect, p.t.display)
+        Sys.free(w.raw)
     }
 }

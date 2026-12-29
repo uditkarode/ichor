@@ -2,6 +2,10 @@
 // of them meets shines on as a small lamp of its own, a spot. Wherever this light is asked for all spots are added up, so it has no
 // noise and goes along with the lamp at once. Rays only tell which share of it arrives. After Keller 1997, "Instant Radiosity".
 
+// Use the same explicit range when sampling and summing spots. Settings.spots
+// is always positive, including at low quality.
+Spot spot_at(FRAME, uint i) { return F.spots[min(i, F.spot_count - 1u)]; }
+
 // What a spot brings to a white surface over pi if nothing is in the way. `dir` is the way to it, and `facing` how far that looks at it.
 float3 light_of_spot(Spot s, float3 p, float3 n, OUT(float3) dir, OUT(float) facing) {
     dir = float3(s.p) - p;
@@ -23,7 +27,7 @@ SpotsAround spots_around(FRAME, float3 p, float3 n, float u) {
     for (uint i = 0u; i < F.spot_count; i++) {
         float3 dir;
         float facing;
-        float3 light = light_of_spot(F.spots[i], p, n, dir, facing);
+        float3 light = light_of_spot(spot_at(F, i), p, n, dir, facing);
         float bright = luminance(light);
         if (!(bright > 0.0f)) continue;
         o.light += light;
@@ -35,7 +39,7 @@ SpotsAround spots_around(FRAME, float3 p, float3 n, float u) {
 }
 // Whether nothing is between a surface and a spot.
 bool spot_arrives(FRAME, float3 p, float3 n, uint spot) {
-    Spot s = F.spots[spot];
+    Spot s = spot_at(F, spot);
     float3 from_ = offset_origin(p, n), at = float3(s.p), up = float3(s.n);
     float3 to = at + up * (dot(up, from_ - at) > 0.0f ? 0.004f : -0.004f) - from_;
     float far_ = max(length(to), 1e-6f);

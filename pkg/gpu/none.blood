@@ -34,6 +34,7 @@ pub layer NoCard: Gpu {
     fn new_scene_accel(dev: Device, meshes: [Accel], instances: Buffer, most: u32) -> Accel fails { GpuError } { Accel { raw: 1, handle: 1 } }
     fn build_scene(cmd: Cmd, dev: Device, scene: Accel, count: u32, fit: bool, timer: u64) {}
     fn free_accel(dev: Device, a: Accel) {}
+    fn free_completed(dev: Device, scene: Accel, buffers: [Buffer]) {}
 
     fn begin(dev: Device) -> Cmd { DONE }
     fn begin_pass(cmd: Cmd, dev: Device, label: str, timer: u64) -> Pass { Pass { raw: 1 } }

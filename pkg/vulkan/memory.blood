@@ -1,8 +1,8 @@
 /// Buffers and images, and how data gets to them.
 namespace ichor.vulkan
 
-@repr(C) @derive(Copy) priv struct Held { state: u64, buffer: u64, memory: u64, mapped: u64, address: u64, size: u64 }
-@repr(C) @derive(Copy) priv struct Picture { state: u64, image: u64, memory: u64, view_: u64, index: u32, mips: u32, format: u32 }
+@repr(C) @derive(Copy) priv struct Held { state: u64, buffer: u64, memory: u64, mapped: u64, address: u64, size: u64, batch: u64 = 0 }
+@repr(C) @derive(Copy) priv struct Picture { state: u64, image: u64, memory: u64, view_: u64, index: u32, mips: u32, format: u32, batch: u64 }
 
 /// `VkFormat`. No card writes to sRGB images, so those are kept as linear light in half floats.
 priv fn image_format(f: ichor.gpu.Format, storage: bool) -> u32 {
@@ -55,12 +55,20 @@ fn State.buffer(s: State, mut d: Desk, bytes: u64, wanted: [u32], usage: u32) ->
     let buffer: u64 = load(out)
     let requirements = d.room(24, 8)
     let _ = Call.c3(s.calls.buffer_needs, s.device, buffer, requirements)
-    let .Some(memory) = s.allocate(mut d, requirements, wanted) else { fail failed("a buffer of $size bytes", -2) }
-    check(Call.c4(s.calls.bind_buffer, s.device, buffer, memory, 0), "a buffer of $size bytes")?
+    let .Some(memory) = s.allocate(mut d, requirements, wanted) else {
+        let _ = Call.c3(s.calls.delete_buffer, s.device, buffer, 0)
+        fail failed("a buffer of $size bytes", -2)
+    }
+    let result = Call.c4(s.calls.bind_buffer, s.device, buffer, memory, 0)
     let mapped: u64 = 0
-    if wanted[0] & 2 != 0 {
-        check(Call.c6(s.calls.map, s.device, memory, 0, FOREVER, 0, out), "a buffer of $size bytes")?
+    if result == 0 && wanted[0] & 2 != 0 {
+        result = Call.c6(s.calls.map, s.device, memory, 0, FOREVER, 0, out)
         mapped = load(out)
+    }
+    if result < 0 {
+        let _ = Call.c3(s.calls.delete_buffer, s.device, buffer, 0)
+        let _ = Call.c3(s.calls.free, s.device, memory, 0)
+        fail failed("a buffer of $size bytes", result)
     }
     let address = Call.address(s.calls.buffer_address, s.device, d.put(BufferAddressInfo { buffer }))
     Held { state: 0, buffer, memory, mapped, address, size }
@@ -90,22 +98,113 @@ fn State.flush(s: State, mut d: Desk) needs { Sys, Call, std.Unsafe } {
     s.finish(mut d, s.uploader())
     let o: Order = load(s.uploader())
     m.uploading = 0
+    m.batch += 1
     m.staged = 0
+    m.staging_at = 0
     if m.trouble == 0 { m.trouble = o.trouble }
     store(s.moving, m)
 }
 
-/// Room in the staging buffer for so many bytes: where it starts.
-fn State.stage(s: State, mut d: Desk, bytes: u64) -> u64 needs { Sys, Call, std.Unsafe } {
-    assert bytes <= STAGING_BYTES
+/// Replacing a set of pictures used to submit and wait for each new one
+/// before destroying the old one. Only flush a batch that touches the old
+/// resource. Uploads are synchronous, frames and presentations are not.
+fn State.before_free(s: State, batch: u64) needs { Sys, Call, std.Unsafe } {
     let m: Moving = load(s.moving)
-    if m.staged + bytes > STAGING_BYTES {
+    if m.uploading != 0 && m.batch == batch {
+        let d = s.desk()
         s.flush(mut d)
         m = load(s.moving)
     }
+    if m.busy != 0 && Call.c1(s.calls.wait_idle, s.device) == 0 {
+        m.busy = 0
+        store(s.moving, m)
+    }
+}
+
+/// Keep each block until the uploads finish. After a flush the next batch
+/// starts at the first block again and can reuse the others in order.
+@repr(C) @derive(Copy) priv struct UploadBlock {
+    held: Held
+    next: u64 = 0
+    room: u64 = STAGING_EXTRA
+}
+
+/// Small assets grow the batch by doubling. A large image level or mesh can
+/// get all the remaining room at once, up to the same 128 MiB total.
+priv fn next_upload_block(size: u64, wanted: u64, room: u64) -> u64 {
+    let need = std.num.max(size * 2, std.num.min(wanted, room))
+    std.num.min(room, (need + STAGING_BYTES - 1) / STAGING_BYTES * STAGING_BYTES)
+}
+
+test "staging grows on demand within the batch budget" {
+    let mb = 1048576u64
+    assert next_upload_block(STAGING_BYTES, 4, STAGING_EXTRA) == 8 * mb
+    assert next_upload_block(STAGING_BYTES, 13 * mb, STAGING_EXTRA) == 16 * mb
+    assert next_upload_block(STAGING_BYTES, 512 * mb, STAGING_EXTRA) == STAGING_EXTRA
+    assert next_upload_block(32 * mb, 1, 4 * mb) == 4 * mb
+    let room = STAGING_EXTRA
+    let size = STAGING_BYTES
+    while room > 0 {
+        size = next_upload_block(size, 4, room)
+        assert size >= STAGING_BYTES && size <= room
+        room -= size
+    }
+    assert next_upload_block(size, 4, room) == 0
+}
+
+/// The buffer, mapped address, offset and number of whole words or image rows
+/// that fit. A full batch or a failed allocation simply starts a new batch.
+fn State.stage(s: State, mut d: Desk, left: u64, unit: u64) -> (u64, u64, u64, u64) needs { Sys, Call, std.Unsafe } {
+    assert unit > 0 && unit <= STAGING_BYTES
+    let m: Moving = load(s.moving)
+    let current = if m.staging_at == 0 { s.staging } else { m.staging_at }
+    let block: UploadBlock = load(current)
+    if m.staged != 0 && left > (block.held.size - m.staged) / unit {
+        if block.next == 0 && block.room > 0 {
+            let add = next_upload_block(block.held.size, left * unit, block.room)
+            try {
+                let held = s.buffer(mut d, add, [FOR_HOST], BUFFER_USES)?
+                block.next = record(UploadBlock { held, room: block.room - add })
+                store(current, block)
+            } catch {
+                ichor.gpu.GpuError { lost } => {
+                    if lost {
+                        m.trouble = LOST
+                        store(s.moving, m)
+                    }
+                }
+            }
+        }
+        if block.next != 0 {
+            m.staging_at = block.next
+            m.staged = 0
+            block = load(block.next)
+        } else {
+            s.flush(mut d)
+            m = load(s.moving)
+            block = load(s.staging)
+        }
+    }
     let at = m.staged
+    let n = std.num.min(left, (block.held.size - at) / unit)
     // The offset of a copy has to be a multiple of a block's size.
-    m.staged = (at + bytes + 15) / 16 * 16
+    m.staged = (at + n * unit + 15) / 16 * 16
     store(s.moving, m)
-    at
+    (block.held.buffer, block.held.mapped + at, at, n)
+}
+
+/// Flush the last copies before giving back the extra room.
+fn State.finish_uploads(s: State, mut d: Desk) needs { Sys, Call, std.Unsafe } {
+    s.flush(mut d)
+    let first: UploadBlock = load(s.staging)
+    if first.next == 0 { return }
+    let at = first.next
+    first.next = 0
+    store(s.staging, first)
+    while at != 0 {
+        let block: UploadBlock = load(at)
+        s.drop_buffer(block.held)
+        Sys.free(at)
+        at = block.next
+    }
 }

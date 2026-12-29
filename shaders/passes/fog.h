@@ -26,7 +26,7 @@ float fog_place(FRAME, float t) { return log2(1.0f + 0.5f * t) / log2(1.0f + 0.5
 float fog_distance_of(FRAME, float place) { return 2.0f * (exp2(place * log2(1.0f + 0.5f * FOG_REACH)) - 1.0f); }
 // What the cells had at `p` a frame ago.
 float4 fog_before(FRAME, float3 p) {
-    if (F.relight != 0u || F.reset != 0u) return float4(0.0f);
+    if (F.fog_known == 0u || F.relight != 0u || F.reset != 0u) return float4(0.0f);
     float3 was = float3(place_before(F, float4(p, 1.0f)), fog_place(F, length(p - F.camera_position_before)));
     return all(was > 0.0f) && all(was < 1.0f) ? volume_clamp(F.fog_air_before, was) : float4(0.0f);
 }
@@ -55,31 +55,70 @@ KERNEL(find_fog) {
     atomic_add(F.fog_sums[i].count, 1u);
 }
 
+// Group the traced pixels by the column containing each pixel center. Every
+// pixel belongs to one column, even for pictures smaller than the grid.
+uint fog_end(FRAME, uint2 column) {
+    uint2 size = uint2(F.size), grid = uint2(FOG_ACROSS, FOG_HIGH);
+    uint2 begin = (column * size + grid / 2u) / grid;
+    uint2 end = ((column + 1u) * size + grid / 2u) / grid;
+    uint far_power = 0u;
+    for (uint y = begin.y; y < end.y; y++) {
+        for (uint x = begin.x; x < end.x; x++) far_power = max(far_power, (F.through[y * size.x + x] >> 24) & 63u);
+    }
+    return far_power + FOG_FIRST_POWER;
+}
+
 // Adds the samples of a frame to what the cells had. The fourth number says how much is known about a cell, and the others are
 // scaled by it, so that reads between cells pass over the empty ones.
 KERNEL(keep_fog) {
-    uint3 cell = uint3(px.x, px.y % uint(FOG_HIGH), px.y / uint(FOG_HIGH));
-    float3 size = float3(FOG_ACROSS, FOG_HIGH, FOG_DEEP), middle = (float3(cell) + 0.5f) / size;
-    float4 air = fog_before(F, F.camera_position + camera_direction(F, middle.xy * size.xy, size.xy) * fog_distance_of(F, middle.z));
-    uint i = fog_index(cell);
-    FogSum s = F.fog_sums[i];
-    if (s.count > 0u) {
-        float k = 1.0f / (FOG_MEMORY * FOG_UNIT * max(F.state[0].exposure, 1e-9f));
-        air += float4(float3(float(s.r), float(s.g), float(s.b)) * k, float(s.count) / FOG_MEMORY);
-        s.r = s.g = s.b = s.count = 0u;
-        F.fog_sums[i] = s;
+    // A short run of cells shares the camera ray and exposure. Adjacent
+    // threads still read adjacent columns at the same depth.
+    uint2 column = uint2(px.x, px.y % uint(FOG_HIGH));
+    uint first = (px.y / uint(FOG_HIGH)) * push.a;
+    if (first == 0u && F.fog != 0.0f) F.fog_ends[fog_index(uint3(column, 0))] = fog_end(F, column);
+    float2 size = float2(FOG_ACROSS, FOG_HIGH), middle = (float2(column) + 0.5f) / size;
+    float3 dir = camera_direction(F, middle * size, size);
+    float unit_ = 1.0f / (FOG_MEMORY * FOG_UNIT * max(F.state[0].exposure, 1e-9f));
+    float limit = F.changes[0].moving > 0u ? FOG_MEMORY_MOVING / FOG_MEMORY : 1.0f;
+    for (uint z = first; z < first + push.a; z++) {
+        uint3 cell = uint3(column, z);
+        float place = (float(z) + 0.5f) / float(FOG_DEEP);
+        float4 air = fog_before(F, F.camera_position + dir * fog_distance_of(F, place));
+        uint i = fog_index(cell);
+        FogSum s = F.fog_sums[i];
+        if (s.count > 0u) {
+            air += float4(float3(float(s.r), float(s.g), float(s.b)) * unit_, float(s.count) / FOG_MEMORY);
+            s.r = s.g = s.b = s.count = 0u;
+            F.fog_sums[i] = s;
+        }
+        air *= min(limit / max(air.a, 1e-6f), 1.0f);
+        volume_write(F.fog_air_out, cell, float4(min(air.rgb, float3(60000.0f)), air.a));
     }
-    air *= min((F.changes[0].moving > 0u ? FOG_MEMORY_MOVING / FOG_MEMORY : 1.0f) / max(air.a, 1e-6f), 1.0f);
-    volume_write(F.fog_air_out, cell, float4(min(air.rgb, float3(60000.0f)), air.a));
 }
 
-// The mean color of all fog from the camera to the far end of each cell of a column.
+// The trilinear read in cover_fog also reaches into adjacent columns. Include
+// the farthest surface in all nine, plus the upper depth tap and a rounding
+// margin. Only the integrated volume is shortened, never the history.
+uint fog_layers(FRAME, uint2 column) {
+    uint far_power = 0u;
+    for (int j = -1; j <= 1; j++) {
+        for (int i = -1; i <= 1; i++) {
+            int2 q = clamp(int2(column) + int2(i, j), int2(0), int2(FOG_ACROSS - 1, FOG_HIGH - 1));
+            far_power = max(far_power, F.fog_ends[uint(q.x + q.y * FOG_ACROSS)]);
+        }
+    }
+    if (far_power > (asuint(FOG_REACH) >> 23)) return uint(FOG_DEEP);
+    return min(uint(fog_place(F, asfloat(far_power << 23)) * float(FOG_DEEP)) + 2u, uint(FOG_DEEP));
+}
+
+// The mean color of all fog from the camera to the far end of each visible cell of a column.
 KERNEL(sum_fog) {
     float3 size = float3(FOG_ACROSS, FOG_HIGH, FOG_DEEP), sum = float3(0.0f), mean = float3(0.0f);
     float2 middle = (float2(px) + 0.5f) / size.xy;
     float3 d = camera_direction(F, float2(px) + 0.5f, size.xy);
     float passed = 1.0f, weight = 0.0f;
-    for (uint k = 0u; k < uint(FOG_DEEP); k++) {
+    uint layers = fog_layers(F, px);
+    for (uint k = 0u; k < layers; k++) {
         float4 c = float4(0.0f);
         for (uint i = 0u; i < 4u; i++) c += volume_clamp(F.fog_air, float3(middle + (float2(float(i & 1u), float(i >> 1)) - 0.5f) / size.xy, (float(k) + 0.5f) / size.z));
         float passes = exp(-fog_ray(F, F.camera_position, d, fog_distance_of(F, float(k + 1u) / size.z)).depth), here = passed - passes;
@@ -96,6 +135,7 @@ KERNEL(sum_fog) {
 
 // Lays the fog over the picture: its light, and how much it hides.
 KERNEL(cover_fog) {
+    if (F.fog == 0.0f) { tex_write(F.overlay_out, px, float4(0.0f)); return; }
     float t = fog_far(F, px);
     float hides = 1.0f - exp(-fog_ray(F, F.camera_position, camera_direction(F, float2(px) + 0.5f + F.jitter, F.size), t).depth);
     float3 color = volume_clamp(F.fog_whole, float3((float2(px) + 0.5f) / F.size, fog_place(F, t) - 0.5f / float(FOG_DEEP))).rgb;

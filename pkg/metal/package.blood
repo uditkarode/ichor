@@ -4,7 +4,7 @@ Package {
     deps: [Dep { name: "ichor_gpu" }]
     ffi: Ffi {
         symbols: [
-            "MTLCreateSystemDefaultDevice", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop", "objc_retain", "objc_release", "memcpy",
+            "MTLCreateSystemDefaultDevice", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop", "objc_retain", "objc_release", "memcpy", "memset",
             "CGAssociateMouseAndMouseCursorPosition", "CGDisplayHideCursor", "CGDisplayShowCursor", "CGColorSpaceCreateWithName", "CAMetalLayer",
             "MTLAccelerationStructureTriangleGeometryDescriptor", "MTLCompileOptions", "MTLComputePassDescriptor", "MTLAccelerationStructurePassDescriptor", "accelerationStructurePassDescriptor", "accelerationStructureCommandEncoderWithDescriptor:",
             "MTLCounterSampleBufferDescriptor", "MTLFXFrameInterpolatorDescriptor", "MTLFXTemporalDenoisedScalerDescriptor", "MTLInstanceAccelerationStructureDescriptor",

@@ -9,6 +9,11 @@ pub struct World {
     pub materials: ichor.gpu.Buffer
     /// What is in that buffer, in the order of `Names.materials`.
     priv material_list: Vec<ichor.scene.Material>
+    /// What primary may see, including materials on moving objects and copies.
+    skin: bool
+    glass: bool
+    transparent: bool
+    layers: bool
     pub textures: ichor.gpu.Buffer
     pub light_refs: ichor.gpu.Buffer
     /// For each light the object that it moves with, and one more than that of all objects for those that stand still.
@@ -71,6 +76,10 @@ pub struct World {
     pub positions_before: ichor.gpu.Buffer
     /// Lamps that move come after all other lights.
     pub first_loose_light: u32
+    /// A sphere containing the centers checked by watch_lamps. Used only
+    /// when no light can move, to rule out crossing the camera's cutoff.
+    lamp_center: math.Vec3 = math.Vec3.ZERO
+    lamp_radius: f32 = 0.0
     /// Whether one of them moved, appeared or went since the last frame.
     priv lights_moved: bool = false
     priv swingers: Vec<Swinging>
@@ -977,6 +986,8 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         let name = s.objects[s.instances[order[groups[g].to_u64()]].object.to_u64()].name
         placed_names.push(if g < first_group { "${kinds[g]} parts of all that stands still, ${end - groups[g].to_u64()} from $name on" } else { name.clone() })
     }
+    let glass = s.materials.any(|m| m.flags & ichor.scene.MATERIAL_GLASS != 0)
+    let transparent = glass || s.materials.any(|m| m.flags & ichor.scene.MATERIAL_WATER != 0)
     let w = World {
         positions
         vertices: upload(dev, s.attributes)?
@@ -984,6 +995,12 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         instances: upload(dev, instances)?
         materials
         material_list: [m for m in s.materials]
+        // Person textures can set MATERIAL_SKIN (bit 64) in core/scene.h.
+        skin: s.materials.any(|m| m.flags & (ichor.scene.MATERIAL_PERSON | 64) != 0)
+        glass
+        transparent
+        // Only glass, water and varnish can reflect in front of another image.
+        layers: transparent || s.materials.any(|m| m.coat > 0.0)
         textures
         light_refs: upload(dev, refs)?
         bearers
@@ -1079,6 +1096,16 @@ pub fn World.weigh_lights(mut w: World, dev: ichor.gpu.Device) needs { ichor.gpu
     w.lamp_count = std.num.min(lamps, LAMPS_AIMED_AT)
     w.lamps_near = std.num.min(lamps, LAMPS_NEAR)
     if w.lamp_count == 0 { return }
+    if w.first_loose_light == w.light_count {
+        w.lamp_radius = 0.0
+        for i in 0..w.lamps_near.to_u64() {
+            let at = i * LAMP_WORDS
+            let first = list.lamps[at + 5].to_u64()
+            let place = vec3_at(words, first * LIGHT_WORDS).add(vec3_at(list.lamps, at))
+            if i == 0 { w.lamp_center = place }
+            w.lamp_radius = std.f32.max(w.lamp_radius, w.lamp_center.distance(place))
+        }
+    }
     for i in 0..n {
         words[i * LIGHT_WORDS + 11] = list.of[i].0
         words[i * LIGHT_WORDS + 15] = list.of[i].1.to_bits()

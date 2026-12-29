@@ -286,6 +286,8 @@ priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.S
     if option(args, "run") is .Some(file) {
         for line in std.sys.Fs.read_text(file)?.split("\n") { if line.trim() != "" && !s.quit { say(s.run(line.trim()))? } }
     }
+    // A headless batch that ended with quit never needs a listening socket.
+    if s.quit && window is .None { return 0 }
     say("{\"ok\":true,\"listening\":\"$path\"}")?
     serve(mut s, path, claimed, (option(args, "parent") ?? "0") != "0", window, mut speakers)?
     0

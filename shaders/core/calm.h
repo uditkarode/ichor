@@ -23,8 +23,8 @@ float3 calm_lamps_on(FRAME, float3 p, float3 n, float3 ng) {
     float3 all = float3(0.0f), top_light = float3(0.0f);
     float most = 0.0f, total = 0.0f, top_seen = 0.0f;
     uint top = NO_HIT;
-    for (uint i = 0u; i < LAMPS_KEPT; i++) {
-        uint kept = F.lamp_cells[cell].lamps[i], lamp = kept & LAMP_INDEX;
+    for (uint i = 0u; i < F.slots_per_cell; i++) {
+        uint kept = F.cell_lamps[lamp_at(F, cell, i)], lamp = kept & LAMP_INDEX;
         if (lamp == LAMP_INDEX) break;
         float seen = float(kept >> 24) / 255.0f;
         LampSpot l = F.lamp_spots[lamp];
@@ -66,7 +66,7 @@ float3 calm_cache_on(FRAME, float3 p, float3 n) {
     for (int i = 0; i < 4; i++) {
         uint at = cache_find(F, cell_place(F, p + (t * ((i & 1) != 0 ? 0.35f : -0.35f) + b * ((i >> 1) != 0 ? 0.35f : -0.35f)) * size, n, float3(0.5f)));
         if (at == NO_HIT || (F.cells[at].count & 0xffffu) < 4u) continue;
-        all += float3(F.cells[at].sunless) + (lamps_apart(F) ? float3(F.cells[at].apart) : float3(0.0f));
+        all += float3(F.cells[at].sunless) + (lamps_apart(F) ? float3(F.cells_apart[at].light) : float3(0.0f));
         weight += 1.0f;
     }
     return all / max(weight, 1.0f);

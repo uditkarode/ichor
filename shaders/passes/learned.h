@@ -23,8 +23,19 @@ int2 level_size(FRAME, uint level) {
 uint map_place(uint map, int2 size, int group, int2 q) { return map + uint((group * size.y + q.y) * size.x + q.x); }
 half4 to_log(float4 c) { return half4(log2(1.0f + clamp(c, float4(0.0f), float4(4000.0f))) * 0.25f); }
 
+// shade only produces these separate inputs for paths. With steady
+// lighting the network has always received zero for both.
+float3 network_sun(FRAME, uint2 px) {
+    if (F.steady_light != 0u) return float3(0.0f);
+    return tex_read(F.sun_new, px).rgb;
+}
+float4 network_light(FRAME, uint2 px) {
+    if (F.steady_light != 0u) return float4(0.0f);
+    return tex_read(F.light_new, px);
+}
+
 float3 put_together(FRAME, uint2 px, float4 light) {
-    float3 c = tex_read(F.base, px).rgb + tex_read(F.sun_new, px).rgb * light.a + light.rgb * light_color(F, px);
+    float3 c = tex_read(F.base, px).rgb + network_sun(F, px) * light.a + light.rgb * light_color(F, px);
     float4 fog = tex_read(F.overlay, px);
     return clamp(finite_or_zero(c * (1.0f - fog.a) + fog.rgb), float3(0.0f), float3(60000.0f));
 }
@@ -61,7 +72,7 @@ Guides guides_at(FRAME, uint2 px, float seen) {
     Guides g;
     g.a = half4(float4(dot(n, normalize(F.camera_forward)), dot(n, normalize(F.camera_right)), dot(n, normalize(F.camera_up)), pixel_roughness(x)));
     g.b = half4(float4(mirror, sqrt(luminance(all)), log2(max(depth, 1e-6f)) * 0.1f, seen));
-    g.c = half4(float4(float(to_log(float4(luminance(tex_read(F.sun_new, px).rgb) * e)).x), depth > 0.0f ? 1.0f : 0.0f, 0.0f, 0.0f));
+    g.c = half4(float4(float(to_log(float4(luminance(network_sun(F, px)) * e)).x), depth > 0.0f ? 1.0f : 0.0f, 0.0f, 0.0f));
     return g;
 }
 
@@ -76,7 +87,7 @@ GuideWeights guide_weights(FRAME, uint at) {
 }
 Told tell(FRAME, uint2 q, GuideWeights w) {
     float e = F.state[0].exposure;
-    float4 now = tex_read(F.light_new, q), was = tex_read(F.quick, q);
+    float4 now = network_light(F, q), was = tex_read(F.quick, q);
     float frames = tex_read(F.spread, q).x;
     Guides g = guides_at(F, q, now.a);
     float3 raw = put_together(F, q, now) * e;
@@ -252,7 +263,7 @@ struct Said { half4 pixel[SAID]; };
 
 // Writes it down for the filter, and mixes the new light into the old by it.
 void heed(FRAME, uint2 px, Said said) {
-    float4 now = tex_read(F.light_new, px), was = tex_read(F.quick, px);
+    float4 now = network_light(F, px), was = tex_read(F.quick, px);
     uint at = pixel_index(F, px), to = at * 3u;
     store_half4(F.alike, at * 2u, load_half4(F.alike, at * 2u) + half4(said.pixel[0].zw, said.pixel[1].xy));
     store_half4(F.alike, at * 2u + 1u, load_half4(F.alike, at * 2u + 1u) + half4(said.pixel[1].zw, said.pixel[2].xy));
@@ -315,12 +326,12 @@ KERNEL(learned_soften) {
         }
         result = float4(sum / max(weight, 1e-6f), seen / weight_seen);
     }
-    if (even) tex_write(F.soft_b_out, px, result);
-    else tex_write(F.soft_a_out, px, result);
     if (push.a == 4u) tex_write(F.light_out, px, result);
+    else if (even) tex_write(F.soft_b_out, px, result);
+    else tex_write(F.soft_a_out, px, result);
 }
 
-KERNEL(learned_join) { tex_write(F.clean_out, px, float4(put_together(F, px, tex_read(F.soft_b, px)), 1.0f)); }
+KERNEL(learned_join) { tex_write(F.clean_out, px, float4(put_together(F, px, tex_read(F.light, px)), 1.0f)); }
 
 // Like `enlarge`, with the worth of the past picture and the room for it from the network's output.
 KERNEL(learned_enlarge) {

@@ -62,8 +62,8 @@ fn State.new_cleaner(s: State, state: u64, width: u32, height: u32, fine: bool) 
     let desc = d.put(CleanerDesc { card: about + 16, bytes, device: s.device, turns, wait: proc(of_device, s.device, c"vkWaitSemaphores")?, signal: proc(of_device, s.device, c"vkSignalSemaphore")?, file, width, height, fine: if fine { 1 } else { 0 }, turns_file })
     let at = Call.a6(s.oidn.new, desc, why, 256, 0, 0, 0)
     if at == 0 { fail ichor.gpu.GpuError { what: "Open Image Denoise does not start: ${c_text(why, 256)}" } }
-    let light = ichor.gpu.Buffer { raw: record(Held { state, buffer, memory, mapped: 0, address, size }), address, size }
-    ichor.gpu.Cleaner { raw: record(Network { at, turns }), light }
+    let light = ichor.gpu.Buffer { raw: s.life.keep(.Buffer, Held { state, buffer, memory, mapped: 0, address, size }), address, size }
+    ichor.gpu.Cleaner { raw: s.life.keep(.Cleaner, Network { at, turns }), light }
 }
 
 /// What something of Vulkan is shared by: the number of a file, or a handle of Windows.
@@ -86,5 +86,4 @@ fn State.drop_cleaner(s: State, at: u64) needs { Sys, Call, std.Unsafe } {
     let c: Network = load(at)
     let _ = Call.c1(s.oidn.free, c.at)
     let _ = Call.c3(s.calls.delete_semaphore, s.device, c.turns, 0)
-    Sys.free(at)
 }

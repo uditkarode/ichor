@@ -131,6 +131,26 @@ You can open `.gltf` and `.glb` files. The textures can be DDS, PNG, JPEG or Web
 build/ichor open scene=Sponza/glTF/Sponza.gltf people=0
 ```
 
+### Check rendering on a CPU
+
+On Linux, `tools/check_tracing.py` builds a small scene and drives Ichor through Mesa lavapipe. Use a version with Vulkan ray queries, Python 3, and `slangc` on your path. No game assets or display are needed. For `--memory` install Vulkan headers and a C++17 compiler. For `--validate` install the Khronos validation layer.
+
+Build each checkout with `blood build ichor.main --release -o build/ichor`. Run the same script from each checkout so that each executable uses its own shaders. Use fresh output folders.
+
+```sh
+check=/path/to/changed/checkout/tools/check_tracing.py
+opts="--extended --changes --views --denoiser both --memory"
+# From the original checkout
+python3 "$check" /tmp/ichor-before $opts
+# From the changed checkout
+python3 "$check" /tmp/ichor-after $opts --compare /tmp/ichor-before --validate --poison
+python3 "$check" /tmp/ichor-lamps $opts --mode steady --compare /tmp/ichor-before --restart --runs 3
+```
+
+The comparison checks PNG files byte for byte. The lamp sequence includes a 6% brightness change after large changes. `--restart` replays the scene twice within each process. `--runs` starts fresh renderer processes. A failed render leaves the commands and responses in its output folder.
+
+For timing, run `--size 320x192 --bench 18` in each checkout on an otherwise idle machine. Use `--rays` separately to count rays by pass, and `--day` to include sunlight. The first shader compilation can take several minutes. CPU times depend on the software driver. Peak Vulkan allocations include host-visible memory, so measure frame times and resident VRAM on the target card as well.
+
 ## Make a game
 
 In Ichor, an AI agent makes the game. You tell the agent what you want, like "make a stealth game in a café". It writes the game, plays it to test it, and looks at pictures of it. You do not write code, and the agent does not change the engine.

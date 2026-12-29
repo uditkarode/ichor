@@ -1,0 +1,94 @@
+/// Device ownership. An object can go back early on a resize or a change
+/// of scene. Everything else goes back, newest first, when the device closes.
+namespace ichor.vulkan
+
+@repr(C) @derive(Copy) struct Lifetime {
+    /// Address of the list head. The links precede the data at each GPU object's raw address.
+    objects: u64
+    /// Handles which last as long as the device, including the pools and the pipelines.
+    handles: u64
+}
+
+@derive(Copy) enum Resource { Buffer, Texture, Accel, Holes, Window, Denoiser, Interpolator, Cleaner }
+@derive(Copy) priv struct Link { previous: u64, next: u64, kind: Resource }
+@derive(Copy) priv struct Handle { next: u64, destroy: u64, value: u64 }
+
+fn Lifetime.new() -> Lifetime needs { Sys, std.Unsafe } {
+    Lifetime { objects: record(0u64), handles: record(0u64) }
+}
+
+fn Lifetime.keep<T: std.Copy>(l: Lifetime, kind: Resource, move value: T) -> u64 needs { Sys, std.Unsafe } {
+    let at = Sys.allocate(1, std.mem.size_of<Link>() + std.mem.size_of<T>())
+    let first: u64 = load(l.objects)
+    store(at, Link { previous: 0, next: first, kind })
+    if first != 0 {
+        let head: Link = load(first)
+        head.previous = at
+        store(first, head)
+    }
+    store(l.objects, at)
+    let raw = at + std.mem.size_of<Link>()
+    store(raw, move value)
+    raw
+}
+
+fn State.release(s: State, raw: u64) needs { Sys, Call, std.Unsafe } {
+    if raw == 0 { return }
+    let at = raw - std.mem.size_of<Link>()
+    let link: Link = load(at)
+    if link.previous == 0 { store(s.life.objects, link.next) } else {
+        let prev: Link = load(link.previous)
+        prev.next = link.next
+        store(link.previous, prev)
+    }
+    if link.next != 0 {
+        let after: Link = load(link.next)
+        after.previous = link.previous
+        store(link.next, after)
+    }
+    match link.kind {
+        .Buffer => s.drop_buffer(load(raw))
+        .Texture => {
+            let p: Picture = load(raw)
+            let _ = Call.c3(s.calls.delete_view, s.device, p.view_, 0)
+            let _ = Call.c3(s.calls.delete_image, s.device, p.image, 0)
+            let _ = Call.c3(s.calls.free, s.device, p.memory, 0)
+        }
+        .Accel => s.drop_tree(load(raw))
+        .Holes => s.drop_micromap(load(raw))
+        .Window => s.drop_window(raw)
+        .Denoiser => { let _ = Call.c1(s.dlss.free, load<Reconstruction>(raw).feature) }
+        .Interpolator => { let _ = Call.c1(s.dlss.free_between, load<Reconstruction>(raw).feature) }
+        .Cleaner => s.drop_cleaner(raw)
+    }
+    Sys.free(at)
+}
+
+fn State.release_objects(s: State) needs { Sys, Call, std.Unsafe } {
+    while load<u64>(s.life.objects) != 0 {
+        s.release(load<u64>(s.life.objects) + std.mem.size_of<Link>())
+    }
+}
+
+/// Host memory which outlives a single pipeline creation. No device destroy call.
+fn Lifetime.host(l: Lifetime, size: u64) -> u64 needs { Sys, std.Unsafe } {
+    let at = Sys.allocate(1, size)
+    l.keep_handle(0, at)
+    at
+}
+
+fn Lifetime.keep_handle(l: Lifetime, destroy: u64, value: u64) needs { Sys, std.Unsafe } {
+    if value != 0 { store(l.handles, record(Handle { next: load(l.handles), destroy, value })) }
+}
+
+fn Lifetime.finish(l: Lifetime, device: u64) needs { Sys, Call, std.Unsafe } {
+    let at: u64 = load(l.handles)
+    while at != 0 {
+        let h: Handle = load(at)
+        if h.destroy == 0 { Sys.free(h.value) } else { let _ = Call.c3(h.destroy, device, h.value, 0) }
+        Sys.free(at)
+        at = h.next
+    }
+    Sys.free(l.handles)
+    Sys.free(l.objects)
+}

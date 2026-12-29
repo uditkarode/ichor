@@ -39,7 +39,7 @@ CellPlace cell_place(FRAME, float3 p, float3 n, float3 u) {
 uint cache_find(FRAME, CellPlace c) {
     for (uint i = 0u; i < CACHE_PROBES; i++) {
         uint at = (c.slot + i) & (F.cache_size - 1u);
-        if (F.cells[at].key == c.key) return at;
+        if (F.cache_keys[at] == c.key) return at;
     }
     return NO_HIT;
 }
@@ -47,8 +47,8 @@ uint cache_claim(FRAME, CellPlace c) {
     uint known = cache_find(F, c);
     if (known != NO_HIT) return known;
     for (uint i = 0u; i < CACHE_PROBES; i++) {
-        uint at = (c.slot + i) & (F.cache_size - 1u), key = atomic_get(F.cells[at].key);
-        if (key == 0u) key = atomic_claim(F.cells[at].key, 0u, c.key);
+        uint at = (c.slot + i) & (F.cache_size - 1u), key = atomic_get(F.cache_keys[at]);
+        if (key == 0u) key = atomic_claim(F.cache_keys[at], 0u, c.key);
         if (key == 0u || key == c.key) return at;
     }
     return NO_HIT;
@@ -73,7 +73,7 @@ bool cache_light_changed(FRAME, float3 p, float3 n, float t, INOUT(uint) rng, OU
     if ((cell.count & 0xffffu) < 4u) return false;
     all = cell.light;
     sunless = cell.sunless;
-    if (lamps_apart(F)) apart = cell.apart_known < 1.0f ? float3(-1.0f) : float3(cell.apart);
+    if (lamps_apart(F)) apart = F.cells_apart[at].known < 1.0f ? float3(-1.0f) : float3(F.cells_apart[at].light);
     float now = luminance(all), before = now * exp2(cell_fell(cell));
     changed = float2(max(before - now, 0.0f), max(now - before, 0.0f));
     return true;
@@ -95,9 +95,9 @@ float2 cache_add_changed(FRAME, float3 p, float3 n, float3 all, float3 sunless, 
     atomic_add(F.sums[at].sb, s.z);
     if (lamps_apart(F)) {
         uint3 o = uint3(min(apart * k, float3(CELL_BRIGHTEST)) * CELL_UNIT + up);
-        atomic_add(F.sums[at].ar, o.x);
-        atomic_add(F.sums[at].ag, o.y);
-        atomic_add(F.sums[at].ab, o.z);
+        atomic_add(F.sums_apart[at].r, o.x);
+        atomic_add(F.sums_apart[at].g, o.y);
+        atomic_add(F.sums_apart[at].b, o.z);
     }
     atomic_add(F.sums[at].count, 1u);
     if (lamps_changed(F)) changed += light_changed(F, p, n, int((F.cells[at].count >> 16) & 0xffu));

@@ -22,6 +22,7 @@
 float gloss_kept(FRAME, Pixel x) {
     if (x.t < 0.0f || is_mirror(F, x) || (pixel_flags(x) & (MATERIAL_SKIN | MATERIAL_HAIR)) != 0u) return 0.0f;
     float4 f0 = unpack_color(x.f0);
+    if (f0.a >= GLOSS_MOST) return 0.0f;
     float mirrors = luminance(specular_albedo(f0.rgb, f0.a, max(abs(dot(unpack_direction(x.n), normalize(F.camera_position - float3(x.p)))), 1e-3f)));
     return (1.0f - smoothstep(GLOSS_FADES, GLOSS_MOST, f0.a)) * smoothstep(GLOSS_LEAST, 1.6f * GLOSS_LEAST, mirrors + 0.1f * saturate(0.3f - f0.a));
 }
@@ -32,6 +33,7 @@ float lamp_mirrored(LampSpot l, float3 p, float alpha) { return smoothstep(1.0f,
 // The light that a lamp brings to a pixel if nothing is in the way, as if the lamp were gray and at one point. `kept` is `gloss_kept`.
 float3 lamp_unshadowed(FRAME, Pixel x, float3 v, Brdf m, uint lamp, float kept) {
     LampSpot l = F.lamp_spots[lamp];
+    if (l.strength == 0.0f) return float3(0.0f);
     if (kept > 0.0f) m.gain *= 1.0f - kept * lamp_mirrored(l, x.p, m.alpha);
     float3 to = float3(l.at) - float3(x.p);
     float d2 = max(dot(to, to), 1e-6f), r2 = sq(l.radius);
@@ -56,25 +58,26 @@ bool lamp_arrives(FRAME, Pixel x, Brdf m, uint light, float2 u, INOUT(uint) rng)
     float far_ = length(to);
     return trace_open(F, from_, to / far_, lamp_reach(far_)) && (!m.hair || hair_open(F, x, to / far_, rng));
 }
-// The light of a lamp in its color. From nearby each point of it is another light, and then `light` and `u` say which.
-float3 lamp_colored(FRAME, Pixel x, float3 v, Brdf m, uint light, float2 u, float kept) {
+// From nearby each point of a lamp is another light. From farther
+// away the selection loop already evaluated it, apart from its color.
+float3 lamp_colored(FRAME, Pixel x, float3 v, Brdf m, uint light, float2 u, float kept, float3 gray) {
     Light a = F.lights[light];
     Lamp l = F.lamps[a.lamp];
     float3 power = lamp_power(F, a.flags), to = float3(F.lamp_spots[a.lamp].at) - float3(x.p);
-    if (sq(l.radius) < NEAR_LAMP * dot(to, to)) return lamp_unshadowed(F, x, v, m, a.lamp, kept) * float3(a.radiance) * power / max(luminance(float3(a.radiance)) * luminance(power), 1e-9f);
+    if (sq(l.radius) < NEAR_LAMP * dot(to, to)) return gray * float3(a.radiance) * power / max(luminance(float3(a.radiance)) * luminance(power), 1e-9f);
     LightSample s = light_from(F, a, light_point(a, u) - float3(x.p), a.share * (l.closed != 0u ? 2.0f : 1.0f));
     if (kept > 0.0f) m.gain *= 1.0f - kept * lamp_mirrored(F.lamp_spots[a.lamp], x.p, m.alpha);
     float pdf;
     return s.pdf > 0.0f ? brdf_eval(m, v, s.dir, pdf) * s.radiance / s.pdf : float3(0.0f);
 }
 // The same without chance, for the strongest lamp: from nearby a few points of it stand for all, and its highlight is as if it were round.
-float3 lamp_even(FRAME, Pixel x, float3 v, Brdf m, uint lamp, float kept) {
+float3 lamp_even(FRAME, Pixel x, float3 v, Brdf m, uint lamp, float kept, float3 gray) {
     Lamp l = F.lamps[lamp];
     Light a = F.lights[l.light];
     float3 color = float3(a.radiance) * lamp_power(F, a.flags), to = float3(F.lamp_spots[lamp].at) - float3(x.p);
     color *= 1.0f / max(luminance(color), 1e-9f);
     float near_ = m.hair ? 0.0f : smoothstep(0.5f * NEAR_LAMP, NEAR_LAMP, sq(l.radius) / max(dot(to, to), 1e-6f));
-    if (near_ <= 0.0f) return lamp_unshadowed(F, x, v, m, lamp, kept) * color;
+    if (near_ <= 0.0f) return gray * color;
     Brdf shine = m, under = m;
     shine.diffuse = shine.through = float3(0.0f);
     under.gain = float3(0.0f);
@@ -95,7 +98,7 @@ float lamp_name(uint lamp) { return float(lamp % 2000u + 1u); }
 
 // Sends each pixel's rays to lamps: one to the lamp that brings the most, as far as the cell knows, and one to any of the others,
 // which stands for all of them. `lit_new` gets the share of the light of the others that arrives, by color, and `lamp_new` the share
-// of the first one's, and its name. `paths` and `paths_shared` hold what those are shares of.
+// of the first one's, and its name. `lamp_totals` holds what those are shares of.
 KERNEL(trace_lamps) {
     uint at = pixel_index(F, px);
     Pixel x = F.pixels[at];
@@ -112,12 +115,15 @@ KERNEL(trace_lamps) {
             // `top` is the slot of the strongest one, and `slot` that of the one among the others.
             uint top = NO_HIT, slot = NO_HIT;
             float most = 0.0f, top_weight = 0.0f, total = 0.0f, best = 0.0f;
-            float3 top_light = float3(0.0f);
+            float3 top_light = float3(0.0f), other_light = float3(0.0f);
             // A pixel stays with its lamp until another one is clearly stronger.
-            int2 was = int2(pixel_before(F, px, tex_read(F.motion, px).xy));
-            float name_was = inside(F, was) ? tex_read(F.lamp_before, uint2(was)).y : 0.0f;
-            for (uint i = 0u; i < LAMPS_KEPT; i++) {
-                uint kept = F.lamp_cells[cell].lamps[i], lamp = kept & LAMP_INDEX, k = i;
+            float name_was = 0.0f;
+            if (F.reset == 0u && F.resized == 0u) {
+                int2 was = int2(pixel_before(F, px, tex_read(F.motion, px).xy));
+                if (inside(F, was)) name_was = tex_read(F.lamp_before, uint2(was)).y;
+            }
+            for (uint i = 0u; i < F.slots_per_cell; i++) {
+                uint kept = F.cell_lamps[lamp_at(F, cell, i)], lamp = kept & LAMP_INDEX, k = i;
                 if (lamp == LAMP_INDEX) break;
                 float seen = float(kept >> 24) / 255.0f;
                 float3 f = lamp_unshadowed(F, x, v, m, lamp, kept_ray);
@@ -140,14 +146,14 @@ KERNEL(trace_lamps) {
                 others += f;
                 total += w;
                 float q = w / total;
-                if (u.x < q) { u.x /= q; slot = k; best = w; } else u.x = (u.x - q) / (1.0f - q);
+                if (u.x < q) { u.x /= q; slot = k; best = w; other_light = f; } else u.x = (u.x - q) / (1.0f - q);
             }
             others = finite_or_zero(others);
             u.x = min(u.x, 0.999999f);
             if (top != NO_HIT) {
-                uint lamp = F.lamp_cells[cell].lamps[top] & LAMP_INDEX, light = part_of_lamp(F, F.lamps[lamp], w2.x);
+                uint lamp = F.cell_lamps[lamp_at(F, cell, top)] & LAMP_INDEX, light = part_of_lamp(F, F.lamps[lamp], w2.x);
                 float2 on = float2(w2.y, random(rng));
-                strongest = finite_or_zero(lamp_even(F, x, v, m, lamp, kept_ray));
+                strongest = finite_or_zero(lamp_even(F, x, v, m, lamp, kept_ray, top_light));
                 name = lamp_name(lamp);
                 if (shows(F, strongest)) {
                     bool arrives = lamp_arrives(F, x, m, light, on, rng);
@@ -157,9 +163,9 @@ KERNEL(trace_lamps) {
                 }
             }
             if (slot != NO_HIT && shows(F, others)) {
-                uint light = part_of_lamp(F, F.lamps[F.lamp_cells[cell].lamps[slot] & LAMP_INDEX], u.x);
+                uint light = part_of_lamp(F, F.lamps[F.cell_lamps[lamp_at(F, cell, slot)] & LAMP_INDEX], u.x);
                 float2 on = float2(u.y, random(rng));
-                float3 f = lamp_colored(F, x, v, m, light, on, kept_ray) * (total / best);
+                float3 f = lamp_colored(F, x, v, m, light, on, kept_ray, other_light) * (total / best);
                 if (max3(f) > 0.0f) {
                     bool arrives = lamp_arrives(F, x, m, light, on, rng);
                     if (random(rng) < 1.0f / 128.0f) note_lamp(F, cell, slot, arrives);
@@ -168,17 +174,18 @@ KERNEL(trace_lamps) {
             }
             // A few pixels look for lamps that the cell has crossed out: a door may have opened.
             if (random(rng) < LAMP_SEARCH && F.lamps_near > 0u) {
-                uint lamp = min(uint(random(rng) * float(F.lamps_near)), F.lamps_near - 1u), word = cell * HIDDEN_WORDS + lamp / 32u, bit_ = 1u << (lamp & 31u);
-                if ((F.lamps_hidden[word] & bit_) != 0u && lamp_arrives(F, x, m, part_of_lamp(F, F.lamps[lamp], random(rng)), random2(rng), rng)) {
-                    F.lamps_hidden[word] &= ~bit_;
-                    F.lamp_cells[cell].found = 1u;
+                uint lamp = min(uint(random(rng) * float(F.lamps_near)), F.lamps_near - 1u), word = cell * hidden_words(F) + lamp / 32u, bit_ = 1u << (lamp & 31u);
+                // Pixels can uncover different lamps in the same word.
+                if ((atomic_get(F.lamps_hidden[word]) & bit_) != 0u && lamp_arrives(F, x, m, part_of_lamp(F, F.lamps[lamp], random(rng)), random2(rng), rng)) {
+                    atomic_and(F.lamps_hidden[word], ~bit_);
+                    atomic_take(F.lamp_cells[cell].found, 1u);
                 }
             }
         }
         others = max(others, m.diffuse * (1e-3f / max(F.state[0].exposure, 1e-9f)));
     }
-    F.paths[at].p = strongest;
-    F.paths_shared[at].p = others;
+    F.lamp_totals[at].strongest = strongest;
+    F.lamp_totals[at].others = others;
     tex_write(F.lit_new_out, px, float4(share, 0.0f));
     tex_write(F.lamp_new_out, px, float4(arrived, name, luminance(others) * F.state[0].exposure, 0.0f));
 }
@@ -221,13 +228,17 @@ float open_of(FRAME, uint2 px, Pixel x, float3 ng) {
     return trace_near(F, offset_origin(x.p, ng), to_world(sample_cosine(steady2(px, F.frame, 74u)), t, b, ng), reach, h) ? sq(h.t / reach) : 1.0f;
 }
 
-// Reflections and corners for every other pixel, and for the ones between them in the next frame. Those have -1 for now.
+// Reflect and test openness for alternating pixels. The other half
+// have no sample (-1) until the next frame.
+float new_openness(FRAME, uint2 at) {
+    if (((at.x + at.y + F.frame) & 1u) != 0u) return -1.0f;
+    return F.open_new[pixel_index(F, at)];
+}
 KERNEL(trace_gloss) {
     uint side = (px.y + F.frame) & 1u;
     uint2 at = uint2(px.x * 2u + side, px.y), rests = uint2(px.x * 2u + 1u - side, px.y);
     if (inside(F, int2(rests))) {
         if (!has_image(F, pixel_index(F, rests))) tex_write(F.gloss_new_out, rests, float4(0.0f, 0.0f, 0.0f, -1.0f));
-        tex_write(F.open_new_out, rests, float4(-1.0f));
     }
     if (!inside(F, int2(at))) return;
     Pixel x = F.pixels[pixel_index(F, at)];
@@ -241,7 +252,7 @@ KERNEL(trace_gloss) {
         open = open_of(F, at, x, ng);
     }
     if (!image) tex_write(F.gloss_new_out, at, found);
-    tex_write(F.open_new_out, at, float4(open));
+    F.open_new[pixel_index(F, at)] = open;
 }
 
 // Frames that the slow and the quick average reach back.
@@ -251,19 +262,14 @@ KERNEL(trace_gloss) {
 // A share that rays to a lamp in sight may well have.
 #define SPOT_LEAST 1.8f
 
-float4 facing_bytes(uint n) { return float4(float(n & 255u), float((n >> 8) & 255u), float((n >> 16) & 255u), float(n >> 24)) * (1.0f / 255.0f); }
-float3 facing_of(float4 b) {
-    uint4 i = uint4(round(b * 255.0f));
-    return unpack_direction(i.x | (i.y << 8) | (i.z << 16) | (i.w << 24));
-}
 // How far another pixel belongs to the same surface, whatever relief its texture has, from 0 to 1.
 float same_place(FRAME, float3 p, float3 ng, float wide, int2 q, bool leaf) {
-    float depth = tex_read(F.depth, uint2(q)).x;
-    if (depth <= 0.0f) return 0.0f;
-    float off = abs(dot(place_at(F, float2(q), depth) - p, ng)) / wide;
+    LitPoint point = F.lit_points[pixel_index(F, uint2(q))];
+    if (all(float3(point.p) == float3(0.0f))) return 0.0f;
+    float off = abs(dot(float3(point.p) - p, ng)) / wide;
     if (leaf) return exp(-off);
     if (off > 2.0f) return 0.0f;
-    float c = saturate(dot(facing_of(tex_read(F.lit_facing, uint2(q))), ng)), c2 = c * c, c4 = c2 * c2;
+    float c = saturate(dot(unpack_direction(point.ng), ng)), c2 = c * c, c4 = c2 * c2;
     return exp(-off * off) * c4 * c4;
 }
 
@@ -309,18 +315,20 @@ LitAround lit_around(FRAME, uint2 px, Pixel x, float4 lamp) {
 KERNEL(keep_light) {
     uint at = pixel_index(F, px);
     Pixel x = F.pixels[at];
-    F.surfaces[at] = x;
-    tex_write(F.lit_facing_out, px, facing_bytes(x.ng));
+    // The camera origin is on no visible surface. Mark sky with it.
+    float depth = tex_read(F.depth, px).x;
+    F.lit_points[at].p = depth > 0.0f ? place_at(F, float2(px), depth) : float3(0.0f);
+    F.lit_points[at].ng = x.ng;
     if (x.t < 0.0f) {
-        tex_write(F.lit_soft_out, px, float4(0.0f));
-        tex_write(F.lamp_soft_out, px, float4(0.0f));
-        tex_write(F.gloss_soft_out, px, float4(0.0f));
+        tex_write(F.lit_out, px, float4(0.0f));
+        tex_write(F.lamp_out, px, float4(0.0f));
+        tex_write(F.gloss_out, px, float4(0.0f));
         tex_write(F.lit_known_out, px, float4(0.0f));
         tex_write(F.lit_quick_out, px, float4(0.0f));
-        tex_write(F.motion_lit_out, px, tex_read(F.motion, px));
+        if (F.denoiser != DENOISER_OWN) tex_write(F.motion_lit_out, px, tex_read(F.motion, px));
         return;
     }
-    float4 lit = float4(tex_read(F.lit_new, px).rgb, tex_read(F.open_new, px).x), gloss = tex_read(F.gloss_new, px);
+    float4 lit = float4(tex_read(F.lit_new, px).rgb, new_openness(F, px)), gloss = tex_read(F.gloss_new, px);
     float4 lamp = tex_read(F.lamp_new, px);
     // Images have no noise, and move in another way than the mirror.
     bool image = has_image(F, at);
@@ -372,7 +380,7 @@ KERNEL(keep_light) {
         int2 q = int2(px) + int2(k % 3 - 1, k / 3 - 1);
         if (k == 4 || !inside(F, q)) continue;
         float4 l = tex_read(F.lit_new, uint2(q)), g = tex_read(F.gloss_new, uint2(q));
-        float o = tex_read(F.open_new, uint2(q)).x;
+        float o = new_openness(F, uint2(q));
         if (o >= 0.0f) { open_near += o; opens += 1.0f; }
         if (g.a > 0.0f) { gloss_near += g; glosses += 1.0f; }
         float2 c = float2(luminance(l.rgb), luminance(g.rgb));
@@ -454,15 +462,17 @@ KERNEL(keep_light) {
     lit = lit_was + (lit - lit_was) * float4(share, share, share, open_rests ? 0.0f : min(2.0f * old, 1.0f));
     lamp.x = mix(lamp_was, lamp.x, share);
     gloss = mix(gloss_was, gloss, gloss_share);
-    // All light of lamps on a white surface. What enlarges the picture forgets a pixel that seems to come from outside of it.
-    float white = max(luminance(unpack_color(x.diffuse).rgb), 0.02f), e = F.state[0].exposure;
-    float2 motion = tex_read(F.motion, px).xy;
-    quick.w = min(luminance(float3(F.paths[at].p) * lamp.x + float3(F.paths_shared[at].p) * lit.rgb) * e / white, 60000.0f);
-    if (F.changes[0].count > 0u && weight > 0.01f && abs(quick.w - all_was) > LIGHT_LEFT * max(max(quick.w, all_was), 0.01f)) motion = float2(4.0f);
-    tex_write(F.motion_lit_out, px, float4(motion, 0.0f, 0.0f));
-    tex_write(F.lit_soft_out, px, lit);
-    tex_write(F.lamp_soft_out, px, lamp);
-    tex_write(F.gloss_soft_out, px, gloss);
+    if (F.denoiser != DENOISER_OWN) {
+        // All light of lamps on a white surface. The upscaler forgets pixels that seem to come from outside the picture.
+        float white = max(luminance(unpack_color(x.diffuse).rgb), 0.02f), e = F.state[0].exposure;
+        float2 motion = tex_read(F.motion, px).xy;
+        quick.w = min(luminance(float3(F.lamp_totals[at].strongest) * lamp.x + float3(F.lamp_totals[at].others) * lit.rgb) * e / white, 60000.0f);
+        if (F.changes[0].count > 0u && weight > 0.01f && abs(quick.w - all_was) > LIGHT_LEFT * max(max(quick.w, all_was), 0.01f)) motion = float2(4.0f);
+        tex_write(F.motion_lit_out, px, float4(motion, 0.0f, 0.0f));
+    }
+    tex_write(F.lit_out, px, lit);
+    tex_write(F.lamp_out, px, lamp);
+    tex_write(F.gloss_out, px, gloss);
     tex_write(F.lit_known_out, px, float4(frames, known.yzw));
     tex_write(F.lit_quick_out, px, quick);
     tex_write(F.lit_drift_out, px, float4(quick.xyz - float3(luminance(lit.rgb), lamp.x, luminance(gloss.rgb) * F.state[0].exposure), quick.y));
@@ -478,23 +488,23 @@ KERNEL(keep_light) {
 KERNEL(hold_light) {
     uint at = pixel_index(F, px);
     Pixel x = F.pixels[at];
-    float4 lit = tex_read(F.lit_soft, px), gloss = tex_read(F.gloss_soft, px), lamp = tex_read(F.lamp_soft, px), calm = float4(0.0f);
+    float4 lit = tex_read(F.lit_now, px), gloss = tex_read(F.gloss_now, px), lamp = tex_read(F.lamp_now, px), calm = float4(0.0f);
     if (x.t >= 0.0f) {
         float4 known = tex_read(F.lit_known, px), own_drift = tex_read(F.lit_drift, px);
         bool image = has_image(F, at);
         bool leaf = (pixel_flags(x) & MATERIAL_FOLIAGE) != 0u;
         float e = F.state[0].exposure;
         // By how much the shares count in the picture. Close to a lamp even a small one shows.
-        float3 shown = max(float3(luminance(float3(F.paths_shared[at].p)), luminance(float3(F.paths[at].p)), 0.0f) * e, float3(1.0f)), noise = known.yzw;
+        float3 shown = max(float3(luminance(float3(F.lamp_totals[at].others)), luminance(float3(F.lamp_totals[at].strongest)), 0.0f) * e, float3(1.0f)), noise = known.yzw;
         // Rays arrive or they don't, and the spread of that follows from the mean.
         if (known.x < KEPT_QUICK) {
             // One ray says nothing about that, so those of the pixels around count too.
             float sum = 0.5f, all_ = 1.0f;
-            float3 n = unpack_direction(x.ng), p = place_at(F, float2(px), tex_read(F.depth, px).x);
+            float3 n = unpack_direction(x.ng), p = F.lit_points[at].p;
             for (int i = 0; i < 9; i++) {
                 int2 q = int2(px) + (int2(i % 3, i / 3) - 1) * 2;
                 if (!inside(F, q)) continue;
-                float4 l = tex_read(F.lamp_soft, uint2(q));
+                float4 l = tex_read(F.lamp_now, uint2(q));
                 if (l.y != lamp.y || same_place(F, p, n, x.t * F.pixel_angle * 4.0f + 0.002f, q, leaf) < 0.2f) continue;
                 sum += l.x;
                 all_ += 1.0f;
@@ -502,7 +512,7 @@ KERNEL(hold_light) {
             noise.y = sum / all_ * (1.0f - sum / all_) + 0.02f;
         } else noise.y = min(noise.y, max(own_drift.w * (1.0f - own_drift.w), 0.0f) + 0.02f);
         if (known.x > KEPT_QUICK) {
-            float3 n = unpack_direction(x.ng), p = place_at(F, float2(px), tex_read(F.depth, px).x), off = float3(0.0f);
+            float3 n = unpack_direction(x.ng), p = F.lit_points[at].p, off = float3(0.0f);
             float weight = 0.0f, squares = 0.0f, mean = 0.0f, wide = x.t * F.pixel_angle * 9.0f + 0.002f;
             // Other ones for each pixel and frame, so that no pattern grows.
             uint rng = random_seed(px, F.frame, 78u);
@@ -512,7 +522,7 @@ KERNEL(hold_light) {
                 int2 q = i == 0 ? int2(px) : int2(px) + int2(round(float2(cos(a), sin(a)) * far_));
                 if (!inside(F, q)) continue;
                 // Falls off softly: with a plain mean, stripes of some widths would grow from frame to frame.
-                float4 l = tex_read(F.lamp_soft, uint2(q));
+                float4 l = tex_read(F.lamp_now, uint2(q));
                 float w = i == 0 ? 1.0f : same_place(F, p, n, wide, q, leaf) * (l.y == lamp.y ? exp(-0.1f * far_ * far_) * alike_lit(l.z, lamp.z) : 0.0f);
                 if (w < 0.01f) continue;
                 float4 d = tex_read(F.lit_drift, uint2(q));
@@ -561,11 +571,12 @@ Soft blur_light(FRAME, TEXTURE lit_from, TEXTURE lamp_from, TEXTURE gloss_from, 
     o.gloss = tex_read(gloss_from, px);
     float4 calm = tex_read(F.lit_calm, px);
     if (calm.x <= 0.0f) return o;
-    float e = F.state[0].exposure, depth = tex_read(F.depth, px).x;
+    float e = F.state[0].exposure;
     float4 own = float4(luminance(o.lit.rgb), o.lamp.x, luminance(o.gloss.rgb) * e, o.lit.a);
     float4 sharp = 1.0f / (float4(calm.xyz, OPEN_STRAYS * 0.15f) * (far_ > 1 ? 1.0f : 2.0f) + float4(0.0f, 0.0f, 0.01f * own.z, 0.02f));
     bool leaf = calm.w < 0.0f, glossy = calm.w > 0.0f, image = calm.z >= 0.5f * IMAGE_BLURS;
-    float3 n = facing_of(tex_read(F.lit_facing, px)), p = place_at(F, float2(px), depth);
+    LitPoint point = F.lit_points[pixel_index(F, px)];
+    float3 n = unpack_direction(point.ng), p = point.p;
     float t = length(p), wide = (t * F.pixel_angle * 1.5f + 0.001f) * float(far_);
     // A reflection only spreads as far as the roughness blurs it.
     float away = abs(o.gloss.a), radius = calm.w * (image ? IMAGE_WIDTH : 0.5f) * away / ((t + away) * F.pixel_angle) + (image ? 1e-3f : 0.5f), narrow = 0.5f / (radius * radius);
@@ -614,13 +625,13 @@ KERNEL(blur_first) {
     Soft o = blur_light(F, F.lit_new, F.lamp_new, F.gloss_new, px, 1);
     tex_write(F.lit_out, px, o.lit);
     tex_write(F.lamp_out, px, o.lamp);
-    tex_write(F.lamp_soft_out, px, o.lamp);
     tex_write(F.gloss_out, px, o.gloss);
-    tex_write(F.lit_soft_out, px, o.lit);
-    tex_write(F.gloss_soft_out, px, o.gloss);
 }
 KERNEL(blur_a) {
-    Soft o = blur_light(F, F.lit_soft, F.lamp_soft, F.gloss_soft, px, int(push.a));
+    // With a stride of two, read the first blur directly from the new history.
+    Soft o;
+    if (push.a == 2u) o = blur_light(F, F.lit_now, F.lamp_now, F.gloss_now, px, 2);
+    else o = blur_light(F, F.lit_soft, F.lamp_soft, F.gloss_soft, px, int(push.a));
     tex_write(F.lamp_new_out, px, o.lamp);
     tex_write(F.lit_new_out, px, o.lit);
     tex_write(F.gloss_new_out, px, o.gloss);
@@ -637,7 +648,7 @@ float3 steady_light(FRAME, uint2 px, Pixel x, float3 v) {
     uint flags = pixel_flags(x);
     float4 lit = tex_read(F.lit_soft, px), f0 = unpack_color(x.f0);
     uint at = pixel_index(F, px);
-    float3 light = float3(F.paths[at].p) * tex_read(F.lamp_soft, px).x + float3(F.paths_shared[at].p) * lit.rgb, ng = unpack_direction(x.ng), n = unpack_direction(x.n);
+    float3 light = float3(F.lamp_totals[at].strongest) * tex_read(F.lamp_soft, px).x + float3(F.lamp_totals[at].others) * lit.rgb, ng = unpack_direction(x.ng), n = unpack_direction(x.n);
     Brdf m = pixel_brdf(F, x, v);
     bool hair = (flags & MATERIAL_HAIR) != 0u, moves = (flags & PIXEL_MOVED) != 0u;
     if (hair) n = ng;

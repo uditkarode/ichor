@@ -49,6 +49,10 @@ pub fn mip_size(full: u32, mip: u32) -> u32 { if (full >> mip) == 0 { 1 } else {
     Host
     /// Only the graphics card touches it.
     Private
+    /// Private memory fully written by the engine before any read.
+    Scratch
+    /// Like a buffer filled with zero words, without uploading the words.
+    Zeroed
 }
 
 /// `denoises` is whether the denoising upscaler of the platform may be used.
@@ -94,6 +98,8 @@ pub struct Info {
     pub depth: u32 = 1
     /// Written by shaders. Otherwise filled once by the CPU.
     pub storage: bool = false
+    /// The first use of each texel is a write. Skip any initial clear.
+    pub scratch: bool = false
 }
 
 /// Triangles that share a material, out of the scene's position and index buffers.
@@ -269,6 +275,9 @@ pub service Gpu {
     /// which is quicker, and as good as long as they have moved little and none came or went.
     fn build_scene(cmd: Cmd, dev: Device, scene: Accel, count: u32, fit: bool, timer: u64)
     fn free_accel(dev: Device, a: Accel)
+    /// Releases an old instance structure and its buffers without waiting for
+    /// newer work. The caller must have waited for their last use, including copies.
+    fn free_completed(dev: Device, scene: Accel, buffers: [Buffer])
 
     /// A command is open from here until `commit`, and only one can be open at a time.
     fn begin(dev: Device) -> Cmd

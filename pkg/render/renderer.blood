@@ -24,6 +24,9 @@ pub struct Settings {
     pub low: bool = false
 }
 
+/// Steady light is already filtered by the time shade writes color. Only enlarge runs then.
+fn Settings.filters_paths(s: Settings) -> bool { s.own_denoiser && (!s.steady || s.learned) }
+
 priv fn Settings.spots(s: Settings) -> u32 { if s.low { SPOTS_LOW } else { SPOTS } }
 
 /// The look of the scene, free to change between frames. Light is in units of 1000 lux and 1000 candela per square meter.
@@ -109,22 +112,27 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 91] = [
+priv const KERNELS: [str; 78] = [
     "place_copies", "bend_figures", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "watch_lamps", "build_facets", "reference", "reference_resolve", "give_photo", "take_photo", "clear_words", "forget_pixels",
-    "see", "primary", "catch_thrown_sun", "size_list", "aim_mirrors", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "look_at_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "find_sun", "shade", "lay_shine", "steady_picture",
+    "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "cache_trace", "cache_resolve", "find_sun", "shade", "lay_shine", "steady_picture",
     "find_fog", "keep_fog", "sum_fog", "cover_fog", "light_plumes", "draw_plumes", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings", "clear_sparks", "draw_sparks",
     "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "shrink_to_paint", "carry_paint", "take_small", "lay_interface", "copy_picture", "show_view", "add_input", "note_exact", "seek", "hide_structures", "probe_rays",
+]
+/// Steady light runs LAMPLIGHT in place of these.
+priv const PATH_KERNELS: [str; 12] = [
+    "aim_mirrors", "find_lamps", "send_paths", "find_paths", "explore_paths",
+    "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies"
 ]
 /// Those whose rays look at the holes in leaves and hair, with the shaders that do so. `Holes` in `shaders/metal/platform.h`
 /// has them in the same order.
 priv const HOLE_KERNELS: [str; 8] = ["see", "primary", "reflect_panes", "look_through_glass", "find_sun", "shade", "reference", "seek"]
 priv const HOLE_TESTS: [str; 2] = ["stops_sight", "stops_light"]
 /// Those of our own denoiser, and of the network that steers it.
-priv const CLEANING: [str; 9] = [
-    "gather_light", "limit_light", "soften_first", "soften_a", "soften_b", "join_light", "enlarge", "note_input", "note_own"
+priv const CLEANING: [str; 6] = [
+    "gather_light", "limit_light", "soften_first", "soften_a", "soften_b", "join_light"
 ]
 /// Those before and after Open Image Denoise.
 priv const HANDING: [str; 2] = ["give_light", "take_light"]
@@ -141,7 +149,8 @@ priv const BLOCK_BYTES: u64 = 4096
 priv const EXPOSURE_BINS: u32 = 128
 /// Has to be a power of two.
 priv const CACHE_CELLS: u32 = 524288
-priv const CELL_BYTES: u64 = 48
+/// A key and Cell take 32 bytes, as does a CellSum. Lamplight holds the optional tables.
+priv const CELL_TABLE: u64 = CACHE_CELLS.to_u64() * 32
 /// How many samples a cell averages. After the light has changed the number starts again from the lowest.
 priv const CACHE_SHORTEST: u32 = 24
 priv const CACHE_LONGEST: u32 = 1024
@@ -150,35 +159,54 @@ priv const CACHE_SAMPLES: u32 = 4
 priv const LAMP_CELLS: u32 = 65536
 /// Frames after which the structure over all instances is built anew, when none came or went before.
 priv const SCENE_LASTS: u32 = 8
-priv const LAMP_CELL_BYTES: u64 = 400
+priv const LAMP_CELL_BYTES: u64 = 16
 /// As in `shaders/core/changes.h`.
 priv const LAMP_WATCH_BYTES: u64 = 64
+/// Beyond this distance watch_lamps counts a lamp as switched off.
+priv const LAMP_GONE: f32 = 2000.0
 /// Frames in which light that bounces has followed a change of the lamps.
 priv const STIRRED_FOR: u32 = 60
-priv const LAMP_CHANGES_BYTES: u64 = 32 + 16 * 112 + 16 * 4
+priv const LAMP_CHANGES_BYTES: u64 = 32 + 16 * 112 + 16 * 4 + 4
 /// How many lamps a frame weighs, counted anew for each cell, and how many when the camera jumped.
 priv const LAMPS_WEIGHED: u64 = 1000000
 priv const LAMPS_WEIGHED_AT_ONCE: u64 = 16000000
 priv const PIXEL_BYTES: u64 = 32
 priv const PATH_BYTES: u64 = 32
-priv const SHIFT_BYTES: u64 = 8
-/// As in `shaders/passes/paths.h`.
-priv const PAIRS: u64 = 2
-/// Different sizes, so that the tables do not repeat together.
+/// Different even sizes so the tables do not repeat together. Signed byte offsets fit up to 254.
 priv const PAIR_SIDES: [u32; 2] = [254, 230]
 /// Lists of pixels, as in `shaders/core/types.h`.
 priv const LIST_EXPLORE: u32 = 0
 priv const LIST_PANES: u32 = 1
 priv const LIST_PATHS: u32 = 2
 priv const LIST_LOOK: u32 = 3
-priv const LIST_LAMPS: u32 = 4
+priv const LIST_SHARE: u32 = 4
 priv const LIST_GLASS: u32 = 5
 priv const LIST_REST: u32 = 6
-priv const LIST_SHARE: u32 = 7
-priv const LISTS: u64 = 8
+priv const LISTS: u64 = 7
 priv const LIST_BYTES: u64 = 16
-priv const PENDING_BYTES: u64 = 32
-priv const PANE_BYTES: u64 = 48
+/// Steady light keeps two RGB values instead of reservoirs. See LampTotals in core/types.h.
+priv const LAMP_TOTAL_BYTES: u64 = 24
+
+/// The glass and first reflection lists fill one slot from opposite ends.
+/// Paths also keep a ray list and a list for temporal reuse. Only an
+/// external denoiser needs the 20-byte Tint after sharing.
+priv fn listed_bytes(set: Settings, layers: bool) -> u64 {
+    if set.steady { return if layers { 8 } else { 4 } }
+    if !set.own_denoiser { return 20 }
+    if layers { 16 } else { 12 }
+}
+
+priv fn path_bytes(steady: bool) -> u64 { if steady { LAMP_TOTAL_BYTES } else { PATH_BYTES } }
+
+/// A second Pane can use the new path reservoir before find_lamps.
+/// Glass and water also need the triangle of each image that aims at lamps.
+priv const PANE_BYTES: u64 = 32
+priv const PANE_HIT_BYTES: u64 = 16
+priv fn pane_bytes(world: World, steady: bool) -> u64 {
+    let images: u64 = if steady && world.layers { 2 } else { 1 }
+    let hits: u64 = if !world.transparent { 0 } else if steady { 1 } else { 2 }
+    PANE_BYTES * images + PANE_HIT_BYTES * hits
+}
 /// Words that a frame writes down for each traced pixel, and for each pixel of the picture. As in `shaders/passes/record.h`.
 priv const NOTE_WORDS: u64 = 16
 priv const EXACT_WORDS: u64 = 1
@@ -215,6 +243,10 @@ priv const ROOF_PARTS: u32 = 128
 priv const RAIN_LIGHT: (u32, u32, u32) = (64, 36, 16)
 /// The cells that keep the light in fog, as in `shaders/core/weather.h`.
 priv const FOG_CELLS: (u32, u32, u32) = (160, 90, 64)
+/// Depth slices which reuse a camera direction in keep_fog.
+priv const FOG_LAYERS: u32 = 8
+priv const FOG_COLUMNS: u64 = FOG_CELLS.0.to_u64() * FOG_CELLS.1.to_u64()
+priv const FOG_WORDS: u64 = FOG_COLUMNS * FOG_CELLS.2.to_u64() * 4
 /// Seconds.
 priv const RAIN_CLOCK: f64 = 64.0
 /// Boxes of rain in front of the camera, each twice as large as the one before: their sides in meters, and the smallest and
@@ -252,18 +284,16 @@ priv struct Store {
     diffuse: ichor.gpu.Texture
     specular: ichor.gpu.Texture
     specular_distance: ichor.gpu.Texture
-    /// What smooth surfaces and panes mirror, and where the last frame had it. Then the same at the size of the picture,
-    /// gathered over time, for this frame and the one before.
+    /// Light that the upscaler leaves out, and where the last frame had it.
     shine: ichor.gpu.Texture
     shine_motion: ichor.gpu.Texture
-    mirrored: [ichor.gpu.Texture; 2]
     copies: ichor.gpu.Texture
     color: ichor.gpu.Texture
     /// How far rays to the sun get.
     sun_far: ichor.gpu.Texture
     fog: [ichor.gpu.Texture; 2]
-    fog_whole: ichor.gpu.Texture
     fog_sums: ichor.gpu.Buffer
+    fog_known: bool = false
     settled: ichor.gpu.Texture
     overlay: ichor.gpu.Texture
     bloom: Vec<ichor.gpu.Texture>
@@ -275,8 +305,8 @@ priv struct Store {
     rain_sum: ichor.gpu.Buffer
     /// The brightest spark on each pixel of the picture.
     sparks_on: ichor.gpu.Buffer
-    /// Light at the size of the picture, of this frame and the one before.
-    linear: [ichor.gpu.Texture; 2]
+    /// Two frames of light at output size. With an upscaler, one more for the mirrors.
+    linear: [ichor.gpu.Texture; 3]
     /// What the upscaler gives back for this frame.
     fresh: ichor.gpu.Texture
     cleaning: Cleaning
@@ -300,22 +330,17 @@ priv struct Store {
     pixels: ichor.gpu.Buffer
     surfaces: [ichor.gpu.Buffer; 2]
     paths: [ichor.gpu.Buffer; 2]
-    paths_shared: ichor.gpu.Buffer
-    shifts: ichor.gpu.Buffer
     through: ichor.gpu.Buffer
     entries: ichor.gpu.Buffer
     lists: ichor.gpu.Buffer
     listed: ichor.gpu.Buffer
     seen: ichor.gpu.Buffer
     thrown_places: ichor.gpu.Buffer
-    met: ichor.gpu.Buffer
-    pending: ichor.gpu.Buffer
     panes: ichor.gpu.Buffer
-    past: ichor.gpu.Buffer
     cells: ichor.gpu.Buffer
     sums: ichor.gpu.Buffer
     lamp_cells: ichor.gpu.Buffer
-    lamps_hidden: ichor.gpu.Buffer
+    lamp_table: ichor.gpu.Buffer
     /// The lamps of the last frame, and the list of those that changed since.
     lamps_watched: ichor.gpu.Buffer
     changes: ichor.gpu.Buffer
@@ -458,7 +483,7 @@ pub struct Renderer {
     /// When that was, on the graphics card's clock.
     priv ended: f64
     /// Frames that the graphics card has not finished yet, or that no one asked about.
-    priv flying: Vec<ichor.gpu.Cmd>
+    priv flying: Vec<Flight>
     /// The number of the frame that the picture is from, unless something else was put in its place.
     priv pictured: Option<u32>
     /// Which of the store's pictures is the latest.
@@ -521,6 +546,12 @@ priv fn lanterns_at(sun_height: f32) -> f32 { std.f32.clamp(0.5 - sun_height / 0
 
 priv fn storage(dev: ichor.gpu.Device, width: u32, height: u32, format: ichor.gpu.Format) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width, height, format, storage: true })?
+}
+
+/// A render target written before any read. Histories here discard the
+/// old frame at startup and when their dimensions change.
+priv fn target(dev: ichor.gpu.Device, width: u32, height: u32, format: ichor.gpu.Format) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width, height, format, storage: true, scratch: true })?
 }
 
 priv fn volume(dev: ichor.gpu.Device, size: (u32, u32, u32)) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
@@ -597,29 +628,64 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("State", "state", s.state)
     b.buffer("uint", "ray_counts", s.ray_counts)
     b.buffer("uint", "histogram", s.histogram)
-    b.buffer("Pixel", "pixels", s.pixels)
+    // Steady light keeps the exact pixel that primary writes. Only paths can
+    // keep an older surface instead, and need both until shade has run.
+    b.buffer("Pixel", "pixels", if set.steady { s.surfaces[now] } else { s.pixels })
     b.buffer("Pixel", "surfaces", s.surfaces[now])
     b.buffer("Pixel", "surfaces_before", s.surfaces[1 - now])
-    // Steady light needs no paths of the frame before.
-    b.buffer("Path", "paths", s.paths[if set.steady { 0 } else { now }])
-    b.buffer("Path", "paths_before", s.paths[if set.steady { 1 } else { 1 - now }])
-    b.buffer("Path", "paths_shared", s.paths_shared)
-    b.buffer("Shift", "shifts", s.shifts)
-    b.buffer("Aim", "aims", s.shifts)
+    // The last frame's paths live up to reuse_before. merge_paths then
+    // replaces them, reading only the candidates in paths_shared.
+    b.buffer("Path", "paths", s.paths[0])
+    b.buffer("Path", "paths_shared", s.paths[1])
+    b.buffer("LampTotals", "lamp_totals", s.paths[0])
+    // Two Aims (12 bytes each) fit in a Pixel. Both reflections
+    // finish before send_paths writes Met.
+    let capacity = s.surfaces[0].size / PIXEL_BYTES
+    b.buffer("Aim", "aims", s.surfaces[now])
     b.buffer("uint", "through", s.through)
     b.buffer("Entrance", "entries", s.entries)
     b.buffer("List", "lists", s.lists)
     b.buffer("uint", "listed", s.listed)
+    // Steady light reuses the first list after glass and the first
+    // reflection. LIST_REST can still run beside trace_gloss in slot 1.
+    b.buffer("float", "open_new", s.listed)
     b.buffer("Seen", "seen", s.seen)
-    b.buffer("Met", "met", s.met)
-    b.buffer("Tint", "tints", s.met)
-    b.buffer("Pending", "pending", s.pending)
+    // pick_before takes the distance word after glass. Only the first
+    // four words remain live until find_sun and the last reflection.
+    // Rain can still read the first word after keep_light or reuse_before.
+    b.buffer("LitPoint", "lit_points", s.seen)
+    b.buffer("PathPoint", "path_points", s.seen)
+    b.buffer("FilterSurface", "filter_surfaces", s.panes)
+    // Each of these is 32 bytes. Met ends before reuse_before writes
+    // surfaces. Pending lives between the pane and spatial sharing passes.
+    b.buffer("Met", "met", s.surfaces[now])
+    b.buffer("Pending", "pending", s.panes)
+    // merge_paths follows the last list reader (look_shared).
+    b.buffer("Tint", "tints", s.listed)
     b.buffer("Pane", "panes", s.panes)
-    b.buffer("uint", "past", s.past)
-    b.buffer("Cell", "cells", s.cells)
+    // In paths, both images finish before find_lamps and send_paths
+    // begin to use paths_shared. The first image remains in panes.
+    let other = if set.steady && w.layers { capacity * PANE_BYTES } else { 0 }
+    b.buffer_from("Pane", "other_panes", if set.steady { s.panes } else { s.paths[1] }, other)
+    b.uint("pane_hits_saved", if w.transparent { 1 } else { 0 })
+    b.buffer_from("PaneHit", "pane_hits", s.panes, if w.transparent { capacity * PANE_BYTES + other } else { 0 })
+    // In paths the last Pane reader is reflect_panes or cache_trace. Each
+    // 32-byte Pane has room for Sharing (24) and the ID written by merge_paths.
+    b.buffer("Sharing", "shifts", s.panes)
+    b.buffer_from("uint", "path_ids", s.panes, capacity * (PANE_BYTES - 4))
+    // Pack the eight neighboring keys of a cache probe together.
+    b.buffer("uint", "cache_keys", s.cells)
+    b.buffer_from("Cell", "cells", s.cells, CACHE_CELLS.to_u64() * 4)
     b.buffer("CellSum", "sums", s.sums)
     b.buffer("LampCell", "lamp_cells", s.lamp_cells)
-    b.buffer("uint", "lamps_hidden", s.lamps_hidden)
+    let slots = lamp_slots(w.lamps_near)
+    let first_slot = if slots == 0 { 0 } else { hidden_bytes(w.lamps_near) }
+    let part = LAMP_CELLS.to_u64() * slots.to_u64() * 4
+    b.uint("slots_per_cell", slots)
+    b.buffer_from("uint", "cell_lamps", s.lamp_table, first_slot)
+    b.buffer_from("float", "cell_upto", s.lamp_table, first_slot + part)
+    b.buffer_from("uint", "cell_tried", s.lamp_table, first_slot + 2 * part)
+    b.buffer("uint", "lamps_hidden", s.lamp_table)
     b.buffer("LampWatch", "lamps_watched", s.lamps_watched)
     b.buffer("LampChanges", "changes", s.changes)
     b.buffer("uint", "pairs", s.pairs)
@@ -629,6 +695,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("uint", "notes", s.notes)
     b.buffer("uint", "cleaned", s.cleaned)
     b.buffer("float", "guides", s.guides)
+    b.uint("has_glass", if w.glass { 1 } else { 0 })
+    b.uint("vessel_count", w.vessel_slots().to_u32())
     b.buffer_from("Vessel", "vessels", w.vessel_words, m.frame.to_u64() % RING * VESSELS * VESSEL_WORDS * 4)
     b.buffer("uint", "caustic_sums", s.caustic_sums)
     b.buffer("packed_float3", "caustics", s.caustics)
@@ -678,21 +746,28 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.read_write("shine_both", s.shine)
     b.texture("shine_motion", s.shine_motion)
     b.image("shine_motion_out", s.shine_motion)
-    b.texture("mirrored_before", s.mirrored[1 - now])
-    b.image("mirrored_out", s.mirrored[now])
+    let (picture, previous, mirror) = picture_slots(set.own_denoiser, m.frame)
+    b.texture("mirrored_before", s.linear[picture])
+    b.image("mirrored_out", s.linear[mirror])
     b.texture("copies", s.copies)
     b.image("copies_out", s.copies)
     b.texture("color", s.color)
     b.image("color_out", s.color)
-    b.texture("sun_far", s.sun_far)
-    b.image("sun_far_out", s.sun_far)
+    // shade is the last reader of the distance to a sun blocker.
+    // Only then does the denoiser write this frame's spread.
+    let sun_far = if set.filters_paths() { s.cleaning.spread[now] } else { s.sun_far }
+    b.texture("sun_far", sun_far)
+    b.image("sun_far_out", sun_far)
     b.image("exposure_out", s.exposure)
     b.volume("fog_air", s.fog[now])
     b.volume_out("fog_air_out", s.fog[now])
     b.volume("fog_air_before", s.fog[1 - now])
-    b.volume("fog_whole", s.fog_whole)
-    b.volume_out("fog_whole_out", s.fog_whole)
+    // keep_fog finishes reading the old air before sum_fog integrates the new.
+    b.volume("fog_whole", s.fog[1 - now])
+    b.volume_out("fog_whole_out", s.fog[1 - now])
     b.buffer("FogSum", "fog_sums", s.fog_sums)
+    b.buffer_from("uint", "fog_ends", s.fog_sums, if s.fog_sums.size > 4 { FOG_WORDS * 4 } else { 0 })
+    b.uint("fog_known", if s.fog_known { 1 } else { 0 })
     b.image("settled_out", s.settled)
     b.image("overlay_out", s.overlay)
     b.buffer("Tex", "bloom_levels", s.bloom_handles)
@@ -710,15 +785,15 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("PlumeLight", "plume_light", w.glowing.plume_light)
     b.uint("spark_count", w.spark_count())
     b.uint("plume_count", std.num.min(w.plume_count(), MOST_PLUMES.to_u32()))
-    b.texture("linear", s.linear[now])
-    b.image("linear_out", s.linear[now])
+    b.texture("linear", s.linear[picture])
+    b.image("linear_out", s.linear[picture])
     b.texture("fresh", s.fresh)
     b.read_write("fresh_both", s.fresh)
-    b.texture("linear_before", s.linear[1 - now])
+    b.texture("linear_before", s.linear[previous])
     b.texture("overlay", s.overlay)
     b.read_write("overlay_both", s.overlay)
-    s.cleaning.write(mut b, now)
-    s.lamplight.write(mut b, now)
+    s.cleaning.write(mut b, now, set.filters_paths(), s.color)
+    s.lamplight.write(mut b, now, s.color)
     b.uint("steady_light", if set.steady { 1 } else { 0 })
     b.uint("spot_count", set.spots())
     b.uint("denoiser", if set.own_denoiser { DENOISER_OWN } else if set.upscaler == .Dlss { DENOISER_DLSS } else { DENOISER_METALFX })
@@ -794,6 +869,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.uint("light_count", w.light_count)
     b.uint("lamp_count", w.lamp_count)
     b.uint("lamps_near", w.lamps_near)
+    b.float("lamp_gone", LAMP_GONE)
+    b.uint("apart_tables", if s.lamplight.apart.size >= APART_BYTES { 1 } else { 0 })
     b.uint("first_mover", w.first_mover)
     b.uint("first_figure", w.first_figure)
     b.uint("first_bent", w.first_bent)
@@ -847,6 +924,26 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.float("vignette", look.vignette)
     b.float("grain", look.grain)
     write_land(mut b, w)
+    assert b.view_words().len() * 4 <= BLOCK_BYTES
+}
+
+/// lay_shine reads the previous mirror and writes the new one. After that
+/// steady_picture can replace the previous mirror with the current picture.
+/// With our own denoiser there are just two pictures and no separate mirror.
+priv fn picture_slots(own: bool, frame: u32) -> (u64, u64, u64) {
+    let at = frame.to_u64()
+    if own { (at % 2, 1 - at % 2, 2) } else { (at % 3, (at + 2) % 3, (at + 1) % 3) }
+}
+
+test "the two histories stay separate until the upscaler finishes with the previous mirror" {
+    for own in [false, true] {
+        for i in 1u32..13 {
+            let (now, before, mirror) = picture_slots(own, i)
+            let (last, _, reflected) = picture_slots(own, i - 1)
+            assert now != before && now != mirror && before != mirror
+            assert last == before && (if own { mirror == 2 } else { reflected == now })
+        }
+    }
 }
 
 priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32, height: u32) -> Store needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError } {
@@ -854,9 +951,11 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
     let for_paths = if set.steady { 1 } else { n }
     let tables: Vec<u32> = []
     let first: Vec<u32> = []
-    for i in 0..PAIR_SIDES.len() {
-        first.push(tables.len().to_u32())
-        tables.append_move(pair_table(PAIR_SIDES[i].to_u64(), 10.0, i.to_u32() + 1))
+    if set.steady { first.push(0); tables.push(0) } else {
+        for i in 0..PAIR_SIDES.len() {
+            first.push(tables.len().to_u32())
+            tables.append_move(pair_table(PAIR_SIDES[i].to_u64(), 10.0, i.to_u32() + 1))
+        }
     }
     let bloom: Vec<ichor.gpu.Texture> = []
     let bloom_handles: Vec<u32> = []
@@ -866,6 +965,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         bloom_handles.push((t.handle >> 32).to_u32())
         bloom.push(t)
     }
+    let (guide_w, guide_h) = if set.own_denoiser { (1u32, 1u32) } else { (width, height) }
     Store {
         sky_transmittance: storage(dev, 256, 64, .RGBA16F)?
         sky_multiple: storage(dev, 32, 32, .RGBA16F)?
@@ -876,44 +976,42 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         cloud_shadow: storage(dev, CLOUD_SHADOW_SIDE, CLOUD_SHADOW_SIDE, .R16F)?
         // `Renderer.make_due` makes them as large as they have to be.
         clouds: [storage(dev, 1, 1, .RGBA16F)?, storage(dev, 1, 1, .RGBA16F)?, storage(dev, 1, 1, .RGBA16F)?]
-        base: storage(dev, width, height, .RGBA16F)?
-        glare: [storage(dev, width, height, .RGBA16F)?, storage(dev, width, height, .RGBA16F)?]
+        base: target(dev, width, height, .RGBA16F)?
+        glare: [target(dev, width, height, .RGBA16F)?, target(dev, width, height, .RGBA16F)?]
         calm: [calm_picture(dev, set, width, height)?, calm_picture(dev, set, width, height)?]
-        depth: storage(dev, width, height, .R32F)?
-        motion: storage(dev, width, height, .RG16F)?
-        motion_lit: storage(dev, width, height, .RG16F)?
-        normal: storage(dev, width, height, .RGBA16F)?
-        roughness: storage(dev, width, height, .R8)?
-        diffuse: storage(dev, width, height, .RGBA8Srgb)?
-        specular: storage(dev, width, height, .RGBA8Srgb)?
-        specular_distance: storage(dev, width, height, .R16F)?
-        shine: storage(dev, width, height, .RGBA16F)?
-        shine_motion: storage(dev, width, height, .RG16F)?
-        mirrored: [upscaler_picture(dev, set)?, upscaler_picture(dev, set)?]
-        copies: storage(dev, width, height, .R8)?
-        color: storage(dev, width, height, .RGBA16F)?
-        sun_far: storage(dev, width, height, .R16F)?
+        depth: target(dev, width, height, .R32F)?
+        motion: target(dev, width, height, .RG16F)?
+        motion_lit: storage(dev, guide_w, guide_h, .RG16F)?
+        normal: target(dev, width, height, .RGBA16F)?
+        roughness: target(dev, width, height, .R8)?
+        diffuse: target(dev, width, height, .RGBA8Srgb)?
+        specular: target(dev, width, height, .RGBA8Srgb)?
+        specular_distance: target(dev, width, height, .R16F)?
+        shine: storage(dev, guide_w, guide_h, .RGBA16F)?
+        shine_motion: storage(dev, guide_w, guide_h, .RG16F)?
+        copies: if set.steady { storage(dev, 1, 1, .R8)? } else { target(dev, width, height, .R8)? }
+        color: target(dev, width, height, .RGBA16F)?
+        sun_far: if set.filters_paths() { storage(dev, 1, 1, .R16F)? } else { target(dev, width, height, .R16F)? }
         exposure: storage(dev, 1, 1, .R16F)?
-        fog: [volume(dev, FOG_CELLS)?, volume(dev, FOG_CELLS)?]
-        fog_whole: volume(dev, FOG_CELLS)?
-        fog_sums: ichor.gpu.Gpu.new_filled_buffer(dev, std.Vec.filled(FOG_CELLS.0.to_u64() * FOG_CELLS.1.to_u64() * FOG_CELLS.2.to_u64() * 4, 0u32))?
-        settled: storage(dev, width, height, .R8)?
-        overlay: storage(dev, width, height, .RGBA16F)?
+        fog: [volume(dev, (1, 1, 2))?, volume(dev, (1, 1, 2))?]
+        fog_sums: ichor.gpu.Gpu.new_buffer(dev, 4, .Scratch)?
+        settled: if set.upscaler == .MetalFx { storage(dev, guide_w, guide_h, .R8)? } else { storage(dev, 1, 1, .R8)? }
+        overlay: target(dev, width, height, .RGBA16F)?
         bloom
         bloom_handles: upload(dev, bloom_handles)?
         accumulated: storage(dev, 1, 1, .RGBA32F)?
-        roofs: storage(dev, ROOF_SIDE, ROOF_SIDE, .R32F)?
-        rain_light: [volume(dev, RAIN_LIGHT)?, volume(dev, RAIN_LIGHT)?]
+        roofs: storage(dev, 1, 1, .R32F)?
+        rain_light: [volume(dev, (1, 1, 2))?, volume(dev, (1, 1, 2))?]
         rain_sum: ichor.gpu.Gpu.new_buffer(dev, 4, .Private)?
-        sparks_on: ichor.gpu.Gpu.new_buffer(dev, set.width.to_u64() * set.height.to_u64() * 4, .Private)?
-        linear: [storage(dev, set.width, set.height, .RGBA16F)?, storage(dev, set.width, set.height, .RGBA16F)?]
+        sparks_on: ichor.gpu.Gpu.new_buffer(dev, 4, .Private)?
+        linear: [storage(dev, set.width, set.height, .RGBA16F)?, storage(dev, set.width, set.height, .RGBA16F)?, upscaler_picture(dev, set)?]
         fresh: upscaler_picture(dev, set)?
-        cleaning: new_cleaning(dev, set.own_denoiser, width, height)?
+        cleaning: new_cleaning(dev, set, width, height)?
         learned: new_learned(dev, set.learned, shaders, width, height)?
-        tiles: storage(dev, (set.width + LENS_TILE - 1) / LENS_TILE, (set.height + LENS_TILE - 1) / LENS_TILE, .RGBA16F)?
-        reach: storage(dev, (set.width + LENS_TILE - 1) / LENS_TILE, (set.height + LENS_TILE - 1) / LENS_TILE, .RGBA16F)?
-        sharp: [storage(dev, (set.width + 1) / 2, (set.height + 1) / 2, .RGBA16F)?, storage(dev, (set.width + 1) / 2, (set.height + 1) / 2, .RGBA16F)?]
-        blurred: storage(dev, (set.width + 1) / 2, (set.height + 1) / 2, .RGBA16F)?
+        tiles: storage(dev, 1, 1, .RGBA16F)?
+        reach: storage(dev, 1, 1, .RGBA16F)?
+        sharp: [storage(dev, 1, 1, .RGBA16F)?, storage(dev, 1, 1, .RGBA16F)?]
+        blurred: storage(dev, 1, 1, .RGBA16F)?
         display: [storage(dev, set.width, set.height, .BGRA8)?, storage(dev, set.width, set.height, .BGRA8)?]
         paint: [storage(dev, 1, 1, .BGRA8)?, storage(dev, 1, 1, .BGRA8)?]
         between: []
@@ -922,25 +1020,20 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         state: ichor.gpu.Gpu.new_buffer(dev, 256, .Shared)?
         ray_counts: ichor.gpu.Gpu.new_buffer(dev, count_bytes(), .Shared)?
         histogram: ichor.gpu.Gpu.new_buffer(dev, EXPOSURE_BINS.to_u64() * 4, .Shared)?
-        pixels: ichor.gpu.Gpu.new_buffer(dev, n * PIXEL_BYTES, .Private)?
+        pixels: ichor.gpu.Gpu.new_buffer(dev, for_paths * PIXEL_BYTES, .Scratch)?
         surfaces: [ichor.gpu.Gpu.new_buffer(dev, n * PIXEL_BYTES, .Private)?, ichor.gpu.Gpu.new_buffer(dev, n * PIXEL_BYTES, .Private)?]
-        paths: [ichor.gpu.Gpu.new_buffer(dev, n * PATH_BYTES, .Private)?, ichor.gpu.Gpu.new_buffer(dev, for_paths * PATH_BYTES, .Private)?]
-        paths_shared: ichor.gpu.Gpu.new_buffer(dev, n * PATH_BYTES, .Private)?
-        shifts: ichor.gpu.Gpu.new_buffer(dev, n * (PAIRS + 1) * SHIFT_BYTES, .Private)?
-        through: ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?
-        entries: ichor.gpu.Gpu.new_buffer(dev, n * 20, .Private)?
+        paths: [ichor.gpu.Gpu.new_buffer(dev, n * path_bytes(set.steady), .Private)?, ichor.gpu.Gpu.new_buffer(dev, for_paths * PATH_BYTES, .Scratch)?]
+        through: ichor.gpu.Gpu.new_buffer(dev, n * 4, .Scratch)?
+        entries: ichor.gpu.Buffer {}
         lists: ichor.gpu.Gpu.new_buffer(dev, LISTS * LIST_BYTES, .Private)?
-        listed: ichor.gpu.Gpu.new_buffer(dev, n * (LISTS + 1) * 4, .Private)?
-        seen: ichor.gpu.Gpu.new_buffer(dev, n * SEEN_BYTES, .Private)?
-        thrown_places: ichor.gpu.Gpu.new_filled_buffer(dev, std.Vec.filled(THROWN_PLACES, 0u32))?
-        met: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
-        pending: ichor.gpu.Gpu.new_buffer(dev, for_paths * PENDING_BYTES, .Private)?
-        panes: ichor.gpu.Gpu.new_buffer(dev, n * 2 * PANE_BYTES, .Private)?
-        past: ichor.gpu.Gpu.new_buffer(dev, for_paths * 4, .Private)?
-        cells: ichor.gpu.Gpu.new_buffer(dev, CACHE_CELLS.to_u64() * CELL_BYTES, .Private)?
-        sums: ichor.gpu.Gpu.new_buffer(dev, CACHE_CELLS.to_u64() * CELL_BYTES, .Private)?
-        lamp_cells: ichor.gpu.Gpu.new_buffer(dev, LAMP_CELLS.to_u64() * LAMP_CELL_BYTES, .Private)?
-        lamps_hidden: ichor.gpu.Gpu.new_buffer(dev, LAMP_CELLS.to_u64() * HIDDEN_BYTES, .Private)?
+        listed: ichor.gpu.Buffer {}
+        seen: ichor.gpu.Gpu.new_buffer(dev, n * SEEN_BYTES, .Scratch)?
+        thrown_places: ichor.gpu.Gpu.new_buffer(dev, THROWN_PLACES * 4, .Zeroed)?
+        panes: ichor.gpu.Buffer {}
+        cells: ichor.gpu.Gpu.new_buffer(dev, CELL_TABLE, .Scratch)?
+        sums: ichor.gpu.Gpu.new_buffer(dev, CELL_TABLE, .Scratch)?
+        lamp_cells: ichor.gpu.Buffer {}
+        lamp_table: ichor.gpu.Buffer {}
         lamps_watched: ichor.gpu.Gpu.new_buffer(dev, LAMPS_NEAR.to_u64() * LAMP_WATCH_BYTES, .Private)?
         changes: ichor.gpu.Gpu.new_buffer(dev, LAMP_CHANGES_BYTES, .Private)?
         pairs: upload(dev, tables)?
@@ -950,62 +1043,70 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         cleaned: ichor.gpu.Buffer {}
         guides: ichor.gpu.Buffer {}
         found: ichor.gpu.Gpu.new_buffer(dev, FOUND_ACROSS.to_u64() * FOUND_DOWN.to_u64() * FOUND_WORDS * 4, .Shared)?
-        caustic_sums: ichor.gpu.Gpu.new_buffer(dev, VESSELS * VESSEL_TEXELS.to_u64() * 12, .Private)?
-        caustics: ichor.gpu.Gpu.new_buffer(dev, VESSELS * VESSEL_TEXELS.to_u64() * 12, .Private)?
+        caustic_sums: ichor.gpu.Buffer {}
+        caustics: ichor.gpu.Buffer {}
         lamplight: new_lamplight(dev, set.steady, width, height)?
     }
 }
 
 /// Makes the buffers with something for each traced pixel again, for `n` of those.
-priv fn Store.make_room(mut s: Store, dev: ichor.gpu.Device, steady: bool, n: u64) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    remake(dev, mut s.pixels, n * PIXEL_BYTES)?
-    for i in 0..2 { remake(dev, mut s.surfaces[i], n * PIXEL_BYTES)? }
-    remake(dev, mut s.paths[0], n * PATH_BYTES)?
+priv fn Store.make_room(mut s: Store, dev: ichor.gpu.Device, set: Settings, world: World, n: u64) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let steady = set.steady
+    for i in 0..2 { remake(dev, mut s.surfaces[i], n * PIXEL_BYTES, .Private)? }
+    remake(dev, mut s.paths[0], n * path_bytes(steady), .Private)?
     if !steady {
-        remake(dev, mut s.paths[1], n * PATH_BYTES)?
-        remake(dev, mut s.pending, n * PENDING_BYTES)?
-        remake(dev, mut s.past, n * 4)?
+        remake(dev, mut s.pixels, n * PIXEL_BYTES, .Scratch)?
+        remake(dev, mut s.paths[1], n * PATH_BYTES, .Scratch)?
     }
-    remake(dev, mut s.paths_shared, n * PATH_BYTES)?
-    remake(dev, mut s.shifts, n * (PAIRS + 1) * SHIFT_BYTES)?
-    remake(dev, mut s.through, n * 4)?
-    remake(dev, mut s.entries, n * 20)?
-    remake(dev, mut s.listed, n * (LISTS + 1) * 4)?
-    remake(dev, mut s.seen, n * SEEN_BYTES)?
-    remake(dev, mut s.met, n * PENDING_BYTES)?
-    remake(dev, mut s.panes, n * 2 * PANE_BYTES)?
+    remake(dev, mut s.through, n * 4, .Scratch)?
+    remake(dev, mut s.seen, n * SEEN_BYTES, .Scratch)?
+    s.make_material_room(dev, set, world)?
+}
+/// Reserve the same number of pixels as the surface buffers, even when changing
+/// worlds while tracing at a coarser scale. Only skin needs sunlight entries.
+priv fn Store.make_material_room(mut s: Store, dev: ichor.gpu.Device, set: Settings, world: World) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let n = s.surfaces[0].size / PIXEL_BYTES
+    let entries = if world.skin { n * 20 } else { 20 }
+    let panes = n * pane_bytes(world, set.steady)
+    let listed = n * listed_bytes(set, world.layers)
+    if s.entries.size != entries { remake(dev, mut s.entries, entries, .Scratch)? }
+    if s.panes.size != panes { remake(dev, mut s.panes, panes, .Scratch)? }
+    if s.listed.size != listed { remake(dev, mut s.listed, listed, .Scratch)? }
 }
 /// The old one goes first, since there is seldom room for both. Without room for the new one there is none, and another call can follow.
-priv fn remake(dev: ichor.gpu.Device, mut b: ichor.gpu.Buffer, bytes: u64) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+priv fn remake(dev: ichor.gpu.Device, mut b: ichor.gpu.Buffer, bytes: u64, usage: ichor.gpu.Memory) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     ichor.gpu.Gpu.free_buffer(dev, b)
     b = ichor.gpu.Buffer {}
-    b = ichor.gpu.Gpu.new_buffer(dev, bytes, .Private)?
+    b = ichor.gpu.Gpu.new_buffer(dev, bytes, usage)?
 }
 
 /// Makes the pictures of the traced size again at another size. The buffers stay, so `make_room` comes first for a larger one.
-priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, own: bool, width: u32, height: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    s.base = again(dev, s.base, width, height)?
-    for i in 0..2 { s.glare[i] = again(dev, s.glare[i], width, height)? }
-    if s.calm[0].width > 1 { for i in 0..2 { s.calm[i] = again(dev, s.calm[i], width, height)? } }
-    s.depth = again(dev, s.depth, width, height)?
-    s.motion = again(dev, s.motion, width, height)?
-    s.motion_lit = again(dev, s.motion_lit, width, height)?
-    s.normal = again(dev, s.normal, width, height)?
-    s.roughness = again(dev, s.roughness, width, height)?
-    s.diffuse = again(dev, s.diffuse, width, height)?
-    s.specular = again(dev, s.specular, width, height)?
-    s.specular_distance = again(dev, s.specular_distance, width, height)?
-    s.shine = again(dev, s.shine, width, height)?
-    s.shine_motion = again(dev, s.shine_motion, width, height)?
-    s.copies = again(dev, s.copies, width, height)?
-    s.color = again(dev, s.color, width, height)?
-    s.settled = again(dev, s.settled, width, height)?
-    s.sun_far = again(dev, s.sun_far, width, height)?
-    s.overlay = again(dev, s.overlay, width, height)?
-    if s.lamplight.lit_new.width > 1 { s.lamplight.resize(dev, width, height)? }
-    if own {
-        s.cleaning.free(dev)
-        s.cleaning = new_cleaning(dev, own, width, height)?
+priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, set: Settings, width: u32, height: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    s.base = retarget(dev, s.base, width, height)?
+    for i in 0..2 { s.glare[i] = retarget(dev, s.glare[i], width, height)? }
+    if !set.own_denoiser {
+        s.motion_lit = again(dev, s.motion_lit, width, height)?
+        s.shine = again(dev, s.shine, width, height)?
+        s.shine_motion = again(dev, s.shine_motion, width, height)?
+        if set.upscaler == .MetalFx {
+            for i in 0..2 { s.calm[i] = again(dev, s.calm[i], width, height)? }
+            s.settled = again(dev, s.settled, width, height)?
+        }
+    }
+    s.depth = retarget(dev, s.depth, width, height)?
+    s.motion = retarget(dev, s.motion, width, height)?
+    s.normal = retarget(dev, s.normal, width, height)?
+    s.roughness = retarget(dev, s.roughness, width, height)?
+    s.diffuse = retarget(dev, s.diffuse, width, height)?
+    s.specular = retarget(dev, s.specular, width, height)?
+    s.specular_distance = retarget(dev, s.specular_distance, width, height)?
+    if !set.steady { s.copies = retarget(dev, s.copies, width, height)? }
+    s.color = retarget(dev, s.color, width, height)?
+    if !set.filters_paths() { s.sun_far = retarget(dev, s.sun_far, width, height)? }
+    s.overlay = retarget(dev, s.overlay, width, height)?
+    if set.steady { s.lamplight.resize(dev, width, height)? }
+    if set.filters_paths() {
+        s.cleaning.resize(dev, set.steady, width, height)?
         s.learned.past_place = again(dev, s.learned.past_place, if s.learned.past_place.width > 1 { width } else { 1 }, if s.learned.past_place.height > 1 { height } else { 1 })?
     }
 }
@@ -1023,6 +1124,12 @@ priv fn upscaler_picture(dev: ichor.gpu.Device, set: Settings) -> ichor.gpu.Text
 
 priv fn again(dev: ichor.gpu.Device, t: ichor.gpu.Texture, width: u32, height: u32) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let new = storage(dev, width, height, t.format)?
+    ichor.gpu.Gpu.free_texture(dev, t)
+    new
+}
+
+priv fn retarget(dev: ichor.gpu.Device, t: ichor.gpu.Texture, width: u32, height: u32) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let new = target(dev, width, height, t.format)?
     ichor.gpu.Gpu.free_texture(dev, t)
     new
 }
@@ -1053,9 +1160,15 @@ priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, shaders: str, declara
     let compiled = ichor.gpu.Gpu.compile(dev, shader_source(shaders, "$language/all.$language", declaration)?)?
     let out: Map<str, ichor.gpu.Pipeline> = Map.new()
     let names: Vec<str> = [k.clone() for k in KERNELS]
-    if set.own_denoiser { for k in CLEANING { names.push(k.clone()) } }
+    if set.own_denoiser {
+        names.append_move(["note_input", "note_own"])
+        if !set.learned {
+            names.push("enlarge")
+            if !set.steady { for k in CLEANING { names.push(k.clone()) } }
+        }
+    }
     if set.oidn { for k in HANDING { names.push(k.clone()) } }
-    if set.steady { for k in LAMPLIGHT { names.push(k.clone()) } }
+    if set.steady { for k in LAMPLIGHT { names.push(k.clone()) } } else { for k in PATH_KERNELS { names.push(k.clone()) } }
     if declaration.starts_with("#define COUNT_RAYS") { names.push("keep_counts") }
     let products = set.learned && multiplies(dev)
     if set.learned { for k in LEARNING { names.push(k.clone()) } }
@@ -1162,7 +1275,7 @@ pub fn Renderer.new_told(dev: ichor.gpu.Device, move world: World, view_: ichor.
         interface: .None
         is_apart: false
         blocks
-        readback: ichor.gpu.Gpu.new_buffer(dev, settings.width.to_u64() * settings.height.to_u64() * 16, .Host)?
+        readback: ichor.gpu.Buffer {}
         camera_before: camera
         cut: false
         sky_of: .None
@@ -1197,13 +1310,16 @@ pub fn Renderer.new_told(dev: ichor.gpu.Device, move world: World, view_: ichor.
 /// A frame that is being written down for the graphics card.
 priv struct Work { cmd: ichor.gpu.Cmd, block: u64 }
 
+priv struct Flight { cmd: ichor.gpu.Cmd, old: Vec<Outgrown> }
+
 /// Waits until at most `left` frames are still on their way.
 fn Renderer.land(mut r: Renderer, left: u64) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     while r.flying.len() > left {
-        let cmd = r.flying[0]
-        r.flying = [r.flying[i] for i in 1..r.flying.len()]
+        let .Some(flight) = (try r.flying.remove(0)).ok() else { break }
+        let cmd = flight.cmd
         defer ichor.gpu.Gpu.release(cmd)
         ichor.gpu.Gpu.wait(cmd)?
+        for old in flight.old { ichor.gpu.Gpu.free_completed(r.dev, old.scene, old.buffers) }
         // Frames overlap while the later one waits for the earlier one.
         let (begin, end) = ichor.gpu.Gpu.gpu_span(cmd)
         r.gpu_ms = (end - std.f64.max(begin, r.ended)) * 1000.0
@@ -1214,21 +1330,66 @@ fn Renderer.land(mut r: Renderer, left: u64) needs { ichor.gpu.Gpu } fails { ich
 /// Waits until the graphics card can take the next frame. What is read after it, like the mouse, is on the screen sooner.
 pub fn Renderer.wait_turn(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } { r.land(FRAMES_ON_THEIR_WAY - 2)? }
 
-/// Makes what takes much memory and only some frames need, before the first of them: pictures of clouds, the sums of exact images
-/// when `sums`, and those of rain.
+/// Replace the two tiny volumes individually, so a failed allocation can be retried.
+priv fn grow_volumes(dev: ichor.gpu.Device, mut pair: [ichor.gpu.Texture; 2], size: (u32, u32, u32)) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    for i in 0..2 {
+        if pair[i].width != 1 { continue }
+        let new = volume(dev, size)?
+        ichor.gpu.Gpu.free_texture(dev, pair[i])
+        pair[i] = new
+    }
+}
+
+/// Movable lights get their tables at load time. A fixed light can only
+/// change in watch_lamps if its power changes or the camera takes it out of
+/// range. Test the whole sphere every frame, with a meter for rounding.
+/// Once enabled, keep the tables until the next world for the light history.
+priv fn Renderer.needs_apart(r: Renderer) -> bool {
+    if !r.settings.steady || r.world.lamps_near == 0 || r.store.lamplight.apart.size >= APART_BYTES { return false }
+    if !(r.camera.eye.distance(r.world.lamp_center) + r.world.lamp_radius < LAMP_GONE - 1.0) { return true }
+    if r.reset || r.relight { return false }
+    let a = r.look
+    let b = r.look_before
+    a.emission != b.emission || a.warmth != b.warmth || lanterns_at(a.sun_height) != lanterns_at(b.sun_height)
+}
+
+/// Makes the pictures of clouds, fog, rain, sparks and lens blur before their first use.
+/// The sums of exact images are needed when `sums`.
 priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let clouds = r.look.clouds > 0.0 && r.store.clouds[0].width == 1
-    let rain = r.look.rain > 0.0 && r.store.rain_sum.size == 4
+    let bytes = r.settings.width.to_u64() * r.settings.height.to_u64() * 4
+    let fog = r.look.fog != 0.0 && r.store.fog_sums.size <= 4
+    let rain = r.look.rain > 0.0 && (r.store.rain_sum.size < bytes || r.store.roofs.width == 1)
+    let sparks = r.world.spark_count() > 0 && r.store.sparks_on.size < bytes
     let sum = sums && r.store.accumulated.width != r.settings.width
-    if !clouds && !rain && !sum { return }
+    let lens = r.look.has_lens() && r.store.blurred.width == 1
+    let apart = r.needs_apart()
+    if !clouds && !fog && !rain && !sparks && !sum && !lens && !apart { return }
     r.land(0)?
+    // The main light cache is already live. Start only its new tables empty.
+    if apart { remake(r.dev, mut r.store.lamplight.apart, APART_BYTES, .Zeroed)? }
     if clouds {
         for i in 0..3 { r.store.clouds[i] = again(r.dev, r.store.clouds[i], CLOUD_MAP_SIDE, CLOUD_MAP_SIDE)? }
         r.sky_of = .None
     }
+    if fog {
+        grow_volumes(r.dev, mut r.store.fog, FOG_CELLS)?
+        remake(r.dev, mut r.store.fog_sums, (FOG_WORDS + FOG_COLUMNS) * 4, .Zeroed)?
+    }
     if rain {
-        ichor.gpu.Gpu.free_buffer(r.dev, r.store.rain_sum)
-        r.store.rain_sum = ichor.gpu.Gpu.new_buffer(r.dev, r.settings.width.to_u64() * r.settings.height.to_u64() * 4, .Private)?
+        grow_volumes(r.dev, mut r.store.rain_light, RAIN_LIGHT)?
+        if r.store.roofs.width == 1 { r.store.roofs = again(r.dev, r.store.roofs, ROOF_SIDE, ROOF_SIDE)? }
+        remake(r.dev, mut r.store.rain_sum, bytes, .Private)?
+    }
+    if sparks { remake(r.dev, mut r.store.sparks_on, bytes, .Private)? }
+    if lens {
+        let across = (r.settings.width + LENS_TILE - 1) / LENS_TILE
+        let down = (r.settings.height + LENS_TILE - 1) / LENS_TILE
+        let (w, h) = ((r.settings.width + 1) / 2, (r.settings.height + 1) / 2)
+        r.store.tiles = again(r.dev, r.store.tiles, across, down)?
+        r.store.reach = again(r.dev, r.store.reach, across, down)?
+        for i in 0..2 { r.store.sharp[i] = again(r.dev, r.store.sharp[i], w, h)? }
+        r.store.blurred = again(r.dev, r.store.blurred, w, h)?
     }
     if sum { r.store.accumulated = again(r.dev, r.store.accumulated, r.settings.width, r.settings.height)? }
 }
@@ -1243,7 +1404,7 @@ priv fn Renderer.start(mut r: Renderer, seconds: f32, casts: bool) -> Work needs
     ichor.gpu.Gpu.write(r.blocks, block, b.view_words())
     r.steps.clear()
     let vessels = r.world.settle_vessels(r.camera.eye, r.frame.to_u64(), r.reset || r.relight, casts)
-    ichor.gpu.Gpu.write(r.world.vessel_words, r.frame.to_u64() % RING * VESSELS * VESSEL_WORDS * 4, vessels)
+    if vessels.len() > 0 { ichor.gpu.Gpu.write(r.world.vessel_words, r.frame.to_u64() % RING * VESSELS * VESSEL_WORDS * 4, vessels) }
     r.world.settle_glowing(r.frame.to_u64() % RING, r.camera.eye, street_wind(r.look))
     Work { cmd: ichor.gpu.Gpu.begin(r.dev), block }
 }
@@ -1256,6 +1417,13 @@ priv struct Task { name: str, push: [u32; 4], over: Over }
 priv fn task(name: str, width: u32, height: u32) -> Task { task_with(name, 0, width, height) }
 priv fn task_with(name: str, push: u32, width: u32, height: u32) -> Task { Task { name: name.clone(), push: [push, 0, 0, 0], over: .Threads { width, height } } }
 priv fn task_list(name: str, list: u32) -> Task { Task { name: name.clone(), push: [list, 0, 0, 0], over: .List { id: list } } }
+
+/// Prepare indirect dispatches once per producer, even when several passes read its lists.
+priv fn size_lists(ids: [u32]) -> Task {
+    let mask = 0u32
+    for id in ids { mask |= 1u32 << id }
+    task_with("size_list", mask, LISTS.to_u32(), 1)
+}
 
 /// Runs groups of shaders one after another. Those of a group may overlap on the graphics card, unless `apart` is set, which
 /// makes each shader a step of its own to time it.
@@ -1286,14 +1454,6 @@ fn Renderer.run(mut r: Renderer, w: Work, label: str, groups: [Vec<Task>]) needs
 }
 
 priv fn Renderer.dispatch(r: Renderer, w: Work, pass: ichor.gpu.Pass, tasks: [Task]) needs { ichor.gpu.Gpu } {
-    let lists = false
-    for t in tasks {
-        let .List { .. } = t.over else { continue }
-        let .Some(size) = r.kernels.get_view("size_list") else { return }
-        ichor.gpu.Gpu.dispatch(pass, size, r.blocks, w.block, t.push, 1, 1)
-        lists = true
-    }
-    if lists { ichor.gpu.Gpu.barrier(pass) }
     for t in tasks {
         let .Some(kernel) = r.kernels.get_view(t.name) else { continue }
         match t.over {
@@ -1321,7 +1481,10 @@ priv fn Renderer.step_with(mut r: Renderer, w: Work, name: str, push: [u32], wid
 /// Sends the frame off without a wait.
 priv fn Renderer.send(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
     ichor.gpu.Gpu.commit(w.cmd)
-    r.flying.push(w.cmd)
+    // Only settle consumes the copies. Other work, such as a readback, must
+    // leave the previous buffers available until those copies are recorded.
+    let old = if r.world.copies.pending.len() == 0 { std.mem.replace(mut r.world.copies.outgrown, []) } else { [] }
+    r.flying.push(Flight { cmd: w.cmd, old: move old })
     r.camera_before = r.camera
     r.frame += 1
 }
@@ -1334,9 +1497,25 @@ priv fn Renderer.finish(mut r: Renderer, w: Work) -> f64 needs { ichor.gpu.Gpu }
 }
 
 priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    r.store.make_material_room(r.dev, r.settings, r.world)?
+    // The maps stay with their vessels. Only vessels due in the same
+    // frame need separate sums, and gather_caustics empties those.
+    let slots = r.world.vessel_slots()
+    let per_map = VESSEL_TEXELS.to_u64() * 12
+    let maps = std.num.max(4, slots * per_map)
+    let sums = std.num.max(4, std.num.min(slots, VESSELS_AT_ONCE) * per_map)
+    if r.store.caustics.size != maps { remake(r.dev, mut r.store.caustics, maps, .Zeroed)? }
+    if r.store.caustic_sums.size != sums { remake(r.dev, mut r.store.caustic_sums, sums, .Zeroed)? }
+    // Fixed lights can wait for the first change. See needs_apart.
+    let apart = if r.settings.steady && r.world.first_loose_light < r.world.light_count { APART_BYTES } else { 4 }
+    if r.store.lamplight.apart.size != apart { remake(r.dev, mut r.store.lamplight.apart, apart, .Private)? }
+    // clear_words invalidates the headers, even when the first weigh_lamps
+    // only covers part of the grid. A previous world can have different IDs.
+    let cells = if r.world.light_count > 0 { LAMP_CELLS.to_u64() * LAMP_CELL_BYTES } else { LAMP_CELL_BYTES }
+    if r.store.lamp_cells.size != cells { remake(r.dev, mut r.store.lamp_cells, cells, .Private)? }
     let w = r.start(0.0, false)?
     ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel, r.world.copies.structures, false, ichor.gpu.TIMER_SLOTS)
-    r.step(w, "clear_words", CACHE_CELLS * 4, 1)
+    r.step(w, "clear_words", CACHE_CELLS, 1)
     if r.settings.steady { r.step(w, "clear_patches", PATCHES, 1) }
     let .Some(kernel) = r.kernels.get_view("build_facets") else { return }
     let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "build_facets", ichor.gpu.TIMER_SLOTS)
@@ -1355,6 +1534,99 @@ priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ic
     if r.world.light_count > 0 { r.step(after, "build_lights", r.world.light_count, 1) }
     let _ = r.finish(after)?
     r.world.weigh_lights(r.dev)?
+    // Only now is the number of grouped lamps known. Both setup commands have finished,
+    // and the first weigh_lamps of the new world initializes all the bits it uses.
+    let bytes = lamp_bytes(r.world.lamps_near)
+    if r.store.lamp_table.size != bytes { remake(r.dev, mut r.store.lamp_table, bytes, .Private)? }
+}
+
+/// At most one entry per lamp, up to LAMPS_KEPT in core/types.h.
+priv fn lamp_slots(lamps: u32) -> u32 { std.num.min(lamps, 32) }
+
+priv fn lamp_bytes(lamps: u32) -> u64 {
+    hidden_bytes(lamps) + LAMP_CELLS.to_u64() * lamp_slots(lamps).to_u64() * 12
+}
+
+/// One bit per nearby lamp in each cell, rounded to words as in hidden_words in core/lamps.h.
+priv fn hidden_bytes(lamps: u32) -> u64 { std.num.max(4, LAMP_CELLS.to_u64() * ((lamps.to_u64() + 31) / 32) * 4) }
+
+test "lamp tables grow with the number of nearby lamps" {
+    assert lamp_slots(0) == 0 && lamp_slots(1) == 1 && lamp_slots(3) == 3 && lamp_slots(8) == 8
+    assert lamp_slots(17) == 17 && lamp_slots(33) == 32 && lamp_slots(2048) == 32
+    assert lamp_bytes(17) == 13631488
+    assert lamp_bytes(0) == 4 && lamp_bytes(8) == 6553600 && lamp_bytes(32) == 25427968
+    assert hidden_bytes(0) == 4
+    assert hidden_bytes(1) == 262144 && hidden_bytes(32) == 262144
+    assert hidden_bytes(33) == 524288 && hidden_bytes(2048) == 16777216
+}
+
+test "glass keeps one light map per vessel but only one batch of sums" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        let scene = ichor.scene.Scene.new()
+        let glass = scene.add_material("vessel", ichor.scene.Material { flags: ichor.scene.MATERIAL_GLASS | ichor.scene.MATERIAL_SOLID })
+        let mesh = scene.add_box(math.Vec3.splat(0.1), glass)
+        let count = VESSELS_AT_ONCE + 3
+        for i in 0..count {
+            let object = scene.add_object("glass $i", false)
+            scene.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
+        }
+        let view_ = scene.view
+        let world = World.load(dev, move scene, 64, "shaders")?
+        let r = Renderer.new(dev, move world, view_, Settings { width: 160, height: 96, own_denoiser: true }, "shaders")?
+        let bytes = VESSEL_TEXELS.to_u64() * 12
+        assert r.store.caustics.size == count * bytes
+        assert r.store.caustic_sums.size == VESSELS_AT_ONCE * bytes
+        r.apart = true
+        for i in 0..3 {
+            let _ = r.draw(0.016)?
+            assert r.world.vessels_due == VESSELS_AT_ONCE.to_u32()
+            assert r.steps.contains("cast_light") && r.steps.contains("gather_caustics")
+        }
+        r.change_scene(ichor.scene.Scene.new())?
+        assert r.store.caustics.size == 4 && r.store.caustic_sums.size == 4
+        let _ = r.draw(0.016)?
+        assert !r.steps.contains("cast_light") && !r.steps.contains("gather_caustics")
+    }
+}
+
+test "a small change to fixed lamps updates steady lighting without a full relight" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        for learned in [false, true] {
+            let scene = ichor.scene.Scene.new()
+            let glow = scene.add_material("lamp", ichor.scene.Material { emissive: math.Vec3.ONE })
+            let mesh = scene.add_box(math.Vec3.splat(0.25), glow)
+            let object = scene.add_object("lamp", false)
+            scene.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
+            let view_ = scene.view
+            let world = World.load(dev, move scene, 64, "shaders")?
+            let settings = Settings { width: 160, height: 96, steady: true, own_denoiser: true, learned }
+            let r = Renderer.new(dev, move world, view_, settings, "shaders")?
+            // NoCard does not run build_lights. Supply the single group that
+            // weigh_lights would form from the faces of this box.
+            r.world.lamp_count = 1
+            r.world.lamps_near = 1
+            remake(dev, mut r.store.lamp_table, lamp_bytes(1), .Private)?
+            r.apart = true
+            for power in [1.0f32, 0.0, 3.0, 1.0, 1.0] {
+                r.look.emission = power
+                let _ = r.draw(0.016)?
+                assert !r.steps.contains("cast_spots")
+                assert r.store.lamplight.apart.size == 4
+            }
+            for power in [1.06f32, 1.0, 1.0] {
+                r.look.emission = power
+                let _ = r.draw(0.016)?
+                assert !r.relight && r.store.lamplight.apart.size == APART_BYTES
+                assert r.steps.contains("recall_light") == learned
+                let order: Vec<str> = [s.clone() for s in r.steps if s == "watch_lamps" || s == "cast_spots" || s == "patch_trace" || s == "patch_resolve" || s == "shade"]
+                assert order == ["watch_lamps", "cast_spots", "patch_trace", "patch_resolve", "shade"]
+            }
+        }
+    }
 }
 
 priv fn Renderer.draw_sky(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
@@ -1585,11 +1857,11 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.cut = std.mem.replace(mut r.jumps, false) || r.camera.eye.distance(r.camera_before.eye) > 3.0 || r.camera.forward.dot(r.camera_before.forward) < 0.5
     r.steady = if r.reset || light_differs(r.look, r.look_before) { 0 } else { std.num.min(r.steady + 1, CACHE_LONGEST) }
     r.relight = light_jumps(r.look, r.look_before)
-    r.look_before = r.look
     let aspect = r.settings.width.to_f32() / r.settings.height.to_f32()
     let bending = r.world.settle_figures(r.camera, aspect, r.settings.height.to_f32())
     r.stirred = if bending.lights_move { STIRRED_FOR } else if r.stirred > 0 { r.stirred - 1 } else { 0 }
     r.make_due(r.averaging)?
+    r.look_before = r.look
     let fresh = r.clouds_are_old()
     r.aim_clouds(seconds, fresh)
     if r.between > 0 && r.prepare_between(r.between) is .Some(_) { r.between = 0 }
@@ -1609,10 +1881,27 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.steps_sky(w, fresh)
     let rain_begins = r.begin_rain(w)
     let steady = r.settings.steady
-    let lights: Vec<Task> = [task_list("aim_mirrors", LIST_PANES), task_list("aim_mirrors", LIST_REST), task_list("look_through_glass", LIST_GLASS), task("find_fog", (width + 1) / 2, (height + 1) / 2)]
-    lights.append_move(if steady { [task("trace_lamps", width, height)] } else { [task_list("find_lamps", LIST_PATHS), task("pick_before", width, height), task_list("send_paths", LIST_PATHS)] })
-    let finds: Vec<Task> = [task_list("reflect_panes", LIST_REST), task("sum_fog", FOG_CELLS.0, FOG_CELLS.1), task("find_sun", width, height)]
-    finds.push(if steady { task("trace_gloss", (width + 1) / 2, height) } else { task_list("find_paths", LIST_PATHS) })
+    // On a relight or after forget_pixels not a single path can use the past.
+    let past = !r.reset && !r.relight && !r.resized
+    let lights: Vec<Task> = []
+    if !steady && r.world.lamp_count > 0 {
+        lights.push(task_list("aim_mirrors", LIST_PANES))
+        if r.world.layers { lights.push(task_list("aim_mirrors", LIST_REST)) }
+    }
+    if r.world.glass { lights.push(task_list("look_through_glass", LIST_GLASS)) }
+    // A history can still be needed if the fog lifts, then returns.
+    if r.look.fog != 0.0 { lights.push(task("find_fog", (width + 1) / 2, (height + 1) / 2)) }
+    if steady {
+        lights.push(task("trace_lamps", width, height))
+        // Read the old patches before patch_trace can evict them. Glass and
+        // reflections write disjoint pixels and can run together.
+        lights.push(task_list("reflect_panes", LIST_PANES))
+    }
+    let finds: Vec<Task> = []
+    if r.look.fog != 0.0 { finds.push(task("sum_fog", FOG_CELLS.0, FOG_CELLS.1)) }
+    finds.push(task("find_sun", width, height))
+    if !steady && r.world.light_count > 0 { finds.push(task_list("find_lamps", LIST_PATHS)) }
+    finds.push(if steady { task("trace_gloss", (width + 1) / 2, height) } else { task_list("send_paths", LIST_PATHS) })
     let plumes = r.world.plume_count()
     if plumes > 0 { lights.push(task("light_plumes", plumes * PLUME_NODES.to_u32(), 1)) }
     if r.look.rain > 0.0 {
@@ -1620,28 +1909,53 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         finds.push(Task { name: "find_roofs", push: [ROOF_PARTS, r.frame % ROOF_PARTS, 0, 0], over: .Threads { width: ROOF_SIDE, height: ROOF_SIDE / ROOF_PARTS } })
     }
     // The lamps run on beside the others when they start first.
-    let begins: Vec<Task> = [r.weigh_lamps(), task("see", width, height), task("cache_resolve", CACHE_CELLS, 1)]
+    let begins: Vec<Task> = []
+    if r.world.lamps_near > 0 { begins.push(r.weigh_lamps()) }
+    begins.append_move([task("see", width, height), task("cache_resolve", CACHE_CELLS, 1)])
+    let lists: Vec<Task> = [size_lists([LIST_PANES, LIST_REST, LIST_GLASS, LIST_PATHS])]
     if r.world.vessels_due > 0 {
         begins.push(task("cast_light", VESSEL_RAYS * r.world.vessels_due, 1))
-        lights.push(task("gather_caustics", r.world.vessels_due * VESSEL_TEXELS, 1))
+        // Both glass and reflections can read these through sun_past_glass.
+        lists.push(task("gather_caustics", r.world.vessels_due * VESSEL_TEXELS, 1))
     }
-    let lamps: Vec<Task> = [task_list("reflect_panes", LIST_PANES), task("cache_trace", (width + 7) / 8, (height + 7) / 8), task("keep_fog", FOG_CELLS.0, FOG_CELLS.1 * FOG_CELLS.2)]
-    lamps.push(if steady { task("patch_trace", (width + 1) / 2, (height + 1) / 2) } else { task_list("look_at_lamps", LIST_LAMPS) })
-    if r.look.sun_height > DUSK && r.world.pane_ways.len() > 0 { lamps.push(task("catch_thrown_sun", width, height)) }
+    let lamps: Vec<Task> = [task("cache_trace", (width + 7) / 8, (height + 7) / 8)]
+    let keep_fog = r.look.fog != 0.0 || (r.store.fog_known && !r.reset && !r.relight && !r.cut)
+    if keep_fog { lamps.push(task_with("keep_fog", FOG_LAYERS, FOG_CELLS.0, FOG_CELLS.1 * (FOG_CELLS.2 / FOG_LAYERS))) }
+    if steady { lamps.push(task("patch_trace", (width + 1) / 2, (height + 1) / 2)) }
     let groups: Vec<Vec<Task>> = []
     if r.resized { groups.push([task("forget_pixels", width * height, 1)]) }
     // The light cache goes by which lamps changed.
-    if r.world.lamps_near > 0 {
+    let apart = r.store.lamplight.apart.size >= APART_BYTES
+    if r.world.lamps_near > 0 && (!steady || apart || r.reset || r.relight) {
         groups.push([task("watch_lamps", r.world.lamps_near, 1)])
-        if steady { groups.push([task("cast_spots", r.settings.spots(), 1)]) }
+        if apart { groups.push([task("cast_spots", r.settings.spots(), 1)]) }
     }
     groups.append_move([
         move begins
         [task("primary", width, height)]
+        move lists
         move lights
-        move lamps
-        move finds
     ])
+    // Each reflection adds to base. Keep the two writes and the reflected
+    // sun apart. In paths both lists must finish before find_lamps and send_paths.
+    let rest = task_list("reflect_panes", LIST_REST)
+    let thrown = r.look.sun_height > DUSK && r.world.pane_ways.len() > 0
+    if steady {
+        if thrown { lamps.push(task("catch_thrown_sun", width, height)) }
+        if r.world.layers { finds.push(move rest) }
+    } else {
+        let next: Vec<Task> = [task_list("reflect_panes", LIST_PANES)]
+        if past {
+            // Glass has consumed the distance of the first hit.
+            next.push(task("pick_before", width, height))
+            lamps.push(size_lists([LIST_LOOK]))
+        }
+        groups.push(move next)
+        if thrown { groups.push([task("catch_thrown_sun", width, height)]) }
+        if r.world.layers { lamps.push(move rest) }
+    }
+    groups.push(move lamps)
+    groups.push(move finds)
     if steady {
         groups.append_move([
             [task("keep_light", width, height), task("patch_resolve", PATCHES, 1), task("cover_fog", width, height)]
@@ -1654,11 +1968,19 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
             [task("shade", width, height)]
         ])
     } else {
+        groups.push([task_list("find_paths", LIST_PATHS)])
+        groups.push([size_lists([LIST_EXPLORE]), task("cover_fog", width, height)])
+        groups.push([task_list("explore_paths", LIST_EXPLORE)])
+        if past || plumes > 0 {
+            let look: Vec<Task> = []
+            if past { look.push(task_list("look_before", LIST_LOOK)) }
+            if plumes > 0 { look.push(task("draw_plumes", width, height)) }
+            groups.push(move look)
+        }
         groups.append_move([
-            [task_list("explore_paths", LIST_EXPLORE), task("cover_fog", width, height)]
-            if plumes > 0 { [task_list("look_before", LIST_LOOK), task("draw_plumes", width, height)] } else { [task_list("look_before", LIST_LOOK)] }
-            [task_with("reuse_before", if r.stirred > 0 { 1 } else { 0 }, width, height)]
+            [task_with("reuse_before", if !r.settings.own_denoiser && r.stirred > 0 { 1 } else { 0 }, width, height)]
             [task("share_paths", width, height)]
+            [size_lists([LIST_SHARE])]
             [task_list("look_shared", LIST_SHARE)]
             [task("merge_paths", width, height)]
             [task("shade", width, height), task("count_copies", width, height)]
@@ -1686,6 +2008,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.lay_interface(w)?
     r.latest = (r.frame % 2).to_u64()
     r.pictured = .Some(r.frame)
+    r.store.fog_known = keep_fog
     r.reset = false
     r.resized = false
     if r.averaging { r.samples += 1 }
@@ -1773,7 +2096,7 @@ priv fn Renderer.trace_at(mut r: Renderer, scale: f32, keeps: u64) needs { ichor
         let (most_width, most_height) = traced_size(r.settings.width, r.settings.height, finest)
         // Until all of it is there, no size has its room.
         r.finest = 0.0
-        r.store.make_room(r.dev, r.settings.steady, most_width.to_u64() * most_height.to_u64())?
+        r.store.make_room(r.dev, r.settings, r.world, most_width.to_u64() * most_height.to_u64())?
         r.finest = finest
     }
     if !r.sizes.any(|s| s.0 == size) {
@@ -1781,7 +2104,7 @@ priv fn Renderer.trace_at(mut r: Renderer, scale: f32, keeps: u64) needs { ichor
         r.sizes.push((size, denoiser, ichor.gpu.Cleaner {}))
         r.sizes[r.sizes.len() - 1].2 = new_cleaner(r.dev, r.settings, width, height)?
     }
-    r.store.resize(r.dev, r.settings.own_denoiser, width, height)?
+    r.store.resize(r.dev, r.settings, width, height)?
     for s in r.sizes { if s.0 == size {
         r.denoiser = s.1
         r.cleaner = s.2
@@ -2070,10 +2393,14 @@ pub fn Renderer.end_photo(mut r: Renderer) needs { ichor.gpu.Gpu } {
     r.photo = false
     ichor.gpu.Gpu.free_cleaner(r.dev, r.photo_cleaner)
     r.photo_cleaner = ichor.gpu.Cleaner {}
+    // Albedo and normals are needed only while accumulating and cleaning the photo.
+    ichor.gpu.Gpu.free_buffer(r.dev, r.store.guides)
+    r.store.guides = ichor.gpu.Buffer {}
 }
 
 /// Turns the reference image into the picture.
 pub fn Renderer.develop(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    r.make_due(true)?
     let reset = r.reset
     r.reset = true
     if r.paint > 0.0 { let _ = r.prepare_paint() }
@@ -2147,9 +2474,12 @@ pub fn Renderer.start_over(mut r: Renderer) needs { ichor.gpu.Gpu } fails { icho
     r.land(0)?
     write_first_state(r.store)
     let w = r.start(0.0, false)?
-    r.step(w, "clear_words", CACHE_CELLS * 4, 1)
+    r.step(w, "clear_words", CACHE_CELLS, 1)
+    if r.settings.steady { r.step(w, "clear_patches", PATCHES, 1) }
     let _ = r.finish(w)?
-    r.frame = 0
+    // A new renderer submits two setup commands in begin_world. Start at the
+    // same jitter and ray seeds as its first picture.
+    r.frame = 2
     r.made_for = .None
     r.painted = .None
     r.pictured = .None
@@ -2232,12 +2562,17 @@ pub fn Renderer.picture_between(mut r: Renderer, at: u32) -> Option<Vec<u32>> ne
 
 priv fn Renderer.pixels_of(mut r: Renderer, t: ichor.gpu.Texture) -> Vec<u32> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     r.land(0)?
+    // Presenting a picture doesn't need a copy on the CPU. All the display
+    // textures, including the interpolated ones, are four bytes per pixel.
+    let pixels = r.settings.width.to_u64() * r.settings.height.to_u64()
+    assert t.format == .BGRA8 && t.width == r.settings.width && t.height == r.settings.height
+    if r.readback.raw == 0 { r.readback = ichor.gpu.Gpu.new_buffer(r.dev, pixels * 4, .Host)? }
     let cmd = ichor.gpu.Gpu.begin(r.dev)
     ichor.gpu.Gpu.copy_texture_to_buffer(cmd, r.dev, t, r.readback)
     ichor.gpu.Gpu.commit(cmd)
     ichor.gpu.Gpu.wait(cmd)?
     ichor.gpu.Gpu.release(cmd)
-    let out: Vec<u32> = std.Vec.filled(r.settings.width.to_u64() * r.settings.height.to_u64(), 0u32)
+    let out: Vec<u32> = std.Vec.filled(pixels, 0u32)
     ichor.gpu.Gpu.read(r.readback, 0, mut out)
     for i in 0..out.len() { out[i] = (out[i] & 0xff00_ff00) | ((out[i] >> 16) & 0xff) | ((out[i] & 0xff) << 16) }
     out
@@ -2252,4 +2587,113 @@ pub fn Renderer.present_frame(r: Renderer, w: ichor.gpu.Window, hold: f64) -> u6
     for k in 0..r.made.to_u64() { ichor.gpu.Screen.present(r.dev, w, r.store.between[k], hold) }
     ichor.gpu.Screen.present(r.dev, w, r.seen(), if r.made > 0 { hold } else { 0.0 })
     r.made.to_u64() + 1
+}
+
+test "tracing reuses scratch only after its last reader, also after resizing" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        for steady in [false, true] {
+            let scene = ichor.scene.Scene.new()
+            let gray = scene.add_material("floor", ichor.scene.Material { base: math.Vec3.splat(0.4) })
+            let mesh = scene.add_box(math.Vec3.new(4.0, 0.2, 4.0), gray)
+            let object = scene.add_object("floor", false)
+            scene.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
+            let view_ = scene.view
+            let world = World.load(dev, move scene, 64, "shaders")?
+            let r = Renderer.new(dev, move world, view_, Settings { width: 258, height: 146, steady, own_denoiser: true }, "shaders")?
+            let first_frame = r.frame
+            r.apart = true
+            r.look.aperture = 0.0
+            r.look.shutter = 0.0
+            r.look.fog = 0.0
+            for scale in [2.0f32, 1.0, 2.0] {
+                assert r.resize(scale)? is .None
+                let _ = r.draw(0.016)?
+                assert !r.steps.contains("pick_before") && !r.steps.contains("look_before")
+                let _ = r.draw(0.016)?
+                let n = r.input_width.to_u64() * r.input_height.to_u64()
+                let s = r.store
+                assert s.surfaces[0].size == n * 32 && s.surfaces[1].size == n * 32
+                assert s.paths[0].size == n * (if steady { 24 } else { 32 })
+                let paths = if steady { 1 } else { n }
+                assert s.pixels.size == paths * 32 && s.sparks_on.size == 4 && s.entries.size == 20
+                assert s.paths[1].size == paths * 32
+                assert s.panes.size == n * 32
+                assert s.cells.size == CACHE_CELLS.to_u64() * 32 && s.sums.size == s.cells.size
+                assert s.lamplight.apart.size == 4
+                assert s.listed.size == n * (if steady { 4 } else { 12 })
+                assert s.caustics.size == 4 && s.caustic_sums.size == 4
+                assert !r.steps.contains("look_through_glass")
+                assert s.cleaning.light[0].width == (if steady { 1 } else { r.input_width })
+                assert s.shine.width == 1 && s.shine_motion.width == 1 && s.motion_lit.width == 1 && s.settled.width == 1
+                assert s.copies.width == (if steady { 1 } else { r.input_width })
+                assert s.sun_far.width == (if steady { r.input_width } else { 1 })
+                assert s.linear[2].width == 1 && s.blurred.width == 1 && !r.steps.contains("find_focus")
+                let kernels: Vec<str> = [x.clone() for x in PATH_KERNELS]
+                let order: Vec<str> = [x.clone() for x in r.steps if kernels.contains(x) || x == "size_list" || x == "reflect_panes" || x == "trace_lamps" || x == "shade"]
+                if steady {
+                    assert order == ["size_list", "trace_lamps", "reflect_panes", "shade"]
+                } else {
+                    assert order == [
+                        "size_list", "reflect_panes", "pick_before", "size_list", "send_paths",
+                        "find_paths", "size_list", "explore_paths",
+                        "look_before", "reuse_before", "share_paths", "size_list", "look_shared",
+                        "merge_paths", "shade", "count_copies"
+                    ]
+                }
+            }
+            let _ = r.draw(0.016)?
+            assert r.store.fog[0].width == 1 && r.store.fog_sums.size == 4 && !r.steps.contains("keep_fog")
+            assert r.store.rain_light[1].width == 1 && r.store.roofs.width == 1
+            r.look.fog = 0.005
+            let _ = r.draw(0.016)?
+            assert r.store.fog[1].width == 160 && r.steps.contains("find_fog") && r.steps.contains("keep_fog")
+            r.look.fog = 0.0
+            let _ = r.draw(0.016)?
+            assert !r.steps.contains("find_fog") && r.steps.contains("keep_fog") && !r.steps.contains("sum_fog")
+            r.look.rain = 0.3
+            let _ = r.draw(0.016)?
+            assert r.store.rain_light[1].width == 64 && r.store.roofs.width == ROOF_SIDE
+            r.look.rain = 0.0
+            assert r.readback.raw == 0
+            let picture = r.picture()?
+            assert picture.len() == 258 * 146 && r.readback.size == picture.len() * 4
+            r.cleans_photos = true
+            r.begin_photo()?
+            assert r.store.guides.size == 258 * 146 * 24
+            r.end_photo()
+            assert r.store.guides.raw == 0
+            r.look.shutter = 0.008
+            r.world.show_glowing([Spark { at: math.Vec3.ONE, way: math.Vec3.ZERO, wide: 0.1, heat: 1.0 }], [])
+            let _ = r.draw(0.016)?
+            assert r.store.sparks_on.size == 258 * 146 * 4 && r.steps.contains("clear_sparks")
+            assert r.store.blurred.width == 129 && r.store.sharp[1].height == 73 && r.steps.contains("open_aperture")
+            let _ = r.draw(0.016)?
+            assert !r.steps.contains("clear_sparks") && r.steps.contains("draw_sparks")
+            for flags in [ichor.scene.MATERIAL_PERSON, ichor.scene.MATERIAL_GLASS, ichor.scene.MATERIAL_WATER, 0] {
+                let next = ichor.scene.Scene.new()
+                let person = flags == ichor.scene.MATERIAL_PERSON
+                let material = next.add_material("test", ichor.scene.Material { flags, coat: if person { 0.5 } else { 0.0 }, emissive: if person { math.Vec3.ONE } else { math.Vec3.ZERO } })
+                let m = next.add_box(math.Vec3.ONE, material)
+                let o = next.add_object("test", false)
+                next.instances.push(ichor.scene.Instance { mesh: m, object: o, to_world: math.Transform.IDENTITY })
+                r.change_scene(move next)?
+                assert r.store.lamplight.apart.size == 4
+                let images: u64 = if flags == 0 { 1 } else { 2 }
+                assert r.store.entries.size == (if person { r.store.surfaces[0].size / 32 * 20 } else { 20 })
+                let pane_size = if !steady && person { 32 } else if steady && !person && flags != 0 { 80 } else { images * 32 }
+                assert r.store.panes.size == r.store.surfaces[0].size / 32 * pane_size
+                assert r.resize(1.0)? is .None
+                assert r.store.entries.size == (if person { 258 * 146 * 20 } else { 20 })
+                assert r.store.panes.size == 258 * 146 * pane_size
+                assert r.store.listed.size == 258 * 146 * (if steady { images * 4 } else { 8 + images * 4 })
+                let _ = r.draw(0.016)?
+                assert r.steps.contains("look_through_glass") == (flags == ichor.scene.MATERIAL_GLASS)
+                assert [x.clone() for x in r.steps if x == "reflect_panes"].len() == images
+            }
+            r.start_over()?
+            assert r.frame == first_frame && r.steps.contains("clear_patches") == steady
+        }
+    }
 }

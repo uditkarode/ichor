@@ -5,7 +5,7 @@
 // there is the light on its surface, and roughly where that comes from, for normals from textures and for dull reflections.
 // After the "world space radiance cache" of Lumen (Wright et al. 2022) and the cells of `cache.h`.
 //
-// Each cell has a second place, `F.patch_count` further on, for what comes from lamps that are apart by way of other surfaces: see
+// Each cell has a second place, `F.patch_spots`, for what comes from lamps that are apart by way of other surfaces: see
 // `spots.h`. It is added up anew in each frame, and `F.patches_apart` holds what that needs.
 
 #define PATCH_PROBES 4u
@@ -79,7 +79,8 @@ uint patch_claim(FRAME, float3 p, float3 ng, int level) {
     if (before == k.key) return at;
     uint found = atomic_claim(F.patch_keys[at], before, k.key);
     if (found != before) return found == k.key ? at : NO_HIT;
-    F.patches[at].count = F.patches[at + F.patch_count].count = F.patches_apart[at].count = 0u;
+    F.patches[at].count = 0u;
+    if (has_apart_tables(F)) F.patch_spots[at].count = F.patches_apart[at].count = 0u;
     return at;
 }
 // The middle of a cell on the plane of a surface in it, or the point `p` of the surface where something is in between.
@@ -115,6 +116,19 @@ void add_patch(INOUT(Bounced) b, Patch s, float w, float3 n, float3 to, float be
     b.shine += light * (k * clamp((1.0f + bend * dot(way, to)) * own, 0.05f, 3.0f));
     b.open += s.open * k;
     b.known += k;
+}
+// The second light is recomputed each frame. It has no history or openness of its own.
+void add_spot_patch(INOUT(Bounced) b, PatchSpot s, uint normal, float w, float3 n, float3 to, float bend) {
+    Patch p;
+    p.light = s.light;
+    p.around = s.around;
+    p.way = s.way;
+    p.n = normal;
+    p.count = s.count;
+    p.shown = 1.0f;
+    p.open = p.quick = p.middle = p.spread = 0.0f;
+    p.taken = 0u;
+    add_patch(b, p, w, n, to, bend);
 }
 void settle_bounced(INOUT(Bounced) b, float found) {
     if (b.known <= 0.0f) return;
@@ -153,7 +167,7 @@ BouncedBoth patches_of(FRAME, float3 p, float3 ng, float3 n, float3 to, float ro
             if ((s.count & 0xffffu) == 0u) continue;
             found += w;
             add_patch(b.most, s, w, n, to, bend);
-            if (both) add_patch(b.apart, F.patches[at + F.patch_count], w, n, to, bend);
+            if (both) add_spot_patch(b.apart, F.patch_spots[at], s.n, w, n, to, bend);
         }
     }
     settle_bounced(b.most, found);
@@ -225,7 +239,7 @@ Bounced bounced_by_chance(FRAME, float3 p, float3 ng, float3 n, bool moves, floa
     even_bounced(b);
     if (lamps_apart(F)) {
         Bounced apart = no_bounced();
-        add_patch(apart, F.patches[at + F.patch_count], 1.0f, n, n, 0.667f);
+        add_spot_patch(apart, F.patch_spots[at], s.n, 1.0f, n, n, 0.667f);
         even_bounced(apart);
         b.light += apart.light;
     }

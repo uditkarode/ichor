@@ -8,30 +8,37 @@ struct Cleaning {
     light: [ichor.gpu.Texture; 2]
     quick: [ichor.gpu.Texture; 2]
     spread: [ichor.gpu.Texture; 2]
-    soft: [ichor.gpu.Texture; 2]
-    clean: ichor.gpu.Texture
 }
 
-priv fn new_cleaning(dev: ichor.gpu.Device, own: bool, width: u32, height: u32) -> Cleaning needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+priv fn new_cleaning(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32) -> Cleaning needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     // The shaders name them all, so there has to be something.
+    let own = set.filters_paths()
     let w = if own { width } else { 1 }
     let h = if own { height } else { 1 }
     Cleaning {
-        light_new: storage(dev, w, h, .RGBA16F)?
-        sun_new: storage(dev, w, h, .RGBA16F)?
-        light: [storage(dev, w, h, .RGBA16F)?, storage(dev, w, h, .RGBA16F)?]
-        quick: [storage(dev, w, h, .RGBA16F)?, storage(dev, w, h, .RGBA16F)?]
-        spread: [storage(dev, w, h, .R16F)?, storage(dev, w, h, .R16F)?]
-        soft: [storage(dev, w, h, .RGBA16F)?, storage(dev, w, h, .RGBA16F)?]
-        clean: storage(dev, w, h, .RGBA16F)?
+        light_new: target(dev, if set.steady { 1 } else { w }, if set.steady { 1 } else { h }, .RGBA16F)?
+        sun_new: target(dev, if set.steady { 1 } else { w }, if set.steady { 1 } else { h }, .RGBA16F)?
+        light: [target(dev, w, h, .RGBA16F)?, target(dev, w, h, .RGBA16F)?]
+        quick: [target(dev, w, h, .RGBA16F)?, target(dev, w, h, .RGBA16F)?]
+        spread: [target(dev, w, h, .R16F)?, target(dev, w, h, .R16F)?]
     }
 }
 
-fn Cleaning.free(c: Cleaning, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu } {
-    for t in [c.light_new, c.sun_new, c.light[0], c.light[1], c.quick[0], c.quick[1], c.spread[0], c.spread[1], c.soft[0], c.soft[1], c.clean] { ichor.gpu.Gpu.free_texture(dev, t) }
+/// Replace each handle only when its successor exists. If allocation fails,
+/// trace_at can safely resize back to the previous dimensions.
+fn Cleaning.resize(mut c: Cleaning, dev: ichor.gpu.Device, steady: bool, width: u32, height: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if !steady {
+        c.light_new = retarget(dev, c.light_new, width, height)?
+        c.sun_new = retarget(dev, c.sun_new, width, height)?
+    }
+    for i in 0..2 {
+        c.light[i] = retarget(dev, c.light[i], width, height)?
+        c.quick[i] = retarget(dev, c.quick[i], width, height)?
+        c.spread[i] = retarget(dev, c.spread[i], width, height)?
+    }
 }
 
-fn Cleaning.write(c: Cleaning, mut b: Block, now: u64) {
+fn Cleaning.write(c: Cleaning, mut b: Block, now: u64, filtered: bool, color: ichor.gpu.Texture) {
     b.texture("light_new", c.light_new)
     b.image("light_new_out", c.light_new)
     b.texture("sun_new", c.sun_new)
@@ -45,10 +52,15 @@ fn Cleaning.write(c: Cleaning, mut b: Block, now: u64) {
     b.texture("spread", c.spread[now])
     b.image("spread_out", c.spread[now])
     b.texture("spread_before", c.spread[1 - now])
-    b.texture("soft_a", c.soft[0])
-    b.image("soft_a_out", c.soft[0])
-    b.texture("soft_b", c.soft[1])
-    b.image("soft_b_out", c.soft[1])
-    b.texture("clean", c.clean)
-    b.image("clean_out", c.clean)
+    // gather_light or recall_light is the last reader of the old
+    // averages. The spatial filter can alternate between them, then
+    // join_light or learned_join writes its picture into the first.
+    let a = c.light[1 - now]
+    let other = c.quick[1 - now]
+    b.texture("soft_a", a)
+    b.image("soft_a_out", a)
+    b.texture("soft_b", other)
+    b.image("soft_b_out", other)
+    b.texture("clean", if filtered { a } else { color })
+    b.image("clean_out", a)
 }
