@@ -60,7 +60,7 @@ test "nothing is there twice" {
 test "patches lie on a piece, turned, and are sewn along the edges that are not open" {
     let patch = ", \"patches\": [{\"name\": \"pocket\", \"what\": \"pocket\", \"on\": \"back\", \"at\": [10, 20], \"turn\": 90, \"vertices\": [[0, 0], [12, 0], [12, 14], [0, 14]], \"edges\": [{\"endpoints\": [0, 1]}, {\"endpoints\": [1, 2]}, {\"endpoints\": [2, 3]}, {\"endpoints\": [3, 0]}], \"open\": [2],
         \"ends\": [{\"edge\": 3, \"on\": \"front\", \"from\": [1, 2], \"to\": [3, 4]}], \"sewing\": {\"rows\": 2, \"thread\": \"#c98a3c\", \"from_edge\": 0.0016, \"gap\": 0.0064, \"stitch\": 0.0033}}],
-        \"fastenings\": [{\"kind\": \"snap\", \"at\": {\"panel\": \"pocket\", \"at\": [6, 12]}, \"to\": {\"panel\": \"back\", \"at\": [1, 1]}, \"size\": 0.01, \"of\": \"brass\"}]"
+        \"fastenings\": [{\"kind\": \"snap\", \"at\": {\"panel\": \"back\", \"at\": [1, 1]}, \"to\": {\"panel\": \"pocket\", \"at\": [6, 12]}, \"size\": 0.01, \"of\": \"brass\"}]"
     let read = read_garment(tube(patch))
     assert read.faults == []
     let p = read.garment.patches[0]
@@ -68,13 +68,37 @@ test "patches lie on a piece, turned, and are sewn along the edges that are not 
     assert p.sewn[1].a.distance(math.Vec2.new(0.10, 0.32)) < 1.0e-6 && p.sewn[1].on == 1
     assert p.sewn[2].a.distance(math.Vec2.new(0.01, 0.02)) < 1.0e-6 && p.sewn[2].on == 0
     assert p.sewing.rows == 2 && p.sewing.on == 2 && p.piece.around == "hips"
-    assert read.garment.fastenings[0].at is .Spot { piece: 2, .. }
+    assert read.garment.fastenings[0].to is .Some(.Spot { piece: 2, .. })
+    // The pocket lies on the back, so the back can't be what closes over it.
+    assert faults_of(tube(patch.replace("\"at\": {\"panel\": \"back\", \"at\": [1, 1]}, \"to\": {\"panel\": \"pocket\", \"at\": [6, 12]}", "\"at\": {\"panel\": \"pocket\", \"at\": [6, 12]}, \"to\": {\"panel\": \"back\", \"at\": [1, 1]}"))) == ["under"]
 }
 
 test "a zip goes along edges, and a button is at a spot" {
     let zip = ", \"fastenings\": [{\"kind\": \"zip\", \"at\": {\"panel\": \"front\", \"edge\": 1}, \"to\": {\"panel\": \"back\", \"edge\": 3}, \"size\": 0.005, \"of\": \"brass\"}]"
     assert faults_of(tube(zip)) == []
     assert faults_of(tube(zip.replace("\"zip\"", "\"button\""))) == ["fastenings[0].at", "fastenings[0].to"]
+}
+
+test "pieces know which of them lies under which" {
+    let patch: fn(str, str) -> str = { name, more => "{\"name\": \"$name\", \"what\": \"pocket\", \"on\": \"back\", \"at\": [10, 20], \"vertices\": [[0, 0], [12, 0], [12, 14]], \"edges\": [{\"endpoints\": [0, 1]}, {\"endpoints\": [1, 2]}, {\"endpoints\": [2, 0]}]$more}" }
+    let g = read_garment(tube(", \"patches\": [${patch("bag", ", \"under\": \"back\"")}, ${patch("pocket", ", \"under\": \"flap\"")}, ${patch("flap", "")}]"))
+    assert g.faults == []
+    let names = ["bag", "back", "pocket", "flap"]
+    let ranks = g.garment.ranks() ?? []
+    let order = [ranks[(g.garment.find(n) ?? 0).to_u64()] for n in names]
+    assert order == [0, 1, 2, 3]
+    let round = faults_of(tube(", \"patches\": [${patch("a", ", \"under\": \"b\"")}, ${patch("b", ", \"under\": \"a\"")}]"))
+    assert round == ["under"]
+    assert faults_of(tube(", \"patches\": [${patch("a", ", \"under\": true")}]")) == ["patches[0].under"]
+}
+
+test "tacks, twisted hems and chain stitches are read" {
+    let read = read_garment(tube(", \"tacks\": [{\"panel\": \"front\", \"at\": [2, 3], \"size\": [1.2, 0.2], \"turn\": 90, \"thread\": \"#ffffff\"}],
+        \"hems\": [{\"panel\": \"front\", \"edge\": 0, \"fold\": 0.013, \"turns\": 2, \"twist\": 0.4, \"rows\": 1, \"stitches\": \"chain\", \"pucker\": 0.8, \"thread\": \"#ffffff\", \"from_edge\": 0.011, \"stitch\": 0.003}]"))
+    assert read.faults == []
+    let g = read.garment
+    assert g.tacks[0].size.distance(math.Vec2.new(0.012, 0.002)) < 1.0e-6 && (g.tacks[0].turn - std.f32.PI * 0.5).abs() < 1.0e-5
+    assert g.hems[0].twist == 0.4 && g.hems[0].sewing.chain && g.hems[0].sewing.pucker == 0.8 && g.seams[0].sewing.pucker == 0.5
 }
 
 /// The patterns of GarmentCode with what a garment file has beside them. Their body is `mean_all`, in the measures of `MEASURES`.

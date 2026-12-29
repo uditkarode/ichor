@@ -1,0 +1,439 @@
+/// Cuts a flat outline into even triangles. The points of the outline stay as they are, since the piece on the other side of a seam has the same.
+namespace ichor.clothes
+
+priv const NONE: u32 = 0xffff_ffff
+
+/// Triangles in a plane that know their neighbors. Corners go around counterclockwise, and side k goes from corner k to the next one.
+struct Net {
+    points: Vec<math.Vec2> = []
+    /// Points that smoothing leaves where they are.
+    held: Vec<bool> = []
+    corners: Vec<[u32; 3]> = []
+    /// The triangle beyond each side.
+    beside: Vec<[u32; 3]> = []
+    /// Sides that have to stay.
+    fixed: Vec<[bool; 3]> = []
+}
+
+/// Twice the area of a triangle, above zero when it goes counterclockwise.
+priv fn side(a: math.Vec2, b: math.Vec2, c: math.Vec2) -> f64 { (b.x.to_f64() - a.x.to_f64()) * (c.y.to_f64() - a.y.to_f64()) - (b.y.to_f64() - a.y.to_f64()) * (c.x.to_f64() - a.x.to_f64()) }
+
+/// Whether `d` is inside of the circle through the corners of a triangle, by more than numbers are off.
+priv fn in_circle(a: math.Vec2, b: math.Vec2, c: math.Vec2, d: math.Vec2) -> bool {
+    let (ax, ay) = (a.x.to_f64() - d.x.to_f64(), a.y.to_f64() - d.y.to_f64())
+    let (bx, by) = (b.x.to_f64() - d.x.to_f64(), b.y.to_f64() - d.y.to_f64())
+    let (cx, cy) = (c.x.to_f64() - d.x.to_f64(), c.y.to_f64() - d.y.to_f64())
+    let (p, q, r) = (ax * ax + ay * ay, bx * bx + by * by, cx * cx + cy * cy)
+    let (x, y, z) = (p * (bx * cy - cx * by), q * (cx * ay - ax * cy), r * (ax * by - bx * ay))
+    x + y + z > 1.0e-10 * (x.abs() + y.abs() + z.abs())
+}
+
+priv fn pair_key(a: u32, b: u32) -> u64 { (a.to_u64() << 32) | b.to_u64() }
+
+fn Net.add_point(mut n: Net, p: math.Vec2, held: bool) -> u32 {
+    n.points.push(p)
+    n.held.push(held)
+    (n.points.len() - 1).to_u32()
+}
+
+/// Cuts off one corner after the other of a closed line that goes counterclockwise.
+fn net_of(border: [math.Vec2]) -> Option<Net> {
+    let net = Net {}
+    let count = border.len()
+    if count < 3 { return .None }
+    for p in border { let _ = net.add_point(p, true) }
+    let next = [(i + 1) % count for i in 0..count]
+    let last = [(i + count - 1) % count for i in 0..count]
+    let left = count
+    let i: u64 = 0
+    let tried: u64 = 0
+    // Corners that are as good as straight come last, when the ones beside them are gone.
+    let least: f64 = 2.0e-8
+    while left > 3 {
+        let (a, b) = (last[i], next[i])
+        let whole = side(border[a], border[i], border[b]) > least
+        if whole {
+            let k = next[b]
+            while k != a {
+                let p = border[k]
+                if side(border[a], border[i], p) >= -1.0e-10 && side(border[i], border[b], p) >= -1.0e-10 && side(border[b], border[a], p) >= -1.0e-10 { whole = false; break }
+                k = next[k]
+            }
+        }
+        if !whole {
+            tried += 1
+            i = b
+            if tried > left {
+                if least == 0.0 { return .None }
+                least = if least > 1.0e-9 { 1.0e-10 } else { 0.0 }
+                tried = 0
+            }
+            continue
+        }
+        net.corners.push([a.to_u32(), i.to_u32(), b.to_u32()])
+        next[a] = b
+        last[b] = a
+        left -= 1
+        tried = 0
+        // Going on two corners farther makes fans less likely.
+        i = next[b]
+    }
+    net.corners.push([last[i].to_u32(), i.to_u32(), next[i].to_u32()])
+    net.join()
+    net.settle_all()
+    .Some(net)
+}
+
+/// Finds the neighbors of all triangles. Sides without one are fixed.
+priv fn Net.join(mut n: Net) {
+    let where_: Map<u64, (u32, u32)> = Map.new()
+    for t in 0..n.corners.len() { for k in 0..3u64 { where_.insert(pair_key(n.corners[t][k], n.corners[t][(k + 1) % 3]), (t.to_u32(), k.to_u32())) } }
+    n.beside = std.Vec.filled(n.corners.len(), [NONE, NONE, NONE])
+    n.fixed = std.Vec.filled(n.corners.len(), [false, false, false])
+    for t in 0..n.corners.len() {
+        for k in 0..3u64 {
+            match where_.lookup(pair_key(n.corners[t][(k + 1) % 3], n.corners[t][k])) {
+                .Some(o) => n.beside[t][k] = o.0
+                .None => n.fixed[t][k] = true
+            }
+        }
+    }
+}
+
+/// Which side of triangle `t` has `o` beyond it.
+priv fn Net.side_to(n: Net, t: u32, o: u32) -> u64 { if n.beside[t.to_u64()][0] == o { 0 } else if n.beside[t.to_u64()][1] == o { 1 } else { 2 } }
+
+/// The side of `t` that ends at corner `b` of it after beginning at `a`.
+priv fn Net.side_at(n: Net, t: u32, a: u32) -> u64 { if n.corners[t.to_u64()][0] == a { 0 } else if n.corners[t.to_u64()][1] == a { 1 } else { 2 } }
+
+/// Tells the triangle beyond a side that it now has `t` as its neighbor and not `old`.
+priv fn Net.tell(mut n: Net, beyond: u32, a: u32, b: u32, t: u32) {
+    if beyond == NONE { return }
+    let k = n.side_at(beyond, b)
+    n.beside[beyond.to_u64()][k] = t
+}
+
+/// Turns the side between two triangles so that it joins the other two corners. Only where all four corners stand out.
+priv fn Net.turn(mut n: Net, t: u32, k: u64) -> bool {
+    let i = t.to_u64()
+    let o = n.beside[i][k]
+    if o == NONE || n.fixed[i][k] { return false }
+    let (a, b, c) = (n.corners[i][k], n.corners[i][(k + 1) % 3], n.corners[i][(k + 2) % 3])
+    let j = o.to_u64()
+    let m = n.side_at(o, b)
+    let d = n.corners[j][(m + 2) % 3]
+    let p = [n.points[x.to_u64()] for x in [a, b, c, d]]
+    if side(p[0], p[3], p[2]) <= 1.0e-12 || side(p[3], p[1], p[2]) <= 1.0e-12 { return false }
+    let (bc, ca) = ((n.beside[i][(k + 1) % 3], n.fixed[i][(k + 1) % 3]), (n.beside[i][(k + 2) % 3], n.fixed[i][(k + 2) % 3]))
+    let (ad, db) = ((n.beside[j][(m + 1) % 3], n.fixed[j][(m + 1) % 3]), (n.beside[j][(m + 2) % 3], n.fixed[j][(m + 2) % 3]))
+    n.corners[i] = [a, d, c]
+    n.beside[i] = [ad.0, o, ca.0]
+    n.fixed[i] = [ad.1, false, ca.1]
+    n.corners[j] = [d, b, c]
+    n.beside[j] = [db.0, bc.0, t]
+    n.fixed[j] = [db.1, bc.1, false]
+    n.tell(ad.0, a, d, t)
+    n.tell(bc.0, b, c, o)
+    true
+}
+
+/// Turns sides until no corner of a neighbor lies in the circle around a triangle, beginning with these.
+priv fn Net.settle(mut n: Net, mut todo: Vec<(u32, u32)>) {
+    let turns: u64 = 0
+    let most = 200 * n.corners.len() + 1000
+    while (try todo.pop()).ok() is .Some(x) {
+        let (t, k) = (x.0.to_u64(), x.1.to_u64())
+        let o = n.beside[t][k]
+        if o == NONE || n.fixed[t][k] { continue }
+        let c = n.corners[t]
+        let d = n.corners[o.to_u64()][(n.side_at(o, c[(k + 1) % 3]) + 2) % 3]
+        if !in_circle(n.points[c[0].to_u64()], n.points[c[1].to_u64()], n.points[c[2].to_u64()], n.points[d.to_u64()]) { continue }
+        if !n.turn(x.0, k) { continue }
+        turns += 1
+        if turns > most { return }
+        for s in 0..3u32 {
+            todo.push((x.0, s))
+            todo.push((o, s))
+        }
+    }
+}
+
+priv fn Net.settle_all(mut n: Net) {
+    let todo: Vec<(u32, u32)> = []
+    for t in 0..n.corners.len().to_u32() { for k in 0..3u32 { todo.push((t, k)) } }
+    n.settle(mut todo)
+}
+
+/// Lines and points nearer than this are the same, in meters.
+priv const SAME: f32 = 2.0e-6
+
+/// The triangle that a point is in, or none when it is outside.
+fn Net.find(n: Net, p: math.Vec2, near: u32) -> Option<u32> {
+    let t = std.num.min(near, (n.corners.len() - 1).to_u32())
+    let steps: u64 = 0
+    while steps < n.corners.len() {
+        let c = n.corners[t.to_u64()]
+        let out: Option<u64> = .None
+        for k in 0..3u64 { if side(n.points[c[k].to_u64()], n.points[c[(k + 1) % 3].to_u64()], p) < 0.0 { out = .Some(k); break } }
+        let .Some(k) = out else { return .Some(t) }
+        let next = n.beside[t.to_u64()][k]
+        if next == NONE { break }
+        t = next
+        steps += 1
+    }
+    // The outline may turn inward between here and there.
+    for i in 0..n.corners.len() {
+        let c = [n.points[x.to_u64()] for x in n.corners[i]]
+        if side(c[0], c[1], p) >= -1.0e-9 && side(c[1], c[2], p) >= -1.0e-9 && side(c[2], c[0], p) >= -1.0e-9 { return .Some(i.to_u32()) }
+    }
+    .None
+}
+
+/// Adds a point, or finds the one that is there already. None is added to the outline, where the nearest one is taken.
+fn Net.insert(mut n: Net, p: math.Vec2, held: bool, near: u32) -> Option<u32> {
+    let .Some(t) = n.find(p, near) else { return .None }
+    let c = n.corners[t.to_u64()]
+    let on: Option<u64> = .None
+    for k in 0..3u64 {
+        let (a, b) = (n.points[c[k].to_u64()], n.points[c[(k + 1) % 3].to_u64()])
+        if a.distance(p) <= SAME {
+            if held { n.held[c[k].to_u64()] = true }
+            return .Some(c[k])
+        }
+        if nearest_on(a, b, p).1 <= SAME { on = .Some(k) }
+    }
+    // Both ends of the side may be too near to it as well.
+    for k in 0..3u64 { if n.points[c[k].to_u64()].distance(p) <= SAME { return .Some(c[k]) } }
+    let first = n.corners.len().to_u32()
+    let todo: Vec<(u32, u32)> = []
+    let i = t.to_u64()
+    if on is .Some(k) {
+        let o = n.beside[i][k]
+        let (a, b, d) = (c[k], c[(k + 1) % 3], c[(k + 2) % 3])
+        if o == NONE { return .Some(if n.points[a.to_u64()].distance(p) < n.points[b.to_u64()].distance(p) { a } else { b }) }
+        let q = n.add_point(p, held)
+        let kept = n.fixed[i][k]
+        let j = o.to_u64()
+        let m = n.side_at(o, b)
+        let e = n.corners[j][(m + 2) % 3]
+        let (bd, da) = ((n.beside[i][(k + 1) % 3], n.fixed[i][(k + 1) % 3]), (n.beside[i][(k + 2) % 3], n.fixed[i][(k + 2) % 3]))
+        let (ae, eb) = ((n.beside[j][(m + 1) % 3], n.fixed[j][(m + 1) % 3]), (n.beside[j][(m + 2) % 3], n.fixed[j][(m + 2) % 3]))
+        let (u, v) = (first, first + 1)
+        // t: a q d, u: q b d, o: b q e, v: q a e.
+        n.corners[i] = [a, q, d]
+        n.beside[i] = [v, u, da.0]
+        n.fixed[i] = [kept, false, da.1]
+        n.corners.push([q, b, d])
+        n.beside.push([o, bd.0, t])
+        n.fixed.push([kept, bd.1, false])
+        n.corners[j] = [b, q, e]
+        n.beside[j] = [u, v, eb.0]
+        n.fixed[j] = [kept, false, eb.1]
+        n.corners.push([q, a, e])
+        n.beside.push([t, ae.0, o])
+        n.fixed.push([kept, ae.1, false])
+        n.tell(bd.0, b, d, u)
+        n.tell(ae.0, a, e, v)
+        for x in [(t, 2u32), (u, 1), (o, 2), (v, 1)] { todo.push(x) }
+        n.settle(mut todo)
+        return .Some(q)
+    }
+    let q = n.add_point(p, held)
+    let (b0, f0) = (n.beside[i], n.fixed[i])
+    let (u, v) = (first, first + 1)
+    n.corners[i] = [c[0], c[1], q]
+    n.beside[i] = [b0[0], u, v]
+    n.fixed[i] = [f0[0], false, false]
+    n.corners.push([c[1], c[2], q])
+    n.beside.push([b0[1], v, t])
+    n.fixed.push([f0[1], false, false])
+    n.corners.push([c[2], c[0], q])
+    n.beside.push([b0[2], t, u])
+    n.fixed.push([f0[2], false, false])
+    n.tell(b0[1], c[1], c[2], u)
+    n.tell(b0[2], c[2], c[0], v)
+    for x in [(t, 0u32), (u, 0), (v, 0)] { todo.push(x) }
+    n.settle(mut todo)
+    .Some(q)
+}
+
+/// The triangle and side that go from one point to another.
+priv fn Net.find_side(n: Net, a: u32, b: u32) -> Option<(u32, u64)> {
+    for t in 0..n.corners.len() { for k in 0..3u64 { if n.corners[t][k] == a && n.corners[t][(k + 1) % 3] == b { return .Some((t.to_u32(), k)) } } }
+    .None
+}
+
+/// Makes a side between two points and keeps it. Not where it would cross another one that has to stay.
+fn Net.force(mut n: Net, a: u32, b: u32) -> bool {
+    if a == b { return true }
+    let (p, q) = (n.points[a.to_u64()], n.points[b.to_u64()])
+    for _ in 0..400 {
+        for x in [(a, b), (b, a)] {
+            if n.find_side(x.0, x.1) is .Some(s) {
+                n.fixed[s.0.to_u64()][s.1] = true
+                let o = n.beside[s.0.to_u64()][s.1]
+                if o != NONE { let k = n.side_at(o, x.1); n.fixed[o.to_u64()][k] = true }
+                return true
+            }
+        }
+        let turned = false
+        for t in 0..n.corners.len().to_u32() {
+            for k in 0..3u64 {
+                let (c, d) = (n.corners[t.to_u64()][k], n.corners[t.to_u64()][(k + 1) % 3])
+                if c == a || c == b || d == a || d == b || c > d { continue }
+                let (r, s) = (n.points[c.to_u64()], n.points[d.to_u64()])
+                if side(p, q, r) * side(p, q, s) >= 0.0 || side(r, s, p) * side(r, s, q) >= 0.0 { continue }
+                if n.turn(t, k) { turned = true }
+            }
+        }
+        if !turned { return false }
+    }
+    false
+}
+
+/// Fills the inside with points about `size` apart, and moves them until the triangles are even.
+fn Net.fill(mut n: Net, border: [math.Vec2], size: f32) {
+    let low = math.Vec2.splat(std.f32.MAX)
+    let high = math.Vec2.splat(-std.f32.MAX)
+    for p in border { low = low.min(p); high = high.max(p) }
+    let row = size * 0.8660254
+    let across = std.f32.ceil((high.x - low.x) / size).to_u64() + 2
+    let up = std.f32.ceil((high.y - low.y) / row).to_u64() + 2
+    let middle = low.add(high).scale(0.5)
+    let first = n.points.len()
+    let near: u32 = 0
+    for j in 0..up {
+        for i in 0..across {
+            let shift: f32 = if j % 2 == 0 { 0.0 } else { 0.5 }
+            let p = middle.add(math.Vec2.new((i.to_f32() - (across / 2).to_f32() + shift) * size, (j.to_f32() - (up / 2).to_f32()) * row))
+            if !is_inside(border, p) { continue }
+            let free = true
+            for k in 0..border.len() { if nearest_on(border[k], border[(k + 1) % border.len()], p).1 < size * ROOM { free = false; break } }
+            // Points of lines on the piece.
+            if free { for k in border.len()..first { if n.points[k].distance(p) < size * ROOM { free = false; break } } }
+            if !free { continue }
+            if n.insert(p, false, near) is .Some(q) { near = (n.corners.len() - 1).to_u32() }
+        }
+    }
+    n.smooth(ROUNDS)
+    if n.divide(size * LONGEST) { n.smooth(ROUNDS) }
+}
+
+/// How far from the outline and from each other the points inside begin, beside the size of a triangle.
+priv const ROOM: f32 = 0.62
+/// Sides longer than this beside that size are cut in two.
+priv const LONGEST: f32 = 1.55
+priv const ROUNDS: u64 = 12
+
+/// Cuts sides inside of the piece in two that are longer than `most`.
+priv fn Net.divide(mut n: Net, most: f32) -> bool {
+    let cuts: Vec<(u32, u32)> = []
+    for t in 0..n.corners.len() {
+        for k in 0..3u64 {
+            let (a, b) = (n.corners[t][k], n.corners[t][(k + 1) % 3])
+            if a < b && !n.fixed[t][k] && n.points[a.to_u64()].distance(n.points[b.to_u64()]) > most { cuts.push((a, b)) }
+        }
+    }
+    let any = false
+    for c in cuts { if n.halve(c.0, c.1) is .Some(_) { any = true } }
+    any
+}
+
+/// Puts a point into the middle of a side, if that side is still there.
+fn Net.halve(mut n: Net, a: u32, b: u32) -> Option<u32> {
+    let there = n.find_side(a, b)
+    if there is .None { there = n.find_side(b, a) }
+    let .Some(s) = there else { return .None }
+    n.insert(n.points[a.to_u64()].lerp(n.points[b.to_u64()], 0.5), false, s.0)
+}
+
+/// Moves each free point to the middle of the triangles around it, as long as none of them turns over.
+priv fn Net.smooth(mut n: Net, rounds: u64) {
+    for _ in 0..rounds {
+        let sum: Vec<math.Vec2> = std.Vec.filled(n.points.len(), math.Vec2.ZERO)
+        let weight: Vec<f32> = std.Vec.filled(n.points.len(), 0.0f32)
+        for c in n.corners {
+            let p = [n.points[x.to_u64()] for x in c]
+            let area = side(p[0], p[1], p[2]).to_f32()
+            let middle = p[0].add(p[1]).add(p[2]).scale(area / 3.0)
+            for x in c {
+                sum[x.to_u64()] = sum[x.to_u64()].add(middle)
+                weight[x.to_u64()] += area
+            }
+        }
+        let before = n.points.clone()
+        for i in 0..n.points.len() { if !n.held[i] && weight[i] > 0.0 { n.points[i] = sum[i].scale(1.0 / weight[i]) } }
+        // Where a triangle turned over, its points go back.
+        for _ in 0..8 {
+            let back: Vec<u32> = []
+            for c in n.corners { if side(n.points[c[0].to_u64()], n.points[c[1].to_u64()], n.points[c[2].to_u64()]) <= 1.0e-9 { for x in c { back.push(x) } } }
+            if back.len() == 0 { break }
+            for x in back { n.points[x.to_u64()] = before[x.to_u64()] }
+        }
+        n.settle_all()
+    }
+}
+
+/// The smallest angle of a triangle, in degrees.
+fn least_angle(a: math.Vec2, b: math.Vec2, c: math.Vec2) -> f32 {
+    let p = [a, b, c]
+    let least: f32 = 180.0
+    for k in 0..3u64 {
+        let (u, v) = (p[(k + 1) % 3].sub(p[k]), p[(k + 2) % 3].sub(p[k]))
+        least = std.f32.min(least, std.f32.atan2(cross(u, v).abs(), u.dot(v)) * 180.0 / std.f32.PI)
+    }
+    least
+}
+
+/// Stops a test when a net is not what it has to be: neighbors that know each other, triangles that go counterclockwise, and all of the area.
+fn Net.check(n: Net, area: f32) {
+    let sum: f64 = 0.0
+    for t in 0..n.corners.len() {
+        let c = n.corners[t]
+        let s = side(n.points[c[0].to_u64()], n.points[c[1].to_u64()], n.points[c[2].to_u64()])
+        assert s > 0.0
+        sum += s * 0.5
+        for k in 0..3u64 {
+            let o = n.beside[t][k]
+            if o == NONE { assert n.fixed[t][k]; continue }
+            let m = n.side_at(o, c[(k + 1) % 3])
+            assert n.beside[o.to_u64()][m] == t.to_u32() && n.corners[o.to_u64()][(m + 1) % 3] == c[k] && n.fixed[o.to_u64()][m] == n.fixed[t][k]
+        }
+    }
+    assert (sum.to_f32() / area - 1.0).abs() < 1.0e-4
+}
+
+priv fn ring(n: u64, wave: f32) -> Vec<math.Vec2> {
+    [{ let a = i.to_f32() / n.to_f32() * 2.0 * std.f32.PI; math.Vec2.new(std.f32.cos(a), std.f32.sin(a)).scale(0.2 * (1.0 + wave * std.f32.sin(a * 5.0))) } for i in 0..n]
+}
+
+test "a round piece and one with bays fall into even triangles" {
+    for wave in [0.0f32, 0.35] {
+        let border = ring(84, wave)
+        let .Some(n) = net_of(border) else { std.test.fail_msg("no triangles"); return }
+        let area = turning(border) * 0.5
+        n.check(area)
+        assert n.corners.len() == 82
+        n.fill(border, 0.015)
+        n.check(area)
+        let angles = [least_angle(n.points[c[0].to_u64()], n.points[c[1].to_u64()], n.points[c[2].to_u64()]) for c in n.corners]
+        let mean = angles.fold(0.0f32) { s, a => s + a } / angles.len().to_f32()
+        if angles.any(|a| a < 25.0) || mean < 48.0 { std.test.fail_msg("angles from ${angles.fold(180.0f32) { s, a => std.f32.min(s, a) }}, $mean on average") }
+        // The outline is as it was.
+        for i in 0..border.len() { assert n.points[i] == border[i] }
+    }
+}
+
+test "a line on a piece stays, and points on it are shared" {
+    let border = [math.Vec2.new(0.0, 0.0), math.Vec2.new(0.1, 0.0), math.Vec2.new(0.2, 0.0), math.Vec2.new(0.2, 0.2), math.Vec2.new(0.1, 0.2), math.Vec2.new(0.0, 0.2)]
+    let .Some(n) = net_of(border) else { return }
+    let line = [n.insert(math.Vec2.new(0.03 + i.to_f32() * 0.02, 0.05 + i.to_f32() * 0.013), true, 0) ?? NONE for i in 0..7]
+    for i in 0..6 { assert n.force(line[i], line[i + 1]) }
+    n.fill(border, 0.02)
+    n.check(0.04)
+    for i in 0..6 { assert n.find_side(line[i], line[i + 1]) is .Some(_) && n.points[line[i].to_u64()].distance(math.Vec2.new(0.03 + i.to_f32() * 0.02, 0.05 + i.to_f32() * 0.013)) < 1.0e-6 }
+    assert n.insert(math.Vec2.new(0.05, 0.063), true, 0) == .Some(line[1])
+    // Another one cannot cross it.
+    let (a, b) = (n.insert(math.Vec2.new(0.02, 0.15), true, 0) ?? NONE, n.insert(math.Vec2.new(0.15, 0.02), true, 0) ?? NONE)
+    assert !n.force(a, b)
+}
