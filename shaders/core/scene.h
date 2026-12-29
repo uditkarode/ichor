@@ -26,7 +26,7 @@ uint3 triangle_vertices(FRAME, Instance i, uint primitive) {
 struct TriangleUV { float2 a, b, c; };
 TriangleUV triangle_uv(FRAME, uint instance, uint3 v) {
     if (v.x >= F.coordinates) {
-        if (v.x >= F.first_blown) v -= v.x - F.blown[v.x - F.first_blown].from_;
+        if (v.x >= F.first_blown) v -= v.x - F.blown[v.x - F.first_blown];
         else v -= F.figure_parts[instance - F.first_figure].rest_shift;
     }
     TriangleUV t = { F.uvs[v.x], F.uvs[v.y], F.uvs[v.z] };
@@ -125,7 +125,7 @@ float person_roughness(Material m, float gloss, float skin) {
 
 // Where a point of a leaf is on its plant when there is no wind, in meters.
 float3 leaf_place(FRAME, Instance i, uint instance, uint3 v, float2 bary) {
-    if (v.x >= F.first_blown) v = uint3(F.blown[v.x - F.first_blown].from_, F.blown[v.y - F.first_blown].from_, F.blown[v.z - F.first_blown].from_);
+    if (v.x >= F.first_blown) v -= v.x - F.blown[v.x - F.first_blown];
     float3 p = float3(F.positions[v.x]) * (1.0f - bary.x - bary.y) + float3(F.positions[v.y]) * bary.x + float3(F.positions[v.z]) * bary.y;
     return p * length(float3(i.x)) + dice4(hash1(instance)).xyz * 97.0f;
 }

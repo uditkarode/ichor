@@ -2,10 +2,8 @@
 /// so that no leaf and no cable gets longer. Bodies without a skeleton, which breathe, move in the same way.
 namespace ichor.scene
 
-/// Words for each vertex that moves on its own, as `Blown` in `shaders/core/types.h`: the point that it turns about, the
-/// vertex that it copies, a direction, how far it swings, radians a second, and where in a swing it begins. The direction
-/// is that of the leaf, or the way that the hem runs.
-pub const BLOWN_WORDS: u64 = 8
+/// One source vertex per moving vertex. The motion data follows this array.
+pub const BLOWN_WORDS: u64 = 1
 
 /// Instances that turn together, as one piece.
 pub struct Swinger {
@@ -35,9 +33,9 @@ pub struct Swinger {
     /// The instance whose wind it takes, and whether that is the only one.
     pub instance: u32
     pub alone: bool
-    /// For a body: the point between its hips in the space of the mesh. The words of its vertices are then the point that the
-    /// head turns about, the vertex that it copies, the way that the chest widens, how far the back and the head carry the vertex
-    /// along, and the meters that it moves with a breath.
+    /// The first word of the motion in Windy.motions, as read by shaders/passes/wind.h.
+    pub motion: u32
+    /// For a body, the point between its hips in the space of the mesh.
     pub hips: Option<math.Vec3> = .None
 }
 
@@ -45,6 +43,7 @@ pub struct Windy {
     pub swingers: Vec<Swinger> = []
     pub blown: Vec<Blown> = []
     pub words: Vec<u32> = []
+    pub motions: Vec<u32> = []
     /// The vertices that move on their own come after all others.
     pub first_vertex: u32 = 0
 }
@@ -225,7 +224,7 @@ priv fn chance(n: u32) -> f32 {
 }
 
 /// How one vertex moves.
-@derive(Copy) priv struct Move { pivot: math.Vec3, way: math.Vec3 = math.Vec3 { x: 1.0, y: 0.0, z: 0.0 }, swing: f32 = 0.0, pace: f32 = 0.0, begin: f32 = 0.0 }
+@derive(Copy) priv struct Move { pivot: math.Vec3, piece: u32 = 0, way: math.Vec3 = math.Vec3 { x: 1.0, y: 0.0, z: 0.0 }, swing: f32 = 0.0, pace: f32 = 0.0, begin: f32 = 0.0 }
 
 /// How the leaves of a mesh move. Each turns about its point that is nearest to `wood`, or without any wood to the middle
 /// of the plant.
@@ -248,6 +247,7 @@ priv fn Scene.leaves(s: Scene, i: Instance, wood: Points) -> Vec<Move> {
         let n = p.vertices[0]
         let m = Move {
             pivot
+            piece: n + 1
             way: p.middle.sub(pivot).normalize_or_zero()
             swing: std.f32.min(0.3 / reach, 1.0) * (0.7 + 0.6 * chance(n))
             pace: 5.6 / std.f32.sqrt(std.f32.max(reach, 0.12)) * (0.8 + 0.4 * chance(n + 77777))
@@ -319,29 +319,55 @@ priv fn Scene.hems(s: Scene, i: Instance) -> Vec<Move> {
     out
 }
 
+priv fn Windy.point(mut w: Windy, p: math.Vec3) {
+    w.motions.push(p.x.to_bits())
+    w.motions.push(p.y.to_bits())
+    w.motions.push(p.z.to_bits())
+}
+
 /// Gives a mesh a copy of its vertices that can move, and returns how to move it.
-priv fn Scene.add_blown(mut s: Scene, mut w: Windy, instance: u32, moves: [Move], cloth: bool) -> Blown {
+priv fn Scene.add_blown(mut s: Scene, mut w: Windy, instance: u32, moves: [Move], cloth: bool, hips: Option<math.Vec3>) -> Blown {
     let i = s.instances[instance.to_u64()]
     let from_ = s.meshes[i.mesh.to_u64()]
     let first = s.vertex_count().to_u32()
     let back = i.to_world.inverse()
+    let motion = w.motions.len()
+    let leaves = !cloth && hips is .None
+    if hips is .Some(h) && moves.len() > 0 {
+        // Every vertex of a body turns about the same hips and neck.
+        w.point(h)
+        w.point(back.transform_point3(moves[0].pivot))
+    }
+    // A leaf's vertices share one pivot, direction, amplitude, pace and phase.
+    // The first vertex of each piece names it, regardless of vertex order.
+    let shared: Vec<u32> = []
+    if leaves {
+        shared = std.Vec.filled(moves.len() + 1, 0u32)
+        for _ in 0..moves.len() { w.motions.push(0) }
+    }
     for v in 0..from_.vertices.to_u64() {
         let at = from_.first_vertex.to_u64() + v
         for k in 0..3 { s.positions.push(s.positions[at * 3 + k]) }
         for k in 0..ATTRIBUTE_WORDS { s.attributes.push(s.attributes[at * ATTRIBUTE_WORDS + k]) }
-        let m = moves[v]
-        let pivot = back.transform_point3(m.pivot)
-        w.words.push(pivot.x.to_bits())
-        w.words.push(pivot.y.to_bits())
-        w.words.push(pivot.z.to_bits())
         w.words.push(at.to_u32())
-        w.words.push(pack_direction(back.transform_vector3(m.way).normalize_or_zero()))
-        w.words.push(m.swing.to_bits())
-        w.words.push(m.pace.to_bits())
-        w.words.push(m.begin.to_bits())
+        let m = moves[v]
+        if leaves {
+            let piece = m.piece.to_u64()
+            if shared[piece] != 0 {
+                w.motions[motion + v] = shared[piece]
+                continue
+            }
+            shared[piece] = w.motions.len().to_u32()
+            w.motions[motion + v] = shared[piece]
+        }
+        if hips is .None { w.point(back.transform_point3(m.pivot)) }
+        w.motions.push(pack_direction(back.transform_vector3(m.way).normalize_or_zero()))
+        w.motions.push(m.swing.to_bits())
+        w.motions.push(m.pace.to_bits())
+        if !cloth { w.motions.push(m.begin.to_bits()) }
     }
     s.meshes.push(Mesh { first_vertex: first, ..from_ })
-    Blown { mesh: (s.meshes.len() - 1).to_u32(), first: first - w.first_vertex, vertices: from_.vertices, cloth, instance, alone: true }
+    Blown { mesh: (s.meshes.len() - 1).to_u32(), first: first - w.first_vertex, vertices: from_.vertices, cloth, instance, alone: true, motion: motion.to_u32(), hips }
 }
 
 /// What an instance is to the wind.
@@ -440,8 +466,8 @@ pub fn Scene.find_windy(mut s: Scene) -> Windy {
                 let i = object[n].to_u64()
                 let mesh = s.instances[i].mesh
                 if !done.contains(mesh) {
-                    let b = s.add_blown(mut w, object[n], moves[n], false)
-                    b.hips = .Some(s.instances[i].to_world.inverse().transform_point3(hips))
+                    let local = s.instances[i].to_world.inverse().transform_point3(hips)
+                    let b = s.add_blown(mut w, object[n], moves[n], false, .Some(local))
                     done.insert(mesh, w.blown.len())
                     w.blown.push(b)
                 }
@@ -480,7 +506,7 @@ pub fn Scene.find_windy(mut s: Scene) -> Windy {
                 part[i.to_u64()] = .Still
                 continue
             }
-            let b = s.add_blown(mut w, i, moves, cloth)
+            let b = s.add_blown(mut w, i, moves, cloth, .None)
             done.insert(old.mesh, w.blown.len())
             w.blown.push(b)
         }
@@ -641,6 +667,11 @@ test "leaves of a plant turn about where they meet its wood" {
     assert s.vertex_count() == count + 24
     assert s.instances[1].mesh == w.blown[0].mesh
     // The pivot is the side of the leaf at the trunk, in the space of the leaf.
-    assert f32.from_bits(w.words[0]) == -0.2
-    assert f32.from_bits(w.words[5]) > 0.0
+    assert w.words.len() == 24 && w.motions.len() == 24 + 7
+    for v in 0..24 {
+        assert w.words[v] == s.meshes[green.to_u64()].first_vertex + v.to_u32()
+        assert w.motions[v] == 24
+    }
+    assert f32.from_bits(w.motions[24]) == -0.2
+    assert f32.from_bits(w.motions[28]) > 0.0
 }

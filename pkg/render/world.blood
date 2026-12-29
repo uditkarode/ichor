@@ -77,10 +77,10 @@ pub struct World {
     pub bones: ichor.gpu.Buffer
     /// The poses needed for this frame's dispatches, in their order.
     priv poses: Vec<u32>
-    /// For each vertex that the wind moves on its own, how it does: see `ichor.scene.BLOWN_WORDS`. They follow those of
-    /// the figures.
+    /// Source vertices in the wind, followed by their motion data.
     pub blown: ichor.gpu.Buffer
     pub first_blown: u32
+    pub blown_vertices: u32
     pub before_blown: u32
     /// Where the vertices of figures, and then those that the wind moves, were in the last frame.
     pub positions_before: ichor.gpu.Buffer
@@ -1292,8 +1292,11 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     // Laying out the threads still needs the original vertex attributes.
     let cloth = ClothShown.new(dev, s, threads)?
     pack_vertices(mut s.attributes, coordinates)
+    let blown_vertices = windy.words.len().to_u32()
+    windy.words.append_move(windy.motions)
     let w = World {
         positions
+        blown_vertices
         coordinates
         vertices: upload(dev, s.attributes)?
         indices: indices.buffer

@@ -29,14 +29,6 @@ struct Bent { uint from_, joints, weights; };
 // belong to the whole level and are relative to their own arrays.
 struct FigurePart { uint rest_shift, first, before; };
 
-// What a vertex that the wind moves is made from: see `ichor.scene.BLOWN_WORDS`.
-struct Blown {
-    packed_float3 pivot;
-    uint from_;
-    uint way;
-    float swing, pace, begin;
-};
-
 struct Material {
     packed_float3 base;
     float cutoff;

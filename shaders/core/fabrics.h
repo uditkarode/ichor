@@ -64,7 +64,7 @@ float2 warp_at(FRAME, Material m, float2 uv) {
 // are in the world. `n` is the side that is seen.
 struct Bolt { float2 at; float3 dx, dy, across, warp; };
 Bolt bolt_at(FRAME, uint instance, uint3 v, float2 bary, float3 e1, float3 e2, float3 n, float2 way) {
-    if (v.x >= F.first_blown) v = uint3(F.blown[v.x - F.first_blown].from_, F.blown[v.y - F.first_blown].from_, F.blown[v.z - F.first_blown].from_);
+    if (v.x >= F.first_blown) v -= v.x - F.blown[v.x - F.first_blown];
     else if (v.x >= F.first_bent) v -= F.figure_parts[instance - F.first_figure].rest_shift;
     v -= F.first_cloth;
     float2 at = float2(0.0f), d1 = float2(0.0f), d2 = float2(0.0f);

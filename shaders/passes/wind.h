@@ -17,30 +17,37 @@ float3 turned(float3 v, float3 axis, float angle) {
     return v * c + cross(axis, v) * s + axis * (dot(axis, v) * (1.0f - c));
 }
 
-void put_blown(FRAME, Blown b, uint at, float3 p, float3 n, float3 t) {
+float3 wind_point(FRAME, uint k) {
+    return float3(asfloat(F.motions[k]), asfloat(F.motions[k + 1u]), asfloat(F.motions[k + 2u]));
+}
+
+void put_blown(FRAME, uint source, uint at, float3 p, float3 n, float3 t) {
     F.positions_before[at - F.first_blown + F.before_blown] = F.positions[at];
     F.positions[at] = packed_float3(p);
     F.vertices[at].normal = pack_direction(n);
-    F.vertices[at].tangent = (pack_direction(t) & 0xfffeffffu) | (F.vertices[b.from_].tangent & 0x10000u);
+    F.vertices[at].tangent = (pack_direction(t) & 0xfffeffffu) | (F.vertices[source].tangent & 0x10000u);
 }
 
 // `push.a` is the first vertex among those that move on their own, `push.b` the instance whose wind they take, and
 // `push.c` says whether it is the only one, so that its leaves can lean to where the wind blows.
 KERNEL_LINE(sway_leaves) {
     uint at = F.first_blown + push.a + px.x;
-    Blown b = F.blown[push.a + px.x];
+    uint source = F.blown[push.a + px.x];
+    // One record per leaf, shared even when its vertices are not consecutive.
+    uint k = F.motions[push.d + px.x];
+    float swing = asfloat(F.motions[k + 4u]), pace = asfloat(F.motions[k + 5u]), begin = asfloat(F.motions[k + 6u]);
     Instance i = F.instances[push.b];
-    Vertex v = F.vertices[b.from_];
-    float3 p = F.positions[b.from_], n = unpack_direction(v.normal), t = unpack_direction(v.tangent & 0xfffeffffu), pivot = b.pivot, way = unpack_direction(b.way);
+    Vertex v = F.vertices[source];
+    float3 p = F.positions[source], n = unpack_direction(v.normal), t = unpack_direction(v.tangent & 0xfffeffffu), pivot = wind_point(F, k), way = unpack_direction(F.motions[k + 3u]);
     float mean = length(F.wind), speed = mean * gust(F, instance_point(i, pivot));
     // Leaves twist about their stem and flap across it.
     float3 across = normalize(cross(way, abs(way.z) < 0.9f ? float3(0.0f, 0.0f, 1.0f) : float3(1.0f, 0.0f, 0.0f)));
-    float3 turn = (way * (1.4f * sin(F.time * b.pace + b.begin)) + across * sin(F.time * b.pace * 0.77f + b.begin * 2.3f)) * (0.018f * speed);
+    float3 turn = (way * (1.4f * sin(F.time * pace + begin)) + across * sin(F.time * pace * 0.77f + begin * 2.3f)) * (0.018f * speed);
     if (push.c != 0u && mean > 0.0f) {
         float3 to = normalize(float3(dot(float3(i.x), F.wind), dot(float3(i.y), F.wind), dot(float3(i.z), F.wind)));
         turn += cross(way, to) * (0.007f * speed * speed / (1.0f + 0.012f * speed * speed));
     }
-    turn *= b.swing;
+    turn *= swing;
     float angle = length(turn);
     if (angle > 1e-6f) {
         float3 axis = turn / angle;
@@ -48,22 +55,25 @@ KERNEL_LINE(sway_leaves) {
         n = turned(n, axis, angle);
         t = turned(t, axis, angle);
     }
-    put_blown(F, b, at, p, n, t);
+    put_blown(F, source, at, p, n, t);
 }
 
 // A hem turns about its upper edge, by an angle that runs along it in waves.
 KERNEL_LINE(sway_cloth) {
     uint at = F.first_blown + push.a + px.x;
-    Blown b = F.blown[push.a + px.x];
+    uint source = F.blown[push.a + px.x];
+    // A hem has a pivot, an axis, an amplitude and a pace, but no phase.
+    uint k = push.d + px.x * 6u;
+    float swing = asfloat(F.motions[k + 4u]), pace = asfloat(F.motions[k + 5u]);
     Instance i = F.instances[push.b];
-    Vertex v = F.vertices[b.from_];
-    float3 p = F.positions[b.from_], n = unpack_direction(v.normal), t = unpack_direction(v.tangent & 0xfffeffffu), pivot = b.pivot, way = unpack_direction(b.way);
+    Vertex v = F.vertices[source];
+    float3 p = F.positions[source], n = unpack_direction(v.normal), t = unpack_direction(v.tangent & 0xfffeffffu), pivot = wind_point(F, k), way = unpack_direction(F.motions[k + 3u]);
     float3 held = instance_point(i, pivot), along = normalize(instance_vector(i, way)), drop = instance_vector(i, p - pivot);
     float deep = length(drop), mean = length(F.wind), speed = mean * gust(F, held);
-    if (b.swing > 0.0f && deep > 1e-4f && speed > 0.0f) {
+    if (swing > 0.0f && deep > 1e-4f && speed > 0.0f) {
         float3 out_ = normalize(cross(along, drop));
         float push_ = dot(F.wind, out_) / mean * speed * speed * 0.01f;
-        float s = dot(held, along), high = 0.045f * speed / (1.0f + 0.05f * speed), a = s * 8.0f - F.time * b.pace + deep * 5.0f, c = s * 17.0f + F.time * b.pace * 1.31f + deep * 3.0f;
+        float s = dot(held, along), high = 0.045f * speed / (1.0f + 0.05f * speed), a = s * 8.0f - F.time * pace + deep * 5.0f, c = s * 17.0f + F.time * pace * 1.31f + deep * 3.0f;
         float angle = push_ / (1.0f + 1.6f * abs(push_)) + high * (0.7f + sin(a) + 0.45f * sin(c));
         // The frame of the awning is behind the cloth.
         float room = angle < 0.0f ? 1.0f / (1.0f - 60.0f * angle) : 1.0f;
@@ -77,24 +87,26 @@ KERNEL_LINE(sway_cloth) {
         n = normalize(n - way * (slope * dot(n, level)));
         t = normalize(t + level * (slope * dot(t, way)));
     }
-    put_blown(F, b, at, p, n, t);
+    put_blown(F, source, at, p, n, t);
 }
 
-// Someone who breathes, shifts their weight and turns their head a little. `push.b`, `push.c` and `push.d` are the point
-// between their hips. The numbers of each vertex are those of `Blown.hips` in `pkg/scene/wind.blood`.
+// Someone who breathes, shifts their weight and turns their head a little.
+// The hips and neck come first, then four words for each vertex.
 KERNEL_LINE(breathe) {
     uint at = F.first_blown + push.a + px.x;
-    Blown b = F.blown[push.a + px.x];
-    Vertex v = F.vertices[b.from_];
-    float3 p = F.positions[b.from_], n = unpack_direction(v.normal), t = unpack_direction(v.tangent & 0xfffeffffu), neck = b.pivot;
-    float3 hips = float3(asfloat(push.b), asfloat(push.c), asfloat(push.d));
-    float4 dice = dice4(hash_combine(push.b, push.d)) * TAU;
+    uint source = F.blown[push.a + px.x];
+    Vertex v = F.vertices[source];
+    float3 p = F.positions[source], n = unpack_direction(v.normal), t = unpack_direction(v.tangent & 0xfffeffffu);
+    float3 hips = wind_point(F, push.b), neck = wind_point(F, push.b + 3u);
+    uint k = push.b + 6u + px.x * 4u;
+    float swing = asfloat(F.motions[k + 1u]), pace = asfloat(F.motions[k + 2u]), begin = asfloat(F.motions[k + 3u]);
+    float4 dice = dice4(hash_combine(F.motions[push.b], F.motions[push.b + 2u])) * TAU;
     float time = F.time;
     // About fourteen breaths a minute, out more slowly than in.
     float breath = sin(1.47f * time + dice.x + 0.4f * sin(1.47f * time + dice.x));
-    p += unpack_direction(b.way) * (b.begin * breath);
-    float3 back = float3(0.007f * sin(0.41f * time + dice.y) + 0.004f * sin(0.93f * time + dice.z) + 0.0025f * breath, 0.012f * sin(0.29f * time + dice.w), 0.008f * sin(0.35f * time + dice.z) + 0.004f * sin(0.77f * time + dice.y)) * b.swing;
-    float3 head = float3(0.022f * sin(0.53f * time + dice.z) + 0.012f * sin(1.21f * time + dice.w), 0.05f * sin(0.31f * time + dice.y) + 0.02f * sin(0.83f * time + dice.x), 0.014f * sin(0.47f * time + dice.w)) * b.pace;
+    p += unpack_direction(F.motions[k]) * (begin * breath);
+    float3 back = float3(0.007f * sin(0.41f * time + dice.y) + 0.004f * sin(0.93f * time + dice.z) + 0.0025f * breath, 0.012f * sin(0.29f * time + dice.w), 0.008f * sin(0.35f * time + dice.z) + 0.004f * sin(0.77f * time + dice.y)) * swing;
+    float3 head = float3(0.022f * sin(0.53f * time + dice.z) + 0.012f * sin(1.21f * time + dice.w), 0.05f * sin(0.31f * time + dice.y) + 0.02f * sin(0.83f * time + dice.x), 0.014f * sin(0.47f * time + dice.w)) * pace;
     for (int i = 0; i < 2; i++) {
         float3 turn = i == 0 ? head : back, about = i == 0 ? neck : hips;
         float angle = length(turn);
@@ -103,7 +115,7 @@ KERNEL_LINE(breathe) {
         n = turned(n, turn / angle, angle);
         t = turned(t, turn / angle, angle);
     }
-    put_blown(F, b, at, p, n, t);
+    put_blown(F, source, at, p, n, t);
 }
 
 // Vertices that stay where the last frame put them. push.a names
