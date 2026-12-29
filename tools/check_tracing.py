@@ -200,7 +200,12 @@ def render(folder, mode, denoiser, args, run_number):
         frames.extend([("overcast", 1, "set clouds=0.5 wind=0"), ("calm", 4, ""),
                        ("shift", 2, "go right=0.2"), ("breeze", 3, "set wind=10"),
                        ("less", 1, "set clouds=0.49"), ("clear", 2, "set clouds=0"),
-                       ("overcast-again", 3, "set clouds=0.45 wind=0")])
+                       ("overcast-again", 3, "set clouds=0.45 wind=0"),
+                       # Move through the transition to a low sheet, let a whole
+                       # map finish, then cross a shadow-map center in still air.
+                       ("sheet", 1, "set clouds=0.82"), ("sheet-blend", 18, ""),
+                       ("closed", 2, "set clouds=1"), ("far", 2, "go right=17"),
+                       ("back", 2, "go right=-17")])
     if args.motion:
         # Check a moving reflection, pure rotation and the first frame back
         # after disabling both depth of field and motion blur.
