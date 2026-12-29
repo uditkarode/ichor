@@ -194,6 +194,28 @@ pub fn Scene.add_figure(mut s: Scene, rig: u32, name: str, dye: Option<Dye>) -> 
     (s.figures.len() - 1).to_u32()
 }
 
+/// Puts the vertices from `first` on, which came after the figures, before those of the figures. Returns how much lower their numbers are then.
+pub fn Scene.put_before_figures(mut s: Scene, first: u32) -> u32 {
+    if s.figures.len() == 0 { return 0 }
+    let (bent, added) = (s.first_bent, s.vertex_count().to_u32() - first)
+    trade(mut s.positions, bent.to_u64() * 3, first.to_u64() * 3)
+    trade(mut s.attributes, bent.to_u64() * ATTRIBUTE_WORDS, first.to_u64() * ATTRIBUTE_WORDS)
+    for i in 0..s.meshes.len() { if s.meshes[i].first_vertex >= bent { s.meshes[i].first_vertex += added } }
+    s.first_bent += added
+    first - bent
+}
+
+/// Puts the words from `b` on before those from `a` to `b`.
+priv fn trade(mut words: Vec<u32>, a: u64, b: u64) {
+    let late: Vec<u32> = [x for x in words[b..words.len()]]
+    let i = b
+    while i > a {
+        i -= 1
+        words[i + late.len()] = words[i]
+    }
+    for k in 0..late.len() { words[a + k] = late[k] }
+}
+
 test "figures share the joints and weights of their rig but have separate vertices and bones" {
     let s = Scene.new()
     let material = s.add_material("cloth", Material {})

@@ -31,10 +31,18 @@ const KEYS = new Set([..."abcdefghijklmnopqrstuvwxyz1234567890-=[];',./\\", "tab
 /** What `forward`, `back`, `left` and `right` are on for a gamepad. */
 const WALKS = "left stick"
 
+type Keys = Readonly<Record<string, readonly string[]>>
+/** Makes something out of the files of a game when it is asked for, and keeps it for each tick that asks again. */
+function once<T extends object>(make: (files: Files) => T): (files: Files) => T {
+  const made = new WeakMap<Files, T>()
+  return files => { let x = made.get(files); if (!x) made.set(files, (x = make(files))); return x }
+}
 /** All that each of the game's own actions is on, as game.ts has it. */
-export const ownKeys = (files: Files): Record<string, readonly string[]> => Object.fromEntries(Object.entries(files.game.keys ?? {}).map(([name, k]) => [name, typeof k === "string" ? [k] : k]))
+export const ownKeys = once((files): Keys => Object.fromEntries(Object.entries(files.game.keys ?? {}).map(([name, k]) => [name, typeof k === "string" ? [k] : k])))
 /** The same without the buttons of a gamepad. */
-export const keyboardKeys = (files: Files): Record<string, readonly string[]> => Object.fromEntries(Object.entries(ownKeys(files)).map(([name, all]) => [name, all.filter(k => !isButton(k))]))
+export const keyboardKeys = once((files): Keys => Object.fromEntries(Object.entries(ownKeys(files)).map(([name, all]) => [name, all.filter(k => !isButton(k))])))
+/** All keys of the keyboard that they are on. */
+export const takenKeys = once((files): readonly string[] => Object.values(keyboardKeys(files)).flat())
 
 class Choices {
   private readonly files: Files

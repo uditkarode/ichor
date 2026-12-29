@@ -22,6 +22,9 @@ pub struct Settings {
     pub steady: bool = false
     /// For computers that are slow or have little memory: small textures, and less work for light that bounces and for clouds.
     pub low: bool = false
+    /// Starts the network that paints over pictures along with the renderer, where the graphics card has one. Without this it starts
+    /// once `Renderer.paint` is above 0.
+    pub paints: bool = true
 }
 
 /// Steady light is already filtered by the time shade writes color. Only enlarge runs then.
@@ -1384,7 +1387,7 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
 pub fn Renderer.new_told(dev: ichor.gpu.Device, move world: World, view_: ichor.scene.View, move settings: Settings, shaders: str, told: f32 -> ()) -> Renderer needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let info = ichor.gpu.Gpu.info(dev)
     settings.upscaler = info.upscaler
-    let paints = info.uses.contains("dlss5")
+    let paints = settings.paints && info.uses.contains("dlss5")
     // It takes seconds to start, while the rest is made.
     let painter = if paints { ichor.gpu.Gpu.new_painter(dev, paint_size(settings).0, paint_size(settings).1)? } else { ichor.gpu.Painter {} }
     let there = info.uses.contains("oidn")
@@ -2125,6 +2128,8 @@ pub fn Renderer.draw_ahead(mut r: Renderer, seconds: f32) needs { ichor.gpu.Gpu 
 priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let began = std.perf.now_ns()
     defer r.written_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
+    // This can change the traced size.
+    if r.paint > 0.0 { let _ = r.prepare_paint() }
     let width = r.input_width
     let height = r.input_height
     r.cut = std.mem.replace(mut r.jumps, false) || r.camera.eye.distance(r.camera_before.eye) > 3.0 || r.camera.forward.dot(r.camera_before.forward) < 0.5
@@ -2141,7 +2146,6 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     let fresh = r.clouds_are_old()
     r.aim_clouds(seconds, fresh)
     if r.between > 0 && r.prepare_between(r.between) is .Some(_) { r.between = 0 }
-    if r.paint > 0.0 { let _ = r.prepare_paint() }
     r.world.settle_wind(mut bending, r.camera, aspect, street_wind(r.look), street_way(r.blown), r.time.to_f32(), seconds == 0.0)
     r.world.settle_land(r.camera.eye, seconds)
     r.world.make_room(r.dev)?
@@ -2460,7 +2464,11 @@ pub fn Renderer.prepare_paint(mut r: Renderer) -> Option<str> needs { ichor.gpu.
         try {
             let (width, height) = paint_size(r.settings)
             if height < r.settings.height { r.need_kernels(["shrink_to_paint", "carry_paint"])? }
-            if r.painter.raw == 0 { r.painter = ichor.gpu.Gpu.new_painter(r.dev, width, height)? }
+            if r.painter.raw == 0 {
+                // `resize` tells why a finer trace can't stay.
+                if r.settings.upscale < r.usual { let _ = r.resize(r.usual)? }
+                r.painter = ichor.gpu.Gpu.new_painter(r.dev, width, height)?
+            }
             if height < r.settings.height && r.store.paint[0].width != width { for i in 0..2 { r.store.paint[i] = again(r.dev, r.store.paint[i], width, height)? } }
             ichor.gpu.Gpu.wait_painter(r.dev, r.painter)?
         } catch { ichor.gpu.GpuError { what, .. } => { r.no_paint = .Some(what) } }

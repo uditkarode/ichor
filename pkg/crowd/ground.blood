@@ -15,6 +15,8 @@ priv const WORDS: u64 = 4
 /// Layers that one step climbs at most, and the least head room over a floor.
 priv const STEP: i32 = 5
 priv const HEAD: i32 = 36
+/// The layers over a floor in which nothing may be, from one step above it on.
+priv const HEAD_ROOM: u64 = (1u64 << (HEAD - STEP + 1).to_u64()) - 1
 /// Triangles that lean more than this are too steep to stand on: the y of their normal.
 priv const FLAT: f32 = 0.7
 /// Those that lean so much are cut at the sides of a cell, since they can go far up or down within it.
@@ -109,15 +111,15 @@ priv fn index(grid: Grid, x: i32, z: i32) -> u64 { z.to_u64() * grid.side + x.to
 }
 
 priv fn mark(mut words: Vec<u64>, column: u64, from_: i32, to: i32) {
-    for w in 0..WORDS {
-        let m = bits(from_, to, w.to_i32() * 64)
-        if m != 0 { words[column * WORDS + w] |= m }
-    }
+    for w in from_ / 64..=to / 64 { words[column * WORDS + w.to_u64()] |= bits(from_, to, w * 64) }
 }
 
-priv fn is_clear(words: [u64], column: u64, from_: i32, to: i32) -> bool {
-    for w in 0..WORDS { if words[column * WORDS + w] & bits(from_, to, w.to_i32() * 64) != 0 { return false } }
-    true
+/// The 64 layers of a column from `from_` on, the lowest in the lowest bit. Those above the column are clear.
+@inline priv fn layers_from(words: [u64], column: u64, from_: u64) -> u64 {
+    let (w, shift) = (from_ / 64, from_ % 64)
+    if w >= WORDS { return 0 }
+    let low = words[column * WORDS + w] >> shift
+    if shift == 0 || w + 1 == WORDS { low } else { low | words[column * WORDS + w + 1] << (64 - shift) }
 }
 
 /// The range of heights of the part of a triangle that is within a cell, or nothing where none is.
@@ -298,12 +300,13 @@ priv fn mark_land(mut v: Voxels, l: ichor.scene.Land) {
 
 /// The highest floor of a column within one step of the layer `near`. What is lower than a step does not block it.
 priv fn floor_near(v: Voxels, column: u64, near: i32) -> u16 {
-    let up = std.num.min(near + STEP, LAYERS - 1)
-    let down = std.num.max(near - STEP, 0)
-    let b = up
-    while b >= down {
-        if !is_clear(v.flat, column, b, b) && is_clear(v.solid, column, b + STEP, b + HEAD) { return b.to_u16() }
-        b -= 1
+    let down = std.num.max(near - STEP, 0).to_u64()
+    let up = std.num.min(near + STEP, LAYERS - 1).to_u64()
+    let flat = layers_from(v.flat, column, down) & std.u64.mask_below(up + 1 - down)
+    while flat != 0 {
+        let b = 63 - flat.leading_zeros()
+        if layers_from(v.solid, column, down + b + STEP.to_u64()) & HEAD_ROOM == 0 { return (down + b).to_u16() }
+        flat ^= 1u64 << b
     }
     NO_FLOOR
 }
@@ -317,14 +320,17 @@ priv fn spread(v: Voxels, mut floor: Vec<u16>, x: i32, z: i32, layer: u16) -> Ve
     while next < queue.len() {
         let at = queue[next].to_u64()
         next += 1
+        let (cx, cz) = ((at % grid.side).to_i32(), (at / grid.side).to_i32())
+        let near = floor[at].to_i32()
         for k in 0..4 {
-            let nx = (at % grid.side).to_i32() + AROUND[k].0
-            let nz = (at / grid.side).to_i32() + AROUND[k].1
-            if !inside(grid, nx, nz) || floor[index(grid, nx, nz)] != NO_FLOOR { continue }
-            let f = floor_near(v, index(grid, nx, nz), floor[at].to_i32())
+            let (nx, nz) = (cx + AROUND[k].0, cz + AROUND[k].1)
+            if !inside(grid, nx, nz) { continue }
+            let j = index(grid, nx, nz)
+            if floor[j] != NO_FLOOR { continue }
+            let f = floor_near(v, j, near)
             if f == NO_FLOOR { continue }
-            floor[index(grid, nx, nz)] = f
-            queue.push(index(grid, nx, nz).to_u32())
+            floor[j] = f
+            queue.push(j.to_u32())
         }
     }
     queue

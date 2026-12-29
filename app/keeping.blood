@@ -60,6 +60,21 @@ fn opening_scale(f: ichor.game.Folders, usual: f32) -> f32 needs { std.sys.Fs } 
     let .Some(v) = (try std.json.Value.parse(settings_of(f))).ok() else { return usual }
     std.f32.max(scale_of(text_in(v, "upscaling")) ?? usual, usual)
 }
+/// Whether a game opens with DLSS 5, which whoever plays can turn off.
+fn opening_photo_look(f: ichor.game.Folders) -> bool needs { std.sys.Fs } {
+    let .Some(v) = (try std.json.Value.parse(settings_of(f))).ok() else { return true }
+    if v.get_view("photo_look") is .Some(x) { x.as_bool() ?? true } else { true }
+}
+
+test "a game opens with DLSS 5 unless whoever plays turned it off" { provide { std.sys.MemFs } {
+    let f = ichor.game.Folders { engine: "", game: "", user: "/saves" }
+    std.sys.Fs.make_dir_all(f.user)?
+    assert opening_photo_look(f) && opening_photo_look(ichor.game.Folders { engine: "", game: "" })
+    for x in [("{\"photo_look\":false}", false), ("{\"photo_look\":true}", true), ("{\"volume\":0.5}", true), ("{", true)] {
+        std.sys.Fs.write(std.path.join(f.user, FILE), std.bytes.of_str(x.0))?
+        assert opening_photo_look(f) == x.1
+    }
+} }
 
 /// Sizes of a picture that most screens can show, from the smallest.
 priv const SIZES: [(u32, u32); 4] = [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)]

@@ -9,8 +9,8 @@ import { Moves } from "./moving.js"
 import { Refusal, unknown } from "./refusal.js"
 import { picturesThere } from "./saves.js"
 import { settings } from "./settings.js"
-import { buttonNames, buttons, FAINT, FAMILIES, find, inputs, inspect, jsx, knowFonts, lay, mark_numbers, marks, paint, press, problems, same, written } from "./ui.js"
-import type { Act, Fonts, Held, Laid, Means, Sights, Target, View, Box } from "./ui.js"
+import { again, buttonNames, buttons, FAINT, FAMILIES, find, inputs, inspect, jsx, knowFonts, lay, mark_numbers, marks, paint, press, problems, same, written } from "./ui.js"
+import type { Act, Fonts, Held, Laid, Means, Past, Sights, Target, View, Box } from "./ui.js"
 import { clamp } from "./vec.js"
 import type { ScreensState, World } from "./world.js"
 
@@ -94,6 +94,9 @@ export class Screens {
   private readonly own = gameFonts(host.letters())
   private language = ""
   private views: View[] = []
+  /** What each view made last, and what the engine's own layers above the game did. */
+  private readonly past = new Map<string, Past>()
+  private readonly over: Past = []
   /** Where all is that shows. It is worked out when something asks for it, which each picture does and most ticks of a test do not. */
   private get laid(): Laid | null { if (this.due) this.lay(this.w!); return this.last }
   private last: Laid | null = null
@@ -127,6 +130,12 @@ export class Screens {
   /** Lets time pass for what moves on the screens. */
   pass(seconds: number): void { this.moves.pass(seconds) }
 
+  private view<T>(name: string, view: () => T): T {
+    let past = this.past.get(name)
+    if (!past) this.past.set(name, past = [])
+    return again(past, view)
+  }
+
   /** Works out what shows now. */
   update(w: World): void {
     this.w = w
@@ -140,18 +149,18 @@ export class Screens {
       // In a cutscene there are only the screens that say so, and these two are for what they are named after.
       if (name === "captions" ? !film : name === "dialogue" ? !w.s.talk : film && !def.cutscenes) continue
       if (def.show && w.call(`${name}.show`, def.show, event) !== true) continue
-      const root = w.call(`${name}.view`, def.view, event) as View["root"] | undefined
+      const root = this.view(name, () => w.call(`${name}.view`, def.view, event)) as View["root"] | undefined
       if (!root) continue
       views.push({ name, layer: def.layer ?? 0, root })
       if (def.pauses) paused = true
     }
-    views.push(...overlays(w))
+    views.push(...again(this.over, () => overlays(w)))
     if (menu === null) this.asked = false
     else {
       // Another game may be saved since the last time.
       if (!this.asked) { this.means = { ...this.means, pictures: this.pictures() }; this.asked = true }
       const own = this.files.screens.get(menu)
-      const root = own ? w.call(`${menu}.view`, own.view, event) as View["root"] | undefined : menus[menu](w)
+      const root = this.view(menu, () => own ? w.call(`${menu}.view`, own.view, event) as View["root"] | undefined : menus[menu](w))
       if (root) views.push({ name: menu, layer: own?.layer ?? MENU_LAYER, root })
     }
     if (this.left > 0) {

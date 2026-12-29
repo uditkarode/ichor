@@ -209,7 +209,8 @@ priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.S
     let cleaner = option(args, "denoiser") ?? ""
     let light = option(args, "light") ?? (if folders.game != "" { "steady" } else { "paths" })
     if light != "steady" && light != "paths" { fail Refused { why: "light must be steady or paths", example: "ichor play game=games/cafe_night light=steady" } }
-    let settings = ichor.render.Settings { width, height, upscale, texture_limit: textures.to_u32(), own_denoiser: cleaner == "own" || cleaner == "learned", learned: cleaner == "learned", oidn: cleaner == "oidn", joined: cleaner == "dlss", steady: light == "steady" }
+    let paints = if option(args, "dlss5") is .Some(x) { number("dlss5", x)? > 0.0 } else { opening_photo_look(folders) }
+    let settings = ichor.render.Settings { width, height, upscale, texture_limit: textures.to_u32(), own_denoiser: cleaner == "own" || cleaner == "learned", learned: cleaner == "learned", oidn: cleaner == "oidn", joined: cleaner == "dlss", steady: light == "steady", paints }
     let claimed: Option<std.os.Fd> = if hears { claim(path)? } else { .None }
     defer close_any(move claimed)
     if hears && claimed is .None {

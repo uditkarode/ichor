@@ -3,42 +3,54 @@ import { COMMANDS, commandHelp } from "./topics.js"
 
 interface Entry { name: string; about: string; example: string | null; code: string; members: { name: string; about: string; code: string }[] }
 
-const clean = (comment: string): string => comment.replace(/^\s*\/\*\*|\*\/\s*$/g, "").split("\n").map(l => l.replace(/^\s*\* ?/, "")).join("\n").trim()
-const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim()
+const begins = (line: string, sign: string): boolean => line.trimStart().startsWith(sign)
+const clean = (comment: string): string => {
+  const all = comment.trim(), text = all.startsWith("/**") ? all.slice(3) : all
+  return (text.endsWith("*/") ? text.slice(0, -2) : text).split("\n").map(l => (begins(l, "*") ? l.replace(/^\s*\* ?/, "") : l)).join("\n").trim()
+}
+const oneLine = (text: string): string => text.replace(/\s\s+|[^\S ]/g, " ").trim()
+/** How many more brackets a line opens than it closes. */
+const deep = (line: string): number => line.split("{").length + line.split("(").length - line.split("}").length - line.split(")").length
+
+/** The text that was read last, since many questions are about the same one. */
+let last: { text: string; all: readonly Entry[] } | null = null
 
 /** All that the file declares, with the comment above each. */
-export function entries(text: string): Entry[] {
+export function entries(text: string): readonly Entry[] {
+  if (last?.text !== text) last = { text, all: read(text) }
+  return last.all
+}
+function read(text: string): Entry[] {
   const lines = text.split("\n")
   const out: Entry[] = []
   let comment = ""
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i]!
-    if (/^\s*\/\*\*/.test(l)) {
+    if (begins(l, "/**")) {
       let end = i
       while (!lines[end]!.includes("*/")) end++
       comment = lines.slice(i, end + 1).join("\n")
       i = end
       continue
     }
-    const m = /^  (?:export )?(?:function|interface|type|const) (\w+)/.exec(l)
+    const m = l[2] === " " ? null : /^  (?:export )?(?:function|interface|type|const) (\w+)/.exec(l)
     if (!m) { if (l.trim()) comment = ""; continue }
     let end = i
-    const deep = (s: string): number => (s.match(/[{(]/g)?.length ?? 0) - (s.match(/[})]/g)?.length ?? 0)
     for (let open = deep(l); open > 0 && end + 1 < lines.length;) open += deep(lines[++end]!)
     // A list of words can be on several lines.
-    while (/^\s*\|/.test(lines[end + 1] ?? "")) end++
+    while (begins(lines[end + 1] ?? "", "|")) end++
     const body = lines.slice(i, end + 1)
     const [about, example] = clean(comment).split("@example")
     const members: Entry["members"] = []
     let above = ""
     for (let k = 1; k < body.length - 1; k++) {
       const b = body[k]!
-      if (/^\s*\/\*\*/.test(b)) { let e = k; while (!body[e]!.includes("*/")) e++; above = clean(body.slice(k, e + 1).join("\n")); k = e; continue }
-      const f = /^ {4}(?:readonly )?(\w+)\??\s*[(:<]/.exec(b)
+      if (begins(b, "/**")) { let e = k; while (!body[e]!.includes("*/")) e++; above = clean(body.slice(k, e + 1).join("\n")); k = e; continue }
+      const f = b[4] === " " ? null : /^ {4}(?:readonly )?(\w+)\??\s*[(:<]/.exec(b)
       if (f) members.push({ name: f[1]!, about: oneLine(above), code: b.trim() })
       above = ""
     }
-    out.push({ name: m[1]!, about: oneLine(about ?? ""), example: example?.trim() ?? null, code: body.map(b => b.replace(/^ {2}/, "")).join("\n"), members })
+    out.push({ name: m[1]!, about: oneLine(about ?? ""), example: example?.trim() ?? null, code: body.map(b => (b.startsWith("  ") ? b.slice(2) : b)).join("\n"), members })
     comment = ""
     i = end
   }

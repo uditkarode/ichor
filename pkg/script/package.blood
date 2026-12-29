@@ -13,7 +13,7 @@ Package {
                 "kernels.c", "wasm3/m3_bind.c", "wasm3/m3_code.c", "wasm3/m3_compile.c", "wasm3/m3_core.c", "wasm3/m3_deterministic.c", "wasm3/m3_env.c", "wasm3/m3_exec.c"
                 "wasm3/m3_function.c", "wasm3/m3_info.c", "wasm3/m3_module.c", "wasm3/m3_parse.c", "wasm3/m3_validate.c"
             ]
-            c_flags: ["-O3", "-D_GNU_SOURCE", "-w", "-Dd_m3DeterministicProfile=1", "-Dd_m3RecordBacktraces=1", "-Dd_m3GuardedMemory=0"]
+            c_flags: ["-O3", "-DNDEBUG", "-D_GNU_SOURCE", "-w", "-Dd_m3DeterministicProfile=1", "-Dd_m3RecordBacktraces=1", "-Dd_m3GuardedMemory=0"]
         }
     }
 }

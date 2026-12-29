@@ -199,7 +199,7 @@ priv fn play_packed(pack: ichor.game.Pack, own: str, program: str, args: [str]) 
     note(began, "the window is open")
     let upscale = if option(given, "upscale") is .Some(x) { number("upscale", x)? } else { opening_scale(folders, 2.0) }
     let low = match option(given, "detail") { .Some(x) => x == "low", .None => wants_low(folders, dev) }
-    let settings = ichor.render.Settings { width, height, upscale, texture_limit: if low { LOW_TEXTURES } else { 16384 }, steady: true, low }
+    let settings = ichor.render.Settings { width, height, upscale, texture_limit: if low { LOW_TEXTURES } else { 16384 }, steady: true, low, paints: opening_photo_look(folders) }
     if low { note(began, "with little detail") }
     let s = try { open_play(dev, folders, option(given, "place"), move settings, ichor.gpu.Screen.screen_size(), |share| { if !loading.show(dev, share) { std.sys.Process.exit(0) } })? } catch {
         ichor.gpu.GpuError { what, lost, found } => {

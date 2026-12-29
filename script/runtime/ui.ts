@@ -183,6 +183,39 @@ function check_mark(props: Props): void {
 /** The same mark with the name of what it is over, by which two of them can be compared. */
 const named = (props: Props): Props => { const { over } = props; return typeof over === "string" || Array.isArray(over) ? props : { ...props, over: (over as { name: string }).name } }
 
+/** An element, with how many props it has and how many parts its style has. */
+interface Kept { readonly made: Made; readonly props: number; readonly parts: number }
+/** The elements that a view made when it ran last, in the order in which it made them. */
+export type Past = Kept[]
+let past: Past | null = null, count = 0
+
+/** Runs a view. What it makes as it did the last time is the same element again, so nobody has to check it or look for changes in it. */
+export function again<T>(last: Past, view: () => T): T {
+  past = last
+  count = 0
+  try { return view() } finally { past = null }
+}
+
+const size_of = (o: object = {}): number => { let n = 0; for (const _ in o) n++; return n }
+/** Whether an object has the same parts as one from before that had `size` of them. `same` compares those that are not identical. */
+function is_same(now: object, before: object, size: number, same: (a: unknown, b: unknown, name: string) => boolean): boolean {
+  for (const name in now) {
+    const a = (now as Props)[name], b = (before as Props)[name]
+    if (a === b ? a === undefined && !(name in before) : !same(a, b, name)) return false
+    size--
+  }
+  return size === 0
+}
+const same_children = (a: unknown, b: unknown): boolean => {
+  if (a === b) return true
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (!same_children(a[i], b[i])) return false
+  return true
+}
+/** Whether an element would be the one that was kept. It is not when a function was made anew, since that may know something else. */
+const is_kept = (k: Kept, props: Props): boolean => is_same(props, k.made.props, k.props, (a, b, name) =>
+  name === "children" ? same_children(a, b) : name === "style" && is_same(a as object, b as object ?? {}, k.parts, equal))
+
 export const Fragment: unique symbol = Symbol("fragment")
 
 export function jsx(tag: unknown, props: unknown, key?: string): JSX.Element {
@@ -191,13 +224,18 @@ export function jsx(tag: unknown, props: unknown, key?: string): JSX.Element {
     const made = (tag as (props: Props) => Made)(given)
     return key === undefined || !made || made.key !== null ? made : { ...made, key } as Made
   }
-  const made = { key: key === undefined ? null : String(key), props: given }
-  if (tag === Fragment) return { tag: "fragment", ...made } as Made
-  if (typeof tag !== "string" || !(tag in TAKES)) throw unknown("element", String(tag), Object.keys(TAKES), { example: EXAMPLES.box })
-  check(tag as Tag, given)
-  if (tag === "grid") return { tag: "box", ...made, props: rows_of(given) } as Made
-  if (tag === "tabs") return { tag: "box", ...made, props: tabs_of(given) } as Made
-  return { tag, ...made, props: tag === "mark" ? named(given) : given } as Made
+  if (tag !== Fragment && (typeof tag !== "string" || !(tag in TAKES))) throw unknown("element", String(tag), Object.keys(TAKES), { example: EXAMPLES.box })
+  const own = key === undefined ? null : String(key), name = tag === Fragment ? "fragment" : tag as Tag
+  if (name === "grid" || name === "tabs") {
+    check(name, given)
+    return { tag: "box", key: own, props: name === "grid" ? rows_of(given) : tabs_of(given) } as Made
+  }
+  const at = count++, last = past?.[at]
+  if (last && last.made.tag === name && last.made.key === own && is_kept(last, given)) return last.made
+  if (name !== "fragment") check(name, given)
+  const made = { tag: name, key: own, props: name === "mark" ? named(given) : given } as Made
+  if (past) past[at] = { made, props: size_of(given), parts: size_of(given.style) }
+  return made
 }
 export const jsxs = jsx
 
@@ -302,9 +340,14 @@ export function same(a: readonly View[], b: readonly View[]): boolean {
 function equal(a: unknown, b: unknown): boolean {
   if (a === b || typeof a === "function" && typeof b === "function") return true
   if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i] && !equal(a[i], b[i])) return false
+    return true
+  }
   const names = Object.keys(a)
   if (names.length !== Object.keys(b).length) return false
-  for (const n of names) if (!equal((a as Props)[n], (b as Props)[n])) return false
+  for (const n of names) { const x = (a as Props)[n], y = (b as Props)[n]; if (x !== y && !equal(x, y)) return false }
   return true
 }
 

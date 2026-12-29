@@ -24,6 +24,7 @@ priv fn split_at(mut s: ichor.scene.Scene, mut made: Map<u64, u32>, a: u32, b: u
 }
 
 priv fn split(mut s: ichor.scene.Scene, pieces: [Piece]) -> Vec<Piece> {
+    let first = s.vertex_count().to_u32()
     let made: Map<u64, u32> = Map.new()
     let out: Vec<Piece> = Vec.with_capacity(pieces.len() * 4)
     for p in pieces {
@@ -35,7 +36,44 @@ priv fn split(mut s: ichor.scene.Scene, pieces: [Piece]) -> Vec<Piece> {
         out.push(Piece { a: ca, b: bc, ..p })
         out.push(Piece { a: ab, b: bc, c: ca, ..p })
     }
+    // Shaders take each vertex after the first one of the figures for one of a figure or of what the wind moves.
+    let down = s.put_before_figures(first)
+    if down > 0 {
+        for i in 0..out.len() {
+            let p = out[i]
+            if p.a >= first { p.a -= down }
+            if p.b >= first { p.b -= down }
+            if p.c >= first { p.c -= down }
+            out[i] = p
+        }
+    }
     out
+}
+
+priv fn points_of(s: ichor.scene.Scene, mesh: u64) -> Vec<math.Vec3> { [s.position(s.meshes[mesh].first_vertex.to_u64() + v) for v in 0..s.meshes[mesh].vertices.to_u64()] }
+
+test "the corners of split triangles come before the vertices of figures" {
+    let s = ichor.scene.Scene.new()
+    let leaf = s.add_material("leaf", ichor.scene.Material {})
+    let plant = s.add_box(math.Vec3.ONE, leaf)
+    let body = s.add_box(math.Vec3.splat(3.0), leaf)
+    let n = s.meshes[body.to_u64()].vertices.to_u64()
+    let skeleton = ichor.scene.Skeleton { names: ["a"], parents: [ichor.scene.NO_BONE], rest: [ichor.scene.Pose {}] }
+    s.rigs.push(ichor.scene.Rig { name: "rig", skeleton, parts: [ichor.scene.RigPart { mesh: body, detail: 0, joints: std.Vec.filled(n, 0u32), weights: std.Vec.filled(n, 255u32) }] })
+    for _ in 0..2 { let _ = s.add_figure(0, "copy", .None) }
+    let figure = s.instances[s.figures[1].first_instance.to_u64()].mesh.to_u64()
+    let (before, count, bent) = (points_of(s, figure), s.vertex_count(), s.first_bent)
+
+    let m = s.meshes[plant.to_u64()]
+    let at = m.first_index.to_u64()
+    let whole = Piece { mesh: plant, a: s.indices[at] + m.first_vertex, b: s.indices[at + 1] + m.first_vertex, c: s.indices[at + 2] + m.first_vertex }
+    let parts = split(mut s, [whole])
+    assert parts.len() == 4 && s.vertex_count() == count + 3 && s.first_bent == bent + 3
+    for p in parts { for v in [p.a, p.b, p.c] { assert v < s.first_bent } }
+    assert points_of(s, figure) == before
+    let (a, b, c) = (s.position(whole.a.to_u64()), s.position(whole.b.to_u64()), s.position(whole.c.to_u64()))
+    assert s.position(parts[0].b.to_u64()).distance(a.add(b).scale(0.5)) < 1.0e-6
+    assert s.position(parts[3].b.to_u64()).distance(b.add(c).scale(0.5)) < 1.0e-6
 }
 
 /// What a shader finds out is one word for each place, as `cover` or `found`. `parts` is for `find_holes`, and `texels` and `blocks` are for pictures.
@@ -149,7 +187,9 @@ fn Bake.add_proxies(mut bake: Bake, dev: ichor.gpu.Device, mut s: ichor.scene.Sc
     let count = s.meshes.len()
     for m in 0..count {
         let mesh = s.meshes[m]
-        if !has_holes(s.materials[mesh.material.to_u64()]) { continue }
+        // Figures have no stand-ins.
+        let bends = s.figures.len() > 0 && mesh.first_vertex >= s.first_bent
+        if bends || !has_holes(s.materials[mesh.material.to_u64()]) { continue }
         for t in 0..mesh.triangles.to_u64() {
             let at = mesh.first_index.to_u64() + t * 3
             pieces.push(Piece {

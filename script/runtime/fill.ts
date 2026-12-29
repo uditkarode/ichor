@@ -21,8 +21,8 @@ export interface KindFacts {
   readonly model: string
   /** Width, height and depth, for a kind whose size is known already: a box, or a person. */
   readonly size?: V3
-  /** The solid parts of its model, when the game made that out of some. */
-  readonly parts?: readonly Solid[]
+  /** Tells the solid parts of its model, when the game made that out of some. To work them out takes a while. */
+  readonly parts?: () => readonly Solid[]
   /** Meters above its bottom where things on it stand. Its top by default. */
   readonly top?: number
   readonly body: "still" | "loose" | "thin"
@@ -83,7 +83,8 @@ const STEP = 0.03
 interface Part { readonly at: Slab; readonly y0: number; readonly y1: number }
 /** What a model leaves free inside of the box around it. */
 interface Hollow {
-  readonly parts: readonly Solid[]
+  /** Its solid parts, or nothing when it is about as solid as its box. They are worked out when something first comes near enough. */
+  readonly parts: () => readonly Solid[] | null
   /** Someone can be inside, as in a house or a tent, so that things find a place there by themselves. */
   readonly room: boolean
   /** It is large enough for a gap that someone can walk through, as in a wall with a doorway. */
@@ -100,7 +101,7 @@ const CORNER = 0.45
 /** Something that a new thing has to stay clear of, along the axes of an area. */
 interface Taken extends Rect {
   /** Its solid parts, when it leaves room inside of it. */
-  hollow?: { readonly parts: readonly Part[]; readonly room: boolean }
+  hollow?: { readonly parts: () => readonly Part[] | null; readonly room: boolean }
  y0: number; y1: number; name: string; of: string; what: "thing" | "front" | "door" | "start" | "patrol" | "window"; hard: boolean }
 
 interface Item {
@@ -137,6 +138,8 @@ interface Try {
 }
 const TRY: Try = { loose: true, beside: null, y: null, on: null, walled: null, doors: false, narrow: false, passes: false, exact: false }
 
+/** The same answer each time, worked out when it is first asked for. */
+const once = <T>(make: () => T): (() => T) => { let made: { readonly it: T } | null = null; return () => (made ??= { it: make() }).it }
 const isAlong = (s: Side): boolean => s === "north" || s === "south"
 const signOf = (s: Side): number => s === "south" || s === "east" ? 1 : -1
 const isSide = (s: string | undefined): s is Side => (SIDES as readonly string[]).includes(s ?? "")
@@ -218,25 +221,31 @@ class Filler {
     if (f.person) return { size: PERSON, middle: [0, PERSON[1] / 2, 0] }
     return this.sizes.whole[f.model] ??= this.host.size(f.model)
   }
-  /** What a model leaves free, worked out once, or nothing for one that is solid or small. */
+  /** What a model leaves free, or nothing for one that is small or has no parts. */
   hollow(f: KindFacts): Hollow | null {
     if (!f.parts) return null
     const had = this.sizes.hollow[f.model]
     if (had !== undefined) return had
-    const s = this.size(f)?.size, all = s && Math.max(...s) > 0.35 ? f.parts : [], solid = all.reduce((sum, p) => sum + p.size[0] * p.size[1] * p.size[2], 0)
-    return this.sizes.hollow[f.model] = !s || all.length < 1 || all.length > MANY || solid > FULL * s[0] * s[1] * s[2] ? null
-      : { parts: all, room: s[1] >= 1.6 && Math.min(s[0], s[2]) >= 1.5, gap: s[1] >= 1.6 && Math.max(s[0], s[2]) >= 1.2 }
+    const s = this.size(f)?.size, told = f.parts
+    return this.sizes.hollow[f.model] = !s || Math.max(...s) <= 0.35 ? null : {
+      parts: once(() => {
+        const all = told()
+        return all.length < 1 || all.length > MANY || all.reduce((sum, p) => sum + p.size[0] * p.size[1] * p.size[2], 0) > FULL * s[0] * s[1] * s[2] ? null : all
+      }),
+      room: s[1] >= 1.6 && Math.min(s[0], s[2]) >= 1.5, gap: s[1] >= 1.6 && Math.max(s[0], s[2]) >= 1.2,
+    }
   }
   /** The solid parts of a model whose origin is at a point. */
-  private partsAt(h: Hollow, at: V3, heading: number): Part[] {
+  private partsAt(parts: readonly Solid[], at: V3, heading: number): Part[] {
     const a = axes(at[0], at[2], heading)
-    return h.parts.map(({ size: [w, high, d], middle: [x, y, z] }) => { const [px, pz] = outward(a, x, z); return { at: { x: px, z: pz, hu: w / 2, hv: d / 2, turn: heading }, y0: at[1] + y - high / 2, y1: at[1] + y + high / 2 } })
+    return parts.map(({ size: [w, high, d], middle: [x, y, z] }) => { const [px, pz] = outward(a, x, z); return { at: { x: px, z: pz, hu: w / 2, hv: d / 2, turn: heading }, y0: at[1] + y - high / 2, y1: at[1] + y + high / 2 } })
   }
   /** The cells of the ground that a thing closes: those below it, or only below its parts where someone fits between them. */
   private closing(h: Hollow | null, b: Block, at: V3, floor: number): number[] {
-    if (!h?.gap) return this.ground.under(b)
+    const parts = h?.gap ? h.parts() : null
+    if (!parts) return this.ground.under(b)
     const out = new Set<number>()
-    for (const p of this.partsAt(h, at, b.turn)) if (p.y1 > floor + 0.25 && p.y0 < floor + 1.8) for (const c of this.ground.under({ at: [p.at.x, (p.y0 + p.y1) / 2, p.at.z], half: [p.at.hu, (p.y1 - p.y0) / 2, p.at.hv], turn: b.turn })) out.add(c)
+    for (const p of this.partsAt(parts, at, b.turn)) if (p.y1 > floor + 0.25 && p.y0 < floor + 1.8) for (const c of this.ground.under({ at: [p.at.x, (p.y0 + p.y1) / 2, p.at.z], half: [p.at.hu, (p.y1 - p.y0) / 2, p.at.hv], turn: b.turn })) out.add(c)
     return [...out]
   }
 
@@ -285,7 +294,7 @@ class Filler {
     if (!overlap(r, mine)) return
     const y0 = k.at[1] - k.half[1], y1 = k.at[1] + k.half[1]
     const h = this.hollow(this.kinds[p.kind] ?? NOBODY)
-    b.taken.push({ ...r, y0, y1, name: p.name, of: p.name, what: "thing", hard: true, ...(h ? { hollow: { parts: this.partsAt(h, p.at, p.heading), room: h.room } } : {}) })
+    b.taken.push({ ...r, y0, y1, name: p.name, of: p.name, what: "thing", hard: true, ...(h ? { hollow: { parts: once(() => { const all = h.parts(); return all && this.partsAt(all, p.at, p.heading) }), room: h.room } } : {}) })
     if (p.swing) b.taken.push({ ...within(a.axes, p.swing), y0, y1, name: `the room that ${p.name} swings in`, of: p.name, what: "front", hard: true })
     if (p.front && !p.person) {
       const f = this.before(p.block, p.heading, p.block.half)
@@ -298,7 +307,7 @@ class Filler {
     return slab(x, { u0: -wide, u1: wide, v0: -half[2] - FRONT, v1: -half[2] })
   }
   /** The parts of something that count for a try, or nothing when it is solid for that. */
-  private open(o: Taken, how: Try): readonly Part[] | null { return o.hollow && (how.exact || !how.loose && o.hollow.room) ? o.hollow.parts : null }
+  private open(o: Taken, how: Try): readonly Part[] | null { return o.hollow && (how.exact || !how.loose && o.hollow.room) ? o.hollow.parts() : null }
   /** Whether some of these parts share more than a touch with some of those. */
   private crosses(these: readonly Part[], those: readonly Part[]): boolean {
     return these.some(a => those.some(b => a.y0 < b.y1 - TOUCH && a.y1 > b.y0 + TOUCH && meet(a.at, b.at, TOUCH)))
@@ -354,9 +363,11 @@ class Filler {
     const air = how.loose && onGround && !t.facts.person ? 0.08 : 0, y0 = floor + lift + (onGround ? STEP : TOUCH), y1 = floor + lift + high
     const xz = axes(x, z, heading), [ox, oz] = outward(xz, -t.middle[0], -t.middle[2])
     /** What it takes up itself: its parts, where it leaves room for others inside of it. */
-    const inner = t.hollow && (how.exact || !how.loose && t.hollow.room) ? t.hollow : null
-    let own: readonly Part[] | null = null
-    const mine = (): readonly Part[] => own ??= inner ? this.partsAt(inner, [ox, floor + lift + high / 2 - t.middle[1], oz], heading) : [{ at: { x, z, hu: t.size[0] / 2, hv: t.size[2] / 2, turn: heading }, y0, y1 }]
+    const inner = (): readonly Solid[] | null => t.hollow && (how.exact || !how.loose && t.hollow.room) ? t.hollow.parts() : null
+    const mine = once((): readonly Part[] => {
+      const parts = inner()
+      return parts ? this.partsAt(parts, [ox, floor + lift + high / 2 - t.middle[1], oz], heading) : [{ at: { x, z, hu: t.size[0] / 2, hv: t.size[2] / 2, turn: heading }, y0, y1 }]
+    })
     // A rug lies where people walk, and a picture hangs beside them.
     const isThin = t.facts.body === "thin" && high < 0.1, isFlat = !onGround && t.size[2] < 0.3
     for (const o of b.taken) {
@@ -377,7 +388,7 @@ class Filler {
         // Walls meet at corners.
         if (how.exact && other && isWall(t.facts, t.size) && isWall(this.kinds[other.kind]!, [2 * other.block.half[0], 2 * other.block.half[1], 2 * other.block.half[2]]) && Math.min(o.u1, u + hu) - Math.max(o.u0, u - hu) < CORNER && Math.min(o.v1, v + hv) - Math.max(o.v0, v - hv) < CORNER) continue
       }
-      if ((there || inner) && !this.crosses(mine(), there ?? [{ at: slab(a.axes, o), y0: o.what === "thing" ? o.y0 : o.y0 + SILL, y1: o.y1 }])) continue
+      if ((there || inner()) && !this.crosses(mine(), there ?? [{ at: slab(a.axes, o), y0: o.what === "thing" ? o.y0 : o.y0 + SILL, y1: o.y1 }])) continue
       this.why = o.what === "thing" ? `${o.name} is in the way` : o.what === "door" ? `it would block ${o.name}` : o.what === "front" ? `it would take ${o.name}` : `it would stand on ${o.name}`
       return null
     }
@@ -415,7 +426,7 @@ class Filler {
       if (this.host.overlaps(block, this.running?.(t.name) ?? -1).some(n => n < 0 || n !== (how.on === null ? -1 : this.running?.(how.on)))) {
         if (this.running) this.why = "something is in the way"
         // Between the walls of a house that is one model there can be something of the scene.
-        else if (inner && !this.crossed(mine(), low)) this.why = ""
+        else if (inner() && !this.crossed(mine(), low)) this.why = ""
         else this.why = this.inTheWay(block)
         if (this.why) return null
       }

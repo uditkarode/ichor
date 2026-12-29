@@ -159,7 +159,7 @@ export function plan(place: PlaceFacts, level: Layout, filled: Filled, def: Plan
   }
   const inside = (b: Box, of: Box): boolean => b.x0 >= of.x0 && b.y0 >= of.y0 && b.x1 <= of.x1 && b.y1 <= of.y1
   /** The first place without another label, and if there is one without a thing below it, that. */
-  const label = (text: string, size: number, color: string, places: readonly (readonly [x: number, y: number])[], clear: boolean): readonly [number, number] | null => {
+  const label = (text: string, size: number, color: string, places: Iterable<readonly [x: number, y: number]>, clear: boolean): readonly [number, number] | null => {
     const wide = text.length * size * LETTER
     for (const strict of clear ? [true] : [true, false]) for (const p of places) {
       const b = { x0: p[0] - 2, y0: p[1] - 1, x1: p[0] + wide + 2, y1: p[1] + size + 1 }
@@ -184,9 +184,10 @@ export function plan(place: PlaceFacts, level: Layout, filled: Filled, def: Plan
     for (let y = box.y0 + 5; y < box.y1 - 12; y += 9) for (let x = box.x0 + 6; x < Math.max(box.x1 - 20, box.x0 + 7); x += 24) places.push([x, y])
     places.sort((p, q) => p[1] - q[1] + (p[0] - q[0]) * 0.2)
     const smaller = areas.filter(o => o !== a && o.hu * o.hv < a.hu * a.hv).map(slabOf)
-    const within = (t: string): [number, number][] => places.filter(p => corners(worldly(t, p)).every(c => { const [u, v] = inward(a.axes, ...c); return Math.abs(u) < a.hu && Math.abs(v) < a.hv }))
-    const apart = (t: string): [number, number][] => within(t).filter(p => { const s = worldly(t, p); return !smaller.some(o => meet(s, o)) })
-    const tries: [string, [number, number][], boolean][] = [[text, apart(text), true], [a.name, apart(a.name), true], [text, within(text), true], [a.name, within(a.name), true], [a.name, places, true], [a.name, places, false]]
+    // One place after the other, since the first that fits ends the search.
+    const within = function* (t: string): Iterable<[number, number]> { for (const p of places) if (corners(worldly(t, p)).every(c => { const [u, v] = inward(a.axes, ...c); return Math.abs(u) < a.hu && Math.abs(v) < a.hv })) yield p }
+    const apart = function* (t: string): Iterable<[number, number]> { for (const p of within(t)) { const s = worldly(t, p); if (!smaller.some(o => meet(s, o))) yield p } }
+    const tries: [string, Iterable<[number, number]>, boolean][] = [[text, apart(text), true], [a.name, apart(a.name), true], [text, within(text), true], [a.name, within(a.name), true], [a.name, places, true], [a.name, places, false]]
     for (const [t, where, clear] of tries) if (label(t, TEXT, "#5a6270", where, clear)) break
   }
   /** The middle of a thing with room for its name, when nothing else is there. */
