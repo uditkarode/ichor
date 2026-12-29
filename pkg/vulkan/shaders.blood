@@ -174,7 +174,7 @@ fn State.prepare_dispatch(s: State, mut d: Desk, at: u64, o: Order, pipeline: u6
     let p: [u32; 4] = [0; 4]
     for i in 0..push.len() { p[i] = push[i] }
     let data = PushData { a: p[0], b: p[1], c: p[2], d: p[3], width, height }
-    // All steps in this pass use the same pipeline layout.
+    // All frame dispatches use the same pipeline layout.
     let (offset, size) = if first { (0u64, std.mem.size_of<PushData>()) } else { changed_range(data, o.push) }
     if size != 0 {
         let _ = Call.c6(s.calls.push, commands, s.layout, 32, offset, size, d.put(data) + offset)
