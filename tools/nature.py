@@ -76,6 +76,8 @@ def make(name):
 
 
 if __name__ == "__main__":
+    if unknown := [n for n in sys.argv[1:] if n not in SCANS]:
+        raise SystemExit(f"there is no material called {', '.join(unknown)}, only {', '.join(SCANS)}")
     OUT.mkdir(parents=True, exist_ok=True)
     for name in sys.argv[1:] or SCANS:
         make(name)
