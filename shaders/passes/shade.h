@@ -10,7 +10,6 @@ float shade_share(FRAME, float3 sun) {
 
 // The distance that stands for a free way to the sun.
 #define SUN_OPEN 60000.0f
-float3 sun_from(FRAME, uint2 px) { return sun_sample(F, steady2(px, F.frame, 61u)); }
 
 // How far a ray to the sun gets from each pixel, or a negative number where none is sent.
 KERNEL_HOLES(find_sun) {
@@ -322,25 +321,26 @@ void shade_pixel(FRAME, HOLES, uint2 px, bool clean) {
                 // The oil on skin and the skin under it get their light at different points. Where the light enters is up to
                 // chance and differs by color, so only what it changes against light that enters here is weighted by that.
                 Entrance e = F.entries[at];
-                float3 en = unpack_direction(e.n), p = e.p, much = unpack_light(e.weight), sum = float3(0.0f);
                 float3 film = open ? brdf_eval_layer(m, v, d, true, pdf) : float3(0.0f), here = open ? brdf_eval_layer(m, v, d, false, pdf) : float3(0.0f);
+                float3 sum = unpack_light(e.weight) * (m.diffuse * skin_light(e.sun) - here);
                 Surface s;
                 s.p = x.p;
                 s.lift = float3(0.0f);
                 s.n = s.smooth_ = unpack_direction(x.ng);
                 s.diffuse = unpack_color(x.diffuse).rgb;
                 int count = F.steady_light != 0u ? SKIN_ENTRIES : 1;
-                for (int i = 0; i < count; i++) {
-                    if (i > 0) {
-                        Entry other = skin_entry(F, s, x.t * F.pixel_angle, rng);
-                        p = other.p;
-                        en = other.n;
-                        much = other.weight;
+                // If the whole profile fits in one pixel, the remaining
+                // entries coincide. Trace that ray once and keep its weight.
+                float pixel = x.t * F.pixel_angle;
+                bool same = within_pixel(skin_width(F, s.diffuse), pixel);
+                float3 change = float3(0.0f);
+                for (int i = 1; i < count; i++) {
+                    if (i == 1 || !same) {
+                        Entry other = skin_entry(F, s, pixel, rng);
+                        float2 incoming = skin_sun(F, holes, other.p, other.n, d);
+                        change = other.weight * (m.diffuse * skin_light(incoming) - here);
                     }
-                    float3 there = float3(0.0f);
-                    if (dot(d, en) > 0.0f && trace_visible(F, holes, offset_origin(p, en), d, 1e6f)) there = m.diffuse * (dot(d, en) * INV_PI);
-                    else if (dot(d, en) < 0.3f) there = m.diffuse * skin_glow(F, holes, p, en, d);
-                    sum += much * (there - here);
+                    sum += change;
                 }
                 light = max(light + (film + here + sum / float(count)) * sun, float3(0.0f));
                 direct = light - paths;

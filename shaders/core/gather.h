@@ -102,6 +102,8 @@ float3 sun_sample(FRAME, float2 u) {
     return to_world(sample_cone(u, cos(SUN_RADIUS)), t, b, F.sun_direction);
 }
 
+float3 sun_from(FRAME, uint2 px) { return sun_sample(F, steady2(px, F.frame, 61u)); }
+
 // A way to the sun. For games it is the same in each frame.
 float3 sun_way(FRAME, INOUT(uint) rng) { return F.steady_light != 0u ? F.sun_direction : sun_sample(F, random2(rng)); }
 

@@ -1133,7 +1133,7 @@ priv fn Store.make_room(mut s: Store, dev: ichor.gpu.Device, set: Settings, worl
 /// worlds while tracing at a coarser scale. Only skin needs sunlight entries.
 priv fn Store.make_material_room(mut s: Store, dev: ichor.gpu.Device, set: Settings, world: World) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let n = s.surfaces[0].size / PIXEL_BYTES
-    let entries = if world.skin { n * 20 } else { 20 }
+    let entries = if world.skin { n * 12 } else { 12 }
     let fabrics = if world.has_fabric() { n * (if set.steady { 8 } else { 12 }) } else { 4 }
     if s.fabrics.size != fabrics { remake(dev, mut s.fabrics, fabrics, .Zeroed)? }
     // Bending is finished before primary writes the first Pane. Nothing
@@ -2932,7 +2932,7 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                 assert s.surfaces[0].size == n * PIXEL_BYTES && s.surfaces[1].size == n * PIXEL_BYTES
                 assert s.paths[0].size == n * (if steady { 24 } else { 32 })
                 let paths = if steady { 1 } else { n }
-                assert s.pixels.size == paths * PIXEL_BYTES && s.sparks_on.size == 4 && s.entries.size == 20
+                assert s.pixels.size == paths * PIXEL_BYTES && s.sparks_on.size == 4 && s.entries.size == 12
                 assert s.fabrics.size == 4 && PIXEL_BYTES == 32
                 assert s.paths[1].size == paths * 32
                 assert s.panes.size == n * 32
@@ -3014,11 +3014,11 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                 r.change_scene(move next)?
                 assert r.store.lamplight.apart.size == 4
                 let images: u64 = if flags == 0 { 1 } else { 2 }
-                assert r.store.entries.size == (if person { r.store.surfaces[0].size / PIXEL_BYTES * 20 } else { 20 })
+                assert r.store.entries.size == (if person { r.store.surfaces[0].size / PIXEL_BYTES * 12 } else { 12 })
                 let pane_size = if steady { images * 32 } else { 32 }
                 assert r.store.panes.size == r.store.surfaces[0].size / PIXEL_BYTES * pane_size
                 assert r.resize(1.0)? is .None
-                assert r.store.entries.size == (if person { 258 * 146 * 20 } else { 20 })
+                assert r.store.entries.size == (if person { 258 * 146 * 12 } else { 12 })
                 assert r.store.fabrics.size == 4
                 if person {
                     r.change_materials([(material.to_u64(), ichor.scene.Tuned { fabric: .Some(3) })])?

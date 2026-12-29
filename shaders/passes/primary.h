@@ -250,8 +250,10 @@ KERNEL_HOLES(primary) {
         if ((s.flags & MATERIAL_SKIN) != 0u) {
             Entry e = skin_entry(F, s, t * F.pixel_angle, rng);
             Entrance o;
-            o.p = e.p;
-            o.n = pack_direction(e.n);
+            // Resolve the first sample here so shade need not keep its position and normal.
+            float3 sun = sun_at(F, s.p);
+            o.sun = float2(0.0f);
+            if (min(sun.x, min(sun.y, sun.z)) > 0.0f) o.sun = skin_sun(F, holes, e.p, unpack_direction(pack_direction(e.n)), sun_from(F, px));
             o.weight = pack_light(e.weight);
             F.entries[at] = o;
             x.ng = pack_direction(skin_normal(s));
