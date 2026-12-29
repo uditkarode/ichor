@@ -145,7 +145,7 @@ bin/ichor play game=games/cafe_night
 
 You play someone who has to take a book out of a safe and leave before the guard catches them.
 
-There are more games. If the folder of a game has a `fetch.sh`, run it before you play. It downloads what only this game needs, which is 5.6 GB for `still`, and less for the others.
+There are more games. If the folder of a game has a `fetch.sh`, run it before you play. It downloads what only this game needs, which is 1.1 GB for `still`.
 
 - `games/still`: a back alley where time has stopped and only you can move. It is short, and shows how real a place can look in Ichor.
 - `games/basement`: you look for fuses in the dark, and something in there can hear you run
