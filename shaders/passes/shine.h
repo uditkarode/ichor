@@ -44,6 +44,11 @@ bool hides(FRAME, int2 mid, float depth) {
 // A past that is worth less than so many frames says little.
 #define SHORT_PAST 4.0f
 
+float seen_through(FRAME, float2 uv) {
+    if (F.covered == 0u) return 1.0f;
+    return 1.0f - tex_clamp(F.overlay, uv).a;
+}
+
 KERNEL(lay_shine) {
     float2 uv = (float2(px) + 0.5f) / F.size_out, at = uv * F.size - F.jitter - 0.5f;
     int2 mid = int2(floor(at + 0.5f));
@@ -102,7 +107,7 @@ KERNEL(lay_shine) {
         // Once it is too dim to show, it is forgotten.
         float depth = now_thin > 0.0f ? now_thin : max3(o) * F.state[0].exposure > 0.01f ? thin : 0.0f;
         tex_write(F.mirrored_out, px, float4(o, -depth));
-        tex_write(F.fresh_both, px, tex_read(F.fresh_both, px) + float4(o * (1.0f - tex_clamp(F.overlay, uv).a), 0.0f));
+        tex_write(F.fresh_both, px, tex_read(F.fresh_both, px) + float4(o * seen_through(F, uv), 0.0f));
         return;
     }
     wide /= all_;
@@ -130,7 +135,7 @@ KERNEL(lay_shine) {
         float n = min(past.a, 24.0f);
         float4 o = float4(min((min(past.rgb, top) * n + even / all_) / (n + 1.0f), float3(60000.0f)), n + 1.0f);
         tex_write(F.mirrored_out, px, o);
-        tex_write(F.fresh_both, px, tex_read(F.fresh_both, px) + float4(o.rgb * (1.0f - tex_clamp(F.overlay, uv).a), 0.0f));
+        tex_write(F.fresh_both, px, tex_read(F.fresh_both, px) + float4(o.rgb * seen_through(F, uv), 0.0f));
         return;
     }
     if (past.a < SHORT_PAST) {
@@ -160,5 +165,5 @@ KERNEL(lay_shine) {
     float3 light = min(unsqueeze(F, max(from_ycocg(c), float3(0.0f))), float3(60000.0f));
     tex_write(F.mirrored_out, px, float4(light, worth));
     // Fog hides mirror images as it hides what they are on.
-    tex_write(F.fresh_both, px, tex_read(F.fresh_both, px) + float4(light * (1.0f - tex_clamp(F.overlay, uv).a), 0.0f));
+    tex_write(F.fresh_both, px, tex_read(F.fresh_both, px) + float4(light * seen_through(F, uv), 0.0f));
 }

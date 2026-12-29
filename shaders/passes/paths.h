@@ -300,15 +300,17 @@ KERNEL(reuse_before) {
     uint at = pixel_index(F, px);
     uint past = F.relight != 0u || F.resized != 0u ? PAST_PIXEL : F.path_points[at].history, from = past & PAST_PIXEL;
     Pixel x = F.pixels[at];
-    // Save the denoiser's history test before merge_paths replaces
-    // last frame's paths. Match the rounding in find_past.
-    uint lost = 0u;
-    if (x.t >= 0.0f && F.reset == 0u && F.relight == 0u && lamps_changed(F)) {
-        float2 q = pixel_before(F, px, tex_read(F.motion, px).xy) - 0.5f;
-        int2 was = int2(floor(q + 0.5f));
-        if (all(was >= int2(0)) && all(was < int2(F.size)) && history_lost(F, at, pixel_index(F, uint2(was)), x) > MOSTLY_LOST) lost = 1u;
+    // Only find_past in the engine's own denoisers reads this bit.
+    // DLSS and MetalFX use the motion below instead.
+    if (F.denoiser == DENOISER_OWN) {
+        uint lost = 0u;
+        if (x.t >= 0.0f && F.reset == 0u && F.relight == 0u && lamps_changed(F)) {
+            float2 q = pixel_before(F, px, tex_read(F.motion, px).xy) - 0.5f;
+            int2 was = int2(floor(q + 0.5f));
+            if (all(was >= int2(0)) && all(was < int2(F.size)) && history_lost(F, at, pixel_index(F, uint2(was)), x) > MOSTLY_LOST) lost = 1u;
+        }
+        F.path_points[at].history = lost;
     }
-    F.path_points[at].history = lost;
     // `push.a` tells that lamps changed a moment ago. A denoiser forgets a pixel that seems to come from outside of the picture.
     if (push.a != 0u) {
         float2 motion = tex_read(F.motion, px).xy, was = pixel_before(F, px, motion);

@@ -31,6 +31,13 @@ fn Settings.filters_paths(s: Settings) -> bool { s.own_denoiser && (!s.steady ||
 /// MetalFX and steady lighting can follow a separate reflection there.
 priv fn Settings.dlss_paths(s: Settings) -> bool { !s.own_denoiser && !s.steady && s.upscaler == .Dlss }
 
+/// MetalFX and DLSS Ray Reconstruction take the transparency picture
+/// themselves. With Open Image Denoise or steady light DLSS only enlarges
+/// the picture, after take_light or shade has added any fog and smoke.
+priv fn Settings.takes_overlay(s: Settings) -> bool {
+    !s.own_denoiser && !(s.upscaler == .Dlss && (s.oidn || s.steady))
+}
+
 priv fn Settings.spots(s: Settings) -> u32 { if s.low { SPOTS_LOW } else { SPOTS } }
 
 /// The look of the scene, free to change between frames. Light is in units of 1000 lux and 1000 candela per square meter.
@@ -1029,7 +1036,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         fog_sums: ichor.gpu.Gpu.new_buffer(dev, 4, .Scratch)?
         settled: if set.upscaler == .MetalFx { storage(dev, guide_w, guide_h, .R8)? } else { storage(dev, 1, 1, .R8)? }
         // Steady light also uses the overlay until hold_light.
-        overlay: if set.steady { target(dev, width, height, .RGBA16F)? } else { target(dev, guide_w, guide_h, .RGBA16F)? }
+        overlay: if set.steady || set.takes_overlay() { target(dev, width, height, .RGBA16F)? } else { target(dev, 1, 1, .RGBA16F)? }
         bloom
         bloom_handles: upload(dev, bloom_handles)?
         accumulated: storage(dev, 1, 1, .RGBA32F)?
@@ -1135,7 +1142,7 @@ priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, set: Settings, width: 
     if !set.steady { s.copies = retarget(dev, s.copies, width, height)? }
     s.color = retarget(dev, s.color, width, height)?
     if !set.filters_paths() { s.sun_far = retarget(dev, s.sun_far, width, height)? }
-    if set.steady || !set.own_denoiser || s.overlay.width > 1 || s.overlay.height > 1 {
+    if set.steady || set.takes_overlay() || s.overlay.width > 1 || s.overlay.height > 1 {
         s.overlay = retarget(dev, s.overlay, width, height)?
     }
     if set.steady { s.lamplight.resize(dev, width, height)? }
@@ -1971,7 +1978,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.world.settle_wind(mut bending, r.camera, aspect, street_wind(r.look), street_way(r.blown), r.time.to_f32(), seconds == 0.0)
     r.world.settle_land(r.camera.eye, seconds)
     r.world.make_room(r.dev)?
-    r.store.covered = !r.settings.own_denoiser || r.look.fog != 0.0 || r.world.plume_count() > 0
+    r.store.covered = r.settings.takes_overlay() || r.look.fog != 0.0 || r.world.plume_count() > 0
     let w = r.start(seconds, true)?
     r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)
     r.place_copies(w)
@@ -2724,12 +2731,14 @@ test "DLSS reuses the old surfaces and Open Image Denoise lends the space for ca
                 assert s.shine_motion.width == 1 && s.motion.width > 1
                 s.resize(dev, set, 130, 74)?
                 assert s.shine_motion.width == 1 && s.motion.width == 130
+                assert s.overlay.width == (if oidn { 1 } else { 130 })
             }
         }
         assert listed_bytes(Settings { upscaler: .MetalFx }, false) == 20
         let steady = Settings { upscaler: .Dlss, steady: true }
         let metal = Settings { upscaler: .MetalFx }
         assert !steady.dlss_paths() && !metal.dlss_paths()
+        assert !steady.takes_overlay() && metal.takes_overlay()
     }
 }
 

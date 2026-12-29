@@ -144,24 +144,28 @@ float tints_alike(Tint y, Pixel x, float3 n) { return saturate(4.0f * dot(unpack
 float3 paths_without_specks(FRAME, uint2 px, Pixel x, float3 light) {
     float3 first = float3(0.0f), second = float3(0.0f), sum = float3(0.0f), n = unpack_direction(x.n);
     float3 color = pixel_diffuse(x) + unpack_color(x.f0).rgb + 0.02f;
+    bool moving = (pixel_flags(x) & PIXEL_MOVED) != 0u;
+    float bias = 0.2f * luminance(light / color);
+    // Moving pixels use the second brightest neighbor but discard the
+    // weighted tint. Only visit the inner square in that case.
     for (int i = 0; i < TINT_ACROSS * TINT_ACROSS; i++) {
         int2 off = int2(i % TINT_ACROSS, i / TINT_ACROSS) - TINT_ACROSS / 2, p = int2(px) + off;
-        if (all(off == 0) || any(p < int2(0)) || any(p >= int2(F.size))) continue;
+        bool close = all(abs(off) <= 1);
+        if ((moving && !close) || all(off == 0) || any(p < int2(0)) || any(p >= int2(F.size))) continue;
         Tint y = F.tints[pixel_index(F, uint2(p))];
         if (y.t < 0.0f) continue;
         float3 l = y.light;
-        if (all(abs(off) <= 1)) {
+        if (close) {
             second = max(second, min(first, l));
             first = max(first, l);
         }
+        if (moving) continue;
         float alike = tints_alike(y, x, n);
         // Each pixel counts by its tint more than by its strength, so that a speck does not color all others.
-        sum += l * (alike / (luminance(l) + 0.2f * luminance(light / color) + 1e-9f));
+        sum += l * (alike / (luminance(l) + bias + 1e-9f));
     }
     light = min(light, 4.0f * second * color) / color;
-    float bright = luminance(light);
-    sum += light / (1.2f * bright + 1e-9f);
-    if ((pixel_flags(x) & PIXEL_MOVED) != 0u) {
+    if (moving) {
         float most = 4.0f * luminance(second);
         float4 all_ = float4(light, 1.0f);
         for (int k = 0; k < TINT_ACROSS * TINT_ACROSS; k++) {
@@ -174,6 +178,8 @@ float3 paths_without_specks(FRAME, uint2 px, Pixel x, float3 light) {
         }
         return all_.rgb / all_.a * color;
     }
+    float bright = luminance(light);
+    sum += light / (1.2f * bright + 1e-9f);
     return sum * (bright / max(luminance(sum), 1e-9f)) * color;
 }
 
