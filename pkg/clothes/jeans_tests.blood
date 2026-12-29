@@ -1,0 +1,17 @@
+/// Tests of the garments that come with the engine.
+namespace ichor.clothes
+
+test "the jeans are whole and have what jeans have" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        for name in ["front_left", "front_right", "facing_left", "facing_right", "back_left", "back_right", "yoke_left", "yoke_right", "waistband", "back_pocket_left", "back_pocket_right", "coin_pocket", "loop_1", "loop_5", "fly_facing", "patch"] { if g.find(name) is .None { std.test.fail_msg("no $name") } }
+        // What is sewn together is as long on both sides.
+        for i in 0..g.seams.len() {
+            let s = g.seams[i]
+            let (a, b) = (g.piece(s.a.piece).length(s.a.edge), g.piece(s.b.piece).length(s.b.edge))
+            if (a - b).abs() > 1.0e-4 { std.test.fail_msg("seam $i joins $a m and $b m") }
+        }
+        for i in 0..g.pieces() { assert g.piece(i.to_u32()).faces_out() && g.piece(i.to_u32()).tangled() is .None }
+        assert g.fastenings.any(|f| f.kind == "zip") && g.fastenings.any(|f| f.kind == "button") && g.fastenings.any(|f| f.kind == "rivet")
+    }
+}
