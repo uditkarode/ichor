@@ -20,7 +20,7 @@ priv const ALPHAS: [str; 3] = ["opaque", "mask", "blend"]
 priv const NAMES_AT_MOST: u64 = 40
 
 /// Names for a message, in quotes.
-fn quoted(names: [str]) -> str {
+pub fn quoted(names: [str]) -> str {
     let all = std.text.join(["\"$n\"" for n in names[0..std.num.min(names.len(), NAMES_AT_MOST)]], ", ")
     if names.len() > NAMES_AT_MOST { "$all and ${names.len() - NAMES_AT_MOST} more" } else { all }
 }
@@ -49,14 +49,23 @@ fn Opened.hear(mut o: Opened, path: str, said: [Said]) needs { std.sys.Fs } fail
             o.dress(path, i, x)?
         }
     }
+    for x in o.g.scenes { if x.extras is .Some(e) { check_word(path, "its scene", "outside", e.outside, OUTSIDES)? } }
     for i in 0..o.g.materials.len() {
         let .Some(e) = o.g.materials[i].extras else { continue }
         let of = called(o.g.materials[i], i)
         check_word(path, of, "is", e.is, [m.0.clone() for m in MATTERS])?
+        check_word(path, of, "like", e.like, LIKES)?
         check_word(path, of, "shines", e.shines, SHINES)?
         check_word(path, of, "relief", e.relief, RELIEFS)?
         if e.fabric != "" && fabric_number(e.fabric) == 0 { fail no_fabric(path, e.fabric) }
     }
+}
+
+/// The materials that show in a scene and of which nobody says what they sound like.
+pub fn Scene.mute_materials(s: Scene) -> Vec<str> {
+    let shows: Vec<bool> = std.Vec.filled(s.materials.len(), false)
+    for i in s.instances { shows[s.meshes[i.mesh.to_u64()].material.to_u64()] = true }
+    [s.material_names[i].clone() for i in 0..shows.len() if shows[i] && s.material_likes[i] == ""]
 }
 
 fn no_extras() -> GMaterialExtras { GMaterialExtras { gloss: .None, strands: .None, fabrics: .None } }

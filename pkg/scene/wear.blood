@@ -35,6 +35,9 @@ const MATTERS: [(str, Matter); 13] = [
 /// The words for when something shines, and for what its bumps do: see `GMaterialExtras`.
 const SHINES: [str; 4] = ["night", "dims", "runs", "screen"]
 const RELIEFS: [str; 2] = ["shadows", "carved"]
+/// The words for what a material sounds like, which `ichor.sound.Stuff.read` takes, and for what one hears outside.
+pub const LIKES: [str; 11] = ["stone", "plaster", "brick", "wood", "glass", "metal", "fabric", "grass", "plastic", "ceramic", "rubber"]
+pub const OUTSIDES: [str; 5] = ["town", "country", "forest", "sea", "none"]
 
 /// What a word says, and `Plain` for none. `Opened.hear` refuses all others.
 fn Matter.read(word: str) -> Matter {

@@ -11,6 +11,8 @@ export interface Base {
   /** What the game says about the materials of that file, and the nodes in it that nobody shall see. */
   said: SaidMade[]
   hidden: string[]
+  /** What one hears outside in it, or an empty text where its file says that. */
+  outside: string
   look: object
   /** Where the player begins. The walkable ground is found from here. */
   start: V3

@@ -204,6 +204,8 @@ pub struct Scene {
     pub indices: Vec<u32> = []
     pub meshes: Vec<Mesh> = []
     pub materials: Vec<Material> = []
+    /// What one hears outside in it, as one of `OUTSIDES`, or an empty text where nobody says it.
+    pub outside: str = ""
     /// Whether someone picks fabrics while they look at it, so that the threads of all of them are loaded.
     pub tunes: bool = false
     pub material_names: Vec<str> = []

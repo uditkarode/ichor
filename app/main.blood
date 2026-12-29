@@ -347,6 +347,7 @@ priv fn open_session(dev: ichor.gpu.Device, scene: str, list: str, loose: str, c
     let view_ = s.view
     let settings_ = [(x.0.clone(), x.1) for x in s.settings]
     let hearing = Hearing.new(tables_of(s, "_Paris_Table_cloth_01"))
+    hearing.grounds = ichor.game.grounds_of(s)
     let world = ichor.render.World.load(dev, move s, settings.texture_limit, "shaders")?
     let session = Session.new(ichor.render.Renderer.new(dev, move world, view_, move settings, "shaders")?, move motion, move people, move hearing)
     for x in settings_ {

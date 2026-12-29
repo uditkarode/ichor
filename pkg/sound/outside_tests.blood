@@ -109,3 +109,12 @@ test "each call of an animal is another one, as loud as it is, and ends" {
         assert top > c.level() - 5.0 && top < c.level() + 10.5
     }
 }
+
+test "a place sounds like what it says, unless a look wants something else" {
+    let g = Grounds { setting: .Town }
+    let near = g.near(math.Vec3.ZERO)
+    assert Weather {}.around(near).street && Weather {}.levels(near)[0] > 30.0
+    assert !Weather { setting: .Forest }.around(near).street && Weather { setting: .Nothing }.levels(near)[1] == SILENT
+    assert !Weather {}.around(Grounds {}.near(math.Vec3.ZERO)).street
+    assert Weather {}.levels(Grounds { setting: .Nothing }.near(math.Vec3.ZERO))[1] == SILENT
+}

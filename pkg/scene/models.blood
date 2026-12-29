@@ -222,8 +222,10 @@ fn Scene.add_opened_model(mut s: Scene, name: str, m: FileModel, o: Opened) -> M
     let (path, size) = (m.file.clone(), m.size)
     let (first, objects, rigs, people, view_) = (s.instances.len(), s.objects.len(), s.rigs.len(), s.people.len(), s.view)
     if o.g.animations.len() > 0 && !o.g.meshes.any(|m| m.primitives.len() > 0) { fail BadFile { path: path.clone(), why: "it has a movement and no meshes. Movements for people are added with: ichor add clip from=FILE game=FOLDER" } }
+    let outside = s.outside.clone()
     s.add_opened(o)
     s.view = view_
+    s.outside = outside
     let moving = s.instances.len() - first
     // What has bones stands still, as its file leaves it.
     let bent = s.rigs[rigs..].to_vec()

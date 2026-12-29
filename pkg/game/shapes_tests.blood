@@ -96,3 +96,26 @@ test "a thing plays the clips that its model names" {
         assert pillar_says(BLOCK, "", plays)?.contains("there are no clips in the file")
     }
 }
+
+/// Why there is no scene out of a file that has a block of old rock, for a base that says this.
+priv fn base_says(outside: str, move said: Vec<ichor.scene.Said>) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("game/assets")?
+    std.sys.Fs.write("game/assets/yard.gltf", std.bytes.of_str(BLOCK.replace("\"indices\":1}", "\"indices\":1,\"material\":0}").replace("\"accessors\"", "\"materials\":[{\"name\":\"Old Rock\"}],\"accessors\"")))?
+    let base = Base { scene: .Some("yard.gltf"), own: true, outside: outside.clone(), said, start: [0.0, 0.0, 0.0], cuts: [], doorways: [], boxes: [], lamps: [] }
+    try { "it sounds like ${scene_of(base, Folders { engine: "engine", game: "game" })?.outside}" } catch { ichor.scene.BadFile { why, .. } => why, _ => ? }
+}
+
+test "a base says what one hears outside in its file and what each of its materials sounds like" { provide { std.sys.MemFs } {
+    let rock: fn(str) -> Vec<ichor.scene.Said> = { like => [ichor.scene.Said { name: "Old Rock", like: like.clone() }] }
+    let quiet = base_says("", rock("stone"))?
+    assert quiet.contains("needs outside") && quiet.contains("\"town\", \"country\"")
+    let mute = base_says("town", [])?
+    assert mute.contains("\"Old Rock\"") && mute.contains("needs like") && mute.contains("\"stone\", \"plaster\"")
+    assert base_says("town", rock("stone"))? == "it sounds like town"
+    assert base_says("city", rock("stone"))?.contains("\"city\"")
+} }
+
+test "the sound and the physics know all words that a file can have for them" {
+    for word in ichor.scene.LIKES { if ichor.sound.Stuff.read(word) is .None { std.test.fail_msg("the sound doesn't know $word") } }
+    for word in ichor.scene.OUTSIDES { if ichor.sound.Setting.read(word) == .Own { std.test.fail_msg("nothing sounds like $word") } }
+}

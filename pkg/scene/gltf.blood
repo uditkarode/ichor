@@ -57,7 +57,7 @@ namespace ichor.scene
 /// that is below it. A `vessel` is a bottle, a glass or the like, through which the sun throws a pattern of light.
 @derive(std.Json) priv struct GNodeExtras { person: str = "", clip: str = "", time: f64 = 0.0, pace: f64 = 1.0, seat: f64 = 0.0, dye: Vec<f64> = [], keeps: f64 = 1.0, hair: Vec<f64> = [], alive: f64 = 0.0, swings: f64 = 0.0, loose: f64 = 0.0, walk: str = "", way: Vec<f64> = [], hidden: bool = false, vessel: bool = false }
 @derive(std.Json) priv struct GSetting { name: str, value: f64 }
-@derive(std.Json) priv struct GSceneExtras { settings: Vec<GSetting> = [] }
+@derive(std.Json) priv struct GSceneExtras { settings: Vec<GSetting> = [], outside: str = "" }
 @derive(std.Json) priv struct GScene { nodes: Vec<u64> = [], extras: Option<GSceneExtras> }
 priv fn picture_of(t: GTexture) -> Option<u64> {
     if t.extensions is .Some(e) {
@@ -673,7 +673,10 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
     let todo: Vec<(u64, math.Transform, u64, bool)> = []
     if g.scene < g.scenes.len() {
         for n in g.scenes[g.scene].nodes { todo.push((n, math.Transform.IDENTITY, n, false)) }
-        if g.scenes[g.scene].extras is .Some(e) { for x in e.settings { s.settings.push((x.name.clone(), x.value.to_f32())) } }
+        if g.scenes[g.scene].extras is .Some(e) {
+            for x in e.settings { s.settings.push((x.name.clone(), x.value.to_f32())) }
+            if e.outside != "" { s.outside = e.outside.clone() }
+        }
     }
     while (try todo.pop()).ok() is .Some(next) {
         let (index, parent, owner, swings) = next

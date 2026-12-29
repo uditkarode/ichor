@@ -982,7 +982,7 @@ declare module "ichor" {
     /** How strong all lamps are, 1 by default and 0 for a power cut. */
     readonly lamps?: number
     /**
-     * What one hears of the outside. By itself a place sounds like what is there: a `base` in a town has far traffic and cars, and open ground
+     * What one hears of the outside. By itself a place sounds like what is there: a `base` with `outside: "town"` has far traffic and cars, and open ground
      * has birds by day, crickets and an owl at night, wind in its trees, and its lakes, rivers and sea from where they are. A word is for a place
      * that shall sound like another one, and "none" is silence. Rain and wind are heard as strong as they are here, except with "none".
      * `ichor help outside` has more.
@@ -1509,6 +1509,8 @@ declare module "ichor" {
    * @example
    * export default base({
    *   file: "yard/yard.gltf",
+   *   materials: { Bricks: { is: "wall", like: "brick" }, Gravel: { is: "ground", like: "stone" } },
+   *   outside: "town",
    *   about: "A yard between two brick houses.",
    *   start: { at: "yard.south", facing: "north" },
    *   areas: { yard: { from: [-4, -12], to: [4, 6], floor: 0, spots: { gate: [0, 5] } } },
@@ -1519,10 +1521,12 @@ declare module "ichor" {
   export interface BaseDef {
     /** A .glb or .gltf file in assets/. It is used as it is: in meters, with y up and the ground near y = 0. */
     file: string
-    /** What the materials of the file are, where the file does not say it. */
+    /** What the materials of the file are, where the file does not say it. Each one needs `like`, by which people walk and sounds come back. */
     materials?: FileMaterials
     /** Nodes in the file that nobody shall see, by their names, with all that is below them. */
     hidden?: readonly string[]
+    /** What one hears outside in it. The `outside` of a look goes before it. It is needed unless the file says it. */
+    outside?: "town" | "country" | "forest" | "sea" | "none"
     /** What it is, in a sentence. */
     about: string
     start: { readonly at: string; readonly facing: Direction | string | number }
