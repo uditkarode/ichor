@@ -345,7 +345,10 @@ priv struct Store {
     learned: Learned
     tiles: ichor.gpu.Texture
     reach: ichor.gpu.Texture
-    sharp: [ichor.gpu.Texture; 2]
+    /// The lens needs the colors until open_aperture, but the blur
+    /// radius also goes to tonemap and the following frame.
+    shrunk: ichor.gpu.Texture
+    radii: [ichor.gpu.Texture; 2]
     /// The pictures of the last frames, by whether their number is odd.
     display: [ichor.gpu.Texture; 2]
     /// The smaller picture that the painter gets, after it and before, or one pixel each when it paints over that of the screen.
@@ -907,11 +910,14 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.image("tiles_out", s.tiles)
     b.texture("reach", s.reach)
     b.image("reach_out", s.reach)
-    b.texture("sharp", s.sharp[now])
-    b.image("sharp_out", s.sharp[now])
-    b.texture("sharp_before", s.sharp[1 - now])
+    let sharp = if s.shrunk.raw == 0 { s.bloom[0] } else { s.shrunk }
+    b.texture("sharp", sharp)
+    b.image("sharp_out", sharp)
+    b.texture("radii", s.radii[now])
+    b.image("radii_out", s.radii[now])
+    b.texture("radii_before", s.radii[1 - now])
     // The upscaler has finished with the previous picture. Keep both
-    // sharp histories across frames with the lens closed.
+    // radius histories across frames with the lens closed.
     b.image("blurred_out", s.linear[previous])
     b.image("display_out", s.display[now])
     b.read_write("display_both", s.display[now])
@@ -1121,7 +1127,8 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         learned: new_learned(dev, set.learned, shaders, width, height)?
         tiles: storage(dev, 1, 1, .RGBA16F)?
         reach: storage(dev, 1, 1, .RGBA16F)?
-        sharp: [storage(dev, 1, 1, .RGBA16F)?, storage(dev, 1, 1, .RGBA16F)?]
+        shrunk: ichor.gpu.Texture {}
+        radii: [storage(dev, 1, 1, .R16F)?, storage(dev, 1, 1, .R16F)?]
         display: [display, display]
         paint: [storage(dev, 1, 1, .BGRA8)?, storage(dev, 1, 1, .BGRA8)?]
         between: []
@@ -1555,7 +1562,7 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } f
     let rain = r.look.rain > 0.0 && (r.store.rain_sum.size < bytes || r.store.roofs.width == 1)
     let sparks = r.world.spark_count() > 0 && r.store.sparks_on.size < bytes
     let sum = sums && r.store.accumulated.width != r.settings.width
-    let lens = r.look.has_lens() && r.store.sharp[0].width == 1
+    let lens = r.look.has_lens() && r.store.radii[0].width == 1
     let apart = r.needs_apart()
     if !clouds && !shape && !fog && !overlay && !rain && !sparks && !sum && !lens && !apart { return }
     r.land(0)?
@@ -1590,7 +1597,12 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } f
         let (w, h) = ((r.settings.width + 1) / 2, (r.settings.height + 1) / 2)
         r.store.tiles = again(r.dev, r.store.tiles, across, down)?
         r.store.reach = again(r.dev, r.store.reach, across, down)?
-        for i in 0..2 { r.store.sharp[i] = again(r.dev, r.store.sharp[i], w, h)? }
+        // The lens finishes with the half-size picture before bloom
+        // starts. For odd dimensions only the lens rounds up.
+        if r.store.shrunk.raw == 0 && (r.store.bloom[0].width != w || r.store.bloom[0].height != h) {
+            r.store.shrunk = target(r.dev, w, h, .RGBA16F)?
+        }
+        for i in 0..2 { r.store.radii[i] = again(r.dev, r.store.radii[i], w, h)? }
     }
     if sum { r.store.accumulated = again(r.dev, r.store.accumulated, r.settings.width, r.settings.height)? }
 }
@@ -2014,7 +2026,7 @@ priv fn light_rain(fresh: bool) -> Task { task_with("light_rain", if fresh { 1 }
 priv fn Renderer.open_lens(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
     let across = r.store.tiles.width
     let down = r.store.tiles.height
-    let half = (r.store.sharp[0].width, r.store.sharp[0].height)
+    let half = (r.store.radii[0].width, r.store.radii[0].height)
     let groups: Vec<Vec<Task>> = [
         [task("find_focus", 1, 1)]
         [task("lens_tiles", across, down)]
@@ -3099,6 +3111,25 @@ test "only MetalFX frame generation adds a display and keeps the latest picture"
     }
 }
 
+test "the lens rounds up when an odd side does not fit in the first bloom level" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        for size in [(161u32, 96u32), (160, 97), (161, 97)] {
+            let scene = ichor.scene.Scene.new()
+            let view_ = scene.view
+            let world = World.load(dev, move scene, 64, "shaders")?
+            let set = Settings { width: size.0, height: size.1, own_denoiser: true }
+            let r = Renderer.new(dev, move world, view_, set, "shaders")?
+            r.look.aperture = 4.0
+            r.make_due(false)?
+            assert r.store.bloom[0].width == 80 && r.store.bloom[0].height == 48
+            assert r.store.shrunk.width == (size.0 + 1) / 2 && r.store.shrunk.height == (size.1 + 1) / 2
+            for t in r.store.radii { assert t.width == r.store.shrunk.width && t.height == r.store.shrunk.height }
+        }
+    }
+}
+
 test "tracing reuses scratch only after its last reader, also after resizing" {
     provide { ichor.gpu.NoCard, std.sys.Host } {
         let dev = ichor.gpu.Gpu.open(Set.new(), "")?
@@ -3140,7 +3171,7 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                 assert !r.steps.contains("look_through_glass")
                 assert s.cleaning.light[0].width == (if steady { 1 } else { r.input_width })
                 assert s.shine.width == 1 && s.shine_motion.width == 1 && s.motion_lit.width == 1 && s.settled.width == 1
-                assert s.linear[2].width == 1 && s.sharp[0].width == 1 && !r.steps.contains("find_focus")
+                assert s.linear[2].width == 1 && s.radii[0].width == 1 && !r.steps.contains("find_focus")
                 let kernels: Vec<str> = [x.clone() for x in PATH_KERNELS]
                 let order: Vec<str> = [x.clone() for x in r.steps if kernels.contains(x) || x == "size_list" || x == "find_sun" || x == "reflect_panes" || x == "trace_lamps" || x == "shade" || x == "cache_trace" || (steady && x == "patch_trace")]
                 if steady {
@@ -3216,7 +3247,9 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
             r.world.show_glowing([Spark { at: math.Vec3.ONE, way: math.Vec3.ZERO, wide: 0.1, heat: 1.0 }], [])
             let _ = r.draw(0.016)?
             assert r.store.sparks_on.size == 258 * 146 * 4 && r.steps.contains("clear_sparks")
-            assert r.store.sharp[0].width == 129 && r.store.sharp[1].height == 73
+            assert r.store.radii[0].width == 129 && r.store.radii[1].height == 73
+            assert r.store.radii[0].format == .R16F && r.store.shrunk.raw == 0
+            assert r.store.bloom[0].width == 129 && r.store.bloom[0].height == 73
             let lens_order: Vec<str> = [x.clone() for x in r.steps if x == "shrink_picture" || x == "open_aperture"]
             assert lens_order == ["shrink_picture", "open_aperture"]
             let _ = r.draw(0.016)?
