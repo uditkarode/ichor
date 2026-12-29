@@ -365,6 +365,8 @@ def shave(g):
         for at, p in strips:
             m["primitives"].insert(at, p)
     image_of(g, was["material"])["uri"] = was["uri"]
+    if "height" in was:
+        g["skins"][0]["extras"]["height"] = was["height"]
     for k, n in was["counts"].items():
         del g[k][n:]
     return was["bytes"]
@@ -445,6 +447,10 @@ def grow(path):
     change |= whorl_in(pos, labels.which(part="whorl")[labels.of(uv)])
     colors, levels, scalp = cover(pos, nor, uv, tris, img, where, people_labels.ways(who.folder / look["strands"], WAYS), style, change, sum(path.stem.encode()))
     out = put_on(g, data, path, part, (colors, scalp))
+    # Hair makes somebody taller.
+    said = g["skins"][0]["extras"]
+    g["asset"]["extras"]["bald"]["height"] = said["height"]
+    said["height"] = max(said["height"], round(float(levels[0][0][:, 1].max()), 4))
     for detail, level in enumerate(levels):
         strands = strands_of(out, level)
         strands["attributes"] |= hung(out, level[5], part, read, None if (STYLES[style] | change).get("bends", False) else names.index("Head"))
