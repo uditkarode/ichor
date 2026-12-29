@@ -264,6 +264,10 @@ float3 paths_on_mover(FRAME, uint2 px, Pixel x, float3 light) {
     return light * color;
 }
 
+// At how many points a game looks where sunlight enters the skin of a pixel. With one of them the edges of shadows are so noisy that the
+// denoiser makes a dark line of them.
+#define SKIN_ENTRIES 4
+
 // Puts the light of a pixel together: what it gives off, the sun, and the paths.
 KERNEL_HOLES(shade) {
     uint at = pixel_index(F, px);
@@ -304,11 +308,27 @@ KERNEL_HOLES(shade) {
                 // The oil on skin and the skin under it get their light at different points. Where the light enters is up to
                 // chance and differs by color, so only what it changes against light that enters here is weighted by that.
                 Entrance e = F.entries[at];
-                float3 en = unpack_direction(e.n), film = open ? brdf_eval_layer(m, v, d, true, pdf) : float3(0.0f), there = float3(0.0f);
-                float3 here = open ? brdf_eval_layer(m, v, d, false, pdf) : float3(0.0f);
-                if (dot(d, en) > 0.0f && trace_visible(F, holes, offset_origin(e.p, en), d, 1e6f)) there = m.diffuse * (dot(d, en) * INV_PI);
-                else if (dot(d, en) < 0.3f) there = m.diffuse * skin_glow(F, holes, e.p, en, d);
-                light = max(light + (film + here + unpack_light(e.weight) * (there - here)) * sun, float3(0.0f));
+                float3 en = unpack_direction(e.n), p = e.p, much = unpack_light(e.weight), sum = float3(0.0f);
+                float3 film = open ? brdf_eval_layer(m, v, d, true, pdf) : float3(0.0f), here = open ? brdf_eval_layer(m, v, d, false, pdf) : float3(0.0f);
+                Surface s;
+                s.p = x.p;
+                s.lift = float3(0.0f);
+                s.n = s.smooth_ = unpack_direction(x.ng);
+                s.diffuse = unpack_color(x.diffuse).rgb;
+                int count = F.steady_light != 0u ? SKIN_ENTRIES : 1;
+                for (int i = 0; i < count; i++) {
+                    if (i > 0) {
+                        Entry other = skin_entry(F, s, x.t * F.pixel_angle, rng);
+                        p = other.p;
+                        en = other.n;
+                        much = other.weight;
+                    }
+                    float3 there = float3(0.0f);
+                    if (dot(d, en) > 0.0f && trace_visible(F, holes, offset_origin(p, en), d, 1e6f)) there = m.diffuse * (dot(d, en) * INV_PI);
+                    else if (dot(d, en) < 0.3f) there = m.diffuse * skin_glow(F, holes, p, en, d);
+                    sum += much * (there - here);
+                }
+                light = max(light + (film + here + sum / float(count)) * sun, float3(0.0f));
                 direct = light - paths;
                 given = 1.0f;
             } else {
