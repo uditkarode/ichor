@@ -41,6 +41,8 @@ namespace ichor.cloth
     pub fabric: u32 = 0
     /// How many layers lie on top of each other here, as in a waistband. All of them are as heavy and as stiff as so many.
     pub layers: f32 = 1.0
+    /// Which piece of a sheet lies on which, below 16: 0 is nearest to the body, and higher ones, such as a flap or a placket, lie farther out.
+    pub rank: u32 = 0
 }
 
 /// The edge from `a` to `b` between two triangles, whose other corners are `c` and `d`. `a`, `b`, `c` go counterclockwise.
@@ -75,7 +77,7 @@ pub struct Fastening {
     pub spot: Spot
     /// How far outside of the surface it is.
     pub out: f32 = 0.0
-    /// Its normal and its tangent, where x goes along the weft of the cloth there, y along the warp as far as that is square to x, and z out of it.
+    /// Its normal and its tangent in the frame of the cloth there: z goes out of it, x along the weft as far as that is square to z, and y is square to both.
     pub normal: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 1.0 }
     pub tangent: math.Vec3 = math.Vec3 { x: 1.0, y: 0.0, z: 0.0 }
     /// Whether the bitangent is on the other side: the bit 0x10000 of `Vertex.tangent` in `shaders/core/types.h`.
@@ -92,6 +94,8 @@ pub struct Sheet {
     pub fastenings: Vec<Fastening> = []
     /// The drawn mesh. Empty for a sheet that is not drawn.
     pub wraps: Vec<Wrap> = []
+    /// How much of the wind of the scene gets to it: 0 in a room.
+    pub windy: f32 = 1.0
     /// Who wears it, from 1 on, or 0 for nobody. Among what one body wears, a higher `order` lies farther out.
     pub wearer: u32 = 0
     pub order: u32 = 0
@@ -138,21 +142,22 @@ pub struct Cloth {
 }
 
 /// Where a grip takes hold.
-@derive(Copy) pub enum Hold {
-    /// At a point of a sheet.
-    Point { sheet: u32, point: u32 }
+pub enum Hold {
+    /// These points of a sheet and no others, such as a whole edge.
+    Points { sheet: u32, points: Vec<u32> }
     /// At the point of all sheets that is nearest to this place, if one is within `reach` of it.
     Near { at: math.Vec3, reach: f32 = 0.03 }
     /// Where a ray meets cloth first.
     Ray { from_: math.Vec3, way: math.Vec3 }
 }
 
-/// Fingers, a hook or a pointer that hold cloth. All points within `size` are held, as between two fingers, and turn with what holds them.
-@derive(Copy) pub struct Grip {
+/// Fingers, a nail or a pointer that hold cloth. All points within `size` of where it takes hold are held, as between two fingers, and turn with
+/// what holds them.
+pub struct Grip {
     pub hold: Hold
     /// Where what holds it is and how it is turned, now. Whoever began the grip moves it on.
     pub place: math.Transform = math.Transform {}
     pub size: f32 = 0.012
-    /// Newtons. When something pulls harder, the cloth slips through.
+    /// Newtons for all of its points together. When something pulls harder, the cloth slips through. `std.f32.INFINITY` holds like a nail.
     pub strength: f32 = 30.0
 }

@@ -488,6 +488,13 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         s.barrier(mut d, o.commands)
     }
 
+    fn shader_barrier(pass: ichor.gpu.Pass) {
+        let o: Order = load(pass.raw)
+        let s: State = load(o.state)
+        let d = s.desk()
+        s.shader_barrier(mut d, o.commands)
+    }
+
     fn copy_texture_to_buffer(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, t: ichor.gpu.Texture, b: ichor.gpu.Buffer) {
         let s: State = load(dev.raw)
         let d = s.desk()
