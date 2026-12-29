@@ -45,6 +45,10 @@ pub const MATERIAL_WATER: u32 = 16777216
 /// With `MATERIAL_FOLIAGE`: leaves that a program grew. The coordinates of each corner say which leaf it is and where on it, as
 /// `shaders/core/leaf.h` reads them.
 pub const MATERIAL_GROWN: u32 = 33554432
+/// The bumps of its normal map cast shadows on it in the sun, as bricks do into their joints.
+pub const MATERIAL_RELIEF: u32 = 67108864
+/// Its triangles have the shape of its bumps, and their corners the normals of the flat surface without them, on which its normal map lies.
+pub const MATERIAL_CARVED: u32 = 134217728
 /// Lamps that shine one way have the number of their beam in the four bits from here on, or 0 for those that shine all around.
 pub const BEAM_SHIFT: u32 = 20
 

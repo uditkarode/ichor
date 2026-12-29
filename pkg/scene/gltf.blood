@@ -99,8 +99,9 @@ namespace ichor.scene
 }
 /// What `tools/people.py` says about the materials of people, when something shines ("night" for from dusk to dawn, and
 /// "dims" for what has less light then, "runs" for that with a pattern that moves), the index of refraction of what is around
-/// solid glass, and how much dust lies on it.
-@derive(std.Json) priv struct GMaterialExtras { layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0 }
+/// solid glass, how much dust lies on it, and what its bumps do: with "shadows" those of its normal map cast shadows on it in the sun, as
+/// those of walls and ground do by their name, and with "carved" its triangles have their shape.
+@derive(std.Json) priv struct GMaterialExtras { layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, relief: str = "" }
 @derive(std.Json) priv struct GSkin { joints: Vec<u64>, @std.Json(rename: "inverseBindMatrices") inverse_bind: Option<u64>, extras: Option<GFit> }
 /// What `tools/add_character.py` says about how clips fit a figure. `shifts` has x, y and z for each joint.
 @derive(std.Json) priv struct GFit { size: f64 = 1.0, shifts: Vec<f64> = [], face: f64 = 1.0, woman: bool = false }
@@ -181,7 +182,12 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
     if m.alpha_mode != "BLEND" && is_ground(m.name) { out.flags |= MATERIAL_GROUND }
     if is_paint(m.name) { out.flags |= MATERIAL_PAINT }
     out.normal_texture = use_texture(mut s, g, pictures, m.normal, false)
-    if out.normal_texture != NO_TEXTURE { s.textures[out.normal_texture.to_u64()].normals = true }
+    if out.normal_texture != NO_TEXTURE {
+        s.textures[out.normal_texture.to_u64()].normals = true
+        let relief = if m.extras is .Some(e) { e.relief.clone() } else { "" }
+        if relief == "carved" { out.flags |= MATERIAL_CARVED }
+        else if relief == "shadows" || out.flags & (MATERIAL_WALL | MATERIAL_GROUND) != 0 { out.flags |= MATERIAL_RELIEF }
+    }
     out.emissive_texture = use_texture(mut s, g, pictures, m.emissive_texture, true)
     if m.extras is .Some(e) {
         out.dust = e.dust.to_f32()
@@ -756,6 +762,16 @@ test "texture coordinates may be shorts" {
     vertices(mut s, g, [b], GAttributes { position: 0, normal: .None, tangent: .None, uv: .Some(1), joints: .None, weights: .None })
     let c: Vec<f32> = [f32.from_bits(s.attributes[i]) for i in [2u64, 3, 6, 7]]
     assert c[0] == 0.0 && c[1] == 1.0 && (c[2] - 0.2).abs() < 1.0e-5 && (c[3] - 0.8).abs() < 1.0e-5
+}
+
+test "walls, ground and what asks for it have shadows in their joints" {
+    let s = Scene.new()
+    let bumpy = "\"normalTexture\":{\"index\":0}"
+    let g = std.json.decode<GFile>("{\"textures\":[{\"source\":0}],\"materials\":[{\"name\":\"old_brick\",$bumpy},{\"name\":\"asphalt\",$bumpy},{\"name\":\"alley_floor\",$bumpy,\"extras\":{\"relief\":\"shadows\"}},{\"name\":\"brick\",$bumpy,\"extras\":{\"relief\":\"carved\"}},{\"name\":\"crate\",$bumpy},{\"name\":\"flat_brick\"}]}")?
+    let pictures = [TextureFile { path: "a.png", srgb: false }]
+    let made = [material(mut s, g, pictures, x) for x in g.materials]
+    assert [x.flags & MATERIAL_RELIEF != 0 for x in made] == [true, true, true, false, false, false]
+    assert [x.flags & MATERIAL_CARVED != 0 for x in made] == [false, false, false, true, false, false]
 }
 
 test "a light says when it shines, and strings have warm white bulbs" {

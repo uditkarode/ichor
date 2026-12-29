@@ -91,16 +91,56 @@ float3 patch_middle(FRAME, float3 p, float3 ng, int level) {
     return far_ < 1e-4f || trace_open(F, from_, (middle - p) / far_, far_) ? middle : p;
 }
 
-// `light` is what arrives on a white surface over pi, `shine` what a dull mirror shows, `open` the mean share of short rays that
-// meet nothing, and `known` how sure all that is.
-struct Bounced { float3 light, shine; float open, known; };
+// `light` is what arrives on a white surface over pi, `shine` what a dull mirror shows, `open` the mean share of short rays to where the
+// light comes from that meet nothing, and `known` how sure all that is. `way` over `much` is the mean way of the light.
+struct Bounced { float3 light, shine, way; float much, open, known; };
 // The same for the light of most lamps, the sun and the sky, and for that of the lamps that are apart.
 struct BouncedBoth { Bounced most, apart; };
 
+// Where the light on a surface comes from: the share of it that comes from all sides alike, and the way that the rest comes from.
+struct LitFrom { float even_; float3 way; };
+// `mean` is the mean way of light over a surface that faces `ng`, where each direction counts the same. That of light from all sides is half
+// of the normal.
+LitFrom lit_from(float3 mean, float3 ng) {
+    float b = 2.0f - dot(mean, ng), c = 1.0f - min(dot(mean, mean), 1.0f), a = saturate((b - sqrt(max(b * b - 3.0f * c, 0.0f))) / 1.5f);
+    float3 rest = mean - ng * (0.5f * a);
+    float far_ = length(rest);
+    LitFrom f;
+    f.way = far_ > 1e-3f ? rest / far_ : ng;
+    float directed = (1.0f - a) * max(dot(f.way, ng), 0.0f);
+    f.even_ = 0.5f * a / max(0.5f * a + directed, 1e-6f);
+    return f;
+}
+// The rest is taken to come from a cone with this cosine, as from the sky over a street.
+#define LIT_CONE 0.77f
+// A way that light comes from, as often as it brings light, and how much more often that is than by the cosine alone.
+float3 lit_way(LitFrom f, float3 ng, float2 u, float pick) {
+    float3 t, b;
+    if (pick >= f.even_) {
+        basis(f.way, t, b);
+        float3 d = to_world(sample_cone(u, LIT_CONE), t, b, f.way);
+        if (dot(d, ng) > 0.02f) return d;
+    }
+    basis(ng, t, b);
+    return to_world(sample_cosine(u), t, b, ng);
+}
+float lit_more(LitFrom f, float3 ng, float3 d) {
+    return f.even_ + (dot(d, f.way) > LIT_CONE ? min((1.0f - f.even_) * 0.5f / ((1.0f - LIT_CONE) * max(dot(d, ng), 0.02f)), 8.0f) : 0.0f);
+}
+// How much light arrives from that cone, for the cosine `c` between its middle and the surface, which may hide a part of it.
+float lit_cone(float c) {
+    float wide = sqrt(1.0f - LIT_CONE * LIT_CONE);
+    return c > wide ? c : sq(max(c + wide, 0.0f)) / (4.0f * wide);
+}
+// How much more light arrives where the relief of a texture turns the surface from `ng` to `n`.
+float lit_turned(LitFrom f, float3 ng, float3 n) {
+    return f.even_ * (0.5f + 0.5f * dot(n, ng)) + (1.0f - f.even_) * min(lit_cone(dot(n, f.way)) / max(lit_cone(dot(ng, f.way)), 1e-3f), 4.0f);
+}
+
 Bounced no_bounced() {
     Bounced b;
-    b.light = b.shine = float3(0.0f);
-    b.open = b.known = 0.0f;
+    b.light = b.shine = b.way = float3(0.0f);
+    b.much = b.open = b.known = 0.0f;
     return b;
 }
 // Adds what a cell has, with the weight `w`. `known` adds up the weights until all cells are in.
@@ -108,6 +148,9 @@ void add_patch(INOUT(Bounced) b, Patch s, float w, float3 n, float3 to, float be
     float count = float(s.count & 0xffffu), k = w * count / (count + PATCH_SURE);
     if (k <= 0.0f) return;
     float3 way = float3(s.way) / max(s.around, 1e-9f);
+    float much = luminance(float3(s.light)) * s.shown * k;
+    b.way += way * (much / 3.0f);
+    b.much += much;
     way *= min(2.5f / max(length(way), 1e-4f), 1.0f);
     float own = 1.0f / max(1.0f + 0.667f * dot(way, unpack_direction(s.n)), 0.3f);
     float3 light = float3(s.light) * s.shown;
@@ -121,6 +164,8 @@ void settle_bounced(INOUT(Bounced) b, float found) {
     float k = 1.0f / b.known;
     b.light *= k;
     b.shine *= k;
+    b.way *= k;
+    b.much *= k;
     b.open *= k;
     b.known = b.known / found * saturate(found * 8.0f);
 }
@@ -165,6 +210,8 @@ void add_bounced(INOUT(Bounced) all, Bounced b, float w) {
     w *= b.known;
     all.light += b.light * w;
     all.shine += b.shine * w;
+    all.way += b.way * w;
+    all.much += b.much * w;
     all.open += b.open * w;
     all.known += w;
 }
@@ -173,6 +220,8 @@ void even_bounced(INOUT(Bounced) all) {
     float k = 1.0f / max(all.known, 1e-6f);
     all.light *= k;
     all.shine *= k;
+    all.way *= k;
+    all.much *= k;
     all.open = all.known > 0.0f ? all.open * k : 1.0f;
 }
 
@@ -203,6 +252,8 @@ Bounced bounced_at(FRAME, float3 p, float3 ng, float3 n, float3 to, float rough,
     even_bounced(all.apart);
     all.most.light += all.apart.light;
     all.most.shine += all.apart.shine;
+    all.most.way += all.apart.way;
+    all.most.much += all.apart.much;
     return all.most;
 }
 

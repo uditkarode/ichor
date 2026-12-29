@@ -196,6 +196,8 @@ struct LampChanges { uint count, recent, moving, arrived, calm, apart, apart_now
 #define MATERIAL_LAND 524288u
 #define MATERIAL_WATER 16777216u
 #define MATERIAL_GROWN 33554432u
+#define MATERIAL_RELIEF 67108864u
+#define MATERIAL_CARVED 134217728u
 #define SIGN_STEPS 8.0f
 // How wide the beam of a lamp is that shines one way: a number from 1 to 15 in these bits, or 0 for one that shines all around.
 #define BEAM_SHIFT 20u

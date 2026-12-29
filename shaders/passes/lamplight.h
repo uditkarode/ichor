@@ -211,14 +211,15 @@ float4 gloss_of(FRAME, uint2 px, Pixel x, float3 ng, INOUT(uint) rng) {
     float most = PATCH_BRIGHTEST / max(F.state[0].exposure, 1e-9f), bright = luminance(light);
     return float4(finite_or_zero(bright > most ? light * (most / bright) : light), far_);
 }
-// How open a pixel is to short rays, from 0 in a corner to 1.
-float open_of(FRAME, uint2 px, Pixel x, float3 ng) {
+// How open a pixel is to short rays that go where its light comes from, from 0 in a corner to 1.
+float open_of(FRAME, uint2 px, Pixel x, float3 ng, INOUT(uint) rng) {
     if ((pixel_flags(x) & (MATERIAL_HAIR | MATERIAL_PASSES)) != 0u) return 1.0f;
-    float3 t, b;
-    basis(ng, t, b);
+    float3 u = float3(random2(rng), random(rng));
+    Bounced b = bounced_by_chance(F, x.p, ng, ng, (pixel_flags(x) & PIXEL_MOVED) != 0u, u, random(rng));
+    LitFrom from_ = lit_from(b.way / max(b.much, 1e-9f), ng);
     float reach = patch_reach(F, x.p);
     Hit h;
-    return trace_near(F, offset_origin(x.p, ng), to_world(sample_cosine(steady2(px, F.frame, 74u)), t, b, ng), reach, h) ? sq(h.t / reach) : 1.0f;
+    return trace_near(F, offset_origin(x.p, ng), lit_way(from_, ng, steady2(px, F.frame, 74u), b.much > 0.0f ? steady2(px, F.frame, 79u).x : 0.0f), reach, h) ? sq(h.t / reach) : 1.0f;
 }
 
 // Reflections and corners for every other pixel, and for the ones between them in the next frame. Those have -1 for now.
@@ -238,7 +239,7 @@ KERNEL(trace_gloss) {
         uint rng = random_seed(at, F.frame, 75u);
         float3 ng = unpack_direction(x.ng);
         if (!image && has_gloss(F, x)) found = gloss_of(F, at, x, ng, rng);
-        open = open_of(F, at, x, ng);
+        open = open_of(F, at, x, ng, rng);
     }
     if (!image) tex_write(F.gloss_new_out, at, found);
     tex_write(F.open_new_out, at, float4(open));
@@ -561,9 +562,9 @@ Soft blur_light(FRAME, TEXTURE lit_from, TEXTURE lamp_from, TEXTURE gloss_from, 
     o.gloss = tex_read(gloss_from, px);
     float4 calm = tex_read(F.lit_calm, px);
     if (calm.x <= 0.0f) return o;
-    float e = F.state[0].exposure, depth = tex_read(F.depth, px).x;
+    float e = F.state[0].exposure, frames = max(tex_read(F.lit_known, px).x, 1.0f), depth = tex_read(F.depth, px).x;
     float4 own = float4(luminance(o.lit.rgb), o.lamp.x, luminance(o.gloss.rgb) * e, o.lit.a);
-    float4 sharp = 1.0f / (float4(calm.xyz, OPEN_STRAYS * 0.15f) * (far_ > 1 ? 1.0f : 2.0f) + float4(0.0f, 0.0f, 0.01f * own.z, 0.02f));
+    float4 sharp = 1.0f / (float4(calm.xyz, OPEN_STRAYS / sqrt(frames)) * (far_ > 1 ? 1.0f : 2.0f) + float4(0.0f, 0.0f, 0.01f * own.z, 0.02f));
     bool leaf = calm.w < 0.0f, glossy = calm.w > 0.0f, image = calm.z >= 0.5f * IMAGE_BLURS;
     float3 n = facing_of(tex_read(F.lit_facing, px)), p = place_at(F, float2(px), depth);
     float t = length(p), wide = (t * F.pixel_angle * 1.5f + 0.001f) * float(far_);
@@ -598,6 +599,8 @@ Soft blur_light(FRAME, TEXTURE lit_from, TEXTURE lamp_from, TEXTURE gloss_from, 
         if (l.y != o.lamp.y) ws.x = ws.y = 0.0f;
         else ws.x *= alike_lit(l.z, o.lamp.z);
         ws.z *= glossy && (image ? g.a < 0.0f : g.a > 0.0f) ? exp(-(image ? sq(dot(float2(k), leans)) + sq(float(k.x) * leans.y - float(k.y) * leans.x) * flat_ : float(dot(float2(k), float2(k)))) * float(far_ * far_) * narrow) : 0.0f;
+        // After some frames the narrow steps are enough for the noise, and wide ones would blur thin joints.
+        if (far_ > 2 && frames > 16.0f) ws.w = 0.0f;
         lit += float4(a.rgb * ws.x, a.a * ws.w);
         lamp += l.x * ws.y;
         gloss += g * ws.z;
@@ -609,10 +612,11 @@ Soft blur_light(FRAME, TEXTURE lit_from, TEXTURE lamp_from, TEXTURE gloss_from, 
     return o;
 }
 
-// The first step also goes into the past, so that the next frame begins with less noise.
+// The first step also goes into the past, so that the next frame begins with less noise. Openness goes there as it was: joints and
+// cracks are a pixel wide, and a little blur in each frame would add up until they are gone.
 KERNEL(blur_first) {
     Soft o = blur_light(F, F.lit_new, F.lamp_new, F.gloss_new, px, 1);
-    tex_write(F.lit_out, px, o.lit);
+    tex_write(F.lit_out, px, float4(o.lit.rgb, tex_read(F.lit_new, px).a));
     tex_write(F.lamp_out, px, o.lamp);
     tex_write(F.lamp_soft_out, px, o.lamp);
     tex_write(F.gloss_out, px, o.gloss);
@@ -632,6 +636,10 @@ KERNEL(blur_b) {
     tex_write(F.gloss_soft_out, px, o.gloss);
 }
 
+// The light in a corner that is open to a share of it, and whose sides send light of their color to each other: Stewart and Langer 1997,
+// "Towards Accurate Recovery of Shape from Shading under Diffuse Lighting".
+float3 corner_light(float open, float3 color) { return open / (1.0f - color * (1.0f - open)); }
+
 // All light of a pixel but the sun's.
 float3 steady_light(FRAME, uint2 px, Pixel x, float3 v) {
     uint flags = pixel_flags(x);
@@ -645,11 +653,12 @@ float3 steady_light(FRAME, uint2 px, Pixel x, float3 v) {
     // Frostbite to Physically Based Rendering".
     float alpha = sq(f0.a);
     float3 to = normalize(mix(n, reflect(-v, n), (1.0f - alpha) * (sqrt(1.0f - alpha) + alpha)));
-    Bounced b = bounced_at(F, x.p, ng, n, to, f0.a, moves);
-    // Light that comes from the corner itself makes up for some of what it keeps away.
-    float corner = clamp((lit.a + 0.3f) / (b.open + 0.3f), 0.0f, 1.3f);
+    Bounced b = bounced_at(F, x.p, ng, ng, to, f0.a, moves);
+    // The light of the cell already has the mean of its corners in it.
+    float3 color = min(pixel_diffuse(x), float3(0.95f)), corner = min(corner_light(saturate(lit.a), color) / corner_light(clamp(b.open, 0.05f, 1.0f), color), float3(1.3f));
     // What comes from one half of all directions counts by three quarters for hair, as the mean of `hair_spread` over that half.
-    light += m.diffuse * b.light * (hair ? 0.75f : corner);
+    LitFrom from_ = lit_from(b.way / max(b.much, 1e-9f), ng);
+    light += m.diffuse * b.light * (hair ? float3(0.75f) : matte_share_of(m, v, from_.even_, from_.way) * lit_turned(from_, ng, n) * corner);
     if (max3(m.through) > 0.0f && !hair) light += m.through * bounced_at(F, x.p, -ng, -n, -n, 1.0f, moves).light;
     if (hair) return light + m.f0 * b.light * 0.3f;
     if (is_mirror(F, x)) return light;

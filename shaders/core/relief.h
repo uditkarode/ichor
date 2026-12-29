@@ -12,7 +12,7 @@
 
 // The share of the sun's disk that is above the relief. `s` is the surface at the hit `h`, and `to` leads to the sun.
 float relief_open(FRAME, Hit h, Surface s, float3 to, INOUT(uint) rng) {
-    if ((s.flags & (MATERIAL_WALL | MATERIAL_GROUND)) == 0u || s.wide > RELIEF_SEEN) return 1.0f;
+    if ((s.flags & MATERIAL_RELIEF) == 0u || s.wide > RELIEF_SEEN) return 1.0f;
     Instance i = F.instances[h.instance];
     Material m = F.materials[i.material];
     float up = dot(to, s.smooth_);

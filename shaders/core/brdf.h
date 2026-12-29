@@ -84,17 +84,16 @@ float visible_normal_pdf(float a2, float noh, float nov) {
 }
 
 // The diffuse layer of rough stone and of cloth, which is brighter towards the light and at the rim: Portsmouth et al. 2025,
-// "EON: A Practical Energy-Preserving Rough Diffuse BRDF".
-#define MATTE_ROUGHNESS 0.5f
-
-// The share of white light that it reflects once.
-float matte_once(float u) {
-    float x = 1.0f - u, g = x * (0.0571085289f + x * (0.491881867f + x * (-0.332181442f + x * 0.0714429953f)));
-    return (1.0f + MATTE_ROUGHNESS * g) / (1.0f + MATTE_ROUGHNESS * 0.2877934f);
+// "EON: A Practical Energy-Preserving Rough Diffuse BRDF". Of white light it reflects `(1 + r g) / (1 + r MATTE_FLAT)` at once, where `r` is its
+// roughness and `g` is that of `matte_rim`, whose mean over all directions is `MATTE_MEAN`. The rest comes out after more bounces.
+#define MATTE_FLAT 0.2877934f
+#define MATTE_MEAN 0.0724882f
+float matte_rim(float u) {
+    float x = 1.0f - u;
+    return x * (0.0571085289f + x * (0.491881867f + x * (-0.332181442f + x * 0.0714429953f)));
 }
-// How matte a surface is, from 0 for a plain diffuse layer to 1. Without steps, so that a texture whose roughness varies shows no edges.
-float matte_of(float roughness, float3 f0) { return smoothstep(0.5f, 0.8f, roughness) * smoothstep(0.12f, 0.06f, max3(f0)); }
-#define MATTE_ONCE_MEAN ((1.0f + MATTE_ROUGHNESS * 0.0724882f) / (1.0f + MATTE_ROUGHNESS * 0.2877934f))
+// Its roughness, from the slopes that make the layer above it rough: Jakob 2010, the "roughdiffuse" of Mitsuba.
+float matte_roughness(float roughness) { return 0.7071068f * roughness * roughness; }
 
 struct Brdf {
     float3 n;
@@ -114,17 +113,22 @@ struct Brdf {
     float back;
     // Then `n` is the way that hair runs, `f0` its color, and `alpha` how much wider its cones are than those of one fiber.
     bool hair;
-    // Zero for a plain diffuse layer. Otherwise what light that bounces inside of a matte one adds, before the light's angle.
+    // The roughness of the diffuse layer, or zero for a plain one, and what light that bounces inside of it adds, before the light's angle.
     float matte;
-    // How much of the matte one there is.
-    float matte_much;
+    float3 matte_more;
 };
 
 // What a matte layer reflects from `l` to `v`, over what a plain one does.
-float matte_share(Brdf m, float3 v, float3 l) {
-    if (m.matte_much <= 0.0f) return 1.0f;
+float3 matte_share(Brdf m, float3 v, float3 l) {
+    if (m.matte <= 0.0f) return float3(1.0f);
     float nol = saturate(dot(m.nd, l)), s = dot(l, v) - nol * m.nov, t = s > 0.0f ? max(nol, m.nov) : 1.0f;
-    return mix(1.0f, (1.0f + MATTE_ROUGHNESS * s / t) / (1.0f + MATTE_ROUGHNESS * 0.2877934f) + m.matte * (1.0f - matte_once(nol)), m.matte_much);
+    return (1.0f + m.matte * s / t) / (1.0f + m.matte * MATTE_FLAT) + m.matte_more * (MATTE_FLAT - matte_rim(nol));
+}
+// The same for light of which the share `even_` comes from all sides alike, and the rest from around `way`.
+float3 matte_share_of(Brdf m, float3 v, float even_, float3 way) {
+    if (m.matte <= 0.0f) return float3(1.0f);
+    float3 all = (1.0f + m.matte * matte_rim(m.nov)) / (1.0f + m.matte * MATTE_FLAT) + m.matte_more * (MATTE_FLAT - MATTE_MEAN);
+    return mix(min(matte_share(m, v, way), float3(2.0f)), all, even_);
 }
 
 #define MIN_ALPHA 0.0016f
@@ -143,7 +147,8 @@ Brdf make_brdf(float3 n, float3 nd, float3 v, float3 diffuse, float3 f0, float r
         float shine = 0.06f + 0.2f * luminance(f0);
         m.specular_chance = clamp(shine / (shine + luminance(m.diffuse)), 0.1f, 0.95f);
         m.back = 0.5f;
-        m.matte = m.matte_much = 0.0f;
+        m.matte = 0.0f;
+        m.matte_more = float3(0.0f);
         return m;
     }
     m.nov = max(abs(dot(n, v)), 1e-4f);
@@ -157,9 +162,9 @@ Brdf make_brdf(float3 n, float3 nd, float3 v, float3 diffuse, float3 f0, float r
     float s = luminance(spec), t = luminance(m.through), d = luminance(m.diffuse) + t;
     m.specular_chance = d < 1e-4f ? 1.0f : clamp(s / max(s + d, 1e-6f), 0.1f, 0.95f);
     m.back = t / max(d, 1e-6f);
-    float white = luminance(diffuse);
-    m.matte_much = matte ? matte_of(roughness, f0) : 0.0f;
-    m.matte = m.matte_much > 0.0f ? white * MATTE_ONCE_MEAN / (1.0f - white * (1.0f - MATTE_ONCE_MEAN)) * (1.0f - matte_once(m.nov)) / (1.0f - MATTE_ONCE_MEAN) : 0.0f;
+    m.matte = matte ? matte_roughness(roughness) : 0.0f;
+    float once = (1.0f + m.matte * MATTE_MEAN) / (1.0f + m.matte * MATTE_FLAT);
+    m.matte_more = diffuse * once / (float3(1.0f) - diffuse * (1.0f - once)) * ((MATTE_FLAT - matte_rim(m.nov)) / (MATTE_FLAT - MATTE_MEAN) * m.matte / (1.0f + m.matte * MATTE_FLAT));
     return m;
 }
 Brdf surface_brdf(Surface s, float3 v) {

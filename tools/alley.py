@@ -1,6 +1,6 @@
 # /// script
 # requires-python = "==3.11.*"
-# dependencies = ["bpy==5.0.1", "numpy", "pillow", "etcpak"]
+# dependencies = ["bpy==5.0.1", "numpy", "pillow", "etcpak", "meshoptimizer==0.2.30a0", "scipy"]
 # ///
 """Makes the alley of games/still out of the Blender scene "Hidden Alley" by Poly Haven, https://polyhaven.com, CC0.
 
@@ -22,9 +22,11 @@ import bpy
 import numpy as np
 from mathutils import Euler, Vector
 from mathutils.bvhtree import BVHTree
+from mathutils.kdtree import KDTree
 from PIL import Image
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from deepen import deepen  # noqa: E402
 from pack import Gltf, put, tangents  # noqa: E402
 
 Image.MAX_IMAGE_PIXELS = None
@@ -40,11 +42,15 @@ BAKED = {
     ]),
     "alley_beyond": (4096, ["modular_factory_facade_brick_worldspace_building_03", "modular_factory_facade_brick_worldspace_building_06", "ph_brick_worldspace"]),
 }
+# The walls whose bricks and joints get their real depth.
+DEEP = ("alley_walls",)
 FOLIAGE = ("leaves", "ivy", "grass", "weed")
 # How many leaves hang in the air.
 HANGING = 90
 # Where one can walk, in the axes of Blender.
 WALK = ((-2.2, 3.6), (-4.6, 13.6), (0.6, 2.2))
+# A place counts as seen when a ray from there ends so many meters from it.
+SEEN_NEAR = 0.35
 PANES = ("blocking_glass_fake", "modular_factory_facade_windows_glass", "modular_urban_apartments_facade_glass")
 BULBS = {"security_light_bulb": 450, "street_lamp_01_bulb": 900, "street_lamp_02_bulb": 900}
 
@@ -208,6 +214,47 @@ class Probe:
         for tree, a, b in reversed(self.old):
             tree.links.new(a, b)
         self.inner.nodes.remove(self.made)
+
+
+class Depth(Probe):
+    """While it is open, a material gives off how far it stands out of its flat surface: eight for each meter, from 0.6 on."""
+
+    PER_METER, FROM = 8, 0.6
+
+    def __init__(self, material):
+        super().__init__(material, "Displacement")
+
+    def __enter__(self):
+        tree = self.inner = self.material.node_tree
+        end = next(x for x in tree.nodes if x.bl_idname == "ShaderNodeOutputMaterial" and x.is_active_output)
+        moves = source(end.inputs["Displacement"])
+        self.made, self.old = tree.nodes.new("ShaderNodeEmission"), []
+        out, scaled = tree.nodes.new("ShaderNodeVectorMath"), tree.nodes.new("ShaderNodeMath")
+        self.more = [out, scaled, tree.nodes.new("ShaderNodeNewGeometry")]
+        out.operation, scaled.operation = "DOT_PRODUCT", "MULTIPLY_ADD"
+        scaled.inputs[1].default_value, scaled.inputs[2].default_value = self.PER_METER, self.FROM
+        if moves:
+            tree.links.new(moves, out.inputs[0])
+            tree.links.new(self.more[2].outputs["Normal"], out.inputs[1])
+            tree.links.remove(end.inputs["Displacement"].links[0])
+            self.moves = moves, end.inputs["Displacement"]
+        else:
+            self.moves = None
+        tree.links.new(out.outputs["Value"], scaled.inputs[0])
+        tree.links.new(scaled.outputs[0], self.made.inputs["Color"])
+        self.wire(tree, self.made.outputs[0], end.inputs["Surface"])
+        return self
+
+    def __exit__(self, *_):
+        super().__exit__()
+        for n in self.more:
+            self.inner.nodes.remove(n)
+        if self.moves:
+            self.inner.links.new(*self.moves)
+
+    @classmethod
+    def meters(cls, picture):
+        return (picture[..., 0] - cls.FROM) / cls.PER_METER
 
 
 def with_attributes(material, objects: dict) -> None:
@@ -482,7 +529,8 @@ class Alley:
 
     # -- Geometry -----------------------------------------------------------------------------------------------------
 
-    def mesh(self, parts: list) -> int:
+    def mesh(self, parts: list, depth=None, away=None) -> int:
+        """Parts with a `depth` get that, where they can be seen from as near as `away` says for each triangle."""
         primitives = []
         for p in parts:
             m, way = (p.material, np.eye(2, 3)) if isinstance(p.material, int) else self.material(p.material)
@@ -490,10 +538,13 @@ class Alley:
             points, normals = turned(points), turned(normals)
             normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-9)
             uv = np.stack([uv[:, 0], 1 - uv[:, 1]], 1)
+            along = tangents(points, normals, uv, tris)
+            if depth is not None:
+                points, normals, along, uv, tris = deepen(points, normals, along, uv, tris, depth, away, tell)
             g = self.g
             attributes = {
                 "POSITION": g.floats(points, "VEC3", {"min": points.min(0).tolist(), "max": points.max(0).tolist()}), "NORMAL": g.floats(normals, "VEC3"),
-                "TANGENT": g.floats(tangents(points, normals, uv, tris), "VEC4"), "TEXCOORD_0": g.floats(uv, "VEC2"),
+                "TANGENT": g.floats(along, "VEC4"), "TEXCOORD_0": g.floats(uv, "VEC2"),
             }
             primitives.append({"attributes": attributes, "indices": g.add(tris.reshape(-1), "SCALAR", 5125), "material": m})
         self.g.g["meshes"].append({"primitives": primitives})
@@ -516,8 +567,8 @@ class Alley:
 # Baking
 
 
-def bake(objects, materials, name, size, kind, color, samples):
-    image = bpy.data.images.new(name, size, size, alpha=False, float_buffer=False, is_data=not color)
+def bake(objects, materials, name, size, kind, color, samples, fine=False):
+    image = bpy.data.images.new(name, size, size, alpha=False, float_buffer=fine, is_data=not color)
     added = []
     for m in materials:
         n = m.node_tree.nodes.new("ShaderNodeTexImage")
@@ -539,6 +590,18 @@ def bake(objects, materials, name, size, kind, color, samples):
     for m, n in added:
         m.node_tree.nodes.remove(n)
     return image
+
+
+def baked(o, materials, probes, *how) -> np.ndarray:
+    """What a bake writes while the probes are open."""
+    for p in probes:
+        p.__enter__()
+    image = bake([o], materials, *how)
+    for p in reversed(probes):
+        p.__exit__()
+    a = pixels(image, how[3]).copy()
+    bpy.data.images.remove(image)
+    return a
 
 
 def joined(name: str, pieces: list, objects: dict):
@@ -686,6 +749,17 @@ class Views:
                     out[f] = d
         return out
 
+    def away_from(self, points: np.ndarray) -> np.ndarray:
+        """How far each triangle is from where one can walk, or very far when nobody there can see it."""
+        middle = points.reshape(-1, 3, 3).mean(1)
+        lo, hi = np.array(WALK).T
+        far = np.linalg.norm(middle - np.clip(middle, lo, hi), axis=1)
+        seen = KDTree(len(self.hits))
+        for k, p in enumerate(self.hits):
+            seen.insert(p, k)
+        seen.balance()
+        return np.where([seen.find(p)[2] < SEEN_NEAR for p in middle], far, 1e9)
+
 
 def in_the_air(alley: Alley, kept: dict) -> None:
     """Leaves that hang where they were when time stopped, most of them below the tree."""
@@ -789,26 +863,25 @@ def main() -> None:
         o, materials = walls[name]
         unfold(o, size, views)
         tell(name, len(o.data.polygons), "triangles unfolded")
+        if name in DEEP:
+            depth = Depth.meters(baked(o, materials, [Depth(m) for m in materials], f"{name}_depth", size, "EMIT", False, 1, True))
+            tell(name, "depth baked")
         maps = {}
         for kind, socket, samples in (("color", "Base Color", 16), ("shine", "Roughness", 2), ("normal", None, 4)):
-            open_probes = [Probe(m, socket) for m in materials] if socket else []
-            for p in open_probes:
-                p.__enter__()
-            image = bake([o], materials, f"{name}_{kind}", size, "EMIT" if socket else "NORMAL", kind == "color", samples)
-            for p in reversed(open_probes):
-                p.__exit__()
-            a = pixels(image, kind == "color").copy()
-            bpy.data.images.remove(image)
+            a = baked(o, materials, [Probe(m, socket) for m in materials] if socket else [], f"{name}_{kind}", size, "EMIT" if socket else "NORMAL", kind == "color", samples)
             if kind == "shine":
                 a[..., 0], a[..., 2] = 1, 0
             maps[kind] = alley.picture(f"{name}_{kind}", a)
             tell(name, kind, "baked")
-        alley.g.g["materials"].append({"name": name, "pbrMetallicRoughness": {"baseColorTexture": maps["color"], "metallicRoughnessTexture": maps["shine"], "metallicFactor": 0}, "normalTexture": maps["normal"]})
+        alley.g.g["materials"].append({"name": name, "pbrMetallicRoughness": {"baseColorTexture": maps["color"], "metallicRoughnessTexture": maps["shine"], "metallicFactor": 0}, "normalTexture": maps["normal"], "extras": {"relief": "carved" if name in DEEP else "shadows"}})
         me = o.data
         me.uv_layers["baked"].active_render = True
         part = parts_of(me, [len(alley.g.g["materials"]) - 1] * len(materials))
         whole = Part(len(alley.g.g["materials"]) - 1, *(np.concatenate([getattr(p, k) for p in part]) for k in ("points", "normals", "uv")), {})
-        alley.place(alley.mesh([whole]), name)
+        if name in DEEP:
+            alley.place(alley.mesh([whole], depth, views.away_from(whole.points)), name)
+        else:
+            alley.place(alley.mesh([whole]), name)
 
     tell("writing")
     alley.save()

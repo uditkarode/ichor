@@ -273,9 +273,11 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     s.relief = 0.0f;
 
     // Both normals turn to the side that is seen. That of a strand points out of the hair, whichever way its ribbon lies.
-    if (dot(n, s.ng) < 0.0f && (m.flags & MATERIAL_STRANDS) == 0u) n = -n;
+    bool carved = (m.flags & MATERIAL_CARVED) != 0u;
+    // A fold of a carved wall may show its back.
+    if (carved ? dot(area, dir) > 0.0f && dot(n, dir) > 0.0f : dot(n, s.ng) < 0.0f && (m.flags & MATERIAL_STRANDS) == 0u) n = -n;
     s.smooth_ = n;
-    if ((m.flags & MATERIAL_PERSON) != 0u) s.ng = n;
+    if ((m.flags & MATERIAL_PERSON) != 0u || carved) s.ng = n;
     if (layered) n = land.n;
     if (m.normal_texture != NO_TEXTURE) {
         float3 mean = texture_rgb(F, m.normal_texture, at) * 2.0f - 1.0f;

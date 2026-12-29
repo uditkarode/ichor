@@ -200,6 +200,7 @@ The player on foot follows the geometric character mover that [Box2D's documenta
 - Heitz 2014, "Understanding the Masking-Shadowing Function in Microfacet-Based BRDFs"
 - Dupuy and Benyoub 2023, "Sampling Visible GGX Normals with Spherical Caps"
 - Portsmouth et al. 2025, "EON: A Practical Energy-Preserving Rough Diffuse BRDF"
+- Stewart and Langer 1997, "Towards Accurate Recovery of Shape from Shading under Diffuse Lighting", for the light in corners
 - Turquin 2019, "Practical multiple scattering compensation for microfacet models"
 - Christensen and Burley 2015, "Approximate Reflectance Profiles for Efficient Subsurface Scattering"
 - Cornette and Shanks 1992, "Physically reasonable analytic expression for the single-scattering phase function"

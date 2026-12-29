@@ -1,5 +1,8 @@
 // Sends the rays that fill the cells of `core/patches.h`, and averages what they bring.
 
+// So many rays are plenty for a cell.
+#define PATCH_PLENTY 256.0f
+
 // Steps of Roberts 2018, "The Unreasonable Effectiveness of Quasirandom Sequences": the rays of one cell spread evenly.
 float2 patch_turn(uint key, uint nth) {
     uint a = hash1(key), b = hash1(a);
@@ -20,7 +23,11 @@ void patch_add(FRAME, uint at, float3 light, float3 dir, float3 ng, float open, 
     atomic_add(F.patch_sums[at].y, uint(d.y));
     atomic_add(F.patch_sums[at].z, uint(d.z));
     atomic_add(F.patch_sums[at].around, uint(w + up));
-    atomic_add(F.patch_sums[at].open, uint(open * 255.0f + 0.5f));
+    // A cell that knows little yet takes its light to come from all sides.
+    Patch s = F.patches[at];
+    LitFrom from_ = lit_from(float3(s.way) / max(3.0f * s.around, 1e-9f), ng);
+    from_.even_ = mix(1.0f, from_.even_, saturate(float(s.count & 0xffffu) / PATCH_PLENTY));
+    atomic_add(F.patch_sums[at].open, uint(open * lit_more(from_, ng, dir) * 255.0f + 0.5f));
 }
 
 // The same for the light of lamps that are apart: what comes by more than one bounce, and whether that of a spot `arrives`.
@@ -39,7 +46,6 @@ void patch_add_apart(FRAME, uint at, float3 rest, bool lit, bool arrives, float 
 
 // One of four pixels sends a ray. In cells that have plenty, one of sixteen.
 #define PATCH_SPREAD 2u
-#define PATCH_PLENTY 256.0f
 // The share of them that begins at what a mirror shows, where a pixel has one.
 #define PATCH_MIRRORED 0.35f
 

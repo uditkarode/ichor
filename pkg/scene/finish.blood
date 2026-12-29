@@ -198,6 +198,7 @@ pub fn Scene.add_finish(mut s: Scene, f: Finish, floor: bool) -> Coating needs {
     }
     if k.picture("normal") is .Some(normal) {
         m.normal_texture = s.add_texture(TextureFile { path: normal, srgb: false, normals: true })
+        m.flags |= MATERIAL_RELIEF
         if k.colored { if k.picture("color") is .Some(path) {
             m.base_texture = s.add_texture(TextureFile { path, srgb: true })
             m.base = color.div(k.color)

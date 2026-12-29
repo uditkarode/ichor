@@ -120,7 +120,7 @@ void soak(FRAME, INOUT(Surface) s, bool still) {
     // Water runs off metal and varnish, and off all that moves.
     float metal = smoothstep(0.08f, 0.25f, max3(s.f0)), pores = (s.flags & MATERIAL_SKIN) != 0u ? 0.0f : 0.3f;
     bool clothes = person && (s.flags & SURFACE_MATTE) != 0u;
-    if ((s.flags & SURFACE_MATTE) != 0u) pores = clothes ? 1.0f : mix(pores, 1.0f, matte_of(s.roughness, s.f0));
+    if ((s.flags & SURFACE_MATTE) != 0u) pores = clothes ? 1.0f : mix(pores, 1.0f, smoothstep(0.5f, 0.8f, s.roughness) * smoothstep(0.12f, 0.06f, max3(s.f0)));
     // Open ground lets it run off where a floor would hold it.
     float level_ = (s.flags & MATERIAL_LAND) != 0u ? smoothstep(0.985f, 0.998f, s.ng.y) : smoothstep(0.9f, 0.97f, s.ng.y);
     float pool = still ? smoothstep(0.0f, 0.06f, n - 1.0f + F.wet * 0.5f) * level_ * (1.0f - metal) * (1.0f - s.coat) : 0.0f;
