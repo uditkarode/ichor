@@ -717,6 +717,54 @@ test "staging changed transforms only copies the span that moved" {
     }
 }
 
+/// Figures of one rig have their own vertices, initially copied from
+/// the same mesh. Only share their colors when those copies still agree.
+priv fn same_corners(s: ichor.scene.Scene, a: ichor.scene.Mesh, b: ichor.scene.Mesh) -> bool {
+    if a.triangles != b.triangles || a.vertices != b.vertices { return false }
+    if a.first_vertex == b.first_vertex { return true }
+    let (i, j, n) = (a.first_vertex.to_u64(), b.first_vertex.to_u64(), a.vertices.to_u64())
+    let w = ichor.scene.ATTRIBUTE_WORDS
+    s.positions[i * 3..(i + n) * 3] == s.positions[j * 3..(j + n) * 3] && s.attributes[i * w..(i + n) * w] == s.attributes[j * w..(j + n) * w]
+}
+
+/// Movers stand at the origin when build_facets runs. Within each
+/// layout, build identical meshes once, excluding instance-specific
+/// foliage colors and lights. Copies already share their mold's facets.
+priv fn share_facets(s: ichor.scene.Scene, meshes: [u32], mut counts: Vec<u32>, first: u64, end: u64) -> Vec<(u64, u64)> {
+    let seen: Map<u64, u64> = Map.new()
+    let shared: Vec<(u64, u64)> = []
+    for i in first..end {
+        if counts[i] == 0 { continue }
+        let m = s.meshes[meshes[i].to_u64()]
+        let material = s.materials[m.material.to_u64()]
+        if material.flags & ichor.scene.MATERIAL_FOLIAGE != 0 || material.glows() { continue }
+        let key = (m.first_index.to_u64() << 32) | m.material.to_u64()
+        if seen.lookup(key) is .Some(j) {
+            if same_corners(s, m, s.meshes[meshes[j].to_u64()]) {
+                counts[i] = 0
+                shared.push((i, j))
+            }
+        } else { seen.insert(key, i) }
+    }
+    shared
+}
+
+test "only equivalent rest meshes share bounce colors" {
+    let s = ichor.scene.Scene.new()
+    let gray = s.add_material("gray", ichor.scene.Material {})
+    let leaf = s.add_material("leaf", ichor.scene.Material { flags: ichor.scene.MATERIAL_FOLIAGE })
+    let a = s.add_box(math.Vec3.ONE, gray)
+    let b = s.add_box(math.Vec3.ONE, gray)
+    let c = s.add_box(math.Vec3.ONE, leaf)
+    let d = s.add_box(math.Vec3.ONE, gray)
+    for i in [b, c, d] { s.meshes[i.to_u64()].first_index = s.meshes[a.to_u64()].first_index }
+    s.attributes[s.meshes[d.to_u64()].first_vertex.to_u64() * ichor.scene.ATTRIBUTE_WORDS] ^= 1
+    let counts = std.Vec.filled(7, 12u32)
+    let shared = share_facets(s, [a, a, a, b, c, c, d], mut counts, 1, 7)
+    assert shared == [(2u64, 1u64), (3, 1)]
+    assert counts == [12u32, 12, 0, 0, 12, 12, 12]
+}
+
 /// RigidFacet has three words. For figures and copies, rough_bounce
 /// gets the normal from the live triangle and needs only the two colors.
 /// Each first_facet is an index in the corresponding view of one buffer.
@@ -1051,7 +1099,10 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         let k = kind_of(s, mesh)
         facet_counts.push(if k == .Solid || k == .Proxy { mesh.triangles } else { 0 })
     }
+    let shared = share_facets(s, with_facets, mut facet_counts, first_mover, first_figure)
+    shared.append_move(share_facets(s, with_facets, mut facet_counts, first_figure, order.len()))
     let (first_facet, facet_bytes) = facet_ranges(facet_counts, first_figure)
+    for pair in shared { first_facet[pair.0] = first_facet[pair.1] }
     if ichor.gpu.Gpu.info(dev).uses.contains("micromaps") { kept.holes = find_holes(dev, bake, s, list, keys, textures, materials, had.holes)? }
     let holes = kept.holes.clone()
     let transform_buffer = ichor.gpu.Gpu.new_buffer(dev, transforms.len() * 4, .Host)?
