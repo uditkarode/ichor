@@ -60,7 +60,7 @@ Past find_past(FRAME, uint2 px, Pixel x) {
     for (uint i = 0u; i < 4u; i++) {
         int2 q = base + int2(int(i & 1u), int(i >> 1));
         if (!inside(F, q)) continue;
-        PastPoint y = F.past_points[pixel_index(F, uint2(q))];
+        PointData y = previous_point(F, pixel_index(F, uint2(q)));
         if (y.t < 0.0f || abs(dot(float3(y.p) - float3(x.p), n)) > 0.01f * x.t + 0.02f || dot(unpack_direction(y.ng), n) < 0.7f) continue;
         w.open |= 1u << i;
     }

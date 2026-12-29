@@ -372,7 +372,7 @@ KERNEL(keep_light) {
             float w = i > 3 ? 1.0f : ((i & 1) != 0 ? u.x : 1.0f - u.x) * ((i >> 1) != 0 ? u.y : 1.0f - u.y);
             int2 q = i > 3 ? int2(round(was)) + int2((i - 4) % 3 - 1, (i - 4) / 3 - 1) : int2(base) + int2(i & 1, i >> 1);
             if (w < 0.002f || !inside(F, q)) continue;
-            PastPoint y = F.past_points[pixel_index(F, uint2(q))];
+            PointData y = F.past_points[pixel_index(F, uint2(q))];
             // Leaves and grass are smaller than what they move by.
             if (y.t < 0.0f || (!leaf && dot(unpack_direction(y.ng), n) < 0.7f)) continue;
             // What moves has gone on since, so only its distance tells whether it is the same.

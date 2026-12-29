@@ -566,8 +566,8 @@ KERNEL(merge_paths) {
     if (F.denoiser == DENOISER_OWN) return;
     Tint o;
     o.light = max(unpack_signed_light(m.color), float3(0.0f)) / (unpack_color(x.diffuse).rgb + unpack_color(x.f0).rgb + 0.02f);
-    o.n = F.pixels[at].n;
-    o.t = F.pixels[at].t;
+    o.n = F.pixel_colors[at].n;
+    o.t = F.points[at].t;
     F.tints[at] = o;
 }
 

@@ -18,7 +18,7 @@
 #define FOG_WHERE_THICK 0.5f
 
 float fog_far(FRAME, uint2 at) {
-    float t = F.pixels[pixel_index(F, min(at, uint2(F.size) - 1u))].t;
+    float t = F.points[pixel_index(F, min(at, uint2(F.size) - 1u))].t;
     return t < 0.0f ? FOG_REACH : min(t, FOG_REACH);
 }
 // Where a distance is among the cells, from 0 to 1, and back.

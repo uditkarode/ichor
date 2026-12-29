@@ -269,8 +269,11 @@ struct CutoutWork { float u0, v0, u1, v1, u2, v2; uint material; uint pad; };
 #define MOVED_LEAST 2e-5f
 
 // The surface behind a pixel, as reuse between pixels and frames needs it.
-// The eight words on the card. The fabric word lives in a separate
-// array so a scene with no fabric never needs to store it.
+// Primary splits the eight words at the end of what steady light
+// needs in the next frame. Paths keep all eight together for reuse.
+// Only scenes with fabric store the ninth word, in a separate array.
+struct PointData { packed_float3 p; float t; uint ng; };
+struct PixelColor { uint n, diffuse, f0; };
 struct PixelData { packed_float3 p; float t; uint ng, n, diffuse, f0; };
 struct Pixel {
     packed_float3 p;
@@ -390,9 +393,6 @@ struct List { uint count, groups, one, also_one; };
 struct Pending { packed_float3 p; uint n; uint white; uint pixel; uint sunny; uint rng; };
 // Sunlight at the first point where light enters the skin, and the share of each color reaching the pixel.
 struct Entrance { packed_float2 sun; uint weight; };
-// Same 32 bytes as PixelData. In steady light the last three words of
-// the previous surface are free from primary through shade.
-struct PastPoint { packed_float3 p; float t; uint ng; Entrance entry; };
 // What a new path's ray met: PATH_SKY and `p` is the ray's direction, or PATH_EXISTS and `p` is on that triangle, or no flags
 // if there was no ray to send. PATH_SPECULAR tells the layer that the direction was picked for.
 struct Met { packed_float3 p; uint instance; uint primitive; uint bary; uint flags; uint rng; };

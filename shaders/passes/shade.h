@@ -123,7 +123,7 @@ float sun_over_time(FRAME, uint2 px, Pixel x, float around, float rays) {
         int2 q = int2(base) + int2(i & 1, i >> 1);
         if (!inside(F, q)) continue;
         float s = tex_read(F.sunlit_before, uint2(q)).x;
-        PastPoint y = F.past_points[pixel_index(F, uint2(q))];
+        PointData y = F.past_points[pixel_index(F, uint2(q))];
         if (s < 0.0f || y.t < 0.0f || abs(y.t - x.t) > 0.03f * x.t || dot(unpack_direction(y.ng), n) < 0.7f) continue;
         float w = ((i & 1) != 0 ? u.x : 1.0f - u.x) * ((i >> 1) != 0 ? u.y : 1.0f - u.y);
         past += s * w;
@@ -222,7 +222,7 @@ float3 paths_on_hair(FRAME, uint2 px, Pixel x) {
         int2 off = int2(i % 5 - 2, i / 5 - 2), p = int2(px) + off;
         if (any(p < int2(0)) || any(p >= int2(F.size))) continue;
         uint j = pixel_index(F, uint2(p));
-        if (((F.pixels[j].diffuse >> 24) & MATERIAL_HAIR) == 0u) continue;
+        if (((F.pixel_colors[j].diffuse >> 24) & MATERIAL_HAIR) == 0u) continue;
         float3 l;
         if (F.denoiser != DENOISER_OWN) l = F.tints[j].light;
         else l = max(unpack_signed_light(F.paths[j].color), float3(0.0f)) / (unpack_color(F.surfaces[j].diffuse).rgb + unpack_color(F.surfaces[j].f0).rgb + 0.02f);
@@ -255,7 +255,7 @@ float3 paths_on_mover(FRAME, uint2 px, Pixel x, float3 light) {
             int2 q = int2(base) + int2(i & 1, i >> 1);
             if (any(q < int2(0)) || any(q >= int2(F.size))) continue;
             float4 l = tex_read(F.calm_before, uint2(q));
-            PastPoint y = F.past_points[pixel_index(F, uint2(q))];
+            PixelData y = F.surfaces_before[pixel_index(F, uint2(q))];
             if (l.a <= 0.0f || y.t < 0.0f || abs(y.t - x.t) > 0.02f * x.t || dot(unpack_direction(y.ng), n) < 0.7f) continue;
             float w = ((i & 1) != 0 ? u.x : 1.0f - u.x) * ((i >> 1) != 0 ? u.y : 1.0f - u.y);
             past += l * w;
@@ -320,9 +320,7 @@ void shade_pixel(FRAME, HOLES, uint2 px, bool clean) {
             if ((pixel_flags(x) & MATERIAL_SKIN) != 0u) {
                 // The oil on skin and the skin under it get their light at different points. Where the light enters is up to
                 // chance and differs by color, so only what it changes against light that enters here is weighted by that.
-                Entrance e;
-                if (F.steady_light != 0u) e = F.past_points[at].entry;
-                else e = F.entries[at];
+                Entrance e = F.entries[at];
                 float3 film = open ? brdf_eval_layer(m, v, d, true, pdf) : float3(0.0f), here = open ? brdf_eval_layer(m, v, d, false, pdf) : float3(0.0f);
                 float3 sum = unpack_light(e.weight) * (m.diffuse * skin_light(e.sun) - here);
                 Surface s;

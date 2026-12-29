@@ -183,6 +183,12 @@ priv const LAMP_CHANGES_BYTES: u64 = 32 + 16 * 112 + 16 * 4 + 4
 priv const LAMPS_WEIGHED: u64 = 1000000
 priv const LAMPS_WEIGHED_AT_ONCE: u64 = 16000000
 priv const PIXEL_BYTES: u64 = 32
+priv const POINT_BYTES: u64 = 20
+
+/// Steady light only carries position, distance and normal to the next
+/// frame. Its material stays in the current frame's scratch space.
+priv fn surface_bytes(steady: bool) -> u64 { if steady { POINT_BYTES } else { PIXEL_BYTES } }
+priv fn primary_bytes(steady: bool) -> u64 { if steady { PIXEL_BYTES - POINT_BYTES } else { PIXEL_BYTES } }
 priv const PATH_BYTES: u64 = 32
 /// Different even sizes so the tables do not repeat together. Signed byte offsets fit up to 254.
 priv const PAIR_SIDES: [u32; 2] = [254, 230]
@@ -677,15 +683,15 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("State", "state", s.state)
     b.buffer("uint", "ray_counts", s.ray_counts)
     b.buffer("uint", "histogram", s.histogram)
-    // Steady light keeps the exact pixel that primary writes. Only paths can
-    // keep an older surface instead, and need both until shade has run.
-    b.buffer("PixelData", "pixels", if set.steady { s.surfaces[now] } else { s.pixels })
+    let capacity = s.surfaces[0].size / surface_bytes(set.steady)
+    // Steady light keeps the point from primary. Paths can keep an
+    // older surface, so they need scratch space for the point too.
+    b.buffer("PointData", "points", if set.steady { s.surfaces[now] } else { s.pixels })
+    b.buffer_from("PixelColor", "pixel_colors", s.pixels, if set.steady { 0 } else { capacity * POINT_BYTES })
     b.buffer("PixelData", "surfaces", s.surfaces[now])
     b.buffer("PixelData", "surfaces_before", s.surfaces[1 - now])
-    b.buffer("PastPoint", "past_points", s.surfaces[1 - now])
-    let capacity = s.surfaces[0].size / PIXEL_BYTES
-    // Steady light only checks position, distance and normal on the old
-    // surface. Its current surface is the primary pixel, including cloth.
+    b.buffer("PointData", "past_points", s.surfaces[1 - now])
+    // Steady light only needs the current pixel's cloth.
     let fabric = s.fabrics.size > 4 || (capacity == 1 && w.has_fabric())
     let cloth = if fabric && !set.steady { capacity * 4 } else { 0 }
     b.uint("has_fabric", if fabric { 1 } else { 0 })
@@ -1099,8 +1105,8 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         state: ichor.gpu.Gpu.new_buffer(dev, 256, .Shared)?
         ray_counts: ichor.gpu.Gpu.new_buffer(dev, count_bytes(), .Shared)?
         histogram: ichor.gpu.Gpu.new_buffer(dev, EXPOSURE_BINS.to_u64() * 4, .Shared)?
-        pixels: ichor.gpu.Gpu.new_buffer(dev, for_paths * PIXEL_BYTES, .Scratch)?
-        surfaces: [ichor.gpu.Gpu.new_buffer(dev, n * PIXEL_BYTES, .Private)?, ichor.gpu.Gpu.new_buffer(dev, n * PIXEL_BYTES, .Private)?]
+        pixels: ichor.gpu.Gpu.new_buffer(dev, n * primary_bytes(set.steady), .Scratch)?
+        surfaces: [ichor.gpu.Gpu.new_buffer(dev, n * surface_bytes(set.steady), .Private)?, ichor.gpu.Gpu.new_buffer(dev, n * surface_bytes(set.steady), .Private)?]
         paths: [if set.steady { ichor.gpu.Buffer {} } else { ichor.gpu.Gpu.new_buffer(dev, n * PATH_BYTES, .Private)? }, if set.oidn { ichor.gpu.Buffer {} } else { ichor.gpu.Gpu.new_buffer(dev, for_paths * PATH_BYTES, .Scratch)? }]
         through: ichor.gpu.Gpu.new_buffer(dev, n * 4, .Scratch)?
         entries: ichor.gpu.Buffer {}
@@ -1130,10 +1136,10 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
 /// Makes the buffers with something for each traced pixel again, for `n` of those.
 priv fn Store.make_room(mut s: Store, dev: ichor.gpu.Device, set: Settings, world: World, n: u64) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let steady = set.steady
-    for i in 0..2 { remake(dev, mut s.surfaces[i], n * PIXEL_BYTES, .Private)? }
+    for i in 0..2 { remake(dev, mut s.surfaces[i], n * surface_bytes(steady), .Private)? }
+    remake(dev, mut s.pixels, n * primary_bytes(steady), .Scratch)?
     if !steady {
         remake(dev, mut s.paths[0], n * PATH_BYTES, .Private)?
-        remake(dev, mut s.pixels, n * PIXEL_BYTES, .Scratch)?
         if !set.oidn { remake(dev, mut s.paths[1], n * PATH_BYTES, .Scratch)? }
     }
     remake(dev, mut s.through, n * 4, .Scratch)?
@@ -1143,8 +1149,8 @@ priv fn Store.make_room(mut s: Store, dev: ichor.gpu.Device, set: Settings, worl
 /// Reserve the same number of pixels as the surface buffers, even when changing
 /// worlds while tracing at a coarser scale. Only skin needs sunlight entries.
 priv fn Store.make_material_room(mut s: Store, dev: ichor.gpu.Device, set: Settings, world: World) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    let n = s.surfaces[0].size / PIXEL_BYTES
-    let entries = if world.skin && !set.steady { n * 12 } else { 12 }
+    let n = s.surfaces[0].size / surface_bytes(set.steady)
+    let entries = if world.skin { n * 12 } else { 12 }
     let fabrics = if world.has_fabric() { n * (if set.steady { 4 } else { 12 }) } else { 4 }
     if s.fabrics.size != fabrics { remake(dev, mut s.fabrics, fabrics, if set.steady { .Scratch } else { .Zeroed })? }
     // Bending is finished before primary writes the first Pane. Nothing
@@ -2956,10 +2962,11 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                 let _ = r.draw(0.016)?
                 let n = r.input_width.to_u64() * r.input_height.to_u64()
                 let s = r.store
-                assert s.surfaces[0].size == n * PIXEL_BYTES && s.surfaces[1].size == n * PIXEL_BYTES
+                assert s.surfaces[0].size == n * (if steady { 20 } else { 32 }) && s.surfaces[1].size == s.surfaces[0].size
+                assert s.pixels.size + s.surfaces[0].size + s.surfaces[1].size == n * (if steady { 52 } else { 96 })
                 assert s.paths[0].size == (if steady { 0 } else { n * 32 })
                 let paths = if steady { 1 } else { n }
-                assert s.pixels.size == paths * PIXEL_BYTES && s.sparks_on.size == 4 && s.entries.size == 12
+                assert s.pixels.size == n * (if steady { 12 } else { 32 }) && s.sparks_on.size == 4 && s.entries.size == 12
                 assert s.fabrics.size == 4 && PIXEL_BYTES == 32
                 assert s.paths[1].size == paths * 32
                 assert s.panes.size == n * (if steady { 56 } else { 32 })
@@ -3041,11 +3048,11 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                 r.change_scene(move next)?
                 assert r.store.lamplight.apart.size == 4
                 let images: u64 = if flags == 0 { 1 } else { 2 }
-                assert r.store.entries.size == (if person && !steady { r.store.surfaces[0].size / PIXEL_BYTES * 12 } else { 12 })
+                assert r.store.entries.size == (if person { r.store.surfaces[0].size / surface_bytes(steady) * 12 } else { 12 })
                 let pane_size: u64 = if !steady { 32 } else if person { 64 } else if flags == 0 { 56 } else { 80 }
-                assert r.store.panes.size == r.store.surfaces[0].size / PIXEL_BYTES * pane_size
+                assert r.store.panes.size == r.store.surfaces[0].size / surface_bytes(steady) * pane_size
                 assert r.resize(1.0)? is .None
-                assert r.store.entries.size == (if person && !steady { 258 * 146 * 12 } else { 12 })
+                assert r.store.entries.size == (if person { 258 * 146 * 12 } else { 12 })
                 assert r.store.fabrics.size == 4
                 if person {
                     r.change_materials([(material.to_u64(), ichor.scene.Tuned { fabric: .Some(3) })])?

@@ -19,7 +19,16 @@ Pixel read_pixel(PixelData data, uint cloth) {
 Pixel primary_pixel(FRAME, uint at) {
     uint cloth = 0u;
     if (F.has_fabric != 0u) cloth = F.pixel_cloth[at];
-    return read_pixel(F.pixels[at], cloth);
+    PointData p = F.points[at];
+    PixelColor c = F.pixel_colors[at];
+    Pixel x = { p.p, p.t, p.ng, c.n, c.diffuse, c.f0, cloth };
+    return x;
+}
+PointData previous_point(FRAME, uint at) {
+    if (F.steady_light != 0u) return F.past_points[at];
+    PixelData x = F.surfaces_before[at];
+    PointData p = { x.p, x.t, x.ng };
+    return p;
 }
 Pixel path_surface(FRAME, uint at) {
     uint cloth = 0u;
@@ -32,7 +41,10 @@ Pixel previous_surface(FRAME, uint at) {
     return read_pixel(F.surfaces_before[at], cloth);
 }
 void write_primary_pixel(FRAME, uint at, Pixel x) {
-    F.pixels[at] = pixel_data(x);
+    PointData p = { x.p, x.t, x.ng };
+    PixelColor c = { x.n, x.diffuse, x.f0 };
+    F.points[at] = p;
+    F.pixel_colors[at] = c;
     if (F.has_fabric != 0u) F.pixel_cloth[at] = x.cloth;
 }
 void write_path_surface(FRAME, uint at, Pixel x) {
