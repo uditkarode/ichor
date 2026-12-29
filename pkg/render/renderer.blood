@@ -830,7 +830,6 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     // Paths only write corrected motion while a lamp is in motion or has
     // just stopped. Until then the spare binding can use the motion itself.
     b.image("motion_lit_out", if s.motion_lit.raw == 0 { s.motion } else { s.motion_lit })
-    b.uint("packed_guides", if set.packed_guides() { 1 } else { 0 })
     b.texture("normal", s.normal)
     b.image("normal_out", s.normal)
     b.texture("roughness", s.roughness)
@@ -900,9 +899,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.read_write("overlay_both", s.overlay)
     s.cleaning.write(mut b, now, set.filters_paths(), color)
     s.lamplight.write(mut b, now, color, s.glare[now], s.overlay, s.linear[mirror])
-    b.uint("steady_light", if set.steady { 1 } else { 0 })
+    b.lighting_mode(set.lighting_mode())
     b.uint("spot_count", set.spots())
-    b.uint("denoiser", if set.own_denoiser { DENOISER_OWN } else if set.upscaler == .Dlss { DENOISER_DLSS } else { DENOISER_METALFX })
     s.learned.write(mut b, now)
     b.texture("tiles", s.tiles)
     b.image("tiles_out", s.tiles)
@@ -1235,6 +1233,13 @@ priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, set: Settings, width: 
 priv const DENOISER_METALFX: u32 = 0
 priv const DENOISER_OWN: u32 = 1
 priv const DENOISER_DLSS: u32 = 2
+
+/// These choices are fixed when we load the pipelines, even across
+/// changes of scene and resolution. See LIGHTING_MODE in slang/all.slang.
+priv fn Settings.lighting_mode(s: Settings) -> u32 {
+    let kind = if s.own_denoiser { DENOISER_OWN } else if s.upscaler == .Dlss { DENOISER_DLSS } else { DENOISER_METALFX }
+    (kind << 1) | (if s.steady { 1 } else { 0 }) | (if s.packed_guides() { 8 } else { 0 })
+}
 priv const PHOTO_CLEANED: u32 = 2
 
 /// A picture that only frames with an upscaler of the graphics card need.
@@ -1295,6 +1300,7 @@ priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, shaders: str, declara
     let language = ichor.gpu.Gpu.language()
     let compiled = ichor.gpu.Gpu.compile(dev, shader_source(shaders, "$language/all.$language", declaration)?)?
     let out: Map<str, ichor.gpu.Pipeline> = Map.new()
+    if language == "slang" { compiled.specialization = .Some(set.lighting_mode()) }
     let names: Vec<str> = [k.clone() for k in KERNELS]
     if set.own_denoiser && !set.learned {
         names.push("enlarge")
@@ -2923,6 +2929,21 @@ test "only solids and their proxies need bounce triangles" {
         assert w.facet_counts == [12u32, 0, 0, 12, 0, 0]
         assert w.facets.size == 24 * 12
     }
+}
+
+test "pipeline settings reserve the same words as dynamic ones" {
+    let b = Block.new(true)
+    b.lighting_mode(Settings { steady: true, upscaler: .Dlss }.lighting_mode())
+    b.lighting_mode(Settings { own_denoiser: true }.lighting_mode())
+    b.lighting_mode(Settings { upscaler: .MetalFx }.lighting_mode())
+    b.lighting_mode(Settings { upscaler: .Dlss }.lighting_mode())
+    b.uint("after", 42)
+    let words = b.view_words()
+    assert words.len() == 13 && words[12] == 42
+    assert words[0] == 1 && words[1] == DENOISER_DLSS && words[2] == 1
+    assert words[3] == 0 && words[4] == DENOISER_OWN && words[5] == 0
+    assert words[6] == 0 && words[7] == DENOISER_METALFX && words[8] == 0
+    assert words[9] == 0 && words[10] == DENOISER_DLSS && words[11] == 0
 }
 
 test "DLSS reuses the old surfaces and Open Image Denoise lends the space for candidate paths" {

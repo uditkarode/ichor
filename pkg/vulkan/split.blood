@@ -32,7 +32,10 @@ priv fn has_result(code: u32) -> bool {
     }
 }
 
-fn Parts.new(move words: Vec<u32>) -> Parts {
+priv const DECORATE: u32 = 71
+priv const DESCRIPTOR_SET: u32 = 34
+
+fn Parts.new(move words: Vec<u32>, specialized: bool) -> Parts {
     let functions: Vec<Function> = []
     let maker: Vec<u32> = std.Vec.filled(words[3].to_u64(), 0)
     let entries: Map<str, u32> = Map.new()
@@ -46,6 +49,13 @@ fn Parts.new(move words: Vec<u32>) -> Parts {
         if code == ENTRY {
             entries.insert(text_at(words, at + 3), words[at + 2])
             entry_ids.push(words[at + 2])
+        }
+        // Slang can reserve set 0 for a specialization constant when
+        // choosing the space for the texture heap, placing it after
+        // samplers (1) and frame (2). The constant has no descriptor.
+        // Keep that heap in set 0 as bound by State.bind_tables.
+        if code == DECORATE && specialized && length == 4 && words[at + 2] == DESCRIPTOR_SET && words[at + 3] == 3 {
+            words[at + 3] = 0
         }
         if code == FUNCTION {
             if !entry_ids.contains(words[at + 2]) { separate = false }
@@ -155,7 +165,7 @@ test "dispatch a single row of a picture with the picture kernel's group size" {
         (4 << 16) | ENTRY, 5, 4, 0x62
         (6 << 16) | 16, 3, 17, 64, 1, 1
         (6 << 16) | 16, 4, 17, 8, 8, 1
-    ])
+    ], false)
     let row = row_width(modes.entry("a"))
     let picture = row_width(modes.entry("b"))
     assert workgroups(row, 65, 1) == (2, 1)
@@ -173,9 +183,26 @@ test "literals equal to other entries do not pull in their bodies" {
         op(ENTRY, 4), 5, 4, 0x62
         op(FUNCTION, 5), 1, 3, 0, 2, op(LABEL, 2), 10, op(81, 5), 1, 8, 12, 4, op(253, 1), op(FUNCTION_END, 1)
         op(FUNCTION, 5), 1, 4, 0, 2, op(LABEL, 2), 11, op(253, 1), op(FUNCTION_END, 1)
-    ])
+    ], false)
     assert p.entry("a").len() == HEADER + 4 + 14
     assert p.entry("b").len() == HEADER + 4 + 9
+}
+
+test "specialized pipelines keep image tables at set zero and all binding numbers" {
+    let decorate: u32 = (4 << 16) | DECORATE
+    for specialized in [false, true] {
+        let words: Vec<u32> = [
+            0x07230203, 0x10600, 0, 10, 0
+            decorate, 1, DESCRIPTOR_SET, 3
+            decorate, 1, 33, 3
+            decorate, 2, DESCRIPTOR_SET, 1
+            decorate, 3, DESCRIPTOR_SET, 2
+            decorate, 4, DESCRIPTOR_SET, 0
+        ]
+        let p = Parts.new(move words, specialized)
+        assert p.words[8] == (if specialized { 0 } else { 3 })
+        assert p.words[12] == 3 && p.words[16] == 1 && p.words[20] == 2 && p.words[24] == 0
+    }
 }
 
 test "an entry keeps the functions that it calls and what is said about them" {
@@ -195,7 +222,7 @@ test "an entry keeps the functions that it calls and what is said about them" {
         op(FUNCTION, 5), 1, 5, 0, 2, op(LABEL, 2), 13, op(1, 3), 1, 7, op(253, 1), op(FUNCTION_END, 1)
     ]
     let all = words.len()
-    let p = Parts.new(move words)
+    let p = Parts.new(move words, false)
     let a = p.entry("a")
     let b = p.entry("b")
     assert a.len() == all - 4 - 3 - 3 - 12

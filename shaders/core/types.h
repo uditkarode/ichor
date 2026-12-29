@@ -159,6 +159,10 @@ struct LampChanges {
 #define DENOISER_METALFX 0u
 #define DENOISER_OWN 1u
 #define DENOISER_DLSS 2u
+
+#ifndef LIGHTING_MODE
+#define LIGHTING_MODE uint steady_light, denoiser, packed_guides;
+#endif
 // `photo` is one for a photo, and this for one that a denoiser cleans.
 #define PHOTO_CLEANED 2u
 

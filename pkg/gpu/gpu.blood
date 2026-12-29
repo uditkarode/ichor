@@ -61,7 +61,11 @@ pub fn mip_size(full: u32, mip: u32) -> u32 { if (full >> mip) == 0 { 1 } else {
 @derive(Copy, Eq) pub struct Device { pub raw: u64, pub queue: u64, pub residency: u64, pub fence: u64, pub timers: u64, pub denoises: bool = true }
 @derive(Copy, Eq) pub struct Buffer { pub raw: u64 = 0, pub address: u64 = 0, pub size: u64 = 0 }
 @derive(Copy, Eq) pub struct Texture { pub raw: u64 = 0, pub handle: u64 = 0, pub width: u32 = 0, pub height: u32 = 0, pub format: Format = .RGBA8 }
-@derive(Copy, Eq) pub struct Shaders { pub raw: u64 }
+@derive(Copy, Eq) pub struct Shaders {
+    pub raw: u64
+    /// Optional word for specialization constant zero on Vulkan.
+    pub specialization: Option<u32> = .None
+}
 /// `tests` is what a backend needs to run the `tests` of `new_ray_pipeline`.
 @derive(Copy, Eq) pub struct Pipeline {
     pub raw: u64 = 0

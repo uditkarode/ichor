@@ -39,6 +39,8 @@ namespace ichor.vulkan
 @repr(C) @derive(Copy) priv struct PushRange { stages: u32 = 32, at: u32 = 0, size: u32 }
 @repr(C) @derive(Copy) priv struct LayoutInfo { kind: u32 = 30, next: u64 = 0, flags: u32 = 0, set_count: u32, sets: u64, range_count: u32 = 1, ranges: u64 }
 @repr(C) @derive(Copy) priv struct ModuleInfo { kind: u32 = 16, next: u64 = 0, flags: u32 = 0, size: u64, code: u64 }
+@repr(C) @derive(Copy) priv struct SpecializationEntry { id: u32, offset: u32, size: u64 }
+@repr(C) @derive(Copy) priv struct SpecializationInfo { count: u32, entries: u64, size: u64, data: u64 }
 @repr(C) @derive(Copy) priv struct StageInfo { kind: u32 = 18, next: u64 = 0, flags: u32 = 0, stage: u32 = 32, module: u64, name: u64, constants: u64 = 0 }
 @repr(C) @derive(Copy) priv struct PipelineInfo { kind: u32 = 29, next: u64 = 0, flags: u32 = 0, stage: StageInfo, layout: u64, base: u64 = 0, base_index: i32 = -1 }
 @repr(C) @derive(Copy) priv struct CommandPoolInfo { kind: u32 = 39, next: u64 = 0, flags: u32 = 2, family: u32 }
