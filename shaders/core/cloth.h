@@ -53,7 +53,7 @@ SHARED_CONST Passing PASSING[FABRICS] = {
     {0.001f, 3.2f},  // corduroy
     {0.005f, 0.46f},  // nylon
     {0.003f, 0.84f},  // satin
-    {0.05f, 1.5f},  // linen
+    {0.05f, 1.3f},  // linen
     {0.0f, 25.0f},  // leather
     {0.01f, 0.86f},  // silk
 };
