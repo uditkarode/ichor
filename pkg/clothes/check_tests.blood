@@ -1,0 +1,78 @@
+/// Tests of the checker of garment files.
+namespace ichor.clothes
+
+/// The tube with its upper and lower edges hemmed, in which nothing is wrong.
+fn whole_tube(more: str) -> str { tube(", \"hems\": [${hem("front", 0)}, ${hem("front", 2)}, ${hem("back", 0)}, ${hem("back", 2)}]$more") }
+
+priv fn hem(panel: str, edge: u32) -> str { "{\"panel\": \"$panel\", \"edge\": $edge, \"fold\": 0.013, \"turns\": 2}" }
+
+priv fn places_of(text: str) -> Vec<str> { [f.at.clone() for f in check_garment(text).faults] }
+
+test "a garment without faults is fine, and one without hems has holes" {
+    assert check_garment(whole_tube("")).faults == []
+    let holes = check_garment(tube("")).faults
+    assert [f.at.clone() for f in holes] == ["pattern.panels.front.edges[0]", "pattern.panels.front.edges[2]", "pattern.panels.back.edges[0]", "pattern.panels.back.edges[2]"]
+    assert holes[0].why.contains("41 cm")
+    // A seam that was left out is a hole as well, on both sides.
+    let open = places_of(whole_tube("").replace(", [{\"panel\": \"back\", \"edge\": 1}, {\"panel\": \"front\", \"edge\": 3}]", ""))
+    assert open == ["pattern.panels.front.edges[3]", "pattern.panels.back.edges[1]"]
+    // An edge can be left as it is cut, when the file says so.
+    let raw = tube("").replace("\"around\"", "\"open\": [0, 2], \"around\"")
+    assert places_of(raw) == []
+    assert places_of(raw.replace("[0, 2]", "[0, 1, 2]")) == ["pattern.panels.front.open", "pattern.panels.back.open"]
+    assert places_of(raw.replace("[0, 2]", "[0, 2, 4]")) == ["pattern.panels.front.open", "pattern.panels.back.open"]
+}
+
+test "edges that are sewn together are as long as each other, or gathered" {
+    let short = whole_tube("").replace("\"front\": {\"vertices\": [[0, 0], [41, 0], [41, 60], [0, 60]]", "\"front\": {\"vertices\": [[0, 0], [41, 0], [41, 57], [0, 57]]")
+    let faults = check_garment(short).faults
+    assert [f.at.clone() for f in faults] == ["pattern.stitches[0]", "pattern.stitches[1]"]
+    assert faults[0].why.contains("57 cm") && faults[0].why.contains("60 cm")
+    assert places_of(short.replace("\"sits\"", "\"sewing\": [{\"seam\": [0, 1], \"gathers\": true}], \"sits\"")) == []
+    let twice = whole_tube("").replace("{\"panel\": \"front\", \"edge\": 3}", "{\"panel\": \"front\", \"edge\": 1}")
+    assert places_of(twice) == ["pattern.stitches[1]", "pattern.panels.front.edges[3]"]
+}
+
+test "outlines go around a piece once" {
+    let front = "\"front\": {\"vertices\": [[0, 0], [41, 0], [41, 60], [0, 60]]"
+    let crossed = places_of(whole_tube("").replace(front, "\"front\": {\"vertices\": [[0, 0], [41, 0], [0, 60], [41, 60]]"))
+    assert crossed.contains("pattern.panels.front.edges[1]")
+    assert places_of(whole_tube("").replace(front, "\"front\": {\"vertices\": [[0, 0], [41, 0], [41, 60], [0, 60], [20, 20]]")) == ["pattern.panels.front.vertices[4]"]
+    let broken = places_of(whole_tube("").replace("\"front\": {\"vertices\": [[0, 0], [41, 0], [41, 60], [0, 60]], \"edges\": [{\"endpoints\": [0, 1]}, {\"endpoints\": [1, 2]}", "\"front\": {\"vertices\": [[0, 0], [41, 0], [41, 60], [0, 60]], \"edges\": [{\"endpoints\": [0, 1]}, {\"endpoints\": [2, 1]}"))
+    assert broken == ["pattern.panels.front.edges[1]"]
+    assert places_of(whole_tube("").replace("\"units_in_meter\": 100", "\"units_in_meter\": 1")).contains("pattern.units_in_meter")
+}
+
+test "patches, buttons and pieces are where something holds them" {
+    let pocket: fn(str) -> str = { at => ", \"patches\": [{\"name\": \"pocket\", \"what\": \"pocket\", \"on\": \"back\", \"at\": $at, \"vertices\": [[0, 0], [12, 0], [12, 14], [0, 14]], \"edges\": [{\"endpoints\": [0, 1]}, {\"endpoints\": [1, 2]}, {\"endpoints\": [2, 3]}, {\"endpoints\": [3, 0]}], \"open\": [2]}]" }
+    assert places_of(whole_tube(pocket("[10, 20]"))) == []
+    let beyond = check_garment(whole_tube(pocket("[-3, 20]"))).faults
+    assert [f.at.clone() for f in beyond] == ["patches[0]", "patches[0]"] && beyond[1].why.contains("3 cm")
+    let turned = pocket("[10, 20]").replace("[[0, 0], [12, 0], [12, 14], [0, 14]]", "[[12, 0], [0, 0], [0, 14], [12, 14]]")
+    assert places_of(whole_tube(turned)) == ["patches[0].vertices"]
+    assert places_of(whole_tube(pocket("[10, 20]").replace("\"open\": [2]", "\"open\": [0, 1, 2, 3]"))) == ["patches[0]"]
+    let button = ", \"fastenings\": [{\"kind\": \"button\", \"at\": {\"panel\": \"front\", \"at\": [20, 61]}, \"to\": {\"panel\": \"back\", \"at\": [20, 59]}, \"size\": 0.01, \"of\": \"horn\"}]"
+    assert places_of(whole_tube(button)) == ["fastenings[0].at"]
+    let alone = whole_tube("").replace("\"stitches\": [[{\"panel\": \"front\", \"edge\": 1}, {\"panel\": \"back\", \"edge\": 3}], [{\"panel\": \"back\", \"edge\": 1}, {\"panel\": \"front\", \"edge\": 3}]]", "\"stitches\": [[{\"panel\": \"front\", \"edge\": 1}, {\"panel\": \"front\", \"edge\": 3}], [{\"panel\": \"back\", \"edge\": 1}, {\"panel\": \"back\", \"edge\": 3}]]")
+    assert places_of(alone) == ["pattern.panels.back"]
+}
+
+test "faults of the reader and of the shapes come together, with their lines" {
+    let text = "{
+  \"ichor\": \"garment 1\",
+  \"pattern\": {
+    \"panels\": {
+      \"a\": {
+        \"vertices\": [[0, 0],
+                       [1, \"}\"]],
+        \"edges\": []
+      }
+    }
+  }
+}"
+    assert line_of(text, "ichor") == 2 && line_of(text, "pattern.panels.a.vertices[1]") == 7 && line_of(text, "pattern.panels.a.vertices[1][1]") == 7 && line_of(text, "pattern.panels.a.edges") == 8
+    // What is missing belongs into the object around it.
+    assert line_of(text, "pattern.panels.a.around") == 5 && line_of(text, "title") == 1 && line_of(text, "line 9") == 9
+    let both = places_of(whole_tube("").replace("\"denim\"", "\"denym\"").replace("[41, 60]", "[41, 70]"))
+    assert both.contains("fabric") && both.contains("pattern.stitches[0]")
+}
