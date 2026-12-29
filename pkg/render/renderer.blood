@@ -1811,6 +1811,7 @@ test "calm clouds keep their shadows until the map center, sun, cover or drift c
         r.look.sun_height = 0.6
         let _ = r.draw(0.016)?
         assert r.store.weather.width == 1 && r.store.cloud_shape.width == 1 && !r.steps.contains("cast_cloud_shadows")
+        assert r.steps.contains("sky_transmittance") && r.steps.contains("sky_multiple") && r.steps.contains("sky_map")
         r.look.clouds = 0.4
         let _ = r.draw(0.016)?
         assert r.store.cloud_shape.width == 128 && r.store.cloud_detail.width == 64 && r.store.weather.width == 512
@@ -1826,6 +1827,10 @@ test "calm clouds keep their shadows until the map center, sun, cover or drift c
         r.look.sun_heading += 0.01
         let _ = r.draw(0.016)?
         assert r.steps.contains("cast_cloud_shadows")
+        assert !r.steps.contains("sky_transmittance") && !r.steps.contains("sky_multiple") && r.steps.contains("sky_map")
+        r.look.haze += 0.1
+        let _ = r.draw(0.016)?
+        assert r.steps.contains("sky_transmittance") && r.steps.contains("sky_multiple") && r.steps.contains("sky_map")
         r.look.clouds += 0.01
         let _ = r.draw(0.016)?
         assert r.steps.contains("cast_cloud_shadows")
@@ -1905,8 +1910,12 @@ test "a small change to fixed lamps updates steady lighting without a full relig
 }
 
 priv fn Renderer.draw_sky(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
-    r.step(w, "sky_transmittance", 256, 64)
-    r.step(w, "sky_multiple", 32, 32)
+    // These tables cover every sun angle. Only haze changes the air.
+    let same_air = if r.sky_of is .Some(was) { was.haze == r.look.haze } else { false }
+    if !same_air {
+        r.step(w, "sky_transmittance", 256, 64)
+        r.step(w, "sky_multiple", 32, 32)
+    }
     r.step(w, "sky_map", 512, 512)
     r.sky_of = .Some(r.look)
 }
