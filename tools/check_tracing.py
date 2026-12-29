@@ -156,7 +156,7 @@ def render(folder, mode, denoiser, args, run_number):
         label += f"-run{run_number}"
     out = folder / label
     out.mkdir()
-    settings = {k: getattr(args, k) for k in ("case", "size", "detail", "clear", "day", "extended", "changes", "weather")}
+    settings = {k: getattr(args, k) for k in ("case", "size", "detail", "clear", "day", "extended", "changes", "weather", "motion")}
     settings.update(mode=mode, denoiser=denoiser)
     (out / "settings.json").write_text(json.dumps(settings, indent=2) + "\n")
     if args.compare and run_number == 1:
@@ -165,6 +165,7 @@ def render(folder, mode, denoiser, args, run_number):
         if saved.exists():
             expected = json.loads(saved.read_text())
             expected.setdefault("weather", False)
+            expected.setdefault("motion", False)
             different = [key for key in settings if settings[key] != expected[key]]
             if different:
                 raise SystemExit(f"{label} differs from reference settings in {', '.join(different)}")
@@ -193,6 +194,15 @@ def render(folder, mode, denoiser, args, run_number):
                        ("shift", 2, "go right=0.2"), ("breeze", 3, "set wind=10"),
                        ("less", 1, "set clouds=0.49"), ("clear", 2, "set clouds=0"),
                        ("overcast-again", 3, "set clouds=0.45 wind=0")])
+    if args.motion:
+        # Check a moving reflection, pure rotation and the first frame back
+        # after disabling both depth of field and motion blur.
+        frames.extend([("near", 3, "set focus=0.45 aperture=1 shutter=0.015"),
+                       ("throw", 2, "throw steel speed=5 up=1"), ("flight", 6, ""),
+                       ("turn", 1, "look right=8 up=3"), ("zoom", 2, "set fov=48 roll=2"),
+                       ("pinhole", 1, "set aperture=0 shutter=0"),
+                       ("focus", 1, "set focus=1.5 aperture=2 shutter=0.008"),
+                       ("track", 4, "go forward=0.2")])
     shots = []
     for repeat in range(3 if args.restart else 1):
         prefix = f"repeat{repeat}-" if repeat else ""
@@ -300,6 +310,7 @@ def main():
     parser.add_argument("--clear", action="store_true", help="start without fog")
     parser.add_argument("--day", action="store_true", help="rotate the sun instead of switching to night")
     parser.add_argument("--weather", action="store_true", help="vary cloud cover, wind and camera position")
+    parser.add_argument("--motion", action="store_true", help="throw a steel ball, turn and change focus and zoom")
     parser.add_argument("--memory", action="store_true", help="measure Vulkan allocations and device waits")
     parser.add_argument("--poison", action="store_true", help="prefill fresh coherent memory (implies --memory)")
     parser.add_argument("--validate", action="store_true", help="enable Vulkan synchronization validation")
