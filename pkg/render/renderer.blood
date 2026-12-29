@@ -270,6 +270,9 @@ priv const FOG_CELLS: (u32, u32, u32) = (160, 90, 64)
 priv const FOG_LAYERS: u32 = 8
 priv const FOG_COLUMNS: u64 = FOG_CELLS.0.to_u64() * FOG_CELLS.1.to_u64()
 priv const FOG_WORDS: u64 = FOG_COLUMNS * FOG_CELLS.2.to_u64() * 4
+/// cache_resolve empties at least half of the light cache's sums each frame.
+priv const FOG_SHARED: u64 = CELL_TABLE / 2
+priv const FOG_REST: u64 = FOG_WORDS * 4 - FOG_SHARED
 /// Seconds.
 priv const RAIN_CLOCK: f64 = 64.0
 /// Boxes of rain in front of the camera, each twice as large as the one before: their sides in meters, and the smallest and
@@ -854,10 +857,14 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     // keep_fog finishes reading the old air before sum_fog integrates the new.
     b.volume("fog_whole", s.fog[1 - now])
     b.volume_out("fog_whole_out", s.fog[1 - now])
-    // In steady light keep_fog and patch_resolve each leave the sums
-    // empty for the other. Column depths live through sum_fog.
-    b.buffer("FogSum", "fog_sums", if set.steady { s.lamplight.patch_sums } else { s.fog_sums })
-    b.buffer_from("uint", "fog_ends", s.fog_sums, if !set.steady && s.fog_sums.size > 4 { FOG_WORDS * 4 } else { 0 })
+    // Both modes lend empty sums to the fog. In paths, cache_resolve
+    // always drains the half given by frame parity. keep_fog returns it
+    // empty before glass or other rays can add new light. In steady light
+    // patch_resolve leaves room for all the cells in the same buffer.
+    b.define_uint("FOG_FIRST_COUNT", (FOG_SHARED / 16).to_u32())
+    b.buffer_from("FogSum", "fog_sums", if set.steady { s.lamplight.patch_sums } else { s.sums }, if set.steady { 0 } else { now * FOG_SHARED })
+    b.buffer_from("FogSum", "fog_rest", if set.steady { s.lamplight.patch_sums } else { s.fog_sums }, if set.steady { FOG_SHARED } else { 0 })
+    b.buffer_from("uint", "fog_ends", s.fog_sums, if !set.steady && s.fog_sums.size > 4 { FOG_REST } else { 0 })
     b.uint("fog_known", if s.fog_known { 1 } else { 0 })
     b.image("settled_out", s.settled)
     b.image("overlay_out", s.overlay)
@@ -1513,7 +1520,7 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } f
     if fog {
         grow_volumes(r.dev, mut r.store.fog, FOG_CELLS)?
         if r.settings.steady { remake(r.dev, mut r.store.fog_sums, FOG_COLUMNS * 4, .Scratch)? }
-        else { remake(r.dev, mut r.store.fog_sums, (FOG_WORDS + FOG_COLUMNS) * 4, .Zeroed)? }
+        else { remake(r.dev, mut r.store.fog_sums, FOG_REST + FOG_COLUMNS * 4, .Zeroed)? }
     }
     if rain {
         grow_volumes(r.dev, mut r.store.rain_light, RAIN_LIGHT)?
@@ -2088,7 +2095,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     // After a relight or resize the shaders reject the previous frame outright.
     let past = !r.reset && !r.relight && !r.resized
     let lights: Vec<Task> = []
-    if r.world.glass { lights.push(task_list("look_through_glass", LIST_GLASS)) }
+    if steady && r.world.glass { lights.push(task_list("look_through_glass", LIST_GLASS)) }
     if steady {
         // Read the old patches before patch_trace can evict them. Glass and
         // reflections write disjoint pixels and can run together.
@@ -2150,7 +2157,11 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         // Finish them before its storage becomes the lamp totals.
         finds.push(task("trace_lamps", width, height))
     } else {
-        groups.push([task_list("reflect_panes", LIST_PANES)])
+        // Solid glass and first reflections cover disjoint pixels.
+        // Both can add to cache sums once keep_fog is finished.
+        let mirrors: Vec<Task> = [task_list("reflect_panes", LIST_PANES)]
+        if r.world.glass { mirrors.push(task_list("look_through_glass", LIST_GLASS)) }
+        groups.push(move mirrors)
         // The temporal list takes the first image list's slot. Check
         // changed light before cache_trace can add new cells.
         if past || thrown {
@@ -3066,7 +3077,10 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                 assert r.store.fog_sums.size == FOG_COLUMNS * 4 && r.store.lamplight.patch_sums.size >= FOG_WORDS * 4
                 let fog_steps: Vec<str> = [x.clone() for x in r.steps if x == "find_fog" || x == "keep_fog" || x == "patch_trace" || x == "patch_resolve"]
                 assert fog_steps == ["find_fog", "keep_fog", "patch_trace", "patch_resolve"]
-            } else { assert r.store.fog_sums.size == (FOG_WORDS + FOG_COLUMNS) * 4 }
+            } else {
+                assert FOG_SHARED * 2 == r.store.sums.size
+                assert FOG_SHARED + r.store.fog_sums.size == (FOG_WORDS + FOG_COLUMNS) * 4
+            }
             r.look.fog = 0.0
             let _ = r.draw(0.016)?
             assert !r.steps.contains("find_fog") && r.steps.contains("keep_fog") && !r.steps.contains("sum_fog") && !r.steps.contains("cover_fog")

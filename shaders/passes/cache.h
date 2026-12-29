@@ -103,6 +103,7 @@ void resolve_cell_apart(FRAME, uint at, uint count) {
 KERNEL_LINE(cache_resolve) {
     uint at = px.x;
     // Sums of two frames only go together while the exposure stays about the same.
+    // Always empty the half selected by frame parity. Fog borrows it next.
     float jump = F.state[0].exposure / max(F.state[0].exposure_before, 1e-9f);
     if (F.relight == 0u && !lamps_changed(F) && jump > 0.8f && jump < 1.25f && (at >= F.cache_size / 2u) != ((F.frame & 1u) != 0u)) return;
     if (F.cache_keys[at] == 0u) return;
