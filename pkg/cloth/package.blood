@@ -1,0 +1,5 @@
+/// Cloth as plain data: sheets of points and triangles, and what they are made of, held by and lie on.
+Package {
+    name: "ichor_cloth"
+    deps: [Dep { name: "math", source: .Blood }]
+}
