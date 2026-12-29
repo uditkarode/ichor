@@ -1,0 +1,103 @@
+# What the materials of assets/honore/honore.gltf are, for tools/facts.py.
+awning_cream       is=awning like=fabric
+awning_green       is=awning like=fabric
+awning_navy        is=awning like=fabric
+awning_rust        is=awning like=fabric
+bark_of_plane      is=trunk like=wood
+bench_wood         is=wood like=wood
+bentwood           is=wood like=wood
+bottle_amber       like=glass
+bottle_brown       like=glass
+bottle_clear       like=glass
+bottle_green       like=glass
+bottle_label       like=glass
+bottle_red         like=glass
+bus_glass          like=glass
+bus_lamps          is=lamp
+candle_glass       like=glass
+ceiling            like=plaster
+curtain_dim        is=curtain like=fabric
+curtain_lit        is=curtain like=fabric
+flower_red         is=leaves like=grass
+flower_violet      is=leaves like=grass
+flower_white       is=leaves like=grass
+glass              like=glass
+headlight          like=glass
+in_ceiling         like=plaster
+in_tiles           like=ceramic
+lantern_glass      is=lamp like=glass
+leaf               like=grass
+leaf_box           is=leaves like=grass
+leaf_brown         is=leaves like=grass
+leaf_gold          is=leaves like=grass
+leaf_green         is=leaves like=grass
+manhole            is=ground like=metal
+napkin             like=fabric
+opal_window        like=glass
+plaster            is=wall like=plaster
+shade_bulb         like=glass
+shop_ceiling       like=plaster
+shopglass          like=glass
+sign_books         like=wood
+sign_flowers       like=wood
+sign_glasses       like=wood
+sign_old_books     like=wood
+steel              like=metal
+stone              like=stone
+stone_corner       like=stone
+stone_far          like=stone
+stone_front        like=stone
+stone_haze         like=stone
+stone_mild         like=stone
+stone_near         like=stone
+stone_sun          like=stone
+window_attic       like=glass
+window_attic_dark  like=glass
+window_bakery      like=glass
+window_cases       like=glass
+window_cases_dark  like=glass
+window_cellar      like=glass
+window_florist     like=glass
+window_larder      like=glass
+window_library     like=glass
+window_paintings   like=glass
+window_tables      like=glass
+window_tailor      like=glass
+window_tailor_dark like=glass
+window_toys        like=glass
+windowpane         like=glass
+wood_antiques      is=wood like=wood
+wood_bar           is=wood like=wood
+wood_books         is=wood like=wood
+wood_bread         is=wood like=wood
+wood_buns          is=wood like=wood
+wood_butcher       is=wood like=wood
+wood_cheese        is=wood like=wood
+wood_clocks        is=wood like=wood
+wood_comics        is=wood like=wood
+wood_dinner        is=wood like=wood
+wood_fashion       is=wood like=wood
+wood_fish          is=wood like=wood
+wood_flowers       is=wood like=wood
+wood_frames        is=wood like=wood
+wood_gallery       is=wood like=wood
+wood_garden        is=wood like=wood
+wood_glasses       is=wood like=wood
+wood_grocer        is=wood like=wood
+wood_hair          is=wood like=wood
+wood_hats          is=wood like=wood
+wood_hotel         is=wood like=wood
+wood_laundry       is=wood like=wood
+wood_linen         is=wood like=wood
+wood_old_books     is=wood like=wood
+wood_pancakes      is=wood like=wood
+wood_paper         is=wood like=wood
+wood_pharmacy      is=wood like=wood
+wood_shoes         is=wood like=wood
+wood_sweets        is=wood like=wood
+wood_tea           is=wood like=wood
+wood_tobacco       is=wood like=wood
+wood_toys          is=wood like=wood
+wood_vintage       is=wood like=wood
+wood_violins       is=wood like=wood
+wood_wine          is=wood like=wood

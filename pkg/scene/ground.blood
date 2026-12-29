@@ -32,7 +32,7 @@ priv fn Scene.land_materials(mut s: Scene) -> Vec<u32> needs { std.sys.Fs } {
         let of = if k == LAYERS.len() { ROCK } else { k }
         let m = Material { roughness: 0.9, specular: math.Vec3.new(0.0, 0.04, 0.0), flags: MATERIAL_METAL_ROUGH | MATERIAL_LAND, strand_texture: first, depth: if k == LAYERS.len() { 1.0 } else { 0.0 } }
         if first == NO_TEXTURE { m.base = MEANS[of] } else { m.base_texture = first + of.to_u32() * 2 }
-        out.push(s.add_material(if k == LAYERS.len() { "stone of rocks" } else { "land ${LAYERS[k]}" }, m))
+        out.push(s.add_material_like(if k == LAYERS.len() { "rocks" } else { "land ${LAYERS[k]}" }, m, if k == GRASS { "grass" } else { "stone" }))
     }
     out
 }

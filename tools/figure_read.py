@@ -147,7 +147,7 @@ def find_model(source, scratch):
     if len(by_name) > 1:
         packed = scratch in by_name[next(iter(by_name))].parents
         shown = [str(p.relative_to(source) if packed else p) for p in by_name.values()]
-        example = f"ichor add character from={'FOLDER/' if packed else ''}{shown[0]} game=games/x"
+        example = f"ichor add character from={'FOLDER/' if packed else ''}{shown[0]} game=games/x moves=man"
         raise Refused(f"there are {len(by_name)} models in {given}. {'Unpack it and name' if packed else 'Name'} one of them", shown[:40], example)
     return next(iter(by_name.values())), source
 

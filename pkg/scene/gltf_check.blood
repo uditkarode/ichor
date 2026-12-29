@@ -20,7 +20,7 @@ pub fn check_gltf(path: str, most: u64) -> u64 needs { std.sys.Fs } fails { std.
     let dir = std.path.parent(path) ?? "."
     for i in g.images { if !is_beside(i.uri) || !std.sys.Fs.exists(std.path.join(dir, i.uri))? { fail BadFile { path: path.clone(), why: "one of its pictures is missing" } } }
     let triangles: u64 = 0
-    let o = open_file(path)?
+    let o = open_file(path, [])?
     for m in o.g.meshes { for p in m.primitives { triangles += (if p.indices is .Some(i) { o.g.accessors[i].count } else { o.g.accessors[p.attributes.position].count }) / 3 } }
     if triangles == 0 { fail BadFile { path: path.clone(), why: "it has no triangles" } }
     if triangles > most { fail BadFile { path: path.clone(), why: "it has $triangles triangles, and $most is the most" } }

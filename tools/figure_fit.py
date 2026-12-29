@@ -741,15 +741,3 @@ class Fitted:
         self.shifts[0] = [0.0, ball - self.size * float(np.mean(std.at[toes, 1])), 0.0]
         # At rest the figure is where a clip would have it.
         self.beside[0] = std.beside[0] * self.size + self.shifts[0]
-
-
-def gender_of(model, rig):
-    """Whose clips fit better, a man's or a woman's, and why."""
-    text = " ".join([model.path.stem, model.title, *[look.name for look in model.looks]]).lower()
-    if re.search(r"female|woman|girl|\blady\b|\bmrs\b|princess|queen|witch|michelle", text):
-        return "woman", "by its name"
-    if re.search(r"\bmale\b|_male|male_|\bman\b|\bboy\b|\bguy\b|soldier|knight|\bking\b|barbarian|beard|moustache", text):
-        return "man", "by its name"
-    if re.search(r"bust|breast|skirt", " ".join(rig.names).lower()):
-        return "woman", "by its bones"
-    return "man", ""

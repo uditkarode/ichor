@@ -225,10 +225,10 @@ priv const FAR_GRASS: [(f32, f32, u64, f32); 2] = [(0.85, 38.0, 90, 0.011), (2.4
 
 priv const PETALS: [math.Vec3; 5] = [math.Vec3 { x: 0.72, y: 0.72, z: 0.70 }, math.Vec3 { x: 0.75, y: 0.50, z: 0.03 }, math.Vec3 { x: 0.24, y: 0.20, z: 0.55 }, math.Vec3 { x: 0.62, y: 0.045, z: 0.03 }, math.Vec3 { x: 0.55, y: 0.22, z: 0.42 }]
 
-priv fn Scene.leafy(mut s: Scene, name: str, color: math.Vec3) -> Coating {
+/// A material of leaves. Needles point all ways, so what they mirror is spread out.
+priv fn Scene.leafy(mut s: Scene, name: str, color: math.Vec3, needles: bool) -> Coating {
     for i in 0..s.material_names.len() { if s.material_names[i] == name { return Coating { material: i.to_u32(), wide: 1.0 } } }
-    // Needles point all ways, so what they mirror is spread out.
-    Coating { material: s.add_material(name, Material { base: color, roughness: if name.contains("spruce") || name.contains("pine") { 0.72 } else { 0.5 }, specular: math.Vec3.new(0.0, 0.04, 0.0), flags: MATERIAL_METAL_ROUGH | MATERIAL_FOLIAGE | MATERIAL_GROWN | MATERIAL_TWO_SIDED }), wide: 1.0 }
+    Coating { material: s.add_material_like(name, Material { base: color, matter: .Leaves, roughness: if needles { 0.72 } else { 0.5 }, specular: math.Vec3.new(0.0, 0.04, 0.0), flags: MATERIAL_METAL_ROUGH | MATERIAL_FOLIAGE | MATERIAL_GROWN | MATERIAL_TWO_SIDED }, "grass"), wide: 1.0 }
 }
 
 /// The bark of a tree.
@@ -236,13 +236,13 @@ priv fn Scene.bark(mut s: Scene, b: Bark) -> Coating needs { std.sys.Fs } {
     let (file, own, color, wide) = b.look()
     let name = "bark ${color.x}"
     for i in 0..s.material_names.len() { if s.material_names[i] == name { return Coating { material: i.to_u32(), wide } } }
-    let m = Material { base: color, roughness: 0.92, specular: math.Vec3.new(0.0, 0.03, 0.0), flags: MATERIAL_METAL_ROUGH }
+    let m = Material { base: color, matter: .Trunk, roughness: 0.92, specular: math.Vec3.new(0.0, 0.03, 0.0), flags: MATERIAL_METAL_ROUGH }
     if std.sys.Fs.exists("${NATURE}/$file.dds") ?? false {
         m.base = color.div(own)
         m.base_texture = s.add_texture(TextureFile { path: "${NATURE}/$file.dds", srgb: true })
         m.normal_texture = s.add_texture(TextureFile { path: "${NATURE}/${file}_relief.dds", srgb: false })
     }
-    Coating { material: s.add_material(name, m), wide }
+    Coating { material: s.add_material_like(name, m, "wood"), wide }
 }
 
 /// Grows one form of a kind in one detail, and returns the name of its model.
@@ -250,10 +250,10 @@ priv fn Scene.grow(mut s: Scene, kind: str, form: u64, detail: u64, looks: Looks
     let name = "land $kind $form $detail ${if color is .Some(c) { "${c.x} ${c.y}" } else { "" }}"
     if s.copied.any(|m| m.name == name) { return name }
     let fine = if detail < looks.fine.len() { looks.fine[detail] } else { 0.0 }
-    let leaves = if is_rock(kind) { rock } else { s.leafy("leaves of $kind ${if color is .Some(c) && kind != "flowers" { "${c.x} ${c.y}" } else { "" }}", if kind == "flowers" { looks.leaf } else { color ?? looks.leaf }) }
+    let leaves = if is_rock(kind) { rock } else { s.leafy("leaves of $kind ${if color is .Some(c) && kind != "flowers" { "${c.x} ${c.y}" } else { "" }}", if kind == "flowers" { looks.leaf } else { color ?? looks.leaf }, kind == "pine" || kind == "spruce") }
     let petal = PETALS[form % PETALS.len()]
     if kind == "flowers" { if color is .Some(c) { petal = c } }
-    let more = if kind == "flowers" { s.leafy("petals ${petal.x} ${petal.y}", petal) } else if kind == "reeds" { s.leafy("plants, heads of reeds", math.Vec3.new(0.105, 0.052, 0.022)) } else { leaves }
+    let more = if kind == "flowers" { s.leafy("petals ${petal.x} ${petal.y}", petal, false) } else if kind == "reeds" { s.leafy("heads of reeds", math.Vec3.new(0.105, 0.052, 0.022), false) } else { leaves }
     let ages = ages_of(kind)
     let wood = if ages.len() > 0 { s.bark(looks.bark) } else { leaves }
     if ages.len() > 0 && looks.twigs != looks.bark { more = s.bark(looks.twigs) }

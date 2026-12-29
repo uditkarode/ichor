@@ -6,9 +6,6 @@ priv const COMPONENT_I8: u64 = 5120
 priv const COMPONENT_I16: u64 = 5122
 priv const COMPONENT_F32: u64 = 5126
 
-/// Files whose names and lights are made for this engine: what its tools have written, and the street that comes with it.
-fn is_ours(path: str, generator: str) -> bool { generator.starts_with("ichor ") || path.ends_with("assets/bistro/bistro.gltf") }
-
 /// The most elements that something in a file can have.
 priv const MOST_ELEMENTS: u64 = 1 << 28
 /// How far from its middle a mesh can reach, in the unit of its file.
@@ -385,7 +382,7 @@ fn Opened.plain_clips(mut o: Opened, path: str) fails { BadFile } {
 
 /// Checks a file and brings all of it into the plain form.
 fn Opened.make_plain(mut o: Opened, path: str) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
-    let ours = is_ours(path, o.g.asset.generator)
+    let ours = o.g.asset.generator.starts_with("ichor ")
     o.g.foreign = !ours
     o.check_nodes(path)?
     if o.g.scenes.len() == 0 {

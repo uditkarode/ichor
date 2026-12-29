@@ -9,19 +9,11 @@ priv const THINNEST_LANTERN: f32 = 0.08
 priv const LANTERN_GAIN: f32 = 0.18
 /// Artists make lamps that go with a picture that is exposed for all of them. What they give is raised so that spots on
 /// facades and rooms stand out against the street as in photographs.
-priv const LAMP_GAIN: f32 = 3.0
+const LAMP_GAIN: f32 = 3.0
 /// What white lamps are multiplied by to have about 3400 kelvin under the tint that all lamps get, and to leave the walls
 /// around them their color. Then the color of street lamps, of about 2900 kelvin.
 priv const BULB_COLOR: math.Vec3 = math.Vec3 { x: 0.83, y: 0.62, z: 0.41 }
 priv const LANTERN_COLOR: math.Vec3 = math.Vec3 { x: 1.41, y: 0.875, z: 0.40 }
-/// What bulbs on strings shine with: warm white, as over most streets. They are for show, and each has about a tenth of the
-/// light of a lamp in a room.
-const STRING_LIGHT: math.Vec3 = math.Vec3 { x: 0.32, y: 0.17, z: 0.065 }
-/// The frosted glass of those bulbs.
-const STRING_GLASS: math.Vec3 = math.Vec3 { x: 0.78, y: 0.74, z: 0.66 }
-
-/// What the green cross of a pharmacy shines with where its tubes are.
-const CROSS_LIGHT: math.Vec3 = math.Vec3 { x: 0.012, y: 0.30, z: 0.085 }
 
 /// The share of windows with light behind the curtains.
 priv const HOMES_LIT: f32 = 0.4
@@ -33,8 +25,8 @@ priv const ROOM_LIGHT: [math.Vec3; 3] = [
 /// Curtains closer than so many meters hang in the same window.
 priv const SAME_WINDOW: f32 = 0.6
 
-/// What to scale the light of a material by. Signs, whose light has a picture, stay as they are.
-fn lamp_gain(name: str, pictured: bool) -> f32 { if pictured && !is_lamp(name) { 1.0 } else { LAMP_GAIN } }
+/// What to scale the light of a material by. What has a picture of its light is a sign and stays as it is, unless it is said to be a lamp.
+fn lamp_gain(lamp: bool, pictured: bool) -> f32 { if pictured && !lamp { 1.0 } else { LAMP_GAIN } }
 
 /// The light of lamps, where white ones become warm.
 fn warm_light(light: math.Vec3) -> math.Vec3 {
@@ -119,7 +111,8 @@ pub fn Scene.light_lanterns(mut s: Scene) -> u64 {
         let shell = shining.lookup(i.mesh) ?? NO_TEXTURE
         if shell == NO_TEXTURE {
             let name = "${s.material_names[mesh.material.to_u64()]}_frosted"
-            let material = s.add_material(name, Material { base: math.Vec3.splat(0.6), roughness: 0.6, flags: MATERIAL_TWO_SIDED | MATERIAL_LANTERN })
+            let like = s.material_likes[mesh.material.to_u64()].clone()
+            let material = s.add_material_like(name, Material { base: math.Vec3.splat(0.6), roughness: 0.6, flags: MATERIAL_TWO_SIDED | MATERIAL_LANTERN }, like)
             shell = s.outer_shell(mesh, material)
             shining.insert(i.mesh, shell)
             // The glass keeps its color, and the light its strength.
@@ -179,7 +172,8 @@ pub fn Scene.light_spots(mut s: Scene) -> u64 {
         }
         if flux == math.Vec3.ZERO { continue }
         let name = "${s.material_names[mesh.material.to_u64()]}_lit"
-        let material = s.add_material(name, Material { base: math.Vec3.splat(0.6), roughness: 0.6, emissive: flux.scale(1.0 / s.area(i)), flags: MATERIAL_TWO_SIDED })
+        let like = s.material_likes[mesh.material.to_u64()].clone()
+        let material = s.add_material_like(name, Material { base: math.Vec3.splat(0.6), roughness: 0.6, emissive: flux.scale(1.0 / s.area(i)), flags: MATERIAL_TWO_SIDED }, like)
         s.meshes.push(Mesh { material, ..mesh })
         s.instances[n].mesh = (s.meshes.len() - 1).to_u32()
         count += 1
@@ -285,7 +279,7 @@ pub fn Scene.light_windows(mut s: Scene) -> u64 {
         let i = s.instances[n]
         let mesh = s.meshes[i.mesh.to_u64()]
         let from_ = mesh.material.to_u64()
-        if !is_curtain(s.material_names[from_]) || s.materials[from_].glows() { continue }
+        if s.materials[from_].matter != .Curtain || s.materials[from_].glows() { continue }
         let points = s.points(i)
         let pieces = s.pieces(mesh, points, 0.0)
         // The window of each piece, by the first piece in it.
@@ -322,7 +316,8 @@ pub fn Scene.light_windows(mut s: Scene) -> u64 {
                 m.emissive = m.base.mul(ROOM_LIGHT[level - 1])
                 m.emissive_texture = m.base_texture
                 m.flags |= MATERIAL_LANTERN
-                material = s.add_material("${s.material_names[from_]}_lit", m)
+                let like = s.material_likes[from_].clone()
+                material = s.add_material_like("${s.material_names[from_]}_lit", m, like)
             }
             s.meshes.push(Mesh { first_index: first.to_u32(), triangles: ((s.indices.len() - first) / 3).to_u32(), material, ..mesh })
             s.instances.push(Instance { mesh: (s.meshes.len() - 1).to_u32(), ..i })
@@ -356,7 +351,7 @@ test "the glass around a bulb shines in its place" {
 
 test "someone is home behind some of the curtains" {
     let s = Scene.new()
-    let cloth = s.add_material("curtains", Material {})
+    let cloth = s.add_material("cloth", Material { matter: .Curtain })
     let object = s.add_object("house", false)
     let first = s.vertex_count()
     let start = s.indices.len()

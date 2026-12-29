@@ -6,7 +6,9 @@
   "file": "glbs/000-063/5d55506494e5460eaadf04370e07cd5c.glb",
   "bald": [
    "Wolf_Fur"
-  ]
+  ],
+  "shoulder": 0.8,
+  "legs": 4
  },
  "dog": {
   "title": "Dog rigged",
@@ -15,24 +17,32 @@
   "file": "glbs/000-057/c421cc55801544d1b40d30478fb9d88f.glb",
   "but": [
    "idle"
-  ]
+  ],
+  "shoulder": 0.55,
+  "legs": 4
  },
  "cat": {
   "title": "cat Walk",
   "author": "erinaekasyaharani",
   "page": "https://sketchfab.com/3d-models/fc6e597a81ce4dc291dcca6a9e6888ba",
-  "file": "glbs/000-024/fc6e597a81ce4dc291dcca6a9e6888ba.glb"
+  "file": "glbs/000-024/fc6e597a81ce4dc291dcca6a9e6888ba.glb",
+  "shoulder": 0.25,
+  "legs": 4
  },
  "cow": {
   "title": "Cow+motions",
   "author": "Kapi777",
   "page": "https://sketchfab.com/3d-models/cfacf56db7934b6cb7382fd1c3e428f1",
-  "file": "glbs/000-005/cfacf56db7934b6cb7382fd1c3e428f1.glb"
+  "file": "glbs/000-005/cfacf56db7934b6cb7382fd1c3e428f1.glb",
+  "shoulder": 1.4,
+  "legs": 4
  },
  "chicken": {
   "title": "Chicken- Free",
   "author": "animated3d.us",
   "page": "https://sketchfab.com/3d-models/f0acb761248b489689ef87c726d43959",
-  "file": "glbs/000-080/f0acb761248b489689ef87c726d43959.glb"
+  "file": "glbs/000-080/f0acb761248b489689ef87c726d43959.glb",
+  "shoulder": 0.3,
+  "legs": 2
  }
 }

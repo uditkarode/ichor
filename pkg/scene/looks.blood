@@ -1,10 +1,6 @@
 /// Brings the materials of files from elsewhere to what this engine has, and hides meshes that are only there for tools and physics.
 namespace ichor.scene
 
-/// Words for glass. Blender and others have no way to say in an FBX file that light goes through something, so its name has to.
-priv const GLASSES: [str; 5] = ["glass", "lens", "lenses", "windshield", "windscreen"]
-priv fn is_glass(name: str) -> bool { words_of(name).any(|w| GLASSES.any(|x| x == w)) }
-
 /// From this share on something without a picture is there, and below it, it is glass.
 priv const THERE: f64 = 0.99
 
@@ -82,7 +78,7 @@ fn Opened.settle_alpha(mut o: Opened, mut m: GMaterial) needs { std.sys.Fs } {
             m.alpha_mode = "MASK"
             m.cutoff = 0.5
         }
-        .Shares { mean } if is_glass(m.name) => {
+        .Shares { mean } if matter_of(m) == .Glass => {
             show_nothing(mut m)
             become_glass(mut m, mean * much.to_f32())
         }

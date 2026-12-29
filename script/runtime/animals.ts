@@ -92,7 +92,7 @@ export function animalTopic(library: Library): object {
     act: `self.act(NAME, { at, seconds }) with ${Object.keys(ANIMAL_ACTS).join(", ")}, or a clip of its own. Others hear bark and howl.`,
     sit: "self.sit() without a chair. It stays there until a task needs it to stand. bark, howl and wag go on while it sits.",
     things: "pickUp, putDown and handOver use the mouth. Animals do not throw or knock.",
-    more: "ichor add character from=horse.glb game=FOLDER makes one out of a model with bones. What its clips do comes from their names and from how they move, and what it lacks is lent or made. Look at the sheet that the answer names.",
+    more: "ichor add character from=horse.glb game=FOLDER moves=animal makes one out of a model with bones. What its clips do comes from their names and from how they move, and what it lacks is lent or made. Look at the sheet that the answer names.",
     example: DOG,
   }
 }

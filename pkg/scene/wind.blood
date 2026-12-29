@@ -351,17 +351,16 @@ priv fn Scene.part(s: Scene, i: Instance) -> Part {
     let mesh = s.meshes[i.mesh.to_u64()]
     let object = s.objects[i.object.to_u64()]
     if mesh.proxy || object.moves || object.bends { return .Still }
-    let name = std.text.ascii_lower_str(s.material_names[mesh.material.to_u64()])
     let box = s.bounds(i)
-    if name.contains("beam") { return .Still }
-    if name.contains("awning") || (name.contains("fabric") && std.text.ascii_lower_str(object.name).contains("awning")) { return .Cloth }
-    // Fallen leaves lie flat on the ground.
-    if s.materials[mesh.material.to_u64()].flags & MATERIAL_FOLIAGE != 0 { return if box.max.y - box.min.y > 0.15 { .Leaves } else { .Still } }
-    if name.contains("trunk") || name.contains("bark") { return .Trunk }
-    if name.contains("branch") || name.contains("twig") { return .Twigs }
-    if name.contains("stringlight") { return .String }
-    if std.text.ascii_lower_str(object.within).contains("lantern") { return .Pendulum }
-    .Still
+    match s.materials[mesh.material.to_u64()].matter {
+        .Awning => .Cloth
+        // Fallen leaves lie flat on the ground.
+        .Leaves => if box.max.y - box.min.y > 0.15 { .Leaves } else { .Still }
+        .Trunk => .Trunk
+        .Twigs => .Twigs
+        .Bulbs => .String
+        _ => if object.swings { .Pendulum } else { .Still }
+    }
 }
 
 /// From 0 below `from_` to 1 above `to`, without a kink.
@@ -612,8 +611,8 @@ test "a string swings down the wind and keeps its ends" {
 test "a lamp on a cord hangs from its top and gives way to the wind" {
     let s = Scene.new()
     let glass = s.add_material("glass", Material { emissive: math.Vec3.ONE })
-    let object = s.add_object("Merged", false)
-    s.objects[object.to_u64()].within = "Paris_Lantern_3"
+    let object = s.add_object("lamp", false)
+    s.objects[object.to_u64()].swings = true
     let mesh = s.add_box(math.Vec3.new(0.1, 0.5, 0.1), glass)
     s.instances.push(Instance { mesh, object, to_world: math.Transform.IDENTITY })
     let w = s.find_windy()
@@ -626,8 +625,8 @@ test "a lamp on a cord hangs from its top and gives way to the wind" {
 
 test "leaves of a plant turn about where they meet its wood" {
     let s = Scene.new()
-    let bark = s.add_material("bark", Material {})
-    let leaf = s.add_material("leaves", Material { flags: MATERIAL_CUTOUT | MATERIAL_FOLIAGE })
+    let bark = s.add_material("bark", Material { matter: .Trunk })
+    let leaf = s.add_material("leaves", Material { flags: MATERIAL_CUTOUT | MATERIAL_FOLIAGE, matter: .Leaves })
     let object = s.add_object("tree", false)
     let trunk = s.add_box(math.Vec3.new(0.05, 1.0, 0.05), bark)
     let green = s.add_box(math.Vec3.new(0.2, 0.1, 0.01), leaf)

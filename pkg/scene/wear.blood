@@ -1,40 +1,64 @@
-/// What a material is by its name, for the traces of weather and use that the shaders add to it.
+/// What a material is, for the traces of weather and use that the shaders add to it, and for the wind.
 namespace ichor.scene
 
-priv fn has_word(name: str, words: [str]) -> bool {
-    let n = std.text.ascii_lower_str(name)
-    for w in words { if n.contains(w) { return true } }
-    false
+/// What a material is. Its file says it, with the word `is` in the `extras` of the material, or the game that uses the file.
+@derive(Copy, Eq, Show) pub enum Matter {
+    Plain
+    /// Leaves, grass and flowers, which pass light on and move in the wind.
+    Leaves
+    /// The wood of a tree, whose parts sway.
+    Trunk
+    Twigs
+    /// Wood without paint or varnish.
+    Wood
+    /// Painted wood.
+    Paint
+    /// Walls of stone, brick and plaster.
+    Wall
+    /// Streets and pavements.
+    Ground
+    Glass
+    /// Curtains, some of which have a lit room behind them at night.
+    Curtain
+    /// Cloth that is stretched out and moves in the wind.
+    Awning
+    /// Bulbs on a string that swings.
+    Bulbs
+    /// Lamps whose light has a picture.
+    Lamp
 }
 
-/// Names that mean leaves in the scenes that artists make.
-fn is_foliage(name: str) -> bool { has_word(name, ["leaf", "leaves", "foliage", "ivy", "grass", "flower", "plant"]) }
+const MATTERS: [(str, Matter); 12] = [
+    ("leaves", .Leaves), ("trunk", .Trunk), ("twigs", .Twigs), ("wood", .Wood), ("paint", .Paint), ("wall", .Wall), ("ground", .Ground), ("glass", .Glass), ("curtain", .Curtain), ("awning", .Awning), ("bulbs", .Bulbs), ("lamp", .Lamp),
+]
 
-/// Names that mean what streets and pavements are made of.
-fn is_ground(name: str) -> bool { has_word(name, ["cobble", "pavement", "curbstone", "ground", "asphalt", "sidewalk", "manhole"]) }
+fn Matter.read(word: str) -> Matter {
+    for m in MATTERS { if m.0 == word { return m.1 } }
+    .Plain
+}
 
-/// Names that mean walls of stone, brick and plaster.
-fn is_wall(name: str) -> bool { !is_ground(name) && has_word(name, ["concrete", "plaster", "brick", "cornice", "limestone", "stucco", "edge_decals"]) }
+/// What the file of a material, or the game, says that it is.
+priv fn matter_of(m: GMaterial) -> Matter { if m.extras is .Some(e) { Matter.read(e.is) } else { .Plain } }
 
-/// Names that mean painted wood, as on shop fronts and shutters.
-fn is_paint(name: str) -> bool { has_word(name, ["wood"]) && has_word(name, ["paint"]) }
+/// What a game says about a material of a model file, by its name in the file: what it is, as `Matter.read` takes it, and what it
+/// sounds like.
+@derive(std.Json) pub struct Said { pub name: str, pub is: str = "", pub like: str = "" }
 
-/// Names that mean wood as it grows or is cut.
-fn is_bare_wood(name: str) -> bool { has_word(name, ["wood", "bark", "branch", "trunk", "twig"]) && !has_word(name, ["paint", "polish", "blue", "varnish"]) }
-
-/// Names that mean wood under varnish.
-fn is_varnished(name: str) -> bool { has_word(name, ["wood_polished", "wood_brown", "bistro_main_door", "_doors"]) }
-
-/// Names that mean bulbs on strings.
-fn is_string_light(name: str) -> bool { has_word(name, ["stringlight"]) }
-
-/// Names that mean the green crosses of pharmacies.
-fn is_cross(name: str) -> bool { has_word(name, ["pharmacy_cross"]) }
-
-/// Names that mean lamps.
-fn is_lamp(name: str) -> bool { has_word(name, ["lamp", "lantern", "light", "bulb"]) }
-
-fn is_curtain(name: str) -> bool { has_word(name, ["curtain"]) }
+/// Writes into the materials of a file what a game says about them.
+priv fn hear(mut g: GFile, path: str, said: [Said]) fails { BadFile } {
+    for x in said {
+        let found = false
+        for m in mut g.materials {
+            if m.name != x.name { continue }
+            found = true
+            let e = m.extras.clone() ?? GMaterialExtras { gloss: .None, strands: .None }
+            if x.is != "" { e.is = x.is.clone() }
+            if x.like != "" { e.like = x.like.clone() }
+            m.extras = .Some(e)
+        }
+        if !found { fail BadFile { path: path.clone(), why: "it has no material \"${x.name}\". It has ${std.text.join(["\"${m.name}\"" for m in g.materials], ", ")}" } }
+    }
+}
 
 /// Gray stone and plaster in the color of the limestone that Paris is built of. Photographs of it have about 1.2 times as
 /// much red as blue. What has a color of its own keeps it.
@@ -52,12 +76,4 @@ test "stone is warm and paint keeps its color" {
     assert gray.x > gray.y && gray.y > gray.z && gray.y > 0.5
     let yellow = math.Vec3.new(0.9, 0.69, 0.27)
     assert warm_stone(yellow) == yellow
-}
-
-test "names say what a material is" {
-    assert is_wall("LMBR_0000015_concrete_smooth_03") && !is_wall("LMBR_0000163_Cobblestone_02_Wet")
-    assert is_ground("LMBR_0000161_Pavement_Brick_01") && !is_wall("LMBR_0000161_Pavement_Brick_01")
-    assert is_paint("LMBR_000001a_wood_painted_green_01") && !is_bare_wood("LMBR_000001a_wood_painted_green_01")
-    assert is_bare_wood("LMBR_0000126_Wood_01") && !is_paint("LMBR_0000126_Wood_01")
-    assert is_foliage("LMBR_00000aa_Leaves") && !is_foliage("LMBR_00000a9_Bark")
 }

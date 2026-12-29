@@ -234,12 +234,10 @@ test "the loudness of a full tone is that of the standard" {
     assert (loudness(samples) + 3.01).abs() < 0.05
 }
 
-test "names of materials say what they are" {
-    assert Stuff.of_name("LMBR_0000001_Glass_Dirty_01") == .Some(.Glass)
-    assert Stuff.of_name("roofing_metal_01") == .Some(.Metal)
-    assert Stuff.of_name("Paris_Curbstones_01") == .Some(.Stone)
-    assert Stuff.of_name("Paris_courtain_01a") == .Some(.Cloth)
-    assert Stuff.of_name("LMBR_0000002_Mesh") is .None
+test "a stuff has a word and a number" {
+    let words: [str; 11] = ["stone", "plaster", "brick", "wood", "glass", "metal", "fabric", "grass", "plastic", "ceramic", "rubber"]
+    for i in 0..STUFFS.len() { assert Stuff.read(words[i]) == .Some(STUFFS[i]) }
+    assert Stuff.read("glass door") is .None
     assert Stuff.Wood.word() == "wood"
     assert Stuff.from_index(Stuff.Plants.index().to_u64()) == .Plants
 }

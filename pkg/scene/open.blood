@@ -82,8 +82,8 @@ priv fn without_extras(v: std.json.Value) -> str {
     }
 }
 
-/// Opens a `.gltf` or `.glb` file.
-priv fn open_file(path: str) -> Opened needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+/// Opens a `.gltf` or `.glb` file. `said` is what a game says about its materials.
+priv fn open_file(path: str, said: [Said]) -> Opened needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let dir = std.path.parent(path) ?? "."
     let all = std.sys.Fs.read(path)?
     // A `.glb` file has the text and one buffer behind each other, each with its length and its kind before it.
@@ -93,6 +93,7 @@ priv fn open_file(path: str) -> Opened needs { std.sys.Fs } fails { std.sys.IoEr
     if end > all.len() { fail BadFile { path: path.clone(), why: "it ends too early" } }
     let g = parsed(path, all[if packed { 20u64 } else { 0 }..end])?
     if unread_in(g.required) is .Some(why) { fail BadFile { path: path.clone(), why } }
+    hear(mut g, path, said)?
     let within = packed && end + 8 <= all.len() && std.bytes.load_u32_le(all, end + 4) == BINARY
     let files: Vec<std.bytes.Bytes> = []
     for b in g.buffers {
@@ -138,7 +139,7 @@ priv fn read_beside(path: str, file: str) -> Vec<u8> needs { std.sys.Fs } fails 
 }
 
 /// Opens a model file of any kind that can be read.
-priv fn open_model(path: str) -> Opened needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } { if has_ending(path, ".fbx") { open_fbx(path)? } else { open_file(path)? } }
+priv fn open_model(path: str, said: [Said]) -> Opened needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } { if has_ending(path, ".fbx") { open_fbx(path, said)? } else { open_file(path, said)? } }
 
 @derive(std.Json) priv struct GBuffers { buffers: Vec<GBuffer> = [] }
 

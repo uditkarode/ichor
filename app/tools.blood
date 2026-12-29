@@ -118,7 +118,8 @@ priv fn game_tools() -> Vec<mcp.Tool> fails { mcp.Error } {
         if t.0 == "add_character" {
             c.args.push(Arg { name: "name", kind: .Text, what: "what characters call it" })
             c.args.push(Arg { name: "height", kind: .Number, what: "in meters" })
-            c.args.push(Arg { name: "moves", kind: .Text, what: "man or woman, whose clips it plays" })
+            c.args.push(Arg { name: "moves", kind: .Text, what: "man, woman or animal: whose movements it gets", needed: true })
+            c.args.push(Arg { name: "legs", kind: .Number, what: "how many legs an animal has, when they are not found right" })
         }
         out.push(mcp.Tool.new(c.name.clone(), c.what.clone(), mcp.Schema.parse(schema_of(c))?))
     }

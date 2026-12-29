@@ -459,9 +459,10 @@ class Alley:
         else:
             rough |= {"baseColorFactor": [0.05, 0.05, 0.05, 1], "roughnessFactor": 0.8}
         out["doubleSided"] = foliage or "wire" in name or m.name in PANES or not m.use_backface_culling
-        # The engine goes by words in the names of materials, such as those of leaves and lamps. Here only these are meant.
         kind = "leaves" if foliage else "bulb" if m.name in BULBS else "part"
         out["name"] = f"alley_{kind}_{len(self.g.g['materials'])}"
+        if foliage:
+            out["extras"] = {"is": "leaves", "like": "grass"}
         self.g.g["materials"].append(out)
         self.materials[m.name] = (len(self.g.g["materials"]) - 1, way)
         return self.materials[m.name]

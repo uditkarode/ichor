@@ -22,25 +22,24 @@ def without(model, names):
     return model
 
 
-def make(model, to, name, words, height=None, lends=True, but=(), sheet=None):
-    """Writes the figure into the folder `to`. Returns what there is to tell about it."""
-    own = creature.Creature(model, height, words)
+def make(model, to, name, height=None, shoulder=None, legs=0, lends=True, but=(), sheet=None):
+    """Writes the figure into the folder `to`. Returns what there is to tell about it. `legs` is how many it has, or 0 for as many as are found."""
+    own = creature.Creature(model, height, shoulder, legs)
     if not own.legs and not own.clips:
-        raise Refused(f"the model in {model.path.name} is no person, and it has neither feet on the ground nor clips, so nothing tells how it moves")
-    kind = creature.kind_of(words)
-    if kind and len(own.legs) != creature.legs_of(words):
-        raise Refused(f"the model in {model.path.name} should be a {kind}, but {len(own.legs)} feet were found that touch the ground. All feet have to stand on it in one of its clips or in the pose of the file, and nothing else may be in the file")
+        raise Refused(f"the model in {model.path.name} has neither feet on the ground nor clips, so nothing tells how it moves")
+    if legs and len(own.legs) != legs:
+        raise Refused(f"the model in {model.path.name} should have {legs} legs, but {len(own.legs)} feet were found that touch the ground. All feet have to stand on it in one of its clips or in the pose of the file, and nothing else may be in the file")
     told = {"matched": [], "guessed": [], "missing": []}
     had = [m.label for m in own.clips if m.role not in but]
     lent = []
     if lends and len(own.legs) == 4 and LENDER.exists():
-        lender = creature.Creature(figure_read.read(LENDER, LENDER.parent), None, "wolf")
+        lender = creature.Creature(figure_read.read(LENDER, LENDER.parent), legs=4)
         if own.shoulder > 0.95:
             # Cattle and horses do not sit down as dogs do.
             lender.clips = [m for m in lender.clips if m.role != "sit"]
         lent = creature_borrow.lend(own, lender, but)
     made = creature_gait.complete(own)
-    fitted, counts = creature_write.write(own, to, name, words.split()[0], False)
+    fitted, counts = creature_write.write(own, to, name, name, False)
     if sheet:
         creature_write.sheet(own, fitted, sheet)
     told["matched"].append(f"its body: {len(own.legs)} legs, {len(own.neck)} bones of the neck, {len(own.tail)} of the tail{', a jaw' if own.jaw >= 0 else ''}{', wings' if len(own.wings) > 1 else ''}. The head was found {own.how_head}")

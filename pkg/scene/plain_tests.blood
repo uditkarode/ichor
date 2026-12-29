@@ -81,17 +81,20 @@ test "what a file depends on is read or refused by its name" { provide { std.sys
     assert why_not("\"byteLength\":48}", "\"byteLength\":48,\"byteStride\":9000}")?.contains("not all there")
 } }
 
-test "names say how things look only in files that the engine's tools make" { provide { std.sys.MemFs, Fbx } {
+test "what a material is comes from the file or the game, and its name says nothing" { provide { std.sys.MemFs, Fbx } {
     let bright = "\"materials\":[{\"name\":\"brick_wall\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.2,0.2,0.2,1],\"roughnessFactor\":0.3},\"emissiveFactor\":[1,1,1],"
     let s = square_with("\"materials\":[{", bright)?
     let m = s.materials[0]
-    assert m.flags & MATERIAL_WALL == 0 && m.base == math.Vec3.splat(0.2) && m.roughness == 0.3
+    assert m.flags & MATERIAL_WALL == 0 && m.base == math.Vec3.splat(0.2) && m.roughness == 0.3 && s.material_likes[0] == ""
     // All lamps get their tint later, and white light stays white with it.
     let light = m.emissive.mul(LAMP_TINT)
     assert (light.x - light.z).abs() < 0.001
-    write_square(("\"materials\":[{", bright.clone()))?
-    std.sys.Fs.write("a.gltf", std.bytes.of_str(std.sys.Fs.read_text("a.gltf")?.replace("{\"buffers\"", "{\"asset\":{\"generator\":\"ichor street\"},\"buffers\"")))?
-    assert load_model("a.gltf")?.materials[0].flags & MATERIAL_WALL != 0
+    let told = load_model_as("a.gltf", [Said { name: "brick_wall", is: "wall", like: "brick" }])?
+    assert told.materials[0].flags & MATERIAL_WALL != 0 && told.material_likes[0] == "brick"
+    let why = try { let _ = load_model_as("a.gltf", [Said { name: "brick", is: "wall" }])?; "" } catch { BadFile { why, .. } => why, _ => ? }
+    assert why.contains("no material \"brick\"") && why.contains("\"brick_wall\"")
+    let own = square_with("\"materials\":[{", "\"materials\":[{\"extras\":{\"is\":\"ground\",\"like\":\"stone\"},")?
+    assert own.materials[0].flags & MATERIAL_GROUND != 0 && own.material_likes[0] == "stone"
 } }
 
 test "a bone has the size of what is above it" {

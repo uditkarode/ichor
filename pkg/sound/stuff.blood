@@ -5,23 +5,22 @@ namespace ichor.sound
 
 pub const STUFFS: [Stuff; 11] = [.Stone, .Plaster, .Brick, .Wood, .Glass, .Metal, .Cloth, .Plants, .Plastic, .Ceramic, .Rubber]
 
-/// Words in names of materials. The first one that is found counts, so words that say more go first.
-priv const WORDS: [(str, Stuff); 58] = [
-    ("curtain", .Cloth), ("courtain", .Cloth), ("fabric", .Cloth), ("scarf", .Cloth), ("doormat", .Cloth), ("table_cloth", .Wood), ("cloth", .Cloth), ("ties_shop", .Cloth),
-    ("roofing_metal", .Metal), ("roofing", .Stone), ("napkin", .Metal), ("tire", .Rubber), ("rubber", .Rubber), ("glass", .Glass), ("bottle", .Glass),
-    ("bulb", .Glass), ("window", .Glass), ("wiindow", .Glass), ("headlight", .Glass), ("vespa", .Metal), ("metal", .Metal), ("bronze", .Metal), ("chrome", .Metal), ("manhole", .Metal),
-    ("streetpivot", .Metal), ("wheel_rim", .Metal), ("electricbox", .Metal), ("chain", .Metal), ("lantern", .Metal), ("trashcan", .Metal), ("steel", .Metal), ("grid", .Metal),
-    ("beer_tap", .Metal), ("leaf", .Plants), ("leaves", .Plants), ("flower", .Plants), ("foliage", .Plants), ("plants", .Plants), ("branches", .Plants), ("grass", .Plants),
-    ("bark", .Wood), ("trunk", .Wood), ("wood", .Wood), ("door", .Wood), ("crate", .Wood), ("beam", .Wood), ("book", .Wood), ("menusign", .Wood), ("label", .Wood),
-    ("plaster", .Plaster), ("ceiling", .Plaster), ("room_interior", .Plaster), ("brick", .Brick), ("plastic", .Plastic), ("ball", .Rubber), ("ceramic", .Ceramic), ("tile", .Ceramic),
-    ("stone", .Stone),
-]
-
-/// Guesses from the name of a material, if it says something.
-pub fn Stuff.of_name(name: str) -> Option<Stuff> {
-    let n = std.text.ascii_lower_str(name)
-    for w in WORDS { if n.contains(w.0) { return .Some(w.1) } }
-    .None
+/// The stuff of a word that a file or a game has for it, such as `wood`.
+pub fn Stuff.read(word: str) -> Option<Stuff> {
+    match word {
+        "stone" => .Some(.Stone)
+        "plaster" => .Some(.Plaster)
+        "brick" => .Some(.Brick)
+        "wood" => .Some(.Wood)
+        "glass" => .Some(.Glass)
+        "metal" => .Some(.Metal)
+        "fabric" => .Some(.Cloth)
+        "grass" => .Some(.Plants)
+        "plastic" => .Some(.Plastic)
+        "ceramic" => .Some(.Ceramic)
+        "rubber" => .Some(.Rubber)
+        _ => .None
+    }
 }
 
 /// As one says it, for people.

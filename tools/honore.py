@@ -18,6 +18,7 @@ import sys
 import numpy as np
 
 import chairs
+import facts
 import glassware
 import honore_night
 import honore_people
@@ -1031,6 +1032,7 @@ class Scene:
         OUT.mkdir(parents=True, exist_ok=True)
         extras = {"settings": [{"name": k, "value": v} for k, v in SETTINGS.items()]}
         self.g.g["scenes"], self.g.g["scene"] = [{"nodes": list(range(len(self.g.g["nodes"]))), "extras": extras}], 0
+        facts.tell(self.g.g, "cafe")
         self.g.save(OUT / "honore.gltf")
         print(f"{len(self.g.data) / 1e6:.0f} MB")
 

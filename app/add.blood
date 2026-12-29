@@ -8,8 +8,8 @@ priv struct Addition { what: str, tool: str, options: Vec<(str, str)>, example: 
 priv fn additions() -> Vec<Addition> {
     [
         Addition {
-            what: "character", tool: "tools/add_character.py", example: "ichor add character from=downloads/thief.glb game=games/heist name=thief height=1.75"
-            options: [("from", "--from"), ("game", "--game"), ("name", "--name"), ("height", "--height"), ("moves", "--moves")]
+            what: "character", tool: "tools/add_character.py", example: "ichor add character from=downloads/thief.glb game=games/heist moves=man name=thief height=1.75"
+            options: [("from", "--from"), ("game", "--game"), ("name", "--name"), ("height", "--height"), ("moves", "--moves"), ("legs", "--legs")]
         }
         Addition {
             what: "clip", tool: "tools/add_clip.py", example: "ichor add clip from=downloads/salute.fbx game=games/heist name=salute"
@@ -17,6 +17,8 @@ priv fn additions() -> Vec<Addition> {
         }
     ]
 }
+/// Whose movements a character can get.
+priv const MOVES: [str; 3] = ["man", "woman", "animal"]
 /// The first time, uv fetches what the tool needs.
 priv const LONGEST_ADD_NS: u64 = 1_200_000_000_000
 const GET_UV: str = "uv is missing, which runs the tool for this. On macOS and Linux get it with: curl -LsSf https://astral.sh/uv/install.sh | sh, or with: brew install uv. On Windows with: winget install astral-sh.uv. Then run this again"
@@ -57,6 +59,7 @@ priv fn arguments_of(args: [str]) -> Result<Vec<str>, str> {
         if out.len() == before { return .Err { error: not_added("\"$a\" is no option of add $what", ["${o.0}=" for o in k.options], k.example) } }
     }
     for need in ["from", "game"] { if option(args, need) is .None { return .Err { error: not_added("add $what needs $need=", ["${o.0}=" for o in k.options], k.example) } } }
+    if what == "character" && !MOVES.any(|m| option(args, "moves") == .Some(m.clone())) { return .Err { error: not_added("add character has to be told whose movements it gets, with moves=", MOVES, k.example) } }
     .Ok { value: out }
 }
 
@@ -89,7 +92,8 @@ test "add says what it takes" {
     assert why([]).contains("\"valid\":[\"character\",\"clip\"]")
     assert why(["character", "from=a.glb"]).contains("needs game=")
     assert why(["character", "from=a.glb", "size=2"]).contains("\\\"size=2\\\" is no option")
-    assert why(["character", "from=a.glb", "game=g"]) == ""
+    assert why(["character", "from=a.glb", "game=g"]).contains("\"valid\":[\"man\",\"woman\",\"animal\"]") && is_refusal(why(["character", "from=a.glb", "game=g", "moves=queen"]))
+    assert why(["character", "from=a.glb", "game=g", "moves=woman"]) == ""
     assert why(["character", "thief.glb", "game=g"]).contains("\\\"thief.glb\\\" is no option")
     assert why(["clip", "from=a.fbx"]).contains("add clip needs game=")
     assert why(["clip", "from=a.fbx", "game=g", "height=2"]).contains("\\\"height=2\\\" is no option of add clip")
@@ -97,8 +101,8 @@ test "add says what it takes" {
 }
 
 test "values of add keep what is behind the first equals sign" {
-    let .Ok { value } = arguments_of(["engine=x", "character", "from=a=b.glb", "game=-g"]) else { std.test.fail_msg("refused"); return }
-    assert value == ["tools/add_character.py", "--from=a=b.glb", "--game=-g"]
+    let .Ok { value } = arguments_of(["engine=x", "character", "from=a=b.glb", "game=-g", "moves=man"]) else { std.test.fail_msg("refused"); return }
+    assert value == ["tools/add_character.py", "--from=a=b.glb", "--game=-g", "--moves=man"]
     let .Ok { value: clip } = arguments_of(["clip", "from=a.fbx", "game=g", "clip=Armature|wave", "begin=0.5", "loop=yes"]) else { std.test.fail_msg("refused"); return }
     assert clip == ["tools/add_clip.py", "--from=a.fbx", "--game=g", "--clip=Armature|wave", "--begin=0.5", "--loop=yes"]
 }

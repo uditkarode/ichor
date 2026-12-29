@@ -174,8 +174,8 @@ pub fn Scene.add_figure(mut s: Scene, rig: u32, name: str, dye: Option<Dye>) -> 
             if dyed.lookup(material) is .None {
                 let own = s.materials[material.to_u64()]
                 own.dye = if hair { Dye { color: d.hair } } else { d }
-                let own_name = s.material_names[material.to_u64()].clone()
-                dyed.insert(material, s.add_material(own_name, own))
+                let (own_name, like) = (s.material_names[material.to_u64()].clone(), s.material_likes[material.to_u64()].clone())
+                dyed.insert(material, s.add_material_like(own_name, own, like))
             }
             material = dyed.lookup(material) ?? material
         }

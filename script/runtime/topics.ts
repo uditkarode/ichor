@@ -434,7 +434,7 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
     figures: Object.fromEntries(library.figures.filter(f => !SEATED.includes(f)).map(f => [f, LOOKS[f] ?? (library.animals[f] ? "an animal" : "a figure of this game")])),
     only_for_sitting: library.figures.filter(f => SEATED.includes(f)).join(", ") || undefined,
     animals: Object.keys(library.animals).length ? "ichor help animals tells about these" : undefined,
-    more: "ichor add character from=FILE makes one out of a model of a person or an animal",
+    more: "ichor add character from=FILE game=FOLDER moves=man makes one out of a model of a person. moves= can also be woman or animal",
   }
   if (/^(aim|aiming|aims?_?at|reload(ing|s)?|rifles?|pistols?)$/.test(w)) return {
     ok: true, about: "Whoever has a thing with `aim: true` in its kind in their hand aims with it: the player at the middle of the picture, and a character from self.aimAt(who) until self.aimAt(null). Body, arms and hands do it by themselves, also while they walk and sneak.",

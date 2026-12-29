@@ -241,7 +241,7 @@ The agent uses these commands. Each one prints one line of JSON.
 | `ichor run 'CODE' game=FOLDER` | Runs some code in the game and prints the result |
 | `ichor find "bread oven"` | Lists models and materials that fit the words, and changes nothing |
 | `ichor make "old leather armchair" game=FOLDER` | Finds a model or a material and adds it to the game. It looks in the game, in Ichor's own models, and on [Poly Haven](https://polyhaven.com) |
-| `ichor add character from=FILE game=FOLDER` | Adds a person or an animal from a model file, like FBX, VRM or glTF |
+| `ichor add character from=FILE game=FOLDER moves=man` | Adds a person or an animal from a model file, like FBX, VRM or glTF. `moves` is `man`, `woman` or `animal` |
 | `ichor done "WHAT CHANGED" game=FOLDER` | Runs all tests and writes the change down |
 | `ichor play game=FOLDER` | Opens the game in a window |
 | `ichor serve game=FOLDER` | Runs the game without a window, so that the agent can control it with `ichor do` |
@@ -263,6 +263,7 @@ If a model comes in more than one of these formats, `.glb` is the best one, beca
 
 - **Size:** Ichor reads it from the file. To change the size, or which way the model faces, make a file for it in `assets`. `ichor help model` shows how.
 - **Textures:** they can be PNG, JPEG, TGA, WebP, BMP, TIFF, PSD, EXR or DDS files. Many FBX files name only some of their textures. Ichor finds the others by their names, like `Chair_Normal.png` or `Chair_ORM.png` next to `Chair_BaseColor.png`. If a color texture of an FBX file is missing, `ichor try` tells you which one.
+- **Materials:** many FBX files do not say which materials are leaves or glass. Without that, leaves have no holes, and you cannot see through the glass. You can say it with `materials` in a file for the model in `assets`. `ichor help FileMaterials` shows how. In a `.glb` file it can also be in the `extras` of a material: `"is": "leaves"` and `"like": "grass"`.
 - **Movement:** parts that move in the file can move in the game, like the sails of a windmill. Look for `play` in `ichor help pose`.
 - **People and animals:** `ichor add character` makes a character out of a file, and `ichor add clip` adds a movement.
 

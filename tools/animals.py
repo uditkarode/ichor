@@ -22,7 +22,7 @@ import figure_read
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FROM = "https://huggingface.co/datasets/allenai/objaverse/resolve/main/"
-# The wolf is first, because it lends its clips to the others. `but` are clips of the model that are left out, and `bald` materials.
+# The wolf is first, because it lends its clips to the others. `shoulder` is how high its shoulders are in meters. `but` are clips of the model that are left out, and `bald` materials.
 ANIMALS = json.loads((ROOT / "tools/animals.json").read_text())
 
 
@@ -38,7 +38,7 @@ def main():
             model.title, model.author, model.license = a["title"], a["author"], "CC BY 4.0"
             sheet = ROOT / "out" / f"{name}.png"
             sheet.parent.mkdir(exist_ok=True)
-            told = creature_add.make(model, scratch / "made", name, name, lends=name != "wolf", but=tuple(a.get("but", ())), sheet=sheet)
+            told = creature_add.make(model, scratch / "made", name, shoulder=a["shoulder"], legs=a["legs"], lends=name != "wolf", but=tuple(a.get("but", ())), sheet=sheet)
             (scratch / "made/recipe.json").write_text(creature_add.recipe(model, a["page"], told))
             to = ROOT / "assets/animals" / name
             shutil.rmtree(to, ignore_errors=True)

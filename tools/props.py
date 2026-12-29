@@ -31,6 +31,7 @@ from scipy import ndimage, stats
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
+import facts  # noqa: E402
 import glassware  # noqa: E402
 from pack import Gltf, put, tangents, to_dds  # noqa: E402
 
@@ -362,6 +363,7 @@ def write(name, parts, most, triangles, most_off, centered=True):
             "material": i,
         })
     g.g["nodes"], g.g["scenes"], g.g["scene"] = [{"name": name, "mesh": 0}], [{"nodes": [0]}], 0
+    facts.tell(g.g, "props")
     g.save(to / f"{name}.gltf")
     lo, hi = bounds(parts)
     return hi - lo, sum(len(p.tris) for p in parts)

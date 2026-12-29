@@ -48,7 +48,7 @@ const USAGE: str = """
         refuses a game with mistakes, unless anyway=1 is there. Only what the game uses goes inside, and the answer tells what
         takes up the room. TECHNICAL.md tells what for=windows and for=linux need. DLSS and DLSS 5 go inside when they have been
         fetched, and NVIDIA has rules for that, which the answer tells. dlss=0 leaves them out.
-    ichor add character from=FILE_OR_FOLDER_OR_ZIP game=FOLDER [name=NAME] [height=METERS] [moves=man|woman]
+    ichor add character from=FILE_OR_FOLDER_OR_ZIP game=FOLDER moves=man|woman|animal [name=NAME] [height=METERS] [legs=NUMBER]
         Makes a figure for a game out of a model of a person: glTF, GLB, VRM, FBX, OBJ or USD, with or without bones. All
         clips of the library then fit it. The answer tells what was guessed, and has a picture of the figure in poses.
     ichor add clip from=FILE game=FOLDER [name=NAME] [clip=CLIP] [begin=SECONDS] [end=SECONDS] [loop=yes|no]
@@ -249,7 +249,7 @@ priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.S
             }
             _ => ?
         }
-    } else { open_session(dev, scene, list, option(args, "loose") ?? LOOSE, people.to_u64(), move settings)? }
+    } else { open_session(dev, scene, list, option(args, "loose") ?? "", people.to_u64(), move settings)? }
     s.folder = std.path.resolve(".")?
     let between = number("between", option(args, "between") ?? "0")?
     s.need_between(between)?
@@ -297,16 +297,15 @@ const PLAYED: f64 = 15.0
 /// Pixels of a screen with 2560x1440.
 const PIXELS_1440: u64 = 3_686_400
 
-/// What can move in the Bistro: chairs, tables, signs, trash cans and the scooter, by the names of objects and materials.
-const LOOSE: str = "_Mesh,_mesh,_Paris_Table_cloth_01,_vespa,TrashCan"
+/// How large something in a scene can be, in meters, that `ichor open` lets people push.
 const LARGEST_LOOSE: f32 = 2.6
 const PROPS: u64 = 24
 
 /// Props to throw, each a number of times.
 priv fn add_props(mut s: ichor.scene.Scene) -> Vec<(str, u64, ichor.motion.PropShape)> {
-    let ball = s.add_material("ball", ichor.scene.Material { base: math.Vec3.new(0.75, 0.05, 0.03), roughness: 0.25 })
-    let steel = s.add_material("steel", ichor.scene.Material { base: math.Vec3.ZERO, specular: math.Vec3.new(0.78, 0.77, 0.75), roughness: 0.08 })
-    let wood = s.add_material("crate", ichor.scene.Material { base: math.Vec3.new(0.42, 0.25, 0.12), roughness: 0.65 })
+    let ball = s.add_material_like("ball", ichor.scene.Material { base: math.Vec3.new(0.75, 0.05, 0.03), roughness: 0.25 }, "rubber")
+    let steel = s.add_material_like("steel", ichor.scene.Material { base: math.Vec3.ZERO, specular: math.Vec3.new(0.78, 0.77, 0.75), roughness: 0.08 }, "metal")
+    let wood = s.add_material_like("crate", ichor.scene.Material { base: math.Vec3.new(0.42, 0.25, 0.12), roughness: 0.65 }, "wood")
     let half = math.Vec3.new(0.3, 0.25, 0.25)
     let kinds: [(str, u32, ichor.motion.PropShape); 3] = [
         ("ball", s.add_ball(0.16, ball), .Ball { radius: 0.16 }), ("steel", s.add_ball(0.3, steel), .Ball { radius: 0.3 }), ("crate", s.add_box(half, wood), .Box { half }),
@@ -329,7 +328,7 @@ priv fn open_session(dev: ichor.gpu.Device, scene: str, list: str, loose: str, c
     let _ = s.light_spots()
     let _ = s.light_windows()
     let _ = s.add_props(list, "assets/props")?
-    let _ = s.loosen([x.clone() for x in loose.split(",")], LARGEST_LOOSE)
+    let _ = s.loosen([x.clone() for x in loose.split(",") if x != ""], LARGEST_LOOSE)
     let chairs = ichor.people.find_seats(s)
     let people = load_people(mut s, ["assets/people", std.path.join(std.path.parent(scene) ?? ".", "people")], count, chairs, [])?
     let props = add_props(mut s)

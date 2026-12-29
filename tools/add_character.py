@@ -7,7 +7,7 @@
 # ///
 """Makes a figure for a game out of a model of a person or an animal from anywhere, as `ichor add character` does.
 
-Run it with: uv run tools/add_character.py --from FILE_OR_FOLDER_OR_ZIP --game GAME [--name NAME] [--height METERS] [--moves man|woman]
+Run it with: uv run tools/add_character.py --from FILE_OR_FOLDER_OR_ZIP --game GAME --moves man|woman|animal [--name NAME] [--height METERS] [--legs NUMBER]
 It writes GAME/assets/figures/NAME with NAME.gltf, its textures and recipe.json, and a sheet of poses to GAME/out/NAME.png. What
 it prints is JSON.
 """
@@ -21,7 +21,6 @@ import tempfile
 
 import numpy as np
 
-import creature
 import creature_add
 import figure_bones
 import figure_face
@@ -35,7 +34,7 @@ from figure_read import Refused
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PEOPLE = ROOT / "assets/people"
 LIBRARIES = (PEOPLE, ROOT / "assets/honore/people", ROOT / "assets/animals")
-EXAMPLE = "ichor add character from=downloads/thief.glb game=games/heist name=thief height=1.75"
+EXAMPLE = "ichor add character from=downloads/thief.glb game=games/heist moves=man name=thief height=1.75"
 # What may be up in a file, the likeliest first.
 UPS = [np.array(x, float) for x in ((0, 1, 0), (0, 0, 1), (0, 0, -1), (0, -1, 0), (1, 0, 0), (-1, 0, 0))]
 # Names of files that say nothing about the character.
@@ -71,8 +70,7 @@ def fit(model, body, height, moves):
         rig = figure_shape.rig_for(model, body, UPS)
     ways, _ = figure_fit.upright(rig, body)
     figure_fit.set_up(body, rig, ways, height)
-    like, why = (moves, "") if moves else figure_fit.gender_of(model, rig)
-    std = figure_fit.Standard(PEOPLE, like)
+    std = figure_fit.Standard(PEOPLE, moves)
     at, made = figure_fit.places(body, rig, std)
     turned = figure_fit.turns(at, std, rig)
     shaped = rig.how == "by its shape"
@@ -96,15 +94,8 @@ def fit(model, body, height, moves):
         told["matched"].append(f"bones that people of the library lack, with their nearest one: {'; '.join(shown[:6])}{f' and {len(shown) - 6} more' if len(shown) > 6 else ''}")
     if not fingers:
         told["missing"].append("bones of the fingers, so its hands keep the shape that they have")
-    tell_moves(told, like, why, moves)
     tell_face(told, face)
     return fitted, told
-
-
-def tell_moves(told, like, why, asked):
-    other = "woman" if like == "man" else "man"
-    if not asked:
-        told["guessed"].append(f"it moves like a {like}{', ' + why if why else ''}. Give moves={other} for the other clips")
 
 
 def tell_face(told, face):
@@ -144,14 +135,14 @@ def add(args):
         body = figure_fit.joined(model)
         away = figure_fit.left_out(model, body)
         boned = any(p.joints is not None for p in model.parts)
-        if boned and not args.moves and creature.kind_of(f"{name} {source.stem} {model.title}"):
-            return add_creature(args, game, scratch / "made", model, source, name, None)
+        if args.moves == "animal":
+            if not boned:
+                raise Refused(f"the model in {path.name} has no bones, and an animal needs them to move", (), EXAMPLE)
+            return add_creature(args, game, scratch / "made", model, source, name)
         try:
             fitted, told = fit(model, body, args.height, args.moves)
-        except Refused as no_person:
-            if not boned or args.moves:
-                raise
-            return add_creature(args, game, scratch / "made", model, source, name, no_person)
+        except Refused as e:
+            raise Refused(f"{e.why}. If it is an animal, give moves=animal", e.valid, e.example) if boned else e
         fitted.settle(figure_sheet.Clip(fitted.std, "idle_neutral_01"))
         made = scratch / "made"
         counts, groups, tone = figure_look.write(fitted, made, name)
@@ -180,16 +171,11 @@ def add(args):
     return answer | {"sheet": str(sheet), "use": f'figure: "{name}"'}
 
 
-def add_creature(args, game, made, model, source, name, no_person):
-    """Makes the figure of a model with bones that are not those of a person. `no_person` says why, when its name does not."""
+def add_creature(args, game, made, model, source, name):
+    """Makes the figure of an animal."""
     sheet = game / "out" / f"{name}.png"
     sheet.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        told = creature_add.make(model, made, name, f"{name} {source.stem} {model.title}", args.height, sheet=sheet)
-    except Refused as no_creature:
-        if no_person is None:
-            raise
-        raise Refused(f"{no_person.why}. As an animal it does not work either: {no_creature.why}", no_person.valid, EXAMPLE) from no_creature
+    told = creature_add.make(model, made, name, args.height, legs=args.legs, sheet=sheet)
     (made / "recipe.json").write_text(creature_add.recipe(model, source.name, told))
     to = game / "assets/figures" / name
     if to.exists():
@@ -208,7 +194,8 @@ def main():
     p.add_argument("--game", required=True)
     p.add_argument("--name", default="")
     p.add_argument("--height", type=float)
-    p.add_argument("--moves", choices=figure_fit.FIGURES)
+    p.add_argument("--moves", choices=(*figure_fit.FIGURES, "animal"), required=True)
+    p.add_argument("--legs", type=int, default=0)
     try:
         answer = add(p.parse_args())
     except Refused as e:

@@ -1,4 +1,5 @@
 /** What the scripts hand to the engine when a place is loaded, as JSON. The engine's side is app/game. */
+import type { FileMaterials } from "./defs.js"
 import type { Block, Q4, V3 } from "./host.js"
 
 /** What the place stands on. It comes first, and all questions in host.ts are about the world with it in place. */
@@ -7,6 +8,8 @@ export interface Base {
   scene: string | null
   /** Whether that file is in assets/ of the game. */
   own: boolean
+  /** What the game says about the materials of that file. */
+  said: SaidMade[]
   look: object
   /** Where the player begins. The walkable ground is found from here. */
   start: V3
@@ -51,6 +54,10 @@ export interface LandMade {
 export interface LandShapeMade { name: string; is: string; line: number[]; wide: number; high: number; soft: number; height: number | null; of: string; side: number }
 export interface PlantsMade { kind: string; on: string[]; from_to: number[]; every: number; least: number; most: number; away: { of: string; meters: number }[]; groups: number; color: string | null }
 
+/** What a game says about a material of a file: its name there, what it is, and what it sounds like. */
+export interface SaidMade { name: string; is: string; like: string }
+export const saidOf = (materials: FileMaterials = {}): SaidMade[] => Object.entries(materials).map(([name, m]) => ({ name, is: m.is ?? "", like: m.like ?? "" }))
+
 /** A material of the game. What it leaves out is that of `of`. */
 export interface MaterialMade {
   name: string
@@ -86,6 +93,8 @@ export interface ModelMade {
   file: string | null
   /** Degrees that the file is turned by, clockwise from above. */
   turn: number
+  /** What the game says about the materials of the file. */
+  said?: SaidMade[]
   parts: object[] | null
   /** The model before it in the list that this one is, without any glow. */
   off?: string

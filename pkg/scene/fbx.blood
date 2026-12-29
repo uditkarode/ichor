@@ -31,8 +31,8 @@ namespace ichor.scene
 @derive(std.Json) priv struct FMore { materials: Vec<FMaterial> = [], pictures: Vec<FPicture> = [] }
 @derive(std.Json) priv struct FFile { fbx: FMore = FMore {} }
 
-/// Opens an `.fbx` file.
-priv fn open_fbx(path: str) -> Opened needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
+/// Opens an `.fbx` file. `said` is what a game says about its materials.
+priv fn open_fbx(path: str, said: [Said]) -> Opened needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let all = std.sys.Fs.read(path)?
     let why: Vec<u8> = std.Vec.filled(256, 0u8)
     let file = Fbx.open(all, mut why)
@@ -42,6 +42,8 @@ priv fn open_fbx(path: str) -> Opened needs { Fbx, std.sys.Fs } fails { std.sys.
     let g = try { std.json.decode_bytes<GFile>(text)? } catch { std.json.Bad { .. } => fail BadFile { path: path.clone(), why: "it is an FBX file that can't be read" } }
     let more = try { std.json.decode_bytes<FFile>(text)? } catch { std.json.Bad { .. } => fail BadFile { path: path.clone(), why: "it is an FBX file that can't be read" } }
     let o = Opened { g, files: [std.bytes.Bytes.from_vec(move part_of(file, 1))] }
+    for m in more.fbx.materials { o.g.materials.push(GMaterial { name: m.name.clone(), metal_rough: .None, normal: .None, emissive_texture: .None, extensions: .None, extras: .None }) }
+    hear(mut o.g, path, said)?
     o.add_materials(more.fbx, path)
     o.make_plain(path)?
     o
@@ -134,10 +136,10 @@ fn Opened.add_materials(mut o: Opened, more: FMore, path: str) needs { std.sys.F
             }])
     }
     let missing: Vec<str> = []
-    for m in more.materials {
+    for i in 0..more.materials.len() {
+        let m = more.materials[i]
         let shown = o.pictures_of(m, more, found, near, path, mut missing)
-        let made = o.material_of(m, shown)
-        o.g.materials.append_move([made])
+        o.g.materials[i] = o.material_of(m, shown, o.g.materials[i].extras.clone())
     }
     if missing.len() > 0 { o.notes.push("$path has no picture ${std.text.join(missing, ", ")}. Put it beside the file, or into a folder textures there") }
 }
@@ -217,8 +219,8 @@ priv const MULTIPLIED: [str; 4] = ["gltf", "max_metal", "max_gloss", "openpbr"]
 /// Adds a picture for a material to refer to.
 fn Opened.reference(mut o: Opened, f: Option<TextureFile>) -> Option<GTextureRef> { if f is .Some(f) { .Some(GTextureRef { index: o.add_picture(f.clone()) }) } else { .None } }
 
-/// Turns a material of an FBX file into one of glTF.
-fn Opened.material_of(mut o: Opened, m: FMaterial, s: Shown) -> GMaterial needs { std.sys.Fs } {
+/// Turns a material of an FBX file into one of glTF. `extras` is what the game says about it.
+fn Opened.material_of(mut o: Opened, m: FMaterial, s: Shown, extras: Option<GMaterialExtras>) -> GMaterial needs { std.sys.Fs } {
     // Lambert has no shine at all.
     let rough = if m.rough.value.len() > 0 { number(m.rough, 0.5) } else if m.gloss.value.len() > 0 { 1.0 - number(m.gloss, 0.5) } else { 0.5 }
     if m.shader == "lambert" { rough = 1.0 }
@@ -227,17 +229,17 @@ fn Opened.material_of(mut o: Opened, m: FMaterial, s: Shown) -> GMaterial needs 
     let base = color_in(m.base, math.Vec3.splat(0.8)).scale(number(m.base_factor, 1.0).to_f32())
     if s.color is .Some(_) && !MULTIPLIED.any(|x| x == m.shader) { base = math.Vec3.ONE }
 
-    let out = GMaterial { metal_rough: .None, name: m.name.clone(), two_sided: m.two_sided, normal: o.reference(s.normal), emissive_texture: .None, extensions: .None, extras: .None }
+    let out = GMaterial { metal_rough: .None, name: m.name.clone(), two_sided: m.two_sided, normal: o.reference(s.normal), emissive_texture: .None, extensions: .None, extras: extras.clone() }
+    let matter = matter_of(out)
     let more = GMaterialExtensions { spec_gloss: .None, transmission: .None, specular: .None, volume: .None, index: .None, thin: .None, coat: .None, strength: .None }
     let there = share_there(m)
     let color = s.color.clone()
     if s.color is .Some(c) {
-        let named = role_in(split_name(c.path).0).0 == .Some(.Color) && std.text.ascii_lower_str(split_name(c.path).0).contains("transparency")
         if s.opacity is .Some(x) && !x.same(c) {
             color = .Some(TextureFile { path: c.path.clone(), srgb: true, sources: [c.clone(), x.clone()], channels: [Channel { source: .Some(0) }, Channel { source: .Some(0), channel: 1 }, Channel { source: .Some(0), channel: 2 }, Channel { source: .Some(1), channel: CHANNEL_THERE }] })
         }
         // Which of its alpha counts is found out by `Opened.settle_alpha`.
-        if s.opacity is .Some(_) || named || is_foliage(m.name) || is_foliage(split_name(c.path).0) { out.alpha_mode = "BLEND" }
+        if s.opacity is .Some(_) || matter == .Leaves || matter == .Glass { out.alpha_mode = "BLEND" }
     }
     out.metal_rough = .Some(GMetalRough {
         base: [base.x.to_f64(), base.y.to_f64(), base.z.to_f64(), there]
@@ -255,7 +257,7 @@ fn Opened.material_of(mut o: Opened, m: FMaterial, s: Shown) -> GMaterial needs 
         out.emissive = [glow.x.to_f64(), glow.y.to_f64(), glow.z.to_f64()]
         out.emissive_texture = o.reference(s.glow)
     }
-    if s.color is .None && ((number(m.clear, 0.0) >= 0.5 && !is_old(m)) || (there >= THERE && is_glass(m.name))) {
+    if s.color is .None && ((number(m.clear, 0.0) >= 0.5 && !is_old(m)) || (there >= THERE && matter == .Glass)) {
         more.transmission = .Some(GTransmission { factor: 1.0 })
         out.alpha_mode = "OPAQUE"
     }

@@ -49,7 +49,7 @@ pub fn put_model_files(mut j: std.json.Writer, game: str) needs { ichor.scene.Fb
         is_new = true
         try {
             let scene = ichor.scene.Scene.new()
-            let size = scene.add_model_file("", std.path.join(folder, file), .None, 0.0)?.size
+            let size = scene.add_model_file("", std.path.join(folder, file), .None, 0.0, [])?.size
             now.size = [size.x.to_f64(), size.y.to_f64(), size.z.to_f64()]
             now.notes = [n.replace("$folder/", "assets/") for n in scene.notes]
         } catch { ichor.scene.BadFile { path, why } => { now.why = if path.ends_with(file) { why.clone() } else { "$path: $why" } }, _ => ? }

@@ -27,28 +27,6 @@ ROLES = tuple((role, re.compile(p, re.IGNORECASE)) for role, p in ROLES)
 # Those in which the feet carry it over the ground, and those that go on until something else begins.
 GAITS = ("walk", "trot", "run", "creep")
 LOOPS = {*GAITS, "idle", "fly", "glide", "swim", "eat", "drink", "sniff", "sleep", "lie", "sit"}
-# How high the shoulders of an animal are in meters, by words in the name of the model.
-SIZES = tuple((re.compile(rf"(?<![a-z])({p})", re.IGNORECASE), high) for p, high in (
-    ("wolf|wolves", 0.8), ("fox", 0.38), ("cat|kitten", 0.25), ("tiger|lion", 0.95), ("leopard|cheetah|panther", 0.7), ("horse", 1.55), ("pony|foal|donkey", 1.1), ("deer|stag", 1.05), ("elk|moose", 1.7), ("cow|bull|bison", 1.4),
-    ("sheep|goat", 0.75), ("pig|boar", 0.75), ("bear", 1.1), ("rabbit|hare", 0.18), ("rat", 0.07), ("mouse", 0.03), ("crow|raven", 0.24), ("pigeon|dove", 0.18), ("gull|seagull", 0.28), ("eagle|hawk", 0.45), ("chicken|hen|rooster", 0.3), ("dog|hound|labrador|shepherd|husky", 0.55), ("puppy|shiba|corgi|terrier", 0.38),
-))
-
-
-# Those of them that walk on two legs.
-BIRDS = re.compile(r"crow|raven|pigeon|dove|gull|eagle|hawk|chicken|hen|rooster", re.IGNORECASE)
-# Creatures that come in any size, with the number of their legs.
-OTHERS = tuple((re.compile(rf"(?<![a-z])({p})(?![a-z])", re.IGNORECASE), legs) for p, legs in ((r"spiders?(?![- _]?man)|tarantula|scorpion", 8), ("ants?|beetle|insect", 6), ("dragon|dinosaur|lizard|crocodile", 4)))
-
-
-def kind_of(words):
-    """The animal that these words name, or nothing."""
-    return next((p.search(words).group(1).lower() for p, _ in SIZES + OTHERS if p.search(words)), "")
-
-
-def legs_of(words):
-    """How many legs the animal has that these words name, or 0."""
-    kind = kind_of(words)
-    return next((legs for p, legs in OTHERS if p.search(kind)), 2 if BIRDS.search(kind) else 4 if kind else 0)
 
 
 def role_of(name):
@@ -254,7 +232,7 @@ def bent(joints, at, forward):
 
 
 class Creature:
-    def __init__(self, model, height, words):
+    def __init__(self, model, height=None, shoulder=None, legs=0):
         self.model = model
         body = figure_fit.joined(model)
         places, _ = figure_fit.bound(model)
@@ -274,9 +252,9 @@ class Creature:
         self.raw = creature_clips.clips_of(model)
         self.joints = []
         # From where the mesh was made to where the file shows it.
-        self.stand(legs_of(words))
-        self.find_parts(words)
-        self.turn_and_size(height, words)
+        self.stand(legs)
+        self.find_parts()
+        self.turn_and_size(height, shoulder)
         self.take_clips()
 
     def skin(self, world):
@@ -318,7 +296,7 @@ class Creature:
                 self.pairs, self.ref, self.pos, self.seen = pairs, world, pos, name
         self.at = np.array([(self.ref[n] @ self.back[n] @ self.every[n])[:3, 3] for n in self.tree.nodes])
 
-    def find_parts(self, words):
+    def find_parts(self):
         tree, at = self.tree, self.at
         named = lambda p, but=None: [i for i, n in enumerate(tree.names) if p.search(n) and not (but and but.search(n))]
         skin = np.bincount(self.main, minlength=len(tree.nodes))
@@ -381,7 +359,7 @@ class Creature:
             hips = min(self.legs, key=lambda leg: leg[2] @ self.ahead)[0]
             if self.begins_behind(hips):
                 self.hang_on(hips)
-                self.find_parts(words)
+                self.find_parts()
             else:
                 self.tail = self.tail_on(hips)
 
@@ -452,8 +430,8 @@ class Creature:
                     best, out = abs(np.median(v)), -np.sign(np.median(v))
         return out
 
-    def turn_and_size(self, height, words):
-        """Turns the creature so that it looks along z, and gives it the size that it should have."""
+    def turn_and_size(self, height, wanted):
+        """Turns the creature so that it looks along z, and gives it the size that it should have: its whole height, or that of its shoulders."""
         a = np.arctan2(self.ahead[0], self.ahead[2])
         near = np.round(a / (np.pi / 2)) * np.pi / 2
         a = near if abs(a - near) < np.radians(8) else a
@@ -465,12 +443,11 @@ class Creature:
         fronts = max((self.at[top] @ self.ahead, top) for top, _, _ in self.legs)[1] if self.legs else None
         back = self.main == fronts if fronts is not None and (self.main == fronts).any() else np.ones(len(pos), bool)
         shoulder = float(np.percentile(pos[back, 1], 95) - pos[:, 1].min()) if fronts is not None else whole
-        named = next(((p.search(words).group(1), high) for p, high in SIZES if p.search(words)), None)
         if height:
             by, self.how_size = height / whole, f"it is {height} m high, as asked for"
-        elif named and not 0.8 < shoulder / named[1] < 1.25:
-            by, self.how_size = named[1] / shoulder, f"it is made as large as a {named[0].lower()}, with shoulders {named[1]} m above the ground, since its file has them at {shoulder:.2f}. Give height= for its whole height in meters"
-        elif named or 0.05 < whole < 6:
+        elif wanted:
+            by, self.how_size = wanted / shoulder, f"its shoulders are {wanted} m above the ground, as asked for"
+        elif 0.05 < whole < 6:
             by, self.how_size = 1.0, f"it is {whole:.2f} m high, as its file says. Give height= for another size"
         else:
             by, self.how_size = 1.0 / whole, "its file says nothing useful about its size, so it is 1 m high. Give height= for another one"

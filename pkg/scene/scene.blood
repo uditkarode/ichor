@@ -79,6 +79,7 @@ pub const BEAM_SHIFT: u32 = 20
     /// The share of it that dust covers where it faces up.
     pub dust: f32 = 0.0
     pub tuned: Tuned = Tuned {}
+    pub matter: Matter = Matter.Plain
 }
 
 /// What someone changed of a material by eye: what is added to its roughness, after its pictures, and factors for what it mirrors
@@ -199,6 +200,8 @@ pub struct Scene {
     pub notes: Vec<str> = []
     pub materials: Vec<Material> = []
     pub material_names: Vec<str> = []
+    /// What each material sounds like, as `ichor.sound.Stuff.read` takes it, or an empty text where nobody says it.
+    pub material_likes: Vec<str> = []
     pub objects: Vec<Object> = []
     pub textures: Vec<TextureFile> = []
     pub instances: Vec<Instance> = []

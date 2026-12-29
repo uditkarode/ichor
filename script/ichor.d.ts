@@ -504,7 +504,7 @@ declare module "ichor" {
   export function character<const S extends Record<string, Data> = {}>(def: CharacterDef<S, State<NoInfer<S>>>): CharacterKind<State<S>>
   export interface CharacterKind<S> { readonly character: S }
   export interface CharacterDef<S, T> {
-    /** Of the library, or made for this game out of a model from anywhere: ichor add character from=thief.glb game=games/heist
+    /** Of the library, or made for this game out of a model from anywhere: ichor add character from=thief.glb game=games/heist moves=man
      * With the figure of an animal, such as "dog", the character walks on four legs, carries things in its mouth and does an AnimalAct. ichor help animals */
     figure: FigureName
     label?: string | ((e: Event) => string)
@@ -1430,6 +1430,8 @@ declare module "ichor" {
     file?: string
     /** Degrees that the file is turned by, clockwise from above, so that its front looks to -z. */
     turn?: number
+    /** What the materials of the file are, where the file does not say it, as most FBX files don't. */
+    materials?: FileMaterials
     /**
      * Room that they leave free, as in a shelf, is free for rays, hands and other things. A house, a tent or a car can be one
      * model: things, people and the start can be `at` points inside of it. What sticks out of `size` is only seen.
@@ -1444,6 +1446,24 @@ declare module "ichor" {
     /** Other names of it, with commas between them, that `ichor make` finds it by. */
     words?: string
   }
+  /**
+   * What materials in a model file are, by their names in the file. A name that the file does not have is refused, with a list of those that it has.
+   * @example
+   * export default model({
+   *   file: "Oak Tree.fbx",
+   *   materials: { Leaves: { is: "leaves", like: "grass" }, Bark: { is: "trunk", like: "wood" } },
+   * })
+   */
+  export type FileMaterials = Readonly<Record<string, {
+    /**
+     * `leaves` have the holes of their picture, light goes through them, and wind moves them. Wind also moves `trunk`, `twigs`, an `awning` and `bulbs` on a string.
+     * Light goes through `glass`. A `wall`, the `ground` and what has `paint` on wood get traces of weather and use. Some windows with a `curtain` have light
+     * behind them at night. A `lamp` with a picture of its light is as bright as one without.
+     */
+    readonly is?: "leaves" | "trunk" | "twigs" | "wood" | "paint" | "wall" | "ground" | "glass" | "curtain" | "awning" | "bulbs" | "lamp"
+    /** How it sounds. */
+    readonly like?: "stone" | "plaster" | "brick" | "wood" | "glass" | "metal" | "fabric" | "ceramic" | "plastic" | "rubber" | "grass"
+  }>>
   /**
    * A scene of your own to build places on, the default export of a file in assets/: a glTF or FBX file with a street, a yard or a whole house, and
    * names for the parts of it. Places name it as their `base`, by the name of the file. What it looks like is what is solid.
@@ -1460,6 +1480,8 @@ declare module "ichor" {
   export interface BaseDef {
     /** A .glb, .gltf or .fbx file in assets/. It is used as it is: in meters, with y up and the ground near y = 0. An FBX file is turned and scaled to that. */
     file: string
+    /** What the materials of the file are, where the file does not say it, as most FBX files don't. */
+    materials?: FileMaterials
     /** What it is, in a sentence. */
     about: string
     start: { readonly at: string; readonly facing: Direction | string | number }
