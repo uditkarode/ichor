@@ -12,6 +12,6 @@ float below_ledge(FRAME, Surface s) {
 
 // `ledges` is for what the camera sees, since it costs a ray.
 void age(FRAME, INOUT(Surface) s, bool ledges) {
-    if ((s.flags & MATERIAL_WALL) != 0u) s.diffuse = wall_color(s.diffuse, s.p, s.smooth_, s.stone, s.wide, ledges ? below_ledge(F, s) : 1e6f);
-    if ((s.flags & MATERIAL_GROUND) != 0u) walk_on(F, s.diffuse, s.roughness, s.p, s.smooth_, s.stone, s.wide);
+    if ((s.flags & MATERIAL_WALL) != 0u) s.diffuse = wall_color(F, s.diffuse, s.p, s.smooth_, s.stone, s.wide, ledges ? below_ledge(F, s) : 1e6f);
+    if ((s.flags & MATERIAL_GROUND) != 0u) walk_on(F, s.diffuse, s.roughness, s.p, s.smooth_, s.stone, s.wide, (s.flags & MATERIAL_ROAD) != 0u);
 }

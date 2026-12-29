@@ -997,6 +997,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.uint("thrown_suns", thrown.len().to_u32())
     for k in 0..THROWN_SUNS { b.float3("throwing_$k", if k < thrown.len() { thrown[k] } else { math.Vec3.Y }) }
     b.float3("edges", math.Vec3.new(w.edges.0, w.edges.1, w.edges.2))
+    b.float("street", w.street)
     b.uint("cache_size", CACHE_CELLS)
     b.uint("cache_memory", m.cache_memory)
     b.float("near", NEAR)
