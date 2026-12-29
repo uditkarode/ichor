@@ -44,23 +44,31 @@ void pick_side(INOUT(Bounce) s, INOUT(uint) rng) {
 
 // From the short form of the triangle, with a single read.
 Bounce rough_bounce(FRAME, float3 p, float3 dir, Hit h) {
-    Facet f = F.facets[F.first_facet[h.instance] + h.primitive];
-    float4 f0 = unpack_color(f.f0);
+    uint at = F.first_facet[h.instance] + h.primitive;
     Bounce b;
     b.p = p;
-    b.ng = unpack_direction(f.normal);
-    // The short forms of things that move are in their own space, and figures bend.
-    if (h.instance >= F.first_figure) b.ng = hit_normal(F, h);
-    else if (h.instance >= F.first_mover) b.ng = normalize(instance_normal(F.instances[h.instance], b.ng));
+    Facet f;
+    if (h.instance >= F.first_figure) {
+        f = F.facets[at];
+        b.ng = hit_normal(F, h);
+    } else {
+        RigidFacet r = F.rigid_facets[at];
+        f = r.colors;
+        b.ng = unpack_direction(r.normal);
+        if (h.instance >= F.first_mover) b.ng = normalize(instance_normal(F.instances[h.instance], b.ng));
+    }
+    float4 f0 = unpack_color(f.f0);
     if (dot(b.ng, dir) > 0.0f) b.ng = -b.ng;
     b.n = b.ng;
     float4 diffuse = unpack_color(f.diffuse);
     set_layers(b, diffuse.rgb, f0.rgb, f0.a);
-    uint flags = uint(diffuse.a * 255.0f + 0.5f);
+    uint flags = f.diffuse >> 24;
     b.through = light_through(b.diffuse, flags);
     b.matte = (flags & PIXEL_MATTE) != 0u;
     b.glow = float3(0.0f);
-    b.light = f.light;
+    // Only emitters need their instance's first light.
+    b.light = NO_LIGHT;
+    if ((flags & FACET_LAMP) != 0u) b.light = F.instances[h.instance].first_light + h.primitive;
     return b;
 }
 // With all of its textures, for reflections.
@@ -93,6 +101,8 @@ float3 sun_sample(FRAME, float2 u) {
     basis(F.sun_direction, t, b);
     return to_world(sample_cone(u, cos(SUN_RADIUS)), t, b, F.sun_direction);
 }
+
+float3 sun_from(FRAME, uint2 px) { return sun_sample(F, steady2(px, F.frame, 61u)); }
 
 // A way to the sun. For games it is the same in each frame.
 float3 sun_way(FRAME, INOUT(uint) rng) { return F.steady_light != 0u ? F.sun_direction : sun_sample(F, random2(rng)); }

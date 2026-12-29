@@ -35,7 +35,11 @@ float3 place_of_hit_before(FRAME, Hit h, float3 p) {
     float3 p0, p1, p2;
     // Vertices that move on their own come after all others.
     if (v.x >= F.first_bent) {
-        v -= F.first_bent;
+        if (v.x >= F.first_blown) v -= F.first_blown - F.before_blown;
+        else {
+            FigurePart part = F.figure_parts[h.instance - F.first_figure];
+            v -= F.first_bent + part.first - part.before;
+        }
         p0 = F.positions_before[v.x];
         p1 = F.positions_before[v.y];
         p2 = F.positions_before[v.z];
@@ -48,5 +52,14 @@ float3 place_of_hit_before(FRAME, Hit h, float3 p) {
     return float3(b.x) * q.x + float3(b.y) * q.y + float3(b.z) * q.z + float3(b.at);
 }
 uint pixel_index(FRAME, uint2 at) { return at.y * uint(F.size.x) + at.x; }
+float roughness_at(FRAME, uint2 px) {
+    if (F.packed_guides != 0u) return tex_read(F.specular, px).a;
+    return tex_read(F.roughness, px).x;
+}
+float reach_at(FRAME, uint2 px) {
+    if (F.packed_guides != 0u) return tex_read(F.normal, px).a;
+    return tex_read(F.specular_distance, px).x;
+}
+
 // What surfaces give back of the light, as the picture shows it.
 float3 light_color(FRAME, uint2 px) { return max(tex_read(F.diffuse, px).rgb + tex_read(F.specular, px).rgb, float3(0.01f)); }

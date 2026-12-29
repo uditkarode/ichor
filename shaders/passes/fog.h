@@ -18,7 +18,7 @@
 #define FOG_WHERE_THICK 0.5f
 
 float fog_far(FRAME, uint2 at) {
-    float t = F.pixels[pixel_index(F, min(at, uint2(F.size) - 1u))].t;
+    float t = F.points[pixel_index(F, min(at, uint2(F.size) - 1u))].t;
     return t < 0.0f ? FOG_REACH : min(t, FOG_REACH);
 }
 // Where a distance is among the cells, from 0 to 1, and back.
@@ -31,6 +31,11 @@ float4 fog_before(FRAME, float3 p) {
     return all(was > 0.0f) && all(was < 1.0f) ? volume_clamp(F.fog_air_before, was) : float4(0.0f);
 }
 uint fog_index(uint3 cell) { return cell.x + uint(FOG_ACROSS) * (cell.y + uint(FOG_HIGH) * cell.z); }
+
+// Keep the count beside its colors so keep_fog reads one whole cell.
+DEVICE_PTR(FogSum) fog_sum_at(FRAME, uint i) {
+    return i < FOG_FIRST_COUNT ? F.fog_sums + i : F.fog_rest + (i - FOG_FIRST_COUNT);
+}
 
 KERNEL(find_fog) {
     uint rng = random_seed(px, F.frame, 71u);
@@ -49,10 +54,11 @@ KERNEL(find_fog) {
     uint i = fog_index(uint3(clamp(int3(floor(place)), int3(0), int3(size) - 1)));
     light *= min(min(most, FOG_BRIGHTEST) / max(luminance(light), 1e-9f), 1.0f);
     uint3 a = uint3(light * FOG_UNIT + random(rng));
-    atomic_add(F.fog_sums[i].r, a.x);
-    atomic_add(F.fog_sums[i].g, a.y);
-    atomic_add(F.fog_sums[i].b, a.z);
-    atomic_add(F.fog_sums[i].count, 1u);
+    DEVICE_PTR(FogSum) at_sum = fog_sum_at(F, i);
+    atomic_add(at_sum[0].r, a.x);
+    atomic_add(at_sum[0].g, a.y);
+    atomic_add(at_sum[0].b, a.z);
+    atomic_add(at_sum[0].count, 1u);
 }
 
 // Group the traced pixels by the column containing each pixel center. Every
@@ -63,7 +69,7 @@ uint fog_end(FRAME, uint2 column) {
     uint2 end = ((column + 1u) * size + grid / 2u) / grid;
     uint far_power = 0u;
     for (uint y = begin.y; y < end.y; y++) {
-        for (uint x = begin.x; x < end.x; x++) far_power = max(far_power, (F.through[y * size.x + x] >> 24) & 63u);
+        for (uint x = begin.x; x < end.x; x++) far_power = max(far_power, (F.through[y * size.x + x] >> 24) & FOG_POWER_MASK);
     }
     return far_power + FOG_FIRST_POWER;
 }
@@ -85,11 +91,12 @@ KERNEL(keep_fog) {
         float place = (float(z) + 0.5f) / float(FOG_DEEP);
         float4 air = fog_before(F, F.camera_position + dir * fog_distance_of(F, place));
         uint i = fog_index(cell);
-        FogSum s = F.fog_sums[i];
+        DEVICE_PTR(FogSum) at_sum = fog_sum_at(F, i);
+        FogSum s = at_sum[0];
         if (s.count > 0u) {
             air += float4(float3(float(s.r), float(s.g), float(s.b)) * unit_, float(s.count) / FOG_MEMORY);
             s.r = s.g = s.b = s.count = 0u;
-            F.fog_sums[i] = s;
+            at_sum[0] = s;
         }
         air *= min(limit / max(air.a, 1e-6f), 1.0f);
         volume_write(F.fog_air_out, cell, float4(min(air.rgb, float3(60000.0f)), air.a));

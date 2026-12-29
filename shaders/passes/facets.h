@@ -1,4 +1,4 @@
-// Fills in the short form of one instance's triangles: `push.a` is the instance and `push.b` its first facet.
+// Fills in the short form of the triangles of instance push.a.
 KERNEL_LINE(build_facets) {
     Instance i = F.instances[push.a];
     Material m = F.materials[i.material];
@@ -7,8 +7,8 @@ KERNEL_LINE(build_facets) {
     float3 e1 = instance_point(i, float3(F.positions[v.y])) - p0, e2 = instance_point(i, float3(F.positions[v.z])) - p0;
     float3 n = cross(e1, e2);
     float area = length(n);
-    Vertex a = F.vertices[v.x], b = F.vertices[v.y], c = F.vertices[v.z];
-    float2 ua = float2(a.u, a.v), d1 = float2(b.u, b.v) - ua, d2 = float2(c.u, c.v) - ua;
+    TriangleUV coords = triangle_uv(F, push.a, v);
+    float2 ua = coords.a, d1 = coords.b - ua, d2 = coords.c - ua;
     float texels = 0.5f * abs(d1.x * d2.y - d1.y * d2.x) / 15.0f;
 
     float3 base = float3(1.0f), spec = float3(1.0f);
@@ -76,9 +76,14 @@ KERNEL_LINE(build_facets) {
         diffuse = (m.flags & MATERIAL_GROWN) != 0u ? grown_color(diffuse, ua + (d1 + d2) / 3.0f, on_plant, sqrt(area)) : leaf_color(diffuse, on_plant, sqrt(area));
     }
     Facet f;
-    f.normal = pack_direction(area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f));
     f.diffuse = pack_color(diffuse, float((m.flags & MATERIAL_PASSES) | (is_matte(m, skin) && !woven ? PIXEL_MATTE : 0u)) / 255.0f);
     f.f0 = pack_color(f0, rough);
-    f.light = i.first_light >= UNLISTED ? NO_LIGHT : i.first_light + px.x;
-    F.facets[push.b + px.x] = f;
+    if (i.first_light < UNLISTED) f.diffuse |= FACET_LAMP << 24;
+    uint at = F.first_facet[push.a] + px.x;
+    if (push.a < F.first_figure) {
+        RigidFacet r;
+        r.normal = pack_direction(area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f));
+        r.colors = f;
+        F.rigid_facets[at] = r;
+    } else F.facets[at] = f;
 }

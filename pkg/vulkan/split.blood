@@ -8,6 +8,7 @@ priv struct Function { id: u32, from_: u64, to: u64, names: Vec<u32> }
 /// A module whose functions were found.
 struct Parts {
     words: Vec<u32>
+    entries: Map<str, u32>
     functions: Vec<Function>
     /// For each id the function that makes it, counted from 1. All functions share the others.
     maker: Vec<u32>
@@ -24,23 +25,46 @@ priv const FUNCTION_END: u32 = 56
 priv const LABEL: u32 = 248
 /// The instructions in functions that make no value: lines, stores, copies, writes, barriers, branches, returns and those that change
 /// a ray query.
-priv const NO_VALUE: [u32; 27] = [0, 8, 56, 62, 63, 64, 99, 224, 225, 228, 246, 247, 249, 250, 251, 252, 253, 254, 255, 317, 400, 401, 4458, 4473, 4474, 4475, 4476]
+priv fn has_result(code: u32) -> bool {
+    match code {
+        0 | 8 | 56 | 62 | 63 | 64 | 99 | 224 | 225 | 228 | 246 | 247 | 249 | 250 | 251 | 252 | 253 | 254 | 255 | 317 | 400 | 401 | 4458 | 4473 | 4474 | 4475 | 4476 => false
+        _ => true
+    }
+}
 
-fn Parts.new(move words: Vec<u32>) -> Parts {
+priv const DECORATE: u32 = 71
+priv const DESCRIPTOR_SET: u32 = 34
+
+fn Parts.new(move words: Vec<u32>, specialized: bool) -> Parts {
     let functions: Vec<Function> = []
     let maker: Vec<u32> = std.Vec.filled(words[3].to_u64(), 0)
+    let entries: Map<str, u32> = Map.new()
+    let entry_ids: Vec<u32> = []
+    let separate = true
     let inside = false
     let at = HEADER
     while at < words.len() {
         let code = words[at] & 0xffff
         let length = std.num.max((words[at] >> 16).to_u64(), 1)
+        if code == ENTRY {
+            entries.insert(text_at(words, at + 3), words[at + 2])
+            entry_ids.push(words[at + 2])
+        }
+        // Slang can reserve set 0 for a specialization constant when
+        // choosing the space for the texture heap, placing it after
+        // samplers (1) and frame (2). The constant has no descriptor.
+        // Keep that heap in set 0 as bound by State.bind_tables.
+        if code == DECORATE && specialized && length == 4 && words[at + 2] == DESCRIPTOR_SET && words[at + 3] == 3 {
+            words[at + 3] = 0
+        }
         if code == FUNCTION {
+            if !entry_ids.contains(words[at + 2]) { separate = false }
             inside = true
             functions.push(Function { id: words[at + 2], from_: at, to: at, names: [] })
         }
         if inside {
             let n = functions.len()
-            if code == LABEL { maker[words[at + 1].to_u64()] = n.to_u32() } else if length > 2 && !NO_VALUE.any(|c| c == code) { maker[words[at + 2].to_u64()] = n.to_u32() }
+            if code == LABEL { maker[words[at + 1].to_u64()] = n.to_u32() } else if length > 2 && has_result(code) { maker[words[at + 2].to_u64()] = n.to_u32() }
             if code == FUNCTION_END {
                 functions[n - 1].to = at + length
                 inside = false
@@ -48,6 +72,9 @@ fn Parts.new(move words: Vec<u32>) -> Parts {
         }
         at += length
     }
+    // Slang generally inlines every helper. Entry points cannot
+    // call one another, so skip the scan for function references.
+    if separate { return Parts { words: move words, functions, maker, entries } }
     // Not only calls name functions, so each word that can be one counts. At worst a number brings one along that nobody needs.
     let is_function: Vec<bool> = std.Vec.filled(maker.len(), false)
     for f in functions { is_function[f.id.to_u64()] = true }
@@ -56,7 +83,7 @@ fn Parts.new(move words: Vec<u32>) -> Parts {
             if w.to_u64() < is_function.len() && is_function[w.to_u64()] && !functions[i].names.contains(w) { functions[i].names.push(w) }
         }
     }
-    Parts { words: move words, functions, maker }
+    Parts { words: move words, functions, maker, entries }
 }
 
 /// The name in an entry, which begins at the word `at`.
@@ -75,13 +102,7 @@ priv fn text_at(words: [u32], at: u64) -> str {
 /// The module with one entry, the functions that it needs, and all types and constants. It is empty when there is no such entry.
 fn Parts.entry(p: Parts, name: str) -> Vec<u32> {
     let first = if p.functions.len() > 0 { p.functions[0].from_ } else { p.words.len() }
-    let id: u32 = 0
-    let at = HEADER
-    while at < first {
-        if p.words[at] & 0xffff == ENTRY && text_at(p.words, at + 3) == name { id = p.words[at + 2] }
-        at += std.num.max((p.words[at] >> 16).to_u64(), 1)
-    }
-    if id == 0 { return [] }
+    let .Some(id) = p.entries.get_view(name) else { return [] }
     let needed: Vec<bool> = std.Vec.filled(p.functions.len(), false)
     let next: Vec<u32> = [id]
     let done: u64 = 0
@@ -94,8 +115,11 @@ fn Parts.entry(p: Parts, name: str) -> Vec<u32> {
             for c in p.functions[i].names { next.push(c) }
         }
     }
-    let out = p.words[0..HEADER].to_vec()
-    at = HEADER
+    let size = first
+    for i in 0..p.functions.len() { if needed[i] { size += p.functions[i].to - p.functions[i].from_ } }
+    let out: Vec<u32> = Vec.with_capacity(size)
+    for w in p.words[0..HEADER] { out.push(w) }
+    let at = HEADER
     while at < first {
         let code = p.words[at] & 0xffff
         let length = std.num.max((p.words[at] >> 16).to_u64(), 1)
@@ -111,6 +135,74 @@ fn Parts.entry(p: Parts, name: str) -> Vec<u32> {
     }
     for i in 0..p.functions.len() { if needed[i] { for w in p.words[p.functions[i].from_..p.functions[i].to] { out.push(w) } } }
     out
+}
+
+/// Read LocalSize from the single entry left by Parts.entry. A row
+/// of mip texels still runs an 8 by 8 shader, even at height one.
+fn row_width(words: [u32]) -> u32 {
+    let at = HEADER
+    while at < words.len() {
+        let code = words[at] & 0xffff
+        let n = (words[at] >> 16).to_u64()
+        if code == FUNCTION || n == 0 || at + n > words.len() { break }
+        if code == 16 && n == 6 && words[at + 2] == 17 { return std.num.max(1, words[at + 3]) }
+        at += n
+    }
+    64
+}
+
+fn workgroups(row_width: u32, width: u32, height: u32) -> (u32, u32) {
+    if height == 1 { return ((width + row_width - 1) / row_width, 1) }
+    // Two-dimensional dispatches specify groups in 8 by 8 tiles,
+    // including cooperative matrix kernels that consume whole tiles.
+    ((width + 7) / 8, (height + 7) / 8)
+}
+
+test "dispatch a single row of a picture with the picture kernel's group size" {
+    let modes = Parts.new([
+        0x07230203, 0x10600, 0, 8, 0
+        (4 << 16) | ENTRY, 5, 3, 0x61
+        (4 << 16) | ENTRY, 5, 4, 0x62
+        (6 << 16) | 16, 3, 17, 64, 1, 1
+        (6 << 16) | 16, 4, 17, 8, 8, 1
+    ], false)
+    let row = row_width(modes.entry("a"))
+    let picture = row_width(modes.entry("b"))
+    assert workgroups(row, 65, 1) == (2, 1)
+    assert workgroups(row, 24, 16) == (3, 2)
+    assert workgroups(picture, 9, 1) == (2, 1)
+    assert workgroups(picture, 65, 1) == (9, 1)
+    assert workgroups(picture, 65, 17) == (9, 3)
+}
+
+test "literals equal to other entries do not pull in their bodies" {
+    let op: fn(u32, u32) -> u32 = { code, length => (length << 16) | code }
+    let p = Parts.new([
+        0x07230203, 0x10600, 0, 20, 0
+        op(ENTRY, 4), 5, 3, 0x61
+        op(ENTRY, 4), 5, 4, 0x62
+        op(FUNCTION, 5), 1, 3, 0, 2, op(LABEL, 2), 10, op(81, 5), 1, 8, 12, 4, op(253, 1), op(FUNCTION_END, 1)
+        op(FUNCTION, 5), 1, 4, 0, 2, op(LABEL, 2), 11, op(253, 1), op(FUNCTION_END, 1)
+    ], false)
+    assert p.entry("a").len() == HEADER + 4 + 14
+    assert p.entry("b").len() == HEADER + 4 + 9
+}
+
+test "specialized pipelines keep image tables at set zero and all binding numbers" {
+    let decorate: u32 = (4 << 16) | DECORATE
+    for specialized in [false, true] {
+        let words: Vec<u32> = [
+            0x07230203, 0x10600, 0, 10, 0
+            decorate, 1, DESCRIPTOR_SET, 3
+            decorate, 1, 33, 3
+            decorate, 2, DESCRIPTOR_SET, 1
+            decorate, 3, DESCRIPTOR_SET, 2
+            decorate, 4, DESCRIPTOR_SET, 0
+        ]
+        let p = Parts.new(move words, specialized)
+        assert p.words[8] == (if specialized { 0 } else { 3 })
+        assert p.words[12] == 3 && p.words[16] == 1 && p.words[20] == 2 && p.words[24] == 0
+    }
 }
 
 test "an entry keeps the functions that it calls and what is said about them" {
@@ -130,7 +222,7 @@ test "an entry keeps the functions that it calls and what is said about them" {
         op(FUNCTION, 5), 1, 5, 0, 2, op(LABEL, 2), 13, op(1, 3), 1, 7, op(253, 1), op(FUNCTION_END, 1)
     ]
     let all = words.len()
-    let p = Parts.new(move words)
+    let p = Parts.new(move words, false)
     let a = p.entry("a")
     let b = p.entry("b")
     assert a.len() == all - 4 - 3 - 3 - 12

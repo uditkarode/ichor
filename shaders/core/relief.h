@@ -27,9 +27,9 @@ float threads_open(FRAME, Hit h, Surface s, float3 to, INOUT(uint) rng) {
     uint3 v = triangle_vertices(F, i, h.primitive);
     float3 p0 = instance_point(i, float3(F.positions[v.x]));
     float3 e1 = instance_point(i, float3(F.positions[v.y])) - p0, e2 = instance_point(i, float3(F.positions[v.z])) - p0;
-    Vertex va = F.vertices[v.x], vb = F.vertices[v.y], vc = F.vertices[v.z];
-    float2 way = warp_at(F, m, float2(va.u, va.v) * (1.0f - h.bary.x - h.bary.y) + float2(vb.u, vb.v) * h.bary.x + float2(vc.u, vc.v) * h.bary.y);
-    Bolt b = bolt_at(F, v, h.bary, e1, e2, s.smooth_, way);
+    TriangleUV coords = triangle_uv(F, h.instance, v);
+    float2 way = warp_at(F, m, coords.a * (1.0f - h.bary.x - h.bary.y) + coords.b * h.bary.x + coords.c * h.bary.y);
+    Bolt b = bolt_at(F, h.instance, v, h.bary, e1, e2, s.smooth_, way);
     float3 along = normalize(to - s.smooth_ * up);
     // As far as the highest thread can throw a shadow.
     float far_ = t.deep / rise, open_ = 1.0f;
@@ -60,7 +60,8 @@ float relief_open(FRAME, Hit h, Surface s, float3 to, INOUT(uint) rng) {
     float3 p0 = instance_point(i, float3(F.positions[v.x]));
     float3 e1 = instance_point(i, float3(F.positions[v.y])) - p0, e2 = instance_point(i, float3(F.positions[v.z])) - p0, area = cross(e1, e2);
     Vertex a = F.vertices[v.x], b = F.vertices[v.y], c = F.vertices[v.z];
-    float2 ua = float2(a.u, a.v), d1 = float2(b.u, b.v) - ua, d2 = float2(c.u, c.v) - ua;
+    TriangleUV coords = triangle_uv(F, h.instance, v);
+    float2 ua = coords.a, d1 = coords.b - ua, d2 = coords.c - ua;
     float k = 1.0f / max(dot(area, area), 1e-20f);
     float2 uv = ua + d1 * h.bary.x + d2 * h.bary.y, step_ = d1 * (dot(cross(along, e2), area) * k) + d2 * (dot(cross(e1, along), area) * k);
     float3 t = instance_vector(i, unpack_direction(a.tangent & 0xfffeffffu) * (1.0f - h.bary.x - h.bary.y) + unpack_direction(b.tangent & 0xfffeffffu) * h.bary.x + unpack_direction(c.tangent & 0xfffeffffu) * h.bary.y);

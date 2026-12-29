@@ -44,16 +44,21 @@ bool hides(FRAME, int2 mid, float depth) {
 // A past that is worth less than so many frames says little.
 #define SHORT_PAST 4.0f
 
-KERNEL(lay_shine) {
+float seen_through(FRAME, float2 uv) {
+    if (F.covered == 0u) return 1.0f;
+    return 1.0f - tex_clamp(F.overlay, uv).a;
+}
+
+// DLSS keeps the mirrors in the denoised picture. Only lamps need
+// separate history there. MetalFX follows the mirrors here too.
+void add_shine(FRAME, uint2 px, bool mirrors) {
     float2 uv = (float2(px) + 0.5f) / F.size_out, at = uv * F.size - F.jitter - 0.5f;
     int2 mid = int2(floor(at + 0.5f));
-    float ratio = F.size_out.x / F.size.x, tight = 0.5f * ratio * ratio / 0.3f, weight = 0.0f, all_ = 0.0f, confident = 0.0f;
-    float3 sharp = float3(0.0f), wide = float3(0.0f), mean = float3(0.0f), square = float3(0.0f), low = float3(1e9f), high = float3(-1e9f);
+    float ratio = F.size_out.x / F.size.x;
     bool any_ = false, lamp = false;
     // The pixel with a lamp that is closest.
     int2 lit = mid;
     float closest = 1e9f;
-    float3 even = float3(0.0f), top = float3(0.0f);
     float4 near_[9];
     for (int k = 0; k < 9; k++) {
         int2 o = int2(k % 3, k / 3) - 1, q = clamp(mid + o, int2(0), int2(F.size) - 1);
@@ -70,30 +75,21 @@ KERNEL(lay_shine) {
     if (F.reset == 0u && all(behind > 0.0f) && all(behind < 1.0f)) thin = max(-tex_read(F.mirrored_before, uint2(behind * F.size_out)).a, 0.0f);
     // Most pixels mirror nothing.
     if (!any_ && thin <= 0.0f) { tex_write(F.mirrored_out, px, float4(0.0f)); return; }
-    for (int j = -1; j <= 1; j++) {
-        for (int i = -1; i <= 1; i++) {
-            float4 x = near_[(j + 1) * 3 + i + 1];
-            float3 c = to_ycocg(squeeze(F, x.rgb));
-            float2 d = float2(mid + int2(i, j)) - at;
-            float d2 = dot(d, d);
-            float w = exp(-d2 * tight), v = exp(-d2 * 2.0f);
-            sharp += c * w;
-            weight += w;
-            confident = max(confident, w);
-            wide += c * v;
-            even += x.rgb * v;
-            top = max(top, x.rgb);
+    // Without a ray to it, a lamp moves like what is behind it, as long as that is not much farther away.
+    float strays = lamp || thin <= 0.0f ? 0.0f : length(F.camera_position - F.camera_position_before) * abs(tex_read(F.depth, uint2(own)).x - thin) / (F.near * F.pixel_angle) * ratio;
+    bool stays = thin > 0.0f && strays < 0.7f && !hides(F, mid, thin);
+    if (!(mirrors ? any_ : lamp) && !stays) { tex_write(F.mirrored_out, px, float4(0.0f)); return; }
+    float3 even = float3(0.0f), top = float3(0.0f);
+    float all_ = 0.0f;
+    if (lamp || stays) {
+        for (int k = 0; k < 9; k++) {
+            float2 d = float2(mid + int2(k % 3, k / 3) - 1) - at;
+            float v = exp(-dot(d, d) * 2.0f);
+            even += near_[k].rgb * v;
+            top = max(top, near_[k].rgb);
             all_ += v;
-            mean += c;
-            square += c * c;
-            low = min(low, c);
-            high = max(high, c);
         }
     }
-    // Without a ray to it, a lamp moves like what is behind it, as long as that is not much farther away.
-    float strays = lamp ? 0.0f : length(F.camera_position - F.camera_position_before) * abs(tex_read(F.depth, uint2(own)).x - thin) / (F.near * F.pixel_angle) * ratio;
-    bool stays = thin > 0.0f && strays < 0.7f && !hides(F, mid, thin);
-    if (!any_ && !stays) { tex_write(F.mirrored_out, px, float4(0.0f)); return; }
     float now_thin = lamp ? thin_lamp(F, mid) : 0.0f;
     if (now_thin > 0.0f || (stays && !lamp)) {
         float keep = !stays ? 0.0f : length((behind - uv) * F.size_out) > 0.5f ? 0.75f : 0.94f;
@@ -102,17 +98,12 @@ KERNEL(lay_shine) {
         // Once it is too dim to show, it is forgotten.
         float depth = now_thin > 0.0f ? now_thin : max3(o) * F.state[0].exposure > 0.01f ? thin : 0.0f;
         tex_write(F.mirrored_out, px, float4(o, -depth));
-        tex_write(F.fresh_both, px, tex_read(F.fresh_both, px) + float4(o * (1.0f - tex_clamp(F.overlay, uv).a), 0.0f));
+        tex_write(F.fresh_both, px, tex_read(F.fresh_both, px) + float4(o * seen_through(F, uv), 0.0f));
         return;
     }
-    wide /= all_;
-    sharp = weight > 1e-3f ? sharp / weight : wide;
-    mean /= 9.0f;
-    float3 deviation = sqrt(max(square / 9.0f - mean * mean, float3(0.0f)));
-
     // Next to the outline of a mirror its image moves on, or what is in front of it.
     int2 nearest = clamp(mid, int2(0), int2(F.size) - 1);
-    if (tex_read(F.shine, uint2(nearest)).a == 0.0f) {
+    if (near_[4].a == 0.0f) {
         float front = -1.0f;
         for (int k = 0; k < 9; k++) {
             int2 q = clamp(mid + int2(k % 3, k / 3) - 1, int2(0), int2(F.size) - 1);
@@ -130,9 +121,37 @@ KERNEL(lay_shine) {
         float n = min(past.a, 24.0f);
         float4 o = float4(min((min(past.rgb, top) * n + even / all_) / (n + 1.0f), float3(60000.0f)), n + 1.0f);
         tex_write(F.mirrored_out, px, o);
-        tex_write(F.fresh_both, px, tex_read(F.fresh_both, px) + float4(o.rgb * (1.0f - tex_clamp(F.overlay, uv).a), 0.0f));
+        tex_write(F.fresh_both, px, tex_read(F.fresh_both, px) + float4(o.rgb * seen_through(F, uv), 0.0f));
         return;
     }
+    if (!mirrors) return;
+
+    // Only a mirror needs the local color distribution and the sharper fit.
+    float tight = 0.5f * ratio * ratio / 0.3f, weight = 0.0f, confident = 0.0f;
+    float3 sharp = float3(0.0f), wide = float3(0.0f), mean = float3(0.0f), square = float3(0.0f), low = float3(1e9f), high = float3(-1e9f);
+    for (int j = -1; j <= 1; j++) {
+        for (int i = -1; i <= 1; i++) {
+            float4 x = near_[(j + 1) * 3 + i + 1];
+            float3 c = to_ycocg(squeeze(F, x.rgb));
+            float2 d = float2(mid + int2(i, j)) - at;
+            float d2 = dot(d, d);
+            float w = exp(-d2 * tight), v = exp(-d2 * 2.0f);
+            sharp += c * w;
+            weight += w;
+            confident = max(confident, w);
+            wide += c * v;
+            all_ += v;
+            mean += c;
+            square += c * c;
+            low = min(low, c);
+            high = max(high, c);
+        }
+    }
+    wide /= all_;
+    sharp = weight > 1e-3f ? sharp / weight : wide;
+    mean /= 9.0f;
+    float3 deviation = sqrt(max(square / 9.0f - mean * mean, float3(0.0f)));
+
     if (past.a < SHORT_PAST) {
         // More pixels around tell what has just come into view.
         float3 sum = wide;
@@ -160,5 +179,8 @@ KERNEL(lay_shine) {
     float3 light = min(unsqueeze(F, max(from_ycocg(c), float3(0.0f))), float3(60000.0f));
     tex_write(F.mirrored_out, px, float4(light, worth));
     // Fog hides mirror images as it hides what they are on.
-    tex_write(F.fresh_both, px, tex_read(F.fresh_both, px) + float4(light * (1.0f - tex_clamp(F.overlay, uv).a), 0.0f));
+    tex_write(F.fresh_both, px, tex_read(F.fresh_both, px) + float4(light * seen_through(F, uv), 0.0f));
 }
+
+KERNEL(lay_shine) { add_shine(F, px, true); }
+KERNEL(lay_lamps) { add_shine(F, px, false); }

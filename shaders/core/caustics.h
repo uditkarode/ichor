@@ -40,6 +40,7 @@ uint vessel_at(FRAME, float3 p) {
 }
 
 bool near_vessel(FRAME, float3 p) {
+    if ((CAMERA_OMITS & OMIT_SOLID) != 0u) return false;
     for (uint i = 0u; i < F.vessel_count; i++) {
         float3 d = p - float3(F.vessels[i].at);
         if (F.vessels[i].radius > 0.0f && dot(d, d) < 0.5f) return true;
@@ -69,6 +70,14 @@ float way_out(Vessel v, float3 origin, float3 dir) {
 // there in its place.
 float3 sun_past_glass(FRAME, float3 p, float3 n, float3 origin, float3 dir, int surfaces) {
     if (F.has_glass == 0u) return float3(1.0f);
+    if (F.has_glass == 2u) {
+        // The glass must be ahead on every axis. Project its box onto
+        // the other three separating axes, perpendicular to the ray.
+        float3 to = 0.5f * (F.glass_max + F.glass_min) - origin;
+        float3 extent = 0.5f * (F.glass_max - F.glass_min) + 0.00001f * abs(to);
+        float3 d = abs(dir);
+        if (any(to * dir < -extent * d) || any(abs(cross(to, dir)) > extent.yzx * d.zxy + extent.zxy * d.yzx)) return float3(1.0f);
+    }
     float3 left = float3(1.0f), thrown = float3(0.0f);
     uint mapped = 0u;
     Ray r;
@@ -81,7 +90,8 @@ float3 sun_past_glass(FRAME, float3 p, float3 n, float3 origin, float3 dir, int 
         Hit h;
         if (!trace_solid(F, r, MASK_GLASS, h)) break;
         Material m = F.materials[F.instances[h.instance].material];
-        float facing = abs(dot(hit_normal(F, h), dir));
+        float side = dot(hit_normal(F, h), dir);
+        float facing = abs(side);
         if ((m.flags & MATERIAL_SOLID) != 0u) {
             uint k = vessel_at(F, origin + dir * h.t);
             float2 at = float2(-1.0f);
@@ -93,7 +103,7 @@ float3 sun_past_glass(FRAME, float3 p, float3 n, float3 origin, float3 dir, int 
             } else {
                 // Seen from the thinner side of a surface, as much gets through on the way out as on the way in.
                 left *= 1.0f - fresnel_dielectric(facing, max(m.index, 1.0f / m.index));
-                if (dot(hit_normal(F, h), dir) > 0.0f && m.depth > 0.0f) left *= pow(float3(m.base), float3((h.t - before) / m.depth));
+                if (side > 0.0f && m.depth > 0.0f) left *= pow(float3(m.base), float3((h.t - before) / m.depth));
             }
         } else {
             float one = fresnel_dielectric(facing, 1.5f);

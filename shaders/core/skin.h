@@ -12,6 +12,7 @@ float3 skin_width(FRAME, float3 albedo) {
     float3 a = albedo - 0.33f, a2 = a * a;
     return SKIN_REACH / (3.5f + 100.0f * a2 * a2);
 }
+bool within_pixel(float3 width, float pixel) { return width.x * 6.0f < pixel; }
 float3 skin_profile(float3 d, float r) {
     r = max(r, 1e-5f);
     return (exp(-r / d) + exp(-r / (3.0f * d))) / (8.0f * PI * d * r);
@@ -39,7 +40,7 @@ Entry skin_entry(FRAME, Surface s, float pixel, INOUT(uint) rng) {
     e.n = skin_normal(s);
     e.weight = float3(1.0f);
     float3 d = skin_width(F, s.diffuse);
-    if (d.x * 6.0f < pixel) return e;
+    if (within_pixel(d, pixel)) return e;
     float3 pick = float3(0.4f, 0.35f, 0.25f), t, b;
     float u = random(rng), r = skin_distance(u < pick.x ? d.x : u < pick.x + pick.y ? d.y : d.z, max(random(rng), 1e-3f)), phi = TAU * random(rng);
     basis(s.smooth_, t, b);
@@ -62,15 +63,30 @@ Entry skin_entry(FRAME, Surface s, float pixel, INOUT(uint) rng) {
 }
 
 // Sunlight that comes through thin parts from behind: ears, nostrils, fingers.
-float3 skin_glow(FRAME, HOLES, float3 p, float3 n, float3 dir) {
+float2 skin_transmission(FRAME, HOLES, float3 p, float3 n, float3 dir) {
     Ray ray;
     ray.origin = offset_origin(p, -n);
     ray.dir = dir;
     ray.t_min = 2e-4f;
     ray.t_max = 0.03f;
     Hit h;
-    if (!trace_solid(F, ray, MASK_SOLID, h) || !hit_is_skin(F, h)) return float3(0.0f);
+    if (!trace_solid(F, ray, MASK_SOLID, h) || !hit_is_skin(F, h)) return float2(0.0f);
     float c = abs(dot(hit_normal(F, h), dir));
-    if (!trace_visible(F, holes, ray.origin + dir * (h.t + 5e-4f), dir, 1e6f)) return float3(0.0f);
-    return exp(-h.t / (SKIN_REACH * 1.3f)) * (c * 0.5f * INV_PI);
+    if (!trace_visible(F, holes, ray.origin + dir * (h.t + 5e-4f), dir, 1e6f)) return float2(0.0f);
+    return float2(c * 0.5f * INV_PI, h.t);
+}
+
+// The first number tells how much light enters, the second how far it passes through skin.
+// Keep both at full precision. A light on the near side has no distance to travel.
+float2 skin_sun(FRAME, HOLES, float3 p, float3 n, float3 dir) {
+    float c = dot(dir, n);
+    if (c > 0.0f && trace_visible(F, holes, offset_origin(p, n), dir, 1e6f)) return float2(c * INV_PI, 0.0f);
+    if (c < 0.3f) return skin_transmission(F, holes, p, n, dir);
+    return float2(0.0f);
+}
+float3 skin_light(float2 sun) {
+    return sun.y > 0.0f ? exp(-sun.y / (SKIN_REACH * 1.3f)) * sun.x : float3(sun.x);
+}
+float3 skin_glow(FRAME, HOLES, float3 p, float3 n, float3 dir) {
+    return skin_light(skin_transmission(F, holes, p, n, dir));
 }

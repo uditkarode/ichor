@@ -4,7 +4,6 @@ struct Vertex {
     uint normal;
     // The lowest bit of the upper half is the side of the bitangent.
     uint tangent;
-    float u, v;
 };
 
 struct Instance {
@@ -24,15 +23,11 @@ struct Placement { packed_float3 x, y, z, at; };
 struct Placed { Placement place; uint options, mask, offset, structure; };
 
 // What a vertex of a figure is made from: a vertex of its rig, and up to four bones with their weights, a byte each.
-struct Bent { uint from_, joints, weights, first_bone; };
+struct Bent { uint from_, joints, weights; };
 
-// What a vertex that the wind moves is made from: see `ichor.scene.BLOWN_WORDS`.
-struct Blown {
-    packed_float3 pivot;
-    uint from_;
-    uint way;
-    float swing, pace, begin;
-};
+// Shift back to the source mesh. The current and previous starts
+// belong to the whole level and are relative to their own arrays.
+struct FigurePart { uint rest_shift, first, before; };
 
 struct Material {
     packed_float3 base;
@@ -103,14 +98,14 @@ struct LampPart { uint light; float upto; };
 struct LightRef { uint instance, primitive; };
 
 // A triangle in short, for light that bounces off it: its material averaged over its area.
+#define FACET_LAMP 1u
 struct Facet {
-    uint normal;
-    // The last byte holds the material's flags for what passes light on, and `PIXEL_MATTE`.
+    // The last byte holds MATERIAL_PASSES, PIXEL_MATTE and FACET_LAMP.
     uint diffuse;
     // The last byte holds the roughness.
     uint f0;
-    uint light;
 };
+struct RigidFacet { uint normal; Facet colors; };
 
 // One slot of the alias table: keep this light with chance `keep`, else take `other`.
 struct Alias { float keep; uint other; float pdf; float other_pdf; };
@@ -146,7 +141,8 @@ struct LampChange {
 #define CHANGES_MOST 16u
 #define APART_MOST 16u
 #define APART_LIT 128u
-// `recent` counts those whose light may still be on its way from surface to surface, `moving` those that are not where they
+// The low half of `recent` counts changes still spreading across surfaces. Its high half counts changes since the last frame.
+// `moving` counts the lamps that are not where they
 // were in the last frame, or not turned as they were, and `arrived` those that were somewhere else entirely, or off. `calm` is for how
 // many frames none did any of that. `apart` counts the lamps in `apart_of`, which has one more than the number of each or zero, and
 // `apart_now` and `apart_before` add up how strong those are and were, in units of `APART_UNIT`.
@@ -159,10 +155,26 @@ struct LampChanges {
     uint revision;
 };
 
+// See camera_omits in render/world.blood. Pipelines shared between
+// scenes use zero so they can handle all materials.
+#define OMIT_WATER 1u
+#define OMIT_GLASS 2u
+#define OMIT_SKIN 4u
+#define OMIT_LAND 8u
+#define OMIT_COAT 16u
+#define OMIT_SOLID 32u
+#ifndef CAMERA_OMITS
+#define CAMERA_OMITS 0u
+#endif
+
 // What cleans the picture of a frame, in `denoiser`.
 #define DENOISER_METALFX 0u
 #define DENOISER_OWN 1u
 #define DENOISER_DLSS 2u
+
+#ifndef LIGHTING_MODE
+#define LIGHTING_MODE uint steady_light, denoiser, packed_guides;
+#endif
 // `photo` is one for a photo, and this for one that a denoiser cleans.
 #define PHOTO_CLEANED 2u
 
@@ -226,7 +238,9 @@ struct Ray { float3 origin; float3 dir; float t_min; float t_max; };
 struct Hit { uint instance; uint primitive; float2 bary; float t; };
 
 // What a camera ray meets first. `instance` is NO_HIT for the sky.
-struct Seen { uint instance, primitive; packed_float2 bary; float t; };
+// For a reflection behind glass, primary can replace the distance with
+// the mirror instance. The first instance stays available to rain.
+struct Seen { uint instance, primitive; packed_float2 bary; uint distance_or_mirror; };
 
 // Camera-relative positions for repeated taps of the denoisers. LitPoint
 // leaves Seen.instance for the rain. FilterSurface fits in a single Pane.
@@ -274,6 +288,12 @@ struct CutoutWork { float u0, v0, u1, v1, u2, v2; uint material; uint pad; };
 #define MOVED_LEAST 2e-5f
 
 // The surface behind a pixel, as reuse between pixels and frames needs it.
+// Primary splits the eight words at the end of what steady light
+// needs in the next frame. Paths keep all eight together for reuse.
+// Only scenes with fabric store the ninth word, in a separate array.
+struct PointData { packed_float3 p; float t; uint ng; };
+struct PixelColor { uint n, diffuse, f0; };
+struct PixelData { packed_float3 p; float t; uint ng, n, diffuse, f0; };
 struct Pixel {
     packed_float3 p;
     // The distance from the camera, or a negative number for the sky.
@@ -331,7 +351,8 @@ struct Cell {
     packed_float3 light, sunless;
 };
 // `changed` adds up how much of the light of each sample is not as it was, from 0 to 255.
-struct CellSum { uint r, g, b, sr, sg, sb, count, changed; };
+// Total light and the difference from the light without sun.
+struct CellSum { uint r, g, b, dr, dg, db, count, changed; };
 // In steady light only, what comes from lamps that are apart by way of other
 // surfaces, and how many samples that averages. Below one it is out of date.
 struct CellApart { packed_float3 light; float known; };
@@ -390,8 +411,8 @@ struct List { uint count, groups, one, also_one; };
 #define PENDING_BEHIND 32u
 // The high byte of white holds the flags, leaving a word for the pixel.
 struct Pending { packed_float3 p; uint n; uint white; uint pixel; uint sunny; uint rng; };
-// Where light enters skin that leaves it at a pixel, and how much of each color does.
-struct Entrance { packed_float3 p; uint n; uint weight; };
+// Sunlight at the first point where light enters the skin, and the share of each color reaching the pixel.
+struct Entrance { packed_float2 sun; uint weight; };
 // What a new path's ray met: PATH_SKY and `p` is the ray's direction, or PATH_EXISTS and `p` is on that triangle, or no flags
 // if there was no ray to send. PATH_SPECULAR tells the layer that the direction was picked for.
 struct Met { packed_float3 p; uint instance; uint primitive; uint bary; uint flags; uint rng; };
@@ -436,17 +457,25 @@ struct PlumeLight { packed_float3 light; float known; };
 #define PANE_SURFACE (1u << 24)
 #define PANE_SUN (1u << 25)
 #define PANE_COAT (1u << 26)
-// The top byte of through holds a fog depth bound and these two flags. primary
-// writes it for every pixel, so unwritten or recycled panes can never count.
-#define FOG_FIRST_POWER 96u
+// The top byte of through holds a fog depth bound and three flags.
+// Five bits cover 2^-18 through 8192 m, beyond either fog reach (400 or 3000 m).
+#define FOG_FIRST_POWER 109u
+#define FOG_POWER_MASK 31u
+#define FIRST_LIFT (1u << 29)
 #define HAS_PANE (1u << 31)
 // In games the image of a mirror that is a bit rough goes through the blur of dull reflections.
 #define PANE_BLURS (1u << 30)
+// The first image's tag holds its own flags and roughness in the high
+// half and those of the second in the low half.
+// The first image keeps its weight and tag after the ray is gone.
+// The second needs a separate origin only through glass or water.
+struct PaneRay { packed_float3 p; uint dir; };
+struct PaneWeight { packed_float3 weight; uint tag; };
+struct OtherPane { packed_float3 weight; uint dir; uint pixel; };
 struct Pane { packed_float3 p; uint dir; packed_float3 weight; uint tag; };
 struct PaneHit { uint instance, primitive; packed_float2 bary; };
 
 // The lamp that a mirror image aims at, with its share of the weights of all lamps, and their sum.
-// Two of these fit in a Pixel until send_paths runs.
 struct Aim { uint lamp; float share, all_; };
 
 // What is drawn in front of the finished picture, and what bounds it: see `pkg/interface/list.blood`.

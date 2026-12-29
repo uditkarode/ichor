@@ -40,7 +40,7 @@ priv fn part_words(splits: u32) -> u64 { if splits > 2 { 1u64 << (2 * splits - 4
 
 /// Triangles of all meshes with holes. Those that look the same count once. `keys` are those of the pictures, and `had` is
 /// a map that is taken over when it is the same.
-fn find_holes(dev: ichor.gpu.Device, bake: ichor.gpu.Shaders, s: ichor.scene.Scene, list: [ichor.gpu.Texture], keys: [str], textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer, had: Holes) -> Holes needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+fn find_holes(dev: ichor.gpu.Device, mut bake: Bake, s: ichor.scene.Scene, list: [ichor.gpu.Texture], keys: [str], textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer, had: Holes) -> Holes needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let first: Map<u32, u32> = Map.new()
     let of: Vec<u32> = []
     let cuts: Map<Cut, u32> = Map.new()
@@ -109,7 +109,7 @@ fn find_holes(dev: ichor.gpu.Device, bake: ichor.gpu.Shaders, s: ichor.scene.Sce
         at += (done - start).to_u64() * part_words(splits)
     }
 
-    let kernel = ichor.gpu.Gpu.new_pipelines(dev, bake, ["bake_holes"])?[0]
+    let kernel = bake.kernel(dev, "bake_holes")?
     let parts = ichor.gpu.Gpu.new_buffer(dev, words * 4, .Private)?
     let found = ichor.gpu.Gpu.new_buffer(dev, texels.len() * 4, .Host)?
     let works = upload(dev, work)?

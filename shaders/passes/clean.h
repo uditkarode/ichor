@@ -1,6 +1,5 @@
 // Hands light to a denoiser outside of the engine, and takes it back: that of a frame, or that of a photo. Their memory holds one
 // picture after the other: light, color, normal, and the clean light, with four half floats for each pixel.
-uint cleaned_place(float2 size, uint2 px, uint picture) { return ((picture * uint(size.y) + px.y) * uint(size.x) + px.x) * 2u; }
 void put_cleaned(FRAME, float2 size, uint2 px, uint picture, float3 c) {
     uint at = cleaned_place(size, px, picture);
     F.cleaned[at] = pack_half2(c.xy);
@@ -12,11 +11,19 @@ float3 clean_light(FRAME, float2 size, uint2 px) {
     return finite_or_zero(float3(unpack_half2(F.cleaned[at]), unpack_half2(F.cleaned[at + 1u]).x) / F.state[0].exposure);
 }
 
-KERNEL(give_light) {
-    put_light(F, F.size, px, tex_read(F.color, px).rgb);
-    put_cleaned(F, F.size, px, 1u, saturate(tex_read(F.diffuse, px).rgb + tex_read(F.specular, px).rgb));
-    put_cleaned(F, F.size, px, 2u, tex_read(F.normal, px).xyz);
+// Match the RGBA16F images that shade used to hand to a second pass.
+// Storage can round to nearest or truncate. Normal.w goes through the
+// same conversion in primary and is unused by the cleaner.
+float truncate_half(float x) {
+    // Below the smallest normal half, steps have a fixed width of 2^-24.
+    if (abs(x) < 1.0f / 16384.0f) return trunc(x * 16777216.0f) / 16777216.0f;
+    return asfloat(asuint(clamp(x, -65504.0f, 65504.0f)) & 0xffffe000u);
 }
+float3 guide_half(float3 c, float probe) {
+    if (probe > 1.0f) return float3(unpack_half2(pack_half2(c.xy)), unpack_half2(pack_half2(c.zz)).x);
+    return float3(truncate_half(c.x), truncate_half(c.y), truncate_half(c.z));
+}
+
 // Fog has no noise, so it comes on top after that.
 KERNEL(take_light) {
     float4 fog = overlay_at(F, px);
@@ -25,9 +32,12 @@ KERNEL(take_light) {
 
 KERNEL(give_photo) {
     float4 c = tex_read(F.accumulated, px);
-    uint at = guide_place(F, px);
+    uint a = cleaned_place(F.size_out, px, 0u), b = cleaned_place(F.size_out, px, 1u), n = cleaned_place(F.size_out, px, 2u);
+    // Each thread consumes its own six sums before replacing them.
+    float3 color = float3(asfloat(F.guides[a]), asfloat(F.guides[a + 1u]), asfloat(F.guides[b]));
+    float3 normal = float3(asfloat(F.guides[b + 1u]), asfloat(F.guides[n]), asfloat(F.guides[n + 1u]));
+    put_cleaned(F, F.size_out, px, 2u, normal / max(c.a, 1.0f));
+    put_cleaned(F, F.size_out, px, 1u, color / max(c.a, 1.0f));
     put_light(F, F.size_out, px, c.rgb / max(c.a, 1.0f));
-    put_cleaned(F, F.size_out, px, 1u, float3(F.guides[at], F.guides[at + 1u], F.guides[at + 2u]) / max(c.a, 1.0f));
-    put_cleaned(F, F.size_out, px, 2u, float3(F.guides[at + 3u], F.guides[at + 4u], F.guides[at + 5u]) / max(c.a, 1.0f));
 }
 KERNEL(take_photo) { tex_write(F.linear_out, px, float4(clean_light(F, F.size_out, px), 1.0f)); }

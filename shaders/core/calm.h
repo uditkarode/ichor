@@ -24,7 +24,7 @@ float3 calm_lamps_on(FRAME, float3 p, float3 n, float3 ng) {
     float most = 0.0f, total = 0.0f, top_seen = 0.0f;
     uint top = NO_HIT;
     for (uint i = 0u; i < F.slots_per_cell; i++) {
-        uint kept = F.cell_lamps[lamp_at(F, cell, i)], lamp = kept & LAMP_INDEX;
+        uint kept = lamp_entry(F, cell, i), lamp = kept & LAMP_INDEX;
         if (lamp == LAMP_INDEX) break;
         float seen = float(kept >> 24) / 255.0f;
         LampSpot l = F.lamp_spots[lamp];

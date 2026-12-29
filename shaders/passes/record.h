@@ -5,7 +5,7 @@
 
 KERNEL(note_input) {
     uint at = pixel_index(F, px), to = at * NOTE_WORDS;
-    Pixel x = F.pixels[at];
+    Pixel x = primary_pixel(F, at);
     float4 base = tex_read(F.base, px), fog = overlay_at(F, px);
     float4 light = float4(0.0f), sun = float4(0.0f);
     // In steady light the old path held just the strongest lamp in p, with a zero tag.
@@ -74,7 +74,7 @@ KERNEL(probe_rays) {
     uint2 path = px + uint2(push.a, push.b);
     uint rng = random_seed(path, 0u, 91u), rays = 0u;
     uint2 at = min(uint2(random2(rng) * F.size), uint2(F.size) - 1u);
-    Pixel x = F.pixels[pixel_index(F, at)];
+    Pixel x = primary_pixel(F, pixel_index(F, at));
     if (x.t < 0.0f) return;
     float3 n = unpack_direction(x.ng), p = x.p, t, b, origin = p, dir = n;
     float far_ = 0.0f;

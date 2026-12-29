@@ -11,10 +11,23 @@ Use --poison on the second run to fill fresh allocations with nonzero bytes.
 Use --validate to run with the Khronos validation layer and synchronization
 checks. Use --case to check other scenes, --clear to start without fog and
 --day to keep sunlight during the benchmark and ray counts.
+Use --case indices with --memory for mixed 16-bit and 32-bit mesh indices.
+Use --case ground to sample the ground distance map around walls and posts.
+Use --case textures with Pillow for odd and single-row mips and BC7 packing.
+Use --case wind with Pillow for moving leaves, cloth and a breathing body.
+After tools/people.py, use --case figures to test changing poses and levels
+of detail or --case portrait for close views of skin and hair in changing light.
+With --case fabric, use the same assets/fabrics in both checkouts. Optional
+thread maps for wool, leather and denim affect the comparison.
 Use --extended for long histories, rain and changes of scale, --changes for
 abrupt and small lamp changes, --views for the renderer's debug
 views and --restart to check that replaying the same commands is deterministic.
-Use --runs 3 to repeat each test in three separate renderer processes.
+Use --photo to take a three-sample photo and resume tracing, also at a
+coarser scale with --extended. Use --runs 3 to repeat each test in three
+separate renderer processes.
+On a supported card, pass its Vulkan ICD with --driver and select
+--denoiser dlss or --denoiser oidn. OIDN cleans paths and photos, while
+steady light only uses it for photos.
 With Pillow installed, --tolerance PIXELS LEVELS reports differences and
 allows up to PIXELS changed pixels per image, each by at most LEVELS on
 an 8-bit channel. Replays and repeated runs must still match exactly.
@@ -37,6 +50,9 @@ import struct
 import subprocess
 
 
+PEOPLE = ("figures", "portrait")
+
+
 def scene(folder, case):
     """Matte surfaces, a metal box and mirror, and an area light."""
     data = bytearray()
@@ -47,7 +63,7 @@ def scene(folder, case):
         for value in values:
             data.extend(struct.pack("<" + fmt, *value))
         views.append(dict(buffer=0, byteOffset=start, byteLength=len(data) - start))
-        accessors.append(dict(bufferView=len(views) - 1, componentType=5126 if fmt == "fff" else 5125,
+        accessors.append(dict(bufferView=len(views) - 1, componentType=5125 if fmt == "I" else 5126,
                               count=len(values), type=kind, min=list(map(min, zip(*values))),
                               max=list(map(max, zip(*values)))))
         return len(accessors) - 1
@@ -83,6 +99,71 @@ def scene(folder, case):
     box((1.05, 1, -1.2), (1, 2, 1), (.85, .76, .42), .07, 1)
     box((.4, 2.95, .4), (1.6, .18, .9), (1, 1, 1), .5, 0, None if case == "unlit" else [1, .83, .5])
     box((0, 1.4, -2.8), (.7, 1.6, .1), (.82, .83, .87), .04, 1)
+    if case == "wind":
+        # Different UVs at coincident positions, and two copies of the same plant.
+        from PIL import Image
+
+        pattern = Image.new("RGB", (4, 4))
+        pattern.putdata([(60 + x * 65, 255 - y * 60, 160) for y in range(4) for x in range(4)])
+        pattern.save(folder / "pattern.png")
+        for center, size, matter in [
+            ((-.67, 1.5, 1.2), (.26, .47, .03), "leaves"),
+            ((.1, 2.06, .94), (2.4, .32, .02), "awning"),
+            ((.68, .82, 1.15), (.45, 1.64, .42), "plain"),
+        ]:
+            box(center, size, (.9, .9, .9))
+            attributes = meshes[-1]["primitives"][0]["attributes"]
+            attributes["TEXCOORD_0"] = add([(0, 0), (1, 0), (1, 1), (0, 1)] * 6, "ff", "VEC2")
+            materials[-1]["pbrMetallicRoughness"]["baseColorTexture"] = dict(index=0)
+            materials[-1]["extras"] = {"is": matter}
+            if matter == "leaves":
+                nodes.append(dict(mesh=len(meshes) - 1, name="copy", translation=[.45, -.1, .12]))
+            elif matter == "plain":
+                nodes[-1]["extras"] = dict(alive=1)
+    if case == "textures":
+        from PIL import Image
+
+        # 33 texels need nine BC7 blocks in a single row. The normal
+        # map also halves to a single row, and roughness loses its top mip.
+        pictures = [(33, 1), (1, 65), (129, 3), (1031, 67), (1, 1)]
+        uv = add([(0, 0), (1, 0), (1, 1), (0, 1)] * 6, "ff", "VEC2")
+        for i, (w, h) in enumerate(pictures):
+            image = Image.new("RGB", (w, h))
+            image.putdata([((x * 37 + y * 7) % 256, (x * 11 + y * 41) % 256, 226)
+                           for y in range(h) for x in range(w)])
+            image.save(folder / f"texture-{i}.png")
+            meshes[i]["primitives"][0]["attributes"]["TEXCOORD_0"] = uv
+            if i == 2:
+                materials[i]["normalTexture"] = dict(index=i)
+            else:
+                field = "metallicRoughnessTexture" if i == 3 else "baseColorTexture"
+                materials[i]["pbrMetallicRoughness"][field] = dict(index=i)
+    if case == "indices":
+        # Three odd-length ranges. Truncating the wide index to 16 bits would
+        # collapse the middle triangle. One index fits the short format exactly.
+        for i, last in enumerate((65535, 65536, 2)):
+            x = i - 1
+            vertices = [(x - .43, .2, 1.25), (x + .43, .2, 1.25)] + [(x, 1.65, 1.25)] * (last - 1)
+            positions = add(vertices, "fff", "VEC3")
+            normals = add([(0, 0, 1)] * len(vertices), "fff", "VEC3")
+            indices = add([(0,), (1,), (last,)], "I", "SCALAR")
+            primitive = dict(attributes=dict(POSITION=positions, NORMAL=normals), indices=indices, material=2 + i)
+            meshes.append(dict(primitives=[primitive]))
+            nodes.append(dict(mesh=len(meshes) - 1, name=f"triangle{i}"))
+    if case in PEOPLE:
+        # Two different poses and distances, sharing the same rig.
+        for i, (x, z) in enumerate([(.1, 2.2), (-1.35, 1.35)]):
+            nodes.append(dict(name=f"figure{i}", translation=[x, 0, z], rotation=[0, 1, 0, 0],
+                              extras=dict(person="Business_Female_02", clip="f_walk_neutral_01",
+                                          time=.4 * i, pace=1.0)))
+    if case == "ground":
+        materials[0]["extras"] = {"is": "ground", "like": "stone"}
+        box((.2, .25, 1.35), (.18, .5, .18), (.36, .38, .42))
+    if case == "fabric":
+        # Woven cloth, leather and untextured surfaces in the same frame.
+        materials[1]["extras"] = dict(fabric="wool")
+        materials[2]["extras"] = dict(fabric="leather")
+        materials[4]["extras"] = dict(fabric="denim")
     if case in ("coat", "glass"):
         # Clearcoat can reflect twice even without glass or water.
         materials[-1]["extensions"] = dict(KHR_materials_clearcoat=dict(clearcoatFactor=1, clearcoatRoughnessFactor=.05))
@@ -110,6 +191,11 @@ def scene(folder, case):
     model = dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=list(range(len(nodes))))],
                  meshes=meshes, nodes=nodes, materials=materials, buffers=[dict(uri="scene.bin", byteLength=len(data))],
                  bufferViews=views, accessors=accessors)
+    if case == "wind":
+        model.update(images=[dict(uri="pattern.png")], textures=[dict(source=0)])
+    if case == "textures":
+        model.update(images=[dict(uri=f"texture-{i}.png") for i in range(len(pictures))],
+                     textures=[dict(source=i) for i in range(len(pictures))])
     (folder / "scene.gltf").write_text(json.dumps(model))
 
 
@@ -156,7 +242,7 @@ def render(folder, mode, denoiser, args, run_number):
         label += f"-run{run_number}"
     out = folder / label
     out.mkdir()
-    settings = {k: getattr(args, k) for k in ("case", "size", "detail", "clear", "day", "extended", "changes", "weather", "motion")}
+    settings = {k: getattr(args, k) for k in ("case", "size", "detail", "clear", "day", "extended", "changes", "weather", "motion", "photo")}
     settings.update(mode=mode, denoiser=denoiser)
     (out / "settings.json").write_text(json.dumps(settings, indent=2) + "\n")
     if args.compare and run_number == 1:
@@ -166,6 +252,7 @@ def render(folder, mode, denoiser, args, run_number):
             expected = json.loads(saved.read_text())
             expected.setdefault("weather", False)
             expected.setdefault("motion", False)
+            expected.setdefault("photo", False)
             different = [key for key in settings if settings[key] != expected[key]]
             if different:
                 raise SystemExit(f"{label} differs from reference settings in {', '.join(different)}")
@@ -179,6 +266,23 @@ def render(folder, mode, denoiser, args, run_number):
         frames[0] = ("start", 1, "set fog=0")
     if args.day:
         frames[3] = ("day", 2, "set sun.height=65 sun.heading=140")
+    if args.case == "wind":
+        frames.extend([("gust", 3, "set wind=24"), ("calm", 6, "set wind=0"),
+                       ("closer", 2, "go forward=1"), ("breeze", 3, "set wind=12")])
+    elif args.case == "figures":
+        frames.extend([("close", 2, "go forward=1"), ("distant", 3, "go forward=-8"),
+                       ("back", 3, "go forward=7"), ("pose", 2, "person 0 clip=f_act_dance")])
+    elif args.case == "portrait":
+        # Bring the skin scattering profile above pixel size, then change
+        # which side of the face is lit and whether the sun is behind it.
+        frames = [("wide", 1, "set sun.height=55 sun.heading=140" + (" fog=0" if args.clear else "")),
+                  ("closer", 1, "go forward=1 right=0.10"), ("face", 4, "set fov=14"), ("still", 6, ""),
+                  ("ear", 2, "set sun.heading=235 sun.height=23"), ("side", 2, "go right=0.05"),
+                  ("behind", 3, "set sun.height=35 sun.heading=320"),
+                  ("shallow", 3, "set sun.heading=90 sun.height=7"),
+                  ("eyes", 2, "set fov=10"), ("cloudy", 3, "set clouds=1"),
+                  ("day", 4, "set clouds=0 sun.heading=210 sun.height=70") if args.day else ("night", 4, "set look=night"),
+                  ("open", 3, "set fov=32")]
     if args.extended:
         frames.extend([("settled", 28, ""), ("small", 3, "set upscale=1.5 fog=0"),
                        ("rain", 4, "set upscale=2.5 rain=0.7 fog=0.01"),
@@ -193,7 +297,12 @@ def render(folder, mode, denoiser, args, run_number):
         frames.extend([("overcast", 1, "set clouds=0.5 wind=0"), ("calm", 4, ""),
                        ("shift", 2, "go right=0.2"), ("breeze", 3, "set wind=10"),
                        ("less", 1, "set clouds=0.49"), ("clear", 2, "set clouds=0"),
-                       ("overcast-again", 3, "set clouds=0.45 wind=0")])
+                       ("overcast-again", 3, "set clouds=0.45 wind=0"),
+                       # Move through the transition to a low sheet, let a whole
+                       # map finish, then cross a shadow-map center in still air.
+                       ("sheet", 1, "set clouds=0.82"), ("sheet-blend", 18, ""),
+                       ("closed", 2, "set clouds=1"), ("far", 2, "go right=17"),
+                       ("back", 2, "go right=-17")])
     if args.motion:
         # Check a moving reflection, pure rotation and the first frame back
         # after disabling both depth of field and motion blur.
@@ -204,23 +313,29 @@ def render(folder, mode, denoiser, args, run_number):
                        ("focus", 1, "set focus=1.5 aperture=2 shutter=0.008"),
                        ("track", 4, "go forward=0.2")])
     shots = []
+
+    def capture(name, command, prefix=""):
+        image = Path(label) / f"{prefix}{name}.png"
+        shots.append((image, Path(original) / f"{name}.png"))
+        path = json.dumps(str(folder / image), ensure_ascii=False)
+        commands.append(f"{command} out={path}")
+
     for repeat in range(3 if args.restart else 1):
         prefix = f"repeat{repeat}-" if repeat else ""
         if repeat:
             commands.append("restart")
-        for name, steps, change in frames:
+        for i, (name, steps, change) in enumerate(frames):
             if change:
                 commands.append(change)
-            image = Path(label) / f"{prefix}{name}.png"
-            shots.append((image, Path(original) / f"{name}.png"))
-            path = json.dumps(str(folder / image), ensure_ascii=False)
-            commands.extend([f"step frames={steps}", f"shot out={path}"])
+            commands.append(f"step frames={steps}")
+            capture(name, "shot", prefix)
+            if args.photo and (name == "small" or i == len(frames) - 1):
+                capture(f"{name}-photo", "photo samples=3", prefix)
+                commands.append("step frames=2")
+                capture(f"{name}-resumed", "shot", prefix)
     if args.views:
         for view in ["input", "depth", "normal", "diffuse", "specular", "roughness", "motion", "copies", "reach"]:
-            image = Path(label) / f"{view}.png"
-            shots.append((image, Path(original) / image.name))
-            path = json.dumps(str(folder / image), ensure_ascii=False)
-            commands.append(f"shot view={view} out={path}")
+            capture(view, f"shot view={view}")
     if args.bench or args.rays:
         commands.append("step frames=12")
     if args.rays:
@@ -231,7 +346,7 @@ def render(folder, mode, denoiser, args, run_number):
     script = out / "run.txt"
     script.write_text("\n".join(commands) + "\n")
     env = driver_env(args, out)
-    run = subprocess.run(["./build/ichor", "serve", f"name=trace{os.getpid()}", "people=0",
+    run = subprocess.run(["./build/ichor", "serve", f"name=trace{os.getpid()}", f"people={2 if args.case in PEOPLE else 0}",
                           f"scene={folder}/scene.gltf", f"light={mode}", f"size={args.size}", "upscale=1",
                           f"denoiser={denoiser}", f"detail={args.detail}", "without=window", f"run={script}"], env=env,
                          stdout=subprocess.PIPE, text=True)
@@ -254,6 +369,15 @@ def render(folder, mode, denoiser, args, run_number):
         print(f"{label} peak {memory['peak_bytes']:,} bytes, {memory['device_waits']} device waits, "
               f"{memory['image_clears']} image clears, {memory['buffer_fills']} buffer fills, "
               f"{memory['live_at_close']} allocations live at close")
+        print(f"{label} {memory['pipelines']} compute pipelines, "
+              f"{memory['scene_builds']} scene builds, {memory['scene_updates']} scene refits, "
+              f"{memory['buffer_copies']} buffer copies totaling {memory['copied_bytes']:,} bytes")
+        if args.case == "indices":
+            print(f"{label} triangles built with 16-bit indices {memory['triangles16']}, 32-bit {memory['triangles32']}")
+        if args.case in PEOPLE or args.case == "wind":
+            print(f"{label} {memory['mesh_builds']} mesh builds, {memory['mesh_updates']} mesh refits")
+            if not memory["mesh_updates"]:
+                raise RuntimeError("The scene did not exercise any mesh refits")
         if args.poison:
             print(f"{memory['poisoned']} of {memory['allocations']} allocations filled with nonzero bytes")
             if not memory["poisoned"]:
@@ -266,7 +390,7 @@ def render(folder, mode, denoiser, args, run_number):
             raise RuntimeError(line)
         if "median_ms" in response:
             (out / "bench.json").write_text(json.dumps(response, indent=2) + "\n")
-            print(f"{label} on the CPU, {args.bench} frames at {args.size}, median {response['median_ms']} ms")
+            print(f"{label} on {args.driver.name}, {args.bench} frames at {args.size}, median {response['median_ms']} ms")
     if args.bench and not (out / "bench.json").exists():
         raise RuntimeError("No benchmark results returned")
     if args.rays:
@@ -299,10 +423,10 @@ def main():
                         help="limits per reference image for changed pixels and channel difference (requires Pillow)")
     drivers = sorted(Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json"))
     parser.add_argument("--driver", type=Path, default=drivers[0] if drivers else None)
-    parser.add_argument("--case", choices=["room", "glass", "coat", "unlit", "lamps", "many", "vessels"], default="room")
+    parser.add_argument("--case", choices=["room", "ground", "textures", "glass", "coat", "fabric", "wind", *PEOPLE, "indices", "unlit", "lamps", "many", "vessels"], default="room")
     parser.add_argument("--mode", choices=["steady", "paths"], help="only run one lighting mode")
     parser.add_argument("--size", default="160x96", help="output and initial trace size (WIDTHxHEIGHT)")
-    parser.add_argument("--denoiser", choices=["own", "learned", "both"], default="own")
+    parser.add_argument("--denoiser", choices=["own", "learned", "both", "dlss", "oidn"], default="own")
     parser.add_argument("--detail", choices=["low", "high"], default="high")
     parser.add_argument("--runs", type=int, default=1, help="independent renderer processes per configuration")
     parser.add_argument("--extended", action="store_true")
@@ -315,6 +439,7 @@ def main():
     parser.add_argument("--poison", action="store_true", help="prefill fresh coherent memory (implies --memory)")
     parser.add_argument("--validate", action="store_true", help="enable Vulkan synchronization validation")
     parser.add_argument("--views", action="store_true")
+    parser.add_argument("--photo", action="store_true", help="take a photo and check the return to tracing")
     parser.add_argument("--restart", action="store_true", help="replay the sequence twice and compare both to the first run")
     measure = parser.add_mutually_exclusive_group()
     measure.add_argument("--rays", action="store_true")
@@ -323,7 +448,7 @@ def main():
     if args.poison:
         args.memory = True
     if args.driver is None or not args.driver.is_file():
-        parser.error("pass --driver with the path to the lavapipe Vulkan ICD")
+        parser.error("pass --driver with the path to a Vulkan ICD")
     if args.bench is not None and args.bench <= 0:
         parser.error("--bench needs a positive frame count")
     if args.runs < 1:
@@ -331,10 +456,11 @@ def main():
     if args.tolerance:
         if not args.compare or args.tolerance[0] < 0 or not 0 <= args.tolerance[1] <= 255:
             parser.error("--tolerance needs --compare, a nonnegative pixel limit and a channel limit in 0..255")
+    if args.tolerance or args.case == "wind":
         try:
             import PIL
         except ImportError:
-            parser.error("install Pillow or use uv run --with pillow for --tolerance")
+            parser.error("install Pillow or use uv run --with pillow for --case wind or --tolerance")
     folder = args.out.resolve()
     folder.mkdir(parents=True)
     if args.memory:

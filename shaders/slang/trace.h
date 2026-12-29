@@ -12,18 +12,23 @@ RayDesc ray_desc(float3 origin, float3 dir, float t_min, float t_max) {
 bool hit_of(FRAME, RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q, OUT(Hit) h) {
     h = {};
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return false;
-    h.instance = F.groups[q.CommittedInstanceIndex()] + q.CommittedGeometryIndex();
+    uint first = q.CommittedInstanceID();
+    if (first == 0xffffffu) first = F.groups[q.CommittedInstanceIndex()];
+    h.instance = first + q.CommittedGeometryIndex();
     h.primitive = q.CommittedPrimitiveIndex();
     h.bary = q.CommittedTriangleBarycentrics();
     h.t = q.CommittedRayT();
     return true;
 }
 
+// Each invocation finishes a trace before it starts the next one.
+// Reuse its ray query even when the compiler inlines many trace calls.
+static RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> ray_query;
+
 bool query_solid(FRAME, RayDesc r, uint mask, uint flags, OUT(Hit) h) {
-    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
-    q.TraceRayInline(F.accel, flags | RAY_FLAG_FORCE_OPAQUE, mask, r);
-    q.Proceed();
-    return hit_of(F, q, h);
+    ray_query.TraceRayInline(F.accel, flags | RAY_FLAG_FORCE_OPAQUE, mask, r);
+    ray_query.Proceed();
+    return hit_of(F, ray_query, h);
 }
 
 // The query stops at each triangle that is not opaque, for a look at its texture. With micromaps it stops only where they leave
@@ -32,14 +37,15 @@ bool query_holes(FRAME, RayDesc r, uint mask, uint flags, bool light, OUT(Hit) h
 #ifdef MICROMAPS
     spirv_asm { OpCapability RayTracingOpacityMicromapEXT; OpExtension "SPV_EXT_opacity_micromap"; };
 #endif
-    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
-    q.TraceRayInline(F.accel, flags, mask, r);
-    while (q.Proceed()) {
+    ray_query.TraceRayInline(F.accel, flags, mask, r);
+    while (ray_query.Proceed()) {
         COUNT(COUNT_HOLES);
-        uint instance = F.groups[q.CandidateInstanceIndex()] + q.CandidateGeometryIndex();
-        if (alpha_stops(F, instance, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateTriangleRayT(), light)) q.CommitNonOpaqueTriangleHit();
+        uint first = ray_query.CandidateInstanceID();
+        if (first == 0xffffffu) first = F.groups[ray_query.CandidateInstanceIndex()];
+        uint instance = first + ray_query.CandidateGeometryIndex();
+        if (alpha_stops(F, instance, ray_query.CandidatePrimitiveIndex(), ray_query.CandidateTriangleBarycentrics(), ray_query.CandidateTriangleRayT(), light)) ray_query.CommitNonOpaqueTriangleHit();
     }
-    return hit_of(F, q, h);
+    return hit_of(F, ray_query, h);
 }
 
 bool trace_closest(FRAME, HOLES, Ray r, uint mask, OUT(Hit) h) {

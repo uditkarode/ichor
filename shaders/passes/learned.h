@@ -42,7 +42,7 @@ float3 put_together(FRAME, uint2 px, float4 light) {
 
 // The light that each pixel's place had in the last frame, and for how many frames it was seen.
 KERNEL(recall_light) {
-    Pixel x = F.pixels[pixel_index(F, px)];
+    Pixel x = primary_pixel(F, pixel_index(F, px));
     float4 light = float4(0.0f);
     float frames = 0.0f, weight = 0.0f;
     if (x.t >= 0.0f) {
@@ -66,7 +66,7 @@ KERNEL(recall_light) {
 
 struct Guides { half4 a, b, c; };
 Guides guides_at(FRAME, uint2 px, float seen) {
-    Pixel x = F.pixels[pixel_index(F, px)];
+    Pixel x = primary_pixel(F, pixel_index(F, px));
     float3 n = tex_read(F.normal, px).xyz, all = light_color(F, px);
     float depth = tex_read(F.depth, px).x, e = F.state[0].exposure, mirror = luminance(tex_read(F.specular, px).rgb) / max(luminance(all), 1e-3f);
     Guides g;

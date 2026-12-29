@@ -7,9 +7,7 @@
 uint list_index(FRAME, uint list, uint i) {
     uint n = uint(F.size.x) * uint(F.size.y);
     if (list == LIST_GLASS) return n - 1u - i;
-    if (list == LIST_PANES || list == LIST_LOOK || list == LIST_SHARE) return i;
-    uint slot = list == LIST_PATHS || F.steady_light != 0u ? 1u : 2u;
-    return slot * n + i;
+    return list == LIST_PATHS ? n + i : i;
 }
 
 void list_add(FRAME, uint list, uint pixel) { F.listed[list_index(F, list, atomic_add(F.lists[list].count, 1u))] = pixel; }
@@ -23,9 +21,6 @@ KERNEL_LINE(size_list) {
     F.lists[i].groups = (F.lists[i].count + 63u) / 64u;
     F.lists[i].one = F.lists[i].also_one = 1u;
 }
-
-// Drops the last frame's surfaces, so that no pixel takes a path from there.
-KERNEL_LINE(forget_pixels) { F.surfaces_before[px.x].t = -1.0f; }
 
 // What a ray from the camera meets behind so many panes of glass. The last one goes on through the rest of them.
 #define PANES_SEEN 8
@@ -48,12 +43,12 @@ KERNEL_HOLES(see) {
     s.instance = NO_HIT;
     s.primitive = 0u;
     s.bary = float2(0.0f);
-    s.t = 0.0f;
+    s.distance_or_mirror = 0u;
     if (trace_seen(F, holes, r, mask_behind(0), h)) {
         s.instance = h.instance;
         s.primitive = h.primitive;
         s.bary = h.bary;
-        s.t = h.t;
+        s.distance_or_mirror = asuint(h.t);
     }
     F.seen[pixel_index(F, px)] = s;
 }
@@ -106,10 +101,12 @@ Mirror image_of(FRAME, Hit h, Surface s, float3 to, float3 weight, float roughne
 
 // A reflection can be behind a different triangle only when the camera
 // ray has gone through water or glass. Otherwise see already saved the hit.
+#define PANE_SEPARATE 1u
+#define PANE_IN_SEEN 2u
 PaneHit pane_hit(FRAME, uint at, uint slot) {
-    if (F.pane_hits_saved != 0u) return F.pane_hits[slot];
+    if (F.pane_hit_mode == PANE_SEPARATE) return F.pane_hits[slot];
     PaneHit h;
-    h.instance = F.seen[at].instance;
+    h.instance = F.pane_hit_mode == PANE_IN_SEEN ? F.seen[at].distance_or_mirror : F.seen[at].instance;
     h.primitive = F.seen[at].primitive;
     h.bary = F.seen[at].bary;
     return h;
@@ -131,6 +128,7 @@ KERNEL_HOLES(primary) {
     uint rng = random_seed(px, F.frame, 11u), at = pixel_index(F, px);
     Ray r = camera_ray(F, px);
     Seen first = F.seen[at];
+    uint lift = 0u;
     // `lamp` is what the denoiser does not get, which is laid over the clean picture.
     float3 through = float3(1.0f), base = float3(0.0f), lamp = float3(0.0f);
     Pixel x;
@@ -149,21 +147,24 @@ KERNEL_HOLES(primary) {
     mirrors.most = mirrors.sum = mirrors.other_most = 0.0f;
     // Whether the ray is in water, how strong the waves of that are, and the way that the ray took into it.
     float strong = 0.0f;
-    bool wet = F.land_map != NO_TEXTURE && is_in_water(F, r.origin, strong), bent = false;
+    bool wet = (CAMERA_OMITS & OMIT_LAND) == 0u && F.land_map != NO_TEXTURE && is_in_water(F, r.origin, strong), bent = false;
     for (int pane = 0; pane < PANES_SEEN; pane++) {
         Hit h;
         h.instance = first.instance;
         h.primitive = first.primitive;
         h.bary = first.bary;
-        h.t = first.t;
+        h.t = asfloat(first.distance_or_mirror);
         if (pane == 0 ? h.instance == NO_HIT : !trace_closest(F, holes, r, mask_behind(pane), h)) break;
         Surface s = load_surface(F, h, r.dir, pixel_footprint(F, r.dir, hit_normal(F, h), h.t + gone));
+        // A ray through glass can finish on another material. find_sun
+        // uses the first hit for the correction to its origin.
+        if (pane == 0 && needs_lift(s.flags)) lift = FIRST_LIFT;
         if (wet) {
             float3 keeps = exp(-water_fades(strong) * h.t);
             base += through * water_light(F, r.origin, strong) * (1.0f - keeps);
             through *= keeps;
         }
-        if ((s.flags & MATERIAL_WATER) != 0u) {
+        if ((CAMERA_OMITS & OMIT_WATER) == 0u && (s.flags & MATERIAL_WATER) != 0u) {
             if (random(rng) < s.depth) {
                 // Foam hides the water below it.
                 s.flags = SURFACE_MATTE;
@@ -191,7 +192,7 @@ KERNEL_HOLES(primary) {
                 continue;
             }
         }
-        if ((s.flags & MATERIAL_GLASS) != 0u) {
+        if ((CAMERA_OMITS & OMIT_GLASS) == 0u && (s.flags & MATERIAL_GLASS) != 0u) {
             Crossing c = cross_glass(F, h, s, r.dir);
             gone += h.t;
             if (c.solid) {
@@ -218,7 +219,7 @@ KERNEL_HOLES(primary) {
         age(F, s, true);
         soak(F, s, h.instance < F.first_mover);
         found = true;
-        if (s.coat > 0.0f) {
+        if ((CAMERA_OMITS & OMIT_COAT) == 0u && s.coat > 0.0f) {
             Surface c = s;
             float share = coat_mirrors(s, r.dir, c.n);
             bool flat_;
@@ -246,11 +247,13 @@ KERNEL_HOLES(primary) {
         bool moved = (s.flags & MATERIAL_FOLIAGE) == 0u && !bent && length(was - s.p) > MOVED_LEAST;
         x.ng = pack_direction(hair ? s.smooth_ : s.ng);
         x.n = pack_direction(s.n);
-        if ((s.flags & MATERIAL_SKIN) != 0u) {
+        if ((CAMERA_OMITS & OMIT_SKIN) == 0u && (s.flags & MATERIAL_SKIN) != 0u) {
             Entry e = skin_entry(F, s, t * F.pixel_angle, rng);
             Entrance o;
-            o.p = e.p;
-            o.n = pack_direction(e.n);
+            // Resolve the first sample here so shade need not keep its position and normal.
+            float3 sun = sun_at(F, s.p);
+            o.sun = float2(0.0f);
+            if (min(sun.x, min(sun.y, sun.z)) > 0.0f) o.sun = skin_sun(F, holes, e.p, unpack_direction(pack_direction(e.n)), sun_from(F, px));
             o.weight = pack_light(e.weight);
             F.entries[at] = o;
             x.ng = pack_direction(skin_normal(s));
@@ -300,29 +303,46 @@ KERNEL_HOLES(primary) {
         break;
     }
     uint image = 0u;
-    if (solid) list_add(F, LIST_GLASS, at);
-    else {
-        if (mirrors.most > 0.0f) {
-            F.panes[at] = mirrors.first.image;
-            if (F.pane_hits_saved != 0u) F.pane_hits[at] = mirrors.first.hit;
-            image = HAS_PANE | (mirrors.first.image.tag & PANE_BLURS);
-            list_add(F, LIST_PANES, at);
-        }
+    // Developing a reference picture (push.b) uses only the camera guides.
+    if (push.b == 0u && solid) list_add(F, LIST_GLASS, at);
+    else if (push.b == 0u) {
         if (mirrors.sum > 0.0f) {
             // Dim images get their ray only now and then.
             float keep = F.steady_light != 0u ? 1.0f : min(mirrors.sum * 50.0f, 1.0f);
             if (F.steady_light != 0u ? mirrors.sum > 0.004f : random(rng) < keep) {
                 mirrors.other.image.weight = float3(mirrors.other.image.weight) * (mirrors.sum / (keep * luminance(float3(mirrors.other.image.weight))));
-                uint slot = at + uint(F.size.x) * uint(F.size.y);
-                F.other_panes[at] = mirrors.other.image;
+                // The second reflection always has a first one. Store both
+                // tags in the first, leaving room for the full pixel index
+                // in the second. Write the latter in dispatch order.
+                uint j = atomic_add(F.lists[LIST_REST].count, 1u);
+                mirrors.first.image.tag |= mirrors.other.image.tag >> 16;
+                F.other_panes[j].weight = mirrors.other.image.weight;
+                F.other_panes[j].dir = mirrors.other.image.dir;
+                F.other_panes[j].pixel = at;
+                if (F.pane_hit_mode != 0u) F.other_origins[j] = mirrors.other.image.p;
                 // The second image only uses its triangle to aim at lamps.
-                if (F.pane_hits_saved != 0u && F.steady_light == 0u) F.pane_hits[slot] = mirrors.other.hit;
-                list_add(F, LIST_REST, at);
+                if (F.pane_hit_mode == PANE_SEPARATE && F.steady_light == 0u) F.pane_hits[j + uint(F.size.x) * uint(F.size.y)] = mirrors.other.hit;
             }
+        }
+        if (mirrors.most > 0.0f) {
+            F.pane_rays[at].p = mirrors.first.image.p;
+            F.pane_rays[at].dir = mirrors.first.image.dir;
+            F.pane_weights[at].weight = mirrors.first.image.weight;
+            F.pane_weights[at].tag = mirrors.first.image.tag;
+            if (F.pane_hit_mode == PANE_SEPARATE) F.pane_hits[at] = mirrors.first.hit;
+            else if (F.pane_hit_mode == PANE_IN_SEEN) {
+                // Solid glass has its own list and never comes here. For
+                // an opaque first hit the triangle and barycentrics agree.
+                F.seen[at].distance_or_mirror = mirrors.first.hit.instance;
+                F.seen[at].primitive = mirrors.first.hit.primitive;
+                F.seen[at].bary = mirrors.first.hit.bary;
+            }
+            image = HAS_PANE | (mirrors.first.image.tag & PANE_BLURS);
+            list_add(F, LIST_PANES, at);
         }
     }
     // The air in front of distant hills has the light of the sky above the horizon.
-    if (found && F.land_map != NO_TEXTURE) {
+    if (found && (CAMERA_OMITS & OMIT_LAND) == 0u && F.land_map != NO_TEXTURE) {
         float clear_ = exp(-max(x.t - LAND_CLEAR, 0.0f) * LAND_HAZE);
         base = base * clear_ + sky_radiance(F, normalize(float3(r.dir.x, max(r.dir.y, 0.0f) + 0.03f, r.dir.z))) * (1.0f - clear_);
         through *= clear_;
@@ -332,18 +352,17 @@ KERNEL_HOLES(primary) {
     before = place_before(F, found ? float4(was, 1.0f) : float4(r.dir, 0.0f));
     // The pixel's center, not the jittered ray through it, is where the motion begins.
     float2 now = (float2(px) + 0.5f + F.jitter) / F.size;
-    // Six bits cover the powers of two from 2^-31 to well past the end of
-    // the fog. Round up, saturating for sky (negative t). See sum_fog.
-    uint far_power = clamp((asuint(x.t) >> 23) + 1u, FOG_FIRST_POWER, FOG_FIRST_POWER + 63u);
-    F.through[at] = pack_color(through, 0.0f) | image | ((far_power - FOG_FIRST_POWER) << 24);
-    tex_write(F.specular_distance_out, px, float4(0.0f));
+    // Round up to a power of two, saturating for sky (negative t). See sum_fog.
+    uint far_power = clamp((asuint(x.t) >> 23) + 1u, FOG_FIRST_POWER, FOG_FIRST_POWER + FOG_POWER_MASK);
+    F.through[at] = pack_color(through, 0.0f) | image | lift | ((far_power - FOG_FIRST_POWER) << 24);
+    if (F.packed_guides == 0u) tex_write(F.specular_distance_out, px, float4(0.0f));
     if (F.denoiser != DENOISER_OWN) {
         // Two in alpha marks a lamp.
         tex_write(F.shine_out, px, float4(lamp, max3(lamp) > 0.0f ? 2.0f : 0.0f));
         // DLSS in paths already reads motion as shine_motion.
         if (max3(lamp) > 0.0f && (F.steady_light != 0u || F.denoiser == DENOISER_METALFX)) tex_write(F.shine_motion_out, px, float4(before - now, 0.0f, 0.0f));
     }
-    if (F.steady_light == 0u) {
+    if (push.b == 0u && F.steady_light == 0u) {
         bool due = found && !solid && paths_are_due(F, px, x, before - now);
         if (due) {
             list_add(F, LIST_PATHS, at);
@@ -353,16 +372,24 @@ KERNEL_HOLES(primary) {
             x.diffuse |= PIXEL_HELD << 24;
         }
     }
-    F.pixels[at] = x;
+    write_primary_pixel(F, at, x);
     tex_write(F.base_out, px, float4(base, 1.0f));
     tex_write(F.depth_out, px, float4(depth));
     tex_write(F.motion_out, px, float4(before - now, 0.0f, 0.0f));
-    tex_write(F.normal_out, px, float4(n, 0.0f));
-    // MetalFX leaves blotches on surfaces whose roughness is close to one.
-    tex_write(F.roughness_out, px, float4(F.denoiser == DENOISER_METALFX && found ? min(roughness, 0.5f) : roughness));
+    // DLSS Super Resolution leaves the alpha channels free. A normal
+    // has a half for the hit distance, specular a byte for roughness.
+    float probe = push.a != 0u ? 1.0f + 3.0f / 4096.0f : 0.0f;
+    tex_write(F.normal_out, px, float4(n, F.packed_guides != 0u ? 0.0f : probe));
+    if (F.packed_guides != 0u) {
+        // Tell shade_clean how RGBA16F rounds 3/4 of a step above one.
+        if (push.a != 0u && all(px == 0u)) tex_write(F.specular_distance_out, px, float4(probe));
+    } else {
+        // MetalFX leaves blotches on surfaces whose roughness is close to one.
+        tex_write(F.roughness_out, px, float4(F.denoiser == DENOISER_METALFX && found ? min(roughness, 0.5f) : roughness));
+    }
     if (F.denoiser == DENOISER_METALFX) tex_write(F.settled_out, px, float4(settled));
     tex_write(F.diffuse_out, px, float4(diffuse * through, 1.0f));
-    tex_write(F.specular_out, px, float4(specular * through, 1.0f));
+    tex_write(F.specular_out, px, float4(specular * through, F.packed_guides != 0u ? roughness : 1.0f));
 }
 
 // Where the last frame showed the place that a mirror shows now, relative to where it is now. `q` and `q_before` are the
@@ -425,7 +452,7 @@ Gloss gloss_of(FRAME, uint at, uint slot, Pane w, float rough) {
     g.alpha = min(sqrt(all_), 0.3f);
     g.rough = own / all_;
     if ((w.tag & PANE_COAT) == 0u) {
-        g.n = unpack_direction(F.pixels[at].n);
+        g.n = unpack_direction(F.pixel_colors[at].n);
         return g;
     }
     // Varnish is flat over the bumps of what it covers.
@@ -441,9 +468,25 @@ Gloss gloss_of(FRAME, uint at, uint slot, Pane w, float rough) {
 KERNEL_LINE_HOLES(reflect_panes) {
     if (px.x >= F.lists[push.a].count) return;
     bool first = push.a == LIST_PANES;
-    uint at = list_get(F, push.a, px.x), rng = random_seed(uint2(at, push.a), F.frame, 12u);
-    uint slot = first ? at : at + uint(F.size.x) * uint(F.size.y);
-    Pane w = first ? F.panes[at] : F.other_panes[at];
+    uint at;
+    Pane w;
+    if (first) {
+        at = list_get(F, LIST_PANES, px.x);
+        w.p = F.pane_rays[at].p;
+        w.dir = F.pane_rays[at].dir;
+        w.weight = F.pane_weights[at].weight;
+        w.tag = F.pane_weights[at].tag;
+    } else {
+        OtherPane other = F.other_panes[px.x];
+        at = other.pixel;
+        w.dir = other.dir;
+        w.weight = other.weight;
+        if (F.pane_hit_mode != 0u) w.p = F.other_origins[px.x];
+        else w.p = F.pane_rays[at].p;
+        w.tag = F.pane_weights[at].tag << 16;
+    }
+    uint rng = random_seed(uint2(at, push.a), F.frame, 12u);
+    uint slot = first ? at : px.x + uint(F.size.x) * uint(F.size.y);
     float rough = float((w.tag >> 16) & 0xffu) / 255.0f;
     Ray r;
     r.origin = w.p;
@@ -514,7 +557,11 @@ KERNEL_LINE_HOLES(reflect_panes) {
         if (lamp.a == 0.0f) tex_write(F.shine_motion_out, to, float4(motion, 0.0f, 0.0f));
         if (image) return;
     } else light += lamps;
-    if (first && (w.tag & PANE_SURFACE) != 0u) tex_write(F.specular_distance_out, to, float4(sky ? 60000.0f : h.t));
+    if (first && (w.tag & PANE_SURFACE) != 0u) {
+        float reach = sky ? 60000.0f : h.t;
+        if (F.packed_guides != 0u) tex_write(F.normal_out, to, float4(tex_read(F.normal, to).xyz, reach));
+        else tex_write(F.specular_distance_out, to, float4(reach));
+    }
     tex_write(F.base_both, to, tex_read(F.base_both, to) + float4(light, 0.0f));
 }
 
@@ -530,9 +577,10 @@ KERNEL_LINE_HOLES(look_through_glass) {
     h.instance = s.instance;
     h.primitive = s.primitive;
     h.bary = s.bary;
-    h.t = s.t;
+    h.t = asfloat(s.distance_or_mirror);
     GlassView v = look_along(F, holes, camera_ray(F, to), h, MASK_SEEN, 0.0f, random(group) < 0.03f, rng);
     tex_write(F.base_out, to, float4(v.light, 1.0f));
     tex_write(F.diffuse_out, to, float4(v.diffuse, 1.0f));
-    tex_write(F.specular_out, to, float4(v.specular, 1.0f));
+    // Solid glass has zero roughness in primary.
+    tex_write(F.specular_out, to, float4(v.specular, F.packed_guides != 0u ? 0.0f : 1.0f));
 }

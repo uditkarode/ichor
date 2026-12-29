@@ -28,8 +28,6 @@ struct Lamplight {
     gloss: [ichor.gpu.Texture; 2]
     known: [ichor.gpu.Texture; 2]
     quick: [ichor.gpu.Texture; 2]
-    /// The share of the sun that a pixel gets.
-    sunlit: [ichor.gpu.Texture; 2]
     patch_keys: ichor.gpu.Buffer
     patches: ichor.gpu.Buffer
     patch_sums: ichor.gpu.Buffer
@@ -40,7 +38,7 @@ struct Lamplight {
     shapes: ichor.gpu.Buffer
 }
 
-priv fn new_lamplight(dev: ichor.gpu.Device, used: bool, width: u32, height: u32) -> Lamplight needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+priv fn new_lamplight(dev: ichor.gpu.Device, used: bool, share: bool, width: u32, height: u32) -> Lamplight needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     // The shaders name them all, so there has to be something.
     let w = if used { width } else { 1 }
     let h = if used { height } else { 1 }
@@ -48,11 +46,10 @@ priv fn new_lamplight(dev: ichor.gpu.Device, used: bool, width: u32, height: u32
     Lamplight {
         lit: [target(dev, w, h, .RGBA16F)?, target(dev, w, h, .RGBA16F)?]
         lamp: [target(dev, w, h, .RGBA16F)?, target(dev, w, h, .RGBA16F)?]
-        gloss_new: target(dev, w, h, .RGBA16F)?
+        gloss_new: if used && share { ichor.gpu.Texture {} } else { target(dev, w, h, .RGBA16F)? }
         gloss: [target(dev, w, h, .RGBA16F)?, target(dev, w, h, .RGBA16F)?]
         known: [target(dev, w, h, .RGBA16F)?, target(dev, w, h, .RGBA16F)?]
         quick: [target(dev, w, h, .RGBA16F)?, target(dev, w, h, .RGBA16F)?]
-        sunlit: [target(dev, w, h, .R16F)?, target(dev, w, h, .R16F)?]
         patch_keys: ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?
         patches: ichor.gpu.Gpu.new_buffer(dev, n * PATCH_BYTES, .Private)?
         patch_sums: ichor.gpu.Gpu.new_buffer(dev, n * PATCH_SUM_BYTES, .Private)?
@@ -64,18 +61,17 @@ priv fn new_lamplight(dev: ichor.gpu.Device, used: bool, width: u32, height: u32
 
 /// Makes the pictures again at another size. The light in the world stays.
 fn Lamplight.resize(mut l: Lamplight, dev: ichor.gpu.Device, width: u32, height: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    l.gloss_new = retarget(dev, l.gloss_new, width, height)?
+    if l.gloss_new.raw != 0 { l.gloss_new = retarget(dev, l.gloss_new, width, height)? }
     for i in 0..2 {
         l.lit[i] = retarget(dev, l.lit[i], width, height)?
         l.lamp[i] = retarget(dev, l.lamp[i], width, height)?
         l.gloss[i] = retarget(dev, l.gloss[i], width, height)?
         l.known[i] = retarget(dev, l.known[i], width, height)?
         l.quick[i] = retarget(dev, l.quick[i], width, height)?
-        l.sunlit[i] = retarget(dev, l.sunlit[i], width, height)?
     }
 }
 
-fn Lamplight.write(l: Lamplight, mut b: Block, now: u64, color: ichor.gpu.Texture, glare: ichor.gpu.Texture, overlay: ichor.gpu.Texture) {
+fn Lamplight.write(l: Lamplight, mut b: Block, now: u64, color: ichor.gpu.Texture, glare: ichor.gpu.Texture, overlay: ichor.gpu.Texture, mirror: ichor.gpu.Texture) {
     // keep_light reads the previous history and writes the current one. After
     // hold_light reads that, blur_first replaces it with the history to keep.
     // Later blur steps can overwrite the previous frame with their soft result.
@@ -95,8 +91,11 @@ fn Lamplight.write(l: Lamplight, mut b: Block, now: u64, color: ichor.gpu.Textur
     b.texture("lamp_now", l.lamp[now])
     b.image("lamp_out", l.lamp[now])
     b.texture("lamp_before", l.lamp[1 - now])
-    b.texture("gloss_new", l.gloss_new)
-    b.image("gloss_new_out", l.gloss_new)
+    // The last blur reads gloss_new by traced pixel. Only after
+    // upscaling does the shine pass write the new mirror here.
+    let gloss_new = if l.gloss_new.raw == 0 { mirror } else { l.gloss_new }
+    b.texture("gloss_new", gloss_new)
+    b.image("gloss_new_out", gloss_new)
     b.texture("gloss_soft", l.gloss[1 - now])
     b.image("gloss_soft_out", l.gloss[1 - now])
     b.texture("gloss_now", l.gloss[now])
@@ -108,8 +107,6 @@ fn Lamplight.write(l: Lamplight, mut b: Block, now: u64, color: ichor.gpu.Textur
     b.texture("lit_quick", l.quick[now])
     b.image("lit_quick_out", l.quick[now])
     b.texture("lit_quick_before", l.quick[1 - now])
-    b.image("sunlit_out", l.sunlit[now])
-    b.texture("sunlit_before", l.sunlit[1 - now])
     // The difference between quick and slow averages lasts only from
     // keep_light to hold_light. Then cover_fog can fill the overlay.
     // The noise estimate goes over the old history.

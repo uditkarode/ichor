@@ -10,8 +10,27 @@ float3 instance_normal(Instance i, float3 n) {
 }
 
 uint3 triangle_vertices(FRAME, Instance i, uint primitive) {
+    if (i.first_index < F.short_words) {
+        // The three indices straddle two words in either order.
+        uint pair = i.first_index + ((primitive * 3u) >> 1);
+        uint a = F.indices[pair], b = F.indices[pair + 1u];
+        uint3 v = (primitive & 1u) == 0u ? uint3(a & 65535u, a >> 16, b & 65535u) : uint3(a >> 16, b & 65535u, b >> 16);
+        return v + i.first_vertex;
+    }
     uint at = i.first_index + primitive * 3u;
     return uint3(F.indices[at], F.indices[at + 1u], F.indices[at + 2u]) + i.first_vertex;
+}
+
+// Both kinds of animation copy whole meshes in vertex order. Keep the
+// coordinates on the original and move the three indices together.
+struct TriangleUV { float2 a, b, c; };
+TriangleUV triangle_uv(FRAME, uint instance, uint3 v) {
+    if (v.x >= F.coordinates) {
+        if (v.x >= F.first_blown) v -= F.wind_shifts[instance - F.first_swing];
+        else v -= F.figure_parts[instance - F.first_figure].rest_shift;
+    }
+    TriangleUV t = { F.uvs[v.x], F.uvs[v.y], F.uvs[v.z] };
+    return t;
 }
 
 // What scales the light of a material with these flags.
@@ -76,8 +95,8 @@ bool alpha_stops(FRAME, uint instance, uint primitive, float2 bary, float t, boo
     Material m = F.materials[i.material];
     if (m.base_texture == NO_TEXTURE) return true;
     uint3 v = triangle_vertices(F, i, primitive);
-    float2 a = float2(F.vertices[v.x].u, F.vertices[v.x].v), b = float2(F.vertices[v.y].u, F.vertices[v.y].v), c = float2(F.vertices[v.z].u, F.vertices[v.z].v);
-    float2 uv = a + (b - a) * bary.x + (c - a) * bary.y;
+    TriangleUV coords = triangle_uv(F, instance, v);
+    float2 uv = coords.a + (coords.b - coords.a) * bary.x + (coords.c - coords.a) * bary.y;
     float chance = stop_chance(m, tex_repeat(F.textures[m.base_texture].t, uv, log2(max(t, 1.0f))).a, light);
     if (chance <= 0.0f || chance >= 1.0f) return chance > 0.0f;
     uint rng = hash1(asuint(bary.x) + hash1(asuint(bary.y) + hash1(primitive + hash1(instance + hash1(F.frame)))));
@@ -106,7 +125,7 @@ float person_roughness(Material m, float gloss, float skin) {
 
 // Where a point of a leaf is on its plant when there is no wind, in meters.
 float3 leaf_place(FRAME, Instance i, uint instance, uint3 v, float2 bary) {
-    if (v.x >= F.first_blown) v = uint3(F.blown[v.x - F.first_blown].from_, F.blown[v.y - F.first_blown].from_, F.blown[v.z - F.first_blown].from_);
+    if (v.x >= F.first_blown) v -= F.wind_shifts[instance - F.first_swing];
     float3 p = float3(F.positions[v.x]) * (1.0f - bary.x - bary.y) + float3(F.positions[v.y]) * bary.x + float3(F.positions[v.z]) * bary.y;
     return p * length(float3(i.x)) + dice4(hash1(instance)).xyz * 97.0f;
 }
@@ -114,10 +133,10 @@ float3 leaf_place(FRAME, Instance i, uint instance, uint3 v, float2 bary) {
 float pores_seen(float wide) { return saturate(1.5f - wide * PORES * 0.8f); }
 // The slope of pores and creases for a pixel `wide` meters wide. They belong to a place on a person in the pose in which they were modeled,
 // and move with it. `seen` is how much of the relief is large enough for the pixel.
-float3 fine_slope(FRAME, uint3 v, float2 bary, float3 e1, float3 e2, float wide, OUT(float) seen) {
+float3 fine_slope(FRAME, uint instance, uint3 v, float2 bary, float3 e1, float3 e2, float wide, OUT(float) seen) {
     seen = saturate(1.5f - wide * CREASES * 0.8f);
     if (seen <= 0.0f) return float3(0.0f);
-    if (v.x >= F.first_bent) v = uint3(F.bent[v.x - F.first_bent].from_, F.bent[v.y - F.first_bent].from_, F.bent[v.z - F.first_bent].from_);
+    if (v.x >= F.first_bent && v.x < F.first_blown) v -= F.figure_parts[instance - F.first_figure].rest_shift;
     float3 p = F.positions[v.x], r1 = float3(F.positions[v.y]) - p, r2 = float3(F.positions[v.z]) - p;
     p += r1 * bary.x + r2 * bary.y;
     float3 slope = pores(p * PORES) * (PORE_SLOPE * pores_seen(wide)) + creases(p * CREASES) * (CREASE_SLOPE * seen);
@@ -137,9 +156,9 @@ float4 threads_at(TEXTURE t, float2 at, float2 dx, float2 dy, float lod) {
 }
 
 // Puts threads on a surface of cloth. `rest` becomes the mean square of the slopes that are too small for the pixel.
-void weave(FRAME, INOUT(Surface) s, uint3 v, float2 bary, float3 e1, float3 e2, float2 way, Footprint fp, OUT(float) rest) {
+void weave(FRAME, INOUT(Surface) s, uint instance, uint3 v, float2 bary, float3 e1, float3 e2, float2 way, Footprint fp, OUT(float) rest) {
     Threads t = threads_of(s.fabric);
-    Bolt b = bolt_at(F, v, bary, e1, e2, s.smooth_, way);
+    Bolt b = bolt_at(F, instance, v, bary, e1, e2, s.smooth_, way);
     s.warp = b.warp;
     s.warp_share = t.warp;
     rest = t.mean;
@@ -183,12 +202,16 @@ float3 hit_lift(FRAME, Instance i, uint3 v, float2 bary, float3 e1, float3 e2) {
     return smooth_lift(e1 * bary.x + e2 * bary.y, e1, e2, bary, a, b, c) + normalize(a * (1.0f - bary.x - bary.y) + b * bary.x + c * bary.y) * SCAN_PITS;
 }
 
-float3 hit_lift(FRAME, Hit h) {
-    Instance i = F.instances[h.instance];
-    if ((F.materials[i.material].flags & (MATERIAL_PERSON | MATERIAL_STRANDS)) != MATERIAL_PERSON) return float3(0.0f);
+bool needs_lift(uint flags) { return (flags & (MATERIAL_PERSON | MATERIAL_STRANDS)) == MATERIAL_PERSON; }
+float3 hit_lift(FRAME, Instance i, Hit h) {
     uint3 v = triangle_vertices(F, i, h.primitive);
     float3 p = float3(F.positions[v.x]);
     return hit_lift(F, i, v, h.bary, instance_vector(i, float3(F.positions[v.y]) - p), instance_vector(i, float3(F.positions[v.z]) - p));
+}
+float3 hit_lift(FRAME, Hit h) {
+    Instance i = F.instances[h.instance];
+    if (!needs_lift(F.materials[i.material].flags)) return float3(0.0f);
+    return hit_lift(F, i, h);
 }
 
 bool hit_is_skin(FRAME, Hit h) {
@@ -196,8 +219,8 @@ bool hit_is_skin(FRAME, Hit h) {
     Material m = F.materials[i.material];
     if ((m.flags & MATERIAL_PERSON) == 0u || m.specular_texture == NO_TEXTURE) return false;
     uint3 v = triangle_vertices(F, i, h.primitive);
-    Vertex a = F.vertices[v.x], b = F.vertices[v.y], c = F.vertices[v.z];
-    float2 uv = float2(a.u, a.v) * (1.0f - h.bary.x - h.bary.y) + float2(b.u, b.v) * h.bary.x + float2(c.u, c.v) * h.bary.y;
+    TriangleUV coords = triangle_uv(F, h.instance, v);
+    float2 uv = coords.a * (1.0f - h.bary.x - h.bary.y) + coords.b * h.bary.x + coords.c * h.bary.y;
     return tex_repeat(F.textures[m.specular_texture].t, uv, 2.0f).g > 0.5f;
 }
 
@@ -222,7 +245,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     float wa = 1.0f - h.bary.x - h.bary.y;
 
     Surface s;
-    s.lift = (m.flags & (MATERIAL_PERSON | MATERIAL_STRANDS)) == MATERIAL_PERSON ? hit_lift(F, i, v, h.bary, e1, e2) : float3(0.0f);
+    s.lift = needs_lift(m.flags) ? hit_lift(F, i, v, h.bary, e1, e2) : float3(0.0f);
     s.p = p0 + e1 * h.bary.x + e2 * h.bary.y;
     float3 area = cross(e1, e2);
     float area2 = length(area);
@@ -235,7 +258,8 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     t = instance_vector(i, t);
     float side = (a.tangent & 0x10000u) != 0u ? -1.0f : 1.0f;
 
-    float2 ua = float2(a.u, a.v), du1 = float2(b.u, b.v) - ua, du2 = float2(c.u, c.v) - ua;
+    TriangleUV coords = triangle_uv(F, h.instance, v);
+    float2 ua = coords.a, du1 = coords.b - ua, du2 = coords.c - ua;
     Texels at;
     at.uv = ua + du1 * h.bary.x + du2 * h.bary.y;
     if ((m.flags & MATERIAL_RUNS) != 0u) at.uv.x += floor(saturate(fract(F.time / 8.0f) * 4.0f - 3.0f) * SIGN_STEPS) / SIGN_STEPS;
@@ -256,7 +280,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     if (m.base_texture != NO_TEXTURE && (m.flags & MATERIAL_LAND) == 0u) base *= texture_rgb(F, m.base_texture, at);
     if (m.specular_texture != NO_TEXTURE) {
         float4 x = texture_rgba(F, m.specular_texture, at);
-        if ((m.flags & MATERIAL_PERSON) != 0u) {
+        if ((CAMERA_OMITS & OMIT_SKIN) == 0u && (m.flags & MATERIAL_PERSON) != 0u) {
             skin = x.g;
             rough = person_roughness(m, x.r, skin);
             wet = skin * is_wet(x.r);
@@ -286,7 +310,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     if ((m.flags & MATERIAL_PAINT) != 0u) { rough = gloss_paint(rough); s.f0 = max(s.f0, float3(0.04f)); }
 
     LandLook land;
-    bool ground = (m.flags & MATERIAL_LAND) != 0u, layered = ground && m.strand_texture != NO_TEXTURE;
+    bool ground = (CAMERA_OMITS & OMIT_LAND) == 0u && (m.flags & MATERIAL_LAND) != 0u, layered = ground && m.strand_texture != NO_TEXTURE;
     if (layered) {
         land = land_look(F, m.strand_texture, s.p, dot(n, s.ng) < 0.0f ? -n : n, fp.width, fp.dx, fp.dy, m.depth > 0.5f);
         base = land.color;
@@ -335,15 +359,15 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     if (s.fabric != NO_FABRIC) {
         float rest;
         s.n = n;
-        weave(F, s, v, h.bary, e1, e2, warp_at(F, m, at.uv), fp, rest);
+        weave(F, s, h.instance, v, h.bary, e1, e2, warp_at(F, m, at.uv), fp, rest);
         n = s.n;
         s.relief = min(s.relief + rest, 0.3f);
     } else if (skin > 0.5f && wet < 0.5f) {
         float seen;
-        n = normalize(n + fine_slope(F, v, h.bary, e1, e2, s.wide, seen));
+        n = normalize(n + fine_slope(F, h.instance, v, h.bary, e1, e2, s.wide, seen));
         rough = sqrt(sqrt(sq(sq(rough)) + sq(PORE_SLOPE * 0.1f) * (1.0f - pores_seen(s.wide)) + sq(CREASE_SLOPE * 0.4f) * (1.0f - seen)));
     }
-    s.coat = m.coat;
+    s.coat = (CAMERA_OMITS & OMIT_COAT) == 0u ? m.coat : 0.0f;
     s.coat_roughness = m.coat_roughness;
     if (s.coat > 0.0f) {
         // Paint has no surface of its own below varnish of the same density, but flakes of metal still shine.
@@ -412,7 +436,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     }
     s.depth = m.depth;
     s.tint = base;
-    if ((m.flags & MATERIAL_WATER) != 0u) {
+    if ((CAMERA_OMITS & OMIT_WATER) == 0u && (m.flags & MATERIAL_WATER) != 0u) {
         // `depth` becomes the share of foam, `relief` the slopes that are too small for the pixel, and `coat_roughness` how
         // much water there is below the surface.
         Water w = water_at(F, s.p, m.cutoff, s.wide);

@@ -20,7 +20,8 @@ KERNEL(steady_picture) {
         fastest = max(fastest, dot(v, v));
     }
     // What a mirror shows moves on its own.
-    if (fastest < 0.7f * 0.7f && tex_read(F.shine, uint2(clamp(mid, int2(0), last))).a > 0.0f) {
+    // DLSS in paths binds motion itself as shine_motion.
+    if ((F.steady_light != 0u || F.denoiser == DENOISER_METALFX) && fastest < 0.7f * 0.7f && tex_read(F.shine, uint2(clamp(mid, int2(0), last))).a > 0.0f) {
         float2 v = tex_read(F.shine_motion, uint2(clamp(mid, int2(0), last))).xy * F.size_out;
         fastest = max(fastest, dot(v, v));
     }

@@ -21,13 +21,18 @@ PFN_vkMapMemory mapMemory;
 PFN_vkUnmapMemory unmapMemory;
 PFN_vkCmdClearColorImage clearImage;
 PFN_vkCmdFillBuffer fillBuffer;
+PFN_vkCmdCopyBuffer copyBuffer;
+PFN_vkCmdBuildAccelerationStructuresKHR buildStructures;
 PFN_vkQueueSubmit queueSubmit;
+PFN_vkCreateComputePipelines makePipelines;
 PFN_vkDeviceWaitIdle waitIdle;
 PFN_vkDestroyDevice destroyDevice;
 
 std::mutex mutex;
 std::unordered_map<VkDeviceMemory, uint64_t> sizes;
 uint64_t live, peak, allocations, waits, submits, cleared, filled, poisoned;
+uint64_t bufferCopies, copiedBytes, sceneBuilds, sceneUpdates, meshBuilds, meshUpdates;
+uint64_t triangles16, triangles32, pipelineCount;
 VkPhysicalDeviceMemoryProperties heaps;
 bool poison;
 
@@ -64,6 +69,9 @@ VkResult VKAPI_CALL createDevice(VkPhysicalDevice card, const VkDeviceCreateInfo
     freeMemory = reinterpret_cast<PFN_vkFreeMemory>(nextDevice(*out, "vkFreeMemory"));
     clearImage = reinterpret_cast<PFN_vkCmdClearColorImage>(nextDevice(*out, "vkCmdClearColorImage"));
     fillBuffer = reinterpret_cast<PFN_vkCmdFillBuffer>(nextDevice(*out, "vkCmdFillBuffer"));
+    copyBuffer = reinterpret_cast<PFN_vkCmdCopyBuffer>(nextDevice(*out, "vkCmdCopyBuffer"));
+    buildStructures = reinterpret_cast<PFN_vkCmdBuildAccelerationStructuresKHR>(
+        nextDevice(*out, "vkCmdBuildAccelerationStructuresKHR"));
     poison = std::getenv("ICHOR_TRACE_POISON") != nullptr;
     if (poison) {
         auto properties = reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(
@@ -72,6 +80,7 @@ VkResult VKAPI_CALL createDevice(VkPhysicalDevice card, const VkDeviceCreateInfo
         mapMemory = reinterpret_cast<PFN_vkMapMemory>(nextDevice(*out, "vkMapMemory"));
         unmapMemory = reinterpret_cast<PFN_vkUnmapMemory>(nextDevice(*out, "vkUnmapMemory"));
     }
+    makePipelines = reinterpret_cast<PFN_vkCreateComputePipelines>(nextDevice(*out, "vkCreateComputePipelines"));
     queueSubmit = reinterpret_cast<PFN_vkQueueSubmit>(nextDevice(*out, "vkQueueSubmit"));
     waitIdle = reinterpret_cast<PFN_vkDeviceWaitIdle>(nextDevice(*out, "vkDeviceWaitIdle"));
     destroyDevice = reinterpret_cast<PFN_vkDestroyDevice>(nextDevice(*out, "vkDestroyDevice"));
@@ -127,9 +136,51 @@ void VKAPI_CALL fill(VkCommandBuffer commands, VkBuffer buffer, VkDeviceSize at,
     fillBuffer(commands, buffer, at, size, value);
 }
 
+void VKAPI_CALL copy(VkCommandBuffer commands, VkBuffer src, VkBuffer dst, uint32_t n, const VkBufferCopy* regions) {
+    {
+        std::lock_guard lock(mutex);
+        ++bufferCopies;
+        for (uint32_t i = 0; i < n; ++i) copiedBytes += regions[i].size;
+    }
+    copyBuffer(commands, src, dst, n, regions);
+}
+
+void VKAPI_CALL build(VkCommandBuffer commands, uint32_t n, const VkAccelerationStructureBuildGeometryInfoKHR* info,
+                      const VkAccelerationStructureBuildRangeInfoKHR* const* ranges) {
+    {
+        std::lock_guard lock(mutex);
+        for (uint32_t i = 0; i < n; ++i) {
+            bool update = info[i].mode == VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR;
+            if (info[i].type == VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR) {
+                if (update) ++sceneUpdates;
+                else ++sceneBuilds;
+            } else {
+                if (update) { ++meshUpdates; continue; }
+                ++meshBuilds;
+                for (uint32_t j = 0; j < info[i].geometryCount; ++j) {
+                    const auto& g = info[i].pGeometries ? info[i].pGeometries[j] : *info[i].ppGeometries[j];
+                    if (g.geometryType != VK_GEOMETRY_TYPE_TRIANGLES_KHR) continue;
+                    auto type = g.geometry.triangles.indexType;
+                    if (type == VK_INDEX_TYPE_UINT16) triangles16 += ranges[i][j].primitiveCount;
+                    if (type == VK_INDEX_TYPE_UINT32) triangles32 += ranges[i][j].primitiveCount;
+                }
+            }
+        }
+    }
+    buildStructures(commands, n, info, ranges);
+}
+
 VkResult VKAPI_CALL submit(VkQueue queue, uint32_t n, const VkSubmitInfo* info, VkFence fence) {
     { std::lock_guard lock(mutex); ++submits; }
     return queueSubmit(queue, n, info, fence);
+}
+
+VkResult VKAPI_CALL pipelines(VkDevice device, VkPipelineCache cache, uint32_t n,
+                              const VkComputePipelineCreateInfo* info, const VkAllocationCallbacks* a,
+                              VkPipeline* out) {
+    VkResult result = makePipelines(device, cache, n, info, a, out);
+    if (result == VK_SUCCESS) { std::lock_guard lock(mutex); pipelineCount += n; }
+    return result;
 }
 
 VkResult VKAPI_CALL wait(VkDevice device) {
@@ -144,8 +195,14 @@ void VKAPI_CALL close(VkDevice device, const VkAllocationCallbacks* a) {
                          ", \"live_at_close\": %zu, \"bytes_at_close\": %" PRIu64
                          ", \"device_waits\": %" PRIu64 ", \"queue_submits\": %" PRIu64
                          ", \"image_clears\": %" PRIu64 ", \"buffer_fills\": %" PRIu64
-                         ", \"poisoned\": %" PRIu64 "}\n",
-                         allocations, peak, sizes.size(), live, waits, submits, cleared, filled, poisoned);
+                         ", \"buffer_copies\": %" PRIu64 ", \"copied_bytes\": %" PRIu64
+                         ", \"scene_builds\": %" PRIu64 ", \"scene_updates\": %" PRIu64
+                         ", \"mesh_builds\": %" PRIu64 ", \"mesh_updates\": %" PRIu64
+                         ", \"triangles16\": %" PRIu64 ", \"triangles32\": %" PRIu64
+                         ", \"pipelines\": %" PRIu64 ", \"poisoned\": %" PRIu64 "}\n",
+                         allocations, peak, sizes.size(), live, waits, submits, cleared, filled,
+                         bufferCopies, copiedBytes, sceneBuilds, sceneUpdates, meshBuilds, meshUpdates,
+                         triangles16, triangles32, pipelineCount, poisoned);
             std::fclose(file);
         }
     }
@@ -159,7 +216,10 @@ PFN_vkVoidFunction VKAPI_CALL deviceProc(VkDevice device, const char* proc) {
     INTERCEPT(vkFreeMemory, release);
     INTERCEPT(vkCmdClearColorImage, clear);
     INTERCEPT(vkCmdFillBuffer, fill);
+    INTERCEPT(vkCmdCopyBuffer, copy);
+    if (buildStructures) INTERCEPT(vkCmdBuildAccelerationStructuresKHR, build);
     INTERCEPT(vkQueueSubmit, submit);
+    INTERCEPT(vkCreateComputePipelines, pipelines);
     INTERCEPT(vkDeviceWaitIdle, wait);
     INTERCEPT(vkDestroyDevice, close);
     return nextDevice(device, proc);

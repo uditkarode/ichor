@@ -103,7 +103,7 @@ float lamp_name(uint lamp) { return float(lamp % 2000u + 1u); }
 // of the first one's, and its name. `lamp_totals` holds what those are shares of.
 KERNEL(trace_lamps) {
     uint at = pixel_index(F, px);
-    Pixel x = F.pixels[at];
+    Pixel x = primary_pixel(F, at);
     float3 others = float3(0.0f), share = float3(0.0f), strongest = float3(0.0f);
     float arrived = 0.0f, name = 0.0f;
     if (x.t >= 0.0f && ((x.diffuse | x.f0) & 0xffffffu) != 0u) {
@@ -125,7 +125,7 @@ KERNEL(trace_lamps) {
                 if (inside(F, was)) name_was = tex_read(F.lamp_before, uint2(was)).y;
             }
             for (uint i = 0u; i < F.slots_per_cell; i++) {
-                uint kept = F.cell_lamps[lamp_at(F, cell, i)], lamp = kept & LAMP_INDEX, k = i;
+                uint kept = lamp_entry(F, cell, i), lamp = kept & LAMP_INDEX, k = i;
                 if (lamp == LAMP_INDEX) break;
                 float seen = float(kept >> 24) / 255.0f;
                 float3 f = lamp_unshadowed(F, x, v, m, lamp, kept_ray);
@@ -153,7 +153,7 @@ KERNEL(trace_lamps) {
             others = finite_or_zero(others);
             u.x = min(u.x, 0.999999f);
             if (top != NO_HIT) {
-                uint lamp = F.cell_lamps[lamp_at(F, cell, top)] & LAMP_INDEX, light = part_of_lamp(F, F.lamps[lamp], w2.x);
+                uint lamp = lamp_entry(F, cell, top) & LAMP_INDEX, light = part_of_lamp(F, F.lamps[lamp], w2.x);
                 float2 on = float2(w2.y, random(rng));
                 strongest = finite_or_zero(lamp_even(F, x, v, m, lamp, kept_ray, top_light));
                 name = lamp_name(lamp);
@@ -165,7 +165,7 @@ KERNEL(trace_lamps) {
                 }
             }
             if (slot != NO_HIT && shows(F, others)) {
-                uint light = part_of_lamp(F, F.lamps[F.cell_lamps[lamp_at(F, cell, slot)] & LAMP_INDEX], u.x);
+                uint light = part_of_lamp(F, F.lamps[lamp_entry(F, cell, slot) & LAMP_INDEX], u.x);
                 float2 on = float2(u.y, random(rng));
                 float3 f = lamp_colored(F, x, v, m, light, on, kept_ray, other_light) * (total / best);
                 if (max3(f) > 0.0f) {
@@ -256,10 +256,12 @@ float open_of(FRAME, uint2 px, Pixel x, float3 ng, INOUT(uint) rng) {
 }
 
 // Reflect and test openness for alternating pixels. The other half
-// have no sample (-1) until the next frame.
+// have no sample (-1) until the next frame. Consecutive pairs of
+// linear indices always contain one sample, even at odd widths
+// where the checkerboard alternates across row boundaries.
 float new_openness(FRAME, uint2 at) {
     if (((at.x + at.y + F.frame) & 1u) != 0u) return -1.0f;
-    return F.open_new[pixel_index(F, at)];
+    return F.open_new[pixel_index(F, at) >> 1u];
 }
 KERNEL(trace_gloss) {
     uint side = (px.y + F.frame) & 1u;
@@ -268,7 +270,7 @@ KERNEL(trace_gloss) {
         if (!has_image(F, pixel_index(F, rests))) tex_write(F.gloss_new_out, rests, float4(0.0f, 0.0f, 0.0f, -1.0f));
     }
     if (!inside(F, int2(at))) return;
-    Pixel x = F.pixels[pixel_index(F, at)];
+    Pixel x = primary_pixel(F, pixel_index(F, at));
     bool image = has_image(F, pixel_index(F, at));
     float4 found = float4(0.0f);
     float open = 1.0f;
@@ -279,7 +281,7 @@ KERNEL(trace_gloss) {
         open = open_of(F, at, x, ng, rng);
     }
     if (!image) tex_write(F.gloss_new_out, at, found);
-    F.open_new[pixel_index(F, at)] = open;
+    F.open_new[pixel_index(F, at) >> 1u] = open;
 }
 
 // Frames that the slow and the quick average reach back.
@@ -341,7 +343,7 @@ LitAround lit_around(FRAME, uint2 px, Pixel x, float4 lamp) {
 // frames spread, squared: the share of the light of all lamps but the strongest, that of the strongest, and the reflection.
 KERNEL(keep_light) {
     uint at = pixel_index(F, px);
-    Pixel x = F.pixels[at];
+    Pixel x = primary_pixel(F, at);
     // The camera origin is on no visible surface. Mark sky with it.
     float depth = tex_read(F.depth, px).x;
     F.lit_points[at].p = depth > 0.0f ? place_at(F, float2(px), depth) : float3(0.0f);
@@ -372,7 +374,7 @@ KERNEL(keep_light) {
             float w = i > 3 ? 1.0f : ((i & 1) != 0 ? u.x : 1.0f - u.x) * ((i >> 1) != 0 ? u.y : 1.0f - u.y);
             int2 q = i > 3 ? int2(round(was)) + int2((i - 4) % 3 - 1, (i - 4) / 3 - 1) : int2(base) + int2(i & 1, i >> 1);
             if (w < 0.002f || !inside(F, q)) continue;
-            Pixel y = F.surfaces_before[pixel_index(F, uint2(q))];
+            PointData y = F.past_points[pixel_index(F, uint2(q))];
             // Leaves and grass are smaller than what they move by.
             if (y.t < 0.0f || (!leaf && dot(unpack_direction(y.ng), n) < 0.7f)) continue;
             // What moves has gone on since, so only its distance tells whether it is the same.
@@ -517,7 +519,7 @@ KERNEL(keep_light) {
 // for leaves. It is 0 all over where there is nothing to blur.
 KERNEL(hold_light) {
     uint at = pixel_index(F, px);
-    Pixel x = F.pixels[at];
+    Pixel x = primary_pixel(F, at);
     float4 lit = tex_read(F.lit_now, px), gloss = tex_read(F.gloss_now, px), lamp = tex_read(F.lamp_now, px), calm = float4(0.0f);
     if (x.t >= 0.0f) {
         float4 known = tex_read(F.lit_known, px), own_drift = tex_read(F.lit_drift, px);
@@ -578,7 +580,7 @@ KERNEL(hold_light) {
         bool glossy = has_gloss(F, x);
         noise = sqrt(noise / max(known.x, 1.0f));
         bool rests = (noise.x * shown.x + noise.y * shown.y) < 0.01f && lit.a > 0.98f && (!glossy || noise.z < 0.004f);
-        if (image) calm = float4(noise.xy + 0.01f / shown.xy, IMAGE_BLURS, max(sq(float((F.panes[at].tag >> 16) & 0xffu) / 255.0f), 1e-4f));
+        if (image) calm = float4(noise.xy + 0.01f / shown.xy, IMAGE_BLURS, max(sq(float((F.pane_weights[at].tag >> 16) & 0xffu) / 255.0f), 1e-4f));
         else if (!rests || known.x < 16.0f) calm = float4(noise.xy + 0.01f / shown.xy, x.cloth != 0u ? FABRIC_BLURS : noise.z + 0.003f / shown.z, leaf ? -1.0f : glossy ? max(sq(pixel_roughness(x)), 1e-3f) : 0.0f);
     }
     tex_write(F.lit_new_out, px, lit);

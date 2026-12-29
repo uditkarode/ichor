@@ -45,6 +45,8 @@ pub fn mip_size(full: u32, mip: u32) -> u32 { if (full >> mip) == 0 { 1 } else {
 @derive(Copy, Eq) pub enum Memory {
     /// Written by the CPU, read by the graphics card. Reading it back can be slow.
     Shared
+    /// Like Shared, with each range filled by the engine before it is read.
+    Upload
     /// Close to the CPU, for what it reads.
     Host
     /// Only the graphics card touches it.
@@ -59,14 +61,29 @@ pub fn mip_size(full: u32, mip: u32) -> u32 { if (full >> mip) == 0 { 1 } else {
 @derive(Copy, Eq) pub struct Device { pub raw: u64, pub queue: u64, pub residency: u64, pub fence: u64, pub timers: u64, pub denoises: bool = true }
 @derive(Copy, Eq) pub struct Buffer { pub raw: u64 = 0, pub address: u64 = 0, pub size: u64 = 0 }
 @derive(Copy, Eq) pub struct Texture { pub raw: u64 = 0, pub handle: u64 = 0, pub width: u32 = 0, pub height: u32 = 0, pub format: Format = .RGBA8 }
-@derive(Copy, Eq) pub struct Shaders { pub raw: u64 }
+@derive(Copy, Eq) pub struct Shaders {
+    pub raw: u64
+    /// Optional word for specialization constant zero on Vulkan.
+    pub specialization: Option<u32> = .None
+}
 /// `tests` is what a backend needs to run the `tests` of `new_ray_pipeline`.
-@derive(Copy, Eq) pub struct Pipeline { pub raw: u64 = 0, pub tests: u64 = 0 }
+@derive(Copy, Eq) pub struct Pipeline {
+    pub raw: u64 = 0
+    pub tests: u64 = 0
+    /// Threads across a group when dispatching a single row on Vulkan.
+    pub row_width: u32 = 64
+}
 /// The storage of an acceleration structure, and what is needed to refit it. `room` is how many bytes a build of it needs.
-@derive(Copy, Eq) pub struct Accel { pub raw: u64 = 0, pub handle: u64 = 0, pub scratch: u64 = 0, pub descriptor: u64 = 0, pub room: u64 = 0 }
+@derive(Copy, Eq) pub struct Accel {
+    pub raw: u64 = 0, pub handle: u64 = 0, pub scratch: u64 = 0, pub descriptor: u64 = 0
+    /// For bending meshes, bytes to build or refit one, including alignment.
+    pub room: u64 = 0, pub refit: u64 = 0
+}
 @derive(Copy, Eq) pub struct Cmd { pub raw: u64 = 0, pub pool: u64 = 0 }
 @derive(Copy, Eq) pub struct Pass { pub raw: u64 }
 @derive(Copy, Eq) pub struct Denoiser { pub raw: u64 = 0 }
+/// Four pictures of four half floats for each pixel.
+pub const CLEANER_BYTES: u64 = 32
 /// `light` is where shaders put what it cleans, and where they find it, as `shaders/passes/clean.h` has it.
 @derive(Copy, Eq) pub struct Cleaner { pub raw: u64 = 0, pub light: Buffer = Buffer {} }
 /// `most` is how many pictures it can make up between two drawn ones.
@@ -107,7 +124,9 @@ pub struct Info {
     pub positions: Buffer
     pub first_vertex: u32
     pub indices: Buffer
+    /// Offset in four-byte words, also for pairs of 16-bit indices.
     pub first_index: u32
+    pub short_indices: bool = false
     pub triangles: u32
     /// Rays stop at opaque triangles without a test.
     pub opaque: bool
@@ -265,12 +284,14 @@ pub service Gpu {
     fn build_meshes(dev: Device, geometries: [TriangleGeometry], parts: [u32]) -> Vec<Accel> fails { GpuError }
     /// The same for triangles whose vertices change, as they are now.
     fn new_bending_meshes(dev: Device, geometries: [TriangleGeometry], parts: [u32]) -> Vec<Accel> fails { GpuError }
-    /// Fits such structures to their vertices again. The one at `fresh` is built anew in `room`, which makes rays
-    /// faster. `timer` is that of a pass, as in `begin_pass`.
+    /// Fits such structures to their vertices again. The one at `fresh` is built anew, which makes rays faster.
+    /// `room` holds one `Accel.refit` per mesh, with `Accel.room` instead for the one at `fresh`.
+    /// `timer` is that of a pass, as in `begin_pass`.
     fn bend_meshes(cmd: Cmd, dev: Device, meshes: [Accel], fresh: u64, room: Buffer, timer: u64)
     /// A structure over instances. `instances` holds 16 words for each: the x, y and z axes
-    /// and the translation, then options, the mask that rays test, an offset and the index of the mesh. It has room for `most`.
-    fn new_scene_accel(dev: Device, meshes: [Accel], instances: Buffer, most: u32) -> Accel fails { GpuError }
+    /// and the translation, then options, the mask that rays test, an offset and the index of the mesh.
+    /// `groups` gives the first geometry of each instance in the renderer. Both have room for `most`.
+    fn new_scene_accel(dev: Device, meshes: [Accel], instances: Buffer, groups: Buffer, most: u32) -> Accel fails { GpuError }
     /// Builds the structure for where its first `count` instances are now. With `fit` it may keep the order of the last build,
     /// which is quicker, and as good as long as they have moved little and none came or went.
     fn build_scene(cmd: Cmd, dev: Device, scene: Accel, count: u32, fit: bool, timer: u64)
@@ -310,8 +331,9 @@ pub service Gpu {
     fn free_denoiser(d: Denoiser)
 
     /// A network that cleans the light of single pictures of this size, for backends that list "oidn" in `Info.uses`. A `fine` one
-    /// takes more time and memory.
-    fn new_cleaner(dev: Device, width: u32, height: u32, fine: bool) -> Cleaner fails { GpuError }
+    /// takes more time and memory. The pictures can share the space of an
+    /// idle cleaner on the same device. Finish one before using the other.
+    fn new_cleaner(dev: Device, width: u32, height: u32, fine: bool, idle: Cleaner) -> Cleaner fails { GpuError }
     /// At most once in a command.
     fn clean(cmd: Cmd, dev: Device, c: Cleaner, timer: u64)
     fn free_cleaner(dev: Device, c: Cleaner)

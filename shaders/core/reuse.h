@@ -8,6 +8,50 @@
 int light_tries(FRAME) { return lamps_matter(F) ? 8 : 2; }
 #define MIN_CONNECT_ROUGHNESS 0.25f
 
+PixelData pixel_data(Pixel x) {
+    PixelData data = { x.p, x.t, x.ng, x.n, x.diffuse, x.f0 };
+    return data;
+}
+Pixel read_pixel(PixelData data, uint cloth) {
+    Pixel x = { data.p, data.t, data.ng, data.n, data.diffuse, data.f0, cloth };
+    return x;
+}
+Pixel primary_pixel(FRAME, uint at) {
+    uint cloth = 0u;
+    if (F.has_fabric != 0u) cloth = F.pixel_cloth[at];
+    PointData p = F.points[at];
+    PixelColor c = F.pixel_colors[at];
+    Pixel x = { p.p, p.t, p.ng, c.n, c.diffuse, c.f0, cloth };
+    return x;
+}
+PointData previous_point(FRAME, uint at) {
+    if (F.steady_light != 0u) return F.past_points[at];
+    PixelData x = F.surfaces_before[at];
+    PointData p = { x.p, x.t, x.ng };
+    return p;
+}
+Pixel path_surface(FRAME, uint at) {
+    uint cloth = 0u;
+    if (F.has_fabric != 0u) cloth = F.surface_cloth[at];
+    return read_pixel(F.surfaces[at], cloth);
+}
+Pixel previous_surface(FRAME, uint at) {
+    uint cloth = 0u;
+    if (F.has_fabric != 0u) cloth = F.cloth_before[at];
+    return read_pixel(F.surfaces_before[at], cloth);
+}
+void write_primary_pixel(FRAME, uint at, Pixel x) {
+    PointData p = { x.p, x.t, x.ng };
+    PixelColor c = { x.n, x.diffuse, x.f0 };
+    F.points[at] = p;
+    F.pixel_colors[at] = c;
+    if (F.has_fabric != 0u) F.pixel_cloth[at] = x.cloth;
+}
+void write_path_surface(FRAME, uint at, Pixel x) {
+    F.surfaces[at] = pixel_data(x);
+    if (F.has_fabric != 0u) F.surface_cloth[at] = x.cloth;
+}
+
 uint pixel_flags(Pixel x) { return x.diffuse >> 24; }
 float3 pixel_diffuse(Pixel x) { return unpack_color(x.diffuse).rgb; }
 // What a pixel keeps of cloth, or the fabric alone for leather: from the lowest bit, the fabric in 4 bits, the warp's share in 8, the way of the warp around the normal in 12, which
@@ -87,6 +131,15 @@ Path pack_path(Reservoir r, float u) {
     m.tag = (r.flags & 31u) | (min(r.flags >> 16, 63u) << 5) | ((r.id & 1023u) << 11) | (pdf << 21);
     return m;
 }
+// A reused path keeps the winning sample, including its already quantized
+// light density and ID. Only the count, weight and running color change.
+Path updated_path(Path winner, uint count, float weight, float3 color, float u) {
+    winner.tag = (winner.tag & ~(63u << 5)) | (min(count, 63u) << 5);
+    winner.weight = weight;
+    winner.color = pack_signed_light(color, u);
+    return winner;
+}
+
 Reservoir unpack_path(Path m) {
     uint pdf = m.tag >> 21;
     Reservoir r;
@@ -143,14 +196,15 @@ float3 path_light(FRAME, Pixel x, float3 v, Brdf m, Reservoir r, OUT(Leg) leg) {
     leg.g = 1.0f;
     leg.dir = r.p;
     leg.far_ = 1e6f;
-    if ((r.flags & PATH_EXISTS) == 0u) return float3(0.0f);
+    if ((r.flags & PATH_EXISTS) == 0u || (r.light & 0x7ffffffu) == 0u) return float3(0.0f);
+    float cosine = 0.0f;
     if ((r.flags & PATH_SKY) == 0u) {
         float3 d = float3(r.p) - float3(x.p);
         float d2 = max(dot(d, d), 1e-8f);
         leg.far_ = sqrt(d2);
         leg.dir = d / leg.far_;
-        float c = -dot(unpack_direction(r.n), leg.dir);
-        if ((r.flags & PATH_LIGHT) != 0u || r.light_pdf > 0.0f) c = abs(c);
+        cosine = -dot(unpack_direction(r.n), leg.dir);
+        float c = (r.flags & PATH_LIGHT) != 0u || r.light_pdf > 0.0f ? abs(cosine) : cosine;
         leg.g = c / d2;
         if (c <= 1e-4f) { leg.g = 0.0f; return float3(0.0f); }
     }
@@ -159,7 +213,7 @@ float3 path_light(FRAME, Pixel x, float3 v, Brdf m, Reservoir r, OUT(Leg) leg) {
     if (below && m.back == 0.0f) return float3(0.0f);
     float w = 1.0f;
     float3 f;
-    if ((r.flags & PATH_SKY) == 0u && ((r.flags & PATH_LIGHT) != 0u || r.light_pdf > 0.0f)) w = beam_share(packed_beam(r.n), -dot(unpack_direction(r.n), leg.dir));
+    if ((r.flags & PATH_SKY) == 0u && ((r.flags & PATH_LIGHT) != 0u || r.light_pdf > 0.0f)) w = beam_share(packed_beam(r.n), cosine);
     if (!(w > 0.0f)) return float3(0.0f);
     if ((r.flags & PATH_LIGHT) != 0u) {
         f = brdf_eval(m, v, leg.dir, leg.pdf);
@@ -199,7 +253,8 @@ float compatibility(Pixel a, Pixel b) {
 
 // The number of paths that the past of a pixel is worth. Where neighbors hold copies of one path, that is few.
 float history_worth(FRAME, uint at, uint count) {
-    float copies = tex_read(F.copies, uint2(at % uint(F.size.x), at / uint(F.size.x))).x;
+    if (count <= 1u) return float(count);
+    float copies = tex_read(F.glare_before, uint2(at % uint(F.size.x), at / uint(F.size.x))).a * (1.0f / 255.0f);
     return min(float(count), mix(MOST_PATHS, 1.0f, pow(copies, 0.3f)));
 }
 
@@ -216,7 +271,7 @@ float cells_lost(FRAME, float3 p, float3 n, uint at) {
         float2 u = (random2(rng) - 0.5f) * LOST_REACH;
         uint cell = cache_find(F, cell_place(F, p + t * u.x + b * u.y, n, float3(random2(rng), random(rng))));
         if (cell == NO_HIT) continue;
-        sum += 1.0f - exp2(-abs(cell_fell(F.cells[cell])));
+        sum += 1.0f - exp2(-abs(cell_fell(F.cells[cell].count)));
         known += 1.0f;
     }
     return known > 0.0f ? sum / known : 0.0f;
@@ -224,13 +279,20 @@ float cells_lost(FRAME, float3 p, float3 n, uint at) {
 
 // How much of the light that a pixel had in the last frame is no longer right, from 0 to 1, since lamps changed: from what they
 // do to its surface, and from what the light cache found out about all light around it.
-float history_lost(FRAME, uint at, uint before, Pixel x) {
+// When only a threshold matters, a direct change over that threshold
+// settles the question without the eight cache probes. Use 1 for the
+// exact share that weights a reservoir.
+float history_lost(FRAME, uint at, uint before, Pixel x, float limit) {
     if (F.steady_light != 0u || !lamps_changed(F) || x.t < 0.0f) return 0.0f;
-    float3 n = unpack_direction(x.n), v = normalize(F.camera_position - float3(x.p));
-    float white = max(luminance(pixel_white(F, x, v)), 0.01f);
-    Path q = F.paths[before];
-    if ((q.tag & PATH_LIGHT) != 0u && is_from_changed(F, float3(q.p))) return 1.0f;
-    float lost = share_changed_from(luminance(max(unpack_signed_light(q.color), float3(0.0f))) / white, light_changed(F, x.p, n, -1));
+    float lost = 0.0f;
+    if (changed_now(F)) {
+        Path q = F.paths[before];
+        if ((q.tag & PATH_LIGHT) != 0u && is_from_changed(F, float3(q.p))) return 1.0f;
+        float3 n = unpack_direction(x.n), v = normalize(F.camera_position - float3(x.p));
+        float white = max(luminance(pixel_white(F, x, v)), 0.01f);
+        lost = share_changed_from(luminance(max(unpack_signed_light(q.color), float3(0.0f))) / white, light_changed(F, x.p, n, -1));
+        if (lost > limit || lost == 1.0f) return lost;
+    }
     return max(lost, cells_lost(F, x.p, unpack_direction(x.ng), at));
 }
 // From here on the past of a pixel is not worth a look.
@@ -238,18 +300,27 @@ float history_lost(FRAME, uint at, uint before, Pixel x) {
 // And from here on the past of a denoiser is not.
 #define MOSTLY_LOST 0.3f
 
+// Invert the history_worth limit once, at compile time. Here the previous
+// coordinates are already known and only the decision to hold matters.
+bool can_hold(FRAME, uint2 p, uint count) {
+    const float least = MOST_PATHS * 0.4f;
+    const float limit = pow((MOST_PATHS - least) / (MOST_PATHS - 1.0f), 1.0f / 0.3f);
+    return float(count) >= least && tex_read(F.glare_before, p).a <= limit * 255.0f;
+}
+
 // Whether a pixel gets new paths in this frame. Where the past is worth a lot, every other frame is enough. In between, a
 // pixel holds on to the light it had, together with the surface that this light was found for. That surface has to be where
 // it was, and not much darker than the one that the pixel shows now.
 bool paths_are_due(FRAME, uint2 px, Pixel x, float2 motion) {
     bool mirror = is_mirror(F, x);
     if (mirror && (x.diffuse & 0xffffffu) == 0u) return false;
-    if (F.relight != 0u || ((px.x + px.y + F.frame) & 1u) != 0u || (pixel_flags(x) & PIXEL_MOVED) != 0u || (!mirror && pixel_roughness(x) < MIN_CONNECT_ROUGHNESS)) return true;
+    if (F.relight != 0u || F.resized != 0u || ((px.x + px.y + F.frame) & 1u) != 0u || (pixel_flags(x) & PIXEL_MOVED) != 0u || (!mirror && pixel_roughness(x) < MIN_CONNECT_ROUGHNESS)) return true;
     float2 p = pixel_before(F, px, motion);
     if (any(p < 0.0f) || any(p >= F.size)) return true;
     uint j = pixel_index(F, uint2(p));
-    Pixel y = F.surfaces_before[j];
-    if ((pixel_flags(y) & PIXEL_HELD) != 0u || compatibility(x, y) < SAME_PLACE || history_worth(F, j, tag_count(F.paths[j].tag)) < MOST_PATHS * 0.4f) return true;
-    if (history_lost(F, pixel_index(F, px), j, x) > 0.05f) return true;
+    if (!can_hold(F, uint2(p), tag_count(F.paths[j].tag))) return true;
+    Pixel y = previous_surface(F, j);
+    if ((pixel_flags(y) & PIXEL_HELD) != 0u || compatibility(x, y) < SAME_PLACE) return true;
+    if (history_lost(F, pixel_index(F, px), j, x, 0.05f) > 0.05f) return true;
     return any(pixel_white(F, x, normalize(F.camera_position - float3(x.p))) > WHITER_MOST * pixel_white(F, y, normalize(F.camera_position - float3(y.p))));
 }

@@ -71,26 +71,34 @@ KERNEL(bake_weather) {
 
 // How much of the sun gets through the clouds to each place on the ground around the camera.
 KERNEL(cast_cloud_shadows) {
-    float2 ground = ((float2(px) + 0.5f) / CLOUD_SHADOW_SIDE - 0.5f) * CLOUD_SHADOW_WIDTH + F.cloud_shadow_center / 1000.0f - F.camera_position.xz / 1000.0f;
+    float2 ground = ((float2(px) + 0.5f) / CLOUD_SHADOW_SIDE - 0.5f) * CLOUD_SHADOW_WIDTH;
     float3 d = normalize(float3(F.sun_direction.x, max(F.sun_direction.y, 0.03f), F.sun_direction.z));
     float near_ = reach_height(d, 0.9f), far_ = min(reach_height(d, CLOUD_TOP), near_ + 40.0f), dt = (far_ - near_) / 32.0f, depth = 0.0f;
-    for (int i = 0; i < 32; i++) {
+    float layer = smoothstep(0.65f, 1.0f, F.clouds);
+    float ceiling = cloud_ceiling(layer, F.clouds);
+    float bottom = cloud_start(d, layer);
+    int start = max(int((bottom - near_) / dt), 0);
+    for (int i = start; i < 32; i++) {
         float3 p = d * (near_ + (float(i) + 0.5f) * dt);
-        depth += cloud_extinction(F, ground + p.xz + F.cloud_shift, height_above(p), true) * dt;
+        float h = height_above(p);
+        if (h >= ceiling) break;
+        depth += cloud_extinction(F, ground + p.xz + F.cloud_shadow_shift, h, true) * dt;
     }
     float t = reach_height(d, CIRRUS_HEIGHT);
-    depth += cirrus_depth(F, ground + d.xz * t + F.cloud_shift) / max(d.y, 0.12f);
+    depth += cirrus_depth(F, ground + d.xz * t + F.cloud_shadow_shift) / max(d.y, 0.12f);
     tex_write(F.cloud_shadow_out, px, float4(exp(-depth)));
 }
 
-// Fills one of the pixels in each block of the map, `push.a` in an order that spreads them out.
+// In an 8 by 8 block the low pair of bits picks the quadrant. Four consecutive
+// parts starting at a multiple of four thus form a single grid of stride four.
+// A whole new map has stride one and offset zero.
 KERNEL(draw_clouds) {
     uint2 o = uint2(0u);
     for (uint k = 0u; k < 3u; k++) {
         uint two = (push.a >> (2u * k)) & 3u;
         o += uint2((two ^ (two >> 1)) & 1u, two >> 1) << (2u - k);
     }
-    uint2 at = px * CLOUD_MAP_SHARE + o;
+    uint2 at = px * push.b + o;
     uint rng = random_seed(at, F.frame / 64u, 91u);
     tex_write(F.clouds_out, at, min(cloud_view(F, cloud_direction((float2(at) + 0.5f) / float(CLOUD_MAP_SIDE)), F.cloud_shift_out, random(rng)), float4(60000.0f)));
 }

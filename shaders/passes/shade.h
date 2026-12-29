@@ -10,11 +10,10 @@ float shade_share(FRAME, float3 sun) {
 
 // The distance that stands for a free way to the sun.
 #define SUN_OPEN 60000.0f
-float3 sun_from(FRAME, uint2 px) { return sun_sample(F, steady2(px, F.frame, 61u)); }
 
 // How far a ray to the sun gets from each pixel, or a negative number where none is sent.
 KERNEL_HOLES(find_sun) {
-    Pixel x = F.pixels[pixel_index(F, px)];
+    Pixel x = primary_pixel(F, pixel_index(F, px));
     float far_ = -1.0f;
     // Solid glass gives back no light of its own.
     if (x.t >= 0.0f && ((x.diffuse | x.f0) & 0xffffffu) != 0u && shows(F, sun_at(F, x.p))) {
@@ -24,19 +23,20 @@ KERNEL_HOLES(find_sun) {
         if ((flags & PIXEL_IN_JOINT) != 0u) far_ = 0.01f;
         else if (hair || (flags & MATERIAL_PASSES) != 0u || (front && faces) || (skin && (front || faces))) {
             float3 from_ = offset_origin(x.p, front || skin ? ng : -ng);
-            Seen first = F.seen[pixel_index(F, px)];
-            if (first.instance != NO_HIT) {
+            uint at = pixel_index(F, px);
+            if ((F.through[at] & FIRST_LIFT) != 0u) {
+                // Only the hit. look_before updates the last word of Seen.
                 Hit h;
-                h.instance = first.instance;
-                h.primitive = first.primitive;
-                h.bary = first.bary;
-                from_ += hit_lift(F, h);
+                h.instance = F.seen[at].instance;
+                h.primitive = F.seen[at].primitive;
+                h.bary = F.seen[at].bary;
+                from_ += hit_lift(F, F.instances[h.instance], h);
             }
             if (hair) from_ += d * hair_depth(unpack_color(x.f0).rgb, random(rng));
             far_ = trace_until(F, holes, from_, d, SUN_OPEN);
         }
     }
-    tex_write(F.sun_far_out, px, float4(far_));
+    F.sun_far[pixel_index(F, px)] = half(far_);
 }
 
 // Neighbors along a strand count more for a pixel with hair than those beside it, which are other strands.
@@ -55,8 +55,7 @@ float combed_weight(Combed c, float2 off) { return exp(-0.12f * sq(dot(off, c.al
 // The share of the sun that a pixel gets, from its own ray and those of its neighbors on the same surface. The farther away the
 // thing that casts a shadow is, the wider is the shadow's edge, and only pixels within that edge are averaged. `full` says that
 // no shadow is near, and `rays` how many rays that is the mean of, or zero away from the edges of shadows.
-float sun_around(FRAME, uint2 px, Pixel x, OUT(bool) full, OUT(float) rays) {
-    float own = tex_read(F.sun_far, px).x;
+float sun_around(FRAME, uint2 px, Pixel x, float own, OUT(bool) full, OUT(float) rays) {
     full = false;
     rays = 0.0f;
     if (own < 0.0f) return 0.0f;
@@ -67,18 +66,19 @@ float sun_around(FRAME, uint2 px, Pixel x, OUT(bool) full, OUT(float) rays) {
         int k = i & 7, reach = i < 8 ? 1 : 3;
         int2 p = int2(px) + int2(k < 3 ? -1 : k < 5 ? 0 : 1, k == 0 || k == 3 || k == 5 ? -1 : k == 1 || k == 6 ? 0 : 1) * reach;
         if (any(p < int2(0)) || any(p >= size)) continue;
-        float v = tex_read(F.sun_far, uint2(p)).x;
+        float v = float(F.sun_far[pixel_index(F, uint2(p))]);
         if (v < 0.0f) continue;
         mixed = mixed || (v >= SUN_OPEN) != open;
         if (v < SUN_OPEN) { way += v; blocked += 1.0f; }
     }
     // Hair is finer than a pixel.
     full = open && !mixed && !hair;
+    if (!mixed) return open ? 1.0f : 0.0f;
     // Edges of up to two pixels are sharper without it.
     float spread = min(2.0f * SUN_RADIUS * (way / blocked) / (x.t * F.pixel_angle) * 0.25f, 2.0f);
     // How deep a ray starts in hair is up to chance.
     if (hair) spread = 1.0f;
-    if (!mixed || spread < 0.6f) return open ? 1.0f : 0.0f;
+    if (spread < 0.6f) return open ? 1.0f : 0.0f;
     // One over the depth changes evenly over the picture of a plane.
     float3 ng = unpack_direction(x.ng);
     float depth = tex_read(F.depth, px).x, away = dot(float3(x.p) - F.camera_position, ng);
@@ -89,14 +89,14 @@ float sun_around(FRAME, uint2 px, Pixel x, OUT(bool) full, OUT(float) rays) {
         for (int k = -3; k <= 3; k++) {
             int2 p = int2(px) + int2(k, y);
             if (any(p < int2(0)) || any(p >= size)) continue;
-            float v = tex_read(F.sun_far, uint2(p)).x;
+            float v = float(F.sun_far[pixel_index(F, uint2(p))]);
             if (v < 0.0f) continue;
             float seen = v >= SUN_OPEN ? 1.0f : 0.0f, w = exp(-0.5f * float(k * k + y * y) / (spread * spread));
             // Strands beside each other can be in the light and in the shade.
             if (hair) w = combed_weight(c, float2(float(k), float(y)));
             all_sum += seen * w;
             all += w;
-            if (hair ? (pixel_flags(F.pixels[pixel_index(F, uint2(p))]) & MATERIAL_HAIR) == 0u
+            if (hair ? (pixel_flags(primary_pixel(F, pixel_index(F, uint2(p)))) & MATERIAL_HAIR) == 0u
                      : abs(tex_read(F.depth, uint2(p)).x - depth - dot(slope, float2(float(k), float(y)))) > 0.02f * depth) continue;
             sum += seen * w;
             weight += w;
@@ -122,8 +122,8 @@ float sun_over_time(FRAME, uint2 px, Pixel x, float around, float rays) {
     for (int i = 0; i < 4; i++) {
         int2 q = int2(base) + int2(i & 1, i >> 1);
         if (!inside(F, q)) continue;
-        float s = tex_read(F.sunlit_before, uint2(q)).x;
-        Pixel y = F.surfaces_before[pixel_index(F, uint2(q))];
+        float s = tex_read(F.glare_before, uint2(q)).a;
+        PointData y = F.past_points[pixel_index(F, uint2(q))];
         if (s < 0.0f || y.t < 0.0f || abs(y.t - x.t) > 0.03f * x.t || dot(unpack_direction(y.ng), n) < 0.7f) continue;
         float w = ((i & 1) != 0 ? u.x : 1.0f - u.x) * ((i >> 1) != 0 ? u.y : 1.0f - u.y);
         past += s * w;
@@ -134,8 +134,8 @@ float sun_over_time(FRAME, uint2 px, Pixel x, float around, float rays) {
     return mix(clamp(past / weight, around - stray, around + stray), around, 1.0f / SUN_KEPT);
 }
 
-// How far a pixel around is on the same surface.
-float tints_alike(Tint y, Pixel x, float3 n) { return saturate(4.0f * dot(unpack_direction(y.n), n) - 3.0f) * (abs(y.t - x.t) < 0.02f * x.t ? 1.0f : 0.0f); }
+// Compare normals only for neighbors close enough in depth.
+float tint_weight(Tint y, float3 n) { return saturate(4.0f * dot(unpack_direction(y.n), n) - 3.0f); }
 
 // The light of a pixel's paths without specks: no color of it is much brighter than in at least two of the pixels around, by
 // the colors of their surfaces. A tighter limit would take light from places that lamps reach by few paths. The tint of light
@@ -144,42 +144,49 @@ float tints_alike(Tint y, Pixel x, float3 n) { return saturate(4.0f * dot(unpack
 float3 paths_without_specks(FRAME, uint2 px, Pixel x, float3 light) {
     float3 first = float3(0.0f), second = float3(0.0f), sum = float3(0.0f), n = unpack_direction(x.n);
     float3 color = pixel_diffuse(x) + unpack_color(x.f0).rgb + 0.02f;
+    bool moving = (pixel_flags(x) & PIXEL_MOVED) != 0u;
+    float bias = 0.2f * luminance(light / color);
+    // Moving pixels use the second brightest neighbor but discard the
+    // weighted tint. Only visit the inner square in that case.
     for (int i = 0; i < TINT_ACROSS * TINT_ACROSS; i++) {
         int2 off = int2(i % TINT_ACROSS, i / TINT_ACROSS) - TINT_ACROSS / 2, p = int2(px) + off;
-        if (all(off == 0) || any(p < int2(0)) || any(p >= int2(F.size))) continue;
+        bool close = all(abs(off) <= 1);
+        if ((moving && !close) || all(off == 0) || any(p < int2(0)) || any(p >= int2(F.size))) continue;
         Tint y = F.tints[pixel_index(F, uint2(p))];
         if (y.t < 0.0f) continue;
         float3 l = y.light;
-        if (all(abs(off) <= 1)) {
+        if (close) {
             second = max(second, min(first, l));
             first = max(first, l);
         }
-        float alike = tints_alike(y, x, n);
+        // The brightness limit above still includes neighbors at other depths.
+        if (moving || abs(y.t - x.t) >= 0.02f * x.t) continue;
+        float alike = tint_weight(y, n);
         // Each pixel counts by its tint more than by its strength, so that a speck does not color all others.
-        sum += l * (alike / (luminance(l) + 0.2f * luminance(light / color) + 1e-9f));
+        sum += l * (alike / (luminance(l) + bias + 1e-9f));
     }
     light = min(light, 4.0f * second * color) / color;
-    float bright = luminance(light);
-    sum += light / (1.2f * bright + 1e-9f);
-    if ((pixel_flags(x) & PIXEL_MOVED) != 0u) {
+    if (moving) {
         float most = 4.0f * luminance(second);
         float4 all_ = float4(light, 1.0f);
         for (int k = 0; k < TINT_ACROSS * TINT_ACROSS; k++) {
             int2 off = int2(k % TINT_ACROSS, k / TINT_ACROSS) - TINT_ACROSS / 2, p = int2(px) + off;
             if (all(off == 0) || any(p < int2(0)) || any(p >= int2(F.size))) continue;
             Tint y = F.tints[pixel_index(F, uint2(p))];
-            if (y.t < 0.0f) continue;
+            if (abs(y.t - x.t) >= 0.02f * x.t) continue;
             float3 l = y.light;
-            all_ += float4(l * min(1.0f, most / max(luminance(l), 1e-9f)), 1.0f) * tints_alike(y, x, n);
+            all_ += float4(l * min(1.0f, most / max(luminance(l), 1e-9f)), 1.0f) * tint_weight(y, n);
         }
         return all_.rgb / all_.a * color;
     }
+    float bright = luminance(light);
+    sum += light / (1.2f * bright + 1e-9f);
     return sum * (bright / max(luminance(sum), 1e-9f)) * color;
 }
 
 // What a pixel gives off, with lamps at no more than `LAMP_SHOWN`. The rest of their light is kept for the glow, averaged
 // over time. `image` is what it mirrors, where that is apart from the rest.
-float3 light_given_off(FRAME, uint2 px, float3 image) {
+float3 light_given_off(FRAME, uint2 px, float3 image, OUT(float3) glare) {
     float3 light = min(tex_read(F.base_both, px).rgb + image, float3(60000.0f)), more = float3(0.0f);
     float most = LAMP_SHOWN / max(F.state[0].exposure, 1e-9f), bright = max3(light);
     if (bright > most) {
@@ -199,7 +206,7 @@ float3 light_given_off(FRAME, uint2 px, float3 image) {
         }
         more = mix(more, past, keep);
     }
-    tex_write(F.glare_out, px, float4(more, 1.0f));
+    glare = more;
     return light;
 }
 
@@ -215,8 +222,10 @@ float3 paths_on_hair(FRAME, uint2 px, Pixel x) {
         int2 off = int2(i % 5 - 2, i / 5 - 2), p = int2(px) + off;
         if (any(p < int2(0)) || any(p >= int2(F.size))) continue;
         uint j = pixel_index(F, uint2(p));
-        if (F.pixels[j].t < 0.0f || (pixel_flags(F.pixels[j]) & MATERIAL_HAIR) == 0u) continue;
-        float3 l = max(unpack_signed_light(F.paths[j].color), float3(0.0f)) / (unpack_color(F.surfaces[j].diffuse).rgb + unpack_color(F.surfaces[j].f0).rgb + 0.02f);
+        if (((F.pixel_colors[j].diffuse >> 24) & MATERIAL_HAIR) == 0u) continue;
+        float3 l;
+        if (F.denoiser != DENOISER_OWN) l = F.tints[j].light;
+        else l = max(unpack_signed_light(F.paths[j].color), float3(0.0f)) / (unpack_color(F.surfaces[j].diffuse).rgb + unpack_color(F.surfaces[j].f0).rgb + 0.02f);
         light[i] = float4(l, combed_weight(c, float2(off)));
         float bright = luminance(l);
         if (bright > most.x) most = float4(bright, most.xyz);
@@ -246,7 +255,7 @@ float3 paths_on_mover(FRAME, uint2 px, Pixel x, float3 light) {
             int2 q = int2(base) + int2(i & 1, i >> 1);
             if (any(q < int2(0)) || any(q >= int2(F.size))) continue;
             float4 l = tex_read(F.calm_before, uint2(q));
-            Pixel y = F.surfaces_before[pixel_index(F, uint2(q))];
+            PixelData y = F.surfaces_before[pixel_index(F, uint2(q))];
             if (l.a <= 0.0f || y.t < 0.0f || abs(y.t - x.t) > 0.02f * x.t || dot(unpack_direction(y.ng), n) < 0.7f) continue;
             float w = ((i & 1) != 0 ? u.x : 1.0f - u.x) * ((i >> 1) != 0 ? u.y : 1.0f - u.y);
             past += l * w;
@@ -269,20 +278,29 @@ float3 paths_on_mover(FRAME, uint2 px, Pixel x, float3 light) {
 #define SKIN_ENTRIES 4
 
 // Puts the light of a pixel together: what it gives off, the sun, and the paths.
-KERNEL_HOLES(shade) {
+void shade_pixel(FRAME, HOLES, uint2 px, bool clean) {
     uint at = pixel_index(F, px);
-    Pixel x = F.pixels[at];
-    float3 image = has_image(F, at) ? tex_read(F.gloss_soft, px).rgb * float3(F.panes[at].weight) : float3(0.0f);
-    float3 color = light_given_off(F, px, image), paths = float3(0.0f), direct = float3(0.0f);
+    Pixel x = primary_pixel(F, at);
+    float3 image = has_image(F, at) ? tex_read(F.gloss_soft, px).rgb * float3(F.pane_weights[at].weight) : float3(0.0f);
+    float3 glare;
+    float3 color = light_given_off(F, px, image, glare), paths = float3(0.0f), direct = float3(0.0f);
+    if (F.steady_light == 0u) tex_write(F.glare_out, px, float4(glare, copies_byte(F, px)));
     // The share of the sun's light that arrives.
     float given = 0.0f, sunlit = -1.0f;
+    float4 guide = float4(0.0f);
+    float3 albedo = float3(0.0f);
+    bool updated = false;
+    if (clean) {
+        guide = tex_read(F.normal, px);
+        if (F.packed_guides != 0u) guide.w = tex_read(F.specular_distance, uint2(0u)).x;
+    }
     if (x.t >= 0.0f) {
         uint rng = random_seed(px, F.frame, 62u);
         float3 v = normalize(F.camera_position - float3(x.p)), light;
         if (F.steady_light != 0u) light = steady_light(F, px, x, v);
         else {
             light = max(unpack_signed_light(F.paths[at].color), float3(0.0f));
-            Pixel y = F.surfaces[at];
+            Pixel y = path_surface(F, at);
             if ((pixel_flags(y) & PIXEL_HELD) != 0u) light *= min(pixel_white(F, x, v) / float3(F.path_points[at].white), float3(WHITER_MOST));
             if ((pixel_flags(x) & MATERIAL_HAIR) != 0u) light = paths_on_hair(F, px, x);
             else if (F.denoiser != DENOISER_OWN) light = paths_without_specks(F, px, x, light);
@@ -295,9 +313,9 @@ KERNEL_HOLES(shade) {
             Brdf m = plain_brdf(x, v);
             float3 d = sun_from(F, px);
             float pdf;
-            bool open = tex_read(F.sun_far, px).x >= SUN_OPEN;
-            bool full;
-            float rays, around = sun_around(F, px, x, full, rays);
+            float far_ = float(F.sun_far[at]);
+            bool open = far_ >= SUN_OPEN, full;
+            float rays, around = sun_around(F, px, x, far_, full, rays);
             if (F.steady_light != 0u) sunlit = around = sun_over_time(F, px, x, around, rays);
             if (around > 0.0f) {
                 float3 from_ = unpack_direction(x.ng);
@@ -308,25 +326,26 @@ KERNEL_HOLES(shade) {
                 // The oil on skin and the skin under it get their light at different points. Where the light enters is up to
                 // chance and differs by color, so only what it changes against light that enters here is weighted by that.
                 Entrance e = F.entries[at];
-                float3 en = unpack_direction(e.n), p = e.p, much = unpack_light(e.weight), sum = float3(0.0f);
                 float3 film = open ? brdf_eval_layer(m, v, d, true, pdf) : float3(0.0f), here = open ? brdf_eval_layer(m, v, d, false, pdf) : float3(0.0f);
+                float3 sum = unpack_light(e.weight) * (m.diffuse * skin_light(e.sun) - here);
                 Surface s;
                 s.p = x.p;
                 s.lift = float3(0.0f);
                 s.n = s.smooth_ = unpack_direction(x.ng);
                 s.diffuse = unpack_color(x.diffuse).rgb;
                 int count = F.steady_light != 0u ? SKIN_ENTRIES : 1;
-                for (int i = 0; i < count; i++) {
-                    if (i > 0) {
-                        Entry other = skin_entry(F, s, x.t * F.pixel_angle, rng);
-                        p = other.p;
-                        en = other.n;
-                        much = other.weight;
+                // If the whole profile fits in one pixel, the remaining
+                // entries coincide. Trace that ray once and keep its weight.
+                float pixel = x.t * F.pixel_angle;
+                bool same = within_pixel(skin_width(F, s.diffuse), pixel);
+                float3 change = float3(0.0f);
+                for (int i = 1; i < count; i++) {
+                    if (i == 1 || !same) {
+                        Entry other = skin_entry(F, s, pixel, rng);
+                        float2 incoming = skin_sun(F, holes, other.p, other.n, d);
+                        change = other.weight * (m.diffuse * skin_light(incoming) - here);
                     }
-                    float3 there = float3(0.0f);
-                    if (dot(d, en) > 0.0f && trace_visible(F, holes, offset_origin(p, en), d, 1e6f)) there = m.diffuse * (dot(d, en) * INV_PI);
-                    else if (dot(d, en) < 0.3f) there = m.diffuse * skin_glow(F, holes, p, en, d);
-                    sum += much * (there - here);
+                    sum += change;
                 }
                 light = max(light + (film + here + sum / float(count)) * sun, float3(0.0f));
                 direct = light - paths;
@@ -351,13 +370,19 @@ KERNEL_HOLES(shade) {
                 }
                 // What a mirror shows is about as bright as the shade, whether the sun is on it or not.
                 float mirror = max(smoothstep(0.45f, 0.2f, pixel_roughness(x)), smoothstep(0.3f, 1.0f, dark)), least = dark * saturate(max3(b.rgb) * 4.0f - 0.3f);
+                b.rgb *= mix(mix(least, 1.0f, r), dark, mirror);
                 tex_write(F.diffuse_out, px, float4(a.rgb, share));
-                tex_write(F.specular_out, px, float4(b.rgb * mix(mix(least, 1.0f, r), dark, mirror), b.a));
+                tex_write(F.specular_out, px, b);
+                if (clean) {
+                    albedo = guide_half(a.rgb, guide.w) + guide_half(b.rgb, guide.w);
+                    updated = true;
+                }
             }
         }
         color += light * unpack_color(F.through[at]).rgb;
     } else if (F.denoiser == DENOISER_METALFX) tex_write(F.calm_out, px, float4(0.0f));
-    if (F.steady_light != 0u) tex_write(F.sunlit_out, px, float4(sunlit));
+    // Keep sun history in the fourth half of the same pixel as glare.
+    if (F.steady_light != 0u) tex_write(F.glare_out, px, float4(glare, sunlit));
     color = min(finite_or_zero(color), float3(60000.0f));
     if (F.steady_light != 0u && F.denoiser != DENOISER_METALFX) {
         if (F.denoiser == DENOISER_DLSS && luminance(image) > 0.5f * luminance(color)) tex_write(F.motion_lit_out, px, float4(tex_read(F.shine_motion, px).xy, 0.0f, 0.0f));
@@ -369,5 +394,14 @@ KERNEL_HOLES(shade) {
         tex_write(F.light_new_out, px, float4(finite_or_zero(paths * through / light_color(F, px)), given));
         tex_write(F.sun_new_out, px, float4(finite_or_zero(max(direct, float3(0.0f)) * through), 1.0f));
     }
-    tex_write(F.color_out, px, float4(color, 1.0f));
+    if (clean) {
+        // merge_paths has consumed all the candidates in this buffer.
+        if (!updated) albedo = tex_read(F.diffuse, px).rgb + tex_read(F.specular, px).rgb;
+        put_light(F, F.size, px, guide_half(color, guide.w));
+        put_cleaned(F, F.size, px, 1u, saturate(albedo));
+        put_cleaned(F, F.size, px, 2u, guide.xyz);
+    } else tex_write(F.color_out, px, float4(color, 1.0f));
 }
+
+KERNEL_HOLES(shade) { shade_pixel(F, holes, px, false); }
+KERNEL_HOLES(shade_clean) { shade_pixel(F, holes, px, true); }

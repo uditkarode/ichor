@@ -73,7 +73,7 @@ uint thrown_mark(FRAME, float3 p, uint k, OUT(uint) place) {
 
 KERNEL(catch_thrown_sun) {
     uint at = pixel_index(F, px), rng = random_seed(px, F.frame, 72u), place;
-    Pixel x = F.pixels[at];
+    Pixel x = primary_pixel(F, at);
     if (x.t < 0.0f || ((x.diffuse | x.f0) & 0xffffffu) == 0u) return;
     bool looks = (hash_combine(px.x / 8u, px.y / 8u) + F.frame) % THROWN_TILES == 0u;
     // From a point beside it, so that marks reach a little further than the pixels that made them.

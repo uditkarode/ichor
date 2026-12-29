@@ -15,6 +15,7 @@ priv const OPTION_PRIVATE: u64 = 32
 priv const OPTION_UNTRACKED: u64 = 256
 priv const ACCEL_FAST_INTERSECTION: u64 = 16
 priv const ACCEL_REFIT: u64 = 1
+priv const INDEX_UINT16: u64 = 0
 priv const INDEX_UINT32: u64 = 1
 priv const MSL_3_2: u64 = 196610
 priv const MATH_RELAXED: i64 = 1
@@ -123,7 +124,7 @@ priv fn mesh_descriptor(g: ichor.gpu.TriangleGeometry) -> Obj needs { Mtl } {
     Mtl.set_vertex_stride(t, 12)
     Mtl.set_index_buffer(t, obj(g.indices.raw))
     Mtl.set_index_offset(t, g.first_index.to_u64() * 4)
-    Mtl.set_index_type(t, INDEX_UINT32)
+    Mtl.set_index_type(t, if g.short_indices { INDEX_UINT16 } else { INDEX_UINT32 })
     Mtl.set_triangle_count(t, g.triangles.to_u64())
     Mtl.set_opaque(t, g.opaque)
     if g.transforms.raw != 0 {
@@ -191,8 +192,10 @@ priv fn build_bending(dev: ichor.gpu.Device, descriptors: [Obj], sizes: [AccelSi
     for i in 0..sizes.len() {
         let .Some(a) = Mtl.new_accel(obj(dev.raw), sizes[i].structure) else { fail ichor.gpu.GpuError { what: "out of graphics memory: a figure" } }
         keep(dev, a)
-        let room = raw_buffer(dev, sizes[i].refit, OPTION_PRIVATE)?
-        out.push(ichor.gpu.Accel { raw: a.raw, handle: Mtl.handle(a), scratch: room.raw, descriptor: descriptors[i].raw, room: sizes[i].scratch })
+        out.push(ichor.gpu.Accel {
+            raw: a.raw, handle: Mtl.handle(a), descriptor: descriptors[i].raw
+            room: sizes[i].scratch / 256 * 256 + 256, refit: sizes[i].refit / 256 * 256 + 256
+        })
         scratch_bytes += sizes[i].scratch + 256
     }
     let scratch = raw_buffer(dev, scratch_bytes, OPTION_PRIVATE)?
@@ -442,15 +445,22 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
     fn bend_meshes(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, meshes: [ichor.gpu.Accel], fresh: u64, room: ichor.gpu.Buffer, timer: u64) {
         let e = timed_accel_encoder(cmd, dev, timer)
         Mtl.wait_fence(e, obj(dev.fence))
+        let at: u64 = 0
         for i in 0..meshes.len() {
             let m = meshes[i]
-            if i == fresh { Mtl.accel_build(e, obj(m.raw), obj(m.descriptor), obj(room.raw), 0) } else { Mtl.accel_refit(e, obj(m.raw), obj(m.descriptor), obj(m.raw), obj(m.scratch), 0) }
+            if i == fresh {
+                Mtl.accel_build(e, obj(m.raw), obj(m.descriptor), obj(room.raw), at)
+                at += m.room
+            } else {
+                Mtl.accel_refit(e, obj(m.raw), obj(m.descriptor), obj(m.raw), obj(room.raw), at)
+                at += m.refit
+            }
         }
         Mtl.update_fence(e, obj(dev.fence))
         Mtl.end(e)
     }
 
-    fn new_scene_accel(dev: ichor.gpu.Device, meshes: [ichor.gpu.Accel], instances: ichor.gpu.Buffer, most: u32) -> ichor.gpu.Accel fails { ichor.gpu.GpuError } {
+    fn new_scene_accel(dev: ichor.gpu.Device, meshes: [ichor.gpu.Accel], instances: ichor.gpu.Buffer, groups: ichor.gpu.Buffer, most: u32) -> ichor.gpu.Accel fails { ichor.gpu.GpuError } {
         let pool = Mtl.pool_push()
         defer Mtl.pool_pop(pool)
         let list = Mtl.new(Mtl.c_array())
@@ -669,7 +679,7 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
 
     fn free_interpolator(i: ichor.gpu.Interpolator) { if i.raw != 0 { Mtl.release(obj(i.raw)) } }
 
-    fn new_cleaner(dev: ichor.gpu.Device, width: u32, height: u32, fine: bool) -> ichor.gpu.Cleaner fails { ichor.gpu.GpuError } { fail ichor.gpu.GpuError { what: "Open Image Denoise is for RTX cards" } }
+    fn new_cleaner(dev: ichor.gpu.Device, width: u32, height: u32, fine: bool, idle: ichor.gpu.Cleaner) -> ichor.gpu.Cleaner fails { ichor.gpu.GpuError } { fail ichor.gpu.GpuError { what: "Open Image Denoise is for RTX cards" } }
     fn clean(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, c: ichor.gpu.Cleaner, timer: u64) {}
     fn free_cleaner(dev: ichor.gpu.Device, c: ichor.gpu.Cleaner) {}
 

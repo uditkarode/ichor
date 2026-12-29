@@ -13,7 +13,8 @@
 #define CHANGE_SPREADS 60u
 
 bool lamps_changed(FRAME) { return F.changes[0].count > 0u; }
-bool light_spreads(FRAME) { return F.changes[0].recent > 0u; }
+bool light_spreads(FRAME) { return (F.changes[0].recent & 65535u) != 0u; }
+bool changed_now(FRAME) { return (F.changes[0].recent >> 16) != 0u; }
 
 // Games keep the light of lamps apart that move or that someone switches. The cells of light in the world have a second place for it, with
 // a shorter memory, so it can go at once when the lamp goes off, while all other light stays at rest. A lamp is apart from its first
@@ -43,7 +44,7 @@ float lamp_around(float3 at, float3 way, float strength, float radius, uint flag
 float share_seen(FRAME, uint cell, uint lamp) {
     if (cell == NO_HIT) return 1.0f;
     for (uint i = 0u; i < F.slots_per_cell; i++) {
-        uint x = F.cell_lamps[lamp_at(F, cell, i)];
+        uint x = lamp_entry(F, cell, i);
         if ((x & LAMP_INDEX) == lamp) return clamp(float(x >> 24) / 127.0f, LAMP_HIDDEN, 1.0f);
         if ((x & LAMP_INDEX) == LAMP_INDEX) break;
     }
@@ -55,7 +56,7 @@ float share_seen(FRAME, uint cell, uint lamp) {
 float2 light_changed(FRAME, float3 p, float3 n, int idle) {
     float2 sum = float2(0.0f);
     uint count = min(F.changes[0].count, CHANGES_MOST);
-    if (count == 0u) return sum;
+    if (count == 0u || (idle < 0 && !changed_now(F))) return sum;
     uint cell = lamp_cell(F, p, float3(0.5f));
     for (uint i = 0u; i < count; i++) {
         LampChange c = F.changes[0].of[i];
@@ -63,6 +64,7 @@ float2 light_changed(FRAME, float3 p, float3 n, int idle) {
         if (since_first ? c.age >= CHANGE_FRAMES && int(c.age) > idle || c.apart == 1u : c.age > 0u) continue;
         float now = since_first && c.apart != 0u ? 0.0f : lamp_around(c.at, c.way, c.strength, c.radius, c.flags, p, n);
         float was = since_first ? lamp_around(c.at_first, c.way_first, c.strength_first, c.radius, c.flags, p, n) : lamp_around(c.at_before, c.way_before, c.strength_before, c.radius, c.flags, p, n);
+        if (now == 0.0f && was == 0.0f) continue;
         float turned = since_first ? c.turned_first : c.turned;
         sum += share_seen(F, cell, c.lamp) * (max(float2(was - now, now - was), float2(0.0f)) + turned * min(was, now));
     }

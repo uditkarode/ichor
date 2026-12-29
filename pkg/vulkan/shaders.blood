@@ -11,7 +11,7 @@ priv fn hash(text: str) -> u64 {
 pub const CACHE: str = "build/spirv"
 
 /// The source as a card with or without micromaps compiles it.
-fn source_for(source: str, micromaps: bool) -> str { if micromaps { "#define MICROMAPS\n$source" } else { source.clone() } }
+fn source_for(source: str, micromaps: bool) -> str { if micromaps { "#define ICHOR_VULKAN\n#define MICROMAPS\n$source" } else { "#define ICHOR_VULKAN\n$source" } }
 
 /// The names of the files in `CACHE` that cards need for a source, which are compiled where they are missing.
 pub fn compiled(source: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { ichor.gpu.GpuError } {
@@ -81,26 +81,22 @@ fn State.keep_pipelines(s: State) needs { Sys, Call, std.Unsafe, std.sys.Fs } {
     let count: u64 = load(size)
     let m: Moving = load(s.moving)
     if count == m.kept { return }
+    // Let the driver write the file bytes directly. Pipeline caches
+    // are opaque and need neither word conversion nor padding.
+    let bytes: Vec<u8> = std.Vec.filled(count, 0u8)
+    if Call.pipeline_bytes(s.calls.pipeline_cache_data, s.device, s.pipelines, size, mut bytes) != 0 || load<u64>(size) != count { return }
+    try { std.sys.Fs.write(s.pipelines_file(), bytes)? } catch { _ => { return } }
     m.kept = count
     store(s.moving, m)
-    let data = Sys.allocate(1, count + 4)
-    let _ = Call.c4(s.calls.pipeline_cache_data, s.device, s.pipelines, size, data)
-    let words: Vec<u32> = std.Vec.filled((count + 3) / 4, 0u32)
-    let _ = Sys.get_words(mut words, data, count)
-    Sys.free(data)
-    let out = std.bytes.Bytes.with_capacity(count + 4)
-    for w in words { out.push_u32_le(w) }
-    // Without the file the next start only takes longer.
-    try { std.sys.Fs.write(s.pipelines_file(), out.into_vec())? } catch { _ => {} }
 }
 
 /// A compute pipeline for each entry of what `compile` returned. The driver takes about a second for a new one, so all threads
 /// share the work.
-fn State.pipelines_of(s: State, compiled: u64, entries: [str]) -> Vec<u64> needs { Sys, Call, std.Unsafe, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
-    let bytes: u64 = load(compiled)
+fn State.pipelines_of(s: State, compiled: ichor.gpu.Shaders, entries: [str]) -> Vec<ichor.gpu.Pipeline> needs { Sys, Call, std.Unsafe, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
+    let bytes: u64 = load(compiled.raw)
     let words: Vec<u32> = std.Vec.filled(bytes / 4, 0)
-    let _ = Sys.get_words(mut words, compiled + 8, bytes)
-    let parts = Parts.new(move words)
+    let _ = Sys.get_words(mut words, compiled.raw + 8, bytes)
+    let parts = Parts.new(move words, compiled.specialization is .Some)
     let codes = std.tasks.par_map_dynamic(entries, 1, |e| parts.entry(e))
     let d = s.desk()
     let modules: Vec<u64> = []
@@ -115,9 +111,17 @@ fn State.pipelines_of(s: State, compiled: u64, entries: [str]) -> Vec<u64> needs
         check(answer, "the shader ${entries[i]}")?
         modules.push(load(made))
     }
+    // The entries of one module use the same settings. Keep them on
+    // the submitting thread's desk until all the workers have joined.
+    let constants: u64 = 0
+    if compiled.specialization is .Some(word) {
+        let entry = d.put(SpecializationEntry { id: 0, offset: 0, size: 4 })
+        let value = d.put(word)
+        constants = d.put(SpecializationInfo { count: 1, entries: entry, size: 4, data: value })
+    }
     let out = d.room(entries.len() * 8, 8)
     // Where the driver finds what one pipeline is made of, and where it leaves the pipeline.
-    let orders = [(d.put(PipelineInfo { stage: StageInfo { module: modules[i], name: d.text(entries[i]) }, layout: s.layout }), out + i * 8) for i in 0..entries.len()]
+    let orders = [(d.put(PipelineInfo { stage: StageInfo { module: modules[i], name: d.text(entries[i]), constants }, layout: s.layout }), out + i * 8) for i in 0..entries.len()]
     let answers = std.tasks.par_map_dynamic(orders, 1, |o| Call.c6(s.calls.new_pipelines, s.device, s.pipelines, 1, o.0, 0, o.1))
     // Collect on the submitting thread, including successful siblings of a failed pipeline.
     for i in 0..entries.len() {
@@ -127,7 +131,7 @@ fn State.pipelines_of(s: State, compiled: u64, entries: [str]) -> Vec<u64> needs
     let m: Moving = load(s.moving)
     m.made += entries.len().to_u32()
     store(s.moving, m)
-    [load<u64>(o.1) for o in orders]
+    [ichor.gpu.Pipeline { raw: load(orders[i].1), row_width: row_width(codes[i]) } for i in 0..orders.len()]
 }
 
 /// The most that shaders can read of the frame block.

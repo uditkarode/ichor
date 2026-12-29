@@ -31,7 +31,7 @@ pub layer NoCard: Gpu {
     fn build_meshes(dev: Device, geometries: [TriangleGeometry], parts: [u32]) -> Vec<Accel> fails { GpuError } { [Accel { raw: 1, handle: 1 } for _ in parts] }
     fn new_bending_meshes(dev: Device, geometries: [TriangleGeometry], parts: [u32]) -> Vec<Accel> fails { GpuError } { [Accel { raw: 1, handle: 1 } for _ in parts] }
     fn bend_meshes(cmd: Cmd, dev: Device, meshes: [Accel], fresh: u64, room: Buffer, timer: u64) {}
-    fn new_scene_accel(dev: Device, meshes: [Accel], instances: Buffer, most: u32) -> Accel fails { GpuError } { Accel { raw: 1, handle: 1 } }
+    fn new_scene_accel(dev: Device, meshes: [Accel], instances: Buffer, groups: Buffer, most: u32) -> Accel fails { GpuError } { Accel { raw: 1, handle: 1 } }
     fn build_scene(cmd: Cmd, dev: Device, scene: Accel, count: u32, fit: bool, timer: u64) {}
     fn free_accel(dev: Device, a: Accel) {}
     fn free_completed(dev: Device, scene: Accel, buffers: [Buffer]) {}
@@ -54,7 +54,7 @@ pub layer NoCard: Gpu {
     fn new_denoiser(dev: Device, desc: DenoiserDesc) -> Denoiser fails { GpuError } { Denoiser {} }
     fn denoise(cmd: Cmd, dev: Device, d: Denoiser, frame: DenoiseFrame, timer: u64) {}
     fn free_denoiser(d: Denoiser) {}
-    fn new_cleaner(dev: Device, width: u32, height: u32, fine: bool) -> Cleaner fails { GpuError } { Cleaner {} }
+    fn new_cleaner(dev: Device, width: u32, height: u32, fine: bool, idle: Cleaner) -> Cleaner fails { GpuError } { Cleaner {} }
     fn clean(cmd: Cmd, dev: Device, c: Cleaner, timer: u64) {}
     fn free_cleaner(dev: Device, c: Cleaner) {}
     fn new_interpolator(dev: Device, desc: InterpolatorDesc) -> Interpolator fails { GpuError } { Interpolator {} }

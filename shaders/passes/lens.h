@@ -115,6 +115,13 @@ KERNEL(open_aperture) {
     tex_write(F.blurred_out, px, float4(c / count, share));
 }
 
+// The blur occupies the top left of the old picture. Clamp at the
+// centers of the last texels, also for an odd output width or height.
+float4 blurred_at(FRAME, float2 uv) {
+    float2 size = tex_size(F.sharp);
+    return tex_clamp(F.linear_before, min(uv * (size / F.size_out), (size - 0.5f) / F.size_out));
+}
+
 // What falls on a pixel of the sensor. The fourth number is how much it is blurred, from 0 to 1.
 float4 through_lens(FRAME, uint2 px, float2 uv) {
     float3 c = tex_read(F.linear, px).rgb;
@@ -125,7 +132,7 @@ float4 through_lens(FRAME, uint2 px, float2 uv) {
         // Neighbors have turned their spirals differently. Four reads between them average that away.
         float2 d = 1.6f / F.size_out;
         for (int i = 0; i < 4; i++) {
-            float4 b = tex_clamp(F.blurred, uv + float2((i & 1) != 0 ? d.x : -d.x, (i & 2) != 0 ? d.y : -d.y));
+            float4 b = blurred_at(F, uv + float2((i & 1) != 0 ? d.x : -d.x, (i & 2) != 0 ? d.y : -d.y));
             soft += float4(b.rgb * (b.a + 1e-4f), b.a + 1e-4f);
         }
         soft = float4(soft.rgb / soft.a, saturate(soft.a * 0.25f));
@@ -159,7 +166,7 @@ float4 through_lens(FRAME, uint2 px, float2 uv) {
                 w = ahead * saturate(theirs * 0.5f - far + 1.0f) + (1.0f - ahead) * saturate(mine * 0.5f - far + 1.0f);
             }
             float3 s = tex_clamp(F.linear, at).rgb;
-            if (soft.a > 0.0f) s = mix(s, tex_clamp(F.blurred, at).rgb, soft.a);
+            if (soft.a > 0.0f) s = mix(s, blurred_at(F, at).rgb, soft.a);
             sum += s * w;
             weight += w;
         }

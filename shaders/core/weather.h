@@ -39,8 +39,9 @@ float3 lamps_in_air(FRAME, float3 p, float3 dir, bool drops, int tries, float sh
     float3 lamp = float3(0.0f), to = dir;
     if (F.light_count == 0u) return lamp;
     uint cell = lamp_cell(F, p, float3(random2(rng), random(rng))), slot = NO_HIT;
+    float rest = lamp_rest(F, cell);
     for (int i = 0; i < tries; i++) {
-        LampPick x = pick_lamp(F, cell, (float(i) + random(rng)) / float(tries), random(rng));
+        LampPick x = pick_lamp(F, cell, rest, (float(i) + random(rng)) / float(tries), random(rng));
         Light l = F.lights[x.light];
         LightSample s = light_from(F, l, light_point(l, random2(rng)) - p, x.chance);
         if (s.pdf <= 0.0f) continue;

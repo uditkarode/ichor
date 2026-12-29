@@ -3,20 +3,24 @@
 namespace ichor.vulkan
 
 /// The functions of the bridge that is built from `tools/oidn/bridge.cpp`, by address. Zeros without it.
-@repr(C) @derive(Copy) struct Oidn { new: u64 = 0, ask: u64 = 0, free: u64 = 0 }
+@repr(C) @derive(Copy) struct Oidn { new: u64 = 0, ask: u64 = 0, free: u64 = 0, discard: u64 = 0, share: u64 = 0 }
 
 priv fn find_oidn(without: Set<str>) -> Oidn needs { Sys } {
     if without.contains("oidn") { return Oidn {} }
     let bridge = Sys.open_library(if std.os.target() is .Windows { c"build/oidn/ichor_oidn.dll" } else { c"build/oidn/libichor_oidn.so" }, 2)
     if bridge == 0 { return Oidn {} }
-    Oidn { new: Sys.find(bridge, c"ichor_oidn_new"), ask: Sys.find(bridge, c"ichor_oidn_ask"), free: Sys.find(bridge, c"ichor_oidn_free") }
+    Oidn { new: Sys.find(bridge, c"ichor_oidn_new"), ask: Sys.find(bridge, c"ichor_oidn_ask"), free: Sys.find(bridge, c"ichor_oidn_free"), discard: Sys.find(bridge, c"ichor_oidn_discard"), share: Sys.find(bridge, c"ichor_oidn_share") }
 }
 
 /// As `Desc` in the bridge. `file` and `turns_file` are what the memory and the semaphore are shared by.
 @repr(C) @derive(Copy) priv struct CleanerDesc { card: u64, bytes: u64, device: u64, turns: u64, wait: u64, signal: u64, file: u64, width: u32, height: u32, fine: u32, turns_file: u64 }
 
 /// What `Cleaner.raw` is the address of. `at` is the bridge's own, and `turn` is the last one of `turns` that was asked for.
-@repr(C) @derive(Copy) priv struct Network { at: u64, turns: u64, turn: u64 = 0 }
+@repr(C) @derive(Copy) priv struct Network { at: u64, turns: u64, turn: u64 = 0, pictures: u64 }
+
+/// Each filter holds a reference. A cached filter can go away before
+/// the one that borrowed its pictures.
+@repr(C) @derive(Copy) priv struct Pictures { buffer: u64, users: u64 }
 
 @repr(C) @derive(Copy) priv struct ExportInfo { kind: u32, next: u64 = 0, to: u32 }
 @repr(C) @derive(Copy) priv struct FileInfo { kind: u32, next: u64 = 0, of_: u64, to: u32 }
@@ -27,21 +31,24 @@ priv fn file_kind() -> u32 { if std.os.target() is .Windows { 2 } else { 1 } }
 /// Copied from and to, and reached by address.
 priv const SHARED_USES: u32 = 0x2_0023
 
-fn State.new_cleaner(s: State, state: u64, width: u32, height: u32, fine: bool) -> ichor.gpu.Cleaner needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+priv fn State.new_cleaner_buffer(s: State, state: u64, size: u64) -> (ichor.gpu.Buffer, u64) needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
     let what = "the light for Open Image Denoise"
-    if s.oidn.new == 0 { fail ichor.gpu.GpuError { what: "denoiser=oidn needs an RTX card, tools/fetch_dlss.sh and tools/fetch_oidn.sh" } }
-    let of_device = proc(s.get, s.instance, c"vkGetDeviceProcAddr")?
     let d = s.desk()
     let out = d.result()
-    // Four pictures of four half floats for each pixel.
-    let size = width.to_u64() * height.to_u64() * 32
     check(Call.c4(s.calls.new_buffer, s.device, d.put(BufferInfo { next: d.put(ImportedBuffer { from_: file_kind() }), size, usage: SHARED_USES }), 0, out), what)?
     let buffer: u64 = load(out)
+    let ready = false
+    let memory: u64 = 0
+    defer {
+        if !ready {
+            let _ = Call.c3(s.calls.delete_buffer, s.device, buffer, 0)
+            if memory != 0 { let _ = Call.c3(s.calls.free, s.device, memory, 0) }
+        }
+    }
     let requirements = d.room(24, 8)
     let _ = Call.c3(s.calls.buffer_needs, s.device, buffer, requirements)
     let bytes: u64 = load(requirements)
     let bits: u32 = load(requirements + 16)
-    let memory: u64 = 0
     let next = d.put(AllocateFlags { next: d.put(ExportInfo { kind: 1000072002, to: file_kind() }) })
     for i in 0..load<u32>(s.memory_kinds) {
         if (bits >> i) & 1 == 0 || load<u32>(s.memory_kinds + 4 + i.to_u64() * 8) & IN_CARD == 0 || memory != 0 { continue }
@@ -50,20 +57,56 @@ fn State.new_cleaner(s: State, state: u64, width: u32, height: u32, fine: bool) 
     if memory == 0 { fail failed(what, -2) }
     check(Call.c4(s.calls.bind_buffer, s.device, buffer, memory, 0), what)?
     let address = Call.address(s.calls.buffer_address, s.device, d.put(BufferAddressInfo { buffer }))
+    let light = ichor.gpu.Buffer { raw: s.life.keep(.Buffer, Held { state, buffer, memory, mapped: 0, address, size }), address, size }
+    ready = true
+    (light, bytes)
+}
+
+fn State.new_cleaner(s: State, state: u64, width: u32, height: u32, fine: bool, idle: ichor.gpu.Cleaner) -> ichor.gpu.Cleaner needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    let what = "the light for Open Image Denoise"
+    if s.oidn.new == 0 { fail ichor.gpu.GpuError { what: "denoiser=oidn needs an RTX card, tools/fetch_dlss.sh and tools/fetch_oidn.sh" } }
+    let of_device = proc(s.get, s.instance, c"vkGetDeviceProcAddr")?
+    // Older bridges make a separate buffer for every filter.
+    let size = width.to_u64() * height.to_u64() * ichor.gpu.CLEANER_BYTES
+    let reuse = s.oidn.share != 0 && idle.raw != 0 && idle.light.size >= size
+    let (light, bytes) = if reuse { (idle.light, 0u64) } else { s.new_cleaner_buffer(state, size)? }
+    let ready = false
+    defer { if !ready && !reuse { s.release(light.raw) } }
+    let d = s.desk()
     let shared = d.put(ExportInfo { kind: 1000077000, to: file_kind() })
     let turns = s.new_turns(mut d, shared)?
-    let is_windows = std.os.target() is .Windows
-    let file = if is_windows { s.file_of(mut d, c"vkGetMemoryWin32HandleKHR", 1000073003, memory)? } else { s.file_of(mut d, c"vkGetMemoryFdKHR", 1000074002, memory)? }
-    let turns_file = if is_windows { s.file_of(mut d, c"vkGetSemaphoreWin32HandleKHR", 1000078003, turns)? } else { s.file_of(mut d, c"vkGetSemaphoreFdKHR", 1000079001, turns)? }
-
+    defer { if !ready { let _ = Call.c3(s.calls.delete_semaphore, s.device, turns, 0) } }
     let about = d.blank(1000071004, 64, 0)
     let _ = Call.c2(proc(s.get, s.instance, c"vkGetPhysicalDeviceProperties2")?, s.physical, d.blank(1000059001, 840, about))
     let why = d.blank(0, 256, 0)
-    let desc = d.put(CleanerDesc { card: about + 16, bytes, device: s.device, turns, wait: proc(of_device, s.device, c"vkWaitSemaphores")?, signal: proc(of_device, s.device, c"vkSignalSemaphore")?, file, width, height, fine: if fine { 1 } else { 0 }, turns_file })
-    let at = Call.a6(s.oidn.new, desc, why, 256, 0, 0, 0)
+    let wait = proc(of_device, s.device, c"vkWaitSemaphores")?
+    let signal = proc(of_device, s.device, c"vkSignalSemaphore")?
+    let is_windows = std.os.target() is .Windows
+    let memory = if reuse { 0u64 } else { load<Held>(light.raw).memory }
+    let file = if reuse { 0u64 } else if is_windows { s.file_of(mut d, c"vkGetMemoryWin32HandleKHR", 1000073003, memory)? } else { s.file_of(mut d, c"vkGetMemoryFdKHR", 1000074002, memory)? }
+    // The bridge takes both handles together. Until then we own them.
+    let sent = false
+    defer {
+        if !sent && !reuse {
+            if s.oidn.discard != 0 { let _ = Call.c1(s.oidn.discard, file) }
+            else if !is_windows { let _ = Sys.close(file.to_i32()) }
+        }
+    }
+    let turns_file = if is_windows { s.file_of(mut d, c"vkGetSemaphoreWin32HandleKHR", 1000078003, turns)? } else { s.file_of(mut d, c"vkGetSemaphoreFdKHR", 1000079001, turns)? }
+    let desc = d.put(CleanerDesc { card: about + 16, bytes, device: s.device, turns, wait, signal, file, width, height, fine: if fine { 1 } else { 0 }, turns_file })
+    sent = true
+    let peer = if reuse { load<Network>(idle.raw).at } else { 0u64 }
+    let at = Call.a6(if reuse { s.oidn.share } else { s.oidn.new }, desc, why, 256, peer, 0, 0)
     if at == 0 { fail ichor.gpu.GpuError { what: "Open Image Denoise does not start: ${c_text(why, 256)}" } }
-    let light = ichor.gpu.Buffer { raw: s.life.keep(.Buffer, Held { state, buffer, memory, mapped: 0, address, size }), address, size }
-    ichor.gpu.Cleaner { raw: s.life.keep(.Cleaner, Network { at, turns }), light }
+    ready = true
+    let pictures = if reuse {
+        let shared = load<Network>(idle.raw).pictures
+        let p: Pictures = load(shared)
+        p.users += 1
+        store(shared, p)
+        shared
+    } else { record(Pictures { buffer: light.raw, users: 1 }) }
+    ichor.gpu.Cleaner { raw: s.life.keep(.Cleaner, Network { at, turns, pictures }), light }
 }
 
 /// What something of Vulkan is shared by: the number of a file, or a handle of Windows.
@@ -86,4 +129,10 @@ fn State.drop_cleaner(s: State, at: u64) needs { Sys, Call, std.Unsafe } {
     let c: Network = load(at)
     let _ = Call.c1(s.oidn.free, c.at)
     let _ = Call.c3(s.calls.delete_semaphore, s.device, c.turns, 0)
+    let p: Pictures = load(c.pictures)
+    p.users -= 1
+    if p.users > 0 { store(c.pictures, p) } else {
+        Sys.free(c.pictures)
+        s.release(p.buffer)
+    }
 }
