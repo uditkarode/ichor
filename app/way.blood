@@ -1,0 +1,70 @@
+/// The way of a body from the pose that its clothes were draped in to the one that it has now. Nobody sees it: the clothes come along by contact, as on
+/// anyone who moves, and are shown at its end.
+namespace ichor
+
+/// `last` is the pose that the way led to when it was asked before. The body goes on moving meanwhile.
+struct Way { from_: Vec<ichor.scene.Pose>, last: Vec<ichor.scene.Pose>, moves: u32, done: u32 = 0 }
+
+/// The most that a joint moves on the way, in meters a second, which is the speed of someone who stretches.
+const WAY_SPEED: f32 = 1.5
+/// Steps of 1/60 s at the end of the way, in which cloth comes to rest on the body.
+const WAY_RESTS: u32 = 15
+priv const WAY_STEP: f32 = 1.0 / 60.0
+
+fn Way.new(k: ichor.scene.Skeleton, move from_: Vec<ichor.scene.Pose>, to: [ichor.scene.Pose]) -> Way {
+    let (a, b) = (k.places(from_), k.places(to))
+    let far: f32 = 0.0
+    for i in 0..a.len() { far = std.f32.max(far, a[i].translation.distance(b[i].translation)) }
+    // It begins and ends slowly, and is half as fast again as the mean in its middle.
+    Way { from_, last: [p for p in to], moves: std.f32.ceil(far * 1.5 / (WAY_SPEED * WAY_STEP)).to_u32() + 1 }
+}
+
+fn Way.is_over(w: Way) -> bool { w.done >= w.moves + WAY_RESTS }
+
+/// The poses of the next steps, `rounds` at most. `to` is the pose that the body has now, and the last step of the way has just that one.
+fn Way.next(mut w: Way, to: [ichor.scene.Pose], rounds: u32) -> Vec<Vec<ichor.scene.Pose>> {
+    let out: Vec<Vec<ichor.scene.Pose>> = []
+    let count = std.num.min(rounds, w.moves + WAY_RESTS - w.done)
+    for n in 0..count {
+        let t = std.f32.min((w.done + n + 1).to_f32() / w.moves.to_f32(), 1.0)
+        let share = t * t * (3.0 - 2.0 * t)
+        let part = (n + 1).to_f32() / count.to_f32()
+        out.push([w.from_[i].mix(if n + 1 == count { to[i] } else { w.last[i].mix(to[i], part) }, share) for i in 0..to.len()])
+    }
+    w.done += count
+    w.last = [p for p in to]
+    out
+}
+
+/// Someone at rest, but for an arm and a leg that turn.
+priv fn reaching(k: ichor.scene.Skeleton, turn: f32) -> Vec<ichor.scene.Pose> {
+    let out = [p for p in k.rest]
+    for i in 0..out.len() { if k.names[i] == "L Forearm" || k.names[i] == "R Thigh" { out[i].turn = out[i].turn.mul(math.Quat.from_rotation_z(turn)) } }
+    out
+}
+
+test "a body comes to the pose of now from that of the drape without a jump, while it goes on moving" {
+    provide { std.sys.MemFs } {
+        ichor.people.write_plain_body("/plain", "plain")?
+        let s = ichor.scene.Scene.new()
+        s.add_gltf("/plain/plain.gltf")?
+        let k = s.rigs[0].skeleton
+        let w = Way.new(k, reaching(k, 0.0), reaching(k, 1.6))
+        let before = k.places(w.from_)
+        let (turn, steps) = (1.6f32, 0u32)
+        while !w.is_over() {
+            // The arm goes on at 1.2 radians a second.
+            turn += 0.02
+            for poses in w.next(reaching(k, turn), 8) {
+                let now = k.places(poses)
+                for i in 0..now.len() { assert now[i].translation.distance(before[i].translation) < WAY_SPEED * 1.3 / 60.0 }
+                before = move now
+                steps += 1
+            }
+        }
+        assert steps == w.moves + WAY_RESTS && steps > 40 && steps < 120
+        let end = k.places(reaching(k, turn))
+        for i in 0..end.len() { assert before[i].translation.distance(end[i].translation) < 1.0e-5 }
+        assert w.next(reaching(k, turn), 8).len() == 0
+    }
+}

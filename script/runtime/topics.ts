@@ -4,6 +4,7 @@ import type { Scene } from "./areas.js"
 import type { Library } from "./library.js"
 import { animalTopic } from "./animals.js"
 import { effectsHelp } from "./effects.js"
+import { clothesHelp } from "./clothes.js"
 import { LOOKS, SEATED } from "./figures.js"
 import { FEATURES } from "./land.js"
 import { GESTURES } from "./moves.js"
@@ -454,8 +455,9 @@ export default kind({ model: { box: [0.5, 0.04, 0.35], color: "#9aa0a6" }, body:
     movements: 'player.act("drink") and the others of `ichor help gestures` move the arms, too',
     aim: "ichor help aiming", worn: "ichor help worn",
   }
-  if (/^(worn|wear(s|ing)?|hats?|helmets?|masks?|glasses|backpacks?|rucksacks?|holsters?|belts?|clothes|headlamps?|equip(ment)?)$/.test(w)) return {
-    ok: true, about: '`worn` in a kind is where on someone it is: "head", "face", "back", "belt" or "left_hand". It is among their `items` as any other thing, and shows there and shines while their hands do something else.', example: WORN,
+  if (/^(clothes|clothing|garments?|outfits?|wear(s|ing)?|dress(ed|ing)?|shirts?|trousers|jackets?|cloth)$/.test(w)) return clothesHelp(library)
+  if (/^(worn|hats?|helmets?|masks?|glasses|backpacks?|rucksacks?|holsters?|belts?|headlamps?|equip(ment)?)$/.test(w)) return {
+    ok: true, clothes: "ichor help clothes tells about shirts, trousers and all else that is cloth", about: '`worn` in a kind is where on someone it is: "head", "face", "back", "belt" or "left_hand". It is among their `items` as any other thing, and shows there and shines while their hands do something else.', example: WORN,
     on_and_off: "The use key and pickUp put it on, and so does give. drop takes it off.",
     fits: 'It fits figures of all sizes. Its front looks ahead, and on the back to the back. Around the head goes what is wider than 0.13 m, such as a hat of 0.26 m, and what is narrower is at the forehead. Something longer than 0.4 m, such as a rifle or a sword, goes across the back or hangs from the belt. `worn: { on: "head", shift: [0, 0.02, 0] }` moves it.',
     own_eyes: "The player does not see what is on their own head, but its light, its shadow and it in a mirror.",

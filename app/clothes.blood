@@ -1,0 +1,95 @@
+/// Clothes: who in a place can wear garments, and what they wear now.
+namespace ichor
+
+/// Someone who can come to wear garments. `who` is their number among all people, `told` the one that the rules have for them, `solid` that of their
+/// body among the solids that cloth lies on, and `wardrobe` has all garments that rules can give them.
+struct Wearer { name: str, who: u64, told: u64, solid: u32, body: ichor.scene.RigSolid, wardrobe: Vec<str>, worn: Vec<ichor.game.Wear> = [] }
+
+/// The clothes of all people in a place.
+struct Closet { wearers: Vec<Wearer> = [] }
+
+/// Finds everyone who can come to wear something. Their figures need a solid for cloth to lie on, and get their numbers in `Closet.give_bodies`.
+fn Closet.new(s: ichor.scene.Scene, people: People, filling: ichor.game.Filling) -> Closet fails { Refused } {
+    let out = Closet {}
+    let wardrobes = [(p.name.clone(), p.figure.clone(), p.wardrobe.clone()) for p in filling.people]
+    if filling.player is .Some(figure) { wardrobes.push(("player".clone(), figure.clone(), filling.player_wardrobe.clone())) }
+    for i in 0..wardrobes.len() {
+        let (name, figure, wardrobe) = wardrobes[i]
+        if wardrobe.len() == 0 { continue }
+        let who = people.first_role() + i
+        let .Some(body) = s.rigs[people.rig_of(who)].solid.clone() else { fail Refused { why: "$name can't wear garments: the figure $figure has no solid for cloth to lie on", example: "ichor help clothes" } }
+        if body.fault() is .Some(why) { fail Refused { why: "$name can't wear garments: cloth can't lie on the solid of the figure $figure, since $why", example: "ichor help clothes" } }
+        // The rules count the player as 1, and the characters from 2 on.
+        let told = if i < filling.people.len() { i + 2 } else { 1 }
+        out.wearers.push(Wearer { name: name.clone(), who, told, solid: out.wearers.len().to_u32(), body, wardrobe: wardrobe.clone() })
+    }
+    out
+}
+
+/// Tells the figures which solid is their body. `People.enter` has put them into the scene by now.
+fn Closet.give_bodies(c: Closet, mut s: ichor.scene.Scene) { for w in c.wearers { s.figures[w.who].solid = .Some(w.solid) } }
+
+/// Takes over what someone wears from now on.
+fn Closet.wear(mut c: Closet, told: u64, worn: [ichor.game.Wear]) {
+    for w in mut c.wearers { if w.told == told { w.worn = [x.clone() for x in worn] } }
+}
+
+/// Tells what someone wears, and how their body for cloth is on the graphics card: how far the point is that moved most in the last frame, and how far any
+/// is from where the processor has it. `out` is a file for the body, as an OBJ.
+fn Session.tell_clothes(s: Session, who: u64, out: Option<str>, mut j: std.json.Writer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, std.sys.IoError } {
+    let found: Option<Wearer> = .None
+    if s.plays.len() > 0 { for w in s.plays[0].closet.wearers { if w.who == who { found = .Some(w.clone()) } } }
+    let .Some(w) = found else { fail Refused { why: "nobody has clothes for person $who here. A character gets some with wear", example: "ichor help clothes" } }
+    j.field_str("name", w.name)
+    j.key("wears")
+    j.begin_array()
+    for x in w.worn { j.str(x.garment) }
+    j.end_array()
+    let .Some((now, before, bones)) = s.r.world.body_of(s.r.dev, who)? else { return }
+    let on_processor = w.body.posed(bones, math.Transform.IDENTITY)
+    let (moved, off) = (0.0f32, 0.0f32)
+    for i in 0..now.len() {
+        moved = std.f32.max(moved, now[i].distance(before[i]))
+        off = std.f32.max(off, now[i].distance(on_processor[i]))
+    }
+    j.field_u64("points", now.len())
+    j.field_f64("moved_mm", round_to(moved.to_f64() * 1000.0, 1000.0))
+    j.field_f64("off_mm", round_to(off.to_f64() * 1000.0, 1000.0))
+    let .Some(file) = out else { return }
+    let text = "o ${w.name}\n"
+    for p in now { text.push("v ${p.x} ${p.y} ${p.z}\n") }
+    for t in w.body.triangles { text.push("f ${t[0] + 1} ${t[1] + 1} ${t[2] + 1}\n") }
+    let folder = std.path.parent(file) ?? ""
+    if folder != "" { std.sys.Fs.make_dir_all(folder)? }
+    std.sys.Fs.write(file, std.bytes.of_str(text))?
+    j.field_str("path", std.path.join(s.folder, file))
+}
+
+test "whoever can come to wear something gets a body for cloth, and a figure without a solid is refused" {
+    provide { std.sys.MemFs } {
+        ichor.people.write_plain_body("/people/Ann", "Ann")?
+        ichor.people.write_plain_body("/people/Bea", "Bea")?
+        // The last node of the scene in Bea's file is the solid.
+        let text = std.sys.Fs.read_text("/people/Bea/Bea.gltf")?
+        assert text.contains("\"nodes\":[0,81,83]")
+        std.sys.Fs.write("/people/Bea/Bea.gltf", std.bytes.of_str(text.replace("\"nodes\":[0,81,83]", "\"nodes\":[0,81]")))?
+        let s = ichor.scene.Scene.new()
+        let role: fn(str) -> ichor.game.Role = { name => ichor.game.Role { name: name.clone(), kind: "guest", figure: name.clone(), at: [0.0, 0.0, 0.0], heading: 0.0 } }
+        let filling = ichor.game.Filling { things: [], people: [role("Bea"), role("Ann")], player: .None }
+        let people = load_people(mut s, ["/people"], 0, [], [role_of(p) for p in filling.people])?
+        assert Closet.new(s, people, filling)?.wearers.len() == 0
+
+        filling.people[1].wardrobe = ["tee"]
+        let closet = Closet.new(s, people, filling)?
+        assert closet.wearers.len() == 1 && closet.wearers[0].who == 1 && closet.wearers[0].told == 3 && closet.wearers[0].solid == 0
+        people.enter(mut s, false)
+        closet.give_bodies(mut s)
+        assert s.figures[0].solid is .None && s.figures[1].solid == .Some(0)
+        closet.wear(3, [ichor.game.Wear { garment: "tee" }])
+        assert closet.wearers[0].worn.len() == 1
+
+        filling.people[0].wardrobe = ["tee"]
+        let why = try { Closet.new(s, people, filling)?; "" } catch { Refused { why, .. } => why }
+        assert why.contains("Bea can't wear garments") && why.contains("no solid")
+    }
+}

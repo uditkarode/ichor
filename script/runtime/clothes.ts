@@ -7,11 +7,12 @@
 import type { Files, WearDef } from "./defs.js"
 import { host } from "./host.js"
 import { Refusal, unknown } from "./refusal.js"
+import type { Library } from "./library.js"
 import { inBrackets, quoted } from "./spawn.js"
 import type { PersonState } from "./world.js"
 
 /** What a garment file says about itself, or why it can't be read. Those with a higher `order` go over those with a lower one. */
-export interface GarmentFacts { title: string; order: number; fabric: string; why?: string }
+export interface GarmentFacts { title?: string; order?: number; fabric?: string; tucked?: boolean; why?: string }
 
 /** A garment that someone wears. Without a dye it has that of its file, and without `tucked` it hangs as its file says. */
 export interface Worn { garment: string; dye?: string; tucked?: boolean }
@@ -38,11 +39,12 @@ export function clothesIn(files: Files, list: readonly WearDef[], figure: string
     out.push({ garment, ...(dye === undefined ? {} : { dye }), ...(tucked === undefined ? {} : { tucked }) })
   }
   if (out.length && !files.bodies.includes(figure)) {
-    throw new Refusal(`${figure} can't wear garments: only a figure whose NAME.body.json tells its bones and has no cloth among its materials can`, {
+    throw new Refusal(`${figure} can't wear garments, since it has clothes of its own that are a part of its body, or no solid skin for cloth to lie on`, {
       ...(at ? { at } : {}), ...(files.bodies.length ? { valid: files.bodies } : { example: "ichor add character from=FILE game=FOLDER, with a model of someone without clothes" }),
     })
   }
-  return out.sort((a, b) => files.garments[a.garment]!.order - files.garments[b.garment]!.order)
+  const order = (x: Worn): number => files.garments[x.garment]!.order ?? 0
+  return out.sort((a, b) => order(a) - order(b))
 }
 
 /** What is wrong with the clothes that characters and the player begin with. */
@@ -99,4 +101,28 @@ export function dress(files: Files, p: PersonState, list: readonly WearDef[], re
   const missing = next.find(x => !ready.includes(x.garment))
   if (missing) throw new Refusal(`${missing.garment} was not made for ${p.name}, since no call of wear has its name in quotes`, { valid: ready, example: `self.wear(["${missing.garment}"])` })
   p.clothes = { worn: next, told: true }
+}
+
+const WARDROBE = `export default character({
+  figure: "NAME",
+  wear: ["jeans", { garment: "tee", dye: "#aa3333" }],
+  state: { cold: false },
+  events: {
+    go_out({ self }) { self.wear([...self.wears, "jacket"]) },
+    come_in({ self }) { self.wear(self.wears.filter(w => w.garment !== "jacket")) },
+  },
+})`
+
+/** What `ichor help clothes` says. */
+export function clothesHelp(library: Library): object {
+  const all = Object.entries(library.garments).sort(([, a], [, b]) => (a.order ?? 0) - (b.order ?? 0))
+  return {
+    ok: true, about: "`wear` of a character, and of the player in game.ts, is what they have on: garments of real cloth that hang, fold and swing by themselves. self.wear([...]) and player.wear([...]) change all of it at once, at any time.",
+    garments: all.length ? Object.fromEntries(all.map(([name, g]) => [name, g.why ? `can't be read: ${g.why}` : `${g.title}, ${g.fabric}, order ${g.order}${g.tucked ? ", in the trousers" : ""}`])) : "there are none yet: they are files assets/clothes/NAME/NAME.garment.json",
+    fit: library.bodies.length ? `These figures can wear them: ${library.bodies.join(", ")}. The clothes of all others are a part of their body` : "No figure here can wear them: the clothes of the figures of the library are a part of their body. ichor add character makes one out of a model of someone without clothes",
+    example: WARDROBE,
+    over_and_under: "The order of a garment says what it goes over: a jacket with 40 is outside of a shirt with 20, however the list has them. { garment: \"shirt\", tucked: true } has the lower edge of a shirt in the trousers.",
+    names: "Garments are made ready when a place is loaded, for each one who can come to wear them. So their names have to be in quotes in `wear` or in a call of wear, as they are here.",
+    things: "Hats, glasses, bags and the like are things: ichor help worn",
+  }
 }
