@@ -29,7 +29,7 @@ const EDITS = ["back", "delete", "left", "right", "home", "end"] as const
 const heldIn = ({ focus, scroll, hover, grab, lifted, caret }: ScreensState): Held => ({
   focus, scroll, ...(hover == null ? {} : { hover }), ...(grab == null ? {} : { grab }), ...(lifted == null ? {} : { lifted }), ...(caret == null ? {} : { caret }),
 })
-const holding = (s: ScreensState, held: Held): ScreensState => ({ ...held, scroll: { ...held.scroll }, paused: s.paused, menu: s.menu, within: s.within, page: s.page, asks: s.asks })
+const holding = (s: ScreensState, held: Held): ScreensState => ({ ...held, scroll: { ...held.scroll }, paused: s.paused, menu: s.menu, within: s.within, page: s.page, asks: s.asks, leaves: s.leaves })
 const alike = (a: Held, b: Held): boolean => a === b || (a.scroll === b.scroll || JSON.stringify(a.scroll) === JSON.stringify(b.scroll)) && a.focus === b.focus && (a.hover ?? null) === (b.hover ?? null) && (a.grab ?? null) === (b.grab ?? null) && (a.lifted ?? null) === (b.lifted ?? null) && (a.caret ?? null) === (b.caret ?? null)
 /** Seconds between two checks of how the screens look in a test. */
 const LOOKS_AGAIN = 2
@@ -234,7 +234,7 @@ export class Screens {
     settings().bind(asks, key)
   }
   /** Goes to the next page of the settings, or to the one before. */
-  turnPage(w: World, by: number): void { if (w.s.screens.menu === "settings" && !this.files.screens.has("settings")) w.s.screens = { ...w.s.screens, page: PAGES[(PAGES.indexOf(w.s.screens.page) + by + PAGES.length) % PAGES.length]!, focus: null, scroll: {} } }
+  turnPage(w: World, by: number): void { if (w.s.screens.menu === "settings" && !w.s.screens.leaves && !this.files.screens.has("settings")) w.s.screens = { ...w.s.screens, page: PAGES[(PAGES.indexOf(w.s.screens.page) + by + PAGES.length) % PAGES.length]!, focus: null, scroll: {} } }
 
   /** Whether the mouse belongs to the screens. */
   isFree(w: World): boolean { return w.s.screens.paused || hasPointer(w) || w.s.talk?.chooses === true || (w.s.stage !== "play" && this.laid !== null && buttons(this.laid).length > 0) }

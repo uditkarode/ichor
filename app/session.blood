@@ -41,6 +41,8 @@ pub struct Session {
     pub budget: f64 = 0.0
     /// Whether whoever plays chose the traced size, which a budget then leaves alone.
     fixed: bool = false
+    /// Whether the graphics card can’t do that size, which the scripts are not told yet.
+    no_room: bool = false
     /// The scale from the traced size to the picture that was asked for.
     priv upscale: f32
     /// Whether someone at the window wants the file of `keep_stats`.
@@ -543,8 +545,11 @@ priv fn Session.fit(mut s: Session) needs { ichor.gpu.Gpu } fails { ichor.gpu.Gp
         s.pace = pace
     }
     if s.upscale != s.r.settings.upscale {
-        // Without room for that size on the graphics card, the one that is there stays from then on.
-        if !s.r.resize(s.upscale)? { s.budget = 0.0 }
+        // Where the graphics card can’t do that size, the one that is there stays from then on.
+        if s.r.resize(s.upscale)? is .Some(_) {
+            if s.fixed { s.no_room = true } else { s.budget = 0.0 }
+            s.fixed = false
+        }
         s.upscale = s.r.settings.upscale
         s.settled = 0
     }

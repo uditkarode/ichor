@@ -39,6 +39,7 @@ import type { Input, Arrival, PersonState, WorldState } from "./world.js"
 import { isExact, keptIn, mended, noSaves, useSaves } from "./saves.js"
 import type { Kept, Row } from "./saves.js"
 import { NO_PAD } from "./pads.js"
+import { noRoom } from "./menu.js"
 import { keyboardKeys, ownKeys, settings, useSettings } from "./settings.js"
 import type { Settings } from "./settings.js"
 import { lettersWithoutFont, Screens } from "./screens.js"
@@ -286,6 +287,15 @@ const calls: Record<string, (text: string) => unknown> = {
     free = false
     host.mouse(false)
     return { problems: takeProblems(world), turn: [world.s.player.heading, world.s.player.pitch], behind: world.shoulder, ...(remade.length ? { remade } : {}) }
+  },
+
+  /** The graphics card can’t do the upscaling that the player chose, and the engine traces the size before again. */
+  engine_no_room() {
+    const w = running(), { menu, page, leaves } = w.s.screens
+    settings().refuse()
+    // The settings say it on their page.
+    if (menu !== "settings" || page !== "picture" || leaves) w.wants.word = noRoom()
+    return undefined
   },
 
   /** Shows the screens of a place that just began, in the size of the picture. */

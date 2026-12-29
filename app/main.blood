@@ -198,7 +198,7 @@ priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.S
         let game = std.path.resolve(folder)?
         ichor.game.Folders { engine: std.path.resolve(".")?, game: game.clone(), user: std.path.join(game, if opens { "out/saves" } else { "out/saves_of_agents" }), ahead: ichor.game.clock_ahead() }
     } else { ichor.game.Folders { engine: "", game: "" } }
-    let upscale = if option(args, "upscale") is .Some(x) { number("upscale", x)? } else { wanted_scale(folders) ?? (if plays { 1.5f32 } else { 2.0 }) }
+    let upscale = if option(args, "upscale") is .Some(x) { number("upscale", x)? } else { opening_scale(folders, if plays { 1.5f32 } else { 2.0 }) }
     if upscale < 1.0 || upscale > 3.0 { fail Refused { why: "upscale must be between 1 and 3" } }
     let textures = number("textures", option(args, "textures") ?? (if folders.game != "" { "8192" } else { "2048" }))?
     if textures < 16.0 || textures > 16384.0 { fail Refused { why: "textures must be between 16 and 16384" } }
@@ -231,7 +231,7 @@ priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.S
     }
     if settings.low && option(args, "textures") is .None { settings.texture_limit = LOW_TEXTURES }
     // DLSS 5 brings its own detail and takes most of the time, so a trace that is finer than this would not last.
-    if plays && option(args, "upscale") is .None && wanted_scale(folders) is .None && ichor.gpu.Gpu.info(dev).uses.contains("dlss5") && option(args, "dlss5") != .Some("0") && width.to_u64() * height.to_u64() > PIXELS_1440 { settings.upscale = 2.0 }
+    if plays && option(args, "upscale") is .None && settings.upscale < 2.0 && ichor.gpu.Gpu.info(dev).uses.contains("dlss5") && option(args, "dlss5") != .Some("0") && width.to_u64() * height.to_u64() > PIXELS_1440 { settings.upscale = 2.0 }
     let s = if folders.game != "" {
         try { open_play(dev, folders, option(args, "place"), move settings, |_| {})? } catch {
             Refused { why, valid, example } => {

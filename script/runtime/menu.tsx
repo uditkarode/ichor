@@ -135,7 +135,25 @@ export const keyName = (key: string): string => (key.length === 1 ? key.toUpperC
 
 export const PAGES: readonly string[] = ["sound", "controls", "picture", "game"]
 const SETTINGS = 1240
+/** That the graphics card can’t do the upscaling that was chosen, or null when it can. */
+export function noRoom(): string | null { const t = texts(), { refused } = settings(); return refused === null ? null : t.no_room.replace("{}", t[refused as Exclude<Upscaling, "auto">]) }
+/** Asks what to do with changes that are not saved. */
+function leaving(w: World): JSX.Element {
+  const t = texts(), leave = (): void => { w.s.screens = { ...w.s.screens, leaves: false }; w.back() }
+  return (
+    <Sheet title={t.save_changes}>
+      <box style={{ margin: [120, 0, 0, 0] }}>
+        <Choices wide={420}>
+          <Item label={t.keep} press={() => { settings().save(); leave() }} />
+          <Item label={t.dont_save} press={() => { settings().drop(); leave() }} />
+          <Item label={t.back} press={() => { w.back() }} />
+        </Choices>
+      </box>
+    </Sheet>
+  )
+}
 function options(w: World): JSX.Element {
+  if (w.s.screens.leaves) return leaving(w)
   const t = texts(), s = settings().face, { by } = settings(), page = w.s.screens.page, languages = [...w.files.texts.keys()], asks = w.s.screens.asks
   const names: Readonly<Record<string, string>> = { ...t, back: t.backward }
   return (
@@ -170,6 +188,7 @@ function options(w: World): JSX.Element {
         </>}
         {page === "picture" && <>
           <Row label={upscalerName() || t.upscaling}><choice name={upscalerName() || t.upscaling} value={s.upscaling} of={UPSCALINGS} say={v => (v === "auto" ? t.on_its_own : t[v as Exclude<Upscaling, "auto">])} set={v => { s.upscaling = v }} /></Row>
+          {noRoom() !== null && <text style={{ fontSize: 18, color: QUIET, padding: [10, 24] }}>{noRoom()}</text>}
           {upscalerName() !== "" && <Row label={t.frame_generation}><choice name={t.frame_generation} value={s.frame_generation} of={GENERATIONS} say={v => (v === "auto" ? t.on_its_own : t[v as "on" | "off"])} set={v => { s.frame_generation = v }} /></Row>}
           {hasPhotoLook() && <Row label={t.photo_look}><switch name={t.photo_look} on={s.photo_look} set={v => { s.photo_look = v }} /></Row>}
           <Row label={t.detail}><choice name={t.detail} value={s.detail} of={DETAILS} say={v => (v === "auto" ? t.on_its_own : t[v as "high" | "low"])} set={v => { s.detail = v }} /></Row>
@@ -185,7 +204,10 @@ function options(w: World): JSX.Element {
       </list>
       </box>
       <Foot w={w} wide={SETTINGS}>
-        <button press={() => { settings().reset() }} focused={HERE} style={{ height: 48, padding: [0, 14] }}><text style={{ fontSize: 22 }}>{t.reset}</text></button>
+        <box style={{ flexDirection: "row", gap: 14 }}>
+          <button press={() => { settings().reset() }} focused={HERE} style={{ height: 48, padding: [0, 14] }}><text style={{ fontSize: 22 }}>{t.reset}</text></button>
+          <button press={() => { settings().save() }} focused={HERE} style={{ height: 48, padding: [0, 28], borderWidth: 1, borderColor: LINE }}><text style={{ fontSize: 22, opacity: settings().unsaved ? 1 : 0.4 }}>{t.keep}</text></button>
+        </box>
       </Foot>
     </Sheet>
   )

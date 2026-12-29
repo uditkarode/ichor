@@ -901,13 +901,13 @@ declare module "ichor" {
     invert_stick: boolean
     rumble: boolean
     /** How many pixels are drawn before the picture is enlarged to the size of the screen, with DLSS where the graphics card has it: "native" draws all of them, "quality" 1 / 1.5 of the width, "balanced" 58 percent, "performance" half and "ultra_performance" a third. "auto" follows the speed of the computer. */
-    upscaling: "auto" | "native" | "quality" | "balanced" | "performance" | "ultra_performance"
+    upscaling: "auto" | "ultra_performance" | "performance" | "balanced" | "quality" | "native"
     /** Whether DLSS makes up a picture between every two drawn ones, on graphics cards that have it. "auto" does that when the computer draws fewer than 60 a second. */
-    frame_generation: "auto" | "on" | "off"
+    frame_generation: "auto" | "off" | "on"
     /** Whether DLSS 5 changes the picture so that it looks more like a photo, on graphics cards that have it. */
     photo_look: boolean
     /** "low" has small textures and simpler light, for computers that are slow or have little memory. "auto" picks it on graphics cards that have less than 6 GB or share the memory of the computer. Another choice counts from the next start of the game on. */
-    detail: "auto" | "high" | "low"
+    detail: "auto" | "low" | "high"
     full_screen: boolean
     /** How large texts with `subtitles` are, and all screens: 1 is as the game has them. */
     subtitles: number
@@ -1817,7 +1817,7 @@ declare namespace JSX {
     slider: Shared & { readonly value: number; readonly set: (value: number) => void; readonly from?: number | undefined; readonly to?: number | undefined; readonly step?: number | undefined }
     /** Something that is on or off. */
     switch: Shared & { readonly on: boolean; readonly set: (on: boolean) => void }
-    /** One of some values, which the arrows beside it and the keys go through. `say` gives the text for each, by default its name with spaces. */
+    /** One of some values, which the arrows beside it and the keys go through from the first to the last. Dots below it show which one it is, for up to 12 values. `say` gives the text for each, by default its name with spaces. */
     choice: Shared & { readonly value: string; readonly of: readonly string[]; readonly set: (value: string) => void; readonly say?: ((value: string) => string) | undefined }
     /** The same with all of them side by side, for the pages of a screen. */
     tabs: Shared & { readonly value: string; readonly of: readonly string[]; readonly set: (value: string) => void; readonly say?: ((value: string) => string) | undefined }

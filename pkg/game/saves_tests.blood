@@ -36,7 +36,7 @@ test "a saved game goes on as before, with all that was in motion" {
 
 test "the pause screen saves, loads, changes settings and begins anew" {
     provide { std.sys.Host, ichor.script.Js } {
-        let answer = tried_with("tests/it.ts", plays("    bot.wait(0.2)\n    bot.press(\"escape\")\n    const time = world.time\n    bot.wait(0.5)\n    expect(world.time === time && world.menu === \"pause\", \"the world stands still\")\n    expect(bot.reads(\"Resume\"), \"the pause screen shows\")\n    bot.click(\"Settings\")\n    bot.set(\"Music\", 0.3)\n    expect(world.settings.music === 0.3, \"the slider sets the music\")\n    bot.click(\"controls\")\n    bot.set(\"Invert up and down\", true)\n    expect(world.settings.invert_look, \"the switch works\")\n    bot.press(\"escape\")\n    bot.click(\"Save\")\n    bot.click(\"New save\")\n    bot.wait(0.1)\n    expect(world.menu === null && world.saves[0]!.slot === \"save_1\", \"it is saved\")\n    bot.press(\"escape\")\n    bot.click(\"Load\")\n    bot.press(\"escape\")\n    bot.press(\"escape\")\n    expect(world.menu === null, \"escape goes back\")\n    bot.press(\"escape\")\n    bot.click(\"Restart\")\n    bot.wait(0.1)\n    expect(world.time < 0.2, \"it began anew\")\n"))?
+        let answer = tried_with("tests/it.ts", plays("    bot.wait(0.2)\n    bot.press(\"escape\")\n    const time = world.time\n    bot.wait(0.5)\n    expect(world.time === time && world.menu === \"pause\", \"the world stands still\")\n    expect(bot.reads(\"Resume\"), \"the pause screen shows\")\n    bot.click(\"Settings\")\n    bot.set(\"Music\", 0.3)\n    expect(world.settings.music === 0.3, \"the slider sets the music\")\n    bot.click(\"controls\")\n    bot.set(\"Invert up and down\", true)\n    expect(world.settings.invert_look, \"the switch works\")\n    bot.click(\"Save\")\n    bot.set(\"Mouse speed\", 2)\n    bot.press(\"escape\")\n    expect(world.menu === \"settings\" && bot.reads(\"Save changes?\"), \"it asks about changes\")\n    bot.press(\"escape\")\n    expect(bot.reads(\"Mouse speed\") && world.settings.mouse_speed === 2, \"escape goes back to the settings\")\n    bot.press(\"escape\")\n    bot.click(\"Don’t save\")\n    expect(world.menu === \"pause\" && world.settings.mouse_speed === 1 && world.settings.invert_look && world.settings.music === 0.3, \"only what was saved stays\")\n    bot.click(\"Save\")\n    bot.click(\"New save\")\n    bot.wait(0.1)\n    expect(world.menu === null && world.saves[0]!.slot === \"save_1\", \"it is saved\")\n    bot.press(\"escape\")\n    bot.click(\"Load\")\n    bot.press(\"escape\")\n    bot.press(\"escape\")\n    expect(world.menu === null, \"escape goes back\")\n    bot.press(\"escape\")\n    bot.click(\"Restart\")\n    bot.wait(0.1)\n    expect(world.time < 0.2, \"it began anew\")\n"))?
         assert answer.contains("\"ok\":true,\"passed\":1")
     }
 }
@@ -164,5 +164,21 @@ test "settings that do not fit are the usual ones, and the others hold" {
         assert told.contains("\"music\":0.25") && told.contains("\"upscaling\":\"auto\"")
         // What is on the keyboard counts as the key that the rules go by, and that one is free.
         assert told.contains("\"counts\":{") && told.contains("\"x\":\"e\"") && told.contains("\"e\":\"\"")
+    }
+}
+
+test "a graphics card without room for the upscaling gets the one before, or the automatic one" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let all: Vec<(str, str)> = [(f.0.clone(), f.1.clone()) for f in FILES]
+        let folders = write_game(all)?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        folders.user = std.path.join(folders.game, "out/saves")
+        let r = run_in(folders)?
+        defer r.game.close()
+        let _ = r.ask("engine_begin", "{\"seed\":1,\"person\":{\"upscaler\":\"DLSS\",\"settings\":{\"upscaling\":\"native\"},\"saves\":[]}}")?
+        assert (r.stage.news.settings.clone() ?? "").contains("\"upscaling\":\"native\"")
+        let _ = r.ask("engine_no_room", "")?
+        let _ = r.tick(1, "")?
+        assert (r.stage.news.settings.clone() ?? "").contains("\"upscaling\":\"auto\"")
     }
 }

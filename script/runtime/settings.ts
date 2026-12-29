@@ -15,9 +15,12 @@ export interface Settings {
 }
 /** `buttons` has the button of a gamepad for each action that is on one. Rules read and write it with `keys`. */
 interface Kept extends Settings { buttons: Readonly<Record<string, Button>> }
-export const UPSCALINGS = ["auto", "native", "quality", "balanced", "performance", "ultra_performance"] as const
-export const DETAILS = ["auto", "high", "low"] as const
-export const GENERATIONS = ["auto", "on", "off"] as const
+// The settings show these in this order: from automatic to the most.
+export const UPSCALINGS = ["auto", "ultra_performance", "performance", "balanced", "quality", "native"] as const
+export const DETAILS = ["auto", "low", "high"] as const
+export const GENERATIONS = ["auto", "off", "on"] as const
+/** What waits for the save button of the settings. All else can be heard and seen while it is chosen. */
+const ON_SAVE = ["upscaling", "frame_generation", "photo_look", "detail", "full_screen"] as const
 export type Upscaling = (typeof UPSCALINGS)[number]
 const RANGES: Readonly<Record<string, readonly [least: number, most: number]>> = { volume: [0, 1], music: [0, 1], speech: [0, 1], effects: [0, 1], mouse_speed: [0.1, 5], stick_speed: [0.1, 5], subtitles: [0.5, 2], interface_size: [0.7, 1.4] }
 /** What each action of the engine is on. The engine's side goes by these, whatever a player put in their place. */
@@ -42,6 +45,12 @@ class Choices {
   /** Whether the engine is told, which it is only for whoever plays. */
   private readonly tells: boolean
   private changed = false
+  /** While the settings are open, all as it was saved last. */
+  private saved: Kept | null = null
+  /** The upscaling that the engine was told last, and the one before. */
+  private told: readonly [before: string, last: string] = ["auto", "auto"]
+  /** The upscaling that the graphics card can’t do, until another one is chosen. */
+  private lacks: string | null = null
   /** The object that rules and screens get. */
   readonly face: Settings
 
@@ -92,6 +101,7 @@ class Choices {
   private keep(name: keyof Kept, v: unknown): void {
     if (JSON.stringify(this.now[name]) === JSON.stringify(v)) return
     ;(this.now as unknown as Record<string, unknown>)[name] = v
+    if (name === "upscaling") this.lacks = null
     this.names = null
     this.changed = true
   }
@@ -138,11 +148,45 @@ class Choices {
     for (const [action, key] of Object.entries(this.now.keys)) if (usual[action] !== undefined) { if (key !== usual[action]) out[key] = usual[action]; else delete out[key] }
     return out
   }
-  /** Tells the engine when something changed, to apply it and to keep it. */
+  /** Notes whether the settings are open. What was not saved is gone when they close. */
+  follow(open: boolean): void {
+    if (open) { this.saved ??= { ...this.now }; return }
+    if (this.saved === null) return
+    this.drop()
+    this.saved = this.lacks = null
+  }
+  /** Whether something was changed in the settings and not saved. */
+  get unsaved(): boolean { return this.saved !== null && JSON.stringify(this.saved) !== JSON.stringify(this.now) }
+  save(): void {
+    if (!this.unsaved) return
+    this.saved = { ...this.now }
+    this.changed = true
+  }
+  /** Goes back to what was saved. */
+  drop(): void {
+    if (!this.unsaved) return
+    Object.assign(this.now, this.saved)
+    this.names = null
+    this.changed = true
+  }
+  get refused(): string | null { return this.lacks }
+  /** Goes back to the upscaling before, since the graphics card can’t do the one that the engine was told. */
+  refuse(): void {
+    const [before, last] = this.told, to = before === last ? "auto" : before
+    if (this.now.upscaling === last) this.now.upscaling = to
+    if (this.saved?.upscaling === last) this.saved.upscaling = to
+    this.told = [to, to]
+    this.lacks = last
+    this.changed = true
+  }
+  /** Tells the engine when something changed, to apply it, and to keep it once it is saved. */
   tell(always = false): void {
     if (!this.tells || !(this.changed || always)) return
     this.changed = false
-    host.settings({ ...this.now, counts: this.counts() })
+    const { unsaved, saved } = this
+    const all = { ...this.now, ...(unsaved ? Object.fromEntries(ON_SAVE.map(name => [name, saved![name]])) as Pick<Kept, (typeof ON_SAVE)[number]> : {}) }
+    if (all.upscaling !== this.told[1]) this.told = [this.told[1], all.upscaling]
+    host.settings({ ...all, counts: this.counts(), ...(unsaved ? { tries: true } : {}) })
   }
 }
 

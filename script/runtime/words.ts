@@ -7,6 +7,7 @@ const en = {
   frame_generation: "Frame generation", on: "On", off: "Off", photo_look: "DLSS 5 photo look",
   native: "Native", quality: "Quality", balanced: "Balanced", performance: "Performance", ultra_performance: "Ultra performance", on_its_own: "Automatic", press_key: "Press a key", stick_speed: "Look speed", rumble: "Controller vibration", press_button: "Press a button", reset: "Reset everything",
   forward: "Forward", backward: "Back", left: "Left", right: "Right", run: "Run", sneak: "Sneak", jump: "Jump", use: "Use", throw: "Throw", saved: "Saved",
+  keep: "Save", save_changes: "Save changes?", dont_save: "Don’t save", no_room: "Your graphics card can’t run this game with {}.",
 }
 export type Words = Readonly<Record<keyof typeof en, string>>
 const de: Words = {
@@ -17,6 +18,7 @@ const de: Words = {
   frame_generation: "Frame Generation", on: "An", off: "Aus", photo_look: "DLSS 5 Foto-Look",
   native: "Nativ", quality: "Qualität", balanced: "Ausgewogen", performance: "Leistung", ultra_performance: "Ultra-Leistung", on_its_own: "Automatisch", press_key: "Taste drücken", stick_speed: "Geschwindigkeit der Kamera", rumble: "Vibration", press_button: "Knopf drücken", reset: "Alles zurücksetzen",
   forward: "Vorwärts", backward: "Rückwärts", left: "Links", right: "Rechts", run: "Rennen", sneak: "Schleichen", jump: "Springen", use: "Benutzen", throw: "Werfen", saved: "Gespeichert",
+  keep: "Speichern", save_changes: "Änderungen speichern?", dont_save: "Nicht speichern", no_room: "Deine Grafikkarte schafft dieses Spiel nicht mit {}.",
 }
 const fr: Words = {
   paused: "Pause", resume: "Reprendre", save: "Sauvegarder", load: "Charger", settings: "Options", restart: "Recommencer", quit: "Quitter", back: "Retour", new_save: "Nouvelle sauvegarde", no_saves: "Il n’y a pas encore de sauvegarde.",
@@ -26,6 +28,7 @@ const fr: Words = {
   frame_generation: "Génération d’images", on: "Activée", off: "Désactivée", photo_look: "Rendu photo DLSS 5",
   native: "Natif", quality: "Qualité", balanced: "Équilibré", performance: "Performances", ultra_performance: "Ultra performances", on_its_own: "Automatique", press_key: "Appuyez sur une touche", stick_speed: "Vitesse de la caméra", rumble: "Vibrations", press_button: "Appuyez sur un bouton", reset: "Tout réinitialiser",
   forward: "Avancer", backward: "Reculer", left: "Gauche", right: "Droite", run: "Courir", sneak: "Se faufiler", jump: "Sauter", use: "Utiliser", throw: "Lancer", saved: "Sauvegardé",
+  keep: "Enregistrer", save_changes: "Enregistrer les changements ?", dont_save: "Ne pas enregistrer", no_room: "Votre carte graphique ne peut pas lancer ce jeu en {}.",
 }
 const es: Words = {
   paused: "Pausa", resume: "Continuar", save: "Guardar", load: "Cargar", settings: "Ajustes", restart: "Reiniciar", quit: "Salir", back: "Atrás", new_save: "Nueva partida guardada", no_saves: "Aún no hay partidas guardadas.",
@@ -35,6 +38,7 @@ const es: Words = {
   frame_generation: "Generación de fotogramas", on: "Activada", off: "Desactivada", photo_look: "Aspecto de foto DLSS 5",
   native: "Nativo", quality: "Calidad", balanced: "Equilibrado", performance: "Rendimiento", ultra_performance: "Ultrarrendimiento", on_its_own: "Automática", press_key: "Pulsa una tecla", stick_speed: "Velocidad de la cámara", rumble: "Vibración", press_button: "Pulsa un botón", reset: "Restablecer todo",
   forward: "Adelante", backward: "Atrás", left: "Izquierda", right: "Derecha", run: "Correr", sneak: "Agacharse", jump: "Saltar", use: "Usar", throw: "Lanzar", saved: "Guardado",
+  keep: "Guardar", save_changes: "¿Guardar los cambios?", dont_save: "No guardar", no_room: "Tu tarjeta gráfica no puede con este juego en {}.",
 }
 const ja: Words = {
   paused: "一時停止", resume: "再開", save: "セーブ", load: "ロード", settings: "設定", restart: "最初から", quit: "終了", back: "戻る", new_save: "新しいセーブ", no_saves: "セーブデータはまだありません。",
@@ -44,6 +48,7 @@ const ja: Words = {
   frame_generation: "フレーム生成", on: "オン", off: "オフ", photo_look: "DLSS 5 写真のような画質",
   native: "ネイティブ", quality: "クオリティ", balanced: "バランス", performance: "パフォーマンス", ultra_performance: "ウルトラパフォーマンス", on_its_own: "自動", press_key: "キーを押す", stick_speed: "視点の速さ", rumble: "振動", press_button: "ボタンを押す", reset: "すべて元に戻す",
   forward: "前へ", backward: "後ろへ", left: "左へ", right: "右へ", run: "走る", sneak: "しゃがむ", jump: "ジャンプ", use: "使う", throw: "投げる", saved: "セーブしました",
+  keep: "保存", save_changes: "変更を保存しますか？", dont_save: "保存しない", no_room: "このグラフィックカードでは{}は使えません。",
 }
 const ALL: Readonly<Record<string, Words>> = { en, de, fr, es, ja }
 export const wordsIn = (language: string): Words => ALL[language] ?? en

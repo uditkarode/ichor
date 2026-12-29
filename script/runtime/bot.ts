@@ -58,6 +58,7 @@ export function moment(w: World, screens: Screens, i: Input): boolean {
   const { word, quit } = w.wants
   if (word !== null) { screens.note(word); w.wants.word = null }
   if (quit) { host.quit(); w.wants.quit = false }
+  settings().follow(w.s.screens.menu === "settings" && !w.files.screens.has("settings"))
   settings().tell()
   screens.update(w)
   return again

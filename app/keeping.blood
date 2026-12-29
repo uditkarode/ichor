@@ -51,10 +51,11 @@ priv fn settings_of(f: ichor.game.Folders) -> str needs { std.sys.Fs } {
 priv fn scale_of(choice: str) -> Option<f32> {
     match choice { "native" => .Some(1.0f32), "quality" => .Some(1.5), "balanced" => .Some(1.7241), "performance" => .Some(2.0), "ultra_performance" => .Some(3.0), _ => .None }
 }
-/// What someone chose of these, for a game that opens.
-fn wanted_scale(f: ichor.game.Folders) -> Option<f32> needs { std.sys.Fs } {
-    let .Some(v) = (try std.json.Value.parse(settings_of(f))).ok() else { return .None }
-    scale_of(text_in(v, "upscaling"))
+/// The scale that a game opens with, for someone who chose one of these or none: `usual`, or a coarser one. A finer one comes with the
+/// first frame, when the engine can go back to the usual one if the graphics card has no room for it.
+fn opening_scale(f: ichor.game.Folders, usual: f32) -> f32 needs { std.sys.Fs } {
+    let .Some(v) = (try std.json.Value.parse(settings_of(f))).ok() else { return usual }
+    std.f32.max(scale_of(text_in(v, "upscaling")) ?? usual, usual)
 }
 
 /// The longest side of a picture on a surface, with little detail.
@@ -105,9 +106,10 @@ fn Keeping.hear(mut k: Keeping, n: ichor.game.News) {
 }
 
 /// Does what whoever plays asked for since the last frame.
-fn Session.heed_player(mut s: Session) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError } {
+fn Session.heed_player(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     if s.plays[0].keeping.quits { s.quit = true }
     try {
+        if std.mem.replace(mut s.no_room, false) { let _ = s.ask_play("engine_no_room", "")? }
         if std.mem.replace(mut s.plays[0].keeping.fresh, .None) is .Some(text) { s.take_settings(text)? }
         if std.mem.replace(mut s.plays[0].keeping.small, .None) is .Some(slots) { s.show_small(slots)? }
         if std.mem.replace(mut s.plays[0].keeping.snapshot, .None) is .Some(slot) {
@@ -139,7 +141,7 @@ priv fn Session.show_small(mut s: Session, slots: Vec<str>) needs { ichor.gpu.Gp
     s.plays[0].keeping.pictured = now
 }
 
-/// Applies the settings, and writes them into the file.
+/// Applies the settings, and writes them into the file once they are saved. Those that someone only tries have the field `tries`.
 priv fn Session.take_settings(mut s: Session, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let .Some(v) = (try std.json.Value.parse(text)).ok() else { return }
     let speed = share_in(v, "mouse_speed")
@@ -179,7 +181,7 @@ priv fn Session.take_settings(mut s: Session, text: str) needs { std.sys.Fs } fa
         k.filled = full
         k.fills = .Some(full)
     }
-    if text != k.settings {
+    if text != k.settings && !yes_in(v, "tries") {
         k.settings = text.clone()
         let user = s.plays[0].folders.user.clone()
         std.sys.Fs.make_dir_all(user)?

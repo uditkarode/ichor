@@ -65,7 +65,11 @@ const all = ((): JSX.Element => (
   d.does({ click: at("on") }, { click: at("size") })
   equal("a switch and a choice", [d.state.on, d.state.size], [true, "middle"])
   d.does({ go: "left" }, { go: "left" })
-  equal("a choice goes round", d.state.size, "large")
+  equal("the arrows of a choice end at its first value", d.state.size, "small")
+  d.does({ go: "right" }, { go: "right" }, { go: "right" })
+  equal("and at its last one", d.state.size, "large")
+  d.does({ go: "enter" })
+  equal("the enter key goes round", d.state.size, "small")
 }
 {
   const d = desk()

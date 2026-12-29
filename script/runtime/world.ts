@@ -216,8 +216,10 @@ export interface ScreensState extends UiHeld {
   page: string
   /** The action that the next key is for. */
   asks: string | null
+  /** Whether the settings ask what to do with changes that are not saved. */
+  leaves: boolean
 }
-export const NO_SCREENS: ScreensState = { focus: null, scroll: {}, paused: false, menu: null, within: false, page: "sound", asks: null }
+export const NO_SCREENS: ScreensState = { focus: null, scroll: {}, paused: false, menu: null, within: false, page: "sound", asks: null, leaves: false }
 /** The shared state and the things of the player as they were on the way in, and the spot that they come in at. */
 export interface Arrival { shared: Record<string, Data>; items: ThingState[]; at: string | null }
 
@@ -1438,11 +1440,13 @@ export class World {
 
   // --- Saved games and the pause screen
 
-  openMenu(which: Menu): void { const { screens } = this.s; this.s.screens = { ...screens, menu: which, within: screens.menu !== null, asks: null, focus: null, scroll: {} } }
-  closeMenu(): void { this.s.screens = { ...this.s.screens, menu: null, within: false, asks: null, focus: null, scroll: {} } }
+  openMenu(which: Menu): void { const { screens } = this.s; this.s.screens = { ...screens, menu: which, within: screens.menu !== null, asks: null, leaves: false, focus: null, scroll: {} } }
+  closeMenu(): void { this.s.screens = { ...this.s.screens, menu: null, within: false, asks: null, leaves: false, focus: null, scroll: {} } }
   /** From a part of the pause screen to its first one, or back to the game. */
   back(): void {
-    if (!this.s.screens.within) return this.closeMenu()
+    const { screens } = this.s
+    if (screens.leaves || (screens.menu === "settings" && settings().unsaved)) { this.s.screens = { ...screens, leaves: !screens.leaves, focus: null, scroll: {} }; return }
+    if (!screens.within) return this.closeMenu()
     this.openMenu("pause")
     this.s.screens = { ...this.s.screens, within: false }
   }

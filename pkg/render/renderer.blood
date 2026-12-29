@@ -958,26 +958,28 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
 
 /// Makes the buffers with something for each traced pixel again, for `n` of those.
 priv fn Store.make_room(mut s: Store, dev: ichor.gpu.Device, steady: bool, n: u64) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    s.pixels = remade(dev, s.pixels, n * PIXEL_BYTES)?
-    for i in 0..2 { s.surfaces[i] = remade(dev, s.surfaces[i], n * PIXEL_BYTES)? }
-    s.paths[0] = remade(dev, s.paths[0], n * PATH_BYTES)?
+    remake(dev, mut s.pixels, n * PIXEL_BYTES)?
+    for i in 0..2 { remake(dev, mut s.surfaces[i], n * PIXEL_BYTES)? }
+    remake(dev, mut s.paths[0], n * PATH_BYTES)?
     if !steady {
-        s.paths[1] = remade(dev, s.paths[1], n * PATH_BYTES)?
-        s.pending = remade(dev, s.pending, n * PENDING_BYTES)?
-        s.past = remade(dev, s.past, n * 4)?
+        remake(dev, mut s.paths[1], n * PATH_BYTES)?
+        remake(dev, mut s.pending, n * PENDING_BYTES)?
+        remake(dev, mut s.past, n * 4)?
     }
-    s.paths_shared = remade(dev, s.paths_shared, n * PATH_BYTES)?
-    s.shifts = remade(dev, s.shifts, n * (PAIRS + 1) * SHIFT_BYTES)?
-    s.through = remade(dev, s.through, n * 4)?
-    s.entries = remade(dev, s.entries, n * 20)?
-    s.listed = remade(dev, s.listed, n * (LISTS + 1) * 4)?
-    s.seen = remade(dev, s.seen, n * SEEN_BYTES)?
-    s.met = remade(dev, s.met, n * PENDING_BYTES)?
-    s.panes = remade(dev, s.panes, n * 2 * PANE_BYTES)?
+    remake(dev, mut s.paths_shared, n * PATH_BYTES)?
+    remake(dev, mut s.shifts, n * (PAIRS + 1) * SHIFT_BYTES)?
+    remake(dev, mut s.through, n * 4)?
+    remake(dev, mut s.entries, n * 20)?
+    remake(dev, mut s.listed, n * (LISTS + 1) * 4)?
+    remake(dev, mut s.seen, n * SEEN_BYTES)?
+    remake(dev, mut s.met, n * PENDING_BYTES)?
+    remake(dev, mut s.panes, n * 2 * PANE_BYTES)?
 }
-priv fn remade(dev: ichor.gpu.Device, b: ichor.gpu.Buffer, bytes: u64) -> ichor.gpu.Buffer needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+/// The old one goes first, since there is seldom room for both. Without room for the new one there is none, and another call can follow.
+priv fn remake(dev: ichor.gpu.Device, mut b: ichor.gpu.Buffer, bytes: u64) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     ichor.gpu.Gpu.free_buffer(dev, b)
-    ichor.gpu.Gpu.new_buffer(dev, bytes, .Private)?
+    b = ichor.gpu.Buffer {}
+    b = ichor.gpu.Gpu.new_buffer(dev, bytes, .Private)?
 }
 
 /// Makes the pictures of the traced size again at another size. The buffers stay, so `make_room` comes first for a larger one.
@@ -1692,6 +1694,25 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
 
 /// How many of the denoisers for other traced sizes stay, since a budget goes back and forth between sizes.
 priv const SIZES_KEPT: u64 = 1
+/// Bytes that a traced pixel takes in all buffers and pictures, as measured with steady light and DLSS.
+priv const TRACED_BYTES: u64 = 560
+/// This share of the memory stays free with a finer trace than usual, for what a game makes later, such as made-up pictures: one part of so many.
+priv const LEFT_FREE: u64 = 10
+
+/// Whether a finer trace fits on the graphics card. A card that is full puts buffers into the memory of the computer, where a frame takes
+/// many times as long, or stops working. Where the system does not tell what is in use, only trying shows it.
+priv fn has_room(memory: ichor.gpu.MemoryUse, now: (u32, u32), next: (u32, u32)) -> bool {
+    let (had, wants) = (now.0.to_u64() * now.1.to_u64(), next.0.to_u64() * next.1.to_u64())
+    memory.most == 0 || wants <= had || memory.used + (wants - had) * TRACED_BYTES <= memory.most - memory.most / LEFT_FREE
+}
+
+test "a finer trace needs room on the graphics card" {
+    let of: fn(u64, u64) -> ichor.gpu.MemoryUse = { used, most => ichor.gpu.MemoryUse { used: used * 1048576, most: most * 1048576 } }
+    // A large game in 4K on a card with 12 GB, from half of the width to two thirds and to all of it, and a small game.
+    assert has_room(of(7948, 10100), (1920, 1080), (2560, 1440)) && !has_room(of(7284, 10100), (1920, 1080), (3840, 2160))
+    assert has_room(of(4000, 10100), (1920, 1080), (3840, 2160))
+    assert has_room(of(9900, 10100), (2560, 1440), (1920, 1080)) && has_room(of(0, 0), (1920, 1080), (3840, 2160))
+}
 
 /// Makes the first change to each of these scales quick. For MetalFX the system compiles the denoiser of a size once, which takes
 /// a second or two, and keeps it.
@@ -1706,55 +1727,71 @@ pub fn Renderer.warm_up(r: Renderer, scales: [f32]) needs { ichor.gpu.Gpu } fail
 }
 
 /// Traces frames of another size from now on, between all of the picture and a third of it. The light cache stays, while
-/// the history of each pixel and that of the denoiser begin anew. Returns false when the graphics card has no room for that size, and then
+/// the history of each pixel and that of the denoiser begin anew. Returns why when the graphics card has no room for that size, and then
 /// the one before stays.
-pub fn Renderer.resize(mut r: Renderer, upscale: f32) -> bool needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+pub fn Renderer.resize(mut r: Renderer, upscale: f32) -> Option<str> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let was = r.settings.upscale
     let scale = std.f32.clamp(upscale, 1.0, COARSEST)
-    let (width, height) = traced_size(r.settings.width, r.settings.height, scale)
-    if width == r.input_width && height == r.input_height { return true }
+    let size = traced_size(r.settings.width, r.settings.height, scale)
+    if size == (r.input_width, r.input_height) { return .None }
+    // On an RTX 5070 in 4K, the graphics driver hung in the program that runs DLSS 5 when the trace was finer than usual.
+    if scale < r.usual && r.painter.raw != 0 { return .Some("a finer trace than usual does not work beside DLSS 5") }
+    if scale < r.usual && !has_room(ichor.gpu.Gpu.memory(r.dev), (r.input_width, r.input_height), size) { return .Some("a trace of ${size.0}x${size.1} takes more graphics memory than there is") }
     r.land(0)?
     r.sizes.push(((r.input_width, r.input_height), r.denoiser, r.cleaner))
-    let finest = std.f32.min(scale, r.usual)
-    // A trace that is finer than usual takes most of the memory that there is, so that is given back behind it.
-    let keeps: u64 = if finest < r.usual { 0 } else { SIZES_KEPT }
-    for i in 0..r.sizes.len() { if r.sizes[i].0 != (width, height) && r.sizes.len() - i > keeps {
+    // It is made for the old size, and its memory can go to the new one.
+    ichor.gpu.Gpu.free_interpolator(r.interpolator)
+    r.interpolator = ichor.gpu.Interpolator {}
+    r.made_for = .None
+    r.no_between = .None
+    try {
+        // A trace that is finer than usual takes most of the memory that there is, so no other denoiser stays beside it.
+        r.trace_at(scale, if scale < r.usual { 0 } else { SIZES_KEPT })?
+        .None
+    } catch {
+        ichor.gpu.GpuError { what, lost, found } => {
+            if lost { fail ichor.gpu.GpuError { what, lost, found } }
+            r.trace_at(was, 0)?
+            .Some(what)
+        }
+    }
+}
+
+/// Makes all that depends on the traced size, and takes the denoiser out of `sizes` when one for that size is there. `keeps` others stay.
+/// When it fails for lack of memory, it can be called again with another size.
+priv fn Renderer.trace_at(mut r: Renderer, scale: f32, keeps: u64) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let size = traced_size(r.settings.width, r.settings.height, scale)
+    let (width, height) = size
+    for i in 0..r.sizes.len() { if r.sizes[i].0 != size && r.sizes.len() - i > keeps {
         ichor.gpu.Gpu.free_denoiser(r.sizes[i].1)
         ichor.gpu.Gpu.free_cleaner(r.dev, r.sizes[i].2)
         r.sizes[i].0 = (0, 0)
     } }
     r.sizes.retain({ s => s.0.0 != 0 })
+    let finest = std.f32.min(scale, r.usual)
     if finest != r.finest {
         let (most_width, most_height) = traced_size(r.settings.width, r.settings.height, finest)
+        // Until all of it is there, no size has its room.
+        r.finest = 0.0
         r.store.make_room(r.dev, r.settings.steady, most_width.to_u64() * most_height.to_u64())?
         r.finest = finest
     }
-    let old: Option<(ichor.gpu.Denoiser, ichor.gpu.Cleaner)> = .None
-    for s in r.sizes { if s.0 == (width, height) { old = .Some((s.1, s.2)) } }
-    let was = (r.input_width, r.input_height)
-    let (denoiser, cleaner) = match old {
-        .Some(d) => d
-        .None => try { (new_denoiser(r.dev, r.settings, width, height)?, new_cleaner(r.dev, r.settings, width, height)?) } catch {
-            ichor.gpu.GpuError { what } => {
-                if !r.sizes.any(|s| s.0 == was) { fail ichor.gpu.GpuError { what } }
-                r.sizes.retain({ s => s.0 != was })
-                return false
-            }
-        }
+    if !r.sizes.any(|s| s.0 == size) {
+        let denoiser = new_denoiser(r.dev, r.settings, width, height)?
+        r.sizes.push((size, denoiser, ichor.gpu.Cleaner {}))
+        r.sizes[r.sizes.len() - 1].2 = new_cleaner(r.dev, r.settings, width, height)?
     }
-    r.denoiser = denoiser
-    r.cleaner = cleaner
-    r.store.cleaned = r.cleaner.light
-    r.sizes.retain({ s => s.0 != (width, height) })
-    ichor.gpu.Gpu.free_interpolator(r.interpolator)
-    r.interpolator = ichor.gpu.Interpolator {}
-    r.made_for = .None
-    r.no_between = .None
     r.store.resize(r.dev, r.settings.own_denoiser, width, height)?
+    for s in r.sizes { if s.0 == size {
+        r.denoiser = s.1
+        r.cleaner = s.2
+    } }
+    r.sizes.retain({ s => s.0 != size })
+    r.store.cleaned = r.cleaner.light
     r.settings.upscale = scale
     r.input_width = width
     r.input_height = height
     r.resized = true
-    true
 }
 
 /// Makes what it takes to make up `count` pictures between two drawn ones, unless it is there. Returns why that does not

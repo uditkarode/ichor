@@ -8,6 +8,10 @@ export default screen({
     const white = opened < 0 ? 0 : Math.min(1, (world.time - opened) / 2.6)
     return (
       <box style={{ position: "absolute", left: 0, top: 0, width: "100%", height: "100%" }}>
+        {/* The camera focuses on what is here. */}
+        <box style={{ position: "absolute", left: 0, top: 0, width: "100%", height: "100%", justifyContent: "center", alignItems: "center" }}>
+          <box style={{ width: 6, height: 6, borderRadius: 3, borderWidth: 1, borderColor: "#00000080", backgroundColor: "#ffffffc0" }} />
+        </box>
         {world.time < 9 ? (
           <box style={{ position: "absolute", left: 0, bottom: 90, width: "100%", alignItems: "center" }}>
             <box style={{ alignItems: "center", gap: 8, padding: [14, 34], backgroundColor: "#00000080" }}>

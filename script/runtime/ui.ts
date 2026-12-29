@@ -262,6 +262,8 @@ const USUAL: { readonly [tag: string]: JSX.Style } = {
   input: { width: 320, flexDirection: "row", alignItems: "center", padding: [8, 12], borderWidth: 2, borderRadius: 4 },
   slot: { width: 72, height: 72, justifyContent: "center", alignItems: "center", borderRadius: 6, backgroundColor: "#ffffff1c" },
 }
+/** A choice of more than this has no dots that show which one it is at. */
+const MOST_DOTS = 12
 /** What stands on what is switched on, and what a control is made of. */
 const DARK: Color = "#14171c"
 function parts_of(tag: Tag, p: Props, look: Look, has_focus: boolean, caret: number | null): JSX.Child {
@@ -278,7 +280,11 @@ function parts_of(tag: Tag, p: Props, look: Look, has_focus: boolean, caret: num
       const on = p["on"] === true
       return box({ width: 18, height: 18, borderRadius: 9, position: "relative", left: on ? 26 : 0, backgroundColor: on ? DARK : color, transition: 0.12 })
     }
-    case "choice": return [jsx("text", { style: { opacity: 0.7 }, children: "\u2039" }), jsx("text", { children: said(p, p["value"]) }), jsx("text", { style: { opacity: 0.7 }, children: "\u203a" })]
+    case "choice": {
+      const of = p["of"] as readonly unknown[], at = of.indexOf(p["value"]), arrow = (text: string, ends: boolean): JSX.Element => jsx("text", { style: { width: 12, flexShrink: 0, textAlign: "center", opacity: 0.7 }, children: ends ? "\u00a0" : text })
+      const dots = of.length > 1 && of.length <= MOST_DOTS && box({ flexDirection: "row", gap: 6 }, ...of.map((_, i) => box({ width: 6, height: 6, borderRadius: 3, backgroundColor: color, opacity: i === at ? 1 : 0.3 })))
+      return [arrow("\u2039", at === 0), box({ alignItems: "center", gap: 4 }, jsx("text", { children: said(p, p["value"]) }), dots), arrow("\u203a", at === of.length - 1)]
+    }
     case "input": {
       const text = [...p["value"] as string], at = Math.min(caret ?? text.length, text.length), whole = (t: string[]): string => t.join("").replace(/ /g, "\u00a0")
       const line = has_focus ? box({ width: 2, height: look.size * 1.2, margin: [0, -1], backgroundColor: color }) : null
@@ -1330,7 +1336,7 @@ export function press(laid: Laid, act: Act): Pressed {
     }
     const way = act.go === "left" ? -1 : act.go === "right" ? 1 : 0
     if (now && way && c?.is === "slider") return does(now, () => c.set(stepped(c, c.value + way * (c.step || (c.to - c.from) / 20))))
-    if (now && way && c?.is === "choice") return does(now, () => c.set(c.of[(c.of.indexOf(c.value) + way + c.of.length) % c.of.length]))
+    if (now && way && c?.is === "choice") { const at = c.of.indexOf(c.value) + way; return at in c.of ? does(now, () => c.set(c.of[at])) : none() }
     const { caret: ___, hover: ____, ...moved } = held
     const next = step(all, now, act.go)
     return none(next ? { ...moved, ...focused(held, next) } : held)
@@ -1355,7 +1361,7 @@ export function press(laid: Laid, act: Act): Pressed {
     case "button": return does(b, k.press, h, b)
     case "switch": return does(b, () => k.set(!k.on), h)
     case "slider": return does(b, () => k.set(slid(b, k, x)), { ...h, grab: b.path })
-    case "choice": { const way = x < b.x + b.width / 3 ? -1 : 1; return does(b, () => k.set(k.of[(k.of.indexOf(k.value) + way + k.of.length) % k.of.length]), h) }
+    case "choice": { const at = k.of.indexOf(k.value) + (x < b.x + b.width / 3 ? -1 : 1); return at in k.of ? does(b, () => k.set(k.of[at]), h) : none(h) }
     case "slot": return none({ ...h, grab: b.path })
     case "input": return none({ ...h, caret: null })
   }
