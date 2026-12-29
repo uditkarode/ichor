@@ -16,8 +16,10 @@
 #include <OpenImageDenoise/oidn.h>
 
 #ifdef _WIN32
+#include <windows.h>
 #define SHOWN extern "C" __declspec(dllexport)
 #else
+#include <unistd.h>
 #define SHOWN extern "C" __attribute__((visibility("default")))
 #endif
 
@@ -110,6 +112,23 @@ static void add_filter(Cleaner *c, int from, int to, int out) {
     c->filters.push_back(f);
 }
 
+// A Win32 handle stays ours even on success. An imported file
+// descriptor belongs to OIDN, but only if the import succeeded.
+SHOWN void ichor_oidn_discard(uint64_t file) {
+#ifdef _WIN32
+    CloseHandle((HANDLE)file);
+#else
+    close((int)file);
+#endif
+}
+
+static void after_import(uint64_t file, bool imported) {
+#ifndef _WIN32
+    if (imported) return;
+#endif
+    ichor_oidn_discard(file);
+}
+
 // Null when it does not work, and then `why` says why.
 SHOWN Cleaner *ichor_oidn_new(const Desc *d, char *why, unsigned room) {
     Cleaner *c = new Cleaner;
@@ -123,6 +142,7 @@ SHOWN Cleaner *ichor_oidn_new(const Desc *d, char *why, unsigned room) {
         c->memory = oidnNewSharedBufferFromFD(c->device, OIDN_EXTERNAL_MEMORY_TYPE_FLAG_OPAQUE_FD, (int)d->file, d->bytes);
 #endif
     }
+    after_import(d->file, c->memory != nullptr);
     if (c->memory) {
         if (d->fine) {
             add_filter(c, 1, 1, 1);
@@ -132,7 +152,8 @@ SHOWN Cleaner *ichor_oidn_new(const Desc *d, char *why, unsigned room) {
     }
     const char *trouble = "it finds no such graphics card";
     if (oidnGetDeviceError(c->device, &trouble) != OIDN_ERROR_NONE || c->filters.empty()) {
-        snprintf(why, room, "%s", trouble);
+        ichor_oidn_discard(d->turns_file);
+        snprintf(why, room, "%s", trouble ? trouble : "could not create the filters");
         ichor_oidn_free(c);
         return nullptr;
     }
@@ -141,7 +162,11 @@ SHOWN Cleaner *ichor_oidn_new(const Desc *d, char *why, unsigned room) {
 #else
     c->turns = oidnNewSharedSemaphoreFromFD(c->device, OIDN_EXTERNAL_SEMAPHORE_TYPE_FLAG_TIMELINE_SEMAPHORE_FD, (int)d->turns_file);
 #endif
-    if (oidnGetDeviceError(c->device, &trouble) != OIDN_ERROR_NONE) c->turns = nullptr;
+    after_import(d->turns_file, c->turns != nullptr);
+    if (oidnGetDeviceError(c->device, &trouble) != OIDN_ERROR_NONE && c->turns) {
+        oidnReleaseSemaphore(c->turns);
+        c->turns = nullptr;
+    }
     if (!c->turns) c->thread = std::thread(follow, c);
     return c;
 }
