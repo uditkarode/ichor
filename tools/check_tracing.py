@@ -14,6 +14,7 @@ checks. Use --case to check other scenes, --clear to start without fog and
 Use --case indices with --memory for mixed 16-bit and 32-bit mesh indices.
 Use --case ground to sample the ground distance map around walls and posts.
 Use --case textures with Pillow for odd and single-row mips and BC7 packing.
+Use --case cutouts with Pillow for masked and blended triangles in front of mirrors.
 Use --case wind with Pillow for moving leaves, cloth and a breathing body.
 After tools/people.py, use --case figures to test changing poses and levels
 of detail or --case portrait for close views of skin and hair in changing light.
@@ -138,6 +139,19 @@ def scene(folder, case):
             else:
                 field = "metallicRoughnessTexture" if i == 3 else "baseColorTexture"
                 materials[i]["pbrMetallicRoughness"][field] = dict(index=i)
+    if case == "cutouts":
+        from PIL import Image
+
+        pattern = Image.new("RGBA", (64, 64))
+        pattern.putdata([(100 + x * 2, 180, 215 - y * 2, (0, 96, 255, 255)[(x // 8 + y // 8) % 4])
+                         for y in range(64) for x in range(64)])
+        pattern.save(folder / "pattern.png")
+        uv = add([(0, 0), (1, 0), (1, 1), (0, 1)] * 6, "ff", "VEC2")
+        for x, mode in [(-.68, "MASK"), (.68, "BLEND")]:
+            box((x, 1.45, 1.1), (1.14, 1.6, .02), (1, 1, 1))
+            materials[-1]["alphaMode"] = mode
+            materials[-1]["pbrMetallicRoughness"]["baseColorTexture"] = dict(index=0)
+            meshes[-1]["primitives"][0]["attributes"]["TEXCOORD_0"] = uv
     if case == "indices":
         # Three odd-length ranges. Truncating the wide index to 16 bits would
         # collapse the middle triangle. One index fits the short format exactly.
@@ -191,7 +205,7 @@ def scene(folder, case):
     model = dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=list(range(len(nodes))))],
                  meshes=meshes, nodes=nodes, materials=materials, buffers=[dict(uri="scene.bin", byteLength=len(data))],
                  bufferViews=views, accessors=accessors)
-    if case == "wind":
+    if case in ("wind", "cutouts"):
         model.update(images=[dict(uri="pattern.png")], textures=[dict(source=0)])
     if case == "textures":
         model.update(images=[dict(uri=f"texture-{i}.png") for i in range(len(pictures))],
@@ -400,6 +414,9 @@ def render(folder, mode, denoiser, args, run_number):
         if not counts.get("see"):
             raise RuntimeError(f"No primary rays reported in {out}")
         print(f"{label} on {stats['card']} with {stats['lamps']} lamps, {sum(counts.values())} rays per frame", counts)
+        if args.case == "cutouts":
+            tested = sum(step.get("holes_looked_at", 0) for step in stats["steps"])
+            print(f"{label} tested {tested:,} masked or blended triangles")
     return shots
 
 
@@ -424,7 +441,7 @@ def main():
                         help="limits per reference image for changed pixels and channel difference (requires Pillow)")
     drivers = sorted(Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json"))
     parser.add_argument("--driver", type=Path, default=drivers[0] if drivers else None)
-    parser.add_argument("--case", choices=["room", "ground", "textures", "glass", "coat", "fabric", "wind", *PEOPLE, "indices", "unlit", "lamps", "many", "vessels"], default="room")
+    parser.add_argument("--case", choices=["room", "ground", "textures", "cutouts", "glass", "coat", "fabric", "wind", *PEOPLE, "indices", "unlit", "lamps", "many", "vessels"], default="room")
     parser.add_argument("--mode", choices=["steady", "paths"], help="only run one lighting mode")
     parser.add_argument("--size", default="160x96", help="output and initial trace size (WIDTHxHEIGHT)")
     parser.add_argument("--denoiser", choices=["own", "learned", "both", "dlss", "oidn"], default="own")
@@ -457,11 +474,11 @@ def main():
     if args.tolerance:
         if not args.compare or args.tolerance[0] < 0 or not 0 <= args.tolerance[1] <= 255:
             parser.error("--tolerance needs --compare, a nonnegative pixel limit and a channel limit in 0..255")
-    if args.tolerance or args.case == "wind":
+    if args.tolerance or args.case in ("wind", "textures", "cutouts"):
         try:
             import PIL
         except ImportError:
-            parser.error("install Pillow or use uv run --with pillow for --case wind or --tolerance")
+            parser.error("install Pillow or use uv run --with pillow for this case or --tolerance")
     folder = args.out.resolve()
     folder.mkdir(parents=True)
     if args.memory:
