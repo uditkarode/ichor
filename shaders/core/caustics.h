@@ -40,6 +40,7 @@ uint vessel_at(FRAME, float3 p) {
 }
 
 bool near_vessel(FRAME, float3 p) {
+    if ((CAMERA_OMITS & OMIT_SOLID) != 0u) return false;
     for (uint i = 0u; i < F.vessel_count; i++) {
         float3 d = p - float3(F.vessels[i].at);
         if (F.vessels[i].radius > 0.0f && dot(d, d) < 0.5f) return true;

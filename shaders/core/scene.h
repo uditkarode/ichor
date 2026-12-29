@@ -280,7 +280,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     if (m.base_texture != NO_TEXTURE && (m.flags & MATERIAL_LAND) == 0u) base *= texture_rgb(F, m.base_texture, at);
     if (m.specular_texture != NO_TEXTURE) {
         float4 x = texture_rgba(F, m.specular_texture, at);
-        if ((m.flags & MATERIAL_PERSON) != 0u) {
+        if ((CAMERA_OMITS & OMIT_SKIN) == 0u && (m.flags & MATERIAL_PERSON) != 0u) {
             skin = x.g;
             rough = person_roughness(m, x.r, skin);
             wet = skin * is_wet(x.r);
@@ -310,7 +310,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     if ((m.flags & MATERIAL_PAINT) != 0u) { rough = gloss_paint(rough); s.f0 = max(s.f0, float3(0.04f)); }
 
     LandLook land;
-    bool ground = (m.flags & MATERIAL_LAND) != 0u, layered = ground && m.strand_texture != NO_TEXTURE;
+    bool ground = (CAMERA_OMITS & OMIT_LAND) == 0u && (m.flags & MATERIAL_LAND) != 0u, layered = ground && m.strand_texture != NO_TEXTURE;
     if (layered) {
         land = land_look(F, m.strand_texture, s.p, dot(n, s.ng) < 0.0f ? -n : n, fp.width, fp.dx, fp.dy, m.depth > 0.5f);
         base = land.color;
@@ -367,7 +367,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         n = normalize(n + fine_slope(F, h.instance, v, h.bary, e1, e2, s.wide, seen));
         rough = sqrt(sqrt(sq(sq(rough)) + sq(PORE_SLOPE * 0.1f) * (1.0f - pores_seen(s.wide)) + sq(CREASE_SLOPE * 0.4f) * (1.0f - seen)));
     }
-    s.coat = m.coat;
+    s.coat = (CAMERA_OMITS & OMIT_COAT) == 0u ? m.coat : 0.0f;
     s.coat_roughness = m.coat_roughness;
     if (s.coat > 0.0f) {
         // Paint has no surface of its own below varnish of the same density, but flakes of metal still shine.
@@ -436,7 +436,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     }
     s.depth = m.depth;
     s.tint = base;
-    if ((m.flags & MATERIAL_WATER) != 0u) {
+    if ((CAMERA_OMITS & OMIT_WATER) == 0u && (m.flags & MATERIAL_WATER) != 0u) {
         // `depth` becomes the share of foam, `relief` the slopes that are too small for the pixel, and `coat_roughness` how
         // much water there is below the surface.
         Water w = water_at(F, s.p, m.cutoff, s.wide);

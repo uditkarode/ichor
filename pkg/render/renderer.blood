@@ -1285,6 +1285,29 @@ priv const AT_ONCE: u64 = 24
 priv struct Kernels {
     library: ichor.gpu.Shaders = ichor.gpu.Shaders { raw: 0 }
     made: Map<str, ichor.gpu.Pipeline> = Map.new()
+    cameras: Map<u32, Vec<ichor.gpu.Pipeline>> = Map.new()
+}
+
+/// These passes read detailed materials, so only build variants
+/// for the combinations that occur in the scenes we load.
+priv fn camera_passes(library: ichor.gpu.Shaders) -> Vec<str> {
+    let .Some(mode) = library.specialization else { return [] }
+    ["primary", "reflect_panes", if mode & 1 == 0 { "find_paths" } else { "trace_gloss" }, "look_through_glass"]
+}
+
+priv fn select_camera(mut k: Kernels, dev: ichor.gpu.Device, blocks: ichor.gpu.Buffer, omit: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let .Some(mode) = k.library.specialization else { return }
+    let passes = camera_passes(k.library)
+    // Only solid glass puts pixels on the last pass's list.
+    let count = if omit & OMIT_SOLID != 0 { passes.len() - 1 } else { passes.len() }
+    if k.cameras.lookup(omit) is .Some(made) {
+        for i in 0..count { k.made.insert(passes[i].clone(), made[i]) }
+        return
+    }
+    let shaders = ichor.gpu.Shaders { raw: k.library.raw, specialization: .Some(mode | (omit << 4)) }
+    let made = ichor.gpu.Gpu.new_ray_pipelines(dev, shaders, passes[0..count], HOLE_TESTS, blocks, BLOCK_BYTES)?
+    for i in 0..count { k.made.insert(passes[i].clone(), made[i]) }
+    k.cameras.insert(omit, move made)
 }
 
 /// Reference photos, diagnostics and recording need no pipelines
@@ -1296,7 +1319,7 @@ fn Renderer.need_kernels(mut r: Renderer, names: [str]) needs { ichor.gpu.Gpu } 
     for i in 0..missing.len() { r.kernels.made.insert(missing[i].clone(), made[i]) }
 }
 
-priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, shaders: str, declaration: str, blocks: ichor.gpu.Buffer, told: f32 -> ()) -> Kernels needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, omit: u32, shaders: str, declaration: str, blocks: ichor.gpu.Buffer, told: f32 -> ()) -> Kernels needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let language = ichor.gpu.Gpu.language()
     let compiled = ichor.gpu.Gpu.compile(dev, shader_source(shaders, "$language/all.$language", declaration)?)?
     let out: Map<str, ichor.gpu.Pipeline> = Map.new()
@@ -1313,8 +1336,9 @@ priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, shaders: str, declara
     let products = set.learned && multiplies(dev)
     if set.learned { for k in LEARNING { names.push(k.clone()) } }
     if set.learned && !products { for k in NETWORK { names.push(k.clone()) } }
-    let looking: Vec<str> = [k.clone() for k in HOLE_KERNELS]
-    let plain: Vec<str> = [k.clone() for k in names if !looking.contains(k)]
+    let per_scene = camera_passes(compiled)
+    let looking: Vec<str> = [k.clone() for k in HOLE_KERNELS if !per_scene.contains(k)]
+    let plain: Vec<str> = [k.clone() for k in names if !looking.contains(k) && !per_scene.contains(k)]
     let all = (plain.len() + looking.len()).to_f32()
     told(0.02)
     // Those that a backend makes at the same time come in one call, so each call has many of them.
@@ -1336,7 +1360,9 @@ priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, shaders: str, declara
         let made = ichor.gpu.Gpu.new_pipelines(dev, compiled, PRODUCTS)?
         for i in 0..PRODUCTS.len() { out.insert(PRODUCTS[i].clone(), made[i]) }
     }
-    Kernels { library: compiled, made: move out }
+    let kernels = Kernels { library: compiled, made: move out }
+    select_camera(mut kernels, dev, blocks, omit)?
+    kernels
 }
 
 /// Something to begin with, until the first frame has measured the light.
@@ -1389,7 +1415,7 @@ pub fn Renderer.new_told(dev: ichor.gpu.Device, move world: World, view_: ichor.
         speed: 3.0
         samples: 0
         steps: []
-        kernels: load_kernels(dev, settings, shaders, b.declaration(), blocks, told)?
+        kernels: load_kernels(dev, settings, world.camera_omits, shaders, b.declaration(), blocks, told)?
         shaders: shaders.clone()
         denoiser: new_denoiser(dev, settings, width, height)?
         cleaner
@@ -2127,7 +2153,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     // After a relight or resize the shaders reject the previous frame outright.
     let past = !r.reset && !r.relight && !r.resized
     let lights: Vec<Task> = []
-    if steady && r.world.glass { lights.push(task_list("look_through_glass", LIST_GLASS)) }
+    if steady && r.world.camera_omits & OMIT_SOLID == 0 { lights.push(task_list("look_through_glass", LIST_GLASS)) }
     if steady {
         // Read the old patches before patch_trace can evict them. Glass and
         // reflections write disjoint pixels and can run together.
@@ -2192,7 +2218,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         // Solid glass and first reflections cover disjoint pixels.
         // Both can add to cache sums once keep_fog is finished.
         let mirrors: Vec<Task> = [task_list("reflect_panes", LIST_PANES)]
-        if r.world.glass { mirrors.push(task_list("look_through_glass", LIST_GLASS)) }
+        if r.world.camera_omits & OMIT_SOLID == 0 { mirrors.push(task_list("look_through_glass", LIST_GLASS)) }
         groups.push(move mirrors)
         // The temporal list takes the first image list's slot. Check
         // changed light before cache_trace can add new cells.
@@ -2831,6 +2857,12 @@ pub fn Renderer.change_materials(mut r: Renderer, changes: [(u64, ichor.scene.Tu
 pub fn Renderer.change_scene(mut r: Renderer, move s: ichor.scene.Scene) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
     r.land(0)?
     let new = World.load_after(r.dev, move s, r.settings.texture_limit, r.shaders, r.world.kept, |_| {})?
+    try { select_camera(mut r.kernels, r.dev, r.blocks, new.camera_omits)? } catch {
+        ichor.gpu.GpuError { what, lost } => {
+            new.free(r.dev, r.world.kept)
+            fail ichor.gpu.GpuError { what, lost }
+        }
+    }
     let old = std.mem.replace(mut r.world, move new)
     old.free(r.dev, r.world.kept)
     r.forget()
@@ -2848,7 +2880,7 @@ fn Renderer.declaration(r: Renderer) -> str {
 pub fn Renderer.reload(mut r: Renderer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     r.count_rays(false)?
     r.counting.others = Kernels {}
-    r.kernels = load_kernels(r.dev, r.settings, r.shaders, r.declaration(), r.blocks, |_| {})?
+    r.kernels = load_kernels(r.dev, r.settings, r.world.camera_omits, r.shaders, r.declaration(), r.blocks, |_| {})?
     r.sky_of = .None
     r.baked = false
     r.shape_baked = false
@@ -3188,7 +3220,7 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
             assert lens_order == ["shrink_picture", "open_aperture"]
             let _ = r.draw(0.016)?
             assert !r.steps.contains("clear_sparks") && r.steps.contains("draw_sparks")
-            let both = ichor.scene.MATERIAL_PERSON | ichor.scene.MATERIAL_GLASS
+            let both = ichor.scene.MATERIAL_PERSON | ichor.scene.MATERIAL_GLASS | ichor.scene.MATERIAL_SOLID
             for flags in [ichor.scene.MATERIAL_PERSON, ichor.scene.MATERIAL_GLASS, ichor.scene.MATERIAL_WATER, both, 0] {
                 let next = ichor.scene.Scene.new()
                 let person = flags & ichor.scene.MATERIAL_PERSON != 0
@@ -3198,6 +3230,15 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                 let o = next.add_object("test", false)
                 next.instances.push(ichor.scene.Instance { mesh: m, object: o, to_world: math.Transform.IDENTITY })
                 r.change_scene(move next)?
+                let omit = r.world.camera_omits
+                assert r.kernels.cameras.lookup(omit) is .Some
+                if flags == both {
+                    assert r.counting.others.cameras.lookup(omit) is .None
+                    r.count_rays(true)?
+                    assert r.kernels.cameras.lookup(omit) is .Some
+                    r.count_rays(false)?
+                    r.apart = true
+                }
                 assert r.store.lamplight.apart.size == 4
                 let images: u64 = if flags == 0 { 1 } else { 2 }
                 assert r.store.entries.size == (if person { r.store.surfaces[0].size / surface_bytes(steady) * 12 } else { 12 })
@@ -3226,7 +3267,7 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                 }
                 assert r.store.listed.size == 258 * 146 * (if steady { 4 } else { 8 })
                 let _ = r.draw(0.016)?
-                assert r.steps.contains("look_through_glass") == (flags & ichor.scene.MATERIAL_GLASS != 0)
+                assert r.steps.contains("look_through_glass") == (flags & ichor.scene.MATERIAL_SOLID != 0)
                 if person && !steady {
                     assert r.world.first_loose_light > 0 && r.steps.contains("pack_lamp_paths")
                     let _ = r.draw(0.016)?

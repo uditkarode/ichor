@@ -7,7 +7,8 @@
     uint reserved_light, reserved_denoiser, reserved_packing; \
     static const uint steady_light = lighting_mode & 1u; \
     static const uint denoiser = (lighting_mode >> 1u) & 3u; \
-    static const uint packed_guides = lighting_mode >> 3u;
+    static const uint packed_guides = (lighting_mode >> 3u) & 1u;
+#define CAMERA_OMITS (lighting_mode >> 4u)
 #endif
 #include "core/types.h"
 #include "frame"

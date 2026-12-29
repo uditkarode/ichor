@@ -28,7 +28,9 @@ priv fn count_bytes() -> u64 { (ichor.gpu.TIMER_SLOTS / 2 + 1) * RAY_KINDS_COUNT
 pub fn Renderer.count_rays(mut r: Renderer, on: bool) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     if r.counting.on == on { return }
     r.land(0)?
-    if r.counting.others.made.len() == 0 { r.counting.others = load_kernels(r.dev, r.settings, r.shaders, "#define COUNT_RAYS\n${r.declaration()}", r.blocks, |_| {})? }
+    if r.counting.others.made.len() == 0 { r.counting.others = load_kernels(r.dev, r.settings, r.world.camera_omits, r.shaders, "#define COUNT_RAYS\n${r.declaration()}", r.blocks, |_| {})? }
+    // A scene may have changed since this set last ran.
+    select_camera(mut r.counting.others, r.dev, r.blocks, r.world.camera_omits)?
     std.mem.swap(mut r.kernels, mut r.counting.others)
     r.counting.on = on
     r.apart = on

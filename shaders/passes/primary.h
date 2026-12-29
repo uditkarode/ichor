@@ -147,7 +147,7 @@ KERNEL_HOLES(primary) {
     mirrors.most = mirrors.sum = mirrors.other_most = 0.0f;
     // Whether the ray is in water, how strong the waves of that are, and the way that the ray took into it.
     float strong = 0.0f;
-    bool wet = F.land_map != NO_TEXTURE && is_in_water(F, r.origin, strong), bent = false;
+    bool wet = (CAMERA_OMITS & OMIT_LAND) == 0u && F.land_map != NO_TEXTURE && is_in_water(F, r.origin, strong), bent = false;
     for (int pane = 0; pane < PANES_SEEN; pane++) {
         Hit h;
         h.instance = first.instance;
@@ -164,7 +164,7 @@ KERNEL_HOLES(primary) {
             base += through * water_light(F, r.origin, strong) * (1.0f - keeps);
             through *= keeps;
         }
-        if ((s.flags & MATERIAL_WATER) != 0u) {
+        if ((CAMERA_OMITS & OMIT_WATER) == 0u && (s.flags & MATERIAL_WATER) != 0u) {
             if (random(rng) < s.depth) {
                 // Foam hides the water below it.
                 s.flags = SURFACE_MATTE;
@@ -192,7 +192,7 @@ KERNEL_HOLES(primary) {
                 continue;
             }
         }
-        if ((s.flags & MATERIAL_GLASS) != 0u) {
+        if ((CAMERA_OMITS & OMIT_GLASS) == 0u && (s.flags & MATERIAL_GLASS) != 0u) {
             Crossing c = cross_glass(F, h, s, r.dir);
             gone += h.t;
             if (c.solid) {
@@ -219,7 +219,7 @@ KERNEL_HOLES(primary) {
         age(F, s, true);
         soak(F, s, h.instance < F.first_mover);
         found = true;
-        if (s.coat > 0.0f) {
+        if ((CAMERA_OMITS & OMIT_COAT) == 0u && s.coat > 0.0f) {
             Surface c = s;
             float share = coat_mirrors(s, r.dir, c.n);
             bool flat_;
@@ -247,7 +247,7 @@ KERNEL_HOLES(primary) {
         bool moved = (s.flags & MATERIAL_FOLIAGE) == 0u && !bent && length(was - s.p) > MOVED_LEAST;
         x.ng = pack_direction(hair ? s.smooth_ : s.ng);
         x.n = pack_direction(s.n);
-        if ((s.flags & MATERIAL_SKIN) != 0u) {
+        if ((CAMERA_OMITS & OMIT_SKIN) == 0u && (s.flags & MATERIAL_SKIN) != 0u) {
             Entry e = skin_entry(F, s, t * F.pixel_angle, rng);
             Entrance o;
             // Resolve the first sample here so shade need not keep its position and normal.
@@ -342,7 +342,7 @@ KERNEL_HOLES(primary) {
         }
     }
     // The air in front of distant hills has the light of the sky above the horizon.
-    if (found && F.land_map != NO_TEXTURE) {
+    if (found && (CAMERA_OMITS & OMIT_LAND) == 0u && F.land_map != NO_TEXTURE) {
         float clear_ = exp(-max(x.t - LAND_CLEAR, 0.0f) * LAND_HAZE);
         base = base * clear_ + sky_radiance(F, normalize(float3(r.dir.x, max(r.dir.y, 0.0f) + 0.03f, r.dir.z))) * (1.0f - clear_);
         through *= clear_;

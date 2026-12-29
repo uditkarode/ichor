@@ -155,6 +155,18 @@ struct LampChanges {
     uint revision;
 };
 
+// See camera_omits in render/world.blood. Pipelines shared between
+// scenes use zero so they can handle all materials.
+#define OMIT_WATER 1u
+#define OMIT_GLASS 2u
+#define OMIT_SKIN 4u
+#define OMIT_LAND 8u
+#define OMIT_COAT 16u
+#define OMIT_SOLID 32u
+#ifndef CAMERA_OMITS
+#define CAMERA_OMITS 0u
+#endif
+
 // What cleans the picture of a frame, in `denoiser`.
 #define DENOISER_METALFX 0u
 #define DENOISER_OWN 1u
