@@ -14,7 +14,7 @@ KERNEL(cache_trace) {
     // Half of the paths from what mirrors begin at what is seen in it.
     if (random(rng) < 0.5f) {
         if ((F.through[pixel_index(F, at)] & HAS_PANE) != 0u) {
-            Pane w = F.panes[pixel_index(F, at)];
+            PaneRay w = F.pane_rays[pixel_index(F, at)];
             origin = w.p;
             dir = unpack_direction(w.dir);
         } else if (pixel_roughness(x) < 0.3f) {

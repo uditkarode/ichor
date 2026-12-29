@@ -315,14 +315,19 @@ KERNEL_HOLES(primary) {
                 // in the second. Write the latter in dispatch order.
                 uint j = atomic_add(F.lists[LIST_REST].count, 1u);
                 mirrors.first.image.tag |= mirrors.other.image.tag >> 16;
-                mirrors.other.image.tag = at;
-                F.other_panes[j] = mirrors.other.image;
+                F.other_panes[j].weight = mirrors.other.image.weight;
+                F.other_panes[j].dir = mirrors.other.image.dir;
+                F.other_panes[j].pixel = at;
+                if (F.pane_hit_mode != 0u) F.other_origins[j] = mirrors.other.image.p;
                 // The second image only uses its triangle to aim at lamps.
                 if (F.pane_hit_mode == PANE_SEPARATE && F.steady_light == 0u) F.pane_hits[j + uint(F.size.x) * uint(F.size.y)] = mirrors.other.hit;
             }
         }
         if (mirrors.most > 0.0f) {
-            F.panes[at] = mirrors.first.image;
+            F.pane_rays[at].p = mirrors.first.image.p;
+            F.pane_rays[at].dir = mirrors.first.image.dir;
+            F.pane_weights[at].weight = mirrors.first.image.weight;
+            F.pane_weights[at].tag = mirrors.first.image.tag;
             if (F.pane_hit_mode == PANE_SEPARATE) F.pane_hits[at] = mirrors.first.hit;
             else if (F.pane_hit_mode == PANE_IN_SEEN) {
                 // Solid glass has its own list and never comes here. For
@@ -460,11 +465,18 @@ KERNEL_LINE_HOLES(reflect_panes) {
     Pane w;
     if (first) {
         at = list_get(F, LIST_PANES, px.x);
-        w = F.panes[at];
+        w.p = F.pane_rays[at].p;
+        w.dir = F.pane_rays[at].dir;
+        w.weight = F.pane_weights[at].weight;
+        w.tag = F.pane_weights[at].tag;
     } else {
-        w = F.other_panes[px.x];
-        at = w.tag;
-        w.tag = F.panes[at].tag << 16;
+        OtherPane other = F.other_panes[px.x];
+        at = other.pixel;
+        w.dir = other.dir;
+        w.weight = other.weight;
+        if (F.pane_hit_mode != 0u) w.p = F.other_origins[px.x];
+        else w.p = F.pane_rays[at].p;
+        w.tag = F.pane_weights[at].tag << 16;
     }
     uint rng = random_seed(uint2(at, push.a), F.frame, 12u);
     uint slot = first ? at : px.x + uint(F.size.x) * uint(F.size.y);

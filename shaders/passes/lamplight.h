@@ -578,7 +578,7 @@ KERNEL(hold_light) {
         bool glossy = has_gloss(F, x);
         noise = sqrt(noise / max(known.x, 1.0f));
         bool rests = (noise.x * shown.x + noise.y * shown.y) < 0.01f && lit.a > 0.98f && (!glossy || noise.z < 0.004f);
-        if (image) calm = float4(noise.xy + 0.01f / shown.xy, IMAGE_BLURS, max(sq(float((F.panes[at].tag >> 16) & 0xffu) / 255.0f), 1e-4f));
+        if (image) calm = float4(noise.xy + 0.01f / shown.xy, IMAGE_BLURS, max(sq(float((F.pane_weights[at].tag >> 16) & 0xffu) / 255.0f), 1e-4f));
         else if (!rests || known.x < 16.0f) calm = float4(noise.xy + 0.01f / shown.xy, x.cloth != 0u ? FABRIC_BLURS : noise.z + 0.003f / shown.z, leaf ? -1.0f : glossy ? max(sq(pixel_roughness(x)), 1e-3f) : 0.0f);
     }
     tex_write(F.lit_new_out, px, lit);

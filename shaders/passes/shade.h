@@ -281,7 +281,7 @@ float3 paths_on_mover(FRAME, uint2 px, Pixel x, float3 light) {
 void shade_pixel(FRAME, HOLES, uint2 px, bool clean) {
     uint at = pixel_index(F, px);
     Pixel x = primary_pixel(F, at);
-    float3 image = has_image(F, at) ? tex_read(F.gloss_soft, px).rgb * float3(F.panes[at].weight) : float3(0.0f);
+    float3 image = has_image(F, at) ? tex_read(F.gloss_soft, px).rgb * float3(F.pane_weights[at].weight) : float3(0.0f);
     float3 glare;
     float3 color = light_given_off(F, px, image, glare), paths = float3(0.0f), direct = float3(0.0f);
     if (F.steady_light == 0u) tex_write(F.glare_out, px, float4(glare, 1.0f));

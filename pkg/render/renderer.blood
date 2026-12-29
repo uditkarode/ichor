@@ -216,13 +216,18 @@ priv fn listed_bytes(set: Settings) -> u64 {
 }
 
 /// In paths, a second reflection uses the candidate path before find_lamps.
-/// In steady light it can use the space for the lamp totals. Only glass
-/// and water can put a mirror on a different triangle from the first hit.
-priv const PANE_BYTES: u64 = 32
+/// Only the weight and tag of the first reflection live until shade.
+/// Steady light puts the lamp totals over the rest. Varnish reflects
+/// from the same origin as the surface underneath it.
+priv const PANE_RAY_BYTES: u64 = 16
+priv const PANE_WEIGHT_BYTES: u64 = 16
+priv const PANE_BYTES: u64 = PANE_RAY_BYTES + PANE_WEIGHT_BYTES
+priv const OTHER_PANE_BYTES: u64 = 20
 priv const PANE_HIT_BYTES: u64 = 16
 priv fn pane_bytes(world: World, steady: bool) -> u64 {
     if !steady { return PANE_BYTES }
-    if !world.layers { return PANE_BYTES + LAMP_TOTAL_BYTES }
+    if !world.layers { return LAMP_TOTAL_BYTES + PANE_WEIGHT_BYTES }
+    if !world.transparent { return PANE_BYTES + OTHER_PANE_BYTES }
     2 * PANE_BYTES + (if world.lifted_panes { PANE_HIT_BYTES } else { 0 })
 }
 /// Words that a frame writes down for each traced pixel, and for each pixel of the picture. As in `shaders/passes/record.h`.
@@ -706,10 +711,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     // The active cleaner follows the traced size, including on resize.
     let candidates = if set.oidn { s.cleaned } else { s.paths[1] }
     b.buffer("Path", "paths_shared", candidates)
-    // The first image stays in panes. In steady light, trace_lamps
-    // replaces the second image after both reflections have finished.
-    let other = if set.steady { capacity * PANE_BYTES } else { 0 }
-    b.buffer_from("LampTotals", "lamp_totals", s.panes, other)
+    // trace_lamps runs after the last reader of the mirror rays.
+    b.buffer_from("LampTotals", "lamp_totals", s.panes, capacity * PANE_WEIGHT_BYTES)
     b.buffer("uint", "through", s.through)
     b.buffer("Entrance", "entries", s.entries)
     b.buffer("List", "lists", s.lists)
@@ -731,8 +734,14 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     // For DLSS in paths, reuse_before is the last reader of the previous
     // surfaces. MetalFX uses the lists after look_shared instead.
     b.buffer("Tint", "tints", if set.dlss_paths() { s.surfaces[1 - now] } else { s.listed })
-    b.buffer("Pane", "panes", s.panes)
-    b.buffer_from("Pane", "other_panes", if set.steady { s.panes } else { candidates }, if w.layers { other } else { 0 })
+    b.buffer("PaneWeight", "pane_weights", s.panes)
+    b.buffer_from("PaneRay", "pane_rays", s.panes, capacity * PANE_WEIGHT_BYTES)
+    let other = if set.steady && w.layers { capacity * PANE_BYTES } else { 0 }
+    let storage = if set.steady { s.panes } else { candidates }
+    // Candidates can be in the active cleaner, sized to this trace.
+    let origins = if w.transparent { other + width.to_u64() * height.to_u64() * OTHER_PANE_BYTES } else { 0 }
+    b.buffer_from("OtherPane", "other_panes", storage, other)
+    b.buffer_from("packed_float3", "other_origins", storage, origins)
     // Paths have room for both hits until send_paths. Steady light
     // needs just the first. It fits in Seen unless the pane itself
     // could need its original triangle in find_sun.
@@ -2086,7 +2095,6 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     let lights: Vec<Task> = []
     if r.world.glass { lights.push(task_list("look_through_glass", LIST_GLASS)) }
     if steady {
-        if !r.world.layers { lights.push(task("trace_lamps", width, height)) }
         // Read the old patches before patch_trace can evict them. Glass and
         // reflections write disjoint pixels and can run together.
         lights.push(task_list("reflect_panes", LIST_PANES))
@@ -2142,10 +2150,10 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     // sun apart. In paths both lists must finish before find_lamps and send_paths.
     let rest = task_list("reflect_panes", LIST_REST)
     if steady {
-        if r.world.layers {
-            lamps.push(move rest)
-            finds.push(task("trace_lamps", width, height))
-        }
+        if r.world.layers { lamps.push(move rest) }
+        // Both cache_trace and patch_trace can follow a mirror ray.
+        // Finish them before its storage becomes the lamp totals.
+        finds.push(task("trace_lamps", width, height))
     } else {
         groups.push([task_list("reflect_panes", LIST_PANES)])
         // The temporal list takes the first image list's slot. Check
@@ -3002,7 +3010,7 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                 assert s.pixels.size == n * (if steady { 12 } else { 32 }) && s.sparks_on.size == 4 && s.entries.size == 12
                 assert s.fabrics.size == 4 && PIXEL_BYTES == 32
                 assert s.paths[1].size == paths * 32
-                assert s.panes.size == n * (if steady { 56 } else { 32 })
+                assert s.panes.size == n * (if steady { 40 } else { 32 })
                 assert s.display[0] == s.display[1]
                 assert s.cells.size == CACHE_CELLS.to_u64() * 32 && s.sums.size == s.cells.size
                 assert s.lamplight.apart.size == 4
@@ -3015,9 +3023,9 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                 assert s.sun_far.width == (if steady { r.input_width } else { 1 })
                 assert s.linear[2].width == 1 && s.sharp[0].width == 1 && !r.steps.contains("find_focus")
                 let kernels: Vec<str> = [x.clone() for x in PATH_KERNELS]
-                let order: Vec<str> = [x.clone() for x in r.steps if kernels.contains(x) || x == "size_list" || x == "reflect_panes" || x == "trace_lamps" || x == "shade" || (!steady && x == "cache_trace")]
+                let order: Vec<str> = [x.clone() for x in r.steps if kernels.contains(x) || x == "size_list" || x == "reflect_panes" || x == "trace_lamps" || x == "shade" || x == "cache_trace" || (steady && x == "patch_trace")]
                 if steady {
-                    assert order == ["size_list", "trace_lamps", "reflect_panes", "shade"]
+                    assert order == ["size_list", "reflect_panes", "cache_trace", "patch_trace", "trace_lamps", "shade"]
                 } else {
                     assert order == [
                         "size_list", "reflect_panes", "pick_before", "cache_trace", "send_paths",
@@ -3091,7 +3099,7 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                 assert (r.world.glass_box is .Some) == (flags & ichor.scene.MATERIAL_GLASS != 0)
                 r.change_materials([(unused.to_u64(), ichor.scene.Tuned { fabric: .Some(3) })])?
                 assert !r.world.has_fabric() && r.store.fabrics.size == 4
-                let pane_size: u64 = if !steady { 32 } else if flags == 0 { 56 } else if flags == both { 80 } else { 64 }
+                let pane_size: u64 = if !steady { 32 } else if flags == 0 { 40 } else if flags == ichor.scene.MATERIAL_PERSON { 52 } else if flags == both { 80 } else { 64 }
                 assert r.store.panes.size == r.store.surfaces[0].size / surface_bytes(steady) * pane_size
                 assert r.resize(1.0)? is .None
                 assert r.store.entries.size == (if person { 258 * 146 * 12 } else { 12 })

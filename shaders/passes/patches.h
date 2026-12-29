@@ -59,7 +59,7 @@ KERNEL(patch_trace) {
     bool moves = (flags & PIXEL_MOVED) != 0u;
     // Some of the rays are for what is seen in mirrors.
     if ((F.through[pixel_index(F, from_)] & HAS_PANE) != 0u && random(rng) < PATCH_MIRRORED) {
-        Pane w = F.panes[pixel_index(F, from_)];
+        PaneRay w = F.pane_rays[pixel_index(F, from_)];
         Hit m;
         float3 to = unpack_direction(w.dir);
         if (!trace_bounce(F, w.p, to, m)) return;
