@@ -284,7 +284,7 @@ void shade_pixel(FRAME, HOLES, uint2 px, bool clean) {
     float3 image = has_image(F, at) ? tex_read(F.gloss_soft, px).rgb * float3(F.pane_weights[at].weight) : float3(0.0f);
     float3 glare;
     float3 color = light_given_off(F, px, image, glare), paths = float3(0.0f), direct = float3(0.0f);
-    if (F.steady_light == 0u) tex_write(F.glare_out, px, float4(glare, 1.0f));
+    if (F.steady_light == 0u) tex_write(F.glare_out, px, float4(glare, copies_byte(F, px)));
     // The share of the sun's light that arrives.
     float given = 0.0f, sunlit = -1.0f;
     float4 guide = float4(0.0f);

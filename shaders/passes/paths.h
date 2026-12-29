@@ -576,7 +576,7 @@ KERNEL(merge_paths) {
 }
 
 // How many of the pixels around each one hold the same path. Many copies mean that the past is not to be trusted much.
-KERNEL(count_copies) {
+float copies_byte(FRAME, uint2 px) {
     uint2 size = uint2(F.size);
     uint at = pixel_index(F, px), id = F.path_ids[at], same = 0u;
     if (all(px >= 8u) && all(px + 8u < size)) {
@@ -596,6 +596,8 @@ KERNEL(count_copies) {
             for (uint x = start.x; x < end.x; x += 4u) same += F.path_ids[y * size.x + x] == id ? 1u : 0u;
         }
     }
-    // The center always matched.
-    tex_write(F.copies_out, px, float4(float(same - 1u) / 24.0f));
+    // Drop the center, which always matched. Quantize as an R8 byte,
+    // rounding ties to even. A half can hold any byte exactly.
+    uint eighths = (same - 1u) * 85u; // 255 / 24 = 85 / 8
+    return float((eighths + 3u + ((eighths >> 3u) & 1u)) >> 3u);
 }

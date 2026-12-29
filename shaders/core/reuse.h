@@ -253,7 +253,8 @@ float compatibility(Pixel a, Pixel b) {
 
 // The number of paths that the past of a pixel is worth. Where neighbors hold copies of one path, that is few.
 float history_worth(FRAME, uint at, uint count) {
-    float copies = tex_read(F.copies, uint2(at % uint(F.size.x), at / uint(F.size.x))).x;
+    if (count <= 1u) return float(count);
+    float copies = tex_read(F.glare_before, uint2(at % uint(F.size.x), at / uint(F.size.x))).a * (1.0f / 255.0f);
     return min(float(count), mix(MOST_PATHS, 1.0f, pow(copies, 0.3f)));
 }
 
@@ -297,7 +298,7 @@ float history_lost(FRAME, uint at, uint before, Pixel x) {
 bool can_hold(FRAME, uint2 p, uint count) {
     const float least = MOST_PATHS * 0.4f;
     const float limit = pow((MOST_PATHS - least) / (MOST_PATHS - 1.0f), 1.0f / 0.3f);
-    return float(count) >= least && tex_read(F.copies, p).x <= limit;
+    return float(count) >= least && tex_read(F.glare_before, p).a <= limit * 255.0f;
 }
 
 // Whether a pixel gets new paths in this frame. Where the past is worth a lot, every other frame is enough. In between, a

@@ -61,7 +61,7 @@ KERNEL(show_view) {
     if (push.a == VIEW_SPECULAR) c = sqrt(tex_read(F.specular, at).rgb);
     if (push.a == VIEW_ROUGHNESS) c = float3(tex_read(F.roughness, at).x);
     if (push.a == VIEW_MOTION) c = float3(abs(tex_read(F.motion, at).xy) * F.size * 0.1f, 0.0f);
-    if (push.a == VIEW_COPIES && F.steady_light == 0u) c = float3(tex_read(F.copies, at).x);
+    if (push.a == VIEW_COPIES && F.steady_light == 0u) c = float3(tex_read(F.glare, at).a * (1.0f / 255.0f));
     if (push.a == VIEW_REACH) c = float3(saturate(log2(max(tex_read(F.specular_distance, at).x, 0.01f)) * 0.08f + 0.5f));
     if (push.a == VIEW_AVERAGE) { float4 sum = tex_read(F.accumulated, px); c = develop(F, sum.rgb / max(sum.a, 1.0f)); }
     tex_write(F.display_out, px, float4(saturate(c), 1.0f));

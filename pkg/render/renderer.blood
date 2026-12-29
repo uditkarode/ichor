@@ -135,9 +135,9 @@ priv const KERNELS: [str; 75] = [
     "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "shrink_to_paint", "carry_paint", "take_small", "lay_interface", "copy_picture", "show_view", "add_input", "note_exact", "seek", "hide_structures", "probe_rays",
 ]
 /// Steady light runs LAMPLIGHT in place of these.
-priv const PATH_KERNELS: [str; 12] = [
+priv const PATH_KERNELS: [str; 11] = [
     "pack_lamp_paths", "find_lamps", "send_paths", "find_paths", "explore_paths",
-    "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies"
+    "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths"
 ]
 /// Those whose rays look at the holes in leaves and hair, with the shaders that do so. `Holes` in `shaders/metal/platform.h`
 /// has them in the same order.
@@ -310,7 +310,6 @@ priv struct Store {
     /// Light that the upscaler leaves out, and where the last frame had it.
     shine: ichor.gpu.Texture
     shine_motion: ichor.gpu.Texture
-    copies: ichor.gpu.Texture
     color: ichor.gpu.Texture
     /// How far rays to the sun get.
     sun_far: ichor.gpu.Texture
@@ -808,8 +807,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.texture("base", base)
     b.image("base_out", base)
     b.read_write("base_both", base)
-    // Bloom uses RGB. In steady light the alpha channel carries the
-    // share of sunlight that reached the pixel, also kept in half precision.
+    // Bloom uses RGB. The alpha channel keeps sunlight in steady
+    // light, or the number of nearby copies of a path, as a byte.
     b.texture("glare", s.glare[now])
     b.image("glare_out", s.glare[now])
     b.texture("glare_before", s.glare[1 - now])
@@ -840,8 +839,6 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     let (picture, previous, mirror) = picture_slots(set.own_denoiser, m.frame)
     b.texture("mirrored_before", s.linear[picture])
     b.image("mirrored_out", s.linear[mirror])
-    b.texture("copies", s.copies)
-    b.image("copies_out", s.copies)
     let color = s.color_at(now)
     b.texture("color", color)
     b.image("color_out", color)
@@ -1090,7 +1087,6 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         specular_distance: target(dev, width, height, .R16F)?
         shine: target(dev, guide_w, guide_h, .RGBA16F)?
         shine_motion: if set.dlss_paths() { storage(dev, 1, 1, .RG16F)? } else { storage(dev, guide_w, guide_h, .RG16F)? }
-        copies: if set.steady { storage(dev, 1, 1, .R8)? } else { target(dev, width, height, .R8)? }
         color: if set.oidn { ichor.gpu.Texture {} } else { target(dev, width, height, .RGBA16F)? }
         sun_far: if set.filters_paths() { storage(dev, 1, 1, .R16F)? } else { target(dev, width, height, .R16F)? }
         exposure: storage(dev, 1, 1, .R16F)?
@@ -1204,7 +1200,6 @@ priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, set: Settings, width: 
     s.diffuse = retarget(dev, s.diffuse, width, height)?
     s.specular = retarget(dev, s.specular, width, height)?
     s.specular_distance = retarget(dev, s.specular_distance, width, height)?
-    if !set.steady { s.copies = retarget(dev, s.copies, width, height)? }
     if s.color.raw != 0 { s.color = retarget(dev, s.color, width, height)? }
     if !set.filters_paths() { s.sun_far = retarget(dev, s.sun_far, width, height)? }
     if set.steady || set.takes_overlay() || s.overlay.width > 1 || s.overlay.height > 1 {
@@ -2201,7 +2196,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
             [size_lists([LIST_SHARE])]
             [task_list("look_shared", LIST_SHARE)]
             [task("merge_paths", width, height)]
-            [task("shade", width, height), task("count_copies", width, height)]
+            [task("shade", width, height)]
         ])
     }
     r.run(w, "trace", groups)
@@ -3037,7 +3032,6 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                 assert !r.steps.contains("look_through_glass")
                 assert s.cleaning.light[0].width == (if steady { 1 } else { r.input_width })
                 assert s.shine.width == 1 && s.shine_motion.width == 1 && s.motion_lit.width == 1 && s.settled.width == 1
-                assert s.copies.width == (if steady { 1 } else { r.input_width })
                 assert s.sun_far.width == (if steady { r.input_width } else { 1 })
                 assert s.linear[2].width == 1 && s.sharp[0].width == 1 && !r.steps.contains("find_focus")
                 let kernels: Vec<str> = [x.clone() for x in PATH_KERNELS]
@@ -3049,7 +3043,7 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                         "size_list", "reflect_panes", "pick_before", "cache_trace", "send_paths",
                         "find_paths", "size_list", "explore_paths",
                         "look_before", "reuse_before", "share_paths", "size_list", "look_shared",
-                        "merge_paths", "shade", "count_copies"
+                        "merge_paths", "shade"
                     ]
                 }
             }
