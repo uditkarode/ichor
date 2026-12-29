@@ -214,14 +214,14 @@ KERNEL_LINE(explore_paths) {
     add_path(F, at, x, v, m, c, pdf, rng);
 }
 
-// A path of one pixel, which is `from` there, at another pixel, if nothing is in the way.
-float3 path_shift(FRAME, Pixel to, float3 v, Brdf m, Reservoir r, Leg from, bool may, float bend, OUT(float) jacobian) {
+// Light the path would bring to another pixel. `from_g` converts density at its source.
+float3 path_shift(FRAME, Pixel to, float3 v, Brdf m, Reservoir r, float from_g, bool may, float bend, OUT(float) jacobian) {
     jacobian = 0.0f;
     if (!may) return float3(0.0f);
     Leg leg;
     float3 f = path_light(F, to, v, m, r, leg);
     if (!(luminance(f) > 0.0f) || !may_connect(to, v, r.flags, leg.pdf, leg.g, bend)) return float3(0.0f);
-    jacobian = leg.g / from.g;
+    jacobian = leg.g / from_g;
     return f;
 }
 
@@ -310,22 +310,23 @@ KERNEL(reuse_before) {
     uint at = pixel_index(F, px);
     uint past = F.relight != 0u || F.resized != 0u ? PAST_PIXEL : F.path_points[at].history, from = past & PAST_PIXEL;
     Pixel x = F.pixels[at];
-    // Only find_past in the engine's own denoisers reads this bit.
-    // DLSS and MetalFX use the motion below instead.
-    if (F.denoiser == DENOISER_OWN) {
-        uint lost = 0u;
-        if (x.t >= 0.0f && F.reset == 0u && F.relight == 0u && lamps_changed(F)) {
-            float2 q = pixel_before(F, px, tex_read(F.motion, px).xy) - 0.5f;
-            int2 was = int2(floor(q + 0.5f));
-            if (all(was >= int2(0)) && all(was < int2(F.size)) && history_lost(F, at, pixel_index(F, uint2(was)), x) > MOSTLY_LOST) lost = 1u;
-        }
-        F.path_points[at].history = lost;
+    // Both denoisers check the nearest previous pixel after a lamp
+    // change. This is often the very pixel temporal reuse picked.
+    bool own = F.denoiser == DENOISER_OWN;
+    uint nearest = PAST_PIXEL;
+    float2 motion = float2(0.0f);
+    if (push.a != 0u || (own && x.t >= 0.0f && F.reset == 0u && F.relight == 0u && lamps_changed(F))) {
+        motion = tex_read(F.motion, px).xy;
+        float2 was = pixel_before(F, px, motion);
+        if (own) was = floor((was - 0.5f) + 0.5f);
+        if (all(was >= 0.0f) && all(was < F.size)) nearest = pixel_index(F, uint2(was));
     }
-    // `push.a` tells that lamps changed a moment ago. A denoiser forgets a pixel that seems to come from outside of the picture.
+    float lost = 0.0f;
+    if (nearest != PAST_PIXEL) lost = history_lost(F, at, nearest, x);
+    // find_past reads the bit. DLSS and MetalFX reject history through motion.
+    if (own) F.path_points[at].history = lost > MOSTLY_LOST ? 1u : 0u;
     if (push.a != 0u) {
-        float2 motion = tex_read(F.motion, px).xy, was = pixel_before(F, px, motion);
-        bool inside_ = all(was >= 0.0f) && all(was < F.size);
-        if (inside_ && history_lost(F, at, pixel_index(F, uint2(was)), x) > MOSTLY_LOST) motion = float2(4.0f);
+        if (lost > MOSTLY_LOST) motion = float2(4.0f);
         tex_write(F.motion_lit_out, px, float4(motion, 0.0f, 0.0f));
     }
     bool held = (pixel_flags(x) & PIXEL_HELD) != 0u;
@@ -345,22 +346,23 @@ KERNEL(reuse_before) {
         F.paths_shared[at] = F.paths[from];
         return;
     }
+    if (nearest != from) lost = history_lost(F, at, from, x);
     Path here = F.paths_shared[at], there = F.paths[from];
     Reservoir r = unpack_path(here);
     uint rng = random_seed(px, F.frame, 42u);
     F.surfaces[at] = x;
     y.diffuse &= ~(PIXEL_HELD << 24);
     Reservoir q = unpack_path(there);
+    float mx = float(path_count(r)), mq = history_worth(F, from, path_count(q)) * (1.0f - lost);
     float3 v = normalize(F.camera_position - float3(x.p)), vy = normalize(F.camera_position_before - float3(y.p));
     Brdf m = pixel_brdf(F, x, v), my = pixel_brdf(F, y, vy);
     Leg lx, ly;
     float jxy, jyx;
     float3 xx = path_light(F, x, v, m, r, lx), yy = path_light(F, y, vy, my, q, ly);
     float apart = length(float3(x.p) - float3(y.p)) / (x.t * F.pixel_angle), bend = apart < 3.0f ? BEND_NEAR : BEND_FAR;
-    float3 yx = path_shift(F, x, v, m, q, ly, (past & PAST_OPEN_HERE) != 0u && may_connect(y, vy, q.flags, ly.pdf, ly.g, bend), bend, jyx);
-    float3 xy = path_shift(F, y, vy, my, r, lx, (past & PAST_OPEN_THERE) != 0u && may_connect(x, v, r.flags, lx.pdf, lx.g, bend), bend, jxy);
+    float3 yx = path_shift(F, x, v, m, q, ly.g, (past & PAST_OPEN_HERE) != 0u && may_connect(y, vy, q.flags, ly.pdf, ly.g, bend), bend, jyx);
+    float3 xy = path_shift(F, y, vy, my, r, lx.g, (past & PAST_OPEN_THERE) != 0u && may_connect(x, v, r.flags, lx.pdf, lx.g, bend), bend, jxy);
 
-    float mx = float(path_count(r)), mq = history_worth(F, from, path_count(q)) * (1.0f - history_lost(F, at, from, x));
     float a = luminance(xx), b = luminance(xy) * jxy, c = luminance(yy), d = luminance(yx) * jyx;
     float share_x = a > 0.0f ? mx * a / (mx * a + mq * b) : 0.0f, share_y = c > 0.0f ? mq * c / (mq * c + mx * d) : 0.0f;
 
@@ -431,24 +433,28 @@ KERNEL(share_paths) {
     F.shifts[at].offsets = offsets;
     if (offsets == 0u) return;
     Reservoir r = unpack_path(F.paths_shared[at]);
-    float3 v = normalize(F.camera_position - float3(x.p));
-    Leg leg;
-    uint own = pack_light(path_light(F, x, v, pixel_brdf(F, x, v), r, leg));
+    // A source with zero weight cannot affect either pair's light.
+    // Keep its count, color and offsets for the mean in merged.
+    uint own = 0u;
+    float geometry = 0.0f;
+    if (r.weight != 0.0f && (r.flags & PATH_EXISTS) != 0u && (r.light & 0x7ffffffu) != 0u) {
+        float3 v = normalize(F.camera_position - float3(x.p));
+        Leg leg;
+        own = pack_light(path_light(F, x, v, pixel_brdf(F, x, v), r, leg));
+        if ((own & 0x7ffffffu) != 0u && may_connect(x, v, r.flags, leg.pdf, leg.g, BEND_FAR)) geometry = leg.g;
+    }
     F.shifts[at].light = own;
-    // merged gives a black source or a path with zero weight no share on
-    // either side. Its count and accumulated color still go into the mean.
-    bool may = r.weight != 0.0f && (own & 0x7ffffffu) != 0u && may_connect(x, v, r.flags, leg.pdf, leg.g, BEND_FAR);
     for (uint k = 0u; k < PAIRS; k++) {
         uint j = shared_partner(F, at, offsets, k);
         if (j == NO_HIT) continue;
         Shift s;
         s.light = 0u;
         s.jacobian = 0.0f;
-        if (may) {
+        if (geometry > 0.0f) {
             Pixel y = F.surfaces[j];
             float3 vy = normalize(F.camera_position - float3(y.p));
             float jacobian;
-            s.light = pack_light(path_shift(F, y, vy, pixel_brdf(F, y, vy), r, leg, true, BEND_FAR, jacobian));
+            s.light = pack_light(path_shift(F, y, vy, pixel_brdf(F, y, vy), r, geometry, true, BEND_FAR, jacobian));
             s.jacobian = jacobian;
             if (jacobian > 0.0f && (s.light & 0x7ffffffu) != 0u) list_add(F, LIST_SHARE, at * PAIRS + k);
         }

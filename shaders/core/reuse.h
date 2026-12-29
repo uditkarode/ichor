@@ -152,14 +152,15 @@ float3 path_light(FRAME, Pixel x, float3 v, Brdf m, Reservoir r, OUT(Leg) leg) {
     leg.g = 1.0f;
     leg.dir = r.p;
     leg.far_ = 1e6f;
-    if ((r.flags & PATH_EXISTS) == 0u) return float3(0.0f);
+    if ((r.flags & PATH_EXISTS) == 0u || (r.light & 0x7ffffffu) == 0u) return float3(0.0f);
+    float cosine = 0.0f;
     if ((r.flags & PATH_SKY) == 0u) {
         float3 d = float3(r.p) - float3(x.p);
         float d2 = max(dot(d, d), 1e-8f);
         leg.far_ = sqrt(d2);
         leg.dir = d / leg.far_;
-        float c = -dot(unpack_direction(r.n), leg.dir);
-        if ((r.flags & PATH_LIGHT) != 0u || r.light_pdf > 0.0f) c = abs(c);
+        cosine = -dot(unpack_direction(r.n), leg.dir);
+        float c = (r.flags & PATH_LIGHT) != 0u || r.light_pdf > 0.0f ? abs(cosine) : cosine;
         leg.g = c / d2;
         if (c <= 1e-4f) { leg.g = 0.0f; return float3(0.0f); }
     }
@@ -168,7 +169,7 @@ float3 path_light(FRAME, Pixel x, float3 v, Brdf m, Reservoir r, OUT(Leg) leg) {
     if (below && m.back == 0.0f) return float3(0.0f);
     float w = 1.0f;
     float3 f;
-    if ((r.flags & PATH_SKY) == 0u && ((r.flags & PATH_LIGHT) != 0u || r.light_pdf > 0.0f)) w = beam_share(packed_beam(r.n), -dot(unpack_direction(r.n), leg.dir));
+    if ((r.flags & PATH_SKY) == 0u && ((r.flags & PATH_LIGHT) != 0u || r.light_pdf > 0.0f)) w = beam_share(packed_beam(r.n), cosine);
     if (!(w > 0.0f)) return float3(0.0f);
     if ((r.flags & PATH_LIGHT) != 0u) {
         f = brdf_eval(m, v, leg.dir, leg.pdf);
