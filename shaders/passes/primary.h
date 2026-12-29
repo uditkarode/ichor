@@ -24,9 +24,6 @@ KERNEL_LINE(size_list) {
     F.lists[i].one = F.lists[i].also_one = 1u;
 }
 
-// Drops the last frame's surfaces, so that no pixel takes a path from there.
-KERNEL_LINE(forget_pixels) { F.surfaces_before[px.x].t = -1.0f; }
-
 // What a ray from the camera meets behind so many panes of glass. The last one goes on through the rest of them.
 #define PANES_SEEN 8
 #define MASK_SEEN (MASK_SOLID | MASK_HOLES | MASK_DECAL)

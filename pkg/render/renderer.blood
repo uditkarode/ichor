@@ -125,10 +125,10 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 76] = [
+priv const KERNELS: [str; 75] = [
     "place_copies", "bend_figures", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
-    "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "watch_lamps", "build_facets", "reference", "reference_resolve", "give_photo", "take_photo", "clear_words", "forget_pixels",
+    "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "watch_lamps", "build_facets", "reference", "reference_resolve", "give_photo", "take_photo", "clear_words",
     "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "cache_trace", "cache_resolve", "find_sun", "shade",
     "find_fog", "keep_fog", "sum_fog", "cover_fog", "light_plumes", "draw_plumes", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings", "clear_sparks", "draw_sparks",
@@ -2037,7 +2037,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.steps_sky(w, fresh)
     let rain_begins = r.begin_rain(w)
     let steady = r.settings.steady
-    // On a relight or after forget_pixels not a single path can use the past.
+    // After a relight or resize the shaders reject the previous frame outright.
     let past = !r.reset && !r.relight && !r.resized
     let lights: Vec<Task> = []
     if r.world.glass { lights.push(task_list("look_through_glass", LIST_GLASS)) }
@@ -2078,7 +2078,6 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     if keep_fog { lights.push(task_with("keep_fog", FOG_LAYERS, FOG_CELLS.0, FOG_CELLS.1 * (FOG_CELLS.2 / FOG_LAYERS))) }
     if steady { lamps.push(task("patch_trace", (width + 1) / 2, (height + 1) / 2)) }
     let groups: Vec<Vec<Task>> = []
-    if r.resized { groups.push([task("forget_pixels", width * height, 1)]) }
     // The light cache goes by which lamps changed.
     let apart = r.store.lamplight.apart.size >= APART_BYTES
     if r.world.lamps_near > 0 && (!steady || apart || r.reset || r.relight) {
@@ -2890,7 +2889,7 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
             for scale in [2.0f32, 1.0, 2.0] {
                 assert r.resize(scale)? is .None
                 let _ = r.draw(0.016)?
-                assert !r.steps.contains("pick_before") && !r.steps.contains("look_before")
+                assert !r.steps.contains("pick_before") && !r.steps.contains("look_before") && !r.steps.contains("forget_pixels")
                 let _ = r.draw(0.016)?
                 let n = r.input_width.to_u64() * r.input_height.to_u64()
                 let s = r.store

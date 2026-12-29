@@ -39,7 +39,7 @@ Past find_past(FRAME, uint2 px, Pixel x) {
     Past w;
     w.at = pixel_before(F, px, tex_read(F.motion, px).xy) - 0.5f;
     w.open = 0u;
-    if (x.t < 0.0f || F.reset != 0u || F.relight != 0u) return w;
+    if (x.t < 0.0f || F.reset != 0u || F.relight != 0u || F.resized != 0u) return w;
     if (F.steady_light == 0u) {
         if (F.path_points[pixel_index(F, px)].history != 0u) return w;
     } else if (lamps_changed(F) && inside(F, int2(floor(w.at + 0.5f)))) {
