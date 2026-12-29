@@ -77,10 +77,10 @@ pub struct World {
     pub bones: ichor.gpu.Buffer
     /// The poses needed for this frame's dispatches, in their order.
     priv poses: Vec<u32>
-    /// Source vertices in the wind, followed by their motion data.
+    /// One shift back to the original mesh per instance in the wind, followed by the motion data.
     pub blown: ichor.gpu.Buffer
     pub first_blown: u32
-    pub blown_vertices: u32
+    pub first_swing: u32
     pub before_blown: u32
     /// Where the vertices of figures, and then those that the wind moves, were in the last frame.
     pub positions_before: ichor.gpu.Buffer
@@ -634,7 +634,7 @@ pub fn World.settle_wind(mut w: World, mut b: Bending, c: Camera, aspect: f32, w
         }
         let rest: u64 = 1
         while rest < LONGEST_REST && near > EACH_FRAME_UP_TO * wind.length() * rest.to_f32() { rest *= 2 }
-        let body = w.leafy[i].parts[0].hips is .Some
+        let body = w.leafy[i].parts[0].body
         if body {
             // Bodies move so slowly that one can hardly tell when they rest in between.
             rest = if near < 10.0 { 8 } else { 32 }
@@ -998,6 +998,8 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     let soft_parts: Vec<Vec<u32>> = []
     let leafy: Vec<Leafy> = []
     let swingers: Vec<Swinging> = []
+    let first_swing = order.len()
+    let blown: Vec<u32> = []
     for b in windy.swingers {
         let first = movers.len()
         let rests: Vec<math.Transform> = []
@@ -1012,6 +1014,12 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
                         let mesh = s.meshes[instance.mesh.to_u64()]
                         if instance.to_world != rest || kind_of(s, mesh) != k || (mesh.first_vertex >= windy.first_vertex) != soft { continue }
                         order.push(i.to_u64())
+                        // find_windy appends a mesh per flexible part, in order.
+                        if soft {
+                            let part = windy.blown[(instance.mesh - windy.blown[0].mesh).to_u64()]
+                            assert part.mesh == instance.mesh
+                            blown.push(part.shift)
+                        } else { blown.push(0) }
                         movers.push(Mover { now: rest, was: rest, mask: k.mask(), shown: true })
                         meshes.push(instance.mesh)
                     }
@@ -1292,11 +1300,11 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     // Laying out the threads still needs the original vertex attributes.
     let cloth = ClothShown.new(dev, s, threads)?
     pack_vertices(mut s.attributes, coordinates)
-    let blown_vertices = windy.words.len().to_u32()
-    windy.words.append_move(windy.motions)
+    assert blown.len() == first_figure - first_swing
+    blown.append_move(windy.motions)
     let w = World {
         positions
-        blown_vertices
+        first_swing: first_swing.to_u32()
         coordinates
         vertices: upload(dev, s.attributes)?
         indices: indices.buffer
@@ -1351,7 +1359,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         bent: upload(dev, s.bent)?
         bones: ichor.gpu.Gpu.new_buffer(dev, bone_words * 4, .Scratch)?
         poses: Vec.with_capacity(bone_words)
-        blown: upload(dev, windy.words)?
+        blown: upload(dev, blown)?
         first_blown: windy.first_vertex
         before_blown
         positions_before: ichor.gpu.Gpu.new_buffer(dev, (s.vertex_count() - windy.first_vertex.to_u64() + before_blown.to_u64()) * 12, .Private)?

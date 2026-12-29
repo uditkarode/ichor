@@ -652,8 +652,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("uint", "copy_words", w.copies.words)
     b.buffer("Bent", "bent", w.bent)
     b.buffer_from("FigurePart", "figure_parts", w.bent, w.bent_count.to_u64() * ichor.scene.BENT_WORDS * 4)
-    b.buffer("uint", "blown", w.blown)
-    b.buffer_from("uint", "motions", w.blown, w.blown_vertices.to_u64() * ichor.scene.BLOWN_WORDS * 4)
+    b.buffer("uint", "wind_shifts", w.blown)
+    b.buffer_from("uint", "motions", w.blown, (w.first_figure - w.first_swing).to_u64() * 4)
     b.buffer("packed_float2", "cloth", w.cloth.places)
     b.buffer("Placement", "bones", w.bones)
     b.buffer("packed_float3", "positions_before", w.positions_before)
@@ -951,6 +951,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.uint("first_figure", w.first_figure)
     b.uint("first_bent", w.first_bent)
     b.uint("first_blown", w.first_blown)
+    b.uint("first_swing", w.first_swing)
     b.uint("before_blown", w.before_blown)
     b.uint("edges_map", w.edges_map)
     b.uint("threads", w.cloth.pictures)
@@ -2004,11 +2005,8 @@ priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending) needs { ichor.gpu.Gp
     let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "bend", r.steps.len())
     for v in b.vertices { ichor.gpu.Gpu.dispatch(pass, figures, r.blocks, w.block, [v.part, v.source_shift, v.first_bone, v.previous], v.count, 1) }
     for v in b.blown {
-        if v.hips is .Some {
-            ichor.gpu.Gpu.dispatch(pass, breathe, r.blocks, w.block, [v.first, v.motion, 0, 0], v.vertices, 1)
-            continue
-        }
-        ichor.gpu.Gpu.dispatch(pass, if v.cloth { cloth } else { leaves }, r.blocks, w.block, [v.first, r.world.place_of(v.instance), if v.alone { 1 } else { 0 }, v.motion], v.vertices, 1)
+        let kernel = if v.body { breathe } else if v.cloth { cloth } else { leaves }
+        ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [v.first, r.world.place_of(v.instance), if v.alone { 1 } else { 0 }, v.motion], v.vertices, 1)
     }
     for v in b.held { ichor.gpu.Gpu.dispatch(pass, hold, r.blocks, w.block, [v.0, 0, 0, 0], v.1, 1) }
     for v in b.rested { ichor.gpu.Gpu.dispatch(pass, hold, r.blocks, w.block, [v.0, 1, 0, 0], v.1, 1) }

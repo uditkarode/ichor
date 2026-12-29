@@ -28,11 +28,11 @@ void put_blown(FRAME, uint source, uint at, float3 p, float3 n, float3 t) {
     F.vertices[at].tangent = (pack_direction(t) & 0xfffeffffu) | (F.vertices[source].tangent & 0x10000u);
 }
 
-// `push.a` is the first vertex among those that move on their own, `push.b` the instance whose wind they take, and
-// `push.c` says whether it is the only one, so that its leaves can lean to where the wind blows.
+// `push.a` is the first vertex among those that move on their own, `push.b` the instance whose wind they take,
+// `push.c` says whether it is the only one, and `push.d` begins the motion data.
 KERNEL_LINE(sway_leaves) {
     uint at = F.first_blown + push.a + px.x;
-    uint source = F.blown[push.a + px.x];
+    uint source = at - F.wind_shifts[push.b - F.first_swing];
     // One record per leaf, shared even when its vertices are not consecutive.
     uint k = F.motions[push.d + px.x];
     float swing = asfloat(F.motions[k + 4u]), pace = asfloat(F.motions[k + 5u]), begin = asfloat(F.motions[k + 6u]);
@@ -61,7 +61,7 @@ KERNEL_LINE(sway_leaves) {
 // A hem turns about its upper edge, by an angle that runs along it in waves.
 KERNEL_LINE(sway_cloth) {
     uint at = F.first_blown + push.a + px.x;
-    uint source = F.blown[push.a + px.x];
+    uint source = at - F.wind_shifts[push.b - F.first_swing];
     // A hem has a pivot, an axis, an amplitude and a pace, but no phase.
     uint k = push.d + px.x * 6u;
     float swing = asfloat(F.motions[k + 4u]), pace = asfloat(F.motions[k + 5u]);
@@ -94,13 +94,13 @@ KERNEL_LINE(sway_cloth) {
 // The hips and neck come first, then four words for each vertex.
 KERNEL_LINE(breathe) {
     uint at = F.first_blown + push.a + px.x;
-    uint source = F.blown[push.a + px.x];
+    uint source = at - F.wind_shifts[push.b - F.first_swing];
     Vertex v = F.vertices[source];
     float3 p = F.positions[source], n = unpack_direction(v.normal), t = unpack_direction(v.tangent & 0xfffeffffu);
-    float3 hips = wind_point(F, push.b), neck = wind_point(F, push.b + 3u);
-    uint k = push.b + 6u + px.x * 4u;
+    float3 hips = wind_point(F, push.d), neck = wind_point(F, push.d + 3u);
+    uint k = push.d + 6u + px.x * 4u;
     float swing = asfloat(F.motions[k + 1u]), pace = asfloat(F.motions[k + 2u]), begin = asfloat(F.motions[k + 3u]);
-    float4 dice = dice4(hash_combine(F.motions[push.b], F.motions[push.b + 2u])) * TAU;
+    float4 dice = dice4(hash_combine(F.motions[push.d], F.motions[push.d + 2u])) * TAU;
     float time = F.time;
     // About fourteen breaths a minute, out more slowly than in.
     float breath = sin(1.47f * time + dice.x + 0.4f * sin(1.47f * time + dice.x));

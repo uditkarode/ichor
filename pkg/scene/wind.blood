@@ -2,9 +2,6 @@
 /// so that no leaf and no cable gets longer. Bodies without a skeleton, which breathe, move in the same way.
 namespace ichor.scene
 
-/// One source vertex per moving vertex. The motion data follows this array.
-pub const BLOWN_WORDS: u64 = 1
-
 /// Instances that turn together, as one piece.
 pub struct Swinger {
     pub instances: Vec<u32>
@@ -35,14 +32,14 @@ pub struct Swinger {
     pub alone: bool
     /// The first word of the motion in Windy.motions, as read by shaders/passes/wind.h.
     pub motion: u32
-    /// For a body, the point between its hips in the space of the mesh.
-    pub hips: Option<math.Vec3> = .None
+    /// How far each vertex is from the original in the vertex arrays.
+    pub shift: u32
+    pub body: bool
 }
 
 pub struct Windy {
     pub swingers: Vec<Swinger> = []
     pub blown: Vec<Blown> = []
-    pub words: Vec<u32> = []
     pub motions: Vec<u32> = []
     /// The vertices that move on their own come after all others.
     pub first_vertex: u32 = 0
@@ -349,7 +346,6 @@ priv fn Scene.add_blown(mut s: Scene, mut w: Windy, instance: u32, moves: [Move]
         let at = from_.first_vertex.to_u64() + v
         for k in 0..3 { s.positions.push(s.positions[at * 3 + k]) }
         for k in 0..ATTRIBUTE_WORDS { s.attributes.push(s.attributes[at * ATTRIBUTE_WORDS + k]) }
-        w.words.push(at.to_u32())
         let m = moves[v]
         if leaves {
             let piece = m.piece.to_u64()
@@ -367,7 +363,7 @@ priv fn Scene.add_blown(mut s: Scene, mut w: Windy, instance: u32, moves: [Move]
         if !cloth { w.motions.push(m.begin.to_bits()) }
     }
     s.meshes.push(Mesh { first_vertex: first, ..from_ })
-    Blown { mesh: (s.meshes.len() - 1).to_u32(), first: first - w.first_vertex, vertices: from_.vertices, cloth, instance, alone: true, motion: motion.to_u32(), hips }
+    Blown { mesh: (s.meshes.len() - 1).to_u32(), first: first - w.first_vertex, vertices: from_.vertices, cloth, instance, alone: true, motion: motion.to_u32(), shift: first - from_.first_vertex, body: hips is .Some }
 }
 
 /// What an instance is to the wind.
@@ -666,12 +662,10 @@ test "leaves of a plant turn about where they meet its wood" {
     assert w.first_vertex.to_u64() == count
     assert s.vertex_count() == count + 24
     assert s.instances[1].mesh == w.blown[0].mesh
+    assert w.first_vertex + w.blown[0].first - w.blown[0].shift == s.meshes[green.to_u64()].first_vertex
     // The pivot is the side of the leaf at the trunk, in the space of the leaf.
-    assert w.words.len() == 24 && w.motions.len() == 24 + 7
-    for v in 0..24 {
-        assert w.words[v] == s.meshes[green.to_u64()].first_vertex + v.to_u32()
-        assert w.motions[v] == 24
-    }
+    assert w.motions.len() == 24 + 7
+    for v in 0..24 { assert w.motions[v] == 24 }
     assert f32.from_bits(w.motions[24]) == -0.2
     assert f32.from_bits(w.motions[28]) > 0.0
 }
