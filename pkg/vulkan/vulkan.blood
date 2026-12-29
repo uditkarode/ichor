@@ -452,6 +452,9 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let s: State = load(dev.raw)
         let o: Order = load(cmd.raw)
         o.timer = timer
+        // Another pass can run a third-party denoiser or start a
+        // new command buffer. Only reuse bindings within this pass.
+        o.frame = 0
         store(cmd.raw, o)
         s.mark(o.commands, label, timer)
         s.stamp(cmd.raw, timer, false)
@@ -463,7 +466,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let s: State = load(o.state)
         let d = s.desk()
         let _ = Call.c3(s.calls.bind_pipeline, o.commands, COMPUTE, pipeline.raw)
-        s.write_push(mut d, o.commands, frame, frame_at, push, width, height)
+        s.write_push(mut d, pass.raw, o, frame, frame_at, push, width, height)
         let (w, h) = workgroups(pipeline.row_width, width, height)
         let _ = Call.c4(s.calls.dispatch, o.commands, w.to_u64(), h.to_u64(), 1)
     }
@@ -474,7 +477,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let d = s.desk()
         let h: Held = load(args.raw)
         let _ = Call.c3(s.calls.bind_pipeline, o.commands, COMPUTE, pipeline.raw)
-        s.write_push(mut d, o.commands, frame, frame_at, push, 0xffff_ffff, 0xffff_ffff)
+        s.write_push(mut d, pass.raw, o, frame, frame_at, push, 0xffff_ffff, 0xffff_ffff)
         let _ = Call.c3(s.calls.dispatch_indirect, o.commands, h.buffer, args_at)
     }
 

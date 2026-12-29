@@ -40,11 +40,10 @@ priv fn Settings.packed_guides(s: Settings) -> bool {
     !s.own_denoiser && s.upscaler == .Dlss && (s.oidn || s.steady)
 }
 
-/// MetalFX and DLSS Ray Reconstruction take the transparency picture
-/// themselves. With Open Image Denoise or steady light DLSS only enlarges
-/// the picture, after take_light or shade has added any fog and smoke.
-priv fn Settings.takes_overlay(s: Settings) -> bool {
-    !s.own_denoiser && !s.packed_guides()
+/// MetalFX is configured with a transparency layer. DLSS Ray
+/// Reconstruction can leave it out on frames without fog or smoke.
+priv fn Settings.requires_overlay(s: Settings) -> bool {
+    !s.own_denoiser && s.upscaler == .MetalFx
 }
 
 priv fn Settings.shine_step(s: Settings) -> str { if s.upscaler == .Dlss { "lay_lamps" } else { "lay_shine" } }
@@ -1111,7 +1110,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         fog_sums: ichor.gpu.Gpu.new_buffer(dev, 4, .Scratch)?
         settled: if set.upscaler == .MetalFx { storage(dev, guide_w, guide_h, .R8)? } else { storage(dev, 1, 1, .R8)? }
         // Steady light also uses the overlay until hold_light.
-        overlay: if set.steady || set.takes_overlay() { target(dev, width, height, .RGBA16F)? } else { target(dev, 1, 1, .RGBA16F)? }
+        overlay: if set.steady || set.requires_overlay() { target(dev, width, height, .RGBA16F)? } else { target(dev, 1, 1, .RGBA16F)? }
         bloom
         bloom_handles: upload(dev, bloom_handles)?
         accumulated: storage(dev, 1, 1, .RGBA32F)?
@@ -1222,7 +1221,7 @@ priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, set: Settings, width: 
         s.specular_distance = retarget(dev, s.specular_distance, width, height)?
     }
     if s.color.raw != 0 { s.color = retarget(dev, s.color, width, height)? }
-    if set.steady || set.takes_overlay() || s.overlay.width > 1 || s.overlay.height > 1 {
+    if set.steady || set.requires_overlay() || s.overlay.width > 1 || s.overlay.height > 1 {
         s.overlay = retarget(dev, s.overlay, width, height)?
     }
     if set.steady { s.lamplight.resize(dev, width, height)? }
@@ -2138,7 +2137,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.world.settle_wind(mut bending, r.camera, aspect, street_wind(r.look), street_way(r.blown), r.time.to_f32(), seconds == 0.0)
     r.world.settle_land(r.camera.eye, seconds)
     r.world.make_room(r.dev)?
-    r.store.covered = r.settings.takes_overlay() || r.look.fog != 0.0 || r.world.plume_count() > 0
+    r.store.covered = r.settings.requires_overlay() || r.look.fog != 0.0 || r.world.plume_count() > 0
     let w = r.start(seconds, true)?
     r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)
     r.place_copies(w)
@@ -2570,7 +2569,7 @@ priv fn Renderer.denoise(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
         specular_distance: r.store.specular_distance
         exposure: r.store.exposure
         settled: r.store.settled
-        overlay: r.store.overlay
+        overlay: if r.store.covered { r.store.overlay } else { ichor.gpu.Texture {} }
         output: r.store.fresh
         jitter_x: -jx
         jitter_y: -jy
@@ -3010,7 +3009,7 @@ test "DLSS reuses the old surfaces and Open Image Denoise lends the space for ca
                 s.resize(dev, set, 130, 74)?
                 assert s.shine_motion.width == 1 && s.motion.width == 130
                 assert s.motion_lit.raw == 0
-                assert s.overlay.width == (if oidn { 1 } else { 130 })
+                assert !set.requires_overlay() && s.overlay.width == 1
                 assert s.roughness.width == (if oidn { 1 } else { 130 })
                 assert s.specular_distance.width == s.roughness.width
             }
@@ -3030,7 +3029,8 @@ test "DLSS reuses the old surfaces and Open Image Denoise lends the space for ca
         assert s.base.raw == 0 && s.lamplight.gloss_new.raw == 0 && s.lamplight.gloss[0].width == 130
         let metal = Settings { upscaler: .MetalFx }
         assert !steady.dlss_paths() && !metal.dlss_paths()
-        assert !steady.takes_overlay() && metal.takes_overlay()
+        assert !steady.requires_overlay() && metal.requires_overlay()
+        assert s.overlay.width == 130 // Steady light also uses it in hold_light.
         assert s.roughness.width == 1 && s.specular_distance.width == 1
         assert !metal.packed_guides() && !(Settings { steady: true, own_denoiser: true }).packed_guides()
         assert steady.shine_step() == "lay_lamps" && metal.shine_step() == "lay_shine"

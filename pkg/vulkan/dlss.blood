@@ -86,7 +86,8 @@ fn State.reconstruct(s: State, commands: u64, r: Reconstruction, f: ichor.gpu.De
         diffuse: dlss_image(f.diffuse_albedo, false)
         specular: dlss_image(f.specular_albedo, false)
         reach: dlss_image(f.specular_distance, false)
-        overlay: dlss_image(f.overlay, false)
+        // The bridge sets pInTransparencyLayer only for a nonzero image.
+        overlay: if f.overlay.raw == 0 { DlssImage {} } else { dlss_image(f.overlay, false) }
         exposure: dlss_image(f.exposure, false)
         output: dlss_image(f.output, true)
         jitter: [f.jitter_x, f.jitter_y]

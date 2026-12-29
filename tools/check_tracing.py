@@ -369,6 +369,7 @@ def render(folder, mode, denoiser, args, run_number):
         print(f"{label} peak {memory['peak_bytes']:,} bytes, {memory['device_waits']} device waits, "
               f"{memory['image_clears']} image clears, {memory['buffer_fills']} buffer fills, "
               f"{memory['live_at_close']} allocations live at close")
+        print(f"{label} {memory['frame_writes']} frame descriptor writes, {memory['pushes']} push constant updates")
         print(f"{label} {memory['pipelines']} compute pipelines, "
               f"{memory['scene_builds']} scene builds, {memory['scene_updates']} scene refits, "
               f"{memory['buffer_copies']} buffer copies totaling {memory['copied_bytes']:,} bytes")
