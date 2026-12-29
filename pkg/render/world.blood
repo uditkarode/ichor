@@ -124,13 +124,44 @@ pub struct World {
     land: Option<LandShown> = .None
     /// Sparks, fire and smoke.
     glowing: Glowing
-    /// Where one of the structures that bend is built anew.
+    /// Where the structures that bend are fitted or built anew, one level per figure.
     room: ichor.gpu.Buffer
 }
 
 /// One level of detail of a figure: its movers, those that move as one piece with their bone, its vertices among all that
 /// bend, and its structures with the bones that each was built with.
 priv struct Level { movers: (u64, u64), stiff: Vec<(u64, u32)>, bent: (u32, u32), meshes: Vec<ichor.gpu.Accel>, built: Vec<Vec<u32>> }
+
+/// Only one level bends at a time. For the whole figure reserve the largest
+/// refit, and tell the caller how much more one full build could need.
+priv fn figure_room(levels: [Level]) -> (u64, u64) {
+    let refit: u64 = 0
+    let rebuild: u64 = 0
+    for level in levels {
+        let all: u64 = 0
+        let extra: u64 = 0
+        for m in level.meshes {
+            all += m.refit
+            if m.room > m.refit { extra = std.num.max(extra, m.room - m.refit) }
+        }
+        refit = std.num.max(refit, all)
+        rebuild = std.num.max(rebuild, all + extra)
+    }
+    (refit, rebuild - refit)
+}
+
+test "the level with the biggest refit need not have the biggest rebuild" {
+    let a = ichor.gpu.Accel { refit: 40, room: 32 }
+    let b = ichor.gpu.Accel { refit: 10, room: 25 }
+    let c = ichor.gpu.Accel { refit: 20, room: 75 }
+    let levels = [
+        Level { movers: (0, 0), stiff: [], bent: (0, 0), meshes: [a, b], built: [] },
+        Level { movers: (0, 0), stiff: [], bent: (0, 0), meshes: [c, b], built: [] }
+    ]
+    assert figure_room([]) == (0, 0)
+    assert figure_room(levels[0..1]) == (50, 15)
+    assert figure_room(levels) == (50, 35)
+}
 
 /// A figure with its levels as a range. `bones` are those that it should have, `was` those that its vertices were bent with
 /// last, unless it is `stale`, and `stood` is its place in the last frame. `pivots` are where its bones begin in the pose
@@ -1038,17 +1069,27 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     let soft_geometries: Vec<ichor.gpu.TriangleGeometry> = []
     for list in soft_parts { for m in list { soft_geometries.push(own_geometry(s, m, positions, indices, holes)) } }
     let soft = ichor.gpu.Gpu.new_bending_meshes(dev, soft_geometries, [list.len().to_u32() for list in soft_parts])?
-    let largest: u64 = 16
+    // All the wind meshes can move together. Only figures get full builds,
+    // and settle_figures chooses at most one mesh across all figures.
+    let refit: u64 = 0
     for n in 0..soft.len() {
-        if n < first_level_part { leafy[n].mesh = soft[n] } else {
+        if n < first_level_part {
+            leafy[n].mesh = soft[n]
+            refit += soft[n].refit
+        } else {
             levels[level_of[n - first_level_part]].meshes.push(soft[n])
             levels[level_of[n - first_level_part]].built.push([])
         }
-        largest = std.num.max(largest, soft[n].room)
         meshes.push(soft[n])
     }
+    let extra: u64 = 0
+    for f in figures {
+        let (fit, more) = figure_room(levels[f.levels.0..f.levels.1])
+        refit += fit
+        extra = std.num.max(extra, more)
+    }
     ichor.gpu.Gpu.free_buffer(dev, transform_buffer)
-    let room = ichor.gpu.Gpu.new_buffer(dev, largest, .Private)?
+    let room = ichor.gpu.Gpu.new_buffer(dev, std.num.max(16, refit + extra), .Private)?
 
     let placements: Vec<u32> = []
     for g in 0..kinds.len() {

@@ -191,8 +191,10 @@ priv fn build_bending(dev: ichor.gpu.Device, descriptors: [Obj], sizes: [AccelSi
     for i in 0..sizes.len() {
         let .Some(a) = Mtl.new_accel(obj(dev.raw), sizes[i].structure) else { fail ichor.gpu.GpuError { what: "out of graphics memory: a figure" } }
         keep(dev, a)
-        let room = raw_buffer(dev, sizes[i].refit, OPTION_PRIVATE)?
-        out.push(ichor.gpu.Accel { raw: a.raw, handle: Mtl.handle(a), scratch: room.raw, descriptor: descriptors[i].raw, room: sizes[i].scratch })
+        out.push(ichor.gpu.Accel {
+            raw: a.raw, handle: Mtl.handle(a), descriptor: descriptors[i].raw
+            room: sizes[i].scratch / 256 * 256 + 256, refit: sizes[i].refit / 256 * 256 + 256
+        })
         scratch_bytes += sizes[i].scratch + 256
     }
     let scratch = raw_buffer(dev, scratch_bytes, OPTION_PRIVATE)?
@@ -442,9 +444,16 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
     fn bend_meshes(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, meshes: [ichor.gpu.Accel], fresh: u64, room: ichor.gpu.Buffer, timer: u64) {
         let e = timed_accel_encoder(cmd, dev, timer)
         Mtl.wait_fence(e, obj(dev.fence))
+        let at: u64 = 0
         for i in 0..meshes.len() {
             let m = meshes[i]
-            if i == fresh { Mtl.accel_build(e, obj(m.raw), obj(m.descriptor), obj(room.raw), 0) } else { Mtl.accel_refit(e, obj(m.raw), obj(m.descriptor), obj(m.raw), obj(m.scratch), 0) }
+            if i == fresh {
+                Mtl.accel_build(e, obj(m.raw), obj(m.descriptor), obj(room.raw), at)
+                at += m.room
+            } else {
+                Mtl.accel_refit(e, obj(m.raw), obj(m.descriptor), obj(m.raw), obj(room.raw), at)
+                at += m.refit
+            }
         }
         Mtl.update_fence(e, obj(dev.fence))
         Mtl.end(e)
