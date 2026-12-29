@@ -247,8 +247,7 @@ priv const FOG_CELLS: (u32, u32, u32) = (160, 90, 64)
 /// Depth slices which reuse a camera direction in keep_fog.
 priv const FOG_LAYERS: u32 = 8
 priv const FOG_COLUMNS: u64 = FOG_CELLS.0.to_u64() * FOG_CELLS.1.to_u64()
-priv const FOG_VOXELS: u64 = FOG_COLUMNS * FOG_CELLS.2.to_u64()
-priv const FOG_WORDS: u64 = FOG_VOXELS * 4
+priv const FOG_WORDS: u64 = FOG_COLUMNS * FOG_CELLS.2.to_u64() * 4
 /// Seconds.
 priv const RAIN_CLOCK: f64 = 64.0
 /// Boxes of rain in front of the camera, each twice as large as the one before: their sides in meters, and the smallest and
@@ -791,11 +790,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.volume_out("fog_whole_out", s.fog[1 - now])
     // In steady light keep_fog and patch_resolve each leave the sums
     // empty for the other. Column depths live through sum_fog.
-    let fog = if set.steady { s.lamplight.patch_sums } else { s.fog_sums }
-    // Adjacent cells have adjacent counts. Most of them get no sample
-    // in a frame and keep_fog can leave the three color sums alone.
-    b.buffer("FogSum", "fog_sums", fog)
-    b.buffer_from("uint", "fog_counts", fog, if fog.size > 4 { FOG_VOXELS * 12 } else { 0 })
+    b.buffer("FogSum", "fog_sums", if set.steady { s.lamplight.patch_sums } else { s.fog_sums })
     b.buffer_from("uint", "fog_ends", s.fog_sums, if !set.steady && s.fog_sums.size > 4 { FOG_WORDS * 4 } else { 0 })
     b.uint("fog_known", if s.fog_known { 1 } else { 0 })
     b.image("settled_out", s.settled)

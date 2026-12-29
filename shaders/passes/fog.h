@@ -52,7 +52,7 @@ KERNEL(find_fog) {
     atomic_add(F.fog_sums[i].r, a.x);
     atomic_add(F.fog_sums[i].g, a.y);
     atomic_add(F.fog_sums[i].b, a.z);
-    atomic_add(F.fog_counts[i], 1u);
+    atomic_add(F.fog_sums[i].count, 1u);
 }
 
 // Group the traced pixels by the column containing each pixel center. Every
@@ -85,13 +85,11 @@ KERNEL(keep_fog) {
         float place = (float(z) + 0.5f) / float(FOG_DEEP);
         float4 air = fog_before(F, F.camera_position + dir * fog_distance_of(F, place));
         uint i = fog_index(cell);
-        uint count = F.fog_counts[i];
-        if (count > 0u) {
-            FogSum s = F.fog_sums[i];
-            air += float4(float3(float(s.r), float(s.g), float(s.b)) * unit_, float(count) / FOG_MEMORY);
-            s.r = s.g = s.b = 0u;
+        FogSum s = F.fog_sums[i];
+        if (s.count > 0u) {
+            air += float4(float3(float(s.r), float(s.g), float(s.b)) * unit_, float(s.count) / FOG_MEMORY);
+            s.r = s.g = s.b = s.count = 0u;
             F.fog_sums[i] = s;
-            F.fog_counts[i] = 0u;
         }
         air *= min(limit / max(air.a, 1e-6f), 1.0f);
         volume_write(F.fog_air_out, cell, float4(min(air.rgb, float3(60000.0f)), air.a));
