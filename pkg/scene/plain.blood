@@ -252,14 +252,16 @@ priv fn listed(corners: [u32], mode: u64) -> Vec<u32> {
     out
 }
 
-/// Checks a primitive and returns it in the plain form, as several ones when the colors of its corners need that.
-fn Opened.plain_parts(mut o: Opened, p: GPrimitive, path: str, ours: bool) -> Vec<GPrimitive> fails { BadFile } {
+/// Checks a primitive and returns it in the plain form, as several ones when the colors of its corners need that. Of a `solid`, which is never drawn, only
+/// places, bones and triangles stay, and triangles that share a corner still do.
+fn Opened.plain_parts(mut o: Opened, p: GPrimitive, path: str, ours: bool, solid: bool) -> Vec<GPrimitive> fails { BadFile } {
     let position = p.attributes.position
     if !o.has(position, 3) { fail BadFile { path: path.clone(), why: "its corners are not all there" } }
     o.settle(position, 3, false)
     if !o.set_bounds(position) { fail BadFile { path: path.clone(), why: "some of its corners are nowhere" } }
     let count = o.g.accessors[position].count
-    let a = GAttributes { ..p.attributes.clone() }
+    let a = if solid { GAttributes { position, normal: .None, tangent: .None, uv: .None, joints: p.attributes.joints, weights: p.attributes.weights } } else { p.attributes.clone() }
+    let faces = a.normal is .None && !solid
     for x in [(a.normal, 3u64), (a.tangent, 4)] { if x.0 is .Some(i) {
         if !o.has(i, x.1) || o.g.accessors[i].count != count { fail BadFile { path: path.clone(), why: "its normals are not all there" } }
         o.settle(i, x.1, false)
@@ -299,7 +301,7 @@ fn Opened.plain_parts(mut o: Opened, p: GPrimitive, path: str, ours: bool) -> Ve
         if corners.any(|c| c.to_u64() >= count) { fail BadFile { path: path.clone(), why: "its triangles name corners that it does not have" } }
     }
     let tints = if ours { [] } else { o.tints_of(a.color, count) }
-    if p.mode == 4 && a.normal is .Some(_) && shift is .None && tints.len() == 0 && (p.indices is .None || o.g.accessors[p.indices ?? 0].sparse is .None) && std.num.max(corners.len(), count) >= 3 { return [GPrimitive { attributes: a, ..p.clone() }] }
+    if p.mode == 4 && !faces && shift is .None && tints.len() == 0 && (p.indices is .None || o.g.accessors[p.indices ?? 0].sparse is .None) && std.num.max(corners.len(), count) >= 3 { return [GPrimitive { attributes: a, ..p.clone() }] }
 
     if p.indices is .None { corners = [i.to_u32() for i in 0..count] }
     let triangles = listed(corners, p.mode)
@@ -315,8 +317,8 @@ fn Opened.plain_parts(mut o: Opened, p: GPrimitive, path: str, ours: bool) -> Ve
         // Pictures that are turned or mirrored have other tangents, which `find_tangents` works out.
         c.tangents = []
     }
-    c = c.pick(triangles, a.normal is .None)
-    if a.normal is .None {
+    c = c.pick(triangles, faces)
+    if faces {
         c.tangents = []
         c.face()
     }
@@ -399,8 +401,9 @@ fn Opened.make_plain(mut o: Opened, path: str) needs { std.sys.Fs } fails { std.
     if !ours { o.plain_materials() }
     for m in 0..o.g.meshes.len() {
         let parts: Vec<GPrimitive> = []
+        let solid = o.g.nodes.any(|n| is_solid(n) && n.mesh == .Some(m))
         // Lines and points come before triangles in the list of modes.
-        for p in o.g.meshes[m].primitives.clone() { if p.mode >= 4 && p.mode <= 6 { parts.append_move(o.plain_parts(p, path, ours)?) } }
+        for p in o.g.meshes[m].primitives.clone() { if p.mode >= 4 && p.mode <= 6 { parts.append_move(o.plain_parts(p, path, ours, solid)?) } }
         o.g.meshes[m].primitives = parts
     }
     if !ours { o.hide_helpers() }
