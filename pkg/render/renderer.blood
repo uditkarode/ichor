@@ -198,6 +198,7 @@ priv const POINT_BYTES: u64 = 20
 priv fn surface_bytes(steady: bool) -> u64 { if steady { POINT_BYTES } else { PIXEL_BYTES } }
 priv fn primary_bytes(steady: bool) -> u64 { if steady { PIXEL_BYTES - POINT_BYTES } else { PIXEL_BYTES } }
 priv const PATH_BYTES: u64 = 32
+priv const PATH_LEFT_BYTES: u64 = 16
 /// Different even sizes so the tables do not repeat together. Signed byte offsets fit up to 254.
 priv const PAIR_SIDES: [u32; 2] = [254, 230]
 /// Lists of pixels, as in `shaders/core/types.h`.
@@ -364,6 +365,8 @@ priv struct Store {
     pixels: ichor.gpu.Buffer
     /// The fabric word of each pixel and both histories, only for scenes with fabric.
     fabrics: ichor.gpu.Buffer
+    /// What thin cloth leaves of the light of each pixel's paths, in scenes where some goes straight through.
+    path_left: ichor.gpu.Buffer
     surfaces: [ichor.gpu.Buffer; 2]
     paths: [ichor.gpu.Buffer; 2]
     through: ichor.gpu.Buffer
@@ -713,6 +716,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer_from("uint", "pixel_cloth", s.fabrics, 2 * cloth)
     b.buffer_from("uint", "surface_cloth", s.fabrics, now * cloth)
     b.buffer_from("uint", "cloth_before", s.fabrics, (1 - now) * cloth)
+    b.buffer("PathLeft", "path_left", s.path_left)
     // The last frame's paths live up to reuse_before. merge_paths then
     // replaces them, reading only the candidates in paths_shared.
     b.buffer("Path", "paths", if set.steady { s.panes } else { s.paths[0] })
@@ -1142,6 +1146,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         through: ichor.gpu.Gpu.new_buffer(dev, n * 4, .Scratch)?
         entries: ichor.gpu.Buffer {}
         fabrics: ichor.gpu.Buffer {}
+        path_left: ichor.gpu.Buffer {}
         lists: ichor.gpu.Gpu.new_buffer(dev, LISTS * LIST_BYTES, .Private)?
         listed: ichor.gpu.Buffer {}
         seen: ichor.gpu.Gpu.new_buffer(dev, n * SEEN_BYTES, .Scratch)?
@@ -1183,6 +1188,8 @@ priv fn Store.make_material_room(mut s: Store, dev: ichor.gpu.Device, set: Setti
     let n = s.surfaces[0].size / surface_bytes(set.steady)
     let entries = if world.skin { n * 12 } else { 12 }
     let fabrics = if world.has_fabric() { n * (if set.steady { 4 } else { 12 }) } else { 4 }
+    let left = if !set.steady && world.thin_cloth() == 2 { n * PATH_LEFT_BYTES } else { PATH_LEFT_BYTES }
+    if s.path_left.size != left { remake(dev, mut s.path_left, left, .Zeroed)? }
     if s.fabrics.size != fabrics { remake(dev, mut s.fabrics, fabrics, if set.steady { .Scratch } else { .Zeroed })? }
     // Bending is finished before primary writes the first Pane. Nothing
     // in this buffer survives to the next frame, even across scenes.
@@ -2857,7 +2864,8 @@ pub fn Renderer.change_materials(mut r: Renderer, changes: [(u64, ichor.scene.Tu
     r.world.change_materials(r.dev, changes)?
     // A first fabric needs zero cloth words for the previous surfaces.
     // Keep the history if the last fabric was just removed.
-    if r.store.fabrics.size <= 4 && r.world.has_fabric() { r.store.make_material_room(r.dev, r.settings, r.world)? }
+    let first_open = !r.settings.steady && r.store.path_left.size <= PATH_LEFT_BYTES && r.world.thin_cloth() == 2
+    if (r.store.fabrics.size <= 4 && r.world.has_fabric()) || first_open { r.store.make_material_room(r.dev, r.settings, r.world)? }
 }
 
 /// Shows another scene from the next frame on, seen from where the camera is. This is quick for one that has most of its pictures
@@ -3104,6 +3112,31 @@ test "only MetalFX frame generation adds a display and keeps the latest picture"
             assert r.prepare_between(1) is .None
             assert r.store.display[side] == first && r.store.display[1 - side] != first
             assert r.prepare_between(2) is .None && r.store.display[side] == first
+        }
+    }
+}
+
+test "only paths in scenes with cloth that light goes straight through keep what it leaves" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        let linen = ichor.scene.fabric_number("linen")
+        for steady in [false, true] {
+            for (flags, fabric) in [(0u32, linen), (ichor.scene.MATERIAL_CLOTH, 0), (ichor.scene.MATERIAL_CLOTH, linen)] {
+                let scene = ichor.scene.Scene.new()
+                let cloth = scene.add_material("cloth", ichor.scene.Material { flags, fabric, passes: 0.3 })
+                let mesh = scene.add_box(math.Vec3.ONE, cloth)
+                let object = scene.add_object("cloth", false)
+                scene.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
+                let view_ = scene.view
+                let world = World.load(dev, move scene, 64, "shaders")?
+                let r = Renderer.new(dev, move world, view_, Settings { width: 160, height: 96, steady, own_denoiser: true }, "shaders")?
+                let all = r.store.surfaces[0].size / surface_bytes(steady) * PATH_LEFT_BYTES
+                let open = flags != 0 && fabric != 0 && !steady
+                assert r.store.path_left.size == (if open { all } else { PATH_LEFT_BYTES })
+                r.change_materials([(cloth.to_u64(), ichor.scene.Tuned { fabric: .Some(linen) })])?
+                assert r.store.path_left.size == (if flags != 0 && !steady { all } else { PATH_LEFT_BYTES })
+            }
         }
     }
 }

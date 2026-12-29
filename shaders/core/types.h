@@ -346,6 +346,10 @@ struct Shift { uint light; float jacobian; };
 // signed bytes since the largest pairing table is 254 across.
 #define PAIRS 2
 struct Sharing { uint light, offsets; Shift to[PAIRS]; };
+// What thin cloth leaves of the light between a pixel and the end of its path, as `pack_light` has it, in scenes where some goes straight through: for
+// the path of the last frame, for the one that is found now, and for that one at each partner. Until there are partners, `to` first holds what is left
+// along a new ray and the chance that cloth gave it, and then what is left from here to the old path and from the old place to the new one.
+struct PathLeft { uint before, now; uint to[PAIRS]; };
 
 // What the rays of a frame bring to a cell of the fog.
 struct FogSum { uint r, g, b, count; };
@@ -411,7 +415,9 @@ struct List { uint count, groups, one, also_one; };
 
 // The pixel of the last frame whose path a pixel takes over, and whether the way is open: to its path from here, and to the
 // path from here at its place.
-#define PAST_PIXEL 0x3fffffffu
+#define PAST_PIXEL 0x1fffffffu
+// That rays were sent to find out about both ways, so that `PathLeft.to` holds what cloth leaves on them.
+#define PAST_LOOKED 0x20000000u
 #define PAST_OPEN_HERE 0x40000000u
 #define PAST_OPEN_THERE 0x80000000u
 
