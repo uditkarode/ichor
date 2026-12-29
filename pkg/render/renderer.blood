@@ -752,9 +752,12 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.texture("clouds_old", s.clouds[m.sky.old])
     b.texture("clouds_new", s.clouds[m.sky.new])
     b.image("clouds_out", s.clouds[m.sky.out])
-    b.texture("base", s.base)
-    b.image("base_out", s.base)
-    b.read_write("base_both", s.base)
+    // Shade is done with base before the upscaler writes fresh. All
+    // access to base is by traced pixel, even on a coarser frame.
+    let base = if s.base.raw == 0 { s.fresh } else { s.base }
+    b.texture("base", base)
+    b.image("base_out", base)
+    b.read_write("base_both", base)
     b.texture("glare", s.glare[now])
     b.image("glare_out", s.glare[now])
     b.texture("glare_before", s.glare[1 - now])
@@ -830,7 +833,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.texture("overlay", s.overlay)
     b.read_write("overlay_both", s.overlay)
     s.cleaning.write(mut b, now, set.filters_paths(), s.color)
-    s.lamplight.write(mut b, now, s.color, s.glare[now], s.overlay)
+    s.lamplight.write(mut b, now, s.color, s.glare[now], s.overlay, s.linear[mirror])
     b.uint("steady_light", if set.steady { 1 } else { 0 })
     b.uint("spot_count", set.spots())
     b.uint("denoiser", if set.own_denoiser { DENOISER_OWN } else if set.upscaler == .Dlss { DENOISER_DLSS } else { DENOISER_METALFX })
@@ -1008,6 +1011,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
     }
     // Only MetalFX frame generation reads the previous display.
     let display = storage(dev, set.width, set.height, .BGRA8)?
+    let share = !set.own_denoiser && width <= set.width && height <= set.height
     let (guide_w, guide_h) = if set.own_denoiser { (1u32, 1u32) } else { (width, height) }
     Store {
         sky_transmittance: storage(dev, 256, 64, .RGBA16F)?
@@ -1019,7 +1023,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         cloud_detail: cloud_noise(dev, 1)?
         cloud_shadow: storage(dev, 1, 1, .R16F)?
         clouds: [storage(dev, 1, 1, .RGBA16F)?, storage(dev, 1, 1, .RGBA16F)?, storage(dev, 1, 1, .RGBA16F)?]
-        base: target(dev, width, height, .RGBA16F)?
+        base: if share { ichor.gpu.Texture {} } else { target(dev, width, height, .RGBA16F)? }
         glare: [target(dev, width, height, .RGBA16F)?, target(dev, width, height, .RGBA16F)?]
         calm: [calm_picture(dev, set, width, height)?, calm_picture(dev, set, width, height)?]
         depth: target(dev, width, height, .R32F)?
@@ -1088,7 +1092,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         found: ichor.gpu.Gpu.new_buffer(dev, FOUND_ACROSS.to_u64() * FOUND_DOWN.to_u64() * FOUND_WORDS * 4, .Shared)?
         caustic_sums: ichor.gpu.Buffer {}
         caustics: ichor.gpu.Buffer {}
-        lamplight: new_lamplight(dev, set.steady, width, height)?
+        lamplight: new_lamplight(dev, set.steady, share, width, height)?
     }
 }
 
@@ -1125,7 +1129,7 @@ priv fn remake(dev: ichor.gpu.Device, mut b: ichor.gpu.Buffer, bytes: u64, usage
 
 /// Makes the pictures of the traced size again at another size. The buffers stay, so `make_room` comes first for a larger one.
 priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, set: Settings, width: u32, height: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    s.base = retarget(dev, s.base, width, height)?
+    if s.base.raw != 0 { s.base = retarget(dev, s.base, width, height)? }
     for i in 0..2 { s.glare[i] = retarget(dev, s.glare[i], width, height)? }
     if !set.own_denoiser {
         s.motion_lit = again(dev, s.motion_lit, width, height)?
@@ -2737,6 +2741,7 @@ test "DLSS reuses the old surfaces and Open Image Denoise lends the space for ca
                 assert s.paths[1].size == (if oidn { 0 } else { n * PATH_BYTES })
                 assert s.listed.size == n * 8 && listed_bytes(set, true) == 12
                 assert s.surfaces[0].size >= n * 20
+                assert s.base.raw == 0 && s.fresh.width == set.width
                 assert s.shine_motion.width == 1 && s.motion.width > 1
                 s.resize(dev, set, 130, 74)?
                 assert s.shine_motion.width == 1 && s.motion.width == 130
@@ -2744,7 +2749,11 @@ test "DLSS reuses the old surfaces and Open Image Denoise lends the space for ca
             }
         }
         assert listed_bytes(Settings { upscaler: .MetalFx }, false) == 20
-        let steady = Settings { upscaler: .Dlss, steady: true }
+        let steady = Settings { width: 258, height: 146, upscaler: .Dlss, steady: true }
+        let s = new_store(dev, steady, "shaders", 258, 146)?
+        assert s.base.raw == 0 && s.lamplight.gloss_new.raw == 0
+        s.resize(dev, steady, 130, 74)?
+        assert s.base.raw == 0 && s.lamplight.gloss_new.raw == 0 && s.lamplight.gloss[0].width == 130
         let metal = Settings { upscaler: .MetalFx }
         assert !steady.dlss_paths() && !metal.dlss_paths()
         assert !steady.takes_overlay() && metal.takes_overlay()
