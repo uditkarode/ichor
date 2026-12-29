@@ -46,7 +46,7 @@ test "a number that is none is refused where a rule gives it to a function" {
     provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
         let answer = tried([
             ("kinds/ann.ts", COUNTS),
-            ("kinds/ball.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.2, 0.2, 0.2] }, body: \"loose\", state: { size: 1 } })\n"),
+            ("kinds/ball.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.2, 0.2, 0.2] }, weight: 0.5, body: \"loose\", state: { size: 1 } })\n"),
             ("places/yard.ts", "import { place, put } from \"ichor\"\nexport default place({ things: { ann: put(\"ann\", { at: [3, 0, -3] }), ball: put(\"ball\", { at: [2, 0, 2] }) }, start: { at: [0, 0, 1] } })\n"),
             ("tests/none.ts", """
     import { test } from "ichor"
@@ -191,7 +191,7 @@ test "a thing that does not show is in nobody's way after a rule puts it somewhe
 test "a thing that was removed can be given to someone, and one that was spawned is refused" {
     provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
         let answer = tried([
-            ("kinds/coin.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.1, 0.02, 0.1] }, body: \"loose\", carry: true, hold: { grip: \"flat\", thumb: \"back\" } })\n"),
+            ("kinds/coin.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.1, 0.02, 0.1] }, weight: 0.1, body: \"loose\", carry: true, hold: { grip: \"flat\", thumb: \"back\" } })\n"),
             ("places/yard.ts", """
     import { place, put } from "ichor"
     export default place({
@@ -261,8 +261,8 @@ test "a place that is left for itself keeps the state and what the player has" {
     provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
         let folders = write_game([
             ("game.ts", "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"yard\", state: { day: 1 } })\n"),
-            ("kinds/coin.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.1, 0.02, 0.1] }, body: \"loose\", carry: true, hold: { grip: \"flat\", thumb: \"back\" } })\n"),
-            ("kinds/stone.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.1, 0.02, 0.1] }, body: \"loose\", carry: true, hold: { grip: \"flat\", thumb: \"back\" } })\n"),
+            ("kinds/coin.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.1, 0.02, 0.1] }, weight: 0.1, body: \"loose\", carry: true, hold: { grip: \"flat\", thumb: \"back\" } })\n"),
+            ("kinds/stone.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.1, 0.02, 0.1] }, weight: 0.1, body: \"loose\", carry: true, hold: { grip: \"flat\", thumb: \"back\" } })\n"),
             ("places/yard.ts", """
     import { place, put } from "ichor"
     export default place({
@@ -326,7 +326,7 @@ test "all that rules did goes on after the files changed" {
         let folders = write_game([
             ("game.ts", GAME),
             ("kinds/ghost.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [1, 2, 1] }, state: { there: false }, pose: ({ self }) => ({ shown: self.there }) })\n"),
-            ("kinds/coin.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.1, 0.02, 0.1] }, body: \"loose\", carry: true, hold: { grip: \"flat\", thumb: \"back\" } })\n"),
+            ("kinds/coin.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.1, 0.02, 0.1] }, weight: 0.1, body: \"loose\", carry: true, hold: { grip: \"flat\", thumb: \"back\" } })\n"),
             ("kinds/ann.ts", COUNTS),
             ("places/yard.ts", """
     import { place, put } from "ichor"

@@ -38,7 +38,7 @@ test "a lift takes the player and a crate up, a train goes its way and back, and
                 import { kind } from "ichor"
                 export default kind({ model: { box: [2, 1, 2] }, state: { down: false }, pose: ({ self }) => ({ slide: [0, self.down ? -2.4 : 0, 0], seconds: 2 }), on: { crush({ world, by }) { world.lose(by.name) } } })
                 """)
-            ("kinds/crate.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.5, 0.5, 0.5] }, body: \"loose\" })\n")
+            ("kinds/crate.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.5, 0.5, 0.5] }, weight: 12, body: \"loose\" })\n")
             ("kinds/man.ts", "import { character } from \"ichor\"\nexport default character({ figure: \"Ann\" })\n")
             ("places/field.ts", """
                 import { place, put } from "ichor"

@@ -69,3 +69,21 @@ test "how something is held and worn arrives in the engine, and a kind goes befo
         std.sys.Fs.remove_tree(folders.game)?
     }
 }
+
+test "what falls says how heavy it is, and what is solid what it is made of" {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+        let light = tried_kind(box_with("body: \"loose\""), [])?
+        assert light.contains("a falls and can be pushed, and neither its kind nor its model says how heavy it is: with `weight`, in kilograms") && light.contains("\"example\":\"weight: 2\"")
+        assert tried_kind(box_with("body: \"loose\", weight: 1"), [])?.contains("\"ok\":true")
+        let odd = tried_kind(box_with("made_of: \"glas\""), [])?
+        assert odd.contains("\"ok\":false")
+        let of: fn(str) -> str = { more => "import { model } from \"ichor\"\nexport default model({ size: [0.2, 0.2, 0.2], $more parts: [{ box: [0.2, 0.1, 0.2], material: \"oak\" }, { box: [0.2, 0.1, 0.2], at: [0, 0.1, 0], material: \"steel\" }] })\n" }
+        let jug: fn(str) -> str = { more => "import { kind } from \"ichor\"\nexport default kind({ model: \"jug\", $more })\n" }
+        // Two materials that sound alike need no more, and two that do not are asked about.
+        let mixed = tried_kind(jug(""), [("assets/jug.ts", of(""))])?
+        assert mixed.contains("a is solid, and neither its kind nor its model jug says what most of it is made of, for how it sounds: with `made_of`. Its materials are of wood, metal") && mixed.contains("made_of: \\\"wood\\\"")
+        assert tried_kind(jug(""), [("assets/jug.ts", of("made_of: \"metal\", "))])?.contains("\"ok\":true")
+        assert tried_kind(jug("made_of: \"wood\""), [("assets/jug.ts", of(""))])?.contains("\"ok\":true")
+        assert tried_kind(jug("body: \"thin\""), [("assets/jug.ts", of(""))])?.contains("\"ok\":true")
+    }
+}

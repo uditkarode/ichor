@@ -104,7 +104,7 @@ test "the records of a mark move, and the rest of the list stays" {
 
 /// A box ahead of the player, another one behind a wall, and marks over both and over the box that is carried.
 priv const SIGNS: [(str, str); 5] = [
-    ("kinds/box.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.3, 0.3, 0.3] }, body: \"loose\", carry: true, hold: { grip: \"two_hands\", at: [0, 0.15, 0] } })\n")
+    ("kinds/box.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.3, 0.3, 0.3] }, weight: 3, body: \"loose\", carry: true, hold: { grip: \"two_hands\", at: [0, 0.15, 0] } })\n")
     ("kinds/wall.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [8, 3, 0.2] } })\n")
     ("places/yard.ts", "import { place, put } from \"ichor\"\nexport default place({\n  things: { near: put(\"box\", { at: [0, 0, -3] }), far: put(\"box\", { at: [12, 0, -8] }), wall: put(\"wall\", { at: [12, 0, -6], facing: \"south\" }) },\n  start: { at: [0, 0, 1], facing: \"near\" },\n})\n")
     ("ui/signs.tsx", "import { screen } from \"ichor\"\nexport default screen({\n  view: ({ world }) => <>\n    <mark over=\"near\"><text>Near</text></mark>\n    <mark over={world.thing(\"near\")} out_of_view=\"edge\"><text>Kept</text><arrow /></mark>\n    <mark over={world.thing(\"far\")}><text>Far</text></mark>\n    <mark over=\"far\" behind_walls=\"hide\"><text>Seen</text></mark>\n    <mark over={[0, 1, -20]}><text>Point</text></mark>\n  </>,\n})\n")

@@ -5,6 +5,10 @@ namespace ichor.game
 priv fn write_game(files: [(str, str)]) -> Folders needs { std.sys.Fs } fails { std.sys.IoError } {
     let engine = std.path.resolve(".")?
     let game = std.path.join(engine, "out/game-${std.perf.now_ns()}")
+    for f in [("assets/crate.ts", CRATE)] {
+        std.sys.Fs.make_dir_all(std.path.join(game, "assets"))?
+        std.sys.Fs.write(std.path.join(game, f.0), std.bytes.of_str(f.1))?
+    }
     for f in files {
         let path = std.path.join(game, f.0)
         std.sys.Fs.make_dir_all(std.path.parent(path) ?? game)?
@@ -13,7 +17,9 @@ priv fn write_game(files: [(str, str)]) -> Folders needs { std.sys.Fs } fails { 
     Folders { engine, game }
 }
 
-priv const LIBRARY: str = "{\"models\":{\"crate\":[0.6,0.5,0.5]},\"figures\":[\"Ann\"]}"
+priv const LIBRARY: str = "{\"figures\":[\"Ann\"]}"
+/// A model that all of these games have.
+priv const CRATE: str = "import { model } from \"ichor\"\nexport default model({ size: [0.6, 0.5, 0.5], weight: 12, made_of: \"wood\", parts: [{ box: [0.6, 0.5, 0.5], material: \"pine\" }] })\n"
 priv const GAME: str = "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"yard\" })\n"
 
 /// What `try` says about a game with these files beside game.ts.
