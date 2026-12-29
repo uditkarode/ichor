@@ -22,17 +22,27 @@ def copy(parts):
     return [Part(p.look, p.pos.copy(), p.nor.copy(), p.uv.copy(), p.tris.copy()) for p in parts]
 
 
-def borrowed(name, triangles=None):
-    """A prop that stands on the ground around the origin, as other props have it."""
-    model = props.PROPS[name]
-    parts = model.parts() if hasattr(model, "parts") else model()
+def standing(parts):
+    """Parts moved so that they stand on the ground around the origin, as other props have it."""
     lo, hi = bounds(parts)
-    parts = moved(parts, -(lo[0] + hi[0]) / 2, -lo[1], -(lo[2] + hi[2]) / 2)
-    parts, triangles = props.merged(parts), triangles or getattr(model, "triangles", None)
-    if not triangles:
-        return parts
-    count = sum(len(p.tris) for p in parts)
-    return [simplified(p, min(triangles / count, 1.0), getattr(model, "off", 0.002)) for p in parts]
+    return moved(parts, -(lo[0] + hi[0]) / 2, -lo[1], -(lo[2] + hi[2]) / 2)
+
+
+def fewer(parts, share, off):
+    return [simplified(p, min(share, 1.0), off) for p in props.merged(parts)]
+
+
+def borrowed(name, triangles=None):
+    """A model of tools/props.py, standing, with as many triangles as it has there, or this many."""
+    model = props.PROPS[name]
+    parts = props.merged(standing(model.parts()))
+    return fewer(parts, (triangles or model.triangles) / sum(len(p.tris) for p in parts), model.off)
+
+
+def made_of(parts, look):
+    """Those of the parts that have this look."""
+    props.known([look], [p.look.name for p in parts], "part made of", "the model")
+    return [p for p in parts if p.look.name == look]
 
 
 def plate(radius=0.1325):
@@ -127,8 +137,7 @@ def fork_and_knife(at, turn, lift=0.0, cross=26, apart=0.03):
 def pizza_eaten():
     """A pizza on its board with three pieces gone."""
     parts = borrowed("pizza")
-    board = [p for p in parts if "Tarelka" in p.look.name]
-    food = [p for p in parts if "Tarelka" not in p.look.name]
+    board, food = made_of(parts, "Tarelka001__0"), made_of(parts, "pizza")
     y = float(np.percentile(np.concatenate([p.pos[:, 1] for p in board]), 90))
     rng = np.random.default_rng(4)
     return board + halved(food, (18, 152), dough(), y) + moved(crumbs(BREAD, rng, 40, 0.10), 0.0, y, 0.05)
@@ -136,7 +145,7 @@ def pizza_eaten():
 
 def pizza_plate():
     """A piece of pizza on a plate, half eaten, with fork and knife."""
-    food = [p for p in borrowed("pizza") if "Tarelka" not in p.look.name]
+    food = made_of(borrowed("pizza"), "pizza")
     low = float(np.percentile(np.concatenate([p.pos[np.unique(p.tris), 1] for p in food]), 3))
     piece = halved(food, (128, 52), dough(), low)
     lo, hi = bounds(piece)
@@ -202,14 +211,16 @@ def fries(count=46, spread=0.07, seed=5):
     return parts_of(b, {"fries": look})
 
 
+# The box around some slices at one side of the scan of the steak, above the plate that was scanned with them: its two corners.
+SLICES = (-np.inf, 0.0240, 0.018), (-0.012, np.inf, np.inf)
+
+
 def steak_frites():
     """Slices of beef and fries on a white plate, with a fork and a knife that rest on it."""
-    beef = [p for p in borrowed("steak") if "Plate" not in p.look.name]
     kept = []
-    for p in beef:
-        # Some slices from one side of the scan, without what it has of its plate.
+    for p in made_of(borrowed("steak"), "FlorenceSteak_Model_3_u1_v1"):
         c = p.pos[p.tris].mean(1)
-        kept.append(Part(p.look, p.pos.copy(), p.nor, p.uv, p.tris[(c[:, 0] < -0.012) & (c[:, 2] > 0.018) & (c[:, 1] > 0.0240)]))
+        kept.append(Part(p.look, p.pos.copy(), p.nor, p.uv, p.tris[((c > SLICES[0]) & (c < SLICES[1])).all(1)]))
     lo, hi = bounds(kept)
     kept = moved(kept, -(lo[0] + hi[0]) / 2 - 0.035, 0.0068 - lo[1], -(lo[2] + hi[2]) / 2 + 0.03)
     return plate(0.14) + kept + moved(fries(44, 0.062, 5), 0.035, 0.0, -0.035) + fork_and_knife((0.07, 0.075), -62, 0.0215, 14, 0.016)
@@ -392,29 +403,25 @@ def tray_used():
 # --- Sunglasses
 
 
+# The two arms of the sunglasses, as the first and last triangle of each node that they are made of, and by how many degrees each
+# turns to close and how far behind the front it then lies.
+ARMS = (
+    (1, 88, -0.0025, {"Aviators_Gold metallic_0": (28848, 29951), "Aviators_Black gloss_0": (0, 3235)}),
+    (-1, -85, -0.0055, {"Aviators_Gold metallic_0": (29952, 31055), "Aviators_Black gloss_0": (3236, 6471)}),
+)
+
+
 def sunglasses_folded():
     """The aviator glasses with their arms closed, on their back."""
-    from scipy.sparse import coo_matrix
-    from scipy.sparse.csgraph import connected_components
-
-    parts = borrowed("sunglasses")
-    lo, hi = bounds(parts)
-    for p in parts:
-        n = len(p.pos)
-        e = np.concatenate([p.tris[:, [0, 1]], p.tris[:, [1, 2]]])
-        _, part = connected_components(coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(n, n)), directed=False)
-        for k in np.unique(part[p.tris[:, 0]]):
-            i = part == k
-            q = p.pos[i]
-            # An arm runs to the back at the side, and turns around its hinge.
-            if np.ptp(q[:, 2]) < 0.025 or np.abs(q[:, 0]).min() < 0.045:
-                continue
-            side = np.sign(q[:, 0].mean())
-            hinge = np.array([side * (hi[0] - 0.003), 0, hi[2] - 0.012])
-            a = np.radians(88 if side > 0 else -85)
-            m = np.array([[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]])
-            p.pos[i] = (q - hinge) @ m.T + hinge + (0, 0, -0.0025 if side > 0 else -0.0055)
-            p.nor[i] = p.nor[i] @ m.T
-    return turned(parts, x=-82)
-
-
+    model = props.PROPS["sunglasses"]
+    whole = standing(model.parts())
+    hi, share = bounds(whole)[1], model.triangles / sum(len(p.tris) for p in whole)
+    front = {p.node: p for p in whole}
+    parts = []
+    for side, turn, behind, pieces in ARMS:
+        props.known(pieces, front, "node", "sunglasses")
+        arm = fewer([Part(p.look, p.pos, p.nor, p.uv, p.tris[pieces[n][0] : pieces[n][1] + 1]) for n, p in front.items() if n in pieces], share, model.off)
+        hinge = np.array([side * (hi[0] - 0.003), 0, hi[2] - 0.012])
+        parts += moved(turned(moved(arm, *-hinge), y=turn), *(hinge + (0, 0, behind)))
+    gone = {n: [arm[3][n] for arm in ARMS] for n in ARMS[0][3]}
+    return turned(fewer(props.without(whole, gone), share, model.off) + parts, x=-82)
