@@ -36,10 +36,11 @@ def read(path):
         step = float(next(words))
         width = sum(map(len, channels))
         data = np.array([float(x) for x in words])
-        data = data[: len(data) // width * width].reshape(-1, width)
-        count = min(count, len(data))
-    except (StopIteration, ValueError, IndexError, ZeroDivisionError) as e:
+    except (StopIteration, ValueError, IndexError) as e:
         raise Refused(f"{path.name} is damaged, or it is no BVH file: {type(e).__name__} {e}") from None
+    if len(data) != count * width:
+        raise Refused(f"{path.name} says that it has {count} moments with {width} numbers each, which are {count * width}, and it has {len(data)}. {'It was cut off' if len(data) < count * width else 'It is damaged'}: get it again")
+    data = data.reshape(count, width)
     if count < 2:
         raise Refused(f"{path.name} has no motion in it")
     offsets = np.array(offsets)

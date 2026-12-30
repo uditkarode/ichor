@@ -24,6 +24,7 @@ from scipy.spatial.transform import Rotation
 
 import add_character
 import add_clip
+import bvh
 import check_body
 import figure_motion as motion
 import clip_says
@@ -549,6 +550,33 @@ class Clips(Case):
         body.g["animations"][0]["channels"][0]["target"]["path"] = "translation"
         self.refused(lambda: self.add(body.write(self.folder / "moves.glb")), "moves.glb is damaged")
 
+
+BVH = """HIERARCHY
+ROOT Hips
+{
+OFFSET 0 0 0
+CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation
+End Site
+{
+OFFSET 0 10 0
+}
+}
+MOTION
+Frames: 3
+Frame Time: 0.5
+"""
+
+
+class Library(Case):
+    """What tools/moves.py makes the movements of the library of."""
+
+    def test_a_file_that_was_cut_off_is_refused(self):
+        path, line = self.folder / "walk.bvh", "0 90 0 0 0 0\n"
+        path.write_text(BVH + line * 3)
+        self.assertEqual(bvh.read(path).clips, {"walk": (0.0, 1.0)})
+        for data, words in ((line * 2, "It was cut off"), (line * 2 + "0 90", "It was cut off"), (line * 4, "It is damaged")):
+            path.write_text(BVH + data)
+            self.refused(lambda: bvh.read(path), "walk.bvh says that it has 3 moments with 6 numbers each, which are 18", words)
 
 STILL = np.zeros((2, 3))
 
