@@ -131,7 +131,12 @@ fn State.pipelines_of(s: State, compiled: ichor.gpu.Shaders, entries: [str]) -> 
     let m: Moving = load(s.moving)
     m.made += entries.len().to_u32()
     store(s.moving, m)
-    [ichor.gpu.Pipeline { raw: load(orders[i].1), row_width: row_width(codes[i]) } for i in 0..orders.len()]
+    let out: Vec<ichor.gpu.Pipeline> = []
+    for i in 0..orders.len() {
+        let .Some(wide) = row_width(codes[i]) else { fail ichor.gpu.GpuError { what: "the shader ${entries[i]} does not say how many threads a group of it has" } }
+        out.push(ichor.gpu.Pipeline { raw: load(orders[i].1), row_width: wide })
+    }
+    out
 }
 
 /// The most that shaders can read of the frame block.

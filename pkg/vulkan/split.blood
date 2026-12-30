@@ -139,16 +139,17 @@ fn Parts.entry(p: Parts, name: str) -> Vec<u32> {
 
 /// Read LocalSize from the single entry left by Parts.entry. A row
 /// of mip texels still runs an 8 by 8 shader, even at height one.
-fn row_width(words: [u32]) -> u32 {
+/// Every kernel that slangc compiles has one.
+fn row_width(words: [u32]) -> Option<u32> {
     let at = HEADER
     while at < words.len() {
         let code = words[at] & 0xffff
         let n = (words[at] >> 16).to_u64()
         if code == FUNCTION || n == 0 || at + n > words.len() { break }
-        if code == 16 && n == 6 && words[at + 2] == 17 { return std.num.max(1, words[at + 3]) }
+        if code == 16 && n == 6 && words[at + 2] == 17 { return .Some(std.num.max(1, words[at + 3])) }
         at += n
     }
-    64
+    .None
 }
 
 fn workgroups(row_width: u32, width: u32, height: u32) -> (u32, u32) {
@@ -166,8 +167,9 @@ test "dispatch a single row of a picture with the picture kernel's group size" {
         (6 << 16) | 16, 3, 17, 64, 1, 1
         (6 << 16) | 16, 4, 17, 8, 8, 1
     ], false)
-    let row = row_width(modes.entry("a"))
-    let picture = row_width(modes.entry("b"))
+    let row = row_width(modes.entry("a")) ?? 0
+    let picture = row_width(modes.entry("b")) ?? 0
+    assert row_width(modes.words[0..HEADER]) is .None
     assert workgroups(row, 65, 1) == (2, 1)
     assert workgroups(row, 24, 16) == (3, 2)
     assert workgroups(picture, 9, 1) == (2, 1)
