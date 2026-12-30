@@ -592,7 +592,7 @@ priv fn Reader.sewing(mut r: Reader, v: std.json.Value, at: str, known: Known, o
 priv fn Reader.loopers(mut r: Reader, v: std.json.Value, at: str, mut out: Sewing) {
     let .Some(x) = v.get_view("loopers") else { return }
     let here = within(at, "loopers")
-    if !r.object(x, here, ["thread", "stitch", "thick"]) { return }
+    if !r.object(x, here, ["thread", "stitch", "thick", "within"]) { return }
     let sewn = out.rows > 0
     if !sewn && out.kind != "overlock" {
         r.wrong(here, "there is no thread on the inside of a ${out.kind} seam without rows", "\"kind\": \"overlock\", or \"rows\"")
@@ -602,6 +602,7 @@ priv fn Reader.loopers(mut r: Reader, v: std.json.Value, at: str, mut out: Sewin
         thread: if sewn && x.get_view("thread") is .None { out.thread } else { r.needed_color(x, here, "thread") }
         stitch: r.number(x, here, "stitch", 0.0005, 0.05, if sewn { .Some(out.stitch.to_f64()) } else { .None }).to_f32()
         thick: r.number(x, here, "thick", 0.0001, 0.005, .Some(if sewn { out.thick.to_f64() } else { 0.0002 })).to_f32()
+        within: if x.get_view("within") is .None { std.f32.MAX } else { r.number(x, here, "within", 0.005, 2.0, .None).to_f32() }
     })
 }
 
