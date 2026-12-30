@@ -32,6 +32,8 @@ fn scene(name: str, g: Given) -> Option<ichor.cloth.Cloth> {
     let (height, rough) = (g.num("height", 0.05), g.num("rough", 0.5))
     let s = ichor.cloth.grid(wide, long, spacing, 0)
     let cloth = ichor.cloth.Cloth { fabrics: [fabric] }
+    // Further sheets, after `s`.
+    let others: Vec<ichor.cloth.Sheet> = []
     match name {
         // Pinned along its upper edge.
         "hang" => {
@@ -97,6 +99,34 @@ fn scene(name: str, g: Given) -> Option<ichor.cloth.Cloth> {
             cloth.meshes.push(hook())
             cloth.solids.push(ichor.cloth.Solid { shape: .Mesh { mesh: 0 }, place: put(0.0, 0.6, 0.0), rough })
         }
+        // A sheet with another one buttoned to its lower edge.
+        "buttons" => {
+            let size = g.num("size", 0.3)
+            s = ichor.cloth.grid(size, size, spacing, 0)
+            s.moved(leant(std.f32.PI / 2.0, 0.0, 1.0, 0.0))
+            pin_top(mut s)
+            let lower = ichor.cloth.grid(size, size, spacing, 0)
+            lower.moved(leant(std.f32.PI / 2.0, 0.0, 1.0 - size + 0.005, 0.0012))
+            let pairs: Vec<(ichor.cloth.Spot, ichor.cloth.Spot)> = []
+            for k in 0..5 {
+                let x = (k.to_f32() - 2.0) * 0.23 * size
+                if spot_near(s, at(x, 1.0 - 0.5 * size + 0.005, 0.0)) is .Some(a) { if spot_near(lower, at(x, 1.0 - 0.5 * size + 0.005, 0.0)) is .Some(b) { pairs.push((a, b)) } }
+            }
+            s.fastenings.push(ichor.cloth.Fastening { name: "row", pairs: move pairs, other: .Some(1), strength: g.num("strength", 90.0), closed: g.num("closed", 1.0) })
+            others.push(move lower)
+        }
+        // A sleeve in a sleeve with an arm that goes through both.
+        "layers" => {
+            s = sleeve(0.06, long * 0.5, spacing, 0)
+            s.wearer = 1
+            pin_top(mut s)
+            let outer = sleeve(0.066, long * 0.5, spacing, 0)
+            outer.wearer = 1
+            outer.order = 1
+            pin_top(mut outer)
+            others.push(move outer)
+            cloth.solids.push(ichor.cloth.Solid { shape: .Capsule { radius: g.num("thin", 0.05), half: 0.3 }, place: put(0.0, long * 0.25 + 0.45, 0.0), rough })
+        }
         "lie" => {
             s.moved(put(0.0, 0.0012, 0.0))
             cloth.solids.push(ichor.cloth.Solid { shape: .Ground, rough })
@@ -104,13 +134,14 @@ fn scene(name: str, g: Given) -> Option<ichor.cloth.Cloth> {
         _ => return .None
     }
     cloth.sheets.push(move s)
+    cloth.sheets.append_move(move others)
     .Some(cloth)
 }
 
 /// What moves in the room by itself before the frame that ends at `r.time` plus a frame.
 fn act(mut r: Room, name: str, g: Given, mut held: Vec<u32>) needs { ichor.gpu.Gpu } {
     let time = r.time + 1.0 / r.pace
-    if name == "arm" || name == "limb" {
+    if name == "arm" || name == "limb" || name == "layers" {
         // In and out, with this many meters a second at its fastest.
         let (far_, fast) = (0.45f32, g.num("fast", 3.0))
         let deep = far_ * (0.5 - 0.5 * (std.f32.max(time - 0.5, 0.0) * 2.0 * fast / far_).cos())
@@ -142,6 +173,19 @@ fn act(mut r: Room, name: str, g: Given, mut held: Vec<u32>) needs { ichor.gpu.G
         }
         if held.len() == 1 { r.sheets.move_grip(held[0], put(0.0, -down, along)) }
     }
+}
+
+/// The place of a sheet that is nearest to this one in the plane across z.
+fn spot_near(s: ichor.cloth.Sheet, p: math.Vec3) -> Option<ichor.cloth.Spot> {
+    for i in 0..s.triangles.len() {
+        let t = s.triangles[i]
+        let a = s.points[t.points[0].to_u64()]
+        let (u, v, w) = (s.points[t.points[1].to_u64()].sub(a), s.points[t.points[2].to_u64()].sub(a), p.sub(a))
+        let k = 1.0 / (u.x * v.y - u.y * v.x)
+        let (second, third) = ((w.x * v.y - w.y * v.x) * k, (u.x * w.y - u.y * w.x) * k)
+        if second >= -1.0e-3 && third >= -1.0e-3 && second + third <= 1.001 { return .Some(ichor.cloth.Spot { triangle: i.to_u32(), second, third }) }
+    }
+    .None
 }
 
 /// A hook that comes out of a wall along z and has its tip turned up.

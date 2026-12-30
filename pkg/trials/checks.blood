@@ -90,6 +90,11 @@ fn check(dev: ichor.gpu.Device, shaders: str, only: str) -> u32 needs { ichor.gp
     if c.wants("weighs") { c.weighs()? }
     if c.wants("sleeve") { c.sleeve()? }
     if c.wants("hook") { c.hook()? }
+    if c.wants("layers") { c.layers()? }
+    if c.wants("buttons") { c.buttons()? }
+    if c.wants("nail") { c.nail()? }
+    if c.wants("carried") { c.carried()? }
+    if c.wants("handed") { c.handed()? }
     std.sys.Stdio.write_out("${c.asked - c.wrong} of ${c.asked} are right\n")?
     c.wrong
 }
@@ -262,4 +267,117 @@ priv fn Checks.hook(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.St
     let (_, high) = box_of(t.room.points(0))
     c.within("hook: millimeters of the top of the loop, with the hook at 600", high.y * 1000.0, 602.0, 612.0)?
     t.room.close()
+}
+
+/// Two sleeves of one wearer keep their order when an arm goes through both.
+priv fn Checks.layers(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let t = c.open("layers", [])?
+    let (a, b) = (corners(t.room.cloth.sheets[0]), corners(t.room.cloth.sheets[1]))
+    let most: u32 = 0
+    for _ in 0..180 {
+        t.frame()?
+        let (p, q) = (t.room.points(0), t.room.points(1))
+        most = std.num.max(most, cuts(p, a, q, b, false) + cuts(q, b, p, a, false))
+    }
+    c.within("layers: places where one goes through the other at any time", most.to_f32(), 0.0, 0.0)?
+    t.room.close()
+}
+
+/// How far apart the two places of a pair are.
+priv fn Room.apart(r: Room, sheet: u32, fastening: u64, pair: u64) -> f32 needs { ichor.gpu.Gpu } {
+    let f: view ichor.cloth.Fastening = r.cloth.sheets[sheet.to_u64()].fastenings[fastening]
+    let (a, b) = f.pairs[pair]
+    r.spot(sheet, a).distance(r.spot(f.other ?? sheet, b))
+}
+
+/// Where a place on a sheet is now.
+pub fn Room.spot(r: Room, sheet: u32, s: ichor.cloth.Spot) -> math.Vec3 needs { ichor.gpu.Gpu } {
+    let p = r.points(sheet)
+    let t = r.cloth.sheets[sheet.to_u64()].triangles[s.triangle.to_u64()].points
+    p[t[0].to_u64()].scale(1.0 - s.second - s.third).add(p[t[1].to_u64()].scale(s.second)).add(p[t[2].to_u64()].scale(s.third))
+}
+
+/// Buttons hold what hangs on them, open when they are told to, and spring open when something pulls harder than they hold.
+priv fn Checks.buttons(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let t = c.open("buttons", ["strength=3"])?
+    t.run(3.0)?
+    let most: f32 = 0.0
+    for k in 0..5 { most = std.f32.max(most, t.room.apart(0, 0, k)) }
+    c.within("buttons: millimeters between the two sides of a closed one", most * 1000.0, 0.0, 1.5)?
+    // As a zip that is opened half way.
+    t.room.sheets.fasten(0, 0, 0.4)
+    t.run(1.0)?
+    let (shut, open) = (std.f32.max(t.room.apart(0, 0, 0), t.room.apart(0, 0, 1)), std.f32.min(t.room.apart(0, 0, 3), t.room.apart(0, 0, 4)))
+    c.within("buttons: millimeters between the sides of those that stay closed", shut * 1000.0, 0.0, 1.5)?
+    c.within("buttons: millimeters between the sides of those that were opened", open * 1000.0, 5.0, 400.0)?
+    // Someone pulls at the lower edge with more than two of them hold.
+    let points: Vec<u32> = []
+    let s: view ichor.cloth.Sheet = t.room.cloth.sheets[1]
+    let (low, _) = box_of(s.points)
+    for i in 0..s.points.len() { if s.points[i].y < low.y + 1.0e-3 { points.push(i.to_u32()) } }
+    if t.room.sheets.grip(ichor.cloth.Grip { hold: .Points { sheet: 1, points: move points }, strength: 40.0 }) is .Some(id) {
+        for k in 0..60 {
+            t.room.sheets.move_grip(id, put(0.0, k.to_f32() * -0.003, 0.0))
+            t.frame()?
+        }
+    }
+    c.within("buttons: millimeters between the sides of one that sprang open", t.room.apart(0, 0, 0) * 1000.0, 5.0, 400.0)?
+    t.room.close()
+}
+
+/// A grip that nothing can pull away takes cloth exactly where it goes.
+priv fn Checks.nail(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let t = c.open("fall", ["wide=0.3", "long=0.3"])?
+    let edge: Vec<u32> = []
+    let s: view ichor.cloth.Sheet = t.room.cloth.sheets[0]
+    for i in 0..s.points.len() { if s.points[i].z < -0.149 { edge.push(i.to_u32()) } }
+    let first = s.points[edge[0].to_u64()]
+    let one = edge[0].to_u64()
+    let .Some(id) = t.room.sheets.grip(ichor.cloth.Grip { hold: .Points { sheet: 0, points: move edge }, strength: std.f32.INFINITY }) else { return }
+    let most: f32 = 0.0
+    for f in 0..90 {
+        let time = (f + 1).to_f32() / 60.0
+        let place = put(0.2 * (time * 6.0).sin(), 0.0, 0.0)
+        t.room.sheets.move_grip(id, place)
+        t.frame()?
+        most = std.f32.max(most, t.room.points(0)[one].distance(place.transform_point3(first)))
+    }
+    c.within("nail: millimeters from where it should be", most * 1000.0, 0.0, 0.05)?
+    c.within("nail: whether it still holds", if t.room.sheets.holds(id) { 1.0 } else { 0.0 }, 1.0, 1.0)?
+    t.room.close()
+}
+
+/// Cloth that is carried off goes on as if it had been there all the time.
+priv fn Checks.carried(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let (a, b) = (c.open("flag", ["wide=0.2", "long=0.3"])?, c.open("flag", ["wide=0.2", "long=0.3"])?)
+    let by = math.Transform.from_rotation_translation(math.Quat.from_rotation_y(1.1), at(40.0, 3.0, -25.0))
+    a.run(0.4)?
+    b.run(0.2)?
+    b.room.sheets.carry(0, by)
+    b.run(0.2)?
+    let (p, q) = (a.room.points(0), b.room.points(0))
+    let most: f32 = 0.0
+    for i in 0..p.len() { most = std.f32.max(most, by.transform_point3(p[i]).distance(q[i])) }
+    c.within("carried: millimeters from where it would be without that", most * 1000.0, 0.0, 0.5)?
+    a.room.close()
+    b.room.close()
+}
+
+/// A sheet that takes over what another solver has moved goes on where that was.
+priv fn Checks.handed(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let (a, b) = (c.open("flag", ["wide=0.2", "long=0.3"])?, c.open("flag", ["wide=0.2", "long=0.3"])?)
+    a.run(0.2)?
+    let cmd = ichor.gpu.Gpu.begin(c.dev)
+    b.room.sheets.hand_over(cmd, c.dev, 0, a.room.sheets, 0, math.Transform {})?
+    ichor.gpu.Gpu.commit(cmd)
+    ichor.gpu.Gpu.wait(cmd)?
+    ichor.gpu.Gpu.release(cmd)
+    a.run(0.2)?
+    b.run(0.2)?
+    let (p, q) = (a.room.points(0), b.room.points(0))
+    let most: f32 = 0.0
+    for i in 0..p.len() { most = std.f32.max(most, p[i].distance(q[i])) }
+    c.within("handed: millimeters from where the other solver has it", most * 1000.0, 0.0, 0.5)?
+    a.room.close()
+    b.room.close()
 }

@@ -10,21 +10,22 @@
 struct Anchor { packed_float3 at; uint x, y, z; };
 
 // A point of cloth or of a solid mesh. `light` is one over its mass, or 0 where nothing moves it. Lists have where they begin in 24 bits and how long they are in
-// the upper 8, and those of `bends` come in groups of eight. `more` is about its rings after the first one. `loss` is the force against the speed of a stretch over
-// that against the stretch, `squeezed` what is left of the stiffness when cloth is squeezed, and `air` how hard the air pushes. `owner` is the number of its sheet or solid, and `rank` that of its piece, or SHEET_MIXED between pieces of different ones.
-struct SheetPoint { float light; uint fans, edges, bends, creases; uint owner, rank; float thick, grips, slides; uint more; float loss, squeezed, air; };
+// the upper 8, and those of `bends` come in groups of eight. `owner` is the number of its sheet or solid, and `rank` that of its piece, or SHEET_MIXED between pieces of
+// different ones. `more` is about its rings after the first one. `loss` is the force against the speed of a stretch over that against the stretch, `squeezed` what is
+// left of the stiffness when cloth is squeezed, `air` how hard the air pushes, and `slope` and `hard` the steps in which SheetStiff counts. Of the stiffness there
+// the share `gives` is lost to a stretch that lasts, `eases` times a second.
+struct SheetPoint { float light; uint bends, creases; uint owner, rank; float thick, grips, slides; uint more; float loss, squeezed, air, slope, hard, gives, eases; };
 #define SHEET_MIXED 0xffffu
-
-// The two other corners of a triangle of a point, counterclockwise seen from the outside.
-struct SheetFan { uint b, c; };
-// Eight neighbours that go around a point counterclockwise, seen from the outside. Rings of all points come first, by their numbers, and then those of `more`.
-struct SheetRing { uint to[8]; };
-// The triangle between a neighbour in a ring and the next one: how the shares of these two change over the bolt, across the warp and along it, and its stiffness
-// times its area, which is 0 where there is none.
-struct SheetStiff { packed_float2 b, c; float weft, warp, both, shear; };
-// The other end of an edge of a point, and the corners across from it on both sides, or NO_POINT at the border.
-struct SheetEdge { uint to, left, right; };
 #define NO_POINT 0xffffffffu
+
+// Eight neighbours that go around a point counterclockwise, seen from the outside. RING_JOINED says that a triangle lies between one and the next. Places that are
+// not needed have the point itself. The first rings of all points come first, by their numbers, and then those of `more`.
+struct SheetRing { uint to[8]; };
+#define RING_JOINED 0x80000000u
+#define RING_POINT 0x7fffffffu
+// The triangle between a neighbour in a ring and the next one: how the shares of these two change over the bolt, across the warp and along it, and its stiffness
+// times its area along the weft and the warp, and for `both` and shear. Each has two numbers of 16 bits.
+struct SheetStiff { uint b, c, along, aslant; };
 // What a point that is in a fold with another one feels of where that is and how it moves.
 struct SheetBend { uint to; float stiff, loss; };
 // A fold that is not flat at rest pushes its four points along its normal.
@@ -34,9 +35,10 @@ struct SheetCrease { uint a, b, c, d; float push; };
 struct SheetState { uint x, y, z; float light; packed_float3 v; uint touched; };
 
 // What the small steps of a turn have to know of a point: what it hears of its rings, the solids near it, and whether it is held or asleep.
-struct SheetTurn { float light, loss, squeezed; uint more, shapes, about; };
+struct SheetTurn { float light, loss, squeezed, slope, hard; uint more, shapes, about, bends; };
 #define TURN_HELD 1u
 #define TURN_STILL 2u
+#define TURN_FOLLOWS 4u
 
 // What pushes a point in the coming turn, in steps of `1 / PUSH_UNITS` newtons.
 struct SheetPush { uint x, y, z, count; };
@@ -54,14 +56,19 @@ struct SheetPair { uint what, a, b, c; float push; packed_float3 drag; };
 #define PAIR_BEHIND 4u
 #define PAIRS_MOST 8u
 
-// A point in the grid, and the next one in the same cell.
+// A point in the grid, and the next one in the same cell in its lower 24 bits. The upper ones have how far from the point those parts of its triangles reach that are
+// nearer to it than to their other corners, in quarters of a millimeter.
 struct SheetNode { uint x, y, z, next; };
+#define NODE_LAST 0xffffffu
 
 // `windy` is how much of the wind gets to a sheet. One that is carried off turns by `jump` about the anchor `was`, which gets `jump.at` away from `anchor`.
 struct SheetInfo { Anchor anchor, was; float windy; uint state; uint wearer, order, first, count; Placement jump; };
-// One that sleeps, and one that is not there.
+// One that sleeps, one that is not there, and one that goes where a solid goes. None of them is solved.
 #define SHEET_STILL 1u
 #define SHEET_AWAY 2u
+#define SHEET_FOLLOWS 4u
+// Where a point of cloth that follows a solid is on it: the shares of the second and the third corner of a triangle, and how high above it.
+struct SheetCling { uint a, b, c; float second, third, high; };
 
 // How a vertex of the drawn mesh hangs on its triangle. `shares` has those of the second and the third corner, as 16 bits each from -1 to 1.
 // `normal` and `tangent` are directions as `pack_direction` makes them, with z out of the cloth, x along the weft and y square to both. The tangent has the side of

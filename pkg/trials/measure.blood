@@ -22,18 +22,17 @@ fn Grid.new(points: [math.Vec3], triangles: [[u32; 3]], size: f32) -> Grid {
     g
 }
 
-/// Where the line from `p` to `q` goes through a triangle, as a share of its way.
-priv fn through(p: math.Vec3, q: math.Vec3, a: math.Vec3, b: math.Vec3, c: math.Vec3) -> Option<f32> {
-    let (way, u, v) = (q.sub(p), b.sub(a), c.sub(a))
-    let h = way.cross(v)
-    let k = u.dot(h)
-    if k.abs() < 1.0e-20 { return .None }
-    let s = p.sub(a)
-    let x = s.dot(h) / k
-    let o = s.cross(u)
-    let y = way.dot(o) / k
-    let t = v.dot(o) / k
-    if x >= 0.0 && y >= 0.0 && x + y <= 1.0 && t >= 0.0 && t <= 1.0 { .Some(t) } else { .None }
+/// An end of an edge that is closer to the plane of a triangle than this many meters is in it, and does not go through.
+priv const IN_PLANE: f32 = 1.0e-5
+
+/// Whether the line from `p` to `q` goes through a triangle, from one side to the other.
+priv fn through(p: math.Vec3, q: math.Vec3, a: math.Vec3, b: math.Vec3, c: math.Vec3) -> bool {
+    let n = b.sub(a).cross(c.sub(a)).normalize_or_zero()
+    let (from_, to) = (p.sub(a).dot(n), q.sub(a).dot(n))
+    if from_ * to >= 0.0 || std.f32.min(from_.abs(), to.abs()) < IN_PLANE { return false }
+    let at = p.lerp(q, from_ / (from_ - to))
+    let sides = [b.sub(a).cross(at.sub(a)).dot(n), c.sub(b).cross(at.sub(b)).dot(n), a.sub(c).cross(at.sub(c)).dot(n)]
+    sides[0] >= 0.0 && sides[1] >= 0.0 && sides[2] >= 0.0
 }
 
 /// How many sides of the first triangles go through one of the second ones. Triangles that share a point do not count, for when both lists are about the same
@@ -57,7 +56,7 @@ pub fn cuts(points: [math.Vec3], triangles: [[u32; 3]], others: [math.Vec3], the
                     if !asked.insert(n) { continue }
                     let u = theirs[n.to_u64()]
                     if same && (u[0] == i || u[1] == i || u[2] == i || u[0] == j || u[1] == j || u[2] == j) { continue }
-                    if through(p, q, others[u[0].to_u64()], others[u[1].to_u64()], others[u[2].to_u64()]) is .Some { count += 1 }
+                    if through(p, q, others[u[0].to_u64()], others[u[1].to_u64()], others[u[2].to_u64()]) { count += 1 }
                 }
             } } }
         }
