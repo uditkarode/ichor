@@ -100,7 +100,7 @@ test "ground that no way leads to from the start is found at its spots, and no w
 
 test "people step onto curbs but not onto walls, and like the sidewalk" {
     let s = square()
-    let road = s.add_material("road", ichor.scene.Material { flags: ichor.scene.MATERIAL_GROUND | ichor.scene.MATERIAL_ROAD })
+    let road = s.add_material("road", ichor.scene.Material { matter: .Road, flags: ichor.scene.MATERIAL_GROUND })
     block_of(mut s, math.Vec3.new(-12.0, -0.5, -15.0), math.Vec3.new(3.0, 0.001, 15.0), road)
     block(mut s, math.Vec3.new(3.0, 0.0, -15.0), math.Vec3.new(15.0, 0.14, 15.0))
     block(mut s, math.Vec3.new(-15.0, 0.0, -15.0), math.Vec3.new(-12.0, 0.5, 15.0))
