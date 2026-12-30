@@ -264,7 +264,7 @@ On a computer with little graphics memory, like many laptops, games start with s
 - **Stories:** talks where the player picks an answer, and short films with their own cameras
 - **Hands:** the player can see their own arms and body, aim and reload. People can wear hats, masks and bags
 - **Cloth:** curtains, flags, blankets and tablecloths that fall, fold, get caught and let light through in their color. A hand, a thing or the mouse can take hold of them. Try it with `./build/ichor play game=games/cloth`
-- **Clothes:** people can wear trousers, shirts and jackets of real cloth, in any color, and change them while you play. They need a body without clothes: `ichor help clothes` tells how
+- **Clothes:** people can wear trousers, shirts and jackets of real cloth, in any color, and change them while you play. A jacket can also lie on a chair until someone puts it on. They need a body without clothes: `ichor help clothes` tells how
 - **Fights:** things that shoot, fly, hit and explode, and enemies that come in waves
 - **Screens:** menus, health bars, lists and buttons, written like a web page. Text can be in many languages
 - **Saves and settings:** saved games, a pause menu, and settings for sound, mouse, keys and gamepads

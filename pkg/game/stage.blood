@@ -17,13 +17,16 @@ pub fn Base.stands(b: Base) -> Vec<math.Vec3> { [vec(b.spots, k * 3) for k in 0.
 @derive(std.Json) pub struct Surface { pub name: str, pub of: Option<str>, pub pictures: Option<str>, pub wide: Option<f64>, pub color: Option<str>, pub rough: Option<f64>, pub metal: Option<bool>, pub glow: Option<f64>, pub beam: Option<f64> = .None, pub like: Option<str>, pub fabric: Option<str> = .None, pub thin: bool = false }
 
 /// The things and characters of a place.
-@derive(std.Json) pub struct Filling { pub things: Vec<Placement>, pub people: Vec<Role>, pub player: Option<str>, pub player_wardrobe: Vec<str> = [], pub pieces: Vec<str> = [], pub glows: Option<Glows> = .None }
+@derive(std.Json) pub struct Filling { pub things: Vec<Placement>, pub people: Vec<Role>, pub player: Option<str>, pub player_wardrobe: Wardrobe = Wardrobe {}, pub pieces: Vec<str> = [], pub glows: Option<Glows> = .None }
 @derive(std.Json) pub struct Placement { pub name: str, pub kind: str, pub model: str, pub body: str, pub weight: Option<f64>, pub grip: Option<str>, pub worn: Option<Wearing> = .None, pub at: Vec<f64>, pub turn: Vec<f64>, pub forms: Vec<str>, pub spare: bool = false, pub drives: Option<Drives> = .None }
 /// Where on someone it is worn, and how far it is moved there: to its right, up and to its front.
 @derive(std.Json) pub struct Wearing { pub on: str, pub shift: Vec<f64> }
-@derive(std.Json) pub struct Role { pub name: str, pub kind: str, pub figure: str, pub at: Vec<f64>, pub heading: f64, pub spare: bool = false, pub wardrobe: Vec<str> = [] }
-/// A garment that someone wears: its color as `#rrggbb` when it has another one than its file says, and whether its lower edge is in the trousers.
-@derive(std.Json) pub struct Wear { pub garment: str, pub dye: Option<str> = .None, pub tucked: Option<bool> = .None }
+@derive(std.Json) pub struct Role { pub name: str, pub kind: str, pub figure: str, pub at: Vec<f64>, pub heading: f64, pub spare: bool = false, pub wardrobe: Wardrobe = Wardrobe {} }
+/// What someone can come to wear: garments of their own, and things of these kinds.
+@derive(std.Json) pub struct Wardrobe { pub garments: Vec<str> = [], pub kinds: Vec<str> = [] }
+/// A garment that someone wears: its color as `#rrggbb` when it has another one than its file says, and whether its lower edge is in the trousers. `thing` is the
+/// number of the thing that it is, and `as_it_is` tells that it goes on as that lies.
+@derive(std.Json) pub struct Wear { pub garment: str, pub dye: Option<str> = .None, pub tucked: Option<bool> = .None, pub thing: Option<u64> = .None, pub as_it_is: bool = false }
 
 /// What a script asked is answered with this.
 pub enum Answer { Numbers { list: Vec<f64> }, Text { text: str } }

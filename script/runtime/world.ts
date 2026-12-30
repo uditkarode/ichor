@@ -46,8 +46,8 @@ import { bring, expire, itemsOf, removePerson, removeThing, spawn } from "./spaw
 import type { Spares, SpawnDef } from "./spawn.js"
 import { gestureNames, isGesture, isStance, mostOf, secondsOf, showStance, STANCES, stanceNames } from "./stances.js"
 import type { StanceState } from "./stances.js"
-import { putOn } from "./clothes.js"
-import type { Clothes } from "./clothes.js"
+import { canWear, putOn } from "./clothes.js"
+import type { Clothes, Wardrobe } from "./clothes.js"
 import { MENUS } from "./menu.js"
 import type { Menu } from "./menu.js"
 import type { Held as UiHeld } from "./ui.js"
@@ -339,8 +339,8 @@ export class World {
   readonly played = new Set<string>()
   /** Whether the player has a figure that a camera can show. */
   shows = false
-  /** The garments that are ready for each kind of character and for the player. */
-  wardrobes: Record<string, readonly string[]> = {}
+  /** What is ready to be worn by each kind of character and by the player. */
+  wardrobes: Record<string, Wardrobe> = {}
   /** What the engine heard last about the clothes of each, by the numbers of `host.hold`. */
   private readonly dressed = new Map<number, string>()
   /** Whether the player aims with their eyes, and not with a pointer or by what is near. */
@@ -773,7 +773,7 @@ export class World {
         if (p === w.s.player) startAct(w, p, gesture, { to, about: who, seconds: seconds ?? secondsOf(w, gesture) })
         else begin(o, { name: "act", gesture, who, to, distance: seconds ?? 0 })
       },
-      wear: (o, list: readonly WearDef[]) => { const p = me(o); putOn(w.files, p, list, w.wardrobes[p.kind] ?? []) },
+      wear: (o, list: readonly WearDef[]) => { w.meddle(); putOn(w, me(o), list) },
       stance: (o, name: string | null, how?: { at?: any }) => {
         const p = me(o)
         if (name === null) { if (p.stance?.to || p.stance?.about) p.looks = null; p.stance = null; return }
@@ -1022,8 +1022,24 @@ export class World {
     if (!t.holder) return
     const p = this.person(t.holder)
     if (p) p.items = p.items.filter(n => n !== t.name)
+    if (p?.clothes?.worn.some(x => x.thing === t.name)) p.clothes = { worn: p.clothes.worn.filter(x => x.thing !== t.name), told: true }
     t.holder = null
     host.hold(this.number(t), 0)
+  }
+  /** Someone has a garment on that was a thing in the place. */
+  dressIn(p: PersonState, t: ThingState): void {
+    t.flight = t.stuck = null
+    t.holder = p.name
+    host.body(this.number(t), 0)
+    this.tale(`${p.name} puts ${t.name} on`)
+  }
+  /** A garment is a thing in the place again. It is where they are and lies as it did, so the engine hears of no new place. */
+  comeOff(p: PersonState, t: ThingState): void {
+    t.holder = null
+    t.at = [...p.at]
+    t.home = { at: [...p.at], turn: byHeading(p.heading) }
+    host.body(this.number(t), bodyFor(this.kindOf(t), t))
+    this.tale(`${p.name} takes ${t.name} off`)
   }
   /** Moves a thing to where its home and its pose have it. */
   private settle(t: ThingState): void {
@@ -1691,11 +1707,11 @@ export class World {
     }
     host.acts(names, numbers)
     for (const p of [this.s.player, ...this.s.people]) {
-      if (!this.wardrobes[p.kind]?.length || (p !== this.s.player && !this.isThere(p))) continue
+      if (!canWear(this.wardrobes[p.kind]) || (p !== this.s.player && !this.isThere(p))) continue
       const who = p === this.s.player ? 1 : p.slot + 2, worn = p.clothes?.worn ?? [], now = JSON.stringify(worn)
       if (this.dressed.get(who) === now) continue
       this.dressed.set(who, now)
-      host.wears(who, worn)
+      host.wears(who, worn.map(x => (x.thing === undefined ? x : { ...x, thing: this.numberOf(x.thing) })))
     }
     host.loops(this.s.loops.map(keyOf), this.s.loops.flatMap(l => [...this.placeOf(l), l.loud, l.speech ? 1 : 0, l.pitch ?? 1]))
   }

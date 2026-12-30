@@ -71,11 +71,13 @@ fn Cargo.add_drapes(mut c: Cargo, mut closet: Closet, begins: str) needs { std.s
     for path in closet.kept()? { c.add(path, "clothes") }
 }
 
-/// All garments that someone in a place can come to wear.
-fn garments_in(f: ichor.game.Filling) -> Vec<str> {
+/// All garments of a place: those that someone there can come to wear, and those among its `cloths`.
+fn garments_in(f: ichor.game.Filling, cloths: [ichor.game.Cloth]) -> Vec<str> {
+    let all = f.player_wardrobe.garments.clone()
+    for p in f.people { for g in p.wardrobe.garments { all.push(g.clone()) } }
+    for c in cloths { if c.weave.garment != "" { all.push(c.weave.garment.clone()) } }
     let out: Vec<str> = []
-    for list in [p.wardrobe.clone() for p in f.people] { for name in list { if !out.contains(name) { out.push(name.clone()) } } }
-    for name in f.player_wardrobe { if !out.contains(name) { out.push(name.clone()) } }
+    for name in all { if !out.contains(name) { out.push(name.clone()) } }
     out
 }
 
@@ -127,7 +129,7 @@ priv fn Cargo.add_place(mut c: Cargo, made: Made) needs { std.sys.Fs } fails { R
             for e in std.sys.Fs.list(clips)? { if e.name.ends_with(".gltf") && women.any(|w| ichor.people.is_for(e.name, w)) { c.add_model(std.path.join(clips, e.name), "movements")? } }
         }
     }
-    for name in garments_in(filling) { c.add_garment(name)? }
+    for name in garments_in(filling, made.stage.cloths) { c.add_garment(name)? }
     for t in made.scene.threads()? { c.add(t.path, "materials") }
     if made.scene.bare_cloth()? is .Some(why) { if !c.lacks.contains(why) { c.lacks.push(why.clone()) } }
     let pictures: Vec<str> = []

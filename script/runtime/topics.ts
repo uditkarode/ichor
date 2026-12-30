@@ -380,6 +380,7 @@ things: { desk: put("desk", { in: "office", against: "east" }), lamp: put("desk_
     look: 'pose: ({ self }) => ({ fabric: self.fabric, color: self.color }) changes it while it runs. `ichor help Fabric` lists the fabrics.',
     fastenings: 'fastens: { zip: ["left", "right"], button: [[0.1, 0.9], [0.9, 0.9]] } in the model, and fastened: { zip: self.zip, button: true } in the pose, with self.zip from 0 to 1.',
     ask: "self.at is its middle as it lies now, self.rests whether it lies still, and world.pointer.over and world.ray meet it where it is. All of that comes from the picture, a few frames late.",
+    garments: "A jacket on a chair is a kind whose model is { garment: \"jacket\", figure: \"NAME\" }, and people can put it on: ichor help clothes",
     in_a_test: "Without a picture a cloth stays flat where it was put. Rules, grips and their names work as always, and so do lines to it.",
   }
   if (/^(sounds?|loops?|audio|music|recordings?|wav|ogg|mp3)$/.test(w)) return {

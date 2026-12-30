@@ -82,11 +82,21 @@ fn put_garments(mut j: std.json.Writer, folders: [str]) needs { std.sys.Fs } fai
         j.key(n)
         j.begin_object()
         try {
-            let label = ichor.clothes.load_label(all.lookup(n) ?? "")?
-            j.field_str("title", label.title)
-            j.field_f64("order", label.order.to_f64())
-            j.field_str("fabric", label.fabric)
-            j.field_bool("tucked", label.tucked)
+            let g = ichor.clothes.load_garment(all.lookup(n) ?? "")?
+            j.field_str("title", g.title)
+            j.field_f64("order", g.order.to_f64())
+            j.field_str("fabric", g.fabric)
+            j.field_bool("tucked", g.tucked)
+            let size = g.spread()
+            j.key("size")
+            j.begin_array()
+            j.f64(round_to(size.x.to_f64(), 1000.0))
+            j.f64(round_to(size.y.to_f64(), 1000.0))
+            j.end_array()
+            j.key("pieces")
+            j.begin_array()
+            for p in g.panels { j.str(p.name) }
+            j.end_array()
         } catch { ichor.scene.BadFile { why, .. } => j.field_str("why", why), _ => ? }
         j.end_object()
     }

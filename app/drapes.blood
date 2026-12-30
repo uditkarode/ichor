@@ -19,6 +19,7 @@ priv fn dummy_in(path: str) -> Dummy needs { std.sys.Fs } fails { Refused, ichor
     let s = ichor.scene.Scene.new()
     s.add_gltf(path)?
     let .Some(solid) = s.rigs[0].solid.clone() else { fail Refused { why: "the figure in $path has no solid for cloth to lie on", example: "ichor help clothes" } }
+    if solid.fault() is .Some(why) { fail Refused { why: "cloth can't lie on the solid of the figure in $path, since $why", example: "ichor help clothes" } }
     Dummy { file: path.clone(), skeleton: s.rigs[0].skeleton.clone(), solid }
 }
 
@@ -73,6 +74,19 @@ fn Drapes.ask(mut d: Drapes, name: str, told: Dressing) -> DrapeAnswer needs { s
     if why is .None && !d.awaited[i].done && (d.awaited[i].since == 0 || std.perf.now_ns() - d.awaited[i].since < LONGEST_DRAPE) { return .Later }
     d.awaited.retain({ a => a.path != path })
     .Never { why: why ?? "the process that works out how clothes lie did not come to its end" }
+}
+
+/// How one garment lies on a body by itself, which is worked out here when it is not known yet.
+fn Drapes.now(mut d: Drapes, dummy: Dummy, file: str, garment: ichor.clothes.Garment) -> ichor.clothes.Lies needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let name = ichor.clothes.kept_name(dummy.skeleton, dummy.solid, [(garment.clone(), false)])
+    let told = Dressing { figure: dummy.file.clone(), clothes: [Hung { file: file.clone(), tucked: false }] }
+    loop {
+        match d.ask(name, told)? {
+            .Known { lies } => { return lies }
+            .Later => d.work_here()
+            .Never { why } => { fail Refused { why: "$file does not go onto the figure in ${dummy.file}: $why", example: "ichor help clothes" } }
+        }
+    }
 }
 
 /// Forgets outfits that nobody waits for any more, unless a process is at work on them.
@@ -132,6 +146,8 @@ fn Closet.kept(c: Closet) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoErr
         let .Some(text) = (try std.sys.Fs.read_text(told_file(path))).ok() else { continue }
         let .Some(told) = (try std.json.decode<Dressing>(text)).ok() else { continue }
         if !std.sys.Fs.exists(path)? { continue }
+        for l in c.loose { if ichor.clothes.kept_name(l.dummy.skeleton, l.dummy.solid, [(l.garment.clone(), false)]) == name && !out.contains(path) { out.push(path.clone()) } }
+        if out.contains(path) { continue }
         for w in c.wearers {
             let outfit: Vec<(ichor.clothes.Garment, bool)> = []
             for x in told.clothes { if w.files.find_index(|f| ichor.clothes.name_of(f) == ichor.clothes.name_of(x.file)) is .Some(i) { outfit.push((w.garments[i].clone(), x.tucked)) } }

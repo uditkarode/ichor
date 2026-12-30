@@ -222,7 +222,7 @@ function newThing(w: World, kind: string, def: KindDef, slot: number, name: stri
   const model = w.spares.models[kind]!
   const t: ThingState = {
     name, kind, state: { ...cloned(def.state ?? {}), ...cloned(where.state ?? {}) }, home: { at: [...at], turn: [...turn] }, placed: [...at], track: null, held: 0, at: [...at], turn: [...turn], pose: freshPose(), shown: true, gone: false, holder: null,
-    model, lit: true, effect: null, copies: {}, showed: {}, slot, spawned: true, until: where.seconds === undefined ? null : w.s.time + where.seconds, flight: null, stuck: null, ...freshCloth(def),
+    model, lit: true, effect: null, copies: {}, showed: {}, slot, spawned: true, until: where.seconds === undefined ? null : w.s.time + where.seconds, flight: null, stuck: null, ...freshCloth(def, w.files.garments),
   }
   host.model(slot, model)
   w.enter(t)
@@ -265,7 +265,7 @@ export function removeThing(w: World, t: ThingState): void {
 /** Takes a character out of the world, with what they have. */
 export function removePerson(w: World, p: PersonState): void {
   if (w.roles[p.slot] !== p) return
-  for (const name of [...p.items]) { const t = w.thing(name); if (t) removeThing(w, t) }
+  for (const name of [...p.items, ...(p.clothes?.worn ?? []).flatMap(x => x.thing ?? [])]) { const t = w.thing(name); if (t) removeThing(w, t) }
   p.aim = p.act = p.saying = null
   w.quiet(p.name)
   loosen(w, p.name)

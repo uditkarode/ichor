@@ -1,4 +1,5 @@
 /** What the scripts hand to the engine when a place is loaded, as JSON. The engine's side is app/game. */
+import type { Wardrobe } from "./clothes.js"
 import type { FileMaterials } from "./defs.js"
 import type { Block, Q4, V3 } from "./host.js"
 
@@ -83,10 +84,10 @@ export interface MaterialMade {
 export interface Filling {
   models: ModelMade[]
   things: { name: string; kind: string; model: string; spare?: boolean; body: "still" | "loose" | "thin" | "flying"; weight: number | null; /** How it is held, when its kind says that. */ grip: "one_hand" | "two_hands" | "by_handle" | null; worn: { on: string; shift: V3 } | null; at: V3; turn: Q4; shown: boolean; /** The models that a pose can show it with, its own first. */ forms: string[]; /** For what drives: see `Drives` in pkg/game/machines.blood. */ drives?: object }[]
-  people: { name: string; kind: string; figure: string; at: V3; heading: number; spare?: boolean; /** The garments that they can come to wear. */ wardrobe?: readonly string[] }[]
+  people: { name: string; kind: string; figure: string; at: V3; heading: number; spare?: boolean; /** What they can come to wear. */ wardrobe?: Wardrobe }[]
   /** The figure of the player, or nothing for a player whose body is not shown. */
   player: string | null
-  player_wardrobe?: readonly string[]
+  player_wardrobe?: Wardrobe
   /** The models that fly in effects, and the lamp of these with how many there are of it. */
   pieces?: string[]
   glows?: { model: string; count: number }
@@ -109,7 +110,7 @@ export interface ModelMade {
   /** The model before it in the list that this one is, without any glow. */
   off?: string
   /** For a cloth: meters across and along its warp, whether it begins upright, and the lines on it that each fastening closes, eight numbers for each. */
-  cloth?: { /** Those that its pose can ask for. */ fabrics: string[]; size: [number, number]; upright: boolean; fabric: string; color: string; settled: number; hem: number; fastens: number[][] }
+  cloth?: { /** Those that its pose can ask for. */ fabrics: string[]; size: [number, number]; upright: boolean; fabric: string; color: string; settled: number; hem: number; fastens: number[][]; /** For a garment: its name, and the figure that it is cut for. */ garment?: string; figure?: string }
   /** Its wheels, which turn, and more parts beside those of its file. */
   wheels?: { at: V3; radius: number; wide: number }[]
   more?: object[]

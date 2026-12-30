@@ -216,6 +216,32 @@ pub fn World.undress(mut w: World, figure: u64, sheets: [u32]) {
     }
 }
 
+/// Someone does not wear these sheets any more, which go on in the world as they lie on them now.
+pub fn World.let_loose(mut w: World, figure: u64, sheets: [u32]) {
+    for i in 0..w.bodies.all.len() {
+        if w.bodies.all[i].figure != figure { continue }
+        for n in sheets {
+            w.sheets[0].set_order(n, 0, 0)
+            if w.bodies.all[i].clings { w.sheets[0].follow(n, w.bodies.all[i].solid, false) }
+            for (k, m) in w.sheet_movers { if k == n { w.movers[m].own = false } }
+            w.show_sheet(n, true)
+        }
+        w.bodies.all[i].on = [n for n in w.bodies.all[i].on if !sheets.any(|x| x == n)]
+    }
+}
+
+/// Someone has got into garments by themselves. `on` is all that they have on now, each with how far out it lies, and it goes on as it is.
+pub fn World.slip_on(mut w: World, figure: u64, on: [(u32, u32)]) {
+    for i in 0..w.bodies.all.len() {
+        if w.bodies.all[i].figure != figure { continue }
+        for (n, order) in on {
+            w.sheets[0].set_order(n, figure.to_u32() + 1, order)
+            if w.bodies.all[i].clings { w.sheets[0].follow(n, w.bodies.all[i].solid, true) }
+        }
+        w.bodies.all[i].on = [x.0 for x in on]
+    }
+}
+
 /// The sheets that a figure has on.
 pub fn World.wears(w: World, figure: u64) -> Vec<u32> {
     for b in w.bodies.all { if b.figure == figure { return b.on.clone() } }

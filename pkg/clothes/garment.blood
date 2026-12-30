@@ -206,6 +206,21 @@ const NOTHING_DIGESTED: u64 = 14695981039346656037
 
 pub fn Garment.pieces(g: Garment) -> u64 { g.panels.len() + g.patches.len() }
 
+/// Meters across its widest piece and up its longest one, which is about as large as it is when it lies flat.
+pub fn Garment.spread(g: Garment) -> math.Vec2 {
+    let out = math.Vec2.ZERO
+    for p in g.panels {
+        let (low, high) = (math.Vec2.splat(1.0e9), math.Vec2.splat(-1.0e9))
+        for c in p.corners {
+            let at = math.Vec2.new(c.x * p.up.y - c.y * p.up.x, c.dot(p.up))
+            low = low.min(at)
+            high = high.max(at)
+        }
+        out = out.max(high.sub(low))
+    }
+    out
+}
+
 /// A panel or a patch by its number.
 pub fn Garment.piece(g: Garment, i: u32) -> view Panel { if i.to_u64() < g.panels.len() { g.panels[i.to_u64()] } else { g.patches[i.to_u64() - g.panels.len()].piece } }
 

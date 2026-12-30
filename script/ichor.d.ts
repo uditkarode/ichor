@@ -62,8 +62,17 @@ declare module "ichor" {
   /** Something to wear made of cloth, of the library or out of the game's assets/clothes. `ichor help clothes` lists them. */
   export type GarmentName = keyof Garments & string
   /** A garment that someone wears. `dye` is its color, that of its file by default, and `tucked` whether the lower edge of a shirt is in the trousers. */
-  export interface Worn { readonly garment: GarmentName; readonly dye?: Color; readonly tucked?: boolean }
-  export type Wear = GarmentName | Worn
+  export interface Worn {
+    readonly garment: GarmentName
+    readonly dye?: Color
+    readonly tucked?: boolean
+    /** The thing of the place that it is, for a garment that was put on as one. */
+    readonly thing?: ThingName
+    /** They got into it by themselves, as with grips at their hands, so it goes on as it lies on them now: `{ garment: "jacket", thing: "coat", as_it_is: true }`. */
+    readonly as_it_is?: boolean
+  }
+  /** Something to wear: a garment that is made for them, or a thing of the place whose model is a garment. */
+  export type Wear = GarmentName | Worn | Thing
   /** A movement of the game's own, made with `ichor add clip`. */
   export type ClipName = keyof Clips & string
   /** The name of a file in places/. */
@@ -238,7 +247,7 @@ declare module "ichor" {
   export interface Kind<S> { readonly kind: S }
   export interface KindDef<S, T> {
     /** A model from assets/ or the library, a box with a color until there is one, or a piece of cloth: `ichor help cloth`. */
-    model: ModelName | BoxModel | ClothModel
+    model: ModelName | BoxModel | ClothModel | GarmentModel
     /** What the player reads. The file name by default. */
     label?: string | ((e: Event) => string)
     state?: S
@@ -336,8 +345,36 @@ declare module "ichor" {
     /** Seconds for which it has already been falling when the place shows first, 0 to 10, so that it lies there from the start. What holds it then does so from the start too. People are not in its way yet. */
     readonly settled?: number
   }
-  /** A point of a cloth, from [0, 0] at its lower left corner to [1, 1] at the upper right one as one faces it, or a corner or a whole edge by its name. */
-  export type ClothPart = readonly [across: number, up: number] | "top" | "bottom" | "left" | "right" | "top_left" | "top_right" | "bottom_left" | "bottom_right"
+  /**
+   * A garment as a thing of the place: the same cloth that people wear, cut for the body of one figure. It falls and folds, lies on a chair or a floor and is
+   * gripped like any other cloth. Whoever has this figure can put it on with `wear`, and it is on nobody again when they take it off. Then it still lies around
+   * them as it did, until it is put somewhere or grips pull it off.
+   * @example
+   * // kinds/coat.ts
+   * export default kind({
+   *   model: { garment: "jacket", figure: "ann", dye: "#3a2f28" },
+   *   on: { use({ self, by }) { by.wear([...by.wears, self]) } },
+   * })
+   * // In a place: things: { coat: put("coat", { on: "chair" }) }
+   * // In a rule of who wears it: self.wear(self.wears.filter(w => w.thing !== "coat")); world.thing("coat").put({ on: "chair" })
+   */
+  export interface GarmentModel {
+    readonly garment: GarmentName
+    /** Whose measures it is cut to. Only people with this figure can wear it. */
+    readonly figure: FigureName
+    /** Its color, that of its file by default. A pose changes it with `color`. */
+    readonly dye?: Color
+    /** It begins upright, held where it is highest as by a hook, until `release("hook")`. */
+    readonly hangs?: boolean
+    /** Seconds for which it has already been falling when the place shows first, 0 to 10, so that it lies there from the start. */
+    readonly settled?: number
+  }
+  /**
+   * A point of a cloth, from [0, 0] at its lower left corner to [1, 1] at the upper right one as one faces it, or a corner or a whole edge by its name. For a
+   * garment it is a piece of its pattern by its name, with a point on that, which is its middle by default: { piece: "sleeve_left", at: [0.5, 0] }.
+   */
+  export type ClothPart = readonly [across: number, up: number] | "top" | "bottom" | "left" | "right" | "top_left" | "top_right" | "bottom_left" | "bottom_right" | GarmentPart
+  export interface GarmentPart { readonly piece: string; readonly at?: readonly [across: number, up: number] }
   /**
    * What takes hold of a cloth, how, and where. Any number of grips can be at one cloth, and each lets go with `release` and its name. With the
    * same name again it goes on: `self.grip("hem", { by: other })` hands it over.

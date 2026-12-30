@@ -39,7 +39,7 @@ export interface KindDef {
   events?: Record<string, Rule>
 }
 /** A garment by its name, or with what is different about it on this person. */
-export type WearDef = string | { garment: string; dye?: string; tucked?: boolean }
+export type WearDef = string | { garment: string; dye?: string; tucked?: boolean; thing?: string; as_it_is?: boolean }
 export interface CharacterDef {
   figure: string
   wear?: readonly WearDef[]

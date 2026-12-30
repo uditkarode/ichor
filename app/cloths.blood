@@ -51,11 +51,18 @@ fn Session.settle_cloth(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fa
 
 /// Lays a cloth down where it was put, and shows it as its pose says.
 priv fn Session.dress_cloth(mut s: Session, i: u64) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if s.plays[0].stage.cloths[i].worn {
+        // The closet moves it, and it was laid down before that.
+        s.plays[0].draped[i].laid = s.plays[0].stage.cloths[i].laid
+        s.plays[0].draped[i].away = false
+        return
+    }
     let c: view ichor.game.Cloth = s.plays[0].stage.cloths[i]
     let d: view Draped = s.plays[0].draped[i]
     let (sheet, material, laid, away) = (c.sheet, c.material.to_u64(), c.laid, s.motion.mode(c.thing) == .Gone)
     let anew: Option<Vec<math.Vec3>> = if d.laid != laid { .Some(c.begins()) } else { .None }
-    let looks: Option<ichor.scene.Material> = if d.fabric != c.fabric || d.color != c.color { .Some(ichor.scene.cloth_material(ichor.scene.fabric_number(c.fabric), c.color)) } else { .None }
+    // The materials of a garment are those of its closet.
+    let looks: Option<ichor.scene.Material> = if c.weave.garment == "" && (d.fabric != c.fabric || d.color != c.color) { .Some(ichor.scene.cloth_material(ichor.scene.fabric_number(c.fabric), c.color)) } else { .None }
     let (fabric, color) = (c.fabric.clone(), c.color)
     let closes: Vec<(u32, f32)> = [(k.to_u32(), c.closed[k]) for k in 0..c.closed.len() if c.closed[k] != d.closed[k]]
     let (shows, hides) = (d.away && !away, away && !d.away)
@@ -117,9 +124,9 @@ priv fn Session.begin_grip(mut s: Session, g: ichor.game.ClothGrip, to: Option<m
     }
     for c in s.plays[0].stage.cloths {
         if c.thing != g.cloth { continue }
-        let near = if g.near.len() == 3 { c.nearest(vec_of(g.near)) } else { math.Vec2.ZERO }
-        let line = if g.near.len() == 3 { (near, near) } else { (math.Vec2.new(g.part[0].to_f32(), g.part[1].to_f32()), math.Vec2.new(g.part[2].to_f32(), g.part[3].to_f32())) }
-        let points = c.held_at(line.0, line.1)
+        let at: fn([f64], u64) -> math.Vec2 = { part, i => math.Vec2.new(part[i].to_f32(), part[i + 1].to_f32()) }
+        let points = if g.near.len() == 3 { c.held_near(vec_of(g.near)) } else if g.piece != "" { c.held_on(g.piece, at(g.part, 0)) } else { c.held_at(at(g.part, 0), at(g.part, 2)) }
+        if points.len() == 0 { return .None }
         let middle = math.Vec3.ZERO
         for p in points { middle = middle.add(c.point(p.to_u64()).scale(1.0 / points.len().to_f32())) }
         // What is on a line stays as far from its beginning as it is.
@@ -179,7 +186,7 @@ fn Session.tell_cloths(mut s: Session, w: Words, mut j: std.json.Writer) needs {
         j.begin_object()
         j.field_str("name", c.weave.name)
         j.field_str("fabric", c.fabric)
-        j.field_u64("points", c.spots.len())
+        j.field_u64("points", c.count())
         j.field_bool("rests", c.rests)
         let drawn_out = c.drawn_out()
         j.field_f64("drawn_out", round_to(drawn_out.to_f64(), 100.0))

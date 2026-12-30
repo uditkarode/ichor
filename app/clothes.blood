@@ -8,6 +8,9 @@ namespace ichor
 /// they were made, and that dye. The colors of one that is worn are in the picture `worn`, whose number comes first, and then that in `Closet.worn`.
 struct Rack { sheet: u32, here: u32, dyed: Vec<(u32, ichor.scene.Material)>, dye: math.Vec3, worn: Option<(u32, u64)> = .None }
 
+/// A garment that is a thing of the place, by the number of the thing and that of its cloth in `Stage.cloths`, and the figure that it is cut for.
+struct Loose { thing: u64, cloth: u64, name: str, kind: str, file: str, garment: ichor.clothes.Garment, dummy: Dummy, rack: Option<Rack> = .None }
+
 /// A garment as it was cut for a figure, and where its dye is gone.
 struct Worn { garment: ichor.clothes.Garment, wear: ichor.clothes.Wear }
 
@@ -24,10 +27,14 @@ struct Wearer {
     wardrobe: Vec<str>
     files: Vec<str>
     garments: Vec<ichor.clothes.Garment>
+    /// For those of the wardrobe that are things, their numbers in `Closet.loose`. They come after all others.
+    things: Vec<Option<u64>>
     racks: Vec<Rack> = []
     /// What the rules say that they wear, with the colors, and the same by numbers.
     worn: Vec<ichor.game.Wear> = []
     wants: Vec<On> = []
+    /// Those that they got into by themselves, by their numbers in the wardrobe.
+    slips: Vec<u32> = []
     /// What the picture shows on them, and what they are being dressed in out of sight.
     has: Vec<On> = []
     puts_on: Option<Vec<On>> = .None
@@ -37,13 +44,17 @@ struct Wearer {
     asked: str = ""
 }
 
-/// The clothes of all people in a place. `opens` tells that there was no picture of it yet.
-struct Closet { wearers: Vec<Wearer> = [], drapes: Drapes = Drapes { keep: "" }, worn: Vec<Worn> = [], opens: bool = true }
+/// The clothes of all people in a place. `opens` tells that there was no picture of it yet, and `aired` counts whom `shelter` has looked at.
+struct Closet { wearers: Vec<Wearer> = [], loose: Vec<Loose> = [], drapes: Drapes = Drapes { keep: "" }, worn: Vec<Worn> = [], opens: bool = true, aired: u64 = 0 }
 
 /// What has to happen in the picture for someone's clothes. `wearer` is their number in the closet.
 enum Change {
     /// They have these garments no more.
     Off { wearer: u64, garments: Vec<u32> }
+    /// They have these things on no more, which go on as they lie.
+    Loose { wearer: u64, garments: Vec<u32> }
+    /// They have got into something by themselves, and `on` is all that they have on now.
+    Slip { wearer: u64, on: Vec<On> }
     /// They go on in what they wear, and are not dressed any more.
     Stay { wearer: u64 }
     /// They are dressed in `on` out of sight, where the clothes begin as `lies` says. Then the garments of `gives` come from there into the picture, and those of
@@ -51,26 +62,44 @@ enum Change {
     Dress { wearer: u64, on: Vec<On>, lies: ichor.clothes.Lies, gives: Vec<u32>, off: Vec<u32> }
 }
 
-/// Finds everyone who can come to wear something. Their figures need a solid for cloth to lie on. `figures` are the folders with figures.
-fn Closet.new(s: ichor.scene.Scene, people: People, filling: ichor.game.Filling, folders: ichor.game.Folders, figures: [str]) -> Closet needs { std.sys.Fs } fails { Refused, ichor.scene.BadFile, std.sys.IoError } {
+/// Finds everyone who can come to wear something, and all things that are garments among the `cloths` of the place. Their figures need a solid for cloth to lie
+/// on. `figures` are the folders with figures.
+fn Closet.new(s: ichor.scene.Scene, people: People, filling: ichor.game.Filling, cloths: [ichor.game.Cloth], folders: ichor.game.Folders, figures: [str]) -> Closet needs { std.sys.Fs } fails { Refused, ichor.scene.BadFile, std.sys.IoError } {
     let out = Closet { drapes: Drapes { keep: folders.out("drapes") } }
     if folders.packed { out.drapes = Drapes { keep: std.path.join(folders.user, "drapes"), others: [folders.out("drapes")] } }
+    for i in 0..cloths.len() {
+        if cloths[i].weave.garment == "" { continue }
+        let t: view ichor.game.Placement = filling.things[cloths[i].thing]
+        let (garment, figure) = (cloths[i].weave.garment.clone(), cloths[i].weave.figure.clone())
+        let file = garment_file(folders, garment)? ?? fail Refused { why: "there is no garment $garment for ${t.name}", example: "ichor help clothes" }
+        let body = figure_file(figures, figure)? ?? fail Refused { why: "there is no figure $figure that ${t.name} could be cut for", example: "ichor help clothes" }
+        out.loose.push(Loose { thing: cloths[i].thing, cloth: i, name: t.name.clone(), kind: t.kind.clone(), garment: ichor.clothes.load_garment(file)?, file, dummy: dummy_in(body)? })
+    }
     let wardrobes = [(p.name.clone(), p.kind.clone(), p.figure.clone(), p.wardrobe.clone()) for p in filling.people]
     if filling.player is .Some(figure) { wardrobes.push(("player".clone(), "player".clone(), figure.clone(), filling.player_wardrobe.clone())) }
     for i in 0..wardrobes.len() {
         let (name, kind, figure, wardrobe) = wardrobes[i]
-        if wardrobe.len() == 0 { continue }
+        if wardrobe.garments.len() + wardrobe.kinds.len() == 0 { continue }
         let who = people.first_role() + i
         let rig = s.rigs[people.rig_of(who)]
         let .Some(solid) = rig.solid.clone() else { fail Refused { why: "$name can't wear garments: the figure $figure has no solid for cloth to lie on", example: "ichor help clothes" } }
         if solid.fault() is .Some(why) { fail Refused { why: "$name can't wear garments: cloth can't lie on the solid of the figure $figure, since $why", example: "ichor help clothes" } }
         let files: Vec<str> = []
-        for g in wardrobe { files.push(garment_file(folders, g)? ?? fail Refused { why: "there is no garment $g for $name", example: "ichor help clothes" }) }
+        for g in wardrobe.garments { files.push(garment_file(folders, g)? ?? fail Refused { why: "there is no garment $g for $name", example: "ichor help clothes" }) }
         let garments = [ichor.clothes.load_garment(f)? for f in files]
+        let names = wardrobe.garments.clone()
+        let things: Vec<Option<u64>> = std.Vec.filled(names.len(), .None)
+        for n in 0..out.loose.len() {
+            if !wardrobe.kinds.contains(out.loose[n].kind) { continue }
+            names.push(out.loose[n].name.clone())
+            files.push(out.loose[n].file.clone())
+            garments.push(out.loose[n].garment.clone())
+            things.push(.Some(n))
+        }
         let dummy = Dummy { file: figure_file(figures, figure)? ?? "", skeleton: rig.skeleton.clone(), solid }
         // The rules count the player as 1, and the characters from 2 on.
         let told = if i < filling.people.len() { i + 2 } else { 1 }
-        out.wearers.push(Wearer { name: name.clone(), kind: kind.clone(), who, told, at: people.all[who].now.at, dummy, wardrobe: wardrobe.clone(), files, garments })
+        out.wearers.push(Wearer { name: name.clone(), kind: kind.clone(), who, told, at: people.all[who].now.at, dummy, wardrobe: names, files, garments, things })
     }
     out
 }
@@ -86,8 +115,8 @@ priv fn add_body(mut c: ichor.cloth.Cloth, w: Wearer) -> u32 {
     c.solids.len().to_u32() - 1
 }
 
-/// A garment as it was made for a figure: its sheet, its drawn meshes, and its number in `Closet.worn` when it is worn.
-priv struct Sewn { file: str, sheet: ichor.cloth.Sheet, details: ichor.clothes.Details, worn: Option<u64> = .None }
+/// A garment as it was made for a figure: its sheet, its drawn meshes, its number in `Closet.worn` when it is worn, and where its points are on its pieces.
+priv struct Sewn { file: str, sheet: ichor.cloth.Sheet, details: ichor.clothes.Details, worn: Option<u64> = .None, pieces: Vec<ichor.game.GarmentPiece> }
 
 /// The wear of a garment, which takes seconds to find, so that it is kept beside the drapes.
 priv fn Drapes.wear_of(d: Drapes, g: ichor.clothes.Garment) -> ichor.clothes.Wear needs { std.tasks.Tasks, std.sys.Fs } fails { std.sys.IoError } {
@@ -100,12 +129,19 @@ priv fn Drapes.wear_of(d: Drapes, g: ichor.clothes.Garment) -> ichor.clothes.Wea
     w
 }
 
-/// Makes some garments of someone's wardrobe for their figure.
-priv fn Closet.sew(mut c: Closet, mut s: ichor.scene.Scene, w: Wearer, which: [u64]) -> Vec<Sewn> needs { std.tasks.Tasks, std.sys.Fs } fails { Refused, std.sys.IoError } {
-    let d = try { ichor.clothes.sewn_for(w.dummy.skeleton, w.dummy.solid, [w.garments[i].clone() for i in which])? } catch {
-        ichor.clothes.Fault { at, why, right } => fail Refused { why: "${w.name} can't wear $at: $why", valid: if right == "" { [] } else { [right.clone()] }, example: "ichor help clothes" }
+/// All that was cut for the figure in a file.
+priv struct Cut { figure: str, sewn: Vec<Sewn> }
+
+/// Cuts garments for a figure, as far as that has not been done yet. Returns the number of the figure in `made`. `name` is whoever or whatever needs them.
+priv fn Closet.cut(mut c: Closet, mut s: ichor.scene.Scene, mut made: Vec<Cut>, name: str, dummy: Dummy, files: [str], garments: [ichor.clothes.Garment]) -> u64 needs { std.tasks.Tasks, std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let k = made.find_index(|m| m.figure == dummy.file) ?? made.len()
+    if k == made.len() { made.push(Cut { figure: dummy.file.clone(), sewn: [] }) }
+    let which: Vec<u64> = []
+    for i in 0..files.len() { if !made[k].sewn.any(|m| m.file == files[i]) && !which.any(|n| files[n] == files[i]) { which.push(i) } }
+    if which.len() == 0 { return k }
+    let d = try { ichor.clothes.sewn_for(dummy.skeleton, dummy.solid, [garments[i].clone() for i in which])? } catch {
+        ichor.clothes.Fault { at, why, right } => fail Refused { why: "$name can't have $at: $why", valid: if right == "" { [] } else { [right.clone()] }, example: "ichor help clothes" }
     }
-    let out: Vec<Sewn> = []
     for n in 0..which.len() {
         let laid = ichor.clothes.Made { sheet: d.sheets[n].clone(), cuts: d.cuts[n].clone() }.laid()
         let sheet = d.sheets[n].clone()
@@ -116,19 +152,55 @@ priv fn Closet.sew(mut c: Closet, mut s: ichor.scene.Scene, w: Wearer, which: [u
             worn = .Some(c.worn.len())
             c.worn.push(Worn { garment: d.garments[n].clone(), wear: c.drapes.wear_of(d.garments[n])? })
         }
-        out.push(Sewn { file: w.files[which[n]].clone(), sheet, details: d.garments[n].details(laid, ichor.clothes.DISTANCES[WORN_FINE]), worn })
+        let pieces: Vec<ichor.game.GarmentPiece> = []
+        for i in 0..d.garments[n].panels.len() {
+            let (low, high) = (d.cuts[n][i].flat[0], d.cuts[n][i].flat[0])
+            for p in d.cuts[n][i].flat {
+                low = low.min(p)
+                high = high.max(p)
+            }
+            let size = high.sub(low)
+            pieces.push(ichor.game.GarmentPiece { name: d.garments[n].panels[i].name.clone(), size, points: [(d.cuts[n][i].points[k], d.cuts[n][i].flat[k].sub(low).div(size)) for k in 0..d.cuts[n][i].flat.len()] })
+        }
+        made[k].sewn.push(Sewn { file: files[which[n]].clone(), sheet, details: d.garments[n].details(laid, ichor.clothes.DISTANCES[WORN_FINE]), worn, pieces })
     }
-    out
+    k
+}
+
+/// Puts a garment into the scene. `sheet` is that of `of` where it begins.
+priv fn Closet.put_up(c: Closet, mut s: ichor.scene.Scene, t: Trims, of: Sewn, sheet: ichor.cloth.Sheet, name: str, dye: math.Vec3) -> Rack needs { std.tasks.Tasks } {
+    let worn: Option<(u32, u64)> = .None
+    if of.worn is .Some(k) { worn = .Some((s.add_texture(ichor.scene.TextureFile { srgb: true, ..painted(c.worn[k].garment.painted(c.worn[k].wear), name) }), k)) }
+    let Hanging { meshes, dyed, sheet } = add_garment(mut s, t, of.details, sheet, name, if worn is .Some(x) { .Some(x.0) } else { .None })
+    let number = s.cloth.sheets.len().to_u32()
+    let object = s.add_object(name, false)
+    for m in meshes { s.add_drape(m, object, number) }
+    s.cloth.sheets.push(move sheet)
+    Rack { sheet: number, here: 0, dyed, dye, worn }
 }
 
 /// Puts the bodies of all who can wear something among the solids of the scene's cloth, and the garments of their wardrobes among its sheets, with the meshes
-/// that show them. Each figure gets a cabin with every garment that one of those who have it can come to wear. `People.enter` has put the figures into the
-/// scene by now.
-fn Closet.hang(mut c: Closet, mut s: ichor.scene.Scene) needs { std.tasks.Tasks, std.sys.Fs } fails { Refused, std.sys.IoError } {
-    if c.wearers.len() == 0 { return }
+/// that show them, and all garments that are things. Each figure gets a cabin with every garment that one of those who have it can come to wear. `People.enter`
+/// has put the figures into the scene by now.
+fn Closet.hang(mut c: Closet, mut s: ichor.scene.Scene, mut cloths: Vec<ichor.game.Cloth>) needs { std.tasks.Tasks, std.sys.Fs } fails { Refused, std.sys.IoError } {
+    if c.wearers.len() == 0 && c.loose.len() == 0 { return }
     let trims = add_trims(mut s)
-    // The garments in each cabin, by the number of the cabin.
-    let made: Vec<Vec<Sewn>> = []
+    let made: Vec<Cut> = []
+    for n in 0..c.loose.len() {
+        let (dummy, garment, at) = (c.loose[n].dummy.clone(), c.loose[n].garment.clone(), c.loose[n].cloth)
+        let k = c.cut(mut s, mut made, c.loose[n].name.clone(), dummy, [c.loose[n].file.clone()], [garment.clone()])?
+        let of = made[k].sewn.find_index(|m| m.file == c.loose[n].file) ?? 0
+        let sheet = made[k].sewn[of].sheet.clone()
+        let corners: Vec<u32> = []
+        for x in sheet.triangles { for p in x.points { corners.push(p) } }
+        let lies = c.drapes.now(dummy, c.loose[n].file, garment)?
+        cloths[at].sew(s.cloth.sheets.len().to_u32(), garment.dye, lies.points[0], move corners, made[k].sewn[of].pieces.clone())
+        sheet.points = cloths[at].begins()
+        sheet.wearer = 0
+        c.loose[n].rack = .Some(c.put_up(mut s, trims, made[k].sewn[of], sheet, c.loose[n].name, garment.dye))
+    }
+    // The files of the garments in each cabin, in the order of their sheets.
+    let inside: Vec<Vec<str>> = []
     for k in 0..c.wearers.len() {
         let w = c.wearers[k].clone()
         let solid = add_body(mut s.cloth, w)
@@ -140,44 +212,52 @@ fn Closet.hang(mut c: Closet, mut s: ichor.scene.Scene) needs { std.tasks.Tasks,
             let cloth = ichor.cloth.Cloth {}
             let _ = add_body(mut cloth, w)
             s.cabins.push(ichor.scene.Cabin { rig, cloth: move cloth })
-            made.push([])
+            inside.push([])
         }
-        let missing = [i for i in 0..w.garments.len() if !made[cabin].any(|m| m.file == w.files[i])]
-        if missing.len() > 0 {
-            let new = c.sew(mut s, w, missing)?
-            for m in move new {
-                s.cabins[cabin].cloth.sheets.push(m.sheet.clone())
-                made[cabin].push(m)
-            }
-        }
+        let cut = c.cut(mut s, mut made, w.name, w.dummy, w.files, w.garments)?
         for i in 0..w.garments.len() {
-            let here = made[cabin].find_index(|m| m.file == w.files[i]) ?? 0
-            let name = "${w.name} ${w.wardrobe[i]}"
-            let worn: Option<(u32, u64)> = .None
-            if made[cabin][here].worn is .Some(k) { worn = .Some((s.add_texture(ichor.scene.TextureFile { srgb: true, ..painted(c.worn[k].garment.painted(c.worn[k].wear), name) }), k)) }
-            let Hanging { meshes, dyed, sheet } = add_garment(mut s, trims, made[cabin][here].details, made[cabin][here].sheet, name, if worn is .Some(x) { .Some(x.0) } else { .None })
+            let of = made[cut].sewn.find_index(|m| m.file == w.files[i]) ?? 0
+            let here = inside[cabin].find_index(|f| f == w.files[i]) ?? inside[cabin].len()
+            if here == inside[cabin].len() {
+                s.cabins[cabin].cloth.sheets.push(made[cut].sewn[of].sheet.clone())
+                inside[cabin].push(w.files[i].clone())
+            }
+            if w.things[i] is .Some(n) {
+                if c.loose[n].rack.clone() is .Some(rack) { c.wearers[k].racks.push(Rack { here: here.to_u32(), ..rack }) }
+                continue
+            }
+            let sheet = made[cut].sewn[of].sheet.clone()
             sheet.wearer = w.who.to_u32() + 1
             // What stands around where someone begins is solid for their clothes.
             sheet.moved(math.Transform.from_translation(w.at))
-            let number = s.cloth.sheets.len().to_u32()
-            let object = s.add_object(name, false)
-            for m in meshes { s.add_drape(m, object, number) }
-            s.cloth.sheets.push(move sheet)
-            c.wearers[k].racks.push(Rack { sheet: number, here: here.to_u32(), dyed, dye: w.garments[i].dye, worn })
+            let rack = c.put_up(mut s, trims, made[cut].sewn[of], sheet, "${w.name} ${w.wardrobe[i]}", w.garments[i].dye)
+            c.wearers[k].racks.push(Rack { here: here.to_u32(), ..rack })
         }
     }
     let fabrics = s.cloth.fabrics.clone()
     for k in 0..s.cabins.len() { s.cabins[k].cloth.fabrics = fabrics.clone() }
 }
 
-/// The colors that garments of someone shall have, by their numbers in the wardrobe.
+/// The colors that garments of someone shall have, by their numbers in the wardrobe. Things have those of their kinds.
 fn Wearer.dyes(w: Wearer) -> Vec<(u64, math.Vec3)> {
     let out: Vec<(u64, math.Vec3)> = []
-    for x in w.worn { if w.wardrobe.find_index(|n| n == x.garment) is .Some(i) {
+    for x in w.worn { if x.thing is .None { if w.wardrobe.find_index(|n| n == x.garment) is .Some(i) {
         let said: Option<math.Vec3> = if x.dye is .Some(text) { ichor.scene.read_color(text) } else { .None }
         out.push((i, said ?? w.garments[i].dye))
-    } }
+    } } }
     out
+}
+
+/// The number in someone's wardrobe of what the rules say that they wear.
+priv fn Closet.place_of(c: Closet, wearer: u64, x: ichor.game.Wear) -> Option<u64> {
+    let w: view Wearer = c.wearers[wearer]
+    if x.thing is .None { return w.wardrobe.find_index(|n| n == x.garment) }
+    w.things.find_index(|t| if t is .Some(n) { x.thing == .Some(c.loose[n].thing) } else { false })
+}
+
+/// Whether someone wears the garment `loose`, or shall.
+fn Closet.has_on(c: Closet, loose: u64) -> bool {
+    c.wearers.any(|w| w.wants.any(|o| w.things[o.garment.to_u64()] == .Some(loose)) || w.has.any(|o| w.things[o.garment.to_u64()] == .Some(loose)))
 }
 
 /// Takes over what someone wears from now on.
@@ -185,7 +265,12 @@ fn Closet.wear(mut c: Closet, told: u64, worn: [ichor.game.Wear]) {
     for k in 0..c.wearers.len() {
         if c.wearers[k].told != told { continue }
         let wants: Vec<On> = []
-        for x in worn { if c.wearers[k].wardrobe.find_index(|n| n == x.garment) is .Some(i) { wants.push(On { garment: i.to_u32(), tucked: x.tucked ?? c.wearers[k].garments[i].tucked }) } }
+        let slips: Vec<u32> = []
+        for x in worn { if c.place_of(k, x) is .Some(i) {
+            wants.push(On { garment: i.to_u32(), tucked: x.tucked ?? c.wearers[k].garments[i].tucked })
+            if x.as_it_is { slips.push(i.to_u32()) }
+        } }
+        c.wearers[k].slips = move slips
         let outfit = [(c.wearers[k].garments[o.garment.to_u64()].clone(), o.tucked) for o in wants]
         c.wearers[k].asked = ichor.clothes.kept_name(c.wearers[k].dummy.skeleton, c.wearers[k].dummy.solid, outfit)
         c.wearers[k].worn = [x.clone() for x in worn]
@@ -240,7 +325,23 @@ fn Closet.changes(mut c: Closet, mut told: Vec<str>) -> Vec<Change> needs { std.
     let out: Vec<Change> = []
     c.drapes.only([w.asked.clone() for w in c.wearers if w.wants != w.has])
     for i in 0..c.wearers.len() {
-        let (wants, has) = (c.wearers[i].wants.clone(), c.wearers[i].has.clone())
+        let wants = c.wearers[i].wants.clone()
+        // The rules can put a thing elsewhere as soon as it is off, so that does not wait for anything.
+        let loose = [o.garment for o in c.wearers[i].has if c.wearers[i].things[o.garment.to_u64()] is .Some(_) && !wants.any(|x| x.garment == o.garment)]
+        if loose.len() > 0 {
+            c.wearers[i].has = [o for o in c.wearers[i].has if !loose.contains(o.garment)]
+            out.push(.Loose { wearer: i, garments: move loose })
+        }
+        let slips = [o for o in wants if c.wearers[i].slips.contains(o.garment) && !c.wearers[i].has.any(|x| x.garment == o.garment)]
+        if slips.len() > 0 {
+            // What they shall not have on any more comes off below.
+            let others = [o for o in c.wearers[i].has if !wants.contains(o)]
+            c.wearers[i].has = [o for o in wants if slips.contains(o) || c.wearers[i].has.contains(o)]
+            c.wearers[i].has.append_copy(others)
+            c.wearers[i].puts_on = .None
+            out.push(.Slip { wearer: i, on: c.wearers[i].has.clone() })
+        }
+        let has = c.wearers[i].has.clone()
         if wants == has {
             if std.mem.replace(mut c.wearers[i].puts_on, .None) is .Some(_) { out.push(.Stay { wearer: i }) }
             continue
@@ -368,14 +469,15 @@ test "whoever can come to wear something gets a body for cloth, and a figure wit
         let folders = ichor.game.Folders { engine: "/engine", game: "/game" }
         let filling = guests(["Bea", "Ann"])
         let people = load_people(mut s, ["/people"], 0, [role_of(p) for p in filling.people])?
-        assert Closet.new(s, people, filling, folders, ["/people"])?.wearers.len() == 0
+        assert Closet.new(s, people, filling, [], folders, ["/people"])?.wearers.len() == 0
 
-        filling.people[1].wardrobe = ["plain_shirt"]
-        let closet = Closet.new(s, people, filling, folders, ["/people"])?
+        filling.people[1].wardrobe = ichor.game.Wardrobe { garments: ["plain_shirt"] }
+        let closet = Closet.new(s, people, filling, [], folders, ["/people"])?
         assert closet.wearers.len() == 1 && closet.wearers[0].who == 1 && closet.wearers[0].told == 3 
         assert closet.wearers[0].dummy.file == "/people/Ann/Ann.gltf" && closet.drapes.keep == "/game/out/drapes"
         people.enter(mut s, false)
-        provide { std.tasks.PoolTasks } { closet.hang(mut s)? }
+        let cloths: Vec<ichor.game.Cloth> = []
+        provide { std.tasks.PoolTasks } { closet.hang(mut s, mut cloths)? }
         assert s.figures[0].solid is .None && s.figures[1].solid == .Some(0) && s.cloth.solids.len() == 1
         // One sheet with a drawn mesh for each thing that it is made of, and the same garment in the cabin of the figure.
         let shirt: view ichor.cloth.Sheet = s.cloth.sheets[0]
@@ -384,8 +486,8 @@ test "whoever can come to wear something gets a body for cloth, and a figure wit
         assert s.cabins.len() == 1 && s.cabins[0].rig == s.figures[1].rig && s.cabins[0].cloth.sheets[0].points.len() == shirt.points.len() && s.cabins[0].cloth.fabrics.len() == s.cloth.fabrics.len()
         assert closet.wearers[0].racks.len() == 1 && closet.wearers[0].racks[0].dyed.len() > 0
 
-        filling.people[0].wardrobe = ["plain_shirt"]
-        let why = try { Closet.new(s, people, filling, folders, ["/people"])?; "" } catch { Refused { why, .. } => why, _ => ? }
+        filling.people[0].wardrobe = ichor.game.Wardrobe { garments: ["plain_shirt"] }
+        let why = try { Closet.new(s, people, filling, [], folders, ["/people"])?; "" } catch { Refused { why, .. } => why, _ => ? }
         assert why.contains("Bea can't wear garments") && why.contains("no solid")
     }
 }
@@ -396,9 +498,9 @@ test "clothes change when it is known how they lie, and come off at once" {
         write_two(garments)?
         let s = ichor.scene.Scene.new()
         let filling = guests(["Ann"])
-        filling.people[0].wardrobe = ["plain_shirt", "tube_skirt"]
+        filling.people[0].wardrobe = ichor.game.Wardrobe { garments: ["plain_shirt", "tube_skirt"] }
         let people = load_people(mut s, ["/people"], 0, [role_of(p) for p in filling.people])?
-        let c = Closet.new(s, people, filling, ichor.game.Folders { engine: "/engine", game: "/game" }, ["/people"])?
+        let c = Closet.new(s, people, filling, [], ichor.game.Folders { engine: "/engine", game: "/game" }, ["/people"])?
         let told: Vec<str> = []
         assert c.changes(mut told).len() == 0 && c.is_settled()
         c.wear(2, [ichor.game.Wear { garment: "tube_skirt" }])

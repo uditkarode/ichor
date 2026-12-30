@@ -139,3 +139,22 @@ test "cloth that has flown apart tells of it" {
     c.now[1] = math.Vec3.splat(std.f32.NAN)
     assert c.drawn_out() == 1.0e6
 }
+
+test "a garment lies on its back with its neck to the front of the thing, or hangs with its own front there" {
+    let weave = Weave { name: "coat", size: math.Vec2.new(0.6, 0.8), upright: false, fabric: "wool", color: math.Vec3.ONE, garment: "jacket", figure: "Bea", own: true }
+    let c = Cloth.new(0, weave, math.Vec3.X, math.Quat.IDENTITY)
+    // The hem at the back, the neck, and the chest 20 cm in front of both.
+    let points = [math.Vec3.new(0.0, 0.8, -0.1), math.Vec3.new(0.0, 1.4, -0.1), math.Vec3.new(0.0, 1.2, 0.1)]
+    let pieces: Vec<GarmentPiece> = [GarmentPiece { name: "back", size: math.Vec2.new(0.5, 0.6), points: [(0, math.Vec2.ZERO), (1, math.Vec2.Y)] }]
+    let hung = Cloth.new(0, weave, math.Vec3.X, math.Quat.IDENTITY)
+    c.sew(4, math.Vec3.X, points, [0, 1, 2], pieces.clone())
+    assert c.sheet == 4 && c.color == math.Vec3.X && c.count() == 3
+    let lies = c.begins()
+    assert lies[0].distance(math.Vec3.new(1.0, 0.0, 0.3)) < 1.0e-5 && lies[1].distance(math.Vec3.new(1.0, 0.0, -0.3)) < 1.0e-5 && lies[2].distance(math.Vec3.new(1.0, 0.2, -0.1)) < 1.0e-5
+    assert c.held_on("back", math.Vec2.new(0.0, 0.9)) == [1u32] && c.held_on("hood", math.Vec2.ZERO) == [] && c.held_near(math.Vec3.new(1.0, 1.0, -0.1)) == [2u32]
+    c.now = c.begins()
+    assert (c.drawn_out() - 1.0).abs() < 1.0e-5
+    hung.weave.upright = true
+    hung.sew(4, math.Vec3.X, points, [0, 1, 2], pieces)
+    assert hung.begins()[1].distance(math.Vec3.new(1.0, 0.6, 0.1)) < 1.0e-5 && hung.begins()[2].distance(math.Vec3.new(1.0, 0.4, -0.1)) < 1.0e-5
+}

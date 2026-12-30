@@ -95,6 +95,8 @@ struct Lying {
     jump: Option<(math.Transform, math.Vec3)> = .None
     /// Meters a second that it gets with that.
     goes: math.Vec3 = math.Vec3.ZERO
+    /// Whether it got where it is without a way there, so that nothing of it moves in the next picture.
+    anew: bool = true
 }
 
 struct Standing { solid: ichor.cloth.Solid, before: math.Transform, first: u32, points: u32, bends: bool, size: f32, fresh: bool = true }
@@ -512,6 +514,7 @@ pub fn Sheets.carry(mut s: Sheets, sheet: u32, by: math.Transform) {
     s.sheets[i].anchor = anchor_near(whole.transform_point3(from_))
     s.sheets[i].move_box(by)
     s.sheets[i].still = false
+    s.sheets[i].anew = true
     for n in 0..s.nails.len() {
         if s.nails[n].sheet != sheet || s.nails[n].grip != WORLD_GRIP.to_u32() { continue }
         s.nails[n].now = by.transform_point3(s.nails[n].now)
@@ -529,9 +532,11 @@ pub fn Sheets.set_order(mut s: Sheets, sheet: u32, wearer: u32, order: u32) {
 
 /// Lets so much of the wind get to a sheet from now on: all of it with 1, and none with 0, as in a room.
 pub fn Sheets.shelter(mut s: Sheets, sheet: u32, windy: f32) { s.sheets[sheet.to_u64()].windy = windy }
+pub fn Sheets.windy(s: Sheets, sheet: u32) -> f32 { s.sheets[sheet.to_u64()].windy }
 
 /// Takes a sheet out of the world or puts it back. One that is away neither moves nor touches anything.
 pub fn Sheets.put_away(mut s: Sheets, sheet: u32, away: bool) {
+    s.sheets[sheet.to_u64()].anew = !away
     s.sheets[sheet.to_u64()].away = away
     s.sheets[sheet.to_u64()].still = false
     s.sheets[sheet.to_u64()].calm = 0.0
@@ -564,6 +569,7 @@ pub fn Sheets.put(mut s: Sheets, sheet: u32, points: [math.Vec3]) needs { ichor.
     s.sheets[i].anchor = anchor_near(low.add(high).scale(0.5))
     s.sheets[i].jump = .None
     s.sheets[i].still = false
+    s.sheets[i].anew = true
 }
 
 /// What cloth did to a solid a few frames ago: its force in newtons, and how that turns the solid about its place, in newton meters.
@@ -807,6 +813,7 @@ pub fn Sheets.step(mut s: Sheets, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, mom
     }
     s.part(mut g, cmd, dev, "finish")
     s.finish(g, awake)
+    for i in awake { s.sheets[i].anew = false }
     ichor.gpu.Gpu.barrier(g.pass)
     ichor.gpu.Gpu.end_pass(g.pass, dev)
 
@@ -979,6 +986,10 @@ priv fn Sheets.finish(s: Sheets, g: Going, awake: [u64]) needs { ichor.gpu.Gpu }
     if s.watched { s.go(g, "sheet_show", [0, s.side, 0, 0], s.cloth_points) }
     ichor.gpu.Gpu.shader_barrier(g.pass)
     for i in awake { if s.sheets[i].wraps > 0 { s.go(g, "sheet_drape", [s.sheets[i].first_wrap, s.out.first[i], s.out.first_before[i], s.side], s.sheets[i].wraps) } }
+    // Draping takes the last places of the vertices for those before, so what is new here is draped once more.
+    let anew = [i for i in awake if s.sheets[i].anew && s.sheets[i].wraps > 0]
+    if anew.len() > 0 { ichor.gpu.Gpu.shader_barrier(g.pass) }
+    for i in anew { s.go(g, "sheet_drape", [s.sheets[i].first_wrap, s.out.first[i], s.out.first_before[i], s.side], s.sheets[i].wraps) }
     s.go(g, "sheet_tell", [0, 0, 0, 0], s.told_words.to_u32())
 }
 
@@ -998,6 +1009,7 @@ pub fn Sheets.hand_over(mut s: Sheets, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device
     s.sheets[i].anchor = anchor_near(by.transform_point3(from_))
     s.sheets[i].jump = .Some((by, from_))
     s.sheets[i].goes = speed
+    s.sheets[i].anew = true
     s.sheets[i].low = there.sheets[k].low
     s.sheets[i].high = there.sheets[k].high
     s.sheets[i].move_box(by)

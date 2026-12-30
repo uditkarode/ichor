@@ -3,7 +3,8 @@
  * the engine, some frames late. Without a picture, as in `ichor try`, it stays as it was put.
  */
 import { hasPointer, rayThrough } from "./camera.js"
-import type { KindDef } from "./defs.js"
+import type { GarmentFacts } from "./clothes.js"
+import type { Files, KindDef } from "./defs.js"
 import type { ModelMade } from "./handover.js"
 import { host } from "./host.js"
 import type { V3 } from "./host.js"
@@ -12,8 +13,13 @@ import { add, clamp, distance, scale, sub, unit } from "./vec.js"
 import type { PersonState, ThingState, World } from "./world.js"
 
 /** A point of a cloth, from 0 to 1 across it and up along its warp, or an edge or a corner by its name. */
-export type ClothPart = string | readonly [across: number, up: number]
-export interface ClothDef {
+export type ClothPart = string | readonly [across: number, up: number] | GarmentPart
+/** A point on a piece of a garment, from 0 to 1 across it and up, or its middle. */
+export interface GarmentPart { piece: string; at?: readonly [across: number, up: number] }
+/** A garment that is a thing, cut for the body of a figure. */
+export interface GarmentDef { garment: string; figure: string; dye?: string; hangs?: boolean; settled?: number }
+export type ClothDef = SheetDef | GarmentDef
+export interface SheetDef {
   cloth: readonly [wide: number, long: number]
   fabric: string
   color?: string
@@ -59,6 +65,8 @@ export interface GripState {
   of: string | null
   cloth: string | null
   part: Line | null
+  /** The piece of a garment that the part is on. */
+  piece?: string
   near: V3 | null
   by: { who: string; bone: string | null } | { at: V3 } | { from: V3; to: V3 } | "pointer" | null
   shift: V3
@@ -70,43 +78,81 @@ export interface GripState {
 /** How a rule describes it. */
 export interface GripDef { at?: ClothPart | V3; by?: any; bone?: string; shift?: V3; strength?: number; nearer?: number }
 
-export const isCloth = (m: unknown): m is ClothDef => !!m && typeof m === "object" && "cloth" in m
+export const isGarment = (m: unknown): m is GarmentDef => !!m && typeof m === "object" && "garment" in m
+export const isCloth = (m: unknown): m is ClothDef => isGarment(m) || (!!m && typeof m === "object" && "cloth" in m)
 export const clothOf = (w: World, t: ThingState): ClothDef | null => { const { model } = w.kindOf(t); return isCloth(model) ? model : null }
-const isList = (h: ClothDef["hangs"]): h is readonly ClothPart[] => Array.isArray(h) && typeof h[0] !== "number"
+const isList = (h: SheetDef["hangs"]): h is readonly ClothPart[] => Array.isArray(h) && typeof h[0] !== "number"
 /** The parts that a cloth hangs by at first, with the names of their grips. */
-const hangsBy = (c: ClothDef): (readonly [string, ClothPart])[] => (c.hangs === undefined ? [] : isList(c.hangs) ? c.hangs : [c.hangs]).map((p, i) => [typeof p === "string" ? p : `point_${i + 1}`, p] as const)
-/** Its size for whoever puts it somewhere: upright when it hangs, and lying flat otherwise. */
-export const sizeOfCloth = (c: ClothDef): V3 => (c.hangs === undefined ? [c.cloth[0], THICK, c.cloth[1]] : [c.cloth[0], c.cloth[1], THICK])
+const hangsBy = (c: SheetDef): (readonly [string, ClothPart])[] => (c.hangs === undefined ? [] : isList(c.hangs) ? c.hangs : [c.hangs]).map((p, i) => [typeof p === "string" ? p : `point_${i + 1}`, p] as const)
+type Garments = Readonly<Record<string, GarmentFacts>>
+/** Its size for whoever puts it somewhere: upright when it hangs, and lying flat otherwise. One of a garment that can't be read was refused before. */
+export function sizeOfCloth(c: ClothDef, garments: Garments): V3 {
+  const [wide, long] = isGarment(c) ? garments[c.garment]?.size ?? [1, 1] : c.cloth
+  return c.hangs ? [wide, long, THICK] : [wide, THICK, long]
+}
+/** Meters above a hanging garment from where a hook takes what is nearest, which is the middle of its neck. */
+const HOOK = 0.3
 
 const EXAMPLE = 'model: { cloth: [1.4, 1.4], fabric: "silk", color: "#8a2f3c" }'
-function lineOf(p: ClothPart): Line {
+function lineOf(p: Exclude<ClothPart, GarmentPart>): Line {
   if (typeof p === "string") { const e = EDGES[p]; if (e) return [...e]; throw unknown("part of a cloth", p, Object.keys(EDGES), { example: 'self.grip("hand", { at: "top_left", by: player })' }) }
   if (p.length !== 2 || p.some(x => typeof x !== "number" || x < 0 || x > 1)) throw new Refusal(`${JSON.stringify(p)} is no point of a cloth: it goes from [0, 0] at its lower left corner to [1, 1]`, { valid: ["[0.5, 0.5]", ...Object.keys(EDGES)] })
   return [p[0], p[1], p[0], p[1]]
 }
 
+const isPiece = (p: ClothPart): p is GarmentPart => typeof p === "object" && "piece" in p
+/** Where on a cloth a part is. That of a garment is on one of its pieces. */
+function partOf(c: ClothDef, p: ClothPart, garments: Garments): { part: Line; piece?: string } {
+  if (!isGarment(c)) {
+    if (isPiece(p)) throw new Refusal(`a cloth that is no garment has no piece ${p.piece}`, { valid: Object.keys(EDGES), example: 'self.grip("hand", { at: "top_left", by: player })' })
+    return { part: lineOf(p) }
+  }
+  const pieces = garments[c.garment]?.pieces ?? [], example = `self.grip("hand", { at: { piece: "${pieces[0] ?? "NAME"}" }, by: player })`
+  if (!isPiece(p)) throw new Refusal(`a garment is gripped by one of its pieces, and not by ${JSON.stringify(p)}`, { valid: pieces, example })
+  if (!pieces.includes(p.piece)) throw unknown(`piece of ${c.garment}`, p.piece, pieces, { example })
+  return { part: lineOf(p.at ?? [0.5, 0.5]), piece: p.piece }
+}
+
+/** What is wrong with a kind whose model is a garment. */
+function garmentMistakes(c: GarmentDef, files: Files, at: string): Refusal[] {
+  const example = `model: { garment: "${c.garment}", figure: "${files.bodies[0] ?? "NAME"}" }`, facts = Object.hasOwn(files.garments, c.garment) ? files.garments[c.garment]! : null
+  const out: Refusal[] = []
+  if (!facts) out.push(unknown("garment", c.garment, Object.keys(files.garments), { at, example }))
+  else if (facts.why) out.push(new Refusal(`the garment ${c.garment} can't be read: ${facts.why}`, { at }))
+  if (c.figure === undefined) out.push(new Refusal(`the garment ${c.garment} is cut for the body of a figure, and the model does not say which`, { at, valid: files.bodies, example }))
+  else if (!files.bodies.includes(c.figure)) out.push(new Refusal(`no garment can be cut for ${c.figure}, which has no solid skin for cloth to lie on or is no figure`, { at, valid: files.bodies, example }))
+  if (c.dye !== undefined && !/^#[0-9a-f]{6}$/i.test(c.dye)) out.push(new Refusal(`"${c.dye}" is no color for ${c.garment}`, { at, valid: ["#aa3333"] }))
+  return out
+}
+
 /** What is wrong with a kind of cloth. */
-export function clothMistakes(name: string, def: KindDef): Refusal[] {
+export function clothMistakes(name: string, def: KindDef, files: Files): Refusal[] {
   const c = def.model
   if (!isCloth(c)) return []
   const out: Refusal[] = [], at = `kinds/${name}.ts`
-  if (c.cloth.length !== 2 || c.cloth.some(x => !(x >= LEAST && x <= MOST))) out.push(new Refusal(`a cloth has two sides of ${LEAST} to ${MOST} meters, and not ${JSON.stringify(c.cloth)}`, { at, example: EXAMPLE }))
+  if (isGarment(c)) out.push(...garmentMistakes(c, files, at))
+  else if (c.cloth.length !== 2 || c.cloth.some(x => !(x >= LEAST && x <= MOST))) out.push(new Refusal(`a cloth has two sides of ${LEAST} to ${MOST} meters, and not ${JSON.stringify(c.cloth)}`, { at, example: EXAMPLE }))
   if (c.settled !== undefined && !(c.settled >= 0 && c.settled <= SETTLED)) out.push(new Refusal(`a cloth has been falling for 0 to ${SETTLED} seconds when the place shows, and not for ${c.settled}`, { at, example: 'model: { cloth: [1.4, 1.4], fabric: "silk", settled: 3 }' }))
-  if (c.hem !== undefined && !(c.hem >= 0 && c.hem <= WIDEST_HEM)) out.push(new Refusal(`the hem of a cloth is 0 to ${WIDEST_HEM} meters wide, and not ${c.hem}`, { at, example: 'model: { cloth: [1.4, 1.4], fabric: "silk", hem: 0.02 }' }))
+  if (!isGarment(c) && c.hem !== undefined && !(c.hem >= 0 && c.hem <= WIDEST_HEM)) out.push(new Refusal(`the hem of a cloth is 0 to ${WIDEST_HEM} meters wide, and not ${c.hem}`, { at, example: 'model: { cloth: [1.4, 1.4], fabric: "silk", hem: 0.02 }' }))
   const odd = (["weight", "aim", "carry", "worn", "travel", "drives", "climb"] as const).filter(k => def[k] !== undefined)
   if (odd.length) out.push(new Refusal(`a cloth has no ${odd.join(" and no ")}. It weighs what its fabric weighs, and a grip holds it and moves it`, { at, example: 'self.grip("hand", { at: "top_left", by: player })' }))
   if (def.body !== "thin") out.push(new Refusal(`a cloth has no body of the kind "${def.body}": it bends around what is solid by itself`, { at, example: EXAMPLE }))
-  const parts = [...hangsBy(c).map(p => p[1]), ...Object.values(c.fastens ?? {}).flat()]
-  for (const p of parts) try { lineOf(p) } catch (e) { if (!(e instanceof Refusal)) throw e; out.push(new Refusal(e.why, { ...e.more, at })) }
+  const parts = isGarment(c) ? [] : [...hangsBy(c).map(p => p[1]), ...Object.values(c.fastens ?? {}).flat()]
+  for (const p of parts) try { partOf(c, p, files.garments) } catch (e) { if (!(e instanceof Refusal)) throw e; out.push(new Refusal(e.why, { ...e.more, at })) }
   return out
 }
 
 /** How the engine makes it: `upright` is for one that hangs, and the lines of `fastens` are in the order of their names. */
-export const clothMade = (name: string, c: ClothDef, fabrics: string[]): ModelMade => ({
-  name, size: sizeOfCloth(c), file: null, turn: 0, parts: null,
-  cloth: { fabrics, size: [...c.cloth], upright: c.hangs !== undefined, fabric: c.fabric, color: c.color ?? "#d8d2c4", settled: c.settled ?? 0, hem: c.hem ?? HEM, fastens: Object.values(c.fastens ?? {}).map(([a, b]) => [...lineOf(a), ...lineOf(b)]) },
-})
-export const freshCloth = (def: KindDef): { cloth?: ClothState } => (isCloth(def.model) ? { cloth: { fabric: def.model.fabric, color: def.model.color ?? "#d8d2c4", closed: {}, rests: false } } : {})
+export function clothMade(name: string, c: ClothDef, fabrics: string[], garments: Garments): ModelMade {
+  const size = sizeOfCloth(c, garments), { fabric, color } = looksOf(c, garments)
+  const own = isGarment(c) ? { fabrics: [], size: [size[0], c.hangs ? size[1] : size[2]] as [number, number], hem: 0, fastens: [], garment: c.garment, figure: c.figure }
+    : { fabrics, size: [...c.cloth] as [number, number], hem: c.hem ?? HEM, fastens: Object.values(c.fastens ?? {}).map(([a, b]) => [...partOf(c, a, garments).part, ...partOf(c, b, garments).part]) }
+  return { name, size, file: null, turn: 0, parts: null, cloth: { ...own, upright: !!c.hangs, fabric, color, settled: c.settled ?? 0 } }
+}
+/** The fabric and the color that a cloth begins with. A garment has the fabric of its file, and "own" is the color there. */
+const looksOf = (c: ClothDef, garments: Garments): { fabric: string; color: string } =>
+  (isGarment(c) ? { fabric: garments[c.garment]?.fabric ?? "cotton", color: c.dye ?? "own" } : { fabric: c.fabric, color: c.color ?? "#d8d2c4" })
+export const freshCloth = (def: KindDef, garments: Garments): { cloth?: ClothState } => (isCloth(def.model) ? { cloth: { ...looksOf(def.model, garments), closed: {}, rests: false } } : {})
 
 // --- What a pose says of it
 
@@ -114,10 +160,11 @@ export const freshCloth = (def: KindDef): { cloth?: ClothState } => (isCloth(def
 export function dress(w: World, t: ThingState, want: { fabric?: string; color?: string; fastened?: Record<string, number | boolean> }, always = false): void {
   const c = clothOf(w, t), was = t.cloth
   if (!c || !was) return
-  const names = Object.keys(c.fastens ?? {})
+  const names = isGarment(c) ? [] : Object.keys(c.fastens ?? {}), own = looksOf(c, w.files.garments)
+  if (isGarment(c) && want.fabric !== undefined && want.fabric !== own.fabric) throw new Refusal(`${t.name} is a garment, whose fabric is that of its file`, { valid: [own.fabric], example: 'pose: ({ self }) => ({ color: "#8a2f3c" })' })
   for (const n of Object.keys(want.fastened ?? {})) if (!names.includes(n)) throw unknown(`fastening of ${t.kind}`, n, names, { example: 'fastens: { zip: ["left", "right"] }' })
   const closed = Object.fromEntries(names.map(n => [n, clamp(Number(want.fastened?.[n] ?? 0), 0, 1)]))
-  const now = { fabric: want.fabric ?? c.fabric, color: want.color ?? c.color ?? "#d8d2c4", closed, rests: was.rests }
+  const now = { fabric: want.fabric ?? own.fabric, color: want.color ?? own.color, closed, rests: was.rests }
   if (!always && now.fabric === was.fabric && now.color === was.color && names.every(n => closed[n] === (was.closed[n] ?? 0))) return
   t.cloth = now
   if (!host.dress(t.slot, now.fabric, now.color, names.map(n => closed[n]!))) throw new Refusal(`${t.name} can't be of ${now.fabric} in ${now.color}`, { example: 'pose: ({ self }) => ({ fabric: "silk", color: "#8a2f3c" })' })
@@ -165,6 +212,7 @@ function lineOfGrip(w: World, by: GripState["by"]): { from: V3; way: V3 } | null
 export function grip(w: World, t: ThingState | null, name: string, how: GripDef): ThingState | null {
   if (t && !t.cloth) throw new Refusal(`${t.name} is no cloth, and only a cloth can be gripped`, { example: EXAMPLE })
   if (t?.gone) return null
+  if (t?.holder) throw new Refusal(`${t.holder} wears ${t.name}, and what someone wears is not gripped`, { example: `${t.holder}.wear([])` })
   const of = t?.name ?? null, was = w.s.grips.find(g => same(g, of, name)), by = how.by === undefined && was ? was.by : holderIn(w, how)
   if (how.strength !== undefined && !(how.strength > 0)) throw new Refusal(`a grip has a strength above 0 newtons, and not ${how.strength}`, { example: 'self.grip("hand", { at: "top", by: player, strength: 40 })' })
   const shift: V3 = how.shift ? [...how.shift] : was?.shift ?? [0, 0, 0], nearer = (was?.nearer ?? 0) + (how.nearer ?? 0)
@@ -175,8 +223,9 @@ export function grip(w: World, t: ThingState | null, name: string, how: GripDef)
   const met = at === undefined && line ? clothOn(w, line.from, line.way, REACH) : null
   if (at === undefined && (!met || (t && met.thing !== t))) return null
   const cloth = t ?? met!.thing
+  const on = at === undefined || isPoint(at) ? { part: null } : partOf(clothOf(w, cloth)!, at, w.files.garments)
   release(w, of, name)
-  w.s.grips.push({ id: ++w.s.grips_made, name, of, cloth: cloth.name, part: at === undefined || isPoint(at) ? null : lineOf(at), near: isPoint(at) ? [...at] : null, by, shift, strength, nearer })
+  w.s.grips.push({ id: ++w.s.grips_made, name, of, cloth: cloth.name, ...on, near: isPoint(at) ? [...at] : null, by, shift, strength, nearer })
   w.tale(`${of ?? "world"}.${name}`, `${name} takes hold of ${cloth.name}`)
   return cloth
 }
@@ -195,7 +244,8 @@ export function lay(w: World, t: ThingState): void {
   if (!c || !t.cloth) return
   loosen(w, t.name)
   t.cloth.rests = false
-  for (const [name, at] of hangsBy(c)) grip(w, t, name, { at })
+  if (!isGarment(c)) for (const [name, at] of hangsBy(c)) grip(w, t, name, { at })
+  else if (c.hangs) grip(w, t, "hook", { at: add(t.at, [0, sizeOfCloth(c, w.files.garments)[1] + HOOK, 0]) })
 }
 
 /** What was told to the engine last. */
@@ -208,7 +258,7 @@ export function tellGrips(w: World, always = false): void {
     if (!cloth || cloth.gone) return []
     const who = g.by && typeof g.by === "object" && "who" in g.by ? w.meant(g.by.who) : null
     return [{
-      id: g.id, cloth: cloth.slot, part: g.part ?? [], near: g.near ?? [], strength: g.strength, nearer: g.nearer,
+      id: g.id, cloth: cloth.slot, part: g.part ?? [], ...(g.piece === undefined ? {} : { piece: g.piece }), near: g.near ?? [], strength: g.strength, nearer: g.nearer,
       ...(line ? { eye: line.from, way: line.way } : {}),
       ...(who && g.by && typeof g.by === "object" && "bone" in g.by ? { [g.by.bone === null ? "thing" : "person"]: place(who), bone: g.by.bone ?? "", shift: g.shift } : {}),
       ...(g.by && typeof g.by === "object" && "at" in g.by ? { at: add(g.by.at, g.shift) } : {}),
