@@ -179,6 +179,17 @@ fn Stand.place(s: Stand, limb: Limb, high: f32, turn: f32, long: f32, gap: f32) 
 priv const GAP: f32 = 0.004
 priv const LAYER: f32 = 0.002
 
+/// How much farther out a place of a piece lies because it is buttoned over the other end of the same piece, as the end of a waistband with the hole is.
+priv fn Garment.over_itself(g: Garment, piece: u32, at: math.Vec2) -> f32 {
+    let out: f32 = 0.0
+    for f in g.fastenings {
+        let .Spot { piece: low, .. } = f.at else { continue }
+        let .Some(.Spot { piece: high, at: hole }) = f.to else { continue }
+        if low == piece && high == piece { out = std.f32.max(out, LAYER * 1.5 * (1.0 - smooth(0.05, 0.12, at.distance(hole)))) }
+    }
+    out
+}
+
 /// Places for all points of the sheet of a garment that was cut for this body. `l` is its layout on it.
 fn Made.placed(m: Made, g: Garment, l: Layout, s: Stand, field: Field) -> Vec<math.Vec3> {
     let sum: Vec<math.Vec3> = std.Vec.filled(m.sheet.points.len(), math.Vec3.ZERO)
@@ -201,7 +212,7 @@ fn Made.placed(m: Made, g: Garment, l: Layout, s: Stand, field: Field) -> Vec<ma
             let q = p.seen(flat)
             let high = q.y + l.high[on]
             let long = l.rings.whole(limb, high)
-            let (place, way) = s.place(limb, high, l.turn[on] + (q.x - l.line[on]) / long, long, GAP + LAYER * ranks[i].to_f32())
+            let (place, way) = s.place(limb, high, l.turn[on] + (q.x - l.line[on]) / long, long, GAP + LAYER * ranks[i].to_f32() + g.over_itself(i.to_u32(), m.cuts[i].flat[k]))
             sum[at] = sum[at].add(place)
             out[at] = out[at].add(way)
             count[at] += 1.0
@@ -284,10 +295,11 @@ pub fn Drape.fell(mut d: Drape, solid: ichor.scene.RigSolid, move points: Vec<Ve
     }
 }
 
-/// Steps in which the garment is drawn together, the first of them without weight, and how far everything falls in one of the others, in
-/// meters. That is slow enough for the few rounds of each step to carry the weight from one end of the garment to the other.
+/// Steps in which the garment is drawn together, the first of them without weight and the last ones too, so that nothing stays stretched by it,
+/// and how far everything falls in one of the others, in meters. That is slow enough for the few rounds of each step to carry the weight from one end of the garment to the other.
 priv const STEPS_ON: u64 = 700
 priv const LIGHT: u64 = 200
+priv const LAST: u64 = 120
 priv const FALL: f32 = 0.00006
 priv const PULLS: u64 = 5
 
@@ -307,8 +319,10 @@ fn draw_on(sheet: ichor.cloth.Sheet, move points: Vec<math.Vec3>, covers: [Cover
     let levels = [(i.to_u64(), points[i.to_u64()].y) for i in held]
     // What was put on squeezed grows to its size during the steps without weight.
     let first = [std.f32.min(points[r.a.to_u64()].distance(points[r.b.to_u64()]) / r.long, 1.0) for r in rods]
+    let layers = Layers.of(sheet)
     for step in 0..STEPS_ON {
-        let fall: f32 = if step < LIGHT { 0.0 } else { FALL }
+        let fall: f32 = if step < LIGHT || step >= STEPS_ON - LAST { 0.0 } else { FALL }
+        if step % LOOKS_AGAIN == 0 { layers.find(points) }
         for i in 0..points.len() {
             let p = points[i]
             let way = p.sub(before[i]).scale(0.94)
@@ -349,6 +363,7 @@ fn draw_on(sheet: ichor.cloth.Sheet, move points: Vec<math.Vec3>, covers: [Cover
                 points[c.point.to_u64()] = points[c.point.to_u64()].sub(up.scale(off * 0.5))
                 for k in c.on { points[k.to_u64()] = points[k.to_u64()].add(up.scale(off * 0.25)) }
             }
+            layers.push(mut points, mut before)
             for f in closed {
                 let (p, q) = (spot_at(sheet, points, f.0), spot_at(sheet, points, f.1))
                 let way = q.sub(p)
@@ -387,7 +402,10 @@ priv fn spot_at(sheet: ichor.cloth.Sheet, points: [math.Vec3], s: ichor.cloth.Sp
 fn Made.off_skin(m: Made, g: Garment) -> Vec<f32> {
     let out: Vec<f32> = std.Vec.filled(m.sheet.points.len(), GAP + LAYER * 16.0)
     let ranks = g.ranks() ?? []
-    for i in 0..m.cuts.len() { for p in m.cuts[i].points { out[p.to_u64()] = std.f32.min(out[p.to_u64()], GAP + LAYER * ranks[i].to_f32()) } }
+    for i in 0..m.cuts.len() { for k in 0..m.cuts[i].flat.len() {
+        let p = m.cuts[i].points[k].to_u64()
+        out[p] = std.f32.min(out[p], GAP + LAYER * ranks[i].to_f32() + g.over_itself(i.to_u32(), m.cuts[i].flat[k]))
+    } }
     out
 }
 

@@ -14,7 +14,7 @@ priv const CELL: f32 = 0.008
 const REACH: f32 = 0.024
 
 /// The shares of the corners of a triangle that make its point nearest to `p`.
-priv fn nearest_in(a: math.Vec3, b: math.Vec3, c: math.Vec3, p: math.Vec3) -> math.Vec3 {
+fn nearest_in(a: math.Vec3, b: math.Vec3, c: math.Vec3, p: math.Vec3) -> math.Vec3 {
     let (ab, ac, ap) = (b.sub(a), c.sub(a), p.sub(a))
     let (d1, d2) = (ab.dot(ap), ac.dot(ap))
     if d1 <= 0.0 && d2 <= 0.0 { return math.Vec3.X }
@@ -34,7 +34,7 @@ priv fn nearest_in(a: math.Vec3, b: math.Vec3, c: math.Vec3, p: math.Vec3) -> ma
     math.Vec3.new(va / all, vb / all, vc / all)
 }
 
-priv fn mixed(a: math.Vec3, b: math.Vec3, c: math.Vec3, by: math.Vec3) -> math.Vec3 { a.scale(by.x).add(b.scale(by.y)).add(c.scale(by.z)) }
+fn mixed(a: math.Vec3, b: math.Vec3, c: math.Vec3, by: math.Vec3) -> math.Vec3 { a.scale(by.x).add(b.scale(by.y)).add(c.scale(by.z)) }
 
 /// The corners of the grid from the first to the last that may be nearer than `REACH` to something between two places, along one way of it.
 priv fn reached(least: f32, most: f32, count: u64) -> std.Range { std.f32.max(std.f32.ceil((least - REACH) / CELL), 0.0).to_u64()..std.num.min(std.f32.max((most + REACH) / CELL + 1.0, 0.0).to_u64(), count) }

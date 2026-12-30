@@ -212,17 +212,29 @@ pub fn Garment.find(g: Garment, name: str) -> Option<u32> {
 }
 
 /// How far out each piece lies among those of the same garment, from 0 on for what is nearest to the body, or none if they go around in a circle.
-/// A patch is outside of what it is sewn to unless it is `under` that, and what the hole of a button is in is outside of what the button is on.
+/// A patch is outside of what it is sewn to unless it is `under` that, and what the hole of a button is in is outside of what the button is on. So is the
+/// second edge of a zip, unless the other pieces have them the other way around.
 pub fn Garment.ranks(g: Garment) -> Option<Vec<u32>> {
     let pairs: Vec<(u32, u32)> = []
     for i in 0..g.pieces().to_u32() { if g.piece(i).under is .Some(above) { pairs.push((i, above)) } }
     for k in 0..g.patches.len() {
         let i = (g.panels.len() + k).to_u32()
-        for s in g.patches[k].sewn { if g.patches[k].piece.under != .Some(s.on) { pairs.push((s.on, i)) } }
+        for s in g.patches[k].sewn { if g.patches[k].piece.under != .Some(s.on) {
+            pairs.push((s.on, i))
+            // What covers the piece that it is sewn to covers it too, as the front of trousers does with a coin pocket on the facing.
+            if g.piece(s.on).under is .Some(above) { if above != i { pairs.push((i, above)) } }
+        } }
     }
     for f in g.fastenings { if f.at is .Spot { piece: low, .. } { if f.to is .Some(.Spot { piece: high, .. }) { if low != high { pairs.push((low, high)) } } } }
-    let out: Vec<u32> = std.Vec.filled(g.pieces(), 0u32)
-    for _ in 0..=g.pieces() {
+    let zips = pairs.clone()
+    for f in g.fastenings { if f.at is .Along { side: low } { if f.to is .Some(.Along { side: high }) { if low.piece != high.piece { zips.push((low.piece, high.piece)) } } } }
+    if in_order(g.pieces(), zips) is .Some(out) { .Some(out) } else { in_order(g.pieces(), pairs) }
+}
+
+/// Numbers from 0 on, so that the second of each pair has a higher one than the first, or none if the pairs go around in a circle.
+priv fn in_order(count: u64, pairs: [(u32, u32)]) -> Option<Vec<u32>> {
+    let out: Vec<u32> = std.Vec.filled(count, 0u32)
+    for _ in 0..=count {
         let changed = false
         for p in pairs {
             if out[p.1.to_u64()] <= out[p.0.to_u64()] {

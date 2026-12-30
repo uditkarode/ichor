@@ -128,10 +128,7 @@ fn Layers.push(l: Layers, mut points: Vec<math.Vec3>, mut before: Vec<math.Vec3>
         let t = l.triangles[x.on.to_u64()].points
         let (a, b, c) = (points[t[0].to_u64()], points[t[1].to_u64()], points[t[2].to_u64()])
         let p = l.place(points, x.place.to_u64())
-        let normal = b.sub(a).cross(c.sub(a)).scale(x.side)
-        let (over, long) = (p.sub(a).dot(normal), normal.dot(normal))
-        if over >= 0.0 && over * over >= LAYER * LAYER * long { continue }
-        let up = normal.normalize_or_zero()
+        let up = b.sub(a).cross(c.sub(a)).normalize_or_zero().scale(x.side)
         let high = p.sub(a).dot(up)
         if high >= LAYER || high < -LAYER * 2.0 { continue }
         let way = p.sub(mixed(a, b, c, nearest_in(a, b, c, p)))
