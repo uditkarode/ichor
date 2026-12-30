@@ -157,7 +157,7 @@ pub struct NewMaterial {
 }
 
 /// Makes a material known by its name, for what is added to the scene from now on.
-pub fn Scene.name_material(mut s: Scene, x: NewMaterial) fails { BadFile } {
+pub fn Scene.name_material(mut s: Scene, x: NewMaterial) needs { std.sys.Fs } fails { BadFile } {
     for floor in [false, true] {
         let k = s.kind_of(x.of, floor)?
         if x.pictures != "" {
@@ -170,7 +170,8 @@ pub fn Scene.name_material(mut s: Scene, x: NewMaterial) fails { BadFile } {
         if x.pictures != "" {
             made.color = x.color ?? PLAIN
             made.rough = x.rough ?? 0.8
-            made.metal = x.metal ?? false
+            // A picture of the shine says in its blue how metal each spot is, so with one it is metal unless it says otherwise.
+            made.metal = x.metal ?? (made.picture("shine") is .Some(_))
         } else { made.now = .Some(Finish { of: "", color: x.color, rough: x.rough, metal: x.metal }) }
         s.kinds.push(made)
     }

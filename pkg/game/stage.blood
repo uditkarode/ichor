@@ -208,7 +208,7 @@ priv fn pools_of(b: Base) -> Vec<f64> {
 }
 
 /// Makes the materials of a game known to a scene.
-fn name_materials(mut s: ichor.scene.Scene, folders: Folders, all: [Surface]) fails { ichor.scene.BadFile } {
+fn name_materials(mut s: ichor.scene.Scene, folders: Folders, all: [Surface]) needs { std.sys.Fs } fails { ichor.scene.BadFile } {
     for x in all {
         s.name_material(ichor.scene.NewMaterial {
             name: x.name.clone(), of: x.of.clone() ?? "", pictures: if x.pictures is .Some(p) { std.path.join(folders.game, "assets/$p") } else { "" }

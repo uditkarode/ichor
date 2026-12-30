@@ -54,7 +54,7 @@ test "words find things in the list of Poly Haven" {
         assert there.sure && there.list.len() == 2 && there.list[0].id == "polyhaven:wooden_bucket_01" && there.list[0].triangles == 5000 && (there.list[0].size ?? [])[1] == 0.55
         let floor = found_in(f, "{}", "mossy stone floor", "", .None, SURFACES)?
         assert floor.want == "material" && floor.name == "mossy_stone_floor" && floor.there.sure && floor.there.list[0].id == "polyhaven:mossy_cobble"
-        if floor.there.list[0].source is .Some(s) { assert s.like == "stone" }
+        if floor.there.list[0].source is .Some(s) { assert s.categories.contains("rock") }
         assert !(found_in(f, "{}", "bathroom mirror", "", .None, LIST)?.there.sure)
         forget(f)?
     }
@@ -84,6 +84,19 @@ test "what is made can be used at once" {
     }
 }
 
+test "a surface needs to say how it sounds, and a placeholder box how large it is" {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+        let f = small_game()?
+        let asked = try { make_thing(f, "{}", ["mossy", "stone", "floor", "kind=material"])?.answer } catch { Refused { valid, .. } => std.text.join(valid, ","), _ => "" }
+        assert asked == "stone,plaster,brick,wood,metal,fabric,ceramic,plastic,rubber,grass"
+        let refused = try { make_thing(f, "{}", ["a", "strange", "contraption", "from=box"])?.answer } catch { Refused { why, example, .. } => "$why|$example", _ => "" }
+        assert refused.contains("nobody says how large it is") && refused.contains("size=")
+        let boxed = make_thing(f, "{}", ["a", "strange", "contraption", "from=box", "size=1x1x1"])?
+        assert boxed.answer.contains("\"ok\":true")
+        forget(f)?
+    }
+}
+
 test "a call that makes no sense says what would" {
     provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
         let f = small_game()?
@@ -102,7 +115,7 @@ test "files of a thing are read from what Poly Haven tells" {
     assert files_of_model(model, "2k") is .None
     assert files_of_model(std.json.Value.parse("{\"gltf\":{\"1k\":{\"gltf\":{\"url\":\"u\",\"size\":3,\"include\":{\"run.sh\":{\"url\":\"v\",\"size\":4}}}}}}")?, "1k") is .None
     let surface = std.json.Value.parse("{\"Diffuse\":{\"1k\":{\"jpg\":{\"url\":\"u\",\"size\":3}}},\"nor_gl\":{\"1k\":{\"jpg\":{\"url\":\"v\",\"size\":3}}},\"arm\":{\"1k\":{\"jpg\":{\"url\":\"w\",\"size\":3}}}}")?
-    assert (files_of_material(surface, "1k") ?? []).len() == 3
+    assert (files_of_material(surface, "1k").map({ move x => x.0 }) ?? []).len() == 3
 }
 
 test "large things get larger pictures, as far as there are some that fit" {
@@ -110,7 +123,8 @@ test "large things get larger pictures, as far as there are some that fit" {
     for (sizes, long, wanted) in cases {
         let list = std.text.join(["\"${x.0}\":{\"gltf\":{\"url\":\"${x.0}\",\"size\":${x.1},\"include\":{}}}" for x in sizes], ",")
         let v = std.json.Value.parse("{\"gltf\":{$list}}")?
-        let (files, _) = finest_files(v, "model", long) ?? ([], 0)
+        let empty: Vec<(str, RemoteFile)> = []
+        let (files, _, _) = finest_files(v, "model", long) ?? (empty, 0, Vec.new<str>())
         assert files.len() == 1 && files[0].1.url == wanted
     }
     assert finest_files(std.json.Value.parse("{}")?, "model", 2.0) is .None
