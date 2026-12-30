@@ -28,18 +28,21 @@ FACE = {
     "blinkLeft": ("eyeBlinkLeft", "the left eye shuts"), "blinkRight": ("eyeBlinkRight", "the right eye shuts"), "aa": ("jawOpen", "the mouth opens"),
     "mouthSmileLeft": ("mouthSmileLeft", "the left corner of the mouth smiles"), "mouthSmileRight": ("mouthSmileRight", "the right corner of the mouth smiles"),
 }  # fmt: skip
-OF_MATERIAL = ("is", "fabric", "labels", "runs")
+OF_MATERIAL, OF_LABEL = ("is", "fabric", "threads", "bolt", "runs", "labels"), ("is", "fabric", "threads", "bolt", "runs", "garment")
 RUNS = {"u": 0.0, "v": np.pi / 2}
+# How threads run, as the engine takes it: up each piece as it stands, or up in the picture.
+THREADS = ("hang", "flat")
 # Meters that a body is high, and degrees that a limb may be off its way in a T-pose.
 SMALLEST, LARGEST, STRAIGHT = 0.4, 3.5, 20.0
 HELP = "ichor help bodies"
 
 
 class Matter:
-    """What a material is. `labels` is the picture that says it for each place, as the number of an entry in `parts`, or None."""
+    """What a material is. `threads` has how those of cloth run, as the engine reads it. `labels` is the picture that says it for each place,
+    as the number of an entry in `parts`, or None."""
 
     def __init__(self, word="", fabric="", runs=None, garment=""):
-        self.word, self.fabric, self.runs, self.garment, self.labels, self.parts, self.file = word, fabric, runs, garment, None, [], None
+        self.word, self.fabric, self.threads, self.runs, self.garment, self.labels, self.parts, self.file = word, fabric, {}, runs, garment, None, [], None
 
 
 class Told:
@@ -273,6 +276,7 @@ class Reader:
             self.refuse(f"{at}.fabric is {json.dumps(fabric)}", FABRICS)
         else:
             out.fabric = fabric
+            self.ways(entry, at, out)
         if runs and word != "hair":
             self.refuse(f"{at} has runs, which is the way that hair runs along its texture")
         elif runs and runs not in list(RUNS):
@@ -284,6 +288,23 @@ class Reader:
         else:
             out.garment = garment
         return out
+
+    def ways(self, entry, at, out):
+        """How the threads of cloth run. Its file says it in one of two fields."""
+        given = {k: entry[k] for k in ("threads", "bolt") if k in entry and entry[k] is not None and not empty(entry[k])}
+        if out.fabric in ("", "none"):
+            if given:
+                self.refuse(f"{at} has {' and '.join(given)}, and only cloth with threads of its own has that")
+        elif not given:
+            self.refuse(f'{at}.threads is not said: how those of the {out.fabric} run. "hang" is up each piece as it stands, as in clothes, and "flat" is up in the picture. Where 1 in the texture coordinates is so many meters of cloth, say "bolt": [WIDE, HIGH] in place of it', THREADS)
+        elif len(given) == 2:
+            self.refuse(f"{at} has threads and bolt, which both say how its threads run. Leave one out")
+        elif "threads" in given and given["threads"] not in list(THREADS):
+            self.refuse(f"{at}.threads is {json.dumps(given['threads'])}", THREADS)
+        elif "bolt" in given and not is_bolt(given["bolt"]):
+            self.refuse(f"{at}.bolt is {json.dumps(given['bolt'])[:60]}. It is [WIDE, HIGH], the meters of cloth that 1 in the texture coordinates is, and can have the degrees that the warp is turned clockwise as a third number", (), '"bolt": [1.4, 1.4]')
+        else:
+            out.threads = given
 
     def labels(self, name, at, folder, out):
         """Reads a picture of flat colors and the JSON beside it."""
@@ -309,7 +330,9 @@ class Reader:
                 self.refuse(f'{beside.name} has "{color}". Each entry is a color with what is there', (), '"#ff0000": {"is": "skin"}')
                 continue
             out.labels[colors == int(color[1:], 16)] = len(out.parts)
-            out.parts.append(self.matter(entry, f'{beside.name}["{color}"]', ("labels",), ("is", "fabric", "runs", "garment"), folder))
+            out.parts.append(self.matter(entry, f'{beside.name}["{color}"]', ("labels",), OF_LABEL, folder))
+        if len(ways := {json.dumps(part.threads) for part in out.parts if part.threads}) > 1:
+            self.refuse(f"{beside.name} says {' and '.join(sorted(ways))}, and threads run one way in one material. Say the same for all of its cloth, or give what is different a material of its own")
         out.colors = colors
 
     def colors_known(self, uvs):
@@ -458,6 +481,12 @@ class Reader:
         if model.copyright and not (self.told.source and self.told.license):
             has["copyright"] = model.copyright
         return Refused(self.wrong[0].why, all=self.wrong, file=self.path if self.lacks or self.path.exists() else "", has=has | {"more": HELP})
+
+
+def is_bolt(x):
+    """Whether these are the meters of cloth across and up, with or without the degrees that the warp is turned."""
+    numbers = isinstance(x, list) and len(x) in (2, 3) and all(isinstance(v, (int, float)) and not isinstance(v, bool) and np.isfinite(v) for v in x)
+    return numbers and x[0] > 0 and x[1] > 0
 
 
 def shown(model, p):

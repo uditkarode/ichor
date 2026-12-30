@@ -56,7 +56,7 @@ for _s, _x in (("left", 1), ("right", -1)):
             (f"{_s}Foot", "shoes", (0.045, 0, -0.07), (0.135, 0.08, 0.11)), (f"{_s}Toes", "shoes", (0.045, 0, 0.11), (0.135, 0.05, 0.19)))]  # fmt: skip
 SAID = {
     "bones": {b: f"Bone.{b}" for b in JOINTS}, "person": "man", "about": "a man out of boxes", "source": "tools/test_bodies.py", "license": "CC0",
-    "materials": {"skin": {"is": "skin"}, "eyes": {"is": "eyes"}, "shirt": {"is": "cloth", "fabric": "jersey"}, "trousers": {"is": "cloth", "fabric": "denim"}, "shoes": {"is": "cloth", "fabric": "leather"}},
+    "materials": {"skin": {"is": "skin"}, "eyes": {"is": "eyes"}, "shirt": {"is": "cloth", "fabric": "jersey", "threads": "hang"}, "trousers": {"is": "cloth", "fabric": "denim", "threads": "hang"}, "shoes": {"is": "cloth", "fabric": "leather", "threads": "hang"}},
     "face": {"blinkLeft": "shut", "blinkRight": "shut", "aa": None, "mouthSmileLeft": None, "mouthSmileRight": None},
 }  # fmt: skip
 
@@ -205,7 +205,7 @@ class Bodies(Case):
         self.assertIn("neck", " ".join(out["lacks"]))
 
     def test_each_missing_field_has_its_own_message(self):
-        for way, words in (("person",), "person is not said"), (("source",), "source is not said"), (("license",), "license is not said"), (("materials", "shirt"), 'materials["shirt"].is is not said'), (("materials", "shirt", "fabric"), 'materials["shirt"].fabric is not said'), (("face", "aa"), "face.aa is not said"):
+        for way, words in (("person",), "person is not said"), (("source",), "source is not said"), (("license",), "license is not said"), (("materials", "shirt"), 'materials["shirt"].is is not said'), (("materials", "shirt", "fabric"), 'materials["shirt"].fabric is not said'), (("materials", "shirt", "threads"), 'materials["shirt"].threads is not said'), (("face", "aa"), "face.aa is not said"):
             self.refused(lambda way=way: self.check(said=without(SAID, *way)), words)
 
     def test_wrong_words_are_refused(self):
@@ -220,6 +220,12 @@ class Bodies(Case):
         for entry, words in (({"is": "flesh"}, 'is "flesh"'), ({"is": "cloth", "fabric": "tin"}, 'fabric is "tin"'), ({"is": "skin", "fabric": "wool"}, "has a fabric"), ({"is": "skin", "color": "red"}, 'no field "color"'), ({"is": "skin", "runs": "u"}, "has runs"), ({"is": "lashes", "runs": "u"}, "has runs"), ({"is": "hair", "runs": "up"}, 'runs is "up"'), ({"is": ["skin"]}, 'is ["skin"]')):
             self.refused(lambda e=entry: self.check(said=SAID | {"materials": SAID["materials"] | {"skin": e}}), words)
         self.refused(lambda: self.check(said=SAID | {"materials": SAID["materials"] | {"hair": {"is": "hair"}}}), 'materials has "hair"')
+        wool = {"is": "cloth", "fabric": "wool"}
+        for entry, words in (
+            (wool | {"threads": "up"}, 'threads is "up"'), (wool | {"threads": "flat", "bolt": [1, 1]}, "threads and bolt"), (wool | {"bolt": [1]}, "bolt is [1]"), (wool | {"bolt": [1, 0]}, "bolt is [1, 0]"),
+            (wool | {"bolt": [1, 1, True]}, "bolt is [1, 1, true]"), (wool | {"bolt": 2}, "bolt is 2"), ({"is": "skin", "threads": "hang"}, "has threads, and only cloth"), ({"is": "cloth", "fabric": "none", "bolt": [1, 1]}, "has bolt, and only cloth"),
+        ):  # fmt: skip
+            self.refused(lambda e=entry: self.check(said=SAID | {"materials": SAID["materials"] | {"shirt": e}}), words)
         self.refused(lambda: self.check(said=SAID | {"face": SAID["face"] | {"aa": "open"}}), 'face.aa is "open"', "no blend shape")
 
     def test_a_new_file_gets_all_that_is_missing(self):
@@ -324,8 +330,14 @@ class Bodies(Case):
         self.assertEqual(g["asset"]["extras"], {"about": "a man out of boxes", "source": "tools/test_bodies.py", "license": "CC0"})
         self.assertEqual([m["extras"]["layer"] for m in g["materials"]], ["skin", "eyes", "cloth", "cloth", "cloth"])
         self.assertEqual([m["extras"].get("fabric") for m in g["materials"]], [None, None, "jersey", "denim", "leather"])
+        self.assertEqual([m["extras"].get("threads") for m in g["materials"]], [None, None, "hang", "hang", "hang"])
         self.assertEqual(out["face_moves"], ["eyes", "lids"])
         self.assertTrue((self.game / "out/man.png").exists())
+
+    def test_cloth_can_say_how_many_meters_it_is(self):
+        self.add(Body().write(self.folder / "man.glb", SAID | {"materials": SAID["materials"] | {"shirt": {"is": "cloth", "fabric": "wool", "bolt": [1.5, 0.75, 90]}}}))
+        made = next(m for m in self.figure()[0]["materials"] if m["name"].startswith("man_cloth_2"))
+        self.assertEqual(made["extras"], {"layer": "cloth", "gloss": made["extras"]["gloss"], "fabric": "wool", "bolt": [1.5, 0.75, 90]})
 
     def test_cloth_without_threads_says_so(self):
         out = self.add(Body().write(self.folder / "man.glb", SAID | {"materials": SAID["materials"] | {"shirt": {"is": "cloth", "fabric": "none"}}}))
@@ -371,20 +383,24 @@ class Bodies(Case):
         said = SAID | {"materials": SAID["materials"] | {"shirt": {"labels": "what.png"}}}
         self.refused(lambda: self.check(said=said), "what.json is missing")
         table = self.folder / "what.json"
-        table.write_text(json.dumps({"#ff0000": {"is": "cloth", "garment": "vest", "fabric": "wool"}}))
+        table.write_text(json.dumps({"#ff0000": {"is": "cloth", "garment": "vest", "fabric": "wool", "threads": "flat"}}))
         self.refused(lambda: self.check(said=said), "does not say: #00ff00")
         table.write_text(json.dumps({"#ff0000": {"is": "cloth", "garment": "vest"}, "#00ff00": {"is": "skin"}}))
         self.refused(lambda: self.check(said=said), 'what.json["#ff0000"].fabric is not said')
-        table.write_text(json.dumps({"#ff0000": {"is": "cloth", "garment": "vest", "fabric": "wool"}, "#00ff00": {"is": "skin"}}))
+        table.write_text(json.dumps({"#ff0000": {"is": "cloth", "garment": "vest", "fabric": "wool", "threads": "flat"}, "#00ff00": {"is": "skin"}}))
         self.add(self.folder / "man.glb")
         g, _ = self.figure()
         made = next(m for m in g["materials"] if m["extras"]["layer"] == "body")
         file = g["images"][g["textures"][made["extras"]["fabrics"]["index"]]["source"]]["uri"]
         fabrics = np.asarray(Image.open(self.game / "assets/figures/man" / file))
         self.assertEqual((fabrics[10, 10].tolist(), fabrics[-10, 10].tolist()), ([16 * 8, 255, 128], [0, 128, 128]))
+        self.assertEqual(made["extras"]["threads"], "flat")
+        table.write_text(json.dumps({"#ff0000": {"is": "cloth", "fabric": "wool", "threads": "flat"}, "#00ff00": {"is": "cloth", "fabric": "denim", "bolt": [1, 1]}}))
+        self.refused(lambda: self.check(said=said), "threads run one way in one material")
         table.write_text(json.dumps({"#ff0000": {"is": "cloth", "garment": "cape", "fabric": "none"}, "#00ff00": {"is": "skin"}}))
         self.add(self.folder / "man.glb")
-        self.assertEqual(np.asarray(Image.open(self.game / "assets/figures/man" / file))[10, 10].tolist(), [0, 128, 128])
+        made = next(m for m in self.figure()[0]["materials"] if m["extras"]["layer"] == "body")
+        self.assertEqual({k: v for k, v in made["extras"].items() if k != "gloss"}, {"layer": "body", "fabric": "none"})
         # Hair in the same picture is a mesh of its own.
         table.write_text(json.dumps({"#ff0000": {"is": "hair", "runs": "v"}, "#00ff00": {"is": "skin"}}))
         self.add(self.folder / "man.glb")
