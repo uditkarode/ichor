@@ -93,6 +93,7 @@ priv const CACHED: u32 = 8
     /// A batch of bending meshes can still be running. Its scratch
     /// occupies the end of this buffer, from `mesh_at` onwards.
     mesh_room: u64 = 0, mesh_at: u64 = 0
+    dispatches: Dispatches = Dispatches {}
     /// Compute bindings survive pass boundaries within a command buffer.
     /// A zero frame invalidates all three. A zero pipeline by
     /// itself only invalidates the pipeline and its push constants.
@@ -421,14 +422,15 @@ fn State.barrier(s: State, mut d: Desk, commands: u64) needs { Call, std.Unsafe 
     let _ = Call.c10(s.calls.barrier, commands, STAGE_ALL, STAGE_ALL, 0, 1, memory, 0, 0, 0, 0)
 }
 
-/// The only command that can overlap a batch of mesh builds is
-/// instance placement, handled separately by build_scene.
+/// Copies, builds and external work need the full dependency. Only
+/// instance placement can overlap mesh builds, handled by build_scene.
 fn State.ordered(s: State, at: u64) -> Order needs { Call, std.Unsafe } {
     let o: Order = load(at)
-    if o.mesh_room != 0 {
+    if o.mesh_room != 0 || o.dispatches.any() {
         let d = s.desk()
         s.barrier(mut d, o.commands)
         o.mesh_room = 0
+        o.dispatches = Dispatches {}
         store(at, o)
     }
     o
@@ -446,6 +448,7 @@ fn State.start(s: State, mut d: Desk, at: u64) needs { Call, std.Unsafe } {
     o.commands = o.parts[0]
     o.part = 0
     o.mesh_room = 0
+    o.dispatches = Dispatches {}
     let _ = Call.c2(s.calls.begin, o.commands, d.put(BeginInfo {}))
     if o.queries != 0 {
         let _ = Call.c4(s.calls.reset_queries, o.commands, o.queries, 0, o.reset.to_u64())
@@ -471,9 +474,16 @@ fn State.stamp(s: State, order: u64, timer: u64, ends: bool) needs { Call, std.U
 }
 
 fn State.send(s: State, mut d: Desk, at: u64) needs { Call, std.Unsafe } {
-    let o = s.ordered(at)
-    let memory = d.put(MemoryBarrier { before: ACCESS_WRITE, after: ACCESS_HOST_READ })
-    let _ = Call.c10(s.calls.barrier, o.commands, STAGE_ALL, STAGE_HOST, 0, 1, memory, 0, 0, 0, 0)
+    let o: Order = load(at)
+    // One barrier covers the final pass, subsequent submissions
+    // and host readback, even when the last pass was empty.
+    let pending = o.dispatches.any() || o.mesh_room != 0
+    let stages = if pending { STAGE_HOST | STAGE_ALL } else { STAGE_HOST }
+    let after = if pending { ACCESS_HOST_READ | ACCESS_READ | ACCESS_WRITE } else { ACCESS_HOST_READ }
+    let memory = d.put(MemoryBarrier { before: ACCESS_WRITE, after })
+    let _ = Call.c10(s.calls.barrier, o.commands, STAGE_ALL, stages, 0, 1, memory, 0, 0, 0, 0)
+    o.dispatches = Dispatches {}
+    o.mesh_room = 0
     if o.queries != 0 { let _ = Call.c4(s.calls.stamp, o.commands, STAGE_BOTTOM, o.queries, 1) }
     let ended = Call.c1(s.calls.end, o.commands)
     if o.trouble == 0 { o.trouble = ended }

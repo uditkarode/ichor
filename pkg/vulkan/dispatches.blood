@@ -1,0 +1,85 @@
+/// Dependencies between compute dispatches in one command buffer.
+namespace ichor.vulkan
+
+priv const STAGE_INDIRECT: u64 = 0x2
+priv const STAGE_COMPUTE: u64 = 0x800
+priv const INDIRECT_READ: u32 = 0x1
+priv const UNIFORM_READ: u32 = 0x8
+priv const SHADER_READ: u32 = 0x20
+priv const SHADER_WRITE: u32 = 0x40
+
+/// Dispatches in a group may overlap. A pass boundary or an explicit
+/// barrier starts a new group, but the first consumer determines the
+/// stages we need to wait for. Empty groups leave no work behind.
+@derive(Copy, Eq) struct Dispatches {
+    earlier: u64 = 0
+    current: u64 = 0
+}
+
+fn Dispatches.separate(mut c: Dispatches) {
+    if c.current == 0 { return }
+    c.earlier = c.current
+    c.current = 0
+}
+
+fn Dispatches.any(c: Dispatches) -> bool { (c.earlier | c.current) != 0 }
+
+/// The source and destination stage masks, or zero for no barrier.
+fn Dispatches.next(mut c: Dispatches, indirect: bool) -> (u64, u64) {
+    let to = if indirect { STAGE_COMPUTE | STAGE_INDIRECT } else { STAGE_COMPUTE }
+    let first = c.current == 0
+    c.current |= to
+    let from_ = c.earlier
+    if from_ == 0 { return (0, 0) }
+    // Indirect argument fetches can come later in the group. In
+    // that case only the argument reads still need a dependency.
+    if indirect { c.earlier = 0 }
+    if first { (from_, to) }
+    else if indirect { (from_, STAGE_INDIRECT) }
+    else { (0, 0) }
+}
+
+priv fn dispatch_access(stages: u64) -> u32 {
+    let mask = if stages & STAGE_COMPUTE != 0 { UNIFORM_READ | SHADER_READ | SHADER_WRITE } else { 0u32 }
+    if stages & STAGE_INDIRECT != 0 { mask | INDIRECT_READ } else { mask }
+}
+
+fn State.between_dispatches(s: State, mut d: Desk, commands: u64, from_: u64, to: u64) needs { Call, std.Unsafe } {
+    let memory = d.put(MemoryBarrier { before: SHADER_WRITE, after: dispatch_access(to) })
+    let _ = Call.c10(s.calls.barrier, commands, from_, to, 0, 1, memory, 0, 0, 0, 0)
+}
+
+test "120 dependent compute groups use 119 compute barriers even with empty passes" {
+    let chain = Dispatches {}
+    let barriers = 0u64
+    for i in 0..120u64 {
+        chain.separate()
+        let (from_, to) = chain.next(false)
+        if from_ != 0 {
+            assert from_ == STAGE_COMPUTE && to == STAGE_COMPUTE
+            assert dispatch_access(to) == (SHADER_READ | SHADER_WRITE | UNIFORM_READ)
+            barriers += 1
+        }
+        if i % 2 == 0 { assert chain.next(false) == (0u64, 0u64) }
+        chain.separate()
+        chain.separate()
+    }
+    assert barriers == 119 && chain.any()
+}
+
+test "indirect arguments wait once, even after a direct dispatch in the same group" {
+    let chain = Dispatches {}
+    let both = STAGE_COMPUTE | STAGE_INDIRECT
+    assert !chain.any()
+    assert chain.next(false) == (0u64, 0u64)
+    chain.separate()
+    assert chain.next(true) == (STAGE_COMPUTE, both)
+    assert dispatch_access(both) == (INDIRECT_READ | SHADER_READ | SHADER_WRITE | UNIFORM_READ)
+    assert chain.next(true) == (0u64, 0u64)
+    chain.separate()
+    assert chain.next(false) == (both, STAGE_COMPUTE)
+    assert chain.next(false) == (0u64, 0u64)
+    assert chain.next(true) == (both, STAGE_INDIRECT)
+    assert dispatch_access(STAGE_INDIRECT) == INDIRECT_READ
+    assert chain.next(true) == (0u64, 0u64)
+}

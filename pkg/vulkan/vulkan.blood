@@ -1,7 +1,7 @@
 /// `ichor.gpu.Gpu` on Vulkan 1.3 with ray queries.
 ///
 /// Shaders reach buffers and acceleration structures by address and textures by their place in one table. All images
-/// stay in the general layout, and a barrier ends each pass.
+/// stay in the general layout. Dependencies between passes are recorded at the first consumer.
 namespace ichor.vulkan
 
 priv fn State.drop_completed(s: State, scene: ichor.gpu.Accel, buffers: [ichor.gpu.Buffer]) needs { Sys, Call, std.Unsafe } {
@@ -414,7 +414,8 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         // Placement reads instance data and addresses, never the mesh
         // structures. If its rows fit ahead of the refits, the barrier
         // before the scene build can wait for both jobs together.
-        if o.mesh_room != 0 && !rows_fit(o, room, rows, count) { s.barrier(mut d, o.commands) }
+        if o.dispatches.any() || (o.mesh_room != 0 && !rows_fit(o, room, rows, count)) { s.barrier(mut d, o.commands) }
+        o.dispatches = Dispatches {}
         o.mesh_room = 0
         // Placement changes the pipeline and push constants but
         // uses the same layout and leaves the frame descriptor alone.
@@ -461,7 +462,8 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
 
     fn begin_pass(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, label: str, timer: u64) -> ichor.gpu.Pass {
         let s: State = load(dev.raw)
-        let o = s.ordered(cmd.raw)
+        let o: Order = load(cmd.raw)
+        if o.mesh_room != 0 { o = s.ordered(cmd.raw) }
         o.timer = timer
         store(cmd.raw, o)
         s.mark(o.commands, label, timer)
@@ -473,7 +475,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let o: Order = load(pass.raw)
         let s: State = load(o.state)
         let d = s.desk()
-        s.prepare_dispatch(mut d, pass.raw, o, pipeline.raw, frame, frame_at, push, width, height)
+        s.prepare_dispatch(mut d, pass.raw, o, pipeline.raw, frame, frame_at, push, width, height, false)
         let (w, h) = workgroups(pipeline.row_width, width, height)
         let _ = Call.c4(s.calls.dispatch, o.commands, w.to_u64(), h.to_u64(), 1)
     }
@@ -483,15 +485,14 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let s: State = load(o.state)
         let d = s.desk()
         let h: Held = load(args.raw)
-        s.prepare_dispatch(mut d, pass.raw, o, pipeline.raw, frame, frame_at, push, 0xffff_ffff, 0xffff_ffff)
+        s.prepare_dispatch(mut d, pass.raw, o, pipeline.raw, frame, frame_at, push, 0xffff_ffff, 0xffff_ffff, true)
         let _ = Call.c3(s.calls.dispatch_indirect, o.commands, h.buffer, h.offset + args_at)
     }
 
     fn barrier(pass: ichor.gpu.Pass) {
         let o: Order = load(pass.raw)
-        let s: State = load(o.state)
-        let d = s.desk()
-        s.barrier(mut d, o.commands)
+        o.dispatches.separate()
+        store(pass.raw, o)
     }
 
     fn copy_texture_to_buffer(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, t: ichor.gpu.Texture, b: ichor.gpu.Buffer) {
@@ -559,8 +560,8 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
     fn end_pass(pass: ichor.gpu.Pass, dev: ichor.gpu.Device) {
         let s: State = load(dev.raw)
         let o: Order = load(pass.raw)
-        let d = s.desk()
-        s.barrier(mut d, o.commands)
+        o.dispatches.separate()
+        store(pass.raw, o)
         s.stamp(pass.raw, o.timer, true)
     }
 
