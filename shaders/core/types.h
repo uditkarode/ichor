@@ -210,7 +210,7 @@ struct ClothBox { packed_float3 low; float moved; packed_float3 high; uint pad; 
 #define MATERIAL_CUTOUT 1u
 #define MATERIAL_BLEND 2u
 #define MATERIAL_METAL_ROUGH 4u
-// Thin cloth, which light shines through.
+// Thin cloth, which light shines through. On a surface and in a facet it stands for all that is thin and passes light, apart from leaves.
 #define MATERIAL_CLOTH 8u
 #define MATERIAL_GLASS 16u
 #define MATERIAL_FOLIAGE 32u

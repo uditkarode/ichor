@@ -214,7 +214,10 @@ pub fn Scene.add_finish(mut s: Scene, f: Finish, floor: bool) -> Coating needs {
     for i in 0..s.material_names.len() { if s.material_names[i] == name { return Coating { material: i.to_u32(), wide: k.wide, grained } } }
 
     let m = Material { base: color, roughness: rough, specular: math.Vec3.new(if metal { 1.0 } else { 0.0 }, 0.04, 0.0), flags: MATERIAL_METAL_ROUGH, fabric, grip: k.grip, threads: Threads.Bolt { wide: k.wide, high: k.wide } }
-    if thin { m.flags |= MATERIAL_CLOTH }
+    if thin {
+        if fabric == 0 { fail BadFile { path: "material ${f.of}", why: "it is thin, and nobody says what it is woven of. Add a fabric, such as fabric: \"silk\"" } }
+        m.flags |= MATERIAL_CLOTH
+    }
     if k.coat is .Some(dull) {
         m.coat = 1.0
         m.coat_roughness = dull

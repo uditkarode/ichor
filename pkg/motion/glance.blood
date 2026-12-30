@@ -40,7 +40,7 @@ priv fn hue_id(kind: u8, s: ichor.scene.Scene, m: ichor.scene.Material) -> u64 {
     if m.flags & ichor.scene.MATERIAL_GLASS != 0 { return kind.to_u64() | CLEAR }
     let c = s.color_of(m) ?? m.base.scale(USUAL_WHITE)
     let cloth: u64 = 0
-    if m.is_thin() {
+    if m.passes_light() {
         let (through, back) = m.spread(c)
         c = back
         cloth = THIN | (m.fabric_now().to_u64() << FABRIC_AT) | (std.f32.round(std.f32.sqrt(bright(through)) * PASSES_MOST.to_f32()).to_u64() << PASSES_AT)

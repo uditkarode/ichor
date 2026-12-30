@@ -73,7 +73,8 @@ KERNEL_LINE(build_facets) {
     }
     if ((m.flags & MATERIAL_WALL) != 0u) diffuse = wall_color(F, diffuse, p0 + (e1 + e2) / 3.0f, area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f), no_stone(), sqrt(area), 1e6f);
     if ((m.flags & MATERIAL_GROUND) != 0u) walk_on(F, diffuse, rough, p0 + (e1 + e2) / 3.0f, area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f), no_stone(), sqrt(area), (m.flags & MATERIAL_ROAD) != 0u);
-    if ((m.flags & MATERIAL_CLOTH) != 0u) {
+    bool thin = passes_light(m);
+    if (thin) {
         float3 back;
         f0 = thin_spread(m, fabric, diffuse, back);
         diffuse = back;
@@ -83,7 +84,7 @@ KERNEL_LINE(build_facets) {
         diffuse = (m.flags & MATERIAL_GROWN) != 0u ? grown_color(diffuse, ua + (d1 + d2) / 3.0f, on_plant, sqrt(area)) : leaf_color(diffuse, on_plant, sqrt(area));
     }
     Facet f;
-    f.diffuse = pack_color(diffuse, float((m.flags & MATERIAL_PASSES) | (is_matte(m, skin) && !woven ? PIXEL_MATTE : 0u)) / 255.0f);
+    f.diffuse = pack_color(diffuse, float((m.flags & MATERIAL_PASSES) | (thin ? MATERIAL_CLOTH : 0u) | (is_matte(m, skin) && !woven ? PIXEL_MATTE : 0u)) / 255.0f);
     f.f0 = pack_color(f0, rough);
     if (i.first_light < UNLISTED) f.diffuse |= FACET_LAMP << 24;
     uint at = F.first_facet[push.a] + px.x;

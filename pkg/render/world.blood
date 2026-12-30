@@ -369,7 +369,7 @@ pub fn World.has_threads_for(w: World, changes: [(u64, ichor.scene.Tuned)]) -> b
 }
 
 /// A fabric can still shade the surface without its close-up thread pictures.
-fn World.has_fabric(w: World) -> bool { w.used_materials.any(|i| w.material_list[i].is_cloth() || w.material_list[i].is_thin()) }
+fn World.has_fabric(w: World) -> bool { w.used_materials.any(|i| w.material_list[i].is_cloth() || w.material_list[i].passes_light()) }
 
 /// What the shaders have to know of thin cloth: 0 where there is none, 1 where it only passes light on to all sides, and 2 where some also goes straight
 /// on between its threads, as `CLOTH_CLOSED` and `CLOTH_OPEN` in `shaders/core/thin.h`.
@@ -1561,6 +1561,8 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     for i in used_materials {
         let m = s.materials[i]
         flags |= m.flags
+        // What is thin and no cloth needs that part of the shaders too.
+        if m.passes_light() { flags |= ichor.scene.MATERIAL_CLOTH }
         if m.coat > 0.0 { coat = true }
         if m.flags & ichor.scene.MATERIAL_PERSON != 0 && m.flags & (ichor.scene.MATERIAL_GLASS | ichor.scene.MATERIAL_WATER) != 0 { lifted_panes = true }
     }

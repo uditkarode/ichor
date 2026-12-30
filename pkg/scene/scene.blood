@@ -9,7 +9,7 @@ pub const MATERIAL_CUTOUT: u32 = 1
 pub const MATERIAL_BLEND: u32 = 2
 /// `specular` is (metallic, what it mirrors where it is no metal, 0) and the texture holds roughness in green and metallic in blue.
 pub const MATERIAL_METAL_ROUGH: u32 = 4
-/// Thin cloth: light that arrives on one side also leaves from the other.
+/// Thin cloth: light that arrives on one side also leaves from the other. Only what says that it is woven, or a curtain or an awning, is cloth.
 pub const MATERIAL_CLOTH: u32 = 8
 /// A thin pane: light goes straight through, tinted by the base color.
 pub const MATERIAL_GLASS: u32 = 16

@@ -468,7 +468,8 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     s.stone = no_stone();
     if (m.stones != NO_TEXTURE) s.stone = stone_at(F, m.stones, at.uv, 0.5f * log2(max(at.density, 1e-12f)) + log2(s.wide));
     s.through = float3(0.0f);
-    if ((CAMERA_OMITS & OMIT_CLOTH) == 0u && (m.flags & MATERIAL_CLOTH) != 0u) {
+    bool thin = (CAMERA_OMITS & OMIT_CLOTH) == 0u && passes_light(m);
+    if (thin) {
         float3 back;
         s.through = thin_spread(m, s.fabric, s.diffuse, back);
         s.diffuse = back;
@@ -495,6 +496,6 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         s.coat_roughness = w.depth;
         s.tint = float3(1.0f);
     }
-    s.flags = m.flags | (skin > 0.5f ? MATERIAL_SKIN : 0u) | (matte ? SURFACE_MATTE : 0u);
+    s.flags = m.flags | (thin ? MATERIAL_CLOTH : 0u) | (skin > 0.5f ? MATERIAL_SKIN : 0u) | (matte ? SURFACE_MATTE : 0u);
     return s;
 }

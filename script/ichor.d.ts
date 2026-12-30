@@ -1700,7 +1700,10 @@ declare module "ichor" {
     readonly is?: "plain" | "leaves" | "trunk" | "twigs" | "wood" | "paint" | "wall" | "road" | "sidewalk" | "curb" | "ground" | "glass" | "pane" | "door" | "curtain" | "awning" | "decal"
     /** How it sounds. */
     readonly like?: "stone" | "plaster" | "brick" | "wood" | "glass" | "metal" | "fabric" | "ceramic" | "plastic" | "rubber" | "grass"
-    /** What it is woven or knitted of. Then `bolt` or `threads` says how its threads run, unless the file does. */
+    /**
+     * What it is woven or knitted of. Then `bolt` or `threads` says how its threads run, unless the file does. Files can say that light gets through a
+     * material, by KHR_materials_diffuse_transmission. That is cloth with a fabric, or as a `curtain` or an `awning`, and without them it is as paper is.
+     */
     readonly fabric?: Fabric
     /** How many meters of cloth 1 is in its texture coordinates, across and down. The warp runs up in the picture, or is turned clockwise from there by the degrees of a third number. */
     readonly bolt?: readonly [wide: number, high: number, turn?: number]
