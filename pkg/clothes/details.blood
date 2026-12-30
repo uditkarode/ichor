@@ -328,7 +328,10 @@ priv fn Spread.offer(mut s: Spread, p: math.Vec2, reach: f32) {
     s.put(p)
 }
 
-/// How large triangles are around a place: small in and beside bands, and larger with the distance to them.
+/// Cloth that is creased by more than this angle goes around the crease within a few millimeters.
+const FOLDS_OVER: f32 = 1.5
+
+/// How large triangles are around a place: small in and beside bands and at folds, and larger with the distance to them.
 priv fn Maker.size_at(m: Maker, piece: u32, p: math.Vec2, grow: f32) -> f32 {
     let g = m.relief.grids[piece.to_u64()]
     let cell = g.cell(p)
@@ -345,6 +348,7 @@ priv fn Maker.size_at(m: Maker, piece: u32, p: math.Vec2, grow: f32) -> f32 {
         let far_ = std.f32.max(if d < 0.0 { -d } else { d - b.finish.wide }, 0.0)
         size = std.f32.min(size, m.level.edge * 1.35 * grow + far_ * 0.3)
     }
+    for c in m.garment.creases { if c.piece == piece && c.angle >= FOLDS_OVER { size = std.f32.min(size, m.level.edge * 1.35 * grow + nearest_on(c.a, c.b, p).1 * 0.3) } }
     size
 }
 
@@ -357,7 +361,17 @@ fn Maker.skin(m: Maker, piece: u32, grow: f32, back: bool) -> Skin {
     let s = Spread.new(border, std.f32.max(step, 0.0008))
     for p in border { s.put(p) }
     let free: fn([math.Vec2], math.Vec2) -> bool = { border, p => is_inside(border, p) }
-    // First come the lines that shape what is sewn: points in each hole and between two of them, and others beside the dent that the thread draws.
+    // First come folds. A row of points lies on each of them, with one beside it on both sides, so that no triangle reaches from one side to the other. The
+    // points on it are so close that none of those that come later gets between two of them.
+    for c in m.garment.creases {
+        if c.piece != piece || c.angle < FOLDS_OVER { continue }
+        let beside = left_of(c.b.sub(c.a).normalize_or_zero())
+        for (off, apart) in [(0.0f32, 0.8f32), (1.2, 1.35), (-1.2, 1.35)] {
+            let n = std.num.max(std.f32.ceil(c.a.distance(c.b) / (step * apart)).to_u64(), 1)
+            for i in 0..=n { let p = c.a.lerp(c.b, i.to_f32() / n.to_f32()).add(beside.scale(step * off)); if free(border, p) { s.offer(p, step * 0.6) } }
+        }
+    }
+    // Then the lines that shape what is sewn: points in each hole and between two of them, and others beside the dent that the thread draws.
     if level.stitch > 2 {
         for w in m.relief.rows {
             if w.piece != piece { continue }
