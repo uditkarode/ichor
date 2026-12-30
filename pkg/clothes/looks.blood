@@ -1,0 +1,120 @@
+/// How the small things on a garment look: threads of three plies, and buttons, rivets and zips that are not new.
+namespace ichor.clothes
+
+/// How a stuff looks: its color as light, how rough it is, and whether it is a metal.
+@derive(Copy) pub struct Look { pub color: math.Vec3, pub rough: f32, pub metal: bool }
+
+/// Each of the `STUFFS` after some years on a garment. `dye` is the color of what is dyed or painted.
+pub fn look_of(stuff: str, dye: Option<math.Vec3>) -> Look {
+    let l = match stuff {
+        "copper" => Look { color: math.Vec3.new(0.33, 0.185, 0.13), rough: 0.64, metal: true }
+        "brass" => Look { color: math.Vec3.new(0.46, 0.36, 0.2), rough: 0.55, metal: true }
+        "steel" => Look { color: math.Vec3.new(0.56, 0.56, 0.55), rough: 0.48, metal: true }
+        "nickel" => Look { color: math.Vec3.new(0.66, 0.62, 0.56), rough: 0.45, metal: true }
+        "horn" => Look { color: math.Vec3.new(0.1, 0.06, 0.035), rough: 0.35, metal: false }
+        "shell" => Look { color: math.Vec3.new(0.74, 0.72, 0.68), rough: 0.22, metal: false }
+        "wood" => Look { color: math.Vec3.new(0.27, 0.16, 0.085), rough: 0.6, metal: false }
+        "cloth" => Look { color: math.Vec3.new(0.5, 0.5, 0.5), rough: 0.9, metal: false }
+        _ => Look { color: math.Vec3.new(0.6, 0.6, 0.58), rough: 0.35, metal: false }
+    }
+    if dye is .Some(c) { Look { color: c, rough: l.rough, metal: false } } else { l }
+}
+
+/// The pictures of a thread have this many of its turns, one below the other, and go around the half of it that shows.
+pub const TURNS: u64 = 12
+
+/// How rough a thread is.
+pub const THREAD_ROUGH: f32 = 0.78
+
+/// The pictures that all threads share: which way their surface looks, and how light it is, to be multiplied with the color of the thread. The `uv` of
+/// a thread has half of the way around it from 0 to 0.5, and its turns.
+pub fn thread_pictures() -> (Picture, Picture) {
+    let (across, turn): (u64, u64) = (64, 128)
+    let high = turn * TURNS
+    let height: Vec<f32> = Vec.with_capacity(across * high)
+    for y in 0..high {
+        for x in 0..across {
+            let ply = 3.0 * ((x.to_f32() + 0.5) / across.to_f32() * 0.5 - (y.to_f32() + 0.5) / turn.to_f32())
+            // Fibers run along the plies.
+            let fibers = wander2(71, ply * 9.0, (x + y / 4).to_f32() * 0.11)
+            height.push(std.f32.pow(std.f32.sin(ply * std.f32.PI).abs(), 0.7) + 0.05 * fibers)
+        }
+    }
+    let (ways, light) = (Picture { width: across, height: high, rgb: [] }, Picture { width: across, height: high, rgb: [] })
+    let at: fn([f32], u64, u64, u64) -> f32 = { h, across, x, y => h[y * across + x] }
+    let part: fn(f32) -> u8 = { x => ((x * 0.5 + 0.5) * 255.0 + 0.5).to_u8() }
+    for y in 0..high {
+        // Sun and washing leave the dye of a thread uneven from stitch to stitch.
+        let along = y.to_f32() / high.to_f32() * 40.0
+        let some: fn(u32, f32) -> f32 = { seed, along => let i = along.to_i64(); let t = along - i.to_f32(); (chance(seed, i) * (1.0 - t) + chance(seed, (i + 1) % 40) * t) * 2.0 - 1.0 }
+        let (dull, yellow) = (1.0 + 0.2 * some(72, along), 1.0 + 0.22 * some(73, along))
+        for x in 0..across {
+            let (left, right) = (std.num.max(x, 1) - 1, std.num.min(x + 1, across - 1))
+            let dx = (at(height, across, right, y) - at(height, across, left, y)) * 4.5
+            let dy = (at(height, across, x, (y + 1) % high) - at(height, across, x, (y + high - 1) % high)) * 4.5
+            let n = math.Vec3.new(-dx, -dy, 1.0).normalize_or_zero()
+            for v in [n.x, n.y, n.z] { ways.rgb.push(part(v)) }
+            let l = (0.4 + 0.6 * std.f32.pow(std.f32.clamp(height[y * across + x], 0.0, 1.0), 0.8)) * dull
+            for v in [l, l, l * yellow] { light.rgb.push(as_picture(v)) }
+        }
+    }
+    (ways, light)
+}
+
+/// How wide the pictures of old metal are, in meters. The `uv` of a button is in meters from its middle.
+pub const TARNISH: f32 = 0.032
+
+/// The pictures that all metal shares: how light it is, to be multiplied with its color, and how rough, to be multiplied with that of its `Look`. Dark
+/// spots are oxide and rough, and fine scratches are smooth.
+pub fn metal_pictures() -> (Picture, Picture) {
+    let size: u64 = 384
+    let step = TARNISH / size.to_f32()
+    let scratched: Vec<f32> = std.Vec.filled(size * size, 0.0f32)
+    for k in 0..130i64 {
+        let turn = chance(81, k) * std.f32.PI
+        let (way, long) = (math.Vec2.new(std.f32.cos(turn), std.f32.sin(turn)), 0.001 + 0.005 * chance(82, k))
+        let from_ = math.Vec2.new(chance(83, k), chance(84, k)).scale(TARNISH)
+        for i in 0..(long / step * 2.0).to_u64() {
+            let p = from_.add(way.scale(i.to_f32() * step * 0.5)).scale(1.0 / step)
+            let (x, y) = (p.x.to_i64(), p.y.to_i64())
+            if x < 0 || y < 0 || x >= size.to_i64() || y >= size.to_i64() { continue }
+            scratched[y.to_u64() * size + x.to_u64()] = 0.3 + 0.7 * chance(85, k)
+        }
+    }
+    let (light, rough) = (Picture { width: size, height: size, rgb: Vec.with_capacity(size * size * 3) }, Picture { width: size, height: size, rgb: Vec.with_capacity(size * size * 3) })
+    for y in 0..size { for x in 0..size {
+        let p = math.Vec2.new(x.to_f32(), y.to_f32()).scale(step)
+        let spots = std.f32.clamp(0.5 + 0.45 * wander2(86, p.x / 0.0021, p.y / 0.0021) + 0.35 * wander2(87, p.x / 0.0006, p.y / 0.0006), 0.0, 1.0)
+        let line = scratched[y * size + x]
+        let l = as_picture(1.0 - 0.28 * spots + 0.2 * line)
+        for _ in 0..3 { light.rgb.push(l) }
+        // Green is how rough it is and blue how much of a metal, as glTF has them.
+        for v in [1.0f32, std.f32.clamp(0.52 + 0.42 * spots - 0.2 * line, 0.0, 1.0), 1.0] { rough.rgb.push((v * 255.0 + 0.5).to_u8()) }
+    } }
+    (light, rough)
+}
+
+test "every stuff that a garment file can name has a look of its own" {
+    let seen: Vec<math.Vec3> = []
+    for s in STUFFS {
+        let l = look_of(s, .None)
+        assert !seen.contains(l.color) && l.rough > 0.1 && l.rough < 1.0
+        seen.push(l.color)
+    }
+    let red = look_of("brass", .Some(math.Vec3.new(0.5, 0.0, 0.0)))
+    assert red.color.x == 0.5 && !red.metal
+}
+
+test "the picture of a thread goes on where it ends, and its plies run aslant" {
+    let (ways, light) = thread_pictures()
+    let (w, h) = (light.width, light.height)
+    let at: fn(Picture, u64, u64) -> f32 = { p, x, y => p.rgb[(y * p.width + x) * 3].to_f32() }
+    let (seam, inside) = (0.0f32, 0.0f32)
+    for x in 0..w { seam += (at(light, x, 0) - at(light, x, h - 1)).abs(); inside += (at(light, x, h / 2) - at(light, x, h / 2 - 1)).abs() }
+    if seam > inside * 2.0 + 64.0 { std.test.fail_msg("rows differ by $seam where the picture ends, and by $inside in it") }
+    // A ply is a sixth of the way farther around after a sixth of half a turn.
+    let (with, against) = (0.0f32, 0.0f32)
+    for y in 0..512u64 { for x in 0..w - 8 { with += (at(light, x, y) - at(light, x + 8, y + 8)).abs(); against += (at(light, x, y + 8) - at(light, x + 8, y)).abs() } }
+    assert with < against * 0.5
+    for i in 0..ways.width * ways.height { if ways.rgb[i * 3 + 2] < 128 { std.test.fail_msg("the thread looks into the cloth at $i") } }
+}
