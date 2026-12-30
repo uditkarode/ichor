@@ -210,6 +210,8 @@ export const host = {
     for (let i = 1; i < n.length; i += 3) all.set(n[i]!, { holds: n[i + 1] !== 0, off: n[i + 2]! })
     return { measures: n[0] === 1, all }
   },
+  /** The pieces of a garment that is a thing that are not where they belong on someone, or nothing while no picture has told where both are. */
+  piecesOff(thing: number, who: number): { piece: string; cm: number }[] | null { return JSON.parse(ask("pieces_off", "", [thing, who]) as string) },
   /** How much of each fastening of a cloth is closed in the picture, by the number of its thing. */
   shut(): Map<number, number[]> {
     const n = numbers("shut"), all = new Map<number, number[]>()

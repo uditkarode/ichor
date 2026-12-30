@@ -24,6 +24,7 @@ fn Session.move_cloths(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fai
     let count = s.plays[0].stage.cloths.len()
     if s.plays[0].draped.len() != count { s.plays[0].draped = [HeardCloth { fabric: c.weave.fabric.clone(), color: c.weave.color, closed: [r.closed for r in c.rows] } for c in s.plays[0].stage.cloths] }
     s.plays[0].stage.cloth_measured = true
+    s.note_postures()?
     for i in 0..count {
         s.hang_again(i)?
         s.dress_cloth(i)?
@@ -41,6 +42,20 @@ fn Session.move_cloths(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fai
         }
         if s.plays[0].draped[i].waits == 0 { s.fasten_cloth(i) }
     }
+}
+
+/// Takes note of how those stand who can put on a garment that is a thing. The graphics card tells where cloth was a few frames ago, so the rules hear of how
+/// they stood then.
+priv fn Session.note_postures(mut s: Session) fails { ichor.motion.MotionError } {
+    let now: Vec<(u64, ichor.cloth.Posture)> = []
+    for w in s.plays[0].closet.wearers {
+        if !w.things.any(|t| t is .Some(_)) || !s.people.all[w.who].has_pose() { continue }
+        let bones = s.people.all[w.who].bones(s.people.cast).0
+        if (try ichor.clothes.posture_of(w.dummy.skeleton, bones)).ok() is .Some(p) { now.push((w.told, p)) }
+    }
+    s.plays[0].stood.push(move now)
+    while s.plays[0].stood.len() > s.r.world.sheets[0].frames_late() + 1 { let _ = s.plays[0].stood.remove(0) ?? break }
+    s.plays[0].stage.postures = s.plays[0].stood[0].clone()
 }
 
 /// Looks whether a cloth is whole, in each `every`th triangle and in others the next time.

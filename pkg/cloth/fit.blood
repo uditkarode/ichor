@@ -1,0 +1,143 @@
+/// Whether a garment is on a body: what holds it lies where it belongs, and arms and legs come out at the ends of what goes around them.
+namespace ichor.cloth
+
+/// Meters that a wrist or an ankle can be inside of the end of its sleeve or leg, since some are long.
+pub const COVERED: f32 = 0.08
+/// Meters that what holds a garment can be away from where it lies on the body.
+pub const SEATED: f32 = 0.05
+/// Meters between the places of an arm or a leg that are looked at, and those from the end of a sleeve up that still count as its end.
+priv const STEP: f32 = 0.03
+priv const END: f32 = 0.04
+
+/// How a body stands: where the bones are that garments hold on to, and the three joints of each limb, of which the last one is the wrist or the ankle.
+/// The bones are the one that carries the neck, the hips, and below the elbow or the knee of each limb. The limbs are both arms and both legs, the left one first.
+pub struct Posture { pub bones: Vec<math.Transform>, pub limbs: Vec<[math.Vec3; 3]> }
+
+/// The edge of a piece that a garment is held by, with its points, the number of the bone that it lies at, and where its middle is from that.
+pub struct Seat { pub piece: str, pub bone: u32, pub points: Vec<u32>, pub at: math.Vec3 = math.Vec3.ZERO }
+
+/// What a limb goes through: the triangles of all pieces around it, and for each of these the points where the cloth ends. `end` are those around the wrist or
+/// the ankle, most of which are on `piece`.
+pub struct Sleeve { pub limb: u32, pub triangles: Vec<[u32; 3]>, pub open: Vec<(str, Vec<u32>)>, pub piece: str = "", pub end: Vec<u32> = [] }
+
+/// All that tells whether a garment is on. `Fit.settled` takes the places from how it lies when it is.
+pub struct Fit { pub seats: Vec<Seat> = [], pub sleeves: Vec<Sleeve> = [] }
+
+priv fn middle_of(points: [math.Vec3], of: [u32]) -> math.Vec3 {
+    let sum = math.Vec3.ZERO
+    for p in of { sum = sum.add(points[p.to_u64()]) }
+    sum.scale(1.0 / std.num.max(of.len(), 1).to_f32())
+}
+
+/// How far along a limb a place is, in meters from the shoulder or the hip. The limb goes on straight beyond its last joint.
+priv fn along_limb(limb: [math.Vec3; 3], p: math.Vec3) -> f32 {
+    let (upper, lower) = (limb[1].sub(limb[0]), limb[2].sub(limb[1]))
+    let (a, b) = (p.sub(limb[0]).dot(upper) / upper.dot(upper), p.sub(limb[1]).dot(lower) / lower.dot(lower))
+    let (on_upper, on_lower) = (limb[0].add(upper.scale(std.f32.clamp(a, 0.0, 1.0))), limb[1].add(lower.scale(std.f32.max(b, 0.0))))
+    if p.distance(on_upper) < p.distance(on_lower) { limb[0].distance(on_upper) } else { upper.length() + limb[1].distance(on_lower) }
+}
+
+/// The place that is so many meters along a limb, up to its last joint.
+priv fn place_on(limb: [math.Vec3; 3], meters: f32) -> math.Vec3 {
+    let upper = limb[0].distance(limb[1])
+    if meters <= upper { limb[0].lerp(limb[1], meters / upper) } else { limb[1].lerp(limb[2], (meters - upper) / limb[1].distance(limb[2])) }
+}
+
+/// The share of all directions from `at` in which it meets these triangles from inside: more than half in a tube, from one of its ends to the other.
+priv fn surrounds(points: [math.Vec3], triangles: [[u32; 3]], at: math.Vec3) -> f32 {
+    let sky: f32 = 0.0
+    for t in triangles {
+        let (a, b, c) = (points[t[0].to_u64()].sub(at), points[t[1].to_u64()].sub(at), points[t[2].to_u64()].sub(at))
+        let (x, y, z) = (a.length(), b.length(), c.length())
+        sky += 2.0 * std.f32.atan2(a.dot(b.cross(c)), x * y * z + a.dot(b) * z + a.dot(c) * y + b.dot(c) * x)
+    }
+    sky.abs() / (4.0 * std.f32.PI)
+}
+
+/// The same with the places where everything lies when the garment is on, as `points` and `p` have it.
+pub fn Fit.settled(f: Fit, points: [math.Vec3], p: Posture) -> Fit {
+    let out = Fit {}
+    for s in f.seats { out.seats.push(Seat { at: p.bones[s.bone.to_u64()].inverse().transform_point3(middle_of(points, s.points)), ..s.clone() }) }
+    for s in f.sleeves {
+        let limb = p.limbs[s.limb.to_u64()]
+        let far: f32 = -1.0
+        for (_, open) in s.open { for i in open { far = std.f32.max(far, along_limb(limb, points[i.to_u64()])) } }
+        let (end, piece, most): (Vec<u32>, str, u64) = ([], "", 0)
+        for (name, open) in s.open {
+            let own = [i for i in open if along_limb(limb, points[i.to_u64()]) >= far - END]
+            if own.len() > most { most = own.len(); piece = name.clone() }
+            end.append_move(own)
+        }
+        if end.len() > 0 { out.sleeves.push(Sleeve { piece, end, ..s.clone() }) }
+    }
+    out
+}
+
+/// Meters that a limb has still to go through its sleeve, or that it is too far inside.
+priv fn Sleeve.off(s: Sleeve, points: [math.Vec3], limb: [math.Vec3; 3]) -> f32 {
+    let end = middle_of(points, s.end)
+    let wide: f32 = 0.0
+    for i in s.end { wide = std.f32.max(wide, end.distance(points[i.to_u64()])) }
+    let left = limb[2].distance(end)
+    let whole = limb[0].distance(limb[1]) + limb[1].distance(limb[2])
+    if surrounds(points, s.triangles, limb[2]) > 0.5 { return if left > COVERED { left } else { 0.0 } }
+    // It is on when the limb comes out of it at that end.
+    for k in 1..(whole / STEP).to_u64() + 1 {
+        let at = place_on(limb, whole - k.to_f32() * STEP)
+        if surrounds(points, s.triangles, at) > 0.5 { return if at.distance(end) <= wide + STEP { 0.0 } else { left } }
+    }
+    left
+}
+
+/// The pieces that are not where they belong on a body that stands like this, each with the meters that are left. `points` is where the cloth is.
+pub fn Fit.off(f: Fit, points: [math.Vec3], p: Posture) -> Vec<(str, f32)> {
+    let out: Vec<(str, f32)> = []
+    for s in f.seats {
+        let off = p.bones[s.bone.to_u64()].transform_point3(s.at).distance(middle_of(points, s.points))
+        if off > SEATED { out.push((s.piece.clone(), off)) }
+    }
+    for s in f.sleeves {
+        let off = s.off(points, p.limbs[s.limb.to_u64()])
+        if off > 0.0 { out.push((s.piece.clone(), off)) }
+    }
+    out
+}
+
+/// A tube around x, from `from_` to `to`, with its points and triangles.
+priv fn tube(from_: f32, to: f32) -> (Vec<math.Vec3>, Vec<[u32; 3]>) {
+    let (points, triangles): (Vec<math.Vec3>, Vec<[u32; 3]>) = ([], [])
+    for i in 0u32..11 { for k in 0u32..12 {
+        let turn = k.to_f32() / 12.0 * 2.0 * std.f32.PI
+        points.push(math.Vec3.new(from_ + (to - from_) * i.to_f32() / 10.0, 0.07 * std.f32.cos(turn), 0.07 * std.f32.sin(turn)))
+        if i == 0 { continue }
+        let (a, b, c, d) = ((i - 1) * 12 + k, (i - 1) * 12 + (k + 1) % 12, i * 12 + k, i * 12 + (k + 1) % 12)
+        triangles.push([a, b, c])
+        triangles.push([b, d, c])
+    } }
+    (points, triangles)
+}
+
+test "an arm is in its sleeve when the hand comes out at the end, and a collar on when it lies at the neck" {
+    // An arm along x with the wrist at 55 cm, in a sleeve that goes from 5 to 57 cm.
+    let limb = [math.Vec3.ZERO, math.Vec3.X.scale(0.3), math.Vec3.X.scale(0.55)]
+    let body = Posture { bones: [math.Transform.from_translation(math.Vec3.new(-0.2, 0.1, 0.0))], limbs: [limb] }
+    let (points, triangles) = tube(0.05, 0.57)
+    let (first, last): (Vec<u32>, Vec<u32>) = ([k for k in 0u32..12], [k for k in 120u32..132])
+    let made = Fit { seats: [Seat { piece: "collar", bone: 0, points: first.clone() }], sleeves: [Sleeve { limb: 0, triangles, open: [("sleeve", first.clone()), ("cuff", last.clone())] }] }
+    let fit = made.settled(points, body)
+    assert fit.sleeves[0].piece == "cuff" && fit.sleeves[0].end == last
+    assert fit.off(points, body).len() == 0
+    let by: fn(Vec<math.Vec3>, math.Vec3) -> Vec<math.Vec3> = { points, v => [p.add(v) for p in points] }
+    // 4 cm farther out than it lay, the wrist is 6 cm inside. With 7 more it is too far in, and the collar is not at its place either.
+    assert fit.off(by(points, math.Vec3.X.scale(0.04)), body).len() == 0
+    let far = fit.off(by(points, math.Vec3.X.scale(0.11)), body)
+    assert far.len() == 2 && far[0].0 == "collar" && (far[0].1 - 0.11).abs() < 1.0e-4 && far[1].0 == "cuff" && (far[1].1 - 0.13).abs() < 1.0e-3
+    // Beside the arm, and with only the hand in it.
+    assert fit.off(by(points, math.Vec3.Z.scale(0.2)), body).any(|x| x.0 == "cuff" && x.1 > 0.2)
+    assert fit.off(by(points, math.Vec3.X.scale(0.6)), body).any(|x| x.0 == "cuff" && (x.1 - 0.62).abs() < 1.0e-3)
+    // A sleeve that ends above the elbow is on as well, unless it lies above the arm.
+    let (short, sides) = tube(0.05, 0.25)
+    let tee = Fit { sleeves: [Sleeve { limb: 0, triangles: sides, open: [("short", [k for k in 0u32..132])] }] }.settled(short, body)
+    assert tee.sleeves[0].end.len() >= 24 && tee.sleeves[0].end.len() < 48 && tee.off(short, body).len() == 0
+    assert tee.off(by(short, math.Vec3.Y.scale(0.3)), body).len() == 1
+}

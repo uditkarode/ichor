@@ -48,7 +48,7 @@ import type { Spares, SpawnDef } from "./spawn.js"
 import { builtAs, EYES_LOW, EYES_LYING, EYES_SITTING } from "./figures.js"
 import { gestureNames, isGesture, isStance, mostOf, secondsOf, showStance, STANCES, stanceNames } from "./stances.js"
 import type { StanceState } from "./stances.js"
-import { canWear, needWithout, putOn } from "./clothes.js"
+import { canWear, needWithout, piecesOff, putOn } from "./clothes.js"
 import type { Clothes, Wardrobe } from "./clothes.js"
 import { MENUS } from "./menu.js"
 import type { Menu } from "./menu.js"
@@ -658,6 +658,7 @@ export class World {
       push: (o, speed: V3) => w.push(me(o), speed),
       grip: (o, name: string, how: GripDef) => { grip(w, me(o), name, how) },
       release: (o, name?: string) => release(w, me(o).name, name),
+      pieces_off: (o, who) => { const p = w.meant(who); if (!p || "home" in p) throw new Refusal(`${me(o).name}.pieces_off wants someone who can wear it`, { example: `${me(o).name}.pieces_off(self)` }); return piecesOff(w, me(o), p) },
     }))
   }
   private makePeople(): object {

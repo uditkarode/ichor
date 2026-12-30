@@ -184,8 +184,21 @@ export function putOn(w: World, p: PersonState, list: readonly WearDef[]): void 
   }), figure))
   const had = (p.clothes?.worn ?? []).flatMap(x => x.thing ?? []), has = next.flatMap(x => x.thing ?? [])
   p.clothes = { worn: next, told: true }
+  for (const x of next) if (x.as_it_is && !had.includes(x.thing!)) {
+    const off = piecesOff(w, w.thing(x.thing!)!, p)
+    if (off?.length) throw new Refusal(`${x.thing} is not on ${p.name} yet: ${off.map(o => `${o.piece} is ${o.cm} cm away`).join(", ")}`, { example: `if (${x.thing}.pieces_off(self)?.length === 0) self.wear([...self.wears, { garment: "${x.garment}", thing: "${x.thing}", as_it_is: true }])` })
+  }
   for (const name of has) if (!had.includes(name)) { loosen(w, name); w.dressIn(p, w.thing(name)!) }
   for (const name of had) if (!has.includes(name)) w.comeOff(p, w.thing(name)!)
+}
+
+/** The pieces of a garment that is a thing which are not where they belong on someone, with the centimeters that are left. */
+export function piecesOff(w: World, t: ThingState, p: PersonState): { piece: string; cm: number }[] | null {
+  const model = w.kindOf(t).model
+  if (!isGarment(model)) throw new Refusal(`${t.name} is no garment, so nobody can have it on`, { example: 'model: { garment: "jacket", figure: "ben" }' })
+  const figure = figureOf(w.files, p.kind)
+  if (model.figure !== figure) throw new Refusal(`${t.name} is cut for ${model.figure}, and ${p.name} has the figure ${figure}`, { at: `kinds/${t.kind}.ts`, example: `model: { garment: "${model.garment}", figure: "${figure}" }` })
+  return host.piecesOff(t.slot, p === w.s.player ? 1 : p.slot + 2)
 }
 
 const WARDROBE = `export default character({

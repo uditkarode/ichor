@@ -170,20 +170,20 @@ test "a garment lies on its back with its neck to the front of the thing, or han
     let pieces: Vec<GarmentPiece> = [GarmentPiece { name: "back", points: [(0, math.Vec2.ZERO), (1, math.Vec2.Y)] }]
     let places: Vec<GarmentPlace> = [GarmentPlace { name: "neck", points: [1] }, GarmentPlace { name: "chest", points: [2] }]
     let hung = Cloth.new(0, weave, math.Vec3.X, math.Quat.IDENTITY)
-    c.sew(4, math.Vec3.X, points, [0, 1, 2], pieces.clone(), places.clone())
+    c.sew(4, math.Vec3.X, points, [0, 1, 2], pieces.clone(), places.clone(), [])
     assert c.sheet == 4 && c.color == math.Vec3.X && c.count() == 3
     let lies = c.begins()
     assert lies[0].distance(math.Vec3.new(1.0, 0.0, 0.3)) < 1.0e-5 && lies[1].distance(math.Vec3.new(1.0, 0.0, -0.3)) < 1.0e-5 && lies[2].distance(math.Vec3.new(1.0, 0.2, -0.1)) < 1.0e-5
     let grip = ClothGrip { id: 1, cloth: 0 }
-    assert c.taken(ClothGrip { place: "neck", ..grip }) == ([1u32], 0.0f32) && c.taken(ClothGrip { place: "hood", ..grip }).0 == []
-    let near = c.taken(ClothGrip { near: [1.0, 0.25, -0.1], ..grip })
+    assert c.taken(ClothGrip { place: "neck", ..grip.clone() }) == ([1u32], 0.0f32) && c.taken(ClothGrip { place: "hood", ..grip.clone() }).0 == []
+    let near = c.taken(ClothGrip { near: [1.0, 0.25, -0.1], ..grip.clone() })
     assert near.0 == [2u32] && (near.1 - 0.05).abs() < 1.0e-5
     c.now = c.begins()
     assert c.drawn_out(0, 1) is .Some(whole) && (whole.share - 1.0).abs() < 1.0e-5
     c.now[1] = math.Vec3.new(1.0, 0.0, -9.0)
     assert c.drawn_out(0, 1) is .Some(torn) && torn.point == 1 && c.fault(torn, 3).contains("the wool of coat flies apart: in frame 3 its point [0.0, 1.0] of its back is at")
     hung.weave.upright = true
-    hung.sew(4, math.Vec3.X, points, [0, 1, 2], pieces, places)
+    hung.sew(4, math.Vec3.X, points, [0, 1, 2], pieces, places, [])
     assert hung.begins()[1].distance(math.Vec3.new(1.0, 0.6, 0.1)) < 1.0e-5 && hung.begins()[2].distance(math.Vec3.new(1.0, 0.4, -0.1)) < 1.0e-5
 }
 
@@ -193,7 +193,7 @@ test "a cloth that was held hangs at the same hands again, however it lies where
     let points = [math.Vec3.new(-0.2, 1.4, 0.0), math.Vec3.new(0.2, 1.4, 0.0), math.Vec3.new(0.0, 0.8, 0.0)]
     for upright in [false, true] {
         let c = Cloth.new(0, Weave { upright, ..weave.clone() }, math.Vec3.new(3.0, 0.0, 1.0), math.Quat.from_rotation_y(2.0))
-        c.sew(4, math.Vec3.X, points, [0, 1, 2], [], [])
+        c.sew(4, math.Vec3.X, points, [0, 1, 2], [], [], [])
         // One hand has a shoulder, and the rest is below it.
         c.hang_at([([1u32], math.Vec3.new(0.0, 1.5, 0.0))])
         assert c.point(1).distance(math.Vec3.new(0.0, 1.5, 0.0)) < 1.0e-5 && (c.point(2).y - 0.9).abs() < 1.0e-5

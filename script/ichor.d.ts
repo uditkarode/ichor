@@ -704,6 +704,13 @@ declare module "ichor" {
     release(name?: string): void
     /** For a cloth: its grips by their names. One that the cloth was pulled out of is gone from them. */
     readonly grips: Grips
+    /**
+     * For a garment that is a thing: what of it is not where it belongs on someone, with the centimeters that are left. It is on when nothing is: what holds it
+     * lies at its place, and hands and feet are out of its sleeves and legs, or up to 8 cm inside. `null` while there is no picture that moves cloth, as in ichor try.
+     * @example
+     * if (coat.pieces_off(self)?.length === 0) self.wear([...self.wears, { garment: "jacket", thing: "coat", as_it_is: true }])
+     */
+    pieces_off(who: Character | Player): readonly { readonly piece: string; readonly cm: number }[] | null
     /** For a cloth: how much of each of its fastenings is closed now, from 0 to 1. */
     readonly closed: Readonly<Record<string, number>>
     /** Whether it lies still, for a cloth and for loose things. Where a cloth is, `at` tells: its middle as it lies now. */

@@ -167,6 +167,8 @@ pub struct Stage {
     /// Whether there is a picture that moves the cloth, and what became of each grip in it.
     pub cloth_measured: bool = false
     pub cloth_grasps: Vec<Grasp> = []
+    /// How those stand who can put on a garment that is a thing, when the cloth was where `Cloth.now` has it. They have the numbers of `host.hold`.
+    pub postures: Vec<(u64, ichor.cloth.Posture)> = []
     /// The parts of the scene that each lamp of an effect is made of, with their places in it.
     pub glows: Vec<Vec<(u64, math.Transform)>> = []
     /// The seconds that the clips of each thing's model played, and the parts of the scene that move in one.
@@ -709,6 +711,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             mark([])
         }
         "dress" | "grips" | "slips" | "holds" | "shut" | "cloths" | "cloth_ray" => mark(st.answer_cloth(m, what, text, n) ?? [])
+        "pieces_off" => .Text { text: st.pieces_off(n[0].to_u64(), n[1].to_u64()) }
         "effects" => {
             st.tell_effects(text)
             mark([])

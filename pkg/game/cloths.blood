@@ -64,6 +64,8 @@ pub struct Cloth {
     pub pieces: Vec<GarmentPiece> = []
     pub places: Vec<GarmentPlace> = []
     pub laid_out: Vec<math.Vec3> = []
+    /// What tells whether a garment is on someone.
+    pub fit: ichor.cloth.Fit = ichor.cloth.Fit {}
     /// Whether someone wears it or is getting into it, so that it moves with their clothes.
     pub worn: bool = false
 }
@@ -489,8 +491,29 @@ fn Stage.answer_cloth(mut st: Stage, m: ichor.motion.Motion, what: str, text: st
     }
 }
 
+/// The pieces of a garment that is a thing that are not where they belong on someone, with the centimeters that are left, as JSON. `null` as long as the picture
+/// has not told where both are.
+fn Stage.pieces_off(st: Stage, thing: u64, who: u64) -> str {
+    let (.Some(i), .Some(p)) = (st.cloth_of(thing), st.postures.find_index(|x| x.0 == who)) else { return "null" }
+    let c: view Cloth = st.cloths[i]
+    if c.now.len() == 0 { return "null" }
+    let j = std.json.Writer.new()
+    j.begin_array()
+    for (piece, off) in c.fit.off(c.now, st.postures[p].1) {
+        j.begin_object()
+        j.field_str("piece", piece)
+        j.field_f64("cm", std.f64.round(off.to_f64() * 1000.0) / 10.0)
+        j.end_object()
+    }
+    j.end_array()
+    j.finish()
+}
+
 /// Lays the cloth of a thing down where that was put.
 fn Stage.lay(mut st: Stage, thing: u64, at: math.Vec3, turn: math.Quat) { if st.cloth_of(thing) is .Some(i) { st.cloths[i].lay(at, turn) } }
+
+/// Its fastenings are to be as at first.
+priv fn Cloth.fasten_as_made(mut c: Cloth) { for k in 0..c.rows.len() { c.closed[k] = c.rows[k].closed } }
 
 /// All cloth is as the place put it, and nothing holds it.
 fn Stage.lay_all(mut st: Stage) {
@@ -501,7 +524,7 @@ fn Stage.lay_all(mut st: Stage) {
         let (at, turn) = c.home
         c.fabric = c.weave.fabric.clone()
         c.color = c.weave.color
-        c.closed = if c.rows.len() > 0 { [r.closed for r in c.rows] } else { std.Vec.filled(c.weave.fastens.len(), 0.0f32) }
+        c.fasten_as_made()
         c.lay(at, turn)
     }
 }

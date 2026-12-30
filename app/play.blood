@@ -60,6 +60,8 @@ pub struct Play {
     /// The cloth of the place, and what holds it.
     draped: Vec<HeardCloth> = []
     clasped: Vec<Clasped> = []
+    /// How those stood in the last frames who can put on a garment that is a thing, with the oldest first.
+    stood: Vec<Vec<(u64, ichor.cloth.Posture)>> = []
     /// Those who aim with something.
     aims: Vec<ichor.game.Aimer> = []
     /// The screens to draw, when they changed.

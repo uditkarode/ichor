@@ -238,10 +238,9 @@ fn Made.placed(m: Made, g: Garment, l: Layout, s: Stand, field: Field) -> Vec<ma
                 flat = w.place(g.patches[i - g.panels.len()].piece, flat)
             }
             let q = p.lies(flat)
-            let high = q.y + l.high[on]
-            let long = l.rings.whole(limb, high)
+            let (high, turn, long) = l.place(on, limb, q)
             let gap = GAP + LAYER * ranks[i].to_f32() + g.over_itself(i.to_u32(), m.cuts[i].flat[k])
-            let (place, way) = if collar is .Some(c) { c.place(q, gap) } else { s.place(limb, raised(limb, high, s, hems), l.turn[on] + (q.x - l.line[on]) / long, long, gap) }
+            let (place, way) = if collar is .Some(c) { c.place(q, gap) } else { s.place(limb, raised(limb, high, s, hems), turn, long, gap) }
             sum[at] = sum[at].add(place)
             out[at] = out[at].add(way)
             count[at] += 1.0
@@ -293,6 +292,39 @@ priv fn rods(sheet: ichor.cloth.Sheet, stiff: f32) -> Vec<Rod> {
     out
 }
 
+/// The two places of a button, or beside each other on a zip. They are at most `far` apart when it is `shut`, and else at least, in meters.
+@derive(Copy) struct Pair { a: ichor.cloth.Spot, b: ichor.cloth.Spot, far: f32, shut: bool }
+
+/// The places that fastenings of a garment hold together, or that hang as far apart as the opening between them is wide. The button of a pocket has none.
+fn Made.held_pairs(m: Made, g: Garment, l: Layout, s: Stand) -> Vec<Pair> {
+    // The limb that a place is on, how high and at which turn it is there, and how long the way around is.
+    let there: fn(Made, Garment, Layout, ichor.cloth.Spot) -> (Limb, f32, f32, f32) = { m, g, l, spot =>
+        let i = m.cuts.find_index(|c| spot.triangle >= c.first && (spot.triangle - c.first).to_u64() < c.corners.len()) ?? 0
+        let c = [m.cuts[i].flat[k.to_u64()] for k in m.cuts[i].corners[(spot.triangle - m.cuts[i].first).to_u64()]]
+        let flat = c[0].scale(1.0 - spot.second - spot.third).add(c[1].scale(spot.second)).add(c[2].scale(spot.third))
+        // Where a patch is sewn on, the piece below says where it is.
+        let (on, at) = if i < g.panels.len() { (i, flat) } else { let p = g.patches[i - g.panels.len()]; (p.sewn[0].on.to_u64(), p.sewn[0].place(p.piece, flat)) }
+        let limb = g.panels[on].limb()
+        let (high, turn, long) = l.place(on, limb, g.panels[on].lies(at))
+        (limb, high, turn, long)
+    }
+    let wide: fn(Layout, Stand, (Limb, f32, f32, f32), (Limb, f32, f32, f32)) -> f32 = { l, s, a, b =>
+        if (a.2 - b.2).abs() < 0.5 { return 0.0 }
+        let (limb, high, _, long) = a
+        let (apart, opposite) = l.open_at(limb, high)
+        // Straight from one side to the other, since the way around the body is longer.
+        let side: fn(Stand, Limb, f32, f32, f32) -> math.Vec3 = { s, limb, high, turn, long => s.place(limb, high, turn, long, GAP).0 }
+        side(s, limb, high, opposite + 0.5 - apart / long * 0.5, long).distance(side(s, limb, high, opposite + 0.5 + apart / long * 0.5, long))
+    }
+    let out: Vec<Pair> = []
+    for f in m.sheet.fastenings { if f.other is .None { for k in 0..f.pairs.len() {
+        let (a, b) = f.pairs[k]
+        let shut = k < closed_of(f.pairs.len(), f.closed)
+        out.push(Pair { a, b, far: if shut { f.gap } else { wide(l, s, there(m, g, l, a), there(m, g, l, b)) }, shut })
+    } } }
+    out
+}
+
 /// What keeps a point on its side of the piece that it lies on or beneath.
 struct Cover { point: u32, on: [u32; 3], shares: math.Vec3, high: f32 }
 
@@ -303,6 +335,8 @@ struct Cover { point: u32, on: [u32; 3], shares: math.Vec3, high: f32 }
     pub most: f32
     /// How deep the deepest point is in the skin, in meters.
     pub deep: f32
+    /// How far the skin stands out at least where it goes through the cloth, in meters.
+    pub out: f32 = 0.0
     /// How far the most restless piece still went in the last ten steps on average, and how far the fastest point did, in meters.
     pub moves: f32 = 0.0
     pub fastest: f32 = 0.0
@@ -358,7 +392,8 @@ priv const STRAYS: f32 = 0.5
 
 /// How a garment lies in the end: how far each of its pieces still moved in the last `LOOKS_AGAIN` of so many steps, whether they all came to rest, and whether
 /// it was given up because its cloth lay in a heap or flew off.
-struct Put { points: Vec<math.Vec3>, lies: Drawn, steps: u64, moves: Vec<f32>, rests: bool, lost: bool = false }
+/// `pierced` is the piece that the skin stands out farthest through, if it does that at all, and how high that is.
+struct Put { points: Vec<math.Vec3>, lies: Drawn, steps: u64, moves: Vec<f32>, rests: bool, lost: bool = false, pierced: Option<(u32, f32)> = .None }
 
 /// How far the points of each piece are from where they were on average, in meters.
 priv fn moved(cuts: [Cut], points: [math.Vec3], last: [math.Vec3]) -> Vec<f32> {
@@ -370,6 +405,12 @@ fn Put.restless(p: Put, g: Garment) -> Fault {
     let worst: u64 = 0
     for i in 1..p.moves.len() { if !(p.moves[i] <= p.moves[worst]) { worst = i } }
     Fault { at: place_of(g, worst.to_u32()), why: "it does not come to rest on this body: after ${p.steps} steps it still moves ${std.f32.round(p.moves[worst] * 10000.0) / 10.0} mm in $LOOKS_AGAIN of them", right: "pieces that are as long and wide as the body they go around. ichor check clothes compares them with made_for and ease" }
+}
+
+/// What is wrong with a garment that the body stands out through.
+fn Put.stands_out(p: Put, g: Garment) -> Fault {
+    let (piece, high) = p.pierced ?? (0, 0.0)
+    Fault { at: place_of(g, piece), why: "the body goes through it ${std.f32.round(high * 100.0) / 100.0} m above the floor, and stands at least ${std.f32.round(p.lies.out * 1000.0).to_u64()} mm out there", right: "a body without anything thin that stands out from its skin there, or a wider piece" }
 }
 
 /// Friction of cloth on skin: the push along it over that onto it when cloth slips.
@@ -464,14 +505,11 @@ priv fn Field.lift(f: Field, sheet: ichor.cloth.Sheet, mut points: Vec<math.Vec3
 /// Draws a sheet together from where its points are, outside of the skin. What is `held` stays as high as it is, and
 /// each point as far from the skin as `off_skin` says. `sided` are points around one leg, each with the way from the middle to it. `cuts` are the pieces of the
 /// sheet, and `layers` keeps them apart.
-fn draw_on(sheet: ichor.cloth.Sheet, cuts: [Cut], move layers: Layers, steps: Steps, move points: Vec<math.Vec3>, covers: [Cover], held: [u32], sided: [(u32, f32)], off_skin: [f32], field: Field, s: Stand, tucked: Option<TakenIn>) -> Put {
+fn draw_on(sheet: ichor.cloth.Sheet, cuts: [Cut], move layers: Layers, steps: Steps, move points: Vec<math.Vec3>, covers: [Cover], held: [u32], sided: [(u32, f32)], off_skin: [f32], field: Field, skin: Hide, s: Stand, tucked: Option<TakenIn>, closed: [Pair]) -> Put {
     let rods = rods(sheet, steps.stiff)
     let sides = rods.fold(0u64) { n, r => if r.side == pair_key(std.num.min(r.a, r.b), std.num.max(r.a, r.b)) { n + 1 } else { n } }
     let cut = rods.clone()
     let before = points.clone()
-    // Buttons and zips that are closed, and how far apart their two places are then.
-    let closed: Vec<(ichor.cloth.Spot, ichor.cloth.Spot, f32)> = []
-    for f in sheet.fastenings { if f.other is .None { for k in 0..closed_of(f.pairs.len(), f.closed) { closed.push((f.pairs[k].0, f.pairs[k].1, f.gap)) } } }
     let levels = [(i.to_u64(), points[i.to_u64()].y) for i in held]
     let (low, high) = field.box()
     for p in points { low = low.min(p); high = high.max(p) }
@@ -480,10 +518,12 @@ fn draw_on(sheet: ichor.cloth.Sheet, cuts: [Cut], move layers: Layers, steps: St
     let seen = points.clone()
     // The step from which on there is little weight.
     let light_from = steps.most - steps.last
+    let outside = layers.sides_out(points, field)
     let step: u64 = 0
     while step < light_from + steps.last {
         let fall: f32 = if step < steps.light { 0.0 } else if step >= light_from { FALL * LITTLE } else { FALL }
         if step % LOOKS_AGAIN == 0 {
+            let _ = skin.raise(sheet, outside, field, mut points, mut before)
             let moves = moved(cuts, points, seen)
             let rest = moves.all(|m| m < RESTS)
             if rest && step >= light_from + 2 * LOOKS_AGAIN { break }
@@ -526,12 +566,12 @@ fn draw_on(sheet: ichor.cloth.Sheet, cuts: [Cut], move layers: Layers, steps: St
             }
             layers.push(mut points, mut before)
             for f in closed {
-                let (p, q) = (spot_at(sheet, points, f.0), spot_at(sheet, points, f.1))
+                let (p, q) = (spot_at(sheet, points, f.a), spot_at(sheet, points, f.b))
                 let way = q.sub(p)
                 let long = way.length()
-                if long <= f.2 { continue }
-                let by = way.scale((long - f.2) / long * 0.25)
-                for (s, own) in [(f.0, by), (f.1, by.scale(-1.0))] {
+                if (long > f.far) != f.shut || long < 1.0e-6 { continue }
+                let by = way.scale((long - f.far) / long * 0.25)
+                for (s, own) in [(f.a, by), (f.b, by.scale(-1.0))] {
                     let shares: [f32; 3] = [1.0 - s.second - s.third, s.second, s.third]
                     let all = shares[0] * shares[0] + shares[1] * shares[1] + shares[2] * shares[2]
                     for k in 0..3u64 { let p = sheet.triangles[s.triangle.to_u64()].points[k].to_u64(); points[p] = points[p].add(own.scale(shares[k] / all)) }
@@ -557,13 +597,16 @@ fn draw_on(sheet: ichor.cloth.Sheet, cuts: [Cut], move layers: Layers, steps: St
         }
     }
     for _ in 0..AT_LAST {
+        let _ = skin.raise(sheet, outside, field, mut points, mut before)
         field.lift(sheet, mut points, off_skin)
         layers.zip(mut points, mut before)
     }
     let (lies, moves) = (lying(cut[0..sides], points, field), moved(cuts, points, seen))
+    let pierced: Option<(u32, f32)> = .None
+    for x in skin.through(sheet, points, outside) { if x.far > lies.out { lies.out = x.far; for i in 0..cuts.len() { if x.triangle >= cuts[i].first && (x.triangle - cuts[i].first).to_u64() < cuts[i].corners.len() { pierced = .Some((i.to_u32(), points[sheet.triangles[x.triangle.to_u64()].points[0].to_u64()].y - s.low)) } } } }
     lies.moves = moves.fold(0.0f32) { s, m => std.f32.max(s, m) }
     for i in 0..points.len() { lies.fastest = std.f32.max(lies.fastest, points[i].distance(seen[i])) }
-    Put { points: move points, lies, steps: step, rests: moves.all(|m| m < RESTLESS), moves }
+    Put { points: move points, lies, steps: step, rests: moves.all(|m| m < RESTLESS), moves, pierced }
 }
 
 /// The height on this body for one of the pieces, see `Stand.hems`.
@@ -684,6 +727,8 @@ priv fn Garment.over(g: Garment, l: Layout, i: u32, o: u32, at: math.Vec2) -> ma
     let q = a.lies(at)
     let high = q.y + l.high[i.to_u64()]
     let turn = l.turn[i.to_u64()] - l.turn[o.to_u64()]
-    let x = q.x - l.line[i.to_u64()] + (turn - std.f32.round(turn)) * l.rings.whole(b.limb(), high) + l.line[o.to_u64()]
+    // Where they are on two sides of an opening, that is between them.
+    let between = std.f32.round(turn) * l.open_at(b.limb(), high).0
+    let x = q.x - l.line[i.to_u64()] + (turn - std.f32.round(turn)) * l.rings.whole(b.limb(), high) - between + l.line[o.to_u64()]
     b.lying_at(math.Vec2.new(x, high - l.high[o.to_u64()]))
 }

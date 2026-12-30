@@ -144,9 +144,9 @@ priv fn add_body(mut c: ichor.cloth.Cloth, w: Wearer) -> u32 {
     c.solids.len().to_u32() - 1
 }
 
-/// A garment as it was made for a figure: its sheet, its drawn meshes, its number in `Closet.worn` when it is worn, where its points are on its pieces, and the places
-/// that grips hold it at.
-priv struct Sewn { file: str, sheet: ichor.cloth.Sheet, details: ichor.clothes.Details, worn: Option<u64> = .None, pieces: Vec<ichor.game.GarmentPiece>, places: Vec<ichor.game.GarmentPlace> }
+/// A garment as it was made for a figure: its sheet, its drawn meshes, its number in `Closet.worn` when it is worn, where its points are on its pieces, the places
+/// that grips hold it at, and what tells whether it is on.
+priv struct Sewn { file: str, sheet: ichor.cloth.Sheet, details: ichor.clothes.Details, worn: Option<u64> = .None, pieces: Vec<ichor.game.GarmentPiece>, places: Vec<ichor.game.GarmentPlace>, fit: ichor.cloth.Fit }
 
 /// The wear of a garment, which takes seconds to find, so that it is kept beside the drapes.
 priv fn Drapes.wear_of(d: Drapes, g: ichor.clothes.Garment) -> ichor.clothes.Wear needs { std.tasks.Tasks, std.sys.Fs } fails { std.sys.IoError } {
@@ -193,7 +193,7 @@ priv fn Closet.cut(mut c: Closet, mut s: ichor.scene.Scene, mut made: Vec<Cut>, 
             pieces.push(ichor.game.GarmentPiece { name: d.garments[n].panels[i].name.clone(), points: [(d.cuts[n][i].points[k], d.cuts[n][i].flat[k].sub(low).div(size)) for k in 0..d.cuts[n][i].flat.len()] })
         }
         let places: Vec<ichor.game.GarmentPlace> = [ichor.game.GarmentPlace { name: h.name.clone(), points: d.held(n, h.name) ?? [] } for h in d.garments[n].grips]
-        made[k].sewn.push(Sewn { file: files[which[n]].clone(), sheet, details: d.garments[n].details(laid, ichor.clothes.DISTANCES[WORN_FINE]), worn, pieces, places })
+        made[k].sewn.push(Sewn { file: files[which[n]].clone(), sheet, details: d.garments[n].details(laid, ichor.clothes.DISTANCES[WORN_FINE]), worn, pieces, places, fit: d.fit(n) })
     }
     k
 }
@@ -227,6 +227,8 @@ fn Closet.hang(mut c: Closet, mut s: ichor.scene.Scene, mut cloths: Vec<ichor.ga
         for x in sheet.triangles { for p in x.points { corners.push(p) } }
         let lies = c.drapes.now(dummy, c.loose[n].file, garment)?
         cloths[at].sew(s.cloth.sheets.len().to_u32(), garment.dye, lies.points[0], move corners, made[k].sewn[of].pieces.clone(), made[k].sewn[of].places.clone(), sheet.rows())
+        let on = try { lies.posture(dummy.skeleton)? } catch { ichor.clothes.Fault { at: place, why, right } => fail Refused { why: "${c.loose[n].name} can't have $place: $why", valid: if right == "" { [] } else { [right.clone()] }, example: "ichor help clothes" } }
+        cloths[at].fit = made[k].sewn[of].fit.settled(lies.points[0], on)
         sheet.points = cloths[at].begins()
         sheet.wearer = 0
         c.loose[n].rack = .Some(c.put_up(mut s, trims, made[k].sewn[of], sheet, c.loose[n].name, garment.dye))
@@ -281,7 +283,7 @@ fn Wearer.dyes(w: Wearer) -> Vec<(u64, math.Vec3)> {
 }
 
 /// How much of each fastening of a garment of someone shall be closed, by its number in the wardrobe. For a thing its pose says that, which `cloths` have.
-priv fn Closet.shall_close(c: Closet, wearer: u64, garment: u64, cloths: [ichor.game.Cloth]) -> Vec<f32> {
+fn Closet.shall_close(c: Closet, wearer: u64, garment: u64, cloths: [ichor.game.Cloth]) -> Vec<f32> {
     let w: view Wearer = c.wearers[wearer]
     if w.things[garment] is .Some(n) { return cloths[c.loose[n].cloth].closed.clone() }
     for x in w.worn { if x.thing is .None && x.garment == w.wardrobe[garment] && x.closed.len() == w.racks[garment].rows.len() { return [v.to_f32() for v in x.closed] } }

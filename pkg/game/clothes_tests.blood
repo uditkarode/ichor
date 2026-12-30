@@ -1,7 +1,7 @@
 /// Tests of what the rules of a game do with clothes. What the cloth does is not a part of them.
 namespace ichor.game
 
-priv const CLOSET: str = "{\"models\":{\"crate\":[0.6,0.5,0.5]},\"figures\":[\"Ann\",\"Bea\"],\"bodies\":[\"Bea\"],\"garments\":{\"jeans\":{\"title\":\"Jeans\",\"order\":10,\"takes_in\":true,\"fabric\":\"denim\"},\"tee\":{\"title\":\"T-shirt\",\"order\":20,\"fabric\":\"jersey\"},\"jacket\":{\"title\":\"Jacket\",\"order\":40,\"fabric\":\"wool\",\"size\":[0.6,0.8],\"grips\":[\"collar\",\"hem\"]},\"torn\":{\"why\":\"it has no order\"}}}"
+priv const CLOSET: str = "{\"models\":{\"crate\":[0.6,0.5,0.5]},\"figures\":[\"Ann\",\"Bea\"],\"bodies\":[\"Bea\"],\"garments\":{\"jeans\":{\"title\":\"Jeans\",\"order\":10,\"takes_in\":true,\"fabric\":\"denim\"},\"tee\":{\"title\":\"T-shirt\",\"order\":20,\"fabric\":\"jersey\"},\"jacket\":{\"title\":\"Jacket\",\"order\":40,\"fabric\":\"wool\",\"size\":[0.6,0.8],\"grips\":[\"collar\",\"hem\"],\"fastenings\":{\"chest\":{\"kind\":\"button\",\"closed\":1},\"front\":{\"kind\":\"zip\",\"closed\":0.5}}},\"torn\":{\"why\":\"it has no order\"}}}"
 priv const BEA: str = "import { character } from \"ichor\"\nexport default character({\n  figure: \"Bea\",\n  wear: [{ garment: \"tee\", dye: \"#aa3333\" }, \"jeans\"],\n  wardrobe: [[\"jeans\", \"tee\", \"jacket\"]],\n  sight: false,\n  events: { go_out({ self }) { self.wear([...self.wears, \"jacket\"]) } },\n})\n"
 priv const WARDROBE_HALL: str = "import { place, put } from \"ichor\"\nexport default place({ things: { bea: put(\"bea\", { at: [0, 0, -2] }) }, start: { at: [0, 0, 1] } })\n"
 priv fn clothes_test(what: str) -> str { "import { test } from \"ichor\"\nexport default test({\n  place: \"hall\",\n  play({ bot, world, player, expect }) {\n    const bea = world.thing(\"bea\")\n    const has = (names: string): boolean => bea.wears.map(w => w.garment).join(\" \") === names\n    void [bot, player, expect, has]\n    $what\n  },\n})\n" }
@@ -127,4 +127,40 @@ test "a garment that is a thing says for whom it is cut, and is held at the plac
         assert with_coat(hangs("\"collar\""), "expect(Object.keys(coat.grips).join() === \"collar\", \"it hangs\"); coat.release(\"collar\"); expect(!coat.grips[\"collar\"], \"let go\")")?.contains("\"ok\":true,\"passed\":1")
         assert with_coat(hangs("\"hood\" as never"), "bot.wait(0.1)")?.contains("\"valid\":[\"collar\",\"hem\"]")
     }
+}
+
+test "buttons and zips of a garment open and close by the names in its file, worn or not" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let undone = COAT.replace("  on: {", "  state: { chest: true, front: 0.5 },\n  pose: ({ self }) => ({ fastened: { chest: self.chest, front: self.front } }),\n  on: {")
+        let all = "const reads = (): string => coat.closed[\"chest\"] + \" \" + coat.closed[\"front\"]; bot.wait(0.1); expect(reads() === \"1 0.5\", \"as in its file, and not \" + reads()); "
+        assert with_coat(COAT, all)?.contains("\"ok\":true,\"passed\":1")
+        assert with_coat(undone, "$all coat.chest = false; coat.front = 0.75; bot.wait(0.1); expect(reads() === \"0 0.75\", \"open, and not \" + reads())")?.contains("\"ok\":true,\"passed\":1")
+        assert with_coat(undone.replace("chest: self.chest", "chest: self.front"), "bot.wait(0.1)")?.contains("chest of jacket is a button, which is open or closed, and never 0.5 of it")
+        let typo = with_coat(undone.replace("chest: self.chest", "cheast: self.chest"), "bot.wait(0.1)")?
+        assert typo.contains("cheast") && typo.contains("\"valid\":[\"chest\"")
+        // For what someone wears the outfit says it, and it is none of another kind.
+        let open_ = dressed(BEA, "bea.wear([\"jeans\", \"tee\", { garment: \"jacket\", fastened: { front: false } }]); expect(bea.wears[2]!.fastened?.[\"front\"] === false, \"open\"); bot.wait(0.1)", WARDROBE_GAME)?
+        assert open_.contains("\"ok\":true,\"passed\":1")
+        assert dressed(BEA, "bea.wear([\"jeans\", { garment: \"tee\", fastened: { front: false } }])", WARDROBE_GAME)?.contains("fastening of tee")
+        assert with_coat(COAT, "bea.wear([{ garment: \"jacket\", thing: \"coat\", fastened: { chest: false } }])")?.contains("coat is a thing, whose pose says what of it is closed")
+    }
+}
+
+test "without a picture nobody knows what of a garment is not on, and only who it is cut for is asked" {
+    provide { std.sys.Host, ichor.script.Js } {
+        assert with_coat(COAT, "expect(coat.pieces_off(bea) === null, \"not known\"); bea.wear([{ garment: \"jacket\", thing: \"coat\", as_it_is: true }]); expect(has(\"jacket\"), \"on\")")?.contains("\"ok\":true,\"passed\":1")
+        assert with_coat(COAT, "coat.pieces_off(player)")?.contains("coat is cut for Bea")
+        assert with_coat("import { kind } from \"ichor\"\nexport default kind({ model: { cloth: [1, 1], fabric: \"silk\" } })\n", "coat.pieces_off(bea)")?.contains("is no garment")
+    }
+}
+
+test "a garment that a hand is not through is told with what is left of it" {
+    let coat = Cloth.new(7, Weave { name: "coat", size: math.Vec2.ONE, upright: false, fabric: "wool", color: math.Vec3.ONE, garment: "jacket", figure: "Bea" }, math.Vec3.ZERO, math.Quat.IDENTITY)
+    coat.fit = ichor.cloth.Fit { seats: [ichor.cloth.Seat { piece: "collar", bone: 0, points: [0, 1], at: math.Vec3.Y }] }
+    let st = Stage { cloths: [coat], postures: [(3, ichor.cloth.Posture { bones: [math.Transform.from_translation(math.Vec3.X)], limbs: [] })] }
+    assert st.pieces_off(7, 3) == "null"
+    st.cloths[0].now = [math.Vec3.new(0.9, 1.0, 0.0), math.Vec3.new(1.1, 1.0, 0.0)]
+    assert st.pieces_off(7, 3) == "[]" && st.pieces_off(7, 2) == "null"
+    st.cloths[0].now = [math.Vec3.new(0.9, 0.8, 0.0), math.Vec3.new(1.1, 0.8, 0.0)]
+    assert st.pieces_off(7, 3) == "[{\"piece\":\"collar\",\"cm\":20.0}]"
 }

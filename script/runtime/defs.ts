@@ -42,7 +42,7 @@ export interface KindDef extends ThingFacts {
   events?: Record<string, Rule>
 }
 /** A garment by its name, or with what is different about it on this person. */
-export type WearDef = string | { garment: string; dye?: string; tucked?: boolean; thing?: string; as_it_is?: boolean }
+export type WearDef = string | { garment: string; dye?: string; tucked?: boolean; fastened?: Readonly<Record<string, number | boolean>>; thing?: string; as_it_is?: boolean }
 /** Clothes that go together, and all that someone comes to have on. `any` stands for each choice of some of its garments. */
 export type OutfitDef = readonly (string | { garment: string; tucked?: boolean } | { kind: string })[]
 export type WardrobeDef = readonly (OutfitDef | { any: OutfitDef })[]

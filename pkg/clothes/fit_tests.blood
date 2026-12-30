@@ -271,6 +271,57 @@ test "garments are drawn together on bodies of every build without going through
     }
 }
 
+/// The same body with a lapel on the right of its chest, as the scan of someone in a coat has it: 7 mm thick, 6 cm high, and turned aside so far that there is room
+/// for cloth behind it.
+priv fn with_lapel(b: Body) -> Body {
+    let out = b.clone()
+    let (root, tip) = (math.Vec3.new(-0.05, 1.22, 0.06), math.Vec3.new(-0.09, 1.22, 0.13))
+    let first = out.points.len().to_u32()
+    for side in [0.0f32, 0.006] { for i in 0..9u32 { for k in 0..7u32 { out.points.push(root.lerp(tip, i.to_f32() / 8.0).add(math.Vec3.new(-side, k.to_f32() * 0.01, -side * 0.5))) } } }
+    let at: fn(u32, u32, u32, u32) -> u32 = { first, side, i, k => first + (side * 9 + i) * 7 + k }
+    let both: fn(mut Vec<[u32; 3]>, u32, u32, u32, u32) = { mut to, a, b, c, d => to.push([a, b, c]); to.push([a, c, d]) }
+    for i in 0..8u32 { for k in 0..6u32 {
+        both(mut out.triangles, at(first, 0, i, k), at(first, 0, i, k + 1), at(first, 0, i + 1, k + 1), at(first, 0, i + 1, k))
+        both(mut out.triangles, at(first, 1, i, k), at(first, 1, i + 1, k), at(first, 1, i + 1, k + 1), at(first, 1, i, k + 1))
+    } }
+    for i in 0..8u32 {
+        both(mut out.triangles, at(first, 0, i, 0), at(first, 0, i + 1, 0), at(first, 1, i + 1, 0), at(first, 1, i, 0))
+        both(mut out.triangles, at(first, 0, i, 6), at(first, 1, i, 6), at(first, 1, i + 1, 6), at(first, 0, i + 1, 6))
+    }
+    for k in 0..6u32 {
+        both(mut out.triangles, at(first, 0, 0, k), at(first, 1, 0, k), at(first, 1, 0, k + 1), at(first, 0, 0, k + 1))
+        both(mut out.triangles, at(first, 0, 8, k), at(first, 0, 8, k + 1), at(first, 1, 8, k + 1), at(first, 1, 8, k))
+    }
+    out
+}
+
+test "cloth lies over something thin that stands out of a body, and not behind it" {
+    provide { std.sys.Host } {
+        let b = with_lapel(plain_body(1.75, 1.0))
+        let d = match try b.drape([(read_example("plain_shirt")?, false)], SIZE, .None) { .Ok(d) => d, .Err(f) => { std.test.fail_msg("${f.at}: ${f.why}"); return } }
+        let corners: Vec<[u32; 3]> = [t.points for t in d.sheets[0].triangles]
+        let (into, out) = (cuts(d.sheets[0].points, corners, b.points, b.triangles, false), cuts(b.points, b.triangles, d.sheets[0].points, corners, false))
+        if into + out > 0 || d.lies[0].out > 0.0 { std.test.fail_msg("$into sides of cloth go through skin and $out of skin through cloth, which stands ${d.lies[0].out} m out") }
+    }
+}
+
+test "a garment that the body stands out through names its piece and how far that is" {
+    provide { std.sys.Host } {
+        let g = read_example("plain_shirt")?
+        let b = with_lapel(plain_body(1.75, 1.0))
+        // Cloth straight across the chest, which only the lapel goes through.
+        let s = ichor.cloth.Sheet {}
+        for i in 0..11u32 { for k in 0..11u32 { s.points.push(math.Vec3.new(-0.2 + i.to_f32() * 0.02, 1.15 + k.to_f32() * 0.02, 0.11)) } }
+        for i in 0..10u32 { for k in 0..10u32 { let a = i * 11 + k; for t in [[a, a + 11, a + 12], [a, a + 12, a + 1]] { s.triangles.push(ichor.cloth.Triangle { points: t, bolt: [math.Vec2.ZERO, math.Vec2.X, math.Vec2.Y] }) } } }
+        let found = Hide.of(b.points, b.triangles).through(s, s.points, std.Vec.filled(s.triangles.len(), 1.0f32))
+        let far = found.fold(0.0f32) { s, x => std.f32.max(s, x.far) }
+        assert found.len() > 0 && far > 0.004 && far < 0.026
+        assert Hide.of(b.points, b.triangles).through(s, [p.add(math.Vec3.Z.scale(0.03)) for p in s.points], std.Vec.filled(s.triangles.len(), 1.0f32)).len() == 0
+        let f = Put { points: [], lies: Drawn { strain: 0.0, most: 0.0, deep: 0.0, out: 0.0217 }, steps: 300, moves: [], rests: true, pierced: .Some((1, 1.223)) }.stands_out(g)
+        assert f.at.contains(g.panels[1].name) && f.why.contains("22 mm") && f.why.contains("1.22 m")
+    }
+}
+
 /// Puts trousers on a body whose feet point down, and looks how they lie.
 priv fn go_on(jeans: Garment, tall: f32, wide: f32) needs { std.test.Asserts } fails { Fault } {
     let b = plain_body_in(tall, wide, true)
@@ -333,7 +384,7 @@ test "the legs of trousers come back when they got through each other" {
             points[i.to_u64()].x = middle - way * 0.03
             moved += 1
         }
-        let put = m.put(jeans, l, AT_FIRST, move points, field, s, Room { rim: 0.0, around: [] })
+        let put = m.put(jeans, l, AT_FIRST, move points, field, Hide.of(b.points, b.triangles), s, Room { rim: 0.0, around: [] })
         for (i, way) in m.sided(jeans) { let p = put.points[i.to_u64()]; if p.y < crotch && (p.x - middle) * way < -0.004 { through += 1 } }
         if moved < 10 || through > 0 { std.test.fail_msg("$through points are on the side of the other leg, after $moved were put there") }
     }
@@ -505,6 +556,28 @@ test "a zip that is open in part holds its closed part together, and the rest op
         let far = [spot_at(sheet, sheet.points, p.0).distance(spot_at(sheet, sheet.points, p.1)) for p in sheet.fastenings[0].pairs]
         let shut = closed_of(far.len(), 0.5)
         if far[0..shut].any(|x| x > 0.0001) || far[far.len() - 1] < 0.005 { std.test.fail_msg("closed as far as pair $shut, the pairs are $far m apart") }
+    }
+}
+
+test "a zip that starts open hangs open on every body, and the piece behind it stays on its own side" {
+    provide { std.sys.Host } {
+        let g = zipped_skirt(false)?
+        g.fastenings[0].closed = 0.0
+        for (tall, wide) in [(1.72f32, 1.0f32), (1.75, 1.25), (1.6, 0.88)] {
+            let b = plain_body(tall, wide)
+            let own = g.graded(b.measures())?
+            let faults: Vec<Fault> = []
+            let l = own.layout(b.measures(), "the body", mut faults)
+            assert faults.len() == 0
+            // The piece behind goes on from the front, however far that is from the back.
+            let (front, back, behind) = (l.place(0, own.panels[0].limb(), own.panels[0].lies(own.panels[0].along(2, [0.5])[0])), l.place(1, own.panels[1].limb(), own.panels[1].lies(own.panels[1].along(4, [0.5])[0])), l.turn[2])
+            assert near_turn(front.1, back.1).abs() * front.2 > 0.02 && (behind - l.turn[0]).abs() < (behind - l.turn[1]).abs()
+            let d = match try b.drape([(g.clone(), false)], SIZE, .None) { .Ok(d) => d, .Err(f) => { std.test.fail_msg("on $tall $wide: ${f.at}: ${f.why}"); continue } }
+            let sheet = d.sheets[0].clone()
+            let far = [spot_at(sheet, sheet.points, p.0).distance(spot_at(sheet, sheet.points, p.1)) for p in sheet.fastenings[0].pairs]
+            let widest = far.fold(0.0f32) { s, x => std.f32.max(s, x) }
+            if widest < 0.03 || widest > 0.15 || d.lies[0].strain > 0.03 { std.test.fail_msg("on $tall $wide the two sides are $far m apart, strain ${d.lies[0].strain}") }
+        }
     }
 }
 

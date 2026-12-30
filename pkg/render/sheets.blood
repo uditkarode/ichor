@@ -582,6 +582,9 @@ pub fn Sheets.push_on(s: Sheets, solid: u32) -> (math.Vec3, math.Vec3) { s.pushe
 /// Has the card tell where points are from the coming step on, for `points`.
 pub fn Sheets.watch(mut s: Sheets, on: bool) { s.watched = on }
 
+/// How many steps before the coming one `points` tells of.
+pub fn Sheets.frames_late(s: Sheets) -> u64 { s.slots.len() }
+
 /// Where the points of a sheet were a few frames ago, in the order of `Sheet.points`, once `watch` has asked for them.
 pub fn Sheets.points(s: Sheets, sheet: u32) -> Option<Vec<math.Vec3>> needs { ichor.gpu.Gpu } {
     // The next slot to be written is the oldest one, and the card is done with it.
