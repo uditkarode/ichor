@@ -164,8 +164,9 @@ pub struct Fastening { pub name: str, pub kind: str, pub at: Hold, pub to: Optio
 /// Where a garment is worn off: a spot of a piece with its width, height and turn in radians, or all along an edge.
 pub struct Mark { pub what: str, pub at: Hold, pub size: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }, pub turn: f32 = 0.0, pub amount: f32 }
 
-/// How much of the dye is washed out of all of it, and how much more on what stands out, both from 0 to 1.
-@derive(Copy) pub struct Wash { pub fade: f32 = 0.0, pub uneven: f32 = 0.0 }
+/// How much of the dye is washed out of all of it, how much more on what stands out, and how strong the small creases are that washing, folding and sitting
+/// left in it, all from 0 to 1.
+@derive(Copy) pub struct Wash { pub fade: f32 = 0.0, pub uneven: f32 = 0.0, pub creased: f32 = 0.0 }
 
 pub struct Garment {
     /// What its file is called.
@@ -889,7 +890,7 @@ pub fn read_garment(text: str) -> Reading {
     g.digest = NOTHING_DIGESTED
     for b in std.bytes.of_str(text) { g.digest = digested(g.digest, b.to_u64()) }
     r.head(v, mut g)
-    if v.get_view("wash") is .Some(w) { if r.object(w, "wash", ["fade", "uneven"]) { g.wash = Wash { fade: r.number(w, "wash", "fade", 0.0, 1.0, .Some(0.0)).to_f32(), uneven: r.number(w, "wash", "uneven", 0.0, 1.0, .Some(0.0)).to_f32() } } }
+    if v.get_view("wash") is .Some(w) { if r.object(w, "wash", ["fade", "uneven", "creased"]) { g.wash = Wash { fade: r.number(w, "wash", "fade", 0.0, 1.0, .Some(0.0)).to_f32(), uneven: r.number(w, "wash", "uneven", 0.0, 1.0, .Some(0.0)).to_f32(), creased: r.number(w, "wash", "creased", 0.0, 1.0, .Some(0.0)).to_f32() } } }
     g.made_for = r.measures(v, "made_for", 0.01, 4.0, "the measures of the body that the pieces are cut for, in meters, such as {\"waist\": 0.84, \"hips\": 1.00}")
     g.ease = r.measures(v, "ease", -0.5, 2.0, "how many meters wider than the body the garment is, such as {\"waist\": 0.01, \"hips\": 0.06}")
     let known = r.pattern(v, mut g)

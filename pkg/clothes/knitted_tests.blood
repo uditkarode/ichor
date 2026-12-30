@@ -252,3 +252,28 @@ test "cloth stands up once for each stitch of a cover stitch, and not for those 
     let (cover, lock) = (deeper("$rows, \"stitches\": \"cover\""), deeper(rows))
     if cover < 0.35 || lock > 0.08 { std.test.fail_msg("holes lie $cover of a row deeper with a cover stitch, and $lock with a lock stitch") }
 }
+
+test "small creases are spread over the panels as strong as the file says, and none goes over a seam" {
+    provide { std.sys.Host } {
+        assert read_garment(tube(", \"wash\": {\"creased\": 0.25}")).garment.wash.creased == 0.25
+        assert Relief.new(read_garment(tube(", \"wash\": {\"fade\": 0.2}")).garment).ridges.len() == 0
+        let g = load_garment(TEE)?
+        let of: fn(Garment, f32) -> Relief = { g, x => let own = g.clone(); own.wash.creased = x; Relief.new(own) }
+        let (all, half) = (of(g, 1.0), of(g, 0.5))
+        assert all.ridges.len() == half.ridges.len()
+        let (out, area) = (0u64, 0.0f32)
+        for i in 0..all.shapes.len() - 1 { let b = all.shapes[i].border; for k in 0..b.len() { area += cross(b[k], b[(k + 1) % b.len()]) * 0.5 } }
+        // About one on 45 square centimeters, without those that a seam is in the way of.
+        let every = area / all.ridges.len().to_f32()
+        if every < 0.0045 || every > 0.0090 { std.test.fail_msg("there is a crease on every $every square meters") }
+        for k in 0..all.ridges.len() {
+            let c = all.ridges[k]
+            let half_ = math.Vec2.new(std.f32.cos(c.turn), std.f32.sin(c.turn)).scale(c.size.x * 0.5)
+            let border = all.shapes[c.piece.to_u64()].border
+            assert is_inside(border, c.at.sub(half_)) && is_inside(border, c.at.add(half_))
+            assert (half.ridges[k].amount * 2.0 - c.amount).abs() < 1.0e-5 && c.amount.abs() * CREASED * c.size.y < 0.0015
+            if c.amount > 0.0 { out += 1 }
+        }
+        assert out * 10 > all.ridges.len() * 4 && out * 10 < all.ridges.len() * 6
+    }
+}
