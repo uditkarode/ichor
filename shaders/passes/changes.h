@@ -6,9 +6,9 @@
 #define SHADED_LEAST 0.35f
 #define SHADED_MOST 12u
 
-// Puts a box around each part of the thin cloth, and lists those that have moved.
-KERNEL_LINE(watch_cloth) {
-    ClothPart c = F.cloth_parts[px.x];
+// Puts two boxes around each piece of the thin cloth, one as it lies now and one that also holds where it was.
+KERNEL_LINE(measure_cloth) {
+    ClothPiece c = F.cloth_pieces[px.x];
     Instance i = F.instances[c.instance];
     float3 low = float3(1e30f), high = float3(-1e30f), low_before = low, high_before = high;
     float moved = 0.0f;
@@ -33,11 +33,29 @@ KERNEL_LINE(watch_cloth) {
     b.high = packed_float3(high);
     b.moved = moved;
     b.pad = 0u;
-    F.cloth_boxes[px.x] = b;
-    if (moved < 1e-5f) return;
+    F.cloth_piece_boxes[2u * px.x] = b;
     b.low = packed_float3(min(low, low_before));
     b.high = packed_float3(max(high, high_before));
-    F.cloth_moving[atomic_add(F.changes[0].cloth_moves, 1u)] = b;
+    F.cloth_piece_boxes[2u * px.x + 1u] = b;
+}
+
+ClothBox box_of_part(FRAME, ClothPart c, uint which) {
+    ClothBox all = F.cloth_piece_boxes[2u * c.first + which];
+    for (uint i = 1u; i < c.count; i++) {
+        ClothBox b = F.cloth_piece_boxes[2u * (c.first + i) + which];
+        all.low = packed_float3(min(float3(all.low), float3(b.low)));
+        all.high = packed_float3(max(float3(all.high), float3(b.high)));
+        all.moved = max(all.moved, b.moved);
+    }
+    return all;
+}
+// Puts the pieces of each part together, and lists the parts that have moved.
+KERNEL_LINE(watch_cloth) {
+    ClothPart c = F.cloth_parts[px.x];
+    ClothBox b = box_of_part(F, c, 0u);
+    F.cloth_boxes[px.x] = b;
+    if (b.moved < 1e-5f) return;
+    F.cloth_moving[atomic_add(F.changes[0].cloth_moves, 1u)] = box_of_part(F, c, 1u);
 }
 
 uint claim_apart(FRAME, uint lamp, uint most) {

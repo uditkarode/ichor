@@ -133,10 +133,10 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 65] = [
+priv const KERNELS: [str; 66] = [
     "place_copies", "bend_figures", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
-    "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "watch_cloth", "watch_lamps", "build_facets", "clear_words",
+    "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "measure_cloth", "watch_cloth", "watch_lamps", "build_facets", "clear_words",
     "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "cache_trace", "cache_resolve", "find_sun", "shade",
     "find_fog", "keep_fog", "sum_fog", "cover_fog", "light_plumes", "draw_plumes", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings", "clear_sparks", "draw_sparks",
@@ -791,6 +791,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("ClothPart", "cloth_parts", w.cloth_parts)
     b.buffer("ClothBox", "cloth_boxes", w.cloth_boxes)
     b.buffer_from("ClothBox", "cloth_moving", w.cloth_boxes, w.cloth_part_count.to_u64() * CLOTH_BOX_BYTES)
+    b.buffer("ClothPiece", "cloth_pieces", w.cloth_pieces)
+    b.buffer_from("ClothBox", "cloth_piece_boxes", w.cloth_boxes, w.cloth_part_count.to_u64() * 2 * CLOTH_BOX_BYTES)
     b.uint("cloth_part_count", w.cloth_part_count)
     b.buffer("uint", "pairs", s.pairs)
     b.define_uint("PAIR_SIDE_A", PAIR_SIDES[0])
@@ -1953,9 +1955,9 @@ test "thin cloth is watched in each frame when it can move, and only in the firs
             r.apart = true
             for frame in 0..3 {
                 let _ = r.draw(0.016)?
-                let order: Vec<str> = [s.clone() for s in r.steps if s == "watch_cloth" || s == "watch_lamps" || s == "cast_spots" || s == "light_spots"]
+                let order: Vec<str> = [s.clone() for s in r.steps if s == "measure_cloth" || s == "watch_cloth" || s == "watch_lamps" || s == "cast_spots" || s == "light_spots"]
                 if !thin { assert !order.contains("watch_cloth") && !order.contains("cast_spots") }
-                else if frame == 0 || moves { assert order == ["watch_cloth", "watch_lamps", "cast_spots", "light_spots"] }
+                else if frame == 0 || moves { assert order == ["measure_cloth", "watch_cloth", "watch_lamps", "cast_spots", "light_spots"] }
                 else { assert order == ["watch_lamps", "cast_spots", "light_spots"] }
             }
             assert (r.store.lamplight.apart.size == APART_BYTES) == thin
@@ -2279,8 +2281,12 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     if keep_fog { lights.push(task_with("keep_fog", FOG_LAYERS, FOG_CELLS.0, FOG_CELLS.1 * (FOG_CELLS.2 / FOG_LAYERS))) }
     if steady { lamps.push(task("patch_trace", (width + 1) / 2, (height + 1) / 2)) }
     let groups: Vec<Vec<Task>> = []
-    let parts = if r.reset || r.relight { r.world.cloth_part_count } else { r.world.cloth_parts_moving }
-    if parts > 0 { groups.push([task("watch_cloth", parts, 1)]) }
+    let all = r.reset || r.relight
+    let parts = if all { r.world.cloth_part_count } else { r.world.cloth_parts_moving }
+    if parts > 0 {
+        groups.push([task("measure_cloth", if all { r.world.cloth_piece_count } else { r.world.cloth_pieces_moving }, 1)])
+        groups.push([task("watch_cloth", parts, 1)])
+    }
     // The light cache goes by which lamps changed.
     let apart = r.store.lamplight.apart.size >= APART_BYTES
     if r.world.lamps_near > 0 && (!steady || apart || r.reset || r.relight) {
