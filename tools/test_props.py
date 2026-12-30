@@ -176,7 +176,8 @@ class Lists(Case):
             ({"scene": {"strat": [0, 0]}}, 3, '"scene" has "strat"', "start, props, outside"),
             ({"materials": {"stones": {"stones": "cobble"}, "oak": {"gleam": 1}}}, 7, '"oak" of "materials" has "gleam"', "glow, stones, is, like"),
             ({"nodes": {"pot": {"count": 1, "below": {"leaf": {"wind": {"moves": "leans", "stif": 1}}}}}}, 9, '"wind" of "leaf" of "below" of "pot" of "nodes" has "stif"', "moves, root, axis, reach, stiff"),
-            ({"nodes": {"pot": {"cout": 1}}}, 4, '"pot" of "nodes" has "cout"', "count, below, is"),
+            ({"nodes": {"pot": {"cout": 1}}}, 4, '"pot" of "nodes" has "cout"', "count, below, up, is"),
+            ({"nodes": {"chair": {"count": 2, "up": "x"}}}, 5, '"chair" of "nodes" has "up" "x". It can be "z"'),
             ({"nodes": {"chair": {"seat": {"high": 0.4}}}}, 5, '"seat" of "chair" of "nodes" has "high"', "height"),
             ({"leaves": {"hedge": held | {"coore": 1.9}}}, 8, '"hedge" of "leaves" has "coore"', "of, held_by, count, core"),
             ({"leaves": {"hedge": {"of": {"leaf": 0.1}}}}, 3, '"hedge" of "leaves" does not say held_by'),
@@ -197,6 +198,23 @@ class Lists(Case):
         text = '{"a": {"b": {"c": "b"}},\n "b": [{"c": 1},\n  {"b": 2, "c":\n 3}],\n "c": 4}'
         for way, line in (((), 1), (("a",), 1), (("b",), 2), (("b", 1), 3), (("b", 1, "c"), 3), (("c",), 5)):
             self.assertEqual(scenery.line_of(text, way), line, way)
+
+    def test_axes_are_turned_where_the_list_says_which_goes_up(self):
+        half = 0.5 ** 0.5
+        path = self.folder / "room.gltf"
+        path.write_text(json.dumps({"buffers": [], "nodes": [
+            {"name": "chair", "rotation": [-half, 0, 0, half], "translation": [5, 0, 1], "scale": [1, 2, 3], "children": [1]},
+            {"name": "legs", "rotation": [0, half, 0, half], "translation": [1, 2, 3]},
+        ]}))
+        seat = {"at": [0, 0, 0], "heading": 180, "height": 0.5}
+        for said, up in (({"seat": seat}, (0, 0, 1)), ({"seat": seat, "up": "z"}, (0, 1, 0)), ({"loose": True, "up": "z"}, (0, 1, 0))):
+            with self.subTest(said):
+                s = scenery.Scene(path, 1.0)
+                legs = s.world(1)
+                scenery.add_nodes(s, {"chair": said}, {})
+                np.testing.assert_allclose(scenery.up_in(s, 0), up, atol=1e-12)
+                np.testing.assert_allclose(s.world(1), legs, atol=1e-12)
+                self.assertEqual(s.g["nodes"][0]["extras"], {k: v for k, v in said.items() if k != "up"})
 
     def test_the_lists_in_the_repository(self):
         for path in (scenery.HERE / "labels").glob("*.json"):

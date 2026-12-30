@@ -15,7 +15,8 @@ are those that pkg/scene/told.blood reads. A list has some of:
              tools/labels/stones, of which tools/stones.py makes a map beside the file
   groups     for new names the nodes that are one thing: a new node with the axes of what they are in gets them, for others to name
   nodes      for names of nodes what goes into theirs. # stands for any number, and count says how many nodes that has to find. below: for
-             names of materials what goes into the nodes with them that are below. A chair is turned first so that its y goes up
+             names of materials what goes into the nodes with them that are below. up: "z" where the z of the nodes goes up. Their axes
+             are turned first so that y does, as a seat needs it, and all else that is said about them is along the turned ones
   tables     for names of tables the chairs at each
   leaves     plants. of: the materials of the leaves, each with the size in meters of cubes in which all parts are one leaf or flower, or 0
              where the parts of a leaf are connected. held_by: the materials of what holds them, "middle" where they grow out of the
@@ -118,7 +119,9 @@ def check(text, file):
     for name, x in label.get("materials", {}).items():
         only(x, (), ("glow", "stones", *OF_MATERIAL), "materials", name)
     for name, x in label.get("nodes", {}).items():
-        node(x, ("count", "below"), "nodes", name)
+        node(x, ("count", "below", "up"), "nodes", name)
+        if x.get("up", "z") != "z":
+            sys.exit(f'{file}:{line_of(text, ("nodes", name, "up"))}: "{name}" of "nodes" has "up" {json.dumps(x["up"])}. It can be "z", and is left out where y goes up')
         for material, y in x.get("below", {}).items():
             node(y, (), "nodes", name, "below", material)
     for part in ("leaves", "hems", "lit"):
@@ -443,9 +446,9 @@ def stand(s, node):
 def add_nodes(s, said, tables):
     for name, x in said.items():
         x = dict(x)
-        below = x.pop("below", {})
+        below, up = x.pop("below", {}), x.pop("up", None)
         for i in s.need(name, x.pop("count", 1)):
-            if "seat" in x and up_in(s, i)[2] > 0.9:
+            if up:
                 stand(s, i)
             told = [(i, x)]
             for material, y in below.items():
