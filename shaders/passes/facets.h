@@ -30,7 +30,9 @@ KERNEL_LINE(build_facets) {
     }
     if (m.specular_texture != NO_TEXTURE) {
         float2 size = tex_size(F.textures[m.specular_texture].t);
-        float4 s = tex_repeat(F.textures[m.specular_texture].t, ua + (d1 + d2) / 3.0f, max(0.0f, 0.5f * log2(max(texels * 15.0f * size.x * size.y, 1e-6f))));
+        Texels at = { ua + (d1 + d2) / 3.0f, float2(0.0f), float2(0.0f), texels * 15.0f, 1.0f };
+        at = placed(F, m, PLACED_SPECULAR, at);
+        float4 s = tex_repeat(F.textures[m.specular_texture].t, at.uv, max(0.0f, 0.5f * log2(max(at.density * size.x * size.y, 1e-6f))));
         spec = s.rgb;
         gloss = s.a;
     }

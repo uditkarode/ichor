@@ -1,0 +1,127 @@
+/// Fields in the `extras` of model files that nothing here reads. Other programs write their own there, so one of these can be all right, or a word
+/// that somebody wrote wrong.
+namespace ichor.scene
+
+/// How the `generator` of a file begins that a tool of this engine wrote.
+priv const OWN_TOOLS: str = "ichor "
+/// The most things with the same field that a message names.
+priv const NAMED_AT_MOST: u64 = 6
+
+/// `field` has the names on the way to it with dots, as in `seat.hight`. `of` is what has it, for a message, and `known` are the fields that are
+/// read there, where that is not inside of another field.
+@derive(std.Json) pub struct SpareField { pub field: str, pub of: str, pub known: Vec<str> = [] }
+
+/// All of them in a file, and whether a tool of this engine wrote that.
+pub struct Spare { pub own: bool = false, pub fields: Vec<SpareField> = [] }
+
+/// What the engine reads in the extras of something in a list of a file, by the structs that take them in.
+priv fn known_in(list: str) -> Vec<str> {
+    let all = match list {
+        "nodes" => std.json.encode(GNodeExtras {})
+        "materials" => std.json.encode(no_extras())
+        "scenes" => std.json.encode(GSceneExtras {})
+        "skins" => std.json.encode(GFit {})
+        "animations" => std.json.encode(GClipExtras {})
+        _ => "{}"
+    }
+    if (try std.json.Value.parse(all)).ok() is .Some(.Object { keys, .. }) { [keys[k].clone() for k in 0..keys.len()] } else { [] }
+}
+
+priv struct Search {
+    /// Whether a field is read, by its list and the way to it.
+    known: Map<str, bool> = Map.new()
+    /// What has each field that nothing reads, by the same, in the order in which they were found.
+    found: Vec<(str, str, Vec<str>)> = []
+    /// The words that something reads, for files that a tool of this engine wrote. Where nothing is read such a tool keeps notes for itself, as
+    /// tools/hair.py does to take hair off again. Only one of these words there is in the wrong place.
+    words: Option<Vec<str>> = .None
+}
+
+priv fn Search.note(mut x: Search, list: str, field: str, of: str) {
+    for f in mut x.found { if f.0 == list && f.1 == field { if !f.2.contains(of) { f.2.push(of.clone()) }; return } }
+    x.found.append_move([(list.clone(), field.clone(), [of.clone()])])
+}
+
+/// Looks through a value in the extras of something. `before` and `after` are the text around it there, and `way` leads to it. A field is read
+/// when a value of a wrong type makes the whole wrong.
+priv fn Search.go(mut x: Search, list: str, v: std.json.Value, before: str, after: str, way: str, of: str) {
+    match v {
+        .List { items } => for i in 0..items.len() { x.go(list, items[i], "$before[", "]$after", way, of) }
+        .Object { keys, values } => for k in 0..keys.len() {
+            let field = "$way${keys[k]}"
+            let rest = [",${std.json.encode(keys[i])}:${values[i].encode()}" for i in 0..keys.len() if i != k]
+            let (head, tail) = ("$before{${std.json.encode(keys[k])}:", "${std.text.join(rest, "")}}$after")
+            let is_known = x.known.lookup("$list $field") ?? TYPES.any(|t| !fits(list, "$head${t.0}$tail"))
+            x.known.insert("$list $field", is_known)
+            if is_known { x.go(list, values[k], head, tail, "$field.", of) } else { x.note(list, field, of) }
+        }
+        _ => {}
+    }
+}
+
+priv fn Search.is_own_note(x: Search, field: str) -> bool { if x.words is .Some(all) { !all.contains(field) } else { false } }
+
+/// Looks for extras in a part of a file that has none that are read.
+priv fn Search.go_elsewhere(mut x: Search, v: std.json.Value, of: str) {
+    match v {
+        .List { items } => for i in 0..items.len() { x.go_elsewhere(items[i], of) }
+        .Object { keys, values } => for k in 0..keys.len() {
+            if keys[k] != "extras" { x.go_elsewhere(values[k], of) }
+            else if values[k] is .Object { keys: fields, .. } { for i in 0..fields.len() { if !x.is_own_note(fields[i]) { x.note("", fields[i], of) } } }
+        }
+        _ => {}
+    }
+}
+
+/// The text of a model file, without what a `.glb` file has behind it.
+priv fn text_of(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    // The length of a link is that of its own text.
+    let path = std.path.resolve(path)?
+    let len = std.sys.Fs.stat(path)?.len
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let head = std.sys.Fs.read_exact_at(fd, 0, std.num.min(len, 20))?
+    if len < 20 || std.bytes.load_u32_le(head, 0) != GLB { return std.sys.Fs.read_exact_at(fd, 0, len)? }
+    std.sys.Fs.read_exact_at(fd, 20, std.num.min(std.bytes.load_u32_le(head, 12).to_u64(), len - 20))?
+}
+
+/// Finds the fields that nothing reads. A file that can't be read at all has none.
+pub fn spare_fields(path: str) -> Spare needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(.Object { keys, values }) = (try std.json.Value.parse_bytes(text_of(path)?)).ok() else { return Spare {} }
+    let out = Spare {}
+    let x = Search {}
+    for k in 0..keys.len() { if keys[k] == "asset" { if values[k].get_view("generator") is .Some(.Str { value }) { out.own = value.starts_with(OWN_TOOLS) } } }
+    if out.own {
+        let words: Vec<str> = []
+        for t in TOLD_IN { words.append_move(known_in(t.0)) }
+        x.words = .Some(words)
+    }
+    for k in 0..keys.len() {
+        let list = keys[k]
+        let told = [t.1.clone() for t in TOLD_IN if t.0 == list]
+        if list == "extras" { if values[k] is .Object { keys: fields, .. } { for i in 0..fields.len() { if !x.is_own_note(fields[i]) { x.note("", fields[i], "the file itself") } } } }
+        let .List { items } = values[k] else {
+            x.go_elsewhere(values[k], "its $list")
+            continue
+        }
+        for i in 0..items.len() {
+            let name = if items[i].get_view("name") is .Some(.Str { value }) { if value != "" { "\"$value\"" } else { "$i" } } else { "$i" }
+            if told.len() == 0 {
+                x.go_elsewhere(items[i], "$name of its $list")
+                continue
+            }
+            let of = "its ${told[0]} $name"
+            if items[i] is .Object { keys: parts, values: inside } {
+                for n in 0..parts.len() { if parts[n] == "extras" { x.go(list, inside[n], "", "", "", of) } else { x.go_elsewhere(inside[n], of) } }
+            }
+        }
+    }
+    for f in x.found {
+        let more = if f.2.len() > NAMED_AT_MOST { " and ${f.2.len() - NAMED_AT_MOST} more" } else { "" }
+        out.fields.append_move([SpareField { field: f.1.clone(), of: "${std.text.join(f.2[0..std.num.min(f.2.len(), NAMED_AT_MOST)].to_vec(), ", ")}$more", known: if f.1.contains(".") { [] } else { known_in(f.0) } }])
+    }
+    out
+}
+
+/// The same as lines for an answer.
+pub fn SpareField.said(f: SpareField) -> str { "\"${f.field}\" in the extras of ${f.of}" }

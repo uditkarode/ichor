@@ -51,7 +51,7 @@ priv fn reuse_original(levels: [Mip], first: u64, packed: u64) -> bool {
 priv const ROUGH_LEAST: u32 = 1024
 
 /// The most pixels that a picture of this size keeps where others may have `limit`.
-fn limit_of(file: ichor.scene.TextureFile, width: u32, height: u32, limit: u32) -> u32 { if file.rough { std.num.min(limit, std.num.max(std.num.max(width, height) / 2, ROUGH_LEAST)) } else { limit } }
+fn limit_of(file: ichor.scene.TextureFile, width: u32, height: u32, limit: u32) -> u32 { if file.patches { std.num.max(width, height) } else if file.rough { std.num.min(limit, std.num.max(std.num.max(width, height) / 2, ROUGH_LEAST)) } else { limit } }
 
 /// One picture may still be packing while the CPU decodes the
 /// next. Wait before allocating its successor, so only one picture
@@ -96,13 +96,14 @@ fn Packing.load_picture(mut p: Packing, dev: ichor.gpu.Device, packer: Packer, f
 
 priv fn Packing.pack(mut p: Packing, dev: ichor.gpu.Device, packer: Packer, picture: image.Image, file: ichor.scene.TextureFile, limit: u32) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let levels = levels_of(picture.w, picture.h, limit)
+    if file.patches { levels.truncate(1) }
     let first: u64 = 0
     while std.num.max(levels[first].width, levels[first].height) > limit { first += 1 }
     let last = levels[levels.len() - 1]
     // The eight addresses of write_bake_block fit in the same
     // upload, aligned for both Metal and Vulkan.
     let frame_at = (texel_bytes(levels) + 255) / 256 * 256
-    let packed = (last.block + 1) * PACKED_BYTES
+    let packed = (last.block + (last.width.to_u64() + 3) / 4 * ((last.height.to_u64() + 3) / 4)) * PACKED_BYTES
     let scratch = if reuse_original(levels, first, packed) { 0u64 } else { packed }
     p.retire(dev, frame_at + 64, scratch)?
     let t = ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: levels[first].width, height: levels[first].height, format: if file.srgb { .BC7Srgb } else { .BC7 }, mips: (levels.len() - first).to_u32() })?
@@ -155,12 +156,17 @@ test "finishing the last picture works with separate and shared storage" {
             assert packing.pending is .Some
             assert (packing.blocks == packing.texels) == (limit < 8)
             assert t.width == limit && t.height == limit
+            if limit == 8 { assert packing.blocks.size == 7 * PACKED_BYTES }
             let scratch = if limit == 8 { packing.blocks.size } else { 0u64 }
             let size = packing.texels.size
             packing.retire(dev, size, scratch)?
             assert packing.pending is .None && packing.texels.raw != 0 && packing.blocks.raw != 0
             let _ = packing.pack(dev, packer, image_, file, limit)?
         }
+        // One whose blocks belong to triangles keeps its size, and has its four blocks and no mips.
+        let patches = ichor.scene.TextureFile { path: "", srgb: true, patches: true }
+        let t = packing.pack(dev, packer, image_, patches, limit_of(patches, 8, 8, 4))?
+        assert t.width == 8 && packing.blocks.size == 4 * PACKED_BYTES
         packing.finish(dev)?
         assert packing.pending is .None && packing.texels.raw == 0 && packing.blocks.raw == 0
         packing.finish(dev)?

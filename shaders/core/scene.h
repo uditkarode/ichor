@@ -88,6 +88,26 @@ float4 texture_rgba(FRAME, uint index, Texels at) {
     return tex_repeat(F.textures[index].t, at.uv, 0.5f * log2(max(at.density * size.x * size.y, 1e-12f)) + log2(at.width));
 }
 
+// Texture coordinates, and ways along them, in the space of one of the `PLACED_*` pictures of a material.
+float2 placed_way(FRAME, Material m, uint picture, float2 way) {
+    if (m.placed == 0u) return way;
+    Placing p = F.placings[m.placed - 1u + picture];
+    return float2(dot(float2(p.across), way), dot(float2(p.down), way));
+}
+float2 placed_uv(FRAME, Material m, uint picture, float2 uv) {
+    if (m.placed == 0u) return uv;
+    return placed_way(F, m, picture, uv) + float2(F.placings[m.placed - 1u + picture].shift);
+}
+Texels placed(FRAME, Material m, uint picture, Texels at) {
+    if (m.placed == 0u) return at;
+    float2 x = placed_way(F, m, picture, float2(1.0f, 0.0f)), y = placed_way(F, m, picture, float2(0.0f, 1.0f));
+    at.uv = placed_uv(F, m, picture, at.uv);
+    at.dx = x * at.dx.x + y * at.dx.y;
+    at.dy = x * at.dy.x + y * at.dy.y;
+    at.density *= abs(x.x * y.y - x.y * y.x);
+    return at;
+}
+
 // Whether a ray stops at a triangle whose texture has holes. `light` is as in `stop_chance`. The level of detail assumes about
 // 1000 texels to a meter. A second call for the same hit gives the same answer.
 bool alpha_stops(FRAME, uint instance, uint primitive, float2 bary, float t, bool light) {
@@ -280,7 +300,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     uint cloth = NO_FABRIC;
     if (m.base_texture != NO_TEXTURE && (m.flags & MATERIAL_LAND) == 0u) base *= texture_rgb(F, m.base_texture, at);
     if (m.specular_texture != NO_TEXTURE) {
-        float4 x = texture_rgba(F, m.specular_texture, at);
+        float4 x = texture_rgba(F, m.specular_texture, placed(F, m, PLACED_SPECULAR, at));
         if ((CAMERA_OMITS & OMIT_SKIN) == 0u && (m.flags & MATERIAL_PERSON) != 0u) {
             skin = x.g;
             rough = person_roughness(m, x.r, skin);
@@ -338,7 +358,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     if ((m.flags & MATERIAL_PERSON) != 0u || carved) s.ng = n;
     if (layered) n = land.n;
     if (m.normal_texture != NO_TEXTURE) {
-        float3 mean = texture_rgb(F, m.normal_texture, at) * 2.0f - 1.0f;
+        float3 mean = texture_rgb(F, m.normal_texture, placed(F, m, PLACED_NORMAL, at)) * 2.0f - 1.0f;
         float2 xy = mean.xy;
         if ((m.flags & (MATERIAL_PERSON | MATERIAL_FOLIAGE)) == 0u && mean.z > 0.0f) {
             // Normals that differ within the pixel average to a shorter one: Banerjee et al. 2005 and Toksvig 2005.
@@ -395,7 +415,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     s.light = NO_LIGHT;
     if (i.first_light != NO_LIGHT) {
         s.emissive = float3(m.emissive) * lamp_power(F, m.flags);
-        if (m.emissive_texture != NO_TEXTURE) s.emissive *= texture_rgb(F, m.emissive_texture, at);
+        if (m.emissive_texture != NO_TEXTURE) s.emissive *= texture_rgb(F, m.emissive_texture, placed(F, m, PLACED_EMISSIVE, at));
         // Curtains are brighter where a lamp is near behind them.
         if ((m.flags & MATERIAL_CURTAIN) != 0u) s.emissive *= exp2(4.0f * (noise4(s.p * float3(1.1f, 0.7f, 1.1f)).x - 0.55f));
         s.emissive *= beam_towards(m.flags, cross(e1, e2), -dir);

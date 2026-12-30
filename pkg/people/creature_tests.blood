@@ -246,6 +246,28 @@ test "the head of one that lies is not in the ground, wherever its idle clip has
     assert eats.1 > 0.0 && eats.1 < 0.2
 }
 
+test "the elbows of an animal that lies are on the ground, and its forearms ahead of them" {
+    let c = cast_of(dog(), facts_of())
+    let a = Actor.new(c, 0, 1)
+    a.now = State { at: math.Vec3.ZERO, heading: 0.0 }
+    let front = a.turn().mul_vec3(math.Vec3.Z)
+    for n in 0..240u64 {
+        a.now.stunt = .Some(Stunt { habit: .Some(.Lie), since: n.to_f32() / 60.0, seconds: 100.0 })
+        let _ = a.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) })
+        let (now, _) = a.bones(c)
+        for first in [6u64, 10] {
+            assert now[first + 1].at.y > 0.02
+            assert (now[first].at.distance(now[first + 1].at) - 0.199).abs() < 0.002
+            assert (now[first + 1].at.distance(now[first + 2].at) - 0.175).abs() < 0.002
+        }
+    }
+    let (now, _) = a.bones(c)
+    for first in [6u64, 10] {
+        assert now[first + 1].at.y < 0.05
+        assert now[first + 2].at.sub(now[first + 1].at).dot(front) > 0.15
+    }
+}
+
 test "one with two legs sleeps with its head up" {
     let facts = facts_of()
     facts.legs = [facts.legs[2].clone(), facts.legs[3].clone()]

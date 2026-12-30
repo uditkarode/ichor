@@ -265,6 +265,7 @@ priv const LARGEST: f32 = 100000.0
 pub fn Scene.add_model_file(mut s: Scene, name: str, m: FileModel) -> Model needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let o = open_file(m.file, m.said)?
     o.leave_out(m.file, m.hidden)?
+    s.files.insert(m.file.clone())
     s.add_opened_model(name, m, o)?
 }
 

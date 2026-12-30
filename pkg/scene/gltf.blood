@@ -30,6 +30,8 @@ namespace ichor.scene
     @std.Json(rename: "TANGENT") tangent: Option<u64>
     @std.Json(rename: "TEXCOORD_0") uv: Option<u64>
     @std.Json(rename: "TEXCOORD_1") second_uv: Option<u64> = .None
+    @std.Json(rename: "TEXCOORD_2") third_uv: Option<u64> = .None
+    @std.Json(rename: "TEXCOORD_3") fourth_uv: Option<u64> = .None
     @std.Json(rename: "COLOR_0") color: Option<u64> = .None
     @std.Json(rename: "JOINTS_0") joints: Option<u64>
     @std.Json(rename: "WEIGHTS_0") weights: Option<u64>
@@ -67,6 +69,8 @@ namespace ichor.scene
     wind: Option<GWind> = .None, solid: str = "", lit: str = "", hidden: bool = false
     /// A bottle, a glass or the like, through which the sun throws a pattern of light.
     vessel: bool = false
+    /// The name of the node that it stands, lies or hangs on. tools/base_things.py lists for scripts what goes when a place takes that away.
+    on: str = ""
 }
 @derive(std.Json) priv struct GSetting { name: str, value: f64 }
 /// Values that a session starts with, a point on the ground where someone can stand, a list of props beside the file, and what one hears outside.
@@ -82,7 +86,8 @@ priv fn picture_of(t: GTexture) -> Option<u64> {
 /// How a material moves, turns and scales its texture coordinates.
 @derive(std.Json) priv struct GShift { offset: Vec<f64> = [], rotation: f64 = 0.0, scale: Vec<f64> = [], @std.Json(rename: "texCoord") set: Option<u64> }
 @derive(std.Json) priv struct GRefExtensions { @std.Json(rename: "KHR_texture_transform") shift: Option<GShift> }
-@derive(std.Json) priv struct GTextureRef { index: u64, @std.Json(rename: "texCoord") set: u64 = 0, extensions: Option<GRefExtensions> = .None }
+/// `scale` is only there for normals: how much steeper they are than in their picture.
+@derive(std.Json) priv struct GTextureRef { index: u64, @std.Json(rename: "texCoord") set: u64 = 0, scale: f64 = 1.0, extensions: Option<GRefExtensions> = .None }
 @derive(std.Json) priv struct GMetalRough {
     @std.Json(rename: "baseColorFactor") base: Vec<f64> = []
     @std.Json(rename: "metallicFactor") metallic: f64 = 1.0
@@ -132,6 +137,9 @@ priv fn picture_of(t: GTexture) -> Option<u64> {
     @std.Json(rename: "pbrMetallicRoughness") metal_rough: Option<GMetalRough>
     @std.Json(rename: "normalTexture") normal: Option<GTextureRef>
     @std.Json(rename: "emissiveTexture") emissive_texture: Option<GTextureRef>
+    /// How much light from the surroundings gets to each place. The specification says that programs should ignore it when they work that out
+    /// themselves, as this one does, so it is only listed.
+    @std.Json(rename: "occlusionTexture") occlusion: Option<GTextureRef> = .None
     @std.Json(rename: "emissiveFactor") emissive: Vec<f64> = []
     extensions: Option<GMaterialExtensions>
     extras: Option<GMaterialExtras>
@@ -228,11 +236,13 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
     out.normal_texture = use_texture(mut s, g, pictures, m.normal, false)
     if out.normal_texture != NO_TEXTURE {
         s.textures[out.normal_texture.to_u64()].normals = true
+        out.normal_at = placing_in(m, m.normal)
         let relief = if m.extras is .Some(e) { e.relief.clone() } else { "" }
         if relief == "carved" { out.flags |= MATERIAL_CARVED }
         else if relief == "shadows" { out.flags |= MATERIAL_RELIEF }
     }
     out.emissive_texture = use_texture(mut s, g, pictures, m.emissive_texture, true)
+    out.emissive_at = placing_in(m, m.emissive_texture)
     if m.extras is .Some(e) {
         out.dust = e.dust.to_f32()
         out.dye.keeps = 1.0 - e.gray.to_f32()
@@ -258,6 +268,7 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
             out.roughness = 1.0 - p.gloss.to_f32()
             out.base_texture = use_texture(mut s, g, pictures, p.diffuse_texture, true)
             out.specular_texture = use_texture(mut s, g, pictures, p.specular_texture, true)
+            out.specular_at = placing_in(m, p.specular_texture)
         }
         if e.specular is .Some(x) { mirrors *= x.factor.to_f32() }
         if e.thin is .Some(x) { if x.factor > 0.0 { out.flags |= MATERIAL_CLOTH } }
@@ -292,11 +303,13 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
         out.roughness = p.roughness.to_f32()
         out.base_texture = use_texture(mut s, g, pictures, p.base_texture, true)
         out.specular_texture = use_texture(mut s, g, pictures, p.texture, false)
+        out.specular_at = placing_in(m, p.texture)
         if out.specular_texture != NO_TEXTURE { s.textures[out.specular_texture.to_u64()].rough = true }
     }
     if out.flags & MATERIAL_PERSON != 0 {
         if m.extras is .Some(e) {
             out.specular_texture = use_texture(mut s, g, pictures, e.gloss, false)
+            out.specular_at = Placing {}
             // What is not skin is hair on a head, and cloth elsewhere.
             out.roughness = if e.layer == "head" { 0.5 } else { 0.92 }
         }
@@ -581,7 +594,9 @@ pub fn load_model(path: str) -> Scene needs { std.sys.Fs } fails { std.sys.IoErr
 pub fn load_model_as(m: FileModel) -> Scene needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let o = open_file(m.file, m.said)?
     o.leave_out(m.file, m.hidden)?
-    scene_of(o)
+    let s = scene_of(o)
+    s.files.insert(m.file.clone())
+    s
 }
 
 /// The scene in a file of which nobody has stated anything, as near as it can be shown, and what has to be stated before a game takes it.
@@ -636,7 +651,11 @@ fn Scene.add_statue(mut s: Scene, r: Rig) {
 }
 
 /// Adds what is in a `.gltf` or `.glb` file to a scene. Meshes with bones become rigs.
-pub fn Scene.add_gltf(mut s: Scene, path: str) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } { s.add_opened(open_file(path, [])?) }
+pub fn Scene.add_gltf(mut s: Scene, path: str) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let o = open_file(path, [])?
+    s.files.insert(path.clone())
+    s.add_opened(o)
+}
 
 fn Scene.add_opened(mut s: Scene, o: Opened) {
     let g = o.g
@@ -678,7 +697,7 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
                 for k in 0..a.count { s.indices.push(k.to_u32()) }
             }
             if p.attributes.tangent is .None && p.attributes.uv is .Some(_) && p.material is .Some(m) {
-                if m < g.materials.len() && g.materials[m].normal is .Some(_) { s.find_tangents(first_vertex, first_index) }
+                if m < g.materials.len() && g.materials[m].normal is .Some(_) { s.find_tangents(first_vertex, first_index, s.materials[first_material + m].normal_at) }
             }
             s.meshes.push(Mesh {
                 first_vertex: first_vertex.to_u32()
