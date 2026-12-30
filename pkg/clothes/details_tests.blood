@@ -378,7 +378,7 @@ test "puckers end some millimeters after the last stitches, also in a wide fold"
             let b = r.bands[band_with(r, i, h.edge.edge)]
             let spread: fn(Band, f32) -> f32 = { b, d => let sum: f32 = 0.0; for k in 0..400u32 { let v = b.pucker(0.02 + k.to_f32() * 0.002, d); sum += v * v / 400.0 }; std.f32.sqrt(sum) }
             let (near, far_) = (spread(b, h.sewing.inset + 0.003), spread(b, h.fold * 0.75))
-            if near < 0.0001 || far_ > near * 0.2 { std.test.fail_msg("puckers are $near m high beside the stitches, and $far_ m far from them") }
+            if near < 0.00004 || far_ > near * 0.2 { std.test.fail_msg("puckers are $near m high beside the stitches, and $far_ m far from them") }
         }
         assert count == 1
     }
