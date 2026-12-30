@@ -108,6 +108,6 @@ The answer names a picture of the figure in poses. Look at it: elbows and knees 
 
 ## Movements
 
-`ichor add clip` takes the animation of a person in a `.glb`, `.gltf` or `.vrm` file, with the bones named as above or in the same kind of file beside it. Turn *Animation* on for that export. A custom property `does`, `speed` or `loops` of an action says that about the clip, and otherwise the command does:
+`ichor add clip` takes the animation of a person in a `.glb`, `.gltf` or `.vrm` file, with the bones named as above or in the same kind of file beside it. Turn *Animation* on for that export. A custom property `does`, `speed`, `loops`, `way`, `height` or `stands` of an action says that about the clip, and otherwise the command does:
 
     ichor add clip wave.glb game=FOLDER name=hello does="waves with both hands" speed=0 loops=no

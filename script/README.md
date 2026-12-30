@@ -105,12 +105,12 @@ A model with bones that are not those of a person becomes an animal or another c
 
 ## Movements from other files
 
-`ichor add clip FILE game=GAME name=NAME does="WHAT SOMEONE DOES" speed=METERS_A_SECOND loops=yes|no` makes a movement out of the animation of a person in a glTF, GLB or VRM file. `tools/add_clip.py` does the work. The file says which bones it has as a body does, and the animation can have `does`, `speed`, `loops` and `way` in its `extras`.
+`ichor add clip FILE game=GAME name=NAME does="WHAT SOMEONE DOES" speed=METERS_A_SECOND loops=yes|no` makes a movement out of the animation of a person in a glTF, GLB or VRM file. `tools/add_clip.py` does the work. The file says which bones it has as a body does, and the animation can have `does`, `speed`, `loops`, `way`, `height` and `stands` in its `extras`. `height` says what is as high as the game has it: `ground` (the lower foot, when nothing is said), `seat`, `water`, or `file` for the ground of the file at y = 0. `stands=1.2,2` says between which seconds of the clip the lower foot is on the ground.
 
 - Each bone turns as in the file, beginning from the pose at rest, or from the second that `rest=` names. The length of the legs says how far the hips go. Hands keep their distance to each other and to the body.
 - It is in `GAME/assets/clips/NAME.gltf`, once for women and once for men. `tools/clip_says.py` writes what a clip says about itself into its `extras`: `for`, `does`, `speed`, `loops`, `way`, and when feet are on the ground.
 - `act` plays it once and `stance` until something else is said: its last pose stays when it does not loop. `runtime/stances.ts` has the stances of the engine, and `pkg/people/stances.blood` plays them. While someone walks, a stance whose `way` is `"arms"` has only those, and one with `"walks"`, `"along"` or `"up"` goes on as fast as they get on.
-- `tools/moves.py` made the movements for action games that way, for the library. `tools/labels/moves` has what the bones of its files are.
+- `tools/moves.py` made the movements for action games that way, for the library. `tools/labels/moves` has what the bones of its files are, and in `taken.json` the names that the engine plays itself.
 
 ## Rules for the runtime
 
