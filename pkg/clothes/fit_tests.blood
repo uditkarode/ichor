@@ -221,8 +221,8 @@ priv fn cells(low: math.Vec3, high: math.Vec3) -> Vec<(i64, i64, i64)> {
     out
 }
 
-/// How many sides of the first triangles go through one of the others. With `same` both are of one cloth, in which triangles that share a point don't
-/// count.
+/// How many sides of the first triangles go through one of the others. With `same` both are of one cloth, in which triangles that have a point in the same
+/// place don't count, as at seams and closed zips.
 fn cuts(p: [math.Vec3], t: [[u32; 3]], q: [math.Vec3], u: [[u32; 3]], same: bool) -> u64 {
     let near: Map<(i64, i64, i64), Vec<u64>> = Map.new()
     for i in 0..u.len() {
@@ -233,7 +233,7 @@ fn cuts(p: [math.Vec3], t: [[u32; 3]], q: [math.Vec3], u: [[u32; 3]], same: bool
     for x in t { for k in 0..3u64 {
         let (a, b) = (p[x[k].to_u64()], p[x[(k + 1) % 3].to_u64()])
         let found = false
-        for c in cells(a.min(b), a.max(b)) { if near.get_view(c) is .Some(here) { for i in here { if !found && !(same && u[i].any(|n| n == x[k] || n == x[(k + 1) % 3])) && goes_through(a, b, q[u[i][0].to_u64()], q[u[i][1].to_u64()], q[u[i][2].to_u64()]) { found = true } } } }
+        for c in cells(a.min(b), a.max(b)) { if near.get_view(c) is .Some(here) { for i in here { if !found && !(same && u[i].any(|n| q[n.to_u64()] == a || q[n.to_u64()] == b)) && goes_through(a, b, q[u[i][0].to_u64()], q[u[i][1].to_u64()], q[u[i][2].to_u64()]) { found = true } } } }
         if found { count += 1 }
     } }
     count
@@ -425,6 +425,61 @@ test "garments go on from the skin outward, and what is tucked in goes on before
         assert layers_of([(shirt.clone(), true), (vest.clone(), false), (skirt.clone(), false)]) == [1, 0, 2]
         assert layers_of([(skirt.clone(), false), (vest.clone(), true)]) == [1, 0]
         assert layers_of([(shirt.clone(), true)]) == [0]
+    }
+}
+
+/// The skirt with a zip in the upper part of its left side, and a strip of 4 cm that is sewn along that and lies behind the opening, or `over` it.
+priv fn zipped_skirt(over: bool) -> Garment needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    let text = std.sys.Fs.read_text("assets/clothes/tube_skirt/tube_skirt.garment.json")?
+    let was = [("{\"panel\": \"front\", \"edge\": 2},\n        {\"panel\": \"back\", \"edge\": 4}", "{\"panel\": \"front\", \"edge\": 2},\n        {\"panel\": \"behind\", \"edge\": 3}"),
+        ("\"side\": \"back\"\n      }", "\"side\": \"back\"${if over { ", \"under\": \"behind\"" } else { "" }}\n      }, \"behind\": {\"vertices\": [[25.5, 39], [29.5, 39], [23, 60], [19, 60]], \"edges\": [{\"endpoints\": [0, 1]}, {\"endpoints\": [1, 2]}, {\"endpoints\": [2, 3]}, {\"endpoints\": [3, 0], \"curvature\": {\"type\": \"quadratic\", \"params\": [[0.461, 0.1049]]}}], \"open\": [0, 1, 2]${if over { "" } else { ", \"under\": \"back\"" }}, \"around\": \"hips\", \"side\": \"left\"}"),
+        ("\"seam\": [ 0, 1, 2, 3 ]", "\"seam\": [ 0, 2, 3 ]"),
+        ("\"sits\": [", "\"fastenings\": [{\"kind\": \"zip\", \"at\": {\"panel\": \"front\", \"edge\": 2}, \"to\": {\"panel\": \"back\", \"edge\": 4}, \"size\": 0.005, \"of\": \"brass\"}], \"sits\": [")]
+    for (a, b) in was { if !text.contains(a) { std.test.fail_msg("the skirt has no $a") }; text = text.replace(a, b) }
+    let r = check_garment(text)
+    if r.faults.len() > 0 { std.test.fail_msg(std.text.join(["${f.at}: ${f.why}" for f in r.faults], "\n")) }
+    r.garment
+}
+
+test "a closed zip leaves no gap, and the piece that is sewn along it lies behind the opening or over it" {
+    provide { std.sys.Host } {
+        for over in [false, true] {
+            let g = zipped_skirt(over)?
+            let plain = read_example("tube_skirt")?
+            let faults: Vec<Fault> = []
+            let (own, other) = (g.layout(g.made_for, "made_for", mut faults), plain.layout(plain.made_for, "made_for", mut faults))
+            // The tape of the zip is drawn as without that piece.
+            let end = Relief.new(g).finishes[0][2].clone()
+            assert end.ending == Ending.Tongue && end.other is .None
+            // The way around goes across the zip, and not along what lies behind it.
+            assert faults.len() == 0 && own.rings.trunk.len() == other.rings.trunk.len()
+            for i in 0..own.rings.trunk.len() { if (own.rings.trunk[i].long - other.rings.trunk[i].long).abs() > 0.001 { std.test.fail_msg("around at ${own.rings.trunk[i].high} it is ${own.rings.trunk[i].long} and not ${other.rings.trunk[i].long} long") } }
+            for (tall, wide) in [(1.72f32, 1.0f32), (1.75, 1.25), (1.6, 0.88)] {
+                let d = match try plain_body(tall, wide).drape([(g.clone(), false)], SIZE, .None) { .Ok(d) => d, .Err(f) => { std.test.fail_msg("on $tall $wide, over it $over: ${f.at}: ${f.why}"); continue } }
+                let (sheet, cut) = (d.sheets[0].clone(), d.cuts[0].clone())
+                for (p, q) in sheet.fastenings[0].pairs {
+                    let far = spot_at(sheet, sheet.points, p).distance(spot_at(sheet, sheet.points, q))
+                    if far > 0.0001 { std.test.fail_msg("on $tall $wide the zip is ${far * 1000.0} mm apart") }
+                }
+                let (front, back, behind) = (cut[0].clone(), cut[1].clone(), cut[2].clone())
+                let looked: u64 = 0
+                for k in behind.points {
+                    if front.points.contains(k) { continue }
+                    let p = sheet.points[k.to_u64()]
+                    let (best, up) = (std.f32.MAX, 0.0f32)
+                    for t in sheet.triangles[back.first.to_u64()..back.first.to_u64() + back.corners.len()] {
+                        let (a, b, c) = (sheet.points[t.points[0].to_u64()], sheet.points[t.points[1].to_u64()], sheet.points[t.points[2].to_u64()])
+                        let way = p.sub(mixed(a, b, c, nearest_in(a, b, c, p)))
+                        if way.length() < best { best = way.length(); up = way.dot(b.sub(a).cross(c.sub(a)).normalize_or_zero()) }
+                    }
+                    // Folded away it would be 2 cm off, half as far as it is wide. Beyond the edge of the back there is no side to lie on.
+                    let faces = up.abs() > best * 0.7
+                    if faces { looked += 1 }
+                    if best > 0.015 || (faces && (if over { up < 0.0005 } else { up > -0.0005 })) { std.test.fail_msg("on $tall $wide a place of the piece along the zip, over it $over, is ${best * 1000.0} mm from the back, and ${up * 1000.0} mm outside of it") }
+                }
+                assert looked > 20
+            }
+        }
     }
 }
 

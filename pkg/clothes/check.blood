@@ -178,6 +178,15 @@ priv fn Garment.look_seams(g: Garment, numbers: Numbers, whole: [bool], mut out:
         if f.at is .Along { side } { let _ = held.insert(pair_key(side.piece, side.edge)) }
         if f.to is .Some(.Along { side }) { let _ = held.insert(pair_key(side.piece, side.edge)) }
     }
+    for f in g.fastenings {
+        let .Along { side: a } = f.at else { continue }
+        let .Some(.Along { side: b }) = f.to else { continue }
+        for i in 0..g.seams.len() { if !g.layered(g.seams[i]) { for (own, more) in [(g.seams[i].a, g.seams[i].b), (g.seams[i].b, g.seams[i].a)] { for (side, other) in [(a, b), (b, a)] {
+            if own != side || g.piece(more.piece).under == .Some(other.piece) || g.piece(other.piece).under == .Some(more.piece) { continue }
+            let (name, over) = (g.piece(more.piece).name.clone(), g.piece(other.piece).name.clone())
+            out.push(Fault { at: "pattern.stitches[${numbers.seams[i]}]", why: "it sews $name to an edge that ${f.name} closes to $over, and nothing says which of both lies on the other", right: "\"under\": \"$over\" in $name when it lies behind the opening, or \"under\": \"$name\" in $over when it covers it" })
+        } } } }
+    }
     for i in 0..g.panels.len() {
         let p = g.panels[i]
         for e in p.open { if sewn[i][e.to_u64()] != std.u64.MAX { out.push(Fault { at: "pattern.panels.${p.name}.open", why: "edge $e is sewn by stitches[${sewn[i][e.to_u64()]}]", right: "the numbers of edges that are not sewn to anything" }) } }

@@ -45,6 +45,15 @@ test "two pieces that lie on each other go into a seam together" {
     assert places_of(twice) == ["pattern.stitches[3]"]
 }
 
+test "a piece that is sewn along a zip says that it lies behind the opening" {
+    let zipped: fn(str) -> str = { more => whole_tube(", \"fastenings\": [{\"kind\": \"zip\", \"at\": {\"panel\": \"front\", \"edge\": 1}, \"to\": {\"panel\": \"back\", \"edge\": 3}, \"size\": 0.005, \"of\": \"brass\"}]")
+        .replace("[{\"panel\": \"front\", \"edge\": 1}, {\"panel\": \"back\", \"edge\": 3}]", "[{\"panel\": \"front\", \"edge\": 1}, {\"panel\": \"behind\", \"edge\": 3}]")
+        .replace("\"side\": \"back\"}}", "\"side\": \"back\"}, \"behind\": {\"vertices\": [[41, 0], [45, 0], [45, 60], [41, 60]], \"edges\": [{\"endpoints\": [0, 1]}, {\"endpoints\": [1, 2]}, {\"endpoints\": [2, 3]}, {\"endpoints\": [3, 0]}], \"open\": [0, 1, 2], \"around\": \"hips\", \"side\": \"left\"$more}}") }
+    assert places_of(zipped(", \"under\": \"back\"")) == []
+    let faults = check_garment(zipped("")).faults
+    assert [f.at.clone() for f in faults] == ["pattern.stitches[0]"] && faults[0].right.contains("\"under\": \"back\" in behind")
+}
+
 test "outlines go around a piece once" {
     let front = "\"front\": {\"vertices\": [[0, 0], [41, 0], [41, 60], [0, 60]]"
     let crossed = places_of(whole_tube("").replace(front, "\"front\": {\"vertices\": [[0, 0], [41, 0], [0, 60], [41, 60]]"))
