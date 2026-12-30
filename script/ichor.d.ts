@@ -375,7 +375,7 @@ declare module "ichor" {
     readonly thumb?: Side
     /** How thick it is there in meters, for the fingers. As thick as the whole model by default, and 0.022 for "handle". */
     readonly thick?: number
-    /** Whether what hangs by its handle is held up before the eyes, as a lantern. By default it hangs beside the leg. */
+    /** Whether the player holds up what hangs by its handle, such as a lantern, so that a view out of their eyes shows it. Without this, and for everybody else, it hangs beside the leg. */
     readonly raised?: boolean
   }
   /** A side of a model. Left and right are as seen from its front, which is at -z: left is +x. */
