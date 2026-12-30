@@ -10,41 +10,41 @@ from honore_textures import detail, flat_on_ground, font, normals, picture, scan
 
 # --- The shops: what their sign says, the colors of the wood and of the letters, the letters, and what is in the window.
 SHOPS = {
-    "bread": ("Boulangerie Tilleul", (36, 52, 44), (222, 184, 104), "Didot.ttc", "bakery"),
-    "books": ("Librairie de la Pie", (30, 38, 56), (232, 224, 204), "Georgia Bold.ttf", "library"),
-    "wine": ("Cave Bourdon", (78, 18, 26), (222, 186, 112), "Baskerville.ttc", "cellar"),
-    "flowers": ("Fleurs Capucine", (104, 124, 100), (244, 242, 232), "Brush Script.ttf", "florist"),
-    "fashion": ("MAISON VAUCLAIR", (20, 20, 22), (236, 234, 228), "Didot.ttc", "tailor"),
-    "antiques": ("Antiquités Loriot", (98, 42, 28), (226, 192, 120), "Baskerville.ttc", "attic"),
-    "grocer": ("Épicerie Roitelet", (172, 122, 40), (44, 26, 16), "Georgia Bold.ttf", "larder"),
-    "dinner": ("Chez Odile", (56, 28, 58), (226, 214, 226), "Brush Script.ttf", "tables"),
-    "glasses": ("OPTIQUE LUCARNE", (206, 206, 200), (40, 44, 52), "GillSans.ttc", "cases"),
-    "gallery": ("Galerie Séraphin", (74, 76, 78), (240, 240, 236), "GillSans.ttc", "paintings"),
-    "pharmacy": ("PHARMACIE DU MERLE", (226, 234, 230), (10, 122, 78), "Arial Bold.ttf", "cases"),
-    "tobacco": ("Le Grillon  ·  Tabac  ·  Presse", (148, 24, 22), (246, 240, 230), "Georgia Bold.ttf", "larder"),
-    "hair": ("Coiffure Hirondelle", (48, 84, 88), (240, 240, 234), "GillSans.ttc", "tailor"),
-    "sweets": ("Chocolats Mésange", (64, 34, 24), (232, 206, 160), "SnellRoundhand.ttc", "larder"),
-    "toys": ("Jouets Pinson", (88, 140, 168), (250, 238, 170), "Georgia Bold.ttf", "toys"),
-    "hotel": ("HÔTEL DES MERLES", (32, 36, 50), (226, 192, 120), "Didot.ttc", "tables"),
-    "linen": ("Linge de Lison", (150, 158, 164), (38, 44, 52), "GillSans.ttc", "tailor"),
-    "shoes": ("Chaussures Belette", (54, 42, 36), (232, 220, 196), "Georgia Bold.ttf", "cases"),
-    "tea": ("Thés du Vieux Pont", (40, 52, 50), (222, 190, 120), "Baskerville.ttc", "larder"),
-    "cheese": ("Fromagerie Pervenche", (190, 176, 136), (66, 38, 22), "Georgia Bold.ttf", "larder"),
-    "fish": ("Poissonnerie Goéland", (46, 70, 94), (242, 242, 236), "Georgia Bold.ttf", "cases"),
-    "violins": ("Violons Fauvette", (82, 52, 32), (226, 192, 120), "Baskerville.ttc", "attic"),
-    "clocks": ("Horlogerie Minuit", (28, 30, 32), (226, 200, 140), "Didot.ttc", "cases"),
-    "bar": ("Bar du Hérisson", (104, 34, 28), (240, 228, 200), "Georgia Bold.ttf", "tables"),
-    "pancakes": ("Crêperie Marjolaine", (200, 186, 150), (112, 32, 28), "Brush Script.ttf", "tables"),
-    "paper": ("Papeterie Libellule", (96, 48, 58), (240, 226, 206), "Didot.ttc", "library"),
-    "comics": ("Bulles & Cie", (198, 154, 62), (34, 26, 24), "Rockwell.ttc", "library"),
-    "garden": ("Au Jardin d'Émile", (60, 72, 50), (238, 232, 208), "Brush Script.ttf", "florist"),
-    "hats": ("Chapeaux Colibri", (44, 40, 46), (230, 210, 170), "SnellRoundhand.ttc", "tailor"),
-    "vintage": ("Vins Corneille", (48, 34, 36), (226, 206, 176), "Didot.ttc", "cellar"),
-    "laundry": ("Pressing Mistral", (186, 198, 204), (34, 70, 124), "Arial Bold.ttf", "cases"),
-    "buns": ("Au Pain de Margot", (112, 72, 42), (244, 232, 206), "Georgia Bold.ttf", "bakery"),
-    "frames": ("Encadrements Dorval", (62, 58, 52), (222, 196, 140), "GillSans.ttc", "paintings"),
-    "butcher": ("Boucherie Lescaut", (120, 28, 30), (244, 240, 232), "Georgia Bold.ttf", "cases"),
-    "old_books": ("Livres anciens Ormeau", (48, 58, 48), (224, 196, 132), "Baskerville.ttc", "library"),
+    "bread": ("Boulangerie Tilleul", (36, 52, 44), (222, 184, 104), "bodoni_moda", "bakery"),
+    "books": ("Librairie de la Pie", (30, 38, 56), (232, 224, 204), "gelasio", "library"),
+    "wine": ("Cave Bourdon", (78, 18, 26), (222, 186, 112), "libre_baskerville", "cellar"),
+    "flowers": ("Fleurs Capucine", (104, 124, 100), (244, 242, 232), "kaushan_script", "florist"),
+    "fashion": ("MAISON VAUCLAIR", (20, 20, 22), (236, 234, 228), "bodoni_moda", "tailor"),
+    "antiques": ("Antiquités Loriot", (98, 42, 28), (226, 192, 120), "libre_baskerville", "attic"),
+    "grocer": ("Épicerie Roitelet", (172, 122, 40), (44, 26, 16), "gelasio", "larder"),
+    "dinner": ("Chez Odile", (56, 28, 58), (226, 214, 226), "kaushan_script", "tables"),
+    "glasses": ("OPTIQUE LUCARNE", (206, 206, 200), (40, 44, 52), "cabin", "cases"),
+    "gallery": ("Galerie Séraphin", (74, 76, 78), (240, 240, 236), "cabin", "paintings"),
+    "pharmacy": ("PHARMACIE DU MERLE", (226, 234, 230), (10, 122, 78), "arimo_bold", "cases"),
+    "tobacco": ("Le Grillon  ·  Tabac  ·  Presse", (148, 24, 22), (246, 240, 230), "gelasio", "larder"),
+    "hair": ("Coiffure Hirondelle", (48, 84, 88), (240, 240, 234), "cabin", "tailor"),
+    "sweets": ("Chocolats Mésange", (64, 34, 24), (232, 206, 160), "pinyon_script", "larder"),
+    "toys": ("Jouets Pinson", (88, 140, 168), (250, 238, 170), "gelasio", "toys"),
+    "hotel": ("HÔTEL DES MERLES", (32, 36, 50), (226, 192, 120), "bodoni_moda", "tables"),
+    "linen": ("Linge de Lison", (150, 158, 164), (38, 44, 52), "cabin", "tailor"),
+    "shoes": ("Chaussures Belette", (54, 42, 36), (232, 220, 196), "gelasio", "cases"),
+    "tea": ("Thés du Vieux Pont", (40, 52, 50), (222, 190, 120), "libre_baskerville", "larder"),
+    "cheese": ("Fromagerie Pervenche", (190, 176, 136), (66, 38, 22), "gelasio", "larder"),
+    "fish": ("Poissonnerie Goéland", (46, 70, 94), (242, 242, 236), "gelasio", "cases"),
+    "violins": ("Violons Fauvette", (82, 52, 32), (226, 192, 120), "libre_baskerville", "attic"),
+    "clocks": ("Horlogerie Minuit", (28, 30, 32), (226, 200, 140), "bodoni_moda", "cases"),
+    "bar": ("Bar du Hérisson", (104, 34, 28), (240, 228, 200), "gelasio", "tables"),
+    "pancakes": ("Crêperie Marjolaine", (200, 186, 150), (112, 32, 28), "kaushan_script", "tables"),
+    "paper": ("Papeterie Libellule", (96, 48, 58), (240, 226, 206), "bodoni_moda", "library"),
+    "comics": ("Bulles & Cie", (198, 154, 62), (34, 26, 24), "rokkitt", "library"),
+    "garden": ("Au Jardin d'Émile", (60, 72, 50), (238, 232, 208), "kaushan_script", "florist"),
+    "hats": ("Chapeaux Colibri", (44, 40, 46), (230, 210, 170), "pinyon_script", "tailor"),
+    "vintage": ("Vins Corneille", (48, 34, 36), (226, 206, 176), "bodoni_moda", "cellar"),
+    "laundry": ("Pressing Mistral", (186, 198, 204), (34, 70, 124), "arimo_bold", "cases"),
+    "buns": ("Au Pain de Margot", (112, 72, 42), (244, 232, 206), "gelasio", "bakery"),
+    "frames": ("Encadrements Dorval", (62, 58, 52), (222, 196, 140), "cabin", "paintings"),
+    "butcher": ("Boucherie Lescaut", (120, 28, 30), (244, 240, 232), "gelasio", "cases"),
+    "old_books": ("Livres anciens Ormeau", (48, 58, 48), (224, 196, 132), "libre_baskerville", "library"),
 }
 linear = lambda rgb: tuple(float(v) for v in (np.array(rgb) / 255) ** 2.2)
 
@@ -75,8 +75,6 @@ MATERIALS = {
     "washed_rose": wall((0.96, 0.80, 0.70)),
     "washed_gray": wall((0.78, 0.82, 0.84)),
     "washed_old": wall((0.42, 0.42, 0.40)),
-    # A window whose room stays dark at night.
-    "pane_unlit": {"color": (0.05, 0.056, 0.060), "rough": 0.03, "metal": 1.0},
     "sash_white": {"color": (0.62, 0.62, 0.59), "rough": 0.45},
     "sash_gray": {"color": (0.34, 0.36, 0.37), "rough": 0.45},
     "louvre_white": {"color": (0.72, 0.72, 0.69), "rough": 0.6, "maps": {"color": "louvre", "normal": "louvre_normal"}},
@@ -94,9 +92,9 @@ MATERIALS = {
     "soffit": {"color": (0.30, 0.28, 0.25), "rough": 0.9},
     "shop_floor": {"color": (0.17, 0.11, 0.07), "rough": 0.5},
     "shop_ceiling": {"color": (0.45, 0.43, 0.40), "rough": 0.9},
-    "shop_strip": {"color": (0.6, 0.6, 0.6), "glow": glow(3000, 700), "shines": "night"},
-    "sign_lamp": {"color": (0.4, 0.4, 0.4), "glow": glow(2900, 9000), "shines": "night"},
-    "front_spot": {"color": (0.35, 0.35, 0.35), "glow": glow(2700, 16000), "shines": "night"},
+    "shop_strip": {"color": (0.6, 0.6, 0.6), "rough": 0.6, "glow": glow(3000, 700), "shines": "night"},
+    "sign_lamp": {"color": (0.4, 0.4, 0.4), "rough": 0.6, "glow": glow(2900, 9000), "shines": "night"},
+    "front_spot": {"color": (0.35, 0.35, 0.35), "rough": 0.6, "glow": glow(2700, 16000), "shines": "night"},
     "roller_a": {"rough": 0.55, "maps": {"color": "roller_a", "normal": "roller_normal"}},
     "roller_b": {"rough": 0.55, "maps": {"color": "roller_b", "normal": "roller_normal"}},
     "hotel_sign": {"rough": 0.4, "maps": {"color": "hotel_sign", "glow": "hotel_sign"}, "glow": glow((1.0, 0.98, 0.92), 160), "shines": "night"},
@@ -110,7 +108,7 @@ MATERIALS = {
     # The ground.
     "setts": {"rough": 0.8, "maps": {"color": "setts", "normal": "setts_normal"}, "project": flat_on_ground(2.4)},
     "road_paint": {"rough": 0.8, "maps": {"color": "road_paint"}, "project": flat_on_ground(2.0)},
-    "manhole": {"rough": 0.6, "maps": {"color": "manhole", "normal": "manhole_normal"}},
+    "manhole": {"color": (1.014, 1, 0.9775), "rough": 0.6, "maps": {"color": "manhole", "normal": "manhole_normal"}},
     "grate": {"rough": 0.6, "maps": {"color": "grate", "normal": "grate_normal"}},
     "soil": {"color": (0.045, 0.032, 0.022), "rough": 1.0},
     # What stands in the street.
@@ -120,14 +118,13 @@ MATERIALS = {
     "bollard_ring": {"color": (0.70, 0.70, 0.68), "rough": 0.4},
     "bin_sack": {"color": (0.30, 0.42, 0.34), "rough": 0.35, "thin": 0.5},
     "bark_of_plane": {"rough": 0.9, "maps": {"color": "plane_bark"}, "size": 1.2},
-    # The wind moves what is cut out and has "leaf" or "flower" in its name, and the engine lets light through it.
     **{name: {"rough": 0.6, "cut": True, "maps": {"color": name}} for name in LEAVES},
     "planter": {"color": (0.36, 0.35, 0.33), "rough": 0.8},
     **{f"show_{k}": {"rough": 0.35, "coat": 0.05, "maps": {"color": f"show_{k}", "glow": f"show_{k}_lit"}, "glow": glow((1.0, 0.97, 0.90), POSTER), "shines": "night"} for k in range(3)},
     "advert": {"rough": 0.3, "coat": 0.03, "maps": {"color": "advert", "glow": "advert_lit"}, "glow": glow((1.0, 1.0, 1.0), POSTER), "shines": "night"},
     "magazines": {"rough": 0.4, "maps": {"color": "magazines", "glow": "magazines_lit"}, "glow": glow((1.0, 0.95, 0.86), 16), "shines": "night"},
     "signal_off": {"color": (0.03, 0.02, 0.01), "rough": 0.2},
-    "signal_go": {"color": (0.02, 0.10, 0.05), "rough": 0.2, "glow": glow((0.25, 1.5, 0.8), 3000), "shines": "dims"},
+    "signal_go": {"color": (0.02, 0.10, 0.05), "rough": 0.2, "glow": glow((0.25, 1.5, 0.8), 9000), "shines": "dims"},
     "no_parking": {"rough": 0.4, "maps": {"color": "no_parking"}},
     "blue_sign": {"rough": 0.4, "maps": {"color": "blue_sign"}},
 }
@@ -136,7 +133,7 @@ for _name, (_kelvin, _strength) in WINDOWS.items():
     # The same rooms after closing time.
     MATERIALS[f"window_{_name}_dark"] = {"color": (0.9, 0.9, 0.9), "rough": 0.7, "maps": {"color": f"window_{_name}"}}
 for _name, (_, _back, _, _, _) in SHOPS.items():
-    MATERIALS[f"wood_{_name}"] = {"color": linear(_back), "rough": 0.45, "coat": 0.15}
+    MATERIALS[f"wood_{_name}"] = {"color": linear(_back), "rough": 0.5, "coat": 0.15}
     MATERIALS[f"sign_{_name}"] = {"rough": 0.45, "coat": 0.15, "maps": {"color": f"sign_{_name}"}}
 
 
@@ -264,8 +261,8 @@ def show_room(rng, kind):
     # An eye that has been outside takes half of the orange out.
     warm = 0.5 + 0.5 * heat(WINDOWS[kind][0])
     lamp = lambda s: np.array(warm) * s
-    walls = {"cases": (0.76, 0.77, 0.78), "paintings": (0.80, 0.80, 0.78), "cellar": (0.30, 0.22, 0.16), "library": (0.36, 0.27, 0.18), "attic": (0.34, 0.16, 0.12), "tables": (0.42, 0.24, 0.14), "toys": (0.62, 0.66, 0.60)}
-    room = Room(4.4, 3.0, 4.2, walls.get(kind, (0.62, 0.56, 0.46)), (0.30, 0.21, 0.14), (0.62, 0.60, 0.57))
+    walls = {"cases": (0.76, 0.77, 0.78), "paintings": (0.80, 0.80, 0.78), "cellar": (0.30, 0.22, 0.16), "library": (0.36, 0.27, 0.18), "attic": (0.34, 0.16, 0.12), "tables": (0.42, 0.24, 0.14), "toys": (0.62, 0.66, 0.60)} | dict.fromkeys(("bakery", "florist", "tailor", "larder"), (0.62, 0.56, 0.46))
+    room = Room(4.4, 3.0, 4.2, walls[kind], (0.30, 0.21, 0.14), (0.62, 0.60, 0.57))
     for x in np.linspace(-1.35, 1.35, 4):
         room.ball((x, 2.92, -0.75), 0.045, (0.8, 0.8, 0.8), lamp(260))
     for x in (-0.9, 0.9):
@@ -422,18 +419,18 @@ def shop_signs(save):
     im, d = drawn((256, 1024), (22, 28, 56))
     d.rectangle([10, 10, 245, 1013], outline=(230, 200, 130), width=8)
     for k, letter in enumerate("HÔTEL"):
-        d.text((128, 130 + 190 * k), letter, font=font(190, "Didot.ttc"), fill=(255, 246, 226), anchor="mm")
+        d.text((128, 130 + 190 * k), letter, font=font(190, "bodoni_moda"), fill=(255, 246, 226), anchor="mm")
     save("hotel_sign", im, "bc7", True)
     im, d = drawn((256, 512), (30, 6, 6))
     d.polygon([(128, 4), (252, 256), (128, 508), (4, 256)], fill=(196, 22, 24))
-    d.text((128, 256), "TABAC", font=font(64, "Arial Bold.ttf"), fill=(255, 250, 244), anchor="mm")
+    d.text((128, 256), "TABAC", font=font(64, "arimo_bold"), fill=(255, 250, 244), anchor="mm")
     save("tobacco_sign", im, "bc7", True)
     for name, first, second in (("name_square", "PLACE", "DES MERLES"), ("name_street", "RUE", "DE LA PIE")):
         im, d = drawn((768, 448), (28, 74, 52))
         d.rectangle([16, 16, 752, 432], fill=(24, 44, 98), outline=(225, 228, 230), width=6)
-        d.text((384, 78), "1er Arrt", font=font(46, "Arial Bold.ttf"), fill=(235, 238, 240), anchor="mm")
-        d.text((384, 192), first, font=font(110, "Arial Bold.ttf"), fill=(235, 238, 240), anchor="mm")
-        d.text((384, 330), second, font=font(110, "Arial Bold.ttf"), fill=(235, 238, 240), anchor="mm")
+        d.text((384, 78), "1er Arrt", font=font(46, "arimo_bold"), fill=(235, 238, 240), anchor="mm")
+        d.text((384, 192), first, font=font(110, "arimo_bold"), fill=(235, 238, 240), anchor="mm")
+        d.text((384, 330), second, font=font(110, "arimo_bold"), fill=(235, 238, 240), anchor="mm")
         save(name, im, "bc7", True)
     # No parking, and a white arrow on blue.
     n = 256
@@ -484,10 +481,10 @@ def shows(save):
     d.polygon([(590, 425), (668, 446), (590, 462)], fill=(232, 150, 30))
     d.polygon([(350, 560), (180, 690), (400, 650)], fill=(8, 8, 12))
     d.ellipse([548, 418, 562, 432], fill=(230, 200, 120))
-    d.text((w / 2, 110), "THÉÂTRE DES TUILES", font=font(56, "GillSans.ttc"), fill=(236, 226, 200), anchor="mm")
-    d.text((w / 2, 880), "La Nuit", font=font(190, "Didot.ttc"), fill=(244, 234, 208), anchor="mm")
-    d.text((w / 2, 1050), "des merles", font=font(150, "Didot.ttc"), fill=(244, 234, 208), anchor="mm")
-    d.text((w / 2, 1200), "à partir du 4 novembre", font=font(50, "GillSans.ttc"), fill=(236, 200, 120), anchor="mm")
+    d.text((w / 2, 110), "THÉÂTRE DES TUILES", font=font(56, "cabin"), fill=(236, 226, 200), anchor="mm")
+    d.text((w / 2, 880), "La Nuit", font=font(190, "bodoni_moda"), fill=(244, 234, 208), anchor="mm")
+    d.text((w / 2, 1050), "des merles", font=font(150, "bodoni_moda"), fill=(244, 234, 208), anchor="mm")
+    d.text((w / 2, 1200), "à partir du 4 novembre", font=font(50, "cabin"), fill=(236, 200, 120), anchor="mm")
     save_lit(save, "show_0", im)
     im, d = drawn((w, h), (226, 206, 160))
     for k in range(18):
@@ -498,9 +495,9 @@ def shows(save):
     for a in range(5):
         d.ellipse([260 + 55 * a, 560, 300 + 55 * a, 600], fill=(236, 178, 40))
     d.rectangle([0, 820, w, h], fill=(34, 22, 24))
-    d.text((w / 2, 930), "CIRQUE", font=font(170, "Rockwell.ttc"), fill=(238, 214, 150), anchor="mm")
-    d.text((w / 2, 1080), "PIVOINE", font=font(150, "Rockwell.ttc"), fill=(214, 52, 38), anchor="mm")
-    d.text((w / 2, 1205), "Porte des Lilas, tous les soirs", font=font(46, "GillSans.ttc"), fill=(238, 224, 196), anchor="mm")
+    d.text((w / 2, 930), "CIRQUE", font=font(170, "rokkitt"), fill=(238, 214, 150), anchor="mm")
+    d.text((w / 2, 1080), "PIVOINE", font=font(150, "rokkitt"), fill=(214, 52, 38), anchor="mm")
+    d.text((w / 2, 1205), "Porte des Lilas, tous les soirs", font=font(46, "cabin"), fill=(238, 224, 196), anchor="mm")
     save_lit(save, "show_1", im)
     color = np.zeros((h, w, 3)) + np.array([0.62, 0.58, 0.48])
     for k in range(60):
@@ -510,9 +507,9 @@ def shows(save):
     im = picture(color)
     d = ImageDraw.Draw(im)
     d.rectangle([0, 900, w, h], fill=(238, 234, 224))
-    d.text((40, 980), "Lumières d'automne", font=font(78, "Baskerville.ttc"), fill=(36, 34, 32), anchor="lm")
-    d.text((40, 1075), "Dessins et aquarelles", font=font(52, "GillSans.ttc"), fill=(80, 74, 68), anchor="lm")
-    d.text((40, 1190), "Musée du Vieux Pont", font=font(52, "GillSans.ttc"), fill=(176, 60, 30), anchor="lm")
+    d.text((40, 980), "Lumières d'automne", font=font(64, "libre_baskerville"), fill=(36, 34, 32), anchor="lm")
+    d.text((40, 1075), "Dessins et aquarelles", font=font(52, "cabin"), fill=(80, 74, 68), anchor="lm")
+    d.text((40, 1190), "Musée du Vieux Pont", font=font(52, "cabin"), fill=(176, 60, 30), anchor="lm")
     save_lit(save, "show_2", im)
     # The scent.
     fall = np.exp(-(((x - 384) / 330) ** 2 + ((y - 560) / 480) ** 2))[..., None]
@@ -521,9 +518,9 @@ def shows(save):
     d.rounded_rectangle([254, 460, 514, 880], 26, fill=(226, 160, 96), outline=(250, 226, 190), width=6)
     d.rectangle([330, 380, 438, 462], fill=(38, 30, 32))
     d.rectangle([286, 620, 482, 740], fill=(248, 240, 226))
-    d.text((384, 680), "sorbier", font=font(58, "Didot.ttc"), fill=(50, 30, 30), anchor="mm")
-    d.text((384, 170), "SORBIER", font=font(140, "Didot.ttc"), fill=(250, 236, 220), anchor="mm")
-    d.text((384, 1080), "l'hiver sera doux", font=font(70, "SnellRoundhand.ttc"), fill=(250, 226, 200), anchor="mm")
+    d.text((384, 680), "sorbier", font=font(58, "bodoni_moda"), fill=(50, 30, 30), anchor="mm")
+    d.text((384, 170), "SORBIER", font=font(140, "bodoni_moda"), fill=(250, 236, 220), anchor="mm")
+    d.text((384, 1080), "l'hiver sera doux", font=font(70, "pinyon_script"), fill=(250, 226, 200), anchor="mm")
     save_lit(save, "advert", im)
 
 
@@ -541,7 +538,7 @@ def magazines(save):
             d.rectangle([x, y, x + 84, y + 138], fill=back)
             d.ellipse([x + 16, y + 44, x + 68, y + 112], fill=tint())
             d.rectangle([x, y, x + 84, y + 30], fill=tint())
-            d.text((x + 42, y + 15), names[rng.integers(len(names))], font=font(19, "Arial Bold.ttf"), fill=(250, 250, 246) if sum(back) < 420 else (20, 20, 24), anchor="mm")
+            d.text((x + 42, y + 15), names[rng.integers(len(names))], font=font(19, "arimo_bold"), fill=(250, 250, 246) if sum(back) < 420 else (20, 20, 24), anchor="mm")
             for k in range(2):
                 d.line([(x + 8, y + 120 + 8 * k), (x + rng.integers(40, 78), y + 120 + 8 * k)], fill=(240, 240, 236), width=3)
     save_lit(save, "magazines", im)

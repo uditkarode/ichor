@@ -29,6 +29,7 @@ export interface PlantFacts {
   readonly size?: readonly [least: number, most: number]
   readonly away_from?: Readonly<Record<string, number>>
   readonly groups?: number
+  readonly dense?: boolean
   readonly color?: string
 }
 export interface LandFacts {
@@ -43,8 +44,8 @@ export interface LandFacts {
   readonly plants?: Readonly<Record<string, PlantFacts>>
 }
 
-/** What the engine tells about a point of the land: the height of the ground, that of the water there or nothing, and how far its shore is, below 0 in the water. */
-export interface GroundAt { readonly y: number; readonly water: number | null; readonly shore: number }
+/** What the engine tells about a point of the land: the height of the ground, that of the water there or nothing, how far its shore is, below 0 in the water, and the place among the shapes of the land of the one that it belongs to. */
+export interface GroundAt { readonly y: number; readonly water: number | null; readonly shore: number; readonly whose: number | null }
 export interface AskLand {
   /** Hands over a land. All that `at` tells is about the last one. */
   begin(land: LandMade): void
@@ -59,8 +60,8 @@ export interface Uneven {
   holds(x: number, z: number, y?: number): boolean
   /** The height of its water. */
   readonly water: number | null
-  /** The line that it goes along and half its width, for the plan. The whole land has none. */
-  readonly along?: { readonly line: readonly Point[]; readonly half: number }
+  /** What it is, the line that it goes along and half its width, for the plan. The whole land has none. */
+  readonly along?: { readonly is: string; readonly line: readonly Point[]; readonly half: number }
 }
 
 const GROUNDS = ["grass", "soil", "rock", "sand", "snow", "gravel", "forest", "pebbles"] as const
@@ -92,7 +93,7 @@ export const FEATURES: Readonly<Record<string, Kind>> = {
   cliff: { line: true, wide: 60, soft: 0, made: "cliff", of: "", tall: ["high", 10], spots: LINE, needs: 'along: [[-40, -30], [40, -30]], high: 10, side: "north"' },
   path: { line: true, wide: 1.5, soft: 1.4, made: "level", of: "soil", spots: LINE, needs: "along: [[0, 30], [5, 0], [-10, -30]], wide: 1.5" },
   road: { line: true, wide: 4.5, soft: 3, made: "level", of: "gravel", spots: LINE, needs: "along: [[-60, 20], [60, 25]], wide: 4.5" },
-  steps: { line: true, wide: 1.8, soft: 0.5, made: "steps", of: "stone", spots: LINE, needs: "along: [[0, 10], [0, 2]], wide: 1.8" },
+  steps: { line: true, wide: 1.8, soft: 0.5, made: "steps", of: "concrete", spots: LINE, needs: "along: [[0, 10], [0, 2]], wide: 1.8" },
   patch: { line: false, wide: 14, soft: 3, made: "cover", of: "sand", needs: 'at: [10, 5], wide: 14, of: "sand"' },
   fence: { line: true, wide: 0.12, soft: 0, made: "fence", of: "pine", tall: ["high", 1.1], spots: LINE, needs: "along: [[-10, 12], [10, 12]]" },
   wall: { line: true, wide: 0.5, soft: 0, made: "wall", of: "stone", tall: ["high", 1.0], spots: LINE, needs: "along: [[-10, 12], [10, 12]]" },
@@ -138,8 +139,8 @@ function curve(p: readonly Point[]): Point[] {
 
 export interface LandLaid { readonly made: LandMade; readonly areas: Readonly<Record<string, SceneArea>>; readonly refused: readonly Refusal[] }
 
-/** Reads a land and finds the places of its features. */
-export function layLand(land: LandFacts, ask: AskLand): LandLaid {
+/** Reads a land and finds the places of its features. `materials` are the names that a fence, a wall or steps can be of. */
+export function layLand(land: LandFacts, ask: AskLand, materials: readonly string[]): LandLaid {
   const refused: Refusal[] = [], shapes: LandShapeMade[] = [], plants: PlantsMade[] = [], half = land.size / 2
   const refuse = (at: string, why: string, more: { valid?: readonly string[]; example?: string } = {}): void => { refused.push(new Refusal(why, { at, ...more })) }
   const size = land.size >= 20 && land.size <= 1000 ? land.size : 100
@@ -157,7 +158,9 @@ export function layLand(land: LandFacts, ask: AskLand): LandLaid {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) { refuse(at, `"${name}" can't be the name of a feature: letters, digits and _ can be in it`); continue }
     if (k.line ? !f.along || f.along.length < 2 : f.is !== "sea" && !f.at) { refuse(at, k.line ? `a ${f.is} goes along two points or more` : `it does not say where the ${f.is} is`, { example }); continue }
     if ((f.is === "sea" || f.is === "cliff") && (side === null || side < 0)) { refuse(at, f.is === "sea" ? "it does not say on which side of the land the sea is" : "it does not say on which side of its line the high ground is", { valid: SIDES.map(s => `side: "${s}"`), example }); continue }
-    if (f.of !== undefined && k.made !== "fence" && k.made !== "wall" && k.made !== "steps" && !(GROUNDS as readonly string[]).includes(f.of)) { refused.push(unknown("ground", f.of, GROUNDS, { at })); continue }
+    const built = k.made === "fence" || k.made === "wall" || k.made === "steps"
+    if (f.of !== undefined && !built && !(GROUNDS as readonly string[]).includes(f.of)) { refused.push(unknown("ground", f.of, GROUNDS, { at })); continue }
+    if (f.of !== undefined && built && !/^#[0-9a-fA-F]{6}$/.test(f.of) && !materials.includes(f.of)) { refused.push(unknown("material", f.of, materials, { at, example: `of: "${k.of}"  or  of: "#c8b89a"` })); continue }
     const wide = f.wide ?? k.wide, tall = (k.tall ? f[k.tall[0]] ?? k.tall[1] : 0) * (f.is === "valley" ? -1 : 1)
     if (wide <= 0 || f.is !== "valley" && tall < 0) { refuse(at, `its sizes have to be above 0`, { example }); continue }
     // The sea begins so many meters from the middle of the land on its side.
@@ -179,7 +182,7 @@ export function layLand(land: LandFacts, ask: AskLand): LandLaid {
     if (wrong !== undefined) { if (!features[wrong]) refused.push(unknown("feature", wrong, all, { at })); continue }
     if ((p.from === undefined) !== (p.to === undefined)) { refuse(at, "from and to are two corners, so both are needed", { example: `${name}: { grow: "${p.grow}", from: [-20, -20], to: [20, 0] }` }); continue }
     const [least, most] = p.size ?? [0.8, 1.2]
-    plants.push({ kind: p.grow, on: [...on], from_to: p.from && p.to ? [...p.from, ...p.to] : [], every, least, most, away: Object.entries(p.away_from ?? {}).map(([of, meters]) => ({ of, meters })), groups: p.groups ?? 0, color: p.color ?? null })
+    plants.push({ kind: p.grow, on: [...on], from_to: p.from && p.to ? [...p.from, ...p.to] : [], every, least, most, away: Object.entries(p.away_from ?? {}).map(([of, meters]) => ({ of, meters })), groups: p.groups ?? 0, dense: p.dense ?? false, color: p.color ?? null })
   }
 
   const heights: number[] = []
@@ -199,7 +202,7 @@ export function layLand(land: LandFacts, ask: AskLand): LandLaid {
   // Without any shape the ground is level, and rooms can stand all over it.
   const level = !shapes.some(s => s.is !== "cover" && s.is !== "fence" && s.is !== "wall") && !made.rough && !land.height, q = half / 2
   const areas: Record<string, SceneArea> = { ground: { from: [-half, -half], to: [half, half], floor: 0, empty: level, ...(level ? {} : { uneven: whole }), spots: { north: [0, -q], east: [q, 0], south: [0, q], west: [-q, 0] } } }
-  for (const s of shapes) {
+  for (const [n, s] of shapes.entries()) {
     const f = features[s.name]!, p = lines[s.name]!, r = s.wide / 2, wet = isWet(f.is), spots: Record<string, Point> = {}
     if (isLevel(f)) {
       const [x, z] = p[0]!, w = r / Math.SQRT2
@@ -212,21 +215,21 @@ export function layLand(land: LandFacts, ask: AskLand): LandLaid {
     const middle = p[Math.floor((p.length - 1) / 2)]!, water = wet ? ask.at(...middle).water ?? s.height ?? null : null
     if (p.length > 1) { spots["start"] = p[0]!; spots["end"] = p[p.length - 1]! }
     // On dry ground at the shore, or else at the ends of the feature.
-    for (const [n, dx, dz] of [["north", 0, -1], ["east", 1, 0], ["south", 0, 1], ["west", -1, 0]] as const) {
+    for (const [side, dx, dz] of [["north", 0, -1], ["east", 1, 0], ["south", 0, 1], ["west", -1, 0]] as const) {
       let at: Point = p.length > 1 ? p.reduce((a, b) => b[0] * dx + b[1] * dz > a[0] * dx + a[1] * dz ? b : a) : [middle[0] + dx * r * 0.8, middle[1] + dz * r * 0.8]
       if (f.is === "lake" || f.is === "river") for (let d = 0; d < reach + 4; d += 0.25) { at = [middle[0] + dx * d, middle[1] + dz * d]; if (ask.at(...at).shore > 0.9) break }
       if (f.is === "sea") { const i = Math.round(s.side / 90), along = [i === 1 ? 1 : i === 3 ? -1 : 0, i === 2 ? 1 : i === 0 ? -1 : 0] as const; for (let d = -half; d < half; d += 0.25) { at = [along[0] ? along[0] * d : dx * q, along[1] ? along[1] * d : dz * q]; if (ask.at(...at).shore < 0.9) break } }
-      spots[n] = [Math.min(Math.max(at[0], -half + 1), half - 1), Math.min(Math.max(at[1], -half + 1), half - 1)]
+      spots[side] = [Math.min(Math.max(at[0], -half + 1), half - 1), Math.min(Math.max(at[1], -half + 1), half - 1)]
     }
     spots["middle"] = [Math.min(Math.max(middle[0], x0 + 0.1), x1 - 0.1), Math.min(Math.max(middle[1], z0 + 0.1), z1 - 0.1)]
     if (f.is === "sea") spots["middle"] = spots["south"]!
     const holds = wet
-      ? (x: number, z: number, y?: number): boolean => { const g = ask.at(x, z); return g.water !== null && water !== null && Math.abs(g.water - water) < (f.is === "river" ? 40 : 0.01) && g.shore < 0 && (y === undefined || y < g.water + 0.05) && (f.is === "sea" || away(p, x, z) <= reach) }
+      ? (x: number, z: number, y?: number): boolean => { const g = ask.at(x, z); return g.water !== null && g.whose === n && g.shore < 0 && (y === undefined || y < g.water + 0.05) && (f.is === "sea" || away(p, x, z) <= reach) }
       : (x: number, z: number): boolean => away(p, x, z) <= r
-    areas[s.name] = { from: [x0, z0], to: [x1, z1], floor: height(...middle), empty: false, uneven: { height, holds, water, ...(f.is === "sea" ? {} : { along: { line: p, half: r } }) }, spots, ...(wet && water !== null ? { water: { height: water } } : {}) }
+    areas[s.name] = { from: [x0, z0], to: [x1, z1], floor: height(...middle), empty: false, uneven: { height, holds, water, ...(f.is === "sea" ? {} : { along: { is: f.is, line: p, half: r } }) }, spots, ...(wet && water !== null ? { water: { height: water } } : {}) }
   }
   return { made, areas, refused }
 }
 
 /** A land that is level everywhere, for places that are laid out without the engine. */
-export const levelLand: AskLand = { begin: () => undefined, at: () => ({ y: 0, water: null, shore: 1e6 }) }
+export const levelLand: AskLand = { begin: () => undefined, at: () => ({ y: 0, water: null, shore: 1e6, whose: null }) }

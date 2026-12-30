@@ -6,6 +6,10 @@ const front = -d / 2
 
 export default model({
   size: [w, h, d],
+  weight: 90,
+  made_of: "metal",
+  stands: "floor",
+  handle: [0, 0.24, -0.27],
   words: "strongbox, vault, steel safe, bank safe",
   parts: [
     { box: [w, h - 0.03, d - 0.05], round: 0.012, at: [0, 0.03, 0.025], material: paint },

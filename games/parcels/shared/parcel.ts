@@ -12,6 +12,8 @@ export const parcel = (name: string, [width, height, depth]: Vec3, look: { paper
   const band = { of: "cloth", color: look.band } as const
   return model({
     size: [width, height, depth],
+    made_of: "wood",
+    hold: { grip: "two_hands", at: [0, height / 2, 0] },
     parts: [
       { box: [width - 0.006, height - 0.006, depth - 0.006], round: 0.006, at: [0, 0.003, 0], material: { of: "paper", color: look.paper } },
       { box: [0.03, height, depth], round: 0.002, at: [width / 2 - 0.06, 0, 0], material: band },

@@ -178,6 +178,56 @@ pub fn Garment.worn(g: Garment, folds: Folds, width: u64) -> Wear needs { std.ta
     out
 }
 
+/// Whether its file says that it was washed or worn, so that `Garment.worn` finds anything.
+pub fn Garment.is_worn(g: Garment) -> bool { g.wash.fade > 0.0 || g.wash.uneven > 0.0 || g.wear.len() > 0 }
+
+/// The garment in another color. Pieces with a color of their own keep it.
+pub fn Garment.dyed(g: Garment, dye: math.Vec3) -> Garment {
+    let out = g.clone()
+    out.dye = dye
+    for p in mut out.panels { if !p.own_dye { p.dye = dye } }
+    for i in 0..out.patches.len() { if !out.patches[i].piece.own_dye { out.patches[i].piece.dye = dye } }
+    out
+}
+
+/// Raise this whenever `Garment.worn` gives something else for the same file.
+priv const WORN_VERSION: u32 = 1
+
+/// The name of a file for the wear of a garment as it was cut for a body, without folds. It is another one when anything about them is.
+pub fn Garment.worn_name(g: Garment, width: u64) -> str {
+    let h = digested(digested(digested(NOTHING_DIGESTED, WORN_VERSION.to_u64()), g.digest), width)
+    for x in MEASURES { h = digested(h, (g.made_for.get(x.0) ?? 0.0).to_bits().to_u64()) }
+    "$h.worn"
+}
+
+priv fn sum_of_bytes(bytes: [u8]) -> u32 {
+    let h = NOTHING_DIGESTED
+    for b in bytes { h = digested(h, b.to_u64()) }
+    ((h ^ (h >> 32)) & 0xffff_ffff).to_u32()
+}
+
+/// Reads a file that `Wear.keep` wrote, or nothing when it isn't there or was damaged.
+pub fn wear_in(path: str) -> Option<Wear> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? { return .None }
+    let bytes = std.sys.Fs.read(path)?
+    if bytes.len() < 12 { return .None }
+    let (width, height) = (std.bytes.load_u32_le(bytes, 0).to_u64(), std.bytes.load_u32_le(bytes, 4).to_u64())
+    let n = width * height
+    if bytes.len() != 12 + 2 * n || sum_of_bytes(bytes[12..]) != std.bytes.load_u32_le(bytes, 8) { return .None }
+    .Some(Wear { width, height, gone: bytes[12..12 + n].to_vec(), of: bytes[12 + n..].to_vec() })
+}
+
+/// Keeps it for `wear_in`, in a folder that is made when it isn't there.
+pub fn Wear.keep(w: Wear, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all: Vec<u8> = Vec.with_capacity(12 + w.gone.len() * 2)
+    let own: Vec<u8> = w.gone.clone()
+    own.append_copy(w.of)
+    for x in [w.width.to_u32(), w.height.to_u32(), sum_of_bytes(own)] { for k in 0..4u32 { all.push(((x >> (8 * k)) & 255).to_u8()) } }
+    all.append_move(own)
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+    std.sys.Fs.write_atomic(path, all)?
+}
+
 /// The picture of a worn garment for the dyes that it has now.
 pub fn Garment.painted(g: Garment, w: Wear) -> Picture needs { std.tasks.Tasks } {
     let table: Vec<[u8; 3]> = []
@@ -329,4 +379,28 @@ test "a fold is worn along its top, brightest in the middle and fading to both e
     if !(along[0] >= along[1] && along[1] > along[2] && along[2] > along[3] && along[3] < 0.1) { std.test.fail_msg("$along from the middle to the end") }
     let leg = Folds.found([p.extend(std.f32.sqrt(0.0064 - p.x * p.x)) for p in places], corners, laid)
     for x in [-0.03f32, 0.0, 0.021] { let w = worn(leg, finder, x, 0.08, 1.0); if w > 0.05 { std.test.fail_msg("a leg is worn by $w at $x") } }
+}
+
+test "a garment is dyed but for the pieces with a color of their own" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("assets/clothes/plain_shirt/plain_shirt.garment.json")? }
+    let g = read_garment(text.replace("\"neckband\": {", "\"neckband\": { \"dye\": \"#00ff00\",")).garment
+    let red = g.dyed(math.Vec3.X)
+    for p in red.panels { assert p.own_dye == (p.name == "neckband") && p.dye == (if p.name == "neckband" { math.Vec3.Y } else { math.Vec3.X }) }
+    assert red.panels.len() == 5 && red.dye == math.Vec3.X && !g.is_worn()
+}
+
+test "wear is read as it was kept, and a damaged file counts for nothing" {
+    provide { std.sys.MemFs } {
+        let w = Wear { width: 3, height: 2, gone: [1, 2, 3, 4, 5, 255], of: [0, 0, 1, 1, NOTHING, NOTHING] }
+        assert wear_in("/kept/1.worn")? is .None
+        w.keep("/kept/1.worn")?
+        let x = wear_in("/kept/1.worn")? ?? Wear { width: 0, height: 0, gone: [], of: [] }
+        assert x.width == 3 && x.height == 2 && x.gone == w.gone && x.of == w.of
+        let bytes = std.sys.Fs.read("/kept/1.worn")?
+        bytes[14] = 9
+        std.sys.Fs.write("/kept/1.worn", bytes)?
+        assert wear_in("/kept/1.worn")? is .None
+        std.sys.Fs.write("/kept/1.worn", [b for b in bytes[..5]])?
+        assert wear_in("/kept/1.worn")? is .None
+    }
 }

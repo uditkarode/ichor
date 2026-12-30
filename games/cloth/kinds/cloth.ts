@@ -2,6 +2,6 @@ import { kind } from "ichor"
 import { COLORS } from "../shared/cloth.js"
 
 export default kind({
-  model: { cloth: [1.3, 1.3], fabric: "silk", color: COLORS[0]! },
+  model: { cloth: [1.3, 1.3], fabric: "silk", color: COLORS[0]!, settled: 3 },
   pose: ({ world }) => ({ fabric: world.state.fabric, color: COLORS[world.state.color]! }),
 })

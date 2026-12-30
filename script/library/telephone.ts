@@ -5,6 +5,10 @@ const shell = { of: "plastic", color: "#17181a", rough: 0.24 } as const
 
 export default model({
   size: [w, h, d],
+  hold: { grip: "two_hands", at: [0, 0.05, 0] },
+  weight: 1.8,
+  made_of: "plastic",
+  stands: "floor",
   words: "phone, rotary phone, dial phone, desk phone, old phone",
   parts: [
     // The body rises from the front to the cradle at the back.

@@ -25,7 +25,7 @@ pub struct Drape {
 priv fn Garment.takes_in(g: Garment) -> bool { !g.sits.any(|s| { let l = LEVELS[s.level.to_u64()]; !(l == "waist" || l == "hips" || l == "crotch") }) }
 
 /// The numbers of the garments from the skin outward. What is tucked in is put on before what it goes into.
-fn layers_of(outfit: [(Garment, bool)]) -> Vec<u64> {
+pub fn layers_of(outfit: [(Garment, bool)]) -> Vec<u64> {
     let out: Vec<u64> = []
     for order in 0..=MOST_ORDER.to_u32() { for i in 0..outfit.len() { if outfit[i].0.order == order { out.push(i) } } }
     for i in 0..outfit.len() {

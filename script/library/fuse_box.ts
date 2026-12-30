@@ -8,6 +8,9 @@ const x0 = -0.182
 
 export default model({
   size: [w, h, d],
+  weight: 10,
+  made_of: "metal",
+  stands: "wall",
   words: "fusebox, breaker, switchboard, electric box, power box, electrical box",
   parts: [
     // The box on the wall, open to the front.

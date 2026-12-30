@@ -19,28 +19,35 @@ priv fn dummy_in(path: str) -> Dummy needs { std.sys.Fs } fails { Refused, ichor
     let s = ichor.scene.Scene.new()
     s.add_gltf(path)?
     let .Some(solid) = s.rigs[0].solid.clone() else { fail Refused { why: "the figure in $path has no solid for cloth to lie on", example: "ichor help clothes" } }
+    if solid.fault() is .Some(why) { fail Refused { why: "cloth can't lie on the solid of the figure in $path, since $why", example: "ichor help clothes" } }
     Dummy { file: path.clone(), skeleton: s.rigs[0].skeleton.clone(), solid }
 }
 
 /// Where the reason stands why an outfit can't be put on.
 priv fn why_file(path: str) -> str { "$path.txt" }
+/// Where it stands which outfit it is, as a `Dressing`.
+priv const TOLD: str = ".json"
+priv fn told_file(path: str) -> str { "$path$TOLD" }
 
 /// Works out how an outfit lies, which `ichor drape` does for the process that a game runs in, and keeps it. A reason why that can't be is kept in its place.
 fn drape_as_told(text: str) needs { std.sys.Fs } fails { Refused, ichor.scene.BadFile, std.sys.IoError } {
     let told = try { std.json.decode<Dressing>(text)? } catch { std.json.Bad { .. } => { fail Refused { why: "an outfit is not in the form that this engine gives it" } } }
     let body = dummy_in(told.figure)?
     let outfit = [(ichor.clothes.load_garment(c.file)?, c.tucked) for c in told.clothes]
+    let path = std.path.join(told.keep, ichor.clothes.kept_name(body.skeleton, body.solid, outfit))
+    std.sys.Fs.make_dir_all(told.keep)?
+    std.sys.Fs.write_atomic(told_file(path), std.bytes.of_str(text))?
     try { ichor.clothes.drape(body.skeleton, body.solid, outfit)?.keep(told.keep, body.skeleton, body.solid)? } catch {
         ichor.clothes.Fault { at, why, .. } => {
-            std.sys.Fs.make_dir_all(told.keep)?
-            std.sys.Fs.write_atomic(why_file(std.path.join(told.keep, ichor.clothes.kept_name(body.skeleton, body.solid, outfit))), std.bytes.of_str("$at: $why"))?
+            std.sys.Fs.write_atomic(why_file(path), std.bytes.of_str("$at: $why"))?
         }
         _ => ?
     }
 }
 
-/// An outfit that was asked for and isn't there yet. `path` is the file that it will be in, and `since` when a process began with it, or 0 before that.
-priv struct Awaited { path: str, told: Dressing, since: u64 = 0 }
+/// An outfit that was asked for and isn't there yet. `path` is the file that it will be in, `since` when a process began with it, or 0 before that, `fails`
+/// why it can't be worked out here, and `done` whether this process has worked it out itself.
+priv struct Awaited { path: str, told: Dressing, since: u64 = 0, fails: Option<str> = .None, done: bool = false }
 
 /// Knows how outfits lie, or has it worked out. `others` are folders with outfits that came with a packed game.
 struct Drapes { keep: str, others: Vec<str> = [], priv awaited: Vec<Awaited> = [] }
@@ -63,33 +70,92 @@ fn Drapes.ask(mut d: Drapes, name: str, told: Dressing) -> DrapeAnswer needs { s
         d.awaited.push(Awaited { path, told: Dressing { figure: told.figure.clone(), clothes: [Hung { file: c.file.clone(), tucked: c.tucked } for c in told.clothes], keep: d.keep.clone() } })
         return .Later
     }
-    let why = (try std.sys.Fs.read_text(why_file(path))).ok()
-    if why is .None && (d.awaited[i].since == 0 || std.perf.now_ns() - d.awaited[i].since < LONGEST_DRAPE) { return .Later }
+    let why: Option<str> = if d.awaited[i].fails is .Some(x) { .Some(x.clone()) } else { (try std.sys.Fs.read_text(why_file(path))).ok() }
+    if why is .None && !d.awaited[i].done && (d.awaited[i].since == 0 || std.perf.now_ns() - d.awaited[i].since < LONGEST_DRAPE) { return .Later }
     d.awaited.retain({ a => a.path != path })
     .Never { why: why ?? "the process that works out how clothes lie did not come to its end" }
+}
+
+/// How one garment lies on a body by itself, which is worked out here when it is not known yet.
+fn Drapes.now(mut d: Drapes, dummy: Dummy, file: str, garment: ichor.clothes.Garment) -> ichor.clothes.Lies needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let name = ichor.clothes.kept_name(dummy.skeleton, dummy.solid, [(garment.clone(), false)])
+    let told = Dressing { figure: dummy.file.clone(), clothes: [Hung { file: file.clone(), tucked: false }] }
+    loop {
+        match d.ask(name, told)? {
+            .Known { lies } => { return lies }
+            .Later => d.work_here()
+            .Never { why } => { fail Refused { why: "$file does not go onto the figure in ${dummy.file}: $why", example: "ichor help clothes" } }
+        }
+    }
 }
 
 /// Forgets outfits that nobody waits for any more, unless a process is at work on them.
 fn Drapes.only(mut d: Drapes, names: [str]) {
     let paths = [std.path.join(d.keep, n) for n in names]
-    d.awaited.retain({ a => a.since > 0 || paths.contains(a.path) })
+    d.awaited.retain({ a => (a.since > 0 && !a.done) || paths.contains(a.path) })
 }
 
-/// Lets processes begin with what was asked for, `most` at the same time. `program` is the engine itself. They go on by themselves and write their answers
-/// whole, so nobody has to wait for them.
-fn Drapes.work(mut d: Drapes, program: str, most: u64) needs { std.sys.Process } fails { std.sys.IoError } {
+/// Lets processes begin with what was asked for, `most` at the same time. They go on by themselves and write their answers whole, so nobody has to wait for them.
+fn Drapes.work(mut d: Drapes, most: u64) needs { std.sys.Process } {
     let busy: u64 = 0
     for a in d.awaited { if a.since > 0 { busy += 1 } }
     for a in mut d.awaited {
-        if a.since > 0 || busy >= most { continue }
-        let c = std.sys.command(program)
-        c.args = ["drape", std.json.encode(a.told)]
-        let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: false, detached: true })?
-        match child.detach() {
-            .Ok(_) => {}
-            .Err(e) => { let std.sys.IoDetachError { child, .. } = move e; child.abort() }
-        }
-        a.since = std.perf.now_ns()
-        busy += 1
+        if a.since > 0 || a.done || a.fails is .Some(_) || busy >= most { continue }
+        try {
+            let c = std.sys.command(std.sys.Process.self_path()?)
+            c.args = ["drape", std.json.encode(a.told)]
+            let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: false, detached: true })?
+            match child.detach() {
+                .Ok(_) => {}
+                .Err(e) => { let std.sys.IoDetachError { child, .. } = move e; child.abort() }
+            }
+            a.since = std.perf.now_ns()
+            busy += 1
+        } catch { std.sys.IoError { path, kind } => a.fails = .Some("$path: $kind") }
     }
+}
+
+/// Works out here and now all that was asked for.
+fn Drapes.work_here(mut d: Drapes) needs { std.sys.Fs } {
+    for a in mut d.awaited {
+        if a.done { continue }
+        try { drape_as_told(std.json.encode(a.told))? } catch {
+            Refused { why, .. } => a.fails = .Some(why)
+            ichor.scene.BadFile { path, why } => a.fails = .Some("$path: $why")
+            std.sys.IoError { path, kind } => a.fails = .Some("$path: $kind")
+        }
+        a.done = true
+    }
+}
+
+/// The files that tell how outfits of these people lie, of all that were ever worked out in the folder, and where their garments are worn. What was worked out for a garment or a figure that is
+/// another one by now is not among them.
+fn Closet.kept(c: Closet) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    if !std.sys.Fs.exists(c.drapes.keep)? { return out }
+    for x in c.worn {
+        let path = std.path.join(c.drapes.keep, x.garment.worn_name(WORN_WIDE))
+        if !out.contains(path) && std.sys.Fs.exists(path)? { out.push(path) }
+    }
+    let entries = std.sys.Fs.list(c.drapes.keep)?
+    entries.sort_by { a, b => a.name.cmp(b.name) }
+    for e in entries {
+        if !e.name.ends_with(TOLD) { continue }
+        let name = e.name[0..e.name.len() - TOLD.len()].clone()
+        let path = std.path.join(c.drapes.keep, name)
+        let .Some(text) = (try std.sys.Fs.read_text(told_file(path))).ok() else { continue }
+        let .Some(told) = (try std.json.decode<Dressing>(text)).ok() else { continue }
+        if !std.sys.Fs.exists(path)? { continue }
+        for l in c.loose { if ichor.clothes.kept_name(l.dummy.skeleton, l.dummy.solid, [(l.garment.clone(), false)]) == name && !out.contains(path) { out.push(path.clone()) } }
+        if out.contains(path) { continue }
+        for w in c.wearers {
+            let outfit: Vec<(ichor.clothes.Garment, bool)> = []
+            for x in told.clothes { if w.files.find_index(|f| ichor.clothes.name_of(f) == ichor.clothes.name_of(x.file)) is .Some(i) { outfit.push((w.garments[i].clone(), x.tucked)) } }
+            if outfit.len() == told.clothes.len() && ichor.clothes.kept_name(w.dummy.skeleton, w.dummy.solid, outfit) == name {
+                out.push(path)
+                break
+            }
+        }
+    }
+    out
 }

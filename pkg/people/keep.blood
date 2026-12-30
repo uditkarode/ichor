@@ -18,8 +18,6 @@ fn Spring.keep(mut s: Spring, mut t: ichor.scene.Tape) {
     t.real(mut s.speed)
 }
 
-priv const GRIPS: [Grip; 5] = [.Around, .Flat, .Level, .Handle, .Both]
-
 priv fn load_on(mut t: ichor.scene.Tape, mut x: Option<Load>) {
     let has = x is .Some(_)
     let l = x ?? Load { size: math.Vec3.ZERO, grip: .Around }
@@ -29,13 +27,16 @@ priv fn load_on(mut t: ichor.scene.Tape, mut x: Option<Load>) {
         return
     }
     t.vector(mut l.size)
-    t.vector(mut l.between)
+    t.vector(mut l.thumb)
+    t.maybe_vector(mut l.at)
+    t.real(mut l.thick)
     t.real(mut l.half)
-    t.vector(mut l.shines)
+    t.flag(mut l.raised)
+    t.real(mut l.rim)
     let n: u64 = 0
-    for i in 0..GRIPS.len() { if GRIPS[i] == l.grip { n = i } }
+    for i in 0..GRIPS.len() { if GRIPS[i].1 == l.grip { n = i } }
     t.choice(mut n, GRIPS.len())
-    l.grip = GRIPS[n]
+    l.grip = GRIPS[n].1
     x = .Some(l)
 }
 

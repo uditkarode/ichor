@@ -4,6 +4,10 @@ const [w, d] = [0.1, 0.062]
 
 export default model({
   size: [w, w, d],
+  weight: 0.2,
+  made_of: "plastic",
+  stands: "wall",
+  handle: [0, 0.05, -0.031],
   words: "button, push button, red button, emergency button, emergency stop, alarm button",
   parts: [
     { box: [w, w, 0.03], round: 0.005, at: [0, 0, d / 2 - 0.015], material: { of: "plastic", color: "#c99a1c", rough: 0.42 } },

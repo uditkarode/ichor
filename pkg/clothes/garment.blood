@@ -92,6 +92,8 @@ pub struct Panel {
     pub faced: bool = false
     pub fabric: str = ""
     pub dye: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    /// Whether its file gives it this color, so that it keeps it when the garment is dyed.
+    pub own_dye: bool = false
     /// The bone whose part of the body it goes around, one of `PARTS`.
     pub around: str = ""
     /// Where its middle lies, one of `SIDES`.
@@ -206,6 +208,21 @@ fn digested(digest: u64, x: u64) -> u64 { (digest ^ x).wrapping_mul(109951162821
 const NOTHING_DIGESTED: u64 = 14695981039346656037
 
 pub fn Garment.pieces(g: Garment) -> u64 { g.panels.len() + g.patches.len() }
+
+/// Meters across its widest piece and up its longest one, which is about as large as it is when it lies flat.
+pub fn Garment.spread(g: Garment) -> math.Vec2 {
+    let out = math.Vec2.ZERO
+    for p in g.panels {
+        let (low, high) = (math.Vec2.splat(1.0e9), math.Vec2.splat(-1.0e9))
+        for c in p.corners {
+            let at = math.Vec2.new(c.x * p.up.y - c.y * p.up.x, c.dot(p.up))
+            low = low.min(at)
+            high = high.max(at)
+        }
+        out = out.max(high.sub(low))
+    }
+    out
+}
 
 /// A panel or a patch by its number.
 pub fn Garment.piece(g: Garment, i: u32) -> view Panel { if i.to_u64() < g.panels.len() { g.panels[i.to_u64()] } else { g.patches[i.to_u64() - g.panels.len()].piece } }
@@ -687,7 +704,9 @@ priv fn Reader.pattern(mut r: Reader, v: std.json.Value, mut g: Garment) -> Know
             p.faced = r.flag(values[i], at, "faced", false)
             if p.faced && p.layers < 2 { r.wrong("$at.layers", "it is ${p.layers}, and a faced piece is at least two layers thick", "\"layers\": 2 or more") }
             p.fabric = r.fabric(values[i], at, .Some(g.fabric.clone()))
-            p.dye = r.color(values[i], at, "dye") ?? g.dye
+            let own = r.color(values[i], at, "dye")
+            p.own_dye = own is .Some(_)
+            p.dye = own ?? g.dye
             p.around = r.word(values[i], at, "around", PARTS, .None)
             p.side = r.word(values[i], at, "side", SIDES, .None)
             for x in r.items(values[i], at, "open", "the numbers of edges that are left as they are cut") {
@@ -747,7 +766,9 @@ priv fn Reader.patches(mut r: Reader, v: std.json.Value, mut known: Known, mut g
         p.faced = r.flag(list[i], at, "faced", false)
         if p.faced && p.layers < 2 { r.wrong("$at.layers", "it is ${p.layers}, and a faced piece is at least two layers thick", "\"layers\": 2 or more") }
         p.fabric = r.fabric(list[i], at, .Some(g.fabric.clone()))
-        p.dye = r.color(list[i], at, "dye") ?? g.dye
+        let own = r.color(list[i], at, "dye")
+        p.own_dye = own is .Some(_)
+        p.dye = own ?? g.dye
         p.warp = r.way(list[i], at, "warp")
         let on = r.piece(list[i], at, "on", panels)
         let origin = r.pair(list[i], at, "at", "[x, y], where [0, 0] of the patch lies on the piece", .None).scale(known.unit)
