@@ -185,15 +185,16 @@ float3 fine_slope(FRAME, uint instance, uint3 v, float2 bary, float3 e1, float3 
 #define WARP_COTTON float3(1.0f, 0.98f, 0.96f)
 #define WEFT_COTTON float3(1.0f, 0.99f, 0.97f)
 // The most of the light of a dark cloth that comes from its weft, new and washed, and the light that new denim gives back in all.
-#define WEFT_MOST float2(0.85f, 0.7f)
+#define WEFT_MOST float2(0.6f, 0.33f)
 #define NEW_DENIM 0.034f
-// Washing takes indigo from the warp to the weft: how far the weft goes from white to the hue of the cloth, and by how much wear it is there.
+// Washing takes indigo from the warp to the weft: how far the weft goes from white to the hue of the cloth, how much of its light it keeps, and by how much wear it is there.
 #define WEFT_STAINED 0.6f
+#define WEFT_WASHED 0.7f
 #define WASHED 0.2f
 // How far the amount of dye spreads in a warp, as the deviation of its logarithm: between what stands out and what lies deep, and from thread to thread.
-// First on new denim, then what wear adds until nothing is left.
-#define DYE_DEEP float2(0.15f, 0.8f)
-#define DYE_UNEVEN float2(0.04f, 0.35f)
+// First on new denim, then what wear adds until nothing is left. A little wear already takes the dye off what stands out, down to the last number.
+#define DYE_DEEP float3(0.15f, 2.0f, 0.52f)
+#define DYE_UNEVEN float2(0.04f, 0.5f)
 // How many meters a pixel covers across the warp and along it when a third of the relief is left. Warps are narrow, and go over three threads at a time. The last one is for the
 // shorter of both: pictures are kept in halved sizes, and what is read between two of them is softer than the pixel.
 #define DYE_SEEN float3(0.00125f, 0.0021f, 0.0012f)
@@ -206,19 +207,28 @@ float3 fine_slope(FRAME, uint instance, uint3 v, float2 bary, float3 e1, float3 
 // first where a thread stands out, which goes from navy over blue to white, and what is left takes light as Beer's law says. A pixel is `wide` at most, and leaves the share `left` of how
 // much the relief differs.
 float3 indigo(float3 color, float worn, float height, Threads t, float2 at, float wide, float left) {
-    float near_ = shown(0.0005f, wide), deep = (DYE_DEEP.x + DYE_DEEP.y * worn) * shown(0.0014f, wide), uneven = (DYE_UNEVEN.x + DYE_UNEVEN.y * worn) * near_;
+    float near_ = shown(0.0005f, wide), deep = min(DYE_DEEP.x + DYE_DEEP.y * worn, DYE_DEEP.z) * shown(0.0014f, wide), uneven = (DYE_UNEVEN.x + DYE_UNEVEN.y * worn) * near_;
     if (deep <= 0.0f) return color;
     float spread = deep * left, much = deep * ((t.top - height) / t.rise - DYE_EVENED * (1.0f - left * left));
     if (near_ > 0.0f) {
-        // Smooth noise spreads by 0.215 around its half. One is as long as a float of the warp. Most is as long as 4 centimeters, over which a thread keeps its dye.
-        float one = noise4(float3(at.x * 2360.0f, at.y * 450.0f, 0.0f)).x - 0.5f, some = noise4(float3(at.x * 2360.0f, at.y * 25.0f, 7.0f)).x - 0.5f;
-        much += uneven * (0.35f * one + 0.95f * some) / 0.215f;
+        // Smooth noise spreads by 0.215 around its half. A thread keeps its dye over 1 to 4 centimeters, so that streaks run along it and its floats are alike.
+        float some = noise4(float3(at.x * 2360.0f, at.y * 90.0f, 0.0f)).x - 0.5f, more = noise4(float3(at.x * 2360.0f, at.y * 25.0f, 7.0f)).x - 0.5f;
+        much += uneven * (0.8f * some + 0.55f * more) / 0.215f;
     }
     // The mean over a spread as Gauss has it, by three of its places. Dye is added until this is the color.
     float3 back = clamp(color / WARP_COTTON, float3(1e-4f), float3(0.95f)), dye = -log(back);
     float far_ = exp(1.732f * sqrt(spread * spread + uneven * uneven));
     for (int i = 0; i < 3; i++) dye += log((exp(-dye * far_) + 4.0f * exp(-dye) + exp(-dye / far_)) / (6.0f * back));
     return WARP_COTTON * exp(-dye * exp(much));
+}
+
+// Where more fibers came together yarn is thicker, and its cloth lighter. In knitted cloth it runs across, so such places are 8 millimeters wide and 3 high, with others of 2 millimeters
+// among them. White cloth is as uneven, but its threads light each other's shade.
+float spun_uneven(Threads t, float3 color, float2 at, float wide) {
+    float much = t.uneven * (1.0f - saturate(luminance(color))) * shown(0.006f, wide);
+    if (much <= 0.0f) return 1.0f;
+    float small = noise4(float3(at * 500.0f, 5.0f)).x - 0.5f, more = noise4(float3(at.x * 125.0f, at.y * 330.0f, 9.0f)).x - 0.5f;
+    return 1.0f + much * (small * shown(0.003f, wide) + 0.9f * more) / 0.215f;
 }
 
 // Reads a picture of threads over the footprint `dx` and `dy`, or where these are zero at a mip.
@@ -263,6 +273,7 @@ void weave(FRAME, INOUT(Surface) s, uint instance, uint3 v, float2 bary, float3 
         s.n = normalize(s.n + b.across * lean.x + b.warp * lean.y);
     }
     s.warp_share = b.turned ? 1.0f - look.g : look.g;
+    if (b.said) look.r *= spun_uneven(t, s.diffuse, b.at, wide);
     if (t.weft > 0.0f) {
         // The color is that of the face. In a dark cloth nearly all light can come from the weft, and in a light one the weft is no darker than the rest.
         float worn = saturate(1.0f - log(max(luminance(s.diffuse), 1e-4f)) / log(NEW_DENIM)), washed = saturate(worn / WASHED);
@@ -270,7 +281,7 @@ void weave(FRAME, INOUT(Surface) s, uint instance, uint3 v, float2 bary, float3 
         cotton /= luminance(cotton);
         most = s.diffuse / cotton;
         float least = min(most.r, min(most.g, most.b)), white = max(0.95f / max3(cotton), least);
-        float weft = min(min(max(t.weft, least), white), mix(WEFT_MOST.x, WEFT_MOST.y, washed) * least / (1.0f - t.warp));
+        float weft = min(min(max(t.weft * mix(1.0f, WEFT_WASHED, washed), least), white), mix(WEFT_MOST.x, WEFT_MOST.y, washed) * least / (1.0f - t.warp));
         float3 warp = (s.diffuse - cotton * (weft * (1.0f - t.warp))) / t.warp;
         if (b.said && !b.turned) {
             float2 part = pixel / DYE_SEEN.xy;
