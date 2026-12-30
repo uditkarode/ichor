@@ -55,21 +55,30 @@ KERNEL_LINE(find_focus) {
 KERNEL(lens_tiles) {
     uint2 from = uint2(float2(px) * TILE * F.detail), to = min(uint2(ceil(float2(px + 1u) * TILE * F.detail)), uint2(F.size));
     float2 fastest = float2(0.0f);
-    float most = 0.0f, least = 1e9f, blur = 0.0f;
+    float most = 0.0f, least = 1e9f, blur = 0.0f, low = 1e30f, high = -1e30f;
     for (uint y = from.y; y < to.y; y++) {
         for (uint x = from.x; x < to.x; x++) {
-            float2 v = tex_read(F.motion, uint2(x, y)).xy;
-            if (v.x == NO_PAST) v = float2(0.0f);
-            float speed = dot(v, v);
-            if (speed > most) { most = speed; fastest = v; }
-            least = min(least, speed);
-            if (F.lens_open > 0.0f) blur = max(blur, abs(blur_radius(F, tex_read(F.depth, uint2(x, y)).x)));
+            if (F.shutter != 0.0f) {
+                float2 v = tex_read(F.motion, uint2(x, y)).xy;
+                if (v.x == NO_PAST) v = float2(0.0f);
+                float speed = dot(v, v);
+                if (speed > most) { most = speed; fastest = v; }
+                least = min(least, speed);
+            }
+            if (F.lens_open > 0.0f) {
+                float z = tex_read(F.depth, uint2(x, y)).x;
+                low = min(low, z);
+                high = max(high, z);
+            }
         }
     }
+    // Signed blur is monotone with depth. One endpoint of the
+    // range has the largest disc, even where the tile crosses focus.
+    if (low <= high) blur = max(abs(blur_radius(F, low)), abs(blur_radius(F, high)));
     fastest *= F.size_out * F.shutter;
     float size = length(fastest);
     fastest *= min(size, 2.0f * TILE) / max(size, 1e-6f);
-    tex_write(F.tiles_out, px, float4(fastest, blur, sqrt(least / max(most, 1e-20f))));
+    tex_write(F.tiles_out, px, float4(fastest, blur, F.shutter != 0.0f ? sqrt(least / max(most, 1e-20f)) : 0.0f));
 }
 
 // Takes over from the neighbors what can reach into this tile.
