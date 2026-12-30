@@ -478,7 +478,7 @@ test "a game says what the materials of a model from a file are made of" { provi
 priv fn refused_part(p: ModelPart) -> str needs { std.sys.Fs } {
     let s = Scene.new()
     try {
-        let _ = s.add_model("lamp", math.Vec3.splat(0.1), [p])?
+        let _ = s.add_model("lamp", math.Vec3.splat(0.1), [p.clone()])?
         ""
     } catch {
         BadFile { why } => why
@@ -511,6 +511,9 @@ test "a lamp with a beam shines out of the side that it says" { provide { std.sy
     assert refused_part(disk).contains("does not say out of which of its sides") && refused_part(ModelPart { lens: .Some(math.Vec3.X), ..disk.clone() }).contains("nothing flat")
 } }
 
+/// How far to the right of its picture a vertex of a mesh is.
+priv fn right_of(s: Scene, m: Mesh, v: u64) -> f32 { f32.from_bits(s.attributes[(m.first_vertex.to_u64() + v) * ATTRIBUTE_WORDS + 2]) }
+
 /// Which way the picture of the largest face that looks up runs from its bottom to its top.
 fn boards_of(s: Scene, i: Instance) -> math.Vec3 {
     let (m, at) = (s.meshes[i.mesh.to_u64()], s.points(i))
@@ -519,8 +522,7 @@ fn boards_of(s: Scene, i: Instance) -> math.Vec3 {
         if at[k[1]].sub(at[k[0]]).cross(at[k[2]].sub(at[k[0]])).normalize_or_zero().y < 0.99 { continue }
         for (a, b) in [(k[0], k[1]), (k[1], k[2]), (k[2], k[0])] {
             let d = at[b].sub(at[a])
-            let across: fn(u64) -> f32 = { v => f32.from_bits(s.attributes[(m.first_vertex.to_u64() + v) * ATTRIBUTE_WORDS + 2]) }
-            if d.length() > 0.5 && (across(a) - across(b)).abs() < 1.0e-4 { return d.normalize_or_zero().abs() }
+            if d.length() > 0.5 && (right_of(s, m, a) - right_of(s, m, b)).abs() < 1.0e-4 { return d.normalize_or_zero().abs() }
         }
     }
     math.Vec3.ZERO

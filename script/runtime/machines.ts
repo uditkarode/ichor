@@ -29,9 +29,9 @@ const TOPICS: { words: RegExp; answer: object }[] = [
   {
     words: /^(climb(s|ing|ers?)?|ladders?|vines?|ropes?|ledges?|edges?|pull(s|_up|s_up)?)$/,
     answer: {
-      about: "A kind with `climb: true` is a ladder, a vine or a rope. Whoever walks against it or uses it gets on: W goes up, S goes down, shift is faster and space jumps off. At the upper end they step onto the floor there, and whoever walks off the edge above it catches hold of it.",
+      about: "A kind with `climb` is a ladder, a vine or a rope: \"ladder\" goes up and down it from its front and its back, and \"rope\" from all around it. `climb: true` takes that from the model, as the ladder of the library does. Whoever walks against it or uses it gets on: W goes up, S goes down, shift is faster and space jumps off. At the upper end they step onto the floor there, and whoever walks off the edge above it catches hold of it.",
       a_ladder: "// kinds/ladder.ts\nexport default kind({ model: \"ladder\", climb: true })\n// Its foot stands on the lower ground, before a wall that is about as high as it is.\nladder: put(\"ladder\", { at: [0, 0, 1.6], facing: 0 })",
-      a_rope: "export default kind({ model: { box: [0.05, 4, 0.05], color: \"#a58a5a\" }, body: \"thin\", climb: true })",
+      a_rope: "export default kind({ model: { box: [0.05, 4, 0.05], color: \"#a58a5a\" }, body: \"thin\", climb: \"rope\" })",
       ledges: "// game.ts\nplayer: { pulls_up: 2 }\n// Before an edge that is up to 2 meters high, space pulls the player up on it.",
       characters: "`goTo`, `follow` and `patrol` go up and down ladders where nobody can walk, between places on the ground of the level, such as below and above a cliff.",
       a_test: "bot.climb(\"ladder\")\n// bot.goTo takes ladders by itself, too: bot.goTo([0, 2.5, 0])",

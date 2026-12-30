@@ -69,7 +69,7 @@ test "what is made can be used at once" {
         let box = make_thing(f, library, ["spice", "loom", "size=1.2x0.9x0.5", "from=box"])?
         assert box.name == "spice_loom" && box.answer.contains("\"size\":\"1.2x0.9x0.5\"")
         // A box gives way to another try under the same name, and a model does not.
-        assert make_thing(f, library, ["a", "larger", "loom", "name=spice_loom", "from=box"])?.name == "spice_loom"
+        assert make_thing(f, library, ["a", "larger", "loom", "name=spice_loom", "from=box", "size=1.5x1x0.6"])?.name == "spice_loom"
         assert (try make_thing(f, library, ["chair", "name=vault"])).ok() is .None
         // The game finds its own first, also when another file of it is broken.
         std.sys.Fs.write(std.path.join(f.game, "assets/hull.ts"), std.bytes.of_str("import { material } from \"ichor\"\nexport default material({ of: \"steel\", color: \"#24405c\", words: \"ship side\" })\n"))?

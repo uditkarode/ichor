@@ -8,7 +8,7 @@ priv fn block(x: (f32, f32), y: (f32, f32), z: (f32, f32)) -> ichor.scene.Block 
 }
 
 /// Four meters wide, three deep and 2.6 high, with a doorway to the south.
-priv fn room(of: str) -> ichor.scene.Scene needs { std.sys.Fs } {
+priv fn room(of: str) -> ichor.scene.Scene needs { std.sys.Fs } fails { ichor.scene.BadFile } {
     let s = ichor.scene.Scene.new()
     let all: Vec<(ichor.scene.Block, str)> = []
     for b in [

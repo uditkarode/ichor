@@ -1,7 +1,7 @@
 /// Water in the physics alone.
 namespace ichor.motion
 
-priv fn pond() -> ichor.scene.Scene needs { std.sys.Fs } {
+priv fn pond() -> ichor.scene.Scene needs { std.sys.Fs } fails { ichor.scene.BadFile } {
     let s = ichor.scene.Scene.new()
     s.add_land(ichor.scene.Land.new(ichor.scene.LandDef { size: 60.0, ground: "grass", rough: 0.0, seed: 1.0, beyond: "flat", shapes: [], pools: [0.0, 0.0, 6.0, 4.0, 0.0, 3.0] })?)?
     s

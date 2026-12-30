@@ -535,6 +535,7 @@ test("sixty things in one room", () => { const m = sound(make(PLACES.room)); hol
 /** The hall and its yard, with a square beside them where things stand. */
 scenes["town"] = {
   ...scenes["hall"]!, areas: { ...scenes["hall"]!.areas, plaza: { from: [10, 0], to: [40, 30], floor: 0 } }, solid: { "the kiosk": { thing: "plaza.kiosk", from: [28.5, 10.5], to: [31.5, 13.5] } },
+  treeShape: { trunk: 0.35, crown: { from: 2.4, radius: 2.5 } },
   things: [
     ["lamp_post", "lanterns", 15, 10, 0.4, 0.4, 0, 4, 0], ["lamp_post", "lanterns", 24, 22, 0.4, 0.4, 0, 4, 0], ["tree", "plane", 20, 25, 6, 6, 0, 7, 0], ["kiosk", "kiosk", 30, 12, 3, 3, 0, 3, 0],
     ["table", "table", 1, 9, 0.7, 0.7, 0, 0.7, 30, ["candle", 1, 9, 0.1, 0.1, 0.7, 0.8, 0]],

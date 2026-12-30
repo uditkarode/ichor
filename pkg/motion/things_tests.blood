@@ -12,7 +12,7 @@ priv fn hall() -> Motion fails { MotionError } {
 
 priv fn box_of(x: f32, y: f32, z: f32) -> Form { Form { size: math.Vec3.new(x, y, z), middle: math.Vec3.new(0.0, y * 0.5, 0.0), kind: 3 } }
 
-priv fn heavy(kg: f32, form: Form) -> Form { Form { weight: .Some(kg), ..form } }
+priv fn heavy(kg: f32, form: Form) -> Form { Form { weight: .Some(kg), ..form.clone() } }
 
 priv fn thing(name: str, form: Form, mode: Mode, at: math.Vec3) -> Thing { Thing { name: name.clone(), forms: [form.clone()], mode, at } }
 
