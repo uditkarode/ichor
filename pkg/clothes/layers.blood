@@ -59,14 +59,28 @@ priv fn Layers.joined(l: Layers, i: u64, t: [u32; 3]) -> bool {
     l.triangles[i - l.points].points.any(|p| l.rings[p.to_u64()].any(|x| x == t[0] || x == t[1] || x == t[2]))
 }
 
+/// On which side of a triangle a place was when it was looked last: that of the triangle itself, or of one beside it, and else the side that the places around it
+/// were on. Cloth that slipped past an edge comes back that way.
+priv fn Layers.side_before(l: Layers, had: [KeptOff], begins: [u32], place: u64, on: u64) -> Option<f32> {
+    let beside: fn(Layers, u64, u64) -> bool = { l, a, b => l.levels[a] == l.levels[b] && l.triangles[a].points.any(|p| { let t = l.triangles[b].points; t[0] == p || t[1] == p || t[2] == p }) }
+    let own = had[begins[place].to_u64()..begins[place + 1].to_u64()]
+    if own.find_index(|h| h.on.to_u64() == on) is .Some(k) { return .Some(own[k].side) }
+    for h in own { if beside(l, h.on.to_u64(), on) { return .Some(h.side) } }
+    let around: Vec<u32> = if place < l.points { l.rings[place].clone() } else { let t = l.triangles[place - l.points].points; [t[0], t[1], t[2]] }
+    for p in around { for h in had[begins[p.to_u64()].to_u64()..begins[p.to_u64() + 1].to_u64()] { if beside(l, h.on.to_u64(), on) { return .Some(h.side) } } }
+    .None
+}
+
 /// Looks which layers are near each other now, and on which side of each other they are to stay. False when the cloth lies in a heap, in which nothing can be
 /// told apart any more.
 fn Layers.find(mut l: Layers, points: [math.Vec3]) -> bool {
     let places = l.points + l.triangles.len()
     let work: u64 = 0
-    // What was near before, in the order of the places, and how far this has come in it.
+    // What was near before, in the order of the places, and where that of each place begins.
     let had = l.near.clone()
-    let known: u64 = 0
+    let begins: Vec<u32> = std.Vec.filled(places + 1, 0)
+    for h in had { begins[h.place.to_u64() + 1] += 1 }
+    for i in 1..begins.len() { begins[i] += begins[i - 1] }
     l.near = []
     let (low, high) = (points[0], points[0])
     for p in points {
@@ -115,7 +129,6 @@ fn Layers.find(mut l: Layers, points: [math.Vec3]) -> bool {
         let p = l.place(points, i)
         let begun = l.near.len()
         fars.clear()
-        while known < had.len() && had[known].place.to_u64() < i { known += 1 }
         let (x, y, z) = square(low, p)
         let at = (z * count[1] + y) * count[0] + x
         // Filling the list moved the beginning of each square to its end.
@@ -135,10 +148,8 @@ fn Layers.find(mut l: Layers, points: [math.Vec3]) -> bool {
             let (own, rank): (u64, Option<u32>) = if i < l.points { (l.own[i].to_u64(), l.ranks[i]) } else { (i - l.points, .Some(l.levels[i - l.points])) }
             let up = way.dot(normal)
             let side: f32 = if up < 0.0 { -1.0 } else { 1.0 }
-            let before: Option<f32> = .None
-            for h in known..had.len() { if had[h].place.to_u64() != i { break }; if had[h].on.to_u64() == on { before = .Some(had[h].side) } }
             // Pieces that lie on each other in an order know which side is right, where both show their outside to the same side.
-            if rank is .Some(r) && r != l.levels[on] && flats[own].1.dot(normal) > 0.5 { side = if r < l.levels[on] { -1.0 } else { 1.0 } } else if before is .Some(s) { side = s } else if up.abs() < far * 0.7 { continue }
+            if rank is .Some(r) && r != l.levels[on] && flats[own].1.dot(normal) > 0.5 { side = if r < l.levels[on] { -1.0 } else { 1.0 } } else if l.side_before(had, begins, i, on) is .Some(s) { side = s } else if up.abs() < far * 0.7 { continue }
             let one = KeptOff { place: i.to_u32(), on: on.to_u32(), side }
             if fars.len() < NEAREST {
                 fars.push(far)
@@ -156,7 +167,11 @@ fn Layers.find(mut l: Layers, points: [math.Vec3]) -> bool {
     true
 }
 
-/// Moves a place of one layer and one of another apart along `up`, by `much` together, and takes the speed that they have against each other that way.
+/// Friction of cloth on cloth: the push along it over that onto it when it slips.
+priv const CLOTH_GRIPS: f32 = 0.5
+
+/// Moves a place of one layer and one of another apart along `up`, by `much` together, and takes the speed that they have against each other that way. The
+/// push holds them on each other, so that they don't slide.
 /// A place is three points with their shares. What the one gets the other gives, or both would drift off together. `before` is where the points were at
 /// the last step.
 fn part(own: [u32; 3], mine: math.Vec3, on: [u32; 3], shares: math.Vec3, up: math.Vec3, much: f32, mut points: Vec<math.Vec3>, mut before: Vec<math.Vec3>) {
@@ -170,7 +185,14 @@ fn part(own: [u32; 3], mine: math.Vec3, on: [u32; 3], shares: math.Vec3, up: mat
         speed += points[i].sub(before[i]).dot(up) * share
     }
     let slower = up.scale(speed / weight)
-    for (p, share) in give { before[p.to_u64()] = before[p.to_u64()].add(slower.scale(share)) }
+    let slide = math.Vec3.ZERO
+    for (p, share) in give {
+        let i = p.to_u64()
+        before[i] = before[i].add(slower.scale(share))
+        slide = slide.add(points[i].sub(before[i]).scale(share))
+    }
+    let held = slide.scale(std.f32.min(CLOTH_GRIPS * much.abs() / std.f32.max(slide.length(), 1.0e-9), 1.0) / weight)
+    for (p, share) in give { points[p.to_u64()] = points[p.to_u64()].sub(held.scale(share)) }
 }
 
 /// Pushes layers apart that are nearer than `LAYER`. `before` is where the points were at the last step.
@@ -215,7 +237,7 @@ test "a fold does not go through the cloth beneath it" {
 }
 
 test "layers that press on each other come to rest where they are" {
-    // Two sheets of 20 by 20 cm that are pressed on each other by their corners, with nothing that holds them.
+    // Two sheets of 20 by 20 cm that are pressed on each other, with nothing else that holds them.
     let s = ichor.cloth.Sheet {}
     for n in 0..2u32 {
         let first = s.points.len().to_u32()
