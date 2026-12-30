@@ -277,6 +277,14 @@ fn Relief.below(r: Relief, g: Garment, patch: u32, at: math.Vec2) -> Option<Plac
     .Some(r.carried(Place { piece: s.on, at: s.place(g.patches[k].piece, at) }, math.Vec2.X).0)
 }
 
+/// Whether a patch lies on the inside of the piece that it is sewn to, as the bag of a pocket does. One that is only `under` another patch, as a pocket
+/// below its flap, lies on the outside.
+fn Relief.behind(r: Relief, g: Garment, patch: u32) -> bool {
+    let k = patch.to_u64() - g.panels.len()
+    let .Some(s) = r.placed[k] else { return false }
+    g.patches[k].piece.under == .Some(s.on)
+}
+
 priv fn puckers(fabric: str, amount: f32) -> (f32, f32) {
     let t = thickness(fabric)
     (amount * t * 2.1, 14.0 * t)
@@ -492,7 +500,8 @@ priv fn Relief.add_patch(mut r: Relief, g: Garment, k: u64) {
     let below = g.piece(s.on).fabric
     let t = thickness(p.piece.fabric) * PRESSED
     let place: fn(Sewn, Panel, math.Vec2) -> math.Vec2 = { s, piece, q => s.place(piece, q) }
-    if p.piece.under is .Some(_) {
+    let behind = r.behind(g, i.to_u32())
+    if behind {
         let border = [place(s, p.piece, q) for q in r.shapes[i].border]
         let (low, high) = (math.Vec2.splat(std.f32.MAX), math.Vec2.splat(-std.f32.MAX))
         for q in border { low = low.min(q); high = high.max(q) }
@@ -504,7 +513,7 @@ priv fn Relief.add_patch(mut r: Relief, g: Garment, k: u64) {
         if r.bands[b].piece != i.to_u32() || r.bands[b].finish.sewing.rows == 0 || r.bands[b].finish.ending == .Fold { continue }
         let line = course_of([place(s, p.piece, q) for q in r.bands[b].line.points])
         let f = Finish { waves: r.bands[b].finish.waves * 0.7, every: puckers(below, 1.0).1 }
-        if p.piece.under is .Some(_) { f.sewing = std.mem.replace(mut r.bands[b].finish.sewing, Sewing {}) }
+        if behind { f.sewing = std.mem.replace(mut r.bands[b].finish.sewing, Sewing {}) }
         let seed = r.bands[b].seed + 7
         r.bands.push(Band { piece: s.on, line, finish: f, seed })
     }
@@ -696,7 +705,7 @@ priv const STANDS_OFF: f32 = 0.4
 fn Relief.lift(r: Relief, g: Garment, patch: u32, at: math.Vec2) -> f32 {
     let p = g.patches[patch.to_u64() - g.panels.len()]
     let t = thickness(p.piece.fabric) * PRESSED
-    if p.piece.under is .Some(_) { return -t * 1.5 }
+    if r.behind(g, patch) { return -t * 1.5 }
     let .Some(s) = r.placed[patch.to_u64() - g.panels.len()] else { return t }
     let border = r.shapes[patch.to_u64()].border
     let (low, high) = (border[0].y, border[0].y)
