@@ -23,7 +23,7 @@ priv const WITHIN: f32 = 0.001
 priv const INSIDE: (f32, f32) = (0.002, 0.007)
 
 /// Where a place of the piece that a patch is sewn to is on the patch: `Sewn.place` the other way around.
-priv fn Sewn.unplace(s: Sewn, patch: Panel, p: math.Vec2) -> math.Vec2 {
+fn Sewn.unplace(s: Sewn, patch: Panel, p: math.Vec2) -> math.Vec2 {
     let zero = s.place(patch, math.Vec2.ZERO)
     let (x, q) = (s.place(patch, math.Vec2.X).sub(zero), p.sub(zero))
     math.Vec2.new(x.dot(q), cross(x, q)).scale(1.0 / x.length_sq())
