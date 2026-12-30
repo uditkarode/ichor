@@ -1,0 +1,33 @@
+{
+  "person": "woman",
+  "bones": {
+    "hips": {"at": [-0.0427, 0.8685, 0.0581], "up": [-0.1148, 0.9933, 0.0122], "front": [0.0838, 0.0219, -0.9962]},
+    "spine": {"at": [-0.0547, 0.9721, 0.0594], "up": [-0.1148, 0.9933, 0.0122], "front": [0.092, 0.0229, -0.9955]},
+    "chest": {"at": [-0.0699, 1.1042, 0.061], "up": [-0.1148, 0.9933, 0.0122], "front": [0.1002, 0.0238, -0.9947]},
+    "upperChest": {"at": [-0.0852, 1.2362, 0.0626], "up": [-0.1148, 0.9933, 0.0122], "front": [0.1072, 0.0246, -0.9939]},
+    "neck": {"at": [-0.1013, 1.3867, 0.0532], "up": [-0.0768, 0.9792, -0.1876], "front": [0.1584, -0.1738, -0.972]},
+    "head": {"at": [-0.0971, 1.4183, 0.024], "up": [-0.0177, 0.9079, -0.4188], "front": [0.2087, -0.4063, -0.8896]},
+    "leftUpperArm": {"at": [-0.2632, 1.3062, 0.0452]},
+    "leftLowerArm": {"at": [-0.2904, 1.0368, 0.0658]},
+    "leftHand": {"at": [-0.1623, 1.0541, -0.1448], "fingers": [0.297, 0.103, -0.9493], "palm": [0.7742, 0.556, 0.3025]},
+    "leftUpperLeg": {"at": [-0.1376, 0.8631, 0.05]},
+    "leftLowerLeg": {"at": [-0.1337, 0.4896, 0.1048]},
+    "leftFoot": {"at": [-0.1129, 0.1195, 0.1146], "sole": [-0.0002, -0.1196, 0.0004]},
+    "leftToes": {"at": [-0.0892, 0.0347, -0.0437]},
+    "rightUpperArm": {"at": [0.0715, 1.3509, 0.0824]},
+    "rightLowerArm": {"at": [0.1419, 1.0965, 0.0811]},
+    "rightHand": {"at": [0.0644, 0.9537, -0.1288], "fingers": [-0.5654, -0.4157, -0.7124], "palm": [-0.7987, 0.0606, 0.5986]},
+    "rightUpperLeg": {"at": [0.0522, 0.874, 0.0662]},
+    "rightLowerLeg": {"at": [0.1497, 0.5144, -0.0143]},
+    "rightFoot": {"at": [0.1279, 0.1262, 0.0422], "sole": [-0.0005, -0.1264, 0.0003]},
+    "rightToes": {"at": [0.2592, 0.0424, -0.0716]},
+    "leftEye": {"at": [-0.1118, 1.4959, -0.0942]},
+    "rightEye": {"at": [-0.0562, 1.4996, -0.0854]}
+  },
+  "materials": {"scan": {"layer": "body", "labels": "HSR0015-Body-015.png", "bones": "HSR0015-Body-015_bones.png", "strands": "HSR0015-Body-015_strands.png"}},
+  "figures": {
+    "Female_Scan_hat": {"about": "woman, long light brown hair, dark red wool cap, black quilted jacket, light jeans, black boots", "hair": {"style": "straight"}}
+  },
+  "source": "https://huggingface.co/datasets/digitalrealitylab/HSRD-100 HSR0015-Body-015, HSRD-100: 100 High-Quality 3D Human Scans Dataset, Digital Reality Lab, 2025",
+  "license": "CC BY 4.0"
+}

@@ -22,7 +22,7 @@ You need:
 
 ```sh
 tools/fetch_bistro.sh       # downloads the street, 2.3 GB
-uv run tools/people.py      # downloads the people, 700 MB
+uv run tools/people.py      # downloads the people, 1.7 GB
 uv run tools/props.py       # downloads the objects, like food and bikes, 240 MB
 uv run tools/materials.py   # downloads the materials that games build rooms with, 290 MB
 uv run tools/fabrics.py     # downloads scans of cloth and makes its threads and stitches out of them, 1.2 GB
@@ -31,7 +31,7 @@ blood build ichor.main --release -o build/ichor
 build/ichor open
 ```
 
-If you have the people from before their clothes said how their threads run, run `uv run tools/garments.py`. It adds the fabrics and downloads nothing.
+If you have the people from before their files said who they are and what they wear, run `uv run tools/people.py` again.
 
 ### Controls
 
@@ -103,11 +103,13 @@ Start it on Windows with `ichor.exe open`, or play a game with `ichor.exe play g
 This is a café in Paris. It copies the camera, the sun and the street from [a real photo](https://commons.wikimedia.org/wiki/File:Paris_75001_Rue_Saint-Honor%C3%A9_Sidewalk_caf%C3%A9.jpg) by Maria Eklind. Run the commands under "How to run it" first, because it uses the same people and objects.
 
 ```sh
-uv run tools/scan_maps.py   # finds the skin, hair and clothes of the scanned people, 1.8 GB
+uv run tools/scan_maps.py   # downloads the scanned people and takes the light of the scanner's room out of them, 1.8 GB
 uv run tools/scans.py       # makes the scanned people, 400 MB
 uv run tools/honore.py      # makes the café, 600 MB
 build/ichor open scene=assets/honore/honore.gltf size=1620x1080
 ```
+
+Where skin, hair and each garment of these people are, what they are made of and where their bones are is said in `tools/labels/people`. `tools/people_labels.py` tells what the files there have.
 
 To change the time of day while it is open, run one of these:
 

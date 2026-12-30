@@ -1,0 +1,8 @@
+{
+  "#3060d0": {"is": "cloth", "garment": "jeans", "fabric": "denim"},
+  "#30a050": {"is": "cloth", "garment": "T-shirt", "fabric": "jersey"},
+  "#d0a020": {"is": "thing", "part": "sole"},
+  "#e0a080": {"is": "skin"},
+  "#9040b0": {"is": "cloth", "garment": "shoes", "fabric": "leather"},
+  "#d06020": {"is": "thing", "part": "rivet"}
+}
