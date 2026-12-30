@@ -84,7 +84,10 @@ Bolt bolt_at(FRAME, uint instance, uint3 v, float2 bary, float3 e1, float3 e2, f
     b.at = float2(dot(at, side), dot(at, way));
     b.dx = g1 * dot(d1, side) + g2 * dot(d2, side);
     b.dy = g1 * dot(d1, way) + g2 * dot(d2, way);
-    b.warp = normalize(b.dy - n * dot(n, b.dy) + float3(1e-9f));
+    float3 along = b.dy - n * dot(n, b.dy), t, u;
+    basis(n, t, u);
+    // Cloth without a pattern has threads all the same.
+    b.warp = dot(along, along) > 1e-12f ? normalize(along) : t;
     b.across = cross(n, b.warp);
     // A piece whose picture is a mirror image has slants that go the right way too.
     if (dot(b.dx, b.across) < 0.0f) {
