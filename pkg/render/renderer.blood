@@ -919,6 +919,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     // always drains the half given by frame parity. keep_fog returns it
     // empty before glass or other rays can add new light. In steady light
     // patch_resolve leaves room for all the cells in the same buffer.
+    b.define_uint("FOG_LAYERS", FOG_LAYERS)
     b.define_uint("FOG_FIRST_COUNT", (FOG_SHARED / 16).to_u32())
     b.buffer_from("FogSum", "fog_sums", if set.steady { s.lamplight.patch_sums } else { s.sums }, if set.steady { 0 } else { now * FOG_SHARED })
     b.buffer_from("FogSum", "fog_rest", if set.steady { s.lamplight.patch_sums } else { s.fog_sums }, if set.steady { FOG_SHARED } else { 0 })
@@ -1119,6 +1120,10 @@ priv fn Settings.bloom_size(s: Settings, level: u32) -> (u32, u32) {
     (ichor.gpu.mip_size(s.width, level + 1), ichor.gpu.mip_size(s.height, level + 1))
 }
 
+/// Two by two output pixels can share their samples when every
+/// one of them covers exactly two by two input pixels.
+priv fn Settings.shared_bloom(s: Settings) -> bool { s.width % 4 == 0 && s.height % 4 == 0 }
+
 /// The last bloom levels fit in one threadgroup. Keep levels 2 and 3
 /// separate for rain, exposure and tone mapping. As in passes/bloom.h.
 priv const BLOOM_TEXELS: u64 = 768
@@ -1135,6 +1140,16 @@ priv fn Settings.bloom_tail(s: Settings) -> u32 {
     }
     // A single level already takes one dispatch.
     if first == BLOOM_LEVELS - 1 { BLOOM_LEVELS } else { first }
+}
+
+test "the first bloom shares samples only across complete pairs at an exact halving" {
+    for w in 1u32..20 {
+        for h in 1u32..20 {
+            let s = Settings { width: w, height: h }
+            let (x, y) = s.bloom_size(0)
+            assert s.shared_bloom() == (w == x * 2 && h == y * 2 && x % 2 == 0 && y % 2 == 0)
+        }
+    }
 }
 
 test "the bloom tail fits even when a side has reached one texel" {
@@ -1687,9 +1702,12 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool, sky: bool) needs { ichor.
     let overlay = (r.look.fog != 0.0 || r.world.plume_count() > 0) && (r.store.overlay.width != r.store.depth.width || r.store.overlay.height != r.store.depth.height)
     let rain = r.look.rain > 0.0 && (r.store.rain_sum.size < bytes || r.store.roofs.width == 1)
     let sparks = r.world.spark_count() > 0 && r.store.spark_space(r.settings).size < bytes
-    let sum = sums && r.store.accumulated.width != r.settings.width
-    let lens = r.look.has_lens() && r.store.reach.width == 1
-    let blur = r.look.aperture > 0.0 && r.store.radii[1].width == 1
+    let sum = sums && (r.store.accumulated.width != r.settings.width || r.store.accumulated.height != r.settings.height)
+    let across = (r.settings.width + LENS_TILE - 1) / LENS_TILE
+    let down = (r.settings.height + LENS_TILE - 1) / LENS_TILE
+    let (w, h) = ((r.settings.width + 1) / 2, (r.settings.height + 1) / 2)
+    let lens = r.look.has_lens() && (r.store.reach.width != across || r.store.reach.height != down)
+    let blur = r.look.aperture > 0.0 && (r.store.radii[1].width != w || r.store.radii[1].height != h)
     let apart = r.needs_apart()
     let threads = r.world.thin_cloth() == CLOTH_OPEN && r.store.sun_left.size < bytes / 2
     if !clouds && !shape && !fog && !overlay && !rain && !sparks && !sum && !lens && !blur && !apart && !threads { return }
@@ -1719,21 +1737,29 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool, sky: bool) needs { ichor.
     if sparks { remake(r.dev, mut r.store.sparks_on, bytes, .Private)? }
     if threads { remake(r.dev, mut r.store.sun_left, bytes / 2, .Private)? }
     if lens {
-        let across = (r.settings.width + LENS_TILE - 1) / LENS_TILE
-        let down = (r.settings.height + LENS_TILE - 1) / LENS_TILE
-        r.store.tiles = again(r.dev, r.store.tiles, across, down)?
-        r.store.reach = again(r.dev, r.store.reach, across, down)?
+        // The lens writes every tile before spread_tiles, then every
+        // reach before shrink_picture or the shutter reads it.
+        r.store.tiles = retarget(r.dev, r.store.tiles, across, down)?
+        r.store.reach = retarget(r.dev, r.store.reach, across, down)?
     }
     if blur {
-        let (w, h) = ((r.settings.width + 1) / 2, (r.settings.height + 1) / 2)
         // The lens finishes with the half-size picture before bloom
         // starts. For odd dimensions only the lens rounds up.
         if r.store.shrunk.raw == 0 && (r.store.bloom[0].width < w || r.store.bloom[0].height < h) {
             r.store.shrunk = target(r.dev, w, h, .RGBA16F)?
         }
-        for i in 0..2 { r.store.radii[i] = again(r.dev, r.store.radii[i], w, h)? }
+        // Until each side has a full picture, shrink_picture uses
+        // zero for its history instead of reading the new texture.
+        r.sharp = [true; 2]
+        for i in 0..2 { r.store.radii[i] = retarget(r.dev, r.store.radii[i], w, h)? }
     }
-    if sum { r.store.accumulated = again(r.dev, r.store.accumulated, r.settings.width, r.settings.height)? }
+    if sum {
+        // A first reference sample or add_input starts at zero and
+        // replaces every pixel. Developing alone still needs a clear.
+        r.store.accumulated = if sky && r.samples == 0 {
+            retarget(r.dev, r.store.accumulated, r.settings.width, r.settings.height)?
+        } else { again(r.dev, r.store.accumulated, r.settings.width, r.settings.height)? }
+    }
 }
 
 /// `casts` tells whether this frame gathers light behind glasses.
@@ -2320,17 +2346,29 @@ priv fn Renderer.weigh_lamps(r: Renderer) -> Task {
 
 priv fn light_rain(fresh: bool) -> Task { task_with("light_rain", if fresh { 1 } else { 0 }, RAIN_LIGHT.0, RAIN_LIGHT.1 * RAIN_LIGHT.2) }
 
-/// Blurs what is out of focus or moves.
-priv fn Renderer.open_lens(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
+/// Only the depth, motion and focus are needed for the lens tiles.
+/// In a regular frame those inputs are ready before the final
+/// groups of tracing. Keep one barrier between each pair of lens steps.
+priv fn Renderer.aim_lens(r: Renderer, mut groups: Vec<Vec<Task>>) {
     let across = r.store.tiles.width
     let down = r.store.tiles.height
-    let groups: Vec<Vec<Task>> = [
-        [task("find_focus", 64, 1)]
-        [task("lens_tiles", across, down)]
-        [task("spread_tiles", across, down)]
-    ]
+    let first = groups.len() - 3
+    groups[first].push(task("find_focus", 64, 1))
+    groups[first + 1].push(task("lens_tiles", across, down))
+    groups[first + 2].push(task("spread_tiles", across, down))
+}
+
+/// A photo has no trace groups to share. The aperture always waits
+/// for the finished colors and the previous picture to be free.
+priv fn Renderer.open_lens(mut r: Renderer, w: Work, aimed: bool) needs { ichor.gpu.Gpu } {
     let now = (r.frame % 2).to_u64()
     r.sharp[now] = r.look.aperture <= 0.0
+    if aimed && r.sharp[now] { return }
+    let groups: Vec<Vec<Task>> = []
+    if !aimed {
+        groups.append_move([[], [], []])
+        r.aim_lens(mut groups)
+    }
     if !r.sharp[now] {
         let half = (r.store.radii[0].width, r.store.radii[0].height)
         groups.push([task_with("shrink_picture", if r.sharp[1 - now] { 1 } else { 0 }, half.0, half.1)])
@@ -2339,10 +2377,10 @@ priv fn Renderer.open_lens(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
     r.run(w, "lens", groups)
 }
 
-/// Spreads bright light over ever smaller pictures and back, measures the light, and makes the picture. With `glare`, some of
-/// the light of lamps is in a picture of its own.
+/// Spreads bright light over ever smaller pictures and back, measures the light, and makes the picture.
+/// Only regular frames have separate glare and have already aimed the lens during tracing.
 priv fn Renderer.finish_picture(mut r: Renderer, w: Work, glare: bool) needs { ichor.gpu.Gpu } {
-    if r.look.has_lens() { r.open_lens(w) }
+    if r.look.has_lens() { r.open_lens(w, glare) }
     let sparks = r.world.spark_count()
     if sparks > 0 {
         // Only regular frames with an upscaler ran steady_picture.
@@ -2355,8 +2393,14 @@ priv fn Renderer.finish_picture(mut r: Renderer, w: Work, glare: bool) needs { i
     let tail = r.settings.bloom_tail()
     for i in 0..tail {
         let (width, height) = r.settings.bloom_size(i)
+        let four = i == 0 && r.settings.shared_bloom()
+        let side = if four { 2u32 } else { 1u32 }
         let probe = tail < BLOOM_LEVELS && i + 1 == tail
-        groups.push([Task { name: "bloom_down", push: [i, if i == 0 && glare { 1 } else { 0 }, if probe { 1 } else { 0 }, 0], over: .Threads { width, height } }])
+        groups.push([Task {
+            name: "bloom_down"
+            push: [i, if i == 0 && glare { 1 } else { 0 }, if probe { 1 } else { 0 }, if four { 1 } else { 0 }]
+            over: .Threads { width: width / side, height: height / side }
+        }])
     }
     if tail < BLOOM_LEVELS { groups.push([task_with("bloom_tail", tail, 64, 1)]) }
     let levels = std.num.min(tail, BLOOM_LEVELS - 1)
@@ -2579,7 +2623,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     if r.look.fog != 0.0 { lists.push(task("find_fog", (width + 1) / 2, (height + 1) / 2)) }
     // A history can still be needed if the fog lifts, then returns.
     let keep_fog = r.look.fog != 0.0 || (r.store.fog_known && !r.reset && !r.relight && !r.cut)
-    if keep_fog { lights.push(task_with("keep_fog", FOG_LAYERS, FOG_CELLS.0, FOG_CELLS.1 * (FOG_CELLS.2 / FOG_LAYERS))) }
+    if keep_fog { lights.push(task("keep_fog", FOG_CELLS.0, FOG_CELLS.1 * (FOG_CELLS.2 / FOG_LAYERS))) }
     if steady { lamps.push(task("patch_trace", (width + 1) / 2, (height + 1) / 2)) }
     let groups: Vec<Vec<Task>> = []
     let moved = if r.reset || r.relight { r.world.all_cloth() } else { r.world.cloth_moved.clone() }
@@ -2646,7 +2690,6 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
             [task_with("blur_b", 4, width, height)]
             [task_with("blur_a", 8, width, height)]
             [task_with("blur_b", 16, width, height)]
-            [task("shade", width, height)]
         ])
     } else {
         groups.push([task_list("explore_paths", LIST_EXPLORE)])
@@ -2661,9 +2704,17 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
             [task("share_paths", width, height)]
             [size_lists([LIST_SHARE])]
             [task_list("look_shared", LIST_SHARE)]
-            [task("merge_paths", width, height)]
-            [task("shade", width, height)]
         ])
+    }
+    // The two tile passes keep the same dimensions across the wait.
+    // In paths, leave merge_paths and shade next to one another too.
+    let last = groups.len()
+    groups.push([])
+    if r.look.has_lens() { r.aim_lens(mut groups) }
+    if steady { groups[last].push(task("shade", width, height)) }
+    else {
+        groups[last].push(task("merge_paths", width, height))
+        groups.push([task("shade", width, height)])
     }
     r.run(w, "trace", groups)
     if r.noting { r.step(w, "note_input", width, height) }
@@ -3847,6 +3898,7 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
             r.world.show_glowing([], [])
             r.look.fog = 0.005
             let _ = r.draw(0.016)?
+            assert FOG_CELLS.2 % FOG_LAYERS == 0
             assert r.store.fog[1].width == 160 && r.steps.contains("find_fog") && r.steps.contains("keep_fog")
             if steady {
                 assert r.store.fog_sums.size == FOG_COLUMNS * 4 && r.store.lamplight.patch_sums.size >= FOG_WORDS * 4
@@ -4061,5 +4113,31 @@ test "clouds can draw alongside prepare only when their light is ready" {
         r.look.sun_height += 0.002
         let _ = r.draw(0.016)?
         assert r.steps.contains("sky_map") && r.steps.contains("draw_clouds")
+    }
+}
+
+test "lens tiles share the last three trace groups in both light modes" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        for steady in [false, true] {
+            let scene = ichor.scene.Scene.new()
+            let view_ = scene.view
+            let world = World.load(dev, move scene, 64, "shaders")?
+            let set = Settings { width: 161, height: 97, steady, own_denoiser: true }
+            let r = Renderer.new(dev, move world, view_, set, "shaders")?
+            r.look.aperture = 0.0
+            r.look.shutter = 0.01
+            let _ = r.draw(0.016)?
+            assert r.steps.contains("trace") && !r.steps.contains("lens")
+            r.apart = true
+            let _ = r.draw(0.016)?
+            let order: Vec<str> = [x.clone() for x in r.steps if x == "find_focus" || x == "lens_tiles" || x == "spread_tiles" || x == "shade"]
+            assert order == ["find_focus", "lens_tiles", "spread_tiles", "shade"]
+            r.apart = false
+            r.look.aperture = 2.0
+            let _ = r.draw(0.016)?
+            assert r.steps.contains("lens")
+        }
     }
 }
