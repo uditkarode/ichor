@@ -36,6 +36,12 @@ priv fn fitted(t: ichor.scene.Tuned) -> ichor.scene.Tuned {
     ichor.scene.Tuned { rough: near(t.rough, -1.0, 1.0), shine: near(t.shine, 0.0, MOST_FACTOR), bright: near(t.bright, 0.0, MOST_FACTOR), fabric: t.fabric }
 }
 
+/// A number that such a file has for a material, or `usual` when it says nothing.
+priv fn tuned_number(name: str, all: std.json.Value, field: str, usual: f32) -> f32 fails { Refused } {
+    let .Some(x) = all.get_view(field) else { return usual }
+    (x.as_f64() ?? fail Refused { why: "$field of $name is no number", example: "\"$name\": { \"$field\": 0.5 }" }).to_f32()
+}
+
 /// The materials in the text of such a file.
 priv fn tuned_in(text: str) -> Vec<(str, ichor.scene.Tuned)> fails { Refused } {
     let odd = Refused { why: "it can't be read", example: "{ \"alley_floor\": { \"rough\": 0.1, \"shine\": 1.2 }, \"coat\": { \"fabric\": \"wool\" } }" }
@@ -44,10 +50,10 @@ priv fn tuned_in(text: str) -> Vec<(str, ichor.scene.Tuned)> fails { Refused } {
     let out: Vec<(str, ichor.scene.Tuned)> = []
     for i in 0..keys.len() {
         let t = ichor.scene.Tuned {}
-        if values[i].get_view("rough") is .Some(x) { t.rough = (x.as_f64() ?? 0.0).to_f32() }
-        if values[i].get_view("shine") is .Some(x) { t.shine = (x.as_f64() ?? 1.0).to_f32() }
-        if values[i].get_view("bright") is .Some(x) { t.bright = (x.as_f64() ?? 1.0).to_f32() }
-        if values[i].get_view("fabric") is .Some(x) { t.fabric = .Some(fabric_named(x.as_str() ?? "")?) }
+        t.rough = tuned_number(keys[i], values[i], "rough", 0.0)?
+        t.shine = tuned_number(keys[i], values[i], "shine", 1.0)?
+        t.bright = tuned_number(keys[i], values[i], "bright", 1.0)?
+        if values[i].get_view("fabric") is .Some(x) { t.fabric = .Some(fabric_named(x.as_str() ?? std.json.encode(x))?) }
         out.push((keys[i].clone(), fitted(t)))
     }
     out
