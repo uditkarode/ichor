@@ -21,6 +21,8 @@ namespace ichor.vulkan
     oidn: bool = false
     /// The driver tells how much memory is in use.
     budget: bool = false
+    /// DLSS that makes up frames between drawn ones, which cards from the 40 series on have.
+    frames: bool = false
 }
 
 /// `parts` are the structures of its features, each as its `sType`, its size in bytes, and a bit for each feature that has to be there.
@@ -39,6 +41,9 @@ priv fn extras() -> Vec<Extra> {
     ]
 }
 
+/// All names that `Info.uses` can have, which `without=` takes too.
+pub const NAMES: [str; 9] = ["checkpoints", "micromaps", "matrices", "dlss", "window", "pacing", "dlss5", "oidn", "frames"]
+
 /// What `Info.uses` lists.
 fn Abilities.names(a: Abilities) -> Vec<str> {
     let out: Vec<str> = []
@@ -50,7 +55,13 @@ fn Abilities.names(a: Abilities) -> Vec<str> {
     if a.pacing { out.push("pacing") }
     if a.dlss5 { out.push("dlss5") }
     if a.oidn { out.push("oidn") }
+    if a.frames { out.push("frames") }
     out
+}
+
+test "every ability has its name in the list" {
+    let all = Abilities { checkpoints: true, micromaps: true, matrices: true, dlss: true, window: true, pacing: true, dlss5: true, oidn: true, budget: true, frames: true }
+    assert all.names() == NAMES
 }
 
 priv fn abilities(on: Set<str>) -> Abilities { Abilities { checkpoints: on.contains("checkpoints"), micromaps: on.contains("micromaps"), matrices: on.contains("matrices"), window: on.contains("window"), pacing: on.contains("pacing"), dlss5: on.contains("dlss5"), oidn: on.contains("oidn"), budget: on.contains("budget") } }

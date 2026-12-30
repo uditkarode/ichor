@@ -152,7 +152,7 @@ const isUsable = (w: World, x: ThingState | PersonState): boolean => "home" in x
 /** The place of something that is nearest to the player's eyes, and its middle. */
 function nearest(w: World, x: ThingState | PersonState): { side: V3; middle: V3 } {
   const eyes = w.eyes(w.s.player)
-  if (!("home" in x)) return { side: add(x.at, [0, 1.2, 0]), middle: add(x.at, [0, 1.2, 0]) }
+  if (!("home" in x)) return { side: w.pointOn(x, 1.2), middle: w.pointOn(x, 1.2) }
   const [a, b, c] = w.map.sizeOf(x.model)
   const own = turned([-x.turn[0], -x.turn[1], -x.turn[2], x.turn[3]], sub(eyes, x.at))
   return { side: add(x.at, turned(x.turn, [clamp(own[0], -a / 2, a / 2), clamp(own[1], 0, b), clamp(own[2], -c / 2, c / 2)])), middle: add(x.at, turned(x.turn, [0, b / 2, 0])) }

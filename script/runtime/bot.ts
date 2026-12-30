@@ -327,8 +327,8 @@ export class Bot {
   /** The point that the bot looks at for something. */
   private pointAt(what: string | V3): V3 {
     const at = this.point(what)
-    const x = typeof what === "string" ? what : this.w.nameOf(what), t = x ? this.w.thing(x) : null
-    return t ? add(at, turned(t.turn, [0, this.w.map.sizeOf(t.model)[1] / 2, 0])) : x && this.w.person(x) ? add(at, [0, 1.3, 0]) : at
+    const x = typeof what === "string" ? what : this.w.nameOf(what), t = x ? this.w.thing(x) : null, p = x ? this.w.person(x) : null
+    return t ? add(at, turned(t.turn, [0, this.w.map.sizeOf(t.model)[1] / 2, 0])) : p ? this.w.pointOn(p, 1.3) : at
   }
   /** Whether something that had a name is not there any more. */
   private isLost(what: string | V3): boolean {
@@ -503,7 +503,7 @@ export class Bot {
     const x = typeof what === "string" ? w.thing(what) ?? w.person(what) : null
     const at = (): readonly [number, number] => {
       const to = x ? w.middle(what) : this.point(what)
-      const p = shownAt(w, "home" in (x ?? {}) || !x ? to : add(x.at, [0, 1.1, 0]))
+      const p = shownAt(w, !x || "home" in x ? to : w.pointOn(x, 1.1))
       if (p) return p
       if (!isBodiless(w)) throw new Failed(`${inWords(what)} is out of the picture, so the player can't click on it`, { example: `bot.goTo(${JSON.stringify(what)}, { near: 3 })` })
       // The camera goes there first.

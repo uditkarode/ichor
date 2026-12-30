@@ -284,45 +284,62 @@ class Body:
                 corners.append(count_uv + t)
                 count, count_uv = count + len(p) - len(rim), count_uv + len(p)
         self.pos, self.uv, self.part, self.tris, self.corners = (np.concatenate(a) for a in (pos, uv, part, tris, corners))
-        # Patches are of the cloth around them.
+        # Patches are of the cloth around them, without its letters and buttons.
         self.kind, self.along = (a[np.concatenate(nearest)] for a in (self.kind, self.along))
+        self.kind[self.scanned[0]:] = self.plain()[self.kind[self.scanned[0]:]]
         grow = lambda a: np.concatenate([a, np.zeros(count - len(a), bool)])
         self.skin, self.hair, self.covered = grow(self.skin), grow(self.hair), grow(self.covered)
 
+    def plain(self):
+        """For each kind of the labels the number of the same garment without `part`, or its own where all of the garment has one."""
+        plain = np.arange(len(self.labels.kinds))
+        for k, x in enumerate(self.labels.kinds):
+            if "part" in x and "garment" in x:
+                plain[k] = next(iter(np.flatnonzero(self.labels.which(garment=x["garment"], part=None))), k)
+        return plain
+
     def laid_out(self, pictures):
-        """Lays the body out again, and returns the new layout and the pictures for it. Patches mix the colors around their
-        rims, and the first picture also gets threads there."""
+        """Lays the body out again, and returns the new layout and the pictures for it. The first picture also gets threads in
+        the patches."""
         vertices, tris = self.scanned
-        flow, colors = patches.laplacian(self.tris, len(self.pos))[vertices:], []
-        inside = splu(flow[:, vertices:].tocsc())
-        into_patches = lambda c: inside.solve(-(flow[:, :vertices] @ c[:vertices]))
-        around, kinds = mixer(self.tris[:tris], len(self.pos)), np.stack([self.skin, self.hair, ~self.skin & ~self.hair], 1).astype(float)
-        for picture in pictures:
-            c = self.at_vertices(np.asarray(picture).astype(np.float32))
-            mixed = np.zeros_like(c)
-            for kind in kinds.T:
-                much, share = c * kind[:, None], kind
-                for _ in range(8):
-                    much, share = around @ much, around @ share
-                mixed += kind[:, None] * much / np.maximum(share, 1e-6)[:, None]
-            c[vertices:] = into_patches(mixed)
-            colors.append(c)
+        colors = self.into_patches([self.at_vertices(np.asarray(p).astype(np.float32)) for p in pictures])
         new = scans.Relaid(self, first=tris)
         first, *others = (new.picture(p, c) for p, c in zip(pictures, colors))
+        kinds = np.asarray(new.small(new.kinds(self.labels, self.kind)[:, None]))
         for k in np.unique(self.kind[vertices:]):
             if self.labels.kinds[k]["is"] == "cloth":
-                share = (self.kind == k).astype(float)[:, None]
-                share[vertices:] = into_patches(share)
-                first = self.with_threads(first, share[:, 0])
+                first = self.with_threads(first, kinds == k, (self.plain()[self.kind] == k).astype(float))
         return new, [first, *others]
 
-    def with_threads(self, picture, cloth):
-        """Adds threads to the patches, where they are `cloth`: those of the largest piece of the same cloth in the picture."""
+    def into_patches(self, colors):
+        """Colors of vertices, with those of patches: each vertex there mixes what the rim has of the same thing, so that no skin
+        runs into cloth."""
+        vertices, tris = self.scanned
+        flow, around = patches.laplacian(self.tris, len(self.pos))[vertices:], mixer(self.tris[:tris], len(self.pos))
+        solved, own = splu(flow[:, vertices:].tocsc()), self.plain()[self.kind]
+        inside = lambda c: solved.solve(-(flow[:, :vertices] @ c[:vertices]))
+        things = [(own == k).astype(float)[:, None] for k in np.unique(own)]
+        out = []
+        for c in colors:
+            # The rims themselves are ragged, so they take from what is beside them.
+            mixed = np.zeros_like(c)
+            for thing in things:
+                much, share = c * thing, thing
+                for _ in range(8):
+                    much, share = around @ much, around @ share
+                mixed += thing * much / np.maximum(share, 1e-6)
+            all_ = inside(mixed)
+            new = sum(thing[vertices:] * (inside(mixed * thing) + 1e-3 * all_) / (inside(thing) + 1e-3) for thing in things)
+            out.append(np.concatenate([c[:vertices], new]))
+        return out
+
+    def with_threads(self, picture, cloth, there):
+        """Adds threads to the patches, as much as is `there`: those of the largest piece where the picture
+        `cloth` is true."""
         n, size = self.scanned[1], picture.size[0]
         points = np.concatenate([self.uv * size, np.ones((len(self.uv), 1))], 1)
-        ids, share = raster(points, self.corners[:n].astype(np.int64), size, size)
-        used = ids >= 0
-        used[used] = blend(cloth, self.tris, ids, share) > 0.98
+        ids, _ = raster(points, self.corners[:n].astype(np.int64), size, size)
+        used = (ids >= 0) & np.asarray(Image.fromarray(cloth).resize((size, size), Image.NEAREST))
         room = ndimage.distance_transform_cdt(np.pad(used, 1), "chessboard")[1:-1, 1:-1]
         y, x = np.unravel_index(np.argmax(room), room.shape)
         r = int(min(room[y, x], 256)) - 4
@@ -331,11 +348,12 @@ class Body:
         a = np.asarray(picture).astype(np.float32)
         piece = a[y - r : y + r, x - r : x + r]
         piece = piece - np.stack([ndimage.gaussian_filter(piece[..., c], 8) for c in range(3)], 2)
-        # Without the dark lines of stripes and seams, which would show again and again.
-        piece = np.maximum(piece, -4 * np.median(np.abs(piece)))
+        # Without the lines of stripes, seams and zips, which would show again and again.
+        most = 4 * np.median(np.abs(piece))
+        piece = np.clip(piece, -most, most)
         ids, share = raster(points, self.corners[n:].astype(np.int64), size, size)
         at = np.nonzero(ids >= 0)
-        there, back = blend(cloth, self.tris[n:], ids, share), lambda k: np.abs(k % (4 * r - 2) - (2 * r - 1))
+        there, back = blend(there, self.tris[n:], ids, share), lambda k: np.abs(k % (4 * r - 2) - (2 * r - 1))
         a[at] += there[:, None] * piece[back(at[0]), back(at[1])]
         return Image.fromarray(np.clip(a + 0.5, 0, 255).astype(np.uint8))
 
@@ -591,9 +609,15 @@ def sleeve_ends(b):
 
 def shown(b, **said):
     """Where the picture shows such a thing, as tools/people_labels.py says it."""
-    if not b.labels.which(**said).any():
+    own, plain = b.labels.which(**said), b.plain()
+    if not own.any():
         raise Refused(f"{short(b.labels.path.with_suffix('.json'))} has nothing with {said}, which a dye of {b.guest.scan} is for")
-    return b.labels.share(WIDE, **said) > 0.5
+    # At the rims of its pieces a pixel of the labels has the neighbor's kind as well. There the corners of triangles say
+    # which garment it is. Letters are finer than triangles, so its part still comes from the labels.
+    whole, wide = np.isin(plain, plain[own]), 3 * WIDE // (2 * len(b.labels.at))
+    corners, used = b.drawn(whole[b.kind], WIDE, 4)
+    rims = (corners > 0.5) & (b.labels.sized(whole & ~own, WIDE) <= 0.5)
+    return np.where(ndimage.binary_dilation(~used, iterations=wide), rims, b.labels.sized(own, WIDE) > 0.5)
 
 
 def soft(a, m, wide):
@@ -820,15 +844,22 @@ def hat(b):
         p = np.array(place) + u[..., None] * along + v[..., None] * across + (terms(u, v) @ fit + 0.0008 - 0.002 * s**4)[..., None] * out
         yield "felt", p.reshape(-1, 3), normals(p.reshape(-1, 3), disc), np.stack([s, t], 2).reshape(-1, 2), disc
 
-    # The ribbon lies on the band that the scan has around the crown.
-    band = q[b.is_(garment="hat", part="band")]
-    middle, rim = (band.max(0) + band.min(0)) / 2 * [1, 0, 1], []
-    p = band - middle
+    # The ribbon begins at the lower end of the crown. A brim that is turned up hides the band below it.
+    crown, wide = b.is_(garment="hat", part="crown"), 0.030
+    middle, rim = (q[crown].max(0) + q[crown].min(0)) / 2 * [1, 0, 1], []
+    wall = crown | b.is_(garment="hat", part="band")
+    p, crown = (q - middle)[wall], crown[wall]
+    around, far = np.arctan2(p[:, 0], p[:, 2]), np.hypot(p[:, 0], p[:, 2])
     for x in np.linspace(-np.pi, np.pi, 41)[:-1]:
-        beside_ = p[np.cos(np.arctan2(p[:, 0], p[:, 2]) - x) > 0.96]
-        far = np.median(np.hypot(beside_[:, 0], beside_[:, 2]))
-        rim.append(middle + [far * np.sin(x), np.quantile(beside_[:, 1], 0.95), far * np.cos(x)])
-    yield "ribbon", *hoods.band(np.array(rim), np.array([0.0, 1.0, 0.0]), wide=0.030, thick=0.005, rib=0.002)
+        beside_ = np.cos(around - x) > 0.96
+        if not (beside_ & crown).any():
+            raise Refused(f"{short(b.labels.path)}: the part 'crown' of the hat does not go all around, {np.degrees(x):.0f} degrees from its front there is none")
+        high = p[beside_ & crown, 1]
+        top = np.median(high[high <= np.quantile(high, 0.1)])
+        # A hat gets wider downward, and the ribbon stands straight.
+        out = np.quantile(far[beside_ & (p[:, 1] > top - wide) & (p[:, 1] <= top + 0.001)], 0.9)
+        rim.append(middle + [out * np.sin(x), top, out * np.cos(x)])
+    yield "ribbon", *hoods.band(np.array(rim), np.array([0.0, 1.0, 0.0]), wide=wide, thick=0.005, rib=0.002)
 
 
 def things(b):

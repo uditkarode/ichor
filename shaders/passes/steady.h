@@ -37,7 +37,14 @@ KERNEL(steady_picture) {
             low = min(low, x);
             high = max(high, x);
         }
-        c = mix(c, clamp(past_picture(F, uv + motion).rgb, low, high), share);
+        // At an exact pixel center the four outer taps have zero weight.
+        // Check the projected position since even zero motion can round
+        // slightly off center at the edge of a bright light.
+        float2 was = uv + motion;
+        float3 past;
+        if (all(was * F.size_out == float2(px) + 0.5f)) past = max(tex_clamp(F.linear_before, uv).rgb, float3(0.0f));
+        else past = past_picture(F, was).rgb;
+        c = mix(c, clamp(past, low, high), share);
     }
     tex_write(F.linear_out, px, float4(c, 1.0f));
 }

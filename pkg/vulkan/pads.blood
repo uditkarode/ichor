@@ -112,7 +112,7 @@ fn Plugs.look(mut p: Plugs) needs { Files, std.Unsafe } {
             p.others = p.others & ~bit
             continue
         }
-        if p.others & bit != 0 { continue }
+        if p.others & bit != 0 || !p.all.any(|x| x.file < 0) { continue }
         let .Some(x) = plugged(number, p.room) else {
             p.others = p.others | bit
             continue

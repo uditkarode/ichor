@@ -3,6 +3,7 @@ import { game } from "ichor"
 export default game({
   title: "Paint at dusk",
   first: "yard",
+  effects: true,
   player: { walk: 2.4, run: 5, view: "eyes", figure: "Male_Adult_12" },
   keys: { fire: "click", bomb: "right_click", begin: "space", reload: "r" },
   state: {

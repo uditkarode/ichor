@@ -30,7 +30,7 @@ KERNEL_HOLES(find_sun) {
             if ((F.through[at] & FIRST_LIFT) != 0u) {
                 // Only the hit. look_before updates the last word of Seen.
                 Hit h;
-                h.instance = F.seen[at].instance;
+                h.instance = F.seen[at].instance & ~SEEN_WATER;
                 h.primitive = F.seen[at].primitive;
                 h.bary = F.seen[at].bary;
                 from_ += hit_lift(F, F.instances[h.instance], h);

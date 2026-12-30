@@ -1,7 +1,7 @@
 /// Tries cloth in small games, without a picture.
 namespace ichor.game
 
-priv const SHAWL: str = "import { kind } from \"ichor\"\nimport type { Color, Fabric } from \"ichor\"\nexport default kind({\n  model: { cloth: [1.2, 0.8], fabric: \"silk\", color: \"#8a2f3c\", fastens: { zip: [\"left\", \"right\"], button: [[0.1, 0.9], [0.9, 0.9]] } },\n  state: { fabric: \"silk\" as Fabric, color: \"#8a2f3c\" as Color, zip: 0 },\n  pose: ({ self }) => ({ fabric: self.fabric, color: self.color, fastened: { zip: self.zip } }),\n})\n"
+priv const SHAWL: str = "import { kind } from \"ichor\"\nimport type { Color, Fabric } from \"ichor\"\nexport default kind({\n  model: { cloth: [1.2, 0.8], fabric: \"silk\", fabrics: [\"wool\"], color: \"#8a2f3c\", fastens: { zip: [\"left\", \"right\"], button: [[0.1, 0.9], [0.9, 0.9]] } },\n  state: { fabric: \"silk\" as Fabric, color: \"#8a2f3c\" as Color, zip: 0 },\n  pose: ({ self }) => ({ fabric: self.fabric, color: self.color, fastened: { zip: self.zip } }),\n})\n"
 priv const CURTAIN: str = "import { kind } from \"ichor\"\nexport default kind({ model: { cloth: [1.4, 2], fabric: \"linen\", hangs: [\"top\", [0.5, 0.5]] } })\n"
 priv const PARLOR: str = "import { place, put } from \"ichor\"\nexport default place({\n  things: { stand: put(\"crate\", { at: [0, 0, -2] }), shawl: put(\"shawl\", { on: \"stand\" }), curtain: put(\"curtain\", { at: [3, 0.5, -2], facing: \"south\" }) },\n  start: { at: [0, 0, 1] },\n})\n"
 priv fn draped(play: str) -> str { "import { test } from \"ichor\"\nexport default test({\n  place: \"yard\",\n  play({ bot, world, player, expect }) {\n    const shawl = world.thing(\"shawl\"), curtain = world.thing(\"curtain\")\n    void [player, shawl, curtain]\n    bot.wait(0.1)\n$play\n  },\n})\n" }
@@ -56,6 +56,7 @@ priv fn told(from_: str, to: str, play: str) -> str needs { ichor.script.Js, std
 test "what a cloth can't have is told with what would fit" {
     provide { std.sys.Host, ichor.script.Js } {
         assert told("[1.2, 0.8]", "[1.2, 0.01]", "")?.contains("a cloth has two sides of 0.05 to 12 meters")
+        assert told("fabrics: [\"wool\"], ", "", "    shawl.fabric = \"wool\"\n    bot.wait(0.1)")?.contains("shawl can't be of wool, since the file of its kind does not say that it can")
         assert told("fabric: \"silk\",", "fabric: \"silk\", hem: 0.5,", "")?.contains("meters wide, and not 0.5")
         assert told("fabric: \"silk\",", "fabric: \"silk\", settled: -1,", "")?.contains("seconds when the place shows, and not for -1")
         assert told("  state:", "  carry: true,\n  state:", "")?.contains("a cloth has no carry")
@@ -67,7 +68,7 @@ test "what a cloth can't have is told with what would fit" {
         assert told("", "", "    world.thing(\"stand\").grip(\"a\", { at: \"top\", by: player })")?.contains("stand is no cloth")
         assert told("", "", "    shawl.grip(\"a\", { by: player })")?.contains("does not say at which part")
         assert told("", "", "    shawl.grip(\"a\", { at: \"top\", by: player, strength: 0 })")?.contains("a strength above 0 newtons")
-        assert told("\"silk\", color", "\"tin\", color", "")?.contains("\"ok\":false")
+        assert told("\"silk\", fabrics", "\"tin\", fabrics", "")?.contains("\"ok\":false")
     }
 }
 

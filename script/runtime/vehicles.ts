@@ -3,11 +3,13 @@
 import type { Files, KindDef } from "./defs.js"
 import { DOING, host } from "./host.js"
 import type { V3 } from "./host.js"
-import { unlit } from "./handover.js"
+import { EYES_SITTING } from "./figures.js"
+import { showModel } from "./handover.js"
 import type { ModelMade } from "./handover.js"
 import { finish, giveUp, resting } from "./people.js"
 import type { TaskName } from "./people.js"
 import { Refusal } from "./refusal.js"
+import { STANCES } from "./stances.js"
 import type { PersonState, ThingState, World, Input } from "./world.js"
 import { add, ahead, clamp, dot, flat, headingOf, headingTo, RADIANS, scale, size, sub, turned, wrapped } from "./vec.js"
 
@@ -60,9 +62,10 @@ const WIDE = 0.21
 /** The part of a second in which someone has gone from their seat into the open, and the meters a second at which they do. */
 const SETTLES = 0.35
 const LEAVES_AT = 1.2
-/** Eyes above the top of a seat, and what passengers sit on above the floor of a car. */
-export const SEATED_EYES = 0.76
+/** What passengers sit on above the floor of a car. */
 const FLOOR = 0.42
+/** How far the eyes of someone who rides are above the top of their seat. */
+export const seatedEyes = (w: World, p: PersonState): number => { const t = vehicleOf(w, p); return w.built(p).eyes * STANCES[t ? facts(w, t).stance : "drive"]!.eyes! }
 /** Faster than this something knocks people down. */
 const KNOCKS_DOWN = 2.5
 /** Lux below which a driver has the lamps on, and those above which they are off again. */
@@ -154,7 +157,7 @@ export function getIn(w: World, p: PersonState, t: ThingState, wanted?: number):
   p.sneaks = false
   const player = p === w.s.player
   p.stance = seat === 0 || player ? { name: facts(w, t).stance, begun: w.s.time, about: null, to: null } : null
-  if (player) { w.s.player.heading = heading; w.s.player.pitch = -0.12; w.s.player.target = null; w.s.player.height = SEATED_EYES }
+  if (player) { w.s.player.heading = heading; w.s.player.pitch = -0.12; w.s.player.target = null; w.s.player.height = seatedEyes(w, p) }
   seatOne(w, p, t, facts(w, t))
   if (player) view(w, t, 0, 0, true); else showRider(w, p, true)
   w.tale(`${p.name} is in ${t.name}`, `${p.name} gets into ${t.name}`)
@@ -189,7 +192,7 @@ export function getOut(w: World, p: PersonState, anyway = false): boolean {
   p.stance = null
   p.at = at ?? add(t!.at, [0, w.map.sizeOf(t!.model)[1] + 0.05, 0])
   w.placed.add(p.name)
-  if (p === w.s.player) { host.ride(null); host.stand(p.at, true); w.s.player.height = 1.25; w.s.player.velocity = [0, 0, 0] } else if (t) p.heading = headingTo(t.at, p.at)
+  if (p === w.s.player) { host.ride(null); host.stand(p.at, true); w.s.player.height = w.built(p).eyes * EYES_SITTING; w.s.player.velocity = [0, 0, 0] } else if (t) p.heading = headingTo(t.at, p.at)
   if (!t) return true
   if (r.seat === 0) host.drive(t.slot, 0, 0, 0)
   w.tale(`${p.name} is in ${t.name}`, `${p.name} gets out of ${t.name}`)
@@ -327,8 +330,8 @@ function view(w: World, t: ThingState, v: number, dt: number, placed = false): v
   r.view = p.heading
   p.velocity = host.where(t.slot).speed
   p.grounded = true
-  p.height = SEATED_EYES
-  host.ride({ thing: t.slot, at: p.at, heading: now, eyes: SEATED_EYES, back: Math.max(deep + 2.6, w.hands.camera_back), up: 0.95, placed })
+  p.height = seatedEyes(w, p)
+  host.ride({ thing: t.slot, at: p.at, heading: now, eyes: p.height, back: Math.max(deep + 2.6, w.hands.camera_back), up: 0.95, placed })
 }
 
 /** Knocks people down who are in the way, and tells the rules of both. */
@@ -370,7 +373,7 @@ export function lamps(w: World, t: ThingState, driver: PersonState | null, now =
   const lit = t.lit ? lux < BRIGHT : lux < DARK
   if (lit === t.lit) return
   t.lit = lit
-  host.model(t.slot, lit ? t.model : unlit(t.model))
+  showModel(t)
 }
 /** Everyone who rides is where they sit, also before the first tick after a change of the files or a saved game. */
 export function seatAll(w: World): void {

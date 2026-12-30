@@ -41,6 +41,7 @@ SpotsAround spots_around(FRAME, float3 p, float3 n, float u) {
 }
 // Whether one of them lies at a place on thin cloth. Then its `back` has all light that comes through there.
 bool has_spot(FRAME, float3 p, float3 n) {
+    if (cloth_here(F) == 0u) return false;
     for (uint i = 0u; i < F.spot_count; i++) {
         Spot s = spot_at(F, i);
         float3 to = float3(s.p) - p;

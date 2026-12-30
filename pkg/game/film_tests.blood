@@ -347,3 +347,61 @@ test "the camera shakes as long as the settings let it" {
         }
     }
 }
+
+test "a camera that goes along with someone is put somewhere with them, however near that is, and follows them when they go" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let shot = "import { cutscene } from \"ichor\"\nexport default cutscene({ place: \"rooms\", shots: [{ camera: { look: \"ann\", size: \"body\", from: \"front\", follow: true }, seconds: 5 }] })\n"
+        // She puts herself and the player to the east in the fifth tick, by two ways.
+        for (view_, films) in [("above", false), ("side", false), ("angle", true)] {
+            for (how, put) in [("", true), (", { moves: true }", false)] {
+                let ann = ANN.replace("sight: false", "sight: false, state: { ticks: 0 }, on: { tick({ self, player }) { self.ticks += 1; if (self.ticks === 5) for (const x of [self, player]) x.put([x.at[0] + 0.4, x.at[1], x.at[2]]$how) } }")
+                let folders = write_game([("game.ts", a_game("view: \"$view_\"")), ("kinds/box.ts", USED), ("kinds/ann.ts", ann), ("places/rooms.ts", ROOMS), ("cutscenes/shot.ts", shot.clone())])?
+                defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+                let g = Game.open(folders, LIBRARY, .None)?
+                defer g.close()
+                let set = g.set("rooms", LIBRARY)?
+                let _ = g.call(mut set.stage, mut set.motion, "engine_begin", "{\"seed\":1}")?
+                if films { let _ = g.call(mut set.stage, mut set.motion, "engine_film", "shot")? }
+                for _ in 0..4 { let _ = g.call(mut set.stage, mut set.motion, "engine_tick", frame(""))? }
+                let was = set.stage.film.eye
+                set.stage.film.jumps = false
+                let _ = g.call(mut set.stage, mut set.motion, "engine_tick", frame(""))?
+                let went = set.stage.film.eye.x - was.x
+                // A camera that follows someone in a cutscene is as fast as they are.
+                assert set.stage.film.jumps == put && (if put || films { (went - 0.4).abs() < 0.02 } else { went < 0.1 })
+                set.stage.film.jumps = false
+                let _ = g.call(mut set.stage, mut set.motion, "engine_tick", frame(""))?
+                assert !set.stage.film.jumps
+            }
+        }
+    }
+}
+
+/// People of three heights, and a dog that is as long as the smallest is tall.
+priv const TALLS: str = "{\"figures\":[\"Ann\",\"Kid\",\"Bob\",\"dog\"],\"people\":{\"Ann\":{\"person\":\"woman\",\"height\":1.8,\"eyes\":1.64,\"sits\":false},\"Kid\":{\"person\":\"child\",\"height\":0.9,\"eyes\":0.8,\"sits\":false},\"Bob\":{\"person\":\"man\",\"height\":2,\"eyes\":1.85,\"sits\":false}},\"animals\":{\"dog\":{\"eyes\":0.6,\"tall\":0.55,\"long\":0.9,\"wide\":0.2,\"mouth\":0.4,\"low\":{\"creep\":0.5,\"lie\":0.2,\"sleep\":0.2,\"die\":0.1},\"does\":{\"idle\":3},\"speeds\":{\"walk\":0.9,\"trot\":2.4,\"run\":5.1,\"creep\":0.6}}}}"
+
+test "a camera shows all of someone, whoever they are, and the pointer is over them only where they are" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let shot = "import { cutscene } from \"ichor\"\nexport default cutscene({ place: \"rooms\", shots: [{ camera: { look: \"ann\", size: \"body\", from: 0 }, seconds: 5 }] })\n"
+        for (figure, height, large, eyes) in [("Ann", 1.8f32, 1.8f32, 1.64f32), ("Kid", 0.9, 0.9, 0.8), ("Bob", 2.0, 2.0, 1.85), ("dog", 0.6, 0.9, 0.6)] {
+            let clicks = a_test("  bot.wait(0.1)\n  const at = world.thing(\"ann\").at\n  const over = (y: number) => { bot.clickOn([at[0], at[1] + y, at[2]]); return world.pointer?.over?.name }\n  expect(over($height * 0.8) === \"ann\", \"the pointer is over her\")\n  expect(over($height + 0.35) !== \"ann\", \"and not when it is above her\")\n")
+            let folders = write_game([("game.ts", a_game("view: \"side\", pointer: true")), ("kinds/box.ts", USED), ("kinds/ann.ts", ANN.replace("figure: \"Ann\"", "figure: \"$figure\"")), ("places/rooms.ts", ROOMS), ("cutscenes/shot.ts", shot.clone()), ("tests/clicks.ts", clicks)])?
+            defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+            let answer = attempt(folders, TALLS, Aim {})?
+            if !answer.contains("\"passed\":1") { std.test.fail_msg("$figure: $answer") }
+            let g = Game.open(folders, TALLS, .None)?
+            defer g.close()
+            let set = g.set("rooms", TALLS)?
+            let _ = g.call(mut set.stage, mut set.motion, "engine_begin", "{\"seed\":1}")?
+            let _ = g.call(mut set.stage, mut set.motion, "engine_film", "shot")?
+            let _ = g.call(mut set.stage, mut set.motion, "engine_tick", frame(""))?
+            let (f, at) = (set.stage.film, set.stage.news.people[0].at)
+            // The middle of the picture, and how much it has of her from there up and down between its bars.
+            let (over, far) = (f.eye.y - at.y, std.f32.sqrt((f.eye.x - at.x) * (f.eye.x - at.x) + (f.eye.z - at.z) * (f.eye.z - at.z)))
+            let middle = over + far * std.f32.tan(f.pitch)
+            assert (middle - (eyes - 0.72 * height / 1.8)).abs() < 0.03
+            let half = far / std.f32.cos(f.pitch) * std.f32.tan(f.fov_y * 0.5) * (16.0 / 9.0 / 2.39)
+            assert (half * 2.0 / large - 2.35 / 1.8).abs() < 0.06
+        }
+    }
+}

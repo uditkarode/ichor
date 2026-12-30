@@ -23,14 +23,21 @@ float4 past_shine(FRAME, float2 uv) {
 // Alpha below zero marks such a lamp in the past picture, and holds its depth.
 bool lamp_at(FRAME, int2 p) { return tex_read(F.shine, uint2(clamp(p, int2(0), int2(F.size) - 1))).a > 1.0f; }
 // The depth of a lamp around `mid` that is thinner than two pixels, or zero.
-float thin_lamp(FRAME, int2 mid) {
-    float depth = 0.0f;
+// At the same time, find the closest lamp in the central 3 by 3.
+float thin_lamp(FRAME, int2 mid, float2 at, OUT(int2) lit) {
+    lit = mid;
+    float depth = 0.0f, closest = 1e9f;
     for (int y = -2; y <= 2; y++) {
         for (int x = -2; x <= 2; x++) {
             int2 p = mid + int2(x, y);
             if (!lamp_at(F, p)) continue;
             if (lamp_at(F, p + int2(1, 0)) && lamp_at(F, p + int2(0, 1)) && lamp_at(F, p + int2(1, 1))) return 0.0f;
-            depth = max(depth, tex_read(F.depth, uint2(clamp(p, int2(0), int2(F.size) - 1))).x);
+            int2 q = clamp(p, int2(0), int2(F.size) - 1);
+            depth = max(depth, tex_read(F.depth, uint2(q)).x);
+            if (abs(x) <= 1 && abs(y) <= 1) {
+                float2 d = float2(p) - at;
+                if (dot(d, d) < closest) { closest = dot(d, d); lit = q; }
+            }
         }
     }
     return depth;
@@ -49,48 +56,66 @@ float seen_through(FRAME, float2 uv) {
     return 1.0f - tex_clamp(F.overlay, uv).a;
 }
 
+float4 shine_alpha(FRAME, float2 uv) {
+#ifdef __METAL_VERSION__
+    return F.shine.gather(s_clamp, uv, int2(0), component::w);
+#else
+    return F.shine.GatherAlpha(s_clamp, uv);
+#endif
+}
+
+// Negative alpha marks a thin lamp in the previous picture.
+float past_lamp(FRAME, float2 uv) {
+    if (all(uv > 0.0f) && all(uv < 1.0f)) return max(-tex_read(F.mirrored_before, uint2(uv * F.size_out)).a, 0.0f);
+    return 0.0f;
+}
+
 // DLSS keeps the mirrors in the denoised picture. Only lamps need
 // separate history there. MetalFX follows the mirrors here too.
 void add_shine(FRAME, uint2 px, bool mirrors) {
     float2 uv = (float2(px) + 0.5f) / F.size_out, at = uv * F.size - F.jitter - 0.5f;
     int2 mid = int2(floor(at + 0.5f));
     float ratio = F.size_out.x / F.size.x;
-    bool any_ = false, lamp = false;
-    // The pixel with a lamp that is closest.
-    int2 lit = mid;
-    float closest = 1e9f;
-    float4 near_[9];
-    for (int k = 0; k < 9; k++) {
-        int2 o = int2(k % 3, k / 3) - 1, q = clamp(mid + o, int2(0), int2(F.size) - 1);
-        near_[k] = tex_read(F.shine, uint2(q));
-        if (near_[k].a > 0.0f) any_ = true;
-        if (near_[k].a <= 1.0f) continue;
-        lamp = true;
-        float2 d = float2(mid + o) - at;
-        if (dot(d, d) < closest) { closest = dot(d, d); lit = q; }
-    }
+    // Four gathers cover the nine alphas. A full square of lamp
+    // pixels already answers thin_lamp without searching farther.
+    float2 lo = float2(mid) / F.size, hi = (float2(mid) + 1.0f) / F.size;
+    float4 a = shine_alpha(F, lo), b = shine_alpha(F, hi);
+    float4 c0 = shine_alpha(F, float2(lo.x, hi.y)), d0 = shine_alpha(F, float2(hi.x, lo.y));
+    float4 peak = max(max(a, b), max(c0, d0));
+    bool lamp = any(peak > 1.0f), any_ = mirrors ? any(peak > 0.0f) : lamp;
+    bool broad = all(a > 1.0f) || all(b > 1.0f) || all(c0 > 1.0f) || all(d0 > 1.0f);
     int2 own = clamp(mid, int2(0), int2(F.size) - 1);
-    float2 behind = uv + (lamp ? tex_read(F.shine_motion, uint2(lit)).xy : tex_read(F.motion, uint2(own)).xy);
+    int2 lit = own;
+    float now_thin = 0.0f;
+    if (lamp && !broad) now_thin = thin_lamp(F, mid, at, lit);
+    // A thick lamp cannot use the history of a thin one.
+    float2 behind = uv;
     float thin = 0.0f;
-    if (F.reset == 0u && all(behind > 0.0f) && all(behind < 1.0f)) thin = max(-tex_read(F.mirrored_before, uint2(behind * F.size_out)).a, 0.0f);
-    // Most pixels mirror nothing.
+    if (F.reset == 0u && (!lamp || now_thin > 0.0f)) {
+        behind += lamp ? tex_read(F.shine_motion, uint2(lit)).xy : tex_read(F.motion, uint2(own)).xy;
+        thin = past_lamp(F, behind);
+    }
     if (!any_ && thin <= 0.0f) { tex_write(F.mirrored_out, px, float4(0.0f)); return; }
     // Without a ray to it, a lamp moves like what is behind it, as long as that is not much farther away.
     float strays = lamp || thin <= 0.0f ? 0.0f : length(F.camera_position - F.camera_position_before) * abs(tex_read(F.depth, uint2(own)).x - thin) / (F.near * F.pixel_angle) * ratio;
     bool stays = thin > 0.0f && strays < 0.7f && !hides(F, mid, thin);
-    if (!(mirrors ? any_ : lamp) && !stays) { tex_write(F.mirrored_out, px, float4(0.0f)); return; }
+    if (!any_ && !stays) { tex_write(F.mirrored_out, px, float4(0.0f)); return; }
     float3 even = float3(0.0f), top = float3(0.0f);
     float all_ = 0.0f;
-    if (lamp || stays) {
-        for (int k = 0; k < 9; k++) {
-            float2 d = float2(mid + int2(k % 3, k / 3) - 1) - at;
+    // Most pixels mirror nothing. Fetch the colors only for those
+    // that do or where a lamp may still be visible.
+    float4 near_[9];
+    for (int k = 0; k < 9; k++) {
+        int2 p = mid + int2(k % 3, k / 3) - 1;
+        near_[k] = tex_read(F.shine, uint2(clamp(p, int2(0), int2(F.size) - 1)));
+        if (lamp || stays) {
+            float2 d = float2(p) - at;
             float v = exp(-dot(d, d) * 2.0f);
             even += near_[k].rgb * v;
             top = max(top, near_[k].rgb);
             all_ += v;
         }
     }
-    float now_thin = lamp ? thin_lamp(F, mid) : 0.0f;
     if (now_thin > 0.0f || (stays && !lamp)) {
         float keep = !stays ? 0.0f : length((behind - uv) * F.size_out) > 0.5f ? 0.75f : 0.94f;
         float3 o = even / all_;

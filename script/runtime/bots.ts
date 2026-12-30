@@ -349,13 +349,13 @@ function away(p: Player, name: string): string | null {
   // What was not moved is reached again when the way to it is open.
   if (distance(t.at, first.at) < 0.3) return null
   const middle = add(t.at, turned(t.turn, [0, w.map.sizeOf(t.model)[1] / 2, 0]))
-  const reach = w.hands.reach
+  const reach = w.hands.reach, high = w.built(w.s.player).eyes
   for (const far of [0.5, 1, 1.4, 1.8]) for (let k = 0; k < 12; k++) {
     const x = middle[0] + Math.sin((k * Math.PI) / 6) * far * (reach / 2)
     const z = middle[2] - Math.cos((k * Math.PI) / 6) * far * (reach / 2)
     const y = host.open(x, z)
     if (y === null) continue
-    const eyes: V3 = [x, y + 1.64, z]
+    const eyes: V3 = [x, y + high, z]
     if (distance(eyes, middle) > reach + 0.3) continue
     const hit = host.ray(eyes, middle, w.number(t))
     if (hit && (1 - hit.share) * distance(eyes, middle) > 0.4) continue
