@@ -302,6 +302,8 @@ fn Session.begin_with(mut s: Session, how: str) needs { ichor.script.Js, std.sys
     s.plays[0].played.lines = []
     let answer = s.plays[0].ask(mut s.motion, "engine_begin", how)?
     s.hear_out(answer)
+    // The body stands as the start of the place says from the first frame on.
+    s.player.heading = s.yaw * RADIANS
     let shoulder = ichor.game.Shoulder.told(answer)
     s.player.shoulder = shoulder ?? ichor.game.Shoulder {}
     if s.player.body is .Some(_) {
