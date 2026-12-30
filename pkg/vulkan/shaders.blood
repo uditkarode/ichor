@@ -137,16 +137,47 @@ fn State.pipelines_of(s: State, compiled: ichor.gpu.Shaders, entries: [str]) -> 
 /// The most that shaders can read of the frame block.
 priv const FRAME_BYTES: u64 = 16384
 
-fn State.write_push(s: State, mut d: Desk, at: u64, o: Order, frame: ichor.gpu.Buffer, frame_at: u64, push: [u32], width: u32, height: u32) needs { Call, std.Unsafe } {
+/// Most steps change either the dimensions or a few leading arguments.
+/// Keep each update to a single range, in bytes as in slang/platform.h.
+priv fn changed_range(x: PushData, was: PushData) -> (u64, u64) {
+    let shape = x.width != was.width || x.height != was.height
+    if x.c != was.c || x.d != was.d { return (0, if shape { 24 } else { 16 }) }
+    if x.b != was.b { return (0, if shape { 24 } else { 8 }) }
+    if x.a != was.a { return (0, if shape { 24 } else { 4 }) }
+    if shape { (16, 8) } else { (0, 0) }
+}
+
+test "a push changes all the words that differ, even across indirect dispatches" {
+    let was = PushData { a: 2, b: 3, c: 4, d: 5, width: 80, height: 60 }
+    assert std.mem.size_of<PushData>() == 24
+    assert changed_range(was, was) == (0u64, 0u64)
+    assert changed_range(PushData { a: 1, ..was }, was) == (0u64, 4u64)
+    assert changed_range(PushData { b: 4, ..was }, was) == (0u64, 8u64)
+    assert changed_range(PushData { c: 0, d: 0, ..was }, was) == (0u64, 16u64)
+    let indirect = PushData { width: 0xffff_ffff, height: 0xffff_ffff, ..was }
+    assert changed_range(indirect, was) == (16u64, 8u64)
+    assert changed_range(was, indirect) == (16u64, 8u64)
+    assert changed_range(PushData { a: 3, ..indirect }, was) == (0u64, 24u64)
+}
+
+fn State.prepare_dispatch(s: State, mut d: Desk, at: u64, o: Order, pipeline: u64, frame: ichor.gpu.Buffer, frame_at: u64, push: [u32], width: u32, height: u32) needs { Call, std.Unsafe } {
     let commands = o.commands
-    if o.frame != frame.raw || o.frame_at != frame_at {
+    let first = o.frame == 0
+    let change = first || o.pipeline != pipeline
+    if change { let _ = Call.c3(s.calls.bind_pipeline, commands, COMPUTE, pipeline) }
+    let bind = o.frame != frame.raw || o.frame_at != frame_at
+    if bind {
         let h: Held = load(frame.raw)
         let part = d.put(BufferRef { buffer: h.buffer, at: frame_at, size: std.num.min(h.size - frame_at, FRAME_BYTES) })
         let _ = Call.c6(s.calls.push_set, commands, COMPUTE, s.layout, 2, 1, d.put(SetWrite { set: 0, binding: 0, element: 0, resource: 6, buffers: part }))
-        store(at, Order { frame: frame.raw, frame_at, ..o })
     }
     let p: [u32; 4] = [0; 4]
     for i in 0..push.len() { p[i] = push[i] }
-    let data = d.put(PushData { a: p[0], b: p[1], c: p[2], d: p[3], width, height })
-    let _ = Call.c6(s.calls.push, commands, s.layout, 32, 0, std.mem.size_of<PushData>(), data)
+    let data = PushData { a: p[0], b: p[1], c: p[2], d: p[3], width, height }
+    // All frame dispatches use the same pipeline layout.
+    let (offset, size) = if first { (0u64, std.mem.size_of<PushData>()) } else { changed_range(data, o.push) }
+    if size != 0 {
+        let _ = Call.c6(s.calls.push, commands, s.layout, 32, offset, size, d.put(data) + offset)
+    } else if !bind && !change { return }
+    store(at, Order { frame: frame.raw, frame_at, pipeline, push: data, ..o })
 }
