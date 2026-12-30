@@ -154,6 +154,8 @@ class Models(Case):
             props.read_model(path, "a car", {"body": "picture"})
         with self.refused("a car: there is no material with a normal map called body"):
             props.read_model(path, "a car", {"body": 1}, ("body",))
+        with self.refused("a car: `metal` says 'steel' for body. It can be 1, 0 or \"picture\""):
+            props.read_model(path, "a car", {"body": "steel"})
         metal, paint = (props.read_model(path, "a car", {"body": m})[0].look for m in (1, 0))
         self.assertEqual((metal.metal, paint.metal, metal.rough), (1, 0, 0.25))
         np.testing.assert_allclose(metal.base, (0.9, 0.8, 0.7))

@@ -14,6 +14,7 @@ from honore_rooms import heat
 from honore_textures import CURB, STREET, font, noise, picture
 from shapes import Bag, Frame, tilt
 
+
 def glow(color, strength):
     """What a material needs to shine with so many candelas for each square meter. `color` is a heat in kelvin, or red, green and blue."""
     c = heat(color) if np.isscalar(color) else np.asarray(color, np.float64)
