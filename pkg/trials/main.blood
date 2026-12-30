@@ -29,6 +29,8 @@ priv fn wrong(what: str) -> u8 needs { std.sys.Stdio } {
 
 priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let g = Given { args: [a.clone() for a in args] }
+    // `silk` stands for all of its numbers.
+    if g.args.contains("silk") { for a in SILK { g.args.push(a.clone()) } }
     let name = if args.len() > 0 { args[0].clone() } else { "hang" }
     if name == "source" {
         std.sys.Fs.write(g.word("out", "sheets.slang"), std.bytes.of_str(ichor.render.sheet_source("shaders", g.word("language", "slang"))?))?
@@ -76,7 +78,7 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.F
             let through_ = if g.num("cuts", 1.0) > 0.0 { r.crossings() } else { 0 }
             worst = std.num.max(worst, through_)
             let (push, _) = if r.cloth.solids.len() > 0 { r.sheets.push_on(0) } else { (math.Vec3.ZERO, math.Vec3.ZERO) }
-            std.sys.Stdio.write_out("${f + 1} y ${low.y} ${high.y} fast $fast energy $energy stretch $most $mean cuts $through_ push ${push.y} awake ${r.sheets.awake(0)} told ${r.sheets.speed(0)} bad $bad finds ${r.sheets.searches.finds} looks ${r.sheets.searches.looks} crowd ${r.sheets.searches.crowd} ms ${r.spent[f]}\n")?
+            std.sys.Stdio.write_out("${f + 1} y ${low.y} ${high.y} fast $fast energy $energy stretch $most $mean longest ${longest_edge(r.cloth.sheets[0], now)} cuts $through_ push ${push.y} awake ${r.sheets.awake(0)} told ${r.sheets.speed(0)} bad $bad finds ${r.sheets.searches.finds} looks ${r.sheets.searches.looks} nears ${r.sheets.searches.nears} lost ${r.sheets.searches.lost} ms ${r.spent[f]}\n")?
         }
         last = move now
     }

@@ -11,6 +11,15 @@ fn Given.num(g: Given, name: str, or_: f32) -> f32 { std.num.parse_f32(g.word(na
 
 fn at(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
 fn put(x: f32, y: f32, z: f32) -> math.Transform { math.Transform.from_translation(at(x, y, z)) }
+/// The numbers of habotai silk, for `scene`.
+const SILK: [str; 13] = ["weight=0.072", "thick=0.00022", "warp=2550", "weft=19500", "both=100", "shear=13.8", "bend_warp=0.00000186", "bend_bias=0.000003", "bend_weft=0.00000618", "loss=0.003", "bend_loss=0.013", "grips=0.35", "slides=0.12"]
+
+/// Goes up and down between 0 and `far_` as fast as `v` does.
+fn to_and_fro(v: f32, far_: f32) -> f32 {
+    let k = v / (2.0 * far_)
+    (k - std.f32.round(k)).abs() * 2.0 * far_
+}
+
 /// Turned about x, then moved.
 fn leant(angle: f32, x: f32, y: f32, z: f32) -> math.Transform { math.Transform.from_rotation_translation(math.Quat.from_rotation_x(angle), at(x, y, z)) }
 
@@ -25,7 +34,7 @@ fn scene(name: str, g: Given) -> Option<ichor.cloth.Cloth> {
     let bend = g.num("bend", 1.0e-5)
     let fabric = ichor.cloth.Fabric {
         weight: g.num("weight", 0.2), warp: g.num("warp", 1000.0), weft: g.num("weft", 1000.0), both: g.num("both", 50.0), shear: g.num("shear", 50.0)
-        bend_warp: bend, bend_bias: bend, bend_weft: bend, thickness: g.num("thick", 0.0005), damp_stretch: g.num("loss", 0.004), damp_bend: g.num("bend_loss", 0.026)
+        bend_warp: g.num("bend_warp", bend), bend_bias: g.num("bend_bias", bend), bend_weft: g.num("bend_weft", bend), thickness: g.num("thick", 0.0005), damp_stretch: g.num("loss", 0.004), damp_bend: g.num("bend_loss", 0.026)
         grips: g.num("grips", 0.5), slides: g.num("slides", 0.17), air: g.num("air", 1.0)
     }
     let (wide, long, spacing) = (g.num("wide", 0.5), g.num("long", 1.0), g.num("spacing", 0.01))
@@ -45,8 +54,53 @@ fn scene(name: str, g: Given) -> Option<ichor.cloth.Cloth> {
             s.moved(put(0.0, 1.0, 0.0))
             for i in 0..s.points.len() { if s.points[i].z > long * 0.5 - 1.0e-4 { s.pins.push(ichor.cloth.Pin { point: i.to_u32(), at: s.points[i] }) } }
         }
-        // Lying in the air and falling.
-        "fall" => s.moved(put(0.0, 1.0, 0.0))
+        // Lying in the air and falling, turned by so many degrees.
+        "fall" => {
+            s.moved(math.Transform.from_rotation_translation(math.Quat.from_rotation_y(g.num("degrees", 0.0) * std.f32.PI / 180.0), at(0.0, 1.0, 0.0)))
+        }
+        // Falling from half a meter onto a ball on a table. With `hem` two edges are folded under by so many rows of triangles and stitched, `under` meters below the rest.
+        "dropped" => {
+            let rows = g.num("hem", 0.0)
+            if rows > 0.0 { s = hemmed(wide, long, spacing, rows, g.num("under", 0.0)) }
+            s.moved(put(0.0, 1.47, 0.0))
+            cloth.solids.push(ichor.cloth.Solid { shape: .Ball { radius: 0.11 }, place: put(0.0, 0.86, 0.0), rough })
+            cloth.solids.push(ichor.cloth.Solid { shape: .Box { half: at(0.45, 0.02, 0.45), round: 0.003 }, place: put(0.0, 0.73, 0.0), rough })
+            cloth.solids.push(ichor.cloth.Solid { shape: .Ground, rough })
+        }
+        // Falling from half a meter onto a lamp with a globe on a round table, as in `games/cloth`.
+        "lamp" => {
+            let rows = g.num("hem", 0.0)
+            if rows > 0.0 { s = hemmed(wide, long, spacing, rows, g.num("under", 0.0)) }
+            s.moved(put(0.0, 1.42, 0.0))
+            let globe: Vec<math.Vec2> = []
+            for k in 0..33 {
+                let a = k.to_f32() / 32.0 * std.f32.PI
+                globe.push(math.Vec2.new(if k == 0 || k == 32 { 0.0 } else { 0.15 * a.sin() }, 0.77 - 0.15 * a.cos()))
+            }
+            cloth.meshes.push(turned(globe, 64))
+            cloth.meshes.push(turned([math.Vec2.new(x, y) for (x, y) in [(0.0f32, 0.53f32), (0.3, 0.53), (0.325, 0.536), (0.33, 0.546), (0.325, 0.556), (0.31, 0.56), (0.0, 0.56)]], 64))
+            cloth.meshes.push(turned([math.Vec2.new(x, y) for (x, y) in [(0.0f32, 0.12f32), (0.05, 0.12), (0.036, 0.16), (0.03, 0.3), (0.036, 0.47), (0.06, 0.52), (0.0, 0.52)]], 24))
+            for k in 0u32..3 { cloth.solids.push(ichor.cloth.Solid { shape: .Mesh { mesh: k }, rough }) }
+            for k in 0u32..3 {
+                cloth.meshes.push(pipe([at(0.0, 0.17, -0.025), at(0.0, 0.15, -0.1), at(0.0, 0.06, -0.2), at(0.0, 0.014, -0.27)], 0.016, 0.012))
+                cloth.solids.push(ichor.cloth.Solid { shape: .Mesh { mesh: 3 + k }, place: math.Transform.from_rotation_translation(math.Quat.from_rotation_y((k.to_f32() * 120.0 + 60.0) * std.f32.PI / 180.0), math.Vec3.ZERO), rough })
+            }
+            cloth.solids.push(ichor.cloth.Solid { shape: .Ground, rough })
+        }
+        // Beginning with a part of it inside of something, level and `deep` meters below the top of that.
+        "sunk" => {
+            let deep = g.num("deep", 0.05)
+            s.moved(put(0.0, 0.5 - deep, 0.0))
+            let shape: ichor.cloth.Shape = match g.word("into", "ball") {
+                "box" => .Box { half: at(0.2, 0.2, 0.2), round: 0.003 }
+                "globe" => .Mesh { mesh: 0 }
+                _ => .Ball { radius: 0.11 }
+            }
+            if shape is .Mesh { .. } { cloth.meshes.push(pipe([at(0.0, -1.0e-4, 0.0), at(0.0, 1.0e-4, 0.0)], 0.11, g.num("fine", 0.012))) }
+            // Half of the sheet lies beside the box.
+            cloth.solids.push(ichor.cloth.Solid { shape, place: if shape is .Box { .. } { put(0.2, 0.3, 0.0) } else { put(0.0, 0.39, 0.0) }, rough })
+            cloth.solids.push(ichor.cloth.Solid { shape: .Ground, rough })
+        }
         "ball" => {
             s.moved(put(0.0, 0.66 + height, 0.0))
             cloth.solids.push(ichor.cloth.Solid { shape: .Ball { radius: 0.2 }, place: put(0.0, 0.45, 0.0), rough })
@@ -79,6 +133,14 @@ fn scene(name: str, g: Given) -> Option<ichor.cloth.Cloth> {
                     let high = 0.004 * std.f32.min(p.z / 0.02, 1.0) - 0.012 * std.f32.exp(-(u * u + v * v) / 0.0009) - 0.016 * std.f32.clamp((p.x + p.z - 0.5 * wide - 0.5 * long + 0.08) / 0.04, 0.0, 1.0)
                     s.points[i] = at(p.x, 0.3 + high, -p.z)
                 } else { s.points[i] = at(p.x, 0.3, p.z) }
+            }
+            cloth.solids.push(ichor.cloth.Solid { shape: .Ground, rough })
+        }
+        // Folded up along both sides into a lump that goes through itself everywhere.
+        "knot" => {
+            for i in 0..s.points.len() {
+                let p = s.points[i]
+                s.points[i] = at(to_and_fro(p.x + 0.13 * p.z, 0.11), 0.3 + 0.02 * (13.0 * p.x + 5.0 * p.z).sin() + 0.015 * (31.0 * p.z).cos(), to_and_fro(p.z - 0.21 * p.x, 0.13))
             }
             cloth.solids.push(ichor.cloth.Solid { shape: .Ground, rough })
         }
@@ -265,6 +327,46 @@ fn act(mut r: Room, name: str, g: Given, mut held: Vec<u32>) needs { ichor.gpu.G
         }
         if held.len() == 1 { r.sheets.move_grip(held[0], put(0.0, -down, along)) }
     }
+}
+
+/// The place of a sheet where one of its points is.
+fn spot_of(s: ichor.cloth.Sheet, point: u32) -> Option<ichor.cloth.Spot> {
+    for i in 0..s.triangles.len() {
+        let t = s.triangles[i].points
+        if t[0] == point || t[1] == point || t[2] == point { return .Some(ichor.cloth.Spot { triangle: i.to_u32(), second: if t[1] == point { 1.0 } else { 0.0 }, third: if t[2] == point { 1.0 } else { 0.0 } }) }
+    }
+    .None
+}
+
+/// A level sheet with so many rows of triangles more at two of its edges, which lie folded `under` meters below it and are stitched to it.
+fn hemmed(wide: f32, long: f32, spacing: f32, rows: f32, under: f32) -> ichor.cloth.Sheet {
+    let row = long / (long / (spacing * 0.8660254)).round()
+    let s = ichor.cloth.grid(wide, long + 2.0 * rows * row, spacing, 0)
+    let (edge, last) = (long * 0.5, long * 0.5 + rows * row)
+    let pairs: Vec<(ichor.cloth.Spot, ichor.cloth.Spot)> = []
+    for i in 0..s.points.len() {
+        let p = s.points[i]
+        if p.z.abs() < edge + 0.1 * row { continue }
+        let there = at(p.x, 0.0, (2.0 * edge - p.z.abs()) * p.z.signum())
+        if p.z.abs() > last - 0.1 * row {
+            for k in 0..s.points.len() { if s.points[k].distance(there) < 0.1 * row { if spot_of(s, k.to_u32()) is .Some(a) { if spot_of(s, i.to_u32()) is .Some(b) { pairs.push((a, b)) } } } }
+        }
+        s.points[i] = at(there.x, -under, there.z)
+    }
+    s.fastenings.push(ichor.cloth.Fastening { name: "stitches", pairs: move pairs, gap: 0.001 })
+    s
+}
+
+test "the hem of a sheet lies below it, point on point" {
+    let s = hemmed(0.2, 0.2, 0.01, 2.0, 0.0)
+    let plain = ichor.cloth.grid(0.2, 0.2, 0.01, 0)
+    assert s.points.len() == plain.points.len() + 4 * 21 && s.fastenings[0].pairs.len() == 2 * 21
+    for (a, b) in s.fastenings[0].pairs { assert a.triangle != b.triangle }
+    let (low, high) = box_of(s.points)
+    assert (high.z - low.z - 0.2).abs() < 1.0e-5
+    let on_another: u32 = 0
+    for i in 0..s.points.len() { for k in 0..i { if s.points[i].distance(s.points[k]) < 1.0e-5 { on_another += 1 } } }
+    assert on_another == 4 * 21
 }
 
 /// The place of a sheet that is nearest to this one in the plane across z.

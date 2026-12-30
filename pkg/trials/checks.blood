@@ -84,6 +84,7 @@ fn check(dev: ichor.gpu.Device, shaders: str, only: str, film: str) -> u32 needs
     if c.wants("hangs") { c.hangs()? }
     if c.wants("swings") { c.swings()? }
     if c.wants("slides") { c.slides()? }
+    if c.wants("drifts") { c.drifts()? }
     if c.wants("ball") { c.ball()? }
     if c.wants("folds") { c.folds()? }
     if c.wants("crosses") { c.crosses()? }
@@ -98,6 +99,8 @@ fn check(dev: ichor.gpu.Device, shaders: str, only: str, film: str) -> u32 needs
     if c.wants("carried") { c.carried()? }
     if c.wants("handed") { c.handed()? }
     if c.wants("squashed") { c.squashed()? }
+    if c.wants("hemmed") { c.hemmed()? }
+    if c.wants("sunk") { c.sunk()? }
     if film != "" && c.wants("walks") { c.walks(film)? }
     std.sys.Stdio.write_out("${c.asked - c.wrong} of ${c.asked} are right\n")?
     c.wrong
@@ -165,6 +168,36 @@ priv fn Checks.slides(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.
             let much = 9.81 * (lean.sin() - rub * lean.cos()) * 1000.0
             c.within("slides: millimeters in a second on a slope that is $off degrees steeper than friction holds", went, much * 0.9, much * 1.1)?
         }
+        t.room.close()
+    }
+}
+
+priv fn middle_of(points: [math.Vec3], heavy: [f32]) -> math.Vec3 {
+    let (sum, all_) = (math.Vec3.ZERO, 0.0f32)
+    for i in 0..points.len() {
+        sum = sum.add(points[i].scale(heavy[i]))
+        all_ += heavy[i]
+    }
+    sum.scale(1.0 / all_)
+}
+
+/// A level sheet falls straight down in still air, however it is turned: what goes on within cloth moves its middle nowhere.
+priv fn Checks.drifts(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    for (degrees, air) in [("0", "0"), ("0", "0.35"), ("90", "0.35"), ("180", "0.35")] {
+        let args: Vec<str> = [a.clone() for a in SILK]
+        for a in ["degrees=$degrees", "air=$air", "wide=1.2", "long=1.2", "spacing=0.015"] { args.push(a.clone()) }
+        let t = c.open("fall", args)?
+        let heavy = weights(t.room.cloth.sheets[0], t.room.cloth.fabrics)
+        let first = middle_of(t.room.points(0), heavy)
+        let now = first
+        for _ in 0..180 {
+            t.frame()?
+            now = middle_of(t.room.points(0), heavy)
+            if first.y - now.y > 0.6 { break }
+        }
+        let aside = math.Vec2.new(now.x - first.x, now.z - first.z).length() * 1000.0
+        c.within("drifts: meters that silk turned by $degrees degrees falls in 3 s or before, with $air for the air", first.y - now.y, 0.6, 0.8)?
+        c.within("drifts: millimeters that its middle goes aside", aside, 0.0, if air == "0" { 0.05 } else { 20.0 })?
         t.room.close()
     }
 }
@@ -468,6 +501,50 @@ priv fn Checks.squashed(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sy
     c.within("squashed: times as long as at rest that the longest edge was", long, 1.0, 1.3)?
     c.within("squashed: meters of the farthest point from the middle of the room", off, 0.0, 1.0)?
     t.room.close()
+}
+
+/// What the longest edge of the first sheet of a room was in any frame of so many seconds, how far a point got from the middle of the room, and the longest edge at the end.
+priv fn Trial.reaches(mut t: Trial, seconds: f32) -> (f32, f32, f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let (most, off, last): (f32, f32, f32) = (0.0, 0.0, 0.0)
+    for _ in 0..(seconds * t.room.pace).round().to_u64() {
+        t.frame()?
+        let now = t.room.points(0)
+        last = longest_edge(t.room.cloth.sheets[0], now)
+        most = std.f32.max(most, last)
+        for p in now { off = std.f32.max(off, p.length()) }
+    }
+    (most, off, last)
+}
+
+/// Silk whose edges are folded under and stitched holds together also when its two layers begin at the same place.
+priv fn Checks.hemmed(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    for under in ["0", "0.00001", "0.001"] {
+        let args: Vec<str> = [a.clone() for a in SILK]
+        for a in ["wide=0.6", "long=0.6", "air=0.35", "hem=2", "under=$under"] { args.push(a.clone()) }
+        let t = c.open("dropped", args)?
+        let (most, off, _) = t.reaches(2.0)?
+        c.within("hemmed: times as long as at rest that the longest edge was, with the hem $under m below", most, 1.0, 1.3)?
+        c.within("hemmed: meters of the farthest point from the middle of the ground", off, 1.0, 1.6)?
+        c.within("hemmed: places where it goes through itself after 2 s", t.room.crossings().to_f32(), 0.0, 0.0)?
+        t.room.close()
+    }
+}
+
+/// Cloth that begins inside of something comes out of it, and never flies off.
+priv fn Checks.sunk(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    for into in ["ball", "box", "globe"] {
+        let t = c.open("sunk", ["into=$into", "wide=0.5", "long=0.5"])?
+        let (_, off, last) = t.reaches(3.0)?
+        let deepest: f32 = 1.0
+        for p in t.room.points(0) {
+            let (ball, box) = (p.distance(at(0.0, 0.39, 0.0)) - 0.11, p.sub(at(0.2, 0.3, 0.0)).abs().sub(math.Vec3.splat(0.2)))
+            deepest = std.f32.min(deepest, if into == "box" { std.f32.max(box.x, std.f32.max(box.y, box.z)) } else { ball })
+        }
+        c.within("sunk, $into: millimeters from its skin of the deepest point after 3 s", deepest * 1000.0, -0.6, 100.0)?
+        c.within("sunk, $into: times as long as at rest that the longest edge is then", last, 0.9, 1.15)?
+        c.within("sunk, $into: meters of the farthest point from the middle of the ground at any time", off, 0.4, 0.8)?
+        t.room.close()
+    }
 }
 
 /// Clothes stay whole and on the body of someone who walks.

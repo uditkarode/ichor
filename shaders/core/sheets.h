@@ -75,39 +75,48 @@ struct SheetPair { uint what, a, b, c; float push; packed_float3 drag; };
 // 1 against a solid, whose corners have the share 0 and the number of `i`. `n` leads from the second thing to the first. A solid is met at the place x, y, z at the
 // start of the turn, where it moves with `v`, and `solid` is one more than its number. `about` is `SheetPair.what`.
 struct SheetMeet { uint i, a, b, c; packed_float3 shares; float thick; packed_float3 n; float grip; packed_float3 drag; float push; uint x, y, z; uint solid; packed_float3 v; uint what; };
-// How many pairs of others a point hears of.
+// How many pairs of others a point hears of: four times the place of each, and 0 to 2 for whether it is a, b or c in it.
 #define HEARS_MOST 32u
 
-// When the next search is due, which the card decides by itself before each turn. A wide search looks through the grid for what could come near a point soon, and is seldom. A
-// narrow one finds the pairs among that, and is often. `off` is how far a point is from where its speed would have taken it since the last narrow search, `strays` the same since
-// the last wide one, and `slips` how far things that nearly touch slipped along each other in the last turn, all three the most of all points in micrometers. `slid` adds up the slips.
-// The newest pairs are in the half `known`. `finds` and `looks` count the searches of this frame, `crowd` is the most that one point had near it, `passed` how many turns lie
-// between the last two narrow searches, and `look` whether the coming one is wide. `found` and `looked` are the turns of the last searches, `since` and `gone` the shares of the
-// frame then. `widest` has the largest size of a point for each size of cells, in hundredths of a millimeter. The rest is how many groups of threads each part takes.
-// Cells are 1/64 m wide for the smallest points and twice as wide for each next size.
-#define SHEET_SIZES 4u
+// When the next search is due, which the card decides by itself before each turn. A wide search looks for all that could come near a point soon, and is seldom. A narrow one finds
+// the pairs among that, and is often. `off` is how far a point is from where its speed would have taken it since the last narrow search, `strays` the same since the last wide one,
+// and `slips` how far things that nearly touch slipped along each other in the last turn, all three the most of all points in micrometers. `slid` adds up the slips. The newest
+// pairs are in the half `known`. `finds` and `looks` count the searches of this frame, and `lost` what had no room in a list. `passed` is how many turns lie between the last two
+// narrow searches, and `look` whether the coming one is wide. `found` and `looked` are the turns of the last searches, `since` and `gone` the shares of the frame then. `bales`,
+// `bundles` and `nears` are how long the lists of the wide search are, and `corners`, `edges`, `crosses` and `sides` those of the narrow one. The rest is how many groups of threads each part
+// takes.
 struct SheetPlan {
-    uint off, strays, slips, slid, known, finds, looks, crowd, passed, look, found, looked;
+    uint off, strays, slips, slid, known, finds, looks, lost, passed, look, found, looked;
     float since, gone;
-    uint widest[SHEET_SIZES];
-    uint clear[3], sort[3], gather[3], each[3];
+    uint bales, bundles, nears, corners, edges, crosses, sides;
+    uint sort[3], bundle[3], bale[3], meet_bales[3], meet_bundles[3], meet_points[3], sift[3], cross[3], corner[3], edge[3], side[3], each[3];
 };
-// The most that a point keeps in mind between two wide searches.
-#define NEARS_MOST 64u
-// How fast things go in a cube of 1/16 m, the fastest each way along each axis, in tenths of a millimeter a second above -FLOW_LEAST. 0 where nothing is.
-struct SheetFlow { uint up_x, up_y, up_z, down_x, down_y, down_z; };
-#define FLOW_LEAST 200.0f
-#define FLOWS 8192u
+// So many points lie together in a bundle, and so many bundles in a bale. A place that is empty has NO_POINT. The bales have their boxes after those of the bundles.
+#define BUNDLE 16u
+// A box around points, how far it reaches from its middle, how the middle between the slowest and the fastest of them goes along each axis, and how much faster the fastest is.
+// `what` has the number of the sheet or the solid above BOX_OWNER bits, and is 0 for an empty box. `rush` is how many millimeters a second something that may come near goes against it.
+struct SheetBox { uint x, y, z; packed_float3 half_, v, veer; uint what, rush; };
+#define BOX_THERE 1u
+#define BOX_LOOKS 2u
+#define BOX_SOLID 4u
+#define BOX_OWNER 3u
+struct SheetTwo { uint a, b; };
+// Two edges that are near each other. `a` and `b` are the points where they begin, the first one with the spare of the pair above its lower 24 bits. `edges` has their places in the rings
+// in 3 bits each, and then the numbers of the two rings of their points in 8 bits each.
+struct SheetSides { uint a, b, edges; };
+// A pair as it was found, with `SheetPair.what` above the lower 24 bits of `a`, and how soon it touches. PAIR_DEEP is for a point that may be inside of a solid.
+struct SheetFind { uint a, b, c; float soon; };
+#define PAIR_DEEP 16u
+#define FINDS_MOST 48u
 // Where a point was and how fast at the last wide search.
 struct SheetBase { uint x, y, z; packed_float3 v; };
 
-// A point in the grid, and the next one in the same cell in its lower 24 bits. The upper ones have how far from the point those parts of its triangles reach that are
-// nearer to it than to their other corners, in quarters of a millimeter.
-// `v` is how fast it goes. `flat_` has the normal there in 11 bits for each of two numbers, and above them how far those parts leave the plane through the point, in steps of
-// FLAT_STEP meters.
-struct SheetNode { uint x, y, z, next; packed_float3 v; uint flat_; };
+// A point when it was last looked for pairs. `size` is how far from it those parts of its triangles reach that are nearer to it than to their other corners, or 0 where it is not
+// there. `v` is how fast it goes. `flat_` has the normal there in 11 bits for each of two numbers, and above them how far those parts leave the plane through the point, in steps of
+// FLAT_STEP meters. `stands` has for each edge of its first ring how far the surface draws back from it, in 4 bits and steps of STAND_STEP, rounded up.
+struct SheetNode { uint x, y, z; float size; packed_float3 v; uint flat_, stands; };
+#define STAND_STEP 0.005f
 #define FLAT_STEP 5e-5f
-#define NODE_LAST 0xffffffu
 
 // `windy` is how much of the wind gets to a sheet. One that is carried off turns by `jump` about the anchor `was`, which gets `jump.at` away from `anchor`,
 // and goes faster by `goes`.

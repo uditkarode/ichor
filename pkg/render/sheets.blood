@@ -10,7 +10,7 @@ priv const SHEET_FIND: f32 = 1.0 / 240.0
     pub step: f32 = SHEET_STEP
     /// How many of them make a turn, after which folds, the air and contact are looked at again.
     pub turn: u32 = 4
-    /// Seconds after which it is looked for anew what could come near cloth, or sooner when things move fast.
+    /// Seconds after which it is looked for anew what could come near cloth, or sooner when something hits it.
     pub find: f32 = SHEET_FIND
 }
 
@@ -18,8 +18,6 @@ priv const SHEET_FIND: f32 = 1.0 / 240.0
 priv const SHEET_FRAME: f32 = 0.05
 /// Meters that cloth keeps at least between its middle and the skin of other things.
 priv const SHEET_GAP: f32 = 0.001
-/// Meters that the fastest things may go until it is looked for anew what could come near: how far the speeds of things around a point are known, less the largest triangle.
-priv const SHEET_COMES: f32 = 0.045
 /// So many turns go by between two searches for what touches among that, when nothing hits anything.
 priv const FIND_TURNS: u32 = 4
 /// Meters by which a point may be off from where its speed would have taken it until the narrow search and the wide one come early, and that things may slip along each other.
@@ -40,7 +38,7 @@ priv const WORLD_GRIP: u64 = GRIPS
 priv const SHAPES: u64 = 255
 
 // Words of the structs in `shaders/core/sheets.h`.
-priv const PLAN_WORDS: u64 = 30
+priv const PLAN_WORDS: u64 = 57
 priv const INFO_WORDS: u64 = 33
 priv const SOLID_WORDS: u64 = 40
 priv const GRIP_WORDS: u64 = 34
@@ -51,9 +49,12 @@ priv const SUM_WORDS: u64 = 6
 priv const STATE_WORDS: u64 = 8
 // How many pairs a point keeps, and of how many others it hears.
 priv const PAIRS_MOST: u64 = 12
-priv const NEARS_MOST: u64 = 64
-priv const FLOWS: u64 = 8192
-priv const FLOW_WORDS: u64 = 6
+priv const FINDS_MOST: u64 = 48
+priv const BOX_WORDS: u64 = 14
+/// How many pairs the lists of a search have room for: of bundles for each bundle of cloth, and of points and of what those may touch for each point.
+priv const BUNDLES_MEET: u64 = 64
+priv const NEARS_MOST: u64 = 48
+priv const PICKS_MOST: u64 = 48
 priv const BASE_WORDS: u64 = 6
 priv const HEARS_MOST: u64 = 32
 priv const SHEET_UNITS: f64 = 67108864.0
@@ -64,8 +65,8 @@ priv const SHEET_AWAY: u32 = 2
 priv const SHEET_FOLLOWS: u32 = 4
 
 /// The steps, by the names of their shaders.
-priv const SHEET_KERNELS: [str; 26] = [
-    "sheet_plan", "sheet_start", "sheet_jump", "sheet_place_solid", "sheet_clear", "sheet_sort", "sheet_gather", "sheet_find", "sheet_near", "sheet_touch", "sheet_move", "sheet_let_go", "sheet_ask",
+priv const SHEET_KERNELS: [str; 33] = [
+    "sheet_plan", "sheet_start", "sheet_jump", "sheet_place_solid", "sheet_sort", "sheet_bundle", "sheet_bale", "sheet_meet_bales", "sheet_meet_bundles", "sheet_meet_points", "sheet_sift", "sheet_corners", "sheet_edges", "sheet_sides", "sheet_pick", "sheet_near", "sheet_touch", "sheet_move", "sheet_let_go", "sheet_ask",
     "sheet_seek", "sheet_take", "sheet_fasten", "sheet_ease", "sheet_face", "sheet_drape", "sheet_reach", "sheet_tell", "sheet_show", "sheet_receive",
     "sheet_cling", "sheet_follow", "sheet_cross"
 ]
@@ -123,8 +124,9 @@ struct Slot { anchors: Vec<math.Vec3> = [], seconds: f32 = 0.0, used: bool = fal
 /// Whether the parts of a step are timed, and those of the search by themselves: what they take in the first turns of a frame, until there are no timers left.
 @derive(Copy, Eq) pub enum SheetTimes { No, Parts, Shaders }
 
-/// How often it was found in a frame what touches cloth, how often it was looked for what could come near, and how many things were near one point at most.
-@derive(Copy) pub struct SheetSearches { pub finds: u32 = 0, pub looks: u32 = 0, pub crowd: u32 = 0 }
+/// How often it was found in a frame what touches cloth, how often it was looked for what could come near, and how many pairs of points were near each other. Nothing should ever be
+/// `lost`: so many had no room in a list, and could go through each other.
+@derive(Copy) pub struct SheetSearches { pub finds: u32 = 0, pub looks: u32 = 0, pub nears: u32 = 0, pub lost: u32 = 0 }
 
 /// All cloth of a world on the graphics card.
 pub struct Sheets {
@@ -147,9 +149,10 @@ pub struct Sheets {
     pub limpest: f32
     priv cloth_points: u32
     priv all_points: u32
-    /// The same as `ichor.cloth.Layout.widest`, as the card has found it a few frames ago.
+    /// Meters of the thickest cloth.
     priv thickest: f32
-    priv buckets: u32
+    priv cloth_bundles: u32
+    priv all_bundles: u32
     /// Which half of the points and of the pairs is the newest one.
     priv side: u32 = 0
     priv turns: u32 = 0
@@ -186,8 +189,8 @@ priv fn push_place(mut w: Vec<u32>, t: math.Transform) { for v in [t.x_axis, t.y
 
 /// Numbers of a step that go into its block.
 @derive(Copy) struct SheetNumbers {
-    cloth_points: u32 = 0, all_points: u32 = 0, grip_count: u32 = 0, shape_count: u32 = 0, buckets: u32 = 0, turn: u32 = 0, look_turns: u32 = 0, quick_bends: bool = false
-    seconds: f32 = 0.0, dt: f32 = 0.0, find_seconds: f32 = 0.0, look_seconds: f32 = 0.0, thickest: f32 = 0.0
+    cloth_points: u32 = 0, all_points: u32 = 0, grip_count: u32 = 0, shape_count: u32 = 0, cloth_bundles: u32 = 0, all_bundles: u32 = 0, turn: u32 = 0, look_turns: u32 = 0, quick_bends: bool = false
+    seconds: f32 = 0.0, dt: f32 = 0.0, find_seconds: f32 = 0.0, look_seconds: f32 = 0.0, thickest: f32 = 0.0, fastest: f32 = 0.0
     low: math.Vec3 = math.Vec3.ZERO, high: math.Vec3 = math.Vec3.ZERO
     moment: SheetMoment = SheetMoment { seconds: 0.0 }
 }
@@ -196,12 +199,13 @@ priv fn push_place(mut w: Vec<u32>, t: math.Transform) { for v in [t.x_axis, t.y
 @derive(Copy) struct Given { words: ichor.gpu.Buffer = ichor.gpu.Buffer {}, sheets: u64 = 0, solids: u64 = 0, shapes: u64 = 0, grips: u64 = 0, asks: u64 = 0, asked: u64 = 0, told: u64 = 0, shown: u64 = 0 }
 
 priv fn write_sheet_block(mut b: Block, all_: Map<str, ichor.gpu.Buffer>, solid_points: ichor.gpu.Buffer, out: SheetOut, n: SheetNumbers, g: Given, others: (ichor.gpu.Buffer, ichor.gpu.Buffer)) {
-    let lists: [(str, str); 40] = [
-        ("SheetPlan", "plan"), ("SheetFlow", "flows"), ("SheetBase", "bases"), ("SheetLean", "leans"), ("uint", "nears"), ("uint", "near_counts"), ("float", "spares"), ("uint", "cross_marks"), ("SheetPair", "crosses"), ("uint", "cross_counts"), ("uint", "crossed")
+    let lists: [(str, str); 45] = [
+        ("SheetPlan", "plan"), ("SheetBase", "bases"), ("SheetLean", "leans"), ("uint", "members"), ("SheetBox", "boxes"), ("SheetTwo", "bale_pairs"), ("SheetTwo", "bundle_pairs"), ("SheetTwo", "nears"), ("SheetTwo", "picks"), ("SheetSides", "sides"), ("SheetFind", "finds"), ("uint", "find_counts"), ("uint", "skins")
+        ("uint", "cross_marks"), ("SheetPair", "crosses"), ("uint", "cross_counts"), ("uint", "crossed")
         ("SheetMeet", "meets"), ("uint", "meet_counts"), ("uint", "hears"), ("uint", "hear_counts")
         ("SheetPoint", "points"), ("SheetRing", "rings"), ("SheetStiff", "stiff"), ("SheetTurn", "at_turn"), ("packed_float3", "eased"), ("SheetBend", "bends"), ("SheetCrease", "creases"), ("Wrap", "wraps")
         ("SheetButton", "buttons"), ("SheetClasp", "clasps"), ("SheetState", "states"), ("packed_float3", "olds"), ("packed_float3", "airs"), ("packed_float3", "starts")
-        ("packed_float3", "normals"), ("SheetPush", "pushes"), ("SheetPair", "pairs"), ("uint", "pair_counts"), ("uint", "heads"), ("SheetNode", "nodes"), ("uint", "near_shapes")
+        ("packed_float3", "normals"), ("SheetPush", "pushes"), ("SheetPair", "pairs"), ("uint", "pair_counts"), ("SheetNode", "nodes"), ("uint", "near_shapes")
         ("SheetHold", "holds"), ("SheetCatch", "catches"), ("SheetCling", "clings"), ("uint", "pulls")
     ]
     for (kind, name) in lists { b.buffer(kind, name, all_.lookup(name) ?? ichor.gpu.Buffer {}) }
@@ -230,7 +234,12 @@ priv fn write_sheet_block(mut b: Block, all_: Map<str, ichor.gpu.Buffer>, solid_
     b.uint("all_points", n.all_points)
     b.uint("grip_count", n.grip_count)
     b.uint("shape_count", n.shape_count)
-    b.uint("buckets", n.buckets)
+    b.uint("cloth_bundles", n.cloth_bundles)
+    b.uint("all_bundles", n.all_bundles)
+    // Room in the lists.
+    b.uint("bundles_most", n.cloth_bundles * BUNDLES_MEET.to_u32())
+    b.uint("nears_most", n.cloth_points * NEARS_MOST.to_u32())
+    b.uint("picks_most", n.cloth_points * PICKS_MOST.to_u32())
     b.uint("turn", n.turn)
     b.uint("find_turns", FIND_TURNS)
     b.uint("look_turns", n.look_turns)
@@ -241,6 +250,8 @@ priv fn write_sheet_block(mut b: Block, all_: Map<str, ichor.gpu.Buffer>, solid_
     b.float("look_seconds", n.look_seconds)
     // Meters between the middles of the two thickest things that touch.
     b.float("thickest", n.thickest)
+    // Meters a second that anything in the room goes against anything else at most.
+    b.float("fastest", n.fastest)
     // What stays farther apart than this until pairs are found again needs no pair, if nothing moves against anything.
     b.float("least_spare", 0.001)
     b.float("off_most", OFF_MOST)
@@ -295,8 +306,7 @@ pub fn Sheets.load(dev: ichor.gpu.Device, shaders: str, cloth: ichor.cloth.Cloth
 
     let l = cloth.layout(pace.step, pace.step * pace.turn.to_f32())
     let (n, all_) = (l.cloth_points.to_u64(), l.all_points.to_u64())
-    let buckets: u32 = 1024
-    while buckets.to_u64() < all_ * 2 { buckets *= 2 }
+    let (cloth_bundles, all_bundles) = (l.cloth_bundles.to_u64(), l.members.len() / ichor.cloth.BUNDLE)
 
     let wraps: Vec<u32> = []
     let button_words: Vec<u32> = []
@@ -339,7 +349,7 @@ pub fn Sheets.load(dev: ichor.gpu.Device, shaders: str, cloth: ichor.cloth.Cloth
     }
 
     let buffers: Map<str, ichor.gpu.Buffer> = Map.new()
-    let filled: [(str, [u32]); 5] = [("points", l.points.view_of()), ("rings", l.rings.view_of()), ("stiff", l.stiff.view_of()), ("bends", l.bends.view_of()), ("creases", l.creases.view_of())]
+    let filled: [(str, [u32]); 6] = [("points", l.points.view_of()), ("members", l.members.view_of()), ("rings", l.rings.view_of()), ("stiff", l.stiff.view_of()), ("bends", l.bends.view_of()), ("creases", l.creases.view_of())]
     for (name, words) in filled { buffers.insert(name.clone(), upload_some(dev, words)?) }
     buffers.insert("wraps", upload_some(dev, wraps)?)
     buffers.insert("buttons", upload_some(dev, button_words)?)
@@ -347,16 +357,19 @@ pub fn Sheets.load(dev: ichor.gpu.Device, shaders: str, cloth: ichor.cloth.Cloth
     for i in n..all_ { push_vec(mut shapes, l.places[i]) }
     buffers.insert("solid_shapes", upload_some(dev, shapes)?)
 
-    let sum_words = sheets.len() * REACH_WORDS + solids.len() * SUM_WORDS + GRIPS + 4
+    let sum_words = sheets.len() * REACH_WORDS + solids.len() * SUM_WORDS + GRIPS + 5
     let count = button_words.len() / BUTTON_WORDS
-    let zeroed: [(str, u64); 18] = [
-        ("plan", PLAN_WORDS), ("near_counts", n), ("leans", n * 2 * 4), ("cross_marks", n), ("cross_counts", n), ("crossed", n)
+    let zeroed: [(str, u64); 17] = [
+        ("plan", PLAN_WORDS), ("leans", n * 2 * 4), ("cross_marks", n), ("cross_counts", n), ("crossed", n)
         ("meet_counts", n), ("hear_counts", n)
         ("eased", l.stiff.len() / 4 * 3)
         ("clasps", count * 5), ("olds", n * 3), ("airs", n * 3), ("pushes", n * 4), ("pair_counts", n * 2), ("near_shapes", n), ("holds", n * 10), ("pulls", GRIPS * 2), ("sums", sum_words)
     ]
     for (name, words) in zeroed { buffers.insert(name.clone(), ichor.gpu.Gpu.new_buffer(dev, std.num.max(words, 1) * 4, .Zeroed)?) }
-    let private: [(str, u64); 15] = [("nears", n * NEARS_MOST), ("spares", n), ("flows", FLOWS * FLOW_WORDS), ("bases", n * BASE_WORDS), ("crosses", n * 2 * 8), ("clings", n * 6), ("meets", n * PAIRS_MOST * 24), ("hears", n * HEARS_MOST), ("at_turn", n * 16), ("states", n * 2 * STATE_WORDS), ("normals", n * 3), ("pairs", n * 2 * PAIRS_MOST * 8), ("heads", buckets.to_u64()), ("nodes", all_ * 8), ("catches", GRIPS * 7)]
+    let private: [(str, u64); 20] = [
+        ("boxes", (all_bundles + all_bundles / ichor.cloth.BUNDLE) * BOX_WORDS), ("bale_pairs", cloth_bundles / ichor.cloth.BUNDLE * (all_bundles / ichor.cloth.BUNDLE) * 2), ("bundle_pairs", cloth_bundles * BUNDLES_MEET * 2)
+        ("nears", n * NEARS_MOST * 2), ("picks", n * PICKS_MOST * 3 * 2), ("sides", n * PICKS_MOST * 3), ("finds", n * FINDS_MOST * 4), ("find_counts", n), ("skins", n), ("bases", n * BASE_WORDS), ("crosses", n * 2 * 8), ("clings", n * 6), ("meets", n * PAIRS_MOST * 24), ("hears", n * HEARS_MOST), ("at_turn", n * 16), ("states", n * 2 * STATE_WORDS), ("normals", n * 3), ("pairs", n * 2 * PAIRS_MOST * 8), ("nodes", all_ * 9), ("catches", GRIPS * 7)
+    ]
     for (name, words) in private { buffers.insert(name.clone(), ichor.gpu.Gpu.new_buffer(dev, words * 4, .Private)?) }
 
     // Each step has a slot of its own in the buffers that the processor writes and reads, until the card is done with it.
@@ -377,7 +390,7 @@ pub fn Sheets.load(dev: ichor.gpu.Device, shaders: str, cloth: ichor.cloth.Cloth
         solid_points: ichor.gpu.Gpu.new_buffer(dev, std.num.max(all_ - n, 1) * 24, .Zeroed)?
         out: SheetOut { positions: out.positions, positions_before: out.positions_before, vertices: out.vertices, first: out.first.clone(), first_before: out.first_before.clone() }
         sheets: move sheets, solids: move solids, order: l.order.clone(), nails: move nails, holders: [Holder {} for _ in 0..GRIPS], fastened: move fastened, buttons: count
-        pace, quick_bends: l.quick_bends, softest: l.softest, limpest: l.limpest, cloth_points: l.cloth_points, all_points: l.all_points, thickest: l.thickest, buckets
+        pace, quick_bends: l.quick_bends, softest: l.softest, limpest: l.limpest, cloth_points: l.cloth_points, all_points: l.all_points, thickest: l.thickest, cloth_bundles: l.cloth_bundles, all_bundles: all_bundles.to_u32()
         slots: [Slot {} for _ in 0..slots], slot_words, told_words: sum_words
         pushes: std.Vec.filled(cloth.solids.len(), (math.Vec3.ZERO, math.Vec3.ZERO))
         fresh: [(0, l.cloth_points)]
@@ -628,8 +641,8 @@ priv fn Sheets.hear(mut s: Sheets, slot: u64, seconds: f32, wind: math.Vec3) nee
             s.pushes[i] = (sum_at(w, at, seconds), sum_at(w, at + 3, seconds))
         }
         for i in 0..GRIPS { s.holders[i].points = w[s.sheets.len() * REACH_WORDS + s.solids.len() * SUM_WORDS + i] }
-        s.solid_fast = w[s.told_words - 4].to_f32() * 0.001
-        s.searches = SheetSearches { finds: w[s.told_words - 3], looks: w[s.told_words - 2], crowd: w[s.told_words - 1] }
+        s.solid_fast = w[s.told_words - 5].to_f32() * 0.001
+        s.searches = SheetSearches { finds: w[s.told_words - 4], looks: w[s.told_words - 3], nears: w[s.told_words - 2], lost: w[s.told_words - 1] }
     }
     for i in 0..s.sheets.len() {
         let blows = wind.length() * s.sheets[i].windy > 0.2
@@ -743,7 +756,7 @@ pub fn Sheets.step(mut s: Sheets, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, mom
     let turns = std.num.max((seconds / (s.pace.step * s.pace.turn.to_f32()) - 0.01).ceil().to_u32(), 1)
     let dt = seconds / (turns * s.pace.turn).to_f32()
     let turn_seconds = dt * s.pace.turn.to_f32()
-    let look = std.num.clamp((std.f32.min(s.pace.find, SHEET_COMES / std.f32.max(fast + solid_fast, 1.0e-3)) / turn_seconds + 0.01).to_u32(), 1, turns)
+    let look = std.num.clamp((s.pace.find / turn_seconds + 0.01).to_u32(), 1, turns)
 
     // What the shaders read of this step.
     let shapes: Vec<u32> = []
@@ -776,8 +789,8 @@ pub fn Sheets.step(mut s: Sheets, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, mom
     for f in s.fastened { for v in f.asked { asked.push(v) } }
     if asked.len() > 0 { ichor.gpu.Gpu.write(given.words, asked_at, asked) }
     let numbers = SheetNumbers {
-        cloth_points: s.cloth_points, all_points: s.all_points, grip_count, shape_count, buckets: s.buckets, turn: s.pace.turn, look_turns: look, quick_bends: s.quick_bends
-        seconds, dt, find_seconds: turn_seconds * FIND_TURNS.to_f32(), look_seconds: turn_seconds * look.to_f32(), thickest: std.f32.max(s.thickest, SHEET_GAP), low, high, moment
+        cloth_points: s.cloth_points, all_points: s.all_points, grip_count, shape_count, cloth_bundles: s.cloth_bundles, all_bundles: s.all_bundles, turn: s.pace.turn, look_turns: look, quick_bends: s.quick_bends
+        seconds, dt, find_seconds: turn_seconds * FIND_TURNS.to_f32(), look_seconds: turn_seconds * look.to_f32(), thickest: std.f32.max(s.thickest, SHEET_GAP), fastest: fast + solid_fast, low, high, moment
     }
     let b = Block.new(false)
     write_sheet_block(mut b, s.buffers, s.solid_points, s.out, numbers, given, (ichor.gpu.Buffer {}, ichor.gpu.Buffer {}))
@@ -965,14 +978,16 @@ priv fn Sheets.begin(mut s: Sheets, g: Going, asks: u32) needs { ichor.gpu.Gpu }
 
 /// Finds anew what may touch, and what goes through other cloth, if `sheet_plan` wants it.
 priv fn Sheets.find(mut s: Sheets, mut g: Going, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, share: f32) needs { ichor.gpu.Gpu } {
-    // The groups of threads of each are at these words of `SheetPlan`.
+    // The groups of threads of each are at these words of `SheetPlan`. Some decide how many the next one takes.
     for (name, push, word) in [
-        ("sheet_clear", [0u32, 0, 0, 0], 18u64), ("sheet_sort", [s.side, share.to_bits(), 0, 0], 21), ("sheet_gather", [0, 0, 0, 0], 24), ("sheet_cross", [0, 0, 0, 0], 27), ("sheet_find", [s.side, 0, 0, 0], 27)
-        ("sheet_near", [s.side, share.to_bits(), 0, 0], 27)
+        ("sheet_sort", [s.side, share.to_bits(), 0, 0], 21u64), ("sheet_bundle", [0u32, 0, 0, 0], 24), ("sheet_bale", [0, 0, 0, 0], 27), ("sheet_meet_bales", [0, 0, 0, 0], 30), ("sheet_meet_bundles", [0, 0, 0, 0], 33)
+        ("sheet_meet_points", [0, 0, 0, 0], 36), ("sheet_sift", [0, 0, 0, 0], 39), ("sheet_cross", [0, 0, 0, 0], 42), ("sheet_corners", [0, 0, 0, 0], 45), ("sheet_edges", [0, 0, 0, 0], 48), ("sheet_sides", [0, 0, 0, 0], 51)
+        ("sheet_pick", [s.side, 0, 0, 0], 54), ("sheet_near", [s.side, share.to_bits(), 0, 0], 54)
     ] {
         if s.timed == .Shaders { s.part(mut g, cmd, dev, name) }
         s.go_if(g, name, push, word)
-        ichor.gpu.Gpu.shader_barrier(g.pass)
+        // These two fill the same lists.
+        if name != "sheet_corners" && name != "sheet_pick" { ichor.gpu.Gpu.barrier(g.pass) }
     }
 }
 

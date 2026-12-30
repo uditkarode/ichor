@@ -1,0 +1,115 @@
+/// Groups points that lie together on a surface, so that whoever looks for what is near can pass by most of them at once.
+namespace ichor.cloth
+
+/// So many points make a bundle at most, and so many bundles a bale. `shaders/core/sheets.h` has it too.
+pub const BUNDLE: u64 = 16
+/// An empty place in a bundle.
+pub const NO_POINT: u32 = 0xffff_ffff
+
+/// The points of a surface in bundles that lie together, and these in bales that do. All have `BUNDLE` places, of which some stay empty where neighbours run out. `beside` has the
+/// neighbours of each point, once each.
+fn bundled(beside: [Vec<u32>]) -> Vec<u32> {
+    let bundles = grown(beside)
+    let of = std.Vec.filled(beside.len(), 0u32)
+    for i in 0..bundles.len() { for p in bundles[i] { of[p.to_u64()] = i.to_u32() } }
+    let around: Vec<Vec<u32>> = Vec.with_capacity(bundles.len())
+    for i in 0..bundles.len() {
+        let here: Vec<u32> = []
+        for p in bundles[i] { for q in beside[p.to_u64()] { if of[q.to_u64()].to_u64() != i && !here.contains(of[q.to_u64()]) { here.push(of[q.to_u64()]) } } }
+        around.push(move here)
+    }
+    let out: Vec<u32> = []
+    for bale in grown(around) {
+        let first = out.len()
+        for b in bale {
+            for p in bundles[b.to_u64()] { out.push(p) }
+            while (out.len() - first) % BUNDLE != 0 { out.push(NO_POINT) }
+        }
+        while out.len() - first < BUNDLE * BUNDLE { out.push(NO_POINT) }
+    }
+    out
+}
+
+/// Groups of up to `BUNDLE` neighbours. Each takes in first those with the fewest ways left to others, so that none is left over between groups.
+priv fn grown(beside: [Vec<u32>]) -> Vec<Vec<u32>> {
+    let out: Vec<Vec<u32>> = []
+    let (free, seen) = (std.Vec.filled(beside.len(), true), std.Vec.filled(beside.len(), false))
+    let ways: Vec<u64> = [b.len() for b in beside]
+    // Those next to a group, the newest ones last.
+    let ahead: Vec<u32> = []
+    let next: u64 = 0
+    loop {
+        ahead = [p for p in ahead if free[p.to_u64()]]
+        while next < free.len() && !free[next] { next += 1 }
+        if next == free.len() { return out }
+        let start = if ahead.len() > 0 { ahead[0] } else { next.to_u32() }
+        for p in ahead { if ways[p.to_u64()] <= ways[start.to_u64()] { start = p } }
+        let group: Vec<u32> = []
+        // What the group can take in, and by how many ways it leads into it.
+        let near_: Vec<(u32, u64)> = [(start, 0)]
+        while group.len() < BUNDLE && near_.len() > 0 {
+            let best: u64 = 0
+            for k in 1..near_.len() {
+                let (a, b) = (near_[k], near_[best])
+                let (more, less) = (ways[a.0.to_u64()], ways[b.0.to_u64()])
+                if more < less || (more == less && (a.1 > b.1 || (a.1 == b.1 && a.0 < b.0))) { best = k }
+            }
+            let p = near_[best].0
+            near_[best] = near_[near_.len() - 1]
+            near_.truncate(near_.len() - 1)
+            free[p.to_u64()] = false
+            group.push(p)
+            for q in beside[p.to_u64()] {
+                ways[q.to_u64()] -= 1
+                if !free[q.to_u64()] { continue }
+                let known = false
+                for k in 0..near_.len() { if near_[k].0 == q {
+                    near_[k] = (q, near_[k].1 + 1)
+                    known = true
+                } }
+                if !known { near_.push((q, 1)) }
+                if !seen[q.to_u64()] {
+                    seen[q.to_u64()] = true
+                    ahead.push(q)
+                }
+            }
+        }
+        out.push(move group)
+    }
+}
+
+test "bundles have each point once, and lie together" {
+    for (wide, long) in [(40u64, 40u64), (131, 131), (7, 90), (3, 3), (1, 16), (33, 1)] {
+        // The sides of the triangles of `grid`.
+        let beside: Vec<Vec<u32>> = [[] for _ in 0..wide * long]
+        for z in 0..long { for x in 0..wide {
+            let i = z * wide + x
+            for (a, b, there) in [(i, i + 1, x + 1 < wide), (i, i + wide, z + 1 < long), (i, i + wide + 1, x + 1 < wide && z + 1 < long && (x + z) % 2 == 0), (i + 1, i + wide, x + 1 < wide && z + 1 < long && (x + z) % 2 == 1)] {
+                if !there { continue }
+                beside[a].push(b.to_u32())
+                beside[b].push(a.to_u32())
+            }
+        } }
+        let places = bundled(beside)
+        let points: Vec<u32> = [p for p in places if p != NO_POINT]
+        points.sort()
+        assert points == [i.to_u32() for i in 0..wide * long] && places.len() % (BUNDLE * BUNDLE) == 0
+        // Few places stay empty, and the box around a bundle has not many more points in it than that.
+        let (used, area): (u64, u64) = (0, 0)
+        for first in 0..places.len() / BUNDLE {
+            let (low, high) = ((wide, long), (0u64, 0u64))
+            for k in 0..BUNDLE {
+                let p = places[first * BUNDLE + k]
+                if p == NO_POINT { continue }
+                low = (std.num.min(low.0, p.to_u64() % wide), std.num.min(low.1, p.to_u64() / wide))
+                high = (std.num.max(high.0, p.to_u64() % wide), std.num.max(high.1, p.to_u64() / wide))
+            }
+            if places[first * BUNDLE] == NO_POINT { continue }
+            let here = (high.0 - low.0 + 1) * (high.1 - low.1 + 1)
+            assert here <= 60
+            used += 1
+            area += here
+        }
+        assert used <= wide * long / BUNDLE * 11 / 10 + 1 && area <= used * 25
+    }
+}
