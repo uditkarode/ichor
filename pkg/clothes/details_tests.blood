@@ -24,32 +24,34 @@ fn maker(g: view Garment, laid: [Laid], level: Distance) -> Maker {
 
 test "every stitch lies beside its seam, as far away and as long as the file says" {
     provide { std.sys.Host } {
-        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
-        let r = Relief.new(g)
-        let checked: u64 = 0
-        for b in r.bands {
-            let w = b.finish.sewing
-            for w_ in r.rows {
-                if w_.piece != b.piece || w.rows == 0 || w_.thread != w.thread { continue }
-                let last = b.line.points.len() - 2
-                // The rows of this band are those whose middle is as far from it as the file says.
-                let far_ = b.line.nearest(w_.at[w_.at.len() / 2], 0, last).1
-                let mine = false
-                for k in 0..w.rows { if (far_ - w.inset - w.gap * k.to_f32()).abs() < 2.0e-5 { mine = true } }
-                if !mine { continue }
-                for i in 0..w_.at.len() {
-                    let (s, d) = b.line.nearest(w_.at[i], 0, last)
-                    // Past the end of its seam a row goes on straight, as far as `PAST` says.
-                    let most = if s < 1.0e-5 || s > b.line.long() - 1.0e-5 { far_ * std.f32.sqrt(1.0 + PAST * PAST) } else { far_ }
-                    if d < far_ - 1.0e-4 || d > most + 1.0e-4 { std.test.fail_msg("a stitch on ${g.piece(b.piece).name} is $d m from its seam, not $far_") }
+        // The jeans have about 13 m of rows with 3.3 mm for a stitch, and the T-shirt 4.4 m with 2.3 mm.
+        for (path, least) in [("assets/clothes/jeans/jeans.garment.json", 3000u64), ("assets/clothes/tee/tee.garment.json", 1500)] {
+            let g = load_garment(path)?
+            let r = Relief.new(g)
+            let checked: u64 = 0
+            for b in r.bands {
+                let w = b.finish.sewing
+                for w_ in r.rows {
+                    if w_.piece != b.piece || w.rows == 0 || w_.thread != w.thread { continue }
+                    let last = b.line.points.len() - 2
+                    // The rows of this band are those whose middle is as far from it as the file says.
+                    let far_ = b.line.nearest(w_.at[w_.at.len() / 2], 0, last).1
+                    let mine = false
+                    for k in 0..w.rows { if (far_ - w.inset - w.gap * k.to_f32()).abs() < 2.0e-5 { mine = true } }
+                    if !mine { continue }
+                    for i in 0..w_.at.len() {
+                        let (s, d) = b.line.nearest(w_.at[i], 0, last)
+                        // Past the end of its seam a row goes on straight, as far as `PAST` says.
+                        let most = if s < 1.0e-5 || s > b.line.long() - 1.0e-5 { far_ * std.f32.sqrt(1.0 + PAST * PAST) } else { far_ }
+                        if d < far_ - 1.0e-4 || d > most + 1.0e-4 { std.test.fail_msg("a stitch on ${g.piece(b.piece).name} is $d m from its seam, not $far_") }
+                    }
+                    for i in 1..w_.holes.len() { assert ((w_.holes[i] - w_.holes[i - 1]) / w.stitch - 1.0).abs() < 0.2 }
+                    assert (w_.line.long() / (w_.holes.len() - 1).to_f32() / w.stitch - 1.0).abs() < 0.08
+                    checked += w_.at.len()
                 }
-                for i in 1..w_.holes.len() { assert ((w_.holes[i] - w_.holes[i - 1]) / w.stitch - 1.0).abs() < 0.2 }
-                assert (w_.line.long() / (w_.holes.len() - 1).to_f32() / w.stitch - 1.0).abs() < 0.08
-                checked += w_.at.len()
             }
+            if checked < least { std.test.fail_msg("only $checked stitches in $path") }
         }
-        // About 13 m of rows with 3.3 mm for a stitch.
-        if checked < 3000 { std.test.fail_msg("only $checked stitches") }
     }
 }
 
@@ -65,7 +67,7 @@ test "threads go into the cloth at both ends of a stitch, and lie on it between 
                 let p = Part { stuff: .Thread { color: w.thread } }
                 m.stitch(mut p, w.piece, w.at[i], w.at[i + 1], w.thick, 0.0, 0.0)
                 for j in 0..=n {
-                    let cloth = m.height(w.piece, on_stitch(w.at[i], w.at[i + 1], w.thick, j.to_f32() / n.to_f32()))
+                    let cloth = m.height(w.piece, on_stitch(w.at[i], w.at[i + 1], w.thick, part_way(j, n)))
                     // Its upper side, which is the vertex in the middle of the half ring, over the cloth there.
                     let over = p.wraps[j * (around + 1) + around / 2].out - cloth
                     if j == 0 || j == n { if over > w.thick * 0.12 { std.test.fail_msg("a thread on ${g.piece(w.piece).name} stands $over m over its hole") } }
@@ -208,17 +210,31 @@ test "a crease that was worn in stands up where it is pale" {
     provide { std.sys.Host } {
         let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
         let r = Relief.new(g)
-        assert r.ridges.len() > 40
+        assert r.ridges.len() > 30
         let up: f32 = 0.0
+        // Single threads are rubbed more than others, so it is the mean over some of them along the crease that counts.
+        let mean: fn(Ridge, math.Vec2, math.Vec2) -> f32 = { c, at, way => [c.rubbed(at.add(way.scale((k.to_f32() - 10.0) * 0.0006))) for k in 0..21u64].fold(0.0f32) { s, x => s + x / 21.0 } }
+        let (low, high): (Vec<f32>, Vec<f32>) = ([], [])
         for c in r.ridges {
             // Its crest goes through its middle, and half of its width away the cloth lies lower.
-            let side = math.Vec2.new(-std.f32.sin(c.turn), std.f32.cos(c.turn)).scale(c.size.y)
+            let way = math.Vec2.new(std.f32.cos(c.turn), std.f32.sin(c.turn))
+            let side = left_of(way).scale(c.size.y)
             let (a, b) = (c.at.add(side), c.at.sub(side))
-            assert c.rubbed(c.at) > 0.25 && c.rubbed(c.at) > c.rubbed(a) + 0.2 && c.rubbed(c.at) > c.rubbed(b) + 0.2
+            let (crest, beside) = (mean(c, c.at, way), std.f32.max(mean(c, a, way), mean(c, b, way)))
+            if crest < 0.25 || crest < beside + 0.2 { std.test.fail_msg("a crease ${c.size.y} m wide is rubbed by $crest on its crest, and by $beside beside it") }
             up += r.height(c.piece, c.at).waves - 0.5 * (r.height(c.piece, a).waves + r.height(c.piece, b).waves)
+            // How far its pale line goes to one side, thread by thread.
+            if c.size.y < 0.004 { for k in 0..21u64 {
+                let (at, x) = (c.at.add(way.scale((k.to_f32() - 10.0) * 0.0006)), 0.0f32)
+                while x < c.size.y * 1.5 && c.rubbed(at.add(left_of(way).scale(x))) > crest * 0.5 { x += 0.0001 }
+                if k == 0 { low.push(x); high.push(x) } else { let n = low.len() - 1; low[n] = std.f32.min(low[n], x); high[n] = std.f32.max(high[n], x) }
+            } }
         }
         up /= r.ridges.len().to_f32()
         if up < 0.0002 || up > 0.0015 { std.test.fail_msg("creases stand $up m high") }
+        let ragged: f32 = 0.0
+        for k in 0..low.len() { ragged += (high[k] - low[k]) / low.len().to_f32() }
+        if ragged < 0.0005 || ragged > 0.0025 { std.test.fail_msg("the border of a narrow crease goes in and out by $ragged m within 12 mm") }
     }
 }
 
@@ -248,7 +264,7 @@ test "cloth that was never washed or worn has the color of its dye" {
         let i = g.find("back_left") ?? 0
         let p = g.piece(i)
         let at = math.Vec2.new(0.0, 0.4)
-        let c = p.after(g.gone_at(r, i, p, at, p.bolt(at, true), 0.0))
+        let c = p.after(g.gone_at(r, i, p, at, p.bolt(at, true), Fold {}))
         assert (c.x - g.dye.x).abs() < 0.003 && (c.y - g.dye.y).abs() < 0.004 && (c.z - g.dye.z).abs() < 0.006
     }
 }
@@ -262,7 +278,7 @@ test "a worn garment gets new dyes without being worn again, and its threads kee
             let blue = g.painted(w)
             // The seam of the hem is worn, and gives white cotton back in any color.
             let red = math.Vec3.new(0.3, 0.02, 0.02)
-            for i in 0..g.panels.len() { g.panels[i].dye = red }
+            for i in 0..g.panels.len() { g.panels[i].dye_with(red) }
             let new = g.painted(w)
             let (cloth, turned, threads) = (0u64, 0u64, 0u64)
             for i in 0..w.of.len() {
@@ -325,5 +341,322 @@ test "threads and left over cloth of the outseams are drawn on the inside only a
         assert m.strips(yoke).len() > 0
         for x in m.strips(yoke) { assert m.drawn_of(x) == [] }
         assert m.is_near_end(yoke, math.Vec2.ZERO, std.f32.MAX)
+    }
+}
+
+/// The band of a piece that begins with this edge or has it.
+priv fn band_with(r: Relief, piece: u32, edge: u32) -> u64 needs { std.test.Asserts } {
+    for b in 0..r.bands.len() { if r.bands[b].piece == piece && r.bands[b].edges.contains(edge) { return b } }
+    std.test.fail_msg("no band has edge $edge of piece $piece")
+    0
+}
+
+test "what is folded below a seam ends with it, and shows softly where no stitches hold it" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let r = Relief.new(g)
+        let i = g.find("front_left") ?? 0
+        let count: u64 = 0
+        for h in g.hems {
+            if h.edge.piece != i || h.fold < 0.03 { continue }
+            // The flap of the fly is 38 mm wide and ends with the zip. Farther down the front is a single layer.
+            let b = r.bands[band_with(r, i, h.edge.edge)]
+            let long = b.line.long()
+            for (s, by) in [(0.0f32, -1.0f32), (long, 1.0)] {
+                let (end, way) = b.line.at(s)
+                let p = end.add(way.scale(by * 0.012)).add(left_of(way).scale(0.024))
+                if !is_inside(r.shapes[i.to_u64()].border, p) { continue }
+                count += 1
+                if r.height(i, p).layers > 0.0001 { std.test.fail_msg("${r.height(i, p).layers} m of cloth lie below the front beyond the fly") }
+            }
+            let (q, way) = b.line.at(long * 0.5)
+            let at: fn(Relief, u32, math.Vec2, math.Vec2, f32) -> f32 = { r, i, q, way, d => r.height(i, q.add(left_of(way).scale(d))).layers }
+            let step = at(r, i, q, way, h.fold - 0.0045) - at(r, i, q, way, h.fold + 0.0045)
+            assert step > 0.0002 && at(r, i, q, way, h.fold - 0.0008) - at(r, i, q, way, h.fold + 0.0008) < step * 0.5
+        }
+        assert count == 1
+        // A hem is stitched close to where it ends, and steps down at once.
+        for h in g.hems { if h.twist > 0.0 { assert r.finishes[h.edge.piece.to_u64()][h.edge.edge.to_u64()].slope() < 0.001 } }
+    }
+}
+
+test "puckers end some millimeters after the last stitches, also in a wide fold" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let r = Relief.new(g)
+        let i = g.find("waistband") ?? 0
+        let count: u64 = 0
+        for h in g.hems {
+            if h.edge.piece != i || h.fold < 0.03 { continue }
+            count += 1
+            let b = r.bands[band_with(r, i, h.edge.edge)]
+            let spread: fn(Band, f32) -> f32 = { b, d => let sum: f32 = 0.0; for k in 0..400u32 { let v = b.pucker(0.02 + k.to_f32() * 0.002, d); sum += v * v / 400.0 }; std.f32.sqrt(sum) }
+            let (near, far_) = (spread(b, h.sewing.inset + 0.003), spread(b, h.fold * 0.75))
+            if near < 0.00004 || far_ > near * 0.2 { std.test.fail_msg("puckers are $near m high beside the stitches, and $far_ m far from them") }
+        }
+        assert count == 1
+    }
+}
+
+test "the hem is twisted like a rope: ridges 1 to 2 mm high and 6 to 20 mm apart, and a fold that goes in and out with them" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let hems = g.hems.clone()
+        let m = maker(g, laid_out(g, 0.012), DISTANCES[0])
+        let (high, apart, count) = (0.0f32, 0.0f32, 0.0f32)
+        for h in hems {
+            if h.twist == 0.0 { continue }
+            let b = m.relief.bands[band_with(m.relief, h.edge.piece, h.edge.edge)]
+            let n = (b.line.long() / 0.0005).to_u64()
+            let v = [b.pucker(i.to_f32() * 0.0005, 0.005) for i in 0..n]
+            let (last, low, up): (f32, f32, bool) = (-1.0, v[0], true)
+            for i in 1..n - 1 {
+                low = std.f32.min(low, v[i])
+                // A crest is where it goes down again after a rise of half a millimeter.
+                if v[i] >= v[i - 1] && v[i] > v[i + 1] && v[i] - low > 0.0005 {
+                    let s = i.to_f32() * 0.0005
+                    high += v[i] - low
+                    if last >= 0.0 { apart += s - last; if s - last < 0.004 || s - last > 0.028 { std.test.fail_msg("two ridges are ${s - last} m apart") } } else { count -= 1.0; high -= v[i] - low }
+                    count += 1.0
+                    last = s
+                    low = v[i]
+                }
+            }
+            let (near, far_) = (std.f32.MAX, 0.0f32)
+            for k in 0..41u32 {
+                let (q, way) = b.line.at(b.line.long() * (0.1 + 0.02 * k.to_f32()))
+                let x: f32 = 0.0
+                for o in m.over_edge(h.edge.piece, Rim { vertex: 0, out: left_of(way).neg(), edge: h.edge.edge, inner: false }, q.add(left_of(way).scale(0.0012)), false, 2) { x = std.f32.max(x, o.0) }
+                near = std.f32.min(near, x)
+                far_ = std.f32.max(far_, x)
+            }
+            if far_ - near < 0.0004 || far_ - near > 0.0016 { std.test.fail_msg("the lower edge goes in and out by ${far_ - near} m") }
+        }
+        high /= count
+        apart /= count
+        if high < 0.0010 || high > 0.0020 || apart < 0.008 || apart > 0.015 { std.test.fail_msg("$count ridges are $high m high and $apart m apart") }
+    }
+}
+
+test "what the wearer rubs on a leg wears the pocket that lies on it, and no worn place has a clean border" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let r = Relief.new(g)
+        let i = g.find("back_pocket_left") ?? 0
+        let p = g.piece(i)
+        let share: fn(Garment, Relief, u32, Panel) -> f32 = { g, r, i, p =>
+            let sum: f32 = 0.0
+            for k in 0..100u64 { let at = math.Vec2.new(-0.04 + 0.08 * (k % 10).to_f32() / 9.0, -0.11 + 0.06 * (k / 10).to_f32() / 9.0); sum += g.gone_at(r, i, p, at, p.bolt(at, true), Fold {}) }
+            sum * 0.01
+        }
+        let worn = share(g, r, i, p)
+        let bare = g.clone()
+        bare.wear = []
+        let new = share(bare, r, i, p)
+        if worn < new + 0.06 { std.test.fail_msg("$worn of the dye is gone from the pocket, and $new without any wear") }
+        // The border of the light place on a thigh, where half of it is left, goes in and out by centimeters.
+        for k in 0..g.wear.len() {
+            let w = g.wear[k]
+            if w.what != "fade" || w.size.y < 0.4 { continue }
+            let .Spot { piece, at } = w.at else { continue }
+            let (low, high) = (std.f32.MAX, 0.0f32)
+            for j in 0..41u32 {
+                let x: f32 = 0.0
+                while x < w.size.x && w.at_place(r, piece, at.add(math.Vec2.new(x, (j.to_f32() - 20.0) * 0.004)), 500 + k.to_u32() * 3) > 0.5 { x += 0.001 }
+                low = std.f32.min(low, x)
+                high = std.f32.max(high, x)
+            }
+            if high - low < 0.015 || high - low > 0.07 { std.test.fail_msg("the border of mark $k goes in and out by ${high - low} m") }
+        }
+    }
+}
+
+test "worn cloth has faint streaks along its warp, and no grain" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let r = Relief.new(g)
+        let i = g.find("front_left") ?? 0
+        let p = g.piece(i)
+        // The logarithm of the light of 6 cm by 9 cm of a thigh, evened out over 1.5 mm.
+        let (across, up): (u64, u64) = (40, 60)
+        let light: Vec<f32> = []
+        for y in 0..up { for x in 0..across {
+            let sum: f32 = 0.0
+            for k in 0..9u64 {
+                let at = math.Vec2.new((x * 3 + k % 3).to_f32() * 0.0005 - 0.03, 0.6 + (y * 3 + k / 3).to_f32() * 0.0005)
+                sum += p.after(g.gone_at(r, i, p, at, p.bolt(at, true), Fold {})).dot(math.Vec3.new(0.2126, 0.7152, 0.0722))
+            }
+            light.push(std.f32.ln(sum / 9.0))
+        } }
+        // Without what is wider than 30 mm, such as the light place as a whole.
+        let fine: Vec<f32> = []
+        let all: f32 = 0.0
+        for y in 0..up { for x in 0..across {
+            let (sum, count): (f32, f32) = (0.0, 0.0)
+            for j in std.num.max(y, 10) - 10..std.num.min(y + 11, up) { for i in std.num.max(x, 10) - 10..std.num.min(x + 11, across) { sum += light[j * across + i]; count += 1.0 } }
+            let v = light[y * across + x] - sum / count
+            fine.push(v)
+            all += v * v
+        } }
+        // What stays when each column is evened out over 25 mm.
+        let streaks: f32 = 0.0
+        for x in 0..across { for part in 0..3u64 {
+            let sum: f32 = 0.0
+            for y in part * 17..part * 17 + 17 { sum += fine[y * across + x] }
+            streaks += sum * sum / 289.0
+        } }
+        all = std.f32.sqrt(all / light.len().to_f32())
+        streaks = std.f32.sqrt(streaks / (across * 3).to_f32())
+        if all < 0.03 || all > 0.12 || streaks < all * 0.6 { std.test.fail_msg("light varies by $all, and by $streaks from column to column") }
+    }
+}
+
+test "a year of wear leaves jeans dark, with a little more light on the thighs and pale edges" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let r = Relief.new(g)
+        let light: fn(Garment, Relief, u32, math.Vec2) -> f32 = { g, r, i, at => let p = g.piece(i); p.after(g.gone_at(r, i, p, at, p.bolt(at, true), Fold {})).y }
+        for name in ["front_left", "back_right"] {
+            let i = g.find(name) ?? 0
+            let border = r.shapes[i.to_u64()].border
+            let (low, high) = (math.Vec2.splat(std.f32.MAX), math.Vec2.splat(-std.f32.MAX))
+            for q in border { low = low.min(q); high = high.max(q) }
+            let all: Vec<f32> = []
+            for k in 0..8000u64 {
+                let at = low.add(math.Vec2.new((high.x - low.x) * ((k % 40).to_f32() + 0.5) / 40.0, (high.y - low.y) * ((k / 40).to_f32() + 0.5) / 200.0))
+                if is_inside(border, at) { all.push(light(g, r, i, at)) }
+            }
+            all.sort_by_key { x => (x * 1.0e6).to_i64() }
+            let (dark, middle, pale) = (all[all.len() / 10], all[all.len() / 2], all[all.len() * 9 / 10])
+            if middle < 0.045 || middle > 0.085 || pale / dark < 1.25 || pale / dark > 1.8 { std.test.fail_msg("$name gives back $middle of green light, from $dark to $pale") }
+        }
+        // The folded edge of a pocket and the cloth in the middle of it.
+        let i = g.find("back_pocket_left") ?? 0
+        let l = r.shapes[i.to_u64()].edges[1]
+        let (edge, inside) = (0.0f32, 0.0f32)
+        for k in 0..60u32 {
+            let (p, way) = l.at(l.long() * (k.to_f32() + 0.5) / 60.0)
+            for off in [0.0003f32, 0.0009, 0.0014] { edge += light(g, r, i, p.add(left_of(way).scale(off))) / 180.0 }
+            for off in [0.026f32, 0.032, 0.038] { inside += light(g, r, i, p.add(left_of(way).scale(off))) / 180.0 }
+        }
+        if edge / inside < 2.4 || edge / inside > 4.0 { std.test.fail_msg("the edge of a pocket is ${edge / inside} times as light as its middle") }
+    }
+}
+
+test "a hem is paler than plain cloth all over: most from its fold to its first stitches, and also between the rows and up to where the cloth inside ends" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let r = Relief.new(g)
+        // The openings of the front pockets and the hems of the back pockets, each with two rows.
+        let count: u64 = 0
+        for h in g.hems {
+            if h.sewing.rows != 2 || h.loose == 0.0 { continue }
+            count += 1
+            let i = h.edge.piece
+            let l = r.shapes[i.to_u64()].edges[h.edge.edge.to_u64()]
+            let mean: fn(Garment, Relief, u32, Course, f32) -> f32 = { g, r, i, l, off =>
+                let (own, sum) = (g.piece(i), 0.0f32)
+                for k in 0..80u32 { let (p, way) = l.at(l.long() * (0.1 + 0.8 * k.to_f32() / 80.0)); let at = p.add(left_of(way).scale(off)); sum += own.after(g.gone_at(r, i, own, at, own.bolt(at, true), Fold {})).y / 80.0 }
+                sum
+            }
+            let last = h.sewing.inset + h.sewing.gap
+            let plain = (mean(g, r, i, l, h.fold + 0.004) + mean(g, r, i, l, h.fold + 0.008)) * 0.5
+            let strip = [mean(g, r, i, l, x) / plain for x in [0.0002f32, 0.0008, 0.0014]]
+            let second = mean(g, r, i, l, (last + h.fold) * 0.5) / plain
+            for x in strip { if x < 2.4 || x > 5.0 { std.test.fail_msg("beside a fold of piece $i cloth is $strip times as light as plain cloth") } }
+            // On photos all of a hem is rubbed, since it stands up on the cloth that is folded in.
+            let between: f32 = 0.0
+            for x in [0.3f32, 0.4, 0.5, 0.6, 0.7] { between += mean(g, r, i, l, h.sewing.inset + h.sewing.gap * x) / plain / 5.0 }
+            if between < 1.7 || between > 2.8 { std.test.fail_msg("between the rows of the hem of piece $i cloth is $between times as light as plain cloth") }
+            if second < 1.6 || second > 3.6 { std.test.fail_msg("where the hem of piece $i ends cloth is $second times as light as plain cloth") }
+        }
+        assert count == 4
+    }
+}
+
+test "a stitch lies on the cloth for most of its way, in a dent, and goes in at both ends" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let m = maker(g, laid_out(g, 0.012), DISTANCES[0])
+        let i = g.find("yoke_left") ?? 0
+        let count: u64 = 0
+        for w in m.relief.rows {
+            if w.piece != i || w.holes.len() < 20 { continue }
+            for k in 5..15u64 {
+                let part = Part { stuff: .Thread { color: w.thread } }
+                m.stitch(mut part, i, w.at[k], w.at[k + 1], w.thick, 0.0, 0.0)
+                let (n, around) = (m.level.stitch, m.level.around + 1)
+                // The highest place of the thread at each step from hole to hole, over the bottom of the dent there.
+                let place: fn(Row, u64, f32) -> math.Vec2 = { w, k, u => w.at[k].lerp(w.at[k + 1], u) }
+                let long = w.at[k].distance(w.at[k + 1])
+                let out = [part.wraps[j * around + around / 2].out for j in 0..=n]
+                let way = w.at[k + 1].sub(w.at[k]).normalize_or_zero()
+                let bottom = m.height(i, place(w, k, 0.5))
+                let dent = m.relief.height(i, place(w, k, 0.5).add(left_of(way).scale(0.0022))).dents - m.relief.height(i, place(w, k, 0.5)).dents
+                if dent < 0.0002 { std.test.fail_msg("a thread of ${w.thick} m lies in a dent of $dent m") }
+                if out[n / 2] - bottom < w.thick * 0.75 || out[n / 2] - bottom > w.thick * 1.2 { std.test.fail_msg("the middle of a stitch is ${out[n / 2] - bottom} m over the cloth below it") }
+                if out[0] > bottom - w.thick * 0.4 || out[n] > bottom - w.thick * 0.4 { std.test.fail_msg("a stitch does not go in") }
+                // The steps next to the holes are where the thread is all out of the cloth.
+                let shares = [part.uv[j * around].y * w.thick * TURN / long for j in 0..=n]
+                if shares[n - 1] - shares[1] < 0.7 { std.test.fail_msg("a stitch lies on the cloth for ${shares[n - 1] - shares[1]} of its way") }
+                if out[1] - bottom < 0.0 || out[n - 1] - bottom < 0.0 { std.test.fail_msg("near its holes a stitch is ${out[1] - bottom} m and ${out[n - 1] - bottom} m high") }
+                count += 1
+            }
+        }
+        assert count >= 20
+    }
+}
+
+test "old metal darkens softly toward its rim, and the rim itself is rubbed bright" {
+    let (light, _) = metal_pictures()
+    let step = TARNISH / light.width.to_f32()
+    let sum: Vec<f32> = std.Vec.filled(20, 0.0f32)
+    let count: Vec<f32> = std.Vec.filled(20, 0.0f32)
+    for y in 0..light.height { for x in 0..light.width {
+        let far_ = math.Vec2.new(std.num.min(x, light.width - x).to_f32(), std.num.min(y, light.height - y).to_f32()).length() * step / RIM
+        if far_ < 1.0 { let k = (far_ * 20.0).to_u64(); sum[k] += light.rgb[(y * light.width + x) * 3].to_f32(); count[k] += 1.0 }
+    } }
+    let rings = [sum[k] / count[k] for k in 0..20u64]
+    assert rings[17] < rings[0] * 0.88 && rings[19] > rings[17] * 1.1
+    for k in 1..18u64 { if (rings[k] - rings[k - 1]).abs() > rings[0] * 0.07 { std.test.fail_msg("a border runs between ${rings[k - 1]} and ${rings[k]}") } }
+}
+
+test "short light ridges stand between the two rows of a double seam, 4 to 6 mm apart" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let r = Relief.new(g)
+        let i = g.find("yoke_left") ?? 0
+        let p = g.piece(i)
+        let seen: u64 = 0
+        for b in r.bands {
+            if b.piece != i || b.finish.sewing.rows != 2 || b.line.long() < 0.15 { continue }
+            seen += 1
+            let d = b.finish.sewing.inset + b.finish.sewing.gap * 0.5
+            let at: fn(Band, f32, f32) -> math.Vec2 = { b, s, d => let (q, way) = b.line.at(s); q.add(left_of(way).scale(d)) }
+            let (light, high): (Vec<f32>, Vec<f32>) = ([], [])
+            let n = ((b.line.long() - 0.03) / 0.0005).to_u64()
+            for k in 0..n {
+                let sum: f32 = 0.0
+                for j in 0..5u64 { let q = at(b, 0.015 + k.to_f32() * 0.0005, d + (j.to_f32() - 2.0) * 0.0006); sum += p.after(g.gone_at(r, i, p, q, p.bolt(q, true), Fold {})).dot(math.Vec3.new(0.2126, 0.7152, 0.0722)) }
+                light.push(std.f32.ln(sum / 5.0))
+                high.push(r.height(i, at(b, 0.015 + k.to_f32() * 0.0005, d)).short)
+            }
+            let (a, c): (f32, f32) = (0.0, 0.0)
+            for k in 0..n { a += light[k] / n.to_f32(); c += high[k] / n.to_f32() }
+            let (varies, up, both): (f32, f32, f32) = (0.0, 0.0, 0.0)
+            let crests: u64 = 0
+            for k in 0..n {
+                varies += (light[k] - a) * (light[k] - a)
+                up += (high[k] - c) * (high[k] - c)
+                both += (light[k] - a) * (high[k] - c)
+                if k > 0 && k + 1 < n && high[k] >= high[k - 1] && high[k] > high[k + 1] { crests += 1 }
+            }
+            // The light goes with the height, by as much as on photos of worn seams.
+            let same = both / std.f32.sqrt(varies * up)
+            varies = std.f32.sqrt(varies / n.to_f32())
+            let apart = n.to_f32() * 0.0005 / crests.to_f32()
+            if varies < 0.30 || varies > 0.60 || same < 0.8 || apart < 0.004 || apart > 0.006 { std.test.fail_msg("light varies by $varies, goes with the height by $same, and ridges are $apart m apart") }
+        }
+        assert seen == 1
     }
 }

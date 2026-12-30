@@ -23,9 +23,12 @@ priv const MOST_GONE: f32 = 1.05
 /// What a place of a piece went through, each about from 0 to 1, but `crest` from -1 to 1 and `layers` as many as there are.
 @derive(Copy) struct Rubbed { crest: f32, layers: f32, step: f32, edge: f32, held: f32 }
 
-/// The folds that a garment falls into on its wearer: how many meters the corners of each triangle of its sheet stand out beyond the cloth around them.
-/// Without any triangles, there are none.
-pub struct Folds { pub laid: Vec<Laid> = [], out: Vec<[f32; 3]> = [] }
+/// The folds that a garment falls into on its wearer: how many meters the corners of each triangle of its sheet stand out beyond the cloth around them,
+/// and how that goes up and down along the piece. Without any triangles, there are none.
+pub struct Folds { pub laid: Vec<Laid> = [], out: Vec<[f32; 3]> = [], leans: Vec<[Lean; 3]> = [] }
+
+/// How steeply the cloth goes up at a place, along x and y of its piece, and how that slope changes along both.
+@derive(Copy) struct Lean { up: math.Vec2, xx: f32, xy: f32, yy: f32 }
 
 /// Finds the folds of a sheet as it hangs. `laid` says where on the pieces each triangle is.
 pub fn Folds.found(points: [math.Vec3], triangles: [[u32; 3]], laid: [Laid]) -> Folds {
@@ -49,7 +52,54 @@ pub fn Folds.found(points: [math.Vec3], triangles: [[u32; 3]], laid: [Laid]) -> 
     // A leg is round everywhere, so its cloth stands out by about as much all around a place. That is no fold.
     let round_ = evened(out, triangles, rounds * 4)
     for i in 0..n { out[i] -= round_[i] }
-    Folds { laid: laid.to_vec(), out: [[out[t[0].to_u64()], out[t[1].to_u64()], out[t[2].to_u64()]] for t in triangles] }
+    let corners = [[out[t[0].to_u64()], out[t[1].to_u64()], out[t[2].to_u64()]] for t in triangles]
+    let smooth = evened(out, triangles, 1)
+    let leans = leans_of([[smooth[t[0].to_u64()], smooth[t[1].to_u64()], smooth[t[2].to_u64()]] for t in triangles], n, triangles, laid)
+    Folds { laid: laid.to_vec(), out: move corners, leans }
+}
+
+/// The slope over a flat triangle of what its corners have.
+priv fn slope_of(t: Laid, v: [f32; 3]) -> math.Vec2 {
+    let (a, b) = (t.at[1].sub(t.at[0]), t.at[2].sub(t.at[0]))
+    let k = cross(a, b)
+    if k.abs() < 1.0e-12 { return math.Vec2.ZERO }
+    let (u, w) = (v[1] - v[0], v[2] - v[0])
+    math.Vec2.new((u * b.y - w * a.y) / k, (w * a.x - u * b.x) / k)
+}
+
+/// How the heights of the corners of all triangles go up and down on their flat pieces. Each piece has its own, up to its seams.
+priv fn leans_of(heights: [[f32; 3]], points: u64, triangles: [[u32; 3]], laid: [Laid]) -> Vec<[Lean; 3]> {
+    let flat = Lean { up: math.Vec2.ZERO, xx: 0.0, xy: 0.0, yy: 0.0 }
+    let out: Vec<[Lean; 3]> = std.Vec.filled(triangles.len(), [flat, flat, flat])
+    let pieces: u32 = 0
+    for t in laid { pieces = std.num.max(pieces, t.piece + 1) }
+    let of_: Vec<Vec<u64>> = [[] for _ in 0..pieces]
+    for k in 0..laid.len() { of_[laid[k].piece.to_u64()].push(k) }
+    let (sum, area): (Vec<math.Vec2>, Vec<f32>) = (std.Vec.filled(points, math.Vec2.ZERO), std.Vec.filled(points, 0.0f32))
+    // The slope at a point is the mean of the slopes of the triangles around it. The same done with those slopes says how they change.
+    for own in of_ {
+        for of_what in 0..3u64 {
+            for k in own { for x in triangles[k] { sum[x.to_u64()] = math.Vec2.ZERO; area[x.to_u64()] = 0.0 } }
+            for k in own {
+                let t = laid[k]
+                let o = out[k]
+                let v: [f32; 3] = match of_what { 0 => heights[k], 1 => [o[0].up.x, o[1].up.x, o[2].up.x], _ => [o[0].up.y, o[1].up.y, o[2].up.y] }
+                let size = cross(t.at[1].sub(t.at[0]), t.at[2].sub(t.at[0])).abs()
+                let s = slope_of(t, v).scale(size)
+                for x in triangles[k] { sum[x.to_u64()] = sum[x.to_u64()].add(s); area[x.to_u64()] += size }
+            }
+            for k in own { for i in 0..3u64 {
+                let x = triangles[k][i].to_u64()
+                let s = sum[x].scale(1.0 / std.f32.max(area[x], 1.0e-12))
+                match of_what {
+                    0 => { out[k][i].up = s }
+                    1 => { out[k][i].xx = s.x; out[k][i].xy = s.y * 0.5 }
+                    _ => { out[k][i].yy = s.y; out[k][i].xy += s.x * 0.5 }
+                }
+            } }
+        }
+    }
+    out
 }
 
 /// Numbers of the points of a mesh, each brought halfway to the mean of its neighbours so many times.
@@ -78,6 +128,9 @@ fn wander2(seed: u32, x: f32, y: f32) -> f32 {
     low * (1.0 - b) + high * b
 }
 
+/// How far from a fold the cloth is bleached, in meters: 2 to 3 mm on photos of jeans.
+priv const BLEACHED: f32 = 0.0024
+
 /// What the seams and hems near a place do to it. `thick` is how thick its cloth is.
 fn Relief.rubbed(r: Relief, piece: u32, p: math.Vec2, thick: f32) -> Rubbed {
     let out = Rubbed { crest: 0.0, layers: 0.0, step: 0.0, edge: 0.0, held: 0.0 }
@@ -87,22 +140,42 @@ fn Relief.rubbed(r: Relief, piece: u32, p: math.Vec2, thick: f32) -> Rubbed {
         let b = r.bands[n.band.to_u64()]
         let f = b.finish
         let (s, d) = b.line.nearest(p, n.first.to_u64(), n.last.to_u64())
-        // Rubbing is never even.
-        let some = 0.62 + 0.38 * wander(b.seed + 300, s / 0.013) + 0.2 * wander(b.seed + 301, s / 0.0031)
+        // An edge is rubbed all along, a little more here than there.
+        let some = 0.82 + 0.24 * wander(b.seed + 300, s / 0.013) + 0.14 * wander(b.seed + 301, s / 0.0031)
         // Puckers are rubbed by as much as they stand out: a flat waistband has few pale places, and the rope of a hem has many.
-        if f.waves > 0.0 { out.crest += b.pucker(s, d) / thick }
+        if f.waves > 0.0 { let v = b.pucker(s, d) / thick; out.crest += if v > 0.0 { std.f32.min(v * v / (v + 0.35), 1.1) } else { v } }
+        // Between two rows the cloth stands up, and all of it is rubbed: its ridges most, from one row to the other and with ragged borders. The valleys
+        // keep some of their dye, most of it in the middle between the rows, and are about as wide on photos.
+        if b.ridge(s, d) is .Some((between, high)) {
+            let top = smooth_step(0.20, 0.85, high + 0.20 * wander2(b.seed + 305, s / 0.0012, d / 0.0030) + 0.12 * wander2(b.seed + 306, s / 0.0030, d / 0.0016))
+            out.crest += std.f32.min(f.waves / thick, 1.0) * ((0.60 + top) * std.f32.min(between * 1.4, 1.0) - 0.70 * (1.0 - top) * between * between * between)
+        }
+        let lasts = b.line.lasts(p, s)
         if f.rise > 0.0 && d >= 0.0 {
             // Where two bands cross, twice as much cloth lies below.
-            out.layers += smooth_step(f.wide + 0.001, f.wide - 0.001, d) * (0.75 + 0.5 * wander(b.seed + 302, s / 0.021))
-            let off = (d - f.wide + 0.0005) / 0.0011
-            if off.abs() < 3.0 { out.step = std.f32.max(out.step, std.f32.exp(-off * off) * some) }
+            out.layers += smooth_step(f.wide + f.slope(), f.wide - f.slope(), d) * (0.75 + 0.5 * wander(b.seed + 302, s / 0.021)) * lasts
+            let last = f.sewing.inset + f.sewing.gap * (std.num.max(f.sewing.rows, 1) - 1).to_f32()
+            if f.slope() < 0.001 && f.wide > last {
+                // Beyond the last row the end of what is folded in stands up below the cloth. All of that strip is rubbed, with a ragged border.
+                let end = f.wide + 0.0009 * wander(b.seed + 303, s / 0.0035)
+                out.step = std.f32.max(out.step, smooth_step(last + 0.0002, last + 0.0009, d) * smooth_step(end + 0.0009, end - 0.0009, d) * some * lasts)
+            } else {
+                // Over an edge that nothing holds down the cloth is only round, and is rubbed less.
+                let off = (d - f.wide + 0.0005) / 0.0026
+                if off.abs() < 3.0 { out.step = std.f32.max(out.step, std.f32.exp(-off * off) * some * lasts * 0.35) }
+            }
         }
-        let off = d / 0.0015
-        if off.abs() < 3.0 {
-            if f.ending == .Fold || f.ending == .Lap { out.edge = std.f32.max(out.edge, std.f32.exp(-off * off) * some) } else if f.ending == .Tongue { out.held = std.f32.max(out.held, std.f32.exp(-off * off)) }
+        if f.ending == .Fold || f.ending == .Lap {
+            // A fold is bleached from where it turns to its first row of stitches, and as far without any.
+            let wide = (if f.sewing.rows > 0 { std.f32.min(f.sewing.inset, BLEACHED) } else { BLEACHED }) * (0.95 + 0.25 * wander(b.seed + 304, s / 0.0042))
+            let off = std.f32.min(d, 0.0) / 0.0022
+            if off > -3.0 && d < wide + 0.0010 { out.edge = std.f32.max(out.edge, std.f32.exp(-off * off) * smooth_step(wide + 0.0009, wide - 0.0004, d) * some * lasts) }
+        } else if f.ending == .Tongue {
+            let off = d / 0.0015
+            if off.abs() < 3.0 { out.held = std.f32.max(out.held, std.f32.exp(-off * off)) }
         }
         for k in 0..f.sewing.rows {
-            let off = (d - f.sewing.inset - f.sewing.gap * k.to_f32()) / 0.0009
+            let off = (d - f.sewing.inset - f.sewing.gap * k.to_f32()) / 0.0007
             if off.abs() < 3.0 { out.held = std.f32.max(out.held, std.f32.exp(-off * off)) }
         }
     }
@@ -115,15 +188,20 @@ fn Relief.rubbed(r: Relief, piece: u32, p: math.Vec2, thick: f32) -> Rubbed {
     out
 }
 
-/// How much a place is rubbed for being on the crest of a crease, or kept for lying beside it.
+/// How much a place is rubbed for being on the crest of a crease, or kept for lying in the fold beside it. A narrow crease is a line that ends at single
+/// threads, since some of those stand out more than others. Wide ones are pale without any border, and what lay in the fold beside them stays dark.
 fn Ridge.rubbed(c: Ridge, p: math.Vec2) -> f32 {
     let .Some((along, off)) = c.near(p) else { return 0.0 }
-    let some = 0.8 + 0.45 * wander2(c.seed + 2, p.x / 0.0045, p.y / 0.0045)
-    along * (some * (0.7 * std.f32.exp(-off * off * 1.3) + 0.3 * std.f32.exp(-off * off * 6.0)) - 0.3 * std.f32.exp(-(off + 2.0) * (off + 2.0) * 0.9))
+    let some = 0.80 + 0.45 * wander2(c.seed + 2, p.x / 0.0045, p.y / 0.0045)
+    let threads = 0.60 * wander2(c.seed + 3, p.x / 0.0009, p.y / 0.0042) + 0.35 * wander2(c.seed + 4, p.x / 0.0021, p.y / 0.0012)
+    let beside = off.abs() - 2.0
+    let soft = smooth_step(0.004, 0.008, c.size.y)
+    let top = smooth_step(1.3, 0.4, off.abs() + threads) * (1.0 - soft) + std.f32.exp(-off * off) * (1.0 + 0.30 * threads) * soft
+    along * (some * top - (0.24 + 0.32 * soft) * std.f32.exp(-beside * beside * 0.9))
 }
 
 /// How much a mark of the file rubs a place, from 0 to 1.
-priv fn Mark.at_place(k: Mark, r: Relief, piece: u32, p: math.Vec2, seed: u32) -> f32 {
+fn Mark.at_place(k: Mark, r: Relief, piece: u32, p: math.Vec2, seed: u32) -> f32 {
     match k.at {
         .Along { side } => {
             if side.piece != piece { return 0.0 }
@@ -139,8 +217,12 @@ priv fn Mark.at_place(k: Mark, r: Relief, piece: u32, p: math.Vec2, seed: u32) -
             let q = p.sub(at)
             let (c, s) = (std.f32.cos(k.turn), std.f32.sin(k.turn))
             let (x, y) = ((q.x * c + q.y * s) / (k.size.x * 0.5), (q.y * c - q.x * s) / (k.size.y * 0.5))
-            if x.abs() > 1.6 || y.abs() > 3.0 { return 0.0 }
-            std.f32.exp(-(x * x + y * y) * 1.35)
+            if x.abs() > 2.4 || y.abs() > 2.4 { return 0.0 }
+            // Nothing is rubbed up to a clean border: it goes in and out by centimeters.
+            let n = seed * 11 + 9000
+            x += 0.34 * wander2(n, q.x / 0.042, q.y / 0.055) + 0.13 * wander2(n + 1, q.x / 0.013, q.y / 0.021)
+            y += 0.26 * wander2(n + 2, q.x / 0.036, q.y / 0.06) + 0.08 * wander2(n + 3, q.x / 0.009, q.y / 0.03)
+            std.f32.exp(-(x * x + y * y) * 1.35) * (1.0 + 0.10 * wander2(n + 4, q.x / 0.026, q.y / 0.038))
         }
     }
 }
@@ -185,13 +267,14 @@ pub fn Garment.is_worn(g: Garment) -> bool { g.wash.fade > 0.0 || g.wash.uneven 
 pub fn Garment.dyed(g: Garment, dye: math.Vec3) -> Garment {
     let out = g.clone()
     out.dye = dye
-    for p in mut out.panels { if !p.own_dye { p.dye = dye } }
-    for i in 0..out.patches.len() { if !out.patches[i].piece.own_dye { out.patches[i].piece.dye = dye } }
+    out.indigo = false
+    for p in mut out.panels { if !p.own_dye { p.dye_with(dye) } }
+    for i in 0..out.patches.len() { if !out.patches[i].piece.own_dye { out.patches[i].piece.dye_with(dye) } }
     out
 }
 
 /// Raise this whenever `Garment.worn` gives something else for the same file.
-priv const WORN_VERSION: u32 = 1
+priv const WORN_VERSION: u32 = 4
 
 /// The name of a file for the wear of a garment as it was cut for a body, without folds. It is another one when anything about them is.
 pub fn Garment.worn_name(g: Garment, width: u64) -> str {
@@ -253,6 +336,10 @@ pub fn Garment.painted(g: Garment, w: Wear) -> Picture needs { std.tasks.Tasks }
 fn Panel.after(p: Panel, share: f32) -> math.Vec3 {
     if p.fabric == "leather" { return p.dye.scale(0.7 + 0.6 * share) }
     let left = std.f32.exp(-5.5 * MOST_GONE * share)
+    if p.indigo {
+        let c = ichor.scene.indigo(dyed(p.dye.y, CLEAN.y, left))
+        return math.Vec3.new(c[0], c[1], c[2])
+    }
     math.Vec3.new(dyed(p.dye.x, CLEAN.x, left), dyed(p.dye.y, CLEAN.y, left), dyed(p.dye.z, CLEAN.z, left))
 }
 
@@ -288,7 +375,7 @@ priv fn Garment.wear_row(g: Garment, r: Relief, threads: [math.Vec3], finder: Fi
             let at = across.scale(bolt.x).add(p.warp.scale(bolt.y))
             of_[x] = i.to_u8()
             if r.thread_at(i.to_u32(), at) is .Some(c) { if threads.find_index(|x| x == c) is .Some(k) { of_[x] = (g.pieces() + k).to_u8() } }
-            gone[x] = (g.gone_at(r, i.to_u32(), p, at, bolt, if folded { folds.stands(finder, i.to_u32(), at, side) } else { 0.0 }) * 255.0 + 0.5).to_u8()
+            gone[x] = (g.gone_at(r, i.to_u32(), p, at, bolt, if folded { folds.at(finder, i.to_u32(), at, side) } else { Fold {} }) * 255.0 + 0.5).to_u8()
         }
     }
     (gone, of_)
@@ -298,34 +385,100 @@ priv fn Garment.wear_row(g: Garment, r: Relief, threads: [math.Vec3], finder: Fi
 priv const FOLDS_FROM: f32 = 0.0003
 priv const FOLDS_MOST: f32 = 0.0020
 
-/// How far a place stands out as a fold: from -0.8 deep in one to 1 on top of a high one. On the inside of the cloth, `side` is -1.
-fn Folds.stands(f: Folds, finder: Finder, piece: u32, at: math.Vec2, side: f32) -> f32 {
+/// Where a place is in the folds of the cloth. `stands` is how far it stands out: from -0.8 deep in a fold to 1 on top of a high one. `line` is 1 on the line
+/// along the top of a sharp fold, and `deep` along the bottom of one.
+@derive(Copy) struct Fold { stands: f32 = 0.0, line: f32 = 0.0, deep: f32 = 0.0 }
+
+/// Cloth that bends less than the first of these has no line along its fold, in 1 / m. By the second it is worn as much as can be.
+priv const BENDS_FROM: f32 = 22.0
+priv const BENDS_MOST: f32 = 70.0
+
+/// On the inside of the cloth, `side` is -1.
+fn Folds.at(f: Folds, finder: Finder, piece: u32, at: math.Vec2, side: f32) -> Fold {
     let s = finder.spot(piece, at)
-    let c = f.out[s.triangle.to_u64()]
-    let out = (c[0] * (1.0 - s.second - s.third) + c[1] * s.second + c[2] * s.third) * side
-    if out < 0.0 { return std.f32.max(out / 0.0035, -0.8) }
-    std.f32.sin(std.f32.clamp((out - FOLDS_FROM) / (FOLDS_MOST - FOLDS_FROM), 0.0, 1.0) * std.f32.PI * 0.5)
+    let shares = [1.0 - s.second - s.third, s.second, s.third]
+    let (c, w) = (f.out[s.triangle.to_u64()], f.leans[s.triangle.to_u64()])
+    let out: f32 = 0.0
+    let way = Lean { up: math.Vec2.ZERO, xx: 0.0, xy: 0.0, yy: 0.0 }
+    for k in 0..3u64 {
+        let x = shares[k] * side
+        out += c[k] * x
+        way = Lean { up: way.up.add(w[k].up.scale(x)), xx: way.xx + w[k].xx * x, xy: way.xy + w[k].xy * x, yy: way.yy + w[k].yy * x }
+    }
+    let stands = if out < 0.0 { std.f32.max(out / 0.0035, -0.8) } else { std.f32.sin(std.f32.clamp((out - FOLDS_FROM) / (FOLDS_MOST - FOLDS_FROM), 0.0, 1.0) * std.f32.PI * 0.5) }
+    Fold { stands, line: way.line(-1.0), deep: way.line(1.0) }
 }
 
+/// How near a place is to the top of a fold, for a `side` of -1, or to the bottom of one, for 1. There the cloth is level across the fold: the line is as
+/// far away as the slope across it goes on for, at the rate at which it changes. The sharper a fold, the narrower the line that is rubbed on it: 2 to 5 mm.
+priv fn Lean.line(w: Lean, side: f32) -> f32 {
+    let (middle, half) = ((w.xx + w.yy) * 0.5, (w.xx - w.yy) * 0.5)
+    let long = std.f32.sqrt(half * half + w.xy * w.xy)
+    let bend = middle + side * long
+    if bend * side < BENDS_FROM { return 0.0 }
+    // The way across the fold, along which it bends most.
+    let turn = 0.5 * std.f32.atan2(w.xy * side, half * side)
+    let off = w.up.dot(math.Vec2.new(std.f32.cos(turn), std.f32.sin(turn))).abs() / bend.abs()
+    let wide = std.f32.clamp(0.16 / bend.abs(), 0.0010, 0.0024)
+    smooth_step(BENDS_FROM, BENDS_MOST, bend * side) * smooth_step(1.3, 0.5, off / wide)
+}
+
+/// Short light scratches as leather gets them, one for each 7 mm: from 0 to 1 at a place.
+priv fn scratched(p: math.Vec2) -> f32 {
+    let cell: f32 = 0.007
+    let (i, j) = (std.f32.floor(p.x / cell).to_i64(), std.f32.floor(p.y / cell).to_i64())
+    let most: f32 = 0.0
+    for y in j - 1..j + 2 { for x in i - 1..i + 2 {
+        let some: fn(u32, i64, i64) -> f32 = { seed, x, y => chance(seed + (y + 4096).to_u32() * 7919, x) }
+        let turn = some(41, x, y) * std.f32.PI
+        let half = math.Vec2.new(std.f32.cos(turn), std.f32.sin(turn)).scale(0.0008 + 0.0032 * some(42, x, y) * some(43, x, y))
+        let middle = math.Vec2.new(x.to_f32() + some(44, x, y), y.to_f32() + some(45, x, y)).scale(cell)
+        let (t, d) = nearest_on(middle.sub(half), middle.add(half), p)
+        most = std.f32.max(most, (0.3 + 0.7 * some(46, x, y)) * smooth_step(0.0004, 0.0001, d) * smooth_step(0.0, 0.3, std.f32.min(t, 1.0 - t)))
+    } }
+    most
+}
+
+/// So much of the dye is gone of all cloth when its folds have been through as many washes as they show.
+priv const WASHED: f32 = 0.15
+
 /// How much of what can go is gone at a place of a piece, from 0 to 1.
-fn Garment.gone_at(g: Garment, r: Relief, piece: u32, p: Panel, at: math.Vec2, bolt: math.Vec2, fold: f32) -> f32 {
+fn Garment.gone_at(g: Garment, r: Relief, piece: u32, p: Panel, at: math.Vec2, bolt: math.Vec2, fold: Fold) -> f32 {
     let w = g.wash
-    if p.fabric == "leather" { return 0.5 + 0.17 * wander2(5, bolt.x / 0.004, bolt.y / 0.004) + 0.12 * wander2(6, bolt.x / 0.013, bolt.y / 0.017) }
+    if p.fabric == "leather" {
+        // Its cut edges take up water and dirt, and are darker than the rest.
+        let far_: f32 = 1.0
+        for l in r.shapes[piece.to_u64()].edges { far_ = std.f32.min(far_, l.nearest(at, 0, l.points.len() - 2).1.abs()) }
+        let rim = std.f32.min(std.f32.exp(-(far_ + 0.0005 * wander2(7, bolt.x / 0.011, bolt.y / 0.011)) / 0.0019), 1.0)
+        return std.f32.clamp(0.50 + 0.07 * wander2(5, bolt.x / 0.004, bolt.y / 0.004) + 0.17 * wander2(6, bolt.x / 0.013, bolt.y / 0.017) + 0.30 * scratched(bolt) - 0.46 * rim, 0.0, 1.0)
+    }
     let b = r.rubbed(piece, at, thickness(p.fabric))
-    // Single slubs are in the threads themselves, as the shaders draw them. Here are those of many threads side by side, which run along the warp.
-    let streaks = 0.6 * wander2(31 + piece, bolt.x / 0.0017, bolt.y / 0.045) + 0.5 * wander2(32 + piece, bolt.x / 0.0046, bolt.y / 0.11)
+    // Single slubs are in the threads themselves, as the shaders draw them. Here are those of a few threads side by side, which run along the warp.
+    let streaks = 0.6 * wander2(31 + piece, bolt.x / 0.0010, bolt.y / 0.022) + 0.25 * wander2(32 + piece, bolt.x / 0.0034, bolt.y / 0.050)
     let clouds = 0.6 * wander2(21 + piece, bolt.x / 0.05, bolt.y / 0.07) + 0.4 * wander2(22 + piece, bolt.x / 0.017, bolt.y / 0.025)
     let marks: f32 = 0.0
     for k in 0..g.wear.len() { let m = g.wear[k]; if m.what != "dirt" && m.what != "whiskers" { marks += m.amount * m.at_place(r, piece, at, 500 + k.to_u32() * 3) } }
+    // What the wearer rubs on a leg is the pocket, where one lies on it.
+    if piece.to_u64() >= g.panels.len() && !r.behind(g, piece) {
+        if r.below(g, piece, at) is .Some(q) {
+            for k in 0..g.wear.len() {
+                let m = g.wear[k]
+                if m.what != "fade" { continue }
+                if m.at is .Spot { piece: on, at: middle } { if on == q.piece && middle.distance(q.at) < m.size.length() * 1.7 { marks += m.amount * m.at_place(r, on, q.at, 500 + k.to_u32() * 3) } }
+            }
+        }
+    }
+    // Cloth is rubbed on its folds, and hardly between them.
+    marks *= 1.0 + 0.30 * std.f32.max(fold.stands, 0.0) + 0.65 * std.f32.min(fold.stands, 0.0)
     let creases: f32 = 0.0
     for k in r.grids[piece.to_u64()].ridges[r.grids[piece.to_u64()].cell(at)] { let c = r.ridges[k.to_u64()]; creases += c.amount * c.rubbed(at) }
     // What lies on top of the rest is rubbed first: a belt loop more than a pocket.
     let on_top = if piece.to_u64() < g.panels.len() { 0.0 } else { std.f32.min(std.f32.max(r.lift(g, piece, at), 0.0) / 0.001, 3.5) }
-    let rub = 0.56 * b.crest + 0.17 * std.f32.min(b.layers, 2.2) + 0.42 * b.step + 0.78 * b.edge - 0.22 * b.held + 0.07 * on_top
-    // Folds wear where the wearer and the world rub them, which the marks of the file say.
-    let used = 0.2 + 0.8 * std.f32.clamp(marks * 1.6, 0.0, 1.0)
+    let rub = 0.26 * b.crest + 0.07 * std.f32.min(b.layers, 2.2) + 0.20 * b.step + 0.36 * b.edge - 0.15 * b.held + 0.03 * on_top
+    // Folds wear where the wearer and the world rub them, which the marks of the file say, and in every wash. Raw cloth has no pale folds.
+    let used = 0.5 * std.f32.min(w.fade / WASHED, 1.0) + 0.5 * std.f32.clamp(marks * 5.0, 0.0, 1.0)
     let broken = std.f32.max(0.55 + 0.6 * wander2(24 + piece, bolt.x / 0.013, bolt.y / 0.013) + 0.45 * wander2(25 + piece, bolt.x / 0.004, bolt.y / 0.004), 0.0)
-    let faded = w.fade * (0.82 + 0.55 * marks) + w.uneven * (rub * (0.55 + 0.45 * std.f32.clamp(marks, 0.0, 1.0)) + 0.52 * marks + 0.62 * creases + 0.035 * streaks + used * (0.32 * std.f32.max(fold, 0.0) * (0.5 + 0.5 * broken) + 0.18 * std.f32.min(fold, 0.0))) + 0.03 * clouds
+    let faded = w.fade * (0.82 + 0.55 * marks) + w.uneven * (rub + 0.52 * marks + 0.52 * creases + 0.055 * streaks + used * (0.06 * fold.stands + 0.34 * fold.line * (0.4 + 0.6 * broken) - 0.12 * fold.deep)) + 0.012 * clouds
     std.f32.clamp(faded / MOST_GONE, 0.0, 1.0)
 }
 
@@ -355,7 +508,7 @@ test "dye that is washed out leaves the cloth pale, and none washed out leaves i
     assert blue[0] < blue[1] && blue[1] < blue[2] && blue[2] > 0.25
 }
 
-test "a fold is worn along its top, brightest in the middle and fading to both ends, and cloth that is only round is not" {
+test "a fold is worn in a line along its top, 2 to 5 mm wide with sharp borders, that fades to both ends, and cloth that is only round is not" {
     let places = [math.Vec2.new((i % 31).to_f32() * 0.004 - 0.06, (i / 31).to_f32() * 0.004) for i in 0..1271u64]
     let corners: Vec<[u32; 3]> = []
     for y in 0..40u32 { for x in 0..30u32 { let a = y * 31 + x; corners.push([a, a + 1, a + 32]); corners.push([a, a + 32, a + 31]) } }
@@ -369,16 +522,19 @@ test "a fold is worn along its top, brightest in the middle and fading to both e
         points.push(p.extend(0.006 * std.f32.exp(-d * d) * smooth_step(1.0, 0.0, u.abs())))
     }
     let folds = Folds.found(points, corners, laid)
-    let worn: fn(Folds, Finder, f32, f32, f32) -> f32 = { f, finder, off, y, side => std.f32.max(f.stands(finder, 0, math.Vec2.new(0.3 * (y - 0.08) + off, y), side), 0.0) }
-    let top = worn(folds, finder, 0.0, 0.08, 1.0)
-    assert top > 0.8 && worn(folds, finder, 0.0, 0.08, -1.0) == 0.0
-    let wide: f32 = 0.0
-    for k in 0..60u32 { let off = k.to_f32() * 0.0005 - 0.015; if worn(folds, finder, off, 0.08, 1.0) > top * 0.5 { wide += 0.0005 } }
-    if wide < 0.008 || wide > 0.020 { std.test.fail_msg("it is worn $wide m across") }
+    let worn: fn(Folds, Finder, f32, f32, f32) -> f32 = { f, finder, off, y, side => f.at(finder, 0, math.Vec2.new(0.3 * (y - 0.08) + off, y), side).line }
+    for y in [0.066f32, 0.08, 0.091] {
+        let top = worn(folds, finder, 0.0, y, 1.0)
+        let inside = folds.at(finder, 0, math.Vec2.new(0.3 * (y - 0.08), y), -1.0)
+        if top < 0.8 || inside.line > 0.0 || inside.deep < 0.8 || folds.at(finder, 0, math.Vec2.new(0.3 * (y - 0.08), y), 1.0).stands < 0.8 { std.test.fail_msg("on its top a fold is worn by $top, and on the inside by ${inside.line}") }
+        let (wide, soft) = (0.0f32, 0.0f32)
+        for k in 0..240u32 { let w = worn(folds, finder, k.to_f32() * 0.0001 - 0.012, y, 1.0) / top; if w > 0.5 { wide += 0.0001 }; if w > 0.1 && w < 0.9 { soft += 0.0001 } }
+        if wide < 0.002 || wide > 0.005 || soft > wide { std.test.fail_msg("it is worn $wide m across, and its borders are $soft m wide") }
+    }
     let along = [worn(folds, finder, 0.0, 0.08 + x, 1.0) for x in [0.0f32, 0.02, 0.035, 0.05]]
     if !(along[0] >= along[1] && along[1] > along[2] && along[2] > along[3] && along[3] < 0.1) { std.test.fail_msg("$along from the middle to the end") }
     let leg = Folds.found([p.extend(std.f32.sqrt(0.0064 - p.x * p.x)) for p in places], corners, laid)
-    for x in [-0.03f32, 0.0, 0.021] { let w = worn(leg, finder, x, 0.08, 1.0); if w > 0.05 { std.test.fail_msg("a leg is worn by $w at $x") } }
+    for x in [-0.03f32, 0.0, 0.021] { let f = leg.at(finder, 0, math.Vec2.new(x, 0.08), 1.0); if f.line > 0.0 || f.stands > 0.05 { std.test.fail_msg("a leg is worn by ${f.line} at $x, where it stands out by ${f.stands}") } }
 }
 
 test "a garment is dyed but for the pieces with a color of their own" {

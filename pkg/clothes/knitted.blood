@@ -12,6 +12,27 @@ struct Strip { from_: Side, on: Side, turned: bool, wide: f32, loopers: Loopers,
 /// How far from the seam the threads around a cut edge begin.
 priv const NEEDLE: f32 = 0.0008
 
+/// How far around a hole of a cover stitch the cloth sinks along the row and beside it, as shares of a stitch.
+priv const PIT: math.Vec2 = math.Vec2 { x: 0.32, y: 0.45 }
+
+/// How deep the cloth sinks at a place because of a hole in it. The threads of a cover stitch hold the cloth from both sides at the holes and leave it
+/// room between them, so it stands up once for each stitch. At a hole it lies as deep again as the row.
+fn Relief.pit(r: Relief, x: Hole, p: math.Vec2) -> f32 {
+    let w = r.rows[x.row.to_u64()]
+    let f = r.bands[w.band.to_u64()].finish
+    if !f.sewing.cover { return 0.0 }
+    let k = x.hole.to_u64()
+    let way = w.at[std.num.min(k + 1, w.at.len() - 1)].sub(w.at[std.num.max(k, 1) - 1]).normalize_or_zero()
+    let off = p.sub(w.at[k]).scale(1.0 / f.sewing.stitch)
+    let (along, beside) = (off.dot(way) / PIT.x, off.dot(left_of(way)) / PIT.y)
+    f.groove * std.f32.exp(-along * along - beside * beside)
+}
+
+/// How far beside a row of stitches there are rows of points that go with its holes. The pits of a cover stitch are wider than the thread.
+fn Relief.beside(r: Relief, w: Row) -> Vec<f32> {
+    if r.bands[w.band.to_u64()].finish.sewing.cover { [0.0f32, -0.0009, 0.0009, -0.0018, 0.0018] } else { [0.0f32, -0.0011, 0.0011] }
+}
+
 /// The strips that lie on a piece.
 fn Maker.strips(m: Maker, piece: u32) -> Vec<Strip> {
     let out: Vec<Strip> = []
@@ -214,20 +235,23 @@ fn Maker.drawn_of(m: Maker, x: Strip) -> Vec<(f32, f32)> {
     out
 }
 
+/// Where a strip leaves its own piece, at a share of the way along the seam, and the way that it goes on: out of that piece and over the seam.
+fn Maker.leaves(m: Maker, x: Strip, share: f32) -> (math.Vec2, math.Vec2) {
+    let line = m.relief.shapes[x.from_.piece.to_u64()].edges[x.from_.edge.to_u64()]
+    let s = (if x.turned { share } else { 1.0 - share }) * line.long()
+    (line.at(s).0, left_of(way_at(line, s)).neg())
+}
+
 /// A part of the left over cloth itself, up to its cut edge.
 fn Maker.left_over(m: Maker, x: Strip, part: (f32, f32), grow: f32) -> Part {
     let line = m.relief.shapes[x.on.piece.to_u64()].edges[x.on.edge.to_u64()]
-    let other = m.relief.shapes[x.from_.piece.to_u64()].edges[x.from_.edge.to_u64()]
     let t = thickness(m.garment.piece(x.from_.piece).fabric) * PRESSED
     let skin = Skin {}
     let rows: [(f32, f32); 5] = [(0.0001, 0.0), (0.0018, 0.0), (x.wide * 0.55, 0.0), (x.wide - 0.0002, 0.0), (x.wide, t * 0.9)]
     let n = std.num.max(std.f32.ceil((part.1 - part.0) / (m.level.edge * 1.6 * grow)).to_u64(), 1)
     for i in 0..=n {
         let s = part.0 + (part.1 - part.0) * i.to_f32() / n.to_f32()
-        let share = s / line.long()
-        // As places beyond the edge of its own piece, from where the seam carries them over to the other one.
-        let far_ = (if x.turned { share } else { 1.0 - share }) * other.long()
-        let (q, out) = (other.at(far_).0, left_of(way_at(other, far_)).neg())
+        let (q, out) = m.leaves(x, s / line.long())
         for (d, up) in rows { let _ = skin.add(q.add(out.scale(d)), m.strip_height(x, s, d) + up, q.add(out.scale(d))) }
     }
     let row = rows.len().to_u32()

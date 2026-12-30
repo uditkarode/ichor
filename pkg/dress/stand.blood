@@ -1,0 +1,72 @@
+/// From the pose in which clothes are put on, with the arms and the legs apart and the feet down, to that in which someone stands.
+namespace ichor.dress
+
+/// Degrees that a bone turns in a second, on average.
+priv const TURNS: f32 = 25.0
+priv const DEGREE: f32 = std.f32.PI / 180.0
+
+/// How someone stands: as at rest, with the arms `arms` degrees from straight down and the elbows bent forward by `elbows` degrees.
+priv fn standing(s: ichor.scene.Skeleton, arms: f32, elbows: f32) -> Vec<ichor.scene.Pose> {
+    let poses = s.rest.clone()
+    let places = s.bones(poses)
+    for (side, left) in [("L", 1.0f32), ("R", -1.0f32)] {
+        let (Option.Some(upper), Option.Some(lower), Option.Some(hand)) = (s.names.find_index(|n| n == "$side UpperArm"), s.names.find_index(|n| n == "$side Forearm"), s.names.find_index(|n| n == "$side Hand")) else { continue }
+        let (a, b) = (places[lower].at.sub(places[upper].at).normalize_or_zero(), places[hand].at.sub(places[lower].at).normalize_or_zero())
+        let down = math.Vec3.new(std.f32.sin(arms * DEGREE) * left, -std.f32.cos(arms * DEGREE), 0.0)
+        // The forearm goes on in the way of the upper arm, and forward from there by the bend.
+        let on = down.scale(std.f32.cos(elbows * DEGREE)).add(math.Vec3.Z.scale(std.f32.sin(elbows * DEGREE)))
+        let parent = if s.parents[upper] == ichor.scene.NO_BONE { math.Quat.IDENTITY } else { places[s.parents[upper].to_u64()].turn }
+        let high = math.Quat.from_rotation_arc(a, down).mul(places[upper].turn)
+        poses[upper].turn = parent.inverse().mul(high)
+        poses[lower].turn = high.inverse().mul(math.Quat.from_rotation_arc(b, on).mul(places[lower].turn))
+    }
+    poses
+}
+
+/// The angle between two turns.
+priv fn apart(a: math.Quat, b: math.Quat) -> f32 { 2.0 * std.f32.acos(std.f32.min((a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w).abs(), 1.0)) }
+
+/// The bones of each frame in which someone goes from the pose that `bones` has to standing with their arms `arms` degrees from straight down and their elbows
+/// bent by `elbows` degrees. There is none when they stand like that.
+pub fn to_stand(s: ichor.scene.Skeleton, bones: [u32], arms: f32, elbows: f32) -> Vec<Vec<u32>> {
+    let (from_, to) = (s.poses_of(bones), standing(s, arms, elbows))
+    let most: f32 = 0.0
+    for i in 0..to.len() { most = std.f32.max(most, apart(from_[i].turn, to[i].turn)) }
+    let all: Vec<Vec<u32>> = []
+    if most < 0.02 { return all }
+    let frames = std.f32.ceil(most / DEGREE / TURNS / FRAME).to_u64()
+    for f in 1..=frames {
+        let x = f.to_f32() / frames.to_f32()
+        let k = x * x * (3.0 - 2.0 * x)
+        let words: Vec<u32> = []
+        s.matrices(s.places([from_[i].mix(to[i], k) for i in 0..to.len()]), mut words)
+        all.push(move words)
+    }
+    all
+}
+
+test "whoever is dressed goes on to stand with hanging arms, in about a second and a half" {
+    provide { std.sys.MemFs } {
+        ichor.people.write_plain_body("/plain", "plain")?
+        let scene = ichor.scene.Scene.new()
+        scene.add_gltf("/plain/plain.gltf")?
+        let s = scene.rigs[0].skeleton.clone()
+        let start: Vec<u32> = []
+        s.matrices(s.places(standing(s, 46.0, 0.0)), mut start)
+        let all = to_stand(s, start, 10.0, 15.0)
+        let seconds = all.len().to_f32() * FRAME
+        if seconds < 1.0 || seconds > 2.0 { std.test.fail_msg("it takes $seconds s") }
+        let (rest, end) = (s.bones(s.rest), s.bones(s.poses_of(all[all.len() - 1])))
+        for side in ["L", "R"] {
+            let place: fn(ichor.scene.Skeleton, [ichor.scene.Place], str) -> math.Vec3 = { s, all, name => match s.names.find_index(|n| n == name) { .Some(i) => all[i].at, .None => math.Vec3.ZERO } }
+            let (u, l, h) = (place(s, end, "$side UpperArm"), place(s, end, "$side Forearm"), place(s, end, "$side Hand"))
+            let (a, b) = (l.sub(u).normalize_or_zero(), h.sub(l).normalize_or_zero())
+            assert (std.f32.acos(-a.y) / DEGREE - 10.0).abs() < 0.5 && (a.x > 0.0) == (side == "L")
+            assert (std.f32.acos(std.f32.min(a.dot(b), 1.0)) / DEGREE - 15.0).abs() < 0.5 && b.z > a.z
+            // No bone gets longer, and the feet are where they are at rest.
+            assert (l.distance(u) - place(s, rest, "$side Forearm").distance(place(s, rest, "$side UpperArm"))).abs() < 1.0e-3
+            assert place(s, end, "$side Foot").distance(place(s, rest, "$side Foot")) < 1.0e-3
+        }
+        assert to_stand(s, all[all.len() - 1], 10.0, 15.0).len() == 0
+    }
+}

@@ -7,10 +7,11 @@ namespace ichor.clothes
 /// Each of the `STUFFS` after some years on a garment. `dye` is the color of what is dyed or painted.
 pub fn look_of(stuff: str, dye: Option<math.Vec3>) -> Look {
     let l = match stuff {
-        "copper" => Look { color: math.Vec3.new(0.33, 0.185, 0.13), rough: 0.64, metal: true }
-        "brass" => Look { color: math.Vec3.new(0.46, 0.36, 0.2), rough: 0.55, metal: true }
+        "copper" => Look { color: math.Vec3.new(0.50, 0.31, 0.24), rough: 0.62, metal: true }
+        "brass" => Look { color: math.Vec3.new(0.70, 0.54, 0.27), rough: 0.36, metal: true }
         "steel" => Look { color: math.Vec3.new(0.56, 0.56, 0.55), rough: 0.48, metal: true }
         "nickel" => Look { color: math.Vec3.new(0.66, 0.62, 0.56), rough: 0.45, metal: true }
+        "gunmetal" => Look { color: math.Vec3.new(0.30, 0.28, 0.26), rough: 0.42, metal: true }
         "horn" => Look { color: math.Vec3.new(0.1, 0.06, 0.035), rough: 0.35, metal: false }
         "shell" => Look { color: math.Vec3.new(0.74, 0.72, 0.68), rough: 0.22, metal: false }
         "wood" => Look { color: math.Vec3.new(0.27, 0.16, 0.085), rough: 0.6, metal: false }
@@ -64,35 +65,41 @@ pub fn thread_pictures() -> (Picture, Picture) {
     (ways, light)
 }
 
-/// How wide the pictures of old metal are, in meters. The `uv` of a button is in meters from its middle.
+/// How wide the pictures of old metal are, in meters. The middle of a button lies at their corners.
 pub const TARNISH: f32 = 0.032
 
-/// The pictures that all metal shares: how light it is, to be multiplied with its color, and how rough, to be multiplied with that of its `Look`. Dark
-/// spots are oxide and rough, and fine scratches are smooth.
+/// How far from there the rim of anything round is, whatever its size.
+pub const RIM: f32 = 0.013
+
+/// The pictures that all metal shares: how light it is, to be multiplied with its color, and how rough, to be multiplied with that of its `Look`. Fingers
+/// and washing keep the middle bright. Toward the rim it is darker and rougher from oxide, without any border, and the rim itself is rubbed bright again.
+/// Oxide sits in spots everywhere, and all of it has fine scratches.
 pub fn metal_pictures() -> (Picture, Picture) {
     let size: u64 = 384
     let step = TARNISH / size.to_f32()
     let scratched: Vec<f32> = std.Vec.filled(size * size, 0.0f32)
-    for k in 0..130i64 {
+    for k in 0..260i64 {
         let turn = chance(81, k) * std.f32.PI
-        let (way, long) = (math.Vec2.new(std.f32.cos(turn), std.f32.sin(turn)), 0.001 + 0.005 * chance(82, k))
+        let (way, long) = (math.Vec2.new(std.f32.cos(turn), std.f32.sin(turn)), 0.0015 + 0.009 * chance(82, k) * chance(88, k))
         let from_ = math.Vec2.new(chance(83, k), chance(84, k)).scale(TARNISH)
         for i in 0..(long / step * 2.0).to_u64() {
             let p = from_.add(way.scale(i.to_f32() * step * 0.5)).scale(1.0 / step)
             let (x, y) = (p.x.to_i64(), p.y.to_i64())
             if x < 0 || y < 0 || x >= size.to_i64() || y >= size.to_i64() { continue }
-            scratched[y.to_u64() * size + x.to_u64()] = 0.3 + 0.7 * chance(85, k)
+            scratched[y.to_u64() * size + x.to_u64()] = 0.2 + 0.8 * chance(85, k) * chance(85, k)
         }
     }
     let (light, rough) = (Picture { width: size, height: size, rgb: Vec.with_capacity(size * size * 3) }, Picture { width: size, height: size, rgb: Vec.with_capacity(size * size * 3) })
     for y in 0..size { for x in 0..size {
         let p = math.Vec2.new(x.to_f32(), y.to_f32()).scale(step)
-        let spots = std.f32.clamp(0.5 + 0.45 * wander2(86, p.x / 0.0021, p.y / 0.0021) + 0.35 * wander2(87, p.x / 0.0006, p.y / 0.0006), 0.0, 1.0)
+        let far_ = math.Vec2.new(std.f32.min(p.x, TARNISH - p.x), std.f32.min(p.y, TARNISH - p.y)).length() / RIM
+        let old = smooth_step(0.25, 1.1, far_ + 0.14 * wander2(86, p.x / 0.006, p.y / 0.006)) + 0.16 * wander2(87, p.x / 0.0032, p.y / 0.0032) + 0.20 * smooth_step(0.1, 0.7, wander2(89, p.x / 0.0012, p.y / 0.0012))
+        old *= 1.0 - 0.85 * smooth_step(0.90, 0.98, far_ + 0.008 * wander2(90, p.x / 0.0012, p.y / 0.0012))
         let line = scratched[y * size + x]
-        let l = as_picture(1.0 - 0.28 * spots + 0.2 * line)
+        let l = as_picture(std.f32.clamp(0.88 - 0.46 * old + 0.12 * line, 0.0, 1.0))
         for _ in 0..3 { light.rgb.push(l) }
         // Green is how rough it is and blue how much of a metal, as glTF has them.
-        for v in [1.0f32, std.f32.clamp(0.52 + 0.42 * spots - 0.2 * line, 0.0, 1.0), 1.0] { rough.rgb.push((v * 255.0 + 0.5).to_u8()) }
+        for v in [1.0f32, std.f32.clamp(0.54 + 0.44 * old - 0.15 * line, 0.0, 1.0), 1.0] { rough.rgb.push((v * 255.0 + 0.5).to_u8()) }
     } }
     (light, rough)
 }

@@ -90,7 +90,7 @@ pub fn Field.of(points: [math.Vec3], triangles: [[u32; 3]]) -> Field {
 priv fn Field.at(f: Field, x: u64, y: u64, z: u64) -> u64 { (z * f.count[1] + y) * f.count[0] + x }
 
 /// Cloth is folded over where its outside shows toward the body by more than this, as the cosine of the angle to the way out.
-priv const FOLDED: f32 = 0.2
+priv const TURNED_OVER: f32 = 0.2
 
 /// Makes a garment that is worn already part of the body, so that the next one stays outside of it. `ways` has the way out from the body for each triangle, or
 /// nothing where the outside of all cloth shows away from it.
@@ -103,7 +103,7 @@ fn Field.wear(mut f: Field, sheet: ichor.cloth.Sheet, ways: [math.Vec3]) {
         let (a, b, c) = (sheet.points[t.points[0].to_u64()], sheet.points[t.points[1].to_u64()], sheet.points[t.points[2].to_u64()])
         let n = b.sub(a).cross(c.sub(a))
         // A hem or a collar that is folded over shows its inside.
-        if i < ways.len() && n.dot(ways[i]) < -FOLDED * n.length() * ways[i].length() { n = n.scale(-1.0) }
+        if i < ways.len() && n.dot(ways[i]) < -TURNED_OVER * n.length() * ways[i].length() { n = n.scale(-1.0) }
         for p in t.points { normals[p.to_u64()] = normals[p.to_u64()].add(n) }
         for k in 0..3u64 { sides.insert(key(t.points, k), (sides.lookup(key(t.points, k)) ?? 0) + 1) }
     }
