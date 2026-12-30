@@ -1,13 +1,10 @@
-/// Scenes as plain data, and loaders for glTF, FBX and picture files.
+/// Scenes as plain data, and loaders for glTF and picture files.
 Package {
     name: "ichor_scene"
     deps: [
         Dep { name: "image", source: .Blood }
         Dep { name: "math", source: .Blood }
+        Dep { name: "ichor_cloth" }
     ]
     caps: [.Fs]
-    ffi: Ffi {
-        symbols: ["ichor_fbx_*"]
-        common: Link { c_sources: ["fbx/bridge.c", "fbx/ufbx.c"], c_flags: ["-O2", "-w"] }
-    }
 }

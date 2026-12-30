@@ -1,9 +1,12 @@
 """Parts of the fronts of houses, for tools/honore.py and tools/honore_quarter.py: walls with holes, windows, and iron balconies.
 
 A frame has its origin at the foot of a front, runs along it and points out of it to the street."""
+import zlib
+
 import numpy as np
 
-from shapes import unit
+from honore_night import EVENING, ROOMS
+from shapes import Bag, unit
 
 
 def rail(b, f, a, h, o, height=0.92, every=0.125, panel=0.24, both=False):
@@ -44,9 +47,28 @@ def glazing(b, f, a, h, o, lean=0.0035, wave=0.0011, material="windowpane", fine
     b.sheet(material, np.stack([f.at(p, q, o) for p, q in zip(x.ravel(), y.ravel())]).reshape(ny + 1, nx + 1, 3), normals=normal)
 
 
-def window(b, f, a, h, depth=0.28, rows=(0.72,), rail_height=0.0, blind=0.0, near=True):
-    """A tall window behind the wall: reveals, a frame in two wings with a pane in each, and behind them the inner pane of a
-    dark room."""
+def inner_pane(b, room, pane):
+    """Adds the inner pane of a window with what is behind it: the `home` of somebody, a `shop`, or a `dark` room. `pane` is a bag
+    with nothing but the pane in it. Some homes and shops have light in the evening. The place of the pane decides which, so
+    a house keeps its lights. Returns whether there is light, and what a curtain in front of the pane is made of."""
+    if room not in ROOMS:
+        raise SystemExit(f"behind a window is no {room!r}. Say one of: {', '.join(ROOMS)}")
+    ((material, ((p, n, uv, tris),)),) = pane.parts.items()
+    middle = (p.min(0) + p.max(0)) / 2
+    r = np.random.default_rng(zlib.crc32(np.round(middle * 4).astype(np.int64).tobytes(), EVENING))
+    chance, strengths = ROOMS[room]
+    if not strengths or r.random() > chance:
+        b.add(material, p, n, uv, tris)
+        return False, "blind"
+    # The picture of the room fills the pane.
+    a = p @ unit(np.cross([0, 1, 0], n[0]))
+    b.add(f"{material}_{room}_{r.integers(len(strengths))}", p, n, np.stack([(a - a.min()) / np.ptp(a), (p[:, 1].max() - p[:, 1]) / np.ptp(p[:, 1])], 1), tris)
+    return True, "curtain_lit" if r.random() < 0.6 else "curtain_dim"
+
+
+def window(b, f, a, h, depth=0.28, rows=(0.72,), rail_height=0.0, blind=0.0, near=True, room="home"):
+    """A tall window behind the wall: reveals, a frame in two wings with a pane in each, and behind them the inner pane, with
+    a `room` as `inner_pane` takes it."""
     (a0, a1), (h0, h1) = a, h
     b.box("stone", f, (a0 - 0.001, a0), (h0, h1), (-depth, 0), skip="ahHoO")
     b.box("stone", f, (a1, a1 + 0.001), (h0, h1), (-depth, 0), skip="AhHoO")
@@ -62,13 +84,14 @@ def window(b, f, a, h, depth=0.28, rows=(0.72,), rail_height=0.0, blind=0.0, nea
                 glazing(b, f, (x0, x1), (y0, y1), g)
     inner = g - 0.06 if near else g
     # It is larger than the opening, so that no look past its edge ends in the hollow house.
-    glazing(b, f, (a0 - 0.18, a1 + 0.18), (h0 - 0.1, h1 + 0.18), inner, material="pane", fine=False)
+    glazing(pane := Bag(), f, (a0 - 0.18, a1 + 0.18), (h0 - 0.1, h1 + 0.18), inner, material="pane", fine=False)
+    _, cloth = inner_pane(b, room, pane)
     for x0, x1 in ((a0, a0 + w), (a1 - w, a1), (mid - 0.04, mid + 0.04)):
         b.box("sash", f, (x0, x1), (h0, h1), (g, g + 0.032), skip="hHo")
     for y in (h0, h1 - 0.07, *(h0 + (h1 - h0) * r for r in rows)):
         b.box("sash", f, (a0 + w, a1 - w), (y, y + 0.07), (g, g + 0.032), skip="aAo")
     if blind > 0:
-        b.box("curtain", f, (a0 + w, a1 - w), (h1 - (h1 - h0) * blind, h1), (inner + 0.012, inner + 0.015), skip="aAhHo")
+        b.box(cloth, f, (a0 + w, a1 - w), (h1 - (h1 - h0) * blind, h1), (inner + 0.012, inner + 0.015), skip="aAhHo")
     if rail_height > 0:
         o = -0.05
         b.box("iron", f, (a0, a1), (h0 + rail_height - 0.03, h0 + rail_height), (o - 0.02, o + 0.02))

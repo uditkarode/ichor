@@ -22,7 +22,7 @@ priv fn small_game() -> ichor.game.Folders needs { std.sys.Fs } fails { std.sys.
 priv fn forget(f: ichor.game.Folders) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.remove_tree(f.game)? }
 
 test "words find what they mean" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let f = small_game()?
         let library = "{\"models\":{\"wineglass_red\":[0.1,0.2,0.1],\"car_dark\":[1.9,1.4,4.2]},\"figures\":[]}"
         for x in [
@@ -47,7 +47,7 @@ test "words find what they mean" {
 }
 
 test "words find things in the list of Poly Haven" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let f = small_game()?
         let there = found_in(f, "{}", "small wooden bucket", "", .None, LIST)?.there
         // What has an odd name is left out, and lengths are in meters with the height in the middle.
@@ -61,7 +61,7 @@ test "words find things in the list of Poly Haven" {
 }
 
 test "what is made can be used at once" {
-    provide { std.sys.Host, ichor.sound.Decoder, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.sound.Decoder, ichor.script.Js } {
         let f = small_game()?
         let library = library_of(f.engine, f.game)?
         let copy = make_thing(f, library, ["safe", "name=vault"])?
@@ -85,7 +85,7 @@ test "what is made can be used at once" {
 }
 
 test "a call that makes no sense says what would" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let f = small_game()?
         for x in [("chair", "size=2"), ("chair", "size=0x1x1"), ("chair", "kind=thing"), ("chair", "from=home"), ("chair", "name=My Chair"), ("", "name=x")] {
             let refused = try { make_thing(f, "{}", [x.0.clone(), x.1.clone()])?.answer } catch { Refused { valid, example, .. } => if valid.len() > 0 || example != "" { "helps" } else { "" }, _ => "" }

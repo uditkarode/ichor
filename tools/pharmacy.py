@@ -16,7 +16,7 @@ MATERIALS = {
     "cross_frame": {"color": (0.046, 0.058, 0.052), "rough": 0.7},
     "cross_arm": {"color": (0.0, 0.210, 0.076), "rough": 0.75},
     "cross_post": {"color": (0.72, 0.70, 0.68), "rough": 0.6},
-    "cross": {"color": (0.006, 0.010, 0.006), "rough": 0.9, "glow": (7.5, 11.0, 9.0), "maps": {"glow": "cross"}},
+    "cross": {"color": (0.006, 0.010, 0.006), "rough": 0.9, "glow": (7.5, 8.2, 4.26), "maps": {"glow": "cross"}},
 }
 
 

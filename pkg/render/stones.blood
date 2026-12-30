@@ -1,233 +1,30 @@
-/// Finds the single stones in pictures of walls and paving, by the joints in their normal maps, so that each stone can
-/// have a shade of its own.
+/// The maps of the single stones in walls and paving, so that each stone can have a shade of its own. The material of a file names its map as
+/// `stones`, and tools/stones.py makes one from numbers that state where the stones are.
 namespace ichor.render
 
-/// Texels on each side of the map of a picture. The picture repeats, and so does the map.
-const STONES_SIDE: u64 = 256
-priv const TEXELS: u64 = 65536
-/// Texels around which slopes count as steep or not.
-priv const AROUND: u64 = 15
-/// Texels from the edge of a stone up to which slopes belong to the joint.
-priv const JOINT: u32 = 6
-/// Two parts are one stone where less than this share of their common edge is steep.
-priv const OPEN: f32 = 0.6
-priv const NO_STONE: u32 = 0xffff_ffff
-/// Flags of a texel of the map, beside the two pairs of bits for the tile that its stone begins in.
-priv const ENDLESS_ACROSS: u32 = 16
-priv const ENDLESS_DOWN: u32 = 32
+/// Texels on each side of a map. The pictures of the material repeat, and so does the map.
+priv const STONES_SIDE: u32 = 256
 
-/// The texel `right` and `down` from another one.
-priv fn beside(at: u64, right: u64, down: u64) -> u64 { (at / STONES_SIDE + down) % STONES_SIDE * STONES_SIDE + (at + right) % STONES_SIDE }
-
-/// The steps to the texels around one, where 255 is one to the left or up.
-priv const BESIDE: [(u64, u64); 8] = [(1, 0), (0, 1), (255, 0), (0, 255), (1, 1), (255, 255), (1, 255), (255, 1)]
-
-/// The mean over the square of texels up to `reach` away.
-priv fn mean_around(v: [f32], reach: u64) -> Vec<f32> {
-    let share = 1.0 / (reach * 2 + 1).to_f32()
-    let rows: Vec<f32> = Vec.with_capacity(TEXELS)
-    let out: Vec<f32> = Vec.with_capacity(TEXELS)
-    for i in 0..TEXELS {
-        let sum: f32 = 0.0
-        for k in 0..reach * 2 + 1 { sum += v[beside(i, STONES_SIDE + k - reach, 0)] }
-        rows.push(sum * share)
-    }
-    for i in 0..TEXELS {
-        let sum: f32 = 0.0
-        for k in 0..reach * 2 + 1 { sum += rows[beside(i, 0, STONES_SIDE + k - reach)] }
-        out.push(sum * share)
-    }
-    out
-}
-
-/// The middle one of each texel and those around it, which drops single steep texels and keeps lines.
-priv fn without_specks(v: [f32]) -> Vec<f32> {
-    let out: Vec<f32> = Vec.with_capacity(TEXELS)
-    for i in 0..TEXELS {
-        let near: [f32; 9] = [v[i]; 9]
-        for k in 0..8 {
-            let x = v[beside(i, BESIDE[k].0, BESIDE[k].1)]
-            let at = k + 1
-            while at > 0 && near[at - 1] > x {
-                near[at] = near[at - 1]
-                at -= 1
-            }
-            near[at] = x
-        }
-        out.push(near[4])
-    }
-    out
-}
-
-priv fn order_of(v: [f32]) -> Vec<u32> {
-    let out: Vec<u32> = [i.to_u32() for i in 0..v.len()]
-    out.sort_by { a, b => if v[a.to_u64()] < v[b.to_u64()] { Ordering.Less } else if v[a.to_u64()] > v[b.to_u64()] { Ordering.Greater } else if a < b { Ordering.Less } else { Ordering.Greater } }
-    out
-}
-
-/// Texels from each one to the nearest of `from_`, about.
-priv fn distances(from_: [bool]) -> Vec<f32> {
-    let out: Vec<f32> = [if x { 0.0f32 } else { 1.0e6f32 } for x in from_]
-    // Two rounds each way, since the picture repeats.
-    for _ in 0..2 {
-        for i in 0..TEXELS {
-            for n in [(255u64, 0u64, 1.0f32), (0, 255, 1.0), (255, 255, 1.414), (1, 255, 1.414)] { out[i] = std.f32.min(out[i], out[beside(i, n.0, n.1)] + n.2) }
-        }
-        for k in 0..TEXELS {
-            let i = TEXELS - 1 - k
-            for n in [(1u64, 0u64, 1.0f32), (0, 1, 1.0), (1, 1, 1.414), (255, 1, 1.414)] { out[i] = std.f32.min(out[i], out[beside(i, n.0, n.1)] + n.2) }
-        }
-    }
-    out
-}
-
-priv fn root_of(up: [u32], of: u32) -> u32 {
-    let i = of
-    while up[i.to_u64()] != i { i = up[i.to_u64()] }
-    i
-}
-
-/// Which stone each texel is on. Seen from the joints a stone is a hill, and water that rises over the land turned upside
-/// down would fill one after the other: Vincent and Soille 1991, "Watersheds in Digital Spaces". Hills with a high pass
-/// between them are one stone.
-priv fn hills(height: [f32]) -> Vec<u32> {
-    let order = order_of(height)
-    let of: Vec<u32> = std.Vec.filled(TEXELS, NO_STONE)
-    let up: Vec<u32> = []
-    let top: Vec<f32> = []
-    for k in 0..TEXELS {
-        let i = order[TEXELS - 1 - k].to_u64()
-        let mine = NO_STONE
-        for n in BESIDE {
-            let other = of[beside(i, n.0, n.1)]
-            if other == NO_STONE { continue }
-            other = root_of(up, other)
-            if mine == NO_STONE { mine = other }
-            if other == mine { continue }
-            let low = if top[other.to_u64()] < top[mine.to_u64()] { other } else { mine }
-            let high = if low == other { mine } else { other }
-            if height[i] > 0.35 * top[low.to_u64()] { up[low.to_u64()] = high }
-            mine = high
-        }
-        if mine == NO_STONE {
-            mine = up.len().to_u32()
-            up.push(mine)
-            top.push(height[i])
-        }
-        of[i] = mine
-    }
-    [root_of(up, x) for x in of]
-}
-
-/// Joins the parts of a stone, which no joint keeps apart.
-priv fn join_open(mut of: Vec<u32>, steep: [bool]) {
-    loop {
-        // The texels along the edge between two stones, and how many of them are steep.
-        let edges: Map<u64, (u32, u32)> = Map.new()
-        for i in 0..TEXELS {
-            for n in [(1u64, 0u64), (0, 1)] {
-                let j = beside(i, n.0, n.1)
-                if of[i] == of[j] { continue }
-                let key = (std.num.min(of[i], of[j]).to_u64() << 32) | std.num.max(of[i], of[j]).to_u64()
-                let (all, some) = edges.lookup(key) ?? (0u32, 0u32)
-                let is_steep = steep[i] || steep[j] || steep[beside(i, 256 - n.0, 256 - n.1)] || steep[beside(j, n.0, n.1)]
-                edges.insert(key, (all + 1, some + (if is_steep { 1u32 } else { 0u32 })))
-            }
-        }
-        let least = OPEN
-        let pair: u64 = 0
-        for (key, count) in edges.entries() {
-            let share = count.1.to_f32() / count.0.to_f32()
-            if count.0 >= 4 && (share < least || (share == least && key < pair)) {
-                least = share
-                pair = key
-            }
-        }
-        if pair == 0 { return }
-        let keep = (pair >> 32).to_u32()
-        let gone = (pair & 0xffff_ffff).to_u32()
-        for i in 0..TEXELS { if of[i] == gone { of[i] = keep } }
-    }
-}
-
-/// For each texel, the tile of the picture that its stone begins in, seen from the texel's own, and whether the stone goes
-/// on without an end. Bits 0 and 1 are one more than the tiles to the right, and bits 2 and 3 one more than those down.
-priv fn homes(of: [u32]) -> Vec<u32> {
-    let out: Vec<u32> = std.Vec.filled(TEXELS, NO_STONE)
-    for start in 0..TEXELS {
-        if out[start] != NO_STONE { continue }
-        let todo: Vec<u64> = [start]
-        let members: Vec<u64> = [start]
-        let endless: u32 = 0
-        out[start] = 5
-        while (try todo.pop()).ok() is .Some(i) {
-            for n in BESIDE[0..4] {
-                let j = beside(i, n.0, n.1)
-                if of[j] != of[i] { continue }
-                let x = (out[i] & 3).to_i32()
-                let y = (out[i] >> 2 & 3).to_i32()
-                if n.0 == 1 && j % STONES_SIDE == 0 { x -= 1 }
-                if n.0 == 255 && i % STONES_SIDE == 0 { x += 1 }
-                if n.1 == 1 && j / STONES_SIDE == 0 { y -= 1 }
-                if n.1 == 255 && i / STONES_SIDE == 0 { y += 1 }
-                if out[j] != NO_STONE {
-                    if (out[j] & 3).to_i32() != x { endless |= ENDLESS_ACROSS }
-                    if (out[j] >> 2 & 3).to_i32() != y { endless |= ENDLESS_DOWN }
-                    continue
-                }
-                out[j] = std.num.clamp(x, 0, 2).to_u32() | (std.num.clamp(y, 0, 2).to_u32() << 2)
-                todo.push(j)
-                members.push(j)
-            }
-        }
-        if endless != 0 { for i in members { out[i] |= endless } }
-    }
-    out
-}
-
-/// The map of a picture from how steep it is: a number for each stone in red, the tile where it begins in green, and joints
-/// in blue.
-fn find_stones(slopes: [f32]) -> Vec<u32> {
-    let clean = without_specks(slopes)
-    let usual = mean_around(clean, AROUND)
-    let sharp: Vec<f32> = [clean[i] - 0.6 * usual[i] for i in 0..TEXELS]
-    let order = order_of(sharp)
-    let steepest = sharp[order[TEXELS * 197 / 200].to_u64()]
-    let limit = std.f32.max(sharp[order[TEXELS * 19 / 25].to_u64()], 0.48 * steepest)
-    let steep: Vec<bool> = [x > limit for x in sharp]
-    let of = hills(mean_around(distances(steep), 1))
-    join_open(mut of, steep)
-    let edge: Vec<bool> = [of[i] != of[beside(i, 1, 0)] || of[i] != of[beside(i, 0, 1)] for i in 0..TEXELS]
-    let far_ = distances(edge)
-    let joint = mean_around([if edge[i] || (steep[i] && far_[i] <= JOINT.to_f32()) { 1.0f32 } else { 0.0f32 } for i in 0..TEXELS], 1)
-    let home = homes(of)
-    [((of[i].wrapping_mul(0x9e37_79b1) >> 24) | (home[i] << 8) | (std.f32.round(joint[i] * 255.0).to_u32() << 16)) for i in 0..TEXELS]
-}
-
-/// How steep the normal map is at each texel of its map of stones.
-priv fn measure_slopes(dev: ichor.gpu.Device, mut bake: Bake, textures: ichor.gpu.Buffer, texture: u32) -> Vec<f32> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    let nothing = ichor.gpu.Buffer {}
-    let push: [u32; 4] = [texture, STONES_SIDE.to_u32(), 0, 0]
-    [f32.from_bits(x) for x in run_bake(dev, mut bake, "measure_slopes", textures, nothing, nothing, push, STONES_SIDE.to_u32(), STONES_SIDE.to_u32())?]
-}
-
-/// The map of the stones in a normal map, as a texture.
-fn stones_texture(dev: ichor.gpu.Device, mut bake: Bake, textures: ichor.gpu.Buffer, texture: u32) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    let side = STONES_SIDE.to_u32()
-    let texels = find_stones(measure_slopes(dev, mut bake, textures, texture)?)
+/// The map as a texture. Red is a number for each stone. Green is the tile of the picture that the stone begins in, seen from the texel's
+/// own: bits 0 and 1 are one more than the tiles to the right, bits 2 and 3 one more than those down, and bits 4 and 5 are there for a stone
+/// that goes on without an end across or down. Blue is how much of the texel is joint.
+fn stones_texture(dev: ichor.gpu.Device, f: ichor.scene.TextureFile) -> ichor.gpu.Texture needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, ichor.scene.BadFile } {
+    let p = f.read()?
+    if p.w != STONES_SIDE || p.h != STONES_SIDE { fail ichor.scene.BadFile { path: f.path.clone(), why: "it is a map of stones with ${p.w}x${p.h} pixels, and that has to have 256x256. tools/stones.py makes one from numbers that state where the stones are" } }
     let mips: u32 = 9
-    let t = ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: side, height: side, format: .RGBA8, mips })?
+    let t = ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: STONES_SIDE, height: STONES_SIDE, format: .RGBA8, mips })?
+    let texels: Vec<u32> = [std.bytes.load_u32_le(p.pixels, i * 4) for i in 0..p.pixels.len() / 4]
     for m in 0..mips {
         let bytes = std.bytes.Bytes.with_capacity(texels.len() * 4)
         for x in texels { bytes.push_u32_le(x) }
         ichor.gpu.Gpu.write_texture(t, m, bytes)
-        texels = halved(texels, (side >> m).to_u64())
+        texels = halved(texels, (STONES_SIDE >> m).to_u64())
     }
     t
 }
 
 /// Each two by two texels as one, with the mean of their bytes.
-fn halved(texels: [u32], side: u64) -> Vec<u32> {
+priv fn halved(texels: [u32], side: u64) -> Vec<u32> {
     let half = side / 2
     let out: Vec<u32> = Vec.with_capacity(half * half)
     for y in 0..half {
@@ -246,38 +43,13 @@ fn halved(texels: [u32], side: u64) -> Vec<u32> {
     out
 }
 
-/// A picture of a wall whose stones are 64 texels wide and 32 high, with every other row moved by half a stone.
-priv fn wall_slopes() -> Vec<f32> {
-    let out: Vec<f32> = []
-    for i in 0..TEXELS {
-        let x = i % STONES_SIDE
-        let y = i / STONES_SIDE
-        let shift: u64 = if y / 32 % 2 == 0 { 0 } else { 32 }
-        out.push(if y % 32 < 3 || (x + shift) % 64 < 3 { 0.8 } else { 0.05 })
+test "a map of stones has one size, and its smaller versions the mean of all texels" {
+    provide { ichor.gpu.NoCard, std.sys.MemFs } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        std.sys.Fs.write("map.tga", [0u8, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 8, 1, 2, 3, 255])?
+        let why = try { let _ = stones_texture(dev, ichor.scene.TextureFile { path: "map.tga", srgb: false })?; "" } catch { ichor.scene.BadFile { why, .. } => why, _ => ? }
+        assert why.contains("1x1 pixels") && why.contains("256x256")
     }
-    out
-}
-
-priv fn at(map: [u32], x: u64, y: u64) -> u32 { map[y * STONES_SIDE + x] }
-
-test "a wall falls into its stones" {
-    let map = find_stones(wall_slopes())
-    // The middle of a stone has no joint, and the line between two has one.
-    assert (at(map, 35, 16) >> 16) & 255 < 10
-    assert (at(map, 65, 16) >> 16) & 255 > 200
-    assert at(map, 20, 16) & 255 == at(map, 50, 16) & 255
-    assert at(map, 35, 16) & 255 != at(map, 100, 16) & 255
-    // A stone that crosses the edge of the picture begins in one tile.
-    assert at(map, 10, 48) & 255 == at(map, 250, 48) & 255
-    let left = (at(map, 10, 48) >> 8) & 3
-    let right = (at(map, 250, 48) >> 8) & 3
-    assert left == right + 1 || right == left + 1
-}
-
-test "stones without joints across are endless" {
-    let slopes: Vec<f32> = [if i / STONES_SIDE % 64 < 3 { 0.7f32 } else { 0.03f32 } for i in 0..TEXELS]
-    let map = find_stones(slopes)
-    let green = (map[30 * STONES_SIDE + 7] >> 8) & 255
-    assert green & ENDLESS_ACROSS != 0
-    assert green & ENDLESS_DOWN == 0
+    assert halved([0x0010_0020, 0x0010_0020, 0x0030_0040, 0x0030_0040], 2) == [0x0020_0030u32]
 }
