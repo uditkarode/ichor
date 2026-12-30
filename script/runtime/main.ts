@@ -19,7 +19,7 @@ import { host } from "./host.js"
 import type { V3 } from "./host.js"
 import { add, ahead, RADIANS, scale } from "./vec.js"
 import { help } from "./help.js"
-import { find, listOf } from "./find.js"
+import { find, listOf, ownAssets } from "./find.js"
 import type { Asked } from "./find.js"
 import { kernelHelp } from "./kernel_help.js"
 import { topic } from "./topics.js"
@@ -392,11 +392,12 @@ const calls: Record<string, (text: string) => unknown> = {
 
   /** What there is to know about a word. */
   engine_help(text: string) {
-    const { word, types, names, own, kernels } = JSON.parse(text) as { word: string; types: string; names: string; own: Asked["own"]; kernels: Record<string, string> }
+    const { word, types, names, kernels } = JSON.parse(text) as { word: string; types: string; names: string; kernels: Record<string, string> }
+    const own = ownAssets()
     const known = listOf(word, own) ?? kernelHelp(word, kernels) ?? (isType(word, types) ? null : topic(word, readLibrary(), loaded ? scenesOf(loaded.files) : scenes)) ?? help(word, types, names)
     if ((known as { ok: boolean }).ok) return known
     // Many words that are asked about are things.
-    const { here } = find({ words: word, want: "model", size: null, own, list: "" }), first = here.list[0]
+    const { here } = find({ words: word, want: "model", size: null, list: "" }, own), first = here.list[0]
     if (!first || !here.sure) return known
     return {
       ok: true, about: `"${word}" is no word of the rules, but there are models of it`, models: here.list.map(c => `${c.id}${c.size ? ` ${c.size.map(x => Number(x.toPrecision(2))).join("x")}` : ""}`),
@@ -405,7 +406,17 @@ const calls: Record<string, (text: string) => unknown> = {
   },
 
   /** What fits a few words, for `ichor make`. */
-  engine_find(text: string) { return find(JSON.parse(text) as Asked) },
+  engine_find(text: string) { return find(JSON.parse(text) as Asked, ownAssets()) },
+
+  /** Who made the models, materials and scenes in the game's assets/, for `ichor pack`. `files` is where those lie that came as files. */
+  engine_own_files() {
+    const { files } = game()
+    return [
+      ...[...files.models].filter(([, m]) => !m.placeholder).map(([name, m]) => ({ name, files: m.file ?? "", credit: m.credit })),
+      ...[...files.materials].map(([name, m]) => ({ name, files: m.pictures ?? "", credit: m.credit })),
+      ...[...files.bases].map(([name, b]) => ({ name, files: b.file ?? "", credit: b.credit })),
+    ].filter(x => x.files || x.credit)
+  },
 
   /** The game on one screen. */
   engine_brief(text: string) {

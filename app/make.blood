@@ -17,14 +17,12 @@ const MOST_TRIED: u64 = 3
 const FILES_FROM: str = "https://dl.polyhaven.org/file/ph-assets/"
 const LISTS_FROM: str = "https://api.polyhaven.com"
 const ASKS_AS: str = "asset-fetch/1.0"
-/// This is in the file of a box that holds a place, which a better model may replace. script/runtime/find.ts leaves such files out.
-const HOLDS_PLACE: str = "a gray box that holds the place"
-
 /// Something that fits, as script/runtime/find.ts tells it.
 @derive(std.Json) struct Choice { id: str, size: Option<Vec<f64>>, triangles: u64 = 0, source: Option<ChoiceSource> }
 @derive(std.Json) struct ChoiceSource { title: str, by: str, like: str }
 @derive(std.Json) struct Fits { sure: bool, without: Vec<str>, list: Vec<Choice> }
-@derive(std.Json) struct FoundThings { want: str, name: str, here: Fits, there: Fits }
+/// `placeholders` are models of the game that hold the place of something, and `unread` tells which of its files have mistakes.
+@derive(std.Json) struct FoundThings { want: str, name: str, here: Fits, there: Fits, placeholders: Vec<str>, unread: Vec<str> }
 
 /// Runs `ichor make` and returns its answer. It has the graphics card for pictures.
 fn make(args: [str]) -> str needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } {
@@ -145,8 +143,8 @@ fn make_thing(folders: ichor.game.Folders, library: str, args: [str]) -> MadeThi
         let id = words["polyhaven:".len()..].clone()
         for want in ["model", "material"] {
             if kind != "" && kind != want { continue }
-            let there = found_in(folders, library, id, want, size, poly_haven(folders, want)?)?.there
-            for c in there.list { if c.id == words { return fetch_thing(folders, c, want, name ?? as_name(id), size, [])? } }
+            let there = found_in(folders, library, id, want, size, poly_haven(folders, want)?)?
+            for c in there.there.list { if c.id == words { return fetch_thing(folders, c, want, name ?? as_name(id), size, [], there.placeholders)? } }
         }
         fail Refused { why: "Poly Haven has nothing called $id", example: MAKE_EXAMPLE }
     }
@@ -154,10 +152,13 @@ fn make_thing(folders: ichor.game.Folders, library: str, args: [str]) -> MadeThi
     let found = found_in(folders, library, words, kind, size, "")?
     let want = found.want.clone()
     let here = from_ == "" || from_ == "library"
-    if here && found.here.sure && found.here.without.len() == 0 { return take_from_here(folders, library, found, name, [])? }
+    let notes: Vec<str> = [u.clone() for u in found.unread]
+    if here && found.here.sure && found.here.without.len() == 0 {
+        let taken = take_from_here(folders, library, found, name, [])?
+        return MadeThing { answer: with_note(taken.answer, notes, []), ..taken }
+    }
 
     // Nothing here fits all of the words, so that something at Poly Haven may be nearer to them.
-    let notes: Vec<str> = []
     if from_ == "" || from_ == "polyhaven" {
         let list = try { poly_haven(folders, want)? } catch { Refused { why, .. } => { notes.push(why); "" }, _ => ? }
         if list != "" { found = found_in(folders, library, words, want, size, list)? }
@@ -169,7 +170,7 @@ fn make_thing(folders: ichor.game.Folders, library: str, args: [str]) -> MadeThi
                     continue
                 }
                 let others = [others_line(x) for x in found.there.list if x.id != c.id]
-                let made = try { fetch_thing(folders, c, want, name ?? free_name(folders, found.name)?, size, others)? } catch {
+                let made = try { fetch_thing(folders, c, want, name ?? free_name(folders, found.name, found.placeholders)?, size, others, found.placeholders)? } catch {
                     ichor.scene.BadFile { why, .. } => { notes.push("${c.id}: $why"); continue }
                     Refused { why, .. } => { notes.push("${c.id}: $why"); continue }
                     _ => ?
@@ -182,13 +183,13 @@ fn make_thing(folders: ichor.game.Folders, library: str, args: [str]) -> MadeThi
         let taken = take_from_here(folders, library, found, name, [others_line(x) for x in found.there.list])?
         return MadeThing { answer: with_note(taken.answer, notes, found.here.without), ..taken }
     }
-    if want == "material" { fail Refused { why: if notes.len() > 0 { notes[0].clone() } else { "no material fits \"$words\"" }, valid: [others_line(x) for x in found.here.list], example: "ichor make \"mossy stone floor\" game=games/cafe_night" } }
+    if want == "material" { fail Refused { why: if notes.len() > found.unread.len() { notes[found.unread.len()].clone() } else { "no material fits \"$words\"" }, valid: [others_line(x) for x in found.here.list], example: "ichor make \"mossy stone floor\" game=games/cafe_night" } }
     let others = [others_line(x) for x in found.here.list]
     for x in found.there.list { others.push(others_line(x)) }
     // The box is as large as what comes nearest.
     let near: Option<Vec<f64>> = if found.there.sure && found.there.list.len() > 0 { found.there.list[0].size } else { .None }
     let guess: Option<math.Vec3> = if near is .Some(s) { .Some(math.Vec3.new(s[0].to_f32(), s[1].to_f32(), s[2].to_f32())) } else { .None }
-    let boxed = write_box(folders, name ?? free_name(folders, found.name)?, words, size ?? guess ?? math.Vec3.new(0.5, 0.5, 0.5), others)?
+    let boxed = write_box(folders, name ?? free_name(folders, found.name, found.placeholders)?, words, size ?? guess ?? math.Vec3.new(0.5, 0.5, 0.5), others, found.placeholders)?
     MadeThing { answer: with_note(boxed.answer, notes, []), ..boxed }
 }
 
@@ -237,18 +238,17 @@ fn as_name(id: str) -> str {
     out
 }
 
-/// Whether a new model can be written under a name, which is so where there is none, or a box that holds the place.
-priv fn is_free(folders: ichor.game.Folders, name: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    let path = std.path.join(folders.game, "assets/$name.ts")
-    if !std.sys.Fs.exists(path)? { return !(std.sys.Fs.exists(std.path.join(folders.game, "assets/$name"))?) }
-    (std.sys.Fs.read_text(path) ?? "").contains(HOLDS_PLACE)
+/// Whether a new model can be written under a name, which is so where there is none, or one of `placeholders`.
+fn is_free(folders: ichor.game.Folders, name: str, placeholders: [str]) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(std.path.join(folders.game, "assets/$name.ts"))? { return !(std.sys.Fs.exists(std.path.join(folders.game, "assets/$name"))?) }
+    placeholders.any(|p| p == name)
 }
 
 /// The name, or one with a number behind it where that is taken.
-priv fn free_name(folders: ichor.game.Folders, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn free_name(folders: ichor.game.Folders, name: str, placeholders: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let n = name.clone()
     for i in 2..100u64 {
-        if is_free(folders, n)? { return n }
+        if is_free(folders, n, placeholders)? { return n }
         n = "${name}_$i"
     }
     n
@@ -272,10 +272,9 @@ priv fn found_in(folders: ichor.game.Folders, library: str, words: str, want: st
         for x in [s.x, s.y, s.z] { j.f64(x.to_f64()) }
         j.end_array()
     } else { j.null() }
-    ichor.game.put_assets(mut j, "own", folders)?
     j.field_str("list", list)
     j.end_object()
-    let text = try { ichor.game.ask_engine(folders, library, "engine_find", j.finish())? } catch {
+    let text = try { ichor.game.ask_with_assets(folders, library, "engine_find", j.finish())? } catch {
         ichor.game.Wrong { json } => fail refusal_in(json)
         ichor.game.Broken { why } => fail Refused { why }
         _ => ?
@@ -294,7 +293,7 @@ priv fn take_from_here(folders: ichor.game.Folders, library: str, found: FoundTh
     j.begin_object()
     j.field_bool("ok", true)
     if name is .Some(n) { if in_parts && n != c.id {
-        if !is_free(folders, n)? { fail taken(n) }
+        if !is_free(folders, n, found.placeholders)? { fail taken(n) }
         write_asset(folders, n, try { std.sys.Fs.read_text(source)? } catch { std.Malformed { .. } => "", _ => ? })?
         as_ = n.clone()
     } }
@@ -344,17 +343,15 @@ priv fn triangles_in(folders: ichor.game.Folders, models: str) -> u64 needs { ic
 }
 
 /// Who made a model from a file in the library, and its license.
-priv fn credit_of(engine: str, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    for line in (std.sys.Fs.read_text(std.path.join(engine, "assets/props/list.txt")) ?? "").split("\n") {
-        let parts = [x.trim().clone() for x in line.splitn("|", 4)]
-        if parts.len() == 4 && parts[0] == name { return parts[3].clone() }
-    }
-    ""
+priv fn credit_of(engine: str, name: str) -> str needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let all = sources_of(engine)?
+    let .Some(works) = all.of_file("assets/props/$name") else { return "" }
+    std.text.join([all.sources[k].line() for k in works], " ")
 }
 
 /// Writes a box of the right size with a label on each side.
-priv fn write_box(folders: ichor.game.Folders, name: str, words: str, s: math.Vec3, others: [str]) -> MadeThing needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
-    if !is_free(folders, name)? { fail taken(name) }
+priv fn write_box(folders: ichor.game.Folders, name: str, words: str, s: math.Vec3, others: [str], placeholders: [str]) -> MadeThing needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    if !is_free(folders, name, placeholders)? { fail taken(name) }
     let label = std.text.ascii_upper_str(name.replace("_", " "))
     // With the gap behind it, a letter is nearly as wide as it is high.
     let high: fn(f32, f32, u64) -> str = { wide, tall, letters => short(std.f32.min(tall * 0.3, wide * 0.95 / std.num.max(letters, 1).to_f32()).to_f64()) }
@@ -367,7 +364,7 @@ priv fn write_box(folders: ichor.game.Folders, name: str, words: str, s: math.Ve
 
         export default model({
           size: ${rounded_size(s)},
-          credit: "$HOLDS_PLACE of: $words",
+          placeholder: true,
           parts: [
             { box: ${rounded_size(s)}, round: 0.004, material: { color: "#8d9296", rough: 0.7 } },
             each([0, 180], a => ({ parts: [{ text: ${std.json.encode(label)}, height: $front, at: [0, ${short(half.y.to_f64())}, ${short(-half.z.to_f64())}], material: ink }], turn: [a, 0, 0] })),

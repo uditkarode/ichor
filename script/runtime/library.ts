@@ -34,7 +34,7 @@ export function readLibrary(): Library {
 export const nameOf = (file: string): string => file.slice(file.lastIndexOf("/") + 1).replace(/\.\w+$/, "").replace(/\W+/g, "_").replace(/^(?=\d)/, "_")
 
 /** The size of a file that is turned by some degrees. */
-const turnedSize = ([wide, high, deep]: V3, turn: number): V3 => (Math.abs(turn) % 180 === 90 ? [deep, high, wide] : [wide, high, deep])
+export const turnedSize = ([wide, high, deep]: V3, turn: number): V3 => (Math.abs(turn) % 180 === 90 ? [deep, high, wide] : [wide, high, deep])
 
 /**
  * Makes the model files of a game known by their names, and gives models without a `size` that of their file. A model that a script

@@ -62,6 +62,36 @@ pub fn ask_engine(folders: Folders, library: str, function: str, text: str) -> s
     g.finish(g.script.call(function, text, PATIENT), outside)?
 }
 
+/// The same with what the files in the game's assets/ export, for which they run one by one: a mistake in one of them hides no other, and
+/// the scripts are told why it is missing. Without a game there are none.
+pub fn ask_with_assets(folders: Folders, library: str, function: str, text: str) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError } {
+    let g = Game { folders: folders.clone(), script: engine_scripts(folders)? }
+    defer g.close()
+    let outside = Outside { library: library.clone(), scripts: "" }
+    let _ = g.finish(g.script.run("start.js", "import 'runtime/main.js'\nimport 'library.js'"), outside)?
+    if std.sys.Fs.exists(std.path.join(folders.game, "game.ts"))? {
+        let (files, mistakes) = emit(folders, false)?
+        let unread: Vec<str> = if mistakes == "" { [] } else { whys_in(mistakes_in(mistakes, folders)?) }
+        for x in files { if std.sys.Fs.exists(std.path.join(folders.out("js"), x))? { g.script.add(x, read(std.path.join(folders.out("js"), x))?) } }
+        for x in files {
+            if (std.path.parent(x) ?? "") != "assets" || unread.any(|u| u.starts_with(x[0..x.len() - 2])) { continue }
+            let run = "import made from '$x'\nglobalThis.own_assets['${x["assets/".len()..x.len() - 3]}'] = made"
+            try { let _ = g.finish(g.script.run("own/$x", run), outside)? } catch { Wrong { json } => unread.append_move(whys_in(json)) }
+        }
+        let _ = g.finish(g.script.run("unread.js", "globalThis.unread_assets = ${std.json.encode(unread)}"), outside)?
+    }
+    g.finish(g.script.call(function, text, PATIENT), outside)?
+}
+
+@derive(std.Json) priv struct Mistake { why: str, at: str = "" }
+@derive(std.Json) priv struct Mistakes { failed: Vec<Mistake> }
+
+/// What an answer says that went wrong, one line for each, which begins with where it is.
+priv fn whys_in(json: str) -> Vec<str> {
+    let all = try { std.json.decode<Mistakes>(json)?.failed } catch { std.json.Bad { .. } => return [json.clone()] }
+    [if m.at == "" { m.why.clone() } else { "${m.at}: ${m.why}" } for m in all]
+}
+
 /// What the engine has to say about a word, as JSON.
 pub fn help(folders: Folders, library: str, word: str) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError } {
     let j = std.json.Writer.new()
@@ -69,31 +99,13 @@ pub fn help(folders: Folders, library: str, word: str) -> str needs { ichor.scri
     j.field_str("word", word)
     j.field_str("names", read(folders.out("names.d.ts"))?)
     j.field_str("types", read(std.path.join(folders.engine, "script/ichor.d.ts"))?)
-    put_assets(mut j, "own", folders)?
     j.key("kernels")
     j.begin_object()
     j.field_str("ichor.rs", read(std.path.join(folders.engine, "script/kernels/ichor.rs"))?)
     for x in ["kernels/moths.rs", "kinds/lamp.ts", "tests/scatter.ts"] { j.field_str(x, read(std.path.join(folders.engine, "games/moths/$x"))?) }
     j.end_object()
     j.end_object()
-    ask_engine(folders, library, "engine_help", j.finish())?
-}
-
-/// Writes the scripts in the game's assets/ as a list with the name and the text of each.
-pub fn put_assets(mut j: std.json.Writer, field: str, folders: Folders) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let folder = std.path.join(folders.game, "assets")
-    j.key(field)
-    j.begin_array()
-    if std.sys.Fs.exists(folder)? {
-        for e in std.sys.Fs.list(folder)? {
-            if !e.name.ends_with(".ts") { continue }
-            j.begin_object()
-            j.field_str("name", e.name[0..e.name.len() - 3])
-            j.field_str("text", read(std.path.join(folder, e.name))?)
-            j.end_object()
-        }
-    }
-    j.end_array()
+    ask_with_assets(folders, library, "engine_help", j.finish())?
 }
 
 /// Models by their names, as `add_models` reads them. `names` is a list in JSON.

@@ -1,5 +1,5 @@
 {
-  "about": "Who made what comes with the engine, and what may be done with it, for ichor pack. app/sources.blood says what the fields mean.",
+  "about": "Who made what comes with the engine, and what may be done with it, for ichor pack. app/sources.blood says what the fields mean. not_inside has what THIRD_PARTY.md names beside these, such as tools and the origins of a work.",
   "licenses": [
     {"name": "MIT", "url": "https://opensource.org/license/mit", "passes_on": true},
     {"name": "CC0", "url": "https://creativecommons.org/publicdomain/zero/1.0/", "passes_on": true},
@@ -171,5 +171,31 @@
     {"part": "The engine", "what": "cleans the light of each frame on RTX cards", "title": "Open Image Denoise", "url": "https://github.com/RenderKit/oidn", "by": "Intel", "license": "Apache 2.0", "files": ["build/oidn"], "texts": ["build/oidn/LICENSE.txt", "build/oidn/third-party-programs.txt"]},
     {"part": "The engine", "title": "DLSS 5", "url": "https://github.com/NVIDIAGameWorks/rtx-remix", "by": "NVIDIA", "license": "NVIDIA DLSS", "files": ["build/dlss5"], "note": "It is out of NVIDIA's release of RTX Remix. How the engine gives it its motion follows the notes of OpenDLSS-NR (https://github.com/maanHimself/OpenDLSS-NR, MIT) and dxvk-remix (https://github.com/NVIDIAGameWorks/dxvk-remix, zlib)", "texts": ["build/dlss/LICENSE.txt"]},
     {"part": "The engine", "what": "runs DLSS 5 on Linux", "title": "GE-Proton", "url": "https://github.com/GloriousEggroll/proton-ge-custom", "by": "GloriousEggroll and others", "license": "licenses of its parts", "files": ["build/dlss5/proton"], "note": "Each part has its license in the folder data/build/dlss5/proton"}
+  ],
+  "not_inside": [
+    "https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter",
+    "https://blog.polyhaven.com/hidden-alley/",
+    "https://box2d.org/documentation/md_character.html",
+    "https://developer.nvidia.com/orca/amazon-lumberyard-bistro",
+    "https://github.com/NVIDIAGameWorks/dxvk-remix",
+    "https://github.com/NVIDIAGameWorks/rtxdi-assets",
+    "https://github.com/google-ai-edge/mediapipe",
+    "https://github.com/isl-org/Open3D",
+    "https://github.com/lieff/minimp3",
+    "https://github.com/maanHimself/OpenDLSS-NR",
+    "https://github.com/notofonts/noto-cjk",
+    "https://github.com/numba/numba",
+    "https://github.com/numpy/numpy",
+    "https://github.com/oxc-project/tsrs",
+    "https://github.com/python-pillow/Pillow",
+    "https://github.com/pytorch/pytorch",
+    "https://github.com/scipy/scipy",
+    "https://github.com/wolfpld/etcpak",
+    "https://github.com/zeux/meshoptimizer",
+    "https://huggingface.co/datasets/allenai/objaverse",
+    "https://humanscanrepository.com/",
+    "https://mcpato.itch.io/asian-girl-ps2-style-character",
+    "https://polyhaven.com",
+    "https://zenodo.org/records/8101680"
   ]
 }

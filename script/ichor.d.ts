@@ -1461,6 +1461,8 @@ declare module "ichor" {
     credit?: string
     /** Other names of it, with commas between them, that `ichor make` finds it by. */
     words?: string
+    /** Whether it only holds the place of something that is still to be made, as a gray box of `ichor make` does. The next model that `ichor make` finds or fetches under its name takes its place. */
+    placeholder?: true
   }
   /**
    * What materials in a model file are, by their names in the file. A name that the file does not have is refused, with a list of those that it has.

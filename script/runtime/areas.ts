@@ -80,8 +80,9 @@ export interface Scene {
   readonly file: string | null
   /** Whether the file is in the folder assets of the game, and not in that of the engine. */
   readonly own?: boolean
-  /** What the game says about the materials of the file. */
+  /** What the game says about the materials of the file, and who made it. */
   readonly materials?: FileMaterials
+  readonly credit?: string
   /** What `ichor help` tells about it. */
   readonly about: string
   readonly start: { readonly at: string; readonly facing: Facing }

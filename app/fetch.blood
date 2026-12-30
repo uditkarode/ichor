@@ -28,8 +28,8 @@ fn poly_haven(folders: ichor.game.Folders, want: str) -> str needs { std.sys.Fs,
 }
 
 /// Fetches the files of one thing into a folder of its own, checks them, and writes the script that names them.
-fn fetch_thing(folders: ichor.game.Folders, c: Choice, want: str, name: str, size: Option<math.Vec3>, others: [str]) -> MadeThing needs { ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Refused, ichor.scene.BadFile, std.sys.IoError } {
-    if !is_free(folders, name)? { fail taken(name) }
+fn fetch_thing(folders: ichor.game.Folders, c: Choice, want: str, name: str, size: Option<math.Vec3>, others: [str], placeholders: [str]) -> MadeThing needs { ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Refused, ichor.scene.BadFile, std.sys.IoError } {
+    if !is_free(folders, name, placeholders)? { fail taken(name) }
     let id = c.id["polyhaven:".len()..].clone()
     let stage = folders.out("make/$id")
     if std.sys.Fs.exists(stage)? { std.sys.Fs.remove_tree(stage)? }
