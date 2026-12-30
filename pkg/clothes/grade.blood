@@ -109,7 +109,14 @@ priv fn wide_of(g: Garment, l: Layout, to: Measures, kind: Limb) -> Vec<(f32, f3
         let .Some(h) = from_.get(x.1) else { continue }
         let at = h * (if x.0 == "upper_arm" { 0.5 } else { 1.0 }) * (if arm { -1.0 } else { 1.0 })
         // The room between cloth and body as the pieces have it.
-        let ring = ring_at(of(l, x.3, kind), at, 0.03)
+        let rings = of(l, x.3, kind)
+        let ring = ring_at(rings, at, 0.03)
+        if ring is .None && x.0 == "chest" && g.sits_at(["neck", "shoulder"]) {
+            // Where armholes end below the fullest place of the chest, it is what is right below them that goes around the chest.
+            for r in rings { if r.high < at { if ring is .Some(top) { if r.high > top.high { ring = .Some(r) } } else { ring = .Some(r) } } }
+        }
+        // The pieces are measured at a ring, so that is the height that counts.
+        if ring is .Some(r) { at = r.high }
         let room = if ring is .Some(r) { r.long - a } else { g.ease.get(x.0) ?? 0.0 }
         // Where the pieces end above a girth of the body, that has no say in how they hang.
         if ring is .None && x.3 == 0 && g.sits_at(["neck", "shoulder"]) { continue }
@@ -137,11 +144,11 @@ priv fn wide_of(g: Garment, l: Layout, to: Measures, kind: Limb) -> Vec<(f32, f3
         let (was, is_) = (q.long - p.long, q.long * q.wider - p.long * p.wider)
         let curves = if was == 0.0 { 1.0 } else { std.f32.clamp(is_ / was, 0.0, 1.0) }
         for k in 1..PLACES {
-            let t = k.to_f32() / PLACES.to_f32()
-            let high = p.high + (q.high - p.high) * t
-            let .Some(r) = ring_at(of(l, p.part, kind), high, 0.03) else { continue }
+            let .Some(r) = ring_at(of(l, p.part, kind), p.high + (q.high - p.high) * k.to_f32() / PLACES.to_f32(), 0.03) else { continue }
+            let t = (r.high - p.high) / (q.high - p.high)
+            if t <= 0.0 || t >= 1.0 { continue }
             let long = p.long * p.wider + is_ * t + (r.long - p.long - was * t) * curves
-            out.push((high, long / r.long))
+            out.push((r.high, long / r.long))
         }
     }
     out.sort_by { a, b => if a.0 < b.0 { Ordering.Less } else if a.0 > b.0 { Ordering.Greater } else { Ordering.Equal } }
@@ -162,6 +169,7 @@ pub fn Garment.graded(g: Garment, to: Measures) -> Garment fails { Fault } {
         let limb = g.panels[i].limb()
         out.panels[i].grade = .Some(Grade { high: l.high[i], line: l.line[i], tall: talls[limb.map().to_u64()].clone(), wide: wide_of(g, l, to, limb)? })
     }
+    deepen(g, mut out, l, to)
     // A collar goes with the neckline that it is sewn to.
     for i in 0..g.panels.len() {
         if g.panels[i].limb() != Limb.Head { continue }
@@ -176,7 +184,6 @@ pub fn Garment.graded(g: Garment, to: Measures) -> Garment fails { Fault } {
             wide *= much * drawn / fitted
         }
     }
-    deepen(g, mut out, l, to)
     for map in 1..3u32 {
         cap(g, mut out, l, map)?
         notch(g, mut out, map)

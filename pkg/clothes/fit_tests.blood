@@ -174,17 +174,19 @@ test "a skirt curves between waist and hips as much as the body does" {
         let g = read_example("tube_skirt")?
         let faults: Vec<Fault> = []
         let (top, low) = (g.made_for.get("waist_height") ?? 0.0, g.made_for.get("hip_height") ?? 0.0)
-        // How far around it is beyond a straight line from the waist to the hips, at most.
-        let bends: fn(Layout, f32, f32) -> f32 = { l, top, low =>
+        // How far around it is beyond a straight line from the waist to the hips, at most, and how much wider it is at the hips.
+        let bends: fn(Layout, f32, f32) -> (f32, f32) = { l, top, low =>
             let (a, b) = ((ring_at(l.rings.trunk, top - 0.01, 0.03) ?? l.rings.trunk[0]).long, (ring_at(l.rings.trunk, low, 0.03) ?? l.rings.trunk[0]).long)
-            l.rings.trunk.fold(0.0f32) { s, r => if r.high > low && r.high < top { std.f32.max(s, r.long - b - (a - b) * (r.high - low) / (top - low)) } else { s } }
+            (l.rings.trunk.fold(0.0f32) { s, r => if r.high > low && r.high < top { std.f32.max(s, r.long - b - (a - b) * (r.high - low) / (top - low)) } else { s } }, b - a)
         }
         let drawn = bends(g.layout(g.made_for, "made_for", mut faults), top, low)
         let straight = g.made_for.clone()
         straight.put("waist", (straight.get("hips") ?? 0.0) - 0.02)
         let tube = bends(g.graded(straight)?.layout(straight, "the body", mut faults), top, low)
         let same = bends(g.graded(g.made_for)?.layout(g.made_for, "made_for", mut faults), top, low)
-        if drawn < 0.015 || (same - drawn).abs() > 0.003 || tube > 0.008 { std.test.fail_msg("it bends by $drawn as it is drawn, by $same on the body that it is made for and by $tube on a straight one") }
+        let share = tube.1 / drawn.1
+        assert share < 0.6
+        if drawn.0 < 0.015 || (same.0 - drawn.0).abs() > 0.003 || (tube.0 - drawn.0 * share).abs() > 0.003 { std.test.fail_msg("it bends by ${drawn.0} as it is drawn, by ${same.0} on the body that it is made for, and by ${tube.0} on a straight one, where it widens $share times as much") }
     }
 }
 
