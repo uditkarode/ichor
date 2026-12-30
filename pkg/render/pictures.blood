@@ -2,11 +2,11 @@
 namespace ichor.render
 
 /// The shaders for that, in `shaders/passes/pictures.h`.
-@derive(Copy) struct Packer { unit: ichor.gpu.Pipeline, halve: ichor.gpu.Pipeline, pack: ichor.gpu.Pipeline }
+@derive(Copy) struct Packer { unit: ichor.gpu.Pipeline, halve: ichor.gpu.Pipeline, pack: ichor.gpu.Pipeline, tail: ichor.gpu.Pipeline }
 
 fn new_packer(dev: ichor.gpu.Device, bake: ichor.gpu.Shaders) -> Packer needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    let p = ichor.gpu.Gpu.new_pipelines(dev, bake, ["unit_normals", "halve_picture", "pack_picture"])?
-    Packer { unit: p[0], halve: p[1], pack: p[2] }
+    let p = ichor.gpu.Gpu.new_pipelines(dev, bake, ["unit_normals", "halve_picture", "pack_picture", "small_pictures"])?
+    Packer { unit: p[0], halve: p[1], pack: p[2], tail: p[3] }
 }
 
 /// A mip on its way: its size, and where it begins among the texels and the blocks.
@@ -14,8 +14,25 @@ fn new_packer(dev: ichor.gpu.Device, bake: ichor.gpu.Shaders) -> Packer needs { 
 
 /// What a block of BC7 takes.
 priv const PACKED_BYTES: u64 = 16
-/// Marks a picture whose bytes are not even steps of light, for `halve_picture`.
+/// Marks a picture whose bytes are not even steps of light.
 priv const CURVED: u32 = 0x8000_0000
+
+/// From level three, the second reduction has finished and the first
+/// two levels are free. The remaining levels fit in one group once
+/// the larger side reaches 16. Each 4 by 4 block, padded at
+/// the edges, goes below the previous one for a single pack dispatch.
+priv fn small_mips(levels: [Mip], first: u64) -> (u64, Mip) {
+    for i in std.num.max(3, first)..levels.len() {
+        if std.num.max(levels[i].width, levels[i].height) > 16 || i + 1 == levels.len() { continue }
+        let prev = levels[i - 1]
+        let at = std.num.max(levels[1].texel, prev.texel + prev.width.to_u64() * prev.height.to_u64())
+        let blocks = levels[levels.len() - 1].block + 1 - levels[i].block
+        if (at + blocks * 16) * 4 <= texel_bytes(levels) {
+            return (i, Mip { texel: at, block: levels[i].block, width: 4, height: blocks.to_u32() * 4 })
+        }
+    }
+    (levels.len(), levels[0])
+}
 
 /// All mips of a picture. Those above `limit` pixels get no blocks.
 priv fn levels_of(width: u32, height: u32, limit: u32) -> Vec<Mip> {
@@ -148,6 +165,7 @@ priv fn Packing.pack(mut p: Packing, dev: ichor.gpu.Device, packer: Packer, pict
     // later ones can use their usual places once all rows are packed.
     if band.rows != 0 { levels[2].texel = (packed - band.bytes) / 4 }
     let t = ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: levels[first].width, height: levels[first].height, format: if file.srgb { .BC7Srgb } else { .BC7 }, mips: (levels.len() - first).to_u32() })?
+    let (tail, strip) = small_mips(levels, first)
     let (texels, blocks) = (p.texels, p.blocks)
     ichor.gpu.Gpu.write_bytes(texels, band.bytes, picture.pixels)
     let source = ichor.gpu.Buffer { address: texels.address + band.bytes, size: texels.size - band.bytes, ..texels }
@@ -165,13 +183,17 @@ priv fn Packing.pack(mut p: Packing, dev: ichor.gpu.Device, packer: Packer, pict
     }
     for i in 0..levels.len() {
         let from_ = levels[i]
+        if i == tail { pack_rows(pass, packer, texels, frame_at, strip); break }
         if i >= first {
             let height = if i == 0 && band.rows != 0 { band.rows } else { from_.height }
             pack_rows(pass, packer, texels, frame_at, Mip { height, ..from_ })
         }
         if i + 1 == levels.len() { break }
-        let to = levels[i + 1]
-        ichor.gpu.Gpu.dispatch(pass, packer.halve, texels, frame_at, [from_.texel.to_u32(), from_.width, from_.height | (if file.srgb { CURVED } else { 0 }), to.texel.to_u32()], to.width, to.height)
+        let together = i + 1 == tail
+        let to = if together { strip } else { levels[i + 1] }
+        let push = [from_.texel.to_u32(), from_.width, from_.height | (if file.srgb { CURVED } else { 0 }), to.texel.to_u32()]
+        if together { ichor.gpu.Gpu.dispatch(pass, packer.tail, texels, frame_at, push, 64, 1) }
+        else { ichor.gpu.Gpu.dispatch(pass, packer.halve, texels, frame_at, push, to.width, to.height) }
         ichor.gpu.Gpu.shader_barrier(pass)
         if i == 0 && band.rows != 0 {
             // The rest reads only rows beyond the second reduction.
@@ -259,4 +281,30 @@ test "a band frees enough rows for every block and the second reduction" {
         if w == 4096 { assert packed - band.bytes >= 16 * 1024 * 1024 }
     }
     assert first_band(levels_of(8, 8, 8), 7 * PACKED_BYTES).rows == 0
+}
+
+test "small mips share a strip after the last level they read" {
+    for (w, h) in [(1u32, 1u32), (3, 9), (1, 129), (64, 1), (16, 16), (128, 128), (513, 271), (4096, 4096), (16384, 16384)] {
+        for limit in [1u32, 8, 64, 16384] {
+            let levels = levels_of(w, h, limit)
+            let first = 0u64
+            while std.num.max(levels[first].width, levels[first].height) > limit { first += 1 }
+            let (tail, strip) = small_mips(levels, first)
+            if w == 4096 && limit >= 16 { assert levels.len() - tail == 5 }
+            if tail == levels.len() { continue }
+            assert tail >= first && tail >= 3 && strip.width == 4
+            let prev = levels[tail - 1]
+            assert strip.texel >= prev.texel + prev.width.to_u64() * prev.height.to_u64()
+            let at = strip.block
+            let cells = 0u64
+            for i in tail..levels.len() {
+                let m = levels[i]
+                assert m.block == at
+                cells += m.width.to_u64() * m.height.to_u64()
+                at += (m.width.to_u64() + 3) / 4 * ((m.height.to_u64() + 3) / 4)
+            }
+            assert cells <= 341 && (at - strip.block) * 4 == strip.height.to_u64()
+            assert (strip.texel + strip.height.to_u64() * 4) * 4 <= texel_bytes(levels)
+        }
+    }
 }

@@ -517,6 +517,7 @@ pub struct Renderer {
     /// Set for a picture whose camera was put where it is and did not go there from where it was, however near that is.
     pub jumps: bool = false
     priv sky_of: Option<Look>
+    priv sky_light: Option<(f32, f32, f32)> = .None
     /// How the rain fell in the last frame, when it did.
     priv rained: Option<math.Vec3>
     /// Whether there were sparks in the last frame.
@@ -1625,7 +1626,7 @@ pub fn Renderer.wait_turn(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor
 
 priv fn cloud_noise(dev: ichor.gpu.Device, side: u32) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     // Depth 2 keeps even the empty binding a volume.
-    ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: side, height: side, depth: std.num.max(2, side), format: .R8, storage: true })?
+    ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: side, height: side, depth: std.num.max(2, side), format: .R8, storage: true, scratch: side > 1 })?
 }
 
 priv fn grow_noise(dev: ichor.gpu.Device, mut t: ichor.gpu.Texture, side: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
@@ -1668,10 +1669,11 @@ priv fn Store.need_lit_motion(mut s: Store, dev: ichor.gpu.Device) needs { ichor
 }
 
 /// Makes the pictures of clouds, fog, rain, sparks and lens blur before their first use.
-/// The sums of exact images are needed when `sums`.
-priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    let clouds = r.look.clouds > 0.0 && r.store.weather.width == 1
-    let shape = r.store.cloud_shape.width == 1 && (clouds || r.world.plume_count() > 0)
+/// Only a frame that prepares the sky makes the full-size maps.
+/// Developing an existing picture can keep the cleared placeholders.
+priv fn Renderer.make_due(mut r: Renderer, sums: bool, sky: bool) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let clouds = sky && r.look.clouds > 0.0 && r.store.weather.width == 1
+    let shape = sky && r.store.cloud_shape.width == 1 && (clouds || r.world.plume_count() > 0)
     let bytes = r.settings.width.to_u64() * r.settings.height.to_u64() * 4
     let fog = r.look.fog != 0.0 && r.store.fog_sums.size <= 4
     let overlay = (r.look.fog != 0.0 || r.world.plume_count() > 0) && (r.store.overlay.width != r.store.depth.width || r.store.overlay.height != r.store.depth.height)
@@ -1690,11 +1692,10 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } f
     if clouds {
         // Grow weather last so a failed allocation can be retried.
         grow_noise(r.dev, mut r.store.cloud_detail, 64)?
-        // A reference photo only ever draws the first map.
-        if r.store.clouds[0].width == 1 { r.store.clouds[0] = again(r.dev, r.store.clouds[0], CLOUD_MAP_SIDE, CLOUD_MAP_SIDE)? }
-        if r.store.cloud_shadow.width == 1 { r.store.cloud_shadow = again(r.dev, r.store.cloud_shadow, CLOUD_SHADOW_SIDE, CLOUD_SHADOW_SIDE)? }
-        r.store.weather = again(r.dev, r.store.weather, 512, 512)?
-        r.sky_of = .None
+        // The first cloudy frame fills every map before sampling.
+        if r.store.clouds[0].width == 1 { r.store.clouds[0] = retarget(r.dev, r.store.clouds[0], CLOUD_MAP_SIDE, CLOUD_MAP_SIDE)? }
+        if r.store.cloud_shadow.width == 1 { r.store.cloud_shadow = retarget(r.dev, r.store.cloud_shadow, CLOUD_SHADOW_SIDE, CLOUD_SHADOW_SIDE)? }
+        r.store.weather = retarget(r.dev, r.store.weather, 512, 512)?
     }
     if overlay { r.store.overlay = retarget(r.dev, r.store.overlay, r.store.depth.width, r.store.depth.height)? }
     if fog {
@@ -1787,18 +1788,12 @@ fn Renderer.run(mut r: Renderer, w: Work, label: str, groups: [Vec<Task>]) needs
 }
 
 priv fn Renderer.dispatch(r: Renderer, w: Work, pass: ichor.gpu.Pass, tasks: [Task]) needs { ichor.gpu.Gpu } {
-    let group = pass
-    if tasks.len() > 1 {
-        for t in tasks {
-            let .List { .. } = t.over else { continue }
-            group.indirect = true
-            break
-        }
-    }
+    // run starts each group after a full wait, which also covers
+    // indirect arguments even if the first task is direct.
     for t in tasks {
         let .Some(kernel) = r.kernels.made.get_view(t.name) else { continue }
         match t.over {
-            .Threads { width, height } => ichor.gpu.Gpu.dispatch(group, kernel, r.blocks, w.block, t.push, width, height)
+            .Threads { width, height } => ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, t.push, width, height)
             .List { id } => ichor.gpu.Gpu.dispatch_indirect(pass, kernel, r.blocks, w.block, t.push, r.store.lists, id.to_u64() * LIST_BYTES + 4)
         }
     }
@@ -1926,6 +1921,8 @@ test "a photo needs one cloud map and a fade adds the third on its first draw" {
         let r = Renderer.new(dev, move world, view_, Settings { width: 160, height: 96, own_denoiser: true }, "shaders")?
         r.look.clouds = 0.4
         r.look.wind = 5.0
+        r.make_due(true, false)?
+        assert r.store.clouds[0].width == 1 && r.store.weather.width == 1
         let _ = r.reference_frame()?
         let _ = r.reference_frame()?
         assert r.store.clouds[0].width == CLOUD_MAP_SIDE
@@ -1955,10 +1952,14 @@ test "calm clouds keep their shadows until the map center, sun, cover or drift c
         let _ = r.draw(0.016)?
         assert r.store.weather.width == 1 && r.store.cloud_shape.width == 1 && !r.steps.contains("cast_cloud_shadows")
         assert r.steps.contains("sky_transmittance") && r.steps.contains("sky_multiple") && r.steps.contains("sky_map")
-        r.look.clouds = 0.4
+        r.look.clouds = 0.01
         let _ = r.draw(0.016)?
+        assert r.clouds.part == 0 && r.steps.contains("draw_clouds")
+        assert !r.steps.contains("sky_map") && !r.steps.contains("sky_transmittance") && !r.steps.contains("sky_multiple")
         assert r.store.cloud_shape.width == 128 && r.store.cloud_detail.width == 64 && r.store.weather.width == 512
         assert r.steps.contains("cast_cloud_shadows") && r.steps.contains("bake_cloud_shape")
+        r.look.clouds = 0.4
+        let _ = r.draw(0.016)?
         let _ = r.draw(0.016)?
         assert !r.steps.contains("cast_cloud_shadows") && r.steps.contains("copy_clouds")
         for _ in 1..CLOUD_MAP_PARTS / 4 { let _ = r.draw(0.016)? }
@@ -2106,22 +2107,55 @@ test "thin cloth is watched in the first frame, and then in those in which it mo
     }
 }
 
+/// The three noise maps are independent of each other and of the
+/// atmosphere. Once they are ready the ground shadow can run beside
+/// the sky map. Only the latter needs the multiple scattering table.
 priv fn Renderer.draw_sky(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
-    // These tables cover every sun angle. Only haze changes the air.
-    let same_air = if r.sky_of is .Some(was) { was.haze == r.look.haze } else { false }
-    if !same_air {
-        r.step(w, "sky_transmittance", 256, 64)
-        r.step(w, "sky_multiple", 32, 32)
+    let sky = r.sky_is_old()
+    let air = if r.sky_of is .Some(was) { was.haze != r.look.haze } else { true }
+    // Smoke and fire use only the coarse noise volume.
+    let shape = !r.shape_baked && (r.look.clouds > 0.0 || r.world.plume_count() > 0)
+    if air || shape || r.first_clouds() {
+        let maps: Vec<Task> = []
+        if air { maps.push(task("sky_transmittance", 256, 64)) }
+        if shape {
+            maps.push(task("bake_cloud_shape", 128, 128 * 128))
+            r.shape_baked = true
+        }
+        if r.first_clouds() {
+            maps.push(task("bake_weather", 512, 512))
+            maps.push(task("bake_cloud_detail", 64, 64 * 64))
+            r.baked = true
+        }
+        r.run(w, "bake_sky", [move maps])
     }
-    r.step(w, "sky_map", 512, 512)
-    r.sky_of = .Some(r.look)
-    r.cloud_done = [.None, .None, .None]
-    r.cloud_started = .None
+    if air { r.step(w, "sky_multiple", 32, 32) }
+    let cast = false
+    if r.look.clouds > 0.0 {
+        let l = r.look
+        let light = if l.sun_height > DUSK { towards(l.sun_height, l.sun_heading) } else { towards(l.moon_height, l.moon_heading) }
+        let now = CloudShadow { shift: cloud_shift(shadow_center(r.camera), r.blown), light, cover: l.clouds }
+        cast = r.shadow != .Some(now)
+        if cast { r.shadow = .Some(now) }
+    }
+    if sky {
+        if cast { r.run(w, "sky_map", [[task("sky_map", 512, 512), task("cast_cloud_shadows", CLOUD_SHADOW_SIDE, CLOUD_SHADOW_SIDE)]]) }
+        else { r.step(w, "sky_map", 512, 512) }
+        r.sky_of = .Some(r.look)
+        r.sky_light = .None
+        r.cloud_done = [.None, .None, .None]
+        r.cloud_started = .None
+    } else if cast { r.step(w, "cast_cloud_shadows", CLOUD_SHADOW_SIDE, CLOUD_SHADOW_SIDE) }
 }
+
+/// First use forces a complete cloud picture, even for a change of
+/// cover too small for a relight. The clear sky can still be current.
+priv fn Renderer.first_clouds(r: Renderer) -> bool { !r.baked && r.look.clouds > 0.0 }
 
 priv fn Renderer.sky_is_old(r: Renderer) -> bool {
     let .Some(l) = r.sky_of else { return true }
-    sky_differs(l, r.look)
+    // Keep the first cloudy sky current with the glow of the city.
+    sky_differs(l, r.look) || (r.first_clouds() && (l.emission != r.look.emission || l.warmth != r.look.warmth))
 }
 
 /// How far the clouds have moved over the camera, by the wind or by its own way.
@@ -2135,7 +2169,7 @@ pub fn Renderer.wind_south(r: Renderer) -> f32 { r.blown.1.to_f32() }
 priv fn Renderer.clouds_are_old(r: Renderer) -> bool {
     let new = r.clouds.shift[r.clouds.new]
     let now = r.drift()
-    r.reset || r.relight || r.sky_of is .None || (new.0 - now.0).abs() + (new.1 - now.1).abs() > 0.5
+    r.reset || r.relight || r.sky_of is .None || r.first_clouds() || (new.0 - now.0).abs() + (new.1 - now.1).abs() > 0.5
 }
 
 /// Moves the wind on and says which picture of the clouds the next frame draws. All of it when `fresh`.
@@ -2146,8 +2180,9 @@ priv fn Renderer.aim_clouds(mut r: Renderer, seconds: f32, fresh: bool) {
     if r.clouds.part == 0 { r.clouds.shift[r.clouds.out] = r.drift() }
 }
 
-/// Draws the clouds' shadows before `prepare`, and their picture after it.
-priv fn Renderer.draw_clouds(mut r: Renderer, w: Work, fresh: bool) needs { ichor.gpu.Gpu } {
+/// Draws the next part of the clouds, alongside prepare when it
+/// leaves the light above and below them alone.
+priv fn Renderer.draw_clouds(mut r: Renderer, w: Work, fresh: bool, together: bool, mut group: Vec<Task>) needs { ichor.gpu.Gpu } {
     if r.look.clouds <= 0.0 { return }
     if r.settings.low && !fresh && r.steady >= CLOUD_MAP_PARTS && r.frame % 2 == 1 { return }
     let .Some(kernel) = r.kernels.made.get_view("draw_clouds") else { return }
@@ -2169,11 +2204,17 @@ priv fn Renderer.draw_clouds(mut r: Renderer, w: Work, fresh: bool) needs { icho
     if r.cloud_done[r.clouds.out] != .Some(picture) {
         let same = r.cloud_done[r.clouds.new] == .Some(picture)
         r.cloud_done[r.clouds.out] = .None
-        let name = if same { "copy_clouds" } else { "draw_clouds" }
-        let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, name, r.steps.len())
-        for i in 0..grids { ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [r.clouds.part + i, stride, if same { 1 } else { 0 }, 0], side, side) }
-        ichor.gpu.Gpu.end_pass(pass, r.dev)
-        r.steps.push(name.clone())
+        if together {
+            for i in 0..grids {
+                group.push(Task { name: "draw_clouds", push: [r.clouds.part + i, stride, if same { 1 } else { 0 }, 0], over: .Threads { width: side, height: side } })
+            }
+        } else {
+            let name = if same { "copy_clouds" } else { "draw_clouds" }
+            let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, name, r.steps.len())
+            for i in 0..grids { ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [r.clouds.part + i, stride, if same { 1 } else { 0 }, 0], side, side) }
+            ichor.gpu.Gpu.end_pass(pass, r.dev)
+            r.steps.push(name.clone())
+        }
     }
     r.clouds.part += parts
     if r.clouds.part >= CLOUD_MAP_PARTS {
@@ -2207,31 +2248,34 @@ priv fn light_jumps(a: Look, b: Look) -> bool {
 
 priv fn light_differs(a: Look, b: Look) -> bool { sky_differs(a, b) || a.emission != b.emission || a.warmth != b.warmth || a.clouds != b.clouds }
 
+/// Until draw_sky replaces the map, only these three inputs can
+/// change the light above or below the clouds in prepare.
+priv fn Renderer.reuse_sky_light(mut r: Renderer) -> u32 {
+    let light = (r.look.clouds, r.look.emission, r.look.warmth)
+    if r.sky_light == .Some(light) { return 1 }
+    r.sky_light = .Some(light)
+    0
+}
+
+priv fn Renderer.prepare_sample(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
+    // Developing a photo need not have rebuilt the sky after
+    // a change of sun or moon. Don't cache light from that pair.
+    let reuse = if r.sky_is_old() {
+        r.sky_light = .None
+        0u32
+    } else { r.reuse_sky_light() }
+    r.step_with(w, "prepare", [reuse, 0, 0, 0], 1, 1)
+}
+
 /// Brings the sky up to date, and the values of it that the frame reads.
 priv fn Renderer.steps_sky(mut r: Renderer, w: Work, fresh: bool) needs { ichor.gpu.Gpu } {
-    if r.sky_is_old() { r.draw_sky(w) }
-    // Smoke and fire use only the coarse noise volume.
-    if !r.shape_baked && (r.look.clouds > 0.0 || r.world.plume_count() > 0) {
-        r.step(w, "bake_cloud_shape", 128, 128 * 128)
-        r.shape_baked = true
-    }
-    if r.look.clouds > 0.0 {
-        if !r.baked {
-            r.step(w, "bake_weather", 512, 512)
-            r.step(w, "bake_cloud_detail", 64, 64 * 64)
-            r.baked = true
-        }
-        let l = r.look
-        let light = if l.sun_height > DUSK { towards(l.sun_height, l.sun_heading) } else { towards(l.moon_height, l.moon_heading) }
-        let now = CloudShadow { shift: cloud_shift(shadow_center(r.camera), r.blown), light, cover: l.clouds }
-        if r.shadow != .Some(now) {
-            r.step(w, "cast_cloud_shadows", CLOUD_SHADOW_SIDE, CLOUD_SHADOW_SIDE)
-            r.shadow = .Some(now)
-        }
-    }
-    let groups: Vec<Vec<Task>> = [[task("prepare", 1, 1), task("place_lamps", std.num.max(r.world.lamp_count, r.world.lamps_near), 1)]]
-    r.run(w, "prepare", groups)
-    r.draw_clouds(w, fresh)
+    r.draw_sky(w)
+    let reuse = r.reuse_sky_light()
+    let groups: Vec<Vec<Task>> = [[task_with("prepare", reuse, 1, 1), task("place_lamps", std.num.max(r.world.lamp_count, r.world.lamps_near), 1)]]
+    let together = reuse != 0 && !r.apart
+    if !together { r.run(w, "prepare", groups) }
+    r.draw_clouds(w, fresh, together, mut groups[0])
+    if together { r.run(w, "prepare", groups) }
 }
 
 /// Makes room for rain and finds out what it falls on, when it begins or everything is new. Returns whether that is so.
@@ -2419,7 +2463,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.stirred = if bending.lights_move { STIRRED_FOR } else if r.stirred > 0 { r.stirred - 1 } else { 0 }
     if r.stirred > 0 { r.store.need_lit_motion(r.dev)? }
     if r.averaging { r.need_kernels(["add_input"])? }
-    r.make_due(r.averaging)?
+    r.make_due(r.averaging, true)?
     let fresh = r.clouds_are_old()
     // Every other map is first read after all its parts have been
     // drawn. The third is needed only during a fade between two maps.
@@ -2937,11 +2981,11 @@ pub fn Renderer.reference_frame(mut r: Renderer) -> f64 needs { ichor.gpu.Gpu } 
         let pipeline = ichor.gpu.Gpu.new_ray_pipelines(r.dev, r.kernels.library, ["reference"], HOLE_TESTS, r.blocks, BLOCK_BYTES)?[0]
         r.kernels.made.insert("reference", pipeline)
     }
-    r.make_due(true)?
-    let fresh = r.samples == 0 || r.sky_is_old()
+    r.make_due(true, true)?
+    let fresh = r.samples == 0 || r.sky_is_old() || r.first_clouds() || (!r.shape_baked && r.world.plume_count() > 0)
     if fresh { r.aim_clouds(0.0, true) }
     let w = r.start(0.0, false)?
-    if fresh { r.steps_sky(w, true) } else { r.step(w, "prepare", 1, 1) }
+    if fresh { r.steps_sky(w, true) } else { r.prepare_sample(w) }
     if fresh { let _ = r.begin_rain(w) }
     r.step(w, "reference", r.settings.width, r.settings.height)
     let ms = r.finish(w)?
@@ -3057,7 +3101,7 @@ pub fn Renderer.end_photo(mut r: Renderer) needs { ichor.gpu.Gpu } {
 pub fn Renderer.develop(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     if r.photo_cleaner.raw != 0 { r.need_kernels(["give_photo", "take_photo"])? }
     else { r.need_kernels(["reference_resolve"])? }
-    r.make_due(true)?
+    r.make_due(true, false)?
     let reset = r.reset
     r.reset = true
     if r.paint > 0.0 { let _ = r.prepare_paint() }
@@ -3067,7 +3111,7 @@ pub fn Renderer.develop(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.g
     r.store.cleaned = r.cleaner.light
     r.replace_picture()
     // The lens and the camera go by the depth and the colors of the surfaces.
-    r.step(w, "prepare", 1, 1)
+    r.prepare_sample(w)
     let rain_begins = r.begin_rain(w)
     // Reference samples use their own rays. Trace the camera hits for
     // primary again, just as when drawing an ordinary frame.
@@ -3136,6 +3180,7 @@ pub fn Renderer.trace_points(mut r: Renderer, push: [u32], across: u32, down: u3
 pub fn Renderer.start_over(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     r.land(0)?
     write_first_state(r.store)
+    r.sky_light = .None
     let w = r.start(0.0, false)?
     r.step(w, "clear_words", CACHE_CELLS, 1)
     if r.settings.steady { r.step(w, "clear_patches", PATCHES, 1) }
@@ -3211,6 +3256,7 @@ pub fn Renderer.reload(mut r: Renderer) needs { ichor.gpu.Gpu, std.sys.Fs } fail
     r.counting.others = Kernels {}
     r.kernels = load_kernels(r.dev, r.settings, r.world.camera_omits, r.shaders, r.declaration(), r.blocks, |_| {})?
     r.sky_of = .None
+    r.sky_light = .None
     r.baked = false
     r.shape_baked = false
     r.shadow = .None
@@ -3617,7 +3663,7 @@ test "the lens rounds up when an odd side does not fit in the first bloom level"
             let set = Settings { width: size.0, height: size.1, own_denoiser: true }
             let r = Renderer.new(dev, move world, view_, set, "shaders")?
             r.look.aperture = 4.0
-            r.make_due(false)?
+            r.make_due(false, true)?
             assert r.store.bloom[0].width == 80 && r.store.bloom[0].height == 48
             assert r.store.shrunk.width == (size.0 + 1) / 2 && r.store.shrunk.height == (size.1 + 1) / 2
             for t in r.store.radii { assert t.width == r.store.shrunk.width && t.height == r.store.shrunk.height }
@@ -3849,5 +3895,63 @@ test "a camera starts anew where it was put, and not because it is fast or turns
         assert r.cut
         let _ = r.draw(0.016)?
         assert !r.cut
+    }
+}
+
+test "the light above and below the clouds lasts until the sky, cover or city light changes" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        let scene = ichor.scene.Scene.new()
+        let view_ = scene.view
+        let world = World.load(dev, move scene, 64, "shaders")?
+        let r = Renderer.new(dev, move world, view_, Settings { width: 160, height: 96, own_denoiser: true }, "shaders")?
+        r.look.clouds = 0.0
+        assert r.reuse_sky_light() == 0
+        assert r.reuse_sky_light() == 1
+        r.look.clouds = 0.8
+        assert r.reuse_sky_light() == 0
+        r.look.emission += 0.01
+        assert r.reuse_sky_light() == 0
+        r.look.warmth += 0.01
+        assert r.reuse_sky_light() == 0
+        assert r.reuse_sky_light() == 1
+        let w = r.start(0.0, false)?
+        r.draw_sky(w)
+        assert r.reuse_sky_light() == 0
+        r.look.sun_height += 0.01
+        r.prepare_sample(w)
+        assert r.sky_light is .None
+        r.draw_sky(w)
+        assert r.reuse_sky_light() == 0
+        let _ = r.finish(w)?
+        r.start_over()?
+        assert r.reuse_sky_light() == 0
+    }
+}
+
+test "clouds can draw alongside prepare only when their light is ready" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        let scene = ichor.scene.Scene.new()
+        let view_ = scene.view
+        let world = World.load(dev, move scene, 64, "shaders")?
+        let r = Renderer.new(dev, move world, view_, Settings { width: 160, height: 96, own_denoiser: true }, "shaders")?
+        r.look.clouds = 0.55
+        r.look.wind = 8.0
+        let _ = r.draw(0.016)?
+        assert r.steps.contains("draw_clouds")
+        assert r.steps.contains("bake_sky") && r.steps.contains("sky_map")
+        assert !r.steps.contains("cast_cloud_shadows")
+        let _ = r.draw(0.016)?
+        assert r.steps.contains("cast_cloud_shadows") && !r.steps.contains("bake_sky")
+        assert r.clouds.part != 0 && r.steps.contains("prepare") && !r.steps.contains("draw_clouds")
+        r.look.warmth += 0.01
+        let _ = r.draw(0.016)?
+        assert r.steps.contains("draw_clouds")
+        r.look.sun_height += 0.002
+        let _ = r.draw(0.016)?
+        assert r.steps.contains("sky_map") && r.steps.contains("draw_clouds")
     }
 }
