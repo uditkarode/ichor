@@ -95,7 +95,7 @@ const OWN_CLIPS: str = "assets/clips"
 /// What the commands about games take.
 const GAME_OPTIONS: [str; 11] = ["game", "place", "test", "seed", "engine", "runs", "seconds", "timeout", "replay", "mark", "out"]
 /// The commands about games.
-const GAME_COMMANDS: [str; 10] = ["new", "add", "brief", "help", "find", "plan", "try", "bots", "run", "done"]
+const GAME_COMMANDS: [str; 11] = ["new", "add", "check", "brief", "help", "find", "plan", "try", "bots", "run", "done"]
 
 priv fn is_option(a: str) -> bool { GAME_OPTIONS.any(|o| a.starts_with("$o=")) }
 
@@ -107,6 +107,7 @@ priv fn whole(x: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { st
 /// Runs a command about a game and returns its answer.
 fn about_game(command: str, args: [str]) -> str needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError, ichor.motion.MotionError } {
     if command == "find" { return look_for(args)? }
+    if command == "check" { return check_file(args)? }
     if command == "add" { return add_to_game(option(args, "engine") ?? ".", args)? }
     let rest = rest_of(args)
     if rest != "" && (command == "try" || command == "bots" || command == "brief") { fail Refused { why: "\"$rest\" is no option here. There are ${std.text.join([o.clone() for o in GAME_OPTIONS], ", ")}, each with a = behind it", example: "ichor $command game=games/cafe_night" } }
