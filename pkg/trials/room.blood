@@ -37,6 +37,6 @@ pub fn Room.frame(mut r: Room) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuErro
 pub fn Room.run(mut r: Room, seconds: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } { for _ in 0..(seconds * r.pace).round().to_u64() { r.frame()? } }
 
 /// Where the points of a sheet are now, in the order of `Sheet.points`.
-pub fn Room.points(r: Room, sheet: u32) -> Vec<math.Vec3> needs { ichor.gpu.Gpu } { r.sheets.newest_points(sheet) }
+pub fn Room.points(r: Room, sheet: u32) -> Vec<math.Vec3> needs { ichor.gpu.Gpu } { if r.time == 0.0 { r.cloth.sheets[sheet.to_u64()].points.clone() } else { r.sheets.newest_points(sheet) } }
 
 pub fn Room.close(r: Room) needs { ichor.gpu.Gpu } { r.sheets.free(r.dev) }

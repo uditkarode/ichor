@@ -11,10 +11,16 @@ struct Anchor { packed_float3 at; uint x, y, z; };
 
 // A point of cloth or of a solid mesh. `light` is one over its mass, or 0 where nothing moves it. Lists have where they begin in 24 bits and how long they are in
 // the upper 8, and those of `bends` come in groups of eight. `owner` is the number of its sheet or solid, and `rank` that of its piece, or SHEET_MIXED between pieces of
-// different ones. `more` is about its rings after the first one. `loss` is the force against the speed of a stretch over that against the stretch, `squeezed` what is
-// left of the stiffness when cloth is squeezed, `air` how hard the air pushes, and `slope` and `hard` the steps in which SheetStiff counts. Of the stiffness there
-// the share `gives` is lost to a stretch that lasts, `eases` times a second.
-struct SheetPoint { float light; uint bends, creases; uint owner, rank; float thick, grips, slides; uint more; float loss, squeezed, air, slope, hard, gives, eases; };
+// different ones. `more` is about its rings after the first one. `loss` is the force against the speed of a stretch over that against the stretch, and `air` how hard the air
+// pushes. `slope`, `hard`, `hard_both` and `hard_shear` are the steps in which SheetStiff counts, and `yields_weft` and `yields_warp` those of the push at which it gives way. Of the
+// stiffness there the share `gives` is lost to a stretch that lasts, `eases` times a second.
+struct SheetPoint {
+    float light;
+    uint bends, creases, owner, rank;
+    float thick, grips, slides;
+    uint more;
+    float loss, air, slope, hard, hard_both, hard_shear, yields_weft, yields_warp, gives, eases;
+};
 #define SHEET_MIXED 0xffffu
 #define NO_POINT 0xffffffffu
 
@@ -24,7 +30,8 @@ struct SheetRing { uint to[8]; };
 #define RING_JOINED 0x80000000u
 #define RING_POINT 0x7fffffffu
 // The triangle between a neighbour in a ring and the next one: how the shares of these two change over the bolt, across the warp and along it, and its stiffness
-// times its area along the weft and the warp, and for `both` and shear. Each has two numbers of 16 bits.
+// times its area along the weft and the warp. Each has two numbers of 16 bits. `aslant` has that for `both` in 10 bits, for shear in 12, and in 10 how hard the triangle can push
+// back when it is squeezed.
 struct SheetStiff { uint b, c, along, aslant; };
 // What a point that is in a fold with another one feels of where that is and how it moves.
 struct SheetBend { uint to; float stiff, loss; };
@@ -37,7 +44,7 @@ struct SheetState { uint x, y, z; float light; packed_float3 v; float shared; };
 // What the small steps of a turn have to know of a point: what it hears of its rings, the solids near it, and whether it is held or asleep. `meets` has how many
 // SheetMeets it keeps, then the skins of solids among them, and then how many of other points it is part of, in 8, 8 and 16 bits. `lasting` is the force that stays as it is for the
 // turn, of the air and of stretch that lasts.
-struct SheetTurn { float light, loss, squeezed, slope, hard; uint more, shapes, about, bends, meets; packed_float3 lasting; };
+struct SheetTurn { float light, loss, slope, hard, hard_both, hard_shear, yields_weft, yields_warp; uint more, shapes, about, bends, meets; packed_float3 lasting; };
 #define TURN_HELD 1u
 #define TURN_STILL 2u
 #define TURN_FOLLOWS 4u
@@ -61,7 +68,7 @@ struct SheetPair { uint what, a, b, c; float push; packed_float3 drag; };
 #define PAIR_BEHIND 4u
 // Two edges that have gone past each other at an end: whichever side they are on when they meet again is right.
 #define PAIR_LOOSE 8u
-#define PAIRS_MOST 8u
+#define PAIRS_MOST 12u
 #define CROSSES_MOST 2u
 
 // A pair as the small steps of a turn see it. `i` is the point that keeps it. The shares of the other corners add up with that of `i` to 0 between two pieces of cloth, and to
@@ -69,7 +76,30 @@ struct SheetPair { uint what, a, b, c; float push; packed_float3 drag; };
 // start of the turn, where it moves with `v`, and `solid` is one more than its number. `about` is `SheetPair.what`.
 struct SheetMeet { uint i, a, b, c; packed_float3 shares; float thick; packed_float3 n; float grip; packed_float3 drag; float push; uint x, y, z; uint solid; packed_float3 v; uint what; };
 // How many pairs of others a point hears of.
-#define HEARS_MOST 24u
+#define HEARS_MOST 32u
+
+// When the next search is due, which the card decides by itself before each turn. A wide search looks through the grid for what could come near a point soon, and is seldom. A
+// narrow one finds the pairs among that, and is often. `off` is how far a point is from where its speed would have taken it since the last narrow search, `strays` the same since
+// the last wide one, and `slips` how far things that nearly touch slipped along each other in the last turn, all three the most of all points in micrometers. `slid` adds up the slips.
+// The newest pairs are in the half `known`. `finds` and `looks` count the searches of this frame, `crowd` is the most that one point had near it, `passed` how many turns lie
+// between the last two narrow searches, and `look` whether the coming one is wide. `found` and `looked` are the turns of the last searches, `since` and `gone` the shares of the
+// frame then. `widest` has the largest size of a point for each size of cells, in hundredths of a millimeter. The rest is how many groups of threads each part takes.
+// Cells are 1/64 m wide for the smallest points and twice as wide for each next size.
+#define SHEET_SIZES 4u
+struct SheetPlan {
+    uint off, strays, slips, slid, known, finds, looks, crowd, passed, look, found, looked;
+    float since, gone;
+    uint widest[SHEET_SIZES];
+    uint clear[3], sort[3], gather[3], each[3];
+};
+// The most that a point keeps in mind between two wide searches.
+#define NEARS_MOST 64u
+// How fast things go in a cube of 1/16 m, the fastest each way along each axis, in tenths of a millimeter a second above -FLOW_LEAST. 0 where nothing is.
+struct SheetFlow { uint up_x, up_y, up_z, down_x, down_y, down_z; };
+#define FLOW_LEAST 200.0f
+#define FLOWS 8192u
+// Where a point was and how fast at the last wide search.
+struct SheetBase { uint x, y, z; packed_float3 v; };
 
 // A point in the grid, and the next one in the same cell in its lower 24 bits. The upper ones have how far from the point those parts of its triangles reach that are
 // nearer to it than to their other corners, in quarters of a millimeter.
@@ -122,7 +152,9 @@ struct SolidPoint { packed_float3 now, before; };
 
 // What cloth does to a solid, added up over a frame in steps of `1 / SUM_UNITS` newton seconds, and that times meters about its place.
 struct SolidSum { uint x, y, z, turn_x, turn_y, turn_z; };
-#define SUM_UNITS 1048576.0f
+#define SUM_UNITS 67108864.0f
+// What a point did to a solid in this frame, or in the last one before it fell asleep: one more than the number of the solid, or 0, and newton seconds.
+struct SheetLean { uint solid; packed_float3 push; };
 // How far a sheet reaches from its anchor, each number as large as it gets, and how fast its fastest point is, in millimeters and millimeters a second.
 struct SheetReach { uint high_x, high_y, high_z, low_x, low_y, low_z, fast, spare; };
 #define REACH_MIDDLE 65536.0f

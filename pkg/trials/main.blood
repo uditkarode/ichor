@@ -43,7 +43,7 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.F
     defer r.close()
     r.pace = g.num("pace", 60.0)
     let timed = g.num("parts", 0.0) > 0.0
-    r.sheets.time_parts(timed)
+    r.sheets.time_parts(times_asked(g))
     let parts: Vec<(str, f64)> = []
     r.wind = math.Vec3.new(g.num("wind", 0.0), 0.0, 0.0)
     let film: Vec<u32> = []
@@ -76,7 +76,7 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.F
             let through_ = if g.num("cuts", 1.0) > 0.0 { r.crossings() } else { 0 }
             worst = std.num.max(worst, through_)
             let (push, _) = if r.cloth.solids.len() > 0 { r.sheets.push_on(0) } else { (math.Vec3.ZERO, math.Vec3.ZERO) }
-            std.sys.Stdio.write_out("${f + 1} y ${low.y} ${high.y} fast $fast energy $energy stretch $most $mean cuts $through_ push ${push.y} awake ${r.sheets.awake(0)} bad $bad ms ${r.spent[f]}\n")?
+            std.sys.Stdio.write_out("${f + 1} y ${low.y} ${high.y} fast $fast energy $energy stretch $most $mean cuts $through_ push ${push.y} awake ${r.sheets.awake(0)} told ${r.sheets.speed(0)} bad $bad finds ${r.sheets.searches.finds} looks ${r.sheets.searches.looks} crowd ${r.sheets.searches.crowd} ms ${r.spent[f]}\n")?
         }
         last = move now
     }

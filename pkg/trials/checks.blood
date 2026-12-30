@@ -243,8 +243,9 @@ priv fn nearest_layer(s: ichor.cloth.Sheet, points: [math.Vec3]) -> f32 {
 
 /// Cloth never goes through cloth, in any frame, and comes to rest with its layers as far apart as they are kept.
 priv fn Checks.crosses(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
-    let rooms: [(str, [str], f32); 5] = [
+    let rooms: [(str, [str], f32); 6] = [
         ("fold", ["wide=0.3", "long=1"], 1.5), ("heap", ["wide=1", "long=1"], 5.0), ("jerk", ["wide=0.6", "long=0.6"], 3.0), ("under", ["wide=0.4", "long=0.5"], 2.0), ("corner", ["wide=0.8", "long=0.8"], 2.0)
+        ("pressed", ["long=1"], 5.0)
     ]
     for (name, args, seconds) in rooms {
         if c.only != "crosses" && c.only != "" && !"crosses $name".contains(c.only) { continue }

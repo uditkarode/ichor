@@ -130,7 +130,7 @@ fn walk(dev: ichor.gpu.Device, g: Given) -> u8 needs { ichor.gpu.Gpu, std.sys.St
     let r = Room.new(dev, worn_in(f), g.word("shaders", "shaders"), pace_of(g))?
     defer r.close()
     let timed = g.num("parts", 0.0) > 0.0
-    r.sheets.time_parts(timed)
+    r.sheets.time_parts(times_asked(g))
     let parts: Vec<(str, f64)> = []
     let out: Vec<u32> = []
     let frames = std.num.min((g.num("seconds", 1.0) * r.pace).round().to_u64(), f.shots.len() - 1)
@@ -173,14 +173,20 @@ fn add_parts(mut sum: Vec<(str, f64)>, now: [(str, f64)]) {
     }
 }
 
-/// How long the card worked for a frame: on average, for the middle one, and at most, and how that splits into parts.
+/// `parts=1` times the parts of a step, and `parts=2` each shader of the search too.
+fn times_asked(g: Given) -> ichor.render.SheetTimes {
+    let n = g.num("parts", 0.0)
+    if n > 1.0 { .Shaders } else if n > 0.0 { .Parts } else { .No }
+}
+
+/// How long the card worked for a frame: on average, for all but the slowest 5 of 100, and at most, and how that splits into parts on average.
 fn times_of(spent: [f64], parts: [(str, f64)]) -> str {
     let sorted = [v for v in spent]
     sorted.sort_by { a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }
     let sum: f64 = 0.0
     for v in sorted { sum += v }
     let count = std.num.max(sorted.len(), 1).to_f64()
-    let out = "the card worked ${sum / count} ms for a frame, ${sorted[sorted.len() / 2]} for the middle one and ${sorted[sorted.len() - 1]} at most\n"
+    let out = "the card worked ${sum / count} ms for a frame, up to ${sorted[sorted.len() * 95 / 100]} for 95 of 100, and ${sorted[sorted.len() - 1]} at most\n"
     for (name, ms) in parts { out.push("  $name ${ms / count} ms\n") }
     out
 }

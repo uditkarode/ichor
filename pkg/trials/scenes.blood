@@ -131,6 +131,17 @@ fn scene(name: str, g: Given) -> Option<ichor.cloth.Cloth> {
                 cloth.solids.push(ichor.cloth.Solid { shape: .Mesh { mesh: 0 }, place: start, rough })
             } else { cloth.solids.push(ichor.cloth.Solid { shape: .Capsule { radius: g.num("thin", 0.045), half: 0.3 }, place: start, rough }) }
         }
+        // A sleeve of two pieces, the upper one outside in the order of a garment, that lies on the ground until a ball presses it flat.
+        "pressed" => {
+            s = sleeve(g.num("radius", 0.05), long * 0.3, spacing, 0)
+            for i in 0..s.triangles.len() {
+                let t = s.triangles[i].points
+                if s.points[t[0].to_u64()].z + s.points[t[1].to_u64()].z + s.points[t[2].to_u64()].z > 0.0 { s.triangles[i].rank = 1 }
+            }
+            s.moved(leant(-std.f32.PI / 2.0, 0.0, 0.055, 0.0))
+            cloth.solids.push(ichor.cloth.Solid { shape: .Ball { radius: 0.1 }, place: put(0.0, 1.6, 0.0), rough })
+            cloth.solids.push(ichor.cloth.Solid { shape: .Ground, rough })
+        }
         // A sheet that falls onto the tip of a hook and is pulled over it.
         "hook" => {
             s.moved(put(0.0, 0.65, 0.02))
@@ -192,9 +203,9 @@ fn act(mut r: Room, name: str, g: Given, mut held: Vec<u32>) needs { ichor.gpu.G
         let deep = far_ * (0.5 - 0.5 * (std.f32.max(time - 0.5, 0.0) * 2.0 * fast / far_).cos())
         r.sheets.move_solid(0, put(0.02 * (time * 7.0).sin(), g.num("long", 1.0) * 0.25 + 0.45 - deep, 0.0))
     }
-    if name == "heap" {
-        // Down onto the heap until so much is left below it, and up again.
-        let high = 0.1 + g.num("left", 0.03)
+    if name == "heap" || name == "pressed" {
+        // Down onto the cloth until so much is left below it, and up again.
+        let high = 0.1 + g.num("left", if name == "heap" { 0.03 } else { 0.003 })
         r.sheets.move_solid(0, put(0.0, std.f32.max(high, high + 0.5 - 0.5 * std.f32.max(time - 1.5, 0.0)) + 0.5 * std.f32.max(time - 3.5, 0.0), 0.0))
     }
     if name == "squashed" {
