@@ -475,7 +475,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let o: Order = load(pass.raw)
         let s: State = load(o.state)
         let d = s.desk()
-        s.prepare_dispatch(mut d, pass.raw, o, pipeline.raw, frame, frame_at, push, width, height, false)
+        s.prepare_dispatch(mut d, pass.raw, o, pipeline.raw, frame, frame_at, push, width, height, pass.indirect)
         let (w, h) = workgroups(pipeline.row_width, width, height)
         let _ = Call.c4(s.calls.dispatch, o.commands, w.to_u64(), h.to_u64(), 1)
     }

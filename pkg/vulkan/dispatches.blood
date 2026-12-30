@@ -83,3 +83,15 @@ test "indirect arguments wait once, even after a direct dispatch in the same gro
     assert dispatch_access(STAGE_INDIRECT) == INDIRECT_READ
     assert chain.next(true) == (0u64, 0u64)
 }
+
+test "a mixed group can wait for its arguments with the first dispatch" {
+    let chain = Dispatches {}
+    let pass = ichor.gpu.Pass { raw: 0, indirect: true }
+    let both = STAGE_COMPUTE | STAGE_INDIRECT
+    assert chain.next(false) == (0u64, 0u64)
+    chain.separate()
+    assert chain.next(pass.indirect) == (STAGE_COMPUTE, both)
+    assert chain.next(true) == (0u64, 0u64)
+    chain.separate()
+    assert chain.next(false) == (both, STAGE_COMPUTE)
+}
