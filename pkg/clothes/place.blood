@@ -238,10 +238,9 @@ fn Made.placed(m: Made, g: Garment, l: Layout, s: Stand, field: Field) -> Vec<ma
                 flat = w.place(g.patches[i - g.panels.len()].piece, flat)
             }
             let q = p.lies(flat)
-            let high = q.y + l.high[on]
-            let long = l.rings.whole(limb, high)
+            let (high, turn, long) = l.place(on, limb, q)
             let gap = GAP + LAYER * ranks[i].to_f32() + g.over_itself(i.to_u32(), m.cuts[i].flat[k])
-            let (place, way) = if collar is .Some(c) { c.place(q, gap) } else { s.place(limb, raised(limb, high, s, hems), l.turn[on] + (q.x - l.line[on]) / long, long, gap) }
+            let (place, way) = if collar is .Some(c) { c.place(q, gap) } else { s.place(limb, raised(limb, high, s, hems), turn, long, gap) }
             sum[at] = sum[at].add(place)
             out[at] = out[at].add(way)
             count[at] += 1.0
@@ -290,6 +289,39 @@ priv fn rods(sheet: ichor.cloth.Sheet, stiff: f32) -> Vec<Rod> {
         let flat = c.1 * c.1 + d.1 * d.1 + 2.0 * c.1 * d.1 * std.f32.cos(f.angle)
         out.push(Rod { a: f.c, b: f.d, long: std.f32.sqrt(along * along + std.f32.max(flat, 0.0)), share: if f.angle == 0.0 { stiff } else { 0.2 }, side: pair_key(std.num.min(f.a, f.b), std.num.max(f.a, f.b)) })
     }
+    out
+}
+
+/// The two places of a button, or beside each other on a zip. They are at most `far` apart when it is `shut`, and else at least, in meters.
+@derive(Copy) struct Pair { a: ichor.cloth.Spot, b: ichor.cloth.Spot, far: f32, shut: bool }
+
+/// The places that fastenings of a garment hold together, or that hang as far apart as the opening between them is wide. The button of a pocket has none.
+fn Made.held_pairs(m: Made, g: Garment, l: Layout, s: Stand) -> Vec<Pair> {
+    // The limb that a place is on, how high and at which turn it is there, and how long the way around is.
+    let there: fn(Made, Garment, Layout, ichor.cloth.Spot) -> (Limb, f32, f32, f32) = { m, g, l, spot =>
+        let i = m.cuts.find_index(|c| spot.triangle >= c.first && (spot.triangle - c.first).to_u64() < c.corners.len()) ?? 0
+        let c = [m.cuts[i].flat[k.to_u64()] for k in m.cuts[i].corners[(spot.triangle - m.cuts[i].first).to_u64()]]
+        let flat = c[0].scale(1.0 - spot.second - spot.third).add(c[1].scale(spot.second)).add(c[2].scale(spot.third))
+        // Where a patch is sewn on, the piece below says where it is.
+        let (on, at) = if i < g.panels.len() { (i, flat) } else { let p = g.patches[i - g.panels.len()]; (p.sewn[0].on.to_u64(), p.sewn[0].place(p.piece, flat)) }
+        let limb = g.panels[on].limb()
+        let (high, turn, long) = l.place(on, limb, g.panels[on].lies(at))
+        (limb, high, turn, long)
+    }
+    let wide: fn(Layout, Stand, (Limb, f32, f32, f32), (Limb, f32, f32, f32)) -> f32 = { l, s, a, b =>
+        if (a.2 - b.2).abs() < 0.5 { return 0.0 }
+        let (limb, high, _, long) = a
+        let (apart, opposite) = l.open_at(limb, high)
+        // Straight from one side to the other, since the way around the body is longer.
+        let side: fn(Stand, Limb, f32, f32, f32) -> math.Vec3 = { s, limb, high, turn, long => s.place(limb, high, turn, long, GAP).0 }
+        side(s, limb, high, opposite + 0.5 - apart / long * 0.5, long).distance(side(s, limb, high, opposite + 0.5 + apart / long * 0.5, long))
+    }
+    let out: Vec<Pair> = []
+    for f in m.sheet.fastenings { if f.other is .None { for k in 0..f.pairs.len() {
+        let (a, b) = f.pairs[k]
+        let shut = k < closed_of(f.pairs.len(), f.closed)
+        out.push(Pair { a, b, far: if shut { f.gap } else { wide(l, s, there(m, g, l, a), there(m, g, l, b)) }, shut })
+    } } }
     out
 }
 
@@ -473,14 +505,11 @@ priv fn Field.lift(f: Field, sheet: ichor.cloth.Sheet, mut points: Vec<math.Vec3
 /// Draws a sheet together from where its points are, outside of the skin. What is `held` stays as high as it is, and
 /// each point as far from the skin as `off_skin` says. `sided` are points around one leg, each with the way from the middle to it. `cuts` are the pieces of the
 /// sheet, and `layers` keeps them apart.
-fn draw_on(sheet: ichor.cloth.Sheet, cuts: [Cut], move layers: Layers, steps: Steps, move points: Vec<math.Vec3>, covers: [Cover], held: [u32], sided: [(u32, f32)], off_skin: [f32], field: Field, skin: Hide, s: Stand, tucked: Option<TakenIn>) -> Put {
+fn draw_on(sheet: ichor.cloth.Sheet, cuts: [Cut], move layers: Layers, steps: Steps, move points: Vec<math.Vec3>, covers: [Cover], held: [u32], sided: [(u32, f32)], off_skin: [f32], field: Field, skin: Hide, s: Stand, tucked: Option<TakenIn>, closed: [Pair]) -> Put {
     let rods = rods(sheet, steps.stiff)
     let sides = rods.fold(0u64) { n, r => if r.side == pair_key(std.num.min(r.a, r.b), std.num.max(r.a, r.b)) { n + 1 } else { n } }
     let cut = rods.clone()
     let before = points.clone()
-    // Buttons and zips that are closed, and how far apart their two places are then.
-    let closed: Vec<(ichor.cloth.Spot, ichor.cloth.Spot, f32)> = []
-    for f in sheet.fastenings { if f.other is .None { for k in 0..closed_of(f.pairs.len(), f.closed) { closed.push((f.pairs[k].0, f.pairs[k].1, f.gap)) } } }
     let levels = [(i.to_u64(), points[i.to_u64()].y) for i in held]
     let (low, high) = field.box()
     for p in points { low = low.min(p); high = high.max(p) }
@@ -537,12 +566,12 @@ fn draw_on(sheet: ichor.cloth.Sheet, cuts: [Cut], move layers: Layers, steps: St
             }
             layers.push(mut points, mut before)
             for f in closed {
-                let (p, q) = (spot_at(sheet, points, f.0), spot_at(sheet, points, f.1))
+                let (p, q) = (spot_at(sheet, points, f.a), spot_at(sheet, points, f.b))
                 let way = q.sub(p)
                 let long = way.length()
-                if long <= f.2 { continue }
-                let by = way.scale((long - f.2) / long * 0.25)
-                for (s, own) in [(f.0, by), (f.1, by.scale(-1.0))] {
+                if (long > f.far) != f.shut || long < 1.0e-6 { continue }
+                let by = way.scale((long - f.far) / long * 0.25)
+                for (s, own) in [(f.a, by), (f.b, by.scale(-1.0))] {
                     let shares: [f32; 3] = [1.0 - s.second - s.third, s.second, s.third]
                     let all = shares[0] * shares[0] + shares[1] * shares[1] + shares[2] * shares[2]
                     for k in 0..3u64 { let p = sheet.triangles[s.triangle.to_u64()].points[k].to_u64(); points[p] = points[p].add(own.scale(shares[k] / all)) }
@@ -698,6 +727,8 @@ priv fn Garment.over(g: Garment, l: Layout, i: u32, o: u32, at: math.Vec2) -> ma
     let q = a.lies(at)
     let high = q.y + l.high[i.to_u64()]
     let turn = l.turn[i.to_u64()] - l.turn[o.to_u64()]
-    let x = q.x - l.line[i.to_u64()] + (turn - std.f32.round(turn)) * l.rings.whole(b.limb(), high) + l.line[o.to_u64()]
+    // Where they are on two sides of an opening, that is between them.
+    let between = std.f32.round(turn) * l.open_at(b.limb(), high).0
+    let x = q.x - l.line[i.to_u64()] + (turn - std.f32.round(turn)) * l.rings.whole(b.limb(), high) - between + l.line[o.to_u64()]
     b.lying_at(math.Vec2.new(x, high - l.high[o.to_u64()]))
 }

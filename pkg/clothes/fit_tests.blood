@@ -547,6 +547,28 @@ test "a zip that is open in part holds its closed part together, and the rest op
     }
 }
 
+test "a zip that starts open hangs open on every body, and the piece behind it stays on its own side" {
+    provide { std.sys.Host } {
+        let g = zipped_skirt(false)?
+        g.fastenings[0].closed = 0.0
+        for (tall, wide) in [(1.72f32, 1.0f32), (1.75, 1.25), (1.6, 0.88)] {
+            let b = plain_body(tall, wide)
+            let own = g.graded(b.measures())?
+            let faults: Vec<Fault> = []
+            let l = own.layout(b.measures(), "the body", mut faults)
+            assert faults.len() == 0
+            // The piece behind goes on from the front, however far that is from the back.
+            let (front, back, behind) = (l.place(0, own.panels[0].limb(), own.panels[0].lies(own.panels[0].along(2, [0.5])[0])), l.place(1, own.panels[1].limb(), own.panels[1].lies(own.panels[1].along(4, [0.5])[0])), l.turn[2])
+            assert near_turn(front.1, back.1).abs() * front.2 > 0.02 && (behind - l.turn[0]).abs() < (behind - l.turn[1]).abs()
+            let d = match try b.drape([(g.clone(), false)], SIZE, .None) { .Ok(d) => d, .Err(f) => { std.test.fail_msg("on $tall $wide: ${f.at}: ${f.why}"); continue } }
+            let sheet = d.sheets[0].clone()
+            let far = [spot_at(sheet, sheet.points, p.0).distance(spot_at(sheet, sheet.points, p.1)) for p in sheet.fastenings[0].pairs]
+            let widest = far.fold(0.0f32) { s, x => std.f32.max(s, x) }
+            if widest < 0.03 || widest > 0.15 || d.lies[0].strain > 0.03 { std.test.fail_msg("on $tall $wide the two sides are $far m apart, strain ${d.lies[0].strain}") }
+        }
+    }
+}
+
 test "one more garment leaves what lies beneath it as it is" {
     provide { std.sys.Host } {
         let b = plain_body(1.75, 1.0)

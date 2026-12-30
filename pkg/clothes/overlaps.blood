@@ -20,9 +20,8 @@ fn Garment.collar(g: Garment, piece: u32, l: Layout, s: Stand) -> Option<Collar>
             let on = g.panels[other.to_u64()].clone()
             if on.limb() != Limb.Trunk { break }
             let q = on.seen(on.along(edge, [there])[0])
-            let high = q.y + l.high[other.to_u64()]
-            let long = l.rings.whole(on.limb(), high)
-            let at = s.place(on.limb(), high, l.turn[other.to_u64()] + (q.x - l.line[other.to_u64()]) / long, long, GAP).0
+            let (high, turn, long) = l.place(other.to_u64(), on.limb(), q)
+            let at = s.place(on.limb(), high, turn, long, GAP).0
             c.seam.push(Foot { on: p.seen(p.along(e, [share])[0]), at, out: math.Vec3.new(at.x - neck.x, 0.0, at.z - neck.z).normalize_or_zero() })
         }
     }
@@ -87,6 +86,18 @@ fn Made.lay_collars(mut m: Made, g: Garment, l: Layout, s: Stand, field: Field) 
 fn Made.closings(m: Made, g: Garment) -> Vec<Cover> {
     let out: Vec<Cover> = []
     let known: Vec<(u32, u32)> = []
+    // Between the same two pieces, whatever is nearest to a place says whether these are closed there.
+    let holds: fn(Garment, u32, u32, math.Vec2) -> bool = { g, low, high, at =>
+        let (near, closed) = (std.f32.MAX, false)
+        for f in g.fastenings {
+            let .Spot { piece: a, .. } = f.at else { continue }
+            let .Some(.Spot { piece: b, at: hole }) = f.to else { continue }
+            if a != low || b != high || at.distance(hole) >= near { continue }
+            near = at.distance(hole)
+            closed = f.closed > 0.0
+        }
+        closed
+    }
     for f in g.fastenings {
         if f.closed == 0.0 { continue }
         let .Spot { piece: low, at: p } = f.at else { continue }
@@ -97,6 +108,7 @@ fn Made.closings(m: Made, g: Garment) -> Vec<Cover> {
         let shift = a.lies(p).sub(b.lies(q))
         let up = if low == high { 1.0 } else { g.layers_up(low, high) }
         for k in 0..m.cuts[high.to_u64()].flat.len() {
+            if !holds(g, low, high, m.cuts[high.to_u64()].flat[k]) { continue }
             let point = m.cuts[high.to_u64()].points[k]
             let there = a.lying_at(b.lies(m.cuts[high.to_u64()].flat[k]).add(shift))
             let .Some(s) = m.cuts[low.to_u64()].spot(there) else { continue }

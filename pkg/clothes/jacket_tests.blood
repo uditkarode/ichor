@@ -44,6 +44,48 @@ test "the buttons of a closed jacket are in their holes" {
     }
 }
 
+/// How far apart the two places of each fastening are.
+priv fn Drape.apart(d: Drape) -> Map<str, f32> {
+    let out: Map<str, f32> = Map.new()
+    for f in d.sheets[0].fastenings { for (p, q) in f.pairs { out.insert(f.name.clone(), spot_at(d.sheets[0], d.sheets[0].points, p).distance(spot_at(d.sheets[0], d.sheets[0].points, q))) } }
+    out
+}
+
+test "the fronts of a jacket begin where their buttons meet" {
+    provide { std.sys.Host } {
+        let m = plain_body(1.8, 1.0).measures()
+        let g = load_garment(JACKET)?.graded(m)?
+        let faults: Vec<Fault> = []
+        let l = g.layout(m, "the body", mut faults)
+        for name in ["neck", "chest", "front_1", "front_2", "front_3", "waist"] {
+            let .Some(f) = g.fastenings.find(|f| f.name == name) else { std.test.fail_msg("nothing is called $name"); continue }
+            let .Spot { piece: a, at: p } = f.at else { continue }
+            let .Some(.Spot { piece: b, at: q }) = f.to else { continue }
+            let there: fn(Garment, Layout, u64, math.Vec2) -> (f32, f32, f32) = { g, l, i, at => l.place(i, g.panels[i].limb(), g.panels[i].lies(at)) }
+            let ((_, button, long), (_, hole, _)) = (there(g, l, a.to_u64(), p), there(g, l, b.to_u64(), q))
+            let far = near_turn(button, hole).abs() * long
+            if far > 0.012 { std.test.fail_msg("the button and the hole of $name begin ${far * 1000.0} mm apart") }
+        }
+    }
+}
+
+test "a jacket that starts open hangs apart, and one that is closed in part holds together there" {
+    provide { std.sys.Host } {
+        for (tall, wide) in [(1.8f32, 1.0f32), (1.75, 1.2)] { for much in [0u64, 3] {
+            let closed: Vec<str> = ["neck", "chest", "front_1"][..much].to_vec()
+            let g = load_garment(JACKET)?
+            for i in 0..g.fastenings.len() { g.fastenings[i].closed = if closed.any(|n| n == g.fastenings[i].name) { 1.0 } else { 0.0 } }
+            let d = match try plain_body(tall, wide).drape([(g, false)], 0.024, .None) { .Ok(d) => d, .Err(f) => { std.test.fail_msg("on $tall $wide: ${f.at}: ${f.why}"); continue } }
+            let apart = d.apart()
+            for name in closed { if (apart.lookup(name) ?? 0.0) > 0.006 { std.test.fail_msg("on $tall $wide $name is closed, and ${apart.lookup(name) ?? 0.0} m apart") } }
+            // The ends of the waistband and of a cuff reach beyond their buttons, 4 and 3 cm together, and lie apart as well.
+            for (name, least) in [("waist", 0.05f32), ("front_3", 0.05), ("cuff_left", 0.035), ("cuff_right", 0.035)] { if (apart.lookup(name) ?? 0.0) < least { std.test.fail_msg("on $tall $wide with $closed closed, $name is ${apart.lookup(name) ?? 0.0} m apart") } }
+            // The flap of a pocket lies on it, whether it is buttoned or not.
+            for name in ["pocket_left", "pocket_right"] { if (apart.lookup(name) ?? 1.0) > 0.02 { std.test.fail_msg("on $tall $wide with $closed closed, $name is ${apart.lookup(name) ?? 1.0} m apart") } }
+        } }
+    }
+}
+
 test "each level of the jacket keeps to its number of triangles" {
     provide { std.sys.Host } {
         provide { std.tasks.PoolTasks } {

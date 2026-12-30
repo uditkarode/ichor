@@ -77,7 +77,7 @@ pub fn add(d: Drape, s: ichor.scene.Skeleton, solid: ichor.scene.RigSolid, garme
 }
 
 /// Raise this whenever the same files give another drape.
-priv const VERSION: u32 = 11
+priv const VERSION: u32 = 12
 
 /// The name of the file that has the drape of an outfit on a body. It is another one when anything about them is. Bones after the last one that moves the body
 /// have no part in it, since games add some for what a hand holds.
