@@ -1569,7 +1569,7 @@ declare module "ichor" {
     origin?: "middle" | "file"
     /** What the materials of the file are, where the file does not say it. */
     materials?: FileMaterials
-    /** The clips in the file that `play` in a pose runs, all together, by their names. `ichor add model` lists them. */
+    /** The clips in the file that `play` in a pose runs, all together, by their names, each 60 seconds long at most. `ichor add model` lists them. */
     clips?: readonly string[]
     /** Nodes in the file that nobody shall see, by their names, with all that is below them: shapes for physics, rougher versions, a floor of the shop window. */
     hidden?: readonly string[]

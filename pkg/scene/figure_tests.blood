@@ -170,3 +170,9 @@ test "each material of a figure says what of it it is" { provide { std.sys.MemFs
     write_person(SAYS, BODY, LOOK)?
     assert why_no_figure(true)?.contains("says layer \"skin\", what of the figure it is. It can be \"hair\", \"eyes\", \"mouth\", \"hide\", \"thing\"")
 } }
+
+test "a figure whose bones share a name is refused" { provide { std.sys.MemFs } {
+    write_person(SAYS, BODY, LOOK)?
+    std.sys.Fs.write("p.gltf", std.bytes.of_str(std.sys.Fs.read_text("p.gltf")?.replace("{\"name\":\"j_${ROLES[80]}\"}", "{\"name\":\"Root\"}")))?
+    assert why_no_figure(false)?.contains("root is \"Root\", and several of its joints have that name")
+} }
