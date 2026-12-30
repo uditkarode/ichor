@@ -25,8 +25,9 @@ fn Relief.add_creases(mut r: Relief, g: Garment) {
             let at = low.add(math.Vec2.new(chance(seed, k) * size.x, chance(seed + 1, k) * size.y))
             let (long, wide, turn) = (one_of(CREASE_LONG, seed + 2, k), one_of(CREASE_WIDE, seed + 3, k), chance(seed + 4, k) * std.f32.PI)
             let half = math.Vec2.new(std.f32.cos(turn), std.f32.sin(turn)).scale(long * 0.525)
-            // A seam holds the cloth flat, so none goes on over it.
-            if !is_inside(border, at.sub(half)) || !is_inside(border, at.add(half)) { continue }
+            // A seam holds the cloth flat, so none reaches it, with its ends or its sides.
+            let side = left_of(half.normalize_or_zero()).scale(wide * 2.0)
+            if [half.add(side), half.sub(side), side.sub(half), half.add(side).neg()].any(|c| !is_inside(border, at.add(c))) { continue }
             let high_ = g.wash.creased * CREASE_HIGH / CREASED * one_of((0.3, 1.0), seed + 5, k)
             r.ridges.push(Ridge { piece, at, size: math.Vec2.new(long, wide), turn, amount: if chance(seed + 6, k) < 0.5 { -high_ } else { high_ }, seed: 9000 + piece * 4096 + k.to_u32() * 3 })
         }

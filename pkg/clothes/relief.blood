@@ -352,7 +352,12 @@ priv fn Garment.finishes(g: Garment) -> Vec<Vec<Finish>> {
             } else { Finish {} }
         }
     }
-    for i in 0..out.len() { for e in 0..out[i].len() { if out[i][e].sewing.rows > 0 { out[i][e].groove = out[i][e].sewing.groove(g.piece(i.to_u32()).fabric, out[i][e].stack) } } }
+    for i in 0..out.len() { for e in 0..out[i].len() {
+        if out[i][e].sewing.rows == 0 { continue }
+        // The rows go through the cloth and through all that lifts it.
+        let fabric = g.piece(i.to_u32()).fabric
+        out[i][e].groove = out[i][e].sewing.groove(fabric, std.f32.max(out[i][e].stack, out[i][e].rise + thickness(fabric) * PRESSED))
+    } }
     out
 }
 

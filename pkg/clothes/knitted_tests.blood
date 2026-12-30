@@ -232,6 +232,23 @@ test "a tape covers the seam that it is sewn over" {
     }
 }
 
+test "a row of stitches sinks through all that its seam lays below the cloth" {
+    provide { std.sys.Host } {
+        let g = load_garment(TEE)?
+        let r = Relief.new(g)
+        let front = g.find("front") ?? 0
+        let two = Sewing { rows: 2, thick: 0.00024 }.groove("jersey", 2.0 * thickness("jersey") * PRESSED)
+        let found: u64 = 0
+        for f in r.finishes[front.to_u64()] {
+            if f.ending != .Lap || f.sewing.rows == 0 { continue }
+            found += 1
+            // Both edges that were folded over lie below the piece here, so there are three layers and not two.
+            if f.groove < 1.3 * two || f.groove > 1.6 * two { std.test.fail_msg("the row lies ${f.groove} m deep, and would lie $two m deep in two layers") }
+        }
+        assert found >= 2
+    }
+}
+
 test "cloth stands up once for each stitch of a cover stitch, and not for those of a lock stitch" {
     let rows = "\"rows\": 2, \"thread\": \"#ffffff\", \"from_edge\": 0.002, \"gap\": 0.005, \"stitch\": 0.003, \"thick\": 0.0004"
     // How much deeper the holes of a row lie than the middles between them, 0.8 mm beside the row, as a share of how deep the row lies.
@@ -272,7 +289,10 @@ test "small creases are spread over the panels as strong as the file says, and n
             let c = all.ridges[k]
             let half_ = math.Vec2.new(std.f32.cos(c.turn), std.f32.sin(c.turn)).scale(c.size.x * 0.5)
             let border = all.shapes[c.piece.to_u64()].border
-            assert is_inside(border, c.at.sub(half_)) && is_inside(border, c.at.add(half_))
+            for k in [-2.0f32, -1.0, 0.0, 1.0, 2.0] {
+                let beside = left_of(half_.normalize_or_zero()).scale(c.size.y * k)
+                assert is_inside(border, c.at.sub(half_).add(beside)) && is_inside(border, c.at.add(half_).add(beside))
+            }
             assert (half.ridges[k].amount * 2.0 - c.amount).abs() < 1.0e-5 && c.amount.abs() * CREASED * c.size.y < 0.0032
             if c.amount > 0.0 { out += 1 }
         }
