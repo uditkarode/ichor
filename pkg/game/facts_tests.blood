@@ -27,6 +27,11 @@ test "what goes into a hand says how that has it" {
         assert ahead.contains("the hold of jug lacks `thumb`") && ahead.contains("\"valid\":[\"front\",\"top\"]")
         assert tried_kind(box_with("carry: true, hold: { grip: \"ahead\", at: [0, 0, 0], thumb: \"left\" }"), [])?.contains("the hold of jug says thumb: \\\"left\\\"")
         assert thumb.contains("the hold of jug lacks `thumb`") && thumb.contains("\"valid\":[\"top\",\"bottom\",\"front\",\"back\",\"left\",\"right\"]")
+        let palm = tried_kind(box_with("carry: true, hold: { grip: \"flat\", thumb: \"back\" }"), [])?
+        assert palm.contains("the hold of jug lacks `palm`, the side of it that lies on the palm") && palm.contains("\"valid\":[\"top\",\"bottom\",\"left\",\"right\"]")
+        // The side at the thumb can't lie on the palm, too.
+        assert tried_kind(box_with("carry: true, hold: { grip: \"flat\", thumb: \"back\", palm: \"front\" }"), [])?.contains("the hold of jug says palm: \\\"front\\\" with thumb: \\\"back\\\"")
+        assert tried_kind(box_with("carry: true, hold: { grip: \"flat\", thumb: \"back\", palm: \"left\" }"), [])?.contains("\"ok\":true")
         // What is only given by a rule is asked for when that happens, and what is worn needs none.
         let given = tried_kind(box_with("label: \"jug\""), [playing("player.give(\"jug\")")])?
         assert given.contains("jug goes into a hand")

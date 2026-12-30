@@ -39,6 +39,8 @@ pub fn Grip.named(name: str) -> Option<Grip> {
     pub grip: Grip
     /// The side of it that is at the thumb, for what the fingers go around, what is flat and what hangs from the hand.
     pub thumb: math.Vec3 = math.Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    /// The side of something flat that lies on the palm.
+    pub palm: math.Vec3 = math.Vec3 { x: 0.0, y: -1.0, z: 0.0 }
     /// The place on it that the hand has, beside its middle. Two hands have it between them. Without one it is the middle, or the edge of something flat.
     pub at: Option<math.Vec3> = .None
     /// How thick it is there.
@@ -137,15 +139,14 @@ fn facing(along: math.Vec3, out: math.Vec3) -> math.Quat {
     math.Quat.from_axis_angle(x, std.f32.atan2(x.dot(y.cross(out)), y.dot(out))).mul(q)
 }
 
-/// The side of it that looks away from the palm: the front of what is upright there, and the top of what lies. What is flat lies on its widest side.
+/// The side of it that looks away from the palm: the front of what is upright there, and the top of what lies. What is flat shows the side across from the one on the palm.
 /// What looks ahead has its top up, and a blade its right side at the fingers, in either hand.
 priv fn Load.outside(l: Load, side: f32) -> math.Vec3 {
     let t = l.thumb.abs()
     if l.grip == .Ahead { return math.Vec3.X.scale(-side) }
     if l.grip == .Blade { return math.Vec3.Y.scale(side) }
-    if l.grip != .Flat { return if t.y > 0.5 { math.Vec3.NEG_Z } else { math.Vec3.Y } }
-    let s = l.size.add(t.scale(1.0e6))
-    if s.y <= s.x && s.y <= s.z { math.Vec3.Y } else if s.z <= s.x { math.Vec3.NEG_Z } else { math.Vec3.NEG_X }
+    if l.grip == .Flat { return l.palm.neg() }
+    if t.y > 0.5 { math.Vec3.NEG_Z } else { math.Vec3.Y }
 }
 
 /// Where the middle of the thing is in the space of a hand.
@@ -328,12 +329,12 @@ test "the side of a thing that a game names is at the thumb, and what lies in th
         assert seen(hand, sword.turn, math.Vec3.NEG_Z).distance(math.Vec3.new(0.0, 0.0, side)) < 1.0e-3 && seen(hand, sword.turn, math.Vec3.NEG_X).distance(math.Vec3.X) < 1.0e-3
         assert seen(hand, lamp.turn, math.Vec3.NEG_Z).distance(math.Vec3.new(0.0, 0.0, side)) < 1.0e-3 && seen(hand, lamp.turn, math.Vec3.Y).distance(math.Vec3.NEG_X) < 1.0e-3
         assert seen(hand, drill.turn, math.Vec3.Y).distance(math.Vec3.new(0.0, 0.0, side)) < 1.0e-3 && seen(hand, drill.turn, math.Vec3.NEG_Z).distance(math.Vec3.X) < 1.0e-3
-        for (size, thumb, out) in [(math.Vec3.new(0.15, 0.03, 0.22), math.Vec3.Z, math.Vec3.Y), (math.Vec3.new(0.3, 0.4, 0.02), math.Vec3.Y, math.Vec3.NEG_Z), (math.Vec3.new(0.02, 0.3, 0.2), math.Vec3.Y, math.Vec3.NEG_X)] {
-            let own = Load.new(size, .Flat, thumb).beside(hand)
+        for (size, thumb, out) in [(math.Vec3.new(0.15, 0.03, 0.22), math.Vec3.Z, math.Vec3.Y), (math.Vec3.new(0.3, 0.4, 0.02), math.Vec3.Y, math.Vec3.NEG_Z), (math.Vec3.new(0.02, 0.3, 0.2), math.Vec3.Y, math.Vec3.NEG_X), (math.Vec3.new(0.15, 0.03, 0.22), math.Vec3.Z, math.Vec3.NEG_Y), (math.Vec3.new(0.2, 0.2, 0.2), math.Vec3.X, math.Vec3.Z)] {
+            let own = Load { palm: out.neg(), ..Load.new(size, .Flat, thumb) }.beside(hand)
             assert own.turn.mul_vec3(out).distance(math.Vec3.Y) < 1.0e-3 && own.turn.mul_vec3(thumb).distance(math.Vec3.new(0.0, 0.0, side)) < 1.0e-3
             // Its edge is in the hand, between the wrist and the fingers.
             let edge = own.at.x - size.dot(out.cross(thumb).abs()) * 0.5
-            assert edge > 0.04 && edge < hand.roots.x - 0.02 && own.at.y < 0.04
+            assert edge > 0.04 && edge < hand.roots.x - 0.02 && own.at.y - size.dot(out.abs()) * 0.5 < 0.025
         }
     }
 }

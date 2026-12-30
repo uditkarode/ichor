@@ -553,6 +553,7 @@ priv fn Session.load_of_thing(s: Session, thing: u64, who: u64) -> Option<ichor.
     let .Some(grip) = ichor.people.Grip.named(h.grip) else { return .None }
     let shape = s.plays[0].stage.shape_of(s.motion, thing)
     let own = ichor.people.Load.new(shape.size, grip, vec(h.thumb))
+    if h.palm is .Some(p) { own.palm = vec(p) }
     if h.at is .Some(p) { own.at = .Some(vec(p).sub(shape.middle)) }
     if h.thick is .Some(x) { own.thick = x.to_f32() }
     own.raised = h.raised

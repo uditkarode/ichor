@@ -13,7 +13,7 @@ export type Side = keyof typeof SIDES
 /** The ways to hold something, with an example of each. */
 const GRIPS = {
   around: 'hold: { grip: "around", thumb: "top" }',
-  flat: 'hold: { grip: "flat", thumb: "back" }',
+  flat: 'hold: { grip: "flat", thumb: "back", palm: "bottom" }',
   level: 'hold: { grip: "level" }',
   handle: 'hold: { grip: "handle", at: [0, 0.35, 0], thumb: "left" }',
   two_hands: 'hold: { grip: "two_hands", at: [0, 0.2, 0] }',
@@ -25,7 +25,7 @@ export type Grip = keyof typeof GRIPS
 const ALL_SIDES = Object.keys(SIDES)
 const AT_THUMB: { readonly [K in Grip]?: readonly string[] } = { around: ALL_SIDES, flat: ALL_SIDES, handle: ALL_SIDES, ahead: ["front", "top"] }
 const WITH_PLACE: readonly Grip[] = ["handle", "two_hands", "ahead", "blade"]
-export interface Hold { grip: Grip; at?: V3; thumb?: Side; thick?: number; raised?: boolean }
+export interface Hold { grip: Grip; at?: V3; thumb?: Side; palm?: Side; thick?: number; raised?: boolean }
 
 /** The words of `Stuff.read` in pkg/sound/stuff.blood, in the order of `STUFFS` there. */
 export const STUFFS = ["stone", "plaster", "brick", "wood", "glass", "metal", "fabric", "grass", "plastic", "ceramic", "rubber"] as const
@@ -62,6 +62,10 @@ export function wrongHold(name: string, hold: Hold | null): Refusal | null {
   if (WITH_PLACE.includes(grip) && !hold.at) return new Refusal(`the hold of ${name} lacks \`at\`, the point of the model that the hand has${grip === "two_hands" ? ", or that is between both hands" : ""}`, { at, example: GRIPS[grip] })
   const sides = AT_THUMB[grip]
   if (sides && !sides.includes(hold.thumb ?? "")) return new Refusal(`the hold of ${name} ${hold.thumb === undefined ? "lacks `thumb`" : `says thumb: "${hold.thumb}"`}, the side of it that is at the thumb${grip === "ahead" ? ': "front" when the fingers go around what looks ahead, as around a flashlight, and "top" when they go around a grip below it, as that of a drill' : ""}`, { at, valid: sides, example: GRIPS[grip] })
+  if (grip !== "flat") return null
+  // The edge at the thumb is no side that lies on the palm, nor is the one across from it.
+  const flat = ALL_SIDES.filter(s => SIDES[s as Side].every((x, i) => !x || !SIDES[hold.thumb!][i]))
+  if (!flat.includes(hold.palm ?? "")) return new Refusal(`the hold of ${name} ${hold.palm === undefined ? "lacks `palm`" : `says palm: "${hold.palm}" with thumb: "${hold.thumb}"`}, the side of it that lies on the palm`, { at, valid: flat, example: GRIPS.flat })
   return null
 }
 

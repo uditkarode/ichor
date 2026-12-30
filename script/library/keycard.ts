@@ -4,7 +4,7 @@ const dark = { color: "#16191d", rough: 0.5 } as const
 
 export default model({
   size: [0.054, 0.0016, 0.0856],
-  hold: { grip: "flat", at: [0, 0.0008, -0.025], thumb: "right" },
+  hold: { grip: "flat", at: [0, 0.0008, -0.025], thumb: "right", palm: "bottom" },
   weight: 0.006,
   made_of: "plastic",
   stands: "floor",
