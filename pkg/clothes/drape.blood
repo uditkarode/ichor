@@ -59,7 +59,7 @@ priv fn Made.put(m: Made, g: Garment, l: Layout, steps: Steps, move points: Vec<
     let held: Vec<u32> = []
     // What is worn on the shoulders hangs from them by its weight.
     for x in g.sits { if ["neck", "shoulder"].any(|l| l == LEVELS[x.level.to_u64()]) { continue }; let c = m.cuts[x.edge.piece.to_u64()]; for p in c.edges[x.edge.edge.to_u64()] { held.push(c.points[p.to_u64()]) } }
-    draw_on(m.sheet, m.cuts, steps, move points, m.covers(g, l), held, m.off_skin(g), field, s, rim)
+    draw_on(m.sheet, m.cuts, m.levels(g), steps, move points, m.covers(g, l), held, m.off_skin(g), field, s, rim)
 }
 
 /// Puts the name of a garment before what is wrong with it.
@@ -127,7 +127,9 @@ pub fn Body.drape(b: Body, outfit: [(Garment, bool)], size: f32, before: Option<
             let rough = try { make(own, size * ROUGH)? } catch { f => fail of_garment(own, f) }
             let first = rough.put(own, t.layouts[i], AT_FIRST, rough.placed(own, t.layouts[i], s, field), field, s, rims[i])
             if !first.rests && first.steps < AT_FIRST.most { fail of_garment(own, first.restless(own)) }
-            let put = one.put(own, t.layouts[i], SETTLING, one.carried(rough, first.points), field, s, rims[i])
+            one.sheet.points = one.carried(rough, first.points)
+            one.fold_collars(own, t.layouts[i], s, field)
+            let put = one.put(own, t.layouts[i], SETTLING, one.sheet.points.clone(), field, s, rims[i])
             let d = put.lies
             if !put.rests && put.steps < SETTLING.most { fail of_garment(own, put.restless(own)) }
             if d.strain > TIGHT { fail of_garment(own, Fault { at: "made_for", why: "on this body its cloth is stretched by ${std.f32.round(d.strain * 100.0).to_u64()} percent on average, so it does not go around it", right: "pieces that are as wide as made_for and ease say. ichor check clothes compares them" }) }
