@@ -289,7 +289,8 @@ test "trousers go on over feet that point down, and their pieces lie in their or
                 for i in 0..jeans.pieces() { for k in 0..jeans.pieces() { let n = cuts(sheet.points, of(d, corners, i), sheet.points, of(d, corners, k), true); if n > 0 { pairs.push("$n of ${jeans.piece(i.to_u32()).name} through ${jeans.piece(k.to_u32()).name}") } } }
                 std.test.fail_msg("on $tall $wide: $skin sides go through between skin and cloth and $own of ${corners.len() * 3} through the cloth itself, strain ${d.lies[0].strain}: $pairs")
             }
-            assert sheet.points.all(|p| p.y >= b.floor - 0.06)
+            let low = sheet.points.fold(std.f32.MAX) { l, p => std.f32.min(l, p.y) }
+            if low < b.floor - 0.06 { std.test.fail_msg("on $tall $wide the legs reach $low m, and the floor is at ${b.floor}") }
         }
     }
 }
