@@ -40,8 +40,10 @@ priv const FULLEST: [str; 3] = ["calf_height", "hip_height", "chest_height"]
 priv const STRETCHED: f32 = 1.35
 /// Pieces are at most so many times, or at least so much, as long and wide as they are drawn. Beyond that a body needs a pattern of its own.
 priv const MOST: f32 = 1.75
-/// Edges that are sewn together may come apart by this share of their length when both are fitted.
+/// Edges that are sewn together may differ by this share of their length more than before when both are fitted, or by so many meters, which is
+/// what a tailor eases in along a short seam.
 priv const APART: f32 = 0.05
+priv const EASED: f32 = 0.005
 
 /// The heights of both bodies side by side, for the trunk and the legs or for an arm.
 priv fn tall_of(from_: Measures, to: Measures, map: u32) -> Vec<(f32, f32)> fails { Fault } {
@@ -143,7 +145,7 @@ pub fn Garment.graded(g: Garment, to: Measures) -> Garment fails { Fault } {
         if s.gathers || s.a.piece == s.b.piece { continue }
         let share: fn(Garment, Seam) -> f32 = { g, s => g.panels[s.a.piece.to_u64()].length(s.a.edge) / g.panels[s.b.piece.to_u64()].length(s.b.edge) }
         let off = share(out, s) / share(g, s)
-        if s.a.piece.to_u64() < g.panels.len() && (off > 1.0 + APART || off < 1.0 - APART) { fail Fault { at: "made_for", why: "for this body ${g.panels[s.a.piece.to_u64()].name} and ${g.panels[s.b.piece.to_u64()].name} no longer have the same length where they are sewn together: ${cm(out.panels[s.a.piece.to_u64()].length(s.a.edge))} and ${cm(out.panels[s.b.piece.to_u64()].length(s.b.edge))}", right: "pieces that are made for a body that is more like it" } }
+        if (off - 1.0).abs() > std.f32.max(APART, EASED / out.panels[s.b.piece.to_u64()].length(s.b.edge)) { fail Fault { at: "made_for", why: "for this body ${g.panels[s.a.piece.to_u64()].name} and ${g.panels[s.b.piece.to_u64()].name} no longer have the same length where they are sewn together: ${cm(out.panels[s.a.piece.to_u64()].length(s.a.edge))} and ${cm(out.panels[s.b.piece.to_u64()].length(s.b.edge))}", right: "pieces that are made for a body that is more like it" } }
     }
     out
 }
