@@ -245,7 +245,8 @@ test "a pocket below its flap has its rows of stitches on itself, and lies on th
             let long: f32 = 0.0
             let low: f32 = 0.0
             for w in r.rows { if w.piece == i && r.bands[w.band.to_u64()].finish.ending != .Fold { long += w.line.long(); for p in w.at { low = std.f32.min(low, p.y) } } }
-            if long < 0.6 || low > -0.133 { std.test.fail_msg("$pocket has $long m of stitches, the lowest at $low") }
+            let edge = g.piece(i).corners.fold(0.0f32) { s, c => std.f32.min(s, c.y) }
+            if long < 0.6 || low > edge + 0.003 { std.test.fail_msg("$pocket has $long m of stitches, the lowest at $low, and its edge is at $edge") }
             for a in r.areas { assert a.piece != on }
         }
     }
