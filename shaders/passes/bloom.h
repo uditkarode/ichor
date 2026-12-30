@@ -20,8 +20,8 @@ float4 bloom_from(FRAME, bool first, uint level, float2 edge, float2 uv) {
     return float4(c * min(LAMP_GLOWS / bright, 1.0f), luminance(c) * min(LAMP_SHOWN / bright, 1.0f));
 }
 
-// Fills level `push.a` from the one above it, and with the light kept from lamps if `push.b` is 1.
-void shrink_bloom(FRAME, Push push, uint2 px, bool first) {
+// A pixel of level `push.a` from the one above it, and with the light kept from lamps if `push.b` is 1.
+float4 shrink_bloom(FRAME, Push push, uint2 px, bool first) {
     float2 uv = (float2(px) + 0.5f) / bloom_size(F, push.a + 1u), d = 1.0f / bloom_size(F, push.a);
     // When reading the first level in the upscaler output, transform
     // the center and spacing just once for all thirteen samples.
@@ -43,13 +43,18 @@ void shrink_bloom(FRAME, Push push, uint2 px, bool first) {
     if (first && F.spark_count > 0u) {
         for (uint i = 0u; i < 4u; i++) c += float4(light_of_sparks(F, min(px * 2u + uint2(i & 1u, i >> 1), uint2(F.size_out) - 1u), F.state[0].exposure) * 0.25f, 0.0f);
     }
-    tex_write(F.bloom_images[push.a].t, px, min(c, float4(60000.0f)));
+    return min(c, float4(60000.0f));
 }
 
 // Only the first level converts the light and gathers sparks.
 KERNEL(bloom_down) {
-    if (push.a == 0u) shrink_bloom(F, push, px, true);
-    else shrink_bloom(F, push, px, false);
+    float4 c;
+    if (push.a == 0u) c = shrink_bloom(F, push, px, true);
+    else c = shrink_bloom(F, push, px, false);
+    tex_write(F.bloom_images[push.a].t, px, c);
+    // The last level is unused while the small levels are in the group.
+    // See how the card rounds three quarters of a half step above one.
+    if (push.c != 0u && all(px == uint2(0u))) tex_write(F.bloom_images[BLOOM_LEVELS - 1u].t, px, float4(1.000732421875f));
 }
 
 // Adds the level below `push.a` to it. In the end each has the same share: the light that glass scatters falls
@@ -69,4 +74,83 @@ KERNEL(bloom_up) {
     float4 bottom = mix(tex_clamp(F.bloom_levels[next].t, float2(a.x, b.y)), tex_clamp(F.bloom_levels[next].t, b), high.x);
     float4 c = mix(top, bottom, high.y);
     tex_write(F.bloom_images[push.a].t, px, mix(tex_read(F.bloom_images[push.a].t, px), c, float(BLOOM_LEVELS - 1u - push.a) / float(BLOOM_LEVELS - push.a)));
+}
+
+// Keep the same precision in the small levels as in the images.
+float4 bloom_half(float4 c, float probe) {
+    if (probe > 1.0f) return float4(unpack_half2(pack_half2(c.xy)), unpack_half2(pack_half2(c.zw)));
+    return float4(truncate_half(c.x), truncate_half(c.y), truncate_half(c.z), truncate_half(c.w));
+}
+
+// The renderer chooses the levels whose total fits in BLOOM_TEXELS.
+// Store them end to end on the way down. On the way back up each
+// thread needs just its own old value and the level below it.
+#define BLOOM_TEXELS 768
+#ifndef __METAL_VERSION__
+groupshared float4 small_bloom[BLOOM_TEXELS];
+#endif
+
+KERNEL_LINE(bloom_tail) {
+#ifdef __METAL_VERSION__
+    threadgroup float4 small_bloom[BLOOM_TEXELS];
+#endif
+    float probe = tex_read(F.bloom_levels[BLOOM_LEVELS - 1u].t, uint2(0u)).x;
+    uint2 from = uint2(bloom_size(F, push.a + 1u));
+    uint base = 0u;
+    for (uint i = px.x; i < from.x * from.y; i += 64u) {
+        small_bloom[i] = bloom_half(shrink_bloom(F, push, uint2(i % from.x, i / from.x), false), probe);
+    }
+    uint last = BLOOM_LEVELS - 1u;
+    for (uint step = 1u; step <= 2u * (last - push.a); step++) {
+#ifdef __METAL_VERSION__
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+#else
+        GroupMemoryBarrierWithGroupSync();
+#endif
+        bool down = push.a + step <= last;
+        uint level = down ? push.a + step : 2u * last - (push.a + step);
+        uint2 size = uint2(bloom_size(F, level + 1u));
+        uint next = down ? base + from.x * from.y : base - size.x * size.y;
+        for (uint i = px.x; i < size.x * size.y; i += 64u) {
+            uint2 p = uint2(i % size.x, i / size.x);
+            float2 at = (float2(p) + 0.5f) / float2(size) * float2(from) - 0.5f;
+            int2 corner = int2(floor(at)) - (down ? 2 : 1);
+            float2 f = at - floor(at);
+            uint4 xs = uint4(clamp(int4(corner.x) + int4(0, 1, 2, 3), int4(0), int4(int(from.x) - 1)));
+            float4 c = float4(0.0f);
+            if (down) {
+                // The outer products of (1,0,2,0,1) and (0,2,0,2,0) add
+                // up to the thirteen taps of shrink_bloom, scaled by 32.
+                // Include the fractional offset of the linear samples.
+                uint2 end = uint2(clamp(int2(corner.x) + int2(4, 5), int2(0), int2(int(from.x) - 1)));
+                for (uint y = 0u; y < 6u; y++) {
+                    uint row = base + uint(clamp(corner.y + int(y), 0, int(from.y) - 1)) * from.x;
+                    float4 c0 = small_bloom[row + xs.x], c1 = small_bloom[row + xs.y];
+                    float4 c2 = small_bloom[row + xs.z], c3 = small_bloom[row + xs.w];
+                    float4 c4 = small_bloom[row + end.x], c5 = small_bloom[row + end.y];
+                    float4 outer = mix(c0 + c2 * 2.0f + c4, c1 + c3 * 2.0f + c5, f.x);
+                    float4 inner = mix(c1 + c3, c2 + c4, f.x);
+                    float wy = (y & 1u) == 0u ? 1.0f - f.y : f.y;
+                    c += outer * (y == 2u || y == 3u ? 2.0f * wy : wy);
+                    if (y > 0u && y < 5u) c += inner * (4.0f * (1.0f - wy));
+                }
+                c = min(c / 32.0f, float4(60000.0f));
+            } else {
+                // The same four weights per axis as bloom_up.
+                float4 wy = float4(1.0f - f.y, 2.0f - f.y, 1.0f + f.y, f.y);
+                for (uint y = 0u; y < 4u; y++) {
+                    uint row = base + uint(clamp(corner.y + int(y), 0, int(from.y) - 1)) * from.x;
+                    float4 c0 = small_bloom[row + xs.x], c1 = small_bloom[row + xs.y];
+                    float4 c2 = small_bloom[row + xs.z], c3 = small_bloom[row + xs.w];
+                    c += mix(c0 + c1 * 2.0f + c2, c1 + c2 * 2.0f + c3, f.x) * wy[y];
+                }
+                c = mix(small_bloom[next + i], c / 16.0f, float(last - level) / float(BLOOM_LEVELS - level));
+                // Only these levels are sampled after the group ends.
+                if (level == push.a || level == 6u) tex_write(F.bloom_images[level].t, p, c);
+            }
+            small_bloom[next + i] = bloom_half(c, probe);
+        }
+        from = size;
+        base = next;
+    }
 }

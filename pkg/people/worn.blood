@@ -82,7 +82,7 @@ priv fn Actor.left_held(a: Actor, k: Kind, w: Worn) -> Option<ichor.scene.Place>
     let .Some(l) = a.left else { return .None }
     if a.left_fixed is .Some(p) { if a.up != 0.0 { return .Some(w.in_world(p.at, p.turn)) } }
     let hand = k.skeleton.bones(w.poses)[k.body.arms[0][2]]
-    .Some(l.in_hand(w, hand, -1.0, a.carriage.arms > 0.5))
+    .Some(l.in_hand(w, hand, k.palms[0], a.carriage.arms > 0.5))
 }
 
 /// Moves the left arm to what is in that hand.
@@ -100,11 +100,11 @@ fn Actor.use_left(mut a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>, mut f
     if l.points_ahead() {
         let (place, hold, fist) = a.point_with(k, frames(k.skeleton, poses), l, 0)
         put_hand(k, mut poses, 0, Hold { much, ..hold })
-        if much > 0.5 { a.left_fixed = .Some(place) }
+        if much > 0.5 { a.left_fixed = .Some(hold.brings(k, poses, 0, place)) }
         fists[0] = fist
     } else {
         put_hand(k, mut poses, 0, a.hold_of(k, poses, l, 0, much))
-        fists[0] = l.fist()
+        fists[0] = l.fist(k.palms[0])
     }
     closed[0] = has
 }

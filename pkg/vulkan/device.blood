@@ -29,6 +29,7 @@ priv const CACHED: u32 = 8
 /// What stays the same while the device is open. `Device.raw` is its address.
 @repr(C) @derive(Copy) struct State {
     calls: Calls
+    storage: StorageSync
     life: Lifetime
     has: Abilities
     dlss: Dlss
@@ -51,6 +52,8 @@ priv const CACHED: u32 = 8
     staging: u64
     /// Image barriers and views pending in the uploader.
     layouts: u64
+    /// One copy region for each possible level of a u32-sized image.
+    regions: u64
     moving: u64
     /// Slots of textures that were freed, `Moving.spares` of them.
     spare: u64
@@ -70,6 +73,7 @@ priv const CACHED: u32 = 8
     /// Number of the current batch of uploads. Zero means a resource has none.
     batch: u64 = 1
     layouts: Layouts = Layouts {}
+    copies: MipCopies = MipCopies {}
     views: u64 = 0
     /// Current UploadBlock, or zero to use the first.
     staging_at: u64 = 0
@@ -213,7 +217,7 @@ priv fn choose(mut d: Desk, get: u64, instance: u64) -> u64 needs { Sys, Call, s
 }
 
 /// Features, all that the card has, apart from checks and captures that cost time. Of `extras` only what they ask for.
-priv fn features(mut d: Desk, get: u64, instance: u64, physical: u64, extras: [Extra]) -> u64 needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+priv fn features(mut d: Desk, get: u64, instance: u64, physical: u64, extras: [Extra]) -> (u64, bool) needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
     let last: u64 = 0
     for x in extras { for p in x.parts {
         last = d.blank(p.0, p.1, last)
@@ -229,7 +233,8 @@ priv fn features(mut d: Desk, get: u64, instance: u64, physical: u64, extras: [E
     // robustBufferAccess, robustImageAccess, bufferDeviceAddressCaptureReplay, bufferDeviceAddressMultiDevice, accelerationStructureCaptureReplay
     for at in [all + 16, v13 + 16, v12 + 172, v12 + 176, accel + 20] { store(at, 0u32) }
     store(ray_query + 8, last)
-    all
+    // VkPhysicalDeviceVulkan13Features.synchronization2
+    (all, load<u32>(v13 + 52) != 0)
 }
 
 priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
@@ -282,7 +287,7 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
     let extensions = d.list([d.text(n) for n in names.items_view()])
     let priorities = d.put(1.0f32)
     let queue_info = d.put(QueueInfo { family: queues, priorities })
-    let wanted = features(mut d, get, instance, physical, extras)?
+    let (wanted, sync2) = features(mut d, get, instance, physical, extras)?
     let info = d.put(DeviceInfo { next: wanted, queues: queue_info, extension_count: names.len().to_u32(), extensions })
     check(Call.c4(proc(get, instance, c"vkCreateDevice")?, physical, info, 0, out), "the graphics card does not open")?
     let device: u64 = load(out)
@@ -326,6 +331,7 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
     defer { if !ready { Sys.free(sets) } }
     let s = State {
         calls: load_calls(of_device, device, has)?
+        storage: storage_sync(life, if sync2 { Call.find(of_device, device, c"vkCmdPipelineBarrier2") } else { 0 })
         life
         has, dlss, dlss5, oidn
         get, instance, physical, device, queue, family: queues, memory_kinds, name, integrated, driver: sum_of(identity, 292), desk, layout, heap, sets
@@ -333,6 +339,7 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
         orders: new_orders(mut d, of_device, device, queues, life)?
         staging: 0
         layouts: life.host(layout_bytes())
+        regions: life.host(32 * std.mem.size_of<BufferImageCopy>())
         moving: record(Moving {})
         spare: Sys.allocate(MAX_TEXTURES.to_u64(), 4)
         timers: Sys.allocate(ichor.gpu.TIMER_SLOTS, 8)
@@ -460,9 +467,9 @@ priv fn reading_at(order: u64, i: u64) -> u64 {
 priv fn order_bytes() -> u64 { reading_at(0, ichor.gpu.TIMER_SLOTS / 2) }
 
 /// With no intervening work a pass begins at the preceding pass's
-/// end timestamp. Copies, builds and external passes clear dispatches.
+/// end timestamp. A copy between them needs its own interval.
 fn shares_time(o: Steps, dispatches: Dispatches) -> bool {
-    o.timer < ichor.gpu.TIMER_SLOTS / 2 && dispatches.any()
+    o.timer < ichor.gpu.TIMER_SLOTS / 2 && dispatches.has_compute()
 }
 
 priv fn Steps.take_query(mut o: Steps, timer: u64, ends: bool) -> u64 {
@@ -477,6 +484,7 @@ test "consecutive compute passes use one timestamp at each boundary" {
     let o = Steps {}
     let dispatches = Dispatches {}
     assert !shares_time(o, dispatches)
+    assert !shares_time(o, Dispatches.copied())
     for i in 0..120u64 {
         if !shares_time(o, dispatches) { assert o.take_query(i, false) == 2 }
         o.timer = i
