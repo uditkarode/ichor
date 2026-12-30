@@ -56,6 +56,20 @@ priv fn pillar_says(file: str, more: str, kind: str) -> str needs { ichor.script
     answer
 }
 
+test "a field that nothing reads is told, and is a mistake in a file of the engine's own tools" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let by: fn(str) -> str = { program => BLOCK.replace("\"version\":\"2.0\"", "\"version\":\"2.0\",\"generator\":\"$program\"").replace("\"nodes\":[{\"mesh\":0}]", "\"nodes\":[{\"name\":\"block\",\"mesh\":0,\"extras\":{\"vesel\":true}}]") }
+        let ours = pillar_says(by("ichor tools/props.py"), "", "")?
+        assert ours.contains("\"ok\":false") && ours.contains("nothing reads \\\"vesel\\\"") && ours.contains("node \\\"block\\\"") && ours.contains("\"at\":\"assets/files/block.gltf\"") && ours.contains("\"vessel\"")
+        let theirs = pillar_says(by("Blender"), "", "")?
+        assert theirs.contains("\"ok\":true") && theirs.contains("\"unread\":[\"assets/files/block.gltf: \\\"vesel\\\" in the extras of its node \\\"block\\\"\"]")
+        assert !pillar_says(BLOCK, "", "")?.contains("unread")
+        // What the script of a model says is checked with all others.
+        let script = pillar_says(BLOCK.replace("\"indices\":1}", "\"indices\":1,\"material\":0}").replace("\"accessors\"", "\"materials\":[{\"name\":\"Rock\"}],\"accessors\""), "materials: { Rock: { is: \"wall\", likes: \"stone\" } }", "")?
+        assert script.contains("\"ok\":false") && script.contains("likes")
+    }
+}
+
 test "a place puts a model by the origin of its file when that says so" {
     provide { std.sys.Host, ichor.script.Js } {
         // The middle of the bottom of the block is at 0.5, 0, 0.25 in its file.
