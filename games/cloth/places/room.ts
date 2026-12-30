@@ -6,7 +6,7 @@ const [AROUND, OVER] = [220, 90]
 const [LOWEST, HIGHEST] = [2, 62]
 
 export default place({
-  look: { from: "night", outside: "country", outside_loud: 0.4, adapts: 0.7, warmth: 0.5 },
+  look: { from: "night", outside: "country", outside_loud: 0.4, exposed: 14, warmth: 0.5 },
   areas: { room: room("5.6x5 m", { height: 2.7, light: 0, walls: "#cfc6b6", ceiling: "#d8d2c6", floor: "oak", trim: "#d9d2c4", windows: [{ side: "west", wide: 1.3, high: 1.5, low: 0.85, shift: -0.5 }] }) },
   things: {
     // Near the wall, which shows the colored light and the shadows of the folds.

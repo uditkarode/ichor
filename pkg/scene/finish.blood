@@ -11,7 +11,7 @@ const LAMP_TINT: math.Vec3 = math.Vec3 { x: 1.0, y: 0.745, z: 0.473 }
 /// What the surface of something is. Without `of` it is plain.
 pub struct Finish {
     /// `oak`, `walnut`, `pine`, `steel`, `brass`, `iron`, `paper`, `leather`, `plaster`, `brick`, `concrete`, `tiles`, `glass`,
-    /// `rubber`, `cloth`, `plastic` or `paint`.
+    /// `rubber`, `cloth`, `plastic`, `paint` or `opal`, which is the white glass around a lamp.
     pub of: str = ""
     /// The shares of red, green and blue light that it gives back on average, in place of its own.
     pub color: Option<math.Vec3> = .None
@@ -58,10 +58,11 @@ pub fn beam_light(flags: u32) -> f32 {
 /// A material with pictures of its color, its relief and its shine, if they are there. A picture is `wide` meters wide.
 /// `color`, `rough` and `metal` are those of the pictures on average. `like` is what it sounds like, by the words of
 /// `ichor.sound.Stuff.read`, and `grained` is as in `Coating`.
+/// `coat` is the roughness of a clear layer on top, under which its light leaves less at a slant.
 /// `folder` is that of the pictures `color`, `normal` and `shine`, for those that are not in `PICTURES`. `now` changes it.
-priv struct Kind { of: str, file: str, folder: str = "", clear: bool = false, glow: f32 = 0.0, beam: f32 = 0.0, wide: f32, color: math.Vec3, rough: f32, metal: bool = false, colored: bool = true, shines: bool = true, floor: bool = false, like: str = "", fabric: str = "", thin: bool = false, grained: bool = false, now: Option<Finish> = .None }
+priv struct Kind { of: str, file: str, folder: str = "", clear: bool = false, coat: Option<f32> = .None, glow: f32 = 0.0, beam: f32 = 0.0, wide: f32, color: math.Vec3, rough: f32, metal: bool = false, colored: bool = true, shines: bool = true, floor: bool = false, like: str = "", fabric: str = "", thin: bool = false, grained: bool = false, now: Option<Finish> = .None }
 
-priv const KINDS: [Kind; 20] = [
+priv const KINDS: [Kind; 21] = [
     Kind { of: "oak", file: "oak", wide: 1.83, color: math.Vec3 { x: 0.400, y: 0.255, z: 0.135 }, rough: 0.42, like: "wood", grained: true },
     Kind { of: "walnut", file: "walnut", wide: 1.80, color: math.Vec3 { x: 0.150, y: 0.082, z: 0.046 }, rough: 0.40, like: "wood", grained: true },
     Kind { of: "pine", file: "pine", wide: 0.74, color: math.Vec3 { x: 0.560, y: 0.360, z: 0.170 }, rough: 0.45, like: "wood", grained: true },
@@ -78,6 +79,7 @@ priv const KINDS: [Kind; 20] = [
     Kind { of: "cloth", file: "cloth", wide: 0.27, color: math.Vec3 { x: 0.430, y: 0.400, z: 0.350 }, rough: 0.95, like: "fabric" },
     Kind { of: "plastic", file: "plastic", wide: 0.15, color: math.Vec3 { x: 0.600, y: 0.590, z: 0.560 }, rough: 0.42, colored: false, like: "plastic" },
     Kind { of: "paint", file: "paint", wide: 3.00, color: math.Vec3 { x: 0.790, y: 0.775, z: 0.735 }, rough: 0.72, like: "plaster" },
+    Kind { of: "opal", file: "opal", wide: 1.00, color: math.Vec3 { x: 0.800, y: 0.795, z: 0.780 }, rough: 0.60, coat: .Some(0.3), colored: false, shines: false, like: "glass" },
     // Wood and tiles below the feet are laid in another way.
     Kind { of: "oak", file: "oak_floor", wide: 2.08, color: math.Vec3 { x: 0.340, y: 0.205, z: 0.105 }, rough: 0.38, floor: true, like: "wood", grained: true },
     Kind { of: "walnut", file: "walnut_floor", wide: 1.70, color: math.Vec3 { x: 0.130, y: 0.072, z: 0.040 }, rough: 0.36, floor: true, like: "wood", grained: true },
@@ -197,6 +199,10 @@ pub fn Scene.add_finish(mut s: Scene, f: Finish, floor: bool) -> Coating needs {
 
     let m = Material { base: color, roughness: rough, specular: math.Vec3.new(if metal { 1.0 } else { 0.0 }, 0.04, 0.0), flags: MATERIAL_METAL_ROUGH, fabric, threads: Threads.Bolt { wide: k.wide, high: k.wide } }
     if thin { m.flags |= MATERIAL_CLOTH }
+    if k.coat is .Some(dull) {
+        m.coat = 1.0
+        m.coat_roughness = dull
+    }
     if k.clear {
         m.flags |= MATERIAL_GLASS | MATERIAL_SOLID
         m.depth = GLASS_DEPTH
@@ -242,6 +248,9 @@ test "a finish is added once, with what it sounds like" { provide { std.sys.MemF
     let lit = s.materials[s.add_finish(Finish { color: .Some(math.Vec3.splat(0.5)), glow: 3141.5927 }, false).material.to_u64()].emissive
     // A thousand candelas for each square meter, once the light has the color of lamps.
     assert (lit.x - 1.0).abs() < 0.01 && (lit.y * 0.745 - 1.0).abs() < 0.01
+    // The globe of a lamp shines through a layer of glass, and other surfaces have none.
+    let globe = s.materials[s.add_finish(Finish { of: "opal", glow: 700.0 }, false).material.to_u64()]
+    assert globe.coat == 1.0 && globe.coat_roughness == 0.3 && globe.emissive.x > 0.0 && lens.coat == 0.0
 } }
 
 test "a game can name materials of its own" { provide { std.sys.MemFs } {
