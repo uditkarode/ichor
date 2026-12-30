@@ -97,17 +97,17 @@ float3 calm_side(FRAME, Bounce s, float3 dir, Bounced b, float3 back) {
     return sent_back(F, s, dir, sunless, calm_sun_on(F, s.p, s.n, s.ng));
 }
 float3 calm_light(FRAME, Bounce s, float3 dir, bool moves) {
-    float3 light = s.glow + calm_side(F, s, dir, bounced_at(F, s.p, s.ng, s.n, s.n, 1.0f, moves), float3(0.0f)), back = cloth_here(F) != 0u ? s.diffuse : float3(0.0f);
+    float3 light = s.glow + calm_side(F, s, dir, bounced_at(F, s.p, s.ng, cloth_face(s.layer), s.n, s.n, 1.0f, moves), float3(0.0f)), back = cloth_here(F) != 0u ? s.diffuse : float3(0.0f);
     if (!is_thin(s)) return light;
     turn_over(s);
-    return light + calm_side(F, s, dir, bounced_at(F, s.p, s.ng, s.n, s.n, 1.0f, moves), back);
+    return light + calm_side(F, s, dir, bounced_at(F, s.p, s.ng, cloth_face(s.layer), s.n, s.n, 1.0f, moves), back);
 }
 // The same with some chance, for reflections that are the mean of many rays.
 float3 dull_light(FRAME, Bounce s, float3 dir, bool moves, INOUT(uint) rng) {
     float3 front = s.ng, back = cloth_here(F) != 0u ? s.diffuse : float3(0.0f);
     pick_side(s, rng);
     float3 u = float3(random2(rng), random(rng));
-    return s.glow + calm_side(F, s, dir, bounced_by_chance(F, s.p, s.ng, s.n, moves, u, random(rng)), dot(front, s.ng) < 0.0f ? back : float3(0.0f));
+    return s.glow + calm_side(F, s, dir, bounced_by_chance(F, s.p, s.ng, cloth_face(s.layer), s.n, moves, u, random(rng)), dot(front, s.ng) < 0.0f ? back : float3(0.0f));
 }
 
 // What shows between the threads of thin cloth. `r` met a layer at `t` that lets the share `left` pass, and goes on behind it.

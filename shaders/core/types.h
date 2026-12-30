@@ -236,6 +236,8 @@ struct ClothBox { packed_float3 low; float moved; packed_float3 high; uint shows
 #define MATERIAL_BEAM (15u << BEAM_SHIFT)
 // Stone, plaster and cloth. Set for surfaces, from what the material and its textures say.
 #define SURFACE_MATTE 0x80000000u
+// Set for surfaces that are seen from behind, by the order of the corners of their triangle.
+#define SURFACE_BACK 0x40000000u
 
 // Light that arrives on one side of these also leaves from the other.
 #define MATERIAL_PASSES (MATERIAL_FOLIAGE | MATERIAL_CLOTH)
@@ -304,6 +306,8 @@ struct CutoutWork { float u0, v0, u1, v1, u2, v2; uint material; uint pad; };
 #define PIXEL_MATTE 4u
 // Its own relief keeps the sun away.
 #define PIXEL_IN_JOINT 16u
+// The same bit says of thin cloth that it is seen from behind.
+#define PIXEL_BACK 16u
 // Meters.
 #define MOVED_LEAST 2e-5f
 

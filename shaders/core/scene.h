@@ -275,7 +275,8 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     float3 area = cross(e1, e2);
     float area2 = length(area);
     s.ng = area / max(area2, 1e-20f);
-    if (dot(s.ng, dir) > 0.0f) s.ng = -s.ng;
+    bool back = dot(s.ng, dir) > 0.0f;
+    if (back) s.ng = -s.ng;
 
     float3 n = unpack_direction(a.normal) * wa + unpack_direction(b.normal) * h.bary.x + unpack_direction(c.normal) * h.bary.y;
     n = normalize(instance_normal(i, n));
@@ -479,6 +480,6 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         s.coat_roughness = w.depth;
         s.tint = float3(1.0f);
     }
-    s.flags = m.flags | (skin > 0.5f ? MATERIAL_SKIN : 0u) | (matte ? SURFACE_MATTE : 0u);
+    s.flags = m.flags | (skin > 0.5f ? MATERIAL_SKIN : 0u) | (matte ? SURFACE_MATTE : 0u) | (back ? SURFACE_BACK : 0u);
     return s;
 }

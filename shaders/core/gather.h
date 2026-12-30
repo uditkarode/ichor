@@ -34,6 +34,7 @@ void turn_over(INOUT(Bounce) s) {
     s.white = s.diffuse = s.through;
     s.f0 = float3(0.0f);
     s.matte = false;
+    s.layer = layer_behind(s.layer);
 }
 // Picks one of the sides, which counts twice, and says whether it is the other one.
 bool turns_over(INOUT(Bounce) s, INOUT(uint) rng) {
@@ -63,14 +64,15 @@ Bounce rough_bounce(FRAME, float3 p, float3 dir, Hit h) {
         if (h.instance >= F.first_mover) b.ng = normalize(instance_normal(F.instances[h.instance], b.ng));
     }
     float4 f0 = unpack_color(f.f0);
-    if (dot(b.ng, dir) > 0.0f) b.ng = -b.ng;
+    bool back = dot(b.ng, dir) > 0.0f;
+    if (back) b.ng = -b.ng;
     b.n = b.ng;
     float4 diffuse = unpack_color(f.diffuse);
     uint flags = f.diffuse >> 24;
     bool thin = (flags & MATERIAL_CLOTH) != 0u;
     set_layers(b, diffuse.rgb, thin ? float3(0.0f) : f0.rgb, f0.a);
     b.through = light_through(b.diffuse, thin ? f0.rgb : float3(0.0f), flags);
-    b.layer = thin ? cloth_layer(h.instance) : 0u;
+    b.layer = thin ? cloth_layer(h.instance, back) : 0u;
     b.matte = (flags & PIXEL_MATTE) != 0u;
     b.glow = float3(0.0f);
     // Only emitters need their instance's first light.
@@ -149,7 +151,7 @@ Bounce sharp_bounce(FRAME, float3 dir, Hit h, float cone) {
     b.matte = (s.flags & SURFACE_MATTE) != 0u && !is_cloth(s.fabric);
     b.glow = s.emissive;
     b.light = s.light;
-    b.layer = (s.flags & MATERIAL_CLOTH) != 0u ? cloth_layer(h.instance) : 0u;
+    b.layer = (s.flags & MATERIAL_CLOTH) != 0u ? cloth_layer(h.instance, (s.flags & SURFACE_BACK) != 0u) : 0u;
     return b;
 }
 

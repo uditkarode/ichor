@@ -23,9 +23,15 @@ float cell_size(int level) { return CELL_SMALLEST * exp2(float(level)); }
 struct CellPlace { uint slot; uint key; float size; };
 
 // Thin cloth passes light on, so what lies behind it in the same cell has other light: more layers, or the wall behind a curtain. Cells of cloth
-// therefore belong to one `layer`, a number from 1 to 255 for the thing that is made of it, and are so many times flatter than others. For all else it is 0.
+// therefore belong to one `layer`, a number from 1 to 254 for the thing that is made of it and the side of it, and are so many times flatter than others.
+// For all else it is 0.
 #define CLOTH_FLATTER 8
-uint cloth_layer(uint instance) { return 1u + instance % 255u; }
+uint cloth_layer(uint instance, bool back) { return 1u + (instance % 127u) * 2u + (back ? 1u : 0u); }
+// The one of the other side.
+uint layer_behind(uint layer) { return layer == 0u ? 0u : ((layer - 1u) ^ 1u) + 1u; }
+// Which side of thin cloth something is on, 1 or 2, and 0 for all else.
+uint cloth_face(uint layer) { return layer == 0u ? 0u : 1u + ((layer - 1u) & 1u); }
+uint face_behind(uint face) { return face == 0u ? 0u : 3u - face; }
 
 CellPlace cell_place(FRAME, float3 p, float3 n, uint layer, float3 u) {
     int level = cell_level(F, p, u.z);

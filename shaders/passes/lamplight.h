@@ -279,7 +279,7 @@ float4 gloss_of(FRAME, uint2 px, Pixel x, float3 ng, INOUT(uint) rng) {
 float open_of(FRAME, uint2 px, Pixel x, float3 ng, INOUT(uint) rng) {
     if ((pixel_flags(x) & (MATERIAL_HAIR | MATERIAL_PASSES)) != 0u) return 1.0f;
     float3 u = float3(random2(rng), random(rng));
-    Bounced b = bounced_by_chance(F, x.p, ng, ng, (pixel_flags(x) & PIXEL_MOVED) != 0u, u, random(rng));
+    Bounced b = bounced_by_chance(F, x.p, ng, pixel_face(x), ng, (pixel_flags(x) & PIXEL_MOVED) != 0u, u, random(rng));
     LitFrom from_ = lit_from(b.way / max(b.much, 1e-9f), ng);
     float reach = patch_reach(F, x.p);
     Hit h;
@@ -729,7 +729,7 @@ float3 steady_light(FRAME, uint2 px, Pixel x, float3 v) {
     // Frostbite to Physically Based Rendering".
     float alpha = sq(f0.a);
     float3 to = normalize(mix(n, reflect(-v, n), (1.0f - alpha) * (sqrt(1.0f - alpha) + alpha)));
-    Bounced b = bounced_at(F, x.p, ng, ng, to, f0.a, moves);
+    Bounced b = bounced_at(F, x.p, ng, pixel_face(x), ng, to, f0.a, moves);
     // The light of the cell already has the mean of its corners in it.
     float3 color = min(pixel_diffuse(x), float3(0.95f)), corner = min(corner_light(saturate(lamp.w), color) / corner_light(clamp(b.open, 0.05f, 1.0f), color), float3(1.3f));
     // What comes from one half of all directions counts by three quarters for hair, as the mean of `hair_spread` over that half.
@@ -737,12 +737,12 @@ float3 steady_light(FRAME, uint2 px, Pixel x, float3 v) {
     if (pixel_is_cloth(x)) {
         Brdf m = woven_brdf(x, v);
         light += m.diffuse * cloth_past_mean(m.cloth) * b.light * (lit_turned(from_, ng, n) * corner) + fibers_albedo(m) * tex_read(F.gloss_soft, px).rgb;
-        if (max3(m.through) > 0.0f) light += m.through * bounced_at(F, x.p, -ng, -n, -n, 1.0f, moves).light;
+        if (max3(m.through) > 0.0f) light += m.through * bounced_at(F, x.p, -ng, face_behind(pixel_face(x)), -n, -n, 1.0f, moves).light;
         return light;
     }
     Brdf m = without_mirror(F, x, plain_brdf(x, v));
     light += m.diffuse * b.light * (hair ? float3(0.75f) : matte_share_of(m, v, from_.even_, from_.way) * lit_turned(from_, ng, n) * corner);
-    if (max3(m.through) > 0.0f && !hair) light += m.through * bounced_at(F, x.p, -ng, -n, -n, 1.0f, moves).light;
+    if (max3(m.through) > 0.0f && !hair) light += m.through * bounced_at(F, x.p, -ng, face_behind(pixel_face(x)), -n, -n, 1.0f, moves).light;
     if (hair) return light + m.f0 * b.light * 0.3f;
     if (is_mirror(F, x)) return light;
     float3 shine = b.shine * corner;

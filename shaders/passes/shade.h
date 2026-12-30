@@ -23,7 +23,7 @@ KERNEL_HOLES(find_sun) {
         uint flags = pixel_flags(x), rng = random_seed(px, F.frame, 61u);
         float3 d = sun_from(F, px), ng = unpack_direction(x.ng);
         bool front = dot(d, ng) > 0.0f, faces = dot(d, unpack_direction(x.n)) > 0.0f, skin = (flags & MATERIAL_SKIN) != 0u, hair = (flags & MATERIAL_HAIR) != 0u;
-        if ((flags & PIXEL_IN_JOINT) != 0u) far_ = 0.01f;
+        if ((flags & (PIXEL_IN_JOINT | MATERIAL_CLOTH)) == PIXEL_IN_JOINT) far_ = 0.01f;
         else if (hair || (flags & MATERIAL_PASSES) != 0u || (front && faces) || (skin && (front || faces))) {
             float3 from_ = offset_origin(x.p, front || skin ? ng : -ng);
             uint at = pixel_index(F, px);

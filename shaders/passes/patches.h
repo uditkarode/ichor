@@ -63,7 +63,8 @@ KERNEL(patch_trace) {
     if (x.t < 0.0f || ((x.diffuse | x.f0) & 0xffffffu) == 0u) return;
     uint flags = pixel_flags(x);
     float3 ng = unpack_direction(x.ng), p = x.p, t, b;
-    if ((flags & MATERIAL_PASSES) != 0u && random(rng) < 0.5f) ng = -ng;
+    uint face = pixel_face(x);
+    if ((flags & MATERIAL_PASSES) != 0u && random(rng) < 0.5f) { ng = -ng; face = face_behind(face); }
     bool moves = (flags & PIXEL_MOVED) != 0u;
     // Some of the rays are for what is seen in mirrors.
     if ((F.through[pixel_index(F, from_)] & HAS_PANE) != 0u && random(rng) < PATCH_MIRRORED) {
@@ -72,11 +73,13 @@ KERNEL(patch_trace) {
         float3 to = unpack_direction(w.dir);
         if (!trace_bounce(F, w.p, to, m)) return;
         p = float3(w.p) + to * m.t;
-        ng = rough_bounce(F, p, to, m).ng;
+        Bounce seen = rough_bounce(F, p, to, m);
+        ng = seen.ng;
+        face = cloth_face(seen.layer);
         moves = m.instance >= F.first_mover;
     }
     int level = int(floor(patch_level(F, p, moves)));
-    uint at = patch_claim(F, p, ng, level);
+    uint at = patch_claim(F, p, ng, face, level);
     if (at == NO_HIT) return;
     float have = float(F.patches[at].count & 0xffffu);
     if (random(rng) > clamp(PATCH_PLENTY / max(have, 1.0f), 0.25f, 1.0f)) return;
@@ -116,7 +119,7 @@ KERNEL(patch_trace) {
     float up = random(rng);
     // Larger cells stand in for smaller ones that are new.
     for (int k = 3; k >= 0; k = k == 1 ? 0 : k - 2) {
-        uint one = k == 0 ? at : patch_claim(F, p, ng, level + k);
+        uint one = k == 0 ? at : patch_claim(F, p, ng, face, level + k);
         if (one == NO_HIT) continue;
         if (k > 0) atomic_add(F.patch_sums[one].count, 1u);
         // It stays with one normal and one place, so that its light rests on curved surfaces too.
