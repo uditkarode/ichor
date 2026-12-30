@@ -1,6 +1,7 @@
 import { screen } from "ichor"
 
 export default screen({
+  shows: ["prompt", "message"],
   show: ({ world }) => world.place === "basement" && world.stage === "play",
   view: ({ world }) => (
     <box style={{ position: "absolute", left: 0, top: 0, width: "100%", height: "100%", alignItems: "center" }}>

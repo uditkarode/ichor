@@ -96,6 +96,39 @@ test "what can't be spawned is told with what would do" {
     }
 }
 
+/// A yard with a box that nobody can spawn, and with someone in it.
+priv const FEW: [(str, str); 5] = [
+    ("game.ts", "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"yard\" })\n")
+    ("kinds/hat.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.3, 0.1, 0.3] }, carry: true, hold: { grip: \"flat\", thumb: \"back\" } })\n")
+    ("kinds/guard.ts", "import { character } from \"ichor\"\nexport default character({ figure: \"Ann\", most: 1, names: [\"scout\"] })\n")
+    ("kinds/post.ts", "import { character } from \"ichor\"\nexport default character({ figure: \"Ann\" })\n")
+    ("places/yard.ts", "import { place, put } from \"ichor\"\nexport default place({ things: { post: put(\"post\", { at: [3, 0, 0], items: [\"hat\", \"hat\"] }) }, start: { at: [0, 0, 0] } })\n")
+]
+
+test "a kind is only spawned when its file says how many there can be" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let folders = write_game([(x.0.clone(), x.1.clone()) for x in FEW])?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        // The types tell it, and the rule does too where these are passed by.
+        for (code, example) in [("world.spawn(\"hat\", { at: [0, 0, 3] })", "most: 8 in kinds/hat.ts"), ("world.spawn(\"hat\" as never, { at: [0, 0, 3] })", "most: 8")] {
+            let told = trial(folders, LIBRARY, Aim {}, code)?
+            assert told.contains("rules can't spawn hat, since no file says how many of it there can be at a time") && told.contains("\"example\":\"$example\"")
+        }
+        assert trial(folders, LIBRARY, Aim {}, "world.spawn(\"crate\", { at: [0, 0, 3] })")?.contains("kinds/crate.ts: export default kind({ model: \\\"crate\\\", most: 8 })")
+        // A name that no file has is refused with the way to tell it, and one of `names` is known.
+        assert trial(folders, LIBRARY, Aim {}, "world.thing(\"boss\").remove()")?.contains("names: [\\\"boss\\\"]")
+        assert trial(folders, LIBRARY, Aim {}, "world.spawn(\"guard\", { at: [0, 0, 3], name: \"scout\" }); return world.thing(\"scout\").kind")?.contains("\"result\":\"guard\"")
+    }
+}
+
+test "someone who comes with two things of a kind has both, though rules spawn none of it" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let folders = write_game([(x.0.clone(), x.1.clone()) for x in FEW])?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        assert trial(folders, LIBRARY, Aim {}, "return world.thing(\"post\").items.length")?.contains("\"result\":2")
+    }
+}
+
 /// How often something struck the ball that a rule spawned as `mine`.
 priv fn hits(state: str) -> f64 {
     // Its name comes before its state.

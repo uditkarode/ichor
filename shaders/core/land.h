@@ -1,7 +1,7 @@
 // Open ground: grass, soil, rock, sand, snow, gravel, forest floor and pebbles, blended by where a point is. Two maps hold how
 // much of each layer covers a texel, in the order of `LAYERS` in `pkg/scene/land.blood`. Where two layers meet, the higher
-// parts of one stick out of the other. A third map holds the height of the water, the distance to its shore, the strength of
-// its waves and the height of the ground.
+// parts of one stick out of the other. A third map holds the height of the water, the distance to its shore, which liquid it is
+// and the height of the ground.
 
 #define LAND_ROCK 2u
 #define LAND_MIX 0.16f
@@ -19,15 +19,27 @@ float3 land_mean(uint k) {
 struct LandLayers { float4 a, b; };
 float layer_share(LandLayers m, uint k) { return k < 4u ? m.a[k] : m.b[k - 4u]; }
 
+// How strong the waves of a water are, where those of the sea have 1.
+float water_waves(uint liquid) { return liquid == LIQUID_SEA ? 1.0f : liquid == LIQUID_RIVER ? 0.6f : liquid == LIQUID_LAKE ? 0.35f : liquid == LIQUID_POOL ? 0.12f : 0.0f; }
+// How far the color of a water is from the green of a lake to the blue of the sea.
+float water_blue(uint liquid) { return liquid == LIQUID_SEA ? 1.0f : liquid == LIQUID_RIVER ? 0.36f : 0.0f; }
 // How the light goes down on its way through water, for each meter, and the share of the light from above that comes back out.
-float3 water_fades(float strong) { return mix(float3(0.62f, 0.26f, 0.34f), float3(0.40f, 0.085f, 0.060f), saturate(strong * 1.6f - 0.6f)); }
-float3 water_returns(float strong) { return mix(float3(0.012f, 0.022f, 0.012f), float3(0.004f, 0.022f, 0.030f), saturate(strong * 1.6f - 0.6f)); }
+float3 water_fades(uint liquid) { return mix(float3(0.62f, 0.26f, 0.34f), float3(0.40f, 0.085f, 0.060f), water_blue(liquid)); }
+float3 water_returns(uint liquid) { return mix(float3(0.012f, 0.022f, 0.012f), float3(0.004f, 0.022f, 0.030f), water_blue(liquid)); }
 
-// The height of the water near `p`, how far its shore is, how strong its waves are and the height of the ground.
-float4 water_near(FRAME, float2 p) {
-    if (F.land_map == NO_TEXTURE) return float4(-1e4f, 1e4f, 0.0f, 0.0f);
-    if (max(abs(p.x), abs(p.y)) > F.land_half) return F.land_sea > -1e4f ? float4(F.land_sea, -60.0f, 1.0f, F.land_sea - 14.0f) : float4(-1e4f, 1e4f, 0.0f, 0.0f);
-    return tex_clamp(F.textures[F.land_map + 2u].t, p / (2.0f * F.land_half) + 0.5f);
+// The height of the water near `p`, how far its shore is and the height of the ground, and in `liquid` what it is.
+float3 water_near(FRAME, float2 p, OUT(uint) liquid) {
+    liquid = 0u;
+    if (F.land_map == NO_TEXTURE) return float3(-1e4f, 1e4f, 0.0f);
+    if (max(abs(p.x), abs(p.y)) > F.land_half) {
+        if (F.land_sea <= -1e4f) return float3(-1e4f, 1e4f, 0.0f);
+        liquid = LIQUID_SEA;
+        return float3(F.land_sea, -60.0f, F.land_sea - 14.0f);
+    }
+    float2 uv = p / (2.0f * F.land_half) + 0.5f, size = tex_size(F.textures[F.land_map + 2u].t);
+    // Between two waters there is no third one.
+    liquid = uint(tex_read(F.textures[F.land_map + 2u].t, uint2(clamp(uv * size, float2(0.0f), size - 1.0f))).z + 0.5f);
+    return tex_clamp(F.textures[F.land_map + 2u].t, uv).xyw;
 }
 
 LandLayers land_layers(FRAME, float3 p, float up) {
@@ -162,12 +174,13 @@ LandLook land_look(FRAME, uint first, float3 p, float3 n, float wide, float3 dx,
 
 // What water does to the ground in it and beside it: `color`, `rough` and what it mirrors.
 void land_by_water(FRAME, float3 p, INOUT(float3) color, INOUT(float) rough, INOUT(float3) f0) {
-    float4 w = water_near(F, p.xz);
+    uint liquid;
+    float3 w = water_near(F, p.xz, liquid);
     if (w.x < -9e3f) return;
     float above = p.y - w.x;
     if (above > 1.0f) return;
-    float edge = above + (noise4(float3(p.xz * 1.7f, 2.0f)).x - 0.5f) * 0.10f * (0.3f + w.z);
-    float wet = smoothstep(LAND_WET * w.z + 0.05f, LAND_WET * w.z * 0.35f, edge);
+    float strong = water_waves(liquid), edge = above + (noise4(float3(p.xz * 1.7f, 2.0f)).x - 0.5f) * 0.10f * (0.3f + strong);
+    float wet = smoothstep(LAND_WET * strong + 0.05f, LAND_WET * strong * 0.35f, edge);
     color *= mix(1.0f, 0.42f, wet);
     rough = mix(rough, 0.32f, wet * (1.0f - smoothstep(0.0f, 0.02f, -above)));
     f0 = mix(f0, float3(0.022f), wet);
@@ -177,7 +190,7 @@ void land_by_water(FRAME, float3 p, INOUT(float3) color, INOUT(float) rough, INO
     float2 q = p.xz * 1.9f;
     float a = noise4(float3(q + float2(t * 0.35f, 0.0f), t)).x, b = noise4(float3(q * 1.3f - float2(0.0f, t * 0.4f), t * 0.8f + 9.0f)).x;
     float lines = pow(saturate(1.0f - abs(a - b) * 3.2f), 5.0f);
-    color *= mix(1.0f, 0.62f + 1.7f * lines, smoothstep(0.03f, 0.35f, deep) * exp(-deep * 0.45f)) * exp(-water_fades(w.z) * deep * 0.8f);
+    color *= mix(1.0f, 0.62f + 1.7f * lines, smoothstep(0.03f, 0.35f, deep) * exp(-deep * 0.45f)) * exp(-water_fades(liquid) * deep * 0.8f);
 }
 
 // The color of the ground for light that bounces off it.

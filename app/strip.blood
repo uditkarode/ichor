@@ -21,7 +21,7 @@ const OF_ALL: u64 = 4
 const NARROW: f32 = 0.62
 
 fn strip_args() -> Vec<Arg> { [
-    text("of", "player, the name of a character or the index of a person, whom the camera goes along with"), choice("from", [x.0.clone() for x in SIDES], "the side of them that the camera is on, right by default")
+    text("of", "player, the name of a character or the index of a person, whom the camera goes along with"), choice("from", [x.0.clone() for x in SIDES], "the side of them that the camera is on, right by default. Where a wall is close behind it, it goes on to the next side with room")
     num("far", "meters from them to the camera, 3 by default"), num("high", "how far above their feet the camera looks at, 0.95 by default: 1.6 for the face")
 ] }
 

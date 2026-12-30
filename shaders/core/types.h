@@ -64,6 +64,8 @@ struct Material {
     uint passes_color;
     // How many meters above it shadows on a person begin whose surface has pits and steps that people do not have, as that of a scan.
     float pits;
+    // The liquid that it is the surface of, as LIQUID_POOL and so on, or 0.
+    uint liquid;
     // Where its three `PLACED_*` pictures begin in `placings`, counted from 1, or 0 where all lie on the texture coordinates as they are.
     uint placed;
 };
@@ -245,6 +247,12 @@ struct ClothBox { packed_float3 low; float moved; packed_float3 high; uint shows
 #define MATERIAL_CURTAIN 536870912u
 // Clothes. With `MATERIAL_PERSON` that is what is not skin.
 #define MATERIAL_WORN 1073741824u
+// The numbers of `Liquid` in `pkg/scene/scene.blood`.
+#define LIQUID_POOL 1u
+#define LIQUID_LAKE 2u
+#define LIQUID_RIVER 3u
+#define LIQUID_SEA 4u
+#define LIQUID_DRINK 5u
 #define SIGN_STEPS 8.0f
 // How wide the beam of a lamp is that shines one way: a number from 1 to 15 in these bits, or 0 for one that shines all around.
 #define BEAM_SHIFT 20u
@@ -274,7 +282,9 @@ struct Hit { uint instance; uint primitive; float2 bary; float t; };
 
 // What a camera ray meets first. `instance` is NO_HIT for the sky.
 // For a reflection behind glass, primary can replace the distance with
-// the mirror instance. The first instance stays available to rain.
+// the mirror instance. The first instance stays available to rain, with
+// SEEN_WATER where rain has left water behind it.
+#define SEEN_WATER 0x80000000u
 struct Seen { uint instance, primitive; packed_float2 bary; uint distance_or_mirror; };
 
 // Camera-relative positions for repeated taps of the denoisers. LitPoint

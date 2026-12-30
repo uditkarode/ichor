@@ -8,7 +8,7 @@ priv fn pond() -> ichor.scene.Scene needs { std.sys.Fs } fails { ichor.scene.Bad
 }
 
 priv fn box(mut m: Motion, x: f32, y: f32, weight: f32) -> u64 fails { MotionError } {
-    m.add_thing(Thing { name: "box", forms: [Form { size: math.Vec3.splat(0.5), middle: math.Vec3.new(0.0, 0.25, 0.0), weight: .Some(weight) }], mode: .Loose, at: math.Vec3.new(x, y, 0.0) })?
+    m.add_thing(Thing { name: "box", forms: [Form { white: 0.2, size: math.Vec3.splat(0.5), middle: math.Vec3.new(0.0, 0.25, 0.0), weight: .Some(weight) }], mode: .Loose, at: math.Vec3.new(x, y, 0.0) })?
 }
 
 test "things float by their weight, and go on the same way after a load" { provide { std.sys.MemFs } {

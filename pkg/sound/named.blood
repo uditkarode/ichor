@@ -3,14 +3,14 @@ namespace ichor.sound
 
 /// Each name with its decibels a meter away, over the loudest eighth of a second, as `script/runtime/sounds.ts` has them, and
 /// how much louder than 0 dB its parts in this file are together.
-pub const NAMED: [(str, f32, f32); 36] = [
+pub const NAMED: [(str, f32, f32); 37] = [
     ("steps", 45.0, 0.0), ("door", 56.0, -1.0), ("lock", 45.0, 3.2), ("knock", 62.0, -1.0), ("thud", 58.0, -2.5), ("wood", 58.0, 0.5)
     ("metal", 66.0, 2.2), ("glass", 74.0, 3.7), ("crash", 84.0, 0.0), ("paper", 38.0, -2.0), ("coins", 48.0, 3.1), ("click", 42.0, 5.0)
     ("drawer", 50.0, -0.3), ("switch", 44.0, 4.3), ("voice", 60.0, -2.4), ("shout", 80.0, 2.5), ("whistle", 82.0, -0.2), ("bell", 78.0, 1.1)
     ("alarm", 95.0, 3.8), ("splash", 60.0, -2.1), ("engine", 72.0, -1.2), ("pop", 66.0, -1.5), ("whoosh", 50.0, -0.4), ("beep", 62.0, 9.0)
     ("buzz", 62.0, 0.5), ("chime", 62.0, 3.2), ("heartbeat", 40.0, -1.6), ("phone", 74.0, 4.0), ("tick", 40.0, 4.3), ("horn", 100.0, 1.6)
     ("bang", 110.0, -2.7), ("bark", 84.0, -1.1), ("howl", 82.0, 0.0), ("motor", 70.0, -2.9), ("tires", 62.0, -2.4)
-    ("skid", 80.0, 5.1)
+    ("skid", 80.0, 5.1), ("whisper", 40.0, -2.4)
 ]
 
 /// How much higher the other tones are than the lowest one, for a bar and for a disc that are free at their edges.
@@ -20,9 +20,6 @@ priv const DISC: [f32; 8] = [1.0, 1.73, 2.33, 3.9, 4.1, 6.3, 6.71, 7.35]
 priv const PLATE: [f32; 8] = [1.0, 1.58, 2.24, 2.96, 3.61, 4.72, 6.1, 7.9]
 /// The tones that a mouth has above the three of its vowel, as one that is wide.
 priv const FOURTH: f32 = 4200.0
-
-/// A voice that is not as loud as this whispers.
-priv const WHISPER: f32 = 0.2
 
 /// What rings when it is hit: its lowest tone, those above it, the seconds in which the lowest fades by 60 dB, the frequency
 /// from where tones fade twice as fast, the milliseconds that the hit lasts, how much less the higher tones get, and how far
@@ -52,7 +49,8 @@ pub fn Maker.named(name: str, loud: f32, seed: u32) -> Option<Maker> {
         "click" => m.click()
         "drawer" => m.drawer()
         "switch" => m.switch()
-        "voice" => m.speak(loud < WHISPER)
+        "voice" => m.speak(false)
+        "whisper" => m.speak(true)
         "shout" => m.shout()
         "whistle" => m.whistle()
         "bell" => m.bell()

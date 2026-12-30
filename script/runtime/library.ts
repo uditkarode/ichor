@@ -50,7 +50,7 @@ export const nameOf = (file: string): string => file.slice(file.lastIndexOf("/")
 const rounded = (size: V3): string => JSON.stringify(size.map(x => Number(x.toPrecision(3))))
 
 /** The size of a file that is turned by some degrees. */
-const turnedSize = ([wide, high, deep]: V3, turn: number): V3 => (Math.abs(turn) % 180 === 90 ? [deep, high, wide] : [wide, high, deep])
+export const turnedSize = ([wide, high, deep]: V3, turn: number): V3 => (Math.abs(turn) % 180 === 90 ? [deep, high, wide] : [wide, high, deep])
 
 /** Where the middle of the bottom of a model is from the origin of its file, or what is missing to tell that. */
 function fromOrigin(def: ModelDef, f: ModelFile | null | undefined, at: string): V3 | Refusal {
@@ -112,10 +112,8 @@ export function plainKinds(files: Files, library: Library): void {
   }
 }
 
-/** Adds the models of the library that kinds of the game name to those of the game, for their model and for poses with another one. */
-export function takeUsed(files: Files, library: Library, paths: readonly string[]): void {
-  const text = paths.filter(p => p.startsWith("kinds/")).map(p => host.file(`${p}.js`)).join("\n")
-  const named = new Set([...text.matchAll(/["'`](\w+)["'`]/g)].map(m => m[1]!))
-  for (const k of files.kinds.values()) if (typeof k.model === "string") named.add(k.model)
+/** Adds the models out of parts that kinds of the game use to those of the game. */
+export function takeUsed(files: Files, library: Library): void {
+  const named = new Set([...files.kinds.values()].flatMap(k => [k.model, ...k.forms ?? [], ...k.shows ?? []]))
   for (const [name, def] of library.parts) if (named.has(name) && !files.models.has(name)) files.models.set(name, def)
 }

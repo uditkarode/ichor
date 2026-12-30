@@ -35,6 +35,8 @@ pub struct Maker {
     priv hiss: f32 = 0.0
     priv hiss_goal: f32 = 0.0
     priv voice: f32 = 120.0
+    /// How much higher the tones of the mouth are than those of a long one.
+    priv mouth: f32 = 1.0
     /// The parts of a sound that has a name.
     priv chords: Vec<Chord> = []
     priv rushes: Vec<Rush> = []
@@ -205,7 +207,7 @@ pub fn Maker.tone(hz: f32, db: f32) -> Maker { Maker { kind: .Tone, pitch: hz, l
 /// Someone who talks without words, `high` as a woman's voice or not.
 pub fn Maker.talk(high: bool, seed: u32) -> Maker {
     let dice = Dice { state: seed }
-    Maker { kind: .Talk, voice: if high { dice.between(180.0, 230.0) } else { dice.between(95.0, 135.0) }, level: from_db(dice.between(58.0, 63.0) - 94.0), life: std.u64.MAX, dice }
+    Maker { kind: .Talk, voice: if high { dice.between(180.0, 230.0) } else { dice.between(95.0, 135.0) }, mouth: if high { 1.15 } else { 1.0 }, level: from_db(dice.between(58.0, 63.0) - 94.0), life: std.u64.MAX, dice }
 }
 
 /// A recording of the mixer, from its beginning to its end. `loud` is 1 for how loud the file is.
@@ -349,8 +351,7 @@ priv fn Maker.fill_talk(mut m: Maker, mut out: [f32]) {
         m.open += (m.open_goal - m.open) * 0.05
         m.pitch += (m.dice.swing() * 3.0 - m.pitch) * 0.04
         let sharp: [f32; 3] = [0.14, 0.09, 0.09]
-        let high: f32 = if m.voice > 160.0 { 1.15 } else { 1.0 }
-        for k in 0..3 { m.tunes[k] = tune(m.shape[k] * high, sharp[k]) }
+        for k in 0..3 { m.tunes[k] = tune(m.shape[k] * m.mouth, sharp[k]) }
         m.rise += (m.rise_goal - m.rise) * 0.02
         m.hiss += (m.hiss_goal - m.hiss) * 0.12
         let step = m.voice * (1.0 + 0.03 * m.pitch + 0.05 * m.open + m.rise) / RATE

@@ -598,7 +598,7 @@ fn Session.live(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.scrip
     if s.hearing.on {
         for a in s.people.all {
             if !a.shown || a.now.at.distance(s.r.camera.eye) > STEPS_HEARD { continue }
-            for at in a.landings() { s.hearing.footstep(s.people.cast.kinds[a.kind].name, at, surface_at(s.motion, at), std.f32.max(a.now.speed, 0.4)) }
+            for at in a.landings() { if surface_at(s.motion, at) is .Some(of) { s.hearing.footstep(s.people.cast.kinds[a.kind].name, at, of, std.f32.max(a.now.speed, 0.4)) } }
         }
     }
 }
@@ -829,7 +829,8 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             if w.plain.len() > 0 {
                 if !s.player.on || s.plays.len() == 0 { fail Refused { why: "only the player of a game can look at something by its name", example: "look x=-14 y=1.2 z=12" } }
                 s.move_player("look", std.json.encode(w.plain[0]))?
-            } else if w.text("x") is .Some(_) {
+            } else if w.text("x") is .Some(_) || w.text("y") is .Some(_) || w.text("z") is .Some(_) {
+                if w.text("x") is .None || w.text("z") is .None { fail Refused { why: "look needs x= and z= of the point to face. Without y= it is as high as the camera", example: "look x=-14 z=12" } }
                 let e = s.r.camera.eye
                 let d = math.Vec3.new(w.number("x", 0.0)?, w.number("y", e.y)?, w.number("z", 0.0)?).sub(e).normalize_or_zero()
                 s.yaw = std.f32.atan2(d.x, -d.z) / RADIANS
@@ -868,7 +869,10 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
                 s.set_body(who)?
                 if who is .Some(_) && w.text("view") is .None { s.set_behind(true)? }
             }
-            if w.text("view") is .Some(v) { s.set_behind(v == "behind")? }
+            if w.text("view") is .Some(v) {
+                if v == "behind" && s.player.body is .None { fail Refused { why: "the player has no body for the camera to be behind", valid: [s.people.cast.kinds[a.kind].name.clone() for a in s.people.all], example: "walk body=0" } }
+                s.set_behind(v == "behind")?
+            }
             if w.plain.len() > 0 || w.text("x") is .Some(_) || w.text("z") is .Some(_) {
                 if s.plays.len() > 0 { fail Refused { why: "in a game the rules move the player", valid: ["press", "put", "replay"], example: "put bar.middle" } }
                 if w.text("x") is .None || w.text("z") is .None { fail Refused { why: "walk to needs x= and z=, the place to walk to", example: "walk to x=-14 z=12" } }
@@ -1103,6 +1107,9 @@ pub fn Session.need_paint(mut s: Session, strength: f32) needs { ichor.gpu.Gpu, 
     s.r.renew_paint()?
     if s.r.prepare_paint() is .Some(why) { fail Refused { why } }
 }
+
+/// Whether pictures between drawn ones are made up while someone plays, which goes with DLSS on graphics cards that can.
+fn Session.makes_frames(s: Session) -> bool needs { ichor.gpu.Gpu } { s.r.settings.upscaler == .Dlss && ichor.gpu.Gpu.info(s.r.dev).uses.contains("frames") }
 
 /// Refuses where `count` pictures between others cannot be made up.
 pub fn Session.need_between(mut s: Session, count: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused } {

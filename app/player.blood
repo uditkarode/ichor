@@ -152,16 +152,10 @@ pub fn Session.set_body(mut s: Session, body: Option<u64>) fails { ichor.motion.
     }
 }
 
-/// Puts the camera behind the player's shoulder, or in their eyes. Someone without a body gets that of the last one who
-/// walks around.
+/// Puts the camera behind the player's shoulder, or in their eyes. Without a body there is nothing to be behind of.
 pub fn Session.set_behind(mut s: Session, behind: bool) fails { ichor.motion.MotionError } {
     s.set_walking(behind || s.player.on)?
-    if behind && s.player.body is .None {
-        let some = [i for i in 0..s.people.all.len() if s.people.all[i].seat is .None]
-        if some.len() == 0 { return }
-        s.set_body(.Some(some[some.len() - 1]))?
-    }
-    s.player.behind = behind
+    s.player.behind = behind && s.player.body is .Some(_)
     s.player.boom = 0.0
 }
 
@@ -261,8 +255,10 @@ fn Session.walk_on(mut s: Session, seconds: f32) fails { ichor.motion.MotionErro
     if s.hearing.on {
         let at = s.player.pawn.at
         // The feet of a body are heard as those of all people are.
-        if s.player.pawn.landed > 1.0 { s.hearing.footstep("the player", at, surface_at(s.motion, at), s.player.pawn.landed) }
-        else if s.player.stepped && s.player.body is .None { s.hearing.footstep("the player", at, surface_at(s.motion, at), s.player.speed) }
+        if surface_at(s.motion, at) is .Some(of) {
+            if s.player.pawn.landed > 1.0 { s.hearing.footstep("the player", at, of, s.player.pawn.landed) }
+            else if s.player.stepped && s.player.body is .None { s.hearing.footstep("the player", at, of, s.player.speed) }
+        }
     }
     s.player.ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
 }
