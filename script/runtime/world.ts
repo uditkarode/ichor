@@ -283,7 +283,7 @@ const EVERY = { light: 6, sight: 4, target: 3, loops: 20 }
 /** Decibels that a sound that goes on has to become quieter before someone who knows of it forgets it. */
 const FORGETS = 6
 /** Sounds of the engine that the loudness of speech in the settings counts for. */
-const SPOKEN = ["voice", "shout"]
+const SPOKEN = ["voice", "whisper", "shout"]
 /** How deep rules can call rules. */
 const DEEPEST = 32
 
