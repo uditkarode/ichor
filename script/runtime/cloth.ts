@@ -8,7 +8,7 @@ import type { ModelMade } from "./handover.js"
 import { host } from "./host.js"
 import type { V3 } from "./host.js"
 import { Refusal, unknown } from "./refusal.js"
-import { add, clamp, distance, scale, sub, turned, unit } from "./vec.js"
+import { add, clamp, distance, scale, sub, unit } from "./vec.js"
 import type { PersonState, ThingState, World } from "./world.js"
 
 /** A point of a cloth, from 0 to 1 across it and up along its warp, or an edge or a corner by its name. */
@@ -29,7 +29,7 @@ const EDGES: Readonly<Record<string, Line>> = {
 }
 /** The fabrics of the engine that a text names, in the order of `Fabric` in ichor.d.ts. */
 export const FABRICS = ["cotton", "twill", "denim", "jersey", "rib", "knit", "fleece", "wool", "corduroy", "nylon", "satin", "linen", "leather", "silk"]
-export const fabricsIn = (text: string): string[] => FABRICS.filter(f => new RegExp(`["'`]${f}["'`]`).test(text))
+export const fabricsIn = (text: string): string[] => FABRICS.filter(f => ['"', "'", "`"].some(q => text.includes(q + f + q)))
 /** The parts of a body that can hold a cloth, as pkg/people names them. */
 const BONES = ["right_hand", "left_hand", "head", "chest", "hips", "right_foot", "left_foot"]
 /** Meters of a side: a cloth that is smaller is no cloth, and one that is larger takes more points than the card moves in time. */
