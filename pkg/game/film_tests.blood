@@ -243,7 +243,7 @@ test "a thing can speak in a dialogue, and nobody who isn't there" {
         let right = looked("", [("dialogues/chat.ts", talk("box")), ("tests/chat.ts", heard.clone())])?
         if !right.contains("\"ok\":true,\"passed\":1") { std.test.fail_msg(right) }
         let wrong = looked("", [("dialogues/chat.ts", talk("bob")), ("tests/chat.ts", heard)])?
-        if !wrong.contains("\"ok\":false") || !wrong.contains("bob") || !wrong.contains("\"ann\"") { std.test.fail_msg(wrong) }
+        if !wrong.contains("\"ok\":false") || !wrong.contains("bob") || !wrong.contains("ThingName") { std.test.fail_msg(wrong) }
     }
 }
 
