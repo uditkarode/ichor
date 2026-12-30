@@ -96,6 +96,11 @@ export interface Scene {
   readonly solid?: Readonly<Record<string, SceneBlock & { readonly thing?: string }>>
   /** What stands in it by itself and can be taken away. */
   readonly things?: readonly SceneThing[]
+  /**
+   * The trunk and the crown of its trees, for what is worked out around them: `trunk` is half of how wide it is, and `crown` begins at a
+   * height above the ground and goes as far around the trunk as `radius`.
+   */
+  readonly treeShape?: { readonly trunk: number; readonly crown: { readonly from: number; readonly radius: number } }
 }
 /** A rectangle between two corners, x to the east and z to the south. */
 export interface SceneBlock { readonly frame?: string; readonly from: readonly [x: number, z: number]; readonly to: readonly [x: number, z: number] }

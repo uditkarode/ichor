@@ -117,7 +117,7 @@ pub fn add_models(mut s: ichor.scene.Scene, folders: Folders, text: str) -> Vec<
             let parts = if m.get_view("parts") is .Some(list) { parts_in(list)? } else { [] }
             let x = if parts.len() > 0 { s.add_model(name, size, parts)? }
             else if word_in(m, "file") is .Some(file) { s.add_model_file(name, std.path.join(folders.game, "assets/$file"), .Some(size), number_in(m, "turn") ?? 0.0, said_in(m))? }
-            else { s.add_library_model(name, std.path.join(folders.engine, "assets/props"), .None)? ?? s.add_model(name, size, [ichor.scene.ModelPart { shape: .Box(size, .None) }])? }
+            else { s.add_library_model(name, std.path.join(folders.engine, "assets/props"), .None)? ?? (fail ichor.scene.BadFile { path: "assets/$name.ts", why: "there is no model of this name: neither a file of the game, nor of the library, nor in assets/props" }) }
             if m.get_view("wheels") is .Some(list) { if x.wheels.len() == 0 { s.part_wheels(mut x, hubs_in(list)) } }
             if m.get_view("more") is .Some(list) { if list.len() > 0 { x.add(s.add_model("$name more", size, parts_in(list)?)?) } }
             x.weight = number_in(m, "weight")

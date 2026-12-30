@@ -111,4 +111,6 @@ export const honore = {
     "the advertising column": { thing: "square.column", from: [-21.2, 8.8], to: [-19.6, 10.4] },
     "the fountain": { thing: "square.fountain", from: [-30.5, -2.4], to: [-29.5, -1.4] },
   },
+  // The planes in the square.
+  treeShape: { trunk: 0.35, crown: { from: 2.4, radius: 2.5 } },
 } as const satisfies Scene

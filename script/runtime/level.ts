@@ -142,12 +142,14 @@ export function levelOf(files: Files, name: string): Laid {
       },
       anew() { filled = placed; numbers = new Map(counted) },
       before: (what, from) => ask.before(what, from),
-      sizeOf: model => files.models.get(model)?.size ?? sizes[model] ?? kinds[model.replace("box of ", "")]?.size ?? [1, 1, 1],
+      sizeOf: model => files.models.get(model)?.size ?? sizes[model] ?? kinds[model.replace("box of ", "")]?.size ?? (() => { throw new Refusal(`nobody knows how large ${model} is`, { at: `assets/${model}` }) })(),
     },
     fill(library, problems) {
       sizes = library
       kinds = kindFacts(files, library)
-      filled = placed = fill(place, layout, kinds, onLand(), new Set(Object.entries(place.things).filter(([n, p]) => hides(files, n, p.put, (p.where as { state?: object }).state ?? {})).map(([n]) => n)))
+      const stated = new Set(Object.entries(place.things).filter(([, p]) => (p.where as { hidden?: boolean }).hidden).map(([n]) => n))
+      for (const [n, p] of Object.entries(place.things)) if (!stated.has(n) && hides(files, n, p.put, (p.where as { state?: object }).state ?? {})) problems.push(new Refusal(`${n} does not show at first, and its place does not say so: with \`hidden\`, so that nothing is thought to stand there`, { at: entry(`places/${name}.js`, `things.${n}`), example: "hidden: true" }))
+      filled = placed = fill(place, layout, kinds, onLand(), stated)
       this.start = filled.start
       problems.push(...[...layout.refused, ...filled.refused].map(r => new Refusal(r.why, { ...r.more, at: r.more.at?.startsWith("kinds/") ? r.more.at : entry(`places/${name}.js`, r.more.at ?? "") })))
       return new Map(Object.entries(filled.things))

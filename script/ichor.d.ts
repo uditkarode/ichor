@@ -178,7 +178,10 @@ declare module "ichor" {
     camera_right?: number
     /** Meters that it is above the eyes. 0.15 by default. */
     camera_up?: number
-    /** "none" is for games in which the player has no body, as in a strategy or puzzle game: only the camera moves, with the keys, the wheel, Q and E, and the pointer. */
+    /**
+     * Who the player is. All views but "eyes" need it, since they show the player from outside. "none" is for games in which the player has no
+     * body, as in a strategy or puzzle game: only the camera moves, with the keys, the wheel, Q and E, and the pointer.
+     */
     figure?: FigureName | "none"
     /** Meters a second: 1.6, 4 and 0.9 by default. */
     walk?: number
@@ -1145,7 +1148,12 @@ declare module "ichor" {
   export function put<K extends KindName>(kind: K, where: Where & Start<K> & Going<K>): Put
   type Start<K extends KindName> = { /** What of its state is different at first from that in its kind: `put("jar", { on: "shelf", state: { holds: "flour" } })`. */ readonly state?: Partial<StateOf<K>> } & (Kinds[K] extends CharacterKind<infer _> ? { readonly patrol?: readonly Spot[]; readonly wait?: number; /** What they come with: `items: ["hat", "blaster"]`. The last one that is not worn is in their hand. */ readonly items?: readonly KindName[] } : {})
   /** What a place can tell about a thing beside where it goes at first. */
-  type Going<K extends KindName> = Kinds[K] extends CharacterKind<infer _> ? {} : { /** Points that it goes through by itself, from where it is put: see `travel` of its kind. */ readonly way?: readonly (Spot | Vec3)[] }
+  type Going<K extends KindName> = Kinds[K] extends CharacterKind<infer _> ? {} : {
+    /** Points that it goes through by itself, from where it is put: see `travel` of its kind. */
+    readonly way?: readonly (Spot | Vec3)[]
+    /** Says that it does not show at first, so that nothing is thought to stand there. Its `pose` can show it later. */
+    readonly hidden?: true
+  }
   /** What `spawn` can tell beside where it goes. */
   export interface Spawned {
     /** A name of its own, such as "boss". Without one it is called after its kind, as in "drone_7". */

@@ -119,6 +119,15 @@ function hidden(made: Record<string, unknown>): Refusal[] {
   return out
 }
 
+/** The player is seen from outside, and nobody says who they are. */
+function missingFigure(files: Files, library: Library): Refusal[] {
+  const { figure, view = "eyes" } = files.game.player ?? {}
+  if (figure !== undefined) return []
+  const seen = view !== "eyes" || [...files.places.values()].some(p => ((p as { view?: string }).view ?? "eyes") !== "eyes")
+  if (!seen) return []
+  return [new Refusal("the player is seen from outside, and game.ts does not say who they are: with `figure`", { at: "game.ts", valid: [...library.figures, "none"], example: `player: { figure: "${library.figures[0] ?? "none"}" }` })]
+}
+
 /** What the types can't tell about a game. */
 function wrong(files: Files): Refusal[] {
   const out: Refusal[] = []
@@ -182,7 +191,7 @@ const calls: Record<string, (text: string) => unknown> = {
     problems.push(...takeFacts(files))
     problems.push(...takeVehicles(files))
     loaded = { files, library, paths: Object.keys(made) }
-    problems.push(...takeSounds(files, library.sounds), ...hidden(made), ...wrong(files), ...missingFacts(files))
+    problems.push(...takeSounds(files, library.sounds), ...hidden(made), ...wrong(files), ...missingFigure(files, library), ...missingFacts(files))
     loadProblems = [...rustProblems, ...problems.map(told)]
     const known = knownPlaces(files)
     return {
@@ -257,13 +266,11 @@ const calls: Record<string, (text: string) => unknown> = {
       if (/\.show\(/.test(text)) for (const m of modelsIn(text)) models.add(m)
     }
     const { figure } = files.game.player ?? {}
-    // All views but that out of the player's eyes show them.
-    const seen = (files.game.player?.view ?? def.view ?? "eyes") !== "eyes" || (def.view ?? "eyes") !== "eyes"
     const plain = (m: string): ModelMade => (m.startsWith("box of ") ? boxMade(files, m) : modelMade(files.models.get(m), m, library.models[m]!))
     const drivers = new Map([...files.kinds].flatMap(([n, k]) => (k.drives ? [[modelName(n, k.model), k] as const] : [])))
     const made = (m: string): ModelMade => { const k = drivers.get(m), x = plain(m), f = k && factsOf(k); return f ? withWheels(x, f, m.startsWith("box of ")) : x }
     const lit = [...models].filter(m => !m.endsWith(unlit("")))
-    filling = { models: [...lit.map(made), ...lit.filter(m => all.has(unlit(m))).map(m => ({ ...made(m), name: unlit(m), off: m }))], things, people, player: figure === "none" ? null : figure ?? (seen ? library.figures[0] ?? null : null) }
+    filling = { models: [...lit.map(made), ...lit.filter(m => all.has(unlit(m))).map(m => ({ ...made(m), name: unlit(m), off: m }))], things, people, player: figure === undefined || figure === "none" ? null : figure }
     filled = once(() => mark(`${name} ${JSON.stringify([things, people])}`))
     if (scripts().some(f => makesEffects(host.file(`${f}.js`)))) {
       const { models: more, ...others } = forEffects()
