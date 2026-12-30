@@ -1443,10 +1443,11 @@ export class World {
     this.fillHands()
     beginCamera(this)
     for (const p of [...this.s.people]) { const put = p.spawned ? undefined : this.def.things[p.name]; if (put) bring(this, p, itemsOf(put)) }
+    for (const t of this.s.things) if (t.cloth && !t.gone) lay(this, t)
     this.call(`${this.s.place}.start`, this.def.on?.["start"], {})
     for (const p of this.s.people) if (p.route.spots.length && p.task.name === "none") p.task = { ...resting(0), name: "patrol", step: 0 }
     for (const x of [...this.s.things, ...this.s.people]) if (!x.spawned && this.isThere(x) && !("home" in x && x.gone)) this.tell(x, "start")
-    for (const t of this.s.things) { if (t.cloth && !t.gone) lay(this, t); this.pose(t) }
+    for (const t of this.s.things) this.pose(t)
     lampsOff(this)
     this.tellEffects()
     tellGrips(this, true)

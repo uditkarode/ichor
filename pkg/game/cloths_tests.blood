@@ -3,8 +3,8 @@ namespace ichor.game
 
 priv const SHAWL: str = "import { kind } from \"ichor\"\nimport type { Color, Fabric } from \"ichor\"\nexport default kind({\n  model: { cloth: [1.2, 0.8], fabric: \"silk\", color: \"#8a2f3c\", fastens: { zip: [\"left\", \"right\"], button: [[0.1, 0.9], [0.9, 0.9]] } },\n  state: { fabric: \"silk\" as Fabric, color: \"#8a2f3c\" as Color, zip: 0 },\n  pose: ({ self }) => ({ fabric: self.fabric, color: self.color, fastened: { zip: self.zip } }),\n})\n"
 priv const CURTAIN: str = "import { kind } from \"ichor\"\nexport default kind({ model: { cloth: [1.4, 2], fabric: \"linen\", hangs: [\"top\", [0.5, 0.5]] } })\n"
-priv const PARLOR: str = "import { place, put } from \"ichor\"\nexport default place({\n  things: { stand: put(\"crate\", { at: [0, 0, -2] }), shawl: put(\"shawl\", { on: \"stand\" }), curtain: put(\"curtain\", { at: [3, 0.5, -2] }) },\n  start: { at: [0, 0, 1] },\n})\n"
-priv fn draped(play: str) -> str { "import { test } from \"ichor\"\nexport default test({\n  place: \"yard\",\n  play({ bot, world, player, expect }) {\n    const shawl = world.thing(\"shawl\"), curtain = world.thing(\"curtain\")\n    bot.wait(0.1)\n$play\n  },\n})\n" }
+priv const PARLOR: str = "import { place, put } from \"ichor\"\nexport default place({\n  things: { stand: put(\"crate\", { at: [0, 0, -2] }), shawl: put(\"shawl\", { on: \"stand\" }), curtain: put(\"curtain\", { at: [3, 0.5, -2], facing: \"south\" }) },\n  start: { at: [0, 0, 1] },\n})\n"
+priv fn draped(play: str) -> str { "import { test } from \"ichor\"\nexport default test({\n  place: \"yard\",\n  play({ bot, world, player, expect }) {\n    const shawl = world.thing(\"shawl\"), curtain = world.thing(\"curtain\")\n    void [player, shawl, curtain]\n    bot.wait(0.1)\n$play\n  },\n})\n" }
 
 priv fn parlor(play: str) -> str needs { ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
     tried([("kinds/shawl.ts", SHAWL), ("kinds/curtain.ts", CURTAIN), ("places/yard.ts", PARLOR), ("tests/cloth.ts", draped(play))])?

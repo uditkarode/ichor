@@ -78,7 +78,7 @@ declare module "ichor" {
   export type Data = string | number | boolean | null | readonly Data[] | { readonly [key: string]: Data }
   type Same<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false
   /** The type of a first value for what comes after it: any number for 0, any text for "", and lists that get longer. What has a type of its own, as in `[] as string[]`, keeps it. */
-  type Wide<T> = [T] extends [string] ? (true extends IsUnion<T> ? T : string)
+  type Wide<T> = [T] extends [string] ? (true extends IsUnion<T> ? T : Color extends T ? T : string)
     : T extends boolean ? boolean : T extends number ? number
     : T extends { readonly kernel: string } ? T
     : T extends readonly unknown[] ? (number extends T["length"] ? T : T extends readonly [number, number, number] ? Vec3 : WideItem<T[number]>[])
