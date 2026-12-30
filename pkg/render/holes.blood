@@ -15,7 +15,19 @@ priv const WORDS_AT_ONCE: u64 = 1048576
 struct Holes { map: ichor.gpu.HoleMap = ichor.gpu.HoleMap {}, first: Map<u32, u32> = Map.new(), number: u64 = 0 }
 
 /// The texture coordinates of a triangle's corners, as bits, and its material.
-@derive(Copy, Eq, Hash) priv struct Cut { u0: u32, v0: u32, u1: u32, v1: u32, u2: u32, v2: u32, material: u32 }
+@derive(Copy, Eq, Hash) struct Cut { u0: u32, v0: u32, u1: u32, v1: u32, u2: u32, v2: u32, material: u32 }
+
+fn Cut.of(s: ichor.scene.Scene, material: u32, a: u32, b: u32, c: u32) -> Cut {
+    let i = a.to_u64() * ichor.scene.ATTRIBUTE_WORDS + 2
+    let j = b.to_u64() * ichor.scene.ATTRIBUTE_WORDS + 2
+    let k = c.to_u64() * ichor.scene.ATTRIBUTE_WORDS + 2
+    Cut { u0: s.attributes[i], v0: s.attributes[i + 1], u1: s.attributes[j], v1: s.attributes[j + 1], u2: s.attributes[k], v2: s.attributes[k + 1], material }
+}
+
+fn Cut.write(l: Cut, mut work: Vec<u32>) {
+    let words: [u32; 8] = [l.u0, l.v0, l.u1, l.v1, l.u2, l.v2, l.material, 0]
+    for x in words { work.push(x) }
+}
 
 /// The texels that it covers, out of so many.
 priv fn Cut.texels(l: Cut, size: f32) -> f32 {
@@ -55,8 +67,7 @@ fn find_holes(dev: ichor.gpu.Device, mut bake: Bake, s: ichor.scene.Scene, list:
         let size: f32 = if texture == ichor.scene.NO_TEXTURE { 0.0 } else { list[texture.to_u64()].width.to_f32() * list[texture.to_u64()].height.to_f32() }
         for t in 0..mesh.triangles.to_u64() {
             let i = mesh.first_index.to_u64() + t * 3
-            let at = [(s.indices[i + k] + mesh.first_vertex).to_u64() * ichor.scene.ATTRIBUTE_WORDS + 2 for k in 0..3u64]
-            let cut = Cut { u0: s.attributes[at[0]], v0: s.attributes[at[0] + 1], u1: s.attributes[at[1]], v1: s.attributes[at[1] + 1], u2: s.attributes[at[2]], v2: s.attributes[at[2] + 1], material: mesh.material }
+            let cut = Cut.of(s, mesh.material, s.indices[i] + mesh.first_vertex, s.indices[i + 1] + mesh.first_vertex, s.indices[i + 2] + mesh.first_vertex)
             let n = cuts.lookup(cut) ?? cuts.len().to_u32()
             if n.to_u64() == cuts.len() {
                 texels.push(cut.texels(size))
@@ -93,7 +104,7 @@ fn find_holes(dev: ichor.gpu.Device, mut bake: Bake, s: ichor.scene.Scene, list:
         for n in 0..texels.len() {
             if splits_for(texels[n], wanted) != splits { continue }
             let l = cuts.keys_view()[n]
-            for x in [l.u0, l.v0, l.u1, l.v1, l.u2, l.v2, l.material, 0] { work.push(x) }
+            l.write(mut work)
             place[n] = ((at + (done - start).to_u64() * part_words(splits)).to_u32(), splits)
             turn[n] = done
             done += 1
