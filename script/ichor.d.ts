@@ -326,10 +326,16 @@ declare module "ichor" {
     readonly wheels: readonly { readonly at: Vec3; readonly radius: number; readonly wide?: number; readonly steers?: boolean }[]
     /** Where its lamps are: white ones that shine ahead, and red ones at its back. A driver has them on in the dark. Without them it has none. */
     readonly lamps?: { readonly front?: readonly Vec3[]; readonly rear?: readonly Vec3[] }
-    /** Whether the driver sits astride and holds a handlebar, as on a moped. By default they sit behind a steering wheel. */
+    /** Meters from its floor up to the tops of its seats, for the feet of passengers: 0.42 by default. */
+    readonly floor?: number
+    /** Whether one sits astride and holds a handlebar, as on a moped. By default the driver sits behind a steering wheel, and passengers as on a chair. */
     readonly astride?: boolean
     /** Whether it stays upright by itself and leans into curves, as what has one wheel behind the other. */
     readonly leans?: boolean
+    /** Whether one gets in and out through a door, and hears it. */
+    readonly doors?: boolean
+    /** How high its motor sounds beside that of a car: 1 by default, 1.7 for a moped, and 0.7 for a tractor. */
+    readonly motor?: number
     /** False when its model has the wheels in one piece with the rest, as a scan can. They don't turn in the picture then. */
     readonly wheels_turn?: boolean
   }
