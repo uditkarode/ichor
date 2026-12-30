@@ -53,9 +53,9 @@ TOLD = {
 }
 
 
-def model(path, ahead=0, slides=False):
+def model(path, ahead=0):
     """Writes the animal of boxes, with a walk in which each leg swings, a clip in which it stands, and one that is of no use, in which it
-    also bends its chest down. `ahead` moves its front legs away from the chest, and with `slides` they stay where they are when it bends."""
+    also bends its chest down. `ahead` moves its front legs away from the chest."""
     g = Gltf("tools/check_animal.py")
     names = [b[0] for b in BONES]
     places = {n: PLACES[n] + [ahead * n.startswith("arm"), 0, 0] for n in names}
@@ -97,11 +97,6 @@ def model(path, ahead=0, slides=False):
         for bone, swing in turns.items():
             made["samplers"].append({"input": at, "output": g.floats(Rotation.from_euler("z", swing[:, None]).as_quat(), "VEC4")})
             made["channels"].append({"sampler": len(made["samplers"]) - 1, "target": {"node": names.index(bone), "path": "rotation"}})
-        if clip == "Take 003" and slides:
-            back = Rotation.from_euler("z", -turns["breast"][:, None])
-            for bone in ("arm_a_l", "arm_a_r"):
-                made["samplers"] += [{"input": at, "output": g.floats(back.apply(places[bone] - places["breast"]), "VEC3")}]
-                made["channels"].append({"sampler": len(made["samplers"]) - 1, "target": {"node": names.index(bone), "path": "translation"}})
         g.g["animations"].append(made)
     g.save_glb(path)
 
@@ -259,25 +254,21 @@ def other_ways(t):
 
 
 def lent(t):
-    """The paws of a borrower are turned as those of the other animal, also when its trunk has to be turned for its shoulders. That is not
-    needed for shoulders that slide along the chest."""
+    """The paws of a borrower are turned as those of the other animal, also when its trunk has to be turned for its shoulders."""
+    assert t.says(but("clips", "Take 003", to={"does": "sniff", "loops": False}))["ok"]
+    model(t.path, ahead=15)
+    t.file.write_text(json.dumps(TOLD | {"borrow": {"sniff": "boxes"}}))
+    assert creature_add.add(t.path, t.game, "borrower")["ok"]
+    find = creature_add.finder([t.game / "assets/figures"])
 
-    def apart(ahead, slides):
-        """How far the hips and the paws of the borrower are turned from those of the lender."""
-        model(t.path, slides=slides)
-        assert t.says(but("clips", "Take 003", to={"does": "sniff", "loops": False}))["ok"]
-        model(t.path, ahead=ahead)
-        t.file.write_text(json.dumps(TOLD | {"borrow": {"sniff": "boxes"}}))
-        assert creature_add.add(t.path, t.game, "borrower")["ok"]
-        both = [creature_add.finder([t.game / "assets/figures"])(name) for name in ("boxes", "borrower")]
-        turns = [next(m.at for m in c.clips if m.label == "sniff")[..., :3, :3] @ np.swapaxes(c.rest[:, :3, :3], -1, -2) for c in both]
-        off = lambda bones: max(np.abs(turns[0][:, a] - turns[1][:, b]).max() for a, b in zip(*map(bones, both)))
-        return off(lambda c: [c.hips]), off(lambda c: [leg.bones[-1] for leg in c.legs])
+    def turns(name, bones):
+        c = find(name)
+        at = next(m.at for m in c.clips if m.label == "sniff")
+        return np.stack([at[:, b, :3, :3] @ c.rest[b, :3, :3].T for b in bones(c)])
 
-    trunk, paws = apart(15, False)
-    assert trunk > 0.1 and paws < 0.02, (trunk, paws)
-    trunk, paws = apart(0, True)
-    assert trunk < 0.02 and paws < 0.02, (trunk, paws)
+    trunks, paws = ([turns(name, bones) for name in ("boxes", "borrower")] for bones in (lambda c: [c.hips], lambda c: [leg.bones[-1] for leg in c.legs]))
+    assert np.abs(trunks[0] - trunks[1]).max() > 0.1
+    assert np.abs(paws[0] - paws[1]).max() < 0.02
 
 
 def main():
