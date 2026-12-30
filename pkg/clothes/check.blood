@@ -178,6 +178,15 @@ priv fn Garment.look_seams(g: Garment, numbers: Numbers, whole: [bool], mut out:
         if f.at is .Along { side } { let _ = held.insert(pair_key(side.piece, side.edge)) }
         if f.to is .Some(.Along { side }) { let _ = held.insert(pair_key(side.piece, side.edge)) }
     }
+    for f in g.fastenings {
+        let .Along { side: a } = f.at else { continue }
+        let .Some(.Along { side: b }) = f.to else { continue }
+        for i in 0..g.seams.len() { if !g.layered(g.seams[i]) { for (own, more) in [(g.seams[i].a, g.seams[i].b), (g.seams[i].b, g.seams[i].a)] { for (side, other) in [(a, b), (b, a)] {
+            if own != side || g.piece(more.piece).under == .Some(other.piece) || g.piece(other.piece).under == .Some(more.piece) { continue }
+            let (name, over) = (g.piece(more.piece).name.clone(), g.piece(other.piece).name.clone())
+            out.push(Fault { at: "pattern.stitches[${numbers.seams[i]}]", why: "it sews $name to an edge that ${f.name} closes to $over, and nothing says which of both lies on the other", right: "\"under\": \"$over\" in $name when it lies behind the opening, or \"under\": \"$name\" in $over when it covers it" })
+        } } } }
+    }
     for i in 0..g.panels.len() {
         let p = g.panels[i]
         for e in p.open { if sewn[i][e.to_u64()] != std.u64.MAX { out.push(Fault { at: "pattern.panels.${p.name}.open", why: "edge $e is sewn by stitches[${sewn[i][e.to_u64()]}]", right: "the numbers of edges that are not sewn to anything" }) } }
@@ -213,21 +222,25 @@ priv fn Garment.look_patches(g: Garment, whole: [bool], mut out: Vec<Fault>) {
     }
 }
 
-/// Buttons, tacks and creases that are not on the piece that they name.
+/// Buttons, tacks, creases and grips that are not on the piece that they name.
 priv fn Garment.look_places(g: Garment, numbers: Numbers, whole: [bool], mut out: Vec<Fault>) {
     let spots: Vec<(str, u32, math.Vec2)> = []
     for i in 0..g.fastenings.len() {
         let at = "fastenings[${numbers.fastenings[i]}]"
         if g.fastenings[i].at is .Spot { piece, at: p } { spots.push(("$at.at", piece, p)) }
-        if g.fastenings[i].to is .Some(.Spot { piece, at: p }) { spots.push(("$at.to", piece, p)) }
+        if g.fastenings[i].to is .Some(.Spot { piece, at: p }) {
+            spots.push(("$at.to", piece, p))
+            if g.fastenings[i].kind == "button" { spots.push(("$at.way", piece, p.add(g.fastenings[i].way.scale(g.fastenings[i].size * HOLE_LONG)))) }
+        }
     }
     for i in 0..g.tacks.len() { spots.push(("tacks[${numbers.tacks[i]}].at", g.tacks[i].piece, g.tacks[i].at)) }
+    for h in g.grips { if h.at is .Spot { piece, at: p } { spots.push(("grips.${h.name}.at", piece, p)) } }
     for i in 0..g.creases.len() { for x in [("from", g.creases[i].a), ("to", g.creases[i].b)] { spots.push(("creases[${numbers.creases[i]}].${x.0}", g.creases[i].piece, x.1)) } }
     for s in spots {
         if !whole[s.1.to_u64()] { continue }
         let p = g.piece(s.1)
         let far = p.nearest(s.2).2
-        if far > SNAP && !is_inside(p.border(0.004).0, s.2) { out.push(Fault { at: s.0.clone(), why: "it is ${cm(far)} beyond the edge of ${p.name}", right: "a place on it" }) }
+        if far > SNAP && !is_inside(p.border(0.004).0, s.2) { out.push(Fault { at: s.0.clone(), why: if s.0.ends_with(".way") { "the hole goes ${cm(far)} beyond the edge of ${p.name}" } else { "it is ${cm(far)} beyond the edge of ${p.name}" }, right: if s.0.ends_with(".way") { "a direction away from the edge" } else { "a place on it" } }) }
     }
 }
 

@@ -375,11 +375,13 @@ things: { desk: put("desk", { in: "office", against: "east" }), lamp: put("desk_
     kind: CLOTH,
     put: 'put("shawl", { on: "lamp" }) lays it over a thing, and { at: [0, 2, 0] } lets it fall from there. shawl.put(...) in a rule does so again, flat and with nothing that holds it but what it `hangs` by.',
     hang: 'hangs: "top" in the model lets it begin upright and held there. self.release("top") takes it down.',
-    grips: "Any number of grips at once, each with a name: self.grip(\"left\", { at: \"top_left\", by: player, bone: \"left_hand\" }), self.release(\"left\"), and self.grips for their names. `ichor help Grip` tells about strength and shift.",
+    grips: "Any number of grips at once, each with a name: self.grip(\"left\", { at: \"top_left\", by: player, bone: \"left_hand\" }), and self.release(\"left\"). A grip takes hold once what holds is within 3 cm of the cloth there, and never pulls it over: self.grips[\"left\"] has whether it holds and how many meters are missing. `ichor help Grip` tells about strength and shift.",
     with_the_mouse: PINCH,
     look: 'pose: ({ self }) => ({ fabric: self.fabric, color: self.color }) changes it while it runs, with fabrics: ["wool", "denim"] in the model for those that it can become. `ichor help Fabric` lists the fabrics.',
-    fastenings: 'fastens: { zip: ["left", "right"], button: [[0.1, 0.9], [0.9, 0.9]] } in the model, and fastened: { zip: self.zip, button: true } in the pose, with self.zip from 0 to 1.',
+    fastenings: 'fastens: { zip: ["left", "right"], button: [[0.1, 0.9], [0.9, 0.9]] } in the model, and fastened: { zip: self.zip, button: true } in the pose, with self.zip from 0 to 1. Each closes only where its two halves are within 3 cm of each other, and self.closed has how much of it is.',
     ask: "self.at is its middle as it lies now, self.rests whether it lies still, and world.pointer.over and world.ray meet it where it is. All of that comes from the picture, a few frames late.",
+    facts: "It weighs what its fabric weighs, sounds like that, and is held by grips, so a kind of cloth says no `weight`, `made_of` or `hold`.",
+    garments: "A jacket on a chair is a kind whose model is { garment: \"jacket\", figure: \"NAME\" }, and people can put it on: ichor help clothes",
     in_a_test: "Without a picture a cloth stays flat where it was put. Rules, grips and their names work as always, and so do lines to it.",
   }
   if (/^(sounds?|loops?|audio|music|recordings?|wav|ogg|mp3)$/.test(w)) return {
@@ -516,7 +518,7 @@ export default kind({ model: { box: [0.5, 0.04, 0.35], color: "#9aa0a6" }, body:
     aim: "ichor help aiming", worn: "ichor help worn",
   }
   if (/^(patterns?|sewing|tailors?|seams?|garment_files?)$/.test(w)) return patternHelp()
-  if (/^(clothes|clothing|garments?|outfits?|wear(s|ing)?|dress(ed|ing)?|shirts?|trousers|jackets?|cloth)$/.test(w)) return clothesHelp(library)
+  if (/^(clothes|clothing|garments?|outfits?|wear(s|ing)?|dress(ed|ing)?|shirts?|trousers|jackets?)$/.test(w)) return clothesHelp(library)
   if (/^(worn|hats?|helmets?|masks?|glasses|backpacks?|rucksacks?|holsters?|belts?|headlamps?|equip(ment)?)$/.test(w)) return {
     ok: true, clothes: "ichor help clothes tells about shirts, trousers and all else that is cloth", about: '`worn` in a kind is where on someone it is: around the "head" for a hat, at the "forehead" for a headlamp, "face" for a mask, "eyes" for glasses, "back", "belt" or "left_hand". It is among their `items` as any other thing, and shows there and shines while their hands do something else.', example: WORN,
     on_and_off: "The use key and pickUp put it on, and so does give. drop takes it off.",

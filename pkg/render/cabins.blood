@@ -1,0 +1,117 @@
+/// Cabins, in which people are dressed out of sight: one for each figure that has a wardrobe, in which one after the other gets their clothes on.
+namespace ichor.render
+
+/// Hidden steps in a frame while someone looks. The way into clothes takes about 40.
+const ROUNDS: u32 = 2
+/// Hidden steps between two commits at most, as when a place opens.
+const HIDDEN_ROUNDS: u32 = 4
+
+/// A garment that someone is dressed in: the number of its sheet in the world and that in the cabin, its points as it was draped, how far out it lies among all
+/// that they wear, and whether the world takes it from the cabin. What it does not take goes on as it lies there.
+/// `closed` is how much of each of its fastenings is closed when it is on.
+pub struct PutOn { pub there: u32, pub here: u32, pub points: Vec<math.Vec3>, pub order: u32, pub comes: bool, pub closed: Vec<f32> = [] }
+
+/// Someone who waits for their clothes. `drape` is the pose that these were draped in, and `off` are the sheets that they have no more when they are dressed.
+struct Dressing { figure: u64, clothes: Vec<PutOn>, off: Vec<u32>, drape: Vec<ichor.scene.Pose> }
+
+/// The first of those who wait is inside while the fitting is busy.
+struct Cabin { rig: u64, skeleton: ichor.scene.Skeleton, fitting: Fitting, waits: Vec<Dressing> = [] }
+
+/// A hidden step of a frame: the body of whoever is in the cabin has to be bent, and then their clothes move on.
+struct HiddenBend { cabin: u64, first: u32, points: u32, pose: u32, before: u32 }
+
+/// The clothes that a body gets from a cabin in a frame. `start` is how it stands when the step of the world begins, and `way` how far it goes in the frame.
+struct Gives { cabin: u64, body: u64, clothes: Vec<PutOn>, off: Vec<u32>, start: Stand, way: math.Vec3 }
+
+fn Cabin.load(dev: ichor.gpu.Device, c: ichor.scene.Cabin, skeleton: ichor.scene.Skeleton, beside: Sheets) -> Cabin needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    Cabin { rig: c.rig.to_u64(), skeleton: skeleton.clone(), fitting: Fitting.new(beside.load_more(dev, c.cloth, HIDDEN_ROUNDS)?, c.cloth.sheets.len().to_u32()) }
+}
+
+/// Has someone dressed as soon as the cabin of their figure is free. Whoever waits there or is inside gets these clothes in place of the others.
+pub fn World.dress(mut w: World, figure: u64, move clothes: Vec<PutOn>, move off: Vec<u32>, move drape: Vec<ichor.scene.Pose>) {
+    w.leave_cabin(figure)
+    for b in w.bodies.all { if b.figure == figure { for c in mut w.cabins { if c.rig == b.rig {
+        c.waits.push(Dressing { figure, clothes, off, drape })
+        return
+    } } } }
+}
+
+/// Lets someone go on in what they wear.
+pub fn World.leave_cabin(mut w: World, figure: u64) {
+    for c in mut w.cabins {
+        if c.waits.len() > 0 && c.waits[0].figure == figure { c.fitting.busy = false }
+        c.waits.retain({ d => d.figure != figure })
+    }
+}
+
+/// The number of the body that is next in a cabin. Someone who was never shown has to wait until they are.
+priv fn World.next_in(mut w: World, cabin: u64) -> Option<u64> {
+    let c = cabin
+    for k in 0..w.cabins[c].waits.len() {
+        let .Some(b) = w.bodies.all.find_index(|x| x.figure == w.cabins[c].waits[k].figure) else { continue }
+        if w.bodies.all[b].now is .None { continue }
+        if k > 0 { w.cabins[c].waits.swap(0, k) }
+        return .Some(b)
+    }
+    .None
+}
+
+/// Whether someone waits for clothes who can get them now.
+fn World.is_dressing(mut w: World) -> bool {
+    for c in 0..w.cabins.len() { if w.next_in(c) is .Some(_) { return true } }
+    false
+}
+
+/// Goes on with the first one who is being dressed, by at most `rounds` hidden steps.
+fn World.settle_cabins(mut w: World, mut out: Bending, rounds: u32) {
+    for c in 0..w.cabins.len() {
+        let .Some(b) = w.next_in(c) else { continue }
+        let .Some(start) = w.bodies.all[b].start() else { continue }
+        let .Some(now) = w.bodies.all[b].now.clone() else { continue }
+        let before: Option<u32> = .None
+        for h in w.cabins[c].next(start.bones, rounds) {
+            let from_ = before ?? add_pose(mut w.poses, h.before)
+            let pose = add_pose(mut w.poses, h.now)
+            out.hidden.push(HiddenBend { cabin: c, first: w.bodies.all[b].first, points: w.bodies.all[b].points, pose, before: from_ })
+            before = .Some(pose)
+        }
+        if w.cabins[c].fitting.is_ready() {
+            let Dressing { clothes, off, .. } = w.cabins[c].waits.remove(0) ?? continue
+            out.gives.push(Gives { cabin: c, body: b, clothes, off, way: now.place.translation.sub(start.place.translation), start })
+        }
+        return
+    }
+}
+
+/// The next hidden steps for whoever is first. `bones` is how their body stands in the world when the coming step begins.
+priv fn Cabin.next(mut c: Cabin, bones: [u32], rounds: u32) -> Vec<HiddenPose> {
+    let now = c.skeleton.poses_of(bones)
+    if !c.fitting.busy {
+        let clothes = [(x.here, x.points.clone()) for x in c.waits[0].clothes]
+        for x in c.waits[0].clothes {
+            c.fitting.sheets.set_order(x.here, 1, x.order)
+            for k in 0..x.closed.len() { c.fitting.sheets.fasten(x.here, k.to_u32(), x.closed[k]) }
+        }
+        let drape = [p for p in c.waits[0].drape]
+        c.fitting.begin(c.skeleton, move clothes, move drape, now)
+    }
+    c.fitting.next(c.skeleton, now, rounds)
+}
+
+/// What a frame without a picture does for whoever waits for clothes.
+fn World.hidden_frame(mut w: World) -> Bending {
+    let out = Bending { vertices: [], solids: [], rested: [], blown: [], held: [], meshes: [], fresh: 0xffff_ffff, lights_move: false }
+    w.poses.clear()
+    w.settle_cabins(mut out, HIDDEN_ROUNDS)
+    for g in out.gives { w.take_clothes(g) }
+    out
+}
+
+/// Hands clothes over from the cabins to the world, before the step of its cloth in the same command, which takes `seconds`.
+fn World.hand_out(mut w: World, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, gives: [Gives], seconds: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    for g in gives {
+        let speed = if seconds > 0.0 { g.way.scale(1.0 / seconds) } else { math.Vec3.ZERO }
+        for x in g.clothes { if x.comes { w.sheets[0].hand_over(cmd, dev, x.there, w.cabins[g.cabin].fitting.sheets, x.here, g.start.place, speed)? } }
+        w.cabins[g.cabin].fitting.leave()
+    }
+}

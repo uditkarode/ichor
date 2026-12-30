@@ -1,0 +1,45 @@
+/// Tests of bands that are cut in a bow, on the waistband of the jeans.
+namespace ichor.clothes
+
+test "a band that is cut in a bow is fitted to the edges that it is sewn to" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let band = g.find("waistband") ?? 0
+        for (tall, wide) in [(1.75f32, 1.0f32), (1.6, 0.9), (1.9, 1.25)] {
+            let own = g.graded(plain_body(tall, wide).measures())?
+            let seen: u32 = 0
+            for s in g.seams { for (a, b) in [(s.a, s.b), (s.b, s.a)] {
+                if a.piece != band { continue }
+                let share: fn(Garment, Side, Side) -> f32 = { g, a, b => g.panels[a.piece.to_u64()].length(a.edge) / g.panels[b.piece.to_u64()].length(b.edge) }
+                let off = share(own, a, b) / share(g, a, b)
+                if (off - 1.0).abs() > 0.005 { std.test.fail_msg("on $tall $wide the band is $off times as long as it should be along ${g.panels[b.piece.to_u64()].name}") }
+                seen += 1
+            } }
+            assert seen >= 6
+        }
+    }
+}
+
+test "a band that is cut in a bow lies straight around the body" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let p = g.panels[(g.find("waistband") ?? 0).to_u64()].clone()
+        assert p.bow.len() > 0
+        for q in p.border(0.01).0 { let back = p.lying_at(p.lies(q)); if back.distance(q) > 0.0005 { std.test.fail_msg("${q.x} ${q.y} comes back as ${back.x} ${back.y}") } }
+        // What it is sewn along is level and as long as it was, and a place 3 cm above that is 3 cm above it.
+        let b = g.band((g.find("waistband") ?? 0).to_u64()) ?? BandEdges { edges: [], to: [] }
+        let (long, low, high, left, right) = (0.0f32, 1.0f32, 0.0f32, 1.0f32, -1.0f32)
+        for e in b.edges {
+            long += p.length(e)
+            for q in p.along(e, even_shares(12)) {
+                let at = p.lies(q)
+                low = std.f32.min(low, at.y); high = std.f32.max(high, at.y); left = std.f32.min(left, at.x); right = std.f32.max(right, at.x)
+            }
+        }
+        if high - low > 0.0005 || (right - left - long).abs() > 0.002 { std.test.fail_msg("it lies between $low and $high, and is ${right - left} long instead of $long") }
+        let above = p.lies(p.lying_at(math.Vec2.new((left + right) * 0.5, low + 0.03)))
+        assert (above.y - low - 0.03).abs() < 0.001
+        // Nothing else of the jeans is a bow.
+        for q in g.panels { assert (q.bow.len() > 0) == (q.name == "waistband") }
+    }
+}

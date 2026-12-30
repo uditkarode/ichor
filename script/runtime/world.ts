@@ -7,7 +7,7 @@ import { beginCamera, cameraFace, direct, isBodiless, looksOn, pace as paceOf, s
 import type { CameraState, Pose as CameraPose } from "./camera.js"
 import { aimAround, needsBody, pan, point, send as sendPlayer, steer } from "./control.js"
 import type { Going, PointerState } from "./control.js"
-import { grip, gripsOf, lay, posed, release, seeCloths, showCloth, tellGrips } from "./cloth.js"
+import { fastenedIn, grip, gripsOf, lay, posed, release, seeCloths, showCloth, tellGrips } from "./cloth.js"
 import type { ClothState, GripDef, GripState } from "./cloth.js"
 import { Costs, lineOf } from "./cost.js"
 import { filmed, play as playCutscene, roll } from "./cutscene.js"
@@ -48,8 +48,8 @@ import type { Spares, SpawnDef } from "./spawn.js"
 import { ANYBODY, builtAs, EYES_LOW, EYES_LYING, EYES_SITTING } from "./figures.js"
 import { gestureNames, isGesture, isStance, mostOf, secondsOf, showStance, STANCES, stanceNames } from "./stances.js"
 import type { StanceState } from "./stances.js"
-import { dress } from "./clothes.js"
-import type { Clothes } from "./clothes.js"
+import { canWear, needWithout, piecesOff, putOn } from "./clothes.js"
+import type { Clothes, Wardrobe } from "./clothes.js"
 import { MENUS } from "./menu.js"
 import type { Menu } from "./menu.js"
 import type { Held as UiHeld } from "./ui.js"
@@ -340,8 +340,8 @@ export class World {
   readonly played = new Set<string>()
   /** The figure of the player, or null when no camera can show them. */
   figure: string | null = null
-  /** The garments that are ready for each kind of character and for the player. */
-  wardrobes: Record<string, readonly string[]> = {}
+  /** What is ready to be worn by each kind of character and by the player. */
+  wardrobes: Record<string, Wardrobe> = {}
   /** What the engine heard last about the clothes of each, by the numbers of `host.hold`. */
   private readonly dressed = new Map<number, string>()
   /** Whether the player aims with their eyes, and not with a pointer or by what is near. */
@@ -646,12 +646,14 @@ export class World {
       driver: o => { const p = driverOf(w, me(o)); return p && w.shapeOf(p) },
       riders: o => ridersIn(w, me(o)).map(p => w.shapeOf(p)),
       grips: o => gripsOf(w, me(o).name),
+      closed: o => ({ ...me(o).cloth?.shut }),
       rests: o => me(o).cloth?.rests ?? (w.kindOf(me(o)).body !== "loose" || size3(host.where(me(o).slot).speed) < STILL),
     }, {
       put: (o, to, how?: Put) => {
         w.meddle()
         const t = me(o), where = w.relation(to)
         if (t.spawned && t.gone) throw new Refusal(`${t.name} was removed, and what was spawned does not come back`, { example: `world.spawn("${t.kind}", { at: self.at })` })
+        needWithout(w, t)
         // Something spawned goes right to a point, as fast as that can be, for what moves in each tick.
         if (t.spawned && Array.isArray(where["at"]) && Object.keys(where).every(k => k === "at" || k === "facing" && typeof where["facing"] === "number")) { w.letGo(t); w.place(t, where["at"] as V3, where["facing"] === undefined ? t.turn : byHeading(where["facing"] as number * RADIANS), how?.moves); return }
         const p = w.map.resolve(t.name, t.kind, where)
@@ -660,12 +662,13 @@ export class World {
         w.place(t, p.at, p.turn, how?.moves)
         if (who) layDown(w, who, t)
       },
-      remove: o => removeThing(w, me(o)),
+      remove: o => { needWithout(w, me(o)); removeThing(w, me(o)) },
       stick: (o, to?) => { const t = me(o); if (!t.gone && !t.holder) stick(w, t, to === undefined || to === null ? null : w.one(to)) },
       show: (o, copies: Copies, how: { model: string }) => w.spread(me(o), copies, how.model),
       push: (o, speed: V3) => w.push(me(o), speed),
       grip: (o, name: string, how: GripDef) => { grip(w, me(o), name, how) },
       release: (o, name?: string) => release(w, me(o).name, name),
+      pieces_off: (o, who) => { const p = w.meant(who); if (!p || "home" in p) throw new Refusal(`${me(o).name}.pieces_off wants someone who can wear it`, { example: `${me(o).name}.pieces_off(self)` }); return piecesOff(w, me(o), p) },
     }))
   }
   private makePeople(): object {
@@ -720,6 +723,7 @@ export class World {
       drop: (o, what) => {
         const t = w.thingOf(what)
         if (t.holder !== me(o).name) return
+        needWithout(w, t)
         w.letGo(t)
         const at = add(me(o).at, scale(ahead(me(o).heading), 0.5))
         w.place(t, [at[0], host.top([at[0], at[1] + 1, at[2]]) ?? at[1], at[2]], byHeading(me(o).heading))
@@ -788,7 +792,7 @@ export class World {
         if (p === w.s.player) startAct(w, p, gesture, { to, about: who, seconds: seconds ?? secondsOf(w, gesture) })
         else begin(o, { name: "act", gesture, who, to, distance: seconds ?? 0 })
       },
-      wear: (o, list: readonly WearDef[]) => { const p = me(o); dress(w.files, p, list, w.wardrobes[p.kind] ?? []) },
+      wear: (o, list: readonly WearDef[]) => { w.meddle(); putOn(w, me(o), list) },
       stance: (o, name: string | null, how?: { at?: any }) => {
         const p = me(o)
         if (name === null) { if (p.stance?.to || p.stance?.about) p.looks = null; p.stance = null; return }
@@ -982,7 +986,7 @@ export class World {
     if (t.holder === who.name) return
     if (t.spawned && t.gone) throw new Refusal(`${t.name} was removed, and what was spawned does not come back`, { example: `world.spawn("${t.kind}", { at: self.at })` })
     if (!this.isThere(who)) throw new Refusal(`${who.name} was removed and can't have ${t.name}`)
-    if (t.cloth) throw new Refusal(`${t.name} is a cloth, which nobody carries as a thing: a grip holds it`, { example: `world.thing("${t.name}").grip("hand", { at: [0, 1], by: player })` })
+    if (t.cloth) throw new Refusal(`${t.name} is a cloth, which nobody carries as a thing: a grip holds it, and people wear those that are garments`, { example: `world.thing("${t.name}").grip("hand", { at: [0, 1, 0], by: player })` })
     needHold(this.files, t.kind, this.kindOf(t), t.model)
     const before = this.person(t.holder ?? "")
     this.letGo(t)
@@ -1046,8 +1050,24 @@ export class World {
     if (!t.holder) return
     const p = this.person(t.holder)
     if (p) p.items = p.items.filter(n => n !== t.name)
+    if (p?.clothes?.worn.some(x => x.thing === t.name)) p.clothes = { worn: p.clothes.worn.filter(x => x.thing !== t.name), told: true }
     t.holder = null
     host.hold(this.number(t), 0)
+  }
+  /** Someone has a garment on that was a thing in the place. */
+  dressIn(p: PersonState, t: ThingState): void {
+    t.flight = t.stuck = null
+    t.holder = p.name
+    host.body(this.number(t), 0)
+    this.tale(`${p.name} puts ${t.name} on`)
+  }
+  /** A garment is a thing in the place again. It is where they are and lies as it did, so the engine hears of no new place. */
+  comeOff(p: PersonState, t: ThingState): void {
+    t.holder = null
+    t.at = [...p.at]
+    t.home = { at: [...p.at], turn: byHeading(p.heading) }
+    host.body(this.number(t), bodyFor(this.kindOf(t), t))
+    this.tale(`${p.name} takes ${t.name} off`)
   }
   /** Moves a thing to where its home and its pose have it, or puts it there. */
   private settle(t: ThingState, placed = false): void {
@@ -1735,11 +1755,11 @@ export class World {
     }
     host.acts(names, numbers)
     for (const p of [this.s.player, ...this.s.people]) {
-      if (!this.wardrobes[p.kind]?.length || (p !== this.s.player && !this.isThere(p))) continue
+      if (!canWear(this.wardrobes[p.kind]) || (p !== this.s.player && !this.isThere(p))) continue
       const who = p === this.s.player ? 1 : p.slot + 2, worn = p.clothes?.worn ?? [], now = JSON.stringify(worn)
       if (this.dressed.get(who) === now) continue
       this.dressed.set(who, now)
-      host.wears(who, worn)
+      host.wears(who, worn.map(({ fastened, thing, ...x }) => (thing === undefined ? { ...x, closed: Object.values(fastenedIn({ garment: x.garment, figure: "" }, this.files.garments, fastened)) } : { ...x, thing: this.numberOf(thing) })))
     }
     host.loops(this.s.loops.map(keyOf), this.s.loops.flatMap(l => [...this.placeOf(l), l.loud, l.speech ? 1 : 0, l.pitch ?? 1, l.who !== null && this.placed.has(l.who) ? 1 : 0]))
     this.placed.clear()

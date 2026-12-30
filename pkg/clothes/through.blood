@@ -1,0 +1,129 @@
+/// Finds skin that goes through cloth without any point of the cloth in it. Where a body has something thin on it, such as the lapel that someone wore when
+/// they were scanned, cloth that gets behind it lies outside of the skin as well, and only the triangles show that it is on the wrong side.
+namespace ichor.clothes
+
+/// The triangles of a skin, and which of them are in each square of a grid: those of the square `i` are in `list` from `first[i]` to `first[i + 1]`.
+struct Hide { triangles: Vec<[math.Vec3; 3]>, low: math.Vec3, count: [u64; 3], first: Vec<u32>, list: Vec<u32> }
+
+priv const PATCH_OF_HIDE: f32 = 0.016
+
+/// The squares from the first to the last that something between two places is in, along one way of the grid.
+priv fn squares(least: f32, most: f32, count: u64) -> std.Range { std.num.min(std.f32.max(least / PATCH_OF_HIDE, 0.0).to_u64(), count)..std.num.min(std.f32.max(most / PATCH_OF_HIDE + 1.0, 0.0).to_u64(), count) }
+
+fn Hide.of(points: [math.Vec3], triangles: [[u32; 3]]) -> Hide {
+    let (low, high) = (points[0], points[0])
+    for p in points { low = low.min(p); high = high.max(p) }
+    let size = high.sub(low).scale(1.0 / PATCH_OF_HIDE)
+    let count: [u64; 3] = [size.x.to_u64() + 1, size.y.to_u64() + 1, size.z.to_u64() + 1]
+    let s = Hide { triangles: [[points[t[0].to_u64()], points[t[1].to_u64()], points[t[2].to_u64()]] for t in triangles], low, count, first: std.Vec.filled(count[0] * count[1] * count[2] + 1, 0), list: [] }
+    // The first round counts how many there are in each square, and the second one puts them there, from the last place of the square to its first.
+    for round in 0..2 {
+        for i in 0..s.triangles.len() {
+            let t = s.triangles[i]
+            let (least, most) = (t[0].min(t[1]).min(t[2]).sub(low), t[0].max(t[1]).max(t[2]).sub(low))
+            for z in squares(least.z, most.z, count[2]) { for y in squares(least.y, most.y, count[1]) { for x in squares(least.x, most.x, count[0]) {
+                let at = (z * count[1] + y) * count[0] + x
+                if round == 0 { s.first[at] += 1 } else {
+                    s.first[at] -= 1
+                    s.list[s.first[at].to_u64()] = i.to_u32()
+                }
+            } } }
+        }
+        if round == 0 {
+            for i in 1..s.first.len() { s.first[i] += s.first[i - 1] }
+            s.list = std.Vec.filled(s.first[s.first.len() - 1].to_u64(), 0)
+        }
+    }
+    s
+}
+
+/// Where a triangle goes through a plane that its corners are so high above, measured along `way`.
+priv fn cut_along(t: [math.Vec3; 3], high: [f32; 3], way: math.Vec3) -> (f32, f32) {
+    let (low, top) = (std.f32.MAX, -std.f32.MAX)
+    for k in 0..3u64 {
+        let n = (k + 1) % 3
+        if (high[k] < 0.0) == (high[n] < 0.0) { continue }
+        let at = t[k].lerp(t[n], high[k] / (high[k] - high[n])).dot(way)
+        low = std.f32.min(low, at)
+        top = std.f32.max(top, at)
+    }
+    (low, top)
+}
+
+/// How high the corners of a triangle are above a plane, and whether they are on both sides of it.
+priv fn above(t: [math.Vec3; 3], at: math.Vec3, up: math.Vec3) -> ([f32; 3], bool) {
+    let high: [f32; 3] = [t[0].sub(at).dot(up), t[1].sub(at).dot(up), t[2].sub(at).dot(up)]
+    (high, (high[0] < 0.0) != (high[1] < 0.0) || (high[1] < 0.0) != (high[2] < 0.0))
+}
+
+/// A triangle of cloth that skin goes through, the way out from the body there, and how far the next corners of the skin stand out over it, in meters.
+@derive(Copy) struct Pierced { triangle: u32, out: math.Vec3, far: f32 }
+
+/// All triangles of a sheet that the skin goes through. `sides` says for each whether its outside shows away from the body, 1, or toward it, -1.
+fn Hide.through(s: Hide, sheet: ichor.cloth.Sheet, points: [math.Vec3], sides: [f32]) -> Vec<Pierced> {
+    let out: Vec<Pierced> = []
+    for i in 0..sheet.triangles.len() {
+        let p = sheet.triangles[i].points
+        let t: [math.Vec3; 3] = [points[p[0].to_u64()], points[p[1].to_u64()], points[p[2].to_u64()]]
+        let up = t[1].sub(t[0]).cross(t[2].sub(t[0])).normalize_or_zero().scale(sides[i])
+        let (least, most) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]))
+        let (from_, to) = (least.sub(s.low), most.sub(s.low))
+        let far: f32 = -1.0
+        for z in squares(from_.z, to.z, s.count[2]) { for y in squares(from_.y, to.y, s.count[1]) { for x in squares(from_.x, to.x, s.count[0]) {
+            let at = (z * s.count[1] + y) * s.count[0] + x
+            for k in s.first[at].to_u64()..s.first[at + 1].to_u64() {
+                let o = s.triangles[s.list[k].to_u64()]
+                let (high, both) = above(o, t[0], up)
+                if !both { continue }
+                let normal = o[1].sub(o[0]).cross(o[2].sub(o[0]))
+                let (own, crosses) = above(t, o[0], normal)
+                if !crosses { continue }
+                let way = up.cross(normal)
+                let (a, b) = (cut_along(o, high, way), cut_along(t, own, way))
+                if a.0 > b.1 || b.0 > a.1 { continue }
+                far = std.f32.max(far, 0.0)
+                // What stands beside the triangle is over another one.
+                for n in 0..3u64 {
+                    if high[n] <= far { continue }
+                    let foot = o[n].sub(up.scale(high[n]))
+                    if nearest(t, foot).distance(foot) < 0.002 { far = high[n] }
+                }
+            }
+        } } }
+        if far >= 0.0 { out.push(Pierced { triangle: i.to_u32(), out: up, far }) }
+    }
+    out
+}
+
+priv fn nearest(t: [math.Vec3; 3], p: math.Vec3) -> math.Vec3 { mixed(t[0], t[1], t[2], nearest_in(t[0], t[1], t[2], p)) }
+
+/// For each triangle whether its outside shows away from the body, 1, or toward it, -1. All that are in one layer and in one part between sharp creases show it
+/// to the same side, so most of them say it for all.
+fn Layers.sides_out(l: Layers, points: [math.Vec3], field: Field) -> Vec<f32> {
+    let votes: Map<(u32, u32), f32> = Map.new()
+    for i in 0..l.triangles.len() {
+        let t = l.triangles[i].points
+        let (a, b, c) = (points[t[0].to_u64()], points[t[1].to_u64()], points[t[2].to_u64()])
+        let of = (l.parts[i], l.order.layers[i])
+        votes.insert(of, (votes.lookup(of) ?? 0.0) + b.sub(a).cross(c.sub(a)).dot(field.look(a.add(b).add(c).scale(1.0 / 3.0)).1))
+    }
+    [if (votes.lookup((l.parts[i], l.order.layers[i])) ?? 0.0) < 0.0 { -1.0 } else { 1.0 } for i in 0..l.triangles.len()]
+}
+
+/// Moves cloth out over thin skin that goes through it, and returns how many triangles that were. Where a point or a middle of the cloth is in the skin,
+/// `Field.lift` knows the shorter way out.
+fn Hide.raise(s: Hide, sheet: ichor.cloth.Sheet, sides: [f32], field: Field, mut points: Vec<math.Vec3>, mut before: Vec<math.Vec3>) -> u64 {
+    let by: Vec<math.Vec3> = std.Vec.filled(points.len(), math.Vec3.ZERO)
+    let count: u64 = 0
+    for x in s.through(sheet, points, sides) {
+        let p = sheet.triangles[x.triangle.to_u64()].points
+        let (a, b, c) = (points[p[0].to_u64()], points[p[1].to_u64()], points[p[2].to_u64()])
+        if [a, b, c, a.lerp(b, 0.5), b.lerp(c, 0.5), c.lerp(a, 0.5), a.add(b).add(c).scale(1.0 / 3.0)].any(|q| field.off(q) < 0.0) { continue }
+        count += 1
+        let way = x.out.scale(x.far + 0.001)
+        for k in p { if by[k.to_u64()].length() < way.length() { by[k.to_u64()] = way } }
+    }
+    if count == 0 { return 0 }
+    for i in 0..points.len() { points[i] = points[i].add(by[i]); before[i] = before[i].add(by[i]) }
+    count
+}

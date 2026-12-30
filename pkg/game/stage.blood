@@ -18,15 +18,21 @@ pub fn Base.stands(b: Base) -> Vec<math.Vec3> { [vec(b.spots, k * 3) for k in 0.
 @derive(std.Json) pub struct Surface { pub name: str, pub of: Option<str>, pub pictures: Option<str>, pub wide: Option<f64>, pub color: Option<str>, pub rough: Option<f64>, pub metal: Option<bool>, pub glow: Option<f64>, pub beam: Option<f64> = .None, pub like: Option<str>, pub grain: Option<bool> = .None, pub fabric: Option<str> = .None, pub thin: bool = false, pub grip: Option<f64> = .None }
 
 /// The things and characters of a place.
-@derive(std.Json) pub struct Filling { pub things: Vec<Placement>, pub people: Vec<Role>, pub player: Option<str>, pub player_wardrobe: Vec<str> = [], pub copied: Vec<str> = [], pub glows: Option<Glows> = .None }
+@derive(std.Json) pub struct Filling { pub things: Vec<Placement>, pub people: Vec<Role>, pub player: Option<str>, pub player_wardrobe: Wardrobe = Wardrobe {}, pub copied: Vec<str> = [], pub glows: Option<Glows> = .None }
 @derive(std.Json) pub struct Placement { pub name: str, pub kind: str, pub model: str, pub body: str, pub weight: Option<f64>, pub made_of: Option<str> = .None, pub holds: Vec<Holding> = [], pub worn: Option<Wearing> = .None, pub at: Vec<f64>, pub turn: Vec<f64>, pub forms: Vec<str>, pub spare: bool = false, pub drives: Option<Drives> = .None }
 /// How a hand has a thing: see `Load` in pkg/people/hands.blood. `at` is a point of its model, and `rim` how wide the opening is that one drinks from.
 @derive(std.Json) pub struct Holding { pub grip: str, pub thumb: Vec<f64>, pub at: Option<Vec<f64>>, pub thick: Option<f64>, pub raised: bool, pub rim: f64 }
 /// Where on someone it is worn, how far it is moved there, to its right, up and to its front, and whether it is worn as a rifle or a sword is.
 @derive(std.Json) pub struct Wearing { pub on: str, pub shift: Vec<f64>, pub long: bool = false }
-@derive(std.Json) pub struct Role { pub name: str, pub kind: str, pub figure: str, pub tall: f64 = 1.8, pub at: Vec<f64>, pub heading: f64, pub spare: bool = false, pub wardrobe: Vec<str> = [] }
-/// A garment that someone wears: its color as `#rrggbb` when it has another one than its file says, and whether its lower edge is in the trousers.
-@derive(std.Json) pub struct Wear { pub garment: str, pub dye: Option<str> = .None, pub tucked: Option<bool> = .None }
+@derive(std.Json) pub struct Role { pub name: str, pub kind: str, pub figure: str, pub tall: f64 = 1.8, pub at: Vec<f64>, pub heading: f64, pub spare: bool = false, pub wardrobe: Wardrobe = Wardrobe {} }
+/// What someone can come to wear: garments of their own, and things of these kinds. `outfits` are all that they come to have on together, each from the skin
+/// outwards.
+@derive(std.Json) pub struct Wardrobe { pub garments: Vec<str> = [], pub kinds: Vec<str> = [], pub outfits: Vec<Vec<OutfitPart>> = [] }
+/// A garment of an outfit, whether its lower edge is in the trousers, and the kind of the thing that it is when it is one.
+@derive(std.Json) pub struct OutfitPart { pub garment: str, pub tucked: bool, pub kind: str = "" }
+/// A garment that someone wears: its color as `#rrggbb` when it has another one than its file says, and whether its lower edge is in the trousers. `thing` is the
+/// number of the thing that it is, and `as_it_is` tells that it goes on as that lies.
+@derive(std.Json) pub struct Wear { pub garment: str, pub dye: Option<str> = .None, pub tucked: Option<bool> = .None, pub closed: Vec<f64> = [], pub thing: Option<u64> = .None, pub as_it_is: bool = false }
 
 /// What a script asked is answered with this.
 pub enum Answer { Numbers { list: Vec<f64> }, Text { text: str } }
@@ -158,6 +164,11 @@ pub struct Stage {
     pub cloth_grips: Vec<ClothGrip> = []
     /// The grips that something pulled the cloth out of, until the scripts hear of them.
     pub cloth_slips: Vec<u64> = []
+    /// Whether there is a picture that moves the cloth, and what became of each grip in it.
+    pub cloth_measured: bool = false
+    pub cloth_grasps: Vec<Grasp> = []
+    /// How those stand who can put on a garment that is a thing, when the cloth was where `Cloth.now` has it. They have the numbers of `host.hold`.
+    pub postures: Vec<(u64, ichor.cloth.Posture)> = []
     /// The parts of the scene that each lamp of an effect is made of, with their places in it.
     pub glows: Vec<Vec<(u64, math.Transform)>> = []
     /// The seconds that the clips of each thing's model played, and the parts of the scene that move in one.
@@ -701,7 +712,8 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             if n[0].to_f32() > before { st.news.shake = .Some((n[0].to_f32(), n[1].to_f32())) }
             mark([])
         }
-        "dress" | "grips" | "slips" | "cloths" | "cloth_ray" => mark(st.answer_cloth(m, what, text, n) ?? [])
+        "dress" | "grips" | "slips" | "holds" | "shut" | "cloths" | "cloth_ray" => mark(st.answer_cloth(m, what, text, n) ?? [])
+        "pieces_off" => .Text { text: st.pieces_off(n[0].to_u64(), n[1].to_u64()) }
         "effects" => {
             st.tell_effects(text)
             mark([])

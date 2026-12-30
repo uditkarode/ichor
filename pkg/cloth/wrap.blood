@@ -51,6 +51,9 @@ fn Sheet.surface_at(s: Sheet, normals: [math.Vec3], spot: Spot) -> Surface {
     Surface { at, normal, weft: square_to(s.weft_of(t), normal) }
 }
 
+/// Where the smooth surface is at a spot. `normals` are those of the points.
+pub fn Sheet.smooth_at(s: Sheet, normals: [math.Vec3], spot: Spot) -> math.Vec3 { s.surface_at(normals, spot).at }
+
 priv fn square_to(v: math.Vec3, normal: math.Vec3) -> math.Vec3 { v.sub(normal.scale(v.dot(normal))).normalize_or_zero() }
 
 /// Which way the place on the bolt changes in x where a triangle is now.
@@ -62,6 +65,21 @@ priv fn Sheet.weft_of(s: Sheet, t: Triangle) -> math.Vec3 {
 }
 
 priv fn Surface.into(f: Surface, v: math.Vec3) -> math.Vec3 { math.Vec3.new(v.dot(f.weft), v.dot(f.normal.cross(f.weft)), v.dot(f.normal)) }
+priv fn Surface.out_of(f: Surface, v: math.Vec3) -> math.Vec3 { f.weft.scale(v.x).add(f.normal.cross(f.weft).scale(v.y)).add(f.normal.scale(v.z)) }
+
+/// A vertex of a drawn mesh where the cloth that it hangs on has it now.
+@derive(Copy) pub struct Hung { pub at: math.Vec3, pub normal: math.Vec3, pub tangent: math.Vec3 }
+
+/// The vertices of the drawn mesh that hangs on the sheet, as the sheet lies now.
+pub fn Sheet.hung(s: Sheet) -> Vec<Hung> {
+    let smooth = s.normals()
+    let out: Vec<Hung> = Vec.with_capacity(s.wraps.len())
+    for w in s.wraps {
+        let f = s.surface_at(smooth, w.spot)
+        out.push(Hung { at: f.at.add(f.out_of(w.beside.extend(w.out))), normal: f.out_of(w.normal), tangent: f.out_of(w.tangent) })
+    }
+    out
+}
 
 /// The shares of the second and third corner for the point of the plane of a triangle that is nearest to `p`.
 priv fn shares_of(a: math.Vec3, b: math.Vec3, c: math.Vec3, p: math.Vec3) -> (f32, f32) {
@@ -346,7 +364,8 @@ priv fn dome() -> Sheet {
 test "a surface is as fine as asked, without gaps, and closer to the round shape than the triangles" {
     let s = dome()
     let d = s.surface(3)
-    assert d.indices.len() == s.triangles.len() * 9 * 3 && d.positions.len() == 61 * 61 && s.wraps.len() == d.positions.len()
+    // 20 x 23 cells.
+    assert d.indices.len() == s.triangles.len() * 9 * 3 && d.positions.len() == 61 * 70 && s.wraps.len() == d.positions.len()
     // At its border the points know only triangles on one side, so their normals lean there. The first number is for triangles without such a point.
     let worst: [f32; 2] = [0.0, 0.0]
     let flat: [f32; 2] = [0.0, 0.0]
@@ -492,6 +511,7 @@ test "a detail hangs where it was put, however the cloth turns" {
     s.moved(math.Transform.from_rotation_translation(math.Quat.from_axis_angle(math.Vec3.new(0.0, 0.0, 1.0), 1.1), math.Vec3.new(3.0, 1.0, 2.0)))
     let turn = math.Transform.from_rotation_z(1.1)
     let normals = s.normals()
+    let hung = s.hung()
     for i in 0..40 {
         let w = s.wraps[i]
         assert (w.out - (if i % 2 == 0 { 0.002f32 } else { -0.001f32 })).abs() < 2.0e-4
@@ -501,7 +521,22 @@ test "a detail hangs where it was put, however the cloth turns" {
         let warp = f.normal.cross(f.weft)
         let t = f.weft.scale(w.tangent.x).add(warp.scale(w.tangent.y)).add(f.normal.scale(w.tangent.z))
         assert t.distance(turn.transform_vector3(across[i])) < 1.0e-4
+        assert hung[i].at.distance(p) < 1.0e-6 && hung[i].tangent.distance(t) < 1.0e-6 && hung[i].normal.distance(turn.transform_vector3(ways[i])) < 1.0e-4
     }
     let far_ = try s.wrap([math.Vec3.new(0.0, 5.0, 0.0)], [math.Vec3.ONE], [math.Vec3.ONE], [false], 0.01)
     assert far_.is_err()
+}
+
+test "what is stiff keeps its shape on cloth that bends" {
+    // A cloth that is folded over an edge, with a plate of 2 by 2 cm in the middle of the fold.
+    let s = grid(0.2, 0.2, 0.02, 0)
+    let middle = s.points[(s.points.len() / 2)]
+    for i in 0..s.points.len() { let far_ = (s.points[i].x - middle.x).abs(); s.points[i].y -= far_ * 1.2 }
+    let spot = Spot { triangle: (s.triangles.len() / 2).to_u32(), second: 0.3, third: 0.3 }
+    let places = [math.Vec3.new(-0.01, -0.01, 0.001), math.Vec3.new(0.01, -0.01, 0.001), math.Vec3.new(0.01, 0.01, 0.001), math.Vec3.new(-0.01, 0.01, 0.003)]
+    for p in places { s.wraps.push(Wrap { spot, out: p.z, beside: math.Vec2.new(p.x, p.y) }) }
+    let hung = s.hung()
+    for i in 0..places.len() { for k in 0..places.len() { assert (hung[i].at.distance(hung[k].at) - places[i].distance(places[k])).abs() < 1.0e-6 } }
+    // The weft goes from its first place to its second one.
+    assert hung[1].at.sub(hung[0].at).normalize_or_zero().distance(hung[0].tangent) < 1.0e-4
 }

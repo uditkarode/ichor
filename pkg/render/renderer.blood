@@ -2416,10 +2416,34 @@ priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending, seconds: f32) needs 
     if b.lights_move { ichor.gpu.Gpu.dispatch(pass, lights, r.blocks, w.block, [r.world.first_loose_light, 0, 0, 0], r.world.light_count - r.world.first_loose_light, 1) }
     ichor.gpu.Gpu.end_pass(pass, r.dev)
     r.steps.push("bend")
+    r.world.give_bodies(w.cmd, r.dev, b.solids)
     r.drape(w, seconds)
     if b.meshes.len() == 0 { return }
     ichor.gpu.Gpu.bend_meshes(w.cmd, r.dev, b.meshes, b.fresh, r.store.panes, r.steps.len())
     r.steps.push("bend_meshes")
+}
+
+/// Dresses people out of sight, and hands over the clothes of whoever is dressed. The cloth of the world moves by `seconds` afterwards.
+priv fn Renderer.fit(mut r: Renderer, w: Work, b: Bending, seconds: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let .Some(solids) = r.kernels.made.get_view("bend_solids") else { return }
+    for h in b.hidden {
+        let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "bend", ichor.gpu.TIMER_SLOTS)
+        ichor.gpu.Gpu.dispatch(pass, solids, r.blocks, w.block, [h.first, 0, h.pose, h.before], h.points, 1)
+        ichor.gpu.Gpu.end_pass(pass, r.dev)
+        r.world.cabins[h.cabin].fitting.step(w.cmd, r.dev, r.world.bodies.points, h.first.to_u64() * SOLID_POINT_BYTES, h.points.to_u64() * SOLID_POINT_BYTES)
+    }
+    r.world.hand_out(w.cmd, r.dev, b.gives, seconds)?
+}
+
+/// Dresses everyone who waits for clothes, without a picture.
+pub fn Renderer.dress_all(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    while r.world.is_dressing() {
+        let b = r.world.hidden_frame()
+        let w = r.start(0.0, false)?
+        r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)
+        r.fit(w, b, 0.0)?
+        let _ = r.finish(w)?
+    }
 }
 
 /// Moves the cloth. Bodies are where this frame has them by now.
@@ -2485,7 +2509,8 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.look_before = r.look
     r.aim_clouds(seconds, fresh)
     if r.between > 0 && r.prepare_between(r.between) is .Some(_) { r.between = 0 }
-    r.world.settle_wind(mut bending, r.camera, aspect, street_wind(r.look), street_way(r.blown), r.time.to_f32(), seconds == 0.0)
+    let cloth_seconds = r.world.settle_clothes(mut bending, seconds, ROUNDS)
+    r.world.settle_wind(mut bending, r.camera, aspect, street_wind(r.look), street_way(r.blown), r.time.to_f32(), cloth_seconds == 0.0)
     r.world.settle_land(r.camera.eye, seconds)
     r.world.make_room(r.dev)?
     // A growing flock can require a larger instance structure.
@@ -2497,7 +2522,8 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     let w = r.start(seconds, true)?
     r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)
     r.place_copies(w)
-    if bending.vertices.len() + bending.solids.len() + bending.rested.len() + bending.blown.len() + bending.held.len() + bending.meshes.len() > 0 || bending.lights_move { r.bend(w, bending, seconds) } else { r.drape(w, seconds) }
+    r.fit(w, bending, cloth_seconds)?
+    if bending.vertices.len() + bending.solids.len() + bending.rested.len() + bending.blown.len() + bending.held.len() + bending.meshes.len() > 0 || bending.lights_move { r.bend(w, bending, cloth_seconds) } else { r.drape(w, cloth_seconds) }
     // The bounds can change without any transform changing when meshes bend.
     if r.world.scene_changed || bending.meshes.len() > 0 || r.world.copies.move_now || !r.world.copies.same {
         // Copies can change visibility on the card even when the count stays the same.
@@ -3228,6 +3254,12 @@ pub fn Renderer.wear(mut r: Renderer, material: u64, to: ichor.scene.Material) n
     r.world.wear(r.dev, material, to)?
 }
 
+/// Shows another picture in place of a texture of the scene, by its number there.
+pub fn Renderer.change_picture(mut r: Renderer, number: u32, to: ichor.scene.TextureFile) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, ichor.scene.BadFile } {
+    r.land(0)?
+    r.world.change_picture(r.dev, number, to, r.settings.texture_limit)?
+}
+
 /// Changes materials by their numbers in `Names.materials`. All others get back what they came with.
 pub fn Renderer.change_materials(mut r: Renderer, changes: [(u64, ichor.scene.Tuned)]) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     r.land(0)?
@@ -3568,6 +3600,44 @@ test "what is put somewhere has no place in the last frame, and takes no cloth a
     }
 }
 
+/// Someone who stands at `x`, with one bone.
+priv fn standing_at(x: f32) -> Stand {
+    let bones: Vec<u32> = []
+    push_transform(mut bones, math.Transform.IDENTITY)
+    Stand { bones, place: math.Transform.from_translation(math.Vec3.X.scale(x)) }
+}
+
+test "clothes have a place in the last frame while who wears them walks, and none when these are put somewhere, come back or get them" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        let scene = draped(true)
+        let mesh = scene.add_box(math.Vec3.splat(0.2), 0)
+        let object = scene.add_object("a box", true)
+        scene.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
+        let view_ = scene.view
+        let world = World.load(dev, move scene, 64, "shaders")?
+        let c = Camera { eye: view_.eye, forward: view_.forward, fov_y: view_.fov_y }
+        let has_past: fn(World, u32) -> bool = { w, sheet => w.sheet_movers.any(|x| x.0 == sheet && w.movers[x.1].was == w.movers[x.1].now) }
+        world.bodies.all.push(Body { figure: 0, rig: 0, solid: 0, first: 0, points: 1, pivots: [math.Vec3.ZERO], shown: true, there: true, on: [1], now: .Some(standing_at(0.0)), before: .Some(standing_at(0.0)) })
+        let cmd = ichor.gpu.Gpu.begin(dev)
+        for (x, put, back, seconds, past) in [(0.01f32, false, false, 0.016f32, true), (5.0, true, false, 0.016, false), (5.01, false, false, 0.016, true), (5.01, true, false, 0.016, true), (5.01, false, true, 0.016, false), (9.0, true, false, 0.0, false)] {
+            world.bodies.all[0].now = .Some(standing_at(x))
+            world.bodies.all[0].jumps = put
+            world.bodies.all[0].there = !back
+            let b = world.settle_figures(c, 1.6, 720.0)
+            let goes = world.settle_clothes(mut b, seconds, 0)
+            assert goes == (if seconds > 0.0 { seconds } else { BLINK })
+            world.settle_wind(mut b, c, 1.6, math.Vec3.ZERO, math.Vec3.ZERO, 0.0, goes == 0.0)
+            if !has_past(world, 0) || has_past(world, 1) != past { std.test.fail_msg("at $x") }
+            world.settle(cmd, dev, 0)
+        }
+        world.take_clothes(Gives { cabin: 0, body: 0, clothes: [PutOn { there: 0, here: 0, points: [], order: 1, comes: true }, PutOn { there: 1, here: 1, points: [], order: 2, comes: false }], off: [], start: standing_at(9.0), way: math.Vec3.ZERO })
+        let _ = settled(mut world, c, false)
+        assert !has_past(world, 0) && has_past(world, 1)
+    }
+}
+
 test "sheets move after everything else that bends and before rays look for them" {
     provide { ichor.gpu.NoCard, std.sys.Host } {
         let dev = ichor.gpu.Gpu.open(Set.new(), "")?
@@ -3583,6 +3653,10 @@ test "sheets move after everything else that bends and before rays look for them
             if waves { assert order == ["bend", "sheets", "bend_meshes", "build_scene"] } else { assert order.len() == 0 }
             let _ = r.draw(0.0)?
             assert !r.steps.contains("sheets") && !r.steps.contains("bend_meshes") && r.steps.contains("bend") == waves
+            // Clothes that came to someone are seen although no time goes by.
+            r.world.bodies.news = waves
+            let _ = r.draw(0.0)?
+            assert r.steps.contains("sheets") == waves && r.steps.contains("bend_meshes") == waves
         }
     }
 }

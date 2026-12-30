@@ -9,6 +9,28 @@ fn plain_rig() -> ichor.scene.Rig needs { std.sys.Fs, std.test.Asserts } fails {
     s.rigs[0].clone()
 }
 
+test "legs are turned out and feet point down only for trousers" {
+    let jeans = provide { std.sys.Host } { read_example("jeans")? }
+    let skirt = provide { std.sys.Host } { read_example("tube_skirt")? }
+    provide { std.sys.MemFs } {
+        let rig = plain_rig()?
+        let (s, .Some(solid)) = (rig.skeleton, rig.solid) else { std.test.fail_msg("it has no solid"); return }
+        let (a, b) = (body_of(s, solid, [(skirt.clone(), false)])?.0, body_of(s, solid, [(skirt.clone(), false), (jeans.clone(), false)])?.0)
+        let rest = s.places(s.rest)
+        for k in 0..2u64 {
+            assert a.joints.legs[k][2].distance(rest[joint_of(s, if k == 0 { "leftFoot" } else { "rightFoot" })?].translation) < 1.0e-4
+            let way = b.joints.toes[k].sub(b.joints.legs[k][2])
+            assert b.joints.legs[k][2].x.abs() > a.joints.legs[k][2].x.abs() + 0.04 && (std.f32.atan2(-way.y, math.Vec2.new(way.x, way.z).length()) - FEET_DOWN).abs() < 0.01
+        }
+        // The floor is beneath the soles as they stand, and measures count from there. They are the same for all that is worn, and so is each sheet.
+        let low = b.points.fold(std.f32.MAX) { s, p => std.f32.min(s, p.y) }
+        assert low < b.floor - 0.05 && b.floor == a.floor
+        assert a.measures().of.len() == MEASURES.len() && b.measures().of == a.measures().of
+        let (alone, both) = (sewn_for(s, solid, [skirt.clone()])?.sheets[0].clone(), sewn_for(s, solid, [skirt.clone(), jeans.clone()])?.sheets[0].clone())
+        assert alone.points.len() == both.points.len() && [t.bolt for t in alone.triangles] == [t.bolt for t in both.triangles]
+    }
+}
+
 test "a figure is dressed in a pose of its own, and how its clothes lie is kept" {
     let skirt = provide { std.sys.Host } { read_example("tube_skirt")? }
     provide { std.sys.MemFs } {
@@ -41,6 +63,15 @@ test "a figure is dressed in a pose of its own, and how its clothes lie is kept"
         solid.points[0].x += 0.001
         assert cached("/kept", s, solid, outfit)? is .None
         solid.points[0].x -= 0.001
+        // Cloth with fewer points is kept beside it.
+        assert cached("/kept", s, solid, outfit, SIZE * 1.5)? is .None
+        let rough = drape(s, solid, outfit, SIZE * 1.5)?
+        assert rough.sheets[0].points.len() * 2 < d.sheets[0].points.len() && rough.lies[0].strain < 0.03
+        rough.keep("/kept", s, solid)?
+        for (size, points) in [(SIZE, d.sheets[0].points.clone()), (SIZE * 1.5, rough.sheets[0].points.clone())] {
+            let .Some(kept) = cached("/kept", s, solid, outfit, size)? else { std.test.fail_msg("cloth with points $size m apart was not kept"); return }
+            assert kept.sheets[0].points == points && sewn_for(s, solid, [skirt.clone()], size)?.sheets[0].points.len() == points.len()
+        }
         // What a hand holds has a bone of its own, and the clothes stay the same.
         let more = s.clone()
         more.names.push("Cup".clone())

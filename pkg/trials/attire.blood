@@ -1,0 +1,64 @@
+/// Garments out of files, for someone in a trial to put on.
+namespace ichor.trials
+
+/// What someone has on: its sheets, the finer meshes that hang on them if there are any, what they are made of, and the pose that they were put on in.
+struct Attire { sheets: Vec<ichor.cloth.Sheet>, fine: Vec<ichor.cloth.Sheet> = [], fabrics: Vec<ichor.cloth.Fabric>, from_: Vec<ichor.scene.Pose> }
+
+/// Reads names such as `jeans,plain_shirt:in`, where `:in` tucks a garment into what is worn on the hips. They are in `assets/clothes`.
+fn garments_in(text: str) -> Vec<(ichor.clothes.Garment, bool)> needs { std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError } {
+    let out: Vec<(ichor.clothes.Garment, bool)> = []
+    for word in text.split(",") {
+        let name = word.split(":")[0]
+        let path = "assets/clothes/$name/$name${ichor.clothes.ENDING}"
+        out.push((try { ichor.clothes.load_garment(path)? } catch { ichor.scene.BadFile { path, why } => { fail ichor.gpu.GpuError { what: "$path: $why" } }, _ => ? }, word.ends_with(":in")))
+    }
+    out
+}
+
+/// The fabrics that the triangles of garments have numbers of.
+fn fabrics_of_garments() -> Vec<ichor.cloth.Fabric> {
+    [if ichor.scene.measured(i.to_u32()) is .Some(m) { m.cloth() } else { ichor.cloth.Fabric {} } for i in 0..ichor.scene.FABRICS.len()]
+}
+
+/// Dresses a figure, or takes how its clothes lie out of the folder where they were kept. The points that move are about `size` meters apart. With `distance`
+/// their drawn meshes for that place in `ichor.clothes.DISTANCES` hang on them.
+fn attire(rig: ichor.scene.Rig, outfit: [(ichor.clothes.Garment, bool)], keep: str, size: f32, distance: Option<u64>) -> Attire needs { std.tasks.Tasks, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError } {
+    let .Some(solid) = rig.solid.clone() else { fail ichor.gpu.GpuError { what: "the figure has no solid for cloth to lie on" } }
+    let d = if ichor.clothes.cached(keep, rig.skeleton, solid, outfit, size)? is .Some(d) { d } else {
+        let d = try { ichor.clothes.drape(rig.skeleton, solid, outfit, size)? } catch { f => { fail ichor.gpu.GpuError { what: "${f.at}: ${f.why}. Right is ${f.right}" } } }
+        d.keep(keep, rig.skeleton, solid)?
+        d
+    }
+    let out = Attire { sheets: d.sheets.clone(), fabrics: fabrics_of_garments(), from_: rig.skeleton.poses_of(d.bones) }
+    if distance is .Some(k) { for i in 0..d.sheets.len() {
+        let laid = ichor.clothes.Made { sheet: d.sheets[i].clone(), cuts: d.cuts[i].clone() }.laid()
+        let fine = ichor.cloth.Sheet { name: d.sheets[i].name.clone() }
+        for p in d.garments[i].details(laid, ichor.clothes.DISTANCES[k]).parts {
+            let first = out.sheets[i].wraps.len().to_u32()
+            for n in 0..p.indices.len() / 3 { fine.triangles.push(ichor.cloth.Triangle { points: [first + p.indices[n * 3], first + p.indices[n * 3 + 1], first + p.indices[n * 3 + 2]], bolt: [math.Vec2.ZERO, math.Vec2.ZERO, math.Vec2.ZERO], fabric: 0 }) }
+            out.sheets[i].wraps.append_copy(p.wraps)
+        }
+        fine.points = [h.at for h in out.sheets[i].hung()]
+        out.fine.push(move fine)
+    } }
+    out
+}
+
+test "a garment that is cut coarser has fewer points to move and the lengths of its pattern, and its drawn mesh hangs on them" {
+    let skirt = provide { std.sys.Host } { garments_in("tube_skirt")? }
+    provide { std.tasks.PoolTasks, std.sys.MemFs } {
+        ichor.people.write_plain_body("/plain", "plain")?
+        let rig = rig_in("/plain/plain.gltf")?
+        let (usual, coarse) = (attire(rig, skirt, "/kept", ichor.clothes.SIZE, .None)?, attire(rig, skirt, "/kept", 0.024, .Some(1))?)
+        let a = usual.sheets[0]
+        let b = coarse.sheets[0]
+        assert b.points.len() * 3 < a.points.len() * 2 && usual.fine.len() == 0
+        let (large, same) = (a.triangles.fold(0.0f32) { sum, t => sum + t.bolt_area().abs() }, b.triangles.fold(0.0f32) { sum, t => sum + t.bolt_area().abs() })
+        assert (large - same).abs() < large * 0.01
+        let fine = coarse.fine[0]
+        assert fine.points.len() == b.wraps.len() && fine.points.len() > b.points.len() * 4 && fine.triangles.len() > b.triangles.len() * 4
+        for t in fine.triangles { for p in t.points { assert p.to_u64() < fine.points.len() } }
+        let (low, high) = (b.points.fold(std.f32.MAX) { s, p => std.f32.min(s, p.y) }, b.points.fold(-std.f32.MAX) { s, p => std.f32.max(s, p.y) })
+        for p in fine.points { assert p.y > low - 0.02 && p.y < high + 0.02 }
+    }
+}

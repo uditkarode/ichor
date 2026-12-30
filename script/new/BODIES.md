@@ -65,7 +65,8 @@ Say of each material what it is. In *Material Properties > Custom Properties*, a
 | `cloth` | clothes. A property `fabric` says of what, such as `denim`, `jersey`, `wool` or `leather`. `ichor help fabric` lists them all, and `none` is for what has no threads that one could see, such as a cape of plastic. All others also need `threads` or `bolt`, see below |
 | `thing` | anything else |
 
-- Give each material a name of its own, and give skin a material of its own. A body that is to wear garments of the engine has no clothes of its own.
+- Give each material a name of its own, and give skin a material of its own.
+- A body that is to wear garments of the engine has no clothes of its own, and its skin is one closed surface from head to toe: the same corners go on from one part to the next, and only the eyes and the mouth are holes. `wears_garments` in the answer of `ichor add character` says whether it can, or why not. What isn't said to be skin, such as the shoes of the body, is not in the way of cloth.
 - The mesh needs UVs, since the threads of cloth and the pictures lie on them. A property `threads` says how those of cloth run: `hang` is up each piece as it stands, which is right for most clothes, and `flat` is up in the picture, for UVs whose pieces all stand upright. When the UVs are to scale, `bolt` says it better: a property of the type *Float Array* with the meters of cloth that the picture is wide and high, such as 1.4 and 1.4. A third number turns the warp clockwise by so many degrees.
 - Light goes through all of a material or through none of it: glasses get a *Transmission* of 1, no metal, no emission and no holes, and all else gets 0.
 - Colors, roughness, metal and normal maps come from the *Principled BSDF*.

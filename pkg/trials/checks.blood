@@ -23,7 +23,7 @@ priv fn Trial.frame(mut t: Trial) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuE
 }
 
 /// Whether a check was asked for.
-priv fn Checks.wants(c: Checks, name: str) -> bool { c.only == "" || name.contains(c.only) }
+fn Checks.wants(c: Checks, name: str) -> bool { c.only == "" || name.contains(c.only) }
 
 /// Says whether a number is where it has to be.
 fn Checks.within(mut c: Checks, what: str, value: f32, low: f32, high: f32) needs { std.sys.Stdio } fails { std.sys.IoError } {
@@ -78,26 +78,31 @@ test "points in a pipe are inside" {
     assert inside([at(0.0, 0.05, 0.0), at(0.017, 0.09, 0.0), at(0.022, 0.05, 0.0), at(0.0, -0.022, 0.0), at(0.0, -0.018, 0.0)], m.points, m.triangles) == 3
 }
 
-/// Runs all checks whose name has `only` in it, and gives how many went wrong.
-fn check(dev: ichor.gpu.Device, shaders: str, only: str) -> u32 needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+/// Runs all checks whose name has `only` in it, such as "drapes", or "drapes denim" for one fabric, and gives how many went wrong. `film` is one of somebody who walks in their clothes, or empty.
+fn check(dev: ichor.gpu.Device, shaders: str, only: str, film: str) -> u32 needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let c = Checks { dev, shaders: shaders.clone(), only: only.clone() }
     if c.wants("hangs") { c.hangs()? }
     if c.wants("swings") { c.swings()? }
     if c.wants("slides") { c.slides()? }
     if c.wants("ball") { c.ball()? }
+    if c.wants("drawn") { c.drawn()? }
     if c.wants("folds") { c.folds()? }
+    if c.wants("crosses") { c.crosses()? }
+    if c.wants("tangled") { c.tangled()? }
     if c.wants("pinched") { c.pinched()? }
     if c.wants("weighs") { c.weighs()? }
     if c.wants("sleeve") { c.sleeve()? }
     if c.wants("hook") { c.hook()? }
-    if c.wants("bends") { c.bends()? }
-    if c.wants("drapes") { c.drapes()? }
-    if c.wants("tilts") { c.tilts()? }
+    if c.wants("bends") || only.starts_with("bends ") { c.bends()? }
+    if c.wants("drapes") || only.starts_with("drapes ") { c.drapes()? }
+    if c.wants("tilts") || only.starts_with("tilts ") { c.tilts()? }
     if c.wants("layers") { c.layers()? }
     if c.wants("buttons") { c.buttons()? }
     if c.wants("nail") { c.nail()? }
     if c.wants("carried") { c.carried()? }
     if c.wants("handed") { c.handed()? }
+    if c.wants("squashed") { c.squashed()? }
+    if film != "" && c.wants("walks") { c.walks(film)? }
     std.sys.Stdio.write_out("${c.asked - c.wrong} of ${c.asked} are right\n")?
     c.wrong
 }
@@ -105,7 +110,8 @@ fn check(dev: ichor.gpu.Device, shaders: str, only: str) -> u32 needs { ichor.gp
 /// Hanging cloth is longer by what its weight and its stiffness say: half of its weight on each meter of width, over its stiffness.
 priv fn Checks.hangs(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     for (stiff, heavy) in [("100", "0.2"), ("200", "0.2"), ("200", "0.4")] {
-        let t = c.open("hang", ["warp=$stiff", "weft=$stiff", "weight=$heavy", "both=0", "shear=20", "wide=0.2", "loss=0.05"])?
+        let t = c.open("hang", ["warp=$stiff", "weft=$stiff", "weight=$heavy", "both=0", "shear=20", "wide=0.2", "loss=0.02"])?
+        c.within("hangs: share of $stiff N/m that a step carries", t.room.sheets.softest, 1.0, 1.0)?
         t.run(8.0)?
         let (low, high) = box_of(t.room.points(0))
         let (k, w) = (std.num.parse_f32(stiff) ?? 0.0, std.num.parse_f32(heavy) ?? 0.0)
@@ -190,6 +196,39 @@ priv fn Checks.ball(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.St
     }
 }
 
+/// What is drawn of cloth is where `Sheet.hung` has it. In the folds beside a ball it stays out of that when someone wears it.
+priv fn Checks.drawn(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    for (what, wearer) in [("a throw", 0u32), ("worn cloth", 1)] {
+        let .Some(cloth) = scene("ball", Given { args: ["wide=0.6", "long=0.6", "spacing=0.02"] }) else { fail ichor.gpu.GpuError { what: "there is no trial called ball" } }
+        let fine = ichor.cloth.grid(0.6, 0.6, 0.004, 0)
+        fine.moved(put(0.0, cloth.sheets[0].points[0].y, 0.0))
+        hang(mut cloth.sheets[0], fine)?
+        cloth.sheets[0].wearer = wearer
+        let size = fine.points.len()
+        let out = ichor.render.SheetOut {
+            positions: ichor.gpu.Gpu.new_buffer(c.dev, size * 12, .Host)?, positions_before: ichor.gpu.Gpu.new_buffer(c.dev, size * 12, .Private)?
+            vertices: ichor.gpu.Gpu.new_buffer(c.dev, size * 8, .Private)?, first: [0], first_before: [0]
+        }
+        let r = Room { dev: c.dev, sheets: ichor.render.Sheets.load(c.dev, c.shaders, cloth, out, 1, ichor.render.SheetPace {})?, cloth: move cloth }
+        r.sheets.watch(true)
+        r.run(1.5)?
+        r.cloth.sheets[0].points = r.points(0)
+        let hung = r.cloth.sheets[0].hung()
+        let words = std.Vec.filled(size * 3, 0u32)
+        ichor.gpu.Gpu.read(out.positions, 0, mut words)
+        let (off, least): (f32, f32) = (0.0, 1.0)
+        for i in 0..size {
+            let p = at(f32.from_bits(words[i * 3]), f32.from_bits(words[i * 3 + 1]), f32.from_bits(words[i * 3 + 2]))
+            off = std.f32.max(off, p.distance(hung[i].at))
+            least = std.f32.min(least, p.distance(at(0.0, 0.45, 0.0)) - 0.2)
+        }
+        c.within("drawn: millimeters between where the card and the processor draw $what", off * 1000.0, 0.0, 0.02)?
+        if wearer > 0 { c.within("drawn: millimeters from the ball of the nearest place of $what", least * 1000.0, 0.0, 1.5)? }
+        r.close()
+        for b in [out.positions, out.positions_before, out.vertices] { ichor.gpu.Gpu.free_buffer(c.dev, b) }
+    }
+}
+
 /// Cloth that falls onto itself in folds.
 priv fn Checks.folds(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let t = c.open("fold", ["wide=0.3", "long=1"])?
@@ -205,6 +244,70 @@ priv fn Checks.folds(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.S
     c.within("folds: meters a second after 4 s", fastest(a, b, t.room.pace), 0.0, 0.05)?
     t.run(6.0)?
     c.within("folds: whether it moves after 10 s", if t.room.sheets.awake(0) { 1.0 } else { 0.0 }, 0.0, 0.0)?
+    t.room.close()
+}
+
+/// Places where any sheet of a room goes through itself or through another one.
+fn Room.crossings(r: Room) -> u32 needs { ichor.gpu.Gpu } {
+    let count: u32 = 0
+    let points = [r.points(i.to_u32()) for i in 0..r.cloth.sheets.len()]
+    let sides = [corners(s) for s in r.cloth.sheets]
+    for i in 0..points.len() { for k in 0..points.len() { count += ichor.cloth.cuts(points[i], sides[i], points[k], sides[k], i == k) } }
+    count
+}
+
+/// How near the points of a sheet come to those triangles of it that have none of their neighbours, in meters.
+priv fn nearest_layer(s: ichor.cloth.Sheet, points: [math.Vec3]) -> f32 {
+    let sides = corners(s)
+    let near_: Vec<Set<u32>> = [Set.new() for _ in 0..points.len()]
+    for t in sides { for a in t { for b in t { near_[a.to_u64()].insert(b) } } }
+    let g = ichor.cloth.Grid.new(points, sides, 0.01)
+    let least: f32 = 0.01
+    for i in 0..points.len() {
+        let p = points[i]
+        let reach = math.Vec3.splat(least)
+        for n in g.near(p.sub(reach), p.add(reach)) {
+            let t = sides[n.to_u64()]
+            if near_[i].contains(t[0]) || near_[i].contains(t[1]) || near_[i].contains(t[2]) { continue }
+            least = std.f32.min(least, p.distance(nearest_on(p, points[t[0].to_u64()], points[t[1].to_u64()], points[t[2].to_u64()])))
+        }
+    }
+    least
+}
+
+/// Cloth never goes through cloth, in any frame, and comes to rest with its layers as far apart as they are kept.
+priv fn Checks.crosses(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let rooms: [(str, [str], f32); 5] = [
+        ("fold", ["wide=0.3", "long=1"], 1.5), ("heap", ["wide=1", "long=1"], 5.0), ("jerk", ["wide=0.6", "long=0.6"], 3.0), ("under", ["wide=0.4", "long=0.5"], 2.0), ("corner", ["wide=0.8", "long=0.8"], 2.0)
+    ]
+    for (name, args, seconds) in rooms {
+        if c.only != "crosses" && c.only != "" && !"crosses $name".contains(c.only) { continue }
+        let t = c.open(name, args)?
+        let (most, first) = (0u32, 0u32)
+        for f in 0..(seconds * t.room.pace).round().to_u32() {
+            t.frame()?
+            let now = t.room.crossings()
+            if now > 0 && first == 0 { first = f + 1 }
+            most = std.num.max(most, now)
+        }
+        c.within("crosses, $name: places where cloth goes through cloth in any frame, since frame $first", most.to_f32(), 0.0, 0.0)?
+        t.run(3.0)?
+        let a = t.room.points(0)
+        t.frame()?
+        let b = t.room.points(0)
+        c.within("crosses, $name: the same after 3 more seconds", t.room.crossings().to_f32(), 0.0, 0.0)?
+        c.within("crosses, $name: millimeters between the nearest layers then", nearest_layer(t.room.cloth.sheets[0], b) * 1000.0, 0.7, 10.0)?
+        c.within("crosses, $name: meters a second of the fastest point then", fastest(a, b, t.room.pace), 0.0, 0.02)?
+        t.room.close()
+    }
+}
+
+/// Cloth that goes through itself from the start gets out of that by itself.
+priv fn Checks.tangled(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let t = c.open("tangled", ["wide=0.3", "long=0.6"])?
+    c.within("tangled: places where it goes through itself at first", ichor.cloth.cuts(t.room.cloth.sheets[0].points, corners(t.room.cloth.sheets[0]), t.room.cloth.sheets[0].points, corners(t.room.cloth.sheets[0]), true).to_f32(), 20.0, 1000.0)?
+    t.run(2.0)?
+    c.within("tangled: the same after 2 s", t.room.crossings().to_f32(), 0.0, 0.0)?
     t.room.close()
 }
 
@@ -371,7 +474,7 @@ priv fn Checks.handed(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.
     let (a, b) = (c.open("flag", ["wide=0.2", "long=0.3"])?, c.open("flag", ["wide=0.2", "long=0.3"])?)
     a.run(0.2)?
     let cmd = ichor.gpu.Gpu.begin(c.dev)
-    b.room.sheets.hand_over(cmd, c.dev, 0, a.room.sheets, 0, math.Transform {})?
+    b.room.sheets.hand_over(cmd, c.dev, 0, a.room.sheets, 0, math.Transform {}, math.Vec3.ZERO)?
     ichor.gpu.Gpu.commit(cmd)
     ichor.gpu.Gpu.wait(cmd)?
     ichor.gpu.Gpu.release(cmd)
@@ -383,4 +486,37 @@ priv fn Checks.handed(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.
     c.within("handed: millimeters from where the other solver has it", most * 1000.0, 0.0, 0.5)?
     a.room.close()
     b.room.close()
+}
+
+/// Whatever solids do, cloth between them holds together: it gets no longer than it can, and stays where it is.
+priv fn Checks.squashed(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let t = c.open("squashed", ["wide=0.4", "long=0.4"])?
+    let (long, off): (f32, f32) = (0.0, 0.0)
+    for _ in 0..240 {
+        t.frame()?
+        let now = t.room.points(0)
+        long = std.f32.max(long, longest_edge(t.room.cloth.sheets[0], now))
+        for p in now { off = std.f32.max(off, p.distance(at(0.0, 0.5, 0.0))) }
+    }
+    c.within("squashed: times as long as at rest that the longest edge was", long, 1.0, 1.3)?
+    c.within("squashed: meters of the farthest point from the middle of the room", off, 0.0, 1.0)?
+    t.room.close()
+}
+
+/// Clothes stay whole and on the body of someone who walks.
+priv fn Checks.walks(mut c: Checks, path: str) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let f = read_film(path)?
+    let r = Room.new(c.dev, worn_in(f), c.shaders, ichor.render.SheetPace {})?
+    let (long, off): (f32, f32) = (0.0, 0.0)
+    for k in 1..f.shots.len() {
+        r.play(f, k)?
+        for i in 0..r.cloth.sheets.len() {
+            let now = r.points(i.to_u32())
+            long = std.f32.max(long, longest_edge(r.cloth.sheets[i], now))
+            off = std.f32.max(off, farthest_from(f.shots[k][0], now))
+        }
+    }
+    c.within("walks: times as long as at rest that the longest edge was", long, 1.0, 1.3)?
+    c.within("walks: meters of the farthest point from the body", off, 0.0, 0.3)?
+    r.close()
 }

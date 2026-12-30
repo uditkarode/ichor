@@ -118,9 +118,9 @@ test "a pipe is closed and looks outside, also around corners" {
 
 test "a sleeve is sewn together and has its outside outside" {
     let s = sleeve(0.06, 0.3, 0.01, 0)
-    assert s.points.len() == 38 * 31 && s.triangles.len() == 38 * 30 * 2 && s.fault(1) is .None
+    assert s.points.len() == 38 * 36 && s.triangles.len() == 38 * 35 * 2 && s.fault(1) is .None
     // Every edge but those of the two hems has a fold.
-    assert s.folds.len() == 38 * 30 * 3 - 38
+    assert s.folds.len() == 38 * 35 * 3 - 38
     for t in s.triangles {
         let (a, b, c) = (s.points[t.points[0].to_u64()], s.points[t.points[1].to_u64()], s.points[t.points[2].to_u64()])
         let n = b.sub(a).cross(c.sub(a))
