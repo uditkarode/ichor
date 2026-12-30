@@ -144,10 +144,11 @@ fn Relief.rubbed(r: Relief, piece: u32, p: math.Vec2, thick: f32) -> Rubbed {
         let some = 0.82 + 0.24 * wander(b.seed + 300, s / 0.013) + 0.14 * wander(b.seed + 301, s / 0.0031)
         // Puckers are rubbed by as much as they stand out: a flat waistband has few pale places, and the rope of a hem has many.
         if f.waves > 0.0 { let v = b.pucker(s, d) / thick; out.crest += if v > 0.0 { std.f32.min(v * v / (v + 0.35), 1.1) } else { v } }
-        // The ridges between two rows are rubbed on their tops from one row to the other, and the valleys keep their dye. On photos both are about as wide.
+        // The ridges between two rows are rubbed on their tops from one row to the other, with ragged borders. The valleys keep their dye, most of it in the
+        // middle between the rows, and are about as wide on photos.
         if b.ridge(s, d) is .Some((between, high)) {
-            let top = smooth_step(0.30, 0.75, high)
-            out.crest += std.f32.min(f.waves / thick, 1.0) * (top * std.f32.min(between * 1.6, 1.0) - 0.75 * (1.0 - top) * between)
+            let top = smooth_step(0.20, 0.85, high + 0.20 * wander2(b.seed + 305, s / 0.0012, d / 0.0030) + 0.12 * wander2(b.seed + 306, s / 0.0030, d / 0.0016))
+            out.crest += std.f32.min(f.waves / thick, 1.0) * (top * std.f32.min(between * 1.4, 1.0) - 0.70 * (1.0 - top) * between * between * between)
         }
         let lasts = b.line.lasts(p, s)
         if f.rise > 0.0 && d >= 0.0 {
