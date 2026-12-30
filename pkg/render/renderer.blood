@@ -2227,17 +2227,29 @@ priv fn Renderer.weigh_lamps(r: Renderer) -> Task {
 
 priv fn light_rain(fresh: bool) -> Task { task_with("light_rain", if fresh { 1 } else { 0 }, RAIN_LIGHT.0, RAIN_LIGHT.1 * RAIN_LIGHT.2) }
 
-/// Blurs what is out of focus or moves.
-priv fn Renderer.open_lens(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
+/// Only the depth, motion and focus are needed for the lens tiles.
+/// In a regular frame those inputs are ready before the final
+/// groups of tracing. Keep one barrier between each pair of lens steps.
+priv fn Renderer.aim_lens(r: Renderer, mut groups: Vec<Vec<Task>>) {
     let across = r.store.tiles.width
     let down = r.store.tiles.height
-    let groups: Vec<Vec<Task>> = [
-        [task("find_focus", 64, 1)]
-        [task("lens_tiles", across, down)]
-        [task("spread_tiles", across, down)]
-    ]
+    let first = groups.len() - 3
+    groups[first].push(task("find_focus", 64, 1))
+    groups[first + 1].push(task("lens_tiles", across, down))
+    groups[first + 2].push(task("spread_tiles", across, down))
+}
+
+/// A photo has no trace groups to share. The aperture always waits
+/// for the finished colors and the previous picture to be free.
+priv fn Renderer.open_lens(mut r: Renderer, w: Work, aimed: bool) needs { ichor.gpu.Gpu } {
     let now = (r.frame % 2).to_u64()
     r.sharp[now] = r.look.aperture <= 0.0
+    if aimed && r.sharp[now] { return }
+    let groups: Vec<Vec<Task>> = []
+    if !aimed {
+        groups.append_move([[], [], []])
+        r.aim_lens(mut groups)
+    }
     if !r.sharp[now] {
         let half = (r.store.radii[0].width, r.store.radii[0].height)
         groups.push([task_with("shrink_picture", if r.sharp[1 - now] { 1 } else { 0 }, half.0, half.1)])
@@ -2246,10 +2258,10 @@ priv fn Renderer.open_lens(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
     r.run(w, "lens", groups)
 }
 
-/// Spreads bright light over ever smaller pictures and back, measures the light, and makes the picture. With `glare`, some of
-/// the light of lamps is in a picture of its own.
+/// Spreads bright light over ever smaller pictures and back, measures the light, and makes the picture.
+/// Only regular frames have separate glare and have already aimed the lens during tracing.
 priv fn Renderer.finish_picture(mut r: Renderer, w: Work, glare: bool) needs { ichor.gpu.Gpu } {
-    if r.look.has_lens() { r.open_lens(w) }
+    if r.look.has_lens() { r.open_lens(w, glare) }
     let sparks = r.world.spark_count()
     if sparks > 0 {
         // Only regular frames with an upscaler ran steady_picture.
@@ -2493,7 +2505,6 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
             [task_with("blur_b", 4, width, height)]
             [task_with("blur_a", 8, width, height)]
             [task_with("blur_b", 16, width, height)]
-            [task("shade", width, height)]
         ])
     } else {
         groups.push([task_list("explore_paths", LIST_EXPLORE)])
@@ -2508,9 +2519,17 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
             [task("share_paths", width, height)]
             [size_lists([LIST_SHARE])]
             [task_list("look_shared", LIST_SHARE)]
-            [task("merge_paths", width, height)]
-            [task("shade", width, height)]
         ])
+    }
+    // The two tile passes keep the same dimensions across the wait.
+    // In paths, leave merge_paths and shade next to one another too.
+    let last = groups.len()
+    groups.push([])
+    if r.look.has_lens() { r.aim_lens(mut groups) }
+    if steady { groups[last].push(task("shade", width, height)) }
+    else {
+        groups[last].push(task("merge_paths", width, height))
+        groups.push([task("shade", width, height)])
     }
     r.run(w, "trace", groups)
     if r.noting { r.step(w, "note_input", width, height) }
@@ -3691,5 +3710,31 @@ test "clouds can draw alongside prepare only when their light is ready" {
         r.look.sun_height += 0.002
         let _ = r.draw(0.016)?
         assert r.steps.contains("sky_map") && r.steps.contains("draw_clouds")
+    }
+}
+
+test "lens tiles share the last three trace groups in both light modes" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        for steady in [false, true] {
+            let scene = ichor.scene.Scene.new()
+            let view_ = scene.view
+            let world = World.load(dev, move scene, 64, "shaders")?
+            let set = Settings { width: 161, height: 97, steady, own_denoiser: true }
+            let r = Renderer.new(dev, move world, view_, set, "shaders")?
+            r.look.aperture = 0.0
+            r.look.shutter = 0.01
+            let _ = r.draw(0.016)?
+            assert r.steps.contains("trace") && !r.steps.contains("lens")
+            r.apart = true
+            let _ = r.draw(0.016)?
+            let order: Vec<str> = [x.clone() for x in r.steps if x == "find_focus" || x == "lens_tiles" || x == "spread_tiles" || x == "shade"]
+            assert order == ["find_focus", "lens_tiles", "spread_tiles", "shade"]
+            r.apart = false
+            r.look.aperture = 2.0
+            let _ = r.draw(0.016)?
+            assert r.steps.contains("lens")
+        }
     }
 }
