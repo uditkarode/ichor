@@ -91,6 +91,13 @@ def reach(at, below, leg, to, keeps=None):
     spin(c, keeps @ at[c, :3, :3].T, at[c, :3, 3].copy(), ends)
 
 
+def slid(body, at, leg):
+    """How far a shoulder is along the chest from where it is at rest. The chest goes down between the shoulder blades when the nose is on
+    the ground."""
+    chest, joint, rest = body.chest, leg.joints[0], body.rest
+    return at[:, joint, :3, 3] - at[:, chest, :3, 3] - turned(at, rest)[:, chest] @ (rest[joint, :3, 3] - rest[chest, :3, 3])
+
+
 def borrowed(own, other, movement):
     """A clip of `other` on the bones of `own`."""
     tree, rest, theirs = own.tree, own.rest, movement.at
@@ -120,6 +127,11 @@ def borrowed(own, other, movement):
     goal = lambda some: begin(own, rest, own.legs[some]) + (begin(other, theirs, other.legs[some]) - begin(other, other.rest, other.legs[some])) * by
     hips, shoulders = goal(slice(half, None)), goal(slice(0, half or None))
     level = at[:, :, :3, :3].copy()
+    below = [tree.below(i) for i in range(len(parents))]
+    for mine, their in zip(own.legs[:half], other.legs[:half]):
+        more = slid(other, theirs, their) * by - slid(own, at, mine)
+        for i in np.flatnonzero(below[mine.bones[0]]):
+            at[:, i, :3, 3] += more
     at[:, :, :3, 3] += (hips - begin(own, at, own.legs[half:]))[:, None]
     for f in range(n if half else 0):
         middle, front = hips[f], begin(own, at[f], own.legs[:half])
@@ -127,7 +139,6 @@ def borrowed(own, other, movement):
         turn = Rotation.from_rotvec([np.clip(pitch(front) - pitch(shoulders[f]), -0.5, 0.5), 0, 0]).as_matrix()
         at[f, :, :3, 3] = (at[f, :, :3, 3] - middle) @ turn.T + middle
         at[f, :, :3, :3] = turn @ at[f, :, :3, :3]
-    below = [tree.below(i) for i in range(len(parents))]
     soles = movement.soles()
     for k, (mine, their) in enumerate(zip(own.legs, other.legs)):
         foot, ankle = mine.bones[-1], mine.joints[2]
