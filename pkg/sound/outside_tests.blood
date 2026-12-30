@@ -32,7 +32,7 @@ priv fn in_room(window: bool, p: math.Vec3, d: math.Vec3, far: f32) -> Option<Me
             let way: f32 = if side == 0 || side == 3 { 1.0 } else { -1.0 }
             let n = math.Vec3.new(if axis == 0 { way } else { 0.0 }, if axis == 1 { way } else { 0.0 }, if axis == 2 { way } else { 0.0 })
             least = t
-            best = .Some(Met { distance: t, normal: n, stuff: if pane { .Glass } else { .Brick } })
+            best = .Some(Met { distance: t, normal: n, stuff: if pane { .Glass } else { .Brick }, pane })
         }
     }
     best

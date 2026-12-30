@@ -29,6 +29,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from deepen import deepen  # noqa: E402
 from pack import Gltf, put, tangents  # noqa: E402
 
+import scenery  # noqa: E402
+
 Image.MAX_IMAGE_PIXELS = None
 
 LEFT_OUT = ("LightBlocker_100Percent", "Sky", "paralax_interiors", "security_light_glass")
@@ -425,7 +427,7 @@ class Alley:
             rough |= {"baseColorFactor": [0.012, 0.014, 0.016, 1], "roughnessFactor": 0.06}
         elif m.name in BULBS:
             rough |= {"baseColorFactor": [0.8, 0.8, 0.8, 1], "roughnessFactor": 0.4}
-            out |= {"emissiveFactor": [1, 0.86, 0.66], "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": BULBS[m.name]}}, "extras": {"shines": "night"}}
+            out |= {"emissiveFactor": [1, 0.6407, 0.3122], "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": BULBS[m.name]}}, "extras": {"shines": "night"}}
         elif "glass" in name:
             rough |= {"baseColorFactor": [1, 1, 1, 1], "roughnessFactor": 0.05}
             out["extensions"] = {"KHR_materials_transmission": {"transmissionFactor": 1}}
@@ -886,6 +888,7 @@ def main() -> None:
 
     tell("writing")
     alley.save()
+    scenery.main("alley", alley.out / "alley.gltf")
     g = alley.g.g
     tell(len(g["nodes"]), "nodes,", len(g["meshes"]), "meshes,", len(g["materials"]), "materials,", len(alley.g.data) // 1000000, "MB of shapes")
 

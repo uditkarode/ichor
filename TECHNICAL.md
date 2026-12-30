@@ -134,6 +134,27 @@ You can open `.glb` and `.gltf` files. Characters with bones in these files do n
 build/ichor open scene=Sponza/glTF/Sponza.gltf people=0
 ```
 
+Ichor shows such a file as it is. The leaves stand still, no lamp is lit but what glows in the file, and nothing can be pushed, until the file says more. When you open it, Ichor lists what it does not say.
+
+The file says it in the `extras` of its materials, its nodes and its scene. In Blender these are custom properties: `bpy.context.object["wind"] = {"moves": "leans", "root": [0, 0, 0], "reach": 4}`. Turn on Custom Properties when you export. All lengths are in the units of the node, with y up, as in glTF.
+
+| Where | Example | What it does |
+|---|---|---|
+| Material | `"is": "leaves"` | What it is: leaves, a wall, a road, the pane of a window and so on. `ichor help FileMaterials` has all words. |
+| Material | `"shines": "night"` | What glows does so from dusk to dawn. With `"dims"` it has less light at night. Without it, it always glows. |
+| Material | `"relief": "shadows"` | The bumps of its normal map cast shadows in the sun. |
+| Material | `"solid": "walk"` | People walk around it, and what is thrown goes through. `"no"` is for what nothing meets. |
+| Node | `"wind": {"moves": "leans", "root": [0, 0, 0], "reach": 4}` | A plant that stands on `root` and is 4 meters high. A lamp `"hangs"` from `root`, and a `"string"` goes from `root` along `axis` and sags by `reach`. `stiff` from 0 to 1 makes it move less. |
+| Node | `"lit": "some"` | A curtain with a lamp behind it at night: `"dim"`, `"some"` or `"bright"`. |
+| Node | `"seat": {"at": [0, 0, 0], "heading": 180, "height": 0.45, "table": "Table 3"}` | Someone can sit there. `at` is on the floor, `heading` is clockwise from -z, and `table` is the name of another node with `"table": true`. |
+| Node | `"loose": true, "kg": 4` | You can push it and pick it up. |
+| Node | `"solid": "no"`, `"hidden": true` | Nothing meets it, or nobody sees it. |
+| Scene | `"start": [0, 0, 2]` | A point on the ground where someone can stand. People walk to wherever a way leads from there. |
+
+Single leaves flutter when each vertex has the point that holds its leaf, as the attribute `_PIVOT`. The hems of an awning also need `_ALONG`, the way that the held edge runs.
+
+For the bistro and the alley of `games/still`, `tools/scenery.py` writes all of this into the file, from the lists in `tools/labels`. The scripts that download these scenes run it.
+
 ### Check rendering on a CPU
 
 On Linux, `tools/check_tracing.py` builds a small scene and drives Ichor through Mesa lavapipe. Use a version with Vulkan ray queries, Python 3, and `slangc` on your path. No game assets or display are needed. For `--memory` install Vulkan headers and a C++17 compiler. For `--validate` install the Khronos validation layer.
@@ -291,7 +312,7 @@ You can use models that were made for Unity, Unreal, Godot or Blender:
 
 - **Size:** Ichor reads it from the file. To change the size, or which way the model faces, make a file for it in `assets`. `ichor help model` shows how.
 - **Textures:** they can be PNG, JPEG, TGA, WebP, BMP, TIFF, PSD, EXR or DDS files. If one that the file names is missing, `ichor try` tells you which.
-- **Materials:** many files do not say which materials are leaves or glass, or what they sound like. Ichor does not guess it. Without it, wind does not move the leaves. `ichor add model FILE` lists what a file has and writes a file for it in `assets`, with empty fields for you to fill in. `ichor help FileMaterials` shows what they mean. In a `.glb` file it can also be in the `extras` of a material: `"is": "leaves"` and `"like": "grass"`.
+- **Materials:** many files do not say which materials are leaves or glass, or what they sound like. Ichor does not guess it. Without it, no light goes through the leaves, and you cannot see through the glass. `ichor add model FILE` lists what a file has and writes a file for it in `assets`, with empty fields for you to fill in. `ichor help FileMaterials` shows what they mean. In a `.glb` file it can also be in the `extras` of a material: `"is": "leaves"` and `"like": "grass"`.
 - **Things nobody should see:** `hidden` in that file takes out parts by their names, like shapes for physics.
 - **Movement:** parts that move in the file can move in the game, like the sails of a windmill. `clips` in the file for the model says which movements, and `ichor help pose` shows how `play` runs them.
 - **People and animals:** `ichor add character` makes a character out of a file, and `ichor add clip` adds a movement.

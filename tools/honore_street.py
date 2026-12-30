@@ -277,7 +277,7 @@ def fountain():
             b.tube("city_green", [c + side * s * 0.07 + (0, 0.93, 0), c + side * s * 0.12 + out * 0.03 + (0, 1.04, 0), c + side * s * 0.09 + (0, 1.17, 0)], 0.019, 6)
     b.turned("city_green", [(0.40, 2.08), (0.46, 2.12), (0.47, 2.20), (0.42, 2.26), (0.36, 2.36), (0.27, 2.50), (0.15, 2.60), (0.08, 2.64), (0.10, 2.70), (0.05, 2.76), (0.04, 2.86), (0.0, 2.95)], sides=24, smooth=45)
     b.turned("city_green", [(0.40, 2.08), (0.0, 2.10)][::-1], sides=24)
-    b.tube("glass", [(0, 2.10, 0), (0, 0.88, 0)], 0.006, 6)
+    b.tube("spout", [(0, 2.10, 0), (0, 0.88, 0)], 0.006, 6)
     return b
 
 
@@ -292,7 +292,7 @@ def advert_case():
     return b
 
 
-def signal(b, x, z, turn, go):
+def signal(go):
     """A traffic light: three lamps for cars above a small one for people on foot."""
     one = Bag()
     one.tube("city_green", [(0, 0, 0), (0, 3.15, 0)], 0.05, 12)
@@ -307,7 +307,7 @@ def signal(b, x, z, turn, go):
     side = Frame((0, 0, 0), (0, 0, 1), (-1, 0, 0))
     one.box("black", side, (-0.10, 0.10), (1.98, 2.24), (0.05, 0.14), edge=0.02)
     one.turned("signal_red" if go else "signal_go", [(0.0, 0.0), (0.05, 0.0)], (-0.142, 2.11, 0.0), 14, turn=tilt((0, 0, 1), 90))
-    b.take(one, turn_y(turn), (x, 0, z))
+    return one
 
 
 def road_sign(name, round_=True):
@@ -344,49 +344,42 @@ def small_candle():
     return b
 
 
-def signals(b):
-    """The lights at the crossings."""
-    signal(b, -13.95, 8.5, 180, True)
-    signal(b, CURB + 0.33, 8.5, 180, True)
-    signal(b, CURB + 0.33, -35.6, 180, False)
-
-
 def furnish(s, table):
     """`s` is the scene of tools/honore.py."""
-    s.build("signals", signals)
+    for x, z, go in ((-13.95, 8.5, True), (CURB + 0.33, 8.5, True), (CURB + 0.33, -35.6, False)):
+        s.add("signal_go" if go else "signal_stop", lambda: signal(go), "signal", (x, 0, z), 180)
     trees = [(f"plane_{k}", lambda k=k: plane_tree(300 + k)) for k in range(3)]
     for k, (x, z) in enumerate(TREES):
         name, make = trees[k % 3]
-        s.add(name, make, (x, 0, z), 47.0 * k % 360)
-        s.add("tree_grate", tree_grate, (x, 0, z), 0)
+        s.add("tree_grate", tree_grate, "fixed", (x, 0, z), on=s.add(name, make, "tree", (x, 0, z), 47.0 * k % 360))
     for x, z in ((13.5, -21.5), (19.0, -18.5)):
-        s.add("plane_1", trees[1][1], (x, -0.05, z), 130)
+        s.add("plane_1", trees[1][1], "tree", (x, -0.05, z), 130)
     for x, z, turn in BENCHES:
-        s.add("bench", bench, (x, 0, z), turn)
-    s.add("poster_column", poster_column, (COLUMN[0], 0, COLUMN[1]), 0)
-    s.add("kiosk", kiosk, (KIOSK[0], 0, KIOSK[1]), -90)
-    s.add("fountain", fountain, (FOUNTAIN[0], 0, FOUNTAIN[1]), 0)
-    s.add("advert_case", advert_case, (-16.9, 0, -13.4), 90)
-    s.add("advert_case", advert_case, (0.6, 0, 20.4), 0)
+        s.add("bench", bench, "bench", (x, 0, z), turn)
+    s.add("poster_column", poster_column, "column", (COLUMN[0], 0, COLUMN[1]))
+    s.add("kiosk", kiosk, "kiosk", (KIOSK[0], 0, KIOSK[1]), -90)
+    s.add("fountain", fountain, "fountain", (FOUNTAIN[0], 0, FOUNTAIN[1]))
+    s.add("advert_case", advert_case, "advert", (-16.9, 0, -13.4), 90)
+    s.add("advert_case", advert_case, "advert", (0.6, 0, 20.4))
     for x, z in BINS:
-        s.add("bin", bin_, (x, 0, z), 0)
+        s.add("bin", bin_, "bin", (x, 0, z))
     # Posts along the curbs, close enough that no car gets between them.
     posts = [(x, z) for x, z0, z1 in ((-14.0, -23.6, -13.4), (-14.0, -9.4, 1.0), (CURB + 0.32, 13.2, 18.0)) for z in np.arange(z0, z1, 1.9)]
     posts += [(x, -25.2) for x in np.arange(-38.0, -19.5, 1.9)] + [(x, -30.4) for x in np.arange(-34.0, -23.0, 1.9)]
     for x, z in posts:
-        s.add("bollard", bollard, (float(x), 0, float(z)), 0)
+        s.add("bollard", bollard, "bollard", (float(x), 0, float(z)))
     for name, x, z, turn, round_ in (("no_parking", CURB + 0.3, 6.6, 180, True), ("blue_sign", -14.0, -30.9, 90, False), ("no_parking", -14.0, 15.6, 180, True), ("no_parking", -27.6, -25.2, 90, True)):
-        s.add(f"road_sign_{name}", lambda: road_sign(name, round_), (x, 0, z), turn)
-    s.add("cabinet", cabinet, (-16.05, 0, 22.4), 90)
-    s.add("cabinet", cabinet, (-23.5, 0, 15.75), 180)
+        s.add(f"road_sign_{name}", lambda: road_sign(name, round_), "sign", (x, 0, z), turn)
+    s.add("cabinet", cabinet, "cabinet", (-16.05, 0, 22.4), 90)
+    s.add("cabinet", cabinet, "cabinet", (-23.5, 0, 15.75), 180)
     for k in range(5):
-        s.add("bike_stand", bike_stand, (-18.6, 0, -15.8 - 1.0 * k), 0)
+        s.add("bike_stand", bike_stand, "bike_stand", (-18.6, 0, -15.8 - 1.0 * k))
     s.prop("bicycle", (-18.7, 0, -16.1), 92)
     s.prop("racing_bicycle", (-18.5, 0, -17.1), 88)
     s.prop("bicycle", (-18.65, 0, -19.1), -88)
     tubs = [(-0.42, 17.2, 0), (-0.42, 24.5, 1), (2.0, 5.5, 2), (-17.4, 21.5, 1), (-33.8, 14.6, 0), (-39.4, 14.6, 2), (-41.0, -13.6, 1), (-46.0, -13.6, 0)]
     for x, z, k in tubs:
-        s.add(f"planter_{k}", lambda: planter(320 + k, ("flower_red", "flower_white", "flower_violet")[k]), (x, 0, z), 0)
+        s.add(f"planter_{k}", lambda: planter(320 + k, ("flower_red", "flower_white", "flower_violet")[k]), "planter", (x, 0, z))
     terraces(s, table)
     parked(s)
     shown(s)
@@ -396,17 +389,16 @@ def furnish(s, table):
 def terraces(s, table):
     """Tables and chairs in front of the places to eat on the square."""
     for x, z, turn in ((-37.4, 13.0, 0), (-39.4, 13.1, 8), (-41.4, 12.9, -5), (-38.4, 11.4, 4), (-40.5, 11.3, 0), (-43.4, -13.0, 0), (-45.4, -13.1, 6), (-47.3, -12.9, -4), (-44.4, -11.5, 0)):
-        s.add("table", table, (x, 0, z), turn)
-        s.add("small_candle", small_candle, (x + 0.21, 0.7315, z - 0.12), 0)
+        s.add("small_candle", small_candle, "item", (x + 0.21, 0.7315, z - 0.12), on=s.add("table", table, "table", (x, 0, z), turn))
         for side in (-1, 1):
-            s.add("bentwood_chair", honore_night.bentwood_chair, (x + side * 0.56, 0, z + 0.05 * side), turn - 90 * side)
+            s.add("bentwood_chair", honore_night.bentwood_chair, "chair", (x + side * 0.56, 0, z + 0.05 * side), turn - 90 * side)
 
 
 def parked(s):
     """Cars along both sides of the street south of the café, and what has two wheels."""
     white = {"Paint2": {"color": (0.62, 0.63, 0.62)}}
     blue = {"Paint2": {"color": (0.02, 0.05, 0.13), "metal": 0.5, "rough": 0.4}}
-    gray = {"_material": {"color": (0.12, 0.125, 0.13)}}
+    gray = {"material": {"color": (0.12, 0.125, 0.13)}}
     for name, x, z, turn, more in (
         ("car_dark", -4.0, 18.9, 180.5, {"name": "car_blue", "paint": blue}), ("car_red", -3.98, 24.3, 179.4, {"name": "car_gray", "paint": gray, "size": 0.95}),
         ("van_white", -3.95, 29.9, 180.0, {}), ("car_dark", -4.02, 41.0, 180.0, {"name": "car_white", "paint": white}), ("car_red", -4.0, 52.4, 181.0, {}),

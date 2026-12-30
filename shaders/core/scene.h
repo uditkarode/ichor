@@ -109,8 +109,9 @@ bool is_worn(Material m) { return (m.flags & MATERIAL_PERSON) != 0u && (m.strand
 // Whether the lower layer sends light back as `matte_share` says, where `skin` is how much of it is skin.
 bool is_matte(Material m, float skin) { return is_worn(m) ? skin < 0.5f : (m.flags & (MATERIAL_PERSON | MATERIAL_FOLIAGE | MATERIAL_HAIR)) == 0u; }
 float3 dye_of(uint x) { return float3(float(x & 1023u), float((x >> 10) & 1023u), float((x >> 20) & 1023u)) / 256.0f; }
-// The color of a person's clothes and hair, whose skin stays as it is.
+// The color of a person's clothes and hair, whose skin stays as it is, and of ground that has lost some of its own.
 float3 dyed(Material m, float3 base, float skin) {
+    if ((m.flags & MATERIAL_GROUND) != 0u) return mix(float3(luminance(base)), base, m.dye_keeps);
     if ((!is_worn(m) && m.strand_texture == NO_TEXTURE && (m.flags & MATERIAL_STRANDS) == 0u) || (m.flags & MATERIAL_LAND) != 0u) return base;
     return mix(mix(float3(luminance(base)), base, m.dye_keeps) * dye_of(m.dye), base, skin);
 }
@@ -396,7 +397,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         s.emissive = float3(m.emissive) * lamp_power(F, m.flags);
         if (m.emissive_texture != NO_TEXTURE) s.emissive *= texture_rgb(F, m.emissive_texture, at);
         // Curtains are brighter where a lamp is near behind them.
-        if (m.emissive_texture != NO_TEXTURE && m.emissive_texture == m.base_texture && (m.flags & MATERIAL_LANTERN) != 0u) s.emissive *= exp2(4.0f * (noise4(s.p * float3(1.1f, 0.7f, 1.1f)).x - 0.55f));
+        if ((m.flags & MATERIAL_CURTAIN) != 0u) s.emissive *= exp2(4.0f * (noise4(s.p * float3(1.1f, 0.7f, 1.1f)).x - 0.55f));
         s.emissive *= beam_towards(m.flags, cross(e1, e2), -dir);
         s.light = i.first_light == UNLISTED ? NO_LIGHT : i.first_light + h.primitive;
     }

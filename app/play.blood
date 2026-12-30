@@ -132,7 +132,6 @@ priv struct Made {
 priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library: str, place: str) -> Made needs { ichor.script.Js, std.sys.Fs } fails { ichor.game.Wrong, ichor.game.Broken, Refused, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
     let (base, base_text) = g.lay(place, library)?
     let s = ichor.game.scene_of(base, folders)?
-    let chairs = ichor.people.find_seats(s)
     let motion = ichor.motion.Motion.new(s, [], ichor.game.kinds_of(s), [])?
     let stage = ichor.game.Stage.new(s, s.view.eye.sub(math.Vec3.new(0.0, 1.6, 0.0)), base.stands(), library, folders.out("js"))
     stage.pictures = std.json.encode(ichor.game.pictures_of(folders)?)
@@ -150,7 +149,7 @@ priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library:
     from_.push(std.path.join(folders.game, OWN_FIGURES))
     // Clips of the game are in its folder assets/clips.
     from_.push(std.path.join(folders.game, "assets"))
-    let people = load_people(mut s, from_, 0, chairs, roles)?
+    let people = load_people(mut s, from_, 0, roles)?
     people.enter(mut s, filling.player is .Some(_))
     motion.host(people.all.len(), ichor.sound.Stuff.Cloth.index())?
     stage.first = people.first_role()

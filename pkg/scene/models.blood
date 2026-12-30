@@ -53,7 +53,7 @@ pub struct Model {
     pub material: u32
     /// Its meshes, with where each is on it.
     pub pieces: Vec<(u32, math.Transform)>
-    /// For each of these the wheel that it is a part of, once `Scene.part_wheels` found them.
+    /// For each of these the wheel that it is a part of, as its file says, or empty when it has none.
     pub wheels: Vec<Option<u64>> = []
     /// How these move in the clips of its file, when it has any.
     pub reel: Option<Reel> = .None
@@ -233,6 +233,7 @@ fn Scene.add_opened_model(mut s: Scene, name: str, m: FileModel, o: Opened) -> M
     for r in bent { s.add_statue(r) }
     let around = math.Transform.from_quat(turned(math.Vec3.new(m.turn, 0.0, 0.0)))
     let found = [Instance { to_world: around.mul(s.instances[i].to_world), ..s.instances[i] } for i in first..s.instances.len()]
+    let wheels = [s.objects[i.object.to_u64()].wheel for i in found]
     s.people.truncate(people)
     s.instances.truncate(first)
     let vessel = s.objects[objects..].any(|x| x.vessel)
@@ -251,6 +252,7 @@ fn Scene.add_opened_model(mut s: Scene, name: str, m: FileModel, o: Opened) -> M
     let fit = math.Transform.from_scale_rotation_translation(scale, math.Quat.IDENTITY, bottom.mul(scale).scale(-1.0))
     let made = s.model_of(name, [(i.mesh, fit.mul(i.to_world)) for i in found], .None, [])
     made.vessel = vessel
+    if wheels.any(|w| w is .Some(_)) { made.wheels = wheels }
     if reel_of(o, path, m.clips)? is .Some(r) { made.reel = .Some(r.put(fit.mul(around), [made.pieces[i].1 for i in moving..made.pieces.len()])) }
     made
 }

@@ -1463,12 +1463,17 @@ declare module "ichor" {
    */
   export type FileMaterials = Readonly<Record<string, {
     /**
-     * `leaves` have the holes of their picture, light goes through them, and wind moves them. Wind also moves `trunk`, `twigs`, an `awning` and `bulbs` on a string.
-     * Light goes through `glass`. A `wall`, the `ground` and what has `paint` on wood get traces of weather and use. Some windows with a `curtain` have light
-     * behind them at night. A `lamp` with a picture of its light is as bright as one without. A `decal` is paint, dirt or a crack on another surface, and
-     * throws no shadow. `plain` is none of these.
+     * `leaves` have the holes of their picture, and light goes through them. `trunk` and `twigs` are what holds them. An `awning` is cloth on a frame.
+     * Light goes through `glass`. A `pane` is the glass of a window or a door between a room and the open, and a `door` the leaf of such a door: one hears less
+     * through them. A `wall`, all floors outside and what has `paint` on wood get traces of weather and use. Of those floors, cars drive on a `road`, people
+     * prefer a `sidewalk`, a `curb` is its edge, and `ground` is any other. A `decal` is paint, dirt or a crack on another
+     * surface, and throws no shadow. `plain` is none of these.
+     *
+     * The wind moves what says so in the file itself, in the `extras` of a node, which are custom properties in Blender:
+     * `"wind": { "moves": "leans", "root": [0, 0, 0], "reach": 4 }` is a tree of 4 meters that stands on the point `root` of its node.
+     * A node with a `curtain` below it has light behind it at night with `"lit": "dim"`, "some" or "bright".
      */
-    readonly is?: "plain" | "leaves" | "trunk" | "twigs" | "wood" | "paint" | "wall" | "ground" | "glass" | "curtain" | "awning" | "bulbs" | "lamp" | "decal"
+    readonly is?: "plain" | "leaves" | "trunk" | "twigs" | "wood" | "paint" | "wall" | "road" | "sidewalk" | "curb" | "ground" | "glass" | "pane" | "door" | "curtain" | "awning" | "decal"
     /** How it sounds. */
     readonly like?: "stone" | "plaster" | "brick" | "wood" | "glass" | "metal" | "fabric" | "ceramic" | "plastic" | "rubber" | "grass"
     /** What it is woven or knitted of. */

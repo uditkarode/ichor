@@ -206,12 +206,12 @@ priv fn way_out(ear: math.Vec3, mut dice: Dice, ask: |math.Vec3, math.Vec3, f32|
         let q = p.add(d.scale(m.distance))
         left = times(left, through_air(m.distance))
         let mean = std.simd.f32x4.reduce_add(left) * 0.25
-        if m.stuff == .Glass || m.stuff == .Wood {
+        if m.pane || m.door {
             // A pane or a door with the open behind it.
             if ask(q.sub(n.scale(THICK)), d, REACH_OUT) is .None {
-                out.open = plus(out.open, times(left, std.simd.f32x4.from_array(if m.stuff == .Glass { PANE_LETS } else { DOOR_LETS })))
+                out.open = plus(out.open, times(left, std.simd.f32x4.from_array(if m.pane { PANE_LETS } else { DOOR_LETS })))
                 out.side = out.side.add(toward.scale(0.02))
-                if m.stuff == .Glass { out.panes += mean }
+                if m.pane { out.panes += mean }
             }
         }
         if n.y < -0.5 {

@@ -6,6 +6,9 @@
 
 Run it with: uv run tools/props.py [NAME ...]
 Each prop becomes assets/props/NAME/NAME.gltf in meters, with its origin on what it stands on and its front towards -z.
+What it is and what its materials are comes from THINGS below and from tools/facts_props.txt. The table PROPS says about each
+model what its file does not: which parts to take, how they lie, what is metal, glass or a wheel. Its names are those of the
+file, and one that the file does not have is refused.
 assets/props/list.txt has the size, the license and the maker of each. Downloads go to assets/cache/props, and a file that
 is not the one listed here is refused.
 """
@@ -26,8 +29,7 @@ import zipfile
 
 import meshoptimizer
 import numpy as np
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
-from scipy import ndimage, stats
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
@@ -37,6 +39,8 @@ from pack import Gltf, put, tangents, to_dds  # noqa: E402
 
 CACHE = ROOT / "assets/cache/props"
 OUT = ROOT / "assets/props"
+# What can be seen in files of others, written down piece by piece: tools/labels/props/NAME.json.
+LABELS = ROOT / "tools/labels/props"
 OBJAVERSE = "https://huggingface.co/datasets/allenai/objaverse/resolve/d77892b9b88fbd7967754d6f022fe8fe2bec15a9/glbs/"
 POLY_HAVEN = "https://dl.polyhaven.org/file/ph-assets/Models/"
 CC0, CC_BY = "CC0", "CC BY 4.0"
@@ -51,15 +55,17 @@ class Look:
     on the other side of its surface. `coat` is the roughness of a layer of clear varnish on top, and `gloss` the share
     of its shine that wear has left. The rest is lost in the dirt. `glow` is the light of
     a lamp behind it, `lit` a picture of that light, and `shines` is "night" for what burns only then. `dust` is the share of it
-    that dust covers where it faces up."""
+    that dust covers where it faces up. A `drink` has neither dust nor marks of fingers on it."""
 
-    def __init__(self, name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, kind="solid", color=None, orm=None, normal=None, two=False, depth=0.0, index=1.5, around=1.0, coat=None, gloss=1.0, glow=None, lit=None, shines=None, dust=0.0):
+    def __init__(self, name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, kind="solid", color=None, orm=None, normal=None, two=False, depth=0.0, index=1.5, around=1.0, coat=None, gloss=1.0, glow=None, lit=None, shines=None, dust=0.0, drink=False):
         self.name, self.base, self.rough, self.metal, self.kind = name, tuple(base), rough, metal, kind
         self.color, self.orm, self.normal, self.two, self.depth, self.index, self.around, self.coat, self.gloss = color, orm, normal, two, depth, index, around, coat, gloss
-        self.glow, self.lit, self.shines, self.dust = glow, lit, shines, dust
+        self.glow, self.lit, self.shines, self.dust, self.drink = glow, lit, shines, dust, drink
 
 
 class Part:
+    """Triangles of one look. `node` is the name of the node that they come from."""
+
     def __init__(self, look, pos, nor, uv, tris, node=""):
         self.look, self.pos, self.nor, self.uv, self.tris, self.node = look, pos, nor, uv, tris, node
 
@@ -119,24 +125,22 @@ def picture(a, srgb=False):
     return Image.fromarray(((a ** (1 / 2.2) if srgb else a) * 255 + 0.5).astype(np.uint8))
 
 
-def green_up(img):
-    """A normal map whose green points to the top of the picture. In some models it points down. The slopes that a map gives
-    only fit together, as those of one surface, with the right sign: how the slope to the right changes downwards is how the
-    slope downwards changes to the right."""
-    if img is None:
-        return None
-    img = img.convert("RGB")
-    a = np.asarray(img).astype(np.float32) / 127.5 - 1
-    flat = ~ndimage.binary_dilation(np.hypot(a[..., 0], a[..., 1]) > 0.6, iterations=8)
-    down, right = (ndimage.gaussian_filter(-a[..., c], 0.7, order=o)[flat][::7] for c, o in ((0, (1, 0)), (1, (0, 1))))
-    some = np.abs(down) + np.abs(right) > 1e-3
-    if some.sum() < 100 or stats.spearmanr(down[some], right[some])[0] < 0.1:
-        return img
-    r, g, b = img.split()
+def green_down(img):
+    """A normal map whose green points down in the picture, with it turned up, as glTF has it."""
+    r, g, b = img.convert("RGB").split()
     return Image.merge("RGB", (r, ImageChops.invert(g), b))
 
 
-def read_model(path):
+def known(names, have, what, of):
+    """Refuses names that a file does not have."""
+    if missing := [n for n in names if n not in have]:
+        raise SystemExit(f"{of}: there is no {what} {', '.join(missing)}. The file has {', '.join(dict.fromkeys(have))}")
+
+
+def read_model(path, of, metal={}, down=()):
+    """The parts of a model. `metal` says for each material that has only the color of its shine whether it is metal: 1, 0, or
+    "picture" where that differs from place to place. `down` names those whose normal map has its green pointing down, against
+    the rule of glTF. `of` is the name of the model, for messages."""
     raw = path.read_bytes()
     if raw[:4] == b"glTF":
         size = struct.unpack("<I", raw[12:16])[0]
@@ -164,34 +168,42 @@ def read_model(path):
         at = v.get("byteOffset", 0)
         return Image.open(io.BytesIO(blobs[v["buffer"]][at : at + v["byteLength"]]))
 
+    names = [m.get("name") or f"number {i}, which has no name," for i, m in enumerate(g["materials"])]
+    shiny = [n for n, m in zip(names, g["materials"]) if "KHR_materials_pbrSpecularGlossiness" in m.get("extensions", {})]
+    known(down, [n for n, m in zip(names, g["materials"]) if "normalTexture" in m], "material with a normal map called", of)
+    known(metal, shiny, "material with a color for its shine called", of)
+    if silent := [n for n in shiny if n not in metal]:
+        raise SystemExit(f"{of}: the file has only the color of the shine of {', '.join(silent)}. Say in `metal` of this model whether each is metal: 1, 0 or \"picture\"")
+
     looks = []
-    for i, m in enumerate(g.get("materials", [])):
-        name, mode = m.get("name") or f"part{i}", m.get("alphaMode", "OPAQUE")
-        kind = {"OPAQUE": "solid", "MASK": "holes", "BLEND": "cover"}[mode]
+    for name, m in zip(names, g["materials"]):
+        kind, two = {"OPAQUE": "solid", "MASK": "holes", "BLEND": "cover"}[m.get("alphaMode", "OPAQUE")], m.get("doubleSided", False)
+        normal = image(m.get("normalTexture"))
+        if name in down:
+            normal = green_down(normal)
         old = m.get("extensions", {}).get("KHR_materials_pbrSpecularGlossiness")
-        normal, two = green_up(image(m.get("normalTexture"))), m.get("doubleSided", False)
         if old is None:
             p = m.get("pbrMetallicRoughness", {})
             looks.append(Look(name, p.get("baseColorFactor", (1, 1, 1))[:3], p.get("roughnessFactor", 1.0), p.get("metallicFactor", 1.0), kind, image(p.get("baseColorTexture")), image(p.get("metallicRoughnessTexture")), normal, two))
             continue
-        # What shines more than glass does is metal, and its color is that of the shine.
         diffuse, shine = np.array(old.get("diffuseFactor", (1, 1, 1, 1))[:3]), np.array(old.get("specularFactor", (1, 1, 1)))
         color, both = image(old.get("diffuseTexture")), image(old.get("specularGlossinessTexture"))
         gloss = old.get("glossinessFactor", 1.0)
         if both is None:
-            metal = float(shine.max() > 0.2)
-            looks.append(Look(name, shine if metal else diffuse, 1.0 - gloss, metal, kind, None if metal else color, None, normal, two))
+            if metal[name] not in (0, 1):
+                raise SystemExit(f"{of}: {name} has no picture of its shine, so whether it is metal is 1 or 0, not {metal[name]!r}")
+            looks.append(Look(name, shine if metal[name] else diffuse, 1.0 - gloss, metal[name], kind, None if metal[name] else color, None, normal, two))
             continue
         both = both.convert("RGBA")
         s = linear(both) * shine
-        metal = np.clip((s.max(2) - 0.12) / 0.2, 0, 1)
+        # What is not metal gives back at most about 0.08 of the light that meets it head on, and metal more than 0.5.
+        share = {"picture": np.clip((s.max(2) - 0.12) / 0.2, 0, 1), 0: np.zeros(s.shape[:2]), 1: np.ones(s.shape[:2])}[metal[name]]
         paint = (linear(color.resize(both.size)) if color is not None else np.ones_like(s)) * diffuse
-        out = picture(paint * (1 - metal[..., None]) + s * metal[..., None], True)
+        out = picture(paint * (1 - share[..., None]) + s * share[..., None], True)
         if kind != "solid" and color is not None:
             out.putalpha(color.convert("RGBA").getchannel("A").resize(both.size))
         rough = 1.0 - np.asarray(both)[..., 3] / 255.0 * gloss
-        looks.append(Look(name, (1, 1, 1), 1.0, 1.0, kind, out, picture(np.dstack([np.zeros_like(rough), rough, metal])), normal, two))
-    looks.append(Look("plain"))
+        looks.append(Look(name, (1, 1, 1), 1.0, 1.0, kind, out, picture(np.dstack([np.zeros_like(rough), rough, share])), normal, two))
 
     parts = []
 
@@ -199,8 +211,8 @@ def read_model(path):
         n = g["nodes"][i]
         m = outer @ local_matrix(n)
         for p in g["meshes"][n["mesh"]]["primitives"] if "mesh" in n else []:
-            if p.get("mode", 4) != 4:
-                continue
+            if p.get("mode", 4) != 4 or "material" not in p:
+                raise SystemExit(f"{of}: the node {n.get('name')} has {'a mesh without a material' if 'material' not in p else 'points, lines or strips'}, which this tool does not read")
             a = p["attributes"]
             pos = values(a["POSITION"]).astype(np.float64) @ m[:3, :3].T + m[:3, 3]
             tris = values(p["indices"]).astype(np.int64).reshape(-1, 3) if "indices" in p else np.arange(len(pos) // 3 * 3).reshape(-1, 3)
@@ -208,11 +220,11 @@ def read_model(path):
                 tris = tris[:, ::-1]
             nor = unit(values(a["NORMAL"]).astype(np.float64) @ np.linalg.inv(m[:3, :3])) if "NORMAL" in a else normals(pos, tris)
             uv = values(a["TEXCOORD_0"]).astype(np.float64) if "TEXCOORD_0" in a else np.zeros((len(pos), 2))
-            parts.append(Part(looks[p.get("material", -1)], pos, nor, uv, tris, n.get("name", "")))
+            parts.append(Part(looks[p["material"]], pos, nor, uv, tris, n.get("name", "")))
         for c in n.get("children", []):
             walk(c, m)
 
-    for i in g["scenes"][g.get("scene", 0)]["nodes"]:
+    for i in g["scenes"][g["scene"]]["nodes"]:
         walk(i, np.eye(4))
     return parts
 
@@ -229,14 +241,22 @@ def turned(parts, x=0.0, y=0.0, z=0.0):
     return parts
 
 
-def laid(parts):
-    """Turns parts so that they are flat and longest from north to south."""
-    pos = np.concatenate([p.pos for p in parts])
-    way = np.linalg.svd(pos - pos.mean(0), full_matrices=False)[2]
-    m = np.stack([way[1], way[2], way[0]])
-    m[0] *= np.sign(np.linalg.det(m))
+def laid(parts, axes):
+    """Turns parts so that these three directions of theirs become those to the right, up and to the back."""
+    m = np.array(axes)
     for p in parts:
         p.pos, p.nor = p.pos @ m.T, p.nor @ m.T
+    return parts
+
+
+def without(parts, gone):
+    """Takes triangles away: for the name of a node, the first and last number of each run of them."""
+    known(gone, [p.node for p in parts], "node", "the list of triangles")
+    for p in parts:
+        keep = np.ones(len(p.tris), bool)
+        for first, last in gone.get(p.node, ()):
+            keep[first : last + 1] = False
+        p.tris = p.tris[keep]
     return parts
 
 
@@ -296,6 +316,16 @@ def fitted(img, most):
     return img if list(img.size) == size else img.resize(size, Image.LANCZOS)
 
 
+def weight(name, likes):
+    """What a prop weighs, and which of the sounds of its materials it makes when it falls. One with a single sound makes that."""
+    kg, made_of = WEIGHTS[name]
+    if made_of is None and len(likes) > 1:
+        raise SystemExit(f"{name} is made of {', '.join(sorted(likes))}. Say in WEIGHTS which of them it sounds like when it falls")
+    if made_of is not None and made_of not in likes:
+        raise SystemExit(f"WEIGHTS says that {name} is made of {made_of}, and its materials are {', '.join(sorted(likes))}")
+    return {"kg": kg} | ({"made_of": made_of} if made_of else {})
+
+
 def write(name, parts, most, triangles, most_off, centered=True):
     if centered:
         lo, hi = bounds(parts)
@@ -351,6 +381,8 @@ def write(name, parts, most, triangles, most_off, centered=True):
             made.setdefault("extras", {})["shines"] = k.shines
         if k.dust:
             made.setdefault("extras", {})["dust"] = k.dust
+        if k.drink:
+            made.setdefault("extras", {})["drink"] = True
         g.g["materials"].append(made)
         g.g["meshes"][0]["primitives"].append({
             "attributes": {
@@ -362,8 +394,17 @@ def write(name, parts, most, triangles, most_off, centered=True):
             "indices": g.add(p.tris.astype(np.uint32).ravel(), "SCALAR", 5125),
             "material": i,
         })
-    g.g["nodes"], g.g["scenes"], g.g["scene"] = [{"name": name, "mesh": 0}], [{"nodes": [0]}], 0
-    facts.tell(g.g, "props")
+    g.g["nodes"], g.g["scenes"], g.g["scene"] = [{"name": name, "mesh": 0, "extras": {"is": facts.node(THINGS[name], name)}}], [{"nodes": [0]}], 0
+    said = facts.read("props").get(name)
+    if said is None:
+        raise SystemExit(f"tools/facts_props.txt says nothing about {name}. Add [{name}] and below it what its materials are: {', '.join(m['name'].removeprefix(name + '_') for m in g.g['materials'])}")
+    facts.tell_all(g.g, {f"{name}_{k}": v for k, v in said.items()}, f"{name}.gltf", f"tools/facts_props.txt under [{name}]")
+    if name in WEIGHTS:
+        g.g["nodes"][0]["extras"] |= weight(name, {m["extras"]["like"] for m in g.g["materials"]})
+    if name in VESSELS:
+        if not any(p.look.depth for p in parts):
+            raise SystemExit(f"{name} is in VESSELS, and none of its materials is solid glass, which a `depth` makes it")
+        g.g["nodes"][0]["extras"]["vessel"] = True
     g.save(to / f"{name}.gltf")
     lo, hi = bounds(parts)
     return hi - lo, sum(len(p.tris) for p in parts)
@@ -458,14 +499,20 @@ FONTS = "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f6
 TITLE = ("anton/Anton-Regular.ttf", "a4ba3a92350ebb031da0cb47630ac49eb265082ca1bc0450442f4a83ab947cab")
 BOOK = ("ebgaramond/EBGaramond%5Bwght%5D.ttf", "ef9512f92f6d579e5dc75af59a5a4b1b8b47d2eda89e00b954d44520e5369027")
 TILL = ("sharetechmono/ShareTechMono-Regular.ttf", "9ceab1f87414829af259c0f537573ae03ef7dd3147c0b27a36a1a0beb6732677")
+ROAD = ("barlow/Barlow-Medium.ttf", "f8906f762cb73dca441da034bc363b2d8e2e68bc10d5c05e58717646c20cc4b4")
+
+
+def lettering(font, size):
+    """A font of Google Fonts, `size` pixels high."""
+    path, sha = font
+    return ImageFont.truetype(fetch(sha[:12], [(FONTS + path, "font.ttf")], sha)[0], size)
 
 
 def print_on(img, font, lines):
     """Prints lines of (text, x, y, size, ink, anchor), whose places and sizes are shares of the width and height."""
-    path, sha = font
-    file, draw = fetch(sha[:12], [(FONTS + path, "font.ttf")], sha)[0], ImageDraw.Draw(img)
+    draw = ImageDraw.Draw(img)
     for text, x, y, size, ink, anchor in lines:
-        draw.text((x * img.width, y * img.height), text, ink, ImageFont.truetype(file, size * img.height), anchor)
+        draw.text((x * img.width, y * img.height), text, ink, lettering(font, size * img.height), anchor)
     return img
 
 
@@ -481,8 +528,8 @@ def drinking(shape, drink=None):
     name, tint, depth, index = drink or glassware.WATER
     looks = {
         "glass": Look("glass", glassware.TINT[0], 0.0, 0.0, "glass", depth=glassware.TINT[1], index=glassware.GLASS),
-        "wet": Look(f"{name}_wet", tint, 0.0, 0.0, "glass", depth=depth, index=index, around=glassware.GLASS),
-        "top": Look(name, tint, 0.0, 0.0, "glass", depth=depth, index=index),
+        "wet": Look(f"{name}_wet", tint, 0.0, 0.0, "glass", depth=depth, index=index, around=glassware.GLASS, drink=True),
+        "top": Look(name, tint, 0.0, 0.0, "glass", depth=depth, index=index, drink=True),
     }
     return [Part(looks[k], *v) for k, v in shape.items()]
 
@@ -680,8 +727,6 @@ LEAVES = "e51d466f7a52b4f4ff3e964f6b03175fc3c1c89a3bd5b413eeefd6c1b20ca247"
 
 def leaves(count, wide, deep, seed):
     """Leaves that fell off a maple, scattered around the origin."""
-    from scipy.ndimage import binary_dilation, find_objects, label
-
     rng, name = np.random.default_rng(seed), "LeafSet028_1K-JPG"
     with zipfile.ZipFile(fetch(LEAVES[:12], [(f"https://ambientcg.com/get?file={name}.zip", "leaves.zip")], LEAVES)[0]) as z:
         color, cover, normal = (Image.open(io.BytesIO(z.read(f"{name}_{m}.jpg"))) for m in ("Color", "Opacity", "NormalGL"))
@@ -689,15 +734,17 @@ def leaves(count, wide, deep, seed):
     color = color.convert("RGB")
     color.putalpha(Image.fromarray(alpha))
     look = Look("maple", (0.8, 0.8, 0.8), 0.65, kind="holes", color=color, normal=normal, two=True)
-    whole = [b for b in find_objects(label(binary_dilation(alpha > 128, iterations=2))[0]) if (b[0].stop - b[0].start) * (b[1].stop - b[1].start) > 4000]
+    whole = json.loads((LABELS / f"{name}.json").read_text())
+    if whole["size"] != [*color.size]:
+        raise SystemExit(f"tools/labels/props/{name}.json is about a picture of {whole['size']}, and this one has {color.size}")
     parts = []
     for _ in range(count):
-        v, u = whole[rng.integers(len(whole))]
-        w, h = u.stop - u.start, v.stop - v.start
+        left, top, right, low = whole["leaves"][rng.integers(len(whole["leaves"]))]
+        w, h = right - left, low - top
         size = rng.uniform(0.09, 0.13) / max(w, h)
         curl, twist, up = rng.uniform(0.0, 0.016), rng.uniform(-0.008, 0.008), rng.uniform(0, 0.004)
         leaf = sheet(look, w * size, h * size, lambda x, z: curl * (x**2 + 0.6 * z**2) + twist * x * z, 5)
-        leaf[0].uv = (leaf[0].uv * [w, h] + [u.start, v.start]) / alpha.shape[::-1]
+        leaf[0].uv = (leaf[0].uv * [w, h] + [left, top]) / color.size
         leaf[0].pos[:, 1] += up - leaf[0].pos[:, 1].min()
         at = rng.normal(0, 0.5, 2) * [wide / 2, deep / 2]
         parts += moved(turned(leaf, x=rng.uniform(-6, 6), y=rng.uniform(0, 360)), at[0], 0.001, at[1])
@@ -713,8 +760,8 @@ def plate_number(text, wide=1024, high=216):
     draw = ImageDraw.Draw(img)
     for x in (0, wide - 92):
         draw.rectangle((x, 0, x + 92, high), fill=(18, 52, 140))
-    draw.text((46, high * 0.74), "F", (240, 240, 240), ImageFont.load_default(high * 0.36), "mm", stroke_width=2)
-    draw.text((wide / 2, high * 0.52), text, (14, 14, 14), ImageFont.load_default(high * 0.82), "mm", stroke_width=5)
+    draw.text((46, high * 0.74), "F", (240, 240, 240), lettering(ROAD, high * 0.36), "mm", stroke_width=2)
+    draw.text((wide / 2, high * 0.52), text, (14, 14, 14), lettering(ROAD, high * 0.82), "mm", stroke_width=5)
     return img
 
 
@@ -755,6 +802,10 @@ def solid(look):
     look.kind = "solid"
 
 
+def glass(look):
+    look.kind = "glass"
+
+
 def pane(base):
     return paint(base, 0.0, kind="glass")
 
@@ -769,23 +820,33 @@ CABIN, RUBBER, PLASTIC = paint((0.18, 0.18, 0.185), 0.7), paint((0.032, 0.031, 0
 
 class Model:
     """A model that someone else made. `size` is how long its longest side is, in meters. `smooth` is for those without edges.
-    `depth` makes it flatter from front to back. `wheels` puts a car on those of another one, see `on_wheels_of`. Windows
-    named by `single` lose the inner one of their two sheets, since a pane mirrors light on both of its faces already."""
+    `depth` makes it flatter from front to back. `only` and `drop` name the materials whose parts to take or to leave, and
+    `looks` has changes of materials, for the name of one or for several. `metal` and `down` are those of `read_model`. `axes`
+    are the directions of the model that come to lie to the right, up and to the back, before `turn` turns it, in degrees
+    around x, y and z. `wheels` puts a car on those of another one, see `on_wheels_of`. `sheets` is the name of a file in
+    LABELS with triangles to leave out, since a pane that is made of two sheets needs only the outer one: it mirrors light on
+    both of its faces already."""
 
-    def __init__(self, title, by, url, files, sha, license=CC_BY, size=None, turn=(0, 0, 0), only=None, drop=None, looks={}, triangles=8000, most=1024, off=0.002, laid=False, smooth=False, depth=1.0, wheels=None, single=None):
+    def __init__(self, title, by, url, files, sha, license=CC_BY, size=None, turn=(0, 0, 0), only=None, drop=(), looks={}, metal={}, down=(), triangles=8000, most=1024, off=0.002, axes=None, smooth=False, depth=1.0, wheels=None, sheets=None):
         self.title, self.by, self.url, self.files, self.sha, self.license, self.size, self.turn = title, by, url, files, sha, license, size, turn
-        self.only, self.drop, self.looks, self.triangles, self.most, self.off, self.laid, self.smooth, self.depth, self.wheels, self.single = only, drop, looks, triangles, most, off, laid, smooth, depth, wheels, single
+        self.only, self.drop, self.looks, self.metal, self.down, self.triangles, self.most, self.off = only, drop, looks, metal, down, triangles, most, off
+        self.axes, self.smooth, self.depth, self.wheels, self.sheets = axes, smooth, depth, wheels, sheets
 
     def parts(self):
-        parts = read_model(fetch(self.sha[:12], self.files, self.sha)[0])
-        parts = [p for p in parts if (not self.only or re.fullmatch(self.only, p.look.name)) and not (self.drop and re.fullmatch(self.drop, p.look.name))]
-        for look in {id(p.look): p.look for p in parts}.values():
-            for name, change in self.looks.items():
-                if re.fullmatch(name, look.name):
-                    change(look)
-            if look.kind == "cover" and look.color is None:
-                look.kind = "glass"
-        parts = turned(laid(parts) if self.laid else parts, *self.turn)
+        parts = read_model(fetch(self.sha[:12], self.files, self.sha)[0], self.title, self.metal, self.down)
+        have = [p.look.name for p in parts]
+        changes = [(n, change) for names, change in self.looks.items() for n in ((names,) if isinstance(names, str) else names)]
+        known([*(self.only or ()), *self.drop, *(n for n, _ in changes)], have, "part made of", self.title)
+        if self.sheets:
+            parts = without(parts, json.loads((LABELS / f"{self.sheets}.json").read_text())["inner sheets"])
+        parts = [p for p in parts if (self.only is None or p.look.name in self.only) and p.look.name not in self.drop]
+        looks = {p.look.name: p.look for p in parts}
+        for name, change in changes:
+            if name in looks:
+                change(looks[name])
+        if thin := [k.name for k in looks.values() if k.kind == "cover" and k.color is None]:
+            raise SystemExit(f"{self.title}: {', '.join(thin)} lets light through, and no picture says where. Say in `looks` of this model what it is: `glass`, `pane(COLOR)` or `solid`")
+        parts = turned(laid(parts, self.axes) if self.axes else parts, *self.turn)
         if self.smooth:
             tris = np.concatenate([p.tris + f for p, f in zip(parts, np.cumsum([0] + [len(p.pos) for p in parts]))])
             nor = np.split(normals(np.concatenate([p.pos for p in parts]), tris), np.cumsum([len(p.pos) for p in parts])[:-1])
@@ -796,62 +857,34 @@ class Model:
             for p in parts:
                 p.pos = p.pos * (self.size / (hi - lo).max()) * [1, 1, self.depth]
                 p.nor = unit(p.nor / [1, 1, self.depth])
-        if self.single:
-            single_sheets([p for p in parts if re.fullmatch(self.single, p.look.name)])
         return on_wheels_of(parts, *self.wheels) if self.wheels else parts
 
 
-def single_sheets(parts, near=0.03):
-    """Takes away the triangles of panes that have another pane at most `near` in front of them, seen from the middle."""
-    all_ = np.concatenate([p.pos[p.tris] for p in parts])
-    a, e1, e2 = all_[:, 0], all_[:, 1] - all_[:, 0], all_[:, 2] - all_[:, 0]
-    face = unit(np.cross(e1, e2))
-    inside = (all_.min((0, 1)) + all_.max((0, 1))) / 2
-    start = 0
-    for p in parts:
-        keep = np.ones(len(p.tris), bool)
-        for i in range(len(p.tris)):
-            k = start + i
-            o = all_[k].mean(0)
-            d = face[k] * (1 if face[k] @ (o - inside) > 0 else -1)
-            # Whether the ray from its middle outwards meets another one.
-            h = np.cross(d, e2)
-            det = (e1 * h).sum(1)
-            det = np.where(np.abs(det) > 1e-12, det, np.inf)
-            s = o - a
-            u, q = (s * h).sum(1) / det, np.cross(s, e1)
-            v, t = (q @ d) / det, (e2 * q).sum(1) / det
-            keep[i] = not ((u > -0.01) & (v > -0.01) & (u + v < 1.01) & (t > 0.0005) & (t < near) & (np.abs(face @ d) > 0.8)).any()
-        start += len(p.tris)
-        p.tris = p.tris[keep]
-
-
-# How far the axles of cars are along them, the front one first, and how high.
-AXLES = {"car_dark": ((-1.158, 1.339), 0.297), "car_red": ((-1.208, 1.305), 0.321)}
+# The wheels of cars, the front ones first: how far their axle is along the car, and the nodes that turn on it.
+AXLES = {
+    "car_dark": (
+        (-1.158, ("Tyre_low.023_TyreTread_0", "Tyre_low.023_TyreWall_0", *(f"Badge2_front.078_{m}_0" for m in ("Paint", "GlassHeadlight", "Chrome", "Wheel", "BlackGloss", "BrakeDisc", "BrakeDiscInner", "Chrome.001", "BrakeCaliber")))),
+        (1.339, ("Tyre_low.024_TyreTread_0", "Tyre_low.024_TyreWall_0", *(f"WheelRimBack.012_{m}_0" for m in ("Paint", "GlassHeadlight", "Chrome", "Wheel", "BlackGloss", "BrakeDisc", "BrakeDiscInner", "Chrome.001", "BrakeCaliber")))),
+    ),
+    "car_red": (
+        (-1.208, ("tire_group_front_wheelgroup_0", "jante_part5_alloy_0", "jante_part5_Chromes_0", "jante_part5_alloy_insert_0")),
+        (1.305, ("tire_group_rear_wheelgroup_0", "jante_rear_alloy_0", "jante_rear_Chromes_0", "jante_rear_alloy_insert_0")),
+    ),
+}
 
 
 def on_wheels_of(parts, car, other, lift):
     """A car on the wheels of another one, with its body higher by `lift`."""
-
-    def sorted_out(name, parts):
-        places, high = AXLES[name]
-        ground, found, rest = bounds(parts)[0][1], [], []
-        for p in parts:
-            up = p.pos[:, 1] - ground - high
-            near = [np.hypot(up, p.pos[:, 2] - z).max() < 0.34 and np.abs(p.pos[:, 0]).min() > 0.5 for z in places]
-            if any(near):
-                found.append((near.index(True), p))
-            else:
-                rest.append(p)
-        return ground, found, rest
-
-    ground, _, body = sorted_out(car, parts)
-    level, wheels, _ = sorted_out(other, PROPS[other].parts())
-    for p in body:
+    lent = PROPS[other].parts()
+    ground, level = bounds(parts)[0][1], bounds(lent)[0][1]
+    for name, have in ((car, parts), (other, lent)):
+        known([n for _, nodes in AXLES[name] for n in nodes], [p.node for p in have], "node", name)
+    out = [p for p in parts if not any(p.node in nodes for _, nodes in AXLES[car])]
+    for p in out:
         p.pos = p.pos + [0, lift, 0]
-    for axle, p in wheels:
-        p.pos = p.pos + [0, ground - level, AXLES[car][0][axle] - AXLES[other][0][axle]]
-    return body + [p for _, p in wheels]
+    for (to, _), (at, nodes) in zip(AXLES[car], AXLES[other]):
+        out += moved([p for p in lent if p.node in nodes], 0, ground - level, to - at)
+    return out
 
 
 def sketchfab(uid, folder, sha, by, title, **more):
@@ -879,9 +912,81 @@ class Made:
 # --- The list
 
 MAPS = ("diff", "nor_gl", "arm")
+# What of the red car is metal, since its file has only the color of the shine.
+MICRA = dict.fromkeys(("Chromes", "alloy", "alloy_insert", "Lights", "light_rear", "material_21"), 1) | {"wheelgroup": "picture"}
+MICRA |= dict.fromkeys(("ground_occlu", "CarSecondary", "CarPlastics", "CarPlasticsGlossy", "plastics_gum", "material", "Glass", "Interior", "LightGlass", "BlackMatte", "LightGlassRed", "light_black", "light_chev", "light_orange", "light_fog", "GlassClear", "Glass_Tinted", "glass_dotted", "Glass_Dark"), 0)
 RED, WHITE = (0.34, 0.016, 0.022), (0.8, 0.79, 0.76)
 # Where the pictures come from on shapes that are made here.
 PICTURES = dict.fromkeys(("fallen_a", "fallen_b"), f"{CC0} | Leaf Set 028, by ambientCG, https://ambientcg.com/a/LeafSet028")
+# What each prop is, in the words of facts.NODES.
+THINGS = {
+    name: kind
+    for kind, names in {
+        "item": "wineglass wineglass_red wineglass_white tumbler water_bottle water_bottle_low beer beer_low napkin_red napkin_white napkin_used_red napkin_used_white mat menu receipt plate_used crumbs butt knife fork spoon espresso cappuccino vienna_coffee pizza salad burger quiche sandwich steak oysters cheese_board apple_pie bread baguette croissant phone sunglasses lighter keys salt_pepper newspaper cigarette_pack satchel handbag travel_bag backpack straw_hat coat_leather coat_army coat_denim bread_basket pizza_eaten pizza_plate steak_frites place_setting ashtray mustard_pot sauce_jar pepper_mill bill tray tray_used sunglasses_folded bag_suede bag_canvas cardigan jacket_navy jacket_beige coat_wool scarf sweatshirt",
+        "fixed": "poster_concert poster_market fallen_a fallen_b heater heater_bars lamp_arm lamp_arm_bare",
+        "car": "car_red car_dark",
+        "van": "van_white",
+        "bicycle": "bicycle racing_bicycle folding_bike",
+        "moped": "moped",
+        "scooter": "scooter",
+        "hand_truck": "hand_truck",
+        "crate": "crate_red crate_orange crate_low",
+        "box": "box box_open",
+        "bin_bag": "bin_bag",
+        "sign": "sign_post",
+    }.items()
+    for name in names.split()
+}
+# Glasses and bottles, which throw a pattern of light when the sun goes through them.
+VESSELS = "wineglass wineglass_red wineglass_white tumbler water_bottle water_bottle_low beer beer_low".split()
+# What props weigh that someone can push over or carry, in kilograms, with what is in them. After "=" is which of the sounds of
+# its materials the whole makes when it falls, for those whose materials do not all sound the same.
+WEIGHTS = {
+    name.partition("=")[0]: (kg, name.partition("=")[2] or None)
+    for kg, names in {
+        0.0005: "butt",
+        0.002: "receipt",
+        0.005: "crumbs",
+        0.012: "napkin_red napkin_white napkin_used_red napkin_used_white",
+        0.02: "mat lighter",
+        0.025: "cigarette_pack",
+        0.03: "spoon bread sunglasses=plastic sunglasses_folded=plastic",
+        0.05: "fork",
+        0.06: "croissant keys",
+        0.08: "knife",
+        0.1: "straw_hat",
+        0.15: "bill=ceramic",
+        0.16: "wineglass",
+        0.2: "newspaper scarf place_setting=metal",
+        0.24: "phone=glass",
+        0.25: "menu baguette",
+        0.3: "salt_pepper=glass sauce_jar=glass",
+        0.31: "wineglass_red wineglass_white",
+        0.32: "espresso=ceramic",
+        0.35: "tumbler ashtray=ceramic mustard_pot=ceramic pepper_mill=wood",
+        0.4: "apple_pie bread_basket=wood",
+        0.45: "beer_low sandwich",
+        0.5: "cappuccino vienna_coffee cardigan sweatshirt box box_open",
+        0.55: "plate_used=ceramic",
+        0.6: "jacket_beige",
+        0.65: "beer",
+        0.7: "pizza=wood jacket_navy",
+        0.8: "water_bottle_low salad quiche=ceramic tray=metal bag_canvas",
+        0.9: "burger pizza_eaten=wood steak=ceramic",
+        1.1: "coat_denim bag_suede pizza_plate=ceramic steak_frites=ceramic crate_low",
+        1.2: "water_bottle handbag=fabric",
+        1.3: "cheese_board",
+        1.4: "coat_army",
+        1.5: "oysters",
+        1.6: "coat_wool crate_red crate_orange",
+        1.8: "satchel",
+        2: "coat_leather tray_used=metal",
+        4: "travel_bag backpack",
+        5: "bin_bag",
+        10: "hand_truck",
+    }.items()
+    for name in names.split()
+}
 PROPS = {
     "wineglass": lambda: drinking(glassware.wine_glass()),
     "wineglass_red": lambda: drinking(glassware.wine_glass(0.132), glassware.RED_WINE),
@@ -905,52 +1010,52 @@ PROPS = {
     "poster_market": market,
     "fallen_a": lambda: leaves(9, 1.3, 0.9, 1),
     "fallen_b": lambda: leaves(16, 2.2, 0.3, 2),
-    "knife": sketchfab("33c02fde9da04482b227b07c6e9aa91b", "000-112", "a84e659ae013f4e87df0bf7dd70568dfcf18f0361ddc35fee0b283d298e654ed", "3DDomino", "Cutlery", only="Steel(_6)?", looks={"Steel.*": STEEL}, size=0.205, turn=(0, -90, 0), triangles=1500),
-    "fork": sketchfab("33c02fde9da04482b227b07c6e9aa91b", "000-112", "a84e659ae013f4e87df0bf7dd70568dfcf18f0361ddc35fee0b283d298e654ed", "3DDomino", "Cutlery", only="Steel_5", looks={"Steel.*": STEEL}, size=0.195, turn=(0, -90, 0), triangles=2500),
-    "spoon": sketchfab("33c02fde9da04482b227b07c6e9aa91b", "000-112", "a84e659ae013f4e87df0bf7dd70568dfcf18f0361ddc35fee0b283d298e654ed", "3DDomino", "Cutlery", only="Steel_[12]", looks={"Steel.*": STEEL}, size=0.14, turn=(0, -90, 0), triangles=1500),
-    "espresso": sketchfab("b00505c3fc5b488da2ec1aa7bcfc2bc0", "000-070", "2c70f091c085a0f3a1472a20fc0526d9586e748f534d0003fbc7d7be4ac147bc", "broccoletto", "Coffee cup", size=0.125, triangles=7000, most=512, looks={"coffee-mug|plate": paint((0.84, 0.83, 0.81), 0.1), "spoon": STEEL}),
+    "knife": sketchfab("33c02fde9da04482b227b07c6e9aa91b", "000-112", "a84e659ae013f4e87df0bf7dd70568dfcf18f0361ddc35fee0b283d298e654ed", "3DDomino", "Cutlery", only=("Steel", "Steel_6"), looks={("Steel", "Steel_6"): STEEL}, size=0.205, turn=(0, -90, 0), triangles=1500),
+    "fork": sketchfab("33c02fde9da04482b227b07c6e9aa91b", "000-112", "a84e659ae013f4e87df0bf7dd70568dfcf18f0361ddc35fee0b283d298e654ed", "3DDomino", "Cutlery", only=("Steel_5",), looks={"Steel_5": STEEL}, size=0.195, turn=(0, -90, 0), triangles=2500),
+    "spoon": sketchfab("33c02fde9da04482b227b07c6e9aa91b", "000-112", "a84e659ae013f4e87df0bf7dd70568dfcf18f0361ddc35fee0b283d298e654ed", "3DDomino", "Cutlery", only=("Steel_1", "Steel_2"), looks={("Steel_1", "Steel_2"): STEEL}, size=0.14, turn=(0, -90, 0), triangles=1500),
+    "espresso": sketchfab("b00505c3fc5b488da2ec1aa7bcfc2bc0", "000-070", "2c70f091c085a0f3a1472a20fc0526d9586e748f534d0003fbc7d7be4ac147bc", "broccoletto", "Coffee cup", size=0.125, triangles=7000, most=512, down=("coffee",), metal={"coffee-mug": 0, "plate": 0, "coffee": 0, "spoon": 1}, looks={("coffee-mug", "plate"): paint((0.84, 0.83, 0.81), 0.1), "spoon": STEEL}),
     "cappuccino": sketchfab("88be308975644de6b6d188915294f5c2", "000-158", "69d7fc6dfdffdd12c3fb18a6bee02a4797b24a707f14c79f1bd0c6ef01c18d9a", "simonustal", "Coffee Cup", size=0.155, triangles=8000, most=512),
     "vienna_coffee": sketchfab("cd87fcf156eb4379b3f57e738d82d4f3", "000-114", "ce5bffd983b7069e7411b4e828e35dd9d4caf368439211b1c88e170e79b48c01", "alban", "Vienna coffee with Chantilly", size=0.15, triangles=6000),
-    "pizza": sketchfab("40d50989fec1460f8838b608d999ccd0", "000-078", "ca10e4a4496c3568ce86982b6efd9e9bce5f5226ee5616c065396a82e4aef5f4", "rigsters", "Pizza", size=0.31, triangles=9000),
+    "pizza": sketchfab("40d50989fec1460f8838b608d999ccd0", "000-078", "ca10e4a4496c3568ce86982b6efd9e9bce5f5226ee5616c065396a82e4aef5f4", "rigsters", "Pizza", down=("pizza",), size=0.31, triangles=9000),
     "salad": sketchfab("e2a3f48382574bfba83e1ae8ba52860a", "000-066", "8b1ebeb95a9b02bda46be1d0fac0ac88339fbf7eb820a078fcf2bf18324f812b", "alban", "Salad plate", size=0.27, triangles=9000),
     "burger": sketchfab("1c6f76f53e8a4f8ba29de91630e4cadc", "000-018", "c269625b834fa5c1eacfc8b2a635348203f9fb5c618ad31ef056e09928d7533a", "alban", "Home made burger by T & Q", size=0.245, triangles=8000),
-    "quiche": sketchfab("72265e59796a408b898456305da92b3f", "000-024", "cb8ab99f6592e92890513f45907e523af3709b85a5092c972096e09c05482e9b", "topfrank2013", "Quiche Kake", size=0.24, triangles=8000),
+    "quiche": sketchfab("72265e59796a408b898456305da92b3f", "000-024", "cb8ab99f6592e92890513f45907e523af3709b85a5092c972096e09c05482e9b", "topfrank2013", "Quiche Kake", down=("End1",), size=0.24, triangles=8000),
     "sandwich": sketchfab("206269c3186c48ababd247d017a9fca6", "000-096", "05d862a596a25d3f394ac3ef44f37ab2dd1e4bfd18bcd6be26cd3ab957b06265", "sdimaging", "Chicken Sandwich", size=0.28, triangles=10000),
     "steak": sketchfab("969285ae788c41cd914387cecf088708", "000-137", "7d59b07c8c3b727fdaaa8f10ef281529e4e0a291ed7a473d03adf0146bc049c0", "shahriyarshahrabi", "Florence Steak - Fiorentina bistecca", size=0.29, triangles=9000, smooth=True),
     "oysters": sketchfab("4256cb215da54681bc63b2742be119be", "000-073", "c518731f7a2ccf5714a948e713927abc2eada4a109e12f46f377aba8217ecb45", "alban", "Oysters", size=0.3, triangles=10000),
     "cheese_board": sketchfab("34f6a85cd5bf48c797f34199309f161e", "000-158", "a765e50166b5404e5da8602e7ce68e0cab629c5a8d0dff6954fae23d421c6c52", "alban", "Cheese board", size=0.33, triangles=10000),
     "apple_pie": sketchfab("1e96b1fd3d3c42f3aef4f3cdb6051746", "000-010", "51f748ed634c158e306015ac5a3c8efd7f5146ad3cf6dd92005cbbb0d46af862", "alban", "Slice of apple pie on a coffee plate", size=0.17, triangles=6000),
-    "bread": sketchfab("5e8f3d6175d24aab97266f0cad5f1b7f", "000-151", "ba75f4dae7f39ca9687b06edc8b99447e791dc01fdfebbf8c0611d3473dbf83d", "smallpoly", "Sliced Bread", size=0.11, triangles=1200, most=512, smooth=True),
+    "bread": sketchfab("5e8f3d6175d24aab97266f0cad5f1b7f", "000-151", "ba75f4dae7f39ca9687b06edc8b99447e791dc01fdfebbf8c0611d3473dbf83d", "smallpoly", "Sliced Bread", down=("bread_20k",), size=0.11, triangles=1200, most=512, smooth=True),
     "baguette": sketchfab("f6ef41903e27424a9e5fab584e8db7e7", "000-058", "171cdb41062718daaa79e5e65d2efec22a32791dec4a46bc837602905fc52551", "alban", "Baguette with paper", size=0.58, triangles=8000),
     "croissant": poly_haven("croissant", "8k", MAPS, "26f457734a7833575f5430855a96df18e660db4df8c39ced6ee446ed434fab25", "Greg Zaal, Dario Barresi", size=0.15, most=512),
-    "phone": sketchfab("4328dea00e47497dbeac73c556121bc9", "000-073", "94985cdf950329956b5b7c816cbc23fd595d30a37d66b65845bc8fb0f5ac0b9e", "DatSketch", "Apple iPhone 13 Pro Max", turn=(90, 180, 0), size=0.158, triangles=3000, most=512, looks={"Glass|Camera_Glass": pane((0.3, 0.3, 0.32)), "Wallpaper": paint((0.006, 0.006, 0.008), 0.05)}, drop="Screen_Glass|Logo"),
-    "sunglasses": sketchfab("00d1cb5aa82745228a3b764c97f867de", "000-000", "0b451ae77d125dfff18b4b25734d7bdaca5d2bfbcc15b63c3617f54d1e4c483f", "Kimppo", "Aviator sunglasses", triangles=6000, size=0.145, off=0.0005),
-    "lighter": sketchfab("d593d46b2ad240d5a482ad6944bc3db3", "000-036", "5b514f508eaac08338603fa418387c560d7b759a6052968df8e8e7b77e327e22", "makivic", "Lighter (Game Model)", turn=(90, 0, 0), size=0.08, most=256),
-    "keys": sketchfab("30afb0dd7d714f6bbbcd4acc891214da", "000-101", "c97775fa6e68b7ccb251bf2828a216a577687e75f341925b1869ea09959829c4", "artemtem", "door keys", laid=True, size=0.075, most=256),
-    "salt_pepper": sketchfab("5f2adebdda754e40915d1330a61fa70c", "000-005", "e8a7914b6bda664cdb2285914de531cdf15c7fee9efcd47c83ebe80a8ab95dd2", "Yanez-Designs", "Salt And Pepper Shakers", size=0.108, most=256),
-    "newspaper": sketchfab("84683791c7e74992b8f2baeb52595de6", "000-067", "14f0855aa5e82504dd8f184824314ea29a09a40ffab1fb4922ff5e7b978003ab", "JeremyGrayson", "Newspaper", laid=True, size=0.36, triangles=5000),
+    "phone": sketchfab("4328dea00e47497dbeac73c556121bc9", "000-073", "94985cdf950329956b5b7c816cbc23fd595d30a37d66b65845bc8fb0f5ac0b9e", "DatSketch", "Apple iPhone 13 Pro Max", turn=(90, 180, 0), size=0.158, triangles=3000, most=512, looks={("Glass", "Camera_Glass"): pane((0.3, 0.3, 0.32)), "Wallpaper": paint((0.006, 0.006, 0.008), 0.05)}, drop=("Screen_Glass", "Logo")),
+    "sunglasses": sketchfab("00d1cb5aa82745228a3b764c97f867de", "000-000", "0b451ae77d125dfff18b4b25734d7bdaca5d2bfbcc15b63c3617f54d1e4c483f", "Kimppo", "Aviator sunglasses", looks={("Glass_tinted", "Transparent"): glass}, triangles=6000, size=0.145, off=0.0005),
+    "lighter": sketchfab("d593d46b2ad240d5a482ad6944bc3db3", "000-036", "5b514f508eaac08338603fa418387c560d7b759a6052968df8e8e7b77e327e22", "makivic", "Lighter (Game Model)", down=("01___Default",), turn=(90, 0, 0), size=0.08, most=256),
+    "keys": sketchfab("30afb0dd7d714f6bbbcd4acc891214da", "000-101", "c97775fa6e68b7ccb251bf2828a216a577687e75f341925b1869ea09959829c4", "artemtem", "door keys", axes=((-0.32814, -0.24458, 0.91242), (0.94262, -0.02178, 0.33316), (-0.06162, 0.96939, 0.23769)), size=0.075, most=256),
+    "salt_pepper": sketchfab("5f2adebdda754e40915d1330a61fa70c", "000-005", "e8a7914b6bda664cdb2285914de531cdf15c7fee9efcd47c83ebe80a8ab95dd2", "Yanez-Designs", "Salt And Pepper Shakers", down=("03_-_Default", "07_-_Default"), looks={("01_-_Default", "08_-_Default"): glass}, size=0.108, most=256),
+    "newspaper": sketchfab("84683791c7e74992b8f2baeb52595de6", "000-067", "14f0855aa5e82504dd8f184824314ea29a09a40ffab1fb4922ff5e7b978003ab", "JeremyGrayson", "Newspaper", axes=((-0.91096, 0.06979, -0.40656), (0.40596, -0.02321, -0.9136), (-0.0732, -0.99729, -0.00719)), size=0.36, triangles=5000),
     "cigarette_pack": poly_haven("cigarette_pack", "8k", MAPS, "0b384e23ec93d14907dfc0dd03b16600cb6bb00afe16d88bc4601c23dcb47088", "Ulrich Büch", turn=(90, 180, 0), triangles=2500, most=512, off=0.0005),
-    "satchel": sketchfab("c1969377971847a5aa98aab13613d424", "000-152", "ff2e1a5bc9f8110e166397de16f97350956a669d158aad261c1e9b7adaa0904e", "maestronoov", "Leather Bag", size=0.4),
-    "handbag": sketchfab("96b255f1a8844de18a97ccad657bc6ca", "000-095", "e4139e3512255c49b429237d825954122f41cc50770845366f5cb1a180d8eb23", "kiarash8585", "leather purse", size=0.36, triangles=12000, smooth=True, looks={"VRayMtl5SG": paint((0.6, 0.48, 0.2), 0.25, 1.0)}),
+    "satchel": sketchfab("c1969377971847a5aa98aab13613d424", "000-152", "ff2e1a5bc9f8110e166397de16f97350956a669d158aad261c1e9b7adaa0904e", "maestronoov", "Leather Bag", down=("bag_gastadalow_defaultMat",), size=0.4),
+    "handbag": sketchfab("96b255f1a8844de18a97ccad657bc6ca", "000-095", "e4139e3512255c49b429237d825954122f41cc50770845366f5cb1a180d8eb23", "kiarash8585", "leather purse", down=("lambert27SG",), size=0.36, triangles=12000, smooth=True, looks={"VRayMtl5SG": paint((0.6, 0.48, 0.2), 0.25, 1.0)}),
     "travel_bag": sketchfab("0c32b5e717bd4a76a0420120f919e003", "000-123", "02839842e2bde84dabefe1bec349764b60b48fb9507b6db56569003495bd8db2", "Gold_Richman", "Handbag", size=0.48, triangles=14000, smooth=True),
     "backpack": sketchfab("3f5948f7f47343acb868072a7fe92ada", "000-004", "e1b50a0d23305a01a72173ac33fb784d9e183bde94df7fbd67b584f791b9ccb1", "alban", "Retreat Herschel bag", size=0.46, triangles=12000),
-    "straw_hat": sketchfab("7934c5914213431d94272b50f8b82fcd", "000-068", "75497b22b433cbd68748569a817c8dd05ccd658762fcddac98e3d08f3d8b046a", "topfrank2013", "Hat - Cappello", size=0.36, looks={".*": solid}, triangles=6000),
+    "straw_hat": sketchfab("7934c5914213431d94272b50f8b82fcd", "000-068", "75497b22b433cbd68748569a817c8dd05ccd658762fcddac98e3d08f3d8b046a", "topfrank2013", "Hat - Cappello", size=0.36, looks={"hat_2_mat": solid}, triangles=6000),
     "coat_leather": sketchfab("7a83e42df056449cae4465039a73a691", "000-041", "9395757fb0086a49c5a098835bb76a990bd228e6ae0d148d901cd47543b992de", "nebulousflynn", "Cheap Shearling Jacket #AgisoftClothesChallenge", turn=(0, 180, 0), size=0.72, depth=0.55, triangles=14000, smooth=True),
     "coat_army": sketchfab("730e9269cdb647f1898b2b87190d6b4e", "000-083", "e9a1c84ec9ccfed6ba88d1d09e5a86ae0b352ef838ac7ca2ded276180690b8c7", "csheffield", "REAL Army Jacket", turn=(0, 180, 0), size=0.72, depth=0.55, triangles=14000, smooth=True),
-    "coat_denim": sketchfab("4348be24475c45dd9a5bdf6e62ba7ebc", "000-039", "7c6c9651013166e0d6b6fea2ff28f40bf88f15e34465e78591433ea6ef52e918", "Sircher", "Jeans Jacket #AgisoftClothesChallenge", turn=(0, 180, 0), size=0.66, depth=0.75, triangles=14000, smooth=True),
-    "car_red": sketchfab("66aa00a8fd2c44498d1541c399df3673", "000-029", "f6972787f09dffce285312dba9c150fa2c3bb7e4469c84ad36d99ac7250441ea", "NissanFR", "- NISSAN MICRA -", size=3.99, turn=(0, -90, 0), drop="ground_occlu", triangles=45000, most=512, off=0.004, looks={"material": varnished(0.05, (0.42, 0.006, 0.012), 0.5, 0.0, 0.025, WORN), "Glass|Glass_Tinted": pane((0.74, 0.79, 0.76)), "Light.*": pane((0.85, 0.85, 0.85)), "GlassClear": pane(CLEAR), "alloy": paint((0.45, 0.45, 0.46), 0.3, 1.0), "Interior": CABIN, "plastics_gum": RUBBER, "CarPlastics|BlackMatte": PLASTIC}),
-    "car_dark": sketchfab("8171332b39be45e896a7fdf3c3e66354", "000-060", "cc53aa1b3b673227ca1fde1a503df9a2a31ab083d654038e4a689d72dac9b8df", "nickbroad", "Golf R32", size=4.15, turn=(0, 180, 0), triangles=50000, most=1024, off=0.004, wheels=("car_dark", "car_red", 0.055), single="Glass|GlassHeater|GlassTinted", looks={"FrontBumper": paint((0.01, 0.01, 0.011), 0.4), "Seat": CABIN, "Rubber": RUBBER, "PlasticBlack": PLASTIC, "Paint2?": varnished(0.05, (0.006, 0.007, 0.009), 0.5, 0.0, 0.07, WORN), "Glass|GlassHeater": pane((0.74, 0.79, 0.76)), "GlassTinted": pane((0.5, 0.53, 0.51)), "GlassHeadlight": pane((0.9, 0.9, 0.9)), "GlassTaillight": pane((0.6, 0.02, 0.02)), "GlassTaillightAmber": pane((0.7, 0.25, 0.02)), "License.*": with_plate("DK-418-RN", (0, 0.4, 1, 0.6), FLIP)}),
+    "coat_denim": sketchfab("4348be24475c45dd9a5bdf6e62ba7ebc", "000-039", "7c6c9651013166e0d6b6fea2ff28f40bf88f15e34465e78591433ea6ef52e918", "Sircher", "Jeans Jacket #AgisoftClothesChallenge", down=("material0",), turn=(0, 180, 0), size=0.66, depth=0.75, triangles=14000, smooth=True),
+    "car_red": sketchfab("66aa00a8fd2c44498d1541c399df3673", "000-029", "f6972787f09dffce285312dba9c150fa2c3bb7e4469c84ad36d99ac7250441ea", "NissanFR", "- NISSAN MICRA -", size=3.99, turn=(0, -90, 0), drop=("ground_occlu",), metal=MICRA, triangles=45000, most=512, off=0.004, looks={"material": varnished(0.05, (0.42, 0.006, 0.012), 0.5, 0.0, 0.025, WORN), ("Glass", "Glass_Tinted"): pane((0.74, 0.79, 0.76)), ("Lights", "LightGlass", "LightGlassRed"): pane((0.85, 0.85, 0.85)), "GlassClear": pane(CLEAR), "alloy": paint((0.45, 0.45, 0.46), 0.3, 1.0), "Interior": CABIN, "plastics_gum": RUBBER, ("CarPlastics", "BlackMatte"): PLASTIC}),
+    "car_dark": sketchfab("8171332b39be45e896a7fdf3c3e66354", "000-060", "cc53aa1b3b673227ca1fde1a503df9a2a31ab083d654038e4a689d72dac9b8df", "nickbroad", "Golf R32", size=4.15, turn=(0, 180, 0), triangles=50000, most=1024, off=0.004, wheels=("car_dark", "car_red", 0.055), sheets="car_dark", drop=("GlassHeater",), down=("TyreTread", "TyreWall"), looks={"FrontBumper": paint((0.01, 0.01, 0.011), 0.4), "Seat": CABIN, "Rubber": RUBBER, "PlasticBlack": PLASTIC, ("Paint", "Paint2"): varnished(0.05, (0.006, 0.007, 0.009), 0.5, 0.0, 0.07, WORN), "Glass": pane((0.74, 0.79, 0.76)), "GlassTinted": pane((0.5, 0.53, 0.51)), "GlassHeadlight": pane((0.9, 0.9, 0.9)), "GlassTaillight": pane((0.6, 0.02, 0.02)), "GlassTaillightAmber": pane((0.7, 0.25, 0.02)), ("LicenseWhite", "LicenseYellow"): with_plate("DK-418-RN", (0, 0.4, 1, 0.6), FLIP)}),
     "van_white": sketchfab("5c0007c0c6ed4d298b8c80646efa09d2", "000-032", "d16b32f3e47dc8716217c46dee08b6afc8b38bb430d06f260b28344375d1b6ec", "ProPolyModels", "Suzuki Carry Minivan", size=3.25, turn=(0, -135, 0), triangles=45000, off=0.004, looks={"S_Boya": varnished(0.05, (0.8, 0.8, 0.78), 0.5, 0.0, 0.05, WORN), "Material_326": pane((0.7, 0.74, 0.72)), "Zemin": with_plate("BX-902-QM", (0.01, 0.553, 0.71, 0.78), MIRROR)}),
     "bicycle": sketchfab("99d6dce2e49e4ba185ac108ab044524d", "000-054", "ea89f5da6545ea57e4e14fc4e267e15e2a198c5a37f0bec470100b0b24f47e06", "oksana_grym", "Bike Ardis Verona 28\"", size=1.8, triangles=35000, most=1024, off=0.0015),
-    "racing_bicycle": sketchfab("223901fe94de4d55b6324e7d7e273469", "000-115", "1a962b683f4b776d56a9a5a12d55e9a1461e7bc0685918c056b8789e0c7b5b8a", "topfrank2013", "Racing Bicycle", size=1.68, turn=(0, 180, 0), triangles=40000, off=0.0015),
-    "moped": sketchfab("bb7549d851784b238b917ade58dad1c5", "000-047", "84597451be90ca37caff5a47064464c16f7abb36fed20c8f669b49acb5d03b17", "kird3rf", "Moped - Vespa Piaggio Bravo", size=1.7, triangles=40000, looks={"Main": solid}, off=0.0015),
+    "racing_bicycle": sketchfab("223901fe94de4d55b6324e7d7e273469", "000-115", "1a962b683f4b776d56a9a5a12d55e9a1461e7bc0685918c056b8789e0c7b5b8a", "topfrank2013", "Racing Bicycle", metal={"BiciCorsa_A1": "picture"}, size=1.68, turn=(0, 180, 0), triangles=40000, off=0.0015),
+    "moped": sketchfab("bb7549d851784b238b917ade58dad1c5", "000-047", "84597451be90ca37caff5a47064464c16f7abb36fed20c8f669b49acb5d03b17", "kird3rf", "Moped - Vespa Piaggio Bravo", size=1.7, triangles=40000, down=("Main", "Motor_og_dempere", "Hjul"), looks={"Main": solid}, off=0.0015),
     "scooter": sketchfab("d8d0022e70d048b4a87f7248655f73bf", "000-123", "ae7d8a5b614135765e5fc1843cf008aab23902f7a7fa732987f782060dba2ba5", "alban", "Vespa px125", size=1.75, triangles=26000, off=0.0015),
     "hand_truck": poly_haven("hand_truck", "8k", MAPS, "cd1f924de1da6e151b53daa80cf1f27f2414427793f44cbbba724ead6fb0e35f", "Mutanzom3D"),
     "crate_red": poly_haven("plastic_crate_01", "4k", MAPS, "5529f8e81c043f8df3aefc4a3e8a16ac3bbb504deedeae78931311b3265e0d13", "PierreB3D"),
     "crate_orange": poly_haven("plastic_crate_02", "4k", MAPS, "815ad12add84d1a3d1d05a9eadbcf34b4fcaffa347c2cfc085c5469f5a75f9d9", "Fabi_G"),
     "crate_low": poly_haven("plastic_crate_03", "8k", MAPS, "61aaccd0a6c5acbeec2290d8f849c2adce9e37ab6654c8cce85532634279ef6d", "Pacific Penguin"),
     "box": poly_haven("cardboard_box_01", "4k", MAPS, "0896669db1c39e463a9c7b604541662dec293b7e89208a558f999c58c25b842f", "Rahul Chaudhary"),
-    "box_open": sketchfab("c4e96709c1c9469bace0dceec55ae608", "000-079", "d355b00d192b0afdb0f69c1ab4b8bd6c02443c86dc5085682f80fa396ac0bf57", "ArtDmitriyK", "Cardboard Box", size=0.48, triangles=1500),
+    "box_open": sketchfab("c4e96709c1c9469bace0dceec55ae608", "000-079", "d355b00d192b0afdb0f69c1ab4b8bd6c02443c86dc5085682f80fa396ac0bf57", "ArtDmitriyK", "Cardboard Box", down=("Material",), size=0.48, triangles=1500),
     "bin_bag": poly_haven("trashbag", "8k", MAPS, "6ecc9cbd8c0df34087f1cc045267fe0a86dee4fcfd3ada751e2d46ab45dc871c", "Benny Weimer"),
     "bread_basket": Made("tableware", 24000, ("bread",)),
     "pizza_eaten": Made("tableware", uses=("pizza",)),
@@ -999,6 +1104,11 @@ def make(name):
 
 
 def main():
+    if set(PROPS) != set(THINGS):
+        raise SystemExit(f"THINGS and PROPS have not the same names. Only in one of them: {', '.join(sorted(set(PROPS) ^ set(THINGS)))}")
+    carried = {n for n, kind in THINGS.items() if kind in ("item", "hand_truck", "crate", "box", "bin_bag")}
+    if set(WEIGHTS) != carried:
+        raise SystemExit(f"WEIGHTS has to have all things that can be pushed or carried, and only those. Wrong are: {', '.join(sorted(set(WEIGHTS) ^ carried))}")
     names = sys.argv[1:] or list(PROPS)
     for name in names:
         if name not in PROPS:

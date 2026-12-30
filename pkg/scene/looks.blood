@@ -37,7 +37,7 @@ priv fn is_glass(m: GMaterial) -> bool {
 /// Has light go through a material as a whole or not at all. A share of it means nothing here, so whoever knows the material has to say
 /// which of both it is.
 priv fn settle_glass(mut m: GMaterial, path: str, i: u64) fails { BadFile } {
-    let told = matter_of(m) == .Glass
+    let told = matter_of(m) == .Glass || (matter_of(m) == .Pane && is_glass(m))
     if !told && !is_glass(m) { return }
     let e = m.extensions.clone() ?? no_extensions()
     if !told {

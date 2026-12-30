@@ -42,17 +42,17 @@ pub struct Hearing {
 /// A car on a straight street.
 @derive(Copy) priv struct Drive { id: u64, at: math.Vec3, velocity: math.Vec3, left: f32 }
 
-/// Where people sit: the middles of things with a material whose name ends with `name`, as one when they are close.
-fn tables_of(s: ichor.scene.Scene, name: str) -> Vec<math.Vec3> {
-    let out: Vec<math.Vec3> = []
+/// The middles of what the file of a scene calls a table.
+fn tables_of(s: ichor.scene.Scene) -> Vec<math.Vec3> {
+    let around: Map<u32, math.Aabb> = Map.new()
+    let order: Vec<u32> = []
     for i in s.instances {
-        if !s.material_names[s.meshes[i.mesh.to_u64()].material.to_u64()].ends_with(name) { continue }
-        let at = s.bounds(i).center()
-        let known = false
-        for o in out { if o.distance(at) < 1.5 { known = true } }
-        if !known { out.push(at) }
+        if !s.objects[i.object.to_u64()].table { continue }
+        let b = s.bounds(i)
+        if around.lookup(i.object) is .Some(more) { b = b.expand(more.min).expand(more.max) } else { order.push(i.object) }
+        around.insert(i.object, b)
     }
-    out
+    [b.center() for o in order if around.lookup(o) is .Some(b)]
 }
 
 pub fn Hearing.new(tables: Vec<math.Vec3>) -> Hearing { Hearing { mixer: ichor.sound.Mixer.new(1), acoustics: ichor.sound.Acoustics.new(1), tables: tables.clone() } }
