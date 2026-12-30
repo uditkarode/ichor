@@ -1,5 +1,5 @@
 import { screen } from "ichor"
-import { COLORS, FABRICS } from "../shared/cloth.js"
+import { COLORS, FABRICS, OVER_THE_LAMP } from "../shared/cloth.js"
 
 /** A quiet row at the lower edge: what the cloth is of, its color, and the way back over the lamp. */
 export default screen({
@@ -19,7 +19,7 @@ export default screen({
             <button key={c} press={() => { state.color = i }} style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: c, borderWidth: 3, borderColor: state.color === i ? "#efe7da" : "#3a362f" }} />
           ))}
         </box>
-        <button press={() => world.thing("cloth").put({ at: [0, 1.5, 0] })} style={{ height: 36, padding: [0, 14], borderRadius: 18, justifyContent: "center", backgroundColor: "#0c0b0a00" }}>
+        <button press={() => world.thing("cloth").put({ at: OVER_THE_LAMP })} style={{ height: 36, padding: [0, 14], borderRadius: 18, justifyContent: "center", backgroundColor: "#0c0b0a00" }}>
           <text style={{ fontSize: 20, color: "#efe7da" }}>drop</text>
         </button>
       </box>

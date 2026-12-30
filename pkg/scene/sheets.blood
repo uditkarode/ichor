@@ -143,6 +143,7 @@ test "each sheet has vertices of its own, after all others in the wind" {
     let count = s.vertex_count()
     let own = s.cloth.sheets[0].wraps.len()
     assert s.objects[0].thin && !s.objects[2].thin
+    let rest: Vec<u32> = [s.meshes[s.instances[d.instance.to_u64()].mesh.to_u64()].first_vertex for d in s.drapes]
     let w = s.find_windy()
     assert w.sheets == 2 && w.swingers.len() == 3
     assert [b.kind for b in w.blown] == [Blows.Leaves, .Sheet, .Sheet, .Sheet]
@@ -153,7 +154,9 @@ test "each sheet has vertices of its own, after all others in the wind" {
         assert s.instances[b.instance.to_u64()].mesh == b.mesh
         assert s.meshes[b.mesh.to_u64()].first_vertex == w.first_vertex + b.first
     }
-    assert w.blown[1].first != w.blown[2].first && w.blown[1].shift.to_u64() + own == w.blown[2].shift.to_u64()
+    // The shift leads back to where each part is at rest.
+    for i in 0..3 { assert w.first_vertex + w.blown[i + 1].first - w.blown[i + 1].shift == rest[i] }
+    assert w.blown[1].first != w.blown[2].first
 }
 
 test "rooms and things are solid for cloth, and leaves, sheets and what is only seen are not" {
