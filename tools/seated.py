@@ -299,32 +299,39 @@ class Body:
         return plain
 
     def laid_out(self, pictures):
-        """Lays the body out again, and returns the new layout and the pictures for it. Patches mix the colors around their
-        rims, and the first picture also gets threads there."""
+        """Lays the body out again, and returns the new layout and the pictures for it. The first picture also gets threads in
+        the patches."""
         vertices, tris = self.scanned
-        flow, colors = patches.laplacian(self.tris, len(self.pos))[vertices:], []
-        inside = splu(flow[:, vertices:].tocsc())
-        into_patches = lambda c: inside.solve(-(flow[:, :vertices] @ c[:vertices]))
-        around, kinds = mixer(self.tris[:tris], len(self.pos)), np.stack([self.skin, self.hair, ~self.skin & ~self.hair], 1).astype(float)
-        for picture in pictures:
-            c = self.at_vertices(np.asarray(picture).astype(np.float32))
-            mixed = np.zeros_like(c)
-            for kind in kinds.T:
-                much, share = c * kind[:, None], kind
-                for _ in range(8):
-                    much, share = around @ much, around @ share
-                mixed += kind[:, None] * much / np.maximum(share, 1e-6)[:, None]
-            c[vertices:] = into_patches(mixed)
-            colors.append(c)
+        colors = self.into_patches([self.at_vertices(np.asarray(p).astype(np.float32)) for p in pictures])
         new = scans.Relaid(self, first=tris)
         first, *others = (new.picture(p, c) for p, c in zip(pictures, colors))
         kinds = np.asarray(new.small(new.kinds(self.labels, self.kind)[:, None]))
         for k in np.unique(self.kind[vertices:]):
             if self.labels.kinds[k]["is"] == "cloth":
-                share = (self.plain()[self.kind] == k).astype(float)[:, None]
-                share[vertices:] = into_patches(share)
-                first = self.with_threads(first, kinds == k, share[:, 0])
+                first = self.with_threads(first, kinds == k, (self.plain()[self.kind] == k).astype(float))
         return new, [first, *others]
+
+    def into_patches(self, colors):
+        """Colors of vertices, with those of patches: each vertex there mixes what the rim has of the same thing, so that no skin
+        runs into cloth."""
+        vertices, tris = self.scanned
+        flow, around = patches.laplacian(self.tris, len(self.pos))[vertices:], mixer(self.tris[:tris], len(self.pos))
+        solved, own = splu(flow[:, vertices:].tocsc()), self.plain()[self.kind]
+        inside = lambda c: solved.solve(-(flow[:, :vertices] @ c[:vertices]))
+        things = [(own == k).astype(float)[:, None] for k in np.unique(own)]
+        out = []
+        for c in colors:
+            # The rims themselves are ragged, so they take from what is beside them.
+            mixed = np.zeros_like(c)
+            for thing in things:
+                much, share = c * thing, thing
+                for _ in range(8):
+                    much, share = around @ much, around @ share
+                mixed += thing * much / np.maximum(share, 1e-6)
+            all_ = inside(mixed)
+            new = sum(thing[vertices:] * (inside(mixed * thing) + 1e-3 * all_) / (inside(thing) + 1e-3) for thing in things)
+            out.append(np.concatenate([c[:vertices], new]))
+        return out
 
     def with_threads(self, picture, cloth, there):
         """Adds threads to the patches, as much as is `there`: those of the largest piece where the picture
@@ -837,15 +844,22 @@ def hat(b):
         p = np.array(place) + u[..., None] * along + v[..., None] * across + (terms(u, v) @ fit + 0.0008 - 0.002 * s**4)[..., None] * out
         yield "felt", p.reshape(-1, 3), normals(p.reshape(-1, 3), disc), np.stack([s, t], 2).reshape(-1, 2), disc
 
-    # The ribbon lies on the band that the scan has around the crown.
-    band = q[b.is_(garment="hat", part="band")]
-    middle, rim = (band.max(0) + band.min(0)) / 2 * [1, 0, 1], []
-    p = band - middle
+    # The ribbon begins at the lower end of the crown. A brim that is turned up hides the band below it.
+    crown, wide = b.is_(garment="hat", part="crown"), 0.030
+    middle, rim = (q[crown].max(0) + q[crown].min(0)) / 2 * [1, 0, 1], []
+    wall = crown | b.is_(garment="hat", part="band")
+    p, crown = (q - middle)[wall], crown[wall]
+    around, far = np.arctan2(p[:, 0], p[:, 2]), np.hypot(p[:, 0], p[:, 2])
     for x in np.linspace(-np.pi, np.pi, 41)[:-1]:
-        beside_ = p[np.cos(np.arctan2(p[:, 0], p[:, 2]) - x) > 0.96]
-        far = np.median(np.hypot(beside_[:, 0], beside_[:, 2]))
-        rim.append(middle + [far * np.sin(x), np.quantile(beside_[:, 1], 0.95), far * np.cos(x)])
-    yield "ribbon", *hoods.band(np.array(rim), np.array([0.0, 1.0, 0.0]), wide=0.030, thick=0.005, rib=0.002)
+        beside_ = np.cos(around - x) > 0.96
+        if not (beside_ & crown).any():
+            raise Refused(f"{short(b.labels.path)}: the part 'crown' of the hat does not go all around, {np.degrees(x):.0f} degrees from its front there is none")
+        high = p[beside_ & crown, 1]
+        top = np.median(high[high <= np.quantile(high, 0.1)])
+        # A hat gets wider downward, and the ribbon stands straight.
+        out = np.quantile(far[beside_ & (p[:, 1] > top - wide) & (p[:, 1] <= top + 0.001)], 0.9)
+        rim.append(middle + [out * np.sin(x), top, out * np.cos(x)])
+    yield "ribbon", *hoods.band(np.array(rim), np.array([0.0, 1.0, 0.0]), wide=wide, thick=0.005, rib=0.002)
 
 
 def things(b):

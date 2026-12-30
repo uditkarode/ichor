@@ -19,6 +19,7 @@ import numpy as np
 from PIL import Image
 
 import hair
+import patches
 import people_labels
 import poses
 import scans
@@ -319,6 +320,21 @@ class Bodies(Case):
         self.assertTrue(whole[rows].any())
         np.testing.assert_array_equal(whole & ~own, whole & rows[:, None])
 
+    def test_closed_places_take_no_color_of_another_thing(self):
+        # A round hole in a ring of 48 corners: one half of it is white skin and the other a black vest.
+        b = self.body()
+        x = np.arange(48) * np.pi / 24
+        ring = lambda far: np.column_stack([far * np.cos(x), far * np.sin(x), 0 * x])
+        around = np.array([t for i in range(48) for j in [(i + 1) % 48] for t in ((i, j, 48 + i), (j, 48 + j, 48 + i))])
+        p, inner = patches.patch(ring(0.05), 0.012)
+        b.pos, b.tris, b.scanned = np.concatenate([ring(0.06), p]), np.concatenate([around, inner + 48]), (96, 96)
+        skin, vest = (np.flatnonzero(b.labels.which(**said))[0] for said in ({"is": "skin"}, {"garment": "vest", "part": None}))
+        b.kind = np.where(b.pos[:, 1] > 0, skin, vest)
+        ((*_, new),) = [np.split(c, [96]) for c in b.into_patches([np.repeat(np.where(b.kind == skin, 255.0, 0.0)[:, None], 3, 1) * (np.arange(len(b.pos)) < 96)[:, None]])]
+        self.assertGreater(len(new), 40)
+        self.assertGreater(new[b.kind[96:] == skin].min(), 250)
+        self.assertLess(new[b.kind[96:] == vest].max(), 5)
+
     def test_threads_of_closed_places(self):
         # The left half of the picture is scanned cloth, and the right half a place that was closed.
         a = np.random.default_rng(1).normal(100, 4, (256, 256))
@@ -333,6 +349,24 @@ class Bodies(Case):
         self.assertGreater(new.std(), 3)
         self.assertGreater(new.min(), 80)
         self.assertLess(new.max(), 120)
+
+    def test_a_ribbon_goes_around_the_whole_crown(self):
+        # A crown from 14 to 24 cm over the joint of the head, and in front a band below it. The hat is 8 cm around, and 9 at the band.
+        around, high = (x.ravel() for x in np.meshgrid(np.linspace(-np.pi, np.pi, 73)[:-1], np.linspace(0.11, 0.24, 14)))
+        far, band = np.where(high < 0.135, 0.09, 0.08), (high < 0.135) & (np.abs(around) < 1.5)
+        q, tris = np.column_stack([far * np.sin(around), high, far * np.cos(around)]), np.array([(72 * j + i, 72 * j + (i + 1) % 72, 72 * j + 72 + i) for j in range(13) for i in range(72)])
+        hat = lambda there: SimpleNamespace(bones=SimpleNamespace(turns={"Head": np.eye(3)}), in_head=lambda: q, pos=q, tris=tris, is_=lambda garment, part: {"crown": there & (high > 0.135), "band": band}.get(part, band & False), guest=SimpleNamespace(hat=()), labels=SimpleNamespace(path=self.folder / "One.png"))
+        ((name, at, *_),) = seated.hat(hat(np.ones(len(q), bool)))
+        self.assertEqual(name, "ribbon")
+        front, behind = (np.hypot(at[m, 0], at[m, 2]) for m in (at[:, 2] > 0.05, at[:, 2] < -0.05))
+        np.testing.assert_allclose(front, 0.0915, atol=0.004)
+        np.testing.assert_allclose(behind, 0.0815, atol=0.004)
+        self.assertGreater(at[:, 1].min(), 0.10)
+        self.assertLess(at[:, 1].max(), 0.16)
+        turned = np.degrees(np.arctan2(at[:, 0], at[:, 2]))
+        self.assertLess(np.diff(np.sort(turned)).max(), 5)
+        with self.refused("One.png", "'crown'", "all around"):
+            next(seated.hat(hat(np.abs(around) < 2)))
 
     def test_a_figure_that_nobody_told_of(self):
         with self.refused("does not say who Nobody is", "It has Someone"):
