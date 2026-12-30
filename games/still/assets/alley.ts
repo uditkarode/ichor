@@ -1,7 +1,7 @@
 import { base, type FileMaterials } from "ichor"
 
 /** What some parts of the file sound like, by the numbers in their names. */
-const parts = (like: FileMaterials[string]["like"], ...numbers: number[]): FileMaterials => Object.fromEntries(numbers.map(n => [`alley_part_${n}`, { like }]))
+const parts = (like: NonNullable<FileMaterials[string]["like"]>, ...numbers: number[]): FileMaterials => Object.fromEntries(numbers.map(n => [`alley_part_${n}`, { like }]))
 
 export default base({
   file: "alley/alley.gltf",
