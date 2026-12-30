@@ -359,9 +359,19 @@ def door(b, f, mid, half, high, look, material, lamp=True):
         b.ball("opal_window", f.at(mid, high + 0.48, 0.24), 0.095, 6 if look.far else 10)
 
 
+# What a front can have beside shops, and what each can say about itself.
+UNITS = {"door": ("paint",), "gate": ("paint",), "window": (), "wall": ()}
+
+
 def ground_floor(b, f, long, units, look, rng):
     """The wall at the pavement with its shops and doors. A unit is its kind, its width in meters, which is stretched so that
-    all of them fill the front, and more for `shop_front`: the name of a shop, or door, gate, window or wall."""
+    all of them fill the front, and what else it says. The kind is the name of a shop, which says what `shop_front` takes, or
+    one of `UNITS`."""
+    for kind, _, *more in units:
+        if kind not in SHOPS and kind not in UNITS:
+            raise SystemExit(f"a front has a {kind!r}, which is no shop and nothing else that a front can have. There are {', '.join((*UNITS, *SHOPS))}")
+        if unread := [k for x in more for k in x if kind in UNITS and k not in UNITS[kind]]:
+            raise SystemExit(f"a {kind} of a front says {', '.join(unread)}, which nothing reads. It can say {', '.join(UNITS[kind]) or 'nothing'}")
     whole = sum(u[1] for u in units)
     high = look.base - 0.34
     holes, piers, x = [], [], 0.0

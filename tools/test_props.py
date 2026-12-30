@@ -516,6 +516,17 @@ class Cafe(Case):
         with self.refused("someone.gltf does not say in the `layer` of its material strands"):
             seats.body(self.folder, {"figure": "someone", "clip": "sits", "time": 0})
 
+    def test_a_front_has_shops_and_what_is_listed(self):
+        b, f, look = Bag(), Frame((0, 0, 0), (1, 0, 0), (0, 0, 1)), honore_quarter.SAND
+        rng = np.random.default_rng(0)
+        with self.refused("a front has a 'windw'", "door, gate, window, wall, bread, books"):
+            honore_quarter.ground_floor(b, f, 9.0, (("wall", 2.0), ("windw", 2.4)), look, rng)
+        with self.refused("a door of a front says color", "It can say paint"):
+            honore_quarter.ground_floor(b, f, 9.0, (("door", 2.0, {"color": "gate_red"}),), look, rng)
+        with self.refused("a wall of a front says paint", "It can say nothing"):
+            honore_quarter.ground_floor(b, f, 9.0, (("wall", 2.0, {"paint": "gate_red"}),), look, rng)
+        honore_quarter.ground_floor(b, f, 9.0, (("wall", 2.0), ("window", 2.4), ("door", 2.0, {"paint": "gate_red"})), look, rng)
+
     def test_letters_that_nobody_listed(self):
         with self.refused("there are no letters 'Chalkduster', only", "gelasio"):
             honore_textures.font(20, "Chalkduster")
