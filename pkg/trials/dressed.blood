@@ -1,0 +1,57 @@
+/// `trials dress` puts garments on a figure and keeps how they lie, without the graphics card. `trials rest` lets them fall from there.
+namespace ichor.trials
+
+priv struct Someone { rig: ichor.scene.Rig, outfit: Vec<(ichor.clothes.Garment, bool)> }
+
+/// The figure of `figure=PATH.gltf` and what it wears: `wears=PATH,PATH`, where `+` behind a path tucks that garment in.
+priv fn someone(g: Given) -> Someone needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, ichor.scene.BadFile, ichor.gpu.GpuError } {
+    let s = ichor.scene.Scene.new()
+    s.add_gltf(g.word("figure", ""))?
+    if s.rigs.len() == 0 || s.rigs[0].solid is .None { fail ichor.gpu.GpuError { what: "this figure has no solid for cloth to lie on" } }
+    let outfit: Vec<(ichor.clothes.Garment, bool)> = []
+    for path in g.word("wears", "").split(",") { let tucked = path.ends_with("+"); outfit.push((ichor.clothes.load_garment(if tucked { path[0..path.len() - 1].clone() } else { path.clone() })?, tucked)) }
+    Someone { rig: s.rigs[0].clone(), outfit }
+}
+
+/// How clothes lie, as `out=PATH` has it: for the body and then for each garment the points, the triangles and where their corners are on the bolt.
+priv fn write_lying(path: str, d: ichor.clothes.Drape, solid: ichor.scene.RigSolid) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let words: Vec<u32> = [d.sheets.len().to_u32() + 1]
+    let skin = solid.posed(d.bones, math.Transform.IDENTITY)
+    words.push(skin.len().to_u32())
+    words.push(solid.triangles.len().to_u32())
+    for p in skin { for x in [p.x, p.y, p.z] { words.push(x.to_bits()) } }
+    for t in solid.triangles { for i in t { words.push(i) } }
+    for s in d.sheets {
+        words.push(s.points.len().to_u32())
+        words.push(s.triangles.len().to_u32())
+        for p in s.points { for x in [p.x, p.y, p.z] { words.push(x.to_bits()) } }
+        for t in s.triangles { for i in t.points { words.push(i) } }
+        for t in s.triangles { for q in t.bolt { words.push(q.x.to_bits()); words.push(q.y.to_bits()) } }
+        for t in s.triangles { words.push(t.rank) }
+    }
+    let bytes: Vec<u8> = Vec.with_capacity(words.len() * 4)
+    for w in words { for k in 0..4u32 { bytes.push(((w >> (8 * k)) & 255).to_u8()) } }
+    std.sys.Fs.write(path, bytes)?
+}
+
+/// What `trials dress` does: `keep=FOLDER` is where the drape goes.
+fn dress(g: Given) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, ichor.scene.BadFile, ichor.gpu.GpuError } {
+    let who = someone(g)?
+    let .Some(solid) = who.rig.solid else { return }
+    let begun = std.perf.now_ns()
+    let d = try { ichor.clothes.drape(who.rig.skeleton, solid, who.outfit)? } catch { ichor.clothes.Fault { at, why, right } => fail ichor.gpu.GpuError { what: "$at: $why. $right" } }
+    d.keep(g.word("keep", "build/drapes"), who.rig.skeleton, solid)?
+    std.sys.Stdio.write_out("dressed in ${(std.perf.now_ns() - begun).to_f64() / 1.0e9} s\n")?
+    if g.word("out", "") != "" { write_lying(g.word("out", ""), d, solid)? }
+}
+
+/// What `trials rest` does, with what `dress` kept.
+fn rest(dev: ichor.gpu.Device, g: Given) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, ichor.scene.BadFile, ichor.gpu.GpuError } {
+    let who = someone(g)?
+    let .Some(solid) = who.rig.solid else { return }
+    let .Some(d) = ichor.clothes.cached(g.word("keep", "build/drapes"), who.rig.skeleton, solid, who.outfit)? else { fail ichor.gpu.GpuError { what: "trials dress was not run for this" } }
+    let begun = std.perf.now_ns()
+    let r = ichor.dress.rest(dev, g.word("shaders", "shaders"), mut d, solid)?
+    std.sys.Stdio.write_out("fell for ${r.seconds} s, the fastest hundredth at ${r.fast} m/s, in ${(std.perf.now_ns() - begun).to_f64() / 1.0e9} s\n")?
+    if g.word("out", "") != "" { write_lying(g.word("out", ""), d, solid)? }
+}

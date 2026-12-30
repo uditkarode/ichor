@@ -268,6 +268,7 @@ The agent uses these commands. Each one prints one line of JSON.
 | `ichor try game=FOLDER` | Checks the types, looks for mistakes in the places, and runs all tests. The example game takes about 1 second |
 | `ichor bots game=FOLDER` | Lets many computer players try the game, and tells where they got stuck |
 | `ichor run 'CODE' game=FOLDER` | Runs some code in the game and prints the result |
+| `ichor check clothes FILE` | Tells everything that is wrong with the pattern of a garment, with lines |
 | `ichor find "bread oven"` | Lists models and materials that fit the words, and changes nothing |
 | `ichor make "old leather armchair" game=FOLDER` | Finds a model or a material and adds it to the game. It looks in the game, in Ichor's own models, and on [Poly Haven](https://polyhaven.com) |
 | `ichor add character from=FILE game=FOLDER moves=man` | Adds a person or an animal from a model file, like FBX, VRM or glTF. `moves` is `man`, `woman` or `animal` |
@@ -416,6 +417,8 @@ build/ichor do help                                # list all commands
 | `pkg/scene` | Loads scenes and models. `pkg/scene/fbx` has the reader for FBX files |
 | `pkg/motion` | Physics |
 | `pkg/crowd`, `pkg/people` | Where people go and how they move |
+| `pkg/clothes` | Reads the patterns of garments, looks for what is wrong in them, fits them to any body, sews them and puts them on. `assets/clothes` has garments |
+| `pkg/dress` | Lets clothes that were put on a body fall on the graphics card until they rest |
 | `pkg/sound` | Sound. `pkg/coreaudio` plays it on a Mac, and `pkg/speaker` on Linux and Windows |
 | `shaders` | Shaders, shared by Metal and Slang |
 | `tools` | Scripts that download and build the assets, and train the denoiser |

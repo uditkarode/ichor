@@ -7,8 +7,8 @@ namespace ichor.game
 
 /// The version of how files are measured, for the list that is kept in out/.
 priv const SHAPED: str = "models-1.json"
-/// Folders in assets/ whose files are figures and movements.
-priv const NOT_MODELS: [str; 2] = ["figures", "clips"]
+/// Folders in assets/ whose files are figures, movements and garments.
+priv const NOT_MODELS: [str; 3] = ["figures", "clips", "clothes"]
 /// How many folders inside each other are looked through. Packages of models have theirs two or three deep.
 priv const DEEPEST: u64 = 4
 

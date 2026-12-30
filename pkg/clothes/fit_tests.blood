@@ -3,6 +3,7 @@ namespace ichor.clothes
 fn read_example(name: str) -> Garment needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
     let r = check_garment(std.sys.Fs.read_text("assets/clothes/$name/$name.garment.json")?)
     if r.faults.len() > 0 { std.test.fail_msg(std.text.join(["${f.at}: ${f.why}" for f in r.faults], "\n")) }
+    r.garment.name = name.clone()
     r.garment
 }
 
@@ -93,21 +94,82 @@ test "a body that is too different is refused with a reason" {
     }
 }
 
+/// Where the way from `p` to `q` goes through a triangle.
+priv fn goes_through(p: math.Vec3, q: math.Vec3, a: math.Vec3, b: math.Vec3, c: math.Vec3) -> bool {
+    let (way, u, v) = (q.sub(p), b.sub(a), c.sub(a))
+    let h = way.cross(v)
+    let k = u.dot(h)
+    if k.abs() < 1.0e-20 { return false }
+    let s = p.sub(a)
+    let o = s.cross(u)
+    let (x, y, t) = (s.dot(h) / k, way.dot(o) / k, v.dot(o) / k)
+    x >= 0.0 && y >= 0.0 && x + y <= 1.0 && t >= 0.0 && t <= 1.0
+}
+
+priv fn cells(low: math.Vec3, high: math.Vec3) -> Vec<(i64, i64, i64)> {
+    let at: fn(f32) -> i64 = { x => std.f32.floor(x / 0.02).to_i64() }
+    let out: Vec<(i64, i64, i64)> = []
+    for x in at(low.x)..=at(high.x) { for y in at(low.y)..=at(high.y) { for z in at(low.z)..=at(high.z) { out.push((x, y, z)) } } }
+    out
+}
+
+/// How many sides of the first triangles go through one of the others.
+fn cuts(p: [math.Vec3], t: [[u32; 3]], q: [math.Vec3], u: [[u32; 3]]) -> u64 {
+    let near: Map<(i64, i64, i64), Vec<u64>> = Map.new()
+    for i in 0..u.len() {
+        let (a, b, c) = (q[u[i][0].to_u64()], q[u[i][1].to_u64()], q[u[i][2].to_u64()])
+        for k in cells(a.min(b).min(c), a.max(b).max(c)) { let here = near.remove(k) ?? []; here.push(i); near.insert(k, move here) }
+    }
+    let count: u64 = 0
+    for x in t { for k in 0..3u64 {
+        let (a, b) = (p[x[k].to_u64()], p[x[(k + 1) % 3].to_u64()])
+        let found = false
+        for c in cells(a.min(b), a.max(b)) { if near.get_view(c) is .Some(here) { for i in here { if !found && goes_through(a, b, q[u[i][0].to_u64()], q[u[i][1].to_u64()], q[u[i][2].to_u64()]) { found = true } } } }
+        if found { count += 1 }
+    } }
+    count
+}
+
+test "cloth that goes through a skin is found" {
+    let b = plain_body(1.75, 1.0)
+    let y = 1.1f32
+    // A small flag that stands out of the belly, and the same one in front of it.
+    for (z, through) in [(0.1f32, true), (0.4, false)] {
+        let p = [math.Vec3.new(-0.01, y, z - 0.1), math.Vec3.new(0.01, y, z - 0.1), math.Vec3.new(0.0, y + 0.01, z + 0.1)]
+        assert (cuts(p, [[0, 1, 2]], b.points, b.triangles) > 0) == through
+    }
+}
+
 test "garments are drawn together on bodies of every build without going through them" {
     provide { std.sys.Host } {
         for (tall, wide) in [(1.75f32, 1.0f32), (1.95, 1.0), (1.75, 1.25)] {
             let b = plain_body(tall, wide)
             for name in ["tube_skirt", "plain_shirt"] {
                 let d = match try b.drape([(read_example(name)?, false)], 0.024, .None) { .Ok(d) => d, .Err(f) => { std.test.fail_msg("$name on $tall $wide: ${f.at}: ${f.why}"); continue } }
-                let (sheet, worn) = (d.sheets[0].clone(), d.drawn[0].clone())
+                let (sheet, worn) = (d.sheets[0].clone(), d.lies[0])
                 let inside: u64 = 0
                 let field = Field.of(b.points, b.triangles)
                 for t in sheet.triangles {
-                    let (p, q, r) = (worn.points[t.points[0].to_u64()], worn.points[t.points[1].to_u64()], worn.points[t.points[2].to_u64()])
+                    let (p, q, r) = (sheet.points[t.points[0].to_u64()], sheet.points[t.points[1].to_u64()], sheet.points[t.points[2].to_u64()])
                     if field.look(p.add(q).add(r).scale(1.0 / 3.0)).0 < 0.0 { inside += 1 }
                 }
-                if worn.deep > 0.0 || inside > 0 || worn.strain > 0.03 { std.test.fail_msg("$name on $tall $wide: ${worn.deep} deep, $inside triangles inside, strain ${worn.strain}, most ${worn.most}") }
+                let corners: Vec<[u32; 3]> = [t.points for t in sheet.triangles]
+                let (into, out) = (cuts(sheet.points, corners, b.points, b.triangles), cuts(b.points, b.triangles, sheet.points, corners))
+                if worn.deep > 0.0 || inside > 0 || into + out > 0 || worn.strain > 0.03 { std.test.fail_msg("$name on $tall $wide: ${worn.deep} deep, $inside triangles inside, $into sides of cloth go through skin and $out of skin through cloth, strain ${worn.strain}, most ${worn.most}") }
             }
+        }
+    }
+}
+
+test "a garment that does not go around a body is refused by its name" {
+    provide { std.sys.Host } {
+        // Its file says that it is for a far wider body than its pieces are, so they are made much narrower for this one.
+        let g = read_example("tube_skirt")?
+        g.made_for.put("hips", 1.25)
+        g.made_for.put("waist", 0.92)
+        match try plain_body(1.75, 1.0).drape([(g, false)], 0.024, .None) {
+            .Ok(d) => std.test.fail_msg("it was put on, with ${d.lies[0].strain}")
+            .Err(f) => if f.at != "tube_skirt: made_for" { std.test.fail_msg("${f.at}: ${f.why}") }
         }
     }
 }
@@ -153,7 +215,7 @@ test "a shirt lies outside of a skirt, or inside of it when it is tucked in" {
             let (near, beneath) = (0u64, 0u64)
             for p in outer.points { let far = empty.look(p).0; if far < REACH * 0.9 { near += 1; if far < 0.0 { beneath += 1 } } }
             if near < 50 || beneath * 100 > near { std.test.fail_msg("tucked $tucked: $beneath of $near points are beneath") }
-            for x in d.drawn { if x.deep > 0.0 || x.strain > 0.05 { std.test.fail_msg("tucked $tucked: ${x.deep} deep, strain ${x.strain}, most ${x.most}") } }
+            for x in d.lies { if x.deep > 0.0 || x.strain > 0.05 { std.test.fail_msg("tucked $tucked: ${x.deep} deep, strain ${x.strain}, most ${x.most}") } }
         }
     }
 }

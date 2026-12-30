@@ -133,8 +133,8 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 64] = [
-    "place_copies", "bend_figures", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
+priv const KERNELS: [str; 65] = [
+    "place_copies", "bend_figures", "bend_solids", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "watch_lamps", "build_facets", "clear_words",
     "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "cache_trace", "cache_resolve", "find_sun", "shade",
@@ -677,6 +677,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer_from("uint", "motions", w.blown, (w.first_figure - w.first_swing).to_u64() * 4)
     b.buffer("packed_float2", "cloth", w.cloth.places)
     b.buffer("Placement", "bones", w.bones)
+    b.buffer("SolidRest", "solid_rest", w.bodies.rest)
+    b.buffer("SolidPoint", "solid_points", w.bodies.points)
     b.buffer("packed_float3", "positions_before", w.positions_before)
     b.buffer("Material", "materials", w.materials)
     b.buffer("Tex", "textures", w.textures)
@@ -2080,6 +2082,7 @@ priv fn Renderer.place_copies(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } 
 /// Moves the vertices of figures and of leaves, and fits the structures for rays to them.
 priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending) needs { ichor.gpu.Gpu } {
     let .Some(figures) = r.kernels.made.get_view("bend_figures") else { return }
+    let .Some(solids) = r.kernels.made.get_view("bend_solids") else { return }
     let .Some(leaves) = r.kernels.made.get_view("sway_leaves") else { return }
     let .Some(cloth) = r.kernels.made.get_view("sway_cloth") else { return }
     let .Some(breathe) = r.kernels.made.get_view("breathe") else { return }
@@ -2087,6 +2090,7 @@ priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending) needs { ichor.gpu.Gp
     let .Some(lights) = r.kernels.made.get_view("move_lights") else { return }
     let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "bend", r.steps.len())
     for v in b.vertices { ichor.gpu.Gpu.dispatch(pass, figures, r.blocks, w.block, [v.part, v.source_shift, v.first_bone, v.previous], v.count, 1) }
+    for v in b.solids { ichor.gpu.Gpu.dispatch(pass, solids, r.blocks, w.block, [v.first, 0, v.pose, v.before], v.points, 1) }
     for v in b.blown {
         let kernel = if v.body { breathe } else if v.cloth { cloth } else { leaves }
         ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [v.first, r.world.place_of(v.instance), if v.alone { 1 } else { 0 }, v.motion], v.vertices, 1)
@@ -2141,7 +2145,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     let w = r.start(seconds, true)?
     r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)
     r.place_copies(w)
-    if bending.vertices.len() + bending.rested.len() + bending.blown.len() + bending.held.len() > 0 || bending.lights_move { r.bend(w, bending) }
+    if bending.vertices.len() + bending.solids.len() + bending.rested.len() + bending.blown.len() + bending.held.len() > 0 || bending.lights_move { r.bend(w, bending) }
     // The bounds can change without any transform changing when meshes bend.
     if r.world.scene_changed || bending.meshes.len() > 0 || r.world.copies.move_now || !r.world.copies.same {
         let fit = r.world.stayed && r.world.copies.same && r.world.scene_fits + 1 < SCENE_LASTS

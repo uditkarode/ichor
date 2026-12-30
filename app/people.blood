@@ -33,6 +33,9 @@ pub struct People {
     priv tick: f32 = 0.0
 }
 
+/// The number of someone's rig in the scene.
+fn People.rig_of(p: People, who: u64) -> u64 { p.first_rig + p.all[who].kind }
+
 /// Whether someone fell and has not got up yet.
 pub fn People.lies(p: People, who: u64) -> bool { p.down.any(|d| d.who == who) || p.rising.any(|x| x == who) }
 

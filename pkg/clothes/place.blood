@@ -121,7 +121,11 @@ priv fn Tube.place(t: Tube, high: f32, turn: f32, long: f32, gap: f32) -> (math.
 priv fn smooth(a: f32, b: f32, x: f32) -> f32 { let t = std.f32.clamp((x - a) / (b - a), 0.0, 1.0); t * t * (3.0 - 2.0 * t) }
 
 /// All tubes of a body, and the heights where they meet.
-struct Stand { trunk: Tube, legs: [Tube; 2], arms: [Tube; 2], neck: Tube, crotch: f32, underarm: f32, top: f32, low: f32 }
+struct Stand { trunk: Tube, legs: [Tube; 2], arms: [Tube; 2], neck: Tube, crotch: f32, underarm: f32, top: f32, low: f32, ankles: f32 }
+
+/// Cloth that hangs lower than the ankles is put on above the feet, with its height squeezed to this share, and comes down over them when it is
+/// drawn together.
+priv const SQUEEZED: f32 = 0.2
 
 fn Body.stand(b: Body, m: Measures) -> Stand {
     let j = b.joints
@@ -132,12 +136,16 @@ fn Body.stand(b: Body, m: Measures) -> Stand {
     // Beyond the wrist there is a hand, and above the underarm the cut around the trunk has the arms in it.
     let long: [f32; 2] = [j.arms[0][0].distance(j.arms[0][2]), j.arms[1][0].distance(j.arms[1][2])]
     let up: [math.Vec3; 2] = [j.arms[0][0].sub(j.arms[0][2]).normalize_or_zero(), j.arms[1][0].sub(j.arms[1][2]).normalize_or_zero()]
+    let legs: [Tube; 2] = [b.tube(.Leg { side: 0 }, floor, math.Vec3.Y, SECTION, crotch - low - 0.01, crotch), b.tube(.Leg { side: 1 }, floor, math.Vec3.Y, SECTION, crotch - low - 0.01, crotch)]
+    // Where the leg is thinnest, between the foot and the calf.
+    let thin: (f32, f32) = (std.f32.MAX, 0.0)
+    for i in 0..legs[0].rings.len() / 3 { let long = around(legs[0].rings[i]); if long < thin.0 { thin = (long, legs[0].low + i.to_f32() * SECTION) } }
     Stand {
         trunk: b.tube(.Trunk, floor, math.Vec3.Y, SECTION, underarm - low, crotch)
-        legs: [b.tube(.Leg { side: 0 }, floor, math.Vec3.Y, SECTION, crotch - low - 0.01, crotch), b.tube(.Leg { side: 1 }, floor, math.Vec3.Y, SECTION, crotch - low - 0.01, crotch)]
+        legs
         arms: [b.tube(.Arm { side: 0 }, j.arms[0][0], up[0], -long[0] - 0.03, -0.05, crotch), b.tube(.Arm { side: 1 }, j.arms[1][0], up[1], -long[1] - 0.03, -0.05, crotch)]
         neck: b.tube(.Neck, floor, math.Vec3.Y, top + 0.015, j.head.y - low, crotch)
-        crotch: crotch - low, underarm: underarm - low, top, low
+        crotch: crotch - low, underarm: underarm - low, top, low, ankles: thin.1 + SECTION
     }
 }
 
@@ -145,6 +153,7 @@ fn Body.stand(b: Body, m: Measures) -> Stand {
 fn Stand.place(s: Stand, limb: Limb, high: f32, turn: f32, long: f32, gap: f32) -> (math.Vec3, math.Vec3) {
     if limb == Limb.LeftArm || limb == Limb.RightArm { return s.arms[if limb == Limb.LeftArm { 0 } else { 1 }].place(high, turn, long, gap) }
     if limb == Limb.Head { return s.neck.place(high, turn, long, gap) }
+    let high = if high < s.ankles { s.ankles - (s.ankles - high) * SQUEEZED } else { high }
     let body = s.trunk.place(high, turn, long, gap)
     if limb != Limb.Trunk && high < s.crotch + 0.06 {
         let left = limb == Limb.LeftLeg
@@ -247,13 +256,32 @@ priv fn rods(sheet: ichor.cloth.Sheet) -> Vec<Rod> {
 priv struct Cover { point: u32, on: [u32; 3], shares: math.Vec3, high: f32 }
 
 /// How a garment lies on a body after it was drawn together.
-struct Drawn {
-    points: Vec<math.Vec3>
+@derive(Copy) pub struct Drawn {
     /// How far the sides of the triangles are beyond their length, as shares: on average, and what 99 of 100 are below.
-    strain: f32
-    most: f32
+    pub strain: f32
+    pub most: f32
     /// How deep the deepest point is in the skin, in meters.
-    deep: f32
+    pub deep: f32
+}
+
+/// How the sides of a sheet lie with its points here. `field` is that of the skin.
+priv fn lying(sides: [Rod], points: [math.Vec3], field: Field) -> Drawn {
+    let strains = [points[r.a.to_u64()].distance(points[r.b.to_u64()]) / r.long - 1.0 for r in sides]
+    strains.sort_by { a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }
+    let mean = strains.fold(0.0f32) { s, x => s + std.f32.max(x, 0.0) } / strains.len().to_f32()
+    let deep: f32 = 0.0
+    for p in points { deep = std.f32.max(deep, -field.look(p).0) }
+    Drawn { strain: mean, most: strains[strains.len() * 99 / 100], deep }
+}
+
+/// Lays the clothes of a drape where they fell to: `points` are those of each sheet now.
+pub fn Drape.fell(mut d: Drape, solid: ichor.scene.RigSolid, move points: Vec<Vec<math.Vec3>>) {
+    let field = Field.of(solid.posed(d.bones, math.Transform.IDENTITY), solid.triangles)
+    for i in 0..d.sheets.len() {
+        let all = rods(d.sheets[i])
+        d.lies[i] = lying(all[0..all.len() - d.sheets[i].folds.len()], points[i], field)
+        d.sheets[i].points = points[i].clone()
+    }
 }
 
 /// Steps in which the garment is drawn together, the first of them without weight, and how far everything falls in one of the others, in
@@ -269,7 +297,7 @@ priv const TUCKED: f32 = 0.006
 /// Draws a sheet together from where its points are, outside of the skin. What is below the height `rim` is tucked in there, so it is laid
 /// against the body of `s`, and gives way when it has more cloth than there is room. What is `held` stays as high as it is, and
 /// each point as far from the skin as `off_skin` says.
-fn draw_on(sheet: ichor.cloth.Sheet, move points: Vec<math.Vec3>, covers: [Cover], held: [u32], off_skin: [f32], field: Field, s: Stand, rim: f32) -> Drawn {
+fn draw_on(sheet: ichor.cloth.Sheet, move points: Vec<math.Vec3>, covers: [Cover], held: [u32], off_skin: [f32], field: Field, s: Stand, rim: f32) -> (Vec<math.Vec3>, Drawn) {
     let rods = rods(sheet)
     let sides = rods.len() - sheet.folds.len()
     let before = points.clone()
@@ -277,6 +305,8 @@ fn draw_on(sheet: ichor.cloth.Sheet, move points: Vec<math.Vec3>, covers: [Cover
     let closed: Vec<(ichor.cloth.Spot, ichor.cloth.Spot, f32)> = []
     for f in sheet.fastenings { if f.other is .None { for k in 0..(f.pairs.len().to_f32() * f.closed + 0.5).to_u64() { closed.push((f.pairs[k].0, f.pairs[k].1, f.gap)) } } }
     let levels = [(i.to_u64(), points[i.to_u64()].y) for i in held]
+    // What was put on squeezed grows to its size during the steps without weight.
+    let first = [std.f32.min(points[r.a.to_u64()].distance(points[r.b.to_u64()]) / r.long, 1.0) for r in rods]
     for step in 0..STEPS_ON {
         let fall: f32 = if step < LIGHT { 0.0 } else { FALL }
         for i in 0..points.len() {
@@ -298,8 +328,10 @@ fn draw_on(sheet: ichor.cloth.Sheet, move points: Vec<math.Vec3>, covers: [Cover
                 for (k, share) in [(a, x), (b, y), (c, z)] { points[k] = points[k].add(out.scale(much * share * 1.5)) }
             }
         }
+        let grown = std.f32.min(step.to_f32() / (LIGHT.to_f32() * 0.75), 1.0)
         for _ in 0..PULLS {
-            for r in rods {
+            for i in 0..rods.len() {
+                let r = Rod { long: rods[i].long * (first[i] + (1.0 - first[i]) * grown), ..rods[i] }
                 let (a, b) = (points[r.a.to_u64()], points[r.b.to_u64()])
                 let way = b.sub(a)
                 let long = way.length()
@@ -342,12 +374,8 @@ fn draw_on(sheet: ichor.cloth.Sheet, move points: Vec<math.Vec3>, covers: [Cover
             }
         }
     }
-    let strains = [points[r.a.to_u64()].distance(points[r.b.to_u64()]) / r.long - 1.0 for r in rods[0..sides]]
-    strains.sort_by { a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }
-    let deep = points.fold(0.0f32) { s, p => std.f32.max(s, -field.look(p).0) }
-    let mean = strains.fold(0.0f32) { s, x => s + std.f32.max(x, 0.0) } / strains.len().to_f32()
-    let most = strains[strains.len() * 99 / 100]
-    Drawn { points: move points, strain: mean, most, deep }
+    let lies = lying(rods[0..sides], points, field)
+    (move points, lies)
 }
 
 priv fn spot_at(sheet: ichor.cloth.Sheet, points: [math.Vec3], s: ichor.cloth.Spot) -> math.Vec3 {
