@@ -87,8 +87,10 @@ priv const CACHED: u32 = 8
     sent: u32 = 0
     trouble: i32 = 0
     timer: u64 = 0
-    /// Descriptor set 2 stays bound between dispatches of a pass.
-    frame: u64 = 0, frame_at: u64 = 0
+    /// Compute bindings survive pass boundaries within a command buffer.
+    /// A zero frame invalidates all three.
+    frame: u64 = 0, frame_at: u64 = 0, pipeline: u64 = 0
+    push: PushData = PushData { a: 0, b: 0, c: 0, d: 0, width: 0, height: 0 }
     /// How many timers this order sets, from the first one on.
     timed: u64 = 0
     /// When it ran, in seconds.
@@ -395,8 +397,14 @@ fn State.barrier(s: State, mut d: Desk, commands: u64) needs { Call, std.Unsafe 
     let _ = Call.c10(s.calls.barrier, commands, STAGE_ALL, STAGE_ALL, 0, 1, memory, 0, 0, 0, 0)
 }
 
-/// Gives commands the tables of textures and samplers.
-fn State.bind_tables(s: State, commands: u64) needs { Call } { let _ = Call.c8(s.calls.bind_sets, commands, COMPUTE, s.layout, 0, 2, s.sets, 0, 0) }
+/// At the start of a command buffer and after a third-party pass,
+/// restore the tables and make the next dispatch set all its bindings.
+fn State.bind_tables(s: State, at: u64) needs { Call, std.Unsafe } {
+    let o: Order = load(at)
+    let _ = Call.c8(s.calls.bind_sets, o.commands, COMPUTE, s.layout, 0, 2, s.sets, 0, 0)
+    o.frame = 0
+    store(at, o)
+}
 
 fn State.start(s: State, mut d: Desk, at: u64) needs { Call, std.Unsafe } {
     let o: Order = load(at)
@@ -405,11 +413,11 @@ fn State.start(s: State, mut d: Desk, at: u64) needs { Call, std.Unsafe } {
     let _ = Call.c2(s.calls.begin, o.commands, d.put(BeginInfo {}))
     let _ = Call.c4(s.calls.reset_queries, o.commands, o.queries, 0, QUERIES.to_u64())
     let _ = Call.c4(s.calls.stamp, o.commands, STAGE_TOP, o.queries, QUERY_START)
-    s.bind_tables(o.commands)
     o.taken = 1
     o.timed = 0
     o.trouble = 0
     store(at, o)
+    s.bind_tables(at)
 }
 
 /// Writes the time at which a step begins or ends.
