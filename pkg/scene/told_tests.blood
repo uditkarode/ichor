@@ -1,0 +1,144 @@
+/// Tries what nodes and materials can say about themselves, and what of it is refused.
+namespace ichor.scene
+
+/// A file whose nodes all have the square of `write_square` as mesh 0, which is made of the first of these materials.
+priv fn told_scene(nodes: str, materials: str) -> Scene needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, BadFile } {
+    write_square(("\"materials\":[{\"normalTexture\":{\"index\":0}}]", "\"materials\":[$materials]"))?
+    let count = nodes.split("\"name\"").len() - 1
+    let text = std.sys.Fs.read_text("a.gltf")?.replace("\"nodes\":[{\"mesh\":0}],\"scenes\":[{\"nodes\":[0]}]", "\"nodes\":[$nodes],\"scenes\":[{\"nodes\":[${std.text.join(["$i" for i in 0..count], ",")}],\"extras\":{\"start\":[1,0,2],\"props\":\"props.txt\"}}]")
+    std.sys.Fs.write("a.gltf", std.bytes.of_str(text))?
+    load_model("a.gltf")?
+}
+priv const WOODEN: str = "{\"name\":\"m\",\"extras\":{\"is\":\"plain\",\"like\":\"wood\"}}"
+
+/// Why a file is refused, or nothing.
+priv fn refused(nodes: str, materials: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    try {
+        let _ = told_scene(nodes, materials)?
+        ""
+    } catch { BadFile { why, .. } => why, _ => ? }
+}
+
+test "what a file does not say does not happen" { provide { std.sys.MemFs } {
+    let s = told_scene("{\"name\":\"lamp_chair_tree\",\"mesh\":0}", "{\"name\":\"leaves_curtain_road\"}")?
+    assert s.winds.len() == 0 && s.seats.len() == 0 && s.held.len() == 0 && s.instances[0].wind == 0
+    let o = s.objects[0]
+    assert !o.loose && !o.table && o.kg == 0.0 && o.alive is .None && o.wheel is .None
+    assert s.solidity(s.instances[0]) == .Yes && !s.materials[0].glows()
+    let w = s.find_windy()
+    assert w.swingers.len() == 0 && w.blown.len() == 0
+} }
+
+test "a node says how the wind turns what is below it, in its own space" { provide { std.sys.MemFs } {
+    let s = told_scene("{\"name\":\"tree\",\"mesh\":0,\"translation\":[1,0,3],\"scale\":[2,2,2],\"extras\":{\"wind\":{\"moves\":\"leans\",\"root\":[0,1,0],\"reach\":1.5,\"stiff\":0.25}}},{\"name\":\"string\",\"mesh\":0,\"extras\":{\"wind\":{\"moves\":\"string\",\"root\":[0,3,0],\"axis\":[4,0,0],\"reach\":0.3}}},{\"name\":\"rock\",\"mesh\":0,\"extras\":{\"wind\":{\"moves\":\"stays\"}}}", WOODEN)?
+    assert s.winds.len() == 2
+    for i in s.instances {
+        let name = s.objects[i.object.to_u64()].name.clone()
+        if name == "rock" {
+            assert i.wind == 0
+            continue
+        }
+        let w = s.winds[i.wind.to_u64() - 1]
+        if name == "tree" { assert w.moves == .Leans && w.root == math.Vec3.new(1.0, 2.0, 3.0) && w.reach == 3.0 && w.stiff == 0.25 }
+        if name == "string" { assert w.moves == .Swings && w.axis == math.Vec3.new(4.0, 0.0, 0.0) && w.reach == 0.3 }
+    }
+    assert s.find_windy().swingers.len() == 2
+} }
+
+test "chairs, tables and people find each other by name" { provide { std.sys.MemFs } {
+    // The chair is turned to the west, and whoever sits there looks to its right, which is north.
+    let nodes = "{\"name\":\"table 1\",\"mesh\":0,\"extras\":{\"table\":true}},{\"name\":\"table 2\",\"mesh\":0,\"extras\":{\"table\":true}},{\"name\":\"chair\",\"mesh\":0,\"translation\":[5,0,0],\"rotation\":[0,0.70710678,0,0.70710678],\"extras\":{\"seat\":{\"at\":[1,0,0],\"heading\":90,\"height\":0.45,\"table\":\"table 2\"}}},{\"name\":\"someone\",\"translation\":[5,0,0],\"extras\":{\"person\":\"anna\",\"sits\":0.45,\"chair\":\"chair\"}}"
+    let s = told_scene(nodes, WOODEN)?
+    assert s.seats.len() == 1 && s.people.len() == 1
+    let x = s.seats[0]
+    assert s.objects[x.object.to_u64()].name == "chair" && s.objects[(x.table ?? 99).to_u64()].name == "table 2" && s.people[0].chair == .Some(x.object)
+    assert x.at.distance(math.Vec3.new(5.0, 0.0, -1.0)) < 1.0e-4 && x.heading.abs() < 1.0e-3 && x.height == 0.45
+    assert s.people[0].seat == 0.45
+    assert refused(nodes.replace("\"table\":\"table 2\"", "\"table\":\"table 3\""), WOODEN)?.contains("Those that do are \"table 1\", \"table 2\"")
+    assert refused(nodes.replace("table 1", "table 2"), WOODEN)?.contains("2 nodes of that name")
+    assert refused(nodes.replace("\"chair\":\"chair\"", "\"chair\":\"stool\""), WOODEN)?.contains("someone sits on the chair \"stool\"")
+} }
+
+test "a node says what it weighs, who it is, and whether it is solid, and the scene where one can stand" { provide { std.sys.MemFs } {
+    let s = told_scene("{\"name\":\"box\",\"mesh\":0,\"extras\":{\"loose\":true,\"kg\":4.5,\"solid\":\"walk\"}},{\"name\":\"wheel\",\"mesh\":0,\"extras\":{\"wheel\":2}},{\"name\":\"anna\",\"mesh\":0,\"extras\":{\"alive\":{\"hips\":[0,0.9,0],\"neck\":[0,1.5,0]}}}", WOODEN)?
+    assert s.start == .Some(math.Vec3.new(1.0, 0.0, 2.0)) && s.props == "props.txt"
+    for i in s.instances {
+        let o = s.objects[i.object.to_u64()]
+        assert (o.name == "box") == o.loose && (s.solidity(i) == .Walk) == o.loose
+        if o.loose { assert o.kg == 4.5 }
+        assert (o.wheel == .Some(2)) == (o.name == "wheel")
+        if o.name == "anna" {
+            let .Some(b) = o.alive else { assert false; return }
+            assert b.hips.y == 0.9 && b.neck.y == 1.5
+        } else { assert o.alive is .None }
+    }
+} }
+
+test "a curtain with a lamp behind it glows, and the same one elsewhere stays dark" { provide { std.sys.MemFs } {
+    let cloth = "{\"name\":\"cloth\",\"extras\":{\"is\":\"curtain\",\"like\":\"fabric\"}}"
+    let s = told_scene("{\"name\":\"a\",\"mesh\":0},{\"name\":\"b\",\"mesh\":0,\"extras\":{\"lit\":\"dim\"}},{\"name\":\"c\",\"mesh\":0,\"extras\":{\"lit\":\"bright\"}}", cloth)?
+    let light: Map<str, f32> = Map.new()
+    for i in s.instances {
+        let m = s.materials[s.meshes[i.mesh.to_u64()].material.to_u64()]
+        light.insert(s.objects[i.object.to_u64()].name.clone(), m.emissive.x)
+        assert m.flags & MATERIAL_CURTAIN != 0
+    }
+    assert (light.lookup("a") ?? 1.0) == 0.0 && (light.lookup("b") ?? 0.0) > 0.0 && (light.lookup("c") ?? 0.0) > 2.0 * (light.lookup("b") ?? 9.0)
+    assert refused("{\"name\":\"b\",\"mesh\":0,\"extras\":{\"lit\":\"dim\"}}", WOODEN)?.contains("is: curtain")
+} }
+
+test "leaves and hems come with what holds them" { provide { std.sys.MemFs } {
+    // The normals of the square, (0, 1, 0), stand for the points that hold it.
+    write_square(("\"TEXCOORD_0\":2", "\"TEXCOORD_0\":2,\"_PIVOT\":1,\"_ALONG\":1"))?
+    let text = std.sys.Fs.read_text("a.gltf")?
+    let s = load_model("a.gltf")?
+    assert s.held.len() == 1 && s.meshes[0].held == 1 && s.held[0].pivots.len() == 4 && s.held[0].pivots.all(|p| p == math.Vec3.Y) && s.held[0].along.len() == 4
+    std.sys.Fs.write("a.gltf", std.bytes.of_str(text.replace("\"_PIVOT\":1,", "")))?
+    assert (try load_model("a.gltf")).ok() is .None
+    std.sys.Fs.write("a.gltf", std.bytes.of_str(text.replace("\"_PIVOT\":1", "\"_PIVOT\":3")))?
+    assert (try load_model("a.gltf")).ok() is .None
+} }
+
+test "words and values that nobody can follow are refused with those that there are" { provide { std.sys.MemFs } {
+    for (extras, says) in [
+        ("\"wind\":{\"moves\":\"sways\",\"root\":[0,0,0],\"reach\":1}", "\"leans\", \"hangs\", \"string\", \"stays\"")
+        ("\"wind\":{\"moves\":\"leans\",\"reach\":1}", "needs a root")
+        ("\"wind\":{\"moves\":\"hangs\",\"root\":[0,0,0]}", "how long it hangs down")
+        ("\"wind\":{\"moves\":\"leans\",\"root\":[0,0,0],\"reach\":1,\"stiff\":2}", "from 0 to 1")
+        ("\"wind\":{\"moves\":\"string\",\"root\":[0,0,0],\"reach\":1}", "needs an axis")
+        ("\"wind\":{\"moves\":\"leans\",\"root\":[0,0,0],\"reach\":1,\"axis\":[1,0,0]}", "only a string has")
+        ("\"alive\":{\"hips\":[0,1,0]}", "hips and neck")
+        ("\"seat\":{\"at\":[0,0,0]}", "height above 0")
+        ("\"solid\":\"maybe\"", "\"yes\", \"no\", \"walk\"")
+        ("\"lit\":\"very\"", "\"dim\", \"some\", \"bright\"")
+        ("\"loose\":true", "needs its weight as kg")
+        ("\"loose\":true,\"kg\":3,\"made_of\":\"glass\"", "They say \"wood\"")
+        ("\"kg\":-1", "above 0")
+    ] {
+        let why = refused("{\"name\":\"thing\",\"mesh\":0,\"extras\":{$extras}}", WOODEN)?
+        assert why.contains("node \"thing\"") && why.contains(says)
+    }
+    assert refused("{\"name\":\"a\",\"mesh\":0}", "{\"name\":\"m\",\"extras\":{\"solid\":\"soft\"}}")?.contains("material \"m\"")
+    for gray in ["\"is\":\"wall\",\"gray\":0.5", "\"is\":\"road\",\"gray\":1.5"] { assert refused("{\"name\":\"a\",\"mesh\":0}", "{\"name\":\"m\",\"extras\":{$gray}}")?.contains("from 0 to 1 for what says is: road") }
+    assert told_scene("{\"name\":\"a\",\"mesh\":0}", "{\"name\":\"m\",\"extras\":{\"is\":\"road\",\"gray\":0.25}}")?.materials[0].dye.keeps == 0.75
+} }
+
+test "a car needs a part of its own for each of its wheels" {
+    let hub = Hub { at: math.Vec3.ZERO, radius: 0.3 }
+    let m = Model { name: "car", size: math.Vec3.ONE, middle: math.Vec3.ZERO, material: 0, pieces: [], wheels: [.None, .Some(0), .Some(1)] }
+    m.need_wheels([hub, hub])?
+    // Each is refused by its own number, also where a wheel has two parts.
+    let why: fn(Model, Vec<Hub>) -> str = { m, hubs => try { m.need_wheels(hubs)?; "" } catch { BadFile { why, .. } => why } }
+    assert why(m, [hub, hub, hub]).contains("nothing in it says wheel: 2") && why(Model { wheels: [.Some(0), .Some(1), .Some(1)], ..m }, [hub]).contains("something in it says wheel: 1,")
+}
+
+test "people walk around leaves and curtains, and nothing meets what is painted on" { provide { std.sys.MemFs } {
+    for (material, is) in [
+        ("\"extras\":{\"is\":\"leaves\"}", Solidity.Walk), ("\"extras\":{\"is\":\"twigs\"}", .Walk), ("\"extras\":{\"is\":\"curtain\"}", .Walk), ("\"extras\":{\"is\":\"awning\"}", .Walk)
+        ("\"alphaMode\":\"BLEND\",\"extras\":{\"is\":\"decal\"}", .No), ("\"alphaMode\":\"BLEND\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[1,1,1,0.5]}", .Yes)
+        ("\"extras\":{\"is\":\"trunk\"}", .Yes), ("\"extras\":{\"is\":\"leaves\",\"solid\":\"yes\"}", .Yes), ("\"extras\":{\"is\":\"wall\",\"solid\":\"no\"}", .No)
+    ] {
+        let s = told_scene("{\"name\":\"a\",\"mesh\":0}", "{\"name\":\"m\",$material}")?
+        assert s.solidity(s.instances[0]) == is
+    }
+} }

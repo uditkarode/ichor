@@ -18,7 +18,7 @@ const FILES: [(str, str); 8] = [
 priv fn plays(what: str) -> str { "import { test } from \"ichor\"\nexport default test({ place: \"yard\", play({ bot, world, player, expect }) {\nvoid player\n$what\n} })\n" }
 
 /// What `try` says about the game with one more file, or another one in the place of one that it has.
-priv fn tried_with(path: str, text: str) -> str needs { ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+priv fn tried_with(path: str, text: str) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
     let all: Vec<(str, str)> = [(f.0.clone(), if f.0 == path { text.clone() } else { f.1.clone() }) for f in FILES]
     if !all.any(|f| f.0 == path) { all.push((path.clone(), text.clone())) }
     let folders = write_game(all)?
@@ -28,28 +28,28 @@ priv fn tried_with(path: str, text: str) -> str needs { ichor.script.Js, ichor.s
 }
 
 test "a saved game goes on as before, with all that was in motion" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let answer = tried_with("tests/it.ts", plays("    world.thing(\"ball\").after(0.5, \"jump\")\n    world.thing(\"ann\").goTo([4, 0, 3])\n    world.thing(\"gate\").open = true\n    const what = () => JSON.stringify([world.time, player.at, world.thing(\"ball\").at, world.thing(\"other\").at, world.thing(\"ann\").at, world.thing(\"ann\").task, world.thing(\"ball\").hits, world.random(), world.state.heard])\n    bot.press(\"w\", 0.8)\n    world.save(\"now\")\n    bot.press(\"w\", 0.05)\n    const begun = world.time\n    const run = () => { const all: string[] = []; for (let i = 0; i < 90; i++) { bot.wait(1 / 60); all.push(what()) } return all }\n    const first = run()\n    world.load(\"now\")\n    bot.press(\"w\", 0.05)\n    expect(world.time === begun, `the time is $${world.time} again, and it was $${begun}`)\n    const second = run()\n    const odd = first.findIndex((x, i) => x !== second[i])\n    expect(odd < 0, `it goes on as before: $${first[odd]} and $${second[odd]}`)\n    expect(world.saves.map(s => s.slot).join() === \"checkpoint,now\", `there are saves: $${JSON.stringify(world.saves)}`)\n    expect(world.saves[1]!.place === \"yard\" && world.saves[1]!.broken === null, \"a save tells its place\")\n"))?
         assert answer.contains("\"ok\":true,\"passed\":1")
     }
 }
 
 test "the pause screen saves, loads, changes settings and begins anew" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let answer = tried_with("tests/it.ts", plays("    bot.wait(0.2)\n    bot.press(\"escape\")\n    const time = world.time\n    bot.wait(0.5)\n    expect(world.time === time && world.menu === \"pause\", \"the world stands still\")\n    expect(bot.reads(\"Resume\"), \"the pause screen shows\")\n    bot.click(\"Settings\")\n    bot.set(\"Music\", 0.3)\n    expect(world.settings.music === 0.3, \"the slider sets the music\")\n    bot.click(\"controls\")\n    bot.set(\"Invert up and down\", true)\n    expect(world.settings.invert_look, \"the switch works\")\n    bot.click(\"Save\")\n    bot.set(\"Mouse speed\", 2)\n    bot.press(\"escape\")\n    expect(world.menu === \"settings\" && bot.reads(\"Save changes?\"), \"it asks about changes\")\n    bot.press(\"escape\")\n    expect(bot.reads(\"Mouse speed\") && world.settings.mouse_speed === 2, \"escape goes back to the settings\")\n    bot.press(\"escape\")\n    bot.click(\"Don’t save\")\n    expect(world.menu === \"pause\" && world.settings.mouse_speed === 1 && world.settings.invert_look && world.settings.music === 0.3, \"only what was saved stays\")\n    bot.click(\"Save\")\n    bot.click(\"New save\")\n    bot.wait(0.1)\n    expect(world.menu === null && world.saves[0]!.slot === \"save_1\", \"it is saved\")\n    bot.press(\"escape\")\n    bot.click(\"Load\")\n    bot.press(\"escape\")\n    bot.press(\"escape\")\n    expect(world.menu === null, \"escape goes back\")\n    bot.press(\"escape\")\n    bot.click(\"Restart\")\n    bot.wait(0.1)\n    expect(world.time < 0.2, \"it began anew\")\n"))?
         assert answer.contains("\"ok\":true,\"passed\":1")
     }
 }
 
 test "a game has controls, texts that are typed, things that are dragged, and another language" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let answer = tried_with("tests/it.ts", plays("    world.state.on = true\n    bot.wait(0.5)\n    expect(bot.reads(\"The desk\") && bot.reads(\"3 apples\"), \"the texts are there\")\n    bot.set(\"name\", \"Zoë Жук Αθηνά\")\n    expect(world.state.name === \"Zoë Жук Αθηνά\", \"a text can be typed\")\n    bot.set(\"loud\", 0.8)\n    expect(world.state.loud === 0.8, \"the slider moves\")\n    bot.set(\"size\", \"large\")\n    bot.drag(\"a\", \"b\")\n    expect(world.state.bag.b === \"apple\" && world.state.bag.a === \"\", `the apple is in b: $${JSON.stringify(world.state.bag)}`)\n    world.settings.language = \"fr\"\n    bot.wait(0.1)\n    expect(bot.reads(\"Le bureau\") && bot.reads(\"3 pommes\"), \"it is French\")\n    bot.press(\"escape\")\n    expect(bot.reads(\"Reprendre\"), \"so is the pause screen\")\n    bot.press(\"escape\")\n    bot.click(\"Close\")\n    bot.wait(0.5)\n    expect(!bot.reads(\"Le bureau\"), \"it is gone\")\n"))?
         assert answer.contains("\"ok\":true,\"passed\":1")
     }
 }
 
 test "a translation that lacks a text tells where, and one of more texts what there is" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let lacks = tried_with("texts/fr.ts", "import { translation } from \"ichor\"\nexport default translation({ title: \"Le bureau\" })\n")?
         assert lacks.contains("\"ok\":false") && lacks.contains("apples") && lacks.contains("texts/fr.ts")
         let odd = tried_with("texts/fr.ts", "import { translation } from \"ichor\"\nexport default translation({ title: \"Le bureau\", apples: n => `$$n`, pears: \"Des poires\" })\n")?
@@ -63,7 +63,7 @@ priv const PLAYS: str = "{\"seed\":1,\"person\":{\"settings\":{\"music\":0.25,\"
 /// A game that someone plays, up to the end of the call `f`.
 struct Run { game: Game, stage: Stage, motion: ichor.motion.Motion }
 
-priv fn run_in(folders: Folders) -> Run needs { ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError, ichor.motion.MotionError } {
+priv fn run_in(folders: Folders) -> Run needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError, ichor.motion.MotionError } {
     let g = Game.open(folders, LIBRARY, .None)?
     let set = g.set("yard", LIBRARY)?
     set.stage.keeps = folders.clone()
@@ -84,10 +84,10 @@ fn Run.tick(mut r: Run, count: u64, keys: str) -> str needs { ichor.script.Js, s
 priv fn Run.now(mut r: Run) -> std.json.Value needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError, std.Malformed, std.json.Bad } { std.json.Value.parse(r.ask("engine_save", "")?)? }
 
 /// Saves as someone who plays, changes the file with `change`, and loads it with the rules in `kinds`. Returns what shows then, and the state.
-priv fn loaded_after(change: fn(str) -> str, kinds: [(str, str)]) -> (str, str) needs { ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError, ichor.motion.MotionError, std.Malformed, std.json.Bad } { loaded_from([(f.0.clone(), f.1.clone()) for f in FILES], change, kinds, 0)? }
+priv fn loaded_after(change: fn(str) -> str, kinds: [(str, str)]) -> (str, str) needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError, ichor.motion.MotionError, std.Malformed, std.json.Bad } { loaded_from([(f.0.clone(), f.1.clone()) for f in FILES], change, kinds, 0)? }
 
 /// The same for a game with these files, some ticks after it was loaded.
-fn loaded_from(files: [(str, str)], change: fn(str) -> str, kinds: [(str, str)], ticks: u64) -> (str, str) needs { ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError, ichor.motion.MotionError, std.Malformed, std.json.Bad } {
+fn loaded_from(files: [(str, str)], change: fn(str) -> str, kinds: [(str, str)], ticks: u64) -> (str, str) needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError, ichor.motion.MotionError, std.Malformed, std.json.Bad } {
     let all: Vec<(str, str)> = [(f.0.clone(), f.1.clone()) for f in files]
     let folders = write_game(all)?
     defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
@@ -120,7 +120,7 @@ fn loaded_from(files: [(str, str)], change: fn(str) -> str, kinds: [(str, str)],
 }
 
 test "someone who plays finds their saved games in files, and goes on from them" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let (_, state) = loaded_after({ x => x.clone() }, [])?
         let v = std.json.Value.parse(state)?
         assert (v.get("time")?.as_f64() ?? 0.0) >= 1.0
@@ -128,7 +128,7 @@ test "someone who plays finds their saved games in files, and goes on from them"
 }
 
 test "a save of a version with other rules and things loads as far as both have the same" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let yard = "import { place, put } from \"ichor\"\nexport default place({ things: { gate: put(\"gate\", { at: [2, 0, -2] }), lid: put(\"gate\", { at: [0, 0, -4] }) }, start: { at: [0, 0, 1] } })\n"
         let gate = "import { kind } from \"ichor\"\nexport default kind({ model: \"crate\", state: { open: \"no\", locked: true } })\n"
         let (_, state) = loaded_after({ x => x.clone() }, [("places/yard.ts", yard), ("kinds/gate.ts", gate)])?
@@ -139,7 +139,7 @@ test "a save of a version with other rules and things loads as far as both have 
 }
 
 test "a save that can't be loaded says why" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let (newer, _) = loaded_after({ x => x.replace("{\"ichor\":1,", "{\"ichor\":7,") }, [])?
         assert newer.contains("A newer version of the engine wrote it")
         let (lost, _) = loaded_after({ x => x.replace("\"place\":\"yard\"", "\"place\":\"attic\"") }, [])?
@@ -152,7 +152,7 @@ test "a save that can't be loaded says why" {
 }
 
 test "settings that do not fit are the usual ones, and the others hold" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let all: Vec<(str, str)> = [(f.0.clone(), f.1.clone()) for f in FILES]
         let folders = write_game(all)?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
@@ -168,7 +168,7 @@ test "settings that do not fit are the usual ones, and the others hold" {
 }
 
 test "a graphics card without room for the upscaling gets the one before, or the automatic one" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let all: Vec<(str, str)> = [(f.0.clone(), f.1.clone()) for f in FILES]
         let folders = write_game(all)?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }

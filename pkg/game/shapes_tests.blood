@@ -4,7 +4,7 @@ namespace ichor.game
 priv const BLOCK: str = "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":1}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"},{\"bufferView\":1,\"componentType\":5121,\"count\":12,\"type\":\"SCALAR\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":48},{\"buffer\":0,\"byteOffset\":48,\"byteLength\":12}],\"buffers\":[{\"byteLength\":60,\"uri\":\"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAA/AAIBAAEDAAMCAQID\"}]}"
 
 /// `LIBRARY` with the model files of a game.
-priv fn with_files(game: str) -> str needs { ichor.scene.Fbx, std.sys.Fs } fails { std.sys.IoError } {
+priv fn with_files(game: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let j = std.json.Writer.new()
     j.begin_object()
     put_model_files(mut j, game)?
@@ -14,9 +14,10 @@ priv fn with_files(game: str) -> str needs { ichor.scene.Fbx, std.sys.Fs } fails
 }
 
 test "a place puts a model file of the game by its name, as large as the file has it" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
+        let block = BLOCK.replace("\"indices\":1}", "\"indices\":1,\"material\":0}").replace("\"accessors\"", "\"materials\":[{\"name\":\"Rock\",\"extras\":{\"like\":\"stone\"}}],\"accessors\"")
         let yard = "import { place, put } from \"ichor\"\nexport default place({\n  things: { one: put(\"Old_Block\", { at: [0, 0, -2] }), two: put(\"broken\", { at: [2, 0, -2] }) },\n  start: { at: [0, 0, 1] },\n})\n"
-        let folders = write_game([("game.ts", GAME.clone()), ("assets/pack/Models/Old Block.gltf", BLOCK.clone()), ("assets/broken.glb", "no model"), ("places/yard.ts", yard.clone())])?
+        let folders = write_game([("game.ts", GAME.clone()), ("assets/pack/Models/Old Block.gltf", block), ("assets/broken.glb", "no model"), ("places/yard.ts", yard.clone())])?
         let library = with_files(folders.game)?
         assert library.contains("\"file\":\"pack/Models/Old Block.gltf\",\"size\":[1.0,2.0,0.5],\"why\":\"\"")
         let broken = attempt(folders, library, Aim {})?
@@ -31,7 +32,7 @@ test "a place puts a model file of the game by its name, as large as the file ha
 }
 
 test "a game says what the materials of a model file are, by the names that the file has" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let block = BLOCK.replace("\"indices\":1}", "\"indices\":1,\"material\":0}").replace("\"accessors\"", "\"materials\":[{\"name\":\"Old Rock\"}],\"accessors\"")
         let model: fn(str) -> str = { name => "import { model } from \"ichor\"\nexport default model({ file: \"files/block.gltf\", materials: { \"$name\": { is: \"wall\", like: \"stone\" } } })\n" }
         let yard = "import { place, put } from \"ichor\"\nexport default place({ things: { one: put(\"pillar\", { at: [0, 0, -2] }) }, start: { at: [0, 0, 1] } })\n"
@@ -42,4 +43,85 @@ test "a game says what the materials of a model file are, by the names that the 
         assert attempt(folders, with_files(folders.game)?, Aim {})?.contains("\"ok\":true")
         std.sys.Fs.remove_tree(folders.game)?
     }
+}
+
+/// What `try` says about a yard with a pillar out of `file`, for which its script says `more`.
+priv fn pillar_says(file: str, more: str, kind: str) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+    let yard = "import { place, put } from \"ichor\"\nexport default place({ things: { one: put(\"${if kind == "" { "pillar" } else { "mill" }}\", { at: [0, 0, -2] }) }, start: { at: [0, 0, 1] } })\n"
+    let files: Vec<(str, str)> = [("game.ts", GAME), ("assets/files/block.gltf", file.clone()), ("assets/pillar.ts", "import { model } from \"ichor\"\nexport default model({ file: \"files/block.gltf\", made_of: \"stone\", $more })\n"), ("places/yard.ts", yard)]
+    if kind != "" { files.push(("kinds/mill.ts", "import { kind } from \"ichor\"\nexport default kind({ model: \"pillar\", $kind })\n")) }
+    let folders = write_game(files)?
+    let answer = attempt(folders, with_files(folders.game)?, Aim {})?
+    std.sys.Fs.remove_tree(folders.game)?
+    answer
+}
+
+test "a game states what a model file leaves open" {
+    provide { std.sys.Host, ichor.script.Js } {
+        // Light goes halfway through, which nobody can show, and the lid is not to be seen.
+        let file = BLOCK.replace("\"indices\":1}", "\"indices\":1,\"material\":0}").replace("\"accessors\"", "\"materials\":[{\"name\":\"Shade\",\"pbrMetallicRoughness\":{\"metallicFactor\":0},\"extensions\":{\"KHR_materials_transmission\":{\"transmissionFactor\":0.5}}}],\"accessors\"").replace("\"nodes\":[{\"mesh\":0}]", "\"nodes\":[{\"name\":\"block\",\"mesh\":0,\"children\":[1]},{\"name\":\"lid\",\"mesh\":0}]")
+        let open = pillar_says(file, "", "")?
+        assert open.contains("Shade") && open.contains("50 %") && open.contains("alpha: \\\"opaque\\\"")
+        let shade = "materials: { Shade: { alpha: \"opaque\", bright: 2 } }"
+        assert pillar_says(file, shade, "")?.contains("\"ok\":true")
+        assert pillar_says(file, "$shade, hidden: [\"lid\"]", "")?.contains("needs a size")
+        assert pillar_says(file, "$shade, hidden: [\"lid\"], size: [1, 2, 0.5]", "")?.contains("\"ok\":true")
+        let gone = pillar_says(file, "$shade, hidden: [\"door\"], size: [1, 2, 0.5]", "")?
+        assert gone.contains("no node") && gone.contains("block") && gone.contains("lid")
+        // Pictures are looked for in assets/.
+        let picture = pillar_says(file, "materials: { Shade: { alpha: \"opaque\", pictures: { color: \"files/shade.png\" } } }", "")?
+        assert picture.contains("assets/files/shade.png") && picture.contains("block.gltf")
+    }
+}
+
+test "a file that a place puts by its name tells how to state what it leaves open" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let file = BLOCK.replace("\"indices\":1}", "\"indices\":1,\"material\":0}").replace("\"accessors\"", "\"materials\":[{\"name\":\"Shade\",\"alphaMode\":\"SOME\"}],\"accessors\"")
+        let yard = "import { place, put } from \"ichor\"\nexport default place({ things: { one: put(\"block\", { at: [0, 0, -2] }) }, start: { at: [0, 0, 1] } })\n"
+        let folders = write_game([("game.ts", GAME), ("assets/files/block.gltf", file), ("places/yard.ts", yard)])?
+        let answer = attempt(folders, with_files(folders.game)?, Aim {})?
+        assert answer.contains("Shade") && answer.contains("ichor add model assets/files/block.gltf") && answer.contains("\"at\":\"assets/files/block.gltf\"")
+        std.sys.Fs.remove_tree(folders.game)?
+    }
+}
+
+test "a thing plays the clips that its model names" {
+    provide { std.sys.Host, ichor.script.Js } {
+        // The times and the places are numbers of its corners.
+        let file = BLOCK.replace("\"type\":\"SCALAR\"}],\"bufferViews\"", "\"type\":\"SCALAR\"},{\"bufferView\":0,\"byteOffset\":8,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\"},{\"bufferView\":0,\"byteOffset\":12,\"componentType\":5126,\"count\":2,\"type\":\"VEC3\"}],\"animations\":[{\"name\":\"turn\",\"channels\":[{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"translation\"}}],\"samplers\":[{\"input\":2,\"output\":3}]}],\"bufferViews\"")
+        let plays = "pose: () => ({ play: 1 })"
+        let none = pillar_says(file, "", plays)?
+        assert none.contains("doesn't say which clips") && none.contains("\"valid\":[\"turn\"]")
+        assert pillar_says(file, "clips: [\"turn\"]", plays)?.contains("\"ok\":true")
+        assert pillar_says(file, "clips: [\"spin\"]", plays)?.contains("no clip")
+        assert pillar_says(BLOCK, "", plays)?.contains("there are no clips in the file")
+    }
+}
+
+/// Why there is no scene out of a file that has a block of old rock, for a base that says this.
+priv fn base_says(outside: str, move said: Vec<ichor.scene.Said>) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    base_of(BLOCK.replace("\"indices\":1}", "\"indices\":1,\"material\":0}").replace("\"accessors\"", "\"materials\":[{\"name\":\"Old Rock\"}],\"accessors\""), outside, move said)?
+}
+
+priv fn base_of(file: str, outside: str, move said: Vec<ichor.scene.Said>) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("game/assets")?
+    std.sys.Fs.write("game/assets/yard.gltf", std.bytes.of_str(file))?
+    let base = Base { scene: .Some("yard.gltf"), own: true, outside: outside.clone(), said, start: [0.0, 0.0, 0.0], cuts: [], doorways: [], boxes: [], lamps: [] }
+    try { "it sounds like ${scene_of(base, Folders { engine: "engine", game: "game" })?.outside}" } catch { ichor.scene.BadFile { why, .. } => why, _ => ? }
+}
+
+test "a base says what one hears outside in its file and what each of its materials sounds like" { provide { std.sys.MemFs } {
+    let rock: fn(str) -> Vec<ichor.scene.Said> = { like => [ichor.scene.Said { name: "Old Rock", like: like.clone() }] }
+    let quiet = base_says("", rock("stone"))?
+    assert quiet.contains("needs outside") && quiet.contains("\"town\", \"country\"")
+    let mute = base_says("town", [])?
+    assert mute.contains("\"Old Rock\"") && mute.contains("needs like") && mute.contains("\"stone\", \"plaster\"")
+    assert base_says("town", rock("stone"))? == "it sounds like town"
+    assert base_says("city", rock("stone"))?.contains("\"city\"")
+    assert base_of(BLOCK, "town", [])?.contains("have no material")
+} }
+
+test "the sound and the physics know all words that a file can have for them" {
+    for word in ichor.scene.LIKES { if ichor.sound.Stuff.read(word) is .None { std.test.fail_msg("the sound doesn't know $word") } }
+    for word in ichor.scene.OUTSIDES { if ichor.sound.Setting.read(word) == .Own { std.test.fail_msg("nothing sounds like $word") } }
 }

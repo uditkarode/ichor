@@ -12,6 +12,8 @@ pub struct Growth {
     pub upto: Vec<f32> = []
     /// How far it leans in the wind: meters for each meter of its height, in a wind of one meter a second.
     pub sway: f32 = 0.0
+    /// Whether it is a tree, which is heavy and moves slowly.
+    pub tree: bool = false
     /// Meters between two of them where they only stand around the camera, or zero where all of them stand in their places.
     pub every: f32 = 0.0
     /// Which of the rules of the land it follows.
@@ -356,7 +358,7 @@ fn Scene.growths_of(mut s: Scene, r: PlantRule, rule: u64, rock: Coating) -> Vec
     }
     let ages = ages_of(r.kind).len()
     let forms: u64 = if ages > 0 { ages } else if r.kind == "flowers" && color is .None { 5 } else { FORMS }
-    [Growth { kind: r.kind.clone(), forms: [PlantForm { models: [s.grow(r.kind, f, d, looks, color, rock) for d in 0..looks.upto.len()] } for f in 0..forms], upto: looks.upto.clone(), sway: looks.sway, rule, dense: r.dense }]
+    [Growth { kind: r.kind.clone(), forms: [PlantForm { models: [s.grow(r.kind, f, d, looks, color, rock) for d in 0..looks.upto.len()] } for f in 0..forms], upto: looks.upto.clone(), sway: looks.sway, tree: trunk_of(r.kind) is .Some(_), rule, dense: r.dense }]
 }
 
 test "each kind grows, with fewer triangles in each detail" { provide { std.sys.MemFs } {

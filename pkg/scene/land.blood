@@ -648,7 +648,7 @@ test "a path over sand has no grass at its rim" {
     assert g.layer == 1 && g.cover == 1.0
 }
 
-priv fn refused(def: LandDef) -> str {
+priv fn refused_land(def: LandDef) -> str {
     try {
         let _ = Land.new(def)?
         ""
@@ -657,10 +657,10 @@ priv fn refused(def: LandDef) -> str {
 
 test "words that no land has are refused with those that there are" {
     let def = LandDef { size: 60.0, ground: "gras", rough: 0.0, seed: 1.0, beyond: "flat", shapes: [] }
-    assert refused(def).contains("its ground is \"gras\", and it can be grass, soil, rock")
-    assert refused(LandDef { ground: "sand", beyond: "city", ..def.clone() }).contains("it can be flat, hills, mountains, sea")
+    assert refused_land(def).contains("its ground is \"gras\", and it can be grass, soil, rock")
+    assert refused_land(LandDef { ground: "sand", beyond: "city", ..def.clone() }).contains("it can be flat, hills, mountains, sea")
     let shape = LandShape { name: "top", is: "tower", line: [0.0, 0.0], wide: 8.0, high: 1.0, soft: 1.0 }
-    assert refused(LandDef { ground: "sand", shapes: [shape.clone()], ..def.clone() }).contains("the shape top is \"tower\", and it can be hill, level")
-    assert refused(LandDef { ground: "sand", shapes: [LandShape { is: "cover", of: "oak", ..shape.clone() }], ..def.clone() }).contains("the ground of top is \"oak\"")
-    assert refused(LandDef { ground: "sand", shapes: [LandShape { is: "fence", of: "oak", line: [0.0, 0.0, 5.0, 0.0], ..shape }], ..def.clone() }) == ""
+    assert refused_land(LandDef { ground: "sand", shapes: [shape.clone()], ..def.clone() }).contains("the shape top is \"tower\", and it can be hill, level")
+    assert refused_land(LandDef { ground: "sand", shapes: [LandShape { is: "cover", of: "oak", ..shape.clone() }], ..def.clone() }).contains("the ground of top is \"oak\"")
+    assert refused_land(LandDef { ground: "sand", shapes: [LandShape { is: "fence", of: "oak", line: [0.0, 0.0, 5.0, 0.0], ..shape }], ..def.clone() }) == ""
 }

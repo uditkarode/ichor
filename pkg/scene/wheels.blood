@@ -1,92 +1,17 @@
-/// Finds the wheels in the model of a car, so that they can turn although the model has them in one mesh with other parts.
+/// The wheels in the model of a car, which turn by themselves. Each has a node of its own in the file, which says `wheel`.
 namespace ichor.scene
 
 /// Where a wheel is on a model: its middle, its radius, and how wide it is. Its axle goes from left to right.
 @derive(Copy) pub struct Hub { pub at: math.Vec3, pub radius: f32, pub wide: f32 = 0.3 }
 
-/// How much larger than it says a wheel can be, as a share.
-priv const LOOSELY: f32 = 1.06
-/// Corners of triangles that are nearer to each other than this are the same, in parts of a meter.
-priv const SAME: f32 = 5000.0
-
-/// The root of a tree, where each one names the one above it.
-priv fn root(mut up: Vec<u32>, i: u32) -> u32 {
-    let at = i
-    while up[at.to_u64()] != at {
-        up[at.to_u64()] = up[up[at.to_u64()].to_u64()]
-        at = up[at.to_u64()]
-    }
-    at
-}
-
-priv fn is_in(h: Hub, p: math.Vec3) -> bool {
-    let d = p.sub(h.at)
-    d.x.abs() <= h.wide * 0.5 && std.f32.hypot(d.y, d.z) <= h.radius * LOOSELY
-}
-
-/// Makes pieces of their own out of the wheels of a model: triangles that hang together, of which all are where a wheel is.
-pub fn Scene.part_wheels(mut s: Scene, mut m: Model, hubs: [Hub]) {
-    let pieces: Vec<(u32, math.Transform)> = []
-    let wheels: Vec<Option<u64>> = []
-    for p in m.pieces {
-        let mesh = s.meshes[p.0.to_u64()]
-        let count = mesh.triangles.to_u64()
-        let points = [p.1.transform_point3(s.position(mesh.first_vertex.to_u64() + v)) for v in 0..mesh.vertices.to_u64()]
-        let up: Vec<u32> = [v.to_u32() for v in 0..points.len()]
-        // Vertices at one place belong together, also when each side of the edge there has its own.
-        let there: Map<(i32, i32, i32), u32> = Map.new()
-        for v in 0..points.len() {
-            let key = ((points[v].x * SAME).to_i32(), (points[v].y * SAME).to_i32(), (points[v].z * SAME).to_i32())
-            if there.lookup(key) is .Some(first) { up[v] = first } else { there.insert(key, v.to_u32()) }
-        }
-        let corner: fn(Scene, Mesh, u64) -> u32 = { s, mesh, k => s.indices[mesh.first_index.to_u64() + k] }
-        for t in 0..count {
-            let a = root(mut up, corner(s, mesh, t * 3))
-            for k in 1..3u64 {
-                let b = root(mut up, corner(s, mesh, t * 3 + k))
-                if a != b { up[b.to_u64()] = a }
-            }
-        }
-        // For each root the wheel that all of it is in, counted from 1, 0 for one that was not looked at, and past the last for none.
-        let of: Vec<u64> = std.Vec.filled(points.len(), 0)
-        let none = hubs.len() + 1
-        for t in 0..count { for k in 0..3u64 {
-            let v = corner(s, mesh, t * 3 + k)
-            let r = root(mut up, v).to_u64()
-            let at = points[v.to_u64()]
-            if of[r] == 0 {
-                of[r] = none
-                for h in 0..hubs.len() { if is_in(hubs[h], at) { of[r] = h + 1 } }
-            } else if of[r] != none && !is_in(hubs[of[r] - 1], at) { of[r] = none }
-        } }
-        let lists: Vec<Vec<u32>> = [[] for _ in 0..none]
-        for t in 0..count {
-            let r = of[root(mut up, corner(s, mesh, t * 3)).to_u64()] - 1
-            for k in 0..3u64 { lists[r].push(corner(s, mesh, t * 3 + k)) }
-        }
-        for h in 0..none {
-            if lists[h].len() == 0 { continue }
-            wheels.push(if h < hubs.len() { .Some(h) } else { .None })
-            if lists[h].len() == count * 3 {
-                pieces.push(p)
-                continue
-            }
-            // The new mesh has the same vertices, and only some of the triangles.
-            let first = s.indices.len()
-            let (low, high) = (math.Vec3.splat(1.0e30), math.Vec3.splat(-1.0e30))
-            for v in lists[h] {
-                s.indices.push(v)
-                let at = s.position(mesh.first_vertex.to_u64() + v.to_u64())
-                low = low.min(at)
-                high = high.max(at)
-            }
-            s.meshes.push(Mesh { first_vertex: mesh.first_vertex, vertices: mesh.vertices, first_index: first.to_u32(), triangles: (lists[h].len() / 3).to_u32(), material: mesh.material, bounds: math.Aabb.new(low, high), proxy: mesh.proxy })
-            pieces.push(((s.meshes.len() - 1).to_u32(), p.1))
-        }
-    }
-    m.pieces = move pieces
-    m.wheels = move wheels
-    m.rides = .Some(s.without_wheels(m, []))
+/// Refuses a model in which nothing says that it is one of its wheels, or something says so of a wheel that it does not have. Without any
+/// hubs its wheels don't turn, and it can be in one piece.
+pub fn Model.need_wheels(m: Model, hubs: [Hub]) fails { BadFile } {
+    if hubs.len() == 0 { return }
+    let there = [w ?? 0 for w in m.wheels if w is .Some(_)]
+    let missing = [n for n in 0..hubs.len() if !there.contains(n)]
+    if missing.len() > 0 { fail BadFile { path: m.name.clone(), why: "it drives on ${hubs.len()} wheels, and nothing in it says wheel: ${std.text.join(["$n" for n in missing], ", ")}. In a model out of parts the parts of the first of drives.wheels say wheel: 0, and in a model file its node does, in its extras. With wheels_turn: false in its drives they are only drawn" } }
+    for n in there { if n >= hubs.len() { fail BadFile { path: m.name.clone(), why: "something in it says wheel: $n, and it drives on ${hubs.len()} wheels, which count from 0" } } }
 }
 
 /// Puts the pieces of one model on another one.
@@ -96,17 +21,3 @@ pub fn Model.add(mut m: Model, other: Model) {
         if m.wheels.len() > 0 { m.wheels.push(.None) }
     }
 }
-
-test "wheels in one mesh with the body become pieces of their own" { provide { std.sys.MemFs } {
-    let s = Scene.new()
-    let body = ModelPart { shape: .Box(math.Vec3.new(1.0, 0.5, 3.0), .None), at: math.Vec3.new(0.0, 0.4, 0.0), finish: Finish.read("oak") }
-    let wheel: fn(f32) -> ModelPart = { z => ModelPart { shape: .Cylinder(0.3, 0.2), at: math.Vec3.new(0.7, 0.3, z), turn: math.Vec3.new(0.0, 0.0, 90.0), finish: Finish.read("oak") } }
-    let car = s.add_model("car", math.Vec3.new(2.0, 1.0, 3.0), [body, wheel(-1.0), wheel(1.0)])?
-    let before: u32 = 0
-    for p in car.pieces { before += s.meshes[p.0.to_u64()].triangles }
-    s.part_wheels(mut car, [Hub { at: math.Vec3.new(0.6, 0.3, -1.0), radius: 0.3, wide: 0.5 }, Hub { at: math.Vec3.new(0.6, 0.3, 1.0), radius: 0.3, wide: 0.5 }])
-    let after: u32 = 0
-    for p in car.pieces { after += s.meshes[p.0.to_u64()].triangles }
-    assert before == after && car.wheels.len() == car.pieces.len()
-    assert car.wheels.any(|w| w == .Some(0)) && car.wheels.any(|w| w == .Some(1)) && car.wheels.any(|w| w is .None)
-} }

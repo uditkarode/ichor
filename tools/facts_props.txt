@@ -1,95 +1,514 @@
-# What the materials of the models of tools/props.py are, for tools/facts.py.
-beer_glass                        like=glass
-beer_low_glass                    like=glass
-car_dark_Chrome                   like=metal
-car_dark_ChromeAmber              like=metal
-car_dark_Chromes                  like=metal
-car_dark_Glass                    like=glass
-car_dark_GlassBlack               like=glass
-car_dark_GlassHeadlight           like=glass
-car_dark_GlassHeater              like=glass
-car_dark_GlassTaillight           like=glass
-car_dark_GlassTaillightAmber      like=glass
-car_dark_GlassTinted              like=glass
-car_dark_PlasticBlack             like=plastic
-car_dark_Rubber                   like=rubber
-car_red_CarPlastics               like=plastic
-car_red_CarPlasticsGlossy         like=plastic
-car_red_Chromes                   like=metal
-car_red_Glass                     like=glass
-car_red_Glass_Dark                like=glass
-car_red_glass_dotted              like=glass
-car_red_Glass_Tinted              like=glass
-car_red_GlassClear                like=glass
-car_red_LightGlass                like=glass
-car_red_LightGlassRed             like=glass
-car_red_plastics_gum              like=plastic
-crate_low_plastic_crate_03        like=plastic
-crate_orange_plastic_crate_02     like=plastic
-crate_red_plastic_crate_01        like=plastic
-folding_bike_dark_steel           like=metal
-folding_bike_plastic              like=plastic
-folding_bike_rubber               like=rubber
-folding_bike_steel                like=metal
-folding_bike_tire                 like=rubber
-fork_Steel_5                      like=metal
-heater_burner_grid                like=metal
-heater_dark_steel                 like=metal
-knife_Steel                       like=metal
-knife_Steel_6                     like=metal
-lamp_arm_bare_steel               like=metal
-lamp_arm_steel                    like=metal
-mustard_pot_Steel_1               like=metal
-mustard_pot_Steel_2               like=metal
-napkin_red_paper                  like=fabric
-napkin_used_red_paper             like=fabric
-napkin_used_white_paper           like=fabric
-napkin_white_paper                like=fabric
-pepper_mill_steel                 like=metal
-pepper_mill_wood                  is=wood like=wood
-phone_Black_Glass                 like=glass
-phone_Camera_Glass                like=glass
-phone_Glass                       like=glass
-phone_Gray_Glass                  like=glass
-pizza_plate_Steel                 like=metal
-pizza_plate_Steel_5               like=metal
-pizza_plate_Steel_6               like=metal
-place_setting_Steel               like=metal
-place_setting_Steel_5             like=metal
-place_setting_Steel_6             like=metal
-sauce_jar_label                   like=glass
-scarf_fringe                      like=fabric
-scarf_scarf                       like=fabric
-spoon_Steel_1                     like=metal
-spoon_Steel_2                     like=metal
-steak_frites_Steel                like=metal
-steak_frites_Steel_5              like=metal
-steak_frites_Steel_6              like=metal
-sunglasses_Black_gloss            like=plastic
-sunglasses_folded_Black_gloss     like=plastic
-sunglasses_folded_Glass_tinted    like=glass
-sunglasses_folded_Gold_metallic   like=metal
-sunglasses_folded_Silver_metallic like=metal
-sunglasses_folded_Transparent     like=glass
-sunglasses_Glass_tinted           like=glass
-sunglasses_Gold_metallic          like=metal
-sunglasses_Silver_metallic        like=metal
-sunglasses_Transparent            like=glass
-tray_steel                        like=metal
-tray_used_steel                   like=metal
-tumbler_glass                     like=glass
-van_white_Chrome                  like=metal
-van_white_Tires                   like=rubber
-water_bottle_glass                like=glass
-water_bottle_low_glass            like=glass
-water_bottle_low_water            like=glass
-water_bottle_low_water_wet        like=glass
-water_bottle_water                like=glass
-water_bottle_water_wet            like=glass
-wineglass_glass                   like=glass
-wineglass_red_glass               like=glass
-wineglass_red_wine                like=glass
-wineglass_red_wine_wet            like=glass
-wineglass_white_glass             like=glass
-wineglass_white_wine              like=glass
-wineglass_white_wine_wet          like=glass
+# What the materials of the models of tools/props.py are, for tools/facts.py. A model is under its name in brackets.
+
+[wineglass]
+glass is=glass like=glass
+
+[wineglass_red]
+glass    is=glass like=glass
+wine_wet is=glass like=glass
+wine     is=glass like=glass
+
+[wineglass_white]
+glass    is=glass like=glass
+wine_wet is=glass like=glass
+wine     is=glass like=glass
+
+[tumbler]
+glass     is=glass like=glass
+water_wet is=glass like=glass
+water     is=glass like=glass
+
+[water_bottle]
+glass     is=glass like=glass
+water_wet is=glass like=glass
+water     is=glass like=glass
+
+[water_bottle_low]
+glass     is=glass like=glass
+water_wet is=glass like=glass
+water     is=glass like=glass
+
+[beer]
+glass    is=glass like=glass
+beer_wet is=glass like=glass
+foam     is=plain like=glass
+
+[beer_low]
+glass    is=glass like=glass
+beer_wet is=glass like=glass
+foam     is=plain like=glass
+
+[napkin_red]
+paper is=plain like=fabric
+
+[napkin_white]
+paper is=plain like=fabric
+
+[napkin_used_red]
+paper is=plain like=fabric
+
+[napkin_used_white]
+paper is=plain like=fabric
+
+[mat]
+paper is=plain like=fabric
+
+[menu]
+card is=plain like=wood
+
+[receipt]
+paper is=plain like=fabric
+
+[plate_used]
+porcelain is=plain like=ceramic
+crumb     is=plain like=fabric
+
+[crumbs]
+crumb is=plain like=fabric
+
+[butt]
+paper is=plain like=fabric
+
+[poster_concert]
+paper is=plain like=fabric
+
+[poster_market]
+paper is=plain like=fabric
+
+[fallen_a]
+maple is=plain like=grass
+
+[fallen_b]
+maple is=plain like=grass
+
+[knife]
+Steel   is=plain like=metal
+Steel_6 is=plain like=metal
+
+[fork]
+Steel_5 is=plain like=metal
+
+[spoon]
+Steel_1 is=plain like=metal
+Steel_2 is=plain like=metal
+
+[espresso]
+coffee_mug is=plain like=ceramic
+plate      is=plain like=ceramic
+coffee     is=plain like=ceramic
+spoon      is=plain like=metal
+
+[cappuccino]
+Material     is=plain like=ceramic
+Material_005 is=plain like=ceramic
+Material_006 is=plain like=ceramic
+
+[vienna_coffee]
+model is=plain like=ceramic
+
+[pizza]
+Tarelka001_0 is=plain like=wood
+pizza        is=plain like=fabric
+
+[salad]
+main is=plain like=ceramic
+
+[burger]
+material_0 is=plain like=ceramic
+
+[quiche]
+01_Default is=plain like=ceramic
+End1       is=plain like=fabric
+
+[sandwich]
+chix2 is=plain like=fabric
+
+[steak]
+FlorenceSteak_Model_3_u1_v1 is=plain like=fabric
+Plate                       is=plain like=ceramic
+
+[oysters]
+material_0 is=plain like=ceramic
+
+[cheese_board]
+material_0 is=plain like=wood
+
+[apple_pie]
+material_0 is=plain like=ceramic
+
+[bread]
+bread_20k is=plain like=fabric
+
+[baguette]
+material_0 is=plain like=fabric
+
+[croissant]
+croissant is=plain like=fabric
+
+[phone]
+Frame            is=plain like=metal
+Frame2           is=plain like=metal
+Port             is=plain like=metal
+Antenna          is=plain like=plastic
+material         is=plain like=glass
+Bezel            is=plain like=glass
+Body             is=plain like=glass
+Wallpaper        is=plain like=glass
+Camera_Glass     is=glass like=glass
+Lens             is=plain like=glass
+Material         is=plain like=glass
+Glass            is=glass like=glass
+Camera_Frame_001 is=plain like=metal
+Gray_Glass       is=plain like=glass
+Flash            is=plain like=glass
+Camera_Frame     is=plain like=metal
+Black_Glass      is=plain like=glass
+Material_002     is=plain like=glass
+
+[sunglasses]
+Gold_metallic   is=plain like=metal
+Glass_tinted    is=glass like=glass
+Black_gloss     is=plain like=plastic
+Transparent     is=glass like=glass
+Silver_metallic is=plain like=metal
+
+[lighter]
+01_Default is=plain like=plastic
+
+[keys]
+key_001 is=plain like=metal
+key_002 is=plain like=metal
+key_003 is=plain like=metal
+ring    is=plain like=metal
+
+[salt_pepper]
+01_Default is=glass like=glass
+02_Default is=plain like=metal
+03_Default is=plain like=glass
+08_Default is=glass like=glass
+07_Default is=plain like=glass
+
+[newspaper]
+Material_013 is=plain like=fabric
+
+[cigarette_pack]
+cigarette_pack is=plain like=wood
+
+[satchel]
+bag_gastadalow_defaultMat is=plain like=fabric
+
+[handbag]
+VRayMtl3SG  is=plain like=fabric
+VRayMtl5SG  is=plain like=metal
+lambert27SG is=plain like=fabric
+
+[travel_bag]
+initialShadingGroup is=plain like=fabric
+
+[backpack]
+material_0 is=plain like=fabric
+
+[straw_hat]
+hat_2_mat is=plain like=fabric
+
+[coat_leather]
+material0 is=plain like=fabric
+
+[coat_army]
+GoB_ArmyJacket_low is=plain like=fabric
+
+[coat_denim]
+material0 is=plain like=fabric
+
+[car_red]
+alloy             is=plain like=metal
+Chromes           is=plain like=metal
+alloy_insert      is=plain like=metal
+wheelgroup        is=plain like=rubber
+CarSecondary      is=plain like=plastic
+CarPlastics       is=plain like=plastic
+CarPlasticsGlossy is=plain like=plastic
+plastics_gum      is=plain like=plastic
+material          is=plain like=metal
+Glass             is=glass like=glass
+Interior          is=plain like=fabric
+Lights            is=glass like=glass
+LightGlass        is=glass like=glass
+BlackMatte        is=plain like=plastic
+LightGlassRed     is=glass like=glass
+light_black       is=plain like=plastic
+light_rear        is=plain like=metal
+light_chev        is=plain like=plastic
+light_orange      is=plain like=plastic
+light_fog         is=plain like=plastic
+material_21       is=plain like=metal
+GlassClear        is=glass like=glass
+Glass_Tinted      is=glass like=glass
+glass_dotted      is=plain like=glass
+Glass_Dark        is=plain like=glass
+
+[car_dark]
+Paint2              is=plain like=metal
+Black               is=plain like=plastic
+LicenseWhite        is=plain like=metal
+Rubber              is=plain like=rubber
+Chrome              is=plain like=metal
+LicenseYellow       is=plain like=metal
+PlasticBlack        is=plain like=plastic
+Mirror              is=plain like=glass
+BlackGloss          is=plain like=plastic
+Exhaust             is=plain like=metal
+TaillightRedDeep    is=plain like=plastic
+TaillightAmber      is=plain like=plastic
+TaillightInside     is=plain like=plastic
+RedStripes          is=plain like=plastic
+GlassTaillight      is=glass like=glass
+GlassTaillightAmber is=glass like=glass
+Glass               is=glass like=glass
+ChromeAmber         is=plain like=metal
+FrontBumper         is=plain like=plastic
+Seat                is=plain like=fabric
+GlassTinted         is=glass like=glass
+GlassBlack          is=plain like=glass
+GlassHeadlight      is=glass like=glass
+Grill               is=plain like=plastic
+alloy               is=plain like=metal
+Chromes             is=plain like=metal
+alloy_insert        is=plain like=metal
+wheelgroup          is=plain like=rubber
+
+[van_white]
+Tires        is=plain like=rubber
+Rims         is=plain like=metal
+Rims_Gray    is=plain like=metal
+Black        is=plain like=plastic
+Zemin        is=plain like=metal
+Gray         is=plain like=plastic
+mirror       is=plain like=glass
+Stop         is=plain like=plastic
+Signal       is=plain like=plastic
+Lights       is=plain like=glass
+Chrome       is=plain like=metal
+material     is=plain like=plastic
+Material_326 is=glass like=glass
+10_Default   is=plain like=plastic
+13_Default   is=plain like=plastic
+08_Default   is=plain like=plastic
+S_Boya       is=plain like=metal
+
+[bicycle]
+lambert2 is=plain like=metal
+lambert3 is=plain like=rubber
+
+[racing_bicycle]
+BiciCorsa_A1 is=plain like=metal
+
+[moped]
+Main             is=plain like=metal
+Motor_og_dempere is=plain like=metal
+Hjul             is=plain like=rubber
+
+[scooter]
+textured_0 is=plain like=metal
+
+[hand_truck]
+hand_truck is=plain like=metal
+
+[crate_red]
+plastic_crate_01 is=plain like=plastic
+
+[crate_orange]
+plastic_crate_02 is=plain like=plastic
+
+[crate_low]
+plastic_crate_03 is=plain like=plastic
+
+[box]
+cardboard_box_01 is=plain like=wood
+
+[box_open]
+Material is=plain like=wood
+
+[bin_bag]
+trashbag is=plain like=plastic
+
+[bread_basket]
+cane      is=plain like=wood
+bread_20k is=plain like=fabric
+
+[pizza_eaten]
+Tarelka001_0 is=plain like=wood
+pizza        is=plain like=fabric
+dough        is=plain like=fabric
+crumb        is=plain like=fabric
+
+[pizza_plate]
+porcelain is=plain like=ceramic
+crumb     is=plain like=fabric
+pizza     is=plain like=fabric
+dough     is=plain like=fabric
+Steel_5   is=plain like=metal
+Steel     is=plain like=metal
+Steel_6   is=plain like=metal
+
+[steak_frites]
+porcelain                   is=plain like=ceramic
+FlorenceSteak_Model_3_u1_v1 is=plain like=fabric
+fries                       is=plain like=fabric
+Steel_5                     is=plain like=metal
+Steel                       is=plain like=metal
+Steel_6                     is=plain like=metal
+
+[place_setting]
+paper   is=plain like=fabric
+Steel_5 is=plain like=metal
+Steel   is=plain like=metal
+Steel_6 is=plain like=metal
+
+[ashtray]
+clay  is=plain like=ceramic
+ash   is=plain like=fabric
+paper is=plain like=fabric
+
+[mustard_pot]
+clay    is=plain like=ceramic
+glaze   is=plain like=ceramic
+mustard is=plain like=fabric
+Steel_1 is=plain like=metal
+Steel_2 is=plain like=metal
+
+[sauce_jar]
+cream is=plain like=glass
+label is=plain like=glass
+lid   is=plain like=metal
+top   is=plain like=metal
+
+[pepper_mill]
+wood  is=wood like=wood
+steel is=plain like=metal
+
+[bill]
+dish  is=plain like=ceramic
+paper is=plain like=fabric
+coin  is=plain like=metal
+
+[tray]
+mat   is=plain like=rubber
+steel is=plain like=metal
+
+[tray_used]
+mat          is=plain like=rubber
+steel        is=plain like=metal
+coffee_mug   is=plain like=ceramic
+plate        is=plain like=ceramic
+coffee       is=plain like=ceramic
+spoon        is=plain like=metal
+Material     is=plain like=ceramic
+Material_005 is=plain like=ceramic
+Material_006 is=plain like=ceramic
+paper        is=plain like=fabric
+dish         is=plain like=ceramic
+coin         is=plain like=metal
+
+[sunglasses_folded]
+Gold_metallic   is=plain like=metal
+Glass_tinted    is=glass like=glass
+Black_gloss     is=plain like=plastic
+Transparent     is=glass like=glass
+Silver_metallic is=plain like=metal
+
+[bag_suede]
+suede         is=plain like=fabric
+suede_binding is=plain like=fabric
+
+[bag_canvas]
+canvas         is=plain like=fabric
+canvas_binding is=plain like=fabric
+
+[cardigan]
+ribbed is=plain like=fabric
+plain  is=plain like=fabric
+
+[jacket_navy]
+nylon  is=plain like=fabric
+lining is=plain like=fabric
+tag    is=plain like=fabric
+cord   is=plain like=fabric
+
+[jacket_beige]
+twill is=plain like=fabric
+
+[coat_wool]
+wool  is=plain like=fabric
+satin is=plain like=fabric
+
+[scarf]
+scarf  is=plain like=fabric
+fringe is=plain like=fabric
+
+[sweatshirt]
+jersey is=plain like=fabric
+trim   is=plain like=fabric
+
+[heater]
+dish        is=plain like=metal
+dish_top    is=plain like=metal
+black       is=plain like=metal
+gap         is=plain like=metal
+band        is=plain like=metal
+cage        is=plain like=metal
+burner_grid is=plain like=metal
+bare        is=plain like=metal
+paint       is=plain like=metal
+dark_steel  is=plain like=metal
+silver      is=plain like=metal
+red         is=plain like=plastic
+hose        is=plain like=rubber
+
+[heater_bars]
+bare   is=plain like=metal
+gap    is=plain like=metal
+silver is=plain like=metal
+
+[lamp_arm]
+arm   is=plain like=metal
+steel is=plain like=metal
+cable is=plain like=rubber
+brass is=plain like=metal
+black is=plain like=plastic
+opal  is=plain like=glass
+
+[lamp_arm_bare]
+arm   is=plain like=metal
+steel is=plain like=metal
+cable is=plain like=rubber
+brass is=plain like=metal
+black is=plain like=plastic
+
+[sign_post]
+pole     is=plain like=metal
+cap      is=plain like=metal
+foot     is=plain like=metal
+back     is=plain like=metal
+parking  is=plain like=metal
+rim      is=plain like=metal
+hours    is=plain like=metal
+zinc     is=plain like=metal
+strap    is=plain like=metal
+stickers is=plain like=fabric
+
+[folding_bike]
+tire       is=plain like=rubber
+line       is=plain like=rubber
+alloy      is=plain like=metal
+spoke      is=plain like=metal
+glossy     is=plain like=metal
+steel      is=plain like=metal
+plastic    is=plain like=plastic
+red        is=plain like=plastic
+rubber     is=plain like=rubber
+dark_steel is=plain like=metal
+vinyl      is=plain like=fabric
+crank      is=plain like=metal
+orange     is=plain like=plastic
+housing    is=plain like=rubber

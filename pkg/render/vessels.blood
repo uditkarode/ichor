@@ -15,7 +15,7 @@ priv const VESSEL_SETTLED: u32 = 48
 priv const VESSELS_AT_ONCE: u64 = 6
 priv const SETTLED_AT_ONCE: u64 = 2
 
-/// Something of solid glass: the box around it in its own space, its mover or none, and its place while it has none. `slot`
+/// Something of solid glass that says that it is a vessel: the box around it in its own space, its mover or none, and its place while it has none. `slot`
 /// is where its light is, and `frames` for how long it has gathered.
 @derive(Copy) priv struct Vessel { box: math.Aabb, mover: Option<u64>, to_world: math.Transform, slot: Option<u64> = .None, frames: u32 = 0 }
 
@@ -26,7 +26,7 @@ priv fn find_vessels(s: ichor.scene.Scene, order: [u64], first_mover: u64, mover
     for n in 0..std.num.min(order.len(), first_mover + movers) {
         let i = s.instances[order[n]]
         let mesh = s.meshes[i.mesh.to_u64()]
-        if s.materials[mesh.material.to_u64()].flags & ichor.scene.MATERIAL_SOLID == 0 { continue }
+        if !s.objects[i.object.to_u64()].vessel || s.materials[mesh.material.to_u64()].flags & ichor.scene.MATERIAL_SOLID == 0 { continue }
         if of.lookup(i.object) is .Some(k) && out[k].to_world == i.to_world {
             out[k].box = out[k].box.expand(mesh.bounds.min).expand(mesh.bounds.max)
             continue
@@ -110,4 +110,14 @@ fn World.settle_vessels(mut w: World, eye: math.Vec3, frame: u64, fresh: bool, c
         words[at + 5] = v.frames
     }
     words
+}
+
+test "only what says that it is a vessel has a map of its light" {
+    let s = ichor.scene.Scene.new()
+    let glass = s.add_material("glass", ichor.scene.Material { flags: ichor.scene.MATERIAL_GLASS | ichor.scene.MATERIAL_SOLID })
+    let mesh = s.add_box(math.Vec3.splat(0.1), glass)
+    for name in ["bottle", "gem"] { s.instances.push(ichor.scene.Instance { mesh, object: s.add_object(name, false), to_world: math.Transform.IDENTITY }) }
+    assert find_vessels(s, [0, 1], 2, 0).len() == 0
+    s.objects[0].vessel = true
+    assert find_vessels(s, [0, 1], 2, 0).len() == 1
 }

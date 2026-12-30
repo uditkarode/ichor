@@ -13,7 +13,7 @@ priv const GROUND: str = """
     """
 
 test "the player gets into a car, drives it to a place with the keys, and gets out where there is room" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let answer = tried_field([("kinds/car.ts", CAR), ("kinds/man.ts", MAN), ("places/field.ts", GROUND), ("tests/it.ts", """
             import { test } from "ichor"
             export default test({ place: "field", within: 100, play({ bot, world, player, expect }) {
@@ -85,7 +85,7 @@ test "the player gets into a car, drives it to a place with the keys, and gets o
 }
 
 test "a car that parks closes the ground below it, and two can ride in one" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let answer = tried_field([("kinds/car.ts", CAR), ("kinds/man.ts", MAN), ("places/field.ts", GROUND), ("tests/it.ts", """
             import { test } from "ichor"
             export default test({ place: "field", within: 90, play({ bot, world, player, expect }) {

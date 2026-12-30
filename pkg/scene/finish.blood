@@ -207,7 +207,7 @@ pub fn Scene.add_finish(mut s: Scene, f: Finish, floor: bool) -> Coating needs {
     let name = "made ${k.file} $like ${color.x} ${color.y} ${color.z} $rough $metal $glow $beam ${k.grip}${if fabric != 0 { " ${FABRICS[fabric.to_u64()]}" } else { "" }}"
     for i in 0..s.material_names.len() { if s.material_names[i] == name { return Coating { material: i.to_u32(), wide: k.wide, grained } } }
 
-    let m = Material { base: color, roughness: rough, specular: math.Vec3.new(if metal { 1.0 } else { 0.0 }, 0.04, 0.0), flags: MATERIAL_METAL_ROUGH, fabric, grip: k.grip }
+    let m = Material { base: color, roughness: rough, specular: math.Vec3.new(if metal { 1.0 } else { 0.0 }, 0.04, 0.0), flags: MATERIAL_METAL_ROUGH, fabric, grip: k.grip, threads: Threads.Bolt { wide: k.wide, high: k.wide } }
     if k.clear {
         m.flags |= MATERIAL_GLASS | MATERIAL_SOLID
         m.depth = GLASS_DEPTH

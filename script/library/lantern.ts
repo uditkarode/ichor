@@ -9,6 +9,7 @@ export default model({
   made_of: "metal",
   stands: "floor",
   words: "oil lamp, storm lantern, hand lamp, camping lantern, kerosene lamp",
+  vessel: true,
   parts: [
     // The tank with its cap, and the burner.
     { lathe: [[0.066, 0], [0.071, 0.004], [0.071, 0.032], [0.06, 0.044], [0.036, 0.05], [0.036, 0.058], [0, 0.058]], round: 0.003, material: tin },

@@ -233,7 +233,10 @@ pub fn Scene.add_slabs(mut s: Scene, name: str, thin: bool, blocks: [Slab]) need
             done[i] = true
             let at = back.transform_point3(b.at)
             boxes.push((at.sub(half), at.add(half)))
-            coatings.push(s.add_finish(Finish.read(blocks[i].of), blocks[i].floor)?)
+            let c = s.add_finish(Finish.read(blocks[i].of), blocks[i].floor)?
+            // The glass that rooms are made of is that of their windows.
+            if s.materials[c.material.to_u64()].flags & MATERIAL_GLASS != 0 { s.materials[c.material.to_u64()].matter = .Pane }
+            coatings.push(c)
             grains.push(crossed(blocks[i].grain, std.f32.round(b.heading / QUARTER)))
         }
         let lists: Vec<Faces> = []
