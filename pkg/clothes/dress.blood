@@ -54,7 +54,7 @@ pub fn add(d: Drape, s: ichor.scene.Skeleton, solid: ichor.scene.RigSolid, garme
 }
 
 /// Raise this whenever the same files give another drape.
-priv const VERSION: u32 = 1
+priv const VERSION: u32 = 2
 
 /// The name of the file that has the drape of an outfit on a body. It is another one when anything about them is.
 priv fn kept_name(s: ichor.scene.Skeleton, solid: ichor.scene.RigSolid, outfit: [(Garment, bool)]) -> str {

@@ -156,8 +156,8 @@ pub struct Patch { pub what: str, pub piece: Panel, pub sewn: Vec<Sewn>, pub sew
 
 /// Two places that games close and open. What `to` is on lies over what `at` is on. A zip closes in the direction of the edge of `at`.
 /// A rivet has no `to`, and `pin` is what the head in its middle is of. A button without it is only sewn on and holds nothing together. Games open and
-/// close what has two places by its name.
-pub struct Fastening { pub name: str, pub kind: str, pub at: Hold, pub to: Option<Hold> = .None, pub size: f32, pub of: str, pub pin: str = "", pub dye: Option<math.Vec3> = .None, pub closed: bool = true }
+/// close what has two places by its name. `thread` is around the hole of a button, and that of the rows beside it when it is left out.
+pub struct Fastening { pub name: str, pub kind: str, pub at: Hold, pub to: Option<Hold> = .None, pub size: f32, pub of: str, pub pin: str = "", pub dye: Option<math.Vec3> = .None, pub thread: Option<math.Vec3> = .None, pub closed: bool = true }
 
 /// Where a garment is worn off: a spot of a piece with its width, height and turn in radians, or all along an edge.
 pub struct Mark { pub what: str, pub at: Hold, pub size: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }, pub turn: f32 = 0.0, pub amount: f32 }
@@ -766,7 +766,7 @@ priv fn Reader.details(mut r: Reader, v: std.json.Value, known: Known, places: [
     let list = r.items(v, "", "fastenings", "buttons, zips and the like")
     for i in 0..list.len() {
         let at = "fastenings[$i]"
-        if !r.object(list[i], at, ["name", "kind", "at", "to", "size", "of", "pin", "dye", "closed"]) { continue }
+        if !r.object(list[i], at, ["name", "kind", "at", "to", "size", "of", "pin", "dye", "thread", "closed"]) { continue }
         let kind = r.word(list[i], at, "kind", FASTENINGS, .None)
         let holds: Vec<Option<Hold>> = []
         for key in ["at", "to"] {
@@ -790,7 +790,7 @@ priv fn Reader.details(mut r: Reader, v: std.json.Value, known: Known, places: [
         let like = [f.kind.clone() for f in g.fastenings if f.kind == kind].len()
         let name = if list[i].get_view("name") is .Some(_) { r.text(list[i], at, "name", "a name that games open and close it by, such as fly") } else if like == 0 { kind.clone() } else { "${kind}_${like + 1}" }
         if g.fastenings.any(|f| f.name == name) { r.wrong("$at.name", "there is another one called $name", "a name of its own for each") }
-        if holds[0] is .Some(h) { r.numbers.fastenings.push(i); g.fastenings.push(Fastening { name, kind, at: h, to: holds[1], size, of, pin, dye, closed }) }
+        if holds[0] is .Some(h) { r.numbers.fastenings.push(i); g.fastenings.push(Fastening { name, kind, at: h, to: holds[1], size, of, pin, dye, thread: r.color(list[i], at, "thread"), closed }) }
     }
     let list = r.items(v, "", "wear", "places that are worn off")
     for i in 0..list.len() {

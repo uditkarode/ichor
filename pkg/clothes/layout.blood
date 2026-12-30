@@ -159,7 +159,7 @@ priv fn chords(of: Outline, piece: u32, high: f32) -> Vec<Chord> {
 }
 
 /// The place that an edge is sewn or zipped to.
-priv fn Garment.across(g: Garment, piece: u32, at: (u32, f32)) -> Option<(u32, u32, f32)> {
+fn Garment.across(g: Garment, piece: u32, at: (u32, f32)) -> Option<(u32, u32, f32)> {
     let own = Side { piece, edge: at.0 }
     for s in g.seams {
         // What lies beneath a piece is only caught in its seam, and the way goes on beyond that.
@@ -210,6 +210,8 @@ priv fn Garment.walk(g: Garment, all: [Chord], start: u64, high: f32, highs: [f3
                 }
             }
         }
+        // The two ends of a collar that nothing holds together meet in front.
+        if next is .None && p.limb() == Limb.Head && g.across(c.piece, c.to) is .None && g.across(all[start].piece, all[start].from_) is .None { next = .Some((start, all[start].left)) }
         let .Some(o) = next else { return .None }
         long += leave - entry
         more += (leave - entry) * p.stretch()

@@ -1,0 +1,68 @@
+/// Buttons and the holes that they go through.
+namespace ichor.clothes
+
+/// How thick all layers of a piece are together at a place.
+priv fn Maker.thick_at(m: Maker, piece: u32, at: math.Vec2) -> f32 {
+    let p = m.garment.piece(piece)
+    // A hem lifts the outside by half of what is folded below it.
+    thickness(p.fabric) * (if p.faced { 2.0 } else { 1.0 }) + 2.0 * m.relief.height(piece, at).layers
+}
+
+/// How high the cloth reaches below something round.
+fn Maker.highest(m: Maker, piece: u32, at: math.Vec2, radius: f32) -> f32 {
+    let top: f32 = -1.0
+    for i in 0..12 { let w = i.to_f32() * 0.5236; for x in [0.5f32, 1.0] { top = std.f32.max(top, m.height(piece, at.add(math.Vec2.new(std.f32.cos(w), std.f32.sin(w)).scale(radius * x)))) } }
+    top
+}
+
+/// A button with a ring around its raised middle. Closed it lies on the piece with the hole. Open it stands on its shank, which is as long as that piece is
+/// thick, and the inside of the cloth has the round back of what holds it.
+fn Maker.button(m: Maker, f: Fastening) -> Vec<Part> {
+    let .Spot { piece, at } = f.at else { return [] }
+    let r = f.size * 0.5
+    let out = Part { stuff: .Metal { of: f.of.clone(), dye: f.dye } }
+    let (on, place) = if f.closed { if f.to is .Some(.Spot { piece: p, at: q }) { (p, q) } else { (piece, at) } } else { (piece, at) }
+    let through = if f.to is .Some(.Spot { piece: p, at: q }) { m.thick_at(p, q) } else { 2.0 * thickness(m.garment.piece(piece).fabric) }
+    let shank = if on == piece && place == at { through + 0.0006 } else { 0.0004 }
+    let face = [(0.0f32, r * 0.20), (r * 0.30, r * 0.20), (r * 0.52, r * 0.215), (r * 0.60, r * 0.25), (r * 0.655, r * 0.29), (r * 0.70, r * 0.27), (r * 0.74, r * 0.255), (r * 0.80, r * 0.28), (r * 0.88, r * 0.31), (r * 0.95, r * 0.285), (r * 0.99, r * 0.22), (r, r * 0.15), (r * 0.97, r * 0.07), (r * 0.88, r * 0.02), (r * 0.36, 0.0), (r * 0.31, -0.0004), (r * 0.30, -shank - 0.0015)]
+    m.turned(mut out, on, place, face, m.highest(on, place, r) + shank)
+    if m.level.stitch == 0 || !look_of(f.of, .None).metal { return [out] }
+    let back = Part { stuff: .Metal { of: f.of.clone(), dye: f.dye } }
+    let b = r * 0.52
+    m.turned(mut back, piece, at, [(0.0, b * 0.10), (b * 0.18, b * 0.12), (b * 0.30, b * 0.21), (b * 0.70, b * 0.20), (b * 0.90, b * 0.13), (b, 0.0), (b * 0.98, -0.0005)], 0.0)
+    [out, back.mirrored(m.height(piece, at) - m.thick_at(piece, at))]
+}
+
+/// The same thing on the other side of the cloth, as far below `twice` as it was above the smooth cloth.
+fn Part.mirrored(p: Part, twice: f32) -> Part {
+    let out = Part { stuff: p.stuff.clone(), wraps: Vec.with_capacity(p.wraps.len()), uv: p.uv.clone(), indices: Vec.with_capacity(p.indices.len()) }
+    for w in p.wraps { out.wraps.push(ichor.cloth.Wrap { spot: w.spot, out: twice - w.out, normal: math.Vec3.new(w.normal.x, w.normal.y, -w.normal.z), tangent: math.Vec3.new(w.tangent.x, w.tangent.y, -w.tangent.z), flipped: w.flipped }) }
+    for k in 0..p.indices.len() / 3 { out.face(p.indices[k * 3], p.indices[k * 3 + 2], p.indices[k * 3 + 1]) }
+    out
+}
+
+/// A hole along the warp or the weft, whichever goes away from the nearest edge, with a dense row of stitches all around. The shank of the button stands at
+/// its end beside that edge.
+fn Maker.buttonhole(m: Maker, mut parts: Vec<Part>, piece: u32, at: math.Vec2, size: f32, thread: Option<math.Vec3>) {
+    let shape = m.relief.shapes[piece.to_u64()]
+    let (least, out) = (std.f32.MAX, math.Vec2.X)
+    for l in shape.edges { let (s, d) = l.nearest(at, 0, l.points.len() - 2); if d.abs() < least { least = d.abs(); out = at.sub(l.at(s).0).normalize_or_zero() } }
+    let color = math.Vec3.ONE
+    if thread is .Some(c) { color = c } else { for w in m.relief.rows { if w.piece == piece { color = w.thread; break } } }
+    let side = left_of(out)
+    let (long, half) = (size * 1.22, 0.0011f32)
+    // The slit is dark, since one looks into it between two cut edges.
+    let slit = part_of(mut parts, color.scale(0.06))
+    m.stitch(mut parts[slit], piece, at.sub(out.scale(0.0012)), at.add(out.scale(long - 0.0008)), half * 0.7, -half * 0.15, 0.0)
+    let k = part_of(mut parts, color)
+    // Around the slit: along one side, around its end, back, and around the eye that the button's shank stands in.
+    let ring: Vec<(math.Vec2, math.Vec2)> = []
+    let n = std.f32.ceil(long / (TACK * 0.8)).to_u64()
+    for i in 0..=n { ring.push((at.add(out.scale(long * i.to_f32() / n.to_f32() - 0.001)).add(side.scale(half * 0.3)), side)) }
+    for i in 1..6u64 { let w = std.f32.PI * (0.5 - i.to_f32() / 6.0); let way = out.scale(std.f32.cos(w)).add(side.scale(std.f32.sin(w))); ring.push((at.add(out.scale(long - 0.001)).add(way.scale(half * 0.3)), way)) }
+    for i in 0..=n { ring.push((at.add(out.scale(long * (1.0 - i.to_f32() / n.to_f32()) - 0.001)).sub(side.scale(half * 0.3)), side.neg())) }
+    for i in 0..ring.len() {
+        let (p, way) = ring[i]
+        m.stitch(mut parts[k], piece, p, p.add(way.scale(0.0021 + 0.0003 * chance(piece + 3, i.to_i64()))), TACK, 0.0001, i.to_f32() * 0.4)
+    }
+}

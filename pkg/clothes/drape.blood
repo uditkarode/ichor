@@ -114,6 +114,7 @@ pub fn Body.drape(b: Body, outfit: [(Garment, bool)], size: f32, before: Option<
             for x in own.sits { let c = one.cuts[x.edge.piece.to_u64()]; for p in c.edges[x.edge.edge.to_u64()] { held.push(c.points[p.to_u64()]) } }
             let (points, d) = draw_on(one.sheet, one.placed(own, t.layouts[i], s, field), one.covers(own, t.layouts[i]), held, one.off_skin(own), field, s, rims[i])
             t.made[i].sheet.points = move points
+            t.made[i].lay_collars(own, t.layouts[i], s, field)
             lies[i] = d
         }
         if k + 1 < layers.len() { field.wear(t.made[i].sheet); skin.wear(t.made[i].sheet, t.garments[i], t.made[i].cuts) }
