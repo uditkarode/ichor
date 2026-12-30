@@ -32,7 +32,7 @@ bus_light          is=plain    like=glass
 bus_white          is=plain    like=metal
 cable              is=plain    like=plastic
 candle_cup         is=plain    like=metal
-candle_glass       is=glass    like=glass
+candle_glass       is=plain    like=glass
 canvas             is=awning   like=fabric
 canvas_flank       is=awning   like=fabric
 canvas_hem         is=awning   like=fabric
@@ -106,7 +106,7 @@ iron               is=plain    like=metal
 kitchen            is=plain    like=glass
 lacquer            is=plain    like=metal
 lamp_head          is=plain    like=glass
-lantern_glass      is=glass    like=glass
+lantern_glass      is=plain    like=glass
 lead               is=plain    like=metal
 leaf               is=leaves   like=grass
 leaf_box           is=leaves   like=grass

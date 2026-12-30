@@ -85,7 +85,7 @@ class Facts(Case):
                 facts.parse(text, "x.txt")
 
     def test_a_list_says_what_goes_into_a_file(self):
-        said = facts.parse("a is=wood like=wood varnish=0.1 base=1,0.5,0\n[car]\nb is=glass like=glass glow=2,1,0.5\nc is=road like=stone rough=0.8 gray=0.45 relief=shadows", "x.txt")
+        said = facts.parse("a is=wood like=wood varnish=0.1 base=1,0.5,0\n[car]\nb is=plain like=glass glow=2,1,0.5\nc is=road like=stone rough=0.8 gray=0.45 relief=shadows", "x.txt")
         shiny = {"extensions": {"KHR_materials_pbrSpecularGlossiness": {"glossinessFactor": 1}}}
         g = {"materials": [{"name": "a"}, {"name": "b", "extras": {"shines": "night"}}, {"name": "c"} | shiny]}
         facts.tell_all(g, said[""] | said["car"], "f.gltf", "x.txt")
@@ -93,7 +93,7 @@ class Facts(Case):
         self.assertEqual(a["extras"], {"is": "wood", "like": "wood"})
         self.assertEqual(a["pbrMetallicRoughness"]["baseColorFactor"], [1, 0.5, 0, 1])
         self.assertEqual(a["extensions"]["KHR_materials_clearcoat"], {"clearcoatFactor": 1.0, "clearcoatRoughnessFactor": 0.1})
-        self.assertEqual((b["extras"], b["emissiveFactor"]), ({"shines": "night", "is": "glass", "like": "glass"}, [1, 0.5, 0.25]))
+        self.assertEqual((b["extras"], b["emissiveFactor"]), ({"shines": "night", "is": "plain", "like": "glass"}, [1, 0.5, 0.25]))
         self.assertEqual(b["extensions"]["KHR_materials_emissive_strength"], {"emissiveStrength": 2})
         self.assertEqual(c["extras"], {"is": "road", "like": "stone", "gray": 0.45, "relief": "shadows"})
         self.assertAlmostEqual(c["extensions"]["KHR_materials_pbrSpecularGlossiness"]["glossinessFactor"], 0.2)
@@ -110,6 +110,12 @@ class Facts(Case):
         ):
             with self.subTest(words[0]), self.refused(*words):
                 facts.tell_all({"materials": g}, said, "f.gltf", "x.txt")
+
+    def test_glass_that_one_looks_through_does_not_glow(self):
+        for light in ({"emissiveFactor": [1, 1, 1]}, {"extensions": {"KHR_materials_diffuse_transmission": {}}}):
+            with self.subTest(light), self.refused("f.gltf: globe is glass", "Say is=plain in x.txt"):
+                facts.tell_all({"materials": [{"name": "globe"} | light]}, {"globe": {"is": "glass", "like": "glass"}}, "f.gltf", "x.txt")
+        facts.tell_all({"materials": [{"name": "globe", "emissiveFactor": [0, 0, 0]}]}, {"globe": {"is": "glass", "like": "glass"}}, "f.gltf", "x.txt")
 
     def test_a_list_that_is_not_there(self):
         with self.refused("there is no list kitchen, only", "cafe", "props", "street"):

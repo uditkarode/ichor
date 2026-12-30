@@ -42,7 +42,7 @@ MATERIALS = {
     "ground": "any other floor outside: a court, a path, gravel",
     "pane": "the glass of a window or a door between a room and the open, see-through or with a picture of the room behind it",
     "door": "the leaf of a door between a room and the open, whatever it is made of",
-    "glass": "all other glass that one looks through, and what is drunk out of it",
+    "glass": "all other glass that one looks through, and what is drunk out of it. Frosted glass that glows is plain",
     "curtain": "curtains and blinds",
     "awning": "cloth that is stretched over a frame",
     "decal": "paint, dirt or a crack on another surface, which throws no shadow",
@@ -219,6 +219,9 @@ def tell(g, facts, file, source):
     for name, m in zip(names, g["materials"]):
         material(m["extras"]["is"], f"{name} of {file}")
         sound(m["extras"]["like"], f"{name} of {file}")
+        # The engine draws glass clear, and its own light and what it spreads would be lost.
+        if m["extras"]["is"] == "glass" and (any(m.get("emissiveFactor", ())) or "KHR_materials_diffuse_transmission" in m.get("extensions", {})):
+            refuse(f"{file}: {name} is glass, which one looks through, and it glows or spreads light. Say is=plain in {source}, which is right for frosted glass and the covers of lamps, or take its light away")
     if used := {k for m in g["materials"] for k in m.get("extensions", {})}:
         g["extensionsUsed"] = sorted({*g.get("extensionsUsed", []), *used})
     return sorted(set(facts) - set(names))
