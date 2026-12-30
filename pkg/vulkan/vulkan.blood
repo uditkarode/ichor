@@ -36,6 +36,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let open = load<Moving>(s.moving).brush
         if open != 0 { s.drop_brush(open) }
         s.release_objects()
+        let _ = s.discard_pages()
         if s.has.dlss { let _ = Call.c0(s.dlss.close) }
         s.life.finish(s.device)
         let _ = Call.c2(s.calls.close, s.device, 0)

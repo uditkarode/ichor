@@ -47,7 +47,13 @@ fn State.allocate(s: State, mut d: Desk, requirements: u64, wanted: [u32]) -> Op
             let has: u32 = load(s.memory_kinds + 4 + i.to_u64() * 8)
             if (bits >> i) & 1 == 0 || has & flags != flags { continue }
             let next = d.put(AllocateFlags {})
-            if Call.c4(s.calls.allocate, s.device, d.put(AllocateInfo { next, size, memory_type: i }), 0, out) == 0 { return .Some(load(out)) }
+            let info = d.put(AllocateInfo { next, size, memory_type: i })
+            let result = Call.c4(s.calls.allocate, s.device, info, 0, out)
+            if result == 0 { return .Some(load(out)) }
+            // Reclaim the empty pages on device memory or allocation pressure.
+            if (result == -2 || result == -10) && s.discard_pages() {
+                if Call.c4(s.calls.allocate, s.device, info, 0, out) == 0 { return .Some(load(out)) }
+            }
         }
     }
     .None
