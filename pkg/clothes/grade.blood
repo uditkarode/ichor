@@ -42,8 +42,9 @@ priv const STRETCHED: f32 = 1.35
 priv const MOST: f32 = 1.75
 /// Edges that are sewn together may come apart by this share of their length when both are fitted.
 priv const APART: f32 = 0.05
-/// The upper end of a sleeve is eased into the armhole, which `cap` made as long as the sleeve in all, and so much may be missing in one of its seams.
-priv const EASED: f32 = 0.12
+/// Sleeves are as long as their armholes in all, and collars as their necklines, but not each of their seams. They are eased in, and so much may be
+/// missing in one seam, as a share or in meters, whichever is more.
+priv const EASED: (f32, f32) = (0.12, 0.008)
 
 /// The heights of both bodies side by side, for the trunk and the legs or for an arm.
 priv fn tall_of(from_: Measures, to: Measures, map: u32) -> Vec<(f32, f32)> fails { Fault } {
@@ -145,7 +146,8 @@ pub fn Garment.graded(g: Garment, to: Measures) -> Garment fails { Fault } {
         if s.gathers || s.a.piece == s.b.piece { continue }
         let share: fn(Garment, Seam) -> f32 = { g, s => g.panels[s.a.piece.to_u64()].length(s.a.edge) / g.panels[s.b.piece.to_u64()].length(s.b.edge) }
         let off = share(out, s) / share(g, s)
-        let apart = if g.panels[s.a.piece.to_u64()].limb().map() != g.panels[s.b.piece.to_u64()].limb().map() { EASED } else { APART }
+        let (one, other) = (g.panels[s.a.piece.to_u64()].limb(), g.panels[s.b.piece.to_u64()].limb())
+        let apart = if one.map() != other.map() || (one == Limb.Head) != (other == Limb.Head) { std.f32.max(EASED.0, EASED.1 / out.panels[s.b.piece.to_u64()].length(s.b.edge)) } else { APART }
         if s.a.piece.to_u64() < g.panels.len() && (off > 1.0 + apart || off < 1.0 - apart) { fail Fault { at: "made_for", why: "for this body ${g.panels[s.a.piece.to_u64()].name} and ${g.panels[s.b.piece.to_u64()].name} no longer have the same length where they are sewn together: ${cm(out.panels[s.a.piece.to_u64()].length(s.a.edge))} and ${cm(out.panels[s.b.piece.to_u64()].length(s.b.edge))}", right: "pieces that are made for a body that is more like it" } }
     }
     out
@@ -180,28 +182,31 @@ priv fn Garment.holes(g: Garment, now: Garment) -> (f32, f32) {
     (a, b)
 }
 
-/// Thicker arms need larger armholes. Where the trunk's own growth does not make them as much larger as the sleeves are wider, they reach
-/// farther down.
+/// Makes armholes longer by the same share from their lower to their upper end, as `cap` does with sleeves, so that places that are sewn together stay
+/// beside each other. Thicker arms need larger armholes: where the trunk's own growth does not make them as much larger as the sleeves are wider,
+/// they reach farther down.
 priv fn deepen(g: Garment, mut out: Garment, l: Layout) {
     let (low, top) = g.armholes(l)
     if top - low < 0.05 { return }
     let much: f32 = 1.0
     for p in out.panels { if p.limb().map() > 0 { if p.grade is .Some(o) { much = std.f32.max(much, between(o.wide, 0.0, false)) } } }
-    let (before, now) = g.holes(out)
-    if now >= before * much { return }
     let trunk = [i for i in 0..g.panels.len() if g.panels[i].limb().map() == 0]
     let .Some(first) = out.panels[trunk[0]].grade else { return }
     // The fullest place of the chest is about where armholes end, so the end of the armhole takes its place.
-    let tall = [x for x in first.tall if (x.0 - low).abs() > 0.04]
+    let tall = [x for x in first.tall if x.0 < low - 0.04 || x.0 > top + 0.02]
+    tall.push((top, between(first.tall, top, true)))
     let base = between(first.tall, low, true)
     let (least, most) = (0.0f32, (base - between(first.tall, g.made_for.get("waist_height") ?? low, true)) * 0.6)
-    for _ in 0..16 {
-        let by = (least + most) * 0.5
+    let by: f32 = 0.0
+    for _ in 0..17 {
         let next = tall.clone()
         next.push((low, base - by))
         next.sort_by { a, b => if a.0 < b.0 { Ordering.Less } else { Ordering.Greater } }
         for i in trunk { if out.panels[i].grade is .Some(o) { let own = o.clone(); own.tall = next.clone(); out.panels[i].grade = .Some(own) } }
-        if g.holes(out).1 < before * much { least = by } else { most = by }
+        let (before, now) = g.holes(out)
+        if by == 0.0 && now >= before * much { return }
+        if now < before * much { least = by } else { most = by }
+        by = (least + most) * 0.5
     }
 }
 

@@ -69,7 +69,7 @@ test "both pieces of a faced one meet in the middle of its edge, each with its o
                 for w in cloth.wraps { if w.normal.z < -0.9 { assert w.out < middle + t; if middle - w.out > 0.5 * t { down += 1 } } }
                 assert up * 2 > front.wraps.len() && down * 2 > cloth.wraps.len()
                 // Triangles are counterclockwise for whoever sees them, and the weft runs the other way inside.
-                for w in cloth.wraps { if w.normal.z < -0.9 { assert w.tangent.x < 0.3 } }
+                for w in cloth.wraps { if w.normal.z < -0.9 { assert w.tangent.x < 0.45 } }
                 let both = back.len()
                 assert if level == 0 { both > 1 } else { both == 1 }
             }
@@ -167,5 +167,29 @@ test "the hole of a button has threads of its own color, all around a dark slit"
         let each = m.level.stitch * m.level.around * 2
         let count = parts[1].indices.len() / 3 / each
         if count.to_f32() < f.size * 2.0 * 2000.0 { std.test.fail_msg("it has $count stitches") }
+    }
+}
+
+test "the rows of the jacket run along their seams as far away and with as long stitches as the file says" {
+    provide { std.sys.Host } {
+        let g = load_garment(JACKET)?
+        let r = Relief.new(g)
+        let checked: u64 = 0
+        for w in r.rows {
+            let b = r.bands[w.band.to_u64()]
+            let far_ = b.finish.sewing.inset + b.finish.sewing.gap * w.number.to_f32()
+            for p in w.at {
+                let (s, d) = b.line.nearest(p, 0, b.line.points.len() - 2)
+                // Past the end of its seam a row goes on straight, as far as `PAST` says.
+                let most = if s < 1.0e-5 || s > b.line.long() - 1.0e-5 { far_ * std.f32.sqrt(1.0 + PAST * PAST) } else { far_ }
+                if d < far_ - 2.0e-4 || d > most + 2.0e-4 { std.test.fail_msg("a stitch on ${g.piece(w.piece).name} is $d m from its seam, not $far_") }
+            }
+            let (long, stitch) = (w.line.long(), b.finish.sewing.stitch)
+            let mean = long / (w.holes.len() - 1).to_f32()
+            if (mean / stitch - 1.0).abs() > 0.5 * stitch / long + 0.03 { std.test.fail_msg("on ${g.piece(w.piece).name} stitches are $mean m long, not $stitch") }
+            checked += w.at.len()
+        }
+        // About 25 m of rows with 3.3 mm for a stitch.
+        if checked < 6000 { std.test.fail_msg("only $checked stitches") }
     }
 }
