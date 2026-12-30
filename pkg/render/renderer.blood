@@ -133,8 +133,8 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 65] = [
-    "place_copies", "bend_figures", "bend_solids", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
+priv const KERNELS: [str; 66] = [
+    "place_copies", "bend_figures", "bend_solids", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights", "wave_sheets",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "watch_lamps", "build_facets", "clear_words",
     "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "cache_trace", "cache_resolve", "find_sun", "shade",
@@ -986,6 +986,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.uint("apart_tables", if s.lamplight.apart.size >= APART_BYTES { 1 } else { 0 })
     b.uint("first_mover", w.first_mover)
     b.uint("first_figure", w.first_figure)
+    b.uint("first_sheet", w.first_sheet)
     b.uint("first_bent", w.first_bent)
     b.uint("first_blown", w.first_blown)
     b.uint("first_swing", w.first_swing)
@@ -2092,7 +2093,7 @@ priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending) needs { ichor.gpu.Gp
     for v in b.vertices { ichor.gpu.Gpu.dispatch(pass, figures, r.blocks, w.block, [v.part, v.source_shift, v.first_bone, v.previous], v.count, 1) }
     for v in b.solids { ichor.gpu.Gpu.dispatch(pass, solids, r.blocks, w.block, [v.first, 0, v.pose, v.before], v.points, 1) }
     for v in b.blown {
-        let kernel = if v.body { breathe } else if v.cloth { cloth } else { leaves }
+        let kernel = match v.kind { .Body => breathe, .Hem => cloth, .Leaves => leaves, .Sheet => { continue } }
         ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [v.first, r.world.place_of(v.instance), if v.alone { 1 } else { 0 }, v.motion], v.vertices, 1)
     }
     for v in b.held { ichor.gpu.Gpu.dispatch(pass, hold, r.blocks, w.block, [v.0, 0, 0, 0], v.1, 1) }
@@ -2100,9 +2101,20 @@ priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending) needs { ichor.gpu.Gp
     if b.lights_move { ichor.gpu.Gpu.dispatch(pass, lights, r.blocks, w.block, [r.world.first_loose_light, 0, 0, 0], r.world.light_count - r.world.first_loose_light, 1) }
     ichor.gpu.Gpu.end_pass(pass, r.dev)
     r.steps.push("bend")
+    r.drape(w, b)
     if b.meshes.len() == 0 { return }
     ichor.gpu.Gpu.bend_meshes(w.cmd, r.dev, b.meshes, b.fresh, r.store.panes, r.steps.len())
     r.steps.push("bend_meshes")
+}
+
+/// Moves the vertices of the sheets that are awake. Bodies are where this frame has them by now.
+priv fn Renderer.drape(mut r: Renderer, w: Work, b: Bending) needs { ichor.gpu.Gpu } {
+    if !b.blown.any(|v| v.kind == .Sheet) { return }
+    let .Some(wave) = r.kernels.made.get_view("wave_sheets") else { return }
+    let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "sheets", r.steps.len())
+    for v in b.blown { if v.kind == .Sheet { ichor.gpu.Gpu.dispatch(pass, wave, r.blocks, w.block, [v.first, r.world.place_of(v.instance), 0, 0], v.vertices, 1) } }
+    ichor.gpu.Gpu.end_pass(pass, r.dev)
+    r.steps.push("sheets")
 }
 
 /// Draws the next frame, `seconds` after the last one. Returns the milliseconds that the graphics card worked.
@@ -2145,7 +2157,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     let w = r.start(seconds, true)?
     r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)
     r.place_copies(w)
-    if bending.vertices.len() + bending.solids.len() + bending.rested.len() + bending.blown.len() + bending.held.len() > 0 || bending.lights_move { r.bend(w, bending) }
+    if bending.vertices.len() + bending.solids.len() + bending.rested.len() + bending.blown.len() + bending.held.len() + bending.meshes.len() > 0 || bending.lights_move { r.bend(w, bending) }
     // The bounds can change without any transform changing when meshes bend.
     if r.world.scene_changed || bending.meshes.len() > 0 || r.world.copies.move_now || !r.world.copies.same {
         let fit = r.world.stayed && r.world.copies.same && r.world.scene_fits + 1 < SCENE_LASTS
@@ -3083,6 +3095,83 @@ test "the scene follows transforms, jumps and masks but rests between changes" {
         r.world.unhide(0)
         let _ = r.draw(0.016)?
         assert r.steps.contains("build_scene")
+    }
+}
+
+/// Two sheets with a floor below them.
+priv fn draped(waves: bool) -> ichor.scene.Scene {
+    let s = ichor.scene.Scene.new()
+    let gray = s.add_material("floor", ichor.scene.Material { base: math.Vec3.splat(0.4) })
+    let wool = s.add_material("wool", ichor.scene.Material { base: math.Vec3.splat(0.6) })
+    let floor = s.add_box(math.Vec3.new(4.0, 0.1, 4.0), gray)
+    let object = s.add_object("floor", false)
+    s.instances.push(ichor.scene.Instance { mesh: floor, object, to_world: math.Transform.IDENTITY })
+    if waves { for n in 0u32..2 {
+        let mesh = s.add_cloth(1.0, 1.0, 0.25, wool)
+        let cloth = s.add_object("cloth $n", false)
+        s.add_drape(mesh, cloth, n)
+    } }
+    s
+}
+
+/// What has to bend in the next frame.
+priv fn settled(mut w: World, c: Camera, still: bool) -> Bending {
+    let b = w.settle_figures(c, 1.6, 720.0)
+    w.settle_wind(mut b, c, 1.6, math.Vec3.ZERO, math.Vec3.ZERO, 0.0, still)
+    b
+}
+
+test "sheets move in every frame until they sleep, and stand still while no time passes" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        let scene = draped(true)
+        let view_ = scene.view
+        let world = World.load(dev, move scene, 64, "shaders")?
+        assert world.first_mover == 1 && world.first_swing == 1 && world.first_sheet == 1 && world.first_figure == 3
+        // Those of the floor have their normal beside their colors, and those of the sheets have none.
+        assert world.facets.size == 12 * 12 + 64 * 8
+        let c = Camera { eye: view_.eye, forward: view_.forward, fov_y: view_.fov_y }
+        let fresh: Vec<u64> = []
+        for n in 0..12 {
+            let b = settled(mut world, c, false)
+            assert b.blown.len() == 2 && b.meshes.len() == 2 && b.held.len() == 0
+            if b.fresh < 2 { fresh.push(n * 10 + b.fresh) }
+        }
+        // They take turns to be built anew.
+        assert fresh == [30u64, 41, 70, 81, 110]
+        let paused = settled(mut world, c, true)
+        assert paused.blown.len() == 0 && paused.meshes.len() == 0 && paused.held == [(0u32, 25u32), (25, 25)]
+        let later = settled(mut world, c, true)
+        assert later.blown.len() == 0 && later.held.len() == 0
+        assert settled(mut world, c, false).blown.len() == 2
+        world.sheets_awake[0] = false
+        let one = settled(mut world, c, false)
+        assert one.blown.len() == 1 && one.blown[0].sheet == 1 && one.held == [(0u32, 25u32)]
+        world.sheets_awake[1] = false
+        for _ in 0..3 { let _ = settled(mut world, c, false) }
+        let none = settled(mut world, c, false)
+        assert none.blown.len() == 0 && none.held.len() == 0 && none.meshes.len() == 0
+        assert world.leafy.all(|l| l.fitted == 0)
+    }
+}
+
+test "sheets move after everything else that bends and before rays look for them" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        for waves in [false, true] {
+            let scene = draped(waves)
+            let view_ = scene.view
+            let world = World.load(dev, move scene, 64, "shaders")?
+            let r = Renderer.new(dev, move world, view_, Settings { width: 160, height: 96, own_denoiser: true }, "shaders")?
+            let _ = r.draw(0.016)?
+            let _ = r.draw(0.016)?
+            let order: Vec<str> = [x.clone() for x in r.steps if x == "bend" || x == "sheets" || x == "bend_meshes" || x == "build_scene"]
+            if waves { assert order == ["bend", "sheets", "bend_meshes", "build_scene"] } else { assert order.len() == 0 }
+            let _ = r.draw(0.0)?
+            assert !r.steps.contains("sheets") && !r.steps.contains("bend_meshes") && r.steps.contains("bend") == waves
+        }
     }
 }
 

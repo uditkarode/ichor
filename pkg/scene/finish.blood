@@ -4,7 +4,7 @@ namespace ichor.scene
 /// Where tools/materials.py puts the pictures.
 priv const PICTURES: str = "assets/materials"
 /// The most light that anything but a lamp gives back.
-priv const WHITEST: f32 = 0.86
+const WHITEST: f32 = 0.86
 /// What the light of all lamps is multiplied by where the setting `warmth` is as it comes.
 const LAMP_TINT: math.Vec3 = math.Vec3 { x: 1.0, y: 0.745, z: 0.473 }
 
