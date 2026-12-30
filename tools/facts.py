@@ -45,6 +45,7 @@ MATERIALS = {
     "glass": "all other glass that one looks through, and what is drunk out of it",
     "curtain": "curtains and blinds",
     "awning": "cloth that is stretched over a frame",
+    "decal": "paint, dirt or a crack on another surface, which throws no shadow",
 }
 # What a node can be, in `is` of its extras. The kinds after the first two are those that script/runtime/scenery.ts takes away.
 NODES = {

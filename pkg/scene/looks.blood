@@ -37,7 +37,7 @@ priv fn is_glass(m: GMaterial) -> bool {
 /// Has light go through a material as a whole or not at all. A share of it means nothing here, so whoever knows the material has to say
 /// which of both it is.
 priv fn settle_glass(mut m: GMaterial, path: str, i: u64) fails { BadFile } {
-    let told = matter_of(m) == .Glass
+    let told = matter_of(m) == .Glass || (matter_of(m) == .Pane && is_glass(m))
     if !told && !is_glass(m) { return }
     let e = m.extensions.clone() ?? no_extensions()
     if !told {
@@ -49,6 +49,7 @@ priv fn settle_glass(mut m: GMaterial, path: str, i: u64) fails { BadFile } {
             m.extensions = .Some(e)
             return
         }
+        if matter_of(m) == .Decal { fail BadFile { path: path.clone(), why: "${called(m, i)} is a decal, and light goes through it as through glass, which can't be shown. Say is: \"glass\" for it, or alpha: \"opaque\", in the materials of the model" } }
         let share = if t.texture is .Some(_) { "as much light through as a picture says" } else if t.factor < 1.0 { "${percent(t.factor)} of the light through" } else if e.spec_gloss is .None && p.metallic > 0.0 { "light through where it is no metal" } else { "" }
         if share != "" { fail BadFile { path: path.clone(), why: "${called(m, i)} lets $share, and here all of it goes through glass and none through anything else. Say is: \"glass\" for it if one looks through it, and alpha: \"opaque\" if not, in the materials of the model" } }
     }

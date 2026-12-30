@@ -133,7 +133,8 @@ test "a car needs a part of its own for each of its wheels" {
 test "people walk around leaves and curtains, and nothing meets what is painted on" { provide { std.sys.MemFs } {
     for (material, is) in [
         ("\"extras\":{\"is\":\"leaves\"}", Solidity.Walk), ("\"extras\":{\"is\":\"twigs\"}", .Walk), ("\"extras\":{\"is\":\"curtain\"}", .Walk), ("\"extras\":{\"is\":\"awning\"}", .Walk)
-        ("\"alphaMode\":\"BLEND\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[1,1,1,0.5]}", .No), ("\"extras\":{\"is\":\"trunk\"}", .Yes), ("\"extras\":{\"is\":\"leaves\",\"solid\":\"yes\"}", .Yes), ("\"extras\":{\"is\":\"wall\",\"solid\":\"no\"}", .No)
+        ("\"alphaMode\":\"BLEND\",\"extras\":{\"is\":\"decal\"}", .No), ("\"alphaMode\":\"BLEND\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[1,1,1,0.5]}", .Yes)
+        ("\"extras\":{\"is\":\"trunk\"}", .Yes), ("\"extras\":{\"is\":\"leaves\",\"solid\":\"yes\"}", .Yes), ("\"extras\":{\"is\":\"wall\",\"solid\":\"no\"}", .No)
     ] {
         let s = told_scene("{\"name\":\"a\",\"mesh\":0}", "{\"name\":\"m\",$material}")?
         assert s.solidity(s.instances[0]) == is

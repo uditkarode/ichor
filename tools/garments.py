@@ -57,7 +57,7 @@ STEP = 0.005
 SOFT, OTHER, ROUNDS, EVEN = 4, 0.02, 3, 4
 # How far the threads of a photo reach that are taken out of it, in meters. The engine has threads of its own, which are sharper.
 # Cables and curls of wool are larger, and leather keeps its creases.
-THREADS = {"shirt": 0.0008, "twill": 0.001, "denim": 0.001, "jersey": 0.001, "rib": 0.0012, "knit": 0.0011, "fleece": 0.001, "wool": 0.001,
+THREADS = {"cotton": 0.0008, "twill": 0.001, "denim": 0.001, "jersey": 0.001, "rib": 0.0012, "knit": 0.0011, "fleece": 0.001, "wool": 0.001,
            "corduroy": 0.0012, "nylon": 0.0008, "satin": 0.0008, "linen": 0.0011}
 # Loose fibers: how many there are on a square centimeter, and between how many meters long they are.
 FIBERS = {"knit": (11, 0.0015, 0.0055), "rib": (9, 0.0012, 0.0040), "fleece": (13, 0.0015, 0.0045), "wool": (11, 0.0010, 0.0035)}
@@ -633,6 +633,8 @@ def dress(path):
             for kind in ("images", "textures"):
                 if kind in grown:
                     grown[kind] += 1
+        # The pictures of scans stretch, and the ways of the warp in this one are those of pieces that are laid flat.
+        x["look"]["extras"]["threads"] = "flat"
     put(path, json.dumps(g).encode())
     return f"{path.stem}: dressed"
 

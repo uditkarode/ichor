@@ -65,10 +65,12 @@ namespace ichor.scene
     alive: Option<GBody> = .None, seat: Option<GSeat> = .None, table: bool = false, wheel: Option<u64> = .None, loose: bool = false, kg: f64 = 0.0, made_of: str = ""
     /// What holds for all that is below it. See `told.blood`. What is `hidden` is not there.
     wind: Option<GWind> = .None, solid: str = "", lit: str = "", hidden: bool = false
+    /// A bottle, a glass or the like, through which the sun throws a pattern of light.
+    vessel: bool = false
 }
 @derive(std.Json) priv struct GSetting { name: str, value: f64 }
-/// Values that a session starts with, a point on the ground where someone can stand, and a list of props beside the file.
-@derive(std.Json) priv struct GSceneExtras { settings: Vec<GSetting> = [], start: Vec<f64> = [], props: str = "" }
+/// Values that a session starts with, a point on the ground where someone can stand, a list of props beside the file, and what one hears outside.
+@derive(std.Json) priv struct GSceneExtras { settings: Vec<GSetting> = [], start: Vec<f64> = [], props: str = "", outside: str = "" }
 @derive(std.Json) priv struct GScene { nodes: Vec<u64> = [], extras: Option<GSceneExtras> }
 priv fn picture_of(t: GTexture) -> Option<u64> {
     if t.extensions is .Some(e) {
@@ -138,9 +140,12 @@ priv fn picture_of(t: GTexture) -> Option<u64> {
 /// about the materials of people, when something shines ("night" for from dusk to dawn, and "dims" for what has less light then, "runs" for
 /// that with a pattern that moves), the index of refraction of what is around solid glass, how much dust lies on it, and what its bumps do:
 /// with "shadows" those of its normal map cast shadows on it in the sun, and with "carved" its triangles
-/// have their shape. `gray` is the share of the color that feet, wheels and weather have taken from ground. `fabric` is what it is woven or knitted of, and `fabrics` a picture that says it for each place. Without
+/// have their shape. `gray` is the share of the color that feet, wheels and weather have taken from ground. `fabric` is what it is woven or knitted of, and `fabrics` a
+/// picture that says it for each place. `stones` is a map of the single stones of a wall or of paving, which tools/stones.py makes.
+/// have their shape. `fabric` is what it is woven or knitted of, and `fabrics` a picture that says it for each place.
+/// How its threads run is `bolt`, with the meters that 1 is in the texture coordinates across and down and the degrees that the warp is turned
 /// `vertex_colors` the colors of the corners in its meshes mean something else and don't show.
-@derive(std.Json) priv struct GMaterialExtras { is: str = "", like: str = "", layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, gray: f64 = 0.0, relief: str = "", solid: str = "", fabric: str = "", fabrics: Option<GTextureRef>, vertex_colors: bool = true }
+@derive(std.Json) priv struct GMaterialExtras { is: str = "", like: str = "", layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, gray: f64 = 0.0, relief: str = "", solid: str = "", fabric: str = "", fabrics: Option<GTextureRef>, threads: str = "", bolt: Vec<f64> = [], stones: Option<GTextureRef> = .None, vertex_colors: bool = true }
 @derive(std.Json) priv struct GSkin { joints: Vec<u64>, @std.Json(rename: "inverseBindMatrices") inverse_bind: Option<u64>, extras: Option<GFit> }
 /// What `tools/add_character.py` says about how clips fit a figure. `shifts` has x, y and z for each joint.
 @derive(std.Json) priv struct GFit { size: f64 = 1.0, shifts: Vec<f64> = [], face: f64 = 1.0, woman: bool = false }
@@ -155,7 +160,7 @@ priv fn picture_of(t: GTexture) -> Option<u64> {
 @derive(std.Json) priv struct GImage { name: str = "", uri: str = "", @std.Json(rename: "bufferView") view: Option<u64> }
 @derive(std.Json) priv struct GPerspective { yfov: f64 = 0.9 }
 @derive(std.Json) priv struct GCamera { perspective: Option<GPerspective> }
-@derive(std.Json) priv struct GAsset { version: str = "2.0", generator: str = "" }
+@derive(std.Json) priv struct GAsset { version: str = "2.0" }
 @derive(std.Json) priv struct GFile {
     asset: GAsset = GAsset {}
     @std.Json(rename: "extensionsRequired") required: Vec<str> = []
@@ -232,6 +237,9 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
         out.strand_texture = use_texture(mut s, g, pictures, e.strands, false)
         out.fabric = fabric_number(e.fabric)
         out.fabric_texture = use_texture(mut s, g, pictures, e.fabrics, false)
+        out.stones = use_texture(mut s, g, pictures, e.stones, false)
+        if out.stones != NO_TEXTURE { s.textures[out.stones.to_u64()].stones = true }
+        out.threads = Threads.read(e.threads, e.bolt) ?? Threads.Unsaid
         if e.layer == "head" || e.layer == "body" { out.flags |= MATERIAL_PERSON }
     }
     let spec_gloss = false
@@ -479,6 +487,8 @@ priv fn nodes_in(a: GAnimation) -> Vec<u64> {
 /// Whether nobody is meant to see a node and what is below it.
 fn is_hidden(n: GNode) -> bool { if n.extras is .Some(e) { e.hidden } else { false } }
 
+fn is_vessel(n: GNode) -> bool { if n.extras is .Some(e) { e.vessel } else { false } }
+
 /// The nodes of a file, to ask where its meshes are while its clips play.
 struct Nodes { g: GFile }
 
@@ -620,7 +630,7 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
         let _ = s.add_material_like(m.name, made, if m.extras is .Some(e) { e.like.clone() } else { "" })
     }
     let plain = s.materials.len()
-    let _ = s.add_material("plain", Material {})
+    let _ = s.add_material("", Material {})
 
     // The meshes that each glTF mesh became, as a range.
     let ranges: Vec<(u64, u64)> = []
@@ -680,6 +690,7 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
             for x in e.settings { s.settings.push((x.name.clone(), x.value.to_f32())) }
             if e.start.len() == 3 { s.start = .Some(point(e.start)) }
             s.props = e.props.clone()
+            if e.outside != "" { s.outside = e.outside.clone() }
         }
     }
     while (try todo.pop()).ok() is .Some(next) {
@@ -711,6 +722,7 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
         } else if node.mesh is .Some(m) {
             let object = match objects.get_view(owner) { .Some(v) => v, .None => s.add_object(g.nodes[owner].name, false) }
             objects.insert(owner, object)
+            if is_vessel(node) || is_vessel(g.nodes[owner]) { s.objects[object.to_u64()].vessel = true }
             let (from_, to) = ranges[m]
             for k in from_..to {
                 let mesh = k.to_u32()
@@ -778,11 +790,13 @@ test "a material says whether its bumps cast shadows or are there as triangles" 
 
 test "a model says what its clothes are made of" {
     let s = Scene.new()
-    let g = std.json.decode<GFile>("{\"textures\":[{\"source\":0}],\"materials\":[{\"extras\":{\"fabric\":\"denim\"}},{\"extras\":{\"fabrics\":{\"index\":0}}},{}]}")?
+    let g = std.json.decode<GFile>("{\"textures\":[{\"source\":0}],\"materials\":[{\"extras\":{\"fabric\":\"denim\"}},{\"extras\":{\"fabrics\":{\"index\":0},\"threads\":\"flat\"}},{\"extras\":{\"bolt\":[0.5,0.25,90]}}]}")?
     let pictures = [TextureFile { path: "a.png", srgb: false }]
     let made = [material(mut s, g, pictures, x) for x in g.materials]
     assert [x.fabric for x in made] == [3, 0, 0]
     assert [x.fabric_texture for x in made] == [NO_TEXTURE, 0, NO_TEXTURE]
+    assert made[0].threads == Threads.Unsaid && made[1].threads == Threads.Flat
+    assert made[2].threads == Threads.Bolt { wide: 0.5, high: 0.25, turn: std.f32.PI * 0.5 }
 }
 
 test "a light says when it shines, and has the color and the strength of its file" {

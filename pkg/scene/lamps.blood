@@ -6,6 +6,7 @@ namespace ichor.scene
 priv const ROOM_LIGHT: [math.Vec3; 3] = [
     math.Vec3 { x: 0.020, y: 0.0116, z: 0.0050 }, math.Vec3 { x: 0.044, y: 0.0270, z: 0.0110 }, math.Vec3 { x: 0.100, y: 0.0690, z: 0.0360 },
 ]
+
 /// The surface of an instance in the world.
 fn Scene.area(s: Scene, i: Instance) -> f32 {
     let m = s.meshes[i.mesh.to_u64()]

@@ -1825,6 +1825,7 @@ test "glass keeps one light map per vessel but only one batch of sums" {
         let count = VESSELS_AT_ONCE + 3
         for i in 0..count {
             let object = scene.add_object("glass $i", false)
+            scene.objects[object.to_u64()].vessel = true
             scene.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
         }
         let view_ = scene.view

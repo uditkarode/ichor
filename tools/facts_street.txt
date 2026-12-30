@@ -224,9 +224,9 @@ LMBR_00001bd_Frozen_Glass                       is=plain   like=glass
 LMBR_0000003_noname                             is=plain   like=plastic
 LMBR_000000f_trims                              is=plain   like=stone
 LMBR_000000e_ornament                           is=plain   like=metal
-LMBR_000005f_Decals                             is=plain   like=plaster
-LMBR_0000060_Decal_Bottomdirt                   is=plain   like=plaster
-LMBR_0000061_Decal_Crack                        is=plain   like=plaster
+LMBR_000005f_Decals                             is=decal   like=plaster
+LMBR_0000060_Decal_Bottomdirt                   is=decal   like=plaster
+LMBR_0000061_Decal_Crack                        is=decal   like=plaster
 LMBR_0000068_focus                              is=plain   like=metal
 LMBR_0000067_focus_ornament                     is=plain   like=wood
 LMBR_0000073_Side_Letters                       is=plain   like=wood

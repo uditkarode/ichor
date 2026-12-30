@@ -33,15 +33,20 @@ namespace ichor.scene
     Curtain
     /// Cloth that is stretched out and moves in the wind.
     Awning
+    /// Paint, dirt and cracks on another surface. One sees them there, and light goes past them.
+    Decal
 }
 
-const MATTERS: [(str, Matter); 16] = [
-    ("plain", .Plain), ("leaves", .Leaves), ("trunk", .Trunk), ("twigs", .Twigs), ("wood", .Wood), ("paint", .Paint), ("wall", .Wall), ("ground", .Ground), ("road", .Road), ("sidewalk", .Sidewalk), ("curb", .Curb), ("glass", .Glass), ("pane", .Pane), ("door", .Door), ("curtain", .Curtain), ("awning", .Awning),
+const MATTERS: [(str, Matter); 17] = [
+    ("plain", .Plain), ("leaves", .Leaves), ("trunk", .Trunk), ("twigs", .Twigs), ("wood", .Wood), ("paint", .Paint), ("wall", .Wall), ("ground", .Ground), ("road", .Road), ("sidewalk", .Sidewalk), ("curb", .Curb), ("glass", .Glass), ("pane", .Pane), ("door", .Door), ("curtain", .Curtain), ("awning", .Awning), ("decal", .Decal),
 ]
 
 /// The words for when something shines, and for what its bumps do: see `GMaterialExtras`.
 const SHINES: [str; 4] = ["night", "dims", "runs", "screen"]
 const RELIEFS: [str; 2] = ["shadows", "carved"]
+/// The words for what a material sounds like, which `ichor.sound.Stuff.read` takes, and for what one hears outside.
+pub const LIKES: [str; 11] = ["stone", "plaster", "brick", "wood", "glass", "metal", "fabric", "grass", "plastic", "ceramic", "rubber"]
+pub const OUTSIDES: [str; 5] = ["town", "country", "forest", "sea", "none"]
 
 /// What a word says, and `Plain` for none. `Opened.hear` refuses all others.
 fn Matter.read(word: str) -> Matter {

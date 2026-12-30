@@ -1,7 +1,25 @@
 {
  "meters": 100,
  "facts": "street",
- "scene": {"start": [-22.1, 0.23, 10.5], "props": "../street.txt"},
+ "scene": {"outside": "town", "start": [-22.1, 0.23, 10.5], "props": "../street.txt"},
+ "materials": {
+  "LMBR_000000a_Concrete": {"stones": "brick_large_01"},
+  "LMBR_000003a_Brick_Large_blend_01": {"stones": "brick_large_01"},
+  "LMBR_0000023_brick_large_white_01": {"stones": "brick_large_02"},
+  "LMBR_0000024_brick_large_beige_01": {"stones": "brick_large_03"},
+  "LMBR_000003b_Brick_Large_blend_02": {"stones": "brick_large_03"},
+  "LMBR_0000028_brick_small_red_02": {"stones": "brick_small_02"},
+  "LMBR_0000022_brick_small_red_01": {"stones": "brick_small_03"},
+  "LMBR_000016e_bricks_red_small": {"stones": "brick_small_03"},
+  "LMBR_000016c_Cobblestone_Small_01": {"stones": "pavement_cobblestone_small_01"},
+  "LMBR_000016b_Cobblestone_Big_01": {"stones": "pavement_cobblestone_big_01"},
+  "LMBR_0000161_Pavement_Brick_01": {"stones": "pavement_brick_01"},
+  "LMBR_000016d_Pavement_Cobblestone_03": {"stones": "pavement_cobblestone_03"},
+  "LMBR_0000163_Cobblestone_02_Wet": {"stones": "cobble_02b"},
+  "LMBR_0000168_Cobblestone_Wet_Leaves": {"stones": "cobble_02b"},
+  "LMBR_000016a_Cobble_01_Leaves": {"stones": "pavement_cobblestone_01_b"},
+  "LMBR_0000160_Pavement_Cobblestone_01": {"stones": "pavement_cobblestone_01_b"}
+ },
  "nodes": {
   "AshTray_#": {"count": 11, "loose": true, "kg": 0.3},
   "bux_hedge_ball_small_#": {"count": 9, "wind": {"moves": "leans", "root": [0.001, -0.004, -0.121], "reach": 1.027, "stiff": 0.22}},

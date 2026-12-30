@@ -7,6 +7,7 @@ import { things } from "./bistro_things.js"
  */
 export const bistro = {
   file: "assets/bistro/bistro.gltf",
+  outside: "town",
   about: "A bistro on a cobbled square: its dining room and bar, a terrace on each side of its corner door, and the streets that lead away.",
   start: { at: "square.middle", facing: "dining_room.entrance" },
   frames: { bistro: { at: [0, 0], turn: 28 }, terrace: { at: [0, 0], turn: 21.2 }, north: { at: [0, 0], turn: 38 }, west: { at: [0, 0], turn: -45 } },

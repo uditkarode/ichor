@@ -1,8 +1,8 @@
 // What clothes are made of. `pkg/scene/fabrics.blood` has the same numbers.
 
 #define NO_FABRIC 0u
-// Woven of cotton, one thread over and one under: shirts.
-#define FABRIC_SHIRT 1u
+// Woven of cotton, one thread over and one under: shirts, sheets and tablecloths.
+#define FABRIC_COTTON 1u
 // Slanted ridges, as in chinos and work jackets.
 #define FABRIC_TWILL 2u
 // Twill of blue warp and white weft.
@@ -20,16 +20,18 @@
 #define FABRIC_CORDUROY 9u
 // Fine, smooth threads that shine: the shells of rain jackets and padded ones.
 #define FABRIC_NYLON 10u
-// Long threads on top that shine along one way: silk, ties and linings.
+// Long threads on top that shine along one way: ties and linings.
 #define FABRIC_SATIN 11u
 #define FABRIC_LINEN 12u
 #define FABRIC_LEATHER 13u
-#define FABRICS 14u
+// Fine threads without twist, one over and one under, with a soft gloss: scarves and light curtains.
+#define FABRIC_SILK 14u
+#define FABRICS 15u
 // What someone changed to be no fabric, whatever a mask says of it.
 #define NO_FABRIC_AT_ALL 15u
 
 // A mask of a person numbers what is worn from 1 on: see `tools/people.py`.
-uint worn_fabric(uint cloth) { return cloth == 1u ? FABRIC_JERSEY : cloth == 2u ? FABRIC_TWILL : cloth == 3u ? FABRIC_SHIRT : NO_FABRIC; }
+uint worn_fabric(uint cloth) { return cloth == 1u ? FABRIC_JERSEY : cloth == 2u ? FABRIC_TWILL : cloth == 3u ? FABRIC_COTTON : NO_FABRIC; }
 
 // Half a turn has so many ways for the warp to run. Where a garment turns slowly, its threads stay straight and break between two of them,
 // as they do where a tailor sews two pieces together.
@@ -37,9 +39,9 @@ uint worn_fabric(uint cloth) { return cloth == 1u ? FABRIC_JERSEY : cloth == 2u 
 // The mip that says it, without the errors of single texels.
 #define WARP_LOD 4.0f
 
-// The fabric at a place of a texture.
+// The fabric at a place of a texture, where the material is not all of one.
 uint fabric_at(FRAME, Material m, float2 uv) {
-    if (m.fabric_texture == NO_TEXTURE) return m.fabric;
+    if (m.fabric != NO_FABRIC || m.fabric_texture == NO_TEXTURE) return m.fabric;
     float2 size = tex_size(F.textures[m.fabric_texture].t);
     return min(uint(tex_read(F.textures[m.fabric_texture].t, uint2(min(fract(uv) * size, size - 1.0f))).r * (255.0f / 16.0f) + 0.5f), FABRICS - 1u);
 }
@@ -61,8 +63,8 @@ float2 warp_at(FRAME, Material m, float2 uv) {
 #define THREADS_SEEN 0.08f
 
 // A place on a bolt of cloth, across its warp and along it in meters, how that changes over the surface, and which ways across and along
-// are in the world. `n` is the side that is seen.
-struct Bolt { float2 at; float3 dx, dy, across, warp; };
+// are in the world. `n` is the side that is seen. Where nothing says how threads run they are not `said`, and the warp is only some way.
+struct Bolt { float2 at; float3 dx, dy, across, warp; bool said; };
 Bolt bolt_at(FRAME, uint instance, uint3 v, float2 bary, float3 e1, float3 e2, float3 n, float2 way) {
     if (v.x >= F.first_blown) v -= F.wind_shifts[instance - F.first_swing];
     else if (v.x >= F.first_bent) v -= F.figure_parts[instance - F.first_figure].rest_shift;
@@ -82,6 +84,11 @@ Bolt bolt_at(FRAME, uint instance, uint3 v, float2 bary, float3 e1, float3 e2, f
     b.at = float2(dot(at, side), dot(at, way));
     b.dx = g1 * dot(d1, side) + g2 * dot(d2, side);
     b.dy = g1 * dot(d1, way) + g2 * dot(d2, way);
+    b.said = dot(b.dy, b.dy) > 0.0f;
+    if (!b.said) {
+        basis(n, b.across, b.warp);
+        return b;
+    }
     b.warp = normalize(b.dy - n * dot(n, b.dy) + float3(1e-9f));
     b.across = cross(n, b.warp);
     // A piece whose picture is a mirror image has slants that go the right way too.

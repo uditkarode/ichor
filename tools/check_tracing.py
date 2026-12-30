@@ -161,9 +161,9 @@ def scene(folder, case):
         box((.2, .25, 1.35), (.18, .5, .18), (.36, .38, .42))
     if case == "fabric":
         # Woven cloth, leather and untextured surfaces in the same frame.
-        materials[1]["extras"] = dict(fabric="wool")
-        materials[2]["extras"] = dict(fabric="leather")
-        materials[4]["extras"] = dict(fabric="denim")
+        materials[1]["extras"] = dict(fabric="wool", threads="hang")
+        materials[2]["extras"] = dict(fabric="leather", threads="hang")
+        materials[4]["extras"] = dict(fabric="denim", threads="hang")
     if case in ("coat", "glass"):
         # Clearcoat can reflect twice even without glass or water.
         materials[-1]["extensions"] = dict(KHR_materials_clearcoat=dict(clearcoatFactor=1, clearcoatRoughnessFactor=.05))
@@ -187,6 +187,7 @@ def scene(folder, case):
             box((.54 * (i - 4), .34, 1.45), (.26, .68, .26), (.85, .95, 1), .03)
             materials[-1]["extensions"] = dict(KHR_materials_transmission=dict(transmissionFactor=1),
                                                KHR_materials_volume=dict(thicknessFactor=.2, attenuationDistance=2))
+            nodes[-1]["extras"] = dict(vessel=True)
     (folder / "scene.bin").write_bytes(data)
     model = dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=list(range(len(nodes))))],
                  meshes=meshes, nodes=nodes, materials=materials, buffers=[dict(uri="scene.bin", byteLength=len(data))],

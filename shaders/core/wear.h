@@ -29,7 +29,7 @@ Stone stone_at(FRAME, uint map, float2 uv, float lod) {
     float2 size = tex_size(F.textures[map].t), tile = floor(uv);
     uint2 at = min(uint2((uv - tile) * size), uint2(size) - 1u);
     float4 x = tex_read(F.textures[map].t, at);
-    // See `homes` in `pkg/render/stones.blood`.
+    // See `stones_texture` in `pkg/render/stones.blood`.
     uint number = uint(x.x * 255.0f + 0.5f), home = uint(x.y * 255.0f + 0.5f);
     int2 from_ = int2(tile) - int2(int(home & 3u) - 1, int((home >> 2) & 3u) - 1);
     if ((home & 16u) != 0u) from_.x = 0;
