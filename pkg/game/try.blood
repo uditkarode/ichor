@@ -6,6 +6,9 @@ namespace ichor.game
 /// A place without a picture, ready to run.
 pub struct Set { pub stage: Stage, pub motion: ichor.motion.Motion }
 
+/// The garments that are cut for a figure: all that someone of a kind can come to wear, or a thing that is one. `at` is the file that says so.
+pub struct Fitting { pub who: str, pub at: str, pub figure: str, pub garments: Vec<str> }
+
 /// A text of the scripts that is not as this side expects it.
 fn odd(what: str) -> Wrong { Wrong { json: "{\"ok\":false,\"failed\":[{\"why\":\"the engine's scripts gave $what in a form that the engine can't read\"}]}" } }
 
@@ -71,6 +74,13 @@ pub fn Game.set(mut g: Game, place: str, library: str) -> Set needs { ichor.scri
     for file in s.files.items_view() { g.used.insert(file.clone()) }
     m.host([p.tall.to_f32() for p in f.people], ichor.sound.Stuff.Cloth.index())?
     st.fill(mut m, f, movers)?
+    let fittings: Vec<Fitting> = [Fitting { who: p.kind.clone(), at: "kinds/${p.kind}.ts", figure: p.figure.clone(), garments: p.wardrobe.garments.clone() } for p in f.people]
+    if f.player is .Some(figure) { fittings.push(Fitting { who: "player".clone(), at: "game.ts".clone(), figure: figure.clone(), garments: f.player_wardrobe.garments.clone() }) }
+    for c in st.cloths {
+        let kind = f.things[c.thing].kind.clone()
+        if c.weave.garment != "" { fittings.push(Fitting { at: "kinds/$kind.ts", who: move kind, figure: c.weave.figure.clone(), garments: [c.weave.garment.clone()] }) }
+    }
+    for x in move fittings { if x.garments.len() > 0 && !g.fittings.any(|o| o.at == x.at) { g.fittings.push(move x) } }
     Set { stage: st, motion: m }
 }
 
@@ -113,12 +123,16 @@ pub fn Game.check_types(mut g: Game) -> str needs { std.sys.Fs, std.sys.Process 
 }
 
 /// Checks a game and returns the answer as JSON.
-pub fn attempt(folders: Folders, library: str, aim: Aim) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+pub fn attempt(folders: Folders, library: str, aim: Aim) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } { attempt_fitting(folders, library, aim)?.0 }
+
+/// The same with what is cut for whom, which is not checked here.
+pub fn attempt_fitting(folders: Folders, library: str, aim: Aim) -> (str, Vec<Fitting>) needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
     // Calls of kernels that failed the last time.
     if std.sys.Fs.exists(folders.out("try"))? { std.sys.Fs.remove_tree(folders.out("try"))? }
-    let g = try { Game.open(folders, library, .None)? } catch { Wrong { json } => return json, _ => ? }
+    let g = try { Game.open(folders, library, .None)? } catch { Wrong { json } => return (json, []), _ => ? }
     defer g.close()
-    try { g.go_through(library, aim)? } catch { Wrong { json } => json, _ => ? }
+    let answer = try { g.go_through(library, aim)? } catch { Wrong { json } => json, _ => ? }
+    (answer, std.mem.replace(mut g.fittings, []))
 }
 
 priv fn Game.go_through(mut g: Game, library: str, aim: Aim) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Wrong, Broken, std.sys.IoError, ichor.motion.MotionError } {

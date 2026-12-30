@@ -137,6 +137,7 @@ fn Drapes.work_here(mut d: Drapes) needs { std.sys.Fs, std.tasks.Tasks } {
 /// Works out how every outfit lies that someone in the place comes to have on, as far as that is not known yet. Returns the names of all of them and how many
 /// were new, and `told` hears of those that can't be put on.
 fn Closet.work_out(mut c: Closet, mut told: Vec<str>) -> (Vec<str>, u64) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    for u in c.unfit { told.push(u.why.clone()) }
     let names: Vec<str> = []
     let new: Vec<(u64, u64)> = []
     for k in 0..c.wearers.len() {

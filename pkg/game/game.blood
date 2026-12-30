@@ -20,6 +20,8 @@ pub struct Game {
     pub kernels_ns: u64 = 0
     /// The model files that the places had so far which `set` laid.
     used: std.Set<str> = std.Set.new()
+    /// What is cut for whom in these places.
+    fittings: Vec<Fitting> = []
 }
 
 /// How often a call is looked at before it counts as endless: some seconds of work, or minutes for a whole test.
