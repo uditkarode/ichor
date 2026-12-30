@@ -219,7 +219,7 @@ Brdf cloth_brdf(float3 n, float3 v, float3 color, uint fabric, float3 warp, floa
     m.cloth = make_cloth(fabric, color, warp, warp_share, mirrors, m.diffuse);
     m.alpha = sqrt(sq(m.cloth.wide.x) * m.cloth.share.x + sq(m.cloth.wide.y) * m.cloth.share.y) / sqrt(max(m.cloth.share.x + m.cloth.share.y, 1e-6f));
     m.diffuse *= cloth_past(m.cloth, m.nov);
-    m.through = thin * cloth_past(m.cloth, m.nov) / (m.cloth.past - m.cloth.past_grazing * GRAZING_MEAN);
+    m.through = thin * cloth_past(m.cloth, m.nov) / cloth_past_mean(m.cloth);
     float s = luminance(threads_albedo(m.cloth, m.nov)), t = luminance(m.through), d = luminance(m.diffuse) + luminance(m.cloth.loose) * loose_albedo(m.cloth, m.nov);
     m.specular_chance = clamp(s / max(s + d + t, 1e-6f), 0.1f, 0.95f);
     m.back = t / max(d + t, 1e-6f);

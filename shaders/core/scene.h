@@ -146,10 +146,20 @@ float3 fine_slope(FRAME, uint instance, uint3 v, float2 bary, float3 e1, float3 
     return e1 * ((x * c - y * b) * k) + e2 * ((y * a - x * b) * k);
 }
 
-// How rough leather is where a picture says that it is there. The picture of the roughness of a garment is that of its cloth.
-#define LEATHER_ROUGHNESS 0.45f
-// The most of the light that a weft without dye gives back beside a dark warp.
-#define WEFT_MOST 0.4f
+// The color of cotton without dye, the share of all white light in denim that the weft can give back, the light that new denim gives back, and how much
+// less dye is left on what stands out than on what lies deep: on new denim, and what wear adds until nothing is left.
+#define UNDYED float3(1.0f, 0.95f, 0.85f)
+#define WEFT_MOST 0.5f
+#define NEW_DENIM 0.02f
+#define RUBBED float2(1.0f, 6.0f)
+// How uneven its warp is spun: single threads, and a few side by side.
+#define SLUBS float2(0.35f, 0.15f)
+
+// Thick and thin places along the warp, as a factor for its light. `at` is a place on the bolt in meters.
+float slubs(float2 at, float wide) {
+    float one = noise4(float3(at.x * 1100.0f, at.y * 45.0f, 0.5f)).x - 0.5f, some = noise4(float3(at.x * 260.0f, at.y * 14.0f, 3.5f)).x - 0.5f;
+    return 1.0f + one * SLUBS.x * shown(0.0009f, wide) + some * SLUBS.y * shown(0.004f, wide);
+}
 
 // Reads a picture of threads over the footprint `dx` and `dy`, or where these are zero at a mip.
 float4 threads_at(TEXTURE t, float2 at, float2 dx, float2 dy, float lod) {
@@ -159,33 +169,47 @@ float4 threads_at(TEXTURE t, float2 at, float2 dx, float2 dy, float lod) {
 // Puts threads on a surface of cloth. `rest` becomes the mean square of the slopes that are too small for the pixel.
 void weave(FRAME, INOUT(Surface) s, uint instance, uint3 v, float2 bary, float3 e1, float3 e2, float2 way, Footprint fp, OUT(float) rest) {
     Threads t = threads_of(s.fabric);
-    Bolt b = bolt_at(F, instance, v, bary, e1, e2, s.smooth_, way);
-    s.warp = b.warp;
-    s.warp_share = t.warp;
+    Bolt b = bolt_at(F, instance, v, bary, e1, e2, s.smooth_, way, s.fabric);
+    s.warp = b.turned ? b.across : b.warp;
     rest = t.mean;
-    if (!b.said || F.threads == NO_TEXTURE || s.wide > THREADS_SEEN * t.wide) return;
-    float2 at = b.at / t.wide, other, lean, dx = float2(0.0f), dy = float2(0.0f);
-    float lod = 0.0f, share = scatter(t, at, other);
-    if (fp.width == 0.0f) {
-        // Threads repeat, and flicker where a frame has fewer rays than threads. So their detail is that of the rays, not of the finished
-        // picture, which has more pixels.
-        float k = 1.0f / (F.detail * t.wide);
-        dx = float2(dot(b.dx, fp.dx), dot(b.dy, fp.dx)) * k;
-        dy = float2(dot(b.dx, fp.dy), dot(b.dy, fp.dy)) * k;
-    } else lod = log2(max(fp.width / t.wide * tex_size(FABRIC_LOOK(s.fabric)).x, 1.0f));
-    float4 look = threads_at(FABRIC_LOOK(s.fabric), at, dx, dy, lod);
-    lean = threads_at(FABRIC_LEAN(s.fabric), at, dx, dy, lod).xy;
-    if (share > 0.0f) {
-        look = mix(look, threads_at(FABRIC_LOOK(s.fabric), other, dx, dy, lod), share);
-        lean += (threads_at(FABRIC_LEAN(s.fabric), other, dx, dy, lod).xy - lean) * share;
+    float4 look = float4(0.5f, t.warp, 0.0f, t.top);
+    if (b.said && F.threads != NO_TEXTURE && s.wide <= THREADS_SEEN * t.wide) {
+        float2 at = b.at / t.wide, other, lean, dx = float2(0.0f), dy = float2(0.0f);
+        float lod = 0.0f, share = scatter(t, at, other);
+        if (fp.width == 0.0f) {
+            // Threads repeat, and flicker where a frame has fewer rays than threads. So their detail is that of the rays, not of the finished
+            // picture, which has more pixels.
+            float k = 1.0f / (F.detail * t.wide);
+            dx = float2(dot(b.dx, fp.dx), dot(b.dy, fp.dx)) * k;
+            dy = float2(dot(b.dx, fp.dy), dot(b.dy, fp.dy)) * k;
+        } else lod = log2(max(fp.width / t.wide * tex_size(FABRIC_LOOK(s.fabric)).x, 1.0f));
+        look = threads_at(FABRIC_LOOK(s.fabric), at, dx, dy, lod);
+        lean = threads_at(FABRIC_LEAN(s.fabric), at, dx, dy, lod).xy;
+        if (share > 0.0f) {
+            look = mix(look, threads_at(FABRIC_LOOK(s.fabric), other, dx, dy, lod), share);
+            lean += (threads_at(FABRIC_LEAN(s.fabric), other, dx, dy, lod).xy - lean) * share;
+        }
+        lean = (lean * 2.0f - 1.0f) * t.lean;
+        rest = clamp(look.b * t.square - dot(lean, lean), 0.0f, t.mean * 2.0f);
+        s.n = normalize(s.n + b.across * lean.x + b.warp * lean.y);
     }
-    lean = (lean * 2.0f - 1.0f) * t.lean;
-    rest = clamp(look.b * t.square - dot(lean, lean), 0.0f, t.mean * 2.0f);
-    s.n = normalize(s.n + b.across * lean.x + b.warp * lean.y);
-    s.warp_share = look.g;
+    s.warp_share = b.turned ? 1.0f - look.g : look.g;
     if (t.weft > 0.0f) {
-        float3 weft = min(float3(t.weft), s.diffuse * (WEFT_MOST / (1.0f - t.warp)));
-        s.diffuse = mix(weft, (s.diffuse - weft * (1.0f - t.warp)) / t.warp, look.g);
+        // The darker the cloth, the less light there is that can come from the weft. The color is that of the face.
+        float3 most = s.diffuse / UNDYED;
+        float weft = min(t.weft, WEFT_MOST * min(most.r, min(most.g, most.b)) / (1.0f - t.warp));
+        float3 warp = (s.diffuse - UNDYED * (weft * (1.0f - t.warp))) / t.warp;
+        if (b.said && !b.turned) {
+            look.r *= slubs(b.at, s.wide);
+            // Indigo stays on the outside of the warp, and is rubbed off first where that stands out. What is left takes light as Beer's law says.
+            float worn = saturate(1.0f - log(max(luminance(warp), 1e-4f)) / log(NEW_DENIM)), k = (RUBBED.x + RUBBED.y * worn) * shown(0.0005f, s.wide);
+            float3 dye = log(clamp(warp / UNDYED, float3(1e-3f), float3(0.95f)));
+            // The mean over all heights is the color that it had, by three of them: Gauss and Hermite's rule.
+            float far_ = exp(1.732f * k * t.rise);
+            float3 mean = (exp(dye * far_) + 4.0f * exp(dye) + exp(dye / far_)) / 6.0f;
+            warp *= exp(dye * exp(k * (t.top - look.a))) / mean;
+        }
+        s.diffuse = mix(UNDYED * weft, warp, s.warp_share);
     }
     // Slopes turn away from light by as much from far away, where they are only a number.
     s.diffuse = min(s.diffuse * (look.r * 2.0f * mix(1.0f, t.facing, min(rest / t.mean, 1.0f)) / t.facing), float3(0.95f));
@@ -306,7 +330,6 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     // What one yarn mirrors falls on the next, so dark cloth keeps most of it.
     if (is_worn(m) && s.fabric == NO_FABRIC) s.f0 *= mix(0.3f, 1.0f, saturate(luminance(s.diffuse) * 4.0f));
     if (skin > 0.0f) s.f0 = mix(s.f0, float3(0.028f), skin);
-    if (s.fabric == FABRIC_LEATHER && m.fabric_texture != NO_TEXTURE) { rough = min(rough, LEATHER_ROUGHNESS); s.f0 = max(s.f0, float3(0.04f)); }
     if ((m.flags & MATERIAL_EYE) != 0u) rough = EYE_ROUGHNESS;
     if ((m.flags & MATERIAL_PAINT) != 0u) { rough = gloss_paint(rough); s.f0 = max(s.f0, float3(0.04f)); }
 
