@@ -10,7 +10,7 @@ layout of those labels:
 ID_gloss.png   red is the shine and green the skin of `person_roughness` in shaders/core/scene.h, and alpha is 0 where an eye is
 ID_light.png   how much light of the scanner's room is painted into the color, to be divided out
 ID_relief.png  how the surface leans between the vertices, out of the scan's finest mesh, and threads out of its color, for
-               those in NEAR. It is a direction in the axes of tools/scans.py, so it fits any layout.
+               those in scans.NEAR. It is a direction in the axes of tools/scans.py, so it fits any layout.
 ID_shape.npy   the places of its vertices without the spikes that hair on arms, chests and brows leaves on the skin
 """
 import sys
@@ -28,7 +28,6 @@ import scans
 from pack import put, tangents
 
 TO = scans.MAPS
-NEAR = "HSR0161-Body-012 HSR0040-Body-086 HSR0042-Body-008 HSR0028-Body-028".split()
 # How much cloth shines, by its fabric, or by its `part` when it is `waxed`. What is not here is dull.
 SHINE = {"nylon": 0.22, "leather": 0.22}
 DULL, WAXED, HAIR, THING = 0.03, 0.15, 0.2, 0.22
@@ -265,7 +264,7 @@ def make(name):
     v, spikes = shaved(v, f, at_corners(mask[..., 0], f, vt, ft, len(v)), at_corners(marks, f, vt, ft, len(v)))
     np.save(TO / f"{name}_shape.npy", np.stack([v[:, 0], v[:, 2], -v[:, 1]], 1).astype(np.float32))
     painted_light(v, f, vt, ft, mask, small).save(TO / f"{name}_light.png")
-    if name in NEAR:
+    if name in scans.NEAR:
         relief(v, f, vt, ft, *fine_mesh(name), color, spikes).save(TO / f"{name}_relief.png")
     print(f"{name}: " + ", ".join(f"{k} {m:.2f}" for k, m in zip(("skin", "hair", "smooth", "cloth"), mask[used].mean(0))), flush=True)
 

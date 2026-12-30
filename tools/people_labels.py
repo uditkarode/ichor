@@ -66,6 +66,8 @@ PLACED = {
     **{b: ("at", "up", "front") for b in ("hips", "spine", "chest", "upperChest", "neck", "head")}, "leftEye": ("at",), "rightEye": ("at",),
     **{f"{s}{b}": ("at", *more) for s in ("left", "right") for b, more in (("UpperArm", ()), ("LowerArm", ()), ("Hand", ("fingers", "palm")), ("UpperLeg", ()), ("LowerLeg", ()), ("Foot", ("sole",)), ("Toes", ()))},
 }
+# Those that the surface of a scan moves with. The others only have a place.
+MOVING = [b for b in PLACED if not b.endswith(("Eye", "Toes"))]
 
 
 class Refused(Exception):
@@ -128,8 +130,8 @@ def check_bone(where, color, x):
     """Refuses what a color of a picture of bones cannot be."""
     if not re.fullmatch("#[0-9a-f]{6}", color):
         raise Refused(f"{where} has the color {color!r}. Colors are written as #rrggbb, in small letters")
-    if not isinstance(x, dict) or set(x) != {"bone"} or x["bone"] not in PLACED:
-        raise Refused(f'{where}: {color} is {x!r}. It needs an object such as {{"bone": "head"}}, with one of {listed(PLACED)}')
+    if not isinstance(x, dict) or set(x) != {"bone"} or x["bone"] not in MOVING:
+        raise Refused(f'{where}: {color} is {x!r}. It needs an object such as {{"bone": "head"}}, with one of {listed(MOVING)}')
 
 
 class Labels:
@@ -205,9 +207,9 @@ def directions(path):
     if not path.exists():
         raise Refused(f"{short(path)} is missing, the picture of which way the hair of a scan runs. tools/people_labels.py says how it is read")
     with Image.open(path) as img:
-        if img.mode != "RGB":
-            raise Refused(f"{short(path)} has to have red, green and blue with 8 bits each, and is {img.mode}")
-        d = np.asarray(img).astype(np.float32) / 127.5 - 1
+        if img.mode not in ("RGB", "P"):
+            raise Refused(f"{short(path)} has to have red, green and blue with 8 bits each, or a palette of them, and is {img.mode}")
+        d = np.asarray(img.convert("RGB")).astype(np.float32) / 127.5 - 1
     return d / np.maximum(np.linalg.norm(d, axis=2, keepdims=True), 1e-6)
 
 
@@ -229,7 +231,6 @@ class Person:
             raise Refused(f"{short(self.path)}: `person` is {self.said['person']!r}, which is not one of {listed(WHO)}")
         if "license" in self.said and self.said["license"] not in licenses.known():
             raise Refused(f"{short(self.path)}: `license` is {self.said['license']!r}, which licenses/sources.json does not have. It has {listed(licenses.known())}")
-        self.woman = self.said["person"] == "woman"
         bones, self.bones_in = self.said["bones"], self.path
         if isinstance(bones, str):
             self.bones_in = folder / bones
@@ -355,6 +356,14 @@ def clips(path=FOLDER / "rocketbox.clips.json"):
         if ("from" in x) != ("to" in x) or not 0 <= x.get("from", 0) < x.get("to", 1):
             raise Refused(f"{short(path)}: {name} goes on from {x.get('from')} to {x.get('to')}. It needs both, and the first has to be before the second, or neither")
     return out
+
+
+def clip_of(who, name, path=FOLDER / "rocketbox.clips.json"):
+    """The name of the file with a clip for a woman or a man."""
+    there = {x["name"]: file for file, x in clips(path).items() if x["for"] == who}
+    if name not in there:
+        raise Refused(f"{short(path)} has no clip {name!r} for a {who}. It has {listed(there)}")
+    return there[name]
 
 
 def those_with(field, folder=FOLDER):

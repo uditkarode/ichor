@@ -40,6 +40,8 @@ WIDE, SMALL = 4096, 1024
 TRIANGLES = 60000
 PEOPLE = """HSR0015-Body-009 HSR0027-Body-025 HSR0028-Body-010 HSR0040-Body-012 HSR0081-Body-004 HSR0102-Body-019 HSR0112-Body-062
 HSR0161-Body-015""".split()
+# Those who sit so near to a camera that their threads show. tools/scan_maps.py makes a relief of them.
+NEAR = "HSR0161-Body-012 HSR0040-Body-086 HSR0042-Body-008 HSR0028-Body-028".split()
 
 
 class Scan:
@@ -469,7 +471,9 @@ def make(name):
     g = Gltf("tools/scans.py")
     look_of(g, name, ["color.dds", "gloss.dds", "fabrics.png"])
     g.g["asset"]["extras"] = about(s.who, name)
-    g.g |= {"nodes": [{"name": name, "mesh": 0}], "scenes": [{"nodes": [0]}], "scene": 0}
+    # Someone without a skeleton breathes about these places.
+    alive = {"hips": s.who.place("hips"), "neck": s.who.place("neck")}
+    g.g |= {"nodes": [{"name": name, "mesh": 0, "extras": {"alive": {k: v.round(4).tolist() for k, v in alive.items()}}}], "scenes": [{"nodes": [0]}], "scene": 0}
     g.g["meshes"] = [{"primitives": [{
         "attributes": {
             "POSITION": g.floats(part.pos, "VEC3", {"min": part.pos.min(0).tolist(), "max": part.pos.max(0).tolist()}),

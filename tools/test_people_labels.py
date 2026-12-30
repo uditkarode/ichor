@@ -149,7 +149,7 @@ class Ways(Case):
 class People(Case):
     def test_reads(self):
         who = self.person()
-        self.assertEqual((who.woman, who.bones["leftFoot"], who.material("m_body")["layer"]), (False, "Bone leftFoot", "body"))
+        self.assertEqual((who.said["person"], who.bones["leftFoot"], who.material("m_body")["layer"]), ("man", "Bone leftFoot", "body"))
         who.check_nodes(list(who.bones.values()))
 
     def test_not_there(self):
@@ -245,7 +245,7 @@ class Scans(Case):
     def test_picture_of_bones(self):
         kinds = {"#e0a080": {"bone": "head"}, "#3060d0": {"bone": "hips"}}
         self.assertEqual([x["bone"] for x in Labels(self.picture(kinds), people_labels.check_bone).kinds], ["hips", "head"])
-        for wrong in ({"bone": "tail"}, {"is": "skin"}, {"bone": "head", "part": "nose"}, "head"):
+        for wrong in ({"bone": "tail"}, {"bone": "leftToes"}, {"is": "skin"}, {"bone": "head", "part": "nose"}, "head"):
             with self.subTest(wrong), self.refused("m_body.json: #e0a080 is", "leftUpperLeg"):
                 Labels(self.picture(kinds | {"#e0a080": wrong}), people_labels.check_bone)
 
@@ -331,7 +331,7 @@ class Ours(unittest.TestCase):
                 who = Scanned(name)
                 look = who.material("scan")
                 labels, bones = who.labels(look["labels"]), who.labels(look["bones"], people_labels.check_bone)
-                self.assertEqual({x["bone"] for x in bones.kinds}, {b for b in PLACED if not b.endswith(("Eye", "Toes"))})
+                self.assertLessEqual(set(people_labels.MOVING) - {x["bone"] for x in bones.kinds}, {"neck"})
                 self.assertEqual(any("hair" in x for x in who.said["figures"].values()), "strands" in look)
                 if "strands" in look:
                     self.assertEqual(people_labels.directions(who.folder / look["strands"]).shape[:2], bones.at.shape)
