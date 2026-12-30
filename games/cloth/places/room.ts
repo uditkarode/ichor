@@ -13,7 +13,7 @@ export default place({
     table: put("round_table", { at: [0, 0, -1.55] }),
     lamp: put("globe_lamp", { on: "table" }),
     chair: put("chair", { at: [1.2, 0, -1.6], facing: 215 }),
-    hooks: put("hook_rail", { in: "room", against: "north", height: 1.62, shift: 1.2 }),
+    hooks: put("hook_rail", { in: "room", against: "north", height: 1.45, shift: 1.2 }),
     picture: put("painting", { in: "room", against: "north", height: 1.35, shift: -1.05 }),
     plant: put("potted_plant", { in: "room", corner: "north_west" }),
     books: put("bookcase", { in: "room", against: "east", shift: 0.3 }),
@@ -23,7 +23,7 @@ export default place({
   },
   start: { at: [0, 0, 1], facing: "lamp" },
   on: {
-    start({ world }) { world.camera.show("angle", { at: "lamp", far: 2.7, turn: -18, down: 14, fov: 40, seconds: 0 }) },
+    start({ world }) { world.camera.show("angle", { at: "lamp", far: 3, turn: -18, down: 10, fov: 40, seconds: 0 }) },
     press({ world, key }) {
       const s = world.state
       if (key === "pinch") world.grip("fingers", { by: "pointer" })

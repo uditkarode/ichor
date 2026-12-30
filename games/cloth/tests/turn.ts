@@ -4,6 +4,8 @@ export default test({
   place: "room",
   play({ bot, world, expect }) {
     const { turn, down } = world.camera
+    // Both are in the picture from the start, and neither hides the other.
+    bot.clickOn("hooks")
     bot.clickOn("lamp")
     bot.hold("right_click")
     bot.clickOn([0.5, 1.1, -1.5])
