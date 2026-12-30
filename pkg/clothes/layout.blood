@@ -70,12 +70,15 @@ fn Panel.seen(p: Panel, q: math.Vec2) -> math.Vec2 {
 }
 
 /// Two places of pieces that are sewn or held together, as they are seen, and how much that counts.
-/// `of` is the number of the seam or fastening that it is from.
-@derive(Copy) priv struct Tie { a: u32, p: math.Vec2, b: u32, q: math.Vec2, weight: f32, of: u32 }
+/// `of` is the number of the seam or fastening that it is from, and `turns` how much it counts for where the pieces are around the body.
+@derive(Copy) priv struct Tie { a: u32, p: math.Vec2, b: u32, q: math.Vec2, weight: f32, of: u32, turns: f32 }
+
+/// A seam or a zip is held together at so many places along it.
+priv const TIED: u64 = 6
 
 priv fn Garment.ties(g: Garment) -> Vec<Tie> {
     let out: Vec<Tie> = []
-    let shares = even_shares(6)
+    let shares = even_shares(TIED)
     let back = [1.0 - s for s in shares]
     let edges: Vec<(Side, Side, bool)> = [(s.a, s.b, s.turned) for s in g.seams]
     for f in g.fastenings { if f.at is .Along { side: a } { if f.to is .Some(.Along { side: b }) { edges.push((a, b, false)) } } }
@@ -85,11 +88,12 @@ priv fn Garment.ties(g: Garment) -> Vec<Tie> {
         let (a, b) = (g.panels[e.0.piece.to_u64()].clone(), g.panels[e.1.piece.to_u64()].clone())
         let long = std.f32.min(a.length(e.0.edge), b.length(e.1.edge))
         let (p, q) = (a.along(e.0.edge, shares), b.along(e.1.edge, shares))
-        for i in 0..shares.len() { out.push(Tie { a: e.0.piece, p: a.lies(p[i]), b: e.1.piece, q: b.lies(q[if e.2 { i } else { shares.len() - 1 - i }]), weight: long, of: n.to_u32() }) }
+        for i in 0..shares.len() { out.push(Tie { a: e.0.piece, p: a.lies(p[i]), b: e.1.piece, q: b.lies(q[if e.2 { i } else { shares.len() - 1 - i }]), weight: long, of: n.to_u32(), turns: 1.0 }) }
     }
+    // The two sides of a front have nothing but their buttons between them, so each of those counts as much there as a whole seam.
     for n in 0..g.fastenings.len() {
         let f = g.fastenings[n]
-        if f.at is .Spot { piece: a, at: p } { if f.to is .Some(.Spot { piece: b, at: q }) { if a != b && a.to_u64() < g.panels.len() && b.to_u64() < g.panels.len() { out.push(Tie { a, p: g.panels[a.to_u64()].lies(p), b, q: g.panels[b.to_u64()].lies(q), weight: 0.05, of: (edges.len() + n).to_u32() }) } } }
+        if f.at is .Spot { piece: a, at: p } { if f.to is .Some(.Spot { piece: b, at: q }) { if a != b && a.to_u64() < g.panels.len() && b.to_u64() < g.panels.len() { out.push(Tie { a, p: g.panels[a.to_u64()].lies(p), b, q: g.panels[b.to_u64()].lies(q), weight: 0.05, of: (edges.len() + n).to_u32(), turns: TIED.to_f32() }) } } }
     }
     out
 }
@@ -555,7 +559,7 @@ pub fn Garment.layout(g: Garment, m: Measures, whose: str, mut faults: Vec<Fault
         let by = (t.q.x - line[b]) / rings.whole(lb, t.q.y + high[b]) - (t.p.x - line[a]) / rings.whole(la, t.p.y + high[a])
         steps.push((t.a, t.b, by, if la == lb && (la == Limb.LeftLeg || la == Limb.RightLeg) { 0.5 } else { 1.0 }, t.of))
         places.push((t.a, t.p))
-        counts.push(if (la == Limb.Head) == (lb == Limb.Head) { 1.0 } else { 0.01 })
+        counts.push(if (la == Limb.Head) == (lb == Limb.Head) { t.turns } else { 0.01 * t.turns })
     }
     // One piece whose side is wrong must not turn the others. So the seams are followed from each piece in turn, and what fits most sides counts.
     let (guess, fits) = (sides.clone(), 0u64)

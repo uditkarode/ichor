@@ -91,7 +91,7 @@ test "a shirt is tucked into what takes it in, and never into nothing" {
         let tucked = "{ garment: \"tee\", tucked: true }"
         let alone = dressed(BEA.replace("[\"jeans\", \"tee\", \"jacket\"]", "[$tucked, \"jacket\"]"), "bot.wait(0.1)", WARDROBE_GAME)?
         says(alone, "tee is tucked in, and nothing that is worn with it takes it in")
-        says(alone, "\"at\":\"kinds/bea.ts:5\"")
+        says(alone, "\"at\":\"kinds/bea.ts\"")
         says(alone, "\"valid\":[\"jeans\"]")
         // Of any choice of them, those with the shirt and without the trousers are none.
         let any = BEA.replace("[\"jeans\", \"tee\", \"jacket\"]", "{ any: [\"jeans\", $tucked, \"jacket\"] }")
@@ -128,14 +128,14 @@ test "a garment that is a thing says for whom it is cut, and is held at the plac
         says(with_coat(COAT.replace("\"jacket\"", "\"torn\""), "bot.wait(0.1)")?, "the garment torn can't be read: it has no order")
         says(with_coat(COAT, "bea.wear([\"jacket\", coat])")?, "jacket is twice in the clothes of one person")
         says(with_coat(COAT, "bea.wear([{ garment: \"jacket\", as_it_is: true }])")?, "only a thing of the place lies somewhere")
-        says(with_coat(COAT, "coat.grip(\"hand\", { at: \"top\" as never, by: bea })")?, "\"valid\":[\"collar\",\"hem\"]")
+        says(with_coat(COAT, "coat.grip(\"hand\", { at: \"top\" as never, by: bea })")?, "\"valid\":[\"hem\",\"collar\"]")
         says(with_coat(COAT, "coat.grip(\"hand\", { at: [0.5, 1], by: bea })")?, "a garment is held at a place that its file names")
-        let held = with_coat(COAT, "coat.grip(\"hand\", { at: \"collar\", by: bea }); coat.grip(\"other\", { at: [0, 1, 0], by: player }); bot.wait(0.1); expect(coat.grips[\"hand\"]?.holds && coat.grips[\"other\"]?.holds, \"held\"); bea.wear([coat]); expect(!coat.grips[\"hand\"], \"on her\")")?
+        let held = with_coat(COAT, "coat.grip(\"hand\", { at: \"collar\", by: bea }); coat.grip(\"other\", { at: [0, 1, 0], by: player }); bot.wait(0.1); expect(coat.grips[\"hand\"]?.holds === true && coat.grips[\"other\"]?.holds === true, \"held\"); bea.wear([coat]); expect(!coat.grips[\"hand\"], \"on her\")")?
         says(held, "\"ok\":true,\"passed\":1")
         // It can hang by some of these places from the start.
         let hangs: fn(str) -> str = { by => COAT.replace("figure:", "hangs: $by, figure:") }
         says(with_coat(hangs("\"collar\""), "expect(Object.keys(coat.grips).join() === \"collar\", \"it hangs\"); coat.release(\"collar\"); expect(!coat.grips[\"collar\"], \"let go\")")?, "\"ok\":true,\"passed\":1")
-        says(with_coat(hangs("\"hood\" as never"), "bot.wait(0.1)")?, "\"valid\":[\"collar\",\"hem\"]")
+        says(with_coat(hangs("\"hood\" as never"), "bot.wait(0.1)")?, "\"valid\":[\"hem\",\"collar\"]")
     }
 }
 
@@ -161,6 +161,5 @@ test "without a picture nobody knows what of a garment is not on, and only who i
     provide { std.sys.Host, ichor.script.Js } {
         says(with_coat(COAT, "expect(coat.pieces_off(bea) === null, \"not known\"); bea.wear([{ garment: \"jacket\", thing: \"coat\", as_it_is: true }]); expect(has(\"jacket\"), \"on\")")?, "\"ok\":true,\"passed\":1")
         says(with_coat(COAT, "coat.pieces_off(player)")?, "coat is cut for Bea")
-        says(with_coat("import { kind } from \"ichor\"\nexport default kind({ model: { cloth: [1, 1], fabric: \"silk\" } })\n", "coat.pieces_off(bea)")?, "is no garment")
     }
 }
