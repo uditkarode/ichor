@@ -32,11 +32,15 @@ pub struct Atlas { pub shifts: Vec<math.Vec2> = [], pub backs: Vec<Option<math.V
 
 /// From near to far. A pixel of a 4K picture with a view of 40 degrees is a quarter of a millimeter at 1.3 m, one at 5 m, and three at 15 m.
 pub const DISTANCES: [Distance; 4] = [
-    Distance { most: 600_000, plain: 0.0055, edge: 0.0013, round: 6, puckers: true, stitch: 5, around: 4 }
+    Distance { most: 600_000, plain: 0.0055, edge: 0.0013, round: 6, puckers: true, stitch: 4, around: 4 }
     Distance { most: 150_000, plain: 0.010, edge: 0.0034, round: 3, puckers: true, stitch: 2, around: 2 }
     Distance { most: 40_000, plain: 0.020, edge: 0.012, round: 2, puckers: false, stitch: 0, around: 0 }
     Distance { most: 10_000, plain: 0.045, edge: 0.034, round: 1, puckers: false, stitch: 0, around: 0 }
 ]
+
+/// How large the triangles of plain cloth are when a mesh has to do with fewer than it would like. They stay small enough for the folds of the simulated
+/// cloth to look round, so what is sewn gets coarser before them.
+fn Distance.plainest(d: Distance, grow: f32) -> f32 { d.plain * std.f32.min(grow, 1.5) }
 
 /// Finds the triangle of the simulated cloth that a place on a piece is in.
 struct Finder { laid: Vec<Laid>, low: Vec<math.Vec2>, across: Vec<u64>, cells: Vec<Vec<Vec<u32>>> }
@@ -316,7 +320,7 @@ priv fn Spread.offer(mut s: Spread, p: math.Vec2, reach: f32) {
 priv fn Maker.size_at(m: Maker, piece: u32, p: math.Vec2, grow: f32) -> f32 {
     let g = m.relief.grids[piece.to_u64()]
     let cell = g.cell(p)
-    let size = m.level.plain * grow
+    let size = m.level.plainest(grow)
     if m.level.puckers {
         for k in g.ridges[cell] {
             let x = m.relief.ridges[k.to_u64()]
@@ -371,9 +375,10 @@ fn Maker.skin(m: Maker, piece: u32, grow: f32, back: bool) -> Skin {
         }
     }
     // Then even rows of points, from the finest to the coarsest, each where its size is called for.
-    let size = level.edge * 1.35 * grow
+    let most = level.plainest(grow)
+    let size = std.f32.min(level.edge * 1.35 * grow, most)
     while true {
-        let last = size >= level.plain * grow * 0.999
+        let last = size >= most * 0.999
         let up = (s.up.to_f32() * s.cell / (size * 0.866)).to_u64() + 2
         let across = (s.across.to_f32() * s.cell / size).to_u64() + 2
         for j in 0..up {
@@ -385,7 +390,7 @@ fn Maker.skin(m: Maker, piece: u32, grow: f32, back: bool) -> Skin {
             }
         }
         if last { break }
-        size = std.f32.min(size * 1.28, level.plain * grow)
+        size = std.f32.min(size * 1.28, most)
     }
     m.fill(piece, mut skin, border, s)
     m.edges(piece, mut skin, rims)
