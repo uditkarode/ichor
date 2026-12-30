@@ -93,6 +93,32 @@ test "pockets and flaps stay on their pieces and apart from each other, however 
     }
 }
 
+test "a sleeve that is longer than the arm is put on with its cuff at the wrist, and not around the hand" {
+    provide { std.sys.Host } {
+        let b = plain_body(1.8, 1.0)
+        let (m, s) = (b.measures(), b.stand(b.measures()))
+        // Sleeves for arms that are longer by a hand.
+        let long = m.clone()
+        for i in 0..long.of.len() { if long.of[i].0 == "arm" { long.of[i].1 += 0.12 } else if long.of[i].0 == "arm_to_elbow" { long.of[i].1 += 0.06 } }
+        let g = read_example("jacket")?.graded(long)?
+        let faults: Vec<Fault> = []
+        let l = g.layout(m, "the body", mut faults)
+        let points = make(g, 0.02)?.placed(g, l, s, Field.of(b.points, b.triangles))
+        let cut = make(g, 0.02)?
+        for (k, name) in [(0u64, "cuff_left"), (1, "cuff_right")] {
+            let i = (g.find(name) ?? 0).to_u64()
+            let (joint, wrist) = (b.joints.arms[k][0], b.joints.arms[k][2])
+            let far = [points[n.to_u64()].sub(joint).dot(wrist.sub(joint).normalize_or_zero()) for n in cut.cuts[i].points]
+            let (least, most) = (far.fold(std.f32.MAX) { a, x => std.f32.min(a, x) }, far.fold(0.0f32) { a, x => std.f32.max(a, x) })
+            if most > joint.distance(wrist) + 0.01 || least < joint.distance(wrist) - 0.08 { std.test.fail_msg("$name goes from $least to $most m on an arm of ${joint.distance(wrist)} m") }
+        }
+        // One that ends above the wrist stays where it is.
+        let short = read_example("tee")?.graded(m)?
+        let own = short.layout(m, "the body", mut faults)
+        assert s.hems(short, own)[2].hem == 0.0 && s.hems(short, own)[3].hem == 0.0
+    }
+}
+
 test "a side that a file says wrongly is told, whichever piece it is" {
     provide { std.sys.Host } {
         for k in 0..2u64 {
