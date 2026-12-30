@@ -201,24 +201,16 @@ pub fn Garment.graded(g: Garment, to: Measures) -> Garment fails { Fault } {
         out.panels[i].grade = .Some(Grade { high: l.high[i], line: o.line + middle(p, own.edge) - middle(q, other.edge), tall: o.tall.clone(), wide: o.wide.clone() })
     }
     for i in 0..g.panels.len() { fit_band(g, mut out, l, i) }
-    for k in 0..out.patches.len() { for n in 0..out.patches[k].sewn.len() {
-        // A patch keeps its size, and its middle goes where the pieces go.
-        let s = out.patches[k].sewn[n]
-        let p = out.panels[s.on.to_u64()].clone()
-        let (sum, count) = (math.Vec2.ZERO, 0.0f32)
-        for o in g.patches[k].sewn { if o.on == s.on { sum = sum.add(o.a).add(o.b); count += 2.0 } }
-        let middle = sum.scale(1.0 / count)
-        let by = p.fitted(middle).sub(middle)
-        out.patches[k].sewn[n].a = s.a.add(by)
-        out.patches[k].sewn[n].b = s.b.add(by)
-    } }
-    let moved: fn(Garment, u32, math.Vec2) -> math.Vec2 = { g, piece, at => if piece.to_u64() < g.panels.len() { g.panels[piece.to_u64()].fitted(at) } else { at } }
-    for i in 0..out.creases.len() { let c = out.creases[i]; out.creases[i].a = moved(out, c.piece, c.a); out.creases[i].b = moved(out, c.piece, c.b) }
-    for i in 0..out.tacks.len() { let t = out.tacks[i]; out.tacks[i].at = moved(out, t.piece, t.at) }
-    for i in 0..out.wear.len() { if out.wear[i].at is .Spot { piece, at } { out.wear[i].at = .Spot { piece, at: moved(out, piece, at) } } }
-    for i in 0..out.fastenings.len() {
-        if out.fastenings[i].at is .Spot { piece, at } { out.fastenings[i].at = .Spot { piece, at: moved(out, piece, at) } }
-        if out.fastenings[i].to is .Some(.Spot { piece, at }) { out.fastenings[i].to = .Some(.Spot { piece, at: moved(out, piece, at) }) }
+    // Creases on panels come first, since patches keep away from them.
+    let on_panel = g.panels.len().to_u32()
+    for i in 0..g.creases.len() { let c = g.creases[i]; if c.piece < on_panel { out.creases[i].a = g.moved(out, [], c.piece, c.a); out.creases[i].b = g.moved(out, [], c.piece, c.b) } }
+    let much = move_patches(g, mut out)
+    for i in 0..g.creases.len() { let c = g.creases[i]; if c.piece >= on_panel { out.creases[i].a = g.moved(out, much, c.piece, c.a); out.creases[i].b = g.moved(out, much, c.piece, c.b) } }
+    for i in 0..g.tacks.len() { let t = g.tacks[i]; out.tacks[i].at = g.moved(out, much, t.piece, t.at) }
+    for i in 0..g.wear.len() { if g.wear[i].at is .Spot { piece, at } { out.wear[i].at = .Spot { piece, at: g.moved(out, much, piece, at) } } }
+    for i in 0..g.fastenings.len() {
+        if g.fastenings[i].at is .Spot { piece, at } { out.fastenings[i].at = .Spot { piece, at: g.moved(out, much, piece, at) } }
+        if g.fastenings[i].to is .Some(.Spot { piece, at }) { out.fastenings[i].to = .Some(.Spot { piece, at: g.moved(out, much, piece, at) }) }
     }
     // What sits above a level or below it goes as much farther from it as the pieces get longer there.
     for i in 0..g.sits.len() {
@@ -237,6 +229,87 @@ pub fn Garment.graded(g: Garment, to: Measures) -> Garment fails { Fault } {
         if (off - 1.0).abs() > std.f32.max(APART.0, APART.1 / out.panels[s.b.piece.to_u64()].length(s.b.edge)) { fail Fault { at: "made_for", why: "for this body ${g.panels[s.a.piece.to_u64()].name} and ${g.panels[s.b.piece.to_u64()].name} no longer have the same length where they are sewn together: ${cm(out.panels[s.a.piece.to_u64()].length(s.a.edge))} and ${cm(out.panels[s.b.piece.to_u64()].length(s.b.edge))}", right: "pieces that are made for a body that is more like it" } }
     }
     out
+}
+
+/// What is sewn onto a piece stays at least half as far from the outline and from other lines there as it is drawn, or half of this, in meters.
+priv const SPARE: f32 = 0.008
+/// In so many steps patches without room go over from their own size to that of the piece below them.
+priv const GIVES: u64 = 8
+
+/// Moves the patches with the pieces that they are sewn to. A patch keeps its size, and its middle goes where the piece goes. Where a piece gets so narrow or
+/// short that a patch would go beyond it or over another one, all patches on it get narrower and shorter as it does, as much as that takes. Returns for each
+/// patch how much of that it does, from 0 to 1.
+priv fn move_patches(g: Garment, mut out: Garment) -> Vec<f32> {
+    let much: Vec<f32> = std.Vec.filled(g.patches.len(), 0.0f32)
+    for _ in 0..=GIVES {
+        for k in 0..g.patches.len() {
+            let own = (g.panels.len() + k).to_u32()
+            for n in 0..g.patches[k].sewn.len() {
+                let s = g.patches[k].sewn[n]
+                out.patches[k].sewn[n].a = g.below(out, k, s.on, much[k], s.a)
+                out.patches[k].sewn[n].b = g.below(out, k, s.on, much[k], s.b)
+            }
+            for c in 0..g.patches[k].piece.corners.len() { out.patches[k].piece.corners[c] = g.moved(out, much, own, g.patches[k].piece.corners[c]) }
+        }
+        let tight = [i for i in 0..g.panels.len().to_u32() if !g.has_room(out, i)]
+        let more = false
+        for k in 0..g.patches.len() { if g.patches[k].is_cloth() && much[k] < 1.0 && g.patches[k].sewn.any(|s| tight.any(|i| i == s.on)) { much[k] += 1.0 / GIVES.to_f32(); more = true } }
+        if !more { break }
+    }
+    much
+}
+
+/// Where a place of a panel goes that is below a patch: with the middle of the patch, or as far as `much` says with the panel itself.
+priv fn Garment.below(g: Garment, now: Garment, patch: u64, on: u32, much: f32, at: math.Vec2) -> math.Vec2 {
+    let p = now.panels[on.to_u64()].clone()
+    let (sum, count) = (math.Vec2.ZERO, 0.0f32)
+    for o in g.patches[patch].sewn { if o.on == on { sum = sum.add(o.a).add(o.b); count += 2.0 } }
+    let middle = sum.scale(1.0 / count)
+    at.add(p.fitted(middle).sub(middle)).lerp(p.fitted(at), much)
+}
+
+/// Where a place of a panel or a patch goes when the garment is fitted. `much` is that of `move_patches`.
+priv fn Garment.moved(g: Garment, now: Garment, much: [f32], piece: u32, at: math.Vec2) -> math.Vec2 {
+    if piece.to_u64() < g.panels.len() { return now.panels[piece.to_u64()].fitted(at) }
+    let k = piece.to_u64() - g.panels.len()
+    let patch = g.patches[k]
+    if much[k] == 0.0 || patch.sewn.len() == 0 { return at }
+    let s = patch.sewn[0]
+    let there = s.place(patch.piece, at)
+    // What the patch does as a whole is said by where it is sewn, so here it only changes its shape.
+    s.unplace(patch.piece, there.add(g.below(now, k, s.on, much[k], there).sub(g.below(now, k, s.on, 0.0, there))))
+}
+
+/// The lines on a panel that its cloth is cut along, and what each is of: a patch, or a crease.
+priv fn Garment.lines_on(g: Garment, piece: u32) -> Vec<(u64, Vec<math.Vec2>)> {
+    let out: Vec<(u64, Vec<math.Vec2>)> = []
+    let shares = even_shares(12)
+    for k in 0..g.patches.len() { if g.patches[k].is_cloth() { for s in g.patches[k].sewn { if s.on == piece { out.push((k, [s.place(g.patches[k].piece, q) for q in g.patches[k].piece.along(s.edge, shares)])) } } } }
+    for i in 0..g.creases.len() { let c = g.creases[i]; if c.piece == piece { out.push((g.patches.len() + i, [c.a.lerp(c.b, t) for t in shares])) } }
+    out
+}
+
+/// Whether all patches on a panel have as much room as `SPARE` says, once it is fitted.
+fn Garment.has_room(g: Garment, now: Garment, piece: u32) -> bool {
+    let (drawn, fitted) = (g.lines_on(piece), now.lines_on(piece))
+    let (p, q) = (g.panels[piece.to_u64()].clone(), now.panels[piece.to_u64()].clone())
+    let border = q.border(0.005).0
+    let to_others: fn(Vec<(u64, Vec<math.Vec2>)>, u64, math.Vec2) -> f32 = { lines, of, at =>
+        let near = std.f32.MAX
+        for l in lines { if l.0 != of { for k in 0..l.1.len() - 1 { near = std.f32.min(near, nearest_on(l.1[k], l.1[k + 1], at).1) } } }
+        near
+    }
+    for i in 0..drawn.len() {
+        if drawn[i].0 >= g.patches.len() { continue }
+        for k in 0..drawn[i].1.len() {
+            let (a, b) = (drawn[i].1[k], fitted[i].1[k])
+            let (was, is_) = (p.nearest(a).2, q.nearest(b).2)
+            // What is sewn along the outline stays there.
+            if was < SNAP { if is_ >= SNAP { return false } } else if !is_inside(border, b) || is_ < std.f32.min(was, SPARE) * 0.5 { return false }
+            if to_others(fitted, fitted[i].0, b) < std.f32.min(to_others(drawn, drawn[i].0, a), SPARE) * 0.5 { return false }
+        }
+    }
+    true
 }
 
 /// The edge by which a piece is sewn along a zip, and the edge there that the zip closes.
