@@ -279,7 +279,7 @@ fn about_game(command: str, args: [str]) -> str needs { std.os.Libc, ichor.scrip
             }
             "try" => {
                 aim.help = .Some(help()?)
-                let answer = ichor.game.attempt(folders, library, aim)?
+                let answer = attempt_with_clothes(folders, library, aim)?
                 // What only looked at a part is not what the last whole check found.
                 if aim.place is .None && aim.tests is .None { std.sys.Fs.write(folders.out("try.json"), std.bytes.of_str(answer))? }
                 answer
@@ -289,7 +289,7 @@ fn about_game(command: str, args: [str]) -> str needs { std.os.Libc, ichor.scrip
                 if rest == "" { fail Refused { why: "done needs a sentence about what works now", example: "ichor done 'The guard hears a glass that breaks' game=$engine/games/cafe_night" } }
                 if aim.mark is .Some(n) { if !std.sys.Fs.exists(folders.out("marks/$n.play"))? { fail Refused { why: "there is no mark $n. ichor brief tells which there are" } } }
                 aim.help = .Some(help()?)
-                let answer = ichor.game.attempt(folders, library, aim)?
+                let answer = attempt_with_clothes(folders, library, aim)?
                 std.sys.Fs.write(folders.out("try.json"), std.bytes.of_str(answer))?
                 if is_refusal(answer) { return answer }
                 let path = std.path.join(folders.game, "journal.md")
@@ -306,6 +306,15 @@ fn about_game(command: str, args: [str]) -> str needs { std.os.Libc, ichor.scrip
         ichor.game.Wrong { json } => json
         _ => ?
     }
+}
+
+/// Checks a game, and whether its clothes can be cut for those who come to wear them.
+priv fn attempt_with_clothes(folders: ichor.game.Folders, library: str, aim: ichor.game.Aim) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { ichor.game.Broken, std.sys.IoError, ichor.motion.MotionError } {
+    let (answer, fittings) = ichor.game.attempt_fitting(folders, library, aim)?
+    let mistakes = misfits(folders, fittings)?
+    if mistakes.len() == 0 { return answer }
+    let all = std.text.join(mistakes, ",")
+    if answer.contains("\"failed\":[") { answer.replace("\"failed\":[", "\"failed\":[$all,") } else { answer.replace("{\"ok\":true,", "{\"ok\":false,\"failed\":[$all],") }
 }
 
 /// Half of the cores play tests, so that the rest of the computer goes on.
