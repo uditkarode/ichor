@@ -15,8 +15,8 @@ pub struct Drape {
     pub size: f32
     /// The garments as they were given, and whether each is tucked in.
     outfit: Vec<(Garment, bool)>
-    /// Below which height each was tucked in.
-    rims: Vec<f32>
+    /// Which room each was tucked into, as `Room.digest` has it, or 0.
+    rooms: Vec<u64>
     /// How well each of them lies.
     pub lies: Vec<Drawn>
 }
@@ -54,12 +54,19 @@ priv fn Garment.top(g: Garment, l: Layout) -> f32 {
     y
 }
 
+/// Makes a room as narrow as this garment is around the trunk, from the floor up to its upper end.
+priv fn Room.shut(mut r: Room, g: Garment, l: Layout, floor: f32) {
+    r.rim = std.f32.max(r.rim, floor + g.top(l) - 0.01)
+    let around = [l.rings.whole(.Trunk, k.to_f32() * SECTION) for k in 0..(g.top(l) / SECTION).to_u64() + 2]
+    for k in 0..around.len() { if k < r.around.len() { r.around[k] = std.f32.min(r.around[k], around[k]) } else { r.around.push(around[k]) } }
+}
+
 /// Draws a garment together on a body from where its points are.
-fn Made.put(m: Made, g: Garment, l: Layout, steps: Steps, move points: Vec<math.Vec3>, field: Field, s: Stand, rim: f32) -> Put {
+fn Made.put(m: Made, g: Garment, l: Layout, steps: Steps, move points: Vec<math.Vec3>, field: Field, s: Stand, room: Room) -> Put {
     let held: Vec<u32> = []
     // What is worn on the shoulders hangs from them by its weight.
     for x in g.sits { if ["neck", "shoulder"].any(|l| l == LEVELS[x.level.to_u64()]) { continue }; let c = m.cuts[x.edge.piece.to_u64()]; for p in c.edges[x.edge.edge.to_u64()] { held.push(c.points[p.to_u64()]) } }
-    draw_on(m.sheet, m.cuts, Layers.of(m.sheet, m.order(g), m.zipped(g), steps.folds), steps, move points, m.covers(g, l), held, m.sided(g), m.off_skin(g), field, s, rim)
+    draw_on(m.sheet, m.cuts, Layers.of(m.sheet, m.order(g), m.zipped(g), steps.folds), steps, move points, m.covers(g, l), held, m.sided(g), m.off_skin(g), field, s, if room.around.len() == 0 { .None } else { .Some(m.taken_in(g, l, room, s)) })
 }
 
 /// Puts the name of a garment before what is wrong with it.
@@ -103,18 +110,19 @@ pub fn Body.drape(b: Body, outfit: [(Garment, bool)], size: f32, before: Option<
     let s = skin.stand(m)
     let field = Field.of(b.points, b.triangles)
     let layers = layers_of(outfit)
-    let rims: Vec<f32> = std.Vec.filled(n, -std.f32.MAX)
+    let rooms: Vec<u64> = std.Vec.filled(n, 0u64)
     let lies: Vec<Drawn> = std.Vec.filled(n, Drawn { strain: 0.0, most: 0.0, deep: 0.0 })
     let known: Vec<u64> = if before is .Some(d) { layers_of(d.outfit) } else { [] }
     let still = true
     for k in 0..layers.len() {
         let i = layers[k]
-        // Tucked in below the highest of what it goes into.
-        if outfit[i].1 { for o in layers[k + 1..] { if outfit[o].0.takes_in() { rims[i] = std.f32.max(rims[i], b.floor + t.garments[o].top(t.layouts[o]) - 0.01) } } }
+        let room = Room { rim: -std.f32.MAX, around: [] }
+        if outfit[i].1 { for o in layers[k + 1..] { if outfit[o].0.takes_in() { room.shut(t.garments[o], t.layouts[o], b.floor) } } }
+        if room.around.len() > 0 { rooms[i] = room.digest() }
         let same: Option<u64> = .None
         if before is .Some(d) { if still && k < known.len() {
             let o = known[k]
-            if d.outfit[o].0.digest == outfit[i].0.digest && outfit[i].0.digest != 0 && d.outfit[o].1 == outfit[i].1 && d.rims[o] == rims[i] && d.sheets[o].points.len() == t.made[i].sheet.points.len() { same = .Some(o) }
+            if d.outfit[o].0.digest == outfit[i].0.digest && outfit[i].0.digest != 0 && d.outfit[o].1 == outfit[i].1 && d.rooms[o] == rooms[i] && d.sheets[o].points.len() == t.made[i].sheet.points.len() { same = .Some(o) }
         } }
         still = same is .Some(_)
         if before is .Some(d) { if same is .Some(o) {
@@ -125,11 +133,11 @@ pub fn Body.drape(b: Body, outfit: [(Garment, bool)], size: f32, before: Option<
             let (own, one) = (t.garments[i].clone(), t.made[i].clone())
             if k > 0 { s = skin.stand(m) }
             let rough = try { make(own, size * ROUGH)? } catch { f => fail of_garment(own, f) }
-            let first = rough.put(own, t.layouts[i], AT_FIRST, rough.placed(own, t.layouts[i], s, field), field, s, rims[i])
+            let first = rough.put(own, t.layouts[i], AT_FIRST, rough.placed(own, t.layouts[i], s, field), field, s, room)
             if first.lost { fail of_garment(own, first.restless(own)) }
             one.sheet.points = one.carried(rough, first.points)
             one.fold_collars(own, t.layouts[i], s, field)
-            let put = one.put(own, t.layouts[i], SETTLING, one.sheet.points.clone(), field, s, rims[i])
+            let put = one.put(own, t.layouts[i], SETTLING, one.sheet.points.clone(), field, s, room)
             let d = put.lies
             if put.lost { fail of_garment(own, put.restless(own)) }
             if d.strain > TIGHT { fail of_garment(own, Fault { at: "made_for", why: "on this body its cloth is stretched by ${std.f32.round(d.strain * 100.0).to_u64()} percent on average, so it does not go around it", right: "pieces that are as wide as made_for and ease say. ichor check clothes compares them" }) }
@@ -141,5 +149,5 @@ pub fn Body.drape(b: Body, outfit: [(Garment, bool)], size: f32, before: Option<
         }
         if k + 1 < layers.len() { field.wear(t.made[i].sheet); skin.wear(t.made[i].sheet, t.garments[i], t.made[i].cuts) }
     }
-    Drape { sheets: [x.sheet.clone() for x in t.made], garments: t.garments.clone(), cuts: [x.cuts.clone() for x in t.made], size, outfit: [(o.0.clone(), o.1) for o in outfit], rims, lies }
+    Drape { sheets: [x.sheet.clone() for x in t.made], garments: t.garments.clone(), cuts: [x.cuts.clone() for x in t.made], size, outfit: [(o.0.clone(), o.1) for o in outfit], rooms, lies }
 }

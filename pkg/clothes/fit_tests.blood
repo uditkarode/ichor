@@ -333,7 +333,7 @@ test "the legs of trousers come back when they got through each other" {
             points[i.to_u64()].x = middle - way * 0.03
             moved += 1
         }
-        let put = m.put(jeans, l, AT_FIRST, move points, field, s, -std.f32.MAX)
+        let put = m.put(jeans, l, AT_FIRST, move points, field, s, Room { rim: 0.0, around: [] })
         for (i, way) in m.sided(jeans) { let p = put.points[i.to_u64()]; if p.y < crotch && (p.x - middle) * way < -0.004 { through += 1 } }
         if moved < 10 || through > 0 { std.test.fail_msg("$through points are on the side of the other leg, after $moved were put there") }
     }
@@ -440,6 +440,32 @@ test "one more garment leaves what lies beneath it as it is" {
         // Tucked in it lies beneath, so both are new.
         let tucked = b.drape([(skirt.clone(), false), (shirt.clone(), true)], 0.024, .Some(first.clone()))?
         assert tucked.sheets[0].points[0] != first.sheets[0].points[0]
+    }
+}
+
+test "a shirt that is tucked in under a belly lies smooth, and so does what it is tucked into" {
+    provide { std.sys.Host } {
+        let b = plain_body_with(1.75, 1.15, 0.095, false)
+        let d = b.drape([(read_example("plain_shirt")?, true), (read_example("tube_skirt")?, false)], 0.02, .None)?
+        for i in 0..2u64 {
+            let (sheet, corners): (ichor.cloth.Sheet, Vec<[u32; 3]>) = (d.sheets[i].clone(), [t.points for t in d.sheets[i].triangles])
+            let (skin, own) = (cuts(sheet.points, corners, b.points, b.triangles, false) + cuts(b.points, b.triangles, sheet.points, corners, false), cuts(sheet.points, corners, sheet.points, corners, true))
+            if skin > 0 || own > 4 || d.lies[i].strain > 0.03 { std.test.fail_msg("${sheet.name}: $skin sides go through the skin and $own through the cloth itself, strain ${d.lies[i].strain}") }
+        }
+    }
+}
+
+test "a shirt is tucked in anew when what it is tucked into gets narrower" {
+    provide { std.sys.Host } {
+        let b = plain_body(1.75, 1.0)
+        let (shirt, skirt) = (read_example("plain_shirt")?, read_example("tube_skirt")?)
+        let first = b.drape([(shirt.clone(), true), (skirt.clone(), false)], 0.024, .None)?
+        let narrow = skirt.clone()
+        for i in 0..narrow.panels.len() { for k in 0..narrow.panels[i].corners.len() { narrow.panels[i].corners[k].x *= 0.96 } }
+        narrow.digest += 1
+        let second = b.drape([(shirt.clone(), true), (narrow, false)], 0.024, .Some(first.clone()))?
+        assert first.garments[1].panels[0].fitted(first.garments[1].panels[0].corners[0]).y == second.garments[1].panels[0].fitted(second.garments[1].panels[0].corners[0]).y
+        assert second.rooms[0] != first.rooms[0] && [i for i in 0..first.sheets[0].points.len() if second.sheets[0].points[i] != first.sheets[0].points[i]].len() > 0
     }
 }
 
