@@ -11,6 +11,7 @@ tools/people_labels.py reads, and the maps that tools/scan_maps.py makes have to
 tools/hair.py: green where hair is, red which way it runs, and blue where its whorl is.
 """
 import concurrent.futures as futures
+import hashlib
 import io
 import pathlib
 import sys
@@ -371,7 +372,17 @@ def made(name, kind):
     path = MAPS / f"{name}_{kind}"
     if not path.exists():
         raise Refused(f"{short(path)} is missing. Make it first with: uv run tools/scan_maps.py {name}")
+    said = MAPS / f"{name}_labels.txt"
+    if not said.exists() or said.read_text() != sum_of_labels(name):
+        raise Refused(f"{short(path)} was made from other labels than tools/labels/people/{name} has now. Make it again with: uv run tools/scan_maps.py {name}")
     return path
+
+
+def sum_of_labels(name):
+    """What the maps of a scan are made from: a sum of its label pictures and of what their colors mean."""
+    who = people_labels.Scanned(name)
+    pictures = [who.folder / who.material("scan")[k] for k in ("labels", "bones")]
+    return hashlib.md5(b"".join(p.read_bytes() + p.with_suffix(".json").read_bytes() for p in pictures)).hexdigest()
 
 
 def map_of(name, kind):

@@ -118,6 +118,20 @@ class Prepared(Case):
         with self.refused("One_shape.npy is missing", "uv run tools/scan_maps.py One"):
             scans.prepared("One")
 
+    def test_maps_of_other_labels(self):
+        self.patch(scans, "MAPS", self.folder)
+        np.save(self.folder / "One_shape.npy", sheet().pos + (0, 1, 0))
+        with self.refused("One_shape.npy was made from other labels", "uv run tools/scan_maps.py One"):
+            scans.prepared("One")
+        (self.folder / "One_labels.txt").write_text(scans.sum_of_labels("One"))
+        np.testing.assert_allclose(scans.prepared("One").pos, sheet().pos + (0, 1, 0), atol=1e-6)
+        # Who the figures are is not in the maps, and where a garment is, is.
+        self.label(figure="Another")
+        scans.prepared("One")
+        self.label(rows=("hair", "skin", "vest", "vest", "letters", "vest", "phone", "floor"))
+        with self.refused("One_shape.npy was made from other labels"):
+            scans.prepared("One")
+
 
 class Standing(Case):
     """Someone who stays as they were scanned."""
@@ -127,6 +141,7 @@ class Standing(Case):
         self.patch(scans, "MAPS", self.folder)
         self.patch(scans, "OUT", self.folder)
         np.save(self.folder / "One_shape.npy", sheet().pos)
+        (self.folder / "One_labels.txt").write_text(scans.sum_of_labels("One"))
         for kind, mode, color in (("light", "RGB", (200, 200, 200)), ("gloss", "RGBA", (0, 128, 0, 255))):
             Image.new(mode, (64, 64), color).save(self.folder / f"One_{kind}.png")
 
