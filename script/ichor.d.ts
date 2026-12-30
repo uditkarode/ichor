@@ -369,7 +369,7 @@ declare module "ichor" {
      * where they look, as that of a flashlight. blade: its front is up, as that of a sword.
      */
     readonly grip: "around" | "flat" | "level" | "handle" | "two_hands" | "ahead" | "blade"
-    /** The point of the model that the hand has, or for two hands the one between them. "handle", "two_hands", "ahead" and "blade" need it. Without it, it is the middle, or for "flat" the edge. */
+    /** The point of the model that the hand has, or for two hands the one between them. "handle", "two_hands", "ahead" and "blade" need it. Without it, it is the middle, or for "flat" the edge. Two hands are at the sides there. They are nearer to the body where the arms are too short, and below it where it is too wide. */
     readonly at?: Vec3
     /** The side of it that is at the thumb. "around", "flat" and "handle" need it. The thumb looks up, and for "handle" ahead. */
     readonly thumb?: Side

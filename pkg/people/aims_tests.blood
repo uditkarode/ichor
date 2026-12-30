@@ -180,6 +180,46 @@ test "a flashlight points its front to where someone looks, and a sword has it u
     }
 }
 
+/// How far a point is from the surface of a box around the origin, and below zero inside.
+priv fn outside(p: math.Vec3, size: math.Vec3) -> f32 {
+    let d = p.abs().sub(size.scale(0.5))
+    let out = math.Vec3.new(std.f32.max(d.x, 0.0), std.f32.max(d.y, 0.0), std.f32.max(d.z, 0.0))
+    out.length() + std.f32.min(std.f32.max(d.x, std.f32.max(d.y, d.z)), 0.0)
+}
+
+test "both hands lie on the surface of what they carry and never inside, and arms that are too short for the middle of its sides have it nearer to the body" {
+    let at = math.Vec3.new(3.0, 0.0, 2.0)
+    let (nearer, under) = (0u64, 0u64)
+    for tall in [0.7f32, 1.0, 1.15] {
+        let c = cast_in(tall)
+        let eye = View { eye: at.add(math.Vec3.new(0.0, 1.64 * tall, 0.0)), way: math.Vec3.NEG_Z }
+        for wide in [0.12f32, 0.4, 0.7, 1.1] { for deep in [0.2f32, 0.55] { for high in [0.2f32, 0.55] { for back in [0.0f32, 0.08] {
+            let size = math.Vec3.new(wide, high, deep)
+            let said = Load { at: .Some(math.Vec3.new(0.0, -0.02, back)), ..Load.new(size, .Both, math.Vec3.Y) }
+            let load = said.carried_by(c.kinds[0], [(math.Vec3.ZERO, size)])
+            let views: Vec<Option<View>> = [.None, .Some(eye), .Some(View { way: math.Vec3.new(0.0, -0.5, -0.85).normalize_or_zero(), ..eye })]
+            for view in views {
+                let a = after_a_second(c, State { at, heading: 0.0, load: .Some(load), view })
+                let .Some(p) = a.held(c) else { std.test.fail_msg("nothing is in their hands"); return }
+                let (bones, _) = a.bones(c)
+                for name in ["R Hand", "L Hand"] {
+                    let hand = bones[c.kinds[0].skeleton.names.index_of(name) ?? 0]
+                    let own: fn(ichor.scene.Place, ichor.scene.Place, f32) -> math.Vec3 = { p, hand, along => p.turn.conjugate().mul_vec3(hand.at.add(hand.turn.mul_vec3(math.Vec3.new(along, SKIN, 0.0))).sub(p.at)) }
+                    // From the wrist over the palm to the ends of the fingers.
+                    for along in [0.0f32, PALM_AT, 0.18] { assert outside(own(p, hand, along), size) > -0.012 }
+                    let palm = own(p, hand, PALM_AT)
+                    assert outside(palm, size) < 0.012
+                    if load.below { assert (palm.y + high * 0.5).abs() < 0.012 } else { assert (palm.x.abs() - wide * 0.5).abs() < 0.012 && (palm.y + 0.02).abs() < 0.012 && palm.z > back - 0.012 }
+                }
+                // It stays before the belly.
+                if view is .None { assert p.at.z + deep * 0.5 < at.z - 0.12 }
+            }
+            if load.below { under += 1 } else if load.place().z > back + 0.001 { nearer += 1 } else { assert load.place().z == back }
+        } } } }
+    }
+    assert nearer > 0 && under > 0
+}
+
 test "what hangs from the hand is before the eyes when it is a lantern, and beside the leg when it is a case" {
     let c = cast_in(1.0)
     let at = math.Vec3.new(3.0, 0.0, 2.0)
