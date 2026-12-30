@@ -61,7 +61,7 @@ test "a thing that shines gives light where it is" { provide { std.sys.MemFs } {
     let near = l.lux(m, math.Vec3.new(-0.5, 1.05, 0.0))
     // A twentieth of a meter of radius is 628 lumen, and half a meter away that is 200 lux.
     assert near > 180.0 && near < 230.0
-    m.put(n, math.Vec3.new(1.5, 1.0, 0.0), math.Quat.IDENTITY)?
+    m.put(n, math.Vec3.new(1.5, 1.0, 0.0), math.Quat.IDENTITY, true)?
     assert l.lux(m, math.Vec3.new(-0.5, 1.05, 0.0)) < near * 0.15
     m.set_mode(n, .Gone)?
     assert l.lux(m, math.Vec3.new(-0.5, 1.05, 0.0)) < 0.01
