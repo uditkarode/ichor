@@ -203,3 +203,74 @@ priv fn beyond(p: Panel, edge: u32, share: f32) -> math.Vec2 {
     let way = q[2].sub(q[0])
     q[1].sub(left_of(way).scale(0.005 / way.length()))
 }
+
+test "a crease that was worn in stands up where it is pale" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let r = Relief.new(g)
+        assert r.ridges.len() > 40
+        let up: f32 = 0.0
+        for c in r.ridges {
+            // Its crest goes through its middle, and half of its width away the cloth lies lower.
+            let side = math.Vec2.new(-std.f32.sin(c.turn), std.f32.cos(c.turn)).scale(c.size.y)
+            let (a, b) = (c.at.add(side), c.at.sub(side))
+            assert c.rubbed(c.at) > 0.25 && c.rubbed(c.at) > c.rubbed(a) + 0.2 && c.rubbed(c.at) > c.rubbed(b) + 0.2
+            up += r.height(c.piece, c.at).waves - 0.5 * (r.height(c.piece, a).waves + r.height(c.piece, b).waves)
+        }
+        up /= r.ridges.len().to_f32()
+        if up < 0.0002 || up > 0.0015 { std.test.fail_msg("creases stand $up m high") }
+    }
+}
+
+test "a belt loop is three layers thick and stands off from the waistband in its middle" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let r = Relief.new(g)
+        let t = thickness("denim")
+        for name in ["loop_1", "loop_3", "loop_5"] {
+            let i = g.find(name) ?? 0
+            let p = g.piece(i)
+            let (low, high) = (std.f32.MAX, -std.f32.MAX)
+            for q in p.corners { low = std.f32.min(low, q.y); high = std.f32.max(high, q.y) }
+            for e in 0..p.edges.len() { if r.finishes[i.to_u64()][e].ending == .Fold { assert r.finishes[i.to_u64()][e].stack > 2.4 * t } }
+            let place = r.below(g, i, math.Vec2.new(0.0, (low + high) * 0.5)) ?? Place { piece: 0, at: math.Vec2.ZERO }
+            let over = r.lift(g, i, math.Vec2.new(0.0, (low + high) * 0.5)) - r.height(place.piece, place.at).layers
+            if over < 3.0 * t || over > 0.006 { std.test.fail_msg("the middle of $name is $over m over the band") }
+        }
+    }
+}
+
+test "cloth that was never washed or worn has the color of its dye" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        g.wash = Wash {}
+        let r = Relief.new(g)
+        let i = g.find("back_left") ?? 0
+        let p = g.piece(i)
+        let at = math.Vec2.new(0.0, 0.4)
+        let c = g.color_at(r, i, p, at, p.bolt(at, true), Crest {})
+        assert (c.x - g.dye.x).abs() < 0.003 && (c.y - g.dye.y).abs() < 0.004 && (c.z - g.dye.z).abs() < 0.006
+    }
+}
+
+test "a loop that crosses a seam hangs together" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let m = maker(g, laid_out(g, 0.012), DISTANCES[0])
+        let band = g.find("waistband") ?? 0
+        for name in ["loop_1", "loop_2", "loop_3", "loop_4", "loop_5"] {
+            let i = g.find(name) ?? 0
+            let (low, high) = (math.Vec2.splat(std.f32.MAX), math.Vec2.splat(-std.f32.MAX))
+            for q in g.piece(i).corners { low = low.min(q); high = high.max(q) }
+            let on_band: u64 = 0
+            for k in 0..200u64 {
+                let at = math.Vec2.new(low.x + (high.x - low.x) * ((k % 10).to_f32() + 0.5) / 10.0, low.y + (high.y - low.y) * ((k / 10).to_f32() + 0.5) / 20.0)
+                let (a, b) = (m.goes(i, at).0, m.goes(i, at.add(math.Vec2.new(0.0005, 0.0))).0)
+                if a.piece == band { on_band += 1 }
+                if a.piece == b.piece && a.at.distance(b.at) > 0.0008 { std.test.fail_msg("$name is torn by ${a.at.distance(b.at)} m") }
+            }
+            // It is 5.4 cm long, on a band of 4 cm.
+            if on_band < 130 || on_band > 165 { std.test.fail_msg("$on_band of 200 places of $name are on the band") }
+        }
+    }
+}
