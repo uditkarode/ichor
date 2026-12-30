@@ -432,6 +432,8 @@ declare module "ichor" {
     readonly fastens?: Readonly<Record<string, readonly [ClothPart, ClothPart]>>
     /** Meters of its edge that are folded under and sewn, 0 to 0.1. 0.01 by default, and 0 leaves it as it was cut. Less light goes through the two layers. */
     readonly hem?: number
+    /** Meters between those of its points that move, 0.01 to 0.03. 0.01 by default, which small folds need. With 0.02 a quarter of the points is left, which the graphics card moves much faster, and folds are larger. It is drawn as round either way. */
+    readonly points_apart?: number
     /** Seconds for which it has already been falling when the place shows first, 0 to 10, so that it lies there from the start. What holds it then does so from the start too. People are not in its way yet. */
     readonly settled?: number
   }

@@ -4,15 +4,13 @@ namespace ichor.game
 
 /// What the model of a cloth says: its name, meters across it and along its warp, whether it begins upright, what it is made of, and the lines on
 /// it that each fastening closes, by the ends of the first one and of the second one. For `settled` seconds it falls before the place shows, and `hem` meters
-/// of its edge are folded under.
-pub struct Weave { pub name: str, pub size: math.Vec2, pub upright: bool, pub fabric: str, pub color: math.Vec3, pub fastens: Vec<Vec<math.Vec2>> = [], pub fabrics: Vec<str> = [], pub settled: f32 = 0.0, pub hem: f32 = 0.0 }
+/// of its edge are folded under. Its points are `apart` meters from each other.
+pub struct Weave { pub name: str, pub size: math.Vec2, pub upright: bool, pub fabric: str, pub color: math.Vec3, pub fastens: Vec<Vec<math.Vec2>> = [], pub fabrics: Vec<str> = [], pub settled: f32 = 0.0, pub hem: f32 = 0.0, pub apart: f32 = 0.01 }
 
-/// Meters between the points of a cloth that the graphics card moves, which small folds need, and the most points of one. A larger cloth has them
-/// farther apart.
-priv const APART: f32 = 0.01
+/// The most points of a cloth that the graphics card moves. A larger one has them farther apart than it says.
 priv const MOST_POINTS: f32 = 40000.0
-/// Each triangle between them is drawn as so many times so many.
-priv const SPLIT: u32 = 2
+/// Meters between the points that a cloth is drawn with, which lie on the curve through those that move.
+priv const DRAWN: f32 = 0.005
 /// Meters between two pairs of places that a fastening closes, and the most pairs of one.
 priv const TEETH: f32 = 0.02
 priv const MOST_PAIRS: f32 = 200.0
@@ -79,6 +77,7 @@ fn weaves_in(text: str) -> Vec<Weave> {
             fabric: word_in(c, "fabric") ?? "", color: ichor.scene.read_color(word_in(c, "color") ?? "") ?? math.Vec3.splat(0.5), fastens, fabrics
             settled: if c.get_view("settled") is .Some(x) { (x.as_f64() ?? 0.0).to_f32() } else { 0.0 }
             hem: if c.get_view("hem") is .Some(x) { (x.as_f64() ?? 0.0).to_f32() } else { 0.0 }
+            apart: if c.get_view("points_apart") is .Some(x) { (x.as_f64() ?? 0.01).to_f32() } else { 0.01 }
         })
     }
     out
@@ -89,11 +88,14 @@ fn weave_of(all: [Weave], model: str) -> Option<Weave> {
     .None
 }
 
+/// Each triangle between its points is drawn as so many times so many.
+fn Weave.split(w: Weave) -> u32 { std.f32.round(w.apart / DRAWN).to_u32() }
+
 /// Puts the cloth of a thing into the scene.
 fn Stage.weave(mut st: Stage, mut s: ichor.scene.Scene, thing: u64, t: Placement, w: Weave) {
     let number = ichor.scene.fabric_number(w.fabric)
     let material = s.add_material_like(t.kind, ichor.scene.cloth_material(number, w.color), "fabric")
-    let apart = std.f32.max(APART, std.f32.sqrt(w.size.x * w.size.y / MOST_POINTS))
+    let apart = std.f32.max(w.apart, std.f32.sqrt(w.size.x * w.size.y / MOST_POINTS))
     let sheet = ichor.cloth.grid(w.size.x, w.size.y, apart, s.cloth_fabric(number))
     for f in w.fabrics {
         let _ = s.cloth_fabric(ichor.scene.fabric_number(f))
@@ -117,7 +119,7 @@ fn Stage.weave(mut st: Stage, mut s: ichor.scene.Scene, thing: u64, t: Placement
     }
     sheet.name = t.name.clone()
     sheet.points = c.begins()
-    c.sheet = s.add_sheet(move sheet, SPLIT, material, w.hem)
+    c.sheet = s.add_sheet(move sheet, w.split(), material, w.hem)
     st.cloths.push(move c)
 }
 
