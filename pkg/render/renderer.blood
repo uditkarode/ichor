@@ -2362,7 +2362,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.aim_clouds(seconds, fresh)
     if r.between > 0 && r.prepare_between(r.between) is .Some(_) { r.between = 0 }
     let cloth_seconds = r.world.settle_clothes(mut bending, seconds, ROUNDS)
-    r.world.settle_wind(mut bending, r.camera, aspect, street_wind(r.look), street_way(r.blown), r.time.to_f32(), seconds == 0.0)
+    r.world.settle_wind(mut bending, r.camera, aspect, street_wind(r.look), street_way(r.blown), r.time.to_f32(), cloth_seconds == 0.0)
     r.world.settle_land(r.camera.eye, seconds)
     r.world.make_room(r.dev)?
     // A growing flock can require a larger instance structure.
@@ -3445,6 +3445,44 @@ test "what is put somewhere has no place in the last frame, and takes no cloth a
     }
 }
 
+/// Someone who stands at `x`, with one bone.
+priv fn standing_at(x: f32) -> Stand {
+    let bones: Vec<u32> = []
+    push_transform(mut bones, math.Transform.IDENTITY)
+    Stand { bones, place: math.Transform.from_translation(math.Vec3.X.scale(x)) }
+}
+
+test "clothes have a place in the last frame while who wears them walks, and none when these are put somewhere, come back or get them" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        let scene = draped(true)
+        let mesh = scene.add_box(math.Vec3.splat(0.2), 0)
+        let object = scene.add_object("a box", true)
+        scene.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
+        let view_ = scene.view
+        let world = World.load(dev, move scene, 64, "shaders")?
+        let c = Camera { eye: view_.eye, forward: view_.forward, fov_y: view_.fov_y }
+        let has_past: fn(World, u32) -> bool = { w, sheet => w.sheet_movers.any(|x| x.0 == sheet && w.movers[x.1].was == w.movers[x.1].now) }
+        world.bodies.all.push(Body { figure: 0, rig: 0, solid: 0, first: 0, points: 1, pivots: [math.Vec3.ZERO], shown: true, there: true, on: [1], now: .Some(standing_at(0.0)), before: .Some(standing_at(0.0)) })
+        let cmd = ichor.gpu.Gpu.begin(dev)
+        for (x, put, back, seconds, past) in [(0.01f32, false, false, 0.016f32, true), (5.0, true, false, 0.016, false), (5.01, false, false, 0.016, true), (5.01, true, false, 0.016, true), (5.01, false, true, 0.016, false), (9.0, true, false, 0.0, false)] {
+            world.bodies.all[0].now = .Some(standing_at(x))
+            world.bodies.all[0].jumps = put
+            world.bodies.all[0].there = !back
+            let b = world.settle_figures(c, 1.6, 720.0)
+            let goes = world.settle_clothes(mut b, seconds, 0)
+            assert goes == (if seconds > 0.0 { seconds } else { BLINK })
+            world.settle_wind(mut b, c, 1.6, math.Vec3.ZERO, math.Vec3.ZERO, 0.0, goes == 0.0)
+            if !has_past(world, 0) || has_past(world, 1) != past { std.test.fail_msg("at $x") }
+            world.settle(cmd, dev, 0)
+        }
+        world.take_clothes(Gives { cabin: 0, body: 0, clothes: [PutOn { there: 0, here: 0, points: [], order: 1, comes: true }, PutOn { there: 1, here: 1, points: [], order: 2, comes: false }], off: [], start: standing_at(9.0), way: math.Vec3.ZERO })
+        let _ = settled(mut world, c, false)
+        assert !has_past(world, 0) && has_past(world, 1)
+    }
+}
+
 test "sheets move after everything else that bends and before rays look for them" {
     provide { ichor.gpu.NoCard, std.sys.Host } {
         let dev = ichor.gpu.Gpu.open(Set.new(), "")?
@@ -3460,6 +3498,10 @@ test "sheets move after everything else that bends and before rays look for them
             if waves { assert order == ["bend", "sheets", "bend_meshes", "build_scene"] } else { assert order.len() == 0 }
             let _ = r.draw(0.0)?
             assert !r.steps.contains("sheets") && !r.steps.contains("bend_meshes") && r.steps.contains("bend") == waves
+            // Clothes that came to someone are seen although no time goes by.
+            r.world.bodies.news = waves
+            let _ = r.draw(0.0)?
+            assert r.steps.contains("sheets") == waves && r.steps.contains("bend_meshes") == waves
         }
     }
 }

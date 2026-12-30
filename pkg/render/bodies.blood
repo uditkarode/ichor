@@ -163,6 +163,7 @@ priv fn World.settle_body(mut w: World, i: u64, mut out: Bending) {
     let .Some(start) = w.bodies.all[i].start() else { return }
     let on = w.bodies.all[i].on.clone()
     let hops = w.bodies.all[i].hops()
+    let back = !w.bodies.all[i].there
     if shown != w.bodies.all[i].there {
         w.sheets[0].show_solid(solid, shown)
         for n in on { w.show_sheet(n, shown) }
@@ -173,6 +174,7 @@ priv fn World.settle_body(mut w: World, i: u64, mut out: Bending) {
         let by = now.place.mul(before.place.inverse())
         for n in on { w.sheets[0].carry(n, by) }
         w.bodies.all[i].held = HOP_FRAMES
+        if back || (w.bodies.all[i].jumps && now.place != before.place) { for n in on { w.sheets_laid[n.to_u64()] = true } }
     } }
     let clings = w.bodies.all[i].far || w.bodies.all[i].held > 0
     if clings != w.bodies.all[i].clings { for n in on { w.sheets[0].follow(n, solid, clings) } }
@@ -198,6 +200,7 @@ fn World.take_clothes(mut w: World, g: Gives) {
         w.sheets[0].set_order(x.there, wearer, x.order)
         if !x.comes { continue }
         w.show_sheet(x.there, there)
+        w.sheets_laid[x.there.to_u64()] = true
         w.sheets[0].follow(x.there, w.bodies.all[g.body].solid, w.bodies.all[g.body].clings)
     }
     w.bodies.all[g.body].on = [x.there for x in g.clothes]
