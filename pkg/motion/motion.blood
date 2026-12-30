@@ -321,8 +321,9 @@ priv fn parts_of(s: ichor.scene.Scene, instances: [u32], center: math.Vec3, chai
     out
 }
 
-/// `white` is the share of light that it sends back, which nobody asks of people and of what rolls around.
-fn surface(kind: u8, white: f32 = 0.0) -> bbox3d.SurfaceMaterial { bbox3d.SurfaceMaterial { user_material_id: kind.to_u64() | hue_of(white) } }
+/// What is no part of the ground: tires hold on it as on dry asphalt. `white` is the share of light that it sends back, which nobody asks
+/// of people and of what rolls around.
+fn surface(kind: u8, white: f32 = 0.0) -> bbox3d.SurfaceMaterial { bbox3d.SurfaceMaterial { user_material_id: kind.to_u64() | hue_of(white) | held(1.0) } }
 
 /// Knocks slower than this are not heard.
 priv const KNOCKS_FROM: f32 = 0.35

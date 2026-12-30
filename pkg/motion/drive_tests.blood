@@ -46,6 +46,13 @@ test "a car stands still as its model has it, sleeps, and gets to 60 km/h in a f
     assert way > fast * fast / 2.0 / 11.0 && way < fast * fast / 2.0 / 7.0
 }
 
+test "tires hold on a thing as they do on a street" {
+    let m = track(1.0, 0.0)?
+    let _ = m.add_thing(Thing { name: "deck", forms: [Form { white: 0.2, size: math.Vec3.new(8.0, 0.04, 160.0), middle: math.Vec3.new(0.0, 0.02, -85.0) }], mode: .Still, at: math.Vec3.ZERO })?
+    drive_on(mut m, 4.5, 1.0, 0.0, 0.0)?
+    assert m.where_is(0)?.at.y > 0.02 && m.drives_at(0)?.0 > 16.7
+}
+
 test "a car goes round a curve at 50 km/h on its wheels, and slides farther out on gravel" {
     let radii: Vec<f32> = []
     let slid: Vec<f32> = []
