@@ -1904,7 +1904,7 @@ declare module "ichor" {
     secondsToWalk(from: Somewhere, to: Somewhere, speed?: number): number | null
     /** Whether someone gets from one to where the other is in reach, with the doors as they are now: a shut one is in the way. */
     canReach(from: Somewhere, to: Somewhere): boolean
-    /** Whether something is before the eyes of someone who stands there. It does not count light. */
+    /** Whether something is before the eyes of a character, or of the player if they stood there. It does not count light. */
     canSee(from: Somewhere, to: Somewhere): boolean
     /** Where one more thing would go, for a kind or for a size, or why it does not fit. */
     fits(what: KindName | Vec3, where: Where): { readonly at: Vec3; readonly area: AreaName | null } | { readonly why: string; readonly valid?: readonly string[]; readonly example?: string }
