@@ -22,6 +22,7 @@ import people_labels
 import poses
 import scans
 import seated
+import walkers
 from pack import Gltf
 from people_labels import PLACED, Refused, Scanned
 
@@ -142,6 +143,15 @@ class Standing(Case):
     def test_scans_that_are_only_bent(self):
         with self.refused("One.body.json", "as it was scanned", "Someone"):
             scans.make("One")
+
+
+class Walkers(unittest.TestCase):
+    def test_names_that_nobody_has(self):
+        walking = [{"scan": s, "at": i} for i, s in enumerate(("coat", "suit", "coat"))]
+        self.assertEqual([p["at"] for p in walkers.chosen([], walking)], [2, 1])
+        self.assertEqual([p["scan"] for p in walkers.chosen(["suit"], walking)], ["suit"])
+        with self.assertRaisesRegex(SystemExit, "there is no walker called cape, hat, only coat, suit"):
+            walkers.chosen(["cape", "suit", "hat"], walking)
 
 
 class Laid(Case):
