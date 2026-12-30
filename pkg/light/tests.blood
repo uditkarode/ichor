@@ -8,14 +8,14 @@ priv fn block(x: (f32, f32), y: (f32, f32), z: (f32, f32)) -> ichor.scene.Block 
 }
 
 /// Four meters wide, three deep and 2.6 high, with a doorway to the south.
-priv fn room(of: str) -> ichor.scene.Scene needs { std.sys.Fs } {
+priv fn room(of: str) -> ichor.scene.Scene needs { std.sys.Fs } fails { ichor.scene.BadFile } {
     let s = ichor.scene.Scene.new()
     let all: Vec<(ichor.scene.Block, str)> = []
     for b in [
         block((-12.0, 12.0), (-0.2, 0.0), (-12.0, 12.0)), block((-2.1, 2.1), (2.6, 2.7), (-1.6, 1.6)), block((-2.1, -2.0), (0.0, 2.6), (-1.6, 1.6)), block((2.0, 2.1), (0.0, 2.6), (-1.6, 1.6))
         block((-2.0, 2.0), (0.0, 2.6), (-1.6, -1.5)), block((-2.0, -0.45), (0.0, 2.6), (1.5, 1.6)), block((0.45, 2.0), (0.0, 2.6), (1.5, 1.6)), block((-0.45, 0.45), (2.1, 2.6), (1.5, 1.6))
     ] { all.push((b, of.clone())) }
-    s.add_blocks(all)
+    s.add_blocks(all)?
     s
 }
 
@@ -24,8 +24,8 @@ priv fn motion_of(s: ichor.scene.Scene) -> ichor.motion.Motion fails { ichor.mot
 test "a lamp gives what its lumen say, and walls add to it" { provide { std.sys.MemFs } {
     let given: Vec<f32> = []
     for of in ["#000000", "plaster"] {
-        let s = room(of)
-        s.add_lamp(math.Vec3.new(0.0, 2.0, 0.0), 1000.0)
+        let s = room(of)?
+        s.add_lamp(math.Vec3.new(0.0, 2.0, 0.0), 1000.0, 0.0)?
         let m = motion_of(s)?
         let l = Light.new(s, NIGHT)?
         given.push(l.lux(m, math.Vec3.new(0.0, 0.5, 0.0)))
@@ -36,8 +36,8 @@ test "a lamp gives what its lumen say, and walls add to it" { provide { std.sys.
 } }
 
 test "what stands in the way of a lamp makes a shadow, until it goes" { provide { std.sys.MemFs } {
-    let s = room("#101010")
-    s.add_lamp(math.Vec3.new(-1.5, 1.2, 0.0), 1000.0)
+    let s = room("#101010")?
+    s.add_lamp(math.Vec3.new(-1.5, 1.2, 0.0), 1000.0, 0.0)?
     let m = motion_of(s)?
     let l = Light.new(s, NIGHT)?
     let at = math.Vec3.new(1.5, 1.0, 0.0)
@@ -52,7 +52,7 @@ test "what stands in the way of a lamp makes a shadow, until it goes" { provide 
 } }
 
 test "a thing that shines gives light where it is" { provide { std.sys.MemFs } {
-    let s = room("#101010")
+    let s = room("#101010")?
     let m = motion_of(s)?
     let torch = s.add_model("torch", math.Vec3.splat(0.1), [ichor.scene.ModelPart { shape: .Ball(0.05), finish: ichor.scene.Finish { glow: 20000.0 } }])?
     let (object, movers) = s.place_model(torch, .None, math.Transform.IDENTITY)
@@ -68,7 +68,7 @@ test "a thing that shines gives light where it is" { provide { std.sys.MemFs } {
 } }
 
 test "the sky is bright outside, and some of it comes in" { provide { std.sys.MemFs } {
-    let s = room("plaster")
+    let s = room("plaster")?
     let m = motion_of(s)?
     let l = Light.new(s, Sky { sun_height: 0.8, sun_heading: 0.0, clouds: 0.0 })?
     let outside = l.lux(m, math.Vec3.new(-8.0, 1.0, 8.0))

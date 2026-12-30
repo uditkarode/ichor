@@ -5,6 +5,10 @@ const wood = { of: "oak", color: "#a57c4d" } as const
 
 export default model({
   size: [w, h, d],
+  weight: 11,
+  made_of: "wood",
+  stands: "floor",
+  climb: "ladder",
   words: "wooden ladder, wood steps",
   parts: [
     // Two rails that come together a little at the top, rungs with their ends in them, and iron rods below two of them.

@@ -101,7 +101,7 @@ fn State.reconstruct(s: State, order: u64, r: Reconstruction, f: ichor.gpu.Denoi
     })
     let _ = Call.c3(if r.enlarges { s.dlss.enlarge } else { s.dlss.run }, commands, r.feature, frame)
     // It leaves its own tables bound.
-    s.bind_tables(order)
+    forget_tables(order)
     s.barrier(mut d, commands)
 }
 
@@ -151,6 +151,6 @@ fn State.generate(s: State, order: u64, g: Reconstruction, f: ichor.gpu.Interpol
         aspect: f.aspect
     })
     let _ = Call.c3(s.dlss.run_between, commands, g.feature, between)
-    s.bind_tables(order)
+    forget_tables(order)
     s.barrier(mut d, commands)
 }

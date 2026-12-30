@@ -32,6 +32,8 @@ pub struct Form {
     pub solids: Vec<ichor.scene.Solid> = []
     /// What it is made of, as given to `Motion.new`.
     pub kind: u8 = 0
+    /// Kilograms. What is loose needs them.
+    pub weight: Option<f32> = .None
     /// Its movers in the scene, and where each of them is.
     pub movers: Vec<(u64, math.Transform)> = []
 }
@@ -43,8 +45,6 @@ pub struct Thing {
     /// It has the first of these, until `Motion.set_form` says otherwise.
     pub forms: Vec<Form>
     pub mode: Mode = .Still
-    /// Kilograms, or nothing for what things of that size weigh.
-    pub weight: Option<f32> = .None
     pub at: math.Vec3
     pub turn: math.Quat = math.Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
 }
@@ -82,13 +82,6 @@ priv fn body_type_of(mode: Mode) -> bbox3d.BodyType { if mode == .Loose { .Dynam
 priv fn is_solid(mode: Mode) -> bool { mode == .Still || mode == .Loose }
 priv fn filter_as(mode: Mode) -> bbox3d.Filter { bbox3d.Filter { category_bits: if mode == .Loose { LOOSE } else { PLACED } } }
 
-/// Kilograms of a thing of this size. Most are hollow, and made of sheets and boards.
-priv fn usual_weight(size: math.Vec3) -> f32 {
-    let surface = 2.0 * (size.x * size.y + size.y * size.z + size.z * size.x)
-    let volume = std.f32.max(size.x * size.y * size.z, 1.0e-6)
-    std.f32.clamp(SHEET * surface / volume, LIGHT, DENSE) * volume
-}
-
 priv enum Bulk { Ball { ball: bbox3d.Sphere }, Box { hull: bbox3d.Hull, middle: bbox3d.Vec3 }, Hull { hull: bbox3d.Hull } }
 
 /// The shape of a piece for the physics, and its volume.
@@ -106,7 +99,10 @@ priv fn bulk_of(x: ichor.scene.Solid) -> (Bulk, f32) {
 }
 
 /// Adds a thing and returns its number.
-pub fn Motion.add_thing(mut m: Motion, t: Thing) -> u64 fails { MotionError } { try { place_thing(mut m, t)? } catch { e => fail told(e) } }
+pub fn Motion.add_thing(mut m: Motion, t: Thing) -> u64 fails { MotionError } {
+    if t.mode == .Loose && t.forms.any(|f| f.weight is .None) { fail MotionError { what: "${t.name} is loose, and nobody says how much it weighs" } }
+    try { place_thing(mut m, t)? } catch { e => fail told(e) }
+}
 
 priv fn place_thing(mut m: Motion, t: Thing) -> u64 fails { bbox3d.WorldError } {
     if t.forms.len() == 0 { fail .InvalidInput }
@@ -114,11 +110,11 @@ priv fn place_thing(mut m: Motion, t: Thing) -> u64 fails { bbox3d.WorldError } 
     let shapes: Vec<Shaped> = []
     for k in 0..t.forms.len() {
         let f = t.forms[k]
-        let size = f.size.max(math.Vec3.splat(THINNEST))
         let id = m.world.create_body(bbox3d.BodyDef {
             body_type: body_type_of(t.mode), position: pos(t.at), rotation: quat_of(t.turn), is_enabled: k == 0 && is_solid(t.mode), angular_damping: if f.round { 0.1 } else { 0.2 }
         })?
-        let weight = std.f32.max(t.weight ?? usual_weight(f.size), 0.001)
+        // What only stands there is as heavy as anything.
+        let weight = std.f32.max(f.weight ?? 1.0, 0.001)
         let bulks: Vec<(Bulk, f32)> = if f.solids.len() > 0 { [bulk_of(x) for x in f.solids] } else { [bulk_of(ichor.scene.Solid { size: f.size, middle: f.middle, corners: [c for c in f.corners], round: f.round })] }
         let volume: f32 = 0.0
         for x in bulks { volume += x.1 }
@@ -134,7 +130,7 @@ priv fn place_thing(mut m: Motion, t: Thing) -> u64 fails { bbox3d.WorldError } 
                 .Hull { hull } => m.world.create_hull(id, def, hull)?
             })
         }
-        shapes.push(Shaped { id, shapes: move made, parts: [Part { mover: p.0, offset: p.1 } for p in f.movers], kind: f.kind, size: size.length(), mass: weight, round: f.round })
+        shapes.push(Shaped { id, shapes: move made, parts: [Part { mover: p.0, offset: p.1 } for p in f.movers], kind: f.kind, size: f.size.length(), mass: weight, round: f.round })
     }
     let first = shapes[0]
     m.bodies.push(Body {
@@ -256,6 +252,9 @@ priv fn become(mut m: Motion, thing: u64, mode: Mode) fails { bbox3d.WorldError 
 }
 
 pub fn Motion.mode(m: Motion, thing: u64) -> Mode { m.roles[thing].mode }
+
+/// What a thing is made of in its present form, as given to `Motion.new`.
+pub fn Motion.stuff(m: Motion, thing: u64) -> u8 { m.bodies[m.first_thing() + thing].kind }
 
 /// Gives a thing another one of its forms, where it is and as fast as it is.
 pub fn Motion.set_form(mut m: Motion, thing: u64, form: u64) fails { MotionError } { try { reshape(mut m, thing, form)? } catch { e => fail told(e) } }

@@ -167,11 +167,14 @@ test "a push changes all the words that differ, even across indirect dispatches"
 
 fn State.prepare_dispatch(s: State, mut d: Desk, at: u64, o: Order, pipeline: u64, frame: ichor.gpu.Buffer, frame_at: u64, push: [u32], width: u32, height: u32) needs { Call, std.Unsafe } {
     let commands = o.commands
-    let first = o.frame == 0
+    let first = o.frame == 0 || o.pipeline == 0
     let change = first || o.pipeline != pipeline
     if change { let _ = Call.c3(s.calls.bind_pipeline, commands, COMPUTE, pipeline) }
     let bind = o.frame != frame.raw || o.frame_at != frame_at
     if bind {
+        // Orders that only copy buffers or read back pictures need
+        // no descriptor sets. Bind on the first frame dispatch.
+        if o.frame == 0 { let _ = Call.c8(s.calls.bind_sets, commands, COMPUTE, s.layout, 0, 2, s.sets, 0, 0) }
         let h: Held = load(frame.raw)
         let part = d.put(BufferRef { buffer: h.buffer, at: frame_at, size: std.num.min(h.size - frame_at, FRAME_BYTES) })
         let _ = Call.c6(s.calls.push_set, commands, COMPUTE, s.layout, 2, 1, d.put(SetWrite { set: 0, binding: 0, element: 0, resource: 6, buffers: part }))

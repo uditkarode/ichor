@@ -30,9 +30,9 @@ priv fn Scene.land_materials(mut s: Scene) -> Vec<u32> needs { std.sys.Fs } {
     let out: Vec<u32> = []
     for k in 0..LAYERS.len() + 1 {
         let of = if k == LAYERS.len() { ROCK } else { k }
-        let m = Material { roughness: 0.9, specular: math.Vec3.new(0.0, 0.04, 0.0), flags: MATERIAL_METAL_ROUGH | MATERIAL_LAND, strand_texture: first, depth: if k == LAYERS.len() { 1.0 } else { 0.0 } }
+        let m = Material { roughness: 0.9, specular: math.Vec3.new(0.0, 0.04, 0.0), flags: MATERIAL_METAL_ROUGH | MATERIAL_LAND, strand_texture: first, depth: if k == LAYERS.len() { 1.0 } else { 0.0 }, grip: LAYER_GRIPS[of] }
         if first == NO_TEXTURE { m.base = MEANS[of] } else { m.base_texture = first + of.to_u32() * 2 }
-        out.push(s.add_material_like(if k == LAYERS.len() { "rocks" } else { "land ${LAYERS[k]}" }, m, if k == GRASS { "grass" } else { "stone" }))
+        out.push(s.add_material_like(if k == LAYERS.len() { "rocks" } else { "land ${LAYERS[k]}" }, m, LAYER_LIKES[of]))
     }
     out
 }
@@ -223,7 +223,7 @@ priv fn Land.along(l: Land, f: Form, every: f32) -> Vec<math.Vec3> {
 }
 
 /// Adds fences, walls and steps.
-priv fn Scene.add_lines(mut s: Scene, l: Land, rock: u32) needs { std.sys.Fs } {
+priv fn Scene.add_lines(mut s: Scene, l: Land, rock: u32) needs { std.sys.Fs } fails { BadFile } {
     let steps: Vec<(Block, str)> = []
     let lists: Vec<Faces> = []
     for x in l.forms {
@@ -232,7 +232,7 @@ priv fn Scene.add_lines(mut s: Scene, l: Land, rock: u32) needs { std.sys.Fs } {
         for d in l.def.shapes { if d.name == x.name { of = d.of.clone() } }
         match x.is {
             .Fence => {
-                let k = faces_with(mut lists, s.add_finish(Finish.read(if of == "" { "pine" } else { of }), false))
+                let k = faces_with(mut lists, s.add_finish(Finish.read(if of == "" { "pine" } else { of }), false)?)
                 let at = l.along(x, 2.2)
                 for i in 0..at.len() {
                     let tilt = math.Vec3.new((dice(i.to_i32(), 3, x.seed) - 0.5) * 0.05, x.high + 0.06, (dice(i.to_i32(), 4, x.seed) - 0.5) * 0.05)
@@ -245,7 +245,7 @@ priv fn Scene.add_lines(mut s: Scene, l: Land, rock: u32) needs { std.sys.Fs } {
                 }
             }
             .Wall => {
-                let k = faces_with(mut lists, if of == "" || of == "stone" { Coating { material: rock, wide: 1.0 } } else { s.add_finish(Finish.read(of), false) })
+                let k = faces_with(mut lists, if of == "" || of == "stone" { Coating { material: rock, wide: 1.0 } } else { s.add_finish(Finish.read(of), false)? })
                 let at = l.along(x, 0.22)
                 let rows: Vec<Point> = []
                 // Up on one side, over the top and down on the other.
@@ -288,7 +288,7 @@ priv fn Scene.add_lines(mut s: Scene, l: Land, rock: u32) needs { std.sys.Fs } {
         let mesh = s.add_faces(f)
         s.instances.push(Instance { mesh, object, to_world: math.Transform.IDENTITY })
     }
-    if steps.len() > 0 { s.add_blocks(steps) }
+    if steps.len() > 0 { s.add_blocks(steps)? }
 }
 
 /// Whether something of a rule can grow at a point, where `up` says how much the ground faces up.
@@ -342,12 +342,12 @@ pub fn Land.plant_in(l: Land, rule: u64, every: f32, i: i32, k: i32, forms: u64)
 }
 
 /// Lets everything grow that stands in a place of its own, and makes trunks and rocks solid.
-priv fn Scene.plant(mut s: Scene, mut l: Land, rock: u32) needs { std.sys.Fs } {
+priv fn Scene.plant(mut s: Scene, mut l: Land, rock: u32) needs { std.sys.Fs } fails { BadFile } {
     let post: Option<u32> = .None
     let object: Option<u32> = .None
     for n in 0..l.def.plants.len() {
         let r = l.def.plants[n]
-        let grown = s.growths_of(r, n, Coating { material: rock, wide: 1.0 })
+        let grown = s.growths_of(r, n, Coating { material: rock, wide: 1.0 })?
         for g in mut grown {
             if g.every > 0.0 {
                 l.growths.push(g.clone())
@@ -371,7 +371,7 @@ priv fn Scene.plant(mut s: Scene, mut l: Land, rock: u32) needs { std.sys.Fs } {
                     let mesh = post ?? s.add_post(rock)
                     post = .Some(mesh)
                     s.unseen.push(Instance { mesh, object: owner, to_world: math.Transform.from_translation(math.Vec3.new(p[0], p[1] - 0.5, p[2])).mul(math.Transform.from_scale(math.Vec3.new(radius * p[7], high * p[7] + 0.5, radius * p[7]))) })
-                } else if is_rock(r.kind) && p[7] > 0.5 && r.kind != "stones" {
+                } else if is_solid(r.kind) {
                     let name = g.forms[form].models[g.forms[form].models.len() - 1].clone()
                     for m in s.copied { if m.name == name { s.unseen.push(Instance { mesh: m.pieces[0].0, object: owner, to_world: math.Transform.from_scale_rotation_translation(math.Vec3.splat(p[7]), math.Quat.from_xyzw(p[3], p[4], p[5], p[6]), math.Vec3.new(p[0], p[1], p[2])) }) } }
                 }
@@ -390,13 +390,13 @@ priv fn Scene.add_post(mut s: Scene, material: u32) -> u32 {
 }
 
 /// Adds a land with all that is on it.
-pub fn Scene.add_land(mut s: Scene, move l: Land) needs { std.sys.Fs } {
+pub fn Scene.add_land(mut s: Scene, move l: Land) needs { std.sys.Fs } fails { BadFile } {
     let materials = s.land_materials()
     let object = s.add_object("land", false)
     s.add_ground(l, materials, object)
     s.add_waters(l)
-    s.add_lines(l, materials[8])
-    s.plant(mut l, materials[8])
+    s.add_lines(l, materials[8])?
+    s.plant(mut l, materials[8])?
     // Nobody gets past the end of the land.
     let end = s.add_box(math.Vec3.new(l.half + 1.0, 200.0, 0.5), materials[0])
     for k in 0..4 {
@@ -438,7 +438,7 @@ test "a land has ground, water and trees, and each tree has a trunk" { provide {
     s.add_land(Land.new(LandDef { size: 80.0, ground: "grass", rough: 1.0, seed: 2.0, beyond: "hills", clear: [0.0, 0.0, 5.0, 5.0, 0.0], shapes: [
         LandShape { name: "pond", is: "lake", line: [20.0, 0.0], wide: 20.0, high: 2.0, soft: 8.0 }, LandShape { name: "trail", is: "level", line: [-30.0, -30.0, -10.0, 30.0], wide: 1.6, high: 0.0, soft: 1.5, of: "soil" }
         LandShape { name: "fence", is: "fence", line: [-20.0, 0.0, -20.0, 20.0], wide: 0.1, high: 1.1, soft: 0.0 }, LandShape { name: "wall", is: "wall", line: [-25.0, 0.0, -25.0, 20.0], wide: 0.5, high: 1.0, soft: 0.0 }
-    ], plants: [PlantRule { kind: "birch", every: 6.0, least: 0.8, most: 1.2, on: [], from_to: [-40.0, -40.0, 40.0, 40.0] }, PlantRule { kind: "grass", every: 0.3, least: 1.0, most: 1.0 }] }))
+    ], plants: [PlantRule { kind: "birch", every: 6.0, least: 0.8, most: 1.2, on: [], from_to: [-40.0, -40.0, 40.0, 40.0] }, PlantRule { kind: "grass", every: 0.3, least: 1.0, most: 1.0 }] })?)?
     let .Some(l) = s.land else { return }
     let trees: u64 = 0
     for g in l.growths { if g.kind == "birch" { for f in g.forms { for i in 0..f.places.len() / 8 {

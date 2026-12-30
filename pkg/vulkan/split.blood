@@ -61,7 +61,7 @@ fn Parts.new(move words: Vec<u32>, specialized: bool) -> Parts {
         // Slang can reserve set 0 for a specialization constant when
         // choosing the space for the texture heap, placing it after
         // samplers (1) and frame (2). The constant has no descriptor.
-        // Keep that heap in set 0 as bound by State.bind_tables.
+        // Keep that heap in set 0 as bound by State.prepare_dispatch.
         if code == DECORATE && specialized && length == 4 && words[at + 2] == DESCRIPTOR_SET && words[at + 3] == 3 {
             words[at + 3] = 0
         }

@@ -2,6 +2,8 @@ import { model } from "ichor"
 
 export default model({
   size: [0.9, 2.05, 0.06],
+  made_of: "metal",
+  handle: [-0.28, 1.04, -0.05],
   hinge: "left",
   parts: [
     { box: [0.9, 2.05, 0.05], material: { color: "#6b2a22", metal: true, rough: 0.6 } },

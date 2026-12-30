@@ -55,7 +55,7 @@ pub fn Game.set(mut g: Game, place: str, library: str) -> Set needs { ichor.scri
     let (base, _) = g.lay(place, library)?
     let s = try { scene_of(base, g.folders)? } catch {
         std.sys.IoError { path, kind } => fail Broken { why: "$path: $kind" }
-        ichor.scene.BadFile { path, why } => fail Broken { why: "$path: $why" }
+        ichor.scene.BadFile { path, why } => fail Wrong { json: "{\"ok\":false,\"failed\":[{\"why\":${std.json.encode(why)},\"at\":${std.json.encode(path)}}]}" }
     }
     let m = ichor.motion.Motion.new(s, [], kinds_of(s), [])?
     let st = Stage.new(s, vec(base.start, 0), base.stands(), library, g.folders.out("js"))
@@ -134,7 +134,7 @@ priv fn Game.go_through(mut g: Game, library: str, aim: Aim) -> str needs { icho
     let places: Vec<str> = [p.clone() for p in about.places if p == (aim.place ?? p) && (word == "" || about.tests.any(|t| t.place == p && t.name.contains(word)))]
     if stops {
         // What does not fit is told all the same. That a place does not begin at all comes from the mistakes.
-        for p in places { let _ = try { g.set(p, library)? } catch { Wrong { .. } => continue, _ => ? } }
+        for p in places { let _ = try { g.set(p, library)? } catch { Wrong { .. } => continue, ichor.motion.MotionError { .. } => continue, _ => ? } }
         return g.tell("engine_answer", "", library)?
     }
     let tests: Vec<str> = [t.name.clone() for t in about.tests if places.contains(t.place) && t.name.contains(word)]

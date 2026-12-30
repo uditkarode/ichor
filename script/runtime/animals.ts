@@ -15,9 +15,11 @@ export interface AnimalBody {
   long: number
   wide: number
   mouth: number
-  /** Seconds of each clip that the figure has, and meters a second of those that walk or run. */
+  /** How high the eyes are while it does that. */
+  low: { creep: number; lie: number; sleep: number; die: number }
+  /** Seconds of each clip that `act` can play, and how fast it goes in meters a second when its character does not say. */
   does: Record<string, number>
-  speeds: Record<string, number>
+  speeds: { walk: number; trot: number; run: number; creep: number }
 }
 
 /** What every animal can do with `act`, with a clip or without one, and its seconds. */
@@ -26,34 +28,29 @@ export const ANIMAL_ACTS: Record<string, number> = {
 }
 /** Those that others hear. */
 export const CALLS = new Set(["bark", "howl"])
-const GAITS = new Set(["walk", "trot", "run", "creep", "swim", "fly"])
 
 /** The body of someone who is an animal, or null for a person. */
 export const bodyOf = (w: World, p: PersonState): AnimalBody | null => (p === w.s.player ? null : w.files.animals?.[w.characterOf(p).figure] ?? null)
 
 /** The names of all clips of animals that `act` can play. */
 export const clipsOf = (animals: Record<string, AnimalBody>): string[] =>
-  [...new Set(Object.values(animals).flatMap(b => Object.keys(b.does)))].filter(n => !GAITS.has(n)).sort()
+  [...new Set(Object.values(animals).flatMap(b => Object.keys(b.does)))].sort()
 
 /** Seconds of something that an animal does. Refuses what it can't do. */
 export function actOf(body: AnimalBody, name: string): number {
-  const own = Object.keys(body.does).filter(n => !GAITS.has(n))
+  const own = Object.keys(body.does)
   if (!(name in ANIMAL_ACTS) && !own.includes(name)) throw unknown("movement of an animal", name, [...new Set([...Object.keys(ANIMAL_ACTS), ...own])])
   return ANIMAL_ACTS[name] ?? body.does[name]!
 }
 
 /** Meters a second of a body that walks, runs or creeps, when the character does not say. */
-export function speedsOf(body: AnimalBody): { walk: number; trot: number; run: number; sneak: number } {
-  const size = Math.sqrt(9.81 * body.tall)
-  const walk = body.speeds["walk"] ?? size * 0.35
-  return { walk: Math.max(walk, size * 0.35), trot: body.speeds["trot"] ?? walk * 1.6, run: Math.max(body.speeds["run"] ?? 0, size * 2.2), sneak: body.speeds["creep"] ?? walk * 0.7 }
-}
+export const speedsOf = ({ speeds: { walk, trot, run, creep } }: AnimalBody): { walk: number; trot: number; run: number; sneak: number } => ({ walk, trot, run, sneak: creep })
 /** The pace of an animal that follows someone: theirs, and more the farther they are ahead. */
 export const alongside = (theirs: number, ahead: number, slow: number, fast: number): number => clamp(theirs + ahead * 1.5, slow, fast)
 
 /** How high the eyes of an animal are. */
 export const eyesOf = (p: PersonState, body: AnimalBody): number =>
-  p.posture === "lies" || p.act?.name === "lie" || p.act?.name === "sleep" ? body.eyes * 0.35 : p.sneaks ? body.eyes * 0.8 : body.eyes
+  p.posture === "lies" ? body.low.die : p.act?.name === "lie" || p.act?.name === "sleep" ? body.low[p.act.name] : p.sneaks ? body.low.creep : body.eyes
 
 /** Meters over the ground from the middle of an animal to something that its mouth goes to. */
 export const mouthOff = (body: AnimalBody, height: number): number => body.mouth * (height < body.eyes * 0.5 ? 0.85 : 1)
@@ -86,13 +83,13 @@ export function animalTopic(library: Library): object {
     ok: true,
     about: "A character whose figure is an animal. All tasks and rules of characters work: goTo, follow, flee, patrol, lookAt, see, hear. It goes at the speeds of its body, trots when it has far to go, and keeps up with whom it follows. Its eyes are as high as its head.",
     animals: Object.fromEntries(Object.entries(library.animals).map(([name, b]) => {
-      const { walk, trot, run } = speedsOf(b)
-      return [name, { shoulders: `${tenth(b.tall)} m high`, walk: tenth(walk), trot: tenth(trot), run: tenth(run), clips: Object.keys(b.does).filter(n => !GAITS.has(n)) }]
+      const { walk, trot, run } = b.speeds
+      return [name, { shoulders: `${tenth(b.tall)} m high`, walk: tenth(walk), trot: tenth(trot), run: tenth(run), clips: Object.keys(b.does) }]
     })),
     act: `self.act(NAME, { at, seconds }) with ${Object.keys(ANIMAL_ACTS).join(", ")}, or a clip of its own. Others hear bark and howl.`,
     sit: "self.sit() without a chair. It stays there until a task needs it to stand. bark, howl and wag go on while it sits.",
     things: "pickUp, putDown and handOver use the mouth. Animals do not throw or knock.",
-    more: "ichor add character from=horse.glb game=FOLDER moves=animal makes one out of a model with bones. What its clips do comes from their names and from how they move, and what it lacks is lent or made. Look at the sheet that the answer names.",
+    more: "ichor add character horse.glb name=horse game=FOLDER moves=animal makes one out of a glTF model with bones. horse.animal.json beside the model says all about it: which way it looks, how high its shoulders are, which bone is which, what each material is, what each clip does, whether it loops and how fast it goes, what it borrows from another animal, and its speeds. The first time that file is missing: the command writes it with empty fields, and answers what belongs there, what the model has to choose from, and with pictures of its bones and clips. Fill it in and run the command again. Then look at the sheet that the answer names. The files of the animals here are in tools/labels/animals.",
     example: DOG,
   }
 }
