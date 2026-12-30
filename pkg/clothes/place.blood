@@ -299,6 +299,9 @@ struct Cover { point: u32, on: [u32; 3], shares: math.Vec3, high: f32 }
     pub most: f32
     /// How deep the deepest point is in the skin, in meters.
     pub deep: f32
+    /// How far the most restless piece still went in the last ten steps on average, and how far the fastest point did, in meters.
+    pub moves: f32 = 0.0
+    pub fastest: f32 = 0.0
 }
 
 /// How the sides of a sheet lie with its points here. `field` is that of the skin.
@@ -473,6 +476,8 @@ fn draw_on(sheet: ichor.cloth.Sheet, cuts: [Cut], order: [u32], steps: Steps, mo
     }
     for _ in 0..AT_LAST { field.lift(sheet, mut points, off_skin) }
     let (lies, moves) = (lying(rods[0..sides], points, field), moved(cuts, points, seen))
+    lies.moves = moves.fold(0.0f32) { s, m => std.f32.max(s, m) }
+    for i in 0..points.len() { lies.fastest = std.f32.max(lies.fastest, points[i].distance(seen[i])) }
     Put { points: move points, lies, steps: step, rests: moves.all(|m| m < RESTLESS), moves }
 }
 

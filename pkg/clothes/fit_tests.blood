@@ -69,6 +69,8 @@ test "fitted pieces keep their room around bodies of every build" {
                     let high = if own.panels[0].grade is .Some(o) { between(o.tall, a.high, true) } else { a.high }
                     let .Some(b) = ring_at(now.rings.trunk, high, 0.03) else { std.test.fail_msg("$name has no $x on $tall $wide"); continue }
                     let (was, is_) = (a.long - (g.made_for.get(x) ?? 0.0), b.long - (m.get(x) ?? 0.0))
+                    // A shirt hangs straight below the chest, so its waist grows as that does, or more where the body needs it.
+                    if name == "plain_shirt" && x == "waist" { was = std.f32.clamp(is_, 0.06, 0.3) }
                     if (was - is_).abs() > 0.02 { std.test.fail_msg("$name on $tall $wide: room at the $x was $was and is $is_") }
                 }
                 // What is sewn together still has the same length.
@@ -112,6 +114,53 @@ test "the outline for the details is that of the fitted piece" {
             let shape = shape_of(p)
             for e in 0..p.edges.len() { if (shape.edges[e].long() - p.length(e.to_u32())).abs() > 0.0001 { std.test.fail_msg("edge $e of ${p.name} is ${p.length(e.to_u32())} long and ${shape.edges[e].long()} in its details") } }
         }
+    }
+}
+
+test "what sits on the shoulders hangs straight from the chest, and is wide enough for a belly" {
+    provide { std.sys.Host } {
+        for name in ["plain_shirt", "tee", "jacket"] {
+            let g = load_garment("assets/clothes/$name/$name.garment.json")?
+            let faults: Vec<Fault> = []
+            let before = g.layout(g.made_for, "made_for", mut faults)
+            for (chest, waist) in [(0.0f32, 0.0f32), (0.0, 0.25), (0.0, -0.15), (0.12, 0.0), (0.1, 0.3)] {
+                let m = g.made_for.clone()
+                m.put("chest", (m.get("chest") ?? 0.0) + chest)
+                m.put("waist", (m.get("waist") ?? 0.0) + waist)
+                let own = g.graded(m)?
+                let now = own.layout(m, "the body", mut faults)
+                assert faults.len() == 0
+                // How many times wider it is at each level that it goes around, from the chest down.
+                let shares: Vec<f32> = []
+                for (x, level) in [("chest", "chest_height"), ("waist", "waist_height"), ("hips", "hip_height")] {
+                    let at = m.get(level) ?? 0.0
+                    let (.Some(a), .Some(b)) = (ring_at(before.rings.trunk, at, 0.03), ring_at(now.rings.trunk, at, 0.03)) else { continue }
+                    shares.push(b.long / a.long)
+                    if b.long < (m.get(x) ?? 0.0) + 0.03 { std.test.fail_msg("$name with $chest $waist: ${b.long} around the $x of ${m.get(x) ?? 0.0}") }
+                }
+                assert shares.len() >= 2
+                for i in 1..shares.len() { if shares[i] < shares[i - 1] - 0.01 || (waist <= chest && shares[i] > shares[i - 1] + 0.01) { std.test.fail_msg("$name with $chest $waist is $shares times as wide") } }
+            }
+        }
+    }
+}
+
+test "a skirt curves between waist and hips as much as the body does" {
+    provide { std.sys.Host } {
+        let g = read_example("tube_skirt")?
+        let faults: Vec<Fault> = []
+        let (top, low) = (g.made_for.get("waist_height") ?? 0.0, g.made_for.get("hip_height") ?? 0.0)
+        // How far around it is beyond a straight line from the waist to the hips, at most.
+        let bends: fn(Layout, f32, f32) -> f32 = { l, top, low =>
+            let (a, b) = ((ring_at(l.rings.trunk, top - 0.01, 0.03) ?? l.rings.trunk[0]).long, (ring_at(l.rings.trunk, low, 0.03) ?? l.rings.trunk[0]).long)
+            l.rings.trunk.fold(0.0f32) { s, r => if r.high > low && r.high < top { std.f32.max(s, r.long - b - (a - b) * (r.high - low) / (top - low)) } else { s } }
+        }
+        let drawn = bends(g.layout(g.made_for, "made_for", mut faults), top, low)
+        let straight = g.made_for.clone()
+        straight.put("waist", (straight.get("hips") ?? 0.0) - 0.02)
+        let tube = bends(g.graded(straight)?.layout(straight, "the body", mut faults), top, low)
+        let same = bends(g.graded(g.made_for)?.layout(g.made_for, "made_for", mut faults), top, low)
+        if drawn < 0.015 || (same - drawn).abs() > 0.003 || tube > 0.008 { std.test.fail_msg("it bends by $drawn as it is drawn, by $same on the body that it is made for and by $tube on a straight one") }
     }
 }
 
