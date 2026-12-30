@@ -91,7 +91,8 @@ priv const CACHED: u32 = 8
     reset: u32 = QUERIES
     timer: u64 = 0
     /// Compute bindings survive pass boundaries within a command buffer.
-    /// A zero frame invalidates all three.
+    /// A zero frame invalidates all three. A zero pipeline by
+    /// itself only invalidates the pipeline and its push constants.
     frame: u64 = 0, frame_at: u64 = 0, pipeline: u64 = 0
     push: PushData = PushData { a: 0, b: 0, c: 0, d: 0, width: 0, height: 0 }
     /// How many timers this order sets, from the first one on.

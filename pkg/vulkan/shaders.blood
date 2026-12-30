@@ -162,7 +162,7 @@ test "a push changes all the words that differ, even across indirect dispatches"
 
 fn State.prepare_dispatch(s: State, mut d: Desk, at: u64, o: Order, pipeline: u64, frame: ichor.gpu.Buffer, frame_at: u64, push: [u32], width: u32, height: u32) needs { Call, std.Unsafe } {
     let commands = o.commands
-    let first = o.frame == 0
+    let first = o.frame == 0 || o.pipeline == 0
     let change = first || o.pipeline != pipeline
     if change { let _ = Call.c3(s.calls.bind_pipeline, commands, COMPUTE, pipeline) }
     let bind = o.frame != frame.raw || o.frame_at != frame_at

@@ -402,8 +402,9 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let d = s.desk()
         let t: Tree = load(scene.raw)
         let o: Order = load(cmd.raw)
-        // Placement has its own pipeline and push constants.
-        o.frame = 0
+        // Placement changes the pipeline and push constants but
+        // uses the same layout and leaves the frame descriptor alone.
+        o.pipeline = 0
         store(cmd.raw, o)
         let _ = Call.c3(s.calls.bind_pipeline, o.commands, COMPUTE, t.pipeline)
         let (rows, scratch) = scene_space(room.address, count)
