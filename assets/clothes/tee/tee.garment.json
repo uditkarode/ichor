@@ -925,6 +925,7 @@
    "stitches": "cover",
    "thick": 0.00024,
    "pucker": 1.0,
+   "takes_up": 0.03,
    "loopers": {
     "thread": "#716646",
     "stitch": 0.0024,
@@ -947,6 +948,7 @@
    "stitches": "cover",
    "thick": 0.00024,
    "pucker": 1.0,
+   "takes_up": 0.03,
    "loopers": {
     "thread": "#716646",
     "stitch": 0.0024,
@@ -1050,6 +1052,7 @@
    "stitches": "cover",
    "thick": 0.00024,
    "pucker": 0.7,
+   "takes_up": 0.02,
    "loopers": {}
   },
   {
@@ -1065,6 +1068,7 @@
    "stitches": "cover",
    "thick": 0.00024,
    "pucker": 0.7,
+   "takes_up": 0.02,
    "loopers": {}
   },
   {
@@ -1080,6 +1084,7 @@
    "stitches": "cover",
    "thick": 0.00024,
    "pucker": 0.7,
+   "takes_up": 0.02,
    "loopers": {}
   },
   {
@@ -1095,6 +1100,7 @@
    "stitches": "cover",
    "thick": 0.00024,
    "pucker": 0.7,
+   "takes_up": 0.02,
    "loopers": {}
   },
   {
