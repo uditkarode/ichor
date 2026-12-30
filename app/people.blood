@@ -122,7 +122,7 @@ priv fn People.figure(mut p: People, mut s: ichor.scene.Scene, things: ichor.peo
     }
     things.give(mut s, rig)
     let skeleton = s.rigs[rig].skeleton
-    p.cast.add(path, skeleton)?
+    p.cast.add(path, skeleton, ichor.people.Outline.of(skeleton, ichor.people.Skin.of(s, rig)))?
     p.cast.kinds[p.cast.kinds.len() - 1].name = name.clone()
     p.cast.check(p.cast.kinds.len() - 1)?
     p.plans.append_move([if skeleton.person is .Some(body) { ichor.motion.DollPlan.new(skeleton, body) } else { ichor.motion.DollPlan.none() }])

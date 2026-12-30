@@ -18,12 +18,10 @@ priv const SKULL_BACK: f32 = 0.088
 /// From the eyes to the forehead and to the tip of the nose.
 priv const FOREHEAD: f32 = 0.022
 priv const NOSE: f32 = 0.056
-/// From the shoulders to the back, with clothes, and how far above them something on the back ends at most.
-priv const TO_BACK: f32 = 0.105
+/// How far above the shoulders something on the back ends at most.
 priv const OVER_SHOULDERS: f32 = 0.06
-/// From the thighs to the belt and to the side of the hip.
+/// From the thighs to the belt.
 priv const BELT_UP: f32 = 0.1
-priv const HIP: f32 = 0.085
 
 /// Where the middle of something is that someone of this kind wears while they stand straight, in the space of the figure, and the bone
 /// that it goes with. What is `long`, as a rifle or a sword, is on the back with its front up, and at the belt with its front down.
@@ -46,7 +44,8 @@ priv fn Kind.wears(k: Kind, on: WornOn, size: math.Vec3, long: bool) -> (ichor.s
             let shoulders = k.still.at[b.arms[1][0]]
             let (deep, turn, high) = if long { (size.x, math.Quat.from_rotation_z(0.45).mul(math.Quat.from_rotation_x(std.f32.PI * 0.5)).mul(math.Quat.from_rotation_z(std.f32.PI * 0.5)), size.z) } else { (size.z, math.Quat.IDENTITY, size.y) }
             let y = std.f32.max(shoulders.y + OVER_SHOULDERS * s - high * 0.5, shoulders.y - 0.2 * s)
-            (ichor.scene.Place { at: math.Vec3.new(0.0, y, shoulders.z - TO_BACK * s - deep * 0.5), turn }, b.spine2)
+            let back = k.reaches(k.still, math.Vec3.NEG_Z, math.Vec3.X.scale(0.1 * s), y - high * 0.5, std.f32.min(y + high * 0.5, shoulders.y))
+            (ichor.scene.Place { at: math.Vec3.new(0.0, y, k.still.at[b.root].z - back - deep * 0.5), turn }, b.spine2)
         }
         _ => {
             let thigh = k.still.at[b.legs[1][0]]
@@ -54,7 +53,8 @@ priv fn Kind.wears(k: Kind, on: WornOn, size: math.Vec3, long: bool) -> (ichor.s
             let y = thigh.y + BELT_UP * s - size.y * 0.5
             // A long one is held near its back end, so that its front hangs down behind the leg.
             let off = if long { turn.mul_vec3(math.Vec3.new(0.0, 0.0, -size.z * 0.3)) } else { math.Vec3.ZERO }
-            (ichor.scene.Place { at: math.Vec3.new(thigh.x - HIP * s - size.x * 0.5, y, thigh.z + 0.02).add(off), turn }, b.pelvis)
+            let hip = k.reaches(k.still, math.Vec3.NEG_X, math.Vec3.Z.scale(0.02), y - size.y * 0.5, y + size.y * 0.5)
+            (ichor.scene.Place { at: math.Vec3.new(k.still.at[b.root].x - hip - size.x * 0.5, y, thigh.z + 0.02).add(off), turn }, b.pelvis)
         }
     }
 }
