@@ -246,7 +246,8 @@ priv fn dome() -> Sheet {
 test "a surface is as fine as asked, without gaps, and closer to the round shape than the triangles" {
     let s = dome()
     let d = s.surface(3)
-    assert d.indices.len() == s.triangles.len() * 9 * 3 && d.positions.len() == 61 * 61 && s.wraps.len() == d.positions.len()
+    // 20 x 23 cells.
+    assert d.indices.len() == s.triangles.len() * 9 * 3 && d.positions.len() == 61 * 70 && s.wraps.len() == d.positions.len()
     let (worst, flat): (f32, f32) = (0.0, 0.0)
     let normals = s.normals()
     for i in 0..d.positions.len() {
