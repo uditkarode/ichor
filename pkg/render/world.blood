@@ -310,7 +310,7 @@ priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
         out.push(m.tuned.shine.to_bits())
         out.push(m.tuned.bright.to_bits())
         out.push(if m.tuned.fabric == .Some(0) { NO_FABRIC_AT_ALL } else { m.fabric_now() })
-        out.push(m.fabric_picture())
+        out.push(m.fabric_texture)
     }
     out
 }
@@ -319,7 +319,7 @@ priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
 pub fn World.has_threads_for(w: World, changes: [(u64, ichor.scene.Tuned)]) -> bool {
     changes.all(|c| match c.1.fabric {
         .None => true
-        .Some(f) => f == 0 || (w.cloth.hung[c.0] && w.cloth.loaded.contains(ichor.scene.FABRICS[f.to_u64()]))
+        .Some(f) => f == 0 || (w.cloth.laid[c.0] && w.cloth.loaded.contains(ichor.scene.FABRICS[f.to_u64()]))
     })
 }
 

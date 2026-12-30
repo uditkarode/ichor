@@ -126,7 +126,9 @@ priv fn picture_of(t: GTexture) -> Option<u64> {
 /// that with a pattern that moves), the index of refraction of what is around solid glass, how much dust lies on it, and what its bumps do:
 /// with "shadows" those of its normal map cast shadows on it in the sun, as those of walls and ground do, and with "carved" its triangles
 /// have their shape. `fabric` is what it is woven or knitted of, and `fabrics` a picture that says it for each place.
-@derive(std.Json) priv struct GMaterialExtras { is: str = "", like: str = "", layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, relief: str = "", fabric: str = "", fabrics: Option<GTextureRef> }
+/// How its threads run is `bolt`, with the meters that 1 is in the texture coordinates across and down and the degrees that the warp is turned
+/// clockwise from up in the picture, or else `threads`: "flat" or "hang", as in `Threads`.
+@derive(std.Json) priv struct GMaterialExtras { is: str = "", like: str = "", layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, relief: str = "", fabric: str = "", fabrics: Option<GTextureRef>, threads: str = "", bolt: Vec<f64> = [] }
 @derive(std.Json) priv struct GSkin { joints: Vec<u64>, @std.Json(rename: "inverseBindMatrices") inverse_bind: Option<u64>, extras: Option<GFit> }
 /// What `tools/add_character.py` says about how clips fit a figure. `shifts` has x, y and z for each joint.
 @derive(std.Json) priv struct GFit { size: f64 = 1.0, shifts: Vec<f64> = [], face: f64 = 1.0, woman: bool = false }
@@ -222,6 +224,7 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
         out.strand_texture = use_texture(mut s, g, pictures, e.strands, false)
         out.fabric = fabric_number(e.fabric)
         out.fabric_texture = use_texture(mut s, g, pictures, e.fabrics, false)
+        out.threads = Threads.read(e.threads, e.bolt) ?? Threads.Unsaid
         if e.layer == "head" || e.layer == "body" { out.flags |= MATERIAL_PERSON }
     }
     let spec_gloss = false
@@ -806,11 +809,13 @@ test "garments fit a figure with a solid and without clothes of its own" {
 
 test "a model says what its clothes are made of" {
     let s = Scene.new()
-    let g = std.json.decode<GFile>("{\"textures\":[{\"source\":0}],\"materials\":[{\"extras\":{\"fabric\":\"denim\"}},{\"extras\":{\"fabrics\":{\"index\":0}}},{}]}")?
+    let g = std.json.decode<GFile>("{\"textures\":[{\"source\":0}],\"materials\":[{\"extras\":{\"fabric\":\"denim\"}},{\"extras\":{\"fabrics\":{\"index\":0},\"threads\":\"flat\"}},{\"extras\":{\"bolt\":[0.5,0.25,90]}}]}")?
     let pictures = [TextureFile { path: "a.png", srgb: false }]
     let made = [material(mut s, g, pictures, x) for x in g.materials]
     assert [x.fabric for x in made] == [3, 0, 0]
     assert [x.fabric_texture for x in made] == [NO_TEXTURE, 0, NO_TEXTURE]
+    assert made[0].threads == Threads.Unsaid && made[1].threads == Threads.Flat
+    assert made[2].threads == Threads.Bolt { wide: 0.5, high: 0.25, turn: std.f32.PI * 0.5 }
 }
 
 test "a light says when it shines, and signs are less bright than lamps" {

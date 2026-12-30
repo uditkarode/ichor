@@ -1,7 +1,8 @@
 /// How threads run over clothes: a place on the bolt, in meters, for each vertex of what is made of cloth.
 ///
-/// Texture coordinates are stretched and turned as it suits the picture. Each piece of cloth that they cut out is laid flat
-/// again here, so that a thread is as wide everywhere as it is in the shop, and none breaks within a piece.
+/// A mesh of cloth says how its texture coordinates lie on the bolt. Those that are stretched and turned as it suits a picture can ask that each
+/// piece of cloth that they cut out is laid flat again here, so that a thread is as wide everywhere as it is in the shop, and none breaks
+/// within a piece.
 namespace ichor.render
 
 /// Steps to lay a piece flat, and the share of the first error that may be left.
@@ -11,19 +12,16 @@ priv const FLAT_ENOUGH: f64 = 1.0e-7
 priv const UPRIGHT: f32 = 0.1
 
 /// `places` has two numbers for each vertex from `first` on, and `pictures` is the first of the textures of threads. `loaded` has the
-/// fabrics that these are for, and `hung` whether the threads of a material run up and down, by its number.
-struct ClothShown { places: ichor.gpu.Buffer, first: u32, count: u32, pictures: u32, loaded: Vec<str>, hung: Vec<bool> }
+/// fabrics that these are for, and `laid` whether a material was cloth when the places were found, by its number.
+struct ClothShown { places: ichor.gpu.Buffer, first: u32, count: u32, pictures: u32, loaded: Vec<str>, laid: Vec<bool> }
 
 fn ClothShown.new(dev: ichor.gpu.Device, s: ichor.scene.Scene, pictures: u32) -> ClothShown needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let none: Vec<f32> = []
     let (first, places) = if pictures == ichor.scene.NO_TEXTURE { (0u32, none) } else { lay_flat(s) }
     let count = (places.len() / 2).to_u32()
     if count == 0 { places.push(0.0) }
-    ClothShown { places: ichor.gpu.Gpu.new_filled_buffer(dev, [x.to_bits() for x in places])?, first, count, pictures, loaded: s.fabrics_loaded(), hung: [m.is_cloth() && hangs(m) for m in s.materials] }
+    ClothShown { places: ichor.gpu.Gpu.new_filled_buffer(dev, [x.to_bits() for x in places])?, first, count, pictures, loaded: s.fabrics_loaded(), laid: [m.is_cloth() for m in s.materials] }
 }
-
-/// Whether its threads run up and down, as those of clothes do, and no picture says which way they go.
-priv fn hangs(m: ichor.scene.Material) -> bool { m.fabric_picture() == ichor.scene.NO_TEXTURE }
 
 /// The place on the bolt of each vertex from the first one of cloth on. Figures have theirs from the meshes that they are copies of.
 priv fn lay_flat(s: ichor.scene.Scene) -> (u32, Vec<f32>) {
@@ -41,9 +39,26 @@ priv fn lay_flat(s: ichor.scene.Scene) -> (u32, Vec<f32>) {
     for m in meshes {
         if done.lookup(m.first_index) is .Some(_) { continue }
         done.insert(m.first_index, true)
-        lay_mesh(s, m, hangs(s.materials[m.material.to_u64()]), mut out, low)
+        match s.materials[m.material.to_u64()].threads {
+            .Unsaid => {}
+            .Bolt { wide, high, turn } => lay_bolt(s, m, wide, high, turn, mut out, low)
+            .Flat => lay_mesh(s, m, false, mut out, low)
+            .Hang => lay_mesh(s, m, true, mut out, low)
+        }
     }
     (low, move out)
+}
+
+/// The places that its texture coordinates are on the bolt. Down in a picture is back along the warp.
+priv fn lay_bolt(s: ichor.scene.Scene, m: ichor.scene.Mesh, wide: f32, high: f32, turn: f32, mut out: Vec<f32>, low: u32) {
+    let (a, b) = (std.f32.sin(turn), std.f32.cos(turn))
+    for i in m.first_vertex.to_u64()..(m.first_vertex + m.vertices).to_u64() {
+        let at = i * ichor.scene.ATTRIBUTE_WORDS + 2
+        let (x, y) = (f32.from_bits(s.attributes[at]) * wide, -f32.from_bits(s.attributes[at + 1]) * high)
+        let to = (i - low.to_u64()) * 2
+        out[to] = x * b - y * a
+        out[to + 1] = x * a + y * b
+    }
 }
 
 /// The number that stands for all those that are joined to `i`.
@@ -240,9 +255,19 @@ priv fn half_tube_flat(stands: bool, m: ichor.scene.Material) -> [f32; 4] {
 test "cloth that its picture stretches is as wide as it is" {
     let around = 0.1 * std.f32.PI
     let same: fn([f32; 4], [f32; 4]) -> bool = { a, b => [i for i in 0..4u64 if (a[i] - b[i]).abs() > 0.003].len() == 0 }
-    // Threads run up what stands, and as the picture has it on what lies flat or has a picture for the way that they go.
-    let up = half_tube_flat(true, ichor.scene.Material { fabric: 3 })
+    // Threads that hang run up what stands, and as the picture has it on what lies flat.
+    let up = half_tube_flat(true, ichor.scene.Material { fabric: 3, threads: .Hang })
     assert same([up[0], up[1], up[2].abs(), up[3]], [0.0, 0.3, around, 0.0])
-    assert same(half_tube_flat(false, ichor.scene.Material { fabric: 3 }), [0.3, 0.0, 0.0, around])
-    assert same(half_tube_flat(true, ichor.scene.Material { fabric_texture: 0 }), [0.3, 0.0, 0.0, around])
+    assert same(half_tube_flat(false, ichor.scene.Material { fabric: 3, threads: .Hang }), [0.3, 0.0, 0.0, around])
+    assert same(half_tube_flat(true, ichor.scene.Material { fabric: 3, threads: .Flat }), [0.3, 0.0, 0.0, around])
+}
+
+test "texture coordinates that are places on the bolt stay as they are" {
+    let same: fn([f32; 4], [f32; 4]) -> bool = { a, b => [i for i in 0..4u64 if (a[i] - b[i]).abs() > 1.0e-6].len() == 0 }
+    // The length of the tube is 0.2 across the picture, and its half circle 0.6 down.
+    let bolt: fn(f32) -> ichor.scene.Material = { turn => ichor.scene.Material { fabric: 3, threads: .Bolt { wide: 1.5, high: 0.5, turn } } }
+    assert same(half_tube_flat(true, bolt(0.0)), [0.3, 0.0, 0.0, -0.3])
+    // With the warp to the right in the picture, the way down is across it.
+    assert same(half_tube_flat(true, bolt(std.f32.PI * 0.5)), [0.0, 0.3, 0.3, 0.0])
+    assert same(half_tube_flat(true, ichor.scene.Material { fabric: 3 }), [0.0; 4])
 }
