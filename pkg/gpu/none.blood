@@ -41,6 +41,7 @@ pub layer NoCard: Gpu {
     fn dispatch(pass: Pass, pipeline: Pipeline, frame: Buffer, frame_at: u64, push: [u32], width: u32, height: u32) {}
     fn dispatch_indirect(pass: Pass, pipeline: Pipeline, frame: Buffer, frame_at: u64, push: [u32], args: Buffer, args_at: u64) {}
     fn barrier(pass: Pass) {}
+    fn shader_barrier(pass: Pass) {}
     fn copy_texture_to_buffer(cmd: Cmd, dev: Device, t: Texture, b: Buffer) {}
     fn copy_buffer_to_texture(cmd: Cmd, dev: Device, b: Buffer, at: u64, t: Texture, mip: u32) {}
     fn copy_buffers(cmd: Cmd, dev: Device, copies: [BufferCopy]) {}
