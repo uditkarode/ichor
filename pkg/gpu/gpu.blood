@@ -79,8 +79,9 @@ pub fn mip_size(full: u32, mip: u32) -> u32 { if (full >> mip) == 0 { 1 } else {
 }
 /// The storage of an acceleration structure, and what is needed to refit it. `room` is how many bytes a build of it needs.
 @derive(Copy, Eq) pub struct Accel {
-    pub raw: u64 = 0, pub handle: u64 = 0, pub scratch: u64 = 0, pub descriptor: u64 = 0
+    pub raw: u64 = 0, pub handle: u64 = 0, pub descriptor: u64 = 0
     /// For bending meshes, bytes to build or refit one, including alignment.
+    /// For a scene, room covers both uses and any temporary instance data.
     pub room: u64 = 0, pub refit: u64 = 0
 }
 @derive(Copy, Eq) pub struct Cmd { pub raw: u64 = 0, pub pool: u64 = 0 }
@@ -299,7 +300,8 @@ pub service Gpu {
     fn new_scene_accel(dev: Device, meshes: [Accel], instances: Buffer, groups: Buffer, most: u32) -> Accel fails { GpuError }
     /// Builds the structure for where its first `count` instances are now. With `fit` it may keep the order of the last build,
     /// which is quicker, and as good as long as they have moved little and none came or went.
-    fn build_scene(cmd: Cmd, dev: Device, scene: Accel, count: u32, fit: bool, timer: u64)
+    /// The build uses the first `scene.room` bytes of `room` until the scene is ready for tracing.
+    fn build_scene(cmd: Cmd, dev: Device, scene: Accel, count: u32, fit: bool, room: Buffer, timer: u64)
     fn free_accel(dev: Device, a: Accel)
     /// Releases an old instance structure and its buffers without waiting for
     /// newer work. The caller must have waited for their last use, including copies.

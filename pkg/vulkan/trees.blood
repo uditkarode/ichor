@@ -22,17 +22,16 @@ priv const SHRUNK_SIZE: u32 = 1000150000
     structure: u64, address: u64
     /// What holds it.
     buffer: u64 = 0, memory: u64 = 0
-    scratch: u64 = 0
     /// For a mesh that bends: its geometries, how many there are, and their `BuildRange`s.
     geometries: u64 = 0, ranges: u64 = 0
     /// Geometries of a mesh.
     count: u32 = 0
     /// For a scene, the flags used to size both builds and refits.
     flags: u32 = 0
-    /// For a scene: the instances as they come, as Vulkan takes them, the addresses of the meshes, and the shader between them.
-    placements: u64 = 0, groups: u64 = 0, rows: u64 = 0, meshes: u64 = 0, pipeline: u64 = 0
-    /// What goes with it: buffers, each as the address of its `Held`, and memory for a plan.
-    holds: [u64; 3] = [0; 3], plan: u64 = 0
+    /// For a scene: the instances as they come, the mesh addresses and the shader that places them.
+    placements: u64 = 0, groups: u64 = 0, meshes: u64 = 0, pipeline: u64 = 0
+    /// A scene owns the buffer of mesh addresses. A bending mesh owns its plan.
+    addresses: u64 = 0, plan: u64 = 0
 }
 
 /// Turns the instances of `ichor.gpu.Gpu.new_scene_accel` into those of Vulkan.
@@ -74,6 +73,26 @@ fn State.plan(s: State, mut d: Desk, level: u32, flags: u32, geometries: u64, tr
     let sizes = d.put(AccelSizes {})
     let _ = Call.c5(s.calls.accel_sizes, s.device, 1, build, counts, sizes)
     Plan { build, ranges, sizes: load(sizes) }
+}
+
+/// Each Vulkan instance takes 64 bytes at a 16-byte boundary. Scratch
+/// starts at the next 256-byte boundary. One allowance covers both.
+priv const INSTANCE_BYTES: u64 = 64
+fn scene_space(address: u64, count: u32) -> (u64, u64) {
+    let rows = (address + 15) / 16 * 16
+    (rows, aligned(rows + count.to_u64() * INSTANCE_BYTES))
+}
+
+test "the instance rows and the build fit side by side at every alignment" {
+    for at in 0..SCRATCH_ALIGN {
+        for count in [0u32, 1, 2, 3, 4, 257] {
+            let (rows, scratch) = scene_space(at, count)
+            let bytes = count.to_u64() * INSTANCE_BYTES
+            assert rows >= at && rows % 16 == 0
+            assert scratch >= rows + bytes && scratch % SCRATCH_ALIGN == 0
+            assert scratch <= at + bytes + SCRATCH_ALIGN
+        }
+    }
 }
 
 /// A driver can ask for extra space for refits. Keep the rebuild-only
@@ -172,10 +191,9 @@ fn State.drop_tree(s: State, t: Tree) needs { Sys, Call, std.Unsafe } {
     let _ = Call.c3(s.calls.delete_accel, s.device, t.structure, 0)
     let _ = Call.c3(s.calls.delete_buffer, s.device, t.buffer, 0)
     let _ = Call.c3(s.calls.free, s.device, t.memory, 0)
-    for h in t.holds {
-        if h == 0 { continue }
-        s.drop_buffer(load(h))
-        Sys.free(h)
+    if t.addresses != 0 {
+        s.drop_buffer(load(t.addresses))
+        Sys.free(t.addresses)
     }
     if t.plan != 0 { Sys.free(t.plan) }
 }

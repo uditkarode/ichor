@@ -369,28 +369,22 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         }
         let d = s.desk()
         let ready = false
-        let rows = s.buffer(mut d, most.to_u64() * 64, [IN_CARD, 0], BUFFER_USES)?
-        defer { if !ready { s.drop_buffer(rows) } }
         let addresses = s.buffer(mut d, meshes.len() * 8, [FOR_HOST | IN_CARD, FOR_HOST], BUFFER_USES)?
         defer { if !ready { s.drop_buffer(addresses) } }
         for i in 0..meshes.len() { store(addresses.mapped + i * 8, meshes[i].handle) }
-        let geometry = d.put(InstanceGeometryInfo { data: InstanceData { instances: rows.address } })
+        let geometry = d.put(InstanceGeometryInfo { data: InstanceData { instances: 0 } })
         let fixed = s.plan(mut d, SCENE, FAST_TRACE, geometry, [most])
         let moving = s.plan(mut d, SCENE, MAY_CHANGE | FAST_TRACE, geometry, [most])
         let (flags, bytes, room) = scene_sizes(fixed.sizes, moving.sizes)
         let t = s.new_tree(mut d, SCENE, bytes)?
-        defer { if !ready { s.drop_tree(t) } }
-        let scratch = s.buffer(mut d, room + SCRATCH_ALIGN, [IN_CARD, 0], BUFFER_USES)?
         t.flags = flags
-        t.scratch = aligned(scratch.address)
         t.placements = instances.address
         t.groups = groups.address
-        t.rows = rows.address
         t.meshes = addresses.address
         t.pipeline = m.placer
-        t.holds = [record(rows), record(addresses), record(scratch)]
+        t.addresses = record(addresses)
         ready = true
-        ichor.gpu.Accel { raw: s.life.keep(.Accel, t), handle: t.address }
+        ichor.gpu.Accel { raw: s.life.keep(.Accel, t), handle: t.address, room: most.to_u64() * INSTANCE_BYTES + room + SCRATCH_ALIGN }
     }
 
     fn free_accel(dev: ichor.gpu.Device, a: ichor.gpu.Accel) {
@@ -406,7 +400,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         load<State>(dev.raw).drop_completed(scene, buffers)
     }
 
-    fn build_scene(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, scene: ichor.gpu.Accel, count: u32, fit: bool, timer: u64) {
+    fn build_scene(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, scene: ichor.gpu.Accel, count: u32, fit: bool, room: ichor.gpu.Buffer, timer: u64) {
         let s: State = load(dev.raw)
         s.stamp(cmd.raw, timer, false)
         let d = s.desk()
@@ -416,17 +410,18 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         o.frame = 0
         store(cmd.raw, o)
         let _ = Call.c3(s.calls.bind_pipeline, o.commands, COMPUTE, t.pipeline)
-        let data = d.put(PlaceData { placements: t.placements, rows: t.rows, meshes: t.meshes, groups: t.groups, count })
+        let (rows, scratch) = scene_space(room.address, count)
+        let data = d.put(PlaceData { placements: t.placements, rows, meshes: t.meshes, groups: t.groups, count })
         let _ = Call.c6(s.calls.push, o.commands, s.layout, 32, 0, std.mem.size_of<PlaceData>(), data)
         let _ = Call.c4(s.calls.dispatch, o.commands, (count.to_u64() + 63) / 64, 1, 1)
         s.barrier(mut d, o.commands)
-        let geometry = d.put(InstanceGeometryInfo { data: InstanceData { instances: t.rows } })
+        let geometry = d.put(InstanceGeometryInfo { data: InstanceData { instances: rows } })
         // The renderer requests a refit only for small motions with
         // the same active instances. Periodically rebuild for tracing.
         let update = fit && t.flags & MAY_CHANGE != 0
         let build = d.put(AccelBuild {
             level: SCENE, flags: t.flags, mode: if update { 1 } else { 0 }
-            from_: if update { t.structure } else { 0 }, to: t.structure, count: 1, geometries: geometry, scratch: t.scratch
+            from_: if update { t.structure } else { 0 }, to: t.structure, count: 1, geometries: geometry, scratch
         })
         let range = d.put(BuildRange { triangles: count })
         let _ = Call.c4(s.calls.build_accels, o.commands, 1, build, d.put(range))

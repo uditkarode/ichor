@@ -1199,9 +1199,10 @@ priv fn Store.make_material_room(mut s: Store, dev: ichor.gpu.Device, set: Setti
     let entries = if world.skin { n * 12 } else { 12 }
     let fabrics = if world.has_fabric() { n * (if set.steady { 4 } else { 12 }) } else { 4 }
     if s.fabrics.size != fabrics { remake(dev, mut s.fabrics, fabrics, if set.steady { .Scratch } else { .Zeroed })? }
-    // Bending is finished before primary writes the first Pane. Nothing
-    // in this buffer survives to the next frame, even across scenes.
-    let panes = std.num.max(n * pane_bytes(world, set.steady), world.bending_bytes)
+    // Meshes finish before the scene build, which in turn finishes
+    // before primary writes the first Pane. None lasts to the next frame.
+    let builds = std.num.max(world.bending_bytes, world.accel.room)
+    let panes = std.num.max(n * pane_bytes(world, set.steady), builds)
     let listed = listed_bytes(set, n)
     if s.entries.size != entries { remake(dev, mut s.entries, entries, .Scratch)? }
     if s.panes.size != panes { remake(dev, mut s.panes, panes, .Scratch)? }
@@ -1739,7 +1740,7 @@ priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ic
     let cells = if r.world.light_count > 0 { LAMP_CELLS.to_u64() * LAMP_CELL_BYTES } else { LAMP_CELL_BYTES }
     if r.store.lamp_cells.size != cells { remake(r.dev, mut r.store.lamp_cells, cells, .Private)? }
     let w = r.start(0.0, false)?
-    ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel, r.world.copies.structures, false, ichor.gpu.TIMER_SLOTS)
+    ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel, r.world.copies.structures, false, r.store.panes, ichor.gpu.TIMER_SLOTS)
     r.step(w, "clear_words", CACHE_CELLS, 1)
     if r.settings.steady { r.step(w, "clear_patches", PATCHES, 1) }
     let .Some(kernel) = r.kernels.made.get_view("build_facets") else { return }
@@ -2167,6 +2168,11 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.world.settle_wind(mut bending, r.camera, aspect, street_wind(r.look), street_way(r.blown), r.time.to_f32(), seconds == 0.0)
     r.world.settle_land(r.camera.eye, seconds)
     r.world.make_room(r.dev)?
+    // A growing flock can require a larger instance structure.
+    if r.world.accel.room > r.store.panes.size {
+        r.land(0)?
+        r.store.make_material_room(r.dev, r.settings, r.world)?
+    }
     r.store.covered = r.settings.requires_overlay() || r.look.fog != 0.0 || r.world.plume_count() > 0
     let w = r.start(seconds, true)?
     r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)
@@ -2177,7 +2183,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         // Copies can change visibility on the card even when the count stays the same.
         let stable = !r.dev.inactive_hidden || !r.world.copies.move_now
         let fit = stable && r.world.stayed && r.world.copies.same && r.world.scene_fits + 1 < SCENE_LASTS
-        ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel, r.world.copies.structures, fit, r.steps.len())
+        ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel, r.world.copies.structures, fit, r.store.panes, r.steps.len())
         r.world.scene_fits = if fit { r.world.scene_fits + 1 } else { 0 }
         r.world.scene_changed = false
         r.steps.push("build_scene")
@@ -3350,9 +3356,11 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                     r.world.bending_bytes = r.store.panes.size + 256
                     r.store.make_material_room(dev, r.settings, r.world)?
                     assert r.store.panes.size == r.world.bending_bytes
+                    r.world.accel.room = r.store.panes.size + 512
                 }
                 assert r.store.listed.size == 258 * 146 * (if steady { 4 } else { 8 })
                 let _ = r.draw(0.016)?
+                if person { assert r.store.panes.size == r.world.accel.room }
                 assert r.steps.contains("look_through_glass") == (flags & ichor.scene.MATERIAL_SOLID != 0)
                 if person && !steady {
                     assert r.world.first_loose_light > 0 && r.steps.contains("pack_lamp_paths")
