@@ -616,6 +616,44 @@ const CHANGES: [str; 14] = ["replay", "material", "set", "undo", "go", "look", "
 
 test "what changes the world is a command" { for c in CHANGES { assert commands().any(|x| x.name == c) } }
 
+/// Commands that draw the world or measure how cloth lies in it. What they show is worth nothing while a cloth has flown apart, so they fail then.
+const SHOWS: [str; 7] = ["step", "wait", "shot", "shots", "strip", "photo", "cloths"]
+
+/// The answer to a command that ran, with what `j` holds of it. `torn` is what is wrong with a cloth, which the others tell beside what they did.
+priv fn answer_to(command: str, move j: std.json.Writer, torn: Option<str>, ms: f64) -> str {
+    let fails_ = torn is .Some(_) && holds(SHOWS, command)
+    if !fails_ {
+        if torn is .Some(fault) { j.field_str("fault", fault) }
+        j.field_bool("ok", true)
+    }
+    j.field_f64("ms", round_to(ms, 10.0))
+    j.end_object()
+    let told = j.finish()
+    if torn is .Some(fault) && fails_ {
+        let first = Refused { why: fault.clone() }.answer()
+        return "${first[0..first.len() - 1]},${told[1..]}"
+    }
+    told
+}
+
+priv fn ninth_frame(command: str, torn: Option<str>) -> str {
+    let j = std.json.Writer.new()
+    j.begin_object()
+    j.field_u64("frame", 9)
+    answer_to(command, move j, torn, 1.5)
+}
+
+test "what shows a cloth that has flown apart fails, and the rest tells of it" {
+    for c in SHOWS { assert commands().any(|x| x.name == c) }
+    let fault = "the \"silk\" flies apart"
+    for c in SHOWS {
+        let answer = ninth_frame(c, .Some(fault.clone()))
+        assert is_refusal(answer) && error_of(answer) == fault && answer.ends_with(",\"frame\":9,\"ms\":1.5}")
+        assert ninth_frame(c, .None) == "{\"frame\":9,\"ok\":true,\"ms\":1.5}"
+    }
+    assert ninth_frame("press", .Some(fault)) == "{\"frame\":9,\"fault\":\"the \\\"silk\\\" flies apart\",\"ok\":true,\"ms\":1.5}"
+}
+
 /// Runs a command and returns its answer, without a line break.
 pub fn Session.run(mut s: Session, line: str) -> str needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process } {
     let w = words_of(line)
@@ -640,11 +678,7 @@ pub fn Session.run(mut s: Session, line: str) -> str needs { ichor.gpu.Gpu, icho
         image.Error.PixelLimit { w, h } => .Some(Refused { why: "a picture of $w by $h pixels is too large" })
     }
     if why is .Some(x) { return x.answer() }
-    if s.torn_cloth() is .Some(fault) { j.field_str("fault", fault) }
-    j.field_bool("ok", true)
-    j.field_f64("ms", round_to((std.perf.now_ns() - started).to_f64() / 1000000.0, 10.0))
-    j.end_object()
-    j.finish()
+    answer_to(w.command, move j, s.torn_cloth(), (std.perf.now_ns() - started).to_f64() / 1000000.0)
 }
 
 /// The answer to a command that did nothing.
@@ -1168,6 +1202,18 @@ fn save_png(path: str, width: u32, height: u32, pixels: [u32], wide: u64) -> (u3
     (w, h)
 }
 
+/// How bright a picture is on the whole: 0 is black and 1 is white.
+priv fn mean_of(pixels: [u32]) -> f64 {
+    let sum: u64 = 0
+    for p in pixels { sum += distance(p, 0) }
+    sum.to_f64() / (std.num.max(pixels.len(), 1) * 3).to_f64() / 255.0
+}
+
+test "a black picture has a mean of 0 and a white one of 1" {
+    assert mean_of([0xff000000u32, 0xff000000]) == 0.0 && mean_of([0xffffffffu32]) == 1.0
+    assert mean_of([0xff000000u32, 0xffffffff]) == 0.5 && mean_of([0xff0000ffu32]) == 1.0 / 3.0
+}
+
 /// Where and how much two pictures differ. The box holds the blocks of 16 pixels that changed by more than a trace.
 priv fn put_change(mut j: std.json.Writer, a: [u32], b: [u32], width: u64) {
     let sum: u64 = 0
@@ -1222,6 +1268,7 @@ fn Session.shot(mut s: Session, out: Option<str>, view_: Option<str>, wide: u64,
     j.field_u64("width", w.to_u64())
     j.field_u64("height", h.to_u64())
     s.put_state(mut j)
+    j.field_f64("mean", round_to(mean_of(p), 100000.0))
     if s.last_shot.len() == p.len() { put_change(mut j, s.last_shot, p, s.r.settings.width.to_u64()) }
     s.last_shot = move p
 }
@@ -1240,6 +1287,7 @@ priv fn Session.photo(mut s: Session, w: Words, mut j: std.json.Writer) needs { 
     j.field_str("path", std.path.join(s.folder, path))
     j.field_u64("width", width.to_u64())
     j.field_u64("height", height.to_u64())
+    j.field_f64("mean", round_to(mean_of(p), 100000.0))
 }
 
 /// Steps of a series that looks random, and is the same for the same `dice`.
