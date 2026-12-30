@@ -301,17 +301,53 @@ def poses(t):
     assert t.says(but("clips", "Pose", to={"does": "nothing"}) | {"stands": {"clip": "Pose", "at": 0}})["ok"]
 
 
+def changed(path, change):
+    """Lets a function change the JSON in a GLB file."""
+    data = path.read_bytes()
+    long = int.from_bytes(data[12:16], "little")
+    g = json.loads(data[20 : 20 + long])
+    change(g)
+    text = json.dumps(g).encode()
+    text += b" " * (-len(text) % 4)
+    path.write_bytes(data[:8] + (len(data) - long + len(text)).to_bytes(4, "little") + len(text).to_bytes(4, "little") + data[16:20] + text + data[20 + long :])
+
+
 def left_out(t):
     """What a model has that its figure goes without is told."""
     assert "notes" not in t.says(TOLD)
-    data = t.path.read_bytes()
-    long = int.from_bytes(data[12:16], "little")
-    g = json.loads(data[20 : 20 + long])
-    g["meshes"][0]["primitives"].append(g["meshes"][0]["primitives"][0] | {"mode": 1})
-    text = json.dumps(g).encode()
-    text += b" " * (-len(text) % 4)
-    t.path.write_bytes(data[:8] + (len(data) - long + len(text)).to_bytes(4, "little") + len(text).to_bytes(4, "little") + data[16:20] + text + data[20 + long :])
+    changed(t.path, lambda g: g["meshes"][0]["primitives"].append(g["meshes"][0]["primitives"][0] | {"mode": 1}))
     assert t.says(TOLD)["notes"] == ["boxes.glb: left out lines and points of 1 mesh: skin. They have no surface"]
+
+
+def lost_pictures(t):
+    """Pictures that can't be had are told, and that of a color is needed."""
+
+    def names(material, field, uri):
+        def change(g):
+            # Any two numbers for each corner do for a picture that is not there.
+            corners = g["accessors"][g["meshes"][0]["primitives"][0]["attributes"]["POSITION"]]
+            g["accessors"].append({k: v for k, v in corners.items() if k not in ("min", "max")} | {"type": "VEC2"})
+            for p in g["meshes"][0]["primitives"]:
+                p["attributes"]["TEXCOORD_0"] = len(g["accessors"]) - 1
+            g |= {"images": [{"uri": uri}], "textures": [{"source": 0}]}
+            m = g["materials"][material]
+            (m["pbrMetallicRoughness"] if field in ("baseColorTexture", "metallicRoughnessTexture") else m)[field] = {"index": 0}
+            m["emissiveFactor"] = [1, 1, 1]
+
+        model(t.path)
+        changed(t.path, change)
+
+    (t.path.parent / "damaged.png").write_bytes(b"no picture")
+    (t.path.parent / "empty.png").write_bytes(b"")
+    for uri, why in (("fur.png", "the file fur.png, which the model names, is not beside it"), ("damaged.png", "the texture damaged.png can't be read"), ("empty.png", "the texture empty.png can't be read")):
+        for field, what, more in (("normalTexture", "relief", ""), ("metallicRoughnessTexture", "metal and roughness", ""), ("emissiveTexture", "glow", ", so nothing glows")):
+            names(1, field, uri)
+            assert t.says(TOLD)["notes"] == [f"boxes.glb: left out the picture of the {what} of 1 material: collar. T{why[1:]}{more}"]
+    g = json.loads((t.game / "assets/figures/boxes/boxes.gltf").read_text())
+    assert not any(any(m.get("emissiveFactor", [0])) for m in g["materials"]), "it glows white without its picture"
+    names(1, "baseColorTexture", "fur.png")
+    t.refuses(TOLD, "materials.collar needs the picture of its color: the file fur.png, which the model names, is not beside it")
+    assert t.says(but("materials", "collar", to={"is": "nothing"}))["ok"]
 
 
 def lent(t):
@@ -333,7 +369,7 @@ def lent(t):
 
 
 def main():
-    for check in (first_time, whole, one_missing, wrong, other_ways, on_the_ground, that_goes, poses, left_out, lent):
+    for check in (first_time, whole, one_missing, wrong, other_ways, on_the_ground, that_goes, poses, left_out, lost_pictures, lent):
         with tempfile.TemporaryDirectory() as folder:
             check(Trial(pathlib.Path(folder)))
         print("ok", check.__name__, flush=True)

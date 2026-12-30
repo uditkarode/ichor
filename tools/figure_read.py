@@ -38,15 +38,23 @@ class Refused(Exception):
         return {"ok": False, "failed": failed} | ({"file": str(self.file)} if self.file else {}) | self.has
 
 
+def left_out(file, what, kind, names, why):
+    """A line about what a file has and nothing here takes, with how many things had it."""
+    names = list(dict.fromkeys(names))
+    many = {"mesh": "meshes"}.get(kind, f"{kind}s") if len(names) > 1 else kind
+    shown = ", ".join(names[:6]) + (f" and {len(names) - 6} more" if len(names) > 6 else "")
+    return f"{file}: left out {f'{what} ' if what else ''}{len(names)} {many}: {shown}. {why}"
+
+
 class Look:
     """A material. Pictures are of Pillow, or None. `rough` and `metal` are pictures with one channel. `runs` is the way of the hair on
     it in the layout of its texture, in radians from u towards the top, or a picture of such ways, and `extras` what the file says beside
     the fields of glTF. All pictures lie on the mesh by the texture coordinates of the number `uv_set`, after what `moves` does to them.
-    `uv_set` is None without a picture."""
+    `uv_set` is None without a picture. `lost` has why a picture that the file names can't be had, by what it is for."""
 
     def __init__(self, name):
         self.name, self.color, self.roughness, self.metallic, self.glow = name, [1.0, 1.0, 1.0, 1.0], 1.0, 1.0, [0.0, 0.0, 0.0]
-        self.uv_set = self.moves = None
+        self.uv_set, self.moves, self.lost = None, None, {}
         self.base = self.normal = self.rough = self.metal = self.emissive = self.runs = None
         self.alpha, self.cutoff, self.two_sided, self.passes, self.passes_by_picture, self.extras = "OPAQUE", 0.5, False, 0.0, False, {}
 
@@ -136,29 +144,23 @@ class GltfFile:
         else:
             text = raw
         self.g = json.loads(text.decode("utf-8", "replace"))
-        self.buffers, self.views, self.pictures, self.missing, self.left = {}, {}, {}, [], {}
+        # `lost` has why a texture can't be had, by its number.
+        self.buffers, self.views, self.pictures, self.lost, self.left = {}, {}, {}, {}, {}
 
     def leave(self, what, kind, name, why):
-        """Notes what a material or a mesh has to do without."""
-        self.left.setdefault((what, kind, why), {})[name] = True
+        """Notes what a material, a mesh or an animation has to do without."""
+        self.left.setdefault((what, kind, why), []).append(name)
 
     def left_out(self):
-        """A line for each kind of thing that was left out, with how many had it."""
-        out = []
-        for (what, kind, why), names in self.left.items():
-            many = {"mesh": "meshes"}.get(kind, f"{kind}s") if len(names) > 1 else kind
-            shown = ", ".join(list(names)[:6]) + (f" and {len(names) - 6} more" if len(names) > 6 else "")
-            out.append(f"{self.path.name}: left out {what} {len(names)} {many}: {shown}. {why}")
-        return out
+        """A line for each kind of thing that was left out."""
+        return [left_out(self.path.name, what, kind, names, why) for (what, kind, why), names in self.left.items()]
 
     def uri(self, uri):
+        """The bytes of a file that this one names, or None when it is not beside it."""
         if uri.startswith("data:"):
             return base64.b64decode(uri.split(",", 1)[1])
         path = inside(self.path.parent, uri)
-        if path is None:
-            self.missing.append(f"the file {uri}, which the model names, is not beside it")
-            return None
-        return path.read_bytes()
+        return path.read_bytes() if path else None
 
     def buffer(self, i):
         if i not in self.buffers:
@@ -210,7 +212,7 @@ class GltfFile:
         return np.maximum(out.astype(np.float32) / np.iinfo(kind).max, -1.0)
 
     def picture(self, i):
-        """The picture of a texture."""
+        """The picture of a texture, or None when it can't be had."""
         if i not in self.pictures:
             t = self.g["textures"][i]
             more = t.get("extensions", {})
@@ -220,13 +222,14 @@ class GltfFile:
                     source = more[e]["source"]
             img = None
             if source is None:
-                self.missing.append("a texture is in the KTX2 format, which can't be read here. Export the model with PNG or JPEG textures")
+                self.lost[i] = "a texture is in the KTX2 format, which can't be read here. Export the model with PNG or JPEG textures"
             else:
                 x = self.g["images"][source]
                 data = self.view(x["bufferView"])[0] if "bufferView" in x else self.uri(x.get("uri", ""))
-                img = opened(bytes(data)) if data else None
-                if data and img is None:
-                    self.missing.append(f"the texture {x.get('name') or x.get('uri') or source} can't be read")
+                if data is None:
+                    self.lost[i] = f"the file {x.get('uri')}, which the model names, is not beside it"
+                elif (img := opened(bytes(data))) is None:
+                    self.lost[i] = f"the texture {x.get('name') or x.get('uri') or source} can't be read"
             self.pictures[i] = img
         return self.pictures[i]
 
@@ -296,12 +299,6 @@ def look_of(f, m, i):
     if first:
         out.uv_set, out.moves = place_of(first)[0], first.get("extensions", {}).get("KHR_texture_transform")
     apart = {k for k, t in pictures.items() if t and place_of(t) != place_of(first)}
-    then = {"metal and roughness": ", so the mean of it is everywhere", "glow": ", so nothing glows"}
-    for k in pictures:
-        if k in apart:
-            f.leave(f"the picture of the {k} of", "material", out.name, f"It lies elsewhere on the mesh than the first picture of its material{then.get(k, '')}. Bake both to one UV map")
-    if m.get("occlusionTexture"):
-        f.leave("the occlusion of", "material", out.name, "The engine finds itself how much light gets where")
     shown = lambda k: f.picture(pictures[k]["index"]) if pictures[k] else None
     lying = lambda k: shown(k) if k not in apart else None
     out.base, both = shown("color"), shown("metal and roughness")
@@ -327,12 +324,28 @@ def look_of(f, m, i):
     out.normal = raised(lying("relief"), float((m.get("normalTexture") or {}).get("scale", 1.0)))
     out.emissive, out.glow = lying("glow"), factors(m.get("emissiveFactor", [0, 0, 0]), 3)
     strength = float(more.get("KHR_materials_emissive_strength", {}).get("emissiveStrength", 1.0))
-    out.glow = [x * strength for x in out.glow] if "glow" not in apart else [0.0, 0.0, 0.0]
+    out.glow = [x * strength for x in out.glow] if out.emissive is not None or not pictures["glow"] else [0.0, 0.0, 0.0]
     out.alpha, out.cutoff, out.two_sided = m.get("alphaMode", "OPAQUE"), float(m.get("alphaCutoff", 0.5)), bool(m.get("doubleSided", False))
     if out.alpha not in ("OPAQUE", "MASK", "BLEND"):
         raise ValueError(f"alphaMode is {out.alpha!r}")
     out.extras = m["extras"] if isinstance(m.get("extras"), dict) else {}
+    out.lost = {k: f.lost[t["index"]] for k, t in pictures.items() if t and t["index"] in f.lost}
+    left(f, m, out, pictures, apart)
     return out
+
+
+def left(f, m, look, pictures, apart):
+    """Notes what of a material is left out. `apart` has the pictures that lie elsewhere on the mesh than the first one."""
+    glow = {"glow": ", so nothing glows"}
+    for k in pictures:
+        what = f"the picture of the {k} of"
+        if why := look.lost.get(k):
+            f.leave(what, "material", look.name, f"{why[0].upper()}{why[1:]}{glow.get(k, '')}")
+        elif k in apart:
+            then = glow | {"metal and roughness": ", so the mean of it is everywhere"}
+            f.leave(what, "material", look.name, f"It lies elsewhere on the mesh than the first picture of its material{then.get(k, '')}. Bake both to one UV map")
+    if m.get("occlusionTexture"):
+        f.leave("the occlusion of", "material", look.name, "The engine finds itself how much light gets where")
 
 
 def moved(uv, t):
@@ -447,7 +460,7 @@ def read_gltf(path):
             if any(a is not None and (len(a) != len(pos) or a.shape[1] not in widths) for a, widths in wide) or tris.min() < 0 or not np.isfinite(pos).all():
                 raise ValueError(f"the numbers of the mesh {part.name} do not fit each other")
             out.parts.append(part)
-    out.missing += dict.fromkeys(f.missing)
+    out.missing += dict.fromkeys(f.lost.values())
     out.left_out = f.left_out()
     return out
 

@@ -60,6 +60,11 @@ def make(model, told, to, name, find, sheet):
     return out | {"also": f"without a clip it can {BY_ITSELF}"}
 
 
+def notes(model):
+    """What to tell about a model beside its figure, which is only there when something was left out."""
+    return {"notes": model.left_out} if model.left_out else {}
+
+
 def recipe(model, told, made):
     """Where a figure comes from, which goes beside it."""
     return json.dumps({"about": told.about, "source": told.source, "model": model.path.name, "title": model.title, "author": model.author, "license": told.license, **made}, indent=1, ensure_ascii=False) + "\n"
@@ -99,8 +104,7 @@ def add(source, game, name, height=None):
         if e.file:
             e.has = shown(figure_read.read(source), clips, out, name, path) | e.has
         raise
-    notes = {"notes": model.left_out} if model.left_out else {}
-    return {"ok": True, "name": name, "is": "an animal", "file": str(to / f"{name}.gltf"), **answer, **notes, "license": told.license, "sheet": str(out / f"{name}.png"), "use": f'figure: "{name}"', "more": "ichor help animals"}
+    return {"ok": True, "name": name, "is": "an animal", "file": str(to / f"{name}.gltf"), **answer, **notes(model), "license": told.license, "sheet": str(out / f"{name}.png"), "use": f'figure: "{name}"', "more": "ichor help animals"}
 
 
 def shown(model, clips, out, name, path):

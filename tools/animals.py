@@ -70,7 +70,7 @@ def main():
             to = creature_add.LIBRARY / name
             shutil.rmtree(to, ignore_errors=True)
             shutil.copytree(made, to)
-        print(name, json.dumps(answer, ensure_ascii=False))
+        print(name, json.dumps(answer | creature_add.notes(model), ensure_ascii=False))
 
 
 if __name__ == "__main__":

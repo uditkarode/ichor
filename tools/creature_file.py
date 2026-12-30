@@ -330,6 +330,9 @@ class Told:
                 if f != "is":
                     self.no(f"materials.{n}.{f}", "is no field of a material", ("is",))
             out[n] = self.word(f"materials.{n}.is", MATERIALS, x.get("is", ""), IS)
+            look = self.model.looks[has[n][0].look] if n != NO_MATERIAL else None
+            if look and "color" in look.lost and out[n] != "nothing":
+                self.no(f"materials.{n}", f'needs the picture of its color: {look.lost["color"]}. "nothing" leaves the material out')
         return out
 
     def all_clips(self):
