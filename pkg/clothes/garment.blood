@@ -121,6 +121,8 @@ pub struct Sewing {
     pub loopers: Option<Loopers> = .None
     /// How far the thread has drawn the cloth up between the stitches, from 0 to 1.
     pub pucker: f32 = 0.5
+    /// By which share of its length the thread is shorter than the cloth along it, which then lies in soft waves.
+    pub takes_up: f32 = 0.0
     pub thread: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
     pub inset: f32 = 0.0
     pub gap: f32 = 0.0
@@ -557,7 +559,7 @@ priv fn Reader.outline(mut r: Reader, v: std.json.Value, at: str, unit: f32, who
     }
 }
 
-priv const SEWING: [str; 12] = ["kind", "rows", "on", "stitches", "thread", "from_edge", "gap", "stitch", "thick", "pucker", "allowance", "loopers"]
+priv const SEWING: [str; 13] = ["kind", "rows", "on", "stitches", "thread", "from_edge", "gap", "stitch", "thick", "pucker", "takes_up", "allowance", "loopers"]
 
 priv fn with_sewing(names: [str]) -> Vec<str> {
     let out = [n.clone() for n in names]
@@ -584,6 +586,7 @@ priv fn Reader.sewing(mut r: Reader, v: std.json.Value, at: str, known: Known, o
     out.cover = stitches == "cover"
     if out.cover && out.rows < 2 { r.wrong(within(at, "stitches"), "a cover stitch runs from row to row, and there is one row", "\"rows\": 2, or \"chain\"") }
     out.pucker = r.number(v, at, "pucker", 0.0, 1.0, .Some(0.5)).to_f32()
+    out.takes_up = r.number(v, at, "takes_up", 0.0, 0.2, .Some(0.0)).to_f32()
     r.loopers(v, at, mut out)
     out
 }

@@ -338,10 +338,19 @@ pub fn make(g: Garment, size: f32) -> Made fails { Fault } {
         cuts[i].first = sheet.triangles.len().to_u32()
         let fabric = ichor.scene.fabric_number(p.fabric)
         let doubled = g.doubled(i.to_u32(), cuts[i])
+        let taken = g.taken_up(i.to_u32(), cuts[i], lines)
         for c in cuts[i].corners {
             let q = [cuts[i].flat[x.to_u64()] for x in c]
             let points: [u32; 3] = [cuts[i].points[c[0].to_u64()], cuts[i].points[c[1].to_u64()], cuts[i].points[c[2].to_u64()]]
-            sheet.triangles.push(ichor.cloth.Triangle { points, bolt: [p.bolt(q[0], out), p.bolt(q[1], out), p.bolt(q[2], out)], fabric, layers: p.layers.to_f32() + doubled.over(q[0], q[1], q[2]), rank: ranks[i] })
+            let bolt: [math.Vec2; 3] = [p.bolt(q[0], out), p.bolt(q[1], out), p.bolt(q[2], out)]
+            for k in 0..3u64 {
+                let j = (k + 1) % 3
+                let .Some(share) = taken.lookup(pair_key(std.num.min(c[k], c[j]), std.num.max(c[k], c[j]))) else { continue }
+                let middle = bolt[k].lerp(bolt[j], 0.5)
+                bolt[k] = bolt[k].lerp(middle, share)
+                bolt[j] = bolt[j].lerp(middle, share)
+            }
+            sheet.triangles.push(ichor.cloth.Triangle { points, bolt, fabric, layers: p.layers.to_f32() + doubled.over(q[0], q[1], q[2]), rank: ranks[i] })
         }
     }
     let creases: Map<u64, f32> = Map.new()
@@ -441,6 +450,21 @@ priv fn Seam.doubles(s: Seam, piece: u32) -> f32 {
         "overlock" => if s.sewing.on == piece { 2.0 } else { 0.0 }
         _ => 1.0
     }
+}
+
+/// By which share the sides of triangles are shorter that a seam or a hem has taken up, by the own points of the piece at their ends.
+priv fn Garment.taken_up(g: Garment, piece: u32, cut: Cut, lines: [Line]) -> Map<u64, f32> {
+    let along: Vec<(Vec<u32>, f32)> = []
+    let out: Map<u64, f32> = Map.new()
+    // A patch without points of its own moves with what is below it.
+    if cut.corners.len() == 0 { return out }
+    for h in g.hems { if h.edge.piece == piece { along.push((cut.edges[h.edge.edge.to_u64()].clone(), h.sewing.takes_up)) } }
+    for s in g.seams { for x in [s.a, s.b] { if x.piece == piece { along.push((cut.edges[x.edge.to_u64()].clone(), s.sewing.takes_up)) } } }
+    // A patch is as much shorter along its thread as what it is sewn to.
+    if piece.to_u64() >= g.panels.len() { let p = g.patches[piece.to_u64() - g.panels.len()]; for s in p.sewn { along.push((cut.edges[s.edge.to_u64()].clone(), p.sewing.takes_up)) } }
+    for l in lines { if l.on == piece { if l.patch is .Some(s) { along.push((l.found.clone(), g.patches[s.piece.to_u64() - g.panels.len()].sewing.takes_up)) } } }
+    for (points, share) in along { if share > 0.0 { for k in 0..points.len() - 1 { out.insert(pair_key(std.num.min(points[k], points[k + 1]), std.num.max(points[k], points[k + 1])), share) } } }
+    out
 }
 
 /// The places of the points along an edge.

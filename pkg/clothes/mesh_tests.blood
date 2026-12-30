@@ -225,6 +225,24 @@ test "a narrow band has finer triangles than wide pieces, and shares its points 
     }
 }
 
+test "a hem whose thread is shorter takes the cloth along it up, and only there" {
+    let hem: fn(str) -> str = { more => ", \"hems\": [{\"panel\": \"front\", \"edge\": 0, \"fold\": 0.02, \"turns\": 2, \"rows\": 1, \"thread\": \"#ffffff\", \"from_edge\": 0.017, \"stitch\": 0.003$more}]" }
+    let (_, plain) = made_of(tube(hem("")))
+    let (g, m) = made_of(tube(hem(", \"takes_up\": 0.04")))
+    let border: Set<u32> = Set.new()
+    for p in m.cuts[0].edges[0] { let _ = border.insert(p) }
+    let (long, other): (f32, u64) = (0.0, 0)
+    for t in 0..m.sheet.triangles.len() {
+        let (a, b) = (m.sheet.triangles[t].bolt, plain.sheet.triangles[t].bolt)
+        let first = m.cuts[0].first.to_u64()
+        let own = t >= first && t < first + m.cuts[0].corners.len()
+        let on: Vec<u64> = if own { [k for k in 0..3u64 if border.contains(m.cuts[0].corners[t - first][k])] } else { [] }
+        if on.len() == 2 { long += a[on[0]].distance(a[on[1]]) } else { other += 1; for k in 0..3u64 { assert a[k] == b[k] } }
+    }
+    let wanted = g.panels[0].length(0) * 0.96
+    if other == 0 || (long - wanted).abs() > 0.0005 { std.test.fail_msg("the hem is $long m long and not $wanted") }
+}
+
 test "creases bend, zips and buttons hold, and hems are thicker" {
     let more = ", \"creases\": [{\"panel\": \"front\", \"from\": [20, 0], \"to\": [20, 60], \"angle\": 40, \"toward\": \"outside\"}],
         \"hems\": [{\"panel\": \"front\", \"edge\": 0, \"fold\": 0.03, \"turns\": 2, \"rows\": 1, \"thread\": \"#ffffff\", \"from_edge\": 0.027, \"stitch\": 0.003}],
