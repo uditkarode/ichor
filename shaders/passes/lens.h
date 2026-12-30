@@ -102,6 +102,14 @@ KERNEL(spread_tiles) {
     tex_write(F.reach_out, px, float4(fastest, blur, even));
 }
 
+float4 lens_depths(FRAME, float2 uv) {
+#ifdef __METAL_VERSION__
+    return F.depth.gather(s_clamp, uv, int2(0), component::x);
+#else
+    return F.depth.GatherRed(s_clamp, uv);
+#endif
+}
+
 // The picture at half the size with the blur of each pixel. Each frame finds an outline at a slightly different place, so
 // the blur is averaged over time, within what the pixels around have now.
 KERNEL(shrink_picture) {
@@ -112,17 +120,27 @@ KERNEL(shrink_picture) {
         tex_write(F.radii_out, px, float4(0.0f));
         return;
     }
-    int2 at = int2(uv * F.size), last = int2(F.size) - 1;
-    float now = blur_radius(F, tex_read(F.depth, uint2(min(at, last))).x), low = now, high = now;
-    for (int i = 0; i < 9; i++) {
-        float r = blur_radius(F, tex_read(F.depth, uint2(clamp(at + int2(i % 3 - 1, i / 3 - 1), int2(0), last))).x);
-        low = min(low, r);
-        high = max(high, r);
-    }
-    float2 was = uv + tex_clamp(F.motion, uv).xy;
-    if (F.reset == 0u && F.resized == 0u && all(was > 0.0f) && all(was < 1.0f)) {
-        float before = push.a != 0u ? 0.0f : tex_clamp(F.radii_before, was).x;
-        now = mix(clamp(before, low, high), now, 0.1f);
+    // Gather at the top left corner of the center pixel. Its depth
+    // is the second component, including at a clamped edge.
+    float2 at = floor(uv * F.size), lo = at / F.size;
+    float4 a = lens_depths(F, lo);
+    float now = blur_radius(F, a.y);
+    if (F.reset == 0u && F.resized == 0u) {
+        float2 was = uv + tex_clamp(F.motion, uv).xy;
+        if (all(was > 0.0f) && all(was < 1.0f)) {
+            // Four overlapping squares span all nine depths. The
+            // nearest and farthest give both ends of the blur range.
+            float2 hi = (at + 1.0f) / F.size;
+            float4 b = lens_depths(F, hi);
+            float4 c = lens_depths(F, float2(lo.x, hi.y));
+            float4 d = lens_depths(F, float2(hi.x, lo.y));
+            float4 near_ = max(max(a, b), max(c, d));
+            float4 far_ = min(min(a, b), min(c, d));
+            float low = blur_radius(F, max(max(near_.x, near_.y), max(near_.z, near_.w)));
+            float high = blur_radius(F, min(min(far_.x, far_.y), min(far_.z, far_.w)));
+            float before = push.a != 0u ? 0.0f : tex_clamp(F.radii_before, was).x;
+            now = mix(clamp(before, low, high), now, 0.1f);
+        }
     }
     tex_write(F.sharp_out, px, float4(tex_clamp(F.linear, uv).rgb, now));
     tex_write(F.radii_out, px, float4(now));
