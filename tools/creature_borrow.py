@@ -1,11 +1,10 @@
 """Gives a creature the clips of another one that is built alike, such as those of a wolf to a dog. Its trunk, neck and tail turn as
 those of the other one do, and its feet go where the other one puts them, in its own size."""
-import copy
-
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from creature import GAITS, rigid
+from creature import GAITS, Movement, rigid
+from figure_read import Refused
 
 
 def turned(at, rest):
@@ -38,9 +37,7 @@ def leg_pairs(own, other):
     """For each bone of a leg the one that does the same in the other body: before the shoulder, shoulder, elbow, wrist, foot."""
     out = {}
     for mine, theirs in zip(own.legs, other.legs):
-        if not mine.bend or not theirs.bend:
-            continue
-        parts = lambda leg: [sum(leg.bones.index(j) <= k for j in leg.bend) for k in range(len(leg.bones))]
+        parts = lambda leg: [sum(leg.bones.index(j) <= k for j in leg.joints) for k in range(len(leg.bones))]
         p, q = parts(mine), parts(theirs)
         for k, b in enumerate(mine.bones):
             same = [j for j, x in enumerate(q) if x == p[k]]
@@ -64,9 +61,10 @@ def arc(a, b):
     return np.eye(3) if s < 1e-9 else Rotation.from_rotvec(axis / s * np.arctan2(s, c)).as_matrix()
 
 
-def reach(at, below, bend, to):
-    """Bends a leg so that its third joint gets to a place. Bones that hang on it go along."""
-    a, b, c = bend
+def reach(at, below, leg, to):
+    """Bends a leg so that its third joint gets to a place, with the middle one to the side where it belongs. Bones that hang on it
+    go along."""
+    a, b, c = leg.joints
     hip, knee, end = at[a, :3, 3].copy(), at[b, :3, 3].copy(), at[c, :3, 3].copy()
     up, low = np.linalg.norm(knee - hip), np.linalg.norm(end - knee)
     way = to - hip
@@ -76,6 +74,8 @@ def reach(at, below, bend, to):
     side = knee - hip - was * ((knee - hip) @ was)
     side = arc(was, way) @ side
     side = unit(side - way * (side @ way))
+    if side @ np.cross(way, [1, 0, 0]) * (1 if leg.ahead else -1) < 0:
+        side = -side
     x = (up * up - low * low + far * far) / (2 * far)
     bent = hip + way * x + side * np.sqrt(max(up * up - x * x, 0.0))
     ends = hip + way * far
@@ -91,11 +91,7 @@ def reach(at, below, bend, to):
     spin(c, keeps @ at[c, :3, :3].T, at[c, :3, 3].copy(), ends)
 
 
-def fits(own, other):
-    return len(own.legs) == len(other.legs) and all(leg.bend for leg in own.legs + other.legs)
-
-
-def borrow(own, other, movement):
+def borrowed(own, other, movement):
     """A clip of `other` on the bones of `own`."""
     tree, rest, theirs = own.tree, own.rest, movement.at
     turns = turned(theirs, other.rest)
@@ -119,8 +115,8 @@ def borrow(own, other, movement):
             q = turns[:, a] if t < 1e-3 else turns[:, b] if t > 0.999 else blended(turns[:, a], turns[:, b], t)
             at[:, i, :3, :3] = (q @ carried[i] if i in carried else q) @ rest[i, :3, :3]
     # The hips and the shoulders go up, down and aside as far as those of the other one.
-    begin = lambda body, m, legs: np.mean([m[..., leg.bend[0], :3, 3] for leg in legs], 0)
-    half = len(own.legs) // 2 if len(own.legs) > 2 else 0
+    begin = lambda body, m, legs: np.mean([m[..., leg.joints[0], :3, 3] for leg in legs], 0)
+    half = sum(leg.front for leg in own.legs)
     goal = lambda some: begin(own, rest, own.legs[some]) + (begin(other, theirs, other.legs[some]) - begin(other, other.rest, other.legs[some])) * by
     hips, shoulders = goal(slice(half, None)), goal(slice(0, half or None))
     at[:, :, :3, 3] += (hips - begin(own, at, own.legs[half:]))[:, None]
@@ -139,15 +135,10 @@ def borrow(own, other, movement):
         goal = own_first + (soles[:, k] - first) * by
         for f in range(n):
             sole = at[f, foot, :3, :3] @ mine.sole + at[f, foot, :3, 3]
-            reach(at[f], below, mine.bend, at[f, mine.bend[2], :3, 3] + goal[f] - sole)
-    out = copy.copy(movement)
-    out.own, out.at = own, rigid(at)
-    out.speed, out.strides = movement.speed * by, movement.strides * by
-    if movement.role in GAITS:
-        # Small animals move their legs faster.
-        out.seconds, out.speed = movement.seconds * by**0.5, out.speed / by**0.5
-    out.name = f"{movement.name} of {other.model.path.stem}"
-    return out
+            reach(at[f], below, mine, at[f, mine.joints[2], :3, 3] + goal[f] - sole)
+    # Small animals move their legs faster.
+    faster = by**0.5 if movement.does in GAITS else 1.0
+    return Movement(own, f"{movement.name} of {other.name}", movement.does, movement.label, movement.seconds * faster, rigid(at), movement.loops, movement.speed * by / faster)
 
 
 def blended(a, b, t):
@@ -155,12 +146,21 @@ def blended(a, b, t):
     return (Rotation.from_rotvec((q * p.inv()).as_rotvec() * t) * p).as_matrix()
 
 
-def lend(own, other, but=()):
-    """Gives a creature all clips of another one for what it can't do itself. Returns what these are."""
-    has = {m.role for m in own.clips} - set(but)
-    if not fits(own, other):
-        return []
-    own.clips = [m for m in own.clips if m.role not in but]
-    given = [borrow(own, other, m) for m in other.clips if m.role not in has]
-    own.clips += given
-    return [m.label for m in given]
+def lend(own, find):
+    """Gives a creature the clips that its file borrows, and tells where these come from. `find` returns the finished creature of a
+    name."""
+    wrong, others = [], {name: find(name) for name in dict.fromkeys(own.told.borrow.values())}
+    for label, name in own.told.borrow.items():
+        other = others[name]
+        clip = next((m for m in other.clips if m.label == label), None)
+        if clip is None:
+            wrong.append(Refused(f"borrow.{label} is no clip of the {name}", [m.label for m in other.clips]))
+        elif [leg.front for leg in own.legs] != [leg.front for leg in other.legs] or not own.legs:
+            wrong.append(Refused(f"borrow.{label} can't come from the {name}, which has {len(other.legs)} legs and this animal {len(own.legs)}"))
+        elif any(leg.joints is None for leg in own.legs + other.legs):
+            wrong.append(Refused(f"borrow.{label} can't come from the {name}, since a leg has null as its joints"))
+        else:
+            own.clips.append(borrowed(own, other, clip))
+    if wrong:
+        raise own.told.refused(wrong)
+    return {name: other.source for name, other in others.items()}
