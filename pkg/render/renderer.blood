@@ -1654,7 +1654,7 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool, sky: bool) needs { ichor.
     let overlay = (r.look.fog != 0.0 || r.world.plume_count() > 0) && (r.store.overlay.width != r.store.depth.width || r.store.overlay.height != r.store.depth.height)
     let rain = r.look.rain > 0.0 && (r.store.rain_sum.size < bytes || r.store.roofs.width == 1)
     let sparks = r.world.spark_count() > 0 && r.store.spark_space(r.settings).size < bytes
-    let sum = sums && r.store.accumulated.width != r.settings.width
+    let sum = sums && (r.store.accumulated.width != r.settings.width || r.store.accumulated.height != r.settings.height)
     let across = (r.settings.width + LENS_TILE - 1) / LENS_TILE
     let down = (r.settings.height + LENS_TILE - 1) / LENS_TILE
     let (w, h) = ((r.settings.width + 1) / 2, (r.settings.height + 1) / 2)
@@ -1703,7 +1703,13 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool, sky: bool) needs { ichor.
         r.sharp = [true; 2]
         for i in 0..2 { r.store.radii[i] = retarget(r.dev, r.store.radii[i], w, h)? }
     }
-    if sum { r.store.accumulated = again(r.dev, r.store.accumulated, r.settings.width, r.settings.height)? }
+    if sum {
+        // A first reference sample or add_input starts at zero and
+        // replaces every pixel. Developing alone still needs a clear.
+        r.store.accumulated = if sky && r.samples == 0 {
+            retarget(r.dev, r.store.accumulated, r.settings.width, r.settings.height)?
+        } else { again(r.dev, r.store.accumulated, r.settings.width, r.settings.height)? }
+    }
 }
 
 /// `casts` tells whether this frame gathers light behind glasses.
