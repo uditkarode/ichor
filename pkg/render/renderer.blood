@@ -135,11 +135,11 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 /// Seconds of a step of cloth that nobody sees.
 priv const SETTLE_STEP: f32 = 1.0 / 60.0
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 67] = [
+priv const KERNELS: [str; 68] = [
     "place_copies", "bend_figures", "bend_solids", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "measure_cloth", "watch_cloth", "watch_lamps", "build_facets", "clear_words",
-    "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "cache_trace", "cache_resolve", "find_sun", "shade",
+    "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "cache_trace", "cache_resolve", "find_sun", "find_white", "shade",
     "find_fog", "keep_fog", "sum_fog", "cover_fog", "light_plumes", "draw_plumes", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings", "clear_sparks", "draw_sparks",
     "bloom_down", "bloom_up", "bloom_tail", "exposure_count", "exposure_resolve", "tonemap", "take_small", "lay_interface", "copy_picture", "seek",
@@ -168,6 +168,9 @@ priv const NETWORK: [str; 14] = [
 priv const RING: u64 = FRAMES_ON_THEIR_WAY
 priv const BLOCK_BYTES: u64 = 4096
 priv const EXPOSURE_BINS: u32 = 128
+/// The places in the picture where `find_white` in `shaders/passes/post.h` looks for the light of the sources, and the bytes of what it finds at each.
+priv const WHITE_PLACES: u32 = 32 * 18
+priv const WHITE_PLACE_BYTES: u64 = 16
 /// Has to be a power of two.
 priv const CACHE_CELLS: u32 = 524288
 /// A key and Cell take 32 bytes, as does a CellSum. Lamplight holds the optional tables.
@@ -369,6 +372,7 @@ priv struct Store {
     state: ichor.gpu.Buffer
     ray_counts: ichor.gpu.Buffer
     histogram: ichor.gpu.Buffer
+    source_light: ichor.gpu.Buffer
     pixels: ichor.gpu.Buffer
     /// The fabric word of each pixel and both histories, only for scenes with fabric.
     fabrics: ichor.gpu.Buffer
@@ -731,6 +735,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("State", "state", s.state)
     b.buffer("uint", "ray_counts", s.ray_counts)
     b.buffer("uint", "histogram", s.histogram)
+    b.buffer("SourceLight", "source_light", s.source_light)
     let capacity = s.surfaces[0].size / surface_bytes(set.steady)
     // Steady light keeps the point from primary. Paths can keep an
     // older surface, so they need scratch space for the point too.
@@ -1231,6 +1236,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         state: ichor.gpu.Gpu.new_buffer(dev, 256, .Shared)?
         ray_counts: ichor.gpu.Gpu.new_buffer(dev, count_bytes(), .Shared)?
         histogram: ichor.gpu.Gpu.new_buffer(dev, EXPOSURE_BINS.to_u64() * 4, .Zeroed)?
+        source_light: ichor.gpu.Gpu.new_buffer(dev, WHITE_PLACES.to_u64() * WHITE_PLACE_BYTES, .Scratch)?
         pixels: ichor.gpu.Gpu.new_buffer(dev, n * primary_bytes(set.steady), .Scratch)?
         // After a reset or resize the previous surfaces and paths
         // are invalid. Primary and reuse_before write fresh history.
@@ -2514,7 +2520,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         // reflections write disjoint pixels and can run together.
         lights.push(task_list("reflect_panes", LIST_PANES))
     }
-    let finds: Vec<Task> = []
+    let finds: Vec<Task> = [task("find_white", WHITE_PLACES, 1)]
     if r.look.fog != 0.0 { finds.push(task("sum_fog", FOG_CELLS.0, FOG_CELLS.1)) }
     if steady { finds.push(task("find_sun", width, height)) }
     if !steady && r.world.light_count > 0 { finds.push(task_list("find_lamps", LIST_PATHS)) }
@@ -3115,7 +3121,7 @@ pub fn Renderer.develop(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.g
     let w = r.start(0.0, false)?
     r.store.cleaned = r.cleaner.light
     r.replace_picture()
-    // The lens and the camera go by the depth and the colors of the surfaces.
+    // The lens goes by the depth, and white by the light on the surfaces.
     r.prepare_sample(w)
     let rain_begins = r.begin_rain(w)
     // Reference samples use their own rays. Trace the camera hits for
@@ -3124,6 +3130,7 @@ pub fn Renderer.develop(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.g
     // No reflection or path lists are consumed here. A second
     // reflection would also overwrite the photo guides.
     r.step_with(w, "primary", [0, 1, 0, 0], r.input_width, r.input_height)
+    r.step(w, "find_white", WHITE_PLACES, 1)
     if r.look.rain > 0.0 { r.run(w, "light_rain", [[light_rain(rain_begins)]]) }
     if cleans {
         r.step(w, "give_photo", r.settings.width, r.settings.height)
@@ -3673,6 +3680,25 @@ test "the lens rounds up when an odd side does not fit in the first bloom level"
             assert r.store.bloom[0].width == 80 && r.store.bloom[0].height == 48
             assert r.store.shrunk.width == (size.0 + 1) / 2 && r.store.shrunk.height == (size.1 + 1) / 2
             for t in r.store.radii { assert t.width == r.store.shrunk.width && t.height == r.store.shrunk.height }
+        }
+    }
+}
+
+test "the camera looks what the sources of light give before it says what is white, in both kinds of light and in photos" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        for steady in [false, true] {
+            let scene = ichor.scene.Scene.new()
+            let view_ = scene.view
+            let world = World.load(dev, move scene, 64, "shaders")?
+            let r = Renderer.new(dev, move world, view_, Settings { width: 160, height: 96, steady, own_denoiser: true }, "shaders")?
+            r.apart = true
+            let _ = r.draw(0.016)?
+            assert [k.clone() for k in r.steps if k == "primary" || k == "find_white" || k == "exposure_resolve"] == ["primary", "find_white", "exposure_resolve"]
+            assert r.store.source_light.size == WHITE_PLACES.to_u64() * WHITE_PLACE_BYTES
+            r.take_photo(1)?
+            assert [k.clone() for k in r.steps if k == "primary" || k == "find_white" || k == "exposure_resolve"] == ["primary", "find_white", "exposure_resolve"]
         }
     }
 }

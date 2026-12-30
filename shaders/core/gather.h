@@ -181,8 +181,10 @@ float3 lamp_shows(FRAME, float3 p, float3 ng, float3 lamp) {
     return lamp_left(F, origin, d / far_, far_, NO_HIT);
 }
 
-// Light of the lamps that are not apart on a white surface over pi, from one shadow ray to the best of a few of them.
-float3 fixed_lamps_on(FRAME, float3 p, float3 n, float3 ng, int tries, INOUT(uint) rng) {
+// Light of the lamps that are not apart on a white surface over pi, from one shadow ray to the best of a few of them. It is as they send it, and `left` is
+// the share of it that arrives.
+float3 fixed_lamps_sent(FRAME, float3 p, float3 n, float3 ng, int tries, INOUT(uint) rng, OUT(float3) left) {
+    left = float3(0.0f);
     if (F.light_count == 0u) return float3(0.0f);
     float total = 0.0f, best = 0.0f;
     float3 light = float3(0.0f), lamp = p;
@@ -201,14 +203,19 @@ float3 fixed_lamps_on(FRAME, float3 p, float3 n, float3 ng, int tries, INOUT(uin
     }
     float keep = worth_a_ray(F, total / float(tries) * 0.5f);
     if (best <= 0.0f || random(rng) > keep) return float3(0.0f);
-    float3 left = lamp_shows(F, p, ng, lamp);
+    left = lamp_shows(F, p, ng, lamp);
     note_lamp(F, cell, slot, counts_as_arrived(left, rng));
-    return light * left * (total / (best * float(tries) * keep));
+    return light * (total / (best * float(tries) * keep));
+}
+float3 fixed_lamps_on(FRAME, float3 p, float3 n, float3 ng, int tries, INOUT(uint) rng) {
+    float3 left, light = fixed_lamps_sent(F, p, n, ng, tries, rng, left);
+    return light * left;
 }
 
 // The same for the lamps that are apart. There are few, so each one is looked at.
 // With `past_cloth` only what has gone straight on through thin cloth counts, whose way beyond that no spot knows.
-float3 apart_lamps_on(FRAME, float3 p, float3 n, float3 ng, bool past_cloth, INOUT(uint) rng) {
+float3 apart_lamps_sent(FRAME, float3 p, float3 n, float3 ng, bool past_cloth, INOUT(uint) rng, OUT(float3) left) {
+    left = float3(0.0f);
     if (!lamps_apart(F) || (past_cloth && cloth_here(F) != CLOTH_OPEN)) return float3(0.0f);
     float total = 0.0f, best = 0.0f;
     uint lamp = 0u;
@@ -227,8 +234,13 @@ float3 apart_lamps_on(FRAME, float3 p, float3 n, float3 ng, bool past_cloth, INO
     LightSample s = light_from(F, l, light_point(l, random2(rng)) - p, l.share);
     float3 light = s.radiance * (saturate(dot(n, s.dir)) * INV_PI);
     if (s.pdf <= 0.0f || max3(light) <= 0.0f) return float3(0.0f);
-    float3 left = lamp_shows(F, p, ng, p + s.dir * s.distance);
-    return past_cloth && all(left >= 1.0f) ? float3(0.0f) : light * left * (total / (best * s.pdf * keep));
+    left = lamp_shows(F, p, ng, p + s.dir * s.distance);
+    if (past_cloth && all(left >= 1.0f)) left = float3(0.0f);
+    return light * (total / (best * s.pdf * keep));
+}
+float3 apart_lamps_on(FRAME, float3 p, float3 n, float3 ng, bool past_cloth, INOUT(uint) rng) {
+    float3 left, light = apart_lamps_sent(F, p, n, ng, past_cloth, rng, left);
+    return light * left;
 }
 // The light of all lamps.
 float3 lamps_on(FRAME, float3 p, float3 n, float3 ng, int tries, INOUT(uint) rng) { return fixed_lamps_on(F, p, n, ng, tries, rng) + apart_lamps_on(F, p, n, ng, false, rng); }
