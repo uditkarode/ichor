@@ -50,8 +50,8 @@ SCANS = {
     "linen": ("haven", "rough_linen", 8, 270.71, 60.0, 0.55, 0, 1.0, 1.8, 0.5, "slopes"),
     "leather": ("ambient", "Leather030", 2, 450.0, 300.0, 0.0, 0, 0.3, 0.65, 0.5, "pile"),
 }
-# Fabrics whose weft is not dyed, and the share of light that this gives back while they are new.
-UNDYED = {"denim": 0.5}
+# Fabrics whose weft is not dyed, and the share of light that this gives back.
+UNDYED = {"denim": 0.55}
 
 
 def fetch(path, url):
@@ -365,11 +365,12 @@ def denim():
     return spun(height, share, tone, fibers, rng, wide, 2.2, 0.0016, 1.0, coarse=2.0, even=0.02)
 
 
-def stitches(rng, columns, rows, leg, places, slip, thick, rough=1.0, behind=0.38):
+def stitches(rng, columns, rows, leg, places, slip, thick, rough=1.0, behind=0.38, tilt=0.0):
     """The right side of plain knitting. Both legs of a stitch lie on top and lean apart, and their upper ends go behind the next stitch. In shares of a column,
     `leg` is half of the width of a leg, `places` how far from the middle it begins and ends, and `slip` how far it lies out of its place. The yarn is `thick`
     meters thick and `rough` times as uneven as that of a sweater, and what shows between the legs lies at `behind` of its thickness. Gives the height, what of
-    it is yarn on top, the tone, and the fibers along the legs."""
+    it is yarn on top, the tone, and the fibers along the legs. The twist of single yarn turns each stitch, so that its upper end lies `tilt` farther to the left. Then its
+    right leg goes on from that of the stitch below as a line along the column and lies on top, and the left ones lean between these lines as short strokes."""
     y, x = np.mgrid[0:SIDE, 0:SIDE] / SIDE
     # All stitches of a row are of one yarn.
     fat, wander = uneven(rng, rows, 0.12), uneven(rng, columns, 0.04)
@@ -388,10 +389,10 @@ def stitches(rng, columns, rows, leg, places, slip, thick, rough=1.0, behind=0.3
         t = (up - j) / 1.75
         lies = np.sin(np.pi * np.clip(0.06 + 0.86 * t, 0, 1)) ** 0.8
         for n, side in enumerate((-1, 1)):
-            middle = side * (places[0] + (places[1] - places[0]) * smooth(0.0, 0.85, t)) + off[n, j % rows, i]
+            middle = side * (places[0] + (places[1] - places[0]) * smooth(0.0, 0.85, t)) - tilt * (smooth(0.0, 0.85, t) - 0.5) + off[n, j % rows, i]
             across = (u - middle) / (leg * (1 + 0.07 * rough * fat[j % rows, column])) + loose
             # It comes up from behind, lies on top, and goes behind again.
-            h = np.where((np.abs(across) < 1) & (t < 1), thick * (0.56 * lies + 0.44 * np.sqrt(np.maximum(1 - 0.94 * across**2, 0))), -1.0)
+            h = np.where((np.abs(across) < 1) & (t < 1), thick * (0.56 * lies + 0.44 * np.sqrt(np.maximum(1 - 0.94 * across**2, 0)) + 0.5 * tilt * side), -1.0)
             top = h > height
             tone = np.where(top, 1 + 0.03 * rough * fat[j % rows, column], tone)
             wound = map_coordinates(grain, [-1.75 * t * pixels + turn[n, j % rows, i], across * leg * SIDE / columns], order=1, mode="wrap")

@@ -120,6 +120,7 @@ fn hang_length(weight: f32, bend: f32) -> f32 { std.f32.pow(bend / (weight * 9.8
 /// Strips of the fabrics of the table hang over an edge as far as their stiffness says.
 fn Checks.bends(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     for i in 1..ichor.scene.FABRICS.len() {
+        if !c.wants("bends ${ichor.scene.FABRICS[i]}") { continue }
         let .Some(m) = ichor.scene.measured(i.to_u32()) else { continue }
         let f = m.cloth()
         for (way, turn, bend) in [("warp", 0.0f32, f.bend_warp), ("bias", 0.25 * std.f32.PI, f.bend_bias), ("weft", 0.5 * std.f32.PI, f.bend_weft)] {
@@ -136,6 +137,7 @@ fn Checks.bends(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio 
 /// Round pieces of the woven fabrics of the table drape as woven cloth of their stiffness does.
 fn Checks.drapes(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     for i in 1..ichor.scene.FABRICS.len() {
+        if !c.wants("drapes ${ichor.scene.FABRICS[i]}") { continue }
         let .Some(m) = ichor.scene.measured(i.to_u32()) else { continue }
         let f = m.cloth()
         let s = round_piece(0.15, 0.09, 0.006, 1.0)
@@ -152,6 +154,7 @@ fn Checks.drapes(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio
 /// that against the same cloth on a rough one.
 fn Checks.tilts(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     for i in 1..ichor.scene.FABRICS.len() {
+        if !c.wants("tilts ${ichor.scene.FABRICS[i]}") { continue }
         let .Some(m) = ichor.scene.measured(i.to_u32()) else { continue }
         for (what, rough, rub) in [("metal", 0.0f32, m.slides), ("the same cloth", 1.0, m.grips)] {
             let angle = std.f32.atan2(rub, 1.0)
