@@ -127,7 +127,9 @@ test "a car needs a part of its own for each of its wheels" {
     let hub = Hub { at: math.Vec3.ZERO, radius: 0.3 }
     let m = Model { name: "car", size: math.Vec3.ONE, middle: math.Vec3.ZERO, material: 0, pieces: [], wheels: [.None, .Some(0), .Some(1)] }
     m.need_wheels([hub, hub])?
-    assert (try m.need_wheels([hub, hub, hub])).ok() is .None && (try m.need_wheels([hub])).ok() is .None
+    // Each is refused by its own number, also where a wheel has two parts.
+    let why: fn(Model, Vec<Hub>) -> str = { m, hubs => try { m.need_wheels(hubs)?; "" } catch { BadFile { why, .. } => why } }
+    assert why(m, [hub, hub, hub]).contains("no node of it says wheel: 2") && why(Model { wheels: [.Some(0), .Some(1), .Some(1)], ..m }, [hub]).contains("a node of it says wheel: 1,")
 }
 
 test "people walk around leaves and curtains, and nothing meets what is painted on" { provide { std.sys.MemFs } {
