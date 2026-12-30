@@ -91,6 +91,7 @@ pub struct Panel {
     pub faced: bool = false
     pub fabric: str = ""
     pub dye: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    pub indigo: bool = false
     /// The bone whose part of the body it goes around, one of `PARTS`.
     pub around: str = ""
     /// Where its middle lies, one of `SIDES`.
@@ -180,6 +181,8 @@ pub struct Garment {
     pub fabric: str = ""
     /// The color of the dye, as light and not as in pictures.
     pub dye: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    /// Whether the dye is indigo, whose color was measured from new to washed out.
+    pub indigo: bool = false
     pub wash: Wash = Wash {}
     /// The body that the pieces are cut for.
     pub made_for: Measures = Measures {}
@@ -443,6 +446,22 @@ priv fn Reader.color(mut r: Reader, v: std.json.Value, at: str, key: str) -> Opt
     c
 }
 
+priv const DYE: str = "a color as in pictures, such as \"#2b3a55\", or \"indigo\" for blue jeans"
+
+/// What cloth is dyed with, and whether that is indigo.
+priv fn Reader.dye(mut r: Reader, v: std.json.Value, at: str) -> Option<(math.Vec3, bool)> {
+    let .Some(x) = v.get_view("dye") else { return .None }
+    let said = x.as_str() ?? ""
+    if said == "indigo" { let c = ichor.scene.indigo(0.0); return .Some((math.Vec3.new(c[0], c[1], c[2]), true)) }
+    if color_of(said) is .Some(c) { return .Some((c, false)) }
+    r.wrong(within(at, "dye"), "it is ${told(x)}", DYE)
+    .None
+}
+/// Gives a piece another dye, which is a plain color.
+pub fn Panel.dye_with(mut p: Panel, color: math.Vec3) {
+    p.dye = color
+    p.indigo = false
+}
 priv fn Reader.needed_color(mut r: Reader, v: std.json.Value, at: str, key: str) -> math.Vec3 {
     if v.get_view(key) is .None { r.wrong(within(at, key), "it is missing", COLOR) }
     r.color(v, at, key) ?? math.Vec3.ONE
@@ -592,7 +611,7 @@ priv fn Reader.sewing(mut r: Reader, v: std.json.Value, at: str, known: Known, o
 priv fn Reader.loopers(mut r: Reader, v: std.json.Value, at: str, mut out: Sewing) {
     let .Some(x) = v.get_view("loopers") else { return }
     let here = within(at, "loopers")
-    if !r.object(x, here, ["thread", "stitch", "thick"]) { return }
+    if !r.object(x, here, ["thread", "stitch", "thick", "within"]) { return }
     let sewn = out.rows > 0
     if !sewn && out.kind != "overlock" {
         r.wrong(here, "there is no thread on the inside of a ${out.kind} seam without rows", "\"kind\": \"overlock\", or \"rows\"")
@@ -602,6 +621,7 @@ priv fn Reader.loopers(mut r: Reader, v: std.json.Value, at: str, mut out: Sewin
         thread: if sewn && x.get_view("thread") is .None { out.thread } else { r.needed_color(x, here, "thread") }
         stitch: r.number(x, here, "stitch", 0.0005, 0.05, if sewn { .Some(out.stitch.to_f64()) } else { .None }).to_f32()
         thick: r.number(x, here, "thick", 0.0001, 0.005, .Some(if sewn { out.thick.to_f64() } else { 0.0002 })).to_f32()
+        within: if x.get_view("within") is .None { std.f32.MAX } else { r.number(x, here, "within", 0.005, 2.0, .None).to_f32() }
     })
 }
 
@@ -646,7 +666,7 @@ priv fn Reader.pattern(mut r: Reader, v: std.json.Value, mut g: Garment) -> Know
         let at = "pattern.panels.${keys[i]}"
         if !is_plain(keys[i]) { r.wrong(at, "the name has other signs than letters, digits, _ and -", "a name such as front_left") }
         if known.names.contains(keys[i]) { r.wrong(at, "there are two of that name", "a name of its own for each piece") }
-        let p = Panel { name: keys[i].clone(), fabric: g.fabric.clone(), dye: g.dye }
+        let p = Panel { name: keys[i].clone(), fabric: g.fabric.clone(), dye: g.dye, indigo: g.indigo }
         if r.object(values[i], at, ["vertices", "edges", "warp", "layers", "faced", "fabric", "dye", "around", "side", "up", "under", "open", "translation", "rotation", "label"]) {
             r.outline(values[i], at, known.unit, whole, mut p)
             p.warp = r.way(values[i], at, "warp")
@@ -655,7 +675,7 @@ priv fn Reader.pattern(mut r: Reader, v: std.json.Value, mut g: Garment) -> Know
             p.faced = r.flag(values[i], at, "faced", false)
             if p.faced && p.layers < 2 { r.wrong("$at.layers", "it is ${p.layers}, and a faced piece is at least two layers thick", "\"layers\": 2 or more") }
             p.fabric = r.fabric(values[i], at, .Some(g.fabric.clone()))
-            p.dye = r.color(values[i], at, "dye") ?? g.dye
+            if r.dye(values[i], at) is .Some(d) { p.dye = d.0; p.indigo = d.1 }
             p.around = r.word(values[i], at, "around", PARTS, .None)
             p.side = r.word(values[i], at, "side", SIDES, .None)
             for x in r.items(values[i], at, "open", "the numbers of edges that are left as they are cut") {
@@ -705,7 +725,7 @@ priv fn Reader.patches(mut r: Reader, v: std.json.Value, mut known: Known, mut g
     let panels = Known { names: known.names.clone(), edges: known.edges.clone(), unit: known.unit }
     for i in 0..list.len() {
         let at = "patches[$i]"
-        let p = Panel { name: "", fabric: g.fabric.clone(), dye: g.dye }
+        let p = Panel { name: "", fabric: g.fabric.clone(), dye: g.dye, indigo: g.indigo }
         if !r.object(list[i], at, ["name", "what", "on", "at", "turn", "vertices", "edges", "open", "ends", "under", "sewing", "warp", "layers", "faced", "fabric", "dye"]) { continue }
         p.name = r.text(list[i], at, "name", "a name for the patch, such as back_pocket_left")
         if p.name != "" && !is_plain(p.name) { r.wrong("$at.name", "it has other signs than letters, digits, _ and -", "a name such as back_pocket_left") }
@@ -715,7 +735,7 @@ priv fn Reader.patches(mut r: Reader, v: std.json.Value, mut known: Known, mut g
         p.faced = r.flag(list[i], at, "faced", false)
         if p.faced && p.layers < 2 { r.wrong("$at.layers", "it is ${p.layers}, and a faced piece is at least two layers thick", "\"layers\": 2 or more") }
         p.fabric = r.fabric(list[i], at, .Some(g.fabric.clone()))
-        p.dye = r.color(list[i], at, "dye") ?? g.dye
+        if r.dye(list[i], at) is .Some(d) { p.dye = d.0; p.indigo = d.1 }
         p.warp = r.way(list[i], at, "warp")
         let on = r.piece(list[i], at, "on", panels)
         let origin = r.pair(list[i], at, "at", "[x, y], where [0, 0] of the patch lies on the piece", .None).scale(known.unit)
@@ -872,7 +892,8 @@ priv fn Reader.head(mut r: Reader, v: std.json.Value, mut g: Garment) {
     g.order = r.count(v, "", "order", 0, MOST_ORDER, .None)
     g.tucked = r.flag(v, "", "tucked", false)
     g.fabric = r.fabric(v, "", .None)
-    g.dye = r.needed_color(v, "", "dye")
+    if v.get_view("dye") is .None { r.wrong("dye", "it is missing", DYE) }
+    if r.dye(v, "") is .Some(d) { g.dye = d.0; g.indigo = d.1 }
 }
 
 /// Reads the text of a garment file.

@@ -23,7 +23,7 @@ priv fn Trial.frame(mut t: Trial) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuE
 }
 
 /// Whether a check was asked for.
-priv fn Checks.wants(c: Checks, name: str) -> bool { c.only == "" || name.contains(c.only) }
+fn Checks.wants(c: Checks, name: str) -> bool { c.only == "" || name.contains(c.only) }
 
 /// Says whether a number is where it has to be.
 fn Checks.within(mut c: Checks, what: str, value: f32, low: f32, high: f32) needs { std.sys.Stdio } fails { std.sys.IoError } {
@@ -78,7 +78,7 @@ test "points in a pipe are inside" {
     assert inside([at(0.0, 0.05, 0.0), at(0.017, 0.09, 0.0), at(0.022, 0.05, 0.0), at(0.0, -0.022, 0.0), at(0.0, -0.018, 0.0)], m.points, m.triangles) == 3
 }
 
-/// Runs all checks whose name has `only` in it, and gives how many went wrong. `film` is one of somebody who walks in their clothes, or empty.
+/// Runs all checks whose name has `only` in it, such as "drapes", or "drapes denim" for one fabric, and gives how many went wrong. `film` is one of somebody who walks in their clothes, or empty.
 fn check(dev: ichor.gpu.Device, shaders: str, only: str, film: str) -> u32 needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let c = Checks { dev, shaders: shaders.clone(), only: only.clone() }
     if c.wants("hangs") { c.hangs()? }
@@ -92,9 +92,9 @@ fn check(dev: ichor.gpu.Device, shaders: str, only: str, film: str) -> u32 needs
     if c.wants("weighs") { c.weighs()? }
     if c.wants("sleeve") { c.sleeve()? }
     if c.wants("hook") { c.hook()? }
-    if c.wants("bends") { c.bends()? }
-    if c.wants("drapes") { c.drapes()? }
-    if c.wants("tilts") { c.tilts()? }
+    if c.wants("bends") || only.starts_with("bends ") { c.bends()? }
+    if c.wants("drapes") || only.starts_with("drapes ") { c.drapes()? }
+    if c.wants("tilts") || only.starts_with("tilts ") { c.tilts()? }
     if c.wants("layers") { c.layers()? }
     if c.wants("buttons") { c.buttons()? }
     if c.wants("nail") { c.nail()? }

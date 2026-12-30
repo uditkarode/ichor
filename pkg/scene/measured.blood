@@ -20,6 +20,10 @@
 /// - [Cotton light]: Polymers 2023, 15, 1310, table 1 and figures 2 and 3, light through nine woven cottons with and without dye. Red light turns around
 ///   11 times for each kilogram of a square meter in plain, twill and satin alike, which gives `turns` for all cotton here. What passes when dye takes all
 ///   light that meets a thread, as beet does at 290 nm, is `open`. Where nothing else is said, `turns` and `open` of the others are derived from these.
+/// - [Raw denim]: Kan and Law 2013, "Colour Quality of CO2 Laser-Treated Denim Fabric", PHOTOPTICS 2013, the fabric before any treatment.
+/// - [Stone]: patent US 8114169 B2, denim after 30 and 60 minutes of washing with stones.
+/// - [Laccase]: patent US 7927849 B2, tables 10 and 11, denim bleached with an enzyme.
+/// - [Bleach]: Mangat and Wiener on how the color of denim changes in eleven ways of washing, table 3.
 /// What says "derived" was not measured on this fabric, but follows from the ones that are named there.
 namespace ichor.scene
 
@@ -132,6 +136,49 @@ pub fn Measured.spread(m: Measured, color: [f32; 3]) -> ([f32; 3], [f32; 3]) {
         back[i] = c * (1.0 - y * y) * k
     }
     (through, back)
+}
+
+/// Red, green and blue light that denim gives back while its indigo goes, from new to none left, turned into light from CIELAB.
+priv const INDIGO: [[f32; 3]; 6] = [
+    // [Raw denim] 21.63, 0.50, -4.45.
+    [0.0310, 0.0342, 0.0428]
+    // [Stone] 27.04, -2.45, -9.94 and 31.01, -2.54, -10.49.
+    [0.0322, 0.0540, 0.0779]
+    [0.0430, 0.0702, 0.1002]
+    // [Laccase] 42.04 and 48.97, with -14.8 and -12.4 from blue to yellow. The -2 from green to red is derived from the lightest of [Stone] and the change in [Bleach].
+    [0.0812, 0.1309, 0.1990]
+    [0.1289, 0.1821, 0.2504]
+    // Cotton without dye that was washed often, derived from a lightness of 90 and a trace of yellow.
+    [0.7961, 0.7603, 0.6929]
+]
+
+/// The color of denim that was dyed with indigo, by how much green light it gives back: nearly gray when it is new, blue when it is washed, and less and less blue
+/// as it gets lighter.
+pub fn indigo(green: f32) -> [f32; 3] {
+    let last = INDIGO.len() - 1
+    if green <= INDIGO[0][1] { return INDIGO[0] }
+    if green >= INDIGO[last][1] { return INDIGO[last] }
+    let i: u64 = 0
+    while INDIGO[i + 1][1] < green { i += 1 }
+    let (a, b) = (INDIGO[i], INDIGO[i + 1])
+    // Shares of light multiply as dye goes, so it is their logarithms that change evenly.
+    let k = std.f32.ln(green / a[1]) / std.f32.ln(b[1] / a[1])
+    [a[0] * std.f32.pow(b[0] / a[0], k), green, a[2] * std.f32.pow(b[2] / a[2], k)]
+}
+
+test "indigo goes from nearly gray over blue to white, and never to cyan" {
+    let blue: fn([f32; 3]) -> f32 = { c => (c[2] - c[0]) / c[2] }
+    let (new, washed, worn, pale) = (indigo(0.0), indigo(0.07), indigo(0.18), indigo(0.4))
+    assert new == INDIGO[0] && indigo(1.0) == INDIGO[5]
+    assert blue(new) < 0.3 && blue(washed) > 0.5 && blue(worn) < blue(washed) && blue(pale) < blue(worn)
+    let before = new
+    for i in 4..76 {
+        let c = indigo(i.to_f32() * 0.01)
+        assert c[0] >= before[0] && c[1] >= before[1] && c[2] >= before[2]
+        // Green lies nearer to red than to blue, or in the middle, until hardly any blue is left.
+        assert c[2] < c[0] * 1.2 || c[1] - c[0] < (c[2] - c[0]) * 0.62
+        before = c
+    }
 }
 
 test "every fabric has numbers that cloth can have" {

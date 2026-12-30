@@ -25,9 +25,9 @@ Threads threads_of(uint fabric) {
     switch (fabric) {
         case FABRIC_COTTON: return threads(0.045f, 0.5851f, 0.4114f, 0.07901f, 0.00007519f, 0.62f, 0.9645f, 0.0f, 0.5388f, 0.208f, 0.0f, 0.0f);
         case FABRIC_TWILL: return threads(0.045f, 0.6361f, 0.5576f, 0.1353f, 0.0001523f, 0.67f, 0.9423f, 0.0f, 0.4907f, 0.2218f, 0.0f, 0.0f);
-        case FABRIC_DENIM: return threads(0.0457f, 1.933f, 3.847f, 0.3408f, 0.0003384f, 0.8302f, 0.8988f, 0.45f, 0.7573f, 0.1417f, 27.0f, 18.0f);
-        case FABRIC_JERSEY: return threads(0.045f, 0.7715f, 0.6247f, 0.1051f, 0.00008256f, 0.9054f, 0.9555f, 0.0f, 0.7171f, 0.1748f, 64.0f, 88.0f);
-        case FABRIC_RIB: return threads(0.048f, 0.9809f, 0.9656f, 0.1966f, 0.0001878f, 0.9026f, 0.9231f, 0.0f, 0.6964f, 0.2311f, 40.0f, 90.0f);
+        case FABRIC_DENIM: return threads(0.0457f, 2.258f, 5.197f, 0.507f, 0.0003924f, 0.9371f, 0.8633f, 0.55f, 0.6285f, 0.1824f, 27.0f, 18.0f);
+        case FABRIC_JERSEY: return threads(0.045f, 0.5281f, 0.3134f, 0.05381f, 0.00005853f, 0.9457f, 0.9752f, 0.0f, 0.6531f, 0.1896f, 64.0f, 88.0f);
+        case FABRIC_RIB: return threads(0.048f, 0.8681f, 0.7588f, 0.1437f, 0.0001784f, 0.9439f, 0.9406f, 0.0f, 0.694f, 0.2437f, 40.0f, 90.0f);
         case FABRIC_KNIT: return threads(0.054f, 2.21f, 5.365f, 0.3686f, 0.0003746f, 0.9222f, 0.9073f, 0.0f, 0.7678f, 0.1584f, 24.0f, 35.0f);
         case FABRIC_FLEECE: return threads(0.085f, 0.2458f, 0.07031f, 0.01241f, 0.0004898f, 0.5f, 0.9939f, 0.0f, 0.4918f, 0.1806f, -1.0f, -1.0f);
         case FABRIC_WOOL: return threads(0.075f, 0.2095f, 0.0492f, 0.008248f, 0.0002746f, 0.5f, 0.9959f, 0.0f, 0.5086f, 0.1826f, -1.0f, -1.0f);

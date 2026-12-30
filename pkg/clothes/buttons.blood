@@ -45,7 +45,7 @@ priv fn Maker.pearls(m: Maker, mut out: Part, piece: u32, at: math.Vec2, r: f32,
     for i in 0..count {
         let w = i.to_f32() / count.to_f32() * 2.0 * std.f32.PI
         let middle = math.Vec2.new(std.f32.cos(w), std.f32.sin(w)).scale(PEARLS.0 * r)
-        let top = out.add(m.fixed(piece, at, middle, up + r * PEARLS.1 + size, math.Vec3.Z, math.Vec3.X), middle)
+        let top = out.add(m.fixed(piece, at, middle, up + r * PEARLS.1 + size, math.Vec3.Z, math.Vec3.X), middle.scale(RIM / r))
         for ring in 0..2u32 {
             // Halfway up, and at the foot.
             let (wide, high) = if ring == 0 { (0.71f32, 0.71f32) } else { (1.0f32, 0.0f32) }
@@ -53,7 +53,7 @@ priv fn Maker.pearls(m: Maker, mut out: Part, piece: u32, at: math.Vec2, r: f32,
                 let v = (k.to_f32() + 0.5 * ring.to_f32()) / sides.to_f32() * 2.0 * std.f32.PI
                 let way = math.Vec2.new(std.f32.cos(v), std.f32.sin(v))
                 let p = middle.add(way.scale(size * wide))
-                let _ = out.add(m.fixed(piece, at, p, up + r * PEARLS.1 + size * high, way.scale(wide).extend(high), left_of(way).extend(0.0)), p)
+                let _ = out.add(m.fixed(piece, at, p, up + r * PEARLS.1 + size * high, way.scale(wide).extend(high), left_of(way).extend(0.0)), p.scale(RIM / r))
             }
         }
         for k in 0..sides {
