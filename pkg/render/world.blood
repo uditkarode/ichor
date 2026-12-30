@@ -287,7 +287,7 @@ priv fn push_vec3(mut out: Vec<u32>, v: math.Vec3) {
 priv const NO_FABRIC_AT_ALL: u32 = 15
 
 /// The words of `Material` in the shaders.
-const MATERIAL_WORDS: u64 = 32
+const MATERIAL_WORDS: u64 = 33
 
 /// The materials, and behind them where the pictures lie of those that have some in other places than the first.
 priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
@@ -319,6 +319,7 @@ priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
         out.push(if m.tuned.fabric == .Some(0) { NO_FABRIC_AT_ALL } else { m.fabric_now() })
         out.push(m.fabric_texture)
         out.push(m.pits.to_bits())
+        out.push(m.liquid.number())
         let own = [m.specular_at, m.normal_at, m.emissive_at]
         if own.any(|p| p.moves()) {
             out.push(placings.len().to_u32() + 1)

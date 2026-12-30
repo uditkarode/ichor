@@ -74,7 +74,8 @@ test "what is made can be used at once" {
         // The game finds its own first, also when another file of it is broken.
         std.sys.Fs.write(std.path.join(f.game, "assets/hull.ts"), std.bytes.of_str("import { material } from \"ichor\"\nexport default material({ of: \"steel\", color: \"#24405c\", words: \"ship side\" })\n"))?
         std.sys.Fs.write(std.path.join(f.game, "assets/broken.ts"), std.bytes.of_str("import {"))?
-        assert make_thing(f, library, ["vault"])?.answer.contains("\"from\":\"the game\"")
+        let vault = make_thing(f, library, ["vault"])?.answer
+        assert vault.contains("\"from\":\"the game\"") && vault.contains("assets/broken.ts:1")
         assert make_thing(f, library, ["ship", "side", "kind=material"])?.name == "hull"
         std.sys.Fs.remove(std.path.join(f.game, "assets/broken.ts"))?
         // Both load, with the material.

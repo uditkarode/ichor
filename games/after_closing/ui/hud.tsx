@@ -9,6 +9,7 @@ const Loot = ({ name, got, must }: { name: string; got: boolean; must?: boolean 
 )
 
 export default screen({
+  shows: ["prompt", "message", "lines"],
   show: ({ world }) => world.stage === "play" && !world.dialogue,
   view: ({ world, player }) => {
     const { diamond, mask, portrait } = world.state, { keys } = world.settings

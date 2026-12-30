@@ -2,7 +2,7 @@
 namespace ichor.game
 
 priv const CLOSET: str = "{\"models\":{\"crate\":[0.6,0.5,0.5]},\"figures\":[\"Ann\",\"Bea\"],\"bodies\":[\"Bea\"],\"garments\":{\"jeans\":{\"title\":\"Jeans\",\"order\":10,\"fabric\":\"denim\"},\"tee\":{\"title\":\"T-shirt\",\"order\":20,\"fabric\":\"jersey\"},\"jacket\":{\"title\":\"Jacket\",\"order\":40,\"fabric\":\"wool\"},\"torn\":{\"why\":\"it has no order\"}}}"
-priv const BEA: str = "import { character } from \"ichor\"\nexport default character({\n  figure: \"Bea\",\n  wear: [{ garment: \"tee\", dye: \"#aa3333\" }, \"jeans\"],\n  sight: false,\n  events: { go_out({ self }) { self.wear([...self.wears, \"jacket\"]) } },\n})\n"
+priv const BEA: str = "import { character } from \"ichor\"\nexport default character({\n  figure: \"Bea\",\n  wear: [{ garment: \"tee\", dye: \"#aa3333\" }, \"jeans\"],\n  wardrobe: [\"jacket\"],\n  sight: false,\n  events: { go_out({ self }) { self.wear([...self.wears, \"jacket\"]) } },\n})\n"
 priv const WARDROBE_HALL: str = "import { place, put } from \"ichor\"\nexport default place({ things: { bea: put(\"bea\", { at: [0, 0, -2] }) }, start: { at: [0, 0, 1] } })\n"
 priv fn clothes_test(what: str) -> str { "import { test } from \"ichor\"\nexport default test({\n  place: \"hall\",\n  play({ bot, world, player, expect }) {\n    const bea = world.thing(\"bea\")\n    const has = (names: string): boolean => bea.wears.map(w => w.garment).join(\" \") === names\n    void [bot, player, expect, has]\n    $what\n  },\n})\n" }
 
@@ -44,11 +44,16 @@ test "only a body without clothes of its own can wear something" {
     }
 }
 
-test "a garment that no file has in quotes was not made ready" {
+test "a garment that no file says rules can put on is refused with the line to add" {
     provide { std.sys.Host, ichor.script.Js } {
-        let hidden = dressed(BEA.replace("\"jacket\"", "\"tee\""), "player.wear([`${"$"}{\"jack\"}et` as \"jeans\"])", WARDROBE_GAME.replace("first: \"hall\"", "first: \"hall\", player: { figure: \"Bea\", wear: [\"jeans\"] }"))?
-        assert hidden.contains("jacket was not made for player")
-        let told = dressed(BEA, "player.wear([\"jacket\"]); expect(player.wears[0]!.garment === \"jacket\", \"a jacket\")", WARDROBE_GAME.replace("first: \"hall\"", "first: \"hall\", player: { figure: \"Bea\", wear: [\"jeans\"] }"))?
-        assert told.contains("\"ok\":true,\"passed\":1")
+        let as_bea: fn(str) -> str = { more => WARDROBE_GAME.replace("first: \"hall\"", "first: \"hall\", player: { figure: \"Bea\", wear: [\"jeans\"]$more }") }
+        let puts_on = "player.wear([\"jacket\"]); expect(player.wears[0]!.garment === \"jacket\", \"a jacket\")"
+        let nothing = dressed(BEA, puts_on, as_bea(""))?
+        assert nothing.contains("rules can't put jacket on player, since no file says that they do") && nothing.contains("\"example\":\"wardrobe: [\\\"jacket\\\"]\"")
+        assert dressed(BEA, puts_on, as_bea(", wardrobe: [\"jacket\"]"))?.contains("\"ok\":true,\"passed\":1")
+        let typo = dressed(BEA.replace("wardrobe: [\"jacket\"]", "wardrobe: [\"jaket\"]"), "bot.wait(0.1)", WARDROBE_GAME)?
+        assert typo.contains("\"at\":\"kinds/bea.ts:5\"") && typo.contains("\"valid\":[\"jacket\"")
+        let own = dressed(BEA.replace("\"Bea\"", "\"Ann\"").replace("  wear: [{ garment: \"tee\", dye: \"#aa3333\" }, \"jeans\"],\n", ""), "bot.wait(0.1)", WARDROBE_GAME)?
+        assert own.contains("Ann can't wear garments")
     }
 }

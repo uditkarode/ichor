@@ -1,67 +1,11 @@
-/// Who made what is inside of a packed game, for its file CREDITS.txt. The table and the texts come from THIRD_PARTY.md.
+/// The text of CREDITS.txt in a packed game: who made what is inside.
 namespace ichor
 
-/// What a package has of the work of others.
-struct Inside {
-    /// The names of things out of assets/props, and of figures.
-    models: Set<str> = Set.new()
-    figures: Set<str> = Set.new()
-    /// The files of the scenes.
-    scenes: Set<str> = Set.new()
-    materials: bool = false
-    /// Whether there is open ground, with pictures out of assets/nature.
-    land: bool = false
-    system: str = ""
-    dlss: bool = false
-    dlss5: bool = false
-}
+/// Something that says itself who made it.
+struct Credited { what: str, source: str, license: str }
 
-/// Text without the marks of Markdown. A link has its address behind it.
-fn plain(text: str) -> str {
-    let out = ""
-    let rest = text.replace("`", "").replace("**", "")
-    loop {
-        let open = rest.find("](") ?? break
-        let start = open
-        while start > 0 && rest.byte(start) != '[' { start -= 1 }
-        let end = rest.find_from(")", open) ?? break
-        out.push(rest[0..start])
-        out.push(rest[start + 1..open])
-        out.push(" (${rest[open + 2..end]})")
-        rest = rest[end + 1..].clone()
-    }
-    out.push(rest)
-    out
-}
-
-/// The lines below a heading, up to the next one.
-priv fn section(all: str, heading: str) -> Vec<str> {
-    let out: Vec<str> = []
-    let on = false
-    for l in all.split("\n") {
-        if l.starts_with("## ") { on = l == "## $heading" } else if on && l.trim() != "" { out.push(l.clone()) }
-    }
-    out
-}
-
-/// The cells of the rows of a table, without its head.
-priv fn rows(lines: [str]) -> Vec<Vec<str>> {
-    let out: Vec<Vec<str>> = []
-    let head = true
-    for l in lines {
-        if !l.starts_with("|") { continue }
-        if l.starts_with("|---") { head = false }
-        else if !head {
-            let cells: Vec<str> = []
-            let row = l[1..l.len() - 1].clone()
-            for c in row.split(" | ") { cells.push(c.trim().clone()) }
-            out.push(cells)
-        }
-    }
-    out
-}
-
-priv fn prose(lines: [str]) -> Vec<str> { [plain(l) for l in lines if !l.starts_with("|")] }
+/// The heading for figures that are of no work in the list.
+priv const FIGURES_PART: str = "Figures"
 
 /// A heading, and lines below it with an empty one between them.
 priv fn add_part(mut out: str, heading: str, lines: [str]) {
@@ -70,109 +14,77 @@ priv fn add_part(mut out: str, heading: str, lines: [str]) {
     for l in lines { out.push("\n$l\n") }
 }
 
-/// How the table of things names animals.
-priv const ANIMALS: str = "assets/animals/"
-
-/// A section with its table, one line for each row.
-priv fn whole_section(third_party: str, heading: str) -> Vec<str> {
-    let text = section(third_party, heading)
-    let all = prose(text)
-    for r in rows(text) { all.push(std.text.join([plain(c) for c in r], ". ")) }
-    all
+/// Who made it and its license, in one line.
+fn Work.line(x: Work) -> str {
+    let out = if x.what == "" { "" } else { "${x.what}: " }
+    out.push("${x.title}${if x.by == "" { "" } else { " by ${x.by}" }}, ${x.url}. License: ${x.license}.")
+    if x.note != "" { out.push(" ${x.note}.") }
+    out
 }
 
-/// The text of CREDITS.txt. `own` is what the game says about its own files, and `texts` are licenses with a heading each.
-fn credits_of(title: str, third_party: str, x: Inside, own: str, texts: [(str, str)]) -> str {
+/// `used` are the numbers of the works that are inside, `said` what says it itself, `own` is what the game says about its own files, and
+/// `texts` are licenses with a heading each.
+fn credits_of(title: str, all: Sources, used: [u64], said: [Credited], own: str, texts: [(str, str)]) -> str {
     let out = "$title\n\nMade with Ichor, a path traced game engine.\n"
     if own.trim() != "" { add_part(mut out, "This game", [own.trim().clone()]) }
-
-    let things = section(third_party, "Things in the street")
-    // The café has things of this table inside of its own file.
-    let cafe = x.scenes.contains("assets/honore/honore.gltf")
-    let found: Vec<str> = []
-    for r in rows(things) {
-        if r.len() < 3 { continue }
-        let named = r[0].split("`")
-        let is_in = cafe
-        for k in 0..named.len() { if k % 2 == 1 && (x.models.contains(named[k]) || (named[k].starts_with(ANIMALS) && x.figures.contains(named[k][ANIMALS.len()..]))) { is_in = true } }
-        if is_in { found.push("${plain(r[0])}: ${plain(r[1])}. License: ${plain(r[2])}") }
+    let inside = [k for k in used]
+    let others: Vec<str> = []
+    for c in said {
+        if all.named(c.source) is .Some(k) { inside.push(k) } else {
+            let line = "${c.what}: ${c.source}. License: ${c.license}."
+            if !others.contains(line) { others.push(line) }
+        }
     }
-    if found.len() > 0 {
-        let all = prose(things)
-        all.append_move(found)
-        add_part(mut out, "Things", all)
+    add_part(mut out, FIGURES_PART, others)
+    let licenses: Set<str> = Set.new()
+    for p in all.parts {
+        let lines: Vec<str> = if p.note == "" { [] } else { [p.note.clone()] }
+        let notes = lines.len()
+        for k in 0..all.sources.len() {
+            if all.sources[k].part_ != p.name || !inside.contains(k) { continue }
+            lines.push(all.sources[k].line())
+            licenses.insert(all.sources[k].license.clone())
+        }
+        if lines.len() > notes { add_part(mut out, p.name, lines) }
     }
-
-    let downloads = rows(section(third_party, "Files that the tools download"))
-    let from: Vec<str> = []
-    for r in downloads {
-        if r.len() < 3 { continue }
-        if (r[0].contains("street") && x.scenes.contains("assets/bistro/bistro.gltf")) || (r[0].contains("people") && x.figures.len() > 0) { from.push("${plain(r[0])}: ${plain(r[1])}. License: ${plain(r[2])}") }
-    }
-    for l in prose(section(third_party, "The café")) {
-        let scanned = l.starts_with("The people whom")
-        if if scanned { x.figures.items_view().any(|f| f.contains("_Scan_")) } else { cafe } { from.push(l.clone()) }
-    }
-    add_part(mut out, "The scene and the people", from)
-
-    if x.figures.len() > 0 { add_part(mut out, "Movements", whole_section(third_party, "Movements")) }
-    if x.land { add_part(mut out, "Open ground", whole_section(third_party, "Pictures of open ground")) }
-    if x.materials {
-        let materials = section(third_party, "Materials of rooms")
-        let all = prose(materials)
-        for r in rows(materials) { if r.len() > 1 { all.push("${plain(r[0])}: ${plain(r[1])}. License: CC0") } }
-        add_part(mut out, "Materials", all)
-    }
-
-    let code: Vec<str> = ["${plain(r[1])}. License: ${plain(r[2])}" for r in rows(section(third_party, "Code in this repository")) if r.len() > 2]
-    let packages = section(third_party, "Packages")
-    for r in rows(packages) { if r.len() > 1 && !r[0].contains("used by") { code.push("${plain(r[0])}. License: ${plain(r[1])}") } }
-    if x.dlss { for l in prose(packages) { if l.starts_with("DLSS (") || l.starts_with("Open Image Denoise") || (x.dlss5 && l.starts_with("DLSS 5 ")) { code.push(l.clone()) } } }
-    add_part(mut out, "The engine", code)
-
+    for c in said { licenses.insert(c.license.clone()) }
+    add_part(mut out, "Where the licenses are", ["${l.name}: ${l.url}" for l in all.licenses if licenses.contains(l.name) && l.url != ""])
     for t in texts { add_part(mut out, t.0, [t.1.trim().clone()]) }
     out
 }
 
+/// What `credits.txt` of a game says about each file: lines such as `radio, bell: made for this game`, with the names before the colon.
+fn named_in(credits: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in credits.split("\n") {
+        let parts = l.splitn(":", 2)
+        if parts.len() < 2 || parts[1].trim() == "" { continue }
+        for n in parts[0].split(",") { if n.trim() != "" { out.push(n.trim().clone()) } }
+    }
+    out
+}
+
 test "credits name what is inside and leave out the rest" {
-    let text = """
-        ## Files that the tools download
+    let all = Sources {
+        licenses: [License { name: "MIT", url: "https://m.t", passes_on: true }, License { name: "CC0", url: "https://c.0", passes_on: true }, License { name: "own work", passes_on: true }]
+        parts: [CreditPart { name: "Things", note: "The tools make them smaller." }, CreditPart { name: "The engine" }], own: []
+        sources: [
+            Work { part_: "Things", what: "knife, fork", title: "Cutlery", url: "https://x.y/z", by: "A", license: "CC0", files: ["assets/props/knife"] }
+            Work { part_: "Things", what: "van", title: "Van", url: "https://v.w", license: "CC0", files: ["assets/props/van"] }
+            Work { part_: "The engine", title: "physics", url: "https://p.q", license: "MIT", files: ["program"], note: "It is changed" }
+        ]
+    }
+    let c = credits_of("Game", all, [0, 2], [Credited { what: "Ann", source: "Scans", license: "own work" }], "The song is mine.", [("License of it", "Do what you want.")])
+    for x in ["The song is mine.", "The tools make them smaller.\n\nknife, fork: Cutlery by A, https://x.y/z. License: CC0.", "physics, https://p.q. License: MIT. It is changed.", "Ann: Scans. License: own work.", "MIT: https://m.t", "LICENSE OF IT", "Do what you want."] { assert c.contains(x) }
+    assert !c.contains("Van")
+    // A heading without anything below it is left out, with its note.
+    let c = credits_of("Night", all, [2], [], "", [])
+    for x in ["THIS GAME", "THINGS", "smaller", "FIGURES", "CC0"] { assert !c.contains(x) }
+    // Something that names a work of the list is credited with it, once.
+    let c = credits_of("Game", all, [], [Credited { what: "a", source: "Van", license: "CC0" }, Credited { what: "b", source: "https://v.w", license: "CC0" }], "", [])
+    assert c.split("Van,").len() == 2 && !c.contains("FIGURES")
+}
 
-        | What | From | License |
-        |---|---|---|
-        | The street | [bistro](https://a.b/c) | MIT |
-        | The people and their motion | [Rocketbox](https://r.b) | MIT |
-
-        ## Things in the street
-
-        The tools make them smaller.
-
-        | Prop | From | License |
-        |---|---|---|
-        | `knife`, `fork` | [Cutlery](https://x.y/z) by A | CC BY 4.0 |
-        | `van` | [Van](https://v.w) by B | CC0 |
-
-        ## Packages
-
-        | What | License |
-        |---|---|
-        | [physics](https://p.q) | MIT |
-        | [paint](https://p.r), used by the tools | MIT |
-
-        [DLSS](https://n.v) is of NVIDIA.
-
-        DLSS 5 is out of [Remix](https://r.m).
-        """
-    let x = Inside {}
-    x.models.insert("fork")
-    let c = credits_of("Game", text, x, "The song is mine.", [("License of it", "Do what you want.")])
-    for part_ in ["The song is mine.", "knife, fork: Cutlery (https://x.y/z) by A. License: CC BY 4.0", "smaller", "physics (https://p.q). License: MIT", "LICENSE OF IT", "Do what you want."] { assert c.contains(part_) }
-    for part_ in ["Van", "bistro", "Rocketbox", "paint", "DLSS"] { assert !c.contains(part_) }
-    x.dlss = true
-    x.scenes.insert("assets/bistro/bistro.gltf")
-    let c = credits_of("Game", text, x, "", [])
-    assert !c.contains("Remix")
-    x.dlss5 = true
-    assert credits_of("Night", text, x, "", []).contains("DLSS 5 is out of Remix (https://r.m).")
-    assert c.contains("DLSS (https://n.v) is of NVIDIA.") && c.contains("bistro") && !c.contains("THIS GAME")
+test "a line of credits.txt is about the names before its colon" {
+    assert named_in("radio, old bell: made for this game\n\n  lamp : \"Lamp\" by Someone, https://a.b\nnobody:\njust words\n") == ["radio", "old bell", "lamp"]
 }

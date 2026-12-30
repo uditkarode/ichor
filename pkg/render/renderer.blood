@@ -507,7 +507,7 @@ pub struct Renderer {
     priv camera_before: Camera
     /// Whether the camera jumped, as at a cut in a film. The denoiser and the exposure start over then.
     priv cut: bool
-    /// Set for a picture that comes after a cut to another camera, however near that one is.
+    /// Set for a picture whose camera was put where it is and did not go there from where it was, however near that is.
     pub jumps: bool = false
     priv sky_of: Option<Look>
     /// How the rain fell in the last frame, when it did.
@@ -1706,10 +1706,18 @@ fn Renderer.run(mut r: Renderer, w: Work, label: str, groups: [Vec<Task>]) needs
 }
 
 priv fn Renderer.dispatch(r: Renderer, w: Work, pass: ichor.gpu.Pass, tasks: [Task]) needs { ichor.gpu.Gpu } {
+    let group = pass
+    if tasks.len() > 1 {
+        for t in tasks {
+            let .List { .. } = t.over else { continue }
+            group.indirect = true
+            break
+        }
+    }
     for t in tasks {
         let .Some(kernel) = r.kernels.made.get_view(t.name) else { continue }
         match t.over {
-            .Threads { width, height } => ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, t.push, width, height)
+            .Threads { width, height } => ichor.gpu.Gpu.dispatch(group, kernel, r.blocks, w.block, t.push, width, height)
             .List { id } => ichor.gpu.Gpu.dispatch_indirect(pass, kernel, r.blocks, w.block, t.push, r.store.lists, id.to_u64() * LIST_BYTES + 4)
         }
     }
@@ -2216,7 +2224,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     if r.paint > 0.0 { let _ = r.prepare_paint() }
     let width = r.input_width
     let height = r.input_height
-    r.cut = std.mem.replace(mut r.jumps, false) || r.camera.eye.distance(r.camera_before.eye) > 3.0 || r.camera.forward.dot(r.camera_before.forward) < 0.5
+    r.cut = std.mem.replace(mut r.jumps, false)
     r.steady = if r.reset || light_differs(r.look, r.look_before) { 0 } else { std.num.min(r.steady + 1, CACHE_LONGEST) }
     r.relight = light_jumps(r.look, r.look_before)
     let pack_lamps = r.reset || lamp_power_differs(r.look, r.look_before)
@@ -2827,7 +2835,11 @@ priv fn Renderer.prepare_photo(mut r: Renderer, keep: bool) needs { ichor.gpu.Gp
     r.photo = true
     if !r.cleans_photos { return }
     r.land(0)?
-    r.photo_cleaner = ichor.gpu.Gpu.new_cleaner(r.dev, r.settings.width, r.settings.height, true, r.cleaner)?
+    // All frames have landed. A cached filter for a finer trace may
+    // already have space for the whole photo even when the current one doesn't.
+    let idle = r.cleaner
+    for s in r.sizes { if s.2.light.size > idle.light.size { idle = s.2 } }
+    r.photo_cleaner = ichor.gpu.Gpu.new_cleaner(r.dev, r.settings.width, r.settings.height, true, idle)?
     r.store.guides = if keep {
         ichor.gpu.Gpu.new_buffer(r.dev, r.settings.width.to_u64() * r.settings.height.to_u64() * 24, .Private)?
     } else { r.photo_cleaner.light }
@@ -3457,5 +3469,31 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
             r.start_over()?
             assert r.frame == first_frame && r.steps.contains("clear_patches") == steady
         }
+    }
+}
+
+test "a camera starts anew where it was put, and not because it is fast or turns quickly" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        let scene = ichor.scene.Scene.new()
+        let gray = scene.add_material("matte", ichor.scene.Material { base: math.Vec3.splat(0.4) })
+        let mesh = scene.add_box(math.Vec3.splat(0.5), gray)
+        let object = scene.add_object("box", false)
+        scene.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
+        let view_ = scene.view
+        let world = World.load(dev, move scene, 64, "shaders")?
+        let r = Renderer.new(dev, move world, view_, Settings { width: 160, height: 96, own_denoiser: true }, "shaders")?
+        let _ = r.draw(0.016)?
+        r.camera.eye = r.camera.eye.add(math.Vec3.new(8.0, 0.0, 0.0))
+        r.camera.forward = r.camera.forward.scale(-1.0)
+        let _ = r.draw(0.016)?
+        assert !r.cut
+        r.camera.eye = r.camera.eye.add(math.Vec3.new(0.1, 0.0, 0.0))
+        r.jumps = true
+        let _ = r.draw(0.016)?
+        assert r.cut
+        let _ = r.draw(0.016)?
+        assert !r.cut
     }
 }

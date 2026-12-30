@@ -59,11 +59,15 @@ pub fn Game.set(mut g: Game, place: str, library: str) -> Set needs { ichor.scri
     }
     let m = ichor.motion.Motion.new(s, [], kinds_of(s), [])?
     let st = Stage.new(s, vec(base.start, 0), base.stands(), library, g.folders.out("js"))
-    st.pictures = std.json.encode(try { pictures_of(g.folders)? } catch { std.sys.IoError { path, kind } => fail Broken { why: "$path: $kind" } })
+    st.pictures = std.json.encode(try { pictures_of(g.folders)? } catch { std.sys.IoError { path, kind } => fail Broken { why: "$path: $kind" }, _ => ? })
     st.letters = letters_of(g.folders)
     let text = g.ask_filling(mut st, mut m, place)?
     let f = filling_in(text)?
-    let movers = try { st.furnish(mut s, g.folders, f, text)? } catch { std.sys.IoError { path, kind } => fail Broken { why: "$path: $kind" }, _ => ? }
+    let movers = try { st.furnish(mut s, g.folders, f, text)? } catch {
+        std.sys.IoError { path, kind } => fail Broken { why: "$path: $kind" }
+        ichor.scene.BadFile { path, why } => fail Broken { why: "$path: $why" }
+        _ => ?
+    }
     for file in s.files.items_view() { g.used.insert(file.clone()) }
     m.host([p.tall.to_f32() for p in f.people], ichor.sound.Stuff.Cloth.index())?
     st.fill(mut m, f, movers)?

@@ -16,8 +16,8 @@ struct Crossing {
 };
 
 // The light that comes out of deep water, from the sun and the sky above it.
-float3 water_light(FRAME, float3 p, float strong) {
-    return water_returns(strong) * (sun_at(F, p) * (max(F.sun_direction.y, 0.0f) * INV_PI) + sky_radiance(F, float3(0.0f, 1.0f, 0.0f)));
+float3 water_light(FRAME, float3 p, uint liquid) {
+    return water_returns(liquid) * (sun_at(F, p) * (max(F.sun_direction.y, 0.0f) * INV_PI) + sky_radiance(F, float3(0.0f, 1.0f, 0.0f)));
 }
 
 Crossing cross_glass(FRAME, Hit h, Surface s, float3 dir) {
@@ -104,7 +104,7 @@ Film film_on_glass(FRAME, Hit h, Surface s, Crossing c, float3 dir, INOUT(float)
     Film f;
     f.light = float3(0.0f);
     f.share = 0.0f;
-    if (!c.solid || c.ratio > 0.7f) return f;
+    if (!c.solid || c.leaves || F.materials[F.instances[h.instance].material].liquid == LIQUID_DRINK) return f;
     uint3 v = triangle_vertices(F, F.instances[h.instance], h.primitive);
     float3 a = F.positions[v.x], p = a + (float3(F.positions[v.y]) - a) * h.bary.x + (float3(F.positions[v.z]) - a) * h.bary.y;
     float marks = smoothstep(0.4f, 0.9f, noise4(p * 55.0f).x * 0.6f + noise4(p * 140.0f).x * 0.4f);
@@ -244,7 +244,7 @@ GlassView look_along(FRAME, HOLES, Ray r, Hit first, uint mask, float gone, bool
                     if (!second) {
                         // The sun comes into a piece of glass about as if its wall were not there. A drink bends it too much.
                         if (!wet) v.light += through * sun_in_glass(F, h, s, pieces > 0 ? air : r.dir, gone * F.pixel_angle, 0.0f, c.mirrors, rng, flat_);
-                        wet = wet || (c.solid && c.ratio > 0.7f && c.ratio < 1.4f);
+                        wet = wet || F.materials[F.instances[h.instance].material].liquid == LIQUID_DRINK;
                         p = offset_origin(s.p, s.ng);
                         to = reflect(r.dir, s.n);
                         mirrored = through * c.mirrors;
