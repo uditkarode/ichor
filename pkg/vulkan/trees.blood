@@ -110,11 +110,8 @@ fn State.build_static(s: State, plans: [Plan], mut trees: Vec<Tree>) needs { Sys
     let commands = s.uploads(mut d)
     let list = d.room(n * 8, 8)
     let _ = Call.c4(s.calls.reset_queries, commands, queries, 0, n)
-    for i in 0..n {
-        let tree = trees[begin + i]
-        s.build(mut d, commands, plans[i], tree, aligned(scratch.address))
-        store(list + i * 8, tree.structure)
-    }
+    s.build_together(mut d, commands, plans, trees[begin..begin + n], scratch)
+    for i in 0..n { store(list + i * 8, trees[begin + i].structure) }
     let _ = Call.c6(s.calls.measure_accels, commands, n, list, SHRUNK_SIZE.to_u64(), queries, 0)
     s.flush(mut d)
     s.drop_buffer(scratch)
@@ -162,13 +159,54 @@ fn State.drop_tree(s: State, t: Tree) needs { Sys, Call, std.Unsafe } {
     if t.plan != 0 { Sys.free(t.plan) }
 }
 
-fn State.build(s: State, mut d: Desk, commands: u64, p: Plan, t: Tree, scratch: u64) needs { Call, std.Unsafe } {
-    let b: AccelBuild = load(p.build)
-    b.to = t.structure
-    b.scratch = scratch
-    store(p.build, b)
-    let _ = Call.c4(s.calls.build_accels, commands, 1, p.build, d.put(p.ranges))
-    s.barrier(mut d, commands)
+/// Independent meshes can build in one call when their scratch fits
+/// side by side in the space reserved for the largest mesh.
+priv fn fit_builds(plans: [Plan], room: u64) -> u64 {
+    let at = 0u64
+    for i in 0..plans.len() {
+        let end = at + std.num.max(plans[i].sizes.scratch, 1)
+        if end > room { return i }
+        at = aligned(end)
+    }
+    plans.len()
+}
+
+test "mesh builds share a batch only with separate aligned scratch" {
+    let small = Plan { build: 0, ranges: 0, sizes: AccelSizes { scratch: 80 } }
+    let large = Plan { sizes: AccelSizes { scratch: 513 }, ..small }
+    assert fit_builds([small, small, large], 513) == 2
+    assert fit_builds([large, small], 768) == 1
+    assert fit_builds([large, small], 848) == 2
+    assert fit_builds([small, small], 335) == 1
+    assert fit_builds([small, small], 336) == 2
+}
+
+/// Reuse the scratch only after the previous group has finished.
+fn State.build_together(s: State, mut d: Desk, commands: u64, plans: [Plan], trees: [Tree], scratch: Held) needs { Call, std.Unsafe } {
+    let start = aligned(scratch.address)
+    let room = scratch.size - (start - scratch.address)
+    let saved = d.used
+    let first = 0u64
+    while first < plans.len() {
+        let count = fit_builds(plans[first..plans.len()], room)
+        assert count > 0
+        let ranges = d.room(count * 8, 8)
+        let builds = d.room(0, std.mem.align_of<AccelBuild>())
+        let at = start
+        for i in 0..count {
+            let p = plans[first + i]
+            let b: AccelBuild = load(p.build)
+            b.to = trees[first + i].structure
+            b.scratch = at
+            at = aligned(at + std.num.max(p.sizes.scratch, 1))
+            let _ = d.put(b)
+            store(ranges + i * 8, p.ranges)
+        }
+        let _ = Call.c4(s.calls.build_accels, commands, count, builds, ranges)
+        s.barrier(mut d, commands)
+        d.used = saved
+        first += count
+    }
 }
 
 priv fn mesh_geometry(g: ichor.gpu.TriangleGeometry, transform: u64, next: u64) -> TriangleGeometryInfo {

@@ -321,12 +321,8 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         }
         let d = s.desk()
         let room = s.buffer(mut d, largest + SCRATCH_ALIGN, [IN_CARD, 0], BUFFER_USES)?
-        for i in 0..trees.len() {
-            d = s.desk()
-            let commands = s.uploads(mut d)
-            s.build(mut d, commands, plans[i], trees[i], aligned(room.address))
-        }
-        d = s.desk()
+        let commands = s.uploads(mut d)
+        s.build_together(mut d, commands, plans, trees, room)
         s.flush(mut d)
         s.drop_buffer(room)
         check(load<Moving>(s.moving).trouble, "the bending meshes")?
