@@ -267,18 +267,18 @@ pub fn Scene.add_model(mut s: Scene, name: str, size: math.Vec3, parts: [ModelPa
 priv const LARGEST: f32 = 100000.0
 
 /// What the nodes of a scene can say, and who says it in a game, where a file is only what something looks like.
-priv const SAID_BY_GAMES: [(str, str); 8] = [
+priv const SAID_BY_GAMES: [(str, str); 6] = [
     ("wind", "only what belongs to the scene of a place moves in the wind"), ("person", "people are characters"), ("alive", "people are characters")
-    ("loose", "its kind says that as body: \"loose\""), ("kg", "its script says that as weight, or its kind"), ("made_of", "its script says that as made_of, or its kind")
+    ("loose", "its kind says that as body: \"loose\"")
     ("seat", "its script says that as seat, or its kind"), ("table", "no game asks for that")
 ]
 
-/// What a file says that a model can't have, if there is something.
+/// What a file says that a model can't have, if there is something. What it weighs and what it is made of are facts about the thing that scenes read, and a game says its own.
 fn wrong_model(g: GFile) -> Option<str> {
     for n in g.nodes {
         let .Some(e) = n.extras else { continue }
         let blows = if e.wind is .Some(w) { w.moves != "stays" } else { false }
-        let has = [blows, e.person != "", e.alive is .Some(_), e.loose, e.kg != 0.0, e.made_of != "", e.seat is .Some(_), e.table]
+        let has = [blows, e.person != "", e.alive is .Some(_), e.loose, e.seat is .Some(_), e.table]
         for k in 0..has.len() { if has[k] { return .Some("its node \"${n.name}\" has ${SAID_BY_GAMES[k].0}, and as a model it can't: ${SAID_BY_GAMES[k].1}. Take it out of the file") } }
         if e.solid == "walk" { return .Some("its node \"${n.name}\" has solid \"walk\", and of a model it can be \"yes\" and \"no\"") }
     }

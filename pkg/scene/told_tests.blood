@@ -229,7 +229,7 @@ priv fn wrong_as_model(extras: str) -> str needs { std.sys.Fs } fails { std.sys.
 
 test "a model is refused when its file has what its script or its kind says" { provide { std.sys.MemFs } {
     for (extras, words) in [
-        ("\"kg\":4", "weight"), ("\"made_of\":\"wood\"", "made_of"), ("\"loose\":true,\"kg\":4", "body: \"loose\""), ("\"table\":true", "table"), ("\"solid\":\"walk\"", "solid \"walk\"")
+        ("\"loose\":true,\"kg\":4", "body: \"loose\""), ("\"table\":true", "table"), ("\"solid\":\"walk\"", "solid \"walk\"")
         ("\"wind\":{\"moves\":\"leans\",\"root\":[0,0,0],\"reach\":2}", "scene of a place"), ("\"seat\":{\"at\":[0,0,0],\"heading\":0,\"height\":0.4}", "seat"), ("\"alive\":{\"hips\":[0,0.9,0],\"neck\":[0,1.5,0]}", "characters")
     ] {
         let why = wrong_as_model(extras)?
@@ -238,7 +238,7 @@ test "a model is refused when its file has what its script or its kind says" { p
         assert look_into("a.gltf")?.missing.contains(why)
     }
     assert wrong_as_model("\"solid\":\"no\"")?.contains("body: \"thin\"")
-    for extras in ["\"vessel\":true", "\"wind\":{\"moves\":\"stays\"}", "\"solid\":\"yes\""] { assert wrong_as_model(extras)? == "" }
+    for extras in ["\"kg\":4", "\"made_of\":\"wood\"", "\"vessel\":true", "\"wind\":{\"moves\":\"stays\"}", "\"solid\":\"yes\""] { assert wrong_as_model(extras)? == "" }
 } }
 
 test "one goes through the parts of a model that say that they are not solid" { provide { std.sys.MemFs } {
