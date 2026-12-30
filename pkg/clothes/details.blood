@@ -296,6 +296,9 @@ priv fn Maker.size_at(m: Maker, piece: u32, p: math.Vec2, grow: f32) -> f32 {
     let c = p.sub(g.low).scale(1.0 / SQUARE)
     let cell = std.num.min(std.f32.max(c.y, 0.0).to_u64(), g.up - 1) * g.across + std.num.min(std.f32.max(c.x, 0.0).to_u64(), g.across - 1)
     let size = m.level.plain * grow
+    if m.level.puckers {
+        for x in m.relief.ridges { if x.piece == piece { if x.near(p) is .Some((_, off)) { size = std.f32.min(size, std.f32.max(x.size.y * 0.3, m.level.edge) * grow + std.f32.max(off.abs() - 1.5, 0.0) * x.size.y * 0.2) } } }
+    }
     for n in g.near[cell] {
         let b = m.relief.bands[n.band.to_u64()]
         let d = b.line.nearest(p, n.first.to_u64(), n.last.to_u64()).1
@@ -487,8 +490,8 @@ fn Maker.stitch(m: Maker, mut out: Part, piece: u32, a: math.Vec2, b: math.Vec2,
     for j in 0..=n {
         let u = j.to_f32() / n.to_f32()
         let p = on_stitch(a, b, thick, u)
-        let arch = std.f32.pow(std.f32.max(std.f32.sin(u * std.f32.PI), 0.0), 0.5)
-        middle.push((p, m.height(piece, p) + up + r * (-0.8 + 1.55 * arch)))
+        let arch = std.f32.pow(std.f32.max(std.f32.sin(u * std.f32.PI), 0.0), 0.65)
+        middle.push((p, m.height(piece, p) + up + r * (-1.0 + 1.45 * arch)))
     }
     let first = out.wraps.len().to_u32()
     for j in 0..=n {
@@ -499,8 +502,9 @@ fn Maker.stitch(m: Maker, mut out: Part, piece: u32, a: math.Vec2, b: math.Vec2,
         for i in 0..=around {
             let x = std.f32.PI * (1.12 * i.to_f32() / around.to_f32() - 0.06)
             let normal = side.extend(0.0).scale(-std.f32.cos(x)).add(over.scale(std.f32.sin(x)))
-            let at = p.sub(side.scale(std.f32.cos(x) * r * 1.06))
-            let _ = out.add(m.hang(piece, at, h + std.f32.sin(x) * r * 0.9, normal, along), math.Vec2.new(i.to_f32() / around.to_f32() * 0.5, turns + long * (j.to_f32() / n.to_f32()) / (thick * TURN)))
+            // The tension of the thread presses it flat.
+            let at = p.sub(side.scale(std.f32.cos(x) * r * 1.12))
+            let _ = out.add(m.hang(piece, at, h + std.f32.sin(x) * r * 0.82, normal, along), math.Vec2.new(i.to_f32() / around.to_f32() * 0.5, turns + long * (j.to_f32() / n.to_f32()) / (thick * TURN)))
         }
     }
     let row = (around + 1).to_u32()
@@ -578,7 +582,7 @@ priv fn Maker.buttonhole(m: Maker, mut parts: Vec<Part>, piece: u32, at: math.Ve
 
 /// Turns an outline around the middle of something round and flat, from its middle on top to where it meets the cloth.
 priv fn Maker.turned(m: Maker, mut out: Part, piece: u32, at: math.Vec2, outline: [(f32, f32)], up: f32) {
-    let around: u64 = match m.level.round { 6 => 36, 3 => 18, 2 => 10, _ => 6 }
+    let around: u64 = match m.level.round { 6 => 48, 3 => 20, 2 => 10, _ => 6 }
     let first = out.wraps.len().to_u32()
     for k in 0..outline.len() {
         let (r, h) = outline[k]

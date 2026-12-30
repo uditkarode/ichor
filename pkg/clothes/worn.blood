@@ -120,7 +120,20 @@ fn Relief.rubbed(r: Relief, piece: u32, p: math.Vec2) -> Rubbed {
             if off.abs() < 3.0 { out.held = std.f32.max(out.held, std.f32.exp(-off * off)) }
         }
     }
+    // Metal rubs the cloth around it.
+    for x in r.dents {
+        if x.piece != piece { continue }
+        let off = (p.distance(x.at) - x.radius - 0.0007) / 0.0009
+        if off.abs() < 3.0 { out.step = std.f32.max(out.step, std.f32.exp(-off * off)) }
+    }
     out
+}
+
+/// How much a place is rubbed for being on the crest of a crease, or kept for lying beside it.
+fn Ridge.rubbed(c: Ridge, p: math.Vec2) -> f32 {
+    let .Some((along, off)) = c.near(p) else { return 0.0 }
+    let some = 0.8 + 0.45 * wander2(c.seed + 2, p.x / 0.0045, p.y / 0.0045)
+    along * (some * (0.7 * std.f32.exp(-off * off * 1.3) + 0.3 * std.f32.exp(-off * off * 6.0)) - 0.3 * std.f32.exp(-(off + 2.0) * (off + 2.0) * 0.9))
 }
 
 /// How much a mark of the file rubs a place, from 0 to 1.
@@ -141,12 +154,6 @@ priv fn Mark.at_place(k: Mark, r: Relief, piece: u32, p: math.Vec2, seed: u32) -
             let (c, s) = (std.f32.cos(k.turn), std.f32.sin(k.turn))
             let (x, y) = ((q.x * c + q.y * s) / (k.size.x * 0.5), (q.y * c - q.x * s) / (k.size.y * 0.5))
             if x.abs() > 1.6 || y.abs() > 3.0 { return 0.0 }
-            if k.what == "whiskers" {
-                // A worn crease is sharp on its crest, bends a little, and runs out at both ends.
-                let bent = y + 0.55 * wander(seed, x * 1.7) + 0.5 * x * x
-                let along = smooth_step(1.05, 0.25, x.abs()) * (0.8 + 0.3 * wander(seed + 1, x * 5.0))
-                return along * (0.5 * std.f32.exp(-bent * bent * 1.6) + 0.65 * std.f32.exp(-bent * bent * 12.0) - 0.3 * std.f32.exp(-(bent + 1.5) * (bent + 1.5) * 2.2))
-            }
             std.f32.exp(-(x * x + y * y) * 1.35)
         }
     }
@@ -162,11 +169,6 @@ fn dyed(dye: f32, clean: f32, left: f32) -> f32 {
 
 /// Cotton that was washed often.
 priv const CLEAN: math.Vec3 = math.Vec3 { x: 0.80, y: 0.80, z: 0.76 }
-
-/// The share of denim that is its weft as one looks at the outside, and the light that this gives back: what is left of `FABRIC_DENIM` and `UNDYED` in
-/// shaders/core/threads.h, which takes the mean color apart again.
-priv const WEFT_SEEN: f32 = 0.11
-priv const WEFT: math.Vec3 = math.Vec3 { x: 0.45, y: 0.4275, z: 0.3825 }
 
 /// A number as light as pictures have it.
 priv fn as_picture(x: f32) -> u8 { (std.f32.clamp(if x <= 0.0031308 { x * 12.92 } else { 1.055 * std.f32.pow(x, 1.0 / 2.4) - 0.055 }, 0.0, 1.0) * 255.0 + 0.5).to_u8() }
@@ -238,20 +240,22 @@ fn Folds.crest(f: Folds, finder: Finder, piece: u32, at: math.Vec2) -> Crest {
 }
 
 /// The color of a place of a piece, as light.
-priv fn Garment.color_at(g: Garment, r: Relief, piece: u32, p: Panel, at: math.Vec2, bolt: math.Vec2, fold: Crest) -> math.Vec3 {
+fn Garment.color_at(g: Garment, r: Relief, piece: u32, p: Panel, at: math.Vec2, bolt: math.Vec2, fold: Crest) -> math.Vec3 {
     let w = g.wash
     if p.fabric == "leather" { return p.dye.scale(1.0 + 0.10 * wander2(5, bolt.x / 0.004, bolt.y / 0.004) + 0.07 * wander2(6, bolt.x / 0.013, bolt.y / 0.017)) }
     let b = r.rubbed(piece, at)
-    // The slubs of the warp are in the threads themselves, as the shaders draw them.
+    // Single slubs are in the threads themselves, as the shaders draw them. Here are those of many threads side by side, which run along the warp.
+    let streaks = 0.6 * wander2(31 + piece, bolt.x / 0.0017, bolt.y / 0.045) + 0.5 * wander2(32 + piece, bolt.x / 0.0046, bolt.y / 0.11)
     let clouds = 0.6 * wander2(21 + piece, bolt.x / 0.05, bolt.y / 0.07) + 0.4 * wander2(22 + piece, bolt.x / 0.017, bolt.y / 0.025)
     let marks: f32 = 0.0
-    for k in 0..g.wear.len() { let m = g.wear[k]; if m.what != "dirt" { marks += m.amount * m.at_place(r, piece, at, 500 + k.to_u32() * 3) } }
-    let rub = 0.30 * b.crest + 0.17 * std.f32.min(b.layers, 2.2) + 0.16 * b.step + 0.42 * b.edge - 0.20 * b.held
-    let faded = w.fade * (0.82 + 0.55 * marks) + w.uneven * (rub * (0.55 + 0.45 * std.f32.clamp(marks, 0.0, 1.0)) + 0.34 * marks + 0.16 * fold.broad * (0.8 + 0.35 * clouds) + 0.62 * fold.line * (0.75 + 0.45 * wander2(24 + piece, bolt.x / 0.006, bolt.y / 0.006))) + 0.03 * clouds
+    for k in 0..g.wear.len() { let m = g.wear[k]; if m.what != "dirt" && m.what != "whiskers" { marks += m.amount * m.at_place(r, piece, at, 500 + k.to_u32() * 3) } }
+    let creases: f32 = 0.0
+    for c in r.ridges { if c.piece == piece { creases += c.amount * c.rubbed(at) } }
+    let rub = 0.26 * b.crest + 0.17 * std.f32.min(b.layers, 2.2) + 0.24 * b.step + 0.46 * b.edge - 0.20 * b.held
+    let faded = w.fade * (0.82 + 0.55 * marks) + w.uneven * (rub * (0.55 + 0.45 * std.f32.clamp(marks, 0.0, 1.0)) + 0.34 * marks + 0.62 * creases + 0.08 * streaks + 0.16 * fold.broad * (0.8 + 0.35 * clouds) + 0.62 * fold.line * (0.75 + 0.45 * wander2(24 + piece, bolt.x / 0.006, bolt.y / 0.006))) + 0.03 * clouds
     let left = std.f32.exp(-5.5 * std.f32.clamp(faded, 0.0, 1.05))
     let c = math.Vec3.new(dyed(p.dye.x, CLEAN.x, left), dyed(p.dye.y, CLEAN.y, left), dyed(p.dye.z, CLEAN.z, left))
-    // A part of what one sees of denim is its weft, which nobody dyed.
-    r.thread_at(piece, at) ?? (if p.fabric == "denim" { c.scale(1.0 - WEFT_SEEN).add(WEFT.scale(WEFT_SEEN)) } else { c })
+    r.thread_at(piece, at) ?? c
 }
 
 /// The color of the thread that lies here, for whoever is too far away to see it as a thread.
