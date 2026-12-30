@@ -145,19 +145,37 @@ float3 fine_slope(FRAME, uint instance, uint3 v, float2 bary, float3 e1, float3 
     return e1 * ((x * c - y * b) * k) + e2 * ((y * a - x * b) * k);
 }
 
-// The color of cotton without dye, the share of all white light in denim that the weft can give back, the light that new denim gives back, and how much
-// less dye is left on what stands out than on what lies deep: on new denim, and what wear adds until nothing is left.
-#define UNDYED float3(1.0f, 0.95f, 0.85f)
-#define WEFT_MOST 0.5f
-#define NEW_DENIM 0.02f
-#define RUBBED float2(1.0f, 6.0f)
-// How uneven its warp is spun: single threads, and a few side by side.
-#define SLUBS float2(0.35f, 0.15f)
+// What the threads of denim give back without indigo: the warp, and the weft, which takes a trace of it from the water.
+#define WARP_COTTON float3(1.0f, 0.98f, 0.96f)
+#define WEFT_COTTON float3(0.92f, 0.96f, 1.0f)
+// The most of the light of a dark cloth that comes from its weft, and the light that new denim gives back in all.
+#define WEFT_MOST 0.85f
+#define NEW_DENIM 0.034f
+// How far the amount of dye spreads in a warp, as the deviation of its logarithm: between what stands out and what lies deep, and from thread to thread.
+// First on new denim, then what wear adds until nothing is left.
+#define DYE_DEEP float2(0.15f, 0.95f)
+#define DYE_UNEVEN float2(0.05f, 0.5f)
+// How many meters a pixel covers when it evens out half of a warp's relief.
+#define DYE_SEEN 0.0008f
+// How uneven a few warps side by side are spun, as a share of their light.
+#define SLUBS 0.05f
 
-// Thick and thin places along the warp, as a factor for its light. `at` is a place on the bolt in meters.
-float slubs(float2 at, float wide) {
-    float one = noise4(float3(at.x * 1100.0f, at.y * 45.0f, 0.5f)).x - 0.5f, some = noise4(float3(at.x * 260.0f, at.y * 14.0f, 3.5f)).x - 0.5f;
-    return 1.0f + one * SLUBS.x * shown(0.0009f, wide) + some * SLUBS.y * shown(0.004f, wide);
+// The color of a warp where `look` is its relief, so that all of the warp together gives back `color`. Indigo stays on the outside of cotton. It is rubbed off
+// first where a thread stands out, which goes from navy over blue to white, and what is left takes light as Beer's law says.
+float3 indigo(float3 color, float worn, float height, Threads t, float2 at, float wide) {
+    float near_ = shown(0.0005f, wide), deep = (DYE_DEEP.x + DYE_DEEP.y * worn) * shown(0.0014f, wide), uneven = (DYE_UNEVEN.x + DYE_UNEVEN.y * worn) * near_;
+    if (deep <= 0.0f) return color;
+    float left = wide / DYE_SEEN, spread = deep / (1.0f + left * left), much = deep * (t.top - height) / t.rise;
+    if (near_ > 0.0f) {
+        // Smooth noise spreads by 0.215 around its half. One is as long as a float of the warp, and one as long as five.
+        float one = noise4(float3(at.x * 2360.0f, at.y * 450.0f, 0.0f)).x - 0.5f, some = noise4(float3(at.x * 2360.0f, at.y * 90.0f, 7.0f)).x - 0.5f;
+        much += uneven * (0.8f * one + 0.6f * some) / 0.215f;
+    }
+    // The mean over a spread as Gauss has it, by three of its places. Dye is added until this is the color.
+    float3 back = clamp(color / WARP_COTTON, float3(1e-4f), float3(0.95f)), dye = -log(back);
+    float far_ = exp(1.732f * sqrt(spread * spread + uneven * uneven));
+    for (int i = 0; i < 3; i++) dye += log((exp(-dye * far_) + 4.0f * exp(-dye) + exp(-dye / far_)) / (6.0f * back));
+    return WARP_COTTON * exp(-dye * exp(much));
 }
 
 // Reads a picture of threads over the footprint `dx` and `dy`, or where these are zero at a mip.
@@ -194,21 +212,17 @@ void weave(FRAME, INOUT(Surface) s, uint instance, uint3 v, float2 bary, float3 
     }
     s.warp_share = b.turned ? 1.0f - look.g : look.g;
     if (t.weft > 0.0f) {
-        // The darker the cloth, the less light there is that can come from the weft. The color is that of the face.
-        float3 most = s.diffuse / UNDYED;
-        float weft = min(t.weft, WEFT_MOST * min(most.r, min(most.g, most.b)) / (1.0f - t.warp));
-        float3 warp = (s.diffuse - UNDYED * (weft * (1.0f - t.warp))) / t.warp;
+        // The color is that of the face. In a dark cloth nearly all light can come from the weft. Wear stains it and lays the warp's fibers over it, until both are
+        // as light as the cloth.
+        float3 most = s.diffuse / WEFT_COTTON;
+        float least = min(most.r, min(most.g, most.b)), worn = saturate(1.0f - log(max(luminance(s.diffuse), 1e-4f)) / log(NEW_DENIM));
+        float weft = min(max(t.weft * (1.0f - worn), least), WEFT_MOST * least / (1.0f - t.warp));
+        float3 warp = (s.diffuse - WEFT_COTTON * (weft * (1.0f - t.warp))) / t.warp;
         if (b.said && !b.turned) {
-            look.r *= slubs(b.at, s.wide);
-            // Indigo stays on the outside of the warp, and is rubbed off first where that stands out. What is left takes light as Beer's law says.
-            float worn = saturate(1.0f - log(max(luminance(warp), 1e-4f)) / log(NEW_DENIM)), k = (RUBBED.x + RUBBED.y * worn) * shown(0.0005f, s.wide);
-            float3 dye = log(clamp(warp / UNDYED, float3(1e-3f), float3(0.95f)));
-            // The mean over all heights is the color that it had, by three of them: Gauss and Hermite's rule.
-            float far_ = exp(1.732f * k * t.rise);
-            float3 mean = (exp(dye * far_) + 4.0f * exp(dye) + exp(dye / far_)) / 6.0f;
-            warp *= exp(dye * exp(k * (t.top - look.a))) / mean;
+            warp = indigo(warp, worn, look.a, t, b.at, s.wide);
+            look.r *= 1.0f + (noise4(float3(b.at.x * 260.0f, b.at.y * 14.0f, 3.0f)).x - 0.5f) * SLUBS * shown(0.004f, s.wide);
         }
-        s.diffuse = mix(UNDYED * weft, warp, s.warp_share);
+        s.diffuse = mix(WEFT_COTTON * weft, warp, s.warp_share);
     }
     // Slopes turn away from light by as much from far away, where they are only a number.
     s.diffuse = min(s.diffuse * (look.r * 2.0f * mix(1.0f, t.facing, min(rest / t.mean, 1.0f)) / t.facing), float3(0.95f));

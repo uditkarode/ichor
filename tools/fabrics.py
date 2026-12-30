@@ -50,8 +50,8 @@ SCANS = {
     "linen": ("haven", "rough_linen", 8, 270.71, 60.0, 0.55, 0, 1.0, 1.8, 0.5, "slopes"),
     "leather": ("ambient", "Leather030", 2, 450.0, 300.0, 0.0, 0, 0.3, 0.65, 0.5, "pile"),
 }
-# Fabrics whose weft is not dyed, and the share of light that this gives back.
-UNDYED = {"denim": 0.45}
+# Fabrics whose weft is not dyed, and the share of light that this gives back while they are new.
+UNDYED = {"denim": 0.5}
 
 
 def fetch(path, url):
@@ -287,6 +287,18 @@ def hairs(rng, wide, many, long):
     return np.asarray(image, np.float32).reshape(SIDE, fine, SIDE, fine).mean((1, 3)) / 255
 
 
+def open_sky(height, texel, white):
+    """The share of the light from all sides that gets to each place of a relief. `white` is what the surface gives back, which lights up what lies between."""
+    seen = np.zeros_like(height)
+    for way in np.arange(16) * np.pi / 8:
+        steepest = np.zeros_like(height)
+        for far in (1.5, 2.5, 4, 6, 9, 13, 19, 28):
+            x, y = int(round(np.cos(way) * far)), int(round(np.sin(way) * far))
+            steepest = np.maximum(steepest, (np.roll(height, (y, x), (0, 1)) - height) / (np.hypot(x, y) * texel))
+        seen += 1 / (1 + steepest**2) / 16
+    return seen / (1 - (1 - seen) * soft(white, 0.0001 / texel))
+
+
 def uneven(rng, threads, long):
     """How thick each thread is along its way, with a spread of 1: places where more fibers came together are `long` shares of the picture long."""
     a = gaussian_filter(rng.normal(size=(threads, SIDE)), (0, long * SIDE), mode="wrap") + 0.6 * gaussian_filter(rng.normal(size=(threads, SIDE)), (0, 0.25 * long * SIDE), mode="wrap") / 2
@@ -319,8 +331,9 @@ def denim():
     thick = uneven(rng, warps, 0.05), uneven(rng, wefts, 0.05)
     wander = uneven(rng, warps, 0.03), uneven(rng, wefts, 0.03)
     i, j = np.floor(x * warps).astype(int), np.floor(y * wefts).astype(int)
-    # No warp stands out as far as the last each time that it comes up.
-    proud = np.clip(rng.normal(1, 0.05, (warps, wefts // 4)), 0.75, 1.25)
+    # No warp stands out as far as the last each time that it comes up, and of some weft hardly anything shows.
+    proud = np.clip(rng.normal(1, 0.12, (warps, wefts // 4)), 0.6, 1.4)
+    shows = np.clip(rng.normal(0.7, 0.3, (wefts, warps // 4)), 0, 1.3)
     # Fibers stand off yarn, so that its edges are nowhere straight.
     loose = [streaks(rng, turned, 5, 1.2) * 0.08 for turned in (22, 112)]
     warp, weft, seen = np.full((SIDE, SIDE), -1.0), np.full((SIDE, SIDE), -1.0), i
@@ -329,30 +342,34 @@ def denim():
         # Up in the picture the ridges run to the right. `p` is below the weft from 0 to 1, and on top from there to 4.
         q = y * wefts + n % warps + 0.10 * wander[0][(n + 31) % warps, row] + 0.25 * loose[1]
         p, own = q % 4.0, proud[n % warps, np.floor(q / 4).astype(int) % (wefts // 4)]
-        up = 1 - np.minimum(np.abs(p - 2.5) / 2.0, 1) ** 2.4
+        up = 1 - np.minimum(np.abs(p - 2.5) / 2.0, 1) ** 1.8
         # Where it dives a warp is pressed together, and where it lies on top it spreads over its neighbors, and leans towards the one that comes up next.
-        full = (0.92 + 0.46 * up**0.7) * (1 + 0.07 * thick[0][n % warps, row]) * (0.6 + 0.4 * own)
-        u = 2 * (x * warps - n - 0.24 * np.sin(np.pi * (p - 0.5) / 2)) - 1 - 0.16 * wander[0][n % warps, row] + loose[0]
-        h = 0.00012 * up * own + 0.00015 * full * np.sqrt(np.maximum(1 - 0.97 * (u / full) ** 2, 0)) - 0.001 * (np.abs(u) > full)
+        full = (0.92 + 0.25 * up**0.7) * (1 + 0.07 * thick[0][n % warps, row]) * (0.6 + 0.4 * own)
+        u = 2 * (x * warps - n - 0.08 * np.sin(np.pi * (p - 0.5) / 2)) - 1 - 0.16 * wander[0][n % warps, row] + loose[0]
+        h = 0.00013 * up * own + 0.0002 * full * np.sqrt(np.maximum(1 - 0.99 * (u / full) ** 2, 0)) - 0.001 * (np.abs(u) > full)
         seen = np.where(h > warp, n % warps, seen)
         warp = np.maximum(warp, h)
     for k in (-1, 0, 1):
         n = j + k
         v = 2 * (y * wefts - n) - 1 - 0.14 * wander[1][n % wefts, column] + loose[1]
-        over = np.maximum(1 - (np.abs((x * warps + n % wefts) % 4.0 - 0.5) / 0.75) ** 2, 0)
-        full = 0.8 * (1 + 0.1 * thick[1][n % wefts, column])
+        q = x * warps + n % wefts
+        over = np.maximum(1 - (np.abs(q % 4.0 - 0.5) / 0.6) ** 2, 0) * shows[n % wefts, np.floor(q / 4).astype(int) % (warps // 4)]
+        full = 0.78 * (1 + 0.1 * thick[1][n % wefts, column])
         weft = np.maximum(weft, -0.00008 + 0.00019 * over + 0.00011 * full * np.sqrt(np.maximum(1 - 0.94 * (v / full) ** 2, 0)) - 0.001 * (np.abs(v) > full))
     # Gaps between threads lead down to other dyed ones.
     share = soft((warp >= weft).astype(np.float64), 0.6)
-    tone = (1 + 0.05 * thick[0][seen, row]) * share + (1 - share)
+    height = np.maximum(np.maximum(warp, weft), 0.0)
+    # Between the threads there is only shade, which the light from white weft fills.
+    tone = ((1 + 0.05 * thick[0][seen, row]) * share + (1 - share)) * open_sky(soft(height, 0.9), wide / SIDE, 0.12 * share + 0.6 * (1 - share))
     fibers = streaks(rng, 22, 12, 0.6) * share + streaks(rng, 112, 12, 0.6) * (1 - share)
-    return spun(np.maximum(np.maximum(warp, weft), 0.0), share, tone, fibers, rng, wide, 2.2, 0.0016, 0.07, (0.12, 0.85), 2.0, 0.02)
+    return spun(height, share, tone, fibers, rng, wide, 2.2, 0.0016, 1.0, coarse=2.0, even=0.02)
 
 
-def stitches(rng, columns, rows, leg, places, slip, thick):
+def stitches(rng, columns, rows, leg, places, slip, thick, rough=1.0, behind=0.38):
     """The right side of plain knitting. Both legs of a stitch lie on top and lean apart, and their upper ends go behind the next stitch. In shares of a column,
     `leg` is half of the width of a leg, `places` how far from the middle it begins and ends, and `slip` how far it lies out of its place. The yarn is `thick`
-    meters thick. Gives the height, what of it is yarn on top, the tone, and the fibers along the legs."""
+    meters thick and `rough` times as uneven as that of a sweater, and what shows between the legs lies at `behind` of its thickness. Gives the height, what of
+    it is yarn on top, the tone, and the fibers along the legs."""
     y, x = np.mgrid[0:SIDE, 0:SIDE] / SIDE
     # All stitches of a row are of one yarn.
     fat, wander = uneven(rng, rows, 0.12), uneven(rng, columns, 0.04)
@@ -364,7 +381,7 @@ def stitches(rng, columns, rows, leg, places, slip, thick):
     u = x - np.floor(x) - 0.5
     grain, pixels = streaks(rng, 12, 9, 0.7), SIDE / rows
     # What shows between them is the yarn behind.
-    height, tone, best, fibers = np.full((SIDE, SIDE), 0.38 * thick), np.full((SIDE, SIDE), 1.0), np.full((SIDE, SIDE), -1.0), np.zeros((SIDE, SIDE))
+    height, tone, best, fibers = np.full((SIDE, SIDE), behind * thick), np.full((SIDE, SIDE), 1.0), np.full((SIDE, SIDE), -1.0), np.zeros((SIDE, SIDE))
     off, turn = rng.normal(size=(2, rows, columns)) * slip, rng.uniform(0, SIDE, (2, rows, columns))
     for back in (0, 1, 2):
         j = np.floor(up).astype(int) - back
@@ -372,11 +389,11 @@ def stitches(rng, columns, rows, leg, places, slip, thick):
         lies = np.sin(np.pi * np.clip(0.06 + 0.86 * t, 0, 1)) ** 0.8
         for n, side in enumerate((-1, 1)):
             middle = side * (places[0] + (places[1] - places[0]) * smooth(0.0, 0.85, t)) + off[n, j % rows, i]
-            across = (u - middle) / (leg * (1 + 0.07 * fat[j % rows, column])) + loose
+            across = (u - middle) / (leg * (1 + 0.07 * rough * fat[j % rows, column])) + loose
             # It comes up from behind, lies on top, and goes behind again.
             h = np.where((np.abs(across) < 1) & (t < 1), thick * (0.56 * lies + 0.44 * np.sqrt(np.maximum(1 - 0.94 * across**2, 0))), -1.0)
             top = h > height
-            tone = np.where(top, 1 + 0.03 * fat[j % rows, column], tone)
+            tone = np.where(top, 1 + 0.03 * rough * fat[j % rows, column], tone)
             wound = map_coordinates(grain, [-1.75 * t * pixels + turn[n, j % rows, i], across * leg * SIDE / columns], order=1, mode="wrap")
             fibers = np.where(top, wound, fibers)
             best = np.where(top, 1.0, best)
@@ -387,7 +404,7 @@ def stitches(rng, columns, rows, leg, places, slip, thick):
 def jersey():
     """36 columns of stitches and 50 rows to an inch, as in T-shirts."""
     rng, wide = np.random.default_rng(8), 0.045
-    return spun(*stitches(rng, 64, 88, 0.195, (0.11, 0.30), 0.012, 0.00014), rng, wide, 1.6, 0.0016, 0.7)
+    return spun(*stitches(rng, 64, 88, 0.21, (0.08, 0.34), 0.012, 0.00014, 0.6, 0.55), rng, wide, 1.6, 0.0016, 0.7)
 
 
 def knit():
@@ -399,7 +416,7 @@ def knit():
 def rib():
     """The collar of a T-shirt: by turns one column of stitches that stands out and one that lies behind, 1.2 mm from one to the next, and 48 rows to an inch."""
     rng, wide, pairs = np.random.default_rng(10), 0.048, 40
-    height, share, tone, fibers = stitches(rng, 2 * pairs, 90, 0.195, (0.11, 0.30), 0.012, 0.00017)
+    height, share, tone, fibers = stitches(rng, 2 * pairs, 90, 0.21, (0.08, 0.34), 0.012, 0.00017, 0.6, 0.55)
     x = np.arange(SIDE) / SIDE * pairs
     t = x - np.floor(x)
     # The column in front takes up 0.72 of the width, and the other is pressed together in between.
