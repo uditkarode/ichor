@@ -321,13 +321,17 @@ pub fn Scene.add_figure(mut s: Scene, rig: u32, name: str, dye: Option<Dye>) -> 
     (s.figures.len() - 1).to_u32()
 }
 
-/// Puts the vertices from `first` on, which came after the figures, before those of the figures. Returns how much lower their numbers are then.
+/// Puts the vertices from `first` on, which came after the figures, before those of the figures, with the meshes that are made of them. Shaders take each vertex
+/// after the first one of the figures for one of a figure or of what the wind moves. Returns how much lower their numbers are then.
 pub fn Scene.put_before_figures(mut s: Scene, first: u32) -> u32 {
     if s.figures.len() == 0 { return 0 }
     let (bent, added) = (s.first_bent, s.vertex_count().to_u32() - first)
     trade(mut s.positions, bent.to_u64() * 3, first.to_u64() * 3)
     trade(mut s.attributes, bent.to_u64() * ATTRIBUTE_WORDS, first.to_u64() * ATTRIBUTE_WORDS)
-    for i in 0..s.meshes.len() { if s.meshes[i].first_vertex >= bent { s.meshes[i].first_vertex += added } }
+    for i in 0..s.meshes.len() {
+        let at = s.meshes[i].first_vertex
+        if at >= first { s.meshes[i].first_vertex = at - (first - bent) } else if at >= bent { s.meshes[i].first_vertex = at + added }
+    }
     s.first_bent += added
     first - bent
 }

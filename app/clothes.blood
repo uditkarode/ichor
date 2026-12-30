@@ -646,6 +646,11 @@ test "whoever can come to wear something gets a body for cloth, and a figure wit
         let shirt: view ichor.cloth.Sheet = s.cloth.sheets[0]
         assert s.cloth.sheets.len() == 1 && shirt.wearer == 2 && s.drapes.len() > 1 && s.drapes.all(|d| d.sheet == 0)
         assert s.drapes.fold(0u64) { n, d => n + s.meshes[s.instances[d.instance.to_u64()].mesh.to_u64()].vertices.to_u64() } == shirt.wraps.len()
+        // Its vertices are not among those of figures.
+        for d in s.drapes {
+            let m = s.meshes[s.instances[d.instance.to_u64()].mesh.to_u64()]
+            assert m.first_vertex + m.vertices <= s.first_bent
+        }
         assert s.cabins.len() == 1 && s.cabins[0].rig == s.figures[1].rig && s.cabins[0].cloth.sheets[0].points.len() == shirt.points.len() && s.cabins[0].cloth.fabrics.len() == s.cloth.fabrics.len()
         assert closet.wearers[0].racks.len() == 1 && closet.wearers[0].racks[0].dyed.len() > 0
 

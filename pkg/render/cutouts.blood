@@ -38,7 +38,6 @@ priv fn split(mut s: ichor.scene.Scene, pieces: [Piece]) -> Vec<Piece> {
         out.push(Piece { a: ca, b: bc, ..p })
         out.push(Piece { a: ab, b: bc, c: ca, ..p })
     }
-    // Shaders take each vertex after the first one of the figures for one of a figure or of what the wind moves.
     let down = s.put_before_figures(first)
     if down > 0 {
         for i in 0..out.len() {

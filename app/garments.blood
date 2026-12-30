@@ -54,6 +54,7 @@ priv fn material_of(stuff: ichor.clothes.Stuff, atlas: ichor.clothes.Atlas, t: T
 fn add_garment(mut s: ichor.scene.Scene, t: Trims, d: ichor.clothes.Details, sheet: ichor.cloth.Sheet, name: str, worn: Option<u32>) -> Hanging {
     let out = Hanging { meshes: [], dyed: [], sheet: sheet.clone() }
     let wraps: Vec<ichor.cloth.Wrap> = []
+    let first = s.vertex_count().to_u32()
     for p in d.parts {
         let look = material_of(p.stuff, d.atlas, t)
         if p.stuff is .Cloth { .. } { if worn is .Some(picture) { look = ichor.scene.Material { base: math.Vec3.ONE, base_texture: picture, ..look } } }
@@ -74,6 +75,7 @@ fn add_garment(mut s: ichor.scene.Scene, t: Trims, d: ichor.clothes.Details, she
         out.meshes.push(s.add_mesh(first_vertex, first_index, material))
         wraps.append_copy(p.wraps)
     }
+    let _ = s.put_before_figures(first)
     out.sheet.wraps = move wraps
     out
 }
