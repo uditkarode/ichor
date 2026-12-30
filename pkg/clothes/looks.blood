@@ -94,7 +94,7 @@ pub fn metal_pictures() -> (Picture, Picture) {
         let p = math.Vec2.new(x.to_f32(), y.to_f32()).scale(step)
         let far_ = math.Vec2.new(std.f32.min(p.x, TARNISH - p.x), std.f32.min(p.y, TARNISH - p.y)).length() / RIM
         let old = smooth_step(0.25, 1.1, far_ + 0.14 * wander2(86, p.x / 0.006, p.y / 0.006)) + 0.16 * wander2(87, p.x / 0.0032, p.y / 0.0032) + 0.20 * smooth_step(0.1, 0.7, wander2(89, p.x / 0.0012, p.y / 0.0012))
-        old *= 1.0 - 0.85 * smooth_step(0.90, 0.98, far_ + 0.03 * wander2(90, p.x / 0.0025, p.y / 0.0025))
+        old *= 1.0 - 0.85 * smooth_step(0.90, 0.98, far_ + 0.008 * wander2(90, p.x / 0.0012, p.y / 0.0012))
         let line = scratched[y * size + x]
         let l = as_picture(std.f32.clamp(0.88 - 0.46 * old + 0.12 * line, 0.0, 1.0))
         for _ in 0..3 { light.rgb.push(l) }

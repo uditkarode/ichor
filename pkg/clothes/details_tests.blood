@@ -212,15 +212,29 @@ test "a crease that was worn in stands up where it is pale" {
         let r = Relief.new(g)
         assert r.ridges.len() > 30
         let up: f32 = 0.0
+        // Single threads are rubbed more than others, so it is the mean over some of them along the crease that counts.
+        let mean: fn(Ridge, math.Vec2, math.Vec2) -> f32 = { c, at, way => [c.rubbed(at.add(way.scale((k.to_f32() - 10.0) * 0.0006))) for k in 0..21u64].fold(0.0f32) { s, x => s + x / 21.0 } }
+        let (low, high): (Vec<f32>, Vec<f32>) = ([], [])
         for c in r.ridges {
             // Its crest goes through its middle, and half of its width away the cloth lies lower.
-            let side = math.Vec2.new(-std.f32.sin(c.turn), std.f32.cos(c.turn)).scale(c.size.y)
+            let way = math.Vec2.new(std.f32.cos(c.turn), std.f32.sin(c.turn))
+            let side = left_of(way).scale(c.size.y)
             let (a, b) = (c.at.add(side), c.at.sub(side))
-            assert c.rubbed(c.at) > 0.25 && c.rubbed(c.at) > c.rubbed(a) + 0.2 && c.rubbed(c.at) > c.rubbed(b) + 0.2
+            let (crest, beside) = (mean(c, c.at, way), std.f32.max(mean(c, a, way), mean(c, b, way)))
+            if crest < 0.25 || crest < beside + 0.2 { std.test.fail_msg("a crease ${c.size.y} m wide is rubbed by $crest on its crest, and by $beside beside it") }
             up += r.height(c.piece, c.at).waves - 0.5 * (r.height(c.piece, a).waves + r.height(c.piece, b).waves)
+            // How far its pale line goes to one side, thread by thread.
+            if c.size.y < 0.004 { for k in 0..21u64 {
+                let (at, x) = (c.at.add(way.scale((k.to_f32() - 10.0) * 0.0006)), 0.0f32)
+                while x < c.size.y * 1.5 && c.rubbed(at.add(left_of(way).scale(x))) > crest * 0.5 { x += 0.0001 }
+                if k == 0 { low.push(x); high.push(x) } else { let n = low.len() - 1; low[n] = std.f32.min(low[n], x); high[n] = std.f32.max(high[n], x) }
+            } }
         }
         up /= r.ridges.len().to_f32()
         if up < 0.0002 || up > 0.0015 { std.test.fail_msg("creases stand $up m high") }
+        let ragged: f32 = 0.0
+        for k in 0..low.len() { ragged += (high[k] - low[k]) / low.len().to_f32() }
+        if ragged < 0.0005 || ragged > 0.0025 { std.test.fail_msg("the border of a narrow crease goes in and out by $ragged m within 12 mm") }
     }
 }
 
