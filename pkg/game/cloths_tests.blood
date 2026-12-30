@@ -69,6 +69,7 @@ test "what a cloth can't have is told with what would fit" {
         says(told("[1.2, 0.8]", "[1.2, 0.01]", "")?, "a cloth has two sides of 0.05 to 12 meters")
         says(told("fabrics: [\"wool\"], ", "", "    shawl.fabric = \"wool\"\n    bot.wait(0.1)")?, "shawl can't be of wool, since the file of its kind does not say that it can")
         says(told("fabric: \"silk\",", "fabric: \"silk\", hem: 0.5,", "")?, "meters wide, and not 0.5")
+        says(told("fabric: \"silk\",", "fabric: \"silk\", points_apart: 0.2,", "")?, "0.01 to 0.03 meters apart, and not 0.2")
         says(told("fabric: \"silk\",", "fabric: \"silk\", settled: -1,", "")?, "seconds when the place shows, and not for -1")
         says(told("  state:", "  carry: true,\n  state:", "")?, "a cloth has no carry")
         says(told("  state:", "  made_of: \"metal\",\n  state:", "")?, "a cloth has no made_of")
@@ -112,6 +113,23 @@ test "the engine hears of the fabric, the zip, who holds a cloth and where it wa
         assert l.set.stage.cloth_slips.len() == 0 && l.set.stage.cloth_grips.len() == 2 && l.set.stage.cloth_grips.all({ g => g.id != first })
         l.game.close()
         std.sys.Fs.remove_tree(folders.game)?
+    }
+}
+
+test "a cloth has its points as far apart as it says, and is drawn with as many triangles whatever that is" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let coarse = SHAWL.replace("fabric: \"silk\",", "fabric: \"silk\", points_apart: 0.02,")
+        let counts: Vec<(u64, u32)> = []
+        for shawl in [SHAWL.clone(), coarse] {
+            let folders = write_game([("game.ts", GAME), ("kinds/shawl.ts", shawl.clone()), ("kinds/curtain.ts", CURTAIN), ("places/yard.ts", PARLOR)])?
+            let l = live(folders)?
+            let _ = l.ask("engine_begin", "{\"seed\":1}")?
+            let c: view Cloth = l.set.stage.cloths[0]
+            counts.push((c.spots.len(), c.weave.split()))
+            l.game.close()
+            std.sys.Fs.remove_tree(folders.game)?
+        }
+        assert counts == [(121 * 93, 2), (61 * 47, 4)]
     }
 }
 

@@ -118,6 +118,7 @@ priv fn Session.dress_cloth(mut s: Session, i: u64) needs { ichor.gpu.Gpu } fail
     let anew: Option<Vec<math.Vec3>> = if d.laid != laid { .Some(c.begins()) } else { .None }
     // The materials of a garment are those of its closet.
     let looks: Option<ichor.scene.Material> = if c.weave.garment == "" && (d.fabric != c.fabric || d.color != c.color) { .Some(ichor.scene.cloth_material(ichor.scene.fabric_number(c.fabric), c.color)) } else { .None }
+    let other: Option<u32> = if c.weave.garment == "" && d.fabric != c.fabric { .Some(ichor.scene.fabric_number(c.fabric)) } else { .None }
     let (fabric, color) = (c.fabric.clone(), c.color)
     let (shows, hides) = (d.away && !away, away && !d.away)
 
@@ -131,6 +132,7 @@ priv fn Session.dress_cloth(mut s: Session, i: u64) needs { ichor.gpu.Gpu } fail
         s.r.world.show_sheet(sheet, !away)
         s.plays[0].draped[i].away = away
     }
+    if other is .Some(number) { s.r.world.change_fabric(s.r.dev, sheet, number)? }
     if looks is .Some(m) {
         s.r.wear(material, m)?
         s.plays[0].draped[i].fabric = fabric

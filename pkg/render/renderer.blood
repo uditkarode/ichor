@@ -3616,6 +3616,24 @@ test "sheets move in every frame until they sleep, and stand still while no time
     }
 }
 
+test "a sheet becomes another fabric that the scene has loaded, wakes up, and refuses one that it has not" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        let scene = draped(true)
+        let silk = ichor.scene.fabric_number("silk")
+        let _ = scene.cloth_fabric(silk)
+        let world = World.load(dev, move scene, 64, "shaders")?
+        let light = world.sheets[0].kept.clone()
+        world.sheets[0].sheets[1].still = true
+        world.change_fabric(dev, 1, silk)?
+        assert world.sewn.sheets[1].triangles.all(|t| t.fabric == 1) && world.sewn.sheets[0].triangles.all(|t| t.fabric == 0)
+        assert world.sheets[0].changes is .Some(_) && light.len() == world.sheets[0].kept.len()
+        let why = try { world.change_fabric(dev, 1, ichor.scene.fabric_number("denim"))?; "" } catch { ichor.gpu.GpuError { what, .. } => what }
+        assert why.contains("denim") && why.contains("fabrics of its model")
+    }
+}
+
 test "what is put somewhere has no place in the last frame, and takes no cloth along" {
     provide { ichor.gpu.NoCard, std.sys.Host } {
         let dev = ichor.gpu.Gpu.open(Set.new(), "")?

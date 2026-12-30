@@ -121,7 +121,7 @@ export interface ModelMade {
   /** The model before it in the list that this one is, without any glow. There is no such model when that one has no glow either. */
   off?: string
   /** For a cloth: meters across and along its warp, whether it begins upright, and the lines on it that each fastening closes, eight numbers for each. */
-  cloth?: { /** Those that its pose can ask for. */ fabrics: string[]; size: [number, number]; upright: boolean; fabric: string; color: string; settled: number; hem: number; fastens: number[][]; /** For a garment: its name, and the figure that it is cut for. */ garment?: string; figure?: string }
+  cloth?: { /** Those that its pose can ask for. */ fabrics: string[]; size: [number, number]; upright: boolean; fabric: string; color: string; settled: number; hem: number; points_apart?: number; fastens: number[][]; /** For a garment: its name, and the figure that it is cut for. */ garment?: string; figure?: string }
   /** Its wheels, which turn, and more parts beside those of its file. */
   wheels?: { at: V3; radius: number; wide: number }[]
   more?: object[]

@@ -117,6 +117,9 @@ pub struct World {
     sheets_awake: Vec<bool>
     /// Those that were laid down somewhere since the last picture in which time went by.
     sheets_laid: Vec<bool>
+    /// The cloth that `sheets` was loaded from, and the number in `FABRICS` of each of its fabrics.
+    priv sewn: ichor.cloth.Cloth = ichor.cloth.Cloth {}
+    priv woven: Vec<u32> = []
     /// The movers that show each sheet.
     priv sheet_movers: Vec<(u32, u64)>
     /// The solids of the cloth that go where a mover is.
@@ -945,6 +948,12 @@ pub fn World.show_sheet(mut w: World, sheet: u32, shown: bool) {
 pub fn World.lay_sheet(mut w: World, sheet: u32, points: [math.Vec3]) needs { ichor.gpu.Gpu } {
     w.sheets[0].put(sheet, points)
     w.sheets_laid[sheet.to_u64()] = true
+}
+
+/// Makes a sheet as heavy, as stiff, as thick and as rough as another fabric of `FABRICS`, which the scene has to have loaded for it.
+pub fn World.change_fabric(mut w: World, dev: ichor.gpu.Device, sheet: u32, fabric: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    for i in 0..w.woven.len() { if w.woven[i] == fabric { return w.sheets[0].change_fabric(dev, mut w.sewn, sheet, i.to_u32())? } }
+    fail ichor.gpu.GpuError { what: "no cloth here was loaded with ${ichor.scene.FABRICS[fabric.to_u64()]}: name it in the fabrics of its model" }
 }
 
 /// A solid of the cloth that goes where a mover is, whether that was shown in the last step, and whether it was put where it is since then.
@@ -1794,6 +1803,8 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         for b in w.bodies.all { w.sheets[0].show_solid(b.solid, false) }
         for n in 0..s.cloth.sheets.len() { if s.cloth.sheets[n].wearer > 0 { w.show_sheet(n.to_u32(), false) } }
         for c in s.cabins { w.cabins.push(Cabin.load(dev, c, s.rigs[c.rig.to_u64()].skeleton, w.sheets[0])?) }
+        w.sewn = std.mem.replace(mut s.cloth, ichor.cloth.Cloth {})
+        w.woven = std.mem.replace(mut s.woven, [])
     }
     w
 }
