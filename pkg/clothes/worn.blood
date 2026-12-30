@@ -96,7 +96,7 @@ priv fn wander2(seed: u32, x: f32, y: f32) -> f32 {
 fn Relief.rubbed(r: Relief, piece: u32, p: math.Vec2) -> Rubbed {
     let out = Rubbed { crest: 0.0, layers: 0.0, step: 0.0, edge: 0.0, held: 0.0 }
     let g = r.grids[piece.to_u64()]
-    let c = p.sub(g.low).scale(1.0 / CELL)
+    let c = p.sub(g.low).scale(1.0 / SQUARE)
     let cell = std.num.min(std.f32.max(c.y, 0.0).to_u64(), g.up - 1) * g.across + std.num.min(std.f32.max(c.x, 0.0).to_u64(), g.across - 1)
     for n in g.near[cell] {
         let b = r.bands[n.band.to_u64()]
@@ -257,7 +257,7 @@ priv fn Garment.color_at(g: Garment, r: Relief, piece: u32, p: Panel, at: math.V
 /// The color of the thread that lies here, for whoever is too far away to see it as a thread.
 priv fn Relief.thread_at(r: Relief, piece: u32, p: math.Vec2) -> Option<math.Vec3> {
     let g = r.grids[piece.to_u64()]
-    let c = p.sub(g.low).scale(1.0 / CELL)
+    let c = p.sub(g.low).scale(1.0 / SQUARE)
     let cell = std.num.min(std.f32.max(c.y, 0.0).to_u64(), g.up - 1) * g.across + std.num.min(std.f32.max(c.x, 0.0).to_u64(), g.across - 1)
     for h in g.holes[cell] {
         let w = r.rows[h.row.to_u64()]

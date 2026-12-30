@@ -5,7 +5,7 @@ namespace ichor.clothes
 priv fn laid_out(g: Garment, size: f32) -> Vec<Laid> needs { std.test.Asserts } {
     let out: Vec<Laid> = []
     for i in 0..g.pieces() {
-        if i >= g.panels.len() && g.patches[i - g.panels.len()].what != "pocket" { continue }
+        if i >= g.panels.len() && !g.patches[i - g.panels.len()].is_cloth() { continue }
         let border = g.piece(i.to_u32()).border(size).0
         let .Some(net) = net_of(border) else { std.test.fail_msg("piece $i has no triangles"); return out }
         net.fill(border, size)

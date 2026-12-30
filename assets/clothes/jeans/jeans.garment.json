@@ -11,23 +11,25 @@
   "uneven": 0.6
  },
  "made_for": {
-  "height": 1.796,
+  "height": 1.795,
+  "waist_height": 1.1,
+  "hip_height": 0.919,
+  "inseam": 0.827,
+  "knee_height": 0.499,
+  "calf_height": 0.367,
+  "ankle_height": 0.094,
   "waist": 0.905,
-  "hips": 0.915,
-  "thigh": 0.51,
+  "hips": 0.934,
+  "thigh": 0.515,
   "knee": 0.378,
   "calf": 0.356,
-  "ankle": 0.246,
-  "inseam": 0.82,
-  "hip_height": 0.89,
-  "knee_height": 0.51,
-  "ankle_height": 0.07
+  "ankle": 0.216
  },
  "ease": {
   "waist": 0.0,
-  "hips": 0.075,
+  "hips": 0.023,
   "thigh": 0.093,
-  "knee": 0.08
+  "knee": 0.123
  },
  "pattern": {
   "units_in_meter": 100,

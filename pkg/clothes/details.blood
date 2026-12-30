@@ -2,9 +2,6 @@
 /// that stand up and pucker, threads that dip into the cloth at each stitch, loops, labels, buttons and rivets.
 namespace ichor.clothes
 
-/// The piece that a triangle of a simulated sheet is a part of, and where its corners lie on it, in meters.
-@derive(Copy) pub struct Laid { pub piece: u32, pub at: [math.Vec2; 3] }
-
 /// What a part of the drawn mesh is made of.
 pub enum Stuff {
     Cloth { fabric: str, dye: math.Vec3 }
@@ -296,7 +293,7 @@ priv fn Spread.offer(mut s: Spread, p: math.Vec2, reach: f32) {
 /// How large triangles are around a place: small in and beside bands, and larger with the distance to them.
 priv fn Maker.size_at(m: Maker, piece: u32, p: math.Vec2, grow: f32) -> f32 {
     let g = m.relief.grids[piece.to_u64()]
-    let c = p.sub(g.low).scale(1.0 / CELL)
+    let c = p.sub(g.low).scale(1.0 / SQUARE)
     let cell = std.num.min(std.f32.max(c.y, 0.0).to_u64(), g.up - 1) * g.across + std.num.min(std.f32.max(c.x, 0.0).to_u64(), g.across - 1)
     let size = m.level.plain * grow
     for n in g.near[cell] {

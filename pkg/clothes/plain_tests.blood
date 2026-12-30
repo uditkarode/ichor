@@ -2,10 +2,10 @@
 namespace ichor.clothes
 
 /// One round part between two places, with how wide it is at both, from side to side and as a share of that from front to back.
-@derive(Copy) priv struct Part { a: math.Vec3, b: math.Vec3, ra: f32, rb: f32, deep: f32 }
+@derive(Copy) priv struct Rounded { a: math.Vec3, b: math.Vec3, ra: f32, rb: f32, deep: f32 }
 
 /// About how far a place is from a part.
-priv fn Part.far(p: Part, q: math.Vec3) -> f32 {
+priv fn Rounded.far(p: Rounded, q: math.Vec3) -> f32 {
     let (way, own) = (p.b.sub(p.a), q.sub(p.a))
     let t = std.f32.clamp(own.dot(way) / way.dot(way), 0.0, 1.0)
     let r = p.ra + (p.rb - p.ra) * t
@@ -16,12 +16,12 @@ priv fn Part.far(p: Part, q: math.Vec3) -> f32 {
 /// Someone who is `tall` meters and `wide` times as wide as usual, standing with the arms a little out.
 fn plain_body(tall: f32, wide: f32) -> Body {
     let at: fn(f32, f32, f32, f32) -> math.Vec3 = { tall, x, y, z => math.Vec3.new(x, y, z).scale(tall) }
-    let parts: Vec<Part> = [
-        Part { a: at(tall, 0.0, 0.53, 0.0), b: at(tall, 0.0, 0.61, 0.0), ra: 0.088 * wide, rb: 0.078 * wide, deep: 0.72 }
-        Part { a: at(tall, 0.0, 0.61, 0.0), b: at(tall, 0.0, 0.73, 0.0), ra: 0.078 * wide, rb: 0.09 * wide, deep: 0.7 }
-        Part { a: at(tall, 0.0, 0.73, 0.0), b: at(tall, 0.0, 0.79, 0.0), ra: 0.09 * wide, rb: 0.055 * wide, deep: 0.62 }
-        Part { a: at(tall, 0.0, 0.80, 0.0), b: at(tall, 0.0, 0.88, 0.005), ra: 0.032 * wide, rb: 0.03 * wide, deep: 1.0 }
-        Part { a: at(tall, 0.0, 0.91, 0.005), b: at(tall, 0.0, 0.95, 0.005), ra: 0.043, rb: 0.045, deep: 1.2 }
+    let parts: Vec<Rounded> = [
+        Rounded { a: at(tall, 0.0, 0.53, 0.0), b: at(tall, 0.0, 0.61, 0.0), ra: 0.088 * wide, rb: 0.078 * wide, deep: 0.72 }
+        Rounded { a: at(tall, 0.0, 0.61, 0.0), b: at(tall, 0.0, 0.73, 0.0), ra: 0.078 * wide, rb: 0.09 * wide, deep: 0.7 }
+        Rounded { a: at(tall, 0.0, 0.73, 0.0), b: at(tall, 0.0, 0.79, 0.0), ra: 0.09 * wide, rb: 0.055 * wide, deep: 0.62 }
+        Rounded { a: at(tall, 0.0, 0.80, 0.0), b: at(tall, 0.0, 0.88, 0.005), ra: 0.032 * wide, rb: 0.03 * wide, deep: 1.0 }
+        Rounded { a: at(tall, 0.0, 0.91, 0.005), b: at(tall, 0.0, 0.95, 0.005), ra: 0.043, rb: 0.045, deep: 1.2 }
     ]
     let j = Joints { pelvis: at(tall, 0.0, 0.53, 0.0), neck: at(tall, 0.0, 0.83, 0.0), head: at(tall, 0.0, 0.89, 0.0), arms: [[math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO], [math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO]], legs: [[math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO], [math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO]] }
     for side in 0..2u64 {
@@ -29,13 +29,13 @@ fn plain_body(tall: f32, wide: f32) -> Body {
         j.arms[side] = [at(tall, s * 0.1, 0.785, 0.0), at(tall, s * 0.205, 0.665, 0.0), at(tall, s * 0.3, 0.555, 0.01)]
         j.legs[side] = [at(tall, s * 0.05, 0.525, 0.0), at(tall, s * 0.066, 0.285, 0.0), at(tall, s * 0.08, 0.05, -0.005)]
         let (a, l) = (j.arms[side], j.legs[side])
-        parts.push(Part { a: at(tall, s * 0.075, 0.785, 0.0), b: a[0], ra: 0.034 * wide, rb: 0.032 * wide, deep: 1.0 })
-        parts.push(Part { a: a[0], b: a[1], ra: 0.031 * wide, rb: 0.022 * wide, deep: 1.0 })
-        parts.push(Part { a: a[1], b: a[2], ra: 0.021 * wide, rb: 0.0115 * wide, deep: 1.0 })
-        parts.push(Part { a: a[2], b: a[2].add(at(tall, s * 0.03, -0.045, 0.0)), ra: 0.0115, rb: 0.014, deep: 1.3 })
-        parts.push(Part { a: l[0], b: l[1], ra: 0.05 * wide, rb: 0.032 * wide, deep: 1.05 })
-        parts.push(Part { a: l[1], b: l[2], ra: 0.033 * wide, rb: 0.02 * wide, deep: 1.05 })
-        parts.push(Part { a: l[2].add(at(tall, 0.0, -0.025, 0.0)), b: l[2].add(at(tall, s * 0.008, -0.027, 0.1)), ra: 0.021, rb: 0.018, deep: 1.0 })
+        parts.push(Rounded { a: at(tall, s * 0.075, 0.785, 0.0), b: a[0], ra: 0.034 * wide, rb: 0.032 * wide, deep: 1.0 })
+        parts.push(Rounded { a: a[0], b: a[1], ra: 0.031 * wide, rb: 0.022 * wide, deep: 1.0 })
+        parts.push(Rounded { a: a[1], b: a[2], ra: 0.021 * wide, rb: 0.0115 * wide, deep: 1.0 })
+        parts.push(Rounded { a: a[2], b: a[2].add(at(tall, s * 0.03, -0.045, 0.0)), ra: 0.0115, rb: 0.014, deep: 1.3 })
+        parts.push(Rounded { a: l[0], b: l[1], ra: 0.05 * wide, rb: 0.032 * wide, deep: 1.05 })
+        parts.push(Rounded { a: l[1], b: l[2], ra: 0.033 * wide, rb: 0.02 * wide, deep: 1.05 })
+        parts.push(Rounded { a: l[2].add(at(tall, 0.0, -0.025, 0.0)), b: l[2].add(at(tall, s * 0.008, -0.027, 0.1)), ra: 0.021, rb: 0.018, deep: 1.0 })
     }
     for i in 0..parts.len() { parts[i].ra *= tall; parts[i].rb *= tall }
 

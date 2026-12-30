@@ -140,9 +140,9 @@ struct Dent { piece: u32, at: math.Vec2, radius: f32, deep: f32 }
 /// Cells over a piece with what is near to them.
 struct Grid { low: math.Vec2, across: u64, up: u64, near: Vec<Vec<Near>>, holes: Vec<Vec<Hole>> }
 
-const CELL: f32 = 0.008
+const SQUARE: f32 = 0.008
 /// How far from a seam the cloth still puckers.
-priv const REACH: f32 = 0.026
+priv const BESIDE: f32 = 0.026
 
 /// Where the edges of a piece run.
 struct Shape { border: Vec<math.Vec2>, edges: Vec<Course> }
@@ -452,21 +452,21 @@ priv fn Course.away_from(l: Course, other: Course, least: f32) -> Course {
 priv fn Relief.grid(r: Relief, g: Garment, piece: u32) -> Grid {
     let (low, high) = (math.Vec2.splat(std.f32.MAX), math.Vec2.splat(-std.f32.MAX))
     for p in r.shapes[piece.to_u64()].border { low = low.min(p); high = high.max(p) }
-    low = low.sub(math.Vec2.splat(CELL))
-    let size = high.sub(low).scale(1.0 / CELL)
+    low = low.sub(math.Vec2.splat(SQUARE))
+    let size = high.sub(low).scale(1.0 / SQUARE)
     let out = Grid { low, across: size.x.to_u64() + 2, up: size.y.to_u64() + 2, near: [], holes: [] }
     for _ in 0..out.across * out.up { out.near.push([]); out.holes.push([]) }
     for b in 0..r.bands.len() {
         let band = r.bands[b]
         if band.piece != piece || (band.finish.rise == 0.0 && band.finish.waves == 0.0 && band.finish.sewing.rows == 0) { continue }
-        let reach = band.finish.wide + REACH
+        let reach = band.finish.wide + BESIDE
         for i in 0..band.line.points.len() - 1 {
             let (a, c) = (band.line.points[i], band.line.points[i + 1])
-            let (from_, to) = (a.min(c).sub(math.Vec2.splat(reach)).sub(low).scale(1.0 / CELL), a.max(c).add(math.Vec2.splat(reach)).sub(low).scale(1.0 / CELL))
+            let (from_, to) = (a.min(c).sub(math.Vec2.splat(reach)).sub(low).scale(1.0 / SQUARE), a.max(c).add(math.Vec2.splat(reach)).sub(low).scale(1.0 / SQUARE))
             for y in std.f32.max(from_.y, 0.0).to_u64()..std.num.min(std.f32.max(to.y, 0.0).to_u64() + 1, out.up) {
                 for x in std.f32.max(from_.x, 0.0).to_u64()..std.num.min(std.f32.max(to.x, 0.0).to_u64() + 1, out.across) {
-                    let middle = low.add(math.Vec2.new(x.to_f32() + 0.5, y.to_f32() + 0.5).scale(CELL))
-                    if nearest_on(a, c, middle).1 > reach + CELL * 0.71 { continue }
+                    let middle = low.add(math.Vec2.new(x.to_f32() + 0.5, y.to_f32() + 0.5).scale(SQUARE))
+                    if nearest_on(a, c, middle).1 > reach + SQUARE * 0.71 { continue }
                     let cell = y * out.across + x
                     let n = out.near[cell].len()
                     if n > 0 && out.near[cell][n - 1].band == b.to_u32() { out.near[cell][n - 1].last = i.to_u32() } else { out.near[cell].push(Near { band: b.to_u32(), first: i.to_u32(), last: i.to_u32() }) }
@@ -478,10 +478,10 @@ priv fn Relief.grid(r: Relief, g: Garment, piece: u32) -> Grid {
         if r.rows[w].piece != piece { continue }
         for h in 0..r.rows[w].at.len() {
             let p = r.rows[w].at[h]
-            let c = p.sub(low).scale(1.0 / CELL)
+            let c = p.sub(low).scale(1.0 / SQUARE)
             // A hole reaches less far than a cell, so it is in the cells next to its own at most.
             for y in std.num.max(c.y.to_u64(), 1) - 1..std.num.min(c.y.to_u64() + 2, out.up) { for x in std.num.max(c.x.to_u64(), 1) - 1..std.num.min(c.x.to_u64() + 2, out.across) {
-                if low.add(math.Vec2.new(x.to_f32() + 0.5, y.to_f32() + 0.5).scale(CELL)).sub(p).abs().sub(math.Vec2.splat(CELL * 0.5)).max(math.Vec2.ZERO).length() < 0.003 { out.holes[y * out.across + x].push(Hole { row: w.to_u32(), hole: h.to_u32() }) }
+                if low.add(math.Vec2.new(x.to_f32() + 0.5, y.to_f32() + 0.5).scale(SQUARE)).sub(p).abs().sub(math.Vec2.splat(SQUARE * 0.5)).max(math.Vec2.ZERO).length() < 0.003 { out.holes[y * out.across + x].push(Hole { row: w.to_u32(), hole: h.to_u32() }) }
             } }
         }
     }
@@ -497,7 +497,7 @@ fn Height.sum(h: Height) -> f32 { h.layers + h.waves + h.dents }
 fn Relief.height(r: Relief, piece: u32, p: math.Vec2) -> Height {
     let h = Height { layers: 0.0, waves: 0.0, dents: 0.0 }
     let g = r.grids[piece.to_u64()]
-    let c = p.sub(g.low).scale(1.0 / CELL)
+    let c = p.sub(g.low).scale(1.0 / SQUARE)
     let cell = std.num.min(std.f32.max(c.y, 0.0).to_u64(), g.up - 1) * g.across + std.num.min(std.f32.max(c.x, 0.0).to_u64(), g.across - 1)
     for n in g.near[cell] {
         let b = r.bands[n.band.to_u64()]
@@ -547,7 +547,7 @@ fn Band.pucker(b: Band, s: f32, d: f32) -> f32 {
         let off = (d - f.sewing.inset - f.sewing.gap * k.to_f32()) / 0.0016
         here *= 1.0 - 0.45 * std.f32.exp(-off * off)
     }
-    f.waves * here * smooth_step(REACH + f.wide, REACH + f.wide - 0.006, d.abs()) * wave * 0.5
+    f.waves * here * smooth_step(BESIDE + f.wide, BESIDE + f.wide - 0.006, d.abs()) * wave * 0.5
 }
 
 /// How far out a patch lies on the panels: over the highest layer near it, with a gap in the middle of a loop.

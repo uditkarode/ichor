@@ -3,7 +3,9 @@ namespace ichor.clothes
 
 test "the jeans are whole and have what jeans have" {
     provide { std.sys.Host } {
-        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let read = check_garment(std.sys.Fs.read_text("assets/clothes/jeans/jeans.garment.json")?)
+        for f in read.faults { std.test.fail_msg("$f") }
+        let g = read.garment
         for name in ["front_left", "front_right", "facing_left", "facing_right", "back_left", "back_right", "yoke_left", "yoke_right", "waistband", "back_pocket_left", "back_pocket_right", "coin_pocket", "loop_1", "loop_5", "fly_facing", "patch"] { if g.find(name) is .None { std.test.fail_msg("no $name") } }
         // What is sewn together is as long on both sides.
         for i in 0..g.seams.len() {
