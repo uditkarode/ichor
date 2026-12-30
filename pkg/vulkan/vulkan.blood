@@ -464,10 +464,10 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let s: State = load(dev.raw)
         let o: Order = load(cmd.raw)
         if o.mesh_room != 0 { o = s.ordered(cmd.raw) }
+        s.mark(o.commands, label, timer)
+        if !shares_time(o) { s.write_time(mut o, cmd.raw, timer, false) }
         o.timer = timer
         store(cmd.raw, o)
-        s.mark(o.commands, label, timer)
-        s.stamp(cmd.raw, timer, false)
         ichor.gpu.Pass { raw: cmd.raw }
     }
 
@@ -561,8 +561,9 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let s: State = load(dev.raw)
         let o: Order = load(pass.raw)
         o.dispatches.separate()
+        let timer = o.timer
+        s.write_time(mut o, pass.raw, timer, true)
         store(pass.raw, o)
-        s.stamp(pass.raw, o.timer, true)
     }
 
     fn commit(cmd: ichor.gpu.Cmd) {

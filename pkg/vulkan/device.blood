@@ -99,8 +99,8 @@ priv const CACHED: u32 = 8
     /// itself only invalidates the pipeline and its push constants.
     frame: u64 = 0, frame_at: u64 = 0, pipeline: u64 = 0
     push: PushData = PushData { a: 0, b: 0, c: 0, d: 0, width: 0, height: 0 }
-    /// How many timers this order sets, from the first one on.
-    timed: u64 = 0
+    /// Completed step timers and the first unused query.
+    timed: u64 = 0, next_query: u64 = 2
     /// When it ran, in seconds.
     began: f64 = 0.0
     ended: f64 = 0.0
@@ -380,7 +380,7 @@ priv fn new_orders(mut d: Desk, get: u64, device: u64, family: u32, life: Lifeti
     let new_queries = proc(get, device, c"vkCreateQueryPool")?
     let all = d.room(PARTS * 8, 8)
     let made = false
-    let orders = Sys.allocate(ORDERS + 1, std.mem.size_of<Order>())
+    let orders = Sys.allocate(ORDERS + 1, order_bytes())
     defer { if !made { Sys.free(orders) } }
     for i in 0..ORDERS + 1 {
         // The last order only uploads and builds. It has no
@@ -398,22 +398,69 @@ priv fn new_orders(mut d: Desk, get: u64, device: u64, family: u32, life: Lifeti
             queries = load(out)
             life.keep_handle(drop_queries, queries)
         }
-        store(orders + i * std.mem.size_of<Order>(), Order { state: 0, commands: parts[0], parts, fence, queries })
+        store(orders + i * order_bytes(), Order { state: 0, commands: parts[0], parts, fence, queries })
     }
     made = true
     orders
 }
 
-/// The whole order uses the first two slots, followed by two per
-/// timer. This keeps the results in one range even for untimed work.
+/// Queries 0 and 1 time the whole order. Step timers follow in
+/// recording order, each ending one query after its start.
 priv const QUERIES: u32 = 2 + ichor.gpu.TIMER_SLOTS.to_u32()
 
-priv fn query_count(timers: u64) -> u64 { 2 + timers * 2 }
+/// Keep the mapping next to each order, out of the state copied at
+/// every dispatch. A timer can be skipped or recorded out of order.
+@repr(C) @derive(Copy) priv struct Reading { timer: u16, end: u16 }
 
-test "query pairs for the order and its steps fit in the pool" {
-    assert query_count(0) == 2
-    assert query_count(1) == 4
-    assert query_count(ichor.gpu.TIMER_SLOTS / 2) == QUERIES.to_u64()
+priv fn reading_at(order: u64, i: u64) -> u64 {
+    order + std.mem.size_of<Order>() + i * std.mem.size_of<Reading>()
+}
+
+priv fn order_bytes() -> u64 { reading_at(0, ichor.gpu.TIMER_SLOTS / 2) }
+
+/// With no intervening work a pass begins at the preceding pass's
+/// end timestamp. Copies, builds and external passes clear dispatches.
+fn shares_time(o: Order) -> bool {
+    o.timer < ichor.gpu.TIMER_SLOTS / 2 && o.dispatches.any()
+}
+
+priv fn Order.take_query(mut o: Order, timer: u64, ends: bool) -> u64 {
+    if timer >= ichor.gpu.TIMER_SLOTS / 2 || o.timed >= ichor.gpu.TIMER_SLOTS / 2 { return 0 }
+    let slot = o.next_query
+    o.next_query += 1
+    if ends { o.timed += 1 }
+    slot
+}
+
+test "consecutive compute passes use one timestamp at each boundary" {
+    let o = Order { state: 0, commands: 0, fence: 0, queries: 0 }
+    assert !shares_time(o)
+    for i in 0..120u64 {
+        if !shares_time(o) { assert o.take_query(i, false) == 2 }
+        o.timer = i
+        let _ = o.dispatches.next(false)
+        o.dispatches.separate()
+        assert o.take_query(i, true) == i + 3
+    }
+    assert o.next_query == 123 && o.timed == 120
+    o.timer = ichor.gpu.TIMER_SLOTS
+    assert o.take_query(o.timer, true) == 0 && !shares_time(o)
+    o.timer = 127
+    o.dispatches = Dispatches {}
+    assert !shares_time(o) && o.take_query(127, false) == 123
+    assert o.take_query(127, true) == 124
+    assert o.take_query(123, false) == 125 && o.take_query(123, true) == 126
+}
+
+test "separate timers fit even when none share a timestamp" {
+    let o = Order { state: 0, commands: 0, fence: 0, queries: 0 }
+    for i in 0..ichor.gpu.TIMER_SLOTS / 2 {
+        assert o.take_query(i, false) == 2 + i * 2
+        assert o.take_query(i, true) == 3 + i * 2
+    }
+    assert o.take_query(0, false) == 0
+    assert o.next_query == QUERIES.to_u64()
+    assert order_bytes() % std.mem.align_of<Order>() == 0
 }
 
 /// Lets all work before it end before any work after it begins.
@@ -457,20 +504,24 @@ fn State.start(s: State, mut d: Desk, at: u64) needs { Call, std.Unsafe } {
     }
     o.taken = 1
     o.timed = 0
+    o.next_query = 2
     o.trouble = 0
     o.frame = 0
     store(at, o)
 }
 
-/// Writes the time at which a step begins or ends.
+fn State.write_time(s: State, mut o: Order, order: u64, timer: u64, ends: bool) needs { Call, std.Unsafe } {
+    let query = o.take_query(timer, ends)
+    if query == 0 { return }
+    if ends { store(reading_at(order, o.timed - 1), Reading { timer: timer.to_u16(), end: query.to_u16() }) }
+    let _ = Call.c4(s.calls.stamp, o.commands, STAGE_BOTTOM, o.queries, query)
+}
+
 fn State.stamp(s: State, order: u64, timer: u64, ends: bool) needs { Call, std.Unsafe } {
     if timer >= ichor.gpu.TIMER_SLOTS / 2 { return }
     let o: Order = load(order)
-    if timer >= o.timed {
-        o.timed = timer + 1
-        store(order, o)
-    }
-    let _ = Call.c4(s.calls.stamp, o.commands, STAGE_BOTTOM, o.queries, query_count(timer) + (if ends { 1u64 } else { 0 }))
+    s.write_time(mut o, order, timer, ends)
+    store(order, o)
 }
 
 fn State.send(s: State, mut d: Desk, at: u64) needs { Call, std.Unsafe } {
@@ -503,27 +554,30 @@ fn State.finish(s: State, mut d: Desk, at: u64) needs { Sys, Call, std.Unsafe } 
     o.sent = 0
     o.trouble = Call.c5(s.calls.wait_fences, s.device, 1, d.put(o.fence), 1, FOREVER)
     if o.trouble == 0 && o.queries != 0 {
-        let count = query_count(o.timed)
+        let count = o.next_query
         o.reset = count.to_u32()
-        // A time and an availability word per query. A skipped timer
-        // keeps its zero even if later ones were used.
-        let times = d.blank(0, count * 16, 0)
-        let _ = Call.c8(s.calls.query_results, s.device, o.queries, 0, count, count * 16, times, 16, 5)
-        o.began = s.seconds(times, 0)
-        o.ended = s.seconds(times, 1)
-        if o.timed != 0 {
-            for i in 0..o.timed {
-                let start = query_count(i)
-                store(s.timers + i * 8, (s.seconds(times, start + 1) - s.seconds(times, start)) * 1000.0)
+        // Every query in the range was written and the fence has
+        // completed, so there are no availability words or gaps.
+        let times = d.room(count * 8, 8)
+        o.trouble = Call.c8(s.calls.query_results, s.device, o.queries, 0, count, count * 8, times, 8, 3)
+        if o.trouble == 0 {
+            o.began = s.seconds(times, 0)
+            o.ended = s.seconds(times, 1)
+            if o.timed != 0 {
+                let _ = Sys.fill(s.timers, 0, ichor.gpu.TIMER_SLOTS / 2 * 8)
+                for i in 0..o.timed {
+                    let reading: Reading = load(reading_at(at, i))
+                    let end = reading.end.to_u64()
+                    store(s.timers + reading.timer.to_u64() * 8, (s.seconds(times, end) - s.seconds(times, end - 1)) * 1000.0)
+                }
             }
-            let _ = Sys.fill(s.timers + o.timed * 8, 0, (ichor.gpu.TIMER_SLOTS / 2 - o.timed) * 8)
         }
     }
     store(at, o)
 }
 
 /// When a query was reached.
-fn State.seconds(s: State, times: u64, query: u64) -> f64 needs { std.Unsafe } { load<u64>(times + query * 16).to_f64() * s.nanoseconds / 1000000000.0 }
+fn State.seconds(s: State, times: u64, query: u64) -> f64 needs { std.Unsafe } { load<u64>(times + query * 8).to_f64() * s.nanoseconds / 1000000000.0 }
 
-fn State.order(s: State, i: u64) -> u64 { s.orders + i * std.mem.size_of<Order>() }
+fn State.order(s: State, i: u64) -> u64 { s.orders + i * order_bytes() }
 fn State.uploader(s: State) -> u64 { s.order(ORDERS) }
