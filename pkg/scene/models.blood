@@ -176,6 +176,7 @@ priv fn Scene.add_parts(mut s: Scene, mut lists: Vec<Faces>, mut letters: Option
             s.add_parts(mut lists, mut letters, own, place, if p.wheel is .Some(_) { p.wheel } else { wheel })?
             continue
         }
+        if p.shape.wrong() is .Some(why) { fail BadFile { path: "", why } }
         let coating = s.add_finish(p.finish, false)?
         let f = faces_of(mut lists, coating, if p.wheel is .Some(_) { p.wheel } else { wheel })
         let grain = if coating.grained { p.grain } else { math.Vec3.Y }
@@ -194,7 +195,11 @@ priv fn Scene.add_parts(mut s: Scene, mut lists: Vec<Faces>, mut letters: Option
             }
             .Text(text, height) => {
                 if letters is .None { letters = .Some(Letters.read(FONT)?) }
-                if letters is .Some(l) { lists[f].add_text(l, text, height, std.f32.clamp(height * 0.06, 0.0005, 0.01), place) }
+                if letters is .Some(l) {
+                    let lacks = l.lacks(text)
+                    if lacks.len() > 0 { fail BadFile { path: "", why: "a `text` of it is \"$text\", and its letters have no ${quoted(lacks)}" } }
+                    lists[f].add_text(l, text, height, std.f32.clamp(height * 0.06, 0.0005, 0.01), place)
+                }
             }
             .Group(_) => {}
         }
