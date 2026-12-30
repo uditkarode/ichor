@@ -78,6 +78,11 @@ class Pictures(Case):
         self.assertEqual(int(l.where(part=None, **{"is": "skin"}).sum()), 7)
         self.assertEqual(int(l.where(part=("lips", None), **{"is": "skin"}).sum()), 8)
 
+    def test_words_for_parts(self):
+        for x, *words in (({"is": "thing", "part": "handel"}, "'handel'", "handle"), ({"is": "cloth", "garment": "vest", "fabric": "wool", "part": "wax"}, "'wax'", "waxed"), ({"is": "thing", "part": "whorl"}, "'whorl'", "phone"), ({"is": "eyes", "part": "lips"}, "The parts of eyes are nothing"), ({"is": "skin", "part": None}, "None", "lips")):
+            with self.subTest(x), self.refused("m_body.json: `part` of #ff0000", *words):
+                Labels(self.picture({**KINDS, "#ff0000": x}, {(0, 0): (255, 0, 0, 255)}))
+
     def test_share_keeps_the_area(self):
         l = Labels(self.picture())
         self.assertAlmostEqual(float(l.share(8, **{"is": "skin"}).mean()), 0.5, places=5)

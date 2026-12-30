@@ -1,7 +1,7 @@
 import { character } from "ichor"
 
 export default character({
-  figure: "Female_Adult_13",
+  figure: "Female_Adult_15",
   label: "Mira",
   sight: false,
   state: { along: false, whistled: -60 },
