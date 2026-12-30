@@ -3,7 +3,9 @@
  * side, at fixed places of the level or where a cutscene has it. All of it is worked out here, with and without a picture, so that a
  * test finds what is wrong with it. pkg/game/film.blood takes it over.
  */
+import { bodyOf } from "./animals.js"
 import type { PlayerDef } from "./defs.js"
+import { ANYBODY } from "./figures.js"
 import { host } from "./host.js"
 import type { V3 } from "./host.js"
 import { Refusal, unknown } from "./refusal.js"
@@ -62,10 +64,9 @@ const VIEWS: Record<ViewName, ViewState> = {
   side: { name: "side", far: 11, turn: 0, down: 6, fov: 35 },
   fixed: { name: "fixed", far: 0, turn: 0, down: 0, fov: 50 },
 }
-/** Meters above the feet that a camera looks at which looks on from outside. */
-const LOOKS_AT = 0.9
+/** Meters above the feet that a camera looks at which looks on from the side. From elsewhere it looks at the middle of the player. */
 const LOOKS_AT_SIDE = 1.7
-/** Meters above the feet that the world is cut off at when something is before the camera, and those of walls toward the camera. */
+/** Meters above the feet that the world is cut off at when something is before the camera, and those of walls toward the camera for `ANYBODY`. */
 const CUT = 2.35
 const CUT_LEAST = 0.95
 /** How steeply walls get lower towards the camera, and how far from the player's middle they are down to the least. */
@@ -144,7 +145,7 @@ function posed(w: World): Pose {
     if (def) return framed(w, def).pose
   }
   const [yaw, pitch] = [c.turned * RADIANS, -v.down * RADIANS]
-  const at = add(c.at, [0, isBodiless(w) ? 0 : v.name === "side" ? LOOKS_AT_SIDE : LOOKS_AT, 0])
+  const at = add(c.at, [0, isBodiless(w) ? 0 : v.name === "side" ? LOOKS_AT_SIDE : w.built(w.s.player).height / 2, 0])
   return { eye: sub(at, scale(ahead(yaw, pitch), v.far * c.wheel)), yaw, pitch, fov: (v.fov ?? 40) * RADIANS }
 }
 
@@ -161,7 +162,7 @@ export interface CameraDef {
   fov?: number
   follow?: boolean
 }
-/** Meters that the picture is high at a person, how far below the eyes its middle is, and the lens that shows them so. */
+/** Meters that the picture is high at `ANYBODY`, how far below the eyes its middle is, and the lens that shows them so. */
 const SIZES = { face: [0.52, 0.04, 26], chest: [0.95, 0.2, 30], body: [2.35, 0.72, 38], wide: [5.2, 0.5, 48] } as const
 const SIDES: Record<string, number> = { front: 0, front_right: 40, right: 90, behind: 180, left: -90, front_left: -40 }
 /** The part of the picture that the bars of a cutscene leave, from top to bottom. */
@@ -169,13 +170,16 @@ const BETWEEN = 16 / 9 / 2.39
 /** Meters around a lens that have to be free. */
 export const LENS = 0.13
 
-/** Someone or something that a camera looks at: its middle, how large it is, and where its front looks. */
-function subject(w: World, what: any): { at: V3; name: string | null; front: number; person: boolean; tall: number } {
+/** Someone or something that a camera looks at: its middle or the eyes, how large it is, and where its front looks. `body` is for a person or an animal: how tall and how large they are beside `ANYBODY`. */
+function subject(w: World, what: any): { at: V3; name: string | null; front: number; body: { tall: number; large: number } | null; tall: number } {
   const x = w.meant(what)
-  if (!x) { const at = w.point(what); return { at: add(at, [0, Array.isArray(what) ? 0 : 1.1, 0]), name: null, front: 0, person: false, tall: 2.2 } }
-  if (!("home" in x)) return { at: w.eyes(x), name: x.name, front: x.heading, person: true, tall: 1.8 }
+  if (!x) { const at = w.point(what); return { at: add(at, [0, Array.isArray(what) ? 0 : 1.1, 0]), name: null, front: 0, body: null, tall: 2.2 } }
+  if (!("home" in x)) {
+    const { height } = w.built(x)
+    return { at: w.eyes(x), name: x.name, front: x.heading, body: { tall: height / ANYBODY.height, large: Math.max(height, bodyOf(w, x)?.long ?? 0) / ANYBODY.height }, tall: height }
+  }
   const [wide, tall, deep] = w.map.sizeOf(x.model)
-  return { at: add(x.at, turned(x.turn, [0, tall / 2, 0])), name: x.name, front: headingOf(x.turn), person: false, tall: Math.max(tall, Math.max(wide, deep) * 0.6) }
+  return { at: add(x.at, turned(x.turn, [0, tall / 2, 0])), name: x.name, front: headingOf(x.turn), body: null, tall: Math.max(tall, Math.max(wide, deep) * 0.6) }
 }
 export interface Framed { pose: Pose; at: V3; name: string | null; /** The part of the way from what it looks at to where it would be that is free. */ free: number; far: number }
 
@@ -185,14 +189,14 @@ const standsAt = (c: CameraDef): boolean => Array.isArray(c.from) || (typeof c.f
 /** Where a camera is that is told by what it looks at. `turn` is the front of that as it was when the shot began. */
 export function framed(w: World, c: CameraDef, turn?: number): Framed {
   const s = subject(w, c.look)
-  const size = SIZES[c.size ?? (s.person ? "chest" : "wide")]
+  const size = SIZES[c.size ?? (s.body ? "chest" : "wide")]
   const placed = standsAt(c)
   const lens = (c.fov ?? (placed && !c.size ? 42 : size[2])) * RADIANS
-  const high = s.person ? size[0] : c.size === "face" ? s.tall * 1.3 : c.size === "chest" ? s.tall * 2 : c.size === "body" ? s.tall * 3 : Math.max(s.tall * 5, 2.4)
-  const at = s.person ? add(s.at, [0, -size[1], 0]) : s.at
+  const high = s.body ? size[0] * s.body.large : c.size === "face" ? s.tall * 1.3 : c.size === "chest" ? s.tall * 2 : c.size === "body" ? s.tall * 3 : Math.max(s.tall * 5, 2.4)
+  const at = s.body ? add(s.at, [0, -size[1] * s.body.tall, 0]) : s.at
   const past = s.name ? w.numberOf(s.name) : -1
   const shown = w.s.cutscene && w.files.cutscenes.get(w.s.cutscene.name)?.bars !== false ? BETWEEN : 1
-  const lensed = (pose: Pose, soft: boolean): Pose => ({ ...pose, sharp: Math.max(distance(pose.eye, s.at) - (s.person ? 0.08 : 0), 0.2), soft })
+  const lensed = (pose: Pose, soft: boolean): Pose => ({ ...pose, sharp: Math.max(distance(pose.eye, s.at) - (s.body ? 0.08 : 0), 0.2), soft })
   const free = (from: V3, to: V3): number => { const hit = host.ray(from, to, past); return hit ? Math.max(hit.share - (LENS + 0.05) / Math.max(distance(from, to), 0.1), 0) : 1 }
   if (c.over !== undefined) {
     const o = subject(w, c.over)
@@ -212,9 +216,9 @@ export function framed(w: World, c: CameraDef, turn?: number): Framed {
   }
   const angle = typeof c.from === "string" ? SIDES[c.from]! : (c.from as number | undefined) ?? 30
   const far = high / 2 / shown / Math.tan(lens / 2)
-  const goal = add(add(at, scale(ahead((turn ?? s.front) + angle * RADIANS), far)), [0, c.up ?? (s.person ? size[1] * 0.6 : far * 0.25), 0])
+  const goal = add(add(at, scale(ahead((turn ?? s.front) + angle * RADIANS), far)), [0, c.up ?? (s.body ? size[1] * s.body.tall * 0.6 : far * 0.25), 0])
   const share = free(at, goal)
-  return { pose: lensed(toward(add(at, scale(sub(goal, at), share)), at, lens), c.size === "face" || (s.person && c.size !== "wide" && c.size !== "body")), at, name: s.name, free: share, far }
+  return { pose: lensed(toward(add(at, scale(sub(goal, at), share)), at, lens), c.size === "face" || (s.body !== null && c.size !== "wide" && c.size !== "body")), at, name: s.name, free: share, far }
 }
 /** Whether a camera that goes along with someone or something was put somewhere with it. */
 export const wasPut = (w: World, c: CameraDef): boolean => !standsAt(c) && [c.look, c.over].some(what => { const x = what === undefined ? null : w.meant(what); return x !== null && w.was_put.has(x.name) })
@@ -253,7 +257,8 @@ export function pointed(w: World, x: number, y: number): { at: V3 | null; over: 
   let over = hit && hit.thing >= 0 ? w.slots[hit.thing]!.name : null
   // What is thin or carried is no body that a ray meets, and neither are people.
   for (const p of w.s.people) {
-    const d = meets(from, way, add(p.at, [0, p.posture === "lies" ? 0.2 : 0.9, 0]), 0.32, p.posture === "lies" ? 0.25 : 0.95)
+    const middle = w.topOf(p) / 2, animal = bodyOf(w, p)
+    const d = meets(from, way, add(p.at, [0, middle, 0]), animal ? Math.max(animal.long, animal.wide) / 2 : 0.32, middle + 0.05)
     if (d < far) { far = d; over = p.name }
   }
   for (const t of w.s.things) {
@@ -304,7 +309,7 @@ function section(w: World): Cut | null {
   // Walls toward the camera are cut lower, down to where someone behind them can still be seen.
   const slope = unit([back[0] * CUT_STEEP, 1, back[2] * CUT_STEEP])
   const top = feet[1] + c.cut
-  const least = top - CUT + CUT_LEAST
+  const least = top - CUT + CUT_LEAST * w.sizeOf(w.s.player)
   return { way: [0, 1, 0], from: top, slope, slope_from: dot(slope, add([feet[0], least, feet[2]], scale(back, CUT_BESIDE))), least }
 }
 /** Cuts the world off while a roof or a wall is between the camera and the player. */
@@ -323,8 +328,8 @@ function open(w: World, dt: number): void {
   // A camera that jumps finds the world cut off already.
   const at_once = dt === 0 || c.jumps
   if (w.s.tick % 6 === 0 || at_once) {
-    const chest = add(c.at, [0, isBodiless(w) ? 0.2 : 1.1, 0])
-    const blocked = (!side && !!host.ray(add(c.at, [0, 1.2, 0]), add(c.at, [0, whole + 1, 0]))) || [[0, 0.5, 0], [0.5, 0, 0], [-0.5, 0, 0]].some(d => { const to = add(chest, d as V3); const hit = host.ray(eye, to); return hit !== null && hit.thing < 0 && hit.share < 0.985 })
+    const tall = w.sizeOf(w.s.player), chest = add(c.at, [0, isBodiless(w) ? 0.2 : 1.1 * tall, 0])
+    const blocked = (!side && !!host.ray(add(c.at, [0, 1.2 * tall, 0]), add(c.at, [0, whole + 1, 0]))) || [[0, 0.5 * tall, 0], [0.5, 0, 0], [-0.5, 0, 0]].some(d => { const to = add(chest, d as V3); const hit = host.ray(eye, to); return hit !== null && hit.thing < 0 && hit.share < 0.985 })
     if (blocked) c.cut_until = c.time + CUT_STAYS
   }
   if (c.time < c.cut_until || (dt === 0 && c.cut_until > 0)) c.cut = at_once ? goal : mix(c.cut ?? whole, goal, 1 - Math.exp(-CUTS * dt))

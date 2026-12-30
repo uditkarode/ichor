@@ -159,7 +159,7 @@ function judge(w: World, d: CameraDef, f: Framed): void {
 }
 /** Who stands where the camera is. */
 const bumped = (w: World, eye: V3): string | undefined =>
-  [w.s.player, ...w.s.people].find(p => flat(p.at, eye) < 0.35 && eye[1] - p.at[1] < 1.9 && eye[1] > p.at[1] && (p !== w.s.player || w.figure !== null))?.name
+  [w.s.player, ...w.s.people].find(p => flat(p.at, eye) < 0.35 && eye[1] - p.at[1] < w.topOf(p) + 0.1 && eye[1] > p.at[1] && (p !== w.s.player || w.figure !== null))?.name
 
 /** What shows of the lines: those that nobody in the place says. */
 export function narrated(w: World): string | null {
