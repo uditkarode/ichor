@@ -19,6 +19,19 @@ pub struct Cut {
     pub shares: Vec<Vec<f32>>
 }
 
+/// Where a triangle of a sheet is on the piece that it was cut from: the places of its three corners, as the file of the garment has them.
+@derive(Copy) pub struct Laid { pub piece: u32, pub at: [math.Vec2; 3] }
+
+/// `Laid` for each triangle of the sheet, in their order.
+pub fn Made.laid(m: Made) -> Vec<Laid> {
+    let out: Vec<Laid> = Vec.with_capacity(m.sheet.triangles.len())
+    for i in 0..m.cuts.len() { for c in m.cuts[i].corners { out.push(Laid { piece: i.to_u32(), at: [m.cuts[i].flat[c[0].to_u64()], m.cuts[i].flat[c[1].to_u64()], m.cuts[i].flat[c[2].to_u64()]] }) } }
+    out
+}
+
+/// Whether a patch hangs and folds by itself, so that it has points of its own in the sheet. The other ones move with what they are sewn to.
+pub fn Patch.is_cloth(p: Patch) -> bool { p.what == "pocket" || p.what == "flap" }
+
 /// A garment whose pieces are cut and sewn. The places of the points of its sheet come with a body, see `place`.
 pub struct Made { pub sheet: ichor.cloth.Sheet, pub cuts: Vec<Cut> }
 
@@ -112,13 +125,6 @@ priv fn Division.shares(d: Division, s: Side) -> Vec<f32> {
     if d.turned[e] { [1.0 - list[list.len() - 1 - i] for i in 0..list.len()] } else { list.clone() }
 }
 
-/// The share of one edge that is nearest to a point, and how far it is from there.
-priv fn Panel.share_near(p: Panel, edge: u32, at: math.Vec2) -> (f32, f32) {
-    let one = Panel { name: "", corners: p.corners.clone(), edges: [p.edges[edge.to_u64()]] }
-    let (_, share, far) = one.nearest(at)
-    (share, far)
-}
-
 /// Numbers that belong together, as the points of a seam do.
 struct Same { up: Vec<u32> }
 fn Same.root(mut s: Same, i: u32) -> u32 {
@@ -140,6 +146,7 @@ pub fn make(g: Garment, size: f32) -> Made fails { Fault } {
     // Patches whose edge runs along the outline of what they are sewn to: the patch and edge, the edge of the panel, and the shares where it begins and ends.
     let beside: Vec<(Side, Side, f32, f32)> = []
     for k in 0..g.patches.len() {
+        if !g.patches[k].is_cloth() { continue }
         let patch = g.patches[k].piece
         let number = (g.panels.len() + k).to_u32()
         for s in g.patches[k].sewn {
@@ -181,6 +188,11 @@ pub fn make(g: Garment, size: f32) -> Made fails { Fault } {
     let cuts: Vec<Cut> = []
     for i in 0..g.pieces().to_u32() {
         let p = g.piece(i)
+        if i.to_u64() >= g.panels.len() && !g.patches[i.to_u64() - g.panels.len()].is_cloth() {
+            nets.push(Net {})
+            cuts.push(Cut { flat: [], points: [], corners: [], first: 0, edges: [], shares: [] })
+            continue
+        }
         let way: f32 = if p.faces_out() { 1.0 } else { -1.0 }
         let seen: fn(math.Vec2, f32) -> math.Vec2 = { p, way => math.Vec2.new(p.x * way, p.y) }
         let border: Vec<math.Vec2> = []
@@ -346,8 +358,8 @@ fn folds_of(triangles: [ichor.cloth.Triangle], creases: Map<u64, f32>) -> Vec<ic
     out
 }
 
-/// Strips of a piece where more cloth lies on top of each other, from hems and from what is left over beside seams.
-priv struct Doubled { strips: Vec<(Vec<math.Vec2>, f32, f32)> }
+/// Where more cloth lies on a piece: strips beside its edges from hems and seams, and areas with patches that move with it.
+priv struct Doubled { strips: Vec<(Vec<math.Vec2>, f32, f32)>, patches: Vec<(Vec<math.Vec2>, f32)> }
 
 /// How many more layers there are within how many meters of an edge of a piece that a seam is on.
 priv fn Seam.doubles(s: Seam, piece: u32) -> f32 {
@@ -362,29 +374,36 @@ priv fn Seam.doubles(s: Seam, piece: u32) -> f32 {
 pub fn Cut.line(c: Cut, edge: u32) -> Vec<math.Vec2> { [c.flat[x.to_u64()] for x in c.edges[edge.to_u64()]] }
 
 priv fn Garment.doubled(g: Garment, piece: u32, cut: Cut) -> Doubled {
-    let out = Doubled { strips: [] }
+    let out = Doubled { strips: [], patches: [] }
+    for p in g.patches { if !p.is_cloth() { for s in p.sewn { if s.on == piece { out.patches.push(([s.place(p.piece, q) for q in p.piece.border(0.005).0], p.piece.layers.to_f32())); break } } } }
     for h in g.hems { if h.edge.piece == piece { out.strips.push((cut.line(h.edge.edge), h.fold, h.turns.to_f32())) } }
     for s in g.seams { for x in [s.a, s.b] { if x.piece == piece && s.doubles(piece) > 0.0 && s.sewing.allowance > 0.0 { out.strips.push((cut.line(x.edge), s.sewing.allowance, s.doubles(piece))) } } }
+    out
+}
+
+/// The middles of the nine even triangles that a triangle falls into.
+priv fn ninths(a: math.Vec2, b: math.Vec2, c: math.Vec2) -> Vec<math.Vec2> {
+    let out: Vec<math.Vec2> = []
+    for i in 0..3u64 {
+        for k in 0..=i * 2 {
+            let up = (2 - i).to_f32() / 3.0 + (if k % 2 == 0 { 1.0f32 / 9.0 } else { 2.0 / 9.0 })
+            let right = (k / 2).to_f32() / 3.0 + (if k % 2 == 0 { 1.0f32 / 9.0 } else { 2.0 / 9.0 })
+            out.push(a.scale(up).add(b.scale(right)).add(c.scale(1.0 - up - right)))
+        }
+    }
     out
 }
 
 /// How many layers more a triangle has on average, looked at in nine places.
 priv fn Doubled.over(d: Doubled, a: math.Vec2, b: math.Vec2, c: math.Vec2) -> f32 {
     let more: f32 = 0.0
+    for s in d.patches { for p in ninths(a, b, c) { if is_inside(s.0, p) { more += s.1 / 9.0 } } }
     let middle = a.add(b).add(c).scale(1.0 / 3.0)
     let reach = std.f32.max(middle.distance(a), std.f32.max(middle.distance(b), middle.distance(c)))
     for s in d.strips {
         let near = [k for k in 0..s.0.len() - 1 if nearest_on(s.0[k], s.0[k + 1], middle).1 < s.1 + reach]
         if near.len() == 0 { continue }
-        for i in 0..3u64 {
-            for k in 0..=i * 2 {
-                // The middles of the nine triangles that this one falls into.
-                let up = (2 - i).to_f32() / 3.0 + (if k % 2 == 0 { 1.0f32 / 9.0 } else { 2.0 / 9.0 })
-                let right = (k / 2).to_f32() / 3.0 + (if k % 2 == 0 { 1.0f32 / 9.0 } else { 2.0 / 9.0 })
-                let p = a.scale(up).add(b.scale(right)).add(c.scale(1.0 - up - right))
-                if near.any(|n| nearest_on(s.0[n], s.0[n + 1], p).1 < s.1) { more += s.2 / 9.0 }
-            }
-        }
+        for p in ninths(a, b, c) { if near.any(|n| nearest_on(s.0[n], s.0[n + 1], p).1 < s.1) { more += s.2 / 9.0 } }
     }
     more
 }
@@ -433,6 +452,17 @@ pub fn Cut.edge_spot(c: Cut, edge: u32, share: f32) -> ichor.cloth.Spot {
     ichor.cloth.Spot { triangle: c.first }
 }
 
+/// The place that a point of a piece moves with: itself, or for a patch without points of its own the one below it.
+pub fn Garment.ground(g: Garment, piece: u32, at: math.Vec2) -> (u32, math.Vec2) {
+    if piece.to_u64() < g.panels.len() { return (piece, at) }
+    let p = g.patches[piece.to_u64() - g.panels.len()].clone()
+    if p.is_cloth() || p.sewn.len() == 0 { return (piece, at) }
+    // Beside the edge that is nearest, since a loop is sewn to other pieces at its two ends.
+    let best = p.sewn[0]
+    for s in p.sewn { if p.piece.share_near(s.edge, at).1 < p.piece.share_near(best.edge, at).1 { best = s } }
+    (best.on, best.place(p.piece, at))
+}
+
 /// Newtons that one has to pull with until it opens.
 priv fn strength_of(kind: str) -> f32 { match kind { "button" => 90.0, "snap" => 20.0, "hook" => 60.0, "tie" => 30.0, _ => 100.0 } }
 
@@ -446,7 +476,8 @@ priv fn Made.fasten(mut m: Made, g: Garment) fails { Fault } {
             (.Spot { piece: a, at: p }, .Spot { piece: b, at: q }) => {
                 let spots: Vec<ichor.cloth.Spot> = []
                 for x in [(a, p, "at"), (b, q, "to")] {
-                    let .Some(s) = m.cuts[x.0.to_u64()].spot(x.1) else { fail Fault { at: "fastenings[$i].${x.2}", why: "the place is not on ${g.piece(x.0).name}", right: "a place inside of its outline" } }
+                    let (own, there) = g.ground(x.0, x.1)
+                    let .Some(s) = m.cuts[own.to_u64()].spot(there) else { fail Fault { at: "fastenings[$i].${x.2}", why: "the place is not on ${g.piece(x.0).name}", right: "a place inside of its outline" } }
                     spots.push(s)
                 }
                 pairs.push((spots[0], spots[1]))

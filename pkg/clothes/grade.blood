@@ -1,0 +1,239 @@
+/// Fits the pieces of a garment to another body than the one that they were made for: longer or shorter from level to level, and wider or
+/// narrower at each of them. How much room there is between cloth and body stays the same in meters.
+namespace ichor.clothes
+
+/// How a piece becomes longer and wider. Heights are those on the body that it was made for.
+pub struct Grade {
+    /// How high the origin of the piece is there, and how far to the right of it the line is that only gets longer.
+    pub high: f32
+    pub line: f32
+    /// Heights there and here.
+    pub tall: Vec<(f32, f32)>
+    /// Heights there, and how many times wider the piece is.
+    pub wide: Vec<(f32, f32)>
+}
+
+/// The value of a line through points at `x`. Beyond its ends it goes on level, or `rising` with one for one.
+priv fn between(line: [(f32, f32)], x: f32, rising: bool) -> f32 {
+    let n = line.len()
+    if n == 0 { return if rising { x } else { 1.0 } }
+    if x <= line[0].0 { return line[0].1 + (if rising { x - line[0].0 } else { 0.0 }) }
+    if x >= line[n - 1].0 { return line[n - 1].1 + (if rising { x - line[n - 1].0 } else { 0.0 }) }
+    let i: u64 = 0
+    while line[i + 1].0 < x { i += 1 }
+    line[i].1 + (line[i + 1].1 - line[i].1) * (x - line[i].0) / (line[i + 1].0 - line[i].0)
+}
+
+/// Where a place of the piece as it is drawn goes when the piece is fitted.
+pub fn Panel.fitted(p: Panel, q: math.Vec2) -> math.Vec2 {
+    let .Some(g) = p.grade else { return q }
+    let s = p.seen(q)
+    let high = between(g.tall, s.y + g.high, true) - between(g.tall, g.high, true)
+    let right = (g.line + (s.x - g.line) * between(g.wide, s.y + g.high, false)) * (if p.faces_out() { 1.0 } else { -1.0 })
+    p.up.scale(high).add(math.Vec2.new(p.up.y, -p.up.x).scale(right))
+}
+
+/// The measures of heights that are at joints, from the floor up, and those that are where a body is fullest. The latter can be far up on one
+/// body and far down on another, so they only count where that stretches the cloth between them by no more than `STRETCHED`.
+priv const HEIGHTS: [str; 7] = ["ankle_height", "knee_height", "inseam", "waist_height", "shoulder_height", "neck_height", "height"]
+priv const FULLEST: [str; 3] = ["calf_height", "hip_height", "chest_height"]
+priv const STRETCHED: f32 = 1.35
+/// Pieces are at most so many times, or at least so much, as long and wide as they are drawn. Beyond that a body needs a pattern of its own.
+priv const MOST: f32 = 1.75
+/// Edges that are sewn together may come apart by this share of their length when both are fitted.
+priv const APART: f32 = 0.05
+
+/// The heights of both bodies side by side, for the trunk and the legs or for an arm.
+priv fn tall_of(from_: Measures, to: Measures, map: u32) -> Vec<(f32, f32)> fails { Fault } {
+    let out: Vec<(f32, f32)> = []
+    if map == 0 {
+        out.push((0.0, 0.0))
+        for name in HEIGHTS { if from_.get(name) is .Some(a) { if to.get(name) is .Some(b) { if a > out[out.len() - 1].0 + 0.02 && b > out[out.len() - 1].1 + 0.02 { out.push((a, b)) } } } }
+        for name in FULLEST { if from_.get(name) is .Some(a) { if to.get(name) is .Some(b) {
+            for i in 0..out.len() - 1 {
+                let (p, q) = (out[i], out[i + 1])
+                if !(a > p.0 + 0.03 && a < q.0 - 0.03 && b > p.1 + 0.03 && b < q.1 - 0.03) { continue }
+                let (all, below, above) = ((q.1 - p.1) / (q.0 - p.0), (b - p.1) / (a - p.0), (q.1 - b) / (q.0 - a))
+                if [below / all, above / all].any(|x| x > STRETCHED || x < 1.0 / STRETCHED) { continue }
+                out.push((a, b))
+                out.sort_by { a, b => if a.0 < b.0 { Ordering.Less } else { Ordering.Greater } }
+                break
+            }
+        } } }
+    } else {
+        for name in ["arm", "arm_to_elbow"] { if from_.get(name) is .Some(a) { if to.get(name) is .Some(b) { out.push((-a, -b)) } } }
+        out.push((0.0, 0.0))
+    }
+    for i in 0..out.len() - 1 {
+        let much = (out[i + 1].1 - out[i].1) / (out[i + 1].0 - out[i].0)
+        if out[i + 1].0 - out[i].0 > 0.1 && (much > MOST || much < 1.0 / MOST) { fail Fault { at: "made_for", why: "between ${cm(out[i].0.abs())} and ${cm(out[i + 1].0.abs())} the body is $much times as long as the one that the pieces are made for", right: "pieces that are made for a body that is more like it" } }
+    }
+    out
+}
+
+/// How many times wider pieces get at each height.
+priv fn wide_of(g: Garment, l: Layout, to: Measures, kind: Limb) -> Vec<(f32, f32)> fails { Fault } {
+    let from_ = g.made_for
+    let out: Vec<(f32, f32)> = []
+    let add: Vec<(f32, f32, str)> = []
+    let arm = kind.map() > 0
+    let legs = kind == Limb.LeftLeg || kind == Limb.RightLeg
+    for x in GIRTHS {
+        if (x.3 == 2) != arm || (x.3 == 1 && !legs) { continue }
+        let .Some(a) = from_.get(x.0) else { continue }
+        let .Some(b) = to.get(x.0) else { continue }
+        let .Some(h) = from_.get(x.1) else { continue }
+        let at = h * (if x.0 == "upper_arm" { 0.5 } else { 1.0 }) * (if arm { -1.0 } else { 1.0 })
+        let rings: Vec<Ring> = match x.3 { 0 => l.rings.trunk.clone(), 1 => l.rings.legs[0].clone(), _ => l.rings.arms[(kind.map() - 1).to_u64()].clone() }
+        // The room between cloth and body as the pieces have it.
+        let room = if ring_at(rings, at, 0.03) is .Some(r) { r.long - a } else { g.ease.get(x.0) ?? 0.0 }
+        add.push((at, (b + room) / (a + room), x.0.clone()))
+    }
+    if !arm { if from_.get("shoulders") is .Some(a) { if to.get("shoulders") is .Some(b) { if from_.get("shoulder_height") is .Some(h) { add.push((h, b / a, "shoulders")) } } } }
+    for x in add {
+        if x.1 > MOST || x.1 < 1.0 / MOST { fail Fault { at: "made_for.${x.2}", why: "the pieces would have to be ${x.1} times as wide there for this body", right: "pieces that are made for a body that is more like it" } }
+        out.push((x.0, x.1))
+    }
+    out.sort_by { a, b => if a.0 < b.0 { Ordering.Less } else if a.0 > b.0 { Ordering.Greater } else { Ordering.Equal } }
+    out
+}
+
+/// The garment with pieces that fit a body with these measures.
+pub fn Garment.graded(g: Garment, to: Measures) -> Garment fails { Fault } {
+    let faults: Vec<Fault> = []
+    let l = g.layout(g.made_for, "made_for", mut faults)
+    if faults.len() > 0 { fail faults[0].clone() }
+    let out = g.clone()
+    let talls = [tall_of(g.made_for, to, map)? for map in 0..3u32]
+    for i in 0..g.panels.len() {
+        let limb = g.panels[i].limb()
+        out.panels[i].grade = .Some(Grade { high: l.high[i], line: l.line[i], tall: talls[limb.map().to_u64()].clone(), wide: wide_of(g, l, to, limb)? })
+    }
+    // A collar goes with the neckline that it is sewn to.
+    for i in 0..g.panels.len() {
+        if g.panels[i].limb() != Limb.Head { continue }
+        let (before, now) = g.partners(out, i.to_u32(), 0)
+        let much = if before > 0.0 { now / before } else if g.made_for.get("neck") is .Some(a) { (to.get("neck") ?? a) / a } else { 1.0 }
+        if out.panels[i].grade is .Some(o) { let own = o.clone(); own.wide = [(0.0, much)]; out.panels[i].grade = .Some(own) }
+    }
+    deepen(g, mut out, l)
+    for map in 1..3u32 { cap(g, mut out, l, map)? }
+    for k in 0..out.patches.len() { for n in 0..out.patches[k].sewn.len() {
+        // A patch keeps its size, and its middle goes where the pieces go.
+        let s = out.patches[k].sewn[n]
+        let p = out.panels[s.on.to_u64()].clone()
+        let (sum, count) = (math.Vec2.ZERO, 0.0f32)
+        for o in g.patches[k].sewn { if o.on == s.on { sum = sum.add(o.a).add(o.b); count += 2.0 } }
+        let middle = sum.scale(1.0 / count)
+        let by = p.fitted(middle).sub(middle)
+        out.patches[k].sewn[n].a = s.a.add(by)
+        out.patches[k].sewn[n].b = s.b.add(by)
+    } }
+    let moved: fn(Garment, u32, math.Vec2) -> math.Vec2 = { g, piece, at => if piece.to_u64() < g.panels.len() { g.panels[piece.to_u64()].fitted(at) } else { at } }
+    for i in 0..out.creases.len() { let c = out.creases[i]; out.creases[i].a = moved(out, c.piece, c.a); out.creases[i].b = moved(out, c.piece, c.b) }
+    for i in 0..out.tacks.len() { let t = out.tacks[i]; out.tacks[i].at = moved(out, t.piece, t.at) }
+    for i in 0..out.wear.len() { if out.wear[i].at is .Spot { piece, at } { out.wear[i].at = .Spot { piece, at: moved(out, piece, at) } } }
+    for i in 0..out.fastenings.len() {
+        if out.fastenings[i].at is .Spot { piece, at } { out.fastenings[i].at = .Spot { piece, at: moved(out, piece, at) } }
+        if out.fastenings[i].to is .Some(.Spot { piece, at }) { out.fastenings[i].to = .Some(.Spot { piece, at: moved(out, piece, at) }) }
+    }
+    out.made_for = to.clone()
+    for i in 0..g.seams.len() {
+        let s = g.seams[i]
+        if s.gathers || s.a.piece == s.b.piece { continue }
+        let share: fn(Garment, Seam) -> f32 = { g, s => g.panels[s.a.piece.to_u64()].length(s.a.edge) / g.panels[s.b.piece.to_u64()].length(s.b.edge) }
+        let off = share(out, s) / share(g, s)
+        if s.a.piece.to_u64() < g.panels.len() && (off > 1.0 + APART || off < 1.0 - APART) { fail Fault { at: "made_for", why: "for this body ${g.panels[s.a.piece.to_u64()].name} and ${g.panels[s.b.piece.to_u64()].name} no longer have the same length where they are sewn together: ${cm(out.panels[s.a.piece.to_u64()].length(s.a.edge))} and ${cm(out.panels[s.b.piece.to_u64()].length(s.b.edge))}", right: "pieces that are made for a body that is more like it" } }
+    }
+    out
+}
+
+/// How long the edges are that a piece is sewn to on pieces of another map or limb, before and after those are fitted.
+priv fn Garment.partners(g: Garment, now: Garment, piece: u32, map: u32) -> (f32, f32) {
+    let (a, b) = (0.0f32, 0.0f32)
+    for s in g.seams { for (own, other) in [(s.a, s.b), (s.b, s.a)] {
+        if own.piece != piece || g.panels[other.piece.to_u64()].limb().map() != map || g.panels[other.piece.to_u64()].limb() == g.panels[piece.to_u64()].limb() { continue }
+        a += g.panels[other.piece.to_u64()].length(other.edge)
+        b += now.panels[other.piece.to_u64()].length(other.edge)
+    } }
+    (a, b)
+}
+
+/// The lowest and the highest place where sleeves are sewn to the trunk.
+priv fn Garment.armholes(g: Garment, l: Layout) -> (f32, f32) {
+    let (low, top) = (std.f32.MAX, -std.f32.MAX)
+    for s in g.seams { for (own, other) in [(s.a, s.b), (s.b, s.a)] {
+        let (p, o) = (own.piece.to_u64(), other.piece.to_u64())
+        if g.panels[p].limb().map() != 0 || g.panels[o].limb().map() == 0 { continue }
+        for q in g.panels[p].along(own.edge, even_shares(12)) { let y = g.panels[p].seen(q).y + l.high[p]; low = std.f32.min(low, y); top = std.f32.max(top, y) }
+    } }
+    (low, top)
+}
+
+/// How long the edges are that sleeves are sewn to, before and after the pieces are fitted.
+priv fn Garment.holes(g: Garment, now: Garment) -> (f32, f32) {
+    let (a, b) = (0.0f32, 0.0f32)
+    for i in 0..g.panels.len().to_u32() { if g.panels[i.to_u64()].limb().map() > 0 { let (x, y) = g.partners(now, i, 0); a += x; b += y } }
+    (a, b)
+}
+
+/// Thicker arms need larger armholes. Where the trunk's own growth does not make them as much larger as the sleeves are wider, they reach
+/// farther down.
+priv fn deepen(g: Garment, mut out: Garment, l: Layout) {
+    let (low, top) = g.armholes(l)
+    if top - low < 0.05 { return }
+    let much: f32 = 1.0
+    for p in out.panels { if p.limb().map() > 0 { if p.grade is .Some(o) { much = std.f32.max(much, between(o.wide, 0.0, false)) } } }
+    let (before, now) = g.holes(out)
+    if now >= before * much { return }
+    let trunk = [i for i in 0..g.panels.len() if g.panels[i].limb().map() == 0]
+    let .Some(first) = out.panels[trunk[0]].grade else { return }
+    // The fullest place of the chest is about where armholes end, so the end of the armhole takes its place.
+    let tall = [x for x in first.tall if (x.0 - low).abs() > 0.04]
+    let base = between(first.tall, low, true)
+    let (least, most) = (0.0f32, (base - between(first.tall, g.made_for.get("waist_height") ?? low, true)) * 0.6)
+    for _ in 0..16 {
+        let by = (least + most) * 0.5
+        let next = tall.clone()
+        next.push((low, base - by))
+        next.sort_by { a, b => if a.0 < b.0 { Ordering.Less } else { Ordering.Greater } }
+        for i in trunk { if out.panels[i].grade is .Some(o) { let own = o.clone(); own.tall = next.clone(); out.panels[i].grade = .Some(own) } }
+        if g.holes(out).1 < before * much { least = by } else { most = by }
+    }
+}
+
+/// Makes the upper ends of sleeves higher or lower until they are as long as the armholes again.
+priv fn cap(g: Garment, mut out: Garment, l: Layout, map: u32) fails { Fault } {
+    let own = [i for i in 0..g.panels.len().to_u32() if g.panels[i.to_u64()].limb().map() == map]
+    let (before, now, long) = (0.0f32, 0.0f32, 0.0f32)
+    let (low, top) = (std.f32.MAX, -std.f32.MAX)
+    let edges: Vec<Side> = []
+    for i in own { let (a, b) = g.partners(out, i, 0); before += a; now += b }
+    for s in g.seams { for (x, other) in [(s.a, s.b), (s.b, s.a)] { if own.any(|i| i == x.piece) && g.panels[other.piece.to_u64()].limb().map() == 0 {
+        edges.push(x)
+        long += g.panels[x.piece.to_u64()].length(x.edge)
+        for q in g.panels[x.piece.to_u64()].along(x.edge, even_shares(12)) { let y = g.panels[x.piece.to_u64()].seen(q).y + l.high[x.piece.to_u64()]; low = std.f32.min(low, y); top = std.f32.max(top, y) }
+    } } }
+    if edges.len() == 0 || top - low < 0.01 { return }
+    let wanted = long * now / before
+    // Below the cap a sleeve is as long as the arm says, the same for all of its pieces.
+    let .Some(first) = out.panels[own[0].to_u64()].grade else { return }
+    let below = [x for x in first.tall if x.0 < low - 0.001]
+    let base = between(first.tall, low, true)
+    let (least, most) = (0.4f32, 2.2f32)
+    let found: f32 = 0.0
+    for _ in 0..24 {
+        let much = (least + most) * 0.5
+        found = 0.0
+        for i in own { if out.panels[i.to_u64()].grade is .Some(o) {
+            let next = o.clone()
+            next.tall = below.clone()
+            next.tall.push((low, base))
+            next.tall.push((top, base + (top - low) * much))
+            out.panels[i.to_u64()].grade = .Some(next)
+        } }
+        for e in edges { found += out.panels[e.piece.to_u64()].length(e.edge) }
+        if found < wanted { least = much } else { most = much }
+    }
+    if (found / wanted - 1.0).abs() > 0.02 { fail Fault { at: "made_for", why: "for this body the armhole is ${cm(now)} around and the sleeve ${cm(found)}", right: "pieces that are made for a body that is more like it" } }
+}

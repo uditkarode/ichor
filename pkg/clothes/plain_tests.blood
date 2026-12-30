@@ -1,0 +1,108 @@
+/// Bodies made from numbers, for tests: round limbs that go over into each other, as tall and as wide as a test wants them.
+namespace ichor.clothes
+
+/// One round part between two places, with how wide it is at both, from side to side and as a share of that from front to back.
+@derive(Copy) priv struct Part { a: math.Vec3, b: math.Vec3, ra: f32, rb: f32, deep: f32 }
+
+/// About how far a place is from a part.
+priv fn Part.far(p: Part, q: math.Vec3) -> f32 {
+    let (way, own) = (p.b.sub(p.a), q.sub(p.a))
+    let t = std.f32.clamp(own.dot(way) / way.dot(way), 0.0, 1.0)
+    let r = p.ra + (p.rb - p.ra) * t
+    let off = own.sub(way.scale(t))
+    math.Vec3.new(off.x, off.y, off.z / p.deep).length() - r
+}
+
+/// Someone who is `tall` meters and `wide` times as wide as usual, standing with the arms a little out.
+fn plain_body(tall: f32, wide: f32) -> Body {
+    let at: fn(f32, f32, f32, f32) -> math.Vec3 = { tall, x, y, z => math.Vec3.new(x, y, z).scale(tall) }
+    let parts: Vec<Part> = [
+        Part { a: at(tall, 0.0, 0.53, 0.0), b: at(tall, 0.0, 0.61, 0.0), ra: 0.088 * wide, rb: 0.078 * wide, deep: 0.72 }
+        Part { a: at(tall, 0.0, 0.61, 0.0), b: at(tall, 0.0, 0.73, 0.0), ra: 0.078 * wide, rb: 0.09 * wide, deep: 0.7 }
+        Part { a: at(tall, 0.0, 0.73, 0.0), b: at(tall, 0.0, 0.79, 0.0), ra: 0.09 * wide, rb: 0.055 * wide, deep: 0.62 }
+        Part { a: at(tall, 0.0, 0.80, 0.0), b: at(tall, 0.0, 0.88, 0.005), ra: 0.032 * wide, rb: 0.03 * wide, deep: 1.0 }
+        Part { a: at(tall, 0.0, 0.91, 0.005), b: at(tall, 0.0, 0.95, 0.005), ra: 0.043, rb: 0.045, deep: 1.2 }
+    ]
+    let j = Joints { pelvis: at(tall, 0.0, 0.53, 0.0), neck: at(tall, 0.0, 0.83, 0.0), head: at(tall, 0.0, 0.89, 0.0), arms: [[math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO], [math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO]], legs: [[math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO], [math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO]] }
+    for side in 0..2u64 {
+        let s: f32 = if side == 0 { 1.0 } else { -1.0 }
+        j.arms[side] = [at(tall, s * 0.1, 0.785, 0.0), at(tall, s * 0.205, 0.665, 0.0), at(tall, s * 0.3, 0.555, 0.01)]
+        j.legs[side] = [at(tall, s * 0.05, 0.525, 0.0), at(tall, s * 0.066, 0.285, 0.0), at(tall, s * 0.08, 0.05, -0.005)]
+        let (a, l) = (j.arms[side], j.legs[side])
+        parts.push(Part { a: at(tall, s * 0.075, 0.785, 0.0), b: a[0], ra: 0.034 * wide, rb: 0.032 * wide, deep: 1.0 })
+        parts.push(Part { a: a[0], b: a[1], ra: 0.031 * wide, rb: 0.022 * wide, deep: 1.0 })
+        parts.push(Part { a: a[1], b: a[2], ra: 0.021 * wide, rb: 0.0115 * wide, deep: 1.0 })
+        parts.push(Part { a: a[2], b: a[2].add(at(tall, s * 0.03, -0.045, 0.0)), ra: 0.0115, rb: 0.014, deep: 1.3 })
+        parts.push(Part { a: l[0], b: l[1], ra: 0.05 * wide, rb: 0.032 * wide, deep: 1.05 })
+        parts.push(Part { a: l[1], b: l[2], ra: 0.033 * wide, rb: 0.02 * wide, deep: 1.05 })
+        parts.push(Part { a: l[2].add(at(tall, 0.0, -0.025, 0.0)), b: l[2].add(at(tall, s * 0.008, -0.027, 0.1)), ra: 0.021, rb: 0.018, deep: 1.0 })
+    }
+    for i in 0..parts.len() { parts[i].ra *= tall; parts[i].rb *= tall }
+
+    let cell: f32 = 0.016
+    let low = math.Vec3.new(-0.42 * tall, -0.05, -0.22 * tall)
+    let n: [u64; 3] = [(0.84 * tall / cell).to_u64() + 1, (1.06 * tall / cell).to_u64() + 1, (0.44 * tall / cell).to_u64() + 1]
+    let place: fn(u64, [u64; 3], math.Vec3, f32) -> math.Vec3 = { i, n, low, cell => low.add(math.Vec3.new((i % n[0]).to_f32(), (i / n[0] % n[1]).to_f32(), (i / n[0] / n[1]).to_f32()).scale(cell)) }
+    let far: Vec<f32> = []
+    for i in 0..n[0] * n[1] * n[2] {
+        let q = place(i, n, low, cell)
+        let sum: f32 = 0.0
+        for p in parts { let d = p.far(q); if d < 0.12 { sum += std.f32.exp(-d / 0.008) } }
+        let d = if sum > 0.0 { -std.f32.ln(sum) * 0.008 } else { 0.12 }
+        far.push(if d.abs() < cell * 0.05 { cell * 0.05 } else { d })
+    }
+    let points: Vec<math.Vec3> = []
+    let triangles: Vec<[u32; 3]> = []
+    let known: Map<u64, u32> = Map.new()
+    let all = far.len()
+    // Each cube of the grid is six pyramids around one of its diagonals.
+    let steps: [u64; 3] = [1, n[0], n[0] * n[1]]
+    for z in 0..n[2] - 1 { for y in 0..n[1] - 1 { for x in 0..n[0] - 1 {
+        let o = x + (y + z * n[1]) * n[0]
+        for w in [[0u64, 1, 2], [1, 2, 0], [2, 0, 1], [1, 0, 2], [0, 2, 1], [2, 1, 0]] {
+            let c: [u64; 4] = [o, o + steps[w[0]], o + steps[w[0]] + steps[w[1]], o + steps[0] + steps[1] + steps[2]]
+            let inside: Vec<u64> = [i for i in c if far[i] < 0.0]
+            if inside.len() == 0 || inside.len() == 4 { continue }
+            let outside: Vec<u64> = [i for i in c if far[i] >= 0.0]
+            let ends: Vec<u32> = []
+            let cuts: Vec<(u64, u64)> = if inside.len() == 2 { [(inside[0], outside[0]), (inside[0], outside[1]), (inside[1], outside[1]), (inside[1], outside[0])] } else if inside.len() == 1 { [(inside[0], outside[0]), (inside[0], outside[1]), (inside[0], outside[2])] } else { [(inside[0], outside[0]), (inside[1], outside[0]), (inside[2], outside[0])] }
+            for (a, b) in cuts {
+                let key = std.num.min(a, b) * all + std.num.max(a, b)
+                if known.lookup(key) is .Some(i) { ends.push(i) } else {
+                    known.insert(key, points.len().to_u32())
+                    ends.push(points.len().to_u32())
+                    points.push(place(a, n, low, cell).lerp(place(b, n, low, cell), far[a] / (far[a] - far[b])))
+                }
+            }
+            let out = place(outside[0], n, low, cell).sub(place(inside[0], n, low, cell))
+            for k in 1..ends.len() - 1 {
+                let (p, q, r) = (points[ends[0].to_u64()], points[ends[k].to_u64()], points[ends[k + 1].to_u64()])
+                triangles.push(if q.sub(p).cross(r.sub(p)).dot(out) > 0.0 { [ends[0], ends[k], ends[k + 1]] } else { [ends[0], ends[k + 1], ends[k]] })
+            }
+        }
+    } } }
+    Body { points, triangles, joints: j }
+}
+
+test "a body from numbers is closed, and its measures are about those of people" {
+    let b = plain_body(1.75, 1.0)
+    let sides: Map<u64, i32> = Map.new()
+    for t in b.triangles { for k in 0..3u64 {
+        let (p, q) = (t[k], t[(k + 1) % 3])
+        let key = pair_key(std.num.min(p, q), std.num.max(p, q))
+        sides.insert(key, (sides.lookup(key) ?? 0) + (if p < q { 1 } else { -1 }))
+    } }
+    let open: u64 = 0
+    for (_, x) in sides.entries() { if x != 0 { open += 1 } }
+    assert open == 0
+    let m = b.measures()
+    for x in [("height", 1.7f32, 1.8f32), ("inseam", 0.72, 0.88), ("waist", 0.7, 0.95), ("hips", 0.85, 1.1), ("chest", 0.8, 1.1), ("thigh", 0.45, 0.65), ("ankle", 0.18, 0.28), ("upper_arm", 0.25, 0.36), ("wrist", 0.14, 0.2), ("arm", 0.48, 0.62), ("neck", 0.3, 0.42)] {
+        let own = m.get(x.0) ?? 0.0
+        if own < x.1 || own > x.2 { std.test.fail_msg("${x.0} is $own") }
+    }
+
+    let wide = plain_body(1.75, 1.2).measures()
+    for name in ["waist", "hips", "chest", "thigh", "upper_arm"] { let x = (wide.get(name) ?? 0.0) / (m.get(name) ?? 1.0); if x < 1.12 || x > 1.26 { std.test.fail_msg("$name grew $x times") } }
+    let tall = plain_body(1.95, 1.0).measures()
+    for name in ["height", "inseam", "arm", "waist_height", "knee_height"] { let x = (tall.get(name) ?? 0.0) / (m.get(name) ?? 1.0); if (x - 1.95 / 1.75).abs() > 0.03 { std.test.fail_msg("$name grew $x times") } }
+}
