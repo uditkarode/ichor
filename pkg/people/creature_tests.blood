@@ -201,19 +201,21 @@ test "facts of an animal that lack something or have something wrong are refused
     assert facts_of().beyond(21) == .Some("legs[3].bones names bone 21 of 21")
 }
 
+/// How high the eyes and the mouth of an animal are after four seconds.
+priv fn eyes_and_mouth(c: Cast, habit: Option<Habit>, down: bool) -> (f32, f32) {
+    let a = Actor.new(c, 0, 1)
+    a.now = State { at: math.Vec3.ZERO, heading: 0.0 }
+    for n in 0..240u64 {
+        a.now.stunt = if habit is .Some(_) { .Some(Stunt { habit, since: n.to_f32() / 60.0, seconds: 100.0 }) } else { .None }
+        a.now.down = down
+        let _ = a.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) })
+    }
+    (a.eyes.y, a.in_mouth().at.y)
+}
+
 test "the eyes of an animal are as high as its facts say when it lies and when it fell" {
     let c = cast_of(dog(), facts_of())
-    let high: fn(Cast, Option<Habit>, bool) -> (f32, f32) = { c, habit, down =>
-        let a = Actor.new(c, 0, 1)
-        a.now = State { at: math.Vec3.ZERO, heading: 0.0 }
-        for n in 0..240u64 {
-            a.now.stunt = if habit is .Some(_) { .Some(Stunt { habit, since: n.to_f32() / 60.0, seconds: 100.0 }) } else { .None }
-            a.now.down = down
-            let _ = a.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) })
-        }
-        (a.eyes.y, a.in_mouth().at.y)
-    }
-    let (stands, lies, sleeps, fell) = (high(c, .None, false), high(c, .Some(.Lie), false), high(c, .Some(.Sleep), false), high(c, .None, true))
+    let (stands, lies, sleeps, fell) = (eyes_and_mouth(c, .None, false), eyes_and_mouth(c, .Some(.Lie), false), eyes_and_mouth(c, .Some(.Sleep), false), eyes_and_mouth(c, .None, true))
     let told: fn(str) -> f32 = { does => facts_of().eyes_in(does).to_f32() }
     assert (stands.0 - told("creep")).abs() < 0.01
     assert (lies.0 - told("lie")).abs() < 0.01
@@ -224,6 +226,23 @@ test "the eyes of an animal are as high as its facts say when it lies and when i
     let own = facts_of()
     own.clips[0].does = "lie"
     assert own.eyes_in("lie") == 0.74
+}
+
+test "the head of one that lies is not in the ground, wherever its idle clip has it" {
+    let s = dog()
+    // It smells the ground all the time.
+    let poses = [p for p in s.rest]
+    poses[3].turn = math.Quat.from_rotation_x(1.9)
+    let names: Vec<str> = [n.clone() for n in s.names]
+    let facts = facts_of()
+    facts.clips = [facts.clips[0].clone()]
+    let c = Cast.new([])
+    c.add_creature("dog", s, move facts, [ichor.scene.Clip { name: "idle", seconds: 1.0, names, poses }])
+    let (smells, lies, sleeps, eats) = (eyes_and_mouth(c, .None, false), eyes_and_mouth(c, .Some(.Lie), false), eyes_and_mouth(c, .Some(.Sleep), false), eyes_and_mouth(c, .Some(.Eat), false))
+    assert smells.1 < 0.35
+    assert (lies.0 - facts_of().eyes_in("lie").to_f32()).abs() < 0.01
+    assert sleeps.1 > 0.0 && sleeps.1 < 0.06
+    assert eats.1 > 0.0 && eats.1 < 0.2
 }
 
 test "a foot is held where it stands as long as the clip says that it is on the ground" {

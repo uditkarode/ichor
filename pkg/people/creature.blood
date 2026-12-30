@@ -393,9 +393,18 @@ priv fn Wild.on_the_spot(mut w: Wild, b: Creature, s: ichor.scene.Skeleton, now:
         if !b.facts.clips[to].loops { t = std.f32.min(t, b.clips[to].seconds * 0.9999) }
         (b.pose(s, to, t), [b.stands(to, i, t) for i in 0..b.facts.legs.len()])
     } else { (s.rest.clone(), [true for _ in b.facts.legs]) }
+    if b.idle == .Some(to) { ichor.scene.mix_poses(mut out, s.rest, w.calm(now.stunt)) }
     if w.since < CHANGE { ichor.scene.mix_poses(mut out, w.from_, 1.0 - soft(w.since / CHANGE)) }
     w.last = [p for p in out]
     (out, stands)
+}
+
+/// How much of its idle clip is not seen while it lies, bows or calls without a clip for that. In the idle clip its nose may be on
+/// the ground, and what is made here begins from the pose at rest, as the heights of `CreatureFacts` do.
+priv fn Wild.calm(w: Wild, stunt: Option<Stunt>) -> f32 {
+    let calls = 0.0f32
+    if stunt is .Some(x) { if x.habit == .Some(.Bark) || x.habit == .Some(.Howl) || x.habit == .Some(.Attack) { calls = x.shown(0.18, 0.3) } }
+    std.f32.clamp(std.f32.max(calls, std.f32.max(w.lies.at, w.bows.at)), 0.0, 1.0)
 }
 
 /// Whether the foot of a leg is on the ground in a clip, some seconds after its beginning.
@@ -473,9 +482,10 @@ priv fn Wild.habits(mut w: Wild, b: Creature, mut f: Frames, stunt: Option<Stunt
         bows = (h == .Eat || h == .Drink || h == .Sniff || h == .Sleep || h == .Take) && !ends
         if bows && w.bows.at < 0.02 {
             let floor = if x.to is .Some(p) { std.f32.max(p.y - origin.y, 0.0) } else { 0.0 }
+            let still = if b.idle == .Some(w.clip) { b.rest.clone() } else { Frames { turns: f.turns.clone(), at: f.at.clone() } }
             // The mouth of one that sleeps goes down with its hips as well.
-            let sinks = if h == .Sleep { std.f32.max(f.at[b.facts.hips].y - b.facts.lying(), 0.0) } else { 0.0 }
-            w.depth = b.depth_for(f, floor + sinks + TOUCHES * b.size)
+            let sinks = if h == .Sleep { std.f32.max(still.at[b.facts.hips].y - b.facts.lying(), 0.0) } else { 0.0 }
+            w.depth = b.depth_for(still, floor + sinks + TOUCHES * b.size)
         }
         if h == .Take { w.bows.go(if x.since < x.seconds * 0.55 { 1.0 } else { 0.0 }, 9.0, dt) }
     } }
