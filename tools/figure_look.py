@@ -8,11 +8,10 @@ from PIL import Image
 from scipy import ndimage
 
 import figure_sheet
-import people
 import props
 from figure_bones import ROLES
 from figure_told import FABRICS
-from pack import Gltf, tangents, to_dds
+from pack import Gltf, smoothen, tangents, to_dds
 
 # The most triangles for someone who is near, farther away, and far, as many as tools/people.py makes.
 DETAILS = (110_000, 28_000, 9_000)
@@ -235,7 +234,7 @@ def levels_of(fitted, groups):
         meshes = []
         for level, most in enumerate(DETAILS):
             if count <= most:
-                made = people.smoothen(v, tris) if level == 0 and smooth and g.layer != "hair" else (v, tris)
+                made = smoothen(v, tris) if level == 0 and smooth and g.layer != "hair" else (v, tris)
             else:
                 share = min(most * much / worth.sum() / max(len(tris), 1), 1.0)
                 part = props.simplified(props.Part(None, v[0], v[1], v[2], tris), share, (0.004, 0.012, 0.03)[level] * fitted.body.height)
