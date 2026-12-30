@@ -209,6 +209,13 @@ pub fn Garment.graded(g: Garment, to: Measures) -> Garment fails { Fault } {
         if out.fastenings[i].at is .Spot { piece, at } { out.fastenings[i].at = .Spot { piece, at: moved(out, piece, at) } }
         if out.fastenings[i].to is .Some(.Spot { piece, at }) { out.fastenings[i].to = .Some(.Spot { piece, at: moved(out, piece, at) }) }
     }
+    // What sits above a level or below it goes as much farther from it as the pieces get longer there.
+    for i in 0..g.sits.len() {
+        let s = g.sits[i]
+        let .Some(high) = height_of(g.made_for, s.level).0 else { continue }
+        let .Some(o) = out.panels[s.edge.piece.to_u64()].grade else { continue }
+        out.sits[i].above = between(o.tall, high + s.above, true) - between(o.tall, high, true)
+    }
     out.made_for = to.clone()
     out.find_bows()
     for i in 0..g.seams.len() {
