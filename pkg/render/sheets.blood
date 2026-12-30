@@ -507,6 +507,9 @@ pub fn Sheets.set_order(mut s: Sheets, sheet: u32, wearer: u32, order: u32) {
     s.stir(sheet.to_u64())
 }
 
+/// Lets so much of the wind get to a sheet from now on: all of it with 1, and none with 0, as in a room.
+pub fn Sheets.shelter(mut s: Sheets, sheet: u32, windy: f32) { s.sheets[sheet.to_u64()].windy = windy }
+
 /// Takes a sheet out of the world or puts it back. One that is away neither moves nor touches anything.
 pub fn Sheets.put_away(mut s: Sheets, sheet: u32, away: bool) {
     s.sheets[sheet.to_u64()].away = away

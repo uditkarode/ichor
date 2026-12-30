@@ -123,8 +123,6 @@ const LONGEST_WAIT: f32 = 600.0
 const WIDEST: u64 = 16384
 /// Meters.
 const STEPS_HEARD: f32 = 22.0
-priv const ROOM_RAYS: u64 = 16
-priv const ROOM_REACH: f32 = 25.0
 
 pub fn Session.new(move r: ichor.render.Renderer, move motion: ichor.motion.Motion, move people: People, move hearing: Hearing) -> Session {
     let f = r.camera.forward
@@ -298,6 +296,7 @@ pub fn Session.head(s: Session) -> ichor.sound.Head { ichor.sound.Head { at: s.e
 
 /// Moves the world on by `seconds` and draws it.
 pub fn Session.advance(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+    let waits = s.cloth_waits()
     s.come_to(seconds)?
     let own = s.r.camera
     if s.eyes_on is .Some(b) {
@@ -310,6 +309,7 @@ pub fn Session.advance(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, icho
     s.paint_screens()?
     s.screens_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
     s.gpu_ms = s.r.draw(seconds)?
+    if waits { s.settle_cloth(seconds)? }
     s.stale = false
     s.load += (s.gpu_ms - s.load) * (if s.settled == 0 { 1.0 } else { 0.1 })
 }
@@ -319,7 +319,7 @@ pub fn Session.advance(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, icho
 fn Session.run_on(mut s: Session, frames: u64, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     for k in 0..frames {
         // A budget follows the time of each frame, and the last frame has to be there when this returns.
-        if k + 1 == frames || s.budget > 0.0 { s.advance(seconds)? } else {
+        if k + 1 == frames || s.budget > 0.0 || s.cloth_waits() { s.advance(seconds)? } else {
             s.come_to(seconds)?
             s.paint_screens()?
             s.r.draw_ahead(seconds)?
@@ -339,20 +339,7 @@ fn Session.come_to(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.sc
     s.frames += 1
     s.fit()?
     s.r.between = s.between
-    s.r.indoors = s.room_around(if s.eyes_on is .Some(b) { s.camera_beside(b).eye } else { s.r.camera.eye })
-}
-
-/// How much of a room is around a point: 0 where a quarter of the ways up and to the sides lead into the open, and 1 where
-/// nearly all of them end at a ceiling or a wall.
-priv fn Session.room_around(s: Session, at: math.Vec3) -> f32 {
-    let ends: f32 = 0.0
-    for i in 0..ROOM_RAYS {
-        // Evenly over the upper half of a ball.
-        let y = (i.to_f32() + 0.5) / ROOM_RAYS.to_f32()
-        let (flat, turn) = (std.f32.sqrt(1.0 - y * y), i.to_f32() * 2.399963)
-        if s.motion.ray(at, math.Vec3.new(flat * std.f32.cos(turn), y, flat * std.f32.sin(turn)), ROOM_REACH) is .Some(_) { ends += 1.0 }
-    }
-    std.f32.clamp((ends / ROOM_RAYS.to_f32() - 0.75) / 0.2, 0.0, 1.0)
+    s.r.indoors = ichor.game.room_around(s.motion, if s.eyes_on is .Some(b) { s.camera_beside(b).eye } else { s.r.camera.eye })
 }
 
 /// Draws the world once more as it is, without time going by.
@@ -382,7 +369,7 @@ pub fn Session.flow(mut s: Session, seconds: f32, rate: f64) needs { ichor.gpu.G
     s.frames += 1
     s.rate = rate
     s.fit()?
-    s.r.indoors = s.room_around(s.r.camera.eye)
+    s.r.indoors = ichor.game.room_around(s.motion, s.r.camera.eye)
     // With a fixed size, only the time of a frame tells that a game is slow. Making pictures up takes time too, so it stays on.
     let slow = s.pace > 0 || (s.fixed && s.load > 18.0)
     s.r.between = worth_making(s.load * rate / 1000.0, if s.fills_all || (s.fills_in && slow) { std.num.max(s.between, s.r.fill_in()) } else { s.between }, s.r.between)

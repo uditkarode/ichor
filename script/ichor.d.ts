@@ -322,6 +322,8 @@ declare module "ichor" {
     readonly hangs?: ClothPart | readonly ClothPart[]
     /** Pairs of parts that its pose closes with `fastened`: a zip between two edges, or a button from one point to another. */
     readonly fastens?: Readonly<Record<string, readonly [ClothPart, ClothPart]>>
+    /** Seconds for which it has already been falling when the place shows first, 0 to 10, so that it lies there from the start. What holds it then does so from the start too. People are not in its way yet. */
+    readonly settled?: number
   }
   /** A point of a cloth, from [0, 0] at its lower left corner to [1, 1] at the upper right one as one faces it, or a corner or a whole edge by its name. */
   export type ClothPart = readonly [across: number, up: number] | "top" | "bottom" | "left" | "right" | "top_left" | "top_right" | "bottom_left" | "bottom_right"

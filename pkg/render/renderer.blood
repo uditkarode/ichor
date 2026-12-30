@@ -133,6 +133,8 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
+/// Seconds of a step of cloth that nobody sees.
+priv const SETTLE_STEP: f32 = 1.0 / 60.0
 priv const KERNELS: [str; 65] = [
     "place_copies", "bend_figures", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
@@ -2198,6 +2200,22 @@ priv fn Renderer.drape(mut r: Renderer, w: Work, seconds: f32) needs { ichor.gpu
     r.world.carry_solids()
     let moment = SheetMoment { seconds, wind: street_wind(r.look), wind_way: street_way(r.blown), time: r.time.to_f32() }
     if r.world.sheets[0].step(w.cmd, r.dev, moment, r.steps.len()) { r.steps.push("sheets") }
+}
+
+/// Lets so many seconds go by for cloth alone while all else stands still, and returns once it lies as it does then. The next picture begins anew.
+pub fn Renderer.settle_cloth(mut r: Renderer, seconds: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if r.world.sheets.len() == 0 { return }
+    r.land(0)?
+    r.reset = true
+    r.world.carry_solids()
+    for _ in 0..(seconds / SETTLE_STEP).round().to_u32() {
+        let cmd = ichor.gpu.Gpu.begin(r.dev)
+        defer ichor.gpu.Gpu.release(cmd)
+        let moves = r.world.sheets[0].step(cmd, r.dev, SheetMoment { seconds: SETTLE_STEP, wind: street_wind(r.look), wind_way: street_way(r.blown), time: r.time.to_f32() }, 0)
+        ichor.gpu.Gpu.commit(cmd)
+        ichor.gpu.Gpu.wait(cmd)?
+        if !moves { return }
+    }
 }
 
 /// Draws the next frame, `seconds` after the last one. Returns the milliseconds that the graphics card worked.

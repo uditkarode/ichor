@@ -19,6 +19,7 @@ export interface ClothDef {
   color?: string
   hangs?: ClothPart | readonly ClothPart[]
   fastens?: Readonly<Record<string, readonly [ClothPart, ClothPart]>>
+  settled?: number
 }
 /** From one point of a cloth to another. Both are the same for a single point. */
 type Line = [number, number, number, number]
@@ -34,6 +35,8 @@ export const fabricsIn = (text: string): string[] => FABRICS.filter(f => ['"', "
 const BONES = ["right_hand", "left_hand", "head", "chest", "hips", "right_foot", "left_foot"]
 /** Meters of a side: a cloth that is smaller is no cloth, and one that is larger takes more points than the card moves in time. */
 const [LEAST, MOST] = [0.05, 12]
+/** The most seconds that a cloth falls before the place shows. */
+const SETTLED = 10
 /** How thick a cloth is for what has to know its size. */
 const THICK = 0.01
 /** Newtons that a pinch of two fingers holds. */
@@ -86,6 +89,7 @@ export function clothMistakes(name: string, def: KindDef): Refusal[] {
   if (!isCloth(c)) return []
   const out: Refusal[] = [], at = `kinds/${name}.ts`
   if (c.cloth.length !== 2 || c.cloth.some(x => !(x >= LEAST && x <= MOST))) out.push(new Refusal(`a cloth has two sides of ${LEAST} to ${MOST} meters, and not ${JSON.stringify(c.cloth)}`, { at, example: EXAMPLE }))
+  if (c.settled !== undefined && !(c.settled >= 0 && c.settled <= SETTLED)) out.push(new Refusal(`a cloth has been falling for 0 to ${SETTLED} seconds when the place shows, and not for ${c.settled}`, { at, example: 'model: { cloth: [1.4, 1.4], fabric: "silk", settled: 3 }' }))
   const odd = (["weight", "aim", "carry", "worn", "travel", "drives", "climb"] as const).filter(k => def[k] !== undefined)
   if (odd.length) out.push(new Refusal(`a cloth has no ${odd.join(" and no ")}. It weighs what its fabric weighs, and a grip holds it and moves it`, { at, example: 'self.grip("hand", { at: "top_left", by: player })' }))
   if (def.body !== "thin") out.push(new Refusal(`a cloth has no body of the kind "${def.body}": it bends around what is solid by itself`, { at, example: EXAMPLE }))
@@ -97,7 +101,7 @@ export function clothMistakes(name: string, def: KindDef): Refusal[] {
 /** How the engine makes it: `upright` is for one that hangs, and the lines of `fastens` are in the order of their names. */
 export const clothMade = (name: string, c: ClothDef, fabrics: string[]): ModelMade => ({
   name, size: sizeOfCloth(c), file: null, turn: 0, parts: null,
-  cloth: { fabrics, size: [...c.cloth], upright: c.hangs !== undefined, fabric: c.fabric, color: c.color ?? "#d8d2c4", fastens: Object.values(c.fastens ?? {}).map(([a, b]) => [...lineOf(a), ...lineOf(b)]) },
+  cloth: { fabrics, size: [...c.cloth], upright: c.hangs !== undefined, fabric: c.fabric, color: c.color ?? "#d8d2c4", settled: c.settled ?? 0, fastens: Object.values(c.fastens ?? {}).map(([a, b]) => [...lineOf(a), ...lineOf(b)]) },
 })
 export const freshCloth = (def: KindDef): { cloth?: ClothState } => (isCloth(def.model) ? { cloth: { fabric: def.model.fabric, color: def.model.color ?? "#d8d2c4", closed: {}, rests: false } } : {})
 
