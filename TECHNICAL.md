@@ -34,6 +34,8 @@ build/ichor open
 
 If you have the people from before their files said who they are and what they wear, run `uv run tools/people.py` again.
 
+The numbers in `shaders/core/threads.h` belong to the pictures that `tools/fabrics.py` makes. When a pull changes either of them, run it again. Cloth whose pictures are missing is refused with the command that makes them.
+
 ### Controls
 
 | Key | What it does |

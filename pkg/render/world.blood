@@ -1227,7 +1227,7 @@ priv const PICTURES_SHARE: f32 = 0.6
 /// Loads a scene and takes over what the world before it has too.
 fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limit: u32, shaders: str, had: Kept, told: f32 -> ()) -> World needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed, ichor.scene.BadFile } {
     let kept = Kept { bake: Bake.after(had.bake, bake_source(shaders, ichor.gpu.Gpu.language())?) }
-    let lacks = s.bare_cloth()?
+    let lacks = s.bare_cloth()
     let threads = s.add_threads()?
     let used = shown_materials(s)
     let needed = shown_pictures(s, used, threads)
