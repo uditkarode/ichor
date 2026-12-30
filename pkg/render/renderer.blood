@@ -510,6 +510,7 @@ pub struct Renderer {
     /// Set for a picture whose camera was put where it is and did not go there from where it was, however near that is.
     pub jumps: bool = false
     priv sky_of: Option<Look>
+    priv sky_light: Option<(f32, f32, f32)> = .None
     /// How the rain fell in the last frame, when it did.
     priv rained: Option<math.Vec3>
     /// Whether there were sparks in the last frame.
@@ -2033,6 +2034,7 @@ priv fn Renderer.draw_sky(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
     }
     r.step(w, "sky_map", 512, 512)
     r.sky_of = .Some(r.look)
+    r.sky_light = .None
     r.cloud_done = [.None, .None, .None]
     r.cloud_started = .None
 }
@@ -2125,6 +2127,25 @@ priv fn light_jumps(a: Look, b: Look) -> bool {
 
 priv fn light_differs(a: Look, b: Look) -> bool { sky_differs(a, b) || a.emission != b.emission || a.warmth != b.warmth || a.clouds != b.clouds }
 
+/// Until draw_sky replaces the map, only these three inputs can
+/// change the light above or below the clouds in prepare.
+priv fn Renderer.reuse_sky_light(mut r: Renderer) -> u32 {
+    let light = (r.look.clouds, r.look.emission, r.look.warmth)
+    if r.sky_light == .Some(light) { return 1 }
+    r.sky_light = .Some(light)
+    0
+}
+
+priv fn Renderer.prepare_sample(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
+    // Developing a photo need not have rebuilt the sky after
+    // a change of sun or moon. Don't cache light from that pair.
+    let reuse = if r.sky_is_old() {
+        r.sky_light = .None
+        0u32
+    } else { r.reuse_sky_light() }
+    r.step_with(w, "prepare", [reuse, 0, 0, 0], 1, 1)
+}
+
 /// Brings the sky up to date, and the values of it that the frame reads.
 priv fn Renderer.steps_sky(mut r: Renderer, w: Work, fresh: bool) needs { ichor.gpu.Gpu } {
     if r.sky_is_old() { r.draw_sky(w) }
@@ -2147,7 +2168,7 @@ priv fn Renderer.steps_sky(mut r: Renderer, w: Work, fresh: bool) needs { ichor.
             r.shadow = .Some(now)
         }
     }
-    let groups: Vec<Vec<Task>> = [[task("prepare", 1, 1), task("place_lamps", std.num.max(r.world.lamp_count, r.world.lamps_near), 1)]]
+    let groups: Vec<Vec<Task>> = [[task_with("prepare", r.reuse_sky_light(), 1, 1), task("place_lamps", std.num.max(r.world.lamp_count, r.world.lamps_near), 1)]]
     r.run(w, "prepare", groups)
     r.draw_clouds(w, fresh)
 }
@@ -2826,7 +2847,7 @@ pub fn Renderer.reference_frame(mut r: Renderer) -> f64 needs { ichor.gpu.Gpu } 
     let fresh = r.samples == 0 || r.sky_is_old()
     if fresh { r.aim_clouds(0.0, true) }
     let w = r.start(0.0, false)?
-    if fresh { r.steps_sky(w, true) } else { r.step(w, "prepare", 1, 1) }
+    if fresh { r.steps_sky(w, true) } else { r.prepare_sample(w) }
     if fresh { let _ = r.begin_rain(w) }
     r.step(w, "reference", r.settings.width, r.settings.height)
     let ms = r.finish(w)?
@@ -2952,7 +2973,7 @@ pub fn Renderer.develop(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.g
     r.store.cleaned = r.cleaner.light
     r.replace_picture()
     // The lens and the camera go by the depth and the colors of the surfaces.
-    r.step(w, "prepare", 1, 1)
+    r.prepare_sample(w)
     let rain_begins = r.begin_rain(w)
     // Reference samples use their own rays. Trace the camera hits for
     // primary again, just as when drawing an ordinary frame.
@@ -3021,6 +3042,7 @@ pub fn Renderer.trace_points(mut r: Renderer, push: [u32], across: u32, down: u3
 pub fn Renderer.start_over(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     r.land(0)?
     write_first_state(r.store)
+    r.sky_light = .None
     let w = r.start(0.0, false)?
     r.step(w, "clear_words", CACHE_CELLS, 1)
     if r.settings.steady { r.step(w, "clear_patches", PATCHES, 1) }
@@ -3089,6 +3111,7 @@ pub fn Renderer.reload(mut r: Renderer) needs { ichor.gpu.Gpu, std.sys.Fs } fail
     r.counting.others = Kernels {}
     r.kernels = load_kernels(r.dev, r.settings, r.world.camera_omits, r.shaders, r.declaration(), r.blocks, |_| {})?
     r.sky_of = .None
+    r.sky_light = .None
     r.baked = false
     r.shape_baked = false
     r.shadow = .None
@@ -3585,5 +3608,37 @@ test "a camera starts anew where it was put, and not because it is fast or turns
         assert r.cut
         let _ = r.draw(0.016)?
         assert !r.cut
+    }
+}
+
+test "the light above and below the clouds lasts until the sky, cover or city light changes" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        let scene = ichor.scene.Scene.new()
+        let view_ = scene.view
+        let world = World.load(dev, move scene, 64, "shaders")?
+        let r = Renderer.new(dev, move world, view_, Settings { width: 160, height: 96, own_denoiser: true }, "shaders")?
+        r.look.clouds = 0.0
+        assert r.reuse_sky_light() == 0
+        assert r.reuse_sky_light() == 1
+        r.look.clouds = 0.8
+        assert r.reuse_sky_light() == 0
+        r.look.emission += 0.01
+        assert r.reuse_sky_light() == 0
+        r.look.warmth += 0.01
+        assert r.reuse_sky_light() == 0
+        assert r.reuse_sky_light() == 1
+        let w = r.start(0.0, false)?
+        r.draw_sky(w)
+        assert r.reuse_sky_light() == 0
+        r.look.sun_height += 0.01
+        r.prepare_sample(w)
+        assert r.sky_light is .None
+        r.draw_sky(w)
+        assert r.reuse_sky_light() == 0
+        let _ = r.finish(w)?
+        r.start_over()?
+        assert r.reuse_sky_light() == 0
     }
 }
