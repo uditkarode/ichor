@@ -4,10 +4,10 @@ namespace ichor.vulkan
 priv const MAX_TEXTURES: u32 = 16384
 /// Command buffers that can be on their way at once.
 priv const ORDERS: u64 = 8
-/// Most frames upload little or nothing. While loading a world, keep the
-/// ability to send 128 MiB at once without reserving it for the entire game.
-priv const STAGING_BYTES: u64 = 4 * 1048576
-priv const STAGING_EXTRA: u64 = 124 * 1048576
+/// Extra upload blocks grow in 4 MiB steps and go back before
+/// the next frame. Only the first block stays on the device.
+priv const STAGING_STEP: u64 = 4 * 1048576
+priv const STAGING_LIMIT: u64 = 128 * 1048576
 priv const DESK_BYTES: u64 = 67108864
 priv const FOREVER: u64 = 0xffff_ffff_ffff_ffff
 /// Every use that a buffer can have, apart from holding an acceleration structure.
@@ -297,7 +297,9 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
         labels: Sys.allocate(ichor.gpu.TIMER_SLOTS / 2 + 1, LABEL_BYTES)
     }
     defer { if !ready { s.free_orders() } }
-    s.staging = record(UploadBlock { held: s.buffer(mut d, STAGING_BYTES, [FOR_HOST], BUFFER_USES)? })
+    // VkPhysicalDeviceProperties2.properties.limits.maxImageDimension2D.
+    let first = first_upload_block(load(about + 316))
+    s.staging = record(UploadBlock { held: s.buffer(mut d, first, [FOR_HOST], BUFFER_USES)?, room: STAGING_LIMIT - first })
     ready = true
     s
 }
