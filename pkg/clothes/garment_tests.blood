@@ -76,6 +76,11 @@ test "patches lie on a piece, turned, and are sewn along the edges that are not 
 test "a zip goes along edges, and a button is at a spot" {
     let zip = ", \"fastenings\": [{\"kind\": \"zip\", \"at\": {\"panel\": \"front\", \"edge\": 1}, \"to\": {\"panel\": \"back\", \"edge\": 3}, \"size\": 0.005, \"of\": \"brass\"}]"
     assert faults_of(tube(zip)) == []
+    // The second edge lies over the first, unless another fastening has these pieces the other way around.
+    let g = read_garment(tube(zip)).garment
+    assert g.ranks() == .Some([0, 1])
+    g.fastenings.push(Fastening { name: "button", kind: "button", at: .Spot { piece: 1, at: math.Vec2.ZERO }, to: .Some(.Spot { piece: 0, at: math.Vec2.ZERO }), size: 0.01, of: "horn" })
+    assert g.ranks() == .Some([1, 0])
     assert faults_of(tube(zip.replace("\"zip\"", "\"button\""))) == ["fastenings[0].at", "fastenings[0].to"]
 }
 

@@ -46,10 +46,24 @@ priv struct Line {
     crease: Option<f32> = .None
 }
 
-/// Lines that end this near to the outline of a piece, in meters, end on it.
+/// What is this near to the outline of a piece, in meters, is on it.
 priv const SNAP: f32 = 0.002
+/// Points of lines that are nearer to the outline than this share of a triangle go onto it, as triangles in between would be less than half as high as others.
+priv const SLIVER: f32 = 0.44
+/// In so many parts of a line it is looked for corners of the outline that are near.
+priv const LOOKED: u64 = 64
 /// Points on an edge that are nearer to each other than this share of a triangle become one.
 priv const CLOSE: f32 = 0.25
+
+/// The places of its points on the panel.
+priv fn Line.places(l: Line, g: Garment, d: Division) -> Vec<math.Vec2> { if l.patch is .Some(s) { s.on_panel(g, d.shares(s)) } else { l.points.clone() } }
+
+/// Where shares of an edge of a patch are on the panel that it is sewn to.
+priv fn Side.on_panel(s: Side, g: Garment, shares: [f32]) -> Vec<math.Vec2> {
+    let patch = g.patches[s.piece.to_u64() - g.panels.len()]
+    let sewn = patch.sewn[patch.sewn.find_index(|x| x.edge == s.edge) ?? 0]
+    [sewn.place(patch.piece, q) for q in patch.piece.along(s.edge, shares)]
+}
 
 /// How edges are divided. Edges that are sewn to each other share a list, which some of them have the other way round.
 priv struct Division {
@@ -171,6 +185,24 @@ pub fn make(g: Garment, size: f32) -> Made fails { Fault } {
         let n = std.num.max(std.f32.round(c.a.distance(c.b) / size).to_u64(), 1)
         lines.push(Line { on: c.piece, points: [c.a.lerp(c.b, t) for t in even_shares(n)], crease: .Some(if c.outward { -c.angle } else { c.angle }) })
     }
+    // Where the outline has to have a point beside such a line, as at a corner, the line has one as well.
+    for l in lines {
+        let .Some(s) = l.patch else { continue }
+        let shares = even_shares(LOOKED)
+        let line = s.on_panel(g, shares)
+        for e in 0..g.piece(l.on).edges.len().to_u32() { for q in g.piece(l.on).along(e, d.shares(Side { piece: l.on, edge: e })) {
+            for k in 0..LOOKED {
+                let (part, far) = nearest_on(line[k], line[k + 1], q)
+                if far < size * SLIVER && part > 0.0 && part <= 1.0 { d.stop(s, (k.to_f32() + part) / LOOKED.to_f32()); break }
+            }
+        } }
+    }
+    let even = d.clone()
+    even.fill(size)
+    for l in lines { for q in l.places(g, even) {
+        let (edge, share, far) = g.piece(l.on).nearest(q)
+        if far < size * SLIVER { d.stop(Side { piece: l.on, edge }, share) }
+    } }
     d.fill(size)
     // The shares of patches along an outline are those of the outline.
     let borrowed: Vec<(Side, Vec<f32>, Vec<f32>)> = []
@@ -213,15 +245,14 @@ pub fn make(g: Garment, size: f32) -> Made fails { Fault } {
         let .Some(net) = net_of(border) else { fail Fault { at: place_of(g, i), why: "its outline can't be cut into triangles", right: "edges that go around the piece once and don't touch each other" } }
         for l in 0..lines.len() {
             if lines[l].on != i { continue }
-            let points = if lines[l].patch is .Some(s) {
-                let patch = g.patches[s.piece.to_u64() - g.panels.len()]
-                let sewn = patch.sewn[patch.sewn.find_index(|x| x.edge == s.edge) ?? 0]
-                [sewn.place(patch.piece, q) for q in patch.piece.along(s.edge, d.shares(s))]
-            } else { lines[l].points.clone() }
+            let points = lines[l].places(g, d)
             for k in 0..points.len() {
                 let q = seen(points[k], way)
-                // What ends on the outline ends at a point of it.
-                if (k == 0 || k == points.len() - 1) && p.nearest(points[k]).2 < SNAP { q = border.fold(border[0]) { best, o => if o.distance(q) < best.distance(q) { o } else { best } } }
+                if p.nearest(points[k]).2 < size * SLIVER {
+                    let on = border.fold(border[0]) { best, o => if o.distance(q) < best.distance(q) { o } else { best } }
+                    // Two points of a line stay two.
+                    if k == 0 || net.points[lines[l].found[k - 1].to_u64()] != on { q = on }
+                }
                 let .Some(at) = net.insert(q, true, 0) else { fail Fault { at: if lines[l].patch is .Some(s) { place_of(g, s.piece) } else { "creases" }, why: "a line on ${p.name} goes beyond that piece, near [${points[k].x}, ${points[k].y}] m", right: "places inside of its outline" } }
                 lines[l].found.push(at)
             }

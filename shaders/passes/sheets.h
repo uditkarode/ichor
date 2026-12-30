@@ -1450,13 +1450,15 @@ KERNEL_LINE(sheet_drape) {
     uint from_ = sheet_side(F, push.d);
     SheetState a = F.states[from_ + w.a];
     float3 b = way_to(a, F.states[from_ + w.b]), c = way_to(a, F.states[from_ + w.c]);
-    float2 share = wrap_halves(w.shares), weft_shares = wrap_halves(w.weft);
+    float2 share = wrap_halves(w.shares), weft_shares = wrap_halves(w.weft), beside = wrap_halves(w.beside) * WRAP_BESIDE;
     float3 k = float3(1.0f - share.x - share.y, share.x, share.y), flat_ = b * k.y + c * k.z;
     float3 na = F.normals[w.a], nb = F.normals[w.b], nc = F.normals[w.c], n = normalize(na * k.x + nb * k.y + nc * k.z);
     float3 at = flat_ - (na * (k.x * dot(flat_, na)) + nb * (k.y * dot(flat_ - b, nb)) + nc * (k.z * dot(flat_ - c, nc))) * SHEET_ROUND + n * w.out_;
     float3 weft = b * weft_shares.x + c * weft_shares.y;
     weft = normalize(weft - n * dot(weft, n));
-    float3 warp = cross(n, weft), normal = unpack_direction(w.normal), tangent = unpack_direction(w.tangent & 0xfffeffffu);
+    float3 warp = cross(n, weft);
+    at += weft * beside.x + warp * beside.y;
+    float3 normal = unpack_direction(w.normal), tangent = unpack_direction(w.tangent & 0xfffeffffu);
     uint to = push.b + px.x;
     F.positions_before[push.c + px.x] = F.positions[to];
     F.positions[to] = packed_float3(from_place(F.sheets[F.points[w.a].owner], a, -at));

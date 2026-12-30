@@ -14,7 +14,10 @@ priv fn Rounded.far(p: Rounded, q: math.Vec3) -> f32 {
 }
 
 /// Someone who is `tall` meters and `wide` times as wide as usual, standing with the arms a little out.
-fn plain_body(tall: f32, wide: f32) -> Body {
+fn plain_body(tall: f32, wide: f32) -> Body { plain_body_in(tall, wide, false) }
+
+/// The same with feet that point down, as trousers need them.
+fn plain_body_in(tall: f32, wide: f32, feet_down: bool) -> Body {
     let at: fn(f32, f32, f32, f32) -> math.Vec3 = { tall, x, y, z => math.Vec3.new(x, y, z).scale(tall) }
     let parts: Vec<Rounded> = [
         Rounded { a: at(tall, 0.0, 0.53, 0.0), b: at(tall, 0.0, 0.61, 0.0), ra: 0.088 * wide, rb: 0.078 * wide, deep: 0.72 }
@@ -23,11 +26,12 @@ fn plain_body(tall: f32, wide: f32) -> Body {
         Rounded { a: at(tall, 0.0, 0.80, 0.0), b: at(tall, 0.0, 0.88, 0.005), ra: 0.032 * wide, rb: 0.03 * wide, deep: 1.0 }
         Rounded { a: at(tall, 0.0, 0.91, 0.005), b: at(tall, 0.0, 0.95, 0.005), ra: 0.043, rb: 0.045, deep: 1.2 }
     ]
-    let j = Joints { pelvis: at(tall, 0.0, 0.53, 0.0), neck: at(tall, 0.0, 0.83, 0.0), head: at(tall, 0.0, 0.89, 0.0), arms: [[math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO], [math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO]], legs: [[math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO], [math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO]] }
+    let j = Joints { pelvis: at(tall, 0.0, 0.53, 0.0), neck: at(tall, 0.0, 0.83, 0.0), head: at(tall, 0.0, 0.89, 0.0), arms: [[math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO], [math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO]], legs: [[math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO], [math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO]], toes: [math.Vec3.ZERO, math.Vec3.ZERO] }
     for side in 0..2u64 {
         let s: f32 = if side == 0 { 1.0 } else { -1.0 }
         j.arms[side] = [at(tall, s * 0.1, 0.785, 0.0), at(tall, s * 0.205, 0.665, 0.0), at(tall, s * 0.3, 0.555, 0.01)]
         j.legs[side] = [at(tall, s * 0.05, 0.525, 0.0), at(tall, s * 0.066, 0.285, 0.0), at(tall, s * 0.08, 0.05, -0.005)]
+        j.toes[side] = j.legs[side][2].add(if feet_down { at(tall, s * 0.004, -0.1, 0.03) } else { at(tall, s * 0.008, -0.027, 0.1) })
         let (a, l) = (j.arms[side], j.legs[side])
         parts.push(Rounded { a: at(tall, s * 0.075, 0.785, 0.0), b: a[0], ra: 0.034 * wide, rb: 0.032 * wide, deep: 1.0 })
         parts.push(Rounded { a: a[0], b: a[1], ra: 0.031 * wide, rb: 0.022 * wide, deep: 1.0 })
@@ -35,13 +39,13 @@ fn plain_body(tall: f32, wide: f32) -> Body {
         parts.push(Rounded { a: a[2], b: a[2].add(at(tall, s * 0.03, -0.045, 0.0)), ra: 0.0115, rb: 0.014, deep: 1.3 })
         parts.push(Rounded { a: l[0], b: l[1], ra: 0.05 * wide, rb: 0.032 * wide, deep: 1.05 })
         parts.push(Rounded { a: l[1], b: l[2], ra: 0.033 * wide, rb: 0.02 * wide, deep: 1.05 })
-        parts.push(Rounded { a: l[2].add(at(tall, 0.0, -0.025, 0.0)), b: l[2].add(at(tall, s * 0.008, -0.027, 0.1)), ra: 0.021, rb: 0.018, deep: 1.0 })
+        parts.push(Rounded { a: l[2].add(at(tall, 0.0, -0.025, 0.0)), b: j.toes[side], ra: 0.021, rb: 0.018, deep: 1.0 })
     }
     for i in 0..parts.len() { parts[i].ra *= tall; parts[i].rb *= tall }
 
     let cell: f32 = 0.016
-    let low = math.Vec3.new(-0.42 * tall, -0.05, -0.22 * tall)
-    let n: [u64; 3] = [(0.84 * tall / cell).to_u64() + 1, (1.06 * tall / cell).to_u64() + 1, (0.44 * tall / cell).to_u64() + 1]
+    let low = math.Vec3.new(-0.42 * tall, -0.09 * tall, -0.22 * tall)
+    let n: [u64; 3] = [(0.84 * tall / cell).to_u64() + 1, (1.12 * tall / cell).to_u64() + 1, (0.44 * tall / cell).to_u64() + 1]
     let place: fn(u64, [u64; 3], math.Vec3, f32) -> math.Vec3 = { i, n, low, cell => low.add(math.Vec3.new((i % n[0]).to_f32(), (i / n[0] % n[1]).to_f32(), (i / n[0] / n[1]).to_f32()).scale(cell)) }
     let far: Vec<f32> = []
     for i in 0..n[0] * n[1] * n[2] {
@@ -81,7 +85,7 @@ fn plain_body(tall: f32, wide: f32) -> Body {
             }
         }
     } } }
-    Body { points, triangles, joints: j }
+    Body { floor: if feet_down { 0.004 * tall } else { points.fold(std.f32.MAX) { s, p => std.f32.min(s, p.y) } }, points, triangles, joints: j }
 }
 
 test "a body from numbers is closed, and its measures are about those of people" {

@@ -89,7 +89,6 @@ priv fn Panel.unseen(p: Panel, q: math.Vec2) -> math.Vec2 { p.up.scale(q.y).add(
 /// What keeps the ends that closed buttons hold together on each other: the two fronts of a shirt, or the ends of a cuff.
 fn Made.closings(m: Made, g: Garment) -> Vec<Cover> {
     let out: Vec<Cover> = []
-    let ranks = g.ranks() ?? []
     let known: Vec<(u32, u32)> = []
     for f in g.fastenings {
         if !f.closed { continue }
@@ -99,14 +98,14 @@ fn Made.closings(m: Made, g: Garment) -> Vec<Cover> {
         known.push((low, high))
         let (a, b) = (g.panels[low.to_u64()].clone(), g.panels[high.to_u64()].clone())
         let shift = a.seen(p).sub(b.seen(q))
+        let up = if low == high { 1.0 } else { g.layers_up(low, high) }
         for k in 0..m.cuts[high.to_u64()].flat.len() {
             let point = m.cuts[high.to_u64()].points[k]
             let there = a.unseen(b.seen(m.cuts[high.to_u64()].flat[k]).add(shift))
             let .Some(s) = m.cuts[low.to_u64()].spot(there) else { continue }
             let t = m.sheet.triangles[s.triangle.to_u64()]
             if t.points.any(|x| x == point) { continue }
-            let far_ = if low == high { 1.0 } else { ranks[high.to_u64()].to_f32() - ranks[low.to_u64()].to_f32() }
-            out.push(Cover { point, on: t.points, shares: math.Vec3.new(1.0 - s.second - s.third, s.second, s.third), high: LAYER * far_ })
+            out.push(Cover { point, on: t.points, shares: math.Vec3.new(1.0 - s.second - s.third, s.second, s.third), high: LAYER * up })
         }
     }
     out

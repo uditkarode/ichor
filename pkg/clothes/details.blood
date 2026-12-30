@@ -143,6 +143,13 @@ fn Maker.hang(m: Maker, piece: u32, at: math.Vec2, out: f32, normal: math.Vec3, 
     ichor.cloth.Wrap { spot: m.finder.spot(p.piece, p.at), out, normal: n, tangent: t.sub(n.scale(n.dot(t))).normalize_or_zero() }
 }
 
+/// Hangs a vertex of something stiff that is fixed at one place of a piece, `beside` from there.
+fn Maker.fixed(m: Maker, piece: u32, at: math.Vec2, beside: math.Vec2, out: f32, normal: math.Vec3, tangent: math.Vec3) -> ichor.cloth.Wrap {
+    let (p, turn) = m.goes(piece, at)
+    let b = in_cloth(m.garment.piece(p.piece), turned_by(beside.extend(0.0), turn))
+    ichor.cloth.Wrap { beside: math.Vec2.new(b.x, b.y), ..m.hang(piece, at, out, normal, tangent) }
+}
+
 /// A piece of the drawn mesh before it hangs on the cloth: places on the piece with their heights, and where they lie on the bolt.
 /// `back` is for the second piece of a faced one, drawn as if one saw it from outside: see `Maker.back_of`.
 struct Skin { at: Vec<math.Vec2> = [], height: Vec<f32> = [], bolt: Vec<math.Vec2> = [], corners: Vec<[u32; 3]> = [], back: bool = false }
@@ -498,9 +505,11 @@ fn Maker.dress(m: Maker, piece: u32, skin: Skin) -> Part {
 fn on_stitch(a: math.Vec2, b: math.Vec2, thick: f32, u: f32) -> math.Vec2 { a.lerp(b, 0.03 + 0.94 * u).add(left_of(b.sub(a).normalize_or_zero()).scale((0.5 - u) * thick * 0.3)) }
 
 /// One stitch from a hole to the next: a thread that comes out of the cloth, lies on it and goes in again. `up` is added to the height of the cloth.
-fn Maker.stitch(m: Maker, mut out: Part, piece: u32, a: math.Vec2, b: math.Vec2, thick: f32, up: f32, turns: f32) {
+fn Maker.stitch(m: Maker, mut out: Part, piece: u32, a: math.Vec2, b: math.Vec2, thick: f32, up: f32, turns: f32) { m.loop_of(mut out, piece, a, b, thick, up, turns, m.level.stitch, m.level.around) }
+
+/// The same in `n` parts along the thread, with `around` sides.
+fn Maker.loop_of(m: Maker, mut out: Part, piece: u32, a: math.Vec2, b: math.Vec2, thick: f32, up: f32, turns: f32, n: u64, around: u64) {
     let r = thick * 0.5
-    let (n, around) = (m.level.stitch, m.level.around)
     let way = b.sub(a).normalize_or_zero()
     let side = left_of(way)
     let long = a.distance(b)
@@ -580,7 +589,7 @@ const TACK: f32 = 0.00042
 
 /// Turns an outline around the middle of something round and flat, from its middle on top to where it meets the cloth.
 fn Maker.turned(m: Maker, mut out: Part, piece: u32, at: math.Vec2, outline: [(f32, f32)], up: f32) {
-    let around: u64 = match m.level.round { 6 => 48, 3 => 20, 2 => 10, _ => 6 }
+    let around: u64 = match m.level.round { 6 => 36, 3 => 20, 2 => 10, _ => 6 }
     let first = out.wraps.len().to_u32()
     let wide: f32 = 0.0
     for x in outline { wide = std.f32.max(wide, x.0) }
@@ -594,7 +603,7 @@ fn Maker.turned(m: Maker, mut out: Part, piece: u32, at: math.Vec2, outline: [(f
             let w = i.to_f32() / around.to_f32() * 2.0 * std.f32.PI
             let way = math.Vec2.new(std.f32.cos(w), std.f32.sin(w))
             let normal = way.extend(0.0).scale(-dh / long).add(math.Vec3.Z.scale(dr / long))
-            let _ = out.add(m.hang(piece, at.add(way.scale(r)), up + h, normal, left_of(way).extend(0.0)), way.scale(r / wide * RIM))
+            let _ = out.add(m.fixed(piece, at, way.scale(r), up + h, normal, left_of(way).extend(0.0)), way.scale(r / wide * RIM))
         }
     }
     let n = around.to_u32()
