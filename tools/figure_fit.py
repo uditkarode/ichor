@@ -74,6 +74,10 @@ class Standard:
             i = self.parents[i]
         return out
 
+    def head(self):
+        """The numbers of the head and of all bones that hang on it."""
+        return [i for i, b in enumerate(self.names) if "Head" in (b, *self.above(b))]
+
     def __getitem__(self, name):
         return self.at[self.index[name]]
 
@@ -136,7 +140,7 @@ def joined(model, resting=False):
         if p.joints is not None and p.weights.sum() > 0:
             w = p.weights / np.maximum(p.weights.sum(1, keepdims=True), 1e-9)
             js = np.unique(p.joints[w > 0])
-            m = {j: every[int(j)] @ p.inverse.get(int(j), np.linalg.inv(model.world[int(j)])) for j in js}
+            m = {j: every[int(j)] @ p.inverse[int(j)] for j in js}
             table = np.zeros((max(js.max(), p.joints.max()) + 1, 4, 4))
             for j, x in m.items():
                 table[j] = x
@@ -333,7 +337,7 @@ def face_places(body, rig, std, at, looks):
     chin_to_top = (top[:, 1].max() if len(top) else body.height) - at["Head"][1]
     size = np.clip(chin_to_top / (1.78 - std["Head"][1]), 0.4, 3.0)
     eyes = [rig.at[rig.of[f"{s}Eye"]] for s in "LR" if f"{s}Eye" in rig.of] or eyeballs(body, looks, at["Head"])
-    beside_head = {b: (std[b] - std["Head"]) * size for b in std.names if b[:1] in "LRM" and b[1:2].isupper()}
+    beside_head = {b: (std[b] - std["Head"]) * size for b in std.names if "Head" in std.above(b)}
     shift = np.zeros(3)
     if len(eyes) == 2:
         middle = np.mean(eyes, 0)

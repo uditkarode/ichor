@@ -8,6 +8,7 @@ import { things } from "./honore_things.js"
  */
 export const honore = {
   file: "assets/honore/honore.gltf",
+  outside: "town",
   about: "A café in Paris: the bar room behind its glass front, the terrace under the red awning, the sidewalk, the street, a square with trees across from it, and the narrow streets around.",
   start: { at: "sidewalk.south", facing: "terrace" },
   frames: { cafe: { at: [2.45, 0], turn: -2.66 }, next_door: { at: [2.45, 14], turn: -2.66 } },

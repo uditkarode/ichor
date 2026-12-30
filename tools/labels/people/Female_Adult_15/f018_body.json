@@ -3,7 +3,7 @@
   "#e0a080": {"is": "skin"},
   "#30a050": {"is": "cloth", "garment": "boots", "fabric": "leather"},
   "#d0a020": {"is": "thing", "part": "ring"},
-  "#9040b0": {"is": "cloth", "garment": "blouse", "fabric": "shirt"},
+  "#9040b0": {"is": "cloth", "garment": "blouse", "fabric": "cotton"},
   "#d06020": {"is": "cloth", "garment": "skirt", "fabric": "wool"},
   "#20a0a0": {"is": "thing", "part": "button"}
 }

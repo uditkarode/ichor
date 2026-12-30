@@ -35,7 +35,7 @@ THICK = {
 }  # fmt: skip
 MATERIALS = {
     "skin": ((0.55, 0.33, 0.23), 0.5, {"is": "skin"}), "eyes": ((0.12, 0.07, 0.04), 0.1, {"is": "eyes"}),
-    "shirt": ((0.12, 0.2, 0.34), 0.9, {"is": "cloth", "fabric": "jersey"}), "trousers": ((0.05, 0.07, 0.13), 0.9, {"is": "cloth", "fabric": "denim"}), "shoes": ((0.1, 0.05, 0.03), 0.5, {"is": "cloth", "fabric": "leather"}),
+    "shirt": ((0.12, 0.2, 0.34), 0.9, {"is": "cloth", "fabric": "jersey", "threads": "hang"}), "trousers": ((0.05, 0.07, 0.13), 0.9, {"is": "cloth", "fabric": "denim", "threads": "hang"}), "shoes": ((0.1, 0.05, 0.03), 0.5, {"is": "cloth", "fabric": "leather", "threads": "hang"}),
 }  # fmt: skip
 WEARS = {"hips": "trousers", "spine": "shirt", "chest": "shirt", "upperChest": "shirt", "Shoulder": "shirt", "UpperArm": "shirt", "UpperLeg": "trousers", "LowerLeg": "trousers", "Foot": "shoes", "Toes": "shoes"}
 

@@ -2,7 +2,7 @@
   "#3060d0": {"is": "cloth", "garment": "shoes", "fabric": "leather"},
   "#30a050": {"is": "thing", "part": "sole"},
   "#e0a080": {"is": "skin"},
-  "#d0a020": {"is": "cloth", "garment": "blouse", "fabric": "shirt"},
+  "#d0a020": {"is": "cloth", "garment": "blouse", "fabric": "cotton"},
   "#9040b0": {"is": "cloth", "garment": "sweater", "fabric": "knit"},
   "#d06020": {"is": "cloth", "garment": "skirt", "fabric": "denim"},
   "#20a0a0": {"is": "cloth", "garment": "sweater", "fabric": "rib"}

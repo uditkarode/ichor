@@ -32,7 +32,7 @@ def extras(who, does, speed, loops, seconds, contacts, lead=None, **more):
         wrong.append(Refused("a clip has lead when its speed is above 0, and only then"))
     if not isinstance(loops, bool):
         wrong.append(Refused(f"loops of a clip is {loops!r}", (True, False)))
-    if set(contacts) != {"left", "right"} or any(not 0 <= a <= b <= seconds + 1e-6 for spans in contacts.values() for a, b in spans):
+    if set(contacts) != {"left", "right"} or any(not 0 <= a <= b <= seconds + 1e-4 for spans in contacts.values() for a, b in spans):
         wrong.append(Refused(f"contacts of a clip have to be spans within its {seconds} seconds, for left and right"))
     if "at" in out and out.get("holds") != "phone":
         wrong.append(Refused("a clip has at only with holds: phone"))
@@ -43,13 +43,13 @@ def extras(who, does, speed, loops, seconds, contacts, lead=None, **more):
 
 def contacts(toes, root, ball, times, speed, loops):
     """When each foot stands on the ground. `toes` has the places of the joints leftToes and rightToes for each moment, with the ground at
-    y = 0 and ahead at +z, and `root` those of the body. `ball` is how high the joints are when the figure stands, and `times` the moments."""
+    y = 0 and ahead at +z, and `root` those of the body. `ball` is how high the joints are when the figure stands, and `times` the moments.
+    `speed` is the one over the ground, which is 0 for someone who climbs."""
     # The engine takes the way out of a clip and lets the body go ahead by its speed.
     way = np.array([0, 0, speed]) * times[-1] - (root[-1] - root[0]) * [1, 0, 1] if speed > 0 else np.zeros(3)
     v = np.gradient(toes + way * (times / times[-1])[:, None, None], times, axis=0)
     fast = np.hypot(v[..., 0], v[..., 2]) > SLIDES + speed / 2 if speed > 0 else np.zeros(toes.shape[:2], bool)
-    # The last moment is as long as the clip is, as its file has it.
-    moment = lambda i: float(np.float32(times[i])) if i == len(times) - 1 else round(float(times[i]), 3)
+    moment = lambda i: min(round(float(times[i]), 3), float(times[-1]))
     out = {}
     for k, side in enumerate(("left", "right")):
         high = toes[:, k, 1] - ball

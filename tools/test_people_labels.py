@@ -124,7 +124,7 @@ class Pictures(Case):
     def test_what_a_color_cannot_be(self):
         for wrong, *words in (
             ({}, "does not say what it `is`", "skin, eyes, hair"), ({"is": "fur"}, "'fur'", "skin, eyes, hair"), ("skin", "needs an object"), ({"is": "skin", "color": 1}, "field color", "is, garment, fabric, part, drop"),
-            ({"is": "cloth", "fabric": "wool"}, "needs a `garment`"), ({"is": "cloth", "garment": "coat"}, "coat, needs a `fabric`", "shirt, twill"), ({"is": "cloth", "garment": "coat", "fabric": "tin"}, "'tin'", "shirt, twill, denim"),
+            ({"is": "cloth", "fabric": "wool"}, "needs a `garment`"), ({"is": "cloth", "garment": "coat"}, "coat, needs a `fabric`", "cotton, twill"), ({"is": "cloth", "garment": "coat", "fabric": "tin"}, "'tin'", "cotton, twill, denim"),
             ({"is": "skin", "fabric": "wool"}, "skin and has a fabric", "only cloth"), ({"is": "thing", "garment": "coat"}, "thing and has a garment"), ({"is": "thing", "drop": False}, "`drop`", "False"),
         ):  # fmt: skip
             with self.subTest(wrong), self.refused("m_body.json", "#e0a080", *words):

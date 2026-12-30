@@ -6,7 +6,7 @@
   "#40b050": {"is": "cloth", "garment": "jeans", "fabric": "denim"},
   "#d0a020": {"is": "cloth", "garment": "socks", "fabric": "jersey"},
   "#9040b0": {"is": "cloth", "garment": "shoes", "fabric": "leather"},
-  "#20b0b0": {"is": "cloth", "garment": "headband", "fabric": "shirt"},
+  "#20b0b0": {"is": "cloth", "garment": "headband", "fabric": "cotton"},
   "#d05030": {"is": "thing", "part": "phone"},
   "#40c0ff": {"is": "eyes"},
   "#d03050": {"is": "skin", "part": "lips"}

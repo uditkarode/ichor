@@ -1,5 +1,5 @@
 {
-  "#3060d0": {"is": "cloth", "garment": "shirt", "fabric": "shirt"},
+  "#3060d0": {"is": "cloth", "garment": "shirt", "fabric": "cotton"},
   "#30a050": {"is": "cloth", "garment": "trousers", "fabric": "wool"},
   "#d0a020": {"is": "cloth", "garment": "vest", "fabric": "wool"},
   "#9040b0": {"is": "thing", "part": "sole"},

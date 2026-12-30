@@ -1,6 +1,6 @@
 #!/bin/sh
-# Downloads the finished alley and the people who stand in it, 1.1 GB. tools/alley.py made the alley and can
-# make it again.
+# Downloads the finished alley and the people who stand in it, 1.1 GB, and writes into the alley what is in it. tools/alley.py made
+# the alley and can make it again.
 set -eu
 cd "$(dirname "$0")"
 NEW=$(mktemp -d)
@@ -9,3 +9,4 @@ curl -fL --progress-bar -o "$NEW/models.tar.gz" https://github.com/uditkarode/ic
 echo "783b8eb283c1dacd097bf27a4ab93bedac9190bd93b86c7f7eeb9cd1532e80a0  $NEW/models.tar.gz" > "$NEW/sum"
 sha256sum -c "$NEW/sum" > /dev/null
 tar -xzf "$NEW/models.tar.gz" -C assets
+uv run -q ../../tools/scenery.py alley assets/alley/alley.gltf

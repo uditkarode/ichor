@@ -4,7 +4,7 @@
   "#804010": {"is": "hair"},
   "#3060d0": {"is": "cloth", "garment": "hat", "fabric": "wool"},
   "#40b050": {"is": "cloth", "garment": "coat", "fabric": "wool"},
-  "#d0a020": {"is": "cloth", "garment": "shirt", "fabric": "shirt"},
+  "#d0a020": {"is": "cloth", "garment": "shirt", "fabric": "cotton"},
   "#9040b0": {"is": "cloth", "garment": "jeans", "fabric": "denim"},
   "#20b0b0": {"is": "cloth", "garment": "boots", "fabric": "rib"},
   "#d05030": {"is": "thing", "part": "button"},

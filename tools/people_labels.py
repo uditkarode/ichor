@@ -33,8 +33,8 @@ import licenses
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FOLDER = ROOT / "tools/labels/people"
-# The names in pkg/scene/fabrics.blood. A picture for the engine has their numbers, which begin at 1.
-FABRICS = ("shirt", "twill", "denim", "jersey", "rib", "knit", "fleece", "wool", "corduroy", "nylon", "satin", "linen", "leather")
+# The fabrics of the engine. A picture for it has their numbers, which begin at 1.
+FABRICS = tuple(re.findall(r'"(\w+)"', re.search(r"FABRICS: \[str; \d+\] = \[(.*?)\]", (ROOT / "pkg/scene/fabrics.blood").read_text())[1]))
 # What a picture of a person shows of the body itself, without hair.
 BARE = ("skin", "eyes", "mouth", "nails")
 KINDS = ("skin", "eyes", "hair", "lashes", "mouth", "nails", "glasses", "cloth", "thing")

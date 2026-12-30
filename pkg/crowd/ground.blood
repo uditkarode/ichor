@@ -21,13 +21,8 @@ priv const HEAD_ROOM: u64 = (1u64 << (HEAD - STEP + 1).to_u64()) - 1
 priv const FLAT: f32 = 0.7
 /// Those that lean so much are cut at the sides of a cell, since they can go far up or down within it.
 priv const STEEP: f32 = 0.4
-/// The rise from a street to its sidewalk.
-priv const CURB_LEAST: f32 = 0.07
-priv const CURB_MOST: f32 = 0.26
 /// Cells to the edge of the walkable ground are counted up to here.
 priv const ROOM_MOST: u8 = 12
-/// Cells from a curb up to which it tells sidewalk from road.
-priv const CURB_REACH: u64 = 26
 priv const NO_FLOOR: u16 = 0xffff
 /// The radius of a body. It decides in doorways, where the cells around one would ask for more room than there is.
 priv const BODY: f32 = 0.24
@@ -35,8 +30,6 @@ priv const BODY: f32 = 0.24
 priv const DOORSTEP: f32 = 0.5
 /// Meters that a cell reaches into those beside it, so that a wall exactly between two cells is in one of them.
 priv const SEAM: f32 = 0.0005
-/// Cells of a floor that is large enough to be the ground.
-priv const PIECE: u64 = 2000
 /// Cells of the smallest room that someone can stand in.
 priv const CLOSET: u64 = 24
 /// Cells around a spot in which its floor is looked for when something stands on it.
@@ -91,11 +84,11 @@ priv struct Voxels {
     flat: Vec<u64>
     /// For a land: the columns whose ground is below more water than people walk through.
     wet: Vec<bool> = []
-    /// The corners of flat triangles that cover more than nothing, to measure floors with.
+    /// The corners of flat triangles that cover more than nothing, to measure floors with, and what each is to people: `ROAD` or `SIDEWALK`.
     flats: Vec<math.Vec3> = []
+    of: Vec<u8> = []
 }
 
-priv const ACROSS: [(i32, i32); 2] = [(2, 0), (0, 2)]
 priv const AROUND: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)]
 
 priv fn cell_along(grid: Grid, at: f32, corner: f32) -> i32 { std.f32.floor((at - corner) / grid.cell).to_i32() }
@@ -195,7 +188,7 @@ priv fn cells_of(grid: Grid, a: math.Vec3, b: math.Vec3, c: math.Vec3, x: f32, z
 
 priv fn Voxels.base(v: Voxels, column: u64) -> f32 { if v.low.len() > 0 { v.low[column] } else { v.y } }
 
-priv fn add_triangle(mut v: Voxels, a: math.Vec3, b: math.Vec3, c: math.Vec3) {
+priv fn add_triangle(mut v: Voxels, a: math.Vec3, b: math.Vec3, c: math.Vec3, kind: u8) {
     let grid = v.grid
     let .Some(range) = cells_of(grid, a, b, c, v.x, v.z) else { return }
     let (x0, x1, z0, z1) = range
@@ -207,6 +200,7 @@ priv fn add_triangle(mut v: Voxels, a: math.Vec3, b: math.Vec3, c: math.Vec3) {
         v.flats.push(a)
         v.flats.push(b)
         v.flats.push(c)
+        v.of.push(kind)
     }
     let single = x0 == x1 && z0 == z1
     for z in z0..=z1 {
@@ -235,7 +229,7 @@ priv const WADES: f32 = 0.45
 /// Meters of water above the ground of those who swim.
 priv const SWIMS: f32 = 0.95
 
-/// Puts everything in the scene into voxels but paint on other surfaces.
+/// Puts everything in the scene that people can't walk through into voxels.
 priv fn voxels(s: ichor.scene.Scene, start: math.Vec3) -> Voxels {
     let grid = Grid { side: SIDE, cell: CELL }
     if s.land is .Some(l) {
@@ -258,7 +252,7 @@ priv fn voxels(s: ichor.scene.Scene, start: math.Vec3) -> Voxels {
     for drawn in [true, false] { for i in if drawn { s.instances } else { s.unseen } {
         let mesh = s.meshes[i.mesh.to_u64()]
         let m = s.materials[mesh.material.to_u64()]
-        if m.flags & (ichor.scene.MATERIAL_BLEND | ichor.scene.MATERIAL_WATER) != 0 || (drawn && m.flags & ichor.scene.MATERIAL_LAND != 0 && m.depth == 0.0) { continue }
+        if m.flags & ichor.scene.MATERIAL_WATER != 0 || s.solidity(i) == .No || (drawn && m.flags & ichor.scene.MATERIAL_LAND != 0 && m.depth == 0.0) { continue }
         let b = s.bounds(i)
         if b.max.x < v.x || b.min.x > v.x + reach * 2.0 || b.max.z < v.z || b.min.z > v.z + reach * 2.0 { continue }
         if v.low.len() == 0 && (b.max.y < v.y || b.min.y > v.y + LAYERS.to_f32() * LAYER) { continue }
@@ -268,8 +262,9 @@ priv fn voxels(s: ichor.scene.Scene, start: math.Vec3) -> Voxels {
             points.push(i.to_world.transform_point3(math.Vec3.new(f32.from_bits(s.positions[at]), f32.from_bits(s.positions[at + 1]), f32.from_bits(s.positions[at + 2]))))
         }
         let first = mesh.first_index.to_u64()
+        let kind = if m.matter == .Road { ROAD } else { SIDEWALK }
         for k in 0..mesh.triangles.to_u64() {
-            add_triangle(mut v, points[s.indices[first + k * 3].to_u64()], points[s.indices[first + k * 3 + 1].to_u64()], points[s.indices[first + k * 3 + 2].to_u64()])
+            add_triangle(mut v, points[s.indices[first + k * 3].to_u64()], points[s.indices[first + k * 3 + 1].to_u64()], points[s.indices[first + k * 3 + 2].to_u64()], kind)
         }
     } }
     v
@@ -369,10 +364,11 @@ priv fn reach(v: Voxels, least: u64) -> Vec<u16> {
     floor
 }
 
-/// The exact height of each floor, from the triangles that made it. The others take the height of the nearest floor.
-priv fn heights(v: Voxels, floor: [u16]) -> Vec<f32> {
+/// The exact height of each floor, from the triangles that made it, and whether that is road. The others are as the nearest floor.
+priv fn heights(v: Voxels, floor: [u16]) -> (Vec<f32>, Vec<u8>) {
     let grid = v.grid
     let out: Vec<f32> = std.Vec.filled(floor.len(), -1.0e9f32)
+    let kind: Vec<u8> = std.Vec.filled(floor.len(), SIDEWALK)
     for t in 0..v.flats.len() / 3 {
         let a = v.flats[t * 3]
         let b = v.flats[t * 3 + 1]
@@ -386,7 +382,9 @@ priv fn heights(v: Voxels, floor: [u16]) -> Vec<f32> {
                 if floor[at] == NO_FLOOR { continue }
                 let .Some(h) = heights_over(grid, a, b, c, n, v.x + (x.to_f32() + 0.5) * grid.cell, v.z + (z.to_f32() + 0.5) * grid.cell) else { continue }
                 let y = (h.0 + h.1) * 0.5
-                if (y - (v.base(at) + (floor[at].to_f32() + 0.5) * LAYER)).abs() < LAYER * 1.5 { out[at] = std.f32.max(out[at], y) }
+                if (y - (v.base(at) + (floor[at].to_f32() + 0.5) * LAYER)).abs() >= LAYER * 1.5 || y <= out[at] { continue }
+                out[at] = y
+                kind[at] = v.of[t]
             }
         }
     }
@@ -407,10 +405,11 @@ priv fn heights(v: Voxels, floor: [u16]) -> Vec<f32> {
             let j = index(grid, x + AROUND[k].0, z + AROUND[k].1)
             if out[j] > -1.0e8 { continue }
             out[j] = out[at]
+            kind[j] = kind[at]
             queue.push(j.to_u32())
         }
     }
-    out
+    (out, kind)
 }
 
 /// The cells in the middle of doorways, where a body gets through.
@@ -559,109 +558,22 @@ priv fn rooms(grid: Grid, open: [bool]) -> Vec<u8> {
     out
 }
 
-priv const BLOCK: u64 = 10
-
-priv fn block_of(grid: Grid, cell: u64) -> u64 { cell / grid.side / BLOCK * (grid.side / BLOCK) + cell % grid.side / BLOCK }
-
-/// The lowest of the cells around each block of `BLOCK` by `BLOCK` cells.
-priv fn lowest_around(grid: Grid, cells: [u32], height: [f32]) -> Vec<f32> {
-    let own: Vec<f32> = std.Vec.filled((grid.side / BLOCK) * (grid.side / BLOCK), 1.0e9f32)
-    for i in cells {
-        let b = block_of(grid, i.to_u64())
-        own[b] = std.f32.min(own[b], height[i.to_u64()])
-    }
-    let out: Vec<f32> = [x for x in own]
-    let last = (grid.side / BLOCK).to_i32() - 1
-    for z in 0..=last {
-        for x in 0..=last {
-            for dz in -2i32..3 {
-                for dx in -2i32..3 {
-                    let j = std.num.clamp(z + dz, 0, last).to_u64() * (grid.side / BLOCK) + std.num.clamp(x + dx, 0, last).to_u64()
-                    let at = z.to_u64() * (grid.side / BLOCK) + x.to_u64()
-                    out[at] = std.f32.min(out[at], own[j])
-                }
-            }
-        }
-    }
-    out
-}
-
-/// Tells sidewalks from the road. The upper side of a curb is sidewalk and the lower side is road, and each other cell is
-/// what the nearest curb says. Far from the curbs of a street, sidewalks are where walls are near.
-priv fn kinds(grid: Grid, floor: [u16], height: [f32], room: [u8]) -> Vec<u8> {
-    let out: Vec<u8> = std.Vec.filled(floor.len(), 0u8)
-    let up: Vec<u32> = []
-    let down: Vec<u32> = []
-    let last = grid.side.to_i32() - 2
-    for z in 0..last {
-        for x in 0..last {
-            let at = index(grid, x, z)
-            if floor[at] == NO_FLOOR { continue }
-            for step in ACROSS {
-                let j = index(grid, x + step.0, z + step.1)
-                if floor[j] == NO_FLOOR { continue }
-                let rise = height[j] - height[at]
-                if rise.abs() < CURB_LEAST || rise.abs() > CURB_MOST { continue }
-                up.push((if rise > 0.0 { j } else { at }).to_u32())
-                down.push((if rise > 0.0 { at } else { j }).to_u32())
-            }
-        }
-    }
-    // A few steps somewhere do not make a street.
-    if up.len() < 100 { return std.Vec.filled(floor.len(), SIDEWALK) }
-    let queue: Vec<u32> = Vec.with_capacity(floor.len())
-    for i in up {
-        if out[i.to_u64()] == 0 { queue.push(i) }
-        out[i.to_u64()] = SIDEWALK
-    }
-    let lowest = lowest_around(grid, down, height)
-    for i in down {
-        // Under a doorstep there is sidewalk, not road, and the road is lower still.
-        if height[i.to_u64()] > lowest[block_of(grid, i.to_u64())] + CURB_LEAST { continue }
-        if out[i.to_u64()] == 0 {
-            queue.push(i)
-            out[i.to_u64()] = ROAD
-        }
-    }
-    let next: u64 = 0
-    let round = queue.len()
-    let far_: u64 = 0
-    while next < queue.len() && far_ < CURB_REACH {
-        let at = queue[next].to_u64()
-        next += 1
-        for k in 0..4 {
-            let x = (at % grid.side).to_i32() + AROUND[k].0
-            let z = (at / grid.side).to_i32() + AROUND[k].1
-            if !inside(grid, x, z) || floor[index(grid, x, z)] == NO_FLOOR || out[index(grid, x, z)] != 0 { continue }
-            out[index(grid, x, z)] = out[at]
-            queue.push(index(grid, x, z).to_u32())
-        }
-        if next == round {
-            round = queue.len()
-            far_ += 1
-        }
-    }
-    for i in 0..out.len() { if out[i] == 0 { out[i] = if room[i] < ROOM_MOST { SIDEWALK } else { ROAD } } }
-    out
-}
-
-/// Finds the ground around `start`, which is anywhere above it.
-pub fn Ground.new(s: ichor.scene.Scene, start: math.Vec3) -> Ground { Ground.of_least(s, start, [], PIECE) }
+/// Finds the ground right below `start`.
+pub fn Ground.new(s: ichor.scene.Scene, start: math.Vec3) -> Ground { Ground.under(s, start, []) }
 
 /// Finds the ground right below `start`, where someone stands: a small closed room counts as well. The ground at `spots`, which
 /// are on the floor, is found too where no way leads to it.
-pub fn Ground.under(s: ichor.scene.Scene, start: math.Vec3, spots: [math.Vec3]) -> Ground { Ground.of_least(s, start, spots, CLOSET) }
-
-priv fn Ground.of_least(s: ichor.scene.Scene, start: math.Vec3, more: [math.Vec3], least: u64) -> Ground {
+pub fn Ground.under(s: ichor.scene.Scene, start: math.Vec3, spots: [math.Vec3]) -> Ground {
+    let more = spots
     let v = voxels(s, start)
-    let floor = reach(v, least)
-    reach_more(v, mut floor, more, least)
-    let height = heights(v, floor)
+    let floor = reach(v, CLOSET)
+    reach_more(v, mut floor, more, CLOSET)
+    let (height, kind) = heights(v, floor)
     let doorway = in_doorways(s, v)
     let grid = v.grid
-    let piece = pieces(v, floor, doorway, more, least)
+    let piece = pieces(v, floor, doorway, more, CLOSET)
     let room = rooms(grid, [n > 0 for n in piece])
-    let kind = if s.land is .Some(_) { [if x { WATER } else { SIDEWALK } for x in v.wet] } else { kinds(grid, floor, height, room) }
+    if s.land is .Some(_) { kind = [if x { WATER } else { SIDEWALK } for x in v.wet] }
     let spots: Vec<u32> = []
     for i in 0..room.len() {
         if room[i] < 2 || kind[i] != SIDEWALK || piece[i] != 1 { continue }

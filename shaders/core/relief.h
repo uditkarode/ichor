@@ -30,6 +30,7 @@ float threads_open(FRAME, Hit h, Surface s, float3 to, INOUT(uint) rng) {
     TriangleUV coords = triangle_uv(F, h.instance, v);
     float2 way = warp_at(F, m, coords.a * (1.0f - h.bary.x - h.bary.y) + coords.b * h.bary.x + coords.c * h.bary.y);
     Bolt b = bolt_at(F, h.instance, v, h.bary, e1, e2, s.smooth_, way);
+    if (!b.said) return 1.0f;
     float3 along = normalize(to - s.smooth_ * up);
     // As far as the highest thread can throw a shadow.
     float far_ = t.deep / rise, open_ = 1.0f;

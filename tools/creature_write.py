@@ -143,7 +143,7 @@ def facts(own):
 def write(own, to, name):
     fitted = Beast(own)
     about = {"about": own.told.about, "source": own.told.source, "license": own.told.license}
-    counts = figure_look.save(fitted, groups_of(own), to, name, [Track(own, m) for m in own.clips], about)
+    counts = figure_look.save(fitted, groups_of(own), to, name, [Track(own, m) for m in own.clips], about=about)
     (to / "creature.json").write_text(json.dumps(facts(own), default=lambda x: x.item()) + "\n")
     return fitted, counts
 

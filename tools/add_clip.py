@@ -114,7 +114,9 @@ def make(library, source, name, clip, how):
         speed = how.speed[like] if isinstance(how.speed, dict) else round(how.speed * m.size, 4)
         at, foot = motion.settle(std, m), [[std.index[f"{s} {b}"] for s in "LR"] for b in ("Toe0", "Foot")]
         lead = clip_says.lead(at[:, foot[1]], times) if speed > 0 else None
-        says = clip_says.extras(like, how.does, speed, how.loops, seconds, clip_says.contacts(at[:, foot[0]], m.root, library.ball[like], times, speed, how.loops), lead, way=how.way)
+        # Nobody stands in water that is as deep as they swim in.
+        stood = {"left": [], "right": []} if how.height == "water" else clip_says.contacts(at[:, foot[0]], m.root, library.ball[like], times, 0 if how.way == "up" else speed, how.loops)
+        says = clip_says.extras(like, how.does, speed, how.loops, seconds, stood, lead, way=how.way)
         made[like] = (std, m, says)
         if like == "man":
             told = {"name": name, "clip": clip, "seconds": round(seconds, 2), **{k: v for k, v in says.items() if k != "for"}}
@@ -244,7 +246,7 @@ def source_of(moves, rest, clip):
     return motion.Source(moves, figure_told.bones_of(moves, rest is not None), moves.world, rest is not None)
 
 
-def says_what(args, moves, clip, one):
+def says_what(args, moves, clip):
     """What the arguments and the file say about a clip, and refusals for what neither says or says wrongly."""
     own, at, wrong = moves.extras[clip], f" for the clip {clip!r}", []
     said = {k: getattr(args, k) if getattr(args, k) not in (None, "") else own.get(k) for k in ("does", "speed", "loops", "way")}
@@ -289,7 +291,7 @@ def add(args):
     for clip in clips:
         # The names of clips in a file are often good ones.
         name = args.name or (clip if len(clips) > 1 or moves.extras[clip] else "")
-        how, lacks = says_what(args, moves, clip, len(clips) == 1)
+        how, lacks = says_what(args, moves, clip)
         if bad := check_name(name, clip, of_library):
             lacks.append(bad)
         try:
