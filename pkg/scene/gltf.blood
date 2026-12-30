@@ -160,7 +160,7 @@ priv fn picture_of(t: GTexture) -> Option<u64> {
 @derive(std.Json) priv struct GImage { name: str = "", uri: str = "", @std.Json(rename: "bufferView") view: Option<u64> }
 @derive(std.Json) priv struct GPerspective { yfov: f64 = 0.9 }
 @derive(std.Json) priv struct GCamera { perspective: Option<GPerspective> }
-@derive(std.Json) priv struct GAsset { version: str = "2.0", generator: str = "" }
+@derive(std.Json) priv struct GAsset { version: str = "2.0" }
 @derive(std.Json) priv struct GFile {
     asset: GAsset = GAsset {}
     @std.Json(rename: "extensionsRequired") required: Vec<str> = []
