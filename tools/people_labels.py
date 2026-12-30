@@ -18,7 +18,7 @@ A color has these fields:
 is          one of `KINDS`
 garment     what the garment is called. `cloth` needs it
 fabric      one of `FABRICS`. `cloth` needs it, and nothing else has it
-part        which part of a thing, of skin or of hair it is, like the lips or a phone, in words of whoever made the picture
+part        which part of a garment, of skin or of hair it is, or which thing, by one of `PARTS`
 drop        true for what a scan has too much, like the floor of the scanner. The tools take it away
 """
 import json
@@ -41,6 +41,13 @@ BARE = ("skin", "eyes", "mouth", "nails")
 LEATHER = 0.25
 KINDS = ("skin", "eyes", "hair", "lashes", "mouth", "nails", "glasses", "cloth", "thing")
 FIELDS = ("is", "garment", "fabric", "part", "drop")
+# The words for `part`, by what a color is. Tools look for some of them by name.
+PARTS = {
+    "skin": ("lips", "whorl"),
+    "hair": ("beard", "whorl"),
+    "cloth": ("band", "belt", "brim", "crown", "hood", "letters", "lining", "print", "trim", "waxed"),
+    "thing": ("bracelet", "buckle", "button", "cufflink", "cup", "earring", "floor", "hair tie", "hairpin", "handle", "necklace", "phone", "ring", "rivet", "snap", "sole", "watch", "zipper"),
+}
 PERSON = {
     "person": "\"woman\", \"man\" or \"child\"",
     "bones": "the node of each bone by its name in `BONES`, or the name of a file with that. For a scan it has places, as `PLACES` says",
@@ -124,6 +131,8 @@ def check_color(where, color, x):
             raise Refused(f"{where}: {color}, {x['garment']}, is of {x['fabric']!r}. The fabrics are {listed(FABRICS)}")
     elif wrong := [k for k in ("garment", "fabric") if k in x]:
         raise Refused(f"{where}: {color} is {x['is']} and has a {listed(wrong)}, which only cloth has")
+    if "part" in x and x["part"] not in PARTS.get(x["is"], ()):
+        raise Refused(f"{where}: `part` of {color} is {x['part']!r}. The parts of {x['is']} are {listed(PARTS.get(x['is'], ()))}. A new word goes into PARTS of tools/people_labels.py")
     if x.get("drop", True) is not True:
         raise Refused(f"{where}: `drop` of {color} is {x['drop']!r}. It is true, or is not there")
 
