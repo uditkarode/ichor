@@ -9,8 +9,8 @@ import { Moves } from "./moving.js"
 import { Refusal, unknown } from "./refusal.js"
 import { picturesThere } from "./saves.js"
 import { settings } from "./settings.js"
-import { again, buttonNames, buttons, FAINT, FAMILIES, find, inputs, inspect, jsx, knowFonts, lay, mark_numbers, marks, paint, press, problems, same, written } from "./ui.js"
-import type { Act, Fonts, Held, Laid, Means, Past, Sights, Target, View, Box } from "./ui.js"
+import { again, buttonNames, buttons, FAMILIES, find, inputs, inspect, jsx, knowFonts, lay, mark_numbers, marks, paint, press, problems, same, written } from "./ui.js"
+import type { Act, Fonts, Held, Laid, Means, Past, Problem, Sights, Target, View, Box } from "./ui.js"
 import { clamp } from "./vec.js"
 import type { ScreensState, World } from "./world.js"
 
@@ -371,26 +371,26 @@ export class Screens {
   }
 
   /** The screens as text, and what is wrong with them. */
-  told(w: World): { screens: string; problems: { why: string; at: string; example: string }[] } {
+  told(w: World): { screens: string; problems: ToldProblem[] } {
     this.stale = true
     this.update(w)
-    return { screens: this.laid ? inspect(this.laid, this.sights(w)) : "", problems: this.wrong(w) }
+    return { screens: this.laid ? inspect(this.laid, this.sights(w)) : "", problems: this.wrong(w).map(toldOf) }
   }
-  private wrong(w: World): { why: string; at: string; example: string }[] {
+  private wrong(w: World): Problem[] {
     // What is behind the pause screen waits.
     const { menu } = w.s.screens
-    return problems(menu === null ? this.views : this.views.filter(v => v.name === menu), this.means, heldIn(w.s.screens)).map(p => ({ why: `${p.element}: ${p.why} (at ${p.at.join(", ")})`, at: `ui/${/\(([^/)]+)/.exec(p.element)?.[1] ?? ""}.tsx`, example: p.change }))
+    return problems(menu === null ? this.views : this.views.filter(v => v.name === menu), this.means, heldIn(w.s.screens))
   }
   /** Looks at the screens in a test: those that were not there yet, and the others now and then. */
-  check(w: World): { why: string; at: string; example: string }[] {
+  check(w: World): ToldProblem[] {
     const key = this.views.map(v => v.name).join(" ")
     const last = this.checked.get(key)
     if (!key || (last !== undefined && w.s.time - last < LOOKS_AGAIN)) return []
     this.checked.set(key, w.s.time)
     // What fades in or out is hard to read for a moment. Only what is as faint the next time stays that way.
-    const all = this.wrong(w), faint = new Set(all.filter(p => p.why.includes(FAINT)).map(p => p.why)), before = this.faint
-    this.faint = faint
-    return all.filter(p => !faint.has(p.why) || before.has(p.why))
+    const all = this.wrong(w).map(p => ({ faint: p.faint, told: toldOf(p) })), before = this.faint
+    this.faint = new Set(all.filter(p => p.faint).map(p => p.told.why))
+    return all.filter(p => !p.faint || before.has(p.told.why)).map(p => p.told)
   }
   private faint: ReadonlySet<string> = new Set()
 }

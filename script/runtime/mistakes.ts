@@ -97,7 +97,7 @@ export function explain(text: string, game: { files: Files; library: Library } |
       continue
     }
     const number = m[4]!
-    const file = m[1]!.replace(/^.*?((?:kinds|places|ui|texts|assets|tests|shared|kernels)\/[^/]+|game\.ts|[^/]+)$/, "$1")
+    const file = m[1]!.replace(/^.*?((?:kinds|places|ui|cutscenes|dialogues|texts|assets|tests|shared|kernels)\/[^/]+|game\.ts|[^/]+)$/, "$1")
     const why = m[5]!.replace(/State<NoInfer<(.*?)>>/g, "$1").replace(/import\("ichor"\)\./g, "").replace(/\(\(index: number\) => string \| undefined\) \| /g, "")
     const t: Told = { why, at: `${file}:${m[2]}` }
     // The types of a thing whose state has a name twice fit nothing, so what else is told about its file follows from that.
