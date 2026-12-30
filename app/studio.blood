@@ -20,7 +20,7 @@ priv const ALL_SIDES: [Side; 6] = [
 
 /// Saves a picture of models: of one from all sides, or of several with one view of each. `models` is what the script `engine_models`
 /// tells. Returns what the views show, from left to right in each row.
-fn draw_models(dev: ichor.gpu.Device, folders: ichor.game.Folders, models: str, path: str) -> Vec<str> needs { ichor.gpu.Gpu, ichor.scene.Fbx, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
+fn draw_models(dev: ichor.gpu.Device, folders: ichor.game.Folders, models: str, path: str) -> Vec<str> needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
     let s = ichor.scene.Scene.new()
     let made = try { ichor.game.add_models(mut s, folders, models)? } catch {
         ichor.game.Wrong { json } => fail refusal_in(json)

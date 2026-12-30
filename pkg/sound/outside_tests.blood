@@ -32,7 +32,7 @@ priv fn in_room(window: bool, p: math.Vec3, d: math.Vec3, far: f32) -> Option<Me
             let way: f32 = if side == 0 || side == 3 { 1.0 } else { -1.0 }
             let n = math.Vec3.new(if axis == 0 { way } else { 0.0 }, if axis == 1 { way } else { 0.0 }, if axis == 2 { way } else { 0.0 })
             least = t
-            best = .Some(Met { distance: t, normal: n, stuff: if pane { .Glass } else { .Brick } })
+            best = .Some(Met { distance: t, normal: n, stuff: if pane { .Glass } else { .Brick }, pane })
         }
     }
     best
@@ -108,4 +108,13 @@ test "each call of an animal is another one, as loud as it is, and ends" {
         let top = 94.0 + to_db(peak(out))
         assert top > c.level() - 5.0 && top < c.level() + 10.5
     }
+}
+
+test "a place sounds like what it says, unless a look wants something else" {
+    let g = Grounds { setting: .Town }
+    let near = g.near(math.Vec3.ZERO)
+    assert Weather {}.around(near).street && Weather {}.levels(near)[0] > 30.0
+    assert !Weather { setting: .Forest }.around(near).street && Weather { setting: .Nothing }.levels(near)[1] == SILENT
+    assert !Weather {}.around(Grounds {}.near(math.Vec3.ZERO)).street
+    assert Weather {}.levels(Grounds { setting: .Nothing }.near(math.Vec3.ZERO))[1] == SILENT
 }

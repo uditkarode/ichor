@@ -1,6 +1,6 @@
 import type { SceneThing } from "../runtime/scenery.js"
 
-/** What stands in assets/bistro/bistro.gltf by itself. tools/base_things.py writes this file. */
+/** What stands in assets/bistro/bistro.gltf by itself. It is written by hand, and `uv run tools/base_things.py check` reads it. */
 export const things: readonly SceneThing[] = [
   ["barrier", "Merged", -11.64, 16.22, 2.12, 0.23, 0.24, 1.48, 22, ["Merged", -11.35, 16.39, 0.88, 0.39, 0.59, 1.42, 22], ["Merged", -11.32, 16.37, 0.87, 0.4, 1.28, 1.55, 22], ["Merged", -11.91, 16.06, 0.88, 0.39, 0.59, 1.42, 22], ["Merged", -11.94, 16.08, 0.87, 0.4, 1.28, 1.55, 22]],
   ["barrier", "Merged", -9.64, 17.03, 2.12, 0.23, 0.24, 1.48, 22, ["Merged", -10.03, 16.91, 0.88, 0.39, 0.59, 1.42, 22], ["Merged", -10, 16.88, 0.87, 0.4, 1.28, 1.55, 22], ["Merged", -9.37, 17.18, 0.88, 0.4, 0.59, 1.42, 22], ["Merged", -9.34, 17.16, 0.87, 0.4, 1.28, 1.55, 22]],

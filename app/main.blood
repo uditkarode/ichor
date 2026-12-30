@@ -2,8 +2,8 @@
 namespace ichor
 
 const USAGE: str = """
-    ichor open [name=main] [size=1920x1080] [upscale=2] [textures=2048] [scene=assets/bistro/bistro.gltf] [loose=NAMES] [focus=1]
-                [props=assets/street.txt] [people=17] [between=1] [budget=MILLISECONDS] [dlss5=1] [sound=0] [volume=1]
+    ichor open [name=main] [size=1920x1080] [upscale=2] [textures=2048] [scene=assets/bistro/bistro.gltf] [loose=NAME:KG,...] [focus=1]
+                [props=FILE] [people=17] [between=1] [budget=MILLISECONDS] [dlss5=1] [sound=0] [volume=1]
         Opens a scene in a window. Click to look around, w a s d e q to move, shift to run, scroll for the pace,
         escape to let the mouse go, command f for the full screen, command q to end. On Linux these are f11 or control f,
         and control q, once escape has let the mouse go. Click again to throw a ball.
@@ -55,6 +55,10 @@ const USAGE: str = """
         Makes a movement for all figures of a game out of the animation of any person in an FBX, glTF, GLB, VRM or BVH file.
         The game plays it with self.act("NAME") or self.stance("NAME"). The answer tells how long it is, when feet are on the
         ground and whether it can go on without a jump, and has a picture of it in steps.
+    ichor add model FILE [game=.] [name=NAME]
+        Writes the script of a glTF file in the assets/ of a game, with empty fields for what only a person can know: what each
+        material is and how it sounds, which clips play and which nodes nobody shall see. The answer lists all materials,
+        nodes, clips and pictures that the file has, and what has to be stated before the model can be shown.
     ichor do [name=main] COMMAND ...
         Sends a command to either and prints the answer, one line of JSON. Begin with: ichor do help
     ichor mcp [name=main] [folder=.] [size=1920x1080] [upscale=2] [textures=2048] [scene=assets/bistro/bistro.gltf]
@@ -108,15 +112,15 @@ fn quote_arg(a: str) -> str {
 pub fn main() -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } {
     let args = std.os.args()
     if std.os.target() is .MacOs {
-        provide { ichor.metal.Mtl, ichor.metal.Pads, ichor.metal.Metal, ichor.metal.Window, ichor.coreaudio.Av, ichor.coreaudio.CoreAudio, ichor.scene.Fbx, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start } { report(args) }
+        provide { ichor.metal.Mtl, ichor.metal.Pads, ichor.metal.Metal, ichor.metal.Window, ichor.coreaudio.Av, ichor.coreaudio.CoreAudio, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start } { report(args) }
     } else if std.os.target() is .Windows {
-        provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Win, ichor.vulkan.Vulkan, ichor.vulkan.WinWindow, ichor.speaker.Lib, ichor.speaker.Memory, ichor.speaker.Call, ichor.speaker.Wasapi, ichor.sound.Desktop, ichor.scene.Fbx, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start } { report(args) } }
+        provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Win, ichor.vulkan.Vulkan, ichor.vulkan.WinWindow, ichor.speaker.Lib, ichor.speaker.Memory, ichor.speaker.Call, ichor.speaker.Wasapi, ichor.sound.Desktop, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start } { report(args) } }
     } else {
-        provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Vulkan, ichor.vulkan.Files, ichor.vulkan.Window, ichor.speaker.Lib, ichor.speaker.Memory, ichor.speaker.Call, ichor.speaker.Quiet, ichor.speaker.Linux, ichor.sound.Desktop, ichor.scene.Fbx, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start } { report(args) } }
+        provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Vulkan, ichor.vulkan.Files, ichor.vulkan.Window, ichor.speaker.Lib, ichor.speaker.Memory, ichor.speaker.Call, ichor.speaker.Quiet, ichor.speaker.Linux, ichor.sound.Desktop, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start } { report(args) } }
     }
 }
 
-priv fn report(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, ichor.scene.Fbx, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } {
+priv fn report(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } {
     if packed_game() is .Some(folder) { return start_packed(folder, args) }
     try { start(args)? } catch {
         ichor.gpu.GpuError { what, found, .. } => wrong(if found == "" { what } else { "$what. This computer has: $found" })
@@ -136,7 +140,7 @@ priv fn wrong(what: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, ichor.scene.Fbx, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, ichor.sound.SoundError, std.sys.IoError, std.Malformed, Refused, mcp.Error, mcp.stdio.Error } {
+priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, ichor.sound.SoundError, std.sys.IoError, std.Malformed, Refused, mcp.Error, mcp.stdio.Error } {
     let command = if args.len() > 0 { args[0].clone() } else { "" }
     if GAME_COMMANDS.any(|c| c == command) {
         let answer = about_game(command, args[1..])?
@@ -218,8 +222,6 @@ priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.S
         return TAKEN
     }
     let scene = option(args, "scene") ?? STREET
-    // The list names places in the street, so another scene brings its own.
-    let list = option(args, "props") ?? (if scene == STREET { "assets/street.txt" } else { "" })
     if plays && option(args, "game") is .None { fail Refused { why: "Tell ichor which game to play, like this: ichor play game=games/cafe_night" } }
     // A game names its own places, which may need no street.
     let needed = if folders.game == "" { scene } else { "script/ichor.d.ts" }
@@ -250,7 +252,11 @@ priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.S
             }
             _ => ?
         }
-    } else { open_session(dev, scene, list, option(args, "loose") ?? "", people.to_u64(), move settings)? }
+    } else {
+        let open_ = ichor.scene.left_open(scene)?
+        if open_.len() > 0 { std.sys.Stdio.eprintln("$scene does not say everything about itself, and what it does not say does not happen. It can have these in the extras of glTF, which are the custom properties of Blender:\n  ${std.text.join(open_, "\n  ")}") }
+        open_session(dev, scene, option(args, "props"), option(args, "loose") ?? "", people.to_u64(), move settings)?
+    }
     s.folder = std.path.resolve(".")?
     let between = number("between", option(args, "between") ?? "0")?
     s.need_between(between)?
@@ -301,8 +307,6 @@ const PLAYED: f64 = 15.0
 /// Pixels of a screen with 2560x1440.
 const PIXELS_1440: u64 = 3_686_400
 
-/// How large something in a scene can be, in meters, that `ichor open` lets people push.
-const LARGEST_LOOSE: f32 = 2.6
 const PROPS: u64 = 24
 
 /// Props to throw, each a number of times.
@@ -325,24 +329,24 @@ priv fn add_props(mut s: ichor.scene.Scene) -> Vec<(str, u64, ichor.motion.PropS
     out
 }
 
-priv fn open_session(dev: ichor.gpu.Device, scene: str, list: str, loose: str, count: u64, move settings: ichor.render.Settings) -> Session needs { ichor.gpu.Gpu, ichor.scene.Fbx, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
-    let s = ichor.scene.load_model(scene)?
-    let _ = s.settle_ground()
-    let _ = s.light_lanterns()
-    let _ = s.light_spots()
-    let _ = s.light_windows()
-    let _ = s.add_props(list, "assets/props")?
-    let _ = s.loosen([x.clone() for x in loose.split(",") if x != ""], LARGEST_LOOSE)
-    let chairs = ichor.people.find_seats(s)
-    let people = load_people(mut s, ["assets/people", std.path.join(std.path.parent(scene) ?? ".", "people")], count, chairs, [])?
+priv fn open_session(dev: ichor.gpu.Device, scene: str, list: Option<str>, loose: str, count: u64, move settings: ichor.render.Settings) -> Session needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
+    let (s, missing) = ichor.scene.open_as_is(scene)?
+    if missing.len() > 0 { std.sys.Stdio.eprintln("This is as near as $scene can be shown. Before a game can take it:\n  ${std.text.join(missing, "\n  ")}") }
+    // The scene names its own list, by the path from its file.
+    let own = if s.props == "" { "" } else { std.path.normalize(std.path.join(std.path.parent(scene) ?? ".", s.props)) }
+    let props_ = list ?? own
+    if props_ != "" { let _ = s.add_props(props_, "assets/props")? }
+    let _ = s.loosen(scene, [x.clone() for x in loose.split(",") if x != ""])?
+    let people = load_people(mut s, ["assets/people", std.path.join(std.path.parent(scene) ?? ".", "people")], count, [])?
     let props = add_props(mut s)
     people.enter(mut s, false)
-    let motion = ichor.motion.Motion.new(s, props, ichor.game.kinds_of(s), [ichor.motion.Chair { object: c.object, hips: c.at.add(math.Vec3.new(0.0, c.height, 0.0)), heading: c.heading } for c in chairs])?
+    let motion = ichor.motion.Motion.new(s, props, ichor.game.kinds_of(s), [ichor.motion.Chair { object: c.object, hips: c.at.add(math.Vec3.new(0.0, c.height, 0.0)), heading: c.heading } for c in s.seats])?
     motion.host(people.all.len(), ichor.sound.Stuff.Cloth.index())?
     people.sit_down(mut motion)?
     let view_ = s.view
     let settings_ = [(x.0.clone(), x.1) for x in s.settings]
-    let hearing = Hearing.new(tables_of(s, "_Paris_Table_cloth_01"))
+    let hearing = Hearing.new(tables_of(s))
+    hearing.grounds = ichor.game.grounds_of(s)
     let world = ichor.render.World.load(dev, move s, settings.texture_limit, "shaders")?
     let session = Session.new(ichor.render.Renderer.new(dev, move world, view_, move settings, "shaders")?, move motion, move people, move hearing)
     for x in settings_ {
