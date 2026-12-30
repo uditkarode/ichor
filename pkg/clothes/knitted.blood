@@ -2,8 +2,9 @@
 /// rows. It is drawn where a `sewing` has `loopers`.
 namespace ichor.clothes
 
-/// The thread on the inside of a seam or a hem: its color, how long its stitches are, and how thick it is.
-@derive(Copy) pub struct Loopers { pub thread: math.Vec3, pub stitch: f32, pub thick: f32 }
+/// The thread on the inside of a seam or a hem: its color, how long its stitches are, and how thick it is. It is drawn up to so far `within` the garment
+/// from an edge where that ends, as nobody sees the inside of a leg farther up.
+@derive(Copy) pub struct Loopers { pub thread: math.Vec3, pub stitch: f32, pub thick: f32, pub within: f32 = std.f32.MAX }
 
 /// What a seam leaves over of the piece `from_`, all along one of its edges. It lies on the inside of the piece `on`, `wide` across.
 struct Strip { from_: Side, on: Side, turned: bool, wide: f32, loopers: Loopers, wrapped: bool }
@@ -125,17 +126,49 @@ fn Maker.lower(m: Maker, mut out: Part, piece: u32, a: math.Vec2, b: math.Vec2, 
     m.cord(mut out, piece, path, thick, turns)
 }
 
-/// The left over cloth itself, up to its cut edge.
-fn Maker.left_over(m: Maker, x: Strip, grow: f32) -> Part {
+/// Whether a place of a piece is at most so far from an edge where the garment ends: a hem, or an edge that is left open.
+fn Maker.is_near_end(m: Maker, piece: u32, at: math.Vec2, within: f32) -> bool {
+    if within == std.f32.MAX { return true }
+    let finishes = m.relief.finishes[piece.to_u64()]
+    for e in 0..finishes.len() {
+        let f = finishes[e]
+        if f.ending != .Fold && (f.ending != .Cut || f.other is .Some(_)) { continue }
+        let l = m.relief.shapes[piece.to_u64()].edges[e]
+        if l.at(l.nearest(at, 0, l.points.len() - 2).0).0.distance(at) <= within { return true }
+    }
+    false
+}
+
+/// The parts of a strip that are drawn, each from where to where along its seam.
+fn Maker.drawn_of(m: Maker, x: Strip) -> Vec<(f32, f32)> {
+    let line = m.relief.shapes[x.on.piece.to_u64()].edges[x.on.edge.to_u64()]
+    if x.loopers.within == std.f32.MAX { return [(0.0, line.long())] }
+    let out: Vec<(f32, f32)> = []
+    let n = std.f32.ceil(line.long() / 0.004).to_u64()
+    let begun: Option<f32> = .None
+    for i in 0..=n {
+        let s = line.long() * i.to_f32() / n.to_f32()
+        let near = m.is_near_end(x.on.piece, line.at(s).0, x.loopers.within)
+        if near && begun is .None { begun = .Some(s) }
+        if !near || i == n {
+            if begun is .Some(a) { if s > a { out.push((a, s)) } }
+            begun = .None
+        }
+    }
+    out
+}
+
+/// A part of the left over cloth itself, up to its cut edge.
+fn Maker.left_over(m: Maker, x: Strip, part: (f32, f32), grow: f32) -> Part {
     let line = m.relief.shapes[x.on.piece.to_u64()].edges[x.on.edge.to_u64()]
     let other = m.relief.shapes[x.from_.piece.to_u64()].edges[x.from_.edge.to_u64()]
     let t = thickness(m.garment.piece(x.from_.piece).fabric) * PRESSED
     let skin = Skin {}
     let rows: [(f32, f32); 5] = [(0.0001, 0.0), (0.0018, 0.0), (x.wide * 0.55, 0.0), (x.wide - 0.0002, 0.0), (x.wide, t * 0.9)]
-    let n = std.num.max(std.f32.ceil(line.long() / (m.level.edge * 1.6 * grow)).to_u64(), 1)
+    let n = std.num.max(std.f32.ceil((part.1 - part.0) / (m.level.edge * 1.6 * grow)).to_u64(), 1)
     for i in 0..=n {
-        let share = i.to_f32() / n.to_f32()
-        let s = share * line.long()
+        let s = part.0 + (part.1 - part.0) * i.to_f32() / n.to_f32()
+        let share = s / line.long()
         // As places beyond the edge of its own piece, from where the seam carries them over to the other one.
         let far_ = (if x.turned { share } else { 1.0 - share }) * other.long()
         let (q, out) = (other.at(far_).0, left_of(way_at(other, far_)).neg())
@@ -150,8 +183,8 @@ fn Maker.left_over(m: Maker, x: Strip, grow: f32) -> Part {
     m.dress(x.from_.piece, skin)
 }
 
-/// The threads around the cut edge of a strip: at each stitch one goes straight to the edge and comes back aslant, and at both sides they are linked.
-priv fn Maker.wrapped(m: Maker, mut out: Part, x: Strip) {
+/// The threads around the cut edge of a part of a strip: at each stitch one goes straight to the edge and comes back aslant, and at both sides they are linked.
+priv fn Maker.wrapped(m: Maker, mut out: Part, x: Strip, part: (f32, f32)) {
     let line = m.relief.shapes[x.on.piece.to_u64()].edges[x.on.edge.to_u64()]
     let (thick, r) = (x.loopers.thick, x.loopers.thick * 0.5)
     let seed = x.on.piece * 131 + x.on.edge * 29 + 11
@@ -170,6 +203,7 @@ priv fn Maker.wrapped(m: Maker, mut out: Part, x: Strip) {
     }
     for i in 0..holes.len() - 1 {
         let (s, z) = (holes[i], holes[i + 1])
+        if s < part.0 || z > part.1 { continue }
         let turns = s / (thick * TURN)
         let (near, far_) = (NEEDLE + r * chance(seed, i.to_i64()), x.wide + r * 0.6 * (chance(seed + 1, i.to_i64()) - 0.5))
         lay(m, mut out, x, (s, near), (s + (z - s) * 0.12, far_), 0.0, turns)
@@ -210,7 +244,7 @@ priv fn Maker.lower_threads(m: Maker, mut parts: Vec<Part>, piece: u32) {
         }
         for i in 0..seats.len() - 1 {
             let (a, b) = (seats[i], seats[i + 1])
-            if a.piece != b.piece { continue }
+            if a.piece != b.piece || !m.is_near_end(a.piece, a.at, l.within) { continue }
             let turns = w.holes[i] / (l.thick * TURN)
             if sewing.chain {
                 for bow in [-1.05f32, 1.05] { m.lower(mut parts[k], a.piece, a.at, b.at, l.thick, l.thick * bow, turns + bow) }
@@ -237,7 +271,9 @@ fn Maker.inside(m: Maker, piece: u32, grow: f32) -> Vec<Part> {
     let near = m.level.stitch > 4
     if near { m.lower_threads(mut parts, piece) }
     let strips = m.strips(piece)
-    for x in strips { if near && x.wrapped { let k = part_of(mut parts, x.loopers.thread); m.wrapped(mut parts[k], x) } }
-    for x in strips { parts.push(m.left_over(x, grow)) }
+    for x in strips { for part in m.drawn_of(x) {
+        if near && x.wrapped { let k = part_of(mut parts, x.loopers.thread); m.wrapped(mut parts[k], x, part) }
+        parts.push(m.left_over(x, part, grow))
+    } }
     parts
 }

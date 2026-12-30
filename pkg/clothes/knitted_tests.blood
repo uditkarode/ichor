@@ -24,6 +24,7 @@ test "threads of the inside that can't be are refused" {
     assert faults_with("\"kind\": \"overlock\", \"loopers\": {\"stitch\": 0.0025}") == ["sewing[0].loopers.thread"]
     assert faults_with("\"kind\": \"overlock\", \"loopers\": {\"thread\": \"white\", \"stitch\": 0.0025}") == ["sewing[0].loopers.thread"]
     assert faults_with("\"kind\": \"overlock\", \"loopers\": {\"thread\": \"#ffffff\", \"stitch\": 0.0025, \"rows\": 2}") == ["sewing[0].loopers.rows"]
+    assert faults_with("\"kind\": \"overlock\", \"loopers\": {\"thread\": \"#ffffff\", \"stitch\": 0.0025, \"within\": 0}") == ["sewing[0].loopers.within"]
     assert faults_with("\"kind\": \"plain\", \"loopers\": {\"thread\": \"#ffffff\", \"stitch\": 0.0025}") == ["sewing[0].loopers"]
     assert faults_with("\"rows\": 1, \"thread\": \"#ffffff\", \"from_edge\": 0.002, \"stitch\": 0.003, \"stitches\": \"cover\"") == ["sewing[0].stitches"]
 }
@@ -105,7 +106,7 @@ test "what an overlocked seam leaves over lies on the inside, as wide as the fil
         assert strips.len() == 7
         for x in strips {
             let line = m.relief.shapes[x.on.piece.to_u64()].edges[x.on.edge.to_u64()]
-            let p = m.left_over(x, 1.0)
+            let p = m.left_over(x, (0.0, line.long()), 1.0)
             assert p.stuff is .Cloth { fabric, .. } && fabric == g.piece(x.from_.piece).fabric
             // The flat part of it, without its cut edge.
             let area: f32 = 0.0
