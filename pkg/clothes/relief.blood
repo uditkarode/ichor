@@ -149,7 +149,7 @@ fn Ridge.near(c: Ridge, p: math.Vec2) -> Option<(f32, f32)> {
 }
 
 /// How high the crest of a crease stands that is worn as much as can be, as a share of how wide it is.
-priv const CREASED: f32 = 0.24
+priv const CREASED: f32 = 0.42
 
 /// The parts of a band that are near a cell of a grid.
 @derive(Copy) struct Near { band: u32, first: u32, last: u32 }
