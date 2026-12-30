@@ -340,11 +340,15 @@ float3 tame_sent(FRAME, float3 c, uint layer) { return tame_to(c, brightest(F) *
 // Light at a surface that the cache has no entry for, the sun apart: a lamp, and a path that ends where the cache has one.
 // What the path meets counts for the light it gives back, since the lamps are asked for theirs at each surface.
 #define EXPLORE_BOUNCES 3
+// Between layers of thin cloth light goes to and fro more often, so paths that are at cloth go on for so many.
+#define EXPLORE_LAYERS 8
+bool explores_on(FRAME, uint layer, int bounces) { return bounces < EXPLORE_BOUNCES || (cloth_here(F) != 0u && layer != 0u && bounces < EXPLORE_LAYERS); }
 // Without `apart` the light of lamps that are apart stays out, for those who get it from the spots.
 float3 explore(FRAME, float3 p, float3 n, bool apart, INOUT(uint) rng, OUT(float3) sun) {
     sun = sun_shadowed(F, p, n, n, rng);
     float3 light = apart ? lamps_on(F, p, n, n, 4, true, rng) : fixed_lamps_on(F, p, n, n, 4, true, rng), through = float3(1.0f), t, b;
-    for (int k = 0; k < EXPLORE_BOUNCES; k++) {
+    bool goes_on = true;
+    for (int k = 0; goes_on; k++) {
         basis(n, t, b);
         float3 d = to_world(sample_cosine(random2(rng)), t, b, n), origin = offset_origin(p, n), all, sunless;
         Hit h;
@@ -357,7 +361,7 @@ float3 explore(FRAME, float3 p, float3 n, bool apart, INOUT(uint) rng, OUT(float
         float3 left_out;
         float2 changed;
         if (apart ? cache_light(F, s.p, s.ng, s.layer, 1e6f, rng, all, sunless) : cache_light_changed(F, s.p, s.ng, s.layer, 1e6f, rng, all, sunless, left_out, changed)) return light + through * sent_back(F, s, d, sunless, max(all - sunless, float3(0.0f)));
-        bool goes_on = k + 1 < EXPLORE_BOUNCES;
+        goes_on = explores_on(F, s.layer, k + 1);
         light += through * sent_back(F, s, d, apart ? lamps_on(F, s.p, s.ng, s.ng, 1, goes_on, rng) : fixed_lamps_on(F, s.p, s.ng, s.ng, 1, goes_on, rng), sun_shadowed(F, s.p, s.ng, s.ng, rng));
         through *= s.white;
         p = s.p;
