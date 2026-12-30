@@ -204,8 +204,8 @@ fn Recorder.write(move f: Recorder, path: str, body: ichor.scene.RigSolid, sheet
 
 /// `trials worn figure=FILE clip=FILE wears=trousers,tee apart=0.0125 fine=0 out=PATH`: moves the plain body in clothes, prints how long the card worked for a
 /// frame, and writes where all points are. `apart` is how far apart those of the cloth are. With `fine` above zero a mesh with that distance hangs on it and is
-/// drawn, and goes to `PATH.fine`. With `garments=jeans,plain_shirt:in` it wears those of `assets/clothes`, and `keep` is the folder for how they lie. What the cloth did is counted from these files, without the card.
-fn worn(dev: ichor.gpu.Device, g: Given) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+/// drawn, and goes to `PATH.fine`. With `garments=jeans,plain_shirt:in` it wears those of `assets/clothes`, and `keep` is the folder for how they lie. Their points are `size` meters apart, and with `distance=1` the drawn meshes for that distance hang on them. What the cloth did is counted from these files, without the card.
+fn worn(dev: ichor.gpu.Device, g: Given) -> u8 needs { ichor.gpu.Gpu, std.tasks.Tasks, std.sys.Stdio, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let shells: Vec<Shell> = []
     for (name, ease) in [("trousers", 0.007f32), ("tee", 0.013)] {
         if !g.word("wears", "trousers,tee").contains(name) { continue }
@@ -213,7 +213,7 @@ fn worn(dev: ichor.gpu.Device, g: Given) -> u8 needs { ichor.gpu.Gpu, std.sys.St
     }
     let (rig, clip) = (rig_in(g.word("figure", ""))?, clip_in(g.word("clip", ""))?)
     let garments = g.word("garments", "")
-    let on = if garments != "" { attire(rig, garments_in(garments)?, g.word("keep", "build/drapes"))? } else { attire_of(shells, g.num("apart", 0.0125), g.num("fine", 0.0), rig.skeleton.rest)? }
+    let on = if garments != "" { attire(rig, garments_in(garments)?, g.word("keep", "build/drapes"), g.num("size", ichor.clothes.SIZE), if g.word("distance", "") == "" { .None } else { .Some(g.num("distance", 1.0).to_u64()) })? } else { attire_of(shells, g.num("apart", 0.0125), g.num("fine", 0.0), rig.skeleton.rest)? }
     let w = Worn.new(dev, g.word("shaders", "shaders"), rig, move clip, move on, pace_of(g))?
     defer w.close()
     w.comes = g.num("comes", w.comes)
