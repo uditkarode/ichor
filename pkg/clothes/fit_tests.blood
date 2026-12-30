@@ -99,11 +99,11 @@ test "garments are drawn together on bodies of every build without going through
             let b = plain_body(tall, wide)
             for name in ["tube_skirt", "plain_shirt"] {
                 let d = match try b.drape([(read_example(name)?, false)], 0.024, .None) { .Ok(d) => d, .Err(f) => { std.test.fail_msg("$name on $tall $wide: ${f.at}: ${f.why}"); continue } }
-                let (sheet, worn) = (d.sheets[0].clone(), d.drawn[0].clone())
+                let (sheet, worn) = (d.sheets[0].clone(), d.lies[0])
                 let inside: u64 = 0
                 let field = Field.of(b.points, b.triangles)
                 for t in sheet.triangles {
-                    let (p, q, r) = (worn.points[t.points[0].to_u64()], worn.points[t.points[1].to_u64()], worn.points[t.points[2].to_u64()])
+                    let (p, q, r) = (sheet.points[t.points[0].to_u64()], sheet.points[t.points[1].to_u64()], sheet.points[t.points[2].to_u64()])
                     if field.look(p.add(q).add(r).scale(1.0 / 3.0)).0 < 0.0 { inside += 1 }
                 }
                 if worn.deep > 0.0 || inside > 0 || worn.strain > 0.03 { std.test.fail_msg("$name on $tall $wide: ${worn.deep} deep, $inside triangles inside, strain ${worn.strain}, most ${worn.most}") }
@@ -153,7 +153,7 @@ test "a shirt lies outside of a skirt, or inside of it when it is tucked in" {
             let (near, beneath) = (0u64, 0u64)
             for p in outer.points { let far = empty.look(p).0; if far < REACH * 0.9 { near += 1; if far < 0.0 { beneath += 1 } } }
             if near < 50 || beneath * 100 > near { std.test.fail_msg("tucked $tucked: $beneath of $near points are beneath") }
-            for x in d.drawn { if x.deep > 0.0 || x.strain > 0.05 { std.test.fail_msg("tucked $tucked: ${x.deep} deep, strain ${x.strain}, most ${x.most}") } }
+            for x in d.lies { if x.deep > 0.0 || x.strain > 0.05 { std.test.fail_msg("tucked $tucked: ${x.deep} deep, strain ${x.strain}, most ${x.most}") } }
         }
     }
 }
