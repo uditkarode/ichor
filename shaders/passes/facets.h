@@ -49,7 +49,7 @@ KERNEL_LINE(build_facets) {
         below = base * metal;
     } else {
         f0 = max(m.specular * spec, float3(0.02f));
-        below = f0 * smoothstep(0.06f, 0.2f, max3(f0));
+        below = f0 * metal_in(f0);
         diffuse = base * (1.0f - max3(f0));
         rough = 1.0f - (1.0f - rough) * gloss;
     }

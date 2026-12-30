@@ -97,10 +97,10 @@ priv fn sheet(mut f: Faces, xs: [f32], zs: [f32], y: f32, turn: math.Quat, at: m
 }
 priv const FAR_LINES: [f32; 10] = [-5200.0, -1600.0, -500.0, -160.0, -50.0, 50.0, 160.0, 500.0, 1600.0, 5200.0]
 
-priv fn Scene.water_material(mut s: Scene, flows: f32) -> Coating {
-    let name = "water $flows"
+priv fn Scene.water_material(mut s: Scene, liquid: Liquid) -> Coating {
+    let name = "water ${liquid.number()}"
     for i in 0..s.material_names.len() { if s.material_names[i] == name { return Coating { material: i.to_u32(), wide: 1.0 } } }
-    Coating { material: s.add_material(name, Material { base: math.Vec3.ONE, roughness: 0.0, index: 1.333, cutoff: flows, flags: MATERIAL_METAL_ROUGH | MATERIAL_GLASS | MATERIAL_WATER | MATERIAL_TWO_SIDED }), wide: 1.0 }
+    Coating { material: s.add_material(name, Material { base: math.Vec3.ONE, roughness: 0.0, index: 1.333, liquid, flags: MATERIAL_METAL_ROUGH | MATERIAL_GLASS | MATERIAL_WATER | MATERIAL_TWO_SIDED }), wide: 1.0 }
 }
 
 /// Adds the surfaces of all water.
@@ -112,12 +112,12 @@ priv fn Scene.add_waters(mut s: Scene, l: Land) {
         s.instances.push(Instance { mesh, object, to_world: math.Transform.IDENTITY })
     }
     if l.def.beyond == "sea" {
-        let f = Faces { coating: s.water_material(1.0) }
+        let f = Faces { coating: s.water_material(.Sea) }
         sheet(mut f, FAR_LINES, FAR_LINES, SEA_LEVEL, math.Quat.IDENTITY, math.Vec3.ZERO)
         done(mut s, object, f)
     }
     for p in l.pools() {
-        let f = Faces { coating: s.water_material(0.12) }
+        let f = Faces { coating: s.water_material(.Pool) }
         sheet(mut f, [-p[2], p[2]], [-p[3], p[3]], p[5], math.Quat.from_rotation_y(-p[4]), math.Vec3.new(p[0], 0.0, p[1]))
         done(mut s, object, f)
     }
@@ -126,7 +126,7 @@ priv fn Scene.add_waters(mut s: Scene, l: Land) {
         let y = if x.ys.len() > 0 { x.ys[0] } else { 0.0 }
         match x.is {
             .Sea => {
-                let f = Faces { coating: s.water_material(1.0) }
+                let f = Faces { coating: s.water_material(.Sea) }
                 let turn = math.Quat.from_rotation_y(-std.f32.atan2(x.way.x, -x.way.y))
                 // Up to the shore and what of it is cut by coves.
                 let zs: Vec<f32> = [-5200.0, -1600.0, -500.0, -160.0, -50.0, x.half * 0.5 + 6.0]
@@ -134,7 +134,7 @@ priv fn Scene.add_waters(mut s: Scene, l: Land) {
                 done(mut s, object, f)
             }
             .Lake => {
-                let f = Faces { coating: s.water_material(0.35) }
+                let f = Faces { coating: s.water_material(.Lake) }
                 let wide = std.f32.max(x.half / 24.0, 1.0)
                 let reach = x.half * 1.3 + wide
                 let (low, high) = (x.points[0], x.points[0])
@@ -159,7 +159,7 @@ priv fn Scene.add_waters(mut s: Scene, l: Land) {
                 done(mut s, object, f)
             }
             .River => {
-                let f = Faces { coating: s.water_material(0.6) }
+                let f = Faces { coating: s.water_material(.River) }
                 let rows: Vec<Point> = []
                 let reach = x.half * 1.35 + 0.8
                 let last = x.points.len() - 1
@@ -297,7 +297,7 @@ pub fn Land.grows(l: Land, r: PlantRule, x: f32, z: f32, g: GroundAt, up: f32) -
     let rock = is_rock(r.kind)
     if r.kind == "reeds" { if g.shore > 0.9 || g.shore < -2.2 || g.water - g.y > 0.55 { return false } } else {
         if g.shore < 0.25 || (g.shore < 30.0 && g.y < g.water + (if trunk { 0.35 } else { 0.10 })) { return false }
-        if !rock && g.flows >= 0.99 && g.shore < 6.0 { return false }
+        if !rock && g.of == .Sea && g.shore < 6.0 { return false }
     }
     if up < (if rock { 0.35 } else if trunk { 0.80 } else { 0.74 }) { return false }
     // Nothing grows on ways, on bare rock and in sand.
@@ -407,7 +407,7 @@ pub fn Scene.add_land(mut s: Scene, move l: Land) needs { std.sys.Fs } {
 }
 
 /// The maps that the shaders read the ground from: how much of the first and of the last four layers covers each texel, from 0 to
-/// 255, and the height of the water, how far its shore is and how strong its waves are, as floats.
+/// 255, and the height of the water, how far its shore is, the number of the liquid that it is and the height of the ground, as floats.
 pub struct LandMaps { pub first: Vec<u32>, pub last: Vec<u32>, pub water: Vec<f32> }
 
 pub fn Land.maps(l: Land, side: u64) -> LandMaps {
@@ -425,10 +425,10 @@ pub fn Land.maps(l: Land, side: u64) -> LandMaps {
         out.first.push(word(w, 0))
         out.last.push(word(w, 4))
         if l.pool(x, z) is .Some((level, edge)) {
-            for v in [level, std.f32.clamp(edge - 1.0, -60.0, 60.0), 0.12, g.y] { out.water.push(v) }
+            for v in [level, std.f32.clamp(edge - 1.0, -60.0, 60.0), Liquid.Pool.number().to_f32(), g.y] { out.water.push(v) }
             continue
         }
-        for v in [if g.shore < SHORE * 1.5 { g.water } else { NO_WATER * 0.01 }, std.f32.clamp(g.shore, -60.0, 60.0), g.flows, g.y] { out.water.push(v) }
+        for v in [if g.shore < SHORE * 1.5 { g.water } else { NO_WATER * 0.01 }, std.f32.clamp(g.shore, -60.0, 60.0), g.of.number().to_f32(), g.y] { out.water.push(v) }
     } }
     out
 }
@@ -457,6 +457,6 @@ test "a land has ground, water and trees, and each tree has a trunk" { provide {
         if d < -0.4 { on += 1 } else if d > 0.5 && d < 3.0 { beside += 1 }
     } }
     assert on == 0 && beside > 500
-    let water = s.instances.any(|i| s.materials[s.meshes[i.mesh.to_u64()].material.to_u64()].flags & MATERIAL_WATER != 0)
-    assert water
+    let waters = [s.materials[s.meshes[i.mesh.to_u64()].material.to_u64()].liquid for i in s.instances if s.materials[s.meshes[i.mesh.to_u64()].material.to_u64()].flags & MATERIAL_WATER != 0]
+    assert waters.len() > 0 && !waters.any(|w| w != .Lake)
 } }

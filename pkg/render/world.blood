@@ -284,7 +284,7 @@ priv fn push_vec3(mut out: Vec<u32>, v: math.Vec3) {
 priv const NO_FABRIC_AT_ALL: u32 = 15
 
 priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
-    let out: Vec<u32> = Vec.with_capacity(materials.len() * 30)
+    let out: Vec<u32> = Vec.with_capacity(materials.len() * 31)
     for m in materials {
         push_vec3(mut out, m.base)
         out.push(m.cutoff.to_bits())
@@ -310,6 +310,7 @@ priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
         out.push(m.tuned.bright.to_bits())
         out.push(if m.tuned.fabric == .Some(0) { NO_FABRIC_AT_ALL } else { m.fabric_now() })
         out.push(m.fabric_picture())
+        out.push(m.liquid.number())
     }
     out
 }

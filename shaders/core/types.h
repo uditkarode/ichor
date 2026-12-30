@@ -57,6 +57,8 @@ struct Material {
     // The number of what it is woven or knitted of in `core/fabrics.h`, or 0. With a texture each place has its own: 16 times that is
     // in its red.
     uint fabric, fabric_texture;
+    // The liquid that it is the surface of, as LIQUID_POOL and so on, or 0.
+    uint liquid;
 };
 
 struct Light {
@@ -213,6 +215,12 @@ struct LampChanges {
 #define MATERIAL_GROWN 33554432u
 #define MATERIAL_RELIEF 67108864u
 #define MATERIAL_CARVED 134217728u
+// The numbers of `Liquid` in `pkg/scene/scene.blood`.
+#define LIQUID_POOL 1u
+#define LIQUID_LAKE 2u
+#define LIQUID_RIVER 3u
+#define LIQUID_SEA 4u
+#define LIQUID_DRINK 5u
 #define SIGN_STEPS 8.0f
 // How wide the beam of a lamp is that shines one way: a number from 1 to 15 in these bits, or 0 for one that shines all around.
 #define BEAM_SHIFT 20u
@@ -239,7 +247,9 @@ struct Hit { uint instance; uint primitive; float2 bary; float t; };
 
 // What a camera ray meets first. `instance` is NO_HIT for the sky.
 // For a reflection behind glass, primary can replace the distance with
-// the mirror instance. The first instance stays available to rain.
+// the mirror instance. The first instance stays available to rain, with
+// SEEN_WATER where rain has left water behind it.
+#define SEEN_WATER 0x80000000u
 struct Seen { uint instance, primitive; packed_float2 bary; uint distance_or_mirror; };
 
 // Camera-relative positions for repeated taps of the denoisers. LitPoint

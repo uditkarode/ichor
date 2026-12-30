@@ -40,7 +40,7 @@ pub const MATERIAL_SIGN: u32 = 131072
 pub const MATERIAL_RUNS: u32 = 262144
 /// Open ground, whose layers `shaders/core/land.h` works out from where it is. With a `depth` of 1 it is rock everywhere.
 pub const MATERIAL_LAND: u32 = 524288
-/// With `MATERIAL_GLASS`: the surface of a lake, a river or a sea. `cutoff` says how strong its waves are, from 0 to 1.
+/// With `MATERIAL_GLASS`: the surface of open water. `Material.liquid` says which.
 pub const MATERIAL_WATER: u32 = 16777216
 /// With `MATERIAL_FOLIAGE`: leaves that a program grew. The coordinates of each corner say which leaf it is and where on it, as
 /// `shaders/core/leaf.h` reads them.
@@ -80,9 +80,25 @@ pub const BEAM_SHIFT: u32 = 20
     pub dust: f32 = 0.0
     pub tuned: Tuned = Tuned {}
     pub matter: Matter = Matter.Plain
+    pub liquid: Liquid = Liquid.None
     /// The place of what it is woven or knitted of in `FABRICS`, or 0. With a texture each place has its own, 16 times that in its red.
     pub fabric: u32 = 0
     pub fabric_texture: u32 = NO_TEXTURE
+}
+
+/// What a material is the surface of. The shaders have waves, foam and colors for each water, and know a drink from the glass around it.
+@derive(Copy, Eq, Show) pub enum Liquid { None, Pool, Lake, River, Sea, Drink }
+
+/// The number of a liquid in the shaders, which is `LIQUID` and its name in `shaders/core/types.h`.
+pub fn Liquid.number(l: Liquid) -> u32 {
+    match l {
+        .None => 0
+        .Pool => 1
+        .Lake => 2
+        .River => 3
+        .Sea => 4
+        .Drink => 5
+    }
 }
 
 /// What someone changed of a material by eye: what is added to its roughness, after its pictures, and factors for what it mirrors

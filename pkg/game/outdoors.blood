@@ -36,7 +36,7 @@ priv fn shores_of(l: ichor.scene.Land) -> Vec<ichor.sound.Shore> {
         for i in 0..side {
             let (x, z) = (i.to_f32() * step - l.half, k.to_f32() * step - l.half)
             let g = l.at(x, z)
-            let of: ichor.sound.Nature = if g.flows >= 0.99 { .Surf } else if g.flows > 0.5 { .River } else { .Lake }
+            let of: ichor.sound.Nature = match g.of { .Sea => .Surf, .River => .River, _ => .Lake }
             // The shore is where the way over the water to it goes through zero, between this point and the one before it on each axis.
             for (before, dx, dz) in [(left, step, 0.0f32), (above[i], 0.0f32, step)] {
                 if (i == 0 && dx > 0.0) || (k == 0 && dz > 0.0) || (before < 0.0) == (g.shore < 0.0) { continue }
