@@ -4,12 +4,15 @@
 """Writes into glTF files what their materials are, in the `extras` that the engine reads, and has the words for what things are.
 
 Run it with: uv run tools/facts.py LIST FILE.gltf...
-A list is one of tools/facts_*.txt: street, cafe or props. Each line has the name of a material, and then:
+A list is one of tools/facts_*.txt: alley, street, cafe or props. Each line has the name of a material, and then:
   is=WORD     what it is, and
   like=WORD   what it sounds like, which each material has to say
   varnish=N   a layer of clear varnish that is this rough
-  base=R,G,B  its color
-  glow=R,G,B  the light that it gives off
+  base=R,G,B  what the color in its picture is multiplied with
+  rough=N     how rough it is, from 0 to 1, where a picture does not say more
+  gray=N      for a floor outside, the share of its color that feet, wheels and weather have taken, from 0 to 1
+  relief=WORD what its bumps do: shadows for casting some in the sun, carved for being there as triangles
+  glow=R,G,B  the light that it gives off, in kilocandelas for each square meter
 A line [NAME] begins the materials of the model with that name. Whatever is unknown, missing or said twice is refused.
 
 For all words and what they mean: uv run tools/facts.py words
@@ -84,8 +87,13 @@ SOUNDS = ("stone", "plaster", "brick", "wood", "glass", "metal", "fabric", "gras
 
 # What each material has to say.
 NEEDED = {"is": ("what it is", MATERIALS), "like": ("what it sounds like", SOUNDS)}
-NUMBERS = {"varnish": 1, "base": 3, "glow": 3}
-KEYS = ("is", "like", *NUMBERS)
+# What the bumps of a material can do. pkg/scene/wear.blood reads these words.
+RELIEFS = ("shadows", "carved")
+
+NUMBERS = {"varnish": 1, "base": 3, "rough": 1, "gray": 1, "glow": 3}
+# Those of them that go from 0 to 1.
+SHARES = ("varnish", "rough", "gray")
+KEYS = ("is", "like", "relief", *NUMBERS)
 
 
 def refuse(text):
@@ -111,19 +119,25 @@ def sound(w, of):
     return word(w, SOUNDS, f"what the material {of} sounds like")
 
 
+def bumps(w, of):
+    return word(w, RELIEFS, f"what the bumps of {of} do")
+
+
 def fact(text, of, place):
     """One word of a line, as its key and its value."""
     key, _, value = text.partition("=")
     if key not in KEYS or not value:
         refuse(f"{place}: {of} has \"{text}\". What can be said is {', '.join(f'{k}={k[0].upper()}' if k in NUMBERS else f'{k}=WORD' for k in KEYS)}")
     if key not in NUMBERS:
-        return key, (material if key == "is" else sound)(value, f"{of} ({place})")
+        return key, {"is": material, "like": sound, "relief": bumps}[key](value, f"{of} ({place})")
     try:
         numbers = [float(x) for x in value.split(",")]
     except ValueError:
         numbers = []
     if len(numbers) != NUMBERS[key]:
         refuse(f"{place}: {of} has \"{text}\". {key} needs {'a number' if NUMBERS[key] == 1 else f'{NUMBERS[key]} numbers with commas between them'}")
+    if key in SHARES and not 0 <= numbers[0] <= 1:
+        refuse(f"{place}: {of} has \"{text}\". {key} goes from 0 to 1")
     return key, numbers
 
 
@@ -163,13 +177,25 @@ def read(name):
 
 def put(m, facts):
     """Writes what holds for a material into it."""
-    m["extras"] = m.get("extras", {}) | {k: facts[k] for k in NEEDED if k in facts}
+    m["extras"] = m.get("extras", {}) | {k: facts[k] for k in (*NEEDED, "relief") if k in facts}
+    if "gray" in facts:
+        m["extras"]["gray"] = facts["gray"][0]
     if "varnish" in facts:
         m.setdefault("extensions", {})["KHR_materials_clearcoat"] = {"clearcoatFactor": 1.0, "clearcoatRoughnessFactor": facts["varnish"][0]}
     if "glow" in facts:
-        m["emissiveFactor"] = facts["glow"]
+        # A factor goes up to 1, and what is more is its strength.
+        most = max(1.0, *facts["glow"])
+        m["emissiveFactor"] = [x / most for x in facts["glow"]]
+        m.get("extensions", {}).pop("KHR_materials_emissive_strength", None)
+        if most > 1:
+            m.setdefault("extensions", {})["KHR_materials_emissive_strength"] = {"emissiveStrength": most}
+    gloss = m.get("extensions", {}).get("KHR_materials_pbrSpecularGlossiness")
+    if "rough" in facts:
+        if gloss is not None:
+            gloss["glossinessFactor"] = 1 - facts["rough"][0]
+        else:
+            m.setdefault("pbrMetallicRoughness", {})["roughnessFactor"] = facts["rough"][0]
     if "base" in facts:
-        gloss = m.get("extensions", {}).get("KHR_materials_pbrSpecularGlossiness")
         holder, key = (gloss, "diffuseFactor") if gloss is not None else (m.setdefault("pbrMetallicRoughness", {}), "baseColorFactor")
         holder[key] = facts["base"] + holder.get(key, [1, 1, 1, 1])[3:]
 
@@ -188,8 +214,8 @@ def tell(g, facts, file, source):
     for name, m in zip(names, g["materials"]):
         material(m["extras"]["is"], f"{name} of {file}")
         sound(m["extras"]["like"], f"{name} of {file}")
-    if any("KHR_materials_clearcoat" in m.get("extensions", {}) for m in g["materials"]):
-        g["extensionsUsed"] = sorted({*g.get("extensionsUsed", []), "KHR_materials_clearcoat"})
+    if used := {k for m in g["materials"] for k in m.get("extensions", {})}:
+        g["extensionsUsed"] = sorted({*g.get("extensionsUsed", []), *used})
     return sorted(set(facts) - set(names))
 
 

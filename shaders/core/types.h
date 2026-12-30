@@ -43,7 +43,7 @@ struct Material {
     uint strand_texture;
     // Where the single stones of a wall or of paving are: see `pkg/render/stones.blood`.
     uint stones;
-    // What clothes or hair are dyed with: a factor for each color as `dye_of` reads it, and how much of their own color stays.
+    // What clothes or hair are dyed with: a factor for each color as `dye_of` reads it, and how much of their own color stays. Of ground too.
     uint dye;
     float dye_keeps;
     // The index of refraction of solid glass over that of what is around it.

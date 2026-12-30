@@ -109,7 +109,7 @@ test "a game names a picture for each role" { provide { std.sys.MemFs } {
     let mirrors = dot_of(s, m.specular_texture)?
     assert mirrors[1] == 200 && mirrors[2] == 60 && m.roughness == 1.0 && m.specular.x == 1.0
     assert dot_of(s, m.normal_texture)? == [100u8, 200, 250, 255]
-    assert dot_of(s, m.emissive_texture)? == [5u8, 6, 7, 255] && m.emissive.x == m.emissive.y
+    assert dot_of(s, m.emissive_texture)? == [5u8, 6, 7, 255] && m.emissive.mul(LAMP_TINT).distance(math.Vec3.splat(3.0)) < 1.0e-5
     // Without a picture of its own, metal stays as the file has it.
     let rough = square_of(gray, [Said { name: "it", pictures: Pictures { rough: "p/rough.tga" } }])?
     assert rough.materials[0].specular.x == 0.25 && dot_of(rough, rough.materials[0].specular_texture)?[2] == 255
@@ -194,4 +194,15 @@ test "a look into a file lists what it has and what it leaves open" { provide { 
     assert c.materials.len() == 1 && c.materials[0].name == "shade" && c.materials[0].alpha == "opaque" && c.materials[0].pictures == [("normal", "a.jpg")]
     assert c.missing.len() == 1 && c.missing[0].contains("\"shade\"") && c.missing[0].contains("90 %")
     assert c.size.x == 2.0
+} }
+
+test "a scene that says nothing about itself lists what it could say" { provide { std.sys.MemFs } {
+    write_square(("?", "?"))?
+    let all = left_open("a.gltf")?
+    let fields = ["is", "shines", "start", "wind", "lit", "seat", "loose"]
+    assert all.len() == fields.len()
+    for i in 0..all.len() { assert all[i].starts_with(fields[i]) }
+    write_square(("\"nodes\":[{\"mesh\":0}]", "\"nodes\":[{\"mesh\":0,\"extras\":{\"loose\":true,\"kg\":2,\"wind\":{\"moves\":\"stays\"}}}]"))?
+    let less = left_open("a.gltf")?
+    assert less.len() == 5 && !less.any(|l| l.starts_with("wind") || l.starts_with("loose"))
 } }

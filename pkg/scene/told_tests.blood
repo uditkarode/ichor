@@ -119,6 +119,8 @@ test "words and values that nobody can follow are refused with those that there 
         assert why.contains("node \"thing\"") && why.contains(says)
     }
     assert refused("{\"name\":\"a\",\"mesh\":0}", "{\"name\":\"m\",\"extras\":{\"solid\":\"soft\"}}")?.contains("material \"m\"")
+    for gray in ["\"is\":\"wall\",\"gray\":0.5", "\"is\":\"road\",\"gray\":1.5"] { assert refused("{\"name\":\"a\",\"mesh\":0}", "{\"name\":\"m\",\"extras\":{$gray}}")?.contains("from 0 to 1 for what says is: road") }
+    assert told_scene("{\"name\":\"a\",\"mesh\":0}", "{\"name\":\"m\",\"extras\":{\"is\":\"road\",\"gray\":0.25}}")?.materials[0].dye.keeps == 0.75
 } }
 
 test "a car needs a part of its own for each of its wheels" {

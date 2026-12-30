@@ -1,5 +1,6 @@
 {
  "scene": {"start": [0.5, 0, -6]},
+ "materials": {"alley_bulb_74": {"glow": [450, 288.3, 140.5]}},
  "groups": {
   "tree by the fence": {"tree_small_02.003": 1, "tree_small_02_branches.003": 1},
   "tree behind the car": {"tree_small_02.002": 1, "tree_small_02_branches.001": 2440},
@@ -22,7 +23,7 @@
   "weed_plants": {"of": {"alley_leaves_102": 0}, "held_by": "foot"}
  },
  "lamps": [
-  {"nodes": {"street_lamp_01.#": 2}, "glass": "alley_part_82", "bulb": "alley_bulb_83", "outer": true, "material": {"name": "alley_lamp_01", "pbrMetallicRoughness": {"baseColorFactor": [0.6, 0.6, 0.6, 1], "metallicFactor": 0, "roughnessFactor": 0.6}, "emissiveFactor": [1, 0.6206, 0.2837], "doubleSided": true, "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": 6.15}}, "extras": {"is": "plain", "like": "glass", "shines": "night"}}},
-  {"nodes": {"street_lamp_02.#": 2}, "glass": "alley_part_85", "bulb": "alley_bulb_86", "outer": true, "material": {"name": "alley_lamp_02", "pbrMetallicRoughness": {"baseColorFactor": [0.6, 0.6, 0.6, 1], "metallicFactor": 0, "roughnessFactor": 0.6}, "emissiveFactor": [1, 0.6206, 0.2837], "doubleSided": true, "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": 6.15}}, "extras": {"is": "plain", "like": "glass", "shines": "night"}}}
+  {"nodes": {"street_lamp_01.#": 2}, "glass": "alley_part_82", "bulb": "alley_bulb_83", "outer": true, "material": {"name": "alley_lamp_01", "pbrMetallicRoughness": {"baseColorFactor": [0.6, 0.6, 0.6, 1], "metallicFactor": 0, "roughnessFactor": 0.6}, "emissiveFactor": [1, 0.4623, 0.1342], "doubleSided": true, "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": 6.15}}, "extras": {"is": "plain", "like": "glass", "shines": "night"}}},
+  {"nodes": {"street_lamp_02.#": 2}, "glass": "alley_part_85", "bulb": "alley_bulb_86", "outer": true, "material": {"name": "alley_lamp_02", "pbrMetallicRoughness": {"baseColorFactor": [0.6, 0.6, 0.6, 1], "metallicFactor": 0, "roughnessFactor": 0.6}, "emissiveFactor": [1, 0.4623, 0.1342], "doubleSided": true, "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": 6.15}}, "extras": {"is": "plain", "like": "glass", "shines": "night"}}}
  ]
 }

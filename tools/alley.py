@@ -604,7 +604,7 @@ class Alley:
         rough, way = out["pbrMetallicRoughness"], np.eye(2, 3)
         if m.name in BULBS:
             rough |= {"baseColorFactor": [0.8, 0.8, 0.8, 1], "roughnessFactor": 0.4}
-            out |= {"emissiveFactor": [1, 0.86, 0.66], "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": BULBS[m.name]}}}
+            out |= {"emissiveFactor": [1, 0.6407, 0.3122], "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": BULBS[m.name]}}}
             out["extras"]["shines"] = "night"
         elif what == "pane":
             rough |= {"baseColorFactor": [0.012, 0.014, 0.016, 1], "roughnessFactor": 0.06}

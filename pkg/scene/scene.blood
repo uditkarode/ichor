@@ -97,7 +97,7 @@ pub const BEAM_SHIFT: u32 = 20
 @derive(Copy, Eq, Show) pub struct Tuned { pub rough: f32 = 0.0, pub shine: f32 = 1.0, pub bright: f32 = 1.0, pub fabric: Option<u32> = .None }
 
 /// What the clothes and the hair of a person are dyed with: factors for each color up to 4, and how much of their own color
-/// clothes keep.
+/// clothes keep, or ground that people and cars wear down.
 @derive(Copy) pub struct Dye {
     pub color: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
     pub keeps: f32 = 1.0

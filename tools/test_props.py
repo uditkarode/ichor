@@ -76,6 +76,8 @@ class Facts(Case):
             ("oak is=wood is=plain like=wood", "x.txt:1: oak says is twice"),
             ("oak is=wood like=wood base=1,0", 'oak has "base=1,0"', "base needs 3 numbers"),
             ("oak is=wood like=wood varnish=thin", 'oak has "varnish=thin"', "varnish needs a number"),
+            ("oak is=road like=wood gray=1.5", 'oak has "gray=1.5"', "gray goes from 0 to 1"),
+            ("oak is=road like=wood relief=deep", "what the bumps of oak (x.txt:1) do", "shadows"),
             ("# trees\n\noak is=wood like=wood\noak is=wood like=wood", "x.txt:4: oak is there twice"),
             ("[car]\noak is=wood like=wood\n[car]", "x.txt:3: [car] is there twice"),
         ):
@@ -83,14 +85,19 @@ class Facts(Case):
                 facts.parse(text, "x.txt")
 
     def test_a_list_says_what_goes_into_a_file(self):
-        said = facts.parse("a is=wood like=wood varnish=0.1 base=1,0.5,0\n[car]\nb is=glass like=glass glow=2,2,2", "x.txt")
-        g = {"materials": [{"name": "a"}, {"name": "b", "extras": {"shines": "night"}}]}
+        said = facts.parse("a is=wood like=wood varnish=0.1 base=1,0.5,0\n[car]\nb is=glass like=glass glow=2,1,0.5\nc is=road like=stone rough=0.8 gray=0.45 relief=shadows", "x.txt")
+        shiny = {"extensions": {"KHR_materials_pbrSpecularGlossiness": {"glossinessFactor": 1}}}
+        g = {"materials": [{"name": "a"}, {"name": "b", "extras": {"shines": "night"}}, {"name": "c"} | shiny]}
         facts.tell_all(g, said[""] | said["car"], "f.gltf", "x.txt")
-        a, b = g["materials"]
+        a, b, c = g["materials"]
         self.assertEqual(a["extras"], {"is": "wood", "like": "wood"})
         self.assertEqual(a["pbrMetallicRoughness"]["baseColorFactor"], [1, 0.5, 0, 1])
         self.assertEqual(a["extensions"]["KHR_materials_clearcoat"], {"clearcoatFactor": 1.0, "clearcoatRoughnessFactor": 0.1})
-        self.assertEqual((b["extras"], b["emissiveFactor"]), ({"shines": "night", "is": "glass", "like": "glass"}, [2, 2, 2]))
+        self.assertEqual((b["extras"], b["emissiveFactor"]), ({"shines": "night", "is": "glass", "like": "glass"}, [1, 0.5, 0.25]))
+        self.assertEqual(b["extensions"]["KHR_materials_emissive_strength"], {"emissiveStrength": 2})
+        self.assertEqual(c["extras"], {"is": "road", "like": "stone", "gray": 0.45, "relief": "shadows"})
+        self.assertAlmostEqual(c["extensions"]["KHR_materials_pbrSpecularGlossiness"]["glossinessFactor"], 0.2)
+        self.assertEqual(g["extensionsUsed"], sorted(["KHR_materials_clearcoat", "KHR_materials_emissive_strength", "KHR_materials_pbrSpecularGlossiness"]))
 
     def test_a_file_has_to_be_said_in_full(self):
         said = {"oak": {"is": "wood", "like": "wood"}}
