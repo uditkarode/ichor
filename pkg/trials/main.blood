@@ -9,7 +9,7 @@ pub fn main() -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Env,
     }
 }
 
-priv fn report(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.Fs } {
+pub fn report(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.Fs } {
     try { start(args)? } catch {
         ichor.gpu.GpuError { what, .. } => wrong(what)
         std.sys.IoError { path, kind } => wrong("$path: $kind")
@@ -76,7 +76,7 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.F
     }
     let sum: f64 = 0.0
     for v in r.spent { sum += v }
-    std.sys.Stdio.write_out("points ${r.cloth.sheets[0].points.len()} mean ms ${sum / r.spent.len().to_f64()} most cuts $worst\n")?
+    std.sys.Stdio.write_out("points ${r.cloth.sheets[0].points.len()} mean ms ${sum / r.spent.len().to_f64()} most cuts $worst softest ${r.sheets.softest} limpest ${r.sheets.limpest}\n")?
     if path != "" {
         let head: Vec<u32> = [frames.to_u32(), r.cloth.sheets[0].points.len().to_u32(), r.cloth.sheets[0].triangles.len().to_u32()]
         for t in r.cloth.sheets[0].triangles { for p in t.points { head.push(p) } }
