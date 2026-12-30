@@ -160,6 +160,7 @@ fn State.uploads(s: State, mut d: Desk) -> u64 needs { Sys, Call, std.Unsafe } {
 
 priv fn State.send_uploads(s: State, mut d: Desk, mut m: Moving) needs { Call, std.Unsafe } {
     s.set_layouts(mut d, mut m)
+    s.set_views(mut d, mut m)
     s.send(mut d, s.uploader())
     if m.trouble == 0 { m.trouble = load<Order>(s.uploader()).trouble }
     m.uploading = SENT

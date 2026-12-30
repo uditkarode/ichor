@@ -49,7 +49,7 @@ priv const CACHED: u32 = 8
     orders: u64
     /// The first UploadBlock. Its successors last until the next frame.
     staging: u64
-    /// Image barriers pending in the uploader.
+    /// Image barriers and views pending in the uploader.
     layouts: u64
     moving: u64
     /// Slots of textures that were freed, `Moving.spares` of them.
@@ -71,6 +71,7 @@ priv const CACHED: u32 = 8
     /// Number of the current batch of uploads. Zero means a resource has none.
     batch: u64 = 1
     layouts: Layouts = Layouts {}
+    views: u64 = 0
     /// Current UploadBlock, or zero to use the first.
     staging_at: u64 = 0
     /// Latest order on the device queue, 1 for presentation, 0 once
@@ -328,7 +329,7 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
         nanoseconds: period.to_f64()
         orders: new_orders(mut d, of_device, device, queues, life)?
         staging: 0
-        layouts: life.host(LAYOUT_BATCH * std.mem.size_of<ImageBarrier>())
+        layouts: life.host(layout_bytes())
         moving: record(Moving {})
         spare: Sys.allocate(MAX_TEXTURES.to_u64(), 4)
         timers: Sys.allocate(ichor.gpu.TIMER_SLOTS, 8)

@@ -168,7 +168,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         }
         let view_: u64 = load(out)
 
-        let m = s.add_layout(mut d, image, range, desc.storage && !desc.scratch)
+        let m = s.ready_uploads(mut d)
         let index = m.next_texture
         if m.spares > 0 {
             m.spares -= 1
@@ -176,11 +176,8 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         } else {
             m.next_texture += 1
         }
+        s.add_layout(mut d, mut m, image, range, ViewSlot { view_, index, storage: desc.storage }, desc.storage && !desc.scratch)
         store(s.moving, m)
-        let images = d.put(ImageRef { view_ })
-        let writes = d.put(SetWrite { set: s.heap, binding: 2, element: index, resource: 2, images })
-        let _ = d.put(SetWrite { set: s.heap, binding: 3, element: index, resource: 3, images })
-        let _ = Call.c5(s.calls.update_sets, s.device, if desc.storage { 2 } else { 1 }, writes, 0, 0)
         ichor.gpu.Texture { raw: s.life.keep(.Texture, Picture { state: dev.raw, image, memory, view_, index, mips: desc.mips, format, batch: m.batch }), handle: index.to_u64(), width: desc.width, height: desc.height, format: desc.format }
     }
 

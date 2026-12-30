@@ -26,6 +26,63 @@ test "a full batch keeps both end images and only clears the requested ones" {
     assert batch.count == LAYOUT_BATCH
 }
 
+/// Consecutive texture slots with the same usage
+/// can be written as an array, even after reusing old texture indices.
+@repr(C) @derive(Copy) struct ViewSlot { view_: u64, index: u32, storage: bool }
+
+fn layout_bytes() -> u64 { LAYOUT_BATCH * (std.mem.size_of<ImageBarrier>() + std.mem.size_of<ViewSlot>()) }
+
+priv fn State.view_slot(s: State, i: u64) -> u64 {
+    s.layouts + LAYOUT_BATCH * std.mem.size_of<ImageBarrier>() + i * std.mem.size_of<ViewSlot>()
+}
+
+priv fn ViewSlot.follows(next: ViewSlot, first: ViewSlot, count: u64) -> bool {
+    next.index == first.index + count.to_u32() && next.storage == first.storage
+}
+
+test "image descriptor runs stop at skipped or recycled slots and usage changes" {
+    let a = ViewSlot { view_: 0, index: 4, storage: true }
+    let b = ViewSlot { index: 6, ..a }
+    assert b.follows(a, 2) && !b.follows(a, 1) && !a.follows(b, 1)
+    let c = ViewSlot { storage: false, ..b }
+    assert !c.follows(a, 2)
+}
+
+/// Copies need the layout immediately. Only the shaders that follow
+/// the upload need the descriptors, so a batch can span many copies.
+fn State.set_views(s: State, mut d: Desk, mut m: Moving) needs { Call, std.Unsafe } {
+    let n = m.views
+    if n == 0 { return }
+    let used = d.used
+    let refs = d.room(n * std.mem.size_of<ImageRef>(), std.mem.align_of<ImageRef>())
+    let writes = d.room(0, std.mem.align_of<SetWrite>())
+    let made = 0u64
+    let i = 0u64
+    while i < n {
+        let start = i
+        let first: ViewSlot = load(s.view_slot(i))
+        let images = refs + i * std.mem.size_of<ImageRef>()
+        store(images, ImageRef { view_: first.view_ })
+        i += 1
+        while i < n {
+            let next: ViewSlot = load(s.view_slot(i))
+            if !next.follows(first, i - start) { break }
+            store(refs + i * std.mem.size_of<ImageRef>(), ImageRef { view_: next.view_ })
+            i += 1
+        }
+        let write = SetWrite { set: s.heap, binding: 2, element: first.index, resource: 2, count: (i - start).to_u32(), images }
+        let _ = d.put(write)
+        made += 1
+        if first.storage {
+            let _ = d.put(SetWrite { binding: 3, resource: 3, ..write })
+            made += 1
+        }
+    }
+    let _ = Call.c5(s.calls.update_sets, s.device, made, writes, 0, 0)
+    m.views = 0
+    d.used = used
+}
+
 /// New images are independent until the next copy, build or submission.
 /// Let one barrier change all their layouts, then clear only the images
 /// that need it. The array can be reused as soon as the call returns.
@@ -48,16 +105,16 @@ fn State.set_layouts(s: State, mut d: Desk, mut m: Moving) needs { Call, std.Uns
     m.layouts = Layouts {}
 }
 
-/// The caller also assigns a texture index before saving Moving.
-fn State.add_layout(s: State, mut d: Desk, image: u64, range: Range, clear: bool) -> Moving needs { Sys, Call, std.Unsafe } {
-    let m = s.ready_uploads(mut d)
+fn State.add_layout(s: State, mut d: Desk, mut m: Moving, image: u64, range: Range, slot: ViewSlot, clear: bool) needs { Call, std.Unsafe } {
     if m.uploading == 0 {
         s.start(mut d, s.uploader())
         m.uploading = 1
     }
     if clear { m.uploading = WRITING }
+    store(s.view_slot(m.views), slot)
+    m.views += 1
+    if m.views == LAYOUT_BATCH { s.set_views(mut d, mut m) }
     let at = s.layouts + m.layouts.count * std.mem.size_of<ImageBarrier>()
     store(at, ImageBarrier { after: ACCESS_READ | ACCESS_WRITE, old_layout: 0, new_layout: LAYOUT_GENERAL.to_u32(), image, range })
     if m.layouts.add(clear) { s.set_layouts(mut d, mut m) }
-    m
 }
