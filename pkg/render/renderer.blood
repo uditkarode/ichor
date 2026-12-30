@@ -2087,8 +2087,9 @@ priv fn Renderer.finish_picture(mut r: Renderer, w: Work, glare: bool) needs { i
         }
         for x in SPLASHES { groups[0].push(Task { name: "draw_splashes", push: [x.0.to_bits(), x.1, 0, 0], over: .Threads { width: x.1, height: x.1 } }) }
         groups[0].push(Task { name: "draw_drips", push: [0, DRIPS_SIDE, 0, 0], over: .Threads { width: DRIPS_SIDE, height: DRIPS_SIDE } })
-        // The rings read the second of the smaller pictures.
-        groups[2].push(task("draw_rings", r.input_width, r.input_height))
+        // draw_rings reads bloom_levels[2]. Start after bloom_down
+        // has finished that level, alongside the next one.
+        groups[3].push(task("draw_rings", r.input_width, r.input_height))
     }
     groups[1].push(task("exposure_count", r.settings.width / 4, r.settings.height / 4))
     groups[BLOOM_LEVELS.to_u64()].push(task("exposure_resolve", 1, 1))
