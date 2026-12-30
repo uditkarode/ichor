@@ -161,7 +161,7 @@ fn walk(dev: ichor.gpu.Device, g: Given) -> u8 needs { ichor.gpu.Gpu, std.sys.St
         let skin = c.shots[std.num.min(k, c.shots.len() - 1)].bent[0].clone()
         if timed { add_parts(mut parts, r.sheets.part_times(dev)) }
         let n = r.sheets.searches
-        let line = "$k ms ${r.spent[k - 1]} finds ${n.finds} looks ${n.looks} nears ${n.nears} stopped ${n.stopped} stuck ${n.stuck} zones ${n.zones} of ${n.largest} tries ${n.tries} no room in: ${n.full()}"
+        let line = "$k ms ${r.spent[k - 1]} finds ${n.finds} looks ${n.looks} nears ${n.nears} stopped ${n.stopped} stuck ${n.stuck} zones ${n.zones} of ${n.largest} tries ${n.tries} work ${n.work} no room in: ${n.full()}"
         for i in 0..r.cloth.sheets.len() {
             let now = r.points(i.to_u32())
             line.push(" | longest edge ${longest_edge(r.cloth.sheets[i], now)} away ${farthest_from(skin, now)}")

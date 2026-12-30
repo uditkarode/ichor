@@ -216,7 +216,8 @@ struct SheetGrip { Placement now, before; float most, size; uint kind; packed_fl
 #define HELD_ZONES (GRIPS_MOST + 11u)
 #define HELD_LARGEST (GRIPS_MOST + 12u)
 #define HELD_TRIES (GRIPS_MOST + 13u)
-#define HELD_LOST (GRIPS_MOST + 14u)
+#define HELD_WORK (GRIPS_MOST + 14u)
+#define HELD_LOST (GRIPS_MOST + 15u)
 // The lists that can be full, in the order of `SHEET_LISTS`.
 #define LIST_BUNDLES 0u
 #define LIST_NEARS 1u

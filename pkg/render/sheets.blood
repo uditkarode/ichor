@@ -142,7 +142,7 @@ struct Slot { anchors: Vec<math.Vec3> = [], seconds: f32 = 0.0, used: bool = fal
 @derive(Copy, Eq) pub enum SheetTimes { No, Parts, Shaders }
 
 /// The numbers that the card tells of all cloth, after those of the grips and before what had no room in each of `SHEET_LISTS`.
-priv const TOLD_NUMBERS: u64 = 14
+priv const TOLD_NUMBERS: u64 = 15
 
 /// The lists of the solver that can be full, in the order of the shader.
 pub const SHEET_LISTS: [str; 12] = ["bundles near each other", "points near each other", "corners near triangles", "edges near edges", "edges near triangles", "sides of edges", "finds of a point", "crossings of a point", "pairs of a point", "pairs that a point hears of", "solids near a point", "pairs of zones"]
@@ -151,8 +151,8 @@ pub const SHEET_LISTS: [str; 12] = ["bundles near each other", "points near each
 /// so many `pairs` of things that touch or soon may, the fullest lists of a point had `most_pairs` of them, `most_finds` to choose from and `most_heard` of others that it was part of, and so
 /// many points were `crossed`, with cloth that goes through other cloth beside them. So many times in the frame a pair was `stopped` that would have come too close in a small step, and `zones` is
 /// how often pairs that did not agree were joined and moved as one, with `largest` points at most. A small step went on with that up to `tries` times until no pair ran out of room, and `stuck` are those
-/// that did all the same. Nothing should ever be `lost`: so many had no room in each of `SHEET_LISTS`, and could go through each other.
-@derive(Copy) pub struct SheetSearches { pub finds: u32 = 0, pub looks: u32 = 0, pub nears: u32 = 0, pub pairs: u32 = 0, pub most_pairs: u32 = 0, pub most_finds: u32 = 0, pub most_heard: u32 = 0, pub crossed: u32 = 0, pub stopped: u32 = 0, pub stuck: u32 = 0, pub zones: u32 = 0, pub largest: u32 = 0, pub tries: u32 = 0, pub lost: [u32; 12] = [0; 12] }
+/// that did all the same, or for which the `work` of a frame did not reach, which has a limit. Nothing should ever be `lost`: so many had no room in each of `SHEET_LISTS`, and could go through each other.
+@derive(Copy) pub struct SheetSearches { pub finds: u32 = 0, pub looks: u32 = 0, pub nears: u32 = 0, pub pairs: u32 = 0, pub most_pairs: u32 = 0, pub most_finds: u32 = 0, pub most_heard: u32 = 0, pub crossed: u32 = 0, pub stopped: u32 = 0, pub stuck: u32 = 0, pub zones: u32 = 0, pub largest: u32 = 0, pub tries: u32 = 0, pub work: u32 = 0, pub lost: [u32; 12] = [0; 12] }
 
 /// Which lists were full in this frame and how much had no room in each, or nothing.
 pub fn SheetSearches.full(s: SheetSearches) -> str {
@@ -771,7 +771,7 @@ priv fn Sheets.hear(mut s: Sheets, slot: u64, wind: math.Vec3) needs { ichor.gpu
         for i in 0..GRIPS { s.holders[i].points = w[s.sheets.len() * REACH_WORDS + s.solids.len() * SUM_WORDS + i] }
         let at = s.told_words - TOLD_NUMBERS - SHEET_LISTS.len()
         s.solid_fast = w[at].to_f32() * 0.001
-        s.searches = SheetSearches { finds: w[at + 1], looks: w[at + 2], nears: w[at + 3], pairs: w[at + 4], most_pairs: w[at + 5], most_finds: w[at + 6], most_heard: w[at + 7], crossed: w[at + 8], stopped: w[at + 9], stuck: w[at + 10], zones: w[at + 11], largest: w[at + 12], tries: w[at + 13] }
+        s.searches = SheetSearches { finds: w[at + 1], looks: w[at + 2], nears: w[at + 3], pairs: w[at + 4], most_pairs: w[at + 5], most_finds: w[at + 6], most_heard: w[at + 7], crossed: w[at + 8], stopped: w[at + 9], stuck: w[at + 10], zones: w[at + 11], largest: w[at + 12], tries: w[at + 13], work: w[at + 14] }
         for i in 0..SHEET_LISTS.len() { s.searches.lost[i] = w[at + TOLD_NUMBERS + i] }
     }
     for i in 0..s.sheets.len() {
