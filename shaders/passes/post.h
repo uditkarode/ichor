@@ -29,7 +29,8 @@ float3 film(FRAME, float3 c) {
     c = mix(float3(bright), c, F.saturation * (1.0f - 0.2f * cold * smoothstep(0.01f, 0.12f, bright)));
     return linear_to_screen(saturate(c));
 }
-float3 develop(FRAME, float3 c) { return film(F, c / float3(F.state[0].white) * F.state[0].exposure); }
+float3 develop_with(FRAME, float3 c, float exposure) { return film(F, c / float3(F.state[0].white) * exposure); }
+float3 develop(FRAME, float3 c) { return develop_with(F, c, F.state[0].exposure); }
 
 #define VIEW_INPUT 0u
 #define VIEW_DEPTH 1u
@@ -63,7 +64,8 @@ KERNEL(show_view) {
     if (push.a == VIEW_MOTION) c = float3(abs(tex_read(F.motion, at).xy) * F.size * 0.1f, 0.0f);
     if (push.a == VIEW_COPIES && F.steady_light == 0u) c = float3(tex_read(F.glare, at).a * (1.0f / 255.0f));
     if (push.a == VIEW_REACH) c = float3(saturate(log2(max(reach_at(F, at), 0.01f)) * 0.08f + 0.5f));
-    if (push.a == VIEW_AVERAGE) { float4 sum = tex_read(F.accumulated, px); c = develop(F, sum.rgb / max(sum.a, 1.0f)); }
+    // Its frames may have had an exposure of their own.
+    if (push.a == VIEW_AVERAGE) { float4 sum = tex_read(F.accumulated, px); c = develop_with(F, sum.rgb / max(sum.a, 1.0f), F.fixed_exposure > 0.0f ? F.fixed_exposure : F.state[0].exposure); }
     tex_write(F.display_out, px, float4(saturate(c), 1.0f));
 }
 
