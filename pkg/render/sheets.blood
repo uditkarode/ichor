@@ -250,6 +250,9 @@ pub fn sheet_source(shaders: str, language: str) -> str needs { std.sys.Fs } fai
 priv fn halves(x: f32, y: f32) -> u32 { half_word(x) | (half_word(y) << 16) }
 priv fn half_word(v: f32) -> u32 { (std.f32.round(std.f32.clamp(v, -1.0, 1.0) * 32767.0).to_i64() & 0xffff).to_u32() }
 
+/// Meters that a drawn vertex is beside its spot at most: `WRAP_BESIDE` in `shaders/core/sheets.h`.
+priv const WRAP_BESIDE: f32 = 0.064
+
 /// The words of a drawn vertex, `Wrap` in `shaders/core/sheets.h`.
 priv fn wrap_words(mut out: Vec<u32>, s: ichor.cloth.Sheet, order: [u32], w: ichor.cloth.Wrap) {
     let t = s.triangles[w.spot.triangle.to_u64()]
@@ -262,6 +265,7 @@ priv fn wrap_words(mut out: Vec<u32>, s: ichor.cloth.Sheet, order: [u32], w: ich
     // Only the way of the weft counts, so the larger of its two shares is 1.
     let k = (if (u.x * v.y - u.y * v.x) < 0.0 { -1.0f32 } else { 1.0 }) / std.f32.max(v.y.abs(), u.y.abs())
     out.push(halves(v.y * k, -u.y * k))
+    out.push(halves(w.beside.x / WRAP_BESIDE, w.beside.y / WRAP_BESIDE))
 }
 
 /// Loads cloth. `rounds` is how often `step` is called at most between two commits.
@@ -365,7 +369,7 @@ pub fn Sheets.load(dev: ichor.gpu.Device, shaders: str, cloth: ichor.cloth.Cloth
     }
 }
 
-priv const WRAP_WORDS: u64 = 8
+priv const WRAP_WORDS: u64 = 9
 
 /// A buffer with these words, or with one where there are none, since none can be empty.
 priv fn upload_some(dev: ichor.gpu.Device, words: [u32]) -> ichor.gpu.Buffer needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } { if words.len() == 0 { upload(dev, [0u32])? } else { upload(dev, words)? } }

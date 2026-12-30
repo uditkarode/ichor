@@ -68,7 +68,7 @@ pub fn Sheet.hung(s: Sheet) -> Vec<Hung> {
     let out: Vec<Hung> = Vec.with_capacity(s.wraps.len())
     for w in s.wraps {
         let f = s.surface_at(smooth, w.spot)
-        out.push(Hung { at: f.at.add(f.normal.scale(w.out)), normal: f.out_of(w.normal), tangent: f.out_of(w.tangent) })
+        out.push(Hung { at: f.at.add(f.out_of(w.beside.extend(w.out))), normal: f.out_of(w.normal), tangent: f.out_of(w.tangent) })
     }
     out
 }
@@ -306,4 +306,18 @@ test "a detail hangs where it was put, however the cloth turns" {
     }
     let far_ = try s.wrap([math.Vec3.new(0.0, 5.0, 0.0)], [math.Vec3.ONE], [math.Vec3.ONE], [false], 0.01)
     assert far_.is_err()
+}
+
+test "what is stiff keeps its shape on cloth that bends" {
+    // A cloth that is folded over an edge, with a plate of 2 by 2 cm in the middle of the fold.
+    let s = grid(0.2, 0.2, 0.02, 0)
+    let middle = s.points[(s.points.len() / 2)]
+    for i in 0..s.points.len() { let far_ = (s.points[i].x - middle.x).abs(); s.points[i].y -= far_ * 1.2 }
+    let spot = Spot { triangle: (s.triangles.len() / 2).to_u32(), second: 0.3, third: 0.3 }
+    let places = [math.Vec3.new(-0.01, -0.01, 0.001), math.Vec3.new(0.01, -0.01, 0.001), math.Vec3.new(0.01, 0.01, 0.001), math.Vec3.new(-0.01, 0.01, 0.003)]
+    for p in places { s.wraps.push(Wrap { spot, out: p.z, beside: math.Vec2.new(p.x, p.y) }) }
+    let hung = s.hung()
+    for i in 0..places.len() { for k in 0..places.len() { assert (hung[i].at.distance(hung[k].at) - places[i].distance(places[k])).abs() < 1.0e-6 } }
+    // The weft goes from its first place to its second one.
+    assert hung[1].at.sub(hung[0].at).normalize_or_zero().distance(hung[0].tangent) < 1.0e-4
 }

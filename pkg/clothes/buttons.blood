@@ -24,8 +24,10 @@ fn Maker.button(m: Maker, f: Fastening) -> Vec<Part> {
     let (on, place) = if f.closed { if f.to is .Some(.Spot { piece: p, at: q }) { (p, q) } else { (piece, at) } } else { (piece, at) }
     let through = if f.to is .Some(.Spot { piece: p, at: q }) { m.thick_at(p, q) } else { 2.0 * thickness(m.garment.piece(piece).fabric) }
     let shank = if on == piece && place == at { through + 0.0006 } else { 0.0004 }
-    let face = [(0.0f32, r * 0.20), (r * 0.30, r * 0.20), (r * 0.52, r * 0.215), (r * 0.60, r * 0.25), (r * 0.655, r * 0.29), (r * 0.70, r * 0.27), (r * 0.74, r * 0.255), (r * 0.80, r * 0.28), (r * 0.88, r * 0.31), (r * 0.95, r * 0.285), (r * 0.99, r * 0.22), (r, r * 0.15), (r * 0.97, r * 0.07), (r * 0.88, r * 0.02), (r * 0.36, 0.0), (r * 0.31, -0.0004), (r * 0.30, -shank - 0.0015)]
-    m.turned(mut out, on, place, face, m.highest(on, place, r) + shank)
+    let face = [(0.0f32, r * 0.245), (r * 0.18, r * 0.24), (r * 0.36, r * 0.215), (r * 0.50, r * 0.185), (r * 0.555, r * 0.19), (r * 0.59, r * 0.225), (r * 0.625, r * 0.24), (r * 0.66, r * 0.225), (r * 0.69, r * PEARLS.1), (r * 0.85, r * PEARLS.1), (r * 0.885, r * 0.235), (r * 0.925, r * 0.255), (r * 0.965, r * 0.235), (r * 0.995, r * 0.18), (r, r * 0.13), (r * 0.97, r * 0.06), (r * 0.88, r * 0.02), (r * 0.36, 0.0), (r * 0.31, -0.0004), (r * 0.30, -shank - 0.0015)]
+    let up = m.highest(on, place, r) + shank
+    m.turned(mut out, on, place, face, up)
+    if m.level.round >= 6 && look_of(f.of, .None).metal { m.pearls(mut out, on, place, r, up) }
     if m.level.stitch == 0 || !look_of(f.of, .None).metal { return [out] }
     let back = Part { stuff: .Metal { of: f.of.clone(), dye: f.dye } }
     let b = r * 0.52
@@ -33,13 +35,50 @@ fn Maker.button(m: Maker, f: Fastening) -> Vec<Part> {
     [out, back.mirrored(m.height(piece, at) - m.thick_at(piece, at))]
 }
 
+/// Where a row of pearls lies in the groove between the two rings of a button, and how high the groove is, as shares of the button's radius.
+priv const PEARLS: (f32, f32) = (0.77, 0.19)
+
+/// The pearls: small round bumps that touch each other almost.
+priv fn Maker.pearls(m: Maker, mut out: Part, piece: u32, at: math.Vec2, r: f32, up: f32) {
+    let (size, sides) = (r * 0.052, 6u32)
+    let count = (2.0 * std.f32.PI * PEARLS.0 * r / (size * 2.1)).round().to_u64()
+    for i in 0..count {
+        let w = i.to_f32() / count.to_f32() * 2.0 * std.f32.PI
+        let middle = math.Vec2.new(std.f32.cos(w), std.f32.sin(w)).scale(PEARLS.0 * r)
+        let top = out.add(m.fixed(piece, at, middle, up + r * PEARLS.1 + size, math.Vec3.Z, math.Vec3.X), middle)
+        for ring in 0..2u32 {
+            // Halfway up, and at the foot.
+            let (wide, high) = if ring == 0 { (0.71f32, 0.71f32) } else { (1.0f32, 0.0f32) }
+            for k in 0..sides {
+                let v = (k.to_f32() + 0.5 * ring.to_f32()) / sides.to_f32() * 2.0 * std.f32.PI
+                let way = math.Vec2.new(std.f32.cos(v), std.f32.sin(v))
+                let p = middle.add(way.scale(size * wide))
+                let _ = out.add(m.fixed(piece, at, p, up + r * PEARLS.1 + size * high, way.scale(wide).extend(high), left_of(way).extend(0.0)), p)
+            }
+        }
+        for k in 0..sides {
+            let (a, b) = (top + 1 + k, top + 1 + (k + 1) % sides)
+            out.face(top, a, b)
+            out.face(a, a + sides, b)
+            out.face(b, a + sides, b + sides)
+        }
+    }
+}
+
 /// The same thing on the other side of the cloth, as far below `twice` as it was above the smooth cloth.
 fn Part.mirrored(p: Part, twice: f32) -> Part {
     let out = Part { stuff: p.stuff.clone(), wraps: Vec.with_capacity(p.wraps.len()), uv: p.uv.clone(), indices: Vec.with_capacity(p.indices.len()) }
-    for w in p.wraps { out.wraps.push(ichor.cloth.Wrap { spot: w.spot, out: twice - w.out, normal: math.Vec3.new(w.normal.x, w.normal.y, -w.normal.z), tangent: math.Vec3.new(w.tangent.x, w.tangent.y, -w.tangent.z), flipped: w.flipped }) }
+    for w in p.wraps { out.wraps.push(ichor.cloth.Wrap { out: twice - w.out, normal: math.Vec3.new(w.normal.x, w.normal.y, -w.normal.z), tangent: math.Vec3.new(w.tangent.x, w.tangent.y, -w.tangent.z), ..w }) }
     for k in 0..p.indices.len() / 3 { out.face(p.indices[k * 3], p.indices[k * 3 + 2], p.indices[k * 3 + 1]) }
     out
 }
+
+/// A number from -0.5 to 0.5 for the stitch `i` around a hole, another one for each `salt`.
+priv fn uneven(piece: u32, i: u64, salt: u32) -> f32 { chance(piece * 7 + salt, i.to_i64()) - 0.5 }
+
+/// How far the stitches around a hole begin from the middle of its slit, and how far they reach from there.
+priv const HOLE: f32 = 0.00022
+priv const HOLE_SEWN: f32 = 0.0022
 
 /// A hole along the warp or the weft, whichever goes away from the nearest edge, with a dense row of stitches all around. The shank of the button stands at
 /// its end beside that edge.
@@ -50,19 +89,26 @@ fn Maker.buttonhole(m: Maker, mut parts: Vec<Part>, piece: u32, at: math.Vec2, s
     let color = math.Vec3.ONE
     if thread is .Some(c) { color = c } else { for w in m.relief.rows { if w.piece == piece { color = w.thread; break } } }
     let side = left_of(out)
-    let (long, half) = (size * 1.22, 0.0011f32)
-    // The slit is dark, since one looks into it between two cut edges.
-    let slit = part_of(mut parts, color.scale(0.06))
-    m.stitch(mut parts[slit], piece, at.sub(out.scale(0.0012)), at.add(out.scale(long - 0.0008)), half * 0.7, -half * 0.15, 0.0)
+    let long = size * 1.22
+    // The slit is dark, since one looks into it between two cut edges. The stitches around it nearly close it.
+    let slit = part_of(mut parts, color.scale(0.04))
+    m.stitch(mut parts[slit], piece, at.sub(out.scale(0.0012)), at.add(out.scale(long - 0.0008)), HOLE * 2.6, -HOLE * 1.6, 0.0)
     let k = part_of(mut parts, color)
     // Around the slit: along one side, around its end, back, and around the eye that the button's shank stands in.
     let ring: Vec<(math.Vec2, math.Vec2)> = []
     let n = std.f32.ceil(long / (TACK * 0.8)).to_u64()
-    for i in 0..=n { ring.push((at.add(out.scale(long * i.to_f32() / n.to_f32() - 0.001)).add(side.scale(half * 0.3)), side)) }
-    for i in 1..6u64 { let w = std.f32.PI * (0.5 - i.to_f32() / 6.0); let way = out.scale(std.f32.cos(w)).add(side.scale(std.f32.sin(w))); ring.push((at.add(out.scale(long - 0.001)).add(way.scale(half * 0.3)), way)) }
-    for i in 0..=n { ring.push((at.add(out.scale(long * (1.0 - i.to_f32() / n.to_f32()) - 0.001)).sub(side.scale(half * 0.3)), side.neg())) }
+    for i in 0..=n { ring.push((at.add(out.scale(long * i.to_f32() / n.to_f32() - 0.001)).add(side.scale(HOLE)), side)) }
+    let turns = std.f32.ceil(std.f32.PI * (HOLE + HOLE_SEWN * 0.8) / TACK).to_u64()
+    for i in 1..turns { let w = std.f32.PI * (0.5 - i.to_f32() / turns.to_f32()); let way = out.scale(std.f32.cos(w)).add(side.scale(std.f32.sin(w))); ring.push((at.add(out.scale(long - 0.001)).add(way.scale(HOLE)), way)) }
+    for i in 0..=n { ring.push((at.add(out.scale(long * (1.0 - i.to_f32() / n.to_f32()) - 0.001)).sub(side.scale(HOLE)), side.neg())) }
     for i in 0..ring.len() {
         let (p, way) = ring[i]
-        m.stitch(mut parts[k], piece, p, p.add(way.scale(0.0021 + 0.0003 * chance(piece + 3, i.to_i64()))), TACK, 0.0001, i.to_f32() * 0.4)
+        // No two of them are as long, as straight and as high as each other.
+        let foot = p.add(way.scale(HOLE * 0.5 * uneven(piece, i, 3)))
+        let end = p.add(way.scale(HOLE_SEWN + 0.0006 * uneven(piece, i, 4))).add(left_of(way).scale(0.0005 * uneven(piece, i, 5)))
+        let (n, around) = (std.num.min(m.level.stitch, 3), std.num.min(m.level.around, 3))
+        m.loop_of(mut parts[k], piece, foot, end, TACK * (1.0 + 0.2 * uneven(piece, i, 6)), 0.0001 + 0.0001 * uneven(piece, i, 7), i.to_f32() * 0.4, n, around)
+        // Each of them is knotted at the slit, and the knots make a cord along it.
+        if m.level.round >= 6 { m.loop_of(mut parts[k], piece, foot.sub(left_of(way).scale(TACK * 0.55)), foot.add(left_of(way).scale(TACK * 0.55)), TACK * 1.15, 0.0002, i.to_f32() * 0.7, 2, 3) }
     }
 }

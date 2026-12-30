@@ -161,7 +161,7 @@ test "a closed button lies on the cloth with its hole, and an open one leaves ro
             let (shut, open) = (m.metal(f), m.metal(Fastening { closed: false, ..f.clone() }))
             // The head and the round back that holds it, both of metal.
             assert shut.len() == 2 && open.len() == 2
-            let head = f.size * 0.5 * 0.31
+            let head = f.size * 0.5 * 0.255
             let (on_hole, on_shank) = (highest(shut[0]) - m.highest(high, q, f.size * 0.5) - head, highest(open[0]) - m.highest(low, p, f.size * 0.5) - head)
             if on_hole < 0.0 || on_hole > 0.001 { std.test.fail_msg("$name lies $on_hole m over its hole") }
             if on_shank < 1.5 * t || on_shank > 7.0 * t { std.test.fail_msg("the shank of $name is $on_shank m long") }
@@ -180,10 +180,22 @@ test "the hole of a button has threads of its own color, all around a dark slit"
         let parts: Vec<Part> = []
         m.buttonhole(mut parts, piece, at, f.size, f.thread)
         assert parts.len() == 2 && f.thread is .Some(_)
-        // More than two stitches to the millimeter, so that no cloth shows between them.
-        let each = m.level.stitch * m.level.around * 2
-        let count = parts[1].indices.len() / 3 / each
+        // More than two stitches to the millimeter, so that no cloth shows between them. Each of them has a knot.
+        let count = parts[1].indices.len() / 3 / (3 * 3 * 2 + 2 * 3 * 2)
         if count.to_f32() < f.size * 2.0 * 2000.0 { std.test.fail_msg("it has $count stitches") }
+        if parts[1].indices.len() / 3 > 5_000 { std.test.fail_msg("it takes ${parts[1].indices.len() / 3} triangles") }
+    }
+}
+
+test "a button is stiff, and nothing of it reaches farther than its rim" {
+    provide { std.sys.Host } {
+        let g = load_garment(JACKET)?
+        let .Some(f) = g.fastenings.find(|f| f.name == "front_1") else { std.test.fail_msg("nothing is called front_1"); return }
+        let m = maker(g, laid_out(g, 0.012), DISTANCES[0])
+        for p in m.metal(f) {
+            // All of it hangs on one spot.
+            for w in p.wraps { assert w.spot.triangle == p.wraps[0].spot.triangle && w.spot.second == p.wraps[0].spot.second && w.beside.length() <= f.size * 0.5 + 1.0e-5 }
+        }
     }
 }
 
