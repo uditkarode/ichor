@@ -23,7 +23,7 @@ priv fn Trial.frame(mut t: Trial) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuE
 }
 
 /// Whether a check was asked for.
-priv fn Checks.wants(c: Checks, name: str) -> bool { c.only == "" || name.contains(c.only) }
+fn Checks.wants(c: Checks, name: str) -> bool { c.only == "" || name.contains(c.only) }
 
 /// Says whether a number is where it has to be.
 fn Checks.within(mut c: Checks, what: str, value: f32, low: f32, high: f32) needs { std.sys.Stdio } fails { std.sys.IoError } {
