@@ -248,7 +248,7 @@ test "cloth that was never washed or worn has the color of its dye" {
         let i = g.find("back_left") ?? 0
         let p = g.piece(i)
         let at = math.Vec2.new(0.0, 0.4)
-        let c = p.after(g.gone_at(r, i, p, at, p.bolt(at, true), 0.0))
+        let c = p.after(g.gone_at(r, i, p, at, p.bolt(at, true), Fold {}))
         assert (c.x - g.dye.x).abs() < 0.003 && (c.y - g.dye.y).abs() < 0.004 && (c.z - g.dye.z).abs() < 0.006
     }
 }
@@ -412,14 +412,14 @@ test "what the wearer rubs on a leg wears the pocket that lies on it, and no wor
         let p = g.piece(i)
         let share: fn(Garment, Relief, u32, Panel) -> f32 = { g, r, i, p =>
             let sum: f32 = 0.0
-            for k in 0..100u64 { let at = math.Vec2.new(-0.04 + 0.08 * (k % 10).to_f32() / 9.0, -0.11 + 0.06 * (k / 10).to_f32() / 9.0); sum += g.gone_at(r, i, p, at, p.bolt(at, true), 0.0) }
+            for k in 0..100u64 { let at = math.Vec2.new(-0.04 + 0.08 * (k % 10).to_f32() / 9.0, -0.11 + 0.06 * (k / 10).to_f32() / 9.0); sum += g.gone_at(r, i, p, at, p.bolt(at, true), Fold {}) }
             sum * 0.01
         }
         let worn = share(g, r, i, p)
         let bare = g.clone()
         bare.wear = []
         let new = share(bare, r, i, p)
-        if worn < new + 0.15 { std.test.fail_msg("$worn of the dye is gone from the pocket, and $new without any wear") }
+        if worn < new + 0.06 { std.test.fail_msg("$worn of the dye is gone from the pocket, and $new without any wear") }
         // The border of the light place on a thigh, where half of it is left, goes in and out by centimeters.
         for k in 0..g.wear.len() {
             let w = g.wear[k]
@@ -437,7 +437,7 @@ test "what the wearer rubs on a leg wears the pocket that lies on it, and no wor
     }
 }
 
-test "worn cloth is grainy, and hardly streaked along the warp" {
+test "worn cloth has faint streaks along its warp, and no grain" {
     provide { std.sys.Host } {
         let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
         let r = Relief.new(g)
@@ -450,7 +450,7 @@ test "worn cloth is grainy, and hardly streaked along the warp" {
             let sum: f32 = 0.0
             for k in 0..9u64 {
                 let at = math.Vec2.new((x * 3 + k % 3).to_f32() * 0.0005 - 0.03, 0.6 + (y * 3 + k / 3).to_f32() * 0.0005)
-                sum += p.after(g.gone_at(r, i, p, at, p.bolt(at, true), 0.0)).dot(math.Vec3.new(0.2126, 0.7152, 0.0722))
+                sum += p.after(g.gone_at(r, i, p, at, p.bolt(at, true), Fold {})).dot(math.Vec3.new(0.2126, 0.7152, 0.0722))
             }
             light.push(std.f32.ln(sum / 9.0))
         } }
@@ -473,7 +473,39 @@ test "worn cloth is grainy, and hardly streaked along the warp" {
         } }
         all = std.f32.sqrt(all / light.len().to_f32())
         streaks = std.f32.sqrt(streaks / (across * 3).to_f32())
-        if all < 0.08 || all > 0.20 || streaks > all * 0.6 { std.test.fail_msg("light varies by $all, and by $streaks from column to column") }
+        if all < 0.03 || all > 0.12 || streaks < all * 0.6 { std.test.fail_msg("light varies by $all, and by $streaks from column to column") }
+    }
+}
+
+test "a year of wear leaves jeans dark, with a little more light on the thighs and pale edges" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let r = Relief.new(g)
+        let light: fn(Garment, Relief, u32, math.Vec2) -> f32 = { g, r, i, at => let p = g.piece(i); p.after(g.gone_at(r, i, p, at, p.bolt(at, true), Fold {})).y }
+        for name in ["front_left", "back_right"] {
+            let i = g.find(name) ?? 0
+            let border = r.shapes[i.to_u64()].border
+            let (low, high) = (math.Vec2.splat(std.f32.MAX), math.Vec2.splat(-std.f32.MAX))
+            for q in border { low = low.min(q); high = high.max(q) }
+            let all: Vec<f32> = []
+            for k in 0..8000u64 {
+                let at = low.add(math.Vec2.new((high.x - low.x) * ((k % 40).to_f32() + 0.5) / 40.0, (high.y - low.y) * ((k / 40).to_f32() + 0.5) / 200.0))
+                if is_inside(border, at) { all.push(light(g, r, i, at)) }
+            }
+            all.sort_by_key { x => (x * 1.0e6).to_i64() }
+            let (dark, middle, pale) = (all[all.len() / 10], all[all.len() / 2], all[all.len() * 9 / 10])
+            if middle < 0.045 || middle > 0.085 || pale / dark < 1.25 || pale / dark > 1.8 { std.test.fail_msg("$name gives back $middle of green light, from $dark to $pale") }
+        }
+        // The folded edge of a pocket and the cloth in the middle of it.
+        let i = g.find("back_pocket_left") ?? 0
+        let l = r.shapes[i.to_u64()].edges[1]
+        let (edge, inside) = (0.0f32, 0.0f32)
+        for k in 0..60u32 {
+            let (p, way) = l.at(l.long() * (k.to_f32() + 0.5) / 60.0)
+            for off in [0.0002f32, 0.0006, 0.0010] { edge += light(g, r, i, p.add(left_of(way).scale(off))) / 180.0 }
+            for off in [0.026f32, 0.032, 0.038] { inside += light(g, r, i, p.add(left_of(way).scale(off))) / 180.0 }
+        }
+        if edge / inside < 1.6 || edge / inside > 2.6 { std.test.fail_msg("the edge of a pocket is ${edge / inside} times as light as its middle") }
     }
 }
 
@@ -507,7 +539,7 @@ test "short light ridges stand between the two rows of a double seam, 4 to 6 mm 
             let n = ((b.line.long() - 0.03) / 0.0005).to_u64()
             for k in 0..n {
                 let sum: f32 = 0.0
-                for j in 0..5u64 { let q = at(b, 0.015 + k.to_f32() * 0.0005, d + (j.to_f32() - 2.0) * 0.0006); sum += p.after(g.gone_at(r, i, p, q, p.bolt(q, true), 0.0)).dot(math.Vec3.new(0.2126, 0.7152, 0.0722)) }
+                for j in 0..5u64 { let q = at(b, 0.015 + k.to_f32() * 0.0005, d + (j.to_f32() - 2.0) * 0.0006); sum += p.after(g.gone_at(r, i, p, q, p.bolt(q, true), Fold {})).dot(math.Vec3.new(0.2126, 0.7152, 0.0722)) }
                 light.push(std.f32.ln(sum / 5.0))
                 high.push(r.height(i, at(b, 0.015 + k.to_f32() * 0.0005, d)).short)
             }

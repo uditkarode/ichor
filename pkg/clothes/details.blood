@@ -262,20 +262,24 @@ fn Maker.over_edge(m: Maker, piece: u32, rim: Rim, base: math.Vec2, back: bool, 
             // Both sides of a seam that nothing holds flat bend in and meet.
             let valley = if f.other is .Some(o) { m.relief.finishes[o.piece.to_u64()][o.edge.to_u64()].ending == .Lap } else { false }
             let deep: f32 = if back { m.middle(piece) * 2.0 + 0.0002 } else if valley { -0.0011 } else { -0.0004 }
+            // A fold is round below as well, so there is a dark gap between it and what it lies on. Two that meet end where they touch.
+            let turn = std.f32.PI * (if valley || back { 0.5 } else { 0.8 })
             for k in 1..=n {
-                let w = std.f32.PI * 0.5 * k.to_f32() / n.to_f32()
+                let w = turn * k.to_f32() / n.to_f32()
                 out.push((r * std.f32.sin(w), std.f32.max(top - r * (1.0 - std.f32.cos(w)), deep), r * w))
             }
-            let wall = std.f32.max(out[out.len() - 1].1 - deep, 0.0)
-            out.push((r, deep, r * std.f32.PI * 0.5 + wall))
+            let last = out[out.len() - 1]
+            out.push((last.0, deep, r * turn + std.f32.max(last.1 - deep, 0.0)))
         }
         .Tongue => {
             let long = if f.other is .Some(_) { 0.002 } else { 0.007 }
             for k in 1..=3u64 { let x = long * std.f32.min(k.to_f32() / 2.0, 1.0); out.push((x, top - 0.0001 * std.f32.min(k.to_f32(), 2.0), x)) }
         }
         .Cut => {
-            out.push((0.0, top - t, t))
-            out.push((-0.001, top - t, t + 0.001))
+            let p = m.garment.piece(piece)
+            let thick = if p.faced { t } else { thickness(p.fabric) * p.layers.to_f32() }
+            out.push((0.0, top - thick, thick))
+            out.push((-0.001, top - thick, thick + 0.001))
         }
     }
     while out.len() < n + steps + 1 { out.push(out[out.len() - 1]) }
@@ -320,7 +324,7 @@ priv fn Maker.size_at(m: Maker, piece: u32, p: math.Vec2, grow: f32) -> f32 {
     if m.level.puckers {
         for k in g.ridges[cell] {
             let x = m.relief.ridges[k.to_u64()]
-            if x.near(p) is .Some((_, off)) { size = std.f32.min(size, std.f32.max(x.size.y * 0.3, m.level.edge) * grow + std.f32.max(off.abs() - 1.5, 0.0) * x.size.y * 0.2) }
+            if x.near(p) is .Some((_, off)) { size = std.f32.min(size, std.f32.max(x.size.y * 0.42, m.level.edge) * grow + std.f32.max(off.abs() - 1.5, 0.0) * x.size.y * 0.2) }
         }
     }
     for n in g.near[cell] {

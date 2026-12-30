@@ -7,7 +7,7 @@ namespace ichor.clothes
 /// Each of the `STUFFS` after some years on a garment. `dye` is the color of what is dyed or painted.
 pub fn look_of(stuff: str, dye: Option<math.Vec3>) -> Look {
     let l = match stuff {
-        "copper" => Look { color: math.Vec3.new(0.33, 0.185, 0.13), rough: 0.64, metal: true }
+        "copper" => Look { color: math.Vec3.new(0.27, 0.150, 0.108), rough: 0.55, metal: true }
         "brass" => Look { color: math.Vec3.new(0.46, 0.36, 0.2), rough: 0.55, metal: true }
         "steel" => Look { color: math.Vec3.new(0.56, 0.56, 0.55), rough: 0.48, metal: true }
         "nickel" => Look { color: math.Vec3.new(0.66, 0.62, 0.56), rough: 0.45, metal: true }
@@ -71,7 +71,8 @@ pub const TARNISH: f32 = 0.032
 pub const RIM: f32 = 0.013
 
 /// The pictures that all metal shares: how light it is, to be multiplied with its color, and how rough, to be multiplied with that of its `Look`. Fingers
-/// and washing keep the middle bright. Toward the rim it is darker and rougher from oxide, without any border, and all of it has fine scratches.
+/// and washing keep the middle bright. Toward the rim it is darker and rougher from oxide, without any border. Oxide sits in spots everywhere, and all of
+/// it has fine scratches.
 pub fn metal_pictures() -> (Picture, Picture) {
     let size: u64 = 384
     let step = TARNISH / size.to_f32()
@@ -91,12 +92,12 @@ pub fn metal_pictures() -> (Picture, Picture) {
     for y in 0..size { for x in 0..size {
         let p = math.Vec2.new(x.to_f32(), y.to_f32()).scale(step)
         let far_ = math.Vec2.new(std.f32.min(p.x, TARNISH - p.x), std.f32.min(p.y, TARNISH - p.y)).length() / RIM
-        let old = smooth_step(0.25, 1.1, far_ + 0.14 * wander2(86, p.x / 0.006, p.y / 0.006)) + 0.10 * wander2(87, p.x / 0.0032, p.y / 0.0032)
+        let old = smooth_step(0.25, 1.1, far_ + 0.14 * wander2(86, p.x / 0.006, p.y / 0.006)) + 0.16 * wander2(87, p.x / 0.0032, p.y / 0.0032) + 0.20 * smooth_step(0.1, 0.7, wander2(89, p.x / 0.0012, p.y / 0.0012))
         let line = scratched[y * size + x]
-        let l = as_picture(std.f32.clamp(0.88 - 0.42 * old + 0.12 * line, 0.0, 1.0))
+        let l = as_picture(std.f32.clamp(0.88 - 0.46 * old + 0.12 * line, 0.0, 1.0))
         for _ in 0..3 { light.rgb.push(l) }
         // Green is how rough it is and blue how much of a metal, as glTF has them.
-        for v in [1.0f32, std.f32.clamp(0.62 + 0.32 * old - 0.15 * line, 0.0, 1.0), 1.0] { rough.rgb.push((v * 255.0 + 0.5).to_u8()) }
+        for v in [1.0f32, std.f32.clamp(0.54 + 0.44 * old - 0.15 * line, 0.0, 1.0), 1.0] { rough.rgb.push((v * 255.0 + 0.5).to_u8()) }
     } }
     (light, rough)
 }

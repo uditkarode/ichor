@@ -117,6 +117,8 @@ struct Finish {
     waves: f32 = 0.0
     every: f32 = 0.01
     twist: f32 = 0.0
+    /// How far the middle of the edge stands off from what is below it.
+    loose: f32 = 0.0
     /// How deep its rows of stitches lie in the cloth.
     groove: f32 = 0.0
     /// The edge of another piece that it is sewn to all along.
@@ -132,6 +134,9 @@ fn Finish.slope(f: Finish) -> f32 {
 
 /// Cloth in a seam is pressed to this share of its thickness.
 const PRESSED: f32 = 0.85
+
+/// Cloth that is folded around does not lie as flat as cloth that a seam holds: a fold is this much thicker than its layers.
+const FOLDED: f32 = 1.2
 
 /// How thick a fabric is. The reader of garments lets no other fabrics in than those that are measured.
 fn thickness(fabric: str) -> f32 { if ichor.scene.measured(ichor.scene.fabric_number(fabric)) is .Some(m) { m.thick } else { 0.0 } }
@@ -167,7 +172,7 @@ fn Ridge.near(c: Ridge, p: math.Vec2) -> Option<(f32, f32)> {
 }
 
 /// How high the crest of a crease stands that is worn as much as can be, as a share of how wide it is.
-priv const CREASED: f32 = 0.20
+priv const CREASED: f32 = 0.28
 
 /// The parts of a band that are near a cell of a grid.
 @derive(Copy) struct Near { band: u32, first: u32, last: u32 }
@@ -182,6 +187,9 @@ fn Grid.cell(g: Grid, p: math.Vec2) -> u64 {
     let c = p.sub(g.low).scale(1.0 / SQUARE)
     std.num.min(std.f32.max(c.y, 0.0).to_u64(), g.up - 1) * g.across + std.num.min(std.f32.max(c.x, 0.0).to_u64(), g.across - 1)
 }
+
+/// How far from a loose edge the cloth still stands off.
+priv const GAPES: f32 = 0.014
 
 /// How far from a seam the cloth still puckers.
 priv const BESIDE: f32 = 0.026
@@ -312,8 +320,7 @@ priv fn Garment.finishes(g: Garment) -> Vec<Vec<Finish>> {
         f.ending = .Fold
         f.sewing = h.sewing.clone()
         f.fold = h.fold
-        // Cloth that is folded around does not lie as flat as cloth that a seam holds.
-        f.stack = (h.turns + 1).to_f32() * thickness(fabric) * 1.2
+        f.stack = (h.turns + 1).to_f32() * thickness(fabric) * FOLDED
         f.rise = h.turns.to_f32() * t * 0.5
         // What both pieces of a faced one have folded in lies between them, and each lies farther out by half of it.
         if g.piece(h.edge.piece).faced { f.rise = h.turns.to_f32() * t; f.stack = 2.0 * t + 2.0 * f.rise }
@@ -321,6 +328,7 @@ priv fn Garment.finishes(g: Garment) -> Vec<Vec<Finish>> {
         f.waves = if h.sewing.rows > 0 { waves * (1.0 + h.twist * 0.6) } else { 0.0 }
         f.every = every * (1.0 + h.twist * 0.35)
         f.twist = h.twist
+        f.loose = h.loose
         out[h.edge.piece.to_u64()][h.edge.edge.to_u64()] = move f
     }
     for z in g.fastenings {
@@ -338,17 +346,18 @@ priv fn Garment.finishes(g: Garment) -> Vec<Vec<Finish>> {
         let p = g.patches[k]
         let i = g.panels.len() + k
         let t = thickness(p.piece.fabric) * PRESSED
+        let fold = thickness(p.piece.fabric) * FOLDED
         let (waves, every) = puckers(p.piece.fabric, p.sewing.pucker)
         for e in 0..p.piece.edges.len() {
             let sewn = p.sewn.any(|s| s.edge == e.to_u32())
             if out[i][e].ending == .Fold { continue }
             // The long edges of a loop are folded, with its rows beside them, and tacks hold its ends.
             out[i][e] = if p.what == "loop" {
-                if sewn { Finish { ending: .Lap, stack: LOOP * t } } else { Finish { ending: .Fold, sewing: p.sewing.clone(), stack: LOOP * t, fold: 0.004, rise: 0.0, wide: 0.0, waves: waves * 0.5, every } }
+                if sewn { Finish { ending: .Lap, stack: LOOP * fold } } else { Finish { ending: .Fold, sewing: p.sewing.clone(), stack: LOOP * fold, fold: 0.004, rise: 0.0, wide: 0.0, waves: waves * 0.5, every } }
             } else if p.what == "label" {
                 Finish { ending: .Cut, sewing: if sewn { p.sewing.clone() } else { Sewing {} } }
             } else if sewn {
-                Finish { ending: .Lap, sewing: p.sewing.clone(), rise: t, wide: p.sewing.allowance, stack: 2.0 * t, waves, every }
+                Finish { ending: .Lap, sewing: p.sewing.clone(), rise: 2.0 * fold - t, wide: p.sewing.allowance, stack: 2.0 * fold, waves, every }
             } else { Finish {} }
         }
     }
@@ -545,7 +554,7 @@ priv fn Relief.grid(r: Relief, g: Garment, piece: u32) -> Grid {
     for _ in 0..out.across * out.up { out.near.push([]); out.holes.push([]); out.ridges.push([]) }
     for b in 0..r.bands.len() {
         let band = r.bands[b]
-        if band.piece != piece || (band.finish.rise == 0.0 && band.finish.waves == 0.0 && band.finish.sewing.rows == 0) { continue }
+        if band.piece != piece || (band.finish.rise == 0.0 && band.finish.waves == 0.0 && band.finish.loose == 0.0 && band.finish.sewing.rows == 0) { continue }
         let reach = band.finish.wide + BESIDE
         for i in 0..band.line.points.len() - 1 {
             let (a, c) = (band.line.points[i], band.line.points[i + 1])
@@ -584,14 +593,14 @@ priv fn Relief.grid(r: Relief, g: Garment, piece: u32) -> Grid {
     out
 }
 
-/// What the height at a place is made of.
-@derive(Copy) struct Height { layers: f32, waves: f32, short: f32, dents: f32 }
+/// What the height at a place is made of. `off` is how far the cloth stands off from what is below it.
+@derive(Copy) struct Height { layers: f32, waves: f32, short: f32, dents: f32, off: f32 }
 
-fn Height.sum(h: Height) -> f32 { h.layers + h.waves + h.short + h.dents }
+fn Height.sum(h: Height) -> f32 { h.layers + h.waves + h.short + h.dents + h.off }
 
 /// The height of a piece over the smooth cloth, without what a patch adds by lying on others.
 fn Relief.height(r: Relief, piece: u32, p: math.Vec2) -> Height {
-    let h = Height { layers: 0.0, waves: 0.0, short: 0.0, dents: 0.0 }
+    let h = Height { layers: 0.0, waves: 0.0, short: 0.0, dents: 0.0, off: 0.0 }
     let g = r.grids[piece.to_u64()]
     let cell = g.cell(p)
     for n in g.near[cell] {
@@ -599,6 +608,7 @@ fn Relief.height(r: Relief, piece: u32, p: math.Vec2) -> Height {
         let (s, d) = b.line.nearest(p, n.first.to_u64(), n.last.to_u64())
         let f = b.finish
         if f.rise > 0.0 && d >= -0.001 { h.layers += f.rise * smooth_step(f.wide + f.slope(), f.wide - f.slope(), d) * b.line.lasts(p, s) }
+        if f.loose > 0.0 { h.off += f.loose * std.f32.pow(std.f32.max(std.f32.sin(std.f32.PI * s / b.line.long()), 0.0), 0.7) * std.f32.exp(-d * d / (GAPES * GAPES)) }
         if f.waves > 0.0 { h.waves += b.pucker(s, d) }
         if b.ridge(s, d) is .Some((between, high)) { h.short += f.waves * 0.9 * between * (high - 0.4) }
         // The thread draws a groove.
@@ -679,6 +689,9 @@ fn Band.pucker(b: Band, s: f32, d: f32) -> f32 {
     f.waves * here * smooth_step(BESIDE + f.wide, BESIDE + f.wide - 0.006, d.abs()) * wave * 0.5
 }
 
+/// How far a patch that is sewn on stands off from what is below it, as a share of its thickness. Threads draw it down only where they go in.
+priv const STANDS_OFF: f32 = 0.4
+
 /// How far out a patch lies on the panels: over the highest layer near it, with a gap in the middle of a loop.
 fn Relief.lift(r: Relief, g: Garment, patch: u32, at: math.Vec2) -> f32 {
     let p = g.patches[patch.to_u64() - g.panels.len()]
@@ -698,11 +711,11 @@ fn Relief.lift(r: Relief, g: Garment, patch: u32, at: math.Vec2) -> f32 {
     let share = (at.y - low) / std.f32.max(high - low, 1.0e-6)
     let bow = std.f32.sqrt(std.f32.max(std.f32.sin(share * std.f32.PI), 0.0))
     // A belt loop is folded, and held only at its ends. The free edges of a label curl up between its seams.
-    if p.what == "loop" { return top + (LOOP - 0.3) * t + 0.0016 * bow }
-    if p.what != "label" { return top + t }
+    if p.what == "loop" { return top + LOOP * thickness(p.piece.fabric) * FOLDED - 0.3 * t + 0.0016 * bow }
+    if p.what != "label" { return top + t * (1.0 + STANDS_OFF) }
     let free: f32 = 1.0
     for e in 0..p.piece.edges.len() { if !p.sewn.any(|s| s.edge == e.to_u32()) { let l = r.shapes[patch.to_u64()].edges[e]; free = std.f32.min(free, l.nearest(at, 0, l.points.len() - 2).1.abs()) } }
-    top + t + 0.0014 * bow * smooth_step(0.011, 0.0, free)
+    top + thickness(p.piece.fabric) * p.piece.layers.to_f32() + 0.0014 * bow * smooth_step(0.011, 0.0, free)
 }
 
 test "a line beside another one keeps its distance, around corners too" {
