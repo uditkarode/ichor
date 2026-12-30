@@ -44,7 +44,12 @@ fn dress(g: Given) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, 
     let d = try { ichor.clothes.drape(who.rig.skeleton, solid, who.outfit)? } catch { ichor.clothes.Fault { at, why, right } => fail ichor.gpu.GpuError { what: "$at: $why. $right" } }
     d.keep(g.word("keep", "build/drapes"), who.rig.skeleton, solid)?
     std.sys.Stdio.write_out("dressed in ${(std.perf.now_ns() - begun).to_f64() / 1.0e9} s\n")?
-    for i in 0..d.sheets.len() { std.sys.Stdio.write_out("${d.sheets[i].name}: ${d.sheets[i].points.len()} points, sides ${d.lies[i].strain * 100.0}% too long on average, in the last ten steps the most restless piece went ${d.lies[i].moves * 1000.0} mm and the fastest point ${d.lies[i].fastest * 1000.0} mm\n")? }
+    for i in 0..d.sheets.len() { std.sys.Stdio.write_out("${d.sheets[i].name}: ${d.sheets[i].points.len()} points, sides ${d.lies[i].strain * 100.0}% too long on average, skin ${d.lies[i].out * 1000.0} mm through it, in the last ten steps the most restless piece went ${d.lies[i].moves * 1000.0} mm and the fastest point ${d.lies[i].fastest * 1000.0} mm\n")? }
+    for s in d.sheets { for f in s.fastenings {
+        let at: fn(ichor.cloth.Sheet, ichor.cloth.Spot) -> math.Vec3 = { s, x => let t = s.triangles[x.triangle.to_u64()].points; s.points[t[0].to_u64()].scale(1.0 - x.second - x.third).add(s.points[t[1].to_u64()].scale(x.second)).add(s.points[t[2].to_u64()].scale(x.third)) }
+        let apart = [std.f32.round(at(s, p).distance(at(s, q)) * 10000.0) / 10.0 for (p, q) in f.pairs]
+        std.sys.Stdio.write_out("  ${f.name} is closed by ${f.closed}, its places $apart mm apart\n")?
+    } }
     if g.word("out", "") != "" { write_lying(g.word("out", ""), d, solid)? }
 }
 

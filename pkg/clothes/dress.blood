@@ -77,7 +77,7 @@ pub fn add(d: Drape, s: ichor.scene.Skeleton, solid: ichor.scene.RigSolid, garme
 }
 
 /// Raise this whenever the same files give another drape.
-priv const VERSION: u32 = 10
+priv const VERSION: u32 = 11
 
 /// The name of the file that has the drape of an outfit on a body. It is another one when anything about them is. Bones after the last one that moves the body
 /// have no part in it, since games add some for what a hand holds.
@@ -117,7 +117,7 @@ pub fn lies_in(path: str) -> Option<Lies> needs { std.sys.Fs } fails { std.sys.I
     for _ in 0..w.next() {
         let low = w.next().to_u64()
         out.rooms.push(low | (w.next().to_u64() << 32))
-        out.how.push(Drawn { strain: w.float(), most: w.float(), deep: w.float(), moves: w.float(), fastest: w.float() })
+        out.how.push(Drawn { strain: w.float(), most: w.float(), deep: w.float(), out: w.float(), moves: w.float(), fastest: w.float() })
         out.points.push([math.Vec3.new(w.float(), w.float(), w.float()) for _ in 0..w.next()])
     }
     out.bones = w.of[w.at..].to_vec()
@@ -162,7 +162,7 @@ pub fn Drape.keep(d: Drape, folder: str, s: ichor.scene.Skeleton, solid: ichor.s
     for i in 0..d.sheets.len() {
         words.push((d.rooms[i] & 0xffff_ffff).to_u32())
         words.push((d.rooms[i] >> 32).to_u32())
-        for x in [d.lies[i].strain, d.lies[i].most, d.lies[i].deep, d.lies[i].moves, d.lies[i].fastest] { words.push(x.to_bits()) }
+        for x in [d.lies[i].strain, d.lies[i].most, d.lies[i].deep, d.lies[i].out, d.lies[i].moves, d.lies[i].fastest] { words.push(x.to_bits()) }
         words.push(d.sheets[i].points.len().to_u32())
         for p in d.sheets[i].points { for x in [p.x, p.y, p.z] { words.push(x.to_bits()) } }
     }
