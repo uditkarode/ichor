@@ -95,17 +95,21 @@ pub fn add_models(mut s: ichor.scene.Scene, folders: Folders, text: str) -> Vec<
         let .Some(m) = all.at_view(i) else { continue }
         let name = word_in(m, "name") ?? ""
         let size = place_in(m, "size") ?? math.Vec3.ONE
-        let parts = if m.get_view("parts") is .Some(list) { parts_in(list) } else { [] }
+        let parts: Vec<ichor.scene.ModelPart> = if m.get_view("parts") is .Some(list) { parts_in(list) } else { [] }
         if word_in(m, "off") is .Some(lit) {
             for k in 0..out.len() { if out[k].name == lit { out.append_move([s.without_glow(out[k], name)]) } }
             continue
         }
         let made = try {
-            let x = if m.get_view("cloth") is .Some(_) { s.cloth_model(name, size) }
-            else if parts.len() > 0 { s.add_model(name, size, parts)? }
-            else if word_in(m, "file") is .Some(file) { s.add_model_file(name, file_model(folders, file, .Some(size), number_in(m, "turn") ?? 0.0, m)?)? }
-            else { s.add_library_model(name, std.path.join(folders.engine, "assets/props"), .None)? ?? s.add_model(name, size, [ichor.scene.ModelPart { shape: .Box(size, .None) }])? }
-            if m.get_view("wheels") is .Some(list) { s.part_wheels(mut x, hubs_in(list)) }
+            let filed: Option<ichor.scene.Model> = if m.get_view("cloth") is .Some(_) { .Some(s.cloth_model(name, size)) }
+            else if parts.len() > 0 { .None }
+            else if word_in(m, "file") is .Some(file) { .Some(s.add_model_file(name, file_model(folders, file, .Some(size), number_in(m, "turn") ?? 0.0, m)?)?) }
+            else { s.add_library_model(name, std.path.join(folders.engine, "assets/props"), .None)? }
+            // What a game builds out of boxes and balls has no nodes, and its wheels don't turn.
+            if filed is .Some(x) { if m.get_view("wheels") is .Some(list) { x.need_wheels(hubs_in(list))? } }
+            if parts.len() == 0 { parts.push(ichor.scene.ModelPart { shape: .Box(size, .None) }) }
+            let x = filed ?? s.add_model(name, size, parts)?
+            if m.get_view("vessel") is .Some(.Bool { value: true }) { x.vessel = true }
             if m.get_view("more") is .Some(list) { if list.len() > 0 { x.add(s.add_model("$name more", size, parts_in(list))?) } }
             x
         } catch {
@@ -129,7 +133,7 @@ priv fn in_assets(folders: Folders, file: str) -> str { if file == "" { "" } els
 
 /// What a game says about materials, with the whole paths of the pictures in its assets/.
 fn at_home(folders: Folders, said: [ichor.scene.Said]) -> Vec<ichor.scene.Said> {
-    [ichor.scene.Said { pictures: ichor.scene.Pictures { color: in_assets(folders, x.pictures.color), normal: in_assets(folders, x.pictures.normal), rough: in_assets(folders, x.pictures.rough), metal: in_assets(folders, x.pictures.metal), packed: in_assets(folders, x.pictures.packed), glow: in_assets(folders, x.pictures.glow), opacity: in_assets(folders, x.pictures.opacity) }, ..x.clone() } for x in said]
+    [ichor.scene.Said { pictures: ichor.scene.Pictures { color: in_assets(folders, x.pictures.color), normal: in_assets(folders, x.pictures.normal), rough: in_assets(folders, x.pictures.rough), metal: in_assets(folders, x.pictures.metal), packed: in_assets(folders, x.pictures.packed), glow: in_assets(folders, x.pictures.glow), opacity: in_assets(folders, x.pictures.opacity), stones: in_assets(folders, x.pictures.stones) }, ..x.clone() } for x in said]
 }
 
 /// The wheels that a model has, as script/runtime/vehicles.ts tells them.

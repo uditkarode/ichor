@@ -764,7 +764,7 @@ const materialsMade = (files: Files): MaterialMade[] => [...files.materials].map
   name, of: m.of ?? null, pictures: m.pictures ?? null, wide: m.wide ?? null, color: m.color ?? null, rough: m.rough ?? null, metal: m.metal ?? null, fabric: m.fabric ?? null, thin: m.thin ?? false, glow: m.glow ?? null, beam: m.beam ?? null, like: m.like ?? null,
 }))
 /** A model as the engine makes it. One without a definition is a file of the library, with the size `size`. */
-const modelMade = (def: ModelDef | undefined, name: string, size: [number, number, number]): ModelMade => ({ name, size: def?.size ?? size, file: def?.file ?? null, turn: def?.turn ?? 0, parts: def?.parts ?? null, said: saidOf(def?.materials), hidden: def?.hidden ?? [], clips: def?.clips ?? [] })
+const modelMade = (def: ModelDef | undefined, name: string, size: [number, number, number]): ModelMade => ({ name, size: def?.size ?? size, file: def?.file ?? null, turn: def?.turn ?? 0, parts: def?.parts ?? null, said: saidOf(def?.materials), hidden: def?.hidden ?? [], clips: def?.clips ?? [], vessel: def?.vessel ?? false })
 
 /**
  * The world of a place at its first moment. `keep` is a state that goes on, as after a change of the files, and `kept` a saved

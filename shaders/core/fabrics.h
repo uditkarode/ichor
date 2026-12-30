@@ -39,9 +39,9 @@ uint worn_fabric(uint cloth) { return cloth == 1u ? FABRIC_JERSEY : cloth == 2u 
 // The mip that says it, without the errors of single texels.
 #define WARP_LOD 4.0f
 
-// The fabric at a place of a texture.
+// The fabric at a place of a texture, where the material is not all of one.
 uint fabric_at(FRAME, Material m, float2 uv) {
-    if (m.fabric_texture == NO_TEXTURE) return m.fabric;
+    if (m.fabric != NO_FABRIC || m.fabric_texture == NO_TEXTURE) return m.fabric;
     float2 size = tex_size(F.textures[m.fabric_texture].t);
     return min(uint(tex_read(F.textures[m.fabric_texture].t, uint2(min(fract(uv) * size, size - 1.0f))).r * (255.0f / 16.0f) + 0.5f), FABRICS - 1u);
 }
@@ -63,8 +63,8 @@ float2 warp_at(FRAME, Material m, float2 uv) {
 #define THREADS_SEEN 0.08f
 
 // A place on a bolt of cloth, across its warp and along it in meters, how that changes over the surface, and which ways across and along
-// are in the world. `n` is the side that is seen.
-struct Bolt { float2 at; float3 dx, dy, across, warp; };
+// are in the world. `n` is the side that is seen. Where nothing says how threads run they are not `said`, and the warp is only some way.
+struct Bolt { float2 at; float3 dx, dy, across, warp; bool said; };
 Bolt bolt_at(FRAME, uint instance, uint3 v, float2 bary, float3 e1, float3 e2, float3 n, float2 way) {
     if (v.x >= F.first_blown) v -= F.wind_shifts[instance - F.first_swing];
     else if (v.x >= F.first_bent) v -= F.figure_parts[instance - F.first_figure].rest_shift;
@@ -84,10 +84,12 @@ Bolt bolt_at(FRAME, uint instance, uint3 v, float2 bary, float3 e1, float3 e2, f
     b.at = float2(dot(at, side), dot(at, way));
     b.dx = g1 * dot(d1, side) + g2 * dot(d2, side);
     b.dy = g1 * dot(d1, way) + g2 * dot(d2, way);
-    float3 along = b.dy - n * dot(n, b.dy), t, u;
-    basis(n, t, u);
-    // Cloth without a pattern has threads all the same.
-    b.warp = dot(along, along) > 1e-12f ? normalize(along) : t;
+    b.said = dot(b.dy, b.dy) > 0.0f;
+    if (!b.said) {
+        basis(n, b.across, b.warp);
+        return b;
+    }
+    b.warp = normalize(b.dy - n * dot(n, b.dy) + float3(1e-9f));
     b.across = cross(n, b.warp);
     // A piece whose picture is a mirror image has slants that go the right way too.
     if (dot(b.dx, b.across) < 0.0f) {

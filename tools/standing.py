@@ -599,7 +599,7 @@ def make(job):
             colors, strands, pictures[0] = grown(name, geometry, pictures[0], of_hair(pictures[0], maps["mask"][..., 1], 1 / new.scale / WIDE))
         kinds = [dict(format="JPEG", quality=93, subsampling=0)] * 2 + [dict(format="PNG")] * 3
         texture = [{"index": g.picture(img, **how)} for img, how in zip([*pictures[:3], Image.fromarray(fabric), *pictures[3:]], kinds)]
-        look = {"layer": "body", "gloss": texture[2], "fabrics": texture[3]} | ({"strands": texture[4]} if len(texture) > 4 else {})
+        look = {"layer": "body", "gloss": texture[2], "fabrics": texture[3], "threads": "flat"} | ({"strands": texture[4]} if len(texture) > 4 else {})
         g.g["materials"].append({"name": f"{name}_{part}", "extras": look, "normalTexture": texture[1], "pbrMetallicRoughness": {"baseColorTexture": texture[0], "metallicFactor": 0.0, "roughnessFactor": 0.8}})
         geometry = (geometry[0] - middle, *geometry[1:])
         soft = garments.fuzz(*geometry[:2], *geometry[3:5], number, sum(name.encode()))
@@ -616,8 +616,8 @@ def make(job):
         g.g["materials"].append({"name": f"{name}_strands", "doubleSided": True, "extras": {"layer": "strands"}, "pbrMetallicRoughness": look})
         meshes.append(hair.strands_of(g, (strands[0] - middle, *strands[1:])))
     if name in PHONES:
-        # White as a screen has it, under the tint that the engine gives to all lamps.
-        glow = SCREEN_GLOW / (np.pi * 1000) / 0.6 * np.array([0.92, 1.0, 1.12]) / [1.0, 0.745, 0.473]
+        # White as a screen has it.
+        glow = SCREEN_GLOW / (np.pi * 1000) / 0.6 * np.array([0.92, 1.0, 1.12])
         looks = [
             {"name": f"{name}_case", "pbrMetallicRoughness": {"baseColorFactor": [0.012, 0.012, 0.014, 1], "metallicFactor": 0.0, "roughnessFactor": 0.35}},
             {"name": f"{name}_screen", "extras": {"shines": "screen"}, "emissiveFactor": glow.tolist(), "emissiveTexture": {"index": g.picture(screen(), format="PNG")}, "pbrMetallicRoughness": {"baseColorFactor": [0.006, 0.006, 0.007, 1], "metallicFactor": 0.0, "roughnessFactor": 0.06}},

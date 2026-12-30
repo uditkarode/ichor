@@ -53,10 +53,12 @@ pub struct Model {
     pub material: u32
     /// Its meshes, with where each is on it.
     pub pieces: Vec<(u32, math.Transform)>
-    /// For each of these the wheel that it is a part of, once `Scene.part_wheels` found them.
+    /// For each of these the wheel that it is a part of, as its file says, or empty when it has none.
     pub wheels: Vec<Option<u64>> = []
     /// How these move in the clips of its file, when it has any.
     pub reel: Option<Reel> = .None
+    /// See `Object.vessel`.
+    pub vessel: bool = false
 }
 
 fn turned(degrees: math.Vec3) -> math.Quat {
@@ -220,8 +222,10 @@ fn Scene.add_opened_model(mut s: Scene, name: str, m: FileModel, o: Opened) -> M
     let (path, size) = (m.file.clone(), m.size)
     let (first, objects, rigs, people, view_) = (s.instances.len(), s.objects.len(), s.rigs.len(), s.people.len(), s.view)
     if o.g.animations.len() > 0 && !o.g.meshes.any(|m| m.primitives.len() > 0) { fail BadFile { path: path.clone(), why: "it has a movement and no meshes. Movements for people are added with: ichor add clip from=FILE game=FOLDER" } }
+    let outside = s.outside.clone()
     s.add_opened(o)
     s.view = view_
+    s.outside = outside
     let moving = s.instances.len() - first
     // What has bones stands still, as its file leaves it.
     let bent = s.rigs[rigs..].to_vec()
@@ -229,8 +233,10 @@ fn Scene.add_opened_model(mut s: Scene, name: str, m: FileModel, o: Opened) -> M
     for r in bent { s.add_statue(r) }
     let around = math.Transform.from_quat(turned(math.Vec3.new(m.turn, 0.0, 0.0)))
     let found = [Instance { to_world: around.mul(s.instances[i].to_world), ..s.instances[i] } for i in first..s.instances.len()]
+    let wheels = [s.objects[i.object.to_u64()].wheel for i in found]
     s.people.truncate(people)
     s.instances.truncate(first)
+    let vessel = s.objects[objects..].any(|x| x.vessel)
     s.objects.truncate(objects)
     if found.len() == 0 { fail BadFile { path: path.clone(), why: "there are no surfaces in it to show" } }
     let (low, high) = (math.Vec3.splat(1.0e30), math.Vec3.splat(-1.0e30))
@@ -245,6 +251,8 @@ fn Scene.add_opened_model(mut s: Scene, name: str, m: FileModel, o: Opened) -> M
     let bottom = math.Vec3.new((low.x + high.x) * 0.5, low.y, (low.z + high.z) * 0.5)
     let fit = math.Transform.from_scale_rotation_translation(scale, math.Quat.IDENTITY, bottom.mul(scale).scale(-1.0))
     let made = s.model_of(name, [(i.mesh, fit.mul(i.to_world)) for i in found], .None, [])
+    made.vessel = vessel
+    if wheels.any(|w| w is .Some(_)) { made.wheels = wheels }
     if reel_of(o, path, m.clips)? is .Some(r) { made.reel = .Some(r.put(fit.mul(around), [made.pieces[i].1 for i in moving..made.pieces.len()])) }
     made
 }
@@ -333,13 +341,14 @@ pub fn Scene.without_glow(mut s: Scene, m: Model, name: str) -> Model {
         s.meshes.push(mesh)
         pieces.push(((s.meshes.len() - 1).to_u32(), p.1))
     }
-    Model { name: name.clone(), size: m.size, middle: m.middle, corners: [c for c in m.corners], round: m.round, solids: m.solids.clone(), material: m.material, pieces, wheels: m.wheels.clone(), reel: m.reel.clone() }
+    Model { name: name.clone(), size: m.size, middle: m.middle, corners: [c for c in m.corners], round: m.round, solids: m.solids.clone(), material: m.material, pieces, wheels: m.wheels.clone(), reel: m.reel.clone(), vessel: m.vessel }
 }
 
 /// Puts a model into the scene as something that moves and begins at `at`. Returns its object, and its movers with the places
 /// that they have on it. Several models can go into the same object.
 pub fn Scene.place_model(mut s: Scene, m: Model, object: Option<u32>, at: math.Transform) -> (u32, Vec<(u64, math.Transform)>) {
     let o = object ?? s.add_object(m.name, true)
+    if m.vessel { s.objects[o.to_u64()].vessel = true }
     let first = s.movers().len()
     for p in m.pieces { s.instances.push(Instance { mesh: p.0, object: o, to_world: at.mul(p.1) }) }
     (o, [(first + i, m.pieces[i].1) for i in 0..m.pieces.len()])
@@ -407,7 +416,9 @@ test "a game says what the materials of a model from a file are made of" { provi
     let corners: Vec<u8> = [if (i == 14 || i == 30) { 128 } else if (i == 15 || i == 31) { 63 } else { 0 } for i in 0..36]
     std.sys.Fs.write("a.bin", corners)?
     let s = Scene.new()
-    s.add_model_file("a", FileModel { file: "a.gltf", said: [Said { name: "Coat", fabric: "wool" }] })?
+    s.add_model_file("a", FileModel { file: "a.gltf", said: [Said { name: "Coat", fabric: "wool", threads: "hang" }] })?
+    let bare = try { let _ = s.add_model_file("d", FileModel { file: "a.gltf", said: [Said { name: "Coat", fabric: "wool" }] })?; "" } catch { BadFile { why, .. } => why, _ => ? }
+    assert bare.contains("nothing says how the threads of its material \"Coat\" run") && bare.contains("\"threads\": \"flat\"")
     assert [s.materials[i].fabric for i in 0..s.materials.len() if s.material_names[i] == "Coat"] == [fabric_number("wool")]
     let told = try { let _ = s.add_model_file("b", FileModel { file: "a.gltf", said: [Said { name: "Cloak", fabric: "wool" }] })?; "" } catch { BadFile { why, .. } => why, _ => ? }
     assert told == "it has no material \"Cloak\". It has \"Coat\""

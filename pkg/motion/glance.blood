@@ -24,7 +24,11 @@ priv const PANES: u64 = 8
 /// Light of which less is left behind cloth does not count.
 priv const LEAST_LEFT: f32 = 0.0001
 
-fn surface_id(kind: u8, s: ichor.scene.Scene, m: ichor.scene.Material, name: str) -> u64 { hue_id(kind, s, m) | (grip_of(name) << 13) }
+fn surface_id(kind: u8, s: ichor.scene.Scene, m: ichor.scene.Material, name: str) -> u64 { hue_id(kind, s, m) | (grip_of(name) << 13) | (match m.matter { .Pane => PANE, .Door => DOOR, _ => 0 }) }
+
+/// Panes and doors between a room and the open.
+const PANE: u64 = 0x10000
+const DOOR: u64 = 0x20000
 
 /// How well tires hold: on what is firm, on trodden soil, on gravel, on grass and sand, and on snow.
 priv const GRIPS: [f32; 5] = [1.0, 0.75, 0.5, 0.55, 0.3]

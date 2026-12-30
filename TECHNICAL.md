@@ -31,7 +31,7 @@ blood build ichor.main --release -o build/ichor
 build/ichor open
 ```
 
-If you have the people from before their clothes had fabrics, run `uv run tools/garments.py`. It adds the fabrics and downloads nothing.
+If you have the people from before their clothes said how their threads run, run `uv run tools/garments.py`. It adds the fabrics and downloads nothing.
 
 ### Controls
 
@@ -134,6 +134,30 @@ You can open `.glb` and `.gltf` files. Characters with bones in these files do n
 build/ichor open scene=Sponza/glTF/Sponza.gltf people=0
 ```
 
+Ichor shows such a file as it is. The leaves stand still, no lamp is lit but what glows in the file, and nothing can be pushed, until the file says more. When you open it, Ichor lists what it does not say, and what it has to say before a game can use it.
+
+The file says it in the `extras` of its materials, its nodes and its scene. In Blender these are custom properties: `bpy.context.object["wind"] = {"moves": "leans", "root": [0, 0, 0], "reach": 4}`. Turn on Custom Properties when you export. All lengths are in the units of the node, with y up, as in glTF.
+
+| Where | Example | What it does |
+|---|---|---|
+| Material | `"is": "leaves"` | What it is: leaves, a wall, a road, the pane of a window and so on. `ichor help FileMaterials` has all words. |
+| Material | `"shines": "night"` | What glows does so from dusk to dawn. With `"dims"` it has less light at night. Without it, it always glows. |
+| Material | `"relief": "shadows"` | The bumps of its normal map cast shadows in the sun. |
+| Material | `"gray": 0.45` | The colors of a road, a sidewalk, a curb or the ground go this far towards gray, from 0 to 1. |
+| Material | `"solid": "walk"` | People walk around it, and what is thrown goes through. `"no"` is for what nothing meets. |
+| Node | `"wind": {"moves": "leans", "root": [0, 0, 0], "reach": 4}` | A plant that stands on `root` and is 4 meters high. A lamp `"hangs"` from `root`, and a `"string"` goes from `root` along `axis` and sags by `reach`. `stiff` from 0 to 1 makes it move less. |
+| Node | `"lit": "some"` | A curtain with a lamp behind it at night: `"dim"`, `"some"` or `"bright"`. |
+| Node | `"seat": {"at": [0, 0, 0], "heading": 180, "height": 0.45, "table": "Table 3"}` | Someone can sit there. `at` is on the floor, `heading` is clockwise from -z, and `table` is the name of another node with `"table": true`. |
+| Node | `"loose": true, "kg": 4` | You can push it and pick it up. |
+| Node | `"wheel": 0` | The wheel of a car, which turns by itself. The number is its place in `drives.wheels` of the model. |
+| Node | `"solid": "no"`, `"hidden": true` | Nothing meets it, or nobody sees it. |
+| Scene | `"outside": "town"` | What one hears outside: `"town"`, `"country"`, `"forest"`, `"sea"` or `"none"`. |
+| Scene | `"start": [0, 0, 2]` | A point on the ground where someone can stand. People walk to wherever a way leads from there. |
+
+Single leaves flutter when each vertex has the point that holds its leaf, as the attribute `_PIVOT`. The hems of an awning also need `_ALONG`, the way that the held edge runs.
+
+For the bistro and the alley of `games/still`, `tools/scenery.py` writes all of this into the file, from the lists in `tools/labels`. The scripts that download these scenes run it.
+
 ### Check rendering on a CPU
 
 On Linux, `tools/check_tracing.py` builds a small scene and drives Ichor through Mesa lavapipe. Use a version with Vulkan ray queries, Python 3, and `slangc` on your path. No game assets or display are needed. For `--memory` install Vulkan headers and a C++17 compiler. For `--validate` install the Khronos validation layer.
@@ -151,6 +175,8 @@ python3 "$check" /tmp/ichor-lamps $opts --mode steady --compare /tmp/ichor-befor
 ```
 
 The comparison checks PNG files byte for byte. The lamp sequence includes a 6% brightness change after large changes. `--restart` replays the scene twice within each process. `--runs` starts fresh renderer processes. A failed render leaves the commands and responses in its output folder.
+
+Run `uv run --with pillow "$check" /tmp/ichor-cutouts --case cutouts --rays --day --views` to exercise masked and blended surfaces in front of a mirror. The ray counters report how many triangles needed a transparency check. After running `tools/people.py`, use `--case cutout-figures` to put the large masked triangles and moving figures in the same scene.
 
 Use `--case glass --motion --views` in both runs to check moving reflections and the lens. The test throws a steel ball, turns the camera, changes the field of view and switches depth of field and motion blur off and back on.
 
@@ -281,6 +307,7 @@ The agent uses these commands. Each one prints one line of JSON.
 | `ichor find "bread oven"` | Lists models and materials that fit the words, and changes nothing |
 | `ichor make "old leather armchair" game=FOLDER` | Finds a model or a material and adds it to the game. It looks in the game, in Ichor's own models, and on [Poly Haven](https://polyhaven.com) |
 | `ichor add character from=FILE game=FOLDER moves=man` | Adds a person or an animal from a model file, like FBX, VRM or glTF. `moves` is `man`, `woman` or `animal` |
+| `ichor add model FILE game=FOLDER` | Lists the materials, parts, movements and pictures of a model file in `assets`, and writes a file for you to say what they are |
 | `ichor done "WHAT CHANGED" game=FOLDER` | Runs all tests and writes the change down |
 | `ichor play game=FOLDER` | Opens the game in a window |
 | `ichor serve game=FOLDER` | Runs the game without a window, so that the agent can control it with `ichor do` |
@@ -300,8 +327,9 @@ You can use models that were made for Unity, Unreal, Godot or Blender:
 
 - **Size:** Ichor reads it from the file. To change the size, or which way the model faces, make a file for it in `assets`. `ichor help model` shows how.
 - **Textures:** they can be PNG, JPEG, TGA, WebP, BMP, TIFF, PSD, EXR or DDS files. If one that the file names is missing, `ichor try` tells you which.
-- **Materials:** many files do not say which materials are leaves or glass. Without that, wind does not move the leaves, and you cannot see through the glass. You can say it with `materials` in a file for the model in `assets`. `ichor help FileMaterials` shows how. In a `.glb` file it can also be in the `extras` of a material: `"is": "leaves"` and `"like": "grass"`.
-- **Movement:** parts that move in the file can move in the game, like the sails of a windmill. Look for `play` in `ichor help pose`.
+- **Materials:** many files do not say which materials are leaves or glass, or what they sound like. Ichor does not guess it. Without it, no light goes through the leaves, and you cannot see through the glass. `ichor add model FILE` lists what a file has and writes a file for it in `assets`, with empty fields for you to fill in. `ichor help FileMaterials` shows what they mean. In a `.glb` file it can also be in the `extras` of a material: `"is": "leaves"` and `"like": "grass"`.
+- **Things nobody should see:** `hidden` in that file takes out parts by their names, like shapes for physics.
+- **Movement:** parts that move in the file can move in the game, like the sails of a windmill. `clips` in the file for the model says which movements, and `ichor help pose` shows how `play` runs them.
 - **People and animals:** `ichor add character` makes a character out of a file, and `ichor add clip` adds a movement.
 
 Files that are packed with Draco or meshopt, or have KTX2 textures, do not work. Ichor says so, and what to change when you export them again.

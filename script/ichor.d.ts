@@ -1079,7 +1079,7 @@ declare module "ichor" {
     /** How strong all lamps are, 1 by default and 0 for a power cut. */
     readonly lamps?: number
     /**
-     * What one hears of the outside. By itself a place sounds like what is there: a `base` in a town has far traffic and cars, and open ground
+     * What one hears of the outside. By itself a place sounds like what is there: a `base` with `outside: "town"` has far traffic and cars, and open ground
      * has birds by day, crickets and an owl at night, wind in its trees, and its lakes, rivers and sea from where they are. A word is for a place
      * that shall sound like another one, and "none" is silence. Rain and wind are heard as strong as they are here, except with "none".
      * `ichor help outside` has more.
@@ -1543,6 +1543,8 @@ declare module "ichor" {
     hinge?: "middle" | "left" | "right"
     /** Where things on it stand, in meters above its bottom. Its top by default. */
     top?: number
+    /** `true` for a bottle, a drinking glass and other small round things of clear glass: the sun throws a pattern of light through it on what is around it. */
+    vessel?: true
     /** Who made it and the license, for files from elsewhere. */
     credit?: string
     /** Other names of it, with commas between them, that `ichor make` finds it by. */
@@ -1558,15 +1560,25 @@ declare module "ichor" {
    */
   export type FileMaterials = Readonly<Record<string, {
     /**
-     * `leaves` have the holes of their picture, light goes through them, and wind moves them. Wind also moves `trunk`, `twigs`, an `awning` and `bulbs` on a string.
-     * Light goes through `glass`. A `wall`, the `ground` and what has `paint` on wood get traces of weather and use. Some windows with a `curtain` have light
-     * behind them at night. A `lamp` with a picture of its light is as bright as one without. `plain` is none of these.
+     * `leaves` have the holes of their picture, and light goes through them. `trunk` and `twigs` are what holds them. An `awning` is cloth on a frame.
+     * Light goes through `glass`. A `pane` is the glass of a window or a door between a room and the open, and a `door` the leaf of such a door: in the room one
+     * hears more of what is outside through them than through walls. A `wall`, all floors outside and what has `paint` on wood get traces of weather and use.
+     * Of those floors, cars drive on a `road`, people prefer a `sidewalk`, a `curb` is its edge, and `ground` is any other. A `decal` is paint, dirt or a crack
+     * on another surface, and throws no shadow. `plain` is none of these.
+     *
+     * The wind moves what says so in the file itself, in the `extras` of a node, which are custom properties in Blender:
+     * `"wind": { "moves": "leans", "root": [0, 0, 0], "reach": 4 }` is a tree of 4 meters that stands on the point `root` of its node.
+     * A node with a `curtain` below it has light behind it at night with `"lit": "dim"`, "some" or "bright".
      */
-    readonly is?: "plain" | "leaves" | "trunk" | "twigs" | "wood" | "paint" | "wall" | "ground" | "glass" | "curtain" | "awning" | "bulbs" | "lamp"
+    readonly is?: "plain" | "leaves" | "trunk" | "twigs" | "wood" | "paint" | "wall" | "road" | "sidewalk" | "curb" | "ground" | "glass" | "pane" | "door" | "curtain" | "awning" | "decal"
     /** How it sounds. */
     readonly like?: "stone" | "plaster" | "brick" | "wood" | "glass" | "metal" | "fabric" | "ceramic" | "plastic" | "rubber" | "grass"
-    /** What it is woven or knitted of. */
+    /** What it is woven or knitted of. Then `bolt` or `threads` says how its threads run, unless the file does. */
     readonly fabric?: Fabric
+    /** How many meters of cloth 1 is in its texture coordinates, across and down. The warp runs up in the picture, or is turned clockwise from there by the degrees of a third number. */
+    readonly bolt?: readonly [wide: number, high: number, turn?: number]
+    /** For a mesh whose picture stretches: `flat` lays its pieces flat, and the warp runs up in the picture. With `hang` it runs up each piece as it stands, as in clothes. */
+    readonly threads?: "flat" | "hang"
     /** Whether it is a single layer of its `fabric`, which light gets through, for curtains, flags and lampshades: see `thin` of `material`. */
     readonly thin?: boolean
     /** Pictures for it, as paths in assets/, for files that name none or others. */
@@ -1599,6 +1611,11 @@ declare module "ichor" {
     readonly glow?: string
     /** Gray: white is there and black is not. It needs `alpha`. */
     readonly opacity?: string
+    /**
+     * The single stones or bricks of a `wall` or the `ground`, so that each gets a shade of its own. It lies on the surface as the picture of directions
+     * does. tools/stones.py of the engine makes it from numbers: the rows of the wall and their joints, or the outline of each stone.
+     */
+    readonly stones?: string
   }
   /**
    * A scene of your own to build places on, the default export of a file in assets/: a glTF file with a street, a yard or a whole house, and
@@ -1606,6 +1623,8 @@ declare module "ichor" {
    * @example
    * export default base({
    *   file: "yard/yard.gltf",
+   *   materials: { Bricks: { is: "wall", like: "brick" }, Gravel: { is: "ground", like: "stone" } },
+   *   outside: "town",
    *   about: "A yard between two brick houses.",
    *   start: { at: "yard.south", facing: "north" },
    *   areas: { yard: { from: [-4, -12], to: [4, 6], floor: 0, spots: { gate: [0, 5] } } },
@@ -1616,10 +1635,12 @@ declare module "ichor" {
   export interface BaseDef {
     /** A .glb or .gltf file in assets/. It is used as it is: in meters, with y up and the ground near y = 0. */
     file: string
-    /** What the materials of the file are, where the file does not say it. */
+    /** What the materials of the file are, where the file does not say it. Each one needs `like`, by which people walk and sounds come back. */
     materials?: FileMaterials
     /** Nodes in the file that nobody shall see, by their names, with all that is below them. */
     hidden?: readonly string[]
+    /** What one hears outside in it. The `outside` of a look goes before it. It is needed unless the file says it. */
+    outside?: "town" | "country" | "forest" | "sea" | "none"
     /** What it is, in a sentence. */
     about: string
     start: { readonly at: string; readonly facing: Direction | string | number }
@@ -1750,7 +1771,7 @@ declare module "ichor" {
    * @example
    * export default model({ size: [0.5, 0.15, 0.4], parts: [{ box: [0.5, 0.15, 0.4], swell: 0.02, material: { color: "#7a2f2a", fabric: "corduroy" } }] })
    * // assets/scarecrow.ts, for assets/scarecrow.glb with the materials Coat and Trousers
-   * export default model({ size: [0.7, 1.8, 0.4], file: "scarecrow.glb", materials: { Coat: { fabric: "wool" }, Trousers: { fabric: "denim" } } })
+   * export default model({ size: [0.7, 1.8, 0.4], file: "scarecrow.glb", materials: { Coat: { fabric: "wool", threads: "hang" }, Trousers: { fabric: "denim", threads: "hang" } } })
    */
   export type Fabric = "cotton" | "twill" | "denim" | "jersey" | "rib" | "knit" | "fleece" | "wool" | "corduroy" | "nylon" | "satin" | "linen" | "leather" | "silk"
   /** The materials of the engine, and those of the game. */

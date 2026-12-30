@@ -7,6 +7,8 @@ namespace ichor.sound
 priv const SETTINGS: [Setting; 6] = [.Own, .Town, .Country, .Forest, .Sea, .Nothing]
 /// One by its number in a look: see `ichor.light.OUTSIDES`.
 pub fn Setting.numbered(n: f32) -> Setting { SETTINGS[std.f32.clamp(n + 1.0, 0.0, 5.0).to_u64()] }
+/// One by the word that a scene has for it, which is one of `ichor.scene.OUTSIDES`. `Own` stands for none.
+pub fn Setting.read(word: str) -> Setting { match word { "town" => .Town, "country" => .Country, "forest" => .Forest, "sea" => .Sea, "none" => .Nothing, _ => .Own } }
 
 /// The weather and the time of day, and what a game wants to have of all that.
 @derive(Copy) pub struct Weather {
@@ -24,7 +26,7 @@ pub fn Setting.numbered(n: f32) -> Setting { SETTINGS[std.f32.clamp(n + 1.0, 0.0
 
 /// What is around a point outside. Plants go from 0 to 1 for as thick as they grow. Water is the sum over its shore of meters over the
 /// square of how far they are away, which is how the loudness of a long source goes.
-@derive(Copy) pub struct Near { pub leaves: f32 = 0.0, pub needles: f32 = 0.0, pub grass: f32 = 0.0, pub river: f32 = 0.0, pub lake: f32 = 0.0, pub sea: f32 = 0.0, pub street: bool = false, pub snow: bool = false }
+@derive(Copy) pub struct Near { pub leaves: f32 = 0.0, pub needles: f32 = 0.0, pub grass: f32 = 0.0, pub river: f32 = 0.0, pub lake: f32 = 0.0, pub sea: f32 = 0.0, pub street: bool = false, pub snow: bool = false, pub setting: Setting = .Own }
 
 /// A tree of a place: its foot, how high it is, how much of it there is beside a grown oak, and whether it has needles.
 @derive(Copy) pub struct Tree { pub at: math.Vec3, pub high: f32, pub much: f32, pub needles: bool }
@@ -38,8 +40,8 @@ pub struct Grounds {
     /// How much of the ground has grass, from 0 to 1.
     pub grass: f32 = 0.0
     pub snow: bool = false
-    /// Whether it is a street of a town.
-    pub street: bool = false
+    /// What the place says that it sounds like, beside what there is.
+    pub setting: Setting = .Own
     /// Meters from the middle to each end of a land, where bodies are held back and sound goes on.
     pub half: f32 = 1.0e6
 }
@@ -55,7 +57,7 @@ pub fn Shore.share(s: Shore, ear: math.Vec3) -> f32 {
 }
 
 pub fn Grounds.near(g: Grounds, ear: math.Vec3) -> Near {
-    let out = Near { grass: g.grass, snow: g.snow, street: g.street }
+    let out = Near { grass: g.grass, snow: g.snow, setting: g.setting }
     for t in g.trees {
         let (dx, dz) = (t.at.x - ear.x, t.at.z - ear.z)
         let d2 = dx * dx + dz * dz
@@ -117,9 +119,12 @@ priv fn blown(wind: f32) -> f32 { 60.0 * std.f32.log10(std.f32.clamp(wind / QUIE
 /// How much quieter less rain is than the heaviest.
 priv fn rained(rain: f32) -> f32 { if rain <= 0.005 { SILENT - 60.0 } else { 35.0 * std.f32.log10(std.f32.min(rain, 1.0)) } }
 
-/// What is near a point in a place that a game wants to sound like something: what is there, and what belongs to that.
+/// What it sounds like near a point: what a look wants, or else what the place says.
+pub fn Weather.sounds_like(w: Weather, n: Near) -> Setting { if w.setting == .Own { n.setting } else { w.setting } }
+
+/// What is near a point in a place that shall sound like something: what is there, and what belongs to that.
 pub fn Weather.around(w: Weather, n: Near) -> Near {
-    match w.setting {
+    match w.sounds_like(n) {
         .Town => Near { street: true, ..n }
         .Country => Near { street: false, leaves: std.f32.max(n.leaves, 0.15), grass: std.f32.max(n.grass, 0.8), ..n }
         .Forest => Near { street: false, leaves: std.f32.max(n.leaves, 0.6), needles: std.f32.max(n.needles, 0.4), ..n }
@@ -131,7 +136,8 @@ pub fn Weather.around(w: Weather, n: Near) -> Near {
 /// The decibels, dB(A), of each of `AROUND` in the open, or for those of a room where someone hears all of it.
 pub fn Weather.levels(w: Weather, near: Near) -> [f32; 12] {
     let out: [f32; 12] = [SILENT; 12]
-    if w.setting == .Nothing || w.loud <= 0.0 { return out }
+    let like = w.sounds_like(near)
+    if like == .Nothing || w.loud <= 0.0 { return out }
     let n = w.around(near)
     let (blows, rain) = (blown(w.wind), rained(w.rain))
     let plants = std.f32.min(n.leaves + n.needles, 1.0)
@@ -149,7 +155,7 @@ pub fn Weather.levels(w: Weather, near: Near) -> [f32; 12] {
         ON_PANES + rain
         INSECTS + share(sings)
         IN_ROOM
-        if w.setting == .Sea && n.sea < 0.02 { FAR_SURF + 0.25 * blows } else { SILENT }
+        if like == .Sea && n.sea < 0.02 { FAR_SURF + 0.25 * blows } else { SILENT }
     ]
     let gain = to_db(w.loud)
     for i in 0..12 { out[i] = std.f32.max(own[i] + gain, SILENT) }
@@ -158,7 +164,7 @@ pub fn Weather.levels(w: Weather, near: Near) -> [f32; 12] {
 
 /// The decibels, dB(A), of the river, the lake and the sea that are near.
 pub fn Weather.waters(w: Weather, n: Near) -> [f32; 3] {
-    if w.setting == .Nothing || w.loud <= 0.0 { return [SILENT; 3] }
+    if w.sounds_like(n) == .Nothing || w.loud <= 0.0 { return [SILENT; 3] }
     let gain = to_db(w.loud)
     [std.f32.max(RIVER + share(n.river) + gain, SILENT), std.f32.max(LAKE + share(n.lake) + 0.33 * blown(w.wind) + gain, SILENT), std.f32.max(SURF + share(n.sea) + 0.25 * blown(w.wind) + gain, SILENT)]
 }
@@ -200,12 +206,12 @@ priv fn way_out(ear: math.Vec3, mut dice: Dice, ask: |math.Vec3, math.Vec3, f32|
         let q = p.add(d.scale(m.distance))
         left = times(left, through_air(m.distance))
         let mean = std.simd.f32x4.reduce_add(left) * 0.25
-        if m.stuff == .Glass || m.stuff == .Wood {
+        if m.pane || m.door {
             // A pane or a door with the open behind it.
             if ask(q.sub(n.scale(THICK)), d, REACH_OUT) is .None {
-                out.open = plus(out.open, times(left, std.simd.f32x4.from_array(if m.stuff == .Glass { PANE_LETS } else { DOOR_LETS })))
+                out.open = plus(out.open, times(left, std.simd.f32x4.from_array(if m.pane { PANE_LETS } else { DOOR_LETS })))
                 out.side = out.side.add(toward.scale(0.02))
-                if m.stuff == .Glass { out.panes += mean }
+                if m.pane { out.panes += mean }
             }
         }
         if n.y < -0.5 {

@@ -16,7 +16,7 @@ pub fn Scene.add_drape(mut s: Scene, mesh: u32, object: u32, sheet: u32) {
 
 /// What cloth of a fabric looks like in a color, or cloth of no fabric when its number is 0. It is one layer that light goes through.
 pub fn cloth_material(fabric: u32, color: math.Vec3) -> Material {
-    Material { base: color.min(math.Vec3.splat(WHITEST)), roughness: fabric_rough(fabric), specular: math.Vec3.new(0.0, 0.04, 0.0), flags: MATERIAL_METAL_ROUGH | MATERIAL_CLOTH, fabric }
+    Material { base: color.min(math.Vec3.splat(WHITEST)), roughness: fabric_rough(fabric), specular: math.Vec3.new(0.0, 0.04, 0.0), flags: MATERIAL_METAL_ROUGH | MATERIAL_CLOTH, fabric, threads: Threads.Bolt { wide: 1.0, high: 1.0 } }
 }
 
 /// A model for things that are a cloth, for whoever asks how large they are. The scene shows the cloth itself, which has no parts that move.
@@ -83,7 +83,7 @@ pub fn Scene.add_solids(mut s: Scene) -> Vec<(u32, u64)> {
         let number = mover
         if o.moves { mover += 1 }
         let mesh = s.meshes[i.mesh.to_u64()]
-        if o.thin || o.bends || o.alive || o.walled || mesh.proxy || mesh.triangles == 0 || !is_firm(s.materials[mesh.material.to_u64()]) { continue }
+        if o.thin || o.bends || o.alive is .Some(_) || o.walled || mesh.proxy || mesh.triangles == 0 || !is_firm(s.materials[mesh.material.to_u64()]) { continue }
         if !o.moves {
             let b = s.bounds(i)
             let apart = b.min.sub(high).max(low.sub(b.max)).max(math.Vec3.ZERO)
@@ -121,6 +121,8 @@ test "a sheet is as large as its cloth, faces up and knows its threads" {
         area += n.y * 0.5
     }
     assert (area - 0.5).abs() < 1.0e-5
+    // One in its texture coordinates is one meter of the bolt.
+    assert cloth_material(wool, math.Vec3.ONE).threads == Threads.Bolt { wide: 1.0, high: 1.0 }
     // The bitangent goes along the warp, which is where the second coordinate grows.
     let warp = math.Vec3.Y.cross(math.Vec3.X)
     let (first, last) = (s.cloth.sheets[0].points[0], s.cloth.sheets[0].points[s.cloth.sheets[0].points.len() - 1])
@@ -139,6 +141,7 @@ test "each sheet has vertices of its own, after all others in the wind" {
     }
     let plant = s.add_object("plant", false)
     let green = s.add_box(math.Vec3.new(0.2, 0.1, 0.01), leaf)
+    s.meshes[green.to_u64()].held = s.add_held([math.Vec3.new(-0.2, 0.0, 0.0) for _ in 0..24], [])
     s.instances.push(Instance { mesh: green, object: plant, to_world: math.Transform.IDENTITY })
     let count = s.vertex_count()
     let own = s.cloth.sheets[0].wraps.len()
