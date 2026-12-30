@@ -22,7 +22,7 @@ A game is a folder of TypeScript files. This folder has what runs them.
 - `runtime/recordings.ts` makes the sound files in a game's `assets/` sounds by their names. `pkg/sound/recording.blood` decodes and measures them, `pkg/game/sounds.blood` keeps what was measured in `out/`, and `pkg/sound/music.blood` plays music. Which sounds go on, and the music, are in the state of the world, and the engine is told the sounds that go on in each tick.
 - `fonts/` has the letters of screens, with their licenses. `tools/fonts.py` makes them, and `runtime/metrics.ts`, which has their widths.
 - `tests/` tests the runtime. `blood test pkg/script` runs it.
-- `bases/` has the scenes that places can be built on, with their named areas and surfaces. `bases/honore_things.ts` and `bases/bistro_things.ts` have the lamp posts, tables and so on that `without` takes away. `uv run tools/base_things.py` writes them from the scenes, and has to run again after a scene changes.
+- `bases/` has the scenes that places can be built on, with their named areas and surfaces. `bases/honore_things.ts` and `bases/bistro_things.ts` have the lamp posts, tables and so on that `without` takes away. `uv run tools/base_things.py write honore` writes the first one from what the nodes of its scene say, and has to run again after that scene changes. The second one is written by hand, since the scene of the bistro is by others. `uv run tools/base_things.py check` checks both.
 - `runtime/bots.ts` plays a place with many seeds for `ichor bots` and tells what went wrong. `player.ts` is one player, who uses the controls and nothing else, and `feel.ts` has the usual ranges of speeds and pauses with their sources.
 - `runtime/level.ts` works out a place: `areas.ts` its areas, walls, doorways and spots, with `openings.ts` for the sizes of doorways, windows and roofs and `scenery.ts` for what of a scene can be taken away, `fill.ts` where each thing goes, `solids.ts` which parts of a model take room, `ground.ts` what stays open to walk on, `land.ts` its open ground, `questions.ts` what tests and rules ask about it, and `plan.ts` the plan of it as shapes and as text. `tests/boxes.ts` stands in for the engine in the tests of these.
 - A place without a `base` stands on open ground. `land.ts` hands what it declares to `pkg/scene/land.blood`, which works out the height of each point; `pkg/scene/ground.blood` makes the ground, the water, ways, fences and the places of plants out of that, and `pkg/scene/plants.blood` the plants. `shaders/core/land.h` and `shaders/core/water.h` draw them. `base` asks the engine for heights with `host.landAt`, before the place is loaded. An area with water in it has `water: { height }`, and `world.isIn(who, "lake")` is true below that height.
@@ -92,23 +92,24 @@ A `#[state]` struct is bytes for the scripts, with a text of all its fields and 
 
 ## Figures from other models
 
-`ichor add character from=FILE game=GAME` makes a figure out of a model of a person: glTF, GLB, VRM, FBX, OBJ or USD, a folder or a zip. `tools/add_character.py` does the work, which takes a few seconds, and `uv` has to be there for it.
+`ichor add character FILE game=GAME name=NAME` makes a figure out of a model of a person: glTF, GLB or VRM. `tools/add_character.py` does the work, which takes a few seconds, and `uv` has to be there for it. `ichor check body FILE` only says what it would find wrong.
 
-- With bones it finds out which is which, by their names or by where they are. The skin keeps its weights, and bones that people of the library lack go with their nearest one. Without bones it finds the joints from the shape, which has to stand upright, best in a T-pose or an A-pose.
+- The file says what is what, or `FILE.body.json` beside it does: which node is which bone, by the names of VRM 1.0, who it is, and what each material is. `tools/figure_told.py` reads that, checks it and refuses what is missing or wrong, all at once. `ichor help bodies` and `script/new/BODIES.md` tell what a body needs. Nothing is found out from names, colors or shapes.
+- The skin keeps its weights. A bone that people of the library lack goes with the one that it hangs on, or with the one that `follows` names.
 - The figure keeps its own lengths. `skins[0].extras` in its glTF file says how the places in a clip become those of the figure, and `Clip.at` in `pkg/scene/bones.blood` applies that.
-- It is in `GAME/assets/figures/NAME`, with `recipe.json`, which says where it came from and what was guessed. `GAME/out/NAME.png` shows it in poses. Look at that before you use it.
-- Its materials have names such as `NAME_body_0`. `ichor do material` says which one is in the middle of the picture, and with `fabric=wool` behind the name it gets the threads of wool where it is no skin.
+- It is in `GAME/assets/figures/NAME`. `GAME/out/NAME.png` shows it in poses. Look at that before you use it.
+- Its materials have names such as `NAME_cloth_0`. `ichor do material` says which one is in the middle of the picture, and with `fabric=wool` behind the name it gets the threads of wool.
 
 A model with bones that are not those of a person becomes an animal or another creature. `NAME.animal.json` beside the model says which bone is which, what each material and each clip is, and how fast the animal goes. `tools/creature_file.py` reads it, and has a text for each field. Where the file is missing, `ichor add character` writes it with empty fields, and `creature_plan.py` draws the bones and clips that there are to choose from. `tools/creature.py` measures the body and puts it on the ground in its size, `creature_borrow.py` gives it the clips that it borrows from another animal, and `creature_gait.py` makes the gaits that the file asks for out of its walk. `creature.json` beside the figure tells `pkg/people/creature.blood` and `runtime/animals.ts` how it is built. `uv run tools/animals.py` makes the animals of the library, whose files are in `tools/labels/animals`. `uv run tools/check_animal.py` checks all of that on an animal of boxes.
 
 ## Movements from other files
 
-`ichor add clip from=FILE game=GAME` makes a movement out of the animation of a person in an FBX, glTF, GLB, VRM or BVH file. `tools/add_clip.py` does the work, with the bones that `add character` finds.
+`ichor add clip FILE game=GAME name=NAME does="WHAT SOMEONE DOES" speed=METERS_A_SECOND loops=yes|no` makes a movement out of the animation of a person in a glTF, GLB or VRM file. `tools/add_clip.py` does the work. The file says which bones it has as a body does, and the animation can have `does`, `speed`, `loops` and `way` in its `extras`.
 
-- Each bone turns as in the file, beginning from the pose at rest, or from the straightest moment where a recording has no such pose. The length of the legs says how far the hips go. Hands keep their distance to each other and to the body.
-- It is in `GAME/assets/clips/NAME.gltf`, once for women as `f_NAME` and once for men as `m_NAME`. `extras` in it has `speed`, in meters a second, and `loops`.
+- Each bone turns as in the file, beginning from the pose at rest, or from the second that `rest=` names. The length of the legs says how far the hips go. Hands keep their distance to each other and to the body.
+- It is in `GAME/assets/clips/NAME.gltf`, once for women and once for men. `tools/clip_says.py` writes what a clip says about itself into its `extras`: `for`, `does`, `speed`, `loops`, `way`, and when feet are on the ground.
 - `act` plays it once and `stance` until something else is said: its last pose stays when it does not loop. `runtime/stances.ts` has the stances of the engine, and `pkg/people/stances.blood` plays them. While someone walks, a stance that is about the arms has only those, and one with a speed goes on as fast as they get on.
-- `tools/moves.py` made the movements for action games that way, for the library.
+- `tools/moves.py` made the movements for action games that way, for the library. `tools/labels/moves` has what the bones of its files are.
 
 ## Rules for the runtime
 

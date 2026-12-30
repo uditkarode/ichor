@@ -74,6 +74,10 @@ class Standard:
             i = self.parents[i]
         return out
 
+    def head(self):
+        """The numbers of the head and of all bones that hang on it."""
+        return [i for i, b in enumerate(self.names) if "Head" in (b, *self.above(b))]
+
     def __getitem__(self, name):
         return self.at[self.index[name]]
 
@@ -136,7 +140,7 @@ def joined(model, resting=False):
         if p.joints is not None and p.weights.sum() > 0:
             w = p.weights / np.maximum(p.weights.sum(1, keepdims=True), 1e-9)
             js = np.unique(p.joints[w > 0])
-            m = {j: every[int(j)] @ p.inverse.get(int(j), np.linalg.inv(model.world[int(j)])) for j in js}
+            m = {j: every[int(j)] @ p.inverse[int(j)] for j in js}
             table = np.zeros((max(js.max(), p.joints.max()) + 1, 4, 4))
             for j, x in m.items():
                 table[j] = x
@@ -285,8 +289,12 @@ def arm(body, rig, std, at, made, s, shoulders):
     at[name("Clavicle")] = clavicle
     way = lambda p: sum(np.linalg.norm(p(name(b)) - p(name(a))) for a, b in (("UpperArm", "Forearm"), ("Forearm", "Hand")))
     at |= {b: rig.at[rig.of[b]] for b in std.names if b.startswith(name("Finger")) and b in rig.of}
+    # A hand without knuckles points to the mean of its farthest places.
+    reach = body.pos[on_limb(body, rig, s, "Hand")] - at[name("Hand")]
+    far = np.linalg.norm(reach, axis=1)
+    points = unit(reach[far > 0.85 * far.max()].mean(0)) if len(far) and far.max() > 1e-6 else None
     # Fingers that the body lacks are those of a standard hand, as large as the arm is long.
-    at[name("fingers")] = [b for b in std.names if b.startswith(name("Finger")) and b not in rig.of], way(at.get) / way(lambda b: std[b])
+    at[name("fingers")] = [b for b in std.names if b.startswith(name("Finger")) and b not in rig.of], way(at.get) / way(lambda b: std[b]), points
 
 
 def on_limb(body, rig, side, bone):
@@ -329,7 +337,7 @@ def face_places(body, rig, std, at, looks):
     chin_to_top = (top[:, 1].max() if len(top) else body.height) - at["Head"][1]
     size = np.clip(chin_to_top / (1.78 - std["Head"][1]), 0.4, 3.0)
     eyes = [rig.at[rig.of[f"{s}Eye"]] for s in "LR" if f"{s}Eye" in rig.of] or eyeballs(body, looks, at["Head"])
-    beside_head = {b: (std[b] - std["Head"]) * size for b in std.names if b[:1] in "LRM" and b[1:2].isupper()}
+    beside_head = {b: (std[b] - std["Head"]) * size for b in std.names if "Head" in std.above(b)}
     shift = np.zeros(3)
     if len(eyes) == 2:
         middle = np.mean(eyes, 0)
@@ -390,19 +398,20 @@ def hand_frame(p, s):
 
 
 def hand_turn(at, std, rig, s, forearm):
-    """How a hand is turned: as its knuckles lie, with two or more of them, along the one that it has, or as the forearm."""
+    """How a hand is turned: as its knuckles lie, with two or more of them, along the one that it has or to where it points, or as the forearm
+    when that would bend it far."""
     have = [f"{s} Finger{k}" for k in (1, 2, 3, 4) if f"{s} Finger{k}" in rig.of]
     frame = hand_frame({b: at[b] for b in [*have, f"{s} Hand"]}, s)
     if frame is not None:
         return frame @ hand_frame({b: std[b] for b in [*have, f"{s} Hand"]}, s).T
-    if not have:
-        return forearm
-    return arc(forearm @ unit(std[have[0]] - std[f"{s} Hand"]), at[have[0]] - at[f"{s} Hand"]) @ forearm
+    mine = have or [f"{s} Finger{k}" for k in (1, 2, 3, 4)]
+    usual, points = forearm @ unit(np.mean([std[b] for b in mine], 0) - std[f"{s} Hand"]), unit(at[have[0]] - at[f"{s} Hand"]) if have else at[f"{s} fingers"][2]
+    return forearm if points is None or points @ usual < 0.7 else arc(usual, points) @ forearm
 
 
 def fingers(at, std, by, s):
     """Turns the fingers along their bones, and gives a hand those that it lacks."""
-    missing, size = at.pop(f"{s} fingers")
+    missing, size, _ = at.pop(f"{s} fingers")
     hand = by[f"{s} Hand"]
     for f in range(5):
         chain = [f"{s} Finger{f}{k}" for k in ("", "1", "2")]

@@ -1,5 +1,5 @@
 """Reads the motion of a person from a glTF or VRM file, and gives it to the standard skeleton that all clips have."""
-import struct
+import types
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -23,7 +23,9 @@ class Motion:
     `joints` are the nodes that move skin."""
 
     def __init__(self, path):
-        self.path, self.names, self.parents, self.rest, self.joints, self.clips, self.extras, self.aims, self.humanoid = path, [], [], [], set(), {}, {}, {}, {}
+        self.path, self.names, self.parents, self.rest, self.joints, self.clips, self.extras, self.aims = path, [], [], [], set(), {}, {}, {}
+        # What a body has beside them, as figure_told.py reads it.
+        self.parts, self.looks, self.humanoid = [], [], {}
 
     def order(self):
         done, out = set(), []
@@ -35,7 +37,7 @@ class Motion:
             done |= set(more)
         return out
 
-    def world(self, local):
+    def placed(self, local):
         """Where all nodes are, from where they are beside their parents."""
         out = np.zeros_like(local)
         for i in self.order():
@@ -67,6 +69,25 @@ def between(keys, values, times, how="LINEAR"):
     return values[k] * (1 - part[:, None]) + values[n] * part[:, None]
 
 
+# What moves in a node, with how many numbers.
+WIDE = {"translation": 3, "rotation": 4, "scale": 3}
+
+
+def curve(f, sampler, target, nodes):
+    """How one node moves: its `keys` in seconds, and its `values` at them."""
+    out = types.SimpleNamespace(node=int(target["node"]), path=target["path"], how=sampler.get("interpolation", "LINEAR"))
+    out.keys, out.values = f.numbers(sampler["input"])[:, 0].astype(float), f.numbers(sampler["output"])
+    each = {"LINEAR": 1, "STEP": 1, "CUBICSPLINE": 3}[out.how]
+    if not 0 <= out.node < nodes or len(out.keys) == 0 or out.values.shape != (len(out.keys) * each, WIDE[out.path]):
+        raise ValueError("the numbers of a clip do not fit each other")
+    if not np.isfinite(out.keys).all() or not np.isfinite(out.values).all() or (np.diff(out.keys) < 0).any():
+        raise ValueError("a clip has moments or places that are none")
+    # Between the two tangents of CUBICSPLINE is the value itself.
+    if out.path == "rotation" and np.linalg.norm(out.values[each // 2 :: each], axis=1).min() < 1e-6:
+        raise ValueError("a clip has turns that are none")
+    return out
+
+
 def from_gltf(path):
     f, out = figure_read.GltfFile(path), Motion(path)
     g = f.g
@@ -85,7 +106,9 @@ def from_gltf(path):
             rest.append((np.array(n.get("translation", [0, 0, 0]), float), np.array(n.get("rotation", [0, 0, 0, 1]), float), np.array(n.get("scale", [1, 1, 1]), float)))
     move, turn, size = (np.array([r[k] for r in rest]).reshape(len(nodes), -1) for k in range(3))
     out.rest = matrices(move, turn, size)
-    out.joints = {j for s in g.get("skins", []) for j in s["joints"]}
+    out.joints = {int(j) for s in g.get("skins", []) for j in s["joints"]}
+    if not np.isfinite(out.rest).all() or any(not 0 <= j < len(nodes) for j in out.joints):
+        raise ValueError("its bones have no place")
     figure_read.says(out, g)
     if out.vrm == "0":
         # People in VRM 0 look along -z.
@@ -93,24 +116,20 @@ def from_gltf(path):
         out.rest = about @ out.rest
     own = {}
     for i, a in enumerate(g.get("animations", [])):
-        channels = [c for c in a["channels"] if "node" in c["target"] and c["target"]["path"] in ("translation", "rotation", "scale")]
+        curves = [curve(f, a["samplers"][c["sampler"]], c["target"], len(nodes)) for c in a["channels"] if "node" in c["target"] and c["target"]["path"] in WIDE]
         name = str(a.get("name") or f"clip_{i}")
-        if not channels:
+        if not curves:
             continue
-        ends = [f.numbers(a["samplers"][c["sampler"]]["input"])[[0, -1], 0] for c in channels]
-        own[name] = (a, channels)
+        own[name] = curves
         if name in out.clips:
             raise Refused(f"{path.name} has two clips with the name {name}. Give each its own")
-        out.clips[name] = (float(min(e[0] for e in ends)), float(max(e[1] for e in ends)))
+        out.clips[name] = (float(min(c.keys[0] for c in curves)), float(max(c.keys[-1] for c in curves)))
         out.extras[name] = a["extras"] if isinstance(a.get("extras"), dict) else {}
 
     def at(name, times):
-        a, channels = own[name]
         m, t, s = (np.repeat(x[None], len(times), 0) for x in (move, turn, size))
-        for c in channels:
-            x = a["samplers"][c["sampler"]]
-            v = between(f.numbers(x["input"])[:, 0].astype(float), f.numbers(x["output"]), times, x.get("interpolation", "LINEAR"))
-            {"translation": m, "rotation": t, "scale": s}[c["target"]["path"]][:, c["target"]["node"]] = v
+        for c in own[name]:
+            {"translation": m, "rotation": t, "scale": s}[c.path][:, c.node] = between(c.keys, c.values, times, c.how)
         return about @ matrices(m, t, s) if out.vrm == "0" else matrices(m, t, s)
 
     out.at = at
@@ -126,7 +145,7 @@ def read(path):
         raise Refused(f"there is no file {path}")
     try:
         out = from_gltf(path)
-    except (KeyError, IndexError, ValueError, TypeError, struct.error, UnicodeDecodeError, RecursionError) as e:
+    except figure_read.DAMAGED as e:
         raise Refused(f"{path.name} is damaged, or it is no {path.suffix.lower()[1:]} file: {type(e).__name__} {e}") from None
     if not out.clips:
         raise Refused(f"{path.name} has no animation in it")
@@ -222,6 +241,10 @@ def length(places, bones):
     return sum(np.linalg.norm(places[b] - places[a], axis=-1).mean() for a, b in zip(bones, bones[1:]))
 
 
+# An arm that reaches this much of its length is as straight as in the file, and from the other one down its hand is where the file has it.
+STRAIGHT, BENT = 0.98, 0.93
+
+
 def bent(a, b, c, to):
     """Where the joint in the middle of a limb is when its end goes to `to`. The joint keeps its side."""
     upper, lower = np.linalg.norm(b - a), np.linalg.norm(c - b)
@@ -243,7 +266,7 @@ def give(source, local, std, fingers):
     fingers for models without them."""
     ways, still, ground = source.on(std)
     rig = source.rig
-    world = source.motion.world(local)
+    world = source.motion.placed(local)
     turns, before = flat_turns(world), flat_turns(source.pose)
     places = world[..., :3, 3] @ ways.T
     by = np.einsum("ab,fnbc,ndc,ed->fnae", ways, turns, before, ways)
@@ -284,7 +307,8 @@ def settle(std, m):
 
 
 def keep_hands(std, m, node, size):
-    """Puts the hands as far from the shoulders, and from each other, as they are in the file, for an arm of another length."""
+    """Puts the hands as far from the shoulders, and from each other, as they are in the file, for an arm of another length. An arm that is
+    straight in the file is straight here as well."""
     at = settle(std, m)
     i = std.index
     arm = lambda s: [i[f"{s} UpperArm"], i[f"{s} Forearm"], i[f"{s} Hand"]]
@@ -294,6 +318,12 @@ def keep_hands(std, m, node, size):
         long = np.linalg.norm(std.at[b] - std.at[a]) + np.linalg.norm(std.at[c] - std.at[b])
         own = np.linalg.norm(node(f"{s} Forearm")[0] - node(f"{s} UpperArm")[0]) + np.linalg.norm(node(f"{s} Hand")[0] - node(f"{s} Forearm")[0])
         goal = middle + (node(f"{s} Hand") - middle_own) * (long / own + size) / 2
+        # How much of its length an arm reaches. A straight one bends by many degrees when its hand comes nearer by a centimeter.
+        reach = np.linalg.norm(node(f"{s} Hand") - node(f"{s} UpperArm"), axis=1) / own
+        straight = np.clip((reach - BENT) / (STRAIGHT - BENT), 0, 1)
+        way = goal - at[:, a]
+        far = np.linalg.norm(way, axis=1)
+        goal = at[:, a] + way * (1 + straight * (reach * long / np.maximum(far, 1e-6) - 1))[:, None]
         for k in range(len(at)):
             elbow, hand = bent(at[k, a], at[k, b], at[k, c], goal[k])
             m.turn[k, a] = figure_fit.arc(at[k, b] - at[k, a], elbow - at[k, a]) @ m.turn[k, a]

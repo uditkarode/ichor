@@ -39,7 +39,7 @@ def move(fitted, told, gaze):
             w[:, bone["Head"]] += w[:, bone[f"{s}Eye"]] * (1 - gaze)
             w[:, bone[f"{s}Eye"]] *= gaze
 
-    on_face = w[:, [i for i, n in enumerate(std.names) if n == "Head" or n[1:2].isupper()]].sum(1) > 0.5
+    on_face = w[:, std.head()].sum(1) > 0.5
     middle = place("Head")[0]
     shut = {s: shape.get(f"blink{side}") for s, side in (("L", "Left"), ("R", "Right"))}
     if "blinkLeft" in told.face and told.face["blinkLeft"] == told.face.get("blinkRight") and shut["L"] is not None:

@@ -109,7 +109,7 @@ test "an animal sits, lies down and stands up again" {
     }
     let (hips, chest) = run(mut a, c, 30)
     assert (hips - 0.5).abs() < 0.03
-    a.seat = .Some(Seat { object: std.u32.MAX, at: a.now.at, heading: 0.0, height: 0.45 })
+    a.seat = .Some(ichor.scene.Seat { object: std.u32.MAX, at: a.now.at, heading: 0.0, height: 0.45 })
     let (sits, front) = run(mut a, c, 120)
     assert sits < 0.25
     assert front > chest - 0.1
@@ -306,7 +306,7 @@ test "a clip in which an animal sits goes on or stays as it ends, as the file sa
         c.add_creature("dog", s, move facts, [ichor.scene.Clip { name: "sit", seconds: 3.0, names: [n.clone() for n in s.names], poses }])
         let a = Actor.new(c, 0, 1)
         a.now = State { at: math.Vec3.ZERO, heading: 0.0 }
-        a.seat = .Some(Seat { object: std.u32.MAX, at: a.now.at, heading: 0.0, height: 0.45 })
+        a.seat = .Some(ichor.scene.Seat { object: std.u32.MAX, at: a.now.at, heading: 0.0, height: 0.45 })
         for _ in 0..240 { let _ = a.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) }) }
         let (bones, _) = a.bones(c)
         bones[0].at.y

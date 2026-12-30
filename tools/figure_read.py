@@ -12,6 +12,7 @@ import urllib.parse
 import numpy as np
 from PIL import Image, ImageOps
 
+import licenses
 from figure_bones import THUMBS_OF_VRM_0
 
 Image.MAX_IMAGE_PIXELS = 1 << 28
@@ -45,7 +46,7 @@ class Look:
     def __init__(self, name):
         self.name, self.color, self.roughness, self.metallic, self.glow = name, [1.0, 1.0, 1.0, 1.0], 1.0, 1.0, [0.0, 0.0, 0.0]
         self.base = self.normal = self.rough = self.metal = self.emissive = self.runs = None
-        self.alpha, self.cutoff, self.two_sided, self.passes, self.extras = "OPAQUE", 0.5, False, 0.0, {}
+        self.alpha, self.cutoff, self.two_sided, self.passes, self.passes_by_picture, self.extras = "OPAQUE", 0.5, False, 0.0, False, {}
 
 
 class Part:
@@ -62,11 +63,6 @@ class Model:
     def __init__(self, path):
         self.path, self.kind = path, path.suffix.lower()[1:]
         self.names, self.parents, self.local, self.parts, self.looks = [], [], [], [], []
-        # The version of VRM, names of bones as VRM 1.0 has them with their nodes, and what the file says about where it is from.
-        self.vrm, self.humanoid, self.license, self.source, self.author, self.title, self.copyright = "", {}, "", "", "", "", ""
-        # For each expression of VRM 1.0 the node, the number of the blend shape and its share. `gaze` is how far the eyes of a VRM
-        # turn for each degree that someone looks aside.
-        self.expressions, self.gaze = {}, 1.0
         # Bones that always point at another one.
         self.aims = {}
         # Pictures that can't be read.
@@ -114,6 +110,8 @@ def opened(data):
 
 # --- glTF, GLB and VRM
 
+# What Python raises when a file has something else in a place than glTF has there.
+DAMAGED = (KeyError, IndexError, ValueError, TypeError, AttributeError, struct.error, UnicodeDecodeError, RecursionError)
 NUMBERS = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 WIDTHS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
 
@@ -242,20 +240,28 @@ def channel(img, name):
     return img.convert("RGBA").getchannel(name) if img is not None else None
 
 
+def factors(x, count):
+    """The numbers of a field that has so many of them."""
+    out = [float(v) for v in x]
+    if len(out) != count:
+        raise ValueError(f"{x} are not {count} numbers")
+    return out
+
+
 def look_of(f, m, i):
-    out = Look(m.get("name") or f"material_{i}")
+    out = Look(str(m.get("name") or f"material_{i}"))
     more = m.get("extensions", {})
     shown = lambda t: f.picture(t["index"]) if t else None
     p = m.get("pbrMetallicRoughness", {})
-    out.color = list(p.get("baseColorFactor", [1, 1, 1, 1]))
+    out.color = factors(p.get("baseColorFactor", [1, 1, 1, 1]), 4)
     out.base = shown(p.get("baseColorTexture"))
-    out.roughness, out.metallic = p.get("roughnessFactor", 1.0), p.get("metallicFactor", 1.0)
+    out.roughness, out.metallic = factors([p.get("roughnessFactor", 1.0), p.get("metallicFactor", 1.0)], 2)
     both = shown(p.get("metallicRoughnessTexture"))
     out.rough, out.metal = channel(both, "G"), channel(both, "B")
     if "KHR_materials_pbrSpecularGlossiness" in more:
         x = more["KHR_materials_pbrSpecularGlossiness"]
-        out.color, out.base = list(x.get("diffuseFactor", [1, 1, 1, 1])), shown(x.get("diffuseTexture"))
-        out.roughness, out.metallic = 1.0 - x.get("glossinessFactor", 1.0), 0.0
+        out.color, out.base = factors(x.get("diffuseFactor", [1, 1, 1, 1]), 4), shown(x.get("diffuseTexture"))
+        out.roughness, out.metallic = 1.0 - float(x.get("glossinessFactor", 1.0)), 0.0
         gloss = shown(x.get("specularGlossinessTexture"))
         if gloss is not None:
             out.rough, out.roughness = ImageOps.invert(channel(gloss, "A")), 1.0
@@ -265,12 +271,15 @@ def look_of(f, m, i):
         if (ways := shown(x.get("anisotropyTexture"))) is not None:
             a = np.asarray(ways.convert("RGB"), np.float32) / 127.5 - 1
             out.runs = out.runs + np.arctan2(a[..., 1], a[..., 0])
-    out.passes = more.get("KHR_materials_transmission", {}).get("transmissionFactor", 0.0)
+    through = more.get("KHR_materials_transmission", {})
+    out.passes, out.passes_by_picture = float(through.get("transmissionFactor", 0.0)), "transmissionTexture" in through
     out.normal = shown(m.get("normalTexture"))
-    out.emissive, out.glow = shown(m.get("emissiveTexture")), m.get("emissiveFactor", [0, 0, 0])
-    strength = more.get("KHR_materials_emissive_strength", {}).get("emissiveStrength", 1.0)
+    out.emissive, out.glow = shown(m.get("emissiveTexture")), factors(m.get("emissiveFactor", [0, 0, 0]), 3)
+    strength = float(more.get("KHR_materials_emissive_strength", {}).get("emissiveStrength", 1.0))
     out.glow = [x * strength for x in out.glow]
-    out.alpha, out.cutoff, out.two_sided = m.get("alphaMode", "OPAQUE"), m.get("alphaCutoff", 0.5), m.get("doubleSided", False)
+    out.alpha, out.cutoff, out.two_sided = m.get("alphaMode", "OPAQUE"), float(m.get("alphaCutoff", 0.5)), bool(m.get("doubleSided", False))
+    if out.alpha not in ("OPAQUE", "MASK", "BLEND"):
+        raise ValueError(f"alphaMode is {out.alpha!r}")
     out.moves = (p.get("baseColorTexture") or {}).get("extensions", {}).get("KHR_texture_transform")
     out.uv_set = (out.moves or {}).get("texCoord", (p.get("baseColorTexture") or {}).get("texCoord", 0))
     out.extras = m["extras"] if isinstance(m.get("extras"), dict) else {}
@@ -327,8 +336,10 @@ def read_gltf(path):
             if p is None:
                 out.local[i] = np.diag([-1.0, 1.0, -1.0, 1.0]) @ out.local[i]
     out.place()
+    if not np.isfinite(out.world).all():
+        raise ValueError("a node has no place")
     out.looks = [look_of(f, m, i) for i, m in enumerate(g.get("materials", []))]
-    shown = drawn_nodes(g, out.parents)
+    shown = drawn_nodes(g)
     for i, n in enumerate(nodes):
         if "mesh" not in n or i not in shown:
             continue
@@ -356,26 +367,33 @@ def read_gltf(path):
             if skin:
                 sets = [k for k in range(4) if f"JOINTS_{k}" in p["attributes"]]
                 if sets:
-                    nodes_of = np.array(skin["joints"])
+                    nodes_of = np.array(skin["joints"], int)
+                    if nodes_of.min() < 0 or nodes_of.max() >= len(nodes):
+                        raise ValueError("a skin names a node that is not there")
                     part.joints = nodes_of[np.concatenate([get(f"JOINTS_{k}", True) for k in sets], 1).astype(int)]
                     part.weights = np.concatenate([get(f"WEIGHTS_{k}") for k in sets], 1).astype(float)
                     if "inverseBindMatrices" in skin:
                         inverse = f.numbers(skin["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1).astype(float)
                     else:
                         inverse = np.linalg.inv(out.world[nodes_of])
-                    part.inverse = {int(j): inverse[k] for k, j in enumerate(nodes_of[: len(inverse)])}
+                    if len(inverse) < len(nodes_of) or not np.isfinite(inverse).all():
+                        raise ValueError("a skin says too little about its bones")
+                    part.inverse = {int(j): inverse[k] for k, j in enumerate(nodes_of)}
             for k, t in enumerate(p.get("targets", [])):
                 if "POSITION" in t:
                     by = f.numbers(t["POSITION"])
-                    if len(by) == len(pos) and np.abs(by).max() > 0:
+                    if by.shape == pos.shape and np.abs(by).max() > 0:
                         name = str(names[k]) if k < len(names) else f"shape_{k}"
                         part.morphs[name], part.order[name] = by.astype(float), k
+            wide = ((part.pos, (3,)), (part.nor, (3,)), (part.uv, (2,)), (part.color, (3, 4)), (part.joints, (4, 8, 12, 16)), (part.weights, (4, 8, 12, 16)))
+            if any(a is not None and (len(a) != len(pos) or a.shape[1] not in widths) for a, widths in wide) or tris.min() < 0 or not np.isfinite(pos).all():
+                raise ValueError(f"the numbers of the mesh {part.name} do not fit each other")
             out.parts.append(part)
     out.missing += dict.fromkeys(f.missing)
     return out
 
 
-def drawn_nodes(g, parents):
+def drawn_nodes(g):
     """The nodes of the scene that the file shows."""
     if not g.get("scenes"):
         return set(range(len(g.get("nodes", []))))
@@ -404,34 +422,36 @@ OLD_EXPRESSIONS = {"blink": "blink", "blink_l": "blinkLeft", "blink_r": "blinkRi
 
 
 def says(out, g):
-    """What a glTF file tells about where it is from, and what a VRM file tells about its bones and its face."""
+    """What a glTF file tells about where it is from, and what a VRM file tells about its bones and its face. `vrm` becomes the version of
+    VRM, `humanoid` the nodes of its bones, with the names of VRM 1.0, `expressions` the node, the number of the blend shape and its share
+    for each of those of VRM 1.0, and `gaze` how far the eyes turn for each degree that someone looks aside."""
+    out.vrm, out.humanoid, out.expressions, out.gaze = "", {}, {}, 1.0
     asset = g.get("asset", {})
     more = asset.get("extras") if isinstance(asset.get("extras"), dict) else {}
     out.title, out.author, out.source, out.license = (str(more.get(k, "")) for k in ("title", "author", "source", "license"))
     out.copyright = str(asset.get("copyright", ""))
     e = g.get("extensions", {})
     if "VRMC_vrm_animation" in e:
-        out.humanoid = {k: v["node"] for k, v in e["VRMC_vrm_animation"].get("humanoid", {}).get("humanBones", {}).items()}
+        out.humanoid = {k: int(v["node"]) for k, v in e["VRMC_vrm_animation"].get("humanoid", {}).get("humanBones", {}).items()}
     if "VRMC_vrm" in e:
         x = e["VRMC_vrm"]
-        out.vrm, out.humanoid = "1", {k: v["node"] for k, v in x.get("humanoid", {}).get("humanBones", {}).items()}
+        out.vrm, out.humanoid = "1", {k: int(v["node"]) for k, v in x.get("humanoid", {}).get("humanBones", {}).items()}
         meta = x.get("meta", {})
         out.title, out.author = str(meta.get("name", "")), ", ".join(map(str, meta.get("authors", [])))
-        out.license = str(meta.get("licenseUrl", ""))
-        out.expressions = {k: [(b["node"], b["index"], b.get("weight", 1.0)) for b in v.get("morphTargetBinds", [])] for k, v in x.get("expressions", {}).get("preset", {}).items()}
+        out.license = licenses.of_vrm(meta, "1")
+        out.expressions = {k: [(int(b["node"]), int(b["index"]), float(b.get("weight", 1.0))) for b in v.get("morphTargetBinds", [])] for k, v in x.get("expressions", {}).get("preset", {}).items()}
         look = x.get("lookAt", {})
         out.gaze = gaze_of(look.get("type", "bone") == "bone", look.get("rangeMapHorizontalOuter", {}), "inputMaxValue", "outputScale")
     elif "VRM" in e:
         x = e["VRM"]
-        bones = {b["bone"]: b["node"] for b in x.get("humanoid", {}).get("humanBones", [])}
+        bones = {b["bone"]: int(b["node"]) for b in x.get("humanoid", {}).get("humanBones", [])}
         out.vrm, out.humanoid = "0", {THUMBS_OF_VRM_0.get(k, k): n for k, n in bones.items()}
         groups = x.get("blendShapeMaster", {}).get("blendShapeGroups", [])
         holder = {n["mesh"]: i for i, n in enumerate(g.get("nodes", [])) if "mesh" in n}
-        out.expressions = {OLD_EXPRESSIONS[b["presetName"]]: [(holder.get(y["mesh"], -1), y["index"], y.get("weight", 100) / 100) for y in b.get("binds", [])] for b in groups if b.get("presetName") in OLD_EXPRESSIONS}
+        out.expressions = {OLD_EXPRESSIONS[b["presetName"]]: [(holder.get(y["mesh"], -1), int(y["index"]), float(y.get("weight", 100)) / 100) for y in b.get("binds", [])] for b in groups if b.get("presetName") in OLD_EXPRESSIONS}
         meta = x.get("meta", {})
         out.title, out.author = str(meta.get("title", "")), str(meta.get("author", ""))
-        name = str(meta.get("licenseName", ""))
-        out.license = str(meta.get("otherLicenseUrl", "")) if name == "Other" else name.replace("_", "-")
+        out.license = licenses.of_vrm(meta, "0")
         look = x.get("firstPerson", {})
         out.gaze = gaze_of(look.get("lookAtTypeName", "Bone") == "Bone", look.get("lookAtHorizontalOuter", {}), "xRange", "yRange")
     if out.vrm and out.title:
@@ -468,7 +488,7 @@ def read(path):
     need_gltf(path)
     try:
         out = read_gltf(path)
-    except (KeyError, IndexError, ValueError, TypeError, struct.error, UnicodeDecodeError, RecursionError) as e:
+    except DAMAGED as e:
         raise Refused(f"{path.name} is damaged, or it is no {path.suffix.lower()[1:]} file: {type(e).__name__} {e}") from None
     if not out.parts:
         raise Refused(f"{path.name} has no shape in it, so it may hold an animation alone")

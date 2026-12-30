@@ -87,11 +87,36 @@ def copy(name: str, most: int) -> None:
             save(Image.open(file), file, most)
 
 
+def frame_parts(gltf: dict, name: str) -> tuple:
+    """The numbers of the meshes of a frame and of its canvas, and that of the picture on the canvas."""
+    meshes = {n["name"]: n["mesh"] for n in gltf["nodes"] if "mesh" in n}
+    for part in (name, f"{name}_canvas"):
+        if part not in meshes:
+            raise SystemExit(f"the model {name} has no node {part}, only {', '.join(meshes)}")
+    material = gltf["materials"][gltf["meshes"][meshes[f"{name}_canvas"]]["primitives"][0]["material"]]
+    if "baseColorTexture" not in material["pbrMetallicRoughness"]:
+        raise SystemExit(f"the canvas of {name} has no picture that the painting could take the place of")
+    return meshes[name], meshes[f"{name}_canvas"], gltf["textures"][material["pbrMetallicRoughness"]["baseColorTexture"]["index"]]["source"]
+
+
+def pictures_on(gltf: dict, mesh: int) -> set:
+    """The numbers of the pictures that the materials of a mesh have."""
+    out = set()
+    for p in gltf["meshes"][mesh]["primitives"]:
+        m = gltf["materials"][p["material"]]
+        for x in (*m["pbrMetallicRoughness"].values(), *m.values()):
+            if isinstance(x, dict) and "index" in x:
+                out.add(gltf["textures"][x["index"]]["source"])
+    return out
+
+
 def hang(name: str) -> None:
     """A painting in a frame. The middle of the frame gets as long as the painting needs it, and its corners keep their shape."""
     number, wide, frame, scale, cut = PAINTINGS[name]
-    of = from_poly_haven(f"fancy_picture_frame_0{frame}")
+    model = f"fancy_picture_frame_0{frame}"
+    of = from_poly_haven(model)
     gltf = json.loads((of / "model.gltf").read_text())
+    wood, cloth, shown = frame_parts(gltf, model)
     data = bytearray((of / gltf["buffers"][0]["uri"]).read_bytes())
     picture = painting(number)
     w, h = picture.size
@@ -104,8 +129,7 @@ def hang(name: str) -> None:
         step = view.get("byteStride", {"VEC2": 8, "VEC3": 12}[a["type"]])
         return a, [view.get("byteOffset", 0) + a.get("byteOffset", 0) + k * step for k in range(a["count"])]
 
-    # The first mesh is the frame, and the second one the canvas.
-    canvas = [struct.unpack_from("<3f", data, at) for at in places(1, "POSITION")[1]]
+    canvas = [struct.unpack_from("<3f", data, at) for at in places(cloth, "POSITION")[1]]
     low, top = [min(p[k] for p in canvas) for k in (0, 1)], [max(p[k] for p in canvas) for k in (0, 1)]
 
     def fit(v: float, axis: int, size: float) -> float:
@@ -115,7 +139,7 @@ def hang(name: str) -> None:
             return size / 2 + (v - top[axis]) * scale
         return ((v - low[axis]) / (top[axis] - low[axis]) - 0.5) * size
 
-    for mesh in (0, 1):
+    for mesh in (wood, cloth):
         a, all_places = places(mesh, "POSITION")
         points = []
         for at in all_places:
@@ -123,8 +147,8 @@ def hang(name: str) -> None:
             points.append((fit(x, 0, wide), fit(y, 1, high), z * scale))
             struct.pack_into("<3f", data, at, *points[-1])
         a["min"], a["max"] = [min(p[k] for p in points) for k in range(3)], [max(p[k] for p in points) for k in range(3)]
-    a, corners = places(1, "TEXCOORD_0")
-    for at, to_at in zip(places(1, "POSITION")[1], corners):
+    a, corners = places(cloth, "TEXCOORD_0")
+    for at, to_at in zip(places(cloth, "POSITION")[1], corners):
         x, y, _ = struct.unpack_from("<3f", data, at)
         struct.pack_into("<2f", data, to_at, x / wide + 0.5, 0.5 - y / high)
     a["min"], a["max"] = [0, 0], [1, 1]
@@ -133,13 +157,17 @@ def hang(name: str) -> None:
     shutil.rmtree(to, ignore_errors=True)
     (to / "textures").mkdir(parents=True)
     save(picture, to / "textures/painting.jpg", 1280, 90)
-    for image in gltf["images"]:
-        file = pathlib.Path(image["uri"]).name
-        if "canvas_diff" in file:
+    for mesh, like in ((wood, "wood"), (cloth, "fabric")):
+        for p in gltf["meshes"][mesh]["primitives"]:
+            gltf["materials"][p["material"]]["extras"] = {"is": "plain", "like": like}
+    on_canvas = pictures_on(gltf, cloth)
+    for number, image in enumerate(gltf["images"]):
+        if number == shown:
             image["uri"] = "textures/painting.jpg"
             continue
-        image["uri"] = "textures/" + file.replace("_2k", "")
-        save(Image.open(of / "textures" / file), to / image["uri"], 512 if "canvas" in file else 1024)
+        file = of / image["uri"]
+        image["uri"] = f"textures/{image['name']}.jpg"
+        save(Image.open(file), to / image["uri"], 512 if number in on_canvas else 1024)
     gltf["buffers"][0]["uri"] = "model.bin"
     (to / "model.bin").write_bytes(data)
     (to / "model.gltf").write_text(json.dumps(gltf))

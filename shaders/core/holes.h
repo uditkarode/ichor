@@ -7,6 +7,7 @@
 // rays that carry light and do not look for what is seen.
 float stop_chance(Material m, float alpha, bool light) {
     if (light && (m.flags & MATERIAL_HAIR) != 0u) alpha *= HAIR_STOPS;
-    if ((m.flags & (MATERIAL_BLEND | MATERIAL_HAIR)) != 0u) return alpha;
+    if ((m.flags & MATERIAL_BLEND) != 0u) return alpha * m.cutoff;
+    if ((m.flags & MATERIAL_HAIR) != 0u) return alpha;
     return alpha > m.cutoff ? 1.0f : 0.0f;
 }

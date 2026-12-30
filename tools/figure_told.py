@@ -9,13 +9,14 @@ import pathlib
 import re
 
 import numpy as np
-from PIL import Image
 
+import licenses
 from figure_bones import MORE, REQUIRED, STANDARD, Rig
 from figure_read import Refused, inside, opened
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-FABRICS = [f for f in json.loads(re.search(r"FABRICS: \[str; \d+\] = (\[.*?\])", (ROOT / "pkg/scene/fabrics.blood").read_text())[1]) if f]
+# The fabrics in the order of their numbers from 1 on, and "none" for cloth without threads of its own.
+FABRICS = [*(f for f in json.loads(re.search(r"FABRICS: \[str; \d+\] = (\[.*?\])", (ROOT / "pkg/scene/fabrics.blood").read_text())[1]) if f), "none"]
 FIELDS = ("bones", "follows", "person", "materials", "face", "about", "source", "license")
 PEOPLE = ("woman", "man", "child")
 WORDS = {
@@ -27,18 +28,23 @@ FACE = {
     "blinkLeft": ("eyeBlinkLeft", "the left eye shuts"), "blinkRight": ("eyeBlinkRight", "the right eye shuts"), "aa": ("jawOpen", "the mouth opens"),
     "mouthSmileLeft": ("mouthSmileLeft", "the left corner of the mouth smiles"), "mouthSmileRight": ("mouthSmileRight", "the right corner of the mouth smiles"),
 }  # fmt: skip
-OF_MATERIAL = ("is", "fabric", "labels", "runs")
+OF_MATERIAL, OF_LABEL = ("is", "fabric", "threads", "bolt", "runs", "labels"), ("is", "fabric", "threads", "bolt", "runs", "garment")
 RUNS = {"u": 0.0, "v": np.pi / 2}
+# What keeps the glass of its file. All else is skin, cloth or hair, whatever its file says about light that goes through.
+GLASS = ("eyes", "mouth", "glasses", "thing")
+# How threads run, as the engine takes it: up each piece as it stands, or up in the picture.
+THREADS = ("hang", "flat")
 # Meters that a body is high, and degrees that a limb may be off its way in a T-pose.
 SMALLEST, LARGEST, STRAIGHT = 0.4, 3.5, 20.0
 HELP = "ichor help bodies"
 
 
 class Matter:
-    """What a material is. `labels` is the picture that says it for each place, as the number of an entry in `parts`, or None."""
+    """What a material is. `threads` has how those of cloth run, as the engine reads it. `labels` is the picture that says it for each place,
+    as the number of an entry in `parts`, or None."""
 
     def __init__(self, word="", fabric="", runs=None, garment=""):
-        self.word, self.fabric, self.runs, self.garment, self.labels, self.parts, self.file = word, fabric, runs, garment, None, [], None
+        self.word, self.fabric, self.threads, self.runs, self.garment, self.labels, self.parts, self.file = word, fabric, {}, runs, garment, None, [], None
 
 
 class Told:
@@ -66,7 +72,7 @@ def empty(x):
 class Reader:
     """Reads what is said about a model, and collects all that is wrong or missing."""
 
-    def __init__(self, model):
+    def __init__(self, model, joints=()):
         self.model, self.wrong, self.lacks, self.offers, self.told = model, [], {}, set(), Told()
         self.path = file_of(model.path)
         self.said = {}
@@ -78,7 +84,7 @@ class Reader:
             if not isinstance(self.said, dict):
                 raise Refused(f"{self.path.name} has to be an object with {', '.join(FIELDS)}", file=self.path)
         self.skinned = sorted({int(j) for p in model.parts if p.joints is not None for j in np.unique(p.joints[p.weights > 0])})
-        self.joints = sorted({int(j) for p in model.parts for j in p.inverse} | set(self.skinned))
+        self.joints = sorted({int(j) for p in model.parts for j in p.inverse} | set(self.skinned) | set(joints))
 
     def refuse(self, why, valid=(), example=""):
         self.wrong.append(Refused(why, valid, example))
@@ -147,6 +153,19 @@ class Reader:
             if len(of) > 1:
                 self.refuse(f'"{model.names[n]}" can\'t be {" and ".join(of)} at once')
 
+    def sizes(self):
+        """Refuses bones that are pressed flat or to a point, since nothing on them can be seen. What hangs on such a node is flat as well,
+        so only the first of them is named."""
+        model, first = self.model, set()
+        flat = np.linalg.norm(model.world[:, :3, :3], axis=1).min(1) < 1e-6
+        for n in {*self.skinned, *self.told.bones.values()}:
+            if flat[n]:
+                while model.parents[n] is not None and flat[model.parents[n]]:
+                    n = model.parents[n]
+                first.add(n)
+        for n in sorted(first):
+            self.refuse(f'"{model.names[n]}" has the size 0, and with it all that hangs on it. Give it its scale of 1 in Blender')
+
     def follows(self):
         """What further bones and meshes move with, where they hang on none of the bones."""
         model, told = self.model, self.told
@@ -154,7 +173,7 @@ class Reader:
             node = self.node(name, "the name in follows")
             if bone == "":
                 self.lack(f'follows["{name}"]', "the bone that it moves with, or null when it is no part of the body", "follows", name, valid=told.bones)
-            elif bone is not None and bone not in told.bones:
+            elif bone is not None and bone not in list(told.bones):
                 self.refuse(f'follows["{name}"] is {json.dumps(bone)}, which is none of the bones of this body', alike(bone, told.bones) or list(told.bones))
             elif node is not None:
                 told.follows[node] = bone
@@ -192,14 +211,16 @@ class Reader:
             told.about = about
         else:
             self.refuse("about has to be a text, such as: a man with a gray beard in overalls")
-        for name, own, what in (("source", model.source, "where the body is from: a link, or who made it"), ("license", model.license, "the license that it may be used under, such as CC0, CC BY 4.0 or own work")):
-            x = said.get(name) or own
+        for name, own, what in (("source", model.source, "where the body is from: a link, or who made it"), ("license", model.license, f"the license that it is under. \"own work\" is for what you made yourself, and \"{licenses.LESS}\" for all that allows less than to pass it on in a game")):
+            x, words = said.get(name) or own, list(licenses.known()) if name == "license" else ()
             if not x:
-                self.lack(name, what, name)
+                self.lack(name, what, name, valid=words)
             elif not isinstance(x, str):
-                self.refuse(f"{name} has to be a text")
+                self.refuse(f"{name} has to be a text", words)
+            elif name == "license" and not licenses.named(x):
+                self.refuse(f"license is {json.dumps(x, ensure_ascii=False)}, which is not in the list of licenses", words)
             else:
-                setattr(told, name, x)
+                setattr(told, name, licenses.named(x) if name == "license" else x)
 
     # --- Materials
 
@@ -225,7 +246,22 @@ class Reader:
             if not isinstance(entry, dict):
                 self.refuse(f'{at} has to be an object such as {{"is": "skin"}}, and not {json.dumps(entry)[:60]}')
                 continue
-            self.told.matter[k] = self.matter(entry, at, ("materials", name), OF_MATERIAL, model.path.parent)
+            m = self.told.matter[k] = self.matter(entry, at, ("materials", name), OF_MATERIAL, model.path.parent)
+            if any(part.word in GLASS for part in (m.parts if m.labels is not None else [m])):
+                self.glass(model.looks[k])
+
+    def glass(self, look):
+        """Refuses what the engine can't show: light goes through all of a material there or through none of it, and glass does nothing else."""
+        # No light goes through metal.
+        if look.passes <= 0 or (look.metallic >= 1 and look.metal is None):
+            return
+        part = "as much light through as a picture says" if look.passes_by_picture else f"{look.passes:.0%} of the light through" if look.passes < 1 else "light through where it is no metal" if look.metallic > 0 else ""
+        if part:
+            self.refuse(f'the material "{look.name}" lets {part}, and here light goes through all of a material or through none of it. Give it the transmission 1 and no metal in the model, or the transmission 0')
+        elif max(look.glow) > 0:
+            self.refuse(f'the material "{look.name}" is glass and gives off light, and glass here only lets light through. Take its transmission or its emission out of the model')
+        elif look.alpha == "MASK":
+            self.refuse(f'the material "{look.name}" is glass with holes, which can\'t be shown. Take its transmission or its holes out of the model')
 
     def matter(self, entry, at, where, fields, folder):
         """What an entry says about a material, or about one color of its labels."""
@@ -245,21 +281,22 @@ class Reader:
             else:
                 self.refuse(f"{at}.is is not said", WORDS)
             return out
-        if word not in WORDS:
+        if word not in list(WORDS):
             self.refuse(f"{at}.is is {json.dumps(word)}", WORDS)
             return out
         out.word, fabric, runs, garment = word, entry.get("fabric", ""), entry.get("runs", ""), entry.get("garment", "")
         if word == "cloth" and not fabric:
-            self.refuse(f"{at}.fabric is not said: what the cloth is", FABRICS)
+            self.refuse(f"{at}.fabric is not said: what the cloth is, or none when it has no threads that one could see", FABRICS)
         elif fabric and word != "cloth":
             self.refuse(f'{at} has a fabric, and only "is": "cloth" has one')
         elif fabric and fabric not in FABRICS:
             self.refuse(f"{at}.fabric is {json.dumps(fabric)}", FABRICS)
         else:
             out.fabric = fabric
-        if runs and word not in ("hair", "lashes"):
+            self.ways(entry, at, out)
+        if runs and word != "hair":
             self.refuse(f"{at} has runs, which is the way that hair runs along its texture")
-        elif runs and runs not in RUNS:
+        elif runs and runs not in list(RUNS):
             self.refuse(f"{at}.runs is {json.dumps(runs)}. It is the way that the hair runs along its texture", RUNS)
         elif runs:
             out.runs = RUNS[runs]
@@ -268,6 +305,23 @@ class Reader:
         else:
             out.garment = garment
         return out
+
+    def ways(self, entry, at, out):
+        """How the threads of cloth run. Its file says it in one of two fields."""
+        given = {k: entry[k] for k in ("threads", "bolt") if k in entry and entry[k] is not None and not empty(entry[k])}
+        if out.fabric in ("", "none"):
+            if given:
+                self.refuse(f"{at} has {' and '.join(given)}, and only cloth with threads of its own has that")
+        elif not given:
+            self.refuse(f'{at}.threads is not said: how those of the {out.fabric} run. "hang" is up each piece as it stands, as in clothes, and "flat" is up in the picture. Where 1 in the texture coordinates is so many meters of cloth, say "bolt": [WIDE, HIGH] in place of it', THREADS)
+        elif len(given) == 2:
+            self.refuse(f"{at} has threads and bolt, which both say how its threads run. Leave one out")
+        elif "threads" in given and given["threads"] not in list(THREADS):
+            self.refuse(f"{at}.threads is {json.dumps(given['threads'])}", THREADS)
+        elif "bolt" in given and not is_bolt(given["bolt"]):
+            self.refuse(f"{at}.bolt is {json.dumps(given['bolt'])[:60]}. It is [WIDE, HIGH], the meters of cloth that 1 in the texture coordinates is, from 0.001 to 1000, and can have the degrees that the warp is turned clockwise as a third number", (), '"bolt": [1.4, 1.4]')
+        else:
+            out.threads = given
 
     def labels(self, name, at, folder, out):
         """Reads a picture of flat colors and the JSON beside it."""
@@ -293,7 +347,9 @@ class Reader:
                 self.refuse(f'{beside.name} has "{color}". Each entry is a color with what is there', (), '"#ff0000": {"is": "skin"}')
                 continue
             out.labels[colors == int(color[1:], 16)] = len(out.parts)
-            out.parts.append(self.matter(entry, f'{beside.name}["{color}"]', ("labels",), ("is", "fabric", "runs", "garment"), folder))
+            out.parts.append(self.matter(entry, f'{beside.name}["{color}"]', ("labels",), OF_LABEL, folder))
+        if len(ways := {json.dumps(part.threads) for part in out.parts if part.threads}) > 1:
+            self.refuse(f"{beside.name} says {' and '.join(sorted(ways))}, and threads run one way in one material. Say the same for all of its cloth, or give what is different a material of its own")
         out.colors = colors
 
     def colors_known(self, uvs):
@@ -367,18 +423,39 @@ class Reader:
         if height is None and self.high is not None and not SMALLEST <= self.high <= LARGEST:
             self.refuse(f"{file} is {self.high:.4g} m high, and people are from {SMALLEST} to {LARGEST} m. Lengths in glTF are meters: export it at its real size, or give height=")
 
+    def stands(self, moment):
+        """Checks the pose that a motion is measured from. Arms may hang lower than in a T-pose, and with `moment` the body may look any way."""
+        at, unit = {b: self.model.world[n, :3, 3] for b, n in self.told.bones.items()}, lambda v: v / max(np.linalg.norm(v), 1e-9)
+        up = np.array([0.0, 1.0, 0.0])
+        left = at["leftUpperLeg"] - at["rightUpperLeg"] + at["leftUpperArm"] - at["rightUpperArm"]
+        left = unit(left * [1, 0, 1])
+        off = lambda a, b, way: float(np.degrees(np.arccos(np.clip(unit(at[b] - at[a]) @ way, -1, 1))))
+        when = "at that moment" if moment else "at rest"
+        hint = "Give rest= another second" if moment else "Say with rest= at which second of the clip someone stands in a T-pose, or give the armature that rest pose in Blender"
+        bent = [("the way from its hips to its head", d, "straight up") for d in [off("hips", "head", up)] if d > 30]
+        for s, x in (("left", 1.0), ("right", -1.0)):
+            bent += [(b, d, "straight down") for b, c in ((f"{s}UpperLeg", f"{s}LowerLeg"), (f"{s}LowerLeg", f"{s}Foot")) if (d := off(b, c, -up)) > 30]
+            bent += [(b, d, "straight out to the side") for b, c in ((f"{s}UpperArm", f"{s}LowerArm"), (f"{s}LowerArm", f"{s}Hand")) if (d := off(b, c, left * x)) > 65]
+        if bent:
+            self.refuse(f"nobody stands in a T-pose {when} in {self.model.path.name}: {'; '.join(f'{b} is {d:.0f} degrees off from {what}' for b, d, what in bent)}. {hint}")
+        elif not moment and left[0] < np.cos(np.radians(STRAIGHT)):
+            self.refuse(f"the left arm and leg in {self.model.path.name} are not at +x at rest, where they are for someone who looks along +z. Either the body looks another way, or left and right are swapped in bones. Turn it in Blender, apply that with Object > Apply > All Transforms, and export it again")
+
     # --- All of it
 
     def read(self, height=None):
         """Reads and checks everything. Returns what is said."""
         model = self.model
-        for m in model.missing:
-            self.refuse(m)
+        known = False
         if not self.skinned:
             self.refuse(f"no mesh in {model.path.name} hangs on bones, so nothing moves its skin. In Blender, select the mesh and then the armature, and use Object > Parent > With Automatic Weights")
         else:
             self.bones()
+            self.sizes()
+            known = not self.wrong
             self.follows()
+        for m in model.missing:
+            self.refuse(m)
         for p in model.parts:
             if p.joints is not None and (bare := int((p.weights.sum(1) <= 0).sum())):
                 self.refuse(f'{bare} corners of the mesh "{p.name}" hang on no bone. Give each a weight')
@@ -389,7 +466,8 @@ class Reader:
         self.materials(rig)
         self.colors_known({k: np.concatenate(x) for k in self.told.matter if (x := [p.uv[p.tris] for p in model.parts if p.look == k and p.uv is not None])})
         self.face()
-        self.pose(height)
+        if known:
+            self.pose(height)
         return self.told
 
     def height(self, rig):
@@ -420,6 +498,12 @@ class Reader:
         if model.copyright and not (self.told.source and self.told.license):
             has["copyright"] = model.copyright
         return Refused(self.wrong[0].why, all=self.wrong, file=self.path if self.lacks or self.path.exists() else "", has=has | {"more": HELP})
+
+
+def is_bolt(x):
+    """Whether these are the meters of cloth across and up, with or without the degrees that the warp is turned."""
+    numbers = isinstance(x, list) and len(x) in (2, 3) and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in x)
+    return numbers and all(0.001 <= v <= 1000 for v in x[:2]) and all(-360 <= v <= 360 for v in x[2:])
 
 
 def shown(model, p):
@@ -463,9 +547,24 @@ def read(model, writes=False, height=None):
     return told
 
 
+def bones_of(moves, moment=False):
+    """The bones of a file with movements, by the same rules as those of a body. Its `world` has where its nodes are when the body stands in
+    a T-pose: at rest, or with `moment` at a moment of a clip, when it may look any way."""
+    r = Reader(moves, moves.joints or range(len(moves.names)))
+    for name in r.said:
+        if name not in FIELDS:
+            r.refuse(f'there is no field "{name}"', alike(name, FIELDS) or FIELDS)
+    r.bones()
+    if not r.wrong:
+        r.stands(moment)
+    if r.wrong:
+        raise r.refusal(True)
+    return r.rig()
+
+
 def materials(model, told):
     """What each material is, in words."""
-    word = lambda m: f"{m.word} of {m.fabric}" if m.fabric else m.word
+    word = lambda m: f"{m.word} of {m.fabric}" if m.fabric not in ("", "none") else m.word
     return {model.looks[k].name: word(m) if m.labels is None else {f"{p.garment}, {word(p)}" if p.garment else word(p): m.file.name for p in m.parts} for k, m in told.matter.items()}
 
 
@@ -486,6 +585,8 @@ def lacking(model, told):
         out.append("leftEye and rightEye, so it never turns its eyes")
     if not all(x in told.face for x in ("blinkLeft", "blinkRight")):
         out.append("blend shapes for blinkLeft and blinkRight, so it never blinks")
+    if not any(x in told.face for x in ("mouthSmileLeft", "mouthSmileRight")):
+        out.append("blend shapes for mouthSmileLeft and mouthSmileRight, so it never smiles")
     if "aa" not in told.face and "jaw" not in has:
         out.append("a jaw or a blend shape for aa, so its mouth stays shut when it talks")
     each = [(look, part) for k, m in told.matter.items() for look in [model.looks[k]] for part in (m.parts if m.labels is not None else [m])]

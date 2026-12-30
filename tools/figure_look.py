@@ -3,17 +3,15 @@ distances, and writes it as glTF with compressed textures."""
 import concurrent.futures as futures
 import math
 
-import numba
 import numpy as np
 from PIL import Image
 from scipy import ndimage
 
 import figure_sheet
-import people
 import props
 from figure_bones import ROLES
 from figure_told import FABRICS
-from pack import Gltf, tangents, to_dds
+from pack import Gltf, smoothen, tangents, to_dds
 
 # The most triangles for someone who is near, farther away, and far, as many as tools/people.py makes.
 DETAILS = (110_000, 28_000, 9_000)
@@ -27,47 +25,14 @@ SKIN = {"skin": 0.2, "nails": 0.5}
 class Group:
     """Triangles of one material: `uv` is of the corners of `tris`, which are vertices of the body. `word` is what it is, as
     figure_told.py has it, or an empty text for several things in one picture, whose words are in `share`. `worth` is how many more
-    triangles it keeps far away than others."""
+    triangles it keeps far away than others. `threads` has how those of its cloth run."""
 
     def __init__(self, layer, tris, uv, look, word="", share=(), worth=None):
         self.layer, self.tris, self.uv, self.look, self.word, self.share = layer, tris, uv, look, word, list(share)
         self.worth = worth or (3.0 if layer in ("head", "hair", "eyes") else 1.0)
         self.base = self.normal = self.gloss = self.metal_rough = self.strands = self.fabrics = self.emissive = None
         self.color, self.metallic, self.roughness, self.glow, self.alpha, self.cutoff = [1, 1, 1, 1], 0.0, 0.6, None, "OPAQUE", 0.5
-        self.fabric, self.passes, self.two_sided = "", 0.0, False
-
-
-@numba.njit(cache=True)
-def spread_out(uv, values, out, size):
-    """Draws triangles into the layout of their texture, which goes on beyond its edges. `uv` has pixels, and `values` what
-    each corner has."""
-    for f in range(len(uv)):
-        a, b, c = uv[f, 0], uv[f, 1], uv[f, 2]
-        area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
-        x0, x1 = int(math.floor(min(a[0], b[0], c[0]) - 0.5)), int(math.ceil(max(a[0], b[0], c[0]) + 0.5))
-        y0, y1 = int(math.floor(min(a[1], b[1], c[1]) - 0.5)), int(math.ceil(max(a[1], b[1], c[1]) + 0.5))
-        x1, y1 = min(x1, x0 + size), min(y1, y0 + size)
-        for y in range(y0, y1):
-            for x in range(x0, x1):
-                if abs(area) < 1e-9:
-                    u = v = 1 / 3
-                else:
-                    px, py = x + 0.5 - a[0], y + 0.5 - a[1]
-                    u = (px * (c[1] - a[1]) - (c[0] - a[0]) * py) / area
-                    v = ((b[0] - a[0]) * py - px * (b[1] - a[1])) / area
-                    # Half a pixel around a triangle counts as well, so that thin ones leave a mark.
-                    if u < -0.1 or v < -0.1 or u + v > 1.1:
-                        continue
-                for k in range(values.shape[2]):
-                    out[y % size, x % size, k] = values[f, 0, k] * (1 - u - v) + values[f, 1, k] * u + values[f, 2, k] * v
-
-
-def drawn(uv, values, size):
-    """What the corners of triangles have, as a picture in the layout of their texture. Its last layer tells where it is used."""
-    values = np.concatenate([values, np.ones((*values.shape[:2], 1))], 2).astype(np.float32)
-    out = np.zeros((size, size, values.shape[2]), np.float32)
-    spread_out((uv * size).astype(np.float64), values, out, size)
-    return out
+        self.fabric, self.threads, self.passes, self.two_sided = "", {}, 0.0, False
 
 
 def power(img, most=LARGEST_PICTURE):
@@ -141,7 +106,7 @@ def worn(g, m, parts):
     look = g.look
     rough = np.clip(look.roughness * (small(look.rough) if look.rough is not None else 1.0), 0, 1)
     if m.labels is None:
-        g.fabric = m.fabric
+        g.fabric, g.threads = m.fabric, m.threads
         glossy, skin = shine(m.word, rough), float(m.word in SKIN)
         g.gloss = flat(glossy, skin, 0) if np.ndim(rough) == 0 else picture(glossy, np.full_like(glossy, skin), np.zeros_like(glossy))
         return
@@ -151,10 +116,13 @@ def worn(g, m, parts):
         here = at == k
         glossy[here] = np.broadcast_to(shine(part.word, rough), here.shape)[here]
         skin[here] = part.word in SKIN
-        number[here] = 16 * (FABRICS.index(part.fabric) + 1) if part.fabric else 0
+        number[here] = 16 * (FABRICS.index(part.fabric) + 1) if part.fabric not in ("", "none") else 0
     g.gloss = picture(glossy, skin, np.zeros_like(skin))
-    if any(part.fabric for part in parts):
-        # The warp runs up the picture.
+    g.threads = next((part.threads for part in parts if part.threads), {})
+    if not number.any():
+        g.fabric = next((part.fabric for part in parts if part.fabric), "")
+    else:
+        # The warp runs as the threads of the material do.
         g.fabrics = Image.fromarray(np.dstack([number, np.where(number > 0, 255, 128), np.full_like(number, 128)]).astype(np.uint8))
 
 
@@ -187,7 +155,7 @@ def painted(fitted, g):
 def groups_of(fitted, matter):
     """Sorts the triangles of a figure by their materials and by what these are."""
     b, std, out = fitted.body, fitted.std, []
-    on_head = fitted.weights[:, [i for i, n in enumerate(std.names) if n == "Head" or n[1:2].isupper()]].sum(1)
+    on_head = fitted.weights[:, std.head()].sum(1)
     for k in np.unique(b.look):
         look, m, all_ = b.looks[k], matter[k], b.tris[b.look == k]
         for mine, parts in pieces(all_, b.uv[all_], m):
@@ -266,7 +234,7 @@ def levels_of(fitted, groups):
         meshes = []
         for level, most in enumerate(DETAILS):
             if count <= most:
-                made = people.smoothen(v, tris) if level == 0 and smooth and g.layer != "hair" else (v, tris)
+                made = smoothen(v, tris) if level == 0 and smooth and g.layer != "hair" else (v, tris)
             else:
                 share = min(most * much / worth.sum() / max(len(tris), 1), 1.0)
                 part = props.simplified(props.Part(None, v[0], v[1], v[2], tris), share, (0.004, 0.012, 0.03)[level] * fitted.body.height)
@@ -294,9 +262,9 @@ def facts(fitted, told):
     }  # fmt: skip
 
 
-def save(fitted, groups, to, name, clips=(), facts=None, about=None):
-    """Writes the skin and the bones of a figure, and clips of its own. `facts` is what the skin says about the body beside its sizes, and
-    `about` what the file says about where it is from. Returns how many triangles it has at each distance."""
+def save(fitted, groups, to, name, clips=(), about=None, facts=None):
+    """Writes the skin and the bones of a figure, and clips of its own. `about` is what the file says about where it is from, and
+    `facts` what the skin says about the body beside its sizes. Returns how many triangles it has at each distance."""
     std = fitted.std
     to.mkdir(parents=True, exist_ok=True)
     levels = levels_of(fitted, groups)
@@ -337,6 +305,7 @@ def save(fitted, groups, to, name, clips=(), facts=None, about=None):
             made["extras"]["fabrics"] = {"index": len(g.g["textures"]) - 1}
         elif part.fabric:
             made["extras"]["fabric"] = part.fabric
+        made["extras"] |= part.threads
         if part.passes > 0:
             made["extensions"] = {"KHR_materials_transmission": {"transmissionFactor": part.passes}}
             g.g["extensionsUsed"] = list(dict.fromkeys([*g.g["extensionsUsed"], "KHR_materials_transmission"]))

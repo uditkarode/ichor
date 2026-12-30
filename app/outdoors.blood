@@ -121,7 +121,7 @@ priv fn callers(w: ichor.sound.Weather, n: ichor.sound.Near) -> [(ichor.sound.Cr
     let much = light * (0.45 + low * (if morning { 1.5 } else { 0.6 })) * std.f32.max(1.0 - w.rain * 1.6, 0.04) * (if n.snow { 0.12 } else { 1.0 }) * std.f32.clamp((26.0 - w.wind) / 14.0, 0.0, 1.0)
     let night = w.is_night() * std.f32.max(1.0 - w.rain * 4.0, 0.0)
     let trees = std.f32.min((n.leaves + n.needles) * 1.6 + 0.12, 1.0)
-    let (town, sea) = (if n.street { 1.0f32 } else { 0.0f32 }, if w.setting == .Sea || n.sea > 0.03 { 1.0f32 } else { 0.0f32 })
+    let (town, sea) = (if n.street { 1.0f32 } else { 0.0f32 }, if w.sounds_like(n) == .Sea || n.sea > 0.03 { 1.0f32 } else { 0.0f32 })
     let wild = if n.street { 0.25 } else { 1.0 }
     // Blackbirds go on when the sun is gone, and pigeons begin late.
     [
@@ -133,7 +133,7 @@ priv fn callers(w: ichor.sound.Weather, n: ichor.sound.Near) -> [(ichor.sound.Cr
 
 /// Lets animals come, call and leave.
 priv fn Hearing.sing(mut h: Hearing, m: ichor.motion.Motion, ear: math.Vec3, w: ichor.sound.Weather, n: ichor.sound.Near, seconds: f32) {
-    let silent = w.setting == .Nothing || w.loud <= 0.0
+    let silent = w.sounds_like(n) == .Nothing || w.loud <= 0.0
     let dice = h.wild.dice
     h.wild.until_next -= seconds
     if h.wild.until_next <= 0.0 && !silent {
