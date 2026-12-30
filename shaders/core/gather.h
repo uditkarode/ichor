@@ -89,6 +89,8 @@ Bounce rough_bounce(FRAME, float3 p, float3 dir, Hit h) {
 // Several layers together are as one, with all light that goes to and fro between them: Kubelka 1954, "New Contributions to the Optics of Intensely
 // Light-Scattering Materials. Part II". `behind` is what they give back of light from the other side.
 struct Layers { float3 back, through, behind; };
+// How much something counts as such a layer that is so far away from the last one. What it does not, rays between the two bring.
+float layer_touches(float gap) { return 1.0f - smoothstep(0.3f, 1.0f, gap * (1.0f / LAYERS_TOGETHER)); }
 Layers no_layers() {
     Layers a;
     a.back = a.behind = float3(0.0f);
@@ -118,7 +120,8 @@ float3 lamp_left_behind(FRAME, float3 origin, float3 dir, float far_, uint lamp,
     Hit h;
     for (int i = 0; i < LAYERS_MOST && max3(a.through) > LAYERS_LEAST; i++) {
         bool found = trace_first(F, r, h), thin = found && is_thin_cloth(F, h);
-        if (!found || (h.t > solid_to && !thin) || is_lamp(F, h, lamp)) return a.through;
+        if (found && is_lamp(F, h, lamp)) return a.through / max(1.0f - a.behind * rough_bounce(F, origin + dir * h.t, dir, h).white * layer_touches(h.t - last), float3(0.05f));
+        if (!found || (h.t > solid_to && !thin)) return a.through;
         if (!thin) break;
         float3 open = straight_through(F, h, dir);
         if (h.t - last < LAYERS_TOGETHER) {

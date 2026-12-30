@@ -1802,7 +1802,7 @@ priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ic
     // Those near thin cloth change when that moves.
     let apart = if r.settings.steady && (r.world.first_loose_light < r.world.light_count || (r.world.cloth_part_count > 0 && r.world.light_count > 0)) { APART_BYTES } else { 4 }
     if r.store.lamplight.apart.size != apart { remake(r.dev, mut r.store.lamplight.apart, apart, .Private)? }
-    let lit = if r.settings.steady && r.world.cloth_part_count > 0 { SPOTS.to_u64() * SPOT_LIT_BYTES } else { SPOT_LIT_BYTES }
+    let lit = if r.settings.steady && r.world.cloth_part_count > 0 { (SPOTS + LAMP_PLACES).to_u64() * SPOT_LIT_BYTES } else { SPOT_LIT_BYTES }
     if r.store.lamplight.spots_lit.size != lit { remake(r.dev, mut r.store.lamplight.spots_lit, lit, .Zeroed)? }
     // clear_words invalidates the headers, even when the first weigh_lamps
     // only covers part of the grid. A previous world can have different IDs.
@@ -2410,8 +2410,9 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     if r.world.lamps_near > 0 && (!steady || apart || r.reset || r.relight) {
         groups.push([task("watch_lamps", r.world.lamps_near, 1)])
         if apart {
-            groups.push([task("cast_spots", r.settings.spots(), 1)])
-            if r.world.cloth_part_count > 0 { groups.push([task("light_spots", r.settings.spots(), 1)]) }
+            let places = if r.world.cloth_part_count > 0 { LAMP_PLACES } else { 0 }
+            groups.push([task("cast_spots", r.settings.spots() + places, 1)])
+            if places > 0 { groups.push([task("light_spots", r.settings.spots() + places, 1)]) }
         }
     }
     groups.append_move([

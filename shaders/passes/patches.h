@@ -105,6 +105,8 @@ KERNEL(patch_trace) {
         if (!known || rest.x < 0.0f) rest = spots_on(F, s.p, s.ng, behind, rng);
         else if (behind && lamps_apart(F) && has_spot(F, s.p, s.ng)) rest = float3(0.0f);
         rest = (rest + apart_lamps_on(F, s.p, s.ng, s.ng, true, rng)) * s.white;
+        // What a lamp gives back to cloth that lies on it is in the light that comes from it.
+        if (face != 0u && s.light != NO_LIGHT && is_apart(F, F.lights[s.light].lamp) && F.lamps[F.lights[s.light].lamp].closed != 0u) rest *= 1.0f - layer_touches(h.t * dot(dir, ng));
     }
     light = finite_or_zero(light);
     rest = finite_or_zero(rest);

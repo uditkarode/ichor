@@ -50,17 +50,31 @@ float3 lamp_unshadowed(FRAME, Pixel x, float3 v, Brdf m, uint lamp, float kept) 
     return f * (much * beam_share(beam, -dot(unpack_direction(l.way), to)) / min(2.42f * beam_width(beam), 1.0f));
 }
 
-// What arrives of the light of a lamp at a pixel, by a ray to one point of it. `light` is a triangle of the lamp.
-float3 lamp_arrives(FRAME, Pixel x, Brdf m, uint light, float2 u, INOUT(uint) rng) {
-    Light a = F.lights[light];
-    float3 ng = unpack_direction(x.ng), point = light_point(a, u);
+// What arrives of the light of a lamp at a pixel, by a ray to one point of it.
+float3 lamp_arrives_from(FRAME, Pixel x, Brdf m, uint lamp, float3 point, INOUT(uint) rng) {
+    float3 ng = unpack_direction(x.ng);
     bool front = dot(point - float3(x.p), ng) > 0.0f;
     if (!front && m.back == 0.0f) return float3(0.0f);
-    float3 from_ = offset_origin(x.p, front ? ng : -ng), to = near_side(F, from_, a.lamp, point - from_);
+    float3 from_ = offset_origin(x.p, front ? ng : -ng), to = near_side(F, from_, lamp, point - from_);
     float far_ = length(to);
-    bool behind = !front && cloth_here(F) != 0u && m.woven && F.lamps_watched[a.lamp].apart != 0u;
-    float3 left = behind ? lamp_left_behind(F, from_, to / far_, far_, a.lamp, pixel_diffuse(x)) : lamp_left(F, from_, to / far_, far_, a.lamp);
+    bool behind = !front && cloth_here(F) != 0u && m.woven && F.lamps_watched[lamp].apart != 0u;
+    float3 left = behind ? lamp_left_behind(F, from_, to / far_, far_, lamp, pixel_diffuse(x)) : lamp_left(F, from_, to / far_, far_, lamp);
     return !m.hair || (max3(left) > 0.0f && hair_open(F, x, to / far_, rng)) ? left : float3(0.0f);
+}
+// `light` is a triangle of the lamp.
+float3 lamp_arrives(FRAME, Pixel x, Brdf m, uint light, float2 u, INOUT(uint) rng) { return lamp_arrives_from(F, x, m, F.lights[light].lamp, light_point(F.lights[light], u), rng); }
+// A large lamp close to thin cloth shines on both of its sides, and the cloth itself hides the lamp from one of them. Each side gets as many rays as it has a
+// part in the light. `point` is one on the lamp, which this moves to where the side sees it.
+float3 lamp_point_for(FRAME, Pixel x, Brdf m, uint lamp, float3 point, INOUT(uint) rng) {
+    if (cloth_here(F) == 0u || !m.woven || m.back == 0.0f) return point;
+    LampSpot l = F.lamp_spots[lamp];
+    float3 n = unpack_direction(x.ng), p = x.p, at = l.at;
+    float d = max(length(at - p), 1e-6f), c = dot(n, at - p) / d, front = luminance(m.diffuse) * light_of_ball(d / l.radius, c), back = luminance(m.through) * light_of_ball(d / l.radius, -c);
+    if (front <= 0.0f || back <= 0.0f) return point;
+    if (random(rng) * (front + back) >= front) n = -n;
+    if (dot(point - p, n) > 0.0f) return point;
+    point += n * (2.0f * dot(at - point, n));
+    return dot(point - p, n) > 0.0f ? point : at + n * l.radius;
 }
 // From nearby each point of a lamp is another light. From farther
 // away the selection loop already evaluated it, apart from its color.
@@ -183,15 +197,16 @@ KERNEL(trace_lamps) {
                 strongest = finite_or_zero(lamp_even(F, x, v, m, lamp, kept_ray, top_light));
                 name = lamp_name(lamp);
                 if (shows(F, strongest)) {
-                    float3 left = lamp_arrives(F, x, m, light, on, rng);
+                    float3 left = lamp_arrives_from(F, x, m, lamp, lamp_point_for(F, x, m, lamp, light_point(F.lights[light], on), rng), rng);
                     // A cell may have most of the picture, and its numbers have sixteen bits.
                     if (random(rng) < 1.0f / 128.0f) note_lamp(F, cell, top, counts_as_arrived(left, rng));
-                    if (all(left >= 1.0f)) arrived = 1.0f;
+                    // Between a white lamp and cloth on it light goes to and fro, so that more than all of it arrives.
+                    if (all(left == float3(1.0f))) arrived = 1.0f;
                     else past_cloth = strongest * left;
                 }
             }
             bool others_show = shows(F, others);
-            if (cloth_here(F) == CLOTH_OPEN) {
+            if (cloth_here(F) == CLOTH_OPEN || (cloth_here(F) != 0u && m.woven)) {
                 others += strongest;
                 share = past_cloth / max(others, float3(1e-12f));
             }

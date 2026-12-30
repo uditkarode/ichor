@@ -8,6 +8,8 @@
 
 // So many meters cloth counts as moved that comes into view or goes out of it.
 #define CLOTH_APPEARS 1.0f
+// Where cloth sends this share of a lamp's light elsewhere within a frame, all that is known of what arrives is worth nothing, as when the lamp is switched on.
+#define SWEPT_AT_ONCE 0.5f
 
 ClothBox no_box() {
     ClothBox b;
@@ -112,7 +114,7 @@ KERNEL_LINE(watch_lamps) {
     bool changes = went > 0.002f || abs(strength - w.strength) > 0.03f * max(strength, w.strength) || turned > 0.03f || w.swept > 0.03f;
     if (F.relight == 0u) {
         if (went > 1e-4f || length(way - float3(w.way)) > 1e-4f) atomic_add(F.changes[0].moving, 1u);
-        if (strength > 0.0f && (went > LAMP_LEAP || w.strength < 0.5f * strength)) atomic_add(F.changes[0].arrived, 1u);
+        if (strength > 0.0f && (went > LAMP_LEAP || w.strength < 0.5f * strength || swept > SWEPT_AT_ONCE)) atomic_add(F.changes[0].arrived, 1u);
     }
     w.at = place;
     w.way = way;

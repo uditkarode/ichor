@@ -480,6 +480,6 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         s.coat_roughness = w.depth;
         s.tint = float3(1.0f);
     }
-    s.flags = m.flags | (skin > 0.5f ? MATERIAL_SKIN : 0u) | (matte ? SURFACE_MATTE : 0u) | (back ? SURFACE_BACK : 0u);
+    s.flags = (m.flags & ~SURFACE_BACK) | (skin > 0.5f ? MATERIAL_SKIN : 0u) | (matte ? SURFACE_MATTE : 0u) | (back ? SURFACE_BACK : 0u);
     return s;
 }

@@ -51,13 +51,13 @@ bool has_spot(FRAME, float3 p, float3 n) {
 // How far off its surface a ray to a spot ends. Cloth may lie closely over it.
 float spot_off(FRAME) { return cloth_here(F) != 0u ? 0.0005f : 0.004f; }
 // What is left at a surface of the light of a spot.
-float3 spot_arrives(FRAME, float3 p, float3 n, uint spot) {
-    Spot s = spot_at(F, spot);
+float3 light_arrives(FRAME, float3 p, float3 n, Spot s) {
     float3 from_ = offset_origin(p, n), at = float3(s.p), up = float3(s.n);
     float3 to = (dot(up, from_ - at) > 0.0f ? float3(s.inner) + up * spot_off(F) : at - up * spot_off(F)) - from_;
     float far_ = max(length(to), 1e-6f);
     return lamp_left(F, from_, to / far_, far_, NO_HIT);
 }
+float3 spot_arrives(FRAME, float3 p, float3 n, uint spot) { return light_arrives(F, p, n, spot_at(F, spot)); }
 // Their light with a ray to one of them, as what comes by more than one bounce. `behind` says that it goes on through thin cloth, to the other side of `n`.
 float3 spots_on(FRAME, float3 p, float3 n, bool behind, INOUT(uint) rng) {
     if (!lamps_apart(F) || (behind && has_spot(F, p, n))) return float3(0.0f);
