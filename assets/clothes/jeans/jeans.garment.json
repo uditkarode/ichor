@@ -1443,6 +1443,63 @@
     ],
     "around": "hips",
     "side": "back"
+   },
+   "fly_shield": {
+    "vertices": [
+     [
+      11.15,
+      85.105
+     ],
+     [
+      14.35,
+      87.705
+     ],
+     [
+      14.8,
+      100.605
+     ],
+     [
+      11.0,
+      100.605
+     ]
+    ],
+    "edges": [
+     {
+      "label": "bottom",
+      "endpoints": [
+       0,
+       1
+      ]
+     },
+     {
+      "label": "side",
+      "endpoints": [
+       1,
+       2
+      ]
+     },
+     {
+      "label": "top",
+      "endpoints": [
+       2,
+       3
+      ]
+     },
+     {
+      "label": "fly",
+      "endpoints": [
+       3,
+       0
+      ]
+     }
+    ],
+    "around": "hips",
+    "side": "front",
+    "under": "front_left",
+    "open": [
+     0,
+     1
+    ]
    }
   },
   "stitches": [
@@ -1674,6 +1731,26 @@
     {
      "panel": "front_right",
      "edge": 5
+    }
+   ],
+   [
+    {
+     "panel": "front_right",
+     "edge": 3
+    },
+    {
+     "panel": "fly_shield",
+     "edge": 3
+    }
+   ],
+   [
+    {
+     "panel": "waistband",
+     "edge": 8
+    },
+    {
+     "panel": "fly_shield",
+     "edge": 2
     }
    ],
    [
@@ -2056,17 +2133,6 @@
    "panel": "waistband",
    "edge": 11,
    "fold": 0.011,
-   "turns": 1,
-   "rows": 1,
-   "thread": "#a18c6b",
-   "from_edge": 0.0018,
-   "stitch": 0.0033,
-   "thick": 0.00068
-  },
-  {
-   "panel": "waistband",
-   "edge": 8,
-   "fold": 0.0102,
    "turns": 1,
    "rows": 1,
    "thread": "#a18c6b",
