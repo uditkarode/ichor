@@ -1,0 +1,73 @@
+/// What the picture does when someone's clothes change.
+namespace ichor
+
+/// Has the picture follow what people wear. When a place opens, and under commands, all is waited for, so that nobody is seen without their clothes.
+fn Session.tend_clothes(mut s: Session) needs { ichor.gpu.Gpu, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
+    if s.plays.len() == 0 { return }
+    let told: Vec<str> = []
+    s.plays[0].closet.tend(mut s.r, s.playing, mut told)?
+    for why in move told { s.plays[0].tells.push(Refused { why, example: "ichor help clothes" }.answer()) }
+}
+
+/// Lets other processes work out how the clothes lie that someone waits for, on half of the cores.
+fn Session.send_for_drapes(mut s: Session) needs { std.os.Libc, std.sys.Process } {
+    if s.plays.len() == 0 || s.plays[0].closet.drapes.awaited.len() == 0 { return }
+    s.plays[0].closet.drapes.work(std.num.max(std.os.cpu_count() / 2, 2) - 1)
+}
+
+/// Brings the picture up to what everyone shall wear. While someone plays, that goes on over many frames, and otherwise it is done at once. `told` hears what
+/// can't be put on.
+fn Closet.tend(mut c: Closet, mut r: ichor.render.Renderer, playing: bool, mut told: Vec<str>) needs { ichor.gpu.Gpu, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
+    if c.wearers.len() == 0 { return }
+    c.note(mut r.world)
+    let waits = std.mem.replace(mut c.opens, false) || !playing
+    while true {
+        for x in c.changes(mut told) { c.change(mut r.world, x) }
+        if !waits || !c.awaits() { break }
+        c.drapes.work_here()
+    }
+    c.dye(mut r, mut told)?
+    if waits {
+        r.dress_all()?
+        c.note(mut r.world)
+    }
+}
+
+/// Takes note of who has got their clothes in the picture.
+priv fn Closet.note(mut c: Closet, mut w: ichor.render.World) { for who in w.dressed() { for k in 0..c.wearers.len() { if c.wearers[k].who == who { c.dressed(k) } } } }
+
+priv fn Closet.change(c: Closet, mut world: ichor.render.World, x: Change) {
+    match x {
+        .Off { wearer, garments } => world.undress(c.wearers[wearer].who, [c.wearers[wearer].racks[g.to_u64()].sheet for g in garments])
+        .Stay { wearer } => world.leave_cabin(c.wearers[wearer].who)
+        .Dress { wearer, on, lies, gives, off } => {
+            let w: view Wearer = c.wearers[wearer]
+            let layers = ichor.clothes.layers_of([(w.garments[o.garment.to_u64()].clone(), o.tucked) for o in on])
+            let clothes: Vec<ichor.render.PutOn> = []
+            for i in 0..on.len() {
+                let rack: view Rack = w.racks[on[i].garment.to_u64()]
+                clothes.push(ichor.render.PutOn { there: rack.sheet, here: rack.here, points: lies.points[i].clone(), order: (layers.find_index(|l| l == i) ?? i).to_u32() + 1, comes: gives.contains(on[i].garment) })
+            }
+            world.dress(w.who, move clothes, [w.racks[g.to_u64()].sheet for g in off], w.dummy.skeleton.poses_of(lies.bones))
+        }
+    }
+}
+
+/// Gives garments the colors that the rules say, which shows at once.
+priv fn Closet.dye(mut c: Closet, mut r: ichor.render.Renderer, mut told: Vec<str>) needs { ichor.gpu.Gpu, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
+    for k in 0..c.wearers.len() {
+        for (i, dye) in c.wearers[k].dyes() {
+            if c.wearers[k].racks[i].dye == dye { continue }
+            c.wearers[k].racks[i].dye = dye
+            if c.wearers[k].racks[i].worn is .Some((picture, n)) {
+                let new = ichor.scene.TextureFile { srgb: true, ..painted(c.worn[n].garment.dyed(dye).painted(c.worn[n].wear), "${c.wearers[k].name} ${c.wearers[k].wardrobe[i]}") }
+                try { r.change_picture(picture, new)? } catch {
+                    std.sys.IoError { path, kind } => told.push("$path: $kind")
+                    ichor.scene.BadFile { path, why } => told.push("$path: $why")
+                    _ => ?
+                }
+            }
+            for (material, look) in c.wearers[k].racks[i].dyed.clone() { r.wear(material.to_u64(), ichor.scene.Material { base: ichor.scene.cloth_material(0, dye).base, ..look })? }
+        }
+    }
+}

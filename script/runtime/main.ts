@@ -290,6 +290,12 @@ const calls: Record<string, (text: string) => unknown> = {
     return { filling, problems: problems.map(told) }
   },
 
+  /** What each kind of character, and "player", has on when the place that was filled last begins, for those who can wear something. */
+  engine_wears() {
+    const { files } = game()
+    return Object.entries(ready).filter(([, list]) => list.length).map(([kind]) => ({ kind, wears: clothesOf(files, kind).worn }))
+  },
+
   /** The plan of the place that was filled last, for a person or an agent to look at: what to answer, and the parts of its picture. */
   engine_plan(text: string) {
     const { wide, high, areas } = JSON.parse(text) as { wide: number; high: number; areas: string[] }

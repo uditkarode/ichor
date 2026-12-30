@@ -5,7 +5,7 @@ namespace ichor
 const STEPS_TOLD: u64 = 6
 
 /// Lets the world run on for some seconds and tells the mean milliseconds of a frame.
-fn Session.cost(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, std.Malformed } {
+fn Session.cost(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, std.Malformed } {
     let n = std.num.clamp(s.frames_in(w.number("seconds", 2.0)?)?, 1, MOST_FRAMES)
     for k in (w.text("press") ?? "").split(",") {
         if k == "" { continue }

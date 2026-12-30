@@ -93,7 +93,7 @@ fn Session.restart(mut s: Session, mut j: std.json.Writer) needs { ichor.gpu.Gpu
 }
 
 /// Runs commands one after the other. Time only moves with the commands, so that nothing depends on the clock.
-fn Session.run_script(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError, std.Malformed } {
+fn Session.run_script(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
     if s.in_script { fail Refused { why: "a script cannot run another one" } }
     let text = match (w.text("text"), w.text("file")) {
         (.Some(t), .None) => t

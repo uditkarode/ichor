@@ -171,7 +171,7 @@ const PARENT: std.sys.Token = std.sys.Token { raw: 2 }
 /// Runs the session until someone says quit. `claimed` is what `claim` gave for the path, and without it nobody can send
 /// commands. With `parent`, stdin belongs to the
 /// program that started this one, and the display ends with it.
-pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool, window: Option<ichor.gpu.Window>, mut speakers: Vec<ichor.sound.Output>) needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, ichor.scene.Fbx, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
+pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool, window: Option<ichor.gpu.Window>, mut speakers: Vec<ichor.sound.Output>) needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, ichor.scene.Fbx, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
     let poller = std.sys.Poll.open()?
     let listener: Option<std.os.Fd> = if claimed is .Some(_) { .Some(listen_at(path)?) } else { .None }
     defer close_any(move listener)
@@ -195,6 +195,7 @@ pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool
         if std.mem.replace(mut s.asks_stats, false) { s.keep_stats()? }
         if std.mem.replace(mut s.turns_tuning, false) { s.turn_tuning()? }
         s.show_tuning()?
+        s.send_for_drapes()
         if s.playing && window is .Some(_) { s.r.wait_turn()? }
         if window is .Some(w) { grabbed = follow(mut s, w, grabbed, mut focused)? }
         let shown = if window is .Some(w) { ichor.gpu.Screen.is_shown(w) } else { false }
@@ -267,7 +268,7 @@ priv fn give_up(path: str, claimed: std.os.Fd) needs { std.sys.Fs } fails { std.
     std.sys.Fs.lock(claimed, .Unlock)?
 }
 
-priv fn answer(mut s: Session, listener: std.os.Fd, path: str, claimed: std.os.Fd, mut listens: bool) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, ichor.scene.Fbx, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Poll } fails { std.sys.IoError, ichor.gpu.GpuError } {
+priv fn answer(mut s: Session, listener: std.os.Fd, path: str, claimed: std.os.Fd, mut listens: bool) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, ichor.scene.Fbx, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError, ichor.gpu.GpuError } {
     let fd = std.sys.Unix.accept(listener)?
     defer std.sys.Fs.close_quiet(move fd)
     let .Some(line) = read_line(fd)? else { return }

@@ -118,3 +118,29 @@ test "the shaders of a package are found without a graphics card" {
         for x in sources { assert x.contains("struct") && !x.contains("#include \"") }
     }
 }
+
+test "a package has ready how the clothes lie that people begin with, and those that they had on while the game was tried" {
+    let garments = provide { std.sys.Host } { two_garments()? }
+    provide { std.sys.MemFs } {
+        write_two(garments)?
+        let s = ichor.scene.Scene.new()
+        let filling = guests(["Ann"])
+        filling.people[0].wardrobe = ["plain_shirt", "tube_skirt"]
+        let folders = ichor.game.Folders { engine: "/engine", game: "/game" }
+        let c = Closet.new(s, load_people(mut s, ["/people"], 0, [], [role_of(p) for p in filling.people])?, filling, folders, ["/people"])?
+        let told: Vec<str> = []
+        c.wear(2, [ichor.game.Wear { garment: "plain_shirt" }])
+        let _ = c.changes(mut told)
+        c.drapes.work_here()
+        let tried = c.wearers[0].asked.clone()
+        // One that was worked out before its garment became another one.
+        for ending in ["", ".json"] { std.sys.Fs.write("/game/out/drapes/1.drape$ending", std.sys.Fs.read("/game/out/drapes/$tried$ending")?)? }
+
+        let cargo = Cargo { folders }
+        cargo.add_drapes(mut c, "[{\"kind\":\"guest\",\"wears\":[{\"garment\":\"tube_skirt\"}]},{\"kind\":\"other\",\"wears\":[]}]")?
+        let begins = c.wearers[0].asked.clone()
+        let to = [l.to.clone() for l in cargo.files.values_view()]
+        assert begins != tried && to.len() == 2 && to.contains("game/out/drapes/$tried") && to.contains("game/out/drapes/$begins")
+        assert cargo.lacks.len() == 0
+    }
+}
