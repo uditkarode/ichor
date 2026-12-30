@@ -250,11 +250,14 @@ fn Relief.carried(r: Relief, from_: Place, turn: math.Vec2) -> (Place, math.Vec2
     for _ in 0..3 {
         let shape = r.shapes[p.piece.to_u64()]
         if is_inside(shape.border, p.at) { return (p, t) }
-        let (best, edge, along) = (std.f32.MAX, 0u64, 0.0f32)
+        let (best, edge, along, over) = (std.f32.MAX, 0u64, 0.0f32, false)
         for e in 0..shape.edges.len() {
             let l = shape.edges[e]
             let (s, d) = l.nearest(p.at, 0, l.points.len() - 2)
-            if d.abs() < best { best = d.abs(); edge = e; along = s / l.long() }
+            let sewn = r.finishes[p.piece.to_u64()][e].other is .Some(_)
+            // Straight out from where a seam ends, the edge beside it is as near. The way on is over the seam.
+            let nearer = if sewn == over { d.abs() < best } else if sewn { d.abs() < best * 1.02 + 1.0e-5 } else { d.abs() * 1.02 + 1.0e-5 < best }
+            if nearer { best = d.abs(); edge = e; along = s / l.long(); over = sewn }
         }
         let f = r.finishes[p.piece.to_u64()][edge]
         let .Some(o) = f.other else { return (p, t) }
@@ -277,6 +280,14 @@ fn Relief.below(r: Relief, g: Garment, patch: u32, at: math.Vec2) -> Option<Plac
     .Some(r.carried(Place { piece: s.on, at: s.place(g.patches[k].piece, at) }, math.Vec2.X).0)
 }
 
+/// Whether a patch lies on the inside of the piece that it is sewn to, as the bag of a pocket does. One that is only `under` another patch, as a pocket
+/// below its flap, lies on the outside.
+fn Relief.behind(r: Relief, g: Garment, patch: u32) -> bool {
+    let k = patch.to_u64() - g.panels.len()
+    let .Some(s) = r.placed[k] else { return false }
+    g.patches[k].piece.under == .Some(s.on)
+}
+
 priv fn puckers(fabric: str, amount: f32) -> (f32, f32) {
     let t = thickness(fabric)
     (amount * t * 2.1, 14.0 * t)
@@ -285,8 +296,26 @@ priv fn puckers(fabric: str, amount: f32) -> (f32, f32) {
 /// How many layers of cloth a belt loop is folded into.
 priv const LOOP: f32 = 3.0
 
+/// How far a piece goes on straight across, from the middle of one of its edges.
+priv fn Shape.across(shape: Shape, edge: u64) -> f32 {
+    let line = shape.edges[edge]
+    let (p, way) = line.at(line.long() * 0.5)
+    let inward = left_of(way)
+    let far_ = std.f32.MAX
+    let n = shape.border.len()
+    for i in 0..n {
+        let (a, b) = (shape.border[i], shape.border[(i + 1) % n])
+        let side = b.sub(a)
+        let turn = cross(inward, side)
+        if turn.abs() < 1.0e-9 { continue }
+        let (u, v) = (cross(a.sub(p), side) / turn, cross(a.sub(p), inward) / turn)
+        if u > 0.001 && v >= 0.0 && v <= 1.0 { far_ = std.f32.min(far_, u) }
+    }
+    far_
+}
+
 /// What is at each edge of each piece.
-priv fn Garment.finishes(g: Garment) -> Vec<Vec<Finish>> {
+priv fn Garment.finishes(g: Garment, shapes: [Shape]) -> Vec<Vec<Finish>> {
     let out: Vec<Vec<Finish>> = [[Finish {} for _ in 0..g.piece(i.to_u32()).edges.len()] for i in 0..g.pieces()]
     for layered in [false, true] {
         for s in g.seams {
@@ -319,12 +348,13 @@ priv fn Garment.finishes(g: Garment) -> Vec<Vec<Finish>> {
         let (waves, every) = puckers(fabric, h.sewing.pucker)
         f.ending = .Fold
         f.sewing = h.sewing.clone()
-        f.fold = h.fold
+        // A band that is folded in half stays so on whoever it is made smaller for: its inside goes up to the seam and no farther.
+        f.fold = std.f32.min(h.fold, shapes[h.edge.piece.to_u64()].across(h.edge.edge.to_u64()) - 0.001)
         f.stack = (h.turns + 1).to_f32() * thickness(fabric) * FOLDED
         f.rise = h.turns.to_f32() * t * 0.5
         // What both pieces of a faced one have folded in lies between them, and each lies farther out by half of it.
         if g.piece(h.edge.piece).faced { f.rise = h.turns.to_f32() * t; f.stack = 2.0 * t + 2.0 * f.rise }
-        f.wide = h.fold
+        f.wide = f.fold
         f.waves = if h.sewing.rows > 0 { waves * (1.0 + h.twist * 0.6) } else { 0.0 }
         f.every = every * (1.0 + h.twist * 0.35)
         f.twist = h.twist
@@ -434,7 +464,8 @@ fn holes_along(long: f32, stitch: f32, seed: u32) -> Vec<f32> {
 }
 
 fn Relief.new(g: Garment) -> Relief {
-    let r = Relief { shapes: [shape_of(g.piece(i.to_u32())) for i in 0..g.pieces()], finishes: g.finishes() }
+    let shapes = [shape_of(g.piece(i.to_u32())) for i in 0..g.pieces()]
+    let r = Relief { finishes: g.finishes(shapes), shapes }
     for i in 0..g.pieces() { r.add_bands(i.to_u32()) }
     r.lumps = r.crossings()
     for k in 0..g.patches.len() { r.add_patch(g, k) }
@@ -498,7 +529,8 @@ priv fn Relief.add_patch(mut r: Relief, g: Garment, k: u64) {
     let below = g.piece(s.on).fabric
     let t = thickness(p.piece.fabric) * PRESSED
     let place: fn(Sewn, Panel, math.Vec2) -> math.Vec2 = { s, piece, q => s.place(piece, q) }
-    if p.piece.under is .Some(_) {
+    let behind = r.behind(g, i.to_u32())
+    if behind {
         let border = [place(s, p.piece, q) for q in r.shapes[i].border]
         let (low, high) = (math.Vec2.splat(std.f32.MAX), math.Vec2.splat(-std.f32.MAX))
         for q in border { low = low.min(q); high = high.max(q) }
@@ -510,7 +542,7 @@ priv fn Relief.add_patch(mut r: Relief, g: Garment, k: u64) {
         if r.bands[b].piece != i.to_u32() || r.bands[b].finish.sewing.rows == 0 || r.bands[b].finish.ending == .Fold { continue }
         let line = course_of([place(s, p.piece, q) for q in r.bands[b].line.points])
         let f = Finish { waves: r.bands[b].finish.waves * 0.7, every: puckers(below, 1.0).1 }
-        if p.piece.under is .Some(_) { f.sewing = std.mem.replace(mut r.bands[b].finish.sewing, Sewing {}) }
+        if behind { f.sewing = std.mem.replace(mut r.bands[b].finish.sewing, Sewing {}) }
         let seed = r.bands[b].seed + 7
         r.bands.push(Band { piece: s.on, line, finish: f, seed })
     }
@@ -705,7 +737,7 @@ priv const STANDS_OFF: f32 = 0.4
 fn Relief.lift(r: Relief, g: Garment, patch: u32, at: math.Vec2) -> f32 {
     let p = g.patches[patch.to_u64() - g.panels.len()]
     let t = thickness(p.piece.fabric) * PRESSED
-    if p.piece.under is .Some(_) { return -t * 1.5 }
+    if r.behind(g, patch) { return -t * 1.5 }
     let .Some(s) = r.placed[patch.to_u64() - g.panels.len()] else { return t }
     let border = r.shapes[patch.to_u64()].border
     let (low, high) = (border[0].y, border[0].y)

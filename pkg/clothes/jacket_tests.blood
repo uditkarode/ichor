@@ -174,7 +174,8 @@ test "a closed button lies on the cloth with its hole, and an open one leaves ro
             assert shut.len() == 2 && open.len() == 2
             let head = f.size * 0.5 * 0.255
             let (on_hole, on_shank) = (highest(shut[0]) - m.highest(high, q, f.size * 0.5) - head, highest(open[0]) - m.highest(low, p, f.size * 0.5) - head)
-            if on_hole < 0.0 || on_hole > 0.001 { std.test.fail_msg("$name lies $on_hole m over its hole") }
+            // It leans, so its rim is higher on one side.
+            if on_hole < 0.0 || on_hole > 0.0005 + f.size * 0.09 { std.test.fail_msg("$name lies $on_hole m over its hole") }
             if on_shank < 1.5 * t || on_shank > 7.0 * t { std.test.fail_msg("the shank of $name is $on_shank m long") }
             let under = m.height(low, p) - t
             assert highest(shut[1]) <= under + 0.0006 && shut[1].wraps.any(|w| w.out < under - 0.0005)
@@ -203,9 +204,11 @@ test "a button is stiff, and nothing of it reaches farther than its rim" {
         let g = load_garment(JACKET)?
         let .Some(f) = g.fastenings.find(|f| f.name == "front_1") else { std.test.fail_msg("nothing is called front_1"); return }
         let m = maker(g, laid_out(g, 0.012), DISTANCES[0])
+        // One that leans reaches farther at its lower side, by its height times that.
+        let rim = f.size * 0.5 * (1.0 + 0.26 * LEANS.1) + 1.0e-5
         for p in m.metal(f) {
             // All of it hangs on one spot.
-            for w in p.wraps { assert w.spot.triangle == p.wraps[0].spot.triangle && w.spot.second == p.wraps[0].spot.second && w.beside.length() <= f.size * 0.5 + 1.0e-5 }
+            for w in p.wraps { assert w.spot.triangle == p.wraps[0].spot.triangle && w.spot.second == p.wraps[0].spot.second && w.beside.length() <= rim }
         }
     }
 }
@@ -234,6 +237,24 @@ test "the rows of the jacket run along their seams as far away and with as long 
     }
 }
 
+test "a pocket below its flap has its rows of stitches on itself, and lies on the front" {
+    provide { std.sys.Host } {
+        let g = load_garment(JACKET)?
+        let r = Relief.new(g)
+        for (pocket, front) in [("pocket_left", "front_left"), ("pocket_right", "front_right")] {
+            let (i, on) = (g.find(pocket) ?? 0, g.find(front) ?? 0)
+            assert !r.behind(g, i) && r.lift(g, i, math.Vec2.new(0.0, -0.09)) > 0.0
+            // Two rows go down, around and up again, with the lowest at the lower edge.
+            let long: f32 = 0.0
+            let low: f32 = 0.0
+            for w in r.rows { if w.piece == i && r.bands[w.band.to_u64()].finish.ending != .Fold { long += w.line.long(); for p in w.at { low = std.f32.min(low, p.y) } } }
+            let edge = g.piece(i).corners.fold(0.0f32) { s, c => std.f32.min(s, c.y) }
+            if long < 0.6 || low > edge + 0.003 { std.test.fail_msg("$pocket has $long m of stitches, the lowest at $low, and its edge is at $edge") }
+            for a in r.areas { assert a.piece != on }
+        }
+    }
+}
+
 test "plain cloth is drawn finer than it is simulated, however many threads there are" {
     provide { std.sys.Host } {
         let g = load_garment(JACKET)?
@@ -249,5 +270,48 @@ test "plain cloth is drawn finer than it is simulated, however many threads ther
             }
         }
         if coarse > all * 0.02 { std.test.fail_msg("$coarse m2 of $all have sides longer than those of the simulated cloth") }
+    }
+}
+
+/// How far a place is beyond the cloth that it comes to lie on, and which piece that is.
+priv fn Maker.beyond(m: Maker, piece: u32, at: math.Vec2) -> (f32, str) {
+    let p = m.goes(piece, at).0
+    let shape = m.relief.shapes[p.piece.to_u64()]
+    let off: f32 = if is_inside(shape.border, p.at) { 0.0 } else { shape.edges.fold(1.0f32) { s, l => std.f32.min(s, l.nearest(p.at, 0, l.points.len() - 2).1.abs()) } }
+    (off, m.garment.piece(p.piece).name.clone())
+}
+
+test "what is folded over or left over on the inside lies on cloth, on bodies of any size" {
+    provide { std.sys.Host } {
+        let cut = load_garment(JACKET)?
+        let faults: Vec<str> = []
+        for (tall, wide) in [(1.80f32, 1.0f32), (1.6, 0.9), (1.9, 1.25)] {
+            let g = cut.graded(plain_body(tall, wide).measures())?
+            let m = maker(g, laid_out(g, 0.016), DISTANCES[0])
+            for i in 0..g.pieces() {
+                let piece = i.to_u32()
+                let name = g.piece(piece).name
+                let skin = Skin {}
+                for r in m.border(piece, 0.004, mut skin).1 {
+                    let base = skin.at[r.vertex.to_u64()]
+                    let (worst, over): (f32, str) = (0.0, "")
+                    for x in m.over_edge(piece, r, base, false, m.steps_inside(piece)) {
+                        let (off, there) = m.beyond(piece, base.add(r.out.scale(x.0)))
+                        if off > worst { worst = off; over = there }
+                    }
+                    if worst > 0.0025 { faults.push("$tall $wide: edge ${r.edge} of $name at ${base.x} ${base.y}, $worst m beyond $over") }
+                }
+                for x in m.strips(piece) { for k in 0..=20u32 {
+                    let (q, out) = m.leaves(x, k.to_f32() / 20.0)
+                    for d in [0.0001f32, x.wide * 0.55, x.wide] {
+                        let (off, there) = m.beyond(x.from_.piece, q.add(out.scale(d)))
+                        if off > 0.0025 { faults.push("$tall $wide: what ${m.garment.piece(x.from_.piece).name} leaves over on $name at $k / 20, $d m from the seam, $off m beyond $there") }
+                    }
+                } }
+            }
+        }
+        let told = "${faults.len()} places"
+        for x in faults { if told.len() < 1600 { told = "$told\n$x" } }
+        if faults.len() > 0 { std.test.fail_msg(told) }
     }
 }

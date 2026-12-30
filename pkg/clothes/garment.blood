@@ -48,7 +48,9 @@ pub const LEVELS: [str; 10] = ["neck", "shoulder", "chest", "waist", "hips", "cr
 pub const SEAMS: [str; 3] = ["plain", "overlock", "flat felled"]
 pub const PATCHES: [str; 7] = ["pocket", "loop", "flap", "label", "placket", "facing", "patch"]
 pub const FASTENINGS: [str; 6] = ["button", "snap", "hook", "zip", "tie", "rivet"]
-pub const STUFFS: [str; 9] = ["copper", "brass", "steel", "nickel", "plastic", "horn", "shell", "wood", "cloth"]
+pub const STUFFS: [str; 10] = ["copper", "brass", "steel", "nickel", "gunmetal", "plastic", "horn", "shell", "wood", "cloth"]
+/// The shapes of a button from its front: with a ring around a raised middle, or sinking towards the middle.
+pub const FACES: [str; 2] = ["ringed", "dished"]
 pub const WORN: [str; 5] = ["fade", "whiskers", "fray", "dirt", "crease"]
 
 /// Something in a file that is missing or wrong: its place, such as `pattern.panels.front.edges[2]`, why, and what would be right.
@@ -168,7 +170,7 @@ pub struct Patch { pub what: str, pub piece: Panel, pub sewn: Vec<Sewn>, pub sew
 /// Two places that games close and open. What `to` is on lies over what `at` is on. A zip closes in the direction of the edge of `at`.
 /// A rivet has no `to`, and `pin` is what the head in its middle is of. A button without it is only sewn on and holds nothing together. Games open and
 /// close what has two places by its name. `thread` is around the hole of a button, and that of the rows beside it when it is left out.
-pub struct Fastening { pub name: str, pub kind: str, pub at: Hold, pub to: Option<Hold> = .None, pub size: f32, pub of: str, pub pin: str = "", pub dye: Option<math.Vec3> = .None, pub thread: Option<math.Vec3> = .None, pub closed: bool = true }
+pub struct Fastening { pub name: str, pub kind: str, pub at: Hold, pub to: Option<Hold> = .None, pub size: f32, pub of: str, pub pin: str = "", pub face: str = "ringed", pub dye: Option<math.Vec3> = .None, pub thread: Option<math.Vec3> = .None, pub closed: bool = true }
 
 /// Where a garment is worn off: a spot of a piece with its width, height and turn in radians, or all along an edge.
 pub struct Mark { pub what: str, pub at: Hold, pub size: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }, pub turn: f32 = 0.0, pub amount: f32 }
@@ -908,7 +910,7 @@ priv fn Reader.details(mut r: Reader, v: std.json.Value, known: Known, places: [
     let list = r.items(v, "", "fastenings", "buttons, zips and the like")
     for i in 0..list.len() {
         let at = "fastenings[$i]"
-        if !r.object(list[i], at, ["name", "kind", "at", "to", "size", "of", "pin", "dye", "thread", "closed"]) { continue }
+        if !r.object(list[i], at, ["name", "kind", "at", "to", "size", "of", "pin", "face", "dye", "thread", "closed"]) { continue }
         let kind = r.word(list[i], at, "kind", FASTENINGS, .None)
         let holds: Vec<Option<Hold>> = []
         for key in ["at", "to"] {
@@ -926,13 +928,15 @@ priv fn Reader.details(mut r: Reader, v: std.json.Value, known: Known, places: [
         let of = r.word(list[i], at, "of", STUFFS, .None)
         let pin = r.word(list[i], at, "pin", STUFFS, .Some(of.clone()))
         if kind != "rivet" && kind != "" && list[i].get_view("pin") is .Some(_) { r.wrong("$at.pin", "a $kind has no pin", "a $kind without it") }
+        let face = r.word(list[i], at, "face", FACES, .Some("ringed"))
+        if kind != "button" && kind != "" && list[i].get_view("face") is .Some(_) { r.wrong("$at.face", "a $kind has no face", "a $kind without it") }
         let (dye, closed) = (r.color(list[i], at, "dye"), r.flag(list[i], at, "closed", true))
         if kind == "button" && list[i].get_view("to") is .None && list[i].get_view("closed") is .Some(_) { r.wrong("$at.closed", "a button without \"to\" holds nothing together, so it is neither open nor closed", "\"to\" with the place of its hole, or a button without \"closed\"") }
         // Without a name they are called after their kind: button, button_2, button_3.
         let like = [f.kind.clone() for f in g.fastenings if f.kind == kind].len()
         let name = if list[i].get_view("name") is .Some(_) { r.text(list[i], at, "name", "a name that games open and close it by, such as fly") } else if like == 0 { kind.clone() } else { "${kind}_${like + 1}" }
         if g.fastenings.any(|f| f.name == name) { r.wrong("$at.name", "there is another one called $name", "a name of its own for each") }
-        if holds[0] is .Some(h) { r.numbers.fastenings.push(i); g.fastenings.push(Fastening { name, kind, at: h, to: holds[1], size, of, pin, dye, thread: r.color(list[i], at, "thread"), closed }) }
+        if holds[0] is .Some(h) { r.numbers.fastenings.push(i); g.fastenings.push(Fastening { name, kind, at: h, to: holds[1], size, of, pin, face, dye, thread: r.color(list[i], at, "thread"), closed }) }
     }
     let list = r.items(v, "", "wear", "places that are worn off")
     for i in 0..list.len() {
