@@ -248,7 +248,8 @@ fn Actor.come_up(mut a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>, dt: f3
     let much = soft(t / 0.45) * (1.0 - soft((t - 1.2) / 0.55))
     let begins_on = (1.0 - soft(t / 0.35)) / std.f32.max(1.0 - soft((t - dt) / 0.35), 0.001)
     for s in 0..2 {
-        let left: f32 = if high.at[b.legs[s][0]].x > 0.0 { 1.0 } else { -1.0 }
+        // The left side comes first, and is at +x for someone who looks along +z.
+        let left: f32 = if s == 0 { 1.0 } else { -1.0 }
         let leg = Limb { upper: b.legs[s][0], lower: b.legs[s][1], end: b.legs[s][2] }
         // One foot goes first.
         let begins = (if on_back { 0.1 } else { 0.35 }) + s.to_f32() * 0.22
