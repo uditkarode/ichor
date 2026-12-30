@@ -19,6 +19,7 @@ priv fn finish_in(v: std.json.Value) -> ichor.scene.Finish {
     let f = ichor.scene.Finish { of: word_in(v, "of") ?? "", rough: number_in(v, "rough"), glow: number_in(v, "glow") ?? 0.0, beam: number_in(v, "beam") ?? 0.0, fabric: word_in(v, "fabric") ?? "" }
     if word_in(v, "color") is .Some(c) { f.color = ichor.scene.read_color(c) }
     if v.get_view("metal") is .Some(x) { f.metal = x.as_bool() }
+    if v.get_view("thin") is .Some(x) { f.thin = x.as_bool() ?? false }
     f
 }
 
@@ -100,7 +101,8 @@ pub fn add_models(mut s: ichor.scene.Scene, folders: Folders, text: str) -> Vec<
             continue
         }
         let made = try {
-            let x = if parts.len() > 0 { s.add_model(name, size, parts)? }
+            let x = if m.get_view("cloth") is .Some(_) { s.cloth_model(name, size) }
+            else if parts.len() > 0 { s.add_model(name, size, parts)? }
             else if word_in(m, "file") is .Some(file) { s.add_model_file(name, std.path.join(folders.game, "assets/$file"), .Some(size), number_in(m, "turn") ?? 0.0, said_in(m))? }
             else { s.add_library_model(name, std.path.join(folders.engine, "assets/props"), .None)? ?? s.add_model(name, size, [ichor.scene.ModelPart { shape: .Box(size, .None) }])? }
             if m.get_view("wheels") is .Some(list) { s.part_wheels(mut x, hubs_in(list)) }

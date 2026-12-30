@@ -1,0 +1,113 @@
+/// Tries cloth in small games, without a picture.
+namespace ichor.game
+
+priv const SHAWL: str = "import { kind } from \"ichor\"\nimport type { Color, Fabric } from \"ichor\"\nexport default kind({\n  model: { cloth: [1.2, 0.8], fabric: \"silk\", color: \"#8a2f3c\", fastens: { zip: [\"left\", \"right\"], button: [[0.1, 0.9], [0.9, 0.9]] } },\n  state: { fabric: \"silk\" as Fabric, color: \"#8a2f3c\" as Color, zip: 0 },\n  pose: ({ self }) => ({ fabric: self.fabric, color: self.color, fastened: { zip: self.zip } }),\n})\n"
+priv const CURTAIN: str = "import { kind } from \"ichor\"\nexport default kind({ model: { cloth: [1.4, 2], fabric: \"linen\", hangs: [\"top\", [0.5, 0.5]] } })\n"
+priv const PARLOR: str = "import { place, put } from \"ichor\"\nexport default place({\n  things: { stand: put(\"crate\", { at: [0, 0, -2] }), shawl: put(\"shawl\", { on: \"stand\" }), curtain: put(\"curtain\", { at: [3, 0.5, -2] }) },\n  start: { at: [0, 0, 1] },\n})\n"
+priv fn draped(play: str) -> str { "import { test } from \"ichor\"\nexport default test({\n  place: \"yard\",\n  play({ bot, world, player, expect }) {\n    const shawl = world.thing(\"shawl\"), curtain = world.thing(\"curtain\")\n    bot.wait(0.1)\n$play\n  },\n})\n" }
+
+priv fn parlor(play: str) -> str needs { ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+    tried([("kinds/shawl.ts", SHAWL), ("kinds/curtain.ts", CURTAIN), ("places/yard.ts", PARLOR), ("tests/cloth.ts", draped(play))])?
+}
+
+test "a cloth lies over what it is put on, hangs by its upper edge, and is held and let go by names" {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+        let answer = parlor("    expect(Math.abs(shawl.at[0]) < 0.01 && Math.abs(shawl.at[2] + 2) < 0.01 && shawl.at[1] > 0.5 && shawl.at[1] < 0.56, \"it is over the stand\")
+    expect(Math.abs(curtain.at[1] - 1.5) < 0.01, \"its middle is a meter above its lower edge\")
+    expect(curtain.grips.join(\" \") === \"top point_2\", \"it hangs\")
+    curtain.release(\"top\")
+    expect(curtain.grips.join(\" \") === \"point_2\", \"one was let go\")
+    shawl.grip(\"left\", { at: \"top_left\", by: player, bone: \"left_hand\" })
+    shawl.grip(\"right\", { at: [1, 1], by: \"stand\", shift: [0, 1, 0] })
+    shawl.grip(\"left\", { by: [0, 2, 0] })
+    expect(shawl.grips.join(\" \") === \"left right\", \"the same name goes on\")
+    shawl.put({ at: [2, 2, 1] })
+    expect(shawl.grips.length === 0, \"nothing holds it where it was put anew\")
+    curtain.put({ at: [3, 1, -2] })
+    expect(curtain.grips.length === 2, \"it hangs again\")
+    bot.wait(0.1)
+    expect(Math.abs(shawl.at[0] - 2) < 0.01 && Math.abs(shawl.at[1] - 2) < 0.02, \"it is where it was put\")")?
+        assert answer.contains("\"ok\":true,\"passed\":1")
+    }
+}
+
+test "a line meets a cloth where it is, and takes hold of the first one" {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+        let answer = parlor("    const hit = world.ray([0.3, 3, -2.1], { along: [0, -1, 0], meters: 5 })
+    expect(hit?.what?.name === \"shawl\" && hit.normal[1] > 0.99 && hit.like === \"fabric\", \"a line from above meets it first\")
+    const beside = world.ray([0.7, 3, -2.1], { along: [0, -1, 0], meters: 5 })
+    expect(beside?.what?.name !== \"shawl\", \"and goes past it beside it\")
+    expect(world.grip(\"fingers\", { by: { from: [3.2, 1.5, 2], to: [3.2, 1.5, -5] } })?.name === \"curtain\", \"it takes the curtain\")
+    expect(world.grips.join() === \"fingers\" && !curtain.grips.includes(\"fingers\"), \"the grip is one of the world\")
+    world.grip(\"fingers\", { nearer: 0.5 })
+    world.release(\"fingers\")
+    expect(world.grips.length === 0, \"it lets go\")
+    expect(world.grip(\"fingers\", { by: { from: [9, 1, 9], to: [9, 1, 20] } }) === null && world.grips.length === 0, \"there is nothing to hold\")")?
+        assert answer.contains("\"ok\":true,\"passed\":1")
+    }
+}
+
+/// What trying the same game says when a piece of the shawl's file is another one.
+priv fn told(from_: str, to: str, play: str) -> str needs { ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+    let shawl = if from_ == "" { SHAWL } else { SHAWL.replace(from_, to) }
+    tried([("kinds/shawl.ts", shawl), ("kinds/curtain.ts", CURTAIN), ("places/yard.ts", PARLOR), ("tests/cloth.ts", draped(play))])?
+}
+
+test "what a cloth can't have is told with what would fit" {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+        assert told("[1.2, 0.8]", "[1.2, 0.01]", "")?.contains("a cloth has two sides of 0.05 to 12 meters")
+        assert told("  state:", "  carry: true,\n  state:", "")?.contains("a cloth has no carry")
+        assert told("  state:", "  body: \"loose\",\n  state:", "")?.contains("a cloth has no body")
+        assert told("[0.9, 0.9]]", "[0.9, 1.9]]", "")?.contains("is no point of a cloth")
+        assert told("color: self.color", "turn: 20", "")?.contains("whose pose has no turn")
+        assert told("", "", "    world.thing(\"stand\").grip(\"a\", { at: \"top\", by: player })")?.contains("stand is no cloth")
+        assert told("", "", "    shawl.grip(\"a\", { by: player })")?.contains("does not say at which part")
+        assert told("", "", "    shawl.grip(\"a\", { at: \"top\", by: player, strength: 0 })")?.contains("a strength above 0 newtons")
+        assert told("\"silk\", color", "\"tin\", color", "")?.contains("\"ok\":false")
+    }
+}
+
+test "the engine hears of the fabric, the zip, who holds a cloth and where it was laid" {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+        let yard = PARLOR.replace("  start:", "  on: { start({ world, player }) { const shawl = world.thing(\"shawl\"); shawl.fabric = \"wool\"; shawl.color = \"#ffffff\"; shawl.zip = 0.5; shawl.grip(\"hand\", { at: \"top_left\", by: player, strength: 20 }) } },\n  start:")
+        let folders = write_game([("game.ts", GAME), ("kinds/shawl.ts", SHAWL), ("kinds/curtain.ts", CURTAIN), ("places/yard.ts", yard)])?
+        let l = live(folders)?
+        let _ = l.ask("engine_begin", "{\"seed\":1}")?
+        l.ticks(3)?
+        let st = l.set.stage
+        assert st.cloths.len() == 2 && st.cloths[0].fabric == "wool" && st.cloths[0].color.x > 0.8 && st.cloths[0].closed == [0.5f32, 0.0]
+        assert st.cloths[0].weave.fabric == "silk" && st.cloths[1].weave.upright
+        // The curtain hangs by an edge and by a point.
+        assert [g.part.len() for g in st.cloth_grips if g.cloth == st.cloths[1].thing] == [4u64, 4]
+        let hand: Vec<ClothGrip> = [g.clone() for g in st.cloth_grips if g.person == .Some(1)]
+        assert hand.len() == 1 && hand[0].part == [0.0f64, 1.0, 0.0, 1.0] && hand[0].strength == .Some(20.0) && hand[0].bone == "right_hand"
+        // A saved game has it as it was put, with what holds it.
+        let saved = l.ask("engine_save", "")?
+        let _ = l.ask("engine_begin", "{\"seed\":1,\"keep\":$saved}")?
+        assert l.set.stage.cloths[0].fabric == "wool" && l.set.stage.cloth_grips.len() == 3
+        let laid = l.set.stage.cloths[0].laid
+        let _ = l.ask("engine_begin", "{\"seed\":1}")?
+        assert l.set.stage.cloths[0].laid > laid && l.set.stage.cloth_grips.len() == 3
+        l.game.close()
+        std.sys.Fs.remove_tree(folders.game)?
+    }
+}
+
+test "a cloth is met where the picture has it" {
+    let weave = Weave { name: "a", size: math.Vec2.new(2.0, 1.0), upright: false, fabric: "wool", color: math.Vec3.ONE }
+    let c = Cloth { thing: 0, weave, sheet: 0, material: 0, fabric: "wool", color: math.Vec3.ONE, closed: [], at: math.Vec3.Y, turn: math.Quat.IDENTITY, home: (math.Vec3.Y, math.Quat.IDENTITY), spots: [math.Vec2.new(0.0, 0.0), math.Vec2.new(1.0, 0.0), math.Vec2.new(0.0, 1.0)], triangles: [0, 1, 2] }
+    let down: fn(Cloth, f32, f32) -> Option<(f32, math.Vec3, math.Vec2)> = { c, x, z => c.meet(math.Vec3.new(x, 2.0, z), math.Vec3.new(x, 0.0, z)) }
+    let nothing = (9.0f32, math.Vec3.ZERO, math.Vec2.ZERO)
+    let flat = down(c, 0.5, 0.25) ?? nothing
+    assert (flat.0 - 0.5).abs() < 1.0e-5 && flat.1.y > 0.99 && flat.2.sub(math.Vec2.new(0.75, 0.25)).length() < 1.0e-5
+    assert down(c, 1.1, 0.0) is .None
+    assert c.begins_at(math.Vec2.new(0.0, 1.0)).distance(math.Vec3.new(-1.0, 1.0, -0.5)) < 1.0e-6
+    // Its picture has moved to the side.
+    c.now = [math.Vec3.new(5.0, 0.5, 0.0), math.Vec3.new(6.0, 0.5, 0.0), math.Vec3.new(5.0, 0.5, -1.0)]
+    assert down(c, 0.5, 0.25) is .None
+    let moved = down(c, 5.25, -0.25) ?? nothing
+    assert (moved.0 - 0.75).abs() < 1.0e-5 && c.middle().distance(math.Vec3.new(5.3333, 0.5, -0.3333)) < 1.0e-3
+    // Upright, its right side is at its front, and its left edge is to the left of who looks at that.
+    c.weave.upright = true
+    assert c.begins_at(math.Vec2.new(0.0, 1.0)).distance(math.Vec3.new(1.0, 2.0, 0.0)) < 1.0e-6
+}

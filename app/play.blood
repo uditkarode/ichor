@@ -51,9 +51,15 @@ pub struct Play {
     /// Keys that went down since the last step, how far the mouse went, and how far its wheel turned.
     priv tapped: Vec<str> = []
     priv mouse: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }
-    priv wheel: f32 = 0.0
+    wheel: f32 = 0.0
+    /// Where a command put the pointer in the picture, and whether the scripts have to hear of it.
+    pointer: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }
+    priv points: bool = false
     /// Whether the mouse belongs to the screens of the game.
     pub mouse_free: bool = false
+    /// The cloth of the place, and what holds it.
+    draped: Vec<Draped> = []
+    clasped: Vec<Clasped> = []
     /// Those who aim with something.
     aims: Vec<ichor.game.Aimer> = []
     /// The screens to draw, when they changed.
@@ -234,6 +240,8 @@ priv fn Session.show_place(mut s: Session, move made: Made, place: str) needs { 
     s.plays[0].place = place.clone()
     s.plays[0].names = names
     s.plays[0].grasps = []
+    s.plays[0].draped = []
+    s.plays[0].clasped = []
     s.plays[0].effects = Effects {}
     s.plays[0].base = base
     s.plays[0].filling = filling
@@ -309,6 +317,12 @@ fn Session.ask_play(mut s: Session, function: str, text: str) -> str needs { ich
     try { s.plays[0].ask(mut s.motion, function, text)? } catch { ichor.game.Wrong { json } => fail refusal_in(json), _ => ? }
 }
 
+/// Puts the pointer at a point of the picture for the next step.
+fn Play.put_pointer(mut p: Play, at: math.Vec2) {
+    p.pointer = at
+    p.points = true
+}
+
 /// What someone does at the keys, for the rules.
 priv fn Session.input(mut s: Session, seconds: f32) -> str {
     let tapped = std.mem.replace(mut s.plays[0].tapped, [])
@@ -341,6 +355,13 @@ priv fn Session.input(mut s: Session, seconds: f32) -> str {
     j.f64(m.x.to_f64())
     j.f64(m.y.to_f64())
     j.end_array()
+    if std.mem.replace(mut s.plays[0].points, false) {
+        j.key("pointer")
+        j.begin_array()
+        j.f64(s.plays[0].pointer.x.to_f64())
+        j.f64(s.plays[0].pointer.y.to_f64())
+        j.end_array()
+    }
     j.field_bool("click", holds(tapped, "click"))
     if std.mem.replace(mut s.plays[0].released, false) { j.field_bool("release", true) }
     let raw = std.mem.replace(mut s.plays[0].raw, [])
@@ -588,7 +609,7 @@ const IN_HAND: math.Vec3 = math.Vec3 { x: 0.2, y: -0.2, z: 0.38 }
 const LARGER: f32 = 0.7
 
 /// Where something is in the hands of a body that is not shown, with its middle at the origin. `side` is -1 for the left hand.
-priv fn Session.before_eyes(s: Session, size: math.Vec3, side: f32) -> ichor.scene.Place {
+fn Session.before_eyes(s: Session, size: math.Vec3, side: f32) -> ichor.scene.Place {
     let c = s.r.camera
     let f = c.forward
     let right = math.Vec3.new(-f.z, 0.0, f.x).normalize_or_zero()

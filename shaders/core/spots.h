@@ -37,17 +37,17 @@ SpotsAround spots_around(FRAME, float3 p, float3 n, float u) {
     }
     return o;
 }
-// Whether nothing is between a surface and a spot.
-bool spot_arrives(FRAME, float3 p, float3 n, uint spot) {
+// What is left at a surface of the light of a spot.
+float3 spot_arrives(FRAME, float3 p, float3 n, uint spot) {
     Spot s = spot_at(F, spot);
     float3 from_ = offset_origin(p, n), at = float3(s.p), up = float3(s.n);
-    float3 to = at + up * (dot(up, from_ - at) > 0.0f ? 0.004f : -0.004f) - from_;
+    float3 to = at + up * (dot(up, from_ - at) > 0.0f ? 0.004f + s.deep : -0.004f) - from_;
     float far_ = max(length(to), 1e-6f);
-    return trace_open(F, from_, to / far_, lamp_reach(far_));
+    return lamp_left(F, from_, to / far_, far_);
 }
 // Their light with a ray to one of them.
 float3 spots_on(FRAME, float3 p, float3 n, INOUT(uint) rng) {
     if (!lamps_apart(F)) return float3(0.0f);
     SpotsAround o = spots_around(F, p, n, random(rng));
-    return o.picked != NO_HIT && spot_arrives(F, p, n, o.picked) ? o.light : float3(0.0f);
+    return o.picked != NO_HIT ? o.light * spot_arrives(F, p, n, o.picked) : float3(0.0f);
 }
