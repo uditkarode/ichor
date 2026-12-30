@@ -1,9 +1,72 @@
-// What the solver of cloth shares with those who draw sheets, dress bodies and carry solids. `pkg/render/sheets.blood` writes these buffers, and
-// `pkg/cloth/types.blood` says what they mean.
+// The layout of what the solver of cloth keeps. `pkg/cloth/layout.blood` and `pkg/render/sheets.blood` write it, and `pkg/cloth/types.blood` says what
+// the things in it are.
+
+// Places are whole numbers of this many meters, which is 2^-26, so that the way from one point to another has no rounding however far both are from the origin
+// of the world. They wrap around every 64 m, and so does the difference of two of them, which is right as long as they are less than 32 m apart.
+#define SHEET_UNIT 1.4901161193847656e-8f
+#define SHEET_UNITS 67108864.0f
+
+// A place of the world in both ways, close to what is measured from it.
+struct Anchor { packed_float3 at; uint x, y, z; };
+
+// A point of cloth or of a solid mesh. `light` is one over its mass, or 0 where nothing moves it. Lists have where they begin in 24 bits and how long they are in
+// the upper 8, and those of `bends` come in groups of eight. `more` is about its rings after the first one. `loss` is the force against the speed of a stretch over
+// that against the stretch, `squeezed` what is left of the stiffness when cloth is squeezed, and `air` how hard the air pushes. `owner` is the number of its sheet or solid, and `rank` that of its piece, or SHEET_MIXED between pieces of different ones.
+struct SheetPoint { float light; uint fans, edges, bends, creases; uint owner, rank; float thick, grips, slides; uint more; float loss, squeezed, air; };
+#define SHEET_MIXED 0xffffu
+
+// The two other corners of a triangle of a point, counterclockwise seen from the outside.
+struct SheetFan { uint b, c; };
+// Eight neighbours that go around a point counterclockwise, seen from the outside. Rings of all points come first, by their numbers, and then those of `more`.
+struct SheetRing { uint to[8]; };
+// The triangle between a neighbour in a ring and the next one: how the shares of these two change over the bolt, across the warp and along it, and its stiffness
+// times its area, which is 0 where there is none.
+struct SheetStiff { packed_float2 b, c; float weft, warp, both, shear; };
+// The other end of an edge of a point, and the corners across from it on both sides, or NO_POINT at the border.
+struct SheetEdge { uint to, left, right; };
+#define NO_POINT 0xffffffffu
+// What a point that is in a fold with another one feels of where that is and how it moves.
+struct SheetBend { uint to; float stiff, loss; };
+// A fold that is not flat at rest pushes its four points along its normal.
+struct SheetCrease { uint a, b, c, d; float push; };
+
+// Where a point is and how it moves. `touched` counts what touches it.
+struct SheetState { uint x, y, z; float light; packed_float3 v; uint touched; };
+
+// What the small steps of a turn have to know of a point: what it hears of its rings, the solids near it, and whether it is held or asleep.
+struct SheetTurn { float light, loss, squeezed; uint more, shapes, about; };
+#define TURN_HELD 1u
+#define TURN_STILL 2u
+
+// What pushes a point in the coming turn, in steps of `1 / PUSH_UNITS` newtons.
+struct SheetPush { uint x, y, z, count; };
+#define PUSH_UNITS 16777216.0f
+
+// Two things that touch or soon may. The first corner is the point that keeps the pair. PAIR_POINT is that point against the triangle a, b, c. PAIR_EDGES is the
+// edge from it to a against the edge from b to c. PAIR_TRIANGLE is its triangle with b and c against the point a. `push` and `drag` are what the pair does,
+// in newtons.
+struct SheetPair { uint what, a, b, c; float push; packed_float3 drag; };
+#define PAIR_POINT 1u
+#define PAIR_EDGES 2u
+#define PAIR_TRIANGLE 3u
+#define PAIR_KIND 3u
+// On which side of the triangle the point is, or on which side of the other edge, seen along the cross product.
+#define PAIR_BEHIND 4u
+#define PAIRS_MOST 8u
+
+// A point in the grid, and the next one in the same cell.
+struct SheetNode { uint x, y, z, next; };
+
+// `windy` is how much of the wind gets to a sheet. One that is carried off turns by `jump` about the anchor `was`, which gets `jump.at` away from `anchor`.
+struct SheetInfo { Anchor anchor, was; float windy; uint state; uint wearer, order, first, count; Placement jump; };
+// One that sleeps, and one that is not there.
+#define SHEET_STILL 1u
+#define SHEET_AWAY 2u
 
 // How a vertex of the drawn mesh hangs on its triangle. `shares` has those of the second and the third corner, as 16 bits each from -1 to 1.
-// `normal` and `tangent` are directions as `pack_direction` makes them, with x along the weft, y along the warp and z out of the cloth.
-struct Wrap { uint a, b, c; uint shares; float out_; uint normal; uint tangent; uint flipped; };
+// `normal` and `tangent` are directions as `pack_direction` makes them, with z out of the cloth, x along the weft and y square to both. The tangent has the side of
+// the bitangent as `Vertex` does. `weft` has how much of the ways from the first corner to the two others makes up the way of the weft.
+struct Wrap { uint a, b, c; uint shares; float out_; uint normal, tangent; uint weft; };
 
 #define SOLID_GROUND 0u
 #define SOLID_BALL 1u
@@ -11,23 +74,57 @@ struct Wrap { uint a, b, c; uint shares; float out_; uint normal; uint tangent; 
 #define SOLID_BOX 3u
 #define SOLID_MESH 4u
 
-// Something that cloth lies on. For those that are round, `size.x` is the radius and `size.y` half of the length, and for a box `size` is half of it and
-// `rounded` how round its edges are. The points of a mesh are the `points` ones from `first_point` on in `solid_points`, and its triangles in `solid_triangles`
-// have numbers of points in that whole buffer. `there` is 0 for one that cloth passes.
+// Something that cloth lies on, where it is at the end of a frame and at its start. For those that are round, `size.x` is the radius and `size.y` half of the length, and for a
+// box `size` is half of it and `rounded` how round its edges are. The points of a mesh are the `points` ones from `first_point` on in `solid_points`, and
+// `anchor` is near them.
 struct SheetSolid {
     Placement now, before;
+    Anchor anchor;
     packed_float3 size;
     float rounded;
     uint kind;
     // From 0, where cloth slides as on polished metal, to 1, where it grips as on other cloth.
     float rough;
+    // 0 for one that cloth passes.
     uint there;
-    uint first_point, points, first_triangle, triangles;
-    uint pad;
+    uint first_point, points;
+    uint number;
 };
 
 // Where the points of all solid meshes are in the world, at the end of this frame and at its start. Those of a mesh that bends come from whoever bends it.
 struct SolidPoint { packed_float3 now, before; };
 
-// What cloth did to a solid over the last frame: the mean force in newtons, and the mean turning force about its place in newton meters.
-struct SolidPush { packed_float3 force, turning; };
+// A point of the solid of a figure before it is bent, and up to four bones that it moves with and their weights, a byte each.
+struct SolidRest { packed_float3 p; uint joints, weights; };
+
+// What cloth does to a solid, added up over a frame in steps of `1 / SUM_UNITS` newton seconds, and that times meters about its place.
+struct SolidSum { uint x, y, z, turn_x, turn_y, turn_z; };
+#define SUM_UNITS 1048576.0f
+// How far a sheet reaches from its anchor, each number as large as it gets, and how fast its fastest point is, in millimeters and millimeters a second.
+struct SheetReach { uint high_x, high_y, high_z, low_x, low_y, low_z, fast, spare; };
+#define REACH_MIDDLE 65536.0f
+
+// What holds points: fingers, a nail or a pointer, the world for pins, or a solid. `most` is its strength in newtons and `size` that of the fingers. For those that
+// look for cloth, `from_` is a place in the world and `way` a direction.
+struct SheetGrip { Placement now, before; float most, size; uint kind; packed_float3 from_, way; float reach; };
+#define GRIP_NONE 0u
+#define GRIP_HOLDS 1u
+#define GRIP_NEAR 2u
+#define GRIP_RAY 3u
+#define GRIPS_MOST 64u
+// What a grip has found: how near that is, whether someone wrote it down, the sheet or NO_POINT, where it is in the space of the grip, and how far from there
+// it holds points.
+struct SheetCatch { uint near_, told, sheet; packed_float3 at; float size; };
+// How a point is held: one more than the number of its grip or 0, where in the space of that, at the end of a frame and at its start, and the place from which it
+// slips away when it gets too far.
+struct SheetHold { uint grip; packed_float3 now, before, from_; };
+// A point that the processor wants held at a given place, or for `here` where it is.
+struct SheetAsk { uint point, grip, here; packed_float3 now, before; };
+
+// Two places on cloth that are at most `gap` apart while they are closed, and the newtons that open them.
+struct SheetButton { uint a[3], b[3]; packed_float3 shares_a, shares_b; float gap, most; };
+// How hard they pull and what the processor asked for last: an odd number for closed ones, another one each time.
+struct SheetClasp { packed_float3 pull; uint asked, state; };
+#define CLASP_OPEN 0u
+#define CLASP_CLOSES 1u
+#define CLASP_CLOSED 2u

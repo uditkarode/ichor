@@ -18,6 +18,9 @@ priv const STAGE_TOP: u64 = 0x1
 priv const STAGE_BOTTOM: u64 = 0x2000
 priv const STAGE_HOST: u64 = 0x4000
 priv const STAGE_ALL: u64 = 0x1_0000
+priv const STAGE_COMPUTE: u64 = 0x800
+priv const ACCESS_SHADER_READ: u32 = 0x20
+priv const ACCESS_SHADER_WRITE: u32 = 0x40
 priv const ACCESS_HOST_READ: u32 = 0x2000
 priv const ACCESS_READ: u32 = 0x8000
 priv const ACCESS_WRITE: u32 = 0x1_0000
@@ -392,6 +395,12 @@ priv const QUERY_START: u64 = ichor.gpu.TIMER_SLOTS
 fn State.barrier(s: State, mut d: Desk, commands: u64) needs { Call, std.Unsafe } {
     let memory = d.put(MemoryBarrier { before: ACCESS_WRITE, after: ACCESS_READ | ACCESS_WRITE })
     let _ = Call.c10(s.calls.barrier, commands, STAGE_ALL, STAGE_ALL, 0, 1, memory, 0, 0, 0, 0)
+}
+
+/// The same between compute shaders alone.
+fn State.shader_barrier(s: State, mut d: Desk, commands: u64) needs { Call, std.Unsafe } {
+    let memory = d.put(MemoryBarrier { before: ACCESS_SHADER_WRITE, after: ACCESS_SHADER_READ | ACCESS_SHADER_WRITE })
+    let _ = Call.c10(s.calls.barrier, commands, STAGE_COMPUTE, STAGE_COMPUTE, 0, 1, memory, 0, 0, 0, 0)
 }
 
 /// Gives commands the tables of textures and samplers.

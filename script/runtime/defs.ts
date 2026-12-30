@@ -9,6 +9,7 @@ import type { V3 } from "./host.js"
 import type { Recording } from "./recordings.js"
 import type { AnimalBody } from "./animals.js"
 import type { ClipFacts } from "./stances.js"
+import type { GarmentFacts } from "./clothes.js"
 import type { Drives } from "./vehicles.js"
 import type { WornPlace } from "./worn.js"
 
@@ -35,8 +36,11 @@ export interface KindDef {
   on?: Record<string, Rule>
   events?: Record<string, Rule>
 }
+/** A garment by its name, or with what is different about it on this person. */
+export type WearDef = string | { garment: string; dye?: string; tucked?: boolean }
 export interface CharacterDef {
   figure: string
+  wear?: readonly WearDef[]
   most?: number
   label?: string | ((event: any) => string)
   state?: Record<string, Data>
@@ -51,7 +55,7 @@ export interface CharacterDef {
   events?: Record<string, Rule>
 }
 export type ViewName = "eyes" | "behind" | "above" | "angle" | "side" | "fixed"
-export interface PlayerDef { view?: ViewName; label?: string; pointer?: boolean; click_to_walk?: boolean; camera_far?: number; camera_turn?: number; camera_down?: number; camera_fov?: number; camera_cut?: number | false; camera_back?: number; camera_right?: number; camera_up?: number; figure?: string; walk?: number; run?: number; sneak?: number; reach?: number; throws?: number; pulls_up?: number }
+export interface PlayerDef { view?: ViewName; label?: string; pointer?: boolean; click_to_walk?: boolean; camera_far?: number; camera_turn?: number; camera_down?: number; camera_fov?: number; camera_cut?: number | false; camera_back?: number; camera_right?: number; camera_up?: number; figure?: string; wear?: readonly WearDef[]; walk?: number; run?: number; sneak?: number; reach?: number; throws?: number; pulls_up?: number }
 export interface GameDef { title: string; first: string; state?: Record<string, Data>; player?: PlayerDef; keys?: Record<string, string | readonly string[]>; menu?: false | Partial<Record<"save" | "settings" | "restart" | "quit", boolean>> }
 export interface Put { put: string; where: Record<string, any> }
 export interface PlaceDef {
@@ -136,6 +140,9 @@ export interface Files {
   clips: Map<string, ClipFacts>
   /** The figures that are animals. */
   animals?: Record<string, AnimalBody>
+  /** What there is to wear, and the figures that garments fit. */
+  garments: Record<string, GarmentFacts>
+  bodies: readonly string[]
   /** By the short names of their languages. */
   texts: Map<string, TextsDef>
 }
@@ -157,7 +164,7 @@ const LONGEST_TIMEOUT = 120
 
 /** Sorts the default exports of all files. `made` has them by path, without the ending. */
 export function sorted(made: Record<string, unknown>): { files: Files; problems: Refusal[] } {
-  const files: Files = { game: { title: "", first: "" }, kinds: new Map(), plain: new Set(), characters: new Map(), places: new Map(), models: new Map(), materials: new Map(), bases: new Map(), screens: new Map(), shows: new Set(), tests: new Map(), clips: new Map(), texts: new Map(), sounds: new Map(), recordings: new Map(), cutscenes: new Map(), dialogues: new Map() }
+  const files: Files = { game: { title: "", first: "" }, garments: {}, bodies: [], kinds: new Map(), plain: new Set(), characters: new Map(), places: new Map(), models: new Map(), materials: new Map(), bases: new Map(), screens: new Map(), shows: new Set(), tests: new Map(), clips: new Map(), texts: new Map(), sounds: new Map(), recordings: new Map(), cutscenes: new Map(), dialogues: new Map() }
   const problems: Refusal[] = []
   for (const [path, value] of Object.entries(made)) {
     const [folder, name] = path.includes("/") ? [path.slice(0, path.indexOf("/")), path.slice(path.lastIndexOf("/") + 1)] : ["", path]

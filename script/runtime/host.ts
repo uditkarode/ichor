@@ -155,6 +155,8 @@ export const host = {
    * as for `hold`, seconds since it began, its seconds, the moment of the touch, the thing or -1, and whether there is a point
    * that it is about, with that point. */
   acts(names: string[], list: number[]): void { engine("acts", names.join(" "), list) },
+  /** What someone wears from now on, from the skin outwards. `who` is as for `hold`. */
+  wears(who: number, clothes: object[]): void { ask("wears", JSON.stringify(clothes), [who]) },
   look(look: object): void { ask("look", JSON.stringify(look)) },
   /** The PNG files in assets/, in the order that `paint` counts them in. */
   pictures(): { name: string; width: number; height: number }[] { return JSON.parse(ask("pictures") as string) },
