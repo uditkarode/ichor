@@ -68,7 +68,7 @@ float shaded_by_cloth(FRAME, float3 at, float radius) {
     float sum = 0.0f;
     for (uint i = 0u; i < F.cloth_part_count; i++) {
         ClothBox b = F.cloth_boxes[i];
-        if (box_distance(b, at) < radius + SHADE_REACH) sum += share_of_box(b, at);
+        if (b.shows != 0u && box_distance(b, at) < radius + SHADE_REACH) sum += share_of_box(b, at);
     }
     return saturate(sum);
 }

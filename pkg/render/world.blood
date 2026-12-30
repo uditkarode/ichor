@@ -92,11 +92,16 @@ pub struct World {
     pub before_blown: u32
     /// Where the vertices of figures, and then those that the wind moves, were in the last frame.
     pub positions_before: ichor.gpu.Buffer
-    /// The thin cloth in parts, those that can move first, and two boxes for each of them: see `ClothPart` and `ClothBox` in the shaders.
+    /// The thin cloth in parts, the pieces that they are made of, and a sum and two boxes for each part: see `ClothPart` and `ClothBox` in the shaders.
     cloth_parts: ichor.gpu.Buffer
+    cloth_pieces: ichor.gpu.Buffer
+    cloth_sums: ichor.gpu.Buffer
     cloth_boxes: ichor.gpu.Buffer
     cloth_part_count: u32
-    cloth_parts_moving: u32
+    cloth_piece_count: u32
+    /// The cloth that can move, in the order of its parts, and what of all this has moved since the last frame.
+    priv loose_cloth: Vec<LooseCloth>
+    cloth_moved: Vec<ClothRange> = []
     /// Lamps that move come after all other lights.
     pub first_loose_light: u32
     /// A sphere containing the centers checked by watch_lamps. Used only
@@ -242,8 +247,8 @@ priv fn view_cone(c: Camera, aspect: f32) -> (f32, f32) {
 priv struct Swinging { how: ichor.scene.Swinger, first_mover: u64, rest: Vec<math.Transform> }
 
 /// A structure whose vertices move with the wind, or with the solver for those of a sheet. `users` are balls around the places that show
-/// it, and `fitted` is how many frames it was only fitted since it was built.
-priv struct Leafy { parts: Vec<ichor.scene.Blown>, mesh: ichor.gpu.Accel, users: Vec<(math.Vec3, f32)>, stale: bool, moved: bool, fitted: u32 = 0 }
+/// it, `movers` the first and the end of those that do, and `fitted` is how many frames it was only fitted since it was built.
+priv struct Leafy { parts: Vec<ichor.scene.Blown>, mesh: ichor.gpu.Accel, users: Vec<(math.Vec3, f32)>, movers: Vec<(u64, u64)> = [], stale: bool, moved: bool, fitted: u32 = 0 }
 
 /// Cloth crumples, and a structure that is only fitted gets worse with every fold. After so many frames that of a sheet is built anew,
 /// one of all sheets in each frame.
@@ -280,7 +285,7 @@ priv fn names_of(s: ichor.scene.Scene, order: [u64]) -> Names {
 
 /// `was` is where it was in the last frame.
 /// `own` is for what the camera's own rays miss, and `crown` for parts of a head.
-@derive(Copy) priv struct Mover { now: math.Transform, was: math.Transform, mask: u32, shown: bool, own: bool = false, crown: bool = false, glows: bool = false, bare: bool = false }
+@derive(Copy) priv struct Mover { now: math.Transform, was: math.Transform, mask: u32, shown: bool, own: bool = false, crown: bool = false, glows: bool = false, bare: bool = false, bent: bool = false }
 
 /// Words of an `Instance` in the shaders, and of a placement for the acceleration structure.
 priv const INSTANCE_WORDS: u64 = 16
@@ -412,6 +417,87 @@ priv fn thin_parts(s: ichor.scene.Scene, order: [u64], first_mover: u64) -> (Vec
         if words.len() / 3 <= CLOTH_PARTS_MOST || movers >= 1 << 24 { return (words, moving) }
         if resting < 1 << 24 { resting *= 2 } else { movers *= 2 }
     }
+}
+
+/// So many triangles of a part one thread measures.
+priv const CLOTH_PIECE: u32 = 64
+/// The placement of cloth that stands still.
+priv const STANDS: u32 = 0xffff_ffff
+priv const CLOTH_PIECE_WORDS: u64 = 4
+priv const CLOTH_SUM_WORDS: u64 = 8
+
+/// Pieces of cloth that follow each other, and the parts that they make up: the first of each, and how many.
+@derive(Copy, Eq) struct ClothRange { first_piece: u32, pieces: u32, first_part: u32, parts: u32 }
+/// A mesh of thin cloth that can move, and whether it showed in the last frame.
+@derive(Copy) priv struct LooseCloth { mover: u64, showed: bool, range: ClothRange }
+
+/// Splits the parts of `thin_parts` into pieces. Returns the words of a `ClothPiece` for each, those of a `ClothPart` for each part, and the cloth that can move.
+/// `groups` has the first instance of each placement, in their order.
+priv fn thin_pieces(parts: [u32], groups: [u32], first_mover: u32) -> (Vec<u32>, Vec<u32>, Vec<LooseCloth>) {
+    let pieces: Vec<u32> = []
+    let placed: Vec<u32> = []
+    let loose: Vec<LooseCloth> = []
+    for i in 0..parts.len() / 3 {
+        let (instance, count) = (parts[i * 3], parts[i * 3 + 2])
+        let before = (pieces.len() / CLOTH_PIECE_WORDS).to_u32()
+        let first: u32 = 0
+        while first < count {
+            for x in [instance, parts[i * 3 + 1] + first, std.num.min(CLOTH_PIECE, count - first), i.to_u32()] { pieces.push(x) }
+            first += CLOTH_PIECE
+        }
+        let more = (pieces.len() / CLOTH_PIECE_WORDS).to_u32() - before
+        let group = STANDS
+        if instance >= first_mover {
+            for g in 0..groups.len() { if groups[g] <= instance { group = g.to_u32() } else { break } }
+            let mover = (instance - first_mover).to_u64()
+            let last = loose.len()
+            if last > 0 && loose[last - 1].mover == mover {
+                loose[last - 1].range.pieces += more
+                loose[last - 1].range.parts += 1
+            } else { loose.push(LooseCloth { mover, showed: false, range: ClothRange { first_piece: before, pieces: more, first_part: i.to_u32(), parts: 1 } }) }
+        }
+        placed.push(group)
+    }
+    (pieces, placed, loose)
+}
+
+/// The sums of so many parts before anything is added to them: a box from 1e30 to -1e30 that has not moved, as `ordered` in the shaders writes numbers.
+priv fn no_cloth_sums(parts: u64) -> Vec<u32> {
+    let ordered: fn(f32) -> u32 = { x => if x < 0.0 { ~x.to_bits() } else { x.to_bits() | 0x8000_0000 } }
+    let words: Vec<u32> = Vec.with_capacity(parts * CLOTH_SUM_WORDS)
+    for _ in 0..parts {
+        for _ in 0..3 { words.push(ordered(1.0e30)) }
+        for _ in 0..3 { words.push(ordered(-1.0e30)) }
+        words.push(ordered(0.0))
+        words.push(0)
+    }
+    words
+}
+
+/// So many stretches of cloth are measured on their own. More are taken together with what lies between them.
+priv const CLOTH_RANGES: u64 = 8
+
+/// The cloth whose points were written since the last frame, or that went elsewhere, came into view or left it. All other cloth lies as it did.
+priv fn moved_cloth(mut loose: Vec<LooseCloth>, movers: [Mover]) -> Vec<ClothRange> {
+    let out: Vec<ClothRange> = []
+    for i in 0..loose.len() {
+        let c = loose[i]
+        let m = movers[c.mover]
+        let shows = m.shown && !m.bare
+        loose[i].showed = shows
+        if shows == c.showed && (!shows || (!m.bent && m.now == m.was)) { continue }
+        let last = out.len()
+        if last > 0 && (out[last - 1].first_part + out[last - 1].parts == c.range.first_part || last == CLOTH_RANGES) {
+            out[last - 1].pieces = c.range.first_piece + c.range.pieces - out[last - 1].first_piece
+            out[last - 1].parts = c.range.first_part + c.range.parts - out[last - 1].first_part
+        } else { out.push(c.range) }
+    }
+    out
+}
+
+/// All cloth, for when nothing is known of the last frame.
+fn World.all_cloth(w: World) -> Vec<ClothRange> {
+    if w.cloth_part_count == 0 { [] } else { [ClothRange { first_piece: 0, pieces: w.cloth_piece_count, first_part: 0, parts: w.cloth_part_count }] }
 }
 
 fn World.wear(mut w: World, dev: ichor.gpu.Device, material: u64, to: ichor.scene.Material) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
@@ -737,6 +823,7 @@ pub fn World.settle_figures(mut w: World, c: Camera, aspect: f32, height: f32) -
                 w.movers[m].was = stood
                 w.movers[m].shown = shown && l == level
                 w.movers[m].own = own == .Whole || (own == .Head && w.movers[m].crown)
+                w.movers[m].bent = shown && l == level && w.figures[i].moved
             }
             if !shown || l != level { continue }
             for (m, bone) in w.levels[l].stiff {
@@ -783,6 +870,7 @@ pub fn World.settle_wind(mut w: World, mut b: Bending, c: Camera, aspect: f32, w
             let due = w.leafy[i].stale || (!still && w.sheets_awake[w.leafy[i].parts[0].sheet.to_u64()])
             if due {
                 for p in w.leafy[i].parts { b.blown.push(p) }
+                w.bend_movers(i)
                 w.leafy[i].fitted += 1
                 if w.leafy[i].fitted >= oldest {
                     oldest = w.leafy[i].fitted + 1
@@ -821,6 +909,7 @@ pub fn World.settle_wind(mut w: World, mut b: Bending, c: Camera, aspect: f32, w
         let due = w.leafy[i].stale || (!still && (body || !(calm && w.calm)) && (w.turns + i) % rest == 0)
         if due {
             for p in w.leafy[i].parts { b.blown.push(p) }
+            w.bend_movers(i)
             b.meshes.push(w.leafy[i].mesh)
         } else if w.leafy[i].moved { for p in w.leafy[i].parts { b.held.push((p.first, p.vertices)) } }
         w.leafy[i].moved = due
@@ -830,6 +919,8 @@ pub fn World.settle_wind(mut w: World, mut b: Bending, c: Camera, aspect: f32, w
     w.calm = calm
     w.turns += 1
 }
+
+priv fn World.bend_movers(mut w: World, leafy: u64) { for (first, end) in w.leafy[leafy].movers { for m in first..end { w.movers[m].bent = true } } }
 
 /// Lamps that are not shown give their light so many meters below everything.
 priv const BURIED: math.Vec3 = math.Vec3 { x: 0.0, y: -10000.0, z: 0.0 }
@@ -896,6 +987,7 @@ pub fn World.settle(mut w: World, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, tur
         w.copies.pending = []
         w.scene_changed = true
     }
+    w.cloth_moved = moved_cloth(mut w.loose_cloth, w.movers)
     let n = w.movers.len()
     if n == 0 { return }
     // Growing the copies kept the current instances and placements, but
@@ -910,6 +1002,7 @@ pub fn World.settle(mut w: World, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, tur
         let now = if m.glows && !m.shown { math.Transform { translation: m.now.translation.add(BURIED), ..m.now } } else { m.now }
         changed.transform(mut w.mover_instances, i * INSTANCE_WORDS, now)
         w.movers[i].was = m.now
+        w.movers[i].bent = false
     }
     for g in 0..w.group_movers.len() {
         let m = w.movers[w.group_movers[g]]
@@ -1290,6 +1383,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
                             box = box.expand(more.min).expand(more.max)
                         }
                         leafy[n].users.push((box.center(), box.max.distance(box.min) * 0.5))
+                        leafy[n].movers.push((movers.len() - meshes.len(), movers.len()))
                         mover_part.push(Structure { soft, index: n.to_u32() })
                         if new { soft_parts.push(meshes) }
                     } else {
@@ -1579,8 +1673,9 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         if b.kind == .Sheet { sheet_first[b.sheet.to_u64()] = b.first }
     }
     blown.append_move(windy.motions)
-    let (cloth_words, cloth_parts_moving) = thin_parts(s, order, first_mover)
+    let (cloth_words, _) = thin_parts(s, order, first_mover)
     let cloth_part_count = (cloth_words.len() / 3).to_u32()
+    let (piece_words, placed_cloth, loose_cloth) = thin_pieces(cloth_words, groups, first_mover.to_u32())
     let w = World {
         positions
         first_swing: first_swing.to_u32()
@@ -1647,10 +1742,13 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         first_blown: windy.first_vertex
         before_blown
         positions_before: ichor.gpu.Gpu.new_buffer(dev, (s.vertex_count() - windy.first_vertex.to_u64() + before_blown.to_u64()) * 12, .Private)?
-        cloth_parts: if cloth_part_count == 0 { ichor.gpu.Gpu.new_buffer(dev, 12, .Private)? } else { upload(dev, cloth_words)? }
+        cloth_parts: if cloth_part_count == 0 { ichor.gpu.Gpu.new_buffer(dev, 4, .Private)? } else { upload(dev, placed_cloth)? }
+        cloth_pieces: if cloth_part_count == 0 { ichor.gpu.Gpu.new_buffer(dev, CLOTH_PIECE_WORDS * 4, .Private)? } else { upload(dev, piece_words)? }
+        cloth_sums: if cloth_part_count == 0 { ichor.gpu.Gpu.new_buffer(dev, CLOTH_SUM_WORDS * 4, .Private)? } else { upload(dev, no_cloth_sums(cloth_part_count.to_u64()))? }
         cloth_boxes: ichor.gpu.Gpu.new_buffer(dev, std.num.max(cloth_part_count.to_u64(), 1) * 2 * CLOTH_BOX_BYTES, .Private)?
         cloth_part_count
-        cloth_parts_moving
+        cloth_piece_count: (piece_words.len() / CLOTH_PIECE_WORDS).to_u32()
+        loose_cloth
         first_loose_light
         swingers
         leafy
@@ -1940,4 +2038,70 @@ test "thin cloth is split into parts, those that can move first" {
         covered[words[i * 3].to_u64()] += words[i * 3 + 2]
     }
     assert covered == [1000000u32, 0, 10000]
+}
+
+test "one thread measures as many triangles of a large cloth as of a small one" {
+    let s = ichor.scene.Scene.new()
+    let silk = s.add_material("silk", ichor.scene.Material { flags: ichor.scene.MATERIAL_CLOTH, fabric: ichor.scene.fabric_number("silk") })
+    for _ in 0..3 {
+        let mesh = s.add_box(math.Vec3.ONE, silk)
+        let object = s.add_object("cloth", false)
+        s.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
+    }
+    // The first one stands still, and both others move, each with a placement of its own.
+    for (mesh, triangles) in [(0u64, 50u32), (1, 100000 * CLOTH_PARTS_OF_MESH), (2, 130)] { s.meshes[mesh].triangles = triangles }
+    let (parts, _) = thin_parts(s, [0, 1, 2], 1)
+    let (pieces, placed, loose) = thin_pieces(parts, [0, 1, 2], 1)
+    assert placed.len() == parts.len() / 3
+    let n = pieces.len() / CLOTH_PIECE_WORDS
+    let next: u32 = 0
+    for part in 0..placed.len() {
+        let (instance, first, count) = (parts[part * 3], parts[part * 3 + 1], parts[part * 3 + 2])
+        if instance == 1 { assert count == 100000 }
+        assert placed[part] == if instance == 0 { STANDS } else { instance }
+        let (at, threads) = (first, 0u32)
+        while next.to_u64() < n && pieces[next.to_u64() * CLOTH_PIECE_WORDS + 3] == part.to_u32() {
+            let p = next.to_u64() * CLOTH_PIECE_WORDS
+            assert pieces[p] == instance && pieces[p + 1] == at && pieces[p + 2] > 0 && pieces[p + 2] <= CLOTH_PIECE
+            at += pieces[p + 2]
+            threads += 1
+            next += 1
+        }
+        assert at == first + count && threads == (count + CLOTH_PIECE - 1) / CLOTH_PIECE
+    }
+    assert next.to_u64() == n
+    // The ranges of what moves follow each other, and the cloth that stands still comes after them.
+    assert loose.len() == 2 && loose[0].mover == 0 && loose[1].mover == 1
+    assert loose[0].range.parts == CLOTH_PARTS_OF_MESH && loose[0].range.pieces == 1563 * CLOTH_PARTS_OF_MESH
+    assert loose[1].range == ClothRange { first_piece: loose[0].range.pieces, pieces: 3, first_part: CLOTH_PARTS_OF_MESH, parts: 2 }
+}
+
+test "only cloth that was written, moved, shown or hidden is measured" {
+    let rests = Mover { now: math.Transform.IDENTITY, was: math.Transform.IDENTITY, mask: 1, shown: true }
+    let movers: Vec<Mover> = std.Vec.filled(24, rests)
+    let loose: Vec<LooseCloth> = [LooseCloth { mover: i, showed: true, range: ClothRange { first_piece: i.to_u32() * 3, pieces: 3, first_part: i.to_u32() * 2, parts: 2 } } for i in 0..24]
+    let of: fn(u32, u32) -> ClothRange = { first, count => ClothRange { first_piece: first * 3, pieces: count * 3, first_part: first * 2, parts: count * 2 } }
+    assert moved_cloth(mut loose, movers).len() == 0
+    movers[2].bent = true
+    movers[3].now = math.Transform.from_translation(math.Vec3.ONE)
+    movers[7].shown = false
+    assert moved_cloth(mut loose, movers) == [of(2, 2), of(7, 1)]
+    // What is hidden stays so, wherever it goes.
+    movers = std.Vec.filled(24, rests)
+    movers[7].shown = false
+    movers[7].bent = true
+    assert moved_cloth(mut loose, movers).len() == 0
+    movers[7].shown = true
+    assert moved_cloth(mut loose, movers) == [of(7, 1)]
+    // Many that lie apart are taken together with those between them.
+    for i in 0..12 { movers[i * 2].bent = true }
+    let some = moved_cloth(mut loose, movers)
+    assert some.len() == CLOTH_RANGES && some[some.len() - 1].first_part + some[some.len() - 1].parts == 23 * 2
+}
+
+test "a sum of cloth begins with an empty box" {
+    let words = no_cloth_sums(2)
+    assert words.len() == 2 * CLOTH_SUM_WORDS && words[0] == words[8]
+    // Larger numbers have larger words, also below zero.
+    assert words[0] > words[6] && words[6] > words[3] && words[6] == 0x8000_0000
 }

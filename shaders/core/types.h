@@ -173,10 +173,14 @@ struct LampChanges {
     uint cloth_moves;
 };
 
-// Some triangles of thin cloth that lie together, and the box around them. `moved` is how many meters their corners went at most since the last frame. In
-// `cloth_moving` the box also holds where they were then.
-struct ClothPart { uint instance, first, count; };
-struct ClothBox { packed_float3 low; float moved; packed_float3 high; uint pad; };
+// Some triangles of thin cloth that lie together. `placed` is where `placements` has them, or NO_HIT for what stands still.
+struct ClothPart { uint placed; };
+// Parts are made of pieces, which are small enough for one thread each.
+struct ClothPiece { uint instance, first, count, part; };
+// The box around the corners that the pieces of a part have met so far, and how far those went at most, all as `ordered` writes numbers.
+struct ClothSum { uint low_x, low_y, low_z, high_x, high_y, high_z, moved, pad; };
+// The box around a part, and how many meters its corners went at most since the last frame. In `cloth_moving` the box also holds where they were then.
+struct ClothBox { packed_float3 low; float moved; packed_float3 high; uint shows; };
 
 // See camera_omits in render/world.blood. Pipelines shared between
 // scenes use zero so they can handle all materials.
