@@ -1140,9 +1140,15 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
     let fresh = upscaler_picture(dev, set)?
     let bloom: Vec<ichor.gpu.Texture> = []
     let bloom_handles: Vec<u32> = []
+    // The small levels stay in the group, except for its output
+    // and level 6 for tone mapping. One texel holds the rounding probe.
+    let tail = set.bloom_tail()
+    let probe = if tail < BLOOM_LEVELS { target(dev, 1, 1, .RGBA16F)? } else { ichor.gpu.Texture {} }
     for i in 0..BLOOM_LEVELS {
         let (w, h) = set.bloom_size(i)
-        let t = if i == 0 && !set.own_denoiser { fresh } else { storage(dev, w, h, .RGBA16F)? }
+        let t = if i == 0 && !set.own_denoiser { fresh }
+            else if i > tail && i != 6 { probe }
+            else { target(dev, w, h, .RGBA16F)? }
         bloom_handles.push(t.handle.to_u32())
         bloom_handles.push((t.handle >> 32).to_u32())
         bloom.push(t)
@@ -3328,6 +3334,11 @@ test "after upscaling the lens and bloom can share the output and sparks can use
             assert set.bloom_size(0) == (80u32, 48u32)
             assert set.bloom_size(BLOOM_LEVELS - 1) == (1u32, 1u32)
         }
+        let set = Settings { width: 800, height: 500 }
+        let s = new_store(dev, set, "shaders", 800, 500)?
+        assert set.bloom_tail() == 4
+        assert s.bloom[5].width == 1 && s.bloom[7].width == 1 && s.bloom[8].width == 1
+        assert s.bloom[4].width == 25 && s.bloom[6].width == 6
     }
 }
 
