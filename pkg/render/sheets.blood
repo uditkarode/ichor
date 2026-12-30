@@ -264,16 +264,24 @@ priv fn wrap_words(mut out: Vec<u32>, s: ichor.cloth.Sheet, order: [u32], w: ich
     out.push(halves(v.y * k, -u.y * k))
 }
 
+/// Loads other cloth that has nothing to do with this and is not drawn, with the same shaders and pace.
+pub fn Sheets.load_more(s: Sheets, dev: ichor.gpu.Device, cloth: ichor.cloth.Cloth, rounds: u32) -> Sheets needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    laid_out(dev, s.kernels.clone(), cloth, SheetOut {}, rounds, s.pace)?
+}
+
 /// Loads cloth. `rounds` is how often `step` is called at most between two commits.
 pub fn Sheets.load(dev: ichor.gpu.Device, shaders: str, cloth: ichor.cloth.Cloth, out: SheetOut, rounds: u32, pace: SheetPace) -> Sheets needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
-    for s in cloth.sheets { if s.fault(cloth.fabrics.len()) is .Some(what) { fail ichor.gpu.GpuError { what } } }
-    if cloth.sheets.len() == 0 { fail ichor.gpu.GpuError { what: "there is no sheet to load" } }
     let source = sheet_source(shaders, ichor.gpu.Gpu.language())?
     let library = ichor.gpu.Gpu.compile(dev, source)?
     let made = ichor.gpu.Gpu.new_pipelines(dev, library, SHEET_KERNELS)?
     let kernels: Map<str, ichor.gpu.Pipeline> = Map.new()
     for i in 0..SHEET_KERNELS.len() { kernels.insert(SHEET_KERNELS[i].clone(), made[i]) }
+    laid_out(dev, move kernels, cloth, out, rounds, pace)?
+}
 
+priv fn laid_out(dev: ichor.gpu.Device, move kernels: Map<str, ichor.gpu.Pipeline>, cloth: ichor.cloth.Cloth, out: SheetOut, rounds: u32, pace: SheetPace) -> Sheets needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    for s in cloth.sheets { if s.fault(cloth.fabrics.len()) is .Some(what) { fail ichor.gpu.GpuError { what } } }
+    if cloth.sheets.len() == 0 { fail ichor.gpu.GpuError { what: "there is no sheet to load" } }
     let l = cloth.layout(pace.step, pace.step * pace.turn.to_f32())
     let (n, all_) = (l.cloth_points.to_u64(), l.all_points.to_u64())
     let buckets: u32 = 1024
@@ -353,6 +361,7 @@ pub fn Sheets.load(dev: ichor.gpu.Device, shaders: str, cloth: ichor.cloth.Cloth
     for i in 0..n { push_vec(mut starts, l.places[i]) }
     ichor.gpu.Gpu.write(buffers.lookup("starts") ?? ichor.gpu.Buffer {}, 0, starts)
 
+    let fresh = [(x.first, x.count) for x in sheets]
     Sheets {
         kernels: move kernels, buffers: move buffers
         solid_points: ichor.gpu.Gpu.new_buffer(dev, std.num.max(all_ - n, 1) * 24, .Zeroed)?
@@ -361,7 +370,7 @@ pub fn Sheets.load(dev: ichor.gpu.Device, shaders: str, cloth: ichor.cloth.Cloth
         pace, quick_bends: l.quick_bends, softest: l.softest, limpest: l.limpest, cloth_points: l.cloth_points, all_points: l.all_points, widest: l.widest, wide: l.widest, thickest: l.thickest, buckets
         slots: [Slot {} for _ in 0..slots], slot_words, told_words: sum_words
         pushes: std.Vec.filled(cloth.solids.len(), (math.Vec3.ZERO, math.Vec3.ZERO))
-        fresh: [(0, l.cloth_points)]
+        fresh: move fresh
     }
 }
 

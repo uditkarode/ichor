@@ -230,6 +230,8 @@ pub struct Scene {
     /// All cloth that is simulated and what it can touch, and the instances that show its sheets.
     pub cloth: ichor.cloth.Cloth = ichor.cloth.Cloth {}
     pub drapes: Vec<Drape> = []
+    /// Where people are dressed, one for each figure that has a wardrobe.
+    pub cabins: Vec<Cabin> = []
     /// The fabrics of `cloth` by their numbers in `FABRICS`, and the boxes of rooms as cloth meets them.
     pub woven: Vec<u32> = []
     pub walls: Vec<ichor.cloth.Solid> = []

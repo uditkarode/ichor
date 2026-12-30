@@ -2173,10 +2173,34 @@ priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending, seconds: f32) needs 
     if b.lights_move { ichor.gpu.Gpu.dispatch(pass, lights, r.blocks, w.block, [r.world.first_loose_light, 0, 0, 0], r.world.light_count - r.world.first_loose_light, 1) }
     ichor.gpu.Gpu.end_pass(pass, r.dev)
     r.steps.push("bend")
+    r.world.give_bodies(w.cmd, r.dev, b.solids)
     r.drape(w, seconds)
     if b.meshes.len() == 0 { return }
     ichor.gpu.Gpu.bend_meshes(w.cmd, r.dev, b.meshes, b.fresh, r.store.panes, r.steps.len())
     r.steps.push("bend_meshes")
+}
+
+/// Dresses people out of sight, and hands over the clothes of whoever is dressed. The cloth of the world moves by `seconds` afterwards.
+priv fn Renderer.fit(mut r: Renderer, w: Work, b: Bending, seconds: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let .Some(solids) = r.kernels.made.get_view("bend_solids") else { return }
+    for h in b.hidden {
+        let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "bend", ichor.gpu.TIMER_SLOTS)
+        ichor.gpu.Gpu.dispatch(pass, solids, r.blocks, w.block, [h.first, 0, h.pose, h.before], h.points, 1)
+        ichor.gpu.Gpu.end_pass(pass, r.dev)
+        r.world.cabins[h.cabin].fitting.step(w.cmd, r.dev, r.world.bodies.points, h.first.to_u64() * SOLID_POINT_BYTES, h.points.to_u64() * SOLID_POINT_BYTES)
+    }
+    r.world.hand_out(w.cmd, r.dev, b.gives, seconds)?
+}
+
+/// Dresses everyone who waits for clothes, without a picture.
+pub fn Renderer.dress_all(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    while r.world.is_dressing() {
+        let b = r.world.hidden_frame()
+        let w = r.start(0.0, false)?
+        r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)
+        r.fit(w, b, 0.0)?
+        let _ = r.finish(w)?
+    }
 }
 
 /// Moves the cloth. Bodies are where this frame has them by now.
@@ -2220,6 +2244,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     let fresh = r.clouds_are_old()
     r.aim_clouds(seconds, fresh)
     if r.between > 0 && r.prepare_between(r.between) is .Some(_) { r.between = 0 }
+    let cloth_seconds = r.world.settle_clothes(mut bending, seconds, ROUNDS)
     r.world.settle_wind(mut bending, r.camera, aspect, street_wind(r.look), street_way(r.blown), r.time.to_f32(), seconds == 0.0)
     r.world.settle_land(r.camera.eye, seconds)
     r.world.make_room(r.dev)?
@@ -2227,7 +2252,8 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     let w = r.start(seconds, true)?
     r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)
     r.place_copies(w)
-    if bending.vertices.len() + bending.solids.len() + bending.rested.len() + bending.blown.len() + bending.held.len() + bending.meshes.len() > 0 || bending.lights_move { r.bend(w, bending, seconds) } else { r.drape(w, seconds) }
+    r.fit(w, bending, cloth_seconds)?
+    if bending.vertices.len() + bending.solids.len() + bending.rested.len() + bending.blown.len() + bending.held.len() + bending.meshes.len() > 0 || bending.lights_move { r.bend(w, bending, cloth_seconds) } else { r.drape(w, cloth_seconds) }
     // The bounds can change without any transform changing when meshes bend.
     if r.world.scene_changed || bending.meshes.len() > 0 || r.world.copies.move_now || !r.world.copies.same {
         let fit = r.world.stayed && r.world.copies.same && r.world.scene_fits + 1 < SCENE_LASTS
@@ -2942,6 +2968,12 @@ pub fn Renderer.all_sources(r: Renderer, language: str) -> Vec<str> needs { std.
 pub fn Renderer.wear(mut r: Renderer, material: u64, to: ichor.scene.Material) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     r.land(0)?
     r.world.wear(r.dev, material, to)?
+}
+
+/// Shows another picture in place of a texture of the scene, by its number there.
+pub fn Renderer.change_picture(mut r: Renderer, number: u32, to: ichor.scene.TextureFile) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, ichor.scene.BadFile } {
+    r.land(0)?
+    r.world.change_picture(r.dev, number, to, r.settings.texture_limit)?
 }
 
 /// Changes materials by their numbers in `Names.materials`. All others get back what they came with.
