@@ -166,21 +166,21 @@ float3 fine_slope(FRAME, uint instance, uint3 v, float2 bary, float3 e1, float3 
 #define WARP_COTTON float3(1.0f, 0.98f, 0.96f)
 #define WEFT_COTTON float3(1.0f, 0.99f, 0.97f)
 // The most of the light of a dark cloth that comes from its weft, new and washed, and the light that new denim gives back in all.
-#define WEFT_MOST float2(0.6f, 0.33f)
+#define WEFT_MOST float2(0.6f, 0.32f)
 #define NEW_DENIM 0.034f
 // Washing takes indigo from the warp to the weft: how far the weft goes from white to the hue of the cloth, how much of its light it keeps, and by how much wear it is there.
-#define WEFT_STAINED 0.6f
+#define WEFT_STAINED 0.25f
 #define WEFT_WASHED 0.7f
 #define WASHED 0.2f
 // How far the amount of dye spreads in a warp, as the deviation of its logarithm: between what stands out and what lies deep, and from thread to thread.
 // First on new denim, then what wear adds until nothing is left. A little wear already takes the dye off what stands out, down to the last number.
-#define DYE_DEEP float3(0.15f, 2.0f, 0.52f)
-#define DYE_UNEVEN float2(0.04f, 0.5f)
+#define DYE_DEEP float3(0.15f, 2.0f, 0.7f)
+#define DYE_UNEVEN float2(0.04f, 0.33f)
 // How many meters a pixel covers across the warp and along it when a third of the relief is left. Warps are narrow, and go over three threads at a time. The last one is for the
 // shorter of both: pictures are kept in halved sizes, and what is read between two of them is softer than the pixel.
-#define DYE_SEEN float3(0.00125f, 0.0021f, 0.0012f)
+#define DYE_SEEN float3(0.00114f, 0.00207f, 0.0006f)
 // What stands out has less dye and also gets more light. A pixel that evens out both would be too dark by so much of the relief.
-#define DYE_EVENED 0.2f
+#define DYE_EVENED 0.4f
 // How uneven a few warps side by side are spun, as a share of their light.
 #define SLUBS 0.05f
 
@@ -203,10 +203,14 @@ float3 indigo(float3 color, float worn, float height, Threads t, float2 at, floa
     return WARP_COTTON * exp(-dye * exp(much));
 }
 
+// Threads light each other. Where only the share `shade` of light arrives, what the threads around give back fills up the rest, and more so the lighter their color is. So white cloth
+// hardly has shade, and the gaps of a yellow one are a deeper yellow.
+float3 between_threads(float shade, float3 color) { return pow(float3(max(shade, 0.02f)), 1.0f - saturate(color)); }
+
 // Where more fibers came together yarn is thicker, and its cloth lighter. In knitted cloth it runs across, so such places are 8 millimeters wide and 3 high, with others of 2 millimeters
-// among them. White cloth is as uneven, but its threads light each other's shade.
-float spun_uneven(Threads t, float3 color, float2 at, float wide) {
-    float much = t.uneven * (1.0f - saturate(luminance(color))) * shown(0.006f, wide);
+// among them.
+float spun_uneven(Threads t, float2 at, float wide) {
+    float much = t.uneven * shown(0.006f, wide);
     if (much <= 0.0f) return 1.0f;
     float small = noise4(float3(at * 500.0f, 5.0f)).x - 0.5f, more = noise4(float3(at.x * 125.0f, at.y * 330.0f, 9.0f)).x - 0.5f;
     return 1.0f + much * (small * shown(0.003f, wide) + 0.9f * more) / 0.215f;
@@ -254,7 +258,8 @@ void weave(FRAME, INOUT(Surface) s, uint instance, uint3 v, float2 bary, float3 
         s.n = normalize(s.n + b.across * lean.x + b.warp * lean.y);
     }
     s.warp_share = b.turned ? 1.0f - look.g : look.g;
-    if (b.said) look.r *= spun_uneven(t, s.diffuse, b.at, wide);
+    if (b.said) look.r *= spun_uneven(t, b.at, wide);
+    float3 color = s.diffuse;
     if (t.weft > 0.0f) {
         // The color is that of the face. In a dark cloth nearly all light can come from the weft, and in a light one the weft is no darker than the rest.
         float worn = saturate(1.0f - log(max(luminance(s.diffuse), 1e-4f)) / log(NEW_DENIM)), washed = saturate(worn / WASHED);
@@ -272,7 +277,7 @@ void weave(FRAME, INOUT(Surface) s, uint instance, uint3 v, float2 bary, float3 
         s.diffuse = mix(cotton * weft, warp, s.warp_share);
     }
     // Slopes turn away from light by as much from far away, where they are only a number.
-    s.diffuse = min(s.diffuse * (look.r * 2.0f * mix(1.0f, t.facing, min(rest / t.mean, 1.0f)) / t.facing), float3(0.95f));
+    s.diffuse = min(s.diffuse * between_threads(look.r * 2.0f, color) * (mix(1.0f, t.facing, min(rest / t.mean, 1.0f)) / t.facing), float3(0.95f));
 }
 
 // Hanika 2021, "Hacking the Shadow Terminator": how far the smooth surface that the normals of a triangle's corners describe

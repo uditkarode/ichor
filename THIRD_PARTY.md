@@ -129,18 +129,13 @@ The models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) come 
 
 ## Fabrics
 
-`tools/fabrics.py` makes the threads, stitches and pile that clothes have up close out of scans of real cloth, which are CC0. It cuts a square out of each that repeats, takes its color away, and makes its relief deeper. Nylon is its own work, and the folds of ribs are too.
+`tools/fabrics.py` makes the threads and pile that these fabrics have up close out of scans of real cloth, which are CC0. It cuts a square out of each that repeats, takes its color away, and makes its relief deeper. It draws denim, jersey, knits, ribs, nylon, silk and wool itself.
 
 | Fabric | From |
 |---|---|
 | cotton | [Stretch Poplin](https://polyhaven.com/a/stretch_poplin) by colormass and Rico Cilliers |
 | twill | [Terlenka](https://polyhaven.com/a/terlenka) by colormass and Rico Cilliers |
-| denim | [Denim Fabric 05](https://polyhaven.com/a/denim_fabric_05) by colormass and Rico Cilliers |
-| jersey | [Cotton Jersey](https://polyhaven.com/a/cotton_jersey) by colormass and Rico Cilliers |
-| rib | [Jogging Melange](https://polyhaven.com/a/jogging_melange) by colormass and Rico Cilliers |
-| knit | [Knitted Fleece](https://polyhaven.com/a/knitted_fleece) by colormass and Rico Cilliers |
 | fleece | [Polar Fleece](https://polyhaven.com/a/polar_fleece) by colormass and Rico Cilliers |
-| wool | [Caban](https://polyhaven.com/a/caban) by colormass and Rico Cilliers |
 | corduroy | [Ribbed Corduroy](https://polyhaven.com/a/ribbed_corduroy) by colormass and Rico Cilliers |
 | satin | [Crepe Satin](https://polyhaven.com/a/crepe_satin) by colormass and Rico Cilliers |
 | linen | [Rough Linen](https://polyhaven.com/a/rough_linen) by colormass and Rico Cilliers |
