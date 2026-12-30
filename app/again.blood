@@ -215,7 +215,7 @@ fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { icho
             // Someone whom a rule spawns has their name only then.
             if ends[step] <= at[0] - LEAD.to_f64() * TEST_TICK.to_f64() || s.eyes_on is .None { s.eyes_on = try { s.beside(w)? } catch { _ => .None } }
             if last - step <= LEAD { s.advance(a.steps[step])? } else { s.live(a.steps[step])? }
-            if s.eyes_on is .Some(_) && ends[step] > at[0] { measure.look(s.people, ends[step]) }
+            if s.eyes_on is .Some(_) && ends[step] > at[0] { measure.look(s.people, ends[step])? }
             step += 1
         }
         if s.eyes_on is .None { s.eyes_on = s.beside(w)? }

@@ -177,7 +177,7 @@ fn Session.strip(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor
     for k in 0..count {
         if k > 0 { for _ in 0..every {
             s.advance(1.0 / 60.0)?
-            if s.eyes_on is .Some(_) { measure.look(s.people, s.time - began) }
+            if s.eyes_on is .Some(_) { measure.look(s.people, s.time - began)? }
         } }
         p.add(width, height, s.r.picture()?, k + 1, s.time - began)?
     }
