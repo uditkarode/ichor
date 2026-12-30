@@ -251,6 +251,7 @@ fn Stage.answer_cloth(mut st: Stage, m: ichor.motion.Motion, what: str, text: st
             if (try decode<Clutch>(text, "grips")).ok() is .Some(x) { st.cloth_grips = x.grips }
             .Some([])
         }
+        "slips" => .Some([id.to_f64() for id in std.mem.replace(mut st.cloth_slips, [])])
         "cloths" => {
             let out: Vec<f64> = []
             for c in st.cloths {
@@ -280,6 +281,7 @@ fn Stage.lay(mut st: Stage, thing: u64, at: math.Vec3, turn: math.Quat) { if st.
 /// All cloth is as the place put it, and nothing holds it.
 fn Stage.lay_all(mut st: Stage) {
     st.cloth_grips = []
+    st.cloth_slips = []
     for c in mut st.cloths {
         let (at, turn) = c.home
         c.fabric = c.weave.fabric.clone()

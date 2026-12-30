@@ -548,7 +548,7 @@ declare module "ichor" {
     grip(name: string, how: Grip): void
     /** For a cloth: lets a grip go, or all of them. */
     release(name?: string): void
-    /** For a cloth: the names of its grips. */
+    /** For a cloth: the names of its grips. One that the cloth was pulled out of is gone from them. */
     readonly grips: readonly string[]
     /** Whether it lies still, for a cloth and for loose things. Where a cloth is, `at` tells: its middle as it lies now. */
     readonly rests: boolean
@@ -1080,6 +1080,11 @@ declare module "ichor" {
     readonly wind?: number
     /** Steps of the camera beside what it finds by itself: 1 is twice as bright, -1 half as bright. It changes the picture, and not what characters see. */
     readonly exposure?: number
+    /**
+     * A fixed factor from the light to the picture, in place of the one that the camera finds by itself, for a place that shall get darker when its
+     * lamp is covered. `ichor do state` tells the one that the camera has now as `exposed`. 0 lets it find its own again.
+     */
+    readonly exposed?: number
     /**
      * How far the camera gets used to the dark, from 0 to 1, and 0.5 by default. With 1 a room with one candle looks nearly as light as one
      * with its lamps on. With 0 it is as dark as it is, so that a flashlight, a lamp and the dark itself matter in the game. Characters see
