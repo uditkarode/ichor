@@ -654,6 +654,12 @@ priv fn Store.color_at(s: Store, now: u64) -> ichor.gpu.Texture {
     if s.color.raw == 0 { s.glare[1 - now] } else { s.color }
 }
 
+/// By steady_picture all rays and filters have finished with the pane
+/// buffer. At the coarsest trace it may not hold a word per output pixel.
+priv fn Store.spark_space(s: Store, set: Settings) -> ichor.gpu.Buffer {
+    if !set.own_denoiser && s.panes.size >= set.width.to_u64() * set.height.to_u64() * 4 { s.panes } else { s.sparks_on }
+}
+
 priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: World, s: Store, m: Moment) {
     let aspect = set.width.to_f32() / set.height.to_f32()
     let (forward, right, up) = axes(m.camera, aspect)
@@ -891,7 +897,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.volume_out("rain_light_out", s.rain_light[now])
     b.volume("rain_light_before", s.rain_light[1 - now])
     b.buffer("uint", "rain_sum", s.rain_sum)
-    b.buffer("uint", "sparks_on", s.sparks_on)
+    b.buffer("uint", "sparks_on", s.spark_space(set))
     b.buffer_from("Spark", "sparks", w.glowing.spark_words, m.frame.to_u64() % RING * MOST_SPARKS * SPARK_WORDS * 4)
     b.buffer_from("Plume", "plumes", w.glowing.plume_words, m.frame.to_u64() % RING * MOST_PLUMES * PLUME_WORDS * 4)
     b.buffer("PlumeLight", "plume_light", w.glowing.plume_light)
@@ -1573,7 +1579,7 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } f
     let fog = r.look.fog != 0.0 && r.store.fog_sums.size <= 4
     let overlay = (r.look.fog != 0.0 || r.world.plume_count() > 0) && (r.store.overlay.width != r.store.depth.width || r.store.overlay.height != r.store.depth.height)
     let rain = r.look.rain > 0.0 && (r.store.rain_sum.size < bytes || r.store.roofs.width == 1)
-    let sparks = r.world.spark_count() > 0 && r.store.sparks_on.size < bytes
+    let sparks = r.world.spark_count() > 0 && r.store.spark_space(r.settings).size < bytes
     let sum = sums && r.store.accumulated.width != r.settings.width
     let lens = r.look.has_lens() && r.store.radii[0].width == 1
     let apart = r.needs_apart()
@@ -2065,7 +2071,9 @@ priv fn Renderer.finish_picture(mut r: Renderer, w: Work, glare: bool) needs { i
     if r.look.has_lens() { r.open_lens(w) }
     let sparks = r.world.spark_count()
     if sparks > 0 {
-        if !r.sparked { r.step(w, "clear_sparks", r.settings.width, r.settings.height) }
+        // Only regular frames with an upscaler ran steady_picture.
+        let clear = if r.settings.own_denoiser { !r.sparked } else { !glare || r.settings.learned }
+        if clear { r.step(w, "clear_sparks", r.settings.width, r.settings.height) }
         r.step(w, "draw_sparks", sparks, 1)
     }
     r.sparked = sparks > 0
@@ -3153,7 +3161,7 @@ test "only MetalFX frame generation adds a display and keeps the latest picture"
     }
 }
 
-test "the lens and bloom fit in the upscaler output even when they round differently" {
+test "after upscaling the lens and bloom can share the output and sparks can use the pane buffer" {
     provide { ichor.gpu.NoCard, std.sys.Host } {
         let dev = ichor.gpu.Gpu.open(Set.new(), "")?
         defer ichor.gpu.Gpu.close(dev)
@@ -3162,6 +3170,12 @@ test "the lens and bloom fit in the upscaler output even when they round differe
             let s = new_store(dev, set, "shaders", 108, 64)?
             assert s.fresh.width == 161 && s.fresh.height == 97
             assert s.bloom[0] == s.fresh
+            let bytes = set.width.to_u64() * set.height.to_u64() * 4
+            s.panes = ichor.gpu.Buffer { raw: 2, size: bytes }
+            assert s.spark_space(set) == s.panes
+            assert s.spark_space(Settings { own_denoiser: true, ..set }) == s.sparks_on
+            s.panes.size -= 4
+            assert s.spark_space(set) == s.sparks_on
             assert s.bloom[0].width >= (set.width + 1) / 2 && s.bloom[0].height >= (set.height + 1) / 2
             assert set.bloom_size(0) == (80u32, 48u32)
             assert set.bloom_size(BLOOM_LEVELS - 1) == (1u32, 1u32)
