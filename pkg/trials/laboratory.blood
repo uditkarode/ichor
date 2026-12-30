@@ -80,9 +80,9 @@ pub fn drape(points: [math.Vec3], triangles: [[u32; 3]], radius: f32, stand: f32
 pub fn strip(long: f32, wide: f32, spacing: f32, turn: f32, height: f32) -> ichor.cloth.Sheet {
     let cells = std.num.max((long / spacing).round().to_u64(), 3)
     let row = long / (cells.to_f32() + 0.5)
-    // The length of a grid runs along -z.
+    // The length of a grid runs along -z, and its rows are closer than its points, by the height of a triangle with equal sides.
     let all_ = row * (cells.to_f32() + 1.0)
-    let s = ichor.cloth.grid(wide, all_, row, 0)
+    let s = ichor.cloth.grid(wide, all_, row / 0.8660254, 0)
     for i in 0..s.triangles.len() { for k in 0..3 {
         let b = s.triangles[i].bolt[k]
         s.triangles[i].bolt[k] = math.Vec2.new(b.x * turn.cos() + b.y * turn.sin(), b.y * turn.cos() - b.x * turn.sin())
@@ -117,34 +117,38 @@ fn cusick(f: ichor.cloth.Fabric) -> f32 {
 /// The bending length of Peirce 1930 in meters: half of a strip that hangs 41.5 degrees below the edge that it sticks out from.
 fn hang_length(weight: f32, bend: f32) -> f32 { std.f32.pow(bend / (weight * 9.81), 1.0 / 3.0) }
 
-/// Strips of the fabrics of the table hang over an edge as far as their stiffness says.
+/// Strips of the fabrics of the table hang over an edge as far as their stiffness says, whether they have few points or many.
 fn Checks.bends(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     for i in 1..ichor.scene.FABRICS.len() {
         let .Some(m) = ichor.scene.measured(i.to_u32()) else { continue }
         let f = m.cloth()
         for (way, turn, bend) in [("warp", 0.0f32, f.bend_warp), ("bias", 0.25 * std.f32.PI, f.bend_bias), ("weft", 0.5 * std.f32.PI, f.bend_weft)] {
             let long = 2.0 * hang_length(f.weight, bend)
-            let s = strip(long, 0.025, long / 12.0, turn, 1.0)
-            let r = Room.new(c.dev, ichor.cloth.Cloth { sheets: [s.clone()], fabrics: [f] }, c.shaders, ichor.render.SheetPace {})?
-            r.run(3.0)?
-            c.within("bends: degrees below the edge of a strip of ${ichor.scene.FABRICS[i]} along its $way, which hangs at 41.5", droop(r.points(0), s, long, 1.0), 39.5, 43.5)?
-            r.close()
+            for cells in [6.0f32, 12.0] {
+                let s = strip(long, 0.025, long / cells, turn, 1.0)
+                let r = Room.new(c.dev, ichor.cloth.Cloth { sheets: [s.clone()], fabrics: [f] }, c.shaders, ichor.render.SheetPace {})?
+                r.run(3.0)?
+                c.within("bends: degrees below the edge of a strip of ${ichor.scene.FABRICS[i]} along its $way with $cells rows and ${r.sheets.limpest} of its stiffness, which hangs at 41.5", droop(r.points(0), s, long, 1.0), 39.5, 43.5)?
+                r.close()
+            }
         }
     }
 }
 
-/// Round pieces of the woven fabrics of the table drape as woven cloth of their stiffness does.
+/// Round pieces of the woven fabrics of the table drape as woven cloth of their stiffness does, whether they have few points or many.
 fn Checks.drapes(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     for i in 1..ichor.scene.FABRICS.len() {
         let .Some(m) = ichor.scene.measured(i.to_u32()) else { continue }
         let f = m.cloth()
-        let s = round_piece(0.15, 0.09, 0.006, 1.0)
-        let r = Room.new(c.dev, ichor.cloth.Cloth { sheets: [s.clone()], fabrics: [f] }, c.shaders, ichor.render.SheetPace {})?
-        r.run(5.0)?
-        let much = drape(r.points(0), corners(s), 0.15, 0.09) * 100.0
         let want = cusick(f) * 100.0
-        c.within("drapes: percent of a round piece of ${ichor.scene.FABRICS[i]}, where Cusick's formula says $want", much, want - 10.0, want + 10.0)?
-        r.close()
+        for apart in [0.008f32, 0.005] {
+            let s = round_piece(0.15, 0.09, apart, 1.0)
+            let r = Room.new(c.dev, ichor.cloth.Cloth { sheets: [s.clone()], fabrics: [f] }, c.shaders, ichor.render.SheetPace {})?
+            r.run(5.0)?
+            let much = drape(r.points(0), corners(s), 0.15, 0.09) * 100.0
+            c.within("drapes: percent of a round piece of ${ichor.scene.FABRICS[i]} with points ${apart * 1000.0} mm apart, where Cusick's formula says $want", much, want - 10.0, want + 10.0)?
+            r.close()
+        }
     }
 }
 
