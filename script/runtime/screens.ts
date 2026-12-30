@@ -258,15 +258,15 @@ export class Screens {
   get mouse(): readonly [number, number] { return this.pointer ?? [this.size[0] / 2, this.size[1] / 2] }
   /** Takes what someone did while the mouse is free. Tells whether a button took the click. */
   handle(w: World, h: Handling): boolean {
-    if (!this.laid) return false
     const [width, height] = this.size
     const at = (this.pointer ??= [width / 2, height / 2])
     if (h.mouse[0] || h.mouse[1]) {
       this.pointed = true
       at[0] = clamp(at[0] + h.mouse[0], 0, width - 1)
       at[1] = clamp(at[1] + h.mouse[1], 0, height - 1)
-      this.act(w, { point: [at[0], at[1]] })
+      if (this.laid) this.act(w, { point: [at[0], at[1]] })
     }
+    if (!this.laid) return false
     if (h.wheel) this.act(w, { wheel: h.wheel, at: [at[0], at[1]] })
     const { asks } = w.s.screens
     if (asks !== null && h.raw?.length) {
@@ -356,8 +356,7 @@ export class Screens {
   /** The picture of the screens, with the mouse when it is free. */
   picture(free: boolean): number[] {
     this.changed = false
-    if (!this.laid) return []
-    const out = this.views.length ? paint(this.laid, free ? this.pointer : null) : [...this.size]
+    const out = this.laid && this.views.length ? paint(this.laid, free ? this.pointer : null) : [...this.size]
     if (!free) { this.pointer = null; this.pointed = false }
     const p = this.w?.s.pointer
     if (!free || (!p && (!this.pointer || !this.pointed))) return this.views.length ? out : []

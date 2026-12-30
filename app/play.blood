@@ -50,7 +50,10 @@ pub struct Play {
     /// Keys that went down since the last step, how far the mouse went, and how far its wheel turned.
     priv tapped: Vec<str> = []
     priv mouse: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }
-    priv wheel: f32 = 0.0
+    wheel: f32 = 0.0
+    /// Where a command put the pointer in the picture, and whether the scripts have to hear of it.
+    pointer: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }
+    priv points: bool = false
     /// Whether the mouse belongs to the screens of the game.
     pub mouse_free: bool = false
     /// The cloth of the place, and what holds it.
@@ -309,6 +312,12 @@ fn Session.ask_play(mut s: Session, function: str, text: str) -> str needs { ich
     try { s.plays[0].ask(mut s.motion, function, text)? } catch { ichor.game.Wrong { json } => fail refusal_in(json), _ => ? }
 }
 
+/// Puts the pointer at a point of the picture for the next step.
+fn Play.put_pointer(mut p: Play, at: math.Vec2) {
+    p.pointer = at
+    p.points = true
+}
+
 /// What someone does at the keys, for the rules.
 priv fn Session.input(mut s: Session, seconds: f32) -> str {
     let tapped = std.mem.replace(mut s.plays[0].tapped, [])
@@ -341,6 +350,13 @@ priv fn Session.input(mut s: Session, seconds: f32) -> str {
     j.f64(m.x.to_f64())
     j.f64(m.y.to_f64())
     j.end_array()
+    if std.mem.replace(mut s.plays[0].points, false) {
+        j.key("pointer")
+        j.begin_array()
+        j.f64(s.plays[0].pointer.x.to_f64())
+        j.f64(s.plays[0].pointer.y.to_f64())
+        j.end_array()
+    }
     j.field_bool("click", holds(tapped, "click"))
     if std.mem.replace(mut s.plays[0].released, false) { j.field_bool("release", true) }
     let raw = std.mem.replace(mut s.plays[0].raw, [])

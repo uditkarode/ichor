@@ -380,6 +380,7 @@ const calls: Record<string, (text: string) => unknown> = {
     if (free) {
       // The keys belong to a text that someone types, and to the pause screen.
       const menu = w.s.screens.menu !== null
+      if (i.pointer) screens!.pointAt(w, i.pointer, false)
       // A key that leaves a screen is for that screen alone.
       if (w.s.screens.paused) i.use = i.throw = i.jump = false
       if (screens!.types() || menu) i.keys = []
