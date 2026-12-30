@@ -144,27 +144,34 @@ fn State.pipelines_of(s: State, compiled: ichor.gpu.Shaders, entries: [str]) -> 
 /// The most that shaders can read of the frame block.
 priv const FRAME_BYTES: u64 = 16384
 
-/// Most steps change either the dimensions or a few leading arguments.
-/// Keep each update to a single range, in bytes as in slang/platform.h.
+/// Send at most one range, from the first changed word through
+/// the last. The offsets follow Constants in slang/platform.h.
 priv fn changed_range(x: PushData, was: PushData) -> (u64, u64) {
-    let shape = x.width != was.width || x.height != was.height
-    if x.c != was.c || x.d != was.d { return (0, if shape { 24 } else { 16 }) }
-    if x.b != was.b { return (0, if shape { 24 } else { 8 }) }
-    if x.a != was.a { return (0, if shape { 24 } else { 4 }) }
-    if shape { (16, 8) } else { (0, 0) }
+    let first = if x.a != was.a { 0u64 } else if x.b != was.b { 4 } else if x.c != was.c { 8 }
+        else if x.d != was.d { 12 } else if x.width != was.width { 16 }
+        else if x.height != was.height { 20 } else { return (0, 0) }
+    let end = if x.height != was.height { 24u64 } else if x.width != was.width { 20 }
+        else if x.d != was.d { 16 } else if x.c != was.c { 12 } else if x.b != was.b { 8 } else { 4 }
+    (first, end - first)
 }
 
-test "a push changes all the words that differ, even across indirect dispatches" {
-    let was = PushData { a: 2, b: 3, c: 4, d: 5, width: 80, height: 60 }
+test "a push covers the smallest single range for every combination of changed words" {
     assert std.mem.size_of<PushData>() == 24
-    assert changed_range(was, was) == (0u64, 0u64)
-    assert changed_range(PushData { a: 1, ..was }, was) == (0u64, 4u64)
-    assert changed_range(PushData { b: 4, ..was }, was) == (0u64, 8u64)
-    assert changed_range(PushData { c: 0, d: 0, ..was }, was) == (0u64, 16u64)
-    let indirect = PushData { width: 0xffff_ffff, height: 0xffff_ffff, ..was }
-    assert changed_range(indirect, was) == (16u64, 8u64)
-    assert changed_range(was, indirect) == (16u64, 8u64)
-    assert changed_range(PushData { a: 3, ..indirect }, was) == (0u64, 24u64)
+    let was = PushData { a: 2, b: 3, c: 4, d: 5, width: 80, height: 60 }
+    for bits in 0..64u64 {
+        let words = [was.a, was.b, was.c, was.d, was.width, was.height]
+        let start = 0u64
+        let end = 0u64
+        for i in 0..6u64 {
+            if bits & (1 << i) == 0 { continue }
+            words[i] = 0xffff_ffff
+            if end == 0 { start = i * 4 }
+            end = (i + 1) * 4
+        }
+        let data = PushData { a: words[0], b: words[1], c: words[2], d: words[3], width: words[4], height: words[5] }
+        assert changed_range(data, was) == (start, end - start)
+        assert changed_range(was, data) == (start, end - start)
+    }
 }
 
 fn Recording.prepare_dispatch(o: Recording, at: u64, pipeline: u64, frame: ichor.gpu.Buffer, frame_at: u64, push: [u32], width: u32, height: u32, indirect: bool) needs { Call, std.Unsafe } {
