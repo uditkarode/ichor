@@ -46,6 +46,9 @@ fn Sheet.surface_at(s: Sheet, normals: [math.Vec3], spot: Spot) -> Surface {
     Surface { at, normal, weft: square_to(s.weft_of(t), normal) }
 }
 
+/// Where the smooth surface is at a spot. `normals` are those of the points.
+pub fn Sheet.smooth_at(s: Sheet, normals: [math.Vec3], spot: Spot) -> math.Vec3 { s.surface_at(normals, spot).at }
+
 priv fn square_to(v: math.Vec3, normal: math.Vec3) -> math.Vec3 { v.sub(normal.scale(v.dot(normal))).normalize_or_zero() }
 
 /// Which way the place on the bolt changes in x where a triangle is now.

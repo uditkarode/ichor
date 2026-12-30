@@ -49,11 +49,12 @@ fn dress(g: Given) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, 
 
 /// What `trials rest` does, with what `dress` kept. With `clock=SECONDS` it ends after so many seconds of real time and keeps how the clothes lie, for the next
 /// `rest` to go on from there. With `arms=DEGREES` the wearer first goes from the pose in which clothes are put on to standing, with
-/// their arms so far from straight down and their elbows bent by `elbows=DEGREES`.
+/// their arms so far from straight down and their elbows bent by `elbows=DEGREES`. With `size=METERS` the cloth that falls has its points so far apart.
 fn rest(dev: ichor.gpu.Device, g: Given) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, ichor.scene.BadFile, ichor.gpu.GpuError } {
     let who = someone(g)?
     let .Some(solid) = who.rig.solid else { return }
     let .Some(d) = ichor.clothes.cached(g.word("keep", "build/drapes"), who.rig.skeleton, solid, who.outfit)? else { fail ichor.gpu.GpuError { what: "trials dress was not run for this" } }
+    if g.num("size", 0.0) > 0.0 { d = try { d.finer(g.num("size", 0.0))? } catch { ichor.clothes.Fault { at, why, right } => fail ichor.gpu.GpuError { what: "$at: $why. $right" } } }
     let begun = std.perf.now_ns()
     let clock = g.num("clock", 0.0)
     let moves: Vec<Vec<u32>> = if g.word("arms", "") == "" { Vec.new() } else { ichor.dress.to_stand(who.rig.skeleton, d.bones, g.num("arms", 10.0), g.num("elbows", 15.0)) }

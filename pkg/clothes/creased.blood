@@ -2,8 +2,8 @@
 /// and are the same whenever it is drawn.
 namespace ichor.clothes
 
-/// One is on so many square meters, they are so long and so wide, and a crest stands up by this share of the width at most. As many go in as out. With
-/// half of them, plain cloth in a studio's light is as uneven as the chest of a T-shirt on a photo: by 0.8 % for waves from 2 to 8 cm.
+/// One is on so many square meters, they are so long and so wide, and a crest stands up by this share of the width at most. They all go out, since the
+/// cloth lies on the skin. With half of them, plain cloth in a studio's light is as uneven as the chest of a T-shirt on a photo: by 0.8 % for waves from 2 to 8 cm.
 priv const CREASE_EVERY: f32 = 0.0018
 priv const CREASE_LONG: (f32, f32) = (0.040, 0.160)
 priv const CREASE_WIDE: (f32, f32) = (0.011, 0.028)
@@ -29,7 +29,7 @@ fn Relief.add_creases(mut r: Relief, g: Garment) {
             let side = left_of(half.normalize_or_zero()).scale(wide * 2.0)
             if [half.add(side), half.sub(side), side.sub(half), half.add(side).neg()].any(|c| !is_inside(border, at.add(c))) { continue }
             let high_ = g.wash.creased * CREASE_HIGH / CREASED * one_of((0.3, 1.0), seed + 5, k)
-            r.ridges.push(Ridge { piece, at, size: math.Vec2.new(long, wide), turn, amount: if chance(seed + 6, k) < 0.5 { -high_ } else { high_ }, seed: 9000 + piece * 4096 + k.to_u32() * 3 })
+            r.ridges.push(Ridge { piece, at, size: math.Vec2.new(long, wide), turn, amount: high_, seed: 9000 + piece * 4096 + k.to_u32() * 3 })
         }
     }
 }

@@ -280,7 +280,7 @@ test "small creases are spread over the panels as strong as the file says, and n
         g.wash.creased = 0.5
         let half = Relief.new(g)
         assert all.ridges.len() == half.ridges.len()
-        let (out, area) = (0u64, 0.0f32)
+        let area: f32 = 0.0
         for i in 0..all.shapes.len() - 1 { let b = all.shapes[i].border; for k in 0..b.len() { area += cross(b[k], b[(k + 1) % b.len()]) * 0.5 } }
         // About one on 18 square centimeters, without those that a seam is in the way of.
         let every = area / all.ridges.len().to_f32()
@@ -294,9 +294,9 @@ test "small creases are spread over the panels as strong as the file says, and n
                 assert is_inside(border, c.at.sub(half_).add(beside)) && is_inside(border, c.at.add(half_).add(beside))
             }
             assert (half.ridges[k].amount * 2.0 - c.amount).abs() < 1.0e-5 && c.amount.abs() * CREASED * c.size.y < 0.0032
-            if c.amount > 0.0 { out += 1 }
+            // The cloth lies on the skin, so a crease that went in would show it.
+            assert c.amount > 0.0
         }
-        assert out * 10 > all.ridges.len() * 4 && out * 10 < all.ridges.len() * 6
     }
 }
 
@@ -321,5 +321,34 @@ test "the lower piece of a seam puckers beside the upper one, and lies flat wher
         }
         // Both parts of its head below the armhole, and one side of the seam under the arm.
         assert checked == 3
+    }
+}
+
+/// How much longer or shorter the sides of triangles are than on the bolt, on average, as a share.
+priv fn off_length(s: ichor.cloth.Sheet) -> f32 {
+    let (sum, n) = (0.0f32, 0.0f32)
+    for t in s.triangles { for k in 0..3u64 {
+        let j = (k + 1) % 3
+        sum += (s.points[t.points[k].to_u64()].distance(s.points[t.points[j].to_u64()]) / t.bolt[k].distance(t.bolt[j]) - 1.0).abs()
+        n += 1.0
+    } }
+    sum / n
+}
+
+test "clothes that were put on in large triangles lie the same in small ones" {
+    provide { std.sys.Host } {
+        let d = match try plain_body(1.75, 1.0).drape([(load_garment(TEE)?, false)], 0.024, .None) { .Ok(d) => d, .Err(f) => { std.test.fail_msg("${f.at}: ${f.why}"); return } }
+        let f = match try d.finer(0.010) { .Ok(f) => f, .Err(f) => { std.test.fail_msg("${f.at}: ${f.why}"); return } }
+        let (large, small) = (d.sheets[0].clone(), f.sheets[0].clone())
+        if small.points.len() < large.points.len() * 4 { std.test.fail_msg("${small.points.len()} points instead of ${large.points.len()}") }
+        // A point that was carried over to a wrong place would stretch all triangles around it.
+        let (before, after) = (off_length(large), off_length(small))
+        if after > before + 0.02 { std.test.fail_msg("sides are off by $after on average, and by $before before") }
+        for t in small.triangles { for k in 0..3u64 {
+            let j = (k + 1) % 3
+            let long = small.points[t.points[k].to_u64()].distance(small.points[t.points[j].to_u64()])
+            if long > t.bolt[k].distance(t.bolt[j]) * 1.6 + 0.002 { std.test.fail_msg("a side is $long m long and ${t.bolt[k].distance(t.bolt[j])} m on the bolt") }
+        } }
+        assert f.garments.len() == 1 && f.cuts[0].len() == d.cuts[0].len()
     }
 }
