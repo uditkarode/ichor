@@ -701,7 +701,7 @@ export class World {
       reload: (o, how?: { seconds?: number }) => reload(w, me(o), how?.seconds),
       shoot: (o, how?: Shot) => hitFor(w, shoot(w, me(o), how)),
       launch: (o, kind: string, speed: number, how?: object) => launch(w, me(o), kind, speed, how as Shot & Record<string, unknown>),
-      put: (o, where, how?: Put) => { w.meddle(); const p = me(o); w.comeBack(p); if (p.rides) getOut(w, p, true); w.letGoOf(p); const r = w.resting(p, where); p.at = r.at; p.heading = headingOf(r.turn); p.posture = "stands"; p.seat = p.act = null; if (how?.moves) { if (p === w.s.player) host.stand(p.at); return }; w.placed.add(p.name); if (p === w.s.player) host.stand(p.at, true) },
+      put: (o, where, how?: Put) => { w.meddle(); const p = me(o); w.comeBack(p); if (p.rides) getOut(w, p, true); w.letGoOf(p); const r = w.resting(p, where); p.at = r.at; p.heading = headingOf(r.turn); p.posture = "stands"; p.seat = p.act = null; if (how?.moves) { if (p === w.s.player) host.stand(p.at); return }; w.puts(p.name); if (p === w.s.player) host.stand(p.at, true) },
       has: (o, what: string) => me(o).items.some(n => n === what || w.thing(n)?.kind === what),
       give: (o, what) => { w.meddle(); w.take(me(o), w.thingOf(what), true) },
       drop: (o, what) => {
@@ -926,9 +926,12 @@ export class World {
   }
   /** The characters and things that were put where they are since the engine heard of them last, and did not go there. */
   placed = new Set<string>()
+  /** The same since the camera looked last, with the player. Someone who gets into a car or out of it is not among them: the camera goes along. */
+  was_put = new Set<string>()
+  puts(name: string): void { this.placed.add(name); this.was_put.add(name) }
   /** Puts a thing somewhere, with its pose beside that. One that `moves` goes there, with what is in its way. */
   place(t: ThingState, at: V3, turn: Q4, moves = false): void {
-    if (!moves) this.placed.add(t.name)
+    if (!moves) this.puts(t.name)
     t.home = { at: [...at], turn: [...turn] }
     t.gone = false
     t.flight = t.stuck = null
@@ -1043,7 +1046,7 @@ export class World {
     if (!placed && this.s.people.length && this.s.tick && !t.holder && t.shown && (this.kindOf(t).body ?? "still") === "still") takeAlong(this, t, was, riders)
   }
   /** Everyone and everything was put where they are now. */
-  private allPlaced(): void { for (const x of [...this.s.people, ...this.s.things]) this.placed.add(x.name) }
+  private allPlaced(): void { for (const x of [...this.s.people, ...this.s.things]) this.puts(x.name) }
   /**
    * Tells the engine, which has all things as the place put them, how they are in a state that goes on. They are `placed` there when that state is a
    * saved one, and not when the files of the game changed around them.
@@ -1347,6 +1350,7 @@ export class World {
     const goal = p.swims ? eyesIn(i.sneak || much > 0) : this.built(p).eyes * ((p.stance ? STANCES[p.stance.name]?.eyes : null) ?? (p.sneaks ? EYES_LOW : 1))
     p.height += (goal - p.height) * (1 - Math.exp(-10 * i.dt))
     const r = host.walk(way[0], way[2], i.jump && !p.swims ? 1 : 0, p.height, i.dt, i.sneak, p.sneaks)
+    if (r.put) this.puts(p.name)
     const went = flat(p.at, r.at)
     p.at = r.at
     p.velocity = r.speed
@@ -1593,6 +1597,7 @@ export class World {
   film(seconds: number): void {
     this.filming = filmed(this) ?? overheard(this)
     direct(this, seconds)
+    this.was_put.clear()
   }
   /** Looks whether the goal of the place is reached. A cutscene goes on to its end first. */
   judge(): void {

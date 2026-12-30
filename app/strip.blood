@@ -2,8 +2,8 @@
 namespace ichor
 
 /// A camera beside someone, that goes where they go. `way` is where it looks from, in radians clockwise from north, `high` how far above
-/// their feet it looks at, and `eye` how far above them it is at least.
-@derive(Copy) pub struct Beside { who: u64, way: f32, far: f32, high: f32, eye: f32, above: bool = false }
+/// their feet it looks at, and `eye` how far above them it is at least. `drawn` tells whether a picture showed what it sees.
+@derive(Copy) pub struct Beside { who: u64, way: f32, far: f32, high: f32, eye: f32, above: bool = false, drawn: bool = false }
 
 /// The sides that someone can be seen from, with the degrees clockwise from the way that they face.
 const SIDES: [(str, f32); 5] = [("front", 0.0), ("right", 90.0), ("back", 180.0), ("left", 270.0), ("above", 0.0)]
@@ -75,6 +75,16 @@ fn Session.with_room(s: Session, b: Beside) -> Beside {
         if s.free_way(c) > 0.8 { return c }
     } }
     b
+}
+
+/// Whether the camera is put to another place when it is `now` there: at first, when it goes around to another side, and with someone who
+/// was `placed` somewhere.
+fn Beside.jumps_to(b: Beside, now: Beside, placed: bool) -> bool { !b.drawn || now.way != b.way || placed }
+
+/// Goes back from someone's side to the camera's own place.
+fn Session.leave_side(mut s: Session) {
+    if s.eyes_on is .Some(_) { s.r.jumps = true }
+    s.eyes_on = .None
 }
 
 /// Where that camera is now. It comes nearer where a wall is in the way.
@@ -164,7 +174,7 @@ fn Session.strip(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor
     let every = std.num.max(s.frames_in(w.number("every", 0.15)?)?, 1)
     let keys = w.text("press") ?? ""
     s.eyes_on = s.beside(w)?
-    defer s.eyes_on = .None
+    defer s.leave_side()
     if keys != "" {
         let seconds = w.number("seconds", (count * every).to_f32() / 60.0)?
         for k in keys.split(",") {
@@ -220,4 +230,13 @@ test "the camera beside someone is as high as fits how tall they are" {
         seen.push(b)
     }
     assert (seen[1].high - seen[0].high * 0.5).abs() < 1.0e-4 && (seen[1].eye - seen[0].eye * 0.5).abs() < 1.0e-4
+}
+
+test "the camera beside someone goes along with them, and is put somewhere at first, at another side and with whoever is put" {
+    let b = Beside { who: 0, way: 0.0, far: 3.0, high: 0.95, eye: 1.3 }
+    assert b.jumps_to(b, false)
+    b.drawn = true
+    let around = b
+    around.way = 0.5
+    assert !b.jumps_to(b, false) && b.jumps_to(around, false) && b.jumps_to(b, true)
 }

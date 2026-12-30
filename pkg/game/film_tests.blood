@@ -321,3 +321,32 @@ test "the camera shakes as long as the settings let it" {
         }
     }
 }
+
+test "a camera that goes along with someone is put somewhere with them, however near that is, and follows them when they go" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let shot = "import { cutscene } from \"ichor\"\nexport default cutscene({ place: \"rooms\", shots: [{ camera: { look: \"ann\", size: \"body\", from: \"front\", follow: true }, seconds: 5 }] })\n"
+        // She puts herself and the player to the east in the fifth tick, by two ways.
+        for (view_, films) in [("above", false), ("side", false), ("angle", true)] {
+            for (how, put) in [("", true), (", { moves: true }", false)] {
+                let ann = ANN.replace("sight: false", "sight: false, state: { ticks: 0 }, on: { tick({ self, player }) { self.ticks += 1; if (self.ticks === 5) for (const x of [self, player]) x.put([x.at[0] + 0.4, x.at[1], x.at[2]]$how) } }")
+                let folders = write_game([("game.ts", a_game("view: \"$view_\"")), ("kinds/box.ts", USED), ("kinds/ann.ts", ann), ("places/rooms.ts", ROOMS), ("cutscenes/shot.ts", shot.clone())])?
+                defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+                let g = Game.open(folders, LIBRARY, .None)?
+                defer g.close()
+                let set = g.set("rooms", LIBRARY)?
+                let _ = g.call(mut set.stage, mut set.motion, "engine_begin", "{\"seed\":1}")?
+                if films { let _ = g.call(mut set.stage, mut set.motion, "engine_film", "shot")? }
+                for _ in 0..4 { let _ = g.call(mut set.stage, mut set.motion, "engine_tick", frame(""))? }
+                let was = set.stage.film.eye
+                set.stage.film.jumps = false
+                let _ = g.call(mut set.stage, mut set.motion, "engine_tick", frame(""))?
+                let went = set.stage.film.eye.x - was.x
+                // A camera that follows someone in a cutscene is as fast as they are.
+                assert set.stage.film.jumps == put && (if put || films { (went - 0.4).abs() < 0.02 } else { went < 0.1 })
+                set.stage.film.jumps = false
+                let _ = g.call(mut set.stage, mut set.motion, "engine_tick", frame(""))?
+                assert !set.stage.film.jumps
+            }
+        }
+    }
+}

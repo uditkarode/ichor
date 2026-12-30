@@ -183,7 +183,7 @@ fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { icho
     let a = s.begin_replay(w)?
     defer s.give_back()
     s.eyes_on = try { s.beside(w)? } catch { _ => .None }
-    defer s.eyes_on = .None
+    defer s.leave_side()
     try { j.field_raw("again", a.told)? } catch { std.json.Bad { .. } => {} }
     // Seconds up to the end of each step.
     let ends: Vec<f64> = []

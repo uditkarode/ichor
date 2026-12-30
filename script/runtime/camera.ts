@@ -8,7 +8,7 @@ import { host } from "./host.js"
 import type { V3 } from "./host.js"
 import { Refusal, unknown } from "./refusal.js"
 import { settings } from "./settings.js"
-import { headingOf, add, ahead, clamp, distance, flat, headingTo, mix, RADIANS, scale, sub, turned, unit, wrapped } from "./vec.js"
+import { headingOf, add, ahead, clamp, distance, headingTo, mix, RADIANS, scale, sub, turned, unit, wrapped } from "./vec.js"
 import type { World } from "./world.js"
 
 export type ViewName = "eyes" | "behind" | "above" | "angle" | "side" | "fixed"
@@ -179,11 +179,14 @@ function subject(w: World, what: any): { at: V3; name: string | null; front: num
 }
 export interface Framed { pose: Pose; at: V3; name: string | null; /** The part of the way from what it looks at to where it would be that is free. */ free: number; far: number }
 
+/** Whether a camera stands at a spot or a point, and does not go along with what it looks at. */
+const standsAt = (c: CameraDef): boolean => Array.isArray(c.from) || (typeof c.from === "string" && !Object.hasOwn(SIDES, c.from))
+
 /** Where a camera is that is told by what it looks at. `turn` is the front of that as it was when the shot began. */
 export function framed(w: World, c: CameraDef, turn?: number): Framed {
   const s = subject(w, c.look)
   const size = SIZES[c.size ?? (s.person ? "chest" : "wide")]
-  const placed = Array.isArray(c.from) || (typeof c.from === "string" && !Object.hasOwn(SIDES, c.from))
+  const placed = standsAt(c)
   const lens = (c.fov ?? (placed && !c.size ? 42 : size[2])) * RADIANS
   const high = s.person ? size[0] : c.size === "face" ? s.tall * 1.3 : c.size === "chest" ? s.tall * 2 : c.size === "body" ? s.tall * 3 : Math.max(s.tall * 5, 2.4)
   const at = s.person ? add(s.at, [0, -size[1], 0]) : s.at
@@ -213,6 +216,8 @@ export function framed(w: World, c: CameraDef, turn?: number): Framed {
   const share = free(at, goal)
   return { pose: lensed(toward(add(at, scale(sub(goal, at), share)), at, lens), c.size === "face" || (s.person && c.size !== "wide" && c.size !== "body")), at, name: s.name, free: share, far }
 }
+/** Whether a camera that goes along with someone or something was put somewhere with it. */
+export const wasPut = (w: World, c: CameraDef): boolean => !standsAt(c) && [c.look, c.over].some(what => { const x = what === undefined ? null : w.meant(what); return x !== null && w.was_put.has(x.name) })
 /** The front of what a camera looks at. */
 export const frontOf = (w: World, c: CameraDef): number => subject(w, c.look).front
 
@@ -341,17 +346,18 @@ function shaken(w: World, p: Pose): Pose {
 export function direct(w: World, dt: number): void {
   const c = w.s.camera
   c.time += dt
-  const p = w.s.player
+  const p = w.s.player, put = w.was_put.has(p.name)
   c.turned += wrapped((c.view.turn - c.turned) * RADIANS) / RADIANS * (1 - Math.exp(-TURNS * dt))
   if (c.view.name === "fixed") {
     const area = [w.map.areaOf(p.at), c.area, ...Object.keys(w.def.cameras ?? {})].find(a => a && w.def.cameras?.[a]) ?? null
-    if (area !== c.area) { c.area = area; c.jumps = true }
+    if (area !== c.area || (area && wasPut(w, w.def.cameras![area]!))) { c.area = area; c.jumps = true }
   } else if (looksOn(w)) {
     // Rooms have a floor of one height, so steps are followed more slowly than ways.
     const lead = isBodiless(w) ? [0, 0, 0] as V3 : scale([p.velocity[0], 0, p.velocity[2]], LEADS)
     const goal = add(p.at, lead)
-    if (dt === 0 || flat(c.at, p.at) > 12) c.at = [...p.at]
+    if (dt === 0 || put) c.at = [...p.at]
     else { const k = 1 - Math.exp(-FOLLOWS * dt), up = 1 - Math.exp(-FOLLOWS * 0.6 * dt); c.at = [mix(c.at[0], goal[0], k), mix(c.at[1], goal[1], up), mix(c.at[2], goal[2], k)] }
+    if (put && !w.filming) c.jumps = true
   }
   if (!w.filming) open(w, dt)
   let pose = w.filming ?? posed(w)

@@ -122,6 +122,7 @@ priv fn meet(m: Motion, at: math.Vec3) -> Vec<Met> fails { bbox3d.WorldError } {
 /// Moves the pawn on by `seconds`. `goal` is how fast it should go over the ground, and `jump` how fast it should leave it.
 pub fn Motion.walk(mut m: Motion, mut p: Pawn, goal: math.Vec3, jump: f32, seconds: f32) fails { MotionError } {
     let hardest: f32 = 0.0
+    p.lost = false
     if seconds > 0.0 {
         let (n, dt) = steps_of(seconds)
         try {

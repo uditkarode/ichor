@@ -102,3 +102,23 @@ test "whoever looks on hears as high as the eyes of the player are, and where th
         }
     }
 }
+
+test "a camera from above is back at once with a player who fell out of the world" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let folders = write_game([with_player("figure: \"Ann\", view: \"above\""), ("kinds/ann.ts", ann_who("")), ("places/yard.ts", SQUARE)])?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        let l = live_with(folders, town())?
+        defer l.game.close()
+        let _ = l.ask("engine_begin", "{\"seed\":1}")?
+        l.ticks(30)?
+        let (eye, feet) = (l.set.stage.film.eye, l.set.stage.pawn.at)
+        l.set.stage.film.jumps = false
+        l.set.stage.pawn.at.y = -60.0
+        l.ticks(1)?
+        assert l.set.stage.pawn.at.distance(feet) < 0.2 && l.set.stage.film.eye.distance(eye) < 0.2 && l.set.stage.film.jumps
+        // From there on they walk again.
+        l.set.stage.film.jumps = false
+        l.ticks(1)?
+        assert !l.set.stage.film.jumps && !l.set.stage.pawn.lost
+    }
+}

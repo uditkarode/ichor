@@ -2,7 +2,7 @@
  * Cutscenes: shots one after another, each with a camera, what is said and what happens. The world goes on as it does in play, so that
  * one that is skipped only runs faster and unseen, and leaves the same world behind.
  */
-import { framed, frontOf, LENS, mixed, turnFrom } from "./camera.js"
+import { framed, frontOf, LENS, mixed, turnFrom, wasPut } from "./camera.js"
 import type { CameraDef, Framed, Pose } from "./camera.js"
 import type { CutsceneDef, ShotDef } from "./defs.js"
 import { host } from "./host.js"
@@ -115,7 +115,7 @@ export function filmed(w: World): Pose | null {
   if (!c || !shot || !c.from) return null
   const at = (d: CameraDef, was: Pose, front: number): Pose => {
     const now = framed(w, d, front)
-    if (d.follow) return now.pose
+    if (d.follow) { if (wasPut(w, d)) w.s.camera.jumps = true; return now.pose }
     // A camera that stands still turns with what it looks at.
     const turned = distance(was.eye, now.pose.eye) < 0.01 ? now.pose : { ...was, yaw: headingTo(was.eye, now.at), pitch: Math.atan2(now.at[1] - was.eye[1], flat(was.eye, now.at)) }
     return turned
