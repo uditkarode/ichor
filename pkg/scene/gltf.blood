@@ -878,6 +878,24 @@ test "a model says what its clothes are made of" {
     assert made[2].threads == Threads.Bolt { wide: 0.5, high: 0.25, turn: std.f32.PI * 0.5 }
 }
 
+test "a layer says what is skin, clothes, hair and eyes, however rough it is and whatever pictures it has" {
+    let s = Scene.new()
+    let layers: [(str, u32, bool); 10] = [
+        ("body", MATERIAL_PERSON | MATERIAL_WORN, false), ("head", MATERIAL_PERSON, true), ("skin", MATERIAL_PERSON, false), ("cloth", MATERIAL_WORN, false), ("hair", MATERIAL_HAIR, true)
+        ("strands", MATERIAL_HAIR | MATERIAL_STRANDS, false), ("eyes", MATERIAL_EYE, false), ("glasses", 0, false), ("lashes", 0, false), ("", 0, false)
+    ]
+    let looks = std.text.join(["{\"pbrMetallicRoughness\":{\"roughnessFactor\":0.95},\"extras\":{\"layer\":\"${x.0}\",\"strands\":{\"index\":0}}}" for x in layers], ",")
+    let g = std.json.decode<GFile>("{\"textures\":[{\"source\":0}],\"materials\":[$looks]}")?
+    let pictures = [TextureFile { path: "a.png", srgb: false }]
+    for i in 0..layers.len() {
+        let m = material(mut s, g, pictures, g.materials[i])
+        assert m.flags & (MATERIAL_PERSON | MATERIAL_WORN | MATERIAL_HAIR | MATERIAL_STRANDS | MATERIAL_EYE) == layers[i].1
+        assert (m.strand_texture != NO_TEXTURE) == layers[i].2 && m.head == (layers[i].0 == "head") && m.pits == 0.0
+    }
+    let scan = std.json.decode<GFile>("{\"materials\":[{\"extras\":{\"layer\":\"head\",\"scanned\":true}}]}")?
+    assert material(mut s, scan, [], scan.materials[0]).pits == SCAN_PITS
+}
+
 test "a light says when it shines, and has the color and the strength of its file" {
     let s = Scene.new()
     let g = std.json.decode<GFile>("{\"textures\":[{\"source\":0}],\"materials\":[{\"name\":\"shop\",\"emissiveFactor\":[2,1,0.5],\"extras\":{\"shines\":\"night\"}},{\"name\":\"shop\",\"emissiveFactor\":[2,1,0.5],\"extras\":{\"shines\":\"dims\"}},{\"emissiveFactor\":[2,1,0.5],\"emissiveTexture\":{\"index\":0}},{\"emissiveFactor\":[1,0.5,0.25],\"extensions\":{\"KHR_materials_emissive_strength\":{\"emissiveStrength\":2}}},{\"name\":\"cross\",\"emissiveFactor\":[0,4,0],\"extras\":{\"shines\":\"runs\"}}]}")?
