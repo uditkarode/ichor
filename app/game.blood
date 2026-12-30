@@ -2,7 +2,7 @@
 namespace ichor
 
 /// Models and figures that are there without the scripts of a game, as JSON. The figures of the game itself come last.
-fn library_of(engine: str, game: str) -> str needs { ichor.scene.Fbx, ichor.sound.Decoder, std.sys.Fs } fails { std.sys.IoError } {
+fn library_of(engine: str, game: str) -> str needs { ichor.scene.Fbx, ichor.sound.Decoder, std.sys.Fs } fails { Refused, std.sys.IoError } {
     let j = std.json.Writer.new()
     j.begin_object()
     j.key("models")
@@ -58,8 +58,8 @@ priv fn put_clips(mut j: std.json.Writer, folder: str) needs { std.sys.Fs } fail
     j.end_object()
 }
 
-/// Which of the figures are animals, with the sizes of their bodies and what they can do.
-priv fn put_animals(mut j: std.json.Writer, folders: [str]) needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Which of the figures are animals, with the sizes of their bodies, how fast they go and what they can do.
+priv fn put_animals(mut j: std.json.Writer, folders: [str]) needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
     j.key("animals")
     j.begin_object()
     for path in folders {
@@ -67,17 +67,21 @@ priv fn put_animals(mut j: std.json.Writer, folders: [str]) needs { std.sys.Fs }
         for e in std.sys.Fs.list(path)? {
             let file = std.path.join(path, "${e.name}/creature.json")
             if e.name.contains(".") || !std.sys.Fs.exists(file)? { continue }
-            let .Some(b) = (try std.json.decode<ichor.people.CreatureFacts>(std.sys.Fs.read_text(file) ?? "")).ok() else { continue }
+            let b = try { ichor.people.read_creature(file, std.sys.Fs.read_text(file) ?? "")? } catch { ichor.scene.BadFile { path, why } => fail Refused { why: "$path: $why" } }
             j.key(e.name)
             j.begin_object()
             for (key, x) in [("eyes", b.eye_height), ("tall", b.shoulder), ("long", b.long), ("wide", b.wide), ("mouth", b.reach)] { j.field_f64(key, x) }
+            j.key("low")
+            j.begin_object()
+            for does in ["creep", "lie", "sleep", "die"] { j.field_f64(does, b.eyes_in(does)) }
+            j.end_object()
             j.key("does")
             j.begin_object()
-            for c in b.clips { j.field_f64(c.name, c.seconds) }
+            for c in b.clips { if !c.goes() { j.field_f64(c.name, c.seconds) } }
             j.end_object()
             j.key("speeds")
             j.begin_object()
-            for c in b.clips { if c.speed > 0.0 && !c.name.contains("_") { j.field_f64(c.name, c.speed) } }
+            for (key, x) in [("walk", b.speeds.walk), ("trot", b.speeds.trot), ("run", b.speeds.run), ("creep", b.speeds.creep)] { j.field_f64(key, x) }
             j.end_object()
             j.end_object()
         }

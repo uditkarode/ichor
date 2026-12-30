@@ -3,12 +3,16 @@
 /// the head turns to what there is to look at. What an animal has no clip for, such as to sniff or to lie down, is made in code.
 namespace ichor.people
 
-@derive(std.Json) pub struct LegFacts { bones: Vec<u64>, bend: Vec<u64>, sole: Vec<f64> }
-/// `does` is what the clip is for, and `lead` the part of it at which the left hind foot is farthest ahead.
-@derive(std.Json) pub struct ClipFacts { pub name: str, pub does: str, pub seconds: f64, pub speed: f64, lead: f64, loops: bool }
-/// What creature.json has, which tools/creature_write.py makes. Bones are numbers in the skeleton, and lengths are in meters.
+/// `bend` has the three bones that put the foot somewhere, or none, and `ahead` says that the middle one points ahead when they bend.
+@derive(std.Json) pub struct LegFacts { front: bool, bones: Vec<u64>, bend: Vec<u64>, ahead: bool, sole: Vec<f64> }
+/// `does` is one of `DOES`, `lead` are the seconds until the left hind foot is farthest ahead, `eyes` is how high the eyes are in it,
+/// and `contacts` has for each leg the seconds between which its foot is on the ground.
+@derive(std.Json) pub struct ClipFacts { pub name: str, pub does: str, pub seconds: f64, pub speed: f64, lead: f64, loops: bool, eyes: f64, contacts: Vec<Vec<Vec<f64>>> }
+/// Meters a second that a creature goes at when its game does not say.
+@derive(std.Json) pub struct SpeedFacts { pub walk: f64, pub trot: f64, pub run: f64, pub creep: f64 }
+/// What creature.json has, which tools/creature_write.py makes. Bones are numbers of joints in the skin, and lengths are in meters. The legs
+/// are in pairs, the left one first, and the front ones before the hind ones.
 @derive(std.Json) pub struct CreatureFacts {
-    pub kind: str
     pub height: f64
     /// How high the shoulders are.
     pub shoulder: f64
@@ -18,6 +22,7 @@ namespace ichor.people
     pub reach: f64
     eyes: Vec<f64>
     pub eye_height: f64
+    hips_height: f64
     mouth: Vec<f64>
     hips: u64
     chest: u64
@@ -26,9 +31,97 @@ namespace ichor.people
     head: u64
     jaw: i64
     tail: Vec<u64>
-    legs: Vec<LegFacts>
     wings: bool
+    legs: Vec<LegFacts>
+    pub speeds: SpeedFacts
     pub clips: Vec<ClipFacts>
+}
+
+/// The clips that are how a creature goes over the ground, and all that a clip can do. `other` is what is only played by its name.
+priv const GAITS: [str; 4] = ["walk", "trot", "run", "creep"]
+priv const DOES: [str; 24] = [
+    "walk", "trot", "run", "creep", "swim", "fly", "glide", "idle", "sit", "lie", "sleep", "die"
+    "eat", "drink", "sniff", "bark", "howl", "attack", "hurt", "shake", "wag", "roll", "jump", "other"
+]
+
+/// Whether it is how a creature goes over the ground, and nothing that it does on the spot.
+pub fn ClipFacts.goes(c: ClipFacts) -> bool { GAITS.any(|g| g == c.does) }
+
+/// Reads the creature.json at `path`. Fails with the field that is missing or wrong.
+pub fn read_creature(path: str, text: str) -> CreatureFacts fails { ichor.scene.BadFile } {
+    let facts = try { std.json.decode<CreatureFacts>(text)? } catch { std.json.Bad { field, expected, found, .. } => {
+        let name = field ?? "the file"
+        fail unfit(path, if found == .Missing { "$name is missing" } else { "$name is no $expected" })
+    } }
+    if facts.odd() is .Some(why) { fail unfit(path, why) }
+    facts
+}
+pub fn unfit(path: str, why: str) -> ichor.scene.BadFile { ichor.scene.BadFile { path: path.clone(), why: "$why. Make the animal again: with uv run tools/animals.py, or with ichor add character when a game has it" } }
+
+/// What of the facts can't be, if anything.
+priv fn CreatureFacts.odd(b: CreatureFacts) -> Option<str> {
+    let s = b.speeds
+    for (name, x) in [("walk", s.walk), ("trot", s.trot), ("run", s.run), ("creep", s.creep)] { if !(x > 0.0) { return .Some("speeds.$name is not above 0") } }
+    for (name, x) in [("height", b.height), ("shoulder", b.shoulder), ("long", b.long), ("wide", b.wide)] { if !(x > 0.0) { return .Some("$name is not above 0") } }
+    for (name, count) in [("eyes", b.eyes.len()), ("mouth", b.mouth.len())] { if count != 3 { return .Some("$name has $count numbers of 3") } }
+    if b.legs.len() % 2 != 0 { return .Some("legs has ${b.legs.len()}, and they go in pairs") }
+    for i in 0..b.legs.len() {
+        let l = b.legs[i]
+        let before = i == 0 || b.legs[i - 1].front
+        if l.front != before && (l.front || i % 2 == 1) { return .Some("legs[$i].front does not fit: pairs go together, and the front ones come first") }
+        if l.bones.len() == 0 || (l.bend.len() != 0 && l.bend.len() != 3) || l.sole.len() != 3 { return .Some("legs[$i] needs bones, a bend of three bones or none, and a sole of three numbers") }
+    }
+    let last: f64 = 0.0
+    for does in GAITS {
+        let count: u64 = 0
+        for c in b.clips {
+            if c.does != does { continue }
+            count += 1
+            if count > 1 { return .Some("clips has more than one that does $does") }
+            if !(c.speed > 0.0) || (does != "creep" && c.speed <= last) { return .Some("clips.${c.name}.speed is ${c.speed}, and walk, trot and run are each faster than the one before") }
+            if does != "creep" { last = c.speed }
+        }
+    }
+    for c in b.clips {
+        if !DOES.any(|d| d == c.does) { return .Some("clips.${c.name}.does is ${c.does}, and can be ${std.text.join([d.clone() for d in DOES], ", ")}") }
+        if c.contacts.len() != b.legs.len() { return .Some("clips.${c.name}.contacts has ${c.contacts.len()} legs of ${b.legs.len()}") }
+        for spans in c.contacts { for x in spans { if x.len() != 2 || !(x[0] >= 0.0 && x[0] < x[1] && x[1] <= c.seconds + 0.001) { return .Some("clips.${c.name}.contacts has a span that is not from an earlier to a later moment of the clip") } } }
+    }
+    .None
+}
+
+/// How low the hips of those are who lie down without a clip for it, as a part of the height of the shoulders: on four legs and on two.
+priv const LYING: [f32; 2] = [0.27, 0.5]
+/// How far those tip over who fall without a clip for it, in radians, and how much of their width is then below their middle.
+priv const TIPS: f32 = 1.48
+priv const FLANK: f32 = 0.42
+/// How near a mouth comes to what it eats, takes or lies on, as a part of the height of the shoulders.
+priv const TOUCHES: f32 = 0.05
+
+priv fn CreatureFacts.lying(b: CreatureFacts) -> f32 { LYING[if b.legs.any(|l| l.front) { 0 } else { 1 }] * b.shoulder.to_f32() }
+
+/// How high the eyes are while it creeps, lies, sleeps or is dead, in its own clip or as `Wild.habits` makes it.
+pub fn CreatureFacts.eyes_in(b: CreatureFacts, does: str) -> f64 {
+    for c in b.clips { if c.does == does { return c.eyes } }
+    match does {
+        "lie" => b.eye_height - std.f64.max(b.hips_height - b.lying().to_f64(), 0.0)
+        // The nose points to the ground, and the eyes are above it.
+        "sleep" => std.f64.min(b.eyes_in("lie"), (TOUCHES * b.shoulder.to_f32() + vec_of(b.eyes).distance(vec_of(b.mouth))).to_f64())
+        "die" => b.eye_height * std.f32.cos(TIPS).to_f64() + b.wide * FLANK.to_f64()
+        _ => b.eye_height
+    }
+}
+
+/// The field that names a bone beyond the last one, for a figure with so many bones.
+pub fn CreatureFacts.beyond(b: CreatureFacts, bones: u64) -> Option<str> {
+    let rows: Vec<(str, Vec<u64>)> = [("hips", [b.hips]), ("chest", [b.chest]), ("head", [b.head]), ("spine", b.spine.clone()), ("neck", b.neck.clone()), ("tail", b.tail.clone())]
+    if b.jaw >= 0 { rows.push(("jaw", [b.jaw.to_u64()])) }
+    for i in 0..b.legs.len() {
+        rows.push(("legs[$i].bones", b.legs[i].bones.clone()))
+        rows.push(("legs[$i].bend", b.legs[i].bend.clone()))
+    }
+    for (name, row) in rows { for x in row { if x >= bones { return .Some("$name names bone $x of $bones") } } }
+    .None
 }
 
 pub struct Creature {
@@ -38,10 +131,12 @@ pub struct Creature {
     rest: Frames
     /// For each bone whether another one is it or hangs on it.
     below: Vec<Vec<bool>>
-    /// The clips that walk and run, the slowest first, and the one that creeps.
+    /// The clips that walk, trot and run, the slowest first, and the one that creeps.
     gaits: Vec<u64>
     creep: Option<u64>
     idle: Option<u64>
+    /// Whether it has front legs too, and does not go on two.
+    four: bool
     /// Where the shoulders and the hips are along the body, from its middle to the front.
     front: f32
     back: f32
@@ -114,22 +209,24 @@ pub fn Creature.new(skeleton: ichor.scene.Skeleton, move facts: CreatureFacts, m
         .None
     }
     let gaits: Vec<u64> = []
-    for does in ["walk", "trot", "run"] { if find(facts.clips, does) is .Some(i) { if facts.clips[i].speed > 0.05 && (gaits.len() == 0 || facts.clips[i].speed > facts.clips[gaits[gaits.len() - 1]].speed * 1.15) { gaits.push(i) } } }
+    for does in ["walk", "trot", "run"] { if find(facts.clips, does) is .Some(i) { gaits.push(i) } }
     let rest = frames(skeleton, skeleton.rest)
     let (front, back) = (0.0f32, 0.0f32)
-    if facts.legs.len() > 2 {
+    let four = facts.legs.any(|l| l.front)
+    if four {
         front = rest.at[facts.legs[0].bones[0]].z
         back = rest.at[facts.legs[facts.legs.len() - 1].bones[0]].z
     }
     let size = std.f32.max(facts.shoulder.to_f32(), 0.02)
     let (creep, idle) = (find(facts.clips, "creep"), find(facts.clips, "idle"))
     let tracks: Vec<Vec<u32>> = [skeleton.tracks(x) for x in clips]
-    Creature { facts, clips, tracks, rest, below, gaits, creep, idle, front, back, size }
+    Creature { facts, clips, tracks, rest, below, gaits, creep, idle, four, front, back, size }
 }
 
-/// What a name means for this creature: a clip that does it, or a habit.
+/// What a name means for this creature: the clip of that name, one that does it, or a habit.
 pub fn Creature.stunt(b: Creature, name: str, since: f32, seconds: f32, to: Option<math.Vec3>) -> Option<Stunt> {
     for i in 0..b.facts.clips.len() { if b.facts.clips[i].name == name { return .Some(Stunt { clip: .Some(i), since, seconds, to }) } }
+    for i in 0..b.facts.clips.len() { if b.facts.clips[i].does == name { return .Some(Stunt { clip: .Some(i), since, seconds, to }) } }
     for h in HABITS { if h.0 == name || (h.0 == "take" && (name == "put" || name == "give" || name == "reach")) { return .Some(Stunt { habit: .Some(h.1), since, seconds, to }) } }
     .None
 }
@@ -186,22 +283,25 @@ priv fn Creature.mouth(b: Creature, f: Frames) -> math.Vec3 { f.at[b.facts.head]
 /// Bows by `much`, from 0 to 1: first the neck and then the shoulders as well.
 priv fn Creature.bow(b: Creature, mut f: Frames, much: f32) {
     let hips = f.at[b.facts.hips]
-    if b.facts.legs.len() > 2 { swing_all(mut f, math.Quat.from_rotation_x(0.3 * much * much), hips, math.Vec3.ZERO) } else { swing_all(mut f, math.Quat.from_rotation_x(0.9 * much), hips, math.Vec3.ZERO) }
+    if b.four { swing_all(mut f, math.Quat.from_rotation_x(0.3 * much * much), hips, math.Vec3.ZERO) } else { swing_all(mut f, math.Quat.from_rotation_x(0.9 * much), hips, math.Vec3.ZERO) }
     // The neck goes farther down than the head, so that the nose points ahead of the feet.
-    if b.facts.legs.len() > 2 { b.turn_neck(mut f, 0.0, 0.95 * much, -0.2) } else { b.turn_neck(mut f, 0.0, 0.9 * much, 0.4) }
+    if b.four { b.turn_neck(mut f, 0.0, 0.95 * much, -0.2) } else { b.turn_neck(mut f, 0.0, 0.9 * much, 0.4) }
 }
 
 /// How far it has to bow for its mouth to get to a height.
 priv fn Creature.depth_for(b: Creature, f: Frames, high: f32) -> f32 {
-    let least = 0.0f32
+    let (before, above) = (0.0f32, b.mouth(f).y)
+    if above <= high { return 0.0 }
     for n in 1..=10u64 {
         let much = n.to_f32() * 0.1
         let g = Frames { turns: f.turns.clone(), at: f.at.clone() }
         b.bow(mut g, much)
-        if b.mouth(g).y <= high { return much }
-        least = much
+        let y = b.mouth(g).y
+        if y <= high { return blend(before, much, (above - high) / (above - y)) }
+        before = much
+        above = y
     }
-    least
+    before
 }
 
 /// How far a movement of `seconds` has come in and not gone out again yet.
@@ -211,8 +311,7 @@ priv fn Stunt.shown(x: Stunt, comes: f32, goes: f32) -> f32 { std.f32.min(soft(x
 fn Actor.step_creature(mut a: Actor, k: Kind, b: Creature, eye: math.Vec3, dt: f32, ground: math.Vec3 -> Option<f32>) -> Vec<ichor.scene.Pose> {
     let s = k.skeleton
     let w = std.mem.replace(mut a.wild, Wild {})
-    let far = math.Vec3.new(a.now.at.x - a.was_at.x, 0.0, a.now.at.z - a.was_at.z).length()
-    if a.fresh || far > 1.0 || w.feet.len() != b.facts.legs.len() {
+    if a.fresh || w.feet.len() != b.facts.legs.len() {
         w.feet = [Foot {} for _ in 0..b.facts.legs.len()]
         w.pace = a.now.speed
         w.going = if w.pace.abs() > 0.05 { 1.0 } else { 0.0 }
@@ -227,15 +326,15 @@ fn Actor.step_creature(mut a: Actor, k: Kind, b: Creature, eye: math.Vec3, dt: f
     a.base += (a.now.at.y - a.base) * part(if a.now.aloft { 40.0 } else { 9.0 }, dt)
     let stunt = a.now.stunt
 
-    let poses = w.on_the_spot(b, s, a.now, a.seat is .Some(_), dt)
-    let raised = w.go(b, s, a.now, a.spin, mut poses, dt)
+    let (poses, still) = w.on_the_spot(b, s, a.now, a.seat is .Some(_), dt)
+    let stands = w.go(b, s, a.now, a.spin, mut poses, still, dt)
     let f = frames(s, poses)
     let clip_pose = Frames { turns: f.turns.clone(), at: f.at.clone() }
     w.habits(b, mut f, stunt, a.seat is .Some(_), a.now.down, a.turn(), a.origin(), dt)
     let turn = a.turn()
     let origin = a.origin()
     w.lean(b, mut f, turn, origin, a.spin, a.now.aloft, dt, ground)
-    w.stand(b, mut f, clip_pose, raised, turn, origin, a.now, a.spin, dt, ground)
+    w.stand(b, mut f, clip_pose, stands, turn, origin, a.now, a.spin, dt, ground)
     w.look(b, mut f, mut a.dice, turn, origin, a.now, eye, stunt, dt)
     let head = f.at[b.facts.head]
     a.eyes = origin.add(turn.mul_vec3(head.add(f.turns[b.facts.head].mul_vec3(vec_of(b.facts.eyes)))))
@@ -247,8 +346,8 @@ fn Actor.step_creature(mut a: Actor, k: Kind, b: Creature, eye: math.Vec3, dt: f
     out
 }
 
-/// The pose of what it does without going anywhere: it stands, sits, or plays a clip of its own.
-priv fn Wild.on_the_spot(mut w: Wild, b: Creature, s: ichor.scene.Skeleton, now: State, sits: bool, dt: f32) -> Vec<ichor.scene.Pose> {
+/// The pose of what it does without going anywhere, and which feet are on the ground: it stands, sits, or plays a clip of its own.
+priv fn Wild.on_the_spot(mut w: Wild, b: Creature, s: ichor.scene.Skeleton, now: State, sits: bool, dt: f32) -> (Vec<ichor.scene.Pose>, Vec<bool>) {
     let find: fn([ClipFacts], str) -> Option<u64> = { all, does =>
         for i in 0..all.len() { if all[i].does == does { return .Some(i) } }
         .None
@@ -270,30 +369,37 @@ priv fn Wild.on_the_spot(mut w: Wild, b: Creature, s: ichor.scene.Skeleton, now:
         w.clip = to
         w.time = 0.0
     }
-    let out = if to < b.clips.len() {
-        let c = b.facts.clips[to]
-        let long = b.clips[to].seconds
+    let (out, stands) = if to < b.clips.len() {
         let t = of_clip ?? w.time
         // What does not go on stays as it ends.
-        b.pose(s, to, if c.loops && c.does != "sit" { t } else if c.does == "sit" && long > 2.0 { t } else { std.f32.min(t, long * 0.9999) })
-    } else { s.rest.clone() }
+        if !b.facts.clips[to].loops { t = std.f32.min(t, b.clips[to].seconds * 0.9999) }
+        (b.pose(s, to, t), [b.stands(to, i, t) for i in 0..b.facts.legs.len()])
+    } else { (s.rest.clone(), [true for _ in b.facts.legs]) }
     if w.since < CHANGE { ichor.scene.mix_poses(mut out, w.from_, 1.0 - soft(w.since / CHANGE)) }
     w.last = [p for p in out]
-    out
+    (out, stands)
 }
 
-/// Lays steps over the pose, as fast as the creature moves. Returns how high each sole is above the ground in them.
-priv fn Wild.go(mut w: Wild, b: Creature, s: ichor.scene.Skeleton, now: State, spin: f32, mut poses: Vec<ichor.scene.Pose>, dt: f32) -> Vec<f32> {
+/// Whether the foot of a leg is on the ground in a clip, some seconds after its beginning.
+priv fn Creature.stands(b: Creature, clip: u64, leg: u64, seconds: f32) -> bool {
+    let long = b.clips[clip].seconds
+    let t = (seconds - std.f32.floor(seconds / long) * long).to_f64()
+    b.facts.clips[clip].contacts[leg].any(|x| t >= x[0] && t <= x[1])
+}
+
+/// Lays steps over the pose, as fast as the creature moves. Returns which feet are on the ground, which are those of `still` as long
+/// as it hardly walks.
+priv fn Wild.go(mut w: Wild, b: Creature, s: ichor.scene.Skeleton, now: State, spin: f32, mut poses: Vec<ichor.scene.Pose>, move still: Vec<bool>, dt: f32) -> Vec<bool> {
     let v = now.speed
     w.pace += (v - w.pace) * part(9.0, dt)
     let pace = w.pace.abs()
     w.creeps.go(if now.low && b.creep is .Some(_) { 1.0 } else { 0.0 }, 6.0, dt)
-    if b.gaits.len() == 0 { return b.soles_high(frames(s, poses)) }
+    if b.gaits.len() == 0 { return still }
     let slowest = b.speed(b.gaits[0])
     let to = std.f32.sqrt(std.f32.clamp(pace / (0.6 * slowest), 0.0, 1.0))
     if to < 0.12 { to = 0.0 }
     w.going += std.f32.clamp(to - w.going, -4.0 * dt, 4.0 * dt)
-    if w.going < 0.002 { return b.soles_high(frames(s, poses)) }
+    if w.going < 0.002 { return still }
     // Between two gaits the change is quick, as with real animals.
     let (first, second, much) = (b.gaits[0], b.gaits[0], 0.0f32)
     for n in 0..b.gaits.len() - 1 {
@@ -311,21 +417,29 @@ priv fn Wild.go(mut w: Wild, b: Creature, s: ichor.scene.Skeleton, now: State, s
     let short = std.f32.max(w.going, 0.25)
     w.phase += w.pace * dt / (stride * short)
     w.phase -= std.f32.floor(w.phase)
-    let at: fn(Creature, ichor.scene.Skeleton, u64, f32) -> Vec<ichor.scene.Pose> = { b, s, clip, phase => b.pose(s, clip, (b.facts.clips[clip].lead.to_f32() + phase) * b.clips[clip].seconds) }
-    let steps = at(b, s, first, w.phase)
-    if much > 0.0 { ichor.scene.mix_poses(mut steps, at(b, s, second, w.phase), much) }
-    if low > 0.01 { if b.creep is .Some(i) { ichor.scene.mix_poses(mut steps, at(b, s, i, w.phase), low) } }
-    let high = b.soles_high(frames(s, steps))
+    let steps = b.pose(s, first, b.moment(first, w.phase))
+    if much > 0.0 { ichor.scene.mix_poses(mut steps, b.pose(s, second, b.moment(second, w.phase)), much) }
+    if low > 0.01 { if b.creep is .Some(i) { ichor.scene.mix_poses(mut steps, b.pose(s, i, b.moment(i, w.phase)), low) } }
     ichor.scene.mix_poses(mut poses, steps, soft(w.going))
-    high
+    if !w.walks() { return still }
+    // A foot is on the ground when it is in most of what is mixed.
+    let on: Vec<f32> = [0.0 for _ in b.facts.legs]
+    let mixed: [(Option<u64>, f32); 3] = [(Option.Some(first), (1.0 - much) * (1.0 - low)), (Option.Some(second), much * (1.0 - low)), (b.creep, low)]
+    for (clip, share) in mixed {
+        if clip is .Some(c) { for i in 0..on.len() { if b.stands(c, i, b.moment(c, w.phase)) { on[i] += share } } }
+    }
+    [x > 0.5 for x in on]
 }
+/// Seconds after the beginning of a clip that goes at a part of its round, which begins with the left hind foot ahead.
+priv fn Creature.moment(b: Creature, clip: u64, phase: f32) -> f32 { b.facts.clips[clip].lead.to_f32() + phase * b.clips[clip].seconds }
+/// Whether its steps are most of what is to be seen, and not how it stands.
+priv fn Wild.walks(w: Wild) -> bool { w.going > 0.2 }
 
 priv fn Creature.sole(b: Creature, f: Frames, leg: u64) -> math.Vec3 {
     let l = b.facts.legs[leg]
     let foot = l.bones[l.bones.len() - 1]
     f.at[foot].add(f.turns[foot].mul_vec3(vec_of(l.sole)))
 }
-priv fn Creature.soles_high(b: Creature, f: Frames) -> Vec<f32> { [b.sole(f, i).y for i in 0..b.facts.legs.len()] }
 
 /// What it does without a clip for it.
 priv fn Wild.habits(mut w: Wild, b: Creature, mut f: Frames, stunt: Option<Stunt>, sits: bool, down: bool, turn: math.Quat, origin: math.Vec3, dt: f32) {
@@ -341,24 +455,25 @@ priv fn Wild.habits(mut w: Wild, b: Creature, mut f: Frames, stunt: Option<Stunt
         bows = (h == .Eat || h == .Drink || h == .Sniff || h == .Sleep || h == .Take) && !ends
         if bows && w.bows.at < 0.02 {
             let floor = if x.to is .Some(p) { std.f32.max(p.y - origin.y, 0.0) } else { 0.0 }
-            w.depth = b.depth_for(f, floor + (if h == .Sleep { 0.35 } else { 0.05 }) * b.size)
+            // The mouth of one that sleeps goes down with its hips as well.
+            let sinks = if h == .Sleep { std.f32.max(f.at[b.facts.hips].y - b.facts.lying(), 0.0) } else { 0.0 }
+            w.depth = b.depth_for(f, floor + sinks + TOUCHES * b.size)
         }
         if h == .Take { w.bows.go(if x.since < x.seconds * 0.55 { 1.0 } else { 0.0 }, 9.0, dt) }
     } }
     if !is(habit, .Take) { w.bows.go(if bows { 1.0 } else { 0.0 }, 4.5, dt) }
     let hips = f.at[b.facts.hips]
-    let four = b.facts.legs.len() > 2
     let long = std.f32.max(b.front - b.back, 0.05)
-    if w.sits.at > 0.002 && four {
+    if w.sits.at > 0.002 && b.four {
         // The hips go down to the ground, and the shoulders stay where they are.
         let drop = std.f32.max(hips.y - 0.32 * b.size, 0.0) * w.sits.at
         swing_all(mut f, math.Quat.from_rotation_x(-std.f32.atan(drop / long)), math.Vec3.new(0.0, hips.y, b.front), math.Vec3.ZERO)
     }
-    if w.lies.at > 0.002 { swing_all(mut f, math.Quat.IDENTITY, math.Vec3.ZERO, math.Vec3.new(0.0, -std.f32.max(hips.y - (if four { 0.27 } else { 0.5 }) * b.size, 0.0) * w.lies.at, 0.0)) }
+    if w.lies.at > 0.002 { swing_all(mut f, math.Quat.IDENTITY, math.Vec3.ZERO, math.Vec3.new(0.0, -std.f32.max(hips.y - b.facts.lying(), 0.0) * w.lies.at, 0.0)) }
     if w.bows.at > 0.002 { b.bow(mut f, w.depth * w.bows.at) }
     if w.falls.at > 0.002 {
         // It tips over to its side and lies on its flank.
-        swing_all(mut f, math.Quat.from_rotation_z(1.48 * w.falls.at), math.Vec3.new(0.0, 0.0, 0.0), math.Vec3.new(0.35 * b.size, b.facts.wide.to_f32() * 0.42, 0.0).scale(w.falls.at))
+        swing_all(mut f, math.Quat.from_rotation_z(TIPS * w.falls.at), math.Vec3.new(0.0, 0.0, 0.0), math.Vec3.new(0.35 * b.size, b.facts.wide.to_f32() * FLANK, 0.0).scale(w.falls.at))
     }
     let jaw = 0.0f32
     if stunt is .Some(x) { if habit is .Some(h) {
@@ -411,10 +526,9 @@ priv fn Wild.habits(mut w: Wild, b: Creature, mut f: Frames, stunt: Option<Stunt
 
 /// Lays the trunk along the slope below it, and leans and bends it in curves.
 priv fn Wild.lean(mut w: Wild, b: Creature, mut f: Frames, turn: math.Quat, origin: math.Vec3, spin: f32, aloft: bool, dt: f32, ground: math.Vec3 -> Option<f32>) {
-    let four = b.facts.legs.len() > 2
     let (lift, pitch, roll) = (0.0f32, 0.0f32, 0.0f32)
     if !aloft {
-        if four {
+        if b.four {
             let high: Vec<f32> = [height_at(origin.add(turn.mul_vec3(x)), origin.y, b.size, ground) for x in [math.Vec3.new(0.0, 0.0, b.front), math.Vec3.new(0.0, 0.0, b.back), math.Vec3.new(0.0, 0.0, (b.front + b.back) * 0.5), math.Vec3.new(0.12 * b.size, 0.0, 0.0), math.Vec3.new(-0.12 * b.size, 0.0, 0.0)]]
             let long = std.f32.max(b.front - b.back, 0.05)
             // A slope goes on from the hips to the shoulders. The foot of a wall only rises at one end.
@@ -431,7 +545,7 @@ priv fn Wild.lean(mut w: Wild, b: Creature, mut f: Frames, turn: math.Quat, orig
     w.curve.go(std.f32.clamp(spin * 0.3, -0.55, 0.55), 7.0, dt)
     let q = math.Quat.from_rotation_x(-w.pitch.at).mul(math.Quat.from_rotation_z(w.roll.at))
     swing_all(mut f, q, math.Vec3.ZERO, math.Vec3.new(0.0, w.lift.at, 0.0))
-    if w.curve.at.abs() > 0.001 && four {
+    if w.curve.at.abs() > 0.001 && b.four {
         // The front goes ahead of the turn, and the tail follows it.
         let row = b.facts.spine
         for n in 1..row.len() { b.swing(mut f, row[n], math.Quat.from_rotation_y(-w.curve.at * 0.5 / (row.len() - 1).to_f32()), f.at[row[n]]) }
@@ -445,8 +559,9 @@ priv fn height_at(p: math.Vec3, from_: f32, size: f32, ground: math.Vec3 -> Opti
     std.f32.clamp((ground(math.Vec3.new(p.x, from_ + most, p.z)) ?? from_) - from_, -most, most)
 }
 
-/// Bends the legs so that the feet stay where they stand and touch the ground. `was` is the pose as the clips have it.
-priv fn Wild.stand(mut w: Wild, b: Creature, mut f: Frames, was: Frames, raised: [f32], turn: math.Quat, origin: math.Vec3, now: State, spin: f32, dt: f32, ground: math.Vec3 -> Option<f32>) {
+/// Bends the legs so that the feet stay where they stand and touch the ground. `was` is the pose as the clips have it, and `stands`
+/// says which feet are on the ground in it.
+priv fn Wild.stand(mut w: Wild, b: Creature, mut f: Frames, was: Frames, stands: [bool], turn: math.Quat, origin: math.Vec3, now: State, spin: f32, dt: f32, ground: math.Vec3 -> Option<f32>) {
     let scale = FOOT_SIZE / b.size
     let hold = 1.0 - w.falls.at
     let count = b.facts.legs.len()
@@ -454,17 +569,13 @@ priv fn Wild.stand(mut w: Wild, b: Creature, mut f: Frames, was: Frames, raised:
         let l = b.facts.legs[i]
         if l.bend.len() < 3 { continue }
         let own = b.sole(was, i)
-        let front = i * 2 < count && count > 2
         // Whoever sits has the hind feet under the body, and whoever lies the front feet ahead.
-        own.z += b.size * ((if front { 0.42 * w.lies.at } else { 0.34 * w.sits.at + 0.22 * w.lies.at }))
+        own.z += b.size * ((if l.front { 0.42 * w.lies.at } else { 0.34 * w.sits.at + 0.22 * w.lies.at }))
         let there = origin.add(turn.mul_vec3(own))
-        let walks = w.going > 0.2
-        let low = (if walks { raised[i] } else { own.y }) < (if w.feet[i].stays { 0.05 } else { 0.03 }) * b.size
-        let swings = w.feet[i].goes(there.scale(scale), dt) > (0.7 + w.pace.abs() * scale * 0.5)
         let moves = (w.lies.at > 0.02 && w.lies.at < 0.98) || (w.sits.at > 0.02 && w.sits.at < 0.98)
         if now.aloft || now.down || moves { w.feet[i].loosen(dt) } else {
             let free = !w.feet[if i % 2 == 0 { i + 1 } else { i - 1 }].steps() && !(count > 2 && w.feet[(i + 2) % count].steps())
-            w.feet[i].go(there.scale(scale), origin.scale(scale), now.heading, spin, low && !(walks && swings), walks, free, dt)
+            w.feet[i].go(there.scale(scale), origin.scale(scale), now.heading, spin, stands[i], w.walks(), free, dt)
         }
         let off = turn.conjugate().mul_vec3(w.feet[i].off.scale(1.0 / scale))
         let floor = if now.aloft { 0.0 } else { height_at(there.add(w.feet[i].off.scale(1.0 / scale)), origin.y, b.size, ground) }
@@ -474,7 +585,7 @@ priv fn Wild.stand(mut w: Wild, b: Creature, mut f: Frames, was: Frames, raised:
         let (hip, knee, end) = (l.bend[0], l.bend[1], l.bend[2])
         let spun = math.Quat.from_rotation_y(w.feet[i].turned).mul(math.Quat.from_rotation_x(-w.pitch.at * 0.8))
         // Forearms and hind paws of those who lie or sit are on the ground, and the toes are flat.
-        let rests = std.f32.clamp(w.lies.at + (if front { 0.0 } else { 0.75 * w.sits.at }), 0.0, 1.0)
+        let rests = std.f32.clamp(w.lies.at + (if l.front { 0.0 } else { 0.75 * w.sits.at }), 0.0, 1.0)
         let paw = b.sole(was, i).sub(was.at[end])
         let flat = rests * std.f32.atan2(-paw.y, std.f32.max(paw.z, 0.0))
         spun = spun.mul(math.Quat.from_rotation_x(-flat))
@@ -482,13 +593,13 @@ priv fn Wild.stand(mut w: Wild, b: Creature, mut f: Frames, was: Frames, raised:
         let ankle = goal.add(spun.mul_vec3(was.at[end].sub(b.sole(was, i))))
         let to = f.at[end].lerp(ankle, hold)
         let leg = Leg { hip: f.at[hip], knee: f.at[knee], ankle: f.at[end] }
-        let now_ = leg.reach(to, 0.0, if front { math.Vec3.NEG_Z } else { math.Vec3.Z })
+        let now_ = leg.reach(to, 0.0, if l.ahead { math.Vec3.Z } else { math.Vec3.NEG_Z })
         b.swing(mut f, hip, math.Quat.from_rotation_arc(leg.knee.sub(leg.hip).normalize_or_zero(), now_.knee.sub(now_.hip).normalize_or_zero()), leg.hip)
         b.swing(mut f, knee, math.Quat.from_rotation_arc(f.at[end].sub(f.at[knee]).normalize_or_zero(), now_.ankle.sub(now_.knee).normalize_or_zero()), f.at[knee])
         if hold < 0.5 { continue }
-        let stands = f.at[end]
+        let ankle_at = f.at[end]
         for j in end..f.at.len() { if b.below[end][j] {
-            f.at[j] = stands.add(spun.mul_vec3(was.at[j].sub(was.at[end])))
+            f.at[j] = ankle_at.add(spun.mul_vec3(was.at[j].sub(was.at[end])))
             f.turns[j] = spun.mul(was.turns[j])
         } }
         if flat > 0.01 { for n in 0..l.bones.len() - 1 { if l.bones[n] == end { let toes = l.bones[n + 1]; b.swing(mut f, toes, math.Quat.from_rotation_x(flat), f.at[toes]) } } }
