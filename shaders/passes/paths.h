@@ -70,7 +70,7 @@ KERNEL_LINE(find_lamps) {
             note_lamp(F, cell, r.id - 1u, counts_as_arrived(left, chances));
             if (arrives && (pixel_flags(x) & MATERIAL_HAIR) != 0u) arrives = hair_open(F, x, normalize(float3(r.p) - float3(x.p)), chances);
             if (!arrives) r = no_path();
-            else if (F.has_cloth == CLOTH_OPEN) {
+            else if (cloth_here(F) == CLOTH_OPEN) {
                 r.color *= left;
                 r.weight = luminance(r.color);
                 F.path_left[at].now = pack_light(left);
@@ -82,20 +82,20 @@ KERNEL_LINE(find_lamps) {
 
 // What thin cloth leaves of the light of a path, where some goes straight through, and one in all other scenes.
 float3 left_now(FRAME, uint at) {
-    if (F.has_cloth != CLOTH_OPEN) return float3(1.0f);
+    if (cloth_here(F) != CLOTH_OPEN) return float3(1.0f);
     return unpack_light(F.path_left[at].now);
 }
 float3 left_before(FRAME, uint at) {
-    if (F.has_cloth != CLOTH_OPEN) return float3(1.0f);
+    if (cloth_here(F) != CLOTH_OPEN) return float3(1.0f);
     return unpack_light(F.path_left[at].before);
 }
 float3 left_to(FRAME, uint at, uint k) {
-    if (F.has_cloth != CLOTH_OPEN) return float3(1.0f);
+    if (cloth_here(F) != CLOTH_OPEN) return float3(1.0f);
     return unpack_light(F.path_left[at].to[k]);
 }
 // The chance that cloth on its way gave the ray of a new path.
 float chance_past_cloth(FRAME, uint at) {
-    if (F.has_cloth != CLOTH_OPEN) return 1.0f;
+    if (cloth_here(F) != CLOTH_OPEN) return 1.0f;
     return asfloat(F.path_left[at].to[1]);
 }
 
@@ -122,7 +122,7 @@ void add_path(FRAME, uint at, Pixel x, float3 v, Brdf m, Reservoir c, float pdf,
     float value;
     if (take) { r = c; value = luminance(f); }
     else value = luminance(path_light(F, x, v, m, r, leg) * left_now(F, at));
-    if (take && F.has_cloth == CLOTH_OPEN) F.path_left[at].now = pack_light(left);
+    if (take && cloth_here(F) == CLOTH_OPEN) F.path_left[at].now = pack_light(left);
     r.id = max(rng >> 22, 1u);
     r.weight = value > 0.0f ? total / value : 0.0f;
     r.flags = (r.flags & 0xffffu) | (1u << 16);
@@ -162,7 +162,7 @@ KERNEL_LINE(send_paths) {
         Hit h;
         w.flags = specular ? PATH_SPECULAR : 0u;
         bool met = trace_bounce(F, origin, dir, h);
-        if (F.has_cloth == CLOTH_OPEN) {
+        if (cloth_here(F) == CLOTH_OPEN) {
             // By chance the ray goes on between the threads of cloth, or ends at them.
             float3 left = float3(1.0f);
             float chance = 1.0f, far_ = 0.0f;
@@ -309,7 +309,7 @@ KERNEL(pick_before) {
     // things move.
     float3 v = normalize(F.camera_position - float3(x.p));
     bool same = length(float3(x.p) - float3(F.surfaces_before[from].p)) < 2.0f * x.t * F.pixel_angle / max(dot(unpack_direction(x.ng), v), 0.1f);
-    if (same && random(rng) > 0.125f) from |= PAST_OPEN_HERE | PAST_OPEN_THERE;
+    if (same && random(rng) > 0.125f && path_changed(F, x, F.paths[from]) == 0.0f) from |= PAST_OPEN_HERE | PAST_OPEN_THERE;
     else list_add(F, LIST_LOOK, at);
     F.path_points[at].history = from;
 }
@@ -356,7 +356,7 @@ KERNEL_LINE(look_before) {
     float3 there = (pixel_flags(x) & PIXEL_MOVED) != 0u ? left_now(F, at) : check_before(F, y, x, F.paths_shared[at]);
     if (max3(here) > 0.0f) open |= PAST_OPEN_HERE;
     if (max3(there) > 0.0f) open |= PAST_OPEN_THERE;
-    if (F.has_cloth == CLOTH_OPEN) {
+    if (cloth_here(F) == CLOTH_OPEN) {
         open |= PAST_LOOKED;
         F.path_left[at].to[0] = pack_light(here);
         F.path_left[at].to[1] = pack_light(there);
@@ -405,11 +405,17 @@ KERNEL(reuse_before) {
         write_path_surface(F, at, y);
         F.path_points[at].white = pixel_white(F, y, normalize(F.camera_position - float3(y.p)));
         F.paths_shared[at] = F.paths[from];
-        if (F.has_cloth == CLOTH_OPEN) F.path_left[at].now = F.path_left[from].before;
+        if (cloth_here(F) == CLOTH_OPEN) F.path_left[at].now = F.path_left[from].before;
         return;
     }
     if (nearest != from) lost = history_lost(F, at, from, x, 1.0f);
     Path here = F.paths_shared[at], there = F.paths[from];
+    // A way that cloth has moved across may have been closed when the old path was found. Then the old path goes and the new one counts in full, by the
+    // same chance for both so that all light is counted once.
+    uint chances = random_seed(px, F.frame, 43u);
+    float chance = random(chances);
+    if (chance < path_changed(F, x, there)) past &= ~PAST_OPEN_HERE;
+    if (chance < path_changed(F, x, here)) past &= ~PAST_OPEN_THERE;
     Reservoir r = unpack_path(here);
     uint rng = random_seed(px, F.frame, 42u);
     write_path_surface(F, at, x);
@@ -442,7 +448,7 @@ KERNEL(reuse_before) {
     float value = take ? luminance(yx) : a;
     float weight = value > 0.0f ? total / value : 0.0f;
     if (!(weight < 1e18f)) weight = 0.0f;
-    if (take && F.has_cloth == CLOTH_OPEN) F.path_left[at].now = pack_light(left_yx);
+    if (take && cloth_here(F) == CLOTH_OPEN) F.path_left[at].now = pack_light(left_yx);
     F.paths_shared[at] = updated_path(take ? there : here, uint(mx + mq + 0.5f), weight, finite_or_same(color, float3(r.color)), random(rng));
 }
 
@@ -535,7 +541,7 @@ KERNEL_LINE(look_shared) {
     uint entry = list_get(F, LIST_SHARE, px.x), at = entry / PAIRS, k = entry % PAIRS;
     float3 left = path_left_from(F, path_surface(F, shared_partner(F, at, F.shifts[at].offsets, k)), F.paths_shared[at], false);
     if (max3(left) > 0.0f) {
-        if (F.has_cloth == CLOTH_OPEN) {
+        if (cloth_here(F) == CLOTH_OPEN) {
             F.path_left[at].to[k] = pack_light(left);
             F.shifts[at].to[k].light = pack_light(unpack_light(F.shifts[at].to[k].light) * left);
         }
@@ -637,7 +643,7 @@ KERNEL(merge_paths) {
     uint whose;
     Path m = merged(F, px, at, x, whose);
     F.paths[at] = m;
-    if (F.has_cloth == CLOTH_OPEN) {
+    if (cloth_here(F) == CLOTH_OPEN) {
         if (whose == PAIRS) F.path_left[at].before = F.path_left[at].now;
         else F.path_left[at].before = F.path_left[shared_partner(F, at, F.shifts[at].offsets, whose)].to[whose];
     }

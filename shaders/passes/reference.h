@@ -74,7 +74,7 @@ float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng, OUT(float3) firs
 
         // Between the threads of thin cloth light goes on as if nothing were there, and chance says which of the two a ray does. Like a pane this
         // changes neither where a ray is said to come from nor how it was picked, so its weight against rays to lamps stays right.
-        if (F.has_cloth == CLOTH_OPEN) {
+        if (cloth_here(F) == CLOTH_OPEN) {
             float3 straight = straight_through(F, h, r.dir);
             float goes = max3(straight);
             if (goes > 0.0f && random(rng) < goes) {
