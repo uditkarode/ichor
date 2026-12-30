@@ -106,7 +106,7 @@ Mirror image_of(FRAME, Hit h, Surface s, float3 to, float3 weight, float roughne
 PaneHit pane_hit(FRAME, uint at, uint slot) {
     if (F.pane_hit_mode == PANE_SEPARATE) return F.pane_hits[slot];
     PaneHit h;
-    h.instance = F.pane_hit_mode == PANE_IN_SEEN ? F.seen[at].distance_or_mirror : F.seen[at].instance;
+    h.instance = F.pane_hit_mode == PANE_IN_SEEN ? F.seen[at].distance_or_mirror : F.seen[at].instance & ~SEEN_WATER;
     h.primitive = F.seen[at].primitive;
     h.bary = F.seen[at].bary;
     return h;
@@ -145,9 +145,9 @@ KERNEL_HOLES(primary) {
     float3 was = float3(0.0f);
     Images mirrors;
     mirrors.most = mirrors.sum = mirrors.other_most = 0.0f;
-    // Whether the ray is in water, how strong the waves of that are, and the way that the ray took into it.
-    float strong = 0.0f;
-    bool wet = (CAMERA_OMITS & OMIT_LAND) == 0u && F.land_map != NO_TEXTURE && is_in_water(F, r.origin, strong), bent = false;
+    // Which water the ray is in, whether it is in one, and whether it has gone through its surface.
+    uint liquid = 0u;
+    bool wet = (CAMERA_OMITS & OMIT_LAND) == 0u && F.land_map != NO_TEXTURE && is_in_water(F, r.origin, liquid), bent = false;
     for (int pane = 0; pane < PANES_SEEN; pane++) {
         Hit h;
         h.instance = first.instance;
@@ -160,8 +160,8 @@ KERNEL_HOLES(primary) {
         // uses the first hit for the correction to its origin.
         if (pane == 0 && needs_lift(s.flags)) lift = FIRST_LIFT;
         if (wet) {
-            float3 keeps = exp(-water_fades(strong) * h.t);
-            base += through * water_light(F, r.origin, strong) * (1.0f - keeps);
+            float3 keeps = exp(-water_fades(liquid) * h.t);
+            base += through * water_light(F, r.origin, liquid) * (1.0f - keeps);
             through *= keeps;
         }
         if ((CAMERA_OMITS & OMIT_WATER) == 0u && (s.flags & MATERIAL_WATER) != 0u) {
@@ -173,7 +173,7 @@ KERNEL_HOLES(primary) {
                 s.roughness = 0.8f;
                 s.relief = s.coat_roughness = 0.0f;
             } else {
-                strong = F.materials[F.instances[h.instance].material].cutoff;
+                liquid = F.materials[F.instances[h.instance].material].liquid;
                 Crossing c = cross_glass(F, h, s, r.dir);
                 gone += h.t;
                 bool flat_;
@@ -219,6 +219,7 @@ KERNEL_HOLES(primary) {
         }
         age(F, s, true);
         soak(F, s, h.instance < F.first_mover);
+        if (s.water > 0.05f) F.seen[at].instance = first.instance | SEEN_WATER;
         found = true;
         if ((CAMERA_OMITS & OMIT_COAT) == 0u && s.coat > 0.0f) {
             Surface c = s;
@@ -350,7 +351,7 @@ KERNEL_HOLES(primary) {
         through *= clear_;
     }
     if (!found) base += through * min(sky_seen(F, r.dir), float3(brightest(F) * 4.0f));
-    if (!found && wet) base += through * water_light(F, r.origin, strong);
+    if (!found && wet) base += through * water_light(F, r.origin, liquid);
     before = place_before(F, found ? float4(was, 1.0f) : float4(r.dir, 0.0f));
     // The pixel's center, not the jittered ray through it, is where the motion begins.
     float2 now = (float2(px) + 0.5f + F.jitter) / F.size, motion = put ? float2(NO_PAST) : before - now;

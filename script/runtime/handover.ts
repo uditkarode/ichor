@@ -1,5 +1,6 @@
 /** What the scripts hand to the engine when a place is loaded, as JSON. The engine's side is app/game. */
 import type { FileMaterials } from "./defs.js"
+import { host } from "./host.js"
 import type { Block, Q4, V3 } from "./host.js"
 
 /** What the place stands on. It comes first, and all questions in host.ts are about the world with it in place. */
@@ -92,8 +93,9 @@ export interface Filling {
   /** The figure of the player, or nothing for a player whose body is not shown. */
   player: string | null
   player_wardrobe?: readonly string[]
-  /** The models that fly in effects, and the lamp of these with how many there are of it. */
-  pieces?: string[]
+  /** The models that there can be copies of: those that kinds show, and the pieces of effects. */
+  copied: string[]
+  /** The lamp of effects, with how many there are of it. */
   glows?: { model: string; count: number }
 }
 
@@ -114,7 +116,7 @@ export interface ModelMade {
   made_of?: string | null
   /** Whether it is a bottle, a glass or the like: see `Object.vessel` in pkg/scene/objects.blood. */
   vessel?: boolean
-  /** The model before it in the list that this one is, without any glow. */
+  /** The model before it in the list that this one is, without any glow. There is no such model when that one has no glow either. */
   off?: string
   /** Its wheels, which turn, and more parts beside those of its file. */
   wheels?: { at: V3; radius: number; wide: number }[]
@@ -123,3 +125,5 @@ export interface ModelMade {
 
 /** What the model of a thing is called while its lamps are off. */
 export const unlit = (model: string): string => `${model} (off)`
+/** Shows a thing with its model and with its lamps on or off, which is the same for a model without lamps. Tells whether it can have that model. */
+export const showModel = (t: { slot: number; model: string; lit: boolean }): boolean => (!t.lit && host.model(t.slot, unlit(t.model))) || host.model(t.slot, t.model)

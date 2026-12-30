@@ -12,6 +12,8 @@ declare module "ichor" {
   export interface Kinds {}
   /** Named things of all places, with their kind. */
   export interface Things {}
+  /** Kinds that say with `most` how many of them rules can spawn. */
+  export interface Spawns {}
   /** Areas of all places and of their base scenes, with the names of their spots. */
   export interface Areas {}
   /** Surfaces of base scenes to put things on, such as "bar.counter". */
@@ -47,6 +49,8 @@ declare module "ichor" {
 
   /** The name of a file in kinds/, or of a model, which then only stands there. `ichor help models` lists those of the library. */
   export type KindName = keyof Kinds & string
+  /** A kind that rules can spawn, because its file says `most`. */
+  export type SpawnedKind = keyof Spawns
   /** A name on the left side of `things` in a place: "safe" for `safe: put("safe", { ... })`. */
   export type ThingName = keyof Things & string
   /** A room or a zone from `areas` of a place, or an area of its base. `ichor help honore` lists those of a base. */
@@ -121,6 +125,8 @@ declare module "ichor" {
      * several keys, or says which button it is: `keys: { gas: ["w", "right_trigger"] }`.
      */
     keys?: Readonly<Record<string, Key | Button | readonly (Key | Button)[]>>
+    /** Whether rules or poses of the game make effects, such as sparks, dust or fire: `ichor help effects`. Their pieces and lamps are made when a place is loaded. false by default. */
+    effects?: boolean
     /** The pause screen, which the escape key opens. It is there without this. false for a game without one. */
     menu?: false | MenuDef
   }
@@ -192,6 +198,8 @@ declare module "ichor" {
     figure?: FigureName | "none"
     /** The clothes that they begin with, as for a character. `player.wear` changes them. */
     wear?: readonly Wear[]
+    /** The garments that `player.wear` can put on them besides those, as for a character. */
+    wardrobe?: readonly GarmentName[]
     /** Meters a second: 1.6, 4 and 0.9 by default. */
     walk?: number
     run?: number
@@ -253,8 +261,14 @@ declare module "ichor" {
      * rule tells what that is. As its model says by default, which is "still" for most.
      */
     body?: "still" | "loose" | "thin" | "flying"
-    /** How many of it can be there at a time that rules spawned: 64 by default. The oldest one that flies or has `seconds` makes room for a new one. They are made ready when the place is loaded. */
+    /** For a kind that rules bring with `spawn` or `launch`: how many of them can be there at a time. They are made ready when a place is loaded, and without this there are none. The oldest one that flies or has `seconds` makes room for a new one. */
     most?: number
+    /** Names that rules give to those that they spawn, so that `world.thing("boss")` knows them: `names: ["boss"]`. */
+    names?: readonly string[]
+    /** Other models that its `pose` can give it, such as a broken one: `forms: ["vase_broken"]`. They are made ready when a place is loaded. */
+    forms?: readonly ModelName[]
+    /** The models that `self.show` shows copies of. */
+    shows?: readonly ModelName[]
     /**
      * For what is made to be aimed, as a gun, a bow or a camera: how it is held, and where. Whoever has it in their hand points its front at what they
      * aim at: the player at the middle of the picture, and a character at who `aimAt` names. It needs `carry`. `ichor help aiming` has an example.
@@ -401,7 +415,7 @@ declare module "ichor" {
     seconds?: number
     /** Whether it is there at all. true by default. What does not show at the start takes no room, so others can be put where it is. */
     shown?: boolean
-    /** Another model for it, from assets/ or the library, such as a broken one. Its name has to be written in this file. */
+    /** Another model for it, from assets/ or the library, such as a broken one, which `forms` of its kind has to name: `forms: ["vase_broken"]`. */
     model?: ModelName
     /** Whether what glows on its model gives light. true by default. `ichor help light` has a lamp with a switch. */
     lit?: boolean
@@ -565,7 +579,7 @@ declare module "ichor" {
     stick(to?: Body | null): void
     /**
      * Shows copies of a model, until the next time with the same model. An empty list shows none. They throw shadows and are seen
-     * in mirrors, but everyone goes through them, and what glows in them lights nothing else.
+     * in mirrors, but everyone goes through them, and what glows in them lights nothing else. The kind names the model: `shows: ["moth"]`.
      */
     show(copies: Copies, how: { readonly model: ModelName }): void
   }
@@ -604,10 +618,15 @@ declare module "ichor" {
     /** Their clothes when they come into the world, as real cloth: wear: ["jeans", { garment: "tee", dye: "#aa3333" }]. What lies over what is up to the
      * garments, not to the order here. Only for a figure without clothes of its own. `self.wear` changes them. ichor help clothes */
     wear?: readonly Wear[]
+    /** The garments that rules can put on them with `self.wear` besides those that they begin with: wardrobe: ["jacket"]. The cloth of each is made ready
+     * when a place is loaded. */
+    wardrobe?: readonly GarmentName[]
     label?: string | ((e: Event) => string)
     state?: S
-    /** How many of them can be there at a time that rules spawned: 8 by default. */
+    /** For those whom rules spawn: how many of them can be there at a time. They are made ready when a place is loaded, and without this there are none. Each has a body of its own, which takes memory. */
     most?: number
+    /** Names that rules give to those whom they spawn, so that `world.thing("boss")` knows them: `names: ["boss"]`. */
+    names?: readonly string[]
     /** Meters a second: 1.3, 3.6 and 0.9 by default, and for an animal what its figure says. */
     walk?: number
     run?: number
@@ -686,7 +705,7 @@ declare module "ichor" {
     /** Their clothes, from the skin outwards. Hats, bags and the like are things that are `worn`, and among their `items`. */
     readonly wears: readonly Worn[]
     /** Changes all their clothes at once: `self.wear(["jeans", "tee", "jacket"])`. To take one off: `self.wear(self.wears.filter(w => w.garment !== "jacket"))`.
-     * The names of the garments have to be in quotes in some call of wear, since they are made ready when the place is loaded. */
+     * What they did not begin with has to be in the `wardrobe` of their kind, or of the player in game.ts. */
     wear(clothes: readonly Wear[]): void
     /** Whether they have a thing, by its name or its kind. */
     has(what: ThingName | KindName): boolean
@@ -725,8 +744,8 @@ declare module "ichor" {
     reload(how?: { readonly seconds?: number }): void
     /** Whether they do that now: `if (player.reloads) return` in the rule that shoots. */
     readonly reloads: boolean
-    /** The same as `shoot` for what takes time to get there, as an arrow or a ball of paint: a new thing of a kind whose body is flying or loose, so many meters a second fast. Its `hit` rule tells the rest. */
-    launch<K extends KindName>(kind: K, speed: number, how?: Shot & Start<K> & { readonly seconds?: number }): ThingOf<K>
+    /** The same as `shoot` for what takes time to get there, as an arrow or a ball of paint: a new thing of a kind whose body is flying or loose and that says `most`, so many meters a second fast. Its `hit` rule tells the rest. */
+    launch<K extends SpawnedKind>(kind: K, speed: number, how?: Shot & Start<K> & { readonly seconds?: number }): ThingOf<K>
   }
   export interface Shot {
     /** Degrees that it can miss by. 0 by default. */
@@ -819,9 +838,9 @@ declare module "ichor" {
     readonly stage: "play" | "won" | "lost"
     /** What `win` or `lose` was told. */
     readonly ending: string
-    /** What the player was told with `hint`. The engine shows it for a while at the bottom of the picture, until a screen of the game has the word `message`. */
+    /** What the player was told with `hint`. The engine shows it for a while at the bottom of the picture, unless a screen of the game `shows` it. */
     readonly message: string | null
-    /** What the use key, E, does with the thing in front of the player, such as "Take the key". The engine shows it with the key, and a dot in the middle of the picture, until a screen of the game has the word `prompt`. */
+    /** What the use key, E, does with the thing in front of the player, such as "Take the key". The engine shows it with the key, and a dot in the middle of the picture, unless a screen of the game `shows` it. */
     readonly prompt: string | null
     /** The camera: other views, zoom, shake, focus, fade and bars. */
     readonly camera: Camera
@@ -837,22 +856,23 @@ declare module "ichor" {
     talk(dialogue: DialogueName): void
     /** The dialogue that runs now, for a screen of your own: `ichor help dialogue`. */
     readonly dialogue: Talk | null
-    /** What people say now. The engine shows it at the bottom of the picture until a screen of the game has the word `lines`. */
+    /** What people say now. The engine shows it at the bottom of the picture, unless a screen of the game `shows` it. */
     readonly lines: readonly { readonly who: string; readonly text: string }[]
     thing<N extends ThingName>(name: N): ThingOf<Things[N] & KindName>
     /** All things of a kind. Those that were removed are not among them. */
     all<K extends KindName>(kind: K): readonly ThingOf<K>[]
     /**
      * Brings a new thing or character into the world, and returns it. Where it goes is told as in `put`, but `in` alone is another
-     * free place of the area each time, and a point is taken as it is. Its `start` rule runs at once. The name of the kind has to be
-     * somewhere in quotes. When `most` of the kind are there already, the oldest one that flies or has `seconds` goes. Without such a
-     * one, or when there is no room, the rule ends here with a mistake that tells so.
+     * free place of the area each time, and a point is taken as it is. Its `start` rule runs at once. The kind says with `most` how many
+     * of it there can be. When as many are there already, the oldest one that flies or has `seconds` goes. Without such a one, or when
+     * there is no room, the rule ends here with a mistake that tells so.
      * @example
+     * // kinds/drone.ts has most: 6, and kinds/shard.ts has most: 40.
      * const drone = world.spawn("drone", { in: "yard", state: { health: 3 } })
      * drone.goTo("yard.middle")
      * world.spawn("shard", { at: self.at, speed: [world.random(-2, 2), 3, world.random(-2, 2)], seconds: 5 })
      */
-    spawn<K extends KindName>(kind: K, where: Where & Start<K> & Spawned): ThingOf<K>
+    spawn<K extends SpawnedKind>(kind: K, where: Where & Start<K, SpawnedKind> & Spawned): ThingOf<K>
     /**
      * What a straight line meets first: a thing, someone, or the level. It goes to a point, to something, or along a direction. What
      * it begins at is not in its way, and thin things are in nobody's.
@@ -1164,7 +1184,7 @@ declare module "ichor" {
    * in kinds/: it stands still, is solid, and has no rules. `ichor help models` lists them.
    */
   export function put<K extends KindName>(kind: K, where: Where & Start<K> & Going<K>): Put
-  type Start<K extends KindName> = { /** What of its state is different at first from that in its kind: `put("jar", { on: "shelf", state: { holds: "flour" } })`. */ readonly state?: Partial<StateOf<K>> } & (Kinds[K] extends CharacterKind<infer _> ? { readonly patrol?: readonly Spot[]; readonly wait?: number; /** What they come with: `items: ["hat", "blaster"]`. The last one that is not worn is in their hand. */ readonly items?: readonly KindName[] } : {})
+  type Start<K extends KindName, I extends KindName = KindName> = { /** What of its state is different at first from that in its kind: `put("jar", { on: "shelf", state: { holds: "flour" } })`. */ readonly state?: Partial<StateOf<K>> } & (Kinds[K] extends CharacterKind<infer _> ? { readonly patrol?: readonly Spot[]; readonly wait?: number; /** What they come with: `items: ["hat", "blaster"]`. The last one that is not worn is in their hand. */ readonly items?: readonly I[] } : {})
   /** What a place can tell about a thing beside where it goes at first. */
   type Going<K extends KindName> = Kinds[K] extends CharacterKind<infer _> ? {} : {
     /** Points that it goes through by itself, from where it is put: see `travel` of its kind. */
@@ -1174,7 +1194,7 @@ declare module "ichor" {
   }
   /** What `spawn` can tell beside where it goes. */
   export interface Spawned {
-    /** A name of its own, such as "boss". Without one it is called after its kind, as in "drone_7". */
+    /** A name of its own, such as "boss". Without one it is called after its kind, as in "drone_7". `names: ["boss"]` in its kind lets `world.thing("boss")` find it. */
     readonly name?: string
     /** Meters a second that it begins with, for what is loose or flies. */
     readonly speed?: Vec3
@@ -1574,6 +1594,8 @@ declare module "ichor" {
     credit?: string
     /** Other names of it, with commas between them, that `ichor make` finds it by. */
     words?: string
+    /** Whether it only holds the place of something that is still to be made, as a gray box of `ichor make` does. The next model that `ichor make` finds or fetches under its name takes its place. */
+    placeholder?: true
   }
   /**
    * What materials in a model file are, by their names in the file. A name that the file does not have is refused, with a list of those that it has.
@@ -1831,6 +1853,12 @@ declare module "ichor" {
     pauses?: boolean
     /** Those with a higher one are in front. */
     layer?: number
+    /**
+     * What this screen shows in place of the engine, which else shows it by itself: what the use key does, what the player was told, and
+     * what people say. A screen that reads `world.prompt`, `world.message` or `world.lines` says it here: `shows: ["prompt", "message"]`,
+     * or `shows: []` when it only looks at them.
+     */
+    shows?: readonly ("prompt" | "message" | "lines")[]
     /** Whether it also shows in cutscenes. false by default. ui/captions.tsx takes the place of the lines that each game shows there. */
     cutscenes?: boolean
   }

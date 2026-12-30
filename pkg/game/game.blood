@@ -64,6 +64,36 @@ pub fn ask_engine(folders: Folders, library: str, function: str, text: str) -> s
     g.finish(g.script.call(function, text, PATIENT), outside)?
 }
 
+/// The same with what the files in the game's assets/ export, for which they run one by one: a mistake in one of them hides no other, and
+/// the scripts are told why it is missing. Without a game there are none.
+pub fn ask_with_assets(folders: Folders, library: str, function: str, text: str) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError } {
+    let g = Game { folders: folders.clone(), script: engine_scripts(folders)? }
+    defer g.close()
+    let outside = Outside { library: library.clone(), scripts: "" }
+    let _ = g.finish(g.script.run("start.js", "import 'runtime/main.js'\nimport 'library.js'"), outside)?
+    if std.sys.Fs.exists(std.path.join(folders.game, "game.ts"))? {
+        let (files, mistakes) = emit(folders, false)?
+        let unread: Vec<str> = if mistakes == "" { [] } else { whys_in(mistakes_in(mistakes, folders)?) }
+        for x in files { if std.sys.Fs.exists(std.path.join(folders.out("js"), x))? { g.script.add(x, read(std.path.join(folders.out("js"), x))?) } }
+        for x in files {
+            if (std.path.parent(x) ?? "") != "assets" || unread.any(|u| u.starts_with(x[0..x.len() - 2])) { continue }
+            let run = "import made from '$x'\nglobalThis.own_assets['${x["assets/".len()..x.len() - 3]}'] = made"
+            try { let _ = g.finish(g.script.run("own/$x", run), outside)? } catch { Wrong { json } => unread.append_move(whys_in(json)) }
+        }
+        let _ = g.finish(g.script.run("unread.js", "globalThis.unread_assets = ${std.json.encode(unread)}"), outside)?
+    }
+    g.finish(g.script.call(function, text, PATIENT), outside)?
+}
+
+@derive(std.Json) priv struct Mistake { why: str, at: str = "" }
+@derive(std.Json) priv struct Mistakes { failed: Vec<Mistake> }
+
+/// What an answer says that went wrong, one line for each, which begins with where it is.
+priv fn whys_in(json: str) -> Vec<str> {
+    let all = try { std.json.decode<Mistakes>(json)?.failed } catch { std.json.Bad { .. } => return [json.clone()] }
+    [if m.at == "" { m.why.clone() } else { "${m.at}: ${m.why}" } for m in all]
+}
+
 /// What the engine has to say about a word, as JSON.
 pub fn help(folders: Folders, library: str, word: str) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError } {
     let j = std.json.Writer.new()
@@ -71,31 +101,13 @@ pub fn help(folders: Folders, library: str, word: str) -> str needs { ichor.scri
     j.field_str("word", word)
     j.field_str("names", read(folders.out("names.d.ts"))?)
     j.field_str("types", read(std.path.join(folders.engine, "script/ichor.d.ts"))?)
-    put_assets(mut j, "own", folders)?
     j.key("kernels")
     j.begin_object()
     j.field_str("ichor.rs", read(std.path.join(folders.engine, "script/kernels/ichor.rs"))?)
     for x in ["kernels/moths.rs", "kinds/lamp.ts", "tests/scatter.ts"] { j.field_str(x, read(std.path.join(folders.engine, "games/moths/$x"))?) }
     j.end_object()
     j.end_object()
-    ask_engine(folders, library, "engine_help", j.finish())?
-}
-
-/// Writes the scripts in the game's assets/ as a list with the name and the text of each.
-pub fn put_assets(mut j: std.json.Writer, field: str, folders: Folders) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let folder = std.path.join(folders.game, "assets")
-    j.key(field)
-    j.begin_array()
-    if std.sys.Fs.exists(folder)? {
-        for e in std.sys.Fs.list(folder)? {
-            if !e.name.ends_with(".ts") { continue }
-            j.begin_object()
-            j.field_str("name", e.name[0..e.name.len() - 3])
-            j.field_str("text", read(std.path.join(folder, e.name))?)
-            j.end_object()
-        }
-    }
-    j.end_array()
+    ask_with_assets(folders, library, "engine_help", j.finish())?
 }
 
 /// Models by their names, as `add_models` reads them. `names` is a list in JSON.
@@ -103,28 +115,6 @@ pub fn models_named(folders: Folders, library: str, names: str) -> str needs { i
     let g = Game.open(folders, library, .None)?
     defer g.close()
     g.tell("engine_models", names, library)?
-}
-
-/// The names of what code for `ichor run` can use. It gets those that it has a word of.
-priv const HANDED: [str; 4] = ["bot", "world", "player", "level"]
-
-/// Whether `word` is in the code by itself, so "bot" is not in "bottle".
-/// What the engine shows by itself when no screen of a game has these words.
-priv const SHOWN_BY_SCREENS: [str; 3] = ["prompt", "message", "lines"]
-
-priv fn has_word(code: str, word: str) -> bool {
-    let text = std.bytes.of_str(" $code ")
-    let w = std.bytes.of_str(word)
-    for i in 1..text.len() - w.len() {
-        if text[i..i + w.len()] == w[..] && !in_word(text[i - 1]) && !in_word(text[i + w.len()]) { return true }
-    }
-    false
-}
-priv fn in_word(c: u8) -> bool { (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 36 }
-
-test "a word is by itself" {
-    assert has_word("return bot.items", "bot") && has_word("bot", "bot")
-    assert !has_word("world.thing(\"bottle\")", "bot") && !has_word("robot", "bot")
 }
 
 /// Compiles a game and runs its files once. `code` is some for `ichor run`. The types are not checked by this.
@@ -145,26 +135,19 @@ priv fn Game.load(mut g: Game, library: str, code: Option<str>) needs { ichor.sc
     let outside = Outside { library: library.clone(), scripts: folders.out("js") }
     let kernels = g.open_kernels(outside)?
     if code is .Some(c) {
-        let names: Vec<str> = [n.clone() for n in HANDED if has_word(c, n)]
-        let used: Vec<str> = [n.clone() for n in kernels if has_word(c, n)]
-        let import_ = if used.len() == 0 { "" } else { "import { ${std.text.join(used, ", ")} } from \"kernels\"; " }
+        let import_ = if kernels.len() == 0 { "" } else { "import { ${std.text.join(kernels, ", ")} } from \"kernels\"; " }
         std.sys.Fs.make_dir_all(folders.out(""))?
         // On one line with the start of the code, so that its lines keep their numbers.
-        std.sys.Fs.write(std.path.join(folders.game, CODE), std.bytes.of_str("import type { Trial } from \"ichor\"; ${import_}export default ({ ${std.text.join(names, ", ")} }: Trial) => { $c\n}\n"))?
+        std.sys.Fs.write(std.path.join(folders.game, CODE), std.bytes.of_str("import type { Trial } from \"ichor\"; ${import_}export default ({ bot, world, player, level }: Trial) => { $c\n}\n"))?
     }
     let (files, mistakes) = emit(folders, code is .Some(_))?
     if mistakes != "" { fail Wrong { json: mistakes_in(mistakes, folders)? } }
-    let shows: Vec<str> = []
-    for x in files {
-        let text = read(std.path.join(folders.out("js"), x))?
-        if x.starts_with("ui/") || x.starts_with("shared/") { for w in SHOWN_BY_SCREENS { if has_word("$text", w) && !shows.any(|s| s == w) { shows.push(w.clone()) } } }
-        g.script.add(x, text)
-    }
+    for x in files { g.script.add(x, read(std.path.join(folders.out("js"), x))?) }
     let start = "import 'runtime/main.js'\nimport 'library.js'\n${gathered("", files, "files_of_game")}"
     if code is .Some(_) { start.push("\nglobalThis.code_to_run = f${files.len() - 1}.default") }
     g.about = try {
         let _ = g.finish(g.script.run("start.js", start), outside)?
-        g.finish(g.script.call("engine_load", std.json.encode(shows), PATIENT), outside)?
+        g.finish(g.script.call("engine_load", "", PATIENT), outside)?
     } catch {
         Wrong { json } => {
             // The error of a script says little when its cause is a wrong import or a part that is missing. The types tell where that is.
@@ -317,7 +300,7 @@ priv fn Game.drive(mut g: Game, mut st: Stage, mut m: ichor.motion.Motion, move 
 @derive(std.Json) pub struct PictureFile { pub name: str, pub width: u32, pub height: u32 }
 
 /// Finds the pictures for screens, in the order of the alphabet.
-pub fn pictures_of(folders: Folders) -> Vec<PictureFile> needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn pictures_of(folders: Folders) -> Vec<PictureFile> needs { std.sys.Fs } fails { Broken, std.sys.IoError } {
     let folder = std.path.join(folders.game, "assets")
     let out: Vec<PictureFile> = []
     if !std.sys.Fs.exists(folder)? { return out }
@@ -326,7 +309,7 @@ pub fn pictures_of(folders: Folders) -> Vec<PictureFile> needs { std.sys.Fs } fa
     for name in names {
         // The size is behind the eight bytes that every PNG begins with, and the length and the name of its first part.
         let b = std.sys.Fs.read(std.path.join(folder, name))?
-        if b.len() < 24 { continue }
+        if b.len() < 24 || b[12..16] != std.bytes.of_str("IHDR").view_of() { fail Broken { why: "assets/$name is no PNG file" } }
         let at: fn([u8], u64) -> u32 = { b, i => (b[i].to_u32() << 24) | (b[i + 1].to_u32() << 16) | (b[i + 2].to_u32() << 8) | b[i + 3].to_u32() }
         out.push(PictureFile { name: name.clone(), width: at(b, 16), height: at(b, 20) })
     }

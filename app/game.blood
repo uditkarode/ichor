@@ -7,16 +7,13 @@ fn library_of(engine: str, game: str) -> str needs { ichor.sound.Decoder, std.sy
     j.begin_object()
     j.key("models")
     j.begin_object()
-    for line in (std.sys.Fs.read_text(std.path.join(engine, "assets/props/list.txt")) ?? "").split("\n") {
-        let parts = [x.trim().clone() for x in line.split("|")]
-        if parts.len() < 2 || line.starts_with("#") { continue }
-        let size = [std.num.parse_f32(x.trim()) ?? 0.0 for x in parts[1].split(" x ")]
-        if size.len() != 3 { continue }
-        j.key(parts[0])
+    let list = std.path.join(engine, "assets/props/list.txt")
+    if std.sys.Fs.exists(list)? { for x in listed_in(try { std.sys.Fs.read_text(list)? } catch { std.Malformed { .. } => fail Refused { why: "$list is no text" }, _ => ? })? {
+        j.key(x.0)
         j.begin_array()
-        for x in size { j.f64(x.to_f64()) }
+        for v in x.1 { j.f64(v.to_f64()) }
         j.end_array()
-    }
+    } }
     j.end_object()
     j.key("figures")
     j.begin_array()
@@ -39,6 +36,26 @@ fn library_of(engine: str, game: str) -> str needs { ichor.sound.Decoder, std.sy
     put_garments(mut j, [std.path.join(f, CLOTHES) for f in [engine.clone(), game.clone()]])?
     j.end_object()
     j.finish()
+}
+
+/// The models in the list that tools/props.py writes, with the size of each: `cup | 0.12 x 0.1 x 0.08 | CC0 | who made it`. Lines that begin
+/// with # say what the list is.
+priv fn listed_in(text: str) -> Vec<(str, Vec<f32>)> fails { Refused } {
+    let out: Vec<(str, Vec<f32>)> = []
+    for line in text.split("\n") {
+        if line.trim() == "" || line.starts_with("#") { continue }
+        let parts = [x.trim().clone() for x in line.split("|")]
+        let size: Vec<f32> = []
+        if parts.len() > 1 { for x in parts[1].split(" x ") { if (try std.num.parse_f32(x.trim())).ok() is .Some(v) { size.push(v) } } }
+        if size.len() != 3 { fail Refused { why: "assets/props/list.txt has a line without a name and a size: $line. Make it again with uv run tools/props.py" } }
+        out.push((parts[0].clone(), size))
+    }
+    out
+}
+
+test "a line of the list of props that has no size is refused" {
+    assert listed_in("# name | size\n\ncup | 0.1 x 0.2 x 0.3 | CC0 | Ann\n")? == [("cup", [0.1f32, 0.2, 0.3])]
+    for bad in ["cup", "cup | 0.1 x 0.2 | CC0 | Ann", "cup | wide | CC0 | Ann"] { assert (try listed_in(bad)).ok() is .None }
 }
 
 /// Which of the figures garments fit.

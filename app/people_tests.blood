@@ -253,3 +253,22 @@ test "a clip of a game is done once over the pose, and a stance out of one goes 
     for _ in 0..60 { foot = height_of(cast, a.step(cast, FAR_AWAY, TICK, { _ => .Some(0.0) }), "rightFoot") }
     assert foot > 0.4
 }
+
+test "a movement is measured by what a figure says of its joints, and refused when it says nothing" {
+    let (p, m) = group(0, 1)?
+    let x = Measure { who: 0 }
+    let from_ = p.all[0].now.at
+    for k in 0..120u64 {
+        go_on(mut p, mut m, 1)?
+        x.look(p, k.to_f64() / 60.0)?
+    }
+    // The joints of this figure have other names than those of the library.
+    assert !p.cast.kinds[0].skeleton.names.contains("L Hand")
+    assert x.ticks == 120 && x.went > 0.5 && x.went > p.all[0].now.at.distance(from_) - 0.05
+
+    p.cast.kinds[0].skeleton.person = .None
+    match (try x.look(p, 2.0)) {
+        .Ok { .. } => std.test.fail_msg("nobody can know which joint is a foot")
+        .Err { error: e } => { assert e.why.contains("someone") && e.why.contains("leftToes") && e.valid.contains("leftToes") }
+    }
+}

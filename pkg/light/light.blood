@@ -9,8 +9,6 @@ namespace ichor.light
 /// So many of the strongest lamps get rays at the point, and at each place that light bounces off.
 priv const RAYS: u64 = 12
 priv const BOUNCE_RAYS: u64 = 4
-/// How bright a picture of light is on average, where that is not known.
-priv const PICTURED: f32 = 0.25
 /// Meters between the points of the grid, and how far these are off whole meters, where walls often are.
 priv const GRID: f32 = 1.0
 priv const OFF: f32 = 0.43
@@ -57,13 +55,12 @@ pub struct Light {
     priv standing: Vec<Option<math.Transform>> = []
 }
 
-/// Finds the lamps of a scene, also those that move. It is more exact after `ichor.scene.Scene.find_colors`, as `ichor.motion.Motion.new`
-/// is about what light bounces off.
-pub fn Light.new(s: ichor.scene.Scene, sky: Sky) -> Light {
+/// Finds the lamps of a scene, also those that move. `ichor.scene.Scene.find_colors` has to have looked at the pictures of what glows.
+pub fn Light.new(s: ichor.scene.Scene, sky: Sky) -> Light fails { ichor.scene.BadFile } {
     let l = Light { lamps: [], sky }
     for x in s.lamps() {
         let m = s.materials[x.material.to_u64()]
-        let picture = if m.emissive_texture == ichor.scene.NO_TEXTURE { math.Vec3.ONE } else { s.textures[m.emissive_texture.to_u64()].mean ?? math.Vec3.splat(PICTURED) }
+        let picture = s.mean_in(m.emissive_texture)?
         l.lamps.push(Lamp { shining: x, color: m.emissive.mul(picture).scale(1000.0), flags: m.flags })
     }
     l.weigh()
