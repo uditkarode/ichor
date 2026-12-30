@@ -165,7 +165,7 @@ fn Session.tell_cloths(mut s: Session, w: Words, mut j: std.json.Writer) needs {
         j.field_str("fabric", c.fabric)
         j.field_u64("points", c.spots.len())
         j.field_bool("rests", c.rests)
-        if c.now.len() > 0 { j.field_u64("crossings", ichor.trials.cuts(c.now, corners, c.now, corners, true).to_u64()) }
+        if c.now.len() > 0 { j.field_u64("crossings", ichor.cloth.cuts(c.now, corners, c.now, corners, true).to_u64()) }
         j.end_object()
     }
     j.end_array()

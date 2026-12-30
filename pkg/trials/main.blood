@@ -63,7 +63,7 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.F
                 energy += heavy[i] * (0.5 * v * v + 9.81 * now[i].y)
             }
             let (most, mean) = stretch(r.cloth.sheets[0], now)
-            let through_ = if g.num("cuts", 1.0) > 0.0 { cuts(now, corners_, now, corners_, true) } else { 0 }
+            let through_ = if g.num("cuts", 1.0) > 0.0 { ichor.cloth.cuts(now, corners_, now, corners_, true) } else { 0 }
             worst = std.num.max(worst, through_)
             let (push, _) = if r.cloth.solids.len() > 0 { r.sheets.push_on(0) } else { (math.Vec3.ZERO, math.Vec3.ZERO) }
             std.sys.Stdio.write_out("${f + 1} y ${low.y} ${high.y} fast $fast energy $energy stretch $most $mean cuts $through_ push ${push.y} awake ${r.sheets.awake(0)} bad $bad ms ${r.spent[f]}\n")?

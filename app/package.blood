@@ -18,7 +18,6 @@ Package {
         Dep { name: "ichor_sound", allow_ffi: true }
         Dep { name: "ichor_game", caps: [.Fs, .Process, .Scheduler], allow_ffi: true }
         Dep { name: "ichor_script", allow_ffi: true }
-        Dep { name: "ichor_trials", caps: [.Fs, .Process, .Stdio], allow_ffi: true }
         Dep { name: "ichor_start", allow_ffi: true }
         Dep { name: "ichor_metal", allow_ffi: true }
         Dep { name: "ichor_coreaudio", allow_ffi: true }
