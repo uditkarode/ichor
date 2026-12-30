@@ -7,6 +7,7 @@ const RAD = Math.PI / 180
 /** What the camera is looking at is lit. Whoever stays in that light sets off the alarm. */
 export default kind({
   model: "camera_light",
+  forms: ["camera_light_red"],
   body: "thin",
   hint: () => null,
   // `noticed` goes from 0 to 1 while the player is in the light.

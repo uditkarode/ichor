@@ -3,7 +3,7 @@
 import type { Files, KindDef } from "./defs.js"
 import { DOING, host } from "./host.js"
 import type { V3 } from "./host.js"
-import { unlit } from "./handover.js"
+import { showModel } from "./handover.js"
 import type { ModelMade } from "./handover.js"
 import { finish, giveUp, resting } from "./people.js"
 import type { TaskName } from "./people.js"
@@ -370,7 +370,7 @@ export function lamps(w: World, t: ThingState, driver: PersonState | null, now =
   const lit = t.lit ? lux < BRIGHT : lux < DARK
   if (lit === t.lit) return
   t.lit = lit
-  host.model(t.slot, lit ? t.model : unlit(t.model))
+  showModel(t)
 }
 /** Everyone who rides is where they sit, also before the first tick after a change of the files or a saved game. */
 export function seatAll(w: World): void {

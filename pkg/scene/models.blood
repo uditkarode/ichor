@@ -385,6 +385,21 @@ fn hull_corners(points: [math.Vec3], size: math.Vec3) -> Vec<math.Vec3> {
     out
 }
 
+/// Whether a model has a lamp or something else that gives light.
+pub fn Scene.glows(s: Scene, m: Model) -> bool { m.pieces.any(|p| s.materials[s.meshes[p.0.to_u64()].material.to_u64()].glows()) }
+
+/// The color that a model gives back as a whole: that of its surfaces, each for as much of it as it covers. `Scene.find_colors` has to have
+/// looked before.
+pub fn Scene.color_of_model(s: Scene, m: Model) -> math.Vec3 fails { BadFile } {
+    let (sum, all) = (math.Vec3.ZERO, 0.0f32)
+    for p in m.pieces {
+        let area = s.area(Instance { mesh: p.0, object: 0, to_world: p.1 })
+        sum = sum.add(s.color_of(s.materials[s.meshes[p.0.to_u64()].material.to_u64()])?.scale(area))
+        all += area
+    }
+    if all > 0.0 { sum.scale(1.0 / all) } else { math.Vec3.ZERO }
+}
+
 /// What the materials of a model sound like, each word once. One that does not say it counts as an empty word.
 pub fn Scene.likes_of(s: Scene, m: Model) -> Vec<str> {
     let out: Vec<str> = []

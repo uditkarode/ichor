@@ -144,18 +144,18 @@ priv fn picture_of(t: GTexture) -> Option<u64> {
     extensions: Option<GMaterialExtensions>
     extras: Option<GMaterialExtras>
 }
-/// What a material is, as `Matter.read` takes it, and what it sounds like, as `ichor.sound.Stuff.read` does. `layer` is which part of a figure
-/// it is, as in figure.blood, with `gloss`, how glossy that is and where it is skin, and `strands`, which way its hair runs. A `scanned` one has
-/// the pits of a scan. When something shines is "night" for from dusk to dawn, "dims" for what has less light then, and "runs" for that with a
-/// pattern that moves. `around` is the index of refraction of what is around solid glass, `dust` how much dust lies on it, and `gray` the share
-/// of the color that feet, wheels and weather have taken from ground. What is `finished` shows all of weather, wear and gloss in its
-/// pictures already. With the `relief` "shadows" the bumps of its normal map cast shadows on it
-/// in the sun, and with "carved" its triangles have their shape. `fabric` is what it is woven or knitted of, and `fabrics` a picture that says it
-/// for each place. How its threads run is `bolt`, with the meters that 1 is in the texture coordinates across and down and the degrees that the
-/// warp is turned clockwise from up in the picture, or else `threads`: "flat" or "hang", as in `Threads`. `stones` is a map of the single stones
-/// of a wall or of paving, which tools/stones.py makes. Without `vertex_colors` the colors of the corners in its meshes mean something else and
-/// don't show. `grip` is that of `Material`.
-@derive(std.Json) priv struct GMaterialExtras { is: str = "", like: str = "", layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, gray: f64 = 0.0, finished: bool = false, relief: str = "", solid: str = "", fabric: str = "", fabrics: Option<GTextureRef>, threads: str = "", bolt: Vec<f64> = [], stones: Option<GTextureRef> = .None, vertex_colors: bool = true, scanned: bool = false, grip: f64 = 1.0 }
+/// What a material is, as `Matter.read` takes it, and what it sounds like, as `ichor.sound.Stuff.read` does. `layer` is which part of a figure it
+/// is, as in figure.blood, with `gloss`, how glossy that is and where it is skin, and `strands`, which way its hair runs. A `scanned` one has the
+/// pits of a scan. When something shines is "night" for from dusk to dawn, "dims" for what has less light then, and "runs" for that with a pattern
+/// that moves. `around` is the index of refraction of what is around solid glass, and a `drink` is one in a glass. `dust` is how much dust lies on
+/// it, and `gray` the share of the color that feet, wheels and weather have taken from ground. What is `finished` shows all of weather, wear and
+/// gloss in its pictures already. With the `relief` "shadows" the bumps of its normal map cast shadows on it in the sun, and with "carved" its
+/// triangles have their shape. `fabric` is what it is woven or knitted of, and `fabrics` a picture that says it for each place. How its threads run
+/// is `bolt`, with the meters that 1 is in the texture coordinates across and down and the degrees that the warp is turned clockwise from up in the
+/// picture, or else `threads`: "flat" or "hang", as in `Threads`. `stones` is a map of the single stones of a wall or of paving, which
+/// tools/stones.py makes. Without `vertex_colors` the colors of the corners in its meshes mean something else and don't show. `grip` is that of
+/// `Material`.
+@derive(std.Json) priv struct GMaterialExtras { is: str = "", like: str = "", layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, gray: f64 = 0.0, finished: bool = false, relief: str = "", solid: str = "", fabric: str = "", fabrics: Option<GTextureRef>, threads: str = "", bolt: Vec<f64> = [], stones: Option<GTextureRef> = .None, vertex_colors: bool = true, scanned: bool = false, grip: f64 = 1.0, drink: bool = false }
 @derive(std.Json) priv struct GSkin { joints: Vec<u64>, @std.Json(rename: "inverseBindMatrices") inverse_bind: Option<u64>, extras: Option<GFit> }
 @derive(std.Json) priv struct GTarget { node: Option<u64>, path: str }
 @derive(std.Json) priv struct GChannel { sampler: u64, target: GTarget }
@@ -290,7 +290,10 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
                     out.depth = v.distance.to_f32()
                 }
                 if e.index is .Some(x) { out.index = x.ior.to_f32() }
-                if m.extras is .Some(x) { out.index /= x.around.to_f32() }
+                if m.extras is .Some(x) {
+                    out.index /= x.around.to_f32()
+                    if x.drink { out.liquid = .Drink }
+                }
             }
         }
     }
@@ -914,6 +917,13 @@ test "a layer says what is skin, clothes, hair and eyes, however rough it is and
     }
     let scan = std.json.decode<GFile>("{\"materials\":[{\"extras\":{\"layer\":\"head\",\"scanned\":true}}]}")?
     assert material(mut s, scan, [], scan.materials[0]).pits == SCAN_PITS
+}
+
+test "a drink says that it is one, and other glass is none" {
+    let s = Scene.new()
+    let clear = "\"extensions\":{\"KHR_materials_transmission\":{\"transmissionFactor\":1.0},\"KHR_materials_volume\":{\"thicknessFactor\":1.0}}"
+    let g = std.json.decode<GFile>("{\"materials\":[{$clear,\"extras\":{\"is\":\"glass\",\"drink\":true}},{$clear,\"extras\":{\"is\":\"glass\"}}]}")?
+    assert [material(mut s, g, [], x).liquid for x in g.materials] == [Liquid.Drink, Liquid.None]
 }
 
 test "a light says when it shines, and has the color and the strength of its file" {
