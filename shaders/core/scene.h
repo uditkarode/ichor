@@ -276,7 +276,8 @@ void weave(FRAME, INOUT(Surface) s, uint instance, uint3 v, float2 bary, float3 
         wide /= F.detail;
         pixel = float2(length(float2(dot(b.dx, fp.dx), dot(b.dx, fp.dy))), length(float2(dot(b.dy, fp.dx), dot(b.dy, fp.dy))));
     }
-    if (b.said && F.threads != NO_TEXTURE && wide <= THREADS_SEEN * t.wide) {
+    float seen = (t.alike.x < 0.0f ? GRAIN_SEEN : THREADS_SEEN) * t.wide;
+    if (b.said && F.threads != NO_TEXTURE && wide <= seen) {
         float2 at = b.at / t.wide, other, lean, dx = float2(0.0f), dy = float2(0.0f);
         float lod = 0.0f, share = scatter(t, at, other);
         if (fp.width == 0.0f) {
@@ -290,7 +291,7 @@ void weave(FRAME, INOUT(Surface) s, uint instance, uint3 v, float2 bary, float3 
             lean += (threads_at(FABRIC_LEAN(s.fabric), other, dx, dy, lod).xy - lean) * share;
         }
         // They go over into their mean before they end.
-        float ends = smoothstep(0.5f, 1.0f, wide / (THREADS_SEEN * t.wide));
+        float ends = smoothstep(0.5f, 1.0f, wide / seen);
         look = mix(look, float4(0.5f, t.warp, t.mean / t.square, t.top), ends);
         lean = (lean * 2.0f - 1.0f) * (t.lean * (1.0f - ends));
         rest = clamp(look.b * t.square - dot(lean, lean), 0.0f, t.mean * 2.0f);
