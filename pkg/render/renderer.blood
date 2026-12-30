@@ -1359,10 +1359,11 @@ priv fn camera_passes(library: ichor.gpu.Shaders) -> Vec<str> {
     ["primary", "reflect_panes", if mode & 1 == 0 { "find_paths" } else { "trace_gloss" }, "look_through_glass"]
 }
 
-/// These send most of the rays to lamps. Without thin cloth in a scene they are quicker when they can not follow a ray through it.
+/// These send most of the rays to lamps, or keep what cloth leaves of their light. Without thin cloth in a scene they are quicker when they know nothing of it.
 priv fn lamp_passes(library: ichor.gpu.Shaders) -> Vec<str> {
     let .Some(mode) = library.specialization else { return [] }
-    if mode & 1 == 0 { ["cache_trace"] } else { ["cache_trace", "patch_trace", "trace_lamps"] }
+    if mode & 1 != 0 { return ["cache_trace", "patch_trace", "trace_lamps"] }
+    ["cache_trace", "find_lamps", "send_paths", "explore_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths"]
 }
 
 priv fn select_lamps(mut k: Kernels, dev: ichor.gpu.Device, omit: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
