@@ -271,27 +271,76 @@ test "garments are drawn together on bodies of every build without going through
     }
 }
 
+/// Puts trousers on a body whose feet point down, and looks how they lie.
+priv fn go_on(jeans: Garment, tall: f32, wide: f32) needs { std.test.Asserts } fails { Fault } {
+    let b = plain_body_in(tall, wide, true)
+    let d = b.drape([(jeans.clone(), false)], SIZE, .None)?
+    let (sheet, corners): (ichor.cloth.Sheet, Vec<[u32; 3]>) = (d.sheets[0].clone(), [t.points for t in d.sheets[0].triangles])
+    let (skin, own) = (cuts(sheet.points, corners, b.points, b.triangles, false) + cuts(b.points, b.triangles, sheet.points, corners, false), cuts(sheet.points, corners, sheet.points, corners, true))
+    // The solver takes apart the few that are left where the fly and the waistband close.
+    if skin > 0 || own * 200 > corners.len() || d.lies[0].strain > 0.03 {
+        let pairs: Vec<str> = []
+        let of: fn(Drape, [[u32; 3]], u64) -> Vec<[u32; 3]> = { d, corners, i => let c = d.cuts[0][i].clone(); corners[c.first.to_u64()..c.first.to_u64() + c.corners.len()].to_vec() }
+        for i in 0..jeans.pieces() { for k in 0..jeans.pieces() { let n = cuts(sheet.points, of(d, corners, i), sheet.points, of(d, corners, k), true); if n > 0 { pairs.push("$n of ${jeans.piece(i.to_u32()).name} through ${jeans.piece(k.to_u32()).name}") } } }
+        std.test.fail_msg("on $tall $wide: $skin sides go through between skin and cloth and $own of ${corners.len() * 3} through the cloth itself, strain ${d.lies[0].strain}: $pairs")
+    }
+    let low = sheet.points.fold(std.f32.MAX) { l, p => std.f32.min(l, p.y) }
+    if low < b.floor - 0.06 { std.test.fail_msg("on $tall $wide the legs reach $low m, and the floor is at ${b.floor}") }
+}
+
+/// How high above the floor the left leg of trousers ends on the body that they are made for.
+priv fn Garment.leg_ends(g: Garment) -> f32 {
+    let faults: Vec<Fault> = []
+    let l = g.layout(g.made_for, "made_for", mut faults)
+    let low = std.f32.MAX
+    for i in 0..g.panels.len() { if g.panels[i].limb() == Limb.LeftLeg { for q in g.panels[i].border(0.02).0 { low = std.f32.min(low, g.panels[i].lies(q).y + l.high[i]) } } }
+    low
+}
+
+test "trousers end as high above the floor on other bodies as on the one that they are made for" {
+    provide { std.sys.Host } {
+        let jeans = read_example("jeans")?
+        for (tall, wide) in [(1.75f32, 1.0f32), (1.95, 0.95), (1.55, 1.2)] {
+            let (drawn, own) = (jeans.leg_ends(), jeans.graded(plain_body(tall, wide).measures())?.leg_ends())
+            if (own - drawn).abs() > 0.005 { std.test.fail_msg("they end $drawn m above the floor as they are drawn, and $own m on $tall $wide") }
+        }
+    }
+}
+
 test "trousers go on over feet that point down, and their pieces lie in their order" {
     provide { std.sys.Host } {
         let jeans = read_example("jeans")?
+        go_on(jeans, 1.75, 1.0)?
+        go_on(jeans, 1.95, 0.95)?
         let ranks = jeans.ranks() ?? []
         let of: fn(Garment, Vec<u32>, str) -> u32 = { g, ranks, name => ranks[(g.find(name) ?? 0).to_u64()] }
         assert of(jeans, ranks, "facing_right") < of(jeans, ranks, "coin_pocket") && of(jeans, ranks, "coin_pocket") < of(jeans, ranks, "front_right") && of(jeans, ranks, "front_right") < of(jeans, ranks, "front_left")
-        for (tall, wide) in [(1.75f32, 1.0f32), (1.95, 0.95), (1.7, 1.2)] {
-            let b = plain_body_in(tall, wide, true)
-            let d = match try b.drape([(jeans.clone(), false)], 0.024, .None) { .Ok(d) => d, .Err(f) => { std.test.fail_msg("on $tall $wide: ${f.at}: ${f.why}"); continue } }
-            let (sheet, corners): (ichor.cloth.Sheet, Vec<[u32; 3]>) = (d.sheets[0].clone(), [t.points for t in d.sheets[0].triangles])
-            let (skin, own) = (cuts(sheet.points, corners, b.points, b.triangles, false) + cuts(b.points, b.triangles, sheet.points, corners, false), cuts(sheet.points, corners, sheet.points, corners, true))
-            // The solver takes apart the few that are left where the fly and the waistband close.
-            if skin > 0 || own * 200 > corners.len() || d.lies[0].strain > 0.03 {
-                let pairs: Vec<str> = []
-                let of: fn(Drape, [[u32; 3]], u64) -> Vec<[u32; 3]> = { d, corners, i => let c = d.cuts[0][i].clone(); corners[c.first.to_u64()..c.first.to_u64() + c.corners.len()].to_vec() }
-                for i in 0..jeans.pieces() { for k in 0..jeans.pieces() { let n = cuts(sheet.points, of(d, corners, i), sheet.points, of(d, corners, k), true); if n > 0 { pairs.push("$n of ${jeans.piece(i.to_u32()).name} through ${jeans.piece(k.to_u32()).name}") } } }
-                std.test.fail_msg("on $tall $wide: $skin sides go through between skin and cloth and $own of ${corners.len() * 3} through the cloth itself, strain ${d.lies[0].strain}: $pairs")
-            }
-            assert sheet.points.all(|p| p.y >= b.floor - 0.06)
-        }
     }
+}
+
+test "the legs of trousers come back when they got through each other" {
+    provide { std.sys.Host } {
+        let b = plain_body_in(1.7, 1.15, true)
+        let faults: Vec<Fault> = []
+        let jeans = read_example("jeans")?.graded(b.measures())?
+        let l = jeans.layout(b.measures(), "the body", mut faults)
+        let (m, s, field) = (make(jeans, 0.032)?, b.stand(b.measures()), Field.of(b.points, b.triangles))
+        let (points, crotch, middle) = (m.placed(jeans, l, s, field), s.low + s.crotch, s.trunk.at.x)
+        let (moved, through) = (0u64, 0u64)
+        for (i, way) in m.sided(jeans) {
+            let p = points[i.to_u64()]
+            if p.y < crotch - 0.12 || p.y > crotch || (p.x - middle) * way > 0.04 { continue }
+            points[i.to_u64()].x = middle - way * 0.03
+            moved += 1
+        }
+        let put = m.put(jeans, l, AT_FIRST, move points, field, s, Room { rim: 0.0, around: [] })
+        for (i, way) in m.sided(jeans) { let p = put.points[i.to_u64()]; if p.y < crotch && (p.x - middle) * way < -0.004 { through += 1 } }
+        if moved < 10 || through > 0 { std.test.fail_msg("$through points are on the side of the other leg, after $moved were put there") }
+    }
+}
+
+test "trousers go on over the feet of someone wide" {
+    provide { std.sys.Host } { go_on(read_example("jeans")?, 1.7, 1.2)? }
 }
 
 /// Puts garments on bodies that are far too thin and far too wide for them: how often they fit, and how often it is told why not.
@@ -391,6 +440,32 @@ test "one more garment leaves what lies beneath it as it is" {
         // Tucked in it lies beneath, so both are new.
         let tucked = b.drape([(skirt.clone(), false), (shirt.clone(), true)], 0.024, .Some(first.clone()))?
         assert tucked.sheets[0].points[0] != first.sheets[0].points[0]
+    }
+}
+
+test "a shirt that is tucked in under a belly lies smooth, and so does what it is tucked into" {
+    provide { std.sys.Host } {
+        let b = plain_body_with(1.75, 1.15, 0.095, false)
+        let d = b.drape([(read_example("plain_shirt")?, true), (read_example("tube_skirt")?, false)], 0.02, .None)?
+        for i in 0..2u64 {
+            let (sheet, corners): (ichor.cloth.Sheet, Vec<[u32; 3]>) = (d.sheets[i].clone(), [t.points for t in d.sheets[i].triangles])
+            let (skin, own) = (cuts(sheet.points, corners, b.points, b.triangles, false) + cuts(b.points, b.triangles, sheet.points, corners, false), cuts(sheet.points, corners, sheet.points, corners, true))
+            if skin > 0 || own > 4 || d.lies[i].strain > 0.03 { std.test.fail_msg("${sheet.name}: $skin sides go through the skin and $own through the cloth itself, strain ${d.lies[i].strain}") }
+        }
+    }
+}
+
+test "a shirt is tucked in anew when what it is tucked into gets narrower" {
+    provide { std.sys.Host } {
+        let b = plain_body(1.75, 1.0)
+        let (shirt, skirt) = (read_example("plain_shirt")?, read_example("tube_skirt")?)
+        let first = b.drape([(shirt.clone(), true), (skirt.clone(), false)], 0.024, .None)?
+        let narrow = skirt.clone()
+        for i in 0..narrow.panels.len() { for k in 0..narrow.panels[i].corners.len() { narrow.panels[i].corners[k].x *= 0.96 } }
+        narrow.digest += 1
+        let second = b.drape([(shirt.clone(), true), (narrow, false)], 0.024, .Some(first.clone()))?
+        assert first.garments[1].panels[0].fitted(first.garments[1].panels[0].corners[0]).y == second.garments[1].panels[0].fitted(second.garments[1].panels[0].corners[0]).y
+        assert second.rooms[0] != first.rooms[0] && [i for i in 0..first.sheets[0].points.len() if second.sheets[0].points[i] != first.sheets[0].points[i]].len() > 0
     }
 }
 

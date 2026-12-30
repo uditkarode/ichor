@@ -121,7 +121,7 @@ priv fn meaning(name: str) -> str {
 }
 
 /// How high a level is on a body, or the name of the measure that is missing for it.
-priv fn height_of(m: Measures, level: u32) -> (Option<f32>, str) {
+fn height_of(m: Measures, level: u32) -> (Option<f32>, str) {
     let name = match LEVELS[level.to_u64()] {
         "neck" => "neck_height", "shoulder" => "shoulder_height", "chest" => "chest_height", "waist" => "waist_height", "hips" => "hip_height", "crotch" => "inseam"
         "knee" => "knee_height", "ankle" => "ankle_height", "elbow" => "arm_to_elbow", _ => "arm"
