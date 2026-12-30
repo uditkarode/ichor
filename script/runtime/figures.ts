@@ -17,7 +17,7 @@ export const EYES_LYING = 0.2 / 1.64
 export function builtAs(files: Files, figure: string | null | undefined): { height: number; eyes: number } {
   const animal = figure ? files.animals?.[figure] : undefined
   if (animal) return { height: Math.max(animal.tall, animal.eyes), eyes: animal.eyes }
-  return (figure ? files.bodies?.[figure] : undefined) ?? ANYBODY
+  return (figure ? files.people?.[figure] : undefined) ?? ANYBODY
 }
 
 /** What is wrong with the figures that a game names. */

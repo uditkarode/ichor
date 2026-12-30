@@ -38,6 +38,9 @@ const USAGE: str = """
         library, and among those that Poly Haven gives away, which it fetches with curl. Where nothing fits it writes a box
         with a label. picture= saves how it looks from all sides. Several names with commas between show models side by side.
         ichor help models and ichor help materials list what is there without that.
+    ichor check clothes FILE
+        Tells everything that is wrong with the pattern of a garment, NAME.garment.json, each with its line and with what would be
+        right, or how many pieces, seams and grams it has.
     ichor bots game=FOLDER [place=NAME] [runs=N] [seconds=60] [seed=1]
         Lets players play a game by themselves, each with a seed of its own, and tells what they ran into: rules that fail,
         spots that nobody gets out of, falls out of the world, moments after which the goal can't be reached any more, and
@@ -126,8 +129,10 @@ pub fn main() -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Env,
 }
 
 priv fn report(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } {
-    if packed_game() is .Some(folder) { return start_packed(folder, args) }
-    try { start(args)? } catch {
+    // A game that runs asks for this, also a packed one.
+    let drapes = args.len() == 2 && args[0] == "drape"
+    if !drapes { if packed_game() is .Some(folder) { return start_packed(folder, args) } }
+    try { if drapes { drape_as_told(args[1])?; 0u8 } else { start(args)? } } catch {
         ichor.gpu.GpuError { what, found, .. } => wrong(if found == "" { what } else { "$what. This computer has: $found" })
         ichor.motion.MotionError { what } => wrong(what)
         ichor.sound.SoundError { what } => wrong(what)

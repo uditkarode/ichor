@@ -6,6 +6,7 @@
  * ones come after those of what the place itself has.
  */
 import type { Data, Files, KindDef, Put } from "./defs.js"
+import { clothesOf } from "./clothes.js"
 import { host } from "./host.js"
 import type { Q4, V3 } from "./host.js"
 import { cloned } from "./kernels.js"
@@ -32,7 +33,7 @@ export type SpawnDef = Record<string, unknown> & { at?: string | V3; in?: string
 // --- What the files of a game spawn
 
 /** The part of a text from an open bracket up to the one that closes it. */
-function inBrackets(text: string, from: number): string {
+export function inBrackets(text: string, from: number): string {
   let deep = 0
   for (let i = from; i < text.length; i++) {
     const c = text[i]!
@@ -42,7 +43,7 @@ function inBrackets(text: string, from: number): string {
   }
   return text.slice(from + 1)
 }
-const quoted = (text: string): string[] => [...text.matchAll(/["'](\w+)["']/g)].map(m => m[1]!)
+export const quoted = (text: string): string[] => [...text.matchAll(/["'](\w+)["']/g)].map(m => m[1]!)
 
 /** The kinds in quotes that a file hands to its own functions, but for those that it only puts, asks for or compares. */
 const handed = (text: string): string[] => [...text.matchAll(/(\w*)([([,:?]\s*)["'](\w+)["']/g)].filter(m => !(m[2]!.startsWith("(") && ["put", "all", "has", "thing"].includes(m[1]!))).map(m => m[3]!)
@@ -231,7 +232,7 @@ function newThing(w: World, kind: string, def: KindDef, slot: number, name: stri
 function newPerson(w: World, kind: string, slot: number, name: string, at: V3, heading: number, where: SpawnDef): PersonState {
   const p: PersonState = {
     name, kind, state: { ...cloned(w.files.characters.get(kind)!.state ?? {}), ...cloned(where.state ?? {}) }, at: [...at], heading, speed: 0, side: 0, spin: 0, sneaks: false, posture: "stands", seat: null, act: null, stance: null, loops: [], items: [], task: resting(w.s.time),
-    route: { spots: [...where.patrol ?? []], wait: where.wait ?? 2 }, notice: 0, sees: {}, saying: null, looks: null, stride: 0, slot, spawned: true, until: where.seconds === undefined ? null : w.s.time + where.seconds, aim: null, pushed: [0, 0, 0],
+    route: { spots: [...where.patrol ?? []], wait: where.wait ?? 2 }, notice: 0, sees: {}, saying: null, looks: null, stride: 0, clothes: clothesOf(w.files, kind), slot, spawned: true, until: where.seconds === undefined ? null : w.s.time + where.seconds, aim: null, pushed: [0, 0, 0],
   }
   if (p.route.spots.length) p.task = { ...resting(w.s.time), name: "patrol", step: 0 }
   w.enter(p)

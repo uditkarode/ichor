@@ -1,0 +1,600 @@
+/// How sewn cloth stands up: the layers that lie on each other at seams and hems, the puckers that threads draw between their stitches, and the
+/// dents where they go in. All of it is a height over the flat piece, in meters, and follows from what the garment file says.
+namespace ichor.clothes
+
+/// Points in order, and how far along the line each of them is.
+struct Course { points: Vec<math.Vec2> = [], lengths: Vec<f32> = [] }
+
+fn course_of(move points: Vec<math.Vec2>) -> Course {
+    let lengths: Vec<f32> = Vec.with_capacity(points.len())
+    let sum: f64 = 0.0
+    for i in 0..points.len() {
+        if i > 0 { sum += points[i - 1].distance(points[i]).to_f64() }
+        lengths.push(sum.to_f32())
+    }
+    Course { points, lengths }
+}
+
+fn Course.long(l: Course) -> f32 { l.lengths[l.lengths.len() - 1] }
+
+/// The part of the line that has the place `s` along it.
+priv fn Course.part(l: Course, s: f32) -> u64 {
+    let (low, high): (u64, u64) = (0, l.points.len() - 1)
+    while high - low > 1 {
+        let middle = (low + high) / 2
+        if l.lengths[middle] <= s { low = middle } else { high = middle }
+    }
+    low
+}
+
+/// The place `s` along the line, and which way the line goes there.
+fn Course.at(l: Course, s: f32) -> (math.Vec2, math.Vec2) {
+    let i = l.part(s)
+    let (a, b) = (l.points[i], l.points[i + 1])
+    let span = l.lengths[i + 1] - l.lengths[i]
+    (a.lerp(b, if span > 0.0 { std.f32.clamp((s - l.lengths[i]) / span, 0.0, 1.0) } else { 0.0 }), b.sub(a).normalize_or_zero())
+}
+
+/// What is to the left of someone who goes this way.
+fn left_of(way: math.Vec2) -> math.Vec2 { math.Vec2.new(-way.y, way.x) }
+
+/// The line `by` farther to the left, with sharp corners. Where it would come nearer to the line than that, it is cut short.
+fn Course.beside(l: Course, by: f32) -> Course {
+    if by == 0.0 { return l.clone() }
+    let n = l.points.len()
+    let out: Vec<math.Vec2> = []
+    for i in 0..n {
+        let before = left_of(l.points[i].sub(l.points[if i > 0 { i - 1 } else { 0 }]).normalize_or_zero())
+        let after = left_of(l.points[if i + 1 < n { i + 1 } else { i }].sub(l.points[i]).normalize_or_zero())
+        let (a, b) = (if i == 0 { after } else { before }, if i + 1 == n { before } else { after })
+        let q = l.points[i].add(a.add(b).scale(by / std.f32.max(1.0 + a.dot(b), 0.3)))
+        let near = false
+        for k in 0..n - 1 { if nearest_on(l.points[k], l.points[k + 1], q).1 < by.abs() * 0.995 - 1.0e-6 { near = true; break } }
+        if !near { out.push(q) }
+    }
+    if out.len() < 2 { return l.clone() }
+    course_of(move out)
+}
+
+/// Between two whole numbers a smooth curve, from about -1 to 1. Each seed has its own.
+fn wander(seed: u32, x: f32) -> f32 {
+    let i = std.f32.floor(x)
+    let t = x - i
+    let (a, b) = (chance(seed, i.to_i64()) * 2.0 - 1.0, chance(seed, i.to_i64() + 1) * 2.0 - 1.0)
+    // Slopes at whole numbers, so that the curve is rarely flat there.
+    let k = t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+    2.0 * (a * t * (1.0 - k) + b * (t - 1.0) * k)
+}
+
+/// A number from 0 to 1 that is always the same for the same seed and place.
+@overflow(wrap)
+fn chance(seed: u32, i: i64) -> f32 {
+    let x = i.to_u32() * 0x9E37_79B1 ^ (seed * 0x85EB_CA77 + 0x27D4_EB2F)
+    x = (x ^ (x >> 15)) * 0x2C1B_3C6D
+    x = (x ^ (x >> 12)) * 0x297A_2D39
+    x = x ^ (x >> 15)
+    (x >> 8).to_f32() / 16777216.0
+}
+
+fn smooth_step(from_: f32, to: f32, x: f32) -> f32 {
+    let t = std.f32.clamp((x - from_) / (to - from_), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// How an edge of a piece ends.
+@derive(Copy, std.Eq) enum Ending {
+    /// Cut, and as thick as the cloth.
+    Cut
+    /// Folded, and down onto the piece that it is sewn to.
+    Lap
+    /// Flat, and on below the edge that lies on it.
+    Tongue
+    /// Folded over to the inside.
+    Fold
+}
+
+/// What is at an edge of a piece.
+struct Finish {
+    ending: Ending = Ending.Cut
+    /// The rows of stitches beside it, on this piece.
+    sewing: Sewing = Sewing {}
+    /// How much farther out the cloth lies because of what is folded below it, and how far from the edge that goes.
+    rise: f32 = 0.0
+    wide: f32 = 0.0
+    /// How thick the fold itself is, and how wide the part is that is on the inside.
+    stack: f32 = 0.0
+    fold: f32 = 0.0
+    /// How high the puckers beside it are, how far apart, and how far they are turned like a rope.
+    waves: f32 = 0.0
+    every: f32 = 0.01
+    twist: f32 = 0.0
+    /// The edge of another piece that it is sewn to all along.
+    other: Option<Side> = .None
+    turned: bool = false
+}
+
+/// Cloth in a seam is pressed to this share of its thickness.
+const PRESSED: f32 = 0.85
+
+/// How thick a fabric is. The reader of garments lets no other fabrics in than those that are measured.
+fn thickness(fabric: str) -> f32 { if ichor.scene.measured(ichor.scene.fabric_number(fabric)) is .Some(m) { m.thick } else { 0.0 } }
+
+/// Edges of a piece in their order that end in the same way, with the piece on their left, or a line on it that something is sewn along.
+struct Band { piece: u32, line: Course, finish: Finish, seed: u32, edges: Vec<u32> = [] }
+
+/// A row of stitches on a piece. Each stitch goes from one of the `holes` to the next, which are places along the line, and `at` is where they are.
+struct Row { piece: u32, line: Course, holes: Vec<f32>, at: Vec<math.Vec2>, thick: f32, thread: math.Vec3, chain: bool }
+
+/// Where the needle went in: the number of a row, and that of the hole in it.
+@derive(Copy) struct Hole { row: u32, hole: u32 }
+
+/// Everything within an outline on a piece lies farther out by `rise`.
+struct Area { piece: u32, border: Vec<math.Vec2>, low: math.Vec2, high: math.Vec2, rise: f32 }
+
+/// Something small that is pressed into a piece: a rivet, or the hole of a button.
+struct Dent { piece: u32, at: math.Vec2, radius: f32, deep: f32 }
+
+/// The parts of a band that are near a cell of a grid.
+@derive(Copy) struct Near { band: u32, first: u32, last: u32 }
+
+/// Cells over a piece with what is near to them.
+struct Grid { low: math.Vec2, across: u64, up: u64, near: Vec<Vec<Near>>, holes: Vec<Vec<Hole>> }
+
+const SQUARE: f32 = 0.008
+/// How far from a seam the cloth still puckers.
+priv const BESIDE: f32 = 0.026
+
+/// Where the edges of a piece run.
+struct Shape { border: Vec<math.Vec2>, edges: Vec<Course> }
+
+struct Relief {
+    shapes: Vec<Shape> = []
+    finishes: Vec<Vec<Finish>> = []
+    bands: Vec<Band> = []
+    rows: Vec<Row> = []
+    areas: Vec<Area> = []
+    dents: Vec<Dent> = []
+    grids: Vec<Grid> = []
+    /// For each patch, which of its sewn edges tells where all of it lies.
+    placed: Vec<Option<Sewn>> = []
+}
+
+/// A place on a piece.
+@derive(Copy) struct Place { piece: u32, at: math.Vec2 }
+
+fn shape_of(p: Panel) -> Shape {
+    let border: Vec<math.Vec2> = []
+    let edges: Vec<Course> = []
+    for e in 0..p.edges.len() {
+        let n = std.num.max(std.f32.ceil(p.length(e.to_u32()) / 0.002).to_u64(), 1)
+        let points = p.along(e.to_u32(), even_shares(if p.edges[e].bend is .Straight { 1 } else { n }))
+        for i in 0..points.len() - 1 { border.push(points[i]) }
+        edges.push(course_of(move points))
+    }
+    Shape { border, edges }
+}
+
+/// The place along a line nearest to `p`: how far along it is, and how far away, below zero on the right of the line.
+fn Course.nearest(l: Course, p: math.Vec2, first: u64, last: u64) -> (f32, f32) {
+    let (best, s, side) = (std.f32.MAX, 0.0f32, 1.0f32)
+    for i in first..last + 1 {
+        let (a, b) = (l.points[i], l.points[i + 1])
+        let (t, d) = nearest_on(a, b, p)
+        // At a corner both sides are as near, and the one that `p` is farther to the side of tells the side.
+        if d < best + 1.0e-7 {
+            let off = cross(b.sub(a).normalize_or_zero(), p.sub(a))
+            if d < best - 1.0e-7 || off.abs() > side.abs() { side = off }
+            if d < best { best = d; s = l.lengths[i] + (l.lengths[i + 1] - l.lengths[i]) * t }
+        }
+    }
+    (s, if side < 0.0 { -best } else { best })
+}
+
+/// The same place on the piece beyond the seam, for a place that is outside of its own piece. Someone who walks over a seam goes on like this, and
+/// their directions turn with them: `turn` is where [1, 0] goes.
+fn Relief.carried(r: Relief, from_: Place, turn: math.Vec2) -> (Place, math.Vec2) {
+    let (p, t) = (from_, turn)
+    for _ in 0..3 {
+        let shape = r.shapes[p.piece.to_u64()]
+        if is_inside(shape.border, p.at) { return (p, t) }
+        let (best, edge, along) = (std.f32.MAX, 0u64, 0.0f32)
+        for e in 0..shape.edges.len() {
+            let l = shape.edges[e]
+            let (s, d) = l.nearest(p.at, 0, l.points.len() - 2)
+            if d.abs() < best { best = d.abs(); edge = e; along = s / l.long() }
+        }
+        let f = r.finishes[p.piece.to_u64()][edge]
+        let .Some(o) = f.other else { return (p, t) }
+        let own = shape.edges[edge]
+        let l = r.shapes[o.piece.to_u64()].edges[o.edge.to_u64()]
+        let (q, way) = l.at((if f.turned { along } else { 1.0 - along }) * l.long())
+        // What went along this edge goes against the other one.
+        let back = own.at(along * own.long()).1.neg()
+        let (c, s) = (back.dot(way), cross(back, way))
+        t = math.Vec2.new(t.x * c - t.y * s, t.x * s + t.y * c)
+        p = Place { piece: o.piece, at: q.add(left_of(way).scale(best)) }
+    }
+    (p, t)
+}
+
+/// Where a place on a patch lies on the panels.
+fn Relief.below(r: Relief, g: Garment, patch: u32, at: math.Vec2) -> Option<Place> {
+    let k = patch.to_u64() - g.panels.len()
+    let .Some(s) = r.placed[k] else { return .None }
+    .Some(r.carried(Place { piece: s.on, at: s.place(g.patches[k].piece, at) }, math.Vec2.X).0)
+}
+
+priv fn puckers(fabric: str, amount: f32) -> (f32, f32) {
+    let t = thickness(fabric)
+    (amount * t * 2.1, 14.0 * t)
+}
+
+/// What is at each edge of each piece.
+priv fn Garment.finishes(g: Garment) -> Vec<Vec<Finish>> {
+    let out: Vec<Vec<Finish>> = [[Finish {} for _ in 0..g.piece(i.to_u32()).edges.len()] for i in 0..g.pieces()]
+    for layered in [false, true] {
+        for s in g.seams {
+            if g.layered(s) != layered { continue }
+            let (high, low) = if g.piece(s.a.piece).under == .Some(s.b.piece) { (s.b, s.a) } else { (s.a, s.b) }
+            // Where the upper one of two pieces that lie on each other is sewn to a third, the lower one goes into that seam along with it.
+            if layered && out[high.piece.to_u64()][high.edge.to_u64()].other is .Some(_) {
+                let f = out[high.piece.to_u64()][high.edge.to_u64()].clone()
+                f.turned = f.turned == s.turned
+                out[low.piece.to_u64()][low.edge.to_u64()] = move f
+                continue
+            }
+            let w = s.sewing
+            let (top, under) = if w.on == s.b.piece && s.a.piece != s.b.piece { (s.b, s.a) } else { (s.a, s.b) }
+            let fabric = g.piece(top.piece).fabric
+            let t = thickness(fabric) * PRESSED
+            let (waves, every) = puckers(fabric, w.pucker)
+            let held = w.rows > 0
+            // Two more layers lie in a felled seam. Where nothing is stitched down, both pieces bend inward, and what is left over lies to one side or to both.
+            let (rise, lower) = if w.kind == "flat felled" { (2.0 * t, 0.0f32) } else if held { (1.6 * t, 0.0f32) } else if w.kind == "overlock" { (1.2 * t, 0.0f32) } else { (0.7 * t, 0.7 * t) }
+            out[top.piece.to_u64()][top.edge.to_u64()] = Finish { ending: .Lap, sewing: w.clone(), rise, wide: w.allowance, stack: 2.0 * t, waves, every, other: .Some(under), turned: s.turned }
+            out[under.piece.to_u64()][under.edge.to_u64()] = Finish { ending: if held { .Tongue } else { .Lap }, rise: lower, wide: w.allowance, stack: 2.0 * t, waves: waves * 0.7, every, other: .Some(top), turned: s.turned }
+        }
+    }
+    for h in g.hems {
+        let f = std.mem.replace(mut out[h.edge.piece.to_u64()][h.edge.edge.to_u64()], Finish {})
+        let fabric = g.piece(h.edge.piece).fabric
+        let t = thickness(fabric) * PRESSED
+        let (waves, every) = puckers(fabric, h.sewing.pucker)
+        f.ending = .Fold
+        f.sewing = h.sewing.clone()
+        f.fold = h.fold
+        f.stack = (h.turns + 1).to_f32() * t
+        f.rise = h.turns.to_f32() * t * 0.5
+        f.wide = h.fold
+        f.waves = if h.sewing.rows > 0 { waves * (1.0 + h.twist * 0.6) } else { 0.0 }
+        f.every = every * (1.0 + h.twist * 0.35)
+        f.twist = h.twist
+        out[h.edge.piece.to_u64()][h.edge.edge.to_u64()] = move f
+    }
+    for z in g.fastenings {
+        if z.kind != "zip" { continue }
+        if z.at is .Along { side } { out[side.piece.to_u64()][side.edge.to_u64()].ending = .Tongue }
+        if z.to is .Some(.Along { side }) {
+            let t = thickness(g.piece(side.piece).fabric) * PRESSED
+            // The fold has to lie on the other side, all of it.
+            out[side.piece.to_u64()][side.edge.to_u64()].rise = std.f32.max(out[side.piece.to_u64()][side.edge.to_u64()].stack, 2.0 * t) + 0.0004
+            if out[side.piece.to_u64()][side.edge.to_u64()].ending != .Fold { out[side.piece.to_u64()][side.edge.to_u64()].ending = .Lap }
+            out[side.piece.to_u64()][side.edge.to_u64()].wide = std.f32.max(out[side.piece.to_u64()][side.edge.to_u64()].wide, 0.012)
+        }
+    }
+    for k in 0..g.patches.len() {
+        let p = g.patches[k]
+        let i = g.panels.len() + k
+        let t = thickness(p.piece.fabric) * PRESSED
+        let (waves, every) = puckers(p.piece.fabric, p.sewing.pucker)
+        for e in 0..p.piece.edges.len() {
+            let sewn = p.sewn.any(|s| s.edge == e.to_u32())
+            if out[i][e].ending == .Fold { continue }
+            // The long edges of a loop are folded, with its rows beside them, and tacks hold its ends.
+            out[i][e] = if p.what == "loop" {
+                if sewn { Finish { ending: .Lap, stack: 2.0 * t } } else { Finish { ending: .Fold, sewing: p.sewing.clone(), stack: 2.4 * t, fold: 0.004, rise: 0.0, wide: 0.0, waves: waves * 0.5, every } }
+            } else if p.what == "label" {
+                Finish { ending: .Lap, sewing: if sewn { p.sewing.clone() } else { Sewing {} }, stack: 0.7 * t }
+            } else if sewn {
+                Finish { ending: .Lap, sewing: p.sewing.clone(), rise: t, wide: p.sewing.allowance, stack: 2.0 * t, waves, every }
+            } else { Finish {} }
+        }
+    }
+    out
+}
+
+/// Whether two edges that follow each other are sewn as one.
+priv fn alike(a: Finish, b: Finish) -> bool { a.ending == b.ending && a.rise == b.rise && a.wide == b.wide && a.fold == b.fold && a.waves == b.waves && a.sewing.rows == b.sewing.rows && a.sewing.inset == b.sewing.inset && a.sewing.gap == b.sewing.gap && a.sewing.stitch == b.sewing.stitch && a.sewing.thread == b.sewing.thread }
+
+/// Edges of a piece one after the other as one line.
+priv fn joined(shape: Shape, edges: [u32]) -> Course {
+    let points: Vec<math.Vec2> = []
+    for e in edges {
+        let l = shape.edges[e.to_u64()]
+        // Straight edges are cut up as well, since the parts of a line are looked up by where they are.
+        let n = std.num.max(std.f32.ceil(l.long() / 0.004).to_u64(), 1)
+        for i in 0..n { points.push(l.at(l.long() * i.to_f32() / n.to_f32()).0) }
+        if e == edges[edges.len() - 1] { points.push(l.points[l.points.len() - 1]) }
+    }
+    course_of(move points)
+}
+
+/// The parts of a line that are inside of a border.
+priv fn within_border(l: Course, border: [math.Vec2]) -> Vec<Course> {
+    let n = std.num.max(std.f32.ceil(l.long() / 0.0005).to_u64(), 2)
+    let out: Vec<Course> = []
+    let now: Vec<math.Vec2> = []
+    for i in 0..=n {
+        let p = l.at(l.long() * i.to_f32() / n.to_f32()).0
+        if is_inside(border, p) { now.push(p) }
+        if !is_inside(border, p) || i == n {
+            if now.len() > 4 { out.push(course_of(std.mem.replace(mut now, []))) } else { now.clear() }
+        }
+    }
+    out
+}
+
+/// A line that goes on straight at both ends.
+priv fn Course.longer(l: Course, by: f32) -> Course {
+    let n = l.points.len()
+    let points: Vec<math.Vec2> = [l.points[0].sub(l.at(0.0).1.scale(by))]
+    for p in l.points { points.push(p) }
+    points.push(l.points[n - 1].add(l.at(l.long()).1.scale(by)))
+    course_of(move points)
+}
+
+/// Whole stitches along a line, some a little longer than others as a machine makes them.
+priv fn holes_along(long: f32, stitch: f32, seed: u32) -> Vec<f32> {
+    let n = std.num.max(std.f32.round(long / stitch).to_u64(), 1)
+    let out: Vec<f32> = []
+    for i in 0..=n {
+        let off = if i == 0 || i == n { 0.0 } else { (chance(seed, i.to_i64()) - 0.5) * 0.12 }
+        out.push(long * (i.to_f32() + off) / n.to_f32())
+    }
+    out
+}
+
+fn Relief.new(g: Garment) -> Relief {
+    let r = Relief { shapes: [shape_of(g.piece(i.to_u32())) for i in 0..g.pieces()], finishes: g.finishes() }
+    for i in 0..g.pieces() { r.add_bands(i.to_u32()) }
+    for k in 0..g.patches.len() { r.add_patch(g, k) }
+    for f in g.fastenings {
+        if f.kind == "rivet" { if f.at is .Spot { piece, at } { r.dents.push(Dent { piece, at, radius: f.size * 0.5, deep: thickness(g.piece(piece).fabric) * 0.8 }) } }
+    }
+    r.add_rows(g)
+    for i in 0..g.pieces() { r.grids.push(r.grid(g, i.to_u32())) }
+    r
+}
+
+/// Finds the bands of a piece: its edges, joined where they are sewn alike.
+priv fn Relief.add_bands(mut r: Relief, piece: u32) {
+    let i = piece.to_u64()
+    let n = r.finishes[i].len()
+    let same: fn(Relief, u64, u64, u64) -> bool = { r, i, a, b => alike(r.finishes[i][a], r.finishes[i][b]) }
+    // Begin where one ends, if there is such a place.
+    let start: u64 = 0
+    for e in 0..n { if !same(r, i, (e + n - 1) % n, e) { start = e; break } }
+    let now: Vec<u32> = []
+    for k in 0..n {
+        let e = (start + k) % n
+        now.push(e.to_u32())
+        if k + 1 == n || !same(r, i, e, (e + 1) % n) {
+            let edges = std.mem.replace(mut now, [])
+            let line = joined(r.shapes[i], edges)
+            r.bands.push(Band { piece, line, finish: r.finishes[i][e].clone(), seed: piece * 131 + e.to_u32() * 17 + 1, edges })
+        }
+    }
+}
+
+/// Finds where a patch lies, and what it does to the piece that it is on.
+priv fn Relief.add_patch(mut r: Relief, g: Garment, k: u64) {
+    let p = g.patches[k]
+    let i = g.panels.len() + k
+    let sewn: Option<Sewn> = if p.sewn.len() > 0 { .Some(p.sewn[0]) } else { .None }
+    r.placed.push(sewn)
+    let .Some(s) = sewn else { return }
+    let below = g.piece(s.on).fabric
+    let t = thickness(p.piece.fabric) * PRESSED
+    let place: fn(Sewn, Panel, math.Vec2) -> math.Vec2 = { s, piece, q => s.place(piece, q) }
+    if p.piece.under is .Some(_) {
+        let border = [place(s, p.piece, q) for q in r.shapes[i].border]
+        let (low, high) = (math.Vec2.splat(std.f32.MAX), math.Vec2.splat(-std.f32.MAX))
+        for q in border { low = low.min(q); high = high.max(q) }
+        r.areas.push(Area { piece: s.on, border, low, high, rise: t * 0.7 })
+    }
+    if p.what == "loop" || p.what == "label" { return }
+    // The rows of a patch that lies below are on the piece above it, and any patch puckers what it is sewn to.
+    for b in 0..r.bands.len() {
+        if r.bands[b].piece != i.to_u32() || r.bands[b].finish.sewing.rows == 0 || r.bands[b].finish.ending == .Fold { continue }
+        let line = course_of([place(s, p.piece, q) for q in r.bands[b].line.points])
+        let f = Finish { waves: r.bands[b].finish.waves * 0.7, every: puckers(below, 1.0).1 }
+        if p.piece.under is .Some(_) { f.sewing = std.mem.replace(mut r.bands[b].finish.sewing, Sewing {}) }
+        let seed = r.bands[b].seed + 7
+        r.bands.push(Band { piece: s.on, line, finish: f, seed })
+    }
+}
+
+/// How far a row goes on past the end of what it is beside, as a share of its distance.
+const PAST: f32 = 1.5
+
+/// Lays the rows of stitches beside all bands.
+priv fn Relief.add_rows(mut r: Relief, g: Garment) {
+    for b in 0..r.bands.len() {
+        let w = r.bands[b].finish.sewing.clone()
+        let border = r.shapes[r.bands[b].piece.to_u64()].border.clone()
+        for k in 0..w.rows {
+            let inset = w.inset + w.gap * k.to_f32()
+            // Past a corner a row goes on to the next edge, but not along it.
+            for part in within_border(r.bands[b].line.beside(inset).longer(inset * PAST), border) {
+                let line = part.clone()
+                // Rows beside two folds that meet, as at the end of a waistband, turn the corner together.
+                if r.bands[b].finish.ending == .Fold {
+                    for o in 0..r.bands.len() {
+                        if o == b || r.bands[o].piece != r.bands[b].piece || r.bands[o].finish.ending != .Fold || r.bands[o].finish.sewing.rows == 0 { continue }
+                        line = line.away_from(r.bands[o].line, r.bands[o].finish.sewing.inset)
+                    }
+                }
+                if line.points.len() < 2 { continue }
+                let holes = holes_along(line.long(), w.stitch, r.bands[b].seed * 5 + k)
+                let at = [line.at(s).0 for s in holes]
+                r.rows.push(Row { piece: r.bands[b].piece, line, holes, at, thick: w.thick, thread: w.thread, chain: w.chain })
+            }
+        }
+    }
+}
+
+/// What is left of a line that may not come nearer to another one.
+priv fn Course.away_from(l: Course, other: Course, least: f32) -> Course {
+    let points = [p for p in l.points if other.nearest(p, 0, other.points.len() - 2).1.abs() >= least]
+    course_of(move points)
+}
+
+priv fn Relief.grid(r: Relief, g: Garment, piece: u32) -> Grid {
+    let (low, high) = (math.Vec2.splat(std.f32.MAX), math.Vec2.splat(-std.f32.MAX))
+    for p in r.shapes[piece.to_u64()].border { low = low.min(p); high = high.max(p) }
+    low = low.sub(math.Vec2.splat(SQUARE))
+    let size = high.sub(low).scale(1.0 / SQUARE)
+    let out = Grid { low, across: size.x.to_u64() + 2, up: size.y.to_u64() + 2, near: [], holes: [] }
+    for _ in 0..out.across * out.up { out.near.push([]); out.holes.push([]) }
+    for b in 0..r.bands.len() {
+        let band = r.bands[b]
+        if band.piece != piece || (band.finish.rise == 0.0 && band.finish.waves == 0.0 && band.finish.sewing.rows == 0) { continue }
+        let reach = band.finish.wide + BESIDE
+        for i in 0..band.line.points.len() - 1 {
+            let (a, c) = (band.line.points[i], band.line.points[i + 1])
+            let (from_, to) = (a.min(c).sub(math.Vec2.splat(reach)).sub(low).scale(1.0 / SQUARE), a.max(c).add(math.Vec2.splat(reach)).sub(low).scale(1.0 / SQUARE))
+            for y in std.f32.max(from_.y, 0.0).to_u64()..std.num.min(std.f32.max(to.y, 0.0).to_u64() + 1, out.up) {
+                for x in std.f32.max(from_.x, 0.0).to_u64()..std.num.min(std.f32.max(to.x, 0.0).to_u64() + 1, out.across) {
+                    let middle = low.add(math.Vec2.new(x.to_f32() + 0.5, y.to_f32() + 0.5).scale(SQUARE))
+                    if nearest_on(a, c, middle).1 > reach + SQUARE * 0.71 { continue }
+                    let cell = y * out.across + x
+                    let n = out.near[cell].len()
+                    if n > 0 && out.near[cell][n - 1].band == b.to_u32() { out.near[cell][n - 1].last = i.to_u32() } else { out.near[cell].push(Near { band: b.to_u32(), first: i.to_u32(), last: i.to_u32() }) }
+                }
+            }
+        }
+    }
+    for w in 0..r.rows.len() {
+        if r.rows[w].piece != piece { continue }
+        for h in 0..r.rows[w].at.len() {
+            let p = r.rows[w].at[h]
+            let c = p.sub(low).scale(1.0 / SQUARE)
+            // A hole reaches less far than a cell, so it is in the cells next to its own at most.
+            for y in std.num.max(c.y.to_u64(), 1) - 1..std.num.min(c.y.to_u64() + 2, out.up) { for x in std.num.max(c.x.to_u64(), 1) - 1..std.num.min(c.x.to_u64() + 2, out.across) {
+                if low.add(math.Vec2.new(x.to_f32() + 0.5, y.to_f32() + 0.5).scale(SQUARE)).sub(p).abs().sub(math.Vec2.splat(SQUARE * 0.5)).max(math.Vec2.ZERO).length() < 0.003 { out.holes[y * out.across + x].push(Hole { row: w.to_u32(), hole: h.to_u32() }) }
+            } }
+        }
+    }
+    out
+}
+
+/// What the height at a place is made of.
+@derive(Copy) struct Height { layers: f32, waves: f32, dents: f32 }
+
+fn Height.sum(h: Height) -> f32 { h.layers + h.waves + h.dents }
+
+/// The height of a piece over the smooth cloth, without what a patch adds by lying on others.
+fn Relief.height(r: Relief, piece: u32, p: math.Vec2) -> Height {
+    let h = Height { layers: 0.0, waves: 0.0, dents: 0.0 }
+    let g = r.grids[piece.to_u64()]
+    let c = p.sub(g.low).scale(1.0 / SQUARE)
+    let cell = std.num.min(std.f32.max(c.y, 0.0).to_u64(), g.up - 1) * g.across + std.num.min(std.f32.max(c.x, 0.0).to_u64(), g.across - 1)
+    for n in g.near[cell] {
+        let b = r.bands[n.band.to_u64()]
+        let (s, d) = b.line.nearest(p, n.first.to_u64(), n.last.to_u64())
+        let f = b.finish
+        if f.rise > 0.0 && d >= -0.001 { h.layers += f.rise * smooth_step(f.wide + 0.0009, f.wide - 0.0009, d) }
+        if f.waves > 0.0 { h.waves += b.pucker(s, d) }
+        // The thread draws a shallow groove.
+        for k in 0..f.sewing.rows {
+            let off = (d - f.sewing.inset - f.sewing.gap * k.to_f32()) / 0.0009
+            if off.abs() < 3.0 { h.dents -= f.sewing.thick * 0.32 * std.f32.exp(-off * off) }
+        }
+    }
+    for x in g.holes[cell] {
+        let w = r.rows[x.row.to_u64()]
+        let off = p.distance(w.at[x.hole.to_u64()]) / (w.thick * 1.1)
+        if off < 3.0 { h.dents -= w.thick * 0.5 * std.f32.exp(-off * off) }
+    }
+    for a in r.areas {
+        if a.piece != piece || p.x < a.low.x || p.y < a.low.y || p.x > a.high.x || p.y > a.high.y || !is_inside(a.border, p) { continue }
+        let far_: f32 = 1.0
+        for i in 0..a.border.len() { far_ = std.f32.min(far_, nearest_on(a.border[i], a.border[(i + 1) % a.border.len()], p).1) }
+        h.layers += a.rise * smooth_step(0.0, 0.0016, far_)
+    }
+    for x in r.dents {
+        if x.piece != piece { continue }
+        let off = p.distance(x.at) - x.radius
+        if off < 0.008 { h.dents -= x.deep * smooth_step(0.008, 0.0, off) }
+    }
+    h
+}
+
+/// How far a pucker of a band stands out `s` along it and `d` beside it.
+fn Band.pucker(b: Band, s: f32, d: f32) -> f32 {
+    let f = b.finish
+    let x = (s + d * f.twist * 0.9) / f.every
+    let loose = (wander(b.seed, x) + 0.55 * wander(b.seed + 40, x * 2.3 + 0.37)) * 0.95
+    // The ridges of a rope are narrow, about as far apart as each other, and steeper on one side.
+    let turn = x + 0.30 * wander(b.seed + 80, x * 0.6)
+    let phase = turn - std.f32.floor(turn) - 0.5
+    let off = phase / (if phase < 0.0 { 0.20f32 } else { 0.13 })
+    let rope = 1.7 * std.f32.exp(-off * off) - 0.55
+    let wave = loose + (rope + 0.35 * loose - loose) * f.twist
+    // Cloth is held where it is stitched, and stands up between and beside that.
+    let here = if d < 0.0 { 0.75 * std.f32.exp(d / 0.008) } else if d <= f.wide { 1.0 } else { 0.8 * std.f32.exp((f.wide - d) / 0.009) }
+    for k in 0..f.sewing.rows {
+        let off = (d - f.sewing.inset - f.sewing.gap * k.to_f32()) / 0.0016
+        here *= 1.0 - 0.45 * std.f32.exp(-off * off)
+    }
+    f.waves * here * smooth_step(BESIDE + f.wide, BESIDE + f.wide - 0.006, d.abs()) * wave * 0.5
+}
+
+/// How far out a patch lies on the panels: over the highest layer near it, with a gap in the middle of a loop.
+fn Relief.lift(r: Relief, g: Garment, patch: u32, at: math.Vec2) -> f32 {
+    let p = g.patches[patch.to_u64() - g.panels.len()]
+    let t = thickness(p.piece.fabric) * PRESSED
+    if p.piece.under is .Some(_) { return -t * 1.5 }
+    let .Some(s) = r.placed[patch.to_u64() - g.panels.len()] else { return t }
+    let border = r.shapes[patch.to_u64()].border
+    let (low, high) = (border[0].y, border[0].y)
+    for q in border { low = std.f32.min(low, q.y); high = std.f32.max(high, q.y) }
+    // Stiff cloth bridges what is lower between two high places.
+    let top: f32 = 0.0
+    for k in -3i64..4 {
+        let y = std.f32.clamp(at.y + k.to_f32() * 0.0012, low, high)
+        let q = r.below(g, patch, math.Vec2.new(at.x, y)) ?? Place { piece: s.on, at }
+        top = std.f32.max(top, r.height(q.piece, q.at).layers * (1.0 - 0.08 * k.to_f32().abs()))
+    }
+    let share = (at.y - low) / std.f32.max(high - low, 1.0e-6)
+    top + t + if p.what == "loop" { 0.0013 * std.f32.sqrt(std.f32.max(std.f32.sin(share * std.f32.PI), 0.0)) } else { 0.0 }
+}
+
+test "a line beside another one keeps its distance, around corners too" {
+    let l = course_of([math.Vec2.new(0.0, 0.0), math.Vec2.new(0.05, 0.0), math.Vec2.new(0.1, 0.0), math.Vec2.new(0.1, 0.05), math.Vec2.new(0.1, 0.1)])
+    let b = l.beside(0.01)
+    for p in b.points { assert (l.nearest(p, 0, l.points.len() - 2).1 - 0.01).abs() < 1.0e-5 }
+    assert (b.long() - 0.18).abs() < 1.0e-5
+    assert b.points.any(|p| p.distance(math.Vec2.new(0.09, 0.01)) < 1.0e-5)
+    // On the right of the line it goes around the outside, with a sharp corner.
+    assert (l.beside(-0.01).long() - 0.22).abs() < 1.0e-5
+}
+
+test "stitches are whole, and as long as they are said to be" {
+    for long in [0.8f32, 0.1551, 0.0312] {
+        let h = holes_along(long, 0.0033, 3)
+        assert h[0] == 0.0 && (h[h.len() - 1] - long).abs() < 1.0e-6
+        for i in 1..h.len() { assert ((h[i] - h[i - 1]) / 0.0033 - 1.0).abs() < 0.2 }
+        assert (long / (h.len() - 1).to_f32() / 0.0033 - 1.0).abs() < 0.06
+    }
+}
+
+test "curves of chance stay within one and do not lean to a side" {
+    let (sum, most) = (0.0f32, 0.0f32)
+    for i in 0..4000 {
+        let v = wander(9, i.to_f32() * 0.137)
+        sum += v
+        most = std.f32.max(most, v.abs())
+    }
+    assert most <= 1.0 && most > 0.4 && (sum / 4000.0).abs() < 0.03
+}

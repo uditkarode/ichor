@@ -17,7 +17,8 @@ pub const MATERIAL_GLASS: u32 = 16
 pub const MATERIAL_FOLIAGE: u32 = 32
 /// Hair on strips of texture, whose alpha says how much of the light passes.
 pub const MATERIAL_HAIR: u32 = 128
-/// `specular_texture` holds gloss in red, and in green where the surface is skin.
+/// The skin of a person. `specular_texture` holds gloss in red, in green how much of a spot is skin, and in alpha 0 where an eye is drawn. Without it
+/// all of it is skin.
 pub const MATERIAL_PERSON: u32 = 256
 /// Eyes, which are wet.
 pub const MATERIAL_EYE: u32 = 512
@@ -53,6 +54,8 @@ pub const MATERIAL_CARVED: u32 = 134217728
 pub const MATERIAL_ROAD: u32 = 268435456
 /// A curtain or a blind.
 pub const MATERIAL_CURTAIN: u32 = 536870912
+/// Clothes. With `MATERIAL_PERSON` that is what is not skin.
+pub const MATERIAL_WORN: u32 = 1073741824
 /// Lamps that shine one way have the number of their beam in the four bits from here on, or 0 for those that shine all around.
 pub const BEAM_SHIFT: u32 = 20
 
@@ -72,7 +75,8 @@ pub const BEAM_SHIFT: u32 = 20
     pub specular_texture: u32 = NO_TEXTURE
     pub normal_texture: u32 = NO_TEXTURE
     pub emissive_texture: u32 = NO_TEXTURE
-    /// Which way hair runs, as the cosine and sine of twice the angle.
+    /// Which way hair runs, as the cosine and sine of twice the angle. Its length is 1 for hair that lies, half that for cropped hair that stands up,
+    /// and 0 for none.
     pub strand_texture: u32 = NO_TEXTURE
     /// Where the single stones of a wall or of paving are: see pkg/render/stones.blood.
     pub stones: u32 = NO_TEXTURE
@@ -91,6 +95,10 @@ pub const BEAM_SHIFT: u32 = 20
     pub fabric: u32 = 0
     pub fabric_texture: u32 = NO_TEXTURE
     pub threads: Threads = Threads.Unsaid
+    /// How many meters above it shadows on a person begin, for a scan whose surface has pits and steps that people do not have.
+    pub pits: f32 = 0.0
+    /// The face, the ears and the scalp of a person, whose hair is what is not skin.
+    pub head: bool = false
 }
 
 /// How the threads of cloth run over a mesh. `fabric_texture` can turn them at each place.

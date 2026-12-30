@@ -11,6 +11,7 @@
 #undef KERNEL_GROUP
 #define KERNEL_GROUP(name, w, h) void name##_at(FRAME, Push push, uint2 px)
 #include "core/types.h"
+#include "core/sheets.h"
 #include "frame"
 #include "slang/core.h"
 #include "passes/denoise.h"

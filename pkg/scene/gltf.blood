@@ -204,6 +204,9 @@ priv fn use_texture(mut s: Scene, g: GFile, pictures: [TextureFile], r: Option<G
     s.add_texture(TextureFile { srgb, ..pictures[image].clone() })
 }
 
+/// Meters that the pits and steps in the surface of a scan are deep.
+priv const SCAN_PITS: f32 = 0.003
+
 priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) -> Material {
     let out = Material { cutoff: m.cutoff.to_f32(), emissive: vec3_or(m.emissive, math.Vec3.ZERO), matter: matter_of(m) }
     if m.alpha_mode == "MASK" { out.flags |= MATERIAL_CUTOUT }
@@ -239,13 +242,16 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
         if e.layer == "hair" { out.flags |= MATERIAL_HAIR }
         if e.layer == "strands" { out.flags |= MATERIAL_HAIR | MATERIAL_STRANDS }
         if e.layer == "eyes" { out.flags |= MATERIAL_EYE }
-        out.strand_texture = use_texture(mut s, g, pictures, e.strands, false)
+        if e.layer == "head" || e.layer == "hair" { out.strand_texture = use_texture(mut s, g, pictures, e.strands, false) }
         out.fabric = fabric_number(e.fabric)
         out.fabric_texture = use_texture(mut s, g, pictures, e.fabrics, false)
         out.stones = use_texture(mut s, g, pictures, e.stones, false)
         if out.stones != NO_TEXTURE { s.textures[out.stones.to_u64()].stones = true }
         out.threads = Threads.read(e.threads, e.bolt) ?? Threads.Unsaid
-        if e.layer == "head" || e.layer == "body" { out.flags |= MATERIAL_PERSON }
+        if e.layer == "head" || e.layer == "body" || e.layer == "skin" { out.flags |= MATERIAL_PERSON }
+        if e.layer == "body" || e.layer == "cloth" { out.flags |= MATERIAL_WORN }
+        out.head = e.layer == "head"
+        if e.scanned { out.pits = SCAN_PITS }
     }
     let spec_gloss = false
     let mirrors: f32 = 0.04
@@ -296,8 +302,8 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
     if out.flags & MATERIAL_PERSON != 0 {
         if m.extras is .Some(e) {
             out.specular_texture = use_texture(mut s, g, pictures, e.gloss, false)
-            // What is not skin is hair on a head, and cloth elsewhere.
-            out.roughness = if e.layer == "head" { 0.5 } else { 0.92 }
+            // That of hair. Cloth and skin take theirs from the picture.
+            if out.head { out.roughness = 0.5 }
         }
     }
     if out.flags & MATERIAL_HAIR != 0 { out.roughness = 0.4 }
@@ -375,6 +381,46 @@ priv fn joints(g: GFile, files: [std.bytes.Bytes], accessor: u64) -> Vec<u32> {
     out
 }
 
+/// The corners of triangles, by the numbers of their vertices.
+priv fn corners(g: GFile, files: [std.bytes.Bytes], accessor: u64) -> Vec<u32> {
+    let kind = g.accessors[accessor].component
+    let width: u64 = match kind { COMPONENT_U8 => 1, COMPONENT_U16 => 2, _ => 4 }
+    let (buffer, from_, step) = place(g, accessor, width)
+    let b = files[buffer].view_of()
+    let out: Vec<u32> = Vec.with_capacity(g.accessors[accessor].count)
+    for k in 0..g.accessors[accessor].count {
+        let at = from_ + k * step
+        out.push(match kind { COMPONENT_U8 => b[at].to_u32(), COMPONENT_U16 => std.bytes.load_u16_le(b, at).to_u32(), _ => std.bytes.load_u32_le(b, at) })
+    }
+    out
+}
+
+/// Whether garments fit the figure in a glTF file: it has a solid for cloth to lie on, and none of its materials has clothes of its own.
+pub fn takes_clothes(text: str) -> bool {
+    let .Some(g) = (try std.json.decode<GFile>(text)).ok() else { return false }
+    g.nodes.any(|n| is_solid(n)) && !g.materials.any(|m| if m.extras is .Some(e) { e.layer == "body" || e.layer == "cloth" } else { false })
+}
+
+/// Whether a mesh is only there for cloth to lie on.
+fn is_solid(n: GNode) -> bool { if n.extras is .Some(e) { e.solid == "cloth" } else { false } }
+
+priv fn solid_in(g: GFile, files: [std.bytes.Bytes], m: GMesh, slot: [u32]) -> RigSolid {
+    let out = RigSolid { points: [], triangles: [], joints: [], weights: [] }
+    for p in m.primitives {
+        let .Some(i) = p.indices else { continue }
+        let .Some(j) = p.attributes.joints else { continue }
+        let .Some(w) = p.attributes.weights else { continue }
+        let first = out.points.len().to_u32()
+        let at = numbers(g, files, p.attributes.position, 3)
+        for k in 0..at.len() / 3 { out.points.push(math.Vec3.new(at[k * 3], at[k * 3 + 1], at[k * 3 + 2])) }
+        let c = corners(g, files, i)
+        for k in 0..c.len() / 3 { out.triangles.push([first + c[k * 3], first + c[k * 3 + 1], first + c[k * 3 + 2]]) }
+        out.joints.append_move(renumber(joints(g, files, j), slot))
+        out.weights.append_move(weights(g, files, w))
+    }
+    out
+}
+
 priv fn weights(g: GFile, files: [std.bytes.Bytes], accessor: u64) -> Vec<u32> {
     let w = numbers(g, files, accessor, 4)
     let out: Vec<u32> = Vec.with_capacity(w.len() / 4)
@@ -389,7 +435,7 @@ priv fn weights(g: GFile, files: [std.bytes.Bytes], accessor: u64) -> Vec<u32> {
 priv fn half_root(v: f32) -> f32 { 0.5 * std.f32.sqrt(std.f32.max(1.0 + v, 0.0)) }
 
 /// The turn that takes the axes of the world to these three, which are at right angles to each other and one long.
-priv fn turn_to(x: math.Vec3, y: math.Vec3, z: math.Vec3) -> math.Quat {
+fn turn_to(x: math.Vec3, y: math.Vec3, z: math.Vec3) -> math.Quat {
     let w = half_root(x.x + y.y + z.z)
     let (a, b, c) = (half_root(x.x - y.y - z.z), half_root(y.y - x.x - z.z), half_root(z.z - x.x - y.y))
     // The largest of the four is safe to divide by.
@@ -654,9 +700,15 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
     // The meshes that each glTF mesh became, as a range.
     let ranges: Vec<(u64, u64)> = []
     let attributes: Map<u64, u64> = Map.new()
+    let solid: Set<u64> = Set.new()
+    for n in g.nodes { if is_solid(n) { if n.mesh is .Some(m) { let _ = solid.insert(m) } } }
     for at in 0..g.meshes.len() {
         let m = g.meshes[at]
         let first = s.meshes.len()
+        if solid.contains(at) {
+            ranges.push((first, first))
+            continue
+        }
         for k in 0..m.primitives.len() {
             let p = m.primitives[k]
             if p.mode != 4 { continue }
@@ -666,15 +718,7 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
             let first_index = s.indices.len()
             vertices(mut s, g, files, p.attributes)
             if p.indices is .Some(i) {
-                let n = g.accessors[i].count
-                let kind = g.accessors[i].component
-                let width: u64 = match kind { COMPONENT_U8 => 1, COMPONENT_U16 => 2, _ => 4 }
-                let (ib, ia, step) = place(g, i, width)
-                let b = files[ib].view_of()
-                for k in 0..n {
-                    let at = ia + k * step
-                    s.indices.push(match kind { COMPONENT_U8 => b[at].to_u32(), COMPONENT_U16 => std.bytes.load_u16_le(b, at).to_u32(), _ => std.bytes.load_u32_le(b, at) })
-                }
+                s.indices.append_move(corners(g, files, i))
             } else {
                 for k in 0..a.count { s.indices.push(k.to_u32()) }
             }
@@ -712,6 +756,8 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
             if e.outside != "" { s.outside = e.outside.clone() }
         }
     }
+    // The skin that each rig has, and the solids by theirs.
+    let (skins, solids): (Vec<(u64, u64)>, Vec<(u64, RigSolid)>) = ([], [])
     while (try todo.pop()).ok() is .Some(next) {
         let (index, parent, owner, below) = next
         let node = g.nodes[index]
@@ -724,6 +770,13 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
         let owner = below.whole ?? owner
         if node.mesh is .Some(m) && node.skin is .Some(k) {
             let (bones, slot) = skeleton(g, files, g.skins[k])
+            if is_solid(node) {
+                let solid = solid_in(g, files, g.meshes[m], slot)
+                solid.arrange()
+                solids.push((k, move solid))
+                continue
+            }
+            skins.push((s.rigs.len(), k))
             let levels: Vec<u64> = [m]
             if node.extensions is .Some(e) { if e.lod is .Some(l) { for other in l.ids { if g.nodes[other].mesh is .Some(x) { levels.push(x) } } } }
             let parts: Vec<RigPart> = []
@@ -773,6 +826,7 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
         for c in node.children { todo.push((c, world, index, below)) }
     }
     s.hear_objects(g, objects, places, chairs)
+    while (try solids.pop()).ok() is .Some(x) { for r in skins { if r.1 == x.0 { s.rigs[r.0].solid = .Some(x.1.clone()) } } }
 }
 
 test "a matrix and its pose do the same" {
@@ -805,6 +859,12 @@ test "a material says whether its bumps cast shadows or are there as triangles" 
     let made = [material(mut s, g, pictures, x) for x in g.materials]
     assert [x.flags & MATERIAL_RELIEF != 0 for x in made] == [false, false, true, false, false, false]
     assert [x.flags & MATERIAL_CARVED != 0 for x in made] == [false, false, false, true, false, false]
+}
+
+test "garments fit a figure with a solid and without clothes of its own" {
+    let figure: fn(str, str) -> str = { layer, solid => "{\"materials\":[{\"extras\":{\"layer\":\"skin\"}},{\"extras\":{\"layer\":\"$layer\"}}],\"nodes\":[{\"mesh\":0,\"skin\":0},{\"mesh\":1,\"skin\":0,\"extras\":{\"solid\":\"$solid\"}}]}" }
+    assert takes_clothes(figure("eyes", "cloth")) && !takes_clothes(figure("eyes", "yes"))
+    assert !takes_clothes(figure("body", "cloth")) && !takes_clothes(figure("cloth", "cloth")) && !takes_clothes("no file")
 }
 
 test "a model says what its clothes are made of" {

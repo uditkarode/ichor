@@ -103,25 +103,24 @@ bool alpha_stops(FRAME, uint instance, uint primitive, float2 bary, float t, boo
     return chance > random(rng);
 }
 
-// Whether a person's material is what they wear. Heads have hair, and its strands, and cloth is rougher than either.
-#define CLOTH_ROUGHNESS 0.9f
-bool is_worn(Material m) { return (m.flags & MATERIAL_PERSON) != 0u && (m.strand_texture == NO_TEXTURE || m.roughness > CLOTH_ROUGHNESS); }
+// How much of a spot is skin. A picture of a person says it in `green`, and without one all of it is skin.
+float skin_of(Material m, float green) { return (m.flags & MATERIAL_PERSON) == 0u ? 0.0f : m.specular_texture == NO_TEXTURE ? 1.0f : green; }
+bool is_worn(Material m) { return (m.flags & MATERIAL_WORN) != 0u; }
 // Whether the lower layer sends light back as `matte_share` says, where `skin` is how much of it is skin.
 bool is_matte(Material m, float skin) { return is_worn(m) ? skin < 0.5f : (m.flags & (MATERIAL_PERSON | MATERIAL_FOLIAGE | MATERIAL_HAIR)) == 0u; }
 float3 dye_of(uint x) { return float3(float(x & 1023u), float((x >> 10) & 1023u), float((x >> 20) & 1023u)) / 256.0f; }
 // The color of a person's clothes and hair, whose skin stays as it is, and of ground that has lost some of its own.
 float3 dyed(Material m, float3 base, float skin) {
     if ((m.flags & MATERIAL_GROUND) != 0u) return mix(float3(luminance(base)), base, m.dye_keeps);
-    if ((!is_worn(m) && m.strand_texture == NO_TEXTURE && (m.flags & MATERIAL_STRANDS) == 0u) || (m.flags & MATERIAL_LAND) != 0u) return base;
+    if ((m.flags & (MATERIAL_PERSON | MATERIAL_WORN | MATERIAL_HAIR)) == 0u) return base;
     return mix(mix(float3(luminance(base)), base, m.dye_keeps) * dye_of(m.dye), base, skin);
 }
-// Skin carries a film of oil, and cloth is matte next to leather. `gloss` comes from the texture. Eyes, which are wet, have
-// more of it than any skin.
+// Skin carries a film of oil, and cloth is matte next to leather. `gloss` comes from the texture, and `wet` where an eye is drawn on it.
 #define EYE_ROUGHNESS 0.06f
-float is_wet(float gloss) { return smoothstep(0.75f, 0.95f, gloss); }
-float person_roughness(Material m, float gloss, float skin) {
+float person_roughness(Material m, float gloss, float skin, float wet) {
+    if (m.specular_texture == NO_TEXTURE) return m.roughness;
     float other = is_worn(m) ? max(0.95f - 2.0f * gloss, 0.3f) : m.roughness - 0.25f * gloss;
-    return mix(other, mix(0.56f - 0.36f * gloss, EYE_ROUGHNESS, is_wet(gloss)), skin);
+    return mix(other, mix(0.56f - 0.36f * gloss, EYE_ROUGHNESS, wet), skin);
 }
 
 // Where a point of a leaf is on its plant when there is no wind, in meters.
@@ -150,7 +149,7 @@ float3 fine_slope(FRAME, uint instance, uint3 v, float2 bary, float3 e1, float3 
 // highest parts of the warp than from its mean.
 #define UNDYED float3(1.0f, 0.95f, 0.85f)
 #define WEFT_MOST 0.7f
-#define WORN 4.0f
+#define RUBBED 4.0f
 // How uneven its warp is spun: single threads, and a few side by side.
 #define SLUBS float2(0.35f, 0.15f)
 
@@ -200,7 +199,7 @@ void weave(FRAME, INOUT(Surface) s, uint instance, uint3 v, float2 bary, float3 
         float white = min(most.r, min(most.g, most.b)), weft = min(t.weft, WEFT_MOST * white / (1.0f - t.warp)), core = (white - weft * (1.0f - t.warp)) / t.warp;
         if (b.said && !b.turned) {
             look.r *= slubs(b.at, s.wide);
-            core *= max(1.0f + WORN * (look.a - t.top), 0.0f);
+            core *= max(1.0f + RUBBED * (look.a - t.top), 0.0f);
         }
         s.diffuse = mix(UNDYED * weft, (s.diffuse - UNDYED * white) / t.warp + UNDYED * core, s.warp_share);
     }
@@ -213,11 +212,9 @@ void weave(FRAME, INOUT(Surface) s, uint instance, uint3 v, float2 bary, float3 
 float3 smooth_lift(float3 a, float3 e1, float3 e2, float2 bary, float3 na, float3 nb, float3 nc) {
     return -(na * (min(dot(a, na), 0.0f) * (1.0f - bary.x - bary.y)) + nb * (min(dot(a - e1, nb), 0.0f) * bary.x) + nc * (min(dot(a - e2, nc), 0.0f) * bary.y));
 }
-// Scans have pits and steps of a few millimeters that people don't have. Their shadows begin so far above the surface.
-#define SCAN_PITS 0.003f
 float3 hit_lift(FRAME, Instance i, uint3 v, float2 bary, float3 e1, float3 e2) {
     float3 a = normalize(instance_normal(i, unpack_direction(F.vertices[v.x].normal))), b = normalize(instance_normal(i, unpack_direction(F.vertices[v.y].normal))), c = normalize(instance_normal(i, unpack_direction(F.vertices[v.z].normal)));
-    return smooth_lift(e1 * bary.x + e2 * bary.y, e1, e2, bary, a, b, c) + normalize(a * (1.0f - bary.x - bary.y) + b * bary.x + c * bary.y) * SCAN_PITS;
+    return smooth_lift(e1 * bary.x + e2 * bary.y, e1, e2, bary, a, b, c) + normalize(a * (1.0f - bary.x - bary.y) + b * bary.x + c * bary.y) * F.materials[i.material].pits;
 }
 
 bool needs_lift(uint flags) { return (flags & (MATERIAL_PERSON | MATERIAL_STRANDS)) == MATERIAL_PERSON; }
@@ -235,7 +232,7 @@ float3 hit_lift(FRAME, Hit h) {
 bool hit_is_skin(FRAME, Hit h) {
     Instance i = F.instances[h.instance];
     Material m = F.materials[i.material];
-    if ((m.flags & MATERIAL_PERSON) == 0u || m.specular_texture == NO_TEXTURE) return false;
+    if ((m.flags & MATERIAL_PERSON) == 0u || m.specular_texture == NO_TEXTURE) return skin_of(m, 0.0f) > 0.5f;
     uint3 v = triangle_vertices(F, i, h.primitive);
     TriangleUV coords = triangle_uv(F, h.instance, v);
     float2 uv = coords.a * (1.0f - h.bary.x - h.bary.y) + coords.b * h.bary.x + coords.c * h.bary.y;
@@ -294,21 +291,18 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
 
     float3 base = m.base, spec = m.specular;
     float rough = m.roughness, skin = 0.0f, wet = 0.0f;
-    uint cloth = NO_FABRIC;
     if (m.base_texture != NO_TEXTURE && (m.flags & MATERIAL_LAND) == 0u) base *= texture_rgb(F, m.base_texture, at);
     if (m.specular_texture != NO_TEXTURE) {
         float4 x = texture_rgba(F, m.specular_texture, at);
         if ((CAMERA_OMITS & OMIT_SKIN) == 0u && (m.flags & MATERIAL_PERSON) != 0u) {
             skin = x.g;
-            rough = person_roughness(m, x.r, skin);
-            wet = skin * is_wet(x.r);
-            if (is_worn(m)) cloth = worn_fabric(uint(x.b * 3.0f + 0.5f));
+            wet = skin * (1.0f - x.a);
+            rough = person_roughness(m, x.r, skin, 1.0f - x.a);
         }
         else if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) { rough *= x.g; spec.x *= x.b; }
         else { spec *= x.rgb; rough = 1.0f - (1.0f - rough) * x.a; }
-    }
+    } else if ((CAMERA_OMITS & OMIT_SKIN) == 0u) skin = skin_of(m, 0.0f);
     s.fabric = fabric_at(F, m, at.uv);
-    if (s.fabric == NO_FABRIC) s.fabric = cloth;
     if (skin >= 0.5f || s.fabric == NO_FABRIC_AT_ALL) s.fabric = NO_FABRIC;
     base = dyed(m, base, skin);
     if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) {
@@ -428,8 +422,10 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
             float turn = 0.5f * atan2(x.y, x.x), cu = cos(turn), cv = sin(turn);
             float3 along = (e1 * (cu * du2.y - cv * du2.x) + e2 * (cv * du1.x - cu * du1.y)) * (du1.x * du2.y - du1.y * du2.x < 0.0f ? -1.0f : 1.0f);
             float far_ = length(along);
-            // Most hair hangs, so the lower end is the tip.
-            if (far_ > 1e-12f) s.strand = along * ((along.y > 0.0f ? -1.0f : 1.0f) / far_);
+            // The tip is the end that is lower in the pose in which someone was modeled.
+            uint3 rest = v.x >= F.first_bent && v.x < F.first_blown ? v - F.figure_parts[h.instance - F.first_figure].rest_shift : v;
+            float y0 = float3(F.positions[rest.x]).y, up = (float3(F.positions[rest.y]).y - y0) * (cu * du2.y - cv * du2.x) + (float3(F.positions[rest.z]).y - y0) * (cv * du1.x - cu * du1.y);
+            if (far_ > 1e-12f) s.strand = along * ((up * (du1.x * du2.y - du1.y * du2.x) > 0.0f ? -1.0f : 1.0f) / far_);
             // Strands lie at slightly different angles, and those that differ in color differ in that too.
             Texels wide = at;
             wide.dx = at.dx * 6.0f + float2(0.004f, 0.0f);

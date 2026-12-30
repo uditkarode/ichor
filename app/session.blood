@@ -926,6 +926,11 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             for m in s.people.cast.moves { if !clips.contains(m.clip.name) { clips.push(m.clip.name.clone()) } }
             put_names(mut j, "clips", clips)
         }
+        "wears" => {
+            let n = number("index", w.plain[0])?
+            if n < 0.0 || n >= s.people.all.len().to_f32() { fail Refused { why: "there is no person ${w.plain[0]}. The command people lists them", example: "people" } }
+            s.tell_clothes(n.to_u64(), w.text("out"), mut j)?
+        }
         "person" => {
             let n = number("index", w.plain[0])?
             if n < 0.0 || n >= s.people.all.len().to_f32() { fail Refused { why: "there is no person ${w.plain[0]}. The command people lists them", example: "people" } }

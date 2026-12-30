@@ -54,6 +54,7 @@ import { plainKinds, takeModels, readLibrary, takeUsed } from "./library.js"
 import { readClips, wrongClips } from "./stances.js"
 import { builtAs, wrongFigures } from "./figures.js"
 import { wornOf } from "./worn.js"
+import { clothesOf, keptClothes, wardrobes, wrongClothes } from "./clothes.js"
 import type { Library } from "./library.js"
 
 /** What stays for as long as the scripts are loaded. */
@@ -146,6 +147,8 @@ const [UNPLAYED, WORTH, SLOW] = [4000, 4000, 10000]
 const MOST_FAILED = 12
 /** How many lines of what happened are told of a test that failed, and of the live game. */
 const HAPPENED = 14
+/** The garments that each kind of character and the player can wear in the place that was filled last. */
+let ready: Record<string, readonly string[]> = {}
 /** When the live game was last asked about. */
 let asked_at = -1
 
@@ -171,18 +174,20 @@ const calls: Record<string, (text: string) => unknown> = {
     files.shows = new Set(JSON.parse(text) as string[])
     files.clips = readClips()
     files.animals = library.animals
-    files.bodies = library.people
+    files.people = library.people
+    files.garments = library.garments
+    files.bodies = library.bodies
     problems.push(...takeModels(files, library))
     plainKinds(files, library)
     if ([...files.kinds.values()].some(k => k.aim) && !files.kinds.has(FLASH)) { files.kinds.set(FLASH, { model: FLASH, body: "thin", most: 6 }); files.plain.add(FLASH) }
     takeUsed(files, library, Object.keys(made))
     takeVehicles(files.kinds, m => (typeof m === "string" ? files.models.get(m)?.size ?? library.models[m] ?? null : m.box))
     loaded = { files, library, paths: Object.keys(made) }
-    problems.push(...wrongFigures(files, library), ...wrongClips(), ...takeSounds(files, library.sounds), ...hidden(made), ...wrong(files))
+    problems.push(...wrongFigures(files, library), ...wrongClips(), ...takeSounds(files, library.sounds), ...hidden(made), ...wrong(files), ...wrongClothes(files))
     loadProblems = [...rustProblems, ...problems.map(told)]
     const known = knownPlaces(files)
     return {
-      names: declared(files, { ...known, spawned: spawnedBy(files, Object.keys(made)), models: Object.keys(library.models), figures: library.figures, clips: [...files.clips.keys()], animalClips: clipsOf(library.animals) }),
+      names: declared(files, { ...known, spawned: spawnedBy(files, Object.keys(made)), models: Object.keys(library.models), figures: library.figures, garments: Object.keys(library.garments), clips: [...files.clips.keys()], animalClips: clipsOf(library.animals) }),
       problems: loadProblems,
       title: files.game.title, first: files.game.first, places: [...files.places.keys()],
       tests: [...files.tests].map(([name, t]) => ({ name, place: t.place })),
@@ -215,6 +220,8 @@ const calls: Record<string, (text: string) => unknown> = {
     const def = files.places.get(name)!
     const things: Filling["things"] = []
     const people: Filling["people"] = []
+    ready = wardrobes(files, paths)
+    const dressed = (kind: string): { wardrobe?: readonly string[] } => (ready[kind]?.length ? { wardrobe: ready[kind] } : {})
     const models = new Set<string>()
     for (const t of arrival?.items ?? []) {
       const kind = files.kinds.get(t.kind)
@@ -227,7 +234,7 @@ const calls: Record<string, (text: string) => unknown> = {
       // The player has it already.
       if (!at || things.some(t => t.name === n)) continue
       const kind = files.kinds.get(p.put)
-      if (!kind) { people.push({ name: n, kind: p.put, figure: files.characters.get(p.put)!.figure, tall: builtAs(files, files.characters.get(p.put)!.figure).height, at: at.at, heading: at.heading }); continue }
+      if (!kind) { people.push({ name: n, kind: p.put, figure: files.characters.get(p.put)!.figure, tall: builtAs(files, files.characters.get(p.put)!.figure).height, at: at.at, heading: at.heading, ...dressed(p.put) }); continue }
       const model = modelName(p.put, kind.model)
       models.add(model)
       things.push({ name: n, kind: p.put, model, body: kind.body ?? "still", weight: kind.weight ?? null, grip: gripOf(kind), worn: wornOf(kind), at: at.at, turn: at.turn, shown: true, forms: formsOf(p.put, model, p.where["state"]), ...drivesOf(kind, model) })
@@ -241,7 +248,7 @@ const calls: Record<string, (text: string) => unknown> = {
       if (k) { spares.models[kind] = model; models.add(model) }
       for (let i = 0; i < most; i++) {
         if (k) things.push({ name: `${kind} spare ${i}`, kind, model, spare: true, body: k.body ?? "still", weight: k.weight || null, grip: gripOf(k), worn: wornOf(k), at: BELOW, turn: [0, 0, 0, 1], shown: true, forms: formsOf(kind, model), ...drivesOf(k, model) })
-        else people.push({ name: `${kind} spare ${i}`, kind, figure: files.characters.get(kind)!.figure, tall: builtAs(files, files.characters.get(kind)!.figure).height, at: laid!.start.at, heading: 0, spare: true })
+        else people.push({ name: `${kind} spare ${i}`, kind, figure: files.characters.get(kind)!.figure, tall: builtAs(files, files.characters.get(kind)!.figure).height, at: laid!.start.at, heading: 0, spare: true, ...dressed(kind) })
       }
     }
     const all = new Set(things.flatMap(t => t.forms))
@@ -259,6 +266,7 @@ const calls: Record<string, (text: string) => unknown> = {
     const made = (m: string): ModelMade => { const k = drivers.get(m), x = plain(m), f = k && factsOf(k, m, x.size); return f ? withWheels(x, f, m.startsWith("box of ")) : x }
     const lit = [...models].filter(m => !m.endsWith(unlit("")))
     filling = { models: [...lit.map(made), ...lit.filter(m => all.has(unlit(m))).map(m => ({ ...made(m), name: unlit(m), off: m }))], things, people, player: figure === "none" ? null : figure ?? (seen ? library.figures[0] ?? null : null) }
+    if (ready["player"]?.length) filling.player_wardrobe = ready["player"]
     filled = once(() => mark(`${name} ${JSON.stringify([things, people])}`))
     if (scripts().some(f => makesEffects(host.file(`${f}.js`)))) {
       const { models: more, ...others } = forEffects()
@@ -764,6 +772,7 @@ function begin(seed: number, keep: WorldState | null, kept: Kept | null = null, 
   const w = new World(files, laid!.map, s, () => fresh(seed), spares)
   useWorld(w)
   w.figure = filling!.player
+  w.wardrobes = ready
   laid!.follow(name => w.person(name)?.at ?? null, name => { const t = w.thing(name); return !!t && (t.gone || !t.shown || t.holder !== null) })
   w.keeps = () => ({
     filling: filled(), motion: person && !w.wants.still ? "" : host.motion(), heard: w.heard,
@@ -834,7 +843,7 @@ function fresh(seed: number): WorldState {
   const brought = new Map((arrival?.items ?? []).filter(i => f.things.some(t => t.name === i.name)).map(i => [i.name, i]))
   const copy = (d: Record<string, Data> | undefined): Record<string, Data> => cloned(d ?? {})
   const person = (name: string, kind: string, at: [number, number, number], heading: number, state: Record<string, Data>, route: string[], wait: number): WorldState["people"][number] => ({
-    name, kind, state, at: [...at], heading, speed: 0, side: 0, spin: 0, sneaks: false, posture: "stands", seat: null, act: null, stance: null, items: [], task: resting(0), route: { spots: route, wait }, notice: 0, sees: {}, saying: null, looks: null, stride: 0, loops: [], slot: -1, spawned: false, until: null, aim: null, pushed: [0, 0, 0],
+    name, kind, state, at: [...at], heading, speed: 0, side: 0, spin: 0, sneaks: false, posture: "stands", seat: null, act: null, stance: null, items: [], task: resting(0), route: { spots: route, wait }, notice: 0, sees: {}, saying: null, looks: null, stride: 0, loops: [], clothes: clothesOf(files, kind), slot: -1, spawned: false, until: null, aim: null, pushed: [0, 0, 0],
   })
   const came = arrival?.at ? laid!.map.at(arrival.at) : null
   const start = { at: came ?? laid!.start.at, heading: laid!.start.heading }
@@ -906,7 +915,7 @@ function carryOver(from: WorldState, to: WorldState, kept: Kept | null = null): 
   host.stand(to.player.at, true)
   // What is not there in these files any more is nobody's aim, and no event waits for it.
   const there = new Set(["player", ...to.things.map(t => t.name), ...to.people.map(p => p.name)])
-  for (const p of [to.player, ...to.people]) mended(p, there, to.time)
+  for (const p of [to.player, ...to.people]) { mended(p, there, to.time); p.clothes = keptClothes(files, p, ready[p.kind] ?? []) }
   const events = new Map([...to.things, ...to.people].map(x => [x.name, Object.keys((files.kinds.get(x.kind) ?? files.characters.get(x.kind))?.events ?? {})]))
   to.timers = from.timers.filter(t => events.get(t.who)?.includes(t.event))
 }

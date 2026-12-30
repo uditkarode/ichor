@@ -69,6 +69,7 @@ export function explain(text: string, game: { files: Files; library: Library } |
       ModelName: () => [...files.models.keys(), ...Object.keys(library.models)],
       MaterialName: () => [...files.materials.keys(), ...lists["EngineMaterial"]!()],
       FigureName: () => library.figures,
+      GarmentName: () => Object.keys(library.garments),
       ClipName: () => [...files.clips.keys()],
       Stance: () => stancesOf(files),
       Act: () => [...lists["Gesture"]!(), ...files.clips.keys(), ...lists["AnimalAct"]!(), ...clipsOf(library.animals)],

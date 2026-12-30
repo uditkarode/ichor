@@ -16,6 +16,7 @@
 | `pkg/script/wasm3` | [wasm3](https://github.com/wasm3/wasm3) 0.9.1-beta.1 by Steven Massey, Volodymyr Shymanskyy and others | MIT |
 | `pkg/sound/decode/stb_vorbis.c` | [stb_vorbis](https://github.com/nothings/stb) 1.25 by Sean Barrett and others | Public domain or MIT |
 | `pkg/sound/decode/dr_mp3.h` | [dr_mp3](https://github.com/mackron/dr_libs) 0.7.5 by David Reid, after [minimp3](https://github.com/lieff/minimp3) by Lion | Public domain or MIT-0 |
+| `pkg/clothes/samples` | three patterns of [GarmentCode](https://github.com/maria-korosteleva/GarmentCode) by Maria Korosteleva, for the tests of the reader. The format of garment files begins with that of its patterns | MIT |
 | `script/fonts` | parts of [Inter](https://github.com/rsms/inter) by the Inter Project Authors, [Source Serif 4](https://github.com/adobe-fonts/source-serif) by Adobe, and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) by the JetBrains Mono Project Authors | OFL 1.1 |
 | `assets/fonts` of a game, when `tools/fonts.py GAME` made them | parts of [Noto Sans JP, SC, TC and KR](https://github.com/notofonts/noto-cjk) by Adobe | OFL 1.1 |
 
