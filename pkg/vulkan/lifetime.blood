@@ -7,6 +7,8 @@ namespace ichor.vulkan
     objects: u64
     /// Handles which last as long as the device, including the pools and the pipelines.
     handles: u64
+    /// Active and spare small buffer pages.
+    pages: u64
 }
 
 @derive(Copy) enum Resource { Buffer, Texture, Accel, Holes, Window, Denoiser, Interpolator, Cleaner }
@@ -14,7 +16,7 @@ namespace ichor.vulkan
 @derive(Copy) priv struct Handle { next: u64, destroy: u64, value: u64 }
 
 fn Lifetime.new() -> Lifetime needs { Sys, std.Unsafe } {
-    Lifetime { objects: record(0u64), handles: record(0u64) }
+    Lifetime { objects: record(0u64), handles: record(0u64), pages: record(Pages {}) }
 }
 
 fn Lifetime.keep<T: std.Copy>(l: Lifetime, kind: Resource, move value: T) -> u64 needs { Sys, std.Unsafe } {
@@ -90,5 +92,8 @@ fn Lifetime.finish(l: Lifetime, device: u64) needs { Sys, Call, std.Unsafe } {
         at = h.next
     }
     Sys.free(l.handles)
+    let pages: Pages = load(l.pages)
+    assert pages.active == 0 && pages.idle == 0 && pages.count == 0
+    Sys.free(l.pages)
     Sys.free(l.objects)
 }

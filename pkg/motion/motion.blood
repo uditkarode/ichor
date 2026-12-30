@@ -25,6 +25,9 @@ const LOST_BELOW: f32 = -50.0
 
 priv struct Body {
     name: str
+    /// How often it was put somewhere, and how often when `Motion.are_seen` was called last.
+    puts: u32 = 0
+    seen: u32 = 0
     /// Its number in the scene.
     object: u32
     id: bbox3d.BodyId
@@ -42,8 +45,8 @@ priv struct Shelf { name: str, first: u64, count: u64, next: u64, shape: PropSha
 
 @derive(Copy) pub enum PropShape { Ball { radius: f32 }, Box { half: math.Vec3 } }
 
-/// Where a mover is now.
-@derive(Copy) pub struct Placed { pub mover: u64, pub to_world: math.Transform, pub shown: bool }
+/// Where a mover is now. `put` says that it did not move there: it was put there since the last call of `Motion.are_seen`.
+@derive(Copy) pub struct Placed { pub mover: u64, pub to_world: math.Transform, pub shown: bool, pub put: bool = false }
 
 /// What can be told about a body.
 pub struct Seen { pub index: u64, pub name: str, pub mass: f32, pub at: math.Vec3, pub speed: f32, pub awake: bool }
@@ -150,7 +153,7 @@ priv fn join(points: [math.Vec3]) -> (Vec<math.Vec3>, Vec<u32>) {
 
 /// The scenery's triangles near the start, as one mesh, and the materials that its triangles have. `cloth` asks for the cloth
 /// in place of what is solid.
-priv fn scenery(s: ichor.scene.Scene, kinds: [u8], cloth: bool) -> (Option<bbox3d.Mesh>, Vec<bbox3d.SurfaceMaterial>) {
+priv fn scenery(s: ichor.scene.Scene, kinds: [u8], hues: [u64], cloth: bool) -> (Option<bbox3d.Mesh>, Vec<bbox3d.SurfaceMaterial>) {
     let ids: Vec<u64> = []
     let points: Vec<bbox3d.Vec3> = []
     let of: Vec<u8> = []
@@ -170,7 +173,7 @@ priv fn scenery(s: ichor.scene.Scene, kinds: [u8], cloth: bool) -> (Option<bbox3
         if near.distance(s.view.eye) > (if s.land is .Some(_) { SOLID_WITHIN * 8.0 } else { SOLID_WITHIN }) { continue }
         let places = [i.to_world.transform_point3(position(s, mesh.first_vertex.to_u64() + k)) for k in 0..mesh.vertices.to_u64()]
         let joined = join(places)
-        let id = surface_id(kinds[mesh.material.to_u64()], s, m, s.material_names[mesh.material.to_u64()])
+        let id = surface_id(kinds[mesh.material.to_u64()], hues[mesh.material.to_u64()], m)
         let at: u64 = 0
         while at < ids.len() && ids[at] != id { at += 1 }
         // A triangle has one byte for its material.
@@ -190,12 +193,12 @@ priv fn scenery(s: ichor.scene.Scene, kinds: [u8], cloth: bool) -> (Option<bbox3
             of.push(at.to_u8())
         }
     }
-    if !cloth { add_land(s, kinds, mut points, mut indices, mut of, mut ids) }
+    if !cloth { add_land(s, kinds, hues, mut points, mut indices, mut of, mut ids) }
     (bbox3d.Mesh.from_triangles(points, indices, bbox3d.MeshOptions { material_indices: move of, use_median_split: true }), [bbox3d.SurfaceMaterial { user_material_id: id } for id in ids])
 }
 
 /// Adds the ground of a land with what stands on it that is solid. Of what is behind the end of the land, only a little counts.
-priv fn add_land(s: ichor.scene.Scene, kinds: [u8], mut points: Vec<bbox3d.Vec3>, mut indices: Vec<u32>, mut of: Vec<u8>, mut ids: Vec<u64>) {
+priv fn add_land(s: ichor.scene.Scene, kinds: [u8], hues: [u64], mut points: Vec<bbox3d.Vec3>, mut indices: Vec<u32>, mut of: Vec<u8>, mut ids: Vec<u64>) {
     let .Some(l) = s.land else { return }
     let end = l.half + 12.0
     for drawn in [true, false] { for i in if drawn { s.instances } else { s.unseen } {
@@ -205,7 +208,7 @@ priv fn add_land(s: ichor.scene.Scene, kinds: [u8], mut points: Vec<bbox3d.Vec3>
             if m.flags & ichor.scene.MATERIAL_LAND == 0 || m.depth != 0.0 { continue }
             if mesh.bounds.min.x > end || mesh.bounds.max.x < -end || mesh.bounds.min.z > end || mesh.bounds.max.z < -end { continue }
         }
-        let id = surface_id(kinds[mesh.material.to_u64()], s, m, s.material_names[mesh.material.to_u64()])
+        let id = surface_id(kinds[mesh.material.to_u64()], hues[mesh.material.to_u64()], m)
         let at: u64 = 0
         while at < ids.len() && ids[at] != id { at += 1 }
         if at == 256 { at = 255 } else if at == ids.len() { ids.push(id) }
@@ -258,10 +261,12 @@ priv fn need_facts(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: 
 }
 
 /// Solid shapes for everything in the scene. `props` says how many of the last loose objects are props, by name, count
-/// and shape. `kinds` is a small number for each material of the scene, which knocks and rays give back.
+/// and shape. `kinds` is a small number for each material of the scene, which knocks and rays give back. `Scene.find_colors` has to have
+/// looked at the pictures, since rays of light tell how white something is.
 pub fn Motion.new(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8], chairs: [Chair]) -> Motion fails { MotionError } {
     need_facts(s, props, kinds)?
-    try { build(s, props, kinds, chairs)? } catch { e => fail told(e) }
+    let hues = try { hues_of(s)? } catch { ichor.scene.BadFile { path, why } => fail MotionError { what: "$path: $why" } }
+    try { build(s, props, kinds, hues, chairs)? } catch { e => fail told(e) }
 }
 
 /// Something to sit on: `hips` is on top of its seat, where someone who sits there has them, and `heading` the way they face,
@@ -319,16 +324,18 @@ priv fn parts_of(s: ichor.scene.Scene, instances: [u32], center: math.Vec3, chai
     out
 }
 
-fn surface(kind: u8) -> bbox3d.SurfaceMaterial { bbox3d.SurfaceMaterial { user_material_id: kind.to_u64() } }
+/// What is no part of the ground: tires hold on it as on dry asphalt. `white` is the share of light that it sends back, which nobody asks
+/// of people and of what rolls around.
+fn surface(kind: u8, white: f32 = 0.0) -> bbox3d.SurfaceMaterial { bbox3d.SurfaceMaterial { user_material_id: kind.to_u64() | hue_of(white) | held(1.0) } }
 
 /// Knocks slower than this are not heard.
 priv const KNOCKS_FROM: f32 = 0.35
 
-priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8], chairs: [Chair]) -> Motion fails { bbox3d.WorldError } {
+priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8], hues: [u64], chairs: [Chair]) -> Motion fails { bbox3d.WorldError } {
     let w = bbox3d.World.new(bbox3d.WorldDef { gravity: bbox3d.Vec3 { x: 0.0, y: -9.81, z: 0.0 }, hit_event_threshold: KNOCKS_FROM })?
     let triangles: u64 = 0
     for (cloth, filter) in [(false, bbox3d.Filter { category_bits: SCENERY }), (true, bbox3d.Filter { category_bits: SHADE, mask_bits: 0 })] {
-        let (all, materials) = scenery(s, kinds, cloth)
+        let (all, materials) = scenery(s, kinds, hues, cloth)
         let .Some(mesh) = all else { continue }
         if !cloth { triangles = mesh.triangle_count() }
         let ground = w.create_body(bbox3d.BodyDef {})?
@@ -505,7 +512,7 @@ priv fn places_of(m: Motion) -> Vec<Placed> fails { bbox3d.WorldError } {
     for b in m.bodies {
         let t = frame_of(m.world.body_transform(b.id)?)
         let shown = b.shown && t.translation.y > LOST_BELOW
-        for p in b.parts { out.push(Placed { mover: p.mover, to_world: t.mul(p.offset), shown }) }
+        for p in b.parts { out.push(Placed { mover: p.mover, to_world: t.mul(p.offset), shown, put: b.puts != b.seen }) }
     }
     // The forms that things do not have now.
     for r in m.roles {
@@ -513,6 +520,9 @@ priv fn places_of(m: Motion) -> Vec<Placed> fails { bbox3d.WorldError } {
     }
     out
 }
+
+/// Says that a picture shows everything where it is now.
+pub fn Motion.are_seen(mut m: Motion) { for b in mut m.bodies { b.seen = b.puts } }
 
 /// The names of the props that can be thrown.
 pub fn Motion.props(m: Motion) -> Vec<str> { [s.name.clone() for s in m.shelves] }
@@ -532,6 +542,7 @@ priv fn take(mut m: Motion, prop: str, at: math.Vec3, velocity: math.Vec3) -> Op
         m.world.set_angular_velocity(id, bbox3d.Vec3 {})?
         m.world.set_awake(id, true)?
         m.bodies[b].shown = true
+        m.bodies[b].puts += 1
         return .Some(b)
     }
     .None
@@ -592,14 +603,14 @@ pub fn Motion.clear_past(m: Motion, from: math.Vec3, to: math.Vec3, radius: f32,
     least
 }
 
-/// Where things move right now, up to `within` meters from a place.
-pub fn Motion.rolling(m: Motion, from: math.Vec3, within: f32) -> Vec<math.Vec3> {
-    let out: Vec<math.Vec3> = []
+/// Where things move right now and how fast, up to `within` meters from a place.
+pub fn Motion.rolling(m: Motion, from: math.Vec3, within: f32) -> Vec<(math.Vec3, math.Vec3)> {
+    let out: Vec<(math.Vec3, math.Vec3)> = []
     for b in m.bodies {
         if !b.shown || !(m.world.is_body_awake(b.id) ?? false) || (m.world.body_type(b.id) ?? .Static) == .Kinematic { continue }
         let t = m.world.body_transform(b.id) ?? continue
         let at = frame_of(t).translation
-        if at.distance(from) < within { out.push(at) }
+        if at.distance(from) < within { out.push((at, from3(m.world.body_linear_velocity(b.id) ?? continue))) }
     }
     out
 }

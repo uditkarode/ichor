@@ -85,13 +85,14 @@ export function help(word: string, text: string, names: string): object {
       },
       commands: Object.fromEntries(Object.entries(COMMANDS).map(([n, c]) => [n, c.about])),
       begin: "Write brief.md, then the files, and after each change run ichor try. Look at the game with ichor serve and ichor do shot",
-      lists: "ichor help scenes, models, materials, sounds, figures and animals list what is there, ichor help buildings tells about houses, windows and what of a street can be taken away, ichor help light about lamps and the dark, and ichor help shooting about spawning, aiming and what flies",
+      lists: "ichor help scenes, models, materials, sounds, figures, clothes and animals list what is there, ichor help buildings tells about houses, windows and what of a street can be taken away, ichor help light about lamps and the dark, and ichor help shooting about spawning, aiming and what flies",
       more: "ichor help WORD tells about one of: " + all.filter(e => e.example).map(e => e.name).join(", ") + ", or any word that a rule can use",
     }
   }
   const told = (e: Entry): object => {
     const code = e.code.split("\n")
-    return { name: e.name, ...(e.about ? { about: e.about } : {}), ...(e.example ? { example: e.example } : {}), code: code.length > LONGEST ? [...code.slice(0, LONGEST), "..."].join("\n") : e.code, ...valuesOf(e.code, names) }
+    const more = /\bextends (\w+)/.exec(code[0]!)?.[1], from = more && all.find(x => x.name === more)
+    return { name: e.name, ...(e.about ? { about: e.about } : {}), ...(e.example ? { example: e.example } : {}), ...(from ? { also_has: `${from.members.map(m => m.name).join(", ")}: ichor help ${from.name}` } : {}), code: code.length > LONGEST ? [...code.slice(0, LONGEST), "..."].join("\n") : e.code, ...valuesOf(e.code, names) }
   }
   const exact = all.filter(e => e.name.toLowerCase() === w)
   // A function such as kind says little without what it takes.
@@ -104,5 +105,5 @@ export function help(word: string, text: string, names: string): object {
     ...all.flatMap(e => e.members.filter(m => m.name.toLowerCase().includes(w) || m.about.toLowerCase().includes(w)).map(m => ({ name: `${e.name}.${m.name}`, code: m.code, ...(m.about ? { about: m.about } : {}) }))),
   ]
   if (about.length) return { ok: true, found: about.slice(0, 12), ...(about.length > 12 ? { more: about.length - 12 } : {}) }
-  return { ok: false, error: `nothing here is about "${word}"`, valid: [...all.filter(e => e.example).map(e => e.name), ...Object.keys(COMMANDS), "scenes", "models", "materials", "sounds", "figures", "animals", "light", "shooting", "kernels"], example: "ichor help kind" }
+  return { ok: false, error: `nothing here is about "${word}"`, valid: [...all.filter(e => e.example).map(e => e.name), ...Object.keys(COMMANDS), "scenes", "models", "materials", "sounds", "figures", "clothes", "animals", "light", "shooting", "kernels"], example: "ichor help kind" }
 }

@@ -101,7 +101,7 @@ fn State.reconstruct(s: State, order: u64, r: Reconstruction, f: ichor.gpu.Denoi
     })
     let _ = Call.c3(if r.enlarges { s.dlss.enlarge } else { s.dlss.run }, commands, r.feature, frame)
     // It leaves its own tables bound.
-    s.bind_tables(order)
+    forget_tables(order)
     s.barrier(mut d, commands)
 }
 
@@ -116,7 +116,7 @@ fn State.reconstruct(s: State, order: u64, r: Reconstruction, f: ichor.gpu.Denoi
 }
 
 fn State.new_generation(s: State, state: u64, desc: ichor.gpu.InterpolatorDesc) -> ichor.gpu.Interpolator needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
-    let most = if s.has.dlss { Call.c0(s.dlss.most_between) } else { 0 }
+    let most = if s.has.frames { Call.c0(s.dlss.most_between) } else { 0 }
     if most < 1 { fail ichor.gpu.GpuError { what: "frames between others need DLSS here. Fetch it with tools/fetch_dlss.sh, for RTX cards from the 40 series on" } }
     let d = s.desk()
     let out = d.result()
@@ -151,6 +151,6 @@ fn State.generate(s: State, order: u64, g: Reconstruction, f: ichor.gpu.Interpol
         aspect: f.aspect
     })
     let _ = Call.c3(s.dlss.run_between, commands, g.feature, between)
-    s.bind_tables(order)
+    forget_tables(order)
     s.barrier(mut d, commands)
 }

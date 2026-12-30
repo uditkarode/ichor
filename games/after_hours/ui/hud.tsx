@@ -9,6 +9,7 @@ const Key = ({ name }: { name: string }) => (
 )
 
 export default screen({
+  shows: ["prompt", "message", "lines"],
   show: ({ world }) => world.stage === "play" && world.state.begun && !world.dialogue,
   view: ({ world, player }) => {
     const { taken, alarm_until } = world.state, { keys } = world.settings

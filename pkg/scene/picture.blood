@@ -38,7 +38,7 @@ pub fn TextureFile.read_from(f: TextureFile, bytes: [u8]) -> image.Image needs {
     if f.sources.len() > 0 {
         let sources: Vec<image.Image> = []
         for s in f.sources { sources.append_move([s.read()?]) }
-        return if f.over is .Some(x) { over_white(sources[0], x) } else { put_together(sources, f.channels) }
+        return if f.over is .Some(x) { over_white(sources[0], x) } else if f.steeper is .Some(x) { steepened(sources[0], x) } else { put_together(sources, f.channels) }
     }
     try { decoded(bytes, f.path, f.srgb)? } catch { Unread { why } => fail BadFile { path: f.path.clone(), why: "$why${if f.size > 0 || f.held.len() > 0 { " (a picture inside of this file)" } else { "" }}" } }
 }
@@ -151,6 +151,17 @@ priv fn over_white(p: image.Image, x: Over) -> image.Image {
         let much = pixels[i * 4 + 3].to_f32() / 255.0 * x.much
         for k in 0..3u64 { pixels[i * 4 + k] = coded(1.0 - much * (1.0 - light[pixels[i * 4 + k].to_u64()] * color[k])) }
         pixels[i * 4 + 3] = 255
+    }
+    image.Image { w: p.w, h: p.h, pixels }
+}
+
+/// A picture of normals with its bumps so many times as steep.
+fn steepened(p: image.Image, times: f32) -> image.Image {
+    let pixels = p.pixels.clone()
+    for i in 0..pixels.len() / 4 {
+        let part: fn(u8) -> f32 = { b => b.to_f32() / 127.5 - 1.0 }
+        let n = math.Vec3.new(part(pixels[i * 4]) * times, part(pixels[i * 4 + 1]) * times, part(pixels[i * 4 + 2])).normalize_or_zero()
+        for x in [(0u64, n.x), (1, n.y), (2, n.z)] { pixels[i * 4 + x.0] = std.f32.round((x.1 + 1.0) * 127.5).to_u8() }
     }
     image.Image { w: p.w, h: p.h, pixels }
 }

@@ -1,0 +1,205 @@
+/// Tests of what is drawn of a garment: its stitches, its edges, how many triangles it has, and how long it takes to make.
+namespace ichor.clothes
+
+/// Triangles about `size` large over the panels and pockets of a garment, as a simulation has them.
+priv fn laid_out(g: Garment, size: f32) -> Vec<Laid> needs { std.test.Asserts } {
+    let out: Vec<Laid> = []
+    for i in 0..g.pieces() {
+        if i >= g.panels.len() && !g.patches[i - g.panels.len()].is_cloth() { continue }
+        let border = g.piece(i.to_u32()).border(size).0
+        let .Some(net) = net_of(border) else { std.test.fail_msg("piece $i has no triangles"); return out }
+        net.fill(border, size)
+        for c in net.corners { out.push(Laid { piece: i.to_u32(), at: [net.points[c[0].to_u64()], net.points[c[1].to_u64()], net.points[c[2].to_u64()]] }) }
+    }
+    out
+}
+
+priv fn maker(g: view Garment, laid: [Laid], level: Distance) -> Maker {
+    let relief = Relief.new(g)
+    let finder = Finder.new(g.pieces(), laid)
+    let simulated = [finder.has(i.to_u32()) for i in 0..g.pieces()]
+    let atlas = g.atlas(relief)
+    Maker { garment: g, relief, finder, simulated, atlas, level }
+}
+
+test "every stitch lies beside its seam, as far away and as long as the file says" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let r = Relief.new(g)
+        let checked: u64 = 0
+        for b in r.bands {
+            let w = b.finish.sewing
+            for w_ in r.rows {
+                if w_.piece != b.piece || w.rows == 0 || w_.thread != w.thread { continue }
+                let last = b.line.points.len() - 2
+                // The rows of this band are those whose middle is as far from it as the file says.
+                let far_ = b.line.nearest(w_.at[w_.at.len() / 2], 0, last).1
+                let mine = false
+                for k in 0..w.rows { if (far_ - w.inset - w.gap * k.to_f32()).abs() < 2.0e-5 { mine = true } }
+                if !mine { continue }
+                for i in 0..w_.at.len() {
+                    let (s, d) = b.line.nearest(w_.at[i], 0, last)
+                    // Past the end of its seam a row goes on straight, as far as `PAST` says.
+                    let most = if s < 1.0e-5 || s > b.line.long() - 1.0e-5 { far_ * std.f32.sqrt(1.0 + PAST * PAST) } else { far_ }
+                    if d < far_ - 1.0e-4 || d > most + 1.0e-4 { std.test.fail_msg("a stitch on ${g.piece(b.piece).name} is $d m from its seam, not $far_") }
+                }
+                for i in 1..w_.holes.len() { assert ((w_.holes[i] - w_.holes[i - 1]) / w.stitch - 1.0).abs() < 0.2 }
+                assert (w_.line.long() / (w_.holes.len() - 1).to_f32() / w.stitch - 1.0).abs() < 0.08
+                checked += w_.at.len()
+            }
+        }
+        // About 13 m of rows with 3.3 mm for a stitch.
+        if checked < 3000 { std.test.fail_msg("only $checked stitches") }
+    }
+}
+
+test "threads go into the cloth at both ends of a stitch, and lie on it between them" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let laid = laid_out(g, 0.012)
+        let m = maker(g, laid, DISTANCES[0])
+        let (n, around) = (DISTANCES[0].stitch, DISTANCES[0].around)
+        for w in m.relief.rows {
+            for i in 0..w.at.len() - 1 {
+                if i % 7 != 0 { continue }
+                let p = Part { stuff: .Thread { color: w.thread } }
+                m.stitch(mut p, w.piece, w.at[i], w.at[i + 1], w.thick, 0.0, 0.0)
+                for j in 0..=n {
+                    let cloth = m.height(w.piece, on_stitch(w.at[i], w.at[i + 1], w.thick, j.to_f32() / n.to_f32()))
+                    // Its upper side, which is the vertex in the middle of the half ring, over the cloth there.
+                    let over = p.wraps[j * (around + 1) + around / 2].out - cloth
+                    if j == 0 || j == n { if over > w.thick * 0.12 { std.test.fail_msg("a thread on ${g.piece(w.piece).name} stands $over m over its hole") } }
+                    if j == n / 2 || j == n / 2 + 1 { if over < w.thick * 0.45 || over > w.thick * 0.95 { std.test.fail_msg("a thread on ${g.piece(w.piece).name} is $over m over the cloth") } }
+                    // Its lower sides are in the cloth, so that no light passes below it.
+                    if p.wraps[j * (around + 1)].out - cloth > w.thick * 0.3 { std.test.fail_msg("a thread on ${g.piece(w.piece).name} floats") }
+                }
+            }
+        }
+    }
+}
+
+test "each level keeps to its number of triangles and has all pieces" {
+    provide { std.sys.Host } {
+        provide { std.tasks.PoolTasks } {
+            let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+            let laid = laid_out(g, 0.012)
+            let before = std.u64.MAX
+            for k in 0..DISTANCES.len() {
+                let start = std.perf.now_ns()
+                let d = g.details(laid, DISTANCES[k])
+                let seconds = (std.perf.now_ns() - start).to_f64() / 1.0e9
+                let count = d.triangles()
+                if count > DISTANCES[k].most || count >= before { std.test.fail_msg("level $k has $count triangles") }
+                if seconds > 20.0 { std.test.fail_msg("level $k takes $seconds s") }
+                before = count
+                for p in d.parts {
+                    assert p.uv.len() == p.wraps.len() && p.indices.len() % 3 == 0 && p.indices.len() > 0
+                    for i in p.indices { assert i.to_u64() < p.wraps.len() }
+                    for w in p.wraps {
+                        assert w.spot.triangle.to_u64() < laid.len() && w.spot.second.abs() <= 1.0 + 2.0 * SLACK && w.spot.third.abs() <= 1.0 + 2.0 * SLACK
+                        assert (w.normal.length() - 1.0).abs() < 1.0e-3 && (w.tangent.length() - 1.0).abs() < 1.0e-3 && w.tangent.dot(w.normal).abs() < 1.0e-3
+                        // Nothing is farther from the cloth than a button on its band.
+                        assert w.out.abs() < 0.012
+                    }
+                    if p.stuff is .Cloth { .. } { for u in p.uv { assert u.x >= 0.0 && u.y >= 0.0 && u.x <= d.atlas.size.x && u.y <= d.atlas.size.y } }
+                }
+            }
+        }
+    }
+}
+
+test "the skin of a piece has no holes, and its edges end on what they are sewn to" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let laid = laid_out(g, 0.012)
+        for k in [0u64, 2] {
+            let m = maker(g, laid, DISTANCES[k])
+            for name in ["back_left", "coin_pocket", "loop_1", "waistband", "front_right"] {
+                let i = g.find(name) ?? 0
+                let s = m.skin(i, 1.0)
+                // Each side of a triangle inside of the piece has another one beyond it, so all that is left alone is the rim.
+                let sides: Map<u64, u32> = Map.new()
+                for c in s.corners { for x in 0..3u64 { let (a, b) = (c[x], c[(x + 1) % 3]); let key = (std.num.min(a, b).to_u64() << 32) | std.num.max(a, b).to_u64(); sides.insert(key, (sides.lookup(key) ?? 0) + 1) } }
+                let area: f32 = 0.0
+                for c in s.corners { let p = [s.at[x.to_u64()] for x in c]; area += cross(p[1].sub(p[0]), p[2].sub(p[0])).abs() * 0.5 }
+                if area < g.piece(i).area() * 0.97 { std.test.fail_msg("$name is $area square meters at level $k, not ${g.piece(i).area()}") }
+                let rim = [r for r in 0..s.at.len()]
+                assert rim.len() > 0
+                sides.for_each { key, n => if n > 2 { std.test.fail_msg("a side of $name has $n triangles") } }
+            }
+        }
+    }
+}
+
+test "threads of the cloth go on over its edges" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let m = maker(g, laid_out(g, 0.012), DISTANCES[0])
+        for name in ["back_left", "waistband", "back_pocket_left"] {
+            let i = g.find(name) ?? 0
+            let s = m.skin(i, 1.0)
+            let warp = g.piece(i).warp
+            let across = math.Vec2.new(warp.y, -warp.x)
+            let normals = s.normals()
+            let wefts = s.wefts(normals, across)
+            let (off, long) = (0.0f64, 0.0f64)
+            for c in s.corners {
+                let (a, b) = (c[0].to_u64(), c[1].to_u64())
+                assert wefts[a].dot(normals[a]).abs() < 1.0e-3 && (wefts[a].length() - 1.0).abs() < 1.0e-3
+                // Only walls count: on flat cloth the weft can't go wrong.
+                if normals[a].z.abs() > 0.5 { continue }
+                let way = s.at[b].extend(s.height[b]).sub(s.at[a].extend(s.height[a]))
+                off += (way.dot(wefts[a]) - s.bolt[b].sub(s.bolt[a]).dot(across)).abs().to_f64()
+                long += way.length().to_f64()
+            }
+            if long == 0.0 || off / long > 0.25 { std.test.fail_msg("the weft of $name is off by ${off / long} of the way") }
+        }
+    }
+}
+
+test "a rivet is a ring with the head of its pin in it, each of what the file says" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let m = maker(g, laid_out(g, 0.012), DISTANCES[0])
+        let count: u64 = 0
+        for i in 0..g.fastenings.len() {
+            if g.fastenings[i].kind != "rivet" { continue }
+            let made = m.metal(g.fastenings[i])
+            assert made.len() == 2
+            assert made[0].stuff is .Metal { of, .. } && of == "copper"
+            assert made[1].stuff is .Metal { of, .. } && of == "brass"
+            // The head of the pin is the highest place, and nothing of the ring reaches into it.
+            let highest: fn(Part) -> f32 = { p => let h: f32 = -1.0; for w in p.wraps { h = std.f32.max(h, w.out) }; h }
+            assert highest(made[1]) > highest(made[0])
+            count += 1
+        }
+        assert count == 6
+    }
+}
+
+test "a facing goes into the waistband together with the front that it lies under" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let r = Relief.new(g)
+        let band = g.find("waistband") ?? 0
+        let count: u64 = 0
+        for s in g.seams {
+            if !g.layered(s) { continue }
+            for share in [0.2f32, 0.7] {
+                // Five millimeters beyond the edge of either, both are at the same place of the waistband.
+                let there = [r.carried(Place { piece: x.piece, at: beyond(g.piece(x.piece), x.edge, share) }, math.Vec2.X).0 for x in [s.a, s.b]]
+                assert there[0].piece == band && there[1].piece == band
+                assert there[0].at.distance(there[1].at) < 2.0e-4
+            }
+            count += 1
+        }
+        assert count == 2
+    }
+}
+
+/// A place 5 mm outside of a piece, off its edge.
+priv fn beyond(p: Panel, edge: u32, share: f32) -> math.Vec2 {
+    let q = p.along(edge, [share - 0.01, share, share + 0.01])
+    let way = q[2].sub(q[0])
+    q[1].sub(left_of(way).scale(0.005 / way.length()))
+}

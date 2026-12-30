@@ -1,7 +1,7 @@
 import { character } from "ichor"
 
 export default character({
-  figure: "Male_Adult_10_hood",
+  figure: "Male_Adult_04",
   label: "A stranger",
   sight: false,
   state: { scared: false },

@@ -1,9 +1,9 @@
 namespace ichor.motion
 
-/// A long street of a material with this name, with a curb across it 40 m to the north when `curb` is more than 0, and a car on it.
-priv fn track(name: str, curb: f32) -> Motion fails { MotionError } {
+/// A long street on which tires hold so well, with a curb across it 40 m to the north when `curb` is more than 0, and a car on it.
+priv fn track(grip: f32, curb: f32) -> Motion fails { MotionError } {
     let s = ichor.scene.Scene.new()
-    let m = s.add_material(name, ichor.scene.Material {})
+    let m = s.add_material("street", ichor.scene.Material { grip })
     let ground = s.add_object("street", false)
     let floor = s.add_box(math.Vec3.new(400.0, 0.5, 400.0), m)
     s.instances.push(ichor.scene.Instance { mesh: floor, object: ground, to_world: math.Transform.from_translation(math.Vec3.new(0.0, -0.5, 0.0)) })
@@ -12,7 +12,7 @@ priv fn track(name: str, curb: f32) -> Motion fails { MotionError } {
         s.instances.push(ichor.scene.Instance { mesh: step, object: ground, to_world: math.Transform.from_translation(math.Vec3.new(0.0, curb * 0.5, -40.0)) })
     }
     let w = Motion.new(s, [], [0], [])?
-    let _ = w.add_thing(Thing { name: "car", forms: [Form { size: math.Vec3.new(1.8, 1.1, 4.1), middle: math.Vec3.new(0.0, 0.8, 0.0) }], mode: .Loose, weight: .Some(1200.0), at: math.Vec3.ZERO })?
+    let _ = w.add_thing(Thing { name: "car", forms: [Form { white: 0.2, size: math.Vec3.new(1.8, 1.1, 4.1), middle: math.Vec3.new(0.0, 0.8, 0.0), weight: .Some(1200.0) }], mode: .Loose, at: math.Vec3.ZERO })?
     let wheels = [Wheel { at: math.Vec3.new(x.0, 0.3, x.1), radius: 0.3, steers: x.1 < 0.0 } for x in [(-0.75f32, -1.25f32), (0.75f32, -1.25f32), (-0.75f32, 1.25f32), (0.75f32, 1.25f32)]]
     w.add_rig(Rig { thing: 0, wheels: move wheels })
     w
@@ -26,7 +26,7 @@ priv fn drive_on(mut m: Motion, seconds: f32, gas: f32, steer: f32, hand: f32) f
 priv fn upright(m: Motion) -> f32 fails { MotionError } { m.where_is(0)?.turn.mul_vec3(math.Vec3.Y).y }
 
 test "a car stands still as its model has it, sleeps, and gets to 60 km/h in a few seconds" {
-    let m = track("asphalt", 0.0)?
+    let m = track(1.0, 0.0)?
     drive_on(mut m, 3.0, 0.0, 0.0, 0.0)?
     let w = m.where_is(0)?
     assert w.at.length() < 0.02
@@ -46,11 +46,18 @@ test "a car stands still as its model has it, sleeps, and gets to 60 km/h in a f
     assert way > fast * fast / 2.0 / 11.0 && way < fast * fast / 2.0 / 7.0
 }
 
+test "tires hold on a thing as they do on a street" {
+    let m = track(1.0, 0.0)?
+    let _ = m.add_thing(Thing { name: "deck", forms: [Form { white: 0.2, size: math.Vec3.new(8.0, 0.04, 160.0), middle: math.Vec3.new(0.0, 0.02, -85.0) }], mode: .Still, at: math.Vec3.ZERO })?
+    drive_on(mut m, 4.5, 1.0, 0.0, 0.0)?
+    assert m.where_is(0)?.at.y > 0.02 && m.drives_at(0)?.0 > 16.7
+}
+
 test "a car goes round a curve at 50 km/h on its wheels, and slides farther out on gravel" {
     let radii: Vec<f32> = []
     let slid: Vec<f32> = []
-    for name in ["asphalt", "land gravel"] {
-        let m = track(name, 0.0)?
+    for grip in [1.0f32, 0.5] {
+        let m = track(grip, 0.0)?
         drive_on(mut m, 6.0, 1.0, 0.0, 0.0)?
         while m.drives_at(0)?.0 > 14.0 { drive_on(mut m, 0.05, -0.5, 0.0, 0.0)? }
         let least: f32 = 1.0
@@ -78,7 +85,7 @@ test "a car goes round a curve at 50 km/h on its wheels, and slides farther out 
 }
 
 test "wheels climb a curb, and a car that lies on its roof gets back on its wheels" {
-    let m = track("asphalt", 0.12)?
+    let m = track(1.0, 0.12)?
     drive_on(mut m, 4.6, 0.5, 0.0, 0.0)?
     let high: f32 = 0.0
     for _ in 0..200 {
@@ -88,7 +95,7 @@ test "wheels climb a curb, and a car that lies on its roof gets back on its whee
     }
     assert m.where_is(0)?.at.z < -43.0
     assert high > 0.09
-    m.put(0, math.Vec3.new(0.0, 1.6, 20.0), math.Quat.from_rotation_z(3.1))?
+    m.put(0, math.Vec3.new(0.0, 1.6, 20.0), math.Quat.from_rotation_z(3.1), true)?
     drive_on(mut m, 2.0, 0.0, 0.0, 0.0)?
     assert upright(m)? < 0.0
     drive_on(mut m, 4.0, 0.5, 0.0, 0.0)?
@@ -96,7 +103,7 @@ test "wheels climb a curb, and a car that lies on its roof gets back on its whee
 }
 
 test "a hand brake lets a car slide around, and it does the same after a save" {
-    let m = track("asphalt", 0.0)?
+    let m = track(1.0, 0.0)?
     drive_on(mut m, 4.0, 1.0, 0.0, 0.0)?
     let saved = m.save()
     let ends: Vec<Where> = []

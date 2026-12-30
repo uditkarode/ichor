@@ -83,13 +83,13 @@ pub fn Renderer.probe_things(mut r: Renderer) -> Vec<(str, f64)> needs { ichor.g
         for k in n..end {
             let (_, first, count) = tried[k % tried.len()]
             r.hide(cmd, block, first, count, true)
-            ichor.gpu.Gpu.build_scene(cmd, r.dev, r.world.accel, all, false, ichor.gpu.TIMER_SLOTS)
+            ichor.gpu.Gpu.build_scene(cmd, r.dev, r.world.accel, all, false, r.store.panes, ichor.gpu.TIMER_SLOTS)
             let pass = ichor.gpu.Gpu.begin_pass(cmd, r.dev, "probe_rays", k - n)
             ichor.gpu.Gpu.dispatch(pass, probe, r.blocks, block, [0, 0, PROBE_RAYS, 0], PROBES.0, PROBES.1)
             ichor.gpu.Gpu.end_pass(pass, r.dev)
             r.hide(cmd, block, first, count, false)
         }
-        ichor.gpu.Gpu.build_scene(cmd, r.dev, r.world.accel, all, false, ichor.gpu.TIMER_SLOTS)
+        ichor.gpu.Gpu.build_scene(cmd, r.dev, r.world.accel, all, false, r.store.panes, ichor.gpu.TIMER_SLOTS)
         ichor.gpu.Gpu.commit(cmd)
         ichor.gpu.Gpu.wait(cmd)?
         let t = ichor.gpu.Gpu.timers_ms(r.dev, end - n)

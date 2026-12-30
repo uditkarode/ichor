@@ -28,37 +28,102 @@ pub fn compiled(source: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } f
 priv fn spirv(source: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { ichor.gpu.GpuError } {
     let name = "$CACHE/${hash(source)}"
     try {
-        if !std.sys.Fs.exists("$name.spv")? {
-            std.sys.Fs.make_dir_all(CACHE)?
-            std.sys.Fs.write("$name.slang", std.bytes.of_str(source))?
-            let c = std.sys.command("slangc")
-            c.args = ["$name.slang", "-target", "spirv", "-fvk-use-entrypoint-name", "-fvk-use-scalar-layout", "-o", "$name.spv"]
-            let _ = std.sys.Process.run(c)?
+        if std.sys.Fs.exists("$name.spv")? {
+            let kept = std.sys.Fs.read("$name.spv")?
+            if is_whole(kept) { return kept }
         }
-        std.sys.Fs.read("$name.spv")?
+        std.sys.Fs.make_dir_all(CACHE)?
+        std.sys.Fs.write("$name.slang", std.bytes.of_str(source))?
+        run_slangc(name)?
     } catch {
         std.sys.Nonzero { output } => { fail ichor.gpu.GpuError { what: "$name.slang does not compile: ${std.text.from_utf8_lossy(output.stderr)}" } }
         std.sys.IoError { path, kind } => { fail ichor.gpu.GpuError { what: "$path: $kind. The shaders need slangc on the path, or $name.spv from a machine that has it" } }
+        _ => ?
     }
 }
 
-/// Memory with the number of bytes of SPIR-V and then these. `MICROMAPS` is defined in the source where the card has them.
+/// Compiles `name.slang` to `name.spv`. On a full disk slangc leaves what still fitted, so its file gets that name only when it is whole.
+priv fn run_slangc(name: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { ichor.gpu.GpuError, std.sys.Nonzero, std.sys.IoError } {
+    let new = "$name.${std.sys.Process.pid()}.spv"
+    errdefer drop_file(new)
+    let c = std.sys.command("slangc")
+    c.args = ["$name.slang", "-target", "spirv", "-fvk-use-entrypoint-name", "-fvk-use-scalar-layout", "-o", new.clone()]
+    let _ = std.sys.Process.run(c)?
+    let bytes = std.sys.Fs.read(new)?
+    if !is_whole(bytes) { fail ichor.gpu.GpuError { what: "slangc wrote only a part of $name.spv. Is the disk full?" } }
+    std.sys.Fs.rename(new, "$name.spv")?
+    bytes
+}
+
+priv fn drop_file(path: str) needs { std.sys.Fs } { try { std.sys.Fs.remove(path)? } catch { _ => {} } }
+
+/// Whether SPIR-V goes on to the end of a function, which is what every module ends with.
+priv fn is_whole(bytes: [u8]) -> bool {
+    let n = bytes.len()
+    if n < 24 || n % 4 != 0 { return false }
+    bytes[0..4] == [3u8, 2, 35, 7] && bytes[n - 4..n] == [FUNCTION_END.to_u8(), 0, 1, 0]
+}
+
+/// Index the SPIR-V once for all the batches of pipelines made from it.
 fn State.compile(s: State, source: str) -> u64 needs { Sys, Call, std.Unsafe, std.sys.Fs, std.sys.Process } fails { ichor.gpu.GpuError } {
     let bytes = spirv(source_for(source, s.has.micromaps))?
-    let out = s.life.host(bytes.len() + 8)
-    store(out, bytes.len())
-    let _ = Sys.put_bytes(out + 8, bytes, bytes.len())
-    out
+    if bytes.len() < 20 || bytes.len() % 4 != 0 { fail ichor.gpu.GpuError { what: "incomplete SPIR-V" } }
+    let code = s.life.host(bytes.len())
+    let _ = Sys.put_bytes(code, bytes, bytes.len())
+    let words: Vec<u32> = std.Vec.filled(bytes.len() / 4, 0)
+    let _ = Sys.get_words(mut words, code, bytes.len())
+    Parts.new(move words).keep(s.life, code)
 }
 
 /// The file for `keep_pipelines`.
 priv fn State.pipelines_file(s: State) -> str needs { std.Unsafe } { std.path.join(c_text(s.keeps, 4096), "pipelines.bin") }
 
+/// The bytes at the end of a kept file: how many come before them, and the sum of those.
+priv const SEAL: u64 = 16
+
+/// A sum of the first `count` bytes that changes with each of them and with their order.
+priv fn sum_of(bytes: [u8], count: u64) -> u64 {
+    let h: u64 = 0xcbf2_9ce4_8422_2325
+    let at: u64 = 0
+    while at + 8 <= count {
+        let word: u64 = 0
+        for i in 0..8u64 { word |= bytes[at + i].to_u64() << (i * 8).to_u32() }
+        h = (h ^ word).wrapping_mul(0x100_0000_01b3)
+        h ^= h >> 32
+        at += 8
+    }
+    for i in at..count { h = (h ^ bytes[i].to_u64()).wrapping_mul(0x100_0000_01b3) }
+    h
+}
+
+/// Writes bytes that have room for the seal at their end.
+priv fn write_sealed(file: str, move bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let count = bytes.len() - SEAL
+    let seal = [count, sum_of(bytes, count)]
+    for i in 0..SEAL { bytes[count + i] = ((seal[i / 8] >> (i % 8 * 8).to_u32()) & 255).to_u8() }
+    std.sys.Fs.write(file, bytes)?
+}
+
+/// What `write_sealed` wrote. A file that is not as it was written is thrown away, and nothing comes back.
+priv fn read_sealed(file: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(file)? { return [] }
+    let bytes = std.sys.Fs.read(file)?
+    if bytes.len() >= SEAL {
+        let count = bytes.len() - SEAL
+        let seal = [0u64, 0]
+        for i in 0..SEAL { seal[i / 8] |= bytes[count + i].to_u64() << (i % 8 * 8).to_u32() }
+        if seal[0] == count && seal[1] == sum_of(bytes, count) {
+            bytes.truncate(count)
+            return bytes
+        }
+    }
+    std.sys.Fs.remove(file)?
+    []
+}
+
 /// What the driver made of the shaders when they last ran here. It checks by itself whether that still fits.
 fn State.open_pipelines(s: State) -> u64 needs { Sys, Call, std.Unsafe, std.sys.Fs } {
-    let bytes: Vec<u8> = []
-    let file = s.pipelines_file()
-    try { if std.sys.Fs.exists(file)? { bytes = std.sys.Fs.read(file)? } } catch { _ => {} }
+    let bytes: Vec<u8> = try { read_sealed(s.pipelines_file())? } catch { _ => [] }
     let data = Sys.allocate(1, bytes.len() + 1)
     let _ = Sys.put_bytes(data, bytes, bytes.len())
     let d = s.desk()
@@ -83,9 +148,9 @@ fn State.keep_pipelines(s: State) needs { Sys, Call, std.Unsafe, std.sys.Fs } {
     if count == m.kept { return }
     // Let the driver write the file bytes directly. Pipeline caches
     // are opaque and need neither word conversion nor padding.
-    let bytes: Vec<u8> = std.Vec.filled(count, 0u8)
+    let bytes: Vec<u8> = std.Vec.filled(count + SEAL, 0u8)
     if Call.pipeline_bytes(s.calls.pipeline_cache_data, s.device, s.pipelines, size, mut bytes) != 0 || load<u64>(size) != count { return }
-    try { std.sys.Fs.write(s.pipelines_file(), bytes)? } catch { _ => { return } }
+    try { write_sealed(s.pipelines_file(), move bytes)? } catch { _ => { return } }
     m.kept = count
     store(s.moving, m)
 }
@@ -93,21 +158,27 @@ fn State.keep_pipelines(s: State) needs { Sys, Call, std.Unsafe, std.sys.Fs } {
 /// A compute pipeline for each entry of what `compile` returned. The driver takes about a second for a new one, so all threads
 /// share the work.
 fn State.pipelines_of(s: State, compiled: ichor.gpu.Shaders, entries: [str]) -> Vec<ichor.gpu.Pipeline> needs { Sys, Call, std.Unsafe, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
-    let bytes: u64 = load(compiled.raw)
-    let words: Vec<u32> = std.Vec.filled(bytes / 4, 0)
-    let _ = Sys.get_words(mut words, compiled.raw + 8, bytes)
-    let parts = Parts.new(move words, compiled.specialization is .Some)
-    let codes = std.tasks.par_map_dynamic(entries, 1, |e| parts.entry(e))
+    if entries.len() == 0 { return [] }
+    let specialized = compiled.specialization is .Some
+    let codes: Vec<Module> = Vec.with_capacity(entries.len())
+    let largest = 0u64
+    for name in entries {
+        let .Some(m) = module_of(compiled.raw, name) else { fail ichor.gpu.GpuError { what: "no shader named $name" } }
+        codes.push(m)
+        largest = std.num.max(largest, m.size)
+    }
+    // vkCreateShaderModule consumes the code before returning.
+    let code = Sys.allocate(1, largest)
+    defer { Sys.free(code) }
     let d = s.desk()
+    for i in 0..entries.len() { if codes[i].width == 0 { fail ichor.gpu.GpuError { what: "the shader ${entries[i]} does not say how many threads a group of it has" } } }
     let modules: Vec<u64> = []
     defer { for i in 0..modules.len() { let _ = Call.c3(s.calls.free_module, s.device, modules[i], 0) } }
     for i in 0..entries.len() {
-        let size = codes[i].len() * 4
-        let code = Sys.allocate(1, size + 4)
-        let _ = Sys.put_words(code, codes[i], size)
+        let size = codes[i].size
+        write_module(codes[i], code, specialized)
         let made = d.result()
         let answer = Call.c4(s.calls.new_module, s.device, d.put(ModuleInfo { size, code }), 0, made)
-        Sys.free(code)
         check(answer, "the shader ${entries[i]}")?
         modules.push(load(made))
     }
@@ -131,53 +202,71 @@ fn State.pipelines_of(s: State, compiled: ichor.gpu.Shaders, entries: [str]) -> 
     let m: Moving = load(s.moving)
     m.made += entries.len().to_u32()
     store(s.moving, m)
-    [ichor.gpu.Pipeline { raw: load(orders[i].1), row_width: row_width(codes[i]) } for i in 0..orders.len()]
+    [ichor.gpu.Pipeline { raw: load(orders[i].1), row_width: codes[i].width } for i in 0..orders.len()]
 }
 
 /// The most that shaders can read of the frame block.
 priv const FRAME_BYTES: u64 = 16384
 
-/// Most steps change either the dimensions or a few leading arguments.
-/// Keep each update to a single range, in bytes as in slang/platform.h.
+/// Send at most one range, from the first changed word through
+/// the last. The offsets follow Constants in slang/platform.h.
 priv fn changed_range(x: PushData, was: PushData) -> (u64, u64) {
-    let shape = x.width != was.width || x.height != was.height
-    if x.c != was.c || x.d != was.d { return (0, if shape { 24 } else { 16 }) }
-    if x.b != was.b { return (0, if shape { 24 } else { 8 }) }
-    if x.a != was.a { return (0, if shape { 24 } else { 4 }) }
-    if shape { (16, 8) } else { (0, 0) }
+    let first = if x.a != was.a { 0u64 } else if x.b != was.b { 4 } else if x.c != was.c { 8 }
+        else if x.d != was.d { 12 } else if x.width != was.width { 16 }
+        else if x.height != was.height { 20 } else { return (0, 0) }
+    let end = if x.height != was.height { 24u64 } else if x.width != was.width { 20 }
+        else if x.d != was.d { 16 } else if x.c != was.c { 12 } else if x.b != was.b { 8 } else { 4 }
+    (first, end - first)
 }
 
-test "a push changes all the words that differ, even across indirect dispatches" {
-    let was = PushData { a: 2, b: 3, c: 4, d: 5, width: 80, height: 60 }
+test "a push covers the smallest single range for every combination of changed words" {
     assert std.mem.size_of<PushData>() == 24
-    assert changed_range(was, was) == (0u64, 0u64)
-    assert changed_range(PushData { a: 1, ..was }, was) == (0u64, 4u64)
-    assert changed_range(PushData { b: 4, ..was }, was) == (0u64, 8u64)
-    assert changed_range(PushData { c: 0, d: 0, ..was }, was) == (0u64, 16u64)
-    let indirect = PushData { width: 0xffff_ffff, height: 0xffff_ffff, ..was }
-    assert changed_range(indirect, was) == (16u64, 8u64)
-    assert changed_range(was, indirect) == (16u64, 8u64)
-    assert changed_range(PushData { a: 3, ..indirect }, was) == (0u64, 24u64)
+    let was = PushData { a: 2, b: 3, c: 4, d: 5, width: 80, height: 60 }
+    for bits in 0..64u64 {
+        let words = [was.a, was.b, was.c, was.d, was.width, was.height]
+        let start = 0u64
+        let end = 0u64
+        for i in 0..6u64 {
+            if bits & (1 << i) == 0 { continue }
+            words[i] = 0xffff_ffff
+            if end == 0 { start = i * 4 }
+            end = (i + 1) * 4
+        }
+        let data = PushData { a: words[0], b: words[1], c: words[2], d: words[3], width: words[4], height: words[5] }
+        assert changed_range(data, was) == (start, end - start)
+        assert changed_range(was, data) == (start, end - start)
+    }
 }
 
-fn State.prepare_dispatch(s: State, mut d: Desk, at: u64, o: Order, pipeline: u64, frame: ichor.gpu.Buffer, frame_at: u64, push: [u32], width: u32, height: u32) needs { Call, std.Unsafe } {
+fn Recording.prepare_dispatch(o: Recording, at: u64, pipeline: u64, frame: ichor.gpu.Buffer, frame_at: u64, push: [u32], width: u32, height: u32, indirect: bool) needs { Call, std.Unsafe } {
     let commands = o.commands
-    let first = o.frame == 0
+    let d = o.desk()
+    let dispatches = o.dispatches
+    let (from_, to) = dispatches.next(indirect)
+    if from_ != 0 { o.between_dispatches(mut d, from_, to) }
+    let first = o.frame == 0 || o.pipeline == 0
     let change = first || o.pipeline != pipeline
-    if change { let _ = Call.c3(s.calls.bind_pipeline, commands, COMPUTE, pipeline) }
+    if change { let _ = Call.c3(o.bind_pipeline, commands, COMPUTE, pipeline) }
     let bind = o.frame != frame.raw || o.frame_at != frame_at
     if bind {
+        // Orders that only copy buffers or read back pictures need
+        // no descriptor sets. Bind on the first frame dispatch.
+        if o.frame == 0 { let _ = Call.c8(o.bind_sets, commands, COMPUTE, o.layout, 0, 2, o.sets, 0, 0) }
         let h: Held = load(frame.raw)
-        let part = d.put(BufferRef { buffer: h.buffer, at: frame_at, size: std.num.min(h.size - frame_at, FRAME_BYTES) })
-        let _ = Call.c6(s.calls.push_set, commands, COMPUTE, s.layout, 2, 1, d.put(SetWrite { set: 0, binding: 0, element: 0, resource: 6, buffers: part }))
+        let part = d.put(BufferRef { buffer: h.buffer, at: h.offset + frame_at, size: std.num.min(h.size - frame_at, FRAME_BYTES) })
+        let _ = Call.c6(o.push_set, commands, COMPUTE, o.layout, 2, 1, d.put(SetWrite { set: 0, binding: 0, element: 0, resource: 6, buffers: part }))
     }
-    let p: [u32; 4] = [0; 4]
-    for i in 0..push.len() { p[i] = push[i] }
-    let data = PushData { a: p[0], b: p[1], c: p[2], d: p[3], width, height }
+    let n = push.len()
+    assert n <= 4
+    let data = PushData {
+        a: if n > 0 { push[0] } else { 0 }, b: if n > 1 { push[1] } else { 0 }
+        c: if n > 2 { push[2] } else { 0 }, d: if n > 3 { push[3] } else { 0 }
+        width, height
+    }
     // All frame dispatches use the same pipeline layout.
     let (offset, size) = if first { (0u64, std.mem.size_of<PushData>()) } else { changed_range(data, o.push) }
     if size != 0 {
-        let _ = Call.c6(s.calls.push, commands, s.layout, 32, offset, size, d.put(data) + offset)
-    } else if !bind && !change { return }
-    store(at, Order { frame: frame.raw, frame_at, pipeline, push: data, ..o })
+        let _ = Call.c6(o.constants, commands, o.layout, 32, offset, size, d.put(data) + offset)
+    } else if !bind && !change && dispatches == o.dispatches { return }
+    store(at, Recording { dispatches, frame: frame.raw, frame_at, pipeline, push: data, ..o })
 }

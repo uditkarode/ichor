@@ -47,8 +47,14 @@ pub fn Font.new(move bytes: Vec<u8>) -> Font fails { BadFont } {
     let width_count = number(bytes, table(bytes, "hhea")? + 34)
     if width_count == 0 { fail BadFont { why: "it has no widths" } }
     let widths = table(bytes, "hmtx")?
-    Font { characters, places: find[1], outlines: find[2], is_long, em, widths, width_count, bytes: move bytes }
+    let glyphs = number(bytes, table(bytes, "maxp")? + 4)
+    let f = Font { characters, places: find[1], outlines: find[2], is_long, em, widths, width_count, bytes: move bytes }
+    for i in 0..glyphs { if f.place(i + 1) > f.place(i) && number(f.bytes, f.place(i)) >= PUT_TOGETHER { fail BadFont { why: "its glyph $i is put together from others, which would stay empty. tools/fonts.py makes a font without such glyphs" } } }
+    f
 }
+
+/// From this number of contours on, which is below zero for the font, a glyph consists of others.
+priv const PUT_TOGETHER: u64 = 32768
 
 priv fn table(b: [u8], name: str) -> u64 fails { BadFont } {
     for i in 0..number(b, 4) {
@@ -91,8 +97,6 @@ priv fn Font.trace(f: Font, glyph: u64, scale: f32, shift: f32) -> Vec<Line> {
     let at = f.place(glyph)
     if f.place(glyph + 1) <= at { return out }
     let contours = number(b, at)
-    // Letters that are composed of others have a negative number here.
-    if contours >= 32768 { return out }
     at += 10
     let ends: Vec<u64> = [number(b, at + i * 2) for i in 0..contours]
     if contours == 0 { return out }

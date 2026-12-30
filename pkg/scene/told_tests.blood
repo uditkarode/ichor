@@ -114,10 +114,14 @@ test "words and values that nobody can follow are refused with those that there 
         ("\"loose\":true", "needs its weight as kg")
         ("\"loose\":true,\"kg\":3,\"made_of\":\"glass\"", "They say \"wood\"")
         ("\"kg\":-1", "above 0")
+        ("\"on\":\"tabel\"", "it is on \"tabel\", and no node has that name")
     ] {
         let why = refused("{\"name\":\"thing\",\"mesh\":0,\"extras\":{$extras}}", WOODEN)?
         assert why.contains("node \"thing\"") && why.contains(says)
     }
+    let (table, cup) = ("{\"name\":\"table\",\"mesh\":0}", "{\"name\":\"cup\",\"mesh\":0,\"extras\":{\"on\":\"table\"}}")
+    assert told_scene("$table,$cup", WOODEN)?.instances.len() > 0
+    assert refused("$table,$table,$cup", WOODEN)?.contains("2 nodes have that name")
     assert refused("{\"name\":\"a\",\"mesh\":0}", "{\"name\":\"m\",\"extras\":{\"solid\":\"soft\"}}")?.contains("material \"m\"")
     for gray in ["\"is\":\"wall\",\"gray\":0.5", "\"is\":\"road\",\"gray\":1.5"] { assert refused("{\"name\":\"a\",\"mesh\":0}", "{\"name\":\"m\",\"extras\":{$gray}}")?.contains("from 0 to 1 for what says is: road") }
     assert told_scene("{\"name\":\"a\",\"mesh\":0}", "{\"name\":\"m\",\"extras\":{\"is\":\"road\",\"gray\":0.25}}")?.materials[0].dye.keeps == 0.75
@@ -140,11 +144,11 @@ test "what is finished gets no weather, wear or gloss, and stays what it is" { p
 
 test "a car needs a part of its own for each of its wheels" {
     let hub = Hub { at: math.Vec3.ZERO, radius: 0.3 }
-    let m = Model { name: "car", size: math.Vec3.ONE, middle: math.Vec3.ZERO, material: 0, pieces: [], wheels: [.None, .Some(0), .Some(1)] }
+    let m = Model { name: "car", size: math.Vec3.ONE, middle: math.Vec3.ZERO, pieces: [], wheels: [.None, .Some(0), .Some(1)] }
     m.need_wheels([hub, hub])?
     // Each is refused by its own number, also where a wheel has two parts.
     let why: fn(Model, Vec<Hub>) -> str = { m, hubs => try { m.need_wheels(hubs)?; "" } catch { BadFile { why, .. } => why } }
-    assert why(m, [hub, hub, hub]).contains("no node of it says wheel: 2") && why(Model { wheels: [.Some(0), .Some(1), .Some(1)], ..m }, [hub]).contains("a node of it says wheel: 1,")
+    assert why(m, [hub, hub, hub]).contains("nothing in it says wheel: 2") && why(Model { wheels: [.Some(0), .Some(1), .Some(1)], ..m }, [hub]).contains("something in it says wheel: 1,")
 }
 
 test "people walk around leaves and curtains, and nothing meets what is painted on" { provide { std.sys.MemFs } {

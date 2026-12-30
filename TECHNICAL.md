@@ -27,6 +27,7 @@ uv run tools/props.py       # downloads the objects, like food and bikes, 240 MB
 uv run tools/materials.py   # downloads the materials that games build rooms with, 290 MB
 uv run tools/fabrics.py     # downloads scans of cloth and makes its threads and stitches out of them, 1.2 GB
 uv run tools/nature.py      # downloads the ground and bark of open land, 200 MB
+uv run tools/animals.py     # downloads the animals, 21 MB
 blood build ichor.main --release -o build/ichor
 build/ichor open
 ```
@@ -189,6 +190,23 @@ To measure small differences, add `--tolerance PIXELS LEVELS` to a comparison an
 
 For timing, run `--size 320x192 --bench 18` in each checkout on an otherwise idle machine. Use `--rays` separately to count rays by pass, and `--day` to include sunlight. The first shader compilation can take several minutes. CPU times depend on the software driver. Peak Vulkan allocations include host-visible memory, so measure frame times and resident VRAM on the target card as well.
 
+### Check cloth against real cloth
+
+`pkg/scene/measured.blood` has the weight, thickness, stiffness, friction, air and light of every fabric, and says for each number who measured it or what it was derived from. Two programs do with cloth of these numbers what textile laboratories do with real cloth.
+
+```sh
+# Slow and exact, without a graphics card: tools/cloth_reference.py.
+uv run tools/cloth_measure.py bend            # half of the length that hangs 41.5 degrees below an edge
+uv run tools/cloth_measure.py drape silk wool # the shadow of a round piece on a round stand, and its folds
+uv run tools/cloth_measure.py stretch         # a strip with a weight on it
+uv run tools/cloth_measure.py slide           # a board that leans more and more
+# The same on the solver that games use.
+blood build ichor.trials.main --release -o build/trials
+build/trials check only=bends                 # or drapes, or tilts
+```
+
+Without names, `drape` also takes 15 real fabrics whose stiffness and drape were measured on the same piece, and prints both. Folds of stiff cloth need points that are close together: silk crepe de chine drapes to 38.7% with points 5.2 mm apart, 33.3% with 4 mm and 32.5% with 2.2 mm.
+
 ## Make a game
 
 In Ichor, an AI agent makes the game. You tell the agent what you want, like "make a stealth game in a café". It writes the game, plays it to test it, and looks at pictures of it. You do not write code, and the agent does not change the engine.
@@ -297,6 +315,7 @@ The agent uses these commands. Each one prints one line of JSON.
 | `ichor try game=FOLDER` | Checks the types, looks for mistakes in the places, and runs all tests. The example game takes about 1 second |
 | `ichor bots game=FOLDER` | Lets many computer players try the game, and tells where they got stuck |
 | `ichor run 'CODE' game=FOLDER` | Runs some code in the game and prints the result |
+| `ichor check clothes FILE` | Tells everything that is wrong with the pattern of a garment, with lines |
 | `ichor find "bread oven"` | Lists models and materials that fit the words, and changes nothing |
 | `ichor make "old leather armchair" game=FOLDER` | Finds a model or a material and adds it to the game. It looks in the game, in Ichor's own models, and on [Poly Haven](https://polyhaven.com) |
 | `ichor add character FILE game=FOLDER name=NAME` | Adds a person from a glTF, GLB or VRM file, or an animal with `moves=animal`. It tells what the file has to say beside its shape |
@@ -320,8 +339,9 @@ You can use models that were made for Unity, Unreal, Godot or Blender:
 2. Put it in a place by the name of the file. `put("Old_Chair", { at: [2, 0, 1] })` puts `assets/Old Chair.glb` there. `ichor help models` lists the names and sizes.
 
 - **Size:** Ichor reads it from the file. To change the size, or which way the model faces, make a file for it in `assets`. `ichor help model` shows how.
-- **Textures:** they can be PNG, JPEG, TGA, WebP, BMP, TIFF, PSD, EXR or DDS files. If one that the file names is missing, `ichor try` tells you which.
-- **Materials:** many files do not say which materials are leaves or glass, or what they sound like. Ichor does not guess it. Without it, no light goes through the leaves, and you cannot see through the glass. `ichor add model FILE` lists what a file has and writes a file for it in `assets`, with empty fields for you to fill in. `ichor help FileMaterials` shows what they mean. In a `.glb` file it can also be in the `extras` of a material: `"is": "leaves"` and `"like": "grass"`.
+- **Textures:** they can be PNG, JPEG, TGA, WebP, BMP, TIFF, PSD, EXR or DDS files. If one that the file names is missing, `ichor try` tells you which. Each lies where the file says, with `KHR_texture_transform` or without, and `scale` makes bumps steeper or flatter. All pictures of a material have to be on the same UV map. Pictures for occlusion are not used, since Ichor works out itself how much light gets to each place.
+- **Colors at the corners of a mesh:** they are multiplied with the color of the material, and their alpha with how much of it is there. If they mean something else in your file, say `vertex_colors: false`.
+- **Materials:** many files do not say which materials are leaves or glass, or what they sound like. Ichor does not guess it. Without it, no light goes through the leaves, and you cannot see through the glass. `ichor add model FILE` lists what a file has and writes a file for it in `assets`, with empty fields for you to fill in. `ichor help FileMaterials` shows what they mean. In a `.glb` file it can also be in the `extras` of a material: `"is": "leaves"` and `"like": "grass"`. What else is in `extras` does nothing. Both `ichor try` and `ichor add model` list it under `unread`, so that you find a word that is misspelt.
 - **Things nobody should see:** `hidden` in that file takes out parts by their names, like shapes for physics.
 - **Movement:** parts that move in the file can move in the game, like the sails of a windmill. `clips` in the file for the model says which movements, and `ichor help pose` shows how `play` runs them.
 - **People and animals:** `ichor add character` makes a character out of a file, and `ichor add clip` adds a movement. [BODIES.md](script/new/BODIES.md) tells how to make a body in Blender.
@@ -368,7 +388,7 @@ The files are in `out/pack` in the folder of your game. Use `out=` to choose ano
 - **Checks:** `pack` runs `ichor try` first, and stops if your game has mistakes. Use `anyway=1` to make the package anyway.
 - **Size:** only the models, pictures, people and sounds that your game uses go into the package. The answer lists what takes up the most space. Use `textures=1024` to make it smaller. The normal value is 2048.
 - **Icon:** save a square picture as `icon.png` next to `game.ts`. Without one, the icon is the first letter of the title.
-- **Credits:** `pack` writes a `CREDITS.txt` with everyone whose work is inside. If your game has its own models, movements or sound files, write who made each one in a file called `credits.txt` next to `game.ts`. Use one line for each, with the name of its file. If a line is missing, `pack` stops, because maybe you are not allowed to share that file.
+- **Credits:** `pack` writes a `CREDITS.txt` with everyone whose work is inside. If your game has its own models, movements, pictures or sound files, write who made each one: in `credit` in the script of a model, or in a file called `credits.txt` next to `game.ts`. Use one line for each, with the name of its file and a colon before the rest. A figure has it in its own file. If it is missing somewhere, `pack` stops, because maybe you are not allowed to share that file. For all that comes with the engine, `licenses/sources.json` says it.
 - **DLSS:** if you ran the scripts that download DLSS, DLSS 5 and Open Image Denoise, `pack` puts them into the package, and the game uses them on RTX cards. On Linux, DLSS 5 comes with Proton, which makes the zip about 0.6 GB bigger. NVIDIA has rules for sharing DLSS, and the answer tells you about them. Use `dlss=0` to leave all of it out. The game then uses the denoiser of Ichor.
 
 The first time that someone starts the game, it measures how fast the graphics card is. Then it picks a picture size that runs at 60 frames per second, or at 30 on slow cards. Players can choose another size in the settings under "Resolution". It changes with the next start. If the game cannot start, a window says why. A file called `log.txt` says more. It is in a folder with the name of your game, together with the saved games and settings. You find that folder here:
@@ -446,6 +466,7 @@ build/ichor do help                                # list all commands
 | `pkg/scene` | Loads scenes and models |
 | `pkg/motion` | Physics |
 | `pkg/crowd`, `pkg/people` | Where people go and how they move |
+| `pkg/clothes` | Reads the patterns of garments, looks for what is wrong in them, fits them to any body, sews them and puts them on. `assets/clothes` has garments |
 | `pkg/sound` | Sound. `pkg/coreaudio` plays it on a Mac, and `pkg/speaker` on Linux and Windows |
 | `shaders` | Shaders, shared by Metal and Slang |
 | `tools` | Scripts that download and build the assets, and train the denoiser |

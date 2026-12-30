@@ -67,7 +67,12 @@ priv fn Session.begin_replay(mut s: Session, w: Words) -> Again needs { ichor.gp
         s.plays[0].played.brought = m.brought.clone()
         s.plays[0].stage.keeps = ichor.game.Folders { engine: "", game: "" }
         try { s.begin_with(m.how)? } catch { ichor.game.Wrong { json } => fail refusal_in(json), _ => ? }
-        let steps = [match (try std.json.decode<Step>(l)).ok() { .Some(x) => x.dt.to_f32(), .None => TEST_TICK } for l in all if is_step(l)]
+        let steps: Vec<f32> = []
+        for l in all {
+            if !is_step(l) { continue }
+            let .Some(x) = (try std.json.decode<Step>(l)).ok() else { fail Refused { why: "step ${steps.len() + 1} of mark $n can't be read, so the mark is damaged. Make it again" } }
+            steps.push(x.dt.to_f32())
+        }
         s.plays[0].again = move all
         s.plays[0].again_at = 0
         s.plays[0].source = .Before
@@ -161,6 +166,13 @@ fn Session.next_line(mut s: Session) -> str needs { ichor.script.Js, std.sys.Fs 
     line
 }
 
+/// The path of one of several pictures.
+priv fn numbered(path: str, n: u64) -> str { if path.ends_with(".png") { "${path[..path.len() - 4]}-$n.png" } else { "$path-$n" } }
+
+test "each of several pictures has a file of its own" {
+    assert numbered("out/a.png", 2) == "out/a-2.png" && numbered("out/a", 2) == "out/a-2" && numbered("a.png.d/b.png", 1) == "a.png.d/b-1.png"
+}
+
 /// Frames that are drawn before a picture, so that what moves is as clean as in the running game.
 const LEAD: u64 = 24
 
@@ -171,7 +183,7 @@ fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { icho
     let a = s.begin_replay(w)?
     defer s.give_back()
     s.eyes_on = try { s.beside(w)? } catch { _ => .None }
-    defer s.eyes_on = .None
+    defer s.leave_side()
     try { j.field_raw("again", a.told)? } catch { std.json.Bad { .. } => {} }
     // Seconds up to the end of each step.
     let ends: Vec<f64> = []
@@ -203,7 +215,7 @@ fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { icho
             // Someone whom a rule spawns has their name only then.
             if ends[step] <= at[0] - LEAD.to_f64() * TEST_TICK.to_f64() || s.eyes_on is .None { s.eyes_on = try { s.beside(w)? } catch { _ => .None } }
             if last - step <= LEAD { s.advance(a.steps[step])? } else { s.live(a.steps[step])? }
-            if s.eyes_on is .Some(_) && ends[step] > at[0] { measure.look(s.people, ends[step]) }
+            if s.eyes_on is .Some(_) && ends[step] > at[0] { measure.look(s.people, ends[step])? }
             step += 1
         }
         if s.eyes_on is .None { s.eyes_on = s.beside(w)? }
@@ -217,7 +229,7 @@ fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { icho
             j.str(std.path.join(s.folder, path))
             break
         }
-        if at.len() > 1 { path = path.replace(".png", "-${k + 1}.png") }
+        if at.len() > 1 { path = numbered(path, k + 1) }
         let _ = save_png(path, s.r.settings.width, s.r.settings.height, p, wide)?
         j.begin_object()
         j.field_str("path", std.path.join(s.folder, path))

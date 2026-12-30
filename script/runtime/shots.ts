@@ -2,7 +2,10 @@
  * What a line through the world meets, and what goes along such lines: shots, arrows and blasts. Everyone has a shape for that,
  * a body and a head, which comes from where they are and how they stand. So a test without a picture gives the same.
  */
+import { EYES_LOW } from "./figures.js"
 import { bodyOf } from "./animals.js"
+import { STUFFS, told } from "./facts.js"
+import type { Stuff } from "./facts.js"
 import { host } from "./host.js"
 import type { Q4, V3 } from "./host.js"
 import { Refusal } from "./refusal.js"
@@ -12,10 +15,8 @@ import type { PersonState, ThingState, World } from "./world.js"
 import { inHands } from "./worn.js"
 
 /** A line and what it met: a thing, someone, or the level itself when both are null. */
-export interface Struck { at: V3; normal: V3; meters: number; like: string; thing: ThingState | null; person: PersonState | null; part: "head" | "body" | null }
+export interface Struck { at: V3; normal: V3; meters: number; like: Stuff | null; thing: ThingState | null; person: PersonState | null; part: "head" | "body" | null }
 
-/** What the numbers of materials mean, in the order of `Stuff` in pkg/sound/stuff.blood. */
-const LIKE = ["stone", "plaster", "brick", "wood", "glass", "metal", "fabric", "grass", "plastic", "ceramic", "rubber"] as const
 /** Meters that a line goes when nobody says how far. */
 export const FAR = 100
 
@@ -24,15 +25,19 @@ export const FAR = 100
 interface Capsule { from: V3; to: V3; radius: number }
 interface Figure { body: Capsule; head: Capsule | null }
 
-/** Someone as a body and a head. Someone who lies is one long shape on the ground. */
+/** Someone as a body and a head. Someone who lies is one long shape on the ground. The trunk of an animal lies along the way that it looks, and is as far down as its eyes are. */
 function figureOf(w: World, p: PersonState): Figure {
-  const front = ahead(p.heading)
-  if (p.posture === "lies") return { body: { from: add(p.at, add(scale(front, -0.6), [0, 0.18, 0])), to: add(p.at, add(scale(front, 0.6), [0, 0.18, 0])), radius: 0.24 }, head: null }
-  const eyes = w.eyes(p)[1] - p.at[1]
-  const low = clamp((1.64 - eyes) / 0.59, 0, 1)
+  const front = ahead(p.heading), animal = bodyOf(w, p), eyes = w.eyes(p)[1] - p.at[1], tall = w.sizeOf(p)
+  if (animal) {
+    const radius = animal.wide / 2, high = Math.max(animal.tall * eyes / animal.eyes - radius, radius), back = animal.long - animal.mouth - radius
+    const head = add(p.at, add(scale(front, animal.mouth - radius), [0, Math.max(eyes, radius), 0]))
+    return { body: { from: add(p.at, add(scale(front, -Math.max(back, 0)), [0, high, 0])), to: add(p.at, add(scale(front, animal.mouth / 2), [0, high, 0])), radius }, head: { from: head, to: head, radius } }
+  }
+  if (p.posture === "lies") return { body: { from: add(p.at, add(scale(front, -0.6 * tall), [0, 0.18, 0])), to: add(p.at, add(scale(front, 0.6 * tall), [0, 0.18, 0])), radius: 0.24 }, head: null }
+  const low = clamp((1 - eyes / w.built(p).eyes) / (1 - EYES_LOW), 0, 1)
   const middle = add(p.at, scale(front, p.posture === "sits" ? 0 : 0.26 * low))
   const head = add(middle, [0, eyes + 0.03, 0])
-  return { body: { from: add(p.at, [0, p.posture === "sits" ? 0.5 : 0.2, 0]), to: add(middle, [0, eyes - 0.38, 0]), radius: 0.21 }, head: { from: head, to: head, radius: 0.13 } }
+  return { body: { from: add(p.at, [0, p.posture === "sits" ? 0.5 : 0.2, 0]), to: add(middle, [0, eyes - 0.38 * tall, 0]), radius: 0.21 }, head: { from: head, to: head, radius: 0.13 } }
 }
 
 /** Where a line from `from` along the unit vector `way` goes into a capsule: the meters up to there, and the way out of it. */
@@ -73,7 +78,7 @@ export function trace(w: World, from: V3, to: V3, past: readonly string[] = [], 
     const meters = begin + h.share * (far - begin)
     const thing = h.thing >= 0 ? w.slots[h.thing] ?? null : null
     if (thing && past.includes(thing.name)) { skipped = thing.slot; begin = meters; continue }
-    best = { at: add(from, scale(way, meters)), normal: h.normal, meters, like: LIKE[h.kind] ?? "stone", thing, person: null, part: null }
+    best = { at: add(from, scale(way, meters)), normal: h.normal, meters, like: STUFFS[h.kind] ?? null, thing, person: null, part: null }
     break
   }
   if (!people) return best
@@ -103,7 +108,7 @@ export function traceTo(w: World, from: V3, x: ThingState | PersonState, past: r
   if (h || ("home" in x ? x.gone : !w.isThere(x))) return h
   // Something with a hole in its middle, or that nobody can strike.
   const back = unit(sub(from, to))
-  return { at: to, normal: back, meters: distance(from, to), like: "home" in x ? "plastic" : "fabric", thing: "home" in x ? x : null, person: "home" in x ? null : x, part: "home" in x ? null : "body" }
+  return { at: to, normal: back, meters: distance(from, to), like: "home" in x ? STUFFS[host.madeOf(x.slot)] ?? null : "fabric", thing: "home" in x ? x : null, person: "home" in x ? null : x, part: "home" in x ? null : "body" }
 }
 
 /** What rules get of it. */
@@ -189,7 +194,7 @@ export function fly(w: World, dt: number): void {
     if (t.stuck?.to) { follow(w, t); continue }
     const f = t.flight
     if (!f) continue
-    if (w.kindOf(t).weight !== 0) f.speed = add(f.speed, [0, -FALLS * dt, 0])
+    if (told(w.files, w.kindOf(t), t.model, "weight") !== 0) f.speed = add(f.speed, [0, -FALLS * dt, 0])
     const speed = size(f.speed), from = frontOf(w, t), turn = speed > 0.01 ? along(f.speed) : t.turn
     const to = add(from, scale(f.speed, dt))
     const h = trace(w, from, to, f.by ? [t.name, f.by] : [t.name])
@@ -242,6 +247,10 @@ function follow(w: World, t: ThingState): void {
 
 // --- Aiming
 
+/** How something is made to be aimed: held as a rifle or as a pistol, the point of its model where shots leave it, and where the right hand and
+ * the left one have it. */
+export interface Aim { as: "rifle" | "pistol"; muzzle: V3; grip: V3; rest: V3 }
+
 /** What someone aims at, since when, and when they shot last. */
 export interface AimState { who: string | null; to: V3 | null; begun: number; shot: number; kick: number }
 
@@ -262,13 +271,6 @@ export function aimed(w: World, p: PersonState): ThingState | null {
 }
 /** From there someone looks along what they aim with. */
 const sightOf = (w: World, p: PersonState): V3 => (p === w.s.player ? w.eyes(p) : add(w.eyes(p), [0, -0.19, 0]))
-/** The parts of something that is aimed, in its own space: where it shoots from, where the right hand has it, and the left one. */
-function partsOf(w: World, t: ThingState): { muzzle: V3; grip: V3; rest: V3 } {
-  const [, tall, deep] = w.map.sizeOf(t.model), how = w.kindOf(t).aim
-  const long = deep > 0.42
-  const own = how && typeof how === "object" ? how : {}
-  return { muzzle: own.muzzle ?? [0, tall * (long ? 0.6 : 0.8), -deep / 2], grip: own.grip ?? [0, tall * 0.3, deep * (long ? 0.2 : 0.3)], rest: own.rest ?? (long ? [0, tall * 0.4, -deep * 0.18] : [0, tall * 0.22, deep * 0.3]) }
-}
 /** The point that a character aims at. */
 function goalOf(w: World, p: PersonState): V3 | null {
   const x = p.aim?.who ? w.person(p.aim.who) ?? w.thing(p.aim.who) : null
@@ -319,13 +321,13 @@ function raised(w: World, p: PersonState, way: V3): number {
 }
 /** Something that someone has in their hand to aim with: where it is once it is up, the place beside the hands where shots begin their way
  * along it, its muzzle, and which part of the way up it has come. */
-export interface HeldAim { thing: ThingState; at: V3; turn: Q4; muzzle: V3; bore: V3; grip: V3; rest: V3; much: number }
+export interface HeldAim { thing: ThingState; at: V3; turn: Q4; muzzle: V3; bore: V3; grip: V3; rest: V3; long: boolean; much: number }
 export function heldAim(w: World, p: PersonState): HeldAim | null {
   const t = aimed(w, p)
   if (!t || p.posture === "lies") return null
   const a = p.aim, now = w.s.time, isPlayer = p === w.s.player, isEyes = isPlayer && w.s.camera.view.name === "eyes"
-  const { muzzle, grip, rest } = partsOf(w, t)
-  const placed = (at: V3, turn: Q4, much: number): HeldAim => ({ thing: t, at, turn, much, muzzle: offsetOf(turn, muzzle, at), bore: offsetOf(turn, [muzzle[0], muzzle[1], 0], at), grip, rest })
+  const { as, muzzle, grip, rest } = w.kindOf(t).aim!, long = as === "rifle"
+  const placed = (at: V3, turn: Q4, much: number): HeldAim => ({ thing: t, at, turn, much, muzzle: offsetOf(turn, muzzle, at), bore: offsetOf(turn, [muzzle[0], muzzle[1], 0], at), grip, rest, long })
   // The player aims at what is in the middle of the picture, and a character at what they were told.
   const line = isPlayer ? aim(w, p) : null, way = line?.way ?? wayOf(w, p), much = raised(w, p, way)
   if (much <= 0) return placed(p.at, [0, 0, 0, 1], 0)
@@ -334,7 +336,7 @@ export function heldAim(w: World, p: PersonState): HeldAim | null {
   const goal = add(from, scale(way, Math.max(far, NEAREST)))
   const since = a ? now - a.shot : 9
   const kick = (a?.kick ?? 0) * clamp(since / 0.012, 0.6, 1)
-  const [, tall, deep] = w.map.sizeOf(t.model), long = deep > 0.42
+  const [, tall, deep] = w.map.sizeOf(t.model)
   const eyes = w.eyes(p), side = ahead(headingTo([0, 0, 0], way) + Math.PI / 2)
   // In front of the right shoulder. In the player's own eyes it is nearer to the middle, where they see it.
   const [right, on, up] = isEyes ? [long ? 0.16 : 0.12, long ? deep / 2 + 0.16 : 0.46, (long ? -0.19 : -0.15) - tall * 0.35] : [long ? 0.11 : 0.05, long ? 0.4 : 0.5, long ? -0.17 - tall * 0.3 : -0.1 - tall * 0.5]
@@ -350,7 +352,7 @@ export function heldAim(w: World, p: PersonState): HeldAim | null {
 /** Whether what someone aims with points there by now. */
 export const isOnTarget = (w: World, p: PersonState): boolean => (p === w.s.player ? aimed(w, p) !== null : !!p.aim && p.posture === "stands" && !p.act && !reloads(w, p) && aimed(w, p) !== null && raised(w, p, wayOf(w, p)) >= 1)
 
-const needsAim = (p: PersonState): Refusal => new Refusal(`${p.name} has nothing in their hand that can be aimed`, { example: 'kinds/blaster.ts: export default kind({ model: "blaster", carry: true, aim: true }), and then player.give(world.spawn("blaster", { at: player.at }))' })
+const needsAim = (p: PersonState): Refusal => new Refusal(`${p.name} has nothing in their hand that can be aimed`, { example: 'kinds/blaster.ts: export default kind({ model: "blaster", carry: true, aim: { as: "pistol", muzzle: [0, 0.13, -0.15], grip: [0, 0.05, 0.09], rest: [0, 0.04, 0.09] } }), and then player.give(world.spawn("blaster", { at: player.at }))' })
 
 export interface Shot { spread?: number; kick?: number; far?: number; flash?: boolean }
 
@@ -405,7 +407,7 @@ const FILLS = [2.5, 2.71] as const
 export function reload(w: World, p: PersonState, seconds?: number): void {
   const t = aimed(w, p)
   if (!t) throw needsAim(p)
-  p.reload = { begun: w.s.time, seconds: clamp(seconds ?? FILLS[w.map.sizeOf(t.model)[2] > 0.42 ? 1 : 0], 0.3, 60) }
+  p.reload = { begun: w.s.time, seconds: clamp(seconds ?? FILLS[w.kindOf(t).aim!.as === "rifle" ? 1 : 0], 0.3, 60) }
 }
 export const reloads = (w: World, p: PersonState): boolean => !!p.reload && p.posture !== "lies" && w.s.time < p.reload.begun + p.reload.seconds && aimed(w, p) !== null
 
@@ -421,7 +423,7 @@ export function showAims(w: World): void {
   const out: number[] = []
   for (const p of [w.s.player, ...w.s.people]) {
     const a = p.items.length ? heldAim(w, p) : null
-    if (a) out.push(p === w.s.player ? 1 : p.slot + 2, a.thing.slot, ...a.at, ...a.turn, ...a.grip, ...a.rest, a.much, ...w.eyes(p), w.s.time - (p.aim?.shot ?? -9), p.aim?.kick ?? 0)
+    if (a) out.push(p === w.s.player ? 1 : p.slot + 2, a.thing.slot, ...a.at, ...a.turn, ...a.grip, ...a.rest, a.long ? 1 : 0, a.much, ...w.eyes(p), w.s.time - (p.aim?.shot ?? -9), p.aim?.kick ?? 0)
   }
   if (out.length || w.aiming) host.aims(out)
   w.aiming = out.length > 0

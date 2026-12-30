@@ -39,7 +39,8 @@ struct Material {
     float depth;
     uint base_texture, specular_texture, normal_texture, emissive_texture;
     uint flags;
-    // Which way hair runs: the cosine and sine of twice the angle, and shorter where that is less clear.
+    // Which way hair runs: the cosine and sine of twice the angle, with a length of 1 for hair that lies, half that for cropped hair that
+    // stands up, and 0 for none.
     uint strand_texture;
     // The map of the single stones of a wall or of paving: see `pkg/render/stones.blood`.
     uint stones;
@@ -57,7 +58,19 @@ struct Material {
     // The number of what it is woven or knitted of in `core/fabrics.h`, or 0. With a texture each place has its own: 16 times that is
     // in its red.
     uint fabric, fabric_texture;
+    // How many meters above it shadows on a person begin whose surface has pits and steps that people do not have, as that of a scan.
+    float pits;
+    // The liquid that it is the surface of, as LIQUID_POOL and so on, or 0.
+    uint liquid;
+    // Where its three `PLACED_*` pictures begin in `placings`, counted from 1, or 0 where all lie on the texture coordinates as they are.
+    uint placed;
 };
+
+// Where a picture lies: see `Placing` in `pkg/scene/scene.blood`.
+struct Placing { packed_float2 across, down, shift; };
+#define PLACED_SPECULAR 0u
+#define PLACED_NORMAL 1u
+#define PLACED_EMISSIVE 2u
 
 struct Light {
     packed_float3 p;
@@ -215,6 +228,14 @@ struct LampChanges {
 #define MATERIAL_CARVED 134217728u
 #define MATERIAL_ROAD 268435456u
 #define MATERIAL_CURTAIN 536870912u
+// Clothes. With `MATERIAL_PERSON` that is what is not skin.
+#define MATERIAL_WORN 1073741824u
+// The numbers of `Liquid` in `pkg/scene/scene.blood`.
+#define LIQUID_POOL 1u
+#define LIQUID_LAKE 2u
+#define LIQUID_RIVER 3u
+#define LIQUID_SEA 4u
+#define LIQUID_DRINK 5u
 #define SIGN_STEPS 8.0f
 // How wide the beam of a lamp is that shines one way: a number from 1 to 15 in these bits, or 0 for one that shines all around.
 #define BEAM_SHIFT 20u
@@ -241,7 +262,9 @@ struct Hit { uint instance; uint primitive; float2 bary; float t; };
 
 // What a camera ray meets first. `instance` is NO_HIT for the sky.
 // For a reflection behind glass, primary can replace the distance with
-// the mirror instance. The first instance stays available to rain.
+// the mirror instance. The first instance stays available to rain, with
+// SEEN_WATER where rain has left water behind it.
+#define SEEN_WATER 0x80000000u
 struct Seen { uint instance, primitive; packed_float2 bary; uint distance_or_mirror; };
 
 // Camera-relative positions for repeated taps of the denoisers. LitPoint

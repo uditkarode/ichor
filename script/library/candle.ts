@@ -4,6 +4,10 @@ const wax = { color: "#e8dcc0", rough: 0.35 } as const
 
 export default model({
   size: [0.12, 0.196, 0.145],
+  hold: { grip: "around", at: [0, 0.062, 0.015], thumb: "top", thick: 0.026 },
+  weight: 0.4,
+  made_of: "metal",
+  stands: "floor",
   words: "candlestick, burning candle, wax candle, candle holder",
   parts: [
     // A dish of brass with a handle, and the socket for the candle.

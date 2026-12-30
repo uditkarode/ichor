@@ -5,6 +5,7 @@ const brass = { of: "brass", color: "#d2a24a", rough: 0.22 } as const
 /** A red rope between two brass posts. */
 export default model({
   size: [1.76, 0.98, 0.32],
+  made_of: "metal",
   parts: [
     each([-0.72, 0.72], x => ({
       at: [x, 0, 0],

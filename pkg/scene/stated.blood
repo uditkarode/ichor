@@ -61,6 +61,7 @@ fn Opened.hear(mut o: Opened, path: str, said: [Said]) needs { std.sys.Fs } fail
         check_word(path, of, "like", e.like, LIKES)?
         check_word(path, of, "shines", e.shines, SHINES)?
         check_word(path, of, "relief", e.relief, RELIEFS)?
+        check_word(path, of, "layer", e.layer, PARTS)?
         if e.fabric != "" && e.fabric != "none" && fabric_number(e.fabric) == 0 { fail no_fabric(path, e.fabric) }
         if is_unthreaded(e) && said.any(|x| x.name == o.g.materials[i].name && x.fabric != "") { fail BadFile { path: path.clone(), why: "nothing says how the threads of $of run. $SAY_THREADS" } }
         if Threads.read(e.threads, e.bolt) is .None { fail BadFile { path: path.clone(), why: "$of says how its threads run in no way that there is. $SAY_THREADS" } }
@@ -106,7 +107,7 @@ priv fn Opened.dress(mut o: Opened, path: str, i: u64, x: Said) needs { std.sys.
         fail BadFile { path: path.clone(), why: "$of has the picture ${y.0}: ${y.1}, which is not there. ${if there.len() == 0 { "There is no file in $folder" } else { "In $folder are ${quoted(there)}" }}" }
     }
     // New pictures lie on the surface as the one that leads there.
-    let at = leading(m) ?? GTextureRef { index: 0 }
+    let at = GTextureRef { scale: 1.0, ..(leading(m) ?? GTextureRef { index: 0 }) }
 
     if p.color != "" {
         show_picture(mut m, GTextureRef { index: o.add_picture(file_at(p.color)), ..at.clone() })

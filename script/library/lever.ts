@@ -6,6 +6,10 @@ const plate = { of: "iron", color: "#5d6263", rough: 0.5 } as const
 
 export default model({
   size: [w, h, d],
+  weight: 3,
+  made_of: "metal",
+  stands: "wall",
+  handle: [0, 0.3, -0.05],
   words: "wall lever, pull switch, power switch, handle, knife switch",
   parts: [{ parts: [
     // The plate on the wall with its bolts, and a box with a slot that the arm moves in.

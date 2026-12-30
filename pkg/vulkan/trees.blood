@@ -22,15 +22,18 @@ priv const SHRUNK_SIZE: u32 = 1000150000
     structure: u64, address: u64
     /// What holds it.
     buffer: u64 = 0, memory: u64 = 0
-    scratch: u64 = 0
+    /// Address of the number still in a shared mesh buffer. Zero for a buffer of its own.
+    owners: u64 = 0
     /// For a mesh that bends: its geometries, how many there are, and their `BuildRange`s.
     geometries: u64 = 0, ranges: u64 = 0
     /// Geometries of a mesh.
     count: u32 = 0
-    /// For a scene: the instances as they come, as Vulkan takes them, the addresses of the meshes, and the shader between them.
-    placements: u64 = 0, groups: u64 = 0, rows: u64 = 0, meshes: u64 = 0, pipeline: u64 = 0
-    /// What goes with it: buffers, each as the address of its `Held`, and memory for a plan.
-    holds: [u64; 3] = [0; 3], plan: u64 = 0
+    /// For a scene, the flags used to size both builds and refits.
+    flags: u32 = 0
+    /// For a scene: the instances as they come, the mesh addresses and the shader that places them.
+    placements: u64 = 0, groups: u64 = 0, meshes: u64 = 0, pipeline: u64 = 0
+    /// A scene owns the buffer of mesh addresses. A bending mesh owns its plan.
+    addresses: u64 = 0, plan: u64 = 0
 }
 
 /// Turns the instances of `ichor.gpu.Gpu.new_scene_accel` into those of Vulkan.
@@ -74,16 +77,150 @@ fn State.plan(s: State, mut d: Desk, level: u32, flags: u32, geometries: u64, tr
     Plan { build, ranges, sizes: load(sizes) }
 }
 
-fn State.new_tree(s: State, mut d: Desk, level: u32, bytes: u64) -> Tree needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
-    let b = s.buffer(mut d, bytes, [IN_CARD], STRUCTURE_USES)?
+/// Each Vulkan instance takes 64 bytes at a 16-byte boundary. Scratch
+/// starts at the next 256-byte boundary. One allowance covers both.
+priv const INSTANCE_BYTES: u64 = 64
+fn scene_space(address: u64, count: u32) -> (u64, u64) {
+    let rows = (address + 15) / 16 * 16
+    (rows, aligned(rows + count.to_u64() * INSTANCE_BYTES))
+}
+
+test "the instance rows and the build fit side by side at every alignment" {
+    for at in 0..SCRATCH_ALIGN {
+        for count in [0u32, 1, 2, 3, 4, 257] {
+            let (rows, scratch) = scene_space(at, count)
+            let bytes = count.to_u64() * INSTANCE_BYTES
+            assert rows >= at && rows % 16 == 0
+            assert scratch >= rows + bytes && scratch % SCRATCH_ALIGN == 0
+            assert scratch <= at + bytes + SCRATCH_ALIGN
+        }
+    }
+}
+
+/// Pack mesh scratch backwards, leaving the front for instance
+/// rows. Each mesh includes an alignment allowance. Even a build
+/// with no scratch gets a distinct address inside the buffer.
+fn mesh_scratch(end: u64, room: u64) -> u64 {
+    let size = std.num.max(room - SCRATCH_ALIGN, 1)
+    (end - size) / SCRATCH_ALIGN * SCRATCH_ALIGN
+}
+
+fn rows_fit(o: Order, room: ichor.gpu.Buffer, rows: u64, count: u32) -> bool {
+    o.steps.mesh_room == room.raw && rows + count.to_u64() * INSTANCE_BYTES <= o.steps.mesh_at
+}
+
+test "refits pack from the end without touching rows that fit" {
+    for start in 0..SCRATCH_ALIGN {
+        let end = start + 4096
+        let total = 0u64
+        for n in [0u64, 1, 255, 256, 257, 480] {
+            let room = n + SCRATCH_ALIGN
+            let at = mesh_scratch(end, room)
+            total += room
+            assert at % SCRATCH_ALIGN == 0 && at < end && at + n <= end
+            assert at >= start + 4096 - total
+            end = at
+        }
+        let (rows, _) = scene_space(start, 0)
+        let b = ichor.gpu.Buffer { raw: 1, address: start, size: 4096 }
+        let o = Order { state: 0, commands: 0, fence: 0, steps: Steps { mesh_room: b.raw, mesh_at: end } }
+        let count = ((end - rows) / INSTANCE_BYTES).to_u32()
+        assert rows_fit(o, b, rows, count)
+        assert !rows_fit(o, b, rows, count + 1)
+        assert !rows_fit(o, ichor.gpu.Buffer { raw: 2, ..b }, rows, count)
+    }
+}
+
+/// A driver can ask for extra space for refits. Keep the rebuild-only
+/// plan if allowing them would increase the scene's allocation.
+fn scene_sizes(fixed: AccelSizes, moving: AccelSizes) -> (u32, u64, u64) {
+    let scratch = std.num.max(moving.scratch, moving.refit)
+    if moving.structure + scratch > fixed.structure + fixed.scratch {
+        return (FAST_TRACE, fixed.structure, fixed.scratch)
+    }
+    (MAY_CHANGE | FAST_TRACE, moving.structure, scratch)
+}
+
+test "scene refits fit both scratch sizes in the original memory budget" {
+    let fixed = AccelSizes { structure: 768, scratch: 256 }
+    assert scene_sizes(fixed, fixed) == (FAST_TRACE | MAY_CHANGE, 768u64, 256u64)
+    let moving = AccelSizes { structure: 512, scratch: 320, refit: 512 }
+    assert scene_sizes(fixed, moving) == (FAST_TRACE | MAY_CHANGE, 512u64, 512u64)
+    assert scene_sizes(fixed, AccelSizes { refit: 513, ..moving }) == (FAST_TRACE, 768u64, 256u64)
+    assert scene_sizes(fixed, AccelSizes { structure: 769, ..fixed }) == (FAST_TRACE, 768u64, 256u64)
+}
+
+/// The first structure takes ownership of the buffer. Later ones
+/// add a reference only once Vulkan has created the structure.
+priv fn State.tree_in(s: State, mut d: Desk, level: u32, bytes: u64, b: Held, at: u64, owners: u64) -> Tree needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
     let out = d.result()
-    let result = Call.c4(s.calls.new_accel, s.device, d.put(AccelInfo { buffer: b.buffer, at: 0, size: bytes, level }), 0, out)
+    let result = Call.c4(s.calls.new_accel, s.device, d.put(AccelInfo { buffer: b.buffer, at, size: bytes, level }), 0, out)
     if result < 0 {
-        s.drop_buffer(b)
+        if at == 0 {
+            s.drop_buffer(b)
+            if owners != 0 { Sys.free(owners) }
+        }
         fail failed("an acceleration structure", result)
     }
+    if owners != 0 { store(owners, load<u64>(owners) + 1) }
     let structure: u64 = load(out)
-    Tree { structure, address: Call.address(s.calls.accel_address, s.device, d.put(AccelAddressInfo { structure })), buffer: b.buffer, memory: b.memory }
+    Tree { structure, address: Call.address(s.calls.accel_address, s.device, d.put(AccelAddressInfo { structure })), buffer: b.buffer, memory: b.memory, owners }
+}
+
+fn State.new_tree(s: State, mut d: Desk, level: u32, bytes: u64) -> Tree needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    let b = s.buffer(mut d, bytes, [IN_CARD], STRUCTURE_USES)?
+    s.tree_in(mut d, level, bytes, b, 0, 0)?
+}
+
+/// Meshes that stay together in the world can share a buffer. Vulkan
+/// needs each offset to be a multiple of 256, just like our scratch.
+priv const MESH_BLOCK: u64 = 16 * 1048576
+priv fn mesh_block(sizes: [u64]) -> (u64, u64) {
+    let bytes = sizes[0]
+    for i in 1..sizes.len() {
+        let end = aligned(bytes) + sizes[i]
+        if end > MESH_BLOCK { return (i, bytes) }
+        bytes = end
+    }
+    (sizes.len(), bytes)
+}
+
+test "mesh buffers align the starts and stop after a large structure" {
+    assert mesh_block([40, 32, 17]) == (3u64, 529u64)
+    assert mesh_block([256, MESH_BLOCK - 256, 1]) == (2u64, MESH_BLOCK)
+    assert mesh_block([MESH_BLOCK + 1, 16]) == (1u64, MESH_BLOCK + 1)
+}
+
+fn State.mesh_trees(s: State, sizes: [u64], mut trees: Vec<Tree>) needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    assert trees.len() == 0
+    while trees.len() < sizes.len() {
+        let first = trees.len()
+        let (count, bytes) = mesh_block(sizes[first..sizes.len()])
+        let d = s.desk()
+        let block: Option<Held> = .None
+        if count > 1 {
+            try {
+                block = .Some(s.buffer(mut d, bytes, [IN_CARD], STRUCTURE_USES)?)
+            } catch {
+                ichor.gpu.GpuError { lost, what } => { if lost { fail ichor.gpu.GpuError { lost, what } } }
+            }
+        }
+        // A fragmented heap may still fit each individual mesh.
+        if block is .Some(b) {
+            let owners = record(0u64)
+            let at = 0u64
+            for i in first..first + count {
+                d.used = 0
+                trees.push(s.tree_in(mut d, MESH, sizes[i], b, at, owners)?)
+                at = aligned(at + sizes[i])
+            }
+        } else {
+            for i in first..first + count {
+                d.used = 0
+                trees.push(s.new_tree(mut d, MESH, sizes[i])?)
+            }
+        }
+    }
 }
 
 /// As on Metal, limit the temporary space during a build. A larger
@@ -110,11 +247,8 @@ fn State.build_static(s: State, plans: [Plan], mut trees: Vec<Tree>) needs { Sys
     let commands = s.uploads(mut d)
     let list = d.room(n * 8, 8)
     let _ = Call.c4(s.calls.reset_queries, commands, queries, 0, n)
-    for i in 0..n {
-        let tree = trees[begin + i]
-        s.build(mut d, commands, plans[i], tree, aligned(scratch.address))
-        store(list + i * 8, tree.structure)
-    }
+    s.build_together(mut d, commands, plans, trees[begin..begin + n], scratch)
+    for i in 0..n { store(list + i * 8, trees[begin + i].structure) }
     let _ = Call.c6(s.calls.measure_accels, commands, n, list, SHRUNK_SIZE.to_u64(), queries, 0)
     s.flush(mut d)
     s.drop_buffer(scratch)
@@ -123,52 +257,104 @@ fn State.build_static(s: State, plans: [Plan], mut trees: Vec<Tree>) needs { Sys
     // Get one 64-bit size for each. Drivers can report no savings at all.
     let sizes = d.room(n * 8, 8)
     check(Call.c8(s.calls.query_results, s.device, queries, 0, n, n * 8, sizes, 8, 3), "the compacted sizes")?
-    let copies: Vec<(u64, Tree)> = []
-    let done = false
-    defer { if !done { for i in 0..copies.len() { s.drop_tree(copies[i].1) } } }
-    let used = d.used
+    // Only pack the final copies. Uncompacted originals have to be
+    // independently releasable even when a neighbor does not shrink.
+    let smaller: Vec<u64> = []
+    let indices: Vec<u64> = []
     for i in 0..n {
         let bytes: u64 = load(sizes + i * 8)
         if bytes == 0 || bytes >= plans[i].sizes.structure { continue }
-        d.used = used
-        copies.push((begin + i, s.new_tree(mut d, MESH, bytes)?))
+        smaller.push(bytes)
+        indices.push(begin + i)
     }
-    if copies.len() == 0 { return }
+    if indices.len() == 0 { return }
+    let copies: Vec<Tree> = Vec.with_capacity(indices.len())
+    let done = false
+    defer { if !done { for i in 0..copies.len() { s.drop_tree(copies[i]) } } }
+    s.mesh_trees(smaller, mut copies)?
     // Record only after every allocation succeeds, so a failed build
     // cannot leave copies in the next frame's upload commands.
     let commands = s.uploads(mut d)
-    for (i, t) in copies {
-        let _ = Call.c2(s.calls.copy_accel, commands, d.put(AccelCopy { from_: trees[i].structure, to: t.structure }))
+    for i in 0..indices.len() {
+        let _ = Call.c2(s.calls.copy_accel, commands, d.put(AccelCopy { from_: trees[indices[i]].structure, to: copies[i].structure }))
     }
     s.barrier(mut d, commands)
     s.flush(mut d)
     check(load<Moving>(s.moving).trouble, "copying the acceleration structures")?
-    for (i, t) in copies {
-        s.drop_tree(trees[i])
-        trees[i] = t
+    for i in 0..indices.len() {
+        s.drop_tree(trees[indices[i]])
+        trees[indices[i]] = copies[i]
     }
     done = true
 }
 
 fn State.drop_tree(s: State, t: Tree) needs { Sys, Call, std.Unsafe } {
     let _ = Call.c3(s.calls.delete_accel, s.device, t.structure, 0)
-    let _ = Call.c3(s.calls.delete_buffer, s.device, t.buffer, 0)
-    let _ = Call.c3(s.calls.free, s.device, t.memory, 0)
-    for h in t.holds {
-        if h == 0 { continue }
-        s.drop_buffer(load(h))
-        Sys.free(h)
+    let last = true
+    if t.owners != 0 {
+        let left = load<u64>(t.owners) - 1
+        last = left == 0
+        if last { Sys.free(t.owners) } else { store(t.owners, left) }
+    }
+    if last {
+        let _ = Call.c3(s.calls.delete_buffer, s.device, t.buffer, 0)
+        let _ = Call.c3(s.calls.free, s.device, t.memory, 0)
+    }
+    if t.addresses != 0 {
+        s.drop_buffer(load(t.addresses))
+        Sys.free(t.addresses)
     }
     if t.plan != 0 { Sys.free(t.plan) }
 }
 
-fn State.build(s: State, mut d: Desk, commands: u64, p: Plan, t: Tree, scratch: u64) needs { Call, std.Unsafe } {
-    let b: AccelBuild = load(p.build)
-    b.to = t.structure
-    b.scratch = scratch
-    store(p.build, b)
-    let _ = Call.c4(s.calls.build_accels, commands, 1, p.build, d.put(p.ranges))
-    s.barrier(mut d, commands)
+/// Independent meshes can build in one call when their scratch fits
+/// side by side in the space reserved for the largest mesh.
+priv fn fit_builds(plans: [Plan], room: u64) -> u64 {
+    let at = 0u64
+    for i in 0..plans.len() {
+        let end = at + std.num.max(plans[i].sizes.scratch, 1)
+        if end > room { return i }
+        at = aligned(end)
+    }
+    plans.len()
+}
+
+test "mesh builds share a batch only with separate aligned scratch" {
+    let small = Plan { build: 0, ranges: 0, sizes: AccelSizes { scratch: 80 } }
+    let large = Plan { sizes: AccelSizes { scratch: 513 }, ..small }
+    assert fit_builds([small, small, large], 513) == 2
+    assert fit_builds([large, small], 768) == 1
+    assert fit_builds([large, small], 848) == 2
+    assert fit_builds([small, small], 335) == 1
+    assert fit_builds([small, small], 336) == 2
+}
+
+/// Reuse the scratch only after the previous group has finished.
+fn State.build_together(s: State, mut d: Desk, commands: u64, plans: [Plan], trees: [Tree], scratch: Held) needs { Call, std.Unsafe } {
+    let start = aligned(scratch.address)
+    let room = scratch.size - (start - scratch.address)
+    let saved = d.used
+    let first = 0u64
+    while first < plans.len() {
+        let count = fit_builds(plans[first..plans.len()], room)
+        assert count > 0
+        let ranges = d.room(count * 8, 8)
+        let builds = d.room(0, std.mem.align_of<AccelBuild>())
+        let at = start
+        for i in 0..count {
+            let p = plans[first + i]
+            let b: AccelBuild = load(p.build)
+            b.to = trees[first + i].structure
+            b.scratch = at
+            at = aligned(at + std.num.max(p.sizes.scratch, 1))
+            let _ = d.put(b)
+            store(ranges + i * 8, p.ranges)
+        }
+        let _ = Call.c4(s.calls.build_accels, commands, count, builds, ranges)
+        s.barrier(mut d, commands)
+        d.used = saved
+        first += count
+    }
 }
 
 priv fn mesh_geometry(g: ichor.gpu.TriangleGeometry, transform: u64, next: u64) -> TriangleGeometryInfo {

@@ -48,6 +48,7 @@ pub fn Motion.load(mut m: Motion, data: [u8]) fails { MotionError } {
         _ => fail damaged
     }
     m.keep(mut t)
+    for b in mut m.bodies { b.puts += 1 }
     m.knocks.clear()
     m.thuds.clear()
 }

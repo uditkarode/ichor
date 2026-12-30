@@ -49,6 +49,7 @@ export interface RoomFacts extends OpeningFacts {
   readonly walls?: string
   readonly outside?: string
   readonly floor?: string
+  readonly boards?: "north_south" | "east_west"
   readonly ceiling?: string
   readonly trim?: string
   readonly light?: number
@@ -80,8 +81,9 @@ export interface Scene {
   readonly file: string | null
   /** Whether the file is in the folder assets of the game, and not in that of the engine. */
   readonly own?: boolean
-  /** What the game says about the materials of the file. */
+  /** What the game says about the materials of the file, and who made it. */
   readonly materials?: FileMaterials
+  readonly credit?: string
   /** The nodes in the file that nobody shall see. */
   readonly hidden?: readonly string[]
   /** What one hears outside. */
@@ -95,9 +97,15 @@ export interface Scene {
   readonly doorways?: Readonly<Record<string, SceneDoorway>>
   readonly surfaces?: Readonly<Record<string, SceneSurface>>
   /** What new rooms can't cut through, by what people call it. */
-  readonly solid?: Readonly<Record<string, SceneBlock>>
+  /** With `thing` it is one of those that `without` can take away, such as "square.kiosk". It is solid for as long as that stands there. */
+  readonly solid?: Readonly<Record<string, SceneBlock & { readonly thing?: string }>>
   /** What stands in it by itself and can be taken away. */
   readonly things?: readonly SceneThing[]
+  /**
+   * The trunk and the crown of its trees, for what is worked out around them: `trunk` is half of how wide it is, and `crown` begins at a
+   * height above the ground and goes as far around the trunk as `radius`.
+   */
+  readonly treeShape?: { readonly trunk: number; readonly crown: { readonly from: number; readonly radius: number } }
 }
 /** A rectangle between two corners, x to the east and z to the south. */
 export interface SceneBlock { readonly frame?: string; readonly from: readonly [x: number, z: number]; readonly to: readonly [x: number, z: number] }
@@ -347,7 +355,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
     else refused.push(unknown("base", place.base, Object.keys(scenes), { at: "base" }))
     if (place.land) refuse("land", `a place on the scene ${place.base} has its ground already, so it can't have a land too`)
   }
-  const land = place.land && place.base === undefined ? layLand(place.land, ask) : null
+  const land = place.land && place.base === undefined ? layLand(place.land, ask, materials) : null
   if (land) {
     refused.push(...land.refused)
     scene = { file: null, about: "", start: { at: "ground.middle", facing: 0 }, areas: land.areas }
@@ -392,9 +400,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   }
   const stands = standing(scene, areas), gone = takenAway(stands, place.without ?? [], refused)
   if (place.without?.length && !scene.things) refuse("without", "it takes away what stands in the scene of a base, such as lamp posts and tables, and this place has none", { example: `base: "honore", without: ["square.lamp_posts"]` })
-  /** What of a scene is only solid as long as a thing stands there that can be taken away. */
-  const isSmall = (s: Slab): boolean => Math.max(s.hu, s.hv) < 3, isOn = (s: Slab, t: StandsAt): boolean => isSmall(s) && meet(s, { ...t.foot, hu: 0.05, hv: 0.05 })
-  const solid = Object.entries(scene.solid ?? {}).map(([name, b]) => { const [a, hu, hv] = middleOf(b); return { name, at: { x: a.x, z: a.z, hu, hv, turn: a.turn } } }).filter(s => ![...gone].some(t => isOn(s.at, t))).map(s => ({ ...s, at: stands.find(t => isOn(s.at, t))?.foot ?? s.at }))
+  const solid = Object.entries(scene.solid ?? {}).map(([name, b]) => { const [a, hu, hv] = middleOf(b); return { name, thing: b.thing ?? null, at: { x: a.x, z: a.z, hu, hv, turn: a.turn } } }).filter(s => ![...gone].some(t => t.name === s.thing)).map(s => ({ ...s, at: stands.find(t => t.name === s.thing)?.foot ?? s.at }))
 
   // What the place adds, read and checked by itself.
   const plans: Record<string, Plan> = {}
@@ -442,8 +448,8 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   const inWay = (r: AreaAt, outdoor = false): string | null => {
     const mine = outer(r)
     for (const n in areas) if (n !== r.name && !areas[n]!.ground && !areas[n]!.uneven && areas[n]!.kind !== "zone" && !(outdoor && isOpen(areas[n]!)) && meet(mine, outer(areas[n]!), 0.01)) return n
-    const s = solid.find(s => meet(mine, s.at, 0.01)), on = s && stands.find(t => isOn(s.at, t))
-    return s ? on ? `${s.name}, which without: ["${on.name}"] takes away` : s.name : null
+    const s = solid.find(s => meet(mine, s.at, 0.01)), on = s?.thing
+    return s ? on ? `${s.name}, which without: ["${on}"] takes away` : s.name : null
   }
   /** The heights of the ground below a room that stands on a street, on a square or on open ground, or why it can't stand there. */
   const groundBelow = (r: AreaAt): { low: number; high: number; uneven: boolean } | string => {
@@ -686,7 +692,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   // Doorways. A hole is what they take out of the walls of rooms.
   const holes: { area: string; side: Side; at: number; half: number; low: number; high: number }[] = []
   const boxes: Base["boxes"] = [], cuts: Block[] = []
-  const box = (a: Axes, r: Rect, y0: number, y1: number, material: string, thin = false): void => { if (r.u1 - r.u0 > 0.001 && r.v1 - r.v0 > 0.001 && y1 - y0 > 0.001) boxes.push({ block: block(a, r, y0, y1), material, ...(thin ? { thin } : {}) }) }
+  const box = (a: Axes, r: Rect, y0: number, y1: number, material: string, how: { thin?: true; floor?: true; along_z?: boolean } = {}): void => { if (r.u1 - r.u0 > 0.001 && r.v1 - r.v0 > 0.001 && y1 - y0 > 0.001) boxes.push({ block: block(a, r, y0, y1), material, ...how }) }
   for (const [name, z] of zones) {
     const a = areas[name]
     if (!a || !z.water) continue
@@ -813,18 +819,19 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
     // What the room stands on goes, and its floor goes down to the lowest ground around it.
     for (const s of under(stands, outer(r), f - SLAB, top)) gone.add(s)
     const bottom = Math.min(f - SLAB, (outdoors.get(p.name) ?? f) - 0.05)
-    box(r.axes, whole, bottom, f, p.how.floor ?? "oak")
-    box(r.axes, whole, top, top + SLAB, painted(p.how.ceiling ?? WHITE))
+    const boards = { floor: true, along_z: p.how.boards !== "east_west" } as const
+    box(r.axes, whole, bottom, f, p.how.floor ?? "oak", boards)
+    box(r.axes, whole, top, top + SLAB, painted(p.how.ceiling ?? WHITE), boards)
     const walls = painted(p.how.walls ?? "paint"), trim = trimOf(p.how), frames = trim ?? "oak", outside = p.how.outside === undefined ? null : painted(p.how.outside)
     for (const side of SIDES) {
       const along = isAlong(side), sign = side === "south" || side === "east" ? 1 : -1, half = along ? r.hu + WALL : r.hv, face = along ? r.hv : r.hu
       const [n0, n1] = sign > 0 ? [face, face + WALL] : [-face - WALL, -face]
       const part = (a0: number, a1: number, y0: number, y1: number, material = walls, thin = 0): void =>
-        box(r.axes, along ? { u0: a0, u1: a1, v0: n0 + thin, v1: n1 - thin } : { u0: n0 + thin, u1: n1 - thin, v0: a0, v1: a1 }, f + y0, f + y1, material)
+        box(r.axes, along ? { u0: a0, u1: a1, v0: n0 + thin, v1: n1 - thin } : { u0: n0 + thin, u1: n1 - thin, v0: a0, v1: a1 }, f + y0, f + y1, material, { along_z: !along })
       /** Something on the inner side of the wall, that sticks out by `out`. */
       const inside = (a0: number, a1: number, y0: number, y1: number, out: number, material: string): void => {
         const [i0, i1] = sign > 0 ? [face - out, face] : [-face, -face + out]
-        box(r.axes, along ? { u0: a0, u1: a1, v0: i0, v1: i1 } : { u0: i0, u1: i1, v0: a0, v1: a1 }, f + y0, f + y1, material, true)
+        box(r.axes, along ? { u0: a0, u1: a1, v0: i0, v1: i1 } : { u0: i0, u1: i1, v0: a0, v1: a1 }, f + y0, f + y1, material, { thin: true, along_z: !along })
       }
       if (trim) {
         const ends = holes.filter(h => h.area === r.name && h.side === side && !h.low).map((h): Span => [h.at - h.half, h.at + h.half])
@@ -835,7 +842,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
       const skin = (a0: number, a1: number, y0: number, y1: number): void => {
         for (const [p0, p1] of out) {
           const from = Math.max(a0, p0), to = Math.min(a1, p1), [o0, o1] = sign > 0 ? [n1, n1 + SKIN] : [n0 - SKIN, n0]
-          if (to > from) box(r.axes, along ? { u0: from, u1: to, v0: o0, v1: o1 } : { u0: o0, u1: o1, v0: from, v1: to }, f + y0, f + y1, outside!)
+          if (to > from) box(r.axes, along ? { u0: from, u1: to, v0: o0, v1: o1 } : { u0: o0, u1: o1, v0: from, v1: to }, f + y0, f + y1, outside!, { along_z: !along })
         }
       }
       skin(-end, end, bottom - f, 0)
@@ -883,7 +890,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
       const all = 2 * (p.wide * p.deep + (p.wide + p.deep) * p.high), lumen = lux / (1 / (4 * Math.PI * down * down * n) + 0.6 / 0.4 / all) / n
       for (let i = 0; i < nu; i++) for (let k = 0; k < nv; k++) {
         const [x, z] = outward(r.axes, ((i + 0.5) / nu - 0.5) * p.wide, ((k + 0.5) / nv - 0.5) * p.deep)
-        lamps.push({ at: [x, f + down, z], lumen })
+        lamps.push({ at: [x, f + down, z], lumen, hangs: p.high - down })
       }
     }
   }

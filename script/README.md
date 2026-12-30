@@ -49,7 +49,7 @@ Rules and tests can ask how bright a place is (`world.light`, `player.lit`), als
 - `runtime/shots.ts`: a line first asks the engine what it meets (`host.strike`), and then goes through the people, each of whom is a capsule for the body and a ball for the head. So a test without a picture gives the same as the game.
 - What flies (`body: "flying"`) goes along one such line in each tick, so nothing is too fast to meet a wall. In the engine it is thin.
 - `heldAim` in `shots.ts` works out where something is that someone aims with: its barrel goes through the point where a shot goes. It hands that to the engine with the places for both hands. `pkg/people/aims.blood` moves the body as in the recorded clips `stance_aim_*`, `act_shoot_*` and `act_reload_*`, keeps the thing at its place, and puts both hands on it.
-- `runtime/worn.ts` tells which things are worn and which one is in the right hand. `pkg/people/worn.blood` has the places on the body, which go with a bone. Lamps that shine one way are held with their beam ahead: `pkg/scene/beams.blood` finds it in the model.
+- `runtime/worn.ts` tells which things are worn and which one is in the right hand. `pkg/people/worn.blood` has the places on the body, which go with a bone. How a hand has a thing comes from `hold` of its model or its kind, which `runtime/facts.ts` reads.
 - `pkg/people/eyes.blood` moves the player's figure so that its eyes are at the camera, and holds things where the picture shows them. `pkg/scene/crown.blood` splits the head off that figure. The camera's own rays go past the head, and light and mirrors meet all of the figure.
 - `pkg/game/range` is a small game that `pkg/game/spawn_tests.blood` plays, with all of this in its tests.
 
@@ -97,6 +97,7 @@ A `#[state]` struct is bytes for the scripts, with a text of all its fields and 
 - The file says what is what, or `FILE.body.json` beside it does: which node is which bone, by the names of VRM 1.0, who it is, and what each material is. `tools/figure_told.py` reads that, checks it and refuses what is missing or wrong, all at once. `ichor help bodies` and `script/new/BODIES.md` tell what a body needs. Nothing is found out from names, colors or shapes.
 - The skin keeps its weights. A bone that people of the library lack goes with the one that it hangs on, or with the one that `follows` names.
 - The figure keeps its own lengths. `skins[0].extras` in its glTF file says how the places in a clip become those of the figure, and `Clip.at` in `pkg/scene/bones.blood` applies that.
+- `skins[0].extras` also says who it is, how high it and its eyes are, and which bone is which, and each material says its `layer`: skin, clothes, hair, eyes and so on. `pkg/scene/figure.blood` reads that, for people of the library too, and refuses a figure that lacks something with the name of the file and the field. Shaders know skin, clothes, hair and eyes by flags of the material and by its pictures.
 - It is in `GAME/assets/figures/NAME`. `GAME/out/NAME.png` shows it in poses. Look at that before you use it.
 - Its materials have names such as `NAME_cloth_0`. `ichor do material` says which one is in the middle of the picture, and with `fabric=wool` behind the name it gets the threads of wool.
 
@@ -108,7 +109,7 @@ A model with bones that are not those of a person becomes an animal or another c
 
 - Each bone turns as in the file, beginning from the pose at rest, or from the second that `rest=` names. The length of the legs says how far the hips go. Hands keep their distance to each other and to the body.
 - It is in `GAME/assets/clips/NAME.gltf`, once for women and once for men. `tools/clip_says.py` writes what a clip says about itself into its `extras`: `for`, `does`, `speed`, `loops`, `way`, and when feet are on the ground.
-- `act` plays it once and `stance` until something else is said: its last pose stays when it does not loop. `runtime/stances.ts` has the stances of the engine, and `pkg/people/stances.blood` plays them. While someone walks, a stance that is about the arms has only those, and one with a speed goes on as fast as they get on.
+- `act` plays it once and `stance` until something else is said: its last pose stays when it does not loop. `runtime/stances.ts` has the stances of the engine, and `pkg/people/stances.blood` plays them. While someone walks, a stance whose `way` is `"arms"` has only those, and one with `"walks"`, `"along"` or `"up"` goes on as fast as they get on.
 - `tools/moves.py` made the movements for action games that way, for the library. `tools/labels/moves` has what the bones of its files are.
 
 ## Rules for the runtime

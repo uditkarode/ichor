@@ -1,19 +1,20 @@
 /// The model files in the assets/ of a game, which places can put by their name.
 namespace ichor.game
 
-/// A model file. `len` and `modified` are those of the file when it was measured, `size` is what it had then, `why` is some text
+/// A model file. `len` and `modified` are those of the file when it was measured, `size` is what it had then, `from` is where the middle of
+/// its bottom is in it, `why` is some text
 /// when it can't be read, `clips` are the names of its clips, and `missing` is what somebody has to state before it can be shown.
-@derive(std.Json) priv struct Shaped { file: str, len: u64, modified: i64, size: Vec<f64> = [], why: str = "", clips: Vec<str> = [], missing: Vec<str> = [] }
+@derive(std.Json) priv struct Shaped { file: str, len: u64, modified: i64, size: Vec<f64> = [], from: Vec<f64> = [], why: str = "", clips: Vec<str> = [], missing: Vec<str> = [] }
 
 /// The version of how files are measured, for the list that is kept in out/.
-priv const SHAPED: str = "models-2.json"
-/// Folders in assets/ whose files are figures and movements.
-priv const NOT_MODELS: [str; 2] = ["figures", "clips"]
+priv const SHAPED: str = "models-3.json"
+/// Folders in assets/ whose files are figures, movements and garments.
+priv const NOT_MODELS: [str; 3] = ["figures", "clips", "clothes"]
 /// How many folders inside each other are looked through. Packages of models have theirs two or three deep.
 priv const DEEPEST: u64 = 4
 
-/// The model files in assets/ and the folders in it, in the order of the alphabet.
-priv fn model_files(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+/// The model files in assets/ and the folders in it but those of `without`, in the order of the alphabet.
+priv fn model_files(folder: str, without: [str]) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let out: Vec<str> = []
     if !std.sys.Fs.exists(folder)? { return out }
     let open: Vec<(str, u64)> = [("", 0)]
@@ -21,7 +22,7 @@ priv fn model_files(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sy
         for e in std.sys.Fs.list(std.path.join(folder, at.0))? {
             let path = "${at.0}${e.name}"
             if e.kind == .Dir {
-                if at.1 < DEEPEST && !e.name.starts_with(".") && !(at.1 == 0 && NOT_MODELS.any(|n| n == e.name)) { open.push(("$path/", at.1 + 1)) }
+                if at.1 < DEEPEST && !e.name.starts_with(".") && !(at.1 == 0 && without.any(|n| n == e.name)) { open.push(("$path/", at.1 + 1)) }
             } else if ichor.scene.is_model_file(path) { out.push(path) }
         }
     }
@@ -37,7 +38,7 @@ pub fn put_model_files(mut j: std.json.Writer, game: str) needs { std.sys.Fs } f
     let known: Vec<Shaped> = (try std.json.decode<Vec<Shaped>>(read(kept)?)).ok() ?? []
     let all: Vec<Shaped> = []
     let is_new = false
-    for file in model_files(folder)? {
+    for file in model_files(folder, NOT_MODELS)? {
         let s = std.sys.Fs.stat(std.path.join(folder, file))?
         let now = Shaped { file: file.clone(), len: s.len, modified: s.modified.ns }
         // A picture that was missing may have come since.
@@ -50,6 +51,7 @@ pub fn put_model_files(mut j: std.json.Writer, game: str) needs { std.sys.Fs } f
         try {
             let c = ichor.scene.look_into(std.path.join(folder, file))?
             now.size = [c.size.x.to_f64(), c.size.y.to_f64(), c.size.z.to_f64()]
+            now.from = [c.from_origin.x.to_f64(), c.from_origin.y.to_f64(), c.from_origin.z.to_f64()]
             now.clips = [x.0.clone() for x in c.clips]
             now.missing = c.missing.clone()
         } catch { ichor.scene.BadFile { path, why } => { now.why = if path.ends_with(file) { why.clone() } else { "$path: $why" } }, _ => ? }
@@ -64,10 +66,12 @@ pub fn put_model_files(mut j: std.json.Writer, game: str) needs { std.sys.Fs } f
     for x in all {
         j.begin_object()
         j.field_str("file", x.file)
-        j.key("size")
-        j.begin_array()
-        for n in x.size { j.f64(n) }
-        j.end_array()
+        for list in [("size", x.size.clone()), ("from", x.from.clone())] {
+            j.key(list.0)
+            j.begin_array()
+            for n in list.1 { j.f64(n) }
+            j.end_array()
+        }
         j.field_str("why", x.why)
         for list in [("clips", x.clips.clone()), ("missing", x.missing.clone())] {
             j.key(list.0)
@@ -78,4 +82,27 @@ pub fn put_model_files(mut j: std.json.Writer, game: str) needs { std.sys.Fs } f
         j.end_object()
     }
     j.end_array()
+}
+
+/// What nothing reads in the extras of a model file. It is `wrong` in a file of the game that a tool of the engine wrote, for no other program
+/// has words of its own there.
+@derive(std.Json) priv struct SpareIn { file: str, wrong: bool, fields: Vec<ichor.scene.SpareField> }
+
+/// Looks for that in all model files of a game, and in those from elsewhere that its places have, for `engine_spare`.
+fn spare_in(folders: Folders, used: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let assets = std.path.join(folders.game, "assets")
+    let out: Vec<SpareIn> = []
+    let own: std.Set<str> = std.Set.new()
+    for file in model_files(assets, [])? {
+        let path = std.path.join(assets, file)
+        let x = ichor.scene.spare_fields(path)?
+        if x.fields.len() > 0 { out.append_move([SpareIn { file: "assets/$file", wrong: x.own, fields: x.fields.clone() }]) }
+        own.insert(path)
+    }
+    for path in used {
+        if own.contains(path) { continue }
+        let x = ichor.scene.spare_fields(path)?
+        if x.fields.len() > 0 { out.append_move([SpareIn { file: path.clone(), wrong: false, fields: x.fields.clone() }]) }
+    }
+    std.json.encode(out)
 }

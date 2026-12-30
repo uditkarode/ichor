@@ -4,6 +4,7 @@ export default character({
   figure: "Male_Adult_02",
   sight: false,
   most: 4,
+  names: ["scout"],
   state: { hits: 0, heads: 0, begun: false },
   on: {
     start({ self }) { self.begun = true },

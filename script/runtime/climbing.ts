@@ -41,8 +41,6 @@ const HALF: V3 = [0.2, 0.75, 0.2]
 const FREE = 0.6
 /** How high a ledge is at least that someone pulls up to. They jump on what is lower. */
 const LOW_LEDGE = 0.7
-/** Something thinner than this is climbed from any side. */
-const ROPE = 0.2
 
 const opposite = (q: Q4): Q4 => [-q[0], -q[1], -q[2], q[3]]
 const has = new WeakMap<object, boolean>()
@@ -53,7 +51,7 @@ function any(w: World): boolean {
 }
 const isThere = (w: World, t: ThingState): boolean => !!w.kindOf(t).climb && !t.gone && t.shown && !t.holder
 const climbable = (w: World): ThingState[] => (any(w) ? w.s.things.filter(t => isThere(w, t)) : [])
-const isRope = ([wide, , deep]: V3): boolean => wide < ROPE && deep < ROPE
+const isRope = (w: World, t: ThingState): boolean => w.kindOf(t).climb === "rope"
 
 /** Where someone is who climbs, and the heading to what they climb. */
 function placeOf(w: World, t: ThingState, c: Pick<ClimbState, "round" | "aside" | "up">): { at: V3; heading: number } {
@@ -64,7 +62,7 @@ function placeOf(w: World, t: ThingState, c: Pick<ClimbState, "round" | "aside" 
 /** The side of something that a point is on, and how far aside. */
 function sideOf(w: World, t: ThingState, at: V3): { round: number; aside: number; far: number; up: number } {
   const dims = w.map.sizeOf(t.model), [x, up, z] = turned(opposite(t.turn), sub(at, t.at))
-  if (isRope(dims)) return { round: Math.atan2(x, -z), aside: 0, far: Math.hypot(x, z), up }
+  if (isRope(w, t)) return { round: Math.atan2(x, -z), aside: 0, far: Math.hypot(x, z), up }
   const round = z > 0 ? Math.PI : 0, most = Math.max(dims[0] / 2 - 0.25, 0), side = z > 0 ? -x : x
   return { round, aside: clamp(side, -most, most), far: Math.abs(side) > dims[0] / 2 + 0.25 ? Infinity : Math.abs(z) - dims[2] / 2, up }
 }
@@ -84,9 +82,9 @@ const highestOn = (w: World, t: ThingState): number => Math.max(w.map.sizeOf(t.m
 
 /** Both ends of something that is climbed: where someone gets on below, and where they get off above. */
 export function endsOf(w: World, t: ThingState): { low: V3; high: V3 | null; round: number } | null {
-  const dims = w.map.sizeOf(t.model), top = highestOn(w, t)
+  const top = highestOn(w, t)
   let best: { low: V3; high: V3 | null; round: number } | null = null
-  for (const round of isRope(dims) ? [0, Math.PI / 2, Math.PI, -Math.PI / 2] : [Math.PI, 0]) {
+  for (const round of isRope(w, t) ? [0, Math.PI / 2, Math.PI, -Math.PI / 2] : [Math.PI, 0]) {
     const { at } = placeOf(w, t, { round, aside: 0, up: 0 }), y = host.top([at[0], at[1] + 0.6, at[2]])
     if (y === null || at[1] - y > 1.2 || !fits([at[0], y, at[2]], t.slot)) continue
     const low: V3 = [at[0], y, at[2]], high = above(w, t, { round, aside: 0, up: top }, -0.1 - Math.max(top - 0.6, 0), REACH + 0.4)
@@ -183,7 +181,7 @@ function hang(w: World, p: PersonState, heading: number, thing: number): void {
   const x = w.s.player
   x.velocity = [0, 0, 0]
   x.grounded = true
-  x.height += (1.6 - x.height) * 0.15
+  x.height += (w.built(p).eyes - x.height) * 0.15
   host.ride({ thing, at: p.at, heading, eyes: x.height, back: -1, up: 0 })
 }
 

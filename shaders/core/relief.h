@@ -29,7 +29,7 @@ float threads_open(FRAME, Hit h, Surface s, float3 to, INOUT(uint) rng) {
     float3 e1 = instance_point(i, float3(F.positions[v.y])) - p0, e2 = instance_point(i, float3(F.positions[v.z])) - p0;
     TriangleUV coords = triangle_uv(F, h.instance, v);
     float2 way = warp_at(F, m, coords.a * (1.0f - h.bary.x - h.bary.y) + coords.b * h.bary.x + coords.c * h.bary.y);
-    Bolt b = bolt_at(F, h.instance, v, h.bary, e1, e2, s.smooth_, way);
+    Bolt b = bolt_at(F, h.instance, v, h.bary, e1, e2, s.smooth_, way, s.fabric);
     if (!b.said) return 1.0f;
     float3 along = normalize(to - s.smooth_ * up);
     // As far as the highest thread can throw a shadow.
@@ -68,6 +68,8 @@ float relief_open(FRAME, Hit h, Surface s, float3 to, INOUT(uint) rng) {
     float3 t = instance_vector(i, unpack_direction(a.tangent & 0xfffeffffu) * (1.0f - h.bary.x - h.bary.y) + unpack_direction(b.tangent & 0xfffeffffu) * h.bary.x + unpack_direction(c.tangent & 0xfffeffffu) * h.bary.y);
     t = normalize(t - s.smooth_ * dot(s.smooth_, t));
     float2 way = float2(dot(t, along), dot(cross(s.smooth_, t), along) * ((a.tangent & 0x10000u) != 0u ? -1.0f : 1.0f));
+    uv = placed_uv(F, m, PLACED_NORMAL, uv);
+    step_ = placed_way(F, m, PLACED_NORMAL, step_);
     float2 size = tex_size(F.textures[m.normal_texture].t);
     float texels = length(step_ * size);
 

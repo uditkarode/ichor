@@ -1,0 +1,420 @@
+/// A very plain body: round limbs around the bones of a person, made out of numbers. With it all that people wear can be tried without
+/// the figure of anybody. `write_plain_body` makes a figure for a game out of it.
+namespace ichor.people
+
+/// A bone at rest: its name, what it is by the names of VRM, its parent, its place in the figure, and where its x and z axes point. With x
+/// along the bone, and z along the axis that an elbow or a knee turns about, the clips of the library fit. Those of a left side stand for both.
+priv struct PlainBone { name: str, role: str, up: str, at: math.Vec3, x: math.Vec3, z: math.Vec3 }
+
+/// A round limb from `a` to `b`, which moves with a bone. It is as thick at both ends as its radii say.
+priv struct PlainLimb { bone: str, a: math.Vec3, b: math.Vec3, from_: f32, to: f32 }
+
+/// Meters between the points of what is drawn near by and farther away, and of the solid that cloth lies on.
+priv const PLAIN_STEPS: [f32; 2] = [0.01, 0.022]
+priv const PLAIN_SOLID: f32 = 0.0125
+/// Meters from the ground to the top of the head and to the eyes at rest, and to the joints of the toes in the first pose of `m_idle_neutral_01`.
+priv const PLAIN_HEIGHT: f32 = 1.79
+priv const PLAIN_EYES: f32 = 1.665
+priv const PLAIN_BALL: f32 = 0.0073
+/// Limbs that are nearer to each other than this many meters flow together, and up to that distance skin moves with both.
+priv const FLOWS: f32 = 0.025
+priv const SHARES: f32 = 0.05
+
+priv fn v3(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+priv fn mirrored(v: math.Vec3) -> math.Vec3 { v3(-v.x, v.y, v.z) }
+
+/// The bones, with a parent before its children. Those of the face and the fingers are there for clips to move, and no skin is on them.
+priv fn plain_bones() -> Vec<PlainBone> {
+    let (up, side, ahead) = (math.Vec3.Y, math.Vec3.X, math.Vec3.Z)
+    let out: Vec<PlainBone> = [
+        PlainBone { name: "Root", role: "root", up: "", at: v3(0.0, 0.895, 0.0), x: ahead, z: up }
+        PlainBone { name: "Pelvis", role: "hips", up: "Root", at: v3(0.0, 0.895, 0.0), x: up, z: side }
+        PlainBone { name: "Spine", role: "spine", up: "Pelvis", at: v3(0.0, 1.015, -0.002), x: v3(0.0, 1.0, -0.04), z: side }
+        PlainBone { name: "Spine1", role: "chest", up: "Spine", at: v3(0.0, 1.168, -0.009), x: v3(0.0, 1.0, -0.07), z: side }
+        PlainBone { name: "Spine2", role: "upperChest", up: "Spine1", at: v3(0.0, 1.321, -0.02), x: v3(0.0, 1.0, -0.04), z: side }
+        PlainBone { name: "Neck", role: "neck", up: "Spine2", at: v3(0.0, 1.521, -0.012), x: v3(0.0, 0.96, 0.29), z: side }
+        PlainBone { name: "Head", role: "head", up: "Neck", at: v3(0.0, 1.587, 0.008), x: v3(0.0, 0.99, 0.15), z: side }
+    ]
+    for (name, role, y, z) in [("MJaw", "jaw", 1.61f32, 0.04f32), ("MMiddleEyebrow", "middleBrow", 1.69, 0.1), ("MNose", "nose", 1.65, 0.11), ("MUpperLip", "upperLip", 1.62, 0.1)] { out.push(PlainBone { name: name.clone(), role: role.clone(), up: "Head", at: v3(0.0, y, z), x: ahead, z: side }) }
+    for (name, role, y, z) in [("MBottomLip", "lowerLip", 1.61f32, 0.1f32), ("MTongue", "tongue", 1.615, 0.07)] { out.push(PlainBone { name: name.clone(), role: role.clone(), up: "MJaw", at: v3(0.0, y, z), x: ahead, z: side }) }
+
+    let hand = PlainBone { name: "Hand", role: "Hand", up: "Forearm", at: v3(0.588, 1.046, 0.081), x: v3(0.6, -0.73, 0.33), z: v3(0.32, -0.15, -0.93) }
+    let sides: Vec<PlainBone> = [
+        PlainBone { name: "Clavicle", role: "Shoulder", up: "Neck", at: v3(0.073, 1.459, -0.024), x: v3(0.97, -0.22, -0.01), z: v3(0.22, 0.97, -0.05) }
+        PlainBone { name: "UpperArm", role: "UpperArm", up: "Clavicle", at: v3(0.21, 1.428, -0.025), x: v3(0.72, -0.69, 0.02), z: v3(0.68, 0.71, 0.14) }
+        PlainBone { name: "Forearm", role: "LowerArm", up: "UpperArm", at: v3(0.416, 1.23, -0.019), x: v3(0.63, -0.68, 0.37), z: v3(0.68, 0.71, 0.14) }
+        hand.clone()
+        PlainBone { name: "Thigh", role: "UpperLeg", up: "Spine", at: v3(0.088, 0.895, 0.0), x: v3(0.05, -1.0, 0.04), z: v3(-0.96, -0.04, 0.28) }
+        PlainBone { name: "Calf", role: "LowerLeg", up: "Thigh", at: v3(0.109, 0.497, 0.016), x: v3(0.02, -1.0, -0.08), z: v3(-0.96, -0.04, 0.28) }
+        PlainBone { name: "Foot", role: "Foot", up: "Calf", at: v3(0.117, 0.102, -0.015), x: v3(0.0, -1.0, 0.02), z: v3(-0.97, 0.0, 0.25) }
+        PlainBone { name: "Toe0", role: "Toes", up: "Foot", at: v3(0.151, 0.002, 0.119), x: v3(0.25, 0.02, 0.97), z: v3(-0.97, 0.0, 0.25) }
+    ]
+    for (finger, name, aside) in [("0", "Thumb", -0.045f32), ("1", "Index", -0.03), ("2", "Middle", -0.01), ("3", "Ring", 0.01), ("4", "Little", 0.03)] {
+        let from_: f32 = if finger == "0" { 0.03 } else { 0.09 }
+        for (k, end) in [(0u64, ""), (1, "1"), (2, "2")] {
+            let joint = if finger == "0" { ["Metacarpal", "Proximal", "Distal"][k].clone() } else { ["Proximal", "Intermediate", "Distal"][k].clone() }
+            let over = match k { 0 => "Hand", 1 => "Finger$finger", _ => "Finger${finger}1" }
+            sides.push(PlainBone { name: "Finger$finger$end", role: "$name$joint", up: over, at: hand.at.add(hand.x.normalize_or_zero().scale(from_ + 0.028 * k.to_f32())).add(hand.z.normalize_or_zero().scale(aside)), x: hand.x, z: hand.z })
+        }
+    }
+    // The names of these begin with the letter of their side, without a space.
+    let face: [(str, str, str, math.Vec3); 11] = [
+        ("Eye", "Eye", "Head", v3(0.031, 1.665, 0.085)), ("EyeBlinkTop", "UpperLid", "Head", v3(0.031, 1.67, 0.09)), ("EyeBlinkBottom", "LowerLid", "Head", v3(0.031, 1.66, 0.09))
+        ("InnerEyebrow", "InnerBrow", "Head", v3(0.015, 1.69, 0.1)), ("OuterEyebrow", "OuterBrow", "Head", v3(0.045, 1.69, 0.085)), ("Cheek", "Cheek", "Head", v3(0.045, 1.64, 0.08))
+        ("Masseter", "Masseter", "Head", v3(0.055, 1.62, 0.04)), ("Upperlip", "UpperLip", "Head", v3(0.012, 1.62, 0.098)), ("MouthBottom", "LowerLip", "MJaw", v3(0.012, 1.61, 0.098))
+        ("MouthCorner", "LipCorner", "Head", v3(0.025, 1.615, 0.09)), ("Caninus", "Canine", "Head", v3(0.025, 1.635, 0.095))
+    ]
+    for (mark, word, left) in [("L", "left", true), ("R", "right", false)] {
+        for b in sides {
+            let over = if b.up == "Neck" || b.up == "Spine" { b.up.clone() } else { "$mark ${b.up}" }
+            let (name, role) = ("$mark ${b.name}", "$word${b.role}")
+            out.push(if left { PlainBone { name, role, up: over, at: b.at, x: b.x, z: b.z } } else { PlainBone { name, role, up: over, at: mirrored(b.at), x: mirrored(b.x), z: mirrored(b.z).scale(-1.0) } })
+        }
+        for f in face { out.push(PlainBone { name: "$mark${f.0}", role: "$word${f.1}", up: f.2.clone(), at: if left { f.3 } else { mirrored(f.3) }, x: ahead, z: side }) }
+    }
+    out
+}
+
+priv fn plain_limbs() -> Vec<PlainLimb> {
+    let out: Vec<PlainLimb> = [
+        PlainLimb { bone: "Neck", a: v3(0.0, 1.44, -0.016), b: v3(0.0, 1.56, 0.0), from_: 0.056, to: 0.054 }
+        PlainLimb { bone: "Head", a: v3(0.0, 1.61, 0.022), b: v3(0.0, 1.7, 0.012), from_: 0.076, to: 0.09 }
+    ]
+    let sides: [PlainLimb; 11] = [
+        PlainLimb { bone: "Pelvis", a: v3(0.065, 0.92, -0.01), b: v3(0.06, 0.99, -0.002), from_: 0.112, to: 0.104 }
+        PlainLimb { bone: "Spine", a: v3(0.06, 1.03, 0.0), b: v3(0.062, 1.14, 0.0), from_: 0.1, to: 0.102 }
+        PlainLimb { bone: "Spine1", a: v3(0.064, 1.18, -0.004), b: v3(0.07, 1.29, -0.008), from_: 0.104, to: 0.108 }
+        PlainLimb { bone: "Spine2", a: v3(0.07, 1.33, -0.012), b: v3(0.055, 1.385, -0.018), from_: 0.106, to: 0.084 }
+        PlainLimb { bone: "Clavicle", a: v3(0.08, 1.41, -0.024), b: v3(0.195, 1.42, -0.025), from_: 0.062, to: 0.056 }
+        PlainLimb { bone: "UpperArm", a: v3(0.21, 1.415, -0.025), b: v3(0.416, 1.23, -0.019), from_: 0.056, to: 0.042 }
+        PlainLimb { bone: "Forearm", a: v3(0.416, 1.23, -0.019), b: v3(0.588, 1.046, 0.081), from_: 0.042, to: 0.029 }
+        PlainLimb { bone: "Hand", a: v3(0.588, 1.046, 0.081), b: v3(0.676, 0.938, 0.13), from_: 0.03, to: 0.026 }
+        PlainLimb { bone: "Thigh", a: v3(0.09, 0.87, 0.0), b: v3(0.109, 0.497, 0.016), from_: 0.088, to: 0.057 }
+        PlainLimb { bone: "Calf", a: v3(0.109, 0.497, 0.016), b: v3(0.117, 0.102, -0.015), from_: 0.057, to: 0.042 }
+        PlainLimb { bone: "Foot", a: v3(0.115, 0.046, -0.03), b: v3(0.148, 0.034, 0.15), from_: 0.044, to: 0.032 }
+    ]
+    for (mark, left) in [("L", true), ("R", false)] {
+        for x in sides {
+            let bone = if ["Pelvis", "Spine", "Spine1", "Spine2"].any(|n| n == x.bone) { x.bone.clone() } else { "$mark ${x.bone}" }
+            out.push(PlainLimb { bone, a: if left { x.a } else { mirrored(x.a) }, b: if left { x.b } else { mirrored(x.b) }, from_: x.from_, to: x.to })
+        }
+    }
+    out
+}
+
+/// Meters from a point to the skin of a limb, below zero inside of it.
+priv fn PlainLimb.far(l: PlainLimb, p: math.Vec3) -> f32 {
+    let way = l.b.sub(l.a)
+    let t = std.f32.clamp(p.sub(l.a).dot(way) / way.dot(way), 0.0, 1.0)
+    p.distance(l.a.add(way.scale(t))) - l.from_ - (l.to - l.from_) * t
+}
+
+/// The same for all limbs together, which flow into each other.
+priv fn far_from(limbs: [PlainLimb], p: math.Vec3) -> f32 {
+    let out: f32 = 1.0e3
+    for l in limbs {
+        let d = l.far(p)
+        let near = std.f32.max(FLOWS - (out - d).abs(), 0.0) / FLOWS
+        out = std.f32.min(out, d) - near * near * FLOWS * 0.25
+    }
+    out
+}
+
+priv fn outward(limbs: [PlainLimb], p: math.Vec3) -> math.Vec3 {
+    let e: f32 = 0.001
+    let along: fn([PlainLimb], math.Vec3, math.Vec3) -> f32 = { limbs, p, d => far_from(limbs, p.add(d)) - far_from(limbs, p.sub(d)) }
+    v3(along(limbs, p, math.Vec3.X.scale(e)), along(limbs, p, math.Vec3.Y.scale(e)), along(limbs, p, math.Vec3.Z.scale(e))).normalize_or_zero()
+}
+
+/// The skin as triangles whose corners are about `step` meters apart. Each cell of a grid that the skin goes through has one point, and each
+/// edge of the grid that it cuts has two triangles between the four cells around it, so the surface is closed.
+priv fn plain_surface(limbs: [PlainLimb], step: f32) -> (Vec<math.Vec3>, Vec<[u32; 3]>) {
+    let low = v3(-0.76, -0.05, -0.2)
+    let count: [u64; 3] = [(1.52 / step).to_u64() + 2, (1.9 / step).to_u64() + 2, (0.46 / step).to_u64() + 2]
+    let stride: [u64; 3] = [1, count[0], count[0] * count[1]]
+    let far: Vec<f32> = Vec.with_capacity(count[0] * count[1] * count[2])
+    for z in 0..count[2] { for y in 0..count[1] { for x in 0..count[0] { far.push(far_from(limbs, low.add(v3(x.to_f32(), y.to_f32(), z.to_f32()).scale(step)))) } } }
+
+    let points: Vec<math.Vec3> = []
+    let point_of: Vec<u32> = std.Vec.filled(far.len(), std.u32.MAX)
+    for z in 0..count[2] - 1 { for y in 0..count[1] - 1 { for x in 0..count[0] - 1 {
+        let at = x + y * stride[1] + z * stride[2]
+        let (sum, cuts) = (math.Vec3.ZERO, 0.0f32)
+        for axis in 0..3u64 {
+            for k in 0..4u64 {
+                // The four edges of the cell along this axis begin at the corners that are not farther along it.
+                let (u, v) = ((axis + 1) % 3, (axis + 2) % 3)
+                let from_ = at + (k & 1) * stride[u] + (k >> 1) * stride[v]
+                let (a, b) = (far[from_], far[from_ + stride[axis]])
+                if (a < 0.0) == (b < 0.0) { continue }
+                let corner: [f32; 3] = [x.to_f32(), y.to_f32(), z.to_f32()]
+                corner[u] += (k & 1).to_f32()
+                corner[v] += (k >> 1).to_f32()
+                corner[axis] += a / (a - b)
+                sum = sum.add(v3(corner[0], corner[1], corner[2]))
+                cuts += 1.0
+            }
+        }
+        if cuts == 0.0 { continue }
+        point_of[at] = points.len().to_u32()
+        points.push(low.add(sum.scale(step / cuts)))
+    } } }
+
+    let triangles: Vec<[u32; 3]> = []
+    for z in 1..count[2] - 1 { for y in 1..count[1] - 1 { for x in 1..count[0] - 1 {
+        let at = x + y * stride[1] + z * stride[2]
+        for axis in 0..3u64 {
+            let inside = far[at] < 0.0
+            if inside == (far[at + stride[axis]] < 0.0) { continue }
+            let (u, v) = (stride[(axis + 1) % 3], stride[(axis + 2) % 3])
+            let q: [u32; 4] = [point_of[at - u - v], point_of[at - v], point_of[at], point_of[at - u]]
+            if !inside { q = [q[3], q[2], q[1], q[0]] }
+            let crosses = points[q[0].to_u64()].distance(points[q[2].to_u64()]) > points[q[1].to_u64()].distance(points[q[3].to_u64()])
+            if crosses {
+                triangles.push([q[0], q[1], q[3]])
+                triangles.push([q[1], q[2], q[3]])
+            } else {
+                triangles.push([q[0], q[1], q[2]])
+                triangles.push([q[0], q[2], q[3]])
+            }
+        }
+    } } }
+    // The means lie a little inside of what is round. Where limbs meet, one step does not reach the skin.
+    for _ in 0..2 { for p in mut points { p = p.sub(outward(limbs, p).scale(far_from(limbs, p))) } }
+    (points, triangles)
+}
+
+/// The numbers of the bones that the limbs move with.
+priv fn bones_of(limbs: [PlainLimb], bones: [PlainBone]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for l in limbs { for i in 0..bones.len() { if bones[i].name == l.bone { out.push(i.to_u32()) } } }
+    out
+}
+
+/// The four bones that a place on the skin moves with, and their shares, as four bytes each. `of` has the bone of each limb.
+priv fn shares_at(limbs: [PlainLimb], of: [u32], p: math.Vec3) -> (u32, u32) {
+    let far = [l.far(p) for l in limbs]
+    let nearest: f32 = 1.0e3
+    for d in far { nearest = std.f32.min(nearest, d) }
+    let all: Vec<(f32, u32)> = []
+    for i in 0..limbs.len() {
+        let share = 1.0 - (far[i] - nearest) / SHARES
+        if share <= 0.0 { continue }
+        let known = false
+        for x in mut all {
+            if x.1 != of[i] { continue }
+            x.0 = std.f32.max(x.0, share * share)
+            known = true
+        }
+        if !known { all.push((share * share, of[i])) }
+    }
+    all.sort_by { a, b => if a.0 > b.0 { Ordering.Less } else if a.0 < b.0 { Ordering.Greater } else { Ordering.Equal } }
+    let sum: f32 = 0.0
+    for k in 0..std.num.min(all.len(), 4) { sum += all[k].0 }
+    let (joints, weights, left) = (0u32, 0u32, 255u32)
+    for k in 0..std.num.min(all.len(), 4) {
+        joints |= all[k].1 << (k * 8).to_u32()
+        if k == 0 { continue }
+        let byte = std.f32.round(all[k].0 / sum * 255.0).to_u32()
+        weights |= byte << (k * 8).to_u32()
+        left -= byte
+    }
+    (joints, weights | left)
+}
+
+/// The surface that lies `out` meters around the plain body, with points about `step` meters apart that move with the bones as its skin does, and the names
+/// of those bones. Clothes that fit the body can be cut out of it.
+pub fn plain_layer(step: f32, out: f32) -> (ichor.scene.RigSolid, Vec<str>) {
+    let (limbs, bones) = (plain_limbs(), plain_bones())
+    let of = bones_of(limbs, bones)
+    let (points, triangles) = plain_surface([PlainLimb { from_: l.from_ + out, to: l.to + out, ..l.clone() } for l in limbs], step)
+    let layer = ichor.scene.RigSolid { points, triangles, joints: [], weights: [] }
+    for p in layer.points {
+        let (j, w) = shares_at(limbs, of, p)
+        layer.joints.push(j)
+        layer.weights.push(w)
+    }
+    (layer, [b.name.clone() for b in bones])
+}
+
+/// The turn of a bone at rest in the space of the figure.
+priv fn PlainBone.turn(b: PlainBone) -> math.Quat {
+    let x = b.x.normalize_or_zero()
+    let along = math.Quat.from_rotation_arc(math.Vec3.X, x)
+    let z = b.z.sub(x.scale(b.z.dot(x))).normalize_or_zero()
+    let now = along.mul_vec3(math.Vec3.Z)
+    math.Quat.from_axis_angle(x, std.f32.atan2(now.cross(z).dot(x), now.dot(z))).mul(along)
+}
+
+/// A glTF file while it is written.
+priv struct PlainFile { bytes: std.bytes.Bytes, views: Vec<str>, accessors: Vec<str> }
+
+/// Adds numbers of 32 bits, `width` for each item, and returns the number of their accessor. `more` are further fields of it.
+priv fn PlainFile.add(mut f: PlainFile, words: [u32], component: u64, kind: str, count: u64, more: str) -> u64 {
+    let at = f.bytes.len()
+    for w in words { f.bytes.push_u32_le(w) }
+    f.views.push("{\"buffer\":0,\"byteOffset\":$at,\"byteLength\":${words.len() * 4}}")
+    f.accessors.push("{\"bufferView\":${f.views.len() - 1},\"componentType\":$component,\"type\":\"$kind\",\"count\":$count$more}")
+    f.accessors.len() - 1
+}
+priv fn PlainFile.add_places(mut f: PlainFile, list: [math.Vec3]) -> u64 {
+    let (words, low, high): (Vec<u32>, math.Vec3, math.Vec3) = ([], math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9))
+    for v in list {
+        for x in [v.x, v.y, v.z] { words.push(x.to_bits()) }
+        low = low.min(v)
+        high = high.max(v)
+    }
+    f.add(words, 5126, "VEC3", list.len(), ",\"min\":[${low.x},${low.y},${low.z}],\"max\":[${high.x},${high.y},${high.z}]")
+}
+
+/// Writes the body to `folder` as NAME.gltf and NAME.bin.
+pub fn write_plain_body(folder: str, name: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (bones, limbs) = (plain_bones(), plain_limbs())
+    let of = bones_of(limbs, bones)
+    let f = PlainFile { bytes: std.bytes.Bytes.new(), views: [], accessors: [] }
+    let meshes: Vec<str> = []
+    for (step, is_solid) in [(PLAIN_STEPS[0], false), (PLAIN_STEPS[1], false), (PLAIN_SOLID, true)] {
+        let (points, triangles) = plain_surface(limbs, step)
+        let (joints, weights, index, uv): (Vec<u32>, Vec<u32>, Vec<u32>, Vec<u32>) = ([], [], [], [])
+        for p in points {
+            let (j, w) = shares_at(limbs, of, p)
+            joints.push(j)
+            weights.push(w)
+            uv.push(p.x.to_bits())
+            uv.push(p.y.to_bits())
+        }
+        for t in triangles { for i in t { index.push(i) } }
+        let n = points.len()
+        let fields = "\"POSITION\":${f.add_places(points)},\"JOINTS_0\":${f.add(joints, 5121, "VEC4", n, "")},\"WEIGHTS_0\":${f.add(weights, 5121, "VEC4", n, ",\"normalized\":true")}"
+        if !is_solid { fields = "$fields,\"NORMAL\":${f.add_places([outward(limbs, p) for p in points])},\"TEXCOORD_0\":${f.add(uv, 5126, "VEC2", n, "")}" }
+        meshes.push("{\"primitives\":[{\"attributes\":{$fields},\"indices\":${f.add(index, 5125, "SCALAR", index.len(), "")}${if is_solid { "" } else { ",\"material\":0" }}}]}")
+    }
+
+    let nodes: Vec<str> = []
+    let binds: Vec<u32> = []
+    for i in 0..bones.len() {
+        let b = bones[i]
+        let (turn, up_turn, up_at) = (b.turn(), math.Quat.IDENTITY, math.Vec3.ZERO)
+        for o in bones {
+            if o.name != b.up { continue }
+            up_turn = o.turn()
+            up_at = o.at
+        }
+        let q = up_turn.conjugate().mul(turn)
+        let at = up_turn.conjugate().mul_vec3(b.at.sub(up_at))
+        let below = std.text.join(["$k" for k in 0..bones.len() if bones[k].up == b.name], ",")
+        nodes.push("{\"name\":\"${b.name}\",\"translation\":[${at.x},${at.y},${at.z}],\"rotation\":[${q.x},${q.y},${q.z},${q.w}]${if below == "" { "" } else { ",\"children\":[$below]" }}}")
+        let t = math.Transform.from_rotation_translation(turn, b.at).inverse()
+        for (axis, last) in [(t.x_axis, 0.0f32), (t.y_axis, 0.0), (t.z_axis, 0.0), (t.translation, 1.0)] { for x in [axis.x, axis.y, axis.z, last] { binds.push(x.to_bits()) } }
+    }
+    let first = bones.len()
+    nodes.push("{\"name\":\"$name\",\"mesh\":0,\"skin\":0,\"extensions\":{\"MSFT_lod\":{\"ids\":[${first + 1}]}}}")
+    nodes.push("{\"name\":\"$name farther away\",\"mesh\":1,\"skin\":0}")
+    nodes.push("{\"name\":\"$name solid\",\"mesh\":2,\"skin\":0,\"extras\":{\"solid\":\"cloth\"}}")
+    let bind = f.add(binds, 5126, "MAT4", bones.len(), "")
+    let joints = std.text.join(["$i" for i in 0..bones.len()], ",")
+    let named = std.text.join(["\"${b.role}\":\"${b.name}\"" for b in bones], ",")
+    let text = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"ichor plain body\",\"extras\":{\"about\":\"a body without clothes, made out of numbers\",\"source\":\"made by the engine itself\",\"license\":\"own work\"}},\"extensionsUsed\":[\"MSFT_lod\"],\"scene\":0,\"scenes\":[{\"nodes\":[0,$first,${first + 2}]}],\"nodes\":[${std.text.join(nodes, ",")}],\"meshes\":[${std.text.join(meshes, ",")}],\"skins\":[{\"joints\":[$joints],\"inverseBindMatrices\":$bind,\"extras\":{\"person\":\"man\",\"height\":$PLAIN_HEIGHT,\"eyes\":$PLAIN_EYES,\"ball\":$PLAIN_BALL,\"bones\":{$named}}}],\"materials\":[{\"name\":\"skin\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.62,0.44,0.34,1.0],\"metallicFactor\":0,\"roughnessFactor\":0.55},\"extras\":{\"layer\":\"skin\"}}],\"accessors\":[${std.text.join(f.accessors, ",")}],\"bufferViews\":[${std.text.join(f.views, ",")}],\"buffers\":[{\"uri\":\"$name.bin\",\"byteLength\":${f.bytes.len()}}]}"
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.Fs.write(std.path.join(folder, "$name.gltf"), std.bytes.of_str(text))?
+    std.sys.Fs.write(std.path.join(folder, "$name.bin"), f.bytes.view_of().to_vec())?
+}
+
+test "a plain body is closed at every level and as large as a person" {
+    let limbs = plain_limbs()
+    for step in [PLAIN_STEPS[1], PLAIN_SOLID] {
+        let (points, triangles) = plain_surface(limbs, step)
+        let solid = ichor.scene.RigSolid { points, triangles, joints: [], weights: [] }
+        assert solid.fault() is .None
+        let (low, high) = (math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9))
+        let volume: f32 = 0.0
+        for p in solid.points {
+            assert far_from(limbs, p).abs() < 0.002
+            low = low.min(p)
+            high = high.max(p)
+        }
+        for t in solid.triangles { volume += solid.points[t[0].to_u64()].dot(solid.points[t[1].to_u64()].cross(solid.points[t[2].to_u64()])) / 6.0 }
+        assert low.y > -0.005 && low.y < 0.01 && (high.y - PLAIN_HEIGHT).abs() < 0.005
+        // Triangles that are seen from outside go counterclockwise, which makes the volume more than nothing. A person has 55 to 95 liters.
+        assert volume > 0.055 && volume < 0.095
+    }
+}
+
+test "a layer around a plain body is closed and as far away as it says" {
+    let limbs = plain_limbs()
+    for out in [0.007f32, 0.02] {
+        let (layer, names) = plain_layer(0.02, out)
+        assert layer.fault() is .None && names.len() == 81 && layer.joints.len() == layer.points.len()
+        for p in layer.points { assert (far_from(limbs, p) - out).abs() < 0.002 }
+    }
+}
+
+test "each place on a plain body moves with bones near it, and with all of its weight" {
+    let (limbs, bones) = (plain_limbs(), plain_bones())
+    let of = bones_of(limbs, bones)
+    assert of.len() == limbs.len()
+    for p in plain_surface(limbs, PLAIN_STEPS[1]).0 {
+        let (joints, weights) = shares_at(limbs, of, p)
+        let sum: u32 = 0
+        for k in 0..4u32 {
+            let share = (weights >> (k * 8)) & 255
+            sum += share
+            if share == 0 { continue }
+            let bone = (joints >> (k * 8)) & 255
+            let far: f32 = 1.0e3
+            for i in 0..limbs.len() { if of[i] == bone { far = std.f32.min(far, limbs[i].far(p)) } }
+            // The place is on the limb of the bone, or beside it where two limbs meet.
+            assert far < SHARES + 0.002
+        }
+        assert sum == 255
+    }
+}
+
+test "the files of a plain body are read as a figure with bones, levels and a solid" {
+    provide { std.sys.MemFs } {
+        write_plain_body("/plain", "plain")?
+        let s = ichor.scene.Scene.new()
+        s.add_gltf("/plain/plain.gltf")?
+        assert s.rigs.len() == 1 && s.rigs[0].details == 2 && s.rigs[0].parts.len() == 2 && s.instances.len() == 0
+        let k = s.rigs[0].skeleton
+        assert k.names.len() == 81
+        let figure = ichor.scene.Scene.new()
+        figure.add_figure_file("/plain/plain.gltf", false)?
+        let .Some(who) = figure.rigs[0].skeleton.person else { assert false }
+        assert who.height == PLAIN_HEIGHT && who.eyes == PLAIN_EYES && who.ball == PLAIN_BALL && who.moves == .Man
+        // At rest each bone leaves the skin where it was made.
+        let m: Vec<u32> = []
+        k.matrices(k.places(k.rest), mut m)
+        for i in 0..m.len() { assert (f32.from_bits(m[i]) - (if i % 12 == 0 || i % 12 == 4 || i % 12 == 8 { 1.0f32 } else { 0.0 })).abs() < 1.0e-4 }
+        let .Some(solid) = s.rigs[0].solid else { assert false }
+        assert (solid.fault() ?? "") == ""
+        assert solid.joints.len() == solid.points.len() && solid.weights.len() == solid.points.len()
+        assert solid.triangles.len() > 20000 && solid.triangles.len() < 40000
+        let still = solid.posed(m, math.Transform.IDENTITY)
+        for i in 0..still.len() { assert still[i].distance(solid.points[i]) < 1.0e-4 }
+
+        for i in 0..k.names.len() { if k.names[i] == "LEye" { assert (k.places(k.rest)[i].translation.y - PLAIN_EYES).abs() < 1.0e-4 } }
+
+        // Bones lead back to the poses that they are from.
+        let bow = [p for p in k.rest]
+        for i in 0..bow.len() { bow[i].turn = bow[i].turn.mul(math.Quat.from_rotation_x(0.3 + 0.01 * i.to_f32())) }
+        let words: Vec<u32> = []
+        k.matrices(k.places(bow), mut words)
+        let again: Vec<u32> = []
+        k.matrices(k.places(k.poses_of(words)), mut again)
+        for i in 0..words.len() { assert (f32.from_bits(words[i]) - f32.from_bits(again[i])).abs() < 1.0e-3 }
+
+        // A forearm that turns takes the hand along, and nothing of the legs.
+        let poses = [p for p in k.rest]
+        for i in 0..poses.len() { if k.names[i] == "L Forearm" { poses[i].turn = poses[i].turn.mul(math.Quat.from_rotation_z(1.0)) } }
+        let bent: Vec<u32> = []
+        k.matrices(k.places(poses), mut bent)
+        let now = solid.posed(bent, math.Transform.from_translation(math.Vec3.new(5.0, 0.0, 0.0)))
+        for i in 0..now.len() {
+            let way = now[i].sub(solid.points[i]).sub(math.Vec3.new(5.0, 0.0, 0.0)).length()
+            if solid.points[i].x > 0.6 { assert way > 0.15 }
+            if solid.points[i].y < 0.8 { assert way < 1.0e-4 }
+        }
+        assert ichor.scene.takes_clothes(std.sys.Fs.read_text("/plain/plain.gltf")?)
+    }
+}

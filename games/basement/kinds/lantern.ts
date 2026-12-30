@@ -3,6 +3,6 @@ import { kind } from "ichor"
 export default kind({
   model: "lantern",
   body: "loose",
-  carry: "by_handle",
+  carry: true,
   hint: () => "Take the lantern",
 })

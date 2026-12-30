@@ -56,55 +56,49 @@ priv fn frame_along(z: math.Vec3, x: math.Vec3) -> math.Quat {
     turn_of(bbox3d.Quat.from_matrix(bbox3d.Matrix3 { cx: vec3(side), cy: vec3(up), cz: vec3(z) }))
 }
 
-priv fn index_of(s: ichor.scene.Skeleton, name: str) -> u64 {
-    for i in 0..s.names.len() { if s.names[i] == name { return i } }
-    0
-}
-
-priv fn spot(s: ichor.scene.Skeleton, places: [ichor.scene.Place], bone: str) -> math.Vec3 { places[index_of(s, bone)].at }
 priv fn ball(middle: math.Quat, cone: f32, twist: f32) -> Joint { .Ball { middle, cone, twist } }
 /// A turn that lets the trunk lean forward.
 priv fn bow(angle: f32) -> math.Quat { math.Quat.from_rotation_x(angle) }
 
-/// A plan for a skeleton with the names of a Biped.
-pub fn DollPlan.new(s: ichor.scene.Skeleton) -> DollPlan {
+/// A plan for the skeleton of a person.
+pub fn DollPlan.new(s: ichor.scene.Skeleton, p: ichor.scene.Person) -> DollPlan {
     let places = s.bones(s.rest)
     let out = DollPlan { limbs: [] }
-    let width = spot(s, places, "L Thigh").distance(spot(s, places, "R Thigh")) * 0.4
-    let hips = spot(s, places, "Pelvis")
+    let width = places[p.joint("leftUpperLeg")].at.distance(places[p.joint("rightUpperLeg")].at) * 0.4
+    let hips = places[p.joint("hips")].at
     let side = math.Vec3.X.scale(width)
     let up = math.Vec3.Y.scale(0.03)
     let rest = math.Quat.IDENTITY
-    out.add(s, places, "Pelvis", .None, "Pelvis", ball(rest, 0.0, 0.0), 0.0, hips.sub(side).add(up), hips.add(side).add(up), 0.112)
-    let belly = spot(s, places, "Spine1").lerp(spot(s, places, "Spine2"), 0.2)
-    out.add(s, places, "Spine1", .Some(0), "Spine", ball(bow(0.2), 0.5, 0.35), 7.0, belly.sub(side.scale(0.8)), belly.add(side.scale(0.8)), 0.105)
-    let chest = spot(s, places, "Spine2").lerp(spot(s, places, "Neck"), 0.35)
-    out.add(s, places, "Spine2", .Some(1), "Spine2", ball(bow(0.15), 0.4, 0.35), 7.0, chest.sub(side.scale(1.25)), chest.add(side.scale(1.25)), 0.118)
-    let head = spot(s, places, "Head")
-    out.add(s, places, "Head", .Some(2), "Head", ball(bow(0.1), 0.65, 0.9), 2.5, head.add(math.Vec3.new(0.0, 0.05, 0.02)), head.add(math.Vec3.new(0.0, 0.12, 0.03)), 0.09)
-    for (mark, out_) in [("L", 1.0f32), ("R", -1.0f32)] {
-        let shoulder = spot(s, places, "$mark UpperArm")
-        let elbow = spot(s, places, "$mark Forearm")
-        let hand = spot(s, places, "$mark Hand")
+    out.add(places, p.joint("hips"), .None, p.joint("hips"), false, ball(rest, 0.0, 0.0), 0.0, hips.sub(side).add(up), hips.add(side).add(up), 0.112)
+    let belly = places[p.joint("chest")].at.lerp(places[p.joint("upperChest")].at, 0.2)
+    out.add(places, p.joint("chest"), .Some(0), p.joint("spine"), false, ball(bow(0.2), 0.5, 0.35), 7.0, belly.sub(side.scale(0.8)), belly.add(side.scale(0.8)), 0.105)
+    let chest = places[p.joint("upperChest")].at.lerp(places[p.joint("neck")].at, 0.35)
+    out.add(places, p.joint("upperChest"), .Some(1), p.joint("upperChest"), false, ball(bow(0.15), 0.4, 0.35), 7.0, chest.sub(side.scale(1.25)), chest.add(side.scale(1.25)), 0.118)
+    let head = places[p.joint("head")].at
+    out.add(places, p.joint("head"), .Some(2), p.joint("head"), false, ball(bow(0.1), 0.65, 0.9), 2.5, head.add(math.Vec3.new(0.0, 0.05, 0.02)), head.add(math.Vec3.new(0.0, 0.12, 0.03)), 0.09)
+    for (mark, out_) in [("left", 1.0f32), ("right", -1.0f32)] {
+        let shoulder = places[p.joint("${mark}UpperArm")].at
+        let elbow = places[p.joint("${mark}LowerArm")].at
+        let hand = places[p.joint("${mark}Hand")].at
         let arm = elbow.sub(shoulder).normalize_or_zero()
         let fore = hand.sub(elbow).normalize_or_zero()
         let upper = out.limbs.len()
         // Between an arm that hangs, one that reaches ahead, and one that points to the side.
         let open = math.Vec3.new(0.75 * out_, -0.35, 0.55).normalize_or_zero()
-        out.add(s, places, "$mark UpperArm", .Some(2), "$mark UpperArm", ball(math.Quat.from_rotation_arc(arm, open), 1.5, 1.4), 2.0, shoulder.add(arm.scale(0.03)), elbow, 0.044)
-        out.add(s, places, "$mark Forearm", .Some(upper), "$mark Forearm", .Hinge { axis: arm.cross(fore).normalize_or_zero(), low: 0.05, high: 2.5 }, 1.2, elbow, hand.add(fore.scale(0.09)), 0.038)
+        out.add(places, p.joint("${mark}UpperArm"), .Some(2), p.joint("${mark}UpperArm"), true, ball(math.Quat.from_rotation_arc(arm, open), 1.5, 1.4), 2.0, shoulder.add(arm.scale(0.03)), elbow, 0.044)
+        out.add(places, p.joint("${mark}LowerArm"), .Some(upper), p.joint("${mark}LowerArm"), true, .Hinge { axis: arm.cross(fore).normalize_or_zero(), low: 0.05, high: 2.5 }, 1.2, elbow, hand.add(fore.scale(0.09)), 0.038)
     }
-    for mark in ["L", "R"] {
-        let hip = spot(s, places, "$mark Thigh")
-        let knee = spot(s, places, "$mark Calf")
-        let ankle = spot(s, places, "$mark Foot")
-        let toe = spot(s, places, "$mark Toe0")
+    for mark in ["left", "right"] {
+        let hip = places[p.joint("${mark}UpperLeg")].at
+        let knee = places[p.joint("${mark}LowerLeg")].at
+        let ankle = places[p.joint("${mark}Foot")].at
+        let toe = places[p.joint("${mark}Toes")].at
         let thigh = out.limbs.len()
         let down = knee.sub(hip).normalize_or_zero()
         let heel = math.Vec3.new(ankle.x, toe.y + 0.045, ankle.z - 0.03)
-        out.add(s, places, "$mark Thigh", .Some(0), "$mark Thigh", ball(math.Quat.from_rotation_x(-0.75), 1.15, 0.7), 4.0, hip.add(down.scale(0.06)), knee, 0.066)
-        out.add(s, places, "$mark Calf", .Some(thigh), "$mark Calf", .Hinge { axis: math.Vec3.X, low: 0.0, high: 2.4 }, 2.0, knee, ankle, 0.05)
-        out.add(s, places, "$mark Foot", .Some(thigh + 1), "$mark Foot", ball(rest, 0.55, 0.35), 2.0, heel, toe.add(math.Vec3.new(0.0, 0.04, 0.03)), 0.04)
+        out.add(places, p.joint("${mark}UpperLeg"), .Some(0), p.joint("${mark}UpperLeg"), true, ball(math.Quat.from_rotation_x(-0.75), 1.15, 0.7), 4.0, hip.add(down.scale(0.06)), knee, 0.066)
+        out.add(places, p.joint("${mark}LowerLeg"), .Some(thigh), p.joint("${mark}LowerLeg"), true, .Hinge { axis: math.Vec3.X, low: 0.0, high: 2.4 }, 2.0, knee, ankle, 0.05)
+        out.add(places, p.joint("${mark}Foot"), .Some(thigh + 1), p.joint("${mark}Foot"), true, ball(rest, 0.55, 0.35), 2.0, heel, toe.add(math.Vec3.new(0.0, 0.04, 0.03)), 0.04)
     }
     out
 }
@@ -112,13 +106,10 @@ pub fn DollPlan.new(s: ichor.scene.Skeleton) -> DollPlan {
 /// A point of the world, seen from a bone.
 priv fn beside(bone: ichor.scene.Place, p: math.Vec3) -> math.Vec3 { bone.turn.conjugate().mul_vec3(p.sub(bone.at)) }
 
-/// A limb whose capsule goes from `a` to `b` in the space of the figure at rest.
-priv fn DollPlan.add(mut p: DollPlan, s: ichor.scene.Skeleton, places: [ichor.scene.Place], bone: str, on: Option<u64>, joint_at: str, joint: Joint, stiff: f32, a: math.Vec3, b: math.Vec3, radius: f32) {
-    let i = index_of(s, bone)
+/// A limb whose capsule goes from `a` to `b` in the space of the figure at rest. An arm or a leg points along it, and trunk and head point up.
+priv fn DollPlan.add(mut p: DollPlan, places: [ichor.scene.Place], i: u64, on: Option<u64>, at: u64, along: bool, joint: Joint, stiff: f32, a: math.Vec3, b: math.Vec3, radius: f32) {
     let own = places[i]
-    let at = index_of(s, joint_at)
-    // Trunk and head point up, and all other limbs along their capsules.
-    let way = if bone.contains(" ") { b.sub(a).normalize_or_zero() } else { math.Vec3.Y }
+    let way = if along { b.sub(a).normalize_or_zero() } else { math.Vec3.Y }
     let above = if on is .Some(k) { places[p.limbs[k].bone].turn } else { math.Quat.IDENTITY }
     let bends = if joint is .Hinge { axis, low, high } { Joint.Hinge { axis: above.conjugate().mul_vec3(axis), low, high } } else { joint }
     let way_above = if on is .Some(k) { p.limbs[k].way } else { math.Vec3.Y }

@@ -1,24 +1,32 @@
 /** Cars, vans and mopeds: getting in and out, what the driver does, those who are hit, and the sounds and the lamps. pkg/motion/drive.blood
  * has the wheels, the springs and the tires. */
-import type { KindDef } from "./defs.js"
+import type { Files, KindDef } from "./defs.js"
 import { DOING, host } from "./host.js"
 import type { V3 } from "./host.js"
-import { unlit } from "./handover.js"
+import { EYES_SITTING } from "./figures.js"
+import { showModel } from "./handover.js"
 import type { ModelMade } from "./handover.js"
 import { finish, giveUp, resting } from "./people.js"
 import type { TaskName } from "./people.js"
 import { Refusal } from "./refusal.js"
+import { STANCES } from "./stances.js"
 import type { PersonState, ThingState, World, Input } from "./world.js"
 import { add, ahead, clamp, dot, flat, headingOf, headingTo, RADIANS, scale, size, sub, turned, wrapped } from "./vec.js"
 
-/** What a kind says about how it drives. */
+/** What a model or a kind says about how it drives. Points are in meters of the model. */
 export interface Drives {
+  /** Only those that say `steers` turn with the hands of the driver. The hand brake holds the others. */
+  wheels: readonly { at: V3; radius: number; wide?: number; steers?: boolean }[]
+  /** Their tops, that of the driver first. */
+  seats: readonly V3[]
+  lamps?: { front?: readonly V3[]; rear?: readonly V3[] }
+  astride?: boolean
+  leans?: boolean
+  wheels_turn?: boolean
   speed?: number
   speeds_up?: number
   steers?: number
   grip?: number
-  seats?: readonly V3[]
-  wheels?: readonly { at: V3; radius: number }[]
 }
 /** Who rides in what. */
 export interface RideState {
@@ -47,23 +55,17 @@ export interface Route {
   tries: number
 }
 
-interface Facts { wheels: { at: V3; radius: number; wide: number; steers: boolean }[]; seats: V3[]; lamps: object[]; speed: number; speeds_up: number; steers: number; grip: number; stance: "drive" | "ride"; single: boolean }
-interface Known { wheels: [front: number, back: number, side: number, radius: number]; seats: V3[]; front: V3; rear: V3; stance?: "ride"; single?: boolean; speed?: number }
+interface Facts { wheels: { at: V3; radius: number; wide: number; steers: boolean }[]; seats: V3[]; lamps: object[]; speed: number; speeds_up: number; steers: number; grip: number; stance: "drive" | "ride"; leans: boolean; wheels_turn: boolean }
 
-/** The wheels, the seats and the places of the lamps on the right, for models of the library. */
-const KNOWN: Record<string, Known> = {
-  car_dark: { wheels: [-1.158, 1.339, 0.76, 0.297], seats: [[-0.36, 0.42, 0.12], [0.36, 0.42, 0.12]], front: [0.6, 0.665, -1.965], rear: [0.64, 0.84, 1.9] },
-  car_red: { wheels: [-1.208, 1.305, 0.79, 0.321], seats: [[-0.37, 0.53, 0.12], [0.37, 0.53, 0.12], [-0.37, 0.53, 0.95], [0.37, 0.53, 0.95]], front: [0.6, 0.75, -1.74], rear: [0.71, 0.93, 1.77] },
-  van_white: { wheels: [-0.875, 0.905, 0.69, 0.295], seats: [[-0.35, 0.72, -0.48], [0.35, 0.72, -0.48]], front: [0.56, 0.72, -1.56], rear: [0.59, 0.85, 1.53], speed: 32 },
-  moped: { wheels: [-0.57, 0.57, 0, 0.275], seats: [[0, 0.93, 0.28]], front: [0, 0.86, -0.45], rear: [0, 0.7, 0.81], stance: "ride", single: true, speed: 14 },
-  scooter: { wheels: [-0.62, 0.62, 0, 0.23], seats: [[0, 0.82, 0.32]], front: [0, 0.9, -0.43], rear: [0, 0.62, 0.8], single: true, speed: 25 },
-}
+/** How wide a wheel is whose model does not say it. */
+const WIDE = 0.21
 /** The part of a second in which someone has gone from their seat into the open, and the meters a second at which they do. */
 const SETTLES = 0.35
 const LEAVES_AT = 1.2
-/** Eyes above the top of a seat, and what passengers sit on above the floor of a car. */
-export const SEATED_EYES = 0.76
+/** What passengers sit on above the floor of a car. */
 const FLOOR = 0.42
+/** How far the eyes of someone who rides are above the top of their seat. */
+export const seatedEyes = (w: World, p: PersonState): number => { const t = vehicleOf(w, p); return w.built(p).eyes * STANCES[t ? facts(w, t).stance : "drive"]!.eyes! }
 /** Faster than this something knocks people down. */
 const KNOCKS_DOWN = 2.5
 /** Lux below which a driver has the lamps on, and those above which they are off again. */
@@ -79,58 +81,58 @@ const BRAKES = 4
 const GEARS = [0, 5.5, 11, 18, 27, 200]
 
 const known = new WeakMap<object, Facts>()
-/** How a kind drives, or nothing when it does not. */
-export function factsOf(def: KindDef, model: string, dims: V3): Facts | null {
+/** How a kind drives, or nothing when it does not. `takeVehicles` completed what it says. */
+export function factsOf(def: KindDef): Facts | null {
   if (!def.drives) return null
   const had = known.get(def)
   if (had) return had
-  const own = def.drives === true ? {} : def.drives as Drives, [w, h, d] = dims, lib = KNOWN[model]
-  const single = lib?.single ?? w < d * 0.36
-  const radius = clamp(h * 0.22, 0.2, 0.5)
-  const [front, back, side, r] = lib?.wheels ?? [-d * 0.31, d * 0.31, single ? 0 : w * 0.41, radius]
-  const at: { at: V3; radius: number }[] = own.wheels?.map(x => ({ at: [...x.at] as V3, radius: x.radius })) ?? [front, back].flatMap(z => (single ? [0] : [-side, side]).map(x => ({ at: [x, r, z] as V3, radius: r })))
-  if (!at.length) throw new Refusal("something without wheels can't drive", { example: "drives: true finds them by the size of the model" })
-  const middle = at.reduce((sum, x) => sum + x.at[2], 0) / at.length
-  const top = h * 0.34
-  const seats = own.seats?.map(x => [...x] as V3) ?? lib?.seats ?? (single ? [[0, h * 0.62, d * 0.12]] as V3[] : [[-w * 0.2, top, 0], [w * 0.2, top, 0], ...(d > 3.4 ? [[-w * 0.2, top, d * 0.22], [w * 0.2, top, d * 0.22]] : [])] as V3[])
-  const [fx, fy, fz] = lib?.front ?? [single ? 0 : w * 0.36, h * 0.45, -d / 2 - 0.004], [bx, by, bz] = lib?.rear ?? [single ? 0 : w * 0.38, h * 0.5, d / 2 + 0.004]
-  const both = (x: number): number[] => (x ? [-x, x] : [0])
+  const own = def.drives as Drives, { front = [], rear = [] } = own.lamps ?? {}
   const facts: Facts = {
-    wheels: at.map(x => ({ ...x, wide: single ? 0.3 : 0.42, steers: x.at[2] < middle || at.length === 1 })), seats, single,
+    wheels: own.wheels.map(x => ({ at: [...x.at], radius: x.radius, wide: x.wide ?? WIDE, steers: x.steers ?? false })), seats: own.seats.map(x => [...x]),
     lamps: [
-      ...both(fx).map(x => ({ cylinder: [0.042, 0.008], round: 0.002, at: [x, fy, fz], turn: [0, -91.5, 0], material: { color: "#fff1d8", glow: 150000, beam: 30 } })),
-      ...both(bx).map(x => ({ box: [0.09, 0.05, 0.008], round: 0.002, at: [x, by, bz], material: { color: "#ff1a08", glow: 350 } })),
+      ...front.map(at => ({ cylinder: [0.042, 0.008], round: 0.002, at, turn: [0, -91.5, 0], lens: "top", material: { color: "#fff1d8", glow: 150000, beam: 30 } })),
+      ...rear.map(at => ({ box: [0.09, 0.05, 0.008], round: 0.002, at, material: { color: "#ff1a08", glow: 350 } })),
     ],
-    speed: own.speed ?? lib?.speed ?? (single ? 20 : 40), speeds_up: own.speeds_up ?? (single ? 3.5 : 4.5), steers: own.steers ?? 34, grip: own.grip ?? 1, stance: lib?.stance ?? (single ? "ride" : "drive"),
+    speed: own.speed ?? 40, speeds_up: own.speeds_up ?? 4.5, steers: own.steers ?? 34, grip: own.grip ?? 1, stance: own.astride ? "ride" : "drive", leans: own.leans ?? false, wheels_turn: own.wheels_turn ?? true,
   }
   known.set(def, facts)
   return facts
 }
 
-/** Things that drive are loose, and as heavy as they look. */
-export function takeVehicles(kinds: ReadonlyMap<string, KindDef>, sizeOf: (model: KindDef["model"]) => V3 | null): void {
-  for (const def of kinds.values()) {
+/** How a car says it. */
+const CAR = "drives: { wheels: [{ at: [-0.75, 0.32, -1.2], radius: 0.32, steers: true }, { at: [0.75, 0.32, -1.2], radius: 0.32, steers: true }, { at: [-0.75, 0.32, 1.3], radius: 0.32 }, { at: [0.75, 0.32, 1.3], radius: 0.32 }], seats: [[-0.36, 0.5, 0.1], [0.36, 0.5, 0.1]] }"
+/** Things that drive are loose. Completes what their kinds say about it with what their models do, and asks for what nobody says. */
+export function takeVehicles(files: Files): Refusal[] {
+  const out: Refusal[] = []
+  for (const [name, def] of files.kinds) {
     if (!def.drives) continue
     def.body = "loose"
-    const [w, h, d] = sizeOf(def.model) ?? [2, 1.4, 4]
-    def.weight ??= Math.round(Math.max(w * h * d * (w < d * 0.36 ? 55 : 110), 40))
+    const own = typeof def.model === "string" ? files.models.get(def.model)?.drives : undefined
+    const all: Partial<Drives> = { ...own, ...(def.drives === true ? {} : def.drives) }, at = `kinds/${name}`
+    const lacks = [...(all.wheels?.length ? [] : ["where its wheels are and how large: with `wheels`"]), ...(all.seats?.length ? [] : ["where one sits in it: with `seats`, the tops of them, that of the driver first"])]
+    if (lacks.length) out.push(new Refusal(`${name} drives, and neither its kind nor its model says ${lacks.join(", nor ")}`, { at, example: CAR }))
+    else if (!all.wheels!.some(w => w.steers)) out.push(new Refusal(`${name} drives, and none of its wheels says that the driver steers it: with \`steers: true\``, { at, example: CAR }))
+    // What is refused is asked for nothing else.
+    if (out.at(-1)?.more.at === at) delete def.drives
+    else def.drives = all as Drives
   }
+  return out
 }
 /** What the engine is told of how a kind drives. */
-export function drivesMade(def: KindDef, model: string, dims: V3): object | null {
-  const f = factsOf(def, model, dims)
-  return f && { wheels: f.wheels, speed: f.speed, speeds_up: f.speeds_up, steers: f.steers * RADIANS, grip: f.grip }
+export function drivesMade(def: KindDef): object | null {
+  const f = factsOf(def)
+  return f && { wheels: f.wheels, speed: f.speed, speeds_up: f.speeds_up, steers: f.steers * RADIANS, grip: f.grip, leans: f.leans }
 }
 /** The model of something that drives, with its lamps, and with wheels for a box. */
 export function withWheels(m: ModelMade, f: Facts, box: boolean): ModelMade {
-  const parts = f.wheels.map(({ at, radius, wide }) => ({ parts: [{ cylinder: [radius, wide * 0.5], round: 0.02, at: [0, -wide * 0.25, 0], material: { color: "#17181a", rough: 0.85 } }, { cylinder: [radius * 0.55, wide * 0.52], round: 0.01, at: [0, -wide * 0.26, 0], material: { color: "#9b9ea1", rough: 0.35, metal: true } }], at, turn: [0, 0, 90] }))
+  const parts = f.wheels.map(({ at, radius, wide }, wheel) => ({ wheel, parts: [{ cylinder: [radius, wide], round: 0.02, at: [0, -wide / 2, 0], material: { of: "rubber", color: "#17181a", rough: 0.85 } }, { cylinder: [radius * 0.55, wide * 1.04], round: 0.01, at: [0, -wide * 0.52, 0], material: { color: "#9b9ea1", rough: 0.35, metal: true } }], at, turn: [0, 0, 90] }))
   const [w, h, d] = m.size
   // The box ends above the middle of the wheels, so that they show.
   const low = Math.max(...f.wheels.map(x => x.at[1] + x.radius * 0.5)), body = { box: [w, h - low, d], round: 0.04, at: [0, low, 0], material: (m.parts?.[0] as { material?: object } | undefined)?.material }
-  return { ...m, ...(box ? { parts: [body, ...parts] } : {}), wheels: f.wheels.map(({ at, radius, wide }) => ({ at, radius, wide })), more: f.lamps }
+  return { ...m, ...(box ? { parts: [body, ...parts] } : {}), wheels: f.wheels_turn ? f.wheels.map(({ at, radius, wide }) => ({ at, radius, wide: wide * 2 })) : [], more: f.lamps }
 }
 
-const facts = (w: World, t: ThingState): Facts => factsOf(w.kindOf(t), t.model, w.map.sizeOf(t.model))!
+const facts = (w: World, t: ThingState): Facts => factsOf(w.kindOf(t))!
 export const isVehicle = (w: World, t: ThingState): boolean => !!w.kindOf(t).drives
 /** Those in a thing, the driver first. */
 export const ridersIn = (w: World, t: ThingState): PersonState[] => [w.s.player, ...w.s.people].filter(p => p.rides?.in === t.name).sort((a, b) => a.rides!.seat - b.rides!.seat)
@@ -155,8 +157,9 @@ export function getIn(w: World, p: PersonState, t: ThingState, wanted?: number):
   p.sneaks = false
   const player = p === w.s.player
   p.stance = seat === 0 || player ? { name: facts(w, t).stance, begun: w.s.time, about: null, to: null } : null
-  if (player) { w.s.player.heading = heading; w.s.player.pitch = -0.12; w.s.player.target = null; w.s.player.height = SEATED_EYES }
+  if (player) { w.s.player.heading = heading; w.s.player.pitch = -0.12; w.s.player.target = null; w.s.player.height = seatedEyes(w, p) }
   seatOne(w, p, t, facts(w, t))
+  if (player) view(w, t, 0, 0, true); else showRider(w, p, true)
   w.tale(`${p.name} is in ${t.name}`, `${p.name} gets into ${t.name}`)
   w.emit("door", add(t.at, [0, 0.8, 0]), {}, t.name)
   w.tell(t, "get_in", { by: w.shapeOf(p) })
@@ -188,7 +191,8 @@ export function getOut(w: World, p: PersonState, anyway = false): boolean {
   p.posture = "stands"
   p.stance = null
   p.at = at ?? add(t!.at, [0, w.map.sizeOf(t!.model)[1] + 0.05, 0])
-  if (p === w.s.player) { host.ride(null); host.stand(p.at); w.s.player.height = 1.25; w.s.player.velocity = [0, 0, 0] } else if (t) p.heading = headingTo(t.at, p.at)
+  w.placed.add(p.name)
+  if (p === w.s.player) { host.ride(null); host.stand(p.at, true); w.s.player.height = w.built(p).eyes * EYES_SITTING; w.s.player.velocity = [0, 0, 0] } else if (t) p.heading = headingTo(t.at, p.at)
   if (!t) return true
   if (r.seat === 0) host.drive(t.slot, 0, 0, 0)
   w.tale(`${p.name} is in ${t.name}`, `${p.name} gets out of ${t.name}`)
@@ -302,7 +306,7 @@ export function drive(w: World, dt: number): void {
     for (const p of ridersIn(w, t)) {
       seatOne(w, p, t, f)
       if (p === w.s.player) view(w, t, how.speed, dt)
-      else host.person(p.slot, p.at, p.heading, 0, 0, false, DOING.ride, p.rides!.seat > 0 ? FLOOR : 0, p.looks)
+      else showRider(w, p)
     }
     hitThose(w, t, how.speed)
     hum(w, t, driver, how, f)
@@ -310,8 +314,11 @@ export function drive(w: World, dt: number): void {
   }
 }
 
+/** Tells the engine where a character is who rides in something. */
+const showRider = (w: World, p: PersonState, placed = false): void => host.person(p.slot, p.at, p.heading, 0, 0, false, DOING.ride, p.rides!.seat > 0 ? FLOOR : 0, w.eyes(p)[1] - p.at[1], p.looks, placed)
+
 /** The player's view turns with what they ride in, and goes back to its front when no hand moves it. */
-function view(w: World, t: ThingState, v: number, dt: number): void {
+function view(w: World, t: ThingState, v: number, dt: number, placed = false): void {
   const p = w.s.player, r = p.rides!, now = headingOf(t.turn), deep = w.map.sizeOf(t.model)[2]
   p.heading = wrapped(p.heading + wrapped(now - r.went))
   r.went = now
@@ -323,8 +330,8 @@ function view(w: World, t: ThingState, v: number, dt: number): void {
   r.view = p.heading
   p.velocity = host.where(t.slot).speed
   p.grounded = true
-  p.height = SEATED_EYES
-  host.ride({ thing: t.slot, at: p.at, heading: now, eyes: SEATED_EYES, back: Math.max(deep + 2.6, w.hands.camera_back), up: 0.95 })
+  p.height = seatedEyes(w, p)
+  host.ride({ thing: t.slot, at: p.at, heading: now, eyes: p.height, back: Math.max(deep + 2.6, w.hands.camera_back), up: 0.95, placed })
 }
 
 /** Knocks people down who are in the way, and tells the rules of both. */
@@ -352,7 +359,7 @@ function hum(w: World, t: ThingState, driver: PersonState | null, how: { speed: 
   if (!driver && v < 0.3) { if (t.runs) quiet(w, t); return }
   t.runs = true
   const g = Math.max(GEARS.findIndex(x => x > v / f.speed * 40) - 1, 0), low = GEARS[g]!, high = GEARS[g + 1]!
-  const pitch = (1 + (g ? 0.9 : 0) + clamp((v / f.speed * 40 - low) / (Math.min(high, 45) - low), 0, 1) * (g ? 1.5 : 2.2) + Math.abs(how.gas) * 0.35) * (f.single ? 1.7 : 1)
+  const pitch = (1 + (g ? 0.9 : 0) + clamp((v / f.speed * 40 - low) / (Math.min(high, 45) - low), 0, 1) * (g ? 1.5 : 2.2) + Math.abs(how.gas) * 0.35) * (f.leans ? 1.7 : 1)
   const loop = (name: string, loud: number, high = 1): void => w.emit(name, t.at, { on: loud > 0.02, loud, pitch: high }, t.name)
   loop("motor", driver ? 0.35 + 0.65 * Math.abs(how.gas) : 0, pitch)
   loop("tires", clamp(v / 16, 0, 1.6), 0.4 + v / 14)
@@ -366,7 +373,7 @@ export function lamps(w: World, t: ThingState, driver: PersonState | null, now =
   const lit = t.lit ? lux < BRIGHT : lux < DARK
   if (lit === t.lit) return
   t.lit = lit
-  host.model(t.slot, lit ? t.model : unlit(t.model))
+  showModel(t)
 }
 /** Everyone who rides is where they sit, also before the first tick after a change of the files or a saved game. */
 export function seatAll(w: World): void {
@@ -375,7 +382,7 @@ export function seatAll(w: World): void {
     if (!t) continue
     seatOne(w, p, t, facts(w, t))
     if (p === w.s.player) view(w, t, 0, 0)
-    else host.person(p.slot, p.at, p.heading, 0, 0, false, DOING.ride, p.rides!.seat > 0 ? FLOOR : 0, p.looks)
+    else showRider(w, p)
   }
 }
 /** At the beginning nobody has the lamps on. */

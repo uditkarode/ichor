@@ -65,6 +65,7 @@ export function newEffect(name: string, look: EffectLook, more: Pick<EffectState
   const p = Object.hasOwn(EFFECTS, name) ? EFFECTS[name] : undefined
   if (!p) throw unknown("effect", name, Object.keys(EFFECTS), { example: 'self.effect("sparks")' })
   if (look.color !== undefined && !p.colored) throw new Refusal(`${name} can't have another color`, { valid: Object.keys(EFFECTS).filter(n => EFFECTS[n]!.colored), example: 'self.effect("dust", { color: "#8a7a63" })' })
+  if (look.color !== undefined && !/^#[0-9a-fA-F]{6}$/.test(look.color)) throw new Refusal(`"${look.color}" is no color, which is written as #rrggbb`, { example: `self.effect("${name}", { color: "#8a7a63" })` })
   const size = look.size ?? (p.fits && wide ? Math.max(wide * 0.8, 0.02) : p.size)
   if (!(size > 0 && size <= 20)) throw new Refusal(`the size of an effect is in meters, from 0.01 to 20, and not ${size}`, { example: `self.effect("${name}", { size: ${p.size} })` })
   const toward = look.toward && Math.hypot(...look.toward) > 0 ? unit(look.toward) : [0, 1, 0] as V3
@@ -93,7 +94,7 @@ const LAMP = "lamp of effect"
 /** How many of these a place has. */
 const LAMPS = 4
 
-/** What a place needs whose rules make effects: models, the names of those that fly, and the lamp with how many there are. */
+/** What each place of a game with `effects: true` needs: models, the names of those that fly, and the lamp with how many there are. */
 export const forEffects = (): { models: ModelMade[]; pieces: string[]; glows: { model: string; count: number } } => ({
   models: [
     ...Object.entries(PIECES).map(([name, parts]) => ({ name: PIECE + name, size: [1, 1, 1] as V3, file: null, turn: 0, parts })),
@@ -101,16 +102,18 @@ export const forEffects = (): { models: ModelMade[]; pieces: string[]; glows: { 
   ],
   pieces: Object.keys(PIECES).map(name => PIECE + name), glows: { model: LAMP, count: LAMPS },
 })
-/** Whether a file of a game makes effects. */
-export const makesEffects = (text: string): boolean => /\.effect\(|\beffect\s*:/.test(text)
-
 /** What `ichor help effects` tells. */
 export const effectsHelp = (): object => ({
   ok: true,
   about: "Sparks, dust, fire and the like by their names. self.effect(NAME) makes one at a thing or a person, world.effect(NAME, at) at a place, and both are over by themselves. In a pose, `effect: NAME` goes on for as long as the pose has it, on top of the thing and with it when it moves.",
   effects: Object.fromEntries(Object.entries(EFFECTS).map(([n, e]) => [n, `${e.about}. ${e.size} m across${e.fits ? ", or as wide as the thing in whose pose it is" : ""}, for ${e.burst + e.lasts >= 3 ? Math.round(e.burst + e.lasts) : Math.round((e.burst + e.lasts) * 10) / 10} s${e.colored ? ", and `color` changes its color" : ""}`])),
   how: "size: meters across. toward: the direction that most of it flies in, such as [0, 1, 0]. They only show: characters see through smoke, and a fire burns nobody unless a rule says so.",
-  example: `export default kind({
+  first: "effects: true in game.ts. The pieces and the lamps of effects are made when a place is loaded, so a game without that has none.",
+  example: `// game.ts
+effects: true,
+
+// kinds/oil_drum.ts
+export default kind({
   model: "oil_drum",
   state: { burns: true },
   hint: ({ self }) => self.burns ? "Put out the fire" : "Light a fire",

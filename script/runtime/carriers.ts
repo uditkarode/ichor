@@ -135,8 +135,10 @@ export function takeAlong(w: World, t: ThingState, was: { at: V3; turn: Q4 }, ri
   }
   const [wide, tall, deep] = w.map.sizeOf(t.model), reach = Math.hypot(wide, deep) / 2 + 0.3, n = w.number(t)
   for (const p of w.s.people) {
-    if (riders.includes(p) || flat(p.at, t.at) > reach || p.at[1] > t.at[1] + tall - 0.1 || p.at[1] + 1.7 < t.at[1]) continue
-    const body = (at: V3): number[] => host.overlaps({ at: [at[0], at[1] + 0.95, at[2]], half: [0.2, 0.75, 0.2], turn: p.heading })
+    // From above their ankles to just below the top of the head.
+    const { height } = w.built(p), from = height / 9, to_top = height * 17 / 18
+    if (riders.includes(p) || flat(p.at, t.at) > reach || p.at[1] > t.at[1] + tall - 0.1 || p.at[1] + to_top < t.at[1]) continue
+    const body = (at: V3): number[] => host.overlaps({ at: [at[0], at[1] + (from + to_top) / 2, at[2]], half: [0.2, (to_top - from) / 2, 0.2], turn: p.heading })
     if (!body(p.at).includes(n)) continue
     const way = sub(to(p.at), p.at), far = size(way)
     if (far < 1e-6) continue

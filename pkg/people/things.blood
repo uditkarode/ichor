@@ -125,15 +125,19 @@ pub fn Things.new(mut s: ichor.scene.Scene) -> Things {
     }
 }
 
-/// Gives a rig a phone and a cup, out of sight until `Actor.step` shows one of them.
+/// The names of the bones that they get.
+const PHONE: str = "Phone"
+const CUP: str = "Cup"
+
+/// Gives the rig of a person a phone and a cup, out of sight until `Actor.step` shows one of them.
 pub fn Things.give(t: Things, mut s: ichor.scene.Scene, rig: u64) {
-    let hand = place_of(s.rigs[rig].skeleton, "R Hand")
-    let woman = s.rigs[rig].name.contains("Female")
+    let .Some(person) = s.rigs[rig].skeleton.person else { return }
+    let (hand, woman) = (person.joint("rightHand"), person.moves == .Woman)
     // Across the fingers, with the screen away from the palm.
     let phone = ichor.scene.Pose { at: if woman { math.Vec3.new(0.092, 0.026, 0.021) } else { math.Vec3.new(0.078, 0.026, 0.035) }, turn: math.Quat.from_rotation_y(std.f32.PI * 0.25) }
     // The thumb is up, so the cup stands along z.
     let cup = ichor.scene.Pose { at: math.Vec3.new(0.104, 0.050, -0.062), turn: math.Quat.from_rotation_x(std.f32.PI * 0.5) }
-    for (name, pose, meshes) in [("Phone", phone, [m for m in t.phone]), ("Cup", cup, [m for m in t.cup])] {
+    for (name, pose, meshes) in [(PHONE, phone, [m for m in t.phone]), (CUP, cup, [m for m in t.cup])] {
         let bone = s.rigs[rig].skeleton.names.len().to_u32()
         s.rigs[rig].skeleton.names.push(name.clone())
         s.rigs[rig].skeleton.parents.push(hand.to_u32())

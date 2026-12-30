@@ -23,6 +23,30 @@ Turned bend(FRAME, Bent b, uint first_bone) {
     return r;
 }
 
+float3 on_bones(FRAME, SolidRest r, uint first_bone) {
+    float3 p = r.p, out_ = float3(0.0f);
+    float sum = 0.0f;
+    for (uint k = 0u; k < 4u; k++) {
+        float w = float((r.weights >> (k * 8u)) & 255u);
+        if (w == 0.0f) continue;
+        Placement a = F.bones[first_bone + ((r.joints >> (k * 8u)) & 255u)];
+        float3 x = a.x, y = a.y, z = a.z;
+        out_ += (x * p.x + y * p.y + z * p.z + float3(a.at)) * w;
+        sum += w;
+    }
+    return out_ / max(sum, 1.0f);
+}
+
+// The body that cloth lies on, in the world, where it is at the end of this frame and where it was at its start. Its points begin at push.a, and
+// its bones at push.c now and at push.d before.
+KERNEL_LINE(bend_solids) {
+    SolidRest r = F.solid_rest[push.a + px.x];
+    float3 now = on_bones(F, r, push.c);
+    float3 before = push.d == push.c ? now : on_bones(F, r, push.d);
+    F.solid_points[push.a + px.x].now = packed_float3(now);
+    F.solid_points[push.a + px.x].before = packed_float3(before);
+}
+
 // The first part gives both destinations. Subtract the figure's
 // shift to find its rig, and use its own bones at push.c.
 KERNEL_LINE(bend_figures) {
