@@ -1,0 +1,116 @@
+/// Finds where cloth goes through itself or through something else.
+namespace ichor.cloth
+
+/// The most cells of a grid that one box is looked up in. Cloth that has flown apart has triangles that would fill the memory otherwise.
+priv const MOST_CELLS: f32 = 1000.0
+/// How many cells from the middle of the world the grid goes, which is what `cell_key` can tell apart.
+priv const FARTHEST: f32 = 1.0e6
+
+/// Triangles by the cells of a grid that their boxes touch. `wide` are those that are too large for the cells or lie nowhere.
+pub struct Grid { cells: Map<u64, Vec<u32>>, size: f32, wide: Vec<u32> = [], count: u32 = 0 }
+
+/// Whether a box is small and near enough to go by its cells.
+priv fn fits(low: math.Vec3, high: math.Vec3, size: f32) -> bool {
+    let (a, b) = (low.scale(1.0 / size), high.scale(1.0 / size))
+    let n = b.sub(a).add(math.Vec3.splat(2.0))
+    a.x > -FARTHEST && a.y > -FARTHEST && a.z > -FARTHEST && b.x < FARTHEST && b.y < FARTHEST && b.z < FARTHEST && n.x * n.y * n.z <= MOST_CELLS
+}
+
+/// A grid with cells that are `size` meters wide.
+pub fn Grid.new(points: [math.Vec3], triangles: [[u32; 3]], size: f32) -> Grid {
+    let g = Grid { cells: Map.new(), size, count: triangles.len().to_u32() }
+    for i in 0..triangles.len() {
+        let t = triangles[i]
+        let (a, b, c) = (points[t[0].to_u64()], points[t[1].to_u64()], points[t[2].to_u64()])
+        if !fits(a.min(b).min(c), a.max(b).max(c), size) {
+            g.wide.push(i.to_u32())
+            continue
+        }
+        let (low, high) = (cell_of(a.min(b).min(c), size), cell_of(a.max(b).max(c), size))
+        for z in low.2..high.2 + 1 { for y in low.1..high.1 + 1 { for x in low.0..high.0 + 1 {
+            let here = g.cells.remove(cell_key(x, y, z)) ?? []
+            here.push(i.to_u32())
+            g.cells.insert(cell_key(x, y, z), move here)
+        } } }
+    }
+    g
+}
+
+/// The triangles that touch the cells of a box and the wide ones, each of them once. A box that is too large for the cells gets all.
+pub fn Grid.near(g: Grid, low: math.Vec3, high: math.Vec3) -> Vec<u32> {
+    if !fits(low, high, g.size) { return [i for i in 0..g.count] }
+    let out = g.wide.clone()
+    let seen: Set<u32> = Set.new()
+    let (from_, to) = (cell_of(low, g.size), cell_of(high, g.size))
+    for z in from_.2..to.2 + 1 { for y in from_.1..to.1 + 1 { for x in from_.0..to.0 + 1 {
+        let .Some(here) = g.cells.get_view(cell_key(x, y, z)) else { continue }
+        for n in here { if seen.insert(n) { out.push(n) } }
+    } } }
+    out
+}
+
+/// An end of an edge that is closer to the plane of a triangle than this many meters is in it, and does not go through.
+priv const IN_PLANE: f32 = 1.0e-5
+
+/// Whether the line from `p` to `q` goes through a triangle, from one side to the other.
+priv fn through(p: math.Vec3, q: math.Vec3, a: math.Vec3, b: math.Vec3, c: math.Vec3) -> bool {
+    let n = b.sub(a).cross(c.sub(a)).normalize_or_zero()
+    let (from_, to) = (p.sub(a).dot(n), q.sub(a).dot(n))
+    if from_ * to >= 0.0 || std.f32.min(from_.abs(), to.abs()) < IN_PLANE { return false }
+    let at = p.lerp(q, from_ / (from_ - to))
+    let sides = [b.sub(a).cross(at.sub(a)).dot(n), c.sub(b).cross(at.sub(b)).dot(n), a.sub(c).cross(at.sub(c)).dot(n)]
+    sides[0] >= 0.0 && sides[1] >= 0.0 && sides[2] >= 0.0
+}
+
+/// How many sides of the first triangles go through one of the second ones. Triangles that share a point do not count, for when both lists are about the same
+/// cloth.
+pub fn cuts(points: [math.Vec3], triangles: [[u32; 3]], others: [math.Vec3], theirs: [[u32; 3]], same: bool) -> u32 {
+    if triangles.len() == 0 || theirs.len() == 0 { return 0 }
+    let g = Grid.new(others, theirs, 0.02)
+    let seen: Set<u64> = Set.new()
+    let count: u32 = 0
+    for t in triangles {
+        for k in 0..3 {
+            let (i, j) = (t[k], t[(k + 1) % 3])
+            let edge = (std.num.min(i, j).to_u64() << 32) | std.num.max(i, j).to_u64()
+            if !seen.insert(edge) { continue }
+            let (p, q) = (points[i.to_u64()], points[j.to_u64()])
+            for n in g.near(p.min(q), p.max(q)) {
+                let u = theirs[n.to_u64()]
+                if same && (u[0] == i || u[1] == i || u[2] == i || u[0] == j || u[1] == j || u[2] == j) { continue }
+                if through(p, q, others[u[0].to_u64()], others[u[1].to_u64()], others[u[2].to_u64()]) { count += 1 }
+            }
+        }
+    }
+    count
+}
+
+test "cloth that goes through itself is found" {
+    let s = grid(0.2, 0.2, 0.02, 0)
+    let t = [x.points for x in s.triangles]
+    assert cuts(s.points, t, s.points, t, true) == 0
+    // A second one that stands upright in the first.
+    let other = grid(0.1, 0.1, 0.02, 0)
+    other.moved(math.Transform.from_rotation_translation(math.Quat.from_rotation_x(1.5), math.Vec3.new(0.003, 0.001, 0.004)))
+    let u = [x.points for x in other.triangles]
+    assert cuts(s.points, t, other.points, u, false) + cuts(other.points, u, s.points, t, false) > 10
+    other.moved(math.Transform.from_translation(math.Vec3.new(0.0, 0.1, 0.0)))
+    assert cuts(s.points, t, other.points, u, false) + cuts(other.points, u, s.points, t, false) == 0
+}
+
+test "cloth that has flown apart is counted without filling the memory" {
+    let s = grid(0.2, 0.2, 0.02, 0)
+    let t = [x.points for x in s.triangles]
+    let far = s.points.clone()
+    far[0] = math.Vec3.new(4.0e4, 3.0e4, -5.0e4)
+    far[7] = math.Vec3.new(1.0e20, -1.0e20, 1.0e20)
+    far[30] = math.Vec3.splat(std.f32.INFINITY)
+    far[60] = math.Vec3.splat(std.f32.NAN)
+    let g = Grid.new(far, t, 0.02)
+    assert g.wide.len() > 5 && g.wide.len() < 40 && g.cells.len() < 2000
+    assert g.near(math.Vec3.splat(-1.0e9), math.Vec3.splat(1.0e9)).len() == t.len()
+    let _ = cuts(far, t, far, t, true)
+    // A wide triangle is still found by a small one that it goes through.
+    let wall = [math.Vec3.new(0.03, -900.0, -900.0), math.Vec3.new(0.03, 900.0, -900.0), math.Vec3.new(0.03, 0.0, 900.0)]
+    assert cuts(s.points, t, wall, [[0, 1, 2]], false) > 5
+}

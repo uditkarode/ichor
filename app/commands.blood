@@ -212,7 +212,7 @@ pub fn commands() -> Vec<Command> { [
     cmd("cost", "lets the world run on and tells the milliseconds of a frame: what the processor does, the steps of the graphics card that take most, and the rules of a game that take most. A frame has 16 of each at 60 frames a second", "cost seconds=2 press=w", [
         num("seconds", "how long, 2 by default"), text("press", "keys to hold down meanwhile, with commas between them")
     ])
-    cmd("cloths", "lets the world run on and tells of each cloth of a game how many points it has, whether it rests and how many sides of its triangles go through it, which is 0 for cloth that lies well, with the milliseconds of a frame and of its steps on the graphics card meanwhile", "cloths seconds=1", [num("seconds", "how long, 1 by default")])
+    cmd("cloths", "lets the world run on and tells of each cloth of a game how many points it has, whether it rests, how far it is drawn out where that is most, which is about 1 for cloth that is whole, and how many sides of its triangles go through it, which is 0 for cloth that lies well, with the milliseconds of a frame and of its steps on the graphics card meanwhile", "cloths seconds=1", [num("seconds", "how long, 1 by default")])
     cmd("stats", "all steps of a frame with their milliseconds, the memory of the graphics card and how much is in the world, for finding out what is slow", "stats rays=1 things=1 out=out/stats.json", [
         num("rays", "1 also tells how many rays each step sends, which takes some seconds more the first time"), num("things", "1 also tells which things rays are quicker without: the same rays around the camera are sent again without each of them"), text("out", "a JSON file to write it to")
     ])

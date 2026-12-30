@@ -3,8 +3,9 @@
 namespace ichor.game
 
 /// What the model of a cloth says: its name, meters across it and along its warp, whether it begins upright, what it is made of, and the lines on
-/// it that each fastening closes, by the ends of the first one and of the second one.
-pub struct Weave { pub name: str, pub size: math.Vec2, pub upright: bool, pub fabric: str, pub color: math.Vec3, pub fastens: Vec<Vec<math.Vec2>> = [], pub fabrics: Vec<str> = [] }
+/// it that each fastening closes, by the ends of the first one and of the second one. For `settled` seconds it falls before the place shows, and `hem` meters
+/// of its edge are folded under.
+pub struct Weave { pub name: str, pub size: math.Vec2, pub upright: bool, pub fabric: str, pub color: math.Vec3, pub fastens: Vec<Vec<math.Vec2>> = [], pub fabrics: Vec<str> = [], pub settled: f32 = 0.0, pub hem: f32 = 0.0 }
 
 /// Meters between the points of a cloth that the graphics card moves, which small folds need, and the most points of one. A larger cloth has them
 /// farther apart.
@@ -17,6 +18,10 @@ priv const TEETH: f32 = 0.02
 priv const MOST_PAIRS: f32 = 200.0
 /// Meters around the middle of a grip within which it holds a cloth, as between two fingers.
 priv const PINCHED: f32 = 0.012
+/// What tells of cloth that has flown apart.
+priv const TORN: f32 = 1.0e6
+/// Meters above a cloth from where one sees whether it is in a room.
+priv const OVER: f32 = 0.2
 
 /// A piece of cloth in the place. Its points go from 0 to 1 across it and up along its warp.
 pub struct Cloth {
@@ -72,6 +77,8 @@ fn weaves_in(text: str) -> Vec<Weave> {
         out.push(Weave {
             name: word_in(m, "name") ?? "", size: math.Vec2.new(size[0], size[1]), upright: if c.get_view("upright") is .Some(x) { x.as_bool() ?? false } else { false }
             fabric: word_in(c, "fabric") ?? "", color: ichor.scene.read_color(word_in(c, "color") ?? "") ?? math.Vec3.splat(0.5), fastens, fabrics
+            settled: if c.get_view("settled") is .Some(x) { (x.as_f64() ?? 0.0).to_f32() } else { 0.0 }
+            hem: if c.get_view("hem") is .Some(x) { (x.as_f64() ?? 0.0).to_f32() } else { 0.0 }
         })
     }
     out
@@ -86,7 +93,8 @@ fn weave_of(all: [Weave], model: str) -> Option<Weave> {
 fn Stage.weave(mut st: Stage, mut s: ichor.scene.Scene, thing: u64, t: Placement, w: Weave) {
     let number = ichor.scene.fabric_number(w.fabric)
     let material = s.add_material_like(t.kind, ichor.scene.cloth_material(number, w.color), "fabric")
-    let sheet = ichor.cloth.grid(w.size.x, w.size.y, std.f32.max(APART, std.f32.sqrt(w.size.x * w.size.y / MOST_POINTS)), s.cloth_fabric(number))
+    let apart = std.f32.max(APART, std.f32.sqrt(w.size.x * w.size.y / MOST_POINTS))
+    let sheet = ichor.cloth.grid(w.size.x, w.size.y, apart, s.cloth_fabric(number))
     for f in w.fabrics {
         let _ = s.cloth_fabric(ichor.scene.fabric_number(f))
         if !s.fabrics_ready.contains(f) { s.fabrics_ready.push(f.clone()) }
@@ -109,7 +117,7 @@ fn Stage.weave(mut st: Stage, mut s: ichor.scene.Scene, thing: u64, t: Placement
     }
     sheet.name = t.name.clone()
     sheet.points = c.begins()
-    c.sheet = s.add_sheet(move sheet, SPLIT, material)
+    c.sheet = s.add_sheet(move sheet, SPLIT, material, if w.hem > 0.0 { std.f32.max(w.hem, apart / SPLIT.to_f32()) } else { 0.0 })
     st.cloths.push(move c)
 }
 
@@ -197,6 +205,26 @@ pub fn Cloth.middle(c: Cloth) -> math.Vec3 {
     let sum = math.Vec3.ZERO
     for p in c.now { sum = sum.add(p) }
     sum.scale(1.0 / c.now.len().to_f32())
+}
+
+/// How long the side of a triangle is that has been drawn out most, as a share of its length on the cloth: about 1 for cloth that is whole, and at most `TORN`.
+pub fn Cloth.drawn_out(c: Cloth) -> f32 {
+    let most: f32 = 0.0
+    if c.now.len() == 0 { return 1.0 }
+    for i in 0..c.triangles.len() {
+        let (a, b) = (c.triangles[i].to_u64(), c.triangles[if i % 3 == 2 { i - 2 } else { i + 1 }].to_u64())
+        let share = c.now[a].distance(c.now[b]) / c.spots[a].sub(c.spots[b]).mul(c.weave.size).length()
+        // A place that is no number is farther than any other.
+        if !(share <= most) { most = if share < TORN { share } else { TORN } }
+    }
+    most
+}
+
+/// The share of the wind outside that gets to it: none of it in a room. Its middle can be in what it lies on, so this looks around from above it.
+pub fn Cloth.windy(c: Cloth, m: ichor.motion.Motion) -> f32 {
+    let at = c.middle()
+    for p in c.now { at.y = std.f32.max(at.y, p.y) }
+    1.0 - room_around(m, at.add(math.Vec3.new(0.0, OVER, 0.0)))
 }
 
 /// Lays it down flat where it was put.

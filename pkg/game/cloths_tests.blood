@@ -116,3 +116,26 @@ test "a cloth is met where the picture has it" {
     c.weave.upright = true
     assert c.begins_at(math.Vec2.new(0.0, 1.0)).distance(math.Vec3.new(1.0, 2.0, 0.0)) < 1.0e-6
 }
+
+test "the wind gets to cloth in the open, and not to cloth in a room" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let hall = PARLOR.replace("import { place, put }", "import { place, put, room }").replace("  things:", "  areas: { hall: room(\"9x9 m\") },\n  things:")
+        for (yard, share) in [(PARLOR.clone(), 1.0f32), (hall, 0.0)] {
+            let folders = write_game([("game.ts", GAME), ("kinds/shawl.ts", SHAWL), ("kinds/curtain.ts", CURTAIN), ("places/yard.ts", yard.clone())])?
+            let l = live(folders)?
+            let _ = l.ask("engine_begin", "{\"seed\":1}")?
+            for c in l.set.stage.cloths { assert c.windy(l.set.motion) == share }
+            l.game.close()
+            std.sys.Fs.remove_tree(folders.game)?
+        }
+    }
+}
+
+test "cloth that has flown apart tells of it" {
+    let c = Cloth { thing: 0, weave: Weave { name: "rag", size: math.Vec2.new(2.0, 1.0), upright: false, fabric: "silk", color: math.Vec3.ONE }, sheet: 0, material: 0, fabric: "silk", color: math.Vec3.ONE, closed: [], at: math.Vec3.ZERO, turn: math.Quat.IDENTITY, home: (math.Vec3.ZERO, math.Quat.IDENTITY), spots: [math.Vec2.new(0.0, 0.0), math.Vec2.new(1.0, 0.0), math.Vec2.new(0.0, 1.0)], triangles: [0, 1, 2] }
+    assert c.drawn_out() == 1.0
+    c.now = [math.Vec3.new(0.0, 0.0, 0.0), math.Vec3.new(2.0, 0.0, 0.0), math.Vec3.new(0.0, 0.0, 3.0)]
+    assert (c.drawn_out() - 3.0).abs() < 1.0e-5
+    c.now[1] = math.Vec3.splat(std.f32.NAN)
+    assert c.drawn_out() == 1.0e6
+}

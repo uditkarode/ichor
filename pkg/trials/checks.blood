@@ -189,7 +189,7 @@ priv fn Checks.ball(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.St
         let sides = corners(t.room.cloth.sheets[0])
         c.within("$name: millimeters from its skin of the nearest point at any time", least * 1000.0, 0.3, 1.2)?
         c.within("$name: points that lie on it", touching.to_f32(), 300.0, 6561.0)?
-        c.within("$name: places where the cloth goes through itself", cuts(b, sides, b, sides, true).to_f32(), 0.0, 0.0)?
+        c.within("$name: places where the cloth goes through itself", ichor.cloth.cuts(b, sides, b, sides, true).to_f32(), 0.0, 0.0)?
         c.within("$name: meters a second after 4 s", fastest(a, b, t.room.pace), 0.0, 0.05)?
         t.room.close()
     }
@@ -204,7 +204,7 @@ priv fn Checks.folds(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.S
     t.frame()?
     let b = t.room.points(0)
     let (low, high) = box_of(b)
-    c.within("folds: places where the cloth goes through itself", cuts(b, sides, b, sides, true).to_f32(), 0.0, 0.0)?
+    c.within("folds: places where the cloth goes through itself", ichor.cloth.cuts(b, sides, b, sides, true).to_f32(), 0.0, 0.0)?
     c.within("folds: millimeters above the ground of the lowest point", low.y * 1000.0, 0.8, 1.2)?
     c.within("folds: centimeters of the pile", high.y * 100.0, 0.5, 15.0)?
     c.within("folds: meters a second after 4 s", fastest(a, b, t.room.pace), 0.0, 0.05)?
@@ -218,7 +218,7 @@ fn Room.crossings(r: Room) -> u32 needs { ichor.gpu.Gpu } {
     let count: u32 = 0
     let points = [r.points(i.to_u32()) for i in 0..r.cloth.sheets.len()]
     let sides = [corners(s) for s in r.cloth.sheets]
-    for i in 0..points.len() { for k in 0..points.len() { count += cuts(points[i], sides[i], points[k], sides[k], i == k) } }
+    for i in 0..points.len() { for k in 0..points.len() { count += ichor.cloth.cuts(points[i], sides[i], points[k], sides[k], i == k) } }
     count
 }
 
@@ -227,19 +227,15 @@ priv fn nearest_layer(s: ichor.cloth.Sheet, points: [math.Vec3]) -> f32 {
     let sides = corners(s)
     let near_: Vec<Set<u32>> = [Set.new() for _ in 0..points.len()]
     for t in sides { for a in t { for b in t { near_[a.to_u64()].insert(b) } } }
-    let g = Grid.new(points, sides, 0.01)
+    let g = ichor.cloth.Grid.new(points, sides, 0.01)
     let least: f32 = 0.01
     for i in 0..points.len() {
         let p = points[i]
-        let c = (cell(p.x, g.size), cell(p.y, g.size), cell(p.z, g.size))
-        for z in c.2 - 1..c.2 + 2 { for y in c.1 - 1..c.1 + 2 { for x in c.0 - 1..c.0 + 2 {
-            let .Some(here) = g.cells.get_view(key(x, y, z)) else { continue }
-            for n in here {
-                let t = sides[n.to_u64()]
-                if near_[i].contains(t[0]) || near_[i].contains(t[1]) || near_[i].contains(t[2]) { continue }
-                least = std.f32.min(least, p.distance(nearest_on(p, points[t[0].to_u64()], points[t[1].to_u64()], points[t[2].to_u64()])))
-            }
-        } } }
+        for n in g.near(p.sub(math.Vec3.splat(least)), p.add(math.Vec3.splat(least))) {
+            let t = sides[n.to_u64()]
+            if near_[i].contains(t[0]) || near_[i].contains(t[1]) || near_[i].contains(t[2]) { continue }
+            least = std.f32.min(least, p.distance(nearest_on(p, points[t[0].to_u64()], points[t[1].to_u64()], points[t[2].to_u64()])))
+        }
     }
     least
 }
@@ -274,7 +270,7 @@ priv fn Checks.crosses(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys
 /// Cloth that goes through itself from the start gets out of that by itself.
 priv fn Checks.tangled(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let t = c.open("tangled", ["wide=0.3", "long=0.6"])?
-    c.within("tangled: places where it goes through itself at first", cuts(t.room.cloth.sheets[0].points, corners(t.room.cloth.sheets[0]), t.room.cloth.sheets[0].points, corners(t.room.cloth.sheets[0]), true).to_f32(), 20.0, 1000.0)?
+    c.within("tangled: places where it goes through itself at first", ichor.cloth.cuts(t.room.cloth.sheets[0].points, corners(t.room.cloth.sheets[0]), t.room.cloth.sheets[0].points, corners(t.room.cloth.sheets[0]), true).to_f32(), 20.0, 1000.0)?
     t.run(2.0)?
     c.within("tangled: the same after 2 s", t.room.crossings().to_f32(), 0.0, 0.0)?
     t.room.close()
@@ -323,7 +319,7 @@ priv fn Checks.sleeve(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.
                 let now = t.room.points(0)
                 let place = t.room.sheets.solid_place(0)
                 let there = [place.transform_point3(p) for p in arm.points]
-                most = std.num.max(most, cuts(now, sides, there, arm.triangles, false) + cuts(there, arm.triangles, now, sides, false))
+                most = std.num.max(most, ichor.cloth.cuts(now, sides, there, arm.triangles, false) + ichor.cloth.cuts(there, arm.triangles, now, sides, false))
                 deep = std.num.max(deep, inside(now, there, arm.triangles))
                 worst = std.f32.max(worst, stretch(t.room.cloth.sheets[0], now).0)
             }
@@ -352,7 +348,7 @@ priv fn Checks.layers(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.
     for _ in 0..180 {
         t.frame()?
         let (p, q) = (t.room.points(0), t.room.points(1))
-        most = std.num.max(most, cuts(p, a, q, b, false) + cuts(q, b, p, a, false))
+        most = std.num.max(most, ichor.cloth.cuts(p, a, q, b, false) + ichor.cloth.cuts(q, b, p, a, false))
     }
     c.within("layers: places where one goes through the other at any time", most.to_f32(), 0.0, 0.0)?
     t.room.close()

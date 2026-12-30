@@ -21,11 +21,11 @@ declare module "ichor" {
   export interface Models {}
   /** Materials of the game, from assets/. */
   export interface Materials {}
-  /** Figures that a character can have: those of the library, and those that `ichor add character from=FILE game=FOLDER` made out of a model for this game. */
+  /** Figures that a character can have: those of the library, and those that `ichor add character FILE game=FOLDER name=NAME` made out of a model for this game. */
   /** Clips of the animals that the game can use, which the engine fills in. */
   export interface AnimalClips {}
   export interface Figures {}
-  /** Movements that `ichor add clip from=FILE game=FOLDER` made for this game, for `act` and `stance`. */
+  /** Movements that `ichor add clip FILE game=FOLDER name=NAME` made for this game, for `act` and `stance`. */
   export interface Clips {}
   export interface Places {}
   export interface Bases {}
@@ -322,6 +322,10 @@ declare module "ichor" {
     readonly hangs?: ClothPart | readonly ClothPart[]
     /** Pairs of parts that its pose closes with `fastened`: a zip between two edges, or a button from one point to another. */
     readonly fastens?: Readonly<Record<string, readonly [ClothPart, ClothPart]>>
+    /** Meters of its edge that are folded under and sewn, 0 to 0.1. 0.01 by default, and 0 leaves it as it was cut. Less light goes through the two layers. */
+    readonly hem?: number
+    /** Seconds for which it has already been falling when the place shows first, 0 to 10, so that it lies there from the start. What holds it then does so from the start too. People are not in its way yet. */
+    readonly settled?: number
   }
   /** A point of a cloth, from [0, 0] at its lower left corner to [1, 1] at the upper right one as one faces it, or a corner or a whole edge by its name. */
   export type ClothPart = readonly [across: number, up: number] | "top" | "bottom" | "left" | "right" | "top_left" | "top_right" | "bottom_left" | "bottom_right"
@@ -572,8 +576,8 @@ declare module "ichor" {
   export function character<const S extends Record<string, Data> = {}>(def: CharacterDef<S, State<NoInfer<S>>>): CharacterKind<State<S>>
   export interface CharacterKind<S> { readonly character: S }
   export interface CharacterDef<S, T> {
-    /** Of the library, or made for this game out of a model from anywhere: ichor add character from=thief.glb game=games/heist moves=man
-     * Its clothes get the threads of a fabric with ichor do material thief_body_0 fabric=wool, which materials.json keeps. Skin stays as it is.
+    /** Of the library, or made for this game out of a model from anywhere: ichor add character thief.glb game=games/heist name=thief. ichor help bodies
+     * Its model says of which fabric its clothes are. ichor do material thief_cloth_0 fabric=wool gives them another one, which materials.json keeps.
      * With the figure of an animal, such as "dog", the character walks on four legs, carries things in its mouth and does an AnimalAct. ichor help animals */
     figure: FigureName
     label?: string | ((e: Event) => string)
@@ -1562,9 +1566,10 @@ declare module "ichor" {
     /**
      * `leaves` have the holes of their picture, and light goes through them. `trunk` and `twigs` are what holds them. An `awning` is cloth on a frame.
      * Light goes through `glass`. A `pane` is the glass of a window or a door between a room and the open, and a `door` the leaf of such a door: in the room one
-     * hears more of what is outside through them than through walls. A `wall`, all floors outside and what has `paint` on wood get traces of weather and use.
-     * Of those floors, cars drive on a `road`, people prefer a `sidewalk`, a `curb` is its edge, and `ground` is any other. A `decal` is paint, dirt or a crack
-     * on another surface, and throws no shadow. `plain` is none of these.
+     * hears more of what is outside through them than through walls. A `wall` and all floors outside get traces of weather and use, and what has
+     * `paint` on wood is 0.45 times as rough as its file says. A file whose pictures show all that already says `"finished": true` in the
+     * `extras` of the material, and it stays as it is. Of those floors, cars drive on a `road`, people prefer a `sidewalk`, a `curb` is its
+     * edge, and `ground` is any other. A `decal` is paint, dirt or a crack on another surface, and throws no shadow. `plain` is none of these.
      *
      * The wind moves what says so in the file itself, in the `extras` of a node, which are custom properties in Blender:
      * `"wind": { "moves": "leans", "root": [0, 0, 0], "reach": 4 }` is a tree of 4 meters that stands on the point `root` of its node.
@@ -1762,7 +1767,8 @@ declare module "ichor" {
     /** Other names of it, with commas between them, that `ichor make` finds it by. */
     words?: string
   }
-  export type EngineMaterial = "oak" | "walnut" | "pine" | "steel" | "brass" | "iron" | "paper" | "leather" | "plaster" | "brick" | "concrete" | "tiles" | "glass" | "rubber" | "cloth" | "plastic" | "paint"
+  /** `opal` is the white glass around a lamp: with `glow` it is a little darker toward its rim, as frosted globes are. */
+  export type EngineMaterial = "oak" | "walnut" | "pine" | "steel" | "brass" | "iron" | "paper" | "leather" | "plaster" | "brick" | "concrete" | "tiles" | "glass" | "rubber" | "cloth" | "plastic" | "paint" | "opal"
   /**
    * What cloth is made of. It says how it takes the light and which threads or stitches one sees up close: "cotton" is that of shirts and tablecloths, "twill" that
    * of chinos, "jersey" that of T-shirts, "rib" that of collars and cuffs, "knit" that of sweaters, "fleece" that of hoodies, "wool" that of coats, and "nylon"

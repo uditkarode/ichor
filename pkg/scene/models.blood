@@ -221,7 +221,7 @@ pub fn Scene.add_model_file(mut s: Scene, name: str, m: FileModel) -> Model need
 fn Scene.add_opened_model(mut s: Scene, name: str, m: FileModel, o: Opened) -> Model fails { BadFile } {
     let (path, size) = (m.file.clone(), m.size)
     let (first, objects, rigs, people, view_) = (s.instances.len(), s.objects.len(), s.rigs.len(), s.people.len(), s.view)
-    if o.g.animations.len() > 0 && !o.g.meshes.any(|m| m.primitives.len() > 0) { fail BadFile { path: path.clone(), why: "it has a movement and no meshes. Movements for people are added with: ichor add clip from=FILE game=FOLDER" } }
+    if o.g.animations.len() > 0 && !o.g.meshes.any(|m| m.primitives.len() > 0) { fail BadFile { path: path.clone(), why: "it has a movement and no meshes. Movements for people are added with: ichor add clip FILE game=FOLDER name=NAME" } }
     let outside = s.outside.clone()
     s.add_opened(o)
     s.view = view_
@@ -422,9 +422,14 @@ test "a game says what the materials of a model from a file are made of" { provi
     assert [s.materials[i].fabric for i in 0..s.materials.len() if s.material_names[i] == "Coat"] == [fabric_number("wool")]
     let told = try { let _ = s.add_model_file("b", FileModel { file: "a.gltf", said: [Said { name: "Cloak", fabric: "wool" }] })?; "" } catch { BadFile { why, .. } => why, _ => ? }
     assert told == "it has no material \"Cloak\". It has \"Coat\""
+    s.add_model_file("e", FileModel { file: "a.gltf", said: [Said { name: "Coat", fabric: "none" }] })?
     let wrong = try { let _ = s.add_model_file("c", FileModel { file: "a.gltf", said: [Said { name: "Coat", fabric: "tin" }] })?; "" } catch { BadFile { why, .. } => why, _ => ? }
     assert wrong.starts_with("there is no fabric tin. The fabrics are cotton, ")
     std.sys.Fs.write("b.gltf", std.bytes.of_str(triangle.replace("\"name\":\"Coat\"", "\"name\":\"Coat\",\"extras\":{\"fabric\":\"tin\"}")))?
     let odd = try { s.add_gltf("b.gltf")?; "" } catch { BadFile { why, .. } => why, _ => ? }
     assert odd == wrong
+    std.sys.Fs.write("d.gltf", std.bytes.of_str(triangle.replace("\"name\":\"Coat\"", "\"name\":\"Coat\",\"extras\":{\"fabric\":\"none\"}")))?
+    let plain = Scene.new()
+    plain.add_gltf("d.gltf")?
+    assert [plain.materials[i].fabric for i in 0..plain.materials.len() if plain.material_names[i] == "Coat"] == [0]
 } }
