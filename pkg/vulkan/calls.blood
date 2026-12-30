@@ -30,7 +30,7 @@ priv fn load_calls(get: u64, dev: u64, has: Abilities) -> Calls needs { Call } f
         bind_buffer: proc(get, dev, c"vkBindBufferMemory")?
         bind_image: proc(get, dev, c"vkBindImageMemory")?
         buffer_needs: proc(get, dev, c"vkGetBufferMemoryRequirements")?
-        image_needs: proc(get, dev, c"vkGetImageMemoryRequirements")?
+        image_needs: proc(get, dev, c"vkGetImageMemoryRequirements2")?
         new_buffer: proc(get, dev, c"vkCreateBuffer")?
         delete_buffer: proc(get, dev, c"vkDestroyBuffer")?
         buffer_address: proc(get, dev, c"vkGetBufferDeviceAddress")?

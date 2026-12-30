@@ -152,18 +152,16 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let info = d.put(ImageInfo { format, width: desc.width, height: desc.height, mips: desc.mips, depth: desc.depth, dimensions: if desc.depth > 1 { 2 } else { 1 }, usage: if desc.storage { IMAGE_READ | IMAGE_WRITE } else { IMAGE_READ } })
         check(Call.c4(s.calls.new_image, s.device, info, 0, out), what)?
         let image: u64 = load(out)
-        let requirements = d.room(24, 8)
-        let _ = Call.c3(s.calls.image_needs, s.device, image, requirements)
-        let .Some((memory, _)) = s.allocate(mut d, requirements, [IN_CARD, 0]) else {
+        let .Some((memory, offset)) = s.image_memory(mut d, image) else {
             let _ = Call.c3(s.calls.delete_image, s.device, image, 0)
             fail failed(what, -2)
         }
         let range = Range { mips: desc.mips }
-        let result = Call.c4(s.calls.bind_image, s.device, image, memory, 0)
+        let result = Call.c4(s.calls.bind_image, s.device, image, memory.handle, offset)
         if result == 0 { result = Call.c4(s.calls.new_view, s.device, d.put(ViewInfo { image, format, range, dimensions: if desc.depth > 1 { 2 } else { 1 } }), 0, out) }
         if result < 0 {
             let _ = Call.c3(s.calls.delete_image, s.device, image, 0)
-            let _ = Call.c3(s.calls.free, s.device, memory, 0)
+            s.free_image_memory(memory)
             fail failed(what, result)
         }
         let view_: u64 = load(out)
