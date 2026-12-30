@@ -43,7 +43,7 @@ import { aim, around, blast, fly, FAR, hitFor, isOnTarget, launch, reload, reloa
 import type { AimState, Flight, Shot, Stuck } from "./shots.js"
 import { bring, expire, itemsOf, removePerson, removeThing, spawn } from "./spawn.js"
 import type { Spares, SpawnDef } from "./spawn.js"
-import { builtAs, EYES_LOW, EYES_LYING, EYES_SITTING } from "./figures.js"
+import { ANYBODY, builtAs, EYES_LOW, EYES_LYING, EYES_SITTING } from "./figures.js"
 import { gestureNames, isGesture, isStance, mostOf, secondsOf, showStance, STANCES, stanceNames } from "./stances.js"
 import type { StanceState } from "./stances.js"
 import { dress } from "./clothes.js"
@@ -540,7 +540,7 @@ export class World {
   /** Where the sound of a thing or a character comes from. What someone has is where they are. */
   private mouth(x: ThingState | PersonState): V3 {
     const holder = "home" in x && x.holder ? this.person(x.holder) : null
-    return holder ? add(holder.at, [0, 1.1, 0]) : add(x.at, [0, 0.5, 0])
+    return holder ? this.pointOn(holder, 1.1) : add(x.at, [0, 0.5, 0])
   }
   private placeOf(l: Loop): V3 {
     const x = l.who === null ? null : this.thing(l.who) ?? this.person(l.who)
@@ -621,7 +621,7 @@ export class World {
       },
       send: (o, event: string) => w.send(me(o), event),
       sound: (o, name: string, how?: Loud) => w.emit(name, w.mouth(me(o)), how, me(o).name),
-      effect: (o, name: string, how?: EffectLook) => { const x = me(o); w.effect(name, "home" in x ? middleOf(w, x) : add(x.at, [0, 1.1, 0]), how) },
+      effect: (o, name: string, how?: EffectLook) => { const x = me(o); w.effect(name, "home" in x ? middleOf(w, x) : w.pointOn(x, 1.1), how) },
     }))
   }
   private makeThings(): object {
@@ -758,7 +758,7 @@ export class World {
         const t = w.thing(held(o, what))!
         if (w.kindOf(t).body !== "loose") throw new Refusal(`${t.name} can't be thrown: its kind ${t.kind} is not loose`, { at: `kinds/${t.kind}`, example: 'body: "loose", carry: true' })
         const x = at && typeof at === "object" && STATE in at ? at[STATE] : typeof at === "string" ? w.thing(at) ?? w.person(at) : null
-        begin(o, { name: "throw", what: t.name, to: x ? ("home" in x ? middleOf(w, x) : add(x.at, [0, 1.2, 0])) : [...w.point(at)] as V3 })
+        begin(o, { name: "throw", what: t.name, to: x ? ("home" in x ? middleOf(w, x) : w.pointOn(x, 1.2)) : [...w.point(at)] as V3 })
       },
       knock: (o, on) => { if (bodyOf(w, me(o))) throw noHands(me(o), "knock"); begin(o, { name: "knock", who: w.thingOf(on).name }) },
       act: (o, gesture: string, how?: { at?: any; seconds?: number }) => {
@@ -802,7 +802,7 @@ export class World {
         target: () => (w.s.player.target ? w.faceOf(w.s.player.target) : null),
       }, {
         goTo: (_, where, how?: Pace) => { needsBody(w, "walk"); if (!sendPlayer(w, w.target(w.s.player, where), { near: 0.2, run: how?.run ?? false })) throw new Refusal("the player has no way there", { example: 'player.goTo("bar.middle")' }) },
-        say: (_, text: string, how?: { seconds?: number }) => { const p = w.s.player; w.tale(`the player says "${text}"`); p.saying = { text, until: w.s.time + (how?.seconds ?? 1.5 + text.length * 0.055) }; w.emit("voice", add(p.at, [0, 1.6, 0]), {}, p.name) },
+        say: (_, text: string, how?: { seconds?: number }) => { const p = w.s.player; w.tale(`the player says "${text}"`); p.saying = { text, until: w.s.time + (how?.seconds ?? 1.5 + text.length * 0.055) }; w.emit("voice", w.eyes(p), {}, p.name) },
         isDown: (_, key: string) => {
           const all = Object.keys(w.files.game.keys ?? {})
           if (!all.includes(key)) throw unknown("key of the game", key, all, { at: "game.ts", example: `keys: { ${key}: "click" }` })
@@ -1160,6 +1160,12 @@ export class World {
   private tall(p: PersonState): number { const body = bodyOf(this, p); return body ? eyesOf(p, body) : p.rides && (p.rides.seat === 0 || p === this.s.player) ? SEATED_EYES : p === this.s.player ? this.s.player.height : this.built(p).eyes * (p.posture === "lies" ? EYES_LYING : p.posture === "sits" ? EYES_SITTING : p.sneaks ? EYES_LOW : 1) }
   /** How high someone and their eyes are when they stand. */
   built(p: PersonState): { height: number; eyes: number } { return builtAs(this.files, p === this.s.player ? this.figure : this.characterOf(p).figure) }
+  /** How large someone is beside `ANYBODY`. */
+  sizeOf(p: PersonState): number { return this.built(p).height / ANYBODY.height }
+  /** A point on someone that is `high` meters above the feet of `ANYBODY` who stands: lower on who is smaller, sits or lies. */
+  pointOn(p: PersonState, high: number): V3 { return add(p.at, [0, this.tall(p) * high / ANYBODY.eyes, 0]) }
+  /** How far the top of someone's head is above their place now. */
+  topOf(p: PersonState): number { const { height, eyes } = this.built(p); return this.tall(p) + height - eyes }
   /** How well someone makes something out, from 0 for not at all to 1. */
   sees(who: PersonState, what: ThingState | PersonState): number {
     const def = who === this.s.player ? null : this.characterOf(who)
@@ -1303,7 +1309,7 @@ export class World {
       const there = met && turned([-t.turn[0], -t.turn[1], -t.turn[2], t.turn[3]], met)
       consider(t, there ? add(t.at, turned(t.turn, [clamp(there[0], -size[0] / 2, size[0] / 2), clamp(there[1], 0, size[1]), clamp(there[2], -size[2] / 2, size[2] / 2)])) : add(t.at, turned(t.turn, [0, size[1] / 2, 0])), Math.min(Math.hypot(...size) / 2, 0.8), near_side)
     }
-    for (const q of this.s.people) if (this.rule(q, "use") && flat(q.at, from) < reach + 0.4) consider(q, add(q.at, [0, 1.2, 0]), 0.4)
+    for (const q of this.s.people) if (this.rule(q, "use") && flat(q.at, from) < reach + 0.4) consider(q, this.pointOn(q, 1.2), 0.4)
     return best
   }
   private prompt(): string | null {
@@ -1380,7 +1386,7 @@ export class World {
     const p = this.s.player
     const t = this.thing(name)
     const takes = t !== null && !!this.kindOf(t).carry
-    startAct(this, p, takes ? "take" : "reach", { to: !t ? add(this.person(name)!.at, [0, 1.15, 0]) : takes ? middleOf(this, t) : handle(this, p, t, 1.15), thing: takes ? name : null })
+    startAct(this, p, takes ? "take" : "reach", { to: !t ? this.pointOn(this.person(name)!, 1.15) : takes ? middleOf(this, t) : handle(this, p, t, 1.15), thing: takes ? name : null })
     this.use(p, name)
   }
   /** Shakes the gamepad that the player has in their hands, unless they do not want that. */

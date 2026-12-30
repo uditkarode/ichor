@@ -122,3 +122,41 @@ test "a camera from above is back at once with a player who fell out of the worl
         assert !l.set.stage.film.jumps && !l.set.stage.pawn.lost
     }
 }
+
+priv const KID: str = "import { character } from \"ichor\"\nexport default character({ figure: \"Kid\", sight: false, on: { use() {} } })\n"
+
+test "hands go to someone, and things to and from them, as high as they are" {
+    provide { std.sys.Host, ichor.script.Js } {
+        // Kid is 1 m tall and Ann is 1.5 m tall, so what is 1.15 m high on others is 0.63 m high on the one.
+        let yard = "import { place, put } from \"ichor\"\nexport default place({\n  things: { ann: put(\"ann\", { at: [0, 0, 0], facing: \"north\" }), kid: put(\"kid\", { at: [0, 0, -0.9], facing: \"south\" }), cup: put(\"cup\", { at: [2, 0, 0] }) },\n  start: { at: [0, 0, -1.8], facing: \"south\" },\n})\n"
+        let cup = "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.08, 0.1, 0.08] }, body: \"loose\", weight: 0.3, carry: true, hold: { grip: \"around\", thumb: \"top\" } })\n"
+        let gives = ann_who("on: { start({ self, world }) { self.give(\"cup\"); self.handOver(\"cup\", world.thing(\"kid\")) } }")
+        let folders = write_game([with_player("figure: \"Ann\""), ("kinds/ann.ts", gives), ("kinds/kid.ts", KID), ("kinds/cup.ts", cup), ("places/yard.ts", yard)])?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        let l = live_with(folders, town())?
+        defer l.game.close()
+        let _ = l.ask("engine_begin", "{\"seed\":1}")?
+        let high: fn(Live, str) -> f32 = { l, name => for x in l.set.stage.news.acts { if x.name == name { if x.to is .Some(p) { return p.y } } }; -1.0 }
+        let given: f32 = -1.0
+        for _ in 0..120 {
+            l.ticks(1)?
+            given = std.f32.max(given, high(l, "give"))
+        }
+        let feet = l.set.stage.news.people[1].at.y
+        assert (given - feet - 1.12 * 0.9 / 1.64).abs() < 0.02
+        let _ = l.ask("engine_tick", TICK.replace("\"yaw\":0,\"pitch\":0", "\"yaw\":3.14159,\"pitch\":-0.75").replace("\"use\":false", "\"use\":true"))?
+        assert (high(l, "reach") - feet - 1.15 * 0.9 / 1.64).abs() < 0.02
+    }
+}
+
+test "what goes over the head of someone small pushes only those who are taller" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let beam = "import { kind } from \"ichor\"\nexport default kind({ model: { box: [4, 0.1, 0.1] }, state: { out: 0 }, pose: ({ self }) => ({ slide: [0, 0, self.out], seconds: 1 }) })\n"
+        let yard = "import { place, put } from \"ichor\"\nexport default place({\n  things: { ann: put(\"ann\", { at: [-1, 0, 0] }), kid: put(\"kid\", { at: [1, 0, 0] }), beam: put(\"beam\", { at: [0, 1.2, -1], facing: \"south\" }) },\n  start: { at: [0, 0, 6] },\n})\n"
+        let test_ = "import { test } from \"ichor\"\nexport default test({\n  place: \"yard\",\n  play({ bot, world, expect }) {\n    const [ann, kid] = [world.thing(\"ann\"), world.thing(\"kid\")]\n    world.thing(\"beam\").out = 2\n    bot.wait(2)\n    expect(ann.at[2] > 0.5, `it takes her along: $${ann.at}`)\n    expect(Math.abs(kid.at[2]) < 0.01, `it goes over the kid: $${kid.at}`)\n  },\n})\n"
+        let folders = write_game([("game.ts", GAME), ("kinds/ann.ts", ann_who("")), ("kinds/kid.ts", KID), ("kinds/beam.ts", beam), ("places/yard.ts", yard), ("tests/beam.ts", test_)])?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        let answer = attempt(folders, town(), Aim {})?
+        if !answer.contains("\"ok\":true,\"passed\":1") { std.test.fail_msg(answer) }
+    }
+}
