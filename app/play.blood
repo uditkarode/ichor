@@ -153,7 +153,7 @@ priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library:
     // Clips of the game are in its folder assets/clips.
     from_.push(std.path.join(folders.game, "assets"))
     let people = load_people(mut s, from_, 0, chairs, roles)?
-    let closet = Closet.new(s, people, filling)?
+    let closet = Closet.new(s, people, filling, folders, from_)?
     people.enter(mut s, filling.player is .Some(_))
     closet.give_bodies(mut s)
     motion.host(people.all.len(), ichor.sound.Stuff.Cloth.index())?

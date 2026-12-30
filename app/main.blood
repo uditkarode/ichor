@@ -120,8 +120,10 @@ pub fn main() -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Env,
 }
 
 priv fn report(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, ichor.scene.Fbx, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } {
-    if packed_game() is .Some(folder) { return start_packed(folder, args) }
-    try { start(args)? } catch {
+    // A game that runs asks for this, also a packed one.
+    let drapes = args.len() == 2 && args[0] == "drape"
+    if !drapes { if packed_game() is .Some(folder) { return start_packed(folder, args) } }
+    try { if drapes { drape_as_told(args[1])?; 0u8 } else { start(args)? } } catch {
         ichor.gpu.GpuError { what, found, .. } => wrong(if found == "" { what } else { "$what. This computer has: $found" })
         ichor.motion.MotionError { what } => wrong(what)
         ichor.sound.SoundError { what } => wrong(what)
