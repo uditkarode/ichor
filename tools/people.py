@@ -265,6 +265,20 @@ def fabric_on(who, look, labels):
     return there[0]
 
 
+# What the pictures of a person are for, by the names that the files have for them.
+PICTURES = {"DiffuseColor": "colors", "NormalMap": "relief", "SpecularColor": "gloss"}
+
+
+def picture_of(file, material, prop, pictures):
+    """The picture that a material names for one of `PICTURES`. `pictures` has those that were downloaded, by their names."""
+    named = [t.texture.filename.replace("\\", "/").split("/")[-1] for t in material.textures if t.material_prop == prop]
+    if not named:
+        raise Refused(f"{file}: the material {material.name} names no picture for its {PICTURES[prop]} ({prop}). There are {listed(sorted(pictures))}")
+    if named[0] not in pictures:
+        raise Refused(f"{file}: the material {material.name} has its {PICTURES[prop]} in {named[0]}, which is not among {listed(sorted(pictures))}")
+    return pictures[named[0]]
+
+
 def person(name, files):
     who = people_labels.Person(name, needs=("person", "bones", "materials", "about", "source", "license"))
     to = OUT / name
@@ -291,12 +305,7 @@ def person(name, files):
     looks = {k: look_of(who, k, kinds) for i, k in enumerate(kinds) if np.any(material == i)}
     pictures = {f.name: f for f in files if f.suffix == ".tga"}
 
-    def picture(m, prop):
-        for t in mesh.materials[m].textures:
-            f = pictures.get(t.texture.filename.split("/")[-1])
-            if t.material_prop == prop and f is not None:
-                return Image.open(f)
-        return None
+    picture = lambda m, prop: Image.open(picture_of(source.name, mesh.materials[m], prop, pictures))
 
     g.g |= {"materials": [], "textures": [], "images": [], "meshes": [{"primitives": []} for _ in DETAILS], "extensionsUsed": ["MSFT_texture_dds", "MSFT_lod"]}
 
@@ -312,8 +321,6 @@ def person(name, files):
         if len(picked) == 0:
             continue
         color = picture(m, "DiffuseColor")
-        if color is None:
-            raise Refused(f"{source.name}: the picture with the colors of {label} is not among {listed(sorted(pictures))}")
         look, labels = looks[label], who.labels(looks[label]["labels"])
         is_head, holes = look["layer"] == "head", look["layer"] in ("hair", "glasses")
         size = look.get("size", HEAD_TEXTURE if is_head or holes else BODY_TEXTURE)
@@ -329,14 +336,12 @@ def person(name, files):
             if is_head:
                 rgb = clear_eyes(unlit(rgb, mask, facing(nor, uv, picked, size // 4)), look["eye"]["middle"], look["eye"]["wide"])
             textures["base"] = texture(rgb, label + "_color", "bc7", True)
-            if (n := picture(m, "NormalMap")) is not None:
-                n = n.convert("RGB").resize((size, size), Image.LANCZOS)
-                if look.get("green") == "down":
-                    r, up, b = n.split()
-                    n = Image.merge("RGB", (r, ImageChops.invert(up), b))
-                textures["normal"] = texture(n, label + "_normal", "bc5", False)
-            shine = picture(m, "SpecularColor")
-            shine = shine.convert("L").resize((size, size), Image.LANCZOS) if shine is not None else Image.new("L", (size, size), 128)
+            n = picture(m, "NormalMap").convert("RGB").resize((size, size), Image.LANCZOS)
+            if look.get("green") == "down":
+                r, up, b = n.split()
+                n = Image.merge("RGB", (r, ImageChops.invert(up), b))
+            textures["normal"] = texture(n, label + "_normal", "bc5", False)
+            shine = picture(m, "SpecularColor").convert("L").resize((size, size), Image.LANCZOS)
             shine = Image.fromarray((people_labels.polished(np.asarray(shine) / 255, labels) * 255 + 0.5).astype(np.uint8))
             both = Image.merge("RGB", (shine, Image.fromarray((mask * 255).astype(np.uint8)), Image.new("L", (size, size))))
             textures["gloss"] = texture(both, label + "_gloss", "bc7", False)
@@ -432,6 +437,20 @@ def stands(who, toes):
     return float(places(nodes, *poses(nodes, first))[toes][0, 1])
 
 
+# The node that goes where whoever moves goes, in the clips of the library.
+GOES = "MotionExtractionHelper"
+
+
+def speed_of(name, x, gone, seconds):
+    """How many meters a second someone goes in a clip. `gone` is how far the node `GOES` gets in it, or None without that node."""
+    if "speed" in x:
+        return x["speed"]
+    if gone is None:
+        raise Refused(f"{x['clip']}.max.fbx has no node {GOES}, so nothing tells how fast {name} goes. Say its `speed` in rocketbox.clips.json: how many meters a second it goes, or 0 when it stays where it is")
+    # What is cut out of a clip is done on the spot, and the body moves in the clip itself.
+    return 0.0 if "from" in x else gone / seconds
+
+
 def clip(name, x):
     scene = load(CACHE / f"{x['clip']}.max.fbx")
     stack = scene.anim_stacks[0]
@@ -440,13 +459,12 @@ def clip(name, x):
     count = max(int(round((end - begin) * FPS)), 1) + 1
     times, fine = np.linspace(begin, end, count), np.linspace(begin, end, (count - 1) * FINE + 1)
     all_move, all_turn = poses(nodes, [[ufbx.evaluate_transform(stack.anim, n, float(t)) for t in fine] for n in nodes])
-    helper = next((n for n in scene.nodes if n.name == "MotionExtractionHelper"), None)
-    gone = 0.0
-    if helper is not None and "from" not in x:
+    helper, gone = next((n for n in scene.nodes if n.name == GOES), None), None
+    if helper is not None:
         a, b = (np.array(vec(ufbx.evaluate_transform(stack.anim, helper, float(t)).translation)) for t in (times[0], times[-1]))
         gone = float(np.linalg.norm((b - a)[[0, 2]]))
     seconds = float(np.float32(times[-1] - times[0]))
-    speed = gone / seconds
+    speed = speed_of(name, x, gone, seconds)
     bones, at = people_labels.read_json(people_labels.FOLDER / "rocketbox.bones.json"), places(nodes, all_move, all_turn)
     toes, feet = (np.stack([at[bones[f"{s}{b}"]] for s in ("left", "right")], 1) for b in ("Toes", "Foot"))
     on = clip_says.contacts(toes, at[bones["root"]], stands(x["for"], bones["leftToes"]), fine - fine[0], speed, x["loops"])
