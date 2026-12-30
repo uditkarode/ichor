@@ -8,32 +8,28 @@ priv const LEGS_OUT: f32 = 0.14
 /// How far feet point down from level while trousers go on over them, in radians. A foot that stands is longer than a hem is wide.
 priv const FEET_DOWN: f32 = 1.2
 
-priv fn bone_of(s: ichor.scene.Skeleton, name: str) -> u64 fails { Fault } {
-    s.names.find_index(|n| n == name) ?? fail Fault { at: "the body", why: "it has no bone called $name", right: "a figure that ichor add character made" }
-}
-
 /// The place of each bone in the pose in which clothes are put on: as at rest, with the arms away from the sides, and with `legs` the legs from each other. `feet`
 /// says whether they point down.
 fn places_apart(s: ichor.scene.Skeleton, legs: bool, feet: bool) -> Vec<math.Transform> fails { Fault } {
     let poses = s.rest.clone()
-    for (bone, end, out) in [("UpperArm", "Hand", ARMS_OUT), ("Thigh", "Foot", LEGS_OUT)] { for (side, left) in [("L", 1.0f32), ("R", -1.0f32)] {
-        if bone == "Thigh" && !legs { continue }
+    for (bone, end, out) in [("UpperArm", "Hand", ARMS_OUT), ("UpperLeg", "Foot", LEGS_OUT)] { for (side, left) in [("left", 1.0f32), ("right", -1.0f32)] {
+        if bone == "UpperLeg" && !legs { continue }
         let bones = s.bones(poses)
-        let (i, k) = (bone_of(s, "$side $bone")?, bone_of(s, "$side $end")?)
+        let (i, k) = (joint_of(s, "$side$bone")?, joint_of(s, "$side$end")?)
         let way = bones[k].at.sub(bones[i].at)
         let turn = math.Quat.from_rotation_z((out - std.f32.atan2(way.x * left, -way.y)) * left).mul(bones[i].turn)
         poses[i].turn = if s.parents[i] == ichor.scene.NO_BONE { turn } else { bones[s.parents[i].to_u64()].turn.inverse().mul(turn) }
     } }
-    if feet { for side in ["L", "R"] {
+    if feet { for side in ["left", "right"] {
         let bones = s.bones(poses)
-        let (i, k) = (bone_of(s, "$side Foot")?, bone_of(s, "$side Toe0")?)
+        let (i, k) = (joint_of(s, "${side}Foot")?, joint_of(s, "${side}Toes")?)
         let way = bones[k].at.sub(bones[i].at)
         let level = math.Vec3.new(way.x, 0.0, way.z)
         let turn = math.Quat.from_axis_angle(math.Vec3.Y.cross(level).normalize_or_zero(), std.f32.max(FEET_DOWN - std.f32.atan2(-way.y, level.length()), 0.0)).mul(bones[i].turn)
         poses[i].turn = bones[s.parents[i].to_u64()].turn.inverse().mul(turn)
     } }
     let bones = s.bones(poses)
-    let (arms, foot) = (bones[bone_of(s, "L UpperArm")?].at.sub(bones[bone_of(s, "R UpperArm")?].at), bones[bone_of(s, "L Toe0")?].at.sub(bones[bone_of(s, "L Foot")?].at))
+    let (arms, foot) = (bones[joint_of(s, "leftUpperArm")?].at.sub(bones[joint_of(s, "rightUpperArm")?].at), bones[joint_of(s, "leftToes")?].at.sub(bones[joint_of(s, "leftFoot")?].at))
     if arms.x <= 0.0 || foot.z <= 0.0 { fail Fault { at: "the body", why: "it does not look along z at rest, with its left at x above zero", right: "a figure that ichor add character made" } }
     s.places(poses)
 }

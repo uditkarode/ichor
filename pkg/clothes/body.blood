@@ -29,18 +29,20 @@ pub struct Body {
     pub toes: [math.Vec3; 2]
 }
 
-priv fn joint(s: ichor.scene.Skeleton, places: [math.Transform], name: str) -> math.Vec3 fails { Fault } {
-    let .Some(i) = s.names.find_index(|n| n == name) else { fail Fault { at: "the body", why: "it has no bone called $name", right: "a figure that ichor add character made" } }
-    places[i].translation
+/// The joint that is this for a person, by its name in `ichor.scene.ROLES`.
+fn joint_of(s: ichor.scene.Skeleton, role: str) -> u64 fails { Fault } {
+    s.joint(role) ?? fail Fault { at: "the body", why: "it does not say which of its joints is $role", right: "the figure of a person, as ichor help bodies tells" }
 }
+
+priv fn joint(s: ichor.scene.Skeleton, places: [math.Transform], role: str) -> math.Vec3 fails { Fault } { places[joint_of(s, role)?].translation }
 
 /// A body out of its skin, which stands on its lowest point. `places` has where each bone is then.
 pub fn Body.new(s: ichor.scene.Skeleton, places: [math.Transform], move points: Vec<math.Vec3>, move triangles: Vec<[u32; 3]>) -> Body fails { Fault } {
     let j = Joints {
-        pelvis: joint(s, places, "Pelvis")?, neck: joint(s, places, "Neck")?, head: joint(s, places, "Head")?
-        arms: [[joint(s, places, "L UpperArm")?, joint(s, places, "L Forearm")?, joint(s, places, "L Hand")?], [joint(s, places, "R UpperArm")?, joint(s, places, "R Forearm")?, joint(s, places, "R Hand")?]]
-        legs: [[joint(s, places, "L Thigh")?, joint(s, places, "L Calf")?, joint(s, places, "L Foot")?], [joint(s, places, "R Thigh")?, joint(s, places, "R Calf")?, joint(s, places, "R Foot")?]]
-        toes: [joint(s, places, "L Toe0")?, joint(s, places, "R Toe0")?]
+        pelvis: joint(s, places, "hips")?, neck: joint(s, places, "neck")?, head: joint(s, places, "head")?
+        arms: [[joint(s, places, "leftUpperArm")?, joint(s, places, "leftLowerArm")?, joint(s, places, "leftHand")?], [joint(s, places, "rightUpperArm")?, joint(s, places, "rightLowerArm")?, joint(s, places, "rightHand")?]]
+        legs: [[joint(s, places, "leftUpperLeg")?, joint(s, places, "leftLowerLeg")?, joint(s, places, "leftFoot")?], [joint(s, places, "rightUpperLeg")?, joint(s, places, "rightLowerLeg")?, joint(s, places, "rightFoot")?]]
+        toes: [joint(s, places, "leftToes")?, joint(s, places, "rightToes")?]
     }
     Body { floor: points.fold(std.f32.MAX) { s, p => std.f32.min(s, p.y) }, points: move points, triangles: move triangles, joints: j }
 }

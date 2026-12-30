@@ -18,7 +18,7 @@ test "legs are turned out and feet point down only for trousers" {
         let (a, b) = (body_of(s, solid, [(skirt.clone(), false)])?.0, body_of(s, solid, [(skirt.clone(), false), (jeans.clone(), false)])?.0)
         let rest = s.places(s.rest)
         for k in 0..2u64 {
-            assert a.joints.legs[k][2].distance(rest[bone_of(s, if k == 0 { "L Foot" } else { "R Foot" })?].translation) < 1.0e-4
+            assert a.joints.legs[k][2].distance(rest[joint_of(s, if k == 0 { "leftFoot" } else { "rightFoot" })?].translation) < 1.0e-4
             let way = b.joints.toes[k].sub(b.joints.legs[k][2])
             assert b.joints.legs[k][2].x.abs() > a.joints.legs[k][2].x.abs() + 0.04 && (std.f32.atan2(-way.y, math.Vec2.new(way.x, way.z).length()) - FEET_DOWN).abs() < 0.01
         }
