@@ -84,7 +84,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         if h.mapped != 0 {
             if memory != .Upload { let _ = Sys.fill(h.mapped, 0, h.size) }
         } else if memory != .Scratch {
-            let _ = Call.c5(s.calls.fill, s.uploads(mut d), h.buffer, 0, FOREVER, 0)
+            let _ = Call.c5(s.calls.fill, s.writes(mut d), h.buffer, 0, FOREVER, 0)
             h.batch = load<Moving>(s.moving).batch
         }
         ichor.gpu.Buffer { raw: s.life.keep(.Buffer, h), address: h.address, size }
@@ -99,12 +99,10 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         while at < words.len() {
             let (buffer, mapped, from_, n) = s.stage(mut d, words.len() - at, 4)
             let _ = Sys.put_words(mapped, words[at..at + n], n * 4)
-            let _ = Call.c5(s.calls.copy, s.uploads(mut d), buffer, h.buffer, 1, d.put(BufferPart { from_, to: at * 4, size: n * 4 }))
+            let _ = Call.c5(s.calls.copy, s.writes(mut d), buffer, h.buffer, 1, d.put(BufferPart { from_, to: at * 4, size: n * 4 }))
             at += n
         }
-        let commands = s.uploads(mut d)
-        s.barrier(mut d, commands)
-        h.batch = load<Moving>(s.moving).batch
+        if at > 0 { h.batch = load<Moving>(s.moving).batch }
         ichor.gpu.Buffer { raw: s.life.keep(.Buffer, h), address: h.address, size: words.len() * 4 }
     }
 
@@ -161,13 +159,11 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         }
         let view_: u64 = load(out)
 
-        let commands = s.uploads(mut d)
+        let clear = desc.storage && !desc.scratch
+        let commands = if clear { s.writes(mut d) } else { s.uploads(mut d) }
         let ready = d.put(ImageBarrier { after: ACCESS_READ | ACCESS_WRITE, old_layout: 0, new_layout: 1, image, range })
         let _ = Call.c10(s.calls.barrier, commands, STAGE_TOP, STAGE_ALL, 0, 0, 0, 0, 0, 1, ready)
-        if desc.storage && !desc.scratch {
-            let _ = Call.c6(s.calls.clear, commands, image, LAYOUT_GENERAL, d.blank(0, 16, 0), 1, d.put(range))
-            s.barrier(mut d, commands)
-        }
+        if clear { let _ = Call.c6(s.calls.clear, commands, image, LAYOUT_GENERAL, d.blank(0, 16, 0), 1, d.put(range)) }
 
         let m: Moving = load(s.moving)
         let index = m.next_texture
@@ -406,8 +402,9 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let d = s.desk()
         let t: Tree = load(scene.raw)
         let o: Order = load(cmd.raw)
-        // Placement has its own pipeline and push constants.
-        o.frame = 0
+        // Placement changes the pipeline and push constants but
+        // uses the same layout and leaves the frame descriptor alone.
+        o.pipeline = 0
         store(cmd.raw, o)
         let _ = Call.c3(s.calls.bind_pipeline, o.commands, COMPUTE, t.pipeline)
         let (rows, scratch) = scene_space(room.address, count)

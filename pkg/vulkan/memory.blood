@@ -79,21 +79,40 @@ fn State.drop_buffer(s: State, h: Held) needs { Call } {
     let _ = Call.c3(s.calls.free, s.device, h.memory, 0)
 }
 
-/// Commands for filling buffers and textures. They run before the next order begins.
+/// Moving.uploading is zero when idle, one when recording, or
+/// WRITING when a batch still has writes to make visible.
+priv const WRITING: u32 = 2
+
+/// Fills and clears of new resources can overlap until their first
+/// use or the end of the batch.
+fn State.writes(s: State, mut d: Desk) -> u64 needs { Call, std.Unsafe } {
+    let m: Moving = load(s.moving)
+    if m.uploading == 0 { s.start(mut d, s.uploader()) }
+    if m.uploading != WRITING {
+        m.uploading = WRITING
+        store(s.moving, m)
+    }
+    load<Order>(s.uploader()).commands
+}
+
+/// A build may use the buffers just filled. A copy into a texture
+/// may replace its clear. Wait for all those writes together.
 fn State.uploads(s: State, mut d: Desk) -> u64 needs { Call, std.Unsafe } {
     let m: Moving = load(s.moving)
-    if m.uploading == 0 {
-        s.start(mut d, s.uploader())
+    if m.uploading == 0 { s.start(mut d, s.uploader()) }
+    let commands = load<Order>(s.uploader()).commands
+    if m.uploading == WRITING { s.barrier(mut d, commands) }
+    if m.uploading != 1 {
         m.uploading = 1
         store(s.moving, m)
     }
-    let o: Order = load(s.uploader())
-    o.commands
+    commands
 }
 
 fn State.flush(s: State, mut d: Desk) needs { Sys, Call, std.Unsafe } {
     let m: Moving = load(s.moving)
     if m.uploading == 0 { return }
+    if m.uploading == WRITING { s.barrier(mut d, load<Order>(s.uploader()).commands) }
     s.send(mut d, s.uploader())
     s.finish(mut d, s.uploader())
     let o: Order = load(s.uploader())
