@@ -3,6 +3,7 @@ import { model } from "ichor"
 /** A small lamp on a high stand, turned down, so that no side of the cloth is black. */
 export default model({
   size: [0.32, 1.55, 0.32],
+  made_of: "metal",
   parts: [
     { lathe: [[0.13, 0], [0.13, 0.012], [0.12, 0.018], [0.03, 0.026], [0.012, 0.05]], round: 0.003, material: "brass" },
     { cylinder: [0.009, 1.3], at: [0, 0.03, 0], material: "brass" },
