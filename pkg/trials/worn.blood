@@ -53,7 +53,7 @@ fn sewn(s: Shell, step: f32, fabric: u32) -> ichor.cloth.Sheet {
 }
 
 /// Hangs a finer shell on the simulated one, as the drawn mesh of a garment does.
-priv fn hang(mut s: ichor.cloth.Sheet, fine: ichor.cloth.Sheet) fails { ichor.gpu.GpuError } {
+fn hang(mut s: ichor.cloth.Sheet, fine: ichor.cloth.Sheet) fails { ichor.gpu.GpuError } {
     let normals = fine.normals()
     let tangents = [n.cross(if n.y.abs() < 0.9 { math.Vec3.Y } else { math.Vec3.X }).normalize_or_zero() for n in normals]
     try { s.wrap(fine.points, normals, tangents, std.Vec.filled(fine.points.len(), false), 0.05)? } catch { ichor.cloth.TooFar { vertex } => { fail ichor.gpu.GpuError { what: "point $vertex of the fine ${s.name} is too far from the coarse one" } } }

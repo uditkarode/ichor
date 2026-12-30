@@ -352,3 +352,56 @@ test "clothes that were put on in large triangles lie the same in small ones" {
         assert f.garments.len() == 1 && f.cuts[0].len() == d.cuts[0].len()
     }
 }
+
+test "what a seam leaves over lies on the piece that it is turned to, up to where the seam meets the next one" {
+    provide { std.sys.Host } {
+        let g = load_garment(TEE)?
+        let m = maker(g, laid_out(g, 0.016), DISTANCES[0])
+        let seen: u64 = 0
+        for i in 0..g.panels.len() {
+            let shape = m.relief.shapes[i]
+            for x in m.strips(i.to_u32()) { for k in [0.0f32, 0.5, 1.0] {
+                let line = shape.edges[x.on.edge.to_u64()]
+                let s = std.num.clamp(k * line.long(), 0.0004, line.long() - 0.0004)
+                let (q, out) = m.leaves(x, k)
+                for d in [0.0001f32, x.wide * 0.55, x.wide] {
+                    // Where the piece is narrower than that, it goes on over the next seam.
+                    if !is_inside(shape.border, line.at(s).0.add(left_of(way_at(line, s)).scale(d))) { continue }
+                    let there = m.goes(x.from_.piece, q.add(out.scale(d))).0.piece
+                    if there != x.on.piece { std.test.fail_msg("what ${g.piece(x.from_.piece).name} leaves over on ${g.piece(x.on.piece).name} lies on ${g.piece(there).name} at $k, $d m from the seam") }
+                    seen += 1
+                }
+            } }
+        }
+        assert seen > 60
+    }
+}
+
+test "a seam that goes on below the next piece stays short of the hem or the collar at its end" {
+    provide { std.sys.Host } {
+        let g = load_garment(TEE)?
+        let m = maker(g, laid_out(g, 0.016), DISTANCES[0])
+        let (seen, below) = (0u64, 0u64)
+        for i in 0..g.panels.len() {
+            let shape = m.relief.shapes[i]
+            let finishes = m.relief.finishes[i]
+            let s = m.skin(i.to_u32(), 1.0, false)
+            for e in 0..shape.edges.len() {
+                let before = (e + shape.edges.len() - 1) % shape.edges.len()
+                let corner = shape.edges[e].points[0]
+                for (own, other, way) in [(before, e, shape.edges[before].at(shape.edges[before].long()).1), (e, before, shape.edges[e].at(0.0).1)] {
+                    if finishes[own].ending == .Tongue || finishes[other].ending != .Tongue { continue }
+                    let out = left_of(way).neg()
+                    seen += 1
+                    for p in s.at {
+                        if p.distance(corner) > 0.004 { continue }
+                        let over = p.sub(corner).dot(out)
+                        if over > 0.0003 { std.test.fail_msg("at a corner of ${g.piece(i.to_u32()).name} a point is $over m beyond the edge") }
+                        if p.sub(corner).length() > 0.0015 && !is_inside(shape.border, p) { below += 1 }
+                    }
+                }
+            }
+        }
+        assert seen >= 6 && below >= seen
+    }
+}
