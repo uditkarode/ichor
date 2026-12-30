@@ -83,6 +83,9 @@ test "a view from outside looks at a thing in place of the player, and turns aro
             expect(Math.abs(away() - 3) < 0.5, "it does not follow the player")
             """
         assert looked("view: \"angle\"", [("tests/around.ts", a_test(around))])?.contains("\"ok\":true")
+        // The library has a model of the name that this thing has.
+        let named = ROOMS.replace("box: put(", "table: put(").replace("start: \"hall.middle\",", "start: \"hall.middle\", on: { start({ world }) { world.camera.show(\"angle\", { at: \"table\", far: 3, seconds: 0 }) } },")
+        assert looked("view: \"angle\"", [("places/rooms.ts", named), ("tests/around.ts", a_test("bot.wait(0.1)"))])?.contains("\"ok\":true")
         assert looked("view: \"eyes\"", [("tests/around.ts", a_test("world.camera.orbit(10)"))])?.contains("does not go around anything")
         assert looked("view: \"eyes\"", [("tests/around.ts", a_test("world.camera.show(\"behind\", { at: \"box\" })"))])?.contains("has no `at`")
     }

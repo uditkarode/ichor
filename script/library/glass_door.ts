@@ -6,6 +6,10 @@ const frame = { of: "steel", color: "#3a3b3d", rough: 0.36 } as const
 export default model({
   size: [w, h, d],
   hinge: "left",
+  weight: 40,
+  made_of: "glass",
+  stands: "floor",
+  handle: [-0.4, 1.1, -0.075],
   words: "shop door, glazed door, office door, shop entrance",
   parts: [
     {

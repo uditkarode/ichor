@@ -38,7 +38,7 @@ priv fn Faces.slope(mut f: Faces, a: math.Vec3, b: math.Vec3, c: math.Vec3, d: m
 }
 
 /// Adds a roof as a part of the scenery.
-pub fn Scene.add_roof(mut s: Scene, r: Roof) needs { std.sys.Fs } {
+pub fn Scene.add_roof(mut s: Scene, r: Roof) needs { std.sys.Fs } fails { BadFile } {
     let object = s.add_object("roof", false)
     s.objects[object.to_u64()].built = true
     let to_world = Block { at: r.at, half: math.Vec3.ZERO, heading: r.heading }.frame()
@@ -48,8 +48,8 @@ pub fn Scene.add_roof(mut s: Scene, r: Roof) needs { std.sys.Fs } {
     let end = if r.hip { std.f32.max(r.half.x - r.half.y, 0.0) } else { x }
     let up = math.Vec3.new(0.0, THICK * std.f32.hypot(r.high, r.half.y) / r.half.y, 0.0)
     let at: fn(f32, f32, f32) -> math.Vec3 = { x, y, z => math.Vec3.new(x, y, z) }
-    let cover = Faces { coating: s.add_finish(Finish.read(r.material), false) }
-    let below = Faces { coating: s.add_finish(Finish.read(r.material), false) }
+    let cover = Faces { coating: s.add_finish(Finish.read(r.material), false)? }
+    let below = Faces { coating: s.add_finish(Finish.read(r.material), false)? }
     // The lower corners in a circle, and the end of the ridge over each.
     let corners = [at(-x, low, z), at(x, low, z), at(x, low, -z), at(-x, low, -z)]
     let ridge = [at(-end, r.high, 0.0), at(end, r.high, 0.0), at(end, r.high, 0.0), at(-end, r.high, 0.0)]
@@ -70,7 +70,7 @@ pub fn Scene.add_roof(mut s: Scene, r: Roof) needs { std.sys.Fs } {
     let pieces: Vec<Faces> = []
     pieces.append_move([cover, below])
     if !r.hip {
-        let wall = Faces { coating: s.add_finish(Finish.read(r.gable), false) }
+        let wall = Faces { coating: s.add_finish(Finish.read(r.gable), false)? }
         for side in [-1.0f32, 1.0] {
             for (x, way) in [(r.half.x, 1.0f32), (r.half.x - GABLE, -1.0f32)] {
                 wall.piece([at(side * x, 0.0, -r.half.y), at(side * x, 0.0, r.half.y), at(side * x, r.high, 0.0)], math.Vec3.new(side * way, 0.0, 0.0))
@@ -87,7 +87,7 @@ pub fn Scene.add_roof(mut s: Scene, r: Roof) needs { std.sys.Fs } {
 test "a roof covers its walls and sticks out over them" { provide { std.sys.MemFs } {
     for hip in [false, true] {
         let s = Scene.new()
-        s.add_roof(Roof { at: math.Vec3.new(10.0, 3.0, -4.0), half: math.Vec2.new(3.0, 2.0), heading: 0.0, high: 1.5, eaves: 0.4, hip, material: "#50555c", gable: "#d8d0c0" })
+        s.add_roof(Roof { at: math.Vec3.new(10.0, 3.0, -4.0), half: math.Vec2.new(3.0, 2.0), heading: 0.0, high: 1.5, eaves: 0.4, hip, material: "#50555c", gable: "#d8d0c0" })?
         let (low, high) = (math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9))
         for i in s.instances {
             let b = s.bounds(i)

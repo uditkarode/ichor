@@ -14,6 +14,10 @@ const flange = (y: number) => ({ parts: [
 
 export default model({
   size: [w, h, d],
+  weight: 40,
+  made_of: "metal",
+  stands: "floor",
+  handle: [0, 1.15, -0.12],
   words: "water pipe, steam pipe, pipe with a valve, valve, metal pipe, industrial pipe",
   parts: [
     { cylinder: [0.055, h], round: 0.002, at: [0, 0, z], material: paint },
@@ -31,12 +35,12 @@ export default model({
     // Clamps hold it to the wall.
     each([0.8, 1.6], y => [
       { lathe: [[0.0555, -0.02], [0.0595, -0.0195], [0.0595, 0.0195], [0.0555, 0.02]], round: 0.0008, at: [0, y, z], material: "steel" },
-      { box: [0.17, 0.04, 0.005], round: 0.001, at: [0, y - 0.02, z + 0.002], material: "steel" },
+      { box: [0.17, 0.04, 0.005], round: 0.001, at: [0, y - 0.02, z + 0.002], grain: "x", material: "steel" },
       each([-1, 1], x => [
         { cylinder: [0.006, d / 2 - z], at: [x * 0.074, y, z - 0.002], turn: [0, 90, 0], material: "steel" },
         { lathe: [[0.0105, 0], [0.0105, 0.007], [0.006, 0.008], [0.006, 0.013], [0, 0.0135]], round: 0.0008, at: [x * 0.074, y, z - 0.001], turn: [0, -90, 0], material: "steel" },
       ]),
-      { box: [0.2, 0.06, 0.006], round: 0.001, at: [0, y - 0.03, d / 2 - 0.003], material: "steel" },
+      { box: [0.2, 0.06, 0.006], round: 0.001, at: [0, y - 0.03, d / 2 - 0.003], grain: "x", material: "steel" },
     ]),
   ],
 })

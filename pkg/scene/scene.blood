@@ -94,6 +94,8 @@ pub const BEAM_SHIFT: u32 = 20
     /// the cloth's own.
     pub passes: f32 = 0.0
     pub passes_color: Option<math.Vec3> = .None
+    /// How well tires hold on it, beside dry asphalt.
+    pub grip: f32 = 1.0
     pub threads: Threads = Threads.Unsaid
 }
 

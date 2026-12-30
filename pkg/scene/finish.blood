@@ -60,9 +60,9 @@ pub fn beam_light(flags: u32) -> f32 {
 /// `ichor.sound.Stuff.read`, and `grained` is as in `Coating`.
 /// `coat` is the roughness of a clear layer on top, under which its light leaves less at a slant.
 /// `folder` is that of the pictures `color`, `normal` and `shine`, for those that are not in `PICTURES`. `now` changes it.
-priv struct Kind { of: str, file: str, folder: str = "", clear: bool = false, coat: Option<f32> = .None, glow: f32 = 0.0, beam: f32 = 0.0, wide: f32, color: math.Vec3, rough: f32, metal: bool = false, colored: bool = true, shines: bool = true, floor: bool = false, like: str = "", fabric: str = "", thin: bool = false, grained: bool = false, now: Option<Finish> = .None }
+priv struct Kind { of: str, file: str, folder: str = "", clear: bool = false, coat: Option<f32> = .None, glow: f32 = 0.0, beam: f32 = 0.0, wide: f32, color: math.Vec3, rough: f32, metal: bool = false, colored: bool = true, shines: bool = true, floor: bool = false, like: str = "", fabric: str = "", thin: bool = false, grained: bool = false, grip: f32 = 1.0, now: Option<Finish> = .None }
 
-priv const KINDS: [Kind; 21] = [
+priv const KINDS: [Kind; 22] = [
     Kind { of: "oak", file: "oak", wide: 1.83, color: math.Vec3 { x: 0.400, y: 0.255, z: 0.135 }, rough: 0.42, like: "wood", grained: true },
     Kind { of: "walnut", file: "walnut", wide: 1.80, color: math.Vec3 { x: 0.150, y: 0.082, z: 0.046 }, rough: 0.40, like: "wood", grained: true },
     Kind { of: "pine", file: "pine", wide: 0.74, color: math.Vec3 { x: 0.560, y: 0.360, z: 0.170 }, rough: 0.45, like: "wood", grained: true },
@@ -80,6 +80,7 @@ priv const KINDS: [Kind; 21] = [
     Kind { of: "plastic", file: "plastic", wide: 0.15, color: math.Vec3 { x: 0.600, y: 0.590, z: 0.560 }, rough: 0.42, colored: false, like: "plastic" },
     Kind { of: "paint", file: "paint", wide: 3.00, color: math.Vec3 { x: 0.790, y: 0.775, z: 0.735 }, rough: 0.72, like: "plaster" },
     Kind { of: "opal", file: "opal", wide: 1.00, color: math.Vec3 { x: 0.800, y: 0.795, z: 0.780 }, rough: 0.60, coat: .Some(0.3), colored: false, shines: false, like: "glass" },
+    Kind { of: "glass", file: "glass", clear: true, wide: 1.0, color: GLASS, rough: 0.0, like: "glass" }
     // Wood and tiles below the feet are laid in another way.
     Kind { of: "oak", file: "oak_floor", wide: 2.08, color: math.Vec3 { x: 0.340, y: 0.205, z: 0.105 }, rough: 0.38, floor: true, like: "wood", grained: true },
     Kind { of: "walnut", file: "walnut_floor", wide: 1.70, color: math.Vec3 { x: 0.130, y: 0.072, z: 0.040 }, rough: 0.36, floor: true, like: "wood", grained: true },
@@ -97,7 +98,7 @@ priv const GLASS_DEPTH: f32 = 0.02
 @derive(Copy) pub struct Coating {
     pub material: u32
     pub wide: f32
-    /// Whether it has a grain, which runs along the longest side of things.
+    /// Whether it has a grain, which runs along `ModelPart.grain`.
     pub grained: bool = false
 }
 
@@ -111,6 +112,9 @@ pub fn read_color(text: str) -> Option<math.Vec3> {
     }
     .Some(math.Vec3.new(part(n >> 16), part(n >> 8), part(n)))
 }
+
+/// The same where there has to be one.
+pub fn need_color(text: str) -> math.Vec3 fails { BadFile } { read_color(text) ?? fail BadFile { path: "", why: "\"$text\" is no color, which is written as #rrggbb, such as #c8a060" } }
 
 /// A finish from the name of a material, from a color, or from both with a space between them: `paint #c8d4d0`.
 pub fn Finish.read(text: str) -> Finish {
@@ -149,42 +153,53 @@ pub struct NewMaterial {
     /// What it is woven or knitted of, by its name in `FABRICS`, and whether it is a single layer of that, which light gets through.
     pub fabric: str = ""
     pub thin: bool = false
-    /// What it sounds like: `wood`, `metal`, `stone` and so on. Wood has a grain.
+    /// What it sounds like: `wood`, `metal`, `stone` and so on.
     pub like: str = ""
+    /// Whether it has a grain, as wood has.
+    pub grain: Option<bool> = .None
+    /// How well tires hold on it, beside dry asphalt.
+    pub grip: f32 = 1.0
 }
 
 /// Makes a material known by its name, for what is added to the scene from now on.
-pub fn Scene.name_material(mut s: Scene, x: NewMaterial) {
+pub fn Scene.name_material(mut s: Scene, x: NewMaterial) needs { std.sys.Fs } fails { BadFile } {
     for floor in [false, true] {
-        let k = s.kind_of(x.of, floor)
+        let k = s.kind_of(x.of, floor)?
         if x.pictures != "" {
             k.folder = x.pictures.clone()
             k.colored = true
             k.shines = true
         }
         // Pictures of the engine keep their own average, and a new color changes them.
-        let made = Kind { of: x.name.clone(), file: if x.pictures != "" { x.name.clone() } else { k.file.clone() }, floor, glow: x.glow, beam: x.beam, fabric: if x.fabric == "" { k.fabric.clone() } else { x.fabric.clone() }, thin: x.thin || k.thin, wide: x.wide ?? k.wide, like: if x.like == "" { k.like.clone() } else { x.like.clone() }, grained: if x.like == "" { k.grained } else { x.like == "wood" }, ..k }
+        let made = Kind { of: x.name.clone(), file: if x.pictures != "" { x.name.clone() } else { k.file.clone() }, floor, glow: x.glow, beam: x.beam, fabric: if x.fabric == "" { k.fabric.clone() } else { x.fabric.clone() }, thin: x.thin || k.thin, wide: x.wide ?? k.wide, like: if x.like != "" { x.like.clone() } else if x.fabric != "" { "fabric" } else { k.like.clone() }, grained: x.grain ?? k.grained, grip: x.grip, ..k }
         if x.pictures != "" {
             made.color = x.color ?? PLAIN
             made.rough = x.rough ?? 0.8
-            made.metal = x.metal ?? false
+            // A picture of the shine says in its blue how metal each spot is, so with one it is metal unless it says otherwise.
+            made.metal = x.metal ?? (made.picture("shine") is .Some(_))
         } else { made.now = .Some(Finish { of: "", color: x.color, rough: x.rough, metal: x.metal }) }
         s.kinds.push(made)
     }
 }
 
-/// The material of a name, or a plain one.
-priv fn Scene.kind_of(s: Scene, of: str, floor: bool) -> Kind {
-    let clear = of == "glass"
-    let k = Kind { of: of.clone(), file: if of == "" { "plain" } else { of.clone() }, wide: 1.0, color: if clear { GLASS } else { PLAIN }, rough: if clear { 0.0 } else { 0.6 }, clear, like: if clear { "glass" } else { "" } }
+/// The material of a name. Without a name it is plain.
+priv fn Scene.kind_of(s: Scene, of: str, floor: bool) -> Kind fails { BadFile } {
+    let k = Kind { of: "", file: "plain", wide: 1.0, color: PLAIN, rough: 0.6 }
+    if of == "" { return k }
     for x in KINDS { if x.of == of && (!x.floor || floor) { k = x.clone() } }
     for x in s.kinds { if x.of == of && x.floor == floor { k = x.clone() } }
-    k
+    if k.of == of { return k }
+    let own: Vec<str> = []
+    for x in s.kinds { if !own.contains(x.of) { own.push(x.of.clone()) } }
+    fail BadFile { path: "material $of", why: "there is no material of this name. The engine has ${std.text.join([x.of.clone() for x in KINDS if !x.floor], ", ")}${if own.len() > 0 { ", and the game has ${std.text.join(own, ", ")}" } else { "" }}. A color is written as #rrggbb" }
 }
 
+/// Whether light goes through what has this name.
+fn Scene.is_clear(s: Scene, text: str) -> bool fails { BadFile } { s.kind_of(Finish.read(text).of, false)?.clear }
+
 /// The material that a finish is, added once. `floor` is for what one walks on.
-pub fn Scene.add_finish(mut s: Scene, f: Finish, floor: bool) -> Coating needs { std.sys.Fs } {
-    let k = s.kind_of(f.of, floor)
+pub fn Scene.add_finish(mut s: Scene, f: Finish, floor: bool) -> Coating needs { std.sys.Fs } fails { BadFile } {
+    let k = s.kind_of(f.of, floor)?
     let own = k.now ?? Finish {}
     let color = (f.color ?? own.color ?? k.color).min(math.Vec3.splat(WHITEST))
     let fabric = fabric_number(if f.fabric != "" { f.fabric } else { k.fabric })
@@ -194,10 +209,11 @@ pub fn Scene.add_finish(mut s: Scene, f: Finish, floor: bool) -> Coating needs {
     let beam = if f.beam > 0.0 { f.beam } else { k.beam }
     let grained = k.grained
     let thin = f.thin || k.thin
-    let name = "made ${k.file} ${k.like} ${color.x} ${color.y} ${color.z} $rough $metal $glow $beam${if fabric != 0 { " ${FABRICS[fabric.to_u64()]}" } else { "" }}${if thin { " thin" } else { "" }}"
+    let like = if f.fabric != "" { "fabric" } else { k.like }
+    let name = "made ${k.file} $like ${color.x} ${color.y} ${color.z} $rough $metal $glow $beam ${k.grip}${if fabric != 0 { " ${FABRICS[fabric.to_u64()]}" } else { "" }}${if thin { " thin" } else { "" }}"
     for i in 0..s.material_names.len() { if s.material_names[i] == name { return Coating { material: i.to_u32(), wide: k.wide, grained } } }
 
-    let m = Material { base: color, roughness: rough, specular: math.Vec3.new(if metal { 1.0 } else { 0.0 }, 0.04, 0.0), flags: MATERIAL_METAL_ROUGH, fabric, threads: Threads.Bolt { wide: k.wide, high: k.wide } }
+    let m = Material { base: color, roughness: rough, specular: math.Vec3.new(if metal { 1.0 } else { 0.0 }, 0.04, 0.0), flags: MATERIAL_METAL_ROUGH, fabric, grip: k.grip, threads: Threads.Bolt { wide: k.wide, high: k.wide } }
     if thin { m.flags |= MATERIAL_CLOTH }
     if k.coat is .Some(dull) {
         m.coat = 1.0
@@ -226,30 +242,30 @@ pub fn Scene.add_finish(mut s: Scene, f: Finish, floor: bool) -> Coating needs {
             m.roughness = rough / k.rough
         } }
     }
-    Coating { material: s.add_material_like(name, m, k.like), wide: k.wide, grained }
+    Coating { material: s.add_material_like(name, m, like), wide: k.wide, grained }
 }
 
 test "a finish is added once, with what it sounds like" { provide { std.sys.MemFs } {
     let s = Scene.new()
-    let a = s.add_finish(Finish.read("oak"), false)
-    let b = s.add_finish(Finish.read("oak"), true)
-    let c = s.add_finish(Finish { of: "oak", rough: .Some(0.2) }, false)
+    let a = s.add_finish(Finish.read("oak"), false)?
+    let b = s.add_finish(Finish.read("oak"), true)?
+    let c = s.add_finish(Finish { of: "oak", rough: .Some(0.2) }, false)?
     assert a.material != b.material && a.material != c.material
-    assert s.add_finish(Finish.read("oak"), false).material == a.material
+    assert s.add_finish(Finish.read("oak"), false)?.material == a.material
     assert s.material_likes[a.material.to_u64()] == "wood" && a.grained
-    let lens = s.materials[s.add_finish(Finish { color: .Some(math.Vec3.splat(0.5)), glow: 1000.0, beam: 30.0 }, false).material.to_u64()]
-    let bulb = s.materials[s.add_finish(Finish { color: .Some(math.Vec3.splat(0.5)), glow: 1000.0 }, false).material.to_u64()]
+    let lens = s.materials[s.add_finish(Finish { color: .Some(math.Vec3.splat(0.5)), glow: 1000.0, beam: 30.0 }, false)?.material.to_u64()]
+    let bulb = s.materials[s.add_finish(Finish { color: .Some(math.Vec3.splat(0.5)), glow: 1000.0 }, false)?.material.to_u64()]
     // Within 15 degrees of its middle a beam is more than ten times as bright as the same light that goes all around.
     assert beam_of(30.0) == 8 && beam_of(1.0) == 1 && beam_of(500.0) == 15 && beam_of(0.0) == 0
     assert lens.emissive.x > bulb.emissive.x * 10.0 && beam_share(bulb.flags, -1.0) == 1.0
     assert (beam_share(lens.flags, std.f32.cos(0.2618)) - 0.51).abs() < 0.03 && beam_share(lens.flags, std.f32.cos(0.6)) < 0.02 && beam_share(lens.flags, -0.1) == 0.0
-    let red = s.add_finish(Finish.read("#ff0000"), false)
+    let red = s.add_finish(Finish.read("#ff0000"), false)?
     assert s.materials[red.material.to_u64()].base == math.Vec3.new(WHITEST, 0.0, 0.0)
-    let lit = s.materials[s.add_finish(Finish { color: .Some(math.Vec3.splat(0.5)), glow: 3141.5927 }, false).material.to_u64()].emissive
+    let lit = s.materials[s.add_finish(Finish { color: .Some(math.Vec3.splat(0.5)), glow: 3141.5927 }, false)?.material.to_u64()].emissive
     // A thousand candelas for each square meter, once the light has the color of lamps.
     assert (lit.x - 1.0).abs() < 0.01 && (lit.y * 0.745 - 1.0).abs() < 0.01
     // The globe of a lamp shines through a layer of glass, and other surfaces have none.
-    let globe = s.materials[s.add_finish(Finish { of: "opal", glow: 700.0 }, false).material.to_u64()]
+    let globe = s.materials[s.add_finish(Finish { of: "opal", glow: 700.0 }, false)?.material.to_u64()]
     assert globe.coat == 1.0 && globe.coat_roughness == 0.3 && globe.emissive.x > 0.0 && lens.coat == 0.0
 } }
 
@@ -257,25 +273,50 @@ test "a game can name materials of its own" { provide { std.sys.MemFs } {
     let s = Scene.new()
     std.sys.Fs.make_dir_all("moss")?
     for file in ["moss/color.jpg", "moss/normal.jpg", "moss/shine.png"] { std.sys.Fs.write(file, [])? }
-    s.name_material(NewMaterial { name: "moss", pictures: "moss", wide: .Some(2.5), color: .Some(math.Vec3.new(0.1, 0.2, 0.1)), rough: .Some(0.9), like: "stone" })
-    s.name_material(NewMaterial { name: "hull", of: "steel", color: .Some(math.Vec3.new(0.1, 0.1, 0.4)), rough: .Some(0.7) })
-    s.name_material(NewMaterial { name: "pane", of: "glass" })
-    s.name_material(NewMaterial { name: "canvas", color: .Some(math.Vec3.new(0.3, 0.3, 0.2)), fabric: "twill" })
-    let a = s.add_finish(Finish.read("moss"), true)
+    s.name_material(NewMaterial { name: "moss", pictures: "moss", wide: .Some(2.5), color: .Some(math.Vec3.new(0.1, 0.2, 0.1)), rough: .Some(0.9), like: "stone" })?
+    s.name_material(NewMaterial { name: "hull", of: "steel", color: .Some(math.Vec3.new(0.1, 0.1, 0.4)), rough: .Some(0.7) })?
+    s.name_material(NewMaterial { name: "pane", of: "glass" })?
+    s.name_material(NewMaterial { name: "canvas", color: .Some(math.Vec3.new(0.3, 0.3, 0.2)), fabric: "twill" })?
+    let a = s.add_finish(Finish.read("moss"), true)?
     let m = s.materials[a.material.to_u64()].clone()
     assert a.wide == 2.5 && s.textures.len() == 3 && s.textures[m.specular_texture.to_u64()].path == "moss/shine.png" && m.base.distance(math.Vec3.ONE) < 0.001 && (m.roughness - 1.0).abs() < 0.001
     assert s.material_likes[a.material.to_u64()] == "stone" && !a.grained
-    let b = s.materials[s.add_finish(Finish.read("hull"), false).material.to_u64()].clone()
+    let b = s.materials[s.add_finish(Finish.read("hull"), false)?.material.to_u64()].clone()
     assert b.base.z == 0.4 && b.roughness == 0.7 && b.specular.x == 1.0
-    assert s.materials[s.add_finish(Finish { of: "hull", rough: .Some(0.2) }, false).material.to_u64()].roughness == 0.2
-    assert s.materials[s.add_finish(Finish.read("pane"), false).material.to_u64()].flags & MATERIAL_GLASS != 0
-    let c = s.materials[s.add_finish(Finish.read("canvas"), false).material.to_u64()].clone()
+    assert s.materials[s.add_finish(Finish { of: "hull", rough: .Some(0.2) }, false)?.material.to_u64()].roughness == 0.2
+    assert s.materials[s.add_finish(Finish.read("pane"), false)?.material.to_u64()].flags & MATERIAL_GLASS != 0
+    let c = s.materials[s.add_finish(Finish.read("canvas"), false)?.material.to_u64()].clone()
     assert c.fabric == fabric_number("twill") && c.roughness == 0.9
-    let silk = s.materials[s.add_finish(Finish { of: "canvas", fabric: "satin" }, false).material.to_u64()].clone()
+    let silk = s.materials[s.add_finish(Finish { of: "canvas", fabric: "satin" }, false)?.material.to_u64()].clone()
     assert silk.fabric == fabric_number("satin") && silk.base.x == 0.3
     // The same cloth as one layer is another material, and only that lets light through.
-    s.name_material(NewMaterial { name: "sail", of: "canvas", thin: true })
-    let sail = s.materials[s.add_finish(Finish.read("sail"), false).material.to_u64()].clone()
-    let veil = s.materials[s.add_finish(Finish { of: "canvas", thin: true }, false).material.to_u64()].clone()
+    s.name_material(NewMaterial { name: "sail", of: "canvas", thin: true })?
+    let sail = s.materials[s.add_finish(Finish.read("sail"), false)?.material.to_u64()].clone()
+    let veil = s.materials[s.add_finish(Finish { of: "canvas", thin: true }, false)?.material.to_u64()].clone()
     assert sail.is_thin() && sail.opens() && veil.is_thin() && !c.is_thin()
+    // What is woven sounds like cloth, unless it says another.
+    s.name_material(NewMaterial { name: "tarp", fabric: "nylon", like: "plastic" })?
+    for (f, like) in [(Finish.read("canvas"), "fabric"), (Finish { fabric: "wool" }, "fabric"), (Finish.read("tarp"), "plastic")] {
+        assert s.material_likes[s.add_finish(f, false)?.material.to_u64()] == like
+    }
+} }
+
+test "a material that nobody knows is refused, and one of glass is clear" { provide { std.sys.MemFs } {
+    let s = Scene.new()
+    s.name_material(NewMaterial { name: "pane", of: "glass" })?
+    assert s.is_clear("pane")? && s.is_clear("glass")? && !s.is_clear("oak")? && !s.is_clear("#ffffff")?
+    let why = try {
+        let _ = s.add_finish(Finish.read("okay"), false)?
+        ""
+    } catch { BadFile { path, why } => "$path: $why" }
+    assert why.starts_with("material okay: there is no material of this name. The engine has oak, ") && why.contains("glass") && why.contains("the game has pane")
+    assert (try s.name_material(NewMaterial { name: "x", of: "woood" })) is .Err(_)
+} }
+
+test "a material has a grain when it says so" { provide { std.sys.MemFs } {
+    let s = Scene.new()
+    s.name_material(NewMaterial { name: "bark", color: .Some(math.Vec3.splat(0.2)), like: "wood" })?
+    s.name_material(NewMaterial { name: "ash", color: .Some(math.Vec3.splat(0.5)), like: "wood", grain: .Some(true) })?
+    s.name_material(NewMaterial { name: "dark", of: "oak", like: "plastic" })?
+    assert !s.add_finish(Finish.read("bark"), false)?.grained && s.add_finish(Finish.read("ash"), false)?.grained && s.add_finish(Finish.read("dark"), false)?.grained
 } }
