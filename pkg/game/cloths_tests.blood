@@ -56,7 +56,11 @@ priv fn told(from_: str, to: str, play: str) -> str needs { ichor.script.Js, std
 test "what a cloth can't have is told with what would fit" {
     provide { std.sys.Host, ichor.script.Js } {
         assert told("[1.2, 0.8]", "[1.2, 0.01]", "")?.contains("a cloth has two sides of 0.05 to 12 meters")
+        assert told("fabric: \"silk\",", "fabric: \"silk\", hem: 0.5,", "")?.contains("meters wide, and not 0.5")
+        assert told("fabric: \"silk\",", "fabric: \"silk\", settled: -1,", "")?.contains("seconds when the place shows, and not for -1")
         assert told("  state:", "  carry: true,\n  state:", "")?.contains("a cloth has no carry")
+        assert told("  state:", "  made_of: \"metal\",\n  state:", "")?.contains("a cloth has no made_of")
+        assert told("", "", "    player.give(shawl)")?.contains("shawl is a cloth, which nobody carries")
         assert told("  state:", "  body: \"loose\",\n  state:", "")?.contains("a cloth has no body")
         assert told("[0.9, 0.9]]", "[0.9, 1.9]]", "")?.contains("is no point of a cloth")
         assert told("color: self.color", "turn: 20", "")?.contains("whose pose has no turn")
@@ -133,11 +137,18 @@ test "the wind gets to cloth in the open, and not to cloth in a room" {
 
 test "cloth that has flown apart tells of it" {
     let c = Cloth { thing: 0, weave: Weave { name: "rag", size: math.Vec2.new(2.0, 1.0), upright: false, fabric: "silk", color: math.Vec3.ONE }, sheet: 0, material: 0, fabric: "silk", color: math.Vec3.ONE, closed: [], at: math.Vec3.ZERO, turn: math.Quat.IDENTITY, home: (math.Vec3.ZERO, math.Quat.IDENTITY), spots: [math.Vec2.new(0.0, 0.0), math.Vec2.new(1.0, 0.0), math.Vec2.new(0.0, 1.0)], triangles: [0, 1, 2] }
-    assert c.drawn_out() == 1.0
-    c.now = [math.Vec3.new(0.0, 0.0, 0.0), math.Vec3.new(2.0, 0.0, 0.0), math.Vec3.new(0.0, 0.0, 3.0)]
-    assert (c.drawn_out() - 3.0).abs() < 1.0e-5
+    assert c.drawn_out(0, 1) is .None
+    c.now = [math.Vec3.new(0.0, 0.0, 0.0), math.Vec3.new(2.0, 0.0, 0.0), math.Vec3.new(0.0, 0.0, 1.0)]
+    assert c.drawn_out(0, 1) is .Some(r) && (r.share - 1.0).abs() < 1.0e-5
+    c.now[2] = math.Vec3.new(0.0, 0.0, 5.0)
+    let r = c.drawn_out(0, 1) ?? Rip { point: 0, at: math.Vec3.ZERO, share: 0.0 }
+    assert (r.share - 5.0).abs() < 1.0e-5 && r.point == 2 && r.at.z == 5.0
+    let told = c.fault(r, 12)
+    assert told.contains("the silk of rag flies apart") && told.contains("frame 12") && told.contains("[0.0, 1.0]") && told.contains("5.0 times")
+    // There is no triangle after the first one.
+    assert c.drawn_out(1, 8) is .Some(none) && none.share == 0.0
     c.now[1] = math.Vec3.splat(std.f32.NAN)
-    assert c.drawn_out() == 1.0e6
+    assert c.drawn_out(0, 1) is .Some(lost) && lost.share == 1.0e6
 }
 
 test "a garment lies on its back with its neck to the front of the thing, or hangs with its own front there" {
@@ -153,7 +164,9 @@ test "a garment lies on its back with its neck to the front of the thing, or han
     assert lies[0].distance(math.Vec3.new(1.0, 0.0, 0.3)) < 1.0e-5 && lies[1].distance(math.Vec3.new(1.0, 0.0, -0.3)) < 1.0e-5 && lies[2].distance(math.Vec3.new(1.0, 0.2, -0.1)) < 1.0e-5
     assert c.held_on("back", math.Vec2.new(0.0, 0.9)) == [1u32] && c.held_on("hood", math.Vec2.ZERO) == [] && c.held_near(math.Vec3.new(1.0, 1.0, -0.1)) == [2u32]
     c.now = c.begins()
-    assert (c.drawn_out() - 1.0).abs() < 1.0e-5
+    assert c.drawn_out(0, 1) is .Some(whole) && (whole.share - 1.0).abs() < 1.0e-5
+    c.now[1] = math.Vec3.new(1.0, 0.0, -9.0)
+    assert c.drawn_out(0, 1) is .Some(torn) && torn.point == 1 && c.fault(torn, 3).contains("the wool of coat flies apart: in frame 3 its point [0.0, 1.0] of its back is at")
     hung.weave.upright = true
     hung.sew(4, math.Vec3.X, points, [0, 1, 2], pieces)
     assert hung.begins()[1].distance(math.Vec3.new(1.0, 0.6, 0.1)) < 1.0e-5 && hung.begins()[2].distance(math.Vec3.new(1.0, 0.4, -0.1)) < 1.0e-5

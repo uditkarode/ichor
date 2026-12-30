@@ -6,6 +6,10 @@ const [w, h, d] = [2, 0.82, 0.9]
 export default model({
   size: [w, h, d],
   top: 0.44,
+  weight: 45,
+  made_of: "fabric",
+  stands: "floor",
+  seat: [0, 0.44, -0.09],
   words: "couch, settee, green sofa",
   parts: [
     each([-1, 1], x => each([-1, 1], z => ({ tube: [[x * (w / 2 - 0.13), 0.14, z * (d / 2 - 0.12)], [x * (w / 2 - 0.1), 0, z * (d / 2 - 0.09)]], radius: [0.022, 0.012], material: "walnut" }))),

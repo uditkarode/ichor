@@ -20,9 +20,7 @@ pub fn cloth_material(fabric: u32, color: math.Vec3) -> Material {
 }
 
 /// A model for things that are a cloth, for whoever asks how large they are. The scene shows the cloth itself, which has no parts that move.
-pub fn Scene.cloth_model(mut s: Scene, name: str, size: math.Vec3) -> Model {
-    Model { name: name.clone(), size, middle: math.Vec3.new(0.0, size.y * 0.5, 0.0), corners: [], round: false, solids: [], material: s.add_material_like(name, cloth_material(0, math.Vec3.splat(0.5)), "fabric"), pieces: [] }
-}
+pub fn cloth_model(name: str, size: math.Vec3) -> Model { Model { name: name.clone(), size, middle: math.Vec3.new(0.0, size.y * 0.5, 0.0), pieces: [], made_of: "fabric" } }
 
 /// The number that a fabric has in `Scene.cloth`, which takes it in when it is new there. `fabric` is its number among those of the engine.
 pub fn Scene.cloth_fabric(mut s: Scene, fabric: u32) -> u32 {
@@ -194,8 +192,8 @@ test "rooms and things are solid for cloth, and leaves, sheets and what is only 
         let leaf = s.add_material("leaves", Material { flags: MATERIAL_CUTOUT | MATERIAL_FOLIAGE, matter: .Leaves })
         assert s.add_solids().len() == 0
         let _ = s.add_sheet(ichor.cloth.grid(1.0, 1.0, 0.5, s.cloth_fabric(8)), 1, wood, 0.0)
-        s.add_blocks([(Block { at: math.Vec3.new(0.0, -0.1, 0.0), half: math.Vec3.new(3.0, 0.1, 2.0), heading: 0.3 }, "oak")])
-        s.add_blocks_as("skirting", true, [(Block { at: math.Vec3.new(0.0, 0.1, 2.0), half: math.Vec3.new(3.0, 0.1, 0.01) }, "oak")])
+        s.add_blocks([(Block { at: math.Vec3.new(0.0, -0.1, 0.0), half: math.Vec3.new(3.0, 0.1, 2.0), heading: 0.3 }, "oak")])?
+        s.add_slabs("skirting", true, [Slab { block: Block { at: math.Vec3.new(0.0, 0.1, 2.0), half: math.Vec3.new(3.0, 0.1, 0.01) }, of: "oak" }])?
         let box = s.add_box(math.Vec3.new(0.1, 0.2, 0.3), wood)
         let (still, plant, loose) = (s.add_object("chest", false), s.add_object("plant", false), s.add_object("ball", true))
         let far_ = math.Transform.from_translation(math.Vec3.new(40.0, 0.0, 0.0))

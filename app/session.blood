@@ -71,6 +71,10 @@ pub struct Session {
     /// The width of the pictures that a script is about when its commands do not say, or 0 for the full one.
     priv wide: u64 = 0
     priv gpu_ms: f64 = 0.0
+    /// Whether each frame looks over all of the cloth for places where it has flown apart.
+    looks_on: bool = false
+    /// What was told last of cloth that has flown apart.
+    told_cloth: str = ""
     /// Milliseconds of the graphics card, averaged over the last frames.
     priv load: f64 = 0.0
     priv frames: u64 = 0
@@ -630,6 +634,7 @@ pub fn Session.run(mut s: Session, line: str) -> str needs { ichor.gpu.Gpu, icho
         image.Error.PixelLimit { w, h } => .Some(Refused { why: "a picture of $w by $h pixels is too large" })
     }
     if why is .Some(x) { return x.answer() }
+    if s.torn_cloth() is .Some(fault) { j.field_str("fault", fault) }
     j.field_bool("ok", true)
     j.field_f64("ms", round_to((std.perf.now_ns() - started).to_f64() / 1000000.0, 10.0))
     j.end_object()

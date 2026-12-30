@@ -79,7 +79,7 @@ test "a garment that lies in the place is put on, goes on as it lies when it com
         let s = ichor.scene.Scene.new()
         let filling = guests(["Ann"])
         filling.people[0].wardrobe = ichor.game.Wardrobe { garments: ["tube_skirt"], kinds: ["blouse"] }
-        filling.things = [ichor.game.Placement { name: "laundry", kind: "blouse", model: "cloth of blouse", body: "thin", weight: .None, grip: .None, at: [2.0, 0.0, 0.0], turn: [0.0, 0.0, 0.0, 1.0], forms: [] }]
+        filling.things = [ichor.game.Placement { name: "laundry", kind: "blouse", model: "cloth of blouse", body: "thin", weight: .None, at: [2.0, 0.0, 0.0], turn: [0.0, 0.0, 0.0, 1.0], forms: [] }]
         let weave = ichor.game.Weave { name: "cloth of blouse", size: math.Vec2.ONE, upright: false, fabric: "jersey", color: math.Vec3.ONE, garment: "plain_shirt", figure: "Ann", own: true }
         let cloths: Vec<ichor.game.Cloth> = [ichor.game.Cloth.new(0, weave, math.Vec3.X.scale(2.0), math.Quat.IDENTITY)]
         let people = load_people(mut s, ["/people"], 0, [role_of(p) for p in filling.people])?

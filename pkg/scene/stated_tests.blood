@@ -51,9 +51,9 @@ test "light goes through what says that it is glass, and a share of it is refuse
 } }
 
 test "a game says that cloth of a file is a single layer, and of what" { provide { std.sys.MemFs } {
-    let silk = square_of("\"alphaMode\":\"OPAQUE\"", [Said { name: "it", fabric: "silk", thin: true }])?.materials[0]
+    let silk = square_of("\"alphaMode\":\"OPAQUE\"", [Said { name: "it", fabric: "silk", bolt: [1.0, 1.0], thin: true }])?.materials[0]
     assert silk.is_thin() && silk.opens() && silk.fabric == fabric_number("silk")
-    assert !square_of("\"alphaMode\":\"OPAQUE\"", [Said { name: "it", fabric: "silk" }])?.materials[0].is_thin()
+    assert !square_of("\"alphaMode\":\"OPAQUE\"", [Said { name: "it", fabric: "silk", bolt: [1.0, 1.0] }])?.materials[0].is_thin()
     // The fabric may be that of the file, whose own share of light then stays.
     let own = "\"extras\":{\"fabric\":\"linen\"},\"extensions\":{\"KHR_materials_diffuse_transmission\":{\"diffuseTransmissionFactor\":0.25}}"
     let linen = square_of(own, [Said { name: "it", thin: true }])?.materials[0]

@@ -7,11 +7,13 @@ priv const TAKES: f32 = 0.25
 priv const TAKES_AT_MOST: f32 = 4.0
 /// Frames after a cloth was laid down until the graphics card tells where it is since then.
 priv const TELLS_AFTER: u32 = 4
-/// Up to where it can be drawn out, as a share of its length, cloth is looked through for places where it goes through itself.
-priv const STILL_WHOLE: f32 = 4.0
+/// Cloth with a side of a triangle that is more than so many times as long as it is on the cloth has flown apart. No light on it is worth a look then.
+priv const WHOLE: f32 = 4.0
+/// Each frame looks for that in one of so many triangles, and in all of them while `cloths` looks on.
+priv const LOOKED_IN: u64 = 8
 
 /// What the graphics card heard last of a cloth.
-struct Draped { laid: u64 = 0, fabric: str, color: math.Vec3, closed: Vec<f32>, away: bool = false, waits: u32 = 0 }
+struct Draped { laid: u64 = 0, fabric: str, color: math.Vec3, closed: Vec<f32>, away: bool = false, waits: u32 = 0, looked: u64 = 0, fault: str = "" }
 
 /// A grip that is at work: its number in the scripts and on the graphics card, where it took hold of a part of the cloth, and for how many seconds.
 @derive(Copy) struct Clasped { id: u64, grip: u32, from_: Option<math.Vec3>, since: f32 = 0.0 }
@@ -34,8 +36,28 @@ fn Session.move_cloths(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fai
         s.plays[0].stage.cloths[i].rests = !s.r.world.sheets[0].awake(sheet)
         if s.plays[0].draped[i].waits > 0 {
             if seconds > 0.0 { s.plays[0].draped[i].waits -= 1 }
-        } else if s.r.world.sheets[0].points(sheet) is .Some(now) { s.plays[0].stage.cloths[i].now = now }
+        } else if s.r.world.sheets[0].points(sheet) is .Some(now) {
+            s.plays[0].stage.cloths[i].now = now
+            s.look_over(i, if s.looks_on { 1 } else { LOOKED_IN })
+        }
     }
+}
+
+/// Looks whether a cloth is whole, in each `every`th triangle and in others the next time.
+priv fn Session.look_over(mut s: Session, i: u64, every: u64) {
+    if s.plays[0].draped[i].fault != "" { return }
+    let from_ = s.plays[0].draped[i].looked % every
+    s.plays[0].draped[i].looked += 1
+    let c: view ichor.game.Cloth = s.plays[0].stage.cloths[i]
+    let fault = if c.drawn_out(from_, every) is .Some(r) { if r.share > WHOLE { c.fault(r, s.frames) } else { "" } } else { "" }
+    s.plays[0].draped[i].fault = fault
+}
+
+/// What is wrong with the first cloth that has flown apart, until it is laid down anew.
+fn Session.torn_cloth(s: Session) -> Option<str> {
+    if s.plays.len() == 0 { return .None }
+    for d in s.plays[0].draped { if d.fault != "" { return .Some(d.fault.clone()) } }
+    .None
 }
 
 /// Whether cloth waits that has to fall before the place shows. The first picture brings it and all that it falls on to the graphics card.
@@ -46,6 +68,10 @@ fn Session.settle_cloth(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fa
     let longest: f32 = 0.0
     for c in s.plays[0].stage.cloths { longest = std.f32.max(longest, c.weave.settled) }
     s.r.settle_cloth(longest)?
+    for i in 0..s.plays[0].stage.cloths.len() {
+        s.plays[0].stage.cloths[i].now = s.r.world.sheets[0].newest_points(s.plays[0].stage.cloths[i].sheet)
+        s.look_over(i, 1)
+    }
     s.gpu_ms = s.r.draw(seconds)?
 }
 
@@ -71,6 +97,7 @@ priv fn Session.dress_cloth(mut s: Session, i: u64) needs { ichor.gpu.Gpu } fail
         s.r.world.sheets[0].put(sheet, points)
         s.plays[0].draped[i].laid = laid
         s.plays[0].draped[i].waits = TELLS_AFTER
+        s.plays[0].draped[i].fault = ""
     }
     if shows || hides {
         s.r.world.show_sheet(sheet, !away)
@@ -172,6 +199,8 @@ fn Session.tell_cloths(mut s: Session, w: Words, mut j: std.json.Writer) needs {
     for _ in 0..frames { s.timed_frame(mut times)? }
     times.tell(mut j)
     let all: Vec<StepCost> = []
+    s.looks_on = true
+    defer s.looks_on = false
     s.r.apart = true
     defer s.r.apart = false
     for _ in 0..frames {
@@ -188,10 +217,10 @@ fn Session.tell_cloths(mut s: Session, w: Words, mut j: std.json.Writer) needs {
         j.field_str("fabric", c.fabric)
         j.field_u64("points", c.count())
         j.field_bool("rests", c.rests)
-        let drawn_out = c.drawn_out()
+        let drawn_out: f32 = if c.drawn_out(0, 1) is .Some(r) { r.share } else { 1.0 }
         j.field_f64("drawn_out", round_to(drawn_out.to_f64(), 100.0))
         // Cloth that has flown apart crosses everything, and counting that takes minutes.
-        if c.now.len() > 0 && drawn_out < STILL_WHOLE { j.field_u64("crossings", ichor.cloth.cuts(c.now, corners, c.now, corners, true).to_u64()) }
+        if c.now.len() > 0 && drawn_out < WHOLE { j.field_u64("crossings", ichor.cloth.cuts(c.now, corners, c.now, corners, true).to_u64()) }
         j.end_object()
     }
     j.end_array()

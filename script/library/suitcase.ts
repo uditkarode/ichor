@@ -6,6 +6,10 @@ const trim = { of: "leather", color: "#3a2114" } as const
 
 export default model({
   size: [w, h, d],
+  hold: { grip: "handle", at: [0, 0.41, 0], thumb: "left", thick: 0.019 },
+  weight: 5,
+  made_of: "fabric",
+  stands: "floor",
   words: "leather suitcase, luggage, travel case, baggage",
   parts: [
     // Two shells that meet in a seam, with corners of darker leather.

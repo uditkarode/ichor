@@ -134,8 +134,8 @@ export function clothMistakes(name: string, def: KindDef, files: Files): Refusal
   else if (c.cloth.length !== 2 || c.cloth.some(x => !(x >= LEAST && x <= MOST))) out.push(new Refusal(`a cloth has two sides of ${LEAST} to ${MOST} meters, and not ${JSON.stringify(c.cloth)}`, { at, example: EXAMPLE }))
   if (c.settled !== undefined && !(c.settled >= 0 && c.settled <= SETTLED)) out.push(new Refusal(`a cloth has been falling for 0 to ${SETTLED} seconds when the place shows, and not for ${c.settled}`, { at, example: 'model: { cloth: [1.4, 1.4], fabric: "silk", settled: 3 }' }))
   if (!isGarment(c) && c.hem !== undefined && !(c.hem >= 0 && c.hem <= WIDEST_HEM)) out.push(new Refusal(`the hem of a cloth is 0 to ${WIDEST_HEM} meters wide, and not ${c.hem}`, { at, example: 'model: { cloth: [1.4, 1.4], fabric: "silk", hem: 0.02 }' }))
-  const odd = (["weight", "aim", "carry", "worn", "travel", "drives", "climb"] as const).filter(k => def[k] !== undefined)
-  if (odd.length) out.push(new Refusal(`a cloth has no ${odd.join(" and no ")}. It weighs what its fabric weighs, and a grip holds it and moves it`, { at, example: 'self.grip("hand", { at: "top_left", by: player })' }))
+  const odd = (["weight", "made_of", "hold", "rim", "seat", "handle", "aim", "carry", "worn", "travel", "drives", "climb"] as const).filter(k => def[k] !== undefined)
+  if (odd.length) out.push(new Refusal(`a cloth has no ${odd.join(" and no ")}. It weighs what its fabric weighs and sounds like that, and a grip holds it and moves it`, { at, example: 'self.grip("hand", { at: "top_left", by: player })' }))
   if (def.body !== "thin") out.push(new Refusal(`a cloth has no body of the kind "${def.body}": it bends around what is solid by itself`, { at, example: EXAMPLE }))
   const parts = isGarment(c) ? [] : [...hangsBy(c).map(p => p[1]), ...Object.values(c.fastens ?? {}).flat()]
   for (const p of parts) try { partOf(c, p, files.garments) } catch (e) { if (!(e instanceof Refusal)) throw e; out.push(new Refusal(e.why, { ...e.more, at })) }
@@ -147,7 +147,7 @@ export function clothMade(name: string, c: ClothDef, fabrics: string[], garments
   const size = sizeOfCloth(c, garments), { fabric, color } = looksOf(c, garments)
   const own = isGarment(c) ? { fabrics: [], size: [size[0], c.hangs ? size[1] : size[2]] as [number, number], hem: 0, fastens: [], garment: c.garment, figure: c.figure }
     : { fabrics, size: [...c.cloth] as [number, number], hem: c.hem ?? HEM, fastens: Object.values(c.fastens ?? {}).map(([a, b]) => [...partOf(c, a, garments).part, ...partOf(c, b, garments).part]) }
-  return { name, size, file: null, turn: 0, parts: null, cloth: { ...own, upright: !!c.hangs, fabric, color, settled: c.settled ?? 0 } }
+  return { name, size, made_of: "fabric", file: null, turn: 0, parts: null, cloth: { ...own, upright: !!c.hangs, fabric, color, settled: c.settled ?? 0 } }
 }
 /** The fabric and the color that a cloth begins with. A garment has the fabric of its file, and "own" is the color there. */
 const looksOf = (c: ClothDef, garments: Garments): { fabric: string; color: string } =>

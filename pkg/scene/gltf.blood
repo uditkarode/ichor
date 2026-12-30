@@ -145,8 +145,8 @@ priv fn picture_of(t: GTexture) -> Option<u64> {
 /// of weather, wear and gloss in its pictures already. `fabric` is what it is woven or knitted of, and `fabrics` a picture that says it for
 /// each place. How its threads run is said by `threads` or `bolt`, as `Threads.read` takes them. `stones` is a map of the single stones of
 /// a wall or of paving, which tools/stones.py makes. Without `vertex_colors` the colors of the corners in its meshes mean something else
-/// and don't show.
-@derive(std.Json) priv struct GMaterialExtras { is: str = "", like: str = "", layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, gray: f64 = 0.0, finished: bool = false, relief: str = "", solid: str = "", fabric: str = "", fabrics: Option<GTextureRef>, threads: str = "", bolt: Vec<f64> = [], stones: Option<GTextureRef> = .None, vertex_colors: bool = true }
+/// and don't show. `grip` is that of `Material`.
+@derive(std.Json) priv struct GMaterialExtras { is: str = "", like: str = "", layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, gray: f64 = 0.0, finished: bool = false, relief: str = "", solid: str = "", fabric: str = "", fabrics: Option<GTextureRef>, threads: str = "", bolt: Vec<f64> = [], stones: Option<GTextureRef> = .None, vertex_colors: bool = true, grip: f64 = 1.0 }
 @derive(std.Json) priv struct GSkin { joints: Vec<u64>, @std.Json(rename: "inverseBindMatrices") inverse_bind: Option<u64>, extras: Option<GFit> }
 /// What `tools/add_character.py` says about how clips fit a figure. `shifts` has x, y and z for each joint.
 @derive(std.Json) priv struct GFit { size: f64 = 1.0, shifts: Vec<f64> = [], face: f64 = 1.0, woman: bool = false }
@@ -398,11 +398,11 @@ priv fn corners(g: GFile, files: [std.bytes.Bytes], accessor: u64) -> Vec<u32> {
 /// Whether garments fit the figure in a glTF file: it has a solid for cloth to lie on, and none of its materials has clothes of its own.
 pub fn takes_clothes(text: str) -> bool {
     let .Some(g) = (try std.json.decode<GFile>(text)).ok() else { return false }
-    g.nodes.any(|n| is_solid(n)) && !g.materials.any(|m| if m.extras is .Some(e) { e.layer == "body" || e.layer == "cloth" } else { false })
+    g.nodes.any(|n| is_for_cloth(n)) && !g.materials.any(|m| if m.extras is .Some(e) { e.layer == "body" || e.layer == "cloth" } else { false })
 }
 
 /// Whether a mesh is only there for cloth to lie on.
-fn is_solid(n: GNode) -> bool { if n.extras is .Some(e) { e.solid == "cloth" } else { false } }
+fn is_for_cloth(n: GNode) -> bool { if n.extras is .Some(e) { e.solid == "cloth" } else { false } }
 
 priv fn solid_in(g: GFile, files: [std.bytes.Bytes], m: GMesh, slot: [u32]) -> RigSolid {
     let out = RigSolid { points: [], triangles: [], joints: [], weights: [] }
@@ -511,6 +511,7 @@ priv fn skeleton(g: GFile, files: [std.bytes.Bytes], skin: GSkin) -> (Skeleton, 
         let shifts = [math.Vec3.new(f.shifts[x.1 * 3].to_f32(), f.shifts[x.1 * 3 + 1].to_f32(), f.shifts[x.1 * 3 + 2].to_f32()) for x in depth]
         out.fit = .Some(Fit { size: f.size.to_f32(), shifts, face: f.face.to_f32(), woman: f.woman })
     }
+    out.joints = slot.clone()
     (out, slot)
 }
 
@@ -688,6 +689,7 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
     let first_material = s.materials.len()
     for m in g.materials {
         let made = material(mut s, g, o.pictures, m)
+        if m.extras is .Some(e) { made.grip = e.grip.to_f32() }
         let _ = s.add_material_like(m.name, made, if m.extras is .Some(e) { e.like.clone() } else { "" })
     }
     let plain = s.materials.len()
@@ -697,7 +699,7 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
     let ranges: Vec<(u64, u64)> = []
     let attributes: Map<u64, u64> = Map.new()
     let solid: Set<u64> = Set.new()
-    for n in g.nodes { if is_solid(n) { if n.mesh is .Some(m) { let _ = solid.insert(m) } } }
+    for n in g.nodes { if is_for_cloth(n) { if n.mesh is .Some(m) { let _ = solid.insert(m) } } }
     for at in 0..g.meshes.len() {
         let m = g.meshes[at]
         let first = s.meshes.len()
@@ -766,7 +768,7 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
         let owner = below.whole ?? owner
         if node.mesh is .Some(m) && node.skin is .Some(k) {
             let (bones, slot) = skeleton(g, files, g.skins[k])
-            if is_solid(node) {
+            if is_for_cloth(node) {
                 let solid = solid_in(g, files, g.meshes[m], slot)
                 solid.arrange()
                 solids.push((k, move solid))

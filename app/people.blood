@@ -110,8 +110,12 @@ priv fn People.figure(mut p: People, mut s: ichor.scene.Scene, things: ichor.peo
     let own = std.path.join(std.path.parent(path) ?? ".", "creature.json")
     if std.sys.Fs.exists(own)? {
         let text = try { std.sys.Fs.read_text(own)? } catch { std.Malformed { .. } => "", _ => ? }
-        let .Some(facts) = (try std.json.decode<ichor.people.CreatureFacts>(text)).ok() else { fail ichor.scene.BadFile { path: own.clone(), why: "it does not tell how the animal is built. Make the figure again with ichor add character" } }
-        p.cast.add_creature(name, s.rigs[rig].skeleton, facts, ichor.scene.load_clips(path)?)
+        let facts = ichor.people.read_creature(own, text)?
+        let clips = ichor.scene.load_clips(path)?
+        let own_clips = [c.name.clone() for c in clips] == [c.name.clone() for c in facts.clips]
+        if !own_clips { fail ichor.people.unfit(own, "clips are not those of the glTF file beside it") }
+        if facts.beyond(s.rigs[rig].skeleton.names.len()) is .Some(why) { fail ichor.people.unfit(own, why) }
+        p.cast.add_creature(name, s.rigs[rig].skeleton, facts, clips)
         p.plans.append_move([ichor.motion.DollPlan.none()])
         return p.cast.kinds.len() - 1
     }

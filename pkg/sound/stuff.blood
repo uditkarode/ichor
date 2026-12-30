@@ -23,13 +23,23 @@ pub fn Stuff.read(word: str) -> Option<Stuff> {
     }
 }
 
-/// As one says it, for people.
-pub fn Stuff.word(s: Stuff) -> str { std.text.ascii_lower_str("$s").split(".")[1].clone() }
+/// The word that `Stuff.read` takes for it.
+pub fn Stuff.word(s: Stuff) -> str {
+    match s {
+        .Cloth => "fabric"
+        .Plants => "grass"
+        _ => std.text.ascii_lower_str("$s").split(".")[1].clone()
+    }
+}
 
 pub fn Stuff.index(s: Stuff) -> u8 {
     for i in 0..STUFFS.len() { if STUFFS[i] == s { return i.to_u8() } }
     0
 }
+
+/// The number of what something is made of that nobody says. It sounds like stone.
+pub const UNTOLD: u8 = 255
+pub fn index_of(s: Option<Stuff>) -> u8 { if s is .Some(x) { x.index() } else { UNTOLD } }
 
 pub fn Stuff.from_index(i: u64) -> Stuff { if i < STUFFS.len() { STUFFS[i] } else { .Stone } }
 

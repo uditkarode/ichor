@@ -2,6 +2,7 @@ import { each, model } from "ichor"
 
 export default model({
   size: [0.72, 0.2, 0.72],
+  made_of: "plastic",
   words: "drone, quadcopter",
   parts: [
     { ball: [0.13, 0.06, 0.17], at: [0, 0.05, 0], material: { of: "plastic", color: "#e8e4da", rough: 0.3 } },

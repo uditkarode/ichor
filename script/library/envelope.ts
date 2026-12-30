@@ -6,6 +6,11 @@ const wax = { color: "#7c1712", rough: 0.28 } as const
 
 export default model({
   size: [w, h, d],
+  hold: { grip: "flat", thumb: "back" },
+  weight: 0.02,
+  made_of: "fabric",
+  stands: "floor",
+  body: "thin",
   words: "sealed letter, mail, sealed envelope, invitation",
   parts: [
     // It lies on its face, so that the flap and its seal show.
