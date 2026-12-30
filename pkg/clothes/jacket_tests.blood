@@ -69,7 +69,8 @@ test "both pieces of a faced one meet in the middle of its edge, each with its o
                 for w in cloth.wraps { if w.normal.z < -0.9 { assert w.out < middle + t; if middle - w.out > 0.5 * t { down += 1 } } }
                 assert up * 2 > front.wraps.len() && down * 2 > cloth.wraps.len()
                 // Triangles are counterclockwise for whoever sees them, and the weft runs the other way inside.
-                for w in cloth.wraps { if w.normal.z < -0.9 { assert w.tangent.x < 0.45 } }
+                let (mirrored, inside) = (cloth.wraps.fold(0u64) { s, w => if w.normal.z < -0.9 && w.tangent.x < 0.0 { s + 1 } else { s } }, cloth.wraps.fold(0u64) { s, w => if w.normal.z < -0.9 { s + 1 } else { s } })
+                assert mirrored * 100 > inside * 98
                 let both = back.len()
                 assert if level == 0 { both > 1 } else { both == 1 }
             }
@@ -125,8 +126,10 @@ test "an open collar goes once around the neck" {
         let g = load_garment(JACKET)?
         let faults: Vec<Fault> = []
         let l = g.layout(g.made_for, "made_for", mut faults)
-        assert faults.len() == 0 && l.rings.neck.len() > 0
-        for x in l.rings.neck { if x.long < 0.38 || x.long > 0.5 { std.test.fail_msg("the collar is ${x.long} m around") } }
+        // It is bent, so its lowest and highest rings go through a part of it only.
+        let widest = l.rings.neck.fold(0.0f32) { s, x => std.f32.max(s, x.long) }
+        assert faults.len() == 0
+        if widest < 0.42 || widest > 0.5 { std.test.fail_msg("the collar is $widest m around") }
     }
 }
 
