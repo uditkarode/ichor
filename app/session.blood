@@ -1065,6 +1065,9 @@ pub fn Session.need_paint(mut s: Session, strength: f32) needs { ichor.gpu.Gpu, 
     if s.r.prepare_paint() is .Some(why) { fail Refused { why } }
 }
 
+/// Whether pictures between drawn ones are made up while someone plays, which goes with DLSS on graphics cards that can.
+fn Session.makes_frames(s: Session) -> bool needs { ichor.gpu.Gpu } { s.r.settings.upscaler == .Dlss && ichor.gpu.Gpu.info(s.r.dev).uses.contains("frames") }
+
 /// Refuses where `count` pictures between others cannot be made up.
 pub fn Session.need_between(mut s: Session, count: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused } {
     if count == 0.0 { return }

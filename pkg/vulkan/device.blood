@@ -249,6 +249,7 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
     let of_device = proc(get, instance, c"vkGetDeviceProcAddr")?
     has.dlss = dlss.begins(mut d, instance, physical, device, get, of_device)
     defer { if !ready && has.dlss { let _ = Call.c0(dlss.close) } }
+    has.frames = has.dlss && !without.contains("frames") && dlss.most_between != 0 && Call.c0(dlss.most_between) > 0
     if dlss5.can != 0 && (!has.dlss || Call.c0(dlss5.can) != 0) {
         has.dlss5 = false
         dlss5 = Dlss5 {}

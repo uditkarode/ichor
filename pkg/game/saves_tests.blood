@@ -167,6 +167,25 @@ test "settings that do not fit are the usual ones, and the others hold" {
     }
 }
 
+test "the settings offer made-up frames only where the graphics card makes them" {
+    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+        let all: Vec<(str, str)> = [(f.0.clone(), f.1.clone()) for f in FILES]
+        let folders = write_game(all)?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        folders.user = std.path.join(folders.game, "out/saves")
+        let r = run_in(folders)?
+        defer r.game.close()
+        let _ = r.ask("engine_begin", "{\"seed\":1}")?
+        let open = r.ask("engine_save", "")?.replace("\"menu\":null", "\"menu\":\"settings\"").replace("\"page\":\"sound\"", "\"page\":\"picture\"")
+        for makes in [true, false] {
+            let _ = r.ask("engine_begin", "{\"seed\":1,\"keep\":$open,\"person\":{\"upscaler\":\"DLSS\",\"frames\":$makes,\"settings\":{},\"saves\":[]}}")?
+            let _ = r.ask("engine_paint", "[1280,720]")?
+            let told = r.ask("engine_screens", "")?
+            assert told.contains("DLSS") && told.contains("Frame generation") == makes
+        }
+    }
+}
+
 test "a graphics card without room for the upscaling gets the one before, or the automatic one" {
     provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
         let all: Vec<(str, str)> = [(f.0.clone(), f.1.clone()) for f in FILES]
