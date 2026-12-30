@@ -3,7 +3,7 @@ namespace ichor.clothes
 
 /// A tube of cloth out of a front and a back, as short as a garment file can be.
 fn tube(more: str) -> str { "{\"ichor\": \"garment 1\", \"title\": \"Tube\", \"source\": \"the tests\", \"license\": \"CC0\", \"order\": 10, \"fabric\": \"denim\", \"dye\": \"#ff8000\",
-    \"made_for\": {\"waist\": 0.8}, \"ease\": {\"waist\": 0.02},
+    \"made_for\": {\"height\": 1.75, \"waist\": 0.8, \"waist_height\": 1.07, \"hips\": 0.8, \"hip_height\": 0.88}, \"ease\": {\"waist\": 0.02},
     \"pattern\": {\"units_in_meter\": 100, \"panels\": {
         \"front\": {\"vertices\": [[0, 0], [41, 0], [41, 60], [0, 60]], \"edges\": [{\"endpoints\": [0, 1]}, {\"endpoints\": [1, 2]}, {\"endpoints\": [2, 3]}, {\"endpoints\": [3, 0]}], \"around\": \"hips\", \"side\": \"front\"},
         \"back\": {\"vertices\": [[0, 0], [41, 0], [41, 60], [0, 60]], \"edges\": [{\"endpoints\": [0, 1]}, {\"endpoints\": [1, 2], \"curvature\": [0.5, 0.1]}, {\"endpoints\": [2, 3]}, {\"endpoints\": [3, 0]}], \"around\": \"hips\", \"side\": \"back\"}},
@@ -21,7 +21,7 @@ test "a garment is read in meters" {
     assert g.panels[1].fabric == "denim" && g.panels[1].warp == math.Vec2.Y
     assert (g.dye.x - 1.0).abs() < 1.0e-5 && (g.dye.y - 0.2158605).abs() < 1.0e-5 && g.dye.z == 0.0
     assert g.seams[0].a == Side { piece: 0, edge: 1 } && g.seams[0].b == Side { piece: 1, edge: 3 }
-    assert g.made_for.get("waist") == .Some(0.8) && g.made_for.get("hips") is .None
+    assert g.made_for.get("waist") == .Some(0.8) && g.made_for.get("chest") is .None
     // A tenth of the edge's 60 cm to the left of the way up.
     let .Quadratic { by } = g.panels[1].edges[1].bend else { std.test.fail_msg("it bends"); return }
     assert by.distance(math.Vec2.new(0.35, 0.3)) < 1.0e-6

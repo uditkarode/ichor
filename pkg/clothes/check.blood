@@ -18,7 +18,14 @@ pub fn check_garment(text: str) -> Reading {
     g.look_seams(r.numbers, whole, mut more)
     g.look_patches(whole, mut more)
     g.look_places(r.numbers, whole, mut more)
-    if r.faults.len() == 0 { g.look_joined(mut more) }
+    if r.faults.len() == 0 && !whole.any(|w| !w) {
+        g.look_joined(mut more)
+        // Where the pieces are can only be told when they hang together.
+        if !more.any(|f| f.at.starts_with("pattern.stitches") || f.at.starts_with("pattern.panels") && !f.at.contains(".edges[") || f.at.starts_with("sits")) {
+            let l = g.layout(g.made_for, "made_for", mut more)
+            g.look_fit(l, mut more)
+        }
+    }
     r.faults.append_move(more)
     r
 }

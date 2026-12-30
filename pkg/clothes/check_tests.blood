@@ -69,6 +69,21 @@ test "patches, buttons and pieces are where something holds them" {
     assert places_of(alone) == ["pattern.panels.back"]
 }
 
+test "pieces have to be as wide as the file says, and a body has to get into them" {
+    let hem = whole_tube("")
+    assert places_of(hem.replace("\"height\": 1.75, ", "")) == ["made_for.height"]
+    assert places_of(hem.replace(", \"hip_height\": 0.88", "")) == ["made_for.hip_height"]
+    assert places_of(hem.replace("\"hips\": 0.8, ", "")) == ["made_for.hips"]
+    assert places_of(hem.replace("\"waist_height\": 1.07, ", "")).contains("made_for.waist_height")
+    let loose = check_garment(hem.replace("\"ease\": {\"waist\": 0.02}", "\"ease\": {\"waist\": 0.1}")).faults
+    assert [f.at.clone() for f in loose] == ["ease.waist"] && loose[0].right.starts_with("0.01")
+    // Denim gives by 3 percent across the warp, and rib by 60.
+    let tight = hem.replace("\"hips\": 0.8", "\"hips\": 0.95")
+    let faults = check_garment(tight).faults
+    assert [f.at.clone() for f in faults] == ["made_for.hips"] && faults[0].why.contains("20 percent")
+    assert places_of(tight.replace("\"denim\"", "\"rib\"")) == []
+}
+
 test "faults of the reader and of the shapes come together, with their lines" {
     let text = "{
   \"ichor\": \"garment 1\",

@@ -1,0 +1,244 @@
+/// The measures of a body and where its parts are, taken from its skin and its bones and never from its name.
+namespace ichor.clothes
+
+/// The parts of a body that clothes go around, each with the bones that move them.
+@derive(Copy, std.Eq) pub enum Limb { Trunk, Head, LeftArm, RightArm, LeftLeg, RightLeg }
+
+/// A body that clothes are put on.
+pub struct Body {
+    /// Its skin as one closed surface, counterclockwise from outside, in the pose that clothes are put on in. It stands on its feet with y up
+    /// and looks along z, so its left is at x above zero. The arms are away from the sides, and the legs from each other.
+    pub points: Vec<math.Vec3>
+    pub triangles: Vec<[u32; 3]>
+    pub joints: Joints
+    /// The triangles of what it wears already, with the limb that each goes around.
+    worn: Vec<([math.Vec3; 3], Limb)> = []
+}
+
+/// Where the joints of a body are.
+@derive(Copy) pub struct Joints {
+    pub pelvis: math.Vec3, pub neck: math.Vec3, pub head: math.Vec3
+    /// Left and right: shoulder, elbow, wrist and hip, knee, ankle.
+    pub arms: [[math.Vec3; 3]; 2]
+    pub legs: [[math.Vec3; 3]; 2]
+}
+
+priv fn joint(s: ichor.scene.Skeleton, places: [math.Transform], name: str) -> math.Vec3 fails { Fault } {
+    let .Some(i) = s.names.find_index(|n| n == name) else { fail Fault { at: "the body", why: "it has no bone called $name", right: "a figure that ichor add character made" } }
+    places[i].translation
+}
+
+/// A body out of its skin. `places` has where each bone is then.
+pub fn Body.new(s: ichor.scene.Skeleton, places: [math.Transform], move points: Vec<math.Vec3>, move triangles: Vec<[u32; 3]>) -> Body fails { Fault } {
+    let j = Joints {
+        pelvis: joint(s, places, "Pelvis")?, neck: joint(s, places, "Neck")?, head: joint(s, places, "Head")?
+        arms: [[joint(s, places, "L UpperArm")?, joint(s, places, "L Forearm")?, joint(s, places, "L Hand")?], [joint(s, places, "R UpperArm")?, joint(s, places, "R Forearm")?, joint(s, places, "R Hand")?]]
+        legs: [[joint(s, places, "L Thigh")?, joint(s, places, "L Calf")?, joint(s, places, "L Foot")?], [joint(s, places, "R Thigh")?, joint(s, places, "R Calf")?, joint(s, places, "R Foot")?]]
+    }
+    Body { points: move points, triangles: move triangles, joints: j }
+}
+
+/// One closed line where a plane cuts through the skin, out of pieces in no order.
+priv struct Loop { lines: Vec<(math.Vec2, math.Vec2)> }
+
+/// Whether a place is inside of it.
+priv fn Loop.holds(l: Loop, p: math.Vec2) -> bool {
+    let inside = false
+    for (a, b) in l.lines { if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y) { inside = !inside } }
+    inside
+}
+
+/// Where a plane through `at` cuts through the skin, as `(across, across x normal)` from there.
+priv fn Body.cut(b: Body, at: math.Vec3, normal: math.Vec3, across: math.Vec3) -> Vec<Loop> {
+    let up = across.cross(normal)
+    let level = at.dot(normal)
+    // Pieces of the line meet in the sides of triangles.
+    let known: Map<u64, u32> = Map.new()
+    let same = Same { up: [] }
+    let lines: Vec<(u32, math.Vec2, math.Vec2)> = []
+    for t in b.triangles {
+        let d: [f32; 3] = [b.points[t[0].to_u64()].dot(normal) - level, b.points[t[1].to_u64()].dot(normal) - level, b.points[t[2].to_u64()].dot(normal) - level]
+        if (d[0] < 0.0) == (d[1] < 0.0) && (d[1] < 0.0) == (d[2] < 0.0) { continue }
+        let ends: Vec<(u32, math.Vec2)> = []
+        for k in 0..3u64 {
+            let n = (k + 1) % 3
+            if (d[k] < 0.0) == (d[n] < 0.0) { continue }
+            let key = pair_key(std.num.min(t[k], t[n]), std.num.max(t[k], t[n]))
+            let i = known.lookup(key) ?? same.up.len().to_u32()
+            if i.to_u64() == same.up.len() { same.up.push(i); known.insert(key, i) }
+            let p = b.points[t[k].to_u64()].lerp(b.points[t[n].to_u64()], d[k] / (d[k] - d[n])).sub(at)
+            ends.push((i, math.Vec2.new(p.dot(across), p.dot(up))))
+        }
+        same.join(ends[0].0, ends[1].0)
+        lines.push((ends[0].0, ends[0].1, ends[1].1))
+    }
+    let out: Vec<Loop> = []
+    let place: Map<u32, u64> = Map.new()
+    for (i, p, q) in lines {
+        let of = same.root(i)
+        let k = place.lookup(of) ?? out.len()
+        if k == out.len() { out.push(Loop { lines: [] }); place.insert(of, k) }
+        out[k].lines.push((p, q))
+    }
+    out
+}
+
+/// What a tape touches that lies around the skin at `inside`, a place of the plane through `at`: the points of its loop around there.
+fn Body.ring(b: Body, at: math.Vec3, normal: math.Vec3, across: math.Vec3, inside: math.Vec3) -> Vec<math.Vec2> {
+    let way = inside.sub(at)
+    let q = math.Vec2.new(way.dot(across), way.dot(across.cross(normal)))
+    let best: Vec<math.Vec2> = []
+    let (long, near) = (0.0f32, std.f32.MAX)
+    for l in b.cut(at, normal, across) {
+        let ring = hull([x.0 for x in l.lines])
+        if l.holds(q) {
+            // The outer one, when there is a hollow in it.
+            if around(ring) > long { long = around(ring); best = ring }
+        } else if long == 0.0 {
+            // A bone can be a little outside of a thin skin, as at the wrist.
+            let far = ring.fold(std.f32.MAX) { s, p => std.f32.min(s, p.distance(q)) }
+            if far < near { near = far; best = ring }
+        }
+    }
+    best
+}
+
+/// The points that a tape around all of these touches, counterclockwise.
+pub fn hull(points: [math.Vec2]) -> Vec<math.Vec2> {
+    let p = [q for q in points]
+    p.sort_by { a, b => if a.x < b.x || (a.x == b.x && a.y < b.y) { Ordering.Less } else if a == b { Ordering.Equal } else { Ordering.Greater } }
+    if p.len() < 3 { return p }
+    let out: Vec<math.Vec2> = []
+    for back in [false, true] {
+        let first = out.len()
+        for i in 0..p.len() {
+            let q = p[if back { p.len() - 1 - i } else { i }]
+            while out.len() >= first + 2 && cross(out[out.len() - 1].sub(out[out.len() - 2]), q.sub(out[out.len() - 1])) <= 0.0 { let _ = (try out.pop()).ok() }
+            out.push(q)
+        }
+        // The last one begins the other half.
+        let _ = (try out.pop()).ok()
+    }
+    out
+}
+
+/// How long a closed line is.
+pub fn around(ring: [math.Vec2]) -> f32 {
+    let sum: f32 = 0.0
+    for i in 0..ring.len() { sum += ring[i].distance(ring[(i + 1) % ring.len()]) }
+    sum
+}
+
+/// Where a line through some joints is at a height, or straight on beyond its ends.
+fn at_height(joints: [math.Vec3], y: f32) -> math.Vec3 {
+    let i: u64 = 0
+    while i + 2 < joints.len() && (y - joints[i + 1].y) * (joints[joints.len() - 1].y - joints[0].y) > 0.0 { i += 1 }
+    let (a, b) = (joints[i], joints[i + 1])
+    a.lerp(b, (y - a.y) / (b.y - a.y))
+}
+
+/// Places in the middle of the trunk and of a leg at a height.
+fn Body.spine(b: Body, y: f32) -> math.Vec3 { if y < b.joints.pelvis.y { math.Vec3.new(b.joints.pelvis.x, y, b.joints.pelvis.z) } else { at_height([b.joints.pelvis, b.joints.neck], y) } }
+fn Body.leg_bone(b: Body, side: u64, y: f32) -> math.Vec3 { at_height(b.joints.legs[side], y) }
+
+/// What a tape touches around the trunk or a leg at a height, from the origin on with x to the left and y to the front.
+fn Body.level(b: Body, y: f32, inside: math.Vec3) -> Vec<math.Vec2> { b.ring(math.Vec3.new(0.0, y, 0.0), math.Vec3.Y, math.Vec3.X, inside) }
+
+/// What a tape says around a limb between two joints, at a share of the way.
+priv fn Body.girth_along(b: Body, from_: math.Vec3, to: math.Vec3, share: f32) -> f32 {
+    let way = to.sub(from_).normalize_or_zero()
+    let at = from_.lerp(to, share)
+    around(b.ring(at, way, way.cross(math.Vec3.Z).normalize_or_zero(), at))
+}
+
+/// The waist is so far up from the hip joints to the shoulder joints.
+priv const WAIST: f32 = 0.36
+/// The chest is measured in the upper part of the way from the waist to the arms, from this share of it on.
+priv const CHEST: f32 = 0.6
+/// Steps in which levels are looked for, in meters.
+priv const STEP: f32 = 0.005
+
+/// Heights from `low` to `high`.
+priv fn heights(low: f32, high: f32) -> Vec<f32> { let n = std.f32.max((high - low) / STEP, 1.0).to_u64(); [low + (high - low) * i.to_f32() / n.to_f32() for i in 0..=n] }
+
+/// The one of some heights where a number is largest, with that number.
+priv fn largest(of: [(f32, f32)]) -> (f32, f32) {
+    let best = of[0]
+    for x in of { if x.1 > best.1 { best = x } }
+    best
+}
+
+/// The highest place where the arms are apart from the trunk: above it a cut around the spine has the bone of an arm in it too.
+fn Body.underarm(b: Body) -> f32 {
+    let arms = b.joints.arms
+    let (y, low) = (std.f32.min(arms[0][0].y, arms[1][0].y), std.f32.max(arms[0][1].y, arms[1][1].y))
+    while y > low {
+        let spine = b.spine(y)
+        let joined = false
+        for l in b.cut(math.Vec3.new(0.0, y, 0.0), math.Vec3.Y, math.Vec3.X) { if l.holds(math.Vec2.new(spine.x, spine.z)) { for a in arms { let p = at_height(a, y); if l.holds(math.Vec2.new(p.x, p.z)) { joined = true } } } }
+        if !joined { break }
+        y -= 0.01
+    }
+    y
+}
+
+/// The height of the lowest point of the trunk between the legs.
+fn Body.crotch(b: Body) -> f32 {
+    let (p, middle) = (b.joints.pelvis, (b.joints.legs[0][0].x + b.joints.legs[1][0].x) * 0.5)
+    b.ring(math.Vec3.new(middle, 0.0, 0.0), math.Vec3.X, math.Vec3.Y, math.Vec3.new(middle, p.y, p.z)).fold(p.y) { s, q => std.f32.min(s, q.x) }
+}
+
+/// All measures of a body, by the names in `MEASURES`.
+pub fn Body.measures(b: Body) -> Measures {
+    let j = b.joints
+    let (low, high) = (b.points.fold(std.f32.MAX) { s, p => std.f32.min(s, p.y) }, b.points.fold(-std.f32.MAX) { s, p => std.f32.max(s, p.y) })
+    let m = Measures {}
+    let mean: fn([[math.Vec3; 3]; 2], u64) -> f32 = { of, k => (of[0][k].y + of[1][k].y) * 0.5 }
+    let (hip, shoulder, knee, ankle) = (mean(j.legs, 0), mean(j.arms, 0), mean(j.legs, 1), mean(j.legs, 2))
+    let waist = hip + (shoulder - hip) * WAIST
+    let (crotch, underarm) = (b.crotch(), b.underarm())
+    let trunk: fn(Body, f32) -> f32 = { b, y => around(b.level(y, b.spine(y))) }
+    let seat = largest([(y, -b.level(y, b.spine(y)).fold(std.f32.MAX) { s, p => std.f32.min(s, p.y) }) for y in heights(std.f32.max(crotch + 0.02, hip - 0.1), hip + (waist - hip) * 0.5)]).0
+    let chest = largest([(y, trunk(b, y)) for y in heights(waist + (underarm - waist) * CHEST, underarm)])
+
+    m.put("height", high - low)
+    m.put("neck_height", j.neck.y - low)
+    m.put("shoulder_height", shoulder - low)
+    m.put("chest_height", chest.0 - low)
+    m.put("waist_height", waist - low)
+    m.put("hip_height", seat - low)
+    m.put("inseam", crotch - low)
+    m.put("knee_height", knee - low)
+    m.put("ankle_height", ankle - low)
+    m.put("shoulders", j.arms[0][0].distance(j.arms[1][0]))
+    let side: fn([[math.Vec3; 3]; 2], u64, u64) -> f32 = { of, a, c => (of[0][a].distance(of[0][c]) + of[1][a].distance(of[1][c])) * 0.5 }
+    m.put("arm", side(j.arms, 0, 1) + side(j.arms, 1, 2))
+    m.put("arm_to_elbow", side(j.arms, 0, 1))
+
+    m.put("head", largest([(y, around(b.level(y, j.head))) for y in heights(j.head.y + (high - j.head.y) * 0.35, high - 0.04)]).1)
+    m.put("neck", b.girth_along(j.neck, j.head, 0.5))
+    m.put("chest", chest.1)
+    m.put("waist", trunk(b, waist))
+    m.put("hips", trunk(b, seat))
+    let leg: fn(Body, f32) -> f32 = { b, y => (around(b.level(y, b.leg_bone(0, y))) + around(b.level(y, b.leg_bone(1, y)))) * 0.5 }
+    m.put("thigh", leg(b, crotch - 0.02))
+    m.put("knee", leg(b, knee))
+    let calf = largest([(y, leg(b, y)) for y in heights(ankle + (knee - ankle) * 0.4, knee - 0.03)])
+    m.put("calf", calf.1)
+    m.put("calf_height", calf.0 - low)
+    m.put("ankle", -largest([(y, -leg(b, y)) for y in heights(ankle, ankle + 0.1)]).1)
+    // From the elbow up to where a cut across the arm goes through the chest as well.
+    let (fullest, before) = (0.0f32, std.f32.MAX)
+    for i in 0..=6u64 {
+        let share = 0.8 - i.to_f32() * 0.05
+        let long = (b.girth_along(j.arms[0][0], j.arms[0][1], share) + b.girth_along(j.arms[1][0], j.arms[1][1], share)) * 0.5
+        if long > before * 1.15 { break }
+        fullest = std.f32.max(fullest, long)
+        before = long
+    }
+    m.put("upper_arm", fullest)
+    let arm: fn(Body, u64, u64, f32) -> f32 = { b, k, n, share => (b.girth_along(b.joints.arms[0][k], b.joints.arms[0][n], share) + b.girth_along(b.joints.arms[1][k], b.joints.arms[1][n], share)) * 0.5 }
+    m.put("elbow", arm(b, 0, 1, 1.0))
+    m.put("wrist", arm(b, 1, 2, 0.96))
+    m
+}

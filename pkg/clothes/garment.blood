@@ -6,14 +6,16 @@ namespace ichor.clothes
 pub const FORMAT: str = "garment 1"
 
 /// What bodies are measured by, in meters. Lengths are those of someone who stands upright.
-pub const MEASURES: [(str, str); 23] = [
+pub const MEASURES: [(str, str); 25] = [
     ("height", "from the floor to the top of the head")
     ("neck_height", "from the floor to the bottom of the neck")
+    ("shoulder_height", "from the floor to the shoulder joints")
     ("chest_height", "from the floor to the fullest part of the chest")
     ("waist_height", "from the floor to the waist")
     ("hip_height", "from the floor to the fullest part of the seat")
     ("inseam", "from the floor to the crotch")
     ("knee_height", "from the floor to the middle of the knee")
+    ("calf_height", "from the floor to the fullest part of the lower leg")
     ("ankle_height", "from the floor to the ankle joint")
     ("shoulders", "from one shoulder joint to the other")
     ("arm", "from the shoulder joint to the wrist")
@@ -96,6 +98,8 @@ pub struct Panel {
     pub under: Option<u32> = .None
     /// The edges that are left as they are cut, and neither sewn nor hemmed.
     pub open: Vec<u32> = []
+    /// How it was made longer and wider for a body, see `Garment.graded`. The corners stay as they are in the file.
+    pub grade: Option<Grade> = .None
 }
 
 /// An edge of a piece. Pieces are numbered with all panels first and then all patches.
@@ -184,7 +188,13 @@ pub struct Garment {
     pub tacks: Vec<Tack> = []
     pub fastenings: Vec<Fastening> = []
     pub wear: Vec<Mark> = []
+    /// A number of the text of its file, which is another one as soon as anything in there changes, or 0 for a garment that has no file.
+    pub digest: u64 = 0
 }
+
+/// Takes one more number into a digest.
+fn digested(digest: u64, x: u64) -> u64 { (digest ^ x).wrapping_mul(1099511628211) }
+const NOTHING_DIGESTED: u64 = 14695981039346656037
 
 pub fn Garment.pieces(g: Garment) -> u64 { g.panels.len() + g.patches.len() }
 
@@ -237,6 +247,9 @@ pub fn turning(corners: [math.Vec2]) -> f32 {
 
 /// Whether the piece is drawn as seen from its outside.
 pub fn Panel.faces_out(p: Panel) -> bool { turning(p.corners) >= 0.0 }
+
+/// The highest number of a garment that lies outside of all others.
+const MOST_ORDER: u64 = 100
 
 /// What lists and menus need to know of a garment.
 pub struct Label { pub name: str, pub title: str, pub order: u32, pub fabric: str, pub dye: math.Vec3, pub tucked: bool, pub source: str, pub license: str }
@@ -790,7 +803,7 @@ priv fn Reader.head(mut r: Reader, v: std.json.Value, mut g: Garment) {
     g.title = r.text(v, "", "title", "what people call the garment")
     g.source = r.text(v, "", "source", "who made the pattern, or where it is from")
     g.license = r.text(v, "", "license", "how others may use the pattern, such as CC0 or MIT")
-    g.order = r.count(v, "", "order", 0, 100, .None)
+    g.order = r.count(v, "", "order", 0, MOST_ORDER, .None)
     g.tucked = r.flag(v, "", "tucked", false)
     g.fabric = r.fabric(v, "", .None)
     g.dye = r.needed_color(v, "", "dye")
@@ -806,6 +819,8 @@ pub fn read_garment(text: str) -> Reading {
         return Reading { garment: g, faults: r.faults }
     } }
     if !r.object(v, "", TOP) { return Reading { garment: g, faults: r.faults } }
+    g.digest = NOTHING_DIGESTED
+    for b in std.bytes.of_str(text) { g.digest = digested(g.digest, b.to_u64()) }
     r.head(v, mut g)
     if v.get_view("wash") is .Some(w) { if r.object(w, "wash", ["fade", "uneven"]) { g.wash = Wash { fade: r.number(w, "wash", "fade", 0.0, 1.0, .Some(0.0)).to_f32(), uneven: r.number(w, "wash", "uneven", 0.0, 1.0, .Some(0.0)).to_f32() } } }
     g.made_for = r.measures(v, "made_for", 0.01, 4.0, "the measures of the body that the pieces are cut for, in meters, such as {\"waist\": 0.84, \"hips\": 1.00}")

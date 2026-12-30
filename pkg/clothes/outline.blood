@@ -42,11 +42,11 @@ priv struct Way { points: Vec<math.Vec2>, lengths: Vec<f32> }
 priv fn Panel.way(p: Panel, edge: u32) -> Way {
     let e = p.edges[edge.to_u64()]
     let (a, b) = (p.corners[e.a.to_u64()], p.corners[e.b.to_u64()])
-    let n = if e.bend is .Straight { 1 } else { STEPS }
-    let out = Way { points: [a], lengths: [0.0] }
+    let n = if e.bend is .Straight && p.grade is .None { 1 } else { STEPS }
+    let out = Way { points: [p.fitted(a)], lengths: [0.0] }
     let sum: f64 = 0.0
     for i in 1..=n {
-        let q = if i == n { b } else { e.bend.point(a, b, i.to_f32() / n.to_f32()) }
+        let q = p.fitted(if i == n { b } else { e.bend.point(a, b, i.to_f32() / n.to_f32()) })
         sum += out.points[i - 1].distance(q).to_f64()
         out.points.push(q)
         out.lengths.push(sum.to_f32())
@@ -120,13 +120,21 @@ fn nearest_on(a: math.Vec2, b: math.Vec2, p: math.Vec2) -> (f32, f32) {
 /// The place of the outline nearest to a point: the edge, the share of its length, and how far it is.
 fn Panel.nearest(p: Panel, at: math.Vec2) -> (u32, f32, f32) {
     let best: (u32, f32, f32) = (0, 0.0, std.f32.MAX)
-    for e in 0..p.edges.len() {
-        let w = p.way(e.to_u32())
-        let all = w.lengths[w.lengths.len() - 1]
-        for i in 0..w.points.len() - 1 {
-            let (t, far) = nearest_on(w.points[i], w.points[i + 1], at)
-            if far < best.2 { best = (e.to_u32(), if all > 0.0 { (w.lengths[i] + (w.lengths[i + 1] - w.lengths[i]) * t) / all } else { 0.0 }, far) }
-        }
+    for e in 0..p.edges.len().to_u32() {
+        let (share, far) = p.share_near(e, at)
+        if far < best.2 { best = (e, share, far) }
+    }
+    best
+}
+
+/// The share of one edge that is nearest to a point, and how far it is from there.
+fn Panel.share_near(p: Panel, edge: u32, at: math.Vec2) -> (f32, f32) {
+    let w = p.way(edge)
+    let all = w.lengths[w.lengths.len() - 1]
+    let best: (f32, f32) = (0.0, std.f32.MAX)
+    for i in 0..w.points.len() - 1 {
+        let (t, far) = nearest_on(w.points[i], w.points[i + 1], at)
+        if far < best.1 { best = (if all > 0.0 { (w.lengths[i] + (w.lengths[i + 1] - w.lengths[i]) * t) / all } else { 0.0 }, far) }
     }
     best
 }
