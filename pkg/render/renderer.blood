@@ -2968,8 +2968,8 @@ test "only solids and their proxies need bounce triangles" {
         let dev = ichor.gpu.Gpu.open(Set.new(), "")?
         defer ichor.gpu.Gpu.close(dev)
         let s = ichor.scene.Scene.new()
-        for flags in [0u32, ichor.scene.MATERIAL_GLASS, ichor.scene.MATERIAL_BLEND, ichor.scene.MATERIAL_STRANDS, ichor.scene.MATERIAL_CUTOUT] {
-            let material = s.add_material("surface", ichor.scene.Material { flags })
+        for (flags, matter) in [(0u32, ichor.scene.Matter.Plain), (ichor.scene.MATERIAL_GLASS, .Plain), (ichor.scene.MATERIAL_BLEND, .Plain), (ichor.scene.MATERIAL_BLEND, .Decal), (ichor.scene.MATERIAL_STRANDS, .Plain), (ichor.scene.MATERIAL_CUTOUT, .Plain)] {
+            let material = s.add_material("surface", ichor.scene.Material { flags, matter })
             let mesh = s.add_box(math.Vec3.ONE, material)
             let object = s.add_object("box", false)
             s.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
@@ -2980,7 +2980,7 @@ test "only solids and their proxies need bounce triangles" {
             }
         }
         let w = World.load(dev, move s, 64, "shaders")?
-        assert w.facet_counts == [12u32, 0, 0, 12, 0, 0]
+        assert w.facet_counts == [12u32, 0, 0, 0, 12, 0, 0]
         assert w.facets.size == 24 * 12
     }
 }
