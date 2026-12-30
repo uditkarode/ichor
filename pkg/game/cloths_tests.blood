@@ -59,6 +59,8 @@ test "what a cloth can't have is told with what would fit" {
         assert told("fabric: \"silk\",", "fabric: \"silk\", hem: 0.5,", "")?.contains("meters wide, and not 0.5")
         assert told("fabric: \"silk\",", "fabric: \"silk\", settled: -1,", "")?.contains("seconds when the place shows, and not for -1")
         assert told("  state:", "  carry: true,\n  state:", "")?.contains("a cloth has no carry")
+        assert told("  state:", "  made_of: \"metal\",\n  state:", "")?.contains("a cloth has no made_of")
+        assert told("", "", "    player.give(shawl)")?.contains("shawl is a cloth, which nobody carries")
         assert told("  state:", "  body: \"loose\",\n  state:", "")?.contains("a cloth has no body")
         assert told("[0.9, 0.9]]", "[0.9, 1.9]]", "")?.contains("is no point of a cloth")
         assert told("color: self.color", "turn: 20", "")?.contains("whose pose has no turn")

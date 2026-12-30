@@ -1,10 +1,13 @@
 import { each, model } from "ichor"
 
-const paint = { of: "plastic", color: "#2c4f79", rough: 0.42 } as const
+const paint = { of: "iron", color: "#2c4f79", rough: 0.42 } as const
 const r = 0.286
 
 export default model({
   size: [0.59, 0.88, 0.59],
+  weight: 20,
+  made_of: "metal",
+  stands: "floor",
   words: "drum, metal barrel, steel drum, fuel barrel, oil barrel, toxic waste barrel",
   parts: [
     // Two rings stick out of the wall, and the rims at both ends go beyond the lids.
@@ -17,7 +20,7 @@ export default model({
     },
     each([[0.19, 0.036], [-0.2, 0.022]], ([x, a]) => [
       { lathe: [[a + 0.012, 0], [a + 0.012, 0.003], [a, 0.006], [a, 0.013], [a - 0.004, 0.015], [a - 0.004, 0.009], [0, 0.009]], round: 0.001, at: [x, 0.863, 0.05], material: "steel" },
-      { box: [a * 1.3, 0.004, 0.006], round: 0.0015, at: [x, 0.872, 0.05], turn: [30, 0, 0], material: "steel" },
+      { box: [a * 1.3, 0.004, 0.006], round: 0.0015, at: [x, 0.872, 0.05], turn: [30, 0, 0], grain: "x", material: "steel" },
     ]),
     // A sign for what burns easily.
     {

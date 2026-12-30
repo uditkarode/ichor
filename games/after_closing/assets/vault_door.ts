@@ -5,6 +5,7 @@ const dark = { of: "steel", color: "#33383c", rough: 0.4 } as const
 
 export default model({
   size: [0.88, 2.08, 0.07],
+  handle: [-0.13, 1.4, -0.04],
   hinge: "left",
   parts: [
     { box: [0.88, 2.08, 0.06], round: 0.008, material: steel },
