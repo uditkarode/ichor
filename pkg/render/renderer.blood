@@ -2830,7 +2830,11 @@ priv fn Renderer.prepare_photo(mut r: Renderer, keep: bool) needs { ichor.gpu.Gp
     r.photo = true
     if !r.cleans_photos { return }
     r.land(0)?
-    r.photo_cleaner = ichor.gpu.Gpu.new_cleaner(r.dev, r.settings.width, r.settings.height, true, r.cleaner)?
+    // All frames have landed. A cached filter for a finer trace may
+    // already have space for the whole photo even when the current one doesn't.
+    let idle = r.cleaner
+    for s in r.sizes { if s.2.light.size > idle.light.size { idle = s.2 } }
+    r.photo_cleaner = ichor.gpu.Gpu.new_cleaner(r.dev, r.settings.width, r.settings.height, true, idle)?
     r.store.guides = if keep {
         ichor.gpu.Gpu.new_buffer(r.dev, r.settings.width.to_u64() * r.settings.height.to_u64() * 24, .Private)?
     } else { r.photo_cleaner.light }
