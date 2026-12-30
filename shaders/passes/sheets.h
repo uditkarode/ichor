@@ -1450,8 +1450,8 @@ KERNEL_LINE(sheet_face) {
 float2 wrap_halves(uint v) { return clamp(float2(float(int(v << 16) >> 16), float(int(v) >> 16)) / 32767.0f, float2(-1.0f), float2(1.0f)); }
 
 // Puts the drawn vertices where the cloth is now. `push.a` is the first of them in `wraps`, `push.b` in `positions` and `push.c` in `positions_before`, and `push.d` is
-// the side of the states. The surface is rounder than its triangles: Boubekeur and Alexa 2008, "Phong Tessellation", as in `pkg/cloth/wrap.blood`.
-#define SHEET_ROUND 0.75f
+// the side of the states. The surface goes through the points along the planes that their normals stand on: Vlachos et al. 2001, "Curved PN Triangles", as in
+// `pkg/cloth/wrap.blood`.
 KERNEL_LINE(sheet_drape) {
     Wrap w = F.wraps[push.a + px.x];
     uint from_ = sheet_side(F, push.d);
@@ -1460,7 +1460,13 @@ KERNEL_LINE(sheet_drape) {
     float2 share = wrap_halves(w.shares), weft_shares = wrap_halves(w.weft), beside = wrap_halves(w.beside) * WRAP_BESIDE;
     float3 k = float3(1.0f - share.x - share.y, share.x, share.y), flat_ = b * k.y + c * k.z;
     float3 na = F.normals[w.a], nb = F.normals[w.b], nc = F.normals[w.c], n = normalize(na * k.x + nb * k.y + nc * k.z);
-    float3 at = flat_ - (na * (k.x * dot(flat_, na)) + nb * (k.y * dot(flat_ - b, nb)) + nc * (k.z * dot(flat_ - c, nc))) * SHEET_ROUND + n * w.out_;
+    float3 far_ = k * k * float3(dot(flat_, na), dot(flat_ - b, nb), dot(flat_ - c, nc)) + 0.5f * k.x * k.y * k.z * float3(dot(b + c, na), dot(c - 2.0f * b, nb), dot(b - 2.0f * c, nc));
+    float3 at = flat_ - na * far_.x - nb * far_.y - nc * far_.z;
+    // Behind worn cloth is skin, so there the surface sinks in by less than what the triangles keep from it.
+    SheetInfo sheet = F.sheets[F.points[w.a].owner];
+    float high = dot(at - flat_, n);
+    if (sheet.wearer != 0u && high < 0.0f) at += n * (high / sqrt(1.0f + sq(high / F.least_gap)) - high);
+    at += n * w.out_;
     float3 weft = b * weft_shares.x + c * weft_shares.y;
     weft = normalize(weft - n * dot(weft, n));
     float3 warp = cross(n, weft);
@@ -1468,7 +1474,7 @@ KERNEL_LINE(sheet_drape) {
     float3 normal = unpack_direction(w.normal), tangent = unpack_direction(w.tangent & 0xfffeffffu);
     uint to = push.b + px.x;
     F.positions_before[push.c + px.x] = F.positions[to];
-    F.positions[to] = packed_float3(from_place(F.sheets[F.points[w.a].owner], a, -at));
+    F.positions[to] = packed_float3(from_place(sheet, a, -at));
     F.vertices[to].normal = pack_direction(weft * normal.x + warp * normal.y + n * normal.z);
     F.vertices[to].tangent = (pack_direction(weft * tangent.x + warp * tangent.y + n * tangent.z) & 0xfffeffffu) | (w.tangent & 0x10000u);
 }

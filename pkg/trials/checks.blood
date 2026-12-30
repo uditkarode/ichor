@@ -85,6 +85,7 @@ fn check(dev: ichor.gpu.Device, shaders: str, only: str, film: str) -> u32 needs
     if c.wants("swings") { c.swings()? }
     if c.wants("slides") { c.slides()? }
     if c.wants("ball") { c.ball()? }
+    if c.wants("drawn") { c.drawn()? }
     if c.wants("folds") { c.folds()? }
     if c.wants("crosses") { c.crosses()? }
     if c.wants("tangled") { c.tangled()? }
@@ -192,6 +193,39 @@ priv fn Checks.ball(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.St
         c.within("$name: places where the cloth goes through itself", ichor.cloth.cuts(b, sides, b, sides, true).to_f32(), 0.0, 0.0)?
         c.within("$name: meters a second after 4 s", fastest(a, b, t.room.pace), 0.0, 0.05)?
         t.room.close()
+    }
+}
+
+/// What is drawn of cloth is where `Sheet.hung` has it. In the folds beside a ball it stays out of that when someone wears it.
+priv fn Checks.drawn(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    for (what, wearer) in [("a throw", 0u32), ("worn cloth", 1)] {
+        let .Some(cloth) = scene("ball", Given { args: ["wide=0.6", "long=0.6", "spacing=0.02"] }) else { fail ichor.gpu.GpuError { what: "there is no trial called ball" } }
+        let fine = ichor.cloth.grid(0.6, 0.6, 0.004, 0)
+        fine.moved(put(0.0, cloth.sheets[0].points[0].y, 0.0))
+        hang(mut cloth.sheets[0], fine)?
+        cloth.sheets[0].wearer = wearer
+        let size = fine.points.len()
+        let out = ichor.render.SheetOut {
+            positions: ichor.gpu.Gpu.new_buffer(c.dev, size * 12, .Host)?, positions_before: ichor.gpu.Gpu.new_buffer(c.dev, size * 12, .Private)?
+            vertices: ichor.gpu.Gpu.new_buffer(c.dev, size * 8, .Private)?, first: [0], first_before: [0]
+        }
+        let r = Room { dev: c.dev, sheets: ichor.render.Sheets.load(c.dev, c.shaders, cloth, out, 1, ichor.render.SheetPace {})?, cloth: move cloth }
+        r.sheets.watch(true)
+        r.run(1.5)?
+        r.cloth.sheets[0].points = r.points(0)
+        let hung = r.cloth.sheets[0].hung()
+        let words = std.Vec.filled(size * 3, 0u32)
+        ichor.gpu.Gpu.read(out.positions, 0, mut words)
+        let (off, least): (f32, f32) = (0.0, 1.0)
+        for i in 0..size {
+            let p = at(f32.from_bits(words[i * 3]), f32.from_bits(words[i * 3 + 1]), f32.from_bits(words[i * 3 + 2]))
+            off = std.f32.max(off, p.distance(hung[i].at))
+            least = std.f32.min(least, p.distance(at(0.0, 0.45, 0.0)) - 0.2)
+        }
+        c.within("drawn: millimeters between where the card and the processor draw $what", off * 1000.0, 0.0, 0.02)?
+        if wearer > 0 { c.within("drawn: millimeters from the ball of the nearest place of $what", least * 1000.0, 0.0, 1.5)? }
+        r.close()
+        for b in [out.positions, out.positions_before, out.vertices] { ichor.gpu.Gpu.free_buffer(c.dev, b) }
     }
 }
 
