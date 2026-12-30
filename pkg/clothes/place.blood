@@ -362,6 +362,9 @@ fn Put.restless(p: Put, g: Garment) -> Fault {
     Fault { at: place_of(g, worst.to_u32()), why: "it does not come to rest on this body: after ${p.steps} steps it still moves ${std.f32.round(p.moves[worst] * 10000.0) / 10.0} mm in $LOOKS_AGAIN of them", right: "pieces that are as long and wide as the body they go around. ichor check clothes compares them with made_for and ease" }
 }
 
+/// Friction of cloth on skin: the push along it over that onto it when cloth slips.
+priv const SKIN_GRIPS: f32 = 0.35
+
 /// So near to the skin is what is tucked in, in meters.
 priv const TUCKED: f32 = 0.006
 
@@ -466,10 +469,11 @@ fn draw_on(sheet: ichor.cloth.Sheet, cuts: [Cut], order: [u32], steps: Steps, mo
                 }
                 if far >= off_skin[i] { continue }
                 let p = points[i].add(out.scale(off_skin[i] - far))
-                // Skin holds cloth, so that it stays where it was put instead of sliding down, and does not throw it back.
+                // Skin holds cloth by the force that presses it on, so that a waistband stays up and a sleeve slides down, and does not throw it back.
                 let slide = p.sub(before[i])
                 let off = slide.dot(out)
-                points[i] = p.sub(slide.sub(out.scale(off)).scale(0.35))
+                let along = slide.sub(out.scale(off))
+                points[i] = p.sub(along.scale(std.f32.min(SKIN_GRIPS * (off_skin[i] - far) / std.f32.max(along.length(), 1.0e-9), 1.0)))
                 if off > 0.0 { before[i] = before[i].add(out.scale(off)) }
             }
         }
