@@ -150,6 +150,18 @@ test "a collar has cloth on both sides, and then at least two layers" {
     assert faults_of(tube(flap(""))) == ["patches[0].layers"]
 }
 
+test "a zip can be closed in part, and everything else is closed or open" {
+    let zip: fn(str) -> str = { more => tube(", \"fastenings\": [{\"kind\": \"zip\", \"at\": {\"panel\": \"front\", \"edge\": 1}, \"to\": {\"panel\": \"back\", \"edge\": 3}, \"size\": 0.005, \"of\": \"brass\"$more}]") }
+    for (more, share) in [("", 1.0f32), (", \"closed\": true", 1.0), (", \"closed\": false", 0.0), (", \"closed\": 0.4", 0.4), (", \"closed\": 0", 0.0)] {
+        let read = read_garment(zip(more))
+        assert read.faults == [] && read.garment.fastenings[0].closed == share
+    }
+    for more in ["1.2", "-0.1", "\"half\""] { assert faults_of(zip(", \"closed\": $more")) == ["fastenings[0].closed"] }
+    let button = tube(", \"fastenings\": [{\"kind\": \"button\", \"at\": {\"panel\": \"front\", \"at\": [20, 30]}, \"to\": {\"panel\": \"back\", \"at\": [20, 30]}, \"size\": 0.017, \"of\": \"brass\", \"closed\": 0.4}]")
+    let faults = read_garment(button).faults
+    assert faults.len() == 1 && faults[0].at == "fastenings[0].closed" && faults[0].right == "true or false"
+}
+
 test "a button can be sewn on without a hole, and what has two halves can't" {
     let one: fn(str) -> str = { more => tube(", \"fastenings\": [{\"at\": {\"panel\": \"front\", \"at\": [20, 30]}, \"size\": 0.017, \"of\": \"brass\", $more}]") }
     let read = read_garment(one("\"kind\": \"button\""))

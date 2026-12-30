@@ -260,6 +260,12 @@ test "creases bend, zips and buttons hold, and hems are thicker" {
         let at = m.sheet.triangles[s.triangle.to_u64()].points
         assert [i for i in 0..3u64 if at[i] == p && shares[i] > 0.999].len() == 1
     } }
+    // One that is closed in part is so from the beginning of its first edge on, and the sheet still has all of its pairs.
+    for (share, count) in [(0.4f32, std.f32.round(zipped.len().to_f32() * 0.4).to_u64()), (0.0, 0)] {
+        g.fastenings[0].closed = share
+        let part = make(g, SIZE)?
+        assert part.sheet.fastenings[0].closed == share && part.sheet.fastenings[0].pairs.len() == zipped.len() && part.zipped(g) == [p for p in zipped[0..count]]
+    }
     for x in [(m.sheet.fastenings[1].pairs[0].0, 0u64, math.Vec2.new(0.033, 0.417)), (m.sheet.fastenings[1].pairs[0].1, 1, math.Vec2.new(0.301, 0.209))] {
         let (s, c) = (x.0, m.cuts[x.1].clone())
         let t = [c.flat[k.to_u64()] for k in c.corners[(s.triangle - c.first).to_u64()]]

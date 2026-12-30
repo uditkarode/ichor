@@ -198,7 +198,7 @@ priv fn Garment.over_itself(g: Garment, piece: u32, at: math.Vec2) -> f32 {
     for f in g.fastenings {
         let .Spot { piece: low, .. } = f.at else { continue }
         let .Some(.Spot { piece: high, at: hole }) = f.to else { continue }
-        if f.closed && low == piece && high == piece { out = std.f32.max(out, LAYER * (1.0 - smooth(0.05, 0.12, at.distance(hole)))) }
+        if f.closed > 0.0 && low == piece && high == piece { out = std.f32.max(out, LAYER * (1.0 - smooth(0.05, 0.12, at.distance(hole)))) }
     }
     out
 }
@@ -471,7 +471,7 @@ fn draw_on(sheet: ichor.cloth.Sheet, cuts: [Cut], move layers: Layers, steps: St
     let before = points.clone()
     // Buttons and zips that are closed, and how far apart their two places are then.
     let closed: Vec<(ichor.cloth.Spot, ichor.cloth.Spot, f32)> = []
-    for f in sheet.fastenings { if f.other is .None { for k in 0..(f.pairs.len().to_f32() * f.closed + 0.5).to_u64() { closed.push((f.pairs[k].0, f.pairs[k].1, f.gap)) } } }
+    for f in sheet.fastenings { if f.other is .None { for k in 0..closed_of(f.pairs.len(), f.closed) { closed.push((f.pairs[k].0, f.pairs[k].1, f.gap)) } } }
     let levels = [(i.to_u64(), points[i.to_u64()].y) for i in held]
     let (low, high) = field.box()
     for p in points { low = low.min(p); high = high.max(p) }

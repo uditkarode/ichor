@@ -163,10 +163,11 @@ pub struct Patch { pub what: str, pub piece: Panel, pub sewn: Vec<Sewn>, pub sew
 /// A place that something is fastened at: a spot of a piece, or all along an edge.
 @derive(Copy) pub enum Hold { Spot { piece: u32, at: math.Vec2 }, Along { side: Side } }
 
-/// Two places that games close and open. What `to` is on lies over what `at` is on. A zip closes in the direction of the edge of `at`.
+/// Two places that games close and open. What `to` is on lies over what `at` is on. A zip closes in the direction of the edge of `at`, and `closed` is how
+/// much of it is, from 0 to 1, counted from the beginning of that edge. All others are closed, 1, or open, 0.
 /// A rivet has no `to`, and `pin` is what the head in its middle is of. A button without it is only sewn on and holds nothing together. Games open and
 /// close what has two places by its name. `thread` is around the hole of a button, and that of the rows beside it when it is left out.
-pub struct Fastening { pub name: str, pub kind: str, pub at: Hold, pub to: Option<Hold> = .None, pub size: f32, pub of: str, pub pin: str = "", pub dye: Option<math.Vec3> = .None, pub thread: Option<math.Vec3> = .None, pub closed: bool = true }
+pub struct Fastening { pub name: str, pub kind: str, pub at: Hold, pub to: Option<Hold> = .None, pub size: f32, pub of: str, pub pin: str = "", pub dye: Option<math.Vec3> = .None, pub thread: Option<math.Vec3> = .None, pub closed: f32 = 1.0 }
 
 /// Where a garment is worn off: a spot of a piece with its width, height and turn in radians, or all along an edge.
 pub struct Mark { pub what: str, pub at: Hold, pub size: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }, pub turn: f32 = 0.0, pub amount: f32 }
@@ -456,6 +457,15 @@ priv fn Reader.flag(mut r: Reader, v: std.json.Value, at: str, key: str, otherwi
     if x.as_bool() is .Some(b) { return b }
     r.wrong(within(at, key), "it is ${told(x)}", "true or false")
     otherwise
+}
+
+/// How far a fastening is closed, from 0 to 1. Only a zip can be so in part.
+priv fn Reader.closed(mut r: Reader, v: std.json.Value, at: str, zip: bool) -> f32 {
+    let .Some(x) = v.get_view("closed") else { return 1.0 }
+    if x.as_bool() is .Some(b) { return if b { 1.0 } else { 0.0 } }
+    if x.as_f64() is .Some(n) { if zip && n >= 0.0 && n <= 1.0 { return n.to_f32() } }
+    r.wrong(within(at, "closed"), "it is ${told(x)}", if zip { "true, false, or a number from 0 to 1 for how much of it is closed" } else { "true or false" })
+    1.0
 }
 
 priv fn Reader.pair_in(mut r: Reader, x: std.json.Value, at: str, what: str) -> math.Vec2 {
@@ -908,7 +918,7 @@ priv fn Reader.details(mut r: Reader, v: std.json.Value, known: Known, places: [
         let of = r.word(list[i], at, "of", STUFFS, .None)
         let pin = r.word(list[i], at, "pin", STUFFS, .Some(of.clone()))
         if kind != "rivet" && kind != "" && list[i].get_view("pin") is .Some(_) { r.wrong("$at.pin", "a $kind has no pin", "a $kind without it") }
-        let (dye, closed) = (r.color(list[i], at, "dye"), r.flag(list[i], at, "closed", true))
+        let (dye, closed) = (r.color(list[i], at, "dye"), r.closed(list[i], at, kind == "zip"))
         if kind == "button" && list[i].get_view("to") is .None && list[i].get_view("closed") is .Some(_) { r.wrong("$at.closed", "a button without \"to\" holds nothing together, so it is neither open nor closed", "\"to\" with the place of its hole, or a button without \"closed\"") }
         // Without a name they are called after their kind: button, button_2, button_3.
         let like = [f.kind.clone() for f in g.fastenings if f.kind == kind].len()

@@ -483,6 +483,19 @@ test "a closed zip leaves no gap, and the piece that is sewn along it lies behin
     }
 }
 
+test "a zip that is open in part holds its closed part together, and the rest opens" {
+    provide { std.sys.Host } {
+        let g = zipped_skirt(false)?
+        g.fastenings[0].closed = 0.5
+        // At the waist the body is wider than the skirt, so that nothing keeps the open part together.
+        let d = plain_body_with(1.72, 1.0, 0.05, false).drape([(g.clone(), false)], SIZE, .None)?
+        let sheet = d.sheets[0].clone()
+        let far = [spot_at(sheet, sheet.points, p.0).distance(spot_at(sheet, sheet.points, p.1)) for p in sheet.fastenings[0].pairs]
+        let shut = closed_of(far.len(), 0.5)
+        if far[0..shut].any(|x| x > 0.0001) || far[far.len() - 1] < 0.005 { std.test.fail_msg("closed as far as pair $shut, the pairs are $far m apart") }
+    }
+}
+
 test "one more garment leaves what lies beneath it as it is" {
     provide { std.sys.Host } {
         let b = plain_body(1.75, 1.0)
