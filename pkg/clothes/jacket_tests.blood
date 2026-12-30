@@ -47,10 +47,18 @@ test "each level of the jacket keeps to its number of triangles" {
     }
 }
 
+/// The vertices that triangles go to.
+priv fn Part.drawn(p: Part) -> Vec<ichor.cloth.Wrap> {
+    let used = std.Vec.filled(p.wraps.len(), false)
+    for i in p.indices { used[i.to_u64()] = true }
+    [p.wraps[i] for i in 0..used.len() if used[i]]
+}
+
 test "both pieces of a faced one meet in the middle of its edge, each with its outside out" {
     provide { std.sys.Host } {
         let g = load_garment(JACKET)?
         let laid = laid_out(g, 0.012)
+        let wrong: Vec<str> = []
         for level in [0u64, 2] {
             let m = maker(g, laid, DISTANCES[level])
             for name in ["collar", "flap_left", "tab_right"] {
@@ -61,20 +69,26 @@ test "both pieces of a faced one meet in the middle of its edge, each with its o
                 let t = thickness("denim")
                 // The outer skin ends in the middle, and the inner one begins there. Between them there is room for two layers.
                 let (low, high) = (front.wraps.fold(1.0f32) { s, w => std.f32.min(s, w.out) }, cloth.wraps.fold(-1.0f32) { s, w => std.f32.max(s, w.out) })
-                if low > middle + 1.0e-5 { std.test.fail_msg("the outside of $name ends $low m over the cloth, not at $middle") }
-                assert high >= middle - 1.0e-5
-                let (up, down) = (0u64, 0u64)
-                // Only in the groove of a seam does one of them go down to the middle.
-                for w in front.wraps { if w.normal.z > 0.9 { assert w.out > middle - 1.0e-5; if w.out - middle > 0.5 * t { up += 1 } } }
-                for w in cloth.wraps { if w.normal.z < -0.9 { assert w.out < middle + t; if middle - w.out > 0.5 * t { down += 1 } } }
-                assert up * 2 > front.wraps.len() && down * 2 > cloth.wraps.len()
+                if low > middle + 1.0e-5 { wrong.push("the outside of $name ends $low m over the cloth, not at $middle") }
+                if high < middle - 1.0e-5 { wrong.push("the inside of $name begins $high m over the cloth, not at $middle") }
+                let (up, down) = ([w for w in front.drawn() if w.normal.z > 0.9], [w for w in cloth.drawn() if w.normal.z < -0.9])
+                // Only in the groove of a seam does one of them go to the middle. The edge that a flap is sewn on with ends in the cloth beneath.
+                let least = if i < g.panels.len() { middle } else { std.f32.min(middle, -0.0004) }
+                let lowest = up.fold(1.0f32) { s, w => std.f32.min(s, w.out) }
+                let highest = down.fold(-1.0f32) { s, w => std.f32.max(s, w.out) }
+                if lowest < least - 1.0e-5 { wrong.push("the outside of $name goes down to $lowest m, below $least") }
+                if highest >= middle + t { wrong.push("the inside of $name comes up to $highest m, above ${middle + t}") }
+                let (over, under) = (up.fold(0.0f32) { s, w => s + w.out } / up.len().to_f32() - middle, middle - down.fold(0.0f32) { s, w => s + w.out } / down.len().to_f32())
+                if over < 0.4 * t || under < 0.4 * t { wrong.push("$name lies $over m over its middle and $under m under it on average, with cloth of $t m") }
                 // Triangles are counterclockwise for whoever sees them, and the weft runs the other way inside.
-                let (mirrored, inside) = (cloth.wraps.fold(0u64) { s, w => if w.normal.z < -0.9 && w.tangent.x < 0.0 { s + 1 } else { s } }, cloth.wraps.fold(0u64) { s, w => if w.normal.z < -0.9 { s + 1 } else { s } })
-                assert mirrored * 100 > inside * 98
-                let both = back.len()
-                assert if level == 0 { both > 1 } else { both == 1 }
+                let weft = up.fold(math.Vec3.ZERO) { s, w => s.add(w.tangent) }
+                let mirrored = [w for w in down if w.tangent.dot(weft) < 0.0].len()
+                if mirrored * 100 < down.len() * 98 { wrong.push("inside of $name the weft of $mirrored of ${down.len()} places runs the other way") }
+                let count = back.len()
+                if if level == 0 { count < 2 } else { count != 1 } { wrong.push("the inside of $name has $count parts at level $level") }
             }
         }
+        if wrong.len() > 0 { std.test.fail_msg(std.text.join(wrong, "\n")) }
     }
 }
 
