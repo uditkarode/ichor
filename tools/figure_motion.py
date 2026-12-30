@@ -356,17 +356,17 @@ def face_front(std, m, goes, by_hips=False):
     m.root -= m.root[0] * [1, 0, 1]
 
 
-def on_ground(std, m, times, ball, stands=(0.0, 1.0)):
-    """Puts the lowest place of the feet in a part of the clip where feet are that stand. Returns how fast each foot goes at the moments in
-    which it is on the ground, in meters a second."""
+def on_ground(std, m, times, ball, stands=None):
+    """Puts the lowest place of the feet where feet are that stand: in all of the clip, or between the two seconds that `stands` has. Returns
+    how fast each foot goes at the moments in which it is on the ground, in meters a second."""
     at, i = settle(std, m), std.index
     toes = np.stack([at[:, i[f"{s} Toe0"]] for s in "LR"], 1)
     ankles = np.stack([at[:, i[f"{s} Foot"]] for s in "LR"], 1)
     high = ball + (std["L Foot"][1] - std["L Toe0"][1])
-    some = slice(int(stands[0] * (len(at) - 1)), int(stands[1] * (len(at) - 1)) + 1)
+    dt = times[1] - times[0]
+    some = slice(None) if stands is None else (times >= stands[0] - dt / 2) & (times <= stands[1] + dt / 2)
     low = min(np.percentile(toes[some, :, 1], 3) - ball, np.percentile(ankles[some, :, 1], 3) - high)
     m.root[:, 1] -= low
-    dt = times[1] - times[0]
     speeds = []
     for k in range(2):
         p = toes[:, k] - [0, low + ball, 0]

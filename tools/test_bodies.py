@@ -13,10 +13,12 @@ import copy
 import io
 import json
 import pathlib
+import re
 import shutil
 import struct
 import subprocess
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -32,6 +34,7 @@ import figure_motion as motion
 import figure_read
 import clip_says
 import licenses
+import moves
 from figure_bones import MORE, REQUIRED
 from figure_fit import unit
 from figure_read import Refused
@@ -562,7 +565,7 @@ class FromBlender(Case):
 
 class Clips(Case):
     def add(self, path, **how):
-        args = {"source": str(path), "game": str(self.game), "name": "", "does": "", "speed": None, "loops": "", "way": "", "clip": "", "begin": None, "end": None, "rest": None} | how
+        args = {"source": str(path), "game": str(self.game), "name": "", "does": "", "speed": None, "loops": "", "way": "", "height": "", "stands": "", "clip": "", "begin": None, "end": None, "rest": None} | how
         return add_clip.add(argparse.Namespace(**args))
 
     def body(self, moves, name="Take 001", extras=None, said=None, body=None):
@@ -650,6 +653,71 @@ class Clips(Case):
             made, _, _ = add_clip.make(library, source, "float", "Take 001", add_clip.options(does="treads water", loops=True, way="stays", height=height))
             self.assertEqual([bool(says["contacts"][side]) for _, _, says in made.values() for side in ("left", "right")], [stands] * 4)
 
+    def hips(self, name="hello"):
+        """How high the hips of a man are at each moment of a clip that was written."""
+        g = json.loads((self.game / f"assets/clips/{name}.gltf").read_text())
+        way = next(c for c in g["animations"][0]["channels"] if c["target"]["path"] == "translation")
+        x = g["accessors"][g["animations"][0]["samplers"][way["sampler"]]["output"]]
+        return np.frombuffer((self.game / f"assets/clips/{name}.bin").read_bytes(), np.float32, x["count"] * 3, g["bufferViews"][x["bufferView"]]["byteOffset"]).reshape(-1, 3)[:, 1]
+
+    def test_a_clip_can_say_how_high_it_is(self):
+        # Someone hangs 30 cm below where they stand in the end.
+        up = lambda t: [0, 0.92 - 0.3 * (t < 0.5), 0]
+        whole = {"name": "hello", "does": "gets up", "speed": 0.0, "loops": "no"}
+        self.assertEqual(self.add(self.body(SALUTE), **whole)["clips"][0]["height"], "ground")
+        stands = self.hips()[0]
+        path = self.body({("hips", "translation"): up})
+        self.add(path, **whole)
+        self.assertAlmostEqual(self.hips()[0], stands, delta=0.01)
+        for more in ({"stands": "0.6,1"}, {"height": "ground", "stands": "0.6,1"}):
+            self.add(path, **whole, **more)
+            self.assertAlmostEqual(self.hips()[-1], stands, delta=0.01)
+            self.assertLess(self.hips()[0], stands - 0.25)
+        high = self.add(path, **whole, height="file")["clips"][0]
+        self.assertEqual(high["height"], "file")
+        self.assertAlmostEqual(self.hips()[-1], stands, delta=0.05)
+        self.assertLess(self.hips()[0], stands - 0.25)
+        self.add(path, **whole, height="seat")
+        self.assertLess(self.hips().mean(), stands - 0.25)
+        self.add(path, **whole, height="water")
+        self.assertAlmostEqual(self.hips().mean(), stands, delta=0.05)
+        # The file can say it as well.
+        self.add(self.body({("hips", "translation"): up}, "hello", {"does": "gets up", "speed": 0, "loops": False, "stands": [0.6, 1]}))
+        self.assertAlmostEqual(self.hips()[-1], stands, delta=0.01)
+
+    def test_a_wrong_height_is_refused(self):
+        path, whole = self.body(SALUTE), {"name": "hello", "does": "salutes", "speed": 0.0, "loops": "no"}
+        self.assertEqual(len(self.refused(lambda: self.add(path, **whole, height="2"), "height=2 for the clip")["failed"][0]["valid"]), 4)
+        for stands in ("0.5", "0.5,x", "0.8,0.2", "-1,0.5", "0,1,2"):
+            self.refused(lambda s=stands: self.add(path, **whole, stands=s), f"stands={stands} has to be two seconds")
+        self.refused(lambda: self.add(path, **whole, stands="0.5,3"), "goes on after its end, which is at 1.00 s")
+        self.refused(lambda: self.add(path, **whole, stands="0,1", height="seat"), "stands=0,1 says when a foot is on the ground, and height=seat")
+        self.refused(lambda: add_clip.options(does="waves", hight="seat"), "a clip has no option hight")
+
+    def test_names_that_never_play_are_refused(self):
+        path, whole = self.body(SALUTE), {"does": "salutes", "speed": 0.0, "loops": "no"}
+        for name in ("wave", "swim", "pull_up", "reload", "act_wave", "walk_neutral_01", "shoot_pistol"):
+            self.refused(lambda n=name: self.add(path, **whole, name=n), f"the library has {name!r} already")
+
+    def test_the_taken_names_are_those_of_the_engine(self):
+        root, words = add_clip.ROOT, json.loads((add_clip.ROOT / "tools/labels/moves/taken.json").read_text())
+        text = re.sub(r"/\*.*?\*/", "", (root / "script/ichor.d.ts").read_text(), flags=re.DOTALL)
+        kinds = {k: re.findall(r'"(\w+)"', re.search(rf"export type {k} =(.*?)\n  export ", text, re.DOTALL)[1]) for k in ("Gesture", "Stance")}
+        self.assertEqual((words["act"], words["stance"]), (kinds["Gesture"], kinds["Stance"]))
+        every = {n for names in words.values() for n in names}
+        rules, deeds, play = ((root / f).read_text() for f in ("script/runtime/moves.ts", "pkg/people/acts.blood", "app/play.blood"))
+        table = lambda name: set(re.findall(r"(\w+): ", re.search(rf"const {name}.*? = \{{(.*?)\n\}}", rules, re.DOTALL)[1]))
+        self.assertEqual((table("REACHES") | table("GESTURES")) - every, set())
+        self.assertEqual({n for n in re.findall(r'\("(\w+)", \.', deeds)} - every, set())
+        self.assertIn(re.search(r'RELOADS: str = "(\w+)"', play)[1], every)
+
+    def test_a_hand_without_knuckles_says_where_it_points(self):
+        bones = {b: n for b, n in SAID["bones"].items() if "Proximal" not in b or "Thumb" in b}
+        whole = {"name": "hello", "does": "salutes", "speed": 0.0, "loops": "no"}
+        self.assertNotIn("notes", self.add(self.body(SALUTE), **whole))
+        notes = self.add(self.body(SALUTE, said={"bones": bones}), **whole)["notes"]
+        self.assertEqual([n[:32] for n in notes], ["the file lacks two or more of le", "the file lacks two or more of ri"])
+
     def test_several_clips_are_told_apart(self):
         body = Body()
         body.clip("One", SALUTE)
@@ -697,6 +765,25 @@ class Library(Case):
         for data, words in ((line * 2, "It was cut off"), (line * 2 + "0 90", "It was cut off"), (line * 4, "It is damaged")):
             path.write_text(BVH + data)
             self.refused(lambda: bvh.read(path), "walk.bvh says that it has 3 moments with 6 numbers each, which are 18", words)
+
+    def test_each_movement_says_where_it_is_from(self):
+        for name in moves.MOVES:
+            site, _, given = moves.told(name)
+            self.assertEqual("moment" in given, site == "ACCAD", name)
+            add_clip.options(**{k: v for k, v in given.items() if k not in ("moment", "clip")})
+            self.assertTrue((add_clip.ROOT / "tools/labels/moves" / moves.SITES[site][1]).exists())
+        self.assertIn("act_kick", self.refused(lambda: moves.told("act_kik"), "there is no movement act_kik")["failed"][0]["valid"])
+        for told, words in ((("Mixamo", "kick", {}), "act_kick is from 'Mixamo'"), (("ACCAD", "a/b", {"does": "kicks"}), "act_kick does not say its moment")):
+            with mock.patch.dict(moves.MOVES, {"act_kick": told}):
+                self.refused(lambda: moves.told("act_kick"), words)
+
+    def test_a_file_with_several_clips_needs_the_one_that_is_meant(self):
+        path = types.SimpleNamespace(name="kick.glb")
+        one, two = (types.SimpleNamespace(path=path, clips=dict.fromkeys(c)) for c in (["A"], ["A", "B"]))
+        self.assertEqual((moves.only(one, "act_kick", None), moves.only(two, "act_kick", "B")), ("A", "B"))
+        self.assertEqual(self.refused(lambda: moves.only(two, "act_kick", None), "kick.glb has 2 clips")["failed"][0]["valid"], ["A", "B"])
+        self.refused(lambda: moves.only(one, "act_kick", "B"), "act_kick is made of the clip 'B'")
+
 
 STILL = np.zeros((2, 3))
 
