@@ -168,6 +168,11 @@ LampPick pick_fixed_lamp(FRAME, uint cell, float u, float v) {
     return o;
 }
 
+// Whether a ray to a lamp stands for one that arrived, where `left` is the share of the light that it found. Thin cloth in the way lets it by chance.
+bool counts_as_arrived(float3 left, INOUT(uint) rng) {
+    float most = max3(left);
+    return most >= 1.0f || (most > 0.0f && random(rng) < most);
+}
 // Remembers whether light of a lamp that a cell keeps arrived. Some ten thousand times are enough.
 void note_lamp(FRAME, uint cell, uint slot, bool arrived) {
     if (cell == NO_HIT || slot == NO_HIT) return;

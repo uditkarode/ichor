@@ -64,20 +64,45 @@ KERNEL_LINE(find_lamps) {
             r.color = light * (sum / luminance(light));
             // Test the chosen lamp while its position, cell and surface
             // are still here. A blocked candidate contributes nothing.
-            bool arrives = lamp_shows(F, x.p, unpack_direction(x.ng), r.p);
-            note_lamp(F, cell, r.id - 1u, arrives);
-            if (arrives && (pixel_flags(x) & MATERIAL_HAIR) != 0u) {
-                uint hair_rng = random_seed(index_pixel(F, at), F.frame, 63u);
-                arrives = hair_open(F, x, normalize(float3(r.p) - float3(x.p)), hair_rng);
-            }
+            float3 left = lamp_shows(F, x.p, unpack_direction(x.ng), r.p);
+            uint chances = random_seed(index_pixel(F, at), F.frame, 63u);
+            bool arrives = max3(left) > 0.0f;
+            note_lamp(F, cell, r.id - 1u, counts_as_arrived(left, chances));
+            if (arrives && (pixel_flags(x) & MATERIAL_HAIR) != 0u) arrives = hair_open(F, x, normalize(float3(r.p) - float3(x.p)), chances);
             if (!arrives) r = no_path();
+            else if (F.has_cloth == CLOTH_OPEN) {
+                r.color *= left;
+                r.weight = luminance(r.color);
+                F.path_left[at].now = pack_light(left);
+            }
         } else r = no_path();
     }
     F.paths_shared[at] = pack_path(r, random(rng));
 }
 
-// Lets a new path compete with the ones that the pixel has, and settles the pixel's choice.
+// What thin cloth leaves of the light of a path, where some goes straight through, and one in all other scenes.
+float3 left_now(FRAME, uint at) {
+    if (F.has_cloth != CLOTH_OPEN) return float3(1.0f);
+    return unpack_light(F.path_left[at].now);
+}
+float3 left_before(FRAME, uint at) {
+    if (F.has_cloth != CLOTH_OPEN) return float3(1.0f);
+    return unpack_light(F.path_left[at].before);
+}
+float3 left_to(FRAME, uint at, uint k) {
+    if (F.has_cloth != CLOTH_OPEN) return float3(1.0f);
+    return unpack_light(F.path_left[at].to[k]);
+}
+// The chance that cloth on its way gave the ray of a new path.
+float chance_past_cloth(FRAME, uint at) {
+    if (F.has_cloth != CLOTH_OPEN) return 1.0f;
+    return asfloat(F.path_left[at].to[1]);
+}
+
+// Lets a new path compete with the ones that the pixel has, and settles the pixel's choice. `pdf` is what its direction had.
 void add_path(FRAME, uint at, Pixel x, float3 v, Brdf m, Reservoir c, float pdf, INOUT(uint) rng) {
+    float3 left = left_to(F, at, 0u);
+    pdf *= chance_past_cloth(F, at);
     // Without light sources there is no find_lamps pass. Start empty
     // here, without sending an empty candidate through memory.
     Reservoir r = no_path();
@@ -85,7 +110,7 @@ void add_path(FRAME, uint at, Pixel x, float3 v, Brdf m, Reservoir c, float pdf,
     Leg leg;
     float total = r.weight;
     float3 color = float3(r.color), f = float3(0.0f);
-    if (pdf > 0.0f) f = path_light(F, x, v, m, c, leg);
+    if (pdf > 0.0f) f = path_light(F, x, v, m, c, leg) * left;
     float w = pdf > 0.0f ? luminance(f) / pdf : 0.0f;
     bool take = false;
     if (w > 0.0f) {
@@ -96,7 +121,8 @@ void add_path(FRAME, uint at, Pixel x, float3 v, Brdf m, Reservoir c, float pdf,
     // The light of the old candidate matters only when it wins.
     float value;
     if (take) { r = c; value = luminance(f); }
-    else value = luminance(path_light(F, x, v, m, r, leg));
+    else value = luminance(path_light(F, x, v, m, r, leg) * left_now(F, at));
+    if (take && F.has_cloth == CLOTH_OPEN) F.path_left[at].now = pack_light(left);
     r.id = max(rng >> 22, 1u);
     r.weight = value > 0.0f ? total / value : 0.0f;
     r.flags = (r.flags & 0xffffu) | (1u << 16);
@@ -135,7 +161,26 @@ KERNEL_LINE(send_paths) {
         float3 origin = offset_origin(x.p, dot(dir, ng) > 0.0f ? ng : -ng);
         Hit h;
         w.flags = specular ? PATH_SPECULAR : 0u;
-        if (trace_bounce(F, origin, dir, h)) {
+        bool met = trace_bounce(F, origin, dir, h);
+        if (F.has_cloth == CLOTH_OPEN) {
+            // By chance the ray goes on between the threads of cloth, or ends at them.
+            float3 left = float3(1.0f);
+            float chance = 1.0f, far_ = 0.0f;
+            for (int i = 0; met && i < LAYERS_MOST; i++) {
+                float3 straight = straight_through(F, h, dir);
+                float goes = max3(straight);
+                if (random(rng) >= goes) { chance *= 1.0f - goes; break; }
+                chance *= goes;
+                left *= straight;
+                far_ += behind_layer(h.t);
+                met = trace_bounce(F, origin + dir * far_, dir, h);
+            }
+            h.t += far_;
+            w.rng = rng;
+            F.path_left[at].to[0] = pack_light(left);
+            F.path_left[at].to[1] = asuint(chance);
+        }
+        if (met) {
             w.p = origin + dir * h.t;
             w.instance = h.instance;
             w.primitive = h.primitive;
@@ -269,10 +314,11 @@ KERNEL(pick_before) {
     F.path_points[at].history = from;
 }
 
-// Whether a path could go on from a surface: it exists, may move, leaves on the right side, and nothing is in the way.
-bool path_open_from(FRAME, Pixel x, Path p, bool temporal) {
+// What is left of the light of a path when it goes on from a surface: none unless it exists, may move, leaves on the right side, and nothing solid is in
+// the way.
+float3 path_left_from(FRAME, Pixel x, Path p, bool temporal) {
     uint flags = p.tag;
-    if ((flags & (PATH_EXISTS | PATH_FIXED)) != PATH_EXISTS) return false;
+    if ((flags & (PATH_EXISTS | PATH_FIXED)) != PATH_EXISTS) return float3(0.0f);
     float3 dir = p.p;
     float far_ = 1e6f;
     if ((flags & PATH_SKY) == 0u) {
@@ -284,30 +330,37 @@ bool path_open_from(FRAME, Pixel x, Path p, bool temporal) {
         if (temporal) {
             float c = -dot(unpack_direction(p.n), dir / max(far_, 1e-4f));
             bool lamp = (flags & PATH_LIGHT) != 0u || (flags >> 21) != 0u;
-            if ((lamp ? abs(c) : c) <= 1e-4f || (lamp && packed_beam(p.n) != 0u && c <= 0.0f)) return false;
+            if ((lamp ? abs(c) : c) <= 1e-4f || (lamp && packed_beam(p.n) != 0u && c <= 0.0f)) return float3(0.0f);
         }
         dir /= max(far_, 1e-6f);
     }
-    if (dot(dir, unpack_direction(x.ng)) <= 0.0f && (pixel_flags(x) & (MATERIAL_PASSES | MATERIAL_HAIR)) == 0u) return false;
-    return path_open(F, x, dir, far_);
+    if (dot(dir, unpack_direction(x.ng)) <= 0.0f && (pixel_flags(x) & (MATERIAL_PASSES | MATERIAL_HAIR)) == 0u) return float3(0.0f);
+    return path_left(F, x, dir, far_);
 }
 
-// A visibility bit is used only by path_shift. Both ends must pass
+// What is found here is used only by path_shift. Both ends must pass
 // may_connect, and a black path has no light to bring to the other end.
-bool check_before(FRAME, Pixel x, Pixel y, Path p) {
-    if (p.weight == 0.0f || (p.light & 0x7ffffffu) == 0u) return false;
+float3 check_before(FRAME, Pixel x, Pixel y, Path p) {
+    if (p.weight == 0.0f || (p.light & 0x7ffffffu) == 0u) return float3(0.0f);
     if ((p.tag & (PATH_SPECULAR | PATH_LIGHT)) == PATH_SPECULAR &&
-        min(pixel_roughness(x), pixel_roughness(y)) < MIN_CONNECT_ROUGHNESS) return false;
-    return path_open_from(F, x, p, true);
+        min(pixel_roughness(x), pixel_roughness(y)) < MIN_CONNECT_ROUGHNESS) return float3(0.0f);
+    return path_left_from(F, x, p, true);
 }
 
 KERNEL_LINE(look_before) {
     if (px.x >= F.lists[LIST_LOOK].count) return;
     uint at = list_get(F, LIST_LOOK, px.x), from = F.path_points[at].history, open = 0u;
     Pixel x = primary_pixel(F, at), y = previous_surface(F, from);
-    if (check_before(F, x, y, F.paths[from])) open |= PAST_OPEN_HERE;
+    float3 here = check_before(F, x, y, F.paths[from]);
     // The old place of something that moved may be inside it now. The new path was found open from where it is.
-    if ((pixel_flags(x) & PIXEL_MOVED) != 0u || check_before(F, y, x, F.paths_shared[at])) open |= PAST_OPEN_THERE;
+    float3 there = (pixel_flags(x) & PIXEL_MOVED) != 0u ? left_now(F, at) : check_before(F, y, x, F.paths_shared[at]);
+    if (max3(here) > 0.0f) open |= PAST_OPEN_HERE;
+    if (max3(there) > 0.0f) open |= PAST_OPEN_THERE;
+    if (F.has_cloth == CLOTH_OPEN) {
+        open |= PAST_LOOKED;
+        F.path_left[at].to[0] = pack_light(here);
+        F.path_left[at].to[1] = pack_light(there);
+    }
     F.path_points[at].history = from | open;
 }
 
@@ -352,6 +405,7 @@ KERNEL(reuse_before) {
         write_path_surface(F, at, y);
         F.path_points[at].white = pixel_white(F, y, normalize(F.camera_position - float3(y.p)));
         F.paths_shared[at] = F.paths[from];
+        if (F.has_cloth == CLOTH_OPEN) F.path_left[at].now = F.path_left[from].before;
         return;
     }
     if (nearest != from) lost = history_lost(F, at, from, x, 1.0f);
@@ -366,10 +420,13 @@ KERNEL(reuse_before) {
     Brdf m = pixel_brdf(F, x, v), my = pixel_brdf(F, y, vy);
     Leg lx, ly;
     float jxy, jyx;
-    float3 xx = path_light(F, x, v, m, r, lx), yy = path_light(F, y, vy, my, q, ly);
+    float3 left_x = left_now(F, at), left_y = left_before(F, from), left_yx = left_y, left_xy = left_x;
+    // From the same place the way to a path is the same.
+    if ((past & PAST_LOOKED) != 0u) { left_yx = left_to(F, at, 0u); left_xy = left_to(F, at, 1u); }
+    float3 xx = path_light(F, x, v, m, r, lx) * left_x, yy = path_light(F, y, vy, my, q, ly) * left_y;
     float apart = length(float3(x.p) - float3(y.p)) / (x.t * F.pixel_angle), bend = apart < 3.0f ? BEND_NEAR : BEND_FAR;
-    float3 yx = path_shift(F, x, v, m, q, ly.g, (past & PAST_OPEN_HERE) != 0u && may_connect(y, vy, q.flags, ly.pdf, ly.g, bend), bend, jyx);
-    float3 xy = path_shift(F, y, vy, my, r, lx.g, (past & PAST_OPEN_THERE) != 0u && may_connect(x, v, r.flags, lx.pdf, lx.g, bend), bend, jxy);
+    float3 yx = path_shift(F, x, v, m, q, ly.g, (past & PAST_OPEN_HERE) != 0u && may_connect(y, vy, q.flags, ly.pdf, ly.g, bend), bend, jyx) * left_yx;
+    float3 xy = path_shift(F, y, vy, my, r, lx.g, (past & PAST_OPEN_THERE) != 0u && may_connect(x, v, r.flags, lx.pdf, lx.g, bend), bend, jxy) * left_xy;
 
     float a = luminance(xx), b = luminance(xy) * jxy, c = luminance(yy), d = luminance(yx) * jyx;
     float share_x = a > 0.0f ? mx * a / (mx * a + mq * b) : 0.0f, share_y = c > 0.0f ? mq * c / (mq * c + mx * d) : 0.0f;
@@ -385,9 +442,11 @@ KERNEL(reuse_before) {
     float value = take ? luminance(yx) : a;
     float weight = value > 0.0f ? total / value : 0.0f;
     if (!(weight < 1e18f)) weight = 0.0f;
+    if (take && F.has_cloth == CLOTH_OPEN) F.path_left[at].now = pack_light(left_yx);
     F.paths_shared[at] = updated_path(take ? there : here, uint(mx + mq + 0.5f), weight, finite_or_same(color, float3(r.color)), random(rng));
 }
 
+#define PAIR_TABLES_ON_TOP 128u
 // The pixel that shares paths with this one. It names this one in return.
 uint partner(FRAME, uint2 px, uint k, OUT(uint) offset) {
     uint mix_ = k == 0u ? F.pair_turn_a : F.pair_turn_b;
@@ -397,12 +456,12 @@ uint partner(FRAME, uint2 px, uint k, OUT(uint) offset) {
     if ((mix_ & 4u) != 0u) p = p.yx;
     // Keep both divisors constant. Each table holds two signed offsets
     // per entry, in the same bytes used by shared_partner below.
-    int2 t = p + int2(int((mix_ >> 8) & 0xfffu), int(mix_ >> 20));
-    int2 q = k == 0u ? t % int(PAIR_SIDE_A) : t % int(PAIR_SIDE_B);
-    int s = int(k == 0u ? PAIR_SIDE_A : PAIR_SIDE_B);
-    if (q.x < 0) q.x += s;
-    if (q.y < 0) q.y += s;
-    uint i = (k == 0u ? 0u : PAIR_SIDE_A * PAIR_SIDE_A) + uint(q.y * s + q.x);
+    // The remainder of a negative number is undefined in Vulkan, so whole
+    // tables are added first, which are wider than any picture.
+    uint s = k == 0u ? PAIR_SIDE_A : PAIR_SIDE_B;
+    uint2 t = uint2(p + int2(int((mix_ >> 8) & 0xfffu), int(mix_ >> 20)) + int(s * PAIR_TABLES_ON_TOP));
+    uint2 q = k == 0u ? t % PAIR_SIDE_A : t % PAIR_SIDE_B;
+    uint i = (k == 0u ? 0u : PAIR_SIDE_A * PAIR_SIDE_A) + q.y * s + q.x;
     uint e = F.pairs[i >> 1u] >> ((i & 1u) * 16u);
     int2 d = int2(int(e << 24) >> 24, int(e << 16) >> 24);
     if ((mix_ & 4u) != 0u) d = d.yx;
@@ -448,7 +507,7 @@ KERNEL(share_paths) {
     if (r.weight != 0.0f && (r.flags & PATH_EXISTS) != 0u && (r.light & 0x7ffffffu) != 0u) {
         float3 v = normalize(F.camera_position - float3(x.p));
         Leg leg;
-        own = pack_light(path_light(F, x, v, pixel_brdf(F, x, v), r, leg));
+        own = pack_light(path_light(F, x, v, pixel_brdf(F, x, v), r, leg) * left_now(F, at));
         if ((own & 0x7ffffffu) != 0u && may_connect(x, v, r.flags, leg.pdf, leg.g, BEND_FAR)) geometry = leg.g;
     }
     F.shifts[at].light = own;
@@ -470,11 +529,18 @@ KERNEL(share_paths) {
     }
 }
 
-// Takes back the paths that something is in the way of at the partner.
+// Takes back the paths that something is in the way of at the partner, and what cloth takes of the others.
 KERNEL_LINE(look_shared) {
     if (px.x >= F.lists[LIST_SHARE].count) return;
     uint entry = list_get(F, LIST_SHARE, px.x), at = entry / PAIRS, k = entry % PAIRS;
-    if (path_open_from(F, path_surface(F, shared_partner(F, at, F.shifts[at].offsets, k)), F.paths_shared[at], false)) return;
+    float3 left = path_left_from(F, path_surface(F, shared_partner(F, at, F.shifts[at].offsets, k)), F.paths_shared[at], false);
+    if (max3(left) > 0.0f) {
+        if (F.has_cloth == CLOTH_OPEN) {
+            F.path_left[at].to[k] = pack_light(left);
+            F.shifts[at].to[k].light = pack_light(unpack_light(F.shifts[at].to[k].light) * left);
+        }
+        return;
+    }
     Shift s;
     s.light = 0u;
     s.jacobian = 0.0f;
@@ -510,8 +576,10 @@ float3 light_around(FRAME, uint2 px, Pixel x, float3 white, float3 color, float 
     return finite_or_same(sum / all, color);
 }
 
-Path merged(FRAME, uint2 px, uint at, Pixel x) {
+// `whose` is the partner whose path the pixel takes, or PAIRS for its own.
+Path merged(FRAME, uint2 px, uint at, Pixel x, OUT(uint) whose) {
     Path r = F.paths_shared[at];
+    whose = PAIRS;
     if (x.t < 0.0f) return r;
     uint offsets = F.shifts[at].offsets;
     if (offsets == 0u && tag_count(r.tag) >= uint(YOUNG_PATHS)) return r;
@@ -547,7 +615,7 @@ Path merged(FRAME, uint2 px, uint at, Pixel x) {
         if (a > 0.0f) keep += part * mx * a / (mx * a + others * b);
         float w = c > 0.0f ? part * others * c / (others * c + mx * d) * d * q.weight : 0.0f;
         total += w;
-        if (w > 0.0f && random(rng) * total < w) { o = q; value = luminance(yx); }
+        if (w > 0.0f && random(rng) * total < w) { o = q; value = luminance(yx); whose = k; }
 
         float share_x = a > 0.0f ? mx * a / (mx * a + mq * b) : 0.0f, share_y = c > 0.0f ? mq * c / (mq * c + mx * d) : 0.0f;
         float3 scale = min(white / float3(F.path_points[js[k]].white), float3(WHITER_MOST));
@@ -555,7 +623,7 @@ Path merged(FRAME, uint2 px, uint at, Pixel x) {
     }
     float w = keep * a * r.weight;
     total += w;
-    if (w > 0.0f && random(rng) * total < w) { o = r; value = a; }
+    if (w > 0.0f && random(rng) * total < w) { o = r; value = a; whose = PAIRS; }
     float weight = value > 0.0f ? total / value : 0.0f;
     if (!(weight < 1e18f)) weight = 0.0f;
     color = finite_or_same(color / (mx + others), original);
@@ -566,8 +634,13 @@ Path merged(FRAME, uint2 px, uint at, Pixel x) {
 KERNEL(merge_paths) {
     uint at = pixel_index(F, px);
     Pixel x = path_surface(F, at);
-    Path m = merged(F, px, at, x);
+    uint whose;
+    Path m = merged(F, px, at, x, whose);
     F.paths[at] = m;
+    if (F.has_cloth == CLOTH_OPEN) {
+        if (whose == PAIRS) F.path_left[at].before = F.path_left[at].now;
+        else F.path_left[at].before = F.path_left[shared_partner(F, at, F.shifts[at].offsets, whose)].to[whose];
+    }
     F.path_ids[at] = tag_id(m.tag);
     // paths_without_specks and paths_on_hair can share these colors.
     if (F.denoiser == DENOISER_OWN) return;

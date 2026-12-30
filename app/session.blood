@@ -594,6 +594,7 @@ fn Session.live(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.scrip
     s.people.settle(mut s.r.world)
     if plays {
         s.show_held(seconds * s.pace())?
+        s.move_cloths(seconds * s.pace())?
         s.show_effects()?
     }
     if s.hearing.on {

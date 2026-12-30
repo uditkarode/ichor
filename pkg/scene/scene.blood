@@ -83,6 +83,10 @@ pub const BEAM_SHIFT: u32 = 20
     /// The place of what it is woven or knitted of in `FABRICS`, or 0. With a texture each place has its own, 16 times that in its red.
     pub fabric: u32 = 0
     pub fabric_texture: u32 = NO_TEXTURE
+    /// For thin cloth of no fabric: the share of light that it passes on to all sides of its other side, and the color of that, where it is not
+    /// the cloth's own.
+    pub passes: f32 = 0.0
+    pub passes_color: Option<math.Vec3> = .None
 }
 
 /// What someone changed of a material by eye: what is added to its roughness, after its pictures, and factors for what it mirrors
@@ -213,6 +217,9 @@ pub struct Scene {
     /// All cloth that is simulated and what it can touch, and the instances that show its sheets.
     pub cloth: ichor.cloth.Cloth = ichor.cloth.Cloth {}
     pub drapes: Vec<Drape> = []
+    /// The fabrics of `cloth` by their numbers in `FABRICS`, and the boxes of rooms as cloth meets them.
+    pub woven: Vec<u32> = []
+    pub walls: Vec<ichor.cloth.Solid> = []
     /// Fabrics that cloth here can change into, whose threads are loaded with it.
     pub fabrics_ready: Vec<str> = []
     pub rigs: Vec<Rig> = []

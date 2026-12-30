@@ -41,11 +41,19 @@ bool trace_closest(FRAME, HOLES, Ray r, uint mask, OUT(Hit) h) {
     return hit_of(F, tracer(false, false).intersect(raytracing::ray(r.origin, r.dir, r.t_min, r.t_max), F.accel, mask, holes.sight), h);
 }
 
-// How far it is to something that is in the way, with every hole in every leaf, or `t_max`. Any such thing will do.
-float trace_until(FRAME, HOLES, float3 origin, float3 dir, float t_max) {
+// Anything that is in the way of light, with every hole in every leaf, and the first such thing.
+bool trace_any_holes(FRAME, HOLES, float3 origin, float3 dir, float t_max, OUT(Hit) h) {
     COUNT_RAY(COUNT_SUN, origin, dir)
-    auto x = tracer(true, false).intersect(raytracing::ray(origin, dir, 0.0f, t_max), F.accel, MASK_SOLID | MASK_SELF | MASK_HOLES | MASK_SELF_HOLES, holes.light);
-    return x.type == raytracing::intersection_type::none ? t_max : min(x.distance, t_max * 0.999f);
+    return hit_of(F, tracer(true, false).intersect(raytracing::ray(origin, dir, 0.0f, t_max), F.accel, MASK_LIGHT_HOLES, holes.light), h);
+}
+bool trace_first_holes(FRAME, HOLES, Ray r, OUT(Hit) h) {
+    COUNT_RAY(COUNT_SUN, r.origin, r.dir)
+    return hit_of(F, tracer(false, false).intersect(raytracing::ray(r.origin, r.dir, r.t_min, r.t_max), F.accel, MASK_LIGHT_HOLES, holes.light), h);
+}
+// How far it is to any such thing, or `t_max`.
+float trace_until(FRAME, HOLES, float3 origin, float3 dir, float t_max) {
+    Hit h;
+    return trace_any_holes(F, holes, origin, dir, t_max, h) ? min(h.t, t_max * 0.999f) : t_max;
 }
 bool trace_visible(FRAME, HOLES, float3 origin, float3 dir, float t_max) { return trace_until(F, holes, origin, dir, t_max) == t_max; }
 
@@ -72,8 +80,13 @@ bool trace_near(FRAME, float3 origin, float3 dir, float t_max, OUT(Hit) h) {
     h.t = x.distance;
     return x.type != raytracing::intersection_type::none;
 }
-bool trace_open(FRAME, float3 origin, float3 dir, float t_max) {
+// Anything that is in the way of light up to `t_max`, and the first such thing.
+bool trace_any(FRAME, float3 origin, float3 dir, float t_max, OUT(Hit) h) {
     COUNT_RAY(COUNT_LAMPS, origin, dir)
-    auto x = tracer(true, true).intersect(raytracing::ray(origin, dir, 0.0f, t_max), F.accel, MASK_SOLID | MASK_PROXY | MASK_SELF);
-    return x.type == raytracing::intersection_type::none;
+    return hit_of(F, tracer(true, true).intersect(raytracing::ray(origin, dir, 0.0f, t_max), F.accel, MASK_LIGHT), h);
 }
+bool trace_first(FRAME, Ray r, OUT(Hit) h) {
+    COUNT_RAY(COUNT_LAMPS, r.origin, r.dir)
+    return hit_of(F, tracer(false, true).intersect(raytracing::ray(r.origin, r.dir, r.t_min, r.t_max), F.accel, MASK_LIGHT), h);
+}
+bool trace_open(FRAME, float3 origin, float3 dir, float t_max) { Hit h; return !trace_any(F, origin, dir, t_max, h); }

@@ -792,8 +792,8 @@ declare module "ichor" {
     readonly prompt: string | null
     /** The camera: other views, zoom, shake, focus, fade and bars. */
     readonly camera: Camera
-    /** What the mouse points at in a view with a pointer: a place in the world, and the thing or the person there. */
-    readonly pointer: { readonly at: Vec3 | null; readonly over: Thing | Character | null } | null
+    /** What the mouse points at in a view with a pointer: a place in the world, and the thing or the person there. `moved` is how far it went since the last tick, as shares of the picture to the right and down. */
+    readonly pointer: { readonly at: Vec3 | null; readonly over: Thing | Character | null; readonly moved: readonly [right: number, down: number] } | null
     /**
      * Takes hold of the first cloth on a line, such as the one that the pointer is at, and returns it, or null when there is none. What it holds
      * stays as far away on the line as it is, and goes where the line goes. With the same name again the grip goes on.
@@ -901,14 +901,26 @@ declare module "ichor" {
    * world.camera.shake(1, { seconds: 0.4 })
    * world.camera.focus("safe"); self.after(2, "look_away")   // later: world.camera.focus(null)
    * world.camera.fade("#000000", { seconds: 0.5 })           // and back: world.camera.fade(null)
+   * world.camera.show("angle", { at: "lamp", far: 3 })       // looks at a thing and not at the player
    */
   export interface Camera {
     readonly view: View
     /** The way that it looks in the views from outside, in degrees. */
     readonly turn: number
+    /** How many degrees it looks down there, and from how many meters away. */
+    readonly down: number
+    readonly far: number
     readonly at: Vec3
-    /** Goes to another view, or to the same one with other numbers. They are those of `camera_far` and so on in game.ts. 1 second by default, and 0 cuts. */
-    show(view: View, how?: { readonly seconds?: number; readonly far?: number; readonly turn?: number; readonly down?: number; readonly fov?: number }): void
+    /**
+     * Goes to another view, or to the same one with other numbers. They are those of `camera_far` and so on in game.ts. 1 second by default, and 0 cuts.
+     * `at` is what "above", "angle" and "side" look at in place of the player.
+     */
+    show(view: View, how?: { readonly seconds?: number; readonly far?: number; readonly turn?: number; readonly down?: number; readonly fov?: number; readonly at?: Body | ThingName | Spot | Vec3 }): void
+    /**
+     * Turns such a view around what it looks at by so many degrees, clockwise and up over it, at once and without a cut. For a mouse in a `tick`:
+     * `if (player.isDown("turn") && world.pointer) world.camera.orbit(-world.pointer.moved[0] * 220, world.pointer.moved[1] * 90)`
+     */
+    orbit(turn: number, up?: number): void
     /** 2 shows everything twice as large, and 1 ends it. */
     zoom(times: number, how?: { readonly seconds?: number }): void
     /** 1 is a door that slams near by, and 3 an explosion. It fades by itself. */
@@ -1665,6 +1677,12 @@ declare module "ichor" {
     metal?: boolean
     /** What it is woven or knitted of. Its threads run up and down, as they do in clothes. */
     fabric?: Fabric
+    /**
+     * Whether it is a single layer of its `fabric`, which light gets through, for curtains, flags and lampshades. A lamp behind red silk makes a room red, and
+     * denim keeps nearly all of it back. The light is weaker behind two layers: a box or an outline has two, its front and its back, and a lathe has one when
+     * its line of points only goes up, as for a lampshade. Without `thin`, cloth covers something and lets no light through.
+     */
+    thin?: boolean
     /** The light that it gives off, in lux on its own surface: 500 for the screen of a phone, 15000 for a frosted bulb, 300000 for the lens of a flashlight. */
     glow?: number
     /** Degrees that the light goes into, for a lamp that shines one way: 12 for a searchlight, 25 for a flashlight, 40 for a headlight, 60 for a lamp over a stage. It is as much light as without, so it is brighter there. The flat side of the part looks where the beam goes. */
@@ -1694,7 +1712,7 @@ declare module "ichor" {
   export type Fabric = "cotton" | "twill" | "denim" | "jersey" | "rib" | "knit" | "fleece" | "wool" | "corduroy" | "nylon" | "satin" | "linen" | "leather" | "silk"
   /** The materials of the engine, and those of the game. */
   export type MaterialName = EngineMaterial | keyof Materials
-  export interface Material { readonly color?: Color; readonly of?: MaterialName; /** From 0 for a mirror to 1 for chalk. */ readonly rough?: number; readonly metal?: boolean; readonly fabric?: Fabric; /** The light that it gives off, in lux on its own surface: 500 for the screen of a phone, 15000 for a frosted bulb, 300000 for the lens of a flashlight. */ readonly glow?: number; /** Degrees that the light goes into, for a lamp that shines one way: 25 for a flashlight. `ichor help beam` has one. */ readonly beam?: number }
+  export interface Material { readonly color?: Color; readonly of?: MaterialName; /** From 0 for a mirror to 1 for chalk. */ readonly rough?: number; readonly metal?: boolean; readonly fabric?: Fabric; /** Whether it is a single layer of its fabric, which light gets through. */ readonly thin?: boolean; /** The light that it gives off, in lux on its own surface: 500 for the screen of a phone, 15000 for a frosted bulb, 300000 for the lens of a flashlight. */ readonly glow?: number; /** Degrees that the light goes into, for a lamp that shines one way: 25 for a flashlight. `ichor help beam` has one. */ readonly beam?: number }
 
   // ---------------------------------------------------------------------------------------------------------------
   // Screens

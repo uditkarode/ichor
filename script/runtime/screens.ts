@@ -362,8 +362,10 @@ export class Screens {
     const p = this.w?.s.pointer
     if (!free || (!p && (!this.pointer || !this.pointed))) return this.views.length ? out : []
     const [x, y] = this.pointer ?? [this.size[0] / 2, this.size[1] / 2]
-    const r = Math.max(this.size[1] / 150, 4) * (p?.over && p.over === this.w!.s.player.target ? 1.6 : 1)
-    return [...out, 1, Math.round(x - r), Math.round(y - r), Math.round(r * 2), Math.round(r * 2), Math.round(r), Math.max(Math.round(r / 4), 1), 0xffffffff, 0x000000c0]
+    // It is larger where a click does something or a pinch takes hold, and full while it holds a cloth.
+    const holds = this.w?.s.grips.some(g => g.by === "pointer"), over = p?.over
+    const r = Math.max(this.size[1] / 150, 4) * (!holds && over && (over === this.w!.s.player.target || this.w!.thing(over)?.cloth) ? 1.6 : 1)
+    return [...out, 1, Math.round(x - r), Math.round(y - r), Math.round(r * 2), Math.round(r * 2), Math.round(r), Math.max(Math.round(r / 4), 1), 0xffffffff, holds ? 0xffffffff : 0x000000c0]
   }
 
   /** The screens as text, and what is wrong with them. */

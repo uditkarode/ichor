@@ -11,6 +11,8 @@ pub struct Object {
     pub bends: bool = false
     /// Whether it is a body without a skeleton, such as a scan of someone, that breathes and is never quite still.
     pub alive: bool = false
+    /// Whether its boxes are in `Scene.walls`.
+    pub walled: bool = false
     /// Whether it is only seen, as skirting boards are: nothing strikes it.
     pub thin: bool = false
     /// Whether it hangs and swings in the wind.

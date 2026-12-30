@@ -59,10 +59,11 @@ SHARED_CONST Passing PASSING[FABRICS] = {
 };
 
 // The share of light that goes on straight between the threads, where `cosine` is that between the light and the normal. Threads are about as thick as
-// they are wide, so the gaps between them close for light that comes from the side.
+// they are wide, so gaps close for light from the side, small ones sooner. The power is that of Wang et al. 2023, "Field validation of isotropic
+// analytical models for simulating fabric shades", equation 3, which holds for 60 fabrics that were measured.
 float cloth_open(uint fabric, float cosine) {
-    float c = saturate(abs(cosine));
-    return PASSING[fabric].open * c * c;
+    float open = PASSING[fabric].open;
+    return open * pow(saturate(abs(cosine)), max(-0.35f * log(max(open, 0.01f)), 0.35f));
 }
 
 // The shares that a layer lets through between its fibers and that it gives back, both to all sides, after Kubelka and Munk 1931, "Ein Beitrag zur
