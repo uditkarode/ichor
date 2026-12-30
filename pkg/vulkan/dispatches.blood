@@ -3,6 +3,8 @@ namespace ichor.vulkan
 
 priv const STAGE_INDIRECT: u64 = 0x2
 priv const STAGE_COMPUTE: u64 = 0x800
+priv const STAGE_TRANSFER: u64 = 0x1000
+priv const TRANSFER_WRITE: u32 = 0x1000
 priv const INDIRECT_READ: u32 = 0x1
 priv const UNIFORM_READ: u32 = 0x8
 priv const SHADER_READ: u32 = 0x20
@@ -37,7 +39,7 @@ fn State.recording(s: State) -> Recording {
 /// barrier starts a new group, but the first consumer determines the
 /// stages we need to wait for. Empty groups leave no work behind.
 @repr(C) @derive(Copy, Eq) struct Dispatches {
-    /// Only the compute and draw-indirect stage bits occur here.
+    /// The earlier group can also be a copy.
     earlier: u16 = 0
     current: u16 = 0
     /// A full barrier makes writes visible to frame block reads too.
@@ -65,6 +67,16 @@ fn separate_group(at: u64, storage_only: bool) needs { std.Unsafe } {
 }
 
 fn Dispatches.any(c: Dispatches) -> bool { (c.earlier | c.current) != 0 }
+
+/// A copy can supply the next frame block, arguments or shader data.
+/// If it ends the order the submission barrier covers its writes too.
+fn Dispatches.copied() -> Dispatches {
+    Dispatches { earlier: STAGE_TRANSFER.to_u16(), frame_access: UNIFORM_READ }
+}
+
+fn Dispatches.has_compute(c: Dispatches) -> bool {
+    (c.earlier | c.current) & STAGE_COMPUTE.to_u16() != 0
+}
 
 /// The source and destination stage masks, or zero for no barrier.
 fn Dispatches.next(mut c: Dispatches, indirect: bool) -> (u64, u64) {
@@ -135,7 +147,8 @@ fn Recording.between_dispatches(s: Recording, mut d: Desk, from_: u64, to: u64) 
         let _ = Call.c2(s.storage.call, s.commands, s.storage.dependency)
         return
     }
-    let memory = d.put(MemoryBarrier { before: SHADER_WRITE, after: s.dispatches.access(to) })
+    let before = if from_ == STAGE_TRANSFER { TRANSFER_WRITE } else { SHADER_WRITE }
+    let memory = d.put(MemoryBarrier { before, after: s.dispatches.access(to) })
     let _ = Call.c10(s.barrier, s.commands, from_, to, 0, 1, memory, 0, 0, 0, 0)
 }
 
@@ -207,4 +220,22 @@ test "a mixed group can wait for its arguments with the first dispatch" {
     assert chain.next(true) == (0u64, 0u64)
     chain.separate(false)
     assert chain.next(false) == (both, STAGE_COMPUTE)
+}
+
+test "copies wait once for the next compute group including late arguments" {
+    let c = Dispatches.copied()
+    assert c.any() && !c.has_compute()
+    c.separate(true)
+    let (from_, to) = c.next(false)
+    assert from_ == STAGE_TRANSFER && to == STAGE_COMPUTE
+    assert c.access(to) == (UNIFORM_READ | SHADER_READ | SHADER_WRITE)
+    assert !c.storage_between(from_, to) && c.has_compute()
+    assert c.next(false) == (0u64, 0u64)
+    assert c.next(true) == (STAGE_TRANSFER, STAGE_INDIRECT)
+    assert c.next(true) == (0u64, 0u64)
+    c.separate(true)
+    assert c.next(false) == (STAGE_COMPUTE | STAGE_INDIRECT, STAGE_COMPUTE)
+    let first = Dispatches.copied()
+    assert first.next(true) == (STAGE_TRANSFER, STAGE_COMPUTE | STAGE_INDIRECT)
+    assert first.next(false) == (0u64, 0u64)
 }

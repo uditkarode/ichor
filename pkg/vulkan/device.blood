@@ -464,9 +464,9 @@ priv fn reading_at(order: u64, i: u64) -> u64 {
 priv fn order_bytes() -> u64 { reading_at(0, ichor.gpu.TIMER_SLOTS / 2) }
 
 /// With no intervening work a pass begins at the preceding pass's
-/// end timestamp. Copies, builds and external passes clear dispatches.
+/// end timestamp. A copy between them needs its own interval.
 fn shares_time(o: Steps, dispatches: Dispatches) -> bool {
-    o.timer < ichor.gpu.TIMER_SLOTS / 2 && dispatches.any()
+    o.timer < ichor.gpu.TIMER_SLOTS / 2 && dispatches.has_compute()
 }
 
 priv fn Steps.take_query(mut o: Steps, timer: u64, ends: bool) -> u64 {
@@ -481,6 +481,7 @@ test "consecutive compute passes use one timestamp at each boundary" {
     let o = Steps {}
     let dispatches = Dispatches {}
     assert !shares_time(o, dispatches)
+    assert !shares_time(o, Dispatches.copied())
     for i in 0..120u64 {
         if !shares_time(o, dispatches) { assert o.take_query(i, false) == 2 }
         o.timer = i
