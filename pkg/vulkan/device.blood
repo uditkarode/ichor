@@ -51,6 +51,8 @@ priv const CACHED: u32 = 8
     staging: u64
     /// Image barriers and views pending in the uploader.
     layouts: u64
+    /// One copy region for each possible level of a u32-sized image.
+    regions: u64
     moving: u64
     /// Slots of textures that were freed, `Moving.spares` of them.
     spare: u64
@@ -71,6 +73,7 @@ priv const CACHED: u32 = 8
     /// Number of the current batch of uploads. Zero means a resource has none.
     batch: u64 = 1
     layouts: Layouts = Layouts {}
+    copies: MipCopies = MipCopies {}
     views: u64 = 0
     /// Current UploadBlock, or zero to use the first.
     staging_at: u64 = 0
@@ -330,6 +333,7 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
         orders: new_orders(mut d, of_device, device, queues, life)?
         staging: 0
         layouts: life.host(layout_bytes())
+        regions: life.host(32 * std.mem.size_of<BufferImageCopy>())
         moving: record(Moving {})
         spare: Sys.allocate(MAX_TEXTURES.to_u64(), 4)
         timers: Sys.allocate(ichor.gpu.TIMER_SLOTS, 8)

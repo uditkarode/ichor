@@ -184,6 +184,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
     fn write_texture(t: ichor.gpu.Texture, mip: u32, bytes: [u8]) {
         let p: Picture = load(t.raw)
         let s: State = load(p.state)
+        assert mip < p.mips && mip < 32
         let w = ichor.gpu.mip_size(t.width, mip)
         let h = ichor.gpu.mip_size(t.height, mip)
         let block: u32 = if t.format.is_block() { 4 } else { 1 }
@@ -197,8 +198,8 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
             let (buffer, mapped, at, n) = s.stage(mut d, rows - y, row)
             let _ = Sys.put_bytes(mapped, bytes[y * row..(y + n) * row], row * n)
             let top = y.to_u32() * block
-            let part = d.put(BufferImageCopy { at, layers: Layers { mip }, y: top.to_i32(), width: w, height: std.num.min(n.to_u32() * block, h - top) })
-            let _ = Call.c6(s.calls.copy_to_image, s.uploads(mut d), buffer, p.image, LAYOUT_GENERAL, 1, part)
+            let part = BufferImageCopy { at, layers: Layers { mip }, y: top.to_i32(), width: w, height: std.num.min(n.to_u32() * block, h - top) }
+            s.add_mip(mut d, buffer, p, part)
             y += n
         }
         // A large upload can have advanced to another batch.

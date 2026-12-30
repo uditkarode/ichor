@@ -117,6 +117,51 @@ test "Vulkan copies can grow either end of a disjoint destination span" {
     assert !joins_copy(full, 1, 2, 160, 4)
 }
 
+/// Staged writes to different mip levels of the same image can share
+/// one copy. The bit for a level keeps two parts of a large upload
+/// separate, even when rows straddle a boundary in staging memory.
+@repr(C) @derive(Copy) struct MipCopies {
+    buffer: u64 = 0, image: u64 = 0
+    count: u32 = 0, levels: u32 = 0
+}
+
+priv fn MipCopies.accepts(c: MipCopies, buffer: u64, image: u64, mip: u32) -> bool {
+    c.buffer == buffer && c.image == image && (c.levels & (1u32 << mip)) == 0
+}
+
+test "staged mips can be out of order but must be disjoint and share both handles" {
+    let b = MipCopies { buffer: 7, image: 8, count: 2, levels: 0x8000_0004 }
+    assert b.accepts(7, 8, 0) && b.accepts(7, 8, 4)
+    assert !b.accepts(7, 8, 2) && !b.accepts(7, 8, 31)
+    assert !b.accepts(7, 12, 0) && !b.accepts(12, 8, 1)
+}
+
+fn State.copy_mips(s: State, mut m: Moving) needs { Call, std.Unsafe } {
+    let c = m.copies
+    if c.count == 0 { return }
+    let commands = load<Order>(s.uploader()).commands
+    let _ = Call.c6(s.calls.copy_to_image, commands, c.buffer, c.image, LAYOUT_GENERAL, c.count.to_u64(), s.regions)
+    m.copies = MipCopies {}
+}
+
+fn State.add_mip(s: State, mut d: Desk, buffer: u64, p: Picture, part: BufferImageCopy) needs { Call, Sys, std.Unsafe } {
+    let m: Moving = load(s.moving)
+    let mip = part.layers.mip
+    if !m.copies.accepts(buffer, p.image, mip) {
+        let commands = s.uploads(mut d)
+        if p.mips == 1 {
+            let _ = Call.c6(s.calls.copy_to_image, commands, buffer, p.image, LAYOUT_GENERAL, 1, d.put(part))
+            return
+        }
+        m = load(s.moving)
+        m.copies = MipCopies { buffer, image: p.image }
+    }
+    store(s.regions + m.copies.count.to_u64() * std.mem.size_of<BufferImageCopy>(), part)
+    m.copies.levels |= 1u32 << mip
+    m.copies.count += 1
+    store(s.moving, m)
+}
+
 /// Moving.uploading is zero when idle, one when recording, or
 /// WRITING with writes still to make visible, and SENT until
 /// the uploader and its staging space can be reused.
@@ -149,7 +194,8 @@ fn State.uploads(s: State, mut d: Desk) -> u64 needs { Sys, Call, std.Unsafe } {
     let m = s.ready_uploads(mut d)
     if m.uploading == 0 { s.start(mut d, s.uploader()) }
     let commands = load<Order>(s.uploader()).commands
-    if m.uploading != 1 || m.layouts.count != 0 {
+    if m.uploading != 1 || m.layouts.count != 0 || m.copies.count != 0 {
+        s.copy_mips(mut m)
         s.set_layouts(mut d, mut m)
         if m.uploading == WRITING { s.barrier(mut d, commands) }
         m.uploading = 1
@@ -159,6 +205,7 @@ fn State.uploads(s: State, mut d: Desk) -> u64 needs { Sys, Call, std.Unsafe } {
 }
 
 priv fn State.send_uploads(s: State, mut d: Desk, mut m: Moving) needs { Call, std.Unsafe } {
+    s.copy_mips(mut m)
     s.set_layouts(mut d, mut m)
     s.set_views(mut d, mut m)
     s.send(mut d, s.uploader())
