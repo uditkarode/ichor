@@ -51,13 +51,13 @@ SHARED_CONST Passing PASSING[FABRICS] = {
     {0.01f, 3.0f},  // rib
     {0.04f, 1.7f},  // knit
     {0.005f, 2.3f},  // fleece
-    {0.002f, 2.5f},  // wool
+    {0.0004f, 2.5f},  // wool
     {0.001f, 3.2f},  // corduroy
     {0.005f, 0.46f},  // nylon
     {0.003f, 0.84f},  // satin
     {0.05f, 1.3f},  // linen
     {0.0f, 25.0f},  // leather
-    {0.01f, 0.86f},  // silk
+    {0.003f, 0.86f},  // silk
 };
 
 // The share of light that goes on straight between the threads, where `cosine` is that between the light and the normal. Threads are about as thick as
