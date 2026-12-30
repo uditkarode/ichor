@@ -623,7 +623,7 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
         let _ = s.add_material_like(m.name, made, if m.extras is .Some(e) { e.like.clone() } else { "" })
     }
     let plain = s.materials.len()
-    let _ = s.add_material("plain", Material {})
+    let _ = s.add_material("", Material {})
 
     // The meshes that each glTF mesh became, as a range.
     let ranges: Vec<(u64, u64)> = []

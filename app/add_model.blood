@@ -95,5 +95,5 @@ test "add model lists what a file has and leaves open what nobody has stated" { 
     assert again.contains("\"kept\":\"g/assets/old_block.ts\"") && again.contains("\"entry\":") && std.sys.Fs.read_text("g/assets/old_block.ts")? == "mine"
     std.sys.Fs.write("g/b.glb", [])?
     assert add_model(["model", "g/b.glb", "game=g"])?.contains("is not in the assets/ of g") && add_model(["model", "c.glb", "game=g"])?.contains("there is no file c.glb")
-    assert add_model(["model", "game=g"])?.contains("needs a file") && add_model(["model", "size=2", "a.glb"])?.contains("takes one file, and not \\\"size=2\\\" and")
+    assert add_model(["model", "game=g"])?.contains("needs a file") && add_model(["model", "size=2", "a.glb"])?.contains("takes one file, and not \\\"size=2\\\", ")
 } }

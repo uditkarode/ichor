@@ -183,6 +183,7 @@ priv fn Base.open(b: Base, folders: Folders, file: str) -> ichor.scene.Scene nee
     }
     if s.outside == "" { fail ichor.scene.BadFile { path: file.clone(), why: "nobody says what one hears outside in it. Its base needs outside, which is one of ${ichor.scene.quoted(ichor.scene.OUTSIDES)}" } }
     let mute = s.mute_materials()
+    if mute.any(|n| n == "") { fail ichor.scene.BadFile { path: file.clone(), why: "some of its surfaces have no material, or one without a name, so nobody can say what they sound like. Give them one with a name in the file" } }
     if mute.len() > 0 { fail ichor.scene.BadFile { path: file.clone(), why: "nobody says what these materials of it sound like: ${ichor.scene.quoted(mute)}. In the materials of its base each of them needs like, which is one of ${ichor.scene.quoted(ichor.scene.LIKES)}" } }
     s
 }
