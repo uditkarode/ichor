@@ -91,6 +91,9 @@ priv const CACHED: u32 = 8
     /// Clear the pool once. After that only the slots written since
     /// the previous reset need clearing before they can be used again.
     reset: u32 = QUERIES
+    /// The calls needed to open or close a compute pass, including
+    /// optional diagnostic checkpoints, stay with this order.
+    stamp: u64 = 0, checkpoint: u64 = 0, labels: u64 = 0
     timer: u64 = 0
     /// A batch of bending meshes can still be running. Its scratch
     /// occupies the end of this buffer, from `mesh_at` onwards.
@@ -497,7 +500,7 @@ fn State.start(s: State, mut d: Desk, at: u64) needs { Call, std.Unsafe } {
     if o.queries != 0 {
         let _ = Call.c4(s.calls.reset_queries, o.commands, o.queries, 0, o.reset.to_u64())
         o.reset = QUERIES
-        let _ = Call.c4(s.calls.stamp, o.commands, STAGE_TOP, o.queries, 0)
+        let _ = Call.c4(o.stamp, o.commands, STAGE_TOP, o.queries, 0)
     }
     o.taken = 1
     o.timed = 0
@@ -507,17 +510,17 @@ fn State.start(s: State, mut d: Desk, at: u64) needs { Call, std.Unsafe } {
     store(at, o)
 }
 
-fn State.write_time(s: State, mut o: Order, order: u64, timer: u64, ends: bool) needs { Call, std.Unsafe } {
+fn write_time(mut o: Order, order: u64, timer: u64, ends: bool) needs { Call, std.Unsafe } {
     let query = o.take_query(timer, ends)
     if query == 0 { return }
     if ends { store(reading_at(order, o.timed - 1), Reading { timer: timer.to_u16(), end: query.to_u16() }) }
-    let _ = Call.c4(s.calls.stamp, o.commands, STAGE_BOTTOM, o.queries, query)
+    let _ = Call.c4(o.stamp, o.commands, STAGE_BOTTOM, o.queries, query)
 }
 
-fn State.stamp(s: State, order: u64, timer: u64, ends: bool) needs { Call, std.Unsafe } {
+fn stamp(order: u64, timer: u64, ends: bool) needs { Call, std.Unsafe } {
     if timer >= ichor.gpu.TIMER_SLOTS / 2 { return }
     let o: Order = load(order)
-    s.write_time(mut o, order, timer, ends)
+    write_time(mut o, order, timer, ends)
     store(order, o)
 }
 
@@ -532,7 +535,7 @@ fn State.send(s: State, mut d: Desk, at: u64) needs { Call, std.Unsafe } {
     let _ = Call.c10(s.calls.barrier, o.commands, STAGE_ALL, stages, 0, 1, memory, 0, 0, 0, 0)
     o.recording.dispatches = Dispatches {}
     o.mesh_room = 0
-    if o.queries != 0 { let _ = Call.c4(s.calls.stamp, o.commands, STAGE_BOTTOM, o.queries, 1) }
+    if o.queries != 0 { let _ = Call.c4(o.stamp, o.commands, STAGE_BOTTOM, o.queries, 1) }
     let ended = Call.c1(s.calls.end, o.commands)
     if o.trouble == 0 { o.trouble = ended }
     let _ = Call.c3(s.calls.reset_fences, s.device, 1, d.put(o.fence))

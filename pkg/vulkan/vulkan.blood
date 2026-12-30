@@ -21,6 +21,9 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
             let o: Order = load(s.order(i))
             o.state = raw
             o.recording = s.recording()
+            o.stamp = s.calls.stamp
+            o.checkpoint = s.calls.checkpoint
+            o.labels = s.labels
             store(s.order(i), o)
         }
         ichor.gpu.Device { raw, queue: s.queue, residency: 0, fence: 0, timers: s.timers, inactive_hidden: true }
@@ -339,7 +342,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         if meshes.len() == 0 { return }
         let s: State = load(dev.raw)
         let d = s.desk()
-        s.stamp(cmd.raw, timer, false)
+        stamp(cmd.raw, timer, false)
         let o = s.ordered(cmd.raw)
         let builds = d.room(meshes.len() * std.mem.size_of<AccelBuild>(), 8)
         let ranges = d.room(meshes.len() * 8, 8)
@@ -360,7 +363,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         o.mesh_room = room.raw
         o.mesh_at = at
         store(cmd.raw, o)
-        s.stamp(cmd.raw, timer, true)
+        stamp(cmd.raw, timer, true)
     }
 
     fn new_scene_accel(dev: ichor.gpu.Device, meshes: [ichor.gpu.Accel], instances: ichor.gpu.Buffer, groups: ichor.gpu.Buffer, most: u32) -> ichor.gpu.Accel fails { ichor.gpu.GpuError } {
@@ -407,7 +410,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
 
     fn build_scene(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, scene: ichor.gpu.Accel, count: u32, fit: bool, room: ichor.gpu.Buffer, timer: u64) {
         let s: State = load(dev.raw)
-        s.stamp(cmd.raw, timer, false)
+        stamp(cmd.raw, timer, false)
         let d = s.desk()
         let t: Tree = load(scene.raw)
         let o: Order = load(cmd.raw)
@@ -438,7 +441,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let range = d.put(BuildRange { triangles: count })
         let _ = Call.c4(s.calls.build_accels, o.commands, 1, build, d.put(range))
         s.barrier(mut d, o.commands)
-        s.stamp(cmd.raw, timer, true)
+        stamp(cmd.raw, timer, true)
     }
 
     fn begin(dev: ichor.gpu.Device) -> ichor.gpu.Cmd {
@@ -462,11 +465,10 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
     }
 
     fn begin_pass(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, label: str, timer: u64) -> ichor.gpu.Pass {
-        let s: State = load(dev.raw)
         let o: Order = load(cmd.raw)
-        if o.mesh_room != 0 { o = s.ordered(cmd.raw) }
-        s.mark(o.commands, label, timer)
-        if !shares_time(o) { s.write_time(mut o, cmd.raw, timer, false) }
+        if o.mesh_room != 0 { o = load<State>(dev.raw).ordered(cmd.raw) }
+        mark(o, label, timer)
+        if !shares_time(o) { write_time(mut o, cmd.raw, timer, false) }
         o.recording.commands = o.commands
         o.timer = timer
         store(cmd.raw, o)
@@ -556,11 +558,10 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
     }
 
     fn end_pass(pass: ichor.gpu.Pass, dev: ichor.gpu.Device) {
-        let s: State = load(dev.raw)
         let o: Order = load(pass.raw)
         o.recording.dispatches.separate()
         let timer = o.timer
-        s.write_time(mut o, pass.raw, timer, true)
+        write_time(mut o, pass.raw, timer, true)
         store(pass.raw, o)
     }
 
@@ -610,10 +611,10 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
     fn denoise(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, d: ichor.gpu.Denoiser, frame: ichor.gpu.DenoiseFrame, timer: u64) {
         let s: State = load(dev.raw)
         let o = s.ordered(cmd.raw)
-        s.mark(o.commands, "denoise", timer)
-        s.stamp(cmd.raw, timer, false)
+        mark(o, "denoise", timer)
+        stamp(cmd.raw, timer, false)
         s.reconstruct(cmd.raw, load(d.raw), frame)
-        s.stamp(cmd.raw, timer, true)
+        stamp(cmd.raw, timer, true)
     }
 
     fn free_denoiser(d: ichor.gpu.Denoiser) {
@@ -628,10 +629,10 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
 
     fn clean(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, c: ichor.gpu.Cleaner, timer: u64) {
         let s: State = load(dev.raw)
-        s.mark(s.ordered(cmd.raw).commands, "clean", timer)
-        s.stamp(cmd.raw, timer, false)
+        mark(s.ordered(cmd.raw), "clean", timer)
+        stamp(cmd.raw, timer, false)
         s.clean(cmd.raw, c.raw)
-        s.stamp(cmd.raw, timer, true)
+        stamp(cmd.raw, timer, true)
     }
 
     fn free_cleaner(dev: ichor.gpu.Device, c: ichor.gpu.Cleaner) {
@@ -646,10 +647,10 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
     fn interpolate(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, i: ichor.gpu.Interpolator, frame: ichor.gpu.InterpolateFrame, timer: u64) {
         let s: State = load(dev.raw)
         let o = s.ordered(cmd.raw)
-        s.mark(o.commands, "interpolate", timer)
-        s.stamp(cmd.raw, timer, false)
+        mark(o, "interpolate", timer)
+        stamp(cmd.raw, timer, false)
         s.generate(cmd.raw, load(i.raw), frame)
-        s.stamp(cmd.raw, timer, true)
+        stamp(cmd.raw, timer, true)
     }
 
     fn free_interpolator(i: ichor.gpu.Interpolator) {
@@ -666,10 +667,10 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
 
     fn repaint(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, p: ichor.gpu.Painter, frame: ichor.gpu.PaintFrame, timer: u64) {
         let s: State = load(dev.raw)
-        s.mark(s.ordered(cmd.raw).commands, "repaint", timer)
-        s.stamp(cmd.raw, timer, false)
+        mark(s.ordered(cmd.raw), "repaint", timer)
+        stamp(cmd.raw, timer, false)
         s.repaint(cmd.raw, p.raw, frame)
-        s.stamp(cmd.raw, timer, true)
+        stamp(cmd.raw, timer, true)
     }
 
     fn free_painter(dev: ichor.gpu.Device, p: ichor.gpu.Painter) {
