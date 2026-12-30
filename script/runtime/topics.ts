@@ -19,7 +19,8 @@ export const COMMANDS: Record<string, { about: string; more?: string; example: s
   help: { about: "What there is to know about a word", example: "ichor help kind" },
   find: { about: "Lists the models or materials that fit a few words, of the game, the library and Poly Haven, and changes nothing", more: "kind=model|material and size=WxHxD narrow it down. What is in the library can be put by its name, and ichor make fetches one of the others.", example: 'ichor find "bread oven"' },
   make: { about: "Finds a model or a material by a few words, or writes a box that holds its place", more: "It looks in the game, the library and Poly Haven. The answer has its name and its size. picture=FILE.png saves how it looks from all sides, and size=WxHxD, name=, kind=model|material and from=library|polyhaven|box narrow it down.", example: 'ichor make "old leather armchair" game=games/cafe_night picture=out/chair.png' },
-  add: { about: "Makes a figure for the game out of a model from a file, or a movement for all figures out of the animation in a file, or writes the script of a model file for you to fill in", more: 'add model assets/FILE.glb lists the materials, nodes, clips and pictures of a file, and what has to be stated about it, and writes assets/NAME.ts with empty fields. add clip takes FBX, glTF, VRM and BVH with the bones of any person. clip= is the one to take when the file has several, name= what the game calls it, begin= and end= cut it in seconds, and loop=yes lets it go on. The game has it as self.act("salute"), and as self.stance("salute") when it goes on. Look at the pictures in out/NAME.png before you use it.', example: "ichor add clip from=salute.fbx game=games/cafe_night name=salute" },
+  add: { about: "Makes a figure for the game out of a model of a person or an animal, or a movement for all people out of the animation in a file, or writes the script of a model file for you to fill in", more: 'add model assets/FILE.glb lists the materials, nodes, clips and pictures of a file, and what has to be stated about it, and writes assets/NAME.ts with empty fields. For a person the file is a .glb, .gltf or .vrm. ichor help bodies tells how a model says what its bones and materials are. add clip needs name= for what the game calls it, does= for what someone does in it, speed= for how many meters a second it goes ahead, 0 when it stays, and loops=yes|no. clip= is the one to take when the file has several, and begin= and end= cut it in seconds. The game has it as self.act("salute"), and as self.stance("wade") when way= says how the body goes on in it: ichor help stance. Look at the pictures in out/NAME.png before you use it.', example: 'ichor add clip salute.glb game=games/cafe_night name=salute does="salutes with the right hand" speed=0 loops=no' },
+  check: { about: "Tells whether ichor add character would take a model of a person, and all that is missing or wrong", more: "It changes nothing. ichor help bodies tells what a body needs.", example: "ichor check body downloads/thief.glb" },
   try: { about: "Checks the types, whether all things fit where they go, and plays all tests, in seconds and without a picture", more: "A place without a test runs for one second, to find rules that fail. place=NAME looks at one place only, test=WORD at the tests with that in their name, and seed=N gives world.random other numbers. Each mistake has the line, the right names and an example. Each test has 20 seconds, and `timeout: 60` in its file gives it more. It is ok when `ok` is true and each place has its goal reached by a test.", example: "ichor try game=games/cafe_night" },
   run: { about: "Runs a piece of TypeScript at the first moment of a place, and tells what it returns", more: "The code can use world, player, bot and level, as in a test. Nothing that it changes stays. It has 20 seconds, and timeout=60 gives it more. place=NAME is for another place than the first one, mark=N for the moment that the human marked, and replay=FILE runs a call of a kernel again.", example: "ichor run 'bot.take(\"key\"); return player.items' game=games/cafe_night" },
   plan: { about: "Draws a place from above with the names of all areas, things, characters and their ways, and tells the same as text", more: "Names of areas behind it show those alone, larger. place=NAME is for another place than the first one, and out=FILE.png says where the picture goes. Things without room for their name have a number that the text explains.", example: "ichor plan hall kitchen game=games/cafe_night" },
@@ -31,6 +32,20 @@ export const COMMANDS: Record<string, { about: string; more?: string; example: s
   do: { about: "Sends a command to the game that runs: look at it, press keys, take pictures", more: "In a game these are of use: game tells what goes on, set state.fuses=3 safe.open=true changes the state so that a late moment can be looked at, shot out=FILE.png takes a picture, press w seconds=1 holds a key, put bar.middle puts the player somewhere, look right=30 turns the view, click \"Again\" presses a button, screens tells what the screens show, replay TEST pictures=6 strip=1 shows a test, strip of=guard count=8 shows a movement, cost tells what a frame takes and which rules take most of it, mark, restart and quit. `ichor do help shot` tells more about one of them.", example: "ichor do shot out=out/now.png" },
   mcp: { about: "Offers all this as tools of the Model Context Protocol", example: "ichor mcp game=games/cafe_night" },
 }
+
+/** What a material of a person can be, as tools/figure_told.py reads it. */
+const BODY_WORDS = {
+  skin: "bare skin", eyes: "eyeballs", hair: 'hair, beards and brows. "runs": "u" or "v" says which way it runs on its texture', lashes: "eyelashes", mouth: "teeth, tongue and gums", nails: "nails",
+  glasses: "glasses", cloth: "what is woven, knitted or of leather. It needs a fabric, and threads or bolt", thing: "anything else, with the metal, roughness and glass of its file",
+}
+const BODY = `// thief.body.json, beside thief.glb
+{
+  "bones": { "hips": "Hips", "spine": "Spine", "chest": "Chest", "neck": "Neck", "head": "Head", "leftUpperArm": "Arm.L", ... },
+  "person": "man",
+  "materials": { "Body": { "is": "skin" }, "Coat": { "is": "cloth", "fabric": "wool", "threads": "hang" }, "Buckle": { "is": "thing" } },
+  "face": { "blinkLeft": "Blink_L", "blinkRight": "Blink_R", "aa": null, "mouthSmileLeft": null, "mouthSmileRight": null },
+  "about": "a thin man in a long gray coat", "source": "https://example.com/thief", "license": "CC BY 4.0"
+}`
 
 /** Tenths of a second that each sound lasts. */
 const LASTS: Record<string, number> = {
@@ -434,7 +449,23 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
     figures: Object.fromEntries(library.figures.filter(f => !SEATED.includes(f)).map(f => [f, LOOKS[f] ?? (library.animals[f] ? "an animal" : "a figure of this game")])),
     only_for_sitting: library.figures.filter(f => SEATED.includes(f)).join(", ") || undefined,
     animals: Object.keys(library.animals).length ? "ichor help animals tells about these" : undefined,
-    more: "ichor add character from=FILE game=FOLDER moves=man makes one out of a model of a person. moves= can also be woman or animal",
+    more: "ichor add character FILE game=FOLDER name=NAME makes one out of a model of a person, and with moves=animal out of one of an animal. ichor help bodies tells what the model needs",
+  }
+  if (/^(bod(y|ies)|body\.json|bones|skeletons?|vrm|t_?-?pose)$/.test(w)) return {
+    ok: true, about: "What a model of a person needs for ichor add character and ichor check body. script/new/BODIES.md of the engine tells how to make one in Blender.",
+    file: "A .glb, .gltf or .vrm in meters. The body stands upright on y = 0 and looks along +z in a T-pose: arms straight out to the sides, palms down, feet side by side and straight ahead. Each corner of its skin hangs on bones.",
+    says_it: "NAME.body.json beside NAME.glb says what is what. ichor add character writes it with empty fields when it is missing, and tells for each of them what goes there. A VRM says its bones, its face, its source and its license itself.",
+    needed_bones: "hips, spine, head, and with left and right before them UpperArm, LowerArm, Hand, UpperLeg, LowerLeg, Foot. They have the names of VRM 1.0, and so do the others that it can have, down to leftIndexDistal.",
+    materials: BODY_WORDS,
+    fabrics: "ichor help fabric lists them, such as denim, jersey, wool and leather. none is for what has no threads that one could see, such as a cape of plastic",
+    threads: "How those of a fabric run: hang is up each piece as it stands, as in clothes, and flat is up in the picture. Where 1 in the texture coordinates is so many meters of cloth, bolt: [WIDE, HIGH] says it in place of threads, with the degrees that the warp is turned clockwise as a third number",
+    labels: 'Where one material is several things, { labels: "what.png" } names a picture of flat colors on the same texture coordinates, and what.json beside it says what each color is: {"#ff0000": {"is": "cloth", "garment": "jacket", "fabric": "wool", "threads": "hang"}, "#00ff00": {"is": "skin"}}',
+    follows: 'Skin and things that hang on no bone need one: "follows": {"scarf_end": "chest"}. null leaves a thing out that is no part of the body.',
+    face: "Names of blend shapes for blinkLeft, blinkRight, aa (the mouth opens), mouthSmileLeft and mouthSmileRight, or null.",
+    exact_names: "What the model says itself does not have to be in the file: bones with the names of VRM 1.0, shapes with those of VRM 1.0 or ARKit, and materials with is, fabric and threads in their extras.",
+    license: 'One of the words in licenses/sources.json of the engine, such as CC0, CC BY 4.0 or "own work". What allows less than to pass it on in a game is "not to pass on".',
+    movements: "A file for ichor add clip says its bones in the same way, and needs nothing else of this. At rest the arms may hang lower than in a T-pose.",
+    example: BODY,
   }
   if (/^(aim|aiming|aims?_?at|reload(ing|s)?|rifles?|pistols?)$/.test(w)) return {
     ok: true, about: "Whoever has a thing with `aim: true` in its kind in their hand aims with it: the player at the middle of the picture, and a character from self.aimAt(who) until self.aimAt(null). Body, arms and hands do it by themselves, also while they walk and sneak.",
@@ -487,7 +518,7 @@ export default kind({ model: { box: [0.5, 0.04, 0.35], color: "#9aa0a6" }, body:
     stances: Object.fromEntries(Object.entries(STANCES).map(([n, s]) => [n, s.about + (s.most ? `. Up to ${s.most} m/s` : "")])),
     gestures: Object.fromEntries(Object.entries(GESTURES).filter(([n]) => n !== "pull_up").map(([n, s]) => [n, `${s} s`])),
     of_this_game: Object.fromEntries([...readClips()].map(([n, c]) => [n, `${c.seconds} s${c.loops ? ", goes on again and again" : ""}${c.speed ? `, at ${c.speed} m/s` : ""}`])),
-    more: "ichor add clip from=FILE makes one out of an animation in FBX, glTF or BVH",
+    more: 'ichor add clip FILE name=NAME makes one out of an animation in a .glb, .gltf or .vrm. For stance it needs way=: "arms" when only what is above the waist counts and the legs walk meanwhile, "low" for someone who keeps low, "walks" for feet on the ground that go on as far as they move, "along" and "up" when hands and feet are where the clip has them on the way, and "stays"',
     aiming: "ichor help aiming tells how someone points something at others",
     example: 'see({ self, who }) { self.stance("block", { at: who }) }, hit({ self }) { self.stance(null); self.act("hit") }',
   }

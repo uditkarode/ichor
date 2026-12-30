@@ -1,12 +1,12 @@
-"""Makes gaits for a creature with four legs out of its walk: a walk with longer strides when its own is slow, and a trot when it
-has none, so that there is a gait for each speed between a slow walk and a gallop."""
-import copy
-
+"""Makes the gaits that the file of a creature asks for. One with four legs gets a walk with longer strides out of its own, and a
+trot out of its walk, so that there is a gait for each speed between a slow walk and a gallop. A bird gets a walk out of how it stands."""
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+import creature_file
 from creature import Movement, moved, rigid
 from creature_borrow import reach
+from figure_read import Refused
 
 # Seconds of a round of the feet, for shoulders one meter high. They go with the root of the height.
 WALKS, TROTS = 1.3, 0.68
@@ -35,7 +35,7 @@ def spot(of, x):
     return of[k] + (of[k + 1] - of[k]) * (x - k)
 
 
-def gait(own, walk, role, seconds, stride, across=None):
+def gait(own, walk, does, seconds, stride, across=None):
     """The walk with strides that are `stride` times as long, and with feet that come down when `across` says."""
     tree, parents = own.tree, own.tree.parents
     beside = np.stack([walk.at[:, i] if p < 0 else np.linalg.inv(walk.at[:, p]) @ walk.at[:, i] for i, p in enumerate(parents)], 1)
@@ -69,17 +69,14 @@ def gait(own, walk, role, seconds, stride, across=None):
             goal = np.array([goal[0], goal[1] * (1.5 if across else 1.0), mean[2] + (goal[2] - mean[2]) * stride])
             foot = leg.bones[-1]
             sole = at[f, foot, :3, :3] @ leg.sole + at[f, foot, :3, 3]
-            reach(at[f], below, leg.bend, at[f, leg.bend[2], :3, 3] + goal - sole)
-    out = copy.copy(walk)
-    out.at, out.seconds, out.role, out.name, out.label = rigid(at), seconds, role, role, role
-    out.by_name = False
-    out.measure(out.soles(), (n - 1) / seconds)
+            reach(at[f], below, leg, at[f, leg.joints[2], :3, 3] + goal - sole)
+    out = Movement(own, does, does, does, seconds, rigid(at), True)
+    out.speed = out.ground_speed()
     return out
 
 
 def strut(own):
     """A walk for a bird that has none: one foot after the other, with the head ahead at each step."""
-    still = next((m for m in own.clips if m.role == "idle"), None)
     size, seconds = np.sqrt(GRAVITY * own.shoulder), STRUTS * np.sqrt(own.shoulder)
     stride = STRUT_PACE * size * seconds * STANDS
     tree, below = own.tree, [own.tree.below(i) for i in range(len(own.tree.parents))]
@@ -108,35 +105,36 @@ def strut(own):
                 z, y = stride * (s * s * (3 - 2 * s) - 0.5), 0.22 * own.shoulder * np.sin(np.pi * s)
             foot = leg.bones[-1]
             sole = at[f, foot, :3, :3] @ leg.sole + at[f, foot, :3, 3]
-            reach(at[f], below, leg.bend, at[f, leg.bend[2], :3, 3] + soles[k] + [0, y, z] - sole)
-    out = copy.copy(still) if still else Movement(own, "walk", seconds, at.copy())
-    out.at, out.seconds, out.role, out.name, out.label, out.by_name, out.loops = rigid(at), seconds, "walk", "walk", "walk", False, True
-    out.measure(out.soles(), (MOMENTS - 1) / seconds)
+            reach(at[f], below, leg, at[f, leg.joints[2], :3, 3] + soles[k] + [0, y, z] - sole)
+    out = Movement(own, "walk", "walk", "walk", seconds, rigid(at), True)
+    out.speed = out.ground_speed()
     return out
 
 
-def paced(own, walk, role, seconds, goal, most, across=None):
+def paced(own, walk, does, seconds, goal, most, across=None):
     """A gait whose strides are as long as its speed needs, but no longer than `most` times those of the walk."""
     stride = 1.0
     for _ in range(3):
-        made = gait(own, walk, role, seconds, stride, across)
+        made = gait(own, walk, does, seconds, stride, across)
         stride = float(np.clip(stride * goal / made.speed, 0.4, most))
-    return gait(own, walk, role, seconds, stride, across)
+    return gait(own, walk, does, seconds, stride, across)
 
 
 def complete(own):
-    """Adds the gaits that a creature lacks. Returns their names."""
-    walk = next((m for m in own.clips if m.role == "walk"), None)
-    if walk is None and len(own.legs) == 2 and all(leg.bend for leg in own.legs):
-        own.clips.append(strut(own))
-        return ["walk"]
-    if walk is None or len(own.legs) != 4 or any(not leg.bend for leg in own.legs):
-        return []
-    made, root, size = [], np.sqrt(own.shoulder), np.sqrt(GRAVITY * own.shoulder)
-    if walk.speed < 0.3 * size:
-        own.clips[own.clips.index(walk)] = paced(own, walk, "walk", min(walk.seconds, WALKS * root), WALK_PACE * size, 1.4)
-        made.append("walk")
-    if not any(m.role == "trot" for m in own.clips):
-        own.clips.append(paced(own, walk, "trot", TROTS * root, TROT_PACE * size, 1.6, ACROSS))
-        made.append("trot")
-    return made
+    """Adds the gaits that the file asks for, and tells out of what each is made."""
+    walk, out = next((m for m in own.clips if m.label == "walk"), None), {}
+    legs, able = len(own.legs), all(leg.joints for leg in own.legs)
+    root, size = np.sqrt(own.shoulder), np.sqrt(GRAVITY * own.shoulder)
+    for does in own.told.gaits:
+        if does == "walk" and walk is None and legs == 2 and able:
+            own.clips.append(strut(own))
+            out[does] = "how it stands"
+        elif walk is not None and legs == 4 and able:
+            if does == "walk":
+                own.clips[own.clips.index(walk)] = paced(own, walk, does, min(walk.seconds, WALKS * root), WALK_PACE * size, 1.4)
+            else:
+                own.clips.append(paced(own, walk, does, TROTS * root, TROT_PACE * size, 1.6, ACROSS))
+            out[does] = "its walk"
+        else:
+            raise own.told.refused([Refused(f"gaits can't have a {does} here. Four legs that bend and a clip that walks give a walk and a trot, and two legs that bend without such a clip a walk", creature_file.MADE)])
+    return out

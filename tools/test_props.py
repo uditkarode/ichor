@@ -78,6 +78,9 @@ class Facts(Case):
             ("oak is=wood like=wood varnish=thin", 'oak has "varnish=thin"', "varnish needs a number"),
             ("oak is=road like=wood gray=1.5", 'oak has "gray=1.5"', "gray goes from 0 to 1"),
             ("oak is=road like=wood relief=deep", "what the bumps of oak (x.txt:1) do", "shadows"),
+            ("oak is=wood like=wood finished", "x.txt:1: oak is finished, which only wall, paint, road, sidewalk, curb, ground can be"),
+            ("oak is=road like=stone finished gray=0.3", "x.txt:1: oak is finished, so it keeps the color of its picture", "Leave one of the two out"),
+            ("oak is=wall like=stone finished=yes", 'x.txt:1: oak has "finished=yes"', "relief=WORD, finished, varnish=V"),
             ("# trees\n\noak is=wood like=wood\noak is=wood like=wood", "x.txt:4: oak is there twice"),
             ("[car]\noak is=wood like=wood\n[car]", "x.txt:3: [car] is there twice"),
         ):
@@ -85,15 +88,16 @@ class Facts(Case):
                 facts.parse(text, "x.txt")
 
     def test_a_list_says_what_goes_into_a_file(self):
-        said = facts.parse("a is=wood like=wood varnish=0.1 base=1,0.5,0\n[car]\nb is=glass like=glass glow=2,1,0.5\nc is=road like=stone rough=0.8 gray=0.45 relief=shadows", "x.txt")
+        said = facts.parse("a is=wood like=wood varnish=0.1 base=1,0.5,0\n[car]\nb is=plain like=glass glow=2,1,0.5\nc is=road like=stone rough=0.8 gray=0.45 relief=shadows\nd is=wall like=stone finished", "x.txt")
         shiny = {"extensions": {"KHR_materials_pbrSpecularGlossiness": {"glossinessFactor": 1}}}
-        g = {"materials": [{"name": "a"}, {"name": "b", "extras": {"shines": "night"}}, {"name": "c"} | shiny]}
+        g = {"materials": [{"name": "a"}, {"name": "b", "extras": {"shines": "night"}}, {"name": "c"} | shiny, {"name": "d"}]}
         facts.tell_all(g, said[""] | said["car"], "f.gltf", "x.txt")
-        a, b, c = g["materials"]
+        a, b, c, d = g["materials"]
+        self.assertEqual(d["extras"], {"is": "wall", "like": "stone", "finished": True})
         self.assertEqual(a["extras"], {"is": "wood", "like": "wood"})
         self.assertEqual(a["pbrMetallicRoughness"]["baseColorFactor"], [1, 0.5, 0, 1])
         self.assertEqual(a["extensions"]["KHR_materials_clearcoat"], {"clearcoatFactor": 1.0, "clearcoatRoughnessFactor": 0.1})
-        self.assertEqual((b["extras"], b["emissiveFactor"]), ({"shines": "night", "is": "glass", "like": "glass"}, [1, 0.5, 0.25]))
+        self.assertEqual((b["extras"], b["emissiveFactor"]), ({"shines": "night", "is": "plain", "like": "glass"}, [1, 0.5, 0.25]))
         self.assertEqual(b["extensions"]["KHR_materials_emissive_strength"], {"emissiveStrength": 2})
         self.assertEqual(c["extras"], {"is": "road", "like": "stone", "gray": 0.45, "relief": "shadows"})
         self.assertAlmostEqual(c["extensions"]["KHR_materials_pbrSpecularGlossiness"]["glossinessFactor"], 0.2)
@@ -111,9 +115,26 @@ class Facts(Case):
             with self.subTest(words[0]), self.refused(*words):
                 facts.tell_all({"materials": g}, said, "f.gltf", "x.txt")
 
+    def test_glass_that_one_looks_through_does_not_glow(self):
+        for light in ({"emissiveFactor": [1, 1, 1]}, {"extensions": {"KHR_materials_diffuse_transmission": {}}}):
+            with self.subTest(light), self.refused("f.gltf: globe is glass", "Say is=plain in x.txt"):
+                facts.tell_all({"materials": [{"name": "globe"} | light]}, {"globe": {"is": "glass", "like": "glass"}}, "f.gltf", "x.txt")
+        facts.tell_all({"materials": [{"name": "globe", "emissiveFactor": [0, 0, 0]}]}, {"globe": {"is": "glass", "like": "glass"}}, "f.gltf", "x.txt")
+
     def test_a_list_that_is_not_there(self):
         with self.refused("there is no list kitchen, only", "cafe", "props", "street"):
             facts.read("kitchen")
+
+    def test_facts_go_into_files_that_are_there(self):
+        self.patch(facts, "read", return_value=facts.parse("oak is=wood like=wood\nelm is=trunk like=wood", "x.txt"))
+        old = {"asset": {"version": "2.0", "generator": "Blender"}, "nodes": [{"name": "a"}]}
+        one, two = self.folder / "one.gltf", self.folder / "two.gltf"
+        for path, name in ((one, "oak"), (two, "elm")):
+            path.write_text(json.dumps(old | {"materials": [{"name": name}]}))
+        facts.main("street", [one, two])
+        self.assertEqual(json.loads(one.read_text()), old | {"materials": [{"name": "oak", "extras": {"is": "wood", "like": "wood"}}]})
+        with self.refused("tools/facts_street.txt has names that are in none of the files: elm"):
+            facts.main("street", [one])
 
     def test_every_list_can_be_read(self):
         for path in facts.HERE.glob("facts_*.txt"):

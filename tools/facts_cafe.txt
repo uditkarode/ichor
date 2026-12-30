@@ -1,22 +1,23 @@
 # What the materials of assets/honore/honore.gltf are, for tools/facts.py. Those of its props are in facts_props.txt.
+# Its stone, paving and painted wood are finished, since tools/honore_textures.py and tools/honore_quarter_textures.py give them their rain, dirt, wear and gloss.
 advert             is=plain    like=fabric
 arm                is=plain    like=metal
-ashlar_gray        is=wall     like=stone relief=shadows
-ashlar_pale        is=wall     like=stone relief=shadows
-ashlar_warm        is=wall     like=stone relief=shadows
+ashlar_gray        is=wall     like=stone finished
+ashlar_pale        is=wall     like=stone finished
+ashlar_warm        is=wall     like=stone finished
 awning_cream       is=awning   like=fabric
 awning_green       is=awning   like=fabric
 awning_navy        is=awning   like=fabric
 awning_rust        is=awning   like=fabric
 bark_of_plane      is=trunk    like=wood
 beer_wet           is=glass    like=glass
-bench_wood         is=paint    like=wood
+bench_wood         is=paint    like=wood finished
 bentwood           is=plain    like=wood
 bin_sack           is=plain    like=plastic
 black              is=plain    like=metal
 blind              is=curtain  like=fabric
 blue_sign          is=plain    like=metal
-boards             is=paint    like=wood
+boards             is=paint    like=wood finished
 bollard_ring       is=plain    like=plastic
 bottle_amber       is=plain    like=glass
 bottle_brown       is=plain    like=glass
@@ -32,7 +33,7 @@ bus_light          is=plain    like=glass
 bus_white          is=plain    like=metal
 cable              is=plain    like=plastic
 candle_cup         is=plain    like=metal
-candle_glass       is=glass    like=glass
+candle_glass       is=plain    like=glass
 canvas             is=awning   like=fabric
 canvas_flank       is=awning   like=fabric
 canvas_hem         is=awning   like=fabric
@@ -45,14 +46,14 @@ china              is=plain    like=ceramic
 city_brown         is=plain    like=metal
 city_green         is=plain    like=metal
 cladding           is=plain    like=metal
-corbel             is=wall     like=stone
+corbel             is=wall     like=stone finished
 cross              is=plain    like=glass
 cross_arm          is=plain    like=metal
 cross_case         is=plain    like=metal
 cross_frame        is=plain    like=metal
 cross_post         is=plain    like=metal
 crystal            is=glass    like=glass
-curb               is=curb     like=stone gray=0.45
+curb               is=curb     like=stone finished
 curtain_dim        is=curtain  like=fabric
 curtain_lit        is=curtain  like=fabric
 dark               is=plain    like=stone
@@ -62,7 +63,7 @@ display_shop_0     is=pane     like=glass
 display_shop_1     is=pane     like=glass
 display_shop_2     is=pane     like=glass
 display_shop_3     is=pane     like=glass
-dormer             is=paint    like=wood
+dormer             is=paint    like=wood finished
 downlight          is=plain    like=glass
 drainpipe          is=plain    like=metal
 film               is=pane     like=glass
@@ -84,8 +85,8 @@ gate_green         is=door     like=wood
 gate_oak           is=door     like=wood
 gate_red           is=door     like=wood
 glass              is=glass    like=glass
-grate              is=ground   like=metal relief=shadows gray=0.45
-gutter             is=road     like=stone gray=0.45
+grate              is=ground   like=metal finished
+gutter             is=road     like=stone finished
 gutter_pipe        is=plain    like=metal
 hanging_lamp       is=plain    like=glass
 headlight          is=plain    like=glass
@@ -106,7 +107,7 @@ iron               is=plain    like=metal
 kitchen            is=plain    like=glass
 lacquer            is=plain    like=metal
 lamp_head          is=plain    like=glass
-lantern_glass      is=glass    like=glass
+lantern_glass      is=plain    like=glass
 lead               is=plain    like=metal
 leaf               is=leaves   like=grass
 leaf_box           is=leaves   like=grass
@@ -120,11 +121,11 @@ led_3              is=plain    like=glass
 led_4              is=plain    like=glass
 led_5              is=plain    like=glass
 led_green          is=plain    like=glass
-ledge              is=wall     like=stone
+ledge              is=wall     like=stone finished
 lit_wall           is=plain    like=glass
-louvre_gray        is=paint    like=wood
-louvre_green       is=paint    like=wood
-louvre_white       is=paint    like=wood
+louvre_gray        is=paint    like=wood finished
+louvre_green       is=paint    like=wood finished
+louvre_white       is=paint    like=wood finished
 magazines          is=plain    like=fabric
 manhole            is=ground   like=metal relief=shadows gray=0.45
 menu_case          is=plain    like=metal
@@ -154,7 +155,7 @@ panel              is=plain    like=metal
 papermat           is=plain    like=fabric
 petal              is=leaves   like=grass
 pipe               is=plain    like=metal
-planter            is=wall     like=stone
+planter            is=wall     like=stone finished
 plaster            is=wall     like=plaster relief=shadows
 plate              is=plain    like=metal
 pole               is=plain    like=metal
@@ -166,23 +167,23 @@ print_hem          is=awning   like=fabric
 rattan             is=plain    like=plastic
 redwine            is=glass    like=glass
 redwine_wet        is=glass    like=glass
-render             is=wall     like=stone
+render             is=wall     like=stone finished
 rib                is=plain    like=metal
 rim                is=plain    like=metal
-road               is=road     like=stone relief=shadows gray=0.45
-road_paint         is=road     like=stone gray=0.45
+road               is=road     like=stone finished
+road_paint         is=road     like=stone finished
 rod                is=plain    like=metal
 roller             is=plain    like=metal
 roller_a           is=plain    like=metal
 roller_b           is=plain    like=metal
 roof               is=plain    like=stone
 roof_blue          is=plain    like=metal
-sash               is=paint    like=wood
-sash_gray          is=paint    like=wood
-sash_white         is=paint    like=wood
+sash               is=paint    like=wood finished
+sash_gray          is=paint    like=wood finished
+sash_white         is=paint    like=wood finished
 seam               is=awning   like=fabric
 seat_cord          is=plain    like=plastic
-setts              is=sidewalk like=stone relief=shadows gray=0.45
+setts              is=sidewalk like=stone finished
 shade_bulb         is=plain    like=glass
 shop_ceiling       is=plain    like=plaster
 shop_floor         is=plain    like=wood
@@ -193,81 +194,81 @@ show_1             is=plain    like=fabric
 show_2             is=plain    like=fabric
 shutter_lit        is=curtain  like=fabric
 sign               is=plain    like=metal
-sign_antiques      is=paint    like=wood
-sign_bar           is=paint    like=wood
-sign_books         is=paint    like=wood
-sign_bread         is=paint    like=wood
-sign_buns          is=paint    like=wood
-sign_butcher       is=paint    like=wood
-sign_cheese        is=paint    like=wood
-sign_clocks        is=paint    like=wood
-sign_comics        is=paint    like=wood
-sign_dinner        is=paint    like=wood
-sign_fashion       is=paint    like=wood
-sign_fish          is=paint    like=wood
-sign_flowers       is=paint    like=wood
-sign_frames        is=paint    like=wood
-sign_gallery       is=paint    like=wood
-sign_garden        is=paint    like=wood
-sign_glasses       is=paint    like=wood
-sign_grocer        is=paint    like=wood
-sign_hair          is=paint    like=wood
-sign_hats          is=paint    like=wood
-sign_hotel         is=paint    like=wood
+sign_antiques      is=paint    like=wood finished
+sign_bar           is=paint    like=wood finished
+sign_books         is=paint    like=wood finished
+sign_bread         is=paint    like=wood finished
+sign_buns          is=paint    like=wood finished
+sign_butcher       is=paint    like=wood finished
+sign_cheese        is=paint    like=wood finished
+sign_clocks        is=paint    like=wood finished
+sign_comics        is=paint    like=wood finished
+sign_dinner        is=paint    like=wood finished
+sign_fashion       is=paint    like=wood finished
+sign_fish          is=paint    like=wood finished
+sign_flowers       is=paint    like=wood finished
+sign_frames        is=paint    like=wood finished
+sign_gallery       is=paint    like=wood finished
+sign_garden        is=paint    like=wood finished
+sign_glasses       is=paint    like=wood finished
+sign_grocer        is=paint    like=wood finished
+sign_hair          is=paint    like=wood finished
+sign_hats          is=paint    like=wood finished
+sign_hotel         is=paint    like=wood finished
 sign_lamp          is=plain    like=glass
-sign_laundry       is=paint    like=wood
-sign_linen         is=paint    like=wood
-sign_old_books     is=paint    like=wood
-sign_pancakes      is=paint    like=wood
-sign_paper         is=paint    like=wood
-sign_pharmacy      is=paint    like=wood
-sign_shoes         is=paint    like=wood
-sign_sweets        is=paint    like=wood
-sign_tea           is=paint    like=wood
-sign_tobacco       is=paint    like=wood
-sign_toys          is=paint    like=wood
-sign_vintage       is=paint    like=wood
-sign_violins       is=paint    like=wood
-sign_wine          is=paint    like=wood
+sign_laundry       is=paint    like=wood finished
+sign_linen         is=paint    like=wood finished
+sign_old_books     is=paint    like=wood finished
+sign_pancakes      is=paint    like=wood finished
+sign_paper         is=paint    like=wood finished
+sign_pharmacy      is=paint    like=wood finished
+sign_shoes         is=paint    like=wood finished
+sign_sweets        is=paint    like=wood finished
+sign_tea           is=paint    like=wood finished
+sign_tobacco       is=paint    like=wood finished
+sign_toys          is=paint    like=wood finished
+sign_vintage       is=paint    like=wood finished
+sign_violins       is=paint    like=wood finished
+sign_wine          is=paint    like=wood finished
 signal_go          is=plain    like=glass
 signal_off         is=plain    like=glass
 signal_red         is=plain    like=glass
 signback           is=plain    like=metal
-slabs              is=sidewalk like=stone relief=shadows gray=0.45
-slabs_far          is=sidewalk like=stone gray=0.45
-slabs_mid          is=sidewalk like=stone relief=shadows gray=0.45
-slabs_near         is=sidewalk like=stone relief=shadows gray=0.45
+slabs              is=sidewalk like=stone finished
+slabs_far          is=sidewalk like=stone finished
+slabs_mid          is=sidewalk like=stone finished
+slabs_near         is=sidewalk like=stone finished
 slate              is=plain    like=stone
-soffit             is=wall     like=plaster
-soil               is=ground   like=grass gray=0.45
-soot               is=wall     like=stone
+soffit             is=wall     like=plaster finished
+soil               is=ground   like=grass finished
+soot               is=wall     like=stone finished
 spout              is=glass    like=glass
 steel              is=plain    like=metal
-stone              is=wall     like=stone relief=shadows
-stone_corner       is=wall     like=stone relief=shadows
-stone_far          is=wall     like=stone relief=shadows
-stone_front        is=wall     like=stone relief=shadows
-stone_haze         is=wall     like=stone relief=shadows
-stone_mild         is=wall     like=stone relief=shadows
-stone_near         is=wall     like=stone relief=shadows
-stone_sun          is=wall     like=stone relief=shadows
+stone              is=wall     like=stone finished
+stone_corner       is=wall     like=stone finished
+stone_far          is=wall     like=stone finished
+stone_front        is=wall     like=stone finished
+stone_haze         is=wall     like=stone finished
+stone_mild         is=wall     like=stone finished
+stone_near         is=wall     like=stone finished
+stone_sun          is=wall     like=stone finished
 strip_black        is=plain    like=plastic
 strip_gray         is=plain    like=plastic
 tabletop           is=plain    like=plastic
 tail_light         is=plain    like=glass
 terracotta         is=plain    like=ceramic
-threshold          is=wall     like=stone relief=shadows
+threshold          is=wall     like=stone finished
 tobacco_sign       is=plain    like=metal
 transom            is=plain    like=metal
-trim_dark          is=wall     like=stone
+trim_dark          is=wall     like=stone finished
 tubelight          is=plain    like=glass
 wall_spot          is=plain    like=glass
-washed_cream       is=wall     like=plaster relief=shadows
-washed_gray        is=wall     like=plaster relief=shadows
-washed_old         is=wall     like=plaster relief=shadows
-washed_rose        is=wall     like=plaster relief=shadows
-washed_sand        is=wall     like=plaster relief=shadows
-washed_white       is=wall     like=plaster relief=shadows
+washed_cream       is=wall     like=plaster finished
+washed_gray        is=wall     like=plaster finished
+washed_old         is=wall     like=plaster finished
+washed_rose        is=wall     like=plaster finished
+washed_sand        is=wall     like=plaster finished
+washed_white       is=wall     like=plaster finished
 water              is=glass    like=glass
 water_wet          is=glass    like=glass
 wax                is=plain    like=plastic
@@ -287,41 +288,41 @@ window_tailor      is=plain    like=wood
 window_tailor_dark is=plain    like=wood
 window_toys        is=plain    like=wood
 windowpane         is=pane     like=glass
-wood_antiques      is=paint    like=wood
-wood_bar           is=paint    like=wood
-wood_books         is=paint    like=wood
-wood_bread         is=paint    like=wood
-wood_buns          is=paint    like=wood
-wood_butcher       is=paint    like=wood
-wood_cheese        is=paint    like=wood
-wood_clocks        is=paint    like=wood
-wood_comics        is=paint    like=wood
-wood_dinner        is=paint    like=wood
-wood_fashion       is=paint    like=wood
-wood_fish          is=paint    like=wood
-wood_flowers       is=paint    like=wood
-wood_frames        is=paint    like=wood
-wood_gallery       is=paint    like=wood
-wood_garden        is=paint    like=wood
-wood_glasses       is=paint    like=wood
-wood_grocer        is=paint    like=wood
-wood_hair          is=paint    like=wood
-wood_hats          is=paint    like=wood
-wood_hotel         is=paint    like=wood
-wood_laundry       is=paint    like=wood
-wood_linen         is=paint    like=wood
-wood_old_books     is=paint    like=wood
-wood_pancakes      is=paint    like=wood
-wood_paper         is=paint    like=wood
-wood_pharmacy      is=paint    like=wood
-wood_shoes         is=paint    like=wood
-wood_sweets        is=paint    like=wood
-wood_tea           is=paint    like=wood
-wood_tobacco       is=paint    like=wood
-wood_toys          is=paint    like=wood
-wood_vintage       is=paint    like=wood
-wood_violins       is=paint    like=wood
-wood_wine          is=paint    like=wood
+wood_antiques      is=paint    like=wood finished
+wood_bar           is=paint    like=wood finished
+wood_books         is=paint    like=wood finished
+wood_bread         is=paint    like=wood finished
+wood_buns          is=paint    like=wood finished
+wood_butcher       is=paint    like=wood finished
+wood_cheese        is=paint    like=wood finished
+wood_clocks        is=paint    like=wood finished
+wood_comics        is=paint    like=wood finished
+wood_dinner        is=paint    like=wood finished
+wood_fashion       is=paint    like=wood finished
+wood_fish          is=paint    like=wood finished
+wood_flowers       is=paint    like=wood finished
+wood_frames        is=paint    like=wood finished
+wood_gallery       is=paint    like=wood finished
+wood_garden        is=paint    like=wood finished
+wood_glasses       is=paint    like=wood finished
+wood_grocer        is=paint    like=wood finished
+wood_hair          is=paint    like=wood finished
+wood_hats          is=paint    like=wood finished
+wood_hotel         is=paint    like=wood finished
+wood_laundry       is=paint    like=wood finished
+wood_linen         is=paint    like=wood finished
+wood_old_books     is=paint    like=wood finished
+wood_pancakes      is=paint    like=wood finished
+wood_paper         is=paint    like=wood finished
+wood_pharmacy      is=paint    like=wood finished
+wood_shoes         is=paint    like=wood finished
+wood_sweets        is=paint    like=wood finished
+wood_tea           is=paint    like=wood finished
+wood_tobacco       is=paint    like=wood finished
+wood_toys          is=paint    like=wood finished
+wood_vintage       is=paint    like=wood finished
+wood_violins       is=paint    like=wood finished
+wood_wine          is=paint    like=wood finished
 word_beer          is=plain    like=fabric
 word_gold          is=plain    like=fabric
 word_white         is=plain    like=fabric

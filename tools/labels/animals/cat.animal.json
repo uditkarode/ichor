@@ -1,0 +1,53 @@
+{
+ "about": "orange tabby cat with white paws",
+ "front": "+z",
+ "stands": "bind",
+ "shoulder": 0.25,
+ "hips": "Bone.002_Armature",
+ "spine": ["Bone_Armature"],
+ "chest": "Bone.001_Armature",
+ "neck": ["Bone.008_Armature"],
+ "head": "Bone.009_Armature",
+ "jaw": null,
+ "tail": ["Bone.003_Armature", "Bone.004_Armature", "Bone.006_Armature", "Bone.005_Armature", "Bone.007_Armature"],
+ "wings": null,
+ "eyes": [0, 0.187, 1.14],
+ "mouth": [0, 0.04, 1.16],
+ "legs": [
+  {
+   "end": "front",
+   "side": "left",
+   "bones": ["Bone.017_Armature", "Bone.021_Armature", "Bone.025_Armature", "Bone.029_Armature", "Bone.033_Armature"],
+   "joints": ["Bone.021_Armature", "Bone.025_Armature", "Bone.029_Armature"],
+   "bend": "back"
+  },
+  {
+   "end": "front",
+   "side": "right",
+   "bones": ["Bone.019_Armature", "Bone.023_Armature", "Bone.027_Armature", "Bone.031_Armature", "Bone.035_Armature"],
+   "joints": ["Bone.023_Armature", "Bone.027_Armature", "Bone.031_Armature"],
+   "bend": "back"
+  },
+  {
+   "end": "hind",
+   "side": "left",
+   "bones": ["Bone.018_Armature", "Bone.022_Armature", "Bone.026_Armature", "Bone.030_Armature", "Bone.034_Armature"],
+   "joints": ["Bone.022_Armature", "Bone.026_Armature", "Bone.030_Armature"],
+   "bend": "ahead"
+  },
+  {
+   "end": "hind",
+   "side": "right",
+   "bones": ["Bone.020_Armature", "Bone.024_Armature", "Bone.028_Armature", "Bone.032_Armature", "Bone.036_Armature"],
+   "joints": ["Bone.024_Armature", "Bone.028_Armature", "Bone.032_Armature"],
+   "bend": "ahead"
+  }
+ ],
+ "materials": {"mat_0-GatoTextura.jpg": {"is": "hide"}},
+ "clips": {"Walking": {"does": "walk", "loops": true, "speed": 0.319}},
+ "borrow": {"sit": "wolf", "creep": "wolf", "run": "wolf", "idle": "wolf", "trot": "wolf"},
+ "gaits": ["walk"],
+ "speeds": {"walk": 0.658, "trot": 1.44, "run": 3.445, "creep": 0.343},
+ "source": "https://sketchfab.com/3d-models/fc6e597a81ce4dc291dcca6a9e6888ba",
+ "license": "CC BY 4.0"
+}
