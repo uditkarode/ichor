@@ -180,6 +180,11 @@ void put_bits(INOUT(uint4) block, INOUT(uint) at, uint v, uint count) {
     if (shift + count > 32u) block[word + 1u] |= v >> (32u - shift);
     at += count;
 }
+// Each anchor keeps just the low two bits of its step.
+uint drop_step_bit(uint steps, uint anchor) {
+    uint keep = (1u << (3u * anchor + 2u)) - 1u;
+    return (steps & keep) | ((steps >> 1u) & ~keep);
+}
 // Turns a line around, so that the step of the texel `anchor` is in its lower half.
 void anchor_line(INOUT(BlockLine) l, uint anchor, uint most) {
     if (step_of(l.steps, anchor) <= most / 2u) return;
@@ -248,7 +253,19 @@ KERNEL(pack_picture) {
             }
             put_bits(block, bits, first.low_a, 1u);
             put_bits(block, bits, second.low_a, 1u);
-            for (uint i = 0u; i < 16u; i++) put_bits(block, bits, ((part >> i) & 1u) != 0u ? step_of(second.steps, i) : step_of(first.steps, i), i == 0u || i == anchor ? 2u : 3u);
+            // Pack eight steps in each word before dropping the two
+            // unused bits, so that only one offset depends on the anchor.
+            uint2 steps = uint2(0u);
+            for (uint i = 0u; i < 8u; i++) {
+                uint a = ((part >> i) & 1u) != 0u ? second.steps.x : first.steps.x;
+                uint b = ((part >> (i + 8u)) & 1u) != 0u ? second.steps.y : first.steps.y;
+                steps |= ((uint2(a, b) >> (i * 4u)) & 7u) << (i * 3u);
+            }
+            if (anchor < 8u) steps.x = drop_step_bit(steps.x, anchor);
+            else steps.y = drop_step_bit(steps.y, anchor - 8u);
+            steps.x = drop_step_bit(steps.x, 0u);
+            put_bits(block, bits, steps.x, anchor < 8u ? 22u : 23u);
+            put_bits(block, bits, steps.y, anchor < 8u ? 24u : 23u);
         }
     }
     if (bits == 0u) {
@@ -259,8 +276,10 @@ KERNEL(pack_picture) {
             put_bits(block, bits, whole.b[c], 7u);
         }
         put_bits(block, bits, whole.low_a, 1u);
-        put_bits(block, bits, whole.low_b, 1u);
-        for (uint i = 0u; i < 16u; i++) put_bits(block, bits, step_of(whole.steps, i), i == 0u ? 3u : 4u);
+        // All but the first step are already in place. Its high
+        // bit is zero, leaving one bit for the second endpoint.
+        block.z = (whole.steps.x & ~15u) | ((whole.steps.x & 7u) << 1u) | whole.low_b;
+        block.w = whole.steps.y;
     }
     uint to = push.d + (px.y * ((push.b + 3u) / 4u) + px.x) * 4u;
     for (uint i = 0u; i < 4u; i++) F.blocks[to + i] = block[i];
