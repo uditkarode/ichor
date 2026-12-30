@@ -114,7 +114,7 @@ class Prepared(Case):
         lowest = lambda s: s.pos[np.unique(s.tris)][:, 1].min()
         # The lowest of eight rows is floor. The phone above it stays, since it leaves a hole in the hand that holds it.
         self.assertAlmostEqual(lowest(scans.prepared("One", False)), 0.2, places=5)
-        for part, drop, low in (("stand", True, 0.4), ("stand", False, 0.2), ("floor", False, 0.2)):
+        for part, drop, low in (("cup", True, 0.4), ("cup", False, 0.2), ("floor", False, 0.2)):
             with self.subTest(part=part, drop=drop), mock.patch.dict(KINDS, phone={"is": "thing", "part": part} | ({"drop": True} if drop else {})):
                 self.label()
                 self.assertAlmostEqual(lowest(scans.prepared("One", False)), low, places=5)
