@@ -2,7 +2,7 @@
 namespace ichor.game
 
 /// A library with a dog, as app/game.blood tells of it.
-priv const KENNEL: str = "{\"models\":{},\"figures\":[\"dog\"],\"animals\":{\"dog\":{\"eyes\":0.6,\"tall\":0.55,\"long\":1.0,\"wide\":0.2,\"mouth\":0.5,\"does\":{\"idle\":3,\"walk\":1,\"roll_over\":2},\"speeds\":{\"walk\":0.9,\"trot\":2.4,\"run\":3.8}}}}"
+priv const KENNEL: str = "{\"models\":{},\"figures\":[\"dog\"],\"animals\":{\"dog\":{\"eyes\":0.6,\"tall\":0.55,\"long\":1.0,\"wide\":0.2,\"mouth\":0.5,\"low\":{\"creep\":0.5,\"lie\":0.2,\"sleep\":0.2,\"die\":0.1},\"does\":{\"idle\":3,\"roll_over\":2},\"speeds\":{\"walk\":0.9,\"trot\":2.4,\"run\":5.1,\"creep\":0.6}}}}"
 priv const DOG: str = "import { character } from \"ichor\"\nexport default character({\n  figure: \"dog\",\n  state: { heard: 0 },\n  on: { hear({ self, sound }) { if (sound.name === \"bark\") self.heard += 1 } },\n})\n"
 priv const STICK: str = "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.4, 0.03, 0.03] }, body: \"loose\", weight: 0.2, carry: true, hold: { grip: \"around\", thumb: \"left\" } })\n"
 priv const RUN: str = "import { place, put } from \"ichor\"\nexport default place({\n  things: { rex: put(\"dog\", { at: [0, 0, -3], facing: \"south\" }), bo: put(\"dog\", { at: [3, 0, -3], facing: \"west\" }), stick: put(\"stick\", { at: [-3, 0, -3] }) },\n  start: { at: [0, 0, 1] },\n  goal: ({ world }) => world.time > 30,\n})\n"

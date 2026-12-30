@@ -27,6 +27,7 @@ uv run tools/props.py       # downloads the objects, like food and bikes, 240 MB
 uv run tools/materials.py   # downloads the materials that games build rooms with, 290 MB
 uv run tools/fabrics.py     # downloads scans of cloth and makes its threads and stitches out of them, 1.2 GB
 uv run tools/nature.py      # downloads the ground and bark of open land, 200 MB
+uv run tools/animals.py     # downloads the animals, 21 MB
 blood build ichor.main --release -o build/ichor
 build/ichor open
 ```
