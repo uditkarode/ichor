@@ -1098,6 +1098,10 @@ priv fn Settings.bloom_size(s: Settings, level: u32) -> (u32, u32) {
     (ichor.gpu.mip_size(s.width, level + 1), ichor.gpu.mip_size(s.height, level + 1))
 }
 
+/// Two by two output pixels can share their samples when every
+/// one of them covers exactly two by two input pixels.
+priv fn Settings.shared_bloom(s: Settings) -> bool { s.width % 4 == 0 && s.height % 4 == 0 }
+
 /// The last bloom levels fit in one threadgroup. Keep levels 2 and 3
 /// separate for rain, exposure and tone mapping. As in passes/bloom.h.
 priv const BLOOM_TEXELS: u64 = 768
@@ -1114,6 +1118,16 @@ priv fn Settings.bloom_tail(s: Settings) -> u32 {
     }
     // A single level already takes one dispatch.
     if first == BLOOM_LEVELS - 1 { BLOOM_LEVELS } else { first }
+}
+
+test "the first bloom shares samples only across complete pairs at an exact halving" {
+    for w in 1u32..20 {
+        for h in 1u32..20 {
+            let s = Settings { width: w, height: h }
+            let (x, y) = s.bloom_size(0)
+            assert s.shared_bloom() == (w == x * 2 && h == y * 2 && x % 2 == 0 && y % 2 == 0)
+        }
+    }
 }
 
 test "the bloom tail fits even when a side has reached one texel" {
@@ -2275,8 +2289,14 @@ priv fn Renderer.finish_picture(mut r: Renderer, w: Work, glare: bool) needs { i
     let tail = r.settings.bloom_tail()
     for i in 0..tail {
         let (width, height) = r.settings.bloom_size(i)
+        let four = i == 0 && r.settings.shared_bloom()
+        let side = if four { 2u32 } else { 1u32 }
         let probe = tail < BLOOM_LEVELS && i + 1 == tail
-        groups.push([Task { name: "bloom_down", push: [i, if i == 0 && glare { 1 } else { 0 }, if probe { 1 } else { 0 }, 0], over: .Threads { width, height } }])
+        groups.push([Task {
+            name: "bloom_down"
+            push: [i, if i == 0 && glare { 1 } else { 0 }, if probe { 1 } else { 0 }, if four { 1 } else { 0 }]
+            over: .Threads { width: width / side, height: height / side }
+        }])
     }
     if tail < BLOOM_LEVELS { groups.push([task_with("bloom_tail", tail, 64, 1)]) }
     let levels = std.num.min(tail, BLOOM_LEVELS - 1)
