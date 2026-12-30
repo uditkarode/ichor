@@ -318,6 +318,27 @@ test "trousers go on over feet that point down, and their pieces lie in their or
     }
 }
 
+test "the legs of trousers come back when they got through each other" {
+    provide { std.sys.Host } {
+        let b = plain_body_in(1.7, 1.15, true)
+        let faults: Vec<Fault> = []
+        let jeans = read_example("jeans")?.graded(b.measures())?
+        let l = jeans.layout(b.measures(), "the body", mut faults)
+        let (m, s, field) = (make(jeans, 0.032)?, b.stand(b.measures()), Field.of(b.points, b.triangles))
+        let (points, crotch, middle) = (m.placed(jeans, l, s, field), s.low + s.crotch, s.trunk.at.x)
+        let (moved, through) = (0u64, 0u64)
+        for (i, way) in m.sided(jeans) {
+            let p = points[i.to_u64()]
+            if p.y < crotch - 0.12 || p.y > crotch || (p.x - middle) * way > 0.04 { continue }
+            points[i.to_u64()].x = middle - way * 0.03
+            moved += 1
+        }
+        let put = m.put(jeans, l, AT_FIRST, move points, field, s, -std.f32.MAX)
+        for (i, way) in m.sided(jeans) { let p = put.points[i.to_u64()]; if p.y < crotch && (p.x - middle) * way < -0.004 { through += 1 } }
+        if moved < 10 || through > 0 { std.test.fail_msg("$through points are on the side of the other leg, after $moved were put there") }
+    }
+}
+
 test "trousers go on over the feet of someone wide" {
     provide { std.sys.Host } { go_on(read_example("jeans")?, 1.7, 1.2)? }
 }

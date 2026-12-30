@@ -377,6 +377,9 @@ priv const SKIN_GRIPS: f32 = 0.35
 /// So near to the skin is what is tucked in, in meters.
 priv const TUCKED: f32 = 0.006
 
+/// So far the legs of trousers stay from the middle between them, in meters.
+priv const FROM_MIDDLE: f32 = 0.001
+
 /// How often it is looked in the end whether a triangle touches the skin between its points.
 priv const AT_LAST: u64 = 20
 
@@ -396,8 +399,9 @@ priv fn Field.lift(f: Field, sheet: ichor.cloth.Sheet, mut points: Vec<math.Vec3
 
 /// Draws a sheet together from where its points are, outside of the skin. What is below the height `rim` is tucked in there, so it is laid
 /// against the body of `s`, and gives way when it has more cloth than there is room. What is `held` stays as high as it is, and
-/// each point as far from the skin as `off_skin` says. `cuts` are the pieces of the sheet, and `layers` keeps them apart.
-fn draw_on(sheet: ichor.cloth.Sheet, cuts: [Cut], move layers: Layers, steps: Steps, move points: Vec<math.Vec3>, covers: [Cover], held: [u32], off_skin: [f32], field: Field, s: Stand, rim: f32) -> Put {
+/// each point as far from the skin as `off_skin` says. `sided` are points around one leg, each with the way from the middle to it. `cuts` are the pieces of the
+/// sheet, and `layers` keeps them apart.
+fn draw_on(sheet: ichor.cloth.Sheet, cuts: [Cut], move layers: Layers, steps: Steps, move points: Vec<math.Vec3>, covers: [Cover], held: [u32], sided: [(u32, f32)], off_skin: [f32], field: Field, s: Stand, rim: f32) -> Put {
     let rods = rods(sheet, steps.stiff)
     let sides = rods.len() - sheet.folds.len()
     let before = points.clone()
@@ -470,6 +474,8 @@ fn draw_on(sheet: ichor.cloth.Sheet, cuts: [Cut], move layers: Layers, steps: St
                 }
             }
             for (i, y) in levels { points[i].y += (y - points[i].y) * 0.5 }
+            // Below the crotch the legs of trousers lie against each other, and neither gets to the other side.
+            for (i, way) in sided { let p = points[i.to_u64()]; if p.y < s.low + s.crotch && (p.x - s.trunk.at.x) * way < FROM_MIDDLE { points[i.to_u64()].x = s.trunk.at.x + FROM_MIDDLE * way } }
             for i in 0..points.len() {
                 let far = field.off(points[i])
                 points[i].y = std.f32.max(points[i].y, s.ground + 0.002)
@@ -553,6 +559,18 @@ fn Made.carried(m: Made, other: Made, points: [math.Vec3]) -> Vec<math.Vec3> {
 priv fn spot_at(sheet: ichor.cloth.Sheet, points: [math.Vec3], s: ichor.cloth.Spot) -> math.Vec3 {
     let t = sheet.triangles[s.triangle.to_u64()].points
     points[t[0].to_u64()].scale(1.0 - s.second - s.third).add(points[t[1].to_u64()].scale(s.second)).add(points[t[2].to_u64()].scale(s.third))
+}
+
+/// The points of pieces that go around one leg, with 1 for the left one and -1 for the right one. Those that both have are in the middle.
+fn Made.sided(m: Made, g: Garment) -> Vec<(u32, f32)> {
+    let ways: Vec<f32> = std.Vec.filled(m.sheet.points.len(), 0.0f32)
+    let both: Vec<bool> = std.Vec.filled(m.sheet.points.len(), false)
+    for i in 0..g.panels.len() {
+        let way: f32 = match g.panels[i].limb() { .LeftLeg => 1.0, .RightLeg => -1.0, _ => 0.0 }
+        if way == 0.0 { continue }
+        for p in m.cuts[i].points { let k = p.to_u64(); if ways[k] == -way { both[k] = true }; ways[k] = way }
+    }
+    [(k.to_u32(), ways[k]) for k in 0..ways.len() if ways[k] != 0.0 && !both[k]]
 }
 
 /// How far from the skin each point is kept: a little farther for each piece that it lies on.
