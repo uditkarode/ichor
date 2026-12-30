@@ -75,11 +75,12 @@ def add(args):
         slides = figure_sheet.slide(fitted, figure_sheet.Clip(fitted.std, "walk_neutral_01"))
         figure_sheet.sheet(fitted, sheet)
         file = put_in(game, made, args.name)
+    notes = model.left_out + fitted.notes
     return {
         "ok": True, "name": args.name, "file": str(file), "person": told.person, "height": round(fitted.body.height, 2), "triangles": dict(zip(("near", "middle", "far"), counts)),
         "foot_slide_cm": round(slides, 1), "materials": figure_told.materials(model, told), "face_moves": face, "moves_with": figure_told.carried(told), "lacks": figure_told.lacking(model, told),
         "source": told.source, "license": told.license, "sheet": str(sheet), "use": f'figure: "{args.name}"',
-    }  # fmt: skip
+    } | ({"notes": notes} if notes else {})  # fmt: skip
 
 
 def main():

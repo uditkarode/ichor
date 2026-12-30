@@ -44,6 +44,9 @@ def make(model, told, to, name, find, sheet):
     model.parts = [p for p in model.parts if words[-1 if p.look is None else p.look] != "nothing"]
     if not model.parts:
         raise told.refused([Refused("materials leaves everything out")])
+    clear = [n for k, n in enumerate(names) if words[k] not in (None, "thing", "nothing") and model.looks[k].passes > 0]
+    if clear:
+        model.left_out.append(figure_read.left_out(model.path.name, "the light through", "material", clear, 'Here it goes only through what is a "thing"'))
     own = creature.Creature(model, told)
     own.words = words
     slips = {m.label: (m.speed, m.ground_speed()) for m in own.clips if m.does in creature_file.GAITS}
@@ -58,6 +61,11 @@ def make(model, told, to, name, find, sheet):
     slips = [f"{n} has a speed of {said} in the file, and its feet go by at about {seen:.2f}" for n, (said, seen) in slips.items() if abs(seen / said - 1) > 0.25]
     out |= {"feet_slip": slips} if slips else {}
     return out | {"also": f"without a clip it can {BY_ITSELF}"}
+
+
+def notes(model):
+    """What to tell about a model beside its figure, which is only there when something was left out."""
+    return {"notes": model.left_out} if model.left_out else {}
 
 
 def recipe(model, told, made):
@@ -99,7 +107,7 @@ def add(source, game, name, height=None):
         if e.file:
             e.has = shown(figure_read.read(source), clips, out, name, path) | e.has
         raise
-    return {"ok": True, "name": name, "is": "an animal", "file": str(to / f"{name}.gltf"), **answer, "license": told.license, "sheet": str(out / f"{name}.png"), "use": f'figure: "{name}"', "more": "ichor help animals"}
+    return {"ok": True, "name": name, "is": "an animal", "file": str(to / f"{name}.gltf"), **answer, **notes(model), "license": told.license, "sheet": str(out / f"{name}.png"), "use": f'figure: "{name}"', "more": "ichor help animals"}
 
 
 def shown(model, clips, out, name, path):

@@ -1,0 +1,5 @@
+{
+ "act": ["wave", "point", "nod", "shake_head", "shrug", "clap", "cheer", "laugh", "think", "yawn", "cough", "stretch", "hands_up", "startle", "drink", "dance", "phone", "punch", "kick", "swing", "slash", "hit"],
+ "stance": ["block", "crouch", "crawl", "climb", "swim", "push", "drive", "ride"],
+ "rules": ["reach", "take", "put", "give", "throw", "knock", "sit", "rise", "fall", "get_up", "pull_up", "reload", "play"]
+}

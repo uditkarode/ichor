@@ -15,6 +15,11 @@ FIGURES = {"man": "Male_Adult_02", "woman": "Female_Adult_01"}
 # Whose clips someone moves with.
 CLIPS = {"man": "man", "woman": "woman", "child": "woman"}
 TRUNK = ("Spine", "Spine1", "Spine2")
+# Degrees that a shoulder may lie off the way of the standard one to count as raised, and a hand off its forearm to count as bent.
+MOST_RAISED, MOST_BENT = 35, 45
+# Where the joint of a shoulder is that a body lacks: how far from the middle between both arms to its arm, and how much higher, as a
+# share of the height of the body.
+MADE_SHOULDER, MADE_HIGHER = 0.35, 0.01
 SIDES = (("L", 1.0), ("R", -1.0))
 
 
@@ -240,13 +245,6 @@ def set_up(body, rig, height):
 # --- Joints of the standard skeleton
 
 
-def along(points, share):
-    """The point at a share of the length of a line of points."""
-    points = np.asarray(points, float)
-    far = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))])
-    return np.array([np.interp(share * far[-1], far, points[:, k]) for k in range(3)])
-
-
 def places(body, rig, std, eyes=()):
     """Where the joints of the standard skeleton are in the body, and which of them it does not have. Those lie between its own ones, as
     far along as in the standard skeleton. `eyes` are the numbers of the materials of its eyes."""
@@ -261,13 +259,12 @@ def places(body, rig, std, eyes=()):
         whole = np.linalg.norm(std["Neck"] - std[own]) + np.linalg.norm(std["Head"] - std["Neck"])
         at["Neck"] = node(own) + (at["Head"] - node(own)) * np.linalg.norm(std["Neck"] - std[own]) / whole
         made.append("Neck")
-    long = np.linalg.norm(at["Neck"] - at["Pelvis"])
-    if len(rig.spine) == 3 and all(rig.at[rig.spine][:, 1] > at["Pelvis"][1] + 0.02 * long):
-        at |= dict(zip(TRUNK, rig.at[rig.spine]))
-    else:
-        line = [at["Pelvis"], *[p for p in rig.at[rig.spine] if at["Pelvis"][1] + 0.05 * long < p[1] < at["Neck"][1] - 0.05 * long], at["Neck"]]
-        whole = std["Neck"][1] - std["Pelvis"][1]
-        at |= {b: along(line, (std[b][1] - std["Pelvis"][1]) / whole) for b in TRUNK}
+    at |= {b: node(b) for b in TRUNK if b in rig.of}
+    for k, b in enumerate(TRUNK):
+        if b not in rig.of:
+            low = next((x for x in reversed(TRUNK[:k]) if x in rig.of), "Pelvis")
+            high = next((x for x in TRUNK[k + 1 :] if x in rig.of), "Neck")
+            at[b] = at[low] + (at[high] - at[low]) * (std[b][1] - std[low][1]) / (std[high][1] - std[low][1])
     shoulders = (node("L UpperArm") + node("R UpperArm")) / 2
     for s, _ in SIDES:
         arm(body, rig, std, at, made, s, shoulders)
@@ -280,13 +277,11 @@ def arm(body, rig, std, at, made, s, shoulders):
     name = lambda b: f"{s} {b}"
     for b in ("UpperArm", "Forearm", "Hand"):
         at[name(b)] = rig.at[rig.of[name(b)]]
-    upper = at[name("UpperArm")]
-    clavicle = rig.at[rig.of[name("Clavicle")]] if name("Clavicle") in rig.of else None
-    # From a shoulder that is where the arm begins, no bone goes there.
-    if clavicle is None or np.linalg.norm(clavicle - upper) < 0.01 * body.height:
-        clavicle = shoulders + (upper - shoulders) * 0.35 + [0, 0.01 * body.height, 0]
+    if name("Clavicle") in rig.of:
+        at[name("Clavicle")] = rig.at[rig.of[name("Clavicle")]]
+    else:
+        at[name("Clavicle")] = shoulders + (at[name("UpperArm")] - shoulders) * MADE_SHOULDER + [0, MADE_HIGHER * body.height, 0]
         made.append(name("Clavicle"))
-    at[name("Clavicle")] = clavicle
     way = lambda p: sum(np.linalg.norm(p(name(b)) - p(name(a))) for a, b in (("UpperArm", "Forearm"), ("Forearm", "Hand")))
     at |= {b: rig.at[rig.of[b]] for b in std.names if b.startswith(name("Finger")) and b in rig.of}
     # A hand without knuckles points to the mean of its farthest places.
@@ -355,15 +350,20 @@ def face_places(body, rig, std, at, looks):
 
 
 def turns(at, std, rig):
-    """The turn of each standard bone in the pose of the model. Bones of the trunk are as in the figure at rest, since both
-    stand upright. Those of limbs turn with them."""
+    """The turn of each standard bone in the pose of the model, and a line for each shoulder that is taken to be at rest there. Bones of the
+    trunk are as in the figure at rest, since both stand upright. Those of limbs turn with them."""
+    notes = []
     by = {b: np.eye(3) for b in std.names}
     way = lambda a, b: unit(std[b] - std[a])
     for s, side in SIDES:
         n = lambda b: f"{s} {b}"
         clavicle = arc(way(n("Clavicle"), n("UpperArm")), at[n("UpperArm")] - at[n("Clavicle")])
-        # A clavicle that is drawn far off its usual way says more about the rig than about the shoulder.
-        by[n("Clavicle")] = clavicle if np.trace(clavicle) > 1 + 2 * np.cos(np.radians(35)) else np.eye(3)
+        off = np.degrees(np.arccos(np.clip((np.trace(clavicle) - 1) / 2, -1, 1)))
+        # Where the inner end of a clavicle is differs between rigs, and from there on that turns it more than a T-pose does.
+        if off < MOST_RAISED:
+            by[n("Clavicle")] = clavicle
+        else:
+            notes.append(f"{'left' if s == 'L' else 'right'}Shoulder lies {off:.0f} degrees off the way of a standard one. From {MOST_RAISED} on it is taken to be at rest there, and below that to be raised by as much")
         turn = np.eye(3)
         for a, b in (("UpperArm", "Forearm"), ("Forearm", "Hand")):
             turn = arc(turn @ way(n(a), n(b)), at[n(b)] - at[n(a)]) @ turn
@@ -383,7 +383,7 @@ def turns(at, std, rig):
             by[n(a)] = turn
         flat = np.array([1, 0, 1])
         by[n("Foot")] = by[n("Toe0")] = arc(way(n("Foot"), n("Toe0")) * flat, (at[n("Toe0")] - at[n("Foot")]) * flat)
-    return np.array([by[b] @ std.turns[i] for i, b in enumerate(std.names)])
+    return np.array([by[b] @ std.turns[i] for i, b in enumerate(std.names)]), notes
 
 
 def hand_frame(p, s):
@@ -406,7 +406,7 @@ def hand_turn(at, std, rig, s, forearm):
         return frame @ hand_frame({b: std[b] for b in [*have, f"{s} Hand"]}, s).T
     mine = have or [f"{s} Finger{k}" for k in (1, 2, 3, 4)]
     usual, points = forearm @ unit(np.mean([std[b] for b in mine], 0) - std[f"{s} Hand"]), unit(at[have[0]] - at[f"{s} Hand"]) if have else at[f"{s} fingers"][2]
-    return forearm if points is None or points @ usual < 0.7 else arc(usual, points) @ forearm
+    return forearm if points is None or points @ usual < np.cos(np.radians(MOST_BENT)) else arc(usual, points) @ forearm
 
 
 def fingers(at, std, by, s):
@@ -527,10 +527,14 @@ class Fitted:
 
 
 def hang(model, told, folder, height=None):
-    """Hangs a model that says what its bones are on the standard skeleton."""
+    """Hangs a model that says what its bones are on the standard skeleton. `notes` of what comes out has a line for each thing in its pose
+    that nobody says."""
     rig = told.rig
     body = worn(model, rig)
     set_up(body, rig, height)
     std = Standard(folder, CLIPS[told.person])
     at, made = places(body, rig, std, [k for k, m in told.matter.items() if m.word == "eyes"])
-    return Fitted(body, std, at, turns(at, std, rig), carried(body, rig, std, at, made))
+    turned, notes = turns(at, std, rig)
+    out = Fitted(body, std, at, turned, carried(body, rig, std, at, made))
+    out.notes = notes
+    return out
