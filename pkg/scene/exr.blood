@@ -387,6 +387,31 @@ priv fn sample_at(b: [u8], at: u64, kind: u32) -> f32 {
     }
 }
 
+/// Which channel is red, green, blue and alpha. A Y is gray, and so is a single channel of any name. The channels of a layer have its name before their own.
+priv fn shown_in(h: ExrHeader) -> Vec<Option<u64>> fails { Unread } {
+    let find: fn(ExrHeader, str, str) -> Option<u64> = { h, layer, name =>
+        for i in 0..h.channels.len() { if h.channels[i].name == "$layer$name" { return .Some(i) } }
+        .None
+    }
+    if h.channels.len() == 1 { return [.Some(0), .Some(0), .Some(0), .None] }
+    let layers: Vec<str> = []
+    for c in h.channels {
+        let own = last_part(c.name, ".")
+        let layer = c.name[0..c.name.len() - own.len()].clone()
+        if (own == "R" || own == "Y") && !layers.contains(layer) { layers.push(layer) }
+    }
+    let names = quoted([c.name.clone() for c in h.channels])
+    if layers.len() == 0 { fail Unread { why: "it is an EXR picture with the channels $names, and has neither R, G and B nor a gray Y. Save the one that is meant as PNG" } }
+    // What has no name of a layer is the picture itself.
+    if layers.len() > 1 && !layers.contains("") { fail Unread { why: "it is an EXR picture with the layers ${quoted([l[0..l.len() - 1].clone() for l in layers])}. Save the one that is meant as PNG" } }
+    let layer = if layers.len() == 1 { layers[0].clone() } else { "" }
+    let alpha = find(h, layer, "A")
+    let .Some(r) = find(h, layer, "R") else { let y = find(h, layer, "Y"); return [y, y, y, alpha] }
+    let (g, b) = (find(h, layer, "G"), find(h, layer, "B"))
+    if g is .None || b is .None { fail Unread { why: "it is an EXR picture with the channels $names, and has an R without ${if g is .None { "G" } else { "B" }}. Save it as PNG" } }
+    [.Some(r), g, b, alpha]
+}
+
 /// Reads an EXR picture. Its numbers become bytes, as shares of light when it holds a color.
 priv fn read_exr(b: [u8], color: bool) -> image.Image fails { Unread } {
     let broken = "it is an EXR picture that is damaged"
@@ -401,13 +426,7 @@ priv fn read_exr(b: [u8], color: bool) -> image.Image fails { Unread } {
         9 => 256
         x => fail Unread { why: "it is an EXR picture packed as ${match x { 4 => "PIZ", 5 => "PXR24", 6 | 7 => "B44", _ => "something unknown" }}, which can't be read. Save it as PNG" }
     }
-    // Which channel is red, green, blue and alpha. A single one is gray.
-    let find: fn(ExrHeader, str) -> Option<u64> = { h, name =>
-        for i in 0..h.channels.len() { if last_part(h.channels[i].name, ".") == name { return .Some(i) } }
-        .None
-    }
-    let gray = find(h, "Y") ?? 0
-    let shown: Vec<Option<u64>> = if find(h, "R") is .Some(r) { [.Some(r), find(h, "G"), find(h, "B"), find(h, "A")] } else { [.Some(gray), .Some(gray), .Some(gray), find(h, "A")] }
+    let shown = shown_in(h)?
     let line: u64 = 0
     for c in h.channels { line += sample_bytes(c.kind) * h.width }
     let pixels: Vec<u8> = std.Vec.filled(h.width * h.height * 4, 255u8)
