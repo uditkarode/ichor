@@ -11,6 +11,7 @@ A list is one of tools/facts_*.txt: alley, street, cafe or props. Each line has 
   base=R,G,B  what the color in its picture is multiplied with
   rough=N     how rough it is, from 0 to 1, where a picture does not say more
   gray=N      for a floor outside, the share of its color that feet, wheels and weather have taken, from 0 to 1
+  finished    for walls, floors and painted wood: its pictures show weather, wear and gloss already, and the engine adds none
   relief=WORD what its bumps do: shadows for casting some in the sun, carved for being there as triangles
   glow=R,G,B  the light that it gives off, in kilocandelas for each square meter
 A line [NAME] begins the materials of the model with that name. Whatever is unknown, missing or said twice is refused.
@@ -94,7 +95,9 @@ RELIEFS = ("shadows", "carved")
 NUMBERS = {"varnish": 1, "base": 3, "rough": 1, "gray": 1, "glow": 3}
 # Those of them that go from 0 to 1.
 SHARES = ("varnish", "rough", "gray")
-KEYS = ("is", "like", "relief", *NUMBERS)
+KEYS = ("is", "like", "relief", "finished", *NUMBERS)
+# What the engine adds weather, wear and gloss to, unless it is finished.
+AGES = ("wall", "paint", "road", "sidewalk", "curb", "ground")
 
 
 def refuse(text):
@@ -127,8 +130,10 @@ def bumps(w, of):
 def fact(text, of, place):
     """One word of a line, as its key and its value."""
     key, _, value = text.partition("=")
-    if key not in KEYS or not value:
-        refuse(f"{place}: {of} has \"{text}\". What can be said is {', '.join(f'{k}={k[0].upper()}' if k in NUMBERS else f'{k}=WORD' for k in KEYS)}")
+    if text == "finished":
+        return key, True
+    if key not in KEYS or key == "finished" or not value:
+        refuse(f"{place}: {of} has \"{text}\". What can be said is {', '.join(k if k == 'finished' else f'{k}={k[0].upper()}' if k in NUMBERS else f'{k}=WORD' for k in KEYS)}")
     if key not in NUMBERS:
         return key, {"is": material, "like": sound, "relief": bumps}[key](value, f"{of} ({place})")
     try:
@@ -165,7 +170,11 @@ def parse(text, file):
         for key, (what, words) in NEEDED.items():
             if key not in dict(facts):
                 refuse(f"{place}: {name} does not say {what}. Add {key}= with one of: {', '.join(words)}")
-        out[model][name] = dict(facts)
+        out[model][name] = facts = dict(facts)
+        if "finished" in facts and facts["is"] not in AGES:
+            refuse(f"{place}: {name} is finished, which only {', '.join(AGES)} can be. Nothing else gets weather, wear or gloss from the engine")
+        if "finished" in facts and "gray" in facts:
+            refuse(f"{place}: {name} is finished, so it keeps the color of its picture, and gray takes some of it. Leave one of the two out")
     return out
 
 
@@ -187,7 +196,7 @@ def light(m, glow):
 
 def put(m, facts):
     """Writes what holds for a material into it."""
-    m["extras"] = m.get("extras", {}) | {k: facts[k] for k in (*NEEDED, "relief") if k in facts}
+    m["extras"] = m.get("extras", {}) | {k: facts[k] for k in (*NEEDED, "relief", "finished") if k in facts}
     if "gray" in facts:
         m["extras"]["gray"] = facts["gray"][0]
     if "varnish" in facts:
