@@ -139,8 +139,9 @@ fn State.uploads(s: State, mut d: Desk) -> u64 needs { Call, std.Unsafe } {
     let m: Moving = load(s.moving)
     if m.uploading == 0 { s.start(mut d, s.uploader()) }
     let commands = load<Order>(s.uploader()).commands
-    if m.uploading == WRITING { s.barrier(mut d, commands) }
-    if m.uploading != 1 {
+    if m.uploading != 1 || m.layouts.count != 0 {
+        s.set_layouts(mut d, mut m)
+        if m.uploading == WRITING { s.barrier(mut d, commands) }
         m.uploading = 1
         store(s.moving, m)
     }
@@ -150,6 +151,7 @@ fn State.uploads(s: State, mut d: Desk) -> u64 needs { Call, std.Unsafe } {
 fn State.flush(s: State, mut d: Desk) needs { Sys, Call, std.Unsafe } {
     let m: Moving = load(s.moving)
     if m.uploading == 0 { return }
+    s.set_layouts(mut d, mut m)
     if m.uploading == WRITING { s.barrier(mut d, load<Order>(s.uploader()).commands) }
     s.send(mut d, s.uploader())
     s.finish(mut d, s.uploader())

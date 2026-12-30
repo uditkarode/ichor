@@ -1,0 +1,63 @@
+/// Initial layouts of new images in the upload command buffer.
+namespace ichor.vulkan
+
+/// Each bit names one image in the array of barriers.
+const LAYOUT_BATCH: u64 = 64
+
+@repr(C) @derive(Copy) struct Layouts {
+    count: u64 = 0
+    clears: u64 = 0
+}
+
+priv fn Layouts.add(mut batch: Layouts, clear: bool) -> bool {
+    if clear { batch.clears |= 1u64 << batch.count }
+    batch.count += 1
+    batch.count == LAYOUT_BATCH
+}
+
+test "a full batch keeps both end images and only clears the requested ones" {
+    let batch = Layouts {}
+    for i in 0..LAYOUT_BATCH {
+        assert batch.add(i == 0 || i == 63 || i % 7 == 2) == (i == 63)
+    }
+    for i in 0..LAYOUT_BATCH {
+        assert (batch.clears & (1u64 << i) != 0) == (i == 0 || i == 63 || i % 7 == 2)
+    }
+    assert batch.count == LAYOUT_BATCH
+}
+
+/// New images are independent until the next copy, build or submission.
+/// Let one barrier change all their layouts, then clear only the images
+/// that need it. The array can be reused as soon as the call returns.
+fn State.set_layouts(s: State, mut d: Desk, mut m: Moving) needs { Call, std.Unsafe } {
+    let batch = m.layouts
+    if batch.count == 0 { return }
+    let commands = load<Order>(s.uploader()).commands
+    let _ = Call.c10(s.calls.barrier, commands, STAGE_TOP, STAGE_ALL, 0, 0, 0, 0, 0, batch.count, s.layouts)
+    if batch.clears != 0 {
+        let used = d.used
+        let zero = d.put([0u32; 4])
+        while batch.clears != 0 {
+            let i = batch.clears.trailing_zeros()
+            batch.clears &= batch.clears - 1
+            let b: ImageBarrier = load(s.layouts + i * std.mem.size_of<ImageBarrier>())
+            let _ = Call.c6(s.calls.clear, commands, b.image, LAYOUT_GENERAL, zero, 1, d.put(b.range))
+        }
+        d.used = used
+    }
+    m.layouts = Layouts {}
+}
+
+/// The caller also assigns a texture index before saving Moving.
+fn State.add_layout(s: State, mut d: Desk, image: u64, range: Range, clear: bool) -> Moving needs { Call, std.Unsafe } {
+    let m: Moving = load(s.moving)
+    if m.uploading == 0 {
+        s.start(mut d, s.uploader())
+        m.uploading = 1
+    }
+    if clear { m.uploading = WRITING }
+    let at = s.layouts + m.layouts.count * std.mem.size_of<ImageBarrier>()
+    store(at, ImageBarrier { after: ACCESS_READ | ACCESS_WRITE, old_layout: 0, new_layout: LAYOUT_GENERAL.to_u32(), image, range })
+    if m.layouts.add(clear) { s.set_layouts(mut d, mut m) }
+    m
+}

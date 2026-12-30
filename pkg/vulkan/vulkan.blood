@@ -168,13 +168,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         }
         let view_: u64 = load(out)
 
-        let clear = desc.storage && !desc.scratch
-        let commands = if clear { s.writes(mut d) } else { s.uploads(mut d) }
-        let ready = d.put(ImageBarrier { after: ACCESS_READ | ACCESS_WRITE, old_layout: 0, new_layout: 1, image, range })
-        let _ = Call.c10(s.calls.barrier, commands, STAGE_TOP, STAGE_ALL, 0, 0, 0, 0, 0, 1, ready)
-        if clear { let _ = Call.c6(s.calls.clear, commands, image, LAYOUT_GENERAL, d.blank(0, 16, 0), 1, d.put(range)) }
-
-        let m: Moving = load(s.moving)
+        let m = s.add_layout(mut d, image, range, desc.storage && !desc.scratch)
         let index = m.next_texture
         if m.spares > 0 {
             m.spares -= 1
