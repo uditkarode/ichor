@@ -121,7 +121,7 @@ fn Tube.place(t: Tube, high: f32, turn: f32, long: f32, gap: f32) -> (math.Vec3,
 priv fn smooth(a: f32, b: f32, x: f32) -> f32 { let t = std.f32.clamp((x - a) / (b - a), 0.0, 1.0); t * t * (3.0 - 2.0 * t) }
 
 /// All tubes of a body, and the heights where they meet. `low` is the floor, and `ground` the lowest point of feet that point down.
-struct Stand { trunk: Tube, legs: [Tube; 2], arms: [Tube; 2], neck: Tube, crotch: f32, underarm: f32, top: f32, low: f32, ground: f32, knees: [f32; 2], ankles: [f32; 2] }
+struct Stand { trunk: Tube, legs: [Tube; 2], arms: [Tube; 2], neck: Tube, crotch: f32, underarm: f32, top: f32, low: f32, ground: f32, knees: [f32; 2], ankles: [f32; 2], elbows: [f32; 2], wrists: [f32; 2] }
 
 fn Body.stand(b: Body, m: Measures) -> Stand {
     let j = b.joints
@@ -140,6 +140,8 @@ fn Body.stand(b: Body, m: Measures) -> Stand {
         neck: b.tube(.Neck, floor, math.Vec3.Y, top + 0.015, j.head.y - low, crotch)
         crotch: crotch - low, underarm: underarm - low, top, low, ground: b.points.fold(low) { s, p => std.f32.min(s, p.y) }
         knees: [j.legs[0][1].y - low, j.legs[1][1].y - low], ankles: [j.legs[0][2].y - low, j.legs[1][2].y - low]
+        // Along the arm, down from its joint at the shoulder.
+        elbows: [-j.arms[0][0].distance(j.arms[0][1]), -j.arms[1][0].distance(j.arms[1][1])], wrists: [-long[0], -long[1]]
     }
 }
 
@@ -171,17 +173,30 @@ fn Stand.place(s: Stand, limb: Limb, high: f32, turn: f32, long: f32, gap: f32) 
 /// The height of the lower end of a leg of a garment as its pieces have it, that on this body, and that above which nothing is moved up.
 @derive(Copy) priv struct Raised { hem: f32, to: f32, top: f32 }
 
-/// Folds don't make a leg shorter than this share of its length.
+/// Folds don't make a leg or a sleeve shorter than this share of its length.
 priv const SHORTEST: f32 = 0.4
 
+/// The lowest and the highest place of the pieces around a limb.
+priv fn Layout.reach(l: Layout, g: Garment, limb: Limb) -> (f32, f32) {
+    let (low, top) = (std.f32.MAX, -std.f32.MAX)
+    for i in 0..g.panels.len() { if g.panels[i].limb() == limb { for q in g.panels[i].border(0.02).0 { let y = g.panels[i].lies(q).y + l.high[i]; low = std.f32.min(low, y); top = std.f32.max(top, y) } } }
+    (low, top)
+}
+
 /// Legs that are too narrow for a foot are put on above it, with folds from the knee on or from where they begin below it, and not stretched around it.
-fn Stand.hems(s: Stand, g: Garment, l: Layout) -> [Raised; 2] {
-    let out: [Raised; 2] = [Raised { hem: 0.0, to: 0.0, top: 0.0 }, Raised { hem: 0.0, to: 0.0, top: 0.0 }]
+/// Sleeves that are longer than the arm end at the wrist, with folds from the elbow on, since a hand is wider than most cuffs. The legs come first.
+fn Stand.hems(s: Stand, g: Garment, l: Layout) -> [Raised; 4] {
+    let none = Raised { hem: 0.0, to: 0.0, top: 0.0 }
+    let out: [Raised; 4] = [none, none, none, none]
+    for k in 0..2u64 {
+        let (hem, highest) = l.reach(g, if k == 0 { .LeftArm } else { .RightArm })
+        let top = std.f32.min(highest, s.elbows[k])
+        if hem < s.wrists[k] && top > s.wrists[k] { out[k + 2] = Raised { hem, to: std.f32.min(s.wrists[k], top - (top - hem) * SHORTEST), top } }
+    }
     for k in 0..2u64 {
         let limb: Limb = if k == 0 { .LeftLeg } else { .RightLeg }
-        let (hem, top) = (s.knees[k], -std.f32.MAX)
-        for i in 0..g.panels.len() { if g.panels[i].limb() == limb { for q in g.panels[i].border(0.02).0 { let y = g.panels[i].lies(q).y + l.high[i]; hem = std.f32.min(hem, y); top = std.f32.max(top, y) } } }
-        top = std.f32.min(top, s.knees[k])
+        let (lowest, highest) = l.reach(g, limb)
+        let (hem, top) = (std.f32.min(lowest, s.knees[k]), std.f32.min(highest, s.knees[k]))
         out[k] = Raised { hem, to: hem, top }
         if top <= hem { continue }
         let t = s.legs[k].clone()
@@ -625,9 +640,8 @@ fn draw_on(sheet: ichor.cloth.Sheet, cuts: [Cut], move layers: Layers, steps: St
 }
 
 /// The height on this body for one of the pieces, see `Stand.hems`.
-priv fn raised(limb: Limb, high: f32, hems: [Raised; 2]) -> f32 {
-    if limb != Limb.LeftLeg && limb != Limb.RightLeg { return high }
-    let r = hems[if limb == Limb.LeftLeg { 0 } else { 1 }]
+priv fn raised(limb: Limb, high: f32, hems: [Raised; 4]) -> f32 {
+    let r = match limb { .LeftLeg => hems[0], .RightLeg => hems[1], .LeftArm => hems[2], .RightArm => hems[3], _ => return high }
     if high >= r.top || r.hem == r.to { high } else { r.top - (r.top - high) * (r.top - r.to) / (r.top - r.hem) }
 }
 
