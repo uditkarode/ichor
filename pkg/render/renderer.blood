@@ -135,8 +135,8 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 /// Seconds of a step of cloth that nobody sees.
 priv const SETTLE_STEP: f32 = 1.0 / 60.0
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 65] = [
-    "place_copies", "bend_figures", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
+priv const KERNELS: [str; 66] = [
+    "place_copies", "bend_figures", "bend_solids", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "measure_cloth", "watch_cloth", "watch_lamps", "build_facets", "clear_words",
     "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "cache_trace", "cache_resolve", "find_sun", "shade",
@@ -706,8 +706,11 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer_from("uint", "motions", w.blown, (w.first_figure - w.first_swing).to_u64() * 4)
     b.buffer("packed_float2", "cloth", w.cloth.places)
     b.buffer("Placement", "bones", w.bones)
+    b.buffer("SolidRest", "solid_rest", w.bodies.rest)
+    b.buffer("SolidPoint", "solid_points", w.bodies.points)
     b.buffer("packed_float3", "positions_before", w.positions_before)
     b.buffer("Material", "materials", w.materials)
+    b.buffer_from("Placing", "placings", w.materials, w.material_list.len() * MATERIAL_WORDS * 4)
     b.buffer("Tex", "textures", w.textures)
     b.buffer("LightRef", "light_refs", w.light_refs)
     // After build_lights only the moving triangles at the end need
@@ -814,10 +817,10 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("LampWatch", "lamps_watched", s.lamps_watched)
     b.buffer("LampChanges", "changes", s.changes)
     b.buffer("ClothPart", "cloth_parts", w.cloth_parts)
+    b.buffer("ClothPiece", "cloth_pieces", w.cloth_pieces)
+    b.buffer("ClothSum", "cloth_sums", w.cloth_sums)
     b.buffer("ClothBox", "cloth_boxes", w.cloth_boxes)
     b.buffer_from("ClothBox", "cloth_moving", w.cloth_boxes, w.cloth_part_count.to_u64() * CLOTH_BOX_BYTES)
-    b.buffer("ClothPiece", "cloth_pieces", w.cloth_pieces)
-    b.buffer_from("ClothBox", "cloth_piece_boxes", w.cloth_boxes, w.cloth_part_count.to_u64() * 2 * CLOTH_BOX_BYTES)
     b.uint("cloth_part_count", w.cloth_part_count)
     b.buffer("uint", "pairs", s.pairs)
     b.define_uint("PAIR_SIDE_A", PAIR_SIDES[0])
@@ -1992,7 +1995,7 @@ test "a small change to fixed lamps updates steady lighting without a full relig
     }
 }
 
-test "thin cloth is watched in each frame when it can move, and only in the first one when it can not" {
+test "thin cloth is watched in the first frame, and then in those in which it moved" {
     provide { ichor.gpu.NoCard, std.sys.Host } {
         let dev = ichor.gpu.Gpu.open(Set.new(), "")?
         defer ichor.gpu.Gpu.close(dev)
@@ -2012,12 +2015,15 @@ test "thin cloth is watched in each frame when it can move, and only in the firs
             r.world.lamps_near = 1
             remake(dev, mut r.store.lamp_table, lamp_bytes(1), .Private)?
             r.apart = true
-            for frame in 0..3 {
+            let lamps: Vec<str> = ["watch_lamps", "cast_spots", "light_spots"]
+            for frame in 0..4 {
+                let goes = frame == 2
+                if goes && moves { r.world.movers[0].now = math.Transform.from_translation(math.Vec3.ONE) }
                 let _ = r.draw(0.016)?
-                let order: Vec<str> = [s.clone() for s in r.steps if s == "measure_cloth" || s == "watch_cloth" || s == "watch_lamps" || s == "cast_spots" || s == "light_spots"]
-                if !thin { assert !order.contains("watch_cloth") && !order.contains("cast_spots") }
-                else if frame == 0 || moves { assert order == ["measure_cloth", "watch_cloth", "watch_lamps", "cast_spots", "light_spots"] }
-                else { assert order == ["watch_lamps", "cast_spots", "light_spots"] }
+                let order: Vec<str> = [s.clone() for s in r.steps if s == "measure_cloth" || s == "watch_cloth" || lamps.contains(s)]
+                if !thin { assert !order.contains("measure_cloth") && !order.contains("watch_cloth") && !order.contains("cast_spots") }
+                else if frame == 0 || (goes && moves) { assert order == ["measure_cloth", "watch_cloth", "watch_lamps", "cast_spots", "light_spots"] }
+                else { assert order == lamps }
             }
             assert (r.store.lamplight.apart.size == APART_BYTES) == thin
             assert r.store.sun_left.size == if thin { 160 * 96 * 2 } else { 4 }
@@ -2249,6 +2255,7 @@ priv fn Renderer.place_copies(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } 
 /// Moves the vertices of figures and of leaves, and fits the structures for rays to them.
 priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending, seconds: f32) needs { ichor.gpu.Gpu } {
     let .Some(figures) = r.kernels.made.get_view("bend_figures") else { return }
+    let .Some(solids) = r.kernels.made.get_view("bend_solids") else { return }
     let .Some(leaves) = r.kernels.made.get_view("sway_leaves") else { return }
     let .Some(cloth) = r.kernels.made.get_view("sway_cloth") else { return }
     let .Some(breathe) = r.kernels.made.get_view("breathe") else { return }
@@ -2256,6 +2263,7 @@ priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending, seconds: f32) needs 
     let .Some(lights) = r.kernels.made.get_view("move_lights") else { return }
     let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "bend", r.steps.len())
     for v in b.vertices { ichor.gpu.Gpu.dispatch(pass, figures, r.blocks, w.block, [v.part, v.source_shift, v.first_bone, v.previous], v.count, 1) }
+    for v in b.solids { ichor.gpu.Gpu.dispatch(pass, solids, r.blocks, w.block, [v.first, 0, v.pose, v.before], v.points, 1) }
     for v in b.blown {
         let kernel = match v.kind { .Body => breathe, .Hem => cloth, .Leaves => leaves, .Sheet => { continue } }
         let tells = if v.kind == .Hem { v.framed } else { v.alone }
@@ -2341,7 +2349,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     let w = r.start(seconds, true)?
     r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)
     r.place_copies(w)
-    if bending.vertices.len() + bending.rested.len() + bending.blown.len() + bending.held.len() + bending.meshes.len() > 0 || bending.lights_move { r.bend(w, bending, seconds) } else { r.drape(w, seconds) }
+    if bending.vertices.len() + bending.solids.len() + bending.rested.len() + bending.blown.len() + bending.held.len() + bending.meshes.len() > 0 || bending.lights_move { r.bend(w, bending, seconds) } else { r.drape(w, seconds) }
     // The bounds can change without any transform changing when meshes bend.
     if r.world.scene_changed || bending.meshes.len() > 0 || r.world.copies.move_now || !r.world.copies.same {
         // Copies can change visibility on the card even when the count stays the same.
@@ -2399,11 +2407,10 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     if keep_fog { lights.push(task_with("keep_fog", FOG_LAYERS, FOG_CELLS.0, FOG_CELLS.1 * (FOG_CELLS.2 / FOG_LAYERS))) }
     if steady { lamps.push(task("patch_trace", (width + 1) / 2, (height + 1) / 2)) }
     let groups: Vec<Vec<Task>> = []
-    let all = r.reset || r.relight
-    let parts = if all { r.world.cloth_part_count } else { r.world.cloth_parts_moving }
-    if parts > 0 {
-        groups.push([task("measure_cloth", if all { r.world.cloth_piece_count } else { r.world.cloth_pieces_moving }, 1)])
-        groups.push([task("watch_cloth", parts, 1)])
+    let moved = if r.reset || r.relight { r.world.all_cloth() } else { r.world.cloth_moved.clone() }
+    if moved.len() > 0 {
+        groups.push([task_with("measure_cloth", x.first_piece, x.pieces, 1) for x in moved])
+        groups.push([task_with("watch_cloth", x.first_part, x.parts, 1) for x in moved])
     }
     // The light cache goes by which lamps changed.
     let apart = r.store.lamplight.apart.size >= APART_BYTES
@@ -3367,6 +3374,43 @@ test "sheets move in every frame until they sleep, and stand still while no time
         let none = settled(mut world, c, false)
         assert none.blown.len() == 0 && none.held.len() == 0 && none.meshes.len() == 0
         assert world.leafy.all(|l| l.fitted == 0)
+    }
+}
+
+test "what is put somewhere has no place in the last frame, and takes no cloth along" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        let scene = draped(true)
+        let mesh = scene.add_box(math.Vec3.splat(0.2), 0)
+        let object = scene.add_object("a box", true)
+        scene.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
+        let view_ = scene.view
+        let world = World.load(dev, move scene, 64, "shaders")?
+        let c = Camera { eye: view_.eye, forward: view_.forward, fov_y: view_.fov_y }
+        let has_past: fn(World, u32) -> bool = { w, sheet => w.sheet_movers.any(|x| x.0 == sheet && w.movers[x.1].was == w.movers[x.1].now) }
+
+        world.lay_sheet(1, [math.Vec3.ONE for _ in 0..world.sheets[0].sheets[1].count])
+        // It gets there with the next step of the cloth, and none comes while no time goes by.
+        let _ = settled(mut world, c, true)
+        assert has_past(world, 0) && has_past(world, 1)
+        let _ = settled(mut world, c, false)
+        assert has_past(world, 0) && !has_past(world, 1)
+        let cmd = ichor.gpu.Gpu.begin(dev)
+        world.settle(cmd, dev, 0)
+        let _ = settled(mut world, c, false)
+        assert has_past(world, 0) && has_past(world, 1)
+
+        assert world.carried.len() == 1
+        let (solid, mover) = (world.carried[0].solid.to_u64(), world.carried[0].mover)
+        for (x, put, along) in [(0.1f32, false, true), (0.3, true, false), (0.5, false, true), (9.0, false, false)] {
+            world.sheets[0].solids[solid].before = world.sheets[0].solids[solid].solid.place
+            world.place(mover, math.Transform.from_translation(math.Vec3.X.scale(x)), true)
+            if put { world.was_put(mover) }
+            world.carry_solids()
+            let s: view Standing = world.sheets[0].solids[solid]
+            assert (s.solid.place.translation.x - x).abs() < 1.0e-6 && (s.before != s.solid.place) == along
+        }
     }
 }
 

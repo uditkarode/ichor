@@ -1,5 +1,7 @@
 // The material model: a diffuse base under a GGX specular layer that keeps its energy at any roughness. Hair and cloth have their own.
 
+// Whether light that arrives on one side also leaves from the other, through cloth or through something else that is thin. Leaves have `leaf_through`.
+bool passes_light(Material m) { return (m.flags & MATERIAL_CLOTH) != 0u || m.passes > 0.0f; }
 // What a layer of thin cloth passes on to all sides of its other side, and in `back` what it gives back. `color` is what it is dyed.
 float3 thin_spread(Material m, uint fabric, float3 color, OUT(float3) back) {
     if (is_cloth(fabric)) return cloth_spread(fabric, color, back);

@@ -311,7 +311,7 @@ def scene(folder, case):
         # Two different poses and distances, sharing the same rig.
         for i, (x, z) in enumerate([(.1, 2.2), (-1.35, 1.35)]):
             nodes.append(dict(name=f"figure{i}", translation=[x, 0, z], rotation=[0, 1, 0, 0],
-                              extras=dict(person="Business_Female_02", clip="f_walk_neutral_01",
+                              extras=dict(person="Business_Female_02", clip="walk_neutral_01",
                                           time=.4 * i, pace=1.0)))
     if case == "ground":
         materials[0]["extras"] = {"is": "ground", "like": "stone"}
@@ -420,7 +420,7 @@ def render(folder, mode, denoiser, args, run_number):
                        ("closer", 2, "go forward=1"), ("breeze", 3, "set wind=12")])
     elif args.case in ("figures", "cutout-figures"):
         frames.extend([("close", 2, "go forward=1"), ("distant", 3, "go forward=-8"),
-                       ("back", 3, "go forward=7"), ("pose", 2, "person 0 clip=f_act_dance")])
+                       ("back", 3, "go forward=7"), ("pose", 2, "person 0 clip=act_dance")])
     elif args.case == "portrait":
         # Bring the skin scattering profile above pixel size, then change
         # which side of the face is lit and whether the sun is behind it.

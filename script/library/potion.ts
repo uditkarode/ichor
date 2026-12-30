@@ -4,7 +4,7 @@ const brew = { color: "#c2203a", rough: 0.05, glow: 500 } as const
 
 export default model({
   size: [0.09, 0.145, 0.09],
-  hold: { grip: "around", at: [0, 0.103, 0], thumb: "top", thick: 0.03 },
+  hold: { grip: "around", at: [0, 0.045, 0], thumb: "top" },
   rim: 0.036,
   weight: 0.35,
   made_of: "glass",

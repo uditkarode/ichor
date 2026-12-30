@@ -33,7 +33,7 @@ priv fn Kind.wears(k: Kind, on: WornOn, size: math.Vec3, long: bool) -> (ichor.s
     let s = tall / EYES_AT
     // Its front is at -z, and that of a figure at z.
     let ahead = math.Quat.from_rotation_y(std.f32.PI)
-    let eyes_z = if k.face.eyes[0] == 0 { k.still.at[b.head].z + 0.09 * s } else { k.still.at[k.face.eyes[0]].z }
+    let eyes_z = k.still.at[k.face.eyes[0]].z
     match on {
         .Head => (ichor.scene.Place { at: math.Vec3.new(0.0, tall + HAT_AT * s + size.y * 0.5, eyes_z - SKULL_BACK * s), turn: ahead }, b.head)
         .Forehead => (ichor.scene.Place { at: math.Vec3.new(0.0, tall + 0.055 * s, eyes_z + FOREHEAD * s + size.z * 0.5), turn: ahead }, b.head)

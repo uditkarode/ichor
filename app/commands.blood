@@ -148,6 +148,9 @@ pub fn commands() -> Vec<Command> { [
         num("x", "east"), num("y", "up"), num("z", "south"), text("person", "the index or the name of someone to push, away from the camera without x, y and z")
     ]), num("index", "the thing's index, as things, pick and find tell it"), false)
     cmd("people", "everyone, with where they are and what they do, and the names of all clips", "people", [])
+    takes(cmd("wears", "what someone wears, and how their body is where cloth lies on it: the millimeters that its fastest point moved in the last frame, and those that any of it is off from what the processor makes of the same pose", "wears 0 out=out/body.obj", [
+        text("out", "an OBJ file to write the body to, as it is now")
+    ]), needed(num("index", "the person's index, as people tells it")), false)
     takes(cmd("person", "takes someone out of the crowd or off their chair and puts them somewhere, at first in front of the camera. After restart everyone is back where they began", "person 0 doing=phone", [
         num("x", "of the place where they stand"), num("y", "the height of the ground, found by itself when it is left out"), num("z", "of the place where they stand")
         num("heading", "where they look, in degrees clockwise from north"), choice("doing", [d.0.clone() for d in DOINGS], "what they do")

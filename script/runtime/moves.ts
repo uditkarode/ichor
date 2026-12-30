@@ -21,6 +21,8 @@ export interface ActState {
   thing: string | null
   /** From the place before a chair to where they stand who sit down on it or get up. */
   aside: V3 | null
+  /** Meters a second that someone gets who falls. */
+  push?: V3
 }
 
 /** Movements that go to a place or a thing: their seconds, and the moment of the touch. */

@@ -2,8 +2,12 @@
 /// `shaders/core/thin.h` and `thin_spread` in the shaders do the same.
 namespace ichor.scene
 
-/// Whether light gets through a single layer of it.
+/// Whether it is cloth of which light gets through a single layer.
 pub fn Material.is_thin(m: Material) -> bool { m.flags & MATERIAL_CLOTH != 0 }
+
+/// Whether light that arrives on one side also leaves from the other, through thin cloth or through something else, such as paper. Leaves have a way of
+/// their own, `leaf_through` in the shaders.
+pub fn Material.passes_light(m: Material) -> bool { m.is_thin() || m.passes > 0.0 }
 
 /// Whether some light goes straight on between its threads.
 pub fn Material.opens(m: Material) -> bool { m.is_thin() && (m.fabric_picture() != NO_TEXTURE || (if measured(m.fabric_now()) is .Some(x) { x.open > 0.0 } else { false })) }

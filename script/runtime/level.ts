@@ -1,4 +1,5 @@
 /** The level of a place, as main.ts and the world use it. The parts behind it are pure functions of what they are given. */
+import { ANYBODY, builtAs } from "./figures.js"
 import { scenes } from "../bases/all.js"
 import type { Scene } from "./areas.js"
 import { areaOf, base, baseNames, isIn, names, standingIn } from "./areas.js"
@@ -73,7 +74,7 @@ export function kindFacts(files: Files, sizes: Record<string, V3>): Record<strin
     const size = typeof k.model === "string" ? own?.size ?? sizes[model] : isCloth(k.model) ? sizeOfCloth(k.model) : k.model.box
     out[name] = { person: false, ...(own?.parts ? { parts: () => partsFor(own) } : {}), model, body: k.body === "flying" ? "thin" : k.body ?? "still", use: !!k.carry || k.on?.["use"] !== undefined, ...(isCloth(k.model) ? { drapes: true } : {}), ...(size ? { size } : {}), ...(own?.top === undefined ? {} : { top: own.top }), ...(files.origins.has(model) ? { from: files.origins.get(model)! } : {}), ...(own?.hinge && own.hinge !== "middle" ? { hinge: own.hinge } : {}), weight: told(files, k, k.model, "weight"), stands: told(files, k, k.model, "stands"), inside: told(files, k, k.model, "inside"), joins: told(files, k, k.model, "joins") }
   }
-  for (const [name, c] of files.characters) out[name] = { person: true, model: c.figure, body: "still", use: false }
+  for (const [name, c] of files.characters) { const { height, eyes } = builtAs(files, c.figure); out[name] = { person: true, model: c.figure, body: "still", use: false, size: [0.5, height, 0.5], eyes } }
   return out
 }
 
@@ -131,7 +132,7 @@ export function levelOf(files: Files, name: string): Laid {
         return isIn(layout, [x, y + 0.1, z], area) ? [x, y, z] : null
       },
       enter(who, kind, at, heading, n) {
-        const k = kinds[kind], size = k?.person ? [0.5, 1.8, 0.5] as V3 : this.sizeOf(k?.model ?? kind)
+        const k = kinds[kind], size = k?.person ? k.size ?? [0.5, ANYBODY.height, 0.5] : this.sizeOf(k?.model ?? kind)
         const placed: Placed = { name: who, kind, person: k?.person ?? false, body: k?.body ?? "still", at, heading, turn: turned(heading), block: { at: [at[0], at[1] + size[1] / 2, at[2]], half: [size[0] / 2, size[1] / 2, size[2] / 2], turn: heading }, area: areaOf(layout, [at[0], at[1] + 0.1, at[2]]), on: null, top: at[1] + (k?.top ?? size[1]), walled: false, front: null, swing: null }
         filled = { ...filled, things: { ...filled.things, [who]: placed } }
         if (n >= 0) numbers.set(who, n)

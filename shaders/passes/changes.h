@@ -5,73 +5,67 @@
 // stay free for lamps that change.
 #define SHADED_LEAST 0.35f
 #define SHADED_MOST 12u
+// So many frames after the last time each lamp is asked again whether it is one, and right away when cloth near it moves away with this share of its light.
+#define SHADED_AGAIN 64u
+#define SWEPT_LEAST 1e-4f
 
 // So many meters cloth counts as moved that comes into view or goes out of it.
 #define CLOTH_APPEARS 1.0f
 // Where cloth sends this share of a lamp's light elsewhere within a frame, all that is known of what arrives is worth nothing, as when the lamp is switched on.
 #define SWEPT_AT_ONCE 0.5f
 
-ClothBox no_box() {
-    ClothBox b;
-    b.low = packed_float3(float3(1e30f));
-    b.high = packed_float3(float3(-1e30f));
-    b.moved = 0.0f;
-    b.shows = 0u;
-    return b;
-}
-ClothBox both_boxes(ClothBox a, ClothBox b) {
-    a.low = packed_float3(min(float3(a.low), float3(b.low)));
-    a.high = packed_float3(max(float3(a.high), float3(b.high)));
-    a.moved = max(a.moved, b.moved);
-    a.shows |= b.shows;
-    return a;
-}
+bool cloth_shows(FRAME, uint part) { uint placed = F.cloth_parts[part].placed; return placed == NO_HIT || F.placements[placed].mask != 0u; }
 
-// Puts two boxes around each piece of the thin cloth, one as it lies now and one that also holds where it was. What was put elsewhere at once has no way
-// there, so its box of the last frame tells.
+// Adds the corners of a few triangles to the sum of their part.
 KERNEL_LINE(measure_cloth) {
-    ClothPiece c = F.cloth_pieces[px.x];
-    ClothBox b = no_box(), old = F.cloth_piece_boxes[2u * px.x];
-    if (c.placed == NO_HIT || F.placements[c.placed].mask != 0u) {
-        Instance i = F.instances[c.instance];
-        float3 low = float3(b.low), high = float3(b.high);
-        Hit h;
-        h.instance = c.instance;
-        h.t = 0.0f;
-        for (uint k = 0u; k < c.count; k++) {
-            h.primitive = c.first + k;
-            uint3 v = triangle_vertices(F, i, h.primitive);
-            for (uint n = 0u; n < 3u; n++) {
-                h.bary = float2(n == 1u ? 1.0f : 0.0f, n == 2u ? 1.0f : 0.0f);
-                float3 p = instance_point(i, float3(F.positions[v[n]]));
-                low = min(low, p);
-                high = max(high, p);
-                b.moved = max(b.moved, F.relight != 0u ? 0.0f : length(p - place_of_hit_before(F, h, p)));
-            }
+    ClothPiece c = F.cloth_pieces[push.a + px.x];
+    if (!cloth_shows(F, c.part)) return;
+    Instance i = F.instances[c.instance];
+    bool goes = F.relight == 0u && c.instance >= F.first_mover && !was_put(F, c.instance);
+    float3 low = float3(1e30f), high = float3(-1e30f);
+    float moved = 0.0f;
+    for (uint k = 0u; k < c.count; k++) {
+        uint3 v = triangle_vertices(F, i, c.first + k);
+        for (uint n = 0u; n < 3u; n++) {
+            float3 p = instance_point(i, float3(F.positions[v[n]]));
+            low = min(low, p);
+            high = max(high, p);
+            if (goes) moved = max(moved, length(p - vertex_before(F, c.instance, v[n])));
         }
-        b.low = packed_float3(low);
-        b.high = packed_float3(high);
-        b.shows = 1u;
     }
-    if (F.relight != 0u) old = b;
-    if (b.shows != old.shows) b.moved = CLOTH_APPEARS;
-    else if (b.shows != 0u) b.moved = max(b.moved, max(max3(abs(float3(b.low) - float3(old.low))), max3(abs(float3(b.high) - float3(old.high)))));
-    F.cloth_piece_boxes[2u * px.x] = b;
-    F.cloth_piece_boxes[2u * px.x + 1u] = both_boxes(b, old);
+    atomic_least(F.cloth_sums[c.part].low_x, ordered(low.x));
+    atomic_least(F.cloth_sums[c.part].low_y, ordered(low.y));
+    atomic_least(F.cloth_sums[c.part].low_z, ordered(low.z));
+    atomic_most(F.cloth_sums[c.part].high_x, ordered(high.x));
+    atomic_most(F.cloth_sums[c.part].high_y, ordered(high.y));
+    atomic_most(F.cloth_sums[c.part].high_z, ordered(high.z));
+    atomic_most(F.cloth_sums[c.part].moved, ordered(moved));
 }
 
-ClothBox box_of_part(FRAME, ClothPart c, uint which) {
-    ClothBox all = F.cloth_piece_boxes[2u * c.first + which];
-    for (uint i = 1u; i < c.count; i++) all = both_boxes(all, F.cloth_piece_boxes[2u * (c.first + i) + which]);
-    return all;
-}
-// Puts the pieces of each part together, and lists the parts that have moved.
+// Puts a box around each part, lists those that have moved, and leaves the sums empty for the next time, as `no_cloth_sums` in render/world.blood does.
 KERNEL_LINE(watch_cloth) {
-    ClothPart c = F.cloth_parts[px.x];
-    ClothBox b = box_of_part(F, c, 0u);
-    F.cloth_boxes[px.x] = b;
+    uint at = push.a + px.x;
+    ClothSum s = F.cloth_sums[at], none;
+    none.low_x = none.low_y = none.low_z = ordered(1e30f);
+    none.high_x = none.high_y = none.high_z = ordered(-1e30f);
+    none.moved = ordered(0.0f);
+    none.pad = 0u;
+    F.cloth_sums[at] = none;
+    float3 low = float3(from_ordered(s.low_x), from_ordered(s.low_y), from_ordered(s.low_z)), high = float3(from_ordered(s.high_x), from_ordered(s.high_y), from_ordered(s.high_z));
+    ClothBox b, old = F.cloth_boxes[at];
+    b.low = packed_float3(low);
+    b.high = packed_float3(high);
+    b.moved = from_ordered(s.moved);
+    b.shows = cloth_shows(F, at) ? 1u : 0u;
+    if (F.relight != 0u) old = b;
+    // What was put elsewhere at once has no way there, so its box of the last frame tells.
+    if (b.shows != old.shows) b.moved = CLOTH_APPEARS;
+    else if (b.shows != 0u) b.moved = max(b.moved, max(max3(abs(low - float3(old.low))), max3(abs(high - float3(old.high)))));
+    F.cloth_boxes[at] = b;
     if (b.moved < 1e-5f) return;
-    F.cloth_moving[atomic_add(F.changes[0].cloth_moves, 1u)] = box_of_part(F, c, 1u);
+    b.low = packed_float3(min(low, float3(old.low)));
+    b.high = packed_float3(max(high, float3(old.high)));
+    F.cloth_moving[atomic_add(F.changes[0].cloth_moves, 1u)] = b;
 }
 
 uint claim_apart(FRAME, uint lamp, uint most) {
@@ -102,16 +96,18 @@ KERNEL_LINE(watch_lamps) {
     c.apart = 0u;
     bool beam = (l.flags & MATERIAL_BEAM) != 0u;
     float turned = saturate(length(way - float3(w.way)) / LAMP_BEAM), went = length(place - float3(w.at)), swept = 0.0f;
-    bool shaded = false;
     if (cloth_here(F) != 0u && strength > 0.0f) {
         swept = swept_by_cloth(F, place, l.radius);
-        shaded = has_apart_tables(F) && w.apart == 0u && shaded_by_cloth(F, place, l.radius) > SHADED_LEAST;
         if (swept > 1e-3f && F.relight == 0u) atomic_add(F.changes[0].moving, 1u);
     }
     // Over some frames, so that cloth which moves slowly counts too, and cloth that only trembles does not.
     w.swept = F.relight != 0u ? 0.0f : 0.9f * w.swept + swept;
     c.turned = max(beam ? 0.0f : turned, swept);
-    bool changes = went > 0.002f || abs(strength - w.strength) > 0.03f * max(strength, w.strength) || turned > 0.03f || w.swept > 0.03f;
+    bool changes = went > 0.002f || abs(strength - w.strength) > 0.03f * max(strength, w.strength) || turned > 0.03f || w.swept > 0.03f, shaded = false;
+    // Going through all cloth takes long, and the answer only changes when the lamp or cloth near it does. Now and then a place may have come free.
+    if (cloth_here(F) != 0u && strength > 0.0f && has_apart_tables(F) && (F.relight != 0u || (w.apart == 0u && (changes || swept > SWEPT_LEAST || (F.frame + at) % SHADED_AGAIN == 0u)))) {
+        shaded = shaded_by_cloth(F, place, l.radius) > SHADED_LEAST;
+    }
     if (F.relight == 0u) {
         if (went > 1e-4f || length(way - float3(w.way)) > 1e-4f) atomic_add(F.changes[0].moving, 1u);
         if (strength > 0.0f && (went > LAMP_LEAP || w.strength < 0.5f * strength || swept > SWEPT_AT_ONCE)) atomic_add(F.changes[0].arrived, 1u);

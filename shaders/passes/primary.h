@@ -141,7 +141,7 @@ KERNEL_HOLES(primary) {
     float roughness = 1.0f, depth = 0.0f, settled = 0.0f;
     float2 before;
     // Whether something is there, and whether it is solid glass, for which `look_through_glass` does the rest.
-    bool found = false, solid = false;
+    bool found = false, solid = false, put = false;
     float3 was = float3(0.0f);
     Images mirrors;
     mirrors.most = mirrors.sum = mirrors.other_most = 0.0f;
@@ -202,6 +202,7 @@ KERNEL_HOLES(primary) {
                 x.ng = pack_direction(s.ng);
                 x.n = pack_direction(s.n);
                 was = place_of_hit_before(F, h, s.p);
+                put = was_put(F, h.instance);
                 depth = F.near / max(gone * dot(r.dir, F.camera_forward), F.near);
                 n = s.n;
                 roughness = 0.0f;
@@ -244,6 +245,7 @@ KERNEL_HOLES(primary) {
         was = place_of_hit_before(F, h, s.p);
         // What is in water is seen straight behind the place where the ray went in.
         if (bent) was = F.camera_position + camera_direction(F, float2(px) + 0.5f + F.jitter, F.size) * t;
+        put = !bent && was_put(F, h.instance);
         bool moved = (s.flags & MATERIAL_FOLIAGE) == 0u && !bent && length(was - s.p) > MOVED_LEAST;
         x.ng = pack_direction(hair ? s.smooth_ : s.ng);
         x.n = pack_direction(s.n);
@@ -352,7 +354,7 @@ KERNEL_HOLES(primary) {
     if (!found && wet) base += through * water_light(F, r.origin, strong);
     before = place_before(F, found ? float4(was, 1.0f) : float4(r.dir, 0.0f));
     // The pixel's center, not the jittered ray through it, is where the motion begins.
-    float2 now = (float2(px) + 0.5f + F.jitter) / F.size;
+    float2 now = (float2(px) + 0.5f + F.jitter) / F.size, motion = put ? float2(NO_PAST) : before - now;
     // Round up to a power of two, saturating for sky (negative t). See sum_fog.
     uint far_power = clamp((asuint(x.t) >> 23) + 1u, FOG_FIRST_POWER, FOG_FIRST_POWER + FOG_POWER_MASK);
     F.through[at] = pack_color(through, 0.0f) | image | lift | ((far_power - FOG_FIRST_POWER) << 24);
@@ -361,10 +363,10 @@ KERNEL_HOLES(primary) {
         // Two in alpha marks a lamp.
         tex_write(F.shine_out, px, float4(lamp, max3(lamp) > 0.0f ? 2.0f : 0.0f));
         // DLSS in paths already reads motion as shine_motion.
-        if (max3(lamp) > 0.0f && (F.steady_light != 0u || F.denoiser == DENOISER_METALFX)) tex_write(F.shine_motion_out, px, float4(before - now, 0.0f, 0.0f));
+        if (max3(lamp) > 0.0f && (F.steady_light != 0u || F.denoiser == DENOISER_METALFX)) tex_write(F.shine_motion_out, px, float4(motion, 0.0f, 0.0f));
     }
     if (push.b == 0u && F.steady_light == 0u) {
-        bool due = found && !solid && paths_are_due(F, px, x, before - now);
+        bool due = found && !solid && paths_are_due(F, px, x, motion);
         if (due) {
             list_add(F, LIST_PATHS, at);
         } else {
@@ -376,7 +378,7 @@ KERNEL_HOLES(primary) {
     write_primary_pixel(F, at, x);
     tex_write(F.base_out, px, float4(base, 1.0f));
     tex_write(F.depth_out, px, float4(depth));
-    tex_write(F.motion_out, px, float4(before - now, 0.0f, 0.0f));
+    tex_write(F.motion_out, px, float4(motion, 0.0f, 0.0f));
     // DLSS Super Resolution leaves the alpha channels free. A normal
     // has a half for the hit distance, specular a byte for roughness.
     float probe = push.a != 0u ? 1.0f + 3.0f / 4096.0f : 0.0f;
