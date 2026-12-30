@@ -22,6 +22,8 @@ pub struct Finish {
     pub glow: f32 = 0.0
     /// How many degrees wide the beam is that this light goes into, or 0 where it goes all around.
     pub beam: f32 = 0.0
+    /// Whether it is the glass of a window between a room and the open.
+    pub pane: bool = false
     /// What it is woven or knitted of, by its name in `FABRICS`.
     pub fabric: str = ""
 }
@@ -204,10 +206,11 @@ pub fn Scene.add_finish(mut s: Scene, f: Finish, floor: bool) -> Coating needs {
     let beam = if f.beam > 0.0 { f.beam } else { k.beam }
     let grained = k.grained
     let like = if f.fabric != "" { "fabric" } else { k.like }
-    let name = "made ${k.file} $like ${color.x} ${color.y} ${color.z} $rough $metal $glow $beam ${k.grip}${if fabric != 0 { " ${FABRICS[fabric.to_u64()]}" } else { "" }}"
+    let name = "made ${k.file} $like ${color.x} ${color.y} ${color.z} $rough $metal $glow $beam ${k.grip}${if fabric != 0 { " ${FABRICS[fabric.to_u64()]}" } else { "" }}${if f.pane { " pane" } else { "" }}"
     for i in 0..s.material_names.len() { if s.material_names[i] == name { return Coating { material: i.to_u32(), wide: k.wide, grained } } }
 
     let m = Material { base: color, roughness: rough, specular: math.Vec3.new(if metal { 1.0 } else { 0.0 }, 0.04, 0.0), flags: MATERIAL_METAL_ROUGH, fabric, grip: k.grip, threads: Threads.Bolt { wide: k.wide, high: k.wide } }
+    if f.pane { m.matter = .Pane }
     if k.clear {
         m.flags |= MATERIAL_GLASS | MATERIAL_SOLID
         m.depth = GLASS_DEPTH
@@ -241,6 +244,9 @@ test "a finish is added once, with what it sounds like" { provide { std.sys.MemF
     let c = s.add_finish(Finish { of: "oak", rough: .Some(0.2) }, false)?
     assert a.material != b.material && a.material != c.material
     assert s.add_finish(Finish.read("oak"), false)?.material == a.material
+    let bottle = s.add_finish(Finish.read("glass"), false)?
+    let window = s.add_finish(Finish { pane: true, ..Finish.read("glass") }, false)?
+    assert s.materials[window.material.to_u64()].matter is .Pane && !(s.materials[bottle.material.to_u64()].matter is .Pane)
     assert s.material_likes[a.material.to_u64()] == "wood" && a.grained
     let lens = s.materials[s.add_finish(Finish { color: .Some(math.Vec3.splat(0.5)), glow: 1000.0, beam: 30.0 }, false)?.material.to_u64()]
     let bulb = s.materials[s.add_finish(Finish { color: .Some(math.Vec3.splat(0.5)), glow: 1000.0 }, false)?.material.to_u64()]

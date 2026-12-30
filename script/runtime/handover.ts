@@ -23,7 +23,7 @@ export interface Base {
   doorways: Block[]
   /** Walls, floors, ceilings and what else a room is made of. They are solid. */
   /** `thin` ones are only seen, those of a `floor` are laid as one, and boards run along x of the block, or along its z. */
-  boxes: { block: Block; material: string; thin?: boolean; floor?: boolean; along_z?: boolean }[]
+  boxes: { block: Block; material: string; thin?: boolean; floor?: boolean; along_z?: boolean; pane?: boolean }[]
   /** Lamps of rooms: balls of glass with their light in lumen, and how many meters above their middle the ceiling is that they hang from. */
   lamps: { at: V3; lumen: number; hangs: number }[]
   /** What the game calls a material of its own. */

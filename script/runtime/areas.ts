@@ -692,7 +692,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   // Doorways. A hole is what they take out of the walls of rooms.
   const holes: { area: string; side: Side; at: number; half: number; low: number; high: number }[] = []
   const boxes: Base["boxes"] = [], cuts: Block[] = []
-  const box = (a: Axes, r: Rect, y0: number, y1: number, material: string, how: { thin?: true; floor?: true; along_z?: boolean } = {}): void => { if (r.u1 - r.u0 > 0.001 && r.v1 - r.v0 > 0.001 && y1 - y0 > 0.001) boxes.push({ block: block(a, r, y0, y1), material, ...how }) }
+  const box = (a: Axes, r: Rect, y0: number, y1: number, material: string, how: { thin?: true; floor?: true; along_z?: boolean; pane?: true } = {}): void => { if (r.u1 - r.u0 > 0.001 && r.v1 - r.v0 > 0.001 && y1 - y0 > 0.001) boxes.push({ block: block(a, r, y0, y1), material, ...how }) }
   for (const [name, z] of zones) {
     const a = areas[name]
     if (!a || !z.water) continue
@@ -826,8 +826,8 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
     for (const side of SIDES) {
       const along = isAlong(side), sign = side === "south" || side === "east" ? 1 : -1, half = along ? r.hu + WALL : r.hv, face = along ? r.hv : r.hu
       const [n0, n1] = sign > 0 ? [face, face + WALL] : [-face - WALL, -face]
-      const part = (a0: number, a1: number, y0: number, y1: number, material = walls, thin = 0): void =>
-        box(r.axes, along ? { u0: a0, u1: a1, v0: n0 + thin, v1: n1 - thin } : { u0: n0 + thin, u1: n1 - thin, v0: a0, v1: a1 }, f + y0, f + y1, material, { along_z: !along })
+      const part = (a0: number, a1: number, y0: number, y1: number, material = walls, thin = 0, how: { pane?: true } = {}): void =>
+        box(r.axes, along ? { u0: a0, u1: a1, v0: n0 + thin, v1: n1 - thin } : { u0: n0 + thin, u1: n1 - thin, v0: a0, v1: a1 }, f + y0, f + y1, material, { along_z: !along, ...how })
       /** Something on the inner side of the wall, that sticks out by `out`. */
       const inside = (a0: number, a1: number, y0: number, y1: number, out: number, material: string): void => {
         const [i0, i1] = sign > 0 ? [face - out, face] : [-face, -face + out]
@@ -866,7 +866,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
           const q0 = bars[i]![1], q1 = bars[i + 1]![0]
           part(h.at + q0, h.at + q1, h.low, h.low + b, frames, 0.03)
           part(h.at + q0, h.at + q1, h.high - b, h.high, frames, 0.03)
-          part(h.at + q0, h.at + q1, h.low + b, h.high - b, "glass", WALL / 2 - 0.004)
+          part(h.at + q0, h.at + q1, h.low + b, h.high - b, "glass", WALL / 2 - 0.004, { pane: true })
         }
       }
       wall(at, half, 0, p.high)
