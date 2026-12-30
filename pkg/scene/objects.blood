@@ -9,14 +9,23 @@ pub struct Object {
     pub built: bool = false
     /// Whether it is a figure, which takes poses.
     pub bends: bool = false
-    /// Whether it is a body without a skeleton, such as a scan of someone, that breathes and is never quite still.
-    pub alive: bool = false
+    /// The hips and the neck of a body without a skeleton, such as a scan of someone, that breathes and is never quite still.
+    pub alive: Option<Body> = .None
+    /// Whether its boxes are in `Scene.walls`.
+    pub walled: bool = false
     /// Whether it is only seen, as skirting boards are: nothing strikes it.
     pub thin: bool = false
-    /// Whether it hangs and swings in the wind.
-    pub swings: bool = false
-    /// Whether its file says that it can be pushed, which `Scene.loosen` goes by.
+    /// Whether it is a bottle, a glass or the like, through which the sun throws a pattern of light on what is around it.
+    pub vessel: bool = false
+    /// Whether its file says that it can be pushed, which `Scene.loosen` goes by, and its weight in kilograms, or 0 where nobody says it.
     pub loose: bool = false
+    pub kg: f32 = 0.0
+    /// Which of its materials it sounds like when it strikes something, where they differ.
+    pub body: Option<u32> = .None
+    /// Whether it is a table.
+    pub table: bool = false
+    /// Which wheel of a vehicle it is, if it is one.
+    pub wheel: Option<u64> = .None
 }
 
 /// Adds an object without parts and returns its index.
@@ -47,29 +56,27 @@ pub fn Scene.bounds(s: Scene, instance: Instance) -> math.Aabb {
     out
 }
 
-/// Lets objects move whose name begins, or the name of a material of theirs ends, with one of `words`, or without any words those
-/// that are loose in their file. Those that glow, have holes, or are larger than `largest` meters stay where they are. Returns how many
-/// can move.
-pub fn Scene.loosen(mut s: Scene, words: [str], largest: f32) -> u64 {
-    let named: Vec<bool> = [words.len() == 0 && o.loose for o in s.objects]
-    let fixed: Vec<bool> = std.Vec.filled(s.objects.len(), false)
-    let boxes: Vec<Option<math.Aabb>> = [.None for _ in 0..s.objects.len()]
-    for i in s.instances {
-        let o = i.object.to_u64()
-        let m = s.meshes[i.mesh.to_u64()].material.to_u64()
-        if s.materials[m].glows() || s.materials[m].flags & (MATERIAL_CUTOUT | MATERIAL_BLEND) != 0 { fixed[o] = true }
-        for w in words { if s.objects[o].name.starts_with(w) || s.material_names[m].ends_with(w) { named[o] = true } }
-        let b = s.bounds(i)
-        boxes[o] = .Some(match boxes[o] { .Some(a) => a.expand(b.min).expand(b.max), .None => b })
+/// Lets those objects move that their file calls loose, and those that someone names, as NAME or NAME:KILOGRAMS. Returns how many can move.
+pub fn Scene.loosen(mut s: Scene, path: str, named: [str]) -> u64 fails { BadFile } {
+    for x in named {
+        let parts = x.splitn(":", 2)
+        let kg: Option<f32> = if parts.len() == 2 { (try std.num.parse_f32(parts[1])).ok() } else { .Some(0.0) }
+        let .Some(kg) = kg else { fail BadFile { path: path.clone(), why: "\"${parts[1]}\" is no weight for ${parts[0]}. Write loose=${parts[0]}:12 for 12 kilograms" } }
+        let known = false
+        for o in mut s.objects {
+            if o.name != parts[0] { continue }
+            known = true
+            o.loose = true
+            if kg > 0.0 { o.kg = kg }
+            if !(o.kg > 0.0) { fail BadFile { path: path.clone(), why: "it does not tell what ${o.name} weighs. Write loose=${o.name}:12 for 12 kilograms, or give its node kg" } }
+        }
+        if !known { fail BadFile { path: path.clone(), why: "it has nothing called \"${parts[0]}\", which shall be loose" } }
     }
     let count: u64 = 0
-    for o in 0..s.objects.len() {
-        let .Some(b) = boxes[o] else { continue }
-        let size = b.max.sub(b.min)
-        if named[o] && !fixed[o] && std.f32.max(std.f32.max(size.x, size.y), size.z) <= largest {
-            s.objects[o].moves = true
-            count += 1
-        }
+    for o in mut s.objects {
+        if !o.loose { continue }
+        o.moves = true
+        count += 1
     }
     count
 }
@@ -84,7 +91,7 @@ pub fn Scene.add_material_like(mut s: Scene, name: str, m: Material, like: str) 
     (s.materials.len() - 1).to_u32()
 }
 
-priv fn Scene.end_mesh(mut s: Scene, first_vertex: u64, first_index: u64, material: u32, half: math.Vec3) -> u32 {
+fn Scene.end_mesh(mut s: Scene, first_vertex: u64, first_index: u64, material: u32, half: math.Vec3) -> u32 {
     s.meshes.push(Mesh {
         first_vertex: first_vertex.to_u32()
         vertices: (s.vertex_count() - first_vertex).to_u32()
@@ -143,24 +150,17 @@ pub fn Scene.add_box(mut s: Scene, half: math.Vec3, material: u32) -> u32 {
     s.end_mesh(first_vertex, first_index, material, half)
 }
 
-test "only plain and small objects come loose, by their names or by what their file says" {
+test "what its file calls loose can move, and what someone names with a weight" {
     let s = Scene.new()
-    let wood = s.add_material("a1_wood", Material {})
-    let leaf = s.add_material("a2_wood", Material { flags: MATERIAL_CUTOUT })
-    let stone = s.add_material("stone", Material {})
-    let sizes: [f32; 4] = [0.5, 0.5, 0.5, 5.0]
-    let materials: [u32; 4] = [wood, leaf, stone, wood]
-    for i in 0..4 {
-        let mesh = s.add_box(math.Vec3.splat(sizes[i]), materials[i])
-        let object = s.add_object("thing", false)
-        s.instances.push(Instance { mesh, object, to_world: math.Transform.IDENTITY })
+    for name in ["cup", "table", "house"] { let _ = s.add_object(name, false) }
+    s.objects[0].loose = true
+    s.objects[0].kg = 0.3
+    assert s.loosen("a.gltf", [])? == 1 && s.objects[0].moves && !s.objects[1].moves
+    assert s.loosen("a.gltf", ["table:12.5", "cup"])? == 2 && s.objects[1].moves && s.objects[1].kg == 12.5 && s.objects[0].kg == 0.3 && !s.objects[2].moves
+    for (word, says) in [("house", "weighs"), ("house:x", "no weight"), ("tree:3", "nothing called \"tree\"")] {
+        let told = try { let _ = s.loosen("a.gltf", [word.clone()])?; "" } catch { BadFile { why, .. } => why }
+        assert told.contains(says)
     }
-    assert s.loosen([], 2.0) == 0
-    assert s.loosen(["wood"], 2.0) == 1
-    assert s.movers() == [0u32]
-    s.objects[2].loose = true
-    s.objects[3].loose = true
-    assert s.loosen([], 2.0) == 1 && s.objects[2].moves && !s.objects[3].moves
 }
 
 test "a box has its corners where its size says" {

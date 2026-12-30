@@ -50,9 +50,15 @@ pub struct Play {
     /// Keys that went down since the last step, how far the mouse went, and how far its wheel turned.
     priv tapped: Vec<str> = []
     priv mouse: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }
-    priv wheel: f32 = 0.0
+    wheel: f32 = 0.0
+    /// Where a command put the pointer in the picture, and whether the scripts have to hear of it.
+    pointer: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }
+    priv points: bool = false
     /// Whether the mouse belongs to the screens of the game.
     pub mouse_free: bool = false
+    /// The cloth of the place, and what holds it.
+    draped: Vec<Draped> = []
+    clasped: Vec<Clasped> = []
     /// Those who aim with something.
     aims: Vec<ichor.game.Aimer> = []
     /// The screens to draw, when they changed.
@@ -129,10 +135,9 @@ priv struct Made {
 }
 
 /// Makes a place: the scene that it stands on, its things and its people.
-priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library: str, place: str) -> Made needs { ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { ichor.game.Wrong, ichor.game.Broken, Refused, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
+priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library: str, place: str) -> Made needs { ichor.script.Js, std.sys.Fs } fails { ichor.game.Wrong, ichor.game.Broken, Refused, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
     let (base, base_text) = g.lay(place, library)?
     let s = ichor.game.scene_of(base, folders)?
-    let chairs = ichor.people.find_seats(s)
     let motion = ichor.motion.Motion.new(s, [], ichor.game.kinds_of(s), [])?
     let stage = ichor.game.Stage.new(s, s.view.eye.sub(math.Vec3.new(0.0, 1.6, 0.0)), base.stands(), library, folders.out("js"))
     stage.pictures = std.json.encode(ichor.game.pictures_of(folders)?)
@@ -150,7 +155,7 @@ priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library:
     from_.push(std.path.join(folders.game, OWN_FIGURES))
     // Clips of the game are in its folder assets/clips.
     from_.push(std.path.join(folders.game, "assets"))
-    let people = load_people(mut s, from_, 0, chairs, roles)?
+    let people = load_people(mut s, from_, 0, roles)?
     people.enter(mut s, filling.player is .Some(_))
     motion.host(people.all.len(), ichor.sound.Stuff.Cloth.index())?
     stage.first = people.first_role()
@@ -160,7 +165,7 @@ priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library:
 }
 
 /// Opens a place of a game: the first one when `place` is none. `told` hears now and then how much of the work is done, from 0 to 1.
-fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<str>, move settings: ichor.render.Settings, screen: Option<(u32, u32)>, told: f32 -> ()) -> Session needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
+fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<str>, move settings: ichor.render.Settings, screen: Option<(u32, u32)>, told: f32 -> ()) -> Session needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
     try {
         // A packed game has only the models that it can use inside, and its rules go by the list that there was before.
         let library = if folders.packed { ichor.game.read_pack(folders.engine)?.library.clone() } else { library_of(folders.engine, folders.game)? }
@@ -229,6 +234,8 @@ priv fn Session.show_place(mut s: Session, move made: Made, place: str) needs { 
     s.plays[0].place = place.clone()
     s.plays[0].names = names
     s.plays[0].grasps = []
+    s.plays[0].draped = []
+    s.plays[0].clasped = []
     s.plays[0].effects = Effects {}
     s.plays[0].base = base
     s.plays[0].filling = filling
@@ -304,6 +311,12 @@ fn Session.ask_play(mut s: Session, function: str, text: str) -> str needs { ich
     try { s.plays[0].ask(mut s.motion, function, text)? } catch { ichor.game.Wrong { json } => fail refusal_in(json), _ => ? }
 }
 
+/// Puts the pointer at a point of the picture for the next step.
+fn Play.put_pointer(mut p: Play, at: math.Vec2) {
+    p.pointer = at
+    p.points = true
+}
+
 /// What someone does at the keys, for the rules.
 priv fn Session.input(mut s: Session, seconds: f32) -> str {
     let tapped = std.mem.replace(mut s.plays[0].tapped, [])
@@ -336,6 +349,13 @@ priv fn Session.input(mut s: Session, seconds: f32) -> str {
     j.f64(m.x.to_f64())
     j.f64(m.y.to_f64())
     j.end_array()
+    if std.mem.replace(mut s.plays[0].points, false) {
+        j.key("pointer")
+        j.begin_array()
+        j.f64(s.plays[0].pointer.x.to_f64())
+        j.f64(s.plays[0].pointer.y.to_f64())
+        j.end_array()
+    }
     j.field_bool("click", holds(tapped, "click"))
     if std.mem.replace(mut s.plays[0].released, false) { j.field_bool("release", true) }
     let raw = std.mem.replace(mut s.plays[0].raw, [])
@@ -370,7 +390,7 @@ fn Session.hear_out(mut s: Session, answer: str) {
 }
 
 /// Goes on to another place of the game, with what the player carries, or as if the game began there.
-fn Session.go_to(mut s: Session, place: str, carries: bool) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { ichor.motion.MotionError, ichor.gpu.GpuError } {
+fn Session.go_to(mut s: Session, place: str, carries: bool) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.motion.MotionError, ichor.gpu.GpuError } {
     let began = std.perf.now_ns()
     try {
         let now = if carries { s.plays[0].ask(mut s.motion, "engine_save", "")? } else { "" }
@@ -399,7 +419,7 @@ priv fn Play.tell_once(mut p: Play, line: str) {
 }
 
 /// Moves the game and the things in it on by `seconds`.
-fn Session.play_on(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+fn Session.play_on(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     if seconds > 0.0 {
         s.people.brace(mut s.motion, seconds * s.pace())?
         try {
@@ -582,7 +602,7 @@ const IN_HAND: math.Vec3 = math.Vec3 { x: 0.2, y: -0.2, z: 0.38 }
 const LARGER: f32 = 0.7
 
 /// Where something is in the hands of a body that is not shown, with its middle at the origin. `side` is -1 for the left hand.
-priv fn Session.before_eyes(s: Session, size: math.Vec3, side: f32) -> ichor.scene.Place {
+fn Session.before_eyes(s: Session, size: math.Vec3, side: f32) -> ichor.scene.Place {
     let c = s.r.camera
     let f = c.forward
     let right = math.Vec3.new(-f.z, 0.0, f.x).normalize_or_zero()
@@ -680,7 +700,7 @@ priv fn Session.take_look(mut s: Session, text: str) { for c in ichor.light.chan
 
 /// Reads the files of the game again when one of them changed. What goes on in the game stays, as far as the new files have a
 /// place for it. Files that can't run change nothing.
-pub fn Session.follow_files(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, ichor.gpu.GpuError } {
+pub fn Session.follow_files(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, ichor.gpu.GpuError } {
     if s.plays.len() == 0 || s.plays[0].folders.packed || (!s.plays[0].outworn && std.perf.now_ns() - s.plays[0].looked < LOOKS_AGAIN) { return }
     s.plays[0].looked = std.perf.now_ns()
     s.read_tuned(false)?
@@ -703,7 +723,7 @@ pub fn Session.follow_files(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.
     s.plays[0].tells.push(if wrong is .Some(json) { json.clone() } else { "{\"ok\":true,\"read_again\":true,\"ms\":${(std.perf.now_ns() - began) / 1000000}}" })
 }
 
-priv fn Session.renew(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { ichor.game.Wrong, ichor.game.Broken, Refused, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
+priv fn Session.renew(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { ichor.game.Wrong, ichor.game.Broken, Refused, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
     let keep = s.plays[0].ask(mut s.motion, "engine_save", "")?
     let drawn = s.plays[0].drawn
     s.plays[0].library = library_of(s.plays[0].folders.engine, s.plays[0].folders.game)?

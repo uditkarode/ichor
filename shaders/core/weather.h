@@ -53,10 +53,9 @@ float3 lamps_in_air(FRAME, float3 p, float3 dir, bool drops, int tries, float sh
     }
     float keep = worth_a_ray(F, total / float(tries) * share);
     if (best <= 0.0f || random(rng) >= keep) return float3(0.0f);
-    bool arrives = trace_open(F, p, to, lamp_reach(far_));
-    note_lamp(F, cell, slot, arrives);
-    if (!arrives) return float3(0.0f);
-    lamp *= total / (best * float(tries) * keep);
+    float3 left = lamp_left(F, p, to, far_, NO_HIT);
+    note_lamp(F, cell, slot, counts_as_arrived(left, rng));
+    lamp *= left * total / (best * float(tries) * keep);
     return exact ? lamp : tame(F, lamp * 10.0f) * 0.1f;
 }
 
@@ -70,7 +69,7 @@ float3 light_in_fog(FRAME, float3 p, float3 dir, float gone, bool exact, INOUT(u
     if (sun) {
         float3 d = sun_sample(F, random2(rng)), e = sunlight * (turns * phase_mie(dot(dir, d), FOG_FORWARD));
         float keep = worth_a_ray(F, luminance(e) * gone);
-        if (random(rng) < keep && trace_open(F, p, d, 1e6f)) light += e / keep;
+        if (random(rng) < keep) light += e * light_left(F, p, d, 1e6f) / keep;
     }
     light += lamps_in_air(F, p, dir, false, FOG_TRIES, 3.0f * gone, exact, rng);
 

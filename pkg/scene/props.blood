@@ -36,28 +36,64 @@ fn read_placements(path: str, text: str) -> Vec<Placement> fails { BadFile } {
     out
 }
 
-/// Adds the props that the file `list` names, each from its own folder in `folder`. Those that are not there are left out.
-/// Returns how many were added.
+/// What a prop is made of, with what its file says about it.
+priv struct Prop { parts: Vec<Instance>, object: Object, seats: Vec<Seat> }
+
+/// Reads a prop from its file, and leaves nothing in the scene but its meshes.
+priv fn Scene.read_prop(mut s: Scene, name: str, path: str) -> Prop needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let (first, objects, seats, people) = (s.instances.len(), s.objects.len(), s.seats.len(), s.people.len())
+    s.add_gltf(path)?
+    let out = Prop { parts: s.instances[first..].to_vec(), object: Object { name: name.clone() }, seats: s.seats[seats..].to_vec() }
+    for o in s.objects[objects..] {
+        out.object.kg += o.kg
+        out.object.table = out.object.table || o.table
+        if o.alive is .Some(_) { out.object.alive = o.alive }
+    }
+    s.instances.truncate(first)
+    s.objects.truncate(objects)
+    s.seats.truncate(seats)
+    s.people.truncate(people)
+    out
+}
+
+/// Puts a prop into the scene.
+priv fn Scene.place_prop(mut s: Scene, p: Prop, at: math.Transform, loose: bool) {
+    let object = s.objects.len().to_u32()
+    let alive: Option<Body> = if p.object.alive is .Some(b) { .Some(Body { hips: at.transform_point3(b.hips), neck: at.transform_point3(b.neck) }) } else { .None }
+    s.objects.push(Object { name: p.object.name.clone(), loose, kg: p.object.kg, table: p.object.table, alive })
+    // Each one has winds of its own, since they turn about where it stands.
+    let winds: Map<u32, u32> = Map.new()
+    for part in p.parts {
+        let wind: u32 = 0
+        if part.wind > 0 {
+            wind = winds.lookup(part.wind) ?? 0
+            if wind == 0 {
+                let w = s.winds[(part.wind - 1).to_u64()]
+                s.winds.push(Wind { root: at.transform_point3(w.root), axis: at.transform_vector3(w.axis), reach: w.reach * at.y_axis.length(), ..w })
+                wind = s.winds.len().to_u32()
+                winds.insert(part.wind, wind)
+            }
+        }
+        s.instances.push(Instance { object, to_world: at.mul(part.to_world), wind, ..part })
+    }
+    let turn = at.transform_vector3(math.Vec3.NEG_Z)
+    for x in p.seats { s.seats.push(Seat { object, at: at.transform_point3(x.at), heading: x.heading + std.f32.atan2(turn.x, -turn.z), height: x.height * at.y_axis.length(), table: .None }) }
+}
+
+/// Adds the props that the file `list` names, each from its own folder in `folder`, and returns how many.
 pub fn Scene.add_props(mut s: Scene, list: str, folder: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, BadFile } {
-    if !std.sys.Fs.exists(list)? { return 0 }
-    // What each kind is made of, or nothing when it is missing.
-    let kinds: Map<str, Vec<Instance>> = Map.new()
+    let kinds: Map<str, Prop> = Map.new()
+    let places = read_placements(list, std.sys.Fs.read_text(list)?)?
+    let missing: Vec<str> = []
+    for p in places { if !missing.contains(p.name) && !std.sys.Fs.exists(std.path.join(folder, "${p.name}/${p.name}.gltf"))? { missing.push(p.name.clone()) } }
+    if missing.len() > 0 { fail BadFile { path: list.clone(), why: "it names ${quoted(missing)}, which $folder does not have. Make them with: uv run tools/props.py, or open the scene without its props with props=" } }
     let view_ = s.view
     let count: u64 = 0
-    for p in read_placements(list, std.sys.Fs.read_text(list)?)? {
-        if kinds.get_view(p.name) is .None {
-            let path = std.path.join(folder, "${p.name}/${p.name}.gltf")
-            let first = s.instances.len()
-            let objects = s.objects.len()
-            if std.sys.Fs.exists(path)? { s.add_gltf(path)? }
-            kinds.insert(p.name.clone(), [s.instances[i] for i in first..s.instances.len()])
-            s.instances.truncate(first)
-            s.objects.truncate(objects)
-        }
-        let .Some(parts) = kinds.get_view(p.name) else { continue }
-        if parts.len() == 0 { continue }
-        let object = s.add_object(p.name, p.loose)
-        for part in parts { s.instances.push(Instance { mesh: part.mesh, object, to_world: p.to_world.mul(part.to_world) }) }
+    for p in places {
+        if kinds.get_view(p.name) is .None { kinds.insert(p.name.clone(), s.read_prop(p.name, std.path.join(folder, "${p.name}/${p.name}.gltf"))?) }
+        let .Some(prop) = kinds.get_view(p.name) else { continue }
+        if p.loose && !(prop.object.kg > 0.0) { fail BadFile { path: list.clone(), why: "${p.name} is loose, and its file ${std.path.join(folder, "${p.name}/${p.name}.gltf")} says no weight. Give a node of it kg" } }
+        s.place_prop(prop, p.to_world, p.loose)
         count += 1
     }
     s.view = view_

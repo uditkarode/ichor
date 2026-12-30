@@ -128,11 +128,35 @@ At 2560x1440 this takes about 12 seconds on an RTX 5070. More samples give a bet
 
 ### Your own scenes
 
-You can open `.glb`, `.gltf` and `.fbx` files. Characters with bones in these files do not move. Use `people=0` to remove the people who come with the street.
+You can open `.glb` and `.gltf` files. Characters with bones in these files do not move. Use `people=0` to remove the people who come with the street.
 
 ```sh
 build/ichor open scene=Sponza/glTF/Sponza.gltf people=0
 ```
+
+Ichor shows such a file as it is. The leaves stand still, no lamp is lit but what glows in the file, and nothing can be pushed, until the file says more. When you open it, Ichor lists what it does not say, and what it has to say before a game can use it.
+
+The file says it in the `extras` of its materials, its nodes and its scene. In Blender these are custom properties: `bpy.context.object["wind"] = {"moves": "leans", "root": [0, 0, 0], "reach": 4}`. Turn on Custom Properties when you export. All lengths are in the units of the node, with y up, as in glTF.
+
+| Where | Example | What it does |
+|---|---|---|
+| Material | `"is": "leaves"` | What it is: leaves, a wall, a road, the pane of a window and so on. `ichor help FileMaterials` has all words. |
+| Material | `"shines": "night"` | What glows does so from dusk to dawn. With `"dims"` it has less light at night. Without it, it always glows. |
+| Material | `"relief": "shadows"` | The bumps of its normal map cast shadows in the sun. |
+| Material | `"gray": 0.45` | The colors of a road, a sidewalk, a curb or the ground go this far towards gray, from 0 to 1. |
+| Material | `"solid": "walk"` | People walk around it, and what is thrown goes through. `"no"` is for what nothing meets. |
+| Node | `"wind": {"moves": "leans", "root": [0, 0, 0], "reach": 4}` | A plant that stands on `root` and is 4 meters high. A lamp `"hangs"` from `root`, and a `"string"` goes from `root` along `axis` and sags by `reach`. `stiff` from 0 to 1 makes it move less. |
+| Node | `"lit": "some"` | A curtain with a lamp behind it at night: `"dim"`, `"some"` or `"bright"`. |
+| Node | `"seat": {"at": [0, 0, 0], "heading": 180, "height": 0.45, "table": "Table 3"}` | Someone can sit there. `at` is on the floor, `heading` is clockwise from -z, and `table` is the name of another node with `"table": true`. |
+| Node | `"loose": true, "kg": 4` | You can push it and pick it up. |
+| Node | `"wheel": 0` | The wheel of a car, which turns by itself. The number is its place in `drives.wheels` of the model. |
+| Node | `"solid": "no"`, `"hidden": true` | Nothing meets it, or nobody sees it. |
+| Scene | `"outside": "town"` | What one hears outside: `"town"`, `"country"`, `"forest"`, `"sea"` or `"none"`. |
+| Scene | `"start": [0, 0, 2]` | A point on the ground where someone can stand. People walk to wherever a way leads from there. |
+
+Single leaves flutter when each vertex has the point that holds its leaf, as the attribute `_PIVOT`. The hems of an awning also need `_ALONG`, the way that the held edge runs.
+
+For the bistro and the alley of `games/still`, `tools/scenery.py` writes all of this into the file, from the lists in `tools/labels`. The scripts that download these scenes run it.
 
 ### Check rendering on a CPU
 
@@ -151,6 +175,8 @@ python3 "$check" /tmp/ichor-lamps $opts --mode steady --compare /tmp/ichor-befor
 ```
 
 The comparison checks PNG files byte for byte. The lamp sequence includes a 6% brightness change after large changes. `--restart` replays the scene twice within each process. `--runs` starts fresh renderer processes. A failed render leaves the commands and responses in its output folder.
+
+Run `uv run --with pillow "$check" /tmp/ichor-cutouts --case cutouts --rays --day --views` to exercise masked and blended surfaces in front of a mirror. The ray counters report how many triangles needed a transparency check. After running `tools/people.py`, use `--case cutout-figures` to put the large masked triangles and moving figures in the same scene.
 
 Use `--case glass --motion --views` in both runs to check moving reflections and the lens. The test throws a steel ball, turns the camera, changes the field of view and switches depth of field and motion blur off and back on.
 
@@ -178,6 +204,15 @@ build/trials check only=bends                 # or drapes, or tilts
 Without names, `drape` also takes 15 real fabrics whose stiffness and drape were measured on the same piece, and prints both. Folds of stiff cloth need points that are close together: silk crepe de chine drapes to 38.7% with points 5.2 mm apart, 33.3% with 4 mm and 32.5% with 2.2 mm.
 
 `python3 tools/cloth_light.py` runs the shader that lights cloth on the processor, and checks that each fabric gives back the color that it was given. It needs `clang++`.
+
+### Check light through cloth
+
+`tools/check_cloth.py` works out by hand how much light arrives at a wall behind a lamp and up to three sheets of cloth, from the sizes of the scene and without rays. It then renders the same wall with the slow reference and with a frame of `light=paths` or `light=steady`, and tells the share of the right light that each of them has. It also checks that cloth in a room that glows from all sides never looks brighter than the room, and what a frame does while cloth moves in the wind.
+
+```sh
+uv run tools/check_cloth.py /tmp/cloth              # all scenes
+uv run tools/check_cloth.py /tmp/cloth gauze billow # one that lets light straight through, and one that moves
+```
 
 ## Make a game
 
@@ -227,6 +262,7 @@ On a computer with little graphics memory, like many laptops, games start with s
 - **Cameras:** through the eyes of the player, from behind, from the side or from above
 - **Stories:** talks where the player picks an answer, and short films with their own cameras
 - **Hands:** the player can see their own arms and body, aim and reload. People can wear hats, masks and bags
+- **Cloth:** curtains, flags, blankets and tablecloths that fall, fold, get caught and let light through in their color. A hand, a thing or the mouse can take hold of them. Try it with `./build/ichor play game=games/cloth`
 - **Fights:** things that shoot, fly, hit and explode, and enemies that come in waves
 - **Screens:** menus, health bars, lists and buttons, written like a web page. Text can be in many languages
 - **Saves and settings:** saved games, a pause menu, and settings for sound, mouse, keys and gamepads
@@ -290,6 +326,7 @@ The agent uses these commands. Each one prints one line of JSON.
 | `ichor find "bread oven"` | Lists models and materials that fit the words, and changes nothing |
 | `ichor make "old leather armchair" game=FOLDER` | Finds a model or a material and adds it to the game. It looks in the game, in Ichor's own models, and on [Poly Haven](https://polyhaven.com) |
 | `ichor add character from=FILE game=FOLDER moves=man` | Adds a person or an animal from a model file, like FBX, VRM or glTF. `moves` is `man`, `woman` or `animal` |
+| `ichor add model FILE game=FOLDER` | Lists the materials, parts, movements and pictures of a model file in `assets`, and writes a file for you to say what they are |
 | `ichor done "WHAT CHANGED" game=FOLDER` | Runs all tests and writes the change down |
 | `ichor play game=FOLDER` | Opens the game in a window |
 | `ichor serve game=FOLDER` | Runs the game without a window, so that the agent can control it with `ichor do` |
@@ -304,15 +341,14 @@ When a file changes, the running game changes too. You do not have to start it a
 
 You can use models that were made for Unity, Unreal, Godot or Blender:
 
-1. Put the file into the folder `assets` of the game, as `.glb`, `.gltf` or `.fbx`. If it came with a folder of textures, copy that too.
-2. Put it in a place by the name of the file. `put("Old_Chair", { at: [2, 0, 1] })` puts `assets/Old Chair.fbx` there. `ichor help models` lists the names and sizes.
-
-If a model comes in more than one of these formats, `.glb` is the best one, because it says the most about the materials.
+1. Put the file into the folder `assets` of the game, as `.glb` or `.gltf`. If it came with a folder of textures, copy that too. A model that comes only as `.fbx`, `.obj` or `.blend` has to become a `.glb` first: open it in Blender and export it as glTF 2.0.
+2. Put it in a place by the name of the file. `put("Old_Chair", { at: [2, 0, 1] })` puts `assets/Old Chair.glb` there. `ichor help models` lists the names and sizes.
 
 - **Size:** Ichor reads it from the file. To change the size, or which way the model faces, make a file for it in `assets`. `ichor help model` shows how.
-- **Textures:** they can be PNG, JPEG, TGA, WebP, BMP, TIFF, PSD, EXR or DDS files. Many FBX files name only some of their textures. Ichor finds the others by their names, like `Chair_Normal.png` or `Chair_ORM.png` next to `Chair_BaseColor.png`. If a color texture of an FBX file is missing, `ichor try` tells you which one.
-- **Materials:** many FBX files do not say which materials are leaves or glass. Without that, leaves have no holes, and you cannot see through the glass. You can say it with `materials` in a file for the model in `assets`. `ichor help FileMaterials` shows how. In a `.glb` file it can also be in the `extras` of a material: `"is": "leaves"` and `"like": "grass"`.
-- **Movement:** parts that move in the file can move in the game, like the sails of a windmill. Look for `play` in `ichor help pose`.
+- **Textures:** they can be PNG, JPEG, TGA, WebP, BMP, TIFF, PSD, EXR or DDS files. If one that the file names is missing, `ichor try` tells you which.
+- **Materials:** many files do not say which materials are leaves or glass, or what they sound like. Ichor does not guess it. Without it, no light goes through the leaves, and you cannot see through the glass. `ichor add model FILE` lists what a file has and writes a file for it in `assets`, with empty fields for you to fill in. `ichor help FileMaterials` shows what they mean. In a `.glb` file it can also be in the `extras` of a material: `"is": "leaves"` and `"like": "grass"`.
+- **Things nobody should see:** `hidden` in that file takes out parts by their names, like shapes for physics.
+- **Movement:** parts that move in the file can move in the game, like the sails of a windmill. `clips` in the file for the model says which movements, and `ichor help pose` shows how `play` runs them.
 - **People and animals:** `ichor add character` makes a character out of a file, and `ichor add clip` adds a movement.
 
 Files that are packed with Draco or meshopt, or have KTX2 textures, do not work. Ichor says so, and what to change when you export them again.
@@ -411,7 +447,7 @@ build/ichor do help                                # list all commands
 - **Light:** ReSTIR PT, which shares light paths between pixels and frames, and a light cache for the whole scene
 - **Denoising and upscaling:** MetalFX on Mac, and Open Image Denoise and DLSS on RTX cards. Ichor also has its own denoiser for other cards. Use `denoiser=learned` to turn on the version with a small neural network, which you can train with `tools/denoiser`
 - **Extra frames:** MetalFX or DLSS can add frames between the drawn ones
-- **Materials:** skin that lets some light through, hair, glass, wet ground, leaves, stone, and dirty or worn streets
+- **Materials:** skin that lets some light through, cloth that colors the light that shines through it, hair, glass, wet ground, leaves, stone, and dirty or worn streets
 - **Reflections:** windows, varnish and shiny metal stay sharp when the camera moves
 - **Sky and weather:** clouds, moon, stars, and rain with splashes and drips
 - **Camera:** automatic brightness and white balance, depth of field, motion blur and film grain
@@ -432,7 +468,7 @@ build/ichor do help                                # list all commands
 | `pkg/light` | Works out how bright a place is without a graphics card, for the tests of games |
 | `pkg/interface` | Letters and boxes over the picture, for the screens of games |
 | `pkg/gpu` | The interface for graphics cards. `pkg/metal` and `pkg/vulkan` are the two versions of it |
-| `pkg/scene` | Loads scenes and models. `pkg/scene/fbx` has the reader for FBX files |
+| `pkg/scene` | Loads scenes and models |
 | `pkg/motion` | Physics |
 | `pkg/crowd`, `pkg/people` | Where people go and how they move |
 | `pkg/sound` | Sound. `pkg/coreaudio` plays it on a Mac, and `pkg/speaker` on Linux and Windows |

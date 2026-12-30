@@ -5,7 +5,7 @@ pub const NO_TEXTURE: u32 = 0xffff_ffff
 
 /// The base texture's alpha cuts holes.
 pub const MATERIAL_CUTOUT: u32 = 1
-/// The base texture's alpha is a coverage between 0 and 1, as for decals.
+/// The base texture's alpha is a coverage between 0 and 1.
 pub const MATERIAL_BLEND: u32 = 2
 /// `specular` is (metallic, what it mirrors where it is no metal, 0) and the texture holds roughness in green and metallic in blue.
 pub const MATERIAL_METAL_ROUGH: u32 = 4
@@ -49,11 +49,16 @@ pub const MATERIAL_GROWN: u32 = 33554432
 pub const MATERIAL_RELIEF: u32 = 67108864
 /// Its triangles have the shape of its bumps, and their corners the normals of the flat surface without them, on which its normal map lies.
 pub const MATERIAL_CARVED: u32 = 134217728
+/// Where cars drive.
+pub const MATERIAL_ROAD: u32 = 268435456
+/// A curtain or a blind.
+pub const MATERIAL_CURTAIN: u32 = 536870912
 /// Lamps that shine one way have the number of their beam in the four bits from here on, or 0 for those that shine all around.
 pub const BEAM_SHIFT: u32 = 20
 
 @derive(Copy) pub struct Material {
     pub base: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    /// What alpha has to be more than where there are holes, or what it is multiplied with where something blends.
     pub cutoff: f32 = 0.5
     /// Reflectance at normal incidence, or see `MATERIAL_METAL_ROUGH`.
     pub specular: math.Vec3 = math.Vec3 { x: 0.04, y: 0.04, z: 0.04 }
@@ -69,7 +74,7 @@ pub const BEAM_SHIFT: u32 = 20
     pub emissive_texture: u32 = NO_TEXTURE
     /// Which way hair runs, as the cosine and sine of twice the angle.
     pub strand_texture: u32 = NO_TEXTURE
-    /// Where the single stones are, which `ichor.render.World.load` finds out.
+    /// Where the single stones of a wall or of paving are: see pkg/render/stones.blood.
     pub stones: u32 = NO_TEXTURE
     pub flags: u32 = 0
     pub dye: Dye = Dye {}
@@ -78,11 +83,17 @@ pub const BEAM_SHIFT: u32 = 20
     pub coat_roughness: f32 = 0.0
     /// The share of it that dust covers where it faces up.
     pub dust: f32 = 0.0
+    /// Whether it is solid, where its file says it: see `Scene.solidity`.
+    pub solid: Option<Solidity> = .None
     pub tuned: Tuned = Tuned {}
     pub matter: Matter = Matter.Plain
     /// The place of what it is woven or knitted of in `FABRICS`, or 0. With a texture each place has its own, 16 times that in its red.
     pub fabric: u32 = 0
     pub fabric_texture: u32 = NO_TEXTURE
+    /// For thin cloth of no fabric: the share of light that it passes on to all sides of its other side, and the color of that, where it is not
+    /// the cloth's own.
+    pub passes: f32 = 0.0
+    pub passes_color: Option<math.Vec3> = .None
     pub threads: Threads = Threads.Unsaid
 }
 
@@ -103,7 +114,7 @@ pub const BEAM_SHIFT: u32 = 20
 @derive(Copy, Eq, Show) pub struct Tuned { pub rough: f32 = 0.0, pub shine: f32 = 1.0, pub bright: f32 = 1.0, pub fabric: Option<u32> = .None }
 
 /// What the clothes and the hair of a person are dyed with: factors for each color up to 4, and how much of their own color
-/// clothes keep.
+/// clothes keep, or ground that people and cars wear down.
 @derive(Copy) pub struct Dye {
     pub color: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
     pub keeps: f32 = 1.0
@@ -121,6 +132,8 @@ pub fn Material.glows(m: Material) -> bool { m.emissive.x + m.emissive.y + m.emi
     pub bounds: math.Aabb
     /// Whether it is made of solid pieces that stand for a mesh with holes.
     pub proxy: bool = false
+    /// What holds its vertices in the wind, as a place in `Scene.held` counted from 1, or 0 for a mesh that does not bend.
+    pub held: u32 = 0
 }
 
 @derive(Copy) pub struct Instance {
@@ -128,6 +141,10 @@ pub fn Material.glows(m: Material) -> bool { m.emissive.x + m.emissive.y + m.emi
     /// The object that it is a part of.
     pub object: u32
     pub to_world: math.Transform
+    /// The wind that turns it, as a place in `Scene.winds` counted from 1, or 0 for none.
+    pub wind: u32 = 0
+    /// What its node says about whether it is solid, which goes before what `Scene.solidity` takes from its material.
+    pub solid: Option<Solidity> = .None
 }
 
 pub struct TextureFile {
@@ -140,6 +157,8 @@ pub struct TextureFile {
     pub normals: bool = false
     /// Whether it holds how rough a surface is and whether it is metal, for which half the size is enough.
     pub rough: bool = false
+    /// Whether it is a map of single stones: see pkg/render/stones.blood.
+    pub stones: bool = false
     /// Its color on average as shares of light, once `Scene.find_colors` has read it.
     pub mean: Option<math.Vec3> = .None
     /// The bytes of the picture, where they are in no file as they are.
@@ -147,9 +166,12 @@ pub struct TextureFile {
     /// The pictures that this one is mixed from, and where each of its four channels comes from. The path is that of the first.
     pub sources: Vec<TextureFile> = []
     pub channels: Vec<Channel> = []
-    /// Whether nobody says if green goes up or down in a picture of directions, so that its pixels have to tell.
-    pub unsure: bool = false
+    /// For glass: how the first of `sources` colors what is behind it.
+    pub over: Option<Over> = .None
 }
+
+/// The color that a picture is multiplied with, and its alpha, before what it leaves of white light is worked out.
+@derive(Copy, Eq) pub struct Over { pub color: math.Vec3, pub much: f32 }
 
 /// A channel of a picture that is mixed from others.
 @derive(Copy, Eq) pub struct Channel {
@@ -172,7 +194,7 @@ pub fn TextureFile.paths(f: TextureFile) -> Vec<str> {
 }
 
 fn TextureFile.same(f: TextureFile, o: TextureFile) -> bool {
-    if f.srgb != o.srgb || f.at != o.at || f.size != o.size || f.path != o.path || f.channels != o.channels || f.sources.len() != o.sources.len() || f.held != o.held { return false }
+    if f.srgb != o.srgb || f.at != o.at || f.size != o.size || f.path != o.path || f.channels != o.channels || f.over != o.over || f.sources.len() != o.sources.len() || f.held != o.held { return false }
     for i in 0..f.sources.len() { if !f.sources[i].same(o.sources[i]) { return false } }
     true
 }
@@ -199,6 +221,8 @@ pub struct Placed {
     /// The way they face, in radians clockwise from north.
     pub heading: f32
     pub dye: Dye
+    /// The object that they sit on, if the scene has it.
+    pub chair: Option<u32> = .None
     /// The clip that they walk with, and the corners of the way that they go again and again. Those without a way stay.
     pub walk: str = ""
     pub way: Vec<math.Vec3> = []
@@ -212,9 +236,9 @@ pub struct Scene {
     /// Relative to the mesh's first vertex.
     pub indices: Vec<u32> = []
     pub meshes: Vec<Mesh> = []
-    /// What its files lack, for whoever makes the game.
-    pub notes: Vec<str> = []
     pub materials: Vec<Material> = []
+    /// What one hears outside in it, as one of `OUTSIDES`, or an empty text where nobody says it.
+    pub outside: str = ""
     /// Whether someone picks fabrics while they look at it, so that the threads of all of them are loaded.
     pub tunes: bool = false
     pub material_names: Vec<str> = []
@@ -223,6 +247,14 @@ pub struct Scene {
     pub objects: Vec<Object> = []
     pub textures: Vec<TextureFile> = []
     pub instances: Vec<Instance> = []
+    /// All cloth that is simulated and what it can touch, and the instances that show its sheets.
+    pub cloth: ichor.cloth.Cloth = ichor.cloth.Cloth {}
+    pub drapes: Vec<Drape> = []
+    /// The fabrics of `cloth` by their numbers in `FABRICS`, and the boxes of rooms as cloth meets them.
+    pub woven: Vec<u32> = []
+    pub walls: Vec<ichor.cloth.Solid> = []
+    /// Fabrics that cloth here can change into, whose threads are loaded with it.
+    pub fabrics_ready: Vec<str> = []
     pub rigs: Vec<Rig> = []
     pub figures: Vec<Figure> = []
     /// `BENT_WORDS` for each flexible vertex of a rig, shared by its figures.
@@ -237,6 +269,14 @@ pub struct Scene {
     /// Values that a session starts with, by the names that the command `set` has for them.
     pub settings: Vec<(str, f32)> = []
     pub people: Vec<Placed> = []
+    /// A point on the ground where someone can stand, if its file says one.
+    pub start: Option<math.Vec3> = .None
+    /// The list of props that belongs to it, by its path from the folder of its file.
+    pub props: str = ""
+    pub seats: Vec<Seat> = []
+    /// What turns in the wind as one piece, which instances name, and what holds the vertices of a mesh, which meshes name.
+    pub winds: Vec<Wind> = []
+    pub held: Vec<Held> = []
     /// Models that there can be copies of beside what is in the scene: see `ichor.render.World.show_copies`.
     pub copied: Vec<Model> = []
     /// Materials beside those of the engine, for rooms and models that name them.

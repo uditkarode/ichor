@@ -35,49 +35,75 @@ class Frame:
         return self.origin + a[..., None] * self.along + h[..., None] * self.up + o[..., None] * self.out
 
 
+class Surface(tuple):
+    """Positions, normals, texture coordinates and triangles. What the wind bends also has `pivot`, the point that holds the leaf or the
+    hem of each vertex, and a hem has `along`, the way its held edge runs, with the free side to the left seen from above."""
+    pivot = along = None
+
+    def held(self, pivot, along=None):
+        """The same with what holds it: one point for each vertex, and one way for all."""
+        self.pivot = np.asarray(pivot, np.float64).reshape(-1, 3)
+        self.along = None if along is None else np.broadcast_to(np.asarray(along, np.float64), self.pivot.shape)
+        if len(self.pivot) != len(self[0]):
+            raise ValueError(f"{len(self[0])} vertices are held at {len(self.pivot)} points")
+        return self
+
+
 class Bag:
     def __init__(self):
         self.parts = {}
 
-    def add(self, material, pos, nor, uv, tris):
-        self.parts.setdefault(material, []).append((np.asarray(pos, np.float64).reshape(-1, 3), np.asarray(nor, np.float64).reshape(-1, 3), np.asarray(uv, np.float64).reshape(-1, 2), np.asarray(tris, np.int64).reshape(-1, 3)))
+    def add(self, material, pos, nor, uv, tris, pivot=None, along=None):
+        piece = Surface((np.asarray(pos, np.float64).reshape(-1, 3), np.asarray(nor, np.float64).reshape(-1, 3), np.asarray(uv, np.float64).reshape(-1, 2), np.asarray(tris, np.int64).reshape(-1, 3)))
+        self.parts.setdefault(material, []).append(piece if pivot is None else piece.held(pivot, along))
 
     def take(self, other, turn=None, move=(0, 0, 0), size=1.0, names=None):
         """Adds what is in another bag, turned, scaled and moved, under other names of materials if `names` has them."""
         turn = np.eye(3) if turn is None else np.asarray(turn)
         for m, parts in other.parts.items():
-            for p, n, uv, t in parts:
-                self.add((names or {}).get(m, m), p * size @ turn.T + np.asarray(move), n @ turn.T, uv, t)
+            for part in parts:
+                p, n, uv, t = part
+                pivot, along = None if part.pivot is None else part.pivot * size @ turn.T + np.asarray(move), None if part.along is None else part.along @ turn.T
+                self.add((names or {}).get(m, m), p * size @ turn.T + np.asarray(move), n @ turn.T, uv, t, pivot, along)
         return self
 
     def split(self, material, other, test):
         """Gives `other` as material to the triangles of `material` whose normal passes `test`."""
-        for p, n, uv, t in self.parts.pop(material):
+        for part in self.parts.pop(material):
+            p, n, uv, t = part
             one = test(n[t].mean(1))
             for name, some in ((material, t[~one]), (other, t[one])):
                 if len(some):
-                    self.add(name, p, n, uv, some)
+                    self.add(name, p, n, uv, some, part.pivot, part.along)
 
     def merged(self):
         out = {}
         for m, parts in self.parts.items():
             first = np.cumsum([0] + [len(p[0]) for p in parts[:-1]])
-            out[m] = tuple(np.concatenate([p[k] for p in parts]) for k in range(3)) + (np.concatenate([p[3] + f for p, f in zip(parts, first)]),)
+            out[m] = Surface([*(np.concatenate([p[k] for p in parts]) for k in range(3)), np.concatenate([p[3] + f for p, f in zip(parts, first)])])
+            # Beside something that the wind bends, what nothing holds stays where it is.
+            if any(p.pivot is not None for p in parts):
+                hem = any(p.along is not None for p in parts)
+                out[m].held(np.concatenate([p[0] if p.pivot is None else p.pivot for p in parts]), np.concatenate([np.zeros_like(p[0]) if p.along is None else p.along for p in parts]) if hem else None)
         return out
 
     def triangles(self):
         return sum(len(p[3]) for parts in self.parts.values() for p in parts)
 
+    def top(self):
+        """How high the highest point is."""
+        return float(max(p[0][:, 1].max() for parts in self.parts.values() for p in parts))
+
     # --- Flat things
 
-    def quad(self, material, a, b, c, d, uv=None):
-        """Four corners, counterclockwise as seen from the front."""
+    def quad(self, material, a, b, c, d, uv=None, pivot=None):
+        """Four corners, counterclockwise as seen from the front. A leaf turns about `pivot` in the wind."""
         p = np.array([a, b, c, d], np.float64)
         n = unit(np.cross(p[1] - p[0], p[3] - p[0]))
         if uv is None:
             w, h = np.linalg.norm(p[1] - p[0]), np.linalg.norm(p[3] - p[0])
             uv = [(0, h), (w, h), (w, 0), (0, 0)]
-        self.add(material, p, np.repeat(n[None], 4, 0), uv, [(0, 1, 2), (0, 2, 3)])
+        self.add(material, p, np.repeat(n[None], 4, 0), uv, [(0, 1, 2), (0, 2, 3)], None if pivot is None else np.repeat([pivot], 4, 0))
 
     def box(self, material, frame, a, h, o, edge=0.0, skip="", uv=None):
         """A box between two values along each axis of a frame, with edges cut by `edge`. `skip` names sides to leave out, by
@@ -158,9 +184,10 @@ class Bag:
 
     # --- Round things
 
-    def sheet(self, material, grid, uv=None, normals=None):
+    def sheet(self, material, grid, uv=None, normals=None, hem=None):
         """A smooth surface through a grid of points, rows by columns. The front is where a row and the next column turn
-        counterclockwise."""
+        counterclockwise. Cloth that hangs from an edge has `hem`: the point of the edge above each column, and the way the edge runs,
+        with the side to which the cloth can swing to its left seen from above."""
         g = np.asarray(grid, np.float64)
         rows, cols = g.shape[:2]
         if normals is None:
@@ -177,7 +204,8 @@ class Bag:
             uv = np.stack([u, v], 2)
         i = np.arange(rows * cols).reshape(rows, cols)
         a, b, c, d = (x.ravel() for x in (i[:-1, :-1], i[:-1, 1:], i[1:, 1:], i[1:, :-1]))
-        self.add(material, g, normals, uv, np.concatenate([np.stack([a, b, c], 1), np.stack([a, c, d], 1)]))
+        held = (None, None) if hem is None else (np.repeat(np.asarray(hem[0], np.float64).reshape(1, cols, 3), rows, 0), hem[1])
+        self.add(material, g, normals, uv, np.concatenate([np.stack([a, b, c], 1), np.stack([a, c, d], 1)]), *held)
 
     def turned(self, material, line, center=(0, 0, 0), sides=32, turn=None, smooth=35.0):
         """Turns a line of (radius, height) points around y, from the bottom to the top for something that is seen from

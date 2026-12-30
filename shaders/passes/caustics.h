@@ -19,8 +19,9 @@ KERNEL_LINE(cast_light) {
     float2 cell = float2(float(ray % CAUSTIC_RAYS_ACROSS), float(ray / CAUSTIC_RAYS_ACROSS)) + fract(float(F.frame & 1023u) * float2(0.7548777f, 0.5698403f));
     float2 u = cell / float2(float(CAUSTIC_RAYS_ACROSS), float(CAUSTIC_RAYS_UP)) * 2.0f - 1.0f;
     float3 start = float3(v.at) + float3(0.0f, v.height * 0.5f, 0.0f) + side * (u.x * v.radius) + over * (u.y * high) + sun * (v.radius + v.height);
-    if (!trace_open(F, start, sun, 1e6f)) return;
-    float3 left = float3(4.0f * v.radius * high / float(CAUSTIC_RAYS_ACROSS * CAUSTIC_RAYS_UP) / sq(CAUSTIC_STEP));
+    float3 left = light_left(F, start, sun, 1e6f);
+    if (max3(left) <= 0.0f) return;
+    left *= float3(4.0f * v.radius * high / float(CAUSTIC_RAYS_ACROSS * CAUSTIC_RAYS_UP) / sq(CAUSTIC_STEP));
     Ray r;
     r.origin = start;
     r.dir = -sun_sample(F, random2(rng));

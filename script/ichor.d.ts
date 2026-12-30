@@ -78,7 +78,7 @@ declare module "ichor" {
   export type Data = string | number | boolean | null | readonly Data[] | { readonly [key: string]: Data }
   type Same<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false
   /** The type of a first value for what comes after it: any number for 0, any text for "", and lists that get longer. What has a type of its own, as in `[] as string[]`, keeps it. */
-  type Wide<T> = [T] extends [string] ? (true extends IsUnion<T> ? T : string)
+  type Wide<T> = [T] extends [string] ? (true extends IsUnion<T> ? T : Color extends T ? T : string)
     : T extends boolean ? boolean : T extends number ? number
     : T extends { readonly kernel: string } ? T
     : T extends readonly unknown[] ? (number extends T["length"] ? T : T extends readonly [number, number, number] ? Vec3 : WideItem<T[number]>[])
@@ -228,8 +228,8 @@ declare module "ichor" {
   export function kind<const S extends Record<string, Data> = {}>(def: KindDef<S, State<NoInfer<S>>>): Kind<State<S>>
   export interface Kind<S> { readonly kind: S }
   export interface KindDef<S, T> {
-    /** A model from assets/ or the library, or a box with a color until there is one. */
-    model: ModelName | BoxModel
+    /** A model from assets/ or the library, a box with a color until there is one, or a piece of cloth: `ichor help cloth`. */
+    model: ModelName | BoxModel | ClothModel
     /** What the player reads. The file name by default. */
     label?: string | ((e: Event) => string)
     state?: S
@@ -298,6 +298,61 @@ declare module "ichor" {
   }
   export type WornPlace = "head" | "face" | "back" | "belt" | "left_hand"
   export interface BoxModel { readonly box: Vec3; readonly color?: Color }
+  /**
+   * A piece of real cloth. It falls, folds and slides as heavy and as stiff as its fabric is, lies on whatever is solid, gets caught on
+   * corners and hooks, and lets light through. It needs a picture to move: without one, as in `ichor try`, it stays as it was put.
+   * `put` lays it down flat, and with `on` it falls over that. A saved game keeps where it was put and what holds it, and not its folds.
+   * @example
+   * // kinds/shawl.ts
+   * export default kind({
+   *   model: { cloth: [1.4, 1.4], fabric: "silk", color: "#8a2f3c" },
+   *   state: { fabric: "silk" as Fabric },
+   *   pose: ({ self }) => ({ fabric: self.fabric }),
+   * })
+   * // kinds/curtain.ts
+   * export default kind({ model: { cloth: [1.8, 2.3], fabric: "linen", hangs: "top" }, on: { use({ self }) { self.release("top") } } })
+   * // In a place: things: { shawl: put("shawl", { on: "lamp" }), curtain: put("curtain", { in: "hall", against: "north", height: 0.2 }) }
+   */
+  export interface ClothModel {
+    /** Meters across it and up along its warp, from 0.05 to 12. It lies with its upper edge to its front. */
+    readonly cloth: readonly [wide: number, long: number]
+    readonly fabric: Fabric
+    readonly color?: Color
+    /** It begins upright, held by these parts: a curtain by its "top", a flag by its "left" edge, a towel by [0.5, 1]. Each one is a grip that `release` lets go by the name of the part, and by "point_1", "point_2" and so on for points. */
+    readonly hangs?: ClothPart | readonly ClothPart[]
+    /** Pairs of parts that its pose closes with `fastened`: a zip between two edges, or a button from one point to another. */
+    readonly fastens?: Readonly<Record<string, readonly [ClothPart, ClothPart]>>
+  }
+  /** A point of a cloth, from [0, 0] at its lower left corner to [1, 1] at the upper right one as one faces it, or a corner or a whole edge by its name. */
+  export type ClothPart = readonly [across: number, up: number] | "top" | "bottom" | "left" | "right" | "top_left" | "top_right" | "bottom_left" | "bottom_right"
+  /**
+   * What takes hold of a cloth, how, and where. Any number of grips can be at one cloth, and each lets go with `release` and its name. With the
+   * same name again it goes on: `self.grip("hem", { by: other })` hands it over.
+   * @example
+   * self.grip("left", { at: "top_left", by: player, bone: "left_hand" })
+   * self.grip("nail", { at: [0.5, 1], by: [0, 2.1, -1.9] })
+   * self.grip("rail", { at: "top" })
+   */
+  export interface Grip {
+    /** The part of the cloth, or a point of the world for what of the cloth is nearest to that. */
+    readonly at?: ClothPart | Vec3
+    /** Who or what holds it: someone, a thing, a point of the world, or a spot. Without it the part stays in the air where it is. */
+    readonly by?: Person | Thing | ThingName | Spot | Vec3
+    /** What of someone holds it. "right_hand" by default. */
+    readonly bone?: "right_hand" | "left_hand" | "head" | "chest" | "hips" | "right_foot" | "left_foot"
+    /** Meters beside the middle of what holds it: to its right, up and to its front. */
+    readonly shift?: Vec3
+    /** Newtons. When something pulls harder, the cloth slips out. A hand has 40 by default, and all else holds whatever comes. */
+    readonly strength?: number
+  }
+  /** What a line takes hold of: see `grip` of the world. */
+  export interface LineGrip {
+    /** "pointer" is the mouse over the world, or the middle of the picture in a view without one. */
+    readonly by?: "pointer" | { readonly from: Vec3 | Thing | Person | Spot; readonly to: Vec3 | Thing | Person | Spot }
+    /** Meters to bring it nearer along the line, or farther below 0. They add up. While the pointer holds something, the wheel does that too. */
+    readonly nearer?: number
+    readonly strength?: number
+  }
   export interface Pose {
     /** Degrees around its hinge, clockwise from above. The hinge is that of the model, or its middle. */
     turn?: number
@@ -313,11 +368,16 @@ declare module "ichor" {
     model?: ModelName
     /** Whether what glows on its model gives light. true by default. `ichor help light` has a lamp with a switch. */
     lit?: boolean
-    /** How fast the clips in the glTF or FBX file of its model run: 1 as they were made, 0 to stand still, and less than 0 backwards. All parts
-     * with a clip of their own move, over and over, such as the sails of a windmill: `play: self.wind`. What is solid stays as it is without them. */
+    /** How fast the `clips` of its model run: 1 as they were made, 0 to stand still, and less than 0 backwards. The parts that they move
+     * do that over and over, such as the sails of a windmill: `play: self.wind`. What is solid stays as it is without them. */
     play?: number
     /** An effect that goes on for as long as the pose has it, on top of the thing and as wide as that: `effect: self.burns ? "fire" : null`. `ichor help effects` lists them all. */
     effect?: EffectName | PoseEffect | null
+    /** For a cloth: another fabric and another color. It goes on as it lies, as heavy and as stiff as the new one. */
+    fabric?: Fabric
+    color?: Color
+    /** For a cloth: how far each of its `fastens` is closed, from false or 0 to true or 1. A zip closes along its length, from the lower or left end on. */
+    fastened?: Readonly<Record<string, number | boolean>>
   }
 
   /**
@@ -475,6 +535,14 @@ declare module "ichor" {
      * in mirrors, but everyone goes through them, and what glows in them lights nothing else.
      */
     show(copies: Copies, how: { readonly model: ModelName }): void
+    /** For a cloth: lets someone or something take hold of it, or goes on with the grip that has this name. `ichor help Grip` has examples. */
+    grip(name: string, how: Grip): void
+    /** For a cloth: lets a grip go, or all of them. */
+    release(name?: string): void
+    /** For a cloth: the names of its grips. One that the cloth was pulled out of is gone from them. */
+    readonly grips: readonly string[]
+    /** Whether it lies still, for a cloth and for loose things. Where a cloth is, `at` tells: its middle as it lies now. */
+    readonly rests: boolean
   }
   /**
    * Hundreds of places for one model, out of a function that is written for that: `ichor help kernels`. Some loaves on a shelf are
@@ -724,8 +792,20 @@ declare module "ichor" {
     readonly prompt: string | null
     /** The camera: other views, zoom, shake, focus, fade and bars. */
     readonly camera: Camera
-    /** What the mouse points at in a view with a pointer: a place in the world, and the thing or the person there. */
-    readonly pointer: { readonly at: Vec3 | null; readonly over: Thing | Character | null } | null
+    /** What the mouse points at in a view with a pointer: a place in the world, and the thing or the person there. `moved` is how far it went since the last tick, as shares of the picture to the right and down. */
+    readonly pointer: { readonly at: Vec3 | null; readonly over: Thing | Character | null; readonly moved: readonly [right: number, down: number] } | null
+    /**
+     * Takes hold of the first cloth on a line, such as the one that the pointer is at, and returns it, or null when there is none. What it holds
+     * stays as far away on the line as it is, and goes where the line goes. With the same name again the grip goes on.
+     * @example
+     * // game.ts: keys: { pinch: "click" }. In a place:
+     * press({ world, key }) { if (key === "pinch") world.grip("fingers", { by: "pointer" }) },
+     * release({ world, key }) { if (key === "pinch") world.release("fingers") },
+     */
+    grip(name: string, how: LineGrip): Thing | null
+    /** Lets go what a grip of the world holds, or all of them. */
+    release(name?: string): void
+    readonly grips: readonly string[]
     /** How fast time goes: 0.3 is slow motion, and 1 as always. The camera and the screens keep their own time. */
     speed(times: number, how?: { readonly seconds?: number }): void
     /** Begins a cutscene of this place. */
@@ -821,14 +901,26 @@ declare module "ichor" {
    * world.camera.shake(1, { seconds: 0.4 })
    * world.camera.focus("safe"); self.after(2, "look_away")   // later: world.camera.focus(null)
    * world.camera.fade("#000000", { seconds: 0.5 })           // and back: world.camera.fade(null)
+   * world.camera.show("angle", { at: "lamp", far: 3 })       // looks at a thing and not at the player
    */
   export interface Camera {
     readonly view: View
     /** The way that it looks in the views from outside, in degrees. */
     readonly turn: number
+    /** How many degrees it looks down there, and from how many meters away. */
+    readonly down: number
+    readonly far: number
     readonly at: Vec3
-    /** Goes to another view, or to the same one with other numbers. They are those of `camera_far` and so on in game.ts. 1 second by default, and 0 cuts. */
-    show(view: View, how?: { readonly seconds?: number; readonly far?: number; readonly turn?: number; readonly down?: number; readonly fov?: number }): void
+    /**
+     * Goes to another view, or to the same one with other numbers. They are those of `camera_far` and so on in game.ts. 1 second by default, and 0 cuts.
+     * `at` is what "above", "angle" and "side" look at in place of the player.
+     */
+    show(view: View, how?: { readonly seconds?: number; readonly far?: number; readonly turn?: number; readonly down?: number; readonly fov?: number; readonly at?: Body | ThingName | Spot | Vec3 }): void
+    /**
+     * Turns such a view around what it looks at by so many degrees, clockwise and up over it, at once and without a cut. For a mouse in a `tick`:
+     * `if (player.isDown("turn") && world.pointer) world.camera.orbit(-world.pointer.moved[0] * 220, world.pointer.moved[1] * 90)`
+     */
+    orbit(turn: number, up?: number): void
     /** 2 shows everything twice as large, and 1 ends it. */
     zoom(times: number, how?: { readonly seconds?: number }): void
     /** 1 is a door that slams near by, and 3 an explosion. It fades by itself. */
@@ -972,6 +1064,11 @@ declare module "ichor" {
     /** Steps of the camera beside what it finds by itself: 1 is twice as bright, -1 half as bright. It changes the picture, and not what characters see. */
     readonly exposure?: number
     /**
+     * A fixed factor from the light to the picture, in place of the one that the camera finds by itself, for a place that shall get darker when its
+     * lamp is covered. `ichor do state` tells the one that the camera has now as `exposed`. 0 lets it find its own again.
+     */
+    readonly exposed?: number
+    /**
      * How far the camera gets used to the dark, from 0 to 1, and 0.5 by default. With 1 a room with one candle looks nearly as light as one
      * with its lamps on. With 0 it is as dark as it is, so that a flashlight, a lamp and the dark itself matter in the game. Characters see
      * the same either way.
@@ -982,7 +1079,7 @@ declare module "ichor" {
     /** How strong all lamps are, 1 by default and 0 for a power cut. */
     readonly lamps?: number
     /**
-     * What one hears of the outside. By itself a place sounds like what is there: a `base` in a town has far traffic and cars, and open ground
+     * What one hears of the outside. By itself a place sounds like what is there: a `base` with `outside: "town"` has far traffic and cars, and open ground
      * has birds by day, crickets and an owl at night, wind in its trees, and its lakes, rivers and sea from where they are. A word is for a place
      * that shall sound like another one, and "none" is silence. Rain and wind are heard as strong as they are here, except with "none".
      * `ichor help outside` has more.
@@ -1410,8 +1507,8 @@ declare module "ichor" {
   // Models
 
   /**
-   * A model of your own, the default export of a file in assets/: simple shapes, or a glTF or FBX file beside it. A place can put such a file
-   * without this too, by the name of the file: `put("Old_Chair", ...)` for assets/Old Chair.fbx. This is for another size, direction or `hinge`.
+   * A model of your own, the default export of a file in assets/: simple shapes, or a glTF file beside it. A place can put such a file
+   * without this too, by the name of the file: `put("Old_Chair", ...)` for assets/Old Chair.glb. This is for another size, direction or `hinge`.
    * @example
    * export default model({
    *   size: [0.9, 2.05, 0.05],
@@ -1427,12 +1524,16 @@ declare module "ichor" {
   export interface ModelDef {
     /** Width, height and depth. Its front looks to -z, and it stands on y = 0. A model from a file has the size of its file without this. */
     size?: Vec3
-    /** A .glb, .gltf or .fbx file in assets/. It is scaled to `size`. `play` in a pose runs its clips. */
+    /** A .glb or .gltf file in assets/. Blender exports these from all others. It is scaled to `size`. */
     file?: string
     /** Degrees that the file is turned by, clockwise from above, so that its front looks to -z. */
     turn?: number
-    /** What the materials of the file are, where the file does not say it, as most FBX files don't. */
+    /** What the materials of the file are, where the file does not say it. */
     materials?: FileMaterials
+    /** The clips in the file that `play` in a pose runs, all together, by their names. `ichor add model` lists them. */
+    clips?: readonly string[]
+    /** Nodes in the file that nobody shall see, by their names, with all that is below them: shapes for physics, rougher versions, a floor of the shop window. */
+    hidden?: readonly string[]
     /**
      * Room that they leave free, as in a shelf, is free for rays, hands and other things. A house, a tent or a car can be one
      * model: things, people and the start can be `at` points inside of it. What sticks out of `size` is only seen.
@@ -1442,6 +1543,8 @@ declare module "ichor" {
     hinge?: "middle" | "left" | "right"
     /** Where things on it stand, in meters above its bottom. Its top by default. */
     top?: number
+    /** `true` for a bottle, a drinking glass and other small round things of clear glass: the sun throws a pattern of light through it on what is around it. */
+    vessel?: true
     /** Who made it and the license, for files from elsewhere. */
     credit?: string
     /** Other names of it, with commas between them, that `ichor make` finds it by. */
@@ -1451,17 +1554,23 @@ declare module "ichor" {
    * What materials in a model file are, by their names in the file. A name that the file does not have is refused, with a list of those that it has.
    * @example
    * export default model({
-   *   file: "Oak Tree.fbx",
+   *   file: "Oak Tree.glb",
    *   materials: { Leaves: { is: "leaves", like: "grass" }, Bark: { is: "trunk", like: "wood" } },
    * })
    */
   export type FileMaterials = Readonly<Record<string, {
     /**
-     * `leaves` have the holes of their picture, light goes through them, and wind moves them. Wind also moves `trunk`, `twigs`, an `awning` and `bulbs` on a string.
-     * Light goes through `glass`. A `wall`, the `ground` and what has `paint` on wood get traces of weather and use. Some windows with a `curtain` have light
-     * behind them at night. A `lamp` with a picture of its light is as bright as one without.
+     * `leaves` have the holes of their picture, and light goes through them. `trunk` and `twigs` are what holds them. An `awning` is cloth on a frame.
+     * Light goes through `glass`. A `pane` is the glass of a window or a door between a room and the open, and a `door` the leaf of such a door: in the room one
+     * hears more of what is outside through them than through walls. A `wall`, all floors outside and what has `paint` on wood get traces of weather and use.
+     * Of those floors, cars drive on a `road`, people prefer a `sidewalk`, a `curb` is its edge, and `ground` is any other. A `decal` is paint, dirt or a crack
+     * on another surface, and throws no shadow. `plain` is none of these.
+     *
+     * The wind moves what says so in the file itself, in the `extras` of a node, which are custom properties in Blender:
+     * `"wind": { "moves": "leans", "root": [0, 0, 0], "reach": 4 }` is a tree of 4 meters that stands on the point `root` of its node.
+     * A node with a `curtain` below it has light behind it at night with `"lit": "dim"`, "some" or "bright".
      */
-    readonly is?: "leaves" | "trunk" | "twigs" | "wood" | "paint" | "wall" | "ground" | "glass" | "curtain" | "awning" | "bulbs" | "lamp"
+    readonly is?: "plain" | "leaves" | "trunk" | "twigs" | "wood" | "paint" | "wall" | "road" | "sidewalk" | "curb" | "ground" | "glass" | "pane" | "door" | "curtain" | "awning" | "decal"
     /** How it sounds. */
     readonly like?: "stone" | "plaster" | "brick" | "wood" | "glass" | "metal" | "fabric" | "ceramic" | "plastic" | "rubber" | "grass"
     /** What it is woven or knitted of. Then `bolt` or `threads` says how its threads run, unless the file does. */
@@ -1470,13 +1579,52 @@ declare module "ichor" {
     readonly bolt?: readonly [wide: number, high: number, turn?: number]
     /** For a mesh whose picture stretches: `flat` lays its pieces flat, and the warp runs up in the picture. With `hang` it runs up each piece as it stands, as in clothes. */
     readonly threads?: "flat" | "hang"
+    /** Whether it is a single layer of its `fabric`, which light gets through, for curtains, flags and lampshades: see `thin` of `material`. */
+    readonly thin?: boolean
+    /** Pictures for it, as paths in assets/, for files that name none or others. */
+    readonly pictures?: FilePictures
+    /**
+     * Which way green goes in its picture of directions. A glTF file has `up`, as OpenGL and Blender do. DirectX and Unreal have `down`. With a
+     * `normal` in `pictures` this has to be there. Without one, "down" turns the green of the picture in the file around.
+     */
+    readonly normal?: "up" | "down"
+    /** How much of it is there: all, what its picture has as more than half there, or as much as that says. It goes before what the file says, and what is not `is: "glass"` lets no light through then. */
+    readonly alpha?: "opaque" | "mask" | "blend"
+    /** What the light that it gives off is multiplied with: 1 by default. */
+    readonly bright?: number
+    /** `false` where the colors at the corners of its meshes stand for something else, such as how much wind moves them, and shall not show. */
+    readonly vertex_colors?: false
   }>>
+  /** Pictures for a material in a model file, by what they are for: PNG, JPEG, TGA, WebP, BMP, TIFF, PSD, EXR or DDS files in assets/. */
+  export interface FilePictures {
+    /** In place of the color of the file. */
+    readonly color?: string
+    /** Which way the surface faces. It needs `normal`. */
+    readonly normal?: string
+    /** Gray: white is rough and black is smooth. */
+    readonly rough?: string
+    /** Gray: white is metal. */
+    readonly metal?: string
+    /** Both of these in one, as glTF has them: rough in green and metal in blue. */
+    readonly packed?: string
+    /** The light that it gives off, in place of that of the file. */
+    readonly glow?: string
+    /** Gray: white is there and black is not. It needs `alpha`. */
+    readonly opacity?: string
+    /**
+     * The single stones or bricks of a `wall` or the `ground`, so that each gets a shade of its own. It lies on the surface as the picture of directions
+     * does. tools/stones.py of the engine makes it from numbers: the rows of the wall and their joints, or the outline of each stone.
+     */
+    readonly stones?: string
+  }
   /**
-   * A scene of your own to build places on, the default export of a file in assets/: a glTF or FBX file with a street, a yard or a whole house, and
+   * A scene of your own to build places on, the default export of a file in assets/: a glTF file with a street, a yard or a whole house, and
    * names for the parts of it. Places name it as their `base`, by the name of the file. What it looks like is what is solid.
    * @example
    * export default base({
    *   file: "yard/yard.gltf",
+   *   materials: { Bricks: { is: "wall", like: "brick" }, Gravel: { is: "ground", like: "stone" } },
+   *   outside: "town",
    *   about: "A yard between two brick houses.",
    *   start: { at: "yard.south", facing: "north" },
    *   areas: { yard: { from: [-4, -12], to: [4, 6], floor: 0, spots: { gate: [0, 5] } } },
@@ -1485,10 +1633,14 @@ declare module "ichor" {
   export function base(def: BaseDef): Base
   export interface Base { readonly base: true }
   export interface BaseDef {
-    /** A .glb, .gltf or .fbx file in assets/. It is used as it is: in meters, with y up and the ground near y = 0. An FBX file is turned and scaled to that. */
+    /** A .glb or .gltf file in assets/. It is used as it is: in meters, with y up and the ground near y = 0. */
     file: string
-    /** What the materials of the file are, where the file does not say it, as most FBX files don't. */
+    /** What the materials of the file are, where the file does not say it. Each one needs `like`, by which people walk and sounds come back. */
     materials?: FileMaterials
+    /** Nodes in the file that nobody shall see, by their names, with all that is below them. */
+    hidden?: readonly string[]
+    /** What one hears outside in it. The `outside` of a look goes before it. It is needed unless the file says it. */
+    outside?: "town" | "country" | "forest" | "sea" | "none"
     /** What it is, in a sentence. */
     about: string
     start: { readonly at: string; readonly facing: Direction | string | number }
@@ -1589,6 +1741,12 @@ declare module "ichor" {
     metal?: boolean
     /** What it is woven or knitted of. Its threads run up and down, as they do in clothes. */
     fabric?: Fabric
+    /**
+     * Whether it is a single layer of its `fabric`, which light gets through, for curtains, flags and lampshades. A lamp behind red silk makes a room red, and
+     * denim keeps nearly all of it back. The light is weaker behind two layers: a box or an outline has two, its front and its back, and a lathe has one when
+     * its line of points only goes up, as for a lampshade. Without `thin`, cloth covers something and lets no light through.
+     */
+    thin?: boolean
     /** The light that it gives off, in lux on its own surface: 500 for the screen of a phone, 15000 for a frosted bulb, 300000 for the lens of a flashlight. */
     glow?: number
     /** Degrees that the light goes into, for a lamp that shines one way: 12 for a searchlight, 25 for a flashlight, 40 for a headlight, 60 for a lamp over a stage. It is as much light as without, so it is brighter there. The flat side of the part looks where the beam goes. */
@@ -1618,7 +1776,7 @@ declare module "ichor" {
   export type Fabric = "cotton" | "twill" | "denim" | "jersey" | "rib" | "knit" | "fleece" | "wool" | "corduroy" | "nylon" | "satin" | "linen" | "leather" | "silk"
   /** The materials of the engine, and those of the game. */
   export type MaterialName = EngineMaterial | keyof Materials
-  export interface Material { readonly color?: Color; readonly of?: MaterialName; /** From 0 for a mirror to 1 for chalk. */ readonly rough?: number; readonly metal?: boolean; readonly fabric?: Fabric; /** The light that it gives off, in lux on its own surface: 500 for the screen of a phone, 15000 for a frosted bulb, 300000 for the lens of a flashlight. */ readonly glow?: number; /** Degrees that the light goes into, for a lamp that shines one way: 25 for a flashlight. `ichor help beam` has one. */ readonly beam?: number }
+  export interface Material { readonly color?: Color; readonly of?: MaterialName; /** From 0 for a mirror to 1 for chalk. */ readonly rough?: number; readonly metal?: boolean; readonly fabric?: Fabric; /** Whether it is a single layer of its fabric, which light gets through. */ readonly thin?: boolean; /** The light that it gives off, in lux on its own surface: 500 for the screen of a phone, 15000 for a frosted bulb, 300000 for the lens of a flashlight. */ readonly glow?: number; /** Degrees that the light goes into, for a lamp that shines one way: 25 for a flashlight. `ichor help beam` has one. */ readonly beam?: number }
 
   // ---------------------------------------------------------------------------------------------------------------
   // Screens

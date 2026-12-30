@@ -1,5 +1,13 @@
 // The material model: a diffuse base under a GGX specular layer that keeps its energy at any roughness. Hair and cloth have their own.
 
+// What a layer of thin cloth passes on to all sides of its other side, and in `back` what it gives back. `color` is what it is dyed.
+float3 thin_spread(Material m, uint fabric, float3 color, OUT(float3) back) {
+    if (is_cloth(fabric)) return cloth_spread(fabric, color, back);
+    float4 own = unpack_color(m.passes_color);
+    back = color * (1.0f - m.passes);
+    return (own.a > 0.0f ? own.rgb : color) * m.passes;
+}
+
 struct Surface {
     float3 p;
     // From `p` to the round surface that a person's triangles stand for.
@@ -8,7 +16,8 @@ struct Surface {
     float3 ng, n;
     // The normal without the detail of a texture.
     float3 smooth_;
-    float3 diffuse, f0;
+    // `through` is what thin cloth passes on to its other side.
+    float3 diffuse, f0, through;
     float3 emissive;
     float roughness;
     // The varnish on top of all that.
@@ -161,7 +170,8 @@ float3 matte_share_of(Brdf m, float3 v, float even_, float3 way) {
 
 #define MIN_ALPHA 0.0016f
 
-Brdf make_brdf(float3 n, float3 nd, float3 v, float3 diffuse, float3 f0, float roughness, uint flags, bool matte) {
+// `thin` is what it passes on as thin cloth.
+Brdf make_brdf(float3 n, float3 nd, float3 v, float3 diffuse, float3 f0, float3 thin, float roughness, uint flags, bool matte) {
     Brdf m;
     m.n = n;
     m.nd = nd;
@@ -188,7 +198,7 @@ Brdf make_brdf(float3 n, float3 nd, float3 v, float3 diffuse, float3 f0, float r
     m.f0 = f0;
     m.gain = float3(1.0f) + f0 * (1.0f / max(ab.x + ab.y, 0.1f) - 1.0f);
     m.diffuse = diffuse * (float3(1.0f) - spec);
-    m.through = light_through(diffuse, flags) * (float3(1.0f) - spec);
+    m.through = light_through(diffuse, thin, flags) * (float3(1.0f) - spec);
     float s = luminance(spec), t = luminance(m.through), d = luminance(m.diffuse) + t;
     m.specular_chance = d < 1e-4f ? 1.0f : clamp(s / max(s + d, 1e-6f), 0.1f, 0.95f);
     m.back = t / max(d, 1e-6f);
@@ -196,8 +206,9 @@ Brdf make_brdf(float3 n, float3 nd, float3 v, float3 diffuse, float3 f0, float r
     m.matte_more = matte_inside(m.matte, diffuse, m.nov);
     return m;
 }
-// `color` is what the cloth gives back of light from all sides, and `mirrors` is as in `Cloth`.
-Brdf cloth_brdf(float3 n, float3 v, float3 color, uint fabric, float3 warp, float warp_share, float mirrors, uint flags) {
+// `color` is what the cloth gives back of light from all sides, `mirrors` is as in `Cloth`, and `thin` as above: over all ways out, so much of the light comes
+// through its fibers.
+Brdf cloth_brdf(float3 n, float3 v, float3 color, uint fabric, float3 warp, float warp_share, float mirrors, float3 thin) {
     Brdf m;
     m.n = m.nd = n;
     m.hair = false;
@@ -208,7 +219,7 @@ Brdf cloth_brdf(float3 n, float3 v, float3 color, uint fabric, float3 warp, floa
     m.cloth = make_cloth(fabric, color, warp, warp_share, mirrors, m.diffuse);
     m.alpha = sqrt(sq(m.cloth.wide.x) * m.cloth.share.x + sq(m.cloth.wide.y) * m.cloth.share.y) / sqrt(max(m.cloth.share.x + m.cloth.share.y, 1e-6f));
     m.diffuse *= cloth_past(m.cloth, m.nov);
-    m.through = light_through(color, flags) * cloth_past(m.cloth, m.nov);
+    m.through = thin * cloth_past(m.cloth, m.nov) / cloth_past_mean(m.cloth);
     float s = luminance(threads_albedo(m.cloth, m.nov)), t = luminance(m.through), d = luminance(m.diffuse) + luminance(m.cloth.loose) * loose_albedo(m.cloth, m.nov);
     m.specular_chance = clamp(s / max(s + d + t, 1e-6f), 0.1f, 0.95f);
     m.back = t / max(d + t, 1e-6f);
@@ -223,9 +234,9 @@ float loose_chance(Brdf m) {
 }
 
 Brdf surface_brdf(Surface s, float3 v) {
-    if (is_cloth(s.fabric)) return cloth_brdf(s.n, v, s.diffuse, s.fabric, s.warp, s.warp_share, luminance(s.f0) / FIBER_F0, s.flags);
-    if (dot(s.strand, s.strand) > 0.0f) return make_brdf(s.strand, s.smooth_, v, s.diffuse, s.tint, s.roughness, s.flags | MATERIAL_HAIR, false);
-    return make_brdf(s.n, s.n, v, s.diffuse, s.f0, s.roughness, s.flags & ~MATERIAL_HAIR, (s.flags & SURFACE_MATTE) != 0u);
+    if (is_cloth(s.fabric)) return cloth_brdf(s.n, v, s.diffuse, s.fabric, normalize(s.warp - s.n * dot(s.n, s.warp)), s.warp_share, luminance(s.f0) / FIBER_F0, s.through);
+    if (dot(s.strand, s.strand) > 0.0f) return make_brdf(s.strand, s.smooth_, v, s.diffuse, s.tint, s.through, s.roughness, s.flags | MATERIAL_HAIR, false);
+    return make_brdf(s.n, s.n, v, s.diffuse, s.f0, s.through, s.roughness, s.flags & ~MATERIAL_HAIR, (s.flags & SURFACE_MATTE) != 0u);
 }
 
 // Light that went from hair to hair until it came out again. It leaves all around, most of it on the side of the light.

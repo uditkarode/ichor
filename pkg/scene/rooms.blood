@@ -231,7 +231,11 @@ pub fn Scene.add_blocks_as(mut s: Scene, name: str, thin: bool, blocks: [(Block,
             done[i] = true
             let at = back.transform_point3(b.at)
             boxes.push((at.sub(half), at.add(half)))
-            coatings.push(s.add_finish(Finish.read(of), half.y * 2.0 <= FLOOR_HIGH && std.f32.min(half.x, half.z) * 2.0 >= FLOOR_WIDE))
+            let c = s.add_finish(Finish.read(of), half.y * 2.0 <= FLOOR_HIGH && std.f32.min(half.x, half.z) * 2.0 >= FLOOR_WIDE)
+            // The glass that rooms are made of is that of their windows.
+            if s.materials[c.material.to_u64()].flags & MATERIAL_GLASS != 0 { s.materials[c.material.to_u64()].matter = .Pane }
+            coatings.push(c)
+            if !thin { s.walls.push(ichor.cloth.Solid { shape: .Box { half: b.half }, place: b.frame(), rough: s.materials[c.material.to_u64()].roughness }) }
         }
         let lists: Vec<Faces> = []
         Grid.new(boxes).cover(boxes, coatings, mut lists)
@@ -241,6 +245,7 @@ pub fn Scene.add_blocks_as(mut s: Scene, name: str, thin: bool, blocks: [(Block,
             object = .Some(owner)
             s.objects[owner.to_u64()].built = true
             s.objects[owner.to_u64()].thin = thin
+            s.objects[owner.to_u64()].walled = !thin
             let mesh = s.add_faces(x)
             s.instances.push(Instance { mesh, object: owner, to_world: frame })
         }

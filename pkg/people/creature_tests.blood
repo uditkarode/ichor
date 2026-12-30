@@ -104,7 +104,7 @@ test "an animal sits, lies down and stands up again" {
     }
     let (hips, chest) = run(mut a, c, 30)
     assert (hips - 0.5).abs() < 0.03
-    a.seat = .Some(Seat { object: std.u32.MAX, at: a.now.at, heading: 0.0, height: 0.45 })
+    a.seat = .Some(ichor.scene.Seat { object: std.u32.MAX, at: a.now.at, heading: 0.0, height: 0.45 })
     let (sits, front) = run(mut a, c, 120)
     assert sits < 0.25
     assert front > chest - 0.1

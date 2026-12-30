@@ -8,7 +8,7 @@ import dataclasses
 import numpy as np
 
 import honore_textures
-from honore_facades import glazing, rail, surround, wall, window
+from honore_facades import glazing, inner_pane, rail, surround, wall, window
 from honore_quarter_textures import SHOPS
 from shapes import Bag, Frame, unit
 
@@ -260,7 +260,7 @@ def shop_front(b, f, a, top, name, rng, high=None, cloth=None, shut=False, dark=
             b.box(wood, f, (x, x + y), (0.53, under), (-0.08, 0.0), skip="hH")
         b.box(wood, f, (x0 + 0.05, x1 - 0.05), (under - 0.62, under - 0.57), (-0.08, -0.01), skip="aA")
         if not far:
-            glazing(b, f, (x0 + 0.05, x1 - 0.05), (0.53, under), -0.05, 0.0015, 0.0, material="glass", fine=False)
+            glazing(b, f, (x0 + 0.05, x1 - 0.05), (0.53, under), -0.05, 0.0015, 0.0, material="front_glass", fine=False)
     if way:
         x0, x1 = way
         b.box("threshold", f, way, (0.0, 0.06), (-0.30, 0.06), skip="oh")
@@ -270,7 +270,7 @@ def shop_front(b, f, a, top, name, rng, high=None, cloth=None, shut=False, dark=
             b.box(wood, f, (x, x + 0.11), (0.06, under), (-0.16, -0.09), skip="hH")
         b.box(wood, f, (x0 + 0.16, x1 - 0.16), (0.16, 0.52), (-0.11, -0.095), edge=0.01, skip="o")
         if not far:
-            b.box("glass", f, (x0 + 0.11, x1 - 0.11), (0.62, under), (-0.14, -0.135), skip="aAhHo")
+            b.box("front_glass", f, (x0 + 0.11, x1 - 0.11), (0.62, under), (-0.14, -0.135), skip="aAhHo")
         side = x0 + 0.17 if door == 1 else x1 - 0.17
         b.tube("in_brass", [f.at(side, 0.95, -0.05), f.at(side, 1.30, -0.05)], 0.012, 6)
     # The room behind: a picture of it, and the sides of the window.
@@ -310,7 +310,7 @@ def awning(b, f, a, high, cloth, far=False):
     sag = -0.035 * np.sin(np.pi * v) * (1 + 0.3 * np.cos(x * 5.1))
     b.sheet(cloth, f.at(x, low + (high - low) * v + sag, out + (0.17 - out) * v))
     v = np.linspace(0, 1, 5)[:, None]
-    b.sheet(cloth, f.at(x, low - 0.20 * (1 - v), out + 0.012 + (1 - v) * 0.012 * np.sin(x * 11)))
+    b.sheet(cloth, f.at(x, low - 0.20 * (1 - v), out + 0.012 + (1 - v) * 0.012 * np.sin(x * 11)), hem=(f.at(x, low, out + 0.012), np.cross(f.out, f.up)))
     b.tube("steel", [f.at(a0, low, out), f.at(a1, low, out)], 0.018, 6)
     for x0, s in ((a0 + 0.25, 1), (a1 - 0.25, -1)):
         b.tube("steel", [f.at(x0, high - 0.10, 0.16), f.at(x0 + s * 0.42, high - 0.36, 0.72), f.at(x0, low - 0.01, out - 0.02)], 0.014, 6)
@@ -344,7 +344,9 @@ def door(b, f, mid, half, high, look, material, lamp=True):
     for x0, x1 in ((a0, mid - 0.004), (mid + 0.004, a1)):
         panels(b, material, f, (x0, x1), (0.10, lintel), o, ((0.04, 0.26), (0.30, 0.68), (0.72, 0.96)))
     b.box(material, f, (a0, a1), (lintel, lintel + 0.07), (o - 0.05, o + 0.05), edge=0.008, skip="aAo")
-    b.box("pane", f, (a0, a1), (lintel + 0.07, high), (o - 0.03, o - 0.02), skip="aAhHo")
+    pane = Bag()
+    pane.box("pane", f, (a0, a1), (lintel + 0.07, high), (o - 0.03, o - 0.02), skip="aAhHo")
+    inner_pane(b, "home", pane)
     for x in np.arange(a0 + 0.12, a1 - 0.05, 0.13):
         b.box("iron", f, (x, x + 0.014), (lintel + 0.07, high), (o - 0.01, o + 0.004), skip="hHo")
     for s in (-1, 1):
@@ -521,7 +523,7 @@ def above_cafe(b, cafe):
     # The nook between the café and the pharmacy ends at a wall with the door for deliveries.
     back = Frame(cafe.at(12.36, 0, -1.30), f.along, f.out)
     b.box("cladding", back, (0.0, 2.56), (0.0, 4.4), (-0.1, 0.0), skip="aAhHo")
-    b.box("frame_side", back, (0.9, 1.9), (0.0, 2.15), (0.0, 0.03), edge=0.006, skip="o")
+    b.box("delivery_door", back, (0.9, 1.9), (0.0, 2.15), (0.0, 0.03), edge=0.006, skip="o")
     b.box("steel", back, (1.74, 1.80), (0.98, 1.10), (0.03, 0.06), edge=0.008, skip="o")
     b.box("cladding", cafe, (9.86, 9.9), (0.0, 4.4), (-1.32, -0.06), skip="hH")
     b.box("cladding", Frame((0, 0, -12.4), (1, 0, 0), (0, 0, 1)), (2.8, 3.4), (0.0, 4.5), (-0.7, 0.0), skip="ohHA")

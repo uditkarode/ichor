@@ -36,6 +36,7 @@ pub fn changes_in(look: str) -> Vec<(str, f32)> {
         for p in ["height", "heading"] { if sun.get_view(p) is .Some(x) { out.push(("sun.$p", (x.as_f64() ?? 0.0).to_f32())) } }
     }
     if v.get_view("outside") is .Some(word) { for i in 0..OUTSIDES.len() { if OUTSIDES[i] == (word.as_str() ?? "") { out.push(("outside", i.to_f32())) } } }
+    if v.get_view("exposed") is .Some(n) { out.push(("exposure.fixed", (n.as_f64() ?? 0.0).to_f32())) }
     if v.get_view("outside_loud") is .Some(n) { out.push(("outside.loud", (n.as_f64() ?? 1.0).to_f32())) }
     if v.get_view("from") is .Some(name) {
         for c in look_named(name.as_str() ?? "") ?? [] { if !out.any(|x| x.0 == c.0) { out.push((c.0.clone(), c.1)) } }
@@ -73,6 +74,8 @@ test "what a game says about a look counts more than the look that it begins fro
     assert value("clouds") == 0.5 && value("sun.height") == -20.0 && value("exposure") == -0.9
     for i in 0..all.len() { for k in 0..i { assert all[i].0 != all[k].0 } }
     assert changes_in("{\"outside\":\"forest\",\"outside_loud\":0.5}") == [("outside", 2.0f32), ("outside.loud", 0.5f32)]
+    let stated = [c.1 for c in changes_in("{\"from\":\"night\",\"exposed\":0.4}") if c.0 == "exposure.fixed"]
+    assert stated == [0.4f32]
     let s = Sky {}
     s.put("lamps", 0.5)
     s.put("sun.height", 90.0)

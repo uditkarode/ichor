@@ -19,7 +19,7 @@ export const COMMANDS: Record<string, { about: string; more?: string; example: s
   help: { about: "What there is to know about a word", example: "ichor help kind" },
   find: { about: "Lists the models or materials that fit a few words, of the game, the library and Poly Haven, and changes nothing", more: "kind=model|material and size=WxHxD narrow it down. What is in the library can be put by its name, and ichor make fetches one of the others.", example: 'ichor find "bread oven"' },
   make: { about: "Finds a model or a material by a few words, or writes a box that holds its place", more: "It looks in the game, the library and Poly Haven. The answer has its name and its size. picture=FILE.png saves how it looks from all sides, and size=WxHxD, name=, kind=model|material and from=library|polyhaven|box narrow it down.", example: 'ichor make "old leather armchair" game=games/cafe_night picture=out/chair.png' },
-  add: { about: "Makes a figure for the game out of a model from a file, or a movement for all figures out of the animation in a file", more: 'add clip takes FBX, glTF, VRM and BVH with the bones of any person. clip= is the one to take when the file has several, name= what the game calls it, begin= and end= cut it in seconds, and loop=yes lets it go on. The game has it as self.act("salute"), and as self.stance("salute") when it goes on. Look at the pictures in out/NAME.png before you use it.', example: "ichor add clip from=salute.fbx game=games/cafe_night name=salute" },
+  add: { about: "Makes a figure for the game out of a model from a file, or a movement for all figures out of the animation in a file, or writes the script of a model file for you to fill in", more: 'add model assets/FILE.glb lists the materials, nodes, clips and pictures of a file, and what has to be stated about it, and writes assets/NAME.ts with empty fields. add clip takes FBX, glTF, VRM and BVH with the bones of any person. clip= is the one to take when the file has several, name= what the game calls it, begin= and end= cut it in seconds, and loop=yes lets it go on. The game has it as self.act("salute"), and as self.stance("salute") when it goes on. Look at the pictures in out/NAME.png before you use it.', example: "ichor add clip from=salute.fbx game=games/cafe_night name=salute" },
   try: { about: "Checks the types, whether all things fit where they go, and plays all tests, in seconds and without a picture", more: "A place without a test runs for one second, to find rules that fail. place=NAME looks at one place only, test=WORD at the tests with that in their name, and seed=N gives world.random other numbers. Each mistake has the line, the right names and an example. Each test has 20 seconds, and `timeout: 60` in its file gives it more. It is ok when `ok` is true and each place has its goal reached by a test.", example: "ichor try game=games/cafe_night" },
   run: { about: "Runs a piece of TypeScript at the first moment of a place, and tells what it returns", more: "The code can use world, player, bot and level, as in a test. Nothing that it changes stays. It has 20 seconds, and timeout=60 gives it more. place=NAME is for another place than the first one, mark=N for the moment that the human marked, and replay=FILE runs a call of a kernel again.", example: "ichor run 'bot.take(\"key\"); return player.items' game=games/cafe_night" },
   plan: { about: "Draws a place from above with the names of all areas, things, characters and their ways, and tells the same as text", more: "Names of areas behind it show those alone, larger. place=NAME is for another place than the first one, and out=FILE.png says where the picture goes. Things without room for their name have a number that the text explains.", example: "ichor plan hall kitchen game=games/cafe_night" },
@@ -257,6 +257,19 @@ export default translation({ begin: "Commencer", found: count => \`\${count} sur
 // in a screen
 <text>{world.texts.found(2)}</text>`
 
+const CLOTH = `// kinds/shawl.ts
+export default kind({
+  model: { cloth: [1.4, 1.4], fabric: "silk", color: "#8a2f3c" },
+  state: { color: "#8a2f3c" as Color },
+  pose: ({ self }) => ({ color: self.color }),
+})`
+const PINCH = `// game.ts: keys: { pinch: "click" }, player: { view: "angle", figure: "none" }. In places/NAME.ts:
+on: {
+  press({ world, key }) { if (key === "pinch") world.grip("fingers", { by: "pointer" }) },
+  release({ world, key }) { if (key === "pinch") world.release("fingers") },
+},
+// It hangs from the pointer at the point that this was at, and the wheel brings it nearer.`
+
 const EVERY = ["middle", "north", "east", "south", "west"]
 
 export function topic(word: string, library: Library, scenes: Readonly<Record<string, Scene>>): object | null {
@@ -338,6 +351,19 @@ things: { desk: put("desk", { in: "office", against: "east" }), lamp: put("desk_
   if (/^(day|time of day|daytime|morning|evening|sunset|sunrise|fog)$/.test(w)) return {
     ok: true, about: "The time of day and the weather are parts of the look, which a rule can change in each tick. Fog is thickest in low places: fog: 0.004 fills a valley, and hills stand out of it.",
     example: DAY,
+  }
+  if (/^(cloths?|fabrics?|textiles?|curtains?|flags?|towels?|blankets?|tablecloths?|drapes?|sheets?|grips?|pinch|zips?|buttoned|fasten(ings?|s|ed)?)$/.test(w)) return {
+    ok: true,
+    about: "A kind whose model is { cloth: [wide, long], fabric, color } is a piece of real cloth. It falls, folds, slides, gets caught on corners and hooks, and colors the light that goes through it. What is solid in the place holds it up by itself: walls, things, and people as they move.",
+    kind: CLOTH,
+    put: 'put("shawl", { on: "lamp" }) lays it over a thing, and { at: [0, 2, 0] } lets it fall from there. shawl.put(...) in a rule does so again, flat and with nothing that holds it but what it `hangs` by.',
+    hang: 'hangs: "top" in the model lets it begin upright and held there. self.release("top") takes it down.',
+    grips: "Any number of grips at once, each with a name: self.grip(\"left\", { at: \"top_left\", by: player, bone: \"left_hand\" }), self.release(\"left\"), and self.grips for their names. `ichor help Grip` tells about strength and shift.",
+    with_the_mouse: PINCH,
+    look: 'pose: ({ self }) => ({ fabric: self.fabric, color: self.color }) changes it while it runs. `ichor help Fabric` lists the fabrics.',
+    fastenings: 'fastens: { zip: ["left", "right"], button: [[0.1, 0.9], [0.9, 0.9]] } in the model, and fastened: { zip: self.zip, button: true } in the pose, with self.zip from 0 to 1.',
+    ask: "self.at is its middle as it lies now, self.rests whether it lies still, and world.pointer.over and world.ray meet it where it is. All of that comes from the picture, a few frames late.",
+    in_a_test: "Without a picture a cloth stays flat where it was put. Rules, grips and their names work as always, and so do lines to it.",
   }
   if (/^(sounds?|loops?|audio|music|recordings?|wav|ogg|mp3)$/.test(w)) return {
     ok: true,

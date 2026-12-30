@@ -1,4 +1,4 @@
-/// Reads OpenEXR pictures, which Poly Haven has beside its FBX files: one part in lines, with half floats, floats or whole numbers,
+/// Reads OpenEXR pictures, which Poly Haven has beside its models: one part in lines, with half floats, floats or whole numbers,
 /// packed as RLE, ZIP, DWAA or DWAB, or not at all.
 namespace ichor.scene
 
