@@ -3223,7 +3223,7 @@ priv fn draped(waves: bool) -> ichor.scene.Scene {
     if waves { for n in 0..2 {
         let sheet = ichor.cloth.grid(1.0, 1.0, 0.25, fabric)
         sheet.moved(math.Transform.from_translation(math.Vec3.new(0.0, 0.5 + n.to_f32(), 0.0)))
-        let _ = s.add_sheet(move sheet, 1, wool)
+        let _ = s.add_sheet(move sheet, 1, wool, 0.0)
     } }
     s
 }
