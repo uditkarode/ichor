@@ -540,6 +540,19 @@ class Models(Case):
         ])  # fmt: skip
         self.assertEqual(self.add(self.folder / "man.glb")["notes"], notes)
 
+    def test_extensions_that_nothing_reads_are_told(self):
+        body = Body()
+        for k, names in ((0, ("KHR_materials_transmission", "KHR_materials_clearcoat")), (1, ("KHR_materials_clearcoat", "VRMC_materials_mtoon")), (4, ("KHR_materials_emissive_strength", "KHR_materials_anisotropy", "KHR_materials_pbrSpecularGlossiness"))):
+            body.g["materials"][k]["extensions"] = {n: {} for n in names}
+        why = "Nothing here reads it, so the other fields of the material say all about its look"
+        self.assertEqual(self.read(body).left_out, [f"man.glb: left out KHR_materials_clearcoat of 2 materials: skin, eyes. {why}", f"man.glb: left out VRMC_materials_mtoon of 1 material: eyes. {why}"])
+        self.assertEqual(len(self.check(body)["notes"]), 2)
+        # VRM 0 has them in a list of its own.
+        body = Body()
+        shaders = ["VRM/MToon", "VRM_USE_GLTFSHADER", "VRM/MToon", "VRM/UnlitTexture"]
+        body.g["extensions"] = {"VRM": {"materialProperties": [{"name": "any", "shader": s} for s in shaders]}}
+        self.assertEqual(self.read(body).left_out, [f"man.glb: left out the shader VRM/MToon of 2 materials: skin, shirt. {why}", f"man.glb: left out the shader VRM/UnlitTexture of 1 material: trousers. {why}"])
+
     def test_pictures_need_the_coordinates_that_they_name(self):
         body = Body()
         body.g["materials"][2]["pbrMetallicRoughness"]["baseColorTexture"] = body.texture((9, 9, 9), 1)

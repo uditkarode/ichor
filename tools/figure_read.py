@@ -286,6 +286,11 @@ def mean(img):
     return float(np.asarray(img, np.float32).mean()) / 255
 
 
+# The extensions of a material that `look_of` reads.
+READ = ("KHR_materials_pbrSpecularGlossiness", "KHR_materials_anisotropy", "KHR_materials_transmission", "KHR_materials_emissive_strength")
+UNREAD = "Nothing here reads it, so the other fields of the material say all about its look"
+
+
 def look_of(f, m, i):
     out = Look(str(m.get("name") or f"material_{i}"))
     more, p = m.get("extensions", {}), m.get("pbrMetallicRoughness", {})
@@ -346,6 +351,9 @@ def left(f, m, look, pictures, apart):
             f.leave(what, "material", look.name, f"It lies elsewhere on the mesh than the first picture of its material{then.get(k, '')}. Bake both to one UV map")
     if m.get("occlusionTexture"):
         f.leave("the occlusion of", "material", look.name, "The engine finds itself how much light gets where")
+    for x in m.get("extensions", {}):
+        if x not in READ:
+            f.leave(f"{x} of", "material", look.name, UNREAD)
 
 
 def moved(uv, t):
@@ -401,6 +409,10 @@ def read_gltf(path):
     if not np.isfinite(out.world).all():
         raise ValueError("a node has no place")
     out.looks = [look_of(f, m, i) for i, m in enumerate(g.get("materials", []))]
+    # VRM 0 has the look of all materials in one list, where this shader is that of glTF.
+    for look, x in zip(out.looks, g.get("extensions", {}).get("VRM", {}).get("materialProperties", [])):
+        if (shader := x.get("shader", "VRM_USE_GLTFSHADER")) != "VRM_USE_GLTFSHADER":
+            f.leave(f"the shader {shader} of", "material", look.name, UNREAD)
     shown = drawn_nodes(g)
     for i, n in enumerate(nodes):
         if "mesh" not in n or i not in shown:
