@@ -115,6 +115,17 @@ class Facts(Case):
         with self.refused("there is no list kitchen, only", "cafe", "props", "street"):
             facts.read("kitchen")
 
+    def test_facts_go_into_files_that_are_there(self):
+        self.patch(facts, "read", return_value=facts.parse("oak is=wood like=wood\nelm is=trunk like=wood", "x.txt"))
+        old = {"asset": {"version": "2.0", "generator": "Blender"}, "nodes": [{"name": "a"}]}
+        one, two = self.folder / "one.gltf", self.folder / "two.gltf"
+        for path, name in ((one, "oak"), (two, "elm")):
+            path.write_text(json.dumps(old | {"materials": [{"name": name}]}))
+        facts.main("street", [one, two])
+        self.assertEqual(json.loads(one.read_text()), old | {"materials": [{"name": "oak", "extras": {"is": "wood", "like": "wood"}}]})
+        with self.refused("tools/facts_street.txt has names that are in none of the files: elm"):
+            facts.main("street", [one])
+
     def test_every_list_can_be_read(self):
         for path in facts.HERE.glob("facts_*.txt"):
             self.assertTrue(any(facts.read(path.stem.removeprefix("facts_")).values()), path)

@@ -242,8 +242,6 @@ def main(name, files):
             refuse(f"{source} says nothing about {path.stem}. It has {', '.join(k for k in lists if k)}")
         absent = set(tell(g, facts, path, source))
         missing = absent if missing is None else missing & absent
-        if not g["asset"].get("generator", "").startswith("ichor "):
-            g["asset"]["generator"] = f"ichor tools/facts.py, from {g['asset'].get('generator', 'another program')}"
         part = path.with_name(path.name + ".part")
         part.write_text(json.dumps(g))
         os.replace(part, path)
