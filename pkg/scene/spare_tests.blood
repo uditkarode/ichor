@@ -16,6 +16,10 @@ test "fields in extras that nothing reads are found with what has them" { provid
     // Nothing is read in the extras of anything else.
     let other = spare_of("\"extras\":{\"by\":1},\"meshes\":[{\"name\":\"cube\",\"extras\":{\"is\":\"wall\"}}],\"materials\":[{\"name\":\"m\",\"normalTexture\":{\"index\":0,\"extras\":{\"like\":\"wood\"}}}]")?
     assert other == ["\"by\" in the extras of the file itself", "\"is\" in the extras of \"cube\" of its meshes", "\"like\" in the extras of its material \"m\""]
+    // Tools of this engine keep notes for themselves there, and only words that belong elsewhere are wrong.
+    std.sys.Fs.write("own.gltf", std.bytes.of_str("{\"meshes\":[{\"name\":\"cube\",\"primitives\":[{\"extras\":{\"all\":4,\"is\":\"wall\"}}]}],\"nodes\":[{\"extras\":{\"all\":4}}],\"asset\":{\"generator\":\"ichor tools/hair.py\",\"extras\":{\"bald\":{}}}}"))?
+    let own = spare_fields("own.gltf")?
+    assert own.own && [f.said() for f in own.fields] == ["\"is\" in the extras of \"cube\" of its meshes", "\"all\" in the extras of its node 0"]
     let many = std.text.join(["{\"extras\":{\"uid\":$i}}" for i in 0..9u64], ",")
     assert spare_of("\"nodes\":[$many]")? == ["\"uid\" in the extras of its node 0, its node 1, its node 2, its node 3, its node 4, its node 5 and 3 more"]
 } }

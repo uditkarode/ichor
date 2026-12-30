@@ -32,6 +32,9 @@ priv struct Search {
     known: Map<str, bool> = Map.new()
     /// What has each field that nothing reads, by the same, in the order in which they were found.
     found: Vec<(str, str, Vec<str>)> = []
+    /// The words that something reads, for files that a tool of this engine wrote. Where nothing is read such a tool keeps notes for itself, as
+    /// tools/hair.py does to take hair off again. Only one of these words there is in the wrong place.
+    words: Option<Vec<str>> = .None
 }
 
 priv fn Search.note(mut x: Search, list: str, field: str, of: str) {
@@ -56,13 +59,15 @@ priv fn Search.go(mut x: Search, list: str, v: std.json.Value, before: str, afte
     }
 }
 
+priv fn Search.is_own_note(x: Search, field: str) -> bool { if x.words is .Some(all) { !all.contains(field) } else { false } }
+
 /// Looks for extras in a part of a file that has none that are read.
 priv fn Search.go_elsewhere(mut x: Search, v: std.json.Value, of: str) {
     match v {
         .List { items } => for i in 0..items.len() { x.go_elsewhere(items[i], of) }
         .Object { keys, values } => for k in 0..keys.len() {
             if keys[k] != "extras" { x.go_elsewhere(values[k], of) }
-            else if values[k] is .Object { keys: fields, .. } { for i in 0..fields.len() { x.note("", fields[i], of) } }
+            else if values[k] is .Object { keys: fields, .. } { for i in 0..fields.len() { if !x.is_own_note(fields[i]) { x.note("", fields[i], of) } } }
         }
         _ => {}
     }
@@ -85,11 +90,16 @@ pub fn spare_fields(path: str) -> Spare needs { std.sys.Fs } fails { std.sys.IoE
     let .Some(.Object { keys, values }) = (try std.json.Value.parse_bytes(text_of(path)?)).ok() else { return Spare {} }
     let out = Spare {}
     let x = Search {}
+    for k in 0..keys.len() { if keys[k] == "asset" { if values[k].get_view("generator") is .Some(.Str { value }) { out.own = value.starts_with(OWN_TOOLS) } } }
+    if out.own {
+        let words: Vec<str> = []
+        for t in TOLD_IN { words.append_move(known_in(t.0)) }
+        x.words = .Some(words)
+    }
     for k in 0..keys.len() {
         let list = keys[k]
-        if list == "asset" { if values[k].get_view("generator") is .Some(.Str { value }) { out.own = value.starts_with(OWN_TOOLS) } }
         let told = [t.1.clone() for t in TOLD_IN if t.0 == list]
-        if list == "extras" { if values[k] is .Object { keys: fields, .. } { for i in 0..fields.len() { x.note("", fields[i], "the file itself") } } }
+        if list == "extras" { if values[k] is .Object { keys: fields, .. } { for i in 0..fields.len() { if !x.is_own_note(fields[i]) { x.note("", fields[i], "the file itself") } } } }
         let .List { items } = values[k] else {
             x.go_elsewhere(values[k], "its $list")
             continue
