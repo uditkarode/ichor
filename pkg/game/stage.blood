@@ -25,8 +25,11 @@ pub fn Base.stands(b: Base) -> Vec<math.Vec3> { [vec(b.spots, k * 3) for k in 0.
 /// Where on someone it is worn, how far it is moved there, to its right, up and to its front, and whether it is worn as a rifle or a sword is.
 @derive(std.Json) pub struct Wearing { pub on: str, pub shift: Vec<f64>, pub long: bool = false }
 @derive(std.Json) pub struct Role { pub name: str, pub kind: str, pub figure: str, pub at: Vec<f64>, pub heading: f64, pub spare: bool = false, pub wardrobe: Wardrobe = Wardrobe {} }
-/// What someone can come to wear: garments of their own, and things of these kinds.
-@derive(std.Json) pub struct Wardrobe { pub garments: Vec<str> = [], pub kinds: Vec<str> = [] }
+/// What someone can come to wear: garments of their own, and things of these kinds. `outfits` are all that they come to have on together, each from the skin
+/// outwards.
+@derive(std.Json) pub struct Wardrobe { pub garments: Vec<str> = [], pub kinds: Vec<str> = [], pub outfits: Vec<Vec<OutfitPart>> = [] }
+/// A garment of an outfit, whether its lower edge is in the trousers, and the kind of the thing that it is when it is one.
+@derive(std.Json) pub struct OutfitPart { pub garment: str, pub tucked: bool, pub kind: str = "" }
 /// A garment that someone wears: its color as `#rrggbb` when it has another one than its file says, and whether its lower edge is in the trousers. `thing` is the
 /// number of the thing that it is, and `as_it_is` tells that it goes on as that lies.
 @derive(std.Json) pub struct Wear { pub garment: str, pub dye: Option<str> = .None, pub tucked: Option<bool> = .None, pub thing: Option<u64> = .None, pub as_it_is: bool = false }

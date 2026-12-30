@@ -73,6 +73,11 @@ declare module "ichor" {
   }
   /** Something to wear: a garment that is made for them, or a thing of the place whose model is a garment. */
   export type Wear = GarmentName | Worn | Thing
+  /** Clothes that someone has on together, from the skin outwards. A thing that is a garment is in it by its kind: `["jeans", "tee", { kind: "coat" }]`. */
+  export type Outfit = readonly (GarmentName | { readonly garment: GarmentName; readonly tucked?: boolean } | { readonly kind: KindName })[]
+  /** Every choice of some of these, for clothes that the player picks: 3 outfits with 2 garments, 7 with 3, and 255 with 8, which are the most. `ichor pack`
+   * works all of them out, which takes some seconds for each. */
+  export interface AnyOf { readonly any: Outfit }
   /** A movement of the game's own, made with `ichor add clip`. */
   export type ClipName = keyof Clips & string
   /** The name of a file in places/. */
@@ -201,6 +206,8 @@ declare module "ichor" {
     figure?: FigureName | "none"
     /** The clothes that they begin with, as for a character. `player.wear` changes them. */
     wear?: readonly Wear[]
+    /** The other outfits that they come to have on, as for a character. */
+    wardrobe?: readonly (Outfit | AnyOf)[]
     /** Meters a second: 1.6, 4 and 0.9 by default. */
     walk?: number
     run?: number
@@ -712,6 +719,13 @@ declare module "ichor" {
     /** Their clothes when they come into the world, as real cloth: wear: ["jeans", { garment: "tee", dye: "#aa3333" }]. What lies over what is up to the
      * garments, not to the order here. Only for a figure without clothes of its own. `self.wear` changes them. ichor help clothes */
     wear?: readonly Wear[]
+    /**
+     * The other outfits that they come to have on. The engine has these ready, and `wear` in a rule takes one of them, in any colors, or nothing at all.
+     *
+     *   wardrobe: [["jeans", "tee", "jacket"], ["jeans", "tee", { kind: "coat" }]]
+     *   wardrobe: [{ any: ["jeans", "tee", "jacket"] }]
+     */
+    wardrobe?: readonly (Outfit | AnyOf)[]
     label?: string | ((e: Event) => string)
     state?: S
     /** How many of them can be there at a time that rules spawned: 8 by default. */
@@ -794,7 +808,7 @@ declare module "ichor" {
     /** Their clothes, from the skin outwards. Hats, bags and the like are things that are `worn`, and among their `items`. */
     readonly wears: readonly Worn[]
     /** Changes all their clothes at once: `self.wear(["jeans", "tee", "jacket"])`. To take one off: `self.wear(self.wears.filter(w => w.garment !== "jacket"))`.
-     * The names of the garments have to be in quotes in some call of wear, since they are made ready when the place is loaded. */
+     * What they have on then has to be that of `wear` in their kind or an outfit of its `wardrobe`, but for the colors. */
     wear(clothes: readonly Wear[]): void
     /** Whether they have a thing, by its name or its kind. */
     has(what: ThingName | KindName): boolean

@@ -2,7 +2,7 @@
 namespace ichor.game
 
 priv const CLOSET: str = "{\"models\":{\"crate\":[0.6,0.5,0.5]},\"figures\":[\"Ann\",\"Bea\"],\"bodies\":[\"Bea\"],\"garments\":{\"jeans\":{\"title\":\"Jeans\",\"order\":10,\"fabric\":\"denim\"},\"tee\":{\"title\":\"T-shirt\",\"order\":20,\"fabric\":\"jersey\"},\"jacket\":{\"title\":\"Jacket\",\"order\":40,\"fabric\":\"wool\",\"size\":[0.6,0.8],\"pieces\":[\"back\",\"collar\"]},\"torn\":{\"why\":\"it has no order\"}}}"
-priv const BEA: str = "import { character } from \"ichor\"\nexport default character({\n  figure: \"Bea\",\n  wear: [{ garment: \"tee\", dye: \"#aa3333\" }, \"jeans\"],\n  sight: false,\n  events: { go_out({ self }) { self.wear([...self.wears, \"jacket\"]) } },\n})\n"
+priv const BEA: str = "import { character } from \"ichor\"\nexport default character({\n  figure: \"Bea\",\n  wear: [{ garment: \"tee\", dye: \"#aa3333\" }, \"jeans\"],\n  wardrobe: [[\"jeans\", \"tee\", \"jacket\"]],\n  sight: false,\n  events: { go_out({ self }) { self.wear([...self.wears, \"jacket\"]) } },\n})\n"
 priv const WARDROBE_HALL: str = "import { place, put } from \"ichor\"\nexport default place({ things: { bea: put(\"bea\", { at: [0, 0, -2] }) }, start: { at: [0, 0, 1] } })\n"
 priv fn clothes_test(what: str) -> str { "import { test } from \"ichor\"\nexport default test({\n  place: \"hall\",\n  play({ bot, world, player, expect }) {\n    const bea = world.thing(\"bea\")\n    const has = (names: string): boolean => bea.wears.map(w => w.garment).join(\" \") === names\n    void [bot, player, expect, has]\n    $what\n  },\n})\n" }
 
@@ -11,7 +11,7 @@ priv const COAT: str = "import { kind } from \"ichor\"\nexport default kind({\n 
 /// Like `dressed`, with a coat in the hall that is a thing.
 priv fn with_coat(coat: str, what: str) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
     let hall = WARDROBE_HALL.replace("[0, 0, -2] }) }", "[0, 0, -2] }), coat: put(\"coat\", { at: [1, 0, -2] }) }")
-    let folders = write_game([("game.ts", WARDROBE_GAME), ("kinds/bea.ts", BEA), ("kinds/coat.ts", coat.clone()), ("places/hall.ts", hall), ("tests/clothes.ts", clothes_test("const coat = world.thing(\"coat\")\n    $what"))])?
+    let folders = write_game([("game.ts", WARDROBE_GAME), ("kinds/bea.ts", BEA.replace("wardrobe: [", "wardrobe: [[\"jeans\", \"tee\", { kind: \"coat\" }], [\"tee\", { kind: \"coat\" }], [{ kind: \"coat\" }], ")), ("kinds/coat.ts", coat.clone()), ("places/hall.ts", hall), ("tests/clothes.ts", clothes_test("const coat = world.thing(\"coat\")\n    $what"))])?
     let answer = attempt(folders, CLOSET, Aim {})?
     std.sys.Fs.remove_tree(folders.game)?
     answer
@@ -55,12 +55,38 @@ test "only a body without clothes of its own can wear something" {
     }
 }
 
-test "a garment that no file has in quotes was not made ready" {
+test "an outfit that the wardrobe is without is refused with what to add to it" {
     provide { std.sys.Host, ichor.script.Js } {
-        let hidden = dressed(BEA.replace("\"jacket\"", "\"tee\""), "player.wear([`${"$"}{\"jack\"}et` as \"jeans\"])", WARDROBE_GAME.replace("first: \"hall\"", "first: \"hall\", player: { figure: \"Bea\", wear: [\"jeans\"] }"))?
-        assert hidden.contains("jacket was not made for player")
-        let told = dressed(BEA, "player.wear([\"jacket\"]); expect(player.wears[0]!.garment === \"jacket\", \"a jacket\")", WARDROBE_GAME.replace("first: \"hall\"", "first: \"hall\", player: { figure: \"Bea\", wear: [\"jeans\"] }"))?
-        assert told.contains("\"ok\":true,\"passed\":1")
+        let alone = dressed(BEA, "bea.wear([\"jeans\"])", WARDROBE_GAME)?
+        assert alone.contains("jeans alone is no outfit in the wardrobe of bea. Add [\\\"jeans\\\"] to it in kinds/bea.ts")
+        let tucked = dressed(BEA, "bea.wear([\"jacket\", \"jeans\", { garment: \"tee\", tucked: true }])", WARDROBE_GAME)?
+        assert tucked.contains("jeans, tee and jacket are no outfit in the wardrobe of bea. Add [\\\"jeans\\\", { garment: \\\"tee\\\", tucked: true }, \\\"jacket\\\"] to it")
+        let colors = dressed(BEA, "bea.wear([\"jeans\", { garment: \"tee\", dye: \"#3333aa\", tucked: false }]); expect(has(\"jeans tee\"), \"another color\")", WARDROBE_GAME)?
+        assert colors.contains("\"ok\":true,\"passed\":1")
+        let player = WARDROBE_GAME.replace("first: \"hall\"", "first: \"hall\", player: { figure: \"Bea\", wear: [\"jeans\"], wardrobe: [[\"jacket\"]] }")
+        assert dressed(BEA, "player.wear([\"jacket\"]); expect(player.wears[0]!.garment === \"jacket\", \"a jacket\")", player)?.contains("\"ok\":true,\"passed\":1")
+        assert dressed(BEA, "player.wear([\"tee\"])", player)?.contains("Add [\\\"tee\\\"] to it in game.ts")
+        let left = with_coat(COAT, "bea.wear([\"tee\", coat]); coat.put({ at: [2, 0, 0] })")?
+        assert left.contains("tee alone is no outfit in the wardrobe of bea")
+    }
+}
+
+test "any of some garments are all choices of them" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let free = BEA.replace("[\"jeans\", \"tee\", \"jacket\"]", "{ any: [\"jacket\", \"jeans\", \"tee\"] }")
+        let all = dressed(free, "for (const some of [[\"jeans\"], [\"tee\"], [\"jacket\"], [\"jeans\", \"tee\"], [\"jeans\", \"jacket\"], [\"tee\", \"jacket\"], [\"jeans\", \"tee\", \"jacket\"]] as const) { bea.wear(some); expect(has(some.join(\" \")), some.join(\" \")) }", WARDROBE_GAME)?
+        assert all.contains("\"ok\":true,\"passed\":1")
+        let many = dressed(BEA.replace("[\"jeans\", \"tee\", \"jacket\"]", "{ any: [${std.text.join(std.Vec.filled(9, "\"tee\""), ", ")}] }"), "bot.wait(0.1)", WARDROBE_GAME)?
+        assert many.contains("any of 9 garments are 511 outfits")
+    }
+}
+
+test "a wardrobe with something that nobody can wear is refused" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let typo = dressed(BEA.replace("\"tee\", \"jacket\"]", "\"tee\", \"jackit\"]"), "bot.wait(0.1)", WARDROBE_GAME)?
+        assert typo.contains("\"at\":\"kinds/bea.ts:5\"") && typo.contains("\"valid\":[\"jacket\"")
+        let kind = dressed(BEA.replace("\"tee\", \"jacket\"]", "\"tee\", { kind: \"bea\" }]"), "bot.wait(0.1)", WARDROBE_GAME)?
+        assert kind.contains("there is no kind of garment")
     }
 }
 
