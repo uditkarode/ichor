@@ -176,6 +176,15 @@ def read(name):
     return parse(path.read_text(), f"tools/{path.name}")
 
 
+def light(m, glow):
+    """Lets a material give off light, in kilocandelas for each square meter. A factor goes up to 1, and what is more is its strength."""
+    most = max(1.0, *glow)
+    m["emissiveFactor"] = [x / most for x in glow]
+    m.get("extensions", {}).pop("KHR_materials_emissive_strength", None)
+    if most > 1:
+        m.setdefault("extensions", {})["KHR_materials_emissive_strength"] = {"emissiveStrength": most}
+
+
 def put(m, facts):
     """Writes what holds for a material into it."""
     m["extras"] = m.get("extras", {}) | {k: facts[k] for k in (*NEEDED, "relief") if k in facts}
@@ -184,12 +193,7 @@ def put(m, facts):
     if "varnish" in facts:
         m.setdefault("extensions", {})["KHR_materials_clearcoat"] = {"clearcoatFactor": 1.0, "clearcoatRoughnessFactor": facts["varnish"][0]}
     if "glow" in facts:
-        # A factor goes up to 1, and what is more is its strength.
-        most = max(1.0, *facts["glow"])
-        m["emissiveFactor"] = [x / most for x in facts["glow"]]
-        m.get("extensions", {}).pop("KHR_materials_emissive_strength", None)
-        if most > 1:
-            m.setdefault("extensions", {})["KHR_materials_emissive_strength"] = {"emissiveStrength": most}
+        light(m, facts["glow"])
     gloss = m.get("extensions", {}).get("KHR_materials_pbrSpecularGlossiness")
     if "rough" in facts:
         if gloss is not None:

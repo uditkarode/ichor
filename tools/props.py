@@ -175,6 +175,8 @@ def read_model(path, of, metal={}, down=()):
     known(metal, shiny, "material with a color for its shine called", of)
     if silent := [n for n in shiny if n not in metal]:
         raise SystemExit(f"{of}: the file has only the color of the shine of {', '.join(silent)}. Say in `metal` of this model whether each is metal: 1, 0 or \"picture\"")
+    if wrong := [n for n, said in metal.items() if said not in (0, 1, "picture")]:
+        raise SystemExit(f"{of}: `metal` says {metal[wrong[0]]!r} for {wrong[0]}. It can be 1, 0 or \"picture\"")
 
     looks = []
     for name, m in zip(names, g["materials"]):
@@ -378,7 +380,7 @@ def write(name, parts, most, triangles, most_off, centered=True):
         if k.two:
             made["doubleSided"] = True
         if k.glow:
-            made["emissiveFactor"] = list(k.glow)
+            facts.light(made, k.glow)
         if k.lit is not None:
             made["emissiveTexture"] = texture(k.lit, f"lit{i}", "bc7", True)
         if k.shines:

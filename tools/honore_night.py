@@ -6,6 +6,7 @@ Light is given in candelas for each square meter, as a light meter reads it. Wha
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
+import chairs
 import honore_rooms
 import honore_textures
 from honore_people import someone
@@ -13,15 +14,11 @@ from honore_rooms import heat
 from honore_textures import CURB, STREET, font, noise, picture
 from shapes import Bag, Frame, tilt
 
-# The engine takes this much green and blue out of all lamps, for the orange of old street lamps.
-WARMTH = 0.85
-TINT = 1 - WARMTH * np.array([0.0, 0.3, 0.62])
-
 
 def glow(color, strength):
-    """What a material needs to shine with so many candelas. `color` is a heat in kelvin, or red, green and blue."""
+    """What a material needs to shine with so many candelas for each square meter. `color` is a heat in kelvin, or red, green and blue."""
     c = heat(color) if np.isscalar(color) else np.asarray(color, np.float64)
-    return tuple(float(v) for v in c * strength / 1000 / TINT)
+    return tuple(float(v) for v in c * strength / 1000)
 
 
 MATERIALS = {
@@ -44,12 +41,12 @@ MATERIALS = {
     "bottle_clear": {"color": (0.17, 0.185, 0.175), "rough": 0.05},
     "bottle_red": {"color": (0.09, 0.006, 0.006), "rough": 0.06},
     "bottle_label": {"color": (0.42, 0.37, 0.28), "rough": 0.7},
-    "opal": {"color": (0.82, 0.79, 0.73), "rough": 0.3, "glow": glow(2500, 130)},
+    "opal": {"color": (0.82, 0.79, 0.73), "rough": 0.3, "glow": glow(2500, 390)},
     # The lamps beside the windows, whiter than those deep in the room, light the terrace from the side.
     "opal_window": {"color": (0.82, 0.79, 0.73), "rough": 0.3, "glow": glow(3100, 800), "shines": "night"},
     "shade_bulb": {"color": (0.8, 0.8, 0.8), "rough": 0.6, "glow": glow(2500, 6000), "shines": "night"},
     **{f"led_{k}": {"color": (0.8, 0.8, 0.8), "rough": 0.6, "glow": glow(2700, strength), "shines": "night"} for k, strength in enumerate((110, 45, 150, 30, 85, 300))},
-    "kitchen": {"color": (0.7, 0.7, 0.68), "rough": 0.6, "glow": glow(3400, 14)},
+    "kitchen": {"color": (0.7, 0.7, 0.68), "rough": 0.6, "glow": glow(3400, 42)},
     # What burns on the terrace and above it.
     "downlight": {"color": (0.35, 0.35, 0.35), "rough": 0.6, "glow": glow(2700, 1000), "shines": "night"},
     "menu_case": {"color": (0.7, 0.68, 0.6), "rough": 0.3, "maps": {"color": "menu_case", "glow": "menu_case_lit"}, "glow": glow(3000, 50), "shines": "night"},
@@ -75,7 +72,7 @@ AT_NIGHT = {
     "poster_care": {"glow": glow((1, 1, 1), 16), "shines": "night"},
     "poster_shop": {"glow": glow((1, 0.95, 0.88), 12), "shines": "night"},
     "sign": {"glow": glow((1, 1, 1), 15), "shines": "night"},
-    "bright": {"glow": (3.4, 3.5, 3.6), "maps": {"glow": "bright"}, "shines": "dims"},
+    "bright": {"glow": (3.4, 2.61, 1.7), "maps": {"glow": "bright"}, "shines": "dims"},
     "cross": {"shines": "runs"},
     "word_white": {"shines": "dims"},
     "bus_lamps": {"shines": "dims"},
@@ -235,6 +232,9 @@ def bar(b, e):
 # Tables in the room: along the front and how deep, and which way their two chairs face.
 ROOM_TABLES = [(4.95, -1.15, 0), (7.05, -1.25, 0), (5.7, -3.05, 0), (1.9, -1.2, 0), (-0.6, -1.2, 0), (-3.4, -1.25, 0), (3.1, -3.3, 0), (-1.9, -3.4, 0)]
 BENCH_TABLES = [-4.4, -2.5, -0.6, 1.3, 3.2, 5.1]
+SIDES = (-1, 1)
+# Who sits at these tables: along, out and the side of the chair.
+AT_TABLE = {(4.95, -1.15, -1): "in_a", (4.95, -1.15, 1): "in_b", (5.7, -3.05, -1): "in_c", (5.7, -3.05, 1): "in_d"}
 
 
 def room(b, f):
@@ -318,6 +318,10 @@ def bentwood_chair():
     return b
 
 
+def bentwood_seat(table):
+    return chairs.told(-0.03, 0.47, table)
+
+
 def candle(cup="candle_glass"):
     """A low cup of milky glass, or of something else, with a candle in it whose flame looks over the rim."""
     b = Bag()
@@ -339,9 +343,11 @@ def furnish(s, f, table):
         x, y, z = f.at(a, 0, o)
         here = s.add("table", table, "table", (x, 0, z), 20)
         s.add("candle", candle, "item", (x + 0.05, 0.7315, z - 0.08), on=here)
-        for side in (-1, 1) if turn == 0 else (1,):
+        for side in SIDES if turn == 0 else (1,):
             p = f.at(a + 0.56 * side, 0, o) if turn == 0 else f.at(a, 0, o + 0.56)
-            s.add("bentwood_chair", bentwood_chair, "chair", tuple(p), -2.66 + (180 if side > 0 else 0) if turn == 0 else 87.3)
+            chair = s.add("bentwood_chair", bentwood_chair, "chair", tuple(p), -2.66 + (180 if side > 0 else 0) if turn == 0 else 87.3, says=bentwood_seat(here))
+            if guest := AT_TABLE.get((a, o, side)):
+                s.chairs[guest] = chair
 
 
 # --- On the front of the café

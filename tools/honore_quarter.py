@@ -310,7 +310,7 @@ def awning(b, f, a, high, cloth, far=False):
     sag = -0.035 * np.sin(np.pi * v) * (1 + 0.3 * np.cos(x * 5.1))
     b.sheet(cloth, f.at(x, low + (high - low) * v + sag, out + (0.17 - out) * v))
     v = np.linspace(0, 1, 5)[:, None]
-    b.sheet(cloth, f.at(x, low - 0.20 * (1 - v), out + 0.012 + (1 - v) * 0.012 * np.sin(x * 11)))
+    b.sheet(cloth, f.at(x, low - 0.20 * (1 - v), out + 0.012 + (1 - v) * 0.012 * np.sin(x * 11)), hem=(f.at(x, low, out + 0.012), np.cross(f.out, f.up)))
     b.tube("steel", [f.at(a0, low, out), f.at(a1, low, out)], 0.018, 6)
     for x0, s in ((a0 + 0.25, 1), (a1 - 0.25, -1)):
         b.tube("steel", [f.at(x0, high - 0.10, 0.16), f.at(x0 + s * 0.42, high - 0.36, 0.72), f.at(x0, low - 0.01, out - 0.02)], 0.014, 6)
