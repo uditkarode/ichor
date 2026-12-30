@@ -2071,6 +2071,9 @@ test "a small change to fixed lamps updates steady lighting without a full relig
     }
 }
 
+/// Gives a material of a loaded world a fabric. Loading one with it reads the pictures of its threads, which are not in git.
+priv fn weave(mut w: World, material: u32, fabric: u32) { w.material_list[material.to_u64()].fabric = fabric }
+
 test "thin cloth is watched in the first frame, and then in those in which it moved" {
     provide { ichor.gpu.NoCard, std.sys.Host } {
         let dev = ichor.gpu.Gpu.open(Set.new(), "")?
@@ -2078,7 +2081,7 @@ test "thin cloth is watched in the first frame, and then in those in which it mo
         for (thin, moves) in [(false, true), (true, false), (true, true)] {
             let scene = ichor.scene.Scene.new()
             let glow = scene.add_material("lamp", ichor.scene.Material { emissive: math.Vec3.ONE })
-            let silk = scene.add_material("silk", ichor.scene.Material { flags: if thin { ichor.scene.MATERIAL_CLOTH } else { 0 }, fabric: ichor.scene.fabric_number("silk") })
+            let silk = scene.add_material("silk", ichor.scene.Material { flags: if thin { ichor.scene.MATERIAL_CLOTH } else { 0 } })
             for (material, moving) in [(glow, false), (silk, moves)] {
                 let mesh = scene.add_box(math.Vec3.splat(0.25), material)
                 let object = scene.add_object("a part", moving)
@@ -2086,6 +2089,7 @@ test "thin cloth is watched in the first frame, and then in those in which it mo
             }
             let view_ = scene.view
             let world = World.load(dev, move scene, 64, "shaders")?
+            weave(mut world, silk, ichor.scene.fabric_number("silk"))
             let r = Renderer.new(dev, move world, view_, Settings { width: 160, height: 96, steady: true, own_denoiser: true }, "shaders")?
             r.world.lamp_count = 1
             r.world.lamps_near = 1
@@ -3608,12 +3612,13 @@ test "only paths in scenes with cloth that light goes straight through keep what
         for steady in [false, true] {
             for (flags, fabric) in [(0u32, linen), (ichor.scene.MATERIAL_CLOTH, 0), (ichor.scene.MATERIAL_CLOTH, linen)] {
                 let scene = ichor.scene.Scene.new()
-                let cloth = scene.add_material("cloth", ichor.scene.Material { flags, fabric, passes: 0.3 })
+                let cloth = scene.add_material("cloth", ichor.scene.Material { flags, passes: 0.3 })
                 let mesh = scene.add_box(math.Vec3.ONE, cloth)
                 let object = scene.add_object("cloth", false)
                 scene.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
                 let view_ = scene.view
                 let world = World.load(dev, move scene, 64, "shaders")?
+                weave(mut world, cloth, fabric)
                 let r = Renderer.new(dev, move world, view_, Settings { width: 160, height: 96, steady, own_denoiser: true }, "shaders")?
                 let all = r.store.surfaces[0].size / surface_bytes(steady) * PATH_LEFT_BYTES
                 let open = flags != 0 && fabric != 0 && !steady
