@@ -30,7 +30,7 @@ test "clothes are on when a place opens, and come and go while the game goes on"
         let (shirt, skirt) = (c.wearers[0].racks[0].sheet, c.wearers[0].racks[1].sheet)
         let bones: Vec<u32> = []
         c.wearers[0].dummy.skeleton.matrices(c.wearers[0].dummy.skeleton.places(c.wearers[0].dummy.skeleton.rest), mut bones)
-        r.world.place_figure(0, math.Transform.IDENTITY, bones, true, .No)
+        r.world.place_figure(0, math.Transform.IDENTITY, bones, true, false, .No)
         assert r.world.wears(0) == []
 
         c.wear(2, [ichor.game.Wear { garment: "tube_skirt", dye: .Some("#ff0000") }])
@@ -97,7 +97,7 @@ test "a garment that lies in the place is put on, goes on as it lies when it com
         assert shirt == cloths[0].sheet && skirt != shirt
         let bones: Vec<u32> = []
         c.wearers[0].dummy.skeleton.matrices(c.wearers[0].dummy.skeleton.places(c.wearers[0].dummy.skeleton.rest), mut bones)
-        r.world.place_figure(0, math.Transform.IDENTITY, bones, true, .No)
+        r.world.place_figure(0, math.Transform.IDENTITY, bones, true, false, .No)
 
         let told: Vec<str> = []
         let colors = [cloths[0].color]

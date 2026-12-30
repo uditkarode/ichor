@@ -351,7 +351,7 @@ priv fn open_session(dev: ichor.gpu.Device, scene: str, list: Option<str>, loose
     let props = add_props(mut s)
     people.enter(mut s, false)
     let motion = ichor.motion.Motion.new(s, props, ichor.game.kinds_of(s), [ichor.motion.Chair { object: c.object, hips: c.at.add(math.Vec3.new(0.0, c.height, 0.0)), heading: c.heading } for c in s.seats])?
-    motion.host(people.all.len(), ichor.sound.Stuff.Cloth.index())?
+    motion.host(people.heights([]), ichor.sound.Stuff.Cloth.index())?
     people.sit_down(mut motion)?
     let view_ = s.view
     let settings_ = [(x.0.clone(), x.1) for x in s.settings]

@@ -30,11 +30,13 @@ pub struct Skeleton {
     pub joints: Vec<u32> = []
     /// How clips fit bones of other lengths than theirs, for figures that were made by `ichor add character`.
     pub fit: Option<Fit> = .None
+    /// What the figure of a person says about its body.
+    pub person: Option<Person> = .None
 }
 
 /// A clip has the places of its own bones. On these, the place of bone i becomes `place * size + shifts[i]`. `face` is how
-/// much farther than usual the bones of the face move, and `woman` whose clips fit.
-pub struct Fit { pub size: f32, pub shifts: Vec<math.Vec3>, pub face: f32 = 1.0, pub woman: bool = false }
+/// much farther than usual the bones of the face move.
+pub struct Fit { pub size: f32, pub shifts: Vec<math.Vec3>, pub face: f32 = 1.0 }
 
 /// How large someone is beside those whom the clips are made for.
 pub fn Skeleton.size(s: Skeleton) -> f32 { if s.fit is .Some(f) { f.size } else { 1.0 } }
@@ -300,8 +302,8 @@ pub fn Scene.add_figure(mut s: Scene, rig: u32, name: str, dye: Option<Dye>) -> 
             }
         }
         let material = from_.material
-        let hair = s.materials[material.to_u64()].strand_texture != NO_TEXTURE || s.materials[material.to_u64()].flags & MATERIAL_STRANDS != 0
-        if dye is .Some(d) && (hair || s.materials[material.to_u64()].flags & MATERIAL_PERSON != 0) {
+        let hair = s.materials[material.to_u64()].head || s.materials[material.to_u64()].flags & MATERIAL_HAIR != 0
+        if dye is .Some(d) && (hair || s.materials[material.to_u64()].flags & (MATERIAL_PERSON | MATERIAL_WORN) != 0) {
             if dyed.lookup(material) is .None {
                 let own = s.materials[material.to_u64()]
                 own.dye = if hair { Dye { color: d.hair } } else { d }

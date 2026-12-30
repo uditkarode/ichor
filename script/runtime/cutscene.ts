@@ -159,7 +159,7 @@ function judge(w: World, d: CameraDef, f: Framed): void {
 }
 /** Who stands where the camera is. */
 const bumped = (w: World, eye: V3): string | undefined =>
-  [w.s.player, ...w.s.people].find(p => flat(p.at, eye) < 0.35 && eye[1] - p.at[1] < 1.9 && eye[1] > p.at[1] && (p !== w.s.player || w.shows))?.name
+  [w.s.player, ...w.s.people].find(p => flat(p.at, eye) < 0.35 && eye[1] - p.at[1] < 1.9 && eye[1] > p.at[1] && (p !== w.s.player || w.figure !== null))?.name
 
 /** What shows of the lines: those that nobody in the place says. */
 export function narrated(w: World): string | null {
@@ -179,7 +179,7 @@ export function running(w: World): { shot: number; since: number; seconds: numbe
 /** The way that a camera of a dialogue looks: over the shoulder of who listens, or at who speaks when the player has no figure. */
 export function facing(w: World, speaker: string, listener: string): Pose {
   const from = w.person(listener)!, to = w.person(speaker)!
-  if (w.shows) return framed(w, { look: speaker, over: listener, shoulder: listener === "player" ? "right" : "left" }).pose
+  if (w.figure !== null) return framed(w, { look: speaker, over: listener, shoulder: listener === "player" ? "right" : "left" }).pose
   // The player's own eyes are the camera.
   const other = speaker === "player" ? from : to
   const eye = add(w.eyes(w.s.player), scale(ahead(headingTo(w.s.player.at, other.at)), Math.max(flat(w.s.player.at, other.at) - 1.5, 0)))

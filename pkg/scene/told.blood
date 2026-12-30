@@ -141,6 +141,12 @@ priv fn wrong_node(g: GFile, i: u64, e: GNodeExtras) -> Option<str> {
         let chairs: Vec<str> = [x.name.clone() for x in g.nodes if tells_seat(x)]
         if wrong_name("someone sits on the chair \"${e.chair}\"", e.chair, "seat", chairs) is .Some(why) { return .Some(why) }
     }
+    if e.on != "" {
+        let count: u64 = 0
+        for n in g.nodes { if n.name == e.on { count += 1 } }
+        if count == 0 { return .Some("it is on \"${e.on}\", and no node has that name") }
+        if count > 1 { return .Some("it is on \"${e.on}\", and $count nodes have that name. Give each a name of its own") }
+    }
     .None
 }
 

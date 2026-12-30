@@ -12,6 +12,7 @@ import type { ThingFacts } from "./facts.js"
 import type { Recording } from "./recordings.js"
 import type { AnimalBody } from "./animals.js"
 import type { ClipFacts } from "./stances.js"
+import type { PersonBody } from "./figures.js"
 import type { GarmentFacts } from "./clothes.js"
 import type { Drives } from "./vehicles.js"
 import type { Aim } from "./shots.js"
@@ -150,6 +151,8 @@ export interface Files {
   recordings: Map<string, Recording>
   /** The movements in assets/clips. */
   clips: Map<string, ClipFacts>
+  /** Those of the figures that are people. */
+  people?: Record<string, PersonBody>
   /** The figures that are animals. */
   animals?: Record<string, AnimalBody>
   /** What there is to wear, and the figures that garments fit. */

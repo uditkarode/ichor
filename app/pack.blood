@@ -111,20 +111,19 @@ priv fn Cargo.add_place(mut c: Cargo, made: Made) needs { std.sys.Fs } fails { R
         let from_ = [std.path.join(c.folders.engine, f) for f in FIGURES]
         if !FIGURES.any(|f| f == own) { from_.push(std.path.join(c.folders.engine, own)) }
         from_.push(std.path.join(c.folders.game, OWN_FIGURES))
-        let looks = ichor.scene.Scene.new()
-        let women: Vec<bool> = []
+        let whose: Vec<ichor.scene.Whose> = []
         for name in figures {
             check_figure(name)?
             let .Some(path) = figure_file(from_, name)? else { continue }
             c.add_model(path, "figures")?
             c.inside.figures.insert(name.clone())
-            looks.add_gltf(path)?
-            women.push(ichor.people.is_woman(name, looks.rigs[looks.rigs.len() - 1].skeleton))
+            let w = ichor.scene.figure_words(path)?
+            if w.person != "" { whose.push(w.moves) }
         }
         // The clips of scenes are for the people whom these place. A game has its own characters there.
         for clips in [std.path.join(c.folders.engine, "${FIGURES[0]}/clips"), std.path.join(c.folders.game, OWN_CLIPS)] {
             if !std.sys.Fs.exists(clips)? { continue }
-            for e in std.sys.Fs.list(clips)? { if e.name.ends_with(".gltf") && women.any(|w| ichor.people.is_for(e.name, w)) { c.add_model(std.path.join(clips, e.name), "movements")? } }
+            for e in std.sys.Fs.list(clips)? { if e.name.ends_with(".gltf") && ichor.scene.has_moves_for(std.path.join(clips, e.name), whose)? { c.add_model(std.path.join(clips, e.name), "movements")? } }
         }
     }
     for name in garments_in(filling, made.stage.cloths) { c.add_garment(name)? }

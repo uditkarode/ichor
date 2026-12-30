@@ -18,13 +18,6 @@ fn fabric_rough(fabric: u32) -> f32 { match FABRICS[fabric.to_u64()] { "satin" =
 
 /// Where tools/fabrics.py puts the pictures of threads, two for each fabric.
 priv const THREADS: str = "assets/fabrics"
-/// The fabrics that the masks of people number from 1 on where no material says it, as `worn_fabric` in the shaders has them.
-priv const WORN: [str; 3] = ["jersey", "twill", "cotton"]
-/// Rougher than this is what people wear, as `CLOTH_ROUGHNESS` in the shaders.
-priv const WORN_ROUGHNESS: f32 = 0.9
-
-/// Whether it is a person's, whose mask says what is worn.
-priv fn Material.is_masked(m: Material) -> bool { m.flags & MATERIAL_PERSON != 0 && m.specular_texture != NO_TEXTURE && (m.strand_texture == NO_TEXTURE || m.roughness > WORN_ROUGHNESS) }
 
 /// What all of it is made of by now, or 0.
 pub fn Material.fabric_now(m: Material) -> u32 { m.tuned.fabric ?? m.fabric }
@@ -44,7 +37,7 @@ fn Threads.read(word: str, bolt: [f64]) -> Option<Threads> {
 }
 
 /// Whether some of it can be made of a fabric.
-pub fn Material.is_cloth(m: Material) -> bool { m.fabric_now() != 0 || m.fabric_picture() != NO_TEXTURE || (m.tuned.fabric is .None && m.is_masked()) }
+pub fn Material.is_cloth(m: Material) -> bool { m.fabric_now() != 0 || m.fabric_picture() != NO_TEXTURE }
 
 /// The fabrics that things here can be made of.
 priv fn Scene.fabrics_used(s: Scene) -> Vec<str> {
@@ -53,7 +46,6 @@ priv fn Scene.fabrics_used(s: Scene) -> Vec<str> {
     for m in s.materials {
         used[m.fabric_now().to_u64()] = true
         if m.fabric_picture() != NO_TEXTURE { for i in 0..used.len() { used[i] = true } }
-        if m.tuned.fabric is .None && m.is_masked() { for name in WORN { used[fabric_number(name).to_u64()] = true } }
     }
     [FABRICS[i].clone() for i in 1..FABRICS.len() if used[i]]
 }
@@ -118,7 +110,6 @@ test "threads run as something says" { provide { std.sys.MemFs } {
 test "threads are only looked for on cloth" {
     assert Material { fabric: 3 }.is_cloth()
     assert Material { tuned: Tuned { fabric: .Some(3) } }.is_cloth() && !Material { fabric: 3, tuned: Tuned { fabric: .Some(0) } }.is_cloth()
-    assert Material { flags: MATERIAL_PERSON, specular_texture: 0 }.is_cloth()
-    assert !Material { flags: MATERIAL_PERSON, specular_texture: 0, strand_texture: 1, roughness: 0.5 }.is_cloth()
-    assert !Material { specular_texture: 0 }.is_cloth()
+    assert Material { fabric_texture: 2 }.is_cloth()
+    assert !Material { flags: MATERIAL_PERSON | MATERIAL_WORN, specular_texture: 0 }.is_cloth()
 }

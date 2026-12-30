@@ -39,7 +39,8 @@ struct Material {
     float depth;
     uint base_texture, specular_texture, normal_texture, emissive_texture;
     uint flags;
-    // Which way hair runs: the cosine and sine of twice the angle, and shorter where that is less clear.
+    // Which way hair runs: the cosine and sine of twice the angle, with a length of 1 for hair that lies, half that for cropped hair that
+    // stands up, and 0 for none.
     uint strand_texture;
     // The map of the single stones of a wall or of paving: see `pkg/render/stones.blood`.
     uint stones;
@@ -61,7 +62,17 @@ struct Material {
     // zero where it is that of the cloth.
     float passes;
     uint passes_color;
+    // How many meters above it shadows on a person begin whose surface has pits and steps that people do not have, as that of a scan.
+    float pits;
+    // Where its three `PLACED_*` pictures begin in `placings`, counted from 1, or 0 where all lie on the texture coordinates as they are.
+    uint placed;
 };
+
+// Where a picture lies: see `Placing` in `pkg/scene/scene.blood`.
+struct Placing { packed_float2 across, down, shift; };
+#define PLACED_SPECULAR 0u
+#define PLACED_NORMAL 1u
+#define PLACED_EMISSIVE 2u
 
 struct Light {
     packed_float3 p;
@@ -162,10 +173,14 @@ struct LampChanges {
     uint cloth_moves;
 };
 
-// Some triangles of thin cloth that lie together, and the box around them. `moved` is how many meters their corners went at most since the last frame. In
-// `cloth_moving` the box also holds where they were then.
-struct ClothPart { uint instance, first, count; };
-struct ClothBox { packed_float3 low; float moved; packed_float3 high; uint pad; };
+// Some triangles of thin cloth that lie together. `placed` is where `placements` has them, or NO_HIT for what stands still.
+struct ClothPart { uint placed; };
+// Parts are made of pieces, which are small enough for one thread each.
+struct ClothPiece { uint instance, first, count, part; };
+// The box around the corners that the pieces of a part have met so far, and how far those went at most, all as `ordered` writes numbers.
+struct ClothSum { uint low_x, low_y, low_z, high_x, high_y, high_z, moved, pad; };
+// The box around a part, and how many meters its corners went at most since the last frame. In `cloth_moving` the box also holds where they were then.
+struct ClothBox { packed_float3 low; float moved; packed_float3 high; uint shows; };
 
 // See camera_omits in render/world.blood. Pipelines shared between
 // scenes use zero so they can handle all materials.
@@ -199,7 +214,7 @@ struct ClothBox { packed_float3 low; float moved; packed_float3 high; uint pad; 
 #define MATERIAL_CUTOUT 1u
 #define MATERIAL_BLEND 2u
 #define MATERIAL_METAL_ROUGH 4u
-// Thin cloth, which light shines through.
+// Thin cloth, which light shines through. On a surface and in a facet it stands for all that is thin and passes light, apart from leaves.
 #define MATERIAL_CLOTH 8u
 #define MATERIAL_GLASS 16u
 #define MATERIAL_FOLIAGE 32u
@@ -228,6 +243,8 @@ struct ClothBox { packed_float3 low; float moved; packed_float3 high; uint pad; 
 #define MATERIAL_CARVED 134217728u
 #define MATERIAL_ROAD 268435456u
 #define MATERIAL_CURTAIN 536870912u
+// Clothes. With `MATERIAL_PERSON` that is what is not skin.
+#define MATERIAL_WORN 1073741824u
 #define SIGN_STEPS 8.0f
 // How wide the beam of a lamp is that shines one way: a number from 1 to 15 in these bits, or 0 for one that shines all around.
 #define BEAM_SHIFT 20u

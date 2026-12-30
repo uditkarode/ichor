@@ -157,7 +157,7 @@ export const freshCloth = (def: KindDef, garments: Garments): { cloth?: ClothSta
 // --- What a pose says of it
 
 /** Shows a cloth in the fabric, the color and with the fastenings that its pose asks for. */
-export function dress(w: World, t: ThingState, want: { fabric?: string; color?: string; fastened?: Record<string, number | boolean> }, always = false): void {
+export function showCloth(w: World, t: ThingState, want: { fabric?: string; color?: string; fastened?: Record<string, number | boolean> }, always = false): void {
   const c = clothOf(w, t), was = t.cloth
   if (!c || !was) return
   const names = isGarment(c) ? [] : Object.keys(c.fastens ?? {}), own = looksOf(c, w.files.garments)

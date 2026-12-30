@@ -88,7 +88,7 @@ test "wheels climb a curb, and a car that lies on its roof gets back on its whee
     }
     assert m.where_is(0)?.at.z < -43.0
     assert high > 0.09
-    m.put(0, math.Vec3.new(0.0, 1.6, 20.0), math.Quat.from_rotation_z(3.1))?
+    m.put(0, math.Vec3.new(0.0, 1.6, 20.0), math.Quat.from_rotation_z(3.1), true)?
     drive_on(mut m, 2.0, 0.0, 0.0, 0.0)?
     assert upright(m)? < 0.0
     drive_on(mut m, 4.0, 0.5, 0.0, 0.0)?

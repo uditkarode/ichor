@@ -22,7 +22,7 @@ You need:
 
 ```sh
 tools/fetch_bistro.sh       # downloads the street, 2.3 GB
-uv run tools/people.py      # downloads the people, 700 MB
+uv run tools/people.py      # downloads the people, 1.7 GB
 uv run tools/props.py       # downloads the objects, like food and bikes, 240 MB
 uv run tools/materials.py   # downloads the materials that games build rooms with, 290 MB
 uv run tools/fabrics.py     # downloads scans of cloth and makes its threads and stitches out of them, 540 MB
@@ -32,7 +32,7 @@ blood build ichor.main --release -o build/ichor
 build/ichor open
 ```
 
-If you have the people from before their clothes said how their threads run, run `uv run tools/garments.py`. It adds the fabrics and downloads nothing.
+If you have the people from before their files said who they are and what they wear, run `uv run tools/people.py` again.
 
 ### Controls
 
@@ -104,11 +104,13 @@ Start it on Windows with `ichor.exe open`, or play a game with `ichor.exe play g
 This is a café in Paris. It copies the camera, the sun and the street from [a real photo](https://commons.wikimedia.org/wiki/File:Paris_75001_Rue_Saint-Honor%C3%A9_Sidewalk_caf%C3%A9.jpg) by Maria Eklind. Run the commands under "How to run it" first, because it uses the same people and objects.
 
 ```sh
-uv run tools/scan_maps.py   # finds the skin, hair and clothes of the scanned people, 1.8 GB
+uv run tools/scan_maps.py   # downloads the scanned people and takes the light of the scanner's room out of them, 1.8 GB
 uv run tools/scans.py       # makes the scanned people, 400 MB
 uv run tools/honore.py      # makes the café, 600 MB
 build/ichor open scene=assets/honore/honore.gltf size=1620x1080
 ```
+
+Where skin, hair and each garment of these people are, what they are made of and where their bones are is said in `tools/labels/people`. `tools/people_labels.py` tells what the files there have.
 
 To change the time of day while it is open, run one of these:
 
@@ -357,8 +359,9 @@ You can use models that were made for Unity, Unreal, Godot or Blender:
 2. Put it in a place by the name of the file. `put("Old_Chair", { at: [2, 0, 1] })` puts `assets/Old Chair.glb` there. `ichor help models` lists the names and sizes.
 
 - **Size:** Ichor reads it from the file. To change the size, or which way the model faces, make a file for it in `assets`. `ichor help model` shows how.
-- **Textures:** they can be PNG, JPEG, TGA, WebP, BMP, TIFF, PSD, EXR or DDS files. If one that the file names is missing, `ichor try` tells you which.
-- **Materials:** many files do not say which materials are leaves or glass, or what they sound like. Ichor does not guess it. Without it, no light goes through the leaves, and you cannot see through the glass. `ichor add model FILE` lists what a file has and writes a file for it in `assets`, with empty fields for you to fill in. `ichor help FileMaterials` shows what they mean. In a `.glb` file it can also be in the `extras` of a material: `"is": "leaves"` and `"like": "grass"`.
+- **Textures:** they can be PNG, JPEG, TGA, WebP, BMP, TIFF, PSD, EXR or DDS files. If one that the file names is missing, `ichor try` tells you which. Each lies where the file says, with `KHR_texture_transform` or without, and `scale` makes bumps steeper or flatter. All pictures of a material have to be on the same UV map. Pictures for occlusion are not used, since Ichor works out itself how much light gets to each place.
+- **Colors at the corners of a mesh:** they are multiplied with the color of the material, and their alpha with how much of it is there. If they mean something else in your file, say `vertex_colors: false`.
+- **Materials:** many files do not say which materials are leaves or glass, or what they sound like. Ichor does not guess it. Without it, no light goes through the leaves, and you cannot see through the glass. `ichor add model FILE` lists what a file has and writes a file for it in `assets`, with empty fields for you to fill in. `ichor help FileMaterials` shows what they mean. In a `.glb` file it can also be in the `extras` of a material: `"is": "leaves"` and `"like": "grass"`. What else is in `extras` does nothing. Both `ichor try` and `ichor add model` list it under `unread`, so that you find a word that is misspelt.
 - **Things nobody should see:** `hidden` in that file takes out parts by their names, like shapes for physics.
 - **Movement:** parts that move in the file can move in the game, like the sails of a windmill. `clips` in the file for the model says which movements, and `ichor help pose` shows how `play` runs them.
 - **People and animals:** `ichor add character` makes a character out of a file, and `ichor add clip` adds a movement. [BODIES.md](script/new/BODIES.md) tells how to make a body in Blender.

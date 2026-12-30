@@ -509,7 +509,7 @@ function work(w: World, p: PersonState, dt: number): void {
       p.posture = "lies"
       p.seat = null
       p.sneaks = false
-      startAct(w, p, "fall", { to: add(p.at, scale(unit([push[0], 0, push[2]]), FALLS + Math.hypot(push[0], push[2]) * 0.12)) })
+      startAct(w, p, "fall", { to: add(p.at, scale(unit([push[0], 0, push[2]]), FALLS + Math.hypot(push[0], push[2]) * 0.12)) }).push = [...push]
       return
     }
     case "use":

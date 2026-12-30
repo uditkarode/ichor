@@ -23,7 +23,7 @@ export default kind({
       const inside = [Math.max(-11, Math.min(11, goal[0])), goal[1], Math.max(-14, Math.min(11, goal[2]))] as const
       const off = inside.map((v, i) => v - self.at[i]!)
       const step = Math.min(1, (3.2 * world.dt) / Math.max(Math.hypot(...off), 0.001))
-      self.put({ at: [self.at[0] + off[0]! * step, self.at[1] + off[1]! * step, self.at[2] + off[2]! * step], facing: (Math.atan2(player.at[0] - self.at[0], self.at[2] - player.at[2]) * 180) / Math.PI })
+      self.put({ at: [self.at[0] + off[0]! * step, self.at[1] + off[1]! * step, self.at[2] + off[2]! * step], facing: (Math.atan2(player.at[0] - self.at[0], self.at[2] - player.at[2]) * 180) / Math.PI }, { moves: true })
       if (t < self.next || world.stage !== "play") return
       self.next = t + world.random(3, 5)
       const from = [self.at[0], self.at[1] - 0.08, self.at[2]] as const

@@ -1,0 +1,35 @@
+{
+  "person": "man",
+  "bones": {
+    "hips": {"at": [0.0486, 0.9113, 0.0466], "up": [0.0373, 0.9988, -0.0324], "front": [0.2124, -0.0396, -0.9764]},
+    "spine": {"at": [0.053, 1.0303, 0.0427], "up": [0.0373, 0.9988, -0.0324], "front": [0.1978, -0.0392, -0.9795]},
+    "chest": {"at": [0.0587, 1.1821, 0.0378], "up": [0.0373, 0.9988, -0.0324], "front": [0.1832, -0.0387, -0.9823]},
+    "upperChest": {"at": [0.0644, 1.3339, 0.0329], "up": [0.0373, 0.9988, -0.0324], "front": [0.1707, -0.0383, -0.9846]},
+    "neck": {"at": [0.073, 1.506, 0.0146], "up": [0.0089, 0.9989, -0.047], "front": [0.105, -0.0477, -0.9933]},
+    "head": {"at": [0.0713, 1.5726, -0.0194], "up": [-0.0271, 0.9977, -0.0623], "front": [0.0246, -0.0616, -0.9978]},
+    "leftUpperArm": {"at": [-0.1488, 1.4361, -0.0081]},
+    "leftLowerArm": {"at": [-0.23, 1.1588, -0.0596]},
+    "leftHand": {"at": [-0.1777, 0.8975, -0.1618], "fingers": [0.1366, -0.8065, -0.5752], "palm": [0.6006, -0.3943, 0.6955]},
+    "leftUpperLeg": {"at": [-0.0581, 0.9136, 0.0233]},
+    "leftLowerLeg": {"at": [-0.0671, 0.521, -0.0037]},
+    "leftFoot": {"at": [-0.0842, 0.1231, 0.0156], "sole": [-0.0009, -0.1243, -0.001]},
+    "leftToes": {"at": [-0.1042, 0.0288, -0.186]},
+    "rightUpperArm": {"at": [0.2856, 1.444, 0.0669]},
+    "rightLowerArm": {"at": [0.3872, 1.1901, 0.1071]},
+    "rightHand": {"at": [0.4098, 0.9085, 0.0892], "fingers": [-0.214, -0.9751, -0.0591], "palm": [-0.2988, 0.0078, 0.9543]},
+    "rightUpperLeg": {"at": [0.1553, 0.909, 0.0699]},
+    "rightLowerLeg": {"at": [0.157, 0.5322, 0.1183]},
+    "rightFoot": {"at": [0.1677, 0.1153, 0.1978], "sole": [-0.0001, -0.1162, -0.0009]},
+    "rightToes": {"at": [0.2372, 0.0252, 0.0108]},
+    "leftEye": {"at": [0.0415, 1.688, -0.1142]},
+    "rightEye": {"at": [0.0901, 1.6881, -0.1134]}
+  },
+  "materials": {"scan": {"layer": "body", "labels": "HSR0042-Body-011.png", "bones": "HSR0042-Body-011_bones.png"}},
+  "figures": {
+    "Male_Scan_dark": {"about": "young man, black wool cap, green college jacket, black trousers"},
+    "Male_Scan_guest": {"about": "young man, black wool cap, dark green college jacket, black trousers"},
+    "Male_Scan_walks_bomber": {"about": "young man, black wool cap, brown jacket, black trousers"}
+  },
+  "source": "https://huggingface.co/datasets/digitalrealitylab/HSRD-100 HSR0042-Body-011, HSRD-100: 100 High-Quality 3D Human Scans Dataset, Digital Reality Lab, 2025",
+  "license": "CC BY 4.0"
+}

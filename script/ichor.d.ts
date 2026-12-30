@@ -394,7 +394,7 @@ declare module "ichor" {
      * where they look, as that of a flashlight. blade: its front is up, as that of a sword.
      */
     readonly grip: "around" | "flat" | "level" | "handle" | "two_hands" | "ahead" | "blade"
-    /** The point of the model that the hand has, or for two hands the one between them. "handle", "two_hands", "ahead" and "blade" need it. Without it, it is the middle, or for "flat" the edge. */
+    /** The point of the model that the hand has, or for two hands the one between them. "handle", "two_hands", "ahead" and "blade" need it. Without it, it is the middle, or for "flat" the edge. Two hands are at the sides there. They are nearer to the body where the arms are too short, and below it where it is too wide. */
     readonly at?: Vec3
     /** The side of it that is at the thumb. "around", "flat" and "handle" need it. The thumb looks up, and for "handle" ahead. */
     readonly thumb?: Side
@@ -638,8 +638,9 @@ declare module "ichor" {
     sound(name: SoundName, how?: Loudness): void
     /** Lets sparks, dust or the like come out of its middle, once: `self.effect("sparks")`. `ichor help effects` lists them all, and one that goes on is in its pose. */
     effect(name: EffectName, how?: EffectLook): void
-    /** Puts it somewhere else at once: at a spot, in front of a thing, at a point, or by a relation as in a place. */
-    put(where: Where | Spot | ThingName | Vec3): void
+    /** Puts it somewhere else at once: at a spot, in front of a thing, at a point, or by a relation as in a place. What a rule takes a little
+     * further in each tick `moves` there: `self.put([x, y, z], { moves: true })`. Then it pushes what is in its way, and others see and hear it move. */
+    put(where: Where | Spot | ThingName | Vec3, how?: { readonly moves?: boolean }): void
   }
   /** `loud` is 1 for how loud a sound usually is, and 0.1 is 20 dB quieter. Characters hear it too, but with `only_player` it is for the player alone, as a heartbeat is. */
   export interface Loudness {
@@ -1750,7 +1751,10 @@ declare module "ichor" {
     readonly is?: "plain" | "leaves" | "trunk" | "twigs" | "wood" | "paint" | "wall" | "road" | "sidewalk" | "curb" | "ground" | "glass" | "pane" | "door" | "curtain" | "awning" | "decal"
     /** How it sounds. */
     readonly like?: "stone" | "plaster" | "brick" | "wood" | "glass" | "metal" | "fabric" | "ceramic" | "plastic" | "rubber" | "grass"
-    /** What it is woven or knitted of. Then `bolt` or `threads` says how its threads run, unless the file does. */
+    /**
+     * What it is woven or knitted of. Then `bolt` or `threads` says how its threads run, unless the file does. Files can say that light gets through a
+     * material, by KHR_materials_diffuse_transmission. That is cloth with a fabric, or as a `curtain` or an `awning`, and without them it is as paper is.
+     */
     readonly fabric?: Fabric
     /** How many meters of cloth 1 is in its texture coordinates, across and down. The warp runs up in the picture, or is turned clockwise from there by the degrees of a third number. */
     readonly bolt?: readonly [wide: number, high: number, turn?: number]

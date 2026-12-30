@@ -13,7 +13,7 @@ priv const WHOLE: f32 = 4.0
 priv const LOOKED_IN: u64 = 8
 
 /// What the graphics card heard last of a cloth.
-struct Draped { laid: u64 = 0, fabric: str, color: math.Vec3, closed: Vec<f32>, away: bool = false, waits: u32 = 0, looked: u64 = 0, fault: str = "" }
+struct HeardCloth { laid: u64 = 0, fabric: str, color: math.Vec3, closed: Vec<f32>, away: bool = false, waits: u32 = 0, looked: u64 = 0, fault: str = "" }
 
 /// A grip that is at work: its number in the scripts and on the graphics card, where it took hold of a part of the cloth, and for how many seconds.
 @derive(Copy) struct Clasped { id: u64, grip: u32, from_: Option<math.Vec3>, since: f32 = 0.0 }
@@ -25,7 +25,7 @@ priv fn vec_of(n: [f64]) -> math.Vec3 { math.Vec3.new(n[0].to_f32(), n[1].to_f32
 fn Session.move_cloths(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     if s.plays.len() == 0 || s.r.world.sheets.len() == 0 { return }
     let count = s.plays[0].stage.cloths.len()
-    if s.plays[0].draped.len() != count { s.plays[0].draped = [Draped { fabric: c.weave.fabric.clone(), color: c.weave.color, closed: std.Vec.filled(c.closed.len(), 0.0f32) } for c in s.plays[0].stage.cloths] }
+    if s.plays[0].draped.len() != count { s.plays[0].draped = [HeardCloth { fabric: c.weave.fabric.clone(), color: c.weave.color, closed: std.Vec.filled(c.closed.len(), 0.0f32) } for c in s.plays[0].stage.cloths] }
     for i in 0..count {
         s.dress_cloth(i)?
         s.r.world.sheets[0].shelter(s.plays[0].stage.cloths[i].sheet, s.plays[0].stage.cloths[i].windy(s.motion))
@@ -84,7 +84,7 @@ priv fn Session.dress_cloth(mut s: Session, i: u64) needs { ichor.gpu.Gpu } fail
         return
     }
     let c: view ichor.game.Cloth = s.plays[0].stage.cloths[i]
-    let d: view Draped = s.plays[0].draped[i]
+    let d: view HeardCloth = s.plays[0].draped[i]
     let (sheet, material, laid, away) = (c.sheet, c.material.to_u64(), c.laid, s.motion.mode(c.thing) == .Gone)
     let anew: Option<Vec<math.Vec3>> = if d.laid != laid { .Some(c.begins()) } else { .None }
     // The materials of a garment are those of its closet.
@@ -94,7 +94,7 @@ priv fn Session.dress_cloth(mut s: Session, i: u64) needs { ichor.gpu.Gpu } fail
     let (shows, hides) = (d.away && !away, away && !d.away)
 
     if anew is .Some(points) {
-        s.r.world.sheets[0].put(sheet, points)
+        s.r.world.lay_sheet(sheet, points)
         s.plays[0].draped[i].laid = laid
         s.plays[0].draped[i].waits = TELLS_AFTER
         s.plays[0].draped[i].fault = ""

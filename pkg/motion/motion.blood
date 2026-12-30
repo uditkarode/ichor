@@ -25,6 +25,9 @@ const LOST_BELOW: f32 = -50.0
 
 priv struct Body {
     name: str
+    /// How often it was put somewhere, and how often when `Motion.are_seen` was called last.
+    puts: u32 = 0
+    seen: u32 = 0
     /// Its number in the scene.
     object: u32
     id: bbox3d.BodyId
@@ -42,8 +45,8 @@ priv struct Shelf { name: str, first: u64, count: u64, next: u64, shape: PropSha
 
 @derive(Copy) pub enum PropShape { Ball { radius: f32 }, Box { half: math.Vec3 } }
 
-/// Where a mover is now.
-@derive(Copy) pub struct Placed { pub mover: u64, pub to_world: math.Transform, pub shown: bool }
+/// Where a mover is now. `put` says that it did not move there: it was put there since the last call of `Motion.are_seen`.
+@derive(Copy) pub struct Placed { pub mover: u64, pub to_world: math.Transform, pub shown: bool, pub put: bool = false }
 
 /// What can be told about a body.
 pub struct Seen { pub index: u64, pub name: str, pub mass: f32, pub at: math.Vec3, pub speed: f32, pub awake: bool }
@@ -512,7 +515,7 @@ priv fn places_of(m: Motion) -> Vec<Placed> fails { bbox3d.WorldError } {
     for b in m.bodies {
         let t = frame_of(m.world.body_transform(b.id)?)
         let shown = b.shown && t.translation.y > LOST_BELOW
-        for p in b.parts { out.push(Placed { mover: p.mover, to_world: t.mul(p.offset), shown }) }
+        for p in b.parts { out.push(Placed { mover: p.mover, to_world: t.mul(p.offset), shown, put: b.puts != b.seen }) }
     }
     // The forms that things do not have now.
     for r in m.roles {
@@ -520,6 +523,9 @@ priv fn places_of(m: Motion) -> Vec<Placed> fails { bbox3d.WorldError } {
     }
     out
 }
+
+/// Says that a picture shows everything where it is now.
+pub fn Motion.are_seen(mut m: Motion) { for b in mut m.bodies { b.seen = b.puts } }
 
 /// The names of the props that can be thrown.
 pub fn Motion.props(m: Motion) -> Vec<str> { [s.name.clone() for s in m.shelves] }
@@ -539,6 +545,7 @@ priv fn take(mut m: Motion, prop: str, at: math.Vec3, velocity: math.Vec3) -> Op
         m.world.set_angular_velocity(id, bbox3d.Vec3 {})?
         m.world.set_awake(id, true)?
         m.bodies[b].shown = true
+        m.bodies[b].puts += 1
         return .Some(b)
     }
     .None
@@ -599,14 +606,14 @@ pub fn Motion.clear_past(m: Motion, from: math.Vec3, to: math.Vec3, radius: f32,
     least
 }
 
-/// Where things move right now, up to `within` meters from a place.
-pub fn Motion.rolling(m: Motion, from: math.Vec3, within: f32) -> Vec<math.Vec3> {
-    let out: Vec<math.Vec3> = []
+/// Where things move right now and how fast, up to `within` meters from a place.
+pub fn Motion.rolling(m: Motion, from: math.Vec3, within: f32) -> Vec<(math.Vec3, math.Vec3)> {
+    let out: Vec<(math.Vec3, math.Vec3)> = []
     for b in m.bodies {
         if !b.shown || !(m.world.is_body_awake(b.id) ?? false) || (m.world.body_type(b.id) ?? .Static) == .Kinematic { continue }
         let t = m.world.body_transform(b.id) ?? continue
         let at = frame_of(t).translation
-        if at.distance(from) < within { out.push(at) }
+        if at.distance(from) < within { out.push((at, from3(m.world.body_linear_velocity(b.id) ?? continue))) }
     }
     out
 }
