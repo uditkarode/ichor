@@ -160,6 +160,23 @@ To measure small differences, add `--tolerance PIXELS LEVELS` to a comparison an
 
 For timing, run `--size 320x192 --bench 18` in each checkout on an otherwise idle machine. Use `--rays` separately to count rays by pass, and `--day` to include sunlight. The first shader compilation can take several minutes. CPU times depend on the software driver. Peak Vulkan allocations include host-visible memory, so measure frame times and resident VRAM on the target card as well.
 
+### Check cloth against real cloth
+
+`pkg/scene/measured.blood` has the weight, thickness, stiffness, friction, air and light of every fabric, and says for each number who measured it or what it was derived from. Two programs do with cloth of these numbers what textile laboratories do with real cloth.
+
+```sh
+# Slow and exact, without a graphics card: tools/cloth_reference.py.
+uv run tools/cloth_measure.py bend            # half of the length that hangs 41.5 degrees below an edge
+uv run tools/cloth_measure.py drape silk wool # the shadow of a round piece on a round stand, and its folds
+uv run tools/cloth_measure.py stretch         # a strip with a weight on it
+uv run tools/cloth_measure.py slide           # a board that leans more and more
+# The same on the solver that games use.
+blood build ichor.trials.main --release -o build/trials
+build/trials check only=bends                 # or drapes, or tilts
+```
+
+Without names, `drape` also takes 15 real fabrics whose stiffness and drape were measured on the same piece, and prints both. Folds of stiff cloth need points that are close together: silk crepe de chine drapes to 38.7% with points 5.2 mm apart, 33.3% with 4 mm and 32.5% with 2.2 mm.
+
 ## Make a game
 
 In Ichor, an AI agent makes the game. You tell the agent what you want, like "make a stealth game in a café". It writes the game, plays it to test it, and looks at pictures of it. You do not write code, and the agent does not change the engine.
