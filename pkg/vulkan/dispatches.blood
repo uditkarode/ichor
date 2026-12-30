@@ -82,21 +82,30 @@ fn Recording.between_dispatches(s: Recording, mut d: Desk, from_: u64, to: u64) 
 }
 
 test "120 dependent compute groups use 119 compute barriers even with empty passes" {
-    let chain = Dispatches {}
-    let barriers = 0u64
-    for i in 0..120u64 {
-        chain.separate()
-        let (from_, to) = chain.next(false)
-        if from_ != 0 {
-            assert from_ == STAGE_COMPUTE && to == STAGE_COMPUTE
-            assert dispatch_access(to) == (SHADER_READ | SHADER_WRITE | UNIFORM_READ)
-            barriers += 1
+    provide { std.Unsafe, std.sys.Host, std.tasks.PoolTasks } { provide { Sys, Call, Vulkan } {
+        let bindings = Recording { frame: 17, pipeline: 19 }
+        let at = record(Order { state: 0, commands: 0, fence: 0, recording: bindings })
+        defer Sys.free(at)
+        let pass = ichor.gpu.Pass { raw: at }
+        let barriers = 0u64
+        for i in 0..120u64 {
+            ichor.gpu.Gpu.shader_barrier(pass)
+            let group: Dispatches = load(at)
+            let (from_, to) = group.next(false)
+            if i == 0 { assert from_ == 0 && to == 0 } else {
+                assert from_ == STAGE_COMPUTE && to == STAGE_COMPUTE
+                assert dispatch_access(to) == (SHADER_READ | SHADER_WRITE | UNIFORM_READ)
+                barriers += 1
+            }
+            if i % 2 == 0 { assert group.next(false) == (0u64, 0u64) }
+            store(at, group)
+            ichor.gpu.Gpu.shader_barrier(pass)
+            if i % 3 == 0 { ichor.gpu.Gpu.barrier(pass) }
         }
-        if i % 2 == 0 { assert chain.next(false) == (0u64, 0u64) }
-        chain.separate()
-        chain.separate()
-    }
-    assert barriers == 119 && chain.any()
+        let o: Recording = load(at)
+        assert barriers == 119 && o.dispatches.earlier != 0 && o.dispatches.current == 0
+        assert o.frame == 17 && o.pipeline == 19
+    } }
 }
 
 test "indirect arguments wait once, even after a direct dispatch in the same group" {
