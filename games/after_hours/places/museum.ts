@@ -142,9 +142,9 @@ export default place({
     light_lobby: put("spot_down", { at: [0, 3.6, 8.3], state: { room: "lobby" } }),
     light_gulf: put("spot_wall", { at: [3.9, 3.4, 6.4], facing: "north", state: { room: "lobby" } }),
     light_moonlight: put("spot_wall", { at: [-4, 3.4, 6.4], facing: "north", state: { room: "lobby" } }),
-    tin_1: put("tin", { on: "counter", shift: -0.4 }),
-    tin_2: put("tin", { on: "counter", shift: 0 }),
-    tin_3: put("tin", { on: "counter", shift: 0.4 }),
+    tin_1: put("tin", { on: "counter", shift: -0.4, hidden: true }),
+    tin_2: put("tin", { on: "counter", shift: 0, hidden: true }),
+    tin_3: put("tin", { on: "counter", shift: 0.4, hidden: true }),
 
     moon_east_1: put("moon", { at: [8.2, 3.7, 0.6] }),
     moon_east_2: put("moon", { at: [8.2, 3.7, 6.2] }),

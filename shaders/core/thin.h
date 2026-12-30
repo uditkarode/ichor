@@ -29,12 +29,21 @@ float3 straight_through(FRAME, Hit h, float3 dir) {
 // Where the search for cloth goes on behind a layer. Layers that lie on each other are much farther apart than this.
 float behind_layer(float t) { return t * 1.00001f + 1e-5f; }
 
+// Whether a ray to a point on a lamp has met that lamp. A closed one shows some of itself wherever it is met.
+bool is_lamp(FRAME, Hit h, uint lamp) {
+    uint first = F.instances[h.instance].first_light;
+    return lamp != NO_HIT && first < UNLISTED && F.lamps[lamp].closed != 0u && F.lights[first + h.primitive].lamp == lamp;
+}
+
 // What is left of light along a ray, by color: one with nothing in the way, zero behind something solid. Cloth counts up to `cloth_to`, which is a little
-// farther than `solid_to`, and all else up to there.
-float3 light_left_to(FRAME, float3 origin, float3 dir, float solid_to, float cloth_to) {
+// farther than `solid_to`, and all else up to there. In scenes with thin cloth, which may lie on a lamp, a ray that meets `lamp` has arrived.
+float3 light_left_to(FRAME, float3 origin, float3 dir, float solid_to, float cloth_to, uint lamp) {
     Hit h;
-    if (!trace_any(F, origin, dir, cloth_here(F) != 0u ? cloth_to : solid_to, h)) return float3(1.0f);
-    if (cloth_here(F) == 0u || (h.t <= solid_to && max3(straight_through(F, h, dir)) <= 0.0f)) return float3(0.0f);
+    // Rays to a closed lamp always meet something, and what they meet first counts.
+    if (cloth_here(F) == 0u || lamp == NO_HIT || F.lamps[lamp].closed == 0u) {
+        if (!trace_any(F, origin, dir, cloth_here(F) != 0u ? cloth_to : solid_to, h)) return float3(1.0f);
+        if (cloth_here(F) == 0u || (h.t <= solid_to && max3(straight_through(F, h, dir)) <= 0.0f)) return float3(0.0f);
+    }
     float3 left = float3(1.0f);
     Ray r;
     r.origin = origin;
@@ -42,7 +51,7 @@ float3 light_left_to(FRAME, float3 origin, float3 dir, float solid_to, float clo
     r.t_min = 0.0f;
     r.t_max = cloth_to;
     for (int i = 0; i < LAYERS_MOST; i++) {
-        if (!trace_first(F, r, h) || (h.t > solid_to && !is_thin_cloth(F, h))) return left;
+        if (!trace_first(F, r, h) || (h.t > solid_to && !is_thin_cloth(F, h)) || is_lamp(F, h, lamp)) return left;
         left *= straight_through(F, h, dir);
         if (max3(left) < LAYERS_LEAST) break;
         r.t_min = behind_layer(h.t);
@@ -68,7 +77,7 @@ float3 light_left_to_holes(FRAME, HOLES, float3 origin, float3 dir, float solid_
     }
     return float3(0.0f);
 }
-float3 light_left(FRAME, float3 origin, float3 dir, float t_max) { return light_left_to(F, origin, dir, t_max, t_max); }
+float3 light_left(FRAME, float3 origin, float3 dir, float t_max) { return light_left_to(F, origin, dir, t_max, t_max, NO_HIT); }
 float3 light_left_holes(FRAME, HOLES, float3 origin, float3 dir, float t_max) { return light_left_to_holes(F, holes, origin, dir, t_max, t_max); }
 
 // How many meters thin cloth has moved since the last frame that is, or was, about between two points: the most of all, and zero when none did.
@@ -87,6 +96,7 @@ float cloth_moved_between(FRAME, float3 p, float3 to) {
 
 // Up to where cloth counts on the way to a point on a lamp, so that cloth which lies on the lamp does.
 float cloth_reach(float far_) { return max(far_ - max(2e-4f, far_ * 2e-5f), 0.5f * far_); }
-// What is left of the light that comes from a point on a lamp `far_` away.
-float3 lamp_left(FRAME, float3 origin, float3 dir, float far_) { return light_left_to(F, origin, dir, lamp_reach(far_), cloth_reach(far_)); }
+// What is left of the light that comes from a point on a lamp that is `far_` away. With `lamp` any point of a closed one stands for its near side, as in
+// `near_side`. With NO_HIT the lamp hides its own far side, for those who pick points all over it.
+float3 lamp_left(FRAME, float3 origin, float3 dir, float far_, uint lamp) { return light_left_to(F, origin, dir, lamp_reach(far_), cloth_reach(far_), lamp); }
 float3 lamp_left_holes(FRAME, HOLES, float3 origin, float3 dir, float far_) { return light_left_to_holes(F, holes, origin, dir, lamp_reach(far_), cloth_reach(far_)); }

@@ -1,24 +1,26 @@
-/// `ichor add character` and `ichor add clip`: a figure or a movement for a game out of a file from anywhere. tools/add_character.py and
-/// tools/add_clip.py do the work.
+/// `ichor add character` and `ichor add clip`: a figure or a movement for a game out of a glTF or VRM file, and `ichor check body`, which says
+/// whether such a file has all that it needs. The tools in tools/ do the work. `ichor add model` is in add_model.blood.
 namespace ichor
 
-/// Something that can be added: its word, the tool for it, what it takes with the options of the tool for that, and an example.
-priv struct Addition { what: str, tool: str, options: Vec<(str, str)>, example: str }
+/// Something that one of the tools does: the command and its word, the tool, the options that it has with those of the tool, the ones that
+/// have to be there, and an example.
+priv struct Job { command: str, what: str, tool: str, options: Vec<(str, str)>, needs: Vec<str>, example: str }
 
-priv fn additions() -> Vec<Addition> {
+priv fn jobs() -> Vec<Job> {
     [
-        Addition {
-            what: "character", tool: "tools/add_character.py", example: "ichor add character from=downloads/thief.glb game=games/heist moves=man name=thief height=1.75"
-            options: [("from", "--from"), ("game", "--game"), ("name", "--name"), ("height", "--height"), ("moves", "--moves"), ("legs", "--legs")]
+        Job {
+            command: "add", what: "character", tool: "tools/add_character.py", example: "ichor add character downloads/thief.glb game=games/heist name=thief", needs: ["name"]
+            options: [("game", "--game"), ("name", "--name"), ("height", "--height"), ("moves", "--moves")]
         }
-        Addition {
-            what: "clip", tool: "tools/add_clip.py", example: "ichor add clip from=downloads/salute.fbx game=games/heist name=salute"
-            options: [("from", "--from"), ("game", "--game"), ("name", "--name"), ("clip", "--clip"), ("begin", "--begin"), ("end", "--end"), ("loop", "--loop")]
+        Job {
+            command: "add", what: "clip", tool: "tools/add_clip.py", example: "ichor add clip downloads/salute.glb game=games/heist name=salute does=\"salutes with the right hand\" speed=0 loops=no", needs: []
+            options: [("game", "--game"), ("name", "--name"), ("does", "--does"), ("speed", "--speed"), ("loops", "--loops"), ("way", "--way"), ("clip", "--clip"), ("begin", "--begin"), ("end", "--end"), ("rest", "--rest")]
         }
+        Job { command: "check", what: "body", tool: "tools/check_body.py", example: "ichor check body downloads/thief.glb", options: [("height", "--height")], needs: [] }
     ]
 }
-/// Whose movements a character can get.
-priv const MOVES: [str; 3] = ["man", "woman", "animal"]
+/// Options with a number.
+priv const WITH_A_NUMBER: [str; 5] = ["height", "speed", "begin", "end", "rest"]
 /// The first time, uv fetches what the tool needs.
 priv const LONGEST_ADD_NS: u64 = 1_200_000_000_000
 const GET_UV: str = "uv is missing, which runs the tool for this. On macOS and Linux get it with: curl -LsSf https://astral.sh/uv/install.sh | sh, or with: brew install uv. On Windows with: winget install astral-sh.uv. Then run this again"
@@ -40,32 +42,55 @@ priv fn not_added(why: str, valid: [str], example: str) -> str {
     j.finish()
 }
 
-/// Checks what follows `ichor add` and returns the tool with its arguments, or why there are none.
-priv fn arguments_of(args: [str]) -> Result<Vec<str>, str> {
-    let words = [a.clone() for a in args if !a.contains("=")]
-    let what = if words.len() > 0 { words[0].clone() } else { "" }
-    let known = additions()
-    let fitting = [i for i in 0..known.len() if known[i].what == what]
+/// Checks what follows `ichor add` or `ichor check` and returns the tool with its arguments, or why there are none. Without a game, the one in
+/// this folder is meant.
+priv fn arguments_of(command: str, args: [str]) -> Result<Vec<str>, str> {
+    let given = [a.clone() for a in args if !a.starts_with("engine=")]
+    let all = jobs()
+    let known: Vec<u64> = [i for i in 0..all.len() if all[i].command == command]
+    let words: Vec<u64> = [i for i in 0..given.len() if !given[i].contains("=")]
+    let what = if words.len() > 0 { given[words[0]].clone() } else { "" }
+    let fitting: Vec<u64> = [i for i in known if all[i].what == what]
     if fitting.len() == 0 {
-        return .Err { error: not_added(if what == "" { "add needs to know what" } else { "there is no way to add \"$what\"" }, [k.what.clone() for k in known], known[0].example) }
+        let words = [all[i].what.clone() for i in known]
+        if command == "add" { words.push("model") }
+        return .Err { error: not_added(if what == "" { "$command needs to know what" } else { "there is no way to $command \"$what\"" }, words, all[known[0]].example) }
     }
-    let k = known[fitting[0]]
+    let k = all[fitting[0]]
     let out: Vec<str> = [k.tool.clone()]
-    for a in args {
-        if a == what || a.starts_with("engine=") { continue }
-        let before = out.len()
+    let file: Option<str> = .None
+    let there: Vec<str> = []
+    for i in 0..given.len() {
+        if i == words[0] { continue }
+        let a = given[i].clone()
+        let mine: Vec<u64> = [n for n in 0..k.options.len() if a.starts_with("${k.options[n].0}=")]
+        if mine.len() == 0 {
+            // A path can have an equals sign as well, but behind a slash or a dot.
+            let word = a.split("=")[0].clone()
+            if file is .Some(_) || (word.len() < a.len() && !word.contains("/") && !word.contains(".")) { return .Err { error: not_added("\"$a\" is no option of $command $what", ["${o.0}=" for o in k.options], k.example) } }
+            file = .Some(a.clone())
+            continue
+        }
+        let o = k.options[mine[0]]
+        let value = a[o.0.len() + 1..].clone()
+        if WITH_A_NUMBER.any(|n| n == o.0) && (try std.num.parse_f64(value)).ok() is .None { return .Err { error: not_added("${o.0}= needs a number, and not \"$value\"", [], k.example) } }
+        if o.0 == "moves" && value != "animal" { return .Err { error: not_added("moves=$value is none that add character knows. Whose clips a person has is in the file beside the model, and moves=animal is for animals", ["animal"], k.example) } }
         // One argument each, so that a value that begins with a dash is still a value.
-        for o in k.options { if a.starts_with("${o.0}=") { out.push("${o.1}=${a[o.0.len() + 1..]}") } }
-        if out.len() == before { return .Err { error: not_added("\"$a\" is no option of add $what", ["${o.0}=" for o in k.options], k.example) } }
+        out.push("${o.1}=$value")
+        there.push(o.0.clone())
     }
-    for need in ["from", "game"] { if option(args, need) is .None { return .Err { error: not_added("add $what needs $need=", ["${o.0}=" for o in k.options], k.example) } } }
-    if what == "character" && !MOVES.any(|m| option(args, "moves") == .Some(m.clone())) { return .Err { error: not_added("add character has to be told whose movements it gets, with moves=", MOVES, k.example) } }
+    let .Some(path) = file else { return .Err { error: not_added("$command $what needs a file: a .glb, .gltf or .vrm", [], k.example) } }
+    if k.options.any(|o| o.0 == "game") && !there.any(|t| t == "game") { out.push("--game=.") }
+    for need in k.needs { if !there.any(|t| t == need) { return .Err { error: not_added("$command $what needs $need=", ["${o.0}=" for o in k.options], k.example) } } }
+    out.push("--from=$path")
     .Ok { value: out }
 }
 
-/// Makes a figure or a movement for a game and returns what the tool answers.
-fn add_to_game(engine: str, args: [str]) -> str needs { std.sys.Process } fails { std.sys.IoError } {
-    let given = match arguments_of(args) { .Ok { value } => value, .Err { error } => { return error } }
+/// Runs one of the tools, or writes the script of a model, and returns what there is to say about it.
+fn run_tool(engine: str, command: str, args: [str]) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let words = [a.clone() for a in args if !a.contains("=")]
+    if command == "add" && words.len() > 0 && words[0] == "model" { return add_model(args)? }
+    let given = match arguments_of(command, args) { .Ok { value } => value, .Err { error } => { return error } }
     let c = std.sys.command("uv")
     c.args = ["run", "--quiet"]
     c.args.push(std.path.join(engine, given[0]))
@@ -88,21 +113,28 @@ priv fn last_lines(text: str) -> str {
 }
 
 test "add says what it takes" {
-    let why: fn([str]) -> str = { args => match arguments_of(args) { .Ok { .. } => "", .Err { error } => error } }
-    assert why([]).contains("\"valid\":[\"character\",\"clip\"]")
-    assert why(["character", "from=a.glb"]).contains("needs game=")
-    assert why(["character", "from=a.glb", "size=2"]).contains("\\\"size=2\\\" is no option")
-    assert why(["character", "from=a.glb", "game=g"]).contains("\"valid\":[\"man\",\"woman\",\"animal\"]") && is_refusal(why(["character", "from=a.glb", "game=g", "moves=queen"]))
-    assert why(["character", "from=a.glb", "game=g", "moves=woman"]) == ""
-    assert why(["character", "thief.glb", "game=g"]).contains("\\\"thief.glb\\\" is no option")
-    assert why(["clip", "from=a.fbx"]).contains("add clip needs game=")
-    assert why(["clip", "from=a.fbx", "game=g", "height=2"]).contains("\\\"height=2\\\" is no option of add clip")
-    assert is_refusal(why(["dog"]))
+    let why: fn(str, [str]) -> str = { command, args => match arguments_of(command, args) { .Ok { .. } => "", .Err { error } => error } }
+    assert why("add", []).contains("\"valid\":[\"character\",\"clip\",\"model\"]")
+    assert why("add", ["character", "game=g", "name=a"]).contains("needs a file")
+    assert why("add", ["character", "a.glb", "game=g"]).contains("add character needs name=")
+    assert why("add", ["character", "a.glb", "name=a", "size=2"]).contains("\\\"size=2\\\" is no option of add character")
+    assert why("add", ["character", "a.glb", "name=a", "legs=6"]).contains("is no option")
+    assert why("add", ["character", "a.glb", "name=a", "moves=woman"]).contains("\"valid\":[\"animal\"]") && is_refusal(why("add", ["character", "a.glb", "name=a", "moves=woman"]))
+    assert why("add", ["character", "a.glb", "name=a", "height=tall"]).contains("height= needs a number")
+    assert why("add", ["character", "a.glb", "b.glb", "name=a"]).contains("\\\"b.glb\\\" is no option")
+    assert why("add", ["character", "a.glb", "name=a"]) == ""
+    assert why("add", ["game=g", "name=a", "character", "a.glb"]) == ""
+    assert why("add", ["clip", "a.glb", "height=2"]).contains("\\\"height=2\\\" is no option of add clip")
+    assert is_refusal(why("add", ["dog"]))
+    assert why("check", []).contains("\"valid\":[\"body\"]")
+    assert why("check", ["body", "a.glb", "game=g"]).contains("is no option of check body")
 }
 
-test "values of add keep what is behind the first equals sign" {
-    let .Ok { value } = arguments_of(["engine=x", "character", "from=a=b.glb", "game=-g", "moves=man"]) else { std.test.fail_msg("refused"); return }
-    assert value == ["tools/add_character.py", "--from=a=b.glb", "--game=-g", "--moves=man"]
-    let .Ok { value: clip } = arguments_of(["clip", "from=a.fbx", "game=g", "clip=Armature|wave", "begin=0.5", "loop=yes"]) else { std.test.fail_msg("refused"); return }
-    assert clip == ["tools/add_clip.py", "--from=a.fbx", "--game=g", "--clip=Armature|wave", "--begin=0.5", "--loop=yes"]
+test "the tools get what is said, and the game that is meant" {
+    let .Ok { value } = arguments_of("add", ["character", "engine=x", "in/a=b.glb", "game=-g", "name=a=b"]) else { std.test.fail_msg("refused"); return }
+    assert value == ["tools/add_character.py", "--game=-g", "--name=a=b", "--from=in/a=b.glb"]
+    let .Ok { value: clip } = arguments_of("add", ["clip", "a.glb", "clip=Armature|wave", "begin=0.5", "loops=yes", "does=waves = greets"]) else { std.test.fail_msg("refused"); return }
+    assert clip == ["tools/add_clip.py", "--clip=Armature|wave", "--begin=0.5", "--loops=yes", "--does=waves = greets", "--game=.", "--from=a.glb"]
+    let .Ok { value: body } = arguments_of("check", ["body", "a.vrm"]) else { std.test.fail_msg("refused"); return }
+    assert body == ["tools/check_body.py", "--from=a.vrm"]
 }

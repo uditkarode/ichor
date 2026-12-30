@@ -281,7 +281,7 @@ def heater():
         "dish": Finish("dish", (1, 1, 1), 1.0, 1.0, (2 * np.pi * 0.3998, far[-1]), **metal),
         "dish_top": Finish("dish_top", (0.8, 0.8, 0.8), 1.0, 1.0, (2 * np.pi * 0.399, -0.37), **metal),
         "cage": Finish("cage", (1, 1, 1), 1.0, tile=(0.402, 0.402), **scorched(3, 0.10, 0.402)),
-        "burner_grid": Finish("burner_grid", (1, 1, 1), 1.0, tile=(0.402, 0.402), glow=(1.64, 0.135, 0.0), shines="night", **scorched(3, 0.10, 0.402, True)),
+        "burner_grid": Finish("burner_grid", (1, 1, 1), 1.0, tile=(0.402, 0.402), glow=(1.64, 0.1006, 0.0), shines="night", **scorched(3, 0.10, 0.402, True)),
         "band": Finish("band", (1, 1, 1), 1.0, tile=(0.405, 0.405), **scorched(4, 0.95, 0.405)),
         "paint": Finish("paint", (1, 1, 1), 1.0, tile=(0.2656, 0.2656), **paint),
         "bare": Finish("bare", (1, 1, 1), 1.0, tile=(0.2656, 0.2656), **cast_paint(5, (0.20, 0.197, 0.190), 0.265, 1.3)),
@@ -361,7 +361,7 @@ def lamp_finishes():
         "arm": Finish("arm", (0.24, 0.236, 0.226), 0.5),
         "brass": Finish("brass", (1, 1, 1), 1.0, 1.0, (0.06, 0.06), **old_brass()), "steel": Finish("steel", (0.60, 0.58, 0.55), 0.35, 1.0),
         "cable": Finish("cable", (0.66, 0.65, 0.61), 0.6), "black": Finish("black", (0.008, 0.008, 0.008), 0.6),
-        "opal": Finish("opal", (1, 1, 1), 0.22, tile=(2 * np.pi * 0.074, 0.22), glow=(0.35, 0.23, 0.137), **frosted()),
+        "opal": Finish("opal", (1, 1, 1), 0.22, tile=(2 * np.pi * 0.074, 0.22), glow=(1.05, 0.514, 0.1944), **frosted()),
     }
 
 

@@ -2,8 +2,8 @@
 /// throw it back, and how long it lingers.
 namespace ichor.sound
 
-/// What a ray met.
-@derive(Copy) pub struct Met { pub distance: f32, pub normal: math.Vec3, pub stuff: Stuff }
+/// What a ray met, and whether that is a pane or a door between a room and the open.
+@derive(Copy) pub struct Met { pub distance: f32, pub normal: math.Vec3, pub stuff: Stuff, pub pane: bool = false, pub door: bool = false }
 
 /// A sound that has a place. `weight` says how much its acoustics matter beside those of others.
 /// For one that is known to be outside, `comes_in` is the share of the energy in each band that gets from there to the ear by all ways.

@@ -1,0 +1,53 @@
+{
+ "about": "German shepherd",
+ "front": "+x",
+ "stands": "bind",
+ "shoulder": 0.55,
+ "hips": "spine.004_191",
+ "spine": ["spine.005_190", "spine.006_147", "spine.007_146"],
+ "chest": "spine.008_145",
+ "neck": ["spine.009_100", "spine.010_99"],
+ "head": "spine.011_98",
+ "jaw": "jaw_17",
+ "tail": ["spine.003_5", "spine.002_4", "spine.001_3", "spine_2"],
+ "wings": null,
+ "eyes": ["eye.L_82", "eye.R_83"],
+ "mouth": [0.35, 0.352, -0.065],
+ "legs": [
+  {
+   "end": "front",
+   "side": "left",
+   "bones": ["shoulder.L_121", "front_thigh.L_120", "front_shin.L_119", "front_foot.L_118", "front_toe.L_117"],
+   "joints": ["front_thigh.L_120", "front_shin.L_119", "front_foot.L_118"],
+   "bend": "back"
+  },
+  {
+   "end": "front",
+   "side": "right",
+   "bones": ["shoulder.R_142", "front_thigh.R_141", "front_shin.R_140", "front_foot.R_139", "front_toe.R_138"],
+   "joints": ["front_thigh.R_141", "front_shin.R_140", "front_foot.R_139"],
+   "bend": "back"
+  },
+  {
+   "end": "hind",
+   "side": "left",
+   "bones": ["thigh.L_169", "shin.L_168", "foot.L_167", "toe.L_166"],
+   "joints": ["thigh.L_169", "shin.L_168", "foot.L_167"],
+   "bend": "ahead"
+  },
+  {
+   "end": "hind",
+   "side": "right",
+   "bones": ["thigh.R_189", "shin.R_188", "foot.R_187", "toe.R_186"],
+   "joints": ["thigh.R_189", "shin.R_188", "foot.R_187"],
+   "bend": "ahead"
+  }
+ ],
+ "materials": {"TextureAtlas_0": {"is": "hide"}},
+ "clips": {"Action": {"does": "nothing"}},
+ "borrow": {"sit": "wolf", "creep": "wolf", "run": "wolf", "idle": "wolf", "walk": "wolf", "trot": "wolf"},
+ "gaits": null,
+ "speeds": {"walk": 0.905, "trot": 2.43, "run": 5.11, "creep": 0.577},
+ "source": "https://sketchfab.com/3d-models/c421cc55801544d1b40d30478fb9d88f",
+ "license": "CC BY 4.0"
+}

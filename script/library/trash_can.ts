@@ -5,6 +5,10 @@ const r = (y: number) => 0.21 + y * 0.062
 
 export default model({
   size: [0.56, 0.72, 0.52],
+  hold: { grip: "two_hands", at: [0, 0.49, 0] },
+  weight: 5,
+  made_of: "metal",
+  stands: "floor",
   words: "bin, metal bin, garbage can, rubbish bin, dustbin, waste bin",
   parts: [
     // Sheet metal with ribs, hoops, and a rim.

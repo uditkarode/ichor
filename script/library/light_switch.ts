@@ -5,6 +5,10 @@ const white = { of: "plastic", color: "#e4e1d6", rough: 0.3 } as const
 
 export default model({
   size: [w, h, d],
+  weight: 0.1,
+  made_of: "plastic",
+  stands: "wall",
+  handle: [0, 0.059, -0.0055],
   words: "wall switch, switch, rocker switch, lightswitch",
   parts: [
     { outline: [[-w / 2, 0], [w / 2, 0], [w / 2, h], [-w / 2, h]], holes: [[[-0.0168, 0.0255], [0.0168, 0.0255], [0.0168, 0.0925], [-0.0168, 0.0925]]], depth: 0.006, corners: 0.005, round: 0.0022, at: [0, 0, d / 2 - 0.003], material: white },

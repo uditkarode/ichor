@@ -41,6 +41,22 @@ float lamp_reach(float far_) { return max(far_ * 0.998f, far_ - 0.002f); }
 // The share of its whole surface that a lamp shows to a side.
 float lamp_shows_of(LampShape s, float3 d) { return sqrt(max(s.xx * d.x * d.x + s.yy * d.y * d.y + s.zz * d.z * d.z + s.xy * d.x * d.y + s.xz * d.x * d.z + s.yz * d.y * d.z, 1e-6f)); }
 
+// How much a lamp is a ball, from 0 to 1: a closed one that looks the same from all sides.
+float lamp_is_ball(Lamp l, LampShape s) {
+    float3 d = float3(s.xx, s.yy, s.zz);
+    return l.closed == 0u ? 0.0f : smoothstep(0.6f, 0.9f, min(d.x, min(d.y, d.z)) / max(max3(d), 1e-9f));
+}
+// The light of a ball on a surface over pi, for one that is as bright as one, also where some of it is below the horizon of the surface: Snyder 1996, "Area
+// Light Sources for Real-Time Graphics". `h` is the distance of its middle in radii, and `c` the cosine towards that.
+float light_of_ball(float h, float c) {
+    h = max(h, 1.0001f);
+    if (h * c > 1.0f) return c / (h * h);
+    float out_ = h * h - 1.0f, k = 1.0f - h * h * c * c;
+    if (h * c < -1.0f || k <= 0.0f) return 0.0f;
+    float s2 = max(1.0f - c * c, 1e-9f), much = c * acos(clamp(-c * sqrt(out_ / s2), -1.0f, 1.0f)) - sqrt(k * out_);
+    return max(much / (h * h) + atan(sqrt(k / out_)), 0.0f) * INV_PI;
+}
+
 // How large a lamp looks, squared, where its points begin to differ.
 #define NEAR_LAMP 0.1f
 

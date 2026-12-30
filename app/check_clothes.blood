@@ -4,7 +4,7 @@ namespace ichor
 /// Runs `ichor check`. All that is wrong with a file is told at once.
 fn check_file(args: [str]) -> str needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
     let example = "ichor check clothes assets/clothes/tube_skirt/tube_skirt.garment.json"
-    if args.len() == 0 || args[0] != "clothes" { fail Refused { why: "check looks over files of clothes", valid: ["clothes"], example } }
+    if args.len() == 0 || args[0] != "clothes" { fail Refused { why: "check looks over files of clothes and models of people", valid: ["body", "clothes"], example } }
     if args.len() != 2 { fail Refused { why: "check clothes needs one file", example } }
     let path = args[1]
     if !path.ends_with(ichor.clothes.ENDING) { fail Refused { why: "garments are in files called NAME${ichor.clothes.ENDING}, and this is $path", example } }

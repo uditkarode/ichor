@@ -29,13 +29,14 @@ import type { Copies } from "./kernels.js"
 import { spotsOf } from "./level.js"
 import type { Level } from "./map.js"
 import { actOf, bodyOf, eyesOf, noHands } from "./animals.js"
-import { handle, handOn, layDown, middleOf, pointOf, SEAT, startAct, touches, WHOLE } from "./moves.js"
+import { handle, handOn, layDown, middleOf, pointOf, startAct, touches, WHOLE } from "./moves.js"
 import type { ActState } from "./moves.js"
 import type { PadInput, PadState } from "./pads.js"
 import { moveOn, resting } from "./people.js"
 import type { TaskState } from "./people.js"
 import { AUTO, checkSlot, list, read, write } from "./saves.js"
 import type { Kept } from "./saves.js"
+import { needHold, needSeat, told as factOf } from "./facts.js"
 import { settings } from "./settings.js"
 import { Story, short } from "./story.js"
 import { nearest, noNumber, notNumber, Refusal, unknown } from "./refusal.js"
@@ -46,14 +47,15 @@ import { bring, expire, itemsOf, removePerson, removeThing, spawn } from "./spaw
 import type { Spares, SpawnDef } from "./spawn.js"
 import { gestureNames, isGesture, isStance, mostOf, secondsOf, showStance, STANCES, stanceNames } from "./stances.js"
 import type { StanceState } from "./stances.js"
-import { putOn } from "./clothes.js"
-import type { Clothes } from "./clothes.js"
+import { canWear, needWithout, putOn } from "./clothes.js"
+import type { Clothes, Wardrobe } from "./clothes.js"
 import { MENUS } from "./menu.js"
 import type { Menu } from "./menu.js"
 import type { Held as UiHeld } from "./ui.js"
 import { drive, driverOf, getIn, getOut, isVehicle, lampsOff, isLost, ride, ridersIn, seatLeft, SEATED_EYES, speedOf, vehicleOf, driveTask } from "./vehicles.js"
 import type { RideState } from "./vehicles.js"
 import { catchOn, climb, climbOnto, pullUpHere } from "./climbing.js"
+import { inHands } from "./worn.js"
 import type { ClimbState } from "./climbing.js"
 import { headingTo, wrapped, add, ahead, byHeading, byTilt, clamp, degrees, distance, dot, flat, headingOf, RADIANS, scale, sub, times, turned, unit } from "./vec.js"
 
@@ -339,8 +341,8 @@ export class World {
   readonly played = new Set<string>()
   /** Whether the player has a figure that a camera can show. */
   shows = false
-  /** The garments that are ready for each kind of character and for the player. */
-  wardrobes: Record<string, readonly string[]> = {}
+  /** What is ready to be worn by each kind of character and by the player. */
+  wardrobes: Record<string, Wardrobe> = {}
   /** What the engine heard last about the clothes of each, by the numbers of `host.hold`. */
   private readonly dressed = new Map<number, string>()
   /** Whether the player aims with their eyes, and not with a pointer or by what is near. */
@@ -641,6 +643,7 @@ export class World {
         w.meddle()
         const t = me(o), where = w.relation(to)
         if (t.spawned && t.gone) throw new Refusal(`${t.name} was removed, and what was spawned does not come back`, { example: `world.spawn("${t.kind}", { at: self.at })` })
+        needWithout(w, t)
         // Something spawned goes right to a point, as fast as that can be, for what moves in each tick.
         if (t.spawned && Array.isArray(where["at"]) && Object.keys(where).every(k => k === "at" || k === "facing" && typeof where["facing"] === "number")) { w.letGo(t); w.place(t, where["at"] as V3, where["facing"] === undefined ? t.turn : byHeading(where["facing"] as number * RADIANS)); return }
         const p = w.map.resolve(t.name, t.kind, where)
@@ -649,7 +652,7 @@ export class World {
         w.place(t, p.at, p.turn)
         if (who) layDown(w, who, t)
       },
-      remove: o => removeThing(w, me(o)),
+      remove: o => { needWithout(w, me(o)); removeThing(w, me(o)) },
       stick: (o, to?) => { const t = me(o); if (!t.gone && !t.holder) stick(w, t, to === undefined || to === null ? null : w.one(to)) },
       show: (o, copies: Copies, how: { model: string }) => w.spread(me(o), copies, how.model),
       push: (o, speed: V3) => w.push(me(o), speed),
@@ -709,6 +712,7 @@ export class World {
       drop: (o, what) => {
         const t = w.thingOf(what)
         if (t.holder !== me(o).name) return
+        needWithout(w, t)
         w.letGo(t)
         const at = add(me(o).at, scale(ahead(me(o).heading), 0.5))
         w.place(t, [at[0], host.top([at[0], at[1] + 1, at[2]]) ?? at[1], at[2]], byHeading(me(o).heading))
@@ -731,7 +735,9 @@ export class World {
       sit: (o, on) => {
         if (!on && !bodyOf(w, me(o))) throw new Refusal(`${me(o).name} needs a thing to sit on. Only animals sit down where they are`, { example: 'self.sit("chair")' })
         if (on && bodyOf(w, me(o))) throw new Refusal(`${me(o).name} is an animal and sits on the ground`, { example: "self.sit()" })
-        begin(o, { name: "sit", who: on ? w.thingOf(on).name : null })
+        const seat = on ? w.thingOf(on) : null
+        if (seat) needSeat(w.files, seat.kind, w.kindOf(seat), seat.model)
+        begin(o, { name: "sit", who: seat?.name ?? null })
       },
       stand: o => begin(o, { name: "stand" }),
       fall: (o, how?: { push?: V3 }) => begin(o, { name: "fall", from: how?.push ?? scale(ahead(me(o).heading), -0.6) }),
@@ -769,11 +775,13 @@ export class World {
         const at = how?.at
         const who = typeof at === "string" ? (w.thing(at) ?? w.person(at))?.name ?? null : at && typeof at === "object" && STATE in at ? at[STATE].name as string : null
         const to = at === undefined || who ? null : [...w.point(at)] as V3
+        const cup = gesture === "drink" && !body ? inHands(w, p) : null
+        if (cup && !factOf(w.files, w.kindOf(cup), cup.model, "rim")) throw new Refusal(`${p.name} has ${cup.name} in their hand, and neither its kind nor its model says how wide the opening is that one drinks from: with \`rim\``, { at: `kinds/${cup.kind}`, example: "rim: 0.08" })
         const seconds = how?.seconds === undefined ? undefined : clamp(how.seconds, 0.3, 1e6)
         if (p === w.s.player) startAct(w, p, gesture, { to, about: who, seconds: seconds ?? secondsOf(w, gesture) })
         else begin(o, { name: "act", gesture, who, to, distance: seconds ?? 0 })
       },
-      wear: (o, list: readonly WearDef[]) => { const p = me(o); putOn(w.files, p, list, w.wardrobes[p.kind] ?? []) },
+      wear: (o, list: readonly WearDef[]) => { w.meddle(); putOn(w, me(o), list) },
       stance: (o, name: string | null, how?: { at?: any }) => {
         const p = me(o)
         if (name === null) { if (p.stance?.to || p.stance?.about) p.looks = null; p.stance = null; return }
@@ -959,6 +967,8 @@ export class World {
     if (t.holder === who.name) return
     if (t.spawned && t.gone) throw new Refusal(`${t.name} was removed, and what was spawned does not come back`, { example: `world.spawn("${t.kind}", { at: self.at })` })
     if (!this.isThere(who)) throw new Refusal(`${who.name} was removed and can't have ${t.name}`)
+    if (t.cloth) throw new Refusal(`${t.name} is a cloth, which nobody carries as a thing: a grip holds it, and people wear those that are garments`, { example: `world.thing("${t.name}").grip("hand", { at: [0, 1, 0], by: player })` })
+    needHold(this.files, t.kind, this.kindOf(t), t.model)
     const before = this.person(t.holder ?? "")
     this.letGo(t)
     t.gone = false
@@ -1022,8 +1032,24 @@ export class World {
     if (!t.holder) return
     const p = this.person(t.holder)
     if (p) p.items = p.items.filter(n => n !== t.name)
+    if (p?.clothes?.worn.some(x => x.thing === t.name)) p.clothes = { worn: p.clothes.worn.filter(x => x.thing !== t.name), told: true }
     t.holder = null
     host.hold(this.number(t), 0)
+  }
+  /** Someone has a garment on that was a thing in the place. */
+  dressIn(p: PersonState, t: ThingState): void {
+    t.flight = t.stuck = null
+    t.holder = p.name
+    host.body(this.number(t), 0)
+    this.tale(`${p.name} puts ${t.name} on`)
+  }
+  /** A garment is a thing in the place again. It is where they are and lies as it did, so the engine hears of no new place. */
+  comeOff(p: PersonState, t: ThingState): void {
+    t.holder = null
+    t.at = [...p.at]
+    t.home = { at: [...p.at], turn: byHeading(p.heading) }
+    host.body(this.number(t), bodyFor(this.kindOf(t), t))
+    this.tale(`${p.name} takes ${t.name} off`)
   }
   /** Moves a thing to where its home and its pose have it. */
   private settle(t: ThingState): void {
@@ -1046,12 +1072,14 @@ export class World {
     for (const t of this.s.things) {
       const way = this.def.things[t.name]?.where["way"] as unknown[] | undefined
       if (t.track) { if (way) resume(this, t, way, this.travelOf(t) ?? { speed: 0 }); else t.track = null }
-      this.ask(t)
+      // The engine has it as its kind says, and the pose may say otherwise.
       if (t.cloth) dress(this, t, {}, true)
+      this.ask(t)
       host.model(t.slot, t.lit ? t.model : unlit(t.model))
       host.body(t.slot, bodyFor(this.kindOf(t), t))
       if (!t.holder && !t.gone) this.settle(t)
     }
+    tellGrips(this, true)
   }
   /** What a rule gives back, or nothing when there is a number in it that is none. Things stay as they are then. */
   private given<T>(rule: string, f: Function, got: T): T | undefined {
@@ -1064,7 +1092,7 @@ export class World {
     const want = this.ask(t)
     if (want?.play !== undefined) {
       t.played = (t.played ?? 0) + want.play * this.s.dt
-      if (!host.play(t.slot, t.played)) this.fail(`${t.kind}.pose`, new Refusal(`${t.name} can't play: its model ${t.model} has no clip that moves its parts`, { at: `kinds/${t.kind}`, example: 'model({ size: [2, 3, 2], file: "windmill.glb" })' }))
+      if (!host.play(t.slot, t.played)) this.fail(`${t.kind}.pose`, this.noClips(t))
     }
     const p = t.pose
     // While someone is in its way, its time stands still.
@@ -1084,6 +1112,11 @@ export class World {
       dress(this, t, want)
       return true
     } catch (e) { this.fail(`${t.kind}.pose`, e); return false }
+  }
+  /** Why nothing of a thing plays: its model names none of the clips of its file. */
+  private noClips(t: ThingState): Refusal {
+    const there = this.files.clips_there.get(t.model) ?? []
+    return new Refusal(`${t.name} can't play: ${there.length ? `its model ${t.model} doesn't say which clips of its file that runs` : `there are no clips in the file of its model ${t.model}`}`, { at: `assets/${t.model}`, valid: [...there], example: `clips: ["${there[0] ?? "turn"}"]` })
   }
   /** Asks the kind of a thing for its pose, and shows all of it that takes no time. */
   private ask(t: ThingState): Pose | undefined {
@@ -1453,10 +1486,11 @@ export class World {
     this.fillHands()
     beginCamera(this)
     for (const p of [...this.s.people]) { const put = p.spawned ? undefined : this.def.things[p.name]; if (put) bring(this, p, itemsOf(put)) }
+    for (const t of this.s.things) if (t.cloth && !t.gone) lay(this, t)
     this.call(`${this.s.place}.start`, this.def.on?.["start"], {})
     for (const p of this.s.people) if (p.route.spots.length && p.task.name === "none") p.task = { ...resting(0), name: "patrol", step: 0 }
     for (const x of [...this.s.things, ...this.s.people]) if (!x.spawned && this.isThere(x) && !("home" in x && x.gone)) this.tell(x, "start")
-    for (const t of this.s.things) { if (t.cloth && !t.gone) lay(this, t); this.pose(t) }
+    for (const t of this.s.things) this.pose(t)
     lampsOff(this)
     this.tellEffects()
     tellGrips(this, true)
@@ -1663,7 +1697,7 @@ export class World {
       if (p.rides) return
       const doing = p.posture === "lies" ? DOING.lie : p.posture === "sits" ? DOING.sit : p.act?.name === "phone" ? DOING.phone : p.saying || speaks(this, p.name) ? DOING.talk : DOING.stand
       const seat = p.seat ? this.thing(p.seat) : null
-      host.person(p.slot, p.at, p.heading, p.speed, p.side, p.sneaks, doing, (seat && this.modelOf(seat)?.top) ?? SEAT, p.looks)
+      host.person(p.slot, p.at, p.heading, p.speed, p.side, p.sneaks, doing, seat ? needSeat(this.files, seat.kind, this.kindOf(seat), seat.model)[1] : 0, p.looks)
     })
     // The engine hides those whom it hears nothing of, up to the last number that it hears of.
     const spare = Math.max(-1, ...Object.values(this.spares.people).flat())
@@ -1685,11 +1719,11 @@ export class World {
     }
     host.acts(names, numbers)
     for (const p of [this.s.player, ...this.s.people]) {
-      if (!this.wardrobes[p.kind]?.length || (p !== this.s.player && !this.isThere(p))) continue
+      if (!canWear(this.wardrobes[p.kind]) || (p !== this.s.player && !this.isThere(p))) continue
       const who = p === this.s.player ? 1 : p.slot + 2, worn = p.clothes?.worn ?? [], now = JSON.stringify(worn)
       if (this.dressed.get(who) === now) continue
       this.dressed.set(who, now)
-      host.wears(who, worn)
+      host.wears(who, worn.map(x => (x.thing === undefined ? x : { ...x, thing: this.numberOf(x.thing) })))
     }
     host.loops(this.s.loops.map(keyOf), this.s.loops.flatMap(l => [...this.placeOf(l), l.loud, l.speech ? 1 : 0, l.pitch ?? 1]))
   }

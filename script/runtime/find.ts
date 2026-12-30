@@ -7,8 +7,8 @@ export interface Asked { words: string; want: "model" | "material" | ""; size: V
 
 /** Something that may fit. Its names are lists of words, of which the last one says what it is. */
 interface Candidate { id: string; names: string[][]; plain: Set<string>; tags: Set<string>; size: V3 | null; triangles?: number; loved?: number; source?: Source }
-/** Where something from elsewhere comes from, and how a surface sounds. */
-interface Source { title: string; by: string; like: string }
+/** Where something from elsewhere comes from, and the words of Poly Haven for what it is. */
+interface Source { title: string; by: string; categories: string[] }
 
 export interface Choice { id: string; size: V3 | null; triangles?: number; source?: Source }
 export interface Answer {
@@ -143,8 +143,6 @@ const SURFACES_HERE: Record<string, string> = {
 
 /** What Poly Haven tells about one thing. Its lengths are in millimeters, and its models have their height last. */
 interface Entry { name: string; authors?: Record<string, string>; tags?: string[]; categories?: string[]; category?: string; dimensions?: number[]; polycount?: number; download_count?: number }
-/** What a surface of these categories sounds like. The first one that is found counts. */
-const SOUNDS_LIKE = [["raw wood", "wood"], ["wood", "wood"], ["bark", "wood"], ["metal", "metal"], ["fabric", "fabric"], ["leather", "fabric"], ["carpet", "fabric"], ["grass", "grass"], ["tiles", "ceramic"], ["brick", "brick"], ["plaster", "plaster"]] as const
 function listed(text: string, surface: boolean): Candidate[] {
   const all = JSON.parse(text) as Record<string, Entry>
   // Most tags belong to many things.
@@ -162,7 +160,7 @@ function listed(text: string, surface: boolean): Candidate[] {
     const tags = [...(e.tags ?? []), ...(e.categories ?? []).filter(c => !c.startsWith("collection")), ...(e.category ?? "").split("/").slice(1)]
     return {
       id: `polyhaven:${id}`, ...named(e.name), tags: new Set(tags.flatMap(wordsOf)), size, ...(e.polycount ? { triangles: e.polycount } : {}), loved: Math.log10(1 + (e.download_count ?? 0)) * 0.04,
-      source: { title: e.name, by: Object.keys(e.authors ?? {}).join(" and "), like: SOUNDS_LIKE.find(([c]) => e.categories?.includes(c))?.[1] ?? "stone" },
+      source: { title: e.name, by: Object.keys(e.authors ?? {}).join(" and "), categories: e.categories ?? [] },
     }
   })
 }

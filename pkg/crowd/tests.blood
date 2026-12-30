@@ -1,8 +1,10 @@
 /// Small made-up streets for the tests.
 namespace ichor.crowd
 
-priv fn block(mut s: ichor.scene.Scene, low: math.Vec3, high: math.Vec3) {
-    let mesh = s.add_box(high.sub(low).scale(0.5), 0)
+priv fn block(mut s: ichor.scene.Scene, low: math.Vec3, high: math.Vec3) { block_of(mut s, low, high, 0) }
+
+priv fn block_of(mut s: ichor.scene.Scene, low: math.Vec3, high: math.Vec3, material: u32) {
+    let mesh = s.add_box(high.sub(low).scale(0.5), material)
     let object = s.add_object("block", false)
     s.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.from_translation(low.add(high).scale(0.5)) })
 }
@@ -98,6 +100,8 @@ test "ground that no way leads to from the start is found at its spots, and no w
 
 test "people step onto curbs but not onto walls, and like the sidewalk" {
     let s = square()
+    let road = s.add_material("road", ichor.scene.Material { matter: .Road, flags: ichor.scene.MATERIAL_GROUND })
+    block_of(mut s, math.Vec3.new(-12.0, -0.5, -15.0), math.Vec3.new(3.0, 0.001, 15.0), road)
     block(mut s, math.Vec3.new(3.0, 0.0, -15.0), math.Vec3.new(15.0, 0.14, 15.0))
     block(mut s, math.Vec3.new(-15.0, 0.0, -15.0), math.Vec3.new(-12.0, 0.5, 15.0))
     let g = Ground.new(s, EYE)
@@ -107,8 +111,9 @@ test "people step onto curbs but not onto walls, and like the sidewalk" {
     assert !g.is_open(-13.0, 0.0)
     assert g.kind[g.cell(5.0, 0.0).to_u64()] == SIDEWALK
     assert g.kind[g.cell(1.0, 0.0).to_u64()] == ROAD
-    // Beside a wall and far from the curb is fine too.
-    for i in g.spots { assert g.place(i).x > 3.0 || g.place(i).x < -8.0 || g.place(i).z.abs() > 10.0 }
+    // They stroll on the sidewalk only.
+    assert g.spots.len() > 0
+    for i in g.spots { assert g.place(i).x > 2.8 }
 }
 
 test "people go up stairs, and around something that only begins as low as a stair" {

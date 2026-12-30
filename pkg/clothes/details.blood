@@ -4,7 +4,8 @@ namespace ichor.clothes
 
 /// What a part of the drawn mesh is made of.
 pub enum Stuff {
-    Cloth { fabric: str, dye: math.Vec3 }
+    /// `own` tells that the pieces keep this color when the garment is dyed.
+    Cloth { fabric: str, dye: math.Vec3, own: bool }
     Thread { color: math.Vec3 }
     Metal { of: str, dye: Option<math.Vec3> }
 }
@@ -502,7 +503,7 @@ fn Part.face(mut p: Part, a: u32, b: u32, c: u32) { for x in [a, b, c] { p.indic
 /// Hangs the skin of a piece on the cloth.
 fn Maker.dress(m: Maker, piece: u32, skin: Skin) -> Part {
     let p = m.garment.piece(piece)
-    let out = Part { stuff: .Cloth { fabric: p.fabric.clone(), dye: p.dye } }
+    let out = Part { stuff: .Cloth { fabric: p.fabric.clone(), dye: p.dye, own: p.own_dye } }
     let normals = skin.normals()
     let wefts = skin.wefts(normals, math.Vec2.new(p.warp.y, -p.warp.x))
     for i in 0..skin.at.len() { let _ = out.add(m.hang(piece, skin.at[i], skin.height[i], normals[i], wefts[i]), p.bolt(skin.bolt[i], true).add(m.atlas.shifts[piece.to_u64()])) }
@@ -772,9 +773,9 @@ priv fn Maker.piece(m: Maker, piece: u32, grow: f32) -> Vec<Part> {
     out
 }
 
-priv fn same_stuff(a: Stuff, b: Stuff) -> bool {
-    match (a, b) {
-        (.Cloth { fabric: f, dye: d }, .Cloth { fabric: g, dye: e }) => f == g && d == e
+priv fn same_stuff(one: Stuff, other: Stuff) -> bool {
+    match (one, other) {
+        (.Cloth { fabric: f, dye: d, own: a }, .Cloth { fabric: g, dye: e, own: b }) => f == g && d == e && a == b
         (.Thread { color: c }, .Thread { color: d }) => c == d
         (.Metal { of: f, dye: d }, .Metal { of: g, dye: e }) => f == g && d == e
         _ => false

@@ -14,7 +14,7 @@ priv fn off(a: Aimer, goal: math.Vec3) -> f32 {
 }
 
 test "barrels point at what shots hit, for the player and for characters, near and far" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let folders = range([("places/yard.ts", "  on: {\n", AIMING)])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
         let l = live(folders)?
@@ -38,7 +38,7 @@ test "barrels point at what shots hit, for the player and for characters, near a
 }
 
 test "a wall before someone draws back what they aim with, and a shot lifts it for a moment" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let near = "  on: {\n    start({ world, player }) { player.give(world.spawn(\"blaster\", { at: player.at })); world.spawn(\"wall\", { at: [0, 0, 7.4] }) },\n"
         let folders = range([("places/yard.ts", "  on: {\n", near)])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }

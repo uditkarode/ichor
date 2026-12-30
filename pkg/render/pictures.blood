@@ -62,15 +62,30 @@ struct Packing {
     blocks: ichor.gpu.Buffer = ichor.gpu.Buffer {}
 }
 
-fn Packing.finish(mut p: Packing, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    let .Some(cmd) = p.pending else { return }
-    p.pending = .None
+/// A material often has several pictures of the same size. Reuse
+/// their temporary buffers after the last copy, without keeping a
+/// large allocation for a smaller picture. Zero scratch means the
+/// blocks share the upload.
+priv fn Packing.retire(mut p: Packing, dev: ichor.gpu.Device, size: u64, scratch: u64) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if p.texels.raw == 0 { return }
+    let keep = false
     defer {
-        ichor.gpu.Gpu.release(cmd)
-        if p.blocks != p.texels { ichor.gpu.Gpu.free_buffer(dev, p.blocks) }
-        ichor.gpu.Gpu.free_buffer(dev, p.texels)
+        if !keep {
+            if p.blocks != p.texels { ichor.gpu.Gpu.free_buffer(dev, p.blocks) }
+            ichor.gpu.Gpu.free_buffer(dev, p.texels)
+            p = Packing {}
+        }
     }
-    ichor.gpu.Gpu.wait(cmd)?
+    if p.pending is .Some(cmd) {
+        p.pending = .None
+        defer ichor.gpu.Gpu.release(cmd)
+        ichor.gpu.Gpu.wait(cmd)?
+    }
+    keep = size != 0 && p.texels.size == size && scratch == (if p.blocks == p.texels { 0 } else { p.blocks.size })
+}
+
+fn Packing.finish(mut p: Packing, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    p.retire(dev, 0, 0)?
 }
 
 /// Loads a picture without the mips above `limit` pixels.
@@ -80,19 +95,22 @@ fn Packing.load_picture(mut p: Packing, dev: ichor.gpu.Device, packer: Packer, f
 }
 
 priv fn Packing.pack(mut p: Packing, dev: ichor.gpu.Device, packer: Packer, picture: image.Image, file: ichor.scene.TextureFile, limit: u32) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    p.finish(dev)?
     let levels = levels_of(picture.w, picture.h, limit)
     let first: u64 = 0
     while std.num.max(levels[first].width, levels[first].height) > limit { first += 1 }
     let last = levels[levels.len() - 1]
-    let t = ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: levels[first].width, height: levels[first].height, format: if file.srgb { .BC7Srgb } else { .BC7 }, mips: (levels.len() - first).to_u32() })?
     // The eight addresses of write_bake_block fit in the same
     // upload, aligned for both Metal and Vulkan.
     let frame_at = (texel_bytes(levels) + 255) / 256 * 256
-    let texels = ichor.gpu.Gpu.new_buffer(dev, frame_at + 64, .Upload)?
     let packed = (last.block + 1) * PACKED_BYTES
-    let reuse = reuse_original(levels, first, packed)
-    let blocks = if reuse { texels } else { ichor.gpu.Gpu.new_buffer(dev, packed, .Scratch)? }
+    let scratch = if reuse_original(levels, first, packed) { 0u64 } else { packed }
+    p.retire(dev, frame_at + 64, scratch)?
+    let t = ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: levels[first].width, height: levels[first].height, format: if file.srgb { .BC7Srgb } else { .BC7 }, mips: (levels.len() - first).to_u32() })?
+    if p.texels.raw == 0 {
+        p.texels = ichor.gpu.Gpu.new_buffer(dev, frame_at + 64, .Upload)?
+        p.blocks = if scratch == 0 { p.texels } else { ichor.gpu.Gpu.new_buffer(dev, scratch, .Scratch)? }
+    }
+    let (texels, blocks) = (p.texels, p.blocks)
     ichor.gpu.Gpu.write_bytes(texels, 0, picture.pixels)
     let nothing = ichor.gpu.Buffer {}
     let b = Block.new(false)
@@ -117,11 +135,10 @@ priv fn Packing.pack(mut p: Packing, dev: ichor.gpu.Device, packer: Packer, pict
         ichor.gpu.Gpu.barrier(pass)
     }
     ichor.gpu.Gpu.end_pass(pass, dev)
-    for i in first..levels.len() { ichor.gpu.Gpu.copy_buffer_to_texture(cmd, dev, blocks, levels[i].block * PACKED_BYTES, t, (i - first).to_u32()) }
+    let offsets = [levels[i].block * PACKED_BYTES for i in first..levels.len()]
+    ichor.gpu.Gpu.copy_buffer_to_texture(cmd, dev, blocks, offsets, t)
     ichor.gpu.Gpu.commit(cmd)
     p.pending = .Some(cmd)
-    p.texels = texels
-    p.blocks = blocks
     t
 }
 
@@ -138,9 +155,14 @@ test "finishing the last picture works with separate and shared storage" {
             assert packing.pending is .Some
             assert (packing.blocks == packing.texels) == (limit < 8)
             assert t.width == limit && t.height == limit
+            let scratch = if limit == 8 { packing.blocks.size } else { 0u64 }
+            let size = packing.texels.size
+            packing.retire(dev, size, scratch)?
+            assert packing.pending is .None && packing.texels.raw != 0 && packing.blocks.raw != 0
+            let _ = packing.pack(dev, packer, image_, file, limit)?
         }
         packing.finish(dev)?
-        assert packing.pending is .None
+        assert packing.pending is .None && packing.texels.raw == 0 && packing.blocks.raw == 0
         packing.finish(dev)?
     }
 }

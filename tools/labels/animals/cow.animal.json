@@ -1,0 +1,58 @@
+{
+ "about": "black and white cow with horns",
+ "front": "+z",
+ "stands": "bind",
+ "shoulder": 1.4,
+ "hips": "Bip01 Spine_00",
+ "spine": ["Bip01 Spine1_02", "Bip01 Spine2_03"],
+ "chest": "Bip01 Neck_04",
+ "neck": ["Bip01 Neck1_05"],
+ "head": "Bip01 Head_06",
+ "jaw": "Bone07_016",
+ "tail": ["Bip01 Tail_042", "Bip01 Tail1_043", "Bip01 Tail2_044", "Bip01 Tail3_045", "Bip01 Tail4_046"],
+ "wings": null,
+ "eyes": ["Bone05(mirrored)_012", "Bone05_014"],
+ "mouth": [0, 141, 126],
+ "legs": [
+  {
+   "end": "front",
+   "side": "left",
+   "bones": ["Bip01 L Clavicle_018", "Bip01 L UpperArm_019", "Bip01 L Forearm_020", "Bip01 L Hand_021", "Bip01 L Finger0_022"],
+   "joints": ["Bip01 L UpperArm_019", "Bip01 L Forearm_020", "Bip01 L Hand_021"],
+   "bend": "ahead"
+  },
+  {
+   "end": "front",
+   "side": "right",
+   "bones": ["Bip01 R Clavicle_024", "Bip01 R UpperArm_025", "Bip01 R Forearm_026", "Bip01 R Hand_027", "Bip01 R Finger0_028"],
+   "joints": ["Bip01 R UpperArm_025", "Bip01 R Forearm_026", "Bip01 R Hand_027"],
+   "bend": "ahead"
+  },
+  {
+   "end": "hind",
+   "side": "left",
+   "bones": ["Bip01 L Thigh_030", "Bip01 L Calf_031", "Bip01 L HorseLink_032", "Bip01 L Foot_033", "Bip01 L Toe0_034"],
+   "joints": ["Bip01 L Thigh_030", "Bip01 L Calf_031", "Bip01 L HorseLink_032"],
+   "bend": "ahead"
+  },
+  {
+   "end": "hind",
+   "side": "right",
+   "bones": ["Bip01 R Thigh_036", "Bip01 R Calf_037", "Bip01 R HorseLink_038", "Bip01 R Foot_039", "Bip01 R Toe0_040"],
+   "joints": ["Bip01 R Thigh_036", "Bip01 R Calf_037", "Bip01 R HorseLink_038"],
+   "bend": "ahead"
+  }
+ ],
+ "materials": {"material": {"is": "hide"}},
+ "clips": {
+  "Eat": {"does": "eat", "loops": true},
+  "Idle_01": {"does": "idle", "loops": true},
+  "Idle_02_Chew": {"does": "idle", "loops": true},
+  "Walk": {"does": "walk", "loops": true, "speed": 0.76}
+ },
+ "borrow": {"creep": "wolf", "run": "wolf", "trot": "wolf"},
+ "gaits": ["walk"],
+ "speeds": {"walk": 1.3, "trot": 3.44, "run": 8.15, "creep": 0.82},
+ "source": "https://sketchfab.com/3d-models/cfacf56db7934b6cb7382fd1c3e428f1",
+ "license": "CC BY 4.0"
+}
