@@ -25,6 +25,13 @@ float3 near_side(FRAME, float3 p, uint lamp, float3 to) {
     float behind = dot(to + p - float3(F.lamp_spots[lamp].at), dir);
     return behind > 0.0f ? to - dir * (2.0f * behind) : to;
 }
+// The same for the middle of a lamp, which in a closed one lies behind its own surface: up to the ball around the whole lamp.
+float3 near_middle(FRAME, float3 p, uint lamp) {
+    LampSpot l = F.lamp_spots[lamp];
+    float3 to = float3(l.at) - p;
+    if (F.lamps[lamp].closed == 0u || cloth_here(F) != 0u) return to;
+    return to * max(1.0f - 1.02f * l.radius / max(length(to), 1e-6f), 0.05f);
+}
 
 // Cells of lamps that begin at the ground belong to what is above it.
 #define LAMP_ABOVE 0.2f
