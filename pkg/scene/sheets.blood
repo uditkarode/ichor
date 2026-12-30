@@ -16,13 +16,11 @@ pub fn Scene.add_drape(mut s: Scene, mesh: u32, object: u32, sheet: u32) {
 
 /// What cloth of a fabric looks like in a color, or cloth of no fabric when its number is 0. It is one layer that light goes through.
 pub fn cloth_material(fabric: u32, color: math.Vec3) -> Material {
-    Material { base: color.min(math.Vec3.splat(WHITEST)), roughness: fabric_rough(fabric), specular: math.Vec3.new(0.0, 0.04, 0.0), flags: MATERIAL_METAL_ROUGH | MATERIAL_CLOTH, fabric }
+    Material { base: color.min(math.Vec3.splat(WHITEST)), roughness: fabric_rough(fabric), specular: math.Vec3.new(0.0, 0.04, 0.0), flags: MATERIAL_METAL_ROUGH | MATERIAL_CLOTH, fabric, threads: Threads.Bolt { wide: 1.0, high: 1.0 } }
 }
 
 /// A model for things that are a cloth, for whoever asks how large they are. The scene shows the cloth itself, which has no parts that move.
-pub fn Scene.cloth_model(mut s: Scene, name: str, size: math.Vec3) -> Model {
-    Model { name: name.clone(), size, middle: math.Vec3.new(0.0, size.y * 0.5, 0.0), corners: [], round: false, solids: [], material: s.add_material_like(name, cloth_material(0, math.Vec3.splat(0.5)), "fabric"), pieces: [] }
-}
+pub fn cloth_model(name: str, size: math.Vec3) -> Model { Model { name: name.clone(), size, middle: math.Vec3.new(0.0, size.y * 0.5, 0.0), pieces: [], made_of: "fabric" } }
 
 /// The number that a fabric has in `Scene.cloth`, which takes it in when it is new there. `fabric` is its number among those of the engine.
 pub fn Scene.cloth_fabric(mut s: Scene, fabric: u32) -> u32 {
@@ -32,10 +30,14 @@ pub fn Scene.cloth_fabric(mut s: Scene, fabric: u32) -> u32 {
     s.woven.len().to_u32() - 1
 }
 
-/// Adds a sheet to `Scene.cloth` and shows it in one material. Each triangle of the cloth is drawn as `split` times `split` ones. Returns the number of
-/// the sheet.
-pub fn Scene.add_sheet(mut s: Scene, move sheet: ichor.cloth.Sheet, split: u32, material: u32) -> u32 {
+/// Meters between the two layers of a hem. Closer ones would be one for rays.
+priv const HEM_UNDER: f32 = 0.001
+
+/// Adds a sheet to `Scene.cloth` and shows it in one material. Each triangle of the cloth is drawn as `split` times `split` ones, and a rectangle can have
+/// a hem that is `hem` meters wide. Returns the number of the sheet.
+pub fn Scene.add_sheet(mut s: Scene, move sheet: ichor.cloth.Sheet, split: u32, material: u32, hem: f32) -> u32 {
     let d = sheet.surface(split)
+    if hem > 0.0 { sheet.hem(mut d, hem, HEM_UNDER) }
     let first_vertex = s.vertex_count()
     let first_index = s.indices.len()
     let half = math.Vec3.ZERO
@@ -83,7 +85,7 @@ pub fn Scene.add_solids(mut s: Scene) -> Vec<(u32, u64)> {
         let number = mover
         if o.moves { mover += 1 }
         let mesh = s.meshes[i.mesh.to_u64()]
-        if o.thin || o.bends || o.alive || o.walled || mesh.proxy || mesh.triangles == 0 || !is_firm(s.materials[mesh.material.to_u64()]) { continue }
+        if o.thin || o.bends || o.alive is .Some(_) || o.walled || mesh.proxy || mesh.triangles == 0 || !is_firm(s.materials[mesh.material.to_u64()]) { continue }
         if !o.moves {
             let b = s.bounds(i)
             let apart = b.min.sub(high).max(low.sub(b.max)).max(math.Vec3.ZERO)
@@ -110,7 +112,7 @@ test "a sheet is as large as its cloth, faces up and knows its threads" {
     let wool = s.cloth_fabric(fabric_number("wool"))
     assert wool == 0 && s.cloth_fabric(fabric_number("silk")) == 1 && s.cloth_fabric(fabric_number("wool")) == 0
     assert s.cloth.fabrics[0].weight > s.cloth.fabrics[1].weight
-    assert s.add_sheet(ichor.cloth.grid(1.0, 0.5, 0.25, wool), 2, m) == 0
+    assert s.add_sheet(ichor.cloth.grid(1.0, 0.5, 0.25, wool), 2, m, 0.0) == 0
     let mesh = s.meshes[s.instances[0].mesh.to_u64()]
     assert mesh.vertices.to_u64() == s.cloth.sheets[0].wraps.len() && mesh.triangles.to_u64() == s.cloth.sheets[0].triangles.len() * 4
     let area: f32 = 0.0
@@ -121,10 +123,33 @@ test "a sheet is as large as its cloth, faces up and knows its threads" {
         area += n.y * 0.5
     }
     assert (area - 0.5).abs() < 1.0e-5
+    // One in its texture coordinates is one meter of the bolt.
+    assert cloth_material(wool, math.Vec3.ONE).threads == Threads.Bolt { wide: 1.0, high: 1.0 }
     // The bitangent goes along the warp, which is where the second coordinate grows.
     let warp = math.Vec3.Y.cross(math.Vec3.X)
     let (first, last) = (s.cloth.sheets[0].points[0], s.cloth.sheets[0].points[s.cloth.sheets[0].points.len() - 1])
     assert last.sub(first).dot(warp) > 0.49
+}
+
+test "a hem is a second layer below the edge" {
+    let s = Scene.new()
+    let m = s.add_material("wool", Material {})
+    let wool = s.cloth_fabric(fabric_number("wool"))
+    let _ = s.add_sheet(ichor.cloth.grid(1.0, 0.5, 0.05, wool), 2, m, 0.025)
+    let sheet: view ichor.cloth.Sheet = s.cloth.sheets[0]
+    let mesh = s.meshes[s.instances[0].mesh.to_u64()]
+    assert mesh.vertices.to_u64() == sheet.wraps.len()
+    let (area, inner) = (0.0f32, 0.0f32)
+    for t in sheet.triangles.len() * 4..mesh.triangles.to_u64() {
+        let (a, b, c) = (s.position(s.indices[t * 3].to_u64()), s.position(s.indices[t * 3 + 1].to_u64()), s.position(s.indices[t * 3 + 2].to_u64()))
+        area += b.sub(a).cross(c.sub(a)).y * 0.5
+        for p in [a, b, c] {
+            assert (p.y + HEM_UNDER).abs() < 1.0e-6
+            inner = std.f32.max(inner, std.f32.min(0.5 - p.x.abs(), 0.25 - p.z.abs()))
+        }
+    }
+    // A frame 2.5 cm wide around 1 m by 0.5 m.
+    assert (area - (0.5 - 0.95 * 0.45)).abs() < 1.0e-4 && (inner - 0.025).abs() < 1.0e-5
 }
 
 test "each sheet has vertices of its own, after all others in the wind" {
@@ -134,15 +159,17 @@ test "each sheet has vertices of its own, after all others in the wind" {
     let hem = s.add_box(math.Vec3.splat(0.1), wool)
     let fabric = s.cloth_fabric(8)
     for n in 0u32..2 {
-        assert s.add_sheet(ichor.cloth.grid(1.0, 1.0, 0.5, fabric), 1, wool) == n
+        assert s.add_sheet(ichor.cloth.grid(1.0, 1.0, 0.5, fabric), 1, wool, 0.0) == n
         if n == 1 { s.add_drape(hem, s.instances[1].object, n) }
     }
     let plant = s.add_object("plant", false)
     let green = s.add_box(math.Vec3.new(0.2, 0.1, 0.01), leaf)
+    s.meshes[green.to_u64()].held = s.add_held([math.Vec3.new(-0.2, 0.0, 0.0) for _ in 0..24], [])
     s.instances.push(Instance { mesh: green, object: plant, to_world: math.Transform.IDENTITY })
     let count = s.vertex_count()
     let own = s.cloth.sheets[0].wraps.len()
     assert s.objects[0].thin && !s.objects[2].thin
+    let rest: Vec<u32> = [s.meshes[s.instances[d.instance.to_u64()].mesh.to_u64()].first_vertex for d in s.drapes]
     let w = s.find_windy()
     assert w.sheets == 2 && w.swingers.len() == 3
     assert [b.kind for b in w.blown] == [Blows.Leaves, .Sheet, .Sheet, .Sheet]
@@ -153,7 +180,9 @@ test "each sheet has vertices of its own, after all others in the wind" {
         assert s.instances[b.instance.to_u64()].mesh == b.mesh
         assert s.meshes[b.mesh.to_u64()].first_vertex == w.first_vertex + b.first
     }
-    assert w.blown[1].first != w.blown[2].first && w.blown[1].shift.to_u64() + own == w.blown[2].shift.to_u64()
+    // The shift leads back to where each part is at rest.
+    for i in 0..3 { assert w.first_vertex + w.blown[i + 1].first - w.blown[i + 1].shift == rest[i] }
+    assert w.blown[1].first != w.blown[2].first
 }
 
 test "rooms and things are solid for cloth, and leaves, sheets and what is only seen are not" {
@@ -162,9 +191,9 @@ test "rooms and things are solid for cloth, and leaves, sheets and what is only 
         let wood = s.add_material("wood", Material { roughness: 0.6 })
         let leaf = s.add_material("leaves", Material { flags: MATERIAL_CUTOUT | MATERIAL_FOLIAGE, matter: .Leaves })
         assert s.add_solids().len() == 0
-        let _ = s.add_sheet(ichor.cloth.grid(1.0, 1.0, 0.5, s.cloth_fabric(8)), 1, wood)
-        s.add_blocks([(Block { at: math.Vec3.new(0.0, -0.1, 0.0), half: math.Vec3.new(3.0, 0.1, 2.0), heading: 0.3 }, "oak")])
-        s.add_blocks_as("skirting", true, [(Block { at: math.Vec3.new(0.0, 0.1, 2.0), half: math.Vec3.new(3.0, 0.1, 0.01) }, "oak")])
+        let _ = s.add_sheet(ichor.cloth.grid(1.0, 1.0, 0.5, s.cloth_fabric(8)), 1, wood, 0.0)
+        s.add_blocks([(Block { at: math.Vec3.new(0.0, -0.1, 0.0), half: math.Vec3.new(3.0, 0.1, 2.0), heading: 0.3 }, "oak")])?
+        s.add_slabs("skirting", true, [Slab { block: Block { at: math.Vec3.new(0.0, 0.1, 2.0), half: math.Vec3.new(3.0, 0.1, 0.01) }, of: "oak" }])?
         let box = s.add_box(math.Vec3.new(0.1, 0.2, 0.3), wood)
         let (still, plant, loose) = (s.add_object("chest", false), s.add_object("plant", false), s.add_object("ball", true))
         let far_ = math.Transform.from_translation(math.Vec3.new(40.0, 0.0, 0.0))

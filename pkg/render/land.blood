@@ -60,15 +60,15 @@ fn LandShown.new(dev: ichor.gpu.Device, land: ichor.scene.Land, mut list: Vec<ic
 /// Shows the plants that have places of their own.
 fn World.plant(mut w: World) {
     let .Some(shown) = w.land else { return }
-    let all: Vec<(u64, str, Vec<f32>, f32, f32, f32)> = []
+    let all: Vec<(u64, str, Vec<f32>, f32, bool, f32, f32)> = []
     for g in 0..shown.land.growths.len() {
         let x = shown.land.growths[g]
         if x.every > 0.0 { continue }
-        for f in x.forms { if f.places.len() > 0 { for d in 0..f.models.len() { all.push((FIRST_GROWTH + g, f.models[d].clone(), f.places.clone(), x.sway, if d == 0 { 0.0 } else { x.upto[d - 1] }, x.upto[d])) } } }
+        for f in x.forms { if f.places.len() > 0 { for d in 0..f.models.len() { all.push((FIRST_GROWTH + g, f.models[d].clone(), f.places.clone(), x.sway, x.tree, if d == 0 { 0.0 } else { x.upto[d - 1] }, x.upto[d])) } } }
     }
     for a in all {
         w.show_copies(a.0, a.1, a.2)
-        w.grow_copies(a.0, a.1, a.3, a.4, a.5)
+        w.grow_copies(a.0, a.1, a.3, a.4, a.5, a.6)
     }
 }
 
@@ -106,7 +106,7 @@ fn World.settle_land(mut w: World, eye: math.Vec3, seconds: f32) {
         for f in 0..forms {
             let model = s.land.growths[g].forms[f].models[0].clone()
             w.show_copies(FIRST_GROWTH + g, model, s.meadows[m].lists[f])
-            w.grow_copies(FIRST_GROWTH + g, model, sway, near, upto)
+            w.grow_copies(FIRST_GROWTH + g, model, sway, false, near, upto)
         }
     }
     w.land = .Some(s)

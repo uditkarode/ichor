@@ -30,12 +30,6 @@ priv fn corners(words: [u32], light: u64) -> [math.Vec3; 3] {
     [p, p.add(vec3_at(words, at + 4)), p.add(vec3_at(words, at + 8))]
 }
 
-/// The way a light faces, about.
-priv fn facing(words: [u32], light: u64) -> str {
-    let c = corners(words, light)
-    cell_of(c[1].sub(c[0]).cross(c[2].sub(c[0])).normalize_or_zero(), 0.25)
-}
-
 priv fn cell_of(p: math.Vec3, size: f32) -> str { "${(p.x / size).round().to_i64()} ${(p.y / size).round().to_i64()} ${(p.z / size).round().to_i64()}" }
 
 /// `words` holds a `Light` for each entry of `power`, and `bearers` has what moves with each one. All that moves stands at the
@@ -63,26 +57,13 @@ fn group_lamps(words: [u32], power: [f64], bearers: [u32]) -> LampList {
         let (low, high) = whole.lookup(top) ?? (middles[i], middles[i])
         whole.insert(top, (low.min(middles[i]), high.max(middles[i])))
     }
-    // A beam has one way, so each large side of what has one is a lamp, and its edges are none.
-    let sides: Map<str, f64> = Map.new()
-    let largest: Map<u64, f64> = Map.new()
-    let side_of: Vec<str> = Vec.with_capacity(n)
-    for i in 0..n {
-        side_of.push(if ichor.scene.has_beam(words[i * LIGHT_WORDS + 7]) { "${top_of(mut up, i)} ${facing(words, i)}" } else { "" })
-        if side_of[i] == "" { continue }
-        let all = (sides.lookup(side_of[i]) ?? 0.0) + power[i]
-        sides.insert(side_of[i].clone(), all)
-        let top = top_of(mut up, i)
-        largest.insert(top, std.num.max(largest.lookup(top) ?? 0.0, all))
-    }
     let lamp_of: Map<str, u64> = Map.new()
     let members: Vec<Vec<u64>> = []
     for i in 0..n {
         if power[i] <= 0.0 { continue }
         let top = top_of(mut up, i)
-        if side_of[i] != "" && (sides.lookup(side_of[i]) ?? 0.0) < 0.5 * (largest.lookup(top) ?? 0.0) { continue }
         let (low, high) = whole.lookup(top) ?? (middles[i], middles[i])
-        let key = if low.distance(high) > LARGEST { "${top} ${cell_of(middles[i], LARGEST)} ${side_of[i]}" } else { "${top} ${side_of[i]}" }
+        let key = if low.distance(high) > LARGEST { "${top} ${cell_of(middles[i], LARGEST)}" } else { "$top" }
         if lamp_of.lookup(key) is .Some(k) { members[k].push(i) } else {
             lamp_of.insert(key, members.len())
             members.push([i])
@@ -159,23 +140,4 @@ test "triangles that touch are one lamp" {
     assert g.of[0].0 == g.of[1].0 && g.of[0].0 != g.of[2].0 && g.of[3].0 == 2
     assert (g.of[1].1 - 0.75).abs() < 0.0001
     assert g.parts == [0u32, 0.25f32.to_bits(), 1, 1.0f32.to_bits(), 2, 1.0f32.to_bits(), 3, 1.0f32.to_bits()]
-}
-
-fn push_beam_triangle(mut words: Vec<u32>, e1: math.Vec3, e2: math.Vec3) {
-    push_vec3(mut words, math.Vec3.ZERO)
-    words.push(1.0f32.to_bits())
-    push_vec3(mut words, e1)
-    words.push(5u32 << ichor.scene.BEAM_SHIFT)
-    push_vec3(mut words, e2)
-    for _ in 0..5 { words.push(0) }
-}
-
-test "each side of a flat lamp with a beam is a lamp, and its edge is none" {
-    let words: Vec<u32> = []
-    push_beam_triangle(mut words, math.Vec3.X.scale(0.1), math.Vec3.Y.scale(0.1))
-    push_beam_triangle(mut words, math.Vec3.Y.scale(0.1), math.Vec3.X.scale(0.1))
-    push_beam_triangle(mut words, math.Vec3.X.scale(0.1), math.Vec3.Z.scale(0.01))
-    let g = group_lamps(words, [1.0, 1.0, 0.1], [0, 0, 0])
-    assert g.lamps.len() == 2 * LAMP_WORDS
-    assert g.of[0].0 != g.of[1].0 && g.of[2].1 == 0.0
 }

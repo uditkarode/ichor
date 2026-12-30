@@ -10,7 +10,7 @@ from PIL import Image
 from scipy import ndimage
 from scipy.interpolate import CubicSpline, PchipInterpolator
 
-from shapes import Bag, unit
+from shapes import Bag, Surface, unit
 
 KINDS, STOOLS = 3, 2
 
@@ -254,10 +254,10 @@ def rod(b, points, radius, start, outside=(0, 1, 0), sides=14, straight=False):
     pos, nor, uv, tris = parts[first]
     middle = nor.reshape(len(p), sides + 1, 3)[len(p) // 2, :-1]
     turn = np.argmax(middle @ unit(outside)) / sides
-    parts[first] = (pos, nor, np.stack([uv[:, 0] / (2 * np.pi * r.max()) - turn + 0.5, (start + uv[:, 1]) / ROD_LENGTH], 1), tris)
+    parts[first] = Surface((pos, nor, np.stack([uv[:, 0] / (2 * np.pi * r.max()) - turn + 0.5, (start + uv[:, 1]) / ROD_LENGTH], 1), tris))
     for k in range(first + 1, len(parts)):
         pos, nor, uv, tris = parts[k]
-        parts[k] = (pos, nor, np.full_like(uv, 0.02), tris)
+        parts[k] = Surface((pos, nor, np.full_like(uv, 0.02), tris))
 
 
 def cord(b, points, radius, start=0.0, sides=8, closed=False):
@@ -267,7 +267,7 @@ def cord(b, points, radius, start=0.0, sides=8, closed=False):
         points, sides = np.concatenate([points[:-1:6], points[-1:]]), 5
     b.tube("seat_cord", points, radius, sides, closed=closed)
     pos, nor, uv, tris = parts[first]
-    parts[first] = (pos, nor, np.stack([uv[:, 0] / (2 * np.pi * radius), start + uv[:, 1] / 2.0], 1), tris)
+    parts[first] = Surface((pos, nor, np.stack([uv[:, 0] / (2 * np.pi * radius), start + uv[:, 1] / 2.0], 1), tris))
 
 
 def wrap(b, a, c, radius, turns=8, sides=14):
@@ -394,6 +394,14 @@ def weave(b, outline, radius, side, place, over, cell, around, seed):
 
 
 SEAT = 0.46
+
+
+def told(at, height, table=None):
+    """What a chair says about who sits there: how far behind its middle the floor below their hips is, how high its seat is, and the table
+    in front. Chairs face -z."""
+    return {"seat": {"at": [0.0, 0.0, at], "heading": 0.0, "height": height} | ({"table": table} if table else {})}
+
+
 # The middle of the back, how far it leans back, and how much it curves around who sits there.
 BACK, LEAN, CURVE = np.array([0.0, 0.74, 0.222]), np.radians(7.0), 0.59
 ACROSS_BACK, UP_BACK, BEHIND = np.array([1.0, 0, 0]), np.array([0, np.cos(LEAN), np.sin(LEAN)]), np.array([0, -np.sin(LEAN), np.cos(LEAN)])

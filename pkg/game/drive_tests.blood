@@ -1,7 +1,7 @@
 /// Small games with cars in them.
 namespace ichor.game
 
-priv const CAR: str = "import { kind } from \"ichor\"\nexport default kind({\n  model: { box: [1.8, 1.4, 4] }, drives: true, state: { hits: 0, ins: 0, outs: 0 },\n  on: { hit({ self, other, speed }) { if (other && speed > 2 && (other.kind === \"man\" || other.is_player)) self.hits++ }, get_in({ self }) { self.ins++ }, get_out({ self }) { self.outs++ } },\n})\n"
+priv const CAR: str = "import { kind } from \"ichor\"\nexport default kind({\n  model: { box: [1.8, 1.4, 4] }, weight: 1100,\n  drives: { wheels: [-1.24, 1.24].flatMap(z => [-0.74, 0.74].map(x => ({ at: [x, 0.31, z], radius: 0.31, steers: z < 0 } as const))), seats: [[-0.36, 0.48, 0], [0.36, 0.48, 0]] }, state: { hits: 0, ins: 0, outs: 0 },\n  on: { hit({ self, other, speed }) { if (other && speed > 2 && (other.kind === \"man\" || other.is_player)) self.hits++ }, get_in({ self }) { self.ins++ }, get_out({ self }) { self.outs++ } },\n})\n"
 priv const MAN: str = "import { character } from \"ichor\"\nexport default character({ figure: \"Ann\", state: { done: \"\" }, on: { done({ self, task }) { self.done += task + \" \" } } })\n"
 priv const GROUND: str = """
     import { place, put } from "ichor"
@@ -13,7 +13,7 @@ priv const GROUND: str = """
     """
 
 test "the player gets into a car, drives it to a place with the keys, and gets out where there is room" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let answer = tried_field([("kinds/car.ts", CAR), ("kinds/man.ts", MAN), ("places/field.ts", GROUND), ("tests/it.ts", """
             import { test } from "ichor"
             export default test({ place: "field", within: 100, play({ bot, world, player, expect }) {
@@ -85,7 +85,7 @@ test "the player gets into a car, drives it to a place with the keys, and gets o
 }
 
 test "a car that parks closes the ground below it, and two can ride in one" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let answer = tried_field([("kinds/car.ts", CAR), ("kinds/man.ts", MAN), ("places/field.ts", GROUND), ("tests/it.ts", """
             import { test } from "ichor"
             export default test({ place: "field", within: 90, play({ bot, world, player, expect }) {

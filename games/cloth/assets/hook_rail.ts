@@ -3,6 +3,7 @@ import { each, model } from "ichor"
 /** A board on the wall with three hooks of brass. */
 export default model({
   size: [0.9, 0.16, 0.11],
+  made_of: "wood",
   parts: [
     { box: [0.9, 0.09, 0.02], round: 0.004, at: [0, 0.05, 0.045], material: "walnut" },
     each([-0.32, 0, 0.32], x => ({

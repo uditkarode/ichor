@@ -158,8 +158,10 @@ MADE = {f.__name__: f for f in (steel, brass, iron, paper, plastic, rubber)}
 
 
 def main():
-    OUT.mkdir(parents=True, exist_ok=True)
     names = sys.argv[1:] or [*SCANS, *MADE]
+    if unknown := [n for n in names if n not in SCANS and n not in MADE]:
+        raise SystemExit(f"there is no material called {', '.join(unknown)}, only {', '.join([*SCANS, *MADE])}")
+    OUT.mkdir(parents=True, exist_ok=True)
     for name in names:
         if name in SCANS:
             from_scan(name)

@@ -44,13 +44,23 @@ SUN_HEIGHT, SUN_HEADING = 65, 140
 
 # How cloth divides light, as `core/cloth.h` and `thin_spread` have it. Black linen only leaves the light between its threads. The threads of other fabrics
 # send light back in ways of their own, for which there are no numbers here, so those cases only compare the two tracers.
-OPEN = float(re.search(r"\{([\d.]+)f, [\d.]+f\},  // linen", Path("shaders/core/cloth.h").read_text())[1])
+def passing(fabric): return [float(x) for x in re.search(r"\{([\d.]+)f, ([\d.]+)f\},  // " + fabric, Path("shaders/core/cloth.h").read_text()).groups()]
+
+
+OPEN = passing("linen")[0]
 is_black = False
 
 
 def spread_through(color): return (0 if is_black else scenes.SHEET_PASSES) * np.asarray(color, float)
 def sent_back(color): return (0 if is_black else 1 - scenes.SHEET_PASSES) * np.asarray(color, float)
 def straight(color, cosine): return (OPEN if is_black else 0) * (np.abs(cosine) ** max(-.35 * np.log(max(OPEN, .01)), .35))[..., None] * np.ones(3)
+
+
+def woven_all(fabric, color):
+    """What a fabric sends back, lets through between its fibers and leaves straight between its threads, all together."""
+    open_, turns = passing(fabric)
+    y = np.exp((color - 1 / color) * turns / 2)
+    return (color * (1 - y * y) + y * (1 - color * color)) * (1 - open_) / (1 - color * color * y * y) + open_
 
 
 # The matte layer of `core/brdf.h`.
@@ -328,6 +338,8 @@ def in_motion(args, case, view, wind):
                                  f"record out={to} frames=48 lead=60 samples={args.samples // 4}", "quit"]) + "\n")
     start(args, case, folder, script, to)
     raw = np.fromfile(to, "<u4")
+    # A film has 200 MB.
+    to.unlink()
     size, frames = WIDE * TALL, int(raw[5])
     if tuple(raw[1:5]) != (WIDE, TALL, WIDE, TALL):
         raise SystemExit(f"{to} has pictures of another size")
@@ -390,15 +402,11 @@ def main():
             # The middle of the picture is cloth, and its rim the glowing wall behind.
             wall = np.concatenate([exact[:8].reshape(-1, 3), exact[-8:].reshape(-1, 3)]).mean(0)
             color = np.array([.9] * 3)
-            most = matte_all(CLOTH_ROUGH, sent_back(color), .999) + spread_through(color)
+            most = woven_all("cotton", color) if case == "bleached" else matte_all(CLOTH_ROUGH, sent_back(color), .999) + spread_through(color)
             right = np.broadcast_to(wall * most, (TALL // BLOCK, WIDE // BLOCK, 3))
             where = np.zeros((TALL // BLOCK, WIDE // BLOCK), bool)
             where[4:8, 8:12] = True
-            if case == "bleached":
-                right = np.broadcast_to(wall, right.shape)
-                print("  cloth may give back and let through at most all light, which is 1 here")
-            else:
-                print("  the cloth has to look", " ".join(f"{v:.3f}" for v in most), "as bright as the light around it")
+            print("  the cloth has to look", " ".join(f"{v:.3f}" for v in most), "as bright as the light around it")
         else:
             if lamp is None:
                 lamp = render(args, "open", "lamp")[1][TALL // 2 - 8:TALL // 2 + 8, WIDE // 2 - 8:WIDE // 2 + 8].mean((0, 1))

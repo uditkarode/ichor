@@ -1149,8 +1149,8 @@ struct RingGoes { float3 v; float count, steep; };
 // What the triangles of a ring do to the point in its middle: they pull it as far as they are stretched and leaning, and lose some of it by rubbing. `stiff` is the
 // number of the ring in `F.stiff`. In the first step of a turn comes what lasts for all of it: how far the cloth has given way, and the push of the air that it moves
 // through, with the wind `blows`.
-float3 ring_force(FRAME, uint from_, RingStiff a, uint stiff, SheetState s, SheetTurn t, bool first, SheetPoint p, float3 blows, INOUT(RingGoes) goes) {
-    float3 v = s.v, force = float3(0.0f), lasting = float3(0.0f), e[8], w[8];
+float3 ring_force(FRAME, uint from_, RingStiff a, uint stiff, SheetState s, SheetTurn t, bool first, SheetPoint p, float3 blows, INOUT(RingGoes) goes, INOUT(float3) lasting) {
+    float3 v = s.v, force = float3(0.0f), e[8], w[8];
     // All neighbours are asked for before any of them is needed, which takes the card no longer than asking for one.
     UNROLL for (uint k = 0u; k < 8u; k++) {
         SheetState o = F.states[from_ + (a.r.to[k] & RING_POINT)];
@@ -1195,7 +1195,7 @@ float3 ring_force(FRAME, uint from_, RingStiff a, uint stiff, SheetState s, Shee
         float size = max(length(face), 1e-20f), hard = length(wind) * p.air;
         lasting += face * (hard * dot(wind, face) / size) * 0.98f + wind * (hard * size * 0.02f);
     }
-    return force + lasting * float(F.turn);
+    return force;
 }
 
 // What the folds around a point do to it. `list` is `SheetPoint.bends`.
@@ -1339,7 +1339,6 @@ KERNEL_LINE(sheet_move) {
         blows = F.airs[i];
         t.meets = F.meet_counts[i] | (min(F.hear_counts[i], HEARS_MOST) << 16);
         F.hear_counts[i] = 0u;
-        F.at_turn[i] = t;
         if ((t.about & (TURN_STILL | TURN_FOLLOWS)) == 0u) force = slow_force(F, from_, i, s, p) * float(F.turn);
         if (F.quick_bends == 0u && (t.about & (TURN_STILL | TURN_FOLLOWS)) == 0u) force += bend_force(F, from_, s, p.bends) * float(F.turn);
         SheetPush none = { 0u, 0u, 0u, 0u };
@@ -1353,15 +1352,23 @@ KERNEL_LINE(sheet_move) {
         s.y += sheet_units(s.v.y * dt);
         s.z += sheet_units(s.v.z * dt);
         F.states[to + i] = s;
+        if (first) F.at_turn[i] = t;
         return;
     }
     RingGoes goes = { float3(0.0f), 0.0f, 1.0f };
-    force += ring_force(F, from_, around, i, s, t, first, p, blows, goes);
+    float3 lasting = float3(0.0f);
+    force += ring_force(F, from_, around, i, s, t, first, p, blows, goes, lasting);
     if (F.quick_bends != 0u) force += bend_force(F, from_, s, t.bends);
     for (uint k = 0u; k < t.more >> 24; k++) {
         uint stiff = F.cloth_points + (t.more & 0xffffffu) + k;
-        force += ring_force(F, from_, ring_stiff(F, ring_of(F, i, t.more, k + 1u), stiff), stiff, s, t, first, p, blows, goes);
+        force += ring_force(F, from_, ring_stiff(F, ring_of(F, i, t.more, k + 1u), stiff), stiff, s, t, first, p, blows, goes, lasting);
     }
+    // Pushing only at the start of a turn would feed a swing that takes just as long as a turn.
+    if (first) {
+        t.lasting = packed_float3(lasting);
+        F.at_turn[i] = t;
+    }
+    force += t.lasting;
     SheetBounds bounds;
     bounds.with_ = float4(0.0f);
     UNROLL for (uint k = 0u; k < 4u; k++) {
@@ -1450,13 +1457,15 @@ KERNEL_LINE(sheet_drape) {
     uint from_ = sheet_side(F, push.d);
     SheetState a = F.states[from_ + w.a];
     float3 b = way_to(a, F.states[from_ + w.b]), c = way_to(a, F.states[from_ + w.c]);
-    float2 share = wrap_halves(w.shares), weft_shares = wrap_halves(w.weft);
+    float2 share = wrap_halves(w.shares), weft_shares = wrap_halves(w.weft), beside = wrap_halves(w.beside) * WRAP_BESIDE;
     float3 k = float3(1.0f - share.x - share.y, share.x, share.y), flat_ = b * k.y + c * k.z;
     float3 na = F.normals[w.a], nb = F.normals[w.b], nc = F.normals[w.c], n = normalize(na * k.x + nb * k.y + nc * k.z);
     float3 at = flat_ - (na * (k.x * dot(flat_, na)) + nb * (k.y * dot(flat_ - b, nb)) + nc * (k.z * dot(flat_ - c, nc))) * SHEET_ROUND + n * w.out_;
     float3 weft = b * weft_shares.x + c * weft_shares.y;
     weft = normalize(weft - n * dot(weft, n));
-    float3 warp = cross(n, weft), normal = unpack_direction(w.normal), tangent = unpack_direction(w.tangent & 0xfffeffffu);
+    float3 warp = cross(n, weft);
+    at += weft * beside.x + warp * beside.y;
+    float3 normal = unpack_direction(w.normal), tangent = unpack_direction(w.tangent & 0xfffeffffu);
     uint to = push.b + px.x;
     F.positions_before[push.c + px.x] = F.positions[to];
     F.positions[to] = packed_float3(from_place(F.sheets[F.points[w.a].owner], a, -at));

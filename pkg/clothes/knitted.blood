@@ -30,7 +30,7 @@ fn Relief.pit(r: Relief, x: Hole, p: math.Vec2) -> f32 {
 
 /// How far beside a row of stitches there are rows of points that go with its holes. The pits of a cover stitch are wider than the thread.
 fn Relief.beside(r: Relief, w: Row) -> Vec<f32> {
-    if r.bands[w.band.to_u64()].finish.sewing.cover { [0.0f32, -0.00062, 0.00062, -0.0015, 0.0015] } else { [0.0f32, -0.00062, 0.00062] }
+    if r.bands[w.band.to_u64()].finish.sewing.cover { [0.0f32, -0.0009, 0.0009, -0.0018, 0.0018] } else { [0.0f32, -0.0011, 0.0011] }
 }
 
 /// The strips that lie on a piece.

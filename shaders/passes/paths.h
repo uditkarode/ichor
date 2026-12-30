@@ -248,7 +248,7 @@ KERNEL_LINE(find_paths) {
 KERNEL_LINE(explore_paths) {
     if (px.x >= F.lists[LIST_EXPLORE].count) return;
     uint rng = F.pending[px.x].rng;
-    float3 sun, sunless = explore(F, float3(F.pending[px.x].p), unpack_direction(F.pending[px.x].n), rng, sun);
+    float3 sun, sunless = explore(F, float3(F.pending[px.x].p), unpack_direction(F.pending[px.x].n), true, rng, sun);
     // Read after the rays, which are slower the more a shader holds on to.
     Pending w = F.pending[px.x];
     uint at = w.pixel, flags = w.white >> 24;

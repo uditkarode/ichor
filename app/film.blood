@@ -55,7 +55,7 @@ const LONGEST_FILM: u64 = 36000
 const MOST_SHOTS: u64 = 64
 
 /// Plays a cutscene and saves a picture of each shot side by side: from its middle, or from its begin and its end when its camera moves.
-fn Session.strip_film(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
+fn Session.strip_film(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
     let _ = s.ask_play("engine_film", w.text("cutscene") ?? "")?
     let (width, height) = (s.r.settings.width, s.r.settings.height)
     let p = Strip.new(false, width, height, OF_ALL)

@@ -77,6 +77,8 @@ pub struct Fastening {
     pub spot: Spot
     /// How far outside of the surface it is.
     pub out: f32 = 0.0
+    /// How far beside the spot it is, along the weft and square to it, in meters. What is stiff, such as a button, hangs on one spot with all of its vertices.
+    pub beside: math.Vec2 = math.Vec2.ZERO
     /// Its normal and its tangent in the frame of the cloth there: z goes out of it, x along the weft as far as that is square to z, and y is square to both.
     pub normal: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 1.0 }
     pub tangent: math.Vec3 = math.Vec3 { x: 1.0, y: 0.0, z: 0.0 }

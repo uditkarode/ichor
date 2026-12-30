@@ -1,0 +1,79 @@
+/// Garments as the picture has them: their drawn meshes, with a material for each thing that they are made of.
+namespace ichor
+
+/// Which of `ichor.clothes.DISTANCES` the mesh of a garment has that someone in a game wears.
+const WORN_FINE: u64 = 2
+
+/// Pixels across the sheet on which the pieces of a worn garment lie side by side, which is one to two meters wide.
+const WORN_WIDE: u64 = 2048
+
+/// The pictures that all threads and all metal share, by their numbers in a scene.
+@derive(Copy) struct Trims { thread_ways: u32, thread_light: u32, metal_light: u32, metal_rough: u32 }
+
+/// A picture that was painted here, as the textures of a scene have it.
+fn painted(p: ichor.clothes.Picture, name: str) -> ichor.scene.TextureFile {
+    let held: Vec<u8> = []
+    held.append_copy(std.bytes.of_str("P6\n${p.width} ${p.height}\n255\n"))
+    held.append_copy(p.rgb)
+    ichor.scene.TextureFile { path: name.clone(), srgb: false, held }
+}
+
+fn add_trims(mut s: ichor.scene.Scene) -> Trims {
+    let (ways, light) = ichor.clothes.thread_pictures()
+    let (shine, rough) = ichor.clothes.metal_pictures()
+    Trims {
+        thread_ways: s.add_texture(ichor.scene.TextureFile { normals: true, ..painted(ways, "ways of threads") })
+        thread_light: s.add_texture(ichor.scene.TextureFile { srgb: true, ..painted(light, "threads") })
+        metal_light: s.add_texture(ichor.scene.TextureFile { srgb: true, ..painted(shine, "metal of clothes") })
+        metal_rough: s.add_texture(ichor.scene.TextureFile { rough: true, ..painted(rough, "roughness of the metal of clothes") })
+    }
+}
+
+/// A garment in the scene: its drawn meshes, those of its materials that take the dye of the garment as they were made, and its sheet with the vertices of all
+/// meshes on it, one mesh after the other.
+struct Hanging { meshes: Vec<u32>, dyed: Vec<(u32, ichor.scene.Material)>, sheet: ichor.cloth.Sheet }
+
+priv fn material_of(stuff: ichor.clothes.Stuff, atlas: ichor.clothes.Atlas, t: Trims) -> ichor.scene.Material {
+    match stuff {
+        .Cloth { fabric, dye, .. } => ichor.scene.Material { threads: .Bolt { wide: atlas.size.x, high: atlas.size.y }, ..ichor.scene.cloth_material(ichor.scene.fabric_number(fabric), dye) }
+        .Thread { color } => ichor.scene.Material {
+            base: color.scale(ichor.clothes.THREAD_GAIN), roughness: ichor.clothes.THREAD_ROUGH, specular: math.Vec3.new(0.0, 0.04, 0.0), flags: ichor.scene.MATERIAL_METAL_ROUGH
+            base_texture: t.thread_light, normal_texture: t.thread_ways
+        }
+        .Metal { of, dye } => {
+            let l = ichor.clothes.look_of(of, dye)
+            ichor.scene.Material {
+                base: l.color, roughness: l.rough, specular: math.Vec3.new(if l.metal { 1.0 } else { 0.0 }, 0.04, 0.0), flags: ichor.scene.MATERIAL_METAL_ROUGH
+                base_texture: t.metal_light, specular_texture: t.metal_rough
+            }
+        }
+    }
+}
+
+/// Adds the drawn meshes of a garment to the scene. `name` begins the names of its materials. The colors of a garment that is worn are in the picture `worn`.
+fn add_garment(mut s: ichor.scene.Scene, t: Trims, d: ichor.clothes.Details, sheet: ichor.cloth.Sheet, name: str, worn: Option<u32>) -> Hanging {
+    let out = Hanging { meshes: [], dyed: [], sheet: sheet.clone() }
+    let wraps: Vec<ichor.cloth.Wrap> = []
+    for p in d.parts {
+        let look = material_of(p.stuff, d.atlas, t)
+        if p.stuff is .Cloth { .. } { if worn is .Some(picture) { look = ichor.scene.Material { base: math.Vec3.ONE, base_texture: picture, ..look } } }
+        let material = s.add_material_like("$name ${out.meshes.len()}", look, "fabric")
+        if p.stuff is .Cloth { own, .. } { if !own && worn is .None { out.dyed.push((material, look)) } }
+        out.sheet.wraps = p.wraps.clone()
+        let (first_vertex, first_index) = (s.vertex_count(), s.indices.len())
+        let places = out.sheet.hung()
+        for i in 0..places.len() {
+            let uv = match p.stuff {
+                .Cloth { .. } => math.Vec2.new(p.uv[i].x / d.atlas.size.x, 1.0 - p.uv[i].y / d.atlas.size.y)
+                .Thread { .. } => math.Vec2.new(p.uv[i].x * 2.0, p.uv[i].y / ichor.clothes.TURNS.to_f32())
+                .Metal { .. } => p.uv[i].scale(1.0 / ichor.clothes.TARNISH).add(math.Vec2.splat(0.5))
+            }
+            s.add_vertex(places[i].at, places[i].normal, places[i].tangent, if p.wraps[i].flipped { -1.0 } else { 1.0 }, uv.x, uv.y)
+        }
+        for i in p.indices { s.indices.push(i) }
+        out.meshes.push(s.add_mesh(first_vertex, first_index, material))
+        wraps.append_copy(p.wraps)
+    }
+    out.sheet.wraps = move wraps
+    out
+}

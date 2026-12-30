@@ -616,8 +616,8 @@ def make(job):
         g.g["materials"].append({"name": f"{name}_strands", "doubleSided": True, "extras": {"layer": "strands"}, "pbrMetallicRoughness": look})
         meshes.append(hair.strands_of(g, (strands[0] - middle, *strands[1:])))
     if name in PHONES:
-        # White as a screen has it, under the tint that the engine gives to all lamps.
-        glow = SCREEN_GLOW / (np.pi * 1000) / 0.6 * np.array([0.92, 1.0, 1.12]) / [1.0, 0.745, 0.473]
+        # White as a screen has it.
+        glow = SCREEN_GLOW / (np.pi * 1000) / 0.6 * np.array([0.92, 1.0, 1.12])
         looks = [
             {"name": f"{name}_case", "pbrMetallicRoughness": {"baseColorFactor": [0.012, 0.012, 0.014, 1], "metallicFactor": 0.0, "roughnessFactor": 0.35}},
             {"name": f"{name}_screen", "extras": {"shines": "screen"}, "emissiveFactor": glow.tolist(), "emissiveTexture": {"index": g.picture(screen(), format="PNG")}, "pbrMetallicRoughness": {"baseColorFactor": [0.006, 0.006, 0.007, 1], "metallicFactor": 0.0, "roughnessFactor": 0.06}},

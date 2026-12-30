@@ -5,7 +5,7 @@
  "license": "MIT",
  "order": 40,
  "fabric": "denim",
- "dye": "#273145",
+ "dye": "indigo",
  "wash": {
   "fade": 0.05,
   "uneven": 0.24

@@ -20,13 +20,13 @@ namespace ichor.scene
     stems: u64 = 1
 }
 
-/// Meters around a tree in which others take its light, and how many of them make it one that grew up inside of a forest, when they
+/// Meters around a tree of a dense forest in which others take its light, and how many of them leave it none from the side, when they
 /// stand on all sides of it: `ONE_SIDE` is how far their middle can be away from it, as a share of these meters.
 priv const CROWDED_WITHIN: f32 = 9.0
 priv const CROWD: u64 = 5
 priv const ONE_SIDE: f32 = 0.24
 
-/// Gives each tree a form that fits how close the others are. Where they stand and how large they are stays as it is.
+/// Gives each tree one of its forms, and in a dense forest one that fits how close the others are. Where they stand and how large they are stays as it is.
 fn choose_forms(mut all: Vec<Growth>, seed: u32) {
     let cells: Map<(i32, i32), Vec<(f32, f32)>> = Map.new()
     let cell: fn(f32) -> i32 = { x => std.f32.floor(x / CROWDED_WITHIN).to_i32() }
@@ -54,7 +54,7 @@ fn choose_forms(mut all: Vec<Growth>, seed: u32) {
             } } } } }
             let (a, b) = (std.f32.floor(x * 16.0).to_i32(), std.f32.floor(z * 16.0).to_i32())
             // Some young ones grow between the others.
-            let inside = near > CROWD && middle.length() < near.to_f32() * CROWDED_WITHIN * ONE_SIDE && dice(a, b, seed + 31) > 0.16
+            let inside = all[n].dense && near > CROWD && middle.length() < near.to_f32() * CROWDED_WITHIN * ONE_SIDE && dice(a, b, seed + 31) > 0.16
             let k = std.num.min((dice(a, b, seed + 32) * (if inside { INSIDE } else { edge }).to_f32()).to_u64(), (if inside { INSIDE } else { edge }) - 1) + (if inside { edge } else { 0 })
             for j in 0..8u64 { all[n].forms[k].places.push(list[i * 8 + j]) }
         } }
@@ -546,13 +546,13 @@ fn Grower.grow_bush(mut g: Grower, h: Age) {
     }
 }
 
-test "trees in a forest get slender forms, those alone and at its edge get full ones, and all stay where they are" {
+test "trees in a dense forest get slender forms, those alone and at its edge get full ones, and all stay where they are" {
     let places: Vec<f32> = []
     let put: fn(mut Vec<f32>, f32, f32) -> () = { list, x, z => for v in [x, 0.0, z, 0.0, 0.0, 0.0, 1.0, 1.0] { list.push(v) } }
     for i in 0..12u64 { for k in 0..12u64 { put(mut places, i.to_f32() * 4.0, k.to_f32() * 4.0) } }
     put(mut places, 200.0, 0.0)
     let edge = SPRUCES.len() - INSIDE
-    let all: Vec<Growth> = [Growth { kind: "spruce", forms: [PlantForm { models: [], places: if n == 0 { places.clone() } else { [] } } for n in 0..SPRUCES.len()] }]
+    let all: Vec<Growth> = [Growth { kind: "spruce", dense: true, forms: [PlantForm { models: [], places: if n == 0 { places.clone() } else { [] } } for n in 0..SPRUCES.len()] }]
     choose_forms(mut all, 1)
     let (sum, slender, full) = (0u64, 0u64, 0u64)
     for n in 0..all[0].forms.len() { for i in 0..all[0].forms[n].places.len() / 8 {
@@ -563,4 +563,8 @@ test "trees in a forest get slender forms, those alone and at its edge get full 
         assert within || n < edge
     } }
     assert sum == 145 && slender > 60 && full >= 45
+    // Where nobody says that it is a dense forest, all of them have branches down to the ground.
+    all[0].dense = false
+    choose_forms(mut all, 1)
+    for n in edge..all[0].forms.len() { assert all[0].forms[n].places.len() == 0 }
 }

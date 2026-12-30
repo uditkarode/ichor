@@ -5,6 +5,11 @@ const guard = { of: "iron", color: "#6e6a60", rough: 0.4 } as const
 
 export default model({
   size: [0.21, 0.03, 1.04],
+  hold: { grip: "blade", at: [0, 0.0145, 0.34], thick: 0.028 },
+  weight: 1.3,
+  made_of: "metal",
+  stands: "floor",
+  body: "thin",
   words: "longsword, knight sword, steel sword, blade",
   parts: [
     // It lies on its side with the point to the front.

@@ -1,4 +1,5 @@
 import { test } from "ichor"
+import { OVER_THE_LAMP } from "../shared/cloth.js"
 
 export default test({
   place: "room",
@@ -14,6 +15,6 @@ export default test({
     bot.hold("click", false)
     expect(world.grips.length === 0, "the cloth falls when the button goes up")
     bot.press("r")
-    expect(Math.abs(cloth.at[1] - 1.5) < 0.05, "it hangs over the lamp again")
+    expect(Math.abs(cloth.at[1] - OVER_THE_LAMP[1]) < 0.05, "it hangs over the lamp again")
   },
 })
