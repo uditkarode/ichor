@@ -244,6 +244,39 @@ pub struct InterpolateFrame {
 
 @derive(Copy) pub struct BufferCopy { pub from_: Buffer, pub from_at: u64, pub to: Buffer, pub to_at: u64, pub size: u64 }
 
+/// The end and the byte count of a run that can go in a single
+/// copy. Both ends must be contiguous. Leave copies within one
+/// buffer separate so joining cannot make the two ranges overlap.
+pub fn copy_run(copies: [BufferCopy], first: u64) -> (u64, u64) {
+    let c = copies[first]
+    let end = first + 1
+    let bytes = c.size
+    if c.from_.raw != c.to.raw {
+        while end < copies.len() {
+            let next = copies[end]
+            if next.from_.raw != c.from_.raw || next.to.raw != c.to.raw ||
+                next.from_at != c.from_at + bytes || next.to_at != c.to_at + bytes { break }
+            bytes += next.size
+            end += 1
+        }
+    }
+    (end, bytes)
+}
+
+test "uploads join only adjacent ranges between the same two buffers" {
+    let a = Buffer { raw: 1 }
+    let b = Buffer { raw: 2 }
+    let c = BufferCopy { from_: a, from_at: 80, to: b, to_at: 8, size: 12 }
+    let d = BufferCopy { from_at: 92, to_at: 20, size: 16, ..c }
+    assert copy_run([c, d], 0) == (2u64, 28u64)
+    assert copy_run([c, d], 1) == (2u64, 16u64)
+    for x in [BufferCopy { from_at: 96, ..d }, BufferCopy { to_at: 24, ..d },
+        BufferCopy { from_: b, ..d }, BufferCopy { to: a, ..d }, c] {
+        assert copy_run([c, x], 0) == (1u64, 12u64)
+    }
+    assert copy_run([BufferCopy { to: a, ..c }, BufferCopy { to: a, ..d }], 0) == (1u64, 12u64)
+}
+
 /// `lost` says that the graphics card takes no more work from this process, and `found` which cards there are when none will do.
 @derive(Show) pub struct GpuError { pub what: str, pub lost: bool = false, pub found: str = "" }
 

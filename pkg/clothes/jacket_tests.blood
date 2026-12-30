@@ -3,6 +3,17 @@ namespace ichor.clothes
 
 priv const JACKET: str = "assets/clothes/jacket/jacket.garment.json"
 
+test "beside the slit of a sleeve the piece at the upper end of the cuff lies over the other one" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jacket/jacket.garment.json")?
+        let over = g.over_under()
+        for side in ["left", "right"] {
+            let (low, high) = ((g.find("under_sleeve_$side") ?? 0).to_u64(), (g.find("sleeve_$side") ?? 0).to_u64())
+            assert low != high && over[low * g.pieces() + high] == 1 && over[high * g.pieces() + low] == -1
+        }
+    }
+}
+
 test "nothing is wrong with the jacket" {
     provide { std.sys.Host } {
         let read = check_garment(std.sys.Fs.read_text(JACKET)?)

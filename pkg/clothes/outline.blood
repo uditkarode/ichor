@@ -39,7 +39,45 @@ fn Bend.point(bend: Bend, a: math.Vec2, b: math.Vec2, t: f32) -> math.Vec2 {
 /// Points along an edge at even steps of `t`, and how long the way to each of them is.
 priv struct Way { points: Vec<math.Vec2>, lengths: Vec<f32> }
 
+priv fn Way.at(w: Way, far: f32) -> math.Vec2 {
+    let last = w.points.len() - 1
+    if far <= 0.0 { return w.points[0] }
+    if far >= w.lengths[last] { return w.points[last] }
+    let k: u64 = 0
+    while w.lengths[k + 1] < far { k += 1 }
+    w.points[k].lerp(w.points[k + 1], (far - w.lengths[k]) / (w.lengths[k + 1] - w.lengths[k]))
+}
+
 priv fn Panel.way(p: Panel, edge: u32) -> Way {
+    if p.grade is .Some(g) { for r in g.runs { for k in 0..r.edges.len() { if r.edges[k] == edge { return p.part(r, k) } } } }
+    p.drawn(edge)
+}
+
+/// What belongs to one of the edges of a run.
+priv fn Panel.part(p: Panel, r: Run, k: u64) -> Way {
+    let all = p.drawn(r.edges[0])
+    for e in r.edges[1..] {
+        let next = p.drawn(e)
+        let begun = all.lengths[all.lengths.len() - 1]
+        for i in 1..next.points.len() {
+            all.points.push(next.points[i])
+            all.lengths.push(begun + next.lengths[i])
+        }
+    }
+    let long = all.lengths[all.lengths.len() - 1]
+    let (from_, to) = (if k == 0 { 0.0 } else { r.ends[k - 1] * long }, r.ends[k] * long)
+    let out = Way { points: [all.at(from_)], lengths: [0.0] }
+    for i in 0..all.points.len() { if all.lengths[i] > from_ + 1.0e-6 && all.lengths[i] < to - 1.0e-6 {
+        out.points.push(all.points[i])
+        out.lengths.push(all.lengths[i] - from_)
+    } }
+    out.points.push(all.at(to))
+    out.lengths.push(to - from_)
+    out
+}
+
+/// An edge from the one corner to the other.
+priv fn Panel.drawn(p: Panel, edge: u32) -> Way {
     let e = p.edges[edge.to_u64()]
     let (a, b) = (p.corners[e.a.to_u64()], p.corners[e.b.to_u64()])
     let n = if e.bend is .Straight && p.grade is .None { 1 } else { STEPS }
@@ -188,6 +226,17 @@ test "edges are as long as their curves" {
     let small = Panel { name: "part", corners: [math.Vec2.ZERO, math.Vec2.new(1.0, 0.0)], edges: [Edge { a: 0, b: 1, bend: .Arc { radius: 1.0, large: false, right: false } }, Edge { a: 0, b: 1, bend: .Arc { radius: 1.0, large: true, right: false } }] }
     assert (small.length(0) - std.f32.PI / 3.0).abs() < 1.0e-3 && (small.length(1) - std.f32.PI * 5.0 / 3.0).abs() < 1.0e-3
     assert small.along(0, [0.5])[0].y > 0.1 && small.along(1, [0.5])[0].y > 1.8
+}
+
+test "corners between edges of a run move along the outline" {
+    let square = Panel { name: "s", corners: [math.Vec2.ZERO, math.Vec2.X, math.Vec2.ONE, math.Vec2.Y], edges: [Edge { a: 0, b: 1 }, Edge { a: 1, b: 2 }, Edge { a: 2, b: 3 }, Edge { a: 3, b: 0 }] }
+    let p = Panel { grade: .Some(Grade { high: 0.0, line: 0.0, tall: [], wide: [], runs: [Run { edges: [3, 0, 1], ends: [0.5, 0.6, 1.0] }] }), ..square.clone() }
+    // The three sides are 3 m together, from the upper left corner down and around to the upper right one.
+    for (e, long, from_, to) in [(3u32, 1.5f32, math.Vec2.Y, math.Vec2.new(0.5, 0.0)), (0, 0.3, math.Vec2.new(0.5, 0.0), math.Vec2.new(0.8, 0.0)), (1, 1.2, math.Vec2.new(0.8, 0.0), math.Vec2.ONE), (2, 1.0, math.Vec2.ONE, math.Vec2.Y)] {
+        let ends = p.along(e, [0.0, 1.0])
+        if (p.length(e) - long).abs() > 1.0e-4 || ends[0].distance(from_) > 1.0e-4 || ends[1].distance(to) > 1.0e-4 { std.test.fail_msg("edge $e is ${p.length(e)} long, from ${ends[0].x}, ${ends[0].y} to ${ends[1].x}, ${ends[1].y}") }
+    }
+    assert (p.area() - square.area()).abs() < 1.0e-3
 }
 
 test "shares of a bent edge are even along it" {

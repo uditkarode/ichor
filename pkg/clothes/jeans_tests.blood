@@ -1,6 +1,18 @@
 /// Tests of the garments that come with the engine.
 namespace ichor.clothes
 
+test "what hangs behind the front of trousers is behind their back beyond the side seam as well" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let over = g.over_under()
+        let of: fn(Garment, [i32], str, str) -> i32 = { g, over, low, high => over[(g.find(low) ?? 0).to_u64() * g.pieces() + (g.find(high) ?? 0).to_u64()] }
+        for low in ["facing_right", "coin_pocket"] { for high in ["front_right", "back_right", "back_pocket_right"] { assert of(g, over, low, high) == 1 && of(g, over, high, low) == -1 } }
+        assert of(g, over, "facing_right", "coin_pocket") == 1
+        // Pieces side by side have no order, however many others each of them lies on.
+        for (a, b) in [("front_right", "back_right"), ("front_right", "back_pocket_right"), ("yoke_left", "yoke_right")] { assert of(g, over, a, b) == 0 && of(g, over, b, a) == 0 }
+    }
+}
+
 test "the jeans are whole and have what jeans have" {
     provide { std.sys.Host } {
         let read = check_garment(std.sys.Fs.read_text("assets/clothes/jeans/jeans.garment.json")?)
