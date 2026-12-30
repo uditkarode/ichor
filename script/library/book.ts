@@ -6,7 +6,7 @@ const thick = 0.0026
 
 export default model({
   size: [w, h, d],
-  hold: { grip: "flat", thumb: "back" },
+  hold: { grip: "flat", thumb: "back", palm: "bottom" },
   weight: 0.6,
   made_of: "fabric",
   stands: "floor",

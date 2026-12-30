@@ -6,7 +6,7 @@ const wax = { color: "#7c1712", rough: 0.28 } as const
 
 export default model({
   size: [w, h, d],
-  hold: { grip: "flat", thumb: "back" },
+  hold: { grip: "flat", thumb: "back", palm: "bottom" },
   weight: 0.02,
   made_of: "fabric",
   stands: "floor",

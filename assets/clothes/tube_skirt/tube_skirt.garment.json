@@ -4,6 +4,7 @@
   "source": "drafted for Ichor",
   "license": "MIT",
   "order": 10,
+  "takes_in": true,
   "fabric": "jersey",
   "dye": "#2f3640",
   "made_for": {"height": 1.72, "waist": 0.76, "waist_height": 1.07, "hips": 1.0, "hip_height": 0.86},

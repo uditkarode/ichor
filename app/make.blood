@@ -27,7 +27,7 @@ const ASKS_AS: str = "asset-fetch/1.0"
 @derive(std.Json) struct FoundThings { want: str, name: str, here: Fits, there: Fits, placeholders: Vec<str>, unread: Vec<str> }
 
 /// Runs `ichor make` and returns its answer. It has the graphics card for pictures.
-fn make(args: [str]) -> str needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } {
+fn make(args: [str]) -> str needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     let refused = try { return run_make(args)? } catch {
         Refused { why, valid, example } => Refused { why, valid, example }
         ichor.gpu.GpuError { what, .. } => Refused { why: what }
@@ -39,7 +39,7 @@ fn make(args: [str]) -> str needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.
     refused.answer()
 }
 
-priv fn run_make(args: [str]) -> str needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { Refused, ichor.gpu.GpuError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
+priv fn run_make(args: [str]) -> str needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { Refused, ichor.gpu.GpuError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
     let folders = ichor.game.Folders { engine: std.path.resolve(option(args, "engine") ?? ".")?, game: std.path.resolve(option(args, "game") ?? ".")? }
     let library = library_of(folders.engine, folders.game)?
     let picture = option(args, "picture")

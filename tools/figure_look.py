@@ -8,6 +8,7 @@ from PIL import Image
 from scipy import ndimage
 
 import figure_sheet
+import figure_solid
 import props
 from figure_bones import ROLES
 from figure_told import FABRICS
@@ -246,9 +247,23 @@ def levels_of(fitted, groups):
 
 
 def write(fitted, to, name, told):
-    """Writes the figure into a folder of its own. Returns its groups, and how many triangles it has at each distance."""
+    """Writes the figure into a folder of its own. Returns its groups, how many triangles it has at each distance, and why it can't wear garments, if so."""
     groups = groups_of(fitted, told.matter)
-    return groups, save(fitted, groups, to, name, facts=facts(fitted, told), about={"about": told.about, "source": told.source, "license": told.license})
+    solid, bare = solid_of(fitted, groups)
+    return groups, save(fitted, groups, to, name, facts=facts(fitted, told), about={"about": told.about, "source": told.source, "license": told.license}, solid=solid), bare
+
+
+def solid_of(fitted, groups):
+    """What cloth lies on when the person wears garments, or None. The second is why they can't, or an empty text."""
+    if any(g.layer in ("body", "cloth") for g in groups):
+        return None, "it has clothes of its own"
+    skin = [g.tris for g in groups if g.layer in ("skin", "head")]
+    if not skin:
+        return None, "none of its materials is skin"
+    try:
+        return figure_solid.solid(fitted.body.pos, np.concatenate(skin), fitted.weights), ""
+    except ValueError as e:
+        return None, str(e)
 
 
 def facts(fitted, told):
@@ -262,9 +277,9 @@ def facts(fitted, told):
     }  # fmt: skip
 
 
-def save(fitted, groups, to, name, clips=(), about=None, facts=None):
+def save(fitted, groups, to, name, clips=(), about=None, facts=None, solid=None):
     """Writes the skin and the bones of a figure, and clips of its own. `about` is what the file says about where it is from, and
-    `facts` what the skin says about the body beside its sizes. Returns how many triangles it has at each distance."""
+    `facts` what the skin says about the body beside its sizes, and `solid` what cloth lies on. Returns how many triangles it has at each distance."""
     std = fitted.std
     to.mkdir(parents=True, exist_ok=True)
     levels = levels_of(fitted, groups)
@@ -350,8 +365,8 @@ def save(fitted, groups, to, name, clips=(), about=None, facts=None):
     g.g["skins"] = [{"joints": list(range(bones)), "inverseBindMatrices": g.floats(fitted.inverse.transpose(0, 2, 1).reshape(-1, 16), "MAT4"), "extras": {"size": fitted.size, "shifts": fitted.shifts.ravel().tolist(), "face": fitted.face} | (facts or {})}]
     g.g["nodes"].append({"name": name, "mesh": 0, "skin": 0, "extensions": {"MSFT_lod": {"ids": [bones + d for d in range(1, len(DETAILS))]}}})
     g.g["nodes"] += [{"name": f"{name}_{d}", "mesh": d, "skin": 0} for d in range(1, len(DETAILS))]
-    g.g["scenes"], g.g["scene"] = [{"nodes": [0, bones]}], 0
+    g.g["scenes"], g.g["scene"] = [{"nodes": [0, bones] + ([figure_solid.add(g, name, solid)] if solid else [])}], 0
     for clip in clips:
         clip.put(g, fitted)
     g.save(to / f"{name}.gltf")
-    return [sum(g.g["accessors"][p["indices"]]["count"] // 3 for p in m["primitives"]) for m in g.g["meshes"]]
+    return [sum(g.g["accessors"][p["indices"]]["count"] // 3 for p in m["primitives"]) for m in g.g["meshes"][:len(DETAILS)]]

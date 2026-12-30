@@ -2,7 +2,7 @@ import { model } from "ichor"
 
 export default model({
   size: [0.03, 0.007, 0.082],
-  hold: { grip: "flat", at: [0, 0.0035, 0.025], thumb: "left" },
+  hold: { grip: "flat", at: [0, 0.0035, 0.025], thumb: "left", palm: "bottom" },
   weight: 0.04,
   made_of: "metal",
   stands: "floor",

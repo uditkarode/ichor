@@ -363,6 +363,12 @@ class Ours(unittest.TestCase):
 
     def test_clips(self):
         self.assertEqual({x["for"] for x in people_labels.clips().values() if x["name"] == "idle_neutral_01"}, {"woman", "man"})
+        for file, x in people_labels.clips().items():
+            # Hands that lie on the thighs or clap stay where they are.
+            if x["name"].startswith(("sit_", "act_clap")):
+                self.assertNotIn("hangs", x, file)
+            if x["name"].startswith("walk_"):
+                self.assertEqual(x["hangs"], {"left": True, "right": True}, file)
 
 
 if __name__ == "__main__":

@@ -91,6 +91,44 @@ def reach(at, below, leg, to, keeps=None):
     spin(c, keeps @ at[c, :3, :3].T, at[c, :3, 3].copy(), ends)
 
 
+def lifted(own, at, goal, hips, shoulders):
+    """Tips the chest up or down until the shoulders are as high above the hips as at `goal`, for each moment. `hips` and `shoulders`
+    tell where they are.
+
+    A wolf that smells the ground lets its chest hang between its shoulder blades, which slide along the ribs. Whose blades can't do
+    that has to keep its chest up. So a back that is bent down gives up its bend first, and what is still missing turns the hips too."""
+    parents, turns = own.tree.parents, turned(at, own.rest)
+    neck = [own.chest, *own.neck, own.head]
+    # The head follows the chest halfway.
+    row = dict(zip(own.spine, shares(own.rest[:, :3, 3], own.spine))) | dict(zip(neck, 1 - 0.5 * shares(own.rest[:, :3, 3], neck)))
+    # A leg stays as it is.
+    row |= {leg.bones[0]: 0.0 for leg in own.legs}
+    follows = np.zeros(len(parents))
+    for i, p in enumerate(parents):
+        follows[i] = row[i] if i in row else follows[p] if p >= 0 else 0.0
+    bend = (Rotation.from_matrix(turns[:, own.hips]).inv() * Rotation.from_matrix(turns[:, own.chest])).as_rotvec()[:, 0]
+
+    def tipped(angle):
+        back = np.clip(angle, np.minimum(-bend, 0), 0)
+        by = Rotation.from_rotvec(((angle - back)[:, None] + back[:, None] * follows).reshape(-1, 1) * [1.0, 0, 0]).as_matrix().reshape(*at.shape[:2], 3, 3)
+        out = at.copy()
+        out[:, :, :3, :3] = by @ at[:, :, :3, :3]
+        for i, p in enumerate(parents):
+            if p >= 0:
+                out[:, i, :3, 3] = out[:, p, :3, 3] + np.einsum("fab,fb->fa", by[:, p], at[:, i, :3, 3] - at[:, p, :3, 3])
+        out[:, :, :3, 3] += (hips(at) - hips(out))[:, None]
+        return out
+
+    pitch = lambda p: np.arctan2(*(p - hips(at))[:, 1:].T)
+    # The larger the angle, the lower the chest.
+    low, up = np.full(len(at), -1.2), np.full(len(at), 1.2)
+    for _ in range(24):
+        middle = (low + up) / 2
+        above = pitch(shoulders(tipped(middle))) > pitch(goal)
+        low, up = np.where(above, middle, low), np.where(above, up, middle)
+    return tipped((low + up) / 2)
+
+
 def borrowed(own, other, movement):
     """A clip of `other` on the bones of `own`."""
     tree, rest, theirs = own.tree, own.rest, movement.at
@@ -121,12 +159,8 @@ def borrowed(own, other, movement):
     hips, shoulders = goal(slice(half, None)), goal(slice(0, half or None))
     level = at[:, :, :3, :3].copy()
     at[:, :, :3, 3] += (hips - begin(own, at, own.legs[half:]))[:, None]
-    for f in range(n if half else 0):
-        middle, front = hips[f], begin(own, at[f], own.legs[:half])
-        pitch = lambda p: np.arctan2(p[1] - middle[1], np.hypot(p[0] - middle[0], p[2] - middle[2]))
-        turn = Rotation.from_rotvec([np.clip(pitch(front) - pitch(shoulders[f]), -0.5, 0.5), 0, 0]).as_matrix()
-        at[f, :, :3, 3] = (at[f, :, :3, 3] - middle) @ turn.T + middle
-        at[f, :, :3, :3] = turn @ at[f, :, :3, :3]
+    if half:
+        at = lifted(own, at, shoulders, lambda m: begin(own, m, own.legs[half:]), lambda m: begin(own, m, own.legs[:half]))
     below = [tree.below(i) for i in range(len(parents))]
     soles = movement.soles()
     for k, (mine, their) in enumerate(zip(own.legs, other.legs)):

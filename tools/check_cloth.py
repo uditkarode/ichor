@@ -4,7 +4,7 @@
 # ///
 """Checks light through cloth against what it has to be.
 
-    uv run tools/check_cloth.py OUT [CASE...] [--mode paths] [--samples 1000] [--frames 256] [--run WRAPPER]
+    uv run tools/check_cloth.py OUT [CASE...] [--mode paths] [--samples 1000] [--frames 256] [--settle 60] [--run WRAPPER]
 
 Each case is a scene of `VEILS` in tools/check_tracing.py: a black tunnel with a lamp, sheets of cloth and a white wall. What
 arrives at the wall is added up here from the sizes of all that, without a ray: the light of each triangle of the lamp, times what goes
@@ -308,7 +308,7 @@ def render(args, case, view, extra=""):
     eye, forward, fov = VIEWS[view]
     pitch, yaw = np.degrees(np.arcsin(forward[1])), np.degrees(np.arctan2(forward[0], -forward[2]))
     to = folder / f"{view}-{args.mode}.light"
-    lines = [CLEAR, f"set eye.x={eye[0]} eye.y={eye[1]} eye.z={eye[2]} yaw={yaw} pitch={pitch} fov={fov} {extra}", "step frames=60",
+    lines = [CLEAR, f"set eye.x={eye[0]} eye.y={eye[1]} eye.z={eye[2]} yaw={yaw} pitch={pitch} fov={fov} {extra}", f"step frames={args.settle}",
              f"compare what=input fresh=1 samples={args.samples} frames={args.frames} light={to} out={folder}/{view}-{args.mode}.png", "quit"]
     script = folder / f"{view}-{args.mode}.txt"
     script.write_text("\n".join(lines) + "\n")
@@ -370,6 +370,7 @@ def main():
     a.add_argument("--mode", default="paths", choices=["paths", "steady"])
     a.add_argument("--samples", type=int, default=1000)
     a.add_argument("--frames", type=int, default=256)
+    a.add_argument("--settle", type=int, default=60, help="frames before those that count")
     a.add_argument("--run", default="")
     args = a.parse_args()
     args.out = args.out.resolve()

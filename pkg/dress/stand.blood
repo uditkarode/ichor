@@ -1,0 +1,187 @@
+/// From the pose in which clothes are put on, with the arms and the legs apart and the feet down, to that in which someone stands.
+namespace ichor.dress
+
+priv const DEGREE: f32 = std.f32.PI / 180.0
+/// Degrees that the hips lean for someone who has all of their weight on one leg.
+priv const LEANS: f32 = 16.0
+/// Arms that go higher than so many degrees from straight down take the collarbones along by so much of the rest, up to so many degrees.
+priv const LIFTED: f32 = 45.0
+priv const ALONG: f32 = 0.4
+priv const HIGHEST: f32 = 30.0
+
+/// How someone stands: as at rest, with the arms `arms` degrees from straight down and the elbows bent forward by `elbows` degrees. `weight` goes from -1
+/// for all of it on the right foot to 1 for all on the left one. The bone that turns most on the way there does `turns` degrees in a second, on average.
+@derive(Copy) pub struct Stance { pub arms: f32 = 10.0, pub elbows: f32 = 15.0, pub weight: f32 = 0.0, pub turns: f32 = 25.0 }
+
+priv fn bone(s: ichor.scene.Skeleton, name: str) -> Option<u64> { s.names.find_index(|n| n == name) }
+
+/// Where bones are in the space of the figure when each is turned by its own of `turns` out of its place at rest, or along with its parent when it has none.
+/// `moved` is a bone that goes somewhere else, and how far.
+priv fn turned(s: ichor.scene.Skeleton, rest: [ichor.scene.Place], turns: [Option<math.Quat>], moved: (u64, math.Vec3)) -> Vec<ichor.scene.Place> {
+    let by: Vec<math.Quat> = Vec.with_capacity(rest.len())
+    let out: Vec<ichor.scene.Place> = Vec.with_capacity(rest.len())
+    for i in 0..rest.len() {
+        let first = s.parents[i] == ichor.scene.NO_BONE
+        let p = if first { i } else { s.parents[i].to_u64() }
+        by.push(if turns[i] is .Some(q) { q } else if first { math.Quat.IDENTITY } else { by[p] })
+        let at = if first { rest[i].at } else { out[p].at.add(by[p].mul_vec3(rest[i].at.sub(rest[p].at))) }
+        out.push(ichor.scene.Place { at: if i == moved.0 { at.add(moved.1) } else { at }, turn: by[i].mul(rest[i].turn) })
+    }
+    out
+}
+
+/// Where the knee of a leg is that goes from `hip` to `ankle` and bends as it does at rest, where `was` has its hip, knee and ankle.
+priv fn knee(was: [math.Vec3; 3], hip: math.Vec3, ankle: math.Vec3) -> math.Vec3 {
+    let (upper, lower, far) = (was[0].distance(was[1]), was[1].distance(was[2]), hip.distance(ankle))
+    let (before, line) = (was[2].sub(was[0]).normalize_or_zero(), ankle.sub(hip).normalize_or_zero())
+    // The little bit more makes a leg that is straight at rest bend forward.
+    let out = math.Quat.from_rotation_arc(before, line).mul_vec3(was[1].sub(was[0]).add(math.Vec3.Z.scale(1.0e-3)))
+    let along = (upper * upper - lower * lower + far * far) / (2.0 * far)
+    hip.add(line.scale(along)).add(out.sub(line.scale(out.dot(line))).normalize_or_zero().scale(std.f32.sqrt(std.f32.max(upper * upper - along * along, 0.0))))
+}
+
+priv fn standing(s: ichor.scene.Skeleton, how: Stance) -> Vec<ichor.scene.Pose> {
+    let rest = s.bones(s.rest)
+    let turns: Vec<Option<math.Quat>> = std.Vec.filled(rest.len(), Option.None)
+    let lean: fn(f32) -> math.Quat = { degrees => math.Quat.from_axis_angle(math.Vec3.Z, degrees * DEGREE) }
+
+    // The spine bends back above the hips, until the shoulders lean a little to the other side. The head stays upright.
+    let hips = how.weight * LEANS
+    for (name, share) in [("Pelvis", 1.0f32), ("Spine", 0.6), ("Spine1", 0.2), ("Spine2", -0.2), ("Neck", 0.0)] { if bone(s, name) is .Some(i) { turns[i] = .Some(lean(hips * share)) } }
+
+    for (side, left) in [("L", 1.0f32), ("R", -1.0f32)] {
+        let (Option.Some(collar), Option.Some(upper), Option.Some(lower), Option.Some(hand)) = (bone(s, "$side Clavicle"), bone(s, "$side UpperArm"), bone(s, "$side Forearm"), bone(s, "$side Hand")) else { continue }
+        turns[collar] = .Some(lean(left * std.f32.clamp((how.arms - LIFTED) * ALONG, 0.0, HIGHEST) - hips * 0.2))
+        let down = math.Vec3.new(std.f32.sin(how.arms * DEGREE) * left, -std.f32.cos(how.arms * DEGREE), 0.0)
+        // The forearm goes on in the way of the upper arm, and forward from there by the bend.
+        let on = down.scale(std.f32.cos(how.elbows * DEGREE)).add(math.Vec3.Z.scale(std.f32.sin(how.elbows * DEGREE)))
+        turns[upper] = .Some(math.Quat.from_rotation_arc(rest[lower].at.sub(rest[upper].at).normalize_or_zero(), down))
+        turns[lower] = .Some(math.Quat.from_rotation_arc(rest[hand].at.sub(rest[lower].at).normalize_or_zero(), on))
+    }
+
+    // The hips go over the foot that carries, as high as they can without a leg that is straighter than at rest. The feet stay where they are.
+    let moved = (rest.len(), math.Vec3.ZERO)
+    let legs: Vec<[u64; 3]> = []
+    for side in ["L", "R"] {
+        let (Option.Some(thigh), Option.Some(calf), Option.Some(foot)) = (bone(s, "$side Thigh"), bone(s, "$side Calf"), bone(s, "$side Foot")) else { continue }
+        legs.push([thigh, calf, foot])
+    }
+    if legs.len() == 2 { if bone(s, "Pelvis") is .Some(pelvis) {
+        for l in legs { if s.parents[l[0]] != ichor.scene.NO_BONE { turns[s.parents[l[0]].to_u64()] = .Some(lean(hips)) } }
+        let leaning = turned(s, rest, turns, moved)
+        let go = math.Vec3.new((rest[legs[0][2]].at.x - rest[legs[1][2]].at.x) * 0.5 * how.weight, std.f32.MAX, 0.0)
+        for l in legs {
+            let (far, across) = (rest[l[0]].at.distance(rest[l[2]].at), leaning[l[0]].at.add(math.Vec3.new(go.x, 0.0, 0.0)).sub(rest[l[2]].at))
+            go.y = std.f32.min(go.y, std.f32.sqrt(std.f32.max(far * far - across.x * across.x - across.z * across.z, 0.0)) - across.y)
+        }
+        moved = (pelvis, go)
+        for l in legs {
+            let (hip, ankle) = (leaning[l[0]].at.add(go), rest[l[2]].at)
+            let k = knee([rest[l[0]].at, rest[l[1]].at, ankle], hip, ankle)
+            turns[l[0]] = .Some(math.Quat.from_rotation_arc(rest[l[1]].at.sub(rest[l[0]].at).normalize_or_zero(), k.sub(hip).normalize_or_zero()))
+            turns[l[1]] = .Some(math.Quat.from_rotation_arc(ankle.sub(rest[l[1]].at).normalize_or_zero(), ankle.sub(k).normalize_or_zero()))
+            turns[l[2]] = .Some(math.Quat.IDENTITY)
+        }
+    } }
+
+    let places = turned(s, rest, turns, moved)
+    let poses = s.rest.clone()
+    for i in 0..poses.len() {
+        let first = s.parents[i] == ichor.scene.NO_BONE
+        let p = if first { places[i] } else { places[s.parents[i].to_u64()] }
+        poses[i].turn = if first { places[i].turn } else { p.turn.inverse().mul(places[i].turn) }
+        if i == moved.0 { poses[i].at = if first { places[i].at } else { p.turn.inverse().mul_vec3(places[i].at.sub(p.at)) } }
+    }
+    poses
+}
+
+/// The angle between two turns.
+priv fn apart(a: math.Quat, b: math.Quat) -> f32 { 2.0 * std.f32.acos(std.f32.min((a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w).abs(), 1.0)) }
+
+/// The bones of each frame in which someone goes from the pose that `bones` has to standing in a certain way. There is none when they stand like that.
+pub fn to_stand(s: ichor.scene.Skeleton, bones: [u32], how: Stance) -> Vec<Vec<u32>> {
+    let (from_, to) = (s.poses_of(bones), standing(s, how))
+    let most: f32 = 0.0
+    for i in 0..to.len() { most = std.f32.max(most, apart(from_[i].turn, to[i].turn)) }
+    let all: Vec<Vec<u32>> = []
+    if most < 0.02 { return all }
+    let frames = std.f32.ceil(most / DEGREE / how.turns / FRAME).to_u64()
+    for f in 1..=frames {
+        let x = f.to_f32() / frames.to_f32()
+        let k = x * x * (3.0 - 2.0 * x)
+        let words: Vec<u32> = []
+        s.matrices(s.places([from_[i].mix(to[i], k) for i in 0..to.len()]), mut words)
+        all.push(move words)
+    }
+    all
+}
+
+/// The skeleton of the first figure in a file, and where one of its bones is.
+priv fn skeleton_in(path: str) -> ichor.scene.Skeleton needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile, std.Malformed } {
+    let scene = ichor.scene.Scene.new()
+    scene.add_gltf(path)?
+    scene.rigs[0].skeleton.clone()
+}
+priv fn at(s: ichor.scene.Skeleton, all: [ichor.scene.Place], name: str) -> math.Vec3 { match bone(s, name) { .Some(i) => all[i].at, .None => math.Vec3.ZERO } }
+
+test "whoever is dressed goes on to stand with hanging arms, in about a second and a half" {
+    provide { std.sys.MemFs } {
+        ichor.people.write_plain_body("/plain", "plain")?
+        let s = skeleton_in("/plain/plain.gltf")?
+        let start: Vec<u32> = []
+        s.matrices(s.places(standing(s, Stance { arms: 46.0, elbows: 0.0 })), mut start)
+        let all = to_stand(s, start, Stance {})
+        let seconds = all.len().to_f32() * FRAME
+        if seconds < 1.0 || seconds > 2.0 { std.test.fail_msg("it takes $seconds s") }
+        let (rest, end) = (s.bones(s.rest), s.bones(s.poses_of(all[all.len() - 1])))
+        for side in ["L", "R"] {
+            let (u, l, h) = (at(s, end, "$side UpperArm"), at(s, end, "$side Forearm"), at(s, end, "$side Hand"))
+            let (a, b) = (l.sub(u).normalize_or_zero(), h.sub(l).normalize_or_zero())
+            assert (std.f32.acos(-a.y) / DEGREE - 10.0).abs() < 0.5 && (a.x > 0.0) == (side == "L")
+            assert (std.f32.acos(std.f32.min(a.dot(b), 1.0)) / DEGREE - 15.0).abs() < 0.5 && b.z > a.z
+            // No bone gets longer, and the feet are where they are at rest.
+            assert (l.distance(u) - at(s, rest, "$side Forearm").distance(at(s, rest, "$side UpperArm"))).abs() < 1.0e-3
+            assert at(s, end, "$side Foot").distance(at(s, rest, "$side Foot")) < 1.0e-3
+        }
+        assert to_stand(s, all[all.len() - 1], Stance {}).len() == 0
+    }
+}
+
+test "with their weight on one leg someone leans their hips over that foot, bends the other knee and keeps both feet where they are" {
+    provide { std.sys.MemFs } {
+        ichor.people.write_plain_body("/plain", "plain")?
+        let s = skeleton_in("/plain/plain.gltf")?
+        let rest = s.bones(s.rest)
+        for (weight, carries, free) in [(0.5f32, "L", "R"), (-0.5, "R", "L")] {
+            let end = s.bones(standing(s, Stance { arms: 24.0, weight }))
+            let half = (at(s, rest, "L Foot").x - at(s, rest, "R Foot").x) * 0.5
+            assert (at(s, end, "Pelvis").x - half * weight).abs() < 1.0e-3
+            let over = at(s, end, "$carries Thigh").sub(at(s, end, "$free Thigh"))
+            let lean = std.f32.atan2(over.y, over.x.abs()) / DEGREE
+            if (lean - 8.0).abs() > 0.5 { std.test.fail_msg("the hips lean by $lean degrees") }
+            let bent: fn(ichor.scene.Skeleton, [ichor.scene.Place], str) -> f32 = { s, all, side => {
+                let k = at(s, all, "$side Calf")
+                std.f32.acos(std.f32.min(k.sub(at(s, all, "$side Thigh")).normalize_or_zero().dot(at(s, all, "$side Foot").sub(k).normalize_or_zero()), 1.0)) / DEGREE
+            } }
+            assert (bent(s, end, carries) - bent(s, rest, carries)).abs() < 0.5
+            assert bent(s, end, free) > bent(s, rest, free) + 5.0 && at(s, end, "$free Calf").z > at(s, rest, "$free Calf").z
+            for side in ["L", "R"] {
+                assert at(s, end, "$side Foot").distance(at(s, rest, "$side Foot")) < 1.0e-3 && at(s, end, "$side Toe0").distance(at(s, rest, "$side Toe0")) < 1.0e-3
+                for (a, b) in [("Thigh", "Calf"), ("Calf", "Foot"), ("UpperArm", "Forearm")] { assert (at(s, end, "$side $a").distance(at(s, end, "$side $b")) - at(s, rest, "$side $a").distance(at(s, rest, "$side $b"))).abs() < 1.0e-3 }
+            }
+            assert (at(s, end, "Head").x - at(s, end, "Neck").x).abs() < 1.0e-3
+        }
+    }
+}
+
+test "arms that are lifted take the shoulders along" {
+    provide { std.sys.MemFs } {
+        ichor.people.write_plain_body("/plain", "plain")?
+        let s = skeleton_in("/plain/plain.gltf")?
+        let (low, high) = (s.bones(standing(s, Stance {})), s.bones(standing(s, Stance { arms: 150.0 })))
+        for side in ["L", "R"] {
+            assert at(s, high, "$side UpperArm").y > at(s, low, "$side UpperArm").y + 0.05
+            assert at(s, high, "$side Hand").y > at(s, high, "Head").y + 0.1
+        }
+    }
+}

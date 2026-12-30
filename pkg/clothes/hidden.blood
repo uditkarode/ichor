@@ -1,0 +1,114 @@
+/// What lies between two layers of a garment is not seen, and gives way there: the outside of the lower piece and the inside of the upper one. Cloth that
+/// is pressed together is as thick as the simulation has it, and what is drawn of folds and stitches would reach through the other piece otherwise.
+namespace ichor.clothes
+
+@derive(Copy) struct Extent { low: math.Vec2 = math.Vec2.ZERO, high: math.Vec2 = math.Vec2.ZERO }
+
+/// A piece that lies over another one, held there by closed buttons or sewn onto it.
+struct Overlap {
+    low: u32
+    high: u32
+    /// By how much closed buttons shift the upper one against the lower one, as both are laid out. A patch has none.
+    held: Option<math.Vec2> = .None
+    /// What the upper one takes in on the lower one, and the lower one on the upper one.
+    on_low: Extent = Extent {}
+    on_high: Extent = Extent {}
+}
+
+/// So far beyond the edge of the upper piece the lower one begins to give way, and so far within it nothing of it is left.
+priv const BEFORE: f32 = 0.003
+priv const WITHIN: f32 = 0.001
+
+/// So far from its own edge the inside of the upper piece begins to give way, and there it has done so. The edge itself keeps its thickness.
+priv const INSIDE: (f32, f32) = (0.002, 0.007)
+
+/// Where a place of the piece that a patch is sewn to is on the patch: `Sewn.place` the other way around.
+priv fn Sewn.unplace(s: Sewn, patch: Panel, p: math.Vec2) -> math.Vec2 {
+    let zero = s.place(patch, math.Vec2.ZERO)
+    let (x, q) = (s.place(patch, math.Vec2.X).sub(zero), p.sub(zero))
+    math.Vec2.new(x.dot(q), cross(x, q)).scale(1.0 / x.length_sq())
+}
+
+/// The piece that lies over another one where that has the place `at`, and the place there.
+priv fn Relief.up(r: Relief, g: Garment, c: Overlap, at: math.Vec2) -> math.Vec2 {
+    if c.held is .Some(shift) { return g.panels[c.high.to_u64()].lying_at(g.panels[c.low.to_u64()].lies(at).sub(shift)) }
+    let on = r.on_panel(g, c.low, at)
+    if r.placed[c.high.to_u64() - g.panels.len()] is .Some(s) { s.unplace(g.piece(c.high), on) } else { at }
+}
+
+/// The same from the upper piece to the lower one.
+priv fn Relief.down(r: Relief, g: Garment, c: Overlap, at: math.Vec2) -> math.Vec2 {
+    if c.held is .Some(shift) { return g.panels[c.low.to_u64()].lying_at(g.panels[c.high.to_u64()].lies(at).add(shift)) }
+    let on = r.on_panel(g, c.high, at)
+    if c.low.to_u64() < g.panels.len() { return on }
+    if r.placed[c.low.to_u64() - g.panels.len()] is .Some(s) { s.unplace(g.piece(c.low), on) } else { at }
+}
+
+priv fn Relief.on_panel(r: Relief, g: Garment, piece: u32, at: math.Vec2) -> math.Vec2 {
+    if piece.to_u64() < g.panels.len() { return at }
+    if r.placed[piece.to_u64() - g.panels.len()] is .Some(s) { s.place(g.piece(piece), at) } else { at }
+}
+
+/// Which pieces lie over which. Patches that move along with the cloth below them are part of its relief and not here.
+fn Garment.covers(g: Garment, r: Relief, simulated: [bool]) -> Vec<Overlap> {
+    let out: Vec<Overlap> = []
+    for f in g.fastenings {
+        if closed_of(1, f.closed) == 0 { continue }
+        let .Spot { piece: low, at: p } = f.at else { continue }
+        let .Some(.Spot { piece: high, at: q }) = f.to else { continue }
+        if low.to_u64() >= g.panels.len() || high.to_u64() >= g.panels.len() || out.any(|c| c.low == low && c.high == high) { continue }
+        let shift = g.panels[low.to_u64()].lies(p).sub(g.panels[high.to_u64()].lies(q))
+        out.push(Overlap { low, high, held: .Some(shift) })
+    }
+    for k in 0..g.patches.len() {
+        let high = (g.panels.len() + k).to_u32()
+        if !simulated[high.to_u64()] || r.behind(g, high) { continue }
+        let .Some(s) = r.placed[k] else { continue }
+        out.push(Overlap { low: s.on, high })
+        for j in 0..g.patches.len() {
+            let low = g.panels.len() + j
+            if simulated[low] && g.patches[j].piece.under == .Some(high) && r.placed[j] is .Some(o) { if o.on == s.on { out.push(Overlap { low: low.to_u32(), high }) } }
+        }
+    }
+    for i in 0..out.len() {
+        let c = out[i].clone()
+        out[i].on_low = extent_of([r.down(g, c, q) for q in r.shapes[c.high.to_u64()].border])
+        out[i].on_high = extent_of([r.up(g, c, q) for q in r.shapes[c.low.to_u64()].border])
+    }
+    out
+}
+
+/// How far a place is within the open edges of a piece, and below zero beyond them. A seam is no edge: the cloth goes on there.
+priv fn Relief.within(r: Relief, piece: u32, at: math.Vec2) -> f32 {
+    let shape = r.shapes[piece.to_u64()]
+    let (nearest, open) = (std.f32.MAX, std.f32.MAX)
+    for e in 0..shape.edges.len() {
+        let l = shape.edges[e]
+        let d = l.nearest(at, 0, l.points.len() - 2).1.abs()
+        nearest = std.f32.min(nearest, d)
+        if r.finishes[piece.to_u64()][e].other is .None { open = std.f32.min(open, d) }
+    }
+    if is_inside(shape.border, at) { open } else if open <= nearest * 1.02 + 1.0e-5 { -open } else { -std.f32.MAX }
+}
+
+priv fn extent_of(places: [math.Vec2]) -> Extent {
+    let out = Extent { low: places[0], high: places[0] }
+    for p in places { out.low = out.low.min(p); out.high = out.high.max(p) }
+    out
+}
+
+priv fn Extent.takes_in(r: Extent, p: math.Vec2) -> bool { p.x > r.low.x - BEFORE && p.y > r.low.y - BEFORE && p.x < r.high.x + BEFORE && p.y < r.high.y + BEFORE }
+
+/// How far out of the smooth cloth a vertex is to be that would be `out` far out if nothing lay over its piece or below it.
+fn Maker.gives_way(m: Maker, piece: u32, at: math.Vec2, out: f32) -> f32 {
+    let left: f32 = 1.0
+    for c in m.covers {
+        if c.low == piece && out > 0.0 && c.on_low.takes_in(at) {
+            left *= 1.0 - smooth_step(-BEFORE, WITHIN, m.relief.within(c.high, m.relief.up(m.garment, c, at)))
+        } else if c.high == piece && out < 0.0 && c.on_high.takes_in(at) {
+            let there = m.relief.within(c.low, m.relief.down(m.garment, c, at))
+            if there > 0.0 { left *= 1.0 - smooth_step(INSIDE.0, INSIDE.1, m.relief.within(piece, at)) * smooth_step(0.0, 0.004, there) }
+        }
+    }
+    out * left
+}

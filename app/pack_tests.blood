@@ -45,14 +45,14 @@ test "a game takes along the garments that someone in it can come to wear, its o
             std.sys.Fs.write("$folder/$CLOTHES/$name/$name${ichor.clothes.ENDING}", std.bytes.of_str(label(title, if name == "coat" { "free" } else { "CC0" })))?
             std.sys.Fs.write("$folder/$CLOTHES/$name/print.dds", std.bytes.of_str("x"))?
         }
-        let filling = try { ichor.game.filling_in("{\"things\":[],\"people\":[{\"name\":\"ann\",\"kind\":\"ann\",\"figure\":\"Ann\",\"at\":[0,0,0],\"heading\":0,\"wardrobe\":[\"tee\"]}],\"player\":null,\"player_wardrobe\":[\"jeans\",\"tee\"]}")? } catch { ichor.game.Wrong { json } => { assert json == ""; return } }
-        assert garments_in(filling) == ["tee", "jeans"]
+        let filling = try { ichor.game.filling_in("{\"things\":[],\"people\":[{\"name\":\"ann\",\"kind\":\"ann\",\"figure\":\"Ann\",\"at\":[0,0,0],\"heading\":0,\"wardrobe\":{\"garments\":[\"tee\"]}}],\"player\":null,\"player_wardrobe\":{\"garments\":[\"jeans\",\"tee\"]}}")? } catch { ichor.game.Wrong { json } => { assert json == ""; return } }
+        assert garments_in(filling, []) == ["jeans", "tee"]
         let c = Cargo { folders: ichor.game.Folders { engine: "/e", game: "/g" }, sources }
-        for name in garments_in(filling) { c.add_garment(name)? }
+        for name in garments_in(filling, []) { c.add_garment(name)? }
         let to = [l.to.clone() for l in c.files.values_view()]
         to.sort()
         assert to == ["assets/clothes/jeans/jeans.garment.json", "assets/clothes/jeans/print.dds", "game/assets/clothes/tee/print.dds", "game/assets/clothes/tee/tee.garment.json"]
-        assert [(x.what.clone(), x.source.clone(), x.license.clone()) for x in c.said] == [("Our shirt", "by Ann", "CC0"), ("Jeans", "by Ann", "CC0")]
+        assert [(x.what.clone(), x.source.clone(), x.license.clone()) for x in c.said] == [("Jeans", "by Ann", "CC0"), ("Our shirt", "by Ann", "CC0")]
         // One that nobody may pass on, or whose license nobody knows, does not go inside.
         let why = try { c.add_garment("coat")?; "" } catch { Refused { why, .. } => why, _ => "another failure" }
         assert why.contains("the garment coat has the license \"free\"")
@@ -140,5 +140,35 @@ test "the shaders of a package are found without a graphics card" {
         let sources = shader_sources()?
         assert sources.len() == 3
         for x in sources { assert x.contains("struct") && !x.contains("#include \"") }
+    }
+}
+
+test "a package has ready how all outfits lie that the game states, and no others" {
+    let garments = provide { std.sys.Host } { two_garments()? }
+    let sources = provide { std.sys.Host } { sources_of(".")? }
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        write_two(garments)?
+        let s = ichor.scene.Scene.new()
+        let filling = guests(["Ann", "Ann"])
+        let part: fn(str, str) -> ichor.game.OutfitPart = { garment, kind => ichor.game.OutfitPart { garment: garment.clone(), tucked: false, kind: kind.clone() } }
+        // Nothing in this place is a coat.
+        let outfits: Vec<Vec<ichor.game.OutfitPart>> = [[part("plain_shirt", "")], [part("tube_skirt", "")], [part("tube_skirt", ""), part("plain_shirt", "coat")]]
+        for k in 0u64..2 { filling.people[k].wardrobe = ichor.game.Wardrobe { garments: ["plain_shirt", "tube_skirt"], kinds: ["coat"], outfits: outfits.clone() } }
+        let folders = ichor.game.Folders { engine: "/engine", game: "/game" }
+        let c = Closet.new(s, load_people(mut s, ["/people"], 0, [role_of(p) for p in filling.people])?, filling, [], folders, ["/people"])?
+        // One that is left from before a garment or the game became another one.
+        std.sys.Fs.make_dir_all("/game/out/drapes")?
+        std.sys.Fs.write("/game/out/drapes/1.drape", std.bytes.of_str("x"))?
+
+        let cargo = Cargo { folders, sources: sources.clone() }
+        cargo.add_drapes(mut c)?
+        let stated = ["game/out/drapes/${c.wearers[0].asks(on).0}" for on in c.wearers[0].outfits]
+        let to = [l.to.clone() for l in cargo.files.values_view()]
+        assert stated.len() == 2 && to.len() == 2 && to.contains(stated[0]) && to.contains(stated[1])
+        assert cargo.outfits.len() == 2 && cargo.worked_out == 2 && cargo.dressing > 0.0 && cargo.lacks.len() == 0
+
+        let again = Cargo { folders: ichor.game.Folders { engine: "/engine", game: "/game" }, sources }
+        again.add_drapes(mut c)?
+        assert again.outfits.len() == 2 && again.worked_out == 0 && [l.to.clone() for l in again.files.values_view()].len() == 2
     }
 }

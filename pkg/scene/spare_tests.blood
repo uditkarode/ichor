@@ -8,6 +8,7 @@ priv fn spare_of(text: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoE
 
 test "fields in extras that nothing reads are found with what has them" { provide { std.sys.MemFs } {
     assert spare_of("\"materials\":[{\"name\":\"wine\",\"extras\":{\"is\":\"glass\",\"vesel\":true}},{\"extras\":{\"vesel\":1,\"dust\":0.5}}]")? == ["\"vesel\" in the extras of its material \"wine\", its material 1"]
+    assert spare_of("\"animations\":[{\"name\":\"hit\",\"extras\":{\"hangs\":{\"left\":true,\"right\":[[0,0.5]]}}}]")?.len() == 0
     // Two with the same name are said once.
     assert spare_of("\"animations\":[{\"name\":\"hit\",\"extras\":{\"spead\":1}},{\"name\":\"hit\",\"extras\":{\"spead\":1}}]")? == ["\"spead\" in the extras of its clip \"hit\""]
     std.sys.Fs.symlink("a.gltf", "link.gltf")?

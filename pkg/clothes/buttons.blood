@@ -1,0 +1,206 @@
+/// Buttons and the holes that they go through.
+namespace ichor.clothes
+
+/// How thick all layers of a piece are together at a place.
+fn Maker.thick_at(m: Maker, piece: u32, at: math.Vec2) -> f32 {
+    let p = m.garment.piece(piece)
+    // A hem lifts the outside by half of what is folded below it.
+    thickness(p.fabric) * (if p.faced { 2.0 } else { 1.0 }) + 2.0 * m.relief.height(piece, at).layers
+}
+
+/// How high the cloth reaches below something round.
+fn Maker.highest(m: Maker, piece: u32, at: math.Vec2, radius: f32) -> f32 {
+    let top: f32 = -1.0
+    for i in 0..12 { let w = i.to_f32() * 0.5236; for x in [0.5f32, 1.0] { top = std.f32.max(top, m.height(piece, at.add(math.Vec2.new(std.f32.cos(w), std.f32.sin(w)).scale(radius * x)))) } }
+    top
+}
+
+/// The outlines of buttons from the middle of their front to the edge of their back, as shares of their radius. Both are equally high at the rim.
+priv const RINGED: [(f32, f32); 17] = [(0.0, 0.245), (0.18, 0.24), (0.36, 0.215), (0.50, 0.185), (0.555, 0.19), (0.59, 0.225), (0.625, 0.24), (0.66, 0.225), (0.69, PEARLS.1), (0.85, PEARLS.1), (0.885, 0.235), (0.925, 0.255), (0.965, 0.235), (0.995, 0.18), (1.0, 0.13), (0.97, 0.06), (0.88, 0.02)]
+priv const DISHED: [(f32, f32); 16] = [(0.0, 0.135), (0.06, 0.133), (0.10, 0.12), (0.13, 0.09), (0.16, 0.07), (0.22, 0.072), (0.38, 0.105), (0.56, 0.155), (0.74, 0.21), (0.86, 0.243), (0.925, 0.255), (0.965, 0.24), (0.995, 0.19), (1.0, 0.145), (0.97, 0.07), (0.86, 0.02)]
+
+/// How steeply buttons lean at least and at most. No two on a garment lean alike.
+priv const LEANS: (f32, f32) = (0.015, 0.085)
+
+/// How a fastening leans on its piece.
+fn lean_of(at: math.Vec2, piece: u32) -> math.Vec2 {
+    let place = (at.x * 1.0e4).round().to_i64() * 4099 + (at.y * 1.0e4).round().to_i64()
+    let (turn, steep) = (chance(piece * 7 + 51, place) * 2.0 * std.f32.PI, LEANS.0 + (LEANS.1 - LEANS.0) * chance(piece * 7 + 52, place))
+    math.Vec2.new(std.f32.cos(turn), std.f32.sin(turn)).scale(steep)
+}
+
+/// A button. Closed it lies on the piece with the hole. Open it stands on its shank, which is as long as that piece is
+/// thick, and the inside of the cloth has the round back of what holds it.
+fn Maker.button(m: Maker, f: Fastening) -> Vec<Part> {
+    let .Spot { piece, at } = f.at else { return [] }
+    let r = f.size * 0.5
+    let out = Part { stuff: .Metal { of: f.of.clone(), dye: f.dye } }
+    let (on, place) = if f.closed > 0.0 { if f.to is .Some(.Spot { piece: p, at: q }) { (p, q) } else { (piece, at) } } else { (piece, at) }
+    let through = if f.to is .Some(.Spot { piece: p, at: q }) { m.thick_at(p, q) } else { 2.0 * thickness(m.garment.piece(piece).fabric) }
+    let shank = if on == piece && place == at { through + 0.0006 } else { 0.0004 }
+    if f.face.ends_with("holes") { return m.flat_button(f, on, place, shank) }
+    let face = [(x.0 * r, x.1 * r) for x in if f.face == "dished" { DISHED[..].to_vec() } else { RINGED[..].to_vec() }]
+    // Below the head is the shank, thinner than the hole and long enough to go through the cloth.
+    face.push((r * 0.36, 0.0))
+    face.push((r * 0.31, -0.0004))
+    face.push((r * 0.30, -shank - 0.0015))
+    let lean = lean_of(place, on)
+    let up = m.highest(on, place, r) + shank + lean.length() * r
+    m.turned(mut out, on, place, face, up, lean)
+    if m.level.round >= 6 && f.face == "ringed" && look_of(f.of, .None).metal { m.pearls(mut out, on, place, r, up, lean) }
+    if m.level.stitch == 0 || !look_of(f.of, .None).metal { return [out] }
+    let back = Part { stuff: .Metal { of: f.of.clone(), dye: f.dye } }
+    let b = r * 0.52
+    m.turned(mut back, piece, at, [(0.0, b * 0.10), (b * 0.18, b * 0.12), (b * 0.30, b * 0.21), (b * 0.70, b * 0.20), (b * 0.90, b * 0.13), (b, 0.0), (b * 0.98, -0.0005)], 0.0)
+    [out, back.mirrored(m.height(piece, at) - m.thick_at(piece, at))]
+}
+
+/// The rim of a flat button from inside to the edge of its back, how high its middle is, and how far its holes are from there and how wide, as shares of its radius.
+priv const RIM_OF_FLAT: [(f32, f32); 9] = [(0.58, 0.14), (0.62, 0.175), (0.72, 0.205), (0.82, 0.245), (0.91, 0.25), (0.97, 0.215), (1.0, 0.15), (0.97, 0.07), (0.86, 0.02)]
+priv const FLAT: f32 = 0.17
+priv const HOLES: (f32, f32) = (0.27, 0.105)
+
+/// A flat button with two or four holes, and the thread that goes through them and holds it off the cloth by the length of `shank`.
+priv fn Maker.flat_button(m: Maker, f: Fastening, on: u32, place: math.Vec2, shank: f32) -> Vec<Part> {
+    let (r, count) = (f.size * 0.5, if f.face == "two holes" { 2u64 } else { 4 })
+    let out = Part { stuff: .Metal { of: f.of.clone(), dye: f.dye } }
+    let lean = lean_of(place, on)
+    let up = m.highest(on, place, r) + shank + lean.length() * r
+    if m.level.round < 3 {
+        let whole: Vec<(f32, f32)> = [(0.0, FLAT * r)]
+        for x in RIM_OF_FLAT[1..] { whole.push((x.0 * r, x.1 * r)) }
+        m.turned(mut out, on, place, whole, up, lean)
+        return [out]
+    }
+    m.turned(mut out, on, place, [(x.0 * r, x.1 * r) for x in RIM_OF_FLAT], up, lean)
+    let along = if f.way.length() > 0.5 { f.way } else { math.Vec2.X }
+    let part = std.f32.PI / count.to_f32()
+    let middles: Vec<math.Vec2> = []
+    for h in 0..count {
+        // Each hole is in the middle of its share of the plate, and all ways out of it end where that does.
+        let turn = std.f32.atan2(along.y, along.x) + (if count == 2 { 0.0f32 } else { part }) + 2.0 * part * h.to_f32()
+        let out_of: fn(f32) -> math.Vec2 = { w => math.Vec2.new(std.f32.cos(w), std.f32.sin(w)) }
+        let middle = out_of(turn).scale(HOLES.0)
+        middles.push(middle)
+        let walls = [out_of(turn + part - std.f32.PI * 0.5), out_of(turn - part + std.f32.PI * 0.5)]
+        let ways: Vec<f32> = [2.0 * std.f32.PI * i.to_f32() / 24.0 - std.f32.PI for i in 0u32..24]
+        for c in [math.Vec2.ZERO, out_of(turn - part).scale(PLATE), out_of(turn + part).scale(PLATE)] { let d = c.sub(middle); ways.push(std.f32.atan2(d.y, d.x)) }
+        ways.sort_by_key { w => (w * 1.0e6).to_i64() }
+        let first = out.wraps.len().to_u32()
+        for w in ways {
+            let d = out_of(w)
+            // To the edge of the plate, or to the nearer one of the two lines beside it.
+            let b = middle.dot(d)
+            let far = std.f32.sqrt(b * b - middle.dot(middle) + PLATE * PLATE) - b
+            for n in walls { if d.dot(n) < -1.0e-6 { far = std.f32.min(far, std.f32.max(-middle.dot(n) / d.dot(n), HOLES.1)) } }
+            for x in [(far, FLAT, math.Vec3.Z), (HOLES.1, FLAT, math.Vec3.Z), (HOLES.1, FLAT, d.neg().extend(0.0)), (HOLES.1, 0.0f32, d.neg().extend(0.0))] {
+                let p = middle.add(d.scale(x.0)).scale(r)
+                let (beside, high, normal) = leaning(lean, p, x.1 * r, x.2)
+                let _ = out.add(m.fixed(on, place, beside, up + high, normal, left_of(d).extend(0.0)), p.scale(RIM / r))
+            }
+        }
+        let n = ways.len().to_u32()
+        for i in 0..n { for ring in [0u32, 2] {
+            let (a, b) = (first + i * 4 + ring, first + (i + 1) % n * 4 + ring)
+            out.face(a, b, a + 1)
+            out.face(b, b + 1, a + 1)
+        } }
+    }
+    // Threads lie beside each other from hole to hole, along `way`, and one goes down through each hole.
+    let thread = Part { stuff: .Thread { color: f.thread ?? math.Vec3.ONE } }
+    let line: fn(math.Vec2, [math.Vec3], f32) -> Vec<math.Vec3> = { lean, places, up => [{ let (b, h, _) = leaning(lean, math.Vec2.new(p.x, p.y), p.z, math.Vec3.Z); b.extend(up + h) } for p in places] }
+    let (top, thick) = (FLAT * r, HOLES.1 * r * 0.62)
+    let bars: Vec<(u64, u64)> = if count == 2 { [(1, 0)] } else { [(1, 0), (2, 3)] }
+    for pair in bars {
+        let (a, b) = (middles[pair.0].scale(r), middles[pair.1].scale(r))
+        let (way, side) = (b.sub(a).normalize_or_zero(), left_of(b.sub(a).normalize_or_zero()))
+        for k in [-1.0f32, 0.0, 1.0] {
+            let aside = side.scale(k * thick * 0.85)
+            let high = top + thick * (0.55 + 0.3 * (1.0 - k.abs()))
+            m.wire(mut thread, on, place, line(lean, [a.add(aside.scale(0.6)).extend(top * 0.3), a.add(aside).add(way.scale(thick * 0.7)).extend(high - thick * 0.3), a.add(aside).lerp(b.add(aside), 0.5).extend(high), b.add(aside).sub(way.scale(thick * 0.7)).extend(high - thick * 0.3), b.add(aside.scale(0.6)).extend(top * 0.3)], up), thick)
+        }
+    }
+    for p in middles { m.wire(mut thread, on, place, line(lean, [p.scale(r).extend(top * 0.5), p.scale(r * 0.8).extend(-shank * 0.5), p.scale(r * 0.9).extend(-shank - 0.0012)], up), HOLES.1 * r * 1.6) }
+    [out, thread]
+}
+
+/// How far the plate in the middle of a flat button reaches, below its rim.
+priv const PLATE: f32 = 0.63
+
+/// Where a row of pearls lies in the groove between the two rings of a button, and how high the groove is, as shares of the button's radius.
+priv const PEARLS: (f32, f32) = (0.77, 0.19)
+
+/// The pearls: small round bumps that touch each other almost.
+priv fn Maker.pearls(m: Maker, mut out: Part, piece: u32, at: math.Vec2, r: f32, up: f32, lean: math.Vec2) {
+    let (size, sides) = (r * 0.052, 6u32)
+    let count = (2.0 * std.f32.PI * PEARLS.0 * r / (size * 2.1)).round().to_u64()
+    for i in 0..count {
+        let w = i.to_f32() / count.to_f32() * 2.0 * std.f32.PI
+        let middle = math.Vec2.new(std.f32.cos(w), std.f32.sin(w)).scale(PEARLS.0 * r)
+        let (beside, high, normal) = leaning(lean, middle, r * PEARLS.1 + size, math.Vec3.Z)
+        let top = out.add(m.fixed(piece, at, beside, up + high, normal, math.Vec3.X), middle.scale(RIM / r))
+        for ring in 0..2u32 {
+            // Halfway up, and at the foot.
+            let (wide, high) = if ring == 0 { (0.71f32, 0.71f32) } else { (1.0f32, 0.0f32) }
+            for k in 0..sides {
+                let v = (k.to_f32() + 0.5 * ring.to_f32()) / sides.to_f32() * 2.0 * std.f32.PI
+                let way = math.Vec2.new(std.f32.cos(v), std.f32.sin(v))
+                let p = middle.add(way.scale(size * wide))
+                let (beside, above, normal) = leaning(lean, p, r * PEARLS.1 + size * high, way.scale(wide).extend(high))
+                let _ = out.add(m.fixed(piece, at, beside, up + above, normal, left_of(way).extend(0.0)), p.scale(RIM / r))
+            }
+        }
+        for k in 0..sides {
+            let (a, b) = (top + 1 + k, top + 1 + (k + 1) % sides)
+            out.face(top, a, b)
+            out.face(a, a + sides, b)
+            out.face(b, a + sides, b + sides)
+        }
+    }
+}
+
+/// The same thing on the other side of the cloth, as far below `twice` as it was above the smooth cloth.
+fn Part.mirrored(p: Part, twice: f32) -> Part {
+    let out = Part { stuff: p.stuff.clone(), wraps: Vec.with_capacity(p.wraps.len()), uv: p.uv.clone(), indices: Vec.with_capacity(p.indices.len()) }
+    for w in p.wraps { out.wraps.push(ichor.cloth.Wrap { out: twice - w.out, normal: math.Vec3.new(w.normal.x, w.normal.y, -w.normal.z), tangent: math.Vec3.new(w.tangent.x, w.tangent.y, -w.tangent.z), ..w }) }
+    for k in 0..p.indices.len() / 3 { out.face(p.indices[k * 3], p.indices[k * 3 + 2], p.indices[k * 3 + 1]) }
+    out
+}
+
+/// A number from -0.5 to 0.5 for the stitch `i` around a hole, another one for each `salt`.
+priv fn uneven(piece: u32, i: u64, salt: u32) -> f32 { chance(piece * 7 + salt, i.to_i64()) - 0.5 }
+
+/// How long a hole is, as a share of the size of its button.
+const HOLE_LONG: f32 = 1.22
+
+/// How far the stitches around a hole begin from the middle of its slit, and how far they reach from there.
+priv const HOLE: f32 = 0.00022
+priv const HOLE_SEWN: f32 = 0.0022
+
+/// A hole that goes on from the shank of its button along `way`, with a dense row of stitches all around.
+fn Maker.buttonhole(m: Maker, mut parts: Vec<Part>, piece: u32, at: math.Vec2, f: Fastening) {
+    let (out, color) = (f.way, f.thread ?? math.Vec3.ONE)
+    let side = left_of(out)
+    let long = f.size * HOLE_LONG
+    // The slit is dark, since one looks into it between two cut edges. The stitches around it nearly close it.
+    let slit = part_of(mut parts, color.scale(0.04))
+    m.stitch(mut parts[slit], piece, at.sub(out.scale(0.0012)), at.add(out.scale(long - 0.0008)), HOLE * 2.6, -HOLE * 1.6, 0.0)
+    let k = part_of(mut parts, color)
+    // Around the slit: along one side, around its end, back, and around the eye that the button's shank stands in.
+    let ring: Vec<(math.Vec2, math.Vec2)> = []
+    let n = std.f32.ceil(long / (TACK * 0.8)).to_u64()
+    for i in 0..=n { ring.push((at.add(out.scale(long * i.to_f32() / n.to_f32() - 0.001)).add(side.scale(HOLE)), side)) }
+    let turns = std.f32.ceil(std.f32.PI * (HOLE + HOLE_SEWN * 0.8) / TACK).to_u64()
+    for i in 1..turns { let w = std.f32.PI * (0.5 - i.to_f32() / turns.to_f32()); let way = out.scale(std.f32.cos(w)).add(side.scale(std.f32.sin(w))); ring.push((at.add(out.scale(long - 0.001)).add(way.scale(HOLE)), way)) }
+    for i in 0..=n { ring.push((at.add(out.scale(long * (1.0 - i.to_f32() / n.to_f32()) - 0.001)).sub(side.scale(HOLE)), side.neg())) }
+    for i in 0..ring.len() {
+        let (p, way) = ring[i]
+        // No two of them are as long, as straight and as high as each other.
+        let foot = p.add(way.scale(HOLE * 0.5 * uneven(piece, i, 3)))
+        let end = p.add(way.scale(HOLE_SEWN + 0.0006 * uneven(piece, i, 4))).add(left_of(way).scale(0.0005 * uneven(piece, i, 5)))
+        let (n, around) = (std.num.min(m.level.stitch, 3), std.num.min(m.level.around, 3))
+        m.loop_of(mut parts[k], piece, foot, end, TACK * (1.0 + 0.2 * uneven(piece, i, 6)), 0.0001 + 0.0001 * uneven(piece, i, 7), i.to_f32() * 0.4, n, around)
+        // Each of them is knotted at the slit, and the knots make a cord along it.
+        if m.level.round >= 6 { m.loop_of(mut parts[k], piece, foot.sub(left_of(way).scale(TACK * 0.55)), foot.add(left_of(way).scale(TACK * 0.55)), TACK * 1.15, 0.0002, i.to_f32() * 0.7, 2, 3) }
+    }
+}

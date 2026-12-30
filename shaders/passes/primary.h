@@ -262,7 +262,7 @@ KERNEL_HOLES(primary) {
             x.ng = pack_direction(skin_normal(s));
         }
         bool joint = F.sun_illuminance.x > 0.0f && random(rng) >= relief_open(F, h, s, sun_sample(F, random2(rng)), rng);
-        x.diffuse = pack_color(s.diffuse, float((((s.flags & ~MATERIAL_HAIR) | (hair ? MATERIAL_HAIR : 0u)) & PIXEL_FLAGS) | (moved ? PIXEL_MOVED : 0u) | ((s.flags & SURFACE_MATTE) != 0u ? PIXEL_MATTE : 0u) | (joint ? PIXEL_IN_JOINT : 0u)) / 255.0f);
+        x.diffuse = pack_color(s.diffuse, float((((s.flags & ~MATERIAL_HAIR) | (hair ? MATERIAL_HAIR : 0u)) & PIXEL_FLAGS) | (moved ? PIXEL_MOVED : 0u) | ((s.flags & SURFACE_MATTE) != 0u ? PIXEL_MATTE : 0u) | ((s.flags & MATERIAL_CLOTH) != 0u ? ((s.flags & SURFACE_BACK) != 0u ? PIXEL_BACK : 0u) : joint ? PIXEL_IN_JOINT : 0u)) / 255.0f);
         x.cloth = hair ? 0u : pack_cloth(s, unpack_direction(x.n));
         x.f0 = pack_color(pixel_is_cloth(x) && (s.flags & MATERIAL_CLOTH) != 0u ? s.through : s.f0, s.roughness);
         float3 glow = through * s.emissive;

@@ -6,24 +6,25 @@ const [AROUND, OVER] = [220, 90]
 const [LOWEST, HIGHEST] = [2, 62]
 
 export default place({
-  look: { from: "night", outside: "country", outside_loud: 0.4, exposed: 14, warmth: 0.5 },
-  areas: { room: room("5.6x5 m", { height: 2.7, light: 0, walls: "#cfc6b6", ceiling: "#d8d2c6", floor: "oak", trim: "#d9d2c4", windows: [{ side: "west", wide: 1.3, high: 1.5, low: 0.85, shift: -0.5 }] }) },
+  // The last light of the day comes in from the side. It shows the folds where the lamp does not, and all colors as they are.
+  look: { from: "dusk", sun: { height: -2 }, outside: "country", outside_loud: 0.4, warmth: 0.5 },
+  areas: { room: room("5.6x5 m", { height: 2.7, light: 0, walls: "#ddd6c8", ceiling: "#d8d2c6", floor: "oak", trim: "#d9d2c4", windows: [{ side: "west", wide: 1.7, high: 1.6, low: 0.75, shift: -1 }] }) },
   things: {
     // Near the wall, which shows the colored light and the shadows of the folds.
-    table: put("round_table", { at: [0, 0, -1.55] }),
+    table: put("round_table", { at: [0, 0, -1.85] }),
     lamp: put("globe_lamp", { on: "table" }),
+    rug: put("pale_rug", { at: [0.1, 0, -1.35] }),
     chair: put("chair", { at: [1.2, 0, -1.6], facing: 215 }),
-    hooks: put("hook_rail", { in: "room", against: "north", height: 1.45, shift: 1.2 }),
+    hooks: put("hook_rail", { in: "room", against: "north", height: 1.2, shift: 0.85 }),
     picture: put("painting", { in: "room", against: "north", height: 1.35, shift: -1.05 }),
     plant: put("potted_plant", { in: "room", corner: "north_west" }),
     books: put("bookcase", { in: "room", against: "east", shift: 0.3 }),
     armchair: put("armchair", { in: "room", corner: "south_west", facing: 40 }),
-    reading_lamp: put("reading_lamp", { in: "room", corner: "south_east" }),
     cloth: put("cloth", { at: OVER_THE_LAMP }),
   },
   start: { at: [0, 0, 1], facing: "lamp" },
   on: {
-    start({ world }) { world.camera.show("angle", { at: "lamp", far: 2.6, turn: -18, down: 35, fov: 40, seconds: 0 }) },
+    start({ world }) { world.camera.show("angle", { at: "lamp", far: 2, turn: -24, down: 35, fov: 40, seconds: 0 }) },
     press({ world, key }) {
       const s = world.state
       if (key === "pinch") world.grip("fingers", { by: "pointer" })

@@ -122,6 +122,8 @@ struct Lying {
     jump: Option<(math.Transform, math.Vec3)> = .None
     /// Meters a second that it gets with that.
     goes: math.Vec3 = math.Vec3.ZERO
+    /// Whether it got where it is without a way there, so that nothing of it moves in the next picture.
+    anew: bool = true
 }
 
 struct Standing { solid: ichor.cloth.Solid, before: math.Transform, first: u32, points: u32, bends: bool, size: f32, fresh: bool = true }
@@ -315,6 +317,9 @@ pub fn sheet_source(shaders: str, language: str) -> str needs { std.sys.Fs } fai
 priv fn halves(x: f32, y: f32) -> u32 { half_word(x) | (half_word(y) << 16) }
 priv fn half_word(v: f32) -> u32 { (std.f32.round(std.f32.clamp(v, -1.0, 1.0) * 32767.0).to_i64() & 0xffff).to_u32() }
 
+/// Meters that a drawn vertex is beside its spot at most: `WRAP_BESIDE` in `shaders/core/sheets.h`.
+priv const WRAP_BESIDE: f32 = 0.064
+
 /// The words of a drawn vertex, `Wrap` in `shaders/core/sheets.h`.
 priv fn wrap_words(mut out: Vec<u32>, s: ichor.cloth.Sheet, order: [u32], w: ichor.cloth.Wrap) {
     let t = s.triangles[w.spot.triangle.to_u64()]
@@ -327,18 +332,27 @@ priv fn wrap_words(mut out: Vec<u32>, s: ichor.cloth.Sheet, order: [u32], w: ich
     // Only the way of the weft counts, so the larger of its two shares is 1.
     let k = (if (u.x * v.y - u.y * v.x) < 0.0 { -1.0f32 } else { 1.0 }) / std.f32.max(v.y.abs(), u.y.abs())
     out.push(halves(v.y * k, -u.y * k))
+    out.push(halves(w.beside.x / WRAP_BESIDE, w.beside.y / WRAP_BESIDE))
+}
+
+/// Loads other cloth that has nothing to do with this and is not drawn, with the same shaders and pace.
+pub fn Sheets.load_more(s: Sheets, dev: ichor.gpu.Device, cloth: ichor.cloth.Cloth, rounds: u32) -> Sheets needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    laid_out(dev, s.kernels.clone(), cloth, SheetOut {}, rounds, s.pace)?
 }
 
 /// Loads cloth. `rounds` is how often `step` is called at most between two commits.
 pub fn Sheets.load(dev: ichor.gpu.Device, shaders: str, cloth: ichor.cloth.Cloth, out: SheetOut, rounds: u32, pace: SheetPace) -> Sheets needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
-    for s in cloth.sheets { if s.fault(cloth.fabrics.len()) is .Some(what) { fail ichor.gpu.GpuError { what } } }
-    if cloth.sheets.len() == 0 { fail ichor.gpu.GpuError { what: "there is no sheet to load" } }
     let source = sheet_source(shaders, ichor.gpu.Gpu.language())?
     let library = ichor.gpu.Gpu.compile(dev, source)?
     let made = ichor.gpu.Gpu.new_pipelines(dev, library, SHEET_KERNELS)?
     let kernels: Map<str, ichor.gpu.Pipeline> = Map.new()
     for i in 0..SHEET_KERNELS.len() { kernels.insert(SHEET_KERNELS[i].clone(), made[i]) }
+    laid_out(dev, move kernels, cloth, out, rounds, pace)?
+}
 
+priv fn laid_out(dev: ichor.gpu.Device, move kernels: Map<str, ichor.gpu.Pipeline>, cloth: ichor.cloth.Cloth, out: SheetOut, rounds: u32, pace: SheetPace) -> Sheets needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    for s in cloth.sheets { if s.fault(cloth.fabrics.len()) is .Some(what) { fail ichor.gpu.GpuError { what } } }
+    if cloth.sheets.len() == 0 { fail ichor.gpu.GpuError { what: "there is no sheet to load" } }
     let l = cloth.layout(pace.step)
     let (n, all_) = (l.cloth_points.to_u64(), l.all_points.to_u64())
     let (cloth_bundles, all_bundles) = (l.cloth_bundles.to_u64(), l.members.len() / ichor.cloth.BUNDLE)
@@ -423,6 +437,7 @@ pub fn Sheets.load(dev: ichor.gpu.Device, shaders: str, cloth: ichor.cloth.Cloth
     for i in 0..n { push_vec(mut starts, l.places[i]) }
     ichor.gpu.Gpu.write(buffers.lookup("starts") ?? ichor.gpu.Buffer {}, 0, starts)
 
+    let fresh = [(x.first, x.count) for x in sheets]
     Sheets {
         kernels: move kernels, buffers: move buffers
         solid_points: ichor.gpu.Gpu.new_buffer(dev, std.num.max(all_ - n, 1) * 24, .Zeroed)?
@@ -431,7 +446,7 @@ pub fn Sheets.load(dev: ichor.gpu.Device, shaders: str, cloth: ichor.cloth.Cloth
         pace, softest: l.softest, limpest: l.limpest, kept: l.kept.clone(), cloth_points: l.cloth_points, all_points: l.all_points, thickest: l.thickest, cloth_bundles: l.cloth_bundles, all_bundles: all_bundles.to_u32()
         slots: [Slot {} for _ in 0..slots], slot_words, told_words: sum_words
         pushes: std.Vec.filled(cloth.solids.len(), (math.Vec3.ZERO, math.Vec3.ZERO))
-        fresh: [(0, l.cloth_points)]
+        fresh: move fresh
     }
 }
 
@@ -457,7 +472,7 @@ test "bundles know their points" {
     assert bundles == [16u32 << 24, 0, 16 | (3 << 24)] && of[15] == 0 && of[16] == 2 && of[18] == 2 && m[35] == none
 }
 
-priv const WRAP_WORDS: u64 = 8
+priv const WRAP_WORDS: u64 = 9
 
 /// A buffer with these words, or with one where there are none, since none can be empty.
 priv fn upload_some(dev: ichor.gpu.Device, words: [u32]) -> ichor.gpu.Buffer needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } { if words.len() == 0 { upload(dev, [0u32])? } else { upload(dev, words)? } }
@@ -607,6 +622,7 @@ pub fn Sheets.carry(mut s: Sheets, sheet: u32, by: math.Transform) {
     s.sheets[i].anchor = anchor_near(whole.transform_point3(from_))
     s.sheets[i].move_box(by)
     s.rise(i)
+    s.sheets[i].anew = true
     for n in 0..s.nails.len() {
         if s.nails[n].sheet != sheet || s.nails[n].grip != WORLD_GRIP.to_u32() { continue }
         s.nails[n].now = by.transform_point3(s.nails[n].now)
@@ -656,9 +672,11 @@ pub fn Sheets.refit(mut s: Sheets, dev: ichor.gpu.Device, cloth: ichor.cloth.Clo
 
 /// Lets so much of the wind get to a sheet from now on: all of it with 1, and none with 0, as in a room.
 pub fn Sheets.shelter(mut s: Sheets, sheet: u32, windy: f32) { s.sheets[sheet.to_u64()].windy = windy }
+pub fn Sheets.windy(s: Sheets, sheet: u32) -> f32 { s.sheets[sheet.to_u64()].windy }
 
 /// Takes a sheet out of the world or puts it back. One that is away neither moves nor touches anything.
 pub fn Sheets.put_away(mut s: Sheets, sheet: u32, away: bool) {
+    s.sheets[sheet.to_u64()].anew = !away
     s.sheets[sheet.to_u64()].away = away
     s.rise(sheet.to_u64())
 }
@@ -690,6 +708,7 @@ pub fn Sheets.put(mut s: Sheets, sheet: u32, points: [math.Vec3]) needs { ichor.
     s.sheets[i].anchor = anchor_near(low.add(high).scale(0.5))
     s.sheets[i].jump = .None
     s.stir(i)
+    s.sheets[i].anew = true
 }
 
 /// Meters a second of the fastest point of a sheet, a few frames ago.
@@ -700,6 +719,9 @@ pub fn Sheets.push_on(s: Sheets, solid: u32) -> (math.Vec3, math.Vec3) { s.pushe
 
 /// Has the card tell where points are from the coming step on, for `points`.
 pub fn Sheets.watch(mut s: Sheets, on: bool) { s.watched = on }
+
+/// How many steps before the coming one `points` tells of.
+pub fn Sheets.frames_late(s: Sheets) -> u64 { s.slots.len() }
 
 /// Where the points of a sheet were a few frames ago, in the order of `Sheet.points`, once `watch` has asked for them.
 pub fn Sheets.points(s: Sheets, sheet: u32) -> Option<Vec<math.Vec3>> needs { ichor.gpu.Gpu } {
@@ -961,6 +983,7 @@ pub fn Sheets.step(mut s: Sheets, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, mom
     }
     s.part(mut g, cmd, dev, "finish")
     s.finish(g, awake)
+    for i in awake { s.sheets[i].anew = false }
     ichor.gpu.Gpu.barrier(g.pass)
     ichor.gpu.Gpu.end_pass(g.pass, dev)
 
@@ -1160,6 +1183,10 @@ priv fn Sheets.finish(s: Sheets, g: Going, awake: [u64]) needs { ichor.gpu.Gpu }
     if s.watched { s.go(g, "sheet_show", [0, s.side, 0, 0], s.cloth_points) }
     ichor.gpu.Gpu.shader_barrier(g.pass)
     for i in awake { if s.sheets[i].wraps > 0 { s.go(g, "sheet_drape", [s.sheets[i].first_wrap, s.out.first[i], s.out.first_before[i], s.side], s.sheets[i].wraps) } }
+    // Draping takes the last places of the vertices for those before, so what is new here is draped once more.
+    let anew = [i for i in awake if s.sheets[i].anew && s.sheets[i].wraps > 0]
+    if anew.len() > 0 { ichor.gpu.Gpu.shader_barrier(g.pass) }
+    for i in anew { s.go(g, "sheet_drape", [s.sheets[i].first_wrap, s.out.first[i], s.out.first_before[i], s.side], s.sheets[i].wraps) }
     s.go(g, "sheet_tell", [0, 0, 0, 0], s.told_words.to_u32())
 }
 
@@ -1179,6 +1206,7 @@ pub fn Sheets.hand_over(mut s: Sheets, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device
     s.sheets[i].anchor = anchor_near(by.transform_point3(from_))
     s.sheets[i].jump = .Some((by, from_))
     s.sheets[i].goes = speed
+    s.sheets[i].anew = true
     s.sheets[i].low = there.sheets[k].low
     s.sheets[i].high = there.sheets[k].high
     s.sheets[i].move_box(by)
