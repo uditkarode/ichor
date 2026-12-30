@@ -404,9 +404,9 @@ priv fn kind_of(s: ichor.scene.Scene, mesh: ichor.scene.Mesh) -> Kind {
     let m = s.materials[mesh.material.to_u64()]
     if mesh.proxy { return .Proxy }
     if m.flags & ichor.scene.MATERIAL_GLASS != 0 { return .Glass }
-    if m.flags & ichor.scene.MATERIAL_BLEND != 0 { return .Decal }
+    if m.matter == .Decal { return .Decal }
     if m.flags & ichor.scene.MATERIAL_STRANDS != 0 { return .Strands }
-    if m.flags & ichor.scene.MATERIAL_CUTOUT != 0 { return .Holes }
+    if m.flags & (ichor.scene.MATERIAL_CUTOUT | ichor.scene.MATERIAL_BLEND) != 0 { return .Holes }
     .Solid
 }
 
@@ -1641,6 +1641,14 @@ test "camera features include the terrain map and skin set by a texture" {
     assert camera_omits(64, true, true) == 35
     assert camera_omits(ichor.scene.MATERIAL_LAND, false, false) == 55
     assert camera_omits(ichor.scene.MATERIAL_WATER | ichor.scene.MATERIAL_GLASS | ichor.scene.MATERIAL_PERSON | ichor.scene.MATERIAL_SOLID, true, true) == 0
+}
+
+test "a decal is what its file calls one, and what blends stops its share of light" {
+    for x in [(ichor.scene.MATERIAL_BLEND, ichor.scene.Matter.Plain, Kind.Holes), (ichor.scene.MATERIAL_CUTOUT, .Wall, .Holes), (ichor.scene.MATERIAL_BLEND, .Decal, .Decal), (0, .Decal, .Decal), (0, .Wall, .Solid)] {
+        let s = ichor.scene.Scene.new()
+        let mesh = s.add_box(math.Vec3.ONE, s.add_material("it", ichor.scene.Material { flags: x.0, matter: x.1 }))
+        assert kind_of(s, s.meshes[mesh.to_u64()]) == x.2
+    }
 }
 
 test "a material used only by future copies still reserves its per-pixel storage" {

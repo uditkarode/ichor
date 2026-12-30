@@ -1465,9 +1465,10 @@ declare module "ichor" {
     /**
      * `leaves` have the holes of their picture, light goes through them, and wind moves them. Wind also moves `trunk`, `twigs`, an `awning` and `bulbs` on a string.
      * Light goes through `glass`. A `wall`, the `ground` and what has `paint` on wood get traces of weather and use. Some windows with a `curtain` have light
-     * behind them at night. A `lamp` with a picture of its light is as bright as one without. `plain` is none of these.
+     * behind them at night. A `lamp` with a picture of its light is as bright as one without. A `decal` is paint, dirt or a crack on another surface, and
+     * throws no shadow. `plain` is none of these.
      */
-    readonly is?: "plain" | "leaves" | "trunk" | "twigs" | "wood" | "paint" | "wall" | "ground" | "glass" | "curtain" | "awning" | "bulbs" | "lamp"
+    readonly is?: "plain" | "leaves" | "trunk" | "twigs" | "wood" | "paint" | "wall" | "ground" | "glass" | "curtain" | "awning" | "bulbs" | "lamp" | "decal"
     /** How it sounds. */
     readonly like?: "stone" | "plaster" | "brick" | "wood" | "glass" | "metal" | "fabric" | "ceramic" | "plastic" | "rubber" | "grass"
     /** What it is woven or knitted of. */

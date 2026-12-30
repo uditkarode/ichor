@@ -39,6 +39,7 @@ test "light goes through what says that it is glass, and a share of it is refuse
         assert square_of("\"extras\":{\"is\":\"glass\"},$x", [])?.materials[0].flags & MATERIAL_GLASS != 0
         assert square_of(x, [Said { name: "it", is: "glass" }])?.materials[0].flags & MATERIAL_GLASS != 0
     }
+    assert why_of(through("1", ""), [Said { name: "it", is: "decal" }])?.contains("is a decal")
     // Metal lets nothing through, and a file that says no more is all metal.
     assert square_of("\"extensions\":{\"KHR_materials_transmission\":{\"transmissionFactor\":1}}", [])?.materials[0].flags & MATERIAL_GLASS == 0
     // A gray that covers a quarter leaves white light as it is but for an eighth.

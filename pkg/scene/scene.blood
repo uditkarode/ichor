@@ -5,7 +5,7 @@ pub const NO_TEXTURE: u32 = 0xffff_ffff
 
 /// The base texture's alpha cuts holes.
 pub const MATERIAL_CUTOUT: u32 = 1
-/// The base texture's alpha is a coverage between 0 and 1, as for decals.
+/// The base texture's alpha is a coverage between 0 and 1.
 pub const MATERIAL_BLEND: u32 = 2
 /// `specular` is (metallic, what it mirrors where it is no metal, 0) and the texture holds roughness in green and metallic in blue.
 pub const MATERIAL_METAL_ROUGH: u32 = 4

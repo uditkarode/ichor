@@ -26,10 +26,12 @@ namespace ichor.scene
     Bulbs
     /// Lamps whose light has a picture.
     Lamp
+    /// Paint, dirt and cracks on another surface. One sees them there, and light goes past them.
+    Decal
 }
 
-const MATTERS: [(str, Matter); 13] = [
-    ("plain", .Plain), ("leaves", .Leaves), ("trunk", .Trunk), ("twigs", .Twigs), ("wood", .Wood), ("paint", .Paint), ("wall", .Wall), ("ground", .Ground), ("glass", .Glass), ("curtain", .Curtain), ("awning", .Awning), ("bulbs", .Bulbs), ("lamp", .Lamp),
+const MATTERS: [(str, Matter); 14] = [
+    ("plain", .Plain), ("leaves", .Leaves), ("trunk", .Trunk), ("twigs", .Twigs), ("wood", .Wood), ("paint", .Paint), ("wall", .Wall), ("ground", .Ground), ("glass", .Glass), ("curtain", .Curtain), ("awning", .Awning), ("bulbs", .Bulbs), ("lamp", .Lamp), ("decal", .Decal),
 ]
 
 /// The words for when something shines, and for what its bumps do: see `GMaterialExtras`.
