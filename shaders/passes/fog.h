@@ -80,13 +80,14 @@ KERNEL(keep_fog) {
     // A short run of cells shares the camera ray and exposure. Adjacent
     // threads still read adjacent columns at the same depth.
     uint2 column = uint2(px.x, px.y % uint(FOG_HIGH));
-    uint first = (px.y / uint(FOG_HIGH)) * push.a;
+    uint first = (px.y / uint(FOG_HIGH)) * FOG_LAYERS;
     if (first == 0u && F.fog != 0.0f) F.fog_ends[fog_index(uint3(column, 0))] = fog_end(F, column);
     float2 size = float2(FOG_ACROSS, FOG_HIGH), middle = (float2(column) + 0.5f) / size;
     float3 dir = camera_direction(F, middle * size, size);
     float unit_ = 1.0f / (FOG_MEMORY * FOG_UNIT * max(F.state[0].exposure, 1e-9f));
     float limit = F.changes[0].moving > 0u ? FOG_MEMORY_MOVING / FOG_MEMORY : 1.0f;
-    for (uint z = first; z < first + push.a; z++) {
+    for (uint layer = 0u; layer < FOG_LAYERS; layer++) {
+        uint z = first + layer;
         uint3 cell = uint3(column, z);
         float place = (float(z) + 0.5f) / float(FOG_DEEP);
         float4 air = fog_before(F, F.camera_position + dir * fog_distance_of(F, place));

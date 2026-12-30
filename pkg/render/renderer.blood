@@ -898,6 +898,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     // always drains the half given by frame parity. keep_fog returns it
     // empty before glass or other rays can add new light. In steady light
     // patch_resolve leaves room for all the cells in the same buffer.
+    b.define_uint("FOG_LAYERS", FOG_LAYERS)
     b.define_uint("FOG_FIRST_COUNT", (FOG_SHARED / 16).to_u32())
     b.buffer_from("FogSum", "fog_sums", if set.steady { s.lamplight.patch_sums } else { s.sums }, if set.steady { 0 } else { now * FOG_SHARED })
     b.buffer_from("FogSum", "fog_rest", if set.steady { s.lamplight.patch_sums } else { s.fog_sums }, if set.steady { FOG_SHARED } else { 0 })
@@ -2447,7 +2448,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     if r.look.fog != 0.0 { lists.push(task("find_fog", (width + 1) / 2, (height + 1) / 2)) }
     // A history can still be needed if the fog lifts, then returns.
     let keep_fog = r.look.fog != 0.0 || (r.store.fog_known && !r.reset && !r.relight && !r.cut)
-    if keep_fog { lights.push(task_with("keep_fog", FOG_LAYERS, FOG_CELLS.0, FOG_CELLS.1 * (FOG_CELLS.2 / FOG_LAYERS))) }
+    if keep_fog { lights.push(task("keep_fog", FOG_CELLS.0, FOG_CELLS.1 * (FOG_CELLS.2 / FOG_LAYERS))) }
     if steady { lamps.push(task("patch_trace", (width + 1) / 2, (height + 1) / 2)) }
     let groups: Vec<Vec<Task>> = []
     // The light cache goes by which lamps changed.
@@ -3496,6 +3497,7 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
             r.world.show_glowing([], [])
             r.look.fog = 0.005
             let _ = r.draw(0.016)?
+            assert FOG_CELLS.2 % FOG_LAYERS == 0
             assert r.store.fog[1].width == 160 && r.steps.contains("find_fog") && r.steps.contains("keep_fog")
             if steady {
                 assert r.store.fog_sums.size == FOG_COLUMNS * 4 && r.store.lamplight.patch_sums.size >= FOG_WORDS * 4
