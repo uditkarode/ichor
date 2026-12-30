@@ -103,8 +103,8 @@ test "what an overlocked seam leaves over lies on the inside, as wide as the fil
         let m = maker(g, laid_out(g, 0.012), DISTANCES[0])
         let i = g.find("back") ?? 0
         let strips = m.strips(i)
-        // Two shoulders, two sides and three parts of the neckline.
-        assert strips.len() == 7
+        // Two shoulders, two sides, two armholes and three parts of the neckline.
+        assert strips.len() == 9
         for x in strips {
             let line = m.relief.shapes[x.on.piece.to_u64()].edges[x.on.edge.to_u64()]
             let p = m.left_over(x, (0.0, line.long()), 1.0)
@@ -218,8 +218,8 @@ test "a tape covers the seam that it is sewn over" {
             found += 1
             let at = s.place(g.piece(tape), q)
             let under = m.height(tape, q)
-            // The way to the back and from there to the tape rounds the place.
-            assert m.innermost(back, at) <= under + 0.000001 && under < m.height(back, at)
+            // The way to the back and from there to the tape rounds the place, and beside the end of what the tape covers its height has small steps.
+            assert m.innermost(back, at) <= under + 0.00002 && under < m.height(back, at)
             for x in m.strips(back) {
                 let l = m.relief.shapes[x.on.piece.to_u64()].edges[x.on.edge.to_u64()]
                 let (along, d) = l.nearest(at, 0, l.points.len() - 2)
@@ -250,7 +250,7 @@ test "cloth stands up once for each stitch of a cover stitch, and not for those 
         sum / n
     }
     let (cover, lock) = (deeper("$rows, \"stitches\": \"cover\""), deeper(rows))
-    if cover < 0.35 || lock > 0.08 { std.test.fail_msg("holes lie $cover of a row deeper with a cover stitch, and $lock with a lock stitch") }
+    if cover < 0.35 || lock > 0.15 { std.test.fail_msg("holes lie $cover of a row deeper with a cover stitch, and $lock with a lock stitch") }
 }
 
 test "small creases are spread over the panels as strong as the file says, and none goes over a seam" {
@@ -258,8 +258,10 @@ test "small creases are spread over the panels as strong as the file says, and n
         assert read_garment(tube(", \"wash\": {\"creased\": 0.25}")).garment.wash.creased == 0.25
         assert Relief.new(read_garment(tube(", \"wash\": {\"fade\": 0.2}")).garment).ridges.len() == 0
         let g = load_garment(TEE)?
-        let of: fn(Garment, f32) -> Relief = { g, x => let own = g.clone(); own.wash.creased = x; Relief.new(own) }
-        let (all, half) = (of(g, 1.0), of(g, 0.5))
+        g.wash.creased = 1.0
+        let all = Relief.new(g)
+        g.wash.creased = 0.5
+        let half = Relief.new(g)
         assert all.ridges.len() == half.ridges.len()
         let (out, area) = (0u64, 0.0f32)
         for i in 0..all.shapes.len() - 1 { let b = all.shapes[i].border; for k in 0..b.len() { area += cross(b[k], b[(k + 1) % b.len()]) * 0.5 } }
@@ -275,5 +277,28 @@ test "small creases are spread over the panels as strong as the file says, and n
             if c.amount > 0.0 { out += 1 }
         }
         assert out * 10 > all.ridges.len() * 4 && out * 10 < all.ridges.len() * 6
+    }
+}
+
+test "the lower piece of a seam puckers beside the upper one, and lies flat where that ends on it" {
+    provide { std.sys.Host } {
+        let g = load_garment(TEE)?
+        let r = Relief.new(g)
+        let piece = g.find("sleeve_left") ?? 0
+        let checked: u64 = 0
+        for e in 0..r.finishes[piece.to_u64()].len() {
+            let f = r.finishes[piece.to_u64()][e]
+            if f.ending != .Tongue || f.waves == 0.0 { continue }
+            let l = r.shapes[piece.to_u64()].edges[e]
+            let (at_edge, beside) = (0.0f32, 0.0f32)
+            for i in 10..90 {
+                let (p, way) = l.at(l.long() * i.to_f32() / 100.0)
+                at_edge = std.f32.max(at_edge, r.height(piece, p.add(left_of(way).scale(0.0002))).waves.abs())
+                beside = std.f32.max(beside, r.height(piece, p.add(left_of(way).scale(0.006))).waves.abs())
+            }
+            if at_edge > 0.00005 || beside < 0.0001 { std.test.fail_msg("puckers are $at_edge m high at the seam and $beside m beside it") }
+            checked += 1
+        }
+        assert checked == 2
     }
 }

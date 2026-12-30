@@ -9,6 +9,9 @@ priv const CREASE_LONG: (f32, f32) = (0.030, 0.090)
 priv const CREASE_WIDE: (f32, f32) = (0.013, 0.022)
 priv const CREASE_HIGH: f32 = 0.06
 
+/// A number between two others that is always the same for the same seed and place.
+priv fn one_of(within: (f32, f32), seed: u32, i: i64) -> f32 { within.0 + (within.1 - within.0) * chance(seed, i) }
+
 fn Relief.add_creases(mut r: Relief, g: Garment) {
     if g.wash.creased <= 0.0 { return }
     for i in 0..g.panels.len() {
@@ -18,14 +21,14 @@ fn Relief.add_creases(mut r: Relief, g: Garment) {
         for p in border { low = low.min(p); high = high.max(p) }
         let size = high.sub(low)
         for k in 0..std.f32.round(size.x * size.y / CREASE_EVERY).to_i64() {
-            let any: fn(u32, (f32, f32)) -> f32 = { n, within => within.0 + (within.1 - within.0) * chance(7000 + piece * 16 + n, k) }
-            let at = low.add(math.Vec2.new(any(0, (0.0, size.x)), any(1, (0.0, size.y))))
-            let (long, wide, turn) = (any(2, CREASE_LONG), any(3, CREASE_WIDE), any(4, (0.0, std.f32.PI)))
+            let seed = 7000 + piece * 16
+            let at = low.add(math.Vec2.new(chance(seed, k) * size.x, chance(seed + 1, k) * size.y))
+            let (long, wide, turn) = (one_of(CREASE_LONG, seed + 2, k), one_of(CREASE_WIDE, seed + 3, k), chance(seed + 4, k) * std.f32.PI)
             let half = math.Vec2.new(std.f32.cos(turn), std.f32.sin(turn)).scale(long * 0.525)
             // A seam holds the cloth flat, so none goes on over it.
             if !is_inside(border, at.sub(half)) || !is_inside(border, at.add(half)) { continue }
-            let high_ = g.wash.creased * CREASE_HIGH / CREASED * any(5, (0.3, 1.0))
-            r.ridges.push(Ridge { piece, at, size: math.Vec2.new(long, wide), turn, amount: if any(6, (0.0, 1.0)) < 0.5 { -high_ } else { high_ }, seed: 9000 + piece * 4096 + k.to_u32() * 3 })
+            let high_ = g.wash.creased * CREASE_HIGH / CREASED * one_of((0.3, 1.0), seed + 5, k)
+            r.ridges.push(Ridge { piece, at, size: math.Vec2.new(long, wide), turn, amount: if chance(seed + 6, k) < 0.5 { -high_ } else { high_ }, seed: 9000 + piece * 4096 + k.to_u32() * 3 })
         }
     }
 }

@@ -678,6 +678,8 @@ fn Band.pucker(b: Band, s: f32, d: f32) -> f32 {
         let off = (d - f.sewing.inset - f.sewing.gap * k.to_f32()) / 0.0016
         here *= 1.0 - 0.45 * std.f32.exp(-off * off)
     }
+    // The upper piece of a seam ends on the lower one and holds it flat there.
+    if f.ending == .Tongue { here *= smooth_step(0.0, 0.003, d) }
     f.waves * here * smooth_step(BESIDE + f.wide, BESIDE + f.wide - 0.006, d.abs()) * wave * 0.5
 }
 
