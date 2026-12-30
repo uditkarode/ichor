@@ -126,12 +126,12 @@ pub fn Body.drape(b: Body, outfit: [(Garment, bool)], size: f32, before: Option<
             if k > 0 { s = skin.stand(m) }
             let rough = try { make(own, size * ROUGH)? } catch { f => fail of_garment(own, f) }
             let first = rough.put(own, t.layouts[i], AT_FIRST, rough.placed(own, t.layouts[i], s, field), field, s, rims[i])
-            if !first.rests && first.steps < AT_FIRST.most { fail of_garment(own, first.restless(own)) }
+            if first.lost { fail of_garment(own, first.restless(own)) }
             one.sheet.points = one.carried(rough, first.points)
             one.fold_collars(own, t.layouts[i], s, field)
             let put = one.put(own, t.layouts[i], SETTLING, one.sheet.points.clone(), field, s, rims[i])
             let d = put.lies
-            if !put.rests && put.steps < SETTLING.most { fail of_garment(own, put.restless(own)) }
+            if put.lost { fail of_garment(own, put.restless(own)) }
             if d.strain > TIGHT { fail of_garment(own, Fault { at: "made_for", why: "on this body its cloth is stretched by ${std.f32.round(d.strain * 100.0).to_u64()} percent on average, so it does not go around it", right: "pieces that are as wide as made_for and ease say. ichor check clothes compares them" }) }
             if d.deep > DEEP { fail of_garment(own, Fault { at: "the body", why: "the cloth stays ${std.f32.round(d.deep * 1000.0).to_u64()} mm inside of its skin", right: "a body whose arms and legs are apart from each other when it stands" }) }
             if !put.rests { fail of_garment(own, put.restless(own)) }

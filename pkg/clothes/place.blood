@@ -324,15 +324,15 @@ pub fn Drape.fell(mut d: Drape, solid: ichor.scene.RigSolid, move points: Vec<Ve
     }
 }
 
-/// Steps in which a garment is drawn together: at most so many, the first of them without weight, and the last ones with little of it, so that nothing stays
-/// stretched by it but still lies on what holds it.
+/// Steps in which a garment is drawn together: at most so many, the first of them without weight, and the last ones, again at most so many, with little of it,
+/// so that nothing stays stretched by it but still lies on what holds it.
 @derive(Copy) struct Steps { most: u64, light: u64, last: u64 }
 
 /// First that is done in triangles that are `ROUGH` times as large. Each step takes a quarter of the time then and moves everything twice as far. After
 /// that the garment itself only has to settle.
 const ROUGH: f32 = 2.0
 const AT_FIRST: Steps = Steps { most: 700, light: 200, last: 100 }
-const SETTLING: Steps = Steps { most: 300, light: 0, last: 60 }
+const SETTLING: Steps = Steps { most: 400, light: 0, last: 160 }
 
 /// How far everything falls in one of the steps with weight, in meters. That is slow enough for the few rounds of each step to carry the weight from one end
 /// of the garment to the other.
@@ -341,7 +341,8 @@ priv const LITTLE: f32 = 0.15
 priv const PULLS: u64 = 5
 
 /// It is looked after every `LOOKS_AGAIN` steps how far the points of each piece moved in them on average, in meters. Below the first of these numbers a
-/// piece rests, and most of the weight is taken off once all do. One that moves farther than the second in the end did not come to rest.
+/// piece rests. Once all do, most of the weight is taken off, and once they do again, the garment is put on. A piece that moves farther than the second in the
+/// end did not come to rest.
 priv const RESTS: f32 = 0.0006
 priv const RESTLESS: f32 = 0.003
 /// Nothing counts as resting before so many steps with weight.
@@ -349,8 +350,9 @@ priv const SOON: u64 = 60
 /// Cloth that goes this far beyond the body and the place where it was put, in meters, does not come back.
 priv const STRAYS: f32 = 0.5
 
-/// How a garment lies in the end: how far each of its pieces still moved in the last `LOOKS_AGAIN` of so many steps, and whether they all came to rest.
-struct Put { points: Vec<math.Vec3>, lies: Drawn, steps: u64, moves: Vec<f32>, rests: bool }
+/// How a garment lies in the end: how far each of its pieces still moved in the last `LOOKS_AGAIN` of so many steps, whether they all came to rest, and whether
+/// it was given up because its cloth lay in a heap or flew off.
+struct Put { points: Vec<math.Vec3>, lies: Drawn, steps: u64, moves: Vec<f32>, rests: bool, lost: bool = false }
 
 /// How far the points of each piece are from where they were on average, in meters.
 priv fn moved(cuts: [Cut], points: [math.Vec3], last: [math.Vec3]) -> Vec<f32> {
@@ -410,11 +412,13 @@ fn draw_on(sheet: ichor.cloth.Sheet, cuts: [Cut], move layers: Layers, steps: St
         let fall: f32 = if step < steps.light { 0.0 } else if step >= light_from { FALL * LITTLE } else { FALL }
         if step % LOOKS_AGAIN == 0 {
             let moves = moved(cuts, points, seen)
-            if step >= steps.light + SOON && step < light_from && moves.all(|m| m < RESTS) { light_from = step }
+            let rest = moves.all(|m| m < RESTS)
+            if rest && step >= light_from + 2 * LOOKS_AGAIN { break }
+            if rest && step >= steps.light + SOON && step < light_from { light_from = step }
             let stays = points.all(|p| p.x > low.x && p.y > low.y && p.z > low.z && p.x < high.x && p.y < high.y && p.z < high.z)
             if !stays || !layers.find(points) {
                 let lies = lying(rods[0..sides], points, field)
-                return Put { points: move points, lies, steps: step, moves, rests: false }
+                return Put { points: move points, lies, steps: step, moves, rests: false, lost: true }
             }
             seen = points.clone()
         }
