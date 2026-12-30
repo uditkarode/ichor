@@ -69,8 +69,8 @@ priv const SLOW: f32 = 1.0
 /// What is in a box: things by their numbers, and whether any of the scenery or of its loose bodies is.
 pub struct Within { pub things: Vec<u64>, pub scenery: bool }
 
-/// What moves less than this in one step sweeps along what is in its way. Farther away it is put.
-priv const SWEEPS: f32 = 0.6
+/// Radians up to which something that turns in one step sweeps along what is in its way. The end of something long goes too fast for the
+/// physics beyond that.
 priv const SWEEPS_TURN: f32 = 0.9
 /// The least that a side of a solid thing has, in meters.
 priv const THINNEST: f32 = 0.01
@@ -170,21 +170,21 @@ priv fn wake_around(mut m: Motion, id: bbox3d.BodyId) fails { bbox3d.WorldError 
     for n in near { if m.world.body_type(n)? == .Dynamic { m.world.set_awake(n, true)? } }
 }
 
-/// Puts a thing somewhere at once. A solid one that goes a little way sweeps along the loose things on it in the next step, as
-/// a door does.
-pub fn Motion.put(mut m: Motion, thing: u64, at: math.Vec3, turn: math.Quat) fails { MotionError } { try { move_to(mut m, thing, at, turn)? } catch { e => fail told(e) } }
+/// Moves a thing to a place. A solid one sweeps along the loose things that are in its way or on it in the next step, as a door does. One that is
+/// `placed` is there at once, and nothing goes along with it.
+pub fn Motion.put(mut m: Motion, thing: u64, at: math.Vec3, turn: math.Quat, placed: bool) fails { MotionError } { try { move_to(mut m, thing, at, turn, placed)? } catch { e => fail told(e) } }
 
-priv fn move_to(mut m: Motion, thing: u64, at: math.Vec3, turn: math.Quat) fails { bbox3d.WorldError } {
+priv fn move_to(mut m: Motion, thing: u64, at: math.Vec3, turn: math.Quat, placed: bool) fails { bbox3d.WorldError } {
     let id = m.body_with(thing)?
     let was = m.world.body_transform(id)?
     let q = quat_of(turn)
-    let far = math.Vec3.new(was.p.x, was.p.y, was.p.z).distance(at)
     let turned = 2.0 * std.f32.acos(std.f32.min(was.q.dot(q).abs(), 1.0))
-    if far == 0.0 && was.q == q { return }
+    if math.Vec3.new(was.p.x, was.p.y, was.p.z) == at && was.q == q { return }
+    if placed { m.bodies[m.first_thing() + thing].puts += 1 }
     match m.roles[thing].mode {
         .Still => {
             wake_around(mut m, id)?
-            m.roles[thing].from_ = if far > SWEEPS || turned > SWEEPS_TURN { .None } else { .Some(m.roles[thing].from_ ?? was) }
+            m.roles[thing].from_ = if placed || turned > SWEEPS_TURN { .None } else { .Some(m.roles[thing].from_ ?? was) }
         }
         .Loose => {
             wake_around(mut m, id)?

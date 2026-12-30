@@ -438,8 +438,9 @@ declare module "ichor" {
     sound(name: SoundName, how?: Loudness): void
     /** Lets sparks, dust or the like come out of its middle, once: `self.effect("sparks")`. `ichor help effects` lists them all, and one that goes on is in its pose. */
     effect(name: EffectName, how?: EffectLook): void
-    /** Puts it somewhere else at once: at a spot, in front of a thing, at a point, or by a relation as in a place. */
-    put(where: Where | Spot | ThingName | Vec3): void
+    /** Puts it somewhere else at once: at a spot, in front of a thing, at a point, or by a relation as in a place. What a rule takes a little
+     * further in each tick `moves` there: `self.put([x, y, z], { moves: true })`. Then it pushes what is in its way, and others see and hear it move. */
+    put(where: Where | Spot | ThingName | Vec3, how?: { readonly moves?: boolean }): void
   }
   /** `loud` is 1 for how loud a sound usually is, and 0.1 is 20 dB quieter. Characters hear it too, but with `only_player` it is for the player alone, as a heartbeat is. */
   export interface Loudness {

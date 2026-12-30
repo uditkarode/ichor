@@ -53,6 +53,9 @@ import { catchOn, climb, climbOnto, pullUpHere } from "./climbing.js"
 import type { ClimbState } from "./climbing.js"
 import { headingTo, wrapped, add, ahead, byHeading, byTilt, clamp, degrees, distance, dot, flat, headingOf, RADIANS, scale, sub, times, turned, unit } from "./vec.js"
 
+/** How `put` gets something to its place. */
+interface Put { moves?: boolean }
+
 export interface ThingState {
   name: string
   kind: string
@@ -618,16 +621,16 @@ export class World {
       driver: o => { const p = driverOf(w, me(o)); return p && w.shapeOf(p) },
       riders: o => ridersIn(w, me(o)).map(p => w.shapeOf(p)),
     }, {
-      put: (o, to) => {
+      put: (o, to, how?: Put) => {
         w.meddle()
         const t = me(o), where = w.relation(to)
         if (t.spawned && t.gone) throw new Refusal(`${t.name} was removed, and what was spawned does not come back`, { example: `world.spawn("${t.kind}", { at: self.at })` })
         // Something spawned goes right to a point, as fast as that can be, for what moves in each tick.
-        if (t.spawned && Array.isArray(where["at"]) && Object.keys(where).every(k => k === "at" || k === "facing" && typeof where["facing"] === "number")) { w.letGo(t); w.place(t, where["at"] as V3, where["facing"] === undefined ? t.turn : byHeading(where["facing"] as number * RADIANS)); return }
+        if (t.spawned && Array.isArray(where["at"]) && Object.keys(where).every(k => k === "at" || k === "facing" && typeof where["facing"] === "number")) { w.letGo(t); w.place(t, where["at"] as V3, where["facing"] === undefined ? t.turn : byHeading(where["facing"] as number * RADIANS), how?.moves); return }
         const p = w.map.resolve(t.name, t.kind, where)
         const who = w.person(t.holder ?? "")
         w.letGo(t)
-        w.place(t, p.at, p.turn)
+        w.place(t, p.at, p.turn, how?.moves)
         if (who) layDown(w, who, t)
       },
       remove: o => removeThing(w, me(o)),
@@ -681,7 +684,7 @@ export class World {
       reload: (o, how?: { seconds?: number }) => reload(w, me(o), how?.seconds),
       shoot: (o, how?: Shot) => hitFor(w, shoot(w, me(o), how)),
       launch: (o, kind: string, speed: number, how?: object) => launch(w, me(o), kind, speed, how as Shot & Record<string, unknown>),
-      put: (o, where) => { w.meddle(); const p = me(o); w.comeBack(p); if (p.rides) getOut(w, p, true); w.letGoOf(p); const r = w.resting(p, where); p.at = r.at; p.heading = headingOf(r.turn); p.posture = "stands"; p.seat = p.act = null; if (p === w.s.player) host.stand(p.at) },
+      put: (o, where, how?: Put) => { w.meddle(); const p = me(o); w.comeBack(p); if (p.rides) getOut(w, p, true); w.letGoOf(p); const r = w.resting(p, where); p.at = r.at; p.heading = headingOf(r.turn); p.posture = "stands"; p.seat = p.act = null; if (how?.moves) { if (p === w.s.player) host.stand(p.at); return }; w.placed.add(p.name); if (p === w.s.player) host.stand(p.at, true) },
       has: (o, what: string) => me(o).items.some(n => n === what || w.thing(n)?.kind === what),
       give: (o, what) => { w.meddle(); w.take(me(o), w.thingOf(what), true) },
       drop: (o, what) => {
@@ -897,13 +900,16 @@ export class World {
     if (typeof where === "string" || Array.isArray(where)) return [...this.point(where)] as V3
     return this.map.resolve(p.name, p.kind, where).at
   }
-  /** Puts a thing somewhere, with its pose beside that. */
-  place(t: ThingState, at: V3, turn: Q4): void {
+  /** The characters and things that were put where they are since the engine heard of them last, and did not go there. */
+  placed = new Set<string>()
+  /** Puts a thing somewhere, with its pose beside that. One that `moves` goes there, with what is in its way. */
+  place(t: ThingState, at: V3, turn: Q4, moves = false): void {
+    if (!moves) this.placed.add(t.name)
     t.home = { at: [...at], turn: [...turn] }
     t.gone = false
     t.flight = t.stuck = null
     host.body(t.slot, bodyFor(this.kindOf(t), t))
-    this.settle(t)
+    this.settle(t, !moves)
   }
   /** Changes the speed of something loose, or of something that flies. */
   push(t: ThingState, speed: V3): void {
@@ -998,8 +1004,8 @@ export class World {
     t.holder = null
     host.hold(this.number(t), 0)
   }
-  /** Moves a thing to where its home and its pose have it. */
-  private settle(t: ThingState): void {
+  /** Moves a thing to where its home and its pose have it, or puts it there. */
+  private settle(t: ThingState, placed = false): void {
     const [turn, tilt, right, up, front] = t.pose.now as [number, number, number, number, number]
     const model = this.modelOf(t)
     const wide = model?.size[0] ?? 0
@@ -1009,12 +1015,13 @@ export class World {
     const riders = this.s.people.length && this.s.tick ? ridersOf(this, t) : []
     t.turn = times(t.home.turn, own)
     t.at = add(t.home.at, turned(t.home.turn, add(sub(pivot, turned(own, pivot)), [right, up, -front])))
-    host.put(this.number(t), t.at, t.turn)
-    if (this.s.people.length && this.s.tick && !t.holder && t.shown && (this.kindOf(t).body ?? "still") === "still" && distance(was.at, t.at) < 1.5) takeAlong(this, t, was, riders)
+    host.put(this.number(t), t.at, t.turn, placed)
+    if (!placed && this.s.people.length && this.s.tick && !t.holder && t.shown && (this.kindOf(t).body ?? "still") === "still") takeAlong(this, t, was, riders)
   }
   /** Tells the engine, which has all things as the place put them, how they are in a state that goes on. */
   resettle(): void {
     this.fillHands()
+    for (const x of [...this.s.people, ...this.s.things]) this.placed.add(x.name)
     for (const p of this.s.removed) host.away(p.slot)
     for (const t of this.s.things) {
       const way = this.def.things[t.name]?.where["way"] as unknown[] | undefined
@@ -1022,7 +1029,7 @@ export class World {
       this.ask(t)
       host.model(t.slot, t.lit ? t.model : unlit(t.model))
       host.body(t.slot, bodyFor(this.kindOf(t), t))
-      if (!t.holder && !t.gone) this.settle(t)
+      if (!t.holder && !t.gone) this.settle(t, true)
     }
   }
   /** What a rule gives back, or nothing when there is a number in it that is none. Things stay as they are then. */
@@ -1308,7 +1315,7 @@ export class World {
     const way = scale(unit(want), pace)
     const goal = p.swims ? eyesIn(i.sneak || much > 0) : (p.stance ? STANCES[p.stance.name]?.eyes : null) ?? (p.sneaks ? EYES_LOW : EYES)
     p.height += (goal - p.height) * (1 - Math.exp(-10 * i.dt))
-    const r = host.walk(way[0], way[2], i.jump && !p.swims ? 1 : 0, p.height, i.dt, i.sneak)
+    const r = host.walk(way[0], way[2], i.jump && !p.swims ? 1 : 0, p.height, i.dt, i.sneak, p.sneaks)
     const went = flat(p.at, r.at)
     p.at = r.at
     p.velocity = r.speed
@@ -1628,7 +1635,7 @@ export class World {
       if (p.rides) return
       const doing = p.posture === "lies" ? DOING.lie : p.posture === "sits" ? DOING.sit : p.act?.name === "phone" ? DOING.phone : p.saying || speaks(this, p.name) ? DOING.talk : DOING.stand
       const seat = p.seat ? this.thing(p.seat) : null
-      host.person(p.slot, p.at, p.heading, p.speed, p.side, p.sneaks, doing, (seat && this.modelOf(seat)?.top) ?? SEAT, p.looks)
+      host.person(p.slot, p.at, p.heading, p.speed, p.side, p.sneaks, doing, (seat && this.modelOf(seat)?.top) ?? SEAT, p.looks, this.placed.has(p.name))
     })
     // The engine hides those whom it hears nothing of, up to the last number that it hears of.
     const spare = Math.max(-1, ...Object.values(this.spares.people).flat())
@@ -1644,12 +1651,13 @@ export class World {
       }
       showStance(this, p, p === this.s.player ? 1 : p.slot + 2, names, numbers)
       if (!p.act) continue
-      const to = pointOf(this, p.act)
+      const to = p.act.push ?? pointOf(this, p.act)
       names.push(p.act.name)
       numbers.push(p === this.s.player ? 1 : p.slot + 2, this.s.time - p.act.begun, p.act.seconds, p.act.touch, p.act.thing ? this.numberOf(p.act.thing) : -1, to ? 1 : 0, ...(to ?? [0, 0, 0]))
     }
     host.acts(names, numbers)
-    host.loops(this.s.loops.map(keyOf), this.s.loops.flatMap(l => [...this.placeOf(l), l.loud, l.speech ? 1 : 0, l.pitch ?? 1]))
+    host.loops(this.s.loops.map(keyOf), this.s.loops.flatMap(l => [...this.placeOf(l), l.loud, l.speech ? 1 : 0, l.pitch ?? 1, this.placed.has(l.who) ? 1 : 0]))
+    this.placed.clear()
   }
 }
 

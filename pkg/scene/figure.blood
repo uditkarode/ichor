@@ -41,7 +41,10 @@ pub struct Person {
     pub sits: bool = false
 }
 
-/// The joint that is this for a person: one of `ROLES`.
+/// The joint that is this for a person: one of `ROLES`, all of which they have.
+pub fn Person.joint(p: Person, role: str) -> u64 { p.joints[role_number(role) ?? ROLES.len()] }
+
+/// The same for a skeleton, which may be that of an animal or a machine and has none then.
 pub fn Skeleton.joint(s: Skeleton, role: str) -> Option<u64> {
     let .Some(p) = s.person else { return .None }
     let .Some(n) = role_number(role) else { return .None }
@@ -53,9 +56,9 @@ pub fn Skeleton.joint(s: Skeleton, role: str) -> Option<u64> {
 /// with the feet on it and the second with hands and feet where the clip has them. `Up` goes on as far as they move up or down, and `Stays` by
 /// itself.
 @derive(Copy, Eq, Show) pub enum Way { Arms, Low, Walks, Along, Up, Stays }
-pub const CARRIAGES: [(str, Way); 6] = [("arms", .Arms), ("low", .Low), ("walks", .Walks), ("along", .Along), ("up", .Up), ("stays", .Stays)]
+pub const WAYS_ON: [(str, Way); 6] = [("arms", .Arms), ("low", .Low), ("walks", .Walks), ("along", .Along), ("up", .Up), ("stays", .Stays)]
 pub fn Way.word(w: Way) -> str {
-    for x in CARRIAGES { if x.1 == w { return x.0.clone() } }
+    for x in WAYS_ON { if x.1 == w { return x.0.clone() } }
     ""
 }
 
@@ -168,7 +171,7 @@ priv fn wrong_clip(e: GClipExtras, clip: Clip, fields: [str]) -> Option<str> {
         let .Some(lead) = e.lead else { return .Some("has a speed and does not say lead, the second at which the left foot is farthest ahead. ichor add clip measures it") }
         if !is_number(lead, 0.0, clip.seconds.to_f64()) { return .Some("says lead $lead. It can be from 0 to the ${clip.seconds} seconds of the clip") }
     } else if e.lead is .Some(_) { return .Some("says lead, which only a clip with a speed above 0 has") }
-    if e.way != "" { if wrong_word("way", e.way, [w.0.clone() for w in CARRIAGES], "how the body goes on in it") is .Some(why) { return .Some(why) } }
+    if e.way != "" { if wrong_word("way", e.way, [w.0.clone() for w in WAYS_ON], "how the body goes on in it") is .Some(why) { return .Some(why) } }
     if e.holds != "" { if wrong_word("holds", e.holds, ["phone", "cup"], "what is in the right hand") is .Some(why) { return .Some(why) } }
     if e.holds == "phone" { if wrong_word("at", e.at, ["fingers", "ear"], "where the phone is") is .Some(why) { return .Some(why) } } else if e.at != "" { return .Some("says at, which only a clip that holds a phone has") }
     if e.looks != "" { if wrong_word("looks", e.looks, ["hand"], "where the eyes stay") is .Some(why) { return .Some(why) } }
@@ -198,7 +201,7 @@ pub fn load_moves(path: str) -> Vec<Movement> needs { std.sys.Fs } fails { std.s
         if wrong_clip(e, clips[i], fields_of(said, i)) is .Some(why) { fail BadFile { path: path.clone(), why: "its clip \"${clips[i].name}\" $why" } }
         let c = e.contacts ?? GContacts {}
         let way: Option<Way> = .None
-        for w in CARRIAGES { if w.0 == e.way { way = .Some(w.1) } }
+        for w in WAYS_ON { if w.0 == e.way { way = .Some(w.1) } }
         out.append_move([Movement {
             clip: clips[i].clone(), whose: whose_of(e.whose), does: e.does.clone(), lead: (e.lead ?? 0.0).to_f32(), contacts: [spans_of(c.left), spans_of(c.right)], way
             holds: match e.holds { "phone" => if e.at == "ear" { Holds.Call } else { Holds.Phone }, "cup" => .Cup, _ => .Nothing }, looks: e.looks == "hand", speaks: e.speaks
@@ -269,8 +272,14 @@ pub fn Scene.add_figure_file(mut s: Scene, path: str, animal: bool) needs { std.
     if s.rigs.len() != before + 1 { fail BadFile { path: path.clone(), why: "it has ${s.rigs.len() - before} meshes on its joints that are no levels of detail of each other, and a figure has one" } }
 }
 
-/// What a figure says for people who choose one, without its shape.
-pub struct FigureWords { pub about: str = "", pub person: str = "", pub height: f32 = 0.0, pub eyes: f32 = 0.0, pub sits: bool = false }
+/// Whether a file has a clip for one of these. It reads the words of the file alone.
+pub fn has_moves_for(path: str, those: [Whose]) -> bool needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let all = read_words(path)?.animations
+    all.any(|a| if a.extras is .Some(e) { those.any(|w| e.whose == "all" || whose_of(e.whose) == w) } else { false })
+}
+
+/// What a figure says for people who choose one, without its shape. An animal has no `person`.
+pub struct FigureWords { pub about: str = "", pub person: str = "", pub moves: Whose = .All, pub height: f32 = 0.0, pub eyes: f32 = 0.0, pub sits: bool = false }
 @derive(std.Json) priv struct GAbout { about: str = "" }
 @derive(std.Json) priv struct GAboutAsset { extras: Option<GAbout> = .None }
 @derive(std.Json) priv struct GAboutSkin { extras: Option<GFit> = .None }
@@ -279,5 +288,5 @@ pub struct FigureWords { pub about: str = "", pub person: str = "", pub height: 
 pub fn figure_words(path: str) -> FigureWords needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let f = read_as<GAboutFile>(path)?
     let e = if f.skins.len() > 0 { f.skins[0].extras.clone() ?? GFit {} } else { GFit {} }
-    FigureWords { about: if f.asset.extras is .Some(x) { x.about.clone() } else { "" }, person: e.person.clone(), height: e.height.to_f32(), eyes: e.eyes.to_f32(), sits: e.only == "sits" }
+    FigureWords { about: if f.asset.extras is .Some(x) { x.about.clone() } else { "" }, person: e.person.clone(), moves: whose_of(if e.moves != "" { e.moves } else { e.person }), height: e.height.to_f32(), eyes: e.eyes.to_f32(), sits: e.only == "sits" }
 }

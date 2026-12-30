@@ -29,6 +29,8 @@ pub enum Answer { Numbers { list: Vec<f64> }, Text { text: str } }
 /// What there is to see and hear since the last frame. A test looks at none of it.
 pub struct News {
     pub people: Vec<Shown> = []
+    /// Whether the player was put where they are.
+    pub stood: bool = false
     /// What they and the player do with their hands or their whole body now, and whether anything was told of that since the last frame.
     pub acts: Vec<Move> = []
     pub told: bool = false
@@ -67,8 +69,8 @@ pub const LIES: u64 = 4
 pub const RIDES: u64 = 5
 
 /// A character: where they are, their speed along the heading and to the right of it, whether they keep low, what they do, how
-/// high they sit, the point that they look at, and whether they are not in the world at all.
-@derive(Copy) pub struct Shown { pub at: math.Vec3, pub heading: f32 = 0.0, pub speed: f32 = 0.0, pub side: f32 = 0.0, pub low: bool = false, pub doing: u64 = 0, pub seat: f32 = 0.0, pub looks: Option<math.Vec3> = .None, pub away: bool = false }
+/// high they sit, the point that they look at, whether they are not in the world at all, and whether they were put there and did not go there.
+@derive(Copy) pub struct Shown { pub at: math.Vec3, pub heading: f32 = 0.0, pub speed: f32 = 0.0, pub side: f32 = 0.0, pub low: bool = false, pub doing: u64 = 0, pub seat: f32 = 0.0, pub looks: Option<math.Vec3> = .None, pub away: bool = false, pub placed: bool = false }
 
 /// Someone with a thing in their hand that is made to be aimed: who that is as in `host.hold`, the thing and where it is once it is up, the
 /// places of both hands on it, which part of the way up it has come, the eyes that all this is about, seconds since the last shot, and
@@ -82,10 +84,10 @@ pub const SPARE: str = " spare "
 priv const AIMER: u64 = 21
 
 /// A sound of a rule. One that goes on has the same `key` for as long as it does.
-pub struct Sounding { pub key: str, pub name: str, pub at: math.Vec3, pub loud: f32, pub speech: bool, pub pitch: f32 = 1.0 }
+pub struct Sounding { pub key: str, pub name: str, pub at: math.Vec3, pub loud: f32, pub speech: bool, pub pitch: f32 = 1.0, pub placed: bool = false }
 
 /// A movement by its name in script/runtime/moves.ts. `who` is as in `host.hold`, `since` the seconds that it goes on already,
-/// `touch` the moment that the hand is where it goes to, and `to` the point that it is about.
+/// `touch` the moment that the hand is where it goes to, and `to` the point that it is about. For `fall` that is the push in meters a second.
 pub struct Move { pub name: str, pub who: u64, pub since: f32, pub seconds: f32, pub touch: f32, pub thing: Option<u64>, pub to: Option<math.Vec3> }
 
 /// A part of the scene that moves in a clip: its thing, the shape that has the clip, which piece of that it is, and the way back from
@@ -111,6 +113,8 @@ pub struct Stage {
     pub first: u64 = 0
     /// How high the eyes of the player are, and the seconds of the last step.
     pub eyes: f32 = 1.64
+    /// Whether the player sneaks.
+    pub low: bool = false
     /// How much a picture takes in from top to bottom, in radians.
     pub fov_y: f32 = 0.9
     /// Where the rules have the camera.
@@ -391,6 +395,9 @@ priv fn Stage.carried(st: Stage, m: ichor.motion.Motion, facing: f32) -> Vec<(u6
 
 priv fn mark(move list: Vec<f64>) -> Answer { .Numbers { list } }
 
+/// Whether what a sound comes from was put somewhere since the last frame.
+priv fn News.puts_sound(news: News, key: str) -> bool { if news.loops is .Some(all) { all.any(|x| x.placed && x.key == key) } else { false } }
+
 priv fn number_or_none(n: Option<u64>) -> f64 { if n is .Some(x) { x.to_f64() } else { -1.0 } }
 
 /// Makes room for what is told of the characters up to this one. Nobody is there of whom nothing is told.
@@ -443,7 +450,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
         }
         "put" => {
             let t = n[0].to_u64()
-            m.put(t, vec(n, 1), turn_in(n, 4))?
+            m.put(t, vec(n, 1), turn_in(n, 4), n[8] != 0.0)?
             st.shift(t)
             st.close(m, t)?
             mark([])
@@ -531,12 +538,15 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             let at = vec(n, 0)
             at.y = m.ground(at.add(math.Vec3.new(0.0, 0.5, 0.0))) ?? at.y
             st.pawn = ichor.motion.Pawn.new(at)
+            st.news.stood = st.news.stood || n[3] != 0.0
             mark([])
         }
         "walk" => {
             st.pawn.dives = n[5] != 0.0
+            st.low = n[6] != 0.0
             m.walk(mut st.pawn, math.Vec3.new(n[0].to_f32(), 0.0, n[1].to_f32()), if n[2] > 0.0 { ichor.motion.JUMP } else { 0.0 }, n[4].to_f32())?
             st.eyes = n[3].to_f32()
+            st.news.stood = st.news.stood || st.pawn.lost
             let p = st.pawn
             let touches: f64 = -1.0
             for t in p.touches { if t.body is .Some(b) { if m.thing_of(b) is .Some(x) { touches = x.to_f64() } } }
@@ -559,7 +569,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             let who = n[0].to_u64()
             st.know(who)
             st.news.people[who].away = true
-            m.outline(st.first + who, .None, false, 0.0)?
+            m.outline(st.first + who, .None, false, false, 0.0)?
             mark([])
         }
         "aims" => {
@@ -569,10 +579,11 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
         "person" => {
             let who = n[0].to_u64()
             st.know(who)
-            let p = Shown { at: vec(n, 1), heading: n[4].to_f32(), speed: n[5].to_f32(), side: n[6].to_f32(), low: n[7] != 0.0, doing: n[8].to_u64(), seat: n[9].to_f32(), looks: if n.len() > 12 { .Some(vec(n, 10)) } else { .None } }
-            m.outline(st.first + who, if p.doing == LIES || p.doing == RIDES { .None } else { .Some(p.at) }, p.doing == SITS || p.low, st.seconds)?
+            let p = Shown { at: vec(n, 1), heading: n[4].to_f32(), speed: n[5].to_f32(), side: n[6].to_f32(), low: n[7] != 0.0, doing: n[8].to_u64(), seat: n[9].to_f32(), placed: n[10] != 0.0, looks: if n.len() > 13 { .Some(vec(n, 11)) } else { .None } }
+            m.outline(st.first + who, if p.doing == LIES || p.doing == RIDES { .None } else { .Some(p.at) }, p.doing == SITS || p.low, p.placed, st.seconds)?
             st.tops[who] = p.top()
-            st.news.people[who] = p
+            // It counts until a picture shows them there.
+            st.news.people[who] = Shown { placed: p.placed || st.news.people[who].placed, ..p }
             mark([])
         }
         "acts" => {
@@ -618,9 +629,9 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             let all: Vec<Sounding> = []
             let i: u64 = 0
             for key in text.split(" ") {
-                if i + 6 > n.len() { break }
-                all.push(Sounding { key: key.clone(), name: key.split(":")[0].clone(), at: vec(n, i), loud: n[i + 3].to_f32(), speech: n[i + 4] != 0.0, pitch: n[i + 5].to_f32() })
-                i += 6
+                if i + 7 > n.len() { break }
+                all.push(Sounding { key: key.clone(), name: key.split(":")[0].clone(), at: vec(n, i), loud: n[i + 3].to_f32(), speech: n[i + 4] != 0.0, pitch: n[i + 5].to_f32(), placed: n[i + 6] != 0.0 || st.news.puts_sound(key) })
+                i += 7
             }
             st.news.loops = .Some(move all)
             mark([])

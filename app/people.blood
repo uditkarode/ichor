@@ -57,14 +57,14 @@ priv const STILL: f32 = 0.18
 /// Things that roll within this many meters of the camera make people step aside.
 priv const NOTICED: f32 = 25.0
 
-/// The clips in the files of a folder, in the order of the alphabet.
-priv fn clips_in(folder: str) -> Vec<ichor.scene.Clip> needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
-    let out: Vec<ichor.scene.Clip> = []
+/// The clips of people in the files of a folder, in the order of the alphabet.
+priv fn clips_in(folder: str) -> Vec<ichor.scene.Movement> needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
+    let out: Vec<ichor.scene.Movement> = []
     if !std.sys.Fs.exists(folder)? { return out }
     let files: Vec<str> = []
     for e in std.sys.Fs.list(folder)? { if e.name.ends_with(".gltf") { files.push(e.name.clone()) } }
     files.sort_by { a, b => a.cmp(b) }
-    for f in files { out.append_move(ichor.scene.load_clips(std.path.join(folder, f))?) }
+    for f in files { out.append_move(ichor.scene.load_moves(std.path.join(folder, f))?) }
     out
 }
 
@@ -83,7 +83,7 @@ priv fn figure_file(folders: [str], name: str) -> Option<str> needs { std.sys.Fs
 pub fn load_people(mut s: ichor.scene.Scene, folders: [str], count: u64, roles: [ichor.scene.Placed]) -> People needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
     let out = People { cast: ichor.people.Cast {}, all: [], crowds: [], walkers: [], pairs: [], dice: ichor.people.Dice.new(11), bones: [], first_rig: s.rigs.len(), seats: [], placed: [], plans: [] }
     if count == 0 && roles.len() == 0 { return out }
-    let clips: Vec<ichor.scene.Clip> = []
+    let clips: Vec<ichor.scene.Movement> = []
     for f in folders { clips.append_move(clips_in(std.path.join(f, "clips"))?) }
     if clips.len() == 0 && s.people.len() == 0 && roles.len() == 0 { return out }
     out.cast = ichor.people.Cast.new(move clips)
@@ -102,10 +102,11 @@ pub fn load_people(mut s: ichor.scene.Scene, folders: [str], count: u64, roles: 
 priv fn People.figure(mut p: People, mut s: ichor.scene.Scene, things: ichor.people.Things, folders: [str], name: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
     for i in 0..p.cast.kinds.len() { if p.cast.kinds[i].name == name { return i } }
     let .Some(path) = figure_file(folders, name)? else { fail ichor.scene.BadFile { path: name.clone(), why: "someone has this figure, and it is in neither ${std.text.join([f.clone() for f in folders], " nor ")}" } }
-    s.add_gltf(path)?
-    let rig = s.rigs.len() - 1
     let own = std.path.join(std.path.parent(path) ?? ".", "creature.json")
-    if std.sys.Fs.exists(own)? {
+    let is_animal = std.sys.Fs.exists(own)?
+    s.add_figure_file(path, is_animal)?
+    let rig = s.rigs.len() - 1
+    if is_animal {
         let text = try { std.sys.Fs.read_text(own)? } catch { std.Malformed { .. } => "", _ => ? }
         let .Some(facts) = (try std.json.decode<ichor.people.CreatureFacts>(text)).ok() else { fail ichor.scene.BadFile { path: own.clone(), why: "it does not tell how the animal is built. Make the figure again with ichor add character" } }
         p.cast.add_creature(name, s.rigs[rig].skeleton, facts, ichor.scene.load_clips(path)?)
@@ -113,8 +114,11 @@ priv fn People.figure(mut p: People, mut s: ichor.scene.Scene, things: ichor.peo
         return p.cast.kinds.len() - 1
     }
     things.give(mut s, rig)
-    p.cast.add(name, s.rigs[rig].skeleton)
-    p.plans.append_move([ichor.motion.DollPlan.new(s.rigs[rig].skeleton)])
+    let skeleton = s.rigs[rig].skeleton
+    p.cast.add(path, skeleton)?
+    p.cast.kinds[p.cast.kinds.len() - 1].name = name.clone()
+    p.cast.check(p.cast.kinds.len() - 1)?
+    p.plans.append_move([if skeleton.person is .Some(body) { ichor.motion.DollPlan.new(skeleton, body) } else { ichor.motion.DollPlan.none() }])
     p.cast.kinds.len() - 1
 }
 
@@ -141,8 +145,8 @@ priv fn People.place_all(mut p: People, mut s: ichor.scene.Scene, things: ichor.
     let placed: Vec<ichor.scene.Placed> = [x.clone() for x in s.people]
     for x in placed {
         let kind = p.figure(mut s, things, folders, x.name)?
-        if p.cast.find(kind, x.clip) is .None { fail ichor.scene.BadFile { path: x.clip.clone(), why: "the scene has ${x.name} play this clip, which is in no file" } }
-        if x.way.len() > 0 && p.cast.find(kind, x.walk) is .None { fail ichor.scene.BadFile { path: x.walk.clone(), why: "the scene has ${x.name} walk with this clip, which is in no file" } }
+        if p.cast.find(kind, x.clip) is .None { fail ichor.scene.BadFile { path: x.clip.clone(), why: "the scene has ${x.name} play this clip, which nobody like them has. They have ${std.text.join(p.cast.names(kind), ", ")}" } }
+        if x.way.len() > 0 && p.cast.find(kind, x.walk) is .None { fail ichor.scene.BadFile { path: x.walk.clone(), why: "the scene has ${x.name} walk with this clip, which nobody like them has. They have ${std.text.join(p.cast.names(kind), ", ")}" } }
         p.placed.push((x.clone(), kind, x.chair ?? std.u32.MAX))
         p.bones.push([])
     }
@@ -168,10 +172,9 @@ pub fn People.tell(mut p: People, mut m: ichor.motion.Motion, role: u64, now: ic
         p.all[who].shown = true
     }
     if p.is_creature(who) {
-        let far = p.all[who].now.at.distance(now.at) > 1.0
         p.all[who].now = now
         p.all[who].now.down = falls is .Some(_)
-        if far { p.all[who].moved() }
+        if now.placed { p.all[who].moved() }
         p.all[who].seat = if seat is .Some(height) { .Some(ichor.scene.Seat { object: std.u32.MAX, at: now.at, heading: now.heading, height }) } else { .None }
         return
     }
@@ -193,10 +196,8 @@ pub fn People.tell(mut p: People, mut m: ichor.motion.Motion, role: u64, now: ic
         p.all[who].come_to(now, p.tick)
         return
     }
-    // Nobody walks as far in one step as from one place to the next that they were put to.
-    let far = p.all[who].now.at.distance(now.at) > 0.5
     p.all[who].now = now
-    if far { p.all[who].moved() }
+    if now.placed { p.all[who].moved() }
     p.all[who].seat = if seat is .Some(height) { .Some(ichor.scene.Seat { object: std.u32.MAX, at: now.at, heading: now.heading, height }) } else { .None }
 }
 
@@ -230,7 +231,9 @@ priv fn People.follow(mut p: People, who: u64, w: u64) {
     p.all[who].now = state_of(p.crowds[0].person(w), friend)
     if p.placed.len() == 0 { return }
     p.all[who].now.doing = .Own
-    p.all[who].shown = !p.crowds[0].is_away(w)
+    let there = !p.crowds[0].is_away(w)
+    if there && !p.all[who].shown { p.all[who].moved() }
+    p.all[who].shown = there
 }
 
 /// Someone who is where the scene has them. `chair` is the object that they sit on, if it can move.
@@ -247,7 +250,7 @@ priv fn placed_actor(c: ichor.people.Cast, x: ichor.scene.Placed, kind: u64, cha
 }
 
 /// The mark at the start of what `People.save` returns, for this way to write people down.
-priv const PEOPLE_MARK: u32 = 0x32706c70
+priv const PEOPLE_MARK: u32 = 0x33706c70
 
 /// What the saved people have to share with those of the scene.
 priv fn People.size(p: People) -> [u64; 5] { [p.all.len(), p.cast.kinds.len(), p.cast.moves.len(), p.seats.len(), p.placed.len()] }
@@ -472,7 +475,7 @@ pub fn People.knock_down(mut p: People, mut m: ichor.motion.Motion, who: u64, pu
     }
     p.part(who)
     p.rising.retain({ x => x != who })
-    m.outline(who, .None, false, 0.0)?
+    m.outline(who, .None, false, false, 0.0)?
     let (now, before) = p.all[who].bones(p.cast)
     m.fall(who, p.plans[p.all[who].kind], now, before, p.tick, push)?
     p.leave_seat(mut m, who)?
@@ -491,7 +494,7 @@ pub fn People.brace(mut p: People, mut m: ichor.motion.Motion, seconds: f32) fai
         let there = a.shown && !led && !p.down.any(|d| d.who == who)
         let at: Option<math.Vec3> = if there { .Some(a.now.at) } else { .None }
         // Whoever gets up is about as high as someone who sits.
-        m.outline(who, at, a.seat is .Some(_) || p.rising.any(|x| x == who), seconds)?
+        m.outline(who, at, a.seat is .Some(_) || p.rising.any(|x| x == who), a.was_put(), seconds)?
         if there { if m.is_struck(who, seconds)? { p.knock_down(mut m, who, math.Vec3.ZERO)? } }
     }
 }
@@ -611,6 +614,7 @@ fn People.rejoin(mut p: People, who: u64) {
 pub fn People.lead(mut p: People, now: ichor.people.State, looks: math.Vec3, own: bool) {
     let .Some(l) = p.led else { return }
     p.all[l.who].now = now
+    if now.placed { p.all[l.who].moved() }
     p.led = .Some(Led { looks, own, ..l })
 }
 
@@ -645,13 +649,14 @@ fn People.is_apart(p: People, who: u64) -> bool {
     p.all[who].shown && p.walkers[who] is .None && p.all[who].seat is .None && !led
 }
 
-/// Moves everyone on. `eye` is the camera or the player's eyes, which people walk around and look at.
-pub fn People.step(mut p: People, mut m: ichor.motion.Motion, eye: math.Vec3, seconds: f32) fails { ichor.motion.MotionError } {
+/// Moves everyone on. `eye` is the camera or the player's eyes, which people look at, and `player` where the player walks, whom they walk
+/// around.
+pub fn People.step(mut p: People, mut m: ichor.motion.Motion, eye: math.Vec3, player: Option<ichor.crowd.Other>, seconds: f32) fails { ichor.motion.MotionError } {
     if seconds > 0.0 { p.tick = seconds }
     for k in 0..p.crowds.len() {
-        let avoid = m.rolling(eye, NOTICED)
-        if eye.y - p.crowds[k].ground.height_at(eye.x, eye.z) < 2.5 { avoid.push(eye) }
-        for i in 0..p.all.len() { if p.is_apart(i) { avoid.push(p.all[i].now.at) } }
+        let avoid = [ichor.crowd.Other { at: x.0, speed: x.1 } for x in m.rolling(eye, NOTICED)]
+        if player is .Some(x) { avoid.push(x) }
+        for i in 0..p.all.len() { if p.is_apart(i) { avoid.push(ichor.crowd.Other { at: p.all[i].now.at, speed: way_of(p.all[i].now.heading).scale(p.all[i].now.speed) }) } }
         p.crowds[k].step(seconds, avoid)
         for i in 0..p.all.len() { if p.walkers[i] is .Some(w) { p.follow(i, w) } }
     }
@@ -708,6 +713,6 @@ pub fn People.settle(p: People, mut w: ichor.render.World) {
         let is_own = if p.led is .Some(l) { l.who == i && l.own } else { false }
         // Whoever has the camera in their eyes and not only near them has a place for what they hold before these.
         let own: ichor.render.Own = if !is_own { .No } else if p.parted == .Some(i) && p.all[i].now.view is .Some(_) { .Head } else { .Whole }
-        if p.bones[i].len() > 0 || !p.all[i].shown { w.place_figure(i, p.all[i].to_world(), p.bones[i], p.all[i].shown, own) }
+        if p.bones[i].len() > 0 || !p.all[i].shown { w.place_figure(i, p.all[i].to_world(), p.bones[i], p.all[i].shown, p.all[i].placed, own) }
     }
 }

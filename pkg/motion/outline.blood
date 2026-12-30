@@ -31,10 +31,11 @@ pub fn Motion.host(mut m: Motion, people: u64, kind: u8) fails { MotionError } {
     } catch { e => fail told(e) }
 }
 
-/// Moves the outline of someone to where their feet are, in the next `seconds`. Without a place it goes away.
-pub fn Motion.outline(mut m: Motion, who: u64, at: Option<math.Vec3>, sits: bool, seconds: f32) fails { MotionError } { try { draw(mut m, who, at, sits, seconds)? } catch { e => fail told(e) } }
+/// Moves the outline of someone to where their feet are, in the next `seconds`, or at once when they were `placed` there. Without a place it goes
+/// away.
+pub fn Motion.outline(mut m: Motion, who: u64, at: Option<math.Vec3>, sits: bool, placed: bool, seconds: f32) fails { MotionError } { try { draw(mut m, who, at, sits, placed, seconds)? } catch { e => fail told(e) } }
 
-priv fn draw(mut m: Motion, who: u64, at: Option<math.Vec3>, sits: bool, seconds: f32) fails { bbox3d.WorldError } {
+priv fn draw(mut m: Motion, who: u64, at: Option<math.Vec3>, sits: bool, placed: bool, seconds: f32) fails { bbox3d.WorldError } {
     let Outline { body, shape, on, sits: sat } = m.outlines[who]
     let .Some(to) = at else {
         if on { m.world.disable_body(body)? }
@@ -46,9 +47,8 @@ priv fn draw(mut m: Motion, who: u64, at: Option<math.Vec3>, sits: bool, seconds
         m.world.set_filter(shape, filter_of(sits), true)?
         m.outlines[who].sits = sits
     }
-    let p = m.world.body_position(body)?
-    // A jump is not a movement that pushes things, and neither is the way from a seat to one's feet.
-    if !on || sits != sat || math.Vec3.new(p.x, p.y, p.z).distance(to) > 0.5 {
+    // Who is put somewhere pushes nothing on the way, and neither does who gets from a seat to their feet.
+    if !on || sits != sat || placed {
         if !on { m.world.enable_body(body)? }
         m.outlines[who].on = true
         m.world.set_transform(body, pos(to), bbox3d.Quat.IDENTITY)?

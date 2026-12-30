@@ -211,8 +211,7 @@ priv fn Stunt.shown(x: Stunt, comes: f32, goes: f32) -> f32 { std.f32.min(soft(x
 fn Actor.step_creature(mut a: Actor, k: Kind, b: Creature, eye: math.Vec3, dt: f32, ground: math.Vec3 -> Option<f32>) -> Vec<ichor.scene.Pose> {
     let s = k.skeleton
     let w = std.mem.replace(mut a.wild, Wild {})
-    let far = math.Vec3.new(a.now.at.x - a.was_at.x, 0.0, a.now.at.z - a.was_at.z).length()
-    if a.fresh || far > 1.0 || w.feet.len() != b.facts.legs.len() {
+    if a.fresh || w.feet.len() != b.facts.legs.len() {
         w.feet = [Foot {} for _ in 0..b.facts.legs.len()]
         w.pace = a.now.speed
         w.going = if w.pace.abs() > 0.05 { 1.0 } else { 0.0 }

@@ -793,7 +793,7 @@ function goOn(w: World, kept: Kept | null): void {
   if (s.cutscene && !cutscenes.has(s.cutscene.name)) s.cutscene = null
   if (s.talk && !(s.talk.step in (dialogues.get(s.talk.name)?.steps ?? {}) && w.person(s.talk.with))) s.talk = null
   w.resettle()
-  if (!kept) host.stand(s.player.at)
+  if (!kept) host.stand(s.player.at, true)
   for (const t of s.things) {
     if (t.falls && w.kindOf(t).body === "loose" && !t.gone && !t.holder) host.push(t.slot, t.falls)
     delete t.falls
@@ -812,7 +812,7 @@ function goOn(w: World, kept: Kept | null): void {
   host.music(s.music?.name ?? null, s.music?.loud ?? 1, SOFT)
   if (!kept) { seatAll(w); return }
   w.heard = kept.heard as World["heard"]
-  host.standAs(s.player.at, s.player.velocity, s.player.grounded, !!s.player.swims)
+  host.standAs(s.player.at, s.player.velocity, s.player.grounded, !!s.player.swims, true)
   seatAll(w)
   if (!isExact(kept, filled()) || !host.bringMotion(kept.motion)) for (const [name, { speed, spin }] of Object.entries(kept.speeds)) { const t = w.thing(name); if (t && !t.holder && !t.gone) host.moveAs(w.number(t), speed, spin) }
 }
@@ -853,11 +853,11 @@ function fresh(seed: number): WorldState {
   host.reset()
   f.things.forEach((t, i) => {
     if (t.spare) return
-    host.put(i, t.at, t.turn)
+    host.put(i, t.at, t.turn, true)
     host.model(i, t.model)
     host.body(i, brought.has(t.name) ? 0 : t.body === "still" ? 1 : t.body === "loose" ? 2 : 3)
   })
-  host.stand(s.player.at)
+  host.stand(s.player.at, true)
   if (def.look) host.look(typeof def.look === "string" ? { from: def.look } : def.look)
   host.music(def.music ?? null, 1, SOFT)
   return s
@@ -901,7 +901,7 @@ function carryOver(from: WorldState, to: WorldState, kept: Kept | null = null): 
   if (from.music === null || (from.music && files.recordings.has(from.music.name))) to.music = from.music
   to.player = { ...to.player, ...from.player }
   for (const p of [to.player, ...to.people]) p.items = p.items.filter(n => to.things.some(t => t.name === n && t.holder === p.name))
-  host.stand(to.player.at)
+  host.stand(to.player.at, true)
   // What is not there in these files any more is nobody's aim, and no event waits for it.
   const there = new Set(["player", ...to.things.map(t => t.name), ...to.people.map(p => p.name)])
   for (const p of [to.player, ...to.people]) mended(p, there, to.time)

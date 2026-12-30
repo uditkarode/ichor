@@ -1,33 +1,8 @@
 namespace ichor.motion
 
-/// Someone of 1.7 meters who stands with their arms a little away from the body.
-priv fn person() -> ichor.scene.Skeleton {
-    let bones: [(str, str, math.Vec3); 21] = [
-        ("Root", "", math.Vec3.new(0.0, 0.895, 0.0)), ("Pelvis", "Root", math.Vec3.new(0.0, 0.895, 0.0)), ("Spine", "Pelvis", math.Vec3.new(0.0, 1.015, 0.0))
-        ("Spine1", "Spine", math.Vec3.new(0.0, 1.168, -0.01)), ("Spine2", "Spine1", math.Vec3.new(0.0, 1.321, -0.02)), ("Neck", "Spine2", math.Vec3.new(0.0, 1.521, -0.01))
-        ("Head", "Neck", math.Vec3.new(0.0, 1.587, 0.01)), ("L Clavicle", "Neck", math.Vec3.new(0.07, 1.459, -0.02)), ("R Clavicle", "Neck", math.Vec3.new(-0.07, 1.459, -0.02))
-        ("L UpperArm", "L Clavicle", math.Vec3.new(0.21, 1.428, -0.02)), ("R UpperArm", "R Clavicle", math.Vec3.new(-0.21, 1.428, -0.02))
-        ("L Forearm", "L UpperArm", math.Vec3.new(0.416, 1.23, -0.02)), ("R Forearm", "R UpperArm", math.Vec3.new(-0.416, 1.23, -0.02))
-        ("L Hand", "L Forearm", math.Vec3.new(0.588, 1.046, 0.08)), ("R Hand", "R Forearm", math.Vec3.new(-0.588, 1.046, 0.08))
-        ("L Thigh", "Spine", math.Vec3.new(0.088, 0.895, 0.0)), ("R Thigh", "Spine", math.Vec3.new(-0.088, 0.895, 0.0))
-        ("L Calf", "L Thigh", math.Vec3.new(0.109, 0.497, 0.016)), ("R Calf", "R Thigh", math.Vec3.new(-0.109, 0.497, 0.016))
-        ("L Foot", "L Calf", math.Vec3.new(0.117, 0.102, -0.015)), ("R Foot", "R Calf", math.Vec3.new(-0.117, 0.102, -0.015))
-    ]
-    let all: Vec<(str, str, math.Vec3)> = [(b.0.clone(), b.1.clone(), b.2) for b in bones]
-    all.push(("L Toe0", "L Foot", math.Vec3.new(0.151, 0.002, 0.119)))
-    all.push(("R Toe0", "R Foot", math.Vec3.new(-0.151, 0.002, 0.119)))
-    let s = ichor.scene.Skeleton {}
-    for b in all {
-        let up: Option<u64> = .None
-        for i in 0..s.names.len() { if s.names[i] == b.1 { up = .Some(i) } }
-        let from_ = math.Vec3.ZERO
-        for o in all { if o.0 == b.1 { from_ = o.2 } }
-        s.names.push(b.0.clone())
-        s.parents.push(if up is .Some(i) { i.to_u32() } else { ichor.scene.NO_BONE })
-        s.rest.push(ichor.scene.Pose { at: b.2.sub(from_) })
-    }
-    s
-}
+/// Someone who stands with their arms a little away from the body.
+priv fn person() -> ichor.scene.Skeleton { ichor.scene.plain_person([math.Vec3.new(0.21, 1.428, -0.02), math.Vec3.new(0.416, 1.23, -0.02), math.Vec3.new(0.588, 1.046, 0.08)]) }
+priv fn plan_of(s: ichor.scene.Skeleton) -> DollPlan { if s.person is .Some(p) { DollPlan.new(s, p) } else { DollPlan.none() } }
 
 priv fn yard() -> Motion fails { MotionError } {
     let s = ichor.scene.Scene.new()
@@ -50,7 +25,7 @@ priv fn place(m: Motion, bone: u64) -> math.Vec3 {
 test "someone falls over, stays in one piece and comes to rest" {
     let m = yard()?
     let s = person()
-    let plan = DollPlan.new(s)
+    let plan = plan_of(s)
     let bones = s.bones(s.rest)
     m.fall(0, plan, bones, bones, 0.0, math.Vec3.new(0.0, 0.0, 2.0))?
     for _ in 0..300 { m.step(1.0 / 60.0)? }
@@ -58,8 +33,8 @@ test "someone falls over, stays in one piece and comes to rest" {
     assert all.len() == plan.limbs.len()
     assert fastest < 0.1
     for (_, p) in all { assert p.at.y > -0.02 && p.at.y < 0.45 && p.at.length() < 3.0 }
-    let hip = place(m, index_of(s, "L Thigh"))
-    let knee = place(m, index_of(s, "L Calf"))
+    let hip = place(m, s.joint("leftUpperLeg") ?? 0)
+    let knee = place(m, s.joint("leftLowerLeg") ?? 0)
     assert (hip.distance(knee) - 0.4).abs() < 0.03
     m.rise(0)?
     assert m.fallen(0) is .None
@@ -69,7 +44,7 @@ test "someone who falls is heard, once on the ground and as cloth where things h
     let m = yard()?
     let s = person()
     let bones = s.bones(s.rest)
-    m.fall(0, DollPlan.new(s), bones, bones, 0.0, math.Vec3.new(0.0, 0.0, 2.0))?
+    m.fall(0, plan_of(s), bones, bones, 0.0, math.Vec3.new(0.0, 0.0, 2.0))?
     let thuds: Vec<Thud> = []
     for _ in 0..180 {
         m.step(1.0 / 60.0)?
@@ -77,7 +52,7 @@ test "someone who falls is heard, once on the ground and as cloth where things h
     }
     assert thuds.len() > 4 && thuds.len() < 200
     assert !thuds.any(|t| t.who != 0 || t.at.y.abs() > 0.05 || t.against != 0 || t.mass < 0.3)
-    m.outline(1, .Some(math.Vec3.new(6.0, 0.0, 0.0)), false, 1.0 / 60.0)?
+    m.outline(1, .Some(math.Vec3.new(6.0, 0.0, 0.0)), false, false, 1.0 / 60.0)?
     let _ = m.throw("steel", math.Vec3.new(4.0, 1.1, 0.0), math.Vec3.new(6.0, 1.0, 0.0))?
     let against: Option<u8> = .None
     for _ in 0..40 {
@@ -90,7 +65,7 @@ test "someone who falls is heard, once on the ground and as cloth where things h
 test "someone who falls twice falls the same way, and goes on falling in a world that is loaded" {
     let ends: Vec<math.Vec3> = []
     let s = person()
-    let plan = DollPlan.new(s)
+    let plan = plan_of(s)
     let bones = s.bones(s.rest)
     let m = yard()?
     let before = m.save()
@@ -98,11 +73,11 @@ test "someone who falls twice falls the same way, and goes on falling in a world
         m.load(before)?
         m.fall(0, plan, bones, bones, 0.0, math.Vec3.new(1.5, 0.0, 1.0))?
         for _ in 0..50 { m.step(1.0 / 60.0)? }
-        ends.push(place(m, index_of(s, "Head")))
+        ends.push(place(m, s.joint("head") ?? 0))
     }
     assert ends[0] == ends[1]
     let during = m.save()
-    let head = index_of(s, "Head")
+    let head = s.joint("head") ?? 0
     for _ in 0..40 { m.step(1.0 / 60.0)? }
     let end = place(m, head)
     let other = yard()?
@@ -121,12 +96,12 @@ test "a fast steel ball knocks someone over, a slow one bounces off" {
     for (speed, falls, rate) in [(9.0f32, true, 60u64), (1.5, false, 60), (9.0, true, 20), (16.0, true, 15), (16.0, true, 10), (1.5, false, 10)] {
         let m = yard()?
         let dt = 1.0 / rate.to_f32()
-        m.outline(1, .Some(math.Vec3.new(0.0, 0.0, 0.0)), false, dt)?
+        m.outline(1, .Some(math.Vec3.new(0.0, 0.0, 0.0)), false, false, dt)?
         let _ = m.throw("steel", math.Vec3.new(-1.5, 1.1, 0.0), math.Vec3.new(speed, 1.0, 0.0))?
         let struck = false
         let farthest: f32 = -9.0
         for _ in 0..rate * 4 / 3 {
-            m.outline(1, .Some(math.Vec3.ZERO), false, dt)?
+            m.outline(1, .Some(math.Vec3.ZERO), false, false, dt)?
             struck = struck || m.is_struck(1, dt)?
             m.step(dt)?
             farthest = std.f32.max(farthest, m.look(math.Vec3.ZERO)?[0].at.x)
@@ -139,13 +114,13 @@ test "a fast steel ball knocks someone over, a slow one bounces off" {
 test "someone who falls against another one does not go through them" {
     let m = yard()?
     let s = person()
-    let plan = DollPlan.new(s)
+    let plan = plan_of(s)
     let bones = s.bones(s.rest)
     let other = math.Vec3.new(0.9, 0.0, 0.0)
-    m.outline(1, .Some(other), false, 1.0 / 60.0)?
+    m.outline(1, .Some(other), false, false, 1.0 / 60.0)?
     m.fall(0, plan, bones, bones, 0.0, math.Vec3.new(2.0, 0.0, 0.0))?
     for _ in 0..180 {
-        m.outline(1, .Some(other), false, 1.0 / 60.0)?
+        m.outline(1, .Some(other), false, false, 1.0 / 60.0)?
         m.step(1.0 / 60.0)?
         let .Some((all, _)) = m.fallen(0) else { assert false; return }
         for (_, p) in all { assert math.Vec3.new(p.at.x - other.x, 0.0, p.at.z - other.z).length() > 0.1 || p.at.y < 0.1 || p.at.y > 1.7 }

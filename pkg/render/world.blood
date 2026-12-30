@@ -482,15 +482,10 @@ priv fn push_placement(mut out: Vec<u32>, t: math.Transform, mask: u32, mesh: u3
     out.push(mesh)
 }
 
-/// What gets farther than this many meters in one frame was put there and did not move there.
-priv const PUT: f32 = 3.0
-
-priv fn is_put(from: math.Transform, to: math.Transform) -> bool { from.translation.distance(to.translation) > PUT }
-
 /// Puts a mover somewhere, for the next frame.
 pub fn World.place(mut w: World, mover: u64, to_world: math.Transform, shown: bool) {
     if w.movers[mover].glows && (w.movers[mover].shown != shown || w.movers[mover].now != to_world) { w.lights_moved = true }
-    if shown && (!w.movers[mover].shown || is_put(w.movers[mover].now, to_world)) { w.movers[mover].was = to_world }
+    if shown && !w.movers[mover].shown { w.movers[mover].was = to_world }
     w.movers[mover].now = to_world
     w.movers[mover].shown = shown
 }
@@ -507,12 +502,16 @@ pub fn World.place_unseen(mut w: World, mover: u64, to_world: math.Transform, ow
     w.movers[mover].own = own
 }
 
+/// Says that a mover did not go to where `World.place` has it now, but was put there.
+pub fn World.was_put(mut w: World, mover: u64) { w.movers[mover].was = w.movers[mover].now }
+
 /// Lets the camera's own rays meet something again.
 pub fn World.unhide(mut w: World, mover: u64) { w.movers[mover].own = false }
 
-/// Puts a figure somewhere for the next frame, in the pose that `ichor.scene.Skeleton.matrices` made of its bones.
-pub fn World.place_figure(mut w: World, figure: u64, to_world: math.Transform, bones: [u32], shown: bool, own: Own) {
-    if !w.figures[figure].shown || is_put(w.figures[figure].to_world, to_world) {
+/// Puts a figure somewhere for the next frame, in the pose that `ichor.scene.Skeleton.matrices` made of its bones. It moves there from where it was,
+/// unless it was `placed`.
+pub fn World.place_figure(mut w: World, figure: u64, to_world: math.Transform, bones: [u32], shown: bool, placed: bool, own: Own) {
+    if !w.figures[figure].shown || placed {
         w.figures[figure].stale = true
         w.figures[figure].stood = to_world
     }
@@ -681,7 +680,7 @@ pub fn World.settle_wind(mut w: World, mut b: Bending, c: Camera, aspect: f32, w
 /// Lamps that are not shown give their light so many meters below everything.
 priv const BURIED: math.Vec3 = math.Vec3 { x: 0.0, y: -10000.0, z: 0.0 }
 
-/// Meters that something moves in one frame when it did not walk or roll there.
+/// Meters in one frame from which on something leaves the boxes of the acceleration structure so stretched that it is built anew.
 priv const FAR_MOVE: f32 = 0.5
 
 /// Where an instance of the scene is in `instances`.

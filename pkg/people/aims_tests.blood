@@ -3,7 +3,7 @@ namespace ichor.people
 priv const SECOND: u64 = 60
 
 /// The figure of the other tests in a size, with arm bones that have their x axis along the arm, as those of the library do.
-priv fn cast_in(size: f32) -> Cast {
+priv fn cast_in(size: f32) -> Cast fails { ichor.scene.BadFile } {
     let s = someone()
     let (at, turns): (Vec<math.Vec3>, Vec<math.Quat>) = ([], [])
     for i in 0..s.rest.len() {
@@ -13,10 +13,11 @@ priv fn cast_in(size: f32) -> Cast {
     for i in 0..s.rest.len() {
         let name = s.names[i]
         let next = i
-        let is_arm = name.ends_with("UpperArm") || name.ends_with("Forearm") || name.ends_with("Hand")
-        let side: f32 = if name.starts_with("R ") { 1.0 } else { -1.0 }
+        let is_arm = name.ends_with("UpperArm") || name.ends_with("LowerArm")
+        let is_hand = name.ends_with("Hand")
+        let side: f32 = if name.starts_with("right") { 1.0 } else { -1.0 }
         for j in 0..s.rest.len() { if s.parents[j] == i.to_u32() { next = j } }
-        turns.push(if !is_arm { math.Quat.IDENTITY } else if next == i { facing(math.Vec3.new(0.0, -1.0, 0.0), math.Vec3.new(side, 0.0, 0.0)) } else { facing(at[next].sub(at[i]), math.Vec3.new(side, 0.0, 0.0)) })
+        turns.push(if !is_arm && !is_hand { math.Quat.IDENTITY } else if is_hand { facing(math.Vec3.new(0.0, -1.0, 0.0), math.Vec3.new(side, 0.0, 0.0)) } else { facing(at[next].sub(at[i]), math.Vec3.new(side, 0.0, 0.0)) })
     }
     for i in 0..s.rest.len() {
         let up = s.parents[i]
@@ -24,8 +25,11 @@ priv fn cast_in(size: f32) -> Cast {
         let back = turns[up.to_u64()].conjugate()
         s.rest[i] = ichor.scene.Pose { at: back.mul_vec3(at[i].sub(at[up.to_u64()])), turn: back.mul(turns[i]) }
     }
-    let c = Cast.new([ichor.scene.Clip { name: name.clone(), seconds: 1.0, speed, names: [n.clone() for n in s.names], poses: [p for p in s.rest] } for (name, speed) in [("m_idle_neutral_01", 0.0f32), ("m_walk_neutral_01", 1.2), ("m_stance_aim_pistol", 0.0), ("m_stance_aim_rifle", 0.0)]])
-    c.add("Male_Someone", s)
+    if s.person is .Some(p) { s.person = .Some(ichor.scene.Person { person: p.person.clone(), height: p.height * size, eyes: p.eyes * size, ball: p.ball * size, moves: p.moves, joints: p.joints.clone() }) }
+    let moves = s.still_movements(1.2)
+    for n in ["stance_aim_pistol", "stance_aim_rifle"] { moves.append_move([s.still_movement(n, 0.0)]) }
+    let c = Cast.new(move moves)
+    c.add("someone", s)?
     c
 }
 
@@ -46,22 +50,22 @@ priv const GUN: Aiming = Aiming { at: math.Vec3 { x: 3.06, y: 1.38, z: 1.7 }, tu
 priv fn with_gun(x: Aiming) -> State { State { at: math.Vec3.new(3.0, 0.0, 2.0), heading: 0.0, load: .Some(Load.of(math.Vec3.new(0.05, 0.2, 0.7), "")), aim: .Some(x) } }
 
 test "what someone aims with is where the rules have it, with both hands on it, and goes down with them" {
-    let c = cast_in(1.0)
+    let c = cast_in(1.0)?
     let up = after_a_second(c, with_gun(GUN))
     let .Some(p) = up.held(c) else { std.test.fail_msg("nothing is in their hand"); return }
     assert p.at.distance(GUN.at) < 0.002 && p.turn.mul_vec3(math.Vec3.NEG_Z).dot(math.Vec3.NEG_Z) > 0.9999
     // From the wrist to the middle of the palm it is less than that.
-    assert hand_of(up, c, "R Hand").distance(p.at.add(GUN.grip)) < 0.16 && hand_of(up, c, "L Hand").distance(p.at.add(GUN.rest)) < 0.16
+    assert hand_of(up, c, "rightHand").distance(p.at.add(GUN.grip)) < 0.16 && hand_of(up, c, "leftHand").distance(p.at.add(GUN.rest)) < 0.16
 
     let down = after_a_second(c, with_gun(Aiming { much: 0.0, ..GUN }))
     let .Some(low) = down.held(c) else { std.test.fail_msg("nothing is in their hand"); return }
     assert low.at.y < GUN.at.y - 0.2 && low.turn.mul_vec3(math.Vec3.NEG_Z).y < -0.2
-    assert hand_of(down, c, "R Hand").distance(low.at.add(low.turn.mul_vec3(GUN.grip))) < 0.16
-    assert hand_of(down, c, "L Hand").distance(low.at.add(low.turn.mul_vec3(GUN.rest))) < 0.16
+    assert hand_of(down, c, "rightHand").distance(low.at.add(low.turn.mul_vec3(GUN.grip))) < 0.16
+    assert hand_of(down, c, "leftHand").distance(low.at.add(low.turn.mul_vec3(GUN.rest))) < 0.16
 }
 
 test "a left hand that has something else stays away from what is aimed" {
-    let c = cast_in(1.0)
+    let c = cast_in(1.0)?
     let short = Aiming { rest: math.Vec3.new(0.0, -0.02, 0.12), ..GUN }
     let lamp = Load.of(math.Vec3.new(0.04, 0.04, 0.2), "")
     let both = after_a_second(c, with_gun(short))
@@ -71,9 +75,9 @@ test "a left hand that has something else stays away from what is aimed" {
     assert ahead.turn.mul_vec3(math.Vec3.NEG_Z).z < -0.9
     let one = after_a_second(c, State { left: .Some(lamp), ..with_gun(Aiming { alone: true, ..short }) })
     let at = short.at.add(short.rest)
-    assert hand_of(both, c, "L Hand").distance(at) < 0.16 && hand_of(one, c, "L Hand").distance(at) > 0.2
+    assert hand_of(both, c, "leftHand").distance(at) < 0.16 && hand_of(one, c, "leftHand").distance(at) > 0.2
     let .Some(there) = one.wears(c, .LeftHand, lamp.size, math.Vec3.ZERO) else { std.test.fail_msg("nothing is in their left hand"); return }
-    assert there.at.distance(hand_of(one, c, "L Hand")) < 0.2
+    assert there.at.distance(hand_of(one, c, "leftHand")) < 0.2
     // Its front points ahead.
     assert there.turn.mul_vec3(math.Vec3.NEG_Z).z < -0.9
 }
@@ -82,11 +86,11 @@ priv fn place_worn(a: Actor, c: Cast, on: WornOn, size: math.Vec3) -> math.Vec3 
 
 test "what is worn goes with its bone, on figures of all sizes" {
     for size in [0.7f32, 1.0, 1.15] {
-        let c = cast_in(size)
+        let c = cast_in(size)?
         let a = after_a_second(c, State { at: math.Vec3.new(3.0, 0.0, 2.0), heading: 0.0 })
         // In the space of the head, whose axes are those of the figure: x to its left, y up and z ahead.
         let (bones, _) = a.bones(c)
-        let head = bones[c.kinds[0].skeleton.names.index_of("Head") ?? 0]
+        let head = bones[c.kinds[0].skeleton.names.index_of("head") ?? 0]
         let on_head: fn(math.Vec3, ichor.scene.Place) -> math.Vec3 = { p, h => h.turn.conjugate().mul_vec3(p.sub(h.at)) }
         let hat = on_head(place_worn(a, c, .Head, math.Vec3.new(0.3, 0.12, 0.3)), head)
         assert hat.y > 0.09 * size && hat.y < 0.25 * size && hat.x.abs() < 0.01
@@ -113,7 +117,7 @@ priv fn in_picture(v: View, p: math.Vec3) -> math.Vec3 {
 }
 
 test "someone's own eyes have what they hold in the picture, with their hands on it, and no wall in between" {
-    let c = cast_in(1.0)
+    let c = cast_in(1.0)?
     let at = math.Vec3.new(3.0, 0.0, 2.0)
     for (size, grip) in [(math.Vec3.new(0.07, 0.25, 0.07), ""), (math.Vec3.new(0.4, 0.3, 0.3), ""), (math.Vec3.new(0.25, 0.03, 0.25), "level")] {
         let load = Load.of(size, grip)
@@ -124,7 +128,7 @@ test "someone's own eyes have what they hold in the picture, with their hands on
             let .Some(p) = a.held(c) else { std.test.fail_msg("nothing is in their hand"); return }
             let seen = in_picture(v, p.at.add(math.Vec3.new(0.0, size.y * 0.5, 0.0)))
             assert seen.z > 0.12 && seen.x.abs() < 0.8 && seen.y > 0.0
-            assert hand_of(a, c, "R Hand").distance(p.at) < 0.4
+            assert hand_of(a, c, "rightHand").distance(p.at) < 0.4
             // Near a wall it is drawn back, and down as far as the lower edge.
             if room < 1.0 { assert seen.z < was - 0.1 } else { assert seen.y < 1.0 }
             was = seen.z
@@ -133,7 +137,7 @@ test "someone's own eyes have what they hold in the picture, with their hands on
 }
 
 test "what someone wears, aims with and has in their eyes goes on from a saved moment" {
-    let c = cast_in(1.0)
+    let c = cast_in(1.0)?
     let lamp = Load.of(math.Vec3.new(0.04, 0.04, 0.2), "")
     let v = View { eye: math.Vec3.new(3.0, 1.64, 2.0), way: math.Vec3.NEG_Z }
     let a = after_a_second(c, State { left: .Some(lamp), view: .Some(v), ..with_gun(Aiming { alone: true, ..GUN }) })
@@ -146,12 +150,12 @@ test "what someone wears, aims with and has in their eyes goes on from a saved m
     for _ in 0..20 {
         let _ = a.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) })
         let _ = b.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) })
-        assert hand_of(a, c, "L Hand") == hand_of(b, c, "L Hand") && hand_of(a, c, "R Hand") == hand_of(b, c, "R Hand")
+        assert hand_of(a, c, "leftHand") == hand_of(b, c, "leftHand") && hand_of(a, c, "rightHand") == hand_of(b, c, "rightHand")
     }
 }
 
 test "a lamp that shines one way is held with its light to where someone looks, whichever way its model is built" {
-    let c = cast_in(1.0)
+    let c = cast_in(1.0)?
     let at = math.Vec3.new(3.0, 0.0, 2.0)
     for (size, shines, how) in [(math.Vec3.new(0.05, 0.2, 0.05), math.Vec3.Y, ""), (math.Vec3.new(0.05, 0.05, 0.2), math.Vec3.NEG_Z, ""), (math.Vec3.new(0.2, 0.05, 0.05), math.Vec3.X, ""), (math.Vec3.new(0.06, 0.18, 0.08), math.Vec3.NEG_Z, ""), (math.Vec3.new(0.14, 0.2, 0.16), math.Vec3.Z, "by_handle")] {
         let load = Load.of(size, how).shining(shines)
@@ -163,7 +167,7 @@ test "a lamp that shines one way is held with its light to where someone looks, 
             if looks is .Some(_) && how == "" { assert way.x > 0.3 }
             // What has a top keeps it up.
             if shines.y == 0.0 { assert p.turn.mul_vec3(math.Vec3.Y).y > 0.95 }
-            assert hand_of(a, c, "R Hand").distance(p.at) < 0.25
+            assert hand_of(a, c, "rightHand").distance(p.at) < 0.25
         }
     }
 }
