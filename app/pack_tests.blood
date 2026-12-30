@@ -88,6 +88,36 @@ test "what a game brings itself is asked about, and what the engine brings is in
     }
 }
 
+test "a link goes into a package as what it points to, when that is in the game or in the assets" {
+    provide { std.sys.Host } {
+        let at = std.path.resolve("out/links-${std.perf.now_ns()}")?
+        let (engine, game) = (std.path.join(at, "engine"), std.path.join(at, "game"))
+        for f in ["engine/assets/props/cup/cup.gltf", "game/assets/bell.ogg", "store/people/ann.gltf", "secret/letter.png"] {
+            std.sys.Fs.make_dir_all(std.path.parent(std.path.join(at, f)) ?? ".")?
+            std.sys.Fs.write(std.path.join(at, f), std.bytes.of_str(f))?
+        }
+        for (to, from_) in [("store/people", "engine/assets/people"), ("engine/assets/props/cup/cup.gltf", "game/assets/cup.gltf"), ("game/assets/bell.ogg", "game/assets/gong.ogg"), ("secret/letter.png", "game/assets/letter.png"), ("secret", "game/assets/more")] {
+            std.sys.Fs.symlink(std.path.join(at, to), std.path.join(at, from_))?
+        }
+        let sources = sources_of(".")?
+        let c = Cargo { folders: ichor.game.Folders { engine: engine.clone(), game: game.clone() }, sources: sources.clone() }
+        for f in ["$engine/assets/props/cup/cup.gltf", "$engine/assets/people/ann.gltf", "$game/assets/cup.gltf", "$game/assets/bell.ogg", "$game/assets/gong.ogg"] { c.add(f, "x") }
+        c.follow_links()?
+        assert c.files.len() == 5
+        for l in c.files.values_view() { copy_to(l.from_, std.path.join(at, "data/${l.to}"))? }
+        for (to, what) in [("assets/people/ann.gltf", "store/people/ann.gltf"), ("game/assets/cup.gltf", "engine/assets/props/cup/cup.gltf"), ("game/assets/gong.ogg", "game/assets/bell.ogg"), ("game/assets/bell.ogg", "game/assets/bell.ogg")] {
+            assert std.sys.Fs.stat(std.path.join(at, "data/$to"))?.kind is .File && std.sys.Fs.read_text(std.path.join(at, "data/$to"))? == what
+        }
+        for f in ["$game/assets/letter.png", "$game/assets/more/letter.png"] {
+            let c = Cargo { folders: ichor.game.Folders { engine: engine.clone(), game: game.clone() }, sources: sources.clone() }
+            c.add(f, "pictures")
+            let why = try { c.follow_links()?; "" } catch { Refused { why, .. } => why, _ => "another failure" }
+            assert why.contains("$f leads through a link to $at/secret/letter.png, which is neither in the game nor in assets/")
+        }
+        std.sys.Fs.remove_tree(at)?
+    }
+}
+
 priv fn put_files(built: str, names: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     for f in names.split(" ") {
         let path = std.path.join(built, "build/$f")
