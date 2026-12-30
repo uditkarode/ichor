@@ -1399,7 +1399,10 @@ declare module "ichor" {
     /** Two corners of the ground that they grow in. */
     readonly from?: OnLand
     readonly to?: OnLand
-    /** Meters between two of them. Each kind has a number of its own by default, such as 0.3 for grass and 7 for spruces. */
+    /**
+     * Meters between two of them. Each kind has a number of its own by default, such as 0.3 for grass and 7 for spruces. 1.5 is the least for trees, and 0.15
+     * for others. At most 60,000 can stand in a place for each of these rules, except of grass and tall_grass.
+     */
     readonly every?: number
     /** How large they are at least and at most beside their usual size, [0.8, 1.2] by default. */
     readonly size?: readonly [least: number, most: number]
