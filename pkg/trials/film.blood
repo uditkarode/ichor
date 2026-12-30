@@ -9,9 +9,9 @@ struct Film {
     shots: Vec<Vec<Vec<math.Vec3>>> = []
 }
 
-priv fn cut_short(path: str) -> ichor.gpu.GpuError { ichor.gpu.GpuError { what: "the film $path ends too early" } }
+fn cut_short(path: str) -> ichor.gpu.GpuError { ichor.gpu.GpuError { what: "the film $path ends too early" } }
 
-priv fn word(bytes: [u8], at: u64) -> u32 { bytes[at * 4].to_u32() | (bytes[at * 4 + 1].to_u32() << 8) | (bytes[at * 4 + 2].to_u32() << 16) | (bytes[at * 4 + 3].to_u32() << 24) }
+fn word(bytes: [u8], at: u64) -> u32 { bytes[at * 4].to_u32() | (bytes[at * 4 + 1].to_u32() << 8) | (bytes[at * 4 + 2].to_u32() << 16) | (bytes[at * 4 + 3].to_u32() << 24) }
 
 fn read_film(path: str) -> Film needs { std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError } {
     let bytes = std.sys.Fs.read(path)?
@@ -72,9 +72,11 @@ fn worn_in(f: Film) -> ichor.cloth.Cloth {
     cloth
 }
 
-/// Moves the body on to a shot, and all else by a frame.
-fn Room.play(mut r: Room, f: Film, shot: u64) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    let (now, before) = (f.shots[shot][0].clone(), f.shots[std.num.max(shot, 1) - 1][0].clone())
+/// The body of a film that moves in what it wears, which moves by itself.
+fn Film.case(f: Film) -> Case { Case { cloth: worn_in(f), shots: [Shot { places: [math.Transform {}, math.Transform {}], bent: [s[0].clone()] } for s in f.shots] } }
+
+/// Tells the solver where the points of a mesh that bends are at the end of the coming frame, and where they were at its start. Gives the middle of it.
+fn Room.bend(mut r: Room, solid: u32, now: [math.Vec3], before: [math.Vec3]) -> math.Transform needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let words: Vec<u32> = Vec.with_capacity(now.len() * 6)
     let (low, high) = (now[0], now[0])
     for i in 0..now.len() {
@@ -85,22 +87,31 @@ fn Room.play(mut r: Room, f: Film, shot: u64) needs { ichor.gpu.Gpu } fails { ic
     let given = ichor.gpu.Gpu.new_buffer(r.dev, words.len() * 4, .Shared)?
     ichor.gpu.Gpu.write(given, 0, words)
     let cmd = ichor.gpu.Gpu.begin(r.dev)
-    ichor.gpu.Gpu.copy_buffers(cmd, r.dev, [ichor.gpu.BufferCopy { from_: given, from_at: 0, to: r.sheets.solid_points, to_at: r.sheets.first_point(0).to_u64() * 24, size: words.len() * 4 }])
+    ichor.gpu.Gpu.copy_buffers(cmd, r.dev, [ichor.gpu.BufferCopy { from_: given, from_at: 0, to: r.sheets.solid_points, to_at: r.sheets.first_point(solid).to_u64() * 24, size: words.len() * 4 }])
     ichor.gpu.Gpu.commit(cmd)
     ichor.gpu.Gpu.wait(cmd)?
     ichor.gpu.Gpu.release(cmd)
     ichor.gpu.Gpu.free_buffer(r.dev, given)
-    r.sheets.move_solid(0, math.Transform.from_translation(low.add(high).scale(0.5)))
-    r.frame()?
+    math.Transform.from_translation(low.add(high).scale(0.5))
 }
 
-/// How many times as long as at rest the longest edge of a sheet is, among those of at least 2 mm.
+/// Meters of the shortest edge that a small step can carry. Triangles with shorter ones are softer than their fabric, and `Cloth.kept` tells of them.
+priv const SHORTEST: f32 = 0.005
+
+/// How many edges of a sheet are too short for a small step.
+fn too_short(s: ichor.cloth.Sheet) -> u64 {
+    let n: u64 = 0
+    for t in s.triangles { for k in 0..3 { if t.bolt[k].distance(t.bolt[(k + 1) % 3]) < SHORTEST { n += 1 } } }
+    n
+}
+
+/// How many times as long as at rest the longest edge of a sheet is, among those that a small step can carry.
 fn longest_edge(s: ichor.cloth.Sheet, points: [math.Vec3]) -> f32 {
     let most: f32 = 0.0
     for t in s.triangles {
         for k in 0..3 {
             let rest = t.bolt[k].distance(t.bolt[(k + 1) % 3])
-            if rest < 0.002 { continue }
+            if rest < SHORTEST { continue }
             let long = points[t.points[k].to_u64()].distance(points[t.points[(k + 1) % 3].to_u64()]) / rest
             // Also when a place is not a number.
             if !(long <= most) { most = if long > most { long } else { std.f32.INFINITY } }
@@ -124,38 +135,51 @@ fn farthest_from(body: [math.Vec3], points: [math.Vec3]) -> f32 {
     most
 }
 
-/// `trials walk film=PATH`: the body of a film wears what it wears there, and prints what its clothes do in each frame. `rounds` is how often it plays, there and back again.
+/// `trials walk film=PATH`: the body of a film wears what it wears there, and prints what its clothes do in each frame. `case=PATH` plays a `Case` like that, and `seconds` can go on
+/// after its end. `leaves=N` takes the sheet N off, counted from 1, `slow=N` gives each frame N, and `back=N` plays it backwards too, N frames after its end.
 fn walk(dev: ichor.gpu.Device, g: Given) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
-    let f = read_film(g.word("film", ""))?
-    let r = Room.new(dev, worn_in(f), g.word("shaders", "shaders"), pace_of(g))?
+    let kept = g.word("case", "")
+    let c = if kept == "" { read_film(g.word("film", ""))?.case() } else { read_case(kept)? }
+    if c.shots.len() == 0 || c.shots[0].bent.len() == 0 { fail ichor.gpu.GpuError { what: "walk needs a body that moves: a case with shots and a mesh that bends" } }
+    let leaves = g.num("leaves", 0.0).to_u64()
+    if leaves > 0 && leaves <= c.cloth.sheets.len() { c.cloth.sheets = [c.cloth.sheets[i].clone() for i in 0..c.cloth.sheets.len() if i != leaves - 1] }
+    if g.num("slow", 1.0) > 1.0 { c = c.slower(g.num("slow", 1.0).to_u64()) }
+    if g.word("back", "") != "" { c = c.and_back(g.num("back", 0.0).to_u64()) }
+    let r = Room.new(dev, c.cloth.clone(), g.word("shaders", "shaders"), pace_of(g))?
     defer r.close()
     let timed = g.num("parts", 0.0) > 0.0
     r.sheets.time_parts(times_asked(g))
     let parts: Vec<(str, f64)> = []
     let out: Vec<u32> = []
-    let frames = std.num.min((g.num("seconds", 1.0) * r.pace).round().to_u64(), f.shots.len() - 1)
+    r.pace = c.pace
+    let frames = (g.num("seconds", (c.shots.len() - 1).to_f32() / r.pace) * r.pace).round().to_u64()
     let sides = [corners(s) for s in r.cloth.sheets]
-    let body = f.triangles[0].clone()
+    let body: Vec<[u32; 3]> = []
+    for m in c.cloth.meshes { if m.bends && body.len() == 0 { body = m.triangles.clone() } }
     for k in 1..frames + 1 {
-        r.play(f, k)?
+        r.play(c, k)?
+        let skin = c.shots[std.num.min(k, c.shots.len() - 1)].bent[0].clone()
         if timed { add_parts(mut parts, r.sheets.part_times(dev)) }
-        let line = "$k ms ${r.spent[k - 1]}"
+        let n = r.sheets.searches
+        let line = "$k ms ${r.spent[k - 1]} finds ${n.finds} looks ${n.looks} nears ${n.nears} stopped ${n.stopped} stuck ${n.stuck} zones ${n.zones} of ${n.largest} tries ${n.tries} no room in: ${n.full()}"
         for i in 0..r.cloth.sheets.len() {
             let now = r.points(i.to_u32())
-            line.push(" | longest edge ${longest_edge(r.cloth.sheets[i], now)} away ${farthest_from(f.shots[k][0], now)}")
-            if g.num("cuts", 1.0) > 0.0 { line.push(" cuts ${cuts(now, sides[i], now, sides[i], true)} body ${cuts(now, sides[i], f.shots[k][0], body, false) + cuts(f.shots[k][0], body, now, sides[i], false)}") }
+            line.push(" | longest edge ${longest_edge(r.cloth.sheets[i], now)} away ${farthest_from(skin, now)}")
+            if g.num("cuts", 1.0) > 0.0 { line.push(" cuts ${cuts(now, sides[i], now, sides[i], true)} body ${cuts(now, sides[i], skin, body, false) + cuts(skin, body, now, sides[i], false)}") }
         }
         std.sys.Stdio.write_out("$line\n")?
-        for p in f.shots[k][0] { for v in [p.x, p.y, p.z] { out.push(v.to_bits()) } }
+        for p in skin { for v in [p.x, p.y, p.z] { out.push(v.to_bits()) } }
         for i in 0..r.cloth.sheets.len() { for p in r.points(i.to_u32()) { for v in [p.x, p.y, p.z] { out.push(v.to_bits()) } } }
     }
     std.sys.Stdio.write_out(times_of(r.spent, parts))?
     let path = g.word("out", "")
     if path == "" { return 0 }
-    let head: Vec<u32> = [f.triangles.len().to_u32(), frames.to_u32(), frames.to_u32()]
-    for m in 0..f.triangles.len() { for v in [f.shots[0][m].len(), f.triangles[m].len()] { head.push(v.to_u32()) } }
+    let head: Vec<u32> = [r.cloth.sheets.len().to_u32() + 1, frames.to_u32(), frames.to_u32()]
+    for v in [c.shots[0].bent[0].len(), body.len()] { head.push(v.to_u32()) }
+    for s in r.cloth.sheets { for v in [s.points.len(), s.triangles.len()] { head.push(v.to_u32()) } }
     for v in r.spent { head.push(v.to_f32().to_bits()) }
-    for m in f.triangles { for t in m { for p in t { head.push(p) } } }
+    for t in body { for p in t { head.push(p) } }
+    for s in sides { for t in s { for p in t { head.push(p) } } }
     head.append_move(move out)
     write_words(path, head)?
     0

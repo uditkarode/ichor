@@ -39,4 +39,30 @@ pub fn Room.run(mut r: Room, seconds: f32) needs { ichor.gpu.Gpu } fails { ichor
 /// Where the points of a sheet are now, in the order of `Sheet.points`.
 pub fn Room.points(r: Room, sheet: u32) -> Vec<math.Vec3> needs { ichor.gpu.Gpu } { if r.time == 0.0 { r.cloth.sheets[sheet.to_u64()].points.clone() } else { r.sheets.newest_points(sheet) } }
 
+/// How many meters the deepest point of a sheet is inside of a solid that is not a mesh, below zero for as far as the nearest one is from all of them.
+pub fn Room.sinks(r: Room, sheet: u32) -> f32 needs { ichor.gpu.Gpu } {
+    let deep: f32 = -1000.0
+    let points = r.points(sheet)
+    for i in 0..r.cloth.solids.len() {
+        let b = r.cloth.solids[i]
+        if !b.there { continue }
+        let back = r.sheets.solid_place(i.to_u32()).inverse()
+        for p in points {
+            let at = back.transform_point3(p)
+            let off = match b.shape {
+                .Ground => at.y
+                .Ball { radius } => at.length() - radius
+                .Capsule { radius, half } => at.sub(math.Vec3.new(0.0, std.f32.clamp(at.y, -half, half), 0.0)).length() - radius
+                .Box { half, round } => {
+                    let q = math.Vec3.new(at.x.abs(), at.y.abs(), at.z.abs()).sub(half.sub(math.Vec3.splat(round)))
+                    q.max(math.Vec3.ZERO).length() + std.f32.min(std.f32.max(q.x, std.f32.max(q.y, q.z)), 0.0) - round
+                }
+                .Mesh { .. } => 1000.0
+            }
+            deep = std.f32.max(deep, -off)
+        }
+    }
+    deep
+}
+
 pub fn Room.close(r: Room) needs { ichor.gpu.Gpu } { r.sheets.free(r.dev) }

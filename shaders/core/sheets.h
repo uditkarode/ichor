@@ -39,7 +39,8 @@ struct SheetBend { uint to; float stiff, loss; };
 // A fold that is not flat at rest pushes its four points along its normal.
 struct SheetCrease { uint a, b, c, d; float push; };
 
-// Where a point is and how it moves. `shared` adds up its shares of all that touches it, and is below zero for one that rests.
+// Where a point is and how it moves. `shared` adds up its shares of all that touches it. One that rests has no `light`, and
+// less than zero there: one less than what it shared, with the other sign.
 struct SheetState { uint x, y, z; float light; packed_float3 v; float shared; };
 
 // What the small steps of a turn have to know of a point: what it hears of its rings, the solids near it, and whether it is held. `meets` has how many
@@ -51,8 +52,8 @@ struct SheetTurn { float light, loss, slope, hard, hard_both, hard_shear, yields
 
 // Two things that touch or soon may. The first corner is the point that keeps the pair. PAIR_POINT is that point against the triangle a, b, c. PAIR_EDGES is the
 // edge from it to a against the edge from b to c. PAIR_TRIANGLE is its triangle with b and c against the point a. `push` and `drag` are what the pair has to do
-// all the time to hold against what lies on it, in newtons.
-struct SheetPair { uint what, a, b, c; float push; packed_float3 drag; };
+// all the time to hold against what lies on it, in newtons, and `stop` is what `sheet_share` had it do beyond that in the last small step, in newton seconds.
+struct SheetPair { uint what, a, b, c; float push; packed_float3 drag; float stop; };
 #define PAIR_POINT 1u
 #define PAIR_EDGES 2u
 #define PAIR_TRIANGLE 3u
@@ -64,31 +65,42 @@ struct SheetPair { uint what, a, b, c; float push; packed_float3 drag; };
 #define PAIR_BEHIND 4u
 // Two edges that have gone past each other at an end: whichever side they are on when they meet again is right.
 #define PAIR_LOOSE 8u
-#define PAIRS_MOST 12u
+#define PAIRS_MOST 16u
+// In the counts of what a point meets: it rests in this turn.
+#define MEETS_NONE 0x80000000u
 #define CROSSES_MOST 2u
 
 // A pair as the small steps of a turn see it. `i` is the point that keeps it. The shares of the other corners add up with that of `i` to 0 between two pieces of cloth, and to
 // 1 against a solid, whose corners have the share 0 and the number of `i`. `n` leads from the second thing to the first. A solid is met at the place x, y, z at the
-// start of the turn, where it moves with `v`, and `solid` is one more than its number. `about` is `SheetPair.what`.
-struct SheetMeet { uint i, a, b, c; packed_float3 shares; float thick; packed_float3 n; float grip; packed_float3 drag; float push; uint x, y, z; uint solid; packed_float3 v; uint what; };
+// start of the turn, where it moves with `v`, and `solid` is one more than its number. `what` is that of the pair, with its place among those of the
+// point above the lower 8 bits.
+struct SheetMeet { uint i, a, b, c; packed_float3 shares; float thick; packed_float3 n; float grip; packed_float3 drag; float push; uint x, y, z; uint solid; packed_float3 v; uint what; float stop; };
 // How many pairs of others a point hears of: four times the place of each, and 0 to 2 for whether it is a, b or c in it.
-#define HEARS_MOST 32u
+#define HEARS_MOST 128u
 
 // When the next search is due, which the card decides by itself before each turn. A wide search looks for all that could come near a point soon, and is seldom. A narrow one finds
 // the pairs among that, and is often. `off` is how far a point is from where its speed would have taken it since the last narrow search, `strays` the same since the last wide one,
 // and `slips` how far things that nearly touch slipped along each other in the last turn, all three the most of all points in micrometers. `slid` adds up the slips. The newest
-// pairs are in the half `known`. `finds` and `looks` count the searches of this frame, and `lost` what had no room in a list. `passed` is how many turns lie between the last two
+// pairs are in the half `known`. `finds` and `looks` count the searches of this frame, and `stops` is the last round of `sheet_check` that found something. `passed` is how many turns lie between the last two
 // narrow searches, and `look` whether the coming one is wide. `found` and `looked` are the turns of the last searches, `since` and `gone` the shares of the frame then. `bales`,
 // `bundles` and `nears` are how long the lists of the wide search are, and `corners`, `edges`, `crosses` and `sides` those of the narrow one. `awake` bundles are in the list of those that take
 // part, `ready` of them since the last turn that could begin with a search, and `joined` says whether that brought in new ones. The rest is how many groups of threads each part takes, `steps`
-// for all that goes over the points in the list in every turn.
+// for all that goes over the points in the list in every turn. `stuck` is how many pairs wait for `sheet_zone`, and `zoned` how many points are in zones in this small step.
 struct SheetPlan {
-    uint off, strays, slips, slid, known, finds, looks, lost, passed, look, found, looked;
+    uint off, strays, slips, slid, known, finds, looks, stops, passed, look, found, looked;
     float since, gone;
     uint bales, bundles, nears, corners, edges, crosses, sides;
     uint awake, ready, joined;
     uint sort[3], bundle[3], bale[3], meet_bales[3], meet_bundles[3], meet_points[3], sift[3], cross[3], corner[3], edge[3], side[3], each[3], steps[3];
+    uint stuck, zoned;
 };
+// A point in a zone of `sheet_zone`: one more than the point that its zone goes by, one more than the next point of it, and for that point one more than the first one of the list and what holds
+// the zone: 0 for nothing, one more than a pair with a solid, or HELD_POINT and one more than a point that does not give way.
+struct SheetZone { uint top, next, first, held; };
+#define HELD_POINT 0x80000000u
+// So many pairs can wait for that at once, and so many points can be in zones. `F.stuck` has the pairs and then the points.
+#define STUCK_MOST 256u
+#define ZONED_MOST 4096u
 // So many points lie together in a bundle, and so many bundles in a bale. A place that is empty has NO_POINT. The bales have their boxes after those of the bundles.
 #define BUNDLE 16u
 // How a bundle of cloth lies. `calm` counts the seconds since one of its points went farther than REST_MOVES from its place in `marks`. When that and all that is linked to it stay calm for
@@ -115,7 +127,7 @@ struct SheetSides { uint a, b, edges; };
 // A pair as it was found, with `SheetPair.what` above the lower 24 bits of `a`, and how soon it touches. PAIR_DEEP is for a point that may be inside of a solid.
 struct SheetFind { uint a, b, c; float soon; };
 #define PAIR_DEEP 16u
-#define FINDS_MOST 64u
+#define FINDS_MOST 128u
 // Where a point was and how fast at the last wide search.
 struct SheetBase { uint x, y, z; packed_float3 v; };
 
@@ -184,6 +196,33 @@ struct SheetGrip { Placement now, before; float most, size; uint kind; packed_fl
 #define GRIP_NEAR 2u
 #define GRIP_RAY 3u
 #define GRIPS_MOST 64u
+// `F.held` has how many points each grip holds, and after them what `SheetSearches` tells, in this order.
+#define HELD_FAST GRIPS_MOST
+#define HELD_FINDS (GRIPS_MOST + 1u)
+#define HELD_LOOKS (GRIPS_MOST + 2u)
+#define HELD_NEARS (GRIPS_MOST + 3u)
+#define HELD_PAIRS (GRIPS_MOST + 4u)
+#define HELD_MOST_PAIRS (GRIPS_MOST + 5u)
+#define HELD_MOST_FINDS (GRIPS_MOST + 6u)
+#define HELD_MOST_HEARD (GRIPS_MOST + 7u)
+#define HELD_CROSSED (GRIPS_MOST + 8u)
+#define HELD_STOPPED (GRIPS_MOST + 9u)
+#define HELD_STUCK (GRIPS_MOST + 10u)
+#define HELD_ZONES (GRIPS_MOST + 11u)
+#define HELD_LARGEST (GRIPS_MOST + 12u)
+#define HELD_TRIES (GRIPS_MOST + 13u)
+#define HELD_LOST (GRIPS_MOST + 14u)
+// The lists that can be full, in the order of `SHEET_LISTS`.
+#define LIST_BUNDLES 0u
+#define LIST_NEARS 1u
+#define LIST_PICKS 2u
+#define LIST_SIDES 5u
+#define LIST_FINDS 6u
+#define LIST_CROSSES 7u
+#define LIST_PAIRS 8u
+#define LIST_HEARS 9u
+#define LIST_SHAPES 10u
+#define LIST_STUCK 11u
 // What a grip has found: how near that is, whether someone wrote it down, the sheet or NO_POINT, where it is in the space of the grip, and how far from there
 // it holds points.
 struct SheetCatch { uint near_, told, sheet; packed_float3 at; float size; };

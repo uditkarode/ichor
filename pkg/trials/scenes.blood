@@ -16,6 +16,16 @@ const SILK: [str; 13] = ["weight=0.072", "thick=0.00022", "warp=2550", "weft=195
 /// Those of a twill of wool and viscose for coats.
 const WOOL: [str; 13] = ["weight=0.358", "thick=0.00099", "warp=2000.0", "weft=1660.0", "both=100.0", "shear=49.0", "bend_warp=0.0000238", "bend_bias=0.000021", "bend_weft=0.0000207", "loss=0.004", "bend_loss=0.014", "grips=0.85", "slides=0.18"]
 
+/// What a trial makes its cloth of.
+fn Given.fabric(g: Given) -> ichor.cloth.Fabric {
+    let bend = g.num("bend", 1.0e-5)
+    ichor.cloth.Fabric {
+        weight: g.num("weight", 0.2), warp: g.num("warp", 1000.0), weft: g.num("weft", 1000.0), both: g.num("both", 50.0), shear: g.num("shear", 50.0)
+        bend_warp: g.num("bend_warp", bend), bend_bias: g.num("bend_bias", bend), bend_weft: g.num("bend_weft", bend), thickness: g.num("thick", 0.0005), damp_stretch: g.num("loss", 0.004), damp_bend: g.num("bend_loss", 0.026)
+        grips: g.num("grips", 0.5), slides: g.num("slides", 0.17), air: g.num("air", 1.0)
+    }
+}
+
 /// Goes up and down between 0 and `far_` as fast as `v` does.
 fn to_and_fro(v: f32, far_: f32) -> f32 {
     let k = v / (2.0 * far_)
@@ -33,12 +43,7 @@ fn pin_top(mut s: ichor.cloth.Sheet) {
 }
 
 fn scene(name: str, g: Given) -> Option<ichor.cloth.Cloth> {
-    let bend = g.num("bend", 1.0e-5)
-    let fabric = ichor.cloth.Fabric {
-        weight: g.num("weight", 0.2), warp: g.num("warp", 1000.0), weft: g.num("weft", 1000.0), both: g.num("both", 50.0), shear: g.num("shear", 50.0)
-        bend_warp: g.num("bend_warp", bend), bend_bias: g.num("bend_bias", bend), bend_weft: g.num("bend_weft", bend), thickness: g.num("thick", 0.0005), damp_stretch: g.num("loss", 0.004), damp_bend: g.num("bend_loss", 0.026)
-        grips: g.num("grips", 0.5), slides: g.num("slides", 0.17), air: g.num("air", 1.0)
-    }
+    let fabric = g.fabric()
     let (wide, long, spacing) = (g.num("wide", 0.5), g.num("long", 1.0), g.num("spacing", 0.01))
     let (height, rough) = (g.num("height", 0.05), g.num("rough", 0.5))
     let s = ichor.cloth.grid(wide, long, spacing, 0)
@@ -70,12 +75,12 @@ fn scene(name: str, g: Given) -> Option<ichor.cloth.Cloth> {
             cloth.solids.push(ichor.cloth.Solid { shape: .Ground, rough })
         }
         // Falling from half a meter onto a lamp with a globe on a round table, as in `games/cloth`. The table can have another `radius` and its `top` another height, and the cloth falls from
-        // `drop`.
+        // `drop`. After `pinch` seconds fingers lift it.
         "demo" => {
             let (wider, higher) = (g.num("radius", 0.33) / 0.33, g.num("top", 0.56) - 0.56)
             let rows = g.num("hem", 0.0)
             if rows > 0.0 { s = hemmed(wide, long, spacing, rows, g.num("under", 0.0)) }
-            s.moved(put(0.0, g.num("drop", 1.42), 0.0))
+            s.moved(put(g.num("aside", 0.0), g.num("drop", 1.42), 0.0))
             let globe: Vec<math.Vec2> = []
             for k in 0..33 {
                 let a = k.to_f32() / 32.0 * std.f32.PI
@@ -168,6 +173,13 @@ fn scene(name: str, g: Given) -> Option<ichor.cloth.Cloth> {
             lower.moved(put(0.0, 0.0012, 0.0))
             others.push(move lower)
             cloth.solids.push(ichor.cloth.Solid { shape: .Ground, rough })
+        }
+        // Two sheets over each other in the air, one of them turned.
+        "meet" => {
+            s.moved(put(0.0, 1.0, 0.0))
+            let lower = ichor.cloth.grid(wide, long, spacing * 1.1, 0)
+            lower.moved(math.Transform.from_rotation_translation(math.Quat.from_rotation_y(0.5), at(wide * 0.3, 0.5, 0.0)))
+            others.push(move lower)
         }
         // Lying on a box and pulled over its corner.
         "corner" => {
@@ -304,6 +316,12 @@ fn act(mut r: Room, name: str, g: Given, mut held: Vec<u32>) needs { ichor.gpu.G
             let far_ = std.f32.clamp((time - 0.5) * g.num("fast", 1.0), 0.0, 1.0)
             r.sheets.move_grip(held[0], if name == "under" { put(0.0, 0.0, far_) } else { put(far_ * 0.7, 0.0, far_ * 0.7) })
         }
+    }
+    if name == "demo" && g.num("pinch", 0.0) > 0.0 && time > g.num("pinch", 0.0) {
+        // Fingers take it at the top of the globe after so many seconds, lift it and go to and fro with it.
+        let (top, since) = (at(0.0, 0.921 + g.num("top", 0.56) - 0.56, 0.0), time - g.num("pinch", 0.0))
+        if held.len() == 0 { if r.sheets.grip(ichor.cloth.Grip { hold: .Near { at: top }, place: put(top.x, top.y, top.z), strength: g.num("strength", 30.0) }) is .Some(id) { held.push(id) } }
+        if held.len() == 1 { r.sheets.move_grip(held[0], put(0.15 * (since * 4.0).sin(), top.y + std.f32.min(since * 0.5, 0.35), 0.0)) }
     }
     if name == "lie" {
         // A pinch in the middle that lifts it and lets go.
