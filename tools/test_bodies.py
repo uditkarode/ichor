@@ -445,6 +445,14 @@ class Clips(Case):
         self.refused(lambda: self.add(path, name="hello", does="salutes", speed=0.0, loops="no"), count=15)
         self.assertEqual(set(json.loads((self.folder / "moves.body.json").read_text())["bones"]), set(REQUIRED))
 
+    def test_who_climbs_stands_while_going_up(self):
+        path = self.body(SALUTE)
+        for way, on in (("up", 1), ("walks", 0)):
+            self.add(path, name=f"goes_{way}", does="goes", speed=2.0, loops="yes", way=way)
+            g = json.loads((self.game / f"assets/clips/goes_{way}.gltf").read_text())
+            for a in g["animations"]:
+                self.assertEqual([len(x) for x in a["extras"]["contacts"].values()], [on, on], way)
+
     def test_the_speed_has_to_fit_the_motion(self):
         go = lambda way: {("hips", "translation"): lambda t: (np.array([0, 0.92, 0]) + np.array(way) * t).tolist()}
         path = self.body(go((0, 0, 1.2)))
@@ -546,6 +554,16 @@ class Says(unittest.TestCase):
         # The same when the body goes on in the clip.
         way = np.array([0, 0, 2.0]) * times[:, None]
         self.assertEqual(clip_says.contacts(toes + way[:, None], way, 0, times, 2, False), {"left": [[0.0, 1.0]], "right": []})
+
+    def test_a_contact_ends_within_the_clip(self):
+        for seconds in (0.7, 27 + 2 / 3, 33.3, 119.9, 120.0):
+            times = np.linspace(0, seconds, int(round(seconds * 30)) + 1)
+            for loops in (False, True):
+                on = clip_says.contacts(np.zeros((len(times), 2, 3)), np.zeros((len(times), 3)), 0, times, 0, loops)
+                # A clip in a file has 32 bits for its length.
+                for length in (seconds, float(np.float32(seconds))):
+                    end = clip_says.extras("man", "stands", 0, loops, length, on)["contacts"]["left"][0][1]
+                    self.assertTrue(end <= seconds and seconds - end < 0.001, (seconds, end))
 
     def test_wrong_words_are_refused(self):
         whole = {"who": "man", "does": "waves", "speed": 0, "loops": True, "seconds": 1.0, "contacts": {"left": [], "right": []}}

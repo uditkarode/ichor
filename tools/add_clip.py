@@ -114,7 +114,7 @@ def make(library, source, name, clip, how):
         speed = how.speed[like] if isinstance(how.speed, dict) else round(how.speed * m.size, 4)
         at, foot = motion.settle(std, m), [[std.index[f"{s} {b}"] for s in "LR"] for b in ("Toe0", "Foot")]
         lead = clip_says.lead(at[:, foot[1]], times) if speed > 0 else None
-        says = clip_says.extras(like, how.does, speed, how.loops, seconds, clip_says.contacts(at[:, foot[0]], m.root, library.ball[like], times, speed, how.loops), lead, way=how.way)
+        says = clip_says.extras(like, how.does, speed, how.loops, seconds, clip_says.contacts(at[:, foot[0]], m.root, library.ball[like], times, 0 if how.way == "up" else speed, how.loops), lead, way=how.way)
         made[like] = (std, m, says)
         if like == "man":
             told = {"name": name, "clip": clip, "seconds": round(seconds, 2), **{k: v for k, v in says.items() if k != "for"}}
