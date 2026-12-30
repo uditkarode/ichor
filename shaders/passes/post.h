@@ -229,8 +229,9 @@ KERNEL(tonemap) {
     float3 c = seen.rgb;
     float focused = 1.0f - seen.a;
     if (focused > 0.0f) {
-        // Glass bends the colors by different amounts, so red and blue come out a little larger than green.
-        c = mix(c, float3(tex_clamp(F.linear, uv - from_middle * (0.5f * FRINGE_RED)).x, c.y, tex_clamp(F.linear, uv - from_middle * (0.5f * FRINGE_BLUE)).z), focused);
+        // Glass bends the colors by different amounts, so red and blue come out a little larger than green. All three are from the
+        // sharp picture: `c` is blurred here already, and edges would take the hue of a color that is blurred more than the others.
+        c = mix(c, float3(tex_clamp(F.linear, uv - from_middle * (0.5f * FRINGE_RED)).x, tex_read(F.linear, px).y, tex_clamp(F.linear, uv - from_middle * (0.5f * FRINGE_BLUE)).z), focused);
         // The lens and the filter before the sensor blur the finest detail. Four reads between pixels are a blur of three by three.
         float2 d = 0.5f / size, e = float2(d.x, -d.y);
         float3 soft = (tex_clamp(F.linear, uv + d).rgb + tex_clamp(F.linear, uv - d).rgb + tex_clamp(F.linear, uv + e).rgb + tex_clamp(F.linear, uv - e).rgb) * 0.25f;
