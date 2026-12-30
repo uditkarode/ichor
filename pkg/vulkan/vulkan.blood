@@ -76,15 +76,15 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let s: State = load(dev.raw)
         let d = s.desk()
         let h = match memory {
-            .Shared | .Upload => s.buffer(mut d, size, [FOR_HOST | IN_CARD, FOR_HOST], BUFFER_USES)?
-            .Host => s.buffer(mut d, size, [FOR_HOST | CACHED, FOR_HOST], BUFFER_USES)?
-            _ => s.buffer(mut d, size, [IN_CARD, 0], BUFFER_USES)?
+            .Shared | .Upload => s.user_buffer(mut d, size, [FOR_HOST | IN_CARD, FOR_HOST])?
+            .Host => s.user_buffer(mut d, size, [FOR_HOST | CACHED, FOR_HOST])?
+            _ => s.user_buffer(mut d, size, [IN_CARD, 0])?
         }
         h.state = dev.raw
         if h.mapped != 0 {
             if memory != .Upload { let _ = Sys.fill(h.mapped, 0, h.size) }
         } else if memory != .Scratch {
-            let _ = Call.c5(s.calls.fill, s.writes(mut d), h.buffer, 0, FOREVER, 0)
+            let _ = Call.c5(s.calls.fill, s.writes(mut d), h.buffer, h.offset, if h.page == 0 { FOREVER } else { (h.size + 3) / 4 * 4 }, 0)
             h.batch = load<Moving>(s.moving).batch
         }
         ichor.gpu.Buffer { raw: s.life.keep(.Buffer, h), address: h.address, size }
@@ -93,13 +93,13 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
     fn new_filled_buffer(dev: ichor.gpu.Device, words: [u32]) -> ichor.gpu.Buffer fails { ichor.gpu.GpuError } {
         let s: State = load(dev.raw)
         let d = s.desk()
-        let h = s.buffer(mut d, words.len() * 4, [IN_CARD, 0], BUFFER_USES)?
+        let h = s.user_buffer(mut d, words.len() * 4, [IN_CARD, 0])?
         h.state = dev.raw
         let at: u64 = 0
         while at < words.len() {
             let (buffer, mapped, from_, n) = s.stage(mut d, words.len() - at, 4)
             let _ = Sys.put_words(mapped, words[at..at + n], n * 4)
-            let _ = Call.c5(s.calls.copy, s.writes(mut d), buffer, h.buffer, 1, d.put(BufferPart { from_, to: at * 4, size: n * 4 }))
+            let _ = Call.c5(s.calls.copy, s.writes(mut d), buffer, h.buffer, 1, d.put(BufferPart { from_, to: h.offset + at * 4, size: n * 4 }))
             at += n
         }
         if at > 0 { h.batch = load<Moving>(s.moving).batch }
@@ -479,7 +479,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let d = s.desk()
         let h: Held = load(args.raw)
         s.prepare_dispatch(mut d, pass.raw, o, pipeline.raw, frame, frame_at, push, 0xffff_ffff, 0xffff_ffff)
-        let _ = Call.c3(s.calls.dispatch_indirect, o.commands, h.buffer, args_at)
+        let _ = Call.c3(s.calls.dispatch_indirect, o.commands, h.buffer, h.offset + args_at)
     }
 
     fn barrier(pass: ichor.gpu.Pass) {
@@ -495,7 +495,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let o = s.ordered(cmd.raw)
         let p: Picture = load(t.raw)
         let h: Held = load(b.raw)
-        let part = d.put(BufferImageCopy { at: 0, layers: Layers { mip: 0 }, width: t.width, height: t.height })
+        let part = d.put(BufferImageCopy { at: h.offset, layers: Layers { mip: 0 }, width: t.width, height: t.height })
         let _ = Call.c6(s.calls.copy_to_buffer, o.commands, p.image, LAYOUT_GENERAL, h.buffer, 1, part)
         s.barrier(mut d, o.commands)
     }
@@ -511,7 +511,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let parts = d.room(0, std.mem.align_of<BufferImageCopy>())
         for i in 0..offsets.len() {
             let mip = i.to_u32()
-            let _ = d.put(BufferImageCopy { at: offsets[i], layers: Layers { mip }, width: ichor.gpu.mip_size(t.width, mip), height: ichor.gpu.mip_size(t.height, mip) })
+            let _ = d.put(BufferImageCopy { at: h.offset + offsets[i], layers: Layers { mip }, width: ichor.gpu.mip_size(t.width, mip), height: ichor.gpu.mip_size(t.height, mip) })
         }
         let _ = Call.c6(s.calls.copy_to_image, o.commands, h.buffer, p.image, LAYOUT_GENERAL, offsets.len(), parts)
         s.barrier(mut d, o.commands)
@@ -531,7 +531,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
             if bytes == 0 { continue }
             let from_: Held = load(c.from_.raw)
             let to: Held = load(c.to.raw)
-            let _ = Call.c5(s.calls.copy, o.commands, from_.buffer, to.buffer, 1, d.put(BufferPart { from_: c.from_at, to: c.to_at, size: bytes }))
+            let _ = Call.c5(s.calls.copy, o.commands, from_.buffer, to.buffer, 1, d.put(BufferPart { from_: from_.offset + c.from_at, to: to.offset + c.to_at, size: bytes }))
             d.used = 0
         }
         s.barrier(mut d, o.commands)

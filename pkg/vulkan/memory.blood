@@ -1,7 +1,12 @@
 /// Buffers and images, and how data gets to them.
 namespace ichor.vulkan
 
-@repr(C) @derive(Copy) priv struct Held { state: u64, buffer: u64, memory: u64, mapped: u64, address: u64, size: u64, batch: u64 = 0 }
+@repr(C) @derive(Copy) priv struct Held {
+    state: u64, buffer: u64, memory: u64, mapped: u64, address: u64, size: u64, batch: u64 = 0
+    /// The CPU and device addresses include the offset. Commands
+    /// that take the Vulkan buffer handle need the offset separately.
+    page: u64 = 0, offset: u64 = 0
+}
 @repr(C) @derive(Copy) priv struct Picture { state: u64, image: u64, memory: u64, view_: u64, index: u32, mips: u32, format: u32, batch: u64 }
 
 /// `VkFormat`. No card writes to sRGB images, so those are kept as linear light in half floats.
@@ -74,7 +79,8 @@ fn State.buffer(s: State, mut d: Desk, bytes: u64, wanted: [u32], usage: u32) ->
     Held { state: 0, buffer, memory, mapped, address, size }
 }
 
-fn State.drop_buffer(s: State, h: Held) needs { Call } {
+fn State.drop_buffer(s: State, h: Held) needs { Sys, Call, std.Unsafe } {
+    if h.page != 0 && !s.life.last_slice(h) { return }
     let _ = Call.c3(s.calls.delete_buffer, s.device, h.buffer, 0)
     let _ = Call.c3(s.calls.free, s.device, h.memory, 0)
 }
