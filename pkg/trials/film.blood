@@ -143,7 +143,7 @@ fn walk(dev: ichor.gpu.Device, g: Given) -> u8 needs { ichor.gpu.Gpu, std.sys.St
         for i in 0..r.cloth.sheets.len() {
             let now = r.points(i.to_u32())
             line.push(" | longest edge ${longest_edge(r.cloth.sheets[i], now)} away ${farthest_from(f.shots[k][0], now)}")
-            if g.num("cuts", 1.0) > 0.0 { line.push(" cuts ${cuts(now, sides[i], now, sides[i], true)} body ${cuts(now, sides[i], f.shots[k][0], body, false) + cuts(f.shots[k][0], body, now, sides[i], false)}") }
+            if g.num("cuts", 1.0) > 0.0 { line.push(" cuts ${ichor.cloth.cuts(now, sides[i], now, sides[i], true)} body ${ichor.cloth.cuts(now, sides[i], f.shots[k][0], body, false) + ichor.cloth.cuts(f.shots[k][0], body, now, sides[i], false)}") }
         }
         std.sys.Stdio.write_out("$line\n")?
         for p in f.shots[k][0] { for v in [p.x, p.y, p.z] { out.push(v.to_bits()) } }
