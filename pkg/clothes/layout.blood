@@ -287,7 +287,21 @@ priv fn ring_at(of: [Ring], high: f32, reach: f32) -> Option<Ring> {
     best
 }
 
-/// How far around the garment is at a height of a piece, in the turns of `Layout.turn`.
+/// Whether anything is known of how far around the garment is there.
+priv fn Rings.go_around(r: Rings, limb: Limb) -> bool {
+    match limb {
+        .LeftArm => r.arms[0].len() > 0
+        .RightArm => r.arms[1].len() > 0
+        .LeftLeg => r.legs[0].len() + r.trunk.len() > 0
+        .RightLeg => r.legs[1].len() + r.trunk.len() > 0
+        .Head => r.neck.len() + r.trunk.len() > 0
+        .Trunk => r.trunk.len() > 0
+    }
+}
+
+priv fn Limb.word(l: Limb) -> str { match l { .Trunk => "trunk", .Head => "neck", .LeftArm => "left arm", .RightArm => "right arm", .LeftLeg => "left leg", .RightLeg => "right leg" } }
+
+/// How far around the garment is at a height of a piece, in the turns of `Layout.turn`. `Garment.layout` refuses pieces for which that is not known.
 fn Rings.whole(r: Rings, limb: Limb, high: f32) -> f32 {
     let far = std.f32.MAX
     match limb {
@@ -512,6 +526,16 @@ pub fn Garment.layout(g: Garment, m: Measures, whose: str, mut faults: Vec<Fault
     }
 
     let rings = g.rings(high)
+    // A hole in a seam is told as one, and not as a way around that it interrupts.
+    if !faults.any(|f| f.at.contains(".edges[")) {
+        let told: Vec<Limb> = []
+        for i in 0..count {
+            let limb = g.panels[i].limb()
+            if rings.go_around(limb) || told.any(|t| t == limb) { continue }
+            told.push(limb)
+            faults.push(Fault { at: "pattern.panels.${g.panels[i].name}.around", why: "nothing of the garment goes all the way around the ${limb.word()}, so nobody can tell how far around it is there", right: "seams from piece to piece around the ${limb.word()}, or a button, a hook or a zip where it opens, with \"closed\": false when it hangs open" })
+        }
+    }
     rings.under_arms = m.get("underarm_height") ?? std.f32.MAX
     let sides = [p.side_turn() for p in g.panels]
     // How many turns the first piece of a tie is beyond the second one, and for one that is between the legs perhaps half a turn more, since the

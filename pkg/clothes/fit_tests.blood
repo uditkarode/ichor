@@ -26,6 +26,31 @@ test "the example garments have no faults, and their pieces lie where they say" 
     }
 }
 
+test "a garment that nothing closes around the body is refused, and one that opens there is not" {
+    provide { std.sys.Host } {
+        let whole = std.sys.Fs.read_text("assets/clothes/tube_skirt/tube_skirt.garment.json")?
+        let seams = "{\"panel\": \"front\", \"edge\": 1}"
+        assert whole.contains(seams)
+        let g = read_garment(whole).garment
+        // An apron: the skirt without its back.
+        let apron = g.clone()
+        apron.panels = [g.panels[0].clone()]
+        apron.panels[0].open = [1, 2, 4, 5]
+        apron.seams = []
+        apron.sits = [s for s in g.sits if s.edge.piece == 0]
+        apron.hems = []
+        let faults: Vec<Fault> = []
+        let _ = apron.layout(apron.made_for, "made_for", mut faults)
+        assert [f.at.clone() for f in faults] == ["pattern.panels.front.around"] && faults[0].why.contains("all the way around the trunk")
+        match try plain_body(1.72, 1.0).drape([(apron, false)], 0.024, .None) { .Ok(_) => std.test.fail_msg("an apron without a tie went on"), .Err(f) => { assert f.why.contains("all the way around the trunk") } }
+        let open = zipped_skirt(false)?
+        open.fastenings[0].closed = 0.0
+        faults = []
+        let _ = open.layout(open.made_for, "made_for", mut faults)
+        assert faults == []
+    }
+}
+
 test "a side that a file says wrongly is told, whichever piece it is" {
     provide { std.sys.Host } {
         for k in 0..2u64 {
