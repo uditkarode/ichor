@@ -197,7 +197,7 @@ float3 fine_slope(FRAME, uint instance, uint3 v, float2 bary, float3 e1, float3 
 #define DYE_UNEVEN float2(0.04f, 0.33f)
 // How many meters a pixel covers across the warp and along it when a third of the relief is left. Warps are narrow, and go over three threads at a time. The last one is for the
 // shorter of both: pictures are kept in halved sizes, and what is read between two of them is softer than the pixel.
-#define DYE_SEEN float3(0.00114f, 0.00207f, 0.0006f)
+#define DYE_SEEN float3(0.00111f, 0.00179f, 0.00054f)
 // What stands out has less dye and also gets more light. A pixel that evens out both would be too dark by so much of the relief.
 #define DYE_EVENED 0.4f
 // How uneven a few warps side by side are spun, as a share of their light.
