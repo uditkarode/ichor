@@ -276,7 +276,8 @@ fn Garment.layers_up(g: Garment, low: u32, high: u32) -> f32 {
 
 /// How any two pieces lie to each other where they overlap: at `a * g.pieces() + b` there is 1 where `b` lies over `a`, -1 where it lies beneath, and 0 where
 /// neither is said. What is `under` a piece, with the patches on it, is also under those that this one is sewn to side by side: a pocket that hangs
-/// behind the front of trousers and reaches beyond the side seam is behind their back there.
+/// behind the front of trousers and reaches beyond the side seam is behind their back there. And where a band is closed over itself, what is sewn to it at its
+/// upper end lies over what is sewn to it at the lower one, as beside the slit of a sleeve.
 fn Garment.over_under(g: Garment) -> Vec<i32> {
     let n = g.pieces()
     let pairs = g.order() ?? []
@@ -287,6 +288,17 @@ fn Garment.over_under(g: Garment) -> Vec<i32> {
         for s in g.seams { for (x, y) in [(s.a.piece, s.b.piece), (s.b.piece, s.a.piece)] {
             if x == high && y != low && !s.turned && !pairs.any(|p| p == (low, y) || p == (y, low)) { all.push((low, y)) }
         } }
+    }
+    for f in g.fastenings {
+        let .Spot { piece: low, at: button } = f.at else { continue }
+        let .Some(.Spot { piece: high, at: hole }) = f.to else { continue }
+        if low != high || low.to_u64() >= g.panels.len() { continue }
+        let .Some(b) = g.band(low.to_u64()) else { continue }
+        let last = b.edges.len() - 1
+        let (p, q) = (g.panels[low.to_u64()].along(b.edges[0], [0.0])[0], g.panels[low.to_u64()].along(b.edges[last], [1.0])[0])
+        let begins_low = p.distance(button) + q.distance(hole) < p.distance(hole) + q.distance(button)
+        let (x, y) = if begins_low { (b.to[0].piece, b.to[last].piece) } else { (b.to[last].piece, b.to[0].piece) }
+        if x != y && !all.any(|o| o == (x, y) || o == (y, x)) { all.push((x, y)) }
     }
     if in_order(n, all) is .None { all = pairs.clone() }
     let out: Vec<i32> = std.Vec.filled(n * n, 0)
