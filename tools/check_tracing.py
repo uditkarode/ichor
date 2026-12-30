@@ -90,6 +90,7 @@ def scene(folder, case):
         meshes.append(dict(primitives=[dict(attributes=attributes, indices=add(indices, "I", "SCALAR"),
                                             material=len(materials) - 1)]))
         nodes.append(dict(mesh=len(meshes) - 1, name=f"box{len(nodes)}"))
+        return vertices
 
     box((0, -.1, 0), (12, .2, 12), (.45, .44, .4))
     box((0, 2, -3), (12, 4, .2), (.55, .53, .45))
@@ -111,15 +112,23 @@ def scene(folder, case):
             ((.1, 2.06, .94), (2.4, .32, .02), "awning"),
             ((.68, .82, 1.15), (.45, 1.64, .42), "plain"),
         ]:
-            box(center, size, (.9, .9, .9))
+            corners = box(center, size, (.9, .9, .9))
+            top, foot = center[1] + size[1] / 2, center[1] - size[1] / 2
             attributes = meshes[-1]["primitives"][0]["attributes"]
             attributes["TEXCOORD_0"] = add([(0, 0), (1, 0), (1, 1), (0, 1)] * 6, "ff", "VEC2")
             materials[-1]["pbrMetallicRoughness"]["baseColorTexture"] = dict(index=0)
             materials[-1]["extras"] = {"is": matter}
             if matter == "leaves":
-                nodes.append(dict(mesh=len(meshes) - 1, name="copy", translation=[.45, -.1, .12]))
-            elif matter == "plain":
-                nodes[-1]["extras"] = dict(alive=1)
+                # One leaf, held at the middle of its lower edge.
+                attributes["_PIVOT"] = add([(center[0], foot, center[2])] * len(corners), "fff", "VEC3")
+                nodes[-1]["extras"] = dict(wind=dict(moves="leans", root=[center[0], foot, center[2]], reach=size[1]))
+                nodes.append(dict(mesh=len(meshes) - 1, name="copy", translation=[.45, -.1, .12], extras=nodes[-1]["extras"]))
+            elif matter == "awning":
+                # A hem that its upper edge holds, with the free side to the front.
+                attributes["_PIVOT"] = add([(x, top, z) for x, _, z in corners], "fff", "VEC3")
+                attributes["_ALONG"] = add([(-1, 0, 0) if y < center[1] else (0, 0, 0) for _, y, _ in corners], "fff", "VEC3")
+            else:
+                nodes[-1]["extras"] = dict(alive=dict(hips=[center[0], .87, center[2]], neck=[center[0], 1.4, center[2]]))
     if case == "textures":
         from PIL import Image
 
