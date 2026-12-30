@@ -146,6 +146,8 @@ pub struct Stage {
     /// The cloth of the place, by the numbers of its sheets in the scene, and all that holds some of it.
     pub cloths: Vec<Cloth> = []
     pub cloth_grips: Vec<ClothGrip> = []
+    /// The grips that something pulled the cloth out of, until the scripts hear of them.
+    pub cloth_slips: Vec<u64> = []
     /// The parts of the scene that each lamp of an effect is made of, with their places in it.
     pub glows: Vec<Vec<(u64, math.Transform)>> = []
     /// The seconds that the clips of each thing's model played, and the parts of the scene that move in one.
@@ -643,7 +645,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             if n[0].to_f32() > before { st.news.shake = .Some((n[0].to_f32(), n[1].to_f32())) }
             mark([])
         }
-        "dress" | "grips" | "cloths" | "cloth_ray" => mark(st.answer_cloth(m, what, text, n) ?? [])
+        "dress" | "grips" | "slips" | "cloths" | "cloth_ray" => mark(st.answer_cloth(m, what, text, n) ?? [])
         "effects" => {
             st.tell_effects(text)
             mark([])

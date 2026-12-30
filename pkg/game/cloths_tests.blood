@@ -88,6 +88,11 @@ test "the engine hears of the fabric, the zip, who holds a cloth and where it wa
         let laid = l.set.stage.cloths[0].laid
         let _ = l.ask("engine_begin", "{\"seed\":1}")?
         assert l.set.stage.cloths[0].laid > laid && l.set.stage.cloth_grips.len() == 3
+        // What the cloth slipped out of holds it no more.
+        let first = l.set.stage.cloth_grips[0].id
+        l.set.stage.cloth_slips.push(first)
+        l.ticks(2)?
+        assert l.set.stage.cloth_slips.len() == 0 && l.set.stage.cloth_grips.len() == 2 && l.set.stage.cloth_grips.all({ g => g.id != first })
         l.game.close()
         std.sys.Fs.remove_tree(folders.game)?
     }

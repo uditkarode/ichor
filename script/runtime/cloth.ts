@@ -224,9 +224,15 @@ export function wheel(w: World, turned_by: number): boolean {
 
 // --- Where it is
 
-/** Takes over where each cloth is now, and whether it lies still. */
+/** Takes over where each cloth is now, whether it lies still, and what slipped out of a grip. */
 export function seeCloths(w: World): void {
   if (!w.s.things.some(t => t.cloth)) return
+  for (const id of host.slips()) {
+    const g = w.s.grips.find(g => g.id === id)
+    if (!g) continue
+    w.s.grips = w.s.grips.filter(x => x !== g)
+    w.tale(`${g.of ?? "world"}.${g.name}`, `${g.cloth} slips out of ${g.name}`)
+  }
   for (const c of host.cloths()) {
     const t = w.slots[c.thing]
     if (!t?.cloth || t.gone) continue

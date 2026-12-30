@@ -195,6 +195,8 @@ export const host = {
   dress(thing: number, fabric: string, color: string, closed: readonly number[]): boolean { return numbers("dress", `${fabric} ${color}`, [thing, ...closed]).length > 0 },
   /** All that holds cloth, as JSON: see `Held` in pkg/game/cloths.blood. */
   grips(all: string): void { ask("grips", all) },
+  /** The numbers of those that something pulled the cloth out of since the last time. */
+  slips(): number[] { return numbers("slips") },
   /** The middle of each cloth as it is now, and whether it lies still. */
   cloths(): { thing: number; at: V3; rests: boolean }[] {
     const n = numbers("cloths"), out = []

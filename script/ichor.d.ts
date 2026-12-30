@@ -539,7 +539,7 @@ declare module "ichor" {
     grip(name: string, how: Grip): void
     /** For a cloth: lets a grip go, or all of them. */
     release(name?: string): void
-    /** For a cloth: the names of its grips. */
+    /** For a cloth: the names of its grips. One that the cloth was pulled out of is gone from them. */
     readonly grips: readonly string[]
     /** Whether it lies still, for a cloth and for loose things. Where a cloth is, `at` tells: its middle as it lies now. */
     readonly rests: boolean

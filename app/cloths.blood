@@ -64,8 +64,11 @@ priv fn Session.dress_cloth(mut s: Session, i: u64) needs { ichor.gpu.Gpu } fail
     }
 }
 
-/// Begins the grips that are new, moves the others with what holds them, and ends those that let go.
+/// Begins the grips that are new, moves the others with what holds them, and ends those that let go or that the cloth was pulled out of.
 priv fn Session.clasp(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fails { ichor.motion.MotionError } {
+    for x in s.plays[0].clasped { if !s.r.world.sheets[0].holds(x.grip) { s.plays[0].stage.cloth_slips.push(x.id) } }
+    let slipped = s.plays[0].stage.cloth_slips.clone()
+    s.plays[0].stage.cloth_grips.retain({ g => !slipped.contains(g.id) })
     let grips = s.plays[0].stage.cloth_grips.clone()
     let before = std.mem.replace(mut s.plays[0].clasped, [])
     for x in before { if grips.any(|g| g.id == x.id) { s.plays[0].clasped.push(x) } else { s.r.world.sheets[0].let_go(x.grip) } }
