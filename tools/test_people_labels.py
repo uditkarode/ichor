@@ -300,6 +300,16 @@ class Finished(unittest.TestCase):
             people_labels.finished(g, "Someone")
 
 
+class Fabrics(Case):
+    def test_there_have_to_be_some(self):
+        self.assertIn("wool", people_labels.fabrics())
+        path = self.folder / "fabrics.blood"
+        for text in ('pub const OTHERS: [str; 1] = ["wool"]', "FABRICS: [str; 0] = []"):
+            path.write_text(text)
+            with self.refused("fabrics.blood has no names of fabrics"):
+                people_labels.fabrics(path)
+
+
 class Clips(Case):
     def test_reads(self):
         self.assertEqual(self.clips(**{"from": 0.5, "to": 2, "holds": "cup"})["f_act_wave"]["does"], "waves")

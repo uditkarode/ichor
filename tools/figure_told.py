@@ -16,8 +16,19 @@ from figure_fit import MADE_HIGHER, MADE_SHOULDER
 from figure_read import Refused, inside, opened
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-# The fabrics in the order of their numbers from 1 on, and "none" for cloth without threads of its own.
-FABRICS = [*(f for f in json.loads(re.search(r"FABRICS: \[str; \d+\] = (\[.*?\])", (ROOT / "pkg/scene/fabrics.blood").read_text())[1]) if f), "none"]
+
+
+def fabrics(path=ROOT / "pkg/scene/fabrics.blood"):
+    """The names of the fabrics that the engine has, in the order of their numbers from 1 on."""
+    found = re.search(r"FABRICS: \[str; \d+\] = (\[.*?\])", path.read_text())
+    names = [f for f in json.loads(found[1]) if f] if found else []
+    if not names:
+        raise Refused(f"{path} has no names of fabrics. They are read from its line FABRICS: [str; COUNT] = [NAMES]")
+    return names
+
+
+# With "none" for cloth without threads of its own.
+FABRICS = [*fabrics(), "none"]
 FIELDS = ("bones", "follows", "person", "materials", "face", "about", "source", "license")
 PEOPLE = ("woman", "man", "child")
 WORDS = {

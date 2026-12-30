@@ -33,8 +33,23 @@ import licenses
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FOLDER = ROOT / "tools/labels/people"
+
+
+class Refused(Exception):
+    """Something is not said, or is said wrongly. The message says what to change."""
+
+
+def fabrics(path=ROOT / "pkg/scene/fabrics.blood"):
+    """The names of the fabrics that the engine has."""
+    found = re.search(r"FABRICS: \[str; \d+\] = \[(.*?)\]", path.read_text())
+    names = tuple(re.findall(r'"(\w+)"', found[1])) if found else ()
+    if not names:
+        raise Refused(f"{path} has no names of fabrics. They are read from its line FABRICS: [str; COUNT] = [NAMES]")
+    return names
+
+
 # The fabrics of the engine. A picture for it has their numbers, which begin at 1.
-FABRICS = tuple(re.findall(r'"(\w+)"', re.search(r"FABRICS: \[str; \d+\] = \[(.*?)\]", (ROOT / "pkg/scene/fabrics.blood").read_text())[1]))
+FABRICS = fabrics()
 # What a picture of a person shows of the body itself, without hair.
 BARE = ("skin", "eyes", "mouth", "nails")
 # How glossy leather is at least. The engine draws clothes with a roughness of 0.95 - 2 * gloss, so this is 0.45.
@@ -70,10 +85,6 @@ PLACED = {
 }
 # Those that the surface of a scan moves with. The others only have a place.
 MOVING = [b for b in PLACED if not b.endswith(("Eye", "Toes"))]
-
-
-class Refused(Exception):
-    """Something is not said, or is said wrongly. The message says what to change."""
 
 
 def listed(words):

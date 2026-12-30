@@ -32,6 +32,7 @@ import bvh
 import check_body
 import figure_motion as motion
 import figure_read
+import figure_told
 import clip_says
 import licenses
 import moves
@@ -407,6 +408,13 @@ class Bodies(Case):
         np.testing.assert_allclose(at["L Clavicle"], [0.35 * 0.17, 1.4 + 0.01 * high, -0.02], atol=2e-3)
         lacks = self.check(said=SAID | {"bones": SAID["bones"] | {"rightToes": None}})["lacks"]
         self.assertIn("rightToes, so its feet bend where those of most people do", lacks)
+
+    def test_the_fabrics_have_to_be_there(self):
+        self.assertIn("denim", figure_told.fabrics())
+        path = self.folder / "fabrics.blood"
+        for text in ("pub const OTHERS: [str; 1] = [\"wool\"]", "FABRICS: [str; 1] = [\"\"]"):
+            path.write_text(text)
+            self.refused(lambda: figure_told.fabrics(path), "fabrics.blood has no names of fabrics")
 
     def test_a_hand_with_few_knuckles_says_where_it_points(self):
         for bones, points in (([], "the farthest of what moves with it"), (["leftIndexProximal"], "leftIndexProximal")):
