@@ -6,7 +6,7 @@ export default test({
     const { turn, down } = world.camera
     bot.clickOn("lamp")
     bot.hold("right_click")
-    bot.clickOn("hooks")
+    bot.clickOn([0.5, 1.1, -1.5])
     bot.hold("right_click", false)
     expect(Math.abs(world.camera.turn - turn) > 2 || Math.abs(world.camera.down - down) > 2, "the view turns around the lamp with the mouse")
     expect(world.camera.down >= 2 && world.camera.down <= 62, "and stays above the floor")
