@@ -1,0 +1,33 @@
+{
+  "person": "man",
+  "bones": {
+    "hips": {"at": [0.0165, 0.9253, 0.0449], "up": [0.0106, 0.9982, 0.0582], "front": [0.1461, 0.056, -0.9877]},
+    "spine": {"at": [0.0178, 1.0437, 0.0517], "up": [0.0106, 0.9982, 0.0582], "front": [0.1409, 0.0561, -0.9884]},
+    "chest": {"at": [0.0194, 1.1946, 0.0605], "up": [0.0106, 0.9982, 0.0582], "front": [0.1356, 0.0562, -0.9892]},
+    "upperChest": {"at": [0.021, 1.3455, 0.0693], "up": [0.0106, 0.9982, 0.0582], "front": [0.1311, 0.0563, -0.9898]},
+    "neck": {"at": [0.0245, 1.5178, 0.0666], "up": [0.0331, 0.9871, -0.1567], "front": [0.0931, -0.1592, -0.9828]},
+    "head": {"at": [0.0335, 1.5564, 0.0211], "up": [0.0486, 0.9111, -0.4093], "front": [0.0413, -0.4113, -0.9106]},
+    "leftUpperArm": {"at": [-0.1818, 1.4505, 0.0484]},
+    "leftLowerArm": {"at": [-0.2781, 1.1822, 0.0059]},
+    "leftHand": {"at": [-0.2345, 0.9261, -0.1094], "fingers": [0.0994, -0.8082, -0.5804], "palm": [0.6488, -0.3897, 0.6536]},
+    "leftUpperLeg": {"at": [-0.0937, 0.9228, 0.0284]},
+    "leftLowerLeg": {"at": [-0.1051, 0.527, 0.0494]},
+    "leftFoot": {"at": [-0.1421, 0.1174, 0.0972], "sole": [0.0, -0.1173, 0.0001]},
+    "leftToes": {"at": [-0.1999, 0.0259, -0.1035]},
+    "rightUpperArm": {"at": [0.2261, 1.4514, 0.1025]},
+    "rightLowerArm": {"at": [0.388, 1.2709, -0.0424]},
+    "rightHand": {"at": [0.2347, 1.4766, -0.1276], "fingers": [-0.324, 0.9379, 0.1242], "palm": [-0.9291, -0.3402, 0.1449]},
+    "rightUpperLeg": {"at": [0.1268, 0.9279, 0.0613]},
+    "rightLowerLeg": {"at": [0.1475, 0.5327, 0.0593]},
+    "rightFoot": {"at": [0.1827, 0.1131, 0.0884], "sole": [0.0, -0.1129, 0.0003]},
+    "rightToes": {"at": [0.2255, 0.0331, -0.1151]},
+    "leftEye": {"at": [0.0106, 1.6353, -0.1035]},
+    "rightEye": {"at": [0.0781, 1.6362, -0.1045]}
+  },
+  "materials": {"scan": {"layer": "body", "labels": "HSR0042-Body-008.png", "bones": "HSR0042-Body-008_bones.png"}},
+  "figures": {
+    "Male_Scan_cap": {"about": "young man, black wool cap, black college jacket, dark blue trousers, black sneakers, on the phone"}
+  },
+  "source": "https://huggingface.co/datasets/digitalrealitylab/HSRD-100 HSR0042-Body-008, HSRD-100: 100 High-Quality 3D Human Scans Dataset, Digital Reality Lab, 2025",
+  "license": "CC BY 4.0"
+}

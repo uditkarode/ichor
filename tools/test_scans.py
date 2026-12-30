@@ -74,7 +74,7 @@ class Case(unittest.TestCase):
     def refused(self, *words):
         return self.assertRaisesRegex(Refused, "(?s)" + "".join(f"(?=.*{re.escape(w)})" for w in words))
 
-    def label(self, rows=ROWS, bones=BONES, high=64, hair=False):
+    def label(self, rows=ROWS, bones=BONES, high=64, hair=False, figure="Someone"):
         """Writes the labels of the sheet, in rows from its top on."""
         to = self.folder / "One"
         to.mkdir(exist_ok=True)
@@ -87,9 +87,9 @@ class Case(unittest.TestCase):
         picture("One", rows, COLORS, KINDS)
         picture("One_bones", bones, {b: (10 * i, 200, 255 - 10 * i) for i, b in enumerate(PLACED)}, {b: {"bone": b} for b in PLACED})
         Image.new("RGB", (64, high), (128, 0, 128)).save(to / "One_strands.png")
-        figure = {"about": "someone flat"} | ({"hair": {"style": "short"}} if hair else {})
+        said = {"about": "someone flat"} | ({"hair": {"style": "short"}} if hair else {})
         look = {"layer": "body", "labels": "One.png", "bones": "One_bones.png", "strands": "One_strands.png"}
-        (to / "One.body.json").write_text(json.dumps({"person": "man", "bones": places(), "materials": {"scan": look}, "figures": {"Someone": figure}, "source": "this test", "license": "CC0"}))
+        (to / "One.body.json").write_text(json.dumps({"person": "man", "bones": places(), "materials": {"scan": look}, "figures": {figure: said}, "source": "this test", "license": "CC0"}))
 
 
 class Prepared(Case):
@@ -115,6 +115,32 @@ class Prepared(Case):
         self.patch(scans, "MAPS", self.folder)
         with self.refused("One_shape.npy is missing", "uv run tools/scan_maps.py One"):
             scans.prepared("One")
+
+
+class Standing(Case):
+    """Someone who stays as they were scanned."""
+
+    def setUp(self):
+        super().setUp()
+        self.patch(scans, "MAPS", self.folder)
+        self.patch(scans, "OUT", self.folder)
+        np.save(self.folder / "One_shape.npy", sheet().pos)
+        for kind, mode, color in (("light", "RGB", (200, 200, 200)), ("gloss", "RGBA", (0, 128, 0, 255))):
+            Image.new(mode, (64, 64), color).save(self.folder / f"One_{kind}.png")
+
+    def test_file(self):
+        self.label(figure="One")
+        scans.make("One")
+        g = json.loads((self.folder / "One/One.gltf").read_text())
+        self.assertEqual(g["asset"]["extras"], {"about": "someone flat", "source": "this test", "license": "CC0"})
+        self.assertEqual(g["nodes"][0]["extras"], {"alive": {"hips": [0, 0.9, 0], "neck": [0, 1.45, 0]}})
+        said = g["materials"][0]["extras"]
+        self.assertEqual((said["layer"], said["threads"], said["fabrics"]), ("body", "flat", {"index": 2}))
+        self.assertEqual(people_labels.lacking(g), [])
+
+    def test_scans_that_are_only_bent(self):
+        with self.refused("One.body.json", "as it was scanned", "Someone"):
+            scans.make("One")
 
 
 class Laid(Case):

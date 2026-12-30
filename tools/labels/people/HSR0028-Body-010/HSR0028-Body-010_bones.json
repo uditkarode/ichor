@@ -1,0 +1,19 @@
+{
+  "#f28585": {"bone": "hips"},
+  "#305abf": {"bone": "spine"},
+  "#558c07": {"bone": "chest"},
+  "#f285e5": {"bone": "upperChest"},
+  "#30bfa7": {"bone": "neck"},
+  "#8c4f07": {"bone": "head"},
+  "#a085f2": {"bone": "leftUpperArm"},
+  "#36bf30": {"bone": "leftLowerArm"},
+  "#85c9f2": {"bone": "leftUpperLeg"},
+  "#b3bf30": {"bone": "leftLowerLeg"},
+  "#70078c": {"bone": "leftFoot"},
+  "#85f2bc": {"bone": "rightUpperArm"},
+  "#bf4d30": {"bone": "rightLowerArm"},
+  "#07128c": {"bone": "rightHand"},
+  "#aef285": {"bone": "rightUpperLeg"},
+  "#bf3090": {"bone": "rightLowerLeg"},
+  "#07878c": {"bone": "rightFoot"}
+}

@@ -255,6 +255,10 @@ class Scans(Case):
             people_labels.directions(path)
         Image.new("RGB", (4, 4), (255, 128, 128)).save(path)
         np.testing.assert_allclose(people_labels.directions(path)[1, 2], (1, 0, 0), atol=0.01)
+        few = Image.fromarray(np.array([[0, 1]], np.uint8)).convert("P")
+        few.putpalette([128, 0, 128, 128, 128, 255])
+        few.save(path)
+        np.testing.assert_allclose(people_labels.directions(path), [[(0, -1, 0), (0, 0, 1)]], atol=0.01)
         Image.new("L", (4, 4)).save(path)
         with self.refused("ways.png has to have red, green and blue", "is L"):
             people_labels.directions(path)
@@ -331,7 +335,9 @@ class Ours(unittest.TestCase):
                 who = Scanned(name)
                 look = who.material("scan")
                 labels, bones = who.labels(look["labels"]), who.labels(look["bones"], people_labels.check_bone)
-                self.assertLessEqual(set(people_labels.MOVING) - {x["bone"] for x in bones.kinds}, {"neck"})
+                # A high collar hides a neck, and a pocket a hand.
+                hidden = {"neck"} | ({"leftHand"} if name == "HSR0028-Body-010" else set())
+                self.assertLessEqual(set(people_labels.MOVING) - {x["bone"] for x in bones.kinds}, hidden)
                 self.assertEqual(any("hair" in x for x in who.said["figures"].values()), "strands" in look)
                 if "strands" in look:
                     self.assertEqual(people_labels.directions(who.folder / look["strands"]).shape[:2], bones.at.shape)
