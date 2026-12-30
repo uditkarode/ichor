@@ -243,6 +243,23 @@ test "a hem whose thread is shorter takes the cloth along it up, and only there"
     if other == 0 || (long - wanted).abs() > 0.0005 { std.test.fail_msg("the hem is $long m long and not $wanted") }
 }
 
+test "creases that cross each other are refused, and one that ends on another bends all along" {
+    let crease: fn(str, str) -> str = { a, b => "{\"panel\": \"front\", \"from\": $a, \"to\": $b, \"angle\": 40, \"toward\": \"outside\"}" }
+    let crossed = read_garment(tube(", \"creases\": [${crease("[20, 0]", "[20, 60]")}, ${crease("[10, 21.3]", "[30, 24.1]")}]"))
+    assert crossed.faults == []
+    match try make(crossed.garment, SIZE) {
+        .Ok(_) => std.test.fail_msg("two creases go across each other")
+        .Err(f) => if f.at != "creases[1]" || !f.why.contains("goes across a crease") { std.test.fail_msg("${f.at}: ${f.why}") }
+    }
+    let (_, m) = made_of(tube(", \"creases\": [${crease("[20, 0]", "[20, 60]")}, ${crease("[20, 30]", "[32, 30]")}]"))
+    let long: f32 = 0.0
+    for f in m.sheet.folds { if f.angle != 0.0 {
+        let (a, b) = (m.cuts[0].points.find_index(|p| p == f.a) ?? 0, m.cuts[0].points.find_index(|p| p == f.b) ?? 0)
+        long += m.cuts[0].flat[a].distance(m.cuts[0].flat[b])
+    } }
+    if (long - 0.72).abs() > 0.001 { std.test.fail_msg("the creases bend along $long m, and are 0.72 m long") }
+}
+
 test "creases bend, zips and buttons hold, and hems are thicker" {
     let more = ", \"creases\": [{\"panel\": \"front\", \"from\": [20, 0], \"to\": [20, 60], \"angle\": 40, \"toward\": \"outside\"}],
         \"hems\": [{\"panel\": \"front\", \"edge\": 0, \"fold\": 0.03, \"turns\": 2, \"rows\": 1, \"thread\": \"#ffffff\", \"from_edge\": 0.027, \"stitch\": 0.003}],

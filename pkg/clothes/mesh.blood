@@ -63,6 +63,8 @@ priv struct Line {
     /// The patch and the edge that are sewn to it.
     patch: Option<Side> = .None
     crease: Option<f32> = .None
+    /// Its place in the file.
+    of: str
 }
 
 /// What is this near to the outline of a piece, in meters, is on it.
@@ -215,13 +217,14 @@ pub fn make(g: Garment, size: f32) -> Made fails { Fault } {
             let long = std.f32.max(patch.length(s.edge), patch.length(s.edge) * s.a.distance(s.b) / std.f32.max(patch.along(s.edge, [0.0])[0].distance(patch.along(s.edge, [1.0])[0]), 1.0e-6))
             let e = d.first[number.to_u64()] + s.edge.to_u64()
             d.long[d.lists[e]] = long
-            lines.push(Line { on: s.on, points: [], patch: .Some(Side { piece: number, edge: s.edge }) })
+            lines.push(Line { on: s.on, points: [], patch: .Some(Side { piece: number, edge: s.edge }), of: place_of(g, number) })
         }
     }
-    for c in g.creases {
+    for i in 0..g.creases.len() {
+        let c = g.creases[i]
         for p in [c.a, c.b] { for e in 0..g.piece(c.piece).edges.len().to_u32() { let (share, far) = g.piece(c.piece).share_near(e, p); if far < SNAP { d.stop(Side { piece: c.piece, edge: e }, share) } } }
         let n = std.num.max(std.f32.round(c.a.distance(c.b) / sizes[c.piece.to_u64()]).to_u64(), 1)
-        lines.push(Line { on: c.piece, points: [c.a.lerp(c.b, t) for t in even_shares(n)], crease: .Some(if c.outward { -c.angle } else { c.angle }) })
+        lines.push(Line { on: c.piece, points: [c.a.lerp(c.b, t) for t in even_shares(n)], crease: .Some(if c.outward { -c.angle } else { c.angle }), of: "creases[$i]" })
     }
     // Where the outline has to have a point beside such a line, as at a corner, the line has one as well.
     for l in lines {
@@ -293,10 +296,19 @@ pub fn make(g: Garment, size: f32) -> Made fails { Fault } {
                     // Two points of a line stay two.
                     if k == 0 || net.points[lines[l].found[k - 1].to_u64()] != on { q = on }
                 }
-                let .Some(at) = net.insert(q, true, 0) else { fail Fault { at: if lines[l].patch is .Some(s) { place_of(g, s.piece) } else { "creases" }, why: "a line on ${p.name} goes beyond that piece, near [${points[k].x}, ${points[k].y}] m", right: "places inside of its outline" } }
+                let .Some(at) = net.insert(q, true, 0) else { fail Fault { at: lines[l].of.clone(), why: "a line on ${p.name} goes beyond that piece, near [${points[k].x}, ${points[k].y}] m", right: "places inside of its outline" } }
                 lines[l].found.push(at)
             }
-            for k in 0..points.len() - 1 { let _ = net.force(lines[l].found[k], lines[l].found[k + 1]) }
+            for k in 0..points.len() - 1 {
+                if net.lay(lines[l].found[k], lines[l].found[k + 1]) is .None { fail Fault { at: lines[l].of.clone(), why: "a line on ${p.name} goes across a crease or the edge of a patch, near [${points[k].x}, ${points[k].y}] m", right: "lines that meet others only at their ends" } }
+            }
+        }
+        // Lines that end on a crease gave it points of their own.
+        for l in mut lines {
+            if l.on != i || l.crease is .None { continue }
+            let whole: Vec<u32> = [l.found[0]]
+            for k in 0..l.found.len() - 1 { if net.lay(l.found[k], l.found[k + 1]) is .Some(way) { for x in way[1..] { whole.push(x) } } }
+            l.found = whole
         }
         net.fill(border, sizes[i.to_u64()])
         nets.push(net)
