@@ -133,14 +133,14 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 64] = [
+priv const KERNELS: [str; 65] = [
     "place_copies", "bend_figures", "bend_solids", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "watch_lamps", "build_facets", "clear_words",
     "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "cache_trace", "cache_resolve", "find_sun", "shade",
     "find_fog", "keep_fog", "sum_fog", "cover_fog", "light_plumes", "draw_plumes", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings", "clear_sparks", "draw_sparks",
-    "bloom_down", "bloom_up", "exposure_count", "exposure_resolve", "tonemap", "take_small", "lay_interface", "copy_picture", "seek",
+    "bloom_down", "bloom_up", "bloom_tail", "exposure_count", "exposure_resolve", "tonemap", "take_small", "lay_interface", "copy_picture", "seek",
 ]
 /// Steady light runs LAMPLIGHT in place of these.
 priv const PATH_KERNELS: [str; 11] = [
@@ -1094,6 +1094,38 @@ test "the two histories stay separate until the upscaler finishes with the previ
 /// The first level can occupy a corner of a larger picture.
 priv fn Settings.bloom_size(s: Settings, level: u32) -> (u32, u32) {
     (ichor.gpu.mip_size(s.width, level + 1), ichor.gpu.mip_size(s.height, level + 1))
+}
+
+/// The last bloom levels fit in one threadgroup. Keep levels 2 and 3
+/// separate for rain, exposure and tone mapping. As in passes/bloom.h.
+priv const BLOOM_TEXELS: u64 = 768
+
+priv fn Settings.bloom_tail(s: Settings) -> u32 {
+    let left = BLOOM_TEXELS
+    let first = BLOOM_LEVELS
+    while first > 4 {
+        let (w, h) = s.bloom_size(first - 1)
+        let count = w.to_u64() * h.to_u64()
+        if count > left { break }
+        left -= count
+        first -= 1
+    }
+    // A single level already takes one dispatch.
+    if first == BLOOM_LEVELS - 1 { BLOOM_LEVELS } else { first }
+}
+
+test "the bloom tail fits even when a side has reached one texel" {
+    for size in [(1u32, 1u32, 4u32), (1919, 1079, 5), (2560, 1440, 6), (3840, 2160, 6), (7680, 4320, 7), (16384, 1, 5), (1, 16384, 5), (16384, 16384, 9)] {
+        let s = Settings { width: size.0, height: size.1 }
+        let first = s.bloom_tail()
+        assert first == size.2
+        let used: u64 = 0
+        for i in first..BLOOM_LEVELS {
+            let (w, h) = s.bloom_size(i)
+            used += w.to_u64() * h.to_u64()
+        }
+        assert used <= BLOOM_TEXELS
+    }
 }
 
 priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32, height: u32) -> Store needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError } {
@@ -2176,12 +2208,16 @@ priv fn Renderer.finish_picture(mut r: Renderer, w: Work, glare: bool) needs { i
     }
     r.sparked = sparks > 0
     let groups: Vec<Vec<Task>> = []
-    for i in 0..BLOOM_LEVELS {
+    let tail = r.settings.bloom_tail()
+    for i in 0..tail {
         let (width, height) = r.settings.bloom_size(i)
-        groups.push([Task { name: "bloom_down", push: [i, if i == 0 && glare { 1 } else { 0 }, 0, 0], over: .Threads { width, height } }])
+        let probe = tail < BLOOM_LEVELS && i + 1 == tail
+        groups.push([Task { name: "bloom_down", push: [i, if i == 0 && glare { 1 } else { 0 }, if probe { 1 } else { 0 }, 0], over: .Threads { width, height } }])
     }
-    for k in 1..BLOOM_LEVELS {
-        let i = BLOOM_LEVELS - 1 - k
+    if tail < BLOOM_LEVELS { groups.push([task_with("bloom_tail", tail, 64, 1)]) }
+    let levels = std.num.min(tail, BLOOM_LEVELS - 1)
+    for k in 0..levels {
+        let i = levels - 1 - k
         let (width, height) = r.settings.bloom_size(i)
         groups.push([task_with("bloom_up", i, width, height)])
     }
@@ -2198,7 +2234,8 @@ priv fn Renderer.finish_picture(mut r: Renderer, w: Work, glare: bool) needs { i
         groups[3].push(task("draw_rings", r.input_width, r.input_height))
     }
     groups[1].push(task("exposure_count", r.settings.width / 4, r.settings.height / 4))
-    groups[BLOOM_LEVELS.to_u64()].push(task("exposure_resolve", 64, 1))
+    // Level 2 still holds the downsample here and the rain has read it.
+    groups[tail.to_u64()].push(task("exposure_resolve", 64, 1))
     groups.push([task("tonemap", r.settings.width, r.settings.height)])
     r.run(w, "picture", groups)
 }
