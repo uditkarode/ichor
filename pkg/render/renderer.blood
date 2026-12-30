@@ -1585,7 +1585,7 @@ pub fn Renderer.wait_turn(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor
 
 priv fn cloud_noise(dev: ichor.gpu.Device, side: u32) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     // Depth 2 keeps even the empty binding a volume.
-    ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: side, height: side, depth: std.num.max(2, side), format: .R8, storage: true })?
+    ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: side, height: side, depth: std.num.max(2, side), format: .R8, storage: true, scratch: side > 1 })?
 }
 
 priv fn grow_noise(dev: ichor.gpu.Device, mut t: ichor.gpu.Texture, side: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
@@ -1628,10 +1628,11 @@ priv fn Store.need_lit_motion(mut s: Store, dev: ichor.gpu.Device) needs { ichor
 }
 
 /// Makes the pictures of clouds, fog, rain, sparks and lens blur before their first use.
-/// The sums of exact images are needed when `sums`.
-priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    let clouds = r.look.clouds > 0.0 && r.store.weather.width == 1
-    let shape = r.store.cloud_shape.width == 1 && (clouds || r.world.plume_count() > 0)
+/// Only a frame that prepares the sky makes the full-size maps.
+/// Developing an existing picture can keep the cleared placeholders.
+priv fn Renderer.make_due(mut r: Renderer, sums: bool, sky: bool) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let clouds = sky && r.look.clouds > 0.0 && r.store.weather.width == 1
+    let shape = sky && r.store.cloud_shape.width == 1 && (clouds || r.world.plume_count() > 0)
     let bytes = r.settings.width.to_u64() * r.settings.height.to_u64() * 4
     let fog = r.look.fog != 0.0 && r.store.fog_sums.size <= 4
     let overlay = (r.look.fog != 0.0 || r.world.plume_count() > 0) && (r.store.overlay.width != r.store.depth.width || r.store.overlay.height != r.store.depth.height)
@@ -1649,10 +1650,11 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } f
     if clouds {
         // Grow weather last so a failed allocation can be retried.
         grow_noise(r.dev, mut r.store.cloud_detail, 64)?
-        // A reference photo only ever draws the first map.
-        if r.store.clouds[0].width == 1 { r.store.clouds[0] = again(r.dev, r.store.clouds[0], CLOUD_MAP_SIDE, CLOUD_MAP_SIDE)? }
-        if r.store.cloud_shadow.width == 1 { r.store.cloud_shadow = again(r.dev, r.store.cloud_shadow, CLOUD_SHADOW_SIDE, CLOUD_SHADOW_SIDE)? }
-        r.store.weather = again(r.dev, r.store.weather, 512, 512)?
+        // Invalidate the sky below so the first frame writes every
+        // texel of the weather, shadow and cloud maps before sampling.
+        if r.store.clouds[0].width == 1 { r.store.clouds[0] = retarget(r.dev, r.store.clouds[0], CLOUD_MAP_SIDE, CLOUD_MAP_SIDE)? }
+        if r.store.cloud_shadow.width == 1 { r.store.cloud_shadow = retarget(r.dev, r.store.cloud_shadow, CLOUD_SHADOW_SIDE, CLOUD_SHADOW_SIDE)? }
+        r.store.weather = retarget(r.dev, r.store.weather, 512, 512)?
         r.sky_of = .None
     }
     if overlay { r.store.overlay = retarget(r.dev, r.store.overlay, r.store.depth.width, r.store.depth.height)? }
@@ -1875,6 +1877,8 @@ test "a photo needs one cloud map and a fade adds the third on its first draw" {
         let r = Renderer.new(dev, move world, view_, Settings { width: 160, height: 96, own_denoiser: true }, "shaders")?
         r.look.clouds = 0.4
         r.look.wind = 5.0
+        r.make_due(true, false)?
+        assert r.store.clouds[0].width == 1 && r.store.weather.width == 1
         let _ = r.reference_frame()?
         let _ = r.reference_frame()?
         assert r.store.clouds[0].width == CLOUD_MAP_SIDE
@@ -2337,7 +2341,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.stirred = if bending.lights_move { STIRRED_FOR } else if r.stirred > 0 { r.stirred - 1 } else { 0 }
     if r.stirred > 0 { r.store.need_lit_motion(r.dev)? }
     if r.averaging { r.need_kernels(["add_input"])? }
-    r.make_due(r.averaging)?
+    r.make_due(r.averaging, true)?
     let fresh = r.clouds_are_old()
     // Every other map is first read after all its parts have been
     // drawn. The third is needed only during a fade between two maps.
@@ -2847,8 +2851,8 @@ pub fn Renderer.reference_frame(mut r: Renderer) -> f64 needs { ichor.gpu.Gpu } 
         let pipeline = ichor.gpu.Gpu.new_ray_pipelines(r.dev, r.kernels.library, ["reference"], HOLE_TESTS, r.blocks, BLOCK_BYTES)?[0]
         r.kernels.made.insert("reference", pipeline)
     }
-    r.make_due(true)?
-    let fresh = r.samples == 0 || r.sky_is_old()
+    r.make_due(true, true)?
+    let fresh = r.samples == 0 || r.sky_is_old() || (!r.shape_baked && r.world.plume_count() > 0)
     if fresh { r.aim_clouds(0.0, true) }
     let w = r.start(0.0, false)?
     if fresh { r.steps_sky(w, true) } else { r.prepare_sample(w) }
@@ -2967,7 +2971,7 @@ pub fn Renderer.end_photo(mut r: Renderer) needs { ichor.gpu.Gpu } {
 pub fn Renderer.develop(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     if r.photo_cleaner.raw != 0 { r.need_kernels(["give_photo", "take_photo"])? }
     else { r.need_kernels(["reference_resolve"])? }
-    r.make_due(true)?
+    r.make_due(true, false)?
     let reset = r.reset
     r.reset = true
     if r.paint > 0.0 { let _ = r.prepare_paint() }
@@ -3380,7 +3384,7 @@ test "the lens rounds up when an odd side does not fit in the first bloom level"
             let set = Settings { width: size.0, height: size.1, own_denoiser: true }
             let r = Renderer.new(dev, move world, view_, set, "shaders")?
             r.look.aperture = 4.0
-            r.make_due(false)?
+            r.make_due(false, true)?
             assert r.store.bloom[0].width == 80 && r.store.bloom[0].height == 48
             assert r.store.shrunk.width == (size.0 + 1) / 2 && r.store.shrunk.height == (size.1 + 1) / 2
             for t in r.store.radii { assert t.width == r.store.shrunk.width && t.height == r.store.shrunk.height }
