@@ -206,7 +206,7 @@ Brdf make_brdf(float3 n, float3 nd, float3 v, float3 diffuse, float3 f0, float3 
     m.matte_more = matte_inside(m.matte, diffuse, m.nov);
     return m;
 }
-// `color` is what the cloth gives back of light from all sides, `mirrors` is as in `Cloth`, and `thin` as above.
+// `color` and `mirrors` are as in `make_cloth`, and `thin` as above.
 Brdf cloth_brdf(float3 n, float3 v, float3 color, uint fabric, float3 warp, float warp_share, float mirrors, float3 thin) {
     Brdf m;
     m.n = m.nd = n;
