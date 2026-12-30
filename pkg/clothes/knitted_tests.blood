@@ -352,3 +352,27 @@ test "clothes that were put on in large triangles lie the same in small ones" {
         assert f.garments.len() == 1 && f.cuts[0].len() == d.cuts[0].len()
     }
 }
+
+test "what a seam leaves over lies on the piece that it is turned to, up to where the seam meets the next one" {
+    provide { std.sys.Host } {
+        let g = load_garment(TEE)?
+        let m = maker(g, laid_out(g, 0.016), DISTANCES[0])
+        let seen: u64 = 0
+        for i in 0..g.panels.len() {
+            let shape = m.relief.shapes[i]
+            for x in m.strips(i.to_u32()) { for k in [0.0f32, 0.5, 1.0] {
+                let line = shape.edges[x.on.edge.to_u64()]
+                let s = std.num.clamp(k * line.long(), 0.0004, line.long() - 0.0004)
+                let (q, out) = m.leaves(x, k)
+                for d in [0.0001f32, x.wide * 0.55, x.wide] {
+                    // Where the piece is narrower than that, it goes on over the next seam.
+                    if !is_inside(shape.border, line.at(s).0.add(left_of(way_at(line, s)).scale(d))) { continue }
+                    let there = m.goes(x.from_.piece, q.add(out.scale(d))).0.piece
+                    if there != x.on.piece { std.test.fail_msg("what ${g.piece(x.from_.piece).name} leaves over on ${g.piece(x.on.piece).name} lies on ${g.piece(there).name} at $k, $d m from the seam") }
+                    seen += 1
+                }
+            } }
+        }
+        assert seen > 60
+    }
+}

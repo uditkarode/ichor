@@ -235,10 +235,13 @@ fn Maker.drawn_of(m: Maker, x: Strip) -> Vec<(f32, f32)> {
     out
 }
 
+/// How far before the end of its seam a strip ends. Straight out from the corner itself, the edge of the next seam would be as near as its own.
+priv const SHORT_OF: f32 = 0.0004
+
 /// Where a strip leaves its own piece, at a share of the way along the seam, and the way that it goes on: out of that piece and over the seam.
 fn Maker.leaves(m: Maker, x: Strip, share: f32) -> (math.Vec2, math.Vec2) {
     let line = m.relief.shapes[x.from_.piece.to_u64()].edges[x.from_.edge.to_u64()]
-    let s = (if x.turned { share } else { 1.0 - share }) * line.long()
+    let s = std.num.clamp((if x.turned { share } else { 1.0 - share }) * line.long(), SHORT_OF, line.long() - SHORT_OF)
     (line.at(s).0, left_of(way_at(line, s)).neg())
 }
 
