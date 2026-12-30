@@ -78,6 +78,6 @@ test "people swim, dive and get out of a lake and a pool, and what is light floa
                 } })
                 """)
         ])?
-        assert answer.contains("\"ok\":true,\"passed\":2")
+        if !answer.contains("\"ok\":true,\"passed\":2") { std.test.fail_msg(answer) }
     }
 }

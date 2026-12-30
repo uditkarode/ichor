@@ -24,7 +24,7 @@ export const bistro = {
       walls: { north: { thick: 0.9, gap: 0.05 } },
       spots: { middle: [-0.95, 10.65], north: [-0.95, 8.6], east: [0.45, 11.1], south: [-0.6, 11.1], west: [-1.15, 9] },
     },
-    behind_bar: { frame: "bistro", from: [0.4, 8], to: [5.7, 9.6], floor: 0.518, height: 2.7, walls: { north: { thick: 0.9, gap: 0.05 } }, spots: { east: [5.2, 8.9], west: [0.8, 8.6] } },
+    behind_bar: { frame: "bistro", from: [0.4, 8], to: [5.7, 9.6], floor: 0.518, height: 2.7, part_of: "bar", walls: { north: { thick: 0.9, gap: 0.05 } }, spots: { east: [5.2, 8.9], west: [0.8, 8.6] } },
     // The way to the toilets, with a painted door on each side.
     back_hall: {
       frame: "bistro", from: [-3.7, 2.85], to: [-1.45, 7.3], floor: 0.396, height: 3.4,
@@ -65,4 +65,6 @@ export const bistro = {
     "the house above the archway": { frame: "terrace", from: [6.7, 4.2], to: [18, 30] },
     "the house north of the bistro": { frame: "north", from: [-6.3, -21.5], to: [-2.5, 6] },
   },
+  // Cypresses in pots, and a linden.
+  treeShape: { Italian_Cypress: { trunk: 0.07, crown: { from: 1, radius: 0.9 } }, Linden_Tree_Mesh: { trunk: 0.5, crown: { from: 2.1, radius: 6.7 } } },
 } as const satisfies Scene

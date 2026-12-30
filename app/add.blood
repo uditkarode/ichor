@@ -14,13 +14,14 @@ priv fn jobs() -> Vec<Job> {
         }
         Job {
             command: "add", what: "clip", tool: "tools/add_clip.py", example: "ichor add clip downloads/salute.glb game=games/heist name=salute does=\"salutes with the right hand\" speed=0 loops=no", needs: []
-            options: [("game", "--game"), ("name", "--name"), ("does", "--does"), ("speed", "--speed"), ("loops", "--loops"), ("way", "--way"), ("hangs", "--hangs"), ("clip", "--clip"), ("begin", "--begin"), ("end", "--end"), ("rest", "--rest")]
+            options: [("game", "--game"), ("name", "--name"), ("does", "--does"), ("speed", "--speed"), ("loops", "--loops"), ("way", "--way"), ("height", "--height"), ("stands", "--stands"), ("hangs", "--hangs"), ("clip", "--clip"), ("begin", "--begin"), ("end", "--end"), ("rest", "--rest")]
         }
         Job { command: "check", what: "body", tool: "tools/check_body.py", example: "ichor check body downloads/thief.glb", options: [("height", "--height")], needs: [] }
     ]
 }
-/// Options with a number.
+/// Options with a number. The height of a clip is a word.
 priv const WITH_A_NUMBER: [str; 5] = ["height", "speed", "begin", "end", "rest"]
+priv fn Job.takes_number(k: Job, option: str) -> bool { WITH_A_NUMBER.any(|n| n == option) && (k.what != "clip" || option != "height") }
 /// The first time, uv fetches what the tool needs.
 priv const LONGEST_ADD_NS: u64 = 1_200_000_000_000
 const GET_UV: str = "uv is missing, which runs the tool for this. On macOS and Linux get it with: curl -LsSf https://astral.sh/uv/install.sh | sh, or with: brew install uv. On Windows with: winget install astral-sh.uv. Then run this again"
@@ -73,7 +74,7 @@ priv fn arguments_of(command: str, args: [str]) -> Result<Vec<str>, str> {
         }
         let o = k.options[mine[0]]
         let value = a[o.0.len() + 1..].clone()
-        if WITH_A_NUMBER.any(|n| n == o.0) && (try std.num.parse_f64(value)).ok() is .None { return .Err { error: not_added("${o.0}= needs a number, and not \"$value\"", [], k.example) } }
+        if k.takes_number(o.0) && (try std.num.parse_f64(value)).ok() is .None { return .Err { error: not_added("${o.0}= needs a number, and not \"$value\"", [], k.example) } }
         if o.0 == "moves" && value != "animal" { return .Err { error: not_added("moves=$value is none that add character knows. Whose clips a person has is in the file beside the model, and moves=animal is for animals", ["animal"], k.example) } }
         // One argument each, so that a value that begins with a dash is still a value.
         out.push("${o.1}=$value")
@@ -124,7 +125,7 @@ test "add says what it takes" {
     assert why("add", ["character", "a.glb", "b.glb", "name=a"]).contains("\\\"b.glb\\\" is no option")
     assert why("add", ["character", "a.glb", "name=a"]) == ""
     assert why("add", ["game=g", "name=a", "character", "a.glb"]) == ""
-    assert why("add", ["clip", "a.glb", "height=2"]).contains("\\\"height=2\\\" is no option of add clip")
+    assert why("add", ["clip", "a.glb", "size=2"]).contains("\\\"size=2\\\" is no option of add clip")
     assert is_refusal(why("add", ["dog"]))
     assert why("check", []).contains("\"valid\":[\"body\"]")
     assert why("check", ["body", "a.glb", "game=g"]).contains("is no option of check body")
@@ -135,6 +136,8 @@ test "the tools get what is said, and the game that is meant" {
     assert value == ["tools/add_character.py", "--game=-g", "--name=a=b", "--from=in/a=b.glb"]
     let .Ok { value: clip } = arguments_of("add", ["clip", "a.glb", "clip=Armature|wave", "begin=0.5", "loops=yes", "does=waves = greets"]) else { std.test.fail_msg("refused"); return }
     assert clip == ["tools/add_clip.py", "--clip=Armature|wave", "--begin=0.5", "--loops=yes", "--does=waves = greets", "--game=.", "--from=a.glb"]
+    let .Ok { value: sits } = arguments_of("add", ["clip", "a.glb", "height=seat", "stands=1.2,2"]) else { std.test.fail_msg("refused"); return }
+    assert sits == ["tools/add_clip.py", "--height=seat", "--stands=1.2,2", "--game=.", "--from=a.glb"]
     let .Ok { value: body } = arguments_of("check", ["body", "a.vrm"]) else { std.test.fail_msg("refused"); return }
     assert body == ["tools/check_body.py", "--from=a.vrm"]
 }

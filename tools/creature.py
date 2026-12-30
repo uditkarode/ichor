@@ -12,8 +12,8 @@ import figure_read
 from creature_file import GAITS, GOING
 from figure_read import Refused
 
-# In these the feet are not on the ground all the time, so nothing tells how high it is.
-ALOFT = ("fly", "glide", "swim", "jump")
+# How far the hips may get in a clip that goes on and on before it has to say a speed, for shoulders one meter high.
+DRIFTS = 0.1
 # How far above the place where it stands a sole is when it comes down, and when it leaves it, for shoulders one meter high.
 DOWN, UP = 0.03, 0.05
 MOST_BONES = 250
@@ -220,15 +220,19 @@ class Creature:
         """Puts the clips on the bones of the creature."""
         nodes = self.tree.nodes
         off = np.linalg.inv(self.to @ self.ref[nodes]) @ self.rest
-        self.clips = []
+        self.clips, wrong = [], []
         for c in self.told.clips:
             at = rigid(np.einsum("ab,fnbc,ncd->fnad", self.to, c.clip.between(c.begin, c.end)[:, nodes], off))
             m = Movement(self, c.clip.name, c.does, c.label, c.end - c.begin, at, c.loops, c.speed)
-            m.settle()
+            gone = float(np.linalg.norm((at[-1, self.hips, :3, 3] - at[0, self.hips, :3, 3])[[0, 2]]))
+            m.settle(c.ground)
+            if m.speed is None and (m.does in GOING or m.loops and gone > DRIFTS * self.shoulder):
+                seen = f"In this clip that is about {m.ground_speed():.3g}" if m.does in GAITS else f"Its hips go {gone:.2f} m in this clip, which is {gone / m.seconds:.3g} meters a second. Say 0 if it stays where it is"
+                wrong.append(Refused(f"clips.{m.name}.speed is empty. It is {creature_file.CLIP['speed']}. {seen}"))
+            m.speed = m.speed or 0.0
             self.clips.append(m)
-        unsaid = [m for m in self.clips if m.speed is None]
-        if unsaid:
-            raise self.told.refused([Refused(f"clips.{m.name}.speed is empty. It is {creature_file.CLIP['speed']}. In this clip that is about {m.ground_speed():.3g}") for m in unsaid])
+        if wrong:
+            raise self.told.refused(wrong)
 
 
 class Movement:
@@ -238,14 +242,14 @@ class Movement:
     def __init__(self, own, name, does, label, seconds, at, loops, speed=0.0):
         self.own, self.name, self.does, self.label, self.seconds, self.at, self.loops, self.speed = own, name, does, label, seconds, at, loops, speed
 
-    def settle(self):
-        """Puts a clip on the spot and on the ground, and lets one that goes on end as it begins."""
+    def settle(self, ground):
+        """Puts a clip on the spot, and on the ground by its feet when that is what `ground` says, and lets one that goes on end as it begins."""
         own, at = self.own, self.at
         if self.loops or self.does in GOING:
             # The game moves it, so the clip stays where it is.
             hips = at[:, own.hips, :3, 3]
             at[:, :, :3, 3] -= np.linspace(0, 1, len(at))[:, None, None] * ((hips[-1] - hips[0]) * [1, 0, 1])
-        if own.legs and self.does not in ALOFT:
+        if ground == "feet":
             at[:, :, 1, 3] -= np.percentile(self.soles()[:, :, 1].min(1), 20)
         if self.loops:
             middle = at[:, own.hips, :3, 3].mean(0) - own.rest[own.hips, :3, 3]

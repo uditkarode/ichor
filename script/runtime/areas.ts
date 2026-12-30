@@ -103,10 +103,11 @@ export interface Scene {
   readonly things?: readonly SceneThing[]
   /**
    * The trunk and the crown of its trees, for what is worked out around them: `trunk` is half of how wide it is, and `crown` begins at a
-   * height above the ground and goes as far around the trunk as `radius`.
+   * height above the ground and goes as far around the trunk as `radius`. Where they differ, each has its own by the name of its object.
    */
-  readonly treeShape?: { readonly trunk: number; readonly crown: { readonly from: number; readonly radius: number } }
+  readonly treeShape?: TreeShape | Readonly<Record<string, TreeShape>>
 }
+export interface TreeShape { readonly trunk: number; readonly crown: { readonly from: number; readonly radius: number } }
 /** A rectangle between two corners, x to the east and z to the south. */
 export interface SceneBlock { readonly frame?: string; readonly from: readonly [x: number, z: number]; readonly to: readonly [x: number, z: number] }
 export interface SceneArea extends SceneBlock {
@@ -118,6 +119,8 @@ export interface SceneArea extends SceneBlock {
   readonly spots?: Readonly<Record<string, readonly [x: number, z: number]>>
   /** Areas that lie in the same rectangle and don't belong to it. */
   readonly without?: readonly string[]
+  /** The area that it is a part of, as the place behind a counter is of a bar. What stands in it has the name of that one: "bar.stools". */
+  readonly part_of?: string
   /** An empty floor that new rooms can stand on. */
   readonly empty?: boolean
   /** For a part of a land, whose ground goes up and down. */
@@ -692,7 +695,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   // Doorways. A hole is what they take out of the walls of rooms.
   const holes: { area: string; side: Side; at: number; half: number; low: number; high: number }[] = []
   const boxes: Base["boxes"] = [], cuts: Block[] = []
-  const box = (a: Axes, r: Rect, y0: number, y1: number, material: string, how: { thin?: true; floor?: true; along_z?: boolean } = {}): void => { if (r.u1 - r.u0 > 0.001 && r.v1 - r.v0 > 0.001 && y1 - y0 > 0.001) boxes.push({ block: block(a, r, y0, y1), material, ...how }) }
+  const box = (a: Axes, r: Rect, y0: number, y1: number, material: string, how: { thin?: true; floor?: true; along_z?: boolean; pane?: true } = {}): void => { if (r.u1 - r.u0 > 0.001 && r.v1 - r.v0 > 0.001 && y1 - y0 > 0.001) boxes.push({ block: block(a, r, y0, y1), material, ...how }) }
   for (const [name, z] of zones) {
     const a = areas[name]
     if (!a || !z.water) continue
@@ -826,8 +829,8 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
     for (const side of SIDES) {
       const along = isAlong(side), sign = side === "south" || side === "east" ? 1 : -1, half = along ? r.hu + WALL : r.hv, face = along ? r.hv : r.hu
       const [n0, n1] = sign > 0 ? [face, face + WALL] : [-face - WALL, -face]
-      const part = (a0: number, a1: number, y0: number, y1: number, material = walls, thin = 0): void =>
-        box(r.axes, along ? { u0: a0, u1: a1, v0: n0 + thin, v1: n1 - thin } : { u0: n0 + thin, u1: n1 - thin, v0: a0, v1: a1 }, f + y0, f + y1, material, { along_z: !along })
+      const part = (a0: number, a1: number, y0: number, y1: number, material = walls, thin = 0, how: { pane?: true } = {}): void =>
+        box(r.axes, along ? { u0: a0, u1: a1, v0: n0 + thin, v1: n1 - thin } : { u0: n0 + thin, u1: n1 - thin, v0: a0, v1: a1 }, f + y0, f + y1, material, { along_z: !along, ...how })
       /** Something on the inner side of the wall, that sticks out by `out`. */
       const inside = (a0: number, a1: number, y0: number, y1: number, out: number, material: string): void => {
         const [i0, i1] = sign > 0 ? [face - out, face] : [-face, -face + out]
@@ -866,7 +869,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
           const q0 = bars[i]![1], q1 = bars[i + 1]![0]
           part(h.at + q0, h.at + q1, h.low, h.low + b, frames, 0.03)
           part(h.at + q0, h.at + q1, h.high - b, h.high, frames, 0.03)
-          part(h.at + q0, h.at + q1, h.low + b, h.high - b, "glass", WALL / 2 - 0.004)
+          part(h.at + q0, h.at + q1, h.low + b, h.high - b, "glass", WALL / 2 - 0.004, { pane: true })
         }
       }
       wall(at, half, 0, p.high)

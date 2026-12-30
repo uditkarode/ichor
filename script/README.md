@@ -45,7 +45,7 @@ Rules and tests can ask how bright a place is (`world.light`, `player.lit`), als
 
 ## Spawning, lines and shots
 
-- `runtime/spawn.ts`: the bodies and the pictures of all things are made when a place is loaded. For each kind that a file spawns there are spare ones, as many as `most` says, whose numbers come after those of what the place has. `world.spawn` gives one out, and `remove` hands it back. Which kinds these are comes from the text of the files: the names in quotes in the calls of `spawn` and `launch`, or all that the files hand around in quotes when a call has only a variable.
+- `runtime/spawn.ts`: the bodies and the pictures of all things are made when a place is loaded. For each kind that a file spawns there are spare ones, as many as `most` says, whose numbers come after those of what the place has. `world.spawn` gives one out, and `remove` hands it back. A kind without `most` can't be spawned.
 - `runtime/shots.ts`: a line first asks the engine what it meets (`host.strike`), and then goes through the people, each of whom is a capsule for the body and a ball for the head. So a test without a picture gives the same as the game.
 - What flies (`body: "flying"`) goes along one such line in each tick, so nothing is too fast to meet a wall. In the engine it is thin.
 - `heldAim` in `shots.ts` works out where something is that someone aims with: its barrel goes through the point where a shot goes. It hands that to the engine with the places for both hands. `pkg/people/aims.blood` moves the body as in the recorded clips `stance_aim_*`, `act_shoot_*` and `act_reload_*`, keeps the thing at its place, and puts both hands on it.
@@ -105,13 +105,13 @@ A model with bones that are not those of a person becomes an animal or another c
 
 ## Movements from other files
 
-`ichor add clip FILE game=GAME name=NAME does="WHAT SOMEONE DOES" speed=METERS_A_SECOND loops=yes|no` makes a movement out of the animation of a person in a glTF, GLB or VRM file. `tools/add_clip.py` does the work. The file says which bones it has as a body does, and the animation can have `does`, `speed`, `loops`, `way` and `hangs` in its `extras`.
+`ichor add clip FILE game=GAME name=NAME does="WHAT SOMEONE DOES" speed=METERS_A_SECOND loops=yes|no` makes a movement out of the animation of a person in a glTF, GLB or VRM file. `tools/add_clip.py` does the work. The file says which bones it has as a body does, and the animation can have `does`, `speed`, `loops`, `way`, `height`, `stands` and `hangs` in its `extras`. `height` says what is as high as the game has it: `ground` (the lower foot, when nothing is said), `seat`, `water`, or `file` for the ground of the file at y = 0. `stands=1.2,2` says between which seconds of the clip the lower foot is on the ground.
 
 - Each bone turns as in the file, beginning from the pose at rest, or from the second that `rest=` names. The length of the legs says how far the hips go. Hands keep their distance to each other and to the body.
 - It is in `GAME/assets/clips/NAME.gltf`, once for women and once for men. `tools/clip_says.py` writes what a clip says about itself into its `extras`: `for`, `does`, `speed`, `loops`, `way`, `hangs`, and when feet are on the ground.
 - `hangs` says of the `left` and the `right` hand when they hang beside the body, are on the hips or move freely around it: `true`, or a list of `[from, to]` in seconds. `pkg/people/outline.blood` takes such an arm out of a body or clothes that are wider than the figure of the clip. It goes over to that within the first 0.2 s of a span and back within the last ones, and otherwise stays where the clip has it.
 - `act` plays it once and `stance` until something else is said: its last pose stays when it does not loop. `runtime/stances.ts` has the stances of the engine, and `pkg/people/stances.blood` plays them. While someone walks, a stance whose `way` is `"arms"` has only those, and one with `"walks"`, `"along"` or `"up"` goes on as fast as they get on.
-- `tools/moves.py` made the movements for action games that way, for the library. `tools/labels/moves` has what the bones of its files are.
+- `tools/moves.py` made the movements for action games that way, for the library. `tools/labels/moves` has what the bones of its files are, and in `taken.json` the names that the engine plays itself.
 
 ## Rules for the runtime
 

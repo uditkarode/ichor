@@ -66,3 +66,34 @@ test "PSD, EXR and old TGA files are pictures too" {
     try { let _ = decoded([1, 2, 3, 4, 5], "a.png", true)? } catch { Unread { why } => { assert why.contains("no picture"); return } }
     std.test.fail_msg("five bytes are no picture")
 }
+
+/// The channels of an EXR picture that are red, green, blue and alpha when it has these, or why there are none.
+priv fn shown_of(names: [str]) -> str {
+    try { std.text.join([if c is .Some(i) { names[i].clone() } else { "-" } for c in shown_in(ExrHeader { channels: [ExrChannel { name: n.clone(), kind: EXR_HALF, linear: false } for n in names] })?], " ") } catch { Unread { why } => why }
+}
+
+test "an EXR picture is the one of its layers that it names, and no other data" {
+    assert shown_of(["A", "B", "G", "R", "Z"]) == "R G B A" && shown_of(["A", "Y"]) == "Y Y Y A" && shown_of(["Z"]) == "Z Z Z -"
+    assert shown_of(["beauty.B", "beauty.G", "beauty.R"]) == "beauty.R beauty.G beauty.B -"
+    assert shown_of(["B", "G", "R", "back.B", "back.G", "back.R"]) == "R G B -"
+    assert shown_of(["Z", "ZBack"]).contains("\"Z\", \"ZBack\", and has neither R, G and B nor a gray Y")
+    assert shown_of(["back.B", "back.G", "back.R", "front.B", "front.G", "front.R"]).contains("the layers \"back\", \"front\"")
+    assert shown_of(["B", "R"]).contains("has an R without G")
+}
+
+/// The pixels of a PSD picture, or none and why.
+priv fn psd_read(b: [u8]) -> (Vec<u8>, str) { try { (read_psd(b)?.pixels.clone(), "") } catch { Unread { why } => ([], why) } }
+
+test "a PSD picture says which of its channels tells how much of it is there" {
+    let five = psd(0, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    five[13] = 5
+    assert psd_read(five).1.contains("2 channels beside its colors")
+    let says = five[0..34].to_vec()
+    for x in [0u8, 0, 0, 6, 0, 0, 0, 2, 255, 255] { says.push(x) }
+    for x in five[38..] { says.push(x) }
+    assert psd_read(says).0 == [1u8, 3, 5, 7, 2, 4, 6, 8]
+    five[13] = 4
+    assert psd_read(five).0 == [1u8, 3, 5, 7, 2, 4, 6, 8]
+    // A row that ends too early.
+    assert psd_read(psd(1, [0, 2, 0, 2, 0, 2, 0, 9, 255, 3, 255, 6])).0.len() == 0
+}

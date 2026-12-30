@@ -80,6 +80,27 @@ fn Cargo.add_garment(mut c: Cargo, name: str) needs { std.sys.Fs } fails { Refus
     for e in std.sys.Fs.list(folder)? { if !(std.sys.Fs.stat(std.path.join(folder, e.name))?.kind is .Dir) { c.add_told(std.path.join(folder, e.name), "clothes", true) } }
 }
 
+/// Takes what a link points to in place of the link. That has to lie in the game or in `assets`, whose folders can be links themselves, so
+/// that nothing else of this computer gets into a package.
+fn Cargo.follow_links(mut c: Cargo) needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let engine = std.path.resolve(c.folders.engine)?
+    let assets = std.path.join(engine, "assets")
+    let homes: Vec<str> = [c.whole(std.path.resolve(c.folders.game)?)]
+    if std.sys.Fs.exists(assets)? {
+        homes.push(c.whole(std.path.resolve(assets)?))
+        for e in std.sys.Fs.list(assets)? { homes.push(c.whole(std.path.resolve(std.path.join(assets, e.name))?)) }
+    }
+    let loads: Vec<Load> = [l.clone() for l in c.files.values_view()]
+    for l in mut loads {
+        let path = l.from_.clone()
+        let real = c.whole(std.path.resolve(path)?)
+        let is_link = real != path && real != c.whole(std.path.join(engine, l.to))
+        if is_link && !homes.any(|h| real == h || real.starts_with("$h/")) { fail Refused { why: "$path leads through a link to $real, which is neither in the game nor in assets/. Put the file itself there, since nothing else of this computer goes into a package" } }
+        l.from_ = real
+        c.files.insert(path, l.clone())
+    }
+}
+
 /// Adds how each outfit lies that people in a place come to have on, and works out those that nobody has worked out yet. So whoever plays does not wait for them.
 fn Cargo.add_drapes(mut c: Cargo, mut closet: Closet) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
     let begun = std.perf.now_ns()
@@ -357,6 +378,7 @@ priv fn pack_game(args: [str]) -> str needs { std.os.Libc, ichor.script.Js, icho
     let fonts = ichor.game.game_fonts(folders)?
     for f in ichor.game.fonts_of(folders)? { cargo.add(f, "fonts") }
     if fonts.len() > 0 { cargo.add(std.path.join(folders.game, "${ichor.game.FONTS}/fonts.json"), "fonts") }
+    cargo.follow_links()?
     let nameless = cargo.without_maker(own, own_words)
     if nameless.len() > 0 && !anyway { fail Refused { why: "nobody says who made ${std.text.join(nameless.clone(), ", ")} and whether that may be passed on. Write a line about each into $words_at, which begins with its name, or pack it all the same with anyway=1", example: "old_chair: \"Old chair\" by Someone, CC BY 4.0, https://example.com/old_chair" } }
     for x in own { if x.credit is .Some(text) { own_words.push("\n${x.name}: $text\n") } }

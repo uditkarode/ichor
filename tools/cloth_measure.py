@@ -24,6 +24,7 @@ from PIL import Image, ImageDraw
 from scipy.spatial import Delaunay
 
 import cloth_reference as reference
+import people_labels
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -65,13 +66,9 @@ REAL = {
 
 def fabrics():
     """The numbers of the engine's fabrics, from the table that it is built with."""
-    names = re.search(r"FABRICS: \[str; \d+\] = \[(.*?)\]", (ROOT / "pkg/scene/fabrics.blood").read_text())[1].replace('"', "").split(", ")
     rows = re.findall(r"^    Measured \{(.*?)\}", (ROOT / "pkg/scene/measured.blood").read_text(), re.S | re.M)
-    out = {}
-    for name, row in zip(names, rows, strict=True):
-        if name:
-            out[name] = {k: float(v) for k, v in re.findall(r"(\w+): ([-\d.e]+)", row)}
-    return out
+    # The first row is for what is no cloth, and the numbers of the fabrics begin at 1.
+    return {name: {k: float(v) for k, v in re.findall(r"(\w+): ([-\d.e]+)", row)} for name, row in zip(people_labels.fabrics(), rows[1:], strict=True)}
 
 
 def disc(radius, stand, apart):

@@ -83,7 +83,8 @@ priv fn Grid.next(g: Grid, line: [u64; 3], side: [u64; 3], axis: u64, edge: u64)
 }
 
 /// A box that rooms are made of: a material or a color as `#rrggbb`, whether it is laid as a floor, and which way the boards run on its top, along its own x or z.
-pub struct Slab { pub block: Block, pub of: str, pub floor: bool = false, pub grain: math.Vec3 = math.Vec3 { x: 1.0, y: 0.0, z: 0.0 } }
+/// A `pane` is the glass of a window between a room and the open.
+pub struct Slab { pub block: Block, pub of: str, pub floor: bool = false, pub grain: math.Vec3 = math.Vec3 { x: 1.0, y: 0.0, z: 0.0 }, pub pane: bool = false }
 
 /// How the picture lies on a side of a box: which way its top is. On walls that is up.
 priv fn picture_up(axis: u64, grain: math.Vec3) -> math.Vec3 { if axis != 1 { math.Vec3.Y } else { grain } }
@@ -233,9 +234,7 @@ pub fn Scene.add_slabs(mut s: Scene, name: str, thin: bool, blocks: [Slab]) need
             done[i] = true
             let at = back.transform_point3(b.at)
             boxes.push((at.sub(half), at.add(half)))
-            let c = s.add_finish(Finish.read(blocks[i].of), blocks[i].floor)?
-            // The glass that rooms are made of is that of their windows.
-            if s.materials[c.material.to_u64()].flags & MATERIAL_GLASS != 0 { s.materials[c.material.to_u64()].matter = .Pane }
+            let c = s.add_finish(Finish { pane: blocks[i].pane, ..Finish.read(blocks[i].of) }, blocks[i].floor)?
             coatings.push(c)
             if !thin { s.walls.push(ichor.cloth.Solid { shape: .Box { half: b.half }, place: b.frame(), rough: s.materials[c.material.to_u64()].roughness }) }
             grains.push(crossed(blocks[i].grain, std.f32.round(b.heading / QUARTER)))

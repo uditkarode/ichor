@@ -24,7 +24,7 @@ export interface Base {
   doorways: Block[]
   /** Walls, floors, ceilings and what else a room is made of. They are solid. */
   /** `thin` ones are only seen, those of a `floor` are laid as one, and boards run along x of the block, or along its z. */
-  boxes: { block: Block; material: string; thin?: boolean; floor?: boolean; along_z?: boolean }[]
+  boxes: { block: Block; material: string; thin?: boolean; floor?: boolean; along_z?: boolean; pane?: boolean }[]
   /** Lamps of rooms: balls of glass with their light in lumen, and how many meters above their middle the ceiling is that they hang from. */
   lamps: { at: V3; lumen: number; hangs: number }[]
   /** What the game calls a material of its own. */
@@ -57,7 +57,7 @@ export interface LandMade {
   plants: PlantsMade[]
 }
 export interface LandShapeMade { name: string; is: string; line: number[]; wide: number; high: number; soft: number; height: number | null; of: string; side: number }
-export interface PlantsMade { kind: string; on: string[]; from_to: number[]; every: number; least: number; most: number; away: { of: string; meters: number }[]; groups: number; dense: boolean; color: string | null }
+export interface PlantsMade { name: string; kind: string; on: string[]; from_to: number[]; every: number; least: number; most: number; away: { of: string; meters: number }[]; groups: number; dense: boolean; color: string | null }
 
 /** What a game says about a material of a file by its name there, as pkg/scene/stated.blood reads it. Pictures are paths in assets/. */
 export interface SaidMade { name: string; is: string; like: string; fabric: string; threads: string; bolt: readonly number[]; thin: boolean; pictures: Readonly<Record<string, string>>; normal: string; alpha: string; bright: number; vertex_colors: boolean }

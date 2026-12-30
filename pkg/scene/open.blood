@@ -48,18 +48,28 @@ priv fn held_in(uri: str) -> Option<Vec<u8>> {
     (try std.enc.base64_decode_vec(std.bytes.of_str(uri)[comma + 8..], .Standard)).ok()
 }
 
-/// The parts of the format that a file can depend on, and that are read here. What says how light meets a material may be left out.
-priv const READ_EXTENSIONS: [str; 7] = ["KHR_texture_transform", "KHR_mesh_quantization", "KHR_lights_punctual", "KHR_materials_", "EXT_texture_webp", "MSFT_texture_dds", "MSFT_lod"]
+/// The parts of the format beside its core that are read here.
+const READ_EXTENSIONS: [str; 15] = [
+    "KHR_texture_transform", "KHR_mesh_quantization", "KHR_node_visibility", "EXT_texture_webp", "MSFT_texture_dds", "MSFT_lod", "KHR_materials_unlit", "KHR_materials_pbrSpecularGlossiness", "KHR_materials_transmission"
+    "KHR_materials_specular", "KHR_materials_volume", "KHR_materials_ior", "KHR_materials_diffuse_transmission", "KHR_materials_clearcoat", "KHR_materials_emissive_strength"
+]
+/// What to do in place of one that is not.
+fn instead_of(extension: str) -> str {
+    match extension {
+        "KHR_lights_punctual" => "its lamps give no light. What shall shine needs a material that glows"
+        x => if x.starts_with("KHR_materials_") { "it looks as if it were not there. Bake it into the pictures of the material" } else { "export the file without it" }
+    }
+}
 
 /// Why a file can't be shown as it is meant, when it depends on something that is not read here.
 priv fn unread_in(required: [str]) -> Option<str> {
     for r in required {
-        if READ_EXTENSIONS.any(|x| r.starts_with(x)) { continue }
+        if READ_EXTENSIONS.any(|x| r == x) { continue }
         return .Some(match r {
             "KHR_draco_mesh_compression" => "its meshes are packed with Draco, which can't be read here. Export it again without compression"
             "EXT_meshopt_compression" | "KHR_meshopt_compression" => "its meshes are packed with meshopt, which can't be read here. Export it again without compression"
             "KHR_texture_basisu" => "its pictures are KTX2 files, which can't be read here. Export it again with PNG or JPEG pictures"
-            _ => "it depends on $r, which can't be read here"
+            _ => "it depends on $r, which can't be read here: ${instead_of(r)}"
         })
     }
     .None

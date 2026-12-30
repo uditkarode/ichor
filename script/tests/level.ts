@@ -394,7 +394,7 @@ test("a small change moves little else", () => {
 
 test("questions", () => {
   const m = sound(make({ base: "hall", areas: { office: room("4x3 m", { north_of: "hall", door_to: "hall" }) }, things: { ...FURNISHED, box: put("crate", { in: "office" }) }, start: "yard.middle" })), all = Object.values(m.filled.things), order = all.map(p => p.name)
-  const after = engine(m.level.base, WALLS, all.map(p => p.person || p.body === "thin" ? null : p.block)), q = questions(m.level, { things: () => m.filled.things, spots: () => m.filled.spots, kinds: () => KINDS, number: n => order.indexOf(n) }, after)
+  const after = engine(m.level.base, WALLS, all.map(p => p.person || p.body === "thin" ? null : p.block)), q = questions(m.level, { things: () => m.filled.things, spots: () => m.filled.spots, kinds: () => KINDS, number: n => order.indexOf(n), eyes: () => 1.6 }, after)
   holds(q.areaOf("box") === "office" && q.areaOf("yard") === "yard" && q.isIn("lamp", "hall") && !q.isIn("box", "hall"), "areas of things")
   holds(q.canReach("yard", "safe") && q.canReach("yard", "key"), "the safe and the key can be reached")
   near(q.secondsToWalk("yard.middle", [0, 0, 9]) ?? 0, 2 / 1.6, "seconds")
@@ -409,13 +409,13 @@ test("what hangs over deep furniture is used from its own room", () => {
   const over = { against: "south", shift: 2 }
   const m = sound(make({ base: "hall", areas: { office: room("7x3 m", { north_of: "hall", door_to: "hall" }) }, things: { bed: put("bed", { in: "office", ...over }), picture: put("painting", { in: "office", ...over, height: 1.6 }) }, start: "yard.middle" }))
   const all = Object.values(m.filled.things), order = all.map(p => p.name), after = engine(m.level.base, WALLS, all.map(p => p.block))
-  const before = questions(m.level, { things: () => m.filled.things, spots: () => m.filled.spots, kinds: () => KINDS, number: n => order.indexOf(n) }, after).before("picture")
+  const before = questions(m.level, { things: () => m.filled.things, spots: () => m.filled.spots, kinds: () => KINDS, number: n => order.indexOf(n), eyes: () => 1.6 }, after).before("picture")
   holds(before !== null && areaOf(m.level, before) === "office", `the picture is used from ${before && areaOf(m.level, before)}`)
 })
 test("what lies on a counter is used from the side where someone is", () => {
   const m = sound(make(inHall({ island: put("wide", { at: "hall.middle" }), key: put("key", { on: "island" }) })))
   const all = Object.values(m.filled.things), order = all.map(p => p.name), after = engine(m.level.base, WALLS, all.map(p => p.block))
-  const q = questions(m.level, { things: () => m.filled.things, spots: () => m.filled.spots, kinds: () => KINDS, number: n => order.indexOf(n) }, after), key = m.filled.things["key"]!.at
+  const q = questions(m.level, { things: () => m.filled.things, spots: () => m.filled.spots, kinds: () => KINDS, number: n => order.indexOf(n), eyes: () => 1.6 }, after), key = m.filled.things["key"]!.at
   for (const side of [-1, 1]) {
     const [x, z] = outward(axes(key[0], key[2], m.filled.things["island"]!.heading), 0, side * 2), from: V3 = [x, 0, z], at = q.before("key", from)!
     holds((at[0] - key[0]) * (from[0] - key[0]) + (at[2] - key[2]) * (from[2] - key[2]) > 0, `from the side ${side}`)
@@ -591,6 +591,21 @@ test("things of the scene go by their names", () => {
   refuses(onPlaza({}, {}, { without: ["plaza.lamp"] }), "without", "plaza.lamp_posts")
   refuses(onPlaza({ shop: room("6x5 m", { at: [30, 12], door_to: "plaza" }) }), "areas.shop", "the kiosk", 'without: ["plaza.kiosk"]', "at: [")
 })
+test("a thing of the scene belongs to the area that it stands in, and has a name when it stands in none", () => {
+  const town = scenes["town"]!, corner = { from: [12, 8] as const, to: [18, 12] as const, floor: 0 }
+  const with_corner = (more: object): void => { scenes["corner"] = { ...town, areas: { ...town.areas, corner: { ...corner, ...more } }, things: [...town.things!, ["bench", "bench", 25, -0.3, 1.5, 0.5, 0, 0.8, 0]] } }
+  const names = (): string[] => removable(make(onPlaza({}, {}, { base: "corner" })).level.standing).filter(n => /lamp_post$|bench$/.test(n))
+  with_corner({})
+  holds(names().sort().join() === "corner.lamp_post,elsewhere.bench,plaza.lamp_post", `an area of its own: ${names().join()}`)
+  const m = make(onPlaza({}, {}, { base: "corner", without: ["elsewhere.bench"] }))
+  holds(m.refused.length === 0 && m.level.base.gone.map(g => g.of).join() === "bench", `gone are ${m.level.base.gone.map(g => g.of).join()}; ${m.refused.map(r => r.why).join("; ")}`)
+  const drawn = make(onPlaza({}, {}, { base: "corner", start: { at: [25, 0, 1] } })), { text } = plan(drawn.place, drawn.level, drawn.filled, { name: "corner", wide: 600, high: 500 })
+  holds(text.includes("of the scene elsewhere: bench (25, -0.3)"), `the plan tells ${text}`)
+  // What is said to be a part of the plaza has no things of its own.
+  with_corner({ part_of: "plaza" })
+  holds(!names().includes("corner.lamp_post") && removable(make(onPlaza({}, {}, { base: "corner" })).level.standing).includes("plaza.lamp_post_2"), `a part of the plaza: ${names().join()}`)
+  delete scenes["corner"]
+})
 test("rooms that can't stand at a point", () => {
   refuses(onPlaza({ shop: shop({ at: [-20, 40] }) }), "areas.shop", "open to the sky", "plaza")
   refuses(onPlaza({ shop: shop({ at: [11, 24] }) }), "areas.shop", "outside of plaza", "at: [")
@@ -671,7 +686,7 @@ test("what stands on a counter is used from the side that its front looks to", (
   const m = make({ areas: { hall: room("8x7 m") }, start: "hall.south", things: { counter: put("wide", { at: [0, 0, 0], facing: "south" }), plate: put("lamp", { on: "counter", facing: "north" }), cup: put("lamp", { on: "counter", next_to: "plate", facing: "south" }) } })
   holds(m.refused.length === 0, m.refused.map(r => r.why).join("; "))
   const host = engine(m.level.base, [], Object.values(m.filled.things).map(p => p.block)), names = Object.keys(m.filled.things)
-  const ask = questions(m.level, { things: () => m.filled.things, spots: () => m.filled.spots, kinds: () => KINDS, number: n => names.indexOf(n) }, host)
+  const ask = questions(m.level, { things: () => m.filled.things, spots: () => m.filled.spots, kinds: () => KINDS, number: n => names.indexOf(n), eyes: () => 1.6 }, host)
   const [north, south] = [ask.before("plate", [0, 0, 2.5])!, ask.before("cup", [0, 0, -2.5])!]
   holds(north[2] < -0.5, `the plate is used from ${north.join()}`); holds(south[2] > 0.5, `the cup is used from ${south.join()}`)
 })

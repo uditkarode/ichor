@@ -47,6 +47,8 @@ namespace ichor.scene
 
 /// What grows somewhere. See `ichor.scene.Growth`.
 @derive(std.Json) pub struct PlantRule {
+    /// What the place calls it.
+    pub name: str = ""
     pub kind: str
     /// Shapes that it grows in, or none for everywhere.
     pub on: Vec<str> = []

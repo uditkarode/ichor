@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12,<3.13"
-# dependencies = ["open3d==0.20.0", "etcpak==0.9.15", "meshoptimizer==0.2.30a0", "pillow==13.0.0", "numpy", "scipy"]
+# dependencies = ["open3d==0.20.0", "etcpak==0.9.15", "meshoptimizer==0.2.30a0", "numba", "pillow==13.0.0", "numpy", "scipy"]
 # ///
 """Makes the maps that tools/scans.py needs of a scanned person. A scan is one mesh with one color texture; this makes the rest.
 
@@ -14,6 +14,7 @@ ID_relief.png  how the surface leans between the vertices, out of the scan's fin
 ID_shape.npy   the places of its vertices without the spikes that hair on arms, chests and brows leaves on the skin
 ID_labels.txt  the sum of the labels that these were made from, by which tools/scans.py knows when they have to be made again
 """
+import re
 import sys
 import urllib.request
 import zipfile
@@ -29,10 +30,22 @@ import scans
 from pack import put, tangents
 
 TO = scans.MAPS
-# How much cloth shines, by its fabric, or by its `part` when it is `waxed`. What is not here is dull.
-SHINE = {"nylon": 0.22, "leather": people_labels.LEATHER}
-DULL, WAXED, HAIR, THING = 0.03, 0.15, 0.2, 0.22
+# How much cloth shines whose `part` is `waxed`, hair, and things and glasses. The shine of other cloth comes from its fabric.
+WAXED, HAIR, THING = 0.15, 0.2, 0.22
 SIZE = 2048
+
+
+def shines(text):
+    """How much cloth of each fabric shines, so that `person_roughness` makes it as rough as `fabric_rough` of the engine has that fabric.
+    `text` is pkg/scene/fabrics.blood."""
+    found = re.search(r"fn fabric_rough\(.*?match .*?\{(.*?)\}", text, re.S)
+    said = {name: float(rough) for names, rough in re.findall(r'((?:"\w+"(?: \| )?)+|_) => ([\d.]+)', found[1] if found else "") for name in re.findall(r"\w+", names)}
+    if "_" not in said or said.keys() - {"_", *people_labels.FABRICS}:
+        raise people_labels.Refused("pkg/scene/fabrics.blood: `fabric_rough` does not say how rough each fabric is, in a way that tools/scan_maps.py can read: names of fabrics => a number, and _ => a number for all others")
+    return {f: (0.95 - said.get(f, said["_"])) / 2 for f in people_labels.FABRICS}
+
+
+SHINE = shines((scans.ROOT / "pkg/scene/fabrics.blood").read_text())
 
 
 def rays(v, f):
@@ -161,7 +174,7 @@ def relief(v, f, vt, ft, fine_v, fine_f, color, shaved_, size=4096, reach=0.006)
 def shine_of(x):
     """The shine of a label that is no skin."""
     if x["is"] == "cloth":
-        return WAXED if x.get("part") == "waxed" else SHINE.get(x["fabric"], DULL)
+        return WAXED if x.get("part") == "waxed" else SHINE[x["fabric"]]
     return {"hair": HAIR, "thing": THING, "glasses": THING}.get(x["is"], 0.0)
 
 

@@ -651,9 +651,12 @@ const calls: Record<string, (text: string) => unknown> = {
 
   /** What nothing reads in the extras of model files. It is a mistake where the engine's own tools wrote it. */
   engine_spare(text: string) {
-    for (const { file, wrong, fields } of JSON.parse(text) as { file: string; wrong: boolean; fields: { field: string; of: string; known: string[] }[] }[]) for (const { field, of, known } of fields) {
-      if (wrong) found.failed.push({ why: `nothing reads "${field}", which is in the extras of ${of}`, at: file, ...(known.length ? { valid: known } : {}) })
-      else found.unread.push(`${file}: "${field}" in the extras of ${of}`)
+    for (const { file, wrong, fields, parts } of JSON.parse(text) as { file: string; wrong: boolean; fields: { field: string; of: string; known: string[] }[]; parts: string[] }[]) {
+      for (const { field, of, known } of fields) {
+        if (wrong) found.failed.push({ why: `nothing reads "${field}", which is in the extras of ${of}`, at: file, ...(known.length ? { valid: known } : {}) })
+        else found.unread.push(`${file}: "${field}" in the extras of ${of}`)
+      }
+      found.unread.push(...parts.map(p => `${file}: ${p}`))
     }
     return undefined
   },

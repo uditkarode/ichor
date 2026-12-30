@@ -8,17 +8,21 @@ import json
 import numpy as np
 
 import licenses
-from figure_read import Refused
+from figure_read import Refused, no_glass
 
 FRONTS = {"+x": (1.0, 0.0, 0.0), "-x": (-1.0, 0.0, 0.0), "+z": (0.0, 0.0, 1.0), "-z": (0.0, 0.0, -1.0)}
 ENDS, SIDES, BENDS = ("front", "hind"), ("left", "right"), ("ahead", "back")
-# What a material is. Hide neither shines like metal nor glows.
+# What a material is. Only a thing shines like metal or lets light through, and only eyes and things glow.
 MATERIALS = ("hide", "hair", "eyes", "mouth", "thing", "nothing")
 IS = "what it is: hide for skin, short fur, feathers, claws and horn, hair for sheets with pictures of long hair, eyes, mouth for teeth and tongue, a thing that it wears, or nothing to leave it out"
 # The clips in which the feet carry it over the ground, those that go somewhere, and all that a clip can do.
 GAITS = ("walk", "trot", "run", "creep")
 GOING = (*GAITS, "swim", "fly", "glide")
 DOES = (*GOING, "idle", "sit", "lie", "sleep", "die", "eat", "drink", "sniff", "bark", "howl", "attack", "hurt", "shake", "wag", "roll", "jump", "other", "nothing")
+# What stands on its feet, and what is off the ground, when nobody says where the ground is in a clip.
+ON_FEET = (*GAITS, "idle", "sit", "eat", "drink", "sniff", "bark", "howl", "attack", "hurt", "shake", "wag")
+ALOFT = ("swim", "fly", "glide", "jump")
+GROUNDS = ("feet", "file")
 MADE = ("walk", "trot")
 PLACE = "or a place as [x, y, z] in the lengths of the file, where it stands"
 # What each field is, as messages say it.
@@ -39,7 +43,7 @@ FIELDS = {
     "mouth": f"the bones between which it holds things, {PLACE}",
     "legs": "a list with each leg, or null",
     "materials": 'what each material is, as {"is": WORD}',
-    "clips": 'what each clip does, as {"does": WORD, "loops": true or false, "speed": METERS A SECOND}. "nothing" leaves it out',
+    "clips": 'what each clip does, as {"does": WORD, "loops": true or false, "speed": METERS A SECOND, "ground": "feet" or "file"}. "nothing" leaves it out',
     "borrow": 'the clips that it gets from another figure, as {"sit": "wolf"}, or null',
     "gaits": "the gaits that are made for its size out of its walk or out of how it stands, or null",
     "speeds": "how many meters a second it goes when a game does not say",
@@ -56,7 +60,8 @@ LEG = {
 CLIP = {
     "does": "what it is for",
     "loops": "whether it goes on again and again, true or false",
-    "speed": "how many meters a second the ground goes by under its feet",
+    "speed": "how many meters a second the ground goes by under it. Each way to go needs it, with 0 for what swims or flies on the spot, and so does what goes on and on while its hips get farther than a tenth of the height of its shoulders",
+    "ground": f"where the ground is: feet when the lowest foot of the clip is on it, or file when it is where the model stands in the file, as for one that lies on its back. Left out, it is feet for {', '.join(ON_FEET)}, and file for {', '.join(ALOFT)}",
 }
 EXAMPLE = '"legs": [{"end": "front", "side": "left", "bones": ["shoulder_l", "arm_l", "wrist_l", "paw_l"], "joints": ["arm_l", "wrist_l", "paw_l"], "bend": "back"}, ...]'
 NO_MATERIAL = "no material"
@@ -110,10 +115,10 @@ class Leg:
 
 
 class ClipTold:
-    """`speed` is None where the file lacks it."""
+    """`speed` is None where the file lacks it, and `ground` is one of `GROUNDS`."""
 
-    def __init__(self, clip, does, label, loops, speed, begin, end):
-        self.clip, self.does, self.label, self.loops, self.speed, self.begin, self.end = clip, does, label, loops, speed, begin, end
+    def __init__(self, clip, does, label, loops, speed, ground, begin, end):
+        self.clip, self.does, self.label, self.loops, self.speed, self.ground, self.begin, self.end = clip, does, label, loops, speed, ground, begin, end
 
 
 class Told:
@@ -325,6 +330,11 @@ class Told:
                 if f != "is":
                     self.no(f"materials.{n}.{f}", "is no field of a material", ("is",))
             out[n] = self.word(f"materials.{n}.is", MATERIALS, x.get("is", ""), IS)
+            look = self.model.looks[has[n][0].look] if n != NO_MATERIAL else None
+            if look and "color" in look.lost and out[n] != "nothing":
+                self.no(f"materials.{n}", f'needs the picture of its color: {look.lost["color"]}. "nothing" leaves the material out')
+            if look and out[n] == "thing" and (why := no_glass(look)):
+                self.no(f"materials.{n}", why)
         return out
 
     def all_clips(self):
@@ -368,10 +378,12 @@ class Told:
         for f in x:
             if f not in (*CLIP, "name", "begin", "end"):
                 self.no(f"{name}.{f}", "is no field of a clip", (*CLIP, "name", "begin", "end"))
+        if clip.seconds < clip.SHORTEST and x.get("does") != "nothing":
+            return self.no(name, f'is {clip.seconds:.2f} s long, which is a pose and no movement. Say that it does "nothing". stands can name it all the same')
         does = self.word(f"{name}.does", DOES, x.get("does", ""), CLIP["does"])
         if does == "nothing":
             return None
-        loops, label, speed = x.get("loops", ""), x.get("name"), 0.0
+        loops, label = x.get("loops", ""), x.get("name")
         if not isinstance(loops, bool):
             self.no(f"{name}.loops", f"{'is empty' if loops == '' else f'can not be {json.dumps(loops)}'}. It is {CLIP['loops']}", ("true", "false"))
         elif does in GAITS and not loops:
@@ -380,18 +392,26 @@ class Told:
             self.no(f"{name}.name", "is empty. It is the NAME by which self.act(NAME) plays a clip that does something else than the words here say")
         elif label is not None and (not isinstance(label, str) or not label.replace("_", "a").isalnum()):
             self.no(f"{name}.name", f"can't be {json.dumps(label)}. Names have letters, digits and _")
-        if x.get("speed", "") not in ("", 0):
-            speed = self.number(f"{name}.speed", x["speed"], CLIP["speed"])
-        elif does in GAITS:
-            # The answer can say what it measures there, once all bones are known.
-            self.slow.append(Refused(f"{name}.speed is empty. It is {CLIP['speed']}"))
+        speed = x.get("speed", "")
+        if speed == "" or speed == 0 and does in GAITS:
             speed = None
+            if does in GOING:
+                # The answer can say what it measures there, once all bones are known.
+                self.slow.append(Refused(f"{name}.speed is empty. It is {CLIP['speed']}"))
+        elif isinstance(speed, bool) or not isinstance(speed, (int, float)) or not 0 <= speed < 1000:
+            self.no(f"{name}.speed", f"needs a number from 0 on, and not {json.dumps(speed)}. It is {CLIP['speed']}")
+        ground = x.get("ground", "")
+        if ground == "" and (does in (None, *ON_FEET, *ALOFT) or not self.legs):
+            ground = "feet" if does in ON_FEET and self.legs else "file"
+        ground = self.word(f"{name}.ground", GROUNDS, ground, CLIP["ground"])
+        if ground == "feet" and self.data.get("legs", "") is None:
+            self.no(f"{name}.ground", "is feet, and legs is null, so there are none", ("file",))
         begin, end = x.get("begin", 0.0), x.get("end", clip.seconds)
         if not all(isinstance(t, (int, float)) for t in (begin, end)) or not 0 <= begin < end <= clip.seconds + 0.01:
             self.no(name, f"goes from {json.dumps(begin)} to {json.dumps(end)} s, and the clip from 0 to {clip.seconds:.2f}")
         elif end - begin > clip.LONGEST:
             self.no(name, f"is {end - begin:.0f} s long, and a clip has {clip.LONGEST:.0f} at most. Say with begin and end which part it is")
-        return ClipTold(clip, does, label, loops, speed, begin, min(end, clip.seconds) if isinstance(end, (int, float)) else end)
+        return ClipTold(clip, does, label, loops, speed, ground, begin, min(end, clip.seconds) if isinstance(end, (int, float)) else end)
 
     def all_borrowed(self):
         value = self.data.get("borrow", "")

@@ -9,8 +9,8 @@ FPS = 30
 
 
 class Clip:
-    # Seconds of the longest one that a creature can have.
-    LONGEST = 60.0
+    # Seconds of the shortest and the longest one that a creature can have.
+    SHORTEST, LONGEST = 0.1, 60.0
 
     def __init__(self, model, file, animation, name):
         self.model, self.file, self.animation, self.name = model, file, animation, name
@@ -90,9 +90,8 @@ def sampled(times, values, at, kind, how):
 
 
 def clips_of(model):
-    """The clips of a glTF model that was read with figure_read. Those that hold one pose are none."""
+    """The clips of a glTF model that was read with figure_read, also those that hold one pose."""
     f = GltfFile(model.path)
     named = f.g.get("animations", [])
     names = told_apart([str(a.get("name") or f"clip {k + 1}") for k, a in enumerate(named)])
-    clips = [Clip(model, f, a, n) for a, n in zip(named, names)]
-    return [c for c in clips if c.seconds >= 0.1]
+    return [Clip(model, f, a, n) for a, n in zip(named, names)]

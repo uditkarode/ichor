@@ -1142,7 +1142,7 @@ class Scene:
         names = [n["name"] for n in self.g.g["nodes"]]
         if twice := sorted({n for n in names if names.count(n) > 1}):
             raise SystemExit(f"these nodes have the same name: {', '.join(twice)}. Give one of each two another")
-        facts.tell_all(self.g.g, facts.read("cafe")[""], "honore.gltf", "tools/facts_cafe.txt")
+        facts.tell_all(self.g.g, facts.read("cafe", ())[""], "honore.gltf", "tools/facts_cafe.txt")
         self.g.save(OUT / "honore.gltf")
         print(f"{len(self.g.data) / 1e6:.0f} MB")
 

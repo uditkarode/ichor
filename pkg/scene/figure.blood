@@ -298,6 +298,9 @@ priv fn wrong_body(e: GFit, joints: [str], fields: [str]) -> Option<str> {
     for (role, node) in e.bones.entries() {
         if role_number(role) is .None { return .Some("says in bones which node is \"$role\", and no figure has that. It can have ${quoted(ROLES)}") }
         if !joints.any(|j| j == node) { return .Some("says in bones that $role is \"$node\", which is none of its joints. They are ${quoted(joints)}") }
+        let same: u64 = 0
+        for j in joints { if j == node { same += 1 } }
+        if same > 1 { return .Some("says in bones that $role is \"$node\", and several of its joints have that name. Give each a name of its own") }
         if taken.lookup(node) is .Some(other) { return .Some("says in bones that \"$node\" is both $other and $role") }
         taken.insert(node.clone(), role.clone())
     }

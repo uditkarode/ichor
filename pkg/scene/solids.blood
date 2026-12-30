@@ -122,7 +122,7 @@ priv fn lump_of(p: ModelPart, outer: math.Transform, low: math.Vec3, high: math.
         .Tube(line, radii, _, flat) => {
             let long: f32 = 0.0
             for i in 0..line.len() {
-                let r = if i < radii.len() { radii[i] } else { radii[0] }
+                let r = radii[if radii.len() == 1 { 0 } else { i }]
                 for way in [math.Vec3.X, math.Vec3.Y, math.Vec3.Z] { for side in [-r, r] { points.push(line[i].add(way.scale(side))) } }
                 if i > 0 {
                     let step = line[i].distance(line[i - 1])

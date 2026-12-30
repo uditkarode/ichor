@@ -149,3 +149,30 @@ test "a group is turned as a whole" { provide { std.sys.MemFs } {
     // A quarter turn clockwise from above takes what was in the north to the east.
     assert b.min.distance(math.Vec3.new(0.45, 0.2, -0.05)) < 1.0e-4 && b.max.distance(math.Vec3.new(0.55, 1.2, 0.05)) < 1.0e-4
 } }
+
+/// Why a model out of one part is refused, or nothing.
+priv fn wrong_part(move shape: Shape) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let s = Scene.new()
+    try {
+        let _ = s.add_model("it", math.Vec3.ONE, [ModelPart { shape: move shape }])?
+        ""
+    } catch { BadFile { why, .. } => why, _ => ? }
+}
+
+test "lines that nothing can be made of, or something else than they say, are refused" { provide { std.sys.MemFs } {
+    let v: fn(f32, f32) -> math.Vec2 = { x, y => math.Vec2.new(x, y) }
+    let bar = [math.Vec3.ZERO, math.Vec3.X, math.Vec3.new(1.0, 1.0, 0.0)]
+    assert wrong_part(.Tube(bar.to_vec(), [0.01], .None, 1.0))? == "" && wrong_part(.Tube(bar.to_vec(), [0.01, 0.02, 0.03], .None, 1.0))? == ""
+    assert wrong_part(.Tube(bar.to_vec(), [0.01, 0.02], .None, 1.0))?.contains("3 points, and 2 numbers as `radius`")
+    assert wrong_part(.Tube([math.Vec3.ONE, math.Vec3.ONE], [0.01], .None, 1.0))?.contains("a `tube` of it has 1 point, and needs 2")
+    assert wrong_part(.Lathe([v(0.1, 0.0)], 0.0, 1.0, 0))?.contains("a `lathe` of it has 1 point, and needs 2")
+    let square: fn(f32, f32) -> Vec<math.Vec2> = { at, half => [math.Vec2.new(at - half, -half), math.Vec2.new(at + half, -half), math.Vec2.new(at + half, half), math.Vec2.new(at - half, half)] }
+    assert wrong_part(.Sheet([square(0.0, 1.0), square(0.3, 0.2), square(-0.3, 0.2)], 0.1, 0.0, 0.0))? == ""
+    // A door in a wall reaches down to its edge.
+    assert wrong_part(.Sheet([square(0.0, 1.0), [v(-0.2, -1.0), v(0.2, -1.0), v(0.2, 0.5), v(-0.2, 0.5)]], 0.1, 0.0, 0.0))? == ""
+    assert wrong_part(.Sheet([[v(0.0, 0.0), v(1.0, 0.0)]], 0.1, 0.0, 0.0))?.contains("an `outline` of it has 2 points, and needs 3")
+    assert wrong_part(.Sheet([square(0.0, 1.0), [v(0.0, 0.0), v(0.1, 0.0)]], 0.1, 0.0, 0.0))?.contains("a hole in an `outline` of it has 2 points")
+    assert wrong_part(.Sheet([square(0.0, 1.0), square(1.0, 0.2)], 0.1, 0.0, 0.0))?.contains("goes over its edge")
+    assert wrong_part(.Sheet([square(0.0, 1.0), square(0.0, 0.2), [v(0.0, 0.0), v(0.5, 0.0), v(0.5, 0.5), v(0.0, 0.5)]], 0.1, 0.0, 0.0))?.contains("goes over another hole")
+    assert wrong_part(.Sheet([square(0.0, 1.0), square(3.0, 0.2)], 0.1, 0.0, 0.0))?.contains("lies outside")
+} }

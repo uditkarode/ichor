@@ -620,7 +620,7 @@ priv fn Actor.look(mut a: Actor, c: Cast, f: Frames, shift: math.Vec3, mut poses
     let origin = a.origin()
     let back = turn.conjugate()
     let head = f.at[b.head].add(shift)
-    let eyes = head.add(f.turns[b.head].mul_vec3(math.Vec3.new(0.10, 0.07, 0.0)))
+    let eyes = f.at[k.face.eyes[0]].add(f.at[k.face.eyes[1]]).scale(0.5).add(shift)
     a.eyes = origin.add(turn.mul_vec3(eyes))
 
     let talks = a.now.doing == .Talk

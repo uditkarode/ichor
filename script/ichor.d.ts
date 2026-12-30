@@ -350,10 +350,16 @@ declare module "ichor" {
     readonly wheels: readonly { readonly at: Vec3; readonly radius: number; readonly wide?: number; readonly steers?: boolean }[]
     /** Where its lamps are: white ones that shine ahead, and red ones at its back. A driver has them on in the dark. Without them it has none. */
     readonly lamps?: { readonly front?: readonly Vec3[]; readonly rear?: readonly Vec3[] }
-    /** Whether the driver sits astride and holds a handlebar, as on a moped. By default they sit behind a steering wheel. */
+    /** Meters from its floor up to the tops of its seats, for the feet of passengers: 0.42 by default. */
+    readonly floor?: number
+    /** Whether one sits astride and holds a handlebar, as on a moped. By default the driver sits behind a steering wheel, and passengers as on a chair. */
     readonly astride?: boolean
     /** Whether it stays upright by itself and leans into curves, as what has one wheel behind the other. */
     readonly leans?: boolean
+    /** Whether one gets in and out through a door, and hears it. */
+    readonly doors?: boolean
+    /** How high its motor sounds beside that of a car: 1 by default, 1.7 for a moped, and 0.7 for a tractor. */
+    readonly motor?: number
     /** False when its model has the wheels in one piece with the rest, as a scan can. They don't turn in the picture then. */
     readonly wheels_turn?: boolean
   }
@@ -386,7 +392,7 @@ declare module "ichor" {
     rim?: number
     /** The middle of the top of its seat, for what someone sits down on: [0, 0.45, 0] for a chair. Its front is where they look. */
     seat?: Vec3
-    /** Where a hand has it to open or use it, such as the knob of a door. A door with a `use` rule needs it. Someone behind it has the same place on that side. */
+    /** Where a hand has it to open or use it, such as the knob of a door. A door with a `use` rule needs it. Someone behind it has the same place on that side. Without it a hand goes to the place of the thing that is nearest to it. */
     handle?: Vec3
     /**
      * Where it goes when a place only says in which area it is, as in `{ in: "hall" }`. What is still needs it for that. "floor": along the walls, or else anywhere.
@@ -1325,7 +1331,7 @@ declare module "ichor" {
     land?: Land
     /**
      * What of the base is taken away: single things such as "square.lamp_post_2", or all of a kind in an area, as "bar.tables" and
-     * "square.trees". What stands on them goes too. `ichor plan square` draws them with their names, and `ichor help honore` lists them.
+     * "square.trees". What stands in none of the areas is "elsewhere.trees". What stands on them goes too. `ichor plan square` draws them with their names, and `ichor help honore` lists them.
      */
     without?: readonly SceneryName[]
     /** The sky and the weather. What one hears of the outside goes by it too: `ichor help outside`. */
@@ -1582,7 +1588,10 @@ declare module "ichor" {
     /** Two corners of the ground that they grow in. */
     readonly from?: OnLand
     readonly to?: OnLand
-    /** Meters between two of them. Each kind has a number of its own by default, such as 0.3 for grass and 7 for spruces. */
+    /**
+     * Meters between two of them. Each kind has a number of its own by default, such as 0.3 for grass and 7 for spruces. 1.5 is the least for trees, and 0.15
+     * for others. At most 60,000 can stand in a place for each of these rules, except of grass and tall_grass.
+     */
     readonly every?: number
     /** How large they are at least and at most beside their usual size, [0.8, 1.2] by default. */
     readonly size?: readonly [least: number, most: number]
@@ -1724,7 +1733,8 @@ declare module "ichor" {
 
   /**
    * A model of your own, the default export of a file in assets/: simple shapes, or a glTF file beside it. A place can put such a file
-   * without this too, by the name of the file: `put("Old_Chair", ...)` for assets/Old Chair.glb. This is for another size, direction or `hinge`.
+   * without this too, by the name of the file: `put("Old_Chair", ...)` for assets/Old Chair.glb. This is for another size, direction or `hinge`,
+   * and for two files in different folders that have the same name.
    * @example
    * export default model({
    *   size: [0.9, 2.05, 0.05],
@@ -1752,7 +1762,7 @@ declare module "ichor" {
     origin?: "middle" | "file"
     /** What the materials of the file are, where the file does not say it. */
     materials?: FileMaterials
-    /** The clips in the file that `play` in a pose runs, all together, by their names. `ichor add model` lists them. */
+    /** The clips in the file that `play` in a pose runs, all together, by their names, each 60 seconds long at most. `ichor add model` lists them. */
     clips?: readonly string[]
     /** Nodes in the file that nobody shall see, by their names, with all that is below them: shapes for physics, rougher versions, a floor of the shop window. */
     hidden?: readonly string[]
@@ -1797,7 +1807,7 @@ declare module "ichor" {
      * `extras` of the material, and it stays as it is. Of those floors, cars drive on a `road`, people prefer a `sidewalk`, a `curb` is its
      * edge, and `ground` is any other. A `decal` is paint, dirt or a crack on another surface, and throws no shadow. `plain` is none of these.
      *
-     * The wind moves what says so in the file itself, in the `extras` of a node, which are custom properties in Blender:
+     * In the file of a scene, the wind moves what says so itself, in the `extras` of a node, which are custom properties in Blender:
      * `"wind": { "moves": "leans", "root": [0, 0, 0], "reach": 4 }` is a tree of 4 meters that stands on the point `root` of its node.
      * A node with a `curtain` below it has light behind it at night with `"lit": "dim"`, "some" or "bright".
      */
@@ -2099,7 +2109,7 @@ declare module "ichor" {
     secondsToWalk(from: Somewhere, to: Somewhere, speed?: number): number | null
     /** Whether someone gets from one to where the other is in reach, with the doors as they are now: a shut one is in the way. */
     canReach(from: Somewhere, to: Somewhere): boolean
-    /** Whether something is before the eyes of someone who stands there. It does not count light. */
+    /** Whether something is before the eyes of a character, or of the player if they stood there. It does not count light. */
     canSee(from: Somewhere, to: Somewhere): boolean
     /** Where one more thing would go, for a kind or for a size, or why it does not fit. */
     fits(what: KindName | Vec3, where: Where): { readonly at: Vec3; readonly area: AreaName | null } | { readonly why: string; readonly valid?: readonly string[]; readonly example?: string }

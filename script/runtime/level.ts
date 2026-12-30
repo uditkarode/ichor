@@ -107,7 +107,7 @@ export function levelOf(files: Files, name: string): Laid {
     return { ...p, at, heading, turn: turned(heading), block: { ...p.block, at: middle, turn: heading }, area: areaOf(layout, [at[0], at[1] + 0.1, at[2]]), on: moved ? null : p.on, ...(moved && p.faces ? { faces: false } : {}), top: p.top + at[1] - p.at[1], walled: p.walled && !moved, front: null, swing: null }
   }
   const spots = (): Record<string, V3> => { const player = someone("player"); return player ? { ...filled.spots, player } : filled.spots }
-  const ask = questions(layout, { things: now, spots, kinds: () => kinds, number }, onLand())
+  const ask = questions(layout, { things: now, spots, kinds: () => kinds, number, eyes: () => builtAs(files, files.game.player?.figure).eyes }, onLand())
   return {
     name, base: layout.base, start: filled.start, questions: ask,
     map: {

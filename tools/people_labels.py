@@ -33,8 +33,23 @@ import licenses
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FOLDER = ROOT / "tools/labels/people"
+
+
+class Refused(Exception):
+    """Something is not said, or is said wrongly. The message says what to change."""
+
+
+def fabrics(path=ROOT / "pkg/scene/fabrics.blood"):
+    """The names of the fabrics that the engine has."""
+    found = re.search(r"FABRICS: \[str; \d+\] = \[(.*?)\]", path.read_text())
+    names = tuple(re.findall(r'"(\w+)"', found[1])) if found else ()
+    if not names:
+        raise Refused(f"{path} has no names of fabrics. They are read from its line FABRICS: [str; COUNT] = [NAMES]")
+    return names
+
+
 # The fabrics of the engine. A picture for it has their numbers, which begin at 1.
-FABRICS = tuple(re.findall(r'"(\w+)"', re.search(r"FABRICS: \[str; \d+\] = \[(.*?)\]", (ROOT / "pkg/scene/fabrics.blood").read_text())[1]))
+FABRICS = fabrics()
 # What a picture of a person shows of the body itself, without hair.
 BARE = ("skin", "eyes", "mouth", "nails")
 # How glossy leather is at least. The engine draws clothes with a roughness of 0.95 - 2 * gloss, so this is 0.45.
@@ -77,10 +92,6 @@ PLACED = {
 }
 # Those that the surface of a scan moves with. The others only have a place.
 MOVING = [b for b in PLACED if not b.endswith(("Eye", "Toes"))]
-
-
-class Refused(Exception):
-    """Something is not said, or is said wrongly. The message says what to change."""
 
 
 def listed(words):
@@ -360,8 +371,12 @@ CLIP = {
 CLIP_MORE = {
     "from": "the second of the file at which it begins", "to": "the second at which it ends", "holds": "\"phone\" or \"cup\", what the engine puts into the right hand",
     "at": "\"ear\" or \"fingers\", where a phone is", "looks": "\"hand\" when the eyes stay on what the hand holds", "speaks": "true when the lips move in the clip itself",
+    "speed": "how many meters a second it goes, for a file without the node MotionExtractionHelper",
+    "in": "\"static\", \"xy\" or \"xyz\", the folder of the library that it is from, when the file is in several of them",
     "hangs": "for \"left\" and \"right\" whether that hand hangs beside the body, is on the hip or moves freely around it, so that it goes aside for a wider one: true, or a list of [from, to] in seconds of the clip. A hand that touches something or is held up is left out",
 }
+# The folders of the library that have clips.
+CLIP_FOLDERS = ("static", "xy", "xyz")
 
 
 def clips(path=FOLDER / "rocketbox.clips.json"):
@@ -376,6 +391,10 @@ def clips(path=FOLDER / "rocketbox.clips.json"):
             raise Refused(f"{short(path)}: {name} is `for` {x['for']!r}, which is not one of woman, man")
         if ("from" in x) != ("to" in x) or not 0 <= x.get("from", 0) < x.get("to", 1):
             raise Refused(f"{short(path)}: {name} goes on from {x.get('from')} to {x.get('to')}. It needs both, and the first has to be before the second, or neither")
+        if "speed" in x and (isinstance(x["speed"], bool) or not isinstance(x["speed"], (int, float)) or not 0 <= x["speed"] < float("inf")):
+            raise Refused(f"{short(path)}: {name} has the `speed` {x['speed']!r}. It is a number of meters a second, 0 or more")
+        if "in" in x and x["in"] not in CLIP_FOLDERS:
+            raise Refused(f"{short(path)}: {name} is `in` {x['in']!r}, which is not one of {listed(CLIP_FOLDERS)}")
     return out
 
 

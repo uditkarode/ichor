@@ -75,11 +75,17 @@ priv fn read_psd(b: [u8]) -> image.Image fails { Unread } {
     let (count, height, width, depth, mode) = (big16(b, 12), big32(b, 14), big32(b, 18), big16(b, 22), big16(b, 24))
     if big16(b, 4) != 1 || (depth != 8 && depth != 16) || (mode != 1 && mode != 3) || count < (if mode == 3 { 3u64 } else { 1 }) { fail Unread { why: "it is a kind of PSD picture that can't be read. Save it as PNG" } }
     if width == 0 || height == 0 || width * height > MOST_PIXELS { fail Unread { why: "it has ${width}x$height pixels, and 8192x8192 is the most" } }
+    let colors = if mode == 3 { 3u64 } else { 1 }
     // The table of colors, what is said about the picture, and its layers come before it, each with its length.
     let at: u64 = 26
-    for _ in 0..3 {
+    for k in 0..3 {
         if at + 4 > b.len() { fail Unread { why: broken.clone() } }
-        at += 4 + big32(b, at)
+        let long = big32(b, at)
+        // The number of its layers is below zero when the first channel after the colors says how much of the picture is there. Without that,
+        // one channel alone can only be that, and several can be anything that was selected once.
+        let tells = k == 2 && long >= 6 && at + 10 <= b.len() && big32(b, at + 4) >= 2 && b[at + 8] >= 128
+        if k == 2 && count > colors + 1 && !tells { fail Unread { why: "it is a PSD picture with ${count - colors} channels beside its ${if mode == 3 { "colors" } else { "gray" }}, and does not say which of them tells how much of it is there. Delete the others, or save it as PNG" } }
+        at += 4 + long
     }
     if at + 2 > b.len() { fail Unread { why: broken.clone() } }
     let packing = big16(b, at)
@@ -90,8 +96,7 @@ priv fn read_psd(b: [u8]) -> image.Image fails { Unread } {
     if packing == 1 { at += count * height * 2 }
     if at > b.len() { fail Unread { why: broken.clone() } }
     let pixels: Vec<u8> = std.Vec.filled(width * height * 4, 255u8)
-    let alpha = if mode == 3 { 3u64 } else { 1 }
-    for c in 0..std.num.min(count, alpha + 1) { for y in 0..height {
+    for c in 0..std.num.min(count, colors + 1) { for y in 0..height {
         let line: Vec<u8> = Vec.with_capacity(row)
         let end = at + (if packing == 1 { big16(b, sizes + (c * height + y) * 2) } else { row })
         if end > b.len() { fail Unread { why: broken.clone() } }
@@ -104,10 +109,11 @@ priv fn read_psd(b: [u8]) -> image.Image fails { Unread } {
             }
         }
         at = end
+        if line.len() < row { fail Unread { why: broken.clone() } }
         for x in 0..width {
-            let v = line.get(x * depth / 8) ?? 0
+            let v = line[x * depth / 8]
             let to = (y * width + x) * 4
-            if c == alpha { pixels[to + 3] = v } else if mode == 3 { pixels[to + c] = v } else { for k in 0..3u64 { pixels[to + k] = v } }
+            if c == colors { pixels[to + 3] = v } else if mode == 3 { pixels[to + c] = v } else { for k in 0..3u64 { pixels[to + k] = v } }
         }
     } }
     image.Image { w: width.to_u32(), h: height.to_u32(), pixels }
