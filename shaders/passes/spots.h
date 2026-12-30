@@ -5,7 +5,7 @@
 
 // What the light of a lamp along `dir` meets first, and what that gives back and passes on. `least` is where the lamp itself ends, before which only cloth
 // that lies on it counts. `straight` is the part of `through` that no thread was in the way of, which rays towards the lamp bring.
-struct SpotFound { Bounce to; Layers layers; float3 straight; float t, deep; };
+struct SpotFound { Bounce to; Layers layers; float3 straight, inner; float t; };
 bool find_spot(FRAME, float3 origin, float3 dir, float least, OUT(SpotFound) s) {
     Ray r;
     r.origin = origin;
@@ -14,7 +14,8 @@ bool find_spot(FRAME, float3 origin, float3 dir, float least, OUT(SpotFound) s) 
     r.t_max = 1e6f;
     s.layers = no_layers();
     s.straight = float3(1.0f);
-    s.t = s.deep = 0.0f;
+    s.inner = origin;
+    s.t = 0.0f;
     bool found = false;
     Hit h;
     for (int i = 0; i < LAYERS_MOST; i++) {
@@ -23,11 +24,11 @@ bool find_spot(FRAME, float3 origin, float3 dir, float least, OUT(SpotFound) s) 
         r.t_min = behind_layer(h.t);
         bool thin = cloth_here(F) != 0u && is_thin_cloth(F, h);
         if (h.t < least && !thin) continue;
-        if (found && !thin) return found;
+        if (found && (!thin || dot(to.ng, s.to.ng) < LAYERS_ALONG)) return found;
         float3 open = straight_through(F, h, dir);
         add_layer(s.layers, to, open);
         s.straight *= open;
-        s.deep += found ? h.t - s.t : 0.0f;
+        if (!found) s.inner = to.p;
         s.t = h.t;
         s.to = to;
         found = true;
@@ -39,10 +40,9 @@ bool find_spot(FRAME, float3 origin, float3 dir, float least, OUT(SpotFound) s) 
 KERNEL_LINE(cast_spots) {
     uint at = px.x, lamps[APART_MOST], count = 0u;
     Spot s;
-    s.p = s.front = s.back = float3(0.0f);
+    s.p = s.inner = s.front = s.back = float3(0.0f);
     s.n = float3(0.0f, 1.0f, 0.0f);
     s.size2 = 1.0f;
-    s.deep = s.pad_front = s.pad_back = 0.0f;
     SpotLit one;
     if (F.has_cloth != 0u) {
         one = F.spots_lit[at];
@@ -94,7 +94,7 @@ KERNEL_LINE(cast_spots) {
         float3 light = power * (l.strength * lamp_shows_of(F.lamp_shapes[lamp], dir) * share * solid * INV_PI * INV_PI / max(luminance(power), 1e-9f));
         s.p = to.p;
         s.n = to.ng;
-        s.deep = found.deep;
+        s.inner = found.inner;
         s.front = finite_or_zero(light * found.layers.back);
         s.back = finite_or_zero(light * max(found.layers.through - found.straight, float3(0.0f)));
         float across = INV_PI * solid / max(-dot(to.ng, dir), 0.05f);
@@ -133,7 +133,7 @@ KERNEL_LINE(light_spots) {
     float3 light = float3(0.0f), of_one = float3(0.0f), arrives = anew ? float3(1.0f) : float3(one.arrives);
     if (lamps_apart(F) && max3(float3(one.passes)) > 0.0f) {
         uint rng = random_seed(px, F.frame, 93u);
-        float3 n = one.s.n, p = offset_origin(float3(one.s.p) + n * one.s.deep, n);
+        float3 n = one.s.n, inner = one.s.inner, p = offset_origin(inner, n);
         float total = 0.0f, u = random(rng);
         for (uint i = 0u; i < F.spot_count; i++) {
             if (i == at) continue;
@@ -147,7 +147,7 @@ KERNEL_LINE(light_spots) {
             if (u < q) { u /= q; picked = i; of_one = e / bright; } else u = (u - q) / (1.0f - q);
         }
         if (picked != NO_HIT) {
-            float3 share = of_one * total * spot_arrives(F, float3(one.s.p) + n * one.s.deep, n, picked) / max(light, float3(1e-20f));
+            float3 share = of_one * total * spot_arrives(F, inner, n, picked) / max(light, float3(1e-20f));
             arrives = mix(arrives, min(share, float3(16.0f)), 1.0f / clamp(float(F.changes[0].calm), 8.0f, SPOT_KEPT));
         }
         light = finite_or_zero(light * arrives);

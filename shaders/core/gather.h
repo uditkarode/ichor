@@ -78,6 +78,8 @@ Bounce rough_bounce(FRAME, float3 p, float3 dir, Hit h) {
 
 // Layers of thin cloth that are closer to each other than this give almost all light that leaves one of them to the next.
 #define LAYERS_TOGETHER 0.03f
+// How alike such layers look, as the cosine between them.
+#define LAYERS_ALONG 0.5f
 
 // Several layers together are as one, with all light that goes to and fro between them: Kubelka 1954, "New Contributions to the Optics of Intensely
 // Light-Scattering Materials. Part II". `behind` is what they give back of light from the other side.

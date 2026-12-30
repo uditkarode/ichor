@@ -54,7 +54,7 @@ float spot_off(FRAME) { return cloth_here(F) != 0u ? 0.0005f : 0.004f; }
 float3 spot_arrives(FRAME, float3 p, float3 n, uint spot) {
     Spot s = spot_at(F, spot);
     float3 from_ = offset_origin(p, n), at = float3(s.p), up = float3(s.n);
-    float3 to = at + up * (dot(up, from_ - at) > 0.0f ? spot_off(F) + s.deep : -spot_off(F)) - from_;
+    float3 to = (dot(up, from_ - at) > 0.0f ? float3(s.inner) + up * spot_off(F) : at - up * spot_off(F)) - from_;
     float far_ = max(length(to), 1e-6f);
     return lamp_left(F, from_, to / far_, far_, NO_HIT);
 }
