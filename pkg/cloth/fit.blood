@@ -6,7 +6,7 @@ pub const COVERED: f32 = 0.08
 /// Meters that what holds a garment can be away from where it lies on the body.
 pub const SEATED: f32 = 0.05
 /// Meters between the places of an arm or a leg that are looked at, and those from the end of a sleeve up that still count as its end.
-priv const STEP: f32 = 0.03
+priv const LIMB_STEP: f32 = 0.03
 priv const END: f32 = 0.04
 
 /// How a body stands: where the bones are that garments hold on to, and the three joints of each limb, of which the last one is the wrist or the ankle.
@@ -84,9 +84,9 @@ priv fn Sleeve.off(s: Sleeve, points: [math.Vec3], limb: [math.Vec3; 3]) -> f32 
     let whole = limb[0].distance(limb[1]) + limb[1].distance(limb[2])
     if surrounds(points, s.triangles, limb[2]) > 0.5 { return if left > COVERED { left } else { 0.0 } }
     // It is on when the limb comes out of it at that end.
-    for k in 1..(whole / STEP).to_u64() + 1 {
-        let at = place_on(limb, whole - k.to_f32() * STEP)
-        if surrounds(points, s.triangles, at) > 0.5 { return if at.distance(end) <= wide + STEP { 0.0 } else { left } }
+    for k in 1..(whole / LIMB_STEP).to_u64() + 1 {
+        let at = place_on(limb, whole - k.to_f32() * LIMB_STEP)
+        if surrounds(points, s.triangles, at) > 0.5 { return if at.distance(end) <= wide + LIMB_STEP { 0.0 } else { left } }
     }
     left
 }

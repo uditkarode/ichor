@@ -1,6 +1,41 @@
 /// What can be measured on cloth.
 namespace ichor.trials
 
+/// Triangles by the cells of a grid that their boxes touch.
+struct Grid { cells: Map<u64, Vec<u32>>, size: f32 }
+
+priv fn cell(v: f32, size: f32) -> i64 { std.f32.floor(v / size).to_i64() }
+priv fn key(x: i64, y: i64, z: i64) -> u64 { (x & 0x1f_ffff).to_u64() | ((y & 0x1f_ffff).to_u64() << 21) | ((z & 0x1f_ffff).to_u64() << 42) }
+
+fn Grid.new(points: [math.Vec3], triangles: [[u32; 3]], size: f32) -> Grid {
+    let g = Grid { cells: Map.new(), size }
+    for i in 0..triangles.len() {
+        let t = triangles[i]
+        let (a, b, c) = (points[t[0].to_u64()], points[t[1].to_u64()], points[t[2].to_u64()])
+        let (low, high) = (a.min(b).min(c), a.max(b).max(c))
+        for z in cell(low.z, size)..cell(high.z, size) + 1 { for y in cell(low.y, size)..cell(high.y, size) + 1 { for x in cell(low.x, size)..cell(high.x, size) + 1 {
+            let here = g.cells.remove(key(x, y, z)) ?? []
+            here.push(i.to_u32())
+            g.cells.insert(key(x, y, z), move here)
+        } } }
+    }
+    g
+}
+
+/// An end of an edge that is closer to the plane of a triangle than this many meters is in it, and does not go through.
+priv const IN_PLANE: f32 = 1.0e-5
+
+/// Where the line from `p` to `q` goes through a triangle, from one side to the other, and how far its nearer end is from that.
+priv fn through(p: math.Vec3, q: math.Vec3, a: math.Vec3, b: math.Vec3, c: math.Vec3) -> Option<(math.Vec3, f32)> {
+    let n = b.sub(a).cross(c.sub(a)).normalize_or_zero()
+    let (from_, to) = (p.sub(a).dot(n), q.sub(a).dot(n))
+    let deep = std.f32.min(from_.abs(), to.abs())
+    if from_ * to >= 0.0 || deep < IN_PLANE { return .None }
+    let at = p.lerp(q, from_ / (from_ - to))
+    let sides = [b.sub(a).cross(at.sub(a)).dot(n), c.sub(b).cross(at.sub(b)).dot(n), a.sub(c).cross(at.sub(c)).dot(n)]
+    if sides[0] >= 0.0 && sides[1] >= 0.0 && sides[2] >= 0.0 { .Some((at, deep)) } else { .None }
+}
+
 /// The point of a triangle that is nearest to `p`. After Ericson 2004, "Real-Time Collision Detection".
 pub fn nearest_on(p: math.Vec3, a: math.Vec3, b: math.Vec3, c: math.Vec3) -> math.Vec3 {
     let (ab, ac, ap, bp, cp) = (b.sub(a), c.sub(a), p.sub(a), p.sub(b), p.sub(c))
@@ -23,6 +58,107 @@ test "the nearest place of a triangle is found inside of it, on its edges and at
     assert nearest_on(math.Vec3.new(0.4, -2.0, 1.0), a, b, c).distance(math.Vec3.new(0.4, 0.0, 0.0)) < 1.0e-6
     assert nearest_on(math.Vec3.new(-1.0, 0.7, 0.0), a, b, c).distance(math.Vec3.new(0.0, 0.7, 0.0)) < 1.0e-6
     assert nearest_on(math.Vec3.new(3.0, -1.0, 0.0), a, b, c) == b && nearest_on(math.Vec3.new(-1.0, 4.0, 0.0), a, b, c) == c && nearest_on(math.Vec3.new(-1.0, -1.0, 0.0), a, b, c) == a
+}
+
+/// How many sides of the first triangles go through one of the second ones. Triangles that share a point do not count, for when both lists are about the same
+/// cloth.
+pub fn cuts(points: [math.Vec3], triangles: [[u32; 3]], others: [math.Vec3], theirs: [[u32; 3]], same: bool) -> u32 { cutting(points, triangles, others, theirs, same).len().to_u32() }
+
+/// A side that goes through a triangle: the numbers of its two points, the lower one first, where it does, and how far the nearer one is on the other side.
+priv struct Cut { edge: u64, at: math.Vec3, deep: f32 }
+
+/// Those sides, once for each triangle that they go through.
+priv fn cutting(points: [math.Vec3], triangles: [[u32; 3]], others: [math.Vec3], theirs: [[u32; 3]], same: bool) -> Vec<Cut> {
+    if triangles.len() == 0 || theirs.len() == 0 { return [] }
+    let g = Grid.new(others, theirs, 0.02)
+    let seen: Set<u64> = Set.new()
+    let out: Vec<Cut> = []
+    for t in triangles {
+        for k in 0..3 {
+            let (i, j) = (t[k], t[(k + 1) % 3])
+            let edge = (std.num.min(i, j).to_u64() << 32) | std.num.max(i, j).to_u64()
+            if !seen.insert(edge) { continue }
+            let (p, q) = (points[i.to_u64()], points[j.to_u64()])
+            let (low, high) = (p.min(q), p.max(q))
+            let asked: Set<u32> = Set.new()
+            for z in cell(low.z, g.size)..cell(high.z, g.size) + 1 { for y in cell(low.y, g.size)..cell(high.y, g.size) + 1 { for x in cell(low.x, g.size)..cell(high.x, g.size) + 1 {
+                let .Some(here) = g.cells.get_view(key(x, y, z)) else { continue }
+                for n in here {
+                    if !asked.insert(n) { continue }
+                    let u = theirs[n.to_u64()]
+                    if same && (u[0] == i || u[1] == i || u[2] == i || u[0] == j || u[1] == j || u[2] == j) { continue }
+                    if through(p, q, others[u[0].to_u64()], others[u[1].to_u64()], others[u[2].to_u64()]) is .Some((at, deep)) { out.push(Cut { edge, at, deep }) }
+                }
+            } } }
+        }
+    }
+    out
+}
+
+/// Meters between two sides of a skin that face each other, below which a sleeve and what is beside it have no room there.
+priv const NO_ROOM: f32 = 0.006
+
+/// Whether a skin faces itself near a place, as in an armpit when the arm lies against the trunk, or goes through itself there. Cloth that is caught there has nowhere to go.
+priv fn is_shut(g: Grid, skin: [math.Vec3], body: [[u32; 3]], at: math.Vec3) -> bool {
+    let faces: Vec<math.Vec3> = []
+    let asked: Set<u32> = Set.new()
+    for z in cell(at.z - NO_ROOM, g.size)..cell(at.z + NO_ROOM, g.size) + 1 { for y in cell(at.y - NO_ROOM, g.size)..cell(at.y + NO_ROOM, g.size) + 1 { for x in cell(at.x - NO_ROOM, g.size)..cell(at.x + NO_ROOM, g.size) + 1 {
+        let .Some(here) = g.cells.get_view(key(x, y, z)) else { continue }
+        for n in here {
+            if !asked.insert(n) { continue }
+            let t = body[n.to_u64()]
+            let (a, b, c) = (skin[t[0].to_u64()], skin[t[1].to_u64()], skin[t[2].to_u64()])
+            if nearest_on(at, a, b, c).distance(at) < NO_ROOM { faces.push(b.sub(a).cross(c.sub(a)).normalize_or_zero()) }
+        }
+    } } }
+    for a in faces { for b in faces { if a.dot(b) < -0.5 { return true } } }
+    false
+}
+
+/// What went through a skin so far: sides of cloth through its triangles, and its own sides through the cloth, with how many frames in a row each has done so. What does where the
+/// skin leaves no room is counted by itself, as the most in one frame. `last` counts both in the last one.
+struct Holes { now: Map<u64, u32> = Map.new(), longest: u32 = 0, deepest: f32 = 0.0, most: u32 = 0, frames: u32 = 0, shut: u32 = 0, last: u32 = 0 }
+
+/// Looks at one more frame of a piece of cloth on a skin. `sides` and `body` are their triangles.
+fn Holes.look(mut h: Holes, points: [math.Vec3], sides: [[u32; 3]], skin: [math.Vec3], body: [[u32; 3]]) {
+    let next: Map<u64, u32> = Map.new()
+    let found = cutting(points, sides, skin, body, false)
+    for c in cutting(skin, body, points, sides, false) { found.push(Cut { edge: c.edge | (1u64 << 63), ..c }) }
+    h.last = found.len().to_u32()
+    if found.len() == 0 {
+        h.now = move next
+        return
+    }
+    let (count, shut): (u32, u32) = (0, 0)
+    let g = Grid.new(skin, body, 0.02)
+    for c in found {
+        if is_shut(g, skin, body, c.at) {
+            shut += 1
+            continue
+        }
+        let since = (h.now.lookup(c.edge) ?? 0) + 1
+        next.insert(c.edge, since)
+        h.longest = std.num.max(h.longest, since)
+        h.deepest = std.f32.max(h.deepest, c.deep)
+        count += 1
+    }
+    h.most = std.num.max(h.most, count)
+    h.shut = std.num.max(h.shut, shut)
+    if count > 0 { h.frames += 1 }
+    h.now = move next
+}
+
+test "what goes through a skin is counted for as long as it does, but not where the skin leaves no room" {
+    let sides: [[u32; 3]; 1] = [[0, 1, 2]]
+    let skin: Vec<math.Vec3> = [math.Vec3.new(0.0, 0.0, 0.0), math.Vec3.new(0.0, 0.0, 1.0), math.Vec3.new(1.0, 0.0, 0.0)]
+    let h = Holes {}
+    for low in [0.1f32, -0.01, -0.02, 0.1, -0.03] { h.look([math.Vec3.new(0.2, low, 0.2), math.Vec3.new(0.3, 0.5, 0.2), math.Vec3.new(0.2, 0.5, 0.3)], sides, skin, sides) }
+    assert h.longest == 2 && (h.deepest - 0.03).abs() < 1.0e-6 && h.most == 2 && h.frames == 3 && h.shut == 0 && h.last == 2
+    // Another part of the skin 4 mm above looks down.
+    for p in [math.Vec3.new(0.0, 0.004, 0.0), math.Vec3.new(0.0, 0.004, 1.0), math.Vec3.new(1.0, 0.004, 0.0)] { skin.push(p) }
+    let caught = Holes {}
+    caught.look([math.Vec3.new(0.2, -0.01, 0.2), math.Vec3.new(0.3, 0.003, 0.2), math.Vec3.new(0.2, 0.003, 0.3)], sides, skin, [[0, 1, 2], [3, 5, 4]])
+    assert caught.shut == 2 && caught.longest == 0
 }
 
 pub fn corners(s: ichor.cloth.Sheet) -> Vec<[u32; 3]> { [t.points for t in s.triangles] }

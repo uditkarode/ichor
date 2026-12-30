@@ -20,7 +20,7 @@ pub fn report(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.tasks.Tasks, std.sys
 
 fn pace_of(g: Given) -> ichor.render.SheetPace {
     let usual = ichor.render.SheetPace {}
-    ichor.render.SheetPace { step: g.num("step", usual.step), turn: g.num("turn", usual.turn.to_f32()).to_u32(), find: g.num("find", usual.find) }
+    ichor.render.SheetPace { step: g.num("step", usual.step), turn: g.num("turn", usual.turn.to_f32()).to_u32(), find: g.num("find", usual.find), apart: g.num("apart", usual.apart.to_f32()).to_u32() }
 }
 
 priv fn wrong(what: str) -> u8 needs { std.sys.Stdio } {
@@ -28,8 +28,76 @@ priv fn wrong(what: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
+/// `trials often NAME key=value ... again=N` begins the same thing so many times. Cloth that begins the same way falls the same way, so with `vary=1` it begins a little turned and shifted each time
+/// after the second, and what goes wrong only now and then shows. `first=N` begins with the N-th of them, and `cuts=1` looks at the end of each frame whether the cloth goes through itself. Tells for each time whether it went as the first time, how long the longest edge got, when it passed `long` times its length, and the most places where cloth went through
+/// itself. With `out=PATH` it writes where all points were in the frames of the worst one.
+priv fn often(dev: ichor.gpu.Device, g: Given) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let name = if g.args.len() > 1 { g.args[1].clone() } else { "demo" }
+    let (worst, bad, film, one): (f32, u32, Vec<u32>, Vec<u32>) = (0.0, 0, [], [])
+    let again_ = g.num("again", 10.0).to_u32()
+    let from_ = std.num.max(g.num("first", 1.0).to_u32(), 1) - 1
+    for k in from_..from_ + again_ {
+        let .Some(cloth) = scene(name, g) else { fail ichor.gpu.GpuError { what: "there is no trial called $name" } }
+        let by = std.f32.max(k.to_f32() - 1.0, 0.0) * g.num("vary", 0.0)
+        if by > 0.0 { cloth.sheets[0].moved(math.Transform.from_rotation_translation(math.Quat.from_rotation_y(by * 0.1), math.Vec3.new(by * 0.003, by * 0.005, by * -0.002))) }
+        let r = Room.new(dev, move cloth, g.word("shaders", "shaders"), pace_of(g))?
+        let (held, now): (Vec<u32>, Vec<u32>) = ([], [])
+        let (most, since, crossed, first, lost, full, heard, pairs, stopped, stuck, zones, largest, tries, cuts, deep) = (0.0f32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, -1.0f32)
+        for f in 0..(g.num("seconds", 2.0) * r.pace).round().to_u32() {
+            act(mut r, name, g, mut held)
+            r.frame()?
+            let points = r.points(0)
+            let long = longest_edge(r.cloth.sheets[0], points)
+            if long > g.num("long", 1.15) && since == 0 { since = f + 1 }
+            most = std.f32.max(most, long)
+            if r.sheets.searches.crossed > crossed { crossed = r.sheets.searches.crossed }
+            if r.sheets.searches.crossed > 0 && first == 0 { first = f + 1 }
+            for v in r.sheets.searches.lost { lost += v }
+            if r.sheets.searches.full() != "" { std.sys.Stdio.write_out("frame ${f + 1}: no room in ${r.sheets.searches.full()}\n")? }
+            stopped += r.sheets.searches.stopped
+            stuck += r.sheets.searches.stuck
+            zones += r.sheets.searches.zones
+            largest = std.num.max(largest, r.sheets.searches.largest)
+            tries = std.num.max(tries, r.sheets.searches.tries)
+            if g.num("cuts", 0.0) > 0.0 {
+                let through_ = r.crossings()
+                if through_ > 0 { std.sys.Stdio.write_out("frame ${f + 1}: goes through itself at $through_ places\n")? }
+                cuts += std.num.min(through_, 1)
+            }
+            deep = std.f32.max(deep, r.sinks(0) * 1000.0)
+            full = std.num.max(full, r.sheets.searches.most_finds)
+            heard = std.num.max(heard, r.sheets.searches.most_heard)
+            pairs = std.num.max(pairs, r.sheets.searches.most_pairs)
+            for p in points { for v in [p.x, p.y, p.z] { now.push(v.to_bits()) } }
+        }
+        std.sys.Stdio.write_out("${k + 1}: longest $most, too long since frame $since, at most $crossed points beside a crossing, since frame $first, lost $lost, fullest list $full, heard $heard, pairs $pairs, stopped $stopped, stuck $stuck, zones $zones with up to $largest points, tried $tries times more, through itself at the end of $cuts frames, $deep mm inside of a solid at most, moving at the end ${r.sheets.moving(0).0}/${r.sheets.moving(0).1}, ${times_of(r.spent, [])}")?
+        if since > 0 { bad += 1 }
+        if k == from_ { one = now.clone() } else {
+            let same: u64 = 0
+            while same < now.len() && now[same] == one[same] { same += 1 }
+            let each = r.cloth.sheets[0].points.len() * 3
+            std.sys.Stdio.write_out(if same == now.len() { "  the same as the first time\n" } else { "  other than the first time from frame ${same / each + 1} on, where point ${same % each / 3} is the first one\n" })?
+        }
+        if most > worst {
+            worst = most
+            let count = r.cloth.sheets[0].points.len()
+            let head: Vec<u32> = [(now.len() / 3 / count).to_u32(), count.to_u32(), r.cloth.sheets[0].triangles.len().to_u32()]
+            for t in r.cloth.sheets[0].triangles { for p in t.points { head.push(p) } }
+            head.append_move(move now)
+            film = move head
+        }
+        r.close()
+    }
+    std.sys.Stdio.write_out("$bad of $again_ times too long\n")?
+    if g.word("out", "") != "" { write_words(g.word("out", ""), film)? }
+    0
+}
+
 priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.tasks.Tasks, std.sys.Stdio, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed, ichor.scene.BadFile } {
     let g = Given { args: [a.clone() for a in args] }
+    // `silk` and `wool` stand for all of their numbers.
+    if g.args.contains("silk") { for a in SILK { g.args.push(a.clone()) } }
+    if g.args.contains("wool") { for a in WOOL { g.args.push(a.clone()) } }
     let name = if args.len() > 0 { args[0].clone() } else { "hang" }
     if name == "source" {
         std.sys.Fs.write(g.word("out", "sheets.slang"), std.bytes.of_str(ichor.render.sheet_source("shaders", g.word("language", "slang"))?))?
@@ -45,9 +113,10 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.tasks.Tasks, std.sys
     }
     let dev = ichor.gpu.Gpu.open(Set.new(), g.word("keeps", "build"))?
     defer ichor.gpu.Gpu.close(dev)
-    if name == "check" { return if check(dev, g.word("shaders", "shaders"), g.word("only", ""), g.word("film", ""))? == 0 { 0 } else { 1 } }
-    if name == "worn" { return worn(dev, g)? }
+    if name == "check" { return if check(dev, g.word("shaders", "shaders"), g.word("only", ""), g.word("film", ""), g.word("jacket", ""))? == 0 { 0 } else { 1 } }
     if name == "walk" { return walk(dev, g)? }
+    if name == "often" { return often(dev, g)? }
+    if name == "worn" { return worn(dev, g)? }
     if name == "rest" {
         rest(dev, g)?
         return 0
@@ -57,7 +126,7 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.tasks.Tasks, std.sys
     defer r.close()
     r.pace = g.num("pace", 60.0)
     let timed = g.num("parts", 0.0) > 0.0
-    r.sheets.time_parts(timed)
+    r.sheets.time_parts(times_asked(g))
     let parts: Vec<(str, f64)> = []
     r.wind = math.Vec3.new(g.num("wind", 0.0), 0.0, 0.0)
     let film: Vec<u32> = []
@@ -68,12 +137,15 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.tasks.Tasks, std.sys
     let last = r.cloth.sheets[0].points.clone()
     let held: Vec<u32> = []
     let each = g.num("each", 10.0).to_u64()
+    for k in r.sheets.kept { if k.says(if r.cloth.sheets.len() > 1 { "sheet ${k.sheet}, fabric ${k.fabric}" } else { "the cloth" }) is .Some(said) { std.sys.Stdio.write_out("$said\n")? } }
     let worst: u32 = 0
     let torn: u32 = 0
     for f in 0..frames {
         act(mut r, name, g, mut held)
         r.frame()?
-        if timed { add_parts(mut parts, r.sheets.part_times(dev)) }
+        // Times count from the second `from` on.
+        let counts = f.to_f32() >= g.num("from", 0.0) * r.pace
+        if timed && counts { add_parts(mut parts, r.sheets.part_times(dev)) }
         let now = r.points(0)
         // The first frames in which a side is much longer than on the cloth tell where cloth flies apart.
         let (share, a, b) = farthest(r.cloth.sheets[0], now)
@@ -101,11 +173,11 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.tasks.Tasks, std.sys
             let through_ = if g.num("cuts", 1.0) > 0.0 { r.crossings() } else { 0 }
             worst = std.num.max(worst, through_)
             let (push, _) = if r.cloth.solids.len() > 0 { r.sheets.push_on(0) } else { (math.Vec3.ZERO, math.Vec3.ZERO) }
-            std.sys.Stdio.write_out("${f + 1} y ${low.y} ${high.y} fast $fast energy $energy stretch $most $mean cuts $through_ push ${push.y} awake ${r.sheets.awake(0)} bad $bad ms ${r.spent[f]}\n")?
+            std.sys.Stdio.write_out("${f + 1} y ${low.y} ${high.y} fast $fast energy $energy stretch $most $mean longest ${longest_edge(r.cloth.sheets[0], now)} cuts $through_ push ${push.y} moving ${r.sheets.moving(0).0}/${r.sheets.moving(0).1} awake ${r.sheets.awake(0)} told ${r.sheets.speed(0)} bad $bad finds ${r.sheets.searches.finds} looks ${r.sheets.searches.looks} nears ${r.sheets.searches.nears} stopped ${r.sheets.searches.stopped} stuck ${r.sheets.searches.stuck} no room in: ${r.sheets.searches.full()} pairs ${r.sheets.searches.pairs} most ${r.sheets.searches.most_pairs} of ${r.sheets.searches.most_finds} crossed ${r.sheets.searches.crossed} ms ${r.spent[f]}\n")?
         }
         last = move now
     }
-    std.sys.Stdio.write_out("points ${r.cloth.sheets[0].points.len()} most cuts $worst softest ${r.sheets.softest} limpest ${r.sheets.limpest}\n${times_of(r.spent, parts)}")?
+    std.sys.Stdio.write_out("points ${r.cloth.sheets[0].points.len()} most cuts $worst softest ${r.sheets.softest} limpest ${r.sheets.limpest}\n${times_of([r.spent[f] for f in 0..frames if f.to_f32() >= g.num("from", 0.0) * r.pace], parts)}")?
     if path != "" {
         let head: Vec<u32> = [frames.to_u32(), r.cloth.sheets[0].points.len().to_u32(), r.cloth.sheets[0].triangles.len().to_u32()]
         for t in r.cloth.sheets[0].triangles { for p in t.points { head.push(p) } }
