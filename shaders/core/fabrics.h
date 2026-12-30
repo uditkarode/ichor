@@ -113,14 +113,19 @@ Bolt bolt_at(FRAME, uint instance, uint3 v, float2 bary, float3 e1, float3 e2, f
     return b;
 }
 
-// Pile and grain have no threads that would break, so their picture is moved from spot to spot, which hides that it repeats: after Quilez
-// 2015, "Texture repetition". `at` becomes the place in the picture for this spot, and `other` that for the one that it goes over into,
-// whose share comes back.
+// The picture is moved from spot to spot, which hides that it repeats: after Quilez 2015, "Texture repetition". Pile and grain have no threads that
+// would break, and weaves go on where they are moved by whole repeats. `at` becomes the place in the picture for this spot, and `other` that for the
+// one that it goes over into, whose share comes back.
 float scatter(Threads t, INOUT(float2) at, OUT(float2) other) {
     other = at;
-    if (!t.grain) return 0.0f;
+    if (t.alike.x == 0.0f) return 0.0f;
     float k = noise4(float3(at * 1.3f, 0.5f)).x * 7.0f, i = floor(k);
-    other += dice4(hash1(uint(i) + 1u)).xy;
-    at += dice4(hash1(uint(i))).xy;
+    float2 by = dice4(hash1(uint(i))).xy, next = dice4(hash1(uint(i) + 1u)).xy;
+    if (t.alike.x > 0.0f) {
+        by = floor(by * t.alike) / t.alike;
+        next = floor(next * t.alike) / t.alike;
+    }
+    other += next;
+    at += by;
     return smoothstep(0.3f, 0.7f, k - i);
 }

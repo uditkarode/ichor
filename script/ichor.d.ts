@@ -1607,7 +1607,7 @@ declare module "ichor" {
   export type EngineMaterial = "oak" | "walnut" | "pine" | "steel" | "brass" | "iron" | "paper" | "leather" | "plaster" | "brick" | "concrete" | "tiles" | "glass" | "rubber" | "cloth" | "plastic" | "paint"
   /**
    * What cloth is made of. It says how it takes the light and which threads or stitches one sees up close: "cotton" is that of shirts and tablecloths, "twill" that
-   * of chinos, "jersey" that of T-shirts, "rib" that of cuffs, "knit" that of sweaters, "fleece" that of hoodies, "wool" that of coats, and "nylon"
+   * of chinos, "jersey" that of T-shirts, "rib" that of collars and cuffs, "knit" that of sweaters, "fleece" that of hoodies, "wool" that of coats, and "nylon"
    * that of rain jackets and padded ones. Its color is that of the material. For a model from a file, `materials` says it for each of
    * its materials. While the game runs, `ichor do material NAME fabric=wool` changes it and keeps it in `materials.json`.
    * @example
