@@ -13,8 +13,8 @@ float2 first_bloom_uv(FRAME, float2 uv) {
 }
 
 // The fourth number is the brightness with lamps at no more than `LAMP_SHOWN`.
-float4 bloom_from(FRAME, bool first, uint level, float2 uv) {
-    if (!first) return tex_clamp(F.bloom_levels[level - 1u].t, level == 1u ? first_bloom_uv(F, uv) : uv);
+float4 bloom_from(FRAME, bool first, uint level, float2 edge, float2 uv) {
+    if (!first) return tex_clamp(F.bloom_levels[level - 1u].t, min(uv, edge));
     float3 c = tex_clamp(F.linear, uv).rgb;
     float bright = max(max3(c) * F.state[0].exposure, 1e-9f);
     return float4(c * min(LAMP_GLOWS / bright, 1.0f), luminance(c) * min(LAMP_SHOWN / bright, 1.0f));
@@ -23,12 +23,21 @@ float4 bloom_from(FRAME, bool first, uint level, float2 uv) {
 // Fills level `push.a` from the one above it, and with the light kept from lamps if `push.b` is 1.
 void shrink_bloom(FRAME, Push push, uint2 px, bool first) {
     float2 uv = (float2(px) + 0.5f) / bloom_size(F, push.a + 1u), d = 1.0f / bloom_size(F, push.a);
-    float4 c = bloom_from(F, first, push.a, uv) * 0.125f;
+    // When reading the first level in the upscaler output, transform
+    // the center and spacing just once for all thirteen samples.
+    float2 edge = float2(1.0f);
+    if (!first && push.a == 1u && F.denoiser != DENOISER_OWN) {
+        float2 size = bloom_size(F, 1u), scale = size / F.size_out;
+        uv *= scale;
+        d *= scale;
+        edge = (size - 0.5f) / F.size_out;
+    }
+    float4 c = bloom_from(F, first, push.a, edge, uv) * 0.125f;
     for (int i = 0; i < 4; i++) {
         float2 s = float2((i & 1) != 0 ? 1.0f : -1.0f, (i & 2) != 0 ? 1.0f : -1.0f);
-        c += bloom_from(F, first, push.a, uv + s * d) * 0.125f;
-        c += bloom_from(F, first, push.a, uv + s * d * 2.0f) * 0.03125f;
-        c += bloom_from(F, first, push.a, uv + (i < 2 ? float2(s.x, 0.0f) : float2(0.0f, s.x)) * d * 2.0f) * 0.0625f;
+        c += bloom_from(F, first, push.a, edge, uv + s * d) * 0.125f;
+        c += bloom_from(F, first, push.a, edge, uv + s * d * 2.0f) * 0.03125f;
+        c += bloom_from(F, first, push.a, edge, uv + (i < 2 ? float2(s.x, 0.0f) : float2(0.0f, s.x)) * d * 2.0f) * 0.0625f;
     }
     if (push.b != 0u) c += float4(tex_clamp(F.glare, uv).rgb, 0.0f);
     if (first && F.spark_count > 0u) {
