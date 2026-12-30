@@ -227,6 +227,22 @@ class Bodies(Case):
             self.refused(lambda e=entry: self.check(said=SAID | {"materials": SAID["materials"] | {"shirt": e}}), words)
         self.refused(lambda: self.check(said=SAID | {"face": SAID["face"] | {"aa": "open"}}), 'face.aa is "open"', "no blend shape")
 
+    def test_glass_that_the_engine_refuses_is_refused(self):
+        def body(through, **more):
+            b = Body()
+            made = b.g["materials"][1]
+            made |= {"extensions": {"KHR_materials_transmission": through}} | more
+            made["pbrMetallicRoughness"] = {"roughnessFactor": 0, "metallicFactor": 0} | more.get("pbrMetallicRoughness", {})
+            return b
+        whole = {"transmissionFactor": 1}
+        for b, words in (
+            (body({"transmissionFactor": 0.4}), "lets 40% of the light through"), (body(whole | {"transmissionTexture": {"index": 0}}), "as a picture says"), (body(whole, pbrMetallicRoughness={"metallicFactor": 0.5}), "where it is no metal"),
+            (body(whole, emissiveFactor=[0, 0.2, 0]), "is glass and gives off light"), (body(whole, alphaMode="MASK"), "is glass with holes"),
+        ):  # fmt: skip
+            self.refused(lambda b=b: self.check(b, SAID), 'the material "eyes"', words)
+        for b in (body(whole), body(whole, pbrMetallicRoughness={"metallicFactor": 1}), body({"transmissionFactor": 0}, emissiveFactor=[1, 1, 1])):
+            self.assertTrue(self.check(b, SAID)["ok"])
+
     def test_a_new_file_gets_all_that_is_missing(self):
         path = Body().write(self.folder / "man.glb")
         answer = self.refused(lambda: self.add(path), "bones.hips is not said", count=15 + 3 + 5 + 5)

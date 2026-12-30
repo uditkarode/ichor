@@ -30,6 +30,8 @@ FACE = {
 }  # fmt: skip
 OF_MATERIAL, OF_LABEL = ("is", "fabric", "threads", "bolt", "runs", "labels"), ("is", "fabric", "threads", "bolt", "runs", "garment")
 RUNS = {"u": 0.0, "v": np.pi / 2}
+# What keeps the glass of its file. All else is skin, cloth or hair, whatever its file says about light that goes through.
+GLASS = ("eyes", "mouth", "glasses", "thing")
 # How threads run, as the engine takes it: up each piece as it stands, or up in the picture.
 THREADS = ("hang", "flat")
 # Meters that a body is high, and degrees that a limb may be off its way in a T-pose.
@@ -244,7 +246,22 @@ class Reader:
             if not isinstance(entry, dict):
                 self.refuse(f'{at} has to be an object such as {{"is": "skin"}}, and not {json.dumps(entry)[:60]}')
                 continue
-            self.told.matter[k] = self.matter(entry, at, ("materials", name), OF_MATERIAL, model.path.parent)
+            m = self.told.matter[k] = self.matter(entry, at, ("materials", name), OF_MATERIAL, model.path.parent)
+            if any(part.word in GLASS for part in (m.parts if m.labels is not None else [m])):
+                self.glass(model.looks[k])
+
+    def glass(self, look):
+        """Refuses what the engine can't show: light goes through all of a material there or through none of it, and glass does nothing else."""
+        # No light goes through metal.
+        if look.passes <= 0 or (look.metallic >= 1 and look.metal is None):
+            return
+        part = "as much light through as a picture says" if look.passes_by_picture else f"{look.passes:.0%} of the light through" if look.passes < 1 else "light through where it is no metal" if look.metallic > 0 else ""
+        if part:
+            self.refuse(f'the material "{look.name}" lets {part}, and here light goes through all of a material or through none of it. Give it the transmission 1 and no metal in the model, or the transmission 0')
+        elif max(look.glow) > 0:
+            self.refuse(f'the material "{look.name}" is glass and gives off light, and glass here only lets light through. Take its transmission or its emission out of the model')
+        elif look.alpha == "MASK":
+            self.refuse(f'the material "{look.name}" is glass with holes, which can\'t be shown. Take its transmission or its holes out of the model')
 
     def matter(self, entry, at, where, fields, folder):
         """What an entry says about a material, or about one color of its labels."""

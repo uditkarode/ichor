@@ -46,7 +46,7 @@ class Look:
     def __init__(self, name):
         self.name, self.color, self.roughness, self.metallic, self.glow = name, [1.0, 1.0, 1.0, 1.0], 1.0, 1.0, [0.0, 0.0, 0.0]
         self.base = self.normal = self.rough = self.metal = self.emissive = self.runs = None
-        self.alpha, self.cutoff, self.two_sided, self.passes, self.extras = "OPAQUE", 0.5, False, 0.0, {}
+        self.alpha, self.cutoff, self.two_sided, self.passes, self.passes_by_picture, self.extras = "OPAQUE", 0.5, False, 0.0, False, {}
 
 
 class Part:
@@ -271,7 +271,8 @@ def look_of(f, m, i):
         if (ways := shown(x.get("anisotropyTexture"))) is not None:
             a = np.asarray(ways.convert("RGB"), np.float32) / 127.5 - 1
             out.runs = out.runs + np.arctan2(a[..., 1], a[..., 0])
-    out.passes = float(more.get("KHR_materials_transmission", {}).get("transmissionFactor", 0.0))
+    through = more.get("KHR_materials_transmission", {})
+    out.passes, out.passes_by_picture = float(through.get("transmissionFactor", 0.0)), "transmissionTexture" in through
     out.normal = shown(m.get("normalTexture"))
     out.emissive, out.glow = shown(m.get("emissiveTexture")), factors(m.get("emissiveFactor", [0, 0, 0]), 3)
     strength = float(more.get("KHR_materials_emissive_strength", {}).get("emissiveStrength", 1.0))
