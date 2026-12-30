@@ -59,7 +59,7 @@ float3 lamp_arrives(FRAME, Pixel x, Brdf m, uint light, float2 u, INOUT(uint) rn
     float3 from_ = offset_origin(x.p, front ? ng : -ng), to = near_side(F, from_, a.lamp, point - from_);
     float far_ = length(to);
     bool behind = !front && cloth_here(F) != 0u && m.woven && F.lamps_watched[a.lamp].apart != 0u;
-    float3 left = behind ? lamp_left_behind(F, from_, to / far_, far_, a.lamp, m.diffuse) : lamp_left(F, from_, to / far_, far_, a.lamp);
+    float3 left = behind ? lamp_left_behind(F, from_, to / far_, far_, a.lamp, pixel_diffuse(x)) : lamp_left(F, from_, to / far_, far_, a.lamp);
     return !m.hair || (max3(left) > 0.0f && hair_open(F, x, to / far_, rng)) ? left : float3(0.0f);
 }
 // From nearby each point of a lamp is another light. From farther
