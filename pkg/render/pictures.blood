@@ -123,7 +123,7 @@ priv fn Packing.pack(mut p: Packing, dev: ichor.gpu.Device, packer: Packer, pict
     let pass = ichor.gpu.Gpu.begin_pass(cmd, dev, "pictures", ichor.gpu.TIMER_SLOTS)
     if file.normals {
         ichor.gpu.Gpu.dispatch(pass, packer.unit, texels, frame_at, [picture.w, 0, 0, 0], picture.w, picture.h)
-        ichor.gpu.Gpu.barrier(pass)
+        ichor.gpu.Gpu.shader_barrier(pass)
     }
     for i in 0..levels.len() {
         let from_ = levels[i]
@@ -133,7 +133,7 @@ priv fn Packing.pack(mut p: Packing, dev: ichor.gpu.Device, packer: Packer, pict
         if i + 1 == levels.len() { break }
         let to = levels[i + 1]
         ichor.gpu.Gpu.dispatch(pass, packer.halve, texels, frame_at, [from_.texel.to_u32(), from_.width, from_.height | (if file.srgb { CURVED } else { 0 }), to.texel.to_u32()], to.width, to.height)
-        ichor.gpu.Gpu.barrier(pass)
+        ichor.gpu.Gpu.shader_barrier(pass)
     }
     ichor.gpu.Gpu.end_pass(pass, dev)
     let offsets = [levels[i].block * PACKED_BYTES for i in first..levels.len()]
