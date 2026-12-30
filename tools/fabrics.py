@@ -51,7 +51,10 @@ SCANS = {
     "leather": ("ambient", "Leather030", 2, 450.0, 300.0, 0.0, 0, 0.3, 0.65, 0.5, "pile"),
 }
 # Fabrics whose weft is not dyed, and the share of light that this gives back.
-UNDYED = {"denim": 0.45}
+UNDYED = {"denim": 0.8}
+# How much the light of dark cloth spreads around its mean over 2 millimeters, since yarn is thicker here and thinner there. Photos of a T-shirt in olive from 0.1, 0.7 and
+# 1 meter away have 2.4, 2.7 and 2.3 % for waves of 2.5 to 5 millimeters and 1.9 % for those of 5 to 10, without the noise of the camera. The contrast of the photo is taken out.
+UNEVEN = {"jersey": 0.019}
 
 
 def fetch(path, url):
@@ -287,6 +290,18 @@ def hairs(rng, wide, many, long):
     return np.asarray(image, np.float32).reshape(SIDE, fine, SIDE, fine).mean((1, 3)) / 255
 
 
+def open_sky(height, texel, white):
+    """The share of the light from all sides that gets to each place of a relief. `white` is what the surface gives back, which lights up what lies between."""
+    seen = np.zeros_like(height)
+    for way in np.arange(16) * np.pi / 8:
+        steepest = np.zeros_like(height)
+        for far in (1.5, 2.5, 4, 6, 9, 13, 19, 28):
+            x, y = int(round(np.cos(way) * far)), int(round(np.sin(way) * far))
+            steepest = np.maximum(steepest, (np.roll(height, (y, x), (0, 1)) - height) / (np.hypot(x, y) * texel))
+        seen += 1 / (1 + steepest**2) / 16
+    return seen / (1 - (1 - seen) * soft(white, 0.0001 / texel))
+
+
 def uneven(rng, threads, long):
     """How thick each thread is along its way, with a spread of 1: places where more fibers came together are `long` shares of the picture long."""
     a = gaussian_filter(rng.normal(size=(threads, SIDE)), (0, long * SIDE), mode="wrap") + 0.6 * gaussian_filter(rng.normal(size=(threads, SIDE)), (0, 0.25 * long * SIDE), mode="wrap") / 2
@@ -309,6 +324,13 @@ def spun(height, share, tone, fibers, rng, wide, fuzz, long, grooves, deep=(0.02
     return leans(height, texel), shade * (1 - 0.5 * loose) + 0.5 * loose * np.quantile(shade, 0.97), share * (1 - 0.5 * loose) + 0.25 * loose, wide
 
 
+def slowly(rng, threads, long):
+    """A number for each thread that changes along it over `long` shares of the picture, with a spread of 1, and that threads side by side don't share."""
+    a = gaussian_filter(rng.normal(size=(threads, SIDE)), (0, long * SIDE), mode="wrap")
+    a -= gaussian_filter(a, (2.5, 0), mode="wrap")
+    return a / a.std()
+
+
 def denim():
     """Twill with the warp over three threads of weft and under one, with 60 threads of warp and 40 of weft to an inch, as in jeans. The shader gives
     the weft its lighter color, and wears the dye off what stands out."""
@@ -319,40 +341,50 @@ def denim():
     thick = uneven(rng, warps, 0.05), uneven(rng, wefts, 0.05)
     wander = uneven(rng, warps, 0.03), uneven(rng, wefts, 0.03)
     i, j = np.floor(x * warps).astype(int), np.floor(y * wefts).astype(int)
-    # No warp stands out as far as the last each time that it comes up.
-    proud = np.clip(rng.normal(1, 0.05, (warps, wefts // 4)), 0.75, 1.25)
+    # A thread is thick or thin over a centimeter or two, so that its floats are alike and the ridges hold together. How much of the weft shows differs most.
+    proud = 1 + 0.05 * rng.normal(size=(warps, wefts // 4)), 0.06 * slowly(rng, warps, 0.2)
+    shows = 0.72 + 0.34 * rng.normal(size=(wefts, warps // 4)), 0.16 * slowly(rng, wefts, 0.2)
     # Fibers stand off yarn, so that its edges are nowhere straight.
     loose = [streaks(rng, turned, 5, 1.2) * 0.08 for turned in (22, 112)]
     warp, weft, seen = np.full((SIDE, SIDE), -1.0), np.full((SIDE, SIDE), -1.0), i
     for k in (-1, 0, 1):
         n = i + k
         # Up in the picture the ridges run to the right. `p` is below the weft from 0 to 1, and on top from there to 4.
-        q = y * wefts + n % warps + 0.10 * wander[0][(n + 31) % warps, row] + 0.25 * loose[1]
-        p, own = q % 4.0, proud[n % warps, np.floor(q / 4).astype(int) % (wefts // 4)]
-        up = 1 - np.minimum(np.abs(p - 2.5) / 2.0, 1) ** 2.4
+        q = y * wefts + n % warps + 0.07 * wander[0][(n + 31) % warps, row] + 0.12 * loose[1]
+        p, own = q % 4.0, np.clip(proud[0][n % warps, np.floor(q / 4).astype(int) % (wefts // 4)] + proud[1][n % warps, row], 0.6, 1.4)
+        up = 1 - np.minimum(np.abs(p - 2.5) / 2.0, 1) ** 1.8
         # Where it dives a warp is pressed together, and where it lies on top it spreads over its neighbors, and leans towards the one that comes up next.
-        full = (0.92 + 0.46 * up**0.7) * (1 + 0.07 * thick[0][n % warps, row]) * (0.6 + 0.4 * own)
-        u = 2 * (x * warps - n - 0.24 * np.sin(np.pi * (p - 0.5) / 2)) - 1 - 0.16 * wander[0][n % warps, row] + loose[0]
-        h = 0.00012 * up * own + 0.00015 * full * np.sqrt(np.maximum(1 - 0.97 * (u / full) ** 2, 0)) - 0.001 * (np.abs(u) > full)
+        full = (0.9 + 0.27 * up**0.7) * (1 + 0.07 * thick[0][n % warps, row]) * (0.6 + 0.4 * own)
+        u = 2 * (x * warps - n - 0.08 * np.sin(np.pi * (p - 0.5) / 2)) - 1 - 0.16 * wander[0][n % warps, row] + loose[0]
+        h = 0.00026 * up * own - 0.00013 + 0.0002 * full * np.sqrt(np.maximum(1 - 0.99 * (u / full) ** 2, 0)) - 0.001 * (np.abs(u) > full)
         seen = np.where(h > warp, n % warps, seen)
         warp = np.maximum(warp, h)
     for k in (-1, 0, 1):
         n = j + k
         v = 2 * (y * wefts - n) - 1 - 0.14 * wander[1][n % wefts, column] + loose[1]
-        over = np.maximum(1 - (np.abs((x * warps + n % wefts) % 4.0 - 0.5) / 0.75) ** 2, 0)
-        full = 0.8 * (1 + 0.1 * thick[1][n % wefts, column])
-        weft = np.maximum(weft, -0.00008 + 0.00019 * over + 0.00011 * full * np.sqrt(np.maximum(1 - 0.94 * (v / full) ** 2, 0)) - 0.001 * (np.abs(v) > full))
+        q = x * warps + n % wefts
+        # It comes up over one warp as a round dot, and lies too deep to be seen everywhere else.
+        over = np.maximum(1 - (np.abs(q % 4.0 - 0.5) / 0.6) ** 3, 0) * np.clip(shows[0][n % wefts, np.floor(q / 4).astype(int) % (warps // 4)] + shows[1][n % wefts, column], 0.35, 1.3)
+        full = 0.6 * (1 + 0.1 * thick[1][n % wefts, column])
+        weft = np.maximum(weft, -0.0002 + 0.00036 * over + 0.00011 * full * np.sqrt(np.maximum(1 - 0.94 * (v / full) ** 2, 0)) - 0.001 * (np.abs(v) > full))
     # Gaps between threads lead down to other dyed ones.
-    share = soft((warp >= weft).astype(np.float64), 0.6)
-    tone = (1 + 0.05 * thick[0][seen, row]) * share + (1 - share)
+    share = soft(((warp >= weft) | (weft <= 0)).astype(np.float64), 0.6)
+    height = np.maximum(np.maximum(warp, weft), 0.0)
+    # Between the threads there is only shade, which the light from white weft fills.
+    tone = ((1 + 0.05 * thick[0][seen, row]) * share + (1 - share)) * open_sky(soft(height, 0.9), wide / SIDE, 0.12 * share + 0.6 * (1 - share))
     fibers = streaks(rng, 22, 12, 0.6) * share + streaks(rng, 112, 12, 0.6) * (1 - share)
-    return spun(np.maximum(np.maximum(warp, weft), 0.0), share, tone, fibers, rng, wide, 2.2, 0.0016, 0.07, (0.12, 0.85), 2.0, 0.02)
+    lean, *rest = spun(height, share, tone, fibers, rng, wide, 2.2, 0.0016, 1.0, coarse=2.0, even=0.02)
+    # Light goes into thick yarn and comes out beside, so its flanks look flatter than they are.
+    return 0.65 * lean, *rest
 
 
-def stitches(rng, columns, rows, leg, places, slip, thick):
+def stitches(rng, columns, rows, leg, places, slip, thick, rough=1.0, behind=0.38, tilt=0.0, differ=0.0):
     """The right side of plain knitting. Both legs of a stitch lie on top and lean apart, and their upper ends go behind the next stitch. In shares of a column,
     `leg` is half of the width of a leg, `places` how far from the middle it begins and ends, and `slip` how far it lies out of its place. The yarn is `thick`
-    meters thick. Gives the height, what of it is yarn on top, the tone, and the fibers along the legs."""
+    meters thick and `rough` times as uneven as that of a sweater, and what shows between the legs lies at `behind` of its thickness. Gives the height, what of
+    it is yarn on top, the tone, and the fibers along the legs. The twist of single yarn turns each stitch, so that its upper end lies `tilt` farther to the left. Then its
+    right leg goes on from that of the stitch below as a line along the column and lies on top, and the left ones lean between these lines as short strokes. From stitch to stitch
+    the light of the yarn differs by the share `differ`."""
     y, x = np.mgrid[0:SIDE, 0:SIDE] / SIDE
     # All stitches of a row are of one yarn.
     fat, wander = uneven(rng, rows, 0.12), uneven(rng, columns, 0.04)
@@ -364,19 +396,22 @@ def stitches(rng, columns, rows, leg, places, slip, thick):
     u = x - np.floor(x) - 0.5
     grain, pixels = streaks(rng, 12, 9, 0.7), SIDE / rows
     # What shows between them is the yarn behind.
-    height, tone, best, fibers = np.full((SIDE, SIDE), 0.38 * thick), np.full((SIDE, SIDE), 1.0), np.full((SIDE, SIDE), -1.0), np.zeros((SIDE, SIDE))
+    height, tone, best, fibers = np.full((SIDE, SIDE), behind * thick), np.full((SIDE, SIDE), 1.0), np.full((SIDE, SIDE), -1.0), np.zeros((SIDE, SIDE))
     off, turn = rng.normal(size=(2, rows, columns)) * slip, rng.uniform(0, SIDE, (2, rows, columns))
+    each = 1 + differ * rng.normal(size=(rows, columns)) if differ else np.ones((rows, columns))
     for back in (0, 1, 2):
         j = np.floor(up).astype(int) - back
         t = (up - j) / 1.75
         lies = np.sin(np.pi * np.clip(0.06 + 0.86 * t, 0, 1)) ** 0.8
         for n, side in enumerate((-1, 1)):
-            middle = side * (places[0] + (places[1] - places[0]) * smooth(0.0, 0.85, t)) + off[n, j % rows, i]
-            across = (u - middle) / (leg * (1 + 0.07 * fat[j % rows, column])) + loose
+            middle = side * (places[0] + (places[1] - places[0]) * smooth(0.0, 0.85, t)) - tilt * (smooth(0.0, 0.85, t) - 0.5) + off[n, j % rows, i]
+            # Yarn that leans is as thick as any other, so it is wider from side to side.
+            lean = (side * (places[1] - places[0]) - tilt) / 0.85 / 1.75 * rows / columns
+            across = (u - middle) / (leg * np.hypot(1, lean) * (1 + 0.07 * rough * fat[j % rows, column])) + loose
             # It comes up from behind, lies on top, and goes behind again.
-            h = np.where((np.abs(across) < 1) & (t < 1), thick * (0.56 * lies + 0.44 * np.sqrt(np.maximum(1 - 0.94 * across**2, 0))), -1.0)
+            h = np.where((np.abs(across) < 1) & (t < 1), thick * (0.56 * lies + 0.44 * np.sqrt(np.maximum(1 - 0.94 * across**2, 0)) + 0.5 * tilt * side), -1.0)
             top = h > height
-            tone = np.where(top, 1 + 0.03 * fat[j % rows, column], tone)
+            tone = np.where(top, each[j % rows, i] * (1 + 0.03 * rough * fat[j % rows, column]), tone)
             wound = map_coordinates(grain, [-1.75 * t * pixels + turn[n, j % rows, i], across * leg * SIDE / columns], order=1, mode="wrap")
             fibers = np.where(top, wound, fibers)
             best = np.where(top, 1.0, best)
@@ -385,9 +420,13 @@ def stitches(rng, columns, rows, leg, places, slip, thick):
 
 
 def jersey():
-    """36 columns of stitches and 50 rows to an inch, as in T-shirts."""
+    """36 columns of stitches and 54 rows to an inch, as in T-shirts, of single yarn."""
     rng, wide = np.random.default_rng(8), 0.045
-    return spun(*stitches(rng, 64, 88, 0.195, (0.11, 0.30), 0.012, 0.00014), rng, wide, 1.6, 0.0016, 0.7)
+    height, share, tone, fibers = stitches(rng, 64, 96, 0.135, (0.05, 0.43), 0.025, 0.0004, 0.2, 0.0, 0.37, 0.028)
+    # Loops lie over each other, so the cloth is twice as thick as its yarn, and the gaps are that deep. Light goes into yarn and comes out beside, which evens
+    # out its flanks.
+    tone = tone * open_sky(soft(height, 0.9), wide / SIDE, np.full_like(height, 0.2))
+    return spun(0.2 * height, share, tone, fibers, rng, wide, 1.6, 0.0016, 1.0)
 
 
 def knit():
@@ -399,7 +438,7 @@ def knit():
 def rib():
     """The collar of a T-shirt: by turns one column of stitches that stands out and one that lies behind, 1.2 mm from one to the next, and 48 rows to an inch."""
     rng, wide, pairs = np.random.default_rng(10), 0.048, 40
-    height, share, tone, fibers = stitches(rng, 2 * pairs, 90, 0.195, (0.11, 0.30), 0.012, 0.00017)
+    height, share, tone, fibers = stitches(rng, 2 * pairs, 90, 0.21, (0.08, 0.34), 0.012, 0.00017, 0.6, 0.55)
     x = np.arange(SIDE) / SIDE * pairs
     t = x - np.floor(x)
     # The column in front takes up 0.72 of the width, and the other is pressed together in between.
@@ -424,7 +463,7 @@ def silk():
 
 # Those that are not simply cut out of a scan, and how often their weave repeats across and along the picture: every 4 threads in this twill and
 # every 2 in plain weave.
-DRAWN = {"denim": (denim, 27, 18), "jersey": (jersey, 64, 88), "knit": (knit, 24, 35), "rib": (rib, 40, 90), "nylon": (nylon, 61, 48), "silk": (silk, 90, 62)}
+DRAWN = {"denim": (denim, 27, 18), "jersey": (jersey, 64, 96), "knit": (knit, 24, 35), "rib": (rib, 40, 90), "nylon": (nylon, 61, 48), "silk": (silk, 90, 62)}
 
 
 def save(name):
@@ -443,8 +482,8 @@ def save(name):
     low, high = np.quantile(height, (0.002, 0.998))
     square = (lean**2).sum(2)
     most = float(np.quantile(square, 0.998))
-    # What the mean normal lacks of its length: light over the whole is as strong as on a flat surface.
-    facing = float((1 / np.sqrt(1 + square)).mean())
+    # How much of the light such slopes give back: that from the front by their cosine, that from all sides by how much of the sky they see. This is the mean of both.
+    facing = float((shade * (1 + 3 / np.sqrt(1 + square)) / 4).mean())
     seen = np.clip((height - low) / (high - low), 0, 1)
     pic = lambda *a: Image.fromarray((np.clip(np.dstack(a), 0, 1) * 255 + 0.5).astype(np.uint8))
     flat = np.zeros_like(shade)
@@ -454,7 +493,7 @@ def save(name):
     alike = DRAWN[name][1:] if name in DRAWN else (0, 0) if SCANS[name][5] else (-1, -1)
     lit = warp * shade
     top = float((seen * lit).sum() / lit.sum())
-    row = [wide, steepest, most, float(np.clip(square / most, 0, 1).mean() * most), high - low, float(warp.mean()), facing, UNDYED.get(name, 0.0), top, float(np.sqrt((lit * (seen - top) ** 2).sum() / lit.sum())), *alike]
+    row = [wide, steepest, most, float(np.clip(square / most, 0, 1).mean() * most), high - low, float(warp.mean()), facing, UNDYED.get(name, 0.0), top, float(np.sqrt((lit * (seen - top) ** 2).sum() / lit.sum())), UNEVEN.get(name, 0.0), *alike]
     note(name, ", ".join(number(x) for x in row))
 
 

@@ -35,8 +35,9 @@ struct SheetCrease { uint a, b, c, d; float push; };
 struct SheetState { uint x, y, z; float light; packed_float3 v; float shared; };
 
 // What the small steps of a turn have to know of a point: what it hears of its rings, the solids near it, and whether it is held or asleep. `meets` has how many
-// SheetMeets it keeps, then the skins of solids among them, and then how many of other points it is part of, in 8, 8 and 16 bits.
-struct SheetTurn { float light, loss, squeezed, slope, hard; uint more, shapes, about, bends, meets; };
+// SheetMeets it keeps, then the skins of solids among them, and then how many of other points it is part of, in 8, 8 and 16 bits. `lasting` is the force that stays as it is for the
+// turn, of the air and of stretch that lasts.
+struct SheetTurn { float light, loss, squeezed, slope, hard; uint more, shapes, about, bends, meets; packed_float3 lasting; };
 #define TURN_HELD 1u
 #define TURN_STILL 2u
 #define TURN_FOLLOWS 4u
@@ -91,7 +92,9 @@ struct SheetCling { uint a, b, c; float second, third, high; };
 // How a vertex of the drawn mesh hangs on its triangle. `shares` has those of the second and the third corner, as 16 bits each from -1 to 1.
 // `normal` and `tangent` are directions as `pack_direction` makes them, with z out of the cloth, x along the weft and y square to both. The tangent has the side of
 // the bitangent as `Vertex` does. `weft` has how much of the ways from the first corner to the two others makes up the way of the weft.
-struct Wrap { uint a, b, c; uint shares; float out_; uint normal, tangent; uint weft; };
+// `beside` is how far it is from its spot along x and y, as 16 bits each from -1 to 1 times `WRAP_BESIDE` meters.
+#define WRAP_BESIDE 0.064f
+struct Wrap { uint a, b, c; uint shares; float out_; uint normal, tangent; uint weft; uint beside; };
 
 #define SOLID_GROUND 0u
 #define SOLID_BALL 1u
