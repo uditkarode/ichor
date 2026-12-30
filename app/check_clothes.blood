@@ -53,6 +53,22 @@ test "a file of a garment is told with all that is wrong, and where" {
     assert answer.starts_with("{\"ok\":false,\"why\":\"") && answer.contains("{\"at\":\"title\",\"line\":3,\"why\":\"it is 5\"") && answer.contains("\"at\":\"pattern\",\"line\":1")
 }
 
+test "ichor help patterns tells what a seam is where its file says nothing" {
+    provide { std.sys.Host } {
+        let help = std.sys.Fs.read_text("script/runtime/patterns.ts")?
+        let parts = help.split("`")
+        let example = parts[parts.find_index(|p| p.starts_with("{\n  \"ichor\": \"garment 1\"")) ?? 0]
+        let plain = ichor.clothes.read_garment(example).garment.seams[0].sewing
+        assert plain.kind == "plain" && plain.rows == 0 && help.contains("A seam that `sewing` does not name is a plain one without stitches that show.")
+        let more = ", \"sewing\": [{ \"seam\": [0], \"rows\": 1, \"thread\": \"#ffffff\", \"from_edge\": 0.002, \"stitch\": 0.003 }]\n}"
+        let read = ichor.clothes.read_garment("${example[0..example.len() - 2]}$more")
+        assert read.faults == []
+        let s = read.garment.seams[0].sewing
+        let told = "kind ${s.kind}, rows 0, stitches ${if s.chain { "chain" } else { "lock" }}, thick ${s.thick}, pucker ${s.pucker}, takes_up ${s.takes_up} and allowance ${s.allowance} where they are left out"
+        if !help.contains(told) { std.test.fail_msg("the help lacks: $told") }
+    }
+}
+
 test "the garment that ichor help patterns shows has no faults" {
     provide { std.sys.Host } {
         let parts = std.sys.Fs.read_text("script/runtime/patterns.ts")?.split("`")
