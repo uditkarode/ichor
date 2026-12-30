@@ -38,6 +38,25 @@ test "what may not be passed on stays out" {
     assert without_maker(files, "/g/assets", "$words\nchair, walk, radio, pirates and yuna: made for this game").len() == 0
 }
 
+test "a game takes along the garments that someone in it can come to wear, its own ones first" {
+    provide { std.sys.MemFs } {
+        let label: fn(str) -> str = { title => "{\"ichor\":\"${ichor.clothes.FORMAT}\",\"title\":\"$title\",\"source\":\"by Ann\",\"license\":\"CC0\",\"order\":20,\"fabric\":\"jersey\",\"dye\":\"#aa3333\"}" }
+        for (folder, name, title) in [("/e", "tee", "T-shirt"), ("/g", "tee", "Our shirt"), ("/e", "jeans", "Jeans"), ("/e", "coat", "Coat")] {
+            std.sys.Fs.make_dir_all("$folder/$CLOTHES/$name")?
+            std.sys.Fs.write("$folder/$CLOTHES/$name/$name${ichor.clothes.ENDING}", std.bytes.of_str(label(title)))?
+            std.sys.Fs.write("$folder/$CLOTHES/$name/print.dds", std.bytes.of_str("x"))?
+        }
+        let filling = try { ichor.game.filling_in("{\"things\":[],\"people\":[{\"name\":\"ann\",\"kind\":\"ann\",\"figure\":\"Ann\",\"at\":[0,0,0],\"heading\":0,\"wardrobe\":[\"tee\"]}],\"player\":null,\"player_wardrobe\":[\"jeans\",\"tee\"]}")? } catch { ichor.game.Wrong { json } => { assert json == ""; return } }
+        assert garments_in(filling) == ["tee", "jeans"]
+        let c = Cargo { folders: ichor.game.Folders { engine: "/e", game: "/g" } }
+        for name in garments_in(filling) { c.add_garment(name)? }
+        let to = [l.to.clone() for l in c.files.values_view()]
+        to.sort()
+        assert to == ["assets/clothes/jeans/jeans.garment.json", "assets/clothes/jeans/print.dds", "game/assets/clothes/tee/print.dds", "game/assets/clothes/tee/tee.garment.json"]
+        assert c.tailors == ["Our shirt: by Ann, CC0", "Jeans: by Ann, CC0"]
+    }
+}
+
 test "a model tells who made it" {
     assert credit_in("  credit: \"CC0, Vase, by Ann\",") == .Some("CC0, Vase, by Ann")
     assert credit_in("export default model({ file: \"a.glb\", credit: \"Chairs by Ann, CC BY 4.0\" })") == .Some("Chairs by Ann, CC BY 4.0")

@@ -256,6 +256,8 @@ pub fn make(g: Garment, size: f32) -> Made fails { Fault } {
         for h in halves { let _ = nets[h.0].halve(h.1, h.2) }
     }
 
+    let .Some(ranks) = g.ranks() else { fail Fault { at: "pattern.panels", why: "some pieces lie on each other in a circle, by their patches, buttons and \"under\"", right: "an order in which each piece is over or under the others" } }
+    if ranks.any(|r| r > 15) { fail Fault { at: "pattern.panels", why: "more than 16 pieces lie on each other", right: "fewer pieces on top of each other" } }
     let sheet = ichor.cloth.Sheet { name: g.name.clone(), order: g.order, points: std.Vec.filled(count, math.Vec3.ZERO) }
     for i in 0..nets.len() {
         let p = g.piece(i.to_u32())
@@ -268,7 +270,7 @@ pub fn make(g: Garment, size: f32) -> Made fails { Fault } {
         for c in cuts[i].corners {
             let q = [cuts[i].flat[x.to_u64()] for x in c]
             let points: [u32; 3] = [cuts[i].points[c[0].to_u64()], cuts[i].points[c[1].to_u64()], cuts[i].points[c[2].to_u64()]]
-            sheet.triangles.push(ichor.cloth.Triangle { points, bolt: [p.bolt(q[0], out), p.bolt(q[1], out), p.bolt(q[2], out)], fabric, layers: p.layers.to_f32() + doubled.over(q[0], q[1], q[2]) })
+            sheet.triangles.push(ichor.cloth.Triangle { points, bolt: [p.bolt(q[0], out), p.bolt(q[1], out), p.bolt(q[2], out)], fabric, layers: p.layers.to_f32() + doubled.over(q[0], q[1], q[2]), rank: ranks[i] })
         }
     }
     let creases: Map<u64, f32> = Map.new()
