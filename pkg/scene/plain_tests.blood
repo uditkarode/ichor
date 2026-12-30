@@ -110,7 +110,7 @@ test "what a material is comes from the file or the game, and its name says noth
 test "a bone has the size of what is above it" {
     let g = std.json.decode<GFile>("{\"nodes\":[{\"scale\":[100,100,100],\"children\":[1]},{\"name\":\"hip\",\"translation\":[0,0.01,0],\"children\":[2]},{\"name\":\"knee\",\"translation\":[0,0.5,0]}],\"skins\":[{\"joints\":[2,1]}]}")?
     let (bones, slot) = skeleton(g, [], g.skins[0])
-    assert bones.names == ["hip", "knee"] && slot == [1, 0]
+    assert bones.names == ["hip", "knee"] && slot == [1, 0] && bones.joints == slot
     assert bones.rest[0].scale == math.Vec3.splat(100.0) && (bones.rest[0].at.y - 1.0).abs() < 1.0e-5
     assert (bones.places(bones.rest)[1].translation.y - 51.0).abs() < 1.0e-3
     // Joint 7 is not in the list, and joints 0 and 1 change places.

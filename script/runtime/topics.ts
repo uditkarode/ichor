@@ -35,13 +35,13 @@ export const COMMANDS: Record<string, { about: string; more?: string; example: s
 /** What a material of a person can be, as tools/figure_told.py reads it. */
 const BODY_WORDS = {
   skin: "bare skin", eyes: "eyeballs", hair: 'hair, beards and brows. "runs": "u" or "v" says which way it runs on its texture', lashes: "eyelashes", mouth: "teeth, tongue and gums", nails: "nails",
-  glasses: "glasses", cloth: "what is woven, knitted or of leather. It needs a fabric", thing: "anything else, with the metal, roughness and glass of its file",
+  glasses: "glasses", cloth: "what is woven, knitted or of leather. It needs a fabric, and threads or bolt", thing: "anything else, with the metal, roughness and glass of its file",
 }
 const BODY = `// thief.body.json, beside thief.glb
 {
   "bones": { "hips": "Hips", "spine": "Spine", "chest": "Chest", "neck": "Neck", "head": "Head", "leftUpperArm": "Arm.L", ... },
   "person": "man",
-  "materials": { "Body": { "is": "skin" }, "Coat": { "is": "cloth", "fabric": "wool" }, "Buckle": { "is": "thing" } },
+  "materials": { "Body": { "is": "skin" }, "Coat": { "is": "cloth", "fabric": "wool", "threads": "hang" }, "Buckle": { "is": "thing" } },
   "face": { "blinkLeft": "Blink_L", "blinkRight": "Blink_R", "aa": null, "mouthSmileLeft": null, "mouthSmileRight": null },
   "about": "a thin man in a long gray coat", "source": "https://example.com/thief", "license": "CC BY 4.0"
 }`
@@ -457,10 +457,11 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
     needed_bones: "hips, spine, head, and with left and right before them UpperArm, LowerArm, Hand, UpperLeg, LowerLeg, Foot. They have the names of VRM 1.0, and so do the others that it can have, down to leftIndexDistal.",
     materials: BODY_WORDS,
     fabrics: "ichor help fabric lists them, such as denim, jersey, wool and leather. none is for what has no threads that one could see, such as a cape of plastic",
-    labels: 'Where one material is several things, { labels: "what.png" } names a picture of flat colors on the same texture coordinates, and what.json beside it says what each color is: {"#ff0000": {"is": "cloth", "garment": "jacket", "fabric": "wool"}, "#00ff00": {"is": "skin"}}',
+    threads: "How those of a fabric run: hang is up each piece as it stands, as in clothes, and flat is up in the picture. Where 1 in the texture coordinates is so many meters of cloth, bolt: [WIDE, HIGH] says it in place of threads, with the degrees that the warp is turned clockwise as a third number",
+    labels: 'Where one material is several things, { labels: "what.png" } names a picture of flat colors on the same texture coordinates, and what.json beside it says what each color is: {"#ff0000": {"is": "cloth", "garment": "jacket", "fabric": "wool", "threads": "hang"}, "#00ff00": {"is": "skin"}}',
     follows: 'Skin and things that hang on no bone need one: "follows": {"scarf_end": "chest"}. null leaves a thing out that is no part of the body.',
     face: "Names of blend shapes for blinkLeft, blinkRight, aa (the mouth opens), mouthSmileLeft and mouthSmileRight, or null.",
-    exact_names: "What the model says itself does not have to be in the file: bones with the names of VRM 1.0, shapes with those of VRM 1.0 or ARKit, and materials with is and fabric in their extras.",
+    exact_names: "What the model says itself does not have to be in the file: bones with the names of VRM 1.0, shapes with those of VRM 1.0 or ARKit, and materials with is, fabric and threads in their extras.",
     license: 'One of the words in licenses/sources.json of the engine, such as CC0, CC BY 4.0 or "own work". What allows less than to pass it on in a game is "not to pass on".',
     movements: "A file for ichor add clip says its bones in the same way, and needs nothing else of this. At rest the arms may hang lower than in a T-pose.",
     example: BODY,

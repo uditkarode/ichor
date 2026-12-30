@@ -140,13 +140,14 @@ priv fn picture_of(t: GTexture) -> Option<u64> {
 /// it is, as in figure.blood, with `gloss`, how glossy that is and where it is skin, and `strands`, which way its hair runs. A `scanned` one has
 /// the pits of a scan. When something shines is "night" for from dusk to dawn, "dims" for what has less light then, and "runs" for that with a
 /// pattern that moves. `around` is the index of refraction of what is around solid glass, `dust` how much dust lies on it, and `gray` the share
-/// of the color that feet, wheels and weather have taken from ground. With the `relief` "shadows" the bumps of its normal map cast shadows on it
+/// of the color that feet, wheels and weather have taken from ground. What is `finished` shows all of weather, wear and gloss in its
+/// pictures already. With the `relief` "shadows" the bumps of its normal map cast shadows on it
 /// in the sun, and with "carved" its triangles have their shape. `fabric` is what it is woven or knitted of, and `fabrics` a picture that says it
 /// for each place. How its threads run is `bolt`, with the meters that 1 is in the texture coordinates across and down and the degrees that the
 /// warp is turned clockwise from up in the picture, or else `threads`: "flat" or "hang", as in `Threads`. `stones` is a map of the single stones
 /// of a wall or of paving, which tools/stones.py makes. Without `vertex_colors` the colors of the corners in its meshes mean something else and
 /// don't show.
-@derive(std.Json) priv struct GMaterialExtras { is: str = "", like: str = "", layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, gray: f64 = 0.0, relief: str = "", solid: str = "", fabric: str = "", fabrics: Option<GTextureRef>, threads: str = "", bolt: Vec<f64> = [], stones: Option<GTextureRef> = .None, vertex_colors: bool = true, scanned: bool = false }
+@derive(std.Json) priv struct GMaterialExtras { is: str = "", like: str = "", layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, gray: f64 = 0.0, finished: bool = false, relief: str = "", solid: str = "", fabric: str = "", fabrics: Option<GTextureRef>, threads: str = "", bolt: Vec<f64> = [], stones: Option<GTextureRef> = .None, vertex_colors: bool = true, scanned: bool = false }
 @derive(std.Json) priv struct GSkin { joints: Vec<u64>, @std.Json(rename: "inverseBindMatrices") inverse_bind: Option<u64>, extras: Option<GFit> }
 @derive(std.Json) priv struct GTarget { node: Option<u64>, path: str }
 @derive(std.Json) priv struct GChannel { sampler: u64, target: GTarget }
@@ -210,12 +211,18 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
     if m.two_sided { out.flags |= MATERIAL_TWO_SIDED }
     match out.matter {
         .Leaves => out.flags |= MATERIAL_FOLIAGE
-        .Wall => out.flags |= MATERIAL_WALL
-        .Ground | .Sidewalk | .Curb => out.flags |= MATERIAL_GROUND
-        .Road => out.flags |= MATERIAL_GROUND | MATERIAL_ROAD
         .Curtain => out.flags |= MATERIAL_CURTAIN
-        .Paint => out.flags |= MATERIAL_PAINT
         _ => {}
+    }
+    // Shaders add weather, wear and gloss to what has these flags.
+    if !(if m.extras is .Some(e) { e.finished } else { false }) {
+        match out.matter {
+            .Wall => out.flags |= MATERIAL_WALL
+            .Ground | .Sidewalk | .Curb => out.flags |= MATERIAL_GROUND
+            .Road => out.flags |= MATERIAL_GROUND | MATERIAL_ROAD
+            .Paint => out.flags |= MATERIAL_PAINT
+            _ => {}
+        }
     }
     out.normal_texture = use_texture(mut s, g, pictures, m.normal, false)
     if out.normal_texture != NO_TEXTURE {
@@ -461,6 +468,7 @@ priv fn skeleton(g: GFile, files: [std.bytes.Bytes], skin: GSkin) -> (Skeleton, 
         }
         out.person = person_of(f, out.names)
     }
+    out.joints = slot.clone()
     (out, slot)
 }
 

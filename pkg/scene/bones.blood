@@ -26,6 +26,8 @@ pub struct Skeleton {
     pub rest: Vec<Pose> = []
     /// From where the mesh was made to the bone.
     pub inverse_bind: Vec<math.Transform> = []
+    /// The bone that each joint of the file is, for what else counts them as the file does. Without a file it is empty.
+    pub joints: Vec<u32> = []
     /// How clips fit bones of other lengths than theirs, for figures that were made by `ichor add character`.
     pub fit: Option<Fit> = .None
     /// What the figure of a person says about its body.

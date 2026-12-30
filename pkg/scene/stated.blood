@@ -75,7 +75,7 @@ pub fn Scene.mute_materials(s: Scene) -> Vec<str> {
     [s.material_names[i].clone() for i in 0..shows.len() if shows[i] && s.material_likes[i] == ""]
 }
 
-/// Whether it is woven or knitted and nobody says how its threads run.
+/// Whether it is woven or knitted and nobody says how its threads run. `none` is cloth without threads of its own.
 fn is_unthreaded(e: GMaterialExtras) -> bool { ((e.fabric != "" && e.fabric != "none") || e.fabrics is .Some(_)) && e.threads == "" && e.bolt.len() == 0 }
 
 fn no_extras() -> GMaterialExtras { GMaterialExtras { gloss: .None, strands: .None, fabrics: .None } }

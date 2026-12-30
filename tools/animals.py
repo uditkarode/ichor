@@ -1,13 +1,13 @@
 # /// script
 # requires-python = ">=3.12,<3.14"
 # dependencies = [
-#     "ufbx==0.0.13", "DracoPy==2.2.0", "meshoptimizer==0.2.30a0", "etcpak==0.9.15", "numba==0.68.1",
-#     "pillow==13.0.0", "numpy==2.5.5", "scipy==1.18.1", "usd-core==26.11",
+#     "DracoPy==2.2.0", "meshoptimizer==0.2.30a0", "etcpak==0.9.15", "numba==0.68.1",
+#     "pillow==13.0.0", "numpy==2.5.5", "scipy==1.18.1",
 # ]
 # ///
 """Fetches the animals of the library and makes their figures in assets/animals.
 
-Run it with: uv run tools/animals.py [NAME...]
+Run it with: uv run tools/animals.py [NAME...], which makes those too that they borrow clips from.
 The models are from Sketchfab under CC BY 4.0, out of the Objaverse collection, and are downloaded to assets/cache/animals.
 THIRD_PARTY.md names their authors. tools/labels/animals has NAME.animal.json for each of them, which says how it is built, what its
 clips do and what it borrows from another one.
@@ -27,7 +27,7 @@ from figure_read import Refused
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FROM = "https://huggingface.co/datasets/allenai/objaverse/resolve/main/"
 CACHE, LABELS = ROOT / "assets/cache/animals", ROOT / "tools/labels/animals"
-# Where each one comes from. The wolf is first, because others borrow its clips.
+# Where each one comes from.
 ANIMALS = json.loads((ROOT / "tools/animals.json").read_text())
 
 
@@ -44,10 +44,22 @@ def fetched(name):
     return path
 
 
+def after_lenders(names):
+    """The animals that are asked for, each after those that it borrows clips from. These are made too when they are not there."""
+    out = []
+    for name in names:
+        lenders = (json.loads((LABELS / f"{name}.animal.json").read_text())["borrow"] or {}).values()
+        needed = [x for x in lenders if x in names or not (creature_add.LIBRARY / x).exists()]
+        out += [x for x in dict.fromkeys([*needed, name]) if x not in out]
+    return out
+
+
 def main():
-    for name in sys.argv[1:] or ANIMALS:
+    names = sys.argv[1:] or list(ANIMALS)
+    for name in names:
         if name not in ANIMALS:
             raise Refused(f"there is no {name} here. There are {', '.join(ANIMALS)}")
+    for name in after_lenders(names):
         model, clips = creature_add.read(fetched(name))
         model.title, model.author = ANIMALS[name]["title"], ANIMALS[name]["author"]
         told = creature_file.read(LABELS / f"{name}.animal.json", model, clips)

@@ -8,11 +8,10 @@ from PIL import Image
 from scipy import ndimage
 
 import figure_sheet
-import people
 import props
 from figure_bones import ROLES
 from figure_told import FABRICS
-from pack import Gltf, tangents, to_dds
+from pack import Gltf, smoothen, tangents, to_dds
 
 # The most triangles for someone who is near, farther away, and far, as many as tools/people.py makes.
 DETAILS = (110_000, 28_000, 9_000)
@@ -26,14 +25,14 @@ SKIN = {"skin": 0.2, "nails": 0.5}
 class Group:
     """Triangles of one material: `uv` is of the corners of `tris`, which are vertices of the body. `word` is what it is, as
     figure_told.py has it, or an empty text for several things in one picture, whose words are in `share`. `worth` is how many more
-    triangles it keeps far away than others."""
+    triangles it keeps far away than others. `threads` has how those of its cloth run."""
 
     def __init__(self, layer, tris, uv, look, word="", share=(), worth=None):
         self.layer, self.tris, self.uv, self.look, self.word, self.share = layer, tris, uv, look, word, list(share)
         self.worth = worth or (3.0 if layer in ("head", "hair", "eyes") else 1.0)
         self.base = self.normal = self.gloss = self.metal_rough = self.strands = self.fabrics = self.emissive = None
         self.color, self.metallic, self.roughness, self.glow, self.alpha, self.cutoff = [1, 1, 1, 1], 0.0, 0.6, None, "OPAQUE", 0.5
-        self.fabric, self.passes, self.two_sided = "", 0.0, False
+        self.fabric, self.threads, self.passes, self.two_sided = "", {}, 0.0, False
 
 
 def power(img, most=LARGEST_PICTURE):
@@ -107,7 +106,7 @@ def worn(g, m, parts):
     look = g.look
     rough = np.clip(look.roughness * (small(look.rough) if look.rough is not None else 1.0), 0, 1)
     if m.labels is None:
-        g.fabric = m.fabric
+        g.fabric, g.threads = m.fabric, m.threads
         glossy, skin = shine(m.word, rough), float(m.word in SKIN)
         g.gloss = flat(glossy, skin, 0) if np.ndim(rough) == 0 else picture(glossy, np.full_like(glossy, skin), np.zeros_like(glossy))
         return
@@ -119,8 +118,11 @@ def worn(g, m, parts):
         skin[here] = part.word in SKIN
         number[here] = 16 * (FABRICS.index(part.fabric) + 1) if part.fabric not in ("", "none") else 0
     g.gloss = picture(glossy, skin, np.zeros_like(skin))
-    if any(part.fabric for part in parts):
-        # The warp runs up the picture.
+    g.threads = next((part.threads for part in parts if part.threads), {})
+    if not number.any():
+        g.fabric = next((part.fabric for part in parts if part.fabric), "")
+    else:
+        # The warp runs as the threads of the material do.
         g.fabrics = Image.fromarray(np.dstack([number, np.where(number > 0, 255, 128), np.full_like(number, 128)]).astype(np.uint8))
 
 
@@ -232,7 +234,7 @@ def levels_of(fitted, groups):
         meshes = []
         for level, most in enumerate(DETAILS):
             if count <= most:
-                made = people.smoothen(v, tris) if level == 0 and smooth and g.layer != "hair" else (v, tris)
+                made = smoothen(v, tris) if level == 0 and smooth and g.layer != "hair" else (v, tris)
             else:
                 share = min(most * much / worth.sum() / max(len(tris), 1), 1.0)
                 part = props.simplified(props.Part(None, v[0], v[1], v[2], tris), share, (0.004, 0.012, 0.03)[level] * fitted.body.height)
@@ -303,6 +305,7 @@ def save(fitted, groups, to, name, clips=(), about=None, facts=None):
             made["extras"]["fabrics"] = {"index": len(g.g["textures"]) - 1}
         elif part.fabric:
             made["extras"]["fabric"] = part.fabric
+        made["extras"] |= part.threads
         if part.passes > 0:
             made["extensions"] = {"KHR_materials_transmission": {"transmissionFactor": part.passes}}
             g.g["extensionsUsed"] = list(dict.fromkeys([*g.g["extensionsUsed"], "KHR_materials_transmission"]))

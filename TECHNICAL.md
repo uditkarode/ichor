@@ -144,6 +144,7 @@ The file says it in the `extras` of its materials, its nodes and its scene. In B
 | Material | `"shines": "night"` | What glows does so from dusk to dawn. With `"dims"` it has less light at night. Without it, it always glows. |
 | Material | `"relief": "shadows"` | The bumps of its normal map cast shadows in the sun. |
 | Material | `"gray": 0.45` | The colors of a road, a sidewalk, a curb or the ground go this far towards gray, from 0 to 1. |
+| Material | `"finished": true` | The pictures of a wall, painted wood or a floor outside show weather, wear and gloss already, and Ichor adds none. |
 | Material | `"solid": "walk"` | People walk around it, and what is thrown goes through. `"no"` is for what nothing meets. |
 | Node | `"wind": {"moves": "leans", "root": [0, 0, 0], "reach": 4}` | A plant that stands on `root` and is 4 meters high. A lamp `"hangs"` from `root`, and a `"string"` goes from `root` along `axis` and sags by `reach`. `stiff` from 0 to 1 makes it move less. |
 | Node | `"lit": "some"` | A curtain with a lamp behind it at night: `"dim"`, `"some"` or `"bright"`. |

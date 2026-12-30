@@ -152,7 +152,6 @@ priv fn Foot.keep(mut f: Foot, mut t: ichor.scene.Tape) {
     f.slope.keep(mut t)
     t.flag(mut f.up)
     t.flag(mut f.landed)
-    t.vector(mut f.was)
 }
 
 priv fn Gaze.keep(mut g: Gaze, mut t: ichor.scene.Tape) {
