@@ -13,6 +13,8 @@ pub struct Object {
     pub alive: Option<Body> = .None
     /// Whether it is only seen, as skirting boards are: nothing strikes it.
     pub thin: bool = false
+    /// Whether it is a bottle, a glass or the like, through which the sun throws a pattern of light on what is around it.
+    pub vessel: bool = false
     /// Whether its file says that it can be pushed, which `Scene.loosen` goes by, and its weight in kilograms, or 0 where nobody says it.
     pub loose: bool = false
     pub kg: f32 = 0.0

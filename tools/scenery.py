@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["numpy", "scipy"]
+# dependencies = ["numpy", "scipy", "pillow"]
 # ///
 """Writes into the scene of someone else what is in it: what the wind moves and what holds it, which lamps and windows shine, where one sits.
 
@@ -11,7 +11,8 @@ are those that pkg/scene/told.blood reads. A list has some of:
   facts      the list of tools/facts.py that says what the materials are
   meters     how many meters one unit is in the nodes that the list names. All that the list says is in meters, along the axes of the node
   scene      what goes into the extras of the scene, start in the axes and the units of the file
-  materials  for names of materials what goes into their extras. glow: the light that it gives off, as in tools/facts.py. stones: a picture beside the list, which is copied beside the file
+  materials  for names of materials what goes into their extras. glow: the light that it gives off, as in tools/facts.py. stones: where its single stones are, a list in
+             tools/labels/stones, of which tools/stones.py makes a map beside the file
   groups     for new names the nodes that are one thing: a new node with the axes of what they are in gets them, for others to name
   nodes      for names of nodes what goes into theirs. # stands for any number, and count says how many nodes that has to find. below: for
              names of materials what goes into the nodes with them that are below. A chair is turned first so that its y goes up
@@ -39,6 +40,7 @@ from scipy.spatial import cKDTree
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import facts  # noqa: E402
 import settle  # noqa: E402
+import stones  # noqa: E402
 from settle import joined  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
@@ -376,23 +378,26 @@ def add_nodes(s, said, tables):
             s.g["nodes"][i]["extras"]["seat"]["table"] = table
 
 
-def add_picture(s, name):
-    """Copies a picture beside the list to the file, and returns the number of a new texture with it."""
-    to = s.path.parent / name
+def add_stones(s, name):
+    """Makes the map of the stones of a wall beside the file, and returns the number of a new texture with it."""
+    to = s.path.parent / "stones" / f"{name}.png"
     to.parent.mkdir(exist_ok=True)
-    shutil.copyfile(HERE / "labels" / name, to)
-    s.g.setdefault("images", []).append({"uri": name})
+    stones.write_map(HERE / "labels" / "stones" / f"{name}.json", to)
+    s.g.setdefault("images", []).append({"uri": f"stones/{name}.png"})
     s.g.setdefault("textures", []).append({"source": len(s.g["images"]) - 1})
     return len(s.g["textures"]) - 1
 
 
 def add_materials(s, said):
     known = {m.get("name"): m for m in s.g["materials"]}
+    maps = {}
     for name, x in said.items():
         if name not in known:
             sys.exit(f"{s.path} has no material \"{name}\"")
         if "stones" in x:
-            x = x | {"stones": {"index": add_picture(s, x["stones"])}}
+            if x["stones"] not in maps:
+                maps[x["stones"]] = add_stones(s, x["stones"])
+            x = x | {"stones": {"index": maps[x["stones"]]}}
         if "glow" in x:
             facts.put(known[name], {"glow": x["glow"]})
         known[name]["extras"] = known[name].get("extras", {}) | {k: v for k, v in x.items() if k != "glow"}

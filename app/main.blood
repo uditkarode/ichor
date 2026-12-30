@@ -55,6 +55,10 @@ const USAGE: str = """
         Makes a movement for all figures of a game out of the animation of any person in an FBX, glTF, GLB, VRM or BVH file.
         The game plays it with self.act("NAME") or self.stance("NAME"). The answer tells how long it is, when feet are on the
         ground and whether it can go on without a jump, and has a picture of it in steps.
+    ichor add model FILE [game=.] [name=NAME]
+        Writes the script of a glTF file in the assets/ of a game, with empty fields for what only a person can know: what each
+        material is and how it sounds, which clips play and which nodes nobody shall see. The answer lists all materials,
+        nodes, clips and pictures that the file has, and what has to be stated before the model can be shown.
     ichor do [name=main] COMMAND ...
         Sends a command to either and prints the answer, one line of JSON. Begin with: ichor do help
     ichor mcp [name=main] [folder=.] [size=1920x1080] [upscale=2] [textures=2048] [scene=assets/bistro/bistro.gltf]
@@ -325,8 +329,9 @@ priv fn add_props(mut s: ichor.scene.Scene) -> Vec<(str, u64, ichor.motion.PropS
     out
 }
 
-priv fn open_session(dev: ichor.gpu.Device, scene: str, list: Option<str>, loose: str, count: u64, move settings: ichor.render.Settings) -> Session needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
-    let s = ichor.scene.load_model(scene)?
+priv fn open_session(dev: ichor.gpu.Device, scene: str, list: Option<str>, loose: str, count: u64, move settings: ichor.render.Settings) -> Session needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
+    let (s, missing) = ichor.scene.open_as_is(scene)?
+    if missing.len() > 0 { std.sys.Stdio.eprintln("This is as near as $scene can be shown. Before a game can take it:\n  ${std.text.join(missing, "\n  ")}") }
     // The scene names its own list, by the path from its file.
     let own = if s.props == "" { "" } else { std.path.normalize(std.path.join(std.path.parent(scene) ?? ".", s.props)) }
     let props_ = list ?? own
@@ -341,6 +346,7 @@ priv fn open_session(dev: ichor.gpu.Device, scene: str, list: Option<str>, loose
     let view_ = s.view
     let settings_ = [(x.0.clone(), x.1) for x in s.settings]
     let hearing = Hearing.new(tables_of(s))
+    hearing.grounds = ichor.game.grounds_of(s)
     let world = ichor.render.World.load(dev, move s, settings.texture_limit, "shaders")?
     let session = Session.new(ichor.render.Renderer.new(dev, move world, view_, move settings, "shaders")?, move motion, move people, move hearing)
     for x in settings_ {

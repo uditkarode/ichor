@@ -1,0 +1,158 @@
+/// A sheet is one piece of simulated cloth: a flag, a tablecloth, a pair of jeans.
+///
+/// All places are in meters, all weights in kilograms and all forces in newtons. `pkg/render/sheets.blood` moves sheets on the graphics card.
+namespace ichor.cloth
+
+/// How cloth of one kind moves. Its numbers are those of `pkg/scene/measured.blood`, for one layer. Stiffness is the force on each meter of width
+/// over the share by which the cloth gets longer.
+@derive(Copy) pub struct Fabric {
+    /// Kilograms of a square meter.
+    pub weight: f32 = 0.2
+    pub thickness: f32 = 0.0005
+    /// Stiffness along the warp and along the weft.
+    pub warp: f32 = 1000.0
+    pub weft: f32 = 1000.0
+    /// The force along one of them over the stretch along the other.
+    pub both: f32 = 50.0
+    /// The force over the angle in radians by which warp and weft leave the right angle.
+    pub shear: f32 = 50.0
+    /// The share of the stiffness that is left when the cloth is squeezed along the warp or the weft.
+    pub squeezed: f32 = 1.0
+    /// The moment of a meter of width over its curvature in N m, for cloth that bends along the warp, at 45 degrees to it and along the weft.
+    pub bend_warp: f32 = 1.0e-5
+    pub bend_bias: f32 = 1.0e-5
+    pub bend_weft: f32 = 1.0e-5
+    /// Seconds: the force against the speed of a stretch over the force against the stretch itself, at 3 swings a second, and the same for bending.
+    pub damp_stretch: f32 = 0.004
+    pub damp_bend: f32 = 0.026
+    /// Friction against other cloth, and against what is smooth, such as polished metal: the push along the surface over that onto it when it slips.
+    pub grips: f32 = 0.5
+    pub slides: f32 = 0.17
+    /// How much of the air in its way it pushes aside, from 0 for a net to 1.
+    pub air: f32 = 1.0
+}
+
+/// Three points of a sheet that are a flat piece of cloth when nothing pulls at them. Seen from the outside they go counterclockwise.
+@derive(Copy) pub struct Triangle {
+    pub points: [u32; 3]
+    /// Where the corners lie on the bolt, x across the warp and y along it. Pieces that are sewn together have places of their own there.
+    pub bolt: [math.Vec2; 3]
+    /// Its number in `Cloth.fabrics`.
+    pub fabric: u32 = 0
+    /// How many layers lie on top of each other here, as in a waistband. All of them are as heavy and as stiff as so many.
+    pub layers: f32 = 1.0
+}
+
+/// The edge from `a` to `b` between two triangles, whose other corners are `c` and `d`. `a`, `b`, `c` go counterclockwise.
+@derive(Copy) pub struct Fold {
+    pub a: u32, pub b: u32, pub c: u32, pub d: u32
+    /// The angle that it has at rest, in radians: 0 for flat cloth, and above that where the outside is the outside of the bend, as at a trouser crease.
+    pub angle: f32 = 0.0
+}
+
+/// A place on a sheet: a triangle, and the shares of its second and third corner.
+@derive(Copy) pub struct Spot { pub triangle: u32, pub second: f32 = 0.0, pub third: f32 = 0.0 }
+
+/// A point that nothing can pull away. `at` is in the world, or in the space of the solid that carries it.
+@derive(Copy) pub struct Pin { pub point: u32, pub at: math.Vec3, pub solid: Option<u32> = .None }
+
+/// Pairs of places that close and open while the cloth moves: a button and its hole, or the two rows of teeth of a zip in their order.
+pub struct Fastening {
+    pub name: str
+    pub pairs: Vec<(Spot, Spot)>
+    /// The sheet that the second places are on, where it is another one.
+    pub other: Option<u32> = .None
+    /// How far apart a closed pair is.
+    pub gap: f32 = 0.0
+    /// How hard one has to pull at a pair until it springs open. A button that is sewn on holds 90 N, a snap 20.
+    pub strength: f32 = 90.0
+    /// How many of the pairs are closed at first, from the first one on, as a share.
+    pub closed: f32 = 1.0
+}
+
+/// How a vertex of the drawn mesh hangs on the cloth. The surface between points is as smooth as their normals.
+@derive(Copy) pub struct Wrap {
+    pub spot: Spot
+    /// How far outside of the surface it is.
+    pub out: f32 = 0.0
+    /// Its normal and its tangent, where x goes along the weft of the cloth there, y along the warp as far as that is square to x, and z out of it.
+    pub normal: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 1.0 }
+    pub tangent: math.Vec3 = math.Vec3 { x: 1.0, y: 0.0, z: 0.0 }
+    /// Whether the bitangent is on the other side: the bit 0x10000 of `Vertex.tangent` in `shaders/core/types.h`.
+    pub flipped: bool = false
+}
+
+pub struct Sheet {
+    pub name: str = ""
+    /// Where the points begin, in the world.
+    pub points: Vec<math.Vec3> = []
+    pub triangles: Vec<Triangle> = []
+    pub folds: Vec<Fold> = []
+    pub pins: Vec<Pin> = []
+    pub fastenings: Vec<Fastening> = []
+    /// The drawn mesh. Empty for a sheet that is not drawn.
+    pub wraps: Vec<Wrap> = []
+    /// Who wears it, from 1 on, or 0 for nobody. Among what one body wears, a higher `order` lies farther out.
+    pub wearer: u32 = 0
+    pub order: u32 = 0
+}
+
+/// What cloth lies on and catches at. Its place comes with it: see `Solid`.
+@derive(Copy) pub enum Shape {
+    /// Everything below y = 0.
+    Ground
+    Ball { radius: f32 }
+    /// Around the line from -half to half along y.
+    Capsule { radius: f32, half: f32 }
+    /// From -half to half, with edges that are round by `round`.
+    Box { half: math.Vec3, round: f32 = 0.0 }
+    /// A number in `Cloth.meshes`.
+    Mesh { mesh: u32 }
+}
+
+/// Triangles that go counterclockwise seen from outside of a closed surface, so that each of them tells which side is in.
+pub struct SolidMesh {
+    pub name: str = ""
+    pub points: Vec<math.Vec3> = []
+    pub triangles: Vec<[u32; 3]> = []
+    /// Whether the points move among themselves, as those of a body do. Then someone writes where they are for each frame, in the world.
+    pub bends: bool = false
+}
+
+@derive(Copy) pub struct Solid {
+    pub shape: Shape
+    /// Turns and moves it into the world without a change of size.
+    pub place: math.Transform = math.Transform {}
+    /// How well cloth holds on it, from 0 for polished metal, where it `slides`, to 1 for what `grips` as well as cloth on cloth.
+    pub rough: f32 = 0.5
+    /// Cloth passes a solid that is not there.
+    pub there: bool = true
+}
+
+/// All cloth of a world and what it can touch.
+pub struct Cloth {
+    pub sheets: Vec<Sheet> = []
+    pub fabrics: Vec<Fabric> = []
+    pub solids: Vec<Solid> = []
+    pub meshes: Vec<SolidMesh> = []
+}
+
+/// Where a grip takes hold.
+@derive(Copy) pub enum Hold {
+    /// At a point of a sheet.
+    Point { sheet: u32, point: u32 }
+    /// At the point of all sheets that is nearest to this place, if one is within `reach` of it.
+    Near { at: math.Vec3, reach: f32 = 0.03 }
+    /// Where a ray meets cloth first.
+    Ray { from_: math.Vec3, way: math.Vec3 }
+}
+
+/// Fingers, a hook or a pointer that hold cloth. All points within `size` are held, as between two fingers, and turn with what holds them.
+@derive(Copy) pub struct Grip {
+    pub hold: Hold
+    /// Where what holds it is and how it is turned, now. Whoever began the grip moves it on.
+    pub place: math.Transform = math.Transform {}
+    pub size: f32 = 0.012
+    /// Newtons. When something pulls harder, the cloth slips through.
+    pub strength: f32 = 30.0
+}

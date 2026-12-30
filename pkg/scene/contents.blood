@@ -1,8 +1,8 @@
 /// What is in a model file, for whoever puts it into a game: its parts by their names, and what it leaves open.
 namespace ichor.scene
 
-/// A material as its file has it. `pictures` are its pictures by what the file has them for.
-pub struct MaterialInFile { pub name: str, pub is: str, pub like: str, pub alpha: str, pub pictures: Vec<(str, str)> }
+/// A material as its file has it. `pictures` are its pictures by what the file has them for, and `open` the fields that it leaves open.
+pub struct MaterialInFile { pub name: str, pub is: str, pub like: str, pub alpha: str, pub pictures: Vec<(str, str)>, pub open: Vec<str> }
 
 /// `size` is that of all that it shows. `clips` have their seconds, and `missing` says what somebody has to state before it can be shown.
 pub struct Contents { pub size: math.Vec3, pub materials: Vec<MaterialInFile> = [], pub nodes: Vec<str> = [], pub clips: Vec<(str, f32)> = [], pub pictures: Vec<str> = [], pub missing: Vec<str> = [] }
@@ -24,15 +24,13 @@ pub fn look_into(path: str) -> Contents needs { std.sys.Fs } fails { std.sys.IoE
         if m.metal_rough is .Some(p) { named.append_move([("color", p.base_texture.clone()), ("packed", p.texture.clone())]) }
         if m.extensions is .Some(x) { if x.spec_gloss is .Some(p) { named.append_move([("color", p.diffuse_texture.clone()), ("specular and gloss", p.specular_texture.clone())]) } }
         for n in named { if n.1 is .Some(r) { if r.index < o.g.textures.len() { if picture_of(o.g.textures[r.index]) is .Some(i) { pictures.push((n.0.clone(), o.picture_name(i))) } } } }
-        out.materials.append_move([MaterialInFile { name: m.name.clone(), is: e.is.clone(), like: e.like.clone(), alpha: std.text.ascii_lower_str(m.alpha_mode), pictures }])
+        let open = [x.0.clone() for x in [("is", e.is == ""), ("like", e.like == ""), ("threads", is_unthreaded(e))] if x.1]
+        out.materials.append_move([MaterialInFile { name: m.name.clone(), is: e.is.clone(), like: e.like.clone(), alpha: std.text.ascii_lower_str(m.alpha_mode), pictures, open }])
     }
     for n in o.g.nodes { if n.name != "" { out.nodes.push(n.name.clone()) } }
     for i in 0..o.g.images.len() { out.pictures.push(o.picture_name(i)) }
     o.looks = true
-    o.hear(path, [])?
-    o.check_pictures(path)?
-    o.make_plain(path)?
-    check_told(o.g, path)?
+    o.ready(path, [])?
     for c in clips_of(o, path)? { out.clips.push((c.name.clone(), c.seconds)) }
     for x in o.missing { out.missing.push(x.clone()) }
     let s = Scene.new()
@@ -50,6 +48,9 @@ pub fn left_open(path: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoE
     if silent.len() > 0 { out.push("is, in ${silent.len()} of its ${g.materials.len()} materials: ${std.text.join([m.0.clone() for m in MATTERS], ", ")}. They are ${quoted(silent)}") }
     if !g.materials.any(|m| if m.extras is .Some(e) { e.shines != "" } else { false }) { out.push("shines, in materials that glow: ${std.text.join([w.clone() for w in SHINES], ", ")}. Without it they glow always") }
     if !g.scenes.any(|s| if s.extras is .Some(e) { e.start.len() > 0 } else { false }) { out.push("start, in its scene: a point [x, y, z] on the ground where someone can stand. Without it nobody walks about") }
+    if !g.scenes.any(|s| if s.extras is .Some(e) { e.outside != "" } else { false }) { out.push("outside, in its scene: ${std.text.join([w.clone() for w in OUTSIDES], ", ")}. Without it one hears nothing outside") }
+    let unthreaded = [m.name.clone() for m in g.materials if is_unthreaded(m.extras.clone() ?? no_extras())]
+    if unthreaded.len() > 0 { out.push("threads or bolt, in ${quoted(unthreaded)}. $SAY_THREADS. Without it no threads show") }
     if !says(g, |e| e.wind is .Some(_)) { out.push("wind, in nodes: {\"moves\": ${std.text.join(["\"${m.0}\"" for m in MOVES], " or ")}, \"root\": [x, y, z], \"reach\": meters}. Without it all stands still") }
     if !says(g, |e| e.lit != "") { out.push("lit, in nodes with curtains: ${std.text.join([w.clone() for w in LITS], ", ")}. Without it no lamp is behind them at night") }
     if !says(g, |e| e.seat is .Some(_)) { out.push("seat, in nodes that are chairs: {\"at\": [x, y, z], \"heading\": degrees, \"height\": meters}. Without it nobody sits there") }

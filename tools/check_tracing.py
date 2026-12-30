@@ -90,6 +90,7 @@ def scene(folder, case):
         meshes.append(dict(primitives=[dict(attributes=attributes, indices=add(indices, "I", "SCALAR"),
                                             material=len(materials) - 1)]))
         nodes.append(dict(mesh=len(meshes) - 1, name=f"box{len(nodes)}"))
+        return vertices
 
     box((0, -.1, 0), (12, .2, 12), (.45, .44, .4))
     box((0, 2, -3), (12, 4, .2), (.55, .53, .45))
@@ -111,15 +112,23 @@ def scene(folder, case):
             ((.1, 2.06, .94), (2.4, .32, .02), "awning"),
             ((.68, .82, 1.15), (.45, 1.64, .42), "plain"),
         ]:
-            box(center, size, (.9, .9, .9))
+            corners = box(center, size, (.9, .9, .9))
+            top, foot = center[1] + size[1] / 2, center[1] - size[1] / 2
             attributes = meshes[-1]["primitives"][0]["attributes"]
             attributes["TEXCOORD_0"] = add([(0, 0), (1, 0), (1, 1), (0, 1)] * 6, "ff", "VEC2")
             materials[-1]["pbrMetallicRoughness"]["baseColorTexture"] = dict(index=0)
             materials[-1]["extras"] = {"is": matter}
             if matter == "leaves":
-                nodes.append(dict(mesh=len(meshes) - 1, name="copy", translation=[.45, -.1, .12]))
-            elif matter == "plain":
-                nodes[-1]["extras"] = dict(alive=1)
+                # One leaf, held at the middle of its lower edge.
+                attributes["_PIVOT"] = add([(center[0], foot, center[2])] * len(corners), "fff", "VEC3")
+                nodes[-1]["extras"] = dict(wind=dict(moves="leans", root=[center[0], foot, center[2]], reach=size[1]))
+                nodes.append(dict(mesh=len(meshes) - 1, name="copy", translation=[.45, -.1, .12], extras=nodes[-1]["extras"]))
+            elif matter == "awning":
+                # A hem that its upper edge holds, with the free side to the front.
+                attributes["_PIVOT"] = add([(x, top, z) for x, _, z in corners], "fff", "VEC3")
+                attributes["_ALONG"] = add([(-1, 0, 0) if y < center[1] else (0, 0, 0) for _, y, _ in corners], "fff", "VEC3")
+            else:
+                nodes[-1]["extras"] = dict(alive=dict(hips=[center[0], .87, center[2]], neck=[center[0], 1.4, center[2]]))
     if case == "textures":
         from PIL import Image
 
@@ -161,9 +170,9 @@ def scene(folder, case):
         box((.2, .25, 1.35), (.18, .5, .18), (.36, .38, .42))
     if case == "fabric":
         # Woven cloth, leather and untextured surfaces in the same frame.
-        materials[1]["extras"] = dict(fabric="wool")
-        materials[2]["extras"] = dict(fabric="leather")
-        materials[4]["extras"] = dict(fabric="denim")
+        materials[1]["extras"] = dict(fabric="wool", threads="hang")
+        materials[2]["extras"] = dict(fabric="leather", threads="hang")
+        materials[4]["extras"] = dict(fabric="denim", threads="hang")
     if case in ("coat", "glass"):
         # Clearcoat can reflect twice even without glass or water.
         materials[-1]["extensions"] = dict(KHR_materials_clearcoat=dict(clearcoatFactor=1, clearcoatRoughnessFactor=.05))
@@ -187,6 +196,7 @@ def scene(folder, case):
             box((.54 * (i - 4), .34, 1.45), (.26, .68, .26), (.85, .95, 1), .03)
             materials[-1]["extensions"] = dict(KHR_materials_transmission=dict(transmissionFactor=1),
                                                KHR_materials_volume=dict(thicknessFactor=.2, attenuationDistance=2))
+            nodes[-1]["extras"] = dict(vessel=True)
     (folder / "scene.bin").write_bytes(data)
     model = dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=list(range(len(nodes))))],
                  meshes=meshes, nodes=nodes, materials=materials, buffers=[dict(uri="scene.bin", byteLength=len(data))],
