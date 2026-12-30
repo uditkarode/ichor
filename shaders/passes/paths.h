@@ -358,7 +358,9 @@ KERNEL_LINE(explore_paths) {
     Pixel x = primary_pixel(F, at);
     float3 n = unpack_direction(w.n);
     uint layer = w.sunny >> 24;
-    cache_add(F, float3(w.p), n, layer, tame_sent(F, sunless + sun, layer), tame_sent(F, sunless, layer), float3(0.0f), rng);
+    // Cells of cloth take light of any strength.
+    if (layer != 0u) cache_add(F, float3(w.p), n, layer, sunless + sun, sunless, float3(0.0f), rng);
+    else cache_add(F, float3(w.p), n, layer, tame(F, sunless + sun), tame(F, sunless), float3(0.0f), rng);
     float3 light = tame_sent(F, unpack_color(w.white).rgb * 2.0f * sunless + unpack_color(w.sunny).rgb * 4.0f * sun, layer);
     float3 v = normalize(F.camera_position - float3(x.p)), dir = normalize(float3(w.p) - float3(x.p));
     Brdf m = pixel_brdf(F, x, v);

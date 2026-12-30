@@ -95,7 +95,7 @@ void clear_sums(FRAME, uint at) {
     }
 }
 
-void resolve_cell_apart(FRAME, uint at, uint key, uint count) {
+void resolve_cell_apart(FRAME, uint at, uint key, float count) {
     CellApart c;
     if (F.relight != 0u || !lamps_apart(F) || apart_anew(F)) {
         c.light = float3(0.0f);
@@ -105,10 +105,10 @@ void resolve_cell_apart(FRAME, uint at, uint key, uint count) {
         float left = apart_left(F);
         c.light = float3(c.light) * left;
         c.known *= F.changes[0].calm > 8u ? APART_KEEPS_CALM : APART_KEEPS;
-        if (count > 0u) {
+        if (count > 0.0f) {
             CellApartSum s = F.sums_apart[at];
-            float all = min(c.known + float(count), APART_SAMPLES), w = min(float(count) / all, 1.0f);
-            c.light = mix(float3(c.light), float3(float(s.r), float(s.g), float(s.b)) * (left / (cell_unit(key) * float(count) * max(F.state[0].exposure_before, 1e-9f))), w);
+            float all = min(c.known + count, APART_SAMPLES), w = min(count / all, 1.0f);
+            c.light = mix(float3(c.light), float3(float(s.r), float(s.g), float(s.b)) * (left / (cell_unit(key) * count * max(F.state[0].exposure_before, 1e-9f))), w);
             c.known = all;
         }
     }
@@ -125,18 +125,19 @@ KERNEL_LINE(cache_resolve) {
     uint key = F.cache_keys[at];
     if (key == 0u) return;
     // Only the two count words matter until another ray arrives.
-    uint count = F.cells[at].count, samples = F.sums[at].count;
+    uint count = F.cells[at].count, parts = F.sums[at].count;
     // What was gathered under another light is wrong now.
-    if (F.relight != 0u) { count = samples = 0u; clear_sums(F, at); }
+    if (F.relight != 0u) { count = parts = 0u; clear_sums(F, at); }
     uint have = count & 0xffffu, age = (count >> 16) & 0xffu;
     float fell = light_spreads(F) ? 0.75f * cell_fell(count) : 0.0f;
+    float samples = float(parts) * (1.0f / float(SAMPLE_PARTS));
+    uint rng = random_seed(uint2(at, 0u), F.frame, 22u);
     // What a cell holds is worth less when a cloud has moved across the sun since.
     if (F.state[0].fading > 0.01f && have > 4u) {
-        uint rng = random_seed(uint2(at, 0u), F.frame, 22u);
         have = max(uint(float(have) * exp(-2.0f * F.delta_time * min(F.state[0].fading * 10.0f, 4.0f)) + random(rng)), 4u);
     }
     if (has_apart_tables(F)) resolve_cell_apart(F, at, key, samples);
-    if (samples == 0u) {
+    if (parts == 0u) {
         age++;
         if (age > 90u) F.cache_keys[at] = have = age = 0u;
         F.cells[at].count = have | (age << 16) | pack_fell(fell);
@@ -144,12 +145,13 @@ KERNEL_LINE(cache_resolve) {
     }
     Cell c = F.cells[at];
     CellSum s = F.sums[at];
-    float k = 1.0f / (cell_unit(key) * float(s.count) * max(F.state[0].exposure_before, 1e-9f));
-    float now = saturate(float(s.changed) / (255.0f * float(s.count)));
-    have = min(have + s.count, F.steady_light != 0u && light_spreads(F) ? min(F.cache_memory, CACHE_STIRRED) : F.cache_memory);
-    float w = max(float(s.count) / float(have), now);
+    float k = 1.0f / (cell_unit(key) * samples * max(F.state[0].exposure_before, 1e-9f));
+    float now = saturate(float(s.changed) / (255.0f * samples));
+    // What is left of a sample counts by chance.
+    have = min(have + parts / SAMPLE_PARTS + (random(rng) * float(SAMPLE_PARTS) < float(parts % SAMPLE_PARTS) ? 1u : 0u), F.steady_light != 0u && light_spreads(F) ? min(F.cache_memory, CACHE_STIRRED) : F.cache_memory);
+    float w = max(samples / max(float(have), samples), now);
     // The new light counts for more, and the cell is as if it had fewer samples.
-    have = clamp(uint(float(s.count) / w + 0.5f), min(have, 4u), have);
+    have = clamp(uint(samples / w + 0.5f), min(have, 4u), have);
     float before = luminance(float3(c.light));
     c.light = mix(float3(c.light), float3(float(s.r), float(s.g), float(s.b)) * k, min(w, 1.0f));
     c.sunless = mix(float3(c.sunless), float3(float(s.r - s.dr), float(s.g - s.dg), float(s.b - s.db)) * k, min(w, 1.0f));
