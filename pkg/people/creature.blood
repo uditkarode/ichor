@@ -112,6 +112,23 @@ pub fn CreatureFacts.eyes_in(b: CreatureFacts, does: str) -> f64 {
     }
 }
 
+/// Has all bones by their numbers in the skeleton.
+priv fn CreatureFacts.count_as(mut b: CreatureFacts, s: ichor.scene.Skeleton) {
+    if s.joints.len() == 0 { return }
+    b.hips = s.joints[b.hips].to_u64()
+    b.chest = s.joints[b.chest].to_u64()
+    b.head = s.joints[b.head].to_u64()
+    if b.jaw >= 0 { b.jaw = s.joints[b.jaw.to_u64()].to_i64() }
+    b.spine = slots(b.spine, s.joints)
+    b.neck = slots(b.neck, s.joints)
+    b.tail = slots(b.tail, s.joints)
+    for l in mut b.legs {
+        l.bones = slots(l.bones, s.joints)
+        l.bend = slots(l.bend, s.joints)
+    }
+}
+priv fn slots(row: [u64], joints: [u32]) -> Vec<u64> { [joints[x].to_u64() for x in row] }
+
 /// The field that names a bone beyond the last one, for a figure with so many bones.
 pub fn CreatureFacts.beyond(b: CreatureFacts, bones: u64) -> Option<str> {
     let rows: Vec<(str, Vec<u64>)> = [("hips", [b.hips]), ("chest", [b.chest]), ("head", [b.head]), ("spine", b.spine.clone()), ("neck", b.neck.clone()), ("tail", b.tail.clone())]
@@ -197,6 +214,7 @@ priv fn vec_of(x: [f64]) -> math.Vec3 { if x.len() < 3 { math.Vec3.ZERO } else {
 
 pub fn Creature.new(skeleton: ichor.scene.Skeleton, move facts: CreatureFacts, move clips: Vec<ichor.scene.Clip>) -> Creature {
     let bones = skeleton.names.len()
+    facts.count_as(skeleton)
     let below: Vec<Vec<bool>> = []
     for b in 0..bones {
         let own: Vec<bool> = std.Vec.filled(bones, false)

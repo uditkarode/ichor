@@ -314,3 +314,34 @@ test "a clip in which an animal sits goes on or stays as it ends, as the file sa
     assert hips(false) < 0.23
     assert hips(true) > 0.35
 }
+
+test "the bones of an animal are those that its file counts, in whatever order the skeleton has them" {
+    let mouth: fn(bool) -> math.Vec3 = { turned =>
+        let (s, facts) = (dog(), facts_of())
+        if turned {
+            // The last joint of the file is the first bone.
+            let last = s.names.len() - 1
+            s.joints = [(last - i).to_u32() for i in 0..=last]
+            for i in [0u64, 1, 2] { facts.spine[i] = last - facts.spine[i] }
+            facts.hips = last - facts.hips
+            facts.chest = last - facts.chest
+            facts.head = last - facts.head
+            facts.neck = [last - x for x in facts.neck]
+            facts.tail = [last - x for x in facts.tail]
+            for l in mut facts.legs {
+                l.bones = [last - x for x in l.bones]
+                l.bend = [last - x for x in l.bend]
+            }
+        }
+        let c = cast_of(s, move facts)
+        let a = Actor.new(c, 0, 1)
+        a.now = State { at: math.Vec3.ZERO, heading: 0.0 }
+        for n in 0..120u64 {
+            a.now.stunt = .Some(Stunt { habit: .Some(.Eat), since: n.to_f32() / 60.0, seconds: 100.0 })
+            let _ = a.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) })
+        }
+        a.in_mouth().at
+    }
+    assert mouth(false).y < 0.2
+    assert mouth(true).distance(mouth(false)) < 1.0e-5
+}
