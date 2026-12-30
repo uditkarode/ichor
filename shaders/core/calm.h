@@ -55,7 +55,7 @@ float3 calm_lamps_on(FRAME, float3 p, float3 n, float3 ng) {
     if (top == NO_HIT || !shows(F, top_light)) return all;
     float3 from_ = offset_origin(p, ng), to = near_side(F, from_, top, float3(F.lamp_spots[top].at) - from_);
     float far_ = max(length(to), 1e-6f);
-    return trace_open(F, from_, to / far_, lamp_reach(far_)) ? all + top_light : all;
+    return all + top_light * lamp_left(F, from_, to / far_, far_);
 }
 
 // What the light cache has at a place, blended between the four cells around it.
@@ -75,7 +75,7 @@ float3 calm_cache_on(FRAME, float3 p, float3 n) {
 float3 calm_sun_on(FRAME, float3 p, float3 n, float3 ng) {
     if (dot(ng, F.sun_direction) <= 0.0f) return float3(0.0f);
     float3 light = sun_on(F, p, n);
-    return shows(F, light) && trace_open(F, offset_origin(p, ng), F.sun_direction, 1e6f) ? light : float3(0.0f);
+    return shows(F, light) ? light * light_left(F, offset_origin(p, ng), F.sun_direction, 1e6f) : float3(0.0f);
 }
 
 // Cells that are as sure as this need no help from the light cache.
@@ -98,4 +98,22 @@ float3 dull_light(FRAME, Bounce s, float3 dir, bool moves, INOUT(uint) rng) {
     pick_side(s, rng);
     float3 u = float3(random2(rng), random(rng));
     return s.glow + calm_side(F, s, dir, bounced_by_chance(F, s.p, s.ng, s.n, moves, u, random(rng)));
+}
+
+// What shows between the threads of thin cloth. `r` met a layer at `t` that lets the share `left` pass, and goes on behind it.
+float3 seen_through_cloth(FRAME, Ray r, float t, float3 left, INOUT(uint) rng) {
+    Hit h;
+    r.t_max = 1e6f;
+    for (int i = 0; i < LAYERS_MOST && max3(left) > LAYERS_LEAST; i++) {
+        r.t_min = behind_layer(t);
+        if (!trace_solid(F, r, MASK_SOLID, h)) return left * min(sky_seen(F, r.dir), float3(brightest(F) * 4.0f));
+        t = h.t;
+        float3 through = straight_through(F, h, r.dir);
+        if (max3(through) <= 0.0f) {
+            Bounce s = sharp_bounce(F, r.dir, h, F.pixel_angle);
+            return left * (F.steady_light != 0u ? calm_light(F, s, r.dir, h.instance >= F.first_mover) : light_in_mirror(F, s, r.dir, h.t, rng));
+        }
+        left *= through;
+    }
+    return float3(0.0f);
 }

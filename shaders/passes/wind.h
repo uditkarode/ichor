@@ -80,18 +80,6 @@ KERNEL_LINE(sway_cloth) {
     put_blown(F, source, at, p, n, t);
 }
 
-// A sheet that waves around its place at rest, which stands in for the solver.
-KERNEL_LINE(wave_sheets) {
-    uint at = F.first_blown + push.a + px.x;
-    uint source = at - F.wind_shifts[push.b - F.first_swing];
-    float3 p = F.positions[source];
-    float2 k = float2(9.0f, 5.0f);
-    float a = dot(k, p.xz) + F.time * 3.0f;
-    float2 slope = k * (0.05f * cos(a));
-    p += float3(0.0f, 1.0f + 0.05f * sin(a), 0.0f);
-    put_blown(F, source, at, p, normalize(float3(-slope.x, 1.0f, -slope.y)), normalize(float3(1.0f, slope.x, 0.0f)));
-}
-
 // Someone who breathes, shifts their weight and turns their head a little.
 // The hips and neck come first, then four words for each vertex.
 KERNEL_LINE(breathe) {

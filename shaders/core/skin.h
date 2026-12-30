@@ -72,15 +72,17 @@ float2 skin_transmission(FRAME, HOLES, float3 p, float3 n, float3 dir) {
     Hit h;
     if (!trace_solid(F, ray, MASK_SOLID, h) || !hit_is_skin(F, h)) return float2(0.0f);
     float c = abs(dot(hit_normal(F, h), dir));
-    if (!trace_visible(F, holes, ray.origin + dir * (h.t + 5e-4f), dir, 1e6f)) return float2(0.0f);
-    return float2(c * 0.5f * INV_PI, h.t);
+    return float2(c * 0.5f * INV_PI * luminance(light_left_holes(F, holes, ray.origin + dir * (h.t + 5e-4f), dir, 1e6f)), h.t);
 }
 
 // The first number tells how much light enters, the second how far it passes through skin.
 // Keep both at full precision. A light on the near side has no distance to travel.
 float2 skin_sun(FRAME, HOLES, float3 p, float3 n, float3 dir) {
     float c = dot(dir, n);
-    if (c > 0.0f && trace_visible(F, holes, offset_origin(p, n), dir, 1e6f)) return float2(c * INV_PI, 0.0f);
+    if (c > 0.0f) {
+        float left = luminance(light_left_holes(F, holes, offset_origin(p, n), dir, 1e6f));
+        if (left > 0.0f) return float2(c * INV_PI * left, 0.0f);
+    }
     if (c < 0.3f) return skin_transmission(F, holes, p, n, dir);
     return float2(0.0f);
 }

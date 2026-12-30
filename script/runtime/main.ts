@@ -11,7 +11,7 @@ import type { ClothDef } from "./cloth.js"
 import { play as playCutscene, running as filmRunning } from "./cutscene.js"
 import { choose } from "./dialogue.js"
 import { sorted } from "./defs.js"
-import type { Data, Files, KindDef, ModelDef, PlaceDef, TestDef } from "./defs.js"
+import type { Data, Files, KindDef, MaterialDef, ModelDef, PlaceDef, TestDef } from "./defs.js"
 import { isButton } from "./buttons.js"
 import { forEffects, makesEffects } from "./effects.js"
 import { saidOf, unlit } from "./handover.js"
@@ -117,6 +117,16 @@ function hidden(made: Record<string, unknown>): Refusal[] {
   return out
 }
 
+/** Thin cloth of which nothing says what it is woven of, and so how much light it lets through. */
+function unwoven(files: Files): Refusal[] {
+  const fabricOf = (m: MaterialDef | string | undefined, deep = 8): string | undefined =>
+    !m || !deep ? undefined : typeof m === "string" ? fabricOf(files.materials.get(m), deep - 1) : m.fabric ?? fabricOf(m.of, deep - 1)
+  const bare = (m: unknown): boolean => typeof m === "object" && m !== null && !!(m as MaterialDef).thin && !fabricOf(m as MaterialDef)
+  const parts = [...files.models].flatMap(([name, m]) => (m.parts ?? []).map(p => [name, (p as { material?: unknown }).material] as const))
+  return [...files.materials, ...parts].filter(([, m]) => bare(m)).map(([name]) =>
+    new Refusal("thin cloth needs a fabric, which says how much light it lets through", { at: `assets/${name}`, example: 'thin: true, fabric: "silk"' }))
+}
+
 /** What the types can't tell about a game. */
 function wrong(files: Files): Refusal[] {
   const out: Refusal[] = []
@@ -130,6 +140,7 @@ function wrong(files: Files): Refusal[] {
   if (files.places.size && !files.places.has(files.game.first)) out.push(new Refusal(`game.ts begins with the place "${files.game.first}", which is not there`, { at: "game.ts", valid: [...files.places.keys()] }))
   for (const [name, all] of Object.entries(ownKeys(files))) if (!all.some(k => !isButton(k))) out.push(new Refusal(`${name} is on no key, so that only someone with a gamepad has it`, { at: "game.ts", example: `keys: { ${name}: ["f", "${all[0] ?? "right_trigger"}"] }` }))
   for (const [name, k] of files.kinds) out.push(...clothMistakes(name, k))
+  out.push(...unwoven(files))
   for (const name of files.kinds.keys()) if (files.characters.has(name)) out.push(new Refusal(`two files have the name ${name}`, { at: `kinds/${name}` }))
   const named = (name: string, at: () => string): void => { const bad = badName(name); if (bad) out.push(new Refusal(bad.why, { ...bad.more, at: at() })) }
   for (const name of [...files.kinds.keys(), ...files.characters.keys()]) if (!files.plain.has(name)) named(name, () => `kinds/${name}.ts`)
@@ -377,10 +388,15 @@ const calls: Record<string, (text: string) => unknown> = {
     if (free) {
       // The keys belong to a text that someone types, and to the pause screen.
       const menu = w.s.screens.menu !== null
+      if (i.pointer) screens!.pointAt(w, i.pointer, false)
       // A key that leaves a screen is for that screen alone.
       if (w.s.screens.paused) i.use = i.throw = i.jump = false
       if (screens!.types() || menu) i.keys = []
-      if (screens!.handle(w, { ...i, click, keys: menu ? pressed : over ? [] : pressed.filter(k => !taken.includes(k)) })) i.click = false
+      if (screens!.handle(w, { ...i, click, keys: menu ? pressed : over ? [] : pressed.filter(k => !taken.includes(k)) })) {
+        // Nor does it do what the game has on the mouse.
+        i.click = false
+        i.keys = actionsOn(pressed.filter(k => k !== "click"))
+      }
       i.pointer = screens!.mouse
       if (click && !holdsUse(pressed)) i.use = false
     }
@@ -754,7 +770,7 @@ function boxMade(files: Files, name: string): ModelMade {
 }
 /** The materials that files in assets/ describe. */
 const materialsMade = (files: Files): MaterialMade[] => [...files.materials].map(([name, m]) => ({
-  name, of: m.of ?? null, pictures: m.pictures ?? null, wide: m.wide ?? null, color: m.color ?? null, rough: m.rough ?? null, metal: m.metal ?? null, fabric: m.fabric ?? null, glow: m.glow ?? null, beam: m.beam ?? null, like: m.like ?? null,
+  name, of: m.of ?? null, pictures: m.pictures ?? null, wide: m.wide ?? null, color: m.color ?? null, rough: m.rough ?? null, metal: m.metal ?? null, fabric: m.fabric ?? null, thin: m.thin ?? false, glow: m.glow ?? null, beam: m.beam ?? null, like: m.like ?? null,
 }))
 /** A model as the engine makes it. One without a definition is a file of the library, with the size `size`. */
 const modelMade = (def: ModelDef | undefined, name: string, size: [number, number, number]): ModelMade => ({ name, size: def?.size ?? size, file: def?.file ?? null, turn: def?.turn ?? 0, parts: def?.parts ?? null, said: saidOf(def?.materials) })

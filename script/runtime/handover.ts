@@ -69,6 +69,7 @@ export interface MaterialMade {
   rough: number | null
   metal: boolean | null
   fabric: string | null
+  thin: boolean
   glow: number | null
   beam: number | null
   like: string | null

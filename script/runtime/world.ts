@@ -46,7 +46,7 @@ import { bring, expire, itemsOf, removePerson, removeThing, spawn } from "./spaw
 import type { Spares, SpawnDef } from "./spawn.js"
 import { gestureNames, isGesture, isStance, mostOf, secondsOf, showStance, STANCES, stanceNames } from "./stances.js"
 import type { StanceState } from "./stances.js"
-import { dress } from "./clothes.js"
+import { putOn } from "./clothes.js"
 import type { Clothes } from "./clothes.js"
 import { MENUS } from "./menu.js"
 import type { Menu } from "./menu.js"
@@ -773,7 +773,7 @@ export class World {
         if (p === w.s.player) startAct(w, p, gesture, { to, about: who, seconds: seconds ?? secondsOf(w, gesture) })
         else begin(o, { name: "act", gesture, who, to, distance: seconds ?? 0 })
       },
-      wear: (o, list: readonly WearDef[]) => { const p = me(o); dress(w.files, p, list, w.wardrobes[p.kind] ?? []) },
+      wear: (o, list: readonly WearDef[]) => { const p = me(o); putOn(w.files, p, list, w.wardrobes[p.kind] ?? []) },
       stance: (o, name: string | null, how?: { at?: any }) => {
         const p = me(o)
         if (name === null) { if (p.stance?.to || p.stance?.about) p.looks = null; p.stance = null; return }
@@ -827,7 +827,7 @@ export class World {
       message: () => (w.s.player.hint && w.s.player.hint.until > w.s.time ? w.s.player.hint.text : null),
       prompt: () => w.prompt(),
       camera: () => w.camera,
-      pointer: () => { const p = w.s.pointer; return p && { at: p.at && [...p.at], over: p.over && w.faceOf(p.over) } },
+      pointer: () => { const p = w.s.pointer; return p && { at: p.at && [...p.at], over: p.over && w.faceOf(p.over), moved: [...p.moved] } },
       cutscene: () => w.s.cutscene?.name ?? null,
       dialogue: () => dialogueFace(w),
       lines: () => [w.s.player, ...w.s.people].filter(p => p.saying).map(p => ({ who: w.labelOf(p), text: p.saying!.text })),

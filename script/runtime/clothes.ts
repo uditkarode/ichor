@@ -96,7 +96,7 @@ export const keptClothes = (files: Files, p: PersonState, ready: readonly string
   (p.clothes?.told ? { worn: p.clothes.worn.filter(x => ready.includes(x.garment)), told: true } : clothesOf(files, p.kind))
 
 /** Changes what someone wears. `ready` are the garments that were made for them. */
-export function dress(files: Files, p: PersonState, list: readonly WearDef[], ready: readonly string[]): void {
+export function putOn(files: Files, p: PersonState, list: readonly WearDef[], ready: readonly string[]): void {
   const next = clothesIn(files, list, figureOf(files, p.kind))
   const missing = next.find(x => !ready.includes(x.garment))
   if (missing) throw new Refusal(`${missing.garment} was not made for ${p.name}, since no call of wear has its name in quotes`, { valid: ready, example: `self.wear(["${missing.garment}"])` })
