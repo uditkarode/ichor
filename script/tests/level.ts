@@ -424,7 +424,7 @@ test("what lies on a counter is used from the side where someone is", () => {
 test("put while a place runs", () => {
   const kind = (more: object): KindDef => ({ model: { box: [0.5, 0.5, 0.5] }, ...more }) as unknown as KindDef
   const place = { areas: { hall: room("6x5 m") }, things: { box: put("box", { in: "hall", against: "north" }), other: put("box", { in: "hal" }) }, start: "hall.south" } as unknown as PlaceDef
-  const files = { game: {}, kinds: new Map([["box", kind({})]]), characters: new Map(), places: new Map([["home", place]]), models: new Map(), clips_there: new Map(), bases: new Map(), materials: new Map() } as unknown as Files
+  const files = { game: {}, kinds: new Map([["box", kind({})]]), characters: new Map(), places: new Map([["home", place]]), models: new Map(), clips_there: new Map(), origins: new Map(), bases: new Map(), materials: new Map() } as unknown as Files
   const laid = levelOf(files, "home"), h = engine(laid.base, [], []), problems: Refusal[] = []
   // Each line comes from the same line of the TypeScript.
   Object.assign(host, h, { wet: () => false, file: (name: string) => name === "places/home.js.map" ? `{"mappings":"AAAA${";AACA".repeat(9)}","sources":["../../places/home.ts"]}` : name === "places/home.js" ? "import { place, put } from \"ichor\";\n// things: { other: 1 }\nexport default place({\n  areas: {},\n  things: {\n    box: put(\"box\", { other: 2 }),\n    \"other\": put(\"box\", { in: \"hal\" }),\n  },\n});\n" : "" })

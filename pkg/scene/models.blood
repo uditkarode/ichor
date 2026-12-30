@@ -66,6 +66,8 @@ pub struct Model {
     pub made_of: str = ""
     /// See `Object.vessel`.
     pub vessel: bool = false
+    /// Where the middle of its bottom is in its file, turned and as large as it stands here.
+    pub from_origin: math.Vec3 = math.Vec3.ZERO
 }
 
 fn turned(degrees: math.Vec3) -> math.Quat {
@@ -301,6 +303,7 @@ fn Scene.add_opened_model(mut s: Scene, name: str, m: FileModel, o: Opened) -> M
     let fit = math.Transform.from_scale_rotation_translation(scale, math.Quat.IDENTITY, bottom.mul(scale).scale(-1.0))
     let made = s.model_of(name, [(i.mesh, fit.mul(i.to_world)) for i in found], .None, [])
     made.vessel = vessel
+    made.from_origin = bottom.mul(scale)
     if wheels.any(|w| w is .Some(_)) {
         made.wheels = wheels
         made.rides = .Some(s.without_wheels(made, []))

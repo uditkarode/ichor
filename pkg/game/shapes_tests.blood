@@ -19,7 +19,7 @@ test "a place puts a model file of the game by its name, as large as the file ha
         let yard = "import { place, put } from \"ichor\"\nexport default place({\n  things: { one: put(\"Old_Block\", { at: [0, 0, -2] }), two: put(\"broken\", { at: [2, 0, -2] }) },\n  start: { at: [0, 0, 1] },\n})\n"
         let folders = write_game([("game.ts", GAME.clone()), ("assets/pack/Models/Old Block.gltf", block), ("assets/broken.glb", "no model"), ("places/yard.ts", yard.clone())])?
         let library = with_files(folders.game)?
-        assert library.contains("\"file\":\"pack/Models/Old Block.gltf\",\"size\":[1.0,2.0,0.5],\"why\":\"\"")
+        assert library.contains("\"file\":\"pack/Models/Old Block.gltf\",\"size\":[1.0,2.0,0.5],\"from\":[0.5,0.0,0.25],\"why\":\"\"")
         let broken = attempt(folders, library, Aim {})?
         assert broken.contains("it can't be read: it is not valid glTF") && broken.contains("\"at\":\"assets/broken.glb\"")
         std.sys.Fs.write(std.path.join(folders.game, "places/yard.ts"), std.bytes.of_str(yard.replace(", two: put(\"broken\", { at: [2, 0, -2] })", "")))?
@@ -54,6 +54,24 @@ priv fn pillar_says(file: str, more: str, kind: str) -> str needs { ichor.script
     let answer = attempt(folders, with_files(folders.game)?, Aim {})?
     std.sys.Fs.remove_tree(folders.game)?
     answer
+}
+
+test "a place puts a model by the origin of its file when that says so" {
+    provide { std.sys.Host, ichor.script.Js } {
+        // The middle of the bottom of the block is at 0.5, 0, 0.25 in its file.
+        for (more, facing, x, z) in [("", "north", "0", "-4"), ("origin: \"file\",", "north", "0.5", "-3.75"), ("origin: \"file\",", "east", "-0.25", "-3.5"), ("origin: \"file\", turn: 180,", "north", "-0.5", "-4.25"), ("origin: \"file\", size: [2, 2, 1],", "north", "1", "-3.5")] {
+            let folders = write_game([
+                ("game.ts", GAME)
+                ("assets/files/block.gltf", BLOCK)
+                ("assets/pillar.ts", "import { model } from \"ichor\"\nexport default model({ file: \"files/block.gltf\", $more made_of: \"stone\" })\n")
+                ("tests/stands.ts", "import { test } from \"ichor\"\nexport default test({ place: \"yard\", play({ world, expect }) {\n  const { at } = world.thing(\"one\")\n  expect(Math.hypot(at[0] - $x, at[1], at[2] - $z) < 0.01, `it stands at $${at}`)\n} })\n")
+                ("places/yard.ts", "import { place, put } from \"ichor\"\nexport default place({ things: { one: put(\"pillar\", { at: [0, 0, -4], facing: \"$facing\" }) }, start: { at: [0, 0, 1] } })\n")
+            ])?
+            assert attempt(folders, with_files(folders.game)?, Aim {})?.contains("\"ok\":true,\"passed\":1")
+            std.sys.Fs.remove_tree(folders.game)?
+        }
+        assert pillar_says(BLOCK, "origin: \"file\", turn: 45, size: [1, 2, 1]", "")?.contains("can be turned by 90, 180 and 270 degrees")
+    }
 }
 
 test "a game states what a model file leaves open" {

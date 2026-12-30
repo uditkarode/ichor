@@ -6,8 +6,8 @@ import type { V3 } from "./host.js"
 import type { Recording } from "./recordings.js"
 import type { AnimalBody } from "./animals.js"
 
-/** A model file in assets/, as the engine measured it, why it can't be read or an empty text, its clips, and what somebody has to state before it can be shown. */
-export interface ModelFile { file: string; size: V3; why: string; clips: string[]; missing: string[] }
+/** A model file in assets/, as the engine measured it, with where the middle of its bottom is in it, why it can't be read or an empty text, its clips, and what somebody has to state before it can be shown. */
+export interface ModelFile { file: string; size: V3; from: V3; why: string; clips: string[]; missing: string[] }
 
 export interface Library {
   /** The sizes of all of them, by name. */
@@ -42,6 +42,17 @@ const rounded = (size: V3): string => JSON.stringify(size.map(x => Number(x.toPr
 /** The size of a file that is turned by some degrees. */
 const turnedSize = ([wide, high, deep]: V3, turn: number): V3 => (Math.abs(turn) % 180 === 90 ? [deep, high, wide] : [wide, high, deep])
 
+/** Where the middle of the bottom of a model is from the origin of its file, or what is missing to tell that. */
+function fromOrigin(def: ModelDef, f: ModelFile | null | undefined, at: string): V3 | Refusal {
+  if (def.file === undefined) return new Refusal('a model out of parts has no file with an origin, and its own is [0, 0, 0] of its parts', { at, example: 'origin: "middle"' })
+  if (!f || f.why) return [0, 0, 0]
+  const turn = def.turn ?? 0
+  if (turn % 90) return new Refusal('with origin: "file" a file can be turned by 90, 180 and 270 degrees', { at, valid: ["0", "90", "180", "270"], example: "turn: 180" })
+  if (def.hidden?.length) return new Refusal('with origin: "file" no nodes of a file can be hidden, because what is left of it can begin elsewhere', { at, example: 'origin: "middle"' })
+  const c = Math.cos(turn * Math.PI / 180), s = Math.sin(turn * Math.PI / 180), [x, y, z] = f.from, own = turnedSize(f.size, turn), size = def.size ?? own
+  return [(x * c - z * s) * size[0] / own[0], y * size[1] / own[1], (x * s + z * c) * size[2] / own[2]]
+}
+
 /**
  * Makes the model files of a game known by their names, and gives models without a `size` that of their file. A model that a script
  * describes goes before a file with the same name. The front of a file looks to +z, and that of a model to -z.
@@ -53,6 +64,11 @@ export function takeModels(files: Files, library: Library): Refusal[] {
     const at = `assets/${name}`, f = def.file === undefined ? null : known.get(def.file.replace(/^\.\//, ""))
     if (f?.why) out.push(new Refusal(`the file ${f.file} can't be read: ${f.why}`, { at }))
     if (f) files.clips_there.set(name, f.clips)
+    if (def.origin === "file") {
+      const from = fromOrigin(def, f, at)
+      if (from instanceof Refusal) out.push(from)
+      else files.origins.set(name, from)
+    }
     if (def.size) continue
     if (def.file === undefined) out.push(new Refusal("a model out of parts needs a size", { at, example: "size: [1, 1, 1]" }))
     else if (!f) out.push(new Refusal(`there is no file assets/${def.file}`, { at, ...(known.size ? { valid: [...known.keys()] } : {}) }))

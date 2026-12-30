@@ -1518,12 +1518,17 @@ declare module "ichor" {
   export interface Model { readonly size: Vec3 }
   /** Beside what is here a model can say how it is held, what it weighs and more: `ichor help ThingFacts`. */
   export interface ModelDef extends ThingFacts {
-    /** Width, height and depth. Its front looks to -z, and it stands on y = 0. A model from a file has the size of its file without this. */
+    /** Width, height and depth. Its front looks to -z, and the middle of its bottom is at [0, 0, 0]. A model from a file has the size of its file without this. */
     size?: Vec3
     /** A .glb or .gltf file in assets/. Blender exports these from all others. It is scaled to `size`. */
     file?: string
     /** Degrees that the file is turned by, clockwise from above, so that its front looks to -z. */
     turn?: number
+    /**
+     * What of a file goes to the point where a place puts it with `at: [x, y, z]`: the "middle" of its bottom by default, or the origin of the "file". With
+     * that several files that were made around one origin, such as the parts of a street, fit together at one point. For rules it is `at` the middle of its bottom all the same.
+     */
+    origin?: "middle" | "file"
     /** What the materials of the file are, where the file does not say it. */
     materials?: FileMaterials
     /** The clips in the file that `play` in a pose runs, all together, by their names. `ichor add model` lists them. */

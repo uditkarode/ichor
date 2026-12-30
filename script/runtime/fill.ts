@@ -23,6 +23,8 @@ export interface KindFacts {
   readonly model: string
   /** Width, height and depth, for a kind whose size is known already: a box, or a person. */
   readonly size?: V3
+  /** Where the middle of its bottom is from the origin of its file, for one that a place puts by that. */
+  readonly from?: V3
   /** Tells the solid parts of its model, when the game made that out of some. To work them out takes a while. */
   readonly parts?: () => readonly Solid[]
   /** Meters above its bottom where things on it stand. Its top by default. */
@@ -148,8 +150,10 @@ interface Try {
   passes: boolean
   /** Whether the game told the point itself, which can be between the parts of another model, such as in a shelf. */
   exact: boolean
+  /** Whether the place names the point for the origin of its file, and not for the middle of its bottom. */
+  origin: boolean
 }
-const TRY: Try = { loose: true, beside: null, y: null, on: null, walled: null, doors: false, narrow: false, passes: false, exact: false }
+const TRY: Try = { loose: true, beside: null, y: null, on: null, walled: null, doors: false, narrow: false, passes: false, exact: false, origin: false }
 
 /** The same answer each time, worked out when it is first asked for. */
 const once = <T>(make: () => T): (() => T) => { let made: { readonly it: T } | null = null; return () => (made ??= { it: make() }).it }
@@ -697,7 +701,10 @@ class Filler {
     const [x, z] = outward(a.axes, u, v), usual = this.facing("middle", a, x, z, null, false)!
     const quarter = a.axes.turn + Math.round(wrap(usual - a.axes.turn) / (Math.PI / 2)) * Math.PI / 2
     const heading = w.facing === undefined ? (t.facts.person ? usual : wrap(quarter)) : this.facing(w.facing, a, x, z, null, !t.facts.person) ?? wrap(quarter)
-    return this.try(t, b, u, v, heading, { ...how, y: w.height === undefined ? how.y : a.floor + w.height })
+    const y = w.height === undefined ? how.y : a.floor + w.height
+    if (!how.origin || !t.facts.from) return this.try(t, b, u, v, heading, { ...how, y })
+    const [dx, dy, dz] = t.facts.from, c = Math.cos(heading), s = Math.sin(heading), to = inward(a.axes, x + dx * c - dz * s, z + dx * s + dz * c)
+    return this.try(t, b, to[0], to[1], heading, { ...how, y: Math.abs(dy) > 0.001 ? (y ?? a.floor) + dy : y })
   }
 
   private at(t: Item, w: WhereFacts, how: Try): Placed | null {
@@ -711,7 +718,7 @@ class Filler {
       for (const name of [area, ...wider]) {
         const b = this.board(name), [u, v] = inward(b.area.axes, at[0], at[2]), up = at[1] - floorAt(b.area, at[0], at[2])
         // A point above the floor tells how high it is.
-        const got = this.free(t, w.height === undefined && !t.facts.person && up > 0.05 ? { ...w, height: up } : w, b, u, v, { ...how, exact: true })
+        const got = this.free(t, w.height === undefined && !t.facts.person && up > 0.05 ? { ...w, height: up } : w, b, u, v, { ...how, exact: true, origin: !this.running })
         if (got) return got
         why = this.why
         if (this.why !== `it would leave ${name}`) break
