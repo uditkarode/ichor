@@ -172,6 +172,8 @@ fn check_told(g: GFile, path: str) fails { BadFile } {
         if e.solid != "" && Solidity.read(e.solid) is .None { fail BadFile { path: path.clone(), why: "material \"${m.name}\" has solid \"${e.solid}\", which can be ${quoted([x.0.clone() for x in SOLIDS])}" } }
         let ground = match Matter.read(e.is) { .Ground | .Road | .Sidewalk | .Curb => true, _ => false }
         if e.gray != 0.0 && (!ground || e.gray < 0.0 || e.gray > 1.0) { fail BadFile { path: path.clone(), why: "material \"${m.name}\" has gray ${e.gray}, which is a share from 0 to 1 for what says is: road, sidewalk, curb or ground" } }
+        if e.finished && !ground && !(match Matter.read(e.is) { .Wall | .Paint => true, _ => false }) { fail BadFile { path: path.clone(), why: "material \"${m.name}\" is finished, which only means something for what says is: wall, paint, road, sidewalk, curb or ground. Nothing else gets weather, wear or gloss" } }
+        if e.finished && (e.gray != 0.0 || e.stones is .Some(_)) { fail BadFile { path: path.clone(), why: "material \"${m.name}\" is finished, so it keeps the look of its pictures, and it has ${if e.gray != 0.0 { "gray" } else { "stones" }}, which changes that. Leave one of the two out" } }
     }
     for m in g.meshes { for p in m.primitives { if wrong_held(g, p) is .Some(why) { fail BadFile { path: path.clone(), why: "mesh \"${m.name}\": $why" } } } }
     for s in g.scenes { if s.extras is .Some(e) { if e.start.len() > 0 && !is_point(e.start) { fail BadFile { path: path.clone(), why: "its scene has a start that is no point [x, y, z] on the ground" } } } }
