@@ -538,13 +538,18 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
             let from_: Held = load(c.from_.raw)
             let to: Held = load(c.to.raw)
             let at = to.offset + c.to_at
-            if batch.count != 0 && !joins_copy(batch, from_.buffer, to.buffer, at) {
+            if batch.count != 0 && !joins_copy(batch, from_.buffer, to.buffer, at, bytes) {
                 let _ = Call.c5(s.calls.copy, o.commands, batch.from_, batch.to, batch.count, d.at)
                 d.used = 0
                 batch.count = 0
             }
             let _ = d.put(BufferPart { from_: from_.offset + c.from_at, to: at, size: bytes })
-            batch = Copies { from_: from_.buffer, to: to.buffer, end: at + bytes, count: batch.count + 1 }
+            if batch.count == 0 {
+                batch = Copies { from_: from_.buffer, to: to.buffer, first: at, end: at + bytes, count: 1 }
+            } else {
+                if at < batch.first { batch.first = at } else { batch.end = at + bytes }
+                batch.count += 1
+            }
         }
         let _ = Call.c5(s.calls.copy, o.commands, batch.from_, batch.to, batch.count, d.at)
         d.used = 0
