@@ -1,6 +1,9 @@
 /// `trials dress` puts garments on a figure and keeps how they lie, without the graphics card. `trials rest` lets them fall from there.
 namespace ichor.trials
 
+/// Degrees that arms turn in a second when someone lifts them.
+priv const BRISK: f32 = 100.0
+
 priv struct Someone { rig: ichor.scene.Rig, outfit: Vec<(ichor.clothes.Garment, bool)> }
 
 /// The figure of `figure=PATH.gltf` and what it wears: `wears=PATH,PATH`, where `+` behind a path tucks that garment in.
@@ -50,7 +53,8 @@ fn dress(g: Given) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, 
 
 /// What `trials rest` does, with what `dress` kept. With `clock=SECONDS` it ends after so many seconds of real time and keeps how the clothes lie, for the next
 /// `rest` to go on from there. With `arms=DEGREES` the wearer first goes from the pose in which clothes are put on to standing, with
-/// their arms so far from straight down and their elbows bent by `elbows=DEGREES`. With `size=METERS` the cloth that falls has its points so far apart.
+/// their arms so far from straight down, their elbows bent by `elbows=DEGREES` and their weight on one leg by `weight=SHARE`, from -1 for all on the right one to
+/// 1 for all on the left one. With `lift=DEGREES` they first lift their arms so far. With `size=METERS` the cloth that falls has its points so far apart.
 fn rest(dev: ichor.gpu.Device, g: Given) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, ichor.scene.BadFile, ichor.gpu.GpuError } {
     let who = someone(g)?
     let .Some(solid) = who.rig.solid else { return }
@@ -58,7 +62,11 @@ fn rest(dev: ichor.gpu.Device, g: Given) needs { ichor.gpu.Gpu, std.sys.Fs, std.
     if g.num("size", 0.0) > 0.0 { d = try { d.finer(g.num("size", 0.0))? } catch { ichor.clothes.Fault { at, why, right } => fail ichor.gpu.GpuError { what: "$at: $why. $right" } } }
     let begun = std.perf.now_ns()
     let clock = g.num("clock", 0.0)
-    let moves: Vec<Vec<u32>> = if g.word("arms", "") == "" { Vec.new() } else { ichor.dress.to_stand(who.rig.skeleton, d.bones, g.num("arms", 10.0), g.num("elbows", 15.0)) }
+    let stands: Vec<ichor.dress.Stance> = []
+    if g.word("lift", "") != "" { stands.push(ichor.dress.Stance { arms: g.num("lift", 150.0), turns: BRISK }) }
+    if g.word("arms", "") != "" { stands.push(ichor.dress.Stance { arms: g.num("arms", 10.0), elbows: g.num("elbows", 15.0), weight: g.num("weight", 0.0), turns: if stands.len() > 0 { BRISK } else { ichor.dress.Stance {}.turns } }) }
+    let moves: Vec<Vec<u32>> = []
+    for how in stands { moves.append_move(ichor.dress.to_stand(who.rig.skeleton, if moves.len() > 0 { moves[moves.len() - 1].clone() } else { d.bones.clone() }, how)) }
     let r = ichor.dress.rest(dev, g.word("shaders", "shaders"), mut d, solid, if clock > 0.0 { clock.to_f64() } else { std.f64.MAX }, moves)?
     std.sys.Stdio.write_out("moved for ${r.moved} s and fell for ${r.seconds} s, the fastest hundredth at ${r.fast} m/s, in ${(std.perf.now_ns() - begun).to_f64() / 1.0e9} s, ${if r.calm() { "calm" } else { "still moving" }}\n")?
     if clock > 0.0 { d.keep(g.word("keep", "build/drapes"), who.rig.skeleton, solid)? }
