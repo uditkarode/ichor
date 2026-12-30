@@ -222,3 +222,21 @@ test "the rows of the jacket run along their seams as far away and with as long 
         if checked < 6000 { std.test.fail_msg("only $checked stitches") }
     }
 }
+
+test "plain cloth is drawn finer than it is simulated, however many threads there are" {
+    provide { std.sys.Host } {
+        let g = load_garment(JACKET)?
+        let d = provide { std.tasks.PoolTasks } { g.details(laid_out(g, SIZE), DISTANCES[0]) }
+        let (all, coarse) = (0.0f32, 0.0f32)
+        for p in d.parts {
+            if p.stuff is .Cloth { .. } {} else { continue }
+            for k in 0..p.indices.len() / 3 {
+                let (a, b, c) = (p.uv[p.indices[3 * k].to_u64()], p.uv[p.indices[3 * k + 1].to_u64()], p.uv[p.indices[3 * k + 2].to_u64()])
+                let area = cross(b.sub(a), c.sub(a)).abs() * 0.5
+                all += area
+                if std.f32.max(a.distance(b), std.f32.max(b.distance(c), c.distance(a))) > SIZE { coarse += area }
+            }
+        }
+        if coarse > all * 0.02 { std.test.fail_msg("$coarse m2 of $all have sides longer than those of the simulated cloth") }
+    }
+}
