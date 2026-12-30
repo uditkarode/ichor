@@ -3143,7 +3143,7 @@ test "the scene follows transforms, jumps and masks but rests between changes" {
         let gray = scene.add_material("matte", ichor.scene.Material { base: math.Vec3.splat(0.4) })
         let mesh = scene.add_box(math.Vec3.splat(0.5), gray)
         let object = scene.add_object("box", true)
-        scene.copied.push(ichor.scene.Model { name: "cube", size: math.Vec3.ONE, middle: math.Vec3.ZERO, material: gray, pieces: [(mesh, math.Transform.IDENTITY)] })
+        scene.copied.push(ichor.scene.Model { name: "cube", size: math.Vec3.ONE, middle: math.Vec3.ZERO, pieces: [(mesh, math.Transform.IDENTITY)] })
         scene.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
         let view_ = scene.view
         let world = World.load(dev, move scene, 64, "shaders")?

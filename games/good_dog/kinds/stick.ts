@@ -5,7 +5,7 @@ export default kind({
   label: "stick",
   body: "loose",
   weight: 0.25,
-  carry: "one_hand",
+  carry: true,
   state: { thrown: false },
   on: {
     taken({ self }) { self.thrown = false },

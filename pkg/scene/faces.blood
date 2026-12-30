@@ -5,7 +5,7 @@ namespace ichor.scene
 @derive(Copy) struct Point { p: math.Vec3, n: math.Vec3, t: math.Vec3, u: f32 = 0.0, v: f32 = 0.0 }
 
 /// What has the same coating. Three `corners` make a triangle.
-struct Faces { coating: Coating, points: Vec<Point> = [], corners: Vec<u32> = [] }
+struct Faces { coating: Coating, wheel: Option<u64> = .None, points: Vec<Point> = [], corners: Vec<u32> = [] }
 
 /// A point on something flat, whose picture has its true size. `up` is where the top of the picture is.
 fn Faces.flat(s: Faces, p: math.Vec3, n: math.Vec3, look: math.Vec3, up: math.Vec3) -> Point {
@@ -87,8 +87,10 @@ fn Scene.add_faces(mut s: Scene, f: Faces) -> u32 {
 }
 
 /// The faces with a coating, which are added if they are new.
-fn faces_with(mut all: Vec<Faces>, coating: Coating) -> u64 {
-    for i in 0..all.len() { if all[i].coating.material == coating.material { return i } }
-    all.push(Faces { coating })
+fn faces_with(mut all: Vec<Faces>, coating: Coating) -> u64 { faces_of(mut all, coating, .None) }
+/// The same for the wheel of a model that they belong to.
+fn faces_of(mut all: Vec<Faces>, coating: Coating, wheel: Option<u64>) -> u64 {
+    for i in 0..all.len() { if all[i].coating.material == coating.material && all[i].wheel == wheel { return i } }
+    all.push(Faces { coating, wheel })
     all.len() - 1
 }

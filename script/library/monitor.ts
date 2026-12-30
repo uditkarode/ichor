@@ -5,6 +5,10 @@ const shell = { of: "plastic", color: "#1d1f21", rough: 0.45 } as const
 
 export default model({
   size: [w, h, d],
+  hold: { grip: "two_hands", at: [0, 0.2, 0] },
+  weight: 5,
+  made_of: "plastic",
+  stands: "floor",
   words: "computer screen, computer monitor, display, flat screen, television, terminal",
   parts: [{ parts: [
     // The foot, the neck, and the shell behind the screen.

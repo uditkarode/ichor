@@ -21,6 +21,7 @@ const row = (y: number, count: number, first: number): Part[] => Array.from({ le
 
 export const shelf = (inside: readonly Part[]): Model => model({
   size: [WIDE, 1.98, DEEP],
+  made_of: "wood",
   parts: [
     { box: [0.025, 1.98, DEEP], at: [-WIDE / 2 + 0.0125, 0, 0], material: "oak" },
     { box: [0.025, 1.98, DEEP], at: [WIDE / 2 - 0.0125, 0, 0], material: "oak" },

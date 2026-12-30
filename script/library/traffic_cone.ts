@@ -6,6 +6,10 @@ const r = (y: number) => 0.142 - (y - 0.03) * 0.174
 
 export default model({
   size: [0.38, 0.75, 0.38],
+  hold: { grip: "around", at: [0, 0.68, 0], thumb: "top", thick: 0.058 },
+  weight: 3,
+  made_of: "rubber",
+  stands: "floor",
   words: "cone, road cone, pylon",
   parts: [
     { outline: [[-0.19, -0.13], [-0.13, -0.19], [0.13, -0.19], [0.19, -0.13], [0.19, 0.13], [0.13, 0.19], [-0.13, 0.19], [-0.19, 0.13]], depth: 0.024, corners: 0.008, round: 0.005, at: [0, 0.017, 0], turn: [0, 90, 0], material: { of: "rubber", color: "#1b1c1d" } },

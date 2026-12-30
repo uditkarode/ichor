@@ -14,8 +14,8 @@ priv const TOWER: str = """
     """
 priv const KINDS: [(str, str); 4] = [
     ("kinds/deck.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [3, 2.5, 3] } })\n")
-    ("kinds/ladder.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.5, 2.7, 0.1] }, climb: true })\n")
-    ("kinds/rope.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.05, 4, 0.05] }, body: \"thin\", climb: true })\n")
+    ("kinds/ladder.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.5, 2.7, 0.1] }, climb: \"ladder\" })\n")
+    ("kinds/rope.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.05, 4, 0.05] }, body: \"thin\", climb: \"rope\" })\n")
     ("kinds/ledge.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [2, 1.5, 2] } })\n")
 ]
 priv const CLIMBERS: str = "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"field\", player: { pulls_up: 2 } })\n"

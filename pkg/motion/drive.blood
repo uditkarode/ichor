@@ -34,6 +34,8 @@ pub struct Rig {
     pub steers: f32 = 0.6
     /// How well its tires hold, where 1 is a usual car on a street.
     pub grip: f32 = 1.0
+    /// Whether it stays upright by itself and leans into curves, as what has one track.
+    pub leans: bool = false
     /// What the driver does: from -1 for back to 1, from -1 for left to 1, and from 0 to 1 for the hand brake.
     pub gas: f32 = 0.0
     pub steer: f32 = 0.0
@@ -183,11 +185,9 @@ priv fn go_on_wheels(mut m: Motion, n: u64, id: bbox3d.BodyId, dt: f32, mut out:
     let mass = m.world.body_mass(id)?
     let count = m.rigs[n].wheels.len()
     let (front, back) = (1.0e9f32, -1.0e9f32)
-    let single = true
     for w in m.rigs[n].wheels {
         front = std.f32.min(front, w.at.z)
         back = std.f32.max(back, w.at.z)
-        if w.at.x.abs() > 0.15 { single = false }
     }
     let base = std.f32.max(back - front, 0.3)
     let up = turn.mul_vec3(math.Vec3.Y)
@@ -243,6 +243,7 @@ priv fn go_on_wheels(mut m: Motion, n: u64, id: bbox3d.BodyId, dt: f32, mut out:
         let sag = mass * GRAVITY / count.to_f32() / (felt * swing * swing)
 
         let hold = grip * rest.grip
+        // The hand brake holds the wheels that nobody steers.
         let is_back = !w.steers
         // The engine works on all wheels, as hard as each one can take it.
         let own_push = push / count.to_f32()
@@ -276,8 +277,7 @@ priv fn go_on_wheels(mut m: Motion, n: u64, id: bbox3d.BodyId, dt: f32, mut out:
         let much = std.f32.clamp(speed.abs() / 6.0, 0.0, 1.0) * 4.0
         m.world.apply_angular_impulse(id, vec3(up.scale(-too_fast * much * mass * base * base * 0.3 * dt)), true)?
     }
-    if single && grounded > 0 {
-        // Something with one track leans into the curve that it drives.
+    if m.rigs[n].leans && grounded > 0 {
         let lean = std.f32.clamp(std.f32.atan(speed * spin.y / GRAVITY), -0.6, 0.6)
         let flat = math.Vec3.new(ahead.x, 0.0, ahead.z).normalize_or_zero()
         let wants = math.Vec3.Y.scale(std.f32.cos(lean)).add(flat.cross(math.Vec3.Y).scale(-std.f32.sin(lean)))

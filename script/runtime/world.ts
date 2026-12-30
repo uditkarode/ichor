@@ -27,13 +27,14 @@ import type { Copies } from "./kernels.js"
 import { spotsOf } from "./level.js"
 import type { Level } from "./map.js"
 import { actOf, bodyOf, eyesOf, noHands } from "./animals.js"
-import { handle, handOn, layDown, middleOf, pointOf, SEAT, startAct, touches, WHOLE } from "./moves.js"
+import { handle, handOn, layDown, middleOf, pointOf, startAct, touches, WHOLE } from "./moves.js"
 import type { ActState } from "./moves.js"
 import type { PadInput, PadState } from "./pads.js"
 import { moveOn, resting } from "./people.js"
 import type { TaskState } from "./people.js"
 import { AUTO, checkSlot, list, read, write } from "./saves.js"
 import type { Kept } from "./saves.js"
+import { needHold, needSeat, told as factOf } from "./facts.js"
 import { settings } from "./settings.js"
 import { Story, short } from "./story.js"
 import { nearest, noNumber, notNumber, Refusal, unknown } from "./refusal.js"
@@ -50,6 +51,7 @@ import type { Held as UiHeld } from "./ui.js"
 import { drive, driverOf, getIn, getOut, isVehicle, lampsOff, isLost, ride, ridersIn, seatLeft, SEATED_EYES, speedOf, vehicleOf, driveTask } from "./vehicles.js"
 import type { RideState } from "./vehicles.js"
 import { catchOn, climb, climbOnto, pullUpHere } from "./climbing.js"
+import { inHands } from "./worn.js"
 import type { ClimbState } from "./climbing.js"
 import { headingTo, wrapped, add, ahead, byHeading, byTilt, clamp, degrees, distance, dot, flat, headingOf, RADIANS, scale, sub, times, turned, unit } from "./vec.js"
 
@@ -709,7 +711,9 @@ export class World {
       sit: (o, on) => {
         if (!on && !bodyOf(w, me(o))) throw new Refusal(`${me(o).name} needs a thing to sit on. Only animals sit down where they are`, { example: 'self.sit("chair")' })
         if (on && bodyOf(w, me(o))) throw new Refusal(`${me(o).name} is an animal and sits on the ground`, { example: "self.sit()" })
-        begin(o, { name: "sit", who: on ? w.thingOf(on).name : null })
+        const seat = on ? w.thingOf(on) : null
+        if (seat) needSeat(w.files, seat.kind, w.kindOf(seat), seat.model)
+        begin(o, { name: "sit", who: seat?.name ?? null })
       },
       stand: o => begin(o, { name: "stand" }),
       fall: (o, how?: { push?: V3 }) => begin(o, { name: "fall", from: how?.push ?? scale(ahead(me(o).heading), -0.6) }),
@@ -747,6 +751,8 @@ export class World {
         const at = how?.at
         const who = typeof at === "string" ? (w.thing(at) ?? w.person(at))?.name ?? null : at && typeof at === "object" && STATE in at ? at[STATE].name as string : null
         const to = at === undefined || who ? null : [...w.point(at)] as V3
+        const cup = gesture === "drink" && !body ? inHands(w, p) : null
+        if (cup && !factOf(w.files, w.kindOf(cup), cup.model, "rim")) throw new Refusal(`${p.name} has ${cup.name} in their hand, and neither its kind nor its model says how wide the opening is that one drinks from: with \`rim\``, { at: `kinds/${cup.kind}`, example: "rim: 0.08" })
         const seconds = how?.seconds === undefined ? undefined : clamp(how.seconds, 0.3, 1e6)
         if (p === w.s.player) startAct(w, p, gesture, { to, about: who, seconds: seconds ?? secondsOf(w, gesture) })
         else begin(o, { name: "act", gesture, who, to, distance: seconds ?? 0 })
@@ -932,6 +938,7 @@ export class World {
     if (t.holder === who.name) return
     if (t.spawned && t.gone) throw new Refusal(`${t.name} was removed, and what was spawned does not come back`, { example: `world.spawn("${t.kind}", { at: self.at })` })
     if (!this.isThere(who)) throw new Refusal(`${who.name} was removed and can't have ${t.name}`)
+    needHold(this.files, t.kind, this.kindOf(t), t.model)
     const before = this.person(t.holder ?? "")
     this.letGo(t)
     t.gone = false
@@ -1628,7 +1635,7 @@ export class World {
       if (p.rides) return
       const doing = p.posture === "lies" ? DOING.lie : p.posture === "sits" ? DOING.sit : p.act?.name === "phone" ? DOING.phone : p.saying || speaks(this, p.name) ? DOING.talk : DOING.stand
       const seat = p.seat ? this.thing(p.seat) : null
-      host.person(p.slot, p.at, p.heading, p.speed, p.side, p.sneaks, doing, (seat && this.modelOf(seat)?.top) ?? SEAT, p.looks)
+      host.person(p.slot, p.at, p.heading, p.speed, p.side, p.sneaks, doing, seat ? needSeat(this.files, seat.kind, this.kindOf(seat), seat.model)[1] : 0, p.looks)
     })
     // The engine hides those whom it hears nothing of, up to the last number that it hears of.
     const spare = Math.max(-1, ...Object.values(this.spares.people).flat())

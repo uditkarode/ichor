@@ -2,6 +2,7 @@ import { model } from "ichor"
 
 export default model({
   size: [0.6, 0.78, 0.07],
+  made_of: "metal",
   hinge: "right",
   parts: [
     { box: [0.6, 0.78, 0.05], round: 0.008, at: [0, 0, 0.01], material: { of: "steel", color: "#3c4146" } },

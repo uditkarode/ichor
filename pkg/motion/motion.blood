@@ -170,7 +170,7 @@ priv fn scenery(s: ichor.scene.Scene, kinds: [u8], cloth: bool) -> (Option<bbox3
         if near.distance(s.view.eye) > (if s.land is .Some(_) { SOLID_WITHIN * 8.0 } else { SOLID_WITHIN }) { continue }
         let places = [i.to_world.transform_point3(position(s, mesh.first_vertex.to_u64() + k)) for k in 0..mesh.vertices.to_u64()]
         let joined = join(places)
-        let id = surface_id(kinds[mesh.material.to_u64()], s, m, s.material_names[mesh.material.to_u64()])
+        let id = surface_id(kinds[mesh.material.to_u64()], s, m)
         let at: u64 = 0
         while at < ids.len() && ids[at] != id { at += 1 }
         // A triangle has one byte for its material.
@@ -205,7 +205,7 @@ priv fn add_land(s: ichor.scene.Scene, kinds: [u8], mut points: Vec<bbox3d.Vec3>
             if m.flags & ichor.scene.MATERIAL_LAND == 0 || m.depth != 0.0 { continue }
             if mesh.bounds.min.x > end || mesh.bounds.max.x < -end || mesh.bounds.min.z > end || mesh.bounds.max.z < -end { continue }
         }
-        let id = surface_id(kinds[mesh.material.to_u64()], s, m, s.material_names[mesh.material.to_u64()])
+        let id = surface_id(kinds[mesh.material.to_u64()], s, m)
         let at: u64 = 0
         while at < ids.len() && ids[at] != id { at += 1 }
         if at == 256 { at = 255 } else if at == ids.len() { ids.push(id) }

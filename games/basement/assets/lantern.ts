@@ -2,6 +2,9 @@ import { model } from "ichor"
 
 export default model({
   size: [0.14, 0.26, 0.14],
+  weight: 0.9,
+  made_of: "metal",
+  hold: { grip: "handle", at: [0, 0.25, 0], thumb: "left", thick: 0.01, raised: true },
   parts: [
     { cylinder: [0.07, 0.05], material: { color: "#7a2018", metal: true, rough: 0.5 } },
     { cylinder: [0.035, 0.1], at: [0, 0.06, 0], material: { color: "#ffd08a", glow: 9000 } },
