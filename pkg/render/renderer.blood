@@ -186,7 +186,7 @@ priv const LAMP_WATCH_BYTES: u64 = 80
 priv const LAMP_GONE: f32 = 2000.0
 /// Frames in which light that bounces has followed a change of the lamps.
 priv const STIRRED_FOR: u32 = 60
-priv const LAMP_CHANGES_BYTES: u64 = 32 + 16 * 112 + 16 * 4 + 8
+priv const LAMP_CHANGES_BYTES: u64 = 32 + 16 * 112 + 16 * 4 + 12
 /// How many lamps a frame weighs, counted anew for each cell, and how many when the camera jumped.
 priv const LAMPS_WEIGHED: u64 = 1000000
 priv const LAMPS_WEIGHED_AT_ONCE: u64 = 16000000
@@ -1197,7 +1197,7 @@ priv fn Store.make_material_room(mut s: Store, dev: ichor.gpu.Device, set: Setti
     let n = s.surfaces[0].size / surface_bytes(set.steady)
     let entries = if world.skin { n * 12 } else { 12 }
     let fabrics = if world.has_fabric() { n * (if set.steady { 4 } else { 12 }) } else { 4 }
-    let left = if !set.steady && world.thin_cloth() == 2 { n * PATH_LEFT_BYTES } else { PATH_LEFT_BYTES }
+    let left = if !set.steady && world.thin_cloth() != 0 { n * PATH_LEFT_BYTES } else { PATH_LEFT_BYTES }
     if s.path_left.size != left { remake(dev, mut s.path_left, left, .Zeroed)? }
     if s.fabrics.size != fabrics { remake(dev, mut s.fabrics, fabrics, if set.steady { .Scratch } else { .Zeroed })? }
     // Bending is finished before primary writes the first Pane. Nothing
@@ -2938,8 +2938,8 @@ pub fn Renderer.change_materials(mut r: Renderer, changes: [(u64, ichor.scene.Tu
     r.world.change_materials(r.dev, changes)?
     // A first fabric needs zero cloth words for the previous surfaces.
     // Keep the history if the last fabric was just removed.
-    let first_open = !r.settings.steady && r.store.path_left.size <= PATH_LEFT_BYTES && r.world.thin_cloth() == 2
-    if (r.store.fabrics.size <= 4 && r.world.has_fabric()) || first_open { r.store.make_material_room(r.dev, r.settings, r.world)? }
+    let first_cloth = !r.settings.steady && r.store.path_left.size <= PATH_LEFT_BYTES && r.world.thin_cloth() != 0
+    if (r.store.fabrics.size <= 4 && r.world.has_fabric()) || first_cloth { r.store.make_material_room(r.dev, r.settings, r.world)? }
 }
 
 /// Shows another scene from the next frame on, seen from where the camera is. This is quick for one that has most of its pictures
@@ -3190,7 +3190,7 @@ test "only MetalFX frame generation adds a display and keeps the latest picture"
     }
 }
 
-test "only paths in scenes with cloth that light goes straight through keep what it leaves" {
+test "only paths in scenes with thin cloth have room for what it does to their light" {
     provide { ichor.gpu.NoCard, std.sys.Host } {
         let dev = ichor.gpu.Gpu.open(Set.new(), "")?
         defer ichor.gpu.Gpu.close(dev)
@@ -3206,8 +3206,7 @@ test "only paths in scenes with cloth that light goes straight through keep what
                 let world = World.load(dev, move scene, 64, "shaders")?
                 let r = Renderer.new(dev, move world, view_, Settings { width: 160, height: 96, steady, own_denoiser: true }, "shaders")?
                 let all = r.store.surfaces[0].size / surface_bytes(steady) * PATH_LEFT_BYTES
-                let open = flags != 0 && fabric != 0 && !steady
-                assert r.store.path_left.size == (if open { all } else { PATH_LEFT_BYTES })
+                assert r.store.path_left.size == (if flags != 0 && !steady { all } else { PATH_LEFT_BYTES })
                 r.change_materials([(cloth.to_u64(), ichor.scene.Tuned { fabric: .Some(linen) })])?
                 assert r.store.path_left.size == (if flags != 0 && !steady { all } else { PATH_LEFT_BYTES })
             }

@@ -44,6 +44,8 @@ float lamp_around(float3 at, float3 way, float strength, float radius, uint flag
 #define CLOTH_FOLDS 0.25f
 // Thin cloth closer than this to a lamp counts as its shade.
 #define SHADE_REACH 0.5f
+// From this share of its light on that ends on thin cloth around it, `LampWatch::shaded` counts.
+#define SHADED_ENOUGH 0.02f
 // About the share of all directions from a point in which a box is.
 float share_of_box(ClothBox b, float3 p) {
     float3 size = float3(b.high) - float3(b.low), d = 0.5f * (float3(b.low) + float3(b.high)) - p;

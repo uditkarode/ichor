@@ -46,6 +46,35 @@ uint claim_apart(FRAME, uint lamp, uint most) {
 }
 uint apart_units(FRAME, float strength) { return uint(min(strength * F.state[0].exposure * APART_UNIT, 1e8f)); }
 
+// Finds out with a few rays how much of a lamp's light ends on thin cloth around it, and how far away that is.
+#define SHADE_RAYS 8u
+#define SHADE_FARTHEST 1.0f
+void find_shade(FRAME, uint lamp, bool anew, INOUT(LampWatch) w) {
+    Lamp l = F.lamps[lamp];
+    uint rng = random_seed(uint2(lamp, 0u), F.frame, 66u), rays = anew ? 8u * SHADE_RAYS : SHADE_RAYS, hits = 0u;
+    float far_ = 0.0f;
+    float3 middle = float3(F.lights[l.light].p) + float3(l.middle);
+    for (uint i = 0u; i < rays; i++) {
+        Light a = F.lights[part_of_lamp(F, l, random(rng))];
+        float3 n = normalize(light_normal(a)), p = light_point(a, random2(rng)), t, b;
+        // Closed ones shine to the outside, those with a beam to the front, and all others to both sides.
+        if (l.closed != 0u ? dot(n, p - middle) < 0.0f : (l.flags & MATERIAL_BEAM) == 0u && random(rng) < 0.5f) n = -n;
+        basis(n, t, b);
+        Ray r;
+        r.origin = offset_origin(p, n);
+        r.dir = to_world(sample_cosine(random2(rng)), t, b, n);
+        r.t_min = 0.0f;
+        r.t_max = SHADE_FARTHEST;
+        Hit h;
+        if (!trace_first(F, r, h) || !is_thin_cloth(F, h)) continue;
+        hits++;
+        far_ += h.t;
+    }
+    w.shaded = mix(anew ? 0.0f : w.shaded, float(hits) / float(rays), anew ? 1.0f : 0.1f);
+    if (hits > 0u) w.gap = mix(anew ? 0.0f : w.gap, far_ / float(hits), anew || w.gap == 0.0f ? 1.0f : 0.1f);
+    if (w.shaded > SHADED_ENOUGH) atomic_add(F.changes[0].shaded, 1u);
+}
+
 // Compares each lamp with what it was in the last frame, and lists the ones that changed. `prepare` empties the list.
 KERNEL_LINE(watch_lamps) {
     uint at = px.x;
@@ -73,6 +102,7 @@ KERNEL_LINE(watch_lamps) {
         swept = swept_by_cloth(F, place, l.radius);
         shaded = has_apart_tables(F) && w.apart == 0u && shaded_by_cloth(F, place, l.radius) > SHADED_LEAST;
         if (swept > 1e-3f && F.relight == 0u) atomic_add(F.changes[0].moving, 1u);
+        if (F.steady_light == 0u) find_shade(F, at, F.relight != 0u || w.strength <= 0.0f, w);
     }
     // Over some frames, so that cloth which moves slowly counts too, and cloth that only trembles does not.
     w.swept = F.relight != 0u ? 0.0f : 0.9f * w.swept + swept;
