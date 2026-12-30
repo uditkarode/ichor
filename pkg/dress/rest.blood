@@ -13,6 +13,9 @@ priv const FRAME: f32 = 1.0 / 60.0
 /// How long clothes fell, and how fast 99 of 100 points were at most in the end, in meters a second.
 @derive(Copy) pub struct Rested { pub seconds: f32, pub fast: f32 }
 
+/// Whether they hang still.
+pub fn Rested.calm(r: Rested) -> bool { r.seconds >= LEAST && r.fast <= CALM }
+
 /// All that is worn, the body beneath it, and the ground that it stands on, as the solver takes them.
 pub fn cloth_of(d: ichor.clothes.Drape, solid: ichor.scene.RigSolid) -> ichor.cloth.Cloth {
     let body = ichor.cloth.SolidMesh { name: "body", points: solid.posed(d.bones, math.Transform.IDENTITY), triangles: solid.triangles.clone() }
@@ -30,21 +33,61 @@ pub fn cloth_of(d: ichor.clothes.Drape, solid: ichor.scene.RigSolid) -> ichor.cl
     out
 }
 
-/// Lets clothes fall on the body that they were put on. `shaders` is the folder with their sources.
-pub fn rest(dev: ichor.gpu.Device, shaders: str, mut d: ichor.clothes.Drape, solid: ichor.scene.RigSolid) -> Rested needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
-    let s = ichor.render.Sheets.load(dev, shaders, cloth_of(d, solid), ichor.render.SheetOut {}, 1, ichor.render.SheetPace {})?
+/// Lets a frame pass.
+priv fn ichor.render.Sheets.fall(mut s: ichor.render.Sheets, dev: ichor.gpu.Device, time: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let cmd = ichor.gpu.Gpu.begin(dev)
+    let _ = s.step(cmd, dev, ichor.render.SheetMoment { seconds: FRAME, time }, 0)
+    ichor.gpu.Gpu.commit(cmd)
+    ichor.gpu.Gpu.wait(cmd)?
+    ichor.gpu.Gpu.release(cmd)
+}
+
+/// Tells the solver where the skin is at the end of the coming frame, and where it was at its start.
+priv fn ichor.render.Sheets.bend(mut s: ichor.render.Sheets, dev: ichor.gpu.Device, now: [math.Vec3], before: [math.Vec3]) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let words: Vec<u32> = Vec.with_capacity(now.len() * 6)
+    let (low, high) = (now[0], now[0])
+    for i in 0..now.len() {
+        for v in [now[i], before[i]] { for x in [v.x, v.y, v.z] { words.push(x.to_bits()) } }
+        low = low.min(now[i])
+        high = high.max(now[i])
+    }
+    let given = ichor.gpu.Gpu.new_buffer(dev, words.len() * 4, .Shared)?
+    ichor.gpu.Gpu.write(given, 0, words)
+    let cmd = ichor.gpu.Gpu.begin(dev)
+    ichor.gpu.Gpu.copy_buffers(cmd, dev, [ichor.gpu.BufferCopy { from_: given, from_at: 0, to: s.solid_points, to_at: s.first_point(0).to_u64() * 24, size: words.len() * 4 }])
+    ichor.gpu.Gpu.commit(cmd)
+    ichor.gpu.Gpu.wait(cmd)?
+    ichor.gpu.Gpu.release(cmd)
+    ichor.gpu.Gpu.free_buffer(dev, given)
+    s.move_solid(0, math.Transform.from_translation(low.add(high).scale(0.5)))
+}
+
+/// Lets clothes fall on the body that they were put on. `shaders` is the folder with their sources. After `clock` seconds of real time they stay as they
+/// lie then, and fall on from there when this is called again. `moves` has the bones of each frame in which the wearer moves before they stand still, and
+/// `d` then has those that they stand with.
+pub fn rest(dev: ichor.gpu.Device, shaders: str, mut d: ichor.clothes.Drape, solid: ichor.scene.RigSolid, clock: f64, moves: [Vec<u32>]) -> Rested needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let cloth = cloth_of(d, solid)
+    cloth.meshes[0].bends = moves.len() > 0
+    let skin = cloth.meshes[0].points.clone()
+    let s = ichor.render.Sheets.load(dev, shaders, cloth, ichor.render.SheetOut {}, 1, ichor.render.SheetPace {})?
     defer s.free(dev)
     s.watch(true)
     let last = [x.points.clone() for x in d.sheets]
     let out = Rested { seconds: 0.0, fast: std.f32.MAX }
-    while out.seconds < MOST && (out.seconds < LEAST || out.fast > CALM) {
+    let begun = std.perf.now_ns()
+    for m in moves {
+        if (std.perf.now_ns() - begun).to_f64() >= clock * 1.0e9 { break }
+        let now = solid.posed(m, math.Transform.IDENTITY)
+        s.bend(dev, now, skin)?
+        s.fall(dev, 0.0)?
+        skin = move now
+        d.bones = m.clone()
+    }
+    if moves.len() > 0 { s.bend(dev, skin, skin)? }
+    while out.seconds < MOST && !out.calm() && (std.perf.now_ns() - begun).to_f64() < clock * 1.0e9 {
         for _ in 0..(LOOKS / FRAME).round().to_u64() {
             out.seconds += FRAME
-            let cmd = ichor.gpu.Gpu.begin(dev)
-            let _ = s.step(cmd, dev, ichor.render.SheetMoment { seconds: FRAME, time: out.seconds }, 0)
-            ichor.gpu.Gpu.commit(cmd)
-            ichor.gpu.Gpu.wait(cmd)?
-            ichor.gpu.Gpu.release(cmd)
+            s.fall(dev, out.seconds)?
         }
         let ways: Vec<f32> = []
         for i in 0..d.sheets.len() {
