@@ -176,7 +176,12 @@ fn check_told(g: GFile, path: str) fails { BadFile } {
         if why is .None && e.lit != "" && !has_curtain(g, i) { why = .Some("it is lit, and below it is no material that says is: curtain") }
         if why is .Some(why) { fail BadFile { path: path.clone(), why: "node \"${g.nodes[i].name}\" (number $i): $why" } }
     }
-    for m in g.materials { if m.extras is .Some(e) { if e.solid != "" && Solidity.read(e.solid) is .None { fail BadFile { path: path.clone(), why: "material \"${m.name}\" has solid \"${e.solid}\", which can be ${listed_words([x.0.clone() for x in SOLIDS])}" } } } }
+    for m in g.materials {
+        let .Some(e) = m.extras else { continue }
+        if e.solid != "" && Solidity.read(e.solid) is .None { fail BadFile { path: path.clone(), why: "material \"${m.name}\" has solid \"${e.solid}\", which can be ${listed_words([x.0.clone() for x in SOLIDS])}" } }
+        let ground = match Matter.read(e.is) { .Ground | .Road | .Sidewalk | .Curb => true, _ => false }
+        if e.gray != 0.0 && (!ground || e.gray < 0.0 || e.gray > 1.0) { fail BadFile { path: path.clone(), why: "material \"${m.name}\" has gray ${e.gray}, which is a share from 0 to 1 for what says is: road, sidewalk, curb or ground" } }
+    }
     for m in g.meshes { for p in m.primitives { if wrong_held(g, p) is .Some(why) { fail BadFile { path: path.clone(), why: "mesh \"${m.name}\": $why" } } } }
     for s in g.scenes { if s.extras is .Some(e) { if e.start.len() > 0 && !is_point(e.start) { fail BadFile { path: path.clone(), why: "its scene has a start that is no point [x, y, z] on the ground" } } } }
 }

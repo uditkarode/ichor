@@ -109,8 +109,9 @@ bool is_worn(Material m) { return (m.flags & MATERIAL_PERSON) != 0u && (m.strand
 // Whether the lower layer sends light back as `matte_share` says, where `skin` is how much of it is skin.
 bool is_matte(Material m, float skin) { return is_worn(m) ? skin < 0.5f : (m.flags & (MATERIAL_PERSON | MATERIAL_FOLIAGE | MATERIAL_HAIR)) == 0u; }
 float3 dye_of(uint x) { return float3(float(x & 1023u), float((x >> 10) & 1023u), float((x >> 20) & 1023u)) / 256.0f; }
-// The color of a person's clothes and hair, whose skin stays as it is.
+// The color of a person's clothes and hair, whose skin stays as it is, and of ground that has lost some of its own.
 float3 dyed(Material m, float3 base, float skin) {
+    if ((m.flags & MATERIAL_GROUND) != 0u) return mix(float3(luminance(base)), base, m.dye_keeps);
     if ((!is_worn(m) && m.strand_texture == NO_TEXTURE && (m.flags & MATERIAL_STRANDS) == 0u) || (m.flags & MATERIAL_LAND) != 0u) return base;
     return mix(mix(float3(luminance(base)), base, m.dye_keeps) * dye_of(m.dye), base, skin);
 }

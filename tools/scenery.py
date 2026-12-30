@@ -11,7 +11,7 @@ are those that pkg/scene/told.blood reads. A list has some of:
   facts      the list of tools/facts.py that says what the materials are
   meters     how many meters one unit is in the nodes that the list names. All that the list says is in meters, along the axes of the node
   scene      what goes into the extras of the scene, start in the axes and the units of the file
-  materials  for names of materials what goes into their extras. stones: a picture beside the list, which is copied beside the file
+  materials  for names of materials what goes into their extras. glow: the light that it gives off, as in tools/facts.py. stones: a picture beside the list, which is copied beside the file
   groups     for new names the nodes that are one thing: a new node with the axes of what they are in gets them, for others to name
   nodes      for names of nodes what goes into theirs. # stands for any number, and count says how many nodes that has to find. below: for
              names of materials what goes into the nodes with them that are below. A chair is turned first so that its y goes up
@@ -393,7 +393,9 @@ def add_materials(s, said):
             sys.exit(f"{s.path} has no material \"{name}\"")
         if "stones" in x:
             x = x | {"stones": {"index": add_picture(s, x["stones"])}}
-        known[name]["extras"] = known[name].get("extras", {}) | x
+        if "glow" in x:
+            facts.put(known[name], {"glow": x["glow"]})
+        known[name]["extras"] = known[name].get("extras", {}) | {k: v for k, v in x.items() if k != "glow"}
 
 
 def add_groups(s, groups):

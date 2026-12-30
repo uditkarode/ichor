@@ -1,28 +1,11 @@
-/// Makes the lamps of a scene shine as those of a city do.
+/// Finds what shines in a scene, and lets curtains shine that have a lamp behind them.
 namespace ichor.scene
-
-/// Artists make lamps that go with a picture that is exposed for all of them. What they give is raised so that spots on
-/// facades and rooms stand out against the street as in photographs.
-const LAMP_GAIN: f32 = 3.0
-/// What white lamps are multiplied by to have about 3400 kelvin under the tint that all lamps get, and to leave the walls
-/// around them their color. Then the color of street lamps, of about 2900 kelvin.
-priv const BULB_COLOR: math.Vec3 = math.Vec3 { x: 0.83, y: 0.62, z: 0.41 }
-priv const LANTERN_COLOR: math.Vec3 = math.Vec3 { x: 1.41, y: 0.875, z: 0.40 }
 
 /// What curtains shine with by the lamps behind them, for each word of `LITS`. Cloth and lampshades take out more of the blue, most of all
 /// where a single lamp stands in a corner.
 priv const ROOM_LIGHT: [math.Vec3; 3] = [
     math.Vec3 { x: 0.020, y: 0.0116, z: 0.0050 }, math.Vec3 { x: 0.044, y: 0.0270, z: 0.0110 }, math.Vec3 { x: 0.100, y: 0.0690, z: 0.0360 },
 ]
-/// What to scale the light of a material by. What has a picture of its light is a sign and stays as it is, unless it is said to be a lamp.
-fn lamp_gain(lamp: bool, pictured: bool) -> f32 { if pictured && !lamp { 1.0 } else { LAMP_GAIN } }
-
-/// The light of lamps, where white ones become warm.
-fn warm_light(light: math.Vec3) -> math.Vec3 {
-    let most = std.f32.max(std.f32.max(light.x, light.y), light.z)
-    if std.f32.min(std.f32.min(light.x, light.y), light.z) < 0.68 * most { light } else { light.mul(BULB_COLOR) }
-}
-
 /// The surface of an instance in the world.
 fn Scene.area(s: Scene, i: Instance) -> f32 {
     let m = s.meshes[i.mesh.to_u64()]
