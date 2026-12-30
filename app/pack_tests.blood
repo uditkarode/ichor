@@ -121,7 +121,7 @@ test "the shaders of a package are found without a graphics card" {
 
 test "a package has ready how all outfits lie that the game states, and no others" {
     let garments = provide { std.sys.Host } { two_garments()? }
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
         write_two(garments)?
         let s = ichor.scene.Scene.new()
         let filling = guests(["Ann", "Ann"])

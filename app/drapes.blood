@@ -73,7 +73,7 @@ fn Drapes.ask(mut d: Drapes, name: str, told: Dressing) -> DrapeAnswer needs { s
 }
 
 /// How one garment lies on a body by itself, which is worked out here when it is not known yet.
-fn Drapes.now(mut d: Drapes, dummy: Dummy, file: str, garment: ichor.clothes.Garment) -> ichor.clothes.Lies needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+fn Drapes.now(mut d: Drapes, dummy: Dummy, file: str, garment: ichor.clothes.Garment) -> ichor.clothes.Lies needs { std.sys.Fs, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
     let name = ichor.clothes.kept_name(dummy.skeleton, dummy.solid, [(garment.clone(), false)])
     let told = Dressing { figure: dummy.file.clone(), clothes: [Hung { file: file.clone(), tucked: false }] }
     loop {
@@ -111,39 +111,54 @@ fn Drapes.work(mut d: Drapes, most: u64) needs { std.sys.Process } {
     }
 }
 
-/// Works out here and now all that was asked for.
-fn Drapes.work_here(mut d: Drapes) needs { std.sys.Fs } {
-    for a in mut d.awaited {
-        if a.done { continue }
-        try { drape_as_told(std.json.encode(a.told))? } catch {
-            Refused { why, .. } => a.fails = .Some(why)
-            ichor.scene.BadFile { path, why } => a.fails = .Some("$path: $why")
-            std.sys.IoError { path, kind } => a.fails = .Some("$path: $kind")
-        }
-        a.done = true
+/// Works an outfit out, or returns why that can't be done.
+priv fn drape_or_why(text: str) -> Option<str> needs { std.sys.Fs } {
+    try {
+        drape_as_told(text)?
+        .None
+    } catch {
+        Refused { why, .. } => .Some(why)
+        ichor.scene.BadFile { path, why } => .Some("$path: $why")
+        std.sys.IoError { path, kind } => .Some("$path: $kind")
+    }
+}
+
+/// Works out here and now all that was asked for, several outfits at the same time.
+fn Drapes.work_here(mut d: Drapes) needs { std.sys.Fs, std.tasks.Tasks } {
+    let which = [i for i in 0..d.awaited.len() if !d.awaited[i].done]
+    let texts = [std.json.encode(d.awaited[i].told) for i in which]
+    let fails = std.tasks.par_map_dynamic(texts, 1, |t| drape_or_why(t))
+    for k in 0..which.len() {
+        d.awaited[which[k]].fails = fails[k].clone()
+        d.awaited[which[k]].done = true
     }
 }
 
 /// Works out how every outfit lies that someone in the place comes to have on, as far as that is not known yet. Returns the names of all of them and how many
 /// were new, and `told` hears of those that can't be put on.
-fn Closet.work_out(mut c: Closet, mut told: Vec<str>) -> (Vec<str>, u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+fn Closet.work_out(mut c: Closet, mut told: Vec<str>) -> (Vec<str>, u64) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
     let names: Vec<str> = []
-    let new: u64 = 0
+    let new: Vec<(u64, u64)> = []
     for k in 0..c.wearers.len() {
-        for on in c.wearers[k].outfits.clone() {
+        for i in 0..c.wearers[k].outfits.len() {
+            let on = c.wearers[k].outfits[i].clone()
             let (name, asked) = c.wearers[k].asks(on)
             if names.contains(name) { continue }
             names.push(name.clone())
-            let answer = c.drapes.ask(name, asked)?
-            if answer is .Later {
-                new += 1
-                c.drapes.work_here()
-                answer = c.drapes.ask(name, asked)?
+            match c.drapes.ask(name, asked)? {
+                .Known { .. } => {}
+                .Later => new.push((k, i))
+                .Never { why } => told.push(c.wearers[k].cannot(on, why))
             }
-            if answer is .Never { why } { told.push(c.wearers[k].cannot(on, why)) }
         }
     }
-    (names, new)
+    c.drapes.work_here()
+    for (k, i) in new {
+        let on = c.wearers[k].outfits[i].clone()
+        let (name, asked) = c.wearers[k].asks(on)
+        if c.drapes.ask(name, asked)? is .Never { why } { told.push(c.wearers[k].cannot(on, why)) }
+    }
+    (names, new.len())
 }
 
 /// The files that tell how the outfits of these people and the garments that are things lie, and where garments are worn, as far as they are there.
@@ -157,4 +172,26 @@ fn Closet.kept(c: Closet) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoErr
         if !out.contains(path) && std.sys.Fs.exists(path)? { out.push(path) }
     }
     out
+}
+
+priv fn one_on(who: str, garment: str) -> Dressing { Dressing { figure: "/people/$who/$who.gltf", clothes: [Hung { file: "/engine/assets/clothes/$garment/$garment.garment.json", tucked: false }] } }
+
+test "outfits that are worked out at the same time get an answer each" {
+    let garments = provide { std.sys.Host } { two_garments()? }
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        write_two(garments)?
+        let ann = dummy_in("/people/Ann/Ann.gltf")?
+        let names: Vec<str> = []
+        for g in ["tube_skirt", "plain_shirt"] { names.push(ichor.clothes.kept_name(ann.skeleton, ann.solid, [(ichor.clothes.load_garment(one_on("Ann", g).clothes[0].file)?, false)])) }
+        let d = Drapes { keep: "/kept" }
+        // Bea has no solid.
+        assert d.ask(names[0], one_on("Ann", "tube_skirt"))? is .Later
+        assert d.ask("bea.drape", one_on("Bea", "tube_skirt"))? is .Later
+        assert d.ask(names[1], one_on("Ann", "plain_shirt"))? is .Later
+        d.work_here()
+        assert d.ask(names[0], one_on("Ann", "tube_skirt"))? is .Known { .. }
+        assert d.ask(names[1], one_on("Ann", "plain_shirt"))? is .Known { .. }
+        if d.ask("bea.drape", one_on("Bea", "tube_skirt"))? is .Never { why } { assert why.contains("has no solid for cloth to lie on") } else { assert false }
+        assert d.awaited.len() == 0
+    }
 }
