@@ -43,19 +43,23 @@ const noted = (line: string): JSX.Element => jsx("box", {
 
 type LargeFont = NonNullable<Fonts["large"]>
 type Sizes = Pick<LargeFont["normal"], "em" | "up" | "down" | "gap" | "widths"> & Partial<Pick<LargeFont["normal"], "first" | "second" | "between">>
-/** Languages whose letters a game brings itself, in the order of `LARGE` in pkg/game/saves.blood. */
-const LARGE: readonly string[] = ["ja", "zh", "zh_tw", "ko"]
-/** The fonts of the game are numbered after the engine's own, in the order of `fonts_of` in pkg/game/saves.blood: those for languages, and then the others by name. One without a bold file is as heavy in both. */
+/** What assets/fonts/fonts.json says about a font: `language` when it has the letters of the one that `name` is. */
+interface GameFont { name: string; language?: boolean; normal: Sizes; bold?: Sizes }
+/** The fonts of the game are numbered after the engine's own, in the order of the list, as `fonts_of` in pkg/game/fonts.blood reads their files. One without a bold file is as heavy in both. */
 function gameFonts(text: string): { large: Record<string, LargeFont>; own: Record<string, LargeFont> } {
-  const all = JSON.parse(text || "{}") as Record<string, { normal: Sizes; bold?: Sizes }>
   const font = (sizes: Sizes): LargeFont["normal"] => ({ first: {}, second: {}, between: [], ...sizes, number: next++ })
   let next = Math.max(...FAMILIES.flatMap(f => [fonts[f].normal.number, fonts[f].bold.number])) + 1
-  const make = (names: readonly string[]): Record<string, LargeFont> => Object.fromEntries(names.map(name => {
-    const { normal, bold } = all[name]!, light = font(normal)
-    return [name, { normal: light, bold: bold ? font(bold) : light }]
-  }))
-  return { large: make(LARGE.filter(l => l in all)), own: make(Object.keys(all).filter(n => !LARGE.includes(n)).sort()) }
+  const large: Record<string, LargeFont> = {}, own: Record<string, LargeFont> = {}
+  for (const { name, language, normal, bold } of JSON.parse(text || "[]") as GameFont[]) {
+    const light = font(normal);
+    (language ? large : own)[name] = { normal: light, bold: bold ? font(bold) : light }
+  }
+  return { large, own }
 }
+
+/** A problem as `ichor try` and `ichor do screens` tell it. */
+interface ToldProblem { why: string; at: string; example: string }
+const toldOf = (p: Problem): ToldProblem => ({ why: `${p.element}: ${p.why} (at ${p.at.join(", ")})`, at: `ui/${/\(([^/)]+)/.exec(p.element)?.[1] ?? ""}.tsx`, example: p.change })
 
 /** The letters in texts/ that neither the engine nor the game has a font for. */
 export function lettersWithoutFont(files: Files): { why: string; at: string; example: string }[] {

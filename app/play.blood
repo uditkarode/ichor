@@ -203,7 +203,8 @@ fn Session.open_screens(mut s: Session, folders: ichor.game.Folders, slots: [str
         for slot in slots { pictures.append_move([image.decode(std.sys.Fs.read(std.path.join(folders.user, "$slot.png"))?, image.Caps {})?]) }
         s.r.open_interface("script/fonts", pictures, ichor.game.fonts_of(folders)?)?
     } catch {
-        ichor.interface.BadFont { .. } => fail Refused { why: "the letters in script/fonts can't be read" }
+        ichor.interface.BadFont { why } => fail Refused { why: "a font can't be read. $why" }
+        ichor.game.Broken { why } => fail Refused { why }
         image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => fail Refused { why: "a picture in assets/ can't be read. Screens show PNG files" }
         _ => ?
     }

@@ -1,0 +1,41 @@
+/// The fonts that a game brings itself. `assets/fonts/fonts.json` lists them in the order in which the engine numbers them, and
+/// tools/fonts.py writes it. The sizes of their letters in it are for the scripts.
+namespace ichor.game
+
+/// The folder in that of a game.
+pub const FONTS: str = "assets/fonts"
+
+@derive(std.Json) pub struct FontFile { pub file: str = "" }
+/// `name` is what styles call it, or the language whose letters it has when `language` says so. `font` is its title, and `license` the
+/// file with the text of its license.
+@derive(std.Json) pub struct GameFont { pub name: str = "", pub language: bool = false, pub font: str = "", pub license: str = "", pub normal: Option<FontFile> = .None, pub bold: Option<FontFile> = .None }
+
+/// How wide their letters are, as JSON, or an empty text when the game has none.
+pub fn letters_of(f: Folders) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(std.path.join(f.game, "$FONTS/fonts.json")) ?? "" }
+
+pub fn game_fonts(f: Folders) -> Vec<GameFont> needs { std.sys.Fs } fails { Broken, std.sys.IoError } {
+    let text = letters_of(f)
+    if text == "" {
+        let folder = std.path.join(f.game, FONTS)
+        if std.sys.Fs.exists(folder)? && std.sys.Fs.list(folder)?.any(|e| e.name.ends_with(".ttf")) { fail Broken { why: "$FONTS has fonts and no fonts.json, which says what they are. uv run tools/fonts.py makes both" } }
+        return []
+    }
+    let fonts = try { std.json.decode<Vec<GameFont>>(text)? } catch { std.json.Bad { .. } => fail Broken { why: "$FONTS/fonts.json is not a list of fonts with the file of each. Make them again with uv run tools/fonts.py" } }
+    for x in fonts { if x.lacks() is .Some(what) { fail Broken { why: "$FONTS/fonts.json does not say $what of ${if x.name == "" { "a font" } else { "the font ${x.name}" }}. Make it again with uv run tools/fonts.py" } } }
+    fonts
+}
+
+priv fn GameFont.lacks(x: GameFont) -> Option<str> {
+    for (field, says) in [("the name", x.name.clone()), ("font, the title,", x.font.clone()), ("license, the file with its text,", x.license.clone()), ("normal.file", if x.normal is .Some(n) { n.file.clone() } else { "" }), ("bold.file", if x.bold is .Some(b) { b.file.clone() } else { "none" })] { if says == "" { return .Some(field.clone()) } }
+    .None
+}
+
+/// Their files: the normal one of each, and then its bold one if it has any.
+pub fn fonts_of(f: Folders) -> Vec<str> needs { std.sys.Fs } fails { Broken, std.sys.IoError } {
+    let out: Vec<str> = []
+    for x in game_fonts(f)? {
+        if x.normal is .Some(file) { out.push(std.path.join(f.game, "$FONTS/${file.file}")) }
+        if x.bold is .Some(file) { out.push(std.path.join(f.game, "$FONTS/${file.file}")) }
+    }
+    out
+}
