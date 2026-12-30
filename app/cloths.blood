@@ -22,7 +22,7 @@ priv fn vec_of(n: [f64]) -> math.Vec3 { math.Vec3.new(n[0].to_f32(), n[1].to_f32
 fn Session.move_cloths(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     if s.plays.len() == 0 || s.r.world.sheets.len() == 0 { return }
     let count = s.plays[0].stage.cloths.len()
-    if s.plays[0].draped.len() != count { s.plays[0].draped = [HeardCloth { fabric: c.weave.fabric.clone(), color: c.weave.color, closed: std.Vec.filled(c.closed.len(), 0.0f32) } for c in s.plays[0].stage.cloths] }
+    if s.plays[0].draped.len() != count { s.plays[0].draped = [HeardCloth { fabric: c.weave.fabric.clone(), color: c.weave.color, closed: [r.closed for r in c.rows] } for c in s.plays[0].stage.cloths] }
     s.plays[0].stage.cloth_measured = true
     for i in 0..count {
         s.hang_again(i)?
@@ -39,6 +39,7 @@ fn Session.move_cloths(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fai
             s.plays[0].stage.cloths[i].now = now
             s.look_over(i, if s.looks_on { 1 } else { LOOKED_IN })
         }
+        if s.plays[0].draped[i].waits == 0 { s.fasten_cloth(i) }
     }
 }
 
@@ -103,7 +104,6 @@ priv fn Session.dress_cloth(mut s: Session, i: u64) needs { ichor.gpu.Gpu } fail
     // The materials of a garment are those of its closet.
     let looks: Option<ichor.scene.Material> = if c.weave.garment == "" && (d.fabric != c.fabric || d.color != c.color) { .Some(ichor.scene.cloth_material(ichor.scene.fabric_number(c.fabric), c.color)) } else { .None }
     let (fabric, color) = (c.fabric.clone(), c.color)
-    let closes: Vec<(u32, f32)> = [(k.to_u32(), c.closed[k]) for k in 0..c.closed.len() if c.closed[k] != d.closed[k]]
     let (shows, hides) = (d.away && !away, away && !d.away)
 
     if anew is .Some(points) {
@@ -121,10 +121,19 @@ priv fn Session.dress_cloth(mut s: Session, i: u64) needs { ichor.gpu.Gpu } fail
         s.plays[0].draped[i].fabric = fabric
         s.plays[0].draped[i].color = color
     }
-    for (k, share) in closes {
-        s.r.world.sheets[0].fasten(sheet, k, share)
-        s.plays[0].draped[i].closed[k.to_u64()] = share
+}
+
+/// Opens what the pose of a cloth wants open, and closes what it wants closed as far as the two halves are together. What sprang open closes in the same way.
+priv fn Session.fasten_cloth(mut s: Session, i: u64) {
+    let c: view ichor.game.Cloth = s.plays[0].stage.cloths[i]
+    let sheet = c.sheet
+    let shut = [c.reaches(k) for k in 0..c.rows.len()]
+    for k in 0..shut.len() {
+        if shut[k] == s.plays[0].draped[i].closed[k] { continue }
+        s.r.world.sheets[0].fasten(sheet, k.to_u32(), shut[k])
+        s.plays[0].draped[i].closed[k] = shut[k]
     }
+    s.plays[0].stage.cloths[i].shut = shut
 }
 
 /// Lets grips take hold that are near enough to their place on the cloth, moves the others with what holds them, and ends those that let go or that the cloth

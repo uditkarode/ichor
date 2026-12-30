@@ -8,7 +8,8 @@ const HIDDEN_ROUNDS: u32 = 4
 
 /// A garment that someone is dressed in: the number of its sheet in the world and that in the cabin, its points as it was draped, how far out it lies among all
 /// that they wear, and whether the world takes it from the cabin. What it does not take goes on as it lies there.
-pub struct PutOn { pub there: u32, pub here: u32, pub points: Vec<math.Vec3>, pub order: u32, pub comes: bool }
+/// `closed` is how much of each of its fastenings is closed when it is on.
+pub struct PutOn { pub there: u32, pub here: u32, pub points: Vec<math.Vec3>, pub order: u32, pub comes: bool, pub closed: Vec<f32> = [] }
 
 /// Someone who waits for their clothes. `drape` is the pose that these were draped in, and `off` are the sheets that they have no more when they are dressed.
 struct Dressing { figure: u64, clothes: Vec<PutOn>, off: Vec<u32>, drape: Vec<ichor.scene.Pose> }
@@ -87,7 +88,10 @@ priv fn Cabin.next(mut c: Cabin, bones: [u32], rounds: u32) -> Vec<HiddenPose> {
     let now = c.skeleton.poses_of(bones)
     if !c.fitting.busy {
         let clothes = [(x.here, x.points.clone()) for x in c.waits[0].clothes]
-        for x in c.waits[0].clothes { c.fitting.sheets.set_order(x.here, 1, x.order) }
+        for x in c.waits[0].clothes {
+            c.fitting.sheets.set_order(x.here, 1, x.order)
+            for k in 0..x.closed.len() { c.fitting.sheets.fasten(x.here, k.to_u32(), x.closed[k]) }
+        }
         let drape = [p for p in c.waits[0].drape]
         c.fitting.begin(c.skeleton, move clothes, move drape, now)
     }

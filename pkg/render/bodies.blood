@@ -200,6 +200,7 @@ fn World.take_clothes(mut w: World, g: Gives) {
         w.sheets[0].set_order(x.there, wearer, x.order)
         if !x.comes { continue }
         w.show_sheet(x.there, there)
+        for k in 0..x.closed.len() { w.sheets[0].fasten(x.there, k.to_u32(), x.closed[k]) }
         w.sheets_laid[x.there.to_u64()] = true
         w.sheets[0].follow(x.there, w.bodies.all[g.body].solid, w.bodies.all[g.body].clings)
     }

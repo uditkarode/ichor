@@ -1,0 +1,51 @@
+/// The two halves of a zip or a button while cloth moves: how much of a fastening can be closed because its places have come together.
+namespace ichor.cloth
+
+/// Meters between the two places of a pair within which it can be closed, as fingers bring a button to its hole.
+pub const CLOSES_WITHIN: f32 = 0.03
+
+/// A place on a sheet by the three points around it and their shares.
+@derive(Copy) priv struct Between { points: [u32; 3], shares: [f32; 3] }
+
+priv fn Between.at(b: Between, points: [math.Vec3]) -> math.Vec3 {
+    let out = math.Vec3.ZERO
+    for k in 0..3u64 { out = out.add(points[b.points[k].to_u64()].scale(b.shares[k])) }
+    out
+}
+
+/// The pairs of a fastening in the order in which they are closed, and how much of it is closed at first.
+pub struct Row { pub name: str, pub closed: f32, priv pairs: Vec<(Between, Between)> }
+
+priv fn Sheet.between(s: Sheet, x: Spot) -> Between { Between { points: s.triangles[x.triangle.to_u64()].points, shares: [1.0 - x.second - x.third, x.second, x.third] } }
+
+/// The fastenings of a sheet in their order. All of their places are on the sheet itself.
+pub fn Sheet.rows(s: Sheet) -> Vec<Row> { [Row { name: f.name.clone(), closed: f.closed, pairs: [(s.between(p.0), s.between(p.1)) for p in f.pairs] } for f in s.fastenings] }
+
+/// How much of it is closed when `share` of it shall be: one pair closes after the other, as far as their places are together. `points` is where the sheet is.
+pub fn Row.reaches(r: Row, points: [math.Vec3], share: f32) -> f32 {
+    let all_ = r.pairs.len()
+    let most = std.f32.round(share * all_.to_f32()).to_u64()
+    for i in 0..most { if !(r.pairs[i].0.at(points).distance(r.pairs[i].1.at(points)) <= CLOSES_WITHIN) { return i.to_f32() / all_.to_f32() } }
+    share
+}
+
+test "a zip closes tooth after tooth as far as its halves are together, and opens at once" {
+    // A strip with nine places at each of its two sides, which are 10 cm apart.
+    let sheet = Sheet {}
+    for i in 0u32..9 { for x in [-0.05f32, 0.05] { sheet.points.push(math.Vec3.new(x, 0.0, 0.2 - 0.05 * i.to_f32())) } }
+    let bolt = [math.Vec2.ZERO, math.Vec2.X, math.Vec2.Y]
+    for i in 0u32..8 { for points in [[2 * i, 2 * i + 1, 2 * i + 2], [2 * i + 1, 2 * i + 3, 2 * i + 2]] { sheet.triangles.push(Triangle { points, bolt }) } }
+    let pairs: Vec<(Spot, Spot)> = [(Spot { triangle: 2 * i }, Spot { triangle: 2 * i, second: 1.0 }) for i in 0u32..8]
+    pairs.push((Spot { triangle: 15, third: 1.0 }, Spot { triangle: 15, second: 1.0 }))
+    sheet.fastenings.push(Fastening { name: "zip", pairs, closed: 0.5 })
+    let row = sheet.rows()[0].clone()
+    assert row.name == "zip" && row.closed == 0.5
+    // Laid flat, all halves are 10 cm apart.
+    assert row.reaches(sheet.points, 1.0) == 0.0
+    let folded = [math.Vec3.new(p.x * std.f32.clamp((0.2 - p.z) / 0.4, 0.0, 1.0), p.y, p.z) for p in sheet.points]
+    // At a share of 0.3 of the width they are 3 cm apart, which the first three pairs are within.
+    assert (row.reaches(folded, 1.0) - 3.0 / 9.0).abs() < 1.0e-6
+    assert (row.reaches(folded, 2.0 / 9.0) - 2.0 / 9.0).abs() < 1.0e-6 && row.reaches(folded, 0.0) == 0.0
+    let shut = [math.Vec3.new(0.0, p.y, p.z) for p in sheet.points]
+    assert row.reaches(shut, 1.0) == 1.0 && row.reaches(shut, 0.4) == 0.4
+}

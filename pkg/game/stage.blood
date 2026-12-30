@@ -32,7 +32,7 @@ pub fn Base.stands(b: Base) -> Vec<math.Vec3> { [vec(b.spots, k * 3) for k in 0.
 @derive(std.Json) pub struct OutfitPart { pub garment: str, pub tucked: bool, pub kind: str = "" }
 /// A garment that someone wears: its color as `#rrggbb` when it has another one than its file says, and whether its lower edge is in the trousers. `thing` is the
 /// number of the thing that it is, and `as_it_is` tells that it goes on as that lies.
-@derive(std.Json) pub struct Wear { pub garment: str, pub dye: Option<str> = .None, pub tucked: Option<bool> = .None, pub thing: Option<u64> = .None, pub as_it_is: bool = false }
+@derive(std.Json) pub struct Wear { pub garment: str, pub dye: Option<str> = .None, pub tucked: Option<bool> = .None, pub closed: Vec<f64> = [], pub thing: Option<u64> = .None, pub as_it_is: bool = false }
 
 /// What a script asked is answered with this.
 pub enum Answer { Numbers { list: Vec<f64> }, Text { text: str } }
@@ -708,7 +708,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             if n[0].to_f32() > before { st.news.shake = .Some((n[0].to_f32(), n[1].to_f32())) }
             mark([])
         }
-        "dress" | "grips" | "slips" | "holds" | "cloths" | "cloth_ray" => mark(st.answer_cloth(m, what, text, n) ?? [])
+        "dress" | "grips" | "slips" | "holds" | "shut" | "cloths" | "cloth_ray" => mark(st.answer_cloth(m, what, text, n) ?? [])
         "effects" => {
             st.tell_effects(text)
             mark([])

@@ -71,11 +71,16 @@ declare module "ichor" {
     readonly garment: GarmentName
     readonly dye?: Color
     readonly tucked?: boolean
+    /** What of it is open or closed other than its file says: `{ garment: "jacket", fastened: { chest: false } }`. It is put on like that, and what someone wears
+     * already opens at once and closes where the two halves are together. For a thing its pose says this. */
+    readonly fastened?: Fastened
     /** The thing of the place that it is, for a garment that was put on as one. */
     readonly thing?: ThingName
     /** They got into it by themselves, as with grips at their hands, so it goes on as it lies on them now: `{ garment: "jacket", thing: "coat", as_it_is: true }`. */
     readonly as_it_is?: boolean
   }
+  /** Buttons, zips and the like by their names: true or false, and for a zip also how much of it is closed, from 0 to 1. */
+  export type Fastened = Readonly<Record<string, number | boolean>>
   /** Something to wear: a garment that is made for them, or a thing of the place whose model is a garment. */
   export type Wear = GarmentName | Worn | Thing
   /** Clothes that someone has on together, from the skin outwards. A thing that is a garment is in it by its kind: `["jeans", "tee", { kind: "coat" }]`. */
@@ -527,8 +532,14 @@ declare module "ichor" {
     /** For a cloth: another fabric and another color. It goes on as it lies, as heavy and as stiff as the new one. */
     fabric?: Fabric
     color?: Color
-    /** For a cloth: how far each of its `fastens` is closed, from false or 0 to true or 1. A zip closes along its length, from the lower or left end on. */
-    fastened?: Readonly<Record<string, number | boolean>>
+    /**
+     * For a cloth: which of its `fastens` are closed, and for a garment those that its file names, which are as that says without this. Nothing is pulled
+     * together: a button closes once it is within 3 cm of its hole, and a zip tooth after tooth, from the lower or left end on, as far as a number from 0 to 1
+     * says. What opens does so at once. `closed` of the cloth tells how much of each is.
+     * @example
+     * pose: ({ self }) => ({ fastened: { chest: self.buttoned, front: self.zipped } })
+     */
+    fastened?: Fastened
   }
 
   /**
@@ -693,6 +704,8 @@ declare module "ichor" {
     release(name?: string): void
     /** For a cloth: its grips by their names. One that the cloth was pulled out of is gone from them. */
     readonly grips: Grips
+    /** For a cloth: how much of each of its fastenings is closed now, from 0 to 1. */
+    readonly closed: Readonly<Record<string, number>>
     /** Whether it lies still, for a cloth and for loose things. Where a cloth is, `at` tells: its middle as it lies now. */
     readonly rests: boolean
   }

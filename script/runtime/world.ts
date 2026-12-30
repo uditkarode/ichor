@@ -7,7 +7,7 @@ import { beginCamera, cameraFace, direct, isBodiless, looksOn, pace as paceOf, s
 import type { CameraState, Pose as CameraPose } from "./camera.js"
 import { aimAround, needsBody, pan, point, send as sendPlayer, steer } from "./control.js"
 import type { Going, PointerState } from "./control.js"
-import { grip, gripsOf, lay, posed, release, seeCloths, showCloth, tellGrips } from "./cloth.js"
+import { fastenedIn, grip, gripsOf, lay, posed, release, seeCloths, showCloth, tellGrips } from "./cloth.js"
 import type { ClothState, GripDef, GripState } from "./cloth.js"
 import { Costs, lineOf } from "./cost.js"
 import { filmed, play as playCutscene, roll } from "./cutscene.js"
@@ -636,6 +636,7 @@ export class World {
       driver: o => { const p = driverOf(w, me(o)); return p && w.shapeOf(p) },
       riders: o => ridersIn(w, me(o)).map(p => w.shapeOf(p)),
       grips: o => gripsOf(w, me(o).name),
+      closed: o => ({ ...me(o).cloth?.shut }),
       rests: o => me(o).cloth?.rests ?? (w.kindOf(me(o)).body !== "loose" || size3(host.where(me(o).slot).speed) < STILL),
     }, {
       put: (o, to, how?: Put) => {
@@ -1737,7 +1738,7 @@ export class World {
       const who = p === this.s.player ? 1 : p.slot + 2, worn = p.clothes?.worn ?? [], now = JSON.stringify(worn)
       if (this.dressed.get(who) === now) continue
       this.dressed.set(who, now)
-      host.wears(who, worn.map(x => (x.thing === undefined ? x : { ...x, thing: this.numberOf(x.thing) })))
+      host.wears(who, worn.map(({ fastened, thing, ...x }) => (thing === undefined ? { ...x, closed: Object.values(fastenedIn({ garment: x.garment, figure: "" }, this.files.garments, fastened)) } : { ...x, thing: this.numberOf(thing) })))
     }
     host.loops(this.s.loops.map(keyOf), this.s.loops.flatMap(l => [...this.placeOf(l), l.loud, l.speech ? 1 : 0, l.pitch ?? 1, l.who !== null && this.placed.has(l.who) ? 1 : 0]))
     this.placed.clear()

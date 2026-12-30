@@ -377,7 +377,7 @@ things: { desk: put("desk", { in: "office", against: "east" }), lamp: put("desk_
     grips: "Any number of grips at once, each with a name: self.grip(\"left\", { at: \"top_left\", by: player, bone: \"left_hand\" }), and self.release(\"left\"). A grip takes hold once what holds is within 3 cm of the cloth there, and never pulls it over: self.grips[\"left\"] has whether it holds and how many meters are missing. `ichor help Grip` tells about strength and shift.",
     with_the_mouse: PINCH,
     look: 'pose: ({ self }) => ({ fabric: self.fabric, color: self.color }) changes it while it runs. `ichor help Fabric` lists the fabrics.',
-    fastenings: 'fastens: { zip: ["left", "right"], button: [[0.1, 0.9], [0.9, 0.9]] } in the model, and fastened: { zip: self.zip, button: true } in the pose, with self.zip from 0 to 1.',
+    fastenings: 'fastens: { zip: ["left", "right"], button: [[0.1, 0.9], [0.9, 0.9]] } in the model, and fastened: { zip: self.zip, button: true } in the pose, with self.zip from 0 to 1. Each closes only where its two halves are within 3 cm of each other, and self.closed has how much of it is.',
     ask: "self.at is its middle as it lies now, self.rests whether it lies still, and world.pointer.over and world.ray meet it where it is. All of that comes from the picture, a few frames late.",
     facts: "It weighs what its fabric weighs, sounds like that, and is held by grips, so a kind of cloth says no `weight`, `made_of` or `hold`.",
     garments: "A jacket on a chair is a kind whose model is { garment: \"jacket\", figure: \"NAME\" }, and people can put it on: ichor help clothes",

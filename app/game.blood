@@ -99,6 +99,18 @@ fn put_garments(mut j: std.json.Writer, folders: [str]) needs { std.sys.Fs } fai
             j.begin_array()
             for h in g.grips { j.str(h.name) }
             j.end_array()
+            j.key("fastenings")
+            j.begin_object()
+            for f in g.fastenings {
+                // What is only sewn on, such as a spare button, closes nothing.
+                if f.to is .None { continue }
+                j.key(f.name)
+                j.begin_object()
+                j.field_str("kind", f.kind)
+                j.field_f64("closed", f.closed.to_f64())
+                j.end_object()
+            }
+            j.end_object()
         } catch { ichor.scene.BadFile { why, .. } => j.field_str("why", why), _ => ? }
         j.end_object()
     }

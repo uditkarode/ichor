@@ -53,8 +53,8 @@ const NEAREST = 0.15
 /** Meters that one step of the wheel moves what the pointer holds, for each meter that it is away. */
 const WHEEL = 0.0012
 
-/** How a cloth looks and what of it is fastened, as its pose told it last. */
-export interface ClothState { fabric: string; color: string; closed: Record<string, number>; rests: boolean }
+/** How a cloth looks and how much of each fastening its pose wants closed. `shut` is how much of it is, once the picture has told. */
+export interface ClothState { fabric: string; color: string; closed: Record<string, number>; shut: Record<string, number>; rests: boolean }
 /** What holds a cloth. `by` is a thing, or someone with one of BONES, a point, or a line, and nothing for what stays where it is. */
 export interface GripState {
   id: number
@@ -148,7 +148,24 @@ export function clothMade(name: string, c: ClothDef, fabrics: string[], garments
 /** The fabric and the color that a cloth begins with. A garment has the fabric of its file, and "own" is the color there. */
 const looksOf = (c: ClothDef, garments: Garments): { fabric: string; color: string } =>
   (isGarment(c) ? { fabric: garments[c.garment]?.fabric ?? "cotton", color: c.dye ?? "own" } : { fabric: c.fabric, color: c.color ?? "#d8d2c4" })
-export const freshCloth = (def: KindDef, garments: Garments): { cloth?: ClothState } => (isCloth(def.model) ? { cloth: { ...looksOf(def.model, garments), closed: {}, rests: false } } : {})
+export function freshCloth(def: KindDef, garments: Garments): { cloth?: ClothState } {
+  if (!isCloth(def.model)) return {}
+  const closed = fastenedIn(def.model, garments, undefined)
+  return { cloth: { ...looksOf(def.model, garments), closed, shut: closed, rests: false } }
+}
+
+/**
+ * How much of each fastening is to be closed, by their names. What `said` does not tell is as in the file of a garment, and open for another cloth.
+ */
+export function fastenedIn(c: ClothDef, garments: Garments, said: Readonly<Record<string, number | boolean>> | undefined): Record<string, number> {
+  const all: Readonly<Record<string, { kind: string; closed: number }>> = isGarment(c) ? garments[c.garment]?.fastenings ?? {} : Object.fromEntries(Object.keys(c.fastens ?? {}).map(n => [n, { kind: "zip", closed: 0 }]))
+  const name = isGarment(c) ? c.garment : "this cloth"
+  for (const [n, x] of Object.entries(said ?? {})) {
+    if (!Object.hasOwn(all, n)) throw unknown(`fastening of ${name}`, n, Object.keys(all), { example: isGarment(c) ? `fastened: { ${Object.keys(all)[0] ?? "NAME"}: true }` : 'fastens: { zip: ["left", "right"] }' })
+    if (typeof x === "number" && x !== 0 && x !== 1 && all[n]!.kind !== "zip") throw new Refusal(`${n} of ${name} is a ${all[n]!.kind}, which is open or closed, and never ${x} of it`, { valid: ["true", "false"], example: `fastened: { ${n}: true }` })
+  }
+  return Object.fromEntries(Object.entries(all).map(([n, f]) => [n, clamp(Number(said?.[n] ?? f.closed), 0, 1)]))
+}
 
 // --- What a pose says of it
 
@@ -156,12 +173,11 @@ export const freshCloth = (def: KindDef, garments: Garments): { cloth?: ClothSta
 export function showCloth(w: World, t: ThingState, want: { fabric?: string; color?: string; fastened?: Record<string, number | boolean> }, always = false): void {
   const c = clothOf(w, t), was = t.cloth
   if (!c || !was) return
-  const names = isGarment(c) ? [] : Object.keys(c.fastens ?? {}), own = looksOf(c, w.files.garments)
+  const own = looksOf(c, w.files.garments)
   if (isGarment(c) && want.fabric !== undefined && want.fabric !== own.fabric) throw new Refusal(`${t.name} is a garment, whose fabric is that of its file`, { valid: [own.fabric], example: 'pose: ({ self }) => ({ color: "#8a2f3c" })' })
-  for (const n of Object.keys(want.fastened ?? {})) if (!names.includes(n)) throw unknown(`fastening of ${t.kind}`, n, names, { example: 'fastens: { zip: ["left", "right"] }' })
-  const closed = Object.fromEntries(names.map(n => [n, clamp(Number(want.fastened?.[n] ?? 0), 0, 1)]))
-  const now = { fabric: want.fabric ?? own.fabric, color: want.color ?? own.color, closed, rests: was.rests }
-  if (!always && now.fabric === was.fabric && now.color === was.color && names.every(n => closed[n] === (was.closed[n] ?? 0))) return
+  const closed = fastenedIn(c, w.files.garments, want.fastened), names = Object.keys(closed)
+  const now = { ...was, fabric: want.fabric ?? own.fabric, color: want.color ?? own.color, closed }
+  if (!always && now.fabric === was.fabric && now.color === was.color && names.every(n => closed[n] === was.closed[n])) return
   t.cloth = now
   if (!host.dress(t.slot, now.fabric, now.color, names.map(n => closed[n]!))) throw new Refusal(`${t.name} can't be of ${now.fabric} in ${now.color}`, { example: 'pose: ({ self }) => ({ fabric: "silk", color: "#8a2f3c" })' })
 }
@@ -298,7 +314,7 @@ export function wheel(w: World, turned_by: number): boolean {
 
 // --- Where it is
 
-/** Takes over where each cloth is now, whether it lies still, which grips hold, and what slipped out of one. */
+/** Takes over where each cloth is now, whether it lies still, what of it is closed, which grips hold, and what slipped out of one. */
 export function seeCloths(w: World): void {
   if (!w.s.things.some(t => t.cloth)) return
   for (const id of host.slips()) {
@@ -320,6 +336,8 @@ export function seeCloths(w: World): void {
     t.at = c.at
     t.cloth.rests = c.rests
   }
+  const shut = host.shut()
+  for (const t of w.s.things) if (t.cloth) t.cloth.shut = measures ? Object.fromEntries(Object.keys(t.cloth.closed).map((n, i) => [n, shut.get(t.slot)?.[i] ?? 0])) : t.cloth.closed
 }
 /** The first cloth on a line, with the place, the way out of it, and the point of the cloth there. */
 export function clothOn(w: World, from: V3, way: V3, far: number): { thing: ThingState; at: V3; meters: number; normal: V3; part: [number, number] } | null {

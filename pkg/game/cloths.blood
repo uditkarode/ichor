@@ -44,8 +44,10 @@ pub struct Cloth {
     pub material: u32
     pub fabric: str
     pub color: math.Vec3
-    /// How far each fastening is closed, from 0 to 1.
+    /// Its fastenings, how much of each its pose wants closed, from 0 to 1, and how much of it is in the picture.
+    pub rows: Vec<ichor.cloth.Row> = []
     pub closed: Vec<f32>
+    pub shut: Vec<f32> = []
     /// Where it was laid down last, and how often it was.
     pub at: math.Vec3
     pub turn: math.Quat
@@ -147,6 +149,7 @@ fn Stage.weave(mut st: Stage, mut s: ichor.scene.Scene, thing: u64, t: Placement
         }
         sheet.fastenings.push(ichor.cloth.Fastening { name: t.name.clone(), pairs: move pairs, closed: 0.0 })
     }
+    c.rows = sheet.rows()
     sheet.name = t.name.clone()
     sheet.points = c.begins()
     c.sheet = s.add_sheet(move sheet, SPLIT, material, w.hem)
@@ -154,7 +157,7 @@ fn Stage.weave(mut st: Stage, mut s: ichor.scene.Scene, thing: u64, t: Placement
 }
 
 /// Gives a garment the sheet that was cut for it. `points` are where that is on someone who wears it, with their front to +z, and `color` is that of its file.
-pub fn Cloth.sew(mut c: Cloth, sheet: u32, color: math.Vec3, points: [math.Vec3], move triangles: Vec<u32>, move pieces: Vec<GarmentPiece>, move places: Vec<GarmentPlace>) {
+pub fn Cloth.sew(mut c: Cloth, sheet: u32, color: math.Vec3, points: [math.Vec3], move triangles: Vec<u32>, move pieces: Vec<GarmentPiece>, move places: Vec<GarmentPlace>, move rows: Vec<ichor.cloth.Row>) {
     // It lies on its back with its upper end to the front of the thing, or hangs with its own front there.
     let turned = [if c.weave.upright { math.Vec3.new(-p.x, p.y, -p.z) } else { math.Vec3.new(p.x, p.z, -p.y) } for p in points]
     let (low, high) = (turned[0], turned[0])
@@ -168,6 +171,8 @@ pub fn Cloth.sew(mut c: Cloth, sheet: u32, color: math.Vec3, points: [math.Vec3]
     c.triangles = move triangles
     c.pieces = move pieces
     c.places = move places
+    c.closed = [r.closed for r in rows]
+    c.rows = move rows
     if c.weave.own {
         c.weave.color = color
         c.color = color
@@ -206,6 +211,9 @@ priv fn Cloth.held_near(c: Cloth, to: math.Vec3) -> Vec<u32> {
     }
     [i.to_u32() for i in 0..c.count() if c.point(i).distance(c.point(nearest)) <= PINCHED]
 }
+
+/// How much of a fastening closes now, as far as its halves are together, of what the pose wants closed.
+pub fn Cloth.reaches(c: Cloth, k: u64) -> f32 { c.rows[k].reaches(if c.now.len() > 0 { c.now.clone() } else { c.begins() }, c.closed[k]) }
 
 /// Meters from a place to the nearest of some points.
 pub fn Cloth.gap(c: Cloth, points: [u32], to: math.Vec3) -> f32 {
@@ -444,6 +452,15 @@ fn Stage.answer_cloth(mut st: Stage, m: ichor.motion.Motion, what: str, text: st
             .Some([])
         }
         "slips" => .Some([id.to_f64() for id in std.mem.replace(mut st.cloth_slips, [])])
+        "shut" => {
+            let out: Vec<f64> = []
+            for c in st.cloths {
+                out.push(c.thing.to_f64())
+                out.push(c.shut.len().to_f64())
+                for x in c.shut { out.push(x.to_f64()) }
+            }
+            .Some(out)
+        }
         "holds" => {
             let out: Vec<f64> = [if st.cloth_measured { 1.0 } else { 0.0 }]
             for x in st.cloth_grasps { for v in [x.id.to_f64(), if x.holds { 1.0 } else { 0.0 }, x.off.to_f64()] { out.push(v) } }
@@ -484,7 +501,7 @@ fn Stage.lay_all(mut st: Stage) {
         let (at, turn) = c.home
         c.fabric = c.weave.fabric.clone()
         c.color = c.weave.color
-        c.closed = std.Vec.filled(c.weave.fastens.len(), 0.0f32)
+        c.closed = if c.rows.len() > 0 { [r.closed for r in c.rows] } else { std.Vec.filled(c.weave.fastens.len(), 0.0f32) }
         c.lay(at, turn)
     }
 }

@@ -6,7 +6,8 @@ namespace ichor
 
 /// A garment of someone as the picture has it: the number of its sheet and of the garment in their cabin, its materials that take the dye of the garment as
 /// they were made, and that dye. The colors of one that is worn are in the picture `worn`, whose number comes first, and then that in `Closet.worn`.
-struct Rack { sheet: u32, here: u32, dyed: Vec<(u32, ichor.scene.Material)>, dye: math.Vec3, worn: Option<(u32, u64)> = .None }
+/// `rows` are its fastenings, and `closed` how much of each is closed in the picture.
+struct Rack { sheet: u32, here: u32, dyed: Vec<(u32, ichor.scene.Material)>, dye: math.Vec3, worn: Option<(u32, u64)> = .None, rows: Vec<ichor.cloth.Row> = [], closed: Vec<f32> = [] }
 
 /// A garment that is a thing of the place, by the number of the thing and that of its cloth in `Stage.cloths`, and the figure that it is cut for.
 struct Loose { thing: u64, cloth: u64, name: str, kind: str, file: str, garment: ichor.clothes.Garment, dummy: Dummy, rack: Option<Rack> = .None }
@@ -205,8 +206,9 @@ priv fn Closet.put_up(c: Closet, mut s: ichor.scene.Scene, t: Trims, of: Sewn, s
     let number = s.cloth.sheets.len().to_u32()
     let object = s.add_object(name, false)
     for m in meshes { s.add_drape(m, object, number) }
+    let rows = sheet.rows()
     s.cloth.sheets.push(move sheet)
-    Rack { sheet: number, here: 0, dyed, dye, worn }
+    Rack { sheet: number, here: 0, dyed, dye, worn, closed: [r.closed for r in rows], rows }
 }
 
 /// Puts the bodies of all who can wear something among the solids of the scene's cloth, and the garments of their wardrobes among its sheets, with the meshes
@@ -224,7 +226,7 @@ fn Closet.hang(mut c: Closet, mut s: ichor.scene.Scene, mut cloths: Vec<ichor.ga
         let corners: Vec<u32> = []
         for x in sheet.triangles { for p in x.points { corners.push(p) } }
         let lies = c.drapes.now(dummy, c.loose[n].file, garment)?
-        cloths[at].sew(s.cloth.sheets.len().to_u32(), garment.dye, lies.points[0], move corners, made[k].sewn[of].pieces.clone(), made[k].sewn[of].places.clone())
+        cloths[at].sew(s.cloth.sheets.len().to_u32(), garment.dye, lies.points[0], move corners, made[k].sewn[of].pieces.clone(), made[k].sewn[of].places.clone(), sheet.rows())
         sheet.points = cloths[at].begins()
         sheet.wearer = 0
         c.loose[n].rack = .Some(c.put_up(mut s, trims, made[k].sewn[of], sheet, c.loose[n].name, garment.dye))
@@ -276,6 +278,14 @@ fn Wearer.dyes(w: Wearer) -> Vec<(u64, math.Vec3)> {
         out.push((i, said ?? w.garments[i].dye))
     } } }
     out
+}
+
+/// How much of each fastening of a garment of someone shall be closed, by its number in the wardrobe. For a thing its pose says that, which `cloths` have.
+priv fn Closet.shall_close(c: Closet, wearer: u64, garment: u64, cloths: [ichor.game.Cloth]) -> Vec<f32> {
+    let w: view Wearer = c.wearers[wearer]
+    if w.things[garment] is .Some(n) { return cloths[c.loose[n].cloth].closed.clone() }
+    for x in w.worn { if x.thing is .None && x.garment == w.wardrobe[garment] && x.closed.len() == w.racks[garment].rows.len() { return [v.to_f32() for v in x.closed] } }
+    [r.closed for r in w.racks[garment].rows]
 }
 
 /// The number in someone's wardrobe of what the rules say that they wear.

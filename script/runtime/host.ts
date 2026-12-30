@@ -210,6 +210,12 @@ export const host = {
     for (let i = 1; i < n.length; i += 3) all.set(n[i]!, { holds: n[i + 1] !== 0, off: n[i + 2]! })
     return { measures: n[0] === 1, all }
   },
+  /** How much of each fastening of a cloth is closed in the picture, by the number of its thing. */
+  shut(): Map<number, number[]> {
+    const n = numbers("shut"), all = new Map<number, number[]>()
+    for (let i = 0; i < n.length; i += 2 + n[i + 1]!) all.set(n[i]!, n.slice(i + 2, i + 2 + n[i + 1]!))
+    return all
+  },
   /** The middle of each cloth as it is now, and whether it lies still. */
   cloths(): { thing: number; at: V3; rests: boolean }[] {
     const n = numbers("cloths"), out = []
