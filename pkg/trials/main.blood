@@ -50,10 +50,21 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.F
     let held: Vec<u32> = []
     let each = g.num("each", 10.0).to_u64()
     let worst: u32 = 0
+    let torn: u32 = 0
     for f in 0..frames {
         act(mut r, name, g, mut held)
         r.frame()?
         let now = r.points(0)
+        // The first frames in which a side is much longer than on the cloth tell where cloth flies apart.
+        let (share, a, b) = farthest(r.cloth.sheets[0], now)
+        if !(share < g.num("whole", 1.5)) && torn < 12 {
+            torn += 1
+            std.sys.Stdio.write_out("frame ${f + 1}: a side is $share times as long as on the cloth\n")?
+            for p in [a, b] {
+                let (at, was) = (now[p.to_u64()], last[p.to_u64()])
+                std.sys.Stdio.write_out("    point $p at ${at.x} ${at.y} ${at.z}, before at ${was.x} ${was.y} ${was.z}\n")?
+            }
+        }
         if path != "" { for p in now { for v in [p.x, p.y, p.z] { film.push(v.to_bits()) } } }
         if (f + 1) % each == 0 {
             let (low, high) = (now[0], now[0])
