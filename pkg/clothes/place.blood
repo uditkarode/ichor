@@ -394,13 +394,13 @@ priv const NARROWS: f32 = 0.03
 fn Made.taken_in(m: Made, g: Garment, l: Layout, room: Room, s: Stand) -> TakenIn {
     let out = TakenIn { room: Room { rim: room.rim, around: [] }, cut: std.Vec.filled(m.sheet.points.len(), 0.0f32), across: Map.new() }
     // The garment outside lies on it, and it lies on the skin.
-    let gap = 2.0 * std.f32.PI * GAP
+    let (gap, t) = (2.0 * std.f32.PI * GAP, s.trunk.clone())
     for k in 0..room.around.len() {
-        let t = s.trunk.clone()
         let i = std.num.min((std.f32.max(k.to_f32() * SECTION - t.low, 0.0) / SECTION).to_u64(), t.rings.len() - 1)
         out.room.around.push(std.f32.max(room.around[k] - gap, around(t.rings[i]) + gap))
     }
     for i in 0..g.pieces() {
+        if i >= g.panels.len() && g.patches[i - g.panels.len()].sewn.len() == 0 { continue }
         // A patch gets as narrow as the place that it is sewn to.
         let patch: Option<ichor.clothes.Sewn> = if i < g.panels.len() { .None } else { .Some(g.patches[i - g.panels.len()].sewn[0]) }
         let on = if patch is .Some(x) { x.on.to_u64() } else { i }
