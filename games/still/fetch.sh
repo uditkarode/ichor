@@ -1,6 +1,6 @@
 #!/bin/sh
-# Downloads the finished alley and the people who stand in it, 1.1 GB. tools/alley.py and tools/standing.py made them, and can make
-# them again out of 5.6 GB of downloads.
+# Downloads the finished alley and the people who stand in it, 1.1 GB. tools/alley.py made the alley and can
+# make it again.
 set -eu
 cd "$(dirname "$0")"
 NEW=$(mktemp -d)

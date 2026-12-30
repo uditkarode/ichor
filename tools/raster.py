@@ -1,4 +1,4 @@
-"""Draws triangles on the processor: people for tools/joints.py, and parts of the body in a texture for tools/seated.py."""
+"""Draws triangles on the processor, such as parts of the body in a texture for tools/seated.py."""
 import math
 
 import numba
@@ -42,34 +42,3 @@ def blend(values, tris, ids, share):
     s = np.stack([1 - s.sum(1), s[:, 0], s[:, 1]], 1)
     v = values[tris[ids[seen]]]
     return (v * s.reshape(s.shape + (1,) * (v.ndim - 2))).sum(1)
-
-
-class Camera:
-    def __init__(self, eye, target, degrees, width, height):
-        self.eye = np.asarray(eye, float)
-        ahead = np.asarray(target, float) - self.eye
-        ahead /= np.linalg.norm(ahead)
-        right = np.cross(ahead, (0, 1, 0))
-        right /= np.linalg.norm(right)
-        self.axes = np.stack([right, np.cross(ahead, right), ahead])
-        self.zoom = height / 2 / math.tan(math.radians(degrees) / 2)
-        self.width, self.height = width, height
-
-    def project(self, p):
-        q = (np.asarray(p, float) - self.eye) @ self.axes.T
-        return np.stack([q[:, 0] / q[:, 2] * self.zoom + self.width / 2, q[:, 1] / q[:, 2] * self.zoom + self.height / 2, q[:, 2]], 1)
-
-    def ray(self, x, y):
-        d = np.array([(x - self.width / 2) / self.zoom, (y - self.height / 2) / self.zoom, 1.0]) @ self.axes
-        return d / np.linalg.norm(d)
-
-    def draw(self, pos, tris, uv, corners, picture):
-        """A picture of a textured body without light."""
-        p = self.project(pos)
-        ids, share = raster(p, tris, self.width, self.height)
-        out = np.full((self.height, self.width, 3), 200, np.uint8)
-        at = blend(uv, corners, ids, share)
-        size = np.array(picture.shape[1::-1])
-        x, y = np.clip((at * size).astype(int), 0, size - 1).T
-        out[ids >= 0] = np.clip((picture[y, x] / 255.0) ** 0.7 * 255, 0, 255)
-        return out
