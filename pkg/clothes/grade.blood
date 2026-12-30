@@ -11,7 +11,13 @@ pub struct Grade {
     pub tall: Vec<(f32, f32)>
     /// Heights there, and how many times wider the piece is.
     pub wide: Vec<(f32, f32)>
+    /// Edges between which the corners moved.
+    pub runs: Vec<Run> = []
 }
+
+/// Edges that follow on each other, and after which share of their length together each of them ends. As a tailor moves the notches of a sleeve, the corners
+/// between them move along the outline, so that each edge is as long as what it is sewn to.
+pub struct Run { pub edges: Vec<u32>, pub ends: Vec<f32> }
 
 /// The value of a line through points at `x`. Beyond its ends it goes on level, or `rising` with one for one.
 priv fn between(line: [(f32, f32)], x: f32, rising: bool) -> f32 {
@@ -43,8 +49,9 @@ priv const MOST: f32 = 1.75
 /// Edges that are sewn together may differ by this share of their length more than before when both are fitted, or by so many meters, which is
 /// what a tailor eases in along a short seam.
 priv const APART: (f32, f32) = (0.05, 0.005)
-/// Sleeves are as long as their armholes in all, and collars as their necklines, but not each of their seams. So much may be missing in one of those.
-priv const EASED: (f32, f32) = (0.12, 0.008)
+
+/// So many rounds bring both sides of all seams of an armhole or a neckline to the same length.
+priv const NOTCHED: u64 = 64
 
 /// The heights of both bodies side by side, for the trunk and the legs or for an arm.
 priv fn tall_of(from_: Measures, to: Measures, map: u32) -> Vec<(f32, f32)> fails { Fault } {
@@ -120,7 +127,11 @@ pub fn Garment.graded(g: Garment, to: Measures) -> Garment fails { Fault } {
         if out.panels[i].grade is .Some(o) { let own = o.clone(); own.wide = [(0.0, much)]; out.panels[i].grade = .Some(own) }
     }
     deepen(g, mut out, l)
-    for map in 1..3u32 { cap(g, mut out, l, map)? }
+    for map in 1..3u32 {
+        cap(g, mut out, l, map)?
+        notch(g, mut out, map)
+    }
+    notch(g, mut out, COLLARS)
     for k in 0..out.patches.len() { for n in 0..out.patches[k].sewn.len() {
         // A patch keeps its size, and its middle goes where the pieces go.
         let s = out.patches[k].sewn[n]
@@ -146,9 +157,7 @@ pub fn Garment.graded(g: Garment, to: Measures) -> Garment fails { Fault } {
         if s.gathers || s.a.piece == s.b.piece { continue }
         let share: fn(Garment, Seam) -> f32 = { g, s => g.panels[s.a.piece.to_u64()].length(s.a.edge) / g.panels[s.b.piece.to_u64()].length(s.b.edge) }
         let off = share(out, s) / share(g, s)
-        let (one, other) = (g.panels[s.a.piece.to_u64()].limb(), g.panels[s.b.piece.to_u64()].limb())
-        let (share_, long) = if one.map() != other.map() || (one == Limb.Head) != (other == Limb.Head) { EASED } else { APART }
-        if (off - 1.0).abs() > std.f32.max(share_, long / out.panels[s.b.piece.to_u64()].length(s.b.edge)) { fail Fault { at: "made_for", why: "for this body ${g.panels[s.a.piece.to_u64()].name} and ${g.panels[s.b.piece.to_u64()].name} no longer have the same length where they are sewn together: ${cm(out.panels[s.a.piece.to_u64()].length(s.a.edge))} and ${cm(out.panels[s.b.piece.to_u64()].length(s.b.edge))}", right: "pieces that are made for a body that is more like it" } }
+        if (off - 1.0).abs() > std.f32.max(APART.0, APART.1 / out.panels[s.b.piece.to_u64()].length(s.b.edge)) { fail Fault { at: "made_for", why: "for this body ${g.panels[s.a.piece.to_u64()].name} and ${g.panels[s.b.piece.to_u64()].name} no longer have the same length where they are sewn together: ${cm(out.panels[s.a.piece.to_u64()].length(s.a.edge))} and ${cm(out.panels[s.b.piece.to_u64()].length(s.b.edge))}", right: "pieces that are made for a body that is more like it" } }
     }
     out
 }
@@ -244,4 +253,63 @@ priv fn cap(g: Garment, mut out: Garment, l: Layout, map: u32) fails { Fault } {
         if found < wanted { least = much } else { most = much }
     }
     if (found / wanted - 1.0).abs() > 0.02 { fail Fault { at: "made_for", why: "for this body the armhole is ${cm(now)} around and the sleeve ${cm(found)}", right: "pieces that are made for a body that is more like it" } }
+}
+
+/// Whether a piece is one of the trunk, 0, one of an arm, its map, or a collar.
+fn Panel.kind(p: Panel) -> u32 { if p.limb() == Limb.Head { COLLARS } else { p.limb().map() } }
+priv const COLLARS: u32 = 3
+
+/// Edges of one piece that follow on each other in the seams between two kinds of pieces, the numbers of these seams, and how long the edges are together.
+priv struct Joined { piece: u64, edges: Vec<u32>, seams: Vec<u64>, long: f32 }
+
+/// Moves the corners between such edges, on the trunk and on the sleeves or collars of this kind, until both sides of each seam have the same length, or
+/// differ by the share by which they were drawn.
+priv fn notch(g: Garment, mut out: Garment, kind: u32) {
+    // The side on the trunk comes first.
+    let seams: Vec<(Side, Side)> = []
+    for s in g.seams { for (a, b) in [(s.a, s.b), (s.b, s.a)] { if g.panels[a.piece.to_u64()].kind() == 0 && g.panels[b.piece.to_u64()].kind() == kind { seams.push((a, b)) } } }
+    let all: Vec<Joined> = []
+    for i in 0..g.panels.len() {
+        let n = g.panels[i].edges.len()
+        let of: Vec<Option<u64>> = std.Vec.filled(n, .None)
+        for k in 0..seams.len() { for s in [seams[k].0, seams[k].1] { if s.piece.to_u64() == i { of[s.edge.to_u64()] = .Some(k) } } }
+        for first in 0..n {
+            if of[first] is .None || of[(first + n - 1) % n] is .Some(_) { continue }
+            let j = Joined { piece: i, edges: [], seams: [], long: 0.0 }
+            for step in 0..n {
+                let e = (first + step) % n
+                let .Some(k) = of[e] else { break }
+                j.edges.push(e.to_u32())
+                j.seams.push(k)
+                j.long += out.panels[i].length(e.to_u32())
+            }
+            all.push(j)
+        }
+    }
+    // How long each seam is on the trunk, and how many times as long the other side was drawn.
+    let long = [out.panels[s.0.piece.to_u64()].length(s.0.edge) for s in seams]
+    let ease = [g.panels[s.1.piece.to_u64()].length(s.1.edge) / g.panels[s.0.piece.to_u64()].length(s.0.edge) for s in seams]
+    let share: fn(Joined, u64, [f32], [f32], u32) -> f32 = { j, n, long, ease, kind => long[j.seams[n]] * (if kind == 0 { 1.0 } else { ease[j.seams[n]] }) }
+    for _ in 0..NOTCHED { for j in all {
+        let own = g.panels[j.piece].kind()
+        let sum: f32 = 0.0
+        for n in 0..j.edges.len() { sum += share(j, n, long, ease, own) }
+        for k in j.seams { long[k] *= j.long / sum }
+    } }
+    for j in all {
+        if j.edges.len() < 2 { continue }
+        let own = g.panels[j.piece].kind()
+        let ends: Vec<f32> = []
+        let sum: f32 = 0.0
+        for n in 0..j.edges.len() {
+            sum += share(j, n, long, ease, own)
+            ends.push(sum)
+        }
+        for n in 0..ends.len() { ends[n] = if n + 1 == ends.len() { 1.0 } else { ends[n] / sum } }
+        if out.panels[j.piece].grade is .Some(o) {
+            let next = o.clone()
+            next.runs.push(Run { edges: j.edges.clone(), ends })
+            out.panels[j.piece].grade = .Some(next)
+        }
+    }
 }

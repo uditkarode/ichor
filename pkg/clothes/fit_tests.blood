@@ -82,6 +82,39 @@ test "fitted pieces keep their room around bodies of every build" {
     }
 }
 
+test "sleeves and collars are as long as what they are sewn to in each of their seams on bodies of every build" {
+    provide { std.sys.Host } {
+        for name in ["plain_shirt", "tee", "jacket"] {
+            let g = load_garment("assets/clothes/$name/$name.garment.json")?
+            for (tall, wide) in [(1.75f32, 1.0f32), (1.95, 1.0), (1.55, 1.05), (1.75, 0.88), (1.75, 1.25), (1.6, 0.9), (1.9, 1.2)] {
+                let own = match try g.graded(plain_body(tall, wide).measures()) { .Ok(o) => o, .Err(f) => { std.test.fail_msg("$name on $tall $wide: ${f.at}: ${f.why}"); continue } }
+                for s in g.seams {
+                    let (a, b) = (s.a.piece.to_u64(), s.b.piece.to_u64())
+                    if g.panels[a].kind() == g.panels[b].kind() { continue }
+                    let share = own.panels[a].length(s.a.edge) / own.panels[b].length(s.b.edge) / g.panels[a].length(s.a.edge) * g.panels[b].length(s.b.edge)
+                    if (share - 1.0).abs() > 0.03 { std.test.fail_msg("$name on $tall $wide: ${g.panels[a].name} is $share times as long as ${g.panels[b].name}") }
+                }
+                // Corners move on the outline, which stays as it is.
+                for i in 0..own.panels.len() {
+                    let as_drawn = own.panels[i].clone()
+                    if as_drawn.grade is .Some(o) { let plain = o.clone(); plain.runs = []; as_drawn.grade = .Some(plain) }
+                    assert (as_drawn.area() / own.panels[i].area() - 1.0).abs() < 0.002
+                }
+            }
+        }
+    }
+}
+
+test "the outline for the details is that of the fitted piece" {
+    provide { std.sys.Host } {
+        let g = read_example("tube_skirt")?.graded(plain_body(1.75, 1.25).measures())?
+        for p in g.panels {
+            let shape = shape_of(p)
+            for e in 0..p.edges.len() { if (shape.edges[e].long() - p.length(e.to_u32())).abs() > 0.0001 { std.test.fail_msg("edge $e of ${p.name} is ${p.length(e.to_u32())} long and ${shape.edges[e].long()} in its details") } }
+        }
+    }
+}
+
 test "a body that is too different is refused with a reason" {
     provide { std.sys.Host } {
         let g = read_example("plain_shirt")?
@@ -178,6 +211,45 @@ test "trousers go on over feet that point down, and their pieces lie in their or
             if skin > 0 || own * 200 > corners.len() || d.lies[0].strain > 0.03 { std.test.fail_msg("on $tall $wide: $skin sides go through between skin and cloth and $own of ${corners.len() * 3} through the cloth itself, strain ${d.lies[0].strain}") }
             assert sheet.points.all(|p| p.y >= b.floor - 0.06)
         }
+    }
+}
+
+test "putting on ends with a fit or with a reason on bodies that are far too thin or far too wide" {
+    provide { std.sys.Host } {
+        let (fits, reasons) = (0u64, 0u64)
+        for name in ["jeans", "tube_skirt", "plain_shirt", "tee", "jacket"] { for wide in [0.55f32, 1.0, 1.9] {
+            let b = plain_body_in(1.75, wide, name == "jeans")
+            // Once with pieces that are fitted to the body, and once with pieces that stay as they are drawn, which are far too wide or too narrow for it.
+            for fitted in [true, false] {
+                let g = read_example(name)?
+                if !fitted { g.made_for = b.measures() }
+                match try b.drape([(g, false)], 0.032, .None) {
+                    .Ok(d) => {
+                        fits += 1
+                        assert d.sheets[0].points.all(|p| p.is_finite()) && d.lies[0].strain <= TIGHT && d.lies[0].deep <= DEEP
+                    }
+                    .Err(f) => {
+                        reasons += 1
+                        if wide == 1.0 && fitted { std.test.fail_msg("$name on a usual body: ${f.at}: ${f.why}") }
+                        assert f.at.starts_with("$name: ") && f.why.len() > 20 && f.right.len() > 5
+                    }
+                }
+            }
+        } }
+        assert fits >= 10 && reasons >= 4
+    }
+}
+
+test "a garment that does not come to rest names its piece and how far that still moves" {
+    provide { std.sys.Host } {
+        let g = read_example("tube_skirt")?
+        let p = Put { points: [], lies: Drawn { strain: 0.0, most: 0.0, deep: 0.0 }, steps: 700, moves: [0.0001, 0.0123], rests: false }
+        let f = p.restless(g)
+        assert f.at == "pattern.panels.${g.panels[1].name}" && f.why.contains("after 700 steps it still moves 12.3 mm in 10 of them")
+        // A garment in the wrong unit is no garment for a giant.
+        let far_ = g.clone()
+        for i in 0..far_.panels.len() { for k in 0..far_.panels[i].corners.len() { far_.panels[i].corners[k] = far_.panels[i].corners[k].scale(100.0) } }
+        assert (try make(far_, SIZE)).err() is .Some(Fault { at: "pattern.units_in_meter", .. })
     }
 }
 

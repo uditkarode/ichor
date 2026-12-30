@@ -4,6 +4,10 @@ namespace ichor.clothes
 /// How far apart the points of simulated cloth are, in meters.
 pub const SIZE: f32 = 0.016
 
+/// A garment has at most so many times the area between four points in cloth, and at most so many times the way between two of them in edges. That is 26
+/// square meters and 1.6 kilometers at the usual size, and jeans have 3 and 40.
+priv const MOST_CLOTH: f32 = 100000.0
+
 /// A piece with its triangles.
 pub struct Cut {
     /// Where its own points are on the flat piece, as its file draws them.
@@ -155,6 +159,13 @@ fn Same.join(mut s: Same, a: u32, b: u32) {
 
 /// Cuts and sews a garment that has no faults. What can't be cut is told with its place in the file.
 pub fn make(g: Garment, size: f32) -> Made fails { Fault } {
+    let (area, long): (f32, f32) = (0.0, 0.0)
+    for i in 0..g.pieces().to_u32() {
+        let p = g.piece(i)
+        area += p.area()
+        for e in 0..p.edges.len().to_u32() { long += p.length(e) }
+    }
+    if !(area < size * size * MOST_CLOTH && long < size * MOST_CLOTH) { fail Fault { at: "pattern.units_in_meter", why: "the pieces are ${std.f32.round(area * 10.0) / 10.0} square meters of cloth with ${std.f32.round(long)} m of edges, which is far more than anybody wears", right: "100 for centimeters or 1000 for millimeters" } }
     let d = Division.of(g)
     let lines: Vec<Line> = []
     // Patches whose edge runs along the outline of what they are sewn to: the patch and edge, the edge of the panel, and the shares where it begins and ends.
@@ -191,10 +202,12 @@ pub fn make(g: Garment, size: f32) -> Made fails { Fault } {
         let shares = even_shares(LOOKED)
         let line = s.on_panel(g, shares)
         for e in 0..g.piece(l.on).edges.len().to_u32() { for q in g.piece(l.on).along(e, d.shares(Side { piece: l.on, edge: e })) {
+            let best: (f32, f32) = (0.0, std.f32.MAX)
             for k in 0..LOOKED {
                 let (part, far) = nearest_on(line[k], line[k + 1], q)
-                if far < size * SLIVER && part > 0.0 && part <= 1.0 { d.stop(s, (k.to_f32() + part) / LOOKED.to_f32()); break }
+                if far < best.1 { best = ((k.to_f32() + part) / LOOKED.to_f32(), far) }
             }
+            if best.1 < size * SLIVER { d.stop(s, best.0) }
         } }
     }
     let even = d.clone()
@@ -318,7 +331,7 @@ pub fn make(g: Garment, size: f32) -> Made fails { Fault } {
     made
 }
 
-priv fn place_of(g: Garment, piece: u32) -> str { if piece.to_u64() < g.panels.len() { "pattern.panels.${g.piece(piece).name}" } else { "patches[${piece.to_u64() - g.panels.len()}]" } }
+fn place_of(g: Garment, piece: u32) -> str { if piece.to_u64() < g.panels.len() { "pattern.panels.${g.piece(piece).name}" } else { "patches[${piece.to_u64() - g.panels.len()}]" } }
 
 /// Numbers the points of all pieces, with one number for all that are sewn together. Returns how many there are.
 priv fn sew(g: Garment, d: Division, nets: [Net], mut cuts: Vec<Cut>, lines: [Line], borrowed: [(Side, Vec<f32>, Vec<f32>)]) -> u64 {
@@ -442,9 +455,12 @@ priv fn Doubled.over(d: Doubled, a: math.Vec2, b: math.Vec2, c: math.Vec2) -> f3
 }
 
 /// The triangle that a place of a piece is in, and its shares there. Places a little outside of the outline belong to the nearest triangle.
-pub fn Cut.spot(c: Cut, at: math.Vec2) -> Option<ichor.cloth.Spot> {
+pub fn Cut.spot(c: Cut, at: math.Vec2) -> Option<ichor.cloth.Spot> { c.spot_near(at, SNAP) }
+
+/// The same, for places that are up to so far outside.
+fn Cut.spot_near(c: Cut, at: math.Vec2, reach: f32) -> Option<ichor.cloth.Spot> {
     let best: Option<ichor.cloth.Spot> = .None
-    let far: f32 = SNAP
+    let far = reach
     for t in 0..c.corners.len() {
         let p = [c.flat[x.to_u64()] for x in c.corners[t]]
         let all = cross(p[1].sub(p[0]), p[2].sub(p[0]))
