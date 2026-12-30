@@ -217,7 +217,7 @@ const calls: Record<string, (text: string) => unknown> = {
     problems.push(...takeFacts(files))
     problems.push(...takeVehicles(files))
     loaded = { files, library }
-    problems.push(...wrongFigures(files, library), ...wrongClips(), ...takeSounds(files, library.sounds), ...hidden(made), ...wrong(files), ...wrongClothes(files), ...missingFigure(files, library), ...missingFacts(files))
+    problems.push(...wrongFigures(files, library), ...wrongClips(), ...takeSounds(files, library.sounds), ...hidden(made), ...wrong(files), ...wrongClothes(files, library), ...missingFigure(files, library), ...missingFacts(files))
     loadProblems = [...rustProblems, ...problems.map(told)]
     const known = knownPlaces(files)
     return {

@@ -122,6 +122,7 @@ export function explain(text: string, game: { files: Files; library: Library } |
       }
       else if (valid.length) { t.valid = nearest(word[1]!, [...new Set(valid)]); t.why = `"${word[1]}" is not a name that fits here${names.length ? ` (${names.join(" or ")})` : ""}` }
       if (names.includes("ThingName")) t.example = named(word[1]!)
+      if (names.includes("FigureName")) t.why += `, and the game has no folder assets/figures/${word[1]}`
     }
     const other = /types 'ThingName' and '"([^"]*)"' have no overlap/.exec(why)
     if (other) { t.why = `nothing is named "${other[1]}"`; t.valid = nearest(other[1]!, lists["ThingName"]!()); t.example = named(other[1]!) }

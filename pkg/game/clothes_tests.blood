@@ -55,6 +55,10 @@ test "only a body without clothes of its own can wear something" {
         let own = dressed(BEA.replace("\"Bea\"", "\"Ann\""), "bot.wait(0.1)", WARDROBE_GAME)?
         says(own, "Ann can't wear garments")
         says(own, "\"valid\":[\"Bea\"]")
+        // Someone who is not there is told by the folder that is missing, and nothing is said about their clothes.
+        let away = dressed(BEA.replace("\"Bea\"", "\"Cleo\""), "bot.wait(0.1)", WARDROBE_GAME)?
+        says(away, "the game has no folder assets/figures/Cleo")
+        assert !away.contains("can't wear garments")
         let nobody = dressed(BEA, "bot.wait(0.1)", WARDROBE_GAME.replace("first: \"hall\"", "first: \"hall\", player: { wear: [\"jeans\"] }"))?
         says(nobody, "a player who wears something needs a figure")
     }

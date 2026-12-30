@@ -94,7 +94,7 @@ function outfitsIn(files: Files, x: WardrobeDef[number], figure: string, at?: st
 }
 
 /** What is wrong with the clothes that characters and the player begin with, and with their wardrobes. */
-export function wrongClothes(files: Files): Refusal[] {
+export function wrongClothes(files: Files, library: Library): Refusal[] {
   const out: Refusal[] = []
   const look = (read: () => unknown): void => { try { read() } catch (e) { if (!(e instanceof Refusal)) throw e; out.push(e) } }
   for (const kind of ["player", ...files.characters.keys()]) {
@@ -103,6 +103,8 @@ export function wrongClothes(files: Files): Refusal[] {
       out.push(new Refusal("a player who wears something needs a figure", { at, ...(files.bodies.length ? { valid: files.bodies } : {}), example: `player: { figure: "${files.bodies[0] ?? "NAME"}", ${EXAMPLE} }` }))
       continue
     }
+    // That a figure is not there is told where it is named.
+    if (!library.figures.includes(figure)) continue
     look(() => clothesIn(files, wear, figure, at))
     for (const x of wardrobe) look(() => outfitsIn(files, x, figure, at))
   }
