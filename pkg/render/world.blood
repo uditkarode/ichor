@@ -108,6 +108,7 @@ pub struct World {
     priv calm: bool
     priv levels: Vec<Level>
     priv figures: Vec<Bender>
+    pub bodies: Bodies
     /// The level, the mesh and the figure of the structure that is built anew.
     priv fresh_of: (u64, u64, u64)
     /// What the instances are called and where they were when the scene was loaded.
@@ -191,7 +192,7 @@ priv struct Bender { levels: (u64, u64), source_shift: u32, pivots: Vec<math.Vec
 /// What has to be bent for a frame: vertices of figures, as their first one and how many there are, meshes in the wind, and
 /// the structures around them, of which the one at `fresh` is built anew. `rested` are vertices of figures that moved in the
 /// last frame and rest now, and `held` are such vertices in the wind.
-pub struct Bending { pub vertices: Vec<Bend>, pub rested: Vec<(u32, u32)>, pub blown: Vec<ichor.scene.Blown>, pub held: Vec<(u32, u32)>, pub meshes: Vec<ichor.gpu.Accel>, pub fresh: u64, pub lights_move: bool }
+pub struct Bending { pub vertices: Vec<Bend>, pub solids: Vec<BendSolid>, pub rested: Vec<(u32, u32)>, pub blown: Vec<ichor.scene.Blown>, pub held: Vec<(u32, u32)>, pub meshes: Vec<ichor.gpu.Accel>, pub fresh: u64, pub lights_move: bool }
 
 /// Figures rest until a part of them has moved this far, in pixels of the picture. Four times as far when it is not in view.
 priv const UNSEEN_STEP: f32 = 0.2
@@ -282,11 +283,11 @@ priv fn push_vec3(mut out: Vec<u32>, v: math.Vec3) {
     out.push(v.z.to_bits())
 }
 
-/// What the shaders have for something that someone changed to be no fabric, whatever a mask says of it.
+/// What the shaders have for something that someone changed to be no fabric, whatever a picture says of it.
 priv const NO_FABRIC_AT_ALL: u32 = 15
 
 /// The words of `Material` in the shaders.
-const MATERIAL_WORDS: u64 = 31
+const MATERIAL_WORDS: u64 = 33
 
 /// The materials, and behind them where the pictures lie of those that have some in other places than the first.
 priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
@@ -317,6 +318,8 @@ priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
         out.push(m.tuned.bright.to_bits())
         out.push(if m.tuned.fabric == .Some(0) { NO_FABRIC_AT_ALL } else { m.fabric_now() })
         out.push(m.fabric_texture)
+        out.push(m.pits.to_bits())
+        out.push(m.liquid.number())
         let own = [m.specular_at, m.normal_at, m.emissive_at]
         if own.any(|p| p.moves()) {
             out.push(placings.len().to_u32() + 1)
@@ -494,15 +497,10 @@ priv fn push_placement(mut out: Vec<u32>, t: math.Transform, mask: u32, mesh: u3
     out.push(mesh)
 }
 
-/// What gets farther than this many meters in one frame was put there and did not move there.
-priv const PUT: f32 = 3.0
-
-priv fn is_put(from: math.Transform, to: math.Transform) -> bool { from.translation.distance(to.translation) > PUT }
-
 /// Puts a mover somewhere, for the next frame.
 pub fn World.place(mut w: World, mover: u64, to_world: math.Transform, shown: bool) {
     if w.movers[mover].glows && (w.movers[mover].shown != shown || w.movers[mover].now != to_world) { w.lights_moved = true }
-    if shown && (!w.movers[mover].shown || is_put(w.movers[mover].now, to_world)) { w.movers[mover].was = to_world }
+    if shown && !w.movers[mover].shown { w.movers[mover].was = to_world }
     w.movers[mover].now = to_world
     w.movers[mover].shown = shown
 }
@@ -519,19 +517,46 @@ pub fn World.place_unseen(mut w: World, mover: u64, to_world: math.Transform, ow
     w.movers[mover].own = own
 }
 
+/// What the shaders get as the place in the last frame of something that was put to `t`: one without axes, since nothing of that frame belongs to it.
+priv fn no_place(t: math.Transform) -> math.Transform { math.Transform { x_axis: math.Vec3.ZERO, y_axis: math.Vec3.ZERO, z_axis: math.Vec3.ZERO, translation: t.translation } }
+
+priv fn Mover.was_put(mut m: Mover) { if m.was != m.now { m.was = no_place(m.now) } }
+
+/// Says that a mover did not go to where `World.place` has it now, but was put there.
+pub fn World.was_put(mut w: World, mover: u64) { w.movers[mover].was_put() }
+
 /// Lets the camera's own rays meet something again.
 pub fn World.unhide(mut w: World, mover: u64) { w.movers[mover].own = false }
 
-/// Puts a figure somewhere for the next frame, in the pose that `ichor.scene.Skeleton.matrices` made of its bones.
-pub fn World.place_figure(mut w: World, figure: u64, to_world: math.Transform, bones: [u32], shown: bool, own: Own) {
-    if !w.figures[figure].shown || is_put(w.figures[figure].to_world, to_world) {
-        w.figures[figure].stale = true
-        w.figures[figure].stood = to_world
-    }
+/// Puts a figure somewhere for the next frame, in the pose that `ichor.scene.Skeleton.matrices` made of its bones. It moves there from where it was,
+/// unless it was `placed`.
+pub fn World.place_figure(mut w: World, figure: u64, to_world: math.Transform, bones: [u32], shown: bool, placed: bool, own: Own) {
+    w.figures[figure].goes(to_world, shown, placed)
     w.figures[figure].bones = [b for b in bones]
-    w.figures[figure].to_world = to_world
-    w.figures[figure].shown = shown
     w.figures[figure].own = own
+    w.bodies.follow(figure, bones, to_world, w.figures[figure].stale)
+}
+
+priv fn Bender.goes(mut f: Bender, to_world: math.Transform, shown: bool, placed: bool) {
+    if !f.shown { f.stood = to_world } else if placed && f.stood != to_world { f.stood = no_place(to_world) }
+    if !f.shown || placed { f.stale = true }
+    f.to_world = to_world
+    f.shown = shown
+}
+
+test "what is put somewhere else has no place in the last frame, and what goes there or is put where it is has one" {
+    let (here, there) = (math.Transform.from_translation(math.Vec3.ONE), math.Transform.from_rotation_y(1.0))
+    for (to, placed, was) in [(there, false, here), (there, true, no_place(there)), (here, true, here)] {
+        let f = Bender { levels: (0, 1), source_shift: 0, pivots: [], bones: [], was: [], to_world: here, stood: here, shown: true, stale: false, level: 0 }
+        f.goes(to, true, placed)
+        assert f.stood == was && f.to_world == to && f.stale == placed
+        f.remember()
+        assert f.stood == to
+        let m = Mover { now: to, was: here, mask: 1, shown: true }
+        if placed { m.was_put() }
+        assert m.was == was
+    }
+    assert no_place(there).x_axis == math.Vec3.ZERO
 }
 
 // A figure can move as a whole even when its pose hasn't changed.
@@ -571,7 +596,7 @@ priv fn vec3_at(words: [u32], at: u64) -> math.Vec3 { math.Vec3.new(f32.from_bit
 
 /// Picks the detail of each figure for a camera whose picture is `height` pixels high, and returns what has to be bent.
 pub fn World.settle_figures(mut w: World, c: Camera, aspect: f32, height: f32) -> Bending {
-    let out = Bending { vertices: [], rested: [], blown: [], held: [], meshes: [], fresh: 0xffff_ffff, lights_move: w.lights_moved }
+    let out = Bending { vertices: [], solids: [], rested: [], blown: [], held: [], meshes: [], fresh: 0xffff_ffff, lights_move: w.lights_moved }
     w.lights_moved = false
     w.poses.clear()
     let (wide, zoom) = view_cone(c, aspect)
@@ -640,6 +665,7 @@ pub fn World.settle_figures(mut w: World, c: Camera, aspect: f32, height: f32) -
         }
         w.figures[i].remember()
     }
+    out.solids = w.bodies.settle(mut w.poses)
     if worst < FITS_UP_TO.1 && w.turns % 8 != 0 { out.fresh = 0xffff_ffff }
     if out.fresh < out.meshes.len() {
         let (level, mesh, figure) = w.fresh_of
@@ -693,7 +719,7 @@ pub fn World.settle_wind(mut w: World, mut b: Bending, c: Camera, aspect: f32, w
 /// Lamps that are not shown give their light so many meters below everything.
 priv const BURIED: math.Vec3 = math.Vec3 { x: 0.0, y: -10000.0, z: 0.0 }
 
-/// Meters that something moves in one frame when it did not walk or roll there.
+/// Meters in one frame from which on something leaves the boxes of the acceleration structure so stretched that it is built anew.
 priv const FAR_MOVE: f32 = 0.5
 
 /// Where an instance of the scene is in `instances`.
@@ -1358,7 +1384,9 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     }
     let mover_instances: Vec<u32> = [instances[i] for i in first_mover * INSTANCE_WORDS..order.len() * INSTANCE_WORDS]
     let mover_placements: Vec<u32> = [placements[i] for i in first_group * PLACEMENT_WORDS..placements.len()]
-    let bone_words = std.num.max(s.bones.to_u64(), 1) * ichor.scene.BONE_WORDS * 2
+    let bodies = Bodies.load(dev, s)?
+    // Both poses of each figure that is drawn, and of each that cloth lies on.
+    let bone_words = std.num.max(s.bones.to_u64() * 2 + bodies.bones_of(s), 1) * ichor.scene.BONE_WORDS
     let light_count = (refs.len() / 2).to_u32()
     if refs.len() == 0 { refs.push(0) }
     let placed = upload(dev, placements)?
@@ -1462,6 +1490,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         calm: false
         levels
         figures
+        bodies: move bodies
         fresh_of: (0, 0, 0)
         names: names_of(s, order)
         edges_map

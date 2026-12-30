@@ -1,0 +1,14 @@
+{
+  "#141414": {"is": "thing", "part": "floor", "drop": true},
+  "#e0a080": {"is": "skin"},
+  "#804010": {"is": "hair"},
+  "#3060d0": {"is": "cloth", "garment": "jacket", "fabric": "wool"},
+  "#40b050": {"is": "cloth", "garment": "jacket", "fabric": "rib", "part": "trim"},
+  "#d0a020": {"is": "cloth", "garment": "jacket", "fabric": "wool", "part": "letters"},
+  "#9040b0": {"is": "cloth", "garment": "trousers", "fabric": "denim"},
+  "#20b0b0": {"is": "cloth", "garment": "shoes", "fabric": "leather"},
+  "#d05030": {"is": "cloth", "garment": "hat", "fabric": "knit"},
+  "#a0a0a0": {"is": "thing", "part": "handle", "drop": true},
+  "#40c0ff": {"is": "eyes"},
+  "#d03050": {"is": "skin", "part": "lips"}
+}

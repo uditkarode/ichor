@@ -85,7 +85,12 @@ pub fn mip_size(full: u32, mip: u32) -> u32 { if (full >> mip) == 0 { 1 } else {
     pub room: u64 = 0, pub refit: u64 = 0
 }
 @derive(Copy, Eq) pub struct Cmd { pub raw: u64 = 0, pub pool: u64 = 0 }
-@derive(Copy, Eq) pub struct Pass { pub raw: u64 }
+@derive(Copy, Eq) pub struct Pass {
+    pub raw: u64
+    /// An indirect dispatch can follow before the next barrier.
+    /// Lets the backend wait for its arguments with the first dispatch.
+    pub indirect: bool = false
+}
 @derive(Copy, Eq) pub struct Denoiser { pub raw: u64 = 0 }
 /// Four pictures of four half floats for each pixel.
 pub const CLEANER_BYTES: u64 = 32
@@ -350,6 +355,8 @@ pub service Gpu {
     fn dispatch_indirect(pass: Pass, pipeline: Pipeline, frame: Buffer, frame_at: u64, push: [u32], args: Buffer, args_at: u64)
     /// What follows in the pass begins when what came before it is done.
     fn barrier(pass: Pass)
+    /// Between shaders that exchange storage buffers only. Use a full barrier for writes to a frame block.
+    fn shader_barrier(pass: Pass)
     fn copy_texture_to_buffer(cmd: Cmd, dev: Device, t: Texture, b: Buffer)
     /// Fills consecutive mips from level zero. Each byte offset is a multiple
     /// of 16 and starts a mip with no gaps between its rows.

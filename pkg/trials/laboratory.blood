@@ -1,0 +1,213 @@
+/// What textile laboratories measure on cloth, measured on simulated cloth. `tools/cloth_measure.py` does the same slowly and with care, and says where the
+/// numbers of real cloth come from.
+namespace ichor.trials
+
+/// A round piece on a round stand, with points about `spacing` apart on rings around the middle. All points on the stand are pinned, as the laboratory holds
+/// them with a weight. A fold bends the cloth of half a triangle to each side of it, so the last pinned ring is half of a spacing beyond the edge of the stand.
+pub fn round_piece(radius: f32, stand: f32, spacing: f32, height: f32) -> ichor.cloth.Sheet {
+    let rings: Vec<f32> = []
+    let inner = std.num.max((stand / spacing).round().to_u64(), 2)
+    let outer = std.num.max(((radius - stand) / spacing).round().to_u64(), 2)
+    let apart = (radius - stand) / (outer.to_f32() + 0.5)
+    let held = stand + 0.5 * apart
+    for k in 1..inner + 1 { rings.push(held * k.to_f32() / inner.to_f32()) }
+    for k in 1..outer + 1 { rings.push(held + apart * k.to_f32()) }
+    let flat: Vec<math.Vec2> = [math.Vec2.ZERO]
+    let corners_: Vec<[u32; 3]> = []
+    let (last, first, turn): (u32, u32, f32) = (1, 0, 0.0)
+    for r in rings {
+        let n = std.num.max((2.0 * std.f32.PI * r / spacing).round().to_u32(), 6)
+        let start = flat.len().to_u32()
+        turn += std.f32.PI / n.to_f32()
+        for k in 0..n {
+            let a = turn + k.to_f32() / n.to_f32() * 2.0 * std.f32.PI
+            flat.push(math.Vec2.new(r * a.cos(), r * a.sin()))
+        }
+        // Around both rings at once, always on along the one that is behind.
+        let (i, j): (u32, u32) = (0, 0)
+        while i < n || (last > 1 && j < last) {
+            let (out, out_next) = (start + i % n, start + (i + 1) % n)
+            let (in_, in_next) = (first + j % last, first + (j + 1) % last)
+            if last == 1 || j >= last || (i < n && (i.to_f32() + 0.5) / n.to_f32() <= (j.to_f32() + 0.5) / last.to_f32()) {
+                corners_.push([in_, out, out_next])
+                i += 1
+            } else {
+                corners_.push([in_, out, in_next])
+                j += 1
+            }
+        }
+        last = n
+        first = start
+    }
+    let s = ichor.cloth.Sheet {}
+    for p in flat { s.points.push(math.Vec3.new(p.x, height, -p.y)) }
+    for c in corners_ {
+        let bolt = [flat[c[0].to_u64()], flat[c[1].to_u64()], flat[c[2].to_u64()]]
+        s.triangles.push(ichor.cloth.Triangle { points: c, bolt })
+    }
+    s.fold_edges()
+    for i in 0..flat.len() { if flat[i].length() < held + 1.0e-5 { s.pins.push(ichor.cloth.Pin { point: i.to_u32(), at: s.points[i] }) } }
+    s
+}
+
+/// The share of what sticks out from the stand that the shadow of the piece still covers, seen from above.
+pub fn drape(points: [math.Vec3], triangles: [[u32; 3]], radius: f32, stand: f32) -> f32 {
+    let cell: f32 = 0.0005
+    let n = (2.2 * radius / cell).to_u64()
+    let dark = std.Vec.filled(n * n, false)
+    let half = 1.1 * radius
+    for t in triangles {
+        let (a, b, c) = (points[t[0].to_u64()], points[t[1].to_u64()], points[t[2].to_u64()])
+        let (low, high) = (a.min(b).min(c), a.max(b).max(c))
+        let area = (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)
+        if area.abs() < 1.0e-14 { continue }
+        for y in ((low.z + half) / cell).to_u64()..((high.z + half) / cell).to_u64() + 1 {
+            for x in ((low.x + half) / cell).to_u64()..((high.x + half) / cell).to_u64() + 1 {
+                let (px, pz) = ((x.to_f32() + 0.5) * cell - half, (y.to_f32() + 0.5) * cell - half)
+                let u = ((b.x - px) * (c.z - pz) - (b.z - pz) * (c.x - px)) / area
+                let v = ((c.x - px) * (a.z - pz) - (c.z - pz) * (a.x - px)) / area
+                if u >= 0.0 && v >= 0.0 && u + v <= 1.0 { dark[y * n + x] = true }
+            }
+        }
+    }
+    let count: u32 = 0
+    for d in dark { if d { count += 1 } }
+    (count.to_f32() * cell * cell - std.f32.PI * stand * stand) / (std.f32.PI * (radius * radius - stand * stand))
+}
+
+/// A strip that sticks out from the edge of a table, at 0, by `long` towards +x, cut `turn` radians from the warp. Its first two rows are pinned, the second one
+/// half of a row beyond the edge, for the same reason.
+pub fn strip(long: f32, wide: f32, spacing: f32, turn: f32, height: f32) -> ichor.cloth.Sheet {
+    let cells = std.num.max((long / spacing).round().to_u64(), 3)
+    let row = long / (cells.to_f32() + 0.5)
+    // The length of a grid runs along -z.
+    let all_ = row * (cells.to_f32() + 1.0)
+    let s = ichor.cloth.grid(wide, all_, row, 0)
+    for i in 0..s.triangles.len() { for k in 0..3 {
+        let b = s.triangles[i].bolt[k]
+        s.triangles[i].bolt[k] = math.Vec2.new(b.x * turn.cos() + b.y * turn.sin(), b.y * turn.cos() - b.x * turn.sin())
+    } }
+    let start = all_ * 0.5
+    for i in 0..s.points.len() {
+        let p = s.points[i]
+        s.points[i] = math.Vec3.new(start - p.z - 0.5 * row, height, -p.x)
+        if start - p.z < row * 1.01 { s.pins.push(ichor.cloth.Pin { point: i.to_u32(), at: s.points[i] }) }
+    }
+    s
+}
+
+/// How many degrees below the edge of the table the end of such a strip is.
+pub fn droop(points: [math.Vec3], s: ichor.cloth.Sheet, long: f32, height: f32) -> f32 {
+    let (end, n) = (math.Vec3.ZERO, 0.0f32)
+    for i in 0..points.len() { if s.points[i].x > long - 1.0e-4 {
+        end = end.add(points[i])
+        n += 1.0
+    } }
+    let at = end.scale(1.0 / n)
+    std.f32.atan2(height - at.y, at.x) * 180.0 / std.f32.PI
+}
+
+/// The drape coefficient that Cusick 1965 found from the bending length and the shear angle of 130 woven fabrics, for a piece of 30 cm on a stand of 18 cm.
+fn cusick(f: ichor.cloth.Fabric) -> f32 {
+    let length = (hang_length(f.weight, f.bend_warp) + hang_length(f.weight, f.bend_weft) + 2.0 * hang_length(f.weight, f.bend_bias)) * 25.0
+    let angle = 1.962 / f.shear * 180.0 / std.f32.PI
+    (35.6 * length - 3.61 * length * length - 2.59 * angle + 0.0461 * angle * angle + 17.0) * 0.01
+}
+
+/// The bending length of Peirce 1930 in meters: half of a strip that hangs 41.5 degrees below the edge that it sticks out from.
+fn hang_length(weight: f32, bend: f32) -> f32 { std.f32.pow(bend / (weight * 9.81), 1.0 / 3.0) }
+
+/// Strips of the fabrics of the table hang over an edge as far as their stiffness says.
+fn Checks.bends(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    for i in 1..ichor.scene.FABRICS.len() {
+        let .Some(m) = ichor.scene.measured(i.to_u32()) else { continue }
+        let f = m.cloth()
+        for (way, turn, bend) in [("warp", 0.0f32, f.bend_warp), ("bias", 0.25 * std.f32.PI, f.bend_bias), ("weft", 0.5 * std.f32.PI, f.bend_weft)] {
+            let long = 2.0 * hang_length(f.weight, bend)
+            let s = strip(long, 0.025, long / 12.0, turn, 1.0)
+            let r = Room.new(c.dev, ichor.cloth.Cloth { sheets: [s.clone()], fabrics: [f] }, c.shaders, ichor.render.SheetPace {})?
+            r.run(3.0)?
+            c.within("bends: degrees below the edge of a strip of ${ichor.scene.FABRICS[i]} along its $way, which hangs at 41.5", droop(r.points(0), s, long, 1.0), 39.5, 43.5)?
+            r.close()
+        }
+    }
+}
+
+/// Round pieces of the woven fabrics of the table drape as woven cloth of their stiffness does.
+fn Checks.drapes(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    for i in 1..ichor.scene.FABRICS.len() {
+        let .Some(m) = ichor.scene.measured(i.to_u32()) else { continue }
+        let f = m.cloth()
+        let s = round_piece(0.15, 0.09, 0.006, 1.0)
+        let r = Room.new(c.dev, ichor.cloth.Cloth { sheets: [s.clone()], fabrics: [f] }, c.shaders, ichor.render.SheetPace {})?
+        r.run(5.0)?
+        let much = drape(r.points(0), corners(s), 0.15, 0.09) * 100.0
+        let want = cusick(f) * 100.0
+        c.within("drapes: percent of a round piece of ${ichor.scene.FABRICS[i]}, where Cusick's formula says $want", much, want - 10.0, want + 10.0)?
+        r.close()
+    }
+}
+
+/// On a board that leans further and further, a piece begins to slide where the tangent of the angle is its friction: that against metal on a smooth board, and
+/// that against the same cloth on a rough one.
+fn Checks.tilts(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    for i in 1..ichor.scene.FABRICS.len() {
+        let .Some(m) = ichor.scene.measured(i.to_u32()) else { continue }
+        for (what, rough, rub) in [("metal", 0.0f32, m.slides), ("the same cloth", 1.0, m.grips)] {
+            let angle = std.f32.atan2(rub, 1.0)
+            for off in [-1.0f32, 1.0] {
+                let lean = leant(angle + off * std.f32.PI / 180.0, 0.0, 0.0, 0.0)
+                let s = ichor.cloth.grid(0.1, 0.1, 0.01, 0)
+                s.moved(put(0.0, 0.0012, 0.0))
+                s.moved(lean)
+                let r = Room.new(c.dev, ichor.cloth.Cloth { sheets: [move s], fabrics: [m.cloth()], solids: [ichor.cloth.Solid { shape: .Ground, place: lean, rough }] }, c.shaders, ichor.render.SheetPace {})?
+                r.run(0.5)?
+                let a = r.points(0)
+                r.run(0.5)?
+                let went = a[0].distance(r.points(0)[0]) * 1000.0
+                let (low, high): (f32, f32) = if off < 0.0 { (0.0, 0.5) } else { (10.0, 200.0) }
+                c.within("tilts: millimeters that ${ichor.scene.FABRICS[i]} slides on $what in half a second, $off degrees off the angle that holds it", went, low, high)?
+                r.close()
+            }
+        }
+    }
+}
+
+/// Says how much of its stiffness each fabric keeps in the steps of the solver, by how far apart its points are. This is only arithmetic and needs no card.
+fn kept() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for i in 1..ichor.scene.FABRICS.len() {
+        let .Some(m) = ichor.scene.measured(i.to_u32()) else { continue }
+        let line = ichor.scene.FABRICS[i].clone()
+        for apart in [0.02f32, 0.015, 0.01, 0.007, 0.005, 0.0035, 0.0025] {
+            let cloth = ichor.cloth.Cloth { sheets: [ichor.cloth.grid(apart * 20.0, apart * 20.0, apart, 0)], fabrics: [m.cloth()] }
+            let l = cloth.layout(1.0 / 7200.0, 1.0 / 7200.0)
+            line = "$line | ${apart * 1000.0} mm: bending ${l.limpest}, stretch ${l.softest}"
+        }
+        std.sys.Stdio.write_out("$line\n")?
+    }
+}
+
+test "a round piece is whole, and lies flat with all of its shadow" {
+    let s = round_piece(0.15, 0.09, 0.006, 1.0)
+    assert s.fault(1) is .None && s.pins.len() > 100
+    let area: f32 = 0.0
+    for t in s.triangles {
+        assert t.bolt_area() > 0.0
+        area += t.bolt_area()
+    }
+    assert (area / (std.f32.PI * 0.0225) - 1.0).abs() < 0.01
+    assert (drape(s.points, corners(s), 0.15, 0.09) - 1.0).abs() < 0.02
+}
+
+test "a strip lies on the bolt as it was cut, and is held at its start" {
+    let s = strip(0.04, 0.02, 0.005, 0.25 * std.f32.PI, 1.0)
+    assert s.fault(1) is .None && s.pins.len() == 2 * 5
+    for t in s.triangles { for k in 0..3 {
+        let (a, b) = (s.points[t.points[k].to_u64()], s.points[t.points[(k + 1) % 3].to_u64()])
+        assert (a.distance(b) - t.bolt[k].sub(t.bolt[(k + 1) % 3]).length()).abs() < 1.0e-5
+        // Along the strip the bolt goes as far across the warp as along it.
+        let (way, on) = (b.sub(a), t.bolt[(k + 1) % 3].sub(t.bolt[k]))
+        if way.z.abs() < 1.0e-6 { assert (on.x.abs() - on.y.abs()).abs() < 1.0e-5 }
+    } }
+    assert droop(s.points, s, 0.04, 1.0).abs() < 0.01
+}

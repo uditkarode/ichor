@@ -1,0 +1,33 @@
+{
+  "person": "man",
+  "bones": {
+    "hips": {"at": [0.0106, 0.9122, 0.1209], "up": [-0.0401, 0.9941, -0.101], "front": [0.1883, -0.0917, -0.9778]},
+    "spine": {"at": [0.0058, 1.0314, 0.1088], "up": [-0.0401, 0.9941, -0.101], "front": [0.1808, -0.0922, -0.9792]},
+    "chest": {"at": [-0.0003, 1.1835, 0.0933], "up": [-0.0401, 0.9941, -0.101], "front": [0.1733, -0.0926, -0.9805]},
+    "upperChest": {"at": [-0.0065, 1.3356, 0.0779], "up": [-0.0401, 0.9941, -0.101], "front": [0.1669, -0.093, -0.9816]},
+    "neck": {"at": [-0.0113, 1.5074, 0.0475], "up": [-0.0226, 0.933, -0.3592], "front": [0.1553, -0.3516, -0.9232]},
+    "head": {"at": [-0.0121, 1.5268, 0.0195], "up": [-0.0062, 0.7693, -0.6389], "front": [0.1354, -0.6324, -0.7627]},
+    "leftUpperArm": {"at": [-0.1957, 1.4314, 0.0366]},
+    "leftLowerArm": {"at": [-0.2636, 1.1621, 0.0556]},
+    "leftHand": {"at": [-0.0914, 1.1607, -0.1629], "fingers": [0.3942, -0.0835, -0.9152], "palm": [0.9067, 0.1978, 0.3724]},
+    "leftUpperLeg": {"at": [-0.0918, 0.9044, 0.1019]},
+    "leftLowerLeg": {"at": [-0.0678, 0.4931, 0.1168]},
+    "leftFoot": {"at": [-0.0458, 0.0911, 0.1327], "sole": [0.0, -0.0911, 0.0]},
+    "leftToes": {"at": [-0.0459, 0.0234, -0.084]},
+    "rightUpperArm": {"at": [0.1742, 1.4526, 0.0975]},
+    "rightLowerArm": {"at": [0.2387, 1.1949, 0.0956]},
+    "rightHand": {"at": [0.1151, 1.1755, -0.1467], "fingers": [-0.0101, -0.1883, -0.9821], "palm": [-0.9993, -0.0342, 0.0169]},
+    "rightUpperLeg": {"at": [0.1131, 0.9199, 0.1399]},
+    "rightLowerLeg": {"at": [0.1558, 0.5193, 0.1615]},
+    "rightFoot": {"at": [0.1849, 0.1466, 0.3566], "sole": [0.0, -0.1466, 0.0]},
+    "rightToes": {"at": [0.1969, 0.0157, 0.208]},
+    "leftEye": {"at": [-0.0308, 1.5665, -0.1157]},
+    "rightEye": {"at": [0.0247, 1.5702, -0.113]}
+  },
+  "materials": {"scan": {"layer": "body", "labels": "HSR0161-Body-012.png", "bones": "HSR0161-Body-012_bones.png"}},
+  "figures": {
+    "Male_Scan_hood": {"about": "large man, dark hat, dark gray jacket with a light gray hood, dark trousers, brown shoes"}
+  },
+  "source": "https://huggingface.co/datasets/digitalrealitylab/HSRD-100 HSR0161-Body-012, HSRD-100: 100 High-Quality 3D Human Scans Dataset, Digital Reality Lab, 2025",
+  "license": "CC BY 4.0"
+}

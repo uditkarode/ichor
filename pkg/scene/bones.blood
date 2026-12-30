@@ -30,11 +30,13 @@ pub struct Skeleton {
     pub joints: Vec<u32> = []
     /// How clips fit bones of other lengths than theirs, for figures that were made by `ichor add character`.
     pub fit: Option<Fit> = .None
+    /// What the figure of a person says about its body.
+    pub person: Option<Person> = .None
 }
 
 /// A clip has the places of its own bones. On these, the place of bone i becomes `place * size + shifts[i]`. `face` is how
-/// much farther than usual the bones of the face move, and `woman` whose clips fit.
-pub struct Fit { pub size: f32, pub shifts: Vec<math.Vec3>, pub face: f32 = 1.0, pub woman: bool = false }
+/// much farther than usual the bones of the face move.
+pub struct Fit { pub size: f32, pub shifts: Vec<math.Vec3>, pub face: f32 = 1.0 }
 
 /// How large someone is beside those whom the clips are made for.
 pub fn Skeleton.size(s: Skeleton) -> f32 { if s.fit is .Some(f) { f.size } else { 1.0 } }
@@ -42,7 +44,108 @@ pub fn Skeleton.size(s: Skeleton) -> f32 { if s.fit is .Some(f) { f.size } else 
 /// A mesh with a skeleton, to make figures from. `joints` and `weights` hold four bytes for each vertex.
 ///
 /// Parts of detail 0 are for a figure that is near, and those of higher numbers for one farther away.
-pub struct Rig { pub name: str, pub skeleton: Skeleton, pub parts: Vec<RigPart>, pub details: u32 = 1 }
+pub struct Rig { pub name: str, pub skeleton: Skeleton, pub parts: Vec<RigPart>, pub details: u32 = 1, pub solid: Option<RigSolid> = .None }
+/// The skin of a figure as one closed surface, for cloth to lie on. It is never drawn, and is the same at all levels of detail, so that cloth
+/// stays where it is when the figure is drawn with another one. `joints` and `weights` are as in a part.
+pub struct RigSolid { pub points: Vec<math.Vec3>, pub triangles: Vec<[u32; 3]>, pub joints: Vec<u32>, pub weights: Vec<u32> }
+
+/// Where its points are in the world, for bones as `Skeleton.matrices` writes them. `bend_solids` in shaders/passes/figures.h does the same.
+pub fn RigSolid.posed(r: RigSolid, bones: [u32], to_world: math.Transform) -> Vec<math.Vec3> {
+    let places: Vec<math.Transform> = Vec.with_capacity(bones.len() / BONE_WORDS)
+    for i in 0..bones.len() / BONE_WORDS { places.push(to_world.mul(bone_in(bones, i))) }
+    let out: Vec<math.Vec3> = Vec.with_capacity(r.points.len())
+    for i in 0..r.points.len() {
+        let (sum, much) = (math.Vec3.ZERO, 0.0f32)
+        for k in 0..4u32 {
+            let share = ((r.weights[i] >> (k * 8)) & 255).to_f32()
+            if share == 0.0 { continue }
+            sum = sum.add(places[((r.joints[i] >> (k * 8)) & 255).to_u64()].transform_point3(r.points[i]).scale(share))
+            much += share
+        }
+        out.push(sum.scale(1.0 / std.f32.max(much, 1.0)))
+    }
+    out
+}
+
+/// Puts points that lie close together close in the list, which makes the search for what touches cloth faster.
+pub fn RigSolid.arrange(mut r: RigSolid) {
+    if r.points.len() == 0 { return }
+    let (low, high) = (r.points[0], r.points[0])
+    for p in r.points {
+        low = low.min(p)
+        high = high.max(p)
+    }
+    let size = high.sub(low)
+    let cells = 1023.0 / std.f32.max(std.f32.max(size.x, size.y), std.f32.max(size.z, 1.0e-6))
+    // The bits of the three numbers take turns, which is Morton's order. The number of the point is behind them.
+    let order: Vec<u64> = []
+    for i in 0..r.points.len() {
+        let c = r.points[i].sub(low).scale(cells)
+        let bits = every_third_bit(c.x.to_u32()) | (every_third_bit(c.y.to_u32()) << 1) | (every_third_bit(c.z.to_u32()) << 2)
+        order.push((bits.to_u64() << 32) | i)
+    }
+    order.sort()
+    for o in mut order { o &= 0xffff_ffff }
+    let to: Vec<u32> = std.Vec.filled(order.len(), 0u32)
+    for n in 0..order.len() { to[order[n]] = n.to_u32() }
+    r.points = [r.points[o] for o in order]
+    r.joints = [r.joints[o] for o in order]
+    r.weights = [r.weights[o] for o in order]
+    for t in mut r.triangles { t = [to[t[0].to_u64()], to[t[1].to_u64()], to[t[2].to_u64()]] }
+    r.triangles.sort_by { a, b => std.num.min(a[0], std.num.min(a[1], a[2])).cmp(std.num.min(b[0], std.num.min(b[1], b[2]))) }
+}
+
+/// The lowest ten bits of a number with two empty ones after each.
+priv fn every_third_bit(x: u32) -> u32 {
+    let a = (x | (x << 16)) & 0x030000ff
+    a = (a | (a << 8)) & 0x0300f00f
+    a = (a | (a << 4)) & 0x030c30c3
+    (a | (a << 2)) & 0x09249249
+}
+
+test "a solid keeps its shape when its points are put in order" {
+    let r = RigSolid { points: [], triangles: [], joints: [], weights: [] }
+    // A tube whose rings are far apart in the list.
+    for ring in 0..40u32 { for k in 0..8u32 {
+        let y = ((ring * 17) % 40).to_f32() * 0.05
+        r.points.push(math.Vec3.new(std.f32.cos(k.to_f32() * 0.785398), y, std.f32.sin(k.to_f32() * 0.785398)))
+        r.joints.push(ring * 8 + k)
+        r.weights.push(255)
+    } }
+    for i in 0..318u32 { r.triangles.push([i, i + 1, i + 2]) }
+    let corner: fn(RigSolid, [u32; 3]) -> math.Vec3 = { r, t => r.points[t[0].to_u64()].add(r.points[t[1].to_u64()].scale(3.0)).add(r.points[t[2].to_u64()].scale(7.0)) }
+    let step: fn(RigSolid) -> f32 = { r => {
+        let sum: f32 = 0.0
+        for i in 1..r.points.len() { sum += r.points[i].distance(r.points[i - 1]) }
+        sum
+    } }
+    let before = math.Vec3.ZERO
+    for t in r.triangles { before = before.add(corner(r, t)) }
+    let far = step(r)
+    let points = r.points.clone()
+    r.arrange()
+    assert r.points.len() == 320 && r.triangles.len() == 318 && step(r) < far
+    for i in 0..320u64 { assert r.points[i] == points[r.joints[i].to_u64()] }
+    let after = math.Vec3.ZERO
+    for t in r.triangles { after = after.add(corner(r, t)) }
+    assert after.distance(before) < 0.01
+}
+
+/// Why cloth can't lie on it, or nothing when each edge is between two triangles that go around it in opposite ways.
+pub fn RigSolid.fault(r: RigSolid) -> Option<str> {
+    if r.triangles.len() == 0 { return .Some("it has no triangles") }
+    let edges: Set<u64> = Set.new()
+    for t in r.triangles {
+        for k in 0..3u64 {
+            if t[k].to_u64() >= r.points.len() { return .Some("a triangle has a corner that is not there") }
+            if !edges.insert((t[k].to_u64() << 32) | t[(k + 1) % 3].to_u64()) { return .Some("more than two triangles meet at an edge, or some are turned inside out") }
+        }
+    }
+    let open: u64 = 0
+    for t in r.triangles { for k in 0..3u64 { if !edges.contains((t[(k + 1) % 3].to_u64() << 32) | t[k].to_u64()) { open += 1 } } }
+    if open > 0 { .Some("it is not closed: $open edges have a triangle on one side only") } else { .None }
+}
+
 /// `crown` tells whether it is a part of the head, for a rig that `Scene.part_heads` split.
 pub struct RigPart { pub mesh: u32, pub detail: u32, pub joints: Vec<u32>, pub weights: Vec<u32>, pub crown: bool = false }
 
@@ -67,6 +170,8 @@ priv const LEAST_STIFF: u64 = 10000
     pub instances: u32
     /// Whether its head can be left out of the picture without the rest of it.
     pub parted: bool = false
+    /// Which of the solids that cloth lies on is its body, for someone who wears garments.
+    pub solid: Option<u32> = .None
 }
 
 pub struct Clip {
@@ -109,6 +214,26 @@ pub fn Clip.at(c: Clip, s: Skeleton, tracks: [u32], seconds: f32) -> Vec<Pose> {
     }
     if s.fit is .Some(f) { for i in 0..std.num.min(f.shifts.len(), out.len()) { if tracks[i] != NO_BONE { out[i].at = out[i].at.scale(f.size).add(f.shifts[i]) } } }
     out
+}
+
+/// The poses for which `matrices` wrote these bones. When there are fewer than the skeleton has, the ones after them are at rest.
+pub fn Skeleton.poses_of(s: Skeleton, bones: [u32]) -> Vec<Pose> {
+    let places: Vec<math.Transform> = [bone_in(bones, i).mul(s.inverse_bind[i].inverse()) for i in 0..bones.len() / BONE_WORDS]
+    let out: Vec<Pose> = Vec.with_capacity(s.rest.len())
+    for i in 0..places.len() {
+        let own = if s.parents[i] == NO_BONE { places[i] } else { places[s.parents[i].to_u64()].inverse().mul(places[i]) }
+        let scale = math.Vec3.new(own.x_axis.length(), own.y_axis.length(), own.z_axis.length())
+        out.push(Pose { at: own.translation, turn: turn_to(own.x_axis.scale(1.0 / scale.x), own.y_axis.scale(1.0 / scale.y), own.z_axis.scale(1.0 / scale.z)), scale })
+    }
+    for p in s.rest[places.len()..] { out.push(p) }
+    out
+}
+
+/// One of the bones that `Skeleton.matrices` wrote.
+pub fn bone_in(bones: [u32], i: u64) -> math.Transform {
+    let v: fn([u32], u64) -> math.Vec3 = { words, at => math.Vec3.new(f32.from_bits(words[at]), f32.from_bits(words[at + 1]), f32.from_bits(words[at + 2])) }
+    let at = i * BONE_WORDS
+    math.Transform.from_cols(v(bones, at), v(bones, at + 3), v(bones, at + 6), v(bones, at + 9))
 }
 
 /// Fades from one pose to another.
@@ -177,8 +302,8 @@ pub fn Scene.add_figure(mut s: Scene, rig: u32, name: str, dye: Option<Dye>) -> 
             }
         }
         let material = from_.material
-        let hair = s.materials[material.to_u64()].strand_texture != NO_TEXTURE || s.materials[material.to_u64()].flags & MATERIAL_STRANDS != 0
-        if dye is .Some(d) && (hair || s.materials[material.to_u64()].flags & MATERIAL_PERSON != 0) {
+        let hair = s.materials[material.to_u64()].head || s.materials[material.to_u64()].flags & MATERIAL_HAIR != 0
+        if dye is .Some(d) && (hair || s.materials[material.to_u64()].flags & (MATERIAL_PERSON | MATERIAL_WORN) != 0) {
             if dyed.lookup(material) is .None {
                 let own = s.materials[material.to_u64()]
                 own.dye = if hair { Dye { color: d.hair } } else { d }

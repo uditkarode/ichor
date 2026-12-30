@@ -29,7 +29,7 @@ export default character({
       self.has_you = true
       self.lookAt(by)
       // In a doorway there is no place to put the player, and then they keep looking where they did.
-      try { by.put({ at: by.at, facing: by.heading + by.bearing(self) }) } catch {}
+      try { by.put({ at: by.at, facing: by.heading + by.bearing(self) }, { moves: true }) } catch {}
       self.sound("shout")
       self.after(1.1, "catch")
     },

@@ -154,7 +154,6 @@ priv fn Foot.keep(mut f: Foot, mut t: ichor.scene.Tape) {
     f.slope.keep(mut t)
     t.flag(mut f.up)
     t.flag(mut f.landed)
-    t.vector(mut f.was)
 }
 
 priv fn Gaze.keep(mut g: Gaze, mut t: ichor.scene.Tape) {
@@ -203,8 +202,11 @@ pub fn Actor.keep(mut a: Actor, mut t: ichor.scene.Tape, c: Cast) {
     let sits = a.seat is .Some(_)
     t.flag(mut sits)
     if !sits { a.seat = .None }
-    t.choice(mut a.clip, c.moves.len())
-    t.choice(mut a.walk, c.moves.len())
+    // Animals have their clips for themselves, and their numbers are part of `wild`.
+    if c.kinds[a.kind].creature is .None {
+        t.choice(mut a.clip, c.moves.len())
+        t.choice(mut a.walk, c.moves.len())
+    }
     t.real(mut a.time)
     t.real(mut a.pace_of_clip)
     t.vector(mut a.eyes)
@@ -237,6 +239,7 @@ pub fn Actor.keep(mut a: Actor, mut t: ichor.scene.Tape, c: Cast) {
     a.bend_in.keep(mut t)
     t.reals(mut a.raised)
     t.flag(mut a.fresh)
+    t.flag(mut a.had_seat)
     t.vector(mut a.was_at)
     t.real(mut a.base)
     a.drop.keep(mut t)

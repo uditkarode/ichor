@@ -8,6 +8,9 @@ priv const NEAR_CURVE: f32 = 0.002
 @derive(Copy) priv struct Stroke { a: math.Vec2, b: math.Vec2 }
 @derive(Copy) priv struct Knot { p: math.Vec2, on: bool }
 
+/// From this number of contours on, which is below zero for the font, a glyph consists of others.
+priv const PUT_TOGETHER: u64 = 32768
+
 struct Letters { bytes: Vec<u8>, characters: u64, places: u64, outlines: u64, widths: u64, wide_ones: u64, long: bool, em: f32 }
 
 priv fn short(b: [u8], at: u64) -> u64 { std.bytes.load_u16_be(b, at).to_u64() }
@@ -16,23 +19,26 @@ fn Letters.read(path: str) -> Letters needs { std.sys.Fs } fails { std.sys.IoErr
     let bytes = std.sys.Fs.read(path)?
     if bytes.len() < 12 || std.bytes.load_u32_be(bytes, 0) != 0x0001_0000 { fail BadFile { path: path.clone(), why: "it is no TrueType font" } }
     let at: Vec<u64> = []
-    for name in ["cmap", "loca", "glyf", "hmtx", "hhea", "head"] {
+    for name in ["cmap", "loca", "glyf", "hmtx", "hhea", "head", "maxp"] {
         for i in 0..short(bytes, 4) {
             let entry = 12 + i * 16
             if bytes[entry..entry + 4] == std.bytes.of_str(name).view_of() { at.push(std.bytes.load_u32_be(bytes, entry + 8).to_u64()) }
         }
     }
-    if at.len() != 6 { fail BadFile { path: path.clone(), why: "a table is missing in it" } }
+    if at.len() != 7 { fail BadFile { path: path.clone(), why: "a table is missing in it" } }
     let characters: u64 = 0
     for i in 0..short(bytes, at[0] + 2) {
         let t = at[0] + std.bytes.load_u32_be(bytes, at[0] + 8 + i * 8).to_u64()
         if short(bytes, t) == 4 { characters = t }
     }
     if characters == 0 { fail BadFile { path: path.clone(), why: "it has no table of characters in format 4" } }
-    Letters {
+    let glyphs = short(bytes, at[6] + 4)
+    let l = Letters {
         characters, places: at[1], outlines: at[2], widths: at[3], wide_ones: short(bytes, at[4] + 34), long: short(bytes, at[5] + 50) == 1
         em: short(bytes, at[5] + 18).to_f32(), bytes: move bytes
     }
+    for i in 0..glyphs { if l.place(i + 1) > l.place(i) && short(l.bytes, l.place(i)) >= PUT_TOGETHER { fail BadFile { path: path.clone(), why: "its glyph $i is put together from others, which would stay empty. tools/fonts.py makes a font without such glyphs" } } }
+    l
 }
 
 /// The number of the shape of a character. 0 is a box.
@@ -58,14 +64,13 @@ priv fn Letters.width(l: Letters, shape: u64) -> f32 { short(l.bytes, l.widths +
 
 priv fn Letters.place(l: Letters, shape: u64) -> u64 { l.outlines + if l.long { std.bytes.load_u32_be(l.bytes, l.places + shape * 4).to_u64() } else { short(l.bytes, l.places + shape * 2) * 2 } }
 
-/// Adds the outline of a letter whose size is 1, with y up from the line that it stands on. Letters that are put together from
-/// others stay empty.
+/// Adds the outline of a letter whose size is 1, with y up from the line that it stands on.
 priv fn Letters.trace(l: Letters, shape: u64, shift: f32, mut out: Vec<Stroke>) {
     let b = l.bytes.view_of()
     let at = l.place(shape)
     if l.place(shape + 1) <= at { return }
     let contours = short(b, at)
-    if contours == 0 || contours >= 32768 { return }
+    if contours == 0 { return }
     at += 10
     let ends: Vec<u64> = [short(b, at + i * 2) for i in 0..contours]
     let count = ends[contours - 1] + 1

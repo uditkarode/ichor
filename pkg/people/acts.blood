@@ -40,7 +40,8 @@ priv const GOES: f32 = 0.35
 priv const CHANGES: f32 = 0.3
 /// Seconds that a hand stays where it got to.
 priv const STAYS: f32 = 0.12
-/// Between these heights above the ground, in meters, someone who reaches for something bends their knees more and more.
+/// Between these heights above the ground, in meters, someone whose shoulders are as high as `TALL` and who reaches for something bends their knees
+/// more and more.
 priv const KNEES_FROM: f32 = 0.72
 priv const KNEES_TO: f32 = 0.15
 /// The farthest that a trunk leans for something, in radians, that for something as high as the shoulders, and how fast it follows.
@@ -52,7 +53,7 @@ priv const KNUCKLES: f32 = 0.11
 priv const FIRST_KNOCK: f32 = 0.87
 
 /// The clip of something that is done as the library has it.
-priv fn Deed.clip(d: Deed) -> str {
+fn Deed.clip(d: Deed) -> str {
     match d { .Reach | .Take | .Put | .Give | .Throw | .Point | .HandsUp | .Startle | .Nod | .ShakeHead | .Play => "", _ => "act_${name_of(d)}" }
 }
 priv fn name_of(d: Deed) -> str {
@@ -149,7 +150,9 @@ fn Actor.overlay(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, going:
     a.carriage.arms = a.carriage.much
     if act is .Some(x) { if x.deed == .Play {
         let (t, much) = x.of_clip(c.moves[x.clip].clip)
-        lay_over(k, mut poses, c.pose(a.kind, x.clip, t), much, if x.loose { much } else if seated { 0.0 } else { much * (1.0 - going) })
+        let below = if x.loose { much } else if seated { 0.0 } else { much * (1.0 - going) }
+        lay_over(k, mut poses, c.pose(a.kind, x.clip, t), much, below)
+        if below > 0.5 { a.legs = Legs { clip: x.clip, at: t } }
         a.carriage.arms = std.f32.max(a.carriage.arms, much)
         if x.loose { a.carriage.loose = std.f32.max(a.carriage.loose, much) }
     } }
@@ -169,6 +172,7 @@ fn Actor.overlay(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, going:
             }
             let below = if x.deed.is_seat() { 1.0 } else if seated { 0.0 } else { much * (1.0 - going) }
             for i in 0..poses.len() { poses[i] = poses[i].mix(over[i], if k.body.upper[i] { much } else { below }) }
+            if below > 0.5 { a.legs = Legs { clip, at: t } }
             if x.deed == .Knock && a.goal(x) is .Some(door) {
                 let f = frames(k.skeleton, c.pose(a.kind, clip, FIRST_KNOCK * rate))
                 let hand = k.body.arms[1][2]
@@ -177,11 +181,12 @@ fn Actor.overlay(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, going:
         } }
     }
     // The camera in someone's eyes stays where it is while they reach for something.
-    let deep = if act is .Some(x) { if a.now.view is .None { a.depth(x) } else { 0.0 } } else { 0.0 }
+    let deep = if act is .Some(x) { if a.now.view is .None { a.depth(k, x) } else { 0.0 } } else { 0.0 }
     a.deep += std.f32.clamp(deep - a.deep, -1.9 * dt, 1.9 * dt)
     if a.deep > 0.001 && !seated { if c.find(a.kind, "act_crouch") is .Some(clip) {
-        let low = c.pose(a.kind, clip, a.deep * c.moves[clip].clip.seconds * 0.9999)
-        ichor.scene.mix_poses(mut poses, low, soft(a.deep / 0.2) * (1.0 - going))
+        let (t, much) = (a.deep * c.moves[clip].clip.seconds * 0.9999, soft(a.deep / 0.2) * (1.0 - going))
+        ichor.scene.mix_poses(mut poses, c.pose(a.kind, clip, t), much)
+        if much > 0.5 { a.legs = Legs { clip, at: t } }
     } }
     if a.left_since < CHANGES * 2.0 {
         let left = 1.0 - soft(a.left_since / (if seated { CHANGES * 2.0 } else { CHANGES }))
@@ -201,10 +206,11 @@ fn Actor.carry_over(mut a: Actor, root: u64) {
 }
 
 /// How far someone goes down on their knees for what they do, from 0 to 1.
-priv fn Actor.depth(a: Actor, x: Act) -> f32 {
+priv fn Actor.depth(a: Actor, k: Kind, x: Act) -> f32 {
     if !x.deed.is_reach() { return 0.0 }
     let .Some(to) = a.goal(x) else { return 0.0 }
-    let low = std.f32.clamp((KNEES_FROM - to.y) / (KNEES_FROM - KNEES_TO), 0.0, 1.0)
+    let size = k.still.at[k.body.arms[1][0]].y / TALL
+    let low = std.f32.clamp((KNEES_FROM - to.y / size) / (KNEES_FROM - KNEES_TO), 0.0, 1.0)
     // The knees begin first and are the last to be straight.
     low * (if x.since < x.touch { soft(x.since / (x.touch * 0.92)) } else { 1.0 - soft((x.since - x.touch - STAYS * 0.5) / std.f32.max(x.seconds - x.touch - STAYS * 0.5, 0.1)) })
 }

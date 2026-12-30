@@ -1,0 +1,157 @@
+/// How far places are from the skin of a body, on a grid, so that cloth finds its way out of it at once.
+namespace ichor.clothes
+
+pub struct Field {
+    low: math.Vec3
+    count: [u64; 3]
+    /// Meters from the skin at each corner of the grid, below zero inside and never more than `REACH`.
+    far: Vec<f32>
+}
+
+/// Meters between the corners of the grid.
+priv const CELL: f32 = 0.008
+/// Distances are known this near to the skin, in meters.
+const REACH: f32 = 0.024
+
+/// The shares of the corners of a triangle that make its point nearest to `p`.
+priv fn nearest_in(a: math.Vec3, b: math.Vec3, c: math.Vec3, p: math.Vec3) -> math.Vec3 {
+    let (ab, ac, ap) = (b.sub(a), c.sub(a), p.sub(a))
+    let (d1, d2) = (ab.dot(ap), ac.dot(ap))
+    if d1 <= 0.0 && d2 <= 0.0 { return math.Vec3.X }
+    let bp = p.sub(b)
+    let (d3, d4) = (ab.dot(bp), ac.dot(bp))
+    if d3 >= 0.0 && d4 <= d3 { return math.Vec3.Y }
+    let vc = d1 * d4 - d3 * d2
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 { let t = d1 / (d1 - d3); return math.Vec3.new(1.0 - t, t, 0.0) }
+    let cp = p.sub(c)
+    let (d5, d6) = (ab.dot(cp), ac.dot(cp))
+    if d6 >= 0.0 && d5 <= d6 { return math.Vec3.Z }
+    let vb = d5 * d2 - d1 * d6
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 { let t = d2 / (d2 - d6); return math.Vec3.new(1.0 - t, 0.0, t) }
+    let va = d3 * d6 - d5 * d4
+    if va <= 0.0 && d4 - d3 >= 0.0 && d5 - d6 >= 0.0 { let t = (d4 - d3) / ((d4 - d3) + (d5 - d6)); return math.Vec3.new(0.0, 1.0 - t, t) }
+    let all = va + vb + vc
+    math.Vec3.new(va / all, vb / all, vc / all)
+}
+
+priv fn mixed(a: math.Vec3, b: math.Vec3, c: math.Vec3, by: math.Vec3) -> math.Vec3 { a.scale(by.x).add(b.scale(by.y)).add(c.scale(by.z)) }
+
+/// The corners of the grid from the first to the last that may be nearer than `REACH` to something between two places, along one way of it.
+priv fn reached(least: f32, most: f32, count: u64) -> std.Range { std.f32.max(std.f32.ceil((least - REACH) / CELL), 0.0).to_u64()..std.num.min(std.f32.max((most + REACH) / CELL + 1.0, 0.0).to_u64(), count) }
+
+pub fn Field.of(points: [math.Vec3], triangles: [[u32; 3]]) -> Field {
+    let (low, high) = (points[0], points[0])
+    for p in points { low = low.min(p); high = high.max(p) }
+    low = low.sub(math.Vec3.splat(REACH + CELL))
+    let size = high.add(math.Vec3.splat(REACH + CELL)).sub(low)
+    let count: [u64; 3] = [(size.x / CELL).to_u64() + 2, (size.y / CELL).to_u64() + 2, (size.z / CELL).to_u64() + 2]
+    let f = Field { low, count, far: std.Vec.filled(count[0] * count[1] * count[2], REACH) }
+    // Where lines straight up through the grid go through the skin: on every second stretch they are inside.
+    let through: Vec<Vec<f32>> = [[] for _ in 0..count[0] * count[2]]
+    // On which side of the way from one point to another a line is, the same for both triangles that have that side.
+    let beside: fn([math.Vec3], u32, u32, f32, f32) -> bool = { points, i, k, x, z =>
+        let (p, q) = (points[std.num.min(i, k).to_u64()], points[std.num.max(i, k).to_u64()])
+        ((q.x - p.x) * (z - p.z) - (q.z - p.z) * (x - p.x) > 0.0) != (i > k)
+    }
+    for t in triangles {
+        let (a, b, c) = (points[t[0].to_u64()].sub(low), points[t[1].to_u64()].sub(low), points[t[2].to_u64()].sub(low))
+        let (least, most) = (a.min(b).min(c), a.max(b).max(c))
+        for z in reached(least.z, most.z, count[2]) { for y in reached(least.y, most.y, count[1]) { for x in reached(least.x, most.x, count[0]) {
+            let p = math.Vec3.new(x.to_f32() * CELL, y.to_f32() * CELL, z.to_f32() * CELL)
+            let d = p.distance(mixed(a, b, c, nearest_in(a, b, c, p)))
+            let i = f.at(x, y, z)
+            if d < f.far[i] { f.far[i] = d }
+        } } }
+        let area = (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)
+        if area == 0.0 { continue }
+        let on: fn(f32, f32, u64) -> std.Range = { least, most, count => std.f32.max(std.f32.floor(least / CELL), 0.0).to_u64()..std.num.min((most / CELL).to_u64() + 2, count) }
+        for z in on(least.z, most.z, count[2]) { for x in on(least.x, most.x, count[0]) {
+            let (px, pz) = (x.to_f32() * CELL, z.to_f32() * CELL)
+            let first = beside(points, t[0], t[1], px + low.x, pz + low.z)
+            if beside(points, t[1], t[2], px + low.x, pz + low.z) != first || beside(points, t[2], t[0], px + low.x, pz + low.z) != first { continue }
+            let u = ((px - a.x) * (c.z - a.z) - (pz - a.z) * (c.x - a.x)) / area
+            let v = ((b.x - a.x) * (pz - a.z) - (b.z - a.z) * (px - a.x)) / area
+            through[z * count[0] + x].push(a.y + (b.y - a.y) * u + (c.y - a.y) * v)
+        } }
+    }
+    for z in 0..count[2] { for x in 0..count[0] {
+        let line = through[z * count[0] + x].clone()
+        if line.len() == 0 { continue }
+        line.sort_by { a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }
+        let k: u64 = 0
+        for y in 0..count[1] {
+            while k < line.len() && line[k] < y.to_f32() * CELL { k += 1 }
+            if k % 2 == 1 { let i = f.at(x, y, z); f.far[i] = -f.far[i] }
+        }
+    } }
+    f
+}
+
+priv fn Field.at(f: Field, x: u64, y: u64, z: u64) -> u64 { (z * f.count[1] + y) * f.count[0] + x }
+
+/// Makes a garment that is worn already part of the body, so that the next one stays outside of it.
+fn Field.wear(mut f: Field, sheet: ichor.cloth.Sheet) {
+    let normals: Vec<math.Vec3> = std.Vec.filled(sheet.points.len(), math.Vec3.ZERO)
+    let sides: Map<u64, u32> = Map.new()
+    let key: fn([u32; 3], u64) -> u64 = { t, k => let (a, b) = (t[k], t[(k + 1) % 3]); pair_key(std.num.min(a, b), std.num.max(a, b)) }
+    for t in sheet.triangles {
+        let (a, b, c) = (sheet.points[t.points[0].to_u64()], sheet.points[t.points[1].to_u64()], sheet.points[t.points[2].to_u64()])
+        let n = b.sub(a).cross(c.sub(a))
+        for p in t.points { normals[p.to_u64()] = normals[p.to_u64()].add(n) }
+        for k in 0..3u64 { sides.insert(key(t.points, k), (sides.lookup(key(t.points, k)) ?? 0) + 1) }
+    }
+    for i in 0..normals.len() { normals[i] = normals[i].normalize_or_zero() }
+    let near: Vec<f32> = std.Vec.filled(f.far.len(), REACH)
+    for t in sheet.triangles {
+        let (ia, ib, ic) = (t.points[0].to_u64(), t.points[1].to_u64(), t.points[2].to_u64())
+        let (a, b, c) = (sheet.points[ia].sub(f.low), sheet.points[ib].sub(f.low), sheet.points[ic].sub(f.low))
+        let (least, most) = (a.min(b).min(c), a.max(b).max(c))
+        let ends = [(sides.lookup(key(t.points, k)) ?? 0) == 1 for k in 0..3u64]
+        for z in reached(least.z, most.z, f.count[2]) { for y in reached(least.y, most.y, f.count[1]) { for x in reached(least.x, most.x, f.count[0]) {
+            let p = math.Vec3.new(x.to_f32() * CELL, y.to_f32() * CELL, z.to_f32() * CELL)
+            let by = nearest_in(a, b, c, p)
+            let way = p.sub(mixed(a, b, c, by))
+            let (d, i) = (way.length(), f.at(x, y, z))
+            if d >= near[i].abs() { continue }
+            // Beyond a hem there is no inside.
+            let beyond = (ends[0] && by.z == 0.0) || (ends[1] && by.x == 0.0) || (ends[2] && by.y == 0.0)
+            near[i] = if beyond || way.dot(mixed(normals[ia], normals[ib], normals[ic], by)) >= 0.0 { d } else { -d }
+        } } }
+    }
+    for i in 0..near.len() { f.far[i] = std.f32.min(f.far[i], near[i]) }
+}
+
+/// How far a place is from the skin, and the way out.
+pub fn Field.look(f: Field, p: math.Vec3) -> (f32, math.Vec3) {
+    let q = p.sub(f.low).scale(1.0 / CELL)
+    if q.x < 0.0 || q.y < 0.0 || q.z < 0.0 || q.x >= (f.count[0] - 1).to_f32() || q.y >= (f.count[1] - 1).to_f32() || q.z >= (f.count[2] - 1).to_f32() { return (REACH, math.Vec3.ZERO) }
+    let (x, y, z) = (q.x.to_u64(), q.y.to_u64(), q.z.to_u64())
+    let (u, v, w) = (q.x - x.to_f32(), q.y - y.to_f32(), q.z - z.to_f32())
+    let i = f.at(x, y, z)
+    let (up, on) = (f.count[0], f.count[0] * f.count[1])
+    let (a, b, c, d) = (f.far[i], f.far[i + 1], f.far[i + up], f.far[i + up + 1])
+    let (e, g, h, k) = (f.far[i + on], f.far[i + on + 1], f.far[i + on + up], f.far[i + on + up + 1])
+    let (ab, cd, eg, hk) = (a + (b - a) * u, c + (d - c) * u, e + (g - e) * u, h + (k - h) * u)
+    let (low, high) = (ab + (cd - ab) * v, eg + (hk - eg) * v)
+    let dx = ((b - a) * (1.0 - v) + (d - c) * v) * (1.0 - w) + ((g - e) * (1.0 - v) + (k - h) * v) * w
+    let dy = (cd - ab) * (1.0 - w) + (hk - eg) * w
+    (low + (high - low) * w, math.Vec3.new(dx, dy, high - low).normalize_or_zero())
+}
+
+test "a field tells how far places are from a skin" {
+    // A ball out of rings, 20 cm wide.
+    let (points, triangles): (Vec<math.Vec3>, Vec<[u32; 3]>) = ([math.Vec3.new(0.0, -0.1, 0.0)], [])
+    for i in 1..20u32 { for k in 0..40u32 { let (a, b) = (i.to_f32() / 20.0 * std.f32.PI, k.to_f32() / 20.0 * std.f32.PI); points.push(math.Vec3.new(std.f32.sin(a) * std.f32.cos(b), -std.f32.cos(a), std.f32.sin(a) * std.f32.sin(b)).scale(0.1)) } }
+    points.push(math.Vec3.new(0.0, 0.1, 0.0))
+    let at: fn(u32, u32) -> u32 = { i, k => if i == 0 { 0 } else if i == 20 { 761 } else { 1 + (i - 1) * 40 + k % 40 } }
+    for i in 0..20u32 { for k in 0..40u32 { for t in [[at(i, k), at(i + 1, k), at(i + 1, k + 1)], [at(i, k), at(i + 1, k + 1), at(i, k + 1)]] { if t[0] != t[1] && t[1] != t[2] && t[2] != t[0] { triangles.push(t) } } } }
+    let f = Field.of(points, triangles)
+    for i in 0..60 {
+        let way = math.Vec3.new(std.f32.sin(i.to_f32() * 1.7), std.f32.cos(i.to_f32() * 2.3), std.f32.sin(i.to_f32() * 0.9 + 1.0)).normalize_or_zero()
+        for d in [-0.015f32, -0.004, 0.003, 0.018] {
+            let (far, out) = f.look(way.scale(0.1 + d))
+            if (far - d).abs() > 0.002 || out.dot(way) < 0.97 { std.test.fail_msg("$d is $far, out ${out.dot(way)}") }
+        }
+    }
+    assert f.look(math.Vec3.ZERO).0 < -0.02 && f.look(math.Vec3.new(0.0, 0.5, 0.0)).0 > 0.02
+}

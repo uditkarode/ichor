@@ -1,0 +1,33 @@
+{
+  "person": "woman",
+  "bones": {
+    "hips": {"at": [-0.0267, 0.8012, -0.0462], "up": [0.048, 0.9986, 0.0228], "front": [0.0342, 0.0211, -0.9992]},
+    "spine": {"at": [-0.0215, 0.9097, -0.0438], "up": [0.048, 0.9986, 0.0228], "front": [0.0237, 0.0216, -0.9995]},
+    "chest": {"at": [-0.0148, 1.0482, -0.0406], "up": [0.048, 0.9986, 0.0228], "front": [0.0131, 0.0222, -0.9997]},
+    "upperChest": {"at": [-0.0082, 1.1867, -0.0375], "up": [0.048, 0.9986, 0.0228], "front": [0.0041, 0.0226, -0.9997]},
+    "neck": {"at": [-0.0005, 1.3444, -0.0457], "up": [0.0415, 0.9991, 0.0057], "front": [-0.0157, 0.0063, -0.9999]},
+    "head": {"at": [0.0037, 1.4105, -0.0268], "up": [0.033, 0.9993, -0.015], "front": [-0.0398, -0.0137, -0.9991]},
+    "leftUpperArm": {"at": [-0.1861, 1.2941, -0.0358]},
+    "leftLowerArm": {"at": [-0.254, 1.0446, -0.0654]},
+    "leftHand": {"at": [-0.2601, 0.7955, -0.1603], "fingers": [0.1013, -0.9621, -0.2532], "palm": [0.3549, -0.2028, 0.9126]},
+    "leftUpperLeg": {"at": [-0.1261, 0.8038, -0.0496]},
+    "leftLowerLeg": {"at": [-0.1837, 0.4462, -0.1246]},
+    "leftFoot": {"at": [-0.1783, 0.0943, -0.0438], "sole": [0.001, -0.0923, 0.0007]},
+    "leftToes": {"at": [-0.2664, 0.026, -0.1902]},
+    "rightUpperArm": {"at": [0.179, 1.2728, -0.0348]},
+    "rightLowerArm": {"at": [0.2273, 1.0079, -0.0686]},
+    "rightHand": {"at": [0.2116, 0.7837, -0.1561], "fingers": [-0.0808, -0.9393, -0.3333], "palm": [-0.4029, -0.2751, 0.8729]},
+    "rightUpperLeg": {"at": [0.0727, 0.7985, -0.0429]},
+    "rightLowerLeg": {"at": [0.0585, 0.4531, -0.0101]},
+    "rightFoot": {"at": [0.0308, 0.0961, -0.0131], "sole": [-0.004, -0.0997, -0.0042]},
+    "rightToes": {"at": [0.0173, 0.0319, -0.1693]},
+    "leftEye": {"at": [-0.0263, 1.532, -0.1006]},
+    "rightEye": {"at": [0.0372, 1.5324, -0.1023]}
+  },
+  "materials": {"scan": {"layer": "body", "labels": "HSR0027-Body-004.png", "bones": "HSR0027-Body-004_bones.png"}},
+  "figures": {
+    "Female_Scan_walks_scarf": {"about": "woman, pink wool cap and scarf, dark gray quilted jacket, white gloves, jeans, gray boots"}
+  },
+  "source": "https://huggingface.co/datasets/digitalrealitylab/HSRD-100 HSR0027-Body-004, HSRD-100: 100 High-Quality 3D Human Scans Dataset, Digital Reality Lab, 2025",
+  "license": "CC BY 4.0"
+}

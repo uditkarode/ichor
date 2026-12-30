@@ -1,0 +1,95 @@
+/// How outfits lie on bodies. It takes seconds to work one out, so other processes of the engine do that while the game goes on. What they find is kept in a
+/// folder, and each outfit is worked out once for a body.
+namespace ichor
+
+/// An outfit for the figure in a file, as one process tells it to another. `keep` is the folder for how it lies.
+@derive(std.Json) struct Dressing { figure: str, clothes: Vec<Hung>, keep: str = "" }
+/// A garment of an outfit: its file, and whether its lower edge is in what is worn on the hips.
+@derive(std.Json) struct Hung { file: str, tucked: bool }
+
+/// The folder in that of a game where the outfits lie that were worked out for it.
+const DRAPES: str = "out/drapes"
+/// Nanoseconds after which nobody waits for an answer any more, since the process must have broken down. An outfit takes about 3 s for each garment.
+priv const LONGEST_DRAPE: u64 = 120_000_000_000
+
+/// What a figure has that garments are put on.
+struct Dummy { file: str, skeleton: ichor.scene.Skeleton, solid: ichor.scene.RigSolid }
+
+priv fn dummy_in(path: str) -> Dummy needs { std.sys.Fs } fails { Refused, ichor.scene.BadFile, std.sys.IoError } {
+    let s = ichor.scene.Scene.new()
+    s.add_gltf(path)?
+    let .Some(solid) = s.rigs[0].solid.clone() else { fail Refused { why: "the figure in $path has no solid for cloth to lie on", example: "ichor help clothes" } }
+    Dummy { file: path.clone(), skeleton: s.rigs[0].skeleton.clone(), solid }
+}
+
+/// Where the reason stands why an outfit can't be put on.
+priv fn why_file(path: str) -> str { "$path.txt" }
+
+/// Works out how an outfit lies, which `ichor drape` does for the process that a game runs in, and keeps it. A reason why that can't be is kept in its place.
+fn drape_as_told(text: str) needs { std.sys.Fs } fails { Refused, ichor.scene.BadFile, std.sys.IoError } {
+    let told = try { std.json.decode<Dressing>(text)? } catch { std.json.Bad { .. } => { fail Refused { why: "an outfit is not in the form that this engine gives it" } } }
+    let body = dummy_in(told.figure)?
+    let outfit = [(ichor.clothes.load_garment(c.file)?, c.tucked) for c in told.clothes]
+    try { ichor.clothes.drape(body.skeleton, body.solid, outfit)?.keep(told.keep, body.skeleton, body.solid)? } catch {
+        ichor.clothes.Fault { at, why, .. } => {
+            std.sys.Fs.make_dir_all(told.keep)?
+            std.sys.Fs.write_atomic(why_file(std.path.join(told.keep, ichor.clothes.kept_name(body.skeleton, body.solid, outfit))), std.bytes.of_str("$at: $why"))?
+        }
+        _ => ?
+    }
+}
+
+/// An outfit that was asked for and isn't there yet. `path` is the file that it will be in, and `since` when a process began with it, or 0 before that.
+priv struct Awaited { path: str, told: Dressing, since: u64 = 0 }
+
+/// Knows how outfits lie, or has it worked out. `others` are folders with outfits that came with a packed game.
+struct Drapes { keep: str, others: Vec<str> = [], priv awaited: Vec<Awaited> = [] }
+
+/// The answer to how an outfit lies.
+enum Draped { Known { lies: ichor.clothes.Lies }, Later, Never { why: str } }
+
+/// How the clothes of `told` lie on a body. `name` is that of `ichor.clothes.kept_name` for them. When that is not known yet, `Drapes.work` has it worked out.
+fn Drapes.ask(mut d: Drapes, name: str, told: Dressing) -> Draped needs { std.sys.Fs } fails { std.sys.IoError } {
+    for folder in d.others { if ichor.clothes.lies_in(std.path.join(folder, name))? is .Some(lies) { return .Known { lies } } }
+    let path = std.path.join(d.keep, name)
+    let at = d.awaited.find_index(|a| a.path == path)
+    if ichor.clothes.lies_in(path)? is .Some(lies) {
+        d.awaited.retain({ a => a.path != path })
+        return .Known { lies }
+    }
+    let .Some(i) = at else {
+        // One that is left from before was about files that can be other ones now.
+        if std.sys.Fs.exists(why_file(path))? { std.sys.Fs.remove(why_file(path))? }
+        d.awaited.push(Awaited { path, told: Dressing { figure: told.figure.clone(), clothes: [Hung { file: c.file.clone(), tucked: c.tucked } for c in told.clothes], keep: d.keep.clone() } })
+        return .Later
+    }
+    let why = (try std.sys.Fs.read_text(why_file(path))).ok()
+    if why is .None && (d.awaited[i].since == 0 || std.perf.now_ns() - d.awaited[i].since < LONGEST_DRAPE) { return .Later }
+    d.awaited.retain({ a => a.path != path })
+    .Never { why: why ?? "the process that works out how clothes lie did not come to its end" }
+}
+
+/// Forgets outfits that nobody waits for any more, unless a process is at work on them.
+fn Drapes.only(mut d: Drapes, names: [str]) {
+    let paths = [std.path.join(d.keep, n) for n in names]
+    d.awaited.retain({ a => a.since > 0 || paths.contains(a.path) })
+}
+
+/// Lets processes begin with what was asked for, `most` at the same time. `program` is the engine itself. They go on by themselves and write their answers
+/// whole, so nobody has to wait for them.
+fn Drapes.work(mut d: Drapes, program: str, most: u64) needs { std.sys.Process } fails { std.sys.IoError } {
+    let busy: u64 = 0
+    for a in d.awaited { if a.since > 0 { busy += 1 } }
+    for a in mut d.awaited {
+        if a.since > 0 || busy >= most { continue }
+        let c = std.sys.command(program)
+        c.args = ["drape", std.json.encode(a.told)]
+        let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: false, detached: true })?
+        match child.detach() {
+            .Ok(_) => {}
+            .Err(e) => { let std.sys.IoDetachError { child, .. } = move e; child.abort() }
+        }
+        a.since = std.perf.now_ns()
+        busy += 1
+    }
+}

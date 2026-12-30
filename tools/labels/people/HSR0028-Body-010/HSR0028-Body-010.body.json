@@ -1,0 +1,33 @@
+{
+  "person": "woman",
+  "bones": {
+    "hips": {"at": [-0.0001, 0.8317, -0.0313], "up": [-0.0509, 0.9982, 0.0308], "front": [0.1393, 0.0377, -0.9895]},
+    "spine": {"at": [-0.0053, 0.9336, -0.0282], "up": [-0.0509, 0.9982, 0.0308], "front": [0.1487, 0.0381, -0.9881]},
+    "chest": {"at": [-0.0119, 1.0636, -0.0241], "up": [-0.0509, 0.9982, 0.0308], "front": [0.1581, 0.0385, -0.9867]},
+    "upperChest": {"at": [-0.0185, 1.1935, -0.0201], "up": [-0.0509, 0.9982, 0.0308], "front": [0.1661, 0.0389, -0.9853]},
+    "neck": {"at": [-0.0242, 1.3418, -0.0265], "up": [0.0431, 0.9903, -0.1319], "front": [0.2331, -0.1384, -0.9626]},
+    "head": {"at": [-0.0141, 1.4063, -0.0117], "up": [0.17, 0.9338, -0.3148], "front": [0.289, -0.3527, -0.89]},
+    "leftUpperArm": {"at": [-0.1802, 1.2837, -0.0438]},
+    "leftLowerArm": {"at": [-0.2422, 1.056, -0.0531]},
+    "leftHand": {"at": [-0.1664, 0.9311, -0.1663], "fingers": [0.4101, -0.6758, -0.6125], "palm": [0.6852, -0.215, 0.696]},
+    "leftUpperLeg": {"at": [-0.0834, 0.8297, -0.0431]},
+    "leftLowerLeg": {"at": [-0.0618, 0.4643, -0.0085]},
+    "leftFoot": {"at": [-0.0324, 0.1249, 0.014], "sole": [-0.0001, -0.1295, -0.0045]},
+    "leftToes": {"at": [-0.0154, 0.0339, -0.1327]},
+    "rightUpperArm": {"at": [0.1338, 1.2851, 0.0092]},
+    "rightLowerArm": {"at": [0.1952, 1.0524, 0.04]},
+    "rightHand": {"at": [0.1251, 1.0954, -0.1622], "fingers": [-0.0641, 0.184, -0.9808], "palm": [-0.6059, 0.7738, 0.1848]},
+    "rightUpperLeg": {"at": [0.0832, 0.8337, -0.0195]},
+    "rightLowerLeg": {"at": [0.0895, 0.4728, -0.0609]},
+    "rightFoot": {"at": [0.0676, 0.1332, 0.0095], "sole": [0.0006, -0.1371, -0.0043]},
+    "rightToes": {"at": [0.1073, 0.0406, -0.1207]},
+    "leftEye": {"at": [0.004, 1.4955, -0.1189]},
+    "rightEye": {"at": [0.0578, 1.4916, -0.0967]}
+  },
+  "materials": {"scan": {"layer": "body", "labels": "HSR0028-Body-010.png", "bones": "HSR0028-Body-010_bones.png", "strands": "HSR0028-Body-010_strands.png"}},
+  "figures": {
+    "HSR0028-Body-010": {"about": "woman, long dark hair, dark blue wool cap, long gray coat with fleece, black leggings, laced boots, looks at a phone", "hair": {"style": "straight"}}
+  },
+  "source": "https://huggingface.co/datasets/digitalrealitylab/HSRD-100 HSR0028-Body-010, HSRD-100: 100 High-Quality 3D Human Scans Dataset, Digital Reality Lab, 2025",
+  "license": "CC BY 4.0"
+}

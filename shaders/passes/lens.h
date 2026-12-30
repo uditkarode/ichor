@@ -59,6 +59,7 @@ KERNEL(lens_tiles) {
     for (uint y = from.y; y < to.y; y++) {
         for (uint x = from.x; x < to.x; x++) {
             float2 v = tex_read(F.motion, uint2(x, y)).xy;
+            if (v.x == NO_PAST) v = float2(0.0f);
             float speed = dot(v, v);
             if (speed > most) { most = speed; fastest = v; }
             least = min(least, speed);
