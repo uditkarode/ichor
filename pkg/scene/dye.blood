@@ -188,7 +188,7 @@ fn Opened.paint(mut o: Opened, c: Corners, m: GMaterial) -> GPrimitive {
         } }
     }
     apart.colors = []
-    let picture = o.add_picture(TextureFile { path: "colors", srgb: true, held: pixels.into_vec() })
+    let picture = o.add_picture(TextureFile { path: "colors", srgb: true, patches: true, held: pixels.into_vec() })
     let painted = m.clone()
     show_picture(mut painted, GTextureRef { index: picture })
     o.g.materials.append_move([painted])

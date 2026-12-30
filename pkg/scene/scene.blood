@@ -173,6 +173,8 @@ pub struct TextureFile {
     pub rough: bool = false
     /// Whether it is a map of single stones: see pkg/render/stones.blood.
     pub stones: bool = false
+    /// Whether each block of 4x4 pixels is all that a triangle shows. Smaller mips would mix triangles, so there are none.
+    pub patches: bool = false
     /// Its color on average as shares of light, once `Scene.find_colors` has read it.
     pub mean: Option<math.Vec3> = .None
     /// The bytes of the picture, where they are in no file as they are.
@@ -210,7 +212,7 @@ pub fn TextureFile.paths(f: TextureFile) -> Vec<str> {
 }
 
 fn TextureFile.same(f: TextureFile, o: TextureFile) -> bool {
-    if f.srgb != o.srgb || f.at != o.at || f.size != o.size || f.path != o.path || f.channels != o.channels || f.over != o.over || f.steeper != o.steeper || f.sources.len() != o.sources.len() || f.held != o.held { return false }
+    if f.srgb != o.srgb || f.at != o.at || f.size != o.size || f.path != o.path || f.channels != o.channels || f.over != o.over || f.steeper != o.steeper || f.patches != o.patches || f.sources.len() != o.sources.len() || f.held != o.held { return false }
     for i in 0..f.sources.len() { if !f.sources[i].same(o.sources[i]) { return false } }
     true
 }
