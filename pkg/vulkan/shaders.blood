@@ -178,7 +178,7 @@ fn State.prepare_dispatch(s: State, mut d: Desk, at: u64, o: Order, pipeline: u6
         // no descriptor sets. Bind on the first frame dispatch.
         if o.frame == 0 { let _ = Call.c8(s.calls.bind_sets, commands, COMPUTE, s.layout, 0, 2, s.sets, 0, 0) }
         let h: Held = load(frame.raw)
-        let part = d.put(BufferRef { buffer: h.buffer, at: frame_at, size: std.num.min(h.size - frame_at, FRAME_BYTES) })
+        let part = d.put(BufferRef { buffer: h.buffer, at: h.offset + frame_at, size: std.num.min(h.size - frame_at, FRAME_BYTES) })
         let _ = Call.c6(s.calls.push_set, commands, COMPUTE, s.layout, 2, 1, d.put(SetWrite { set: 0, binding: 0, element: 0, resource: 6, buffers: part }))
     }
     let p: [u32; 4] = [0; 4]
