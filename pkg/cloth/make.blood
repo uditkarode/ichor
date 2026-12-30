@@ -1,0 +1,174 @@
+/// Makes sheets: flat ones, and those out of any mesh.
+namespace ichor.cloth
+
+/// A flat sheet that lies on y = 0 around the origin with its outside up. `width` runs across the warp, along x, and `length` along it, towards -z.
+/// Its points are `spacing` apart, or a little less or more so that they fit.
+pub fn grid(width: f32, length: f32, spacing: f32, fabric: u32) -> Sheet {
+    let nx = std.num.max(std.f32.round(width / spacing).to_u32(), 1)
+    let ny = std.num.max(std.f32.round(length / spacing).to_u32(), 1)
+    let (dx, dy) = (width / nx.to_f32(), length / ny.to_f32())
+    let s = Sheet {}
+    for j in 0..ny + 1 { for i in 0..nx + 1 { s.points.push(math.Vec3.new(i.to_f32() * dx - width * 0.5, 0.0, length * 0.5 - j.to_f32() * dy)) } }
+    for j in 0..ny {
+        for i in 0..nx {
+            // Diagonals that go both ways by turns let the cloth bend as easily to one side as to the other.
+            let corners: [(u32, u32); 6] = if (i + j) % 2 == 0 { [(i, j), (i + 1, j), (i + 1, j + 1), (i, j), (i + 1, j + 1), (i, j + 1)] } else { [(i, j), (i + 1, j), (i, j + 1), (i + 1, j), (i + 1, j + 1), (i, j + 1)] }
+            for k in 0..2 {
+                let t = Triangle { points: [0; 3], bolt: [math.Vec2.ZERO; 3], fabric }
+                for n in 0..3 {
+                    let (x, y) = corners[k * 3 + n]
+                    t.points[n] = y * (nx + 1) + x
+                    t.bolt[n] = math.Vec2.new(x.to_f32() * dx, y.to_f32() * dy)
+                }
+                s.triangles.push(t)
+            }
+        }
+    }
+    s.fold_edges()
+    s
+}
+
+/// Vertices that are closer than this are one point.
+priv const SAME: f32 = 1.0e-5
+
+priv fn cell_key(x: i64, y: i64, z: i64) -> u64 { (x & 0x1f_ffff).to_u64() | ((y & 0x1f_ffff).to_u64() << 21) | ((z & 0x1f_ffff).to_u64() << 42) }
+
+priv fn cell_of(p: math.Vec3, size: f32) -> (i64, i64, i64) { (std.f32.floor(p.x / size).to_i64(), std.f32.floor(p.y / size).to_i64(), std.f32.floor(p.z / size).to_i64()) }
+
+/// The number of the point that each vertex becomes when those in the same place are one, and the points.
+pub fn weld(vertices: [math.Vec3]) -> (Vec<u32>, Vec<math.Vec3>) {
+    let of: Vec<u32> = Vec.with_capacity(vertices.len())
+    let points: Vec<math.Vec3> = []
+    let cells: Map<u64, Vec<u32>> = Map.new()
+    let size = SAME * 4.0
+    for v in vertices {
+        let found: Option<u32> = .None
+        // A place near the border of a cell has its twin in the next one.
+        let (low, high) = (cell_of(v.sub(math.Vec3.splat(SAME)), size), cell_of(v.add(math.Vec3.splat(SAME)), size))
+        for z in low.2..high.2 + 1 { for y in low.1..high.1 + 1 { for x in low.0..high.0 + 1 {
+            if cells.get_view(cell_key(x, y, z)) is .Some(here) { for p in here { if found is .None && points[p.to_u64()].distance(v) < SAME { found = .Some(p) } } }
+        } } }
+        let number = if found is .Some(p) { p } else {
+            let c = cell_of(v, size)
+            let key = cell_key(c.0, c.1, c.2)
+            let here = cells.lookup(key) ?? []
+            here.push(points.len().to_u32())
+            cells.insert(key, move here)
+            points.push(v)
+            points.len().to_u32() - 1
+        }
+        of.push(number)
+    }
+    (of, points)
+}
+
+/// A sheet of a mesh whose vertices know their places on the bolt. Vertices in the same place are one point, so the mesh is sewn together along the seams
+/// of its texture. Triangles that weld to a line are left out.
+pub fn from_mesh(vertices: [math.Vec3], bolt: [math.Vec2], indices: [u32], fabric: u32) -> Sheet {
+    let (of, points) = weld(vertices)
+    let s = Sheet { points: move points }
+    for t in 0..indices.len() / 3 {
+        let v: [u64; 3] = [indices[t * 3].to_u64(), indices[t * 3 + 1].to_u64(), indices[t * 3 + 2].to_u64()]
+        let p: [u32; 3] = [of[v[0]], of[v[1]], of[v[2]]]
+        if p[0] == p[1] || p[1] == p[2] || p[2] == p[0] { continue }
+        s.triangles.push(Triangle { points: p, bolt: [bolt[v[0]], bolt[v[1]], bolt[v[2]]], fabric })
+    }
+    s.fold_edges()
+    s
+}
+
+priv fn edge_key(a: u32, b: u32) -> u64 { (std.num.min(a, b).to_u64() << 32) | std.num.max(a, b).to_u64() }
+
+/// Finds the folds of all triangles anew, each flat at rest. Where more than two triangles meet, as along the seam of a pocket, there is one between each
+/// two that go on into each other.
+pub fn Sheet.fold_edges(mut s: Sheet) {
+    s.folds.clear()
+    // For each edge its triangles so far, and which of their corners it begins at.
+    let there: Map<u64, Vec<(u32, u32)>> = Map.new()
+    for t in 0..s.triangles.len() {
+        let p = s.triangles[t].points
+        for k in 0..3 {
+            let (a, b, c) = (p[k], p[(k + 1) % 3], p[(k + 2) % 3])
+            let known = there.remove(edge_key(a, b)) ?? []
+            for (other, at) in known {
+                let q = s.triangles[other.to_u64()].points
+                let i = at.to_u64()
+                // Both go counterclockwise, so they run along their edge in opposite ways.
+                if q[i] == b { s.folds.push(Fold { a: b, b: a, c: q[(i + 2) % 3], d: c }) }
+            }
+            known.push((t.to_u32(), k.to_u32()))
+            there.insert(edge_key(a, b), move known)
+        }
+    }
+}
+
+/// The same sheet somewhere else.
+pub fn Sheet.moved(mut s: Sheet, by: math.Transform) { for i in 0..s.points.len() { s.points[i] = by.transform_point3(s.points[i]) } }
+
+/// What keeps the solver from taking this sheet, in words for whoever made it.
+pub fn Sheet.fault(s: Sheet, fabrics: u64) -> Option<str> {
+    let n = s.points.len()
+    let who = if s.name == "" { "a sheet" } else { "the sheet ${s.name}" }
+    if n == 0 || s.triangles.len() == 0 { return .Some("$who has no triangles") }
+    for i in 0..n { if !s.points[i].is_finite() { return .Some("point $i of $who has no place") } }
+    for i in 0..s.triangles.len() {
+        let t = s.triangles[i]
+        for k in 0..3 { if t.points[k].to_u64() >= n { return .Some("triangle $i of $who has the point ${t.points[k]}, but there are $n") } }
+        if t.fabric.to_u64() >= fabrics { return .Some("triangle $i of $who is of the fabric ${t.fabric}, but there are $fabrics") }
+        if !(t.bolt_area().abs() > 1.0e-10) { return .Some("triangle $i of $who has no area on the bolt") }
+        if t.rank > 15 { return .Some("triangle $i of $who has the rank ${t.rank}, but 15 is the highest") }
+        if !(t.layers > 0.0) { return .Some("triangle $i of $who has ${t.layers} layers") }
+    }
+    for f in s.folds { for p in [f.a, f.b, f.c, f.d] { if p.to_u64() >= n { return .Some("a fold of $who has the point $p, but there are $n") } } }
+    for p in s.pins { if p.point.to_u64() >= n { return .Some("a pin of $who has the point ${p.point}, but there are $n") } }
+    for w in s.wraps { if w.spot.triangle.to_u64() >= s.triangles.len() { return .Some("a drawn vertex of $who hangs on triangle ${w.spot.triangle}, but there are ${s.triangles.len()}") } }
+    .None
+}
+
+/// Its area on the bolt, below zero where the outside of the sheet is the back of the cloth.
+pub fn Triangle.bolt_area(t: Triangle) -> f32 {
+    let (u, v) = (t.bolt[1].sub(t.bolt[0]), t.bolt[2].sub(t.bolt[0]))
+    0.5 * (u.x * v.y - u.y * v.x)
+}
+
+test "a grid has the points, folds and places that its size asks for" {
+    let s = grid(0.3, 0.2, 0.1, 2)
+    assert s.points.len() == 12 && s.triangles.len() == 12
+    // Each cell has a fold inside, and 2 x 2 and 3 x 1 lie between cells.
+    assert s.folds.len() == 6 + 4 + 3
+    let area: f32 = 0.0
+    for t in s.triangles {
+        assert t.fabric == 2 && t.bolt_area() > 0.0
+        area += t.bolt_area()
+        let (a, b, c) = (s.points[t.points[0].to_u64()], s.points[t.points[1].to_u64()], s.points[t.points[2].to_u64()])
+        assert b.sub(a).cross(c.sub(a)).normalize_or_zero().distance(math.Vec3.new(0.0, 1.0, 0.0)) < 1.0e-5
+    }
+    assert (area - 0.06).abs() < 1.0e-6
+    assert s.fault(3) is .None && s.fault(2) is .Some
+}
+
+test "each fold has the two triangles at its edge" {
+    let s = grid(0.4, 0.3, 0.1, 0)
+    for f in s.folds {
+        let sides: u32 = 0
+        for t in s.triangles {
+            for k in 0..3 {
+                let (a, b, c) = (t.points[k], t.points[(k + 1) % 3], t.points[(k + 2) % 3])
+                if (a == f.a && b == f.b && c == f.c) || (a == f.b && b == f.a && c == f.d) { sides += 1 }
+            }
+        }
+        assert sides == 2
+    }
+}
+
+test "a mesh is sewn together where its vertices share a place" {
+    // Two squares side by side whose shared edge has two vertices at each end, a hair apart.
+    let v = [
+        math.Vec3.new(0.0, 0.0, 0.0), math.Vec3.new(1.0, 0.0, 0.0), math.Vec3.new(1.0, 1.0, 0.0), math.Vec3.new(0.0, 1.0, 0.0)
+        math.Vec3.new(1.000004, 0.0, 0.0), math.Vec3.new(2.0, 0.0, 0.0), math.Vec3.new(2.0, 1.0, 0.0), math.Vec3.new(1.0, 1.000004, 0.0)
+    ]
+    let bolt = [math.Vec2.new(v[i].x + (if i > 3 { 5.0f32 } else { 0.0f32 }), v[i].y) for i in 0..v.len()]
+    let s = from_mesh(v, bolt, [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 1, 4, 5], 0)
+    assert s.points.len() == 6 && s.triangles.len() == 4 && s.folds.len() == 3
+    assert (s.triangles[2].bolt[0].x - 6.0).abs() < 1.0e-4 && (s.triangles[0].bolt[1].x - 1.0).abs() < 1.0e-4
+}

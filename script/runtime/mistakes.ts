@@ -6,7 +6,7 @@ import { knownPlaces } from "./level.js"
 import type { Library } from "./library.js"
 import { nearest } from "./refusal.js"
 import { mostOf, unspawned } from "./spawn.js"
-import { STANCES } from "./stances.js"
+import { stancesOf } from "./stances.js"
 import type { Told } from "./trace.js"
 
 /** The numbers of what the compiler says about names that nothing uses. */
@@ -74,8 +74,9 @@ export function explain(text: string, game: { files: Files; library: Library } |
       ModelName: () => [...files.models.keys(), ...Object.keys(library.models)],
       MaterialName: () => [...files.materials.keys(), ...lists["EngineMaterial"]!()],
       FigureName: () => library.figures,
+      GarmentName: () => Object.keys(library.garments),
       ClipName: () => [...files.clips.keys()],
-      Stance: () => [...Object.keys(STANCES), ...files.clips.keys()],
+      Stance: () => stancesOf(files),
       Act: () => [...lists["Gesture"]!(), ...files.clips.keys(), ...lists["AnimalAct"]!(), ...clipsOf(library.animals)],
       PlaceName: () => [...files.places.keys()],
       BaseName: () => knownPlaces(files).bases,

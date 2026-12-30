@@ -27,6 +27,8 @@ declare module "ichor" {
   /** Clips of the animals that the game can use, which the engine fills in. */
   export interface AnimalClips {}
   export interface Figures {}
+  /** Garments of the library, and those of the game in assets/clothes/NAME/NAME.garment.json. `ichor help patterns` tells how to write one. */
+  export interface Garments {}
   /** Movements that `ichor add clip FILE game=FOLDER name=NAME` made for this game, for `act` and `stance`. */
   export interface Clips {}
   export interface Places {}
@@ -61,6 +63,11 @@ declare module "ichor" {
   export type ModelName = keyof Models & string
   /** Someone's looks. `ichor help figures` lists them. */
   export type FigureName = keyof Figures & string
+  /** Something to wear made of cloth, of the library or out of the game's assets/clothes. `ichor help clothes` lists them. */
+  export type GarmentName = keyof Garments & string
+  /** A garment that someone wears. `dye` is its color, that of its file by default, and `tucked` whether the lower edge of a shirt is in the trousers. */
+  export interface Worn { readonly garment: GarmentName; readonly dye?: Color; readonly tucked?: boolean }
+  export type Wear = GarmentName | Worn
   /** A movement of the game's own, made with `ichor add clip`. */
   export type ClipName = keyof Clips & string
   /** The name of a file in places/. */
@@ -189,6 +196,10 @@ declare module "ichor" {
      * body, as in a strategy or puzzle game: only the camera moves, with the keys, the wheel, Q and E, and the pointer.
      */
     figure?: FigureName | "none"
+    /** The clothes that they begin with, as for a character. `player.wear` changes them. */
+    wear?: readonly Wear[]
+    /** The garments that `player.wear` can put on them besides those, as for a character. */
+    wardrobe?: readonly GarmentName[]
     /** Meters a second: 1.6, 4 and 0.9 by default. */
     walk?: number
     run?: number
@@ -381,7 +392,7 @@ declare module "ichor" {
      * where they look, as that of a flashlight. blade: its front is up, as that of a sword.
      */
     readonly grip: "around" | "flat" | "level" | "handle" | "two_hands" | "ahead" | "blade"
-    /** The point of the model that the hand has, or for two hands the one between them. "handle", "two_hands", "ahead" and "blade" need it. Without it, it is the middle, or for "flat" the edge. */
+    /** The point of the model that the hand has, or for two hands the one between them. "handle", "two_hands", "ahead" and "blade" need it. Without it, it is the middle, or for "flat" the edge. Two hands are at the sides there. They are nearer to the body where the arms are too short, and below it where it is too wide. */
     readonly at?: Vec3
     /** The side of it that is at the thumb. "around", "flat" and "handle" need it. The thumb looks up, and for "handle" ahead. */
     readonly thumb?: Side
@@ -533,8 +544,9 @@ declare module "ichor" {
     sound(name: SoundName, how?: Loudness): void
     /** Lets sparks, dust or the like come out of its middle, once: `self.effect("sparks")`. `ichor help effects` lists them all, and one that goes on is in its pose. */
     effect(name: EffectName, how?: EffectLook): void
-    /** Puts it somewhere else at once: at a spot, in front of a thing, at a point, or by a relation as in a place. */
-    put(where: Where | Spot | ThingName | Vec3): void
+    /** Puts it somewhere else at once: at a spot, in front of a thing, at a point, or by a relation as in a place. What a rule takes a little
+     * further in each tick `moves` there: `self.put([x, y, z], { moves: true })`. Then it pushes what is in its way, and others see and hear it move. */
+    put(where: Where | Spot | ThingName | Vec3, how?: { readonly moves?: boolean }): void
   }
   /** `loud` is 1 for how loud a sound usually is, and 0.1 is 20 dB quieter. Characters hear it too, but with `only_player` it is for the player alone, as a heartbeat is. */
   export interface Loudness {
@@ -603,6 +615,12 @@ declare module "ichor" {
      * Its model says of which fabric its clothes are. ichor do material thief_cloth_0 fabric=wool gives them another one, which materials.json keeps.
      * With the figure of an animal, such as "dog", the character walks as that animal does, carries things in its mouth and does an AnimalAct. ichor help animals */
     figure: FigureName
+    /** Their clothes when they come into the world, as real cloth: wear: ["jeans", { garment: "tee", dye: "#aa3333" }]. What lies over what is up to the
+     * garments, not to the order here. Only for a figure without clothes of its own. `self.wear` changes them. ichor help clothes */
+    wear?: readonly Wear[]
+    /** The garments that rules can put on them with `self.wear` besides those that they begin with: wardrobe: ["jacket"]. The cloth of each is made ready
+     * when a place is loaded. */
+    wardrobe?: readonly GarmentName[]
     label?: string | ((e: Event) => string)
     state?: S
     /** For those whom rules spawn: how many of them can be there at a time. They are made ready when a place is loaded, and without this there are none. Each has a body of its own, which takes memory. */
@@ -684,6 +702,11 @@ declare module "ichor" {
     readonly vehicle: Thing | null
     /** Things in their hands and pockets, and what they wear. The last one that is not worn is in their hand, as long as it is one to be seen there. */
     readonly items: readonly Thing[]
+    /** Their clothes, from the skin outwards. Hats, bags and the like are things that are `worn`, and among their `items`. */
+    readonly wears: readonly Worn[]
+    /** Changes all their clothes at once: `self.wear(["jeans", "tee", "jacket"])`. To take one off: `self.wear(self.wears.filter(w => w.garment !== "jacket"))`.
+     * What they did not begin with has to be in the `wardrobe` of their kind, or of the player in game.ts. */
+    wear(clothes: readonly Wear[]): void
     /** Whether they have a thing, by its name or its kind. */
     has(what: ThingName | KindName): boolean
     /** Puts a thing into their pockets. What is in their hand stays there. Someone near by who had it hands it over. */

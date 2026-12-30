@@ -5,6 +5,8 @@ import { Refusal } from "./refusal.js"
 import type { V3 } from "./host.js"
 import type { Recording } from "./recordings.js"
 import type { AnimalBody } from "./animals.js"
+import type { PersonBody } from "./figures.js"
+import type { GarmentFacts } from "./clothes.js"
 
 /** A model file in assets/, as the engine measured it, with where the middle of its bottom is in it, why it can't be read or an empty text, its clips, and what somebody has to state before it can be shown. */
 export interface ModelFile { file: string; size: V3; from: V3; why: string; clips: string[]; missing: string[] }
@@ -20,18 +22,26 @@ export interface Library {
   files: ModelFile[]
   /** Those of the figures that are animals. */
   animals: Record<string, AnimalBody>
+  /** Those that are people, and what is wrong with the files of others. */
+  people: Record<string, PersonBody>
+  broken: Record<string, string>
+  /** What each figure looks like. */
+  about: Record<string, string>
+  /** Those of the figures that garments fit, and the garments of the engine and of the game. */
+  bodies: string[]
+  garments: Record<string, GarmentFacts>
 }
 
 /** Reads what is there. A model out of parts goes before one from a file with the same name, because the files may be missing. */
 export function readLibrary(): Library {
-  const { models, figures, animals, sounds, files } = JSON.parse(host.library() || "{}") as { models?: Record<string, V3>; figures?: string[]; animals?: Record<string, AnimalBody>; sounds?: Recording[]; files?: ModelFile[] }
+  const { models, figures, animals, people, broken, about, bodies, garments, sounds, files } = JSON.parse(host.library() || "{}") as { models?: Record<string, V3>; figures?: string[]; animals?: Record<string, AnimalBody>; people?: Library["people"]; broken?: Library["broken"]; about?: Library["about"]; bodies?: string[]; garments?: Record<string, GarmentFacts>; sounds?: Recording[]; files?: ModelFile[] }
   const made = (globalThis as unknown as { files_of_library?: Record<string, Made> }).files_of_library ?? {}
   const parts = new Map(Object.entries(made).flatMap(([name, m]) => {
     if (m.of !== "model") return []
     const size = m.def.parts ? m.def.size : models?.[name]
     return size ? [[name, { ...m.def, size }] as const] : []
   }))
-  return { models: { ...models, ...Object.fromEntries([...parts].map(([name, def]) => [name, def.size])) }, parts, figures: figures ?? [], animals: animals ?? {}, sounds: sounds ?? [], files: files ?? [] }
+  return { models: { ...models, ...Object.fromEntries([...parts].map(([name, def]) => [name, def.size])) }, parts, figures: figures ?? [], animals: animals ?? {}, people: people ?? {}, broken: broken ?? {}, about: about ?? {}, bodies: bodies ?? [], garments: garments ?? {}, sounds: sounds ?? [], files: files ?? [] }
 }
 
 /** The name of a model file: that of the file without its folder and its ending, with _ for all that no name can have. */

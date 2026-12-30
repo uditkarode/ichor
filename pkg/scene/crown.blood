@@ -1,29 +1,29 @@
 /// The head and the hair of a figure as parts of their own, so that a camera in its eyes can leave them out of the picture.
 namespace ichor.scene
 
-/// Bones whose names say that they are above the shoulders. Those that hang on them are, too.
-priv const ABOVE: [str; 2] = ["Head", "Neck"]
 /// Of 255, how much of a vertex has to hang on such bones for it to be one of the head.
 priv const MOSTLY: u32 = 128
 
 /// For each bone whether it is the head, the neck or hangs on the head. Shoulders hang on the neck, but do not count.
-priv fn Skeleton.crown(s: Skeleton) -> Vec<bool> {
+priv fn Skeleton.crown(s: Skeleton, who: Person) -> Vec<bool> {
+    let (head, neck) = (who.joint("head"), who.joint("neck"))
     let out: Vec<bool> = []
     for i in 0..s.names.len() {
         let up = s.parents[i]
-        out.push(ABOVE.any(|n| n == s.names[i]) || (up != NO_BONE && s.names[up.to_u64()] != "Neck" && out[up.to_u64()]))
+        out.push(i == head || i == neck || (up != NO_BONE && up.to_u64() != neck && out[up.to_u64()]))
     }
     out
 }
 
-/// Splits the parts of a rig, so that each is either of the head or of the body. It comes before `Scene.add_figure`.
+/// Splits the parts of the rig of a person, so that each is either of the head or of the body. It comes before `Scene.add_figure`.
 pub fn Scene.part_heads(mut s: Scene, rig: u64) {
-    let crown = s.rigs[rig].skeleton.crown()
+    let .Some(who) = s.rigs[rig].skeleton.person else { return }
+    let crown = s.rigs[rig].skeleton.crown(who)
     let count = s.rigs[rig].parts.len()
     for p in 0..count {
         let mesh = s.rigs[rig].parts[p].mesh.to_u64()
         let of = s.materials[s.meshes[mesh].material.to_u64()]
-        if of.flags & (MATERIAL_HAIR | MATERIAL_STRANDS) != 0 || of.strand_texture != NO_TEXTURE {
+        if of.head || of.flags & MATERIAL_HAIR != 0 {
             s.rigs[rig].parts[p].crown = true
             continue
         }
@@ -92,9 +92,12 @@ test "the head of a figure becomes a part of its own" {
     for i in 0..15 { s.add_vertex(math.Vec3.new(i.to_f32(), 0.0, 0.0), math.Vec3.Y, math.Vec3.X, 1.0, 0.0, 0.0) }
     for i in 0..15u32 { s.indices.push(i) }
     s.meshes.push(Mesh { first_vertex: 0, vertices: 15, first_index: 0, triangles: 5, material: skin, bounds: math.Aabb.new(math.Vec3.ZERO, math.Vec3.ONE) })
-    let bones = Skeleton { names: ["Spine2", "Neck", "Head", "MJaw", "L Clavicle"], parents: [NO_BONE, 0, 1, 2, 1], rest: std.Vec.filled(5, Pose {}), inverse_bind: std.Vec.filled(5, math.Transform.IDENTITY) }
-    assert bones.crown() == [false, true, true, true, false]
-    s.rigs.push(Rig { name: "someone", skeleton: bones, parts: [RigPart { mesh: 0, detail: 0, joints: [if i < 9 { 4u32 } else { 3u32 } for i in 0..15], weights: std.Vec.filled(15, 255u32) }] })
+    let bones = plain_person([math.Vec3.new(0.2, 1.4, 0.0), math.Vec3.new(0.4, 1.2, 0.0), math.Vec3.new(0.6, 1.0, 0.0)])
+    let .Some(who) = bones.person else { assert false; return }
+    let crown = bones.crown(who)
+    for x in [("upperChest", false), ("leftShoulder", false), ("neck", true), ("head", true), ("jaw", true)] { assert crown[who.joint(x.0)] == x.1 }
+    let (shoulder, jaw) = (who.joint("leftShoulder").to_u32(), who.joint("jaw").to_u32())
+    s.rigs.push(Rig { name: "someone", skeleton: bones, parts: [RigPart { mesh: 0, detail: 0, joints: [if i < 9 { shoulder } else { jaw } for i in 0..15], weights: std.Vec.filled(15, 255u32) }] })
     s.part_heads(0)
     assert s.rigs[0].parts.len() == 2
     for p in s.rigs[0].parts {
@@ -104,7 +107,7 @@ test "the head of a figure becomes a part of its own" {
             let v = s.indices[m.first_index.to_u64() + k].to_u64()
             // Each corner is where it was, on the bone that it had.
             let x = f32.from_bits(s.positions[(m.first_vertex.to_u64() + v) * 3])
-            assert (x >= 9.0) == p.crown && p.joints[v] == (if p.crown { 3 } else { 4 })
+            assert (x >= 9.0) == p.crown && p.joints[v] == (if p.crown { jaw } else { shoulder })
         }
     }
 }

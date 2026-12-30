@@ -172,17 +172,16 @@
     {"part": "The engine", "what": "runs DLSS 5 on Linux", "title": "GE-Proton", "url": "https://github.com/GloriousEggroll/proton-ge-custom", "by": "GloriousEggroll and others", "license": "licenses of its parts", "files": ["build/dlss5/proton"], "note": "Each part has its license in the folder data/build/dlss5/proton"}
   ],
   "not_inside": [
-    "https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter",
     "https://blog.polyhaven.com/hidden-alley/",
     "https://box2d.org/documentation/md_character.html",
     "https://developer.nvidia.com/orca/amazon-lumberyard-bistro",
     "https://fonts.google.com",
     "https://github.com/NVIDIAGameWorks/dxvk-remix",
     "https://github.com/NVIDIAGameWorks/rtxdi-assets",
-    "https://github.com/google-ai-edge/mediapipe",
     "https://github.com/isl-org/Open3D",
     "https://github.com/lieff/minimp3",
     "https://github.com/maanHimself/OpenDLSS-NR",
+    "https://github.com/maria-korosteleva/GarmentCode",
     "https://github.com/notofonts/noto-cjk",
     "https://github.com/numba/numba",
     "https://github.com/numpy/numpy",

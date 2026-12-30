@@ -27,8 +27,9 @@ pub fn check_gltf(path: str, most: u64) -> u64 needs { std.sys.Fs } fails { std.
     triangles
 }
 
-/// Works out the tangents of a mesh from its texture coordinates, for files that leave that to the reader. Pictures of the relief need them.
-fn Scene.find_tangents(mut s: Scene, first_vertex: u64, first_index: u64) {
+/// Works out the tangents of a mesh from its texture coordinates, for files that leave that to the reader. Pictures of the relief need them,
+/// and `at` is where that picture lies.
+fn Scene.find_tangents(mut s: Scene, first_vertex: u64, first_index: u64, at: Placing) {
     let count = s.vertex_count() - first_vertex
     let point: fn(Scene, u64) -> math.Vec3 = { s, i => math.Vec3.new(std.f32.from_bits(s.positions[i * 3]), std.f32.from_bits(s.positions[i * 3 + 1]), std.f32.from_bits(s.positions[i * 3 + 2])) }
     let coords: fn(Scene, u64) -> math.Vec2 = { s, i => math.Vec2.new(std.f32.from_bits(s.attributes[i * 4 + 2]), std.f32.from_bits(s.attributes[i * 4 + 3])) }
@@ -39,7 +40,7 @@ fn Scene.find_tangents(mut s: Scene, first_vertex: u64, first_index: u64) {
         let c = [s.indices[first_index + t * 3 + k].to_u64() for k in 0..3u64]
         let (a, u) = (point(s, first_vertex + c[0]), coords(s, first_vertex + c[0]))
         let (e, f) = (point(s, first_vertex + c[1]).sub(a), point(s, first_vertex + c[2]).sub(a))
-        let (p, q) = (coords(s, first_vertex + c[1]).sub(u), coords(s, first_vertex + c[2]).sub(u))
+        let (p, q) = (at.way(coords(s, first_vertex + c[1]).sub(u)), at.way(coords(s, first_vertex + c[2]).sub(u)))
         let area = p.x * q.y - q.x * p.y
         if area.abs() < 1.0e-14 { continue }
         let (x, y) = (e.scale(q.y).sub(f.scale(p.y)).scale(1.0 / area), f.scale(p.x).sub(e.scale(q.x)).scale(1.0 / area))

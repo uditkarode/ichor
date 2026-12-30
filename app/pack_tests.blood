@@ -36,6 +36,29 @@ priv fn figure_with(folder: str, extras: str) -> str needs { std.sys.Fs } fails 
     path
 }
 
+test "a game takes along the garments that someone in it can come to wear, its own ones first" {
+    let sources = provide { std.sys.Host } { sources_of(".")? }
+    provide { std.sys.MemFs } {
+        let label: fn(str, str) -> str = { title, license => "{\"ichor\":\"${ichor.clothes.FORMAT}\",\"title\":\"$title\",\"source\":\"by Ann\",\"license\":\"$license\",\"order\":20,\"fabric\":\"jersey\",\"dye\":\"#aa3333\"}" }
+        for (folder, name, title) in [("/e", "tee", "T-shirt"), ("/g", "tee", "Our shirt"), ("/e", "jeans", "Jeans"), ("/e", "coat", "Coat")] {
+            std.sys.Fs.make_dir_all("$folder/$CLOTHES/$name")?
+            std.sys.Fs.write("$folder/$CLOTHES/$name/$name${ichor.clothes.ENDING}", std.bytes.of_str(label(title, if name == "coat" { "free" } else { "CC0" })))?
+            std.sys.Fs.write("$folder/$CLOTHES/$name/print.dds", std.bytes.of_str("x"))?
+        }
+        let filling = try { ichor.game.filling_in("{\"things\":[],\"people\":[{\"name\":\"ann\",\"kind\":\"ann\",\"figure\":\"Ann\",\"at\":[0,0,0],\"heading\":0,\"wardrobe\":[\"tee\"]}],\"player\":null,\"player_wardrobe\":[\"jeans\",\"tee\"]}")? } catch { ichor.game.Wrong { json } => { assert json == ""; return } }
+        assert garments_in(filling) == ["tee", "jeans"]
+        let c = Cargo { folders: ichor.game.Folders { engine: "/e", game: "/g" }, sources }
+        for name in garments_in(filling) { c.add_garment(name)? }
+        let to = [l.to.clone() for l in c.files.values_view()]
+        to.sort()
+        assert to == ["assets/clothes/jeans/jeans.garment.json", "assets/clothes/jeans/print.dds", "game/assets/clothes/tee/print.dds", "game/assets/clothes/tee/tee.garment.json"]
+        assert [(x.what.clone(), x.source.clone(), x.license.clone()) for x in c.said] == [("Our shirt", "by Ann", "CC0"), ("Jeans", "by Ann", "CC0")]
+        // One that nobody may pass on, or whose license nobody knows, does not go inside.
+        let why = try { c.add_garment("coat")?; "" } catch { Refused { why, .. } => why, _ => "another failure" }
+        assert why.contains("the garment coat has the license \"free\"")
+    }
+}
+
 test "a figure goes inside only when it says who made it and that it may be passed on" {
     provide { std.sys.Host } {
         let folder = std.path.resolve("out/figures-${std.perf.now_ns()}")?

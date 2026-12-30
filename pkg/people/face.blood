@@ -121,49 +121,50 @@ pub struct Face {
     eyes: [u64; 2]
 }
 
-/// Millimeters for each bone. A name without a side stands for both sides, and the right one mirrors z.
+/// Millimeters for each bone, by its name in `ichor.scene.ROLES`. One that begins with a capital letter is there on both sides, and the right one
+/// mirrors z.
 priv const PULLS: [(str, u64, f32, f32, f32); 38] = [
-    ("MUpperLip", SMILE, 3.8, -2.3, 0.0), ("MBottomLip", SMILE, -0.9, -2.8, 0.0), ("MouthCorner", SMILE, 11.7, -2.0, 7.7), ("MouthBottom", SMILE, -5.3, -1.9, 1.0),
-    ("Upperlip", SMILE, 4.6, -4.4, 0.7), ("Caninus", SMILE, 7.5, -1.1, 3.0), ("Cheek", SMILE, 7.4, -1.1, 3.0), ("Masseter", SMILE, 6.2, 0.0, 5.1),
-    ("MBottomLip", OPEN, -3.4, 5.2, 0.0), ("MouthBottom", OPEN, -2.6, 3.7, 0.0), ("MouthCorner", OPEN, -0.2, -7.1, -0.7), ("Upperlip", OPEN, 0.2, -2.6, 0.0), ("Caninus", OPEN, -1.8, -1.2, 1.2),
-    ("MUpperLip", ROUND, -0.2, 2.5, 0.0), ("MBottomLip", ROUND, 3.1, 2.3, 0.0), ("MouthCorner", ROUND, -1.2, 6.3, -6.7), ("MouthBottom", ROUND, 0.8, 2.2, -0.2), ("Upperlip", ROUND, -2.4, 0.5, -0.2), ("Caninus", ROUND, -4.1, 0.0, 0.0),
-    ("MUpperLip", WIDE, 2.3, -2.5, 0.0), ("MBottomLip", WIDE, -1.6, 1.3, 0.0), ("MouthCorner", WIDE, 5.7, -3.2, 3.3), ("MouthBottom", WIDE, -4.1, 2.3, 1.6), ("Upperlip", WIDE, 3.0, -3.4, 0.3), ("Caninus", WIDE, 4.8, -0.6, 1.9),
-    ("InnerEyebrow", BROW, 4.9, -0.7, 0.0), ("MMiddleEyebrow", BROW, 4.8, -0.9, 0.0), ("OuterEyebrow", BROW, 2.8, -0.4, 0.0),
-    ("EyeBlinkTop", SHUT, -11.9, 3.0, 0.0), ("EyeBlinkBottom", SHUT, 3.7, -0.9, 0.0),
+    ("upperLip", SMILE, 3.8, -2.3, 0.0), ("lowerLip", SMILE, -0.9, -2.8, 0.0), ("LipCorner", SMILE, 11.7, -2.0, 7.7), ("LowerLip", SMILE, -5.3, -1.9, 1.0),
+    ("UpperLip", SMILE, 4.6, -4.4, 0.7), ("Canine", SMILE, 7.5, -1.1, 3.0), ("Cheek", SMILE, 7.4, -1.1, 3.0), ("Masseter", SMILE, 6.2, 0.0, 5.1),
+    ("lowerLip", OPEN, -3.4, 5.2, 0.0), ("LowerLip", OPEN, -2.6, 3.7, 0.0), ("LipCorner", OPEN, -0.2, -7.1, -0.7), ("UpperLip", OPEN, 0.2, -2.6, 0.0), ("Canine", OPEN, -1.8, -1.2, 1.2),
+    ("upperLip", ROUND, -0.2, 2.5, 0.0), ("lowerLip", ROUND, 3.1, 2.3, 0.0), ("LipCorner", ROUND, -1.2, 6.3, -6.7), ("LowerLip", ROUND, 0.8, 2.2, -0.2), ("UpperLip", ROUND, -2.4, 0.5, -0.2), ("Canine", ROUND, -4.1, 0.0, 0.0),
+    ("upperLip", WIDE, 2.3, -2.5, 0.0), ("lowerLip", WIDE, -1.6, 1.3, 0.0), ("LipCorner", WIDE, 5.7, -3.2, 3.3), ("LowerLip", WIDE, -4.1, 2.3, 1.6), ("UpperLip", WIDE, 3.0, -3.4, 0.3), ("Canine", WIDE, 4.8, -0.6, 1.9),
+    ("InnerBrow", BROW, 4.9, -0.7, 0.0), ("middleBrow", BROW, 4.8, -0.9, 0.0), ("OuterBrow", BROW, 2.8, -0.4, 0.0),
+    ("UpperLid", SHUT, -11.9, 3.0, 0.0), ("LowerLid", SHUT, 3.7, -0.9, 0.0),
     // Lids and cheeks push up when someone smiles.
-    ("EyeBlinkBottom", SMILE, 1.6, -0.3, 0.0), ("EyeBlinkTop", SMILE, -1.1, 0.3, 0.0),
-    ("EyeBlinkTop", BROW, 0.8, -0.2, 0.0), ("Masseter", OPEN, -1.0, 0.0, -0.8), ("Cheek", WIDE, 1.5, 0.0, 0.6), ("Cheek", ROUND, -1.0, 0.6, -0.5),
-    ("InnerEyebrow", SMILE, -0.4, 0.0, 0.0), ("OuterEyebrow", SMILE, -0.6, 0.0, 0.0),
+    ("LowerLid", SMILE, 1.6, -0.3, 0.0), ("UpperLid", SMILE, -1.1, 0.3, 0.0),
+    ("UpperLid", BROW, 0.8, -0.2, 0.0), ("Masseter", OPEN, -1.0, 0.0, -0.8), ("Cheek", WIDE, 1.5, 0.0, 0.6), ("Cheek", ROUND, -1.0, 0.6, -0.5),
+    ("InnerBrow", SMILE, -0.4, 0.0, 0.0), ("OuterBrow", SMILE, -0.6, 0.0, 0.0),
 ]
 
 /// Radians that the jaw turns to open the mouth.
 priv const JAW: f32 = 0.13
 
-/// The number of a bone, or 0, which is the root, when there is no bone of that name.
-fn place_of(s: ichor.scene.Skeleton, name: str) -> u64 {
-    for i in 0..s.names.len() { if s.names[i] == name { return i } }
-    0
-}
+/// The bones of a face, by their names in `ichor.scene.ROLES`. Eyes and lids are the ones that no clip moves.
+priv const IN_THE_MIDDLE: [str; 6] = ["jaw", "middleBrow", "upperLip", "lowerLip", "nose", "tongue"]
+priv const ON_BOTH_SIDES: [str; 8] = ["InnerBrow", "OuterBrow", "Cheek", "Masseter", "UpperLip", "LowerLip", "LipCorner", "Canine"]
+priv const LOOKS: [str; 3] = ["Eye", "UpperLid", "LowerLid"]
 
-pub fn Face.new(s: ichor.scene.Skeleton) -> Face {
-    let head = place_of(s, "Head").to_u32()
+/// The face of a creature, which has nothing of this.
+pub fn Face.none() -> Face { Face { pulls: [], bones: [], of_clip: [], jaw: 0, eyes: [0, 0] } }
+
+pub fn Face.new(s: ichor.scene.Skeleton, p: ichor.scene.Person) -> Face {
     let much = 0.001 * (if s.fit is .Some(x) { x.face } else { 1.0 })
-    let f = Face { pulls: [], bones: [], of_clip: [], jaw: place_of(s, "MJaw"), eyes: [place_of(s, "LEye"), place_of(s, "REye")] }
-    let inside: Vec<bool> = std.Vec.filled(s.names.len(), false)
-    for i in 0..s.names.len() {
-        if s.parents[i] == ichor.scene.NO_BONE { continue }
-        inside[i] = s.parents[i] == head || inside[s.parents[i].to_u64()]
-        if inside[i] {
-            f.bones.push(i)
-            f.of_clip.push(!s.names[i].contains("Eye") || s.names[i].contains("brow"))
+    let f = Face { pulls: [], bones: [], of_clip: [], jaw: p.joint("jaw"), eyes: [p.joint("leftEye"), p.joint("rightEye")] }
+    for n in IN_THE_MIDDLE { f.bones.push(p.joint(n)) }
+    for side in ["left", "right"] { for n in ON_BOTH_SIDES { f.bones.push(p.joint("$side$n")) } }
+    f.of_clip = [true for _ in f.bones]
+    for side in ["left", "right"] {
+        for n in LOOKS {
+            f.bones.push(p.joint("$side$n"))
+            f.of_clip.push(false)
         }
     }
-    for p in PULLS {
-        let by = math.Vec3.new(p.2 * much, p.3 * much, p.4 * much)
-        for i in f.bones {
-            let name = s.names[i]
-            if name == p.0 || name == "L${p.0}" { f.pulls.push(Pull { bone: i, control: p.1, by }) } else if name == "R${p.0}" { f.pulls.push(Pull { bone: i, control: p.1, by: math.Vec3.new(by.x, by.y, -by.z) }) }
-        }
+    for x in PULLS {
+        let by = math.Vec3.new(x.2 * much, x.3 * much, x.4 * much)
+        if IN_THE_MIDDLE.any(|n| n == x.0) { f.pulls.push(Pull { bone: p.joint(x.0), control: x.1, by }); continue }
+        f.pulls.push(Pull { bone: p.joint("left${x.0}"), control: x.1, by })
+        f.pulls.push(Pull { bone: p.joint("right${x.0}"), control: x.1, by: math.Vec3.new(by.x, by.y, -by.z) })
     }
     f
 }
@@ -182,7 +183,7 @@ pub fn Face.calm(f: Face, rest: [ichor.scene.Pose], first: [ichor.scene.Pose], m
 /// Moves the bones by how strong each control is.
 pub fn Face.pull(f: Face, strengths: [f32], mut poses: Vec<ichor.scene.Pose>) {
     for p in f.pulls { poses[p.bone].at = poses[p.bone].at.add(p.by.scale(strengths[p.control])) }
-    if f.jaw != 0 { poses[f.jaw].turn = poses[f.jaw].turn.mul(math.Quat.from_rotation_z(JAW * strengths[OPEN])) }
+    poses[f.jaw].turn = poses[f.jaw].turn.mul(math.Quat.from_rotation_z(JAW * strengths[OPEN]))
 }
 
 /// Shuts the eyes as far as `part` says, whatever they did before.

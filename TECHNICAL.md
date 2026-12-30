@@ -22,7 +22,7 @@ You need:
 
 ```sh
 tools/fetch_bistro.sh       # downloads the street, 2.3 GB
-uv run tools/people.py      # downloads the people, 700 MB
+uv run tools/people.py      # downloads the people, 1.7 GB
 uv run tools/props.py       # downloads the objects, like food and bikes, 240 MB
 uv run tools/materials.py   # downloads the materials that games build rooms with, 290 MB
 uv run tools/fabrics.py     # downloads scans of cloth and makes its threads and stitches out of them, 1.2 GB
@@ -32,7 +32,7 @@ blood build ichor.main --release -o build/ichor
 build/ichor open
 ```
 
-If you have the people from before their clothes said how their threads run, run `uv run tools/garments.py`. It adds the fabrics and downloads nothing.
+If you have the people from before their files said who they are and what they wear, run `uv run tools/people.py` again.
 
 ### Controls
 
@@ -104,11 +104,13 @@ Start it on Windows with `ichor.exe open`, or play a game with `ichor.exe play g
 This is a café in Paris. It copies the camera, the sun and the street from [a real photo](https://commons.wikimedia.org/wiki/File:Paris_75001_Rue_Saint-Honor%C3%A9_Sidewalk_caf%C3%A9.jpg) by Maria Eklind. Run the commands under "How to run it" first, because it uses the same people and objects.
 
 ```sh
-uv run tools/scan_maps.py   # finds the skin, hair and clothes of the scanned people, 1.8 GB
+uv run tools/scan_maps.py   # downloads the scanned people and takes the light of the scanner's room out of them, 1.8 GB
 uv run tools/scans.py       # makes the scanned people, 400 MB
 uv run tools/honore.py      # makes the café, 600 MB
 build/ichor open scene=assets/honore/honore.gltf size=1620x1080
 ```
+
+Where skin, hair and each garment of these people are, what they are made of and where their bones are is said in `tools/labels/people`. `tools/people_labels.py` tells what the files there have.
 
 To change the time of day while it is open, run one of these:
 
@@ -187,6 +189,23 @@ Use `--case glass --motion --views` in both runs to check moving reflections and
 To measure small differences, add `--tolerance PIXELS LEVELS` to a comparison and run the script with `uv run --with pillow`. Each image must stay within both limits, the number of pixels that differ and the largest change to any 8-bit channel. The script reports both values for every changed image. Use `--tolerance 0 0` to check exact pixel values. Restarts and repeated runs still require identical PNG files.
 
 For timing, run `--size 320x192 --bench 18` in each checkout on an otherwise idle machine. Use `--rays` separately to count rays by pass, and `--day` to include sunlight. The first shader compilation can take several minutes. CPU times depend on the software driver. Peak Vulkan allocations include host-visible memory, so measure frame times and resident VRAM on the target card as well.
+
+### Check cloth against real cloth
+
+`pkg/scene/measured.blood` has the weight, thickness, stiffness, friction, air and light of every fabric, and says for each number who measured it or what it was derived from. Two programs do with cloth of these numbers what textile laboratories do with real cloth.
+
+```sh
+# Slow and exact, without a graphics card: tools/cloth_reference.py.
+uv run tools/cloth_measure.py bend            # half of the length that hangs 41.5 degrees below an edge
+uv run tools/cloth_measure.py drape silk wool # the shadow of a round piece on a round stand, and its folds
+uv run tools/cloth_measure.py stretch         # a strip with a weight on it
+uv run tools/cloth_measure.py slide           # a board that leans more and more
+# The same on the solver that games use.
+blood build ichor.trials.main --release -o build/trials
+build/trials check only=bends                 # or drapes, or tilts
+```
+
+Without names, `drape` also takes 15 real fabrics whose stiffness and drape were measured on the same piece, and prints both. Folds of stiff cloth need points that are close together: silk crepe de chine drapes to 38.7% with points 5.2 mm apart, 33.3% with 4 mm and 32.5% with 2.2 mm.
 
 ## Make a game
 
@@ -296,6 +315,7 @@ The agent uses these commands. Each one prints one line of JSON.
 | `ichor try game=FOLDER` | Checks the types, looks for mistakes in the places, and runs all tests. The example game takes about 1 second |
 | `ichor bots game=FOLDER` | Lets many computer players try the game, and tells where they got stuck |
 | `ichor run 'CODE' game=FOLDER` | Runs some code in the game and prints the result |
+| `ichor check clothes FILE` | Tells everything that is wrong with the pattern of a garment, with lines |
 | `ichor find "bread oven"` | Lists models and materials that fit the words, and changes nothing |
 | `ichor make "old leather armchair" game=FOLDER` | Finds a model or a material and adds it to the game. It looks in the game, in Ichor's own models, and on [Poly Haven](https://polyhaven.com) |
 | `ichor add character FILE game=FOLDER name=NAME` | Adds a person from a glTF, GLB or VRM file, or an animal with `moves=animal`. It tells what the file has to say beside its shape |
@@ -319,8 +339,9 @@ You can use models that were made for Unity, Unreal, Godot or Blender:
 2. Put it in a place by the name of the file. `put("Old_Chair", { at: [2, 0, 1] })` puts `assets/Old Chair.glb` there. `ichor help models` lists the names and sizes.
 
 - **Size:** Ichor reads it from the file. To change the size, or which way the model faces, make a file for it in `assets`. `ichor help model` shows how.
-- **Textures:** they can be PNG, JPEG, TGA, WebP, BMP, TIFF, PSD, EXR or DDS files. If one that the file names is missing, `ichor try` tells you which.
-- **Materials:** many files do not say which materials are leaves or glass, or what they sound like. Ichor does not guess it. Without it, no light goes through the leaves, and you cannot see through the glass. `ichor add model FILE` lists what a file has and writes a file for it in `assets`, with empty fields for you to fill in. `ichor help FileMaterials` shows what they mean. In a `.glb` file it can also be in the `extras` of a material: `"is": "leaves"` and `"like": "grass"`.
+- **Textures:** they can be PNG, JPEG, TGA, WebP, BMP, TIFF, PSD, EXR or DDS files. If one that the file names is missing, `ichor try` tells you which. Each lies where the file says, with `KHR_texture_transform` or without, and `scale` makes bumps steeper or flatter. All pictures of a material have to be on the same UV map. Pictures for occlusion are not used, since Ichor works out itself how much light gets to each place.
+- **Colors at the corners of a mesh:** they are multiplied with the color of the material, and their alpha with how much of it is there. If they mean something else in your file, say `vertex_colors: false`.
+- **Materials:** many files do not say which materials are leaves or glass, or what they sound like. Ichor does not guess it. Without it, no light goes through the leaves, and you cannot see through the glass. `ichor add model FILE` lists what a file has and writes a file for it in `assets`, with empty fields for you to fill in. `ichor help FileMaterials` shows what they mean. In a `.glb` file it can also be in the `extras` of a material: `"is": "leaves"` and `"like": "grass"`. What else is in `extras` does nothing. Both `ichor try` and `ichor add model` list it under `unread`, so that you find a word that is misspelt.
 - **Things nobody should see:** `hidden` in that file takes out parts by their names, like shapes for physics.
 - **Movement:** parts that move in the file can move in the game, like the sails of a windmill. `clips` in the file for the model says which movements, and `ichor help pose` shows how `play` runs them.
 - **People and animals:** `ichor add character` makes a character out of a file, and `ichor add clip` adds a movement. [BODIES.md](script/new/BODIES.md) tells how to make a body in Blender.
@@ -445,6 +466,7 @@ build/ichor do help                                # list all commands
 | `pkg/scene` | Loads scenes and models |
 | `pkg/motion` | Physics |
 | `pkg/crowd`, `pkg/people` | Where people go and how they move |
+| `pkg/clothes` | Reads the patterns of garments, looks for what is wrong in them, fits them to any body, sews them and puts them on. `assets/clothes` has garments |
 | `pkg/sound` | Sound. `pkg/coreaudio` plays it on a Mac, and `pkg/speaker` on Linux and Windows |
 | `shaders` | Shaders, shared by Metal and Slang |
 | `tools` | Scripts that download and build the assets, and train the denoiser |

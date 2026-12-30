@@ -1,0 +1,88 @@
+/// Where the pictures of a material lie on its surface. A mesh has one set of texture coordinates here, on which the picture that leads lies as it is.
+/// The others can be moved, turned and scaled against it.
+namespace ichor.scene
+
+/// The most sets of texture coordinates in a file that are read.
+priv const SETS: u64 = 4
+/// A picture that moves by less lies where it was.
+priv const NO_MOVE: f64 = 1.0e-6
+
+/// The reference to the picture whose place the texture coordinates of a mesh get.
+priv fn leading(m: GMaterial) -> Option<GTextureRef> {
+    if m.extensions is .Some(e) { if e.spec_gloss is .Some(p) { if p.diffuse_texture is .Some(r) { return .Some(r.clone()) } } }
+    if m.metal_rough is .Some(p) { if p.base_texture is .Some(r) { return .Some(r.clone()) } }
+    if m.normal is .Some(r) { return .Some(r.clone()) }
+    if m.metal_rough is .Some(p) { if p.texture is .Some(r) { return .Some(r.clone()) } }
+    m.emissive_texture.clone()
+}
+
+/// The set of texture coordinates that a picture lies on.
+fn set_of(r: GTextureRef) -> u64 {
+    if r.extensions is .Some(e) { if e.shift is .Some(t) { if t.set is .Some(n) { return n } } }
+    r.set
+}
+
+/// How `KHR_texture_transform` moves the texture coordinates of a picture: [a, b, x, c, d, y] for a u + b v + x and c u + d v + y.
+fn shift_of(r: GTextureRef) -> [f64; 6] {
+    let shift: Option<GShift> = if r.extensions is .Some(e) { e.shift.clone() } else { .None }
+    let .Some(t) = shift else { return [1.0, 0.0, 0.0, 0.0, 1.0, 0.0] }
+    let part: fn(Vec<f64>, u64, f64) -> f64 = { v, i, none => if v.len() < 2 { none } else { v[i] } }
+    let (sin, cos) = (std.f64.sin(t.rotation), std.f64.cos(t.rotation))
+    let (x, y) = (part(t.scale, 0, 1.0), part(t.scale, 1, 1.0))
+    [cos * x, sin * y, part(t.offset, 0, 0.0), -sin * x, cos * y, part(t.offset, 1, 0.0)]
+}
+
+/// Moves texture coordinates that way.
+fn shift_all(by: [f64; 6], mut coords: Vec<f32>) {
+    for i in 0..coords.len() / 2 {
+        let (u, v) = (coords[i * 2].to_f64(), coords[i * 2 + 1].to_f64())
+        coords[i * 2] = (by[0] * u + by[1] * v + by[2]).to_f32()
+        coords[i * 2 + 1] = (by[3] * u + by[4] * v + by[5]).to_f32()
+    }
+}
+
+/// Where a picture lies on coordinates that have been moved as `lead` says, or nothing where that has left no way back.
+fn placing_on(lead: GTextureRef, r: GTextureRef) -> Option<Placing> {
+    let (a, b) = (shift_of(lead), shift_of(r))
+    if a == b { return .Some(Placing {}) }
+    let area = a[0] * a[4] - a[1] * a[3]
+    if area.abs() < 1.0e-12 { return .None }
+    let back: [f64; 4] = [a[4] / area, -a[1] / area, -a[3] / area, a[0] / area]
+    let turn: [f64; 4] = [b[0] * back[0] + b[1] * back[2], b[0] * back[1] + b[1] * back[3], b[3] * back[0] + b[4] * back[2], b[3] * back[1] + b[4] * back[3]]
+    let (x, y) = (b[2] - turn[0] * a[2] - turn[1] * a[5], b[5] - turn[2] * a[2] - turn[3] * a[5])
+    // Pictures repeat, so whole steps change nothing.
+    x -= std.f64.round(x)
+    y -= std.f64.round(y)
+    if (turn[0] - 1.0).abs() + turn[1].abs() + turn[2].abs() + (turn[3] - 1.0).abs() + x.abs() + y.abs() < NO_MOVE { return .Some(Placing {}) }
+    .Some(Placing { across: math.Vec2.new(turn[0].to_f32(), turn[1].to_f32()), down: math.Vec2.new(turn[2].to_f32(), turn[3].to_f32()), shift: math.Vec2.new(x.to_f32(), y.to_f32()) })
+}
+
+/// Where the picture for one thing lies in a material that has been checked.
+fn placing_in(m: GMaterial, r: Option<GTextureRef>) -> Placing {
+    if leading(m) is .Some(lead) { if r is .Some(x) { return placing_on(lead, x) ?? Placing {} } }
+    Placing {}
+}
+
+/// Refuses pictures of a material that lie where they can't be shown.
+fn check_places(m: GMaterial, path: str, i: u64) fails { BadFile } {
+    let .Some(lead) = leading(m) else { return }
+    let (of, on) = (called(m, i), set_of(lead))
+    if on >= SETS { fail BadFile { path: path.clone(), why: "$of has pictures on TEXCOORD_$on, and only the first $SETS sets of coordinates are read. Take out the sets in the file that nothing needs" } }
+    let glows = m.emissive.any(|x| x > 0.0)
+    let all: Vec<(str, Option<GTextureRef>)> = [("the normals", m.normal.clone()), ("the light that it gives off", if glows { m.emissive_texture.clone() } else { .None })]
+    if m.extensions is .Some(e) && e.spec_gloss is .Some(p) { all.append_move([("what it mirrors", p.specular_texture.clone())]) }
+    else if m.metal_rough is .Some(p) { all.append_move([("roughness and metal", p.texture.clone())]) }
+    let way_out = "Bake it onto the coordinates of the others in the program that made the file, or name a picture for it in the materials of the model"
+    for x in all {
+        let .Some(r) = x.1 else { continue }
+        if set_of(r) != on { fail BadFile { path: path.clone(), why: "$of has its picture for ${x.0} on TEXCOORD_${set_of(r)} and the first of its pictures on TEXCOORD_$on, and a surface has one set of coordinates here. $way_out" } }
+        if placing_on(lead, r) is .None { fail BadFile { path: path.clone(), why: "$of scales the first of its pictures to nothing with KHR_texture_transform, and the one for ${x.0} not. $way_out" } }
+    }
+    // These are the engine's own, and lie as the one that leads unless they say something else.
+    let .Some(e) = m.extras else { return }
+    for x in [("gloss", e.gloss.clone()), ("strands", e.strands.clone()), ("fabrics", e.fabrics.clone()), ("stones", e.stones.clone())] {
+        let .Some(r) = x.1 else { continue }
+        if set_of(r) == 0 && r.extensions is .None { continue }
+        if set_of(r) != on || (placing_on(lead, r) ?? Placing { shift: math.Vec2.ONE }).moves() { fail BadFile { path: path.clone(), why: "$of has ${x.0} in its extras with another place on the surface than the first of its pictures, and that one always lies as the first. Take texCoord and KHR_texture_transform out of ${x.0}, and make its picture to fit" } }
+    }
+}

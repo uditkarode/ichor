@@ -31,6 +31,9 @@ fn library_of(engine: str, game: str) -> str needs { ichor.sound.Decoder, std.sy
     j.key("clips")
     put_clips(mut j, std.path.join(game, OWN_CLIPS))?
     put_animals(mut j, folders)?
+    put_people(mut j, folders)?
+    put_bodies(mut j, folders)?
+    put_garments(mut j, [std.path.join(f, CLOTHES) for f in [engine.clone(), game.clone()]])?
     j.end_object()
     j.finish()
 }
@@ -55,23 +58,123 @@ test "a line of the list of props that has no size is refused" {
     for bad in ["cup", "cup | 0.1 x 0.2 | CC0 | Ann", "cup | wide | CC0 | Ann"] { assert (try listed_in(bad)).ok() is .None }
 }
 
-/// The movements in a folder, by name: how long each takes, whether it goes on, and at how many meters a second.
-priv fn put_clips(mut j: std.json.Writer, folder: str) needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+/// Which of the figures garments fit.
+priv fn put_bodies(mut j: std.json.Writer, folders: [str]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    j.key("bodies")
+    j.begin_array()
+    for path in folders {
+        if !std.sys.Fs.exists(path)? { continue }
+        for e in std.sys.Fs.list(path)? {
+            let file = std.path.join(path, "${e.name}/${e.name}.gltf")
+            if e.name.contains(".") || !std.sys.Fs.exists(file)? { continue }
+            if ichor.scene.takes_clothes(std.sys.Fs.read_text(file) ?? "") { j.str(e.name) }
+        }
+    }
+    j.end_array()
+}
+
+/// The file of a garment. One of the game goes before one of the engine with the same name.
+fn garment_file(folders: ichor.game.Folders, name: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    for from_ in [folders.game.clone(), folders.engine.clone()] {
+        let file = std.path.join(from_, "$CLOTHES/$name/$name${ichor.clothes.ENDING}")
+        if std.sys.Fs.exists(file)? { return .Some(file) }
+    }
+    .None
+}
+
+/// The garments in some folders, by name. One of the game goes before one of the engine with the same name.
+fn put_garments(mut j: std.json.Writer, folders: [str]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all: Map<str, str> = Map.new()
+    for path in folders {
+        if !std.sys.Fs.exists(path)? { continue }
+        for e in std.sys.Fs.list(path)? {
+            let file = std.path.join(path, "${e.name}/${e.name}${ichor.clothes.ENDING}")
+            if std.sys.Fs.exists(file)? { all.insert(e.name.clone(), file) }
+        }
+    }
+    let names = [n.clone() for n in all.keys_view()]
+    names.sort()
+    j.key("garments")
+    j.begin_object()
+    for n in names {
+        j.key(n)
+        j.begin_object()
+        try {
+            let label = ichor.clothes.load_label(all.lookup(n) ?? "")?
+            j.field_str("title", label.title)
+            j.field_f64("order", label.order.to_f64())
+            j.field_str("fabric", label.fabric)
+            j.field_bool("tucked", label.tucked)
+        } catch { ichor.scene.BadFile { why, .. } => j.field_str("why", why), _ => ? }
+        j.end_object()
+    }
+    j.end_object()
+}
+
+/// The movements in a folder, by name: how long each takes, whether it goes on, at how many meters a second, and the way of the body for a stance.
+/// One with something wrong in its file has only `why`.
+priv fn put_clips(mut j: std.json.Writer, folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     j.begin_object()
     if std.sys.Fs.exists(folder)? {
         let names = [e.name.clone() for e in std.sys.Fs.list(folder)? if e.name.ends_with(".gltf")]
         names.sort()
         for n in names {
-            let clips = try { ichor.scene.load_clips(std.path.join(folder, n))? } catch { ichor.scene.BadFile { path, why } => fail Refused { why: "the movement $path can't be read: $why" }, _ => ? }
-            if clips.len() == 0 { continue }
             j.key(n[..n.len() - 5])
             j.begin_object()
-            j.field_f64("seconds", std.f64.round(clips[0].seconds.to_f64() * 100.0) / 100.0)
-            j.field_bool("loops", clips[0].loops)
-            j.field_f64("speed", std.f64.round(clips[0].speed.to_f64() * 100.0) / 100.0)
+            let bad = ""
+            let moves = try { ichor.scene.load_moves(std.path.join(folder, n))? } catch {
+                ichor.scene.BadFile { why, .. } => { bad = why; Vec<ichor.scene.Movement>.new() }
+                _ => ?
+            }
+            if bad == "" && moves.len() != 1 { bad = "it has ${moves.len()} clips, and a clip of a game is one in a file of its name" }
+            if bad != "" { j.field_str("why", bad) } else {
+                j.field_f64("seconds", std.f64.round(moves[0].clip.seconds.to_f64() * 100.0) / 100.0)
+                j.field_bool("loops", moves[0].clip.loops)
+                j.field_f64("speed", std.f64.round(moves[0].clip.speed.to_f64() * 100.0) / 100.0)
+                for w in ichor.scene.WAYS_ON { if moves[0].way == .Some(w.1) { j.field_str("way", w.0) } }
+            }
             j.end_object()
         }
     }
+    j.end_object()
+}
+
+/// What the figures look like, by name, what the files of people say about their bodies, and what is wrong with the files of others.
+priv fn put_people(mut j: std.json.Writer, folders: [str]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all: Vec<(str, ichor.scene.FigureWords)> = []
+    let broken: Vec<(str, str)> = []
+    for path in folders {
+        if !std.sys.Fs.exists(path)? { continue }
+        for e in std.sys.Fs.list(path)? {
+            let file = std.path.join(path, "${e.name}/${e.name}.gltf")
+            if e.name.contains(".") || !std.sys.Fs.exists(file)? { continue }
+            let animal = std.sys.Fs.exists(std.path.join(path, "${e.name}/creature.json"))?
+            try { all.push((e.name.clone(), if animal { ichor.scene.figure_words(file)? } else { ichor.scene.person_words(file)? })) } catch {
+                ichor.scene.BadFile { why, .. } => broken.push((e.name.clone(), why))
+                _ => ?
+            }
+        }
+    }
+    j.key("about")
+    j.begin_object()
+    for x in all { if x.1.about != "" { j.field_str(x.0, x.1.about) } }
+    j.end_object()
+    j.key("people")
+    j.begin_object()
+    for x in all {
+        if x.1.person == "" { continue }
+        j.key(x.0)
+        j.begin_object()
+        j.field_str("person", x.1.person)
+        // As they stand in the file, which has no more than a tenth of a millimeter.
+        for (key, meters) in [("height", x.1.height), ("eyes", x.1.eyes)] { j.field_f64(key, std.f64.round(meters.to_f64() * 10000.0) / 10000.0) }
+        j.field_bool("sits", x.1.sits)
+        j.end_object()
+    }
+    j.end_object()
+    j.key("broken")
+    j.begin_object()
+    for x in broken { j.field_str(x.0, x.1) }
     j.end_object()
 }
 
@@ -112,6 +215,8 @@ const FIGURES: [str; 3] = ["assets/people", "assets/honore/people", "assets/anim
 const OWN_FIGURES: str = "assets/figures"
 /// And the movements that `ichor add clip` made for it.
 const OWN_CLIPS: str = "assets/clips"
+/// The garments, in the folder of the engine and in that of a game, each in a folder with its name.
+const CLOTHES: str = "assets/clothes"
 
 /// What the commands about games take.
 const GAME_OPTIONS: [str; 11] = ["game", "place", "test", "seed", "engine", "runs", "seconds", "timeout", "replay", "mark", "out"]
@@ -128,6 +233,7 @@ priv fn whole(x: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { st
 /// Runs a command about a game and returns its answer.
 fn about_game(command: str, args: [str]) -> str needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError, ichor.motion.MotionError } {
     if command == "find" { return look_for(args)? }
+    if command == "check" && !args.any(|a| a == "body") { return check_file(args)? }
     if command == "add" || command == "check" { return run_tool(option(args, "engine") ?? ".", command, args)? }
     let rest = rest_of(args)
     if rest != "" && (command == "try" || command == "bots" || command == "brief") { fail Refused { why: "\"$rest\" is no option here. There are ${std.text.join([o.clone() for o in GAME_OPTIONS], ", ")}, each with a = behind it", example: "ichor $command game=games/cafe_night" } }
@@ -227,7 +333,7 @@ test "the movements in the folder of a game have a name, a length and a speed" {
     for x in [0.0f32, 1.5, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0] { b.push_u32_le(x.to_bits()) }
     std.sys.Fs.make_dir_all("g/assets/clips")?
     std.sys.Fs.write("g/assets/clips/wade.bin", b.view_of().to_vec())?
-    std.sys.Fs.write("g/assets/clips/wade.gltf", std.bytes.of_str("{\"buffers\":[{\"uri\":\"wade.bin\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":8},{\"buffer\":0,\"byteOffset\":8,\"byteLength\":32}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":2,\"min\":[0],\"max\":[1.5]},{\"bufferView\":1,\"componentType\":5126,\"count\":2}],\"nodes\":[{\"name\":\"Root\"}],\"animations\":[{\"name\":\"m_wade\",\"channels\":[{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"rotation\"}}],\"samplers\":[{\"input\":0,\"output\":1}],\"extras\":{\"speed\":0.5,\"loops\":false}}]}"))?
-    assert library_of("e", "g")?.contains("\"clips\":{\"wade\":{\"seconds\":1.5,\"loops\":false,\"speed\":0.5}}")
+    std.sys.Fs.write("g/assets/clips/wade.gltf", std.bytes.of_str("{\"buffers\":[{\"uri\":\"wade.bin\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":8},{\"buffer\":0,\"byteOffset\":8,\"byteLength\":32}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":2,\"min\":[0],\"max\":[1.5]},{\"bufferView\":1,\"componentType\":5126,\"count\":2}],\"nodes\":[{\"name\":\"Root\"}],\"animations\":[{\"name\":\"m_wade\",\"channels\":[{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"rotation\"}}],\"samplers\":[{\"input\":0,\"output\":1}],\"extras\":{\"for\":\"all\",\"does\":\"wades\",\"speed\":0.5,\"loops\":false,\"lead\":0.2,\"way\":\"walks\",\"contacts\":{\"left\":[],\"right\":[]}}}]}"))?
+    assert library_of("e", "g")?.contains("\"clips\":{\"wade\":{\"seconds\":1.5,\"loops\":false,\"speed\":0.5,\"way\":\"walks\"}}")
     assert library_of("e", "h")?.contains("\"clips\":{}")
 } }

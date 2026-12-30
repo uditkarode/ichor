@@ -50,7 +50,7 @@ priv fn cast_of(s: ichor.scene.Skeleton, move facts: CreatureFacts) -> Cast {
     }
     let names: Vec<str> = [n.clone() for n in s.names]
     let clips: Vec<ichor.scene.Clip> = [ichor.scene.Clip { name: "idle", seconds: 1.0, names: names.clone(), poses: [p for p in s.rest] }, ichor.scene.Clip { name: "walk", seconds: 1.0, speed: 0.45, names, poses: steps }]
-    let c = Cast.new([ichor.scene.Clip { name: name.clone(), seconds: 1.0, speed, names: [n.clone() for n in s.names], poses: [p for p in s.rest] } for (name, speed) in [("m_idle_neutral_01", 0.0f32), ("m_walk_neutral_01", 1.2)]])
+    let c = Cast.new([])
     c.add_creature("dog", s, move facts, move clips)
     c
 }
@@ -244,6 +244,28 @@ test "the head of one that lies is not in the ground, wherever its idle clip has
     assert (eyes_and_mouth(c, .None, true).0 - facts_of().eyes_in("die").to_f32()).abs() < 0.01
     assert sleeps.1 > 0.0 && sleeps.1 < 0.06
     assert eats.1 > 0.0 && eats.1 < 0.2
+}
+
+test "the elbows of an animal that lies are on the ground, and its forearms ahead of them" {
+    let c = cast_of(dog(), facts_of())
+    let a = Actor.new(c, 0, 1)
+    a.now = State { at: math.Vec3.ZERO, heading: 0.0 }
+    let front = a.turn().mul_vec3(math.Vec3.Z)
+    for n in 0..240u64 {
+        a.now.stunt = .Some(Stunt { habit: .Some(.Lie), since: n.to_f32() / 60.0, seconds: 100.0 })
+        let _ = a.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) })
+        let (now, _) = a.bones(c)
+        for first in [6u64, 10] {
+            assert now[first + 1].at.y > 0.02
+            assert (now[first].at.distance(now[first + 1].at) - 0.199).abs() < 0.002
+            assert (now[first + 1].at.distance(now[first + 2].at) - 0.175).abs() < 0.002
+        }
+    }
+    let (now, _) = a.bones(c)
+    for first in [6u64, 10] {
+        assert now[first + 1].at.y < 0.05
+        assert now[first + 2].at.sub(now[first + 1].at).dot(front) > 0.15
+    }
 }
 
 test "one with two legs sleeps with its head up" {

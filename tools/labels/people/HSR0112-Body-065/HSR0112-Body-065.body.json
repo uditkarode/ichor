@@ -1,0 +1,33 @@
+{
+  "person": "woman",
+  "bones": {
+    "hips": {"at": [-0.0008, 0.8746, -0.0287], "up": [-0.0651, 0.9976, 0.0254], "front": [0.2474, 0.0408, -0.968]},
+    "spine": {"at": [-0.0083, 0.9895, -0.0257], "up": [-0.0651, 0.9976, 0.0254], "front": [0.2431, 0.0405, -0.9692]},
+    "chest": {"at": [-0.0179, 1.1361, -0.022], "up": [-0.0651, 0.9976, 0.0254], "front": [0.2387, 0.0403, -0.9702]},
+    "upperChest": {"at": [-0.0274, 1.2827, -0.0183], "up": [-0.0651, 0.9976, 0.0254], "front": [0.235, 0.04, -0.9712]},
+    "neck": {"at": [-0.0354, 1.4498, -0.0261], "up": [-0.0244, 0.9994, -0.0238], "front": [0.4267, -0.0111, -0.9043]},
+    "head": {"at": [-0.0174, 1.4838, -0.0413], "up": [0.0373, 0.9968, -0.0711], "front": [0.6334, -0.0787, -0.7698]},
+    "leftUpperArm": {"at": [-0.1945, 1.3672, -0.0552]},
+    "leftLowerArm": {"at": [-0.2317, 1.1029, -0.0356]},
+    "leftHand": {"at": [-0.2256, 0.8262, -0.0583], "fingers": [-0.4257, -0.892, 0.152], "palm": [0.8908, -0.4426, -0.1024]},
+    "leftUpperLeg": {"at": [-0.0926, 0.8726, -0.0522]},
+    "leftLowerLeg": {"at": [-0.0806, 0.466, -0.0238]},
+    "leftFoot": {"at": [-0.0821, 0.0816, -0.0053], "sole": [-0.0001, -0.0831, 0.0]},
+    "leftToes": {"at": [-0.0363, 0.0083, -0.1311]},
+    "rightUpperArm": {"at": [0.1263, 1.403, 0.0239]},
+    "rightLowerArm": {"at": [0.3035, 1.2486, -0.0524]},
+    "rightHand": {"at": [0.209, 1.4509, -0.1391], "fingers": [-0.25, 0.9507, -0.1836], "palm": [-0.8968, -0.2989, -0.3261]},
+    "rightUpperLeg": {"at": [0.091, 0.8766, -0.0051]},
+    "rightLowerLeg": {"at": [0.0739, 0.485, -0.0011]},
+    "rightFoot": {"at": [0.0528, 0.0838, 0.0508], "sole": [0.0002, -0.0843, 0.0001]},
+    "rightToes": {"at": [0.0998, 0.0112, -0.0627]},
+    "leftEye": {"at": [0.0237, 1.5982, -0.1159]},
+    "rightEye": {"at": [0.0601, 1.5975, -0.0852]}
+  },
+  "materials": {"scan": {"layer": "body", "labels": "HSR0112-Body-065.png", "bones": "HSR0112-Body-065_bones.png", "strands": "HSR0112-Body-065_strands.png"}},
+  "figures": {
+    "Female_Scan_blond": {"about": "older woman, short light brown hair, black suit over a gray top, drinks out of a cup", "hair": {"style": "short", "color": [0.3, 0.195, 0.115]}}
+  },
+  "source": "https://huggingface.co/datasets/digitalrealitylab/HSRD-100 HSR0112-Body-065, HSRD-100: 100 High-Quality 3D Human Scans Dataset, Digital Reality Lab, 2025",
+  "license": "CC BY 4.0"
+}

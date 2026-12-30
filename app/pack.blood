@@ -11,7 +11,7 @@ priv const PACK_EXAMPLE: str = "ichor pack game=games/cafe_night for=windows"
 priv const PACK_NS: u64 = 1_800_000_000_000
 
 /// A file for the package: where it is, where it goes below `data`, what it counts as in the answer, and whether it says itself who made it.
-priv struct Load { from_: str, to: str, of: str, told: bool }
+struct Load { from_: str, to: str, of: str, told: bool }
 /// What the files beside a model count as, and whether it says itself who made it.
 priv struct Home { of: str, told: bool }
 
@@ -65,6 +65,25 @@ priv fn Cargo.home_of(c: Cargo, path: str) -> Option<Home> {
     }
 }
 
+/// Adds the folder of a garment, whose file says who made it.
+fn Cargo.add_garment(mut c: Cargo, name: str) needs { std.sys.Fs } fails { Refused, std.sys.IoError, ichor.scene.BadFile } {
+    let .Some(file) = garment_file(c.folders, name)? else { return }
+    if c.files.contains(c.whole(file)) { return }
+    let label = ichor.clothes.load_label(file)?
+    c.sources.check("the garment $name", label.license)?
+    c.said.push(Credited { what: label.title, source: label.source, license: label.license })
+    let folder = std.path.parent(file) ?? "."
+    for e in std.sys.Fs.list(folder)? { if !(std.sys.Fs.stat(std.path.join(folder, e.name))?.kind is .Dir) { c.add_told(std.path.join(folder, e.name), "clothes", true) } }
+}
+
+/// All garments that someone in a place can come to wear.
+fn garments_in(f: ichor.game.Filling) -> Vec<str> {
+    let out: Vec<str> = []
+    for list in [p.wardrobe.clone() for p in f.people] { for name in list { if !out.contains(name) { out.push(name.clone()) } } }
+    for name in f.player_wardrobe { if !out.contains(name) { out.push(name.clone()) } }
+    out
+}
+
 /// What the place of a game names, in the form of script/runtime/handover.ts.
 @derive(std.Json) priv struct NamedModel { name: str, file: Option<str>, off: Option<str> }
 @derive(std.Json) priv struct NamedBy { models: Vec<NamedModel> }
@@ -94,21 +113,21 @@ priv fn Cargo.add_place(mut c: Cargo, made: Made) needs { std.sys.Fs } fails { R
         let from_ = [std.path.join(c.folders.engine, f) for f in FIGURES]
         if !FIGURES.any(|f| f == own) { from_.push(std.path.join(c.folders.engine, own)) }
         from_.push(std.path.join(c.folders.game, OWN_FIGURES))
-        let looks = ichor.scene.Scene.new()
-        let women: Vec<bool> = []
+        let whose: Vec<ichor.scene.Whose> = []
         for name in figures {
             let .Some(path) = figure_file(from_, name)? else { continue }
             check_figure(c.sources, name, path)?
             c.add_model(path, "figures")?
-            looks.add_gltf(path)?
-            women.push(ichor.people.is_woman(name, looks.rigs[looks.rigs.len() - 1].skeleton))
+            let w = ichor.scene.figure_words(path)?
+            if w.person != "" { whose.push(w.moves) }
         }
         // The clips of scenes are for the people whom these place. A game has its own characters there.
         for clips in [std.path.join(c.folders.engine, "${FIGURES[0]}/clips"), std.path.join(c.folders.game, OWN_CLIPS)] {
             if !std.sys.Fs.exists(clips)? { continue }
-            for e in std.sys.Fs.list(clips)? { if e.name.ends_with(".gltf") && women.any(|w| ichor.people.is_for(e.name, w)) { c.add_model(std.path.join(clips, e.name), "movements")? } }
+            for e in std.sys.Fs.list(clips)? { if e.name.ends_with(".gltf") && ichor.scene.has_moves_for(std.path.join(clips, e.name), whose)? { c.add_model(std.path.join(clips, e.name), "movements")? } }
         }
     }
+    for name in garments_in(filling) { c.add_garment(name)? }
     for t in made.scene.threads()? { c.add(t.path, "materials") }
     if made.scene.bare_cloth()? is .Some(why) { if !c.lacks.contains(why) { c.lacks.push(why.clone()) } }
     let pictures: Vec<str> = []

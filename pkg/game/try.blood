@@ -68,7 +68,8 @@ pub fn Game.set(mut g: Game, place: str, library: str) -> Set needs { ichor.scri
         ichor.scene.BadFile { path, why } => fail Broken { why: "$path: $why" }
         _ => ?
     }
-    m.host(f.people.len(), ichor.sound.Stuff.Cloth.index())?
+    for file in s.files.items_view() { g.used.insert(file.clone()) }
+    m.host([p.tall.to_f32() for p in f.people], ichor.sound.Stuff.Cloth.index())?
     st.fill(mut m, f, movers)?
     Set { stage: st, motion: m }
 }
@@ -135,6 +136,7 @@ priv fn Game.go_through(mut g: Game, library: str, aim: Aim) -> str needs { icho
     if stops {
         // What does not fit is told all the same. That a place does not begin at all comes from the mistakes.
         for p in places { let _ = try { g.set(p, library)? } catch { Wrong { .. } => continue, ichor.motion.MotionError { .. } => continue, _ => ? } }
+        g.tell_spare(library)?
         return g.tell("engine_answer", "", library)?
     }
     let tests: Vec<str> = [t.name.clone() for t in about.tests if places.contains(t.place) && t.name.contains(word)]
@@ -157,8 +159,16 @@ priv fn Game.go_through(mut g: Game, library: str, aim: Aim) -> str needs { icho
             let _ = g.call(mut set.stage, mut set.motion, "engine_cutscenes", "")?
         }
     }
+    g.tell_spare(library)?
     if tests.len() > 0 { std.sys.Fs.write(g.folders.out(TIMES), std.bytes.of_str(g.tell("engine_times", read(g.folders.out(TIMES))?, library)?))? }
     g.tell("engine_answer", std.json.encode(tests), library)?
+}
+
+/// Tells what nothing reads in the model files, once the places are laid.
+priv fn Game.tell_spare(mut g: Game, library: str) needs { ichor.script.Js, std.sys.Fs } fails { Wrong, std.sys.IoError } {
+    let used = [f.clone() for f in g.used.items_view()]
+    used.sort()
+    let _ = g.tell("engine_spare", spare_in(g.folders, used)?, library)?
 }
 
 /// What `engine_shares` needs: the tests, how long they took the last time, and how many processes there can be.
