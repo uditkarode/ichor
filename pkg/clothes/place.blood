@@ -553,9 +553,13 @@ fn draw_on(sheet: ichor.cloth.Sheet, cuts: [Cut], move layers: Layers, steps: St
                 points[i] = p.sub(along.scale(std.f32.min(SKIN_GRIPS * (off_skin[i] - far) / std.f32.max(along.length(), 1.0e-9), 1.0)))
                 if off > 0.0 { before[i] = before[i].add(out.scale(off)) }
             }
+            layers.zip(mut points, mut before)
         }
     }
-    for _ in 0..AT_LAST { field.lift(sheet, mut points, off_skin) }
+    for _ in 0..AT_LAST {
+        field.lift(sheet, mut points, off_skin)
+        layers.zip(mut points, mut before)
+    }
     let (lies, moves) = (lying(cut[0..sides], points, field), moved(cuts, points, seen))
     lies.moves = moves.fold(0.0f32) { s, m => std.f32.max(s, m) }
     for i in 0..points.len() { lies.fastest = std.f32.max(lies.fastest, points[i].distance(seen[i])) }
@@ -614,7 +618,7 @@ fn Made.carried(m: Made, other: Made, points: [math.Vec3]) -> Vec<math.Vec3> {
     out
 }
 
-priv fn spot_at(sheet: ichor.cloth.Sheet, points: [math.Vec3], s: ichor.cloth.Spot) -> math.Vec3 {
+fn spot_at(sheet: ichor.cloth.Sheet, points: [math.Vec3], s: ichor.cloth.Spot) -> math.Vec3 {
     let t = sheet.triangles[s.triangle.to_u64()].points
     points[t[0].to_u64()].scale(1.0 - s.second - s.third).add(points[t[1].to_u64()].scale(s.second)).add(points[t[2].to_u64()].scale(s.third))
 }

@@ -158,21 +158,21 @@ priv fn chords(of: Outline, piece: u32, high: f32) -> Vec<Chord> {
     [Chord { piece, left: ends[k * 2].0, right: ends[k * 2 + 1].0, from_: (ends[k * 2].1, ends[k * 2].2), to: (ends[k * 2 + 1].1, ends[k * 2 + 1].2) } for k in 0..ends.len() / 2]
 }
 
-/// The place that an edge is sewn or zipped to.
+/// The place that an edge is sewn or zipped to. A piece that is sewn along a zip lies behind the opening, and the way around goes on beyond that.
 fn Garment.across(g: Garment, piece: u32, at: (u32, f32)) -> Option<(u32, u32, f32)> {
     let own = Side { piece, edge: at.0 }
+    for f in g.fastenings {
+        if f.at is .Along { side: a } { if f.to is .Some(.Along { side: b }) {
+            if a == own { return .Some((b.piece, b.edge, 1.0 - at.1)) }
+            if b == own { return .Some((a.piece, a.edge, 1.0 - at.1)) }
+        } }
+    }
     for s in g.seams {
         // What lies beneath a piece is only caught in its seam, and the way goes on beyond that.
         if g.layered(s) { continue }
         let share = if s.turned { at.1 } else { 1.0 - at.1 }
         if s.a == own { return .Some((s.b.piece, s.b.edge, share)) }
         if s.b == own { return .Some((s.a.piece, s.a.edge, share)) }
-    }
-    for f in g.fastenings {
-        if f.at is .Along { side: a } { if f.to is .Some(.Along { side: b }) {
-            if a == own { return .Some((b.piece, b.edge, 1.0 - at.1)) }
-            if b == own { return .Some((a.piece, a.edge, 1.0 - at.1)) }
-        } }
     }
     .None
 }

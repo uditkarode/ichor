@@ -189,6 +189,14 @@ pub fn Garment.graded(g: Garment, to: Measures) -> Garment fails { Fault } {
         notch(g, mut out, map)
     }
     notch(g, mut out, COLLARS)
+    // A piece behind or over an opening goes on from the one that it is sewn to, and gets longer and wider from the same line as that.
+    for i in 0..g.panels.len() {
+        let .Some((own, other)) = g.along_opening(i.to_u32()) else { continue }
+        let (p, q) = (g.panels[i].clone(), g.panels[other.piece.to_u64()].clone())
+        let .Some(o) = out.panels[other.piece.to_u64()].grade else { continue }
+        let middle: fn(Panel, u32) -> f32 = { p, edge => let xs = [p.seen(at).x for at in p.along(edge, even_shares(12))]; xs.fold(0.0f32) { s, x => s + x } / xs.len().to_f32() }
+        out.panels[i].grade = .Some(Grade { high: l.high[i], line: o.line + middle(p, own.edge) - middle(q, other.edge), tall: o.tall.clone(), wide: o.wide.clone() })
+    }
     for i in 0..g.panels.len() { fit_band(g, mut out, l, i) }
     for k in 0..out.patches.len() { for n in 0..out.patches[k].sewn.len() {
         // A patch keeps its size, and its middle goes where the pieces go.
@@ -226,6 +234,19 @@ pub fn Garment.graded(g: Garment, to: Measures) -> Garment fails { Fault } {
         if (off - 1.0).abs() > std.f32.max(APART.0, APART.1 / out.panels[s.b.piece.to_u64()].length(s.b.edge)) { fail Fault { at: "made_for", why: "for this body ${g.panels[s.a.piece.to_u64()].name} and ${g.panels[s.b.piece.to_u64()].name} no longer have the same length where they are sewn together: ${cm(out.panels[s.a.piece.to_u64()].length(s.a.edge))} and ${cm(out.panels[s.b.piece.to_u64()].length(s.b.edge))}", right: "pieces that are made for a body that is more like it" } }
     }
     out
+}
+
+/// The edge by which a piece is sewn along a zip, and the edge there that the zip closes.
+priv fn Garment.along_opening(g: Garment, piece: u32) -> Option<(Side, Side)> {
+    for s in g.seams { if !g.layered(s) { for (own, other) in [(s.a, s.b), (s.b, s.a)] {
+        if own.piece != piece || own.piece == other.piece { continue }
+        for f in g.fastenings {
+            let .Along { side: a } = f.at else { continue }
+            let .Some(.Along { side: b }) = f.to else { continue }
+            if other == a || other == b { return .Some((own, other)) }
+        }
+    } } }
+    .None
 }
 
 /// How long the own edges of a piece are that are sewn to pieces of other parts of the body, before and after it is fitted.
