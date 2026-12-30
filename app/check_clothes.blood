@@ -52,3 +52,13 @@ test "a file of a garment is told with all that is wrong, and where" {
     let answer = tell_garment("{\n  \"ichor\": \"garment 1\",\n  \"title\": 5\n}")
     assert answer.starts_with("{\"ok\":false,\"why\":\"") && answer.contains("{\"at\":\"title\",\"line\":3,\"why\":\"it is 5\"") && answer.contains("\"at\":\"pattern\",\"line\":1")
 }
+
+test "the garment that ichor help patterns shows has no faults" {
+    provide { std.sys.Host } {
+        let parts = std.sys.Fs.read_text("script/runtime/patterns.ts")?.split("`")
+        // The first text between backquotes is the example.
+        let at = parts.find_index(|p| p.starts_with("{\n  \"ichor\": \"garment 1\"")) ?? 0
+        let answer = tell_garment(parts[at])
+        if !answer.starts_with("{\"ok\":true") { std.test.fail_msg(answer) }
+    }
+}
