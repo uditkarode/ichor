@@ -110,6 +110,8 @@ pub struct World {
     /// What moves all cloth of the scene, if it has any, and whether each sheet moves now. The others lie still until something wakes them.
     pub sheets: Vec<Sheets> = []
     sheets_awake: Vec<bool>
+    /// Those that were laid down somewhere since the last picture in which time went by.
+    sheets_laid: Vec<bool>
     /// The movers that show each sheet.
     priv sheet_movers: Vec<(u32, u64)>
     /// The solids of the cloth that go where a mover is.
@@ -766,6 +768,10 @@ pub fn World.settle_wind(mut w: World, mut b: Bending, c: Camera, aspect: f32, w
         }
     }
     let calm = wind.length_sq() == 0.0
+    if !still {
+        for (sheet, m) in w.sheet_movers { if w.sheets_laid[sheet.to_u64()] { w.movers[m].was = no_place(w.movers[m].now) } }
+        for i in 0..w.sheets_laid.len() { w.sheets_laid[i] = false }
+    }
     if w.sheets.len() > 0 { for i in 0..w.sheets_awake.len() { w.sheets_awake[i] = w.sheets[0].awake(i.to_u32()) } }
     let (wide, zoom) = view_cone(c, aspect)
     let forward = c.forward.normalize_or_zero()
@@ -835,6 +841,12 @@ priv const FAR_MOVE: f32 = 0.5
 pub fn World.show_sheet(mut w: World, sheet: u32, shown: bool) {
     w.sheets[0].put_away(sheet, !shown)
     for (n, m) in w.sheet_movers { if n == sheet { w.movers[m].shown = shown } }
+}
+
+/// Lays a sheet down somewhere else. It is there at once, and nothing of the last frame belongs to it.
+pub fn World.lay_sheet(mut w: World, sheet: u32, points: [math.Vec3]) needs { ichor.gpu.Gpu } {
+    w.sheets[0].put(sheet, points)
+    w.sheets_laid[sheet.to_u64()] = true
 }
 
 /// A solid of the cloth that goes where a mover is, whether that was shown in the last step, and whether it was put where it is since then.
@@ -1641,6 +1653,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         swingers
         leafy
         sheets_awake: std.Vec.filled(s.cloth.sheets.len(), true)
+        sheets_laid: std.Vec.filled(s.cloth.sheets.len(), false)
         sheet_movers
         carried
         places

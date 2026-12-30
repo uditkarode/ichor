@@ -87,7 +87,7 @@ priv fn Session.dress_cloth(mut s: Session, i: u64) needs { ichor.gpu.Gpu } fail
     let (shows, hides) = (d.away && !away, away && !d.away)
 
     if anew is .Some(points) {
-        s.r.world.sheets[0].put(sheet, points)
+        s.r.world.lay_sheet(sheet, points)
         s.plays[0].draped[i].laid = laid
         s.plays[0].draped[i].waits = TELLS_AFTER
         s.plays[0].draped[i].fault = ""

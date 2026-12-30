@@ -3368,7 +3368,7 @@ test "sheets move in every frame until they sleep, and stand still while no time
     }
 }
 
-test "what is put somewhere takes no cloth along" {
+test "what is put somewhere has no place in the last frame, and takes no cloth along" {
     provide { ichor.gpu.NoCard, std.sys.Host } {
         let dev = ichor.gpu.Gpu.open(Set.new(), "")?
         defer ichor.gpu.Gpu.close(dev)
@@ -3378,6 +3378,20 @@ test "what is put somewhere takes no cloth along" {
         scene.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
         let view_ = scene.view
         let world = World.load(dev, move scene, 64, "shaders")?
+        let c = Camera { eye: view_.eye, forward: view_.forward, fov_y: view_.fov_y }
+        let has_past: fn(World, u32) -> bool = { w, sheet => w.sheet_movers.any(|x| x.0 == sheet && w.movers[x.1].was == w.movers[x.1].now) }
+
+        world.lay_sheet(1, [math.Vec3.ONE for _ in 0..world.sheets[0].sheets[1].count])
+        // It gets there with the next step of the cloth, and none comes while no time goes by.
+        let _ = settled(mut world, c, true)
+        assert has_past(world, 0) && has_past(world, 1)
+        let _ = settled(mut world, c, false)
+        assert has_past(world, 0) && !has_past(world, 1)
+        let cmd = ichor.gpu.Gpu.begin(dev)
+        world.settle(cmd, dev, 0)
+        let _ = settled(mut world, c, false)
+        assert has_past(world, 0) && has_past(world, 1)
+
         assert world.carried.len() == 1
         let (solid, mover) = (world.carried[0].solid.to_u64(), world.carried[0].mover)
         for (x, put, along) in [(0.1f32, false, true), (0.3, true, false), (0.5, false, true), (9.0, false, false)] {
