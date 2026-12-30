@@ -26,15 +26,19 @@ export const FAR = 100
 interface Capsule { from: V3; to: V3; radius: number }
 interface Figure { body: Capsule; head: Capsule | null }
 
-/** Someone as a body and a head. Someone who lies is one long shape on the ground. */
+/** Someone as a body and a head. Someone who lies is one long shape on the ground. The trunk of an animal lies along the way that it looks, and is as far down as its eyes are. */
 function figureOf(w: World, p: PersonState): Figure {
-  const front = ahead(p.heading)
-  if (p.posture === "lies") return { body: { from: add(p.at, add(scale(front, -0.6), [0, 0.18, 0])), to: add(p.at, add(scale(front, 0.6), [0, 0.18, 0])), radius: 0.24 }, head: null }
-  const eyes = w.eyes(p)[1] - p.at[1]
+  const front = ahead(p.heading), animal = bodyOf(w, p), eyes = w.eyes(p)[1] - p.at[1], tall = w.sizeOf(p)
+  if (animal) {
+    const radius = animal.wide / 2, high = Math.max(animal.tall * eyes / animal.eyes - radius, radius), back = animal.long - animal.mouth - radius
+    const head = add(p.at, add(scale(front, animal.mouth - radius), [0, Math.max(eyes, radius), 0]))
+    return { body: { from: add(p.at, add(scale(front, -Math.max(back, 0)), [0, high, 0])), to: add(p.at, add(scale(front, animal.mouth / 2), [0, high, 0])), radius }, head: { from: head, to: head, radius } }
+  }
+  if (p.posture === "lies") return { body: { from: add(p.at, add(scale(front, -0.6 * tall), [0, 0.18, 0])), to: add(p.at, add(scale(front, 0.6 * tall), [0, 0.18, 0])), radius: 0.24 }, head: null }
   const low = clamp((1 - eyes / w.built(p).eyes) / (1 - EYES_LOW), 0, 1)
   const middle = add(p.at, scale(front, p.posture === "sits" ? 0 : 0.26 * low))
   const head = add(middle, [0, eyes + 0.03, 0])
-  return { body: { from: add(p.at, [0, p.posture === "sits" ? 0.5 : 0.2, 0]), to: add(middle, [0, eyes - 0.38, 0]), radius: 0.21 }, head: { from: head, to: head, radius: 0.13 } }
+  return { body: { from: add(p.at, [0, p.posture === "sits" ? 0.5 : 0.2, 0]), to: add(middle, [0, eyes - 0.38 * tall, 0]), radius: 0.21 }, head: { from: head, to: head, radius: 0.13 } }
 }
 
 /** Where a line from `from` along the unit vector `way` goes into a capsule: the meters up to there, and the way out of it. */

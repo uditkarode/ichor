@@ -5,7 +5,7 @@ const r = 0.022
 
 export default model({
   size: [0.044, 0.044, 0.19],
-  hold: { grip: "ahead", at: [0, 0.022, 0.04], thick: 0.028 },
+  hold: { grip: "ahead", at: [0, 0.022, 0.04], thumb: "front", thick: 0.028 },
   weight: 0.25,
   made_of: "metal",
   stands: "floor",

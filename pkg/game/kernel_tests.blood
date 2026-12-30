@@ -24,9 +24,10 @@ priv const TICK: str = "{\"dt\":0.0166,\"yaw\":0,\"pitch\":0,\"ahead\":0,\"side\
 
 /// A game that runs in its first place.
 struct Live { game: Game, set: Set }
-fn live(folders: Folders) -> Live needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError, ichor.motion.MotionError } {
-    let g = Game.open(folders, LIBRARY, .None)?
-    let set = g.set("yard", LIBRARY)?
+fn live(folders: Folders) -> Live needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError, ichor.motion.MotionError } { live_with(folders, LIBRARY)? }
+fn live_with(folders: Folders, library: str) -> Live needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError, ichor.motion.MotionError } {
+    let g = Game.open(folders, library, .None)?
+    let set = g.set("yard", library)?
     Live { game: g, set }
 }
 fn Live.ask(mut l: Live, function: str, text: str) -> str needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError } { l.game.call(mut l.set.stage, mut l.set.motion, function, text)? }

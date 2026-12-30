@@ -590,13 +590,14 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
         "walk" => {
             st.pawn.dives = n[5] != 0.0
             st.low = n[6] != 0.0
+            st.pawn.size = n[7].to_f32()
             m.walk(mut st.pawn, math.Vec3.new(n[0].to_f32(), 0.0, n[1].to_f32()), if n[2] > 0.0 { ichor.motion.JUMP } else { 0.0 }, n[4].to_f32())?
             st.eyes = n[3].to_f32()
             st.news.stood = st.news.stood || st.pawn.lost
             let p = st.pawn
             let touches: f64 = -1.0
             for t in p.touches { if t.body is .Some(b) { if m.thing_of(b) is .Some(x) { touches = x.to_f64() } } }
-            mark([p.at.x.to_f64(), p.at.y.to_f64(), p.at.z.to_f64(), p.velocity.x.to_f64(), p.velocity.y.to_f64(), p.velocity.z.to_f64(), if p.on_ground { 1.0 } else { 0.0 }, touches, if p.pressed is .Some(t) { t.to_f64() } else { -1.0 }, if p.swims { 1.0 } else { 0.0 }, p.deep.to_f64()])
+            mark([p.at.x.to_f64(), p.at.y.to_f64(), p.at.z.to_f64(), p.velocity.x.to_f64(), p.velocity.y.to_f64(), p.velocity.z.to_f64(), if p.on_ground { 1.0 } else { 0.0 }, touches, if p.pressed is .Some(t) { t.to_f64() } else { -1.0 }, if p.swims { 1.0 } else { 0.0 }, p.deep.to_f64(), if p.lost { 1.0 } else { 0.0 }])
         }
         "carry" => {
             m.carry(mut st.pawn, n[0].to_f32())?

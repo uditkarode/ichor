@@ -12,7 +12,7 @@ priv const SMALL_BYTES: u64 = PAGE_BYTES / 4
 /// At most 256 KiB of empty pages across all memory types. Keep these
 /// apart so that a new buffer fills gaps before taking an empty page.
 priv const SPARE_PAGES: u64 = 16
-@derive(Copy) priv struct Pages { active: u64 = 0, idle: u64 = 0, count: u64 = 0 }
+@derive(Copy) priv struct Pages { active: u64 = 0, idle: u64 = 0, count: u64 = 0, images: u64 = 0 }
 
 @derive(Copy) priv struct BufferPage {
     held: Held
@@ -23,10 +23,15 @@ priv const SPARE_PAGES: u64 = 16
 
 priv fn slots(size: u64) -> u64 { (size + SLOT_BYTES - 1) / SLOT_BYTES }
 
-/// Each shift removes starts whose run is one slot too short.
+/// Each shift doubles the known free run up to the length wanted.
 priv fn available(used: u64, count: u64) -> Option<u64> {
     let free = ~used
-    for _ in 1..count { free &= free >> 1 }
+    let n = 1u64
+    while n < count && free != 0 {
+        let more = std.num.min(n, count - n)
+        free &= free >> more
+        n += more
+    }
     if free == 0 { return .None }
     .Some(free.trailing_zeros())
 }

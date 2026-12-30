@@ -195,7 +195,7 @@ fn Session.tap(mut s: Session, key: str) fails { ichor.motion.MotionError } {
 fn Session.look_out(mut s: Session, seconds: f32) {
     let placed = std.mem.replace(mut s.player.placed, false)
     s.player.was_placed = placed
-    if placed { s.hearing.mixer.put_ear() }
+    if placed { if s.player.filmed { s.hearing.mixer.put_ear() } else { s.camera_was_put() } }
     let f = s.r.camera.forward
     let right = math.Vec3.new(-f.z, 0.0, f.x).normalize_or_zero()
     let eyes = s.player.eyes()

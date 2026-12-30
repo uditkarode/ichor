@@ -152,18 +152,16 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let info = d.put(ImageInfo { format, width: desc.width, height: desc.height, mips: desc.mips, depth: desc.depth, dimensions: if desc.depth > 1 { 2 } else { 1 }, usage: if desc.storage { IMAGE_READ | IMAGE_WRITE } else { IMAGE_READ } })
         check(Call.c4(s.calls.new_image, s.device, info, 0, out), what)?
         let image: u64 = load(out)
-        let requirements = d.room(24, 8)
-        let _ = Call.c3(s.calls.image_needs, s.device, image, requirements)
-        let .Some((memory, _)) = s.allocate(mut d, requirements, [IN_CARD, 0]) else {
+        let .Some((memory, offset)) = s.image_memory(mut d, image) else {
             let _ = Call.c3(s.calls.delete_image, s.device, image, 0)
             fail failed(what, -2)
         }
         let range = Range { mips: desc.mips }
-        let result = Call.c4(s.calls.bind_image, s.device, image, memory, 0)
+        let result = Call.c4(s.calls.bind_image, s.device, image, memory.handle, offset)
         if result == 0 { result = Call.c4(s.calls.new_view, s.device, d.put(ViewInfo { image, format, range, dimensions: if desc.depth > 1 { 2 } else { 1 } }), 0, out) }
         if result < 0 {
             let _ = Call.c3(s.calls.delete_image, s.device, image, 0)
-            let _ = Call.c3(s.calls.free, s.device, memory, 0)
+            s.free_image_memory(memory)
             fail failed(what, result)
         }
         let view_: u64 = load(out)
@@ -184,6 +182,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
     fn write_texture(t: ichor.gpu.Texture, mip: u32, bytes: [u8]) {
         let p: Picture = load(t.raw)
         let s: State = load(p.state)
+        assert mip < p.mips && mip < 32
         let w = ichor.gpu.mip_size(t.width, mip)
         let h = ichor.gpu.mip_size(t.height, mip)
         let block: u32 = if t.format.is_block() { 4 } else { 1 }
@@ -197,8 +196,8 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
             let (buffer, mapped, at, n) = s.stage(mut d, rows - y, row)
             let _ = Sys.put_bytes(mapped, bytes[y * row..(y + n) * row], row * n)
             let top = y.to_u32() * block
-            let part = d.put(BufferImageCopy { at, layers: Layers { mip }, y: top.to_i32(), width: w, height: std.num.min(n.to_u32() * block, h - top) })
-            let _ = Call.c6(s.calls.copy_to_image, s.uploads(mut d), buffer, p.image, LAYOUT_GENERAL, 1, part)
+            let part = BufferImageCopy { at, layers: Layers { mip }, y: top.to_i32(), width: w, height: std.num.min(n.to_u32() * block, h - top) }
+            s.add_mip(mut d, buffer, p, part)
             y += n
         }
         // A large upload can have advanced to another batch.
@@ -492,7 +491,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let h: Held = load(b.raw)
         let part = d.put(BufferImageCopy { at: h.offset, layers: Layers { mip: 0 }, width: t.width, height: t.height })
         let _ = Call.c6(s.calls.copy_to_buffer, o.commands, p.image, LAYOUT_GENERAL, h.buffer, 1, part)
-        s.barrier(mut d, o.commands)
+        store(cmd.raw, Dispatches.copied())
     }
 
     fn copy_buffer_to_texture(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, b: ichor.gpu.Buffer, offsets: [u64], t: ichor.gpu.Texture) {
@@ -509,7 +508,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
             let _ = d.put(BufferImageCopy { at: h.offset + offsets[i], layers: Layers { mip }, width: ichor.gpu.mip_size(t.width, mip), height: ichor.gpu.mip_size(t.height, mip) })
         }
         let _ = Call.c6(s.calls.copy_to_image, o.commands, h.buffer, p.image, LAYOUT_GENERAL, offsets.len(), parts)
-        s.barrier(mut d, o.commands)
+        store(cmd.raw, Dispatches.copied())
     }
 
     fn copy_buffers(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, copies: [ichor.gpu.BufferCopy]) {
@@ -542,8 +541,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
             }
         }
         let _ = Call.c5(s.calls.copy, o.commands, batch.from_, batch.to, batch.count, d.at)
-        d.used = 0
-        s.barrier(mut d, o.commands)
+        store(cmd.raw, Dispatches.copied())
     }
 
     fn end_pass(pass: ichor.gpu.Pass, dev: ichor.gpu.Device) {

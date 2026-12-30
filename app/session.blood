@@ -213,7 +213,7 @@ fn Session.put(mut s: Session, name: str, v: f32) {
         "eye.x" | "eye.y" | "eye.z" => {
             let e = s.r.camera.eye
             s.r.camera.eye = match name { "eye.x" => math.Vec3.new(v, e.y, e.z), "eye.y" => math.Vec3.new(e.x, v, e.z), _ => math.Vec3.new(e.x, e.y, v) }
-            s.hearing.mixer.put_ear()
+            s.camera_was_put()
         }
         "yaw" => { s.yaw = v }
         "pitch" => { s.pitch = std.f32.clamp(v, -89.0, 89.0) }
@@ -268,6 +268,12 @@ fn Session.put(mut s: Session, name: str, v: f32) {
     s.aim()
 }
 
+/// Says that the camera was put where it is and did not go there, so that neither light nor sound goes on from where it was.
+fn Session.camera_was_put(mut s: Session) {
+    s.r.jumps = true
+    s.hearing.mixer.put_ear()
+}
+
 /// Points the camera along yaw and pitch.
 pub fn Session.aim(mut s: Session) {
     let y = s.yaw * RADIANS
@@ -307,6 +313,9 @@ pub fn Session.advance(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, icho
     let own = s.r.camera
     if s.eyes_on is .Some(b) {
         let c = s.with_room(b)
+        // What put the player's camera somewhere is nothing to this one.
+        s.r.jumps = b.jumps_to(c, s.people.all[b.who].placed)
+        c.drawn = true
         s.eyes_on = .Some(c)
         s.r.camera = s.camera_beside(c)
     }
@@ -803,6 +812,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             let .Ok { value: m } = (try s.past.pop()) else { fail Refused { why: "there is nothing to undo. It takes back set, go, look and load" } }
             s.r.look = m.look
             s.r.camera = m.camera
+            s.camera_was_put()
             s.yaw = m.yaw
             s.pitch = m.pitch
             s.r.speed = m.speed
@@ -822,6 +832,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             let d = s.r.camera.forward
             let right = d.cross(math.Vec3.new(0.0, 1.0, 0.0)).normalize_or_zero()
             s.r.camera.eye = s.r.camera.eye.add(d.scale(f)).add(right.scale(r)).add(math.Vec3.new(0.0, u, 0.0))
+            s.camera_was_put()
             for n in ["eye.x", "eye.y", "eye.z"] { if s.get(n) is .Some(v) { j.field_f64(n, round_to(v.to_f64(), 1000.0)) } }
         }
         "look" => {
