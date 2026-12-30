@@ -1650,12 +1650,10 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool, sky: bool) needs { ichor.
     if clouds {
         // Grow weather last so a failed allocation can be retried.
         grow_noise(r.dev, mut r.store.cloud_detail, 64)?
-        // Invalidate the sky below so the first frame writes every
-        // texel of the weather, shadow and cloud maps before sampling.
+        // The first cloudy frame fills every map before sampling.
         if r.store.clouds[0].width == 1 { r.store.clouds[0] = retarget(r.dev, r.store.clouds[0], CLOUD_MAP_SIDE, CLOUD_MAP_SIDE)? }
         if r.store.cloud_shadow.width == 1 { r.store.cloud_shadow = retarget(r.dev, r.store.cloud_shadow, CLOUD_SHADOW_SIDE, CLOUD_SHADOW_SIDE)? }
         r.store.weather = retarget(r.dev, r.store.weather, 512, 512)?
-        r.sky_of = .None
     }
     if overlay { r.store.overlay = retarget(r.dev, r.store.overlay, r.store.depth.width, r.store.depth.height)? }
     if fog {
@@ -1908,10 +1906,14 @@ test "calm clouds keep their shadows until the map center, sun, cover or drift c
         let _ = r.draw(0.016)?
         assert r.store.weather.width == 1 && r.store.cloud_shape.width == 1 && !r.steps.contains("cast_cloud_shadows")
         assert r.steps.contains("sky_transmittance") && r.steps.contains("sky_multiple") && r.steps.contains("sky_map")
-        r.look.clouds = 0.4
+        r.look.clouds = 0.01
         let _ = r.draw(0.016)?
+        assert r.clouds.part == 0 && r.steps.contains("draw_clouds")
+        assert !r.steps.contains("sky_map") && !r.steps.contains("sky_transmittance") && !r.steps.contains("sky_multiple")
         assert r.store.cloud_shape.width == 128 && r.store.cloud_detail.width == 64 && r.store.weather.width == 512
         assert r.steps.contains("cast_cloud_shadows") && r.steps.contains("bake_cloud_shape")
+        r.look.clouds = 0.4
+        let _ = r.draw(0.016)?
         let _ = r.draw(0.016)?
         assert !r.steps.contains("cast_cloud_shadows") && r.steps.contains("copy_clouds")
         for _ in 1..CLOUD_MAP_PARTS / 4 { let _ = r.draw(0.016)? }
@@ -2037,9 +2039,14 @@ priv fn Renderer.draw_sky(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
     r.cloud_started = .None
 }
 
+/// First use forces a complete cloud picture, even for a change of
+/// cover too small for a relight. The clear sky can still be current.
+priv fn Renderer.first_clouds(r: Renderer) -> bool { !r.baked && r.look.clouds > 0.0 }
+
 priv fn Renderer.sky_is_old(r: Renderer) -> bool {
     let .Some(l) = r.sky_of else { return true }
-    sky_differs(l, r.look)
+    // Keep the first cloudy sky current with the glow of the city.
+    sky_differs(l, r.look) || (r.first_clouds() && (l.emission != r.look.emission || l.warmth != r.look.warmth))
 }
 
 /// How far the clouds have moved over the camera, by the wind or by its own way.
@@ -2053,7 +2060,7 @@ pub fn Renderer.wind_south(r: Renderer) -> f32 { r.blown.1.to_f32() }
 priv fn Renderer.clouds_are_old(r: Renderer) -> bool {
     let new = r.clouds.shift[r.clouds.new]
     let now = r.drift()
-    r.reset || r.relight || r.sky_of is .None || (new.0 - now.0).abs() + (new.1 - now.1).abs() > 0.5
+    r.reset || r.relight || r.sky_of is .None || r.first_clouds() || (new.0 - now.0).abs() + (new.1 - now.1).abs() > 0.5
 }
 
 /// Moves the wind on and says which picture of the clouds the next frame draws. All of it when `fresh`.
@@ -2852,7 +2859,7 @@ pub fn Renderer.reference_frame(mut r: Renderer) -> f64 needs { ichor.gpu.Gpu } 
         r.kernels.made.insert("reference", pipeline)
     }
     r.make_due(true, true)?
-    let fresh = r.samples == 0 || r.sky_is_old() || (!r.shape_baked && r.world.plume_count() > 0)
+    let fresh = r.samples == 0 || r.sky_is_old() || r.first_clouds() || (!r.shape_baked && r.world.plume_count() > 0)
     if fresh { r.aim_clouds(0.0, true) }
     let w = r.start(0.0, false)?
     if fresh { r.steps_sky(w, true) } else { r.prepare_sample(w) }
