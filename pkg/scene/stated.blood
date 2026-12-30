@@ -61,6 +61,7 @@ fn Opened.hear(mut o: Opened, path: str, said: [Said]) needs { std.sys.Fs } fail
         check_word(path, of, "like", e.like, LIKES)?
         check_word(path, of, "shines", e.shines, SHINES)?
         check_word(path, of, "relief", e.relief, RELIEFS)?
+        check_word(path, of, "layer", e.layer, PARTS)?
         if e.fabric != "" && e.fabric != "none" && fabric_number(e.fabric) == 0 { fail no_fabric(path, e.fabric) }
         if is_unthreaded(e) && said.any(|x| x.name == o.g.materials[i].name && x.fabric != "") { fail BadFile { path: path.clone(), why: "nothing says how the threads of $of run. $SAY_THREADS" } }
         if Threads.read(e.threads, e.bolt) is .None { fail BadFile { path: path.clone(), why: "$of says how its threads run in no way that there is. $SAY_THREADS" } }

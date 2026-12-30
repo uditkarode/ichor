@@ -1,0 +1,84 @@
+/// What a game hears of the bodies of its people, and what the engine hears of where they are.
+namespace ichor.game
+
+priv const TOWN: str = "{\"models\":{},\"figures\":[\"Ann\",\"Bob\",\"Old\"],\"people\":{\"Ann\":{\"person\":\"woman\",\"height\":1.5,\"eyes\":1.4,\"sits\":false},\"Bob\":{\"person\":\"man\",\"height\":2,\"eyes\":1.9,\"sits\":true}},\"broken\":{\"Old\":\"its skin does not say person\"},\"clips\":{\"wave\":{\"seconds\":1,\"loops\":false,\"speed\":0},\"lean\":{\"seconds\":1,\"loops\":true,\"speed\":0,\"way\":\"stays\"},\"bad\":{\"why\":\"its clip does not say loops\"}}}"
+priv const SQUARE: str = "import { place, put } from \"ichor\"\nexport default place({\n  things: { ann: put(\"ann\", { at: [0, 0, 0], facing: \"north\" }) },\n  start: { at: [0, 0, 6] },\n})\n"
+
+priv fn ann_who(rules: str) -> str { "import { character } from \"ichor\"\nexport default character({ figure: \"Ann\", sight: false, state: { ticks: 0 }, $rules })\n" }
+
+priv fn in_town(files: [(str, str)]) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+    let folders = write_game(files)?
+    let answer = attempt(folders, TOWN.replace(",\"bad\":{\"why\":\"its clip does not say loops\"}", ""), Aim {})?
+    std.sys.Fs.remove_tree(folders.game)?
+    answer
+}
+
+test "the engine hears who was put somewhere, however near that is, and who went there" {
+    provide { std.sys.Host, ichor.script.Js } {
+        // In the fifth tick she is somewhere else, by two ways of the same length.
+        for (how, placed) in [("", true), (", { moves: true }", false)] {
+            let ann = ann_who("on: { tick({ self }) { self.ticks += 1; if (self.ticks === 5) self.put([0, 0, -0.2]$how) } }")
+            let folders = write_game([("game.ts", GAME), ("kinds/ann.ts", ann), ("places/yard.ts", SQUARE)])?
+            defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+            let l = live(folders)?
+            defer l.game.close()
+            let _ = l.ask("engine_begin", "{\"seed\":1}")?
+            // Everyone is put where a place begins.
+            l.ticks(1)?
+            assert l.set.stage.news.people[0].placed && l.set.stage.news.stood
+            l.ticks(2)?
+            l.set.stage.news.people[0].placed = false
+            l.set.stage.news.stood = false
+            l.ticks(1)?
+            assert !l.set.stage.news.people[0].placed
+            l.ticks(2)?
+            assert (l.set.stage.news.people[0].at.z + 0.2).abs() < 1.0e-4 && l.set.stage.news.people[0].placed == placed
+            assert !l.set.stage.news.stood
+
+            // Nobody is put anywhere when the files of the game are read again and all goes on.
+            let keep = l.ask("engine_save", "")?
+            l.set.stage.news.people[0].placed = false
+            let _ = l.ask("engine_begin", "{\"seed\":1,\"keep\":$keep}")?
+            l.ticks(1)?
+            assert (l.set.stage.news.people[0].at.z + 0.2).abs() < 1.0e-4 && !l.set.stage.news.people[0].placed && !l.set.stage.news.stood
+            let _ = l.ask("engine_begin", "{\"seed\":1,\"anew\":true}")?
+            l.ticks(1)?
+            assert l.set.stage.news.people[0].placed && l.set.stage.news.stood
+        }
+    }
+}
+
+test "eyes are as high as the figure says, and lower for those who sneak or lie" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let test_ = "import { test } from \"ichor\"\nexport default test({\n  place: \"yard\",\n  play({ bot, world, expect }) {\n    const ann = world.thing(\"ann\")\n    ann.put([0, 0, 0])\n    const over = (y: number) => world.ray([0, y, 3], [0, y, -3])?.what === ann\n    expect(over(1.4), \"her head is there\")\n    expect(!over(1.64), \"where that of a taller one would be is nothing\")\n    bot.wait(0.1)\n  },\n})\n"
+        let answer = in_town([("game.ts", GAME), ("kinds/ann.ts", ann_who("")), ("places/yard.ts", SQUARE), ("tests/eyes.ts", test_)])?
+        assert answer.contains("\"ok\":true,\"passed\":1")
+    }
+}
+
+test "a figure with something wrong in its file is refused where a game names it, and one that only sits as the player" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let of: fn(str) -> str = { name => "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"yard\", player: { figure: \"$name\" } })\n" }
+        let fine = in_town([("game.ts", of("Ann")), ("kinds/ann.ts", ann_who("")), ("places/yard.ts", SQUARE)])?
+        assert !fine.contains("can't be used") && !fine.contains("made for sitting")
+        let broken = in_town([("game.ts", of("Old")), ("kinds/ann.ts", ann_who("")), ("places/yard.ts", SQUARE)])?
+        assert broken.contains("the figure Old can't be used: its skin does not say person")
+        let seated = in_town([("game.ts", of("Bob")), ("kinds/ann.ts", ann_who("")), ("places/yard.ts", SQUARE)])?
+        assert seated.contains("the clothes of Bob were made for sitting")
+    }
+}
+
+test "only a clip that says its way is a stance, and one with something wrong in its file is told about" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let says: fn(str) -> str = { name => "import { test } from \"ichor\"\nexport default test({ place: \"yard\", play({ bot, world, expect }) {\n  world.thing(\"ann\").stance(\"$name\")\n  bot.wait(0.1)\n  expect(true, \"it goes on\")\n} })\n" }
+        let files: fn(str) -> Vec<(str, str)> = { test_ => [("game.ts", GAME.clone()), ("kinds/ann.ts", ann_who("")), ("places/yard.ts", SQUARE.clone()), ("tests/lean.ts", test_.clone())] }
+        assert in_town(files(says("lean")))?.contains("\"ok\":true,\"passed\":1")
+        let wrong = in_town(files(says("wave")))?
+        assert wrong.contains("the clip wave does not say the way") && wrong.contains("way=stays")
+
+        let folders = write_game(files(says("lean")))?
+        let told = attempt(folders, TOWN, Aim {})?
+        std.sys.Fs.remove_tree(folders.game)?
+        assert told.contains("its clip does not say loops") && told.contains("assets/clips/bad.gltf")
+    }
+}

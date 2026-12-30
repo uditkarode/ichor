@@ -65,7 +65,7 @@ pub fn Game.set(mut g: Game, place: str, library: str) -> Set needs { ichor.scri
     let f = filling_in(text)?
     let movers = try { st.furnish(mut s, g.folders, f, text)? } catch { std.sys.IoError { path, kind } => fail Broken { why: "$path: $kind" }, _ => ? }
     for file in s.files.items_view() { g.used.insert(file.clone()) }
-    m.host(f.people.len(), ichor.sound.Stuff.Cloth.index())?
+    m.host([p.tall.to_f32() for p in f.people], ichor.sound.Stuff.Cloth.index())?
     st.fill(mut m, f, movers)?
     Set { stage: st, motion: m }
 }

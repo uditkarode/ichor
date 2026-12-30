@@ -1,18 +1,11 @@
 /// The cast: skeletons, and the clips that fit them.
 namespace ichor.people
 
-/// A clip and what is measured on it.
-pub struct Move {
-    pub clip: ichor.scene.Clip
-    /// The part of the clip at which the left foot is farthest ahead.
-    lead: f32 = 0.0
-    /// Whether the lips move in it.
-    speaks: bool = false
-}
-
 /// The bones that are moved beside the clips.
-struct Body { root: u64, pelvis: u64, arm: Vec<u64>, spine1: u64, spine2: u64, neck: u64, head: u64, clavicles: [u64; 2], arms: [[u64; 3]; 2], legs: [[u64; 4]; 2], hand: u64, phone: u64, cup: u64
-    /// For the left hand and the right one, the three bones of the thumb and of each finger. A bone that is not there is 0.
+struct Body { root: u64, pelvis: u64, arm: Vec<u64>, spine1: u64, spine2: u64, neck: u64, head: u64, clavicles: [u64; 2], arms: [[u64; 3]; 2], legs: [[u64; 4]; 2], hand: u64
+    /// What `Things.give` put into the right hand.
+    phone: Option<u64>, cup: Option<u64>
+    /// For the left hand and the right one, the three bones of the thumb and of each finger.
     fingers: [[[u64; 3]; 5]; 2]
     /// For each bone whether it is above the waist.
     upper: Vec<bool>
@@ -21,15 +14,21 @@ struct Body { root: u64, pelvis: u64, arm: Vec<u64>, spine1: u64, spine2: u64, n
 pub struct Kind {
     pub name: str
     pub skeleton: ichor.scene.Skeleton
-    pub woman: bool
+    /// Whose clips they play.
+    pub moves: ichor.scene.Whose
+    /// The clips that they can't do without, for a person.
+    basic: Option<Basic>
     face: Face
     body: Body
     /// For each clip, which of its tracks moves each bone.
     tracks: Vec<Vec<u32>>
     /// The first pose of each clip.
     first: Vec<Vec<ichor.scene.Pose>>
-    /// Where the left eye looks at rest, in the space of the head, and how high the balls of the feet are.
+    /// Where the left eye looks at rest, in the space of the head, how high the eyes are of someone who stands straight, and how high the balls of
+    /// the feet are.
     ahead: math.Vec3
+    high: f32
+    tall: f32
     ball: f32
     /// The turn of the upper trunk at rest, in the space of the figure.
     chest: math.Quat
@@ -40,10 +39,10 @@ pub struct Kind {
     pub creature: Option<Creature> = .None
 }
 
-pub struct Cast { pub kinds: Vec<Kind> = [], pub moves: Vec<Move> = [] }
+/// Numbers of clips in `Cast.moves`: how someone stands, their ways to walk, how they run, and how they stand with a cup in their hand.
+struct Basic { stands: u64, walks: Vec<u64>, runs: u64, drinks: u64 }
 
-/// Which clips are for women and which are for men.
-pub fn is_for(clip: str, woman: bool) -> bool { !(clip.starts_with("f_") || clip.starts_with("m_")) || clip.starts_with(if woman { "f_" } else { "m_" }) }
+pub struct Cast { pub kinds: Vec<Kind> = [], pub moves: Vec<ichor.scene.Movement> = [] }
 
 /// Turn and place of each bone in the space of the figure. Only things in hands have another size.
 struct Frames { turns: Vec<math.Quat>, at: Vec<math.Vec3> }
@@ -69,86 +68,64 @@ fn frames(s: ichor.scene.Skeleton, poses: [ichor.scene.Pose]) -> Frames {
 priv fn stay_in_place(mut c: ichor.scene.Clip) {
     let bones = c.names.len()
     let last = c.poses.len() / bones - 1
-    let root: u64 = 0
-    for i in 0..bones { if c.names[i] == "Root" { root = i } }
-    let way = c.poses[last * bones + root].at.sub(c.poses[root].at)
-    for k in 0..=last {
-        let done = k.to_f32() / std.num.max(last, 1).to_f32()
-        c.poses[k * bones + root].at = c.poses[k * bones + root].at.sub(math.Vec3.new(way.x * done, 0.0, way.z * done))
+    for root in 0..bones {
+        if c.names[root] != "Root" { continue }
+        let way = c.poses[last * bones + root].at.sub(c.poses[root].at)
+        for k in 0..=last {
+            let done = k.to_f32() / std.num.max(last, 1).to_f32()
+            c.poses[k * bones + root].at = c.poses[k * bones + root].at.sub(math.Vec3.new(way.x * done, 0.0, way.z * done))
+        }
     }
 }
 
 /// A cast without kinds. Add the clips first.
-pub fn Cast.new(move clips: Vec<ichor.scene.Clip>) -> Cast {
-    let out = Cast {}
-    for c in clips {
-        let own = c.clone()
-        if own.speed > 0.0 { stay_in_place(mut own) }
-        let bones = own.names.len()
-        let most: f32 = 0.0
-        for i in 0..bones {
-            if own.names[i] != "MBottomLip" { continue }
-            let k = i
-            while k < own.poses.len() {
-                most = std.f32.max(most, own.poses[k].at.distance(own.poses[i].at))
-                k += bones
-            }
-        }
-        out.moves.append_move([Move { clip: move own, speaks: most > 0.0015 }])
-    }
+pub fn Cast.new(move moves: Vec<ichor.scene.Movement>) -> Cast {
+    let out = Cast { moves: move moves }
+    for i in 0..out.moves.len() { if out.moves[i].clip.speed > 0.0 { stay_in_place(mut out.moves[i].clip) } }
     out
 }
 
-priv fn fingers_of(s: ichor.scene.Skeleton, side: str) -> [[u64; 3]; 5] {
+priv const FINGERS: [str; 5] = ["Thumb", "Index", "Middle", "Ring", "Little"]
+priv fn fingers_of(p: ichor.scene.Person, side: str) -> [[u64; 3]; 5] {
     let out: [[u64; 3]; 5] = [[0; 3]; 5]
-    for n in 0..5u64 { for j in 0..3u64 { out[n][j] = place_of(s, if j == 0 { "$side Finger$n" } else { "$side Finger$n$j" }) } }
+    for n in 0..5u64 { for j in 0..3u64 { out[n][j] = p.joint("$side${FINGERS[n]}${if n == 0 { ["Metacarpal", "Proximal", "Distal"][j] } else { ["Proximal", "Intermediate", "Distal"][j] }}") } }
     out
 }
 
 /// For each bone whether it is that one or hangs on it.
-priv fn above(s: ichor.scene.Skeleton, name: str) -> Vec<bool> {
+priv fn above(s: ichor.scene.Skeleton, from_: u64) -> Vec<bool> {
     let out: Vec<bool> = []
-    for i in 0..s.names.len() { out.push(s.names[i] == name || (s.parents[i] != ichor.scene.NO_BONE && out[s.parents[i].to_u64()])) }
+    for i in 0..s.names.len() { out.push(i == from_ || (s.parents[i] != ichor.scene.NO_BONE && out[s.parents[i].to_u64()])) }
     out
 }
 
-/// Whether a figure plays the clips for women.
-pub fn is_woman(name: str, skeleton: ichor.scene.Skeleton) -> bool { if skeleton.fit is .Some(f) { f.woman } else { name.contains("Female") } }
+/// The ways in which people walk, of which everybody has one of their own.
+const WALKS: [str; 8] = ["walk_neutral_01", "walk_neutral_02", "walk_neutral_03", "walk_cool_01", "walk_stroll_01", "walk_self-assured", "walk_slow_01", "walk_fast_01"]
 
-/// Adds a kind of person.
-pub fn Cast.add(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton) {
-    let woman = is_woman(name, skeleton)
+/// Adds a kind of person. `name` is that of the figure, for messages.
+pub fn Cast.add(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton) fails { ichor.scene.BadFile } {
+    let .Some(p) = skeleton.person else { fail ichor.scene.BadFile { path: name.clone(), why: "it does not say who it is, so nobody can be made of it" } }
+    let kind = c.kinds.len()
+    let (up, low): ([[u64; 3]; 2], [[u64; 4]; 2]) = ([[0; 3]; 2], [[0; 4]; 2])
+    for side in 0..2u64 {
+        let mark = ["left", "right"][side]
+        up[side] = [p.joint("${mark}UpperArm"), p.joint("${mark}LowerArm"), p.joint("${mark}Hand")]
+        low[side] = [p.joint("${mark}UpperLeg"), p.joint("${mark}LowerLeg"), p.joint("${mark}Foot"), p.joint("${mark}Toes")]
+    }
     // The right arm, from below the shoulder to the fingers.
-    let arm: Vec<u64> = []
-    let first_of_arm = place_of(skeleton, "R UpperArm")
-    for i in 0..skeleton.names.len() { if i == first_of_arm || arm.contains(skeleton.parents[i].to_u64()) { arm.push(i) } }
+    let whole = above(skeleton, up[1][0])
     let body = Body {
-        root: place_of(skeleton, "Root"), pelvis: place_of(skeleton, "Pelvis"), arm: move arm, spine1: place_of(skeleton, "Spine1"), spine2: place_of(skeleton, "Spine2"), neck: place_of(skeleton, "Neck"), head: place_of(skeleton, "Head"), clavicles: [place_of(skeleton, "L Clavicle"), place_of(skeleton, "R Clavicle")]
-        arms: [[place_of(skeleton, "L UpperArm"), place_of(skeleton, "L Forearm"), place_of(skeleton, "L Hand")], [place_of(skeleton, "R UpperArm"), place_of(skeleton, "R Forearm"), place_of(skeleton, "R Hand")]]
-        legs: [[place_of(skeleton, "L Thigh"), place_of(skeleton, "L Calf"), place_of(skeleton, "L Foot"), place_of(skeleton, "L Toe0")], [place_of(skeleton, "R Thigh"), place_of(skeleton, "R Calf"), place_of(skeleton, "R Foot"), place_of(skeleton, "R Toe0")]]
-        hand: place_of(skeleton, "R Hand"), phone: place_of(skeleton, "Phone"), cup: place_of(skeleton, "Cup")
-        fingers: [fingers_of(skeleton, "L"), fingers_of(skeleton, "R")], upper: above(skeleton, "Spine1")
+        root: p.joint("root"), pelvis: p.joint("hips"), arm: [i for i in 0..whole.len() if whole[i]], spine1: p.joint("chest"), spine2: p.joint("upperChest"), neck: p.joint("neck"), head: p.joint("head"), clavicles: [p.joint("leftShoulder"), p.joint("rightShoulder")]
+        arms: up, legs: low, hand: up[1][2], phone: (try skeleton.names.index_of(PHONE)).ok(), cup: (try skeleton.names.index_of(CUP)).ok()
+        fingers: [fingers_of(p, "left"), fingers_of(p, "right")], upper: above(skeleton, p.joint("chest"))
+    }
+    for m in c.moves {
+        if !m.is_for(p.moves) { continue }
+        for n in m.clip.names { if !skeleton.names.any(|x| x == n) { fail ichor.scene.BadFile { path: name.clone(), why: "it has no joint \"$n\", which the clip ${m.clip.name} moves" } } }
     }
     let tracks: Vec<Vec<u32>> = [skeleton.tracks(m.clip) for m in c.moves]
     let first: Vec<Vec<ichor.scene.Pose>> = [c.moves[i].clip.at(skeleton, tracks[i], 0.0) for i in 0..c.moves.len()]
-    // The ball of a foot rests where the first clip that stands has it.
-    let ball: f32 = 0.01
-    for i in 0..c.moves.len() { if c.moves[i].clip.name.ends_with("idle_neutral_01") && is_for(c.moves[i].clip.name, woman) && !c.moves[i].clip.name.contains("sit") { ball = frames(skeleton, first[i]).at[body.legs[0][3]].y } }
-    let face = Face.new(skeleton)
-    let ahead = if face.eyes[0] == 0 { frames(skeleton, skeleton.rest).turns[body.head].conjugate().mul_vec3(math.Vec3.Z) } else { skeleton.rest[face.eyes[0]].turn.mul_vec3(math.Vec3.X) }
-    for i in 0..c.moves.len() {
-        if !is_for(c.moves[i].clip.name, woman) || c.moves[i].clip.speed <= 0.0 { continue }
-        let most = -std.f32.INFINITY
-        for k in 0..60 {
-            let t = k.to_f32() / 60.0
-            let f = frames(skeleton, c.moves[i].clip.at(skeleton, tracks[i], t * c.moves[i].clip.seconds))
-            let ahead_by = f.at[body.legs[0][2]].z - f.at[body.legs[1][2]].z
-            if ahead_by > most {
-                most = ahead_by
-                c.moves[i].lead = t
-            }
-        }
-    }
+    let face = Face.new(skeleton, p)
     let still = frames(skeleton, skeleton.rest)
     let elbows: [math.Vec3; 2] = [math.Vec3.ZERO; 2]
     for i in 0..2 {
@@ -157,33 +134,61 @@ pub fn Cast.add(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton) {
         let fore = still.at[arm[2]].sub(still.at[arm[1]]).normalize_or_zero()
         elbows[i] = straight.scale(straight.dot(fore)).sub(fore).normalize_or_zero()
     }
-    c.kinds.push(Kind { name: name.clone(), skeleton: skeleton.clone(), woman, face, body, tracks, first, ahead, ball, chest: still.turns[place_of(skeleton, "Spine2")], still, elbows })
+    let ahead = skeleton.rest[face.eyes[0]].turn.mul_vec3(math.Vec3.X)
+    c.kinds.push(Kind { name: name.clone(), skeleton: skeleton.clone(), moves: p.moves, basic: .None, face, body, tracks, first, ahead, high: p.eyes, tall: p.height, ball: p.ball, chest: still.turns[p.joint("upperChest")], still, elbows })
+    let walks = c.some(kind, WALKS)
+    match (c.find(kind, "idle_neutral_01"), c.find(kind, "run_neutral"), c.find(kind, "drink_idle")) {
+        (.Some(stands), .Some(runs), .Some(drinks)) if walks.len() > 0 => c.kinds[kind].basic = .Some(Basic { stands, walks, runs, drinks })
+        _ => fail c.kinds[kind].lacks([n.clone() for n in ["idle_neutral_01", "walk_neutral_01", "run_neutral", "drink_idle"] if c.find(kind, n) is .None])
+    }
+}
+
+priv fn Kind.lacks(k: Kind, names: [str]) -> ichor.scene.BadFile {
+    ichor.scene.BadFile { path: k.name.clone(), why: "it needs clips for ${match k.moves { .Woman => "a woman", .Man => "a man", .All => "everybody" }} that are not there: ${std.text.join([n.clone() for n in names], ", ")}. They come with the people of the library, in assets/people/clips" }
+}
+
+/// The clips that the engine plays by their names. Of each list someone needs one.
+pub fn needed_clips() -> Vec<Vec<str>> {
+    let lists = [clips_for(d) for d in [Doing.Stand, .Talk, .Listen, .Phone, .Drink]]
+    for l in [ON_CHAIRS[..], AT_TABLES[..], WALKS[..]] { lists.push([n.clone() for n in l]) }
+    let names: Vec<str> = [d.1.clip() for d in DEEDS if d.1.clip() != ""]
+    for n in STANCES { names.push("stance_$n") }
+    for n in ["act_crouch", "act_pull_up", "stance_float", "walk_fast_01", "run_neutral"] { names.push(n.clone()) }
+    for sort in ["pistol", "rifle"] { for n in ["stance_aim", "act_shoot", "act_reload"] { names.push("${n}_$sort") } }
+    for n in names { lists.push([n.clone()]) }
+    lists
+}
+
+/// Refuses someone for whom a clip is not there that the engine plays by its name.
+pub fn Cast.check(c: Cast, kind: u64) fails { ichor.scene.BadFile } {
+    let missing = [l[0].clone() for l in needed_clips() if c.some(kind, l).len() == 0]
+    if missing.len() > 0 { fail c.kinds[kind].lacks(missing) }
 }
 
 /// Adds a kind of animal.
 pub fn Cast.add_creature(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton, move facts: CreatureFacts, move clips: Vec<ichor.scene.Clip>) {
-    let body = Body { root: 0, pelvis: 0, arm: [], spine1: 0, spine2: 0, neck: 0, head: 0, clavicles: [0, 0], arms: [[0; 3]; 2], legs: [[0; 4]; 2], hand: 0, phone: 0, cup: 0, fingers: [[[0; 3]; 5]; 2], upper: [] }
+    let body = Body { root: 0, pelvis: 0, arm: [], spine1: 0, spine2: 0, neck: 0, head: 0, clavicles: [0, 0], arms: [[0; 3]; 2], legs: [[0; 4]; 2], hand: 0, phone: .None, cup: .None, fingers: [[[0; 3]; 5]; 2], upper: [] }
     let creature = Creature.new(skeleton, facts, clips)
     c.kinds.push(Kind {
-        name: name.clone(), skeleton: skeleton.clone(), woman: false, face: Face.new(skeleton), body, tracks: [], first: [], ahead: math.Vec3.Z, ball: 0.0, chest: math.Quat.IDENTITY
+        name: name.clone(), skeleton: skeleton.clone(), moves: .All, basic: .None, face: Face.none(), body, tracks: [], first: [], ahead: math.Vec3.Z, high: creature.facts.eye_height.to_f32(), tall: std.f64.max(creature.facts.shoulder, creature.facts.eye_height).to_f32(), ball: 0.0, chest: math.Quat.IDENTITY
         still: frames(skeleton, skeleton.rest), elbows: [math.Vec3.ZERO; 2], creature: .Some(creature)
     })
 }
 
 /// How high the eyes are of someone who stands straight.
-pub fn Kind.eyes(k: Kind) -> f32 {
-    if k.creature is .Some(b) { return b.facts.eye_height.to_f32() }
-    let at = frames(k.skeleton, k.skeleton.rest).at
-    if k.face.eyes[0] == 0 { at[k.body.head].y + 0.1 } else { at[k.face.eyes[0]].y }
-}
+pub fn Kind.eyes(k: Kind) -> f32 { k.high }
+/// How high the top of the head is then.
+pub fn Kind.height(k: Kind) -> f32 { k.tall }
 
 /// The clip of that name for someone of this kind.
 pub fn Cast.find(c: Cast, kind: u64, name: str) -> Option<u64> {
-    if kind >= c.kinds.len() { return .None }
-    let own = if c.kinds[kind].woman { "f_$name" } else { "m_$name" }
-    for i in 0..c.moves.len() { if c.moves[i].clip.name == own || c.moves[i].clip.name == name { return .Some(i) } }
+    if kind >= c.kinds.len() || c.kinds[kind].creature is .Some(_) { return .None }
+    for i in 0..c.moves.len() { if c.moves[i].clip.name == name && c.moves[i].is_for(c.kinds[kind].moves) { return .Some(i) } }
     .None
 }
+
+/// The names of the clips for someone of this kind.
+pub fn Cast.names(c: Cast, kind: u64) -> Vec<str> { [m.clip.name.clone() for m in c.moves if m.is_for(c.kinds[kind].moves)] }
 
 /// Those of the named clips that there are for this kind.
 fn Cast.some(c: Cast, kind: u64, names: [str]) -> Vec<u64> {

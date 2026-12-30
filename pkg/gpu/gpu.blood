@@ -355,6 +355,8 @@ pub service Gpu {
     fn dispatch_indirect(pass: Pass, pipeline: Pipeline, frame: Buffer, frame_at: u64, push: [u32], args: Buffer, args_at: u64)
     /// What follows in the pass begins when what came before it is done.
     fn barrier(pass: Pass)
+    /// The same between shaders that hand buffers to each other and to nobody else. It is quicker, which counts for many short ones in a row.
+    fn shader_barrier(pass: Pass)
     fn copy_texture_to_buffer(cmd: Cmd, dev: Device, t: Texture, b: Buffer)
     /// Fills consecutive mips from level zero. Each byte offset is a multiple
     /// of 16 and starts a mip with no gaps between its rows.

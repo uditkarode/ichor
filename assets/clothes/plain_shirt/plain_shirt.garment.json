@@ -1,0 +1,281 @@
+{
+  "ichor": "garment 1",
+  "title": "Plain shirt",
+  "source": "drafted for Ichor",
+  "license": "MIT",
+  "order": 20,
+  "fabric": "jersey",
+  "dye": "#d9d6cf",
+  "made_for": {"height": 1.8, "neck": 0.38, "neck_height": 1.52, "shoulder_height": 1.43, "shoulders": 0.38, "chest": 1.0, "chest_height": 1.26, "waist": 0.86, "waist_height": 1.1, "hips": 1.0, "hip_height": 0.93, "arm": 0.56, "arm_to_elbow": 0.29, "upper_arm": 0.32},
+  "ease": {"chest": 0.06, "waist": 0.2, "hips": 0.06, "upper_arm": 0.05},
+  "pattern": {
+    "units_in_meter": 100,
+    "panels": {
+      "front": {
+        "vertices": [
+          [-26.5, 0.0],
+          [26.5, 0.0],
+          [26.5, 47.0],
+          [22.5, 67.5],
+          [8.5, 72.0],
+          [-8.5, 72.0],
+          [-22.5, 67.5],
+          [-26.5, 47.0]
+        ],
+        "edges": [
+          {"endpoints": [0, 1]},
+          {"endpoints": [1, 2]},
+          {
+            "endpoints": [2, 3],
+            "curvature": {
+              "type": "cubic",
+              "params": [
+                [0.0573, 0.1937],
+                [0.477, 0.1947]
+              ]
+            }
+          },
+          {"endpoints": [3, 4]},
+          {
+            "endpoints": [4, 5],
+            "curvature": {
+              "type": "cubic",
+              "params": [
+                [0.0588, 0.665],
+                [0.9412, 0.665]
+              ]
+            }
+          },
+          {"endpoints": [5, 6]},
+          {
+            "endpoints": [6, 7],
+            "curvature": {
+              "type": "cubic",
+              "params": [
+                [0.523, 0.1947],
+                [0.9427, 0.1937]
+              ]
+            }
+          },
+          {"endpoints": [7, 0]}
+        ],
+        "around": "chest",
+        "side": "front"
+      },
+      "back": {
+        "vertices": [
+          [-26.5, 0.0],
+          [26.5, 0.0],
+          [26.5, 47.0],
+          [22.5, 67.5],
+          [8.5, 72.0],
+          [-8.5, 72.0],
+          [-22.5, 67.5],
+          [-26.5, 47.0]
+        ],
+        "edges": [
+          {"endpoints": [0, 1]},
+          {"endpoints": [1, 2]},
+          {
+            "endpoints": [2, 3],
+            "curvature": {
+              "type": "cubic",
+              "params": [
+                [0.0573, 0.1937],
+                [0.477, 0.1947]
+              ]
+            }
+          },
+          {"endpoints": [3, 4]},
+          {
+            "endpoints": [4, 5],
+            "curvature": {
+              "type": "cubic",
+              "params": [
+                [0.0588, 0.1721],
+                [0.9412, 0.1721]
+              ]
+            }
+          },
+          {"endpoints": [5, 6]},
+          {
+            "endpoints": [6, 7],
+            "curvature": {
+              "type": "cubic",
+              "params": [
+                [0.523, 0.1947],
+                [0.9427, 0.1937]
+              ]
+            }
+          },
+          {"endpoints": [7, 0]}
+        ],
+        "around": "chest",
+        "side": "back"
+      },
+      "sleeve_left": {
+        "vertices": [
+          [-17.0, 0.0],
+          [17.0, 0.0],
+          [19.0, 8.0],
+          [0.0, 19.257],
+          [-19.0, 8.0]
+        ],
+        "edges": [
+          {"endpoints": [0, 1]},
+          {"endpoints": [1, 2]},
+          {
+            "endpoints": [2, 3],
+            "curvature": {
+              "type": "cubic",
+              "params": [
+                [0.2842, 0.1421],
+                [0.6689, -0.1962]
+              ]
+            }
+          },
+          {
+            "endpoints": [3, 4],
+            "curvature": {
+              "type": "cubic",
+              "params": [
+                [0.3311, -0.1962],
+                [0.7158, 0.1421]
+              ]
+            }
+          },
+          {"endpoints": [4, 0]}
+        ],
+        "around": "leftUpperArm",
+        "side": "left"
+      },
+      "sleeve_right": {
+        "vertices": [
+          [-17.0, 0.0],
+          [17.0, 0.0],
+          [19.0, 8.0],
+          [0.0, 19.257],
+          [-19.0, 8.0]
+        ],
+        "edges": [
+          {"endpoints": [0, 1]},
+          {"endpoints": [1, 2]},
+          {
+            "endpoints": [2, 3],
+            "curvature": {
+              "type": "cubic",
+              "params": [
+                [0.2842, 0.1421],
+                [0.6689, -0.1962]
+              ]
+            }
+          },
+          {
+            "endpoints": [3, 4],
+            "curvature": {
+              "type": "cubic",
+              "params": [
+                [0.3311, -0.1962],
+                [0.7158, 0.1421]
+              ]
+            }
+          },
+          {"endpoints": [4, 0]}
+        ],
+        "around": "rightUpperArm",
+        "side": "right"
+      },
+      "neckband": {
+        "vertices": [
+          [0.0, 0.0],
+          [23.343, 0.0],
+          [39.332, 0.0],
+          [39.332, 2.2],
+          [0.0, 2.2]
+        ],
+        "edges": [
+          {"endpoints": [0, 1]},
+          {"endpoints": [1, 2]},
+          {"endpoints": [2, 3]},
+          {"endpoints": [3, 4]},
+          {"endpoints": [4, 0]}
+        ],
+        "around": "neck",
+        "side": "left",
+        "fabric": "rib",
+        "layers": 2,
+        "warp": [0, 1]
+      }
+    },
+    "stitches": [
+      [
+        {"panel": "front", "edge": 1},
+        {"panel": "back", "edge": 7}
+      ],
+      [
+        {"panel": "front", "edge": 7},
+        {"panel": "back", "edge": 1}
+      ],
+      [
+        {"panel": "front", "edge": 3},
+        {"panel": "back", "edge": 5}
+      ],
+      [
+        {"panel": "front", "edge": 5},
+        {"panel": "back", "edge": 3}
+      ],
+      [
+        {"panel": "sleeve_left", "edge": 1},
+        {"panel": "sleeve_left", "edge": 4}
+      ],
+      [
+        {"panel": "sleeve_left", "edge": 3},
+        {"panel": "front", "edge": 2}
+      ],
+      [
+        {"panel": "sleeve_left", "edge": 2},
+        {"panel": "back", "edge": 6}
+      ],
+      [
+        {"panel": "sleeve_right", "edge": 1},
+        {"panel": "sleeve_right", "edge": 4}
+      ],
+      [
+        {"panel": "sleeve_right", "edge": 2},
+        {"panel": "front", "edge": 6}
+      ],
+      [
+        {"panel": "sleeve_right", "edge": 3},
+        {"panel": "back", "edge": 2}
+      ],
+      [
+        {"panel": "neckband", "edge": 0},
+        {"panel": "front", "edge": 4}
+      ],
+      [
+        {"panel": "neckband", "edge": 1},
+        {"panel": "back", "edge": 4}
+      ],
+      [
+        {"panel": "neckband", "edge": 2},
+        {"panel": "neckband", "edge": 4}
+      ]
+    ]
+  },
+  "sits": [
+    {"panel": "front", "edge": 3, "at": "neck"},
+    {"panel": "front", "edge": 5, "at": "neck"}
+  ],
+  "sewing": [
+    {"seam": [ 0, 1, 2, 3 ], "kind": "overlock", "on": "back", "allowance": 0.007},
+    {"seam": [5, 8], "kind": "overlock", "on": "front", "allowance": 0.007},
+    {"seam": [10, 11], "kind": "overlock", "on": "neckband", "allowance": 0.007, "gathers": true}
+  ],
+  "hems": [
+    {"panel": "front", "edge": 0, "fold": 0.02, "turns": 1, "rows": 2, "thread": "#d9d6cf", "from_edge": 0.016, "gap": 0.003, "stitch": 0.003},
+    {"panel": "back", "edge": 0, "fold": 0.02, "turns": 1, "rows": 2, "thread": "#d9d6cf", "from_edge": 0.016, "gap": 0.003, "stitch": 0.003},
+    {"panel": "sleeve_left", "edge": 0, "fold": 0.02, "turns": 1, "rows": 2, "thread": "#d9d6cf", "from_edge": 0.016, "gap": 0.003, "stitch": 0.003},
+    {"panel": "sleeve_right", "edge": 0, "fold": 0.02, "turns": 1, "rows": 2, "thread": "#d9d6cf", "from_edge": 0.016, "gap": 0.003, "stitch": 0.003},
+    {"panel": "neckband", "edge": 3, "fold": 0.002, "turns": 1}
+  ]
+}

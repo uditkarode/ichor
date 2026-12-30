@@ -486,6 +486,10 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
 
     fn barrier(pass: ichor.gpu.Pass) { separate_group(pass.raw) }
 
+    // Vulkan already narrows each dependency to the dispatches on
+    // either side. Empty groups and a trailing barrier can share it.
+    fn shader_barrier(pass: ichor.gpu.Pass) { separate_group(pass.raw) }
+
     fn copy_texture_to_buffer(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, t: ichor.gpu.Texture, b: ichor.gpu.Buffer) {
         let s: State = load(dev.raw)
         let d = s.desk()

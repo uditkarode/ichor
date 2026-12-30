@@ -12,7 +12,7 @@ import { filmed, play as playCutscene, roll } from "./cutscene.js"
 import type { CutsceneState, Unframed } from "./cutscene.js"
 import { dialogueFace, goOn as nextLine, listens, overheard, speaks, talk } from "./dialogue.js"
 import type { TalkState } from "./dialogue.js"
-import type { CharacterDef, Data, Files, KindDef, ModelDef, PlaceDef, PlayerDef, Pose, Rule } from "./defs.js"
+import type { CharacterDef, Data, Files, KindDef, ModelDef, PlaceDef, PlayerDef, Pose, Rule, WearDef } from "./defs.js"
 import { unlit } from "./handover.js"
 import { isOver, MOST_EFFECTS, newEffect } from "./effects.js"
 import type { EffectLook, EffectState, PoseEffect } from "./effects.js"
@@ -43,8 +43,11 @@ import { aim, around, blast, fly, FAR, hitFor, isOnTarget, launch, reload, reloa
 import type { AimState, Flight, Shot, Stuck } from "./shots.js"
 import { bring, expire, itemsOf, removePerson, removeThing, spawn } from "./spawn.js"
 import type { Spares, SpawnDef } from "./spawn.js"
+import { builtAs, EYES_LOW, EYES_LYING, EYES_SITTING } from "./figures.js"
 import { gestureNames, isGesture, isStance, mostOf, secondsOf, showStance, STANCES, stanceNames } from "./stances.js"
 import type { StanceState } from "./stances.js"
+import { dress } from "./clothes.js"
+import type { Clothes } from "./clothes.js"
 import { MENUS } from "./menu.js"
 import type { Menu } from "./menu.js"
 import type { Held as UiHeld } from "./ui.js"
@@ -54,6 +57,9 @@ import { catchOn, climb, climbOnto, pullUpHere } from "./climbing.js"
 import { inHands } from "./worn.js"
 import type { ClimbState } from "./climbing.js"
 import { headingTo, wrapped, add, ahead, byHeading, byTilt, clamp, degrees, distance, dot, flat, headingOf, RADIANS, scale, sub, times, turned, unit } from "./vec.js"
+
+/** How `put` gets something to its place. */
+interface Put { moves?: boolean }
 
 export interface ThingState {
   name: string
@@ -135,6 +141,8 @@ export interface PersonState {
   spawned: boolean
   until: number | null
   aim: AimState | null
+  /** What they wear that is made of cloth. */
+  clothes?: Clothes
   /** Since when they fill what they aim with, and for how long. */
   reload?: { begun: number; seconds: number } | null
   /** How fast they slide after a push. */
@@ -271,11 +279,6 @@ export interface Problem { rule: string; error: unknown; count: number }
 const HINT_SECONDS = 3.5
 /** How long a change of the music takes. */
 export const SOFT = 2
-const EYES = 1.64
-const EYES_LOW = 1.05
-/** The same for someone who sits and someone who lies. */
-const EYES_SITTING = 1.2
-const EYES_LYING = 0.2
 export const TOUCH = 0.8
 /** Meters around the middle of someone that their feet take. */
 const FEET = 0.15
@@ -326,8 +329,12 @@ export class World {
   unframed: Unframed[] = []
   /** The cutscenes that began here. */
   readonly played = new Set<string>()
-  /** Whether the player has a figure that a camera can show. */
-  shows = false
+  /** The figure of the player, or null when no camera can show them. */
+  figure: string | null = null
+  /** The garments that are ready for each kind of character and for the player. */
+  wardrobes: Record<string, readonly string[]> = {}
+  /** What the engine heard last about the clothes of each, by the numbers of `host.hold`. */
+  private readonly dressed = new Map<number, string>()
   /** Whether the player aims with their eyes, and not with a pointer or by what is near. */
   private eyed = true
   private faces = new Map<string, any>()
@@ -620,16 +627,16 @@ export class World {
       driver: o => { const p = driverOf(w, me(o)); return p && w.shapeOf(p) },
       riders: o => ridersIn(w, me(o)).map(p => w.shapeOf(p)),
     }, {
-      put: (o, to) => {
+      put: (o, to, how?: Put) => {
         w.meddle()
         const t = me(o), where = w.relation(to)
         if (t.spawned && t.gone) throw new Refusal(`${t.name} was removed, and what was spawned does not come back`, { example: `world.spawn("${t.kind}", { at: self.at })` })
         // Something spawned goes right to a point, as fast as that can be, for what moves in each tick.
-        if (t.spawned && Array.isArray(where["at"]) && Object.keys(where).every(k => k === "at" || k === "facing" && typeof where["facing"] === "number")) { w.letGo(t); w.place(t, where["at"] as V3, where["facing"] === undefined ? t.turn : byHeading(where["facing"] as number * RADIANS)); return }
+        if (t.spawned && Array.isArray(where["at"]) && Object.keys(where).every(k => k === "at" || k === "facing" && typeof where["facing"] === "number")) { w.letGo(t); w.place(t, where["at"] as V3, where["facing"] === undefined ? t.turn : byHeading(where["facing"] as number * RADIANS), how?.moves); return }
         const p = w.map.resolve(t.name, t.kind, where)
         const who = w.person(t.holder ?? "")
         w.letGo(t)
-        w.place(t, p.at, p.turn)
+        w.place(t, p.at, p.turn, how?.moves)
         if (who) layDown(w, who, t)
       },
       remove: o => removeThing(w, me(o)),
@@ -670,6 +677,7 @@ export class World {
       sneaks: o => me(o).sneaks,
       posture: o => me(o).posture,
       items: o => me(o).items.map(n => w.faceOf(n)),
+      wears: o => (me(o).clothes?.worn ?? []).map(x => ({ ...x })),
       task: o => me(o).task.name,
       notice: o => me(o).notice,
     }, {
@@ -683,7 +691,7 @@ export class World {
       reload: (o, how?: { seconds?: number }) => reload(w, me(o), how?.seconds),
       shoot: (o, how?: Shot) => hitFor(w, shoot(w, me(o), how)),
       launch: (o, kind: string, speed: number, how?: object) => launch(w, me(o), kind, speed, how as Shot & Record<string, unknown>),
-      put: (o, where) => { w.meddle(); const p = me(o); w.comeBack(p); if (p.rides) getOut(w, p, true); w.letGoOf(p); const r = w.resting(p, where); p.at = r.at; p.heading = headingOf(r.turn); p.posture = "stands"; p.seat = p.act = null; if (p === w.s.player) host.stand(p.at) },
+      put: (o, where, how?: Put) => { w.meddle(); const p = me(o); w.comeBack(p); if (p.rides) getOut(w, p, true); w.letGoOf(p); const r = w.resting(p, where); p.at = r.at; p.heading = headingOf(r.turn); p.posture = "stands"; p.seat = p.act = null; if (how?.moves) { if (p === w.s.player) host.stand(p.at); return }; w.placed.add(p.name); if (p === w.s.player) host.stand(p.at, true) },
       has: (o, what: string) => me(o).items.some(n => n === what || w.thing(n)?.kind === what),
       give: (o, what) => { w.meddle(); w.take(me(o), w.thingOf(what), true) },
       drop: (o, what) => {
@@ -757,11 +765,14 @@ export class World {
         if (p === w.s.player) startAct(w, p, gesture, { to, about: who, seconds: seconds ?? secondsOf(w, gesture) })
         else begin(o, { name: "act", gesture, who, to, distance: seconds ?? 0 })
       },
+      wear: (o, list: readonly WearDef[]) => { const p = me(o); dress(w.files, p, list, w.wardrobes[p.kind] ?? []) },
       stance: (o, name: string | null, how?: { at?: any }) => {
         const p = me(o)
         if (name === null) { if (p.stance?.to || p.stance?.about) p.looks = null; p.stance = null; return }
         if (bodyOf(w, p)) throw noHands(p, "take a stance")
-        if (!isStance(w, name)) throw unknown("stance", name, stanceNames(w))
+        if (!isStance(w, name)) throw w.files.clips.has(name)
+          ? new Refusal(`the clip ${name} does not say the way that the body goes on in it, which a stance needs`, { example: `ichor add clip FILE name=${name} way=stays`, valid: stanceNames(w) })
+          : unknown("stance", name, stanceNames(w))
         const at = how?.at
         const about = typeof at === "string" ? (w.thing(at) ?? w.person(at))?.name ?? null : at && typeof at === "object" && STATE in at ? at[STATE].name as string : null
         p.stance = { name, begun: p.stance?.name === name ? p.stance.begun : w.s.time, about, to: at === undefined || about ? null : [...w.point(at)] as V3 }
@@ -903,13 +914,16 @@ export class World {
     if (typeof where === "string" || Array.isArray(where)) return [...this.point(where)] as V3
     return this.map.resolve(p.name, p.kind, where).at
   }
-  /** Puts a thing somewhere, with its pose beside that. */
-  place(t: ThingState, at: V3, turn: Q4): void {
+  /** The characters and things that were put where they are since the engine heard of them last, and did not go there. */
+  placed = new Set<string>()
+  /** Puts a thing somewhere, with its pose beside that. One that `moves` goes there, with what is in its way. */
+  place(t: ThingState, at: V3, turn: Q4, moves = false): void {
+    if (!moves) this.placed.add(t.name)
     t.home = { at: [...at], turn: [...turn] }
     t.gone = false
     t.flight = t.stuck = null
     host.body(t.slot, bodyFor(this.kindOf(t), t))
-    this.settle(t)
+    this.settle(t, !moves)
   }
   /** Changes the speed of something loose, or of something that flies. */
   push(t: ThingState, speed: V3): void {
@@ -1005,8 +1019,8 @@ export class World {
     t.holder = null
     host.hold(this.number(t), 0)
   }
-  /** Moves a thing to where its home and its pose have it. */
-  private settle(t: ThingState): void {
+  /** Moves a thing to where its home and its pose have it, or puts it there. */
+  private settle(t: ThingState, placed = false): void {
     const [turn, tilt, right, up, front] = t.pose.now as [number, number, number, number, number]
     const model = this.modelOf(t)
     const wide = model?.size[0] ?? 0
@@ -1016,12 +1030,18 @@ export class World {
     const riders = this.s.people.length && this.s.tick ? ridersOf(this, t) : []
     t.turn = times(t.home.turn, own)
     t.at = add(t.home.at, turned(t.home.turn, add(sub(pivot, turned(own, pivot)), [right, up, -front])))
-    host.put(this.number(t), t.at, t.turn)
-    if (this.s.people.length && this.s.tick && !t.holder && t.shown && (this.kindOf(t).body ?? "still") === "still" && distance(was.at, t.at) < 1.5) takeAlong(this, t, was, riders)
+    host.put(this.number(t), t.at, t.turn, placed)
+    if (!placed && this.s.people.length && this.s.tick && !t.holder && t.shown && (this.kindOf(t).body ?? "still") === "still") takeAlong(this, t, was, riders)
   }
-  /** Tells the engine, which has all things as the place put them, how they are in a state that goes on. */
-  resettle(): void {
+  /** Everyone and everything was put where they are now. */
+  private allPlaced(): void { for (const x of [...this.s.people, ...this.s.things]) this.placed.add(x.name) }
+  /**
+   * Tells the engine, which has all things as the place put them, how they are in a state that goes on. They are `placed` there when that state is a
+   * saved one, and not when the files of the game changed around them.
+   */
+  resettle(placed: boolean): void {
     this.fillHands()
+    if (placed) this.allPlaced()
     for (const p of this.s.removed) host.away(p.slot)
     for (const t of this.s.things) {
       const way = this.def.things[t.name]?.where["way"] as unknown[] | undefined
@@ -1029,7 +1049,7 @@ export class World {
       this.ask(t)
       host.model(t.slot, t.lit ? t.model : unlit(t.model))
       host.body(t.slot, bodyFor(this.kindOf(t), t))
-      if (!t.holder && !t.gone) this.settle(t)
+      if (!t.holder && !t.gone) this.settle(t, true)
     }
   }
   /** What a rule gives back, or nothing when there is a number in it that is none. Things stay as they are then. */
@@ -1125,7 +1145,9 @@ export class World {
   // --- Senses
 
   eyes(p: PersonState): V3 { return add(p.at, [0, this.tall(p), 0]) }
-  private tall(p: PersonState): number { const body = bodyOf(this, p); return body ? eyesOf(p, body) : p.rides && (p.rides.seat === 0 || p === this.s.player) ? SEATED_EYES : p === this.s.player ? this.s.player.height : p.posture === "lies" ? EYES_LYING : p.posture === "sits" ? EYES_SITTING : p.sneaks ? EYES_LOW : EYES }
+  private tall(p: PersonState): number { const body = bodyOf(this, p); return body ? eyesOf(p, body) : p.rides && (p.rides.seat === 0 || p === this.s.player) ? SEATED_EYES : p === this.s.player ? this.s.player.height : this.built(p).eyes * (p.posture === "lies" ? EYES_LYING : p.posture === "sits" ? EYES_SITTING : p.sneaks ? EYES_LOW : 1) }
+  /** How high someone and their eyes are when they stand. */
+  built(p: PersonState): { height: number; eyes: number } { return builtAs(this.files, p === this.s.player ? this.figure : this.characterOf(p).figure) }
   /** How well someone makes something out, from 0 for not at all to 1. */
   sees(who: PersonState, what: ThingState | PersonState): number {
     const def = who === this.s.player ? null : this.characterOf(who)
@@ -1313,9 +1335,9 @@ export class World {
     const much = Math.min(size3(want), 1)
     const pace = Math.min(p.sneaks ? h.sneak : p.runs ? h.run : i.ahead < 0 ? h.walk * 0.8 : h.walk, mostOf(p)) * much
     const way = scale(unit(want), pace)
-    const goal = p.swims ? eyesIn(i.sneak || much > 0) : (p.stance ? STANCES[p.stance.name]?.eyes : null) ?? (p.sneaks ? EYES_LOW : EYES)
+    const goal = p.swims ? eyesIn(i.sneak || much > 0) : this.built(p).eyes * ((p.stance ? STANCES[p.stance.name]?.eyes : null) ?? (p.sneaks ? EYES_LOW : 1))
     p.height += (goal - p.height) * (1 - Math.exp(-10 * i.dt))
-    const r = host.walk(way[0], way[2], i.jump && !p.swims ? 1 : 0, p.height, i.dt, i.sneak)
+    const r = host.walk(way[0], way[2], i.jump && !p.swims ? 1 : 0, p.height, i.dt, i.sneak, p.sneaks)
     const went = flat(p.at, r.at)
     p.at = r.at
     p.velocity = r.speed
@@ -1425,6 +1447,8 @@ export class World {
   private fillHands(): void { for (const p of [this.s.player, ...this.s.people]) for (const name of p.items) host.hold(this.numberOf(name), p === this.s.player ? 1 : p.slot + 2) }
   /** Begins: `start` rules, and the first poses. */
   begin(): void {
+    this.allPlaced()
+    host.stand(this.s.player.at, true)
     this.fillHands()
     beginCamera(this)
     for (const p of [...this.s.people]) { const put = p.spawned ? undefined : this.def.things[p.name]; if (put) bring(this, p, itemsOf(put)) }
@@ -1592,7 +1616,7 @@ export class World {
     const [w, h, d] = this.map.sizeOf(t.model), middle = middleOf(this, t)
     if (flat(p.at, middle) > Math.hypot(w, h, d) / 2 + FEET) return false
     // The nearest point of the thing's box to someone, whose body goes from the feet up.
-    const back: Q4 = [-t.turn[0], -t.turn[1], -t.turn[2], t.turn[3]], tall = p.posture === "stands" ? 1.7 : 1
+    const back: Q4 = [-t.turn[0], -t.turn[1], -t.turn[2], t.turn[3]], tall = p.posture === "stands" ? this.built(p).height - 0.1 : 1
     return [0.05, 0.5, 1].some(k => { const [x, y, z] = turned(back, sub(add(p.at, [0, tall * k, 0]), middle)); return Math.abs(x) < w / 2 + FEET && Math.abs(y) < h / 2 + tall / 4 && Math.abs(z) < d / 2 + FEET })
   }
   /** Tells rules of those who begin to touch. */
@@ -1635,7 +1659,7 @@ export class World {
       if (p.rides) return
       const doing = p.posture === "lies" ? DOING.lie : p.posture === "sits" ? DOING.sit : p.act?.name === "phone" ? DOING.phone : p.saying || speaks(this, p.name) ? DOING.talk : DOING.stand
       const seat = p.seat ? this.thing(p.seat) : null
-      host.person(p.slot, p.at, p.heading, p.speed, p.side, p.sneaks, doing, seat ? needSeat(this.files, seat.kind, this.kindOf(seat), seat.model)[1] : 0, p.looks)
+      host.person(p.slot, p.at, p.heading, p.speed, p.side, p.sneaks, doing, seat ? needSeat(this.files, seat.kind, this.kindOf(seat), seat.model)[1] : 0, this.tall(p), p.looks, this.placed.has(p.name))
     })
     // The engine hides those whom it hears nothing of, up to the last number that it hears of.
     const spare = Math.max(-1, ...Object.values(this.spares.people).flat())
@@ -1651,12 +1675,20 @@ export class World {
       }
       showStance(this, p, p === this.s.player ? 1 : p.slot + 2, names, numbers)
       if (!p.act) continue
-      const to = pointOf(this, p.act)
+      const to = p.act.push ?? pointOf(this, p.act)
       names.push(p.act.name)
       numbers.push(p === this.s.player ? 1 : p.slot + 2, this.s.time - p.act.begun, p.act.seconds, p.act.touch, p.act.thing ? this.numberOf(p.act.thing) : -1, to ? 1 : 0, ...(to ?? [0, 0, 0]))
     }
     host.acts(names, numbers)
-    host.loops(this.s.loops.map(keyOf), this.s.loops.flatMap(l => [...this.placeOf(l), l.loud, l.speech ? 1 : 0, l.pitch ?? 1]))
+    for (const p of [this.s.player, ...this.s.people]) {
+      if (!this.wardrobes[p.kind]?.length || (p !== this.s.player && !this.isThere(p))) continue
+      const who = p === this.s.player ? 1 : p.slot + 2, worn = p.clothes?.worn ?? [], now = JSON.stringify(worn)
+      if (this.dressed.get(who) === now) continue
+      this.dressed.set(who, now)
+      host.wears(who, worn)
+    }
+    host.loops(this.s.loops.map(keyOf), this.s.loops.flatMap(l => [...this.placeOf(l), l.loud, l.speech ? 1 : 0, l.pitch ?? 1, l.who !== null && this.placed.has(l.who) ? 1 : 0]))
+    this.placed.clear()
   }
 }
 

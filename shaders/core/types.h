@@ -39,7 +39,8 @@ struct Material {
     float depth;
     uint base_texture, specular_texture, normal_texture, emissive_texture;
     uint flags;
-    // Which way hair runs: the cosine and sine of twice the angle, and shorter where that is less clear.
+    // Which way hair runs: the cosine and sine of twice the angle, with a length of 1 for hair that lies, half that for cropped hair that
+    // stands up, and 0 for none.
     uint strand_texture;
     // The map of the single stones of a wall or of paving: see `pkg/render/stones.blood`.
     uint stones;
@@ -57,6 +58,8 @@ struct Material {
     // The number of what it is woven or knitted of in `core/fabrics.h`, or 0. With a texture each place has its own: 16 times that is
     // in its red.
     uint fabric, fabric_texture;
+    // How many meters above it shadows on a person begin whose surface has pits and steps that people do not have, as that of a scan.
+    float pits;
     // Where its three `PLACED_*` pictures begin in `placings`, counted from 1, or 0 where all lie on the texture coordinates as they are.
     uint placed;
 };
@@ -223,6 +226,8 @@ struct LampChanges {
 #define MATERIAL_CARVED 134217728u
 #define MATERIAL_ROAD 268435456u
 #define MATERIAL_CURTAIN 536870912u
+// Clothes. With `MATERIAL_PERSON` that is what is not skin.
+#define MATERIAL_WORN 1073741824u
 #define SIGN_STEPS 8.0f
 // How wide the beam of a lamp is that shines one way: a number from 1 to 15 in these bits, or 0 for one that shines all around.
 #define BEAM_SHIFT 20u
