@@ -75,7 +75,7 @@ export interface ChoiceDef { text: string; if?: (event: any) => boolean; do?: Ru
 export interface StepDef { says: string | Line | readonly Line[]; do?: Rule; choices?: ChoiceDef[]; next?: string | ((event: any) => string | null) }
 export interface DialogueDef { with: string; start?: string; steps: Record<string, StepDef>; end?: Rule; camera?: "cuts" | "stays" }
 /** What a game says about a material of a model file, by its name there. */
-export type FileMaterials = Readonly<Record<string, { readonly is?: string; readonly like?: string; readonly fabric?: string; readonly pictures?: Readonly<Record<string, string>>; readonly normal?: string; readonly alpha?: string; readonly bright?: number; readonly vertex_colors?: boolean }>>
+export type FileMaterials = Readonly<Record<string, { readonly is?: string; readonly like?: string; readonly fabric?: string; readonly thin?: boolean; readonly pictures?: Readonly<Record<string, string>>; readonly normal?: string; readonly alpha?: string; readonly bright?: number; readonly vertex_colors?: boolean }>>
 export interface ModelDef { size: V3; file?: string; turn?: number; materials?: FileMaterials; hidden?: readonly string[]; clips?: readonly string[]; words?: string; parts?: object[]; hinge?: "middle" | "left" | "right"; top?: number; credit?: string }
 /** The name of a material, or what it is made of. */
 export interface MaterialDef { of?: string; color?: string; rough?: number; metal?: boolean; fabric?: string; thin?: boolean; glow?: number; beam?: number; pictures?: string; wide?: number; like?: string; credit?: string; words?: string }

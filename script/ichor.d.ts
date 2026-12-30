@@ -1470,6 +1470,8 @@ declare module "ichor" {
     readonly like?: "stone" | "plaster" | "brick" | "wood" | "glass" | "metal" | "fabric" | "ceramic" | "plastic" | "rubber" | "grass"
     /** What it is woven or knitted of. */
     readonly fabric?: Fabric
+    /** Whether it is a single layer of its `fabric`, which light gets through, for curtains, flags and lampshades: see `thin` of `material`. */
+    readonly thin?: boolean
     /** Pictures for it, as paths in assets/, for files that name none or others. */
     readonly pictures?: FilePictures
     /**

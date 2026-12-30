@@ -6,9 +6,9 @@ namespace ichor.scene
 @derive(std.Json) pub struct Pictures { pub color: str = "", pub normal: str = "", pub rough: str = "", pub metal: str = "", pub packed: str = "", pub glow: str = "", pub opacity: str = "" }
 
 /// What a game says about a material of a model file, by its name in the file. `is` is a word of `MATTERS`, `like` what it sounds like and
-/// `fabric` what it is woven or knitted of. `normal` says which way green goes in its picture of directions, `alpha` is the alphaMode of glTF
+/// `fabric` what it is woven or knitted of, and with `thin` it is a single layer of that, which light gets through. `normal` says which way green goes in its picture of directions, `alpha` is the alphaMode of glTF
 /// in small letters, and `bright` multiplies the light that it gives off.
-@derive(std.Json) pub struct Said { pub name: str, pub is: str = "", pub like: str = "", pub fabric: str = "", pub pictures: Pictures = Pictures {}, pub normal: str = "", pub alpha: str = "", pub bright: f64 = 1.0, pub vertex_colors: bool = true }
+@derive(std.Json) pub struct Said { pub name: str, pub is: str = "", pub like: str = "", pub fabric: str = "", pub thin: bool = false, pub pictures: Pictures = Pictures {}, pub normal: str = "", pub alpha: str = "", pub bright: f64 = 1.0, pub vertex_colors: bool = true }
 
 /// A model file with what a game states about it. It is turned by degrees around y, clockwise from above, and then gets the size `size`, or
 /// keeps its own. `hidden` are nodes that are left out with all that is below them, and `clips` those that run while it plays.
@@ -144,6 +144,13 @@ priv fn Opened.dress(mut o: Opened, path: str, i: u64, x: Said) needs { std.sys.
         let e = m.extensions.clone() ?? no_extensions()
         e.strength = .Some(GStrength { strength: (e.strength.clone() ?? GStrength {}).strength * x.bright })
         m.extensions = .Some(e)
+    }
+    if x.thin {
+        let e = m.extras.clone() ?? no_extras()
+        if e.fabric == "" && e.fabrics is .None { fail BadFile { path: path.clone(), why: "$of is thin, and nobody says what it is woven of. Add a fabric, such as fabric: \"silk\"" } }
+        let more = m.extensions.clone() ?? no_extensions()
+        more.thin = .Some(more.thin.clone() ?? GThin { factor: 1.0 })
+        m.extensions = .Some(more)
     }
     if x.alpha != "" {
         m.alpha_mode = std.text.ascii_upper_str(x.alpha)

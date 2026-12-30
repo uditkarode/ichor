@@ -175,18 +175,18 @@ float3 sun_shadowed(FRAME, float3 p, float3 n, float3 ng, INOUT(uint) rng) {
 float worth_a_ray(FRAME, float light) { return clamp(light * F.state[0].exposure * 50.0f, 0.05f, 1.0f); }
 
 // What is left at a surface of the light from a point on a lamp that was just picked for it.
-float3 lamp_shows(FRAME, float3 p, float3 ng, float3 on, uint lamp) {
-    float3 origin = offset_origin(p, dot(on - p, ng) > 0.0f ? ng : -ng), d = on - origin;
+float3 lamp_shows(FRAME, float3 p, float3 ng, float3 lamp) {
+    float3 origin = offset_origin(p, dot(lamp - p, ng) > 0.0f ? ng : -ng), d = lamp - origin;
     float far_ = length(d);
-    return lamp_left(F, origin, d / far_, far_, lamp);
+    return lamp_left(F, origin, d / far_, far_, NO_HIT);
 }
 
 // Light of the lamps that are not apart on a white surface over pi, from one shadow ray to the best of a few of them.
 float3 fixed_lamps_on(FRAME, float3 p, float3 n, float3 ng, int tries, INOUT(uint) rng) {
     if (F.light_count == 0u) return float3(0.0f);
     float total = 0.0f, best = 0.0f;
-    float3 light = float3(0.0f), on = p;
-    uint cell = lamp_cell(F, p, float3(random2(rng), random(rng))), slot = NO_HIT, lamp = NO_HIT;
+    float3 light = float3(0.0f), lamp = p;
+    uint cell = lamp_cell(F, p, float3(random2(rng), random(rng))), slot = NO_HIT;
     for (int i = 0; i < tries; i++) {
         LampPick x = pick_fixed_lamp(F, cell, (float(i) + random(rng)) / float(tries), random(rng));
         Light l = F.lights[x.light];
@@ -197,11 +197,11 @@ float3 fixed_lamps_on(FRAME, float3 p, float3 n, float3 ng, int tries, INOUT(uin
         if (s.pdf <= 0.0f || target_ <= 0.0f) continue;
         float w = target_ / s.pdf;
         total += w;
-        if (random(rng) * total < w) { best = target_; light = e; on = p + s.dir * s.distance; lamp = l.lamp; slot = x.slot; }
+        if (random(rng) * total < w) { best = target_; light = e; lamp = p + s.dir * s.distance; slot = x.slot; }
     }
     float keep = worth_a_ray(F, total / float(tries) * 0.5f);
     if (best <= 0.0f || random(rng) > keep) return float3(0.0f);
-    float3 left = lamp_shows(F, p, ng, on, lamp);
+    float3 left = lamp_shows(F, p, ng, lamp);
     note_lamp(F, cell, slot, counts_as_arrived(left, rng));
     return light * left * (total / (best * float(tries) * keep));
 }
@@ -227,7 +227,7 @@ float3 apart_lamps_on(FRAME, float3 p, float3 n, float3 ng, bool past_cloth, INO
     LightSample s = light_from(F, l, light_point(l, random2(rng)) - p, l.share);
     float3 light = s.radiance * (saturate(dot(n, s.dir)) * INV_PI);
     if (s.pdf <= 0.0f || max3(light) <= 0.0f) return float3(0.0f);
-    float3 left = lamp_shows(F, p, ng, p + s.dir * s.distance, lamp);
+    float3 left = lamp_shows(F, p, ng, p + s.dir * s.distance);
     return past_cloth && all(left >= 1.0f) ? float3(0.0f) : light * left * (total / (best * s.pdf * keep));
 }
 // The light of all lamps.

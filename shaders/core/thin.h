@@ -96,6 +96,7 @@ float cloth_moved_between(FRAME, float3 p, float3 to) {
 
 // Up to where cloth counts on the way to a point on a lamp, so that cloth which lies on the lamp does.
 float cloth_reach(float far_) { return max(far_ - max(2e-4f, far_ * 2e-5f), 0.5f * far_); }
-// What is left of the light that comes from a point on `lamp` that is `far_` away.
+// What is left of the light that comes from a point on a lamp that is `far_` away. With `lamp` any point of a closed one stands for its near side, as in
+// `near_side`. With NO_HIT the lamp hides its own far side, for those who pick points all over it.
 float3 lamp_left(FRAME, float3 origin, float3 dir, float far_, uint lamp) { return light_left_to(F, origin, dir, lamp_reach(far_), cloth_reach(far_), lamp); }
 float3 lamp_left_holes(FRAME, HOLES, float3 origin, float3 dir, float far_) { return light_left_to_holes(F, holes, origin, dir, lamp_reach(far_), cloth_reach(far_)); }
