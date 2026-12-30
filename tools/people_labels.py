@@ -347,7 +347,11 @@ CLIP = {
 CLIP_MORE = {
     "from": "the second of the file at which it begins", "to": "the second at which it ends", "holds": "\"phone\" or \"cup\", what the engine puts into the right hand",
     "at": "\"ear\" or \"fingers\", where a phone is", "looks": "\"hand\" when the eyes stay on what the hand holds", "speaks": "true when the lips move in the clip itself",
+    "speed": "how many meters a second it goes, for a file without the node MotionExtractionHelper",
+    "in": "\"static\", \"xy\" or \"xyz\", the folder of the library that it is from, when the file is in several of them",
 }
+# The folders of the library that have clips.
+CLIP_FOLDERS = ("static", "xy", "xyz")
 
 
 def clips(path=FOLDER / "rocketbox.clips.json"):
@@ -362,6 +366,10 @@ def clips(path=FOLDER / "rocketbox.clips.json"):
             raise Refused(f"{short(path)}: {name} is `for` {x['for']!r}, which is not one of woman, man")
         if ("from" in x) != ("to" in x) or not 0 <= x.get("from", 0) < x.get("to", 1):
             raise Refused(f"{short(path)}: {name} goes on from {x.get('from')} to {x.get('to')}. It needs both, and the first has to be before the second, or neither")
+        if "speed" in x and (isinstance(x["speed"], bool) or not isinstance(x["speed"], (int, float)) or not 0 <= x["speed"] < float("inf")):
+            raise Refused(f"{short(path)}: {name} has the `speed` {x['speed']!r}. It is a number of meters a second, 0 or more")
+        if "in" in x and x["in"] not in CLIP_FOLDERS:
+            raise Refused(f"{short(path)}: {name} is `in` {x['in']!r}, which is not one of {listed(CLIP_FOLDERS)}")
     return out
 
 

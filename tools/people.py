@@ -54,12 +54,30 @@ LOOK = {
 }
 
 
-def fetch(path):
-    to = CACHE / path.split("/")[-1]
+def fetch(path, folder=""):
+    to = CACHE / folder / path.split("/")[-1]
     if not to.exists():
+        to.parent.mkdir(exist_ok=True)
         with urllib.request.urlopen(SOURCE + urllib.parse.quote(path), timeout=300) as r:
             put(to, r.read())
     return to
+
+
+def source_of(name, x, paths):
+    """Which of the files of the library a clip is made of."""
+    there = {w: p for w in people_labels.CLIP_FOLDERS if (p := f"Assets/Animations/all_animations_max_motextr_{w}/{x['clip']}.max.fbx") in paths}
+    if not there:
+        raise Refused(f"The library has no clip {x['clip']}, out of which rocketbox.clips.json makes {name}")
+    if "in" in x and x["in"] not in there:
+        raise Refused(f"rocketbox.clips.json says that {name} is `in` {x['in']}, and the library has {x['clip']} in {listed(there)}")
+    if "in" not in x and len(there) > 1:
+        raise Refused(f"The library has {x['clip']} in {listed(there)}. Say in rocketbox.clips.json which of them {name} is made of, such as \"in\": \"{next(iter(there))}\"")
+    return there[x["in"]] if "in" in x else next(iter(there.values()))
+
+
+def file_of(x):
+    """Where the file of a clip is kept. Those that say their folder have one of their own, since the names in all of them are the same."""
+    return CACHE / x.get("in", "") / f"{x['clip']}.max.fbx"
 
 
 def download(people):
@@ -70,16 +88,11 @@ def download(people):
             put(listing, r.read())
     paths = [x["path"] for x in json.loads(listing.read_text())["tree"] if x["type"] == "blob"]
     want = [p for p in paths if p.startswith("Assets/Avatars/") and p.split("/")[3] in people and p.endswith((".fbx", ".tga"))]
-    clips = "Assets/Animations/all_animations_max_motextr_"
     want += ["LICENSE.md"]
-    for name, x in people_labels.clips().items():
-        # The same clip can be there with its way along the ground, or without.
-        found = [p for w in ("static", "xy", "xyz") if (p := f"{clips}{w}/{x['clip']}.max.fbx") in paths]
-        if not found:
-            raise Refused(f"The library has no clip {x['clip']}, out of which rocketbox.clips.json makes {name}")
-        want.append(found[0])
+    clips = [(source_of(name, x, paths), x.get("in", "")) for name, x in people_labels.clips().items()]
     with futures.ThreadPoolExecutor(8) as pool:
-        list(pool.map(fetch, want))
+        # Several clips can be cut out of one file.
+        list(pool.map(lambda file: fetch(*file), dict.fromkeys([(p, "") for p in want] + clips)))
     return {n: [CACHE / p.split("/")[-1] for p in want if f"/{n}/" in p] for n in people}
 
 
@@ -431,7 +444,7 @@ def stands(who, toes):
     x = next((x for x in people_labels.clips().values() if x["for"] == who and x["name"] == "idle_neutral_01"), None)
     if x is None:
         raise Refused(f"rocketbox.clips.json has no clip idle_neutral_01 for a {who}, whose first pose says how high the ball of a foot is")
-    scene = load(CACHE / f"{x['clip']}.max.fbx")
+    scene = load(file_of(x))
     nodes, stack = bones_of_clip(scene), scene.anim_stacks[0]
     first = [[ufbx.evaluate_transform(stack.anim, n, stack.time_begin + x.get("from", 0.0))] for n in nodes]
     return float(places(nodes, *poses(nodes, first))[toes][0, 1])
@@ -452,7 +465,7 @@ def speed_of(name, x, gone, seconds):
 
 
 def clip(name, x):
-    scene = load(CACHE / f"{x['clip']}.max.fbx")
+    scene = load(file_of(x))
     stack = scene.anim_stacks[0]
     begin, end = stack.time_begin + x.get("from", 0.0), stack.time_begin + x["to"] if "to" in x else stack.time_end
     nodes = bones_of_clip(scene)

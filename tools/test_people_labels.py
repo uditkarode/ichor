@@ -303,11 +303,18 @@ class Finished(unittest.TestCase):
 class Clips(Case):
     def test_reads(self):
         self.assertEqual(self.clips(**{"from": 0.5, "to": 2, "holds": "cup"})["f_act_wave"]["does"], "waves")
+        for speed in (0, 1.4):
+            self.assertEqual(self.clips(speed=speed, **{"in": "xy"})["f_act_wave"]["speed"], speed)
 
     def test_refuses(self):
         for field in CLIP:
             with self.subTest(field), self.refused("clips.json", "f_act_wave needs", f"`{field}`"):
                 self.clips(**{field: None})
+        for speed in (-1, "fast", True, float("nan"), float("inf")):
+            with self.subTest(speed=speed), self.refused("f_act_wave has the `speed`", "a number of meters a second, 0 or more"):
+                self.clips(speed=speed)
+        with self.refused("f_act_wave is `in` 'yz'", "static, xy, xyz"):
+            self.clips(**{"in": "yz"})
         with self.refused("f_act_wave has fast, which nobody reads", "clip, for, name"):
             self.clips(fast=1)
         with self.refused("`for` 'lady'", "woman, man"):

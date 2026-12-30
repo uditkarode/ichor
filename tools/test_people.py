@@ -33,6 +33,26 @@ class Pictures(unittest.TestCase):
             people.picture_of("man.fbx", material(DiffuseColor="m_body_color.tga"), "NormalMap", self.THERE)
 
 
+class Files(unittest.TestCase):
+    AT = "Assets/Animations/all_animations_max_motextr_{}/m_walk.max.fbx"
+
+    def test_a_clip_that_is_there_once_needs_no_folder(self):
+        for x in ({}, {"in": "xy"}):
+            self.assertEqual(people.source_of("m_walk", {"clip": "m_walk"} | x, [self.AT.format("xy")]), self.AT.format("xy"))
+
+    def test_a_clip_that_is_there_more_than_once_says_its_folder(self):
+        paths, x = [self.AT.format(w) for w in ("static", "xyz")], {"clip": "m_walk"}
+        with self.assertRaisesRegex(Refused, "The library has m_walk in static, xyz. Say in rocketbox.clips.json which of them m_walk is made of"):
+            people.source_of("m_walk", x, paths)
+        with self.assertRaisesRegex(Refused, "m_walk is `in` xy, and the library has m_walk in static, xyz"):
+            people.source_of("m_walk", x | {"in": "xy"}, paths)
+        with self.assertRaisesRegex(Refused, "The library has no clip m_run"):
+            people.source_of("m_run", {"clip": "m_run"}, paths)
+        self.assertEqual(people.source_of("m_walk", x | {"in": "xyz"}, paths), paths[1])
+        # Files of the same name in two folders do not take each other's place.
+        self.assertEqual(len({people.file_of(x | y) for y in ({}, {"in": "static"}, {"in": "xyz"})}), 3)
+
+
 class Speeds(unittest.TestCase):
     def test_the_node_of_a_clip_says_how_fast_it_goes(self):
         walk = {"clip": "m_walk"}
