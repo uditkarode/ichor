@@ -154,7 +154,8 @@ fn Load.beside(l: Load, side: f32) -> ichor.scene.Pose {
         _ => {
             let out = l.outside()
             let turn = facing(out.cross(thumb), out).conjugate()
-            ichor.scene.Pose { at: math.Vec3.new(PALM_AT + 0.009, SKIN + l.thick * 0.5, -0.02 * side).sub(turn.mul_vec3(p)), turn }
+            let (x, y) = in_fist(l.thick)
+            ichor.scene.Pose { at: math.Vec3.new(x, y, -0.02 * side).sub(turn.mul_vec3(p)), turn }
         }
     }
 }
@@ -177,6 +178,16 @@ fn around(thick: f32) -> Fist {
     let far = std.f32.max(thick * 0.5, 0.006) + FINGER
     let bend = 2.0 * std.f32.atan(PARTS[0] * 0.5 / far)
     Fist { joints: [std.f32.min(bend * 0.85, 1.35), std.f32.min(bend, 1.65), std.f32.min(2.0 * std.f32.atan(PARTS[1] * 0.5 / far), 1.1)], thumb: std.f32.clamp(1.0 - (thick - 0.02) / 0.1, 0.35, 1.0) }
+}
+
+/// From the wrist to where the fingers begin.
+const FINGERS_AT: f32 = 0.09
+
+/// The middle of something of that thickness that lies against the palm and against the first part of the fingers around it: from the wrist
+/// along the fingers, and out of the palm.
+priv fn in_fist(thick: f32) -> (f32, f32) {
+    let (bend, far, out) = (around(thick).joints[0], std.f32.max(thick * 0.5, 0.006) + FINGER, SKIN + thick * 0.5)
+    (FINGERS_AT - (far - out * std.f32.cos(bend)) / std.f32.sin(bend), out)
 }
 
 /// The same with all fingers alike.
@@ -327,7 +338,8 @@ test "the side of a thing that a game names is at the thumb, and what lies in th
 test "a hand is where a game says that the handle is" {
     let at = math.Vec3.new(0.0, -0.1, 0.0)
     let own = Load { at: .Some(at), thick: 0.03, ..Load.new(math.Vec3.new(0.3, 0.4, 0.05), .Around, math.Vec3.Y) }.beside(1.0)
-    assert own.at.add(own.turn.mul_vec3(at)).distance(math.Vec3.new(PALM_AT + 0.009, SKIN + 0.015, -0.02)) < 1.0e-3
+    let (x, y) = in_fist(0.03)
+    assert own.at.add(own.turn.mul_vec3(at)).distance(math.Vec3.new(x, y, -0.02)) < 1.0e-3
     assert Load.new(math.Vec3.new(0.07, 0.3, 0.08), .Around, math.Vec3.Y).thick == 0.07 && Load.new(math.Vec3.new(0.1, 0.02, 0.9), .Blade, math.Vec3.Y).thick == 0.02
     for g in GRIPS { assert Grip.named(g.0) == .Some(g.1) }
     assert Grip.named("one_hand") is .None
@@ -343,6 +355,24 @@ test "two hands hold a chair at the height that it says, as wide as it is there"
     assert by(size, [parts[0]], -0.3).half == 0.25
     let box = Load.new(math.Vec3.new(0.4, 0.3, 0.3), .Both, math.Vec3.Y)
     assert (box.made_of([(math.Vec3.ZERO, box.size)]).half - 0.2).abs() < 0.001
+}
+
+test "fingers close around what is in the hand, and not beside it" {
+    for thick in [0.012f32, 0.022, 0.028, 0.04, 0.06, 0.084, 0.12] {
+        let (x, y) = in_fist(thick)
+        let (at, bend) = (math.Vec3.new(FINGERS_AT, 0.0, 0.0), 0.0f32)
+        for (i, long) in [(0u64, PARTS[0]), (1, PARTS[1]), (2, 0.024f32)] {
+            bend += around(thick).joints[i]
+            let way = math.Vec3.new(std.f32.cos(bend), std.f32.sin(bend), 0.0)
+            let to = math.Vec3.new(x, y, 0.0).sub(at)
+            // From the middle of the finger to the surface of the thing, where they are nearest.
+            let gap = to.distance(way.scale(std.f32.clamp(to.dot(way), 0.0, long))) - thick * 0.5
+            assert gap > 0.0 && (i == 2 || gap < 0.02)
+            at = at.add(way.scale(long))
+        }
+        // It is on the inner side of the fingers, which end on its other side.
+        assert x < FINGERS_AT && (thick > 0.05 || at.y > y)
+    }
 }
 
 test "what goes around something thick bends less" {
