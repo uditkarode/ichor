@@ -177,7 +177,11 @@ class Labels:
 
     def share(self, size, soft=0.0, **said):
         """How much of each pixel of a picture of that size is such a thing, from 0 to 1. Borders get `soft` over so many pixels."""
-        out = np.asarray(Image.fromarray(self.where(**said).astype(np.float32)).resize((size, size), Image.BILINEAR if size > len(self.at) else Image.BOX))
+        return self.sized(self.which(**said), size, soft)
+
+    def sized(self, kinds, size, soft=0.0):
+        """The same for the kinds that `kinds` is true for."""
+        out = np.asarray(Image.fromarray(kinds[self.at].astype(np.float32)).resize((size, size), Image.BILINEAR if size > len(self.at) else Image.BOX))
         return np.clip(ndimage.gaussian_filter(out, soft), 0, 1) if soft else out
 
     def of(self, uv):
