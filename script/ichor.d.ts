@@ -589,13 +589,13 @@ declare module "ichor" {
   export interface CharacterDef<S, T> {
     /** Of the library, or made for this game out of a model from anywhere: ichor add character thief.glb game=games/heist name=thief. ichor help bodies
      * Its model says of which fabric its clothes are. ichor do material thief_cloth_0 fabric=wool gives them another one, which materials.json keeps.
-     * With the figure of an animal, such as "dog", the character walks on four legs, carries things in its mouth and does an AnimalAct. ichor help animals */
+     * With the figure of an animal, such as "dog", the character walks as that animal does, carries things in its mouth and does an AnimalAct. ichor help animals */
     figure: FigureName
     label?: string | ((e: Event) => string)
     state?: S
     /** How many of them can be there at a time that rules spawned: 8 by default. */
     most?: number
-    /** Meters a second: 1.3, 3.6 and 0.9 by default, and for an animal what its body is made for. */
+    /** Meters a second: 1.3, 3.6 and 0.9 by default, and for an animal what its figure says. */
     walk?: number
     run?: number
     sneak?: number

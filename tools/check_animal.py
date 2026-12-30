@@ -49,7 +49,7 @@ TOLD = {
     "legs": [{"end": e, "side": s, "bones": LEG(b, s[0]), "joints": LEG(b, s[0])[:3], "bend": way} for e, b, way in (("front", "arm", "back"), ("hind", "thigh", "ahead")) for s in ("left", "right")],
     "materials": {"coat": {"is": "hide"}, "collar": {"is": "thing"}},
     "clips": {"Take 001": {"does": "walk", "loops": True, "speed": 0.5}, "Take 002": {"does": "idle", "loops": True}, "Take 003": {"does": "nothing"}},
-    "borrow": None, "gaits": ["trot"], "speeds": {"walk": 0.5, "trot": 1.5, "run": 3, "creep": 0.3}, "source": "made for a test", "license": "CC0 1.0",
+    "borrow": None, "gaits": ["trot"], "speeds": {"walk": 0.5, "trot": 1.5, "run": 3, "creep": 0.3}, "source": "made for a test", "license": "https://creativecommons.org/publicdomain/zero/1.0/",
 }
 
 
@@ -175,7 +175,7 @@ def whole(t):
     assert 0 < clips["walk"]["lead"] < 1
     # A trot is made with a lower body than a walk.
     assert abs(facts["hips_height"] - 0.5) < 0.001 and all(abs(clips[c]["eyes"] - 0.72) < 0.001 for c in ("idle", "walk")) and 0.68 < clips["trot"]["eyes"] < 0.715
-    assert g["asset"]["extras"] == {"about": "animal of boxes", "source": "made for a test", "license": "CC0 1.0"}
+    assert g["asset"]["extras"] == {"about": "animal of boxes", "source": "made for a test", "license": "CC0"}
     layers = {m["extras"]["layer"]: m["pbrMetallicRoughness"] for m in g["materials"]}
     assert layers["hide"]["metallicFactor"] == 0 and layers["thing"]["metallicFactor"] == 1
     assert "feet_slip" not in a or "walk" in a["feet_slip"][0]
@@ -224,6 +224,7 @@ def wrong(t):
     t.refuses(but("clips", "Take 001", "loops", to=False), "a walk goes on again and again")
     t.refuses(but("clips", "Take 002", "end", to=3), "goes from 0.0 to 3 s")
     t.refuses(TOLD | {"stands": {"clip": "Take 9", "at": 0}}, "stands names the clip")
+    t.refuses(TOLD | {"license": "free"}, "license is", "which is not in the list of licenses", "own work")
     t.refuses(TOLD | {"gaits": ["gallop"]}, "gaits can't be", "trot")
     t.refuses(TOLD | {"borrow": {"sit": "unicorn"}}, "borrow names the unicorn", "there is no such animal")
     a = t.says(TOLD | {"about": "", "head": "", "front": "up"})
