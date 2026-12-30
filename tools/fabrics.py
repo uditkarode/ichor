@@ -12,8 +12,8 @@ NAME_look.dds: in red the share of light that is reflected there over the mean, 
 the square of the slope, and in alpha the height.
 All are shares of numbers that the tool writes into shaders/core/threads.h.
 They come from scans of real cloth of known size, which are CC0 and are downloaded to assets/cache/fabrics: those of colormass at
-Poly Haven, and the leather of ambientCG. No good scan is there of nylon taffeta and of ribs. Taffeta is an exact pattern, and ribs are
-the stitches of a scan in folds.
+Poly Haven, and the leather of ambientCG. No good scan is there of nylon taffeta, of plain silk and of ribs. The first two are drawn from the
+counts of their threads, and ribs are the stitches of a scan in folds.
 """
 import io
 import pathlib
@@ -40,7 +40,7 @@ Image.MAX_IMAGE_PIXELS = None
 # the share of what is seen that is warp. Scans show soft yarn flatter than it is, since light goes on inside of it: with these numbers the
 # relief is about half as deep as the yarn is thick.
 SCANS = {
-    "shirt": ("stretch_poplin", 291.02, 45.0, 0.47, 0, 1.0, 1.9, 0.62),
+    "cotton": ("stretch_poplin", 291.02, 45.0, 0.47, 0, 1.0, 1.9, 0.62),
     "twill": ("terlenka", 265.71, 45.0, 0.55, 0, 1.0, 1.7, 0.67),
     # The denim of jeans has about 60 threads of warp and 40 of weft to an inch, and the scan has 79 and 56.
     "denim": ("denim_fabric_05", 270.15, 50.0, 0.70, 0, 1.3, 1.3, 0.85),
@@ -248,10 +248,10 @@ def rib():
     return lean, shade, take(warp), wide
 
 
-def nylon():
-    """Taffeta of yarn that is pressed flat: 46 threads of warp and 36 of weft to a centimeter, as cloth that is sold as 210T has."""
-    rng = np.random.default_rng(4)
-    wide, warps, wefts = 0.0265, 122, 96
+def filaments(wide, warps, wefts, thick, seed, cover=(1.0, 1.0), uneven=0.0, strands=0.0):
+    """Plain weave of flat yarn without twist. `cover` is how much of their room threads of warp and weft fill, `uneven` how much a thread's width
+    and shade change along its way, and `strands` how steep the single filaments are that show on it."""
+    rng = np.random.default_rng(seed)
     texel = wide / SIDE
     y, x = np.mgrid[0:SIDE, 0:SIDE] / SIDE
     # No thread is as wide as the next one, or straight.
@@ -261,21 +261,47 @@ def nylon():
     i, j = np.floor(x).astype(int) % warps, np.floor(y).astype(int) % wefts
     u, v = 2 * (x - np.floor(x)) - 1, 2 * (y - np.floor(y)) - 1
     up = np.where((i + j) % 2 == 0, 1.0, -1.0)
+    tones = rng.normal(1, 0.03, warps), rng.normal(1, 0.03, wefts)
+
+    def along(threads, number, axis):
+        """Noise that belongs to a thread and changes slowly along it, with a spread of 1."""
+        a = gaussian_filter(rng.normal(size=(threads, SIDE)), (0, 0.05 * SIDE), mode="wrap")
+        return (a / a.std())[number, np.mgrid[0:SIDE, 0:SIDE][axis]]
+
+    more = [uneven * along(n, k, a) if uneven else 0.0 for n, k, a in ((warps, i, 0), (wefts, j, 1))]
     # A flat yarn is a lens across, and bends over the other one along its way.
-    thick = 0.00006
-    lens = lambda a: np.sqrt(np.maximum(1 - 0.92 * np.abs(a) ** 3, 0))
+    lens = lambda a, full: np.sqrt(np.maximum(1 - 0.92 * np.abs(a / full) ** 3, 0))
     bend = lambda a: np.cos(np.pi / 2 * a)
-    warp = thick * (0.5 * up * bend(v) + 0.55 * lens(u))
-    weft = thick * (-0.5 * up * bend(u) + 0.55 * lens(v))
-    share = soft((warp > weft).astype(np.float64), 0.6)
+    warp = thick * (0.5 * up * bend(v) + 0.55 * lens(u, cover[0] * (1 + more[0])))
+    weft = thick * (-0.5 * up * bend(u) + 0.55 * lens(v, cover[1] * (1 + more[1])))
+    over = warp > weft
+    share = soft(over.astype(np.float64), 0.6)
     height = soft(np.maximum(warp, weft), 0.9)
-    tone = rng.normal(1, 0.03, warps)[i] * share + rng.normal(1, 0.03, wefts)[j] * (1 - share)
+    tone = tones[0][i] * share + tones[1][j] * (1 - share)
+    if uneven:
+        tone += 0.4 * (more[0] * share + more[1] * (1 - share))
     low = smooth(0.25, 0.75, (height - height.min()) / np.ptp(height))
-    return leans(height, texel), tone * (0.72 + 0.28 * low), share, wide
+    lean = leans(height, texel)
+    if strands:
+        for axis in (0, 1):
+            fine = gaussian_filter(rng.normal(size=(SIDE, SIDE)), (12, 0.6) if axis == 0 else (0.6, 12), mode="wrap")
+            lean[..., axis] += strands * fine / fine.std() * (share if axis == 0 else 1 - share)
+    return lean, tone * (0.72 + 0.28 * low), share, wide
+
+
+def nylon():
+    """Taffeta of yarn that is pressed flat: 46 threads of warp and 36 of weft to a centimeter, as cloth that is sold as 210T has."""
+    return filaments(0.0265, 122, 96, 0.00006, 4)
+
+
+def silk():
+    """Habotai as in pkg/scene/measured.blood: 67 threads of warp and 46 of weft to a centimeter, of 6 and 7 grams a kilometer. Reeled silk is
+    not as even as spun plastic, most of all in the weft."""
+    return filaments(0.0269, 180, 124, 0.00005, 5, cover=(0.95, 0.85), uneven=0.09, strands=0.05)
 
 
 def save(name):
-    lean, shade, warp, wide = {"rib": rib, "nylon": nylon}.get(name, lambda: from_scan(name))()
+    lean, shade, warp, wide = {"rib": rib, "nylon": nylon, "silk": silk}.get(name, lambda: from_scan(name))()
     height = height_of(lean, wide / SIDE)
     height -= soft(height, 0.1 * SIDE)
     steepest = float(np.quantile(np.abs(lean), 0.998))
@@ -313,7 +339,7 @@ def note(name, row):
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    for name in sys.argv[1:] or [*SCANS, "nylon"]:
+    for name in sys.argv[1:] or [*SCANS, "nylon", "silk"]:
         save(name)
 
 

@@ -1,7 +1,7 @@
 /// Tries what `ichor pack` refuses.
 namespace ichor
 
-priv fn refusal_of(args: [str]) -> str needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } {
+priv fn refusal_of(args: [str]) -> str needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } {
     try {
         let _ = order_of(args)?
         ""
@@ -9,7 +9,7 @@ priv fn refusal_of(args: [str]) -> str needs { std.os.Libc, ichor.script.Js, ich
 }
 
 test "a game with mistakes is not packed, unless someone insists" {
-    provide { std.os.Libc, std.sys.Host, ichor.sound.Decoder, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.os.Libc, std.sys.Host, ichor.sound.Decoder, ichor.script.Js } {
         let game = std.path.resolve("out/pack-${std.perf.now_ns()}")?
         std.sys.Fs.make_dir_all(std.path.join(game, "places"))?
         std.sys.Fs.write(std.path.join(game, "game.ts"), std.bytes.of_str("import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"hall\" })\n"))?
@@ -22,7 +22,7 @@ test "a game with mistakes is not packed, unless someone insists" {
 }
 
 test "options and systems that there are none of are refused with those that there are" {
-    provide { std.os.Libc, std.sys.Host, ichor.sound.Decoder, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.os.Libc, std.sys.Host, ichor.sound.Decoder, ichor.script.Js } {
         assert refusal_of(["game=games/basement", "icon=x.png"]).contains("no option")
         assert refusal_of(["game=games/basement", "for=dreamcast"]).contains("no packages")
         assert refusal_of(["game=games/basement", "textures=9"]).contains("64 to 16384")
@@ -32,7 +32,7 @@ test "options and systems that there are none of are refused with those that the
 
 test "what may not be passed on stays out" {
     assert (try check_figure("Female_MH_03")).ok() is .None && (try check_figure("Female_Adult_03")).ok() is .Some(_)
-    let files = ["/g/assets/chair.glb", "/g/assets/thief/thief.gltf", "/g/assets/figures/yuna/yuna.gltf", "/g/assets/clips/walk.gltf", "/e/assets/props/cup/cup.gltf", "/g/assets/chair.dds", "/g/assets/radio.ogg", "/g/assets/pirates/Models/FBX format/ship.fbx"]
+    let files = ["/g/assets/chair.glb", "/g/assets/thief/thief.gltf", "/g/assets/figures/yuna/yuna.gltf", "/g/assets/clips/walk.gltf", "/e/assets/props/cup/cup.gltf", "/g/assets/chair.dds", "/g/assets/radio.ogg", "/g/assets/pirates/Models/GLB format/ship.glb"]
     let words = "thief: \"Thief\" by Someone, CC BY 4.0"
     assert without_maker(files, "/g/assets", words) == ["chair", "yuna", "walk", "radio", "pirates"]
     assert without_maker(files, "/g/assets", "$words\nchair, walk, radio, pirates and yuna: made for this game").len() == 0
