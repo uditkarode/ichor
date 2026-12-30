@@ -25,7 +25,7 @@ tools/fetch_bistro.sh       # downloads the street, 2.3 GB
 uv run tools/people.py      # downloads the people, 700 MB
 uv run tools/props.py       # downloads the objects, like food and bikes, 240 MB
 uv run tools/materials.py   # downloads the materials that games build rooms with, 290 MB
-uv run tools/fabrics.py     # downloads scans of cloth and makes its threads and stitches out of them, 1.2 GB
+uv run tools/fabrics.py     # downloads scans of cloth and makes its threads and stitches out of them, 540 MB
 uv run tools/nature.py      # downloads the ground and bark of open land, 200 MB
 blood build ichor.main --release -o build/ichor
 build/ichor open
@@ -185,6 +185,8 @@ build/trials check only=bends                 # or drapes, or tilts
 ```
 
 Without names, `drape` also takes 15 real fabrics whose stiffness and drape were measured on the same piece, and prints both. Folds of stiff cloth need points that are close together: silk crepe de chine drapes to 38.7% with points 5.2 mm apart, 33.3% with 4 mm and 32.5% with 2.2 mm.
+
+`python3 tools/cloth_light.py` runs the shader that lights cloth on the processor, and checks that each fabric gives back the color that it was given. It needs `clang++`.
 
 ## Make a game
 

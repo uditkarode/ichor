@@ -65,7 +65,7 @@ test "shells are whole, and a fine one hangs on a coarse one" {
         let coarse = sewn(s, 0.03, 0)
         let fine = sewn(s, 0.02, 0)
         let sides = corners(coarse)
-        assert coarse.fault(1) is .None && coarse.points.len() > 300 && cuts(coarse.points, sides, coarse.points, sides, true) == 0
+        assert coarse.fault(1) is .None && coarse.points.len() > 300 && ichor.cloth.cuts(coarse.points, sides, coarse.points, sides, true) == 0
         hang(mut coarse, fine)?
         assert coarse.wraps.len() == fine.points.len()
     }

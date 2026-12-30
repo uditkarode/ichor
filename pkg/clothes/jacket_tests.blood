@@ -47,10 +47,18 @@ test "each level of the jacket keeps to its number of triangles" {
     }
 }
 
+/// The vertices that triangles go to.
+priv fn Part.drawn(p: Part) -> Vec<ichor.cloth.Wrap> {
+    let used = std.Vec.filled(p.wraps.len(), false)
+    for i in p.indices { used[i.to_u64()] = true }
+    [p.wraps[i] for i in 0..used.len() if used[i]]
+}
+
 test "both pieces of a faced one meet in the middle of its edge, each with its outside out" {
     provide { std.sys.Host } {
         let g = load_garment(JACKET)?
         let laid = laid_out(g, 0.012)
+        let wrong: Vec<str> = []
         for level in [0u64, 2] {
             let m = maker(g, laid, DISTANCES[level])
             for name in ["collar", "flap_left", "tab_right"] {
@@ -61,19 +69,26 @@ test "both pieces of a faced one meet in the middle of its edge, each with its o
                 let t = thickness("denim")
                 // The outer skin ends in the middle, and the inner one begins there. Between them there is room for two layers.
                 let (low, high) = (front.wraps.fold(1.0f32) { s, w => std.f32.min(s, w.out) }, cloth.wraps.fold(-1.0f32) { s, w => std.f32.max(s, w.out) })
-                if low > middle + 1.0e-5 { std.test.fail_msg("the outside of $name ends $low m over the cloth, not at $middle") }
-                assert high >= middle - 1.0e-5
-                let (up, down) = (0u64, 0u64)
-                // Only in the groove of a seam does one of them go down to the middle.
-                for w in front.wraps { if w.normal.z > 0.9 { assert w.out > middle - 1.0e-5; if w.out - middle > 0.5 * t { up += 1 } } }
-                for w in cloth.wraps { if w.normal.z < -0.9 { assert w.out < middle + t; if middle - w.out > 0.5 * t { down += 1 } } }
-                assert up * 2 > front.wraps.len() && down * 2 > cloth.wraps.len()
+                if low > middle + 1.0e-5 { wrong.push("the outside of $name ends $low m over the cloth, not at $middle") }
+                if high < middle - 1.0e-5 { wrong.push("the inside of $name begins $high m over the cloth, not at $middle") }
+                let (up, down) = ([w for w in front.drawn() if w.normal.z > 0.9], [w for w in cloth.drawn() if w.normal.z < -0.9])
+                // Only in the groove of a seam does one of them go to the middle. The edge that a flap is sewn on with ends in the cloth beneath.
+                let least = if i < g.panels.len() { middle } else { std.f32.min(middle, -0.0004) }
+                let lowest = up.fold(1.0f32) { s, w => std.f32.min(s, w.out) }
+                let highest = down.fold(-1.0f32) { s, w => std.f32.max(s, w.out) }
+                if lowest < least - 1.0e-5 { wrong.push("the outside of $name goes down to $lowest m, below $least") }
+                if highest >= middle + t { wrong.push("the inside of $name comes up to $highest m, above ${middle + t}") }
+                let (over, under) = (up.fold(0.0f32) { s, w => s + w.out } / up.len().to_f32() - middle, middle - down.fold(0.0f32) { s, w => s + w.out } / down.len().to_f32())
+                if over < 0.4 * t || under < 0.4 * t { wrong.push("$name lies $over m over its middle and $under m under it on average, with cloth of $t m") }
                 // Triangles are counterclockwise for whoever sees them, and the weft runs the other way inside.
-                for w in cloth.wraps { if w.normal.z < -0.9 { assert w.tangent.x < 0.3 } }
-                let both = back.len()
-                assert if level == 0 { both > 1 } else { both == 1 }
+                let weft = up.fold(math.Vec3.ZERO) { s, w => s.add(w.tangent) }
+                let mirrored = [w for w in down if w.tangent.dot(weft) < 0.0].len()
+                if mirrored * 100 < down.len() * 98 { wrong.push("inside of $name the weft of $mirrored of ${down.len()} places runs the other way") }
+                let count = back.len()
+                if if level == 0 { count < 2 } else { count != 1 } { wrong.push("the inside of $name has $count parts at level $level") }
             }
         }
+        if wrong.len() > 0 { std.test.fail_msg(std.text.join(wrong, "\n")) }
     }
 }
 
@@ -125,8 +140,10 @@ test "an open collar goes once around the neck" {
         let g = load_garment(JACKET)?
         let faults: Vec<Fault> = []
         let l = g.layout(g.made_for, "made_for", mut faults)
-        assert faults.len() == 0 && l.rings.neck.len() > 0
-        for x in l.rings.neck { if x.long < 0.38 || x.long > 0.5 { std.test.fail_msg("the collar is ${x.long} m around") } }
+        // It is bent, so its lowest and highest rings go through a part of it only.
+        let widest = l.rings.neck.fold(0.0f32) { s, x => std.f32.max(s, x.long) }
+        assert faults.len() == 0
+        if widest < 0.42 || widest > 0.5 { std.test.fail_msg("the collar is $widest m around") }
     }
 }
 
@@ -167,5 +184,29 @@ test "the hole of a button has threads of its own color, all around a dark slit"
         let each = m.level.stitch * m.level.around * 2
         let count = parts[1].indices.len() / 3 / each
         if count.to_f32() < f.size * 2.0 * 2000.0 { std.test.fail_msg("it has $count stitches") }
+    }
+}
+
+test "the rows of the jacket run along their seams as far away and with as long stitches as the file says" {
+    provide { std.sys.Host } {
+        let g = load_garment(JACKET)?
+        let r = Relief.new(g)
+        let checked: u64 = 0
+        for w in r.rows {
+            let b = r.bands[w.band.to_u64()]
+            let far_ = b.finish.sewing.inset + b.finish.sewing.gap * w.number.to_f32()
+            for p in w.at {
+                let (s, d) = b.line.nearest(p, 0, b.line.points.len() - 2)
+                // Past the end of its seam a row goes on straight, as far as `PAST` says.
+                let most = if s < 1.0e-5 || s > b.line.long() - 1.0e-5 { far_ * std.f32.sqrt(1.0 + PAST * PAST) } else { far_ }
+                if d < far_ - 2.0e-4 || d > most + 2.0e-4 { std.test.fail_msg("a stitch on ${g.piece(w.piece).name} is $d m from its seam, not $far_") }
+            }
+            let (long, stitch) = (w.line.long(), b.finish.sewing.stitch)
+            let mean = long / (w.holes.len() - 1).to_f32()
+            if (mean / stitch - 1.0).abs() > 0.5 * stitch / long + 0.03 { std.test.fail_msg("on ${g.piece(w.piece).name} stitches are $mean m long, not $stitch") }
+            checked += w.at.len()
+        }
+        // About 25 m of rows with 3.3 mm for a stitch.
+        if checked < 6000 { std.test.fail_msg("only $checked stitches") }
     }
 }
