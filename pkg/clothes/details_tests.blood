@@ -19,7 +19,17 @@ fn maker(g: view Garment, laid: [Laid], level: Distance) -> Maker {
     let finder = Finder.new(g.pieces(), laid)
     let simulated = [finder.has(i.to_u32()) for i in 0..g.pieces()]
     let atlas = g.atlas(relief)
-    Maker { garment: g, relief, finder, simulated, atlas, level }
+    let covers = g.covers(relief, simulated)
+    Maker { garment: g, relief, finder, simulated, covers, atlas, level }
+}
+
+test "the corners of a piece are found, whatever its size" {
+    for i in 1..3000u32 {
+        let size = i.to_f32() * 0.0004
+        let f = Finder.new(1, [Laid { piece: 0, at: [math.Vec2.ZERO, math.Vec2.new(size, 0.0), math.Vec2.new(0.0, size)] }])
+        let s = f.spot(0, math.Vec2.new(0.0, size))
+        assert s.triangle == 0 && (s.third - 1.0).abs() < 1.0e-4
+    }
 }
 
 test "every stitch lies beside its seam, as far away and as long as the file says" {
@@ -67,7 +77,10 @@ test "threads go into the cloth at both ends of a stitch, and lie on it between 
                 let p = Part { stuff: .Thread { color: w.thread } }
                 m.stitch(mut p, w.piece, w.at[i], w.at[i + 1], w.thick, 0.0, 0.0)
                 for j in 0..=n {
-                    let cloth = m.height(w.piece, on_stitch(w.at[i], w.at[i + 1], w.thick, part_way(j, n)))
+                    let at = on_stitch(w.at[i], w.at[i + 1], w.thick, part_way(j, n))
+                    // Between two layers a thread is as flat as the cloth.
+                    if m.gives_way(w.piece, at, 1.0) < 1.0 { continue }
+                    let cloth = m.height(w.piece, at)
                     // Its upper side, which is the vertex in the middle of the half ring, over the cloth there.
                     let over = p.wraps[j * (around + 1) + around / 2].out - cloth
                     if j == 0 || j == n { if over > w.thick * 0.12 { std.test.fail_msg("a thread on ${g.piece(w.piece).name} stands $over m over its hole") } }
