@@ -14,6 +14,7 @@ fn Garment.collar(g: Garment, piece: u32, l: Layout, s: Stand) -> Option<Collar>
     if p.limb() != Limb.Head { return .None }
     let c = Collar { seam: [], fold: [] }
     let neck = s.neck.place(s.top, 0.0, 0.0, 0.0).0.lerp(s.neck.place(s.top, 0.5, 0.0, 0.0).0, 0.5)
+    let wide = std.f32.max((s.neck.place(s.top, 0.25, 0.0, 0.0).0.x - s.neck.place(s.top, 0.75, 0.0, 0.0).0.x).abs() * 0.5, 0.01)
     for e in 0..p.edges.len().to_u32() {
         for share in even_shares(16) {
             let .Some((other, edge, there)) = g.across(piece, (e, share)) else { break }
@@ -21,8 +22,10 @@ fn Garment.collar(g: Garment, piece: u32, l: Layout, s: Stand) -> Option<Collar>
             if on.limb() != Limb.Trunk { break }
             let q = on.seen(on.along(edge, [there])[0])
             let (high, turn, long) = l.place(other.to_u64(), on.limb(), q)
-            let at = s.place(on.limb(), high, turn, long, GAP).0
-            c.seam.push(Foot { on: p.seen(p.along(e, [share])[0]), at, out: math.Vec3.new(at.x - neck.x, 0.0, at.z - neck.z).normalize_or_zero() })
+            let (at, way) = s.place(on.limb(), high, turn, long, GAP)
+            // The front and the back meet over the middle of the neck, so the way out from there is that around it, on the side of the piece below.
+            let aside = std.f32.clamp((at.x - neck.x) / wide, -1.0, 1.0)
+            c.seam.push(Foot { on: p.seen(p.along(e, [share])[0]), at, out: math.Vec3.new(aside, 0.0, std.f32.sqrt(1.0 - aside * aside) * (if way.z < 0.0 { -1.0 } else { 1.0 })) })
         }
     }
     if c.seam.len() < 2 { return .None }
