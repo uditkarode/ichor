@@ -1,0 +1,76 @@
+/// Clothes are drawn together on a body by `pkg/clothes`, which knows only the length of cloth. Here they get their weight, their stiffness and
+/// their friction, out of sight, until they hang and fold as they do on someone who stands still.
+namespace ichor.dress
+
+/// Seconds that clothes fall at least and at most, and between two looks at whether they rest.
+priv const LEAST: f32 = 0.5
+priv const MOST: f32 = 4.0
+priv const LOOKS: f32 = 0.25
+/// They rest when not one of a hundred points is faster than this, in meters a second.
+priv const CALM: f32 = 0.02
+priv const FRAME: f32 = 1.0 / 60.0
+
+/// How long clothes fell, and how fast 99 of 100 points were at most in the end, in meters a second.
+@derive(Copy) pub struct Rested { pub seconds: f32, pub fast: f32 }
+
+/// All that is worn, the body beneath it, and the ground that it stands on, as the solver takes them.
+pub fn cloth_of(d: ichor.clothes.Drape, solid: ichor.scene.RigSolid) -> ichor.cloth.Cloth {
+    let body = ichor.cloth.SolidMesh { name: "body", points: solid.posed(d.bones, math.Transform.IDENTITY), triangles: solid.triangles.clone() }
+    let floor = body.points.fold(std.f32.MAX) { s, p => std.f32.min(s, p.y) }
+    let out = ichor.cloth.Cloth { fabrics: [if ichor.scene.measured(i.to_u32()) is .Some(m) { m.cloth() } else { ichor.cloth.Fabric {} } for i in 0..ichor.scene.FABRICS.len()] }
+    out.meshes.push(move body)
+    out.solids.push(ichor.cloth.Solid { shape: .Mesh { mesh: 0 }, rough: 0.8 })
+    out.solids.push(ichor.cloth.Solid { shape: .Ground, place: math.Transform.from_translation(math.Vec3.Y.scale(floor)) })
+    for s in d.sheets {
+        let own = s.clone()
+        own.wearer = 1
+        own.windy = 0.0
+        out.sheets.push(move own)
+    }
+    out
+}
+
+/// Lets clothes fall on the body that they were put on. `shaders` is the folder with their sources.
+pub fn rest(dev: ichor.gpu.Device, shaders: str, mut d: ichor.clothes.Drape, solid: ichor.scene.RigSolid) -> Rested needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let s = ichor.render.Sheets.load(dev, shaders, cloth_of(d, solid), ichor.render.SheetOut {}, 1, ichor.render.SheetPace {})?
+    defer s.free(dev)
+    s.watch(true)
+    let last = [x.points.clone() for x in d.sheets]
+    let out = Rested { seconds: 0.0, fast: std.f32.MAX }
+    while out.seconds < MOST && (out.seconds < LEAST || out.fast > CALM) {
+        for _ in 0..(LOOKS / FRAME).round().to_u64() {
+            out.seconds += FRAME
+            let cmd = ichor.gpu.Gpu.begin(dev)
+            let _ = s.step(cmd, dev, ichor.render.SheetMoment { seconds: FRAME, time: out.seconds }, 0)
+            ichor.gpu.Gpu.commit(cmd)
+            ichor.gpu.Gpu.wait(cmd)?
+            ichor.gpu.Gpu.release(cmd)
+        }
+        let ways: Vec<f32> = []
+        for i in 0..d.sheets.len() {
+            let now = s.newest_points(i.to_u32())
+            for k in 0..now.len() { ways.push(now[k].distance(last[i][k])) }
+            last[i] = move now
+        }
+        ways.sort_by { a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }
+        out.fast = ways[ways.len() * 99 / 100] / LOOKS
+    }
+    d.fell(solid, move last)
+    out
+}
+
+test "what is worn goes to the solver with its fabrics, the body beneath it and the ground" {
+    let skirt = provide { std.sys.Host } { ichor.clothes.load_garment("assets/clothes/tube_skirt/tube_skirt.garment.json")? }
+    provide { std.sys.MemFs } {
+        ichor.people.write_plain_body("/plain", "plain")?
+        let s = ichor.scene.Scene.new()
+        s.add_gltf("/plain/plain.gltf")?
+        let .Some(solid) = s.rigs[0].solid else { assert false }
+        let d = ichor.clothes.drape(s.rigs[0].skeleton, solid, [(skirt, false)])?
+        let c = cloth_of(d, solid)
+        assert c.sheets.len() == 1 && c.sheets[0].wearer == 1 && c.sheets[0].windy == 0.0 && c.sheets[0].fault(c.fabrics.len()) is .None
+        for t in c.sheets[0].triangles { if ichor.scene.measured(t.fabric) is .Some(m) { assert c.fabrics[t.fabric.to_u64()].weight == m.weight } else { assert false } }
+        assert c.solids.len() == 2 && c.meshes[0].points.len() == solid.points.len()
+        for p in c.meshes[0].points { assert p.y >= c.solids[1].place.translation.y }
+    }
+}

@@ -13,6 +13,7 @@ priv fn report(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.
     try { start(args)? } catch {
         ichor.gpu.GpuError { what, .. } => wrong(what)
         std.sys.IoError { path, kind } => wrong("$path: $kind")
+        ichor.scene.BadFile { path, why } => wrong("$path: $why")
         std.Malformed { .. } => wrong("a number or a file could not be read")
     }
 }
@@ -22,16 +23,24 @@ priv fn wrong(what: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed, ichor.scene.BadFile } {
     let g = Given { args: [a.clone() for a in args] }
     let name = if args.len() > 0 { args[0].clone() } else { "hang" }
     if name == "source" {
         std.sys.Fs.write(g.word("out", "sheets.slang"), std.bytes.of_str(ichor.render.sheet_source("shaders", g.word("language", "slang"))?))?
         return 0
     }
+    if name == "dress" {
+        dress(g)?
+        return 0
+    }
     let dev = ichor.gpu.Gpu.open(Set.new(), g.word("keeps", "build"))?
     defer ichor.gpu.Gpu.close(dev)
     if name == "check" { return if check(dev, g.word("shaders", "shaders"), g.word("only", ""))? == 0 { 0 } else { 1 } }
+    if name == "rest" {
+        rest(dev, g)?
+        return 0
+    }
     let .Some(cloth) = scene(name, g) else { fail ichor.gpu.GpuError { what: "there is no trial called $name" } }
     let r = Room.new(dev, move cloth, g.word("shaders", "shaders"), ichor.render.SheetPace { step: 1.0 / g.num("steps", 7200.0), turn: g.num("turn", 4.0).to_u32(), find: g.num("find", 1.0 / 120.0) })?
     defer r.close()
