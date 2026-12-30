@@ -21,7 +21,7 @@ pub fn look_into(path: str) -> Contents needs { std.sys.Fs } fails { std.sys.IoE
     for m in o.g.materials {
         let e = m.extras.clone() ?? no_extras()
         let pictures: Vec<(str, str)> = []
-        let named: Vec<(str, Option<GTextureRef>)> = [("normal", m.normal.clone()), ("glow", m.emissive_texture.clone())]
+        let named: Vec<(str, Option<GTextureRef>)> = [("normal", m.normal.clone()), ("glow", m.emissive_texture.clone()), ("occlusion", m.occlusion.clone())]
         if m.metal_rough is .Some(p) { named.append_move([("color", p.base_texture.clone()), ("packed", p.texture.clone())]) }
         if m.extensions is .Some(x) { if x.spec_gloss is .Some(p) { named.append_move([("color", p.diffuse_texture.clone()), ("specular and gloss", p.specular_texture.clone())]) } }
         for n in named { if n.1 is .Some(r) { if r.index < o.g.textures.len() { if picture_of(o.g.textures[r.index]) is .Some(i) { pictures.push((n.0.clone(), o.picture_name(i))) } } } }

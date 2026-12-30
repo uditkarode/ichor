@@ -57,7 +57,15 @@ struct Material {
     // The number of what it is woven or knitted of in `core/fabrics.h`, or 0. With a texture each place has its own: 16 times that is
     // in its red.
     uint fabric, fabric_texture;
+    // Where its three `PLACED_*` pictures begin in `placings`, counted from 1, or 0 where all lie on the texture coordinates as they are.
+    uint placed;
 };
+
+// Where a picture lies: see `Placing` in `pkg/scene/scene.blood`.
+struct Placing { packed_float2 across, down, shift; };
+#define PLACED_SPECULAR 0u
+#define PLACED_NORMAL 1u
+#define PLACED_EMISSIVE 2u
 
 struct Light {
     packed_float3 p;

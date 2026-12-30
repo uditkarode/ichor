@@ -679,6 +679,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("Placement", "bones", w.bones)
     b.buffer("packed_float3", "positions_before", w.positions_before)
     b.buffer("Material", "materials", w.materials)
+    b.buffer_from("Placing", "placings", w.materials, w.material_list.len() * MATERIAL_WORDS * 4)
     b.buffer("Tex", "textures", w.textures)
     b.buffer("LightRef", "light_refs", w.light_refs)
     // After build_lights only the moving triangles at the end need

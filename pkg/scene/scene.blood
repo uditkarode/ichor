@@ -56,6 +56,20 @@ pub const MATERIAL_CURTAIN: u32 = 536870912
 /// Lamps that shine one way have the number of their beam in the four bits from here on, or 0 for those that shine all around.
 pub const BEAM_SHIFT: u32 = 20
 
+/// Where a picture lies on a surface. The texture coordinates of the mesh times `across` are how far to the right a point is in the picture, and times
+/// `down` how far from its top, both plus `shift`.
+@derive(Copy, Eq) pub struct Placing {
+    pub across: math.Vec2 = math.Vec2 { x: 1.0, y: 0.0 }
+    pub down: math.Vec2 = math.Vec2 { x: 0.0, y: 1.0 }
+    pub shift: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }
+}
+
+/// Whether the picture lies anywhere else than on the texture coordinates as they are.
+pub fn Placing.moves(p: Placing) -> bool { p != (Placing {}) }
+
+/// A way along the texture coordinates of the mesh as one in the picture.
+pub fn Placing.way(p: Placing, by: math.Vec2) -> math.Vec2 { math.Vec2.new(p.across.dot(by), p.down.dot(by)) }
+
 @derive(Copy) pub struct Material {
     pub base: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
     /// What alpha has to be more than where there are holes, or what it is multiplied with where something blends.
@@ -72,6 +86,10 @@ pub const BEAM_SHIFT: u32 = 20
     pub specular_texture: u32 = NO_TEXTURE
     pub normal_texture: u32 = NO_TEXTURE
     pub emissive_texture: u32 = NO_TEXTURE
+    /// Where these three lie. All others lie on the texture coordinates as they are.
+    pub specular_at: Placing = Placing {}
+    pub normal_at: Placing = Placing {}
+    pub emissive_at: Placing = Placing {}
     /// Which way hair runs, as the cosine and sine of twice the angle.
     pub strand_texture: u32 = NO_TEXTURE
     /// Where the single stones of a wall or of paving are: see pkg/render/stones.blood.
@@ -164,6 +182,8 @@ pub struct TextureFile {
     pub channels: Vec<Channel> = []
     /// For glass: how the first of `sources` colors what is behind it.
     pub over: Option<Over> = .None
+    /// For normals: how much steeper they are than in the first of `sources`.
+    pub steeper: Option<f32> = .None
 }
 
 /// The color that a picture is multiplied with, and its alpha, before what it leaves of white light is worked out.
@@ -190,7 +210,7 @@ pub fn TextureFile.paths(f: TextureFile) -> Vec<str> {
 }
 
 fn TextureFile.same(f: TextureFile, o: TextureFile) -> bool {
-    if f.srgb != o.srgb || f.at != o.at || f.size != o.size || f.path != o.path || f.channels != o.channels || f.over != o.over || f.sources.len() != o.sources.len() || f.held != o.held { return false }
+    if f.srgb != o.srgb || f.at != o.at || f.size != o.size || f.path != o.path || f.channels != o.channels || f.over != o.over || f.steeper != o.steeper || f.sources.len() != o.sources.len() || f.held != o.held { return false }
     for i in 0..f.sources.len() { if !f.sources[i].same(o.sources[i]) { return false } }
     true
 }

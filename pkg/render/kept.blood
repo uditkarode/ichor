@@ -27,6 +27,7 @@ priv fn picture_key(f: ichor.scene.TextureFile, limit: u32) -> str needs { std.s
         for s in f.sources { own.push(" (${picture_key(s, limit)?})") }
         for c in f.channels { own.push(" ${c.source ?? 9} ${c.channel} ${c.flip} ${c.much}") }
         if f.over is .Some(x) { own.push(" over ${x.color.x} ${x.color.y} ${x.color.z} ${x.much}") }
+        if f.steeper is .Some(x) { own.push(" steeper $x") }
         return own
     }
     if f.held.len() > 0 { return "$own ${f.held.len()} ${number_of(0, [b.to_u32() for b in f.held])}" }

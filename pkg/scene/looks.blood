@@ -5,8 +5,8 @@ namespace ichor.scene
 /// see-through without one gets this.
 priv const WHITE: [u8; 22] = [0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 8, 255, 255, 255, 255]
 
-/// What nobody has stated is refused, or noted while the file is only looked at.
-fn Opened.plain_materials(mut o: Opened, path: str) fails { BadFile } {
+fn Opened.plain_materials(mut o: Opened, path: str) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let fades = o.fading()
     for i in 0..o.g.materials.len() {
         let m = o.g.materials[i].clone()
         if m.extensions is .Some(e) { if e.unlit is .Some(_) {
@@ -18,15 +18,30 @@ fn Opened.plain_materials(mut o: Opened, path: str) fails { BadFile } {
             m.extensions = .Some(more)
         } }
         try {
+            check_places(m, path, i)?
+            o.settle_normals(mut m, path, i)?
             settle_glass(mut m, path, i)?
-            o.settle_alpha(mut m, path, i)?
-        } catch { BadFile { why, .. } if o.looks => { o.missing.push(why.clone()) }, _ => ? }
+            o.settle_alpha(mut m, path, i, fades[i])?
+        } catch { BadFile { why, .. } => { o.leave_open(path, why)? }, _ => ? }
         o.g.materials[i] = m
     }
 }
 
 /// What a message calls a material, by its name or its place in the file.
 fn called(m: GMaterial, i: u64) -> str { if m.name != "" { "its material \"${m.name}\"" } else { "its material $i, which has no name," } }
+
+/// Has the picture of the normals of a material as steep as its bumps are.
+priv fn Opened.settle_normals(mut o: Opened, mut m: GMaterial, path: str, i: u64) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let .Some(r) = m.normal else { return }
+    if r.scale == 1.0 { return }
+    if r.scale == 0.0 {
+        m.normal = .None
+        return
+    }
+    let own = o.pictures[picture_of(o.g.textures[r.index]) ?? 0].clone()
+    if own.is_dds()? { fail BadFile { path: path.clone(), why: "${called(m, i)} has bumps ${r.scale} times as steep as in their picture (the scale of its normalTexture), and that is the DDS file ${own.path}, which goes to the graphics card as it is. Save it as PNG, or make it as steep and take the scale out" } }
+    m.normal = .Some(GTextureRef { index: o.add_picture(TextureFile { path: own.path.clone(), srgb: false, sources: [own], steeper: .Some(r.scale.to_f32()) }), scale: 1.0, ..r.clone() })
+}
 
 /// Whether light goes through a material as through glass.
 priv fn is_glass(m: GMaterial) -> bool {
@@ -69,20 +84,22 @@ fn color_of(m: GMaterial) -> (math.Vec3, f64, Option<GTextureRef>) {
     (vec3_or(p.base, math.Vec3.ONE), alpha(p.base), p.base_texture)
 }
 
-/// Decides how a material that is not all there is drawn.
-fn Opened.settle_alpha(mut o: Opened, mut m: GMaterial, path: str, i: u64) fails { BadFile } {
+/// Decides how a material that is not all there is drawn. With `fades` the corners of a mesh say how much of it is there, too.
+fn Opened.settle_alpha(mut o: Opened, mut m: GMaterial, path: str, i: u64, fades: bool) fails { BadFile } {
     let blends = m.alpha_mode == "BLEND"
     if m.alpha_mode == "OPAQUE" { return }
     if !blends && m.alpha_mode != "MASK" { fail BadFile { path: path.clone(), why: "${called(m, i)} has the alphaMode \"${m.alpha_mode}\", and glTF has OPAQUE, MASK and BLEND" } }
     let (color, much, picture) = color_of(m)
     if is_glass(m) {
         if !blends { fail BadFile { path: path.clone(), why: "${called(m, i)} is glass with holes, which can't be shown. Say alpha: \"opaque\" for it, or that it is no glass, in the materials of the model" } }
+        if fades { fail BadFile { path: path.clone(), why: "${called(m, i)} is glass whose corners have an alpha of their own in COLOR_0, which can't be shown. Say vertex_colors: false for it in the materials of the model, or take the alpha out" } }
         o.tint(mut m, color, much, picture)
         m.alpha_mode = "OPAQUE"
         return
     }
     if picture is .None {
-        if if blends { much >= 1.0 } else { much >= m.cutoff } { m.alpha_mode = "OPAQUE"; return }
+        if !fades && (if blends { much >= 1.0 } else { much >= m.cutoff }) { m.alpha_mode = "OPAQUE"; return }
+        if leading(m) is .None { o.whitened.insert(i) }
         let r = leading(m) ?? GTextureRef { index: 0 }
         r.index = o.add_picture(TextureFile { path: "white", srgb: true, held: WHITE.to_vec() })
         show_picture(mut m, r)
