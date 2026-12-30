@@ -52,9 +52,9 @@ priv fn arguments_of(command: str, args: [str]) -> Result<Vec<str>, str> {
     let what = if words.len() > 0 { given[words[0]].clone() } else { "" }
     let fitting: Vec<u64> = [i for i in known if all[i].what == what]
     if fitting.len() == 0 {
-        let there = [all[i].what.clone() for i in known]
-        if command == "add" { there.push("model") }
-        return .Err { error: not_added(if what == "" { "$command needs to know what" } else { "there is no way to $command \"$what\"" }, there, all[known[0]].example) }
+        let words = [all[i].what.clone() for i in known]
+        if command == "add" { words.push("model") }
+        return .Err { error: not_added(if what == "" { "$command needs to know what" } else { "there is no way to $command \"$what\"" }, words, all[known[0]].example) }
     }
     let k = all[fitting[0]]
     let out: Vec<str> = [k.tool.clone()]
