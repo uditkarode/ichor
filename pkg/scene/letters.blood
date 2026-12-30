@@ -226,8 +226,8 @@ test "letters are flat shapes whose capitals have the height that they are given
         assert way.dot(k[0].n) >= 0.0
         if k[0].n.z < -0.9 { if k[0].p.x + k[1].p.x + k[2].p.x > 0.0 { left += way.length() } else { right += way.length() } }
     }
-    let lacks = l.lacks("a\u{2605}b\u{2605}")
-    assert l.lacks("EXIT 4").len() == 0 && lacks.len() == 1 && lacks[0] == "\u{2605}"
+    let lacks = l.lacks("a\u{4E2D}b\u{4E2D}")
+    assert l.lacks("EXIT 4").len() == 0 && lacks.len() == 1 && lacks[0] == "\u{4E2D}"
     // Both have a hole or a gap in the middle.
     assert left > 0.0025 && left < 0.007 && right > 0.0025 && right < 0.007
 } }
