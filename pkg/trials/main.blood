@@ -19,7 +19,7 @@ pub fn report(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.F
 
 fn pace_of(g: Given) -> ichor.render.SheetPace {
     let usual = ichor.render.SheetPace {}
-    ichor.render.SheetPace { step: g.num("step", usual.step), turn: g.num("turn", usual.turn.to_f32()).to_u32(), find: g.num("find", usual.find) }
+    ichor.render.SheetPace { step: g.num("step", usual.step), turn: g.num("turn", usual.turn.to_f32()).to_u32(), find: g.num("find", usual.find), apart: g.num("apart", usual.apart.to_f32()).to_u32() }
 }
 
 priv fn wrong(what: str) -> u8 needs { std.sys.Stdio } {
@@ -29,8 +29,9 @@ priv fn wrong(what: str) -> u8 needs { std.sys.Stdio } {
 
 priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let g = Given { args: [a.clone() for a in args] }
-    // `silk` stands for all of its numbers.
+    // `silk` and `wool` stand for all of their numbers.
     if g.args.contains("silk") { for a in SILK { g.args.push(a.clone()) } }
+    if g.args.contains("wool") { for a in WOOL { g.args.push(a.clone()) } }
     let name = if args.len() > 0 { args[0].clone() } else { "hang" }
     if name == "source" {
         std.sys.Fs.write(g.word("out", "sheets.slang"), std.bytes.of_str(ichor.render.sheet_source("shaders", g.word("language", "slang"))?))?

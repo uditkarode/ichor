@@ -13,6 +13,8 @@ fn at(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
 fn put(x: f32, y: f32, z: f32) -> math.Transform { math.Transform.from_translation(at(x, y, z)) }
 /// The numbers of habotai silk, for `scene`.
 const SILK: [str; 13] = ["weight=0.072", "thick=0.00022", "warp=2550", "weft=19500", "both=100", "shear=13.8", "bend_warp=0.00000186", "bend_bias=0.000003", "bend_weft=0.00000618", "loss=0.003", "bend_loss=0.013", "grips=0.35", "slides=0.12"]
+/// Those of a twill of wool and viscose for coats.
+const WOOL: [str; 13] = ["weight=0.358", "thick=0.00099", "warp=2000.0", "weft=1660.0", "both=100.0", "shear=49.0", "bend_warp=0.0000238", "bend_bias=0.000021", "bend_weft=0.0000207", "loss=0.004", "bend_loss=0.014", "grips=0.85", "slides=0.18"]
 
 /// Goes up and down between 0 and `far_` as fast as `v` does.
 fn to_and_fro(v: f32, far_: f32) -> f32 {
@@ -67,19 +69,21 @@ fn scene(name: str, g: Given) -> Option<ichor.cloth.Cloth> {
             cloth.solids.push(ichor.cloth.Solid { shape: .Box { half: at(0.45, 0.02, 0.45), round: 0.003 }, place: put(0.0, 0.73, 0.0), rough })
             cloth.solids.push(ichor.cloth.Solid { shape: .Ground, rough })
         }
-        // Falling from half a meter onto a lamp with a globe on a round table, as in `games/cloth`.
-        "lamp" => {
+        // Falling from half a meter onto a lamp with a globe on a round table, as in `games/cloth`. The table can have another `radius` and its `top` another height, and the cloth falls from
+        // `drop`.
+        "demo" => {
+            let (wider, higher) = (g.num("radius", 0.33) / 0.33, g.num("top", 0.56) - 0.56)
             let rows = g.num("hem", 0.0)
             if rows > 0.0 { s = hemmed(wide, long, spacing, rows, g.num("under", 0.0)) }
-            s.moved(put(0.0, 1.42, 0.0))
+            s.moved(put(0.0, g.num("drop", 1.42), 0.0))
             let globe: Vec<math.Vec2> = []
             for k in 0..33 {
                 let a = k.to_f32() / 32.0 * std.f32.PI
-                globe.push(math.Vec2.new(if k == 0 || k == 32 { 0.0 } else { 0.15 * a.sin() }, 0.77 - 0.15 * a.cos()))
+                globe.push(math.Vec2.new(if k == 0 || k == 32 { 0.0 } else { 0.15 * a.sin() }, 0.77 + higher - 0.15 * a.cos()))
             }
             cloth.meshes.push(turned(globe, 64))
-            cloth.meshes.push(turned([math.Vec2.new(x, y) for (x, y) in [(0.0f32, 0.53f32), (0.3, 0.53), (0.325, 0.536), (0.33, 0.546), (0.325, 0.556), (0.31, 0.56), (0.0, 0.56)]], 64))
-            cloth.meshes.push(turned([math.Vec2.new(x, y) for (x, y) in [(0.0f32, 0.12f32), (0.05, 0.12), (0.036, 0.16), (0.03, 0.3), (0.036, 0.47), (0.06, 0.52), (0.0, 0.52)]], 24))
+            cloth.meshes.push(turned([math.Vec2.new(x * wider, y + higher) for (x, y) in [(0.0f32, 0.53f32), (0.3, 0.53), (0.325, 0.536), (0.33, 0.546), (0.325, 0.556), (0.31, 0.56), (0.0, 0.56)]], 64))
+            cloth.meshes.push(turned([math.Vec2.new(x, if y > 0.2 { y + higher } else { y }) for (x, y) in [(0.0f32, 0.12f32), (0.05, 0.12), (0.036, 0.16), (0.03, 0.3), (0.036, 0.47), (0.06, 0.52), (0.0, 0.52)]], 24))
             for k in 0u32..3 { cloth.solids.push(ichor.cloth.Solid { shape: .Mesh { mesh: k }, rough }) }
             for k in 0u32..3 {
                 cloth.meshes.push(pipe([at(0.0, 0.17, -0.025), at(0.0, 0.15, -0.1), at(0.0, 0.06, -0.2), at(0.0, 0.014, -0.27)], 0.016, 0.012))

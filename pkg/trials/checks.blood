@@ -88,6 +88,7 @@ fn check(dev: ichor.gpu.Device, shaders: str, only: str, film: str) -> u32 needs
     if c.wants("ball") { c.ball()? }
     if c.wants("folds") { c.folds()? }
     if c.wants("crosses") { c.crosses()? }
+    if c.wants("demo") { c.demo()? }
     if c.wants("tangled") { c.tangled()? }
     if c.wants("pinched") { c.pinched()? }
     if c.wants("weighs") { c.weighs()? }
@@ -283,14 +284,16 @@ priv fn Checks.crosses(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys
     for (name, args, seconds) in rooms {
         if c.only != "crosses" && c.only != "" && !"crosses $name".contains(c.only) { continue }
         let t = c.open(name, args)?
-        let (most, first) = (0u32, 0u32)
+        let (most, first, lost) = (0u32, 0u32, 0u32)
         for f in 0..(seconds * t.room.pace).round().to_u32() {
             t.frame()?
+            lost += t.room.sheets.searches.lost
             let now = t.room.crossings()
             if now > 0 && first == 0 { first = f + 1 }
             most = std.num.max(most, now)
         }
         c.within("crosses, $name: places where cloth goes through cloth in any frame, since frame $first", most.to_f32(), 0.0, 0.0)?
+        c.within("crosses, $name: pairs that had no room in a list", lost.to_f32(), 0.0, 0.0)?
         t.run(3.0)?
         let a = t.room.points(0)
         t.frame()?
@@ -298,6 +301,30 @@ priv fn Checks.crosses(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys
         c.within("crosses, $name: the same after 3 more seconds", t.room.crossings().to_f32(), 0.0, 0.0)?
         c.within("crosses, $name: millimeters between the nearest layers then", nearest_layer(t.room.cloth.sheets[0], b) * 1000.0, 0.7, 10.0)?
         c.within("crosses, $name: meters a second of the fastest point then", fastest(a, b, t.room.pace), 0.0, 0.02)?
+        t.room.close()
+    }
+}
+
+/// The cloth of `games/cloth` falls onto its lamp, and a heavier one over the rim of a wider table: neither goes through itself in any frame, and both stay whole.
+priv fn Checks.demo(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    for (name, seconds) in [("silk", 2.0f32), ("wool", 2.5)] {
+        if c.only != "demo" && c.only != "" && !"demo $name".contains(c.only) { continue }
+        let args: Vec<str> = [a.clone() for a in if name == "silk" { SILK } else { WOOL }]
+        let room = if name == "silk" { ["wide=1.3", "long=1.3", "air=0.35", "top=0.56", "radius=0.33", "drop=1.42"] } else { ["wide=1.1", "long=1.1", "air=1", "top=0.72", "radius=0.42", "drop=1.25"] }
+        for a in room { args.push(a.clone()) }
+        let t = c.open("demo", args)?
+        let (most, first, lost, long) = (0u32, 0u32, 0u32, 0.0f32)
+        for f in 0..(seconds * t.room.pace).round().to_u32() {
+            t.frame()?
+            lost += t.room.sheets.searches.lost
+            long = std.f32.max(long, longest_edge(t.room.cloth.sheets[0], t.room.points(0)))
+            let now = t.room.crossings()
+            if now > 0 && first == 0 { first = f + 1 }
+            most = std.num.max(most, now)
+        }
+        c.within("demo, $name: places where it goes through itself in any frame, since frame $first", most.to_f32(), 0.0, 0.0)?
+        c.within("demo, $name: times as long as at rest that the longest edge was", long, 1.0, 1.3)?
+        c.within("demo, $name: pairs that had no room in a list", lost.to_f32(), 0.0, 0.0)?
         t.room.close()
     }
 }

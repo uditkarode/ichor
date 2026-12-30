@@ -239,7 +239,7 @@ KERNEL_LINE(sheet_plan) {
         F.held[GRIPS_MOST + 4u] = p.lost;
         p.finds = p.looks = p.lost = 0u;
     }
-    p.slid += p.slips;
+    p.slid += p.slips * F.turns_apart;
     p.look = push.b == 0u || push.b >= p.looked + F.look_turns || float(p.strays) > F.stray_most * 1e6f ? 1u : 0u;
     bool find = p.look != 0u || push.b >= p.found + F.find_turns || float(p.off) > F.off_most * 1e6f || float(p.slid) > F.slid_most * 1e6f;
     if (find) {
@@ -470,11 +470,10 @@ float edge_stands_out(RingWays w, uint k, float3 n, uint end_a, uint end_b) {
         }
         float3 across = w.at[corner];
         across -= to * (dot(across, to) / dot(to, to));
-        float back = -dot(across, n) / max(length(across), 1e-9f);
-        if (back < -0.02f) return -1.0f;
-        sum += back;
+        sum -= dot(across, n) / max(length(across), 1e-9f);
     }
-    return sum;
+    // On a slope one side leans towards the other thing as much as the other side draws back. In a valley both do, and what comes near meets them before the edge.
+    return sum < -0.04f ? -1.0f : max(sum, 0.0f);
 }
 
 // Pieces of one sheet, or sheets of one wearer, lie on each other in an order: from the outside, whether the one here is below the other, or 0 where nobody knows.
@@ -607,8 +606,8 @@ float3 box_place(FRAME, SheetBox b) {
     return sheet_way(a.x, a.y, a.z, b.x, b.y, b.z) + float3(a.at);
 }
 
-// How far things stay apart until the next search that do not have to be known. Something that is hit gets the speed of what hit it, and is looked at before the next turn.
-float spare_for(FRAME, float speed) { return F.least_spare + F.dt * float(F.turn) * speed; }
+// How far things stay apart until the next search that do not have to be known. Something that is hit gets the speed of what hit it, and is looked at as soon as a search may begin.
+float spare_for(FRAME, float speed) { return F.least_spare + F.dt * float(F.turn * F.turns_apart) * speed; }
 // And until the next wide one, for things of any thickness that go no faster than expected.
 float reach_for(FRAME, float speed) { return F.thickest + spare_for(F, speed) + 2.0f * F.stray_most; }
 
@@ -857,20 +856,24 @@ void add_find(FRAME, uint i, uint what, uint a, uint b, uint c, float soon) {
     F.finds[i * FINDS_MOST + at] = found;
 }
 
-// Among the pairs of the point `i` that were known before, looks for one with any of these three corners, and says how much `way` agrees with the way from there to here. Gives 0
+// Among the pairs of the point `i` that were known before, looks for the one with the most of these three corners, and says how much `way` agrees with the way from there to here. Gives 0
 // where nothing tells.
 float known_side(FRAME, uint i, SheetNode me, float3 way, uint x, uint y, uint z) {
-    uint half_ = (F.plan[0].known ^ 1u) * F.cloth_points + i, count = F.pair_counts[half_];
+    uint half_ = (F.plan[0].known ^ 1u) * F.cloth_points + i, count = F.pair_counts[half_], most = 0u;
+    float side = 0.0f;
     for (uint k = 0u; k < count; k++) {
         SheetPair had = F.pairs[half_ * PAIRS_MOST + k];
         if ((had.what & PAIR_KIND) == PAIR_CROSSED) continue;
         bool edge = (had.what & PAIR_KIND) == PAIR_EDGES;
         uint3 t = uint3(edge ? had.b : had.a, edge ? had.c : had.b, had.c);
-        if (!is_one_of(x, t) && !is_one_of(y, t) && !is_one_of(z, t)) continue;
+        uint same = (is_one_of(x, t) ? 1u : 0u) + (is_one_of(y, t) ? 1u : 0u) + (is_one_of(z, t) ? 1u : 0u);
+        if (same <= most) continue;
         float told = dot(way, meet_pair(had.what, way_to_node(me, F.nodes[had.a]), way_to_node(me, F.nodes[had.b]), way_to_node(me, F.nodes[had.c])).n);
-        if (abs(told) >= 0.5f) return told;
+        if (abs(told) < 0.5f) continue;
+        most = same;
+        side = told;
     }
-    return 0.0f;
+    return side;
 }
 
 // Cloth whose triangles leave its plane around a point by more than this share of their size is folded there.
@@ -1043,7 +1046,7 @@ KERNEL_LINE(sheet_sides) {
     bool behind = dot(across, way) < 0.0f;
     // Where edges go through cloth nearby, the two stay on the sides where they were.
     if (other < F.cloth_points && F.cross_marks[i] != 0u && F.cross_marks[other] != 0u) {
-        float told = known_side(F, i, me, across / max(length(across), 1e-20f), other, its.to[l], other);
+        float told = known_side(F, i, me, across / max(length(across), 1e-20f), other, its.to[l], NO_POINT);
         if (told != 0.0f) behind = told < 0.0f;
     }
     add_find(F, i, PAIR_EDGES | (behind ? PAIR_BEHIND : 0u), mine.to[k], other, its.to[l], touch_soon(F, d - thick, speed, n));
