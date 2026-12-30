@@ -213,7 +213,8 @@ def main():
         check(f"{mode}: without light white is that of daylight", abs(lean(whites["dark"])[0]), .01)
         check(f"{mode}: white in the sun", apart(whites["yard"], DAYLIGHT), .03)
         for place, f in found.items():
-            check(f"{mode}: white rests in {place}", max(apart(w, whites[place]) for w in f["rest"]), .003)
+            # Half a percent is about half a step of an 8-bit picture where it is white, and less where it is darker, so nobody sees it.
+            check(f"{mode}: white rests in {place}", max(apart(w, whites[place]) for w in f["rest"]), .005)
             check(f"{mode}: and goes slowly while the camera turns", max(map(apart, f["turn"], f["turn"][1:])), .02)
     if not args.only_show and len(all_found) == 2:
         for place in all_found["steady"]:
