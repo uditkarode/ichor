@@ -51,7 +51,8 @@ import { explain, IMPORTS, SHAPES, UNUSED } from "./mistakes.js"
 import type { Laid } from "./level.js"
 import { clipsOf } from "./animals.js"
 import { plainKinds, takeModels, readLibrary, takeUsed } from "./library.js"
-import { readClips } from "./stances.js"
+import { readClips, wrongClips } from "./stances.js"
+import { builtAs, wrongFigures } from "./figures.js"
 import { wornOf } from "./worn.js"
 import type { Library } from "./library.js"
 
@@ -170,13 +171,14 @@ const calls: Record<string, (text: string) => unknown> = {
     files.shows = new Set(JSON.parse(text) as string[])
     files.clips = readClips()
     files.animals = library.animals
+    files.bodies = library.people
     problems.push(...takeModels(files, library))
     plainKinds(files, library)
     if ([...files.kinds.values()].some(k => k.aim) && !files.kinds.has(FLASH)) { files.kinds.set(FLASH, { model: FLASH, body: "thin", most: 6 }); files.plain.add(FLASH) }
     takeUsed(files, library, Object.keys(made))
     takeVehicles(files.kinds, m => (typeof m === "string" ? files.models.get(m)?.size ?? library.models[m] ?? null : m.box))
     loaded = { files, library, paths: Object.keys(made) }
-    problems.push(...takeSounds(files, library.sounds), ...hidden(made), ...wrong(files))
+    problems.push(...wrongFigures(files, library), ...wrongClips(), ...takeSounds(files, library.sounds), ...hidden(made), ...wrong(files))
     loadProblems = [...rustProblems, ...problems.map(told)]
     const known = knownPlaces(files)
     return {
@@ -225,7 +227,7 @@ const calls: Record<string, (text: string) => unknown> = {
       // The player has it already.
       if (!at || things.some(t => t.name === n)) continue
       const kind = files.kinds.get(p.put)
-      if (!kind) { people.push({ name: n, kind: p.put, figure: files.characters.get(p.put)!.figure, at: at.at, heading: at.heading }); continue }
+      if (!kind) { people.push({ name: n, kind: p.put, figure: files.characters.get(p.put)!.figure, tall: builtAs(files, files.characters.get(p.put)!.figure).height, at: at.at, heading: at.heading }); continue }
       const model = modelName(p.put, kind.model)
       models.add(model)
       things.push({ name: n, kind: p.put, model, body: kind.body ?? "still", weight: kind.weight ?? null, grip: gripOf(kind), worn: wornOf(kind), at: at.at, turn: at.turn, shown: true, forms: formsOf(p.put, model, p.where["state"]), ...drivesOf(kind, model) })
@@ -239,7 +241,7 @@ const calls: Record<string, (text: string) => unknown> = {
       if (k) { spares.models[kind] = model; models.add(model) }
       for (let i = 0; i < most; i++) {
         if (k) things.push({ name: `${kind} spare ${i}`, kind, model, spare: true, body: k.body ?? "still", weight: k.weight || null, grip: gripOf(k), worn: wornOf(k), at: BELOW, turn: [0, 0, 0, 1], shown: true, forms: formsOf(kind, model), ...drivesOf(k, model) })
-        else people.push({ name: `${kind} spare ${i}`, kind, figure: files.characters.get(kind)!.figure, at: laid!.start.at, heading: 0, spare: true })
+        else people.push({ name: `${kind} spare ${i}`, kind, figure: files.characters.get(kind)!.figure, tall: builtAs(files, files.characters.get(kind)!.figure).height, at: laid!.start.at, heading: 0, spare: true })
       }
     }
     const all = new Set(things.flatMap(t => t.forms))
@@ -761,7 +763,7 @@ function begin(seed: number, keep: WorldState | null, kept: Kept | null = null, 
   settings().by = s.pad.by
   const w = new World(files, laid!.map, s, () => fresh(seed), spares)
   useWorld(w)
-  w.shows = filling!.player !== null
+  w.figure = filling!.player
   laid!.follow(name => w.person(name)?.at ?? null, name => { const t = w.thing(name); return !!t && (t.gone || !t.shown || t.holder !== null) })
   w.keeps = () => ({
     filling: filled(), motion: person && !w.wants.still ? "" : host.motion(), heard: w.heard,
@@ -846,7 +848,7 @@ function fresh(seed: number): WorldState {
       const where = def.things[p.name]!.where
       return { ...person(p.name, p.kind, p.at, p.heading, { ...copy(files.characters.get(p.kind)!.state), ...copy(where["state"]) }, (where["patrol"] as string[] | undefined) ?? [], (where["wait"] as number | undefined) ?? 2), slot }
     }),
-    player: { ...person("player", "player", start.at, start.heading, {}, [], 0), items: [...brought.keys()], pitch: 0, velocity: [0, 0, 0], grounded: true, runs: false, height: 1.64, lit: 1, target: null, hint: null, recoil: 0, settles: 0 },
+    player: { ...person("player", "player", start.at, start.heading, {}, [], 0), items: [...brought.keys()], pitch: 0, velocity: [0, 0, 0], grounded: true, runs: false, height: builtAs(files, filling!.player).eyes, lit: 1, target: null, hint: null, recoil: 0, settles: 0 },
     turns: {}, named: {}, removed: [], keys: {}, pad: { ...NO_PAD, pulls: {} }, timers: [], effects: [], effects_made: 0, touching: [], inside: {}, screens: NO_SCREENS, look: null, loops: [], music: def.music ? { name: def.music, loud: 1 } : null, next: null, arrival,
     camera: freshCamera(), pointer: null, going: null, cutscene: null, talk: null,
   }

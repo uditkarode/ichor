@@ -4,7 +4,6 @@ import type { Scene } from "./areas.js"
 import type { Library } from "./library.js"
 import { animalTopic } from "./animals.js"
 import { effectsHelp } from "./effects.js"
-import { LOOKS, SEATED } from "./figures.js"
 import { FEATURES } from "./land.js"
 import { GESTURES } from "./moves.js"
 import { machineHelp } from "./machines.js"
@@ -446,8 +445,8 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
   }
   if (/^figures?$/.test(w)) return {
     ok: true, about: "Figures for `figure:` of a character and of the player in game.ts.",
-    figures: Object.fromEntries(library.figures.filter(f => !SEATED.includes(f)).map(f => [f, LOOKS[f] ?? (library.animals[f] ? "an animal" : "a figure of this game")])),
-    only_for_sitting: library.figures.filter(f => SEATED.includes(f)).join(", ") || undefined,
+    figures: Object.fromEntries(library.figures.filter(f => !library.people[f]?.sits).map(f => [f, library.broken[f] ? `can't be used: ${library.broken[f]}` : library.about[f] || (library.animals[f] ? "an animal" : "its file does not say how it looks")])),
+    only_for_sitting: library.figures.filter(f => library.people[f]?.sits).join(", ") || undefined,
     animals: Object.keys(library.animals).length ? "ichor help animals tells about these" : undefined,
     more: "ichor add character FILE game=FOLDER name=NAME makes one out of a model of a person, and with moves=animal out of one of an animal. ichor help bodies tells what the model needs",
   }

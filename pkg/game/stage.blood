@@ -21,7 +21,7 @@ pub fn Base.stands(b: Base) -> Vec<math.Vec3> { [vec(b.spots, k * 3) for k in 0.
 @derive(std.Json) pub struct Placement { pub name: str, pub kind: str, pub model: str, pub body: str, pub weight: Option<f64>, pub grip: Option<str>, pub worn: Option<Wearing> = .None, pub at: Vec<f64>, pub turn: Vec<f64>, pub forms: Vec<str>, pub spare: bool = false, pub drives: Option<Drives> = .None }
 /// Where on someone it is worn, and how far it is moved there: to its right, up and to its front.
 @derive(std.Json) pub struct Wearing { pub on: str, pub shift: Vec<f64> }
-@derive(std.Json) pub struct Role { pub name: str, pub kind: str, pub figure: str, pub at: Vec<f64>, pub heading: f64, pub spare: bool = false }
+@derive(std.Json) pub struct Role { pub name: str, pub kind: str, pub figure: str, pub tall: f64 = 1.8, pub at: Vec<f64>, pub heading: f64, pub spare: bool = false }
 
 /// What a script asked is answered with this.
 pub enum Answer { Numbers { list: Vec<f64> }, Text { text: str } }
@@ -69,8 +69,8 @@ pub const LIES: u64 = 4
 pub const RIDES: u64 = 5
 
 /// A character: where they are, their speed along the heading and to the right of it, whether they keep low, what they do, how
-/// high they sit, the point that they look at, whether they are not in the world at all, and whether they were put there and did not go there.
-@derive(Copy) pub struct Shown { pub at: math.Vec3, pub heading: f32 = 0.0, pub speed: f32 = 0.0, pub side: f32 = 0.0, pub low: bool = false, pub doing: u64 = 0, pub seat: f32 = 0.0, pub looks: Option<math.Vec3> = .None, pub away: bool = false, pub placed: bool = false }
+/// high they sit, the point that they look at, whether they are not in the world at all, whether they were put there and did not go there, and how high their eyes are above it.
+@derive(Copy) pub struct Shown { pub at: math.Vec3, pub heading: f32 = 0.0, pub speed: f32 = 0.0, pub side: f32 = 0.0, pub low: bool = false, pub doing: u64 = 0, pub seat: f32 = 0.0, pub looks: Option<math.Vec3> = .None, pub away: bool = false, pub placed: bool = false, pub eyes: f32 = 1.64 }
 
 /// Someone with a thing in their hand that is made to be aimed: who that is as in `host.hold`, the thing and where it is once it is up, the
 /// places of both hands on it, which part of the way up it has come, the eyes that all this is about, seconds since the last shot, and
@@ -579,7 +579,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
         "person" => {
             let who = n[0].to_u64()
             st.know(who)
-            let p = Shown { at: vec(n, 1), heading: n[4].to_f32(), speed: n[5].to_f32(), side: n[6].to_f32(), low: n[7] != 0.0, doing: n[8].to_u64(), seat: n[9].to_f32(), placed: n[10] != 0.0, looks: if n.len() > 13 { .Some(vec(n, 11)) } else { .None } }
+            let p = Shown { at: vec(n, 1), heading: n[4].to_f32(), speed: n[5].to_f32(), side: n[6].to_f32(), low: n[7] != 0.0, doing: n[8].to_u64(), seat: n[9].to_f32(), placed: n[10] != 0.0, eyes: n[11].to_f32(), looks: if n.len() > 14 { .Some(vec(n, 12)) } else { .None } }
             m.outline(st.first + who, if p.doing == LIES || p.doing == RIDES { .None } else { .Some(p.at) }, p.doing == SITS || p.low, p.placed, st.seconds)?
             st.tops[who] = p.top()
             // It counts until a picture shows them there.

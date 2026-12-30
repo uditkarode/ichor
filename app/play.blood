@@ -151,7 +151,7 @@ priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library:
     from_.push(std.path.join(folders.game, "assets"))
     let people = load_people(mut s, from_, 0, roles)?
     people.enter(mut s, filling.player is .Some(_))
-    motion.host(people.all.len(), ichor.sound.Stuff.Cloth.index())?
+    motion.host(people.heights([p.tall.to_f32() for p in filling.people]), ichor.sound.Stuff.Cloth.index())?
     stage.first = people.first_role()
     stage.fill(mut motion, filling, movers)?
     dress(mut s, folders)?

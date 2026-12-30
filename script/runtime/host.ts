@@ -139,10 +139,10 @@ export const host = {
   // --- What is shown and heard. In a test only the bodies of characters count.
 
   /** Where a character is and what they do: `ahead` and `side` are their speed along the heading and to the right of it, `doing`
-   * is one of DOING, `seat` the height of what they sit on, and `looks` the point that their eyes are on. Those who are `placed` were put there
+   * is one of DOING, `seat` the height of what they sit on, `eyes` how high their eyes are above `at`, and `looks` the point that their eyes are on. Those who are `placed` were put there
    * and did not go there. */
-  person(who: number, at: V3, heading: number, ahead: number, side: number, low: boolean, doing: number, seat: number, looks: V3 | null, placed = false): void {
-    const given = [who, at[0], at[1], at[2], heading, ahead, side, low ? 1 : 0, doing, seat, placed ? 1 : 0]
+  person(who: number, at: V3, heading: number, ahead: number, side: number, low: boolean, doing: number, seat: number, eyes: number, looks: V3 | null, placed = false): void {
+    const given = [who, at[0], at[1], at[2], heading, ahead, side, low ? 1 : 0, doing, seat, placed ? 1 : 0, eyes]
     if (looks) given.push(looks[0], looks[1], looks[2])
     ask("person", "", given)
   },

@@ -9,6 +9,7 @@ import type { V3 } from "./host.js"
 import type { Recording } from "./recordings.js"
 import type { AnimalBody } from "./animals.js"
 import type { ClipFacts } from "./stances.js"
+import type { PersonBody } from "./figures.js"
 import type { Drives } from "./vehicles.js"
 import type { WornPlace } from "./worn.js"
 
@@ -136,6 +137,8 @@ export interface Files {
   recordings: Map<string, Recording>
   /** The movements in assets/clips. */
   clips: Map<string, ClipFacts>
+  /** Those of the figures that are people. */
+  bodies?: Record<string, PersonBody>
   /** The figures that are animals. */
   animals?: Record<string, AnimalBody>
   /** By the short names of their languages. */

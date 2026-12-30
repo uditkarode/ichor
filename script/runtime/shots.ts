@@ -2,6 +2,7 @@
  * What a line through the world meets, and what goes along such lines: shots, arrows and blasts. Everyone has a shape for that,
  * a body and a head, which comes from where they are and how they stand. So a test without a picture gives the same.
  */
+import { EYES_LOW } from "./figures.js"
 import { bodyOf } from "./animals.js"
 import { host } from "./host.js"
 import type { Q4, V3 } from "./host.js"
@@ -29,7 +30,7 @@ function figureOf(w: World, p: PersonState): Figure {
   const front = ahead(p.heading)
   if (p.posture === "lies") return { body: { from: add(p.at, add(scale(front, -0.6), [0, 0.18, 0])), to: add(p.at, add(scale(front, 0.6), [0, 0.18, 0])), radius: 0.24 }, head: null }
   const eyes = w.eyes(p)[1] - p.at[1]
-  const low = clamp((1.64 - eyes) / 0.59, 0, 1)
+  const low = clamp((1 - eyes / w.built(p).eyes) / (1 - EYES_LOW), 0, 1)
   const middle = add(p.at, scale(front, p.posture === "sits" ? 0 : 0.26 * low))
   const head = add(middle, [0, eyes + 0.03, 0])
   return { body: { from: add(p.at, [0, p.posture === "sits" ? 0.5 : 0.2, 0]), to: add(middle, [0, eyes - 0.38, 0]), radius: 0.21 }, head: { from: head, to: head, radius: 0.13 } }

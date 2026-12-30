@@ -12,7 +12,7 @@ priv fn yard() -> Motion fails { MotionError } {
     let ball = s.add_ball(0.3, stone)
     s.instances.push(ichor.scene.Instance { mesh: ball, object: s.add_object("steel", true), to_world: math.Transform.IDENTITY })
     let m = Motion.new(s, [("steel", 1, .Ball { radius: 0.3 })], [0], [])?
-    m.host(2, 6)?
+    m.host([1.7, 1.7], 6)?
     m
 }
 
@@ -124,5 +124,19 @@ test "someone who falls against another one does not go through them" {
         m.step(1.0 / 60.0)?
         let .Some((all, _)) = m.fallen(0) else { assert false; return }
         for (_, p) in all { assert math.Vec3.new(p.at.x - other.x, 0.0, p.at.z - other.z).length() > 0.1 || p.at.y < 0.1 || p.at.y > 1.7 }
+    }
+}
+
+test "someone who walks pushes what is in their way, and someone who is put there does not" {
+    for placed in [false, true] {
+        let m = yard()?
+        m.outline(1, .Some(math.Vec3.new(-0.6, 0.0, 0.0)), false, true, 1.0 / 60.0)?
+        let _ = m.throw("steel", math.Vec3.new(0.0, 0.3, 0.0), math.Vec3.ZERO)?
+        for _ in 0..20 { m.step(1.0 / 60.0)? }
+        // The same way, in one step.
+        m.outline(1, .Some(math.Vec3.new(-0.3, 0.0, 0.0)), false, placed, 1.0 / 60.0)?
+        m.step(1.0 / 60.0)?
+        let speed = m.rolling(math.Vec3.ZERO, 5.0)
+        assert if placed { !speed.any(|x| x.1.x > 1.5) } else { speed.any(|x| x.1.x > 1.5) }
     }
 }

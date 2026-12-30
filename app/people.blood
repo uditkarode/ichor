@@ -483,6 +483,9 @@ pub fn People.knock_down(mut p: People, mut m: ichor.motion.Motion, who: u64, pu
     p.down.push(Down { who })
 }
 
+/// How high everyone is, for `Motion.host`. A game says that of its own characters, which come last.
+pub fn People.heights(p: People, told: [f32]) -> Vec<f32> { [if who < p.first_role() || who - p.first_role() >= told.len() { p.cast.kinds[p.all[who].kind].height() } else { told[who - p.first_role()] } for who in 0..p.all.len()] }
+
 /// Tells the world of things where everyone is, and lets those fall whom something hits hard. It comes before the things
 /// move.
 pub fn People.brace(mut p: People, mut m: ichor.motion.Motion, seconds: f32) fails { ichor.motion.MotionError } {

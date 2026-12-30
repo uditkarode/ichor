@@ -157,7 +157,7 @@ export function getIn(w: World, p: PersonState, t: ThingState, wanted?: number):
   p.stance = seat === 0 || player ? { name: facts(w, t).stance, begun: w.s.time, about: null, to: null } : null
   if (player) { w.s.player.heading = heading; w.s.player.pitch = -0.12; w.s.player.target = null; w.s.player.height = SEATED_EYES }
   seatOne(w, p, t, facts(w, t))
-  if (player) view(w, t, 0, 0, true); else showRider(p, true)
+  if (player) view(w, t, 0, 0, true); else showRider(w, p, true)
   w.tale(`${p.name} is in ${t.name}`, `${p.name} gets into ${t.name}`)
   w.emit("door", add(t.at, [0, 0.8, 0]), {}, t.name)
   w.tell(t, "get_in", { by: w.shapeOf(p) })
@@ -304,7 +304,7 @@ export function drive(w: World, dt: number): void {
     for (const p of ridersIn(w, t)) {
       seatOne(w, p, t, f)
       if (p === w.s.player) view(w, t, how.speed, dt)
-      else showRider(p)
+      else showRider(w, p)
     }
     hitThose(w, t, how.speed)
     hum(w, t, driver, how, f)
@@ -313,7 +313,7 @@ export function drive(w: World, dt: number): void {
 }
 
 /** Tells the engine where a character is who rides in something. */
-const showRider = (p: PersonState, placed = false): void => host.person(p.slot, p.at, p.heading, 0, 0, false, DOING.ride, p.rides!.seat > 0 ? FLOOR : 0, p.looks, placed)
+const showRider = (w: World, p: PersonState, placed = false): void => host.person(p.slot, p.at, p.heading, 0, 0, false, DOING.ride, p.rides!.seat > 0 ? FLOOR : 0, w.eyes(p)[1] - p.at[1], p.looks, placed)
 
 /** The player's view turns with what they ride in, and goes back to its front when no hand moves it. */
 function view(w: World, t: ThingState, v: number, dt: number, placed = false): void {
@@ -380,7 +380,7 @@ export function seatAll(w: World): void {
     if (!t) continue
     seatOne(w, p, t, facts(w, t))
     if (p === w.s.player) view(w, t, 0, 0)
-    else showRider(p)
+    else showRider(w, p)
   }
 }
 /** At the beginning nobody has the lamps on. */

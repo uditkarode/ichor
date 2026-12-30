@@ -5,7 +5,7 @@ import { entries } from "./help.js"
 import { knownPlaces } from "./level.js"
 import type { Library } from "./library.js"
 import { nearest } from "./refusal.js"
-import { STANCES } from "./stances.js"
+import { stancesOf } from "./stances.js"
 import type { Told } from "./trace.js"
 
 /** The numbers of what the compiler says about names that nothing uses. */
@@ -70,7 +70,7 @@ export function explain(text: string, game: { files: Files; library: Library } |
       MaterialName: () => [...files.materials.keys(), ...lists["EngineMaterial"]!()],
       FigureName: () => library.figures,
       ClipName: () => [...files.clips.keys()],
-      Stance: () => [...Object.keys(STANCES), ...files.clips.keys()],
+      Stance: () => stancesOf(files),
       Act: () => [...lists["Gesture"]!(), ...files.clips.keys(), ...lists["AnimalAct"]!(), ...clipsOf(library.animals)],
       PlaceName: () => [...files.places.keys()],
       BaseName: () => knownPlaces(files).bases,

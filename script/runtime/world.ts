@@ -42,6 +42,7 @@ import { aim, around, blast, fly, FAR, hitFor, isOnTarget, launch, reload, reloa
 import type { AimState, Flight, Shot, Stuck } from "./shots.js"
 import { bring, expire, itemsOf, removePerson, removeThing, spawn } from "./spawn.js"
 import type { Spares, SpawnDef } from "./spawn.js"
+import { builtAs, EYES_LOW, EYES_LYING, EYES_SITTING } from "./figures.js"
 import { gestureNames, isGesture, isStance, mostOf, secondsOf, showStance, STANCES, stanceNames } from "./stances.js"
 import type { StanceState } from "./stances.js"
 import { MENUS } from "./menu.js"
@@ -272,11 +273,6 @@ export interface Problem { rule: string; error: unknown; count: number }
 const HINT_SECONDS = 3.5
 /** How long a change of the music takes. */
 export const SOFT = 2
-const EYES = 1.64
-const EYES_LOW = 1.05
-/** The same for someone who sits and someone who lies. */
-const EYES_SITTING = 1.2
-const EYES_LYING = 0.2
 export const TOUCH = 0.8
 /** Meters around the middle of someone that their feet take. */
 const FEET = 0.15
@@ -327,8 +323,8 @@ export class World {
   unframed: Unframed[] = []
   /** The cutscenes that began here. */
   readonly played = new Set<string>()
-  /** Whether the player has a figure that a camera can show. */
-  shows = false
+  /** The figure of the player, or null when no camera can show them. */
+  figure: string | null = null
   /** Whether the player aims with their eyes, and not with a pointer or by what is near. */
   private eyed = true
   private faces = new Map<string, any>()
@@ -758,7 +754,9 @@ export class World {
         const p = me(o)
         if (name === null) { if (p.stance?.to || p.stance?.about) p.looks = null; p.stance = null; return }
         if (bodyOf(w, p)) throw noHands(p, "take a stance")
-        if (!isStance(w, name)) throw unknown("stance", name, stanceNames(w))
+        if (!isStance(w, name)) throw w.files.clips.has(name)
+          ? new Refusal(`the clip ${name} does not say the way that the body goes on in it, which a stance needs`, { example: `ichor add clip FILE name=${name} way=stays`, valid: stanceNames(w) })
+          : unknown("stance", name, stanceNames(w))
         const at = how?.at
         const about = typeof at === "string" ? (w.thing(at) ?? w.person(at))?.name ?? null : at && typeof at === "object" && STATE in at ? at[STATE].name as string : null
         p.stance = { name, begun: p.stance?.name === name ? p.stance.begun : w.s.time, about, to: at === undefined || about ? null : [...w.point(at)] as V3 }
@@ -1125,7 +1123,9 @@ export class World {
   // --- Senses
 
   eyes(p: PersonState): V3 { return add(p.at, [0, this.tall(p), 0]) }
-  private tall(p: PersonState): number { const body = bodyOf(this, p); return body ? eyesOf(p, body) : p.rides && (p.rides.seat === 0 || p === this.s.player) ? SEATED_EYES : p === this.s.player ? this.s.player.height : p.posture === "lies" ? EYES_LYING : p.posture === "sits" ? EYES_SITTING : p.sneaks ? EYES_LOW : EYES }
+  private tall(p: PersonState): number { const body = bodyOf(this, p); return body ? eyesOf(p, body) : p.rides && (p.rides.seat === 0 || p === this.s.player) ? SEATED_EYES : p === this.s.player ? this.s.player.height : this.built(p).eyes * (p.posture === "lies" ? EYES_LYING : p.posture === "sits" ? EYES_SITTING : p.sneaks ? EYES_LOW : 1) }
+  /** How high someone and their eyes are when they stand. */
+  built(p: PersonState): { height: number; eyes: number } { return builtAs(this.files, p === this.s.player ? this.figure : this.characterOf(p).figure) }
   /** How well someone makes something out, from 0 for not at all to 1. */
   sees(who: PersonState, what: ThingState | PersonState): number {
     const def = who === this.s.player ? null : this.characterOf(who)
@@ -1313,7 +1313,7 @@ export class World {
     const much = Math.min(size3(want), 1)
     const pace = Math.min(p.sneaks ? h.sneak : p.runs ? h.run : i.ahead < 0 ? h.walk * 0.8 : h.walk, mostOf(p)) * much
     const way = scale(unit(want), pace)
-    const goal = p.swims ? eyesIn(i.sneak || much > 0) : (p.stance ? STANCES[p.stance.name]?.eyes : null) ?? (p.sneaks ? EYES_LOW : EYES)
+    const goal = p.swims ? eyesIn(i.sneak || much > 0) : this.built(p).eyes * ((p.stance ? STANCES[p.stance.name]?.eyes : null) ?? (p.sneaks ? EYES_LOW : 1))
     p.height += (goal - p.height) * (1 - Math.exp(-10 * i.dt))
     const r = host.walk(way[0], way[2], i.jump && !p.swims ? 1 : 0, p.height, i.dt, i.sneak, p.sneaks)
     const went = flat(p.at, r.at)
@@ -1592,7 +1592,7 @@ export class World {
     const [w, h, d] = this.map.sizeOf(t.model), middle = middleOf(this, t)
     if (flat(p.at, middle) > Math.hypot(w, h, d) / 2 + FEET) return false
     // The nearest point of the thing's box to someone, whose body goes from the feet up.
-    const back: Q4 = [-t.turn[0], -t.turn[1], -t.turn[2], t.turn[3]], tall = p.posture === "stands" ? 1.7 : 1
+    const back: Q4 = [-t.turn[0], -t.turn[1], -t.turn[2], t.turn[3]], tall = p.posture === "stands" ? this.built(p).height - 0.1 : 1
     return [0.05, 0.5, 1].some(k => { const [x, y, z] = turned(back, sub(add(p.at, [0, tall * k, 0]), middle)); return Math.abs(x) < w / 2 + FEET && Math.abs(y) < h / 2 + tall / 4 && Math.abs(z) < d / 2 + FEET })
   }
   /** Tells rules of those who begin to touch. */
@@ -1635,7 +1635,7 @@ export class World {
       if (p.rides) return
       const doing = p.posture === "lies" ? DOING.lie : p.posture === "sits" ? DOING.sit : p.act?.name === "phone" ? DOING.phone : p.saying || speaks(this, p.name) ? DOING.talk : DOING.stand
       const seat = p.seat ? this.thing(p.seat) : null
-      host.person(p.slot, p.at, p.heading, p.speed, p.side, p.sneaks, doing, (seat && this.modelOf(seat)?.top) ?? SEAT, p.looks, this.placed.has(p.name))
+      host.person(p.slot, p.at, p.heading, p.speed, p.side, p.sneaks, doing, (seat && this.modelOf(seat)?.top) ?? SEAT, this.tall(p), p.looks, this.placed.has(p.name))
     })
     // The engine hides those whom it hears nothing of, up to the last number that it hears of.
     const spare = Math.max(-1, ...Object.values(this.spares.people).flat())

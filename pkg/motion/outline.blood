@@ -1,7 +1,8 @@
 /// The outlines of people who stand, walk and sit: capsules that things bounce off, and that push things aside.
 namespace ichor.motion
 
-pub struct Outline { body: bbox3d.BodyId, shape: bbox3d.ShapeId, on: bool, sits: bool }
+/// `tall` is how high they are when they stand.
+pub struct Outline { body: bbox3d.BodyId, shape: bbox3d.ShapeId, on: bool, sits: bool, tall: f32 }
 
 priv const WAIST: f32 = 0.2
 /// Newton seconds of a thing that knock someone over, and meters a second that it needs at least.
@@ -10,23 +11,27 @@ priv const FAST: f32 = 2.5
 /// Meters a second of the fastest things that are looked at before they hit someone.
 priv const FASTEST_THING: f32 = 60.0
 
-priv fn outline_of(sits: bool) -> bbox3d.Capsule {
-    let (low, high): (f32, f32) = if sits { (0.62, 1.12) } else { (0.3, 1.5) }
-    bbox3d.Capsule { center1: bbox3d.Vec3 { x: 0.0, y: low, z: 0.0 }, center2: bbox3d.Vec3 { x: 0.0, y: high, z: 0.0 }, radius: WAIST }
+/// Someone who sits is three quarters as high as they are when they stand, and their outline begins at the seat. A small animal is thinner than a
+/// person.
+priv fn outline_of(tall: f32, sits: bool) -> bbox3d.Capsule {
+    let top = if sits { tall * 0.75 } else { tall }
+    let radius = std.f32.min(WAIST, top * 0.4)
+    let high = top - radius
+    bbox3d.Capsule { center1: bbox3d.Vec3 { x: 0.0, y: std.f32.min(if sits { 0.62 } else { 0.3 }, high * 0.7), z: 0.0 }, center2: bbox3d.Vec3 { x: 0.0, y: high, z: 0.0 }, radius }
 }
 
 /// Chairs and tables stay where they are around someone who sits. Whoever falls against someone does not go through them.
 priv fn filter_of(sits: bool) -> bbox3d.Filter { bbox3d.Filter { category_bits: PERSON, mask_bits: DOLL | (if sits { PROP } else { LOOSE }) } }
 
-/// Makes room for this many people. Nobody has an outline until `Motion.outline` says where they are. `kind` is what they
+/// Makes room for people who are this high when they stand. Nobody has an outline until `Motion.outline` says where they are. `kind` is what they
 /// are made of, for those who hear what hits them.
-pub fn Motion.host(mut m: Motion, people: u64, kind: u8) fails { MotionError } {
+pub fn Motion.host(mut m: Motion, heights: [f32], kind: u8) fails { MotionError } {
     m.clothes = kind
     try {
-        for who in 0..people {
+        for who in 0..heights.len() {
             let body = m.world.create_body(bbox3d.BodyDef { body_type: .Kinematic, is_enabled: false })?
-            let shape = m.world.create_capsule(body, bbox3d.ShapeDef { filter: filter_of(false), material: surface(kind), user_data: FIRST_PERSON + who }, outline_of(false))?
-            m.outlines.push(Outline { body, shape, on: false, sits: false })
+            let shape = m.world.create_capsule(body, bbox3d.ShapeDef { filter: filter_of(false), material: surface(kind), user_data: FIRST_PERSON + who }, outline_of(heights[who], false))?
+            m.outlines.push(Outline { body, shape, on: false, sits: false, tall: heights[who] })
         }
     } catch { e => fail told(e) }
 }
@@ -36,14 +41,14 @@ pub fn Motion.host(mut m: Motion, people: u64, kind: u8) fails { MotionError } {
 pub fn Motion.outline(mut m: Motion, who: u64, at: Option<math.Vec3>, sits: bool, placed: bool, seconds: f32) fails { MotionError } { try { draw(mut m, who, at, sits, placed, seconds)? } catch { e => fail told(e) } }
 
 priv fn draw(mut m: Motion, who: u64, at: Option<math.Vec3>, sits: bool, placed: bool, seconds: f32) fails { bbox3d.WorldError } {
-    let Outline { body, shape, on, sits: sat } = m.outlines[who]
+    let Outline { body, shape, on, sits: sat, tall } = m.outlines[who]
     let .Some(to) = at else {
         if on { m.world.disable_body(body)? }
         m.outlines[who].on = false
         return
     }
     if sits != sat {
-        m.world.set_capsule(shape, outline_of(sits))?
+        m.world.set_capsule(shape, outline_of(tall, sits))?
         m.world.set_filter(shape, filter_of(sits), true)?
         m.outlines[who].sits = sits
     }
@@ -64,7 +69,8 @@ priv fn strikes(m: Motion, who: u64, seconds: f32) -> bool fails { bbox3d.WorldE
     if !o.on { return false }
     let own = from3(m.world.body_linear_velocity(o.body)?)
     let around = FASTEST_THING * std.f32.min(seconds, LONGEST)
-    let near = bbox3d.Capsule { radius: WAIST + around, ..outline_of(o.sits) }
+    let own_shape = outline_of(o.tall, o.sits)
+    let near = bbox3d.Capsule { radius: own_shape.radius + around, ..own_shape }
     let found: Vec<(bbox3d.ShapeId, math.Vec3, f32)> = []
     m.world.collide_mover(m.world.body_position(o.body)?, near, bbox3d.QueryFilter { mask_bits: LOOSE }, { shape, planes =>
         for x in planes { found.push((shape, from3(x.plane.normal), around - x.plane.offset)) }

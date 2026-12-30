@@ -105,8 +105,7 @@ test "a figure says who it is and which joint is which" { provide { std.sys.MemF
     assert p.joints.len() == ROLES.len()
     for r in ROLES { assert k.names[k.joint(r) ?? 999] == (if r == "root" { "Root" } else { "j_$r" }) }
     assert k.joint("tail") is .None
-    let w = figure_words("p.gltf")?
-    assert w.about == "someone for tests" && w.person == "woman" && w.height == 1.7 && w.eyes == 1.6 && w.sits
+    for w in [figure_words("p.gltf")?, person_words("p.gltf")?] { assert w.about == "someone for tests" && w.person == "woman" && w.height == 1.7 && w.eyes == 1.6 && w.sits }
     write_person(SAYS, BODY.replace("\"woman\"", "\"child\",\"moves\":\"man\""), LOOK)?
     let child = Scene.new()
     child.add_figure_file("p.gltf", false)?
@@ -116,6 +115,9 @@ test "a figure says who it is and which joint is which" { provide { std.sys.MemF
 
 test "what a figure does not say is asked for by its name, and so is what can't be" { provide { std.sys.MemFs } {
     assert no_body("woman", "woman")? == "ok"
+    write_person(SAYS, BODY.replace("\"eyes\":1.6,", ""), LOOK)?
+    let why = try { let _ = person_words("p.gltf")?; "" } catch { BadFile { why, .. } => why, _ => ? }
+    assert why.contains("does not say eyes")
     for x in [
         ("\"person\":\"woman\",", "", "p.gltf: its skin does not say person, who it is. It can be \"woman\", \"man\", \"child\"")
         ("\"woman\"", "\"child\"", "does not say moves, whose clips it plays. It can be \"woman\", \"man\"")

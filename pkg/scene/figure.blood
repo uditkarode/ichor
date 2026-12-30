@@ -282,11 +282,21 @@ pub fn has_moves_for(path: str, those: [Whose]) -> bool needs { std.sys.Fs } fai
 pub struct FigureWords { pub about: str = "", pub person: str = "", pub moves: Whose = .All, pub height: f32 = 0.0, pub eyes: f32 = 0.0, pub sits: bool = false }
 @derive(std.Json) priv struct GAbout { about: str = "" }
 @derive(std.Json) priv struct GAboutAsset { extras: Option<GAbout> = .None }
-@derive(std.Json) priv struct GAboutSkin { extras: Option<GFit> = .None }
-@derive(std.Json) priv struct GAboutFile { asset: GAboutAsset = GAboutAsset {}, skins: Vec<GAboutSkin> = [] }
+@derive(std.Json) priv struct GAboutSkin { extras: Option<GFit> = .None, joints: Vec<u64> = [] }
+@derive(std.Json) priv struct GAboutNode { name: str = "" }
+@derive(std.Json) priv struct GAboutFile { asset: GAboutAsset = GAboutAsset {}, skins: Vec<GAboutSkin> = [], nodes: Vec<GAboutNode> = [] }
 
-pub fn figure_words(path: str) -> FigureWords needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+pub fn figure_words(path: str) -> FigureWords needs { std.sys.Fs } fails { std.sys.IoError, BadFile } { words_of(read_as<GAboutFile>(path)?) }
+
+/// The same for a person, refused when something is missing or wrong in it.
+pub fn person_words(path: str) -> FigureWords needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let f = read_as<GAboutFile>(path)?
+    if f.skins.len() != 1 { fail BadFile { path: path.clone(), why: "it has ${f.skins.len()} skins, and a figure has one" } }
+    if wrong_body(f.skins[0].extras.clone() ?? GFit {}, [f.nodes[n].name.clone() for n in f.skins[0].joints if n < f.nodes.len()], []) is .Some(why) { fail BadFile { path: path.clone(), why: "its skin $why. ichor help bodies tells what a figure says" } }
+    words_of(f)
+}
+
+priv fn words_of(f: GAboutFile) -> FigureWords {
     let e = if f.skins.len() > 0 { f.skins[0].extras.clone() ?? GFit {} } else { GFit {} }
     FigureWords { about: if f.asset.extras is .Some(x) { x.about.clone() } else { "" }, person: e.person.clone(), moves: whose_of(if e.moves != "" { e.moves } else { e.person }), height: e.height.to_f32(), eyes: e.eyes.to_f32(), sits: e.only == "sits" }
 }

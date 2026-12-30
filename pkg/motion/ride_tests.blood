@@ -47,6 +47,19 @@ test "whoever and whatever stands on a platform goes with it, without sliding" {
     assert m.where_is(box)?.at.sub(begun.1).sub(at).length() < 0.03
 }
 
+test "a platform that is put elsewhere leaves whoever stands on it where they are, however near that is" {
+    for placed in [false, true] {
+        let m = rails()?
+        let deck = m.add_thing(Thing { name: "deck", forms: [deck_of(3.0, 0.2, 3.0)], at: math.Vec3.new(-5.0, 0.0, 0.0) })?
+        let p = Pawn.new(math.Vec3.new(-5.0, 0.2, 0.0))
+        for _ in 0..30 { m.walk(mut p, math.Vec3.ZERO, 0.0, TICK)? }
+        m.step(TICK)?
+        m.put(deck, math.Vec3.new(-4.5, 0.0, 0.0), math.Quat.IDENTITY, placed)?
+        m.carry(mut p, TICK)?
+        assert (p.at.x - (if placed { -5.0 } else { -4.5 })).abs() < 0.01
+    }
+}
+
 test "a wheel that turns takes them around and turns their view" {
     let m = rails()?
     let disc = m.add_thing(Thing { name: "disc", forms: [deck_of(4.0, 0.2, 4.0)], at: math.Vec3.new(-5.0, 0.0, 0.0) })?

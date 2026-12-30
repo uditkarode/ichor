@@ -1,4 +1,5 @@
 /** What rules, tests and agents can ask about a place that is filled: where things are, who gets where, and who sees what. */
+import { ANYBODY } from "./figures.js"
 import type { host, V3 } from "./host.js"
 import { axes, outward, within } from "./flat.js"
 import { settle } from "./fill.js"
@@ -27,7 +28,6 @@ export interface Questions {
   fits(what: string | V3, where: WhereFacts): Placed | Refusal
 }
 
-const EYES = 1.64
 const WALK = 1.6
 const REACH = 2
 
@@ -70,7 +70,7 @@ export function questions(level: Layout, now: Now, asked: Asked & Pick<typeof ho
     for (const more of [0.4, 0.8, 1.2, 1.6]) for (const [u, v] of [[0, e.v0 - more], [e.u0 - more, 0], [e.u1 + more, 0], [e.u0, e.v0 - more], [e.u1, e.v0 - more], [0, e.v1 + more]] as const) for (const at of onFloor(...outward(x, u, v))) {
       const flat = Math.hypot(at[0] - p.block.at[0], at[2] - p.block.at[2])
       // Far from what it stands on, the height counts too: a picture over a bed is in reach there and a cup on the floor is not.
-      if ((more > 1 ? Math.hypot(flat, at[1] + EYES - p.block.at[1]) : flat) > REACH) continue
+      if ((more > 1 ? Math.hypot(flat, at[1] + ANYBODY.eyes - p.block.at[1]) : flat) > REACH) continue
       const hit = asked.ray([at[0], at[1] + 1.2, at[2]], p.block.at, -1)
       if (!hit || hit.thing >= 0 || hit.share > 0.99) out.push(at)
     }
@@ -107,7 +107,7 @@ export function questions(level: Layout, now: Now, asked: Asked & Pick<typeof ho
     canReach: (from, to) => way(from, to) !== null,
     canSee(from, to) {
       const things = now.things(), a = typeof from === "string" ? things[from] : undefined, b = typeof to === "string" ? things[to] : undefined
-      const [x, y, z] = a && !a.person ? a.block.at : at(from), eye: V3 = [x, y + (a && !a.person ? 0 : EYES), z]
+      const [x, y, z] = a && !a.person ? a.block.at : at(from), eye: V3 = [x, y + (a && !a.person ? 0 : a ? now.kinds()[a.kind]?.eyes ?? ANYBODY.eyes : ANYBODY.eyes), z]
       const points: V3[] = !b ? [[at(to)[0], at(to)[1] + 1, at(to)[2]]] : [0, 0.8].map((h): V3 => [b.block.at[0], b.block.at[1] + h * b.block.half[1], b.block.at[2]])
       const self = typeof from === "string" && a ? now.number(from) : -1, wanted = b && typeof to === "string" ? now.number(to) : -1
       return points.some(p => { const hit = asked.ray(eye, p, self); return !hit || hit.thing >= 0 && hit.thing === wanted || hit.share > 0.99 })

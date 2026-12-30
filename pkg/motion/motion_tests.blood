@@ -98,7 +98,7 @@ priv fn chair_in(m: Motion) -> math.Vec3 fails { MotionError } {
 
 test "a chair stays where it is when someone gets up from it" {
     let m = chair_and_ball()?
-    m.host(1, 0)?
+    m.host([1.7], 0)?
     for _ in 0..30 { m.step(1.0 / 60.0)? }
     let before = chair_in(m)?
     for n in 0..90 {
