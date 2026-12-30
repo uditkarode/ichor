@@ -51,7 +51,7 @@ import type { Clothes } from "./clothes.js"
 import { MENUS } from "./menu.js"
 import type { Menu } from "./menu.js"
 import type { Held as UiHeld } from "./ui.js"
-import { drive, driverOf, getIn, getOut, isVehicle, lampsOff, isLost, ride, ridersIn, seatLeft, SEATED_EYES, speedOf, vehicleOf, driveTask } from "./vehicles.js"
+import { drive, driverOf, getIn, getOut, isVehicle, lampsOff, isLost, ride, ridersIn, seatedEyes, seatLeft, speedOf, vehicleOf, driveTask } from "./vehicles.js"
 import type { RideState } from "./vehicles.js"
 import { catchOn, climb, climbOnto, pullUpHere } from "./climbing.js"
 import { inHands } from "./worn.js"
@@ -1157,7 +1157,7 @@ export class World {
   // --- Senses
 
   eyes(p: PersonState): V3 { return add(p.at, [0, this.tall(p), 0]) }
-  private tall(p: PersonState): number { const body = bodyOf(this, p); return body ? eyesOf(p, body) : p.rides && (p.rides.seat === 0 || p === this.s.player) ? SEATED_EYES : p === this.s.player ? this.s.player.height : this.built(p).eyes * (p.posture === "lies" ? EYES_LYING : p.posture === "sits" ? EYES_SITTING : p.sneaks ? EYES_LOW : 1) }
+  private tall(p: PersonState): number { const body = bodyOf(this, p); return body ? eyesOf(p, body) : p.rides && (p.rides.seat === 0 || p === this.s.player) ? seatedEyes(this, p) : p === this.s.player ? this.s.player.height : this.built(p).eyes * (p.posture === "lies" ? EYES_LYING : p.posture === "sits" ? EYES_SITTING : p.sneaks ? EYES_LOW : 1) }
   /** How high someone and their eyes are when they stand. */
   built(p: PersonState): { height: number; eyes: number } { return builtAs(this.files, p === this.s.player ? this.figure : this.characterOf(p).figure) }
   /** How large someone is beside `ANYBODY`. */

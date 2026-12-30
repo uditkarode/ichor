@@ -160,3 +160,22 @@ test "what goes over the head of someone small pushes only those who are taller"
         if !answer.contains("\"ok\":true,\"passed\":1") { std.test.fail_msg(answer) }
     }
 }
+
+test "the eyes of someone in a seat are as high above it as fits how tall they are" {
+    provide { std.sys.Host, ichor.script.Js } {
+        for (figure, eyes) in [("Ann", 1.4f32), ("Kid", 0.9)] {
+            let rides = ann_who("on: { tick({ self, player }) { self.ticks += 1; if (self.ticks === 2) player.getIn(\"car\"); if (self.ticks === 5) player.getOut() } }")
+            let yard = "import { place, put } from \"ichor\"\nexport default place({\n  things: { ann: put(\"ann\", { at: [0, 0, 9] }), car: put(\"car\", { at: [0, 0, 0], facing: 0 }) },\n  start: { at: [0, 0, 6] },\n})\n"
+            let folders = write_game([with_player("figure: \"$figure\""), ("kinds/ann.ts", rides), ("kinds/man.ts", MAN), ("kinds/car.ts", CAR), ("places/yard.ts", yard)])?
+            defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+            let l = live_with(folders, town())?
+            defer l.game.close()
+            let _ = l.ask("engine_begin", "{\"seed\":1}")?
+            l.ticks(4)?
+            assert l.set.stage.riding is .Some(_) && (l.set.stage.eyes - eyes * 0.76 / 1.64).abs() < 0.001
+            // They rise from there, and are never higher than when they stand.
+            l.ticks(2)?
+            assert l.set.stage.riding is .None && l.set.stage.eyes > eyes * 0.7 && l.set.stage.eyes < eyes
+        }
+    }
+}
