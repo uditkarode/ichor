@@ -7,7 +7,7 @@ priv struct Function { id: u32, from_: u64, to: u64, names: Vec<u32> }
 
 /// A run of consecutive instructions for a single entry, for one
 /// function (counted from 1), or for every entry when both are zero.
-@derive(Copy) priv struct Section { from_: u64, to: u64, entry: u32 = 0, function: u32 = 0 }
+@derive(Copy) priv struct Section { from_: u64, to: u64, entry: u32 = 0, function: u32 = 0, remap: bool = false }
 
 priv fn Section.stays(s: Section, id: u32, needed: [bool]) -> bool {
     (s.entry == 0 || s.entry == id) && (s.function == 0 || needed[s.function.to_u64() - 1])
@@ -42,7 +42,7 @@ priv fn has_result(code: u32) -> bool {
 priv const DECORATE: u32 = 71
 priv const DESCRIPTOR_SET: u32 = 34
 
-fn Parts.new(move words: Vec<u32>, specialized: bool) -> Parts {
+fn Parts.new(move words: Vec<u32>) -> Parts {
     let functions: Vec<Function> = []
     // For each id the function that makes it, counted from 1.
     let maker: Vec<u32> = std.Vec.filled(words[3].to_u64(), 0)
@@ -57,13 +57,6 @@ fn Parts.new(move words: Vec<u32>, specialized: bool) -> Parts {
         if code == ENTRY {
             entries.insert(text_at(words, at + 3), words[at + 2])
             entry_ids.push(words[at + 2])
-        }
-        // Slang can reserve set 0 for a specialization constant when
-        // choosing the space for the texture heap, placing it after
-        // samplers (1) and frame (2). The constant has no descriptor.
-        // Keep that heap in set 0 as bound by State.prepare_dispatch.
-        if code == DECORATE && specialized && length == 4 && words[at + 2] == DESCRIPTOR_SET && words[at + 3] == 3 {
-            words[at + 3] = 0
         }
         if code == FUNCTION {
             if !entry_ids.contains(words[at + 2]) { separate = false }
@@ -110,10 +103,14 @@ priv fn split_header(words: [u32], first: u64, maker: [u32]) -> Vec<Section> {
             if DECORATIONS.any(|c| c == code) && length > 1 && words[at + 1].to_u64() < maker.len() {
                 function = maker[words[at + 1].to_u64()]
             }
+            // Slang can put the texture heap in set 3 for a module
+            // with a specialization constant. Isolate its decoration
+            // so each specialized pipeline can put it back in set 0.
+            let remap = code == DECORATE && length == 4 && words[at + 2] == DESCRIPTOR_SET && words[at + 3] == 3
             let last = sections.len() - 1
             let s = sections[last]
-            if s.to == at && s.entry == entry && s.function == function { sections[last].to += length }
-            else { sections.push(Section { from_: at, to: at + length, entry, function }) }
+            if !remap && !s.remap && s.to == at && s.entry == entry && s.function == function { sections[last].to += length }
+            else { sections.push(Section { from_: at, to: at + length, entry, function, remap }) }
         }
         at += length
     }
@@ -133,9 +130,8 @@ priv fn text_at(words: [u32], at: u64) -> str {
     std.text.from_utf8_lossy(out)
 }
 
-/// The module with one entry, the functions that it needs, and all types and constants. It is empty when there is no such entry.
-fn Parts.entry(p: Parts, name: str) -> Vec<u32> {
-    let .Some(id) = p.entries.get_view(name) else { return [] }
+/// The pieces that make one entry, in their original order.
+priv fn Parts.select(p: Parts, id: u32) -> Vec<Section> {
     let needed: Vec<bool> = std.Vec.filled(p.functions.len(), false)
     let next: Vec<u32> = [id]
     let done: u64 = 0
@@ -148,34 +144,80 @@ fn Parts.entry(p: Parts, name: str) -> Vec<u32> {
             for c in p.functions[i].names { next.push(c) }
         }
     }
-    let size = 0u64
-    for s in p.sections {
-        if s.stays(id, needed) { size += s.to - s.from_ }
+    let out: Vec<Section> = []
+    for s in p.sections { if s.stays(id, needed) { out.push(s) } }
+    for i in 0..p.functions.len() {
+        if needed[i] { out.push(Section { from_: p.functions[i].from_, to: p.functions[i].to }) }
     }
-    for i in 0..p.functions.len() { if needed[i] { size += p.functions[i].to - p.functions[i].from_ } }
-    let out: Vec<u32> = Vec.with_capacity(size)
-    for s in p.sections {
-        if s.stays(id, needed) {
-            for w in p.words[s.from_..s.to] { out.push(w) }
-        }
-    }
-    for i in 0..p.functions.len() { if needed[i] { for w in p.words[p.functions[i].from_..p.functions[i].to] { out.push(w) } } }
     out
 }
 
-/// Read LocalSize from the single entry left by Parts.entry. A row
-/// of mip texels still runs an 8 by 8 shader, even at height one.
-/// Every kernel that slangc compiles has one.
-fn row_width(words: [u32]) -> Option<u32> {
+/// Read LocalSize for this entry, or 0 when it has none. A row of mip
+/// texels still runs an 8 by 8 shader even at height one.
+priv fn row_width(words: [u32], id: u32) -> u32 {
     let at = HEADER
     while at < words.len() {
         let code = words[at] & 0xffff
         let n = (words[at] >> 16).to_u64()
         if code == FUNCTION || n == 0 || at + n > words.len() { break }
-        if code == 16 && n == 6 && words[at + 2] == 17 { return .Some(std.num.max(1, words[at + 3])) }
+        if code == 16 && n == 6 && words[at + 1] == id && words[at + 2] == 17 { return std.num.max(1, words[at + 3]) }
         at += n
     }
+    0
+}
+
+/// Keep the cuts beside the original SPIR-V. A later batch of
+/// pipelines can go straight to its entries without reading the
+/// bodies of other shaders or holding a copy for each entry.
+@derive(Copy) priv struct Module {
+    name: u64, key: u64, parts: u64, count: u64, size: u64, width: u32
+}
+
+@derive(Copy) priv struct Piece { start: u64, bytes: u64, remap: bool }
+
+fn Parts.keep(p: Parts, life: Lifetime, code: u64) -> u64 needs { Sys, std.Unsafe } {
+    let entries = [(name.clone(), id, p.select(id)) for (name, id) in p.entries.entries()]
+    let table = 8 + entries.len() * std.mem.size_of<Module>()
+    let bytes = table
+    for e in entries { bytes += e.2.len() * std.mem.size_of<Piece>() + e.0.len() + std.mem.align_of<Piece>() }
+    let index = life.host(bytes)
+    let d = Desk { at: index, used: table, size: bytes }
+    store(index, entries.len())
+    for i in 0..entries.len() {
+        let (name, id, list) = entries[i]
+        let parts = d.room(0, std.mem.align_of<Piece>())
+        let size = 0u64
+        for part_ in list {
+            assert part_.from_ <= part_.to && part_.to <= p.words.len()
+            let n = (part_.to - part_.from_) * 4
+            let _ = d.put(Piece { start: code + part_.from_ * 4, bytes: n, remap: part_.remap })
+            size += n
+        }
+        store(index + 8 + i * std.mem.size_of<Module>(), Module {
+            name: d.text(name), key: hash(name), parts, count: list.len(), size, width: row_width(p.words, id)
+        })
+    }
+    index
+}
+
+fn module_of(index: u64, name: str) -> Option<Module> needs { std.Unsafe } {
+    let key = hash(name)
+    for i in 0..load<u64>(index) {
+        let m: Module = load(index + 8 + i * std.mem.size_of<Module>())
+        if m.key == key && c_text(m.name, name.len() + 1) == name { return .Some(m) }
+    }
     .None
+}
+
+fn write_module(m: Module, at: u64, specialized: bool) needs { Sys, std.Unsafe } {
+    let out = at
+    for i in 0..m.count {
+        let piece: Piece = load(m.parts + i * std.mem.size_of<Piece>())
+        let _ = Sys.copy(out, piece.start, piece.bytes)
+        if piece.remap && specialized { store(out + 12, 0u32) }
+        out += piece.bytes
+    }
+    assert out == at + m.size
 }
 
 fn workgroups(row_width: u32, width: u32, height: u32) -> (u32, u32) {
@@ -185,6 +227,14 @@ fn workgroups(row_width: u32, width: u32, height: u32) -> (u32, u32) {
     ((width + 7) / 8, (height + 7) / 8)
 }
 
+/// Assemble an entry in a vector for the tests.
+priv fn Parts.entry(p: Parts, name: str) -> Vec<u32> {
+    let .Some(id) = p.entries.get_view(name) else { return [] }
+    let out: Vec<u32> = []
+    for s in p.select(id) { for word in p.words[s.from_..s.to] { out.push(word) } }
+    out
+}
+
 test "dispatch a single row of a picture with the picture kernel's group size" {
     let modes = Parts.new([
         0x07230203, 0x10600, 0, 8, 0
@@ -192,10 +242,9 @@ test "dispatch a single row of a picture with the picture kernel's group size" {
         (4 << 16) | ENTRY, 5, 4, 0x62
         (6 << 16) | 16, 3, 17, 64, 1, 1
         (6 << 16) | 16, 4, 17, 8, 8, 1
-    ], false)
-    let row = row_width(modes.entry("a")) ?? 0
-    let picture = row_width(modes.entry("b")) ?? 0
-    assert row_width(modes.words[0..HEADER]) is .None
+    ])
+    let row = row_width(modes.words, 3)
+    let picture = row_width(modes.words, 4)
     assert workgroups(row, 65, 1) == (2, 1)
     assert workgroups(row, 24, 16) == (3, 2)
     assert workgroups(picture, 9, 1) == (2, 1)
@@ -214,7 +263,7 @@ test "split headers keep common instructions on both sides of omitted names" {
         op(NAME, 3), 1, 0x63
         op(MEMBER_NAME, 4), 2, 0, 0x64
         op(19, 2), 2
-    ], false)
+    ])
     assert p.entry("a") == [0x07230203u32, 0x10600, 0, 8, 0, op(ENTRY, 4), 5, 3, 0x61, op(19, 2), 1, op(19, 2), 2]
     assert p.entry("b").len() == HEADER + 4 + 3 + 4
 }
@@ -227,26 +276,47 @@ test "literals equal to other entries do not pull in their bodies" {
         op(ENTRY, 4), 5, 4, 0x62
         op(FUNCTION, 5), 1, 3, 0, 2, op(LABEL, 2), 10, op(81, 5), 1, 8, 12, 4, op(253, 1), op(FUNCTION_END, 1)
         op(FUNCTION, 5), 1, 4, 0, 2, op(LABEL, 2), 11, op(253, 1), op(FUNCTION_END, 1)
-    ], false)
+    ])
     assert p.entry("a").len() == HEADER + 4 + 14
     assert p.entry("b").len() == HEADER + 4 + 9
 }
 
-test "specialized pipelines keep image tables at set zero and all binding numbers" {
-    let decorate: u32 = (4 << 16) | DECORATE
-    for specialized in [false, true] {
-        let words: Vec<u32> = [
+test "the same cuts serve ordinary and specialized shader modules in any order" {
+    provide { std.Unsafe } { provide { Sys, Call } {
+        let decorate: u32 = (4 << 16) | DECORATE
+        let p = Parts.new([
             0x07230203, 0x10600, 0, 10, 0
+            (4 << 16) | ENTRY, 5, 5, 0x61
+            (4 << 16) | ENTRY, 5, 6, 0x62
+            (6 << 16) | 16, 5, 17, 8, 8, 1
             decorate, 1, DESCRIPTOR_SET, 3
             decorate, 1, 33, 3
             decorate, 2, DESCRIPTOR_SET, 1
             decorate, 3, DESCRIPTOR_SET, 2
             decorate, 4, DESCRIPTOR_SET, 0
-        ]
-        let p = Parts.new(move words, specialized)
-        assert p.words[8] == (if specialized { 0 } else { 3 })
-        assert p.words[12] == 3 && p.words[16] == 1 && p.words[20] == 2 && p.words[24] == 0
-    }
+        ])
+        let life = Lifetime.new()
+        defer { life.finish(0) }
+        let source = life.host(p.words.len() * 4)
+        let _ = Sys.put_words(source, p.words, p.words.len() * 4)
+        let index = p.keep(life, source)
+        let scratch = life.host(p.words.len() * 4)
+        assert module_of(index, "c") is .None
+        for specialized in [false, true, false] {
+            for name in ["b", "a"] {
+                let .Some(m) = module_of(index, name) else { assert false; return }
+                assert m.width == (if name == "a" { 8 } else { 0 })
+                write_module(m, scratch, specialized)
+                let expected = p.entry(name)
+                // Only the first decoration in the tail changes.
+                let first = expected.len() - 5 * 4
+                if specialized { expected[first + 3] = 0 }
+                let code: Vec<u32> = std.Vec.filled(m.size / 4, 0)
+                let _ = Sys.get_words(mut code, scratch, m.size)
+                assert code == expected
+            }
+        }
+    } }
 }
 
 test "an entry keeps the functions that it calls and what is said about them" {
@@ -266,7 +336,7 @@ test "an entry keeps the functions that it calls and what is said about them" {
         op(FUNCTION, 5), 1, 5, 0, 2, op(LABEL, 2), 13, op(1, 3), 1, 7, op(253, 1), op(FUNCTION_END, 1)
     ]
     let all = words.len()
-    let p = Parts.new(move words, false)
+    let p = Parts.new(move words)
     let a = p.entry("a")
     let b = p.entry("b")
     assert a.len() == all - 4 - 3 - 3 - 12

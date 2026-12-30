@@ -4,10 +4,10 @@ namespace ichor.vulkan
 priv const MAX_TEXTURES: u32 = 16384
 /// Command buffers that can be on their way at once.
 priv const ORDERS: u64 = 8
-/// Most frames upload little or nothing. While loading a world, keep the
-/// ability to send 128 MiB at once without reserving it for the entire game.
-priv const STAGING_BYTES: u64 = 4 * 1048576
-priv const STAGING_EXTRA: u64 = 124 * 1048576
+/// Extra upload blocks grow in 4 MiB steps and go back before
+/// the next frame. Only the first block stays on the device.
+priv const STAGING_STEP: u64 = 4 * 1048576
+priv const STAGING_LIMIT: u64 = 128 * 1048576
 priv const DESK_BYTES: u64 = 67108864
 priv const FOREVER: u64 = 0xffff_ffff_ffff_ffff
 /// Every use that a buffer can have, apart from holding an acceleration structure.
@@ -90,6 +90,9 @@ priv const CACHED: u32 = 8
     /// the previous reset need clearing before they can be used again.
     reset: u32 = QUERIES
     timer: u64 = 0
+    /// A batch of bending meshes can still be running. Its scratch
+    /// occupies the end of this buffer, from `mesh_at` onwards.
+    mesh_room: u64 = 0, mesh_at: u64 = 0
     /// Compute bindings survive pass boundaries within a command buffer.
     /// A zero frame invalidates all three. A zero pipeline by
     /// itself only invalidates the pipeline and its push constants.
@@ -295,7 +298,9 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
         labels: Sys.allocate(ichor.gpu.TIMER_SLOTS / 2 + 1, LABEL_BYTES)
     }
     defer { if !ready { s.free_orders() } }
-    s.staging = record(UploadBlock { held: s.buffer(mut d, STAGING_BYTES, [FOR_HOST], BUFFER_USES)? })
+    // VkPhysicalDeviceProperties2.properties.limits.maxImageDimension2D.
+    let first = first_upload_block(load(about + 316))
+    s.staging = record(UploadBlock { held: s.buffer(mut d, first, [FOR_HOST], BUFFER_USES)?, room: STAGING_LIMIT - first })
     ready = true
     s
 }
@@ -417,6 +422,19 @@ fn State.barrier(s: State, mut d: Desk, commands: u64) needs { Call, std.Unsafe 
     let _ = Call.c10(s.calls.barrier, commands, STAGE_ALL, STAGE_ALL, 0, 1, memory, 0, 0, 0, 0)
 }
 
+/// The only command that can overlap a batch of mesh builds is
+/// instance placement, handled separately by build_scene.
+fn State.ordered(s: State, at: u64) -> Order needs { Call, std.Unsafe } {
+    let o: Order = load(at)
+    if o.mesh_room != 0 {
+        let d = s.desk()
+        s.barrier(mut d, o.commands)
+        o.mesh_room = 0
+        store(at, o)
+    }
+    o
+}
+
 /// An external pass may have changed the tables and pipeline.
 fn forget_tables(at: u64) needs { std.Unsafe } {
     let o: Order = load(at)
@@ -428,6 +446,7 @@ fn State.start(s: State, mut d: Desk, at: u64) needs { Call, std.Unsafe } {
     let o: Order = load(at)
     o.commands = o.parts[0]
     o.part = 0
+    o.mesh_room = 0
     let _ = Call.c2(s.calls.begin, o.commands, d.put(BeginInfo {}))
     if o.queries != 0 {
         let _ = Call.c4(s.calls.reset_queries, o.commands, o.queries, 0, o.reset.to_u64())
@@ -453,7 +472,7 @@ fn State.stamp(s: State, order: u64, timer: u64, ends: bool) needs { Call, std.U
 }
 
 fn State.send(s: State, mut d: Desk, at: u64) needs { Call, std.Unsafe } {
-    let o: Order = load(at)
+    let o = s.ordered(at)
     let memory = d.put(MemoryBarrier { before: ACCESS_WRITE, after: ACCESS_HOST_READ })
     let _ = Call.c10(s.calls.barrier, o.commands, STAGE_ALL, STAGE_HOST, 0, 1, memory, 0, 0, 0, 0)
     if o.queries != 0 { let _ = Call.c4(s.calls.stamp, o.commands, STAGE_BOTTOM, o.queries, 1) }
