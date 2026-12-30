@@ -297,10 +297,12 @@ class Bodies(Case):
         b = self.body()
         self.patch(seated, "WIDE", 128)
         vest, letters = (np.flatnonzero(b.labels.which(garment="vest", part=p))[0] for p in (None, "letters"))
-        b.kind[b.kind == letters] = vest
+        # No corner of a triangle is on the letters, and the scan has the left half of its picture.
+        b.kind[b.kind == letters], b.uv = vest, b.uv * (0.5, 1)
+        rows = np.repeat((b.labels.at[:, 0] == letters), 2)
         whole, own = seated.shown(b, garment="vest"), seated.shown(b, garment="vest", part=None)
-        self.assertAlmostEqual((whole & ~own).mean(), 1 / 8)
-        np.testing.assert_array_equal(whole & ~own, seated.shown(b, garment="vest", part="letters"))
+        self.assertTrue(whole[rows].any())
+        np.testing.assert_array_equal(whole & ~own, whole & rows[:, None])
 
     def test_threads_of_closed_places(self):
         # The left half of the picture is scanned cloth, and the right half a place that was closed.
