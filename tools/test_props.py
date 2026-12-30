@@ -30,6 +30,7 @@ import honore_textures
 import materials
 import nature
 import props
+import scenery
 import seats
 from pack import Gltf
 from shapes import Bag, Frame
@@ -136,9 +137,21 @@ class Facts(Case):
         with self.refused("tools/facts_street.txt has names that are in none of the files: elm"):
             facts.main("street", [one])
 
+    def test_a_part_for_a_model_that_is_not_there(self):
+        text = "\n[cup]\nglaze is=plain like=ceramic\n"
+        self.assertEqual(list(facts.parse(text, "x.txt", ("cup", "jug"))), ["", "cup"])
+        with self.refused("x.txt:2: there is no model cup, only jug, vase"):
+            facts.parse(text, "x.txt", ("jug", "vase"))
+        with self.refused("x.txt:2: there is no model cup, since this list is about one scene"):
+            facts.parse(text, "x.txt", ())
+        self.patch(facts, "read", return_value=facts.parse("oak is=wood like=wood\n[cup]\n", "x.txt"))
+        with self.refused("tools/facts_street.txt has a part for cup, and the files are street"):
+            facts.main("street", [self.folder / "street.gltf"])
+
     def test_every_list_can_be_read(self):
         for path in facts.HERE.glob("facts_*.txt"):
-            self.assertTrue(any(facts.read(path.stem.removeprefix("facts_")).values()), path)
+            name = path.stem.removeprefix("facts_")
+            self.assertTrue(any(facts.read(name, props.PROPS if name == "props" else ()).values()), path)
 
     def test_the_words_are_those_of_the_engine(self):
         matters, sounds = facts.engine_words()
@@ -151,6 +164,59 @@ class Facts(Case):
             facts.node(kind, name)
         with self.refused('"lamp" is no word for what the node x is', "lamp_post"):
             facts.node("lamp", "x")
+
+
+class Lists(Case):
+    """What tools/scenery.py reads about a scene of others."""
+
+    def test_what_is_wrong_in_a_list_is_said_with_its_line(self):
+        held, lamp = {"of": {"leaf": 0.1}, "held_by": "middle"}, {"nodes": {"lamp": 1}, "glass": "pane", "bulb": "wire", "material": {"name": "bulb"}}
+        for said, line, *words in (
+            ({"leafs": {}}, 2, 'the list has "leafs", which nothing reads', "leaves, hems, lit"),
+            ({"scene": {"strat": [0, 0]}}, 3, '"scene" has "strat"', "start, props, outside"),
+            ({"materials": {"stones": {"stones": "cobble"}, "oak": {"gleam": 1}}}, 7, '"oak" of "materials" has "gleam"', "glow, stones, is, like"),
+            ({"nodes": {"pot": {"count": 1, "below": {"leaf": {"wind": {"moves": "leans", "stif": 1}}}}}}, 9, '"wind" of "leaf" of "below" of "pot" of "nodes" has "stif"', "moves, root, axis, reach, stiff"),
+            ({"nodes": {"pot": {"cout": 1}}}, 4, '"pot" of "nodes" has "cout"', "count, below, is"),
+            ({"nodes": {"chair": {"seat": {"high": 0.4}}}}, 5, '"seat" of "chair" of "nodes" has "high"', "height"),
+            ({"leaves": {"hedge": held | {"coore": 1.9}}}, 8, '"hedge" of "leaves" has "coore"', "of, held_by, count, core"),
+            ({"leaves": {"hedge": {"of": {"leaf": 0.1}}}}, 3, '"hedge" of "leaves" does not say held_by'),
+            ({"leaves": {"hedge": held | {"held_by": "midle"}}}, 7, '"hedge" is held by "midle"', "middle, foot"),
+            ({"hems": {"awning": {"of": "cloth", "first": 0}}}, 3, '"awning" of "hems" does not say along'),
+            ({"lit": {"house": {"of": "curtain", "brigt": [1]}}}, 5, '"house" of "lit" has "brigt"', "of, dim, some, bright"),
+            ({"lit": {"house": {"of": "curtain"}}}, 3, '"house" of "lit" does not say which', "dim, some, bright"),
+            ({"lamps": [lamp, lamp | {"outter": True}]}, 22, '"lamps" has "outter"', "outer"),
+            ({"lamps": [lamp | {"material": {"name": "bulb", "extras": {"shine": "x"}}}]}, 12, '"extras" of "material" of "lamps" has "shine"', "shines"),
+            ({"rests": {"nodes": [], "off": []}}, 4, '"rests" has "off"', "nodes, of"),
+        ):
+            with self.subTest(said), self.refused(f"x.json:{line}: ", *words):
+                scenery.check(json.dumps(said, indent=2), "x.json")
+        with self.refused("x.json: oak is there twice in one place"):
+            scenery.check('{"materials": {"oak": {}, "oak": {}}}', "x.json")
+
+    def test_a_line_is_found_where_the_same_name_is_elsewhere(self):
+        text = '{"a": {"b": {"c": "b"}},\n "b": [{"c": 1},\n  {"b": 2, "c":\n 3}],\n "c": 4}'
+        for way, line in (((), 1), (("a",), 1), (("b",), 2), (("b", 1), 3), (("b", 1, "c"), 3), (("c",), 5)):
+            self.assertEqual(scenery.line_of(text, way), line, way)
+
+    def test_the_lists_in_the_repository(self):
+        for path in (scenery.HERE / "labels").glob("*.json"):
+            self.assertTrue(scenery.check(path.read_text(), path.name))
+        for name, folder in (("street", "labels"), ("moss", "labels/stones")):
+            with self.refused(f"there is no list {name} in tools/{folder}, only "):
+                scenery.listed(name, scenery.HERE / folder)
+
+    def test_the_fields_are_those_of_the_engine(self):
+        """What a list can say is what the engine reads, but for the pictures of a material."""
+        text = "".join((facts.ENGINE / "scene" / f).read_text() for f in ("gltf.blood", "told.blood"))
+
+        def fields(name):
+            body = re.sub(r"///.*", "", re.search(rf"struct {name} \{{(.*?)\}}", text, re.S)[1])
+            return {k for k, kind in re.findall(r"(\w+): (\w+(?:<\w+>)?)", body) if kind != "Option<GTextureRef>"}
+
+        for name, ours in (("GSceneExtras", scenery.OF_SCENE), ("GMaterialExtras", scenery.OF_MATERIAL), ("GNodeExtras", scenery.OF_NODE), ("GWind", scenery.INSIDE["wind"]), ("GSeat", scenery.INSIDE["seat"]), ("GBody", scenery.INSIDE["alive"])):
+            self.assertEqual(fields(name), set(ours), name)
+        levels = re.search(r"const LITS: .*?= \[(.*?)\]", text)[1]
+        self.assertEqual(tuple(re.findall(r'"(\w+)"', levels)), scenery.LEVELS)
 
 
 class Models(Case):

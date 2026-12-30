@@ -26,6 +26,7 @@ are those that pkg/scene/told.blood reads. A list has some of:
   lit        curtains with a lamp behind them: for dim, some and bright the numbers of the first triangles of the pieces
   lamps      glass that shines in place of the bulbs behind it, which go. outer: panes behind other panes go too
   rests      ground that hovers a little above other ground, and is let down onto it, with sides below its open edges
+Parts and fields that are not among these are refused, and so is a name that is there twice.
 """
 import json
 import os
@@ -49,6 +50,90 @@ KINDS = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: n
 WIDE = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
 # What a run writes into nodes, and takes out of a file that has it already.
 OURS = {"wind", "seat", "table", "loose", "kg", "made_of", "lit", "solid", "hidden", "alive", "swings"}
+
+PARTS = ("facts", "meters", "scene", "materials", "groups", "nodes", "tables", "leaves", "hems", "lit", "lamps", "rests")
+# How much light the room behind a curtain has.
+LEVELS = ("dim", "some", "bright")
+# What leaves can grow on where no material does it.
+HOLDS = ("middle", "foot")
+# The fields that the rules of a part need, and those that they can have as well.
+RULES = {
+    "leaves": (("of", "held_by"), ("count", "core")), "hems": (("of", "first", "along"), ("count",)), "lit": (("of",), LEVELS),
+    "lamps": (("nodes", "glass", "bulb", "material"), ("outer",)), "rests": (("nodes", "of"), ()),
+}
+# What pkg/scene/gltf.blood reads out of the extras of a scene, of a material, where pictures are left to the tools that make them, and of a node.
+OF_SCENE = ("settings", "start", "props", "outside")
+OF_MATERIAL = ("is", "like", "layer", "shines", "around", "dust", "gray", "finished", "relief", "solid", "fabric", "threads", "bolt", "vertex_colors", "scanned", "grip", "drink")
+OF_NODE = ("is", "on", "wind", "alive", "seat", "table", "wheel", "loose", "kg", "made_of", "solid", "hidden", "vessel", "lit", "person", "clip", "time", "pace", "sits", "chair", "dye", "keeps", "hair", "walk", "way")
+INSIDE = {"wind": ("moves", "root", "axis", "reach", "stiff"), "seat": ("at", "heading", "height", "table"), "alive": ("hips", "neck")}
+
+
+def once(pairs):
+    """An object of a list, whose names are all different."""
+    names = [k for k, _ in pairs]
+    if twice := sorted({k for k in names if names.count(k) > 1}):
+        raise ValueError(f"{', '.join(twice)} is there twice in one place")
+    return dict(pairs)
+
+
+def line_of(text, way):
+    """The line of a value in the text of a JSON file. `way` has the names, and the numbers in arrays, that lead to it."""
+    value, at, line = json.JSONDecoder().raw_decode, re.compile(r"\s*").match(text).end(), 0
+    after = lambda at: re.compile(r"[\s,:]*").match(text, at).end()
+    for step in way:
+        at, number = after(at + 1), 0
+        while True:
+            line, name = at, number
+            if isinstance(step, str):
+                name, end = value(text, at)
+                at = after(end)
+            if name == step:
+                break
+            at, number = after(value(text, at)[1]), number + 1
+    return text.count("\n", 0, line) + 1
+
+
+def check(text, file):
+    """What a list says, if this tool or the engine reads all of its parts and fields."""
+    try:
+        label = json.loads(text, object_pairs_hook=once)
+    except ValueError as e:
+        sys.exit(f"{file}: {e}")
+
+    def only(said, needs, can, *way):
+        what = " of ".join(f'"{x}"' for x in reversed(way) if isinstance(x, str)) or "the list"
+        for k in said:
+            if k not in needs and k not in can:
+                sys.exit(f'{file}:{line_of(text, (*way, k))}: {what} has "{k}", which nothing reads. It can have {", ".join((*needs, *can))}')
+        if missing := [k for k in needs if k not in said]:
+            sys.exit(f"{file}:{line_of(text, way)}: {what} does not say {', '.join(missing)}")
+
+    def node(said, more, *way):
+        only(said, (), (*more, *OF_NODE), *way)
+        for k in [k for k in INSIDE if k in said]:
+            only(said[k], (), INSIDE[k], *way, k)
+
+    only(label, (), PARTS)
+    only(label.get("scene", {}), (), OF_SCENE, "scene")
+    for name, x in label.get("materials", {}).items():
+        only(x, (), ("glow", "stones", *OF_MATERIAL), "materials", name)
+    for name, x in label.get("nodes", {}).items():
+        node(x, ("count", "below"), "nodes", name)
+        for material, y in x.get("below", {}).items():
+            node(y, (), "nodes", name, "below", material)
+    for part in ("leaves", "hems", "lit"):
+        for name, rule in label.get(part, {}).items():
+            only(rule, *RULES[part], part, name)
+            if part == "leaves" and isinstance(rule["held_by"], str) and rule["held_by"] not in HOLDS:
+                sys.exit(f'{file}:{line_of(text, (part, name, "held_by"))}: "{name}" is held by "{rule["held_by"]}". That can be {", ".join(HOLDS)}, or a list of materials')
+            if part == "lit" and not any(k in rule for k in LEVELS):
+                sys.exit(f'{file}:{line_of(text, (part, name))}: "{name}" of "lit" does not say which of its curtains are {", ".join(LEVELS)}')
+    for i, rule in enumerate(label.get("lamps", [])):
+        only(rule, *RULES["lamps"], "lamps", i)
+        only(rule["material"].get("extras", {}), (), OF_MATERIAL, "lamps", i, "material", "extras")
+    if "rests" in label:
+        only(label["rests"], *RULES["rests"], "rests")
+    return label
 
 
 class Scene:
@@ -208,7 +293,7 @@ def pivots(points, piece, held, core):
 def add_leaves(s, name, rule):
     done = set()
     for node in s.need(name, rule.get("count", 1)):
-        stems = [] if rule["held_by"] in ("middle", "foot") else [s.shape(p, way)[0] for _, p, way in s.need_parts(name, node, rule["held_by"])]
+        stems = [] if rule["held_by"] in HOLDS else [s.shape(p, way)[0] for _, p, way in s.need_parts(name, node, rule["held_by"])]
         near = cKDTree(np.concatenate(stems)) if stems else None
         for _, p, way in s.need_parts(name, node, rule["of"]):
             if id(p) in done or "_PIVOT" in p["attributes"]:
@@ -263,7 +348,7 @@ def split_curtains(s, name, rule):
         points, triangles = s.shape(p, way)
         piece = joined(points, triangles)[triangles[:, 0]]
         left = np.ones(len(triangles), bool)
-        for level in ("dim", "some", "bright"):
+        for level in LEVELS:
             mine = np.isin(piece, [piece[k] for k in rule.get(level, [])])
             if not mine.any():
                 continue
@@ -378,11 +463,23 @@ def add_nodes(s, said, tables):
             s.g["nodes"][i]["extras"]["seat"]["table"] = table
 
 
+def listed(name, folder):
+    """The file of a list by its name."""
+    path = folder / f"{name}.json"
+    if not path.exists():
+        sys.exit(f"there is no list {name} in {short(folder)}, only {', '.join(sorted(p.stem for p in folder.glob('*.json')))}")
+    return path
+
+
+def short(path):
+    return path.relative_to(HERE.parent)
+
+
 def add_stones(s, name):
     """Makes the map of the stones of a wall beside the file, and returns the number of a new texture with it."""
     to = s.path.parent / "stones" / f"{name}.png"
     to.parent.mkdir(exist_ok=True)
-    stones.write_map(HERE / "labels" / "stones" / f"{name}.json", to)
+    stones.write_map(listed(name, HERE / "labels" / "stones"), to)
     s.g.setdefault("images", []).append({"uri": f"stones/{name}.png"})
     s.g.setdefault("textures", []).append({"source": len(s.g["images"]) - 1})
     return len(s.g["textures"]) - 1
@@ -422,7 +519,8 @@ def add_groups(s, groups):
 
 
 def main(name, path):
-    label = json.loads((HERE / "labels" / f"{name}.json").read_text())
+    source = listed(name, HERE / "labels")
+    label = check(source.read_text(), short(source))
     loaded = path.with_name("as_loaded.gltf")
     if not json.loads(path.read_text())["asset"].get("generator", "").startswith(MADE_BY):
         shutil.copyfile(path, loaded)
@@ -435,7 +533,7 @@ def main(name, path):
         if "extras" in n:
             n["extras"] = {k: v for k, v in n["extras"].items() if k not in OURS}
     if "facts" in label:
-        facts.tell_all(s.g, facts.read(label["facts"])[""], path.name, f"tools/facts_{label['facts']}.txt")
+        facts.tell_all(s.g, facts.read(label["facts"], ())[""], path.name, f"tools/facts_{label['facts']}.txt")
     add_materials(s, label.get("materials", {}))
     add_groups(s, label.get("groups", {}))
     add_nodes(s, label.get("nodes", {}), label.get("tables", {}))

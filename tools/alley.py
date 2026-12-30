@@ -570,7 +570,7 @@ class Alley:
         self.out, self.g, self.saving, self.pool = out, Gltf("alley.py"), [], cf.ThreadPoolExecutor(6)
         self.g.g |= {"materials": [], "textures": [], "images": [], "meshes": [], "nodes": [], "extensionsUsed": ["KHR_materials_emissive_strength", "KHR_materials_diffuse_transmission", "KHR_materials_transmission"]}
         self.materials, self.meshes, self.names = {}, {}, {}
-        self.facts, self.said = facts.read("alley")[""], set()
+        self.facts, self.said = facts.read("alley", ())[""], set()
         (out / "textures").mkdir(parents=True, exist_ok=True)
 
     def picture(self, name: str, a: np.ndarray, alpha: bool = False) -> dict:

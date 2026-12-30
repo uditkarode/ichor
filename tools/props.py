@@ -406,7 +406,7 @@ def write(name, parts, most, triangles, most_off, centered=True):
     if middle:
         g.g["nodes"][0]["children"] = [groups.index(n) for n in middle]
         g.g["nodes"] += [{"name": f"{name}_wheel_{n}", "mesh": groups.index(n), "translation": at.tolist(), "extras": {"wheel": n}} for n, at in middle.items()]
-    said = facts.read("props").get(name)
+    said = facts.read("props", PROPS).get(name)
     if said is None:
         raise SystemExit(f"tools/facts_props.txt says nothing about {name}. Add [{name}] and below it what its materials are: {', '.join(m['name'].removeprefix(name + '_') for m in g.g['materials'])}")
     facts.tell_all(g.g, {f"{name}_{k}": v for k, v in said.items()}, f"{name}.gltf", f"tools/facts_props.txt under [{name}]")
