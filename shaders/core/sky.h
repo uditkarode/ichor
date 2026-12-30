@@ -46,6 +46,7 @@ float3 sun_transmittance(FRAME, float3 p, float3 sun) {
     // The planet covers the sun gradually, over the sun's own width.
     float horizon = -sqrt(max(0.0f, 1.0f - sq(GROUND_RADIUS / radius)));
     float shown = smoothstep(-SUN_RADIUS, SUN_RADIUS, mu - horizon);
+    if (shown == 0.0f) return float3(0.0f);
     return tex_clamp(F.sky_transmittance, transmittance_uv(radius, mu)).rgb * shown;
 }
 float3 multiple_scattering(FRAME, float3 p, float3 sun) {
