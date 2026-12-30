@@ -156,3 +156,50 @@ test "threads of the cloth go on over its edges" {
         }
     }
 }
+
+test "a rivet is a ring with the head of its pin in it, each of what the file says" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let m = maker(g, laid_out(g, 0.012), DISTANCES[0])
+        let count: u64 = 0
+        for i in 0..g.fastenings.len() {
+            if g.fastenings[i].kind != "rivet" { continue }
+            let made = m.metal(g.fastenings[i])
+            assert made.len() == 2
+            assert made[0].stuff is .Metal { of, .. } && of == "copper"
+            assert made[1].stuff is .Metal { of, .. } && of == "brass"
+            // The head of the pin is the highest place, and nothing of the ring reaches into it.
+            let highest: fn(Part) -> f32 = { p => let h: f32 = -1.0; for w in p.wraps { h = std.f32.max(h, w.out) }; h }
+            assert highest(made[1]) > highest(made[0])
+            count += 1
+        }
+        assert count == 6
+    }
+}
+
+test "a facing goes into the waistband together with the front that it lies under" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let r = Relief.new(g)
+        let band = g.find("waistband") ?? 0
+        let count: u64 = 0
+        for s in g.seams {
+            if !g.layered(s) { continue }
+            for share in [0.2f32, 0.7] {
+                // Five millimeters beyond the edge of either, both are at the same place of the waistband.
+                let there = [r.carried(Place { piece: x.piece, at: beyond(g.piece(x.piece), x.edge, share) }, math.Vec2.X).0 for x in [s.a, s.b]]
+                assert there[0].piece == band && there[1].piece == band
+                assert there[0].at.distance(there[1].at) < 2.0e-4
+            }
+            count += 1
+        }
+        assert count == 2
+    }
+}
+
+/// A place 5 mm outside of a piece, off its edge.
+priv fn beyond(p: Panel, edge: u32, share: f32) -> math.Vec2 {
+    let q = p.along(edge, [share - 0.01, share, share + 0.01])
+    let way = q[2].sub(q[0])
+    q[1].sub(left_of(way).scale(0.005 / way.length()))
+}

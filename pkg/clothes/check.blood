@@ -143,19 +143,23 @@ priv fn Panel.look(p: Panel, at: str, mut out: Vec<Fault>) {
 
 /// Seams between edges that don't belong together, and edges that nothing holds.
 priv fn Garment.look_seams(g: Garment, numbers: Numbers, whole: [bool], mut out: Vec<Fault>) {
-    let sewn: Vec<Vec<u64>> = [std.Vec.filled(g.piece(i.to_u32()).edges.len(), std.u64.MAX) for i in 0..g.pieces()]
+    let none: Vec<Vec<u64>> = [std.Vec.filled(g.piece(i.to_u32()).edges.len(), std.u64.MAX) for i in 0..g.pieces()]
+    // Two pieces that lie on each other can go into a seam with a third one together, so the seams between such pieces are counted apart.
+    let lists: Vec<Vec<Vec<u64>>> = [none.clone(), move none]
     for i in 0..g.seams.len() {
         let s = g.seams[i]
+        let k: u64 = if g.layered(s) { 1 } else { 0 }
         let at = "pattern.stitches[${numbers.seams[i]}]"
         for x in [s.a, s.b] {
-            let before = sewn[x.piece.to_u64()][x.edge.to_u64()]
-            if before != std.u64.MAX { out.push(Fault { at: at.clone(), why: if before == numbers.seams[i] { "it sews edge ${x.edge} of ${g.piece(x.piece).name} to itself" } else { "edge ${x.edge} of ${g.piece(x.piece).name} is sewn by stitches[$before] already" }, right: "each edge in one seam. Where three pieces meet, one of them is a patch that is sewn along the seam" }) }
-            sewn[x.piece.to_u64()][x.edge.to_u64()] = numbers.seams[i]
+            let before = lists[k][x.piece.to_u64()][x.edge.to_u64()]
+            if before != std.u64.MAX { out.push(Fault { at: at.clone(), why: if before == numbers.seams[i] { "it sews edge ${x.edge} of ${g.piece(x.piece).name} to itself" } else { "edge ${x.edge} of ${g.piece(x.piece).name} is sewn by stitches[$before] already" }, right: "each edge in one seam, and in one more only with a piece that lies \"under\" its own or over it. Otherwise one of three pieces that meet is a patch that is sewn along the seam" }) }
+            lists[k][x.piece.to_u64()][x.edge.to_u64()] = numbers.seams[i]
         }
         if !whole[s.a.piece.to_u64()] || !whole[s.b.piece.to_u64()] || s.gathers { continue }
         let (a, b) = (g.piece(s.a.piece).length(s.a.edge), g.piece(s.b.piece).length(s.b.edge))
         if (a - b).abs() > std.f32.max(UNEVEN * std.f32.max(a, b), UNEVEN_LEAST) { out.push(Fault { at, why: "edge ${s.a.edge} of ${g.piece(s.a.piece).name} is ${cm(a)} long, and edge ${s.b.edge} of ${g.piece(s.b.piece).name} ${cm(b)}", right: "edges of the same length, or {\"seam\": [${numbers.seams[i]}], \"gathers\": true} in sewing when the longer one is gathered on purpose" }) }
     }
+    let sewn: Vec<Vec<u64>> = [[std.num.min(lists[0][i][e], lists[1][i][e]) for e in 0..lists[0][i].len()] for i in 0..g.pieces()]
     let held: Set<u64> = Set.new()
     for i in 0..g.hems.len() {
         let e = g.hems[i].edge

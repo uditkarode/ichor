@@ -13,7 +13,7 @@ pub struct Picture { pub width: u64, pub height: u64, pub rgb: Vec<u8> }
 pub struct Folds { pub laid: Vec<Laid> = [], pub out: Vec<[f32; 3]> = [] }
 
 /// Finds the folds of a sheet as it hangs. `laid` says where on the pieces each triangle is.
-pub fn folds_of(points: [math.Vec3], triangles: [[u32; 3]], laid: [Laid]) -> Folds {
+pub fn Folds.found(points: [math.Vec3], triangles: [[u32; 3]], laid: [Laid]) -> Folds {
     let n = points.len()
     let normals: Vec<math.Vec3> = std.Vec.filled(n, math.Vec3.ZERO)
     let sides: f32 = 0.0

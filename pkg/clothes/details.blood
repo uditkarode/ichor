@@ -156,7 +156,7 @@ fn Skin.add(mut s: Skin, at: math.Vec2, height: f32, bolt: math.Vec2) -> u32 {
 @derive(Copy) struct Rim { vertex: u32, out: math.Vec2, edge: u32, inner: bool }
 
 /// The way of a line around `s`, evened out over a millimeter to both sides.
-priv fn way_at(l: Line, s: f32) -> math.Vec2 {
+priv fn way_at(l: Course, s: f32) -> math.Vec2 {
     let way = l.at(std.f32.min(s + 0.001, l.long())).0.sub(l.at(std.f32.max(s - 0.001, 0.0)).0)
     way.normalize_or_zero()
 }
@@ -604,27 +604,31 @@ priv fn Maker.turned(m: Maker, mut out: Part, piece: u32, at: math.Vec2, outline
     } }
 }
 
-/// The metal of a fastening that lies on this piece.
-priv fn Maker.metal(m: Maker, f: Fastening) -> Option<Part> {
+/// What a fastening is made of, on the piece that it lies on.
+fn Maker.metal(m: Maker, f: Fastening) -> Vec<Part> {
     let out = Part { stuff: .Metal { of: f.of.clone(), dye: f.dye } }
     let r = f.size * 0.5
     if f.kind == "zip" {
         // Its teeth are too small to see from where threads are.
-        if m.level.stitch == 0 { return .None }
+        if m.level.stitch == 0 { return [] }
         m.teeth(mut out, f)
-        return .Some(out)
+        return [out]
     }
     // A button is sewn or pressed on where `at` is, and what has the hole lies between that and its head.
     let hold = if f.closed && f.kind == "button" { f.to ?? f.at } else { f.at }
-    let .Spot { piece, at } = hold else { return .None }
+    let .Spot { piece, at } = hold else { return [] }
     let top: f32 = -1.0
     for i in 0..12 { let w = i.to_f32() * 0.5236; for x in [0.5f32, 1.0] { top = std.f32.max(top, m.height(piece, at.add(math.Vec2.new(std.f32.cos(w), std.f32.sin(w)).scale(r * x)))) } }
-    match f.kind {
-        "rivet" => m.turned(mut out, piece, at, [(0.0, r * 0.30), (r * 0.16, r * 0.29), (r * 0.30, r * 0.24), (r * 0.37, r * 0.15), (r * 0.42, r * 0.13), (r * 0.48, r * 0.19), (r * 0.62, r * 0.235), (r * 0.78, r * 0.21), (r * 0.92, r * 0.13), (r, r * 0.02), (r * 0.99, -0.0005)], top)
-        "button" => m.turned(mut out, piece, at, [(0.0, r * 0.20), (r * 0.30, r * 0.20), (r * 0.52, r * 0.215), (r * 0.60, r * 0.25), (r * 0.655, r * 0.29), (r * 0.70, r * 0.27), (r * 0.74, r * 0.255), (r * 0.80, r * 0.28), (r * 0.88, r * 0.31), (r * 0.95, r * 0.285), (r * 0.99, r * 0.22), (r, r * 0.15), (r * 0.97, r * 0.07), (r * 0.88, r * 0.02), (r * 0.4, 0.0), (r * 0.36, -0.002)], top + 0.0004)
-        _ => return .None
+    if f.kind == "rivet" {
+        // A flat ring, and the round head of the pin that holds it.
+        m.turned(mut out, piece, at, [(r * 0.29, r * 0.02), (r * 0.33, r * 0.12), (r * 0.44, r * 0.17), (r * 0.70, r * 0.18), (r * 0.88, r * 0.15), (r * 0.97, r * 0.08), (r, 0.0), (r * 0.99, -0.0005)], top)
+        let pin = Part { stuff: .Metal { of: f.pin.clone(), dye: if f.pin == f.of { f.dye } else { .None } } }
+        m.turned(mut pin, piece, at, [(0.0, r * 0.36), (r * 0.12, r * 0.345), (r * 0.22, r * 0.28), (r * 0.29, r * 0.17), (r * 0.31, r * 0.05), (r * 0.31, -0.0005)], top)
+        return [out, pin]
     }
-    .Some(out)
+    if f.kind != "button" { return [] }
+    m.turned(mut out, piece, at, [(0.0, r * 0.20), (r * 0.30, r * 0.20), (r * 0.52, r * 0.215), (r * 0.60, r * 0.25), (r * 0.655, r * 0.29), (r * 0.70, r * 0.27), (r * 0.74, r * 0.255), (r * 0.80, r * 0.28), (r * 0.88, r * 0.31), (r * 0.95, r * 0.285), (r * 0.99, r * 0.22), (r, r * 0.15), (r * 0.97, r * 0.07), (r * 0.88, r * 0.02), (r * 0.4, 0.0), (r * 0.36, -0.002)], top + 0.0004)
+    [out]
 }
 
 /// A block of metal on a piece: `long` along `way`, `wide` across it, from `low` to `high` over the smooth cloth, with edges that are cut off.
@@ -722,7 +726,10 @@ pub fn Garment.details(g: Garment, laid: [Laid], level: Distance) -> Details nee
         out.parts = []
         let made = std.tasks.par_map_dynamic(pieces, 1, |i| m.piece(i, grow))
         for parts in made { for p in parts { out.gather(p) } }
-        for f in g.fastenings { if m.metal(f) is .Some(p) { out.gather(p) } }
+        for f in g.fastenings {
+            let made = m.metal(f)
+            for p in made { out.gather(p) }
+        }
         let count = out.triangles()
         if count <= level.most { break }
         grow *= std.f32.sqrt(count.to_f32() / level.most.to_f32()) * 1.03

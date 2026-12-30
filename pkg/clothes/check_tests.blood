@@ -33,6 +33,18 @@ test "edges that are sewn together are as long as each other, or gathered" {
     assert places_of(twice) == ["pattern.stitches[1]", "pattern.panels.front.edges[3]"]
 }
 
+test "two pieces that lie on each other go into a seam together" {
+    let lining: fn(str) -> str = { more => whole_tube("").replace("\"side\": \"back\"}}", "\"side\": \"back\"}, \"lining\": {\"vertices\": [[21, 0], [41, 0], [41, 60], [21, 60]], \"edges\": [{\"endpoints\": [0, 1]}, {\"endpoints\": [1, 2]}, {\"endpoints\": [2, 3]}, {\"endpoints\": [3, 0]}], \"open\": [0, 2, 3], \"around\": \"hips\", \"side\": \"front\"$more}}")
+        .replace("{\"panel\": \"front\", \"edge\": 3}]]", "{\"panel\": \"front\", \"edge\": 3}], [{\"panel\": \"front\", \"edge\": 1}, {\"panel\": \"lining\", \"edge\": 1}, \"right_wrong\"]]") }
+    let under = lining(", \"under\": \"front\"")
+    assert places_of(under) == []
+    // Where neither lies under the other, three pieces would stick out of one seam.
+    assert places_of(lining("")) == ["pattern.stitches[2]"]
+    // It goes in with one other piece only.
+    let twice = under.replace("\"right_wrong\"]]", "\"right_wrong\"], [{\"panel\": \"front\", \"edge\": 1}, {\"panel\": \"lining\", \"edge\": 3}]]").replace("[0, 2, 3]", "[0, 2]")
+    assert places_of(twice) == ["pattern.stitches[3]"]
+}
+
 test "outlines go around a piece once" {
     let front = "\"front\": {\"vertices\": [[0, 0], [41, 0], [41, 60], [0, 60]]"
     let crossed = places_of(whole_tube("").replace(front, "\"front\": {\"vertices\": [[0, 0], [41, 0], [0, 60], [41, 60]]"))
