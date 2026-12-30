@@ -16,8 +16,8 @@ float3 near_lamp_on(FRAME, uint lamp, float3 p, float3 n) {
 }
 
 // What lamps bring to a white surface over pi. A ray tells whether the light of the strongest one arrives, and for each of the others
-// counts how often it does in this part of the world.
-float3 calm_lamps_on(FRAME, float3 p, float3 n, float3 ng) {
+// counts how often it does in this part of the world. On the far side of thin cloth `back` is what that gives back, and elsewhere zero.
+float3 calm_lamps_on(FRAME, float3 p, float3 n, float3 ng, float3 back) {
     uint cell = F.light_count == 0u ? NO_HIT : lamp_cell(F, p + ng * LAMP_ABOVE, float3(0.5f));
     if (cell == NO_HIT) return float3(0.0f);
     float3 all = float3(0.0f), top_light = float3(0.0f);
@@ -37,7 +37,7 @@ float3 calm_lamps_on(FRAME, float3 p, float3 n, float3 ng) {
             uint beam = packed_beam(l.way);
             much *= beam_share(beam, -dot(unpack_direction(l.way), to)) / min(2.42f * beam_width(beam), 1.0f);
         }
-        float counts = much * seen;
+        float counts = much * seen_or_veiled(F, seen);
         if (!(counts > 0.002f * total)) continue;
         total += counts;
         Light a = F.lights[F.lamps[lamp].light];
@@ -55,7 +55,8 @@ float3 calm_lamps_on(FRAME, float3 p, float3 n, float3 ng) {
     if (top == NO_HIT || !shows(F, top_light)) return all;
     float3 from_ = offset_origin(p, ng), to = near_side(F, from_, top, float3(F.lamp_spots[top].at) - from_);
     float far_ = max(length(to), 1e-6f);
-    return trace_open(F, from_, to / far_, lamp_reach(far_)) ? all + top_light : all;
+    bool behind = max3(back) > 0.0f && F.lamps_watched[top].apart != 0u;
+    return all + top_light * (behind ? lamp_left_behind(F, from_, to / far_, far_, top, back) : lamp_left(F, from_, to / far_, far_, top));
 }
 
 // What the light cache has at a place, blended between the four cells around it.
@@ -75,27 +76,46 @@ float3 calm_cache_on(FRAME, float3 p, float3 n) {
 float3 calm_sun_on(FRAME, float3 p, float3 n, float3 ng) {
     if (dot(ng, F.sun_direction) <= 0.0f) return float3(0.0f);
     float3 light = sun_on(F, p, n);
-    return shows(F, light) && trace_open(F, offset_origin(p, ng), F.sun_direction, 1e6f) ? light : float3(0.0f);
+    return shows(F, light) ? light * light_left(F, offset_origin(p, ng), F.sun_direction, 1e6f) : float3(0.0f);
 }
 
 // Cells that are as sure as this need no help from the light cache.
 #define CALM_SURE 0.3f
-float3 calm_side(FRAME, Bounce s, float3 dir, Bounced b) {
+float3 calm_side(FRAME, Bounce s, float3 dir, Bounced b, float3 back) {
     float sure = saturate(b.known / CALM_SURE);
     float3 sunless = float3(0.0f);
-    if (sure > 0.0f) sunless = (b.light + calm_lamps_on(F, s.p, s.n, s.ng)) * sure;
+    if (sure > 0.0f) sunless = (b.light + calm_lamps_on(F, s.p, s.n, s.ng, back)) * sure;
     if (sure < 1.0f) sunless += calm_cache_on(F, s.p, s.ng) * (1.0f - sure);
     return sent_back(F, s, dir, sunless, calm_sun_on(F, s.p, s.n, s.ng));
 }
 float3 calm_light(FRAME, Bounce s, float3 dir, bool moves) {
-    float3 light = s.glow + calm_side(F, s, dir, bounced_at(F, s.p, s.ng, s.n, s.n, 1.0f, moves));
+    float3 light = s.glow + calm_side(F, s, dir, bounced_at(F, s.p, s.ng, s.n, s.n, 1.0f, moves), float3(0.0f)), back = cloth_here(F) != 0u ? s.diffuse : float3(0.0f);
     if (!is_thin(s)) return light;
     turn_over(s);
-    return light + calm_side(F, s, dir, bounced_at(F, s.p, s.ng, s.n, s.n, 1.0f, moves));
+    return light + calm_side(F, s, dir, bounced_at(F, s.p, s.ng, s.n, s.n, 1.0f, moves), back);
 }
 // The same with some chance, for reflections that are the mean of many rays.
 float3 dull_light(FRAME, Bounce s, float3 dir, bool moves, INOUT(uint) rng) {
+    float3 front = s.ng, back = cloth_here(F) != 0u ? s.diffuse : float3(0.0f);
     pick_side(s, rng);
     float3 u = float3(random2(rng), random(rng));
-    return s.glow + calm_side(F, s, dir, bounced_by_chance(F, s.p, s.ng, s.n, moves, u, random(rng)));
+    return s.glow + calm_side(F, s, dir, bounced_by_chance(F, s.p, s.ng, s.n, moves, u, random(rng)), dot(front, s.ng) < 0.0f ? back : float3(0.0f));
+}
+
+// What shows between the threads of thin cloth. `r` met a layer at `t` that lets the share `left` pass, and goes on behind it.
+float3 seen_through_cloth(FRAME, Ray r, float t, float3 left, INOUT(uint) rng) {
+    Hit h;
+    r.t_max = 1e6f;
+    for (int i = 0; i < LAYERS_MOST && max3(left) > LAYERS_LEAST; i++) {
+        r.t_min = behind_layer(t);
+        if (!trace_solid(F, r, MASK_SOLID, h)) return left * min(sky_seen(F, r.dir), float3(brightest(F) * 4.0f));
+        t = h.t;
+        float3 through = straight_through(F, h, r.dir);
+        if (max3(through) <= 0.0f) {
+            Bounce s = sharp_bounce(F, r.dir, h, F.pixel_angle);
+            return left * (F.steady_light != 0u ? calm_light(F, s, r.dir, h.instance >= F.first_mover) : light_in_mirror(F, s, r.dir, h.t, rng));
+        }
+        left *= through;
+    }
+    return float3(0.0f);
 }

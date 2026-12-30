@@ -129,7 +129,7 @@ priv fn Cargo.add_place(mut c: Cargo, made: Made) needs { std.sys.Fs } fails { R
     }
     for name in garments_in(filling) { c.add_garment(name)? }
     for t in made.scene.threads()? { c.add(t.path, "materials") }
-    if made.scene.bare_cloth()? is .Some(why) { if !c.lacks.contains(why) { c.lacks.push(why.clone()) } }
+    if made.scene.bare_cloth() is .Some(why) { if !c.lacks.contains(why) { c.lacks.push(why.clone()) } }
     let pictures: Vec<str> = []
     for t in made.scene.textures { pictures.append_move(t.paths()) }
     for file in pictures {

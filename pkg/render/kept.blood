@@ -70,9 +70,10 @@ priv fn structures_of(dev: ichor.gpu.Device, geometries: [ichor.gpu.TriangleGeom
 
 /// Gives back what the graphics card holds for a world, apart from what `next` took over.
 fn World.free(w: World, dev: ichor.gpu.Device, next: Kept) needs { ichor.gpu.Gpu } {
-    for b in [w.positions, w.vertices, w.indices, w.instances, w.materials, w.textures, w.light_refs, w.lights, w.facets, w.first_facet, w.aliases, w.lamps, w.lamp_spots, w.lamp_parts, w.placements, w.groups, w.before, w.waiting, w.bent, w.bones, w.bodies.rest, w.bodies.points, w.blown, w.cloth.places, w.positions_before, w.vessel_words] {
+    for b in [w.positions, w.vertices, w.indices, w.instances, w.materials, w.textures, w.light_refs, w.lights, w.facets, w.first_facet, w.aliases, w.lamps, w.lamp_spots, w.lamp_parts, w.placements, w.groups, w.before, w.waiting, w.bent, w.bones, w.bodies.rest, w.bodies.points, w.blown, w.cloth.places, w.positions_before, w.cloth_parts, w.cloth_pieces, w.cloth_sums, w.cloth_boxes, w.vessel_words] {
         ichor.gpu.Gpu.free_buffer(dev, b)
     }
+    for x in w.sheets { x.free(dev) }
     for b in w.glowing.buffers() { ichor.gpu.Gpu.free_buffer(dev, b) }
     ichor.gpu.Gpu.free_accel(dev, w.accel)
     w.copies.free(dev)

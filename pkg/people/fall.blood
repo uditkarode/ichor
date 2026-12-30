@@ -23,6 +23,21 @@ pub fn Actor.bones(a: Actor, c: Cast) -> (Vec<ichor.scene.Place>, Vec<ichor.scen
     (a.worn.bones(s), if a.worn_before.poses.len() > 0 { a.worn_before.bones(s) } else { a.worn.bones(s) })
 }
 
+/// Where a part of their body is that can hold something, by the names in script/runtime/cloth.ts, or nothing for animals and before they were shown.
+/// Hands hold between their fingers.
+pub fn Actor.part(a: Actor, c: Cast, name: str) -> Option<ichor.scene.Place> {
+    let k = c.kinds[a.kind]
+    if !a.has_pose() || k.creature is .Some(_) { return .None }
+    let b = k.body
+    let i = match name { "head" => b.head, "chest" => b.spine2, "hips" => b.pelvis, "right_foot" => b.legs[1][2], "left_foot" => b.legs[0][2], _ => b.arms[if name == "left_hand" { 0 } else { 1 }][2] }
+    let all = a.worn.bones(k.skeleton)
+    if name.ends_with("_hand") {
+        let finger = b.fingers[if name == "left_hand" { 0 } else { 1 }][1][1]
+        if finger != 0 { return .Some(ichor.scene.Place { at: all[finger].at, turn: all[i].turn }) }
+    }
+    .Some(all[i])
+}
+
 /// Whether they were shown once, so that there is a pose to fall from.
 pub fn Actor.has_pose(a: Actor) -> bool { a.worn.poses.len() > 0 }
 

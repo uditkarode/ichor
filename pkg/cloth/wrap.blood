@@ -22,27 +22,32 @@ pub fn Sheet.normals(s: Sheet) -> Vec<math.Vec3> {
     [n.normalize_or_zero() for n in out]
 }
 
-/// How much of the way from the flat triangle to the surface that its normals ask for the drawn one is, as in Boubekeur and Alexa 2008,
-/// "Phong Tessellation". `shaders/passes/sheets.h` has the same.
-priv const ROUND: f32 = 0.75
+/// Behind cloth that someone wears is their skin, and the solver keeps so many meters between its triangles and that. The smooth surface sinks in behind them by less.
+priv const SINKS: f32 = 0.001
 
 /// The smooth surface at a spot: where it is, its normal, and the way of the weft in it.
+///
+/// It goes through the points of the cloth along the plane that their normals stand on, as in Vlachos, Peters, Boyd and Mitchell 2001, "Curved PN Triangles",
+/// so that it has no kink where triangles meet. `sheet_drape` in shaders/passes/sheets.h does the same.
 struct Surface { at: math.Vec3, normal: math.Vec3, weft: math.Vec3 }
 
 fn Sheet.surface_at(s: Sheet, normals: [math.Vec3], spot: Spot) -> Surface {
     let t = s.triangles[spot.triangle.to_u64()]
     let share: [f32; 3] = [1.0 - spot.second - spot.third, spot.second, spot.third]
-    let (flat, normal) = (math.Vec3.ZERO, math.Vec3.ZERO)
+    let (flat, sum, normal) = (math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO)
     for k in 0..3 {
         flat = flat.add(s.points[t.points[k].to_u64()].scale(share[k]))
+        sum = sum.add(s.points[t.points[k].to_u64()])
         normal = normal.add(normals[t.points[k].to_u64()].scale(share[k]))
     }
     normal = normal.normalize_or_zero()
     let at = flat
     for k in 0..3 {
-        let n = normals[t.points[k].to_u64()]
-        at = at.sub(n.scale(ROUND * share[k] * flat.sub(s.points[t.points[k].to_u64()]).dot(n)))
+        let (p, n) = (s.points[t.points[k].to_u64()], normals[t.points[k].to_u64()])
+        at = at.sub(n.scale(share[k] * share[k] * flat.sub(p).dot(n) + 0.5 * share[0] * share[1] * share[2] * sum.sub(p.scale(3.0)).dot(n)))
     }
+    let high = at.sub(flat).dot(normal)
+    if s.wearer > 0 && high < 0.0 { at = at.add(normal.scale(high / std.f32.sqrt(1.0 + high * high / (SINKS * SINKS)) - high)) }
     Surface { at, normal, weft: square_to(s.weft_of(t), normal) }
 }
 
@@ -162,6 +167,101 @@ pub fn Sheet.wrap(mut s: Sheet, positions: [math.Vec3], normals: [math.Vec3], ta
     s.wraps = move out
 }
 
+/// A place that is closer than this many meters to a line on the bolt is on it.
+priv const ON_LINE: f32 = 1.0e-6
+
+/// How far a place on the bolt is inside of one of the four sides of a rectangle, and below zero outside of it.
+priv fn within(side: u32, p: math.Vec2, low: math.Vec2, high: math.Vec2) -> f32 { match side { 0 => p.x - low.x, 1 => high.x - p.x, 2 => p.y - low.y, _ => high.y - p.y } }
+
+/// The spot of a triangle that lies there on the bolt.
+priv fn Triangle.spot_at(t: Triangle, number: u32, p: math.Vec2) -> Spot {
+    let (u, v, w) = (t.bolt[1].sub(t.bolt[0]), t.bolt[2].sub(t.bolt[0]), p.sub(t.bolt[0]))
+    let k = 1.0 / (u.x * v.y - u.y * v.x)
+    Spot { triangle: number, second: (w.x * v.y - w.y * v.x) * k, third: (u.x * w.y - u.y * w.x) * k }
+}
+
+/// Folds the edge of a sheet under, which is a rectangle on the bolt: what of its drawn surface, as `surface` has just made it, is within `wide` meters of the
+/// edge is there once more, `under` meters below.
+pub fn Sheet.hem(mut s: Sheet, mut d: Drawn, wide: f32, under: f32) {
+    if d.bolt.len() == 0 { return }
+    let (low, high) = (d.bolt[0], d.bolt[0])
+    for p in d.bolt {
+        low = low.min(p)
+        high = high.max(p)
+    }
+    low = low.add(math.Vec2.splat(wide))
+    high = high.sub(math.Vec2.splat(wide))
+    let smooth = s.normals()
+    let (own, drawn) = (d.positions.len().to_u32(), d.indices.len() / 3)
+    let split = drawn / s.triangles.len()
+    // Places where a side of the rectangle cuts an edge have the numbers from `own` on, by the ends of that edge and the side, so that neighbours share them.
+    let places: Vec<math.Vec2> = []
+    let cuts: Map<u64, u32> = Map.new()
+    let again: Map<u32, u32> = Map.new()
+    for t in 0..drawn {
+        let corners: Vec<u32> = [d.indices[t * 3 + k] for k in 0u64..3]
+        if corners.all(|v| [0u32, 1, 2, 3].all(|side| within(side, d.bolt[v.to_u64()], low, high) > ON_LINE)) { continue }
+        // Cut along all four sides, the pieces fit together at the corners too. Those that are outside of one side are the hem.
+        let pieces: Vec<(Vec<u32>, bool)> = [(corners, false)]
+        for side in 0u32..4 {
+            let parts: Vec<(Vec<u32>, bool)> = []
+            for (piece, is_out) in pieces {
+                let outer: Vec<u32> = []
+                let inner: Vec<u32> = []
+                for k in 0..piece.len() {
+                    let (a, b) = (std.num.min(piece[k], piece[(k + 1) % piece.len()]), std.num.max(piece[k], piece[(k + 1) % piece.len()]))
+                    let (p, q) = (if a < own { d.bolt[a.to_u64()] } else { places[(a - own).to_u64()] }, if b < own { d.bolt[b.to_u64()] } else { places[(b - own).to_u64()] })
+                    let (x, y) = (within(side, p, low, high), within(side, q, low, high))
+                    let here = if piece[k] == a { x } else { y }
+                    if here <= ON_LINE { outer.push(piece[k]) }
+                    if here >= -ON_LINE { inner.push(piece[k]) }
+                    if std.f32.min(x, y) < -ON_LINE && std.f32.max(x, y) > ON_LINE {
+                        let key = (a.to_u64() << 33) | (b.to_u64() << 2) | side.to_u64()
+                        let v = cuts.lookup(key) ?? (own + places.len().to_u32())
+                        if v == own + places.len().to_u32() {
+                            places.push(p.add(q.sub(p).scale(x / (x - y))))
+                            cuts.insert(key, v)
+                        }
+                        outer.push(v)
+                        inner.push(v)
+                    }
+                }
+                if outer.len() > 2 { parts.push((move outer, true)) }
+                if inner.len() > 2 { parts.push((move inner, is_out)) }
+            }
+            pieces = move parts
+        }
+        let number = t / split
+        for (piece, is_out) in pieces {
+            if !is_out { continue }
+            let below: Vec<u32> = []
+            for v in piece {
+                if again.lookup(v) is .Some(n) {
+                    below.push(n)
+                    continue
+                }
+                let n = d.positions.len().to_u32()
+                let (f, place, w) = if v < own {
+                    let i = v.to_u64()
+                    (Surface { at: d.positions[i], normal: d.normals[i], weft: d.tangents[i] }, d.bolt[i], s.wraps[i])
+                } else {
+                    let place = places[(v - own).to_u64()]
+                    let spot = s.triangles[number].spot_at(number.to_u32(), place)
+                    (s.surface_at(smooth, spot), place, Wrap { spot, flipped: s.triangles[number].bolt_area() < 0.0 })
+                }
+                d.positions.push(f.at.sub(f.normal.scale(under)))
+                d.normals.push(f.normal)
+                d.tangents.push(f.weft)
+                d.bolt.push(place)
+                s.wraps.push(Wrap { out: w.out - under, ..w })
+                again.insert(v, n)
+                below.push(n)
+            }
+            for k in 1..below.len() - 1 { for v in [below[0], below[k], below[k + 1]] { d.indices.push(v) } }
+        }
+    }
+}
+
 /// A vertex of a drawn mesh that is too far from the cloth to hang on it.
 pub struct TooFar { pub vertex: u64 }
 
@@ -247,19 +347,135 @@ test "a surface is as fine as asked, without gaps, and closer to the round shape
     let s = dome()
     let d = s.surface(3)
     assert d.indices.len() == s.triangles.len() * 9 * 3 && d.positions.len() == 61 * 61 && s.wraps.len() == d.positions.len()
-    let (worst, flat): (f32, f32) = (0.0, 0.0)
+    // At its border the points know only triangles on one side, so their normals lean there. The first number is for triangles without such a point.
+    let worst: [f32; 2] = [0.0, 0.0]
+    let flat: [f32; 2] = [0.0, 0.0]
     let normals = s.normals()
     for i in 0..d.positions.len() {
-        worst = std.f32.max(worst, (d.positions[i].length() - 0.5).abs())
         let w = s.wraps[i]
+        let k = if s.triangles[w.spot.triangle.to_u64()].points.any(|q| std.f32.max(s.points[q.to_u64()].x.abs(), s.points[q.to_u64()].z.abs()) > 0.199) { 1u64 } else { 0 }
+        worst[k] = std.f32.max(worst[k], (d.positions[i].length() - 0.5).abs())
         let t = s.triangles[w.spot.triangle.to_u64()]
         let p = s.points[t.points[0].to_u64()].scale(1.0 - w.spot.second - w.spot.third).add(s.points[t.points[1].to_u64()].scale(w.spot.second)).add(s.points[t.points[2].to_u64()].scale(w.spot.third))
-        flat = std.f32.max(flat, (p.length() - 0.5).abs())
+        flat[k] = std.f32.max(flat[k], (p.length() - 0.5).abs())
         assert s.surface_at(normals, w.spot).at.distance(d.positions[i]) < 1.0e-6
         assert d.normals[i].dot(d.positions[i].scale(2.0)) > 0.998
     }
-    assert worst < flat * 0.5
+    assert worst[0] < flat[0] * 0.25 && worst[1] < flat[1] * 0.7
 }
+
+/// Cloth bent around a tube, for tests, with points `step` apart. When it is hollow the outside of the cloth is the inside of the tube. The second list has the
+/// triangles without a point at the border.
+priv fn tube(radius: f32, step: f32, hollow: bool) -> (Sheet, Vec<u64>) {
+    let s = grid(8.0 * step, 8.0 * step, step, 0)
+    let up: f32 = if hollow { -radius } else { radius }
+    let edge = [std.f32.max(p.x.abs(), p.z.abs()) > 3.1 * step for p in s.points]
+    for i in 0..s.points.len() {
+        let p = s.points[i]
+        s.points[i] = math.Vec3.new(radius * std.f32.sin(p.x / radius), up * std.f32.cos(p.x / radius), p.z)
+    }
+    let inner: Vec<u64> = []
+    for i in 0..s.triangles.len() { if !s.triangles[i].points.any(|p| edge[p.to_u64()]) { inner.push(i) } }
+    (s, inner)
+}
+
+/// How far the drawn surface is from the corners of a triangle where it meets them, and how much it leans against their normals beside them.
+priv fn Sheet.kinks(s: Sheet, normals: [math.Vec3], triangle: u64) -> (f32, f32) {
+    let (off, leans) = (0.0f32, 0.0f32)
+    let t = s.triangles[triangle]
+    for k in 0..3u64 {
+        let (p, n) = (s.points[t.points[k].to_u64()], normals[t.points[k].to_u64()])
+        let near: fn(u64, u64, f32) -> f32 = { corner, k, there => if corner == k { there } else { 0.0 } }
+        off = std.f32.max(off, s.surface_at(normals, Spot { triangle: triangle.to_u32(), second: near(1, k, 1.0), third: near(2, k, 1.0) }).at.distance(p))
+        for to in [(k + 1) % 3, (k + 2) % 3] {
+            let beside = Spot { triangle: triangle.to_u32(), second: near(1, k, 0.99) + near(1, to, 0.01), third: near(2, k, 0.99) + near(2, to, 0.01) }
+            leans = std.f32.max(leans, s.surface_at(normals, beside).at.sub(p).normalize_or_zero().dot(n).abs())
+        }
+    }
+    (off, leans)
+}
+
+/// Spots all over a triangle.
+priv fn spots_on(triangle: u64) -> Vec<Spot> {
+    let out: Vec<Spot> = []
+    for j in 0..=8u64 { for k in 0..=8 - j { out.push(Spot { triangle: triangle.to_u32(), second: j.to_f32() / 8.0, third: k.to_f32() / 8.0 }) } }
+    out
+}
+
+test "drawn cloth goes through its points without a kink, is round where it is bent, and flat where it is flat" {
+    let (s, inner) = tube(0.02, 0.01, false)
+    let normals = s.normals()
+    assert inner.len() > 40
+    let worst: f32 = 0.0
+    for i in inner {
+        for x in spots_on(i) {
+            let at = s.surface_at(normals, x).at
+            worst = std.f32.max(worst, (std.f32.sqrt(at.x * at.x + at.y * at.y) - 0.02).abs())
+        }
+        let (off, leans) = s.kinks(normals, i)
+        if off > 1.0e-6 || leans > 0.02 { std.test.fail_msg("the drawn cloth is $off m from a point and leans by $leans against its normal there") }
+    }
+    if worst > 5.0e-5 { std.test.fail_msg("on a tube with a radius of 2 cm a place is $worst m off the round shape") }
+    let flat = grid(0.08, 0.08, 0.01, 0)
+    let up = flat.normals()
+    for i in 0..flat.triangles.len() { for x in spots_on(i) { assert flat.surface_at(up, x).at.y == 0.0 } }
+}
+
+test "worn cloth sinks in behind its triangles by less than the solver keeps between them and skin" {
+    let (s, inner) = tube(0.016, 0.02, true)
+    let normals = s.normals()
+    let sinks: fn(Sheet, [math.Vec3], [u64]) -> f32 = { s, normals, inner =>
+        let most: f32 = 0.0
+        for i in inner { for x in spots_on(i) {
+            let t = s.triangles[i]
+            let flat = s.points[t.points[0].to_u64()].scale(1.0 - x.second - x.third).add(s.points[t.points[1].to_u64()].scale(x.second)).add(s.points[t.points[2].to_u64()].scale(x.third))
+            let f = s.surface_at(normals, x)
+            most = std.f32.max(most, flat.sub(f.at).dot(f.normal))
+        } }
+        most
+    }
+    // A curtain is as round on this side as on the other.
+    assert sinks(s, normals, inner) > 0.002
+    s.wearer = 1
+    let most = sinks(s, normals, inner)
+    if most >= 0.001 || most < 0.0006 { std.test.fail_msg("worn cloth sinks in by $most m") }
+    for i in inner {
+        let (off, leans) = s.kinks(normals, i)
+        if off > 1.0e-6 || leans > 0.03 { std.test.fail_msg("worn cloth is $off m from a point and leans by $leans against its normal there") }
+    }
+}
+
+test "a hem is as wide as asked, whatever the triangles are, without holes, and as round as the cloth" {
+    for wide in [0.02f32, 0.0137, 0.003] {
+        let s = dome()
+        let d = s.surface(2)
+        let first = d.indices.len()
+        s.hem(mut d, wide, 0.001)
+        assert s.wraps.len() == d.positions.len() && d.bolt.len() == d.positions.len()
+        let area: f32 = 0.0
+        let sides: Map<u64, u32> = Map.new()
+        for t in first / 3..d.indices.len() / 3 {
+            let v = [d.indices[t * 3], d.indices[t * 3 + 1], d.indices[t * 3 + 2]]
+            let (a, b, c) = (d.bolt[v[0].to_u64()], d.bolt[v[1].to_u64()], d.bolt[v[2].to_u64()])
+            let twice = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+            assert twice > -1.0e-9
+            area += twice * 0.5
+            for k in 0..3 {
+                let key = edge_of(v[k], v[(k + 1) % 3])
+                sides.insert(key, (sides.lookup(key) ?? 0) + 1)
+            }
+        }
+        assert (area - (0.16 - (0.4 - 2.0 * wide) * (0.4 - 2.0 * wide))).abs() < 1.0e-5
+        // Only the border of the cloth and the inner line of the hem have a triangle on one side alone.
+        let deep: fn(math.Vec2) -> f32 = { p => std.f32.min(std.f32.min(p.x, 0.4 - p.x), std.f32.min(p.y, 0.4 - p.y)) }
+        for (key, count) in sides.entries() {
+            let middle = d.bolt[key >> 32].add(d.bolt[key & 0xffff_ffff]).scale(0.5)
+            assert count == 2 || (count == 1 && (deep(middle).abs() < 1.0e-5 || (deep(middle) - wide).abs() < 1.0e-5))
+        }
+        for i in 0..d.positions.len() { if s.wraps[i].out != 0.0 { assert (d.positions[i].length() - 0.499).abs() < 2.0e-4 && deep(d.bolt[i]) < wide + 1.0e-5 } }
+    }
+}
+priv fn edge_of(a: u32, b: u32) -> u64 { (std.num.min(a, b).to_u64() << 32) | std.num.max(a, b).to_u64() }
 
 test "a detail hangs where it was put, however the cloth turns" {
     let s = dome()

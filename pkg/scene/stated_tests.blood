@@ -50,6 +50,18 @@ test "light goes through what says that it is glass, and a share of it is refuse
     assert why_of("\"alphaMode\":\"MASK\"", [Said { name: "it", is: "glass" }])?.contains("glass with holes")
 } }
 
+test "a game says that cloth of a file is a single layer, and of what" { provide { std.sys.MemFs } {
+    let silk = square_of("\"alphaMode\":\"OPAQUE\"", [Said { name: "it", fabric: "silk", bolt: [1.0, 1.0], thin: true }])?.materials[0]
+    assert silk.is_thin() && silk.opens() && silk.fabric == fabric_number("silk")
+    assert !square_of("\"alphaMode\":\"OPAQUE\"", [Said { name: "it", fabric: "silk", bolt: [1.0, 1.0] }])?.materials[0].is_thin()
+    // The fabric may be that of the file, whose own share of light then stays.
+    let own = "\"extras\":{\"fabric\":\"linen\"},\"extensions\":{\"KHR_materials_diffuse_transmission\":{\"diffuseTransmissionFactor\":0.25}}"
+    let linen = square_of(own, [Said { name: "it", thin: true }])?.materials[0]
+    assert linen.is_thin() && linen.fabric == fabric_number("linen") && linen.passes == 0.25
+    let why = why_of("\"alphaMode\":\"OPAQUE\"", [Said { name: "it", thin: true }])?
+    assert why.contains("\"it\"") && why.contains("Add a fabric")
+} }
+
 test "glass that gives off light is refused with both ways out" { provide { std.sys.MemFs } {
     let clear = "\"pbrMetallicRoughness\":{\"metallicFactor\":0},\"extensions\":{\"KHR_materials_transmission\":{\"transmissionFactor\":1}"
     let glows = "\"emissiveFactor\":[1,0.5,0],$clear}"
@@ -247,6 +259,9 @@ test "a scene that says nothing about itself lists what it could say" { provide 
     write_square(("\"nodes\":[{\"mesh\":0}]", "\"nodes\":[{\"mesh\":0,\"extras\":{\"loose\":true,\"kg\":2,\"wind\":{\"moves\":\"stays\"}}}]"))?
     let less = left_open("a.gltf")?
     assert less.len() == 6 && !less.any(|l| l.starts_with("wind") || l.starts_with("loose"))
+    // Light gets through this one, and it does not say through what.
+    write_square(("{\"normalTexture\":{\"index\":0}}", "{\"name\":\"shade\",\"extensions\":{\"KHR_materials_diffuse_transmission\":{\"diffuseTransmissionFactor\":0.5}}}"))?
+    assert left_open("a.gltf")?.any(|l| l.starts_with("fabric, in \"shade\"")) && look_into("a.gltf")?.materials[0].open.contains("fabric")
 } }
 
 test "a scene that a game refuses can be looked at, with what it has to state" { provide { std.sys.MemFs } {

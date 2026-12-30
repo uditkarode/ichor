@@ -55,28 +55,30 @@ void write_path_surface(FRAME, uint at, Pixel x) {
 uint pixel_flags(Pixel x) { return x.diffuse >> 24; }
 float3 pixel_diffuse(Pixel x) { return unpack_color(x.diffuse).rgb; }
 // What a pixel keeps of cloth, or the fabric alone for leather: from the lowest bit, the fabric in 4 bits, the warp's share in 8, the way of the warp around the normal in 12, which
-// goes once around for half a turn since both ends of a thread are alike, and what the threads mirror, as `Cloth` has it, in 8, up to 4.
+// goes once around for half a turn since both ends of a thread are alike, and what the threads mirror, as `Cloth` has it, in 8, up to 4. Other thin cloth has
+// what it passes on in 24 bits above the first 4. That of fabrics is in the place of `f0`.
 uint pack_cloth(Surface s, float3 n) {
-    if (!is_cloth(s.fabric)) return s.fabric;
+    if (!is_cloth(s.fabric)) return s.fabric | ((s.flags & MATERIAL_CLOTH) != 0u ? pack_color(s.through, 0.0f) << 4 : 0u);
     float3 t, b;
     basis(n, t, b);
     float turn = fract(atan2(dot(s.warp, b), dot(s.warp, t)) / PI + 1.0f);
     return s.fabric | (uint(saturate(s.warp_share) * 255.0f + 0.5f) << 4) | ((uint(turn * 4096.0f + 0.5f) & 4095u) << 12) | (uint(saturate(luminance(s.f0) / (4.0f * FIBER_F0)) * 255.0f + 0.5f) << 24);
 }
-bool pixel_is_cloth(Pixel x) { return is_cloth(x.cloth & 15u); }
+uint pixel_fabric(Pixel x) { return x.cloth & 15u; }
+bool pixel_is_cloth(Pixel x) { return is_cloth(pixel_fabric(x)); }
 // For pixels that are cloth.
 Brdf woven_brdf(Pixel x, float3 v) {
     float3 n = unpack_direction(x.n), t, b;
     basis(n, t, b);
     float turn = float((x.cloth >> 12) & 4095u) * (PI / 4096.0f);
-    return cloth_brdf(n, v, pixel_diffuse(x), x.cloth & 15u, t * cos(turn) + b * sin(turn), float((x.cloth >> 4) & 255u) / 255.0f, float(x.cloth >> 24) * (4.0f / 255.0f), pixel_flags(x) & MATERIAL_PASSES);
+    return cloth_brdf(n, v, pixel_diffuse(x), x.cloth & 15u, t * cos(turn) + b * sin(turn), float((x.cloth >> 4) & 255u) / 255.0f, float(x.cloth >> 24) * (4.0f / 255.0f), (pixel_flags(x) & MATERIAL_CLOTH) != 0u ? unpack_color(x.f0).rgb : float3(0.0f));
 }
 // And for all others. Passes that take the two apart are faster where there is no cloth.
 Brdf plain_brdf(Pixel x, float3 v) {
     float4 f = unpack_color(x.f0);
     uint flags = pixel_flags(x);
     float3 n = unpack_direction(x.n);
-    return make_brdf(n, (flags & (MATERIAL_SKIN | MATERIAL_HAIR)) != 0u ? unpack_direction(x.ng) : n, v, pixel_diffuse(x), f.rgb, f.a, flags, (flags & PIXEL_MATTE) != 0u);
+    return make_brdf(n, (flags & (MATERIAL_SKIN | MATERIAL_HAIR)) != 0u ? unpack_direction(x.ng) : n, v, pixel_diffuse(x), f.rgb, (flags & MATERIAL_CLOTH) != 0u ? unpack_color(x.cloth >> 4).rgb : float3(0.0f), f.a, flags, (flags & PIXEL_MATTE) != 0u);
 }
 Brdf whole_brdf(Pixel x, float3 v) {
     if (pixel_is_cloth(x)) return woven_brdf(x, v);
@@ -230,9 +232,10 @@ float3 path_light(FRAME, Pixel x, float3 v, Brdf m, Reservoir r, OUT(Leg) leg) {
     return f * unpack_light(r.light) * w;
 }
 
-bool path_open(FRAME, Pixel x, float3 dir, float far_) {
+// What is left of the light from the end of a path: nothing behind something solid. Cloth counts almost up to there, since layers lie close to each other.
+float3 path_left(FRAME, Pixel x, float3 dir, float far_) {
     float3 ng = unpack_direction(x.ng);
-    return trace_open(F, offset_origin(x.p, dot(dir, ng) > 0.0f ? ng : -ng), dir, far_ * 0.998f);
+    return light_left_to(F, offset_origin(x.p, dot(dir, ng) > 0.0f ? ng : -ng), dir, far_ * 0.998f, cloth_reach(far_), NO_HIT);
 }
 
 // Where the surface behind a pixel was in the last frame, in pixels.

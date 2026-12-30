@@ -107,7 +107,7 @@ float3 light_of_sources(FRAME, float3 p, float3 n, INOUT(uint) rng) {
         light += as_sent(sun_on(F, p, n), through * sun_shadowed(F, p, n, n, rng));
         float3 lamps = fixed_lamps_sent(F, p, n, n, 4, rng, left);
         light += as_sent(lamps, through * lamps * left);
-        lamps = apart_lamps_sent(F, p, n, n, rng, left);
+        lamps = apart_lamps_sent(F, p, n, n, false, rng, left);
         light += as_sent(lamps, through * lamps * left);
         if (k == WHITE_BOUNCES) return light;
         basis(n, t, b);

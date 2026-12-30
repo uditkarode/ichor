@@ -19,6 +19,7 @@
 #include "core/lights.h"
 #include "slang/trace.h"
 #include "core/camera.h"
+#include "core/thin.h"
 #include "core/section.h"
 #include "core/lamps.h"
 #include "core/changes.h"

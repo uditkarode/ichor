@@ -71,6 +71,10 @@ pub struct Session {
     /// The width of the pictures that a script is about when its commands do not say, or 0 for the full one.
     priv wide: u64 = 0
     priv gpu_ms: f64 = 0.0
+    /// Whether each frame looks over all of the cloth for places where it has flown apart.
+    looks_on: bool = false
+    /// What was told last of cloth that has flown apart.
+    told_cloth: str = ""
     /// Milliseconds of the graphics card, averaged over the last frames.
     priv load: f64 = 0.0
     priv frames: u64 = 0
@@ -123,8 +127,6 @@ const LONGEST_WAIT: f32 = 600.0
 const WIDEST: u64 = 16384
 /// Meters.
 const STEPS_HEARD: f32 = 22.0
-priv const ROOM_RAYS: u64 = 16
-priv const ROOM_REACH: f32 = 25.0
 
 pub fn Session.new(move r: ichor.render.Renderer, move motion: ichor.motion.Motion, move people: People, move hearing: Hearing) -> Session {
     let f = r.camera.forward
@@ -306,6 +308,7 @@ pub fn Session.head(s: Session) -> ichor.sound.Head { ichor.sound.Head { at: s.e
 
 /// Moves the world on by `seconds` and draws it.
 pub fn Session.advance(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+    let waits = s.cloth_waits()
     s.come_to(seconds)?
     let own = s.r.camera
     if s.eyes_on is .Some(b) {
@@ -321,6 +324,7 @@ pub fn Session.advance(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, icho
     s.paint_screens()?
     s.screens_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
     s.gpu_ms = s.r.draw(seconds)?
+    if waits { s.settle_cloth(seconds)? }
     s.stale = false
     s.load += (s.gpu_ms - s.load) * (if s.settled == 0 { 1.0 } else { 0.1 })
 }
@@ -330,7 +334,7 @@ pub fn Session.advance(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, icho
 fn Session.run_on(mut s: Session, frames: u64, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     for k in 0..frames {
         // A budget follows the time of each frame, and the last frame has to be there when this returns.
-        if k + 1 == frames || s.budget > 0.0 { s.advance(seconds)? } else {
+        if k + 1 == frames || s.budget > 0.0 || s.cloth_waits() { s.advance(seconds)? } else {
             s.come_to(seconds)?
             s.paint_screens()?
             s.r.draw_ahead(seconds)?
@@ -350,20 +354,7 @@ fn Session.come_to(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.sc
     s.frames += 1
     s.fit()?
     s.r.between = s.between
-    s.r.indoors = s.room_around(if s.eyes_on is .Some(b) { s.camera_beside(b).eye } else { s.r.camera.eye })
-}
-
-/// How much of a room is around a point: 0 where a quarter of the ways up and to the sides lead into the open, and 1 where
-/// nearly all of them end at a ceiling or a wall.
-priv fn Session.room_around(s: Session, at: math.Vec3) -> f32 {
-    let ends: f32 = 0.0
-    for i in 0..ROOM_RAYS {
-        // Evenly over the upper half of a ball.
-        let y = (i.to_f32() + 0.5) / ROOM_RAYS.to_f32()
-        let (flat, turn) = (std.f32.sqrt(1.0 - y * y), i.to_f32() * 2.399963)
-        if s.motion.ray(at, math.Vec3.new(flat * std.f32.cos(turn), y, flat * std.f32.sin(turn)), ROOM_REACH) is .Some(_) { ends += 1.0 }
-    }
-    std.f32.clamp((ends / ROOM_RAYS.to_f32() - 0.75) / 0.2, 0.0, 1.0)
+    s.r.indoors = ichor.game.room_around(s.motion, if s.eyes_on is .Some(b) { s.camera_beside(b).eye } else { s.r.camera.eye })
 }
 
 /// Draws the world once more as it is, without time going by.
@@ -393,7 +384,7 @@ pub fn Session.flow(mut s: Session, seconds: f32, rate: f64) needs { ichor.gpu.G
     s.frames += 1
     s.rate = rate
     s.fit()?
-    s.r.indoors = s.room_around(s.r.camera.eye)
+    s.r.indoors = ichor.game.room_around(s.motion, s.r.camera.eye)
     // With a fixed size, only the time of a frame tells that a game is slow. Making pictures up takes time too, so it stays on.
     let slow = s.pace > 0 || (s.fixed && s.load > 18.0)
     s.r.between = worth_making(s.load * rate / 1000.0, if s.fills_all || (s.fills_in && slow) { std.num.max(s.between, s.r.fill_in()) } else { s.between }, s.r.between)
@@ -610,6 +601,7 @@ fn Session.live(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.scrip
     s.people.settle(mut s.r.world)
     if plays {
         s.show_held(seconds * s.pace())?
+        s.move_cloths(seconds * s.pace())?
         s.show_effects()?
     }
     if s.hearing.on {
@@ -632,6 +624,44 @@ fn Session.forget_all(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, st
 const CHANGES: [str; 14] = ["replay", "material", "set", "undo", "go", "look", "walk", "throw", "push", "person", "listen", "load", "restart", "reload"]
 
 test "what changes the world is a command" { for c in CHANGES { assert commands().any(|x| x.name == c) } }
+
+/// Commands that draw the world or measure how cloth lies in it. What they show is worth nothing while a cloth has flown apart, so they fail then.
+const SHOWS: [str; 7] = ["step", "wait", "shot", "shots", "strip", "photo", "cloths"]
+
+/// The answer to a command that ran, with what `j` holds of it. `torn` is what is wrong with a cloth, which the others tell beside what they did.
+priv fn answer_to(command: str, move j: std.json.Writer, torn: Option<str>, ms: f64) -> str {
+    let fails_ = torn is .Some(_) && holds(SHOWS, command)
+    if !fails_ {
+        if torn is .Some(fault) { j.field_str("fault", fault) }
+        j.field_bool("ok", true)
+    }
+    j.field_f64("ms", round_to(ms, 10.0))
+    j.end_object()
+    let told = j.finish()
+    if torn is .Some(fault) && fails_ {
+        let first = Refused { why: fault.clone() }.answer()
+        return "${first[0..first.len() - 1]},${told[1..]}"
+    }
+    told
+}
+
+priv fn ninth_frame(command: str, torn: Option<str>) -> str {
+    let j = std.json.Writer.new()
+    j.begin_object()
+    j.field_u64("frame", 9)
+    answer_to(command, move j, torn, 1.5)
+}
+
+test "what shows a cloth that has flown apart fails, and the rest tells of it" {
+    for c in SHOWS { assert commands().any(|x| x.name == c) }
+    let fault = "the \"silk\" flies apart"
+    for c in SHOWS {
+        let answer = ninth_frame(c, .Some(fault.clone()))
+        assert is_refusal(answer) && error_of(answer) == fault && answer.ends_with(",\"frame\":9,\"ms\":1.5}")
+        assert ninth_frame(c, .None) == "{\"frame\":9,\"ok\":true,\"ms\":1.5}"
+    }
+    assert ninth_frame("press", .Some(fault)) == "{\"frame\":9,\"fault\":\"the \\\"silk\\\" flies apart\",\"ok\":true,\"ms\":1.5}"
+}
 
 /// Runs a command and returns its answer, without a line break.
 pub fn Session.run(mut s: Session, line: str) -> str needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process } {
@@ -657,10 +687,7 @@ pub fn Session.run(mut s: Session, line: str) -> str needs { ichor.gpu.Gpu, icho
         image.Error.PixelLimit { w, h } => .Some(Refused { why: "a picture of $w by $h pixels is too large" })
     }
     if why is .Some(x) { return x.answer() }
-    j.field_bool("ok", true)
-    j.field_f64("ms", round_to((std.perf.now_ns() - started).to_f64() / 1000000.0, 10.0))
-    j.end_object()
-    j.finish()
+    answer_to(w.command, move j, s.torn_cloth(), (std.perf.now_ns() - started).to_f64() / 1000000.0)
 }
 
 /// The answer to a command that did nothing.
@@ -841,6 +868,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             for n in ["eye.x", "eye.y", "eye.z"] { if s.get(n) is .Some(v) { j.field_f64(n, round_to(v.to_f64(), 1000.0)) } }
             if s.player.on { s.put_player(mut j) }
         }
+        "drag" => s.drag(w, mut j)?
         "walk" => {
             if w.text("on") is .Some(_) { s.set_walking(w.number("on", 1.0)? != 0.0)? }
             if w.text("body") is .Some(name) {
@@ -1035,6 +1063,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
         "bench" => s.bench(w, mut j)?
         "cost" => s.cost(w, mut j)?
         "stats" => s.stats(w, mut j)?
+        "cloths" => s.tell_cloths(w, mut j)?
         "flicker" => s.flicker(w, mut j)?
         "record" => s.record(w, mut j)?
         "game" => {
@@ -1131,6 +1160,33 @@ fn Session.throws_from(s: Session) -> math.Vec3 {
 fn Session.wide_of(s: Session, w: Words) -> u64 fails { Refused } { w.count("wide", s.wide, WIDEST)? }
 
 /// The frames of 1/60 second that make up a time.
+/// Moves the pointer of a game with a button down.
+priv fn Session.drag(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
+    if s.plays.len() == 0 || !s.plays[0].mouse_free { fail Refused { why: "there is no pointer to drag: a game has one in its views from outside and on its screens", valid: ["press", "look"], example: "press w seconds=1" } }
+    let frames = std.num.max(s.frames_in(w.number("seconds", 0.5)?)?, 1)
+    let button = w.text("button") ?? "click"
+    let from_ = math.Vec2.new(w.number("x", s.plays[0].pointer.x)?, w.number("y", s.plays[0].pointer.y)?)
+    let to = math.Vec2.new(w.number("to_x", from_.x)?, w.number("to_y", from_.y)?)
+    let wheel = w.number("wheel", 0.0)? / frames.to_f32()
+    let times = FrameTimes {}
+    s.plays[0].put_pointer(from_)
+    s.run_on(1, 1.0 / 60.0)?
+    if button != "none" && !s.is_down(button) { s.hold(button, LONG_AGO)? }
+    for n in 0..frames {
+        s.plays[0].put_pointer(from_.lerp(to, (n + 1).to_f32() / frames.to_f32()))
+        s.plays[0].wheel += wheel
+        s.timed_frame(mut times)?
+    }
+    if button != "none" && w.number("keep", 0.0)? == 0.0 {
+        s.let_go(button)
+        if button == "click" { s.plays[0].released = true }
+        s.run_on(1, 1.0 / 60.0)?
+    }
+    j.field_f64("x", to.x.to_f64())
+    j.field_f64("y", to.y.to_f64())
+    times.tell(mut j)
+}
+
 fn Session.frames_in(s: Session, seconds: f32) -> u64 fails { Refused } {
     if seconds < 0.0 || seconds > LONGEST_WAIT { fail Refused { why: "seconds go from 0 to ${LONGEST_WAIT.to_u64()}" } }
     std.f32.round(seconds * 60.0).to_u64()
@@ -1162,6 +1218,18 @@ fn save_png(path: str, width: u32, height: u32, pixels: [u32], wide: u64) -> (u3
     let h = std.num.max(w * height / width, 1)
     std.sys.Fs.write(path, image.png_encode(image.resize(full, w, h)?)?)?
     (w, h)
+}
+
+/// How bright a picture is on the whole: 0 is black and 1 is white.
+priv fn mean_of(pixels: [u32]) -> f64 {
+    let sum: u64 = 0
+    for p in pixels { sum += distance(p, 0) }
+    sum.to_f64() / (std.num.max(pixels.len(), 1) * 3).to_f64() / 255.0
+}
+
+test "a black picture has a mean of 0 and a white one of 1" {
+    assert mean_of([0xff000000u32, 0xff000000]) == 0.0 && mean_of([0xffffffffu32]) == 1.0
+    assert mean_of([0xff000000u32, 0xffffffff]) == 0.5 && mean_of([0xff0000ffu32]) == 1.0 / 3.0
 }
 
 /// Where and how much two pictures differ. The box holds the blocks of 16 pixels that changed by more than a trace.
@@ -1218,6 +1286,7 @@ fn Session.shot(mut s: Session, out: Option<str>, view_: Option<str>, wide: u64,
     j.field_u64("width", w.to_u64())
     j.field_u64("height", h.to_u64())
     s.put_state(mut j)
+    j.field_f64("mean", round_to(mean_of(p), 100000.0))
     if s.last_shot.len() == p.len() { put_change(mut j, s.last_shot, p, s.r.settings.width.to_u64()) }
     s.last_shot = move p
 }
@@ -1236,6 +1305,7 @@ priv fn Session.photo(mut s: Session, w: Words, mut j: std.json.Writer) needs { 
     j.field_str("path", std.path.join(s.folder, path))
     j.field_u64("width", width.to_u64())
     j.field_u64("height", height.to_u64())
+    j.field_f64("mean", round_to(mean_of(p), 100000.0))
 }
 
 /// Steps of a series that looks random, and is the same for the same `dice`.

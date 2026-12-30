@@ -27,7 +27,7 @@ const WELCOME_GAME: str = """
     """
 
 /// The commands to the display that are of use with a game.
-const WITH_GAME: [str; 21] = ["game", "cost", "stats", "press", "put", "click", "screens", "replay", "mark", "shot", "photo", "material", "listen", "step", "wait", "look", "go", "walk", "set", "list", "state"]
+const WITH_GAME: [str; 23] = ["game", "cost", "cloths", "stats", "press", "drag", "put", "click", "screens", "replay", "mark", "shot", "photo", "material", "listen", "step", "wait", "look", "go", "walk", "set", "list", "state"]
 
 /// The commands about games as tools: the command, what it is for, what it takes and whether it needs that.
 const GAME_TOOLS: [(str, str, str, str, str); 12] = [

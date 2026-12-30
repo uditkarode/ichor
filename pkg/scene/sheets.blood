@@ -1,0 +1,217 @@
+/// Sheets: pieces of cloth that the graphics card simulates, as the scene shows them, and the solids that they lie on and catch at.
+namespace ichor.scene
+
+/// An instance that shows a sheet, or a part of one that has several materials. Its vertices are places in the world, so the instance
+/// itself stays at the origin.
+@derive(Copy, Eq, Show) pub struct Drape { pub instance: u32, pub sheet: u32 }
+
+/// Shows a mesh as a part of a sheet. The threads of its cloth run along the second of its texture coordinates while it lies flat.
+pub fn Scene.add_drape(mut s: Scene, mesh: u32, object: u32, sheet: u32) {
+    assert !s.objects[object.to_u64()].moves && !s.objects[object.to_u64()].bends
+    // Bodies meet the cloth where it is now, and not a shape of where it began.
+    s.objects[object.to_u64()].thin = true
+    s.drapes.push(Drape { instance: s.instances.len().to_u32(), sheet })
+    s.instances.push(Instance { mesh, object, to_world: math.Transform.IDENTITY })
+}
+
+/// What cloth of a fabric looks like in a color, or cloth of no fabric when its number is 0. It is one layer that light goes through.
+pub fn cloth_material(fabric: u32, color: math.Vec3) -> Material {
+    Material { base: color.min(math.Vec3.splat(WHITEST)), roughness: fabric_rough(fabric), specular: math.Vec3.new(0.0, 0.04, 0.0), flags: MATERIAL_METAL_ROUGH | MATERIAL_CLOTH, fabric, threads: Threads.Bolt { wide: 1.0, high: 1.0 } }
+}
+
+/// A model for things that are a cloth, for whoever asks how large they are. The scene shows the cloth itself, which has no parts that move.
+pub fn cloth_model(name: str, size: math.Vec3) -> Model { Model { name: name.clone(), size, middle: math.Vec3.new(0.0, size.y * 0.5, 0.0), pieces: [], made_of: "fabric" } }
+
+/// The number that a fabric has in `Scene.cloth`, which takes it in when it is new there. `fabric` is its number among those of the engine.
+pub fn Scene.cloth_fabric(mut s: Scene, fabric: u32) -> u32 {
+    for i in 0..s.woven.len() { if s.woven[i] == fabric { return i.to_u32() } }
+    s.woven.push(fabric)
+    s.cloth.fabrics.push(if measured(fabric) is .Some(m) { m.cloth() } else { ichor.cloth.Fabric {} })
+    s.woven.len().to_u32() - 1
+}
+
+/// Meters between the two layers of a hem. Closer ones would be one for rays.
+priv const HEM_UNDER: f32 = 0.001
+
+/// Adds a sheet to `Scene.cloth` and shows it in one material. Each triangle of the cloth is drawn as `split` times `split` ones, and a rectangle can have
+/// a hem that is `hem` meters wide. Returns the number of the sheet.
+pub fn Scene.add_sheet(mut s: Scene, move sheet: ichor.cloth.Sheet, split: u32, material: u32, hem: f32) -> u32 {
+    let d = sheet.surface(split)
+    if hem > 0.0 { sheet.hem(mut d, hem, HEM_UNDER) }
+    let first_vertex = s.vertex_count()
+    let first_index = s.indices.len()
+    let half = math.Vec3.ZERO
+    for i in 0..d.positions.len() {
+        half = half.max(d.positions[i].abs())
+        s.add_vertex(d.positions[i], d.normals[i], d.tangents[i], if sheet.wraps[i].flipped { -1.0 } else { 1.0 }, d.bolt[i].x, d.bolt[i].y)
+    }
+    for i in d.indices { s.indices.push(i) }
+    let mesh = s.end_mesh(first_vertex, first_index, material, half)
+    let number = s.cloth.sheets.len().to_u32()
+    let object = s.add_object(if sheet.name == "" { "sheet $number" } else { sheet.name.clone() }, false)
+    s.cloth.sheets.push(sheet)
+    s.add_drape(mesh, object, number)
+    number
+}
+
+/// Meters around where the sheets begin within which the mesh of something that stands still is solid for them. Rooms are solid everywhere.
+priv const TOUCHES_WITHIN: f32 = 12.0
+
+/// How something stands without its size, and that size, below zero along z when it is seen in a mirror.
+pub fn stands(t: math.Transform) -> (math.Transform, math.Vec3) {
+    let (x, y) = (t.x_axis.normalize_or_zero(), t.y_axis.normalize_or_zero())
+    let z = x.cross(y)
+    (math.Transform { x_axis: x, y_axis: y, z_axis: z, translation: t.translation }, math.Vec3.new(t.x_axis.length(), t.y_axis.length(), t.z_axis.dot(z)))
+}
+
+/// Whether cloth meets what is made of this. Leaves, water and other cloth of the scene let it pass.
+priv fn is_firm(m: Material) -> bool { m.flags & (MATERIAL_CUTOUT | MATERIAL_BLEND | MATERIAL_FOLIAGE | MATERIAL_WATER | MATERIAL_LAND | MATERIAL_CLOTH) == 0 }
+
+/// Makes solid for the cloth of the scene what stands and moves in it: the boxes of rooms, and the meshes of all else, by the roughness of their
+/// materials. People are not among them. Returns for each solid that can move its number and that of its mover.
+pub fn Scene.add_solids(mut s: Scene) -> Vec<(u32, u64)> {
+    let out: Vec<(u32, u64)> = []
+    if s.cloth.sheets.len() == 0 { return out }
+    let (low, high) = (s.cloth.sheets[0].points[0], s.cloth.sheets[0].points[0])
+    for x in s.cloth.sheets { for p in x.points {
+        low = low.min(p)
+        high = high.max(p)
+    } }
+    for w in s.walls { s.cloth.solids.push(w) }
+    let mover: u64 = 0
+    for n in 0..s.instances.len() {
+        let i = s.instances[n]
+        let o: view Object = s.objects[i.object.to_u64()]
+        let number = mover
+        if o.moves { mover += 1 }
+        let mesh = s.meshes[i.mesh.to_u64()]
+        if o.thin || o.bends || o.alive is .Some(_) || o.walled || mesh.proxy || mesh.triangles == 0 || !is_firm(s.materials[mesh.material.to_u64()]) { continue }
+        if !o.moves {
+            let b = s.bounds(i)
+            let apart = b.min.sub(high).max(low.sub(b.max)).max(math.Vec3.ZERO)
+            if apart.length() > TOUCHES_WITHIN { continue }
+        }
+        let (place, size) = stands(i.to_world)
+        let points = [s.position(mesh.first_vertex.to_u64() + v).mul(size) for v in 0..mesh.vertices.to_u64()]
+        let triangles: Vec<[u32; 3]> = []
+        for t in 0..mesh.triangles.to_u64() {
+            let at = mesh.first_index.to_u64() + t * 3
+            let (a, b, c) = (s.indices[at], s.indices[at + 1], s.indices[at + 2])
+            triangles.push(if size.z < 0.0 { [a, c, b] } else { [a, b, c] })
+        }
+        if o.moves { out.push((s.cloth.solids.len().to_u32(), number)) }
+        s.cloth.solids.push(ichor.cloth.Solid { shape: .Mesh { mesh: s.cloth.meshes.len().to_u32() }, place, rough: s.materials[mesh.material.to_u64()].roughness })
+        s.cloth.meshes.push(ichor.cloth.SolidMesh { name: o.name.clone(), points, triangles: move triangles })
+    }
+    out
+}
+
+test "a sheet is as large as its cloth, faces up and knows its threads" {
+    let s = Scene.new()
+    let m = s.add_material("wool", Material {})
+    let wool = s.cloth_fabric(fabric_number("wool"))
+    assert wool == 0 && s.cloth_fabric(fabric_number("silk")) == 1 && s.cloth_fabric(fabric_number("wool")) == 0
+    assert s.cloth.fabrics[0].weight > s.cloth.fabrics[1].weight
+    assert s.add_sheet(ichor.cloth.grid(1.0, 0.5, 0.25, wool), 2, m, 0.0) == 0
+    let mesh = s.meshes[s.instances[0].mesh.to_u64()]
+    assert mesh.vertices.to_u64() == s.cloth.sheets[0].wraps.len() && mesh.triangles.to_u64() == s.cloth.sheets[0].triangles.len() * 4
+    let area: f32 = 0.0
+    for t in 0..mesh.triangles.to_u64() {
+        let (a, b, c) = (s.position(s.indices[t * 3].to_u64()), s.position(s.indices[t * 3 + 1].to_u64()), s.position(s.indices[t * 3 + 2].to_u64()))
+        let n = b.sub(a).cross(c.sub(a))
+        assert n.y > 0.0 && n.x.abs() < 1.0e-6 && n.z.abs() < 1.0e-6
+        area += n.y * 0.5
+    }
+    assert (area - 0.5).abs() < 1.0e-5
+    // One in its texture coordinates is one meter of the bolt.
+    assert cloth_material(wool, math.Vec3.ONE).threads == Threads.Bolt { wide: 1.0, high: 1.0 }
+    // The bitangent goes along the warp, which is where the second coordinate grows.
+    let warp = math.Vec3.Y.cross(math.Vec3.X)
+    let (first, last) = (s.cloth.sheets[0].points[0], s.cloth.sheets[0].points[s.cloth.sheets[0].points.len() - 1])
+    assert last.sub(first).dot(warp) > 0.49
+}
+
+test "a hem is a second layer below the edge" {
+    let s = Scene.new()
+    let m = s.add_material("wool", Material {})
+    let wool = s.cloth_fabric(fabric_number("wool"))
+    let _ = s.add_sheet(ichor.cloth.grid(1.0, 0.5, 0.05, wool), 2, m, 0.025)
+    let sheet: view ichor.cloth.Sheet = s.cloth.sheets[0]
+    let mesh = s.meshes[s.instances[0].mesh.to_u64()]
+    assert mesh.vertices.to_u64() == sheet.wraps.len()
+    let (area, inner) = (0.0f32, 0.0f32)
+    for t in sheet.triangles.len() * 4..mesh.triangles.to_u64() {
+        let (a, b, c) = (s.position(s.indices[t * 3].to_u64()), s.position(s.indices[t * 3 + 1].to_u64()), s.position(s.indices[t * 3 + 2].to_u64()))
+        area += b.sub(a).cross(c.sub(a)).y * 0.5
+        for p in [a, b, c] {
+            assert (p.y + HEM_UNDER).abs() < 1.0e-6
+            inner = std.f32.max(inner, std.f32.min(0.5 - p.x.abs(), 0.25 - p.z.abs()))
+        }
+    }
+    // A frame 2.5 cm wide around 1 m by 0.5 m.
+    assert (area - (0.5 - 0.95 * 0.45)).abs() < 1.0e-4 && (inner - 0.025).abs() < 1.0e-5
+}
+
+test "each sheet has vertices of its own, after all others in the wind" {
+    let s = Scene.new()
+    let wool = s.add_material("wool", Material { fabric: 8 })
+    let leaf = s.add_material("leaves", Material { flags: MATERIAL_CUTOUT | MATERIAL_FOLIAGE, matter: .Leaves })
+    let hem = s.add_box(math.Vec3.splat(0.1), wool)
+    let fabric = s.cloth_fabric(8)
+    for n in 0u32..2 {
+        assert s.add_sheet(ichor.cloth.grid(1.0, 1.0, 0.5, fabric), 1, wool, 0.0) == n
+        if n == 1 { s.add_drape(hem, s.instances[1].object, n) }
+    }
+    let plant = s.add_object("plant", false)
+    let green = s.add_box(math.Vec3.new(0.2, 0.1, 0.01), leaf)
+    s.meshes[green.to_u64()].held = s.add_held([math.Vec3.new(-0.2, 0.0, 0.0) for _ in 0..24], [])
+    s.instances.push(Instance { mesh: green, object: plant, to_world: math.Transform.IDENTITY })
+    let count = s.vertex_count()
+    let own = s.cloth.sheets[0].wraps.len()
+    assert s.objects[0].thin && !s.objects[2].thin
+    let rest: Vec<u32> = [s.meshes[s.instances[d.instance.to_u64()].mesh.to_u64()].first_vertex for d in s.drapes]
+    let w = s.find_windy()
+    assert w.sheets == 2 && w.swingers.len() == 3
+    assert [b.kind for b in w.blown] == [Blows.Leaves, .Sheet, .Sheet, .Sheet]
+    assert [b.sheet for b in w.blown] == [0u32, 0, 1, 1]
+    assert s.vertex_count() == count + 24 + own + own + 24
+    assert w.swingers[2].instances == [1u32, 2]
+    for b in w.blown {
+        assert s.instances[b.instance.to_u64()].mesh == b.mesh
+        assert s.meshes[b.mesh.to_u64()].first_vertex == w.first_vertex + b.first
+    }
+    // The shift leads back to where each part is at rest.
+    for i in 0..3 { assert w.first_vertex + w.blown[i + 1].first - w.blown[i + 1].shift == rest[i] }
+    assert w.blown[1].first != w.blown[2].first
+}
+
+test "rooms and things are solid for cloth, and leaves, sheets and what is only seen are not" {
+    provide { std.sys.Host } {
+        let s = Scene.new()
+        let wood = s.add_material("wood", Material { roughness: 0.6 })
+        let leaf = s.add_material("leaves", Material { flags: MATERIAL_CUTOUT | MATERIAL_FOLIAGE, matter: .Leaves })
+        assert s.add_solids().len() == 0
+        let _ = s.add_sheet(ichor.cloth.grid(1.0, 1.0, 0.5, s.cloth_fabric(8)), 1, wood, 0.0)
+        s.add_blocks([(Block { at: math.Vec3.new(0.0, -0.1, 0.0), half: math.Vec3.new(3.0, 0.1, 2.0), heading: 0.3 }, "oak")])?
+        s.add_slabs("skirting", true, [Slab { block: Block { at: math.Vec3.new(0.0, 0.1, 2.0), half: math.Vec3.new(3.0, 0.1, 0.01) }, of: "oak" }])?
+        let box = s.add_box(math.Vec3.new(0.1, 0.2, 0.3), wood)
+        let (still, plant, loose) = (s.add_object("chest", false), s.add_object("plant", false), s.add_object("ball", true))
+        let far_ = math.Transform.from_translation(math.Vec3.new(40.0, 0.0, 0.0))
+        s.instances.push(Instance { mesh: box, object: still, to_world: math.Transform.IDENTITY })
+        s.instances.push(Instance { mesh: box, object: still, to_world: far_ })
+        s.instances.push(Instance { mesh: s.add_box(math.Vec3.splat(0.1), leaf), object: plant, to_world: math.Transform.IDENTITY })
+        s.instances.push(Instance { mesh: box, object: loose, to_world: far_.mul(math.Transform.from_scale(math.Vec3.new(2.0, 1.0, -1.0))) })
+        assert s.add_solids() == [(2u32, 0u64)]
+        assert s.cloth.solids.len() == 3 && s.cloth.meshes.len() == 2
+        assert s.cloth.solids[0].shape is .Box { .. } && s.cloth.solids[0].place.transform_point3(math.Vec3.ZERO).distance(math.Vec3.new(0.0, -0.1, 0.0)) < 1.0e-6
+        assert s.cloth.solids[1].rough == 0.6 && s.cloth.meshes[0].triangles.len() == 12
+        // What is seen in a mirror still has its outside on the outside.
+        for m in s.cloth.meshes { for t in m.triangles {
+            let (a, b, c) = (m.points[t[0].to_u64()], m.points[t[1].to_u64()], m.points[t[2].to_u64()])
+            assert b.sub(a).cross(c.sub(a)).dot(a) > 0.0
+        } }
+        let wide: f32 = 0.0
+        for p in s.cloth.meshes[1].points { wide = std.f32.max(wide, p.x) }
+        assert (wide - 0.2).abs() < 1.0e-6
+    }
+}

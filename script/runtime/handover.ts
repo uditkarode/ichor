@@ -59,8 +59,8 @@ export interface LandShapeMade { name: string; is: string; line: number[]; wide:
 export interface PlantsMade { kind: string; on: string[]; from_to: number[]; every: number; least: number; most: number; away: { of: string; meters: number }[]; groups: number; dense: boolean; color: string | null }
 
 /** What a game says about a material of a file by its name there, as pkg/scene/stated.blood reads it. Pictures are paths in assets/. */
-export interface SaidMade { name: string; is: string; like: string; fabric: string; threads: string; bolt: readonly number[]; pictures: Readonly<Record<string, string>>; normal: string; alpha: string; bright: number; vertex_colors: boolean }
-export const saidOf = (materials: FileMaterials = {}): SaidMade[] => Object.entries(materials).map(([name, m]) => ({ name, is: m.is ?? "", like: m.like ?? "", fabric: m.fabric ?? "", threads: m.threads ?? "", bolt: m.bolt ?? [], pictures: m.pictures ?? {}, normal: m.normal ?? "", alpha: m.alpha ?? "", bright: m.bright ?? 1, vertex_colors: m.vertex_colors ?? true }))
+export interface SaidMade { name: string; is: string; like: string; fabric: string; threads: string; bolt: readonly number[]; thin: boolean; pictures: Readonly<Record<string, string>>; normal: string; alpha: string; bright: number; vertex_colors: boolean }
+export const saidOf = (materials: FileMaterials = {}): SaidMade[] => Object.entries(materials).map(([name, m]) => ({ name, is: m.is ?? "", like: m.like ?? "", fabric: m.fabric ?? "", threads: m.threads ?? "", bolt: m.bolt ?? [], thin: m.thin ?? false, pictures: m.pictures ?? {}, normal: m.normal ?? "", alpha: m.alpha ?? "", bright: m.bright ?? 1, vertex_colors: m.vertex_colors ?? true }))
 
 /** A material of the game. What it leaves out is that of `of`. */
 export interface MaterialMade {
@@ -73,6 +73,7 @@ export interface MaterialMade {
   rough: number | null
   metal: boolean | null
   fabric: string | null
+  thin: boolean
   glow: number | null
   beam: number | null
   grain: boolean | null
@@ -118,6 +119,8 @@ export interface ModelMade {
   vessel?: boolean
   /** The model before it in the list that this one is, without any glow. There is no such model when that one has no glow either. */
   off?: string
+  /** For a cloth: meters across and along its warp, whether it begins upright, and the lines on it that each fastening closes, eight numbers for each. */
+  cloth?: { /** Those that its pose can ask for. */ fabrics: string[]; size: [number, number]; upright: boolean; fabric: string; color: string; settled: number; hem: number; fastens: number[][] }
   /** Its wheels, which turn, and more parts beside those of its file. */
   wheels?: { at: V3; radius: number; wide: number }[]
   more?: object[]

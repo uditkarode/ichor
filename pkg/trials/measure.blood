@@ -1,75 +1,25 @@
 /// What can be measured on cloth.
 namespace ichor.trials
 
-/// Triangles by the cells of a grid that their boxes touch.
-struct Grid { cells: Map<u64, Vec<u32>>, size: f32 }
-
-priv fn cell(v: f32, size: f32) -> i64 { std.f32.floor(v / size).to_i64() }
-priv fn key(x: i64, y: i64, z: i64) -> u64 { (x & 0x1f_ffff).to_u64() | ((y & 0x1f_ffff).to_u64() << 21) | ((z & 0x1f_ffff).to_u64() << 42) }
-
-fn Grid.new(points: [math.Vec3], triangles: [[u32; 3]], size: f32) -> Grid {
-    let g = Grid { cells: Map.new(), size }
-    for i in 0..triangles.len() {
-        let t = triangles[i]
-        let (a, b, c) = (points[t[0].to_u64()], points[t[1].to_u64()], points[t[2].to_u64()])
-        let (low, high) = (a.min(b).min(c), a.max(b).max(c))
-        for z in cell(low.z, size)..cell(high.z, size) + 1 { for y in cell(low.y, size)..cell(high.y, size) + 1 { for x in cell(low.x, size)..cell(high.x, size) + 1 {
-            let here = g.cells.remove(key(x, y, z)) ?? []
-            here.push(i.to_u32())
-            g.cells.insert(key(x, y, z), move here)
-        } } }
-    }
-    g
-}
-
-/// An end of an edge that is closer to the plane of a triangle than this many meters is in it, and does not go through.
-priv const IN_PLANE: f32 = 1.0e-5
-
-/// Whether the line from `p` to `q` goes through a triangle, from one side to the other.
-priv fn through(p: math.Vec3, q: math.Vec3, a: math.Vec3, b: math.Vec3, c: math.Vec3) -> bool {
-    let n = b.sub(a).cross(c.sub(a)).normalize_or_zero()
-    let (from_, to) = (p.sub(a).dot(n), q.sub(a).dot(n))
-    if from_ * to >= 0.0 || std.f32.min(from_.abs(), to.abs()) < IN_PLANE { return false }
-    let at = p.lerp(q, from_ / (from_ - to))
-    let sides = [b.sub(a).cross(at.sub(a)).dot(n), c.sub(b).cross(at.sub(b)).dot(n), a.sub(c).cross(at.sub(c)).dot(n)]
-    sides[0] >= 0.0 && sides[1] >= 0.0 && sides[2] >= 0.0
-}
-
-/// How many sides of the first triangles go through one of the second ones. Triangles that share a point do not count, for when both lists are about the same
-/// cloth.
-pub fn cuts(points: [math.Vec3], triangles: [[u32; 3]], others: [math.Vec3], theirs: [[u32; 3]], same: bool) -> u32 {
-    if triangles.len() == 0 || theirs.len() == 0 { return 0 }
-    let g = Grid.new(others, theirs, 0.02)
-    let seen: Set<u64> = Set.new()
-    let count: u32 = 0
-    for t in triangles {
-        for k in 0..3 {
-            let (i, j) = (t[k], t[(k + 1) % 3])
-            let edge = (std.num.min(i, j).to_u64() << 32) | std.num.max(i, j).to_u64()
-            if !seen.insert(edge) { continue }
-            let (p, q) = (points[i.to_u64()], points[j.to_u64()])
-            let (low, high) = (p.min(q), p.max(q))
-            let asked: Set<u32> = Set.new()
-            for z in cell(low.z, g.size)..cell(high.z, g.size) + 1 { for y in cell(low.y, g.size)..cell(high.y, g.size) + 1 { for x in cell(low.x, g.size)..cell(high.x, g.size) + 1 {
-                let .Some(here) = g.cells.get_view(key(x, y, z)) else { continue }
-                for n in here {
-                    if !asked.insert(n) { continue }
-                    let u = theirs[n.to_u64()]
-                    if same && (u[0] == i || u[1] == i || u[2] == i || u[0] == j || u[1] == j || u[2] == j) { continue }
-                    if through(p, q, others[u[0].to_u64()], others[u[1].to_u64()], others[u[2].to_u64()]) { count += 1 }
-                }
-            } } }
-        }
-    }
-    count
-}
-
 pub fn corners(s: ichor.cloth.Sheet) -> Vec<[u32; 3]> { [t.points for t in s.triangles] }
 
 /// Kilograms of each point of a sheet.
 pub fn weights(s: ichor.cloth.Sheet, fabrics: [ichor.cloth.Fabric]) -> Vec<f32> {
     let out = std.Vec.filled(s.points.len(), 0.0f32)
     for t in s.triangles { for p in t.points { out[p.to_u64()] += fabrics[t.fabric.to_u64()].weight * t.layers * t.bolt_area().abs() / 3.0 } }
+    out
+}
+
+/// The side of a triangle that is longest as a share of its length on the cloth, and the points at its ends.
+pub fn farthest(s: ichor.cloth.Sheet, points: [math.Vec3]) -> (f32, u32, u32) {
+    let out: (f32, u32, u32) = (0.0, 0, 0)
+    for t in s.triangles {
+        for k in 0..3 {
+            let (a, b) = (t.points[k], t.points[(k + 1) % 3])
+            let share = points[a.to_u64()].distance(points[b.to_u64()]) / t.bolt[k].distance(t.bolt[(k + 1) % 3])
+            if !(share <= out.0) { out = (share, a, b) }
+        }
+    }
     out
 }
 
@@ -87,17 +37,4 @@ pub fn stretch(s: ichor.cloth.Sheet, points: [math.Vec3]) -> (f32, f32) {
         sum += (weft + warp) * 0.5
     }
     (most, sum / s.triangles.len().to_f32())
-}
-
-test "cloth that goes through itself is found" {
-    let s = ichor.cloth.grid(0.2, 0.2, 0.02, 0)
-    let t = corners(s)
-    assert cuts(s.points, t, s.points, t, true) == 0
-    // A second one that stands upright in the first.
-    let other = ichor.cloth.grid(0.1, 0.1, 0.02, 0)
-    other.moved(math.Transform.from_rotation_translation(math.Quat.from_rotation_x(1.5), math.Vec3.new(0.003, 0.001, 0.004)))
-    let u = corners(other)
-    assert cuts(s.points, t, other.points, u, false) + cuts(other.points, u, s.points, t, false) > 10
-    other.moved(math.Transform.from_translation(math.Vec3.new(0.0, 0.1, 0.0)))
-    assert cuts(s.points, t, other.points, u, false) + cuts(other.points, u, s.points, t, false) == 0
 }
