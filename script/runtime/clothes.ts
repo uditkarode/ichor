@@ -11,8 +11,9 @@ import { Refusal, unknown } from "./refusal.js"
 import type { Library } from "./library.js"
 import type { PersonState, ThingState, World } from "./world.js"
 
-/** What a garment file says about itself, or why it can't be read. Those with a higher `order` go over those with a lower one. `size` is how large its largest piece is, in meters across and up. */
-export interface GarmentFacts { title?: string; order?: number; fabric?: string; tucked?: boolean; takes_in?: boolean; size?: [number, number]; pieces?: string[]; why?: string }
+/** What a garment file says about itself, or why it can't be read. Those with a higher `order` go over those with a lower one. `size` is how large its largest piece is, in meters across and up,
+ * and `grips` the names of the places that whoever holds it takes. */
+export interface GarmentFacts { title?: string; order?: number; fabric?: string; tucked?: boolean; takes_in?: boolean; size?: [number, number]; grips?: string[]; why?: string }
 
 /** A garment that someone wears. Without a dye it has that of its file, and without `tucked` it hangs as its file says. `thing` is the thing that it is, and
  * `as_it_is` tells that it goes on as it lay when it was put on. */

@@ -374,7 +374,7 @@ things: { desk: put("desk", { in: "office", against: "east" }), lamp: put("desk_
     kind: CLOTH,
     put: 'put("shawl", { on: "lamp" }) lays it over a thing, and { at: [0, 2, 0] } lets it fall from there. shawl.put(...) in a rule does so again, flat and with nothing that holds it but what it `hangs` by.',
     hang: 'hangs: "top" in the model lets it begin upright and held there. self.release("top") takes it down.',
-    grips: "Any number of grips at once, each with a name: self.grip(\"left\", { at: \"top_left\", by: player, bone: \"left_hand\" }), self.release(\"left\"), and self.grips for their names. `ichor help Grip` tells about strength and shift.",
+    grips: "Any number of grips at once, each with a name: self.grip(\"left\", { at: \"top_left\", by: player, bone: \"left_hand\" }), and self.release(\"left\"). A grip takes hold once what holds is within 3 cm of the cloth there, and never pulls it over: self.grips[\"left\"] has whether it holds and how many meters are missing. `ichor help Grip` tells about strength and shift.",
     with_the_mouse: PINCH,
     look: 'pose: ({ self }) => ({ fabric: self.fabric, color: self.color }) changes it while it runs. `ichor help Fabric` lists the fabrics.',
     fastenings: 'fastens: { zip: ["left", "right"], button: [[0.1, 0.9], [0.9, 0.9]] } in the model, and fastened: { zip: self.zip, button: true } in the pose, with self.zip from 0 to 1.',

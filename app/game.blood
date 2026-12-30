@@ -95,9 +95,9 @@ fn put_garments(mut j: std.json.Writer, folders: [str]) needs { std.sys.Fs } fai
             j.f64(round_to(size.x.to_f64(), 1000.0))
             j.f64(round_to(size.y.to_f64(), 1000.0))
             j.end_array()
-            j.key("pieces")
+            j.key("grips")
             j.begin_array()
-            for p in g.panels { j.str(p.name) }
+            for h in g.grips { j.str(h.name) }
             j.end_array()
         } catch { ichor.scene.BadFile { why, .. } => j.field_str("why", why), _ => ? }
         j.end_object()

@@ -6,7 +6,7 @@ import { Bot, Failed, moment, watched } from "./bot.js"
 import { Bots } from "./bots.js"
 import type { PlayersTold, WayTold } from "./bots.js"
 import { freshCamera, hasPointer, keepCamera, pointed, shownAt } from "./camera.js"
-import { clothMade, clothMistakes, fabricsIn, freshCloth, isCloth, isGarment } from "./cloth.js"
+import { clothMade, clothMistakes, fabricsIn, freshCloth, isCloth, isGarment, stillHeld } from "./cloth.js"
 import type { ClothDef } from "./cloth.js"
 import { play as playCutscene, running as filmRunning } from "./cutscene.js"
 import { choose } from "./dialogue.js"
@@ -217,7 +217,7 @@ const calls: Record<string, (text: string) => unknown> = {
     loadProblems = [...rustProblems, ...problems.map(told)]
     const known = knownPlaces(files)
     return {
-      names: declared(files, { ...known, spawned: spawnedBy(files, Object.keys(made)), models: Object.keys(library.models), figures: library.figures, garments: Object.keys(library.garments), clips: [...files.clips.keys()], animalClips: clipsOf(library.animals) }),
+      names: declared(files, { ...known, spawned: spawnedBy(files, Object.keys(made)), models: Object.keys(library.models), figures: library.figures, garments: Object.keys(library.garments), grips: [...new Set(Object.values(library.garments).flatMap(g => g.grips ?? []))].sort(), clips: [...files.clips.keys()], animalClips: clipsOf(library.animals) }),
       problems: loadProblems,
       title: files.game.title, first: files.game.first, places: [...files.places.keys()],
       tests: [...files.tests].map(([name, t]) => ({ name, place: t.place })),
@@ -950,7 +950,7 @@ function carryOver(from: WorldState, to: WorldState, kept: Kept | null = null): 
   for (const t of to.things) if (t.holder && t.holder !== "player" && !to.people.some(p => p.name === t.holder)) t.holder = null
   to.effects = (from.effects ?? []).filter(e => e.thing === null || to.things.some(t => t.name === e.thing))
   to.effects_made = from.effects_made ?? 0
-  to.grips = (from.grips ?? []).filter(g => [g.cloth, g.of].every(n => n === null || to.things.some(t => t.name === n && t.cloth)) && (!g.by || typeof g.by !== "object" || !("who" in g.by) || holds(to, g.by.who)))
+  to.grips = (from.grips ?? []).filter(g => stillHeld(files, to.things, g) && [g.cloth, g.of].every(n => n === null || to.things.some(t => t.name === n && t.cloth)) && (!g.by || typeof g.by !== "object" || !("who" in g.by) || holds(to, g.by.who))).map(g => ({ ...g, holds: g.holds ?? true, off: g.off ?? null }))
   to.grips_made = from.grips_made ?? 0
   to.loops = (from.loops ?? []).filter(l => files.sounds.has(l.name) && (l.who === null || [...to.things, ...to.people].some(x => x.name === l.who)))
   if (from.music === null || (from.music && files.recordings.has(from.music.name))) to.music = from.music

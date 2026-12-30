@@ -14,17 +14,27 @@ test "a cloth lies over what it is put on, hangs by its upper edge, and is held 
     provide { std.sys.Host, ichor.script.Js } {
         let answer = parlor("    expect(Math.abs(shawl.at[0]) < 0.01 && Math.abs(shawl.at[2] + 2) < 0.01 && shawl.at[1] > 0.5 && shawl.at[1] < 0.56, \"it is over the stand\")
     expect(Math.abs(curtain.at[1] - 1.5) < 0.01, \"its middle is a meter above its lower edge\")
-    expect(curtain.grips.join(\" \") === \"top point_2\", \"it hangs\")
+    expect(Object.keys(curtain.grips).join(\" \") === \"top point_2\" && curtain.grips[\"top\"]?.holds, \"it hangs\")
     curtain.release(\"top\")
-    expect(curtain.grips.join(\" \") === \"point_2\", \"one was let go\")
+    expect(Object.keys(curtain.grips).join(\" \") === \"point_2\", \"one was let go\")
     shawl.grip(\"left\", { at: \"top_left\", by: player, bone: \"left_hand\" })
     shawl.grip(\"right\", { at: [1, 1], by: \"stand\", shift: [0, 1, 0] })
+    expect(shawl.grips[\"left\"]?.holds === false && shawl.grips[\"left\"].off === null, \"nobody has measured yet how far it is\")
+    bot.wait(0.1)
+    expect(shawl.grips[\"left\"]?.holds && shawl.grips[\"left\"].off === 0, \"without a picture every grip holds\")
+    shawl.grip(\"left\", { at: \"top_left\", by: player, bone: \"left_hand\" })
+    shawl.grip(\"right\", { by: \"stand\", shift: [0, 1.1, 0] })
+    expect(shawl.grips[\"left\"]?.holds && shawl.grips[\"right\"]?.holds, \"what is said again goes on\")
     shawl.grip(\"left\", { by: [0, 2, 0] })
-    expect(shawl.grips.join(\" \") === \"left right\", \"the same name goes on\")
+    expect(!shawl.grips[\"left\"]?.holds, \"whoever takes over takes hold anew\")
+    bot.wait(0.1)
+    shawl.grip(\"left\", { by: [0, 2.1, 0] })
+    expect(shawl.grips[\"left\"]?.holds, \"a point that moves takes the cloth along\")
+    expect(Object.keys(shawl.grips).sort().join(\" \") === \"left right\", \"the same name goes on\")
     shawl.put({ at: [2, 2, 1] })
-    expect(shawl.grips.length === 0, \"nothing holds it where it was put anew\")
+    expect(!Object.keys(shawl.grips).length, \"nothing holds it where it was put anew\")
     curtain.put({ at: [3, 1, -2] })
-    expect(curtain.grips.length === 2, \"it hangs again\")
+    expect(Object.keys(curtain.grips).length === 2, \"it hangs again\")
     bot.wait(0.1)
     expect(Math.abs(shawl.at[0] - 2) < 0.01 && Math.abs(shawl.at[1] - 2) < 0.02, \"it is where it was put\")")?
         assert answer.contains("\"ok\":true,\"passed\":1")
@@ -38,11 +48,11 @@ test "a line meets a cloth where it is, and takes hold of the first one" {
     const beside = world.ray([0.7, 3, -2.1], { along: [0, -1, 0], meters: 5 })
     expect(beside?.what?.name !== \"shawl\", \"and goes past it beside it\")
     expect(world.grip(\"fingers\", { by: { from: [3.2, 1.5, 2], to: [3.2, 1.5, -5] } })?.name === \"curtain\", \"it takes the curtain\")
-    expect(world.grips.join() === \"fingers\" && !curtain.grips.includes(\"fingers\"), \"the grip is one of the world\")
+    expect(Object.keys(world.grips).join() === \"fingers\" && !curtain.grips[\"fingers\"], \"the grip is one of the world\")
     world.grip(\"fingers\", { nearer: 0.5 })
     world.release(\"fingers\")
-    expect(world.grips.length === 0, \"it lets go\")
-    expect(world.grip(\"fingers\", { by: { from: [9, 1, 9], to: [9, 1, 20] } }) === null && world.grips.length === 0, \"there is nothing to hold\")")?
+    expect(!world.grips[\"fingers\"], \"it lets go\")
+    expect(world.grip(\"fingers\", { by: { from: [9, 1, 9], to: [9, 1, 20] } }) === null && !world.grips[\"fingers\"], \"there is nothing to hold\")")?
         assert answer.contains("\"ok\":true,\"passed\":1")
     }
 }
@@ -66,6 +76,7 @@ test "what a cloth can't have is told with what would fit" {
         assert told("color: self.color", "turn: 20", "")?.contains("whose pose has no turn")
         assert told("", "", "    world.thing(\"stand\").grip(\"a\", { at: \"top\", by: player })")?.contains("stand is no cloth")
         assert told("", "", "    shawl.grip(\"a\", { by: player })")?.contains("does not say at which part")
+        assert told("", "", "    world.grip(\"a\", { by: { from: [0, 3, -2], to: [0, 0, -2] } }); shawl.grip(\"b\", { at: \"top\" }); world.grip(\"a\", { by: player } as never)")?.contains("a took hold of shawl where a line met it")
         assert told("", "", "    shawl.grip(\"a\", { at: \"top\", by: player, strength: 0 })")?.contains("a strength above 0 newtons")
         assert told("\"silk\", color", "\"tin\", color", "")?.contains("\"ok\":false")
     }
@@ -156,18 +167,49 @@ test "a garment lies on its back with its neck to the front of the thing, or han
     let c = Cloth.new(0, weave, math.Vec3.X, math.Quat.IDENTITY)
     // The hem at the back, the neck, and the chest 20 cm in front of both.
     let points = [math.Vec3.new(0.0, 0.8, -0.1), math.Vec3.new(0.0, 1.4, -0.1), math.Vec3.new(0.0, 1.2, 0.1)]
-    let pieces: Vec<GarmentPiece> = [GarmentPiece { name: "back", size: math.Vec2.new(0.5, 0.6), points: [(0, math.Vec2.ZERO), (1, math.Vec2.Y)] }]
+    let pieces: Vec<GarmentPiece> = [GarmentPiece { name: "back", points: [(0, math.Vec2.ZERO), (1, math.Vec2.Y)] }]
+    let places: Vec<GarmentPlace> = [GarmentPlace { name: "neck", points: [1] }, GarmentPlace { name: "chest", points: [2] }]
     let hung = Cloth.new(0, weave, math.Vec3.X, math.Quat.IDENTITY)
-    c.sew(4, math.Vec3.X, points, [0, 1, 2], pieces.clone())
+    c.sew(4, math.Vec3.X, points, [0, 1, 2], pieces.clone(), places.clone())
     assert c.sheet == 4 && c.color == math.Vec3.X && c.count() == 3
     let lies = c.begins()
     assert lies[0].distance(math.Vec3.new(1.0, 0.0, 0.3)) < 1.0e-5 && lies[1].distance(math.Vec3.new(1.0, 0.0, -0.3)) < 1.0e-5 && lies[2].distance(math.Vec3.new(1.0, 0.2, -0.1)) < 1.0e-5
-    assert c.held_on("back", math.Vec2.new(0.0, 0.9)) == [1u32] && c.held_on("hood", math.Vec2.ZERO) == [] && c.held_near(math.Vec3.new(1.0, 1.0, -0.1)) == [2u32]
+    let grip = ClothGrip { id: 1, cloth: 0 }
+    assert c.taken(ClothGrip { place: "neck", ..grip }) == ([1u32], 0.0f32) && c.taken(ClothGrip { place: "hood", ..grip }).0 == []
+    let near = c.taken(ClothGrip { near: [1.0, 0.25, -0.1], ..grip })
+    assert near.0 == [2u32] && (near.1 - 0.05).abs() < 1.0e-5
     c.now = c.begins()
     assert c.drawn_out(0, 1) is .Some(whole) && (whole.share - 1.0).abs() < 1.0e-5
     c.now[1] = math.Vec3.new(1.0, 0.0, -9.0)
     assert c.drawn_out(0, 1) is .Some(torn) && torn.point == 1 && c.fault(torn, 3).contains("the wool of coat flies apart: in frame 3 its point [0.0, 1.0] of its back is at")
     hung.weave.upright = true
-    hung.sew(4, math.Vec3.X, points, [0, 1, 2], pieces)
+    hung.sew(4, math.Vec3.X, points, [0, 1, 2], pieces, places)
     assert hung.begins()[1].distance(math.Vec3.new(1.0, 0.6, 0.1)) < 1.0e-5 && hung.begins()[2].distance(math.Vec3.new(1.0, 0.4, -0.1)) < 1.0e-5
+}
+
+test "a cloth that was held hangs at the same hands again, however it lies where it was put" {
+    let weave = Weave { name: "coat", size: math.Vec2.new(0.6, 0.8), upright: false, fabric: "wool", color: math.Vec3.ONE, garment: "jacket", figure: "Bea" }
+    // Both shoulders and the hem.
+    let points = [math.Vec3.new(-0.2, 1.4, 0.0), math.Vec3.new(0.2, 1.4, 0.0), math.Vec3.new(0.0, 0.8, 0.0)]
+    for upright in [false, true] {
+        let c = Cloth.new(0, Weave { upright, ..weave.clone() }, math.Vec3.new(3.0, 0.0, 1.0), math.Quat.from_rotation_y(2.0))
+        c.sew(4, math.Vec3.X, points, [0, 1, 2], [], [])
+        // One hand has a shoulder, and the rest is below it.
+        c.hang_at([([1u32], math.Vec3.new(0.0, 1.5, 0.0))])
+        assert c.point(1).distance(math.Vec3.new(0.0, 1.5, 0.0)) < 1.0e-5 && (c.point(2).y - 0.9).abs() < 1.0e-5
+        // Two hands that are farther apart than the shoulders have it between them.
+        c.hang_at([([0u32], math.Vec3.new(1.0, 1.5, 0.3)), ([1u32], math.Vec3.new(1.0, 1.5, -0.3))])
+        assert c.point(0).distance(math.Vec3.new(1.0, 1.5, 0.2)) < 1.0e-5 && c.point(1).distance(math.Vec3.new(1.0, 1.5, -0.2)) < 1.0e-5
+        assert c.point(2).distance(math.Vec3.new(1.0, 0.9, 0.0)) < 1.0e-5
+    }
+}
+
+test "how far a grip is from its place on the cloth is measured from a hand, and from a line beside it" {
+    let c = Cloth.new(0, Weave { name: "a", size: math.Vec2.new(2.0, 1.0), upright: false, fabric: "wool", color: math.Vec3.ONE }, math.Vec3.ZERO, math.Quat.IDENTITY)
+    c.now = [math.Vec3.ZERO, math.Vec3.X, math.Vec3.new(0.0, 0.0, 5.0)]
+    assert (c.gap([0, 1], math.Vec3.new(0.9, 0.0, 0.0)) - 0.1).abs() < 1.0e-6
+    assert (c.gap_beside([0, 1], math.Vec3.new(0.5, 3.0, 0.0), math.Vec3.Y.scale(-1.0)) - 0.5).abs() < 1.0e-6
+    // Nothing of what is behind it is on the line.
+    assert (c.gap_beside([0], math.Vec3.new(0.0, 3.0, 0.0), math.Vec3.Y) - 3.0).abs() < 1.0e-6
+    assert c.middle_of([0, 1]) == math.Vec3.new(0.5, 0.0, 0.0)
 }

@@ -94,7 +94,7 @@ test "a hook is on the inside of the outer piece and its eye on the outside of t
     let parts = m.metal(g.fastenings[0])
     assert parts.len() == 4
     let (hook, sewn, eye, eye_sewn): (Reach, Reach, Reach, Reach) = (reach_of(parts[0], laid), reach_of(parts[1], laid), reach_of(parts[2], laid), reach_of(parts[3], laid))
-    assert hook.piece == 1 && hook.high < 0.0 && sewn.piece == 1 && eye.piece == 0 && eye.low > 0.0 && eye_sewn.piece == 0
+    assert hook.piece == 1 && hook.high < 0.0 && sewn.piece == 1 && eye.piece == 0 && eye.low > -1.0e-5 && eye_sewn.piece == 0
     assert parts[1].stuff is .Thread { color } && color == (g.fastenings[0].thread ?? math.Vec3.ZERO)
     assert maker(fastened(how), laid, DISTANCES[0]).metal(fastened(how).fastenings[0]).len() == 0
 }

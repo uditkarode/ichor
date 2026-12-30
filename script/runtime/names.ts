@@ -14,6 +14,8 @@ export interface Known {
   models: string[]
   figures: string[]
   garments: string[]
+  /** The places that the files of all garments name for grips. */
+  grips: string[]
   /** The movements that the game brings itself. */
   clips: string[]
   /** Clips of the figures that are animals. */
@@ -47,6 +49,7 @@ ${main === undefined ? "" : "  interface TextFile { texts: typeof the_texts }\n"
   interface AnimalClips { ${all(known.animalClips)} }
   interface Figures { ${all(known.figures)} }
   interface Garments { ${all(known.garments)} }
+  interface GarmentGrips { ${all(known.grips)} }
   interface Clips { ${all(known.clips)} }
   interface Places { ${all(files.places.keys())} }
   interface Cutscenes { ${all(files.cutscenes.keys())} }

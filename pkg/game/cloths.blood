@@ -11,8 +11,10 @@ pub struct Weave {
     pub settled: f32 = 0.0, pub hem: f32 = 0.0
     pub garment: str = "", pub figure: str = "", pub own: bool = false
 }
-/// A piece of a garment: meters across it and up, and its points, each with where it is on the piece from 0 to 1.
-pub struct GarmentPiece { pub name: str, pub size: math.Vec2, pub points: Vec<(u32, math.Vec2)> }
+/// A piece of a garment: its points, each with where it is on the piece from 0 to 1.
+pub struct GarmentPiece { pub name: str, pub points: Vec<(u32, math.Vec2)> }
+/// A place that the file of a garment names for grips, with the points of the cloth that whoever takes it there has in hand.
+pub struct GarmentPlace { pub name: str, pub points: Vec<u32> }
 
 /// Meters between the points of a cloth that the graphics card moves, which small folds need, and the most points of one. A larger cloth has them
 /// farther apart.
@@ -25,6 +27,8 @@ priv const TEETH: f32 = 0.02
 priv const MOST_PAIRS: f32 = 200.0
 /// Meters around the middle of a grip within which it holds a cloth, as between two fingers.
 priv const PINCHED: f32 = 0.012
+/// Meters from the cloth within which a grip takes hold of it.
+pub const TAKES_WITHIN: f32 = 0.03
 /// What tells of cloth that has flown apart.
 priv const TORN: f32 = 1.0e6
 /// Meters above a cloth from where one sees whether it is in a room.
@@ -54,21 +58,29 @@ pub struct Cloth {
     /// Where each of them is on the cloth, and three for each triangle.
     pub spots: Vec<math.Vec2> = []
     pub triangles: Vec<u32> = []
-    /// For a garment, its pieces, and where its points are from where it was laid down.
+    /// For a garment, its pieces, the places that it is held at, and where its points are from where it was laid down.
     pub pieces: Vec<GarmentPiece> = []
+    pub places: Vec<GarmentPlace> = []
     pub laid_out: Vec<math.Vec3> = []
     /// Whether someone wears it or is getting into it, so that it moves with their clothes.
     pub worn: bool = false
 }
 
-/// Something that holds a cloth, as the scripts tell it. It takes hold of `part`, which is the two ends of a line on the cloth, of what is nearest to
-/// `near`, or of what the line from `eye` along `way` meets first. What holds it is that line, a thing, someone as in `host.hold` with a part of their
-/// body, or the point `at`. Without any of these it stays where it is.
+/// Something that holds a cloth, as the scripts tell it. It takes hold of `part`, which is the two ends of a line on the cloth, of a `place` that the file
+/// of a garment names, of what lies at `near`, or of what the line from `eye` along `way` meets first. What holds it is that line, a thing, someone as in
+/// `host.hold` with a part of their body, or the point `at`. Without any of these it stays where it is. `holds` tells that it had hold of the cloth already
+/// when this was said, as in a saved game.
 @derive(std.Json) pub struct ClothGrip {
-    pub id: u64, pub cloth: u64, pub part: Vec<f64> = [], pub piece: str = "", pub near: Vec<f64> = [], pub strength: Option<f64> = .None, pub nearer: f64 = 0.0
+    pub id: u64, pub cloth: u64, pub part: Vec<f64> = [], pub place: str = "", pub holds: bool = false, pub near: Vec<f64> = [], pub strength: Option<f64> = .None, pub nearer: f64 = 0.0
     pub eye: Vec<f64> = [], pub way: Vec<f64> = [], pub thing: Option<u64> = .None, pub person: Option<u64> = .None, pub bone: str = "", pub shift: Vec<f64> = [], pub at: Vec<f64> = []
 }
 @derive(std.Json) priv struct Clutch { grips: Vec<ClothGrip> }
+
+/// What became of a grip in the picture: whether it holds, and the meters that are left between what holds it and its place on the cloth.
+@derive(Copy) pub struct Grasp { pub id: u64, pub holds: bool, pub off: f32 }
+
+/// Whether nothing holds it but the air, so that it stays where it is.
+pub fn ClothGrip.stays(g: ClothGrip) -> bool { g.eye.len() == 0 && g.at.len() == 0 && g.thing is .None && g.person is .None }
 
 /// The cloths among the models that the scripts hand over.
 fn weaves_in(text: str) -> Vec<Weave> {
@@ -142,7 +154,7 @@ fn Stage.weave(mut st: Stage, mut s: ichor.scene.Scene, thing: u64, t: Placement
 }
 
 /// Gives a garment the sheet that was cut for it. `points` are where that is on someone who wears it, with their front to +z, and `color` is that of its file.
-pub fn Cloth.sew(mut c: Cloth, sheet: u32, color: math.Vec3, points: [math.Vec3], move triangles: Vec<u32>, move pieces: Vec<GarmentPiece>) {
+pub fn Cloth.sew(mut c: Cloth, sheet: u32, color: math.Vec3, points: [math.Vec3], move triangles: Vec<u32>, move pieces: Vec<GarmentPiece>, move places: Vec<GarmentPlace>) {
     // It lies on its back with its upper end to the front of the thing, or hangs with its own front there.
     let turned = [if c.weave.upright { math.Vec3.new(-p.x, p.y, -p.z) } else { math.Vec3.new(p.x, p.z, -p.y) } for p in points]
     let (low, high) = (turned[0], turned[0])
@@ -155,33 +167,31 @@ pub fn Cloth.sew(mut c: Cloth, sheet: u32, color: math.Vec3, points: [math.Vec3]
     c.sheet = sheet
     c.triangles = move triangles
     c.pieces = move pieces
+    c.places = move places
     if c.weave.own {
         c.weave.color = color
         c.color = color
     }
 }
 
-/// The points that a grip holds at a place on a piece of a garment, from 0 to 1 across it and up. Nothing for a piece that it doesn't have.
-pub fn Cloth.held_on(c: Cloth, piece: str, at: math.Vec2) -> Vec<u32> {
-    for p in c.pieces {
-        if p.name != piece { continue }
-        let out: Vec<u32> = []
-        let (nearest, least): (u32, f32) = (0, 1.0e9)
-        for (i, there) in p.points {
-            let far_ = there.sub(at).mul(p.size).length()
-            if far_ <= PINCHED && !out.contains(i) { out.push(i) }
-            if far_ < least {
-                least = far_
-                nearest = i
-            }
-        }
-        return if out.len() == 0 { [nearest] } else { out }
+/// The points that a grip takes in hand, or nothing for one of a line, which only the graphics card finds, and for a place that this garment doesn't have. For
+/// one that takes what lies at a point of the world, they come with the meters from there to the cloth.
+pub fn Cloth.taken(c: Cloth, g: ClothGrip) -> (Vec<u32>, f32) {
+    if g.near.len() == 3 {
+        let to = vec(g.near, 0)
+        let points = c.held_near(to)
+        let off = c.gap(points, to)
+        return (points, off)
     }
-    []
+    if g.place != "" {
+        for p in c.places { if p.name == g.place { return (p.points.clone(), 0.0) } }
+        return ([], 0.0)
+    }
+    if g.part.len() == 4 { (c.held_at(math.Vec2.new(g.part[0].to_f32(), g.part[1].to_f32()), math.Vec2.new(g.part[2].to_f32(), g.part[3].to_f32())), 0.0) } else { ([], 0.0) }
 }
 
 /// The points that a grip holds which takes what is nearest to a place.
-pub fn Cloth.held_near(c: Cloth, to: math.Vec3) -> Vec<u32> {
+priv fn Cloth.held_near(c: Cloth, to: math.Vec3) -> Vec<u32> {
     if c.weave.garment == "" {
         let near = c.nearest(to)
         return c.held_at(near, near)
@@ -195,6 +205,50 @@ pub fn Cloth.held_near(c: Cloth, to: math.Vec3) -> Vec<u32> {
         }
     }
     [i.to_u32() for i in 0..c.count() if c.point(i).distance(c.point(nearest)) <= PINCHED]
+}
+
+/// Meters from a place to the nearest of some points.
+pub fn Cloth.gap(c: Cloth, points: [u32], to: math.Vec3) -> f32 {
+    let least: f32 = 1.0e9
+    for p in points { least = std.f32.min(least, c.point(p.to_u64()).distance(to)) }
+    least
+}
+/// Meters from a line, which begins at `from_` and goes on along `way`, to the nearest of some points.
+pub fn Cloth.gap_beside(c: Cloth, points: [u32], from_: math.Vec3, way: math.Vec3) -> f32 {
+    let least: f32 = 1.0e9
+    for p in points {
+        let off = c.point(p.to_u64()).sub(from_)
+        least = std.f32.min(least, off.sub(way.scale(std.f32.max(off.dot(way), 0.0))).length())
+    }
+    least
+}
+/// The middle of some points.
+pub fn Cloth.middle_of(c: Cloth, points: [u32]) -> math.Vec3 {
+    let sum = math.Vec3.ZERO
+    for p in points { sum = sum.add(c.point(p.to_u64())) }
+    sum.scale(1.0 / points.len().to_f32())
+}
+
+/// Lays it down anew so that it hangs at those who held it, as when a saved game goes on. `held` has the points of each grip and where it is now. With two of
+/// them it is turned so that the line between the first and the one that is farthest from it runs as that between the hands does.
+pub fn Cloth.hang_at(mut c: Cloth, held: [(Vec<u32>, math.Vec3)]) {
+    c.now = []
+    let upright = if c.weave.upright { math.Quat.IDENTITY } else { math.Quat.from_rotation_x(std.f32.PI * 0.5) }
+    c.turn = math.Quat.from_rotation_y(turned_by(c.turn)).mul(upright)
+    let far_: u64 = 0
+    for i in 1..held.len() { if held[i].1.distance(held[0].1) > held[far_].1.distance(held[0].1) { far_ = i } }
+    if far_ > 0 {
+        let (own, hands) = (c.middle_of(held[far_].0).sub(c.middle_of(held[0].0)), held[far_].1.sub(held[0].1))
+        c.turn = math.Quat.from_rotation_y(std.f32.atan2(own.z, own.x) - std.f32.atan2(hands.z, hands.x)).mul(c.turn)
+    }
+    let off = math.Vec3.ZERO
+    for (points, to) in held { off = off.add(to.sub(c.middle_of(points)).scale(1.0 / held.len().to_f32())) }
+    c.at = c.at.add(off)
+}
+/// How far something is turned around the upright line.
+priv fn turned_by(q: math.Quat) -> f32 {
+    let ahead = q.mul_vec3(math.Vec3.X)
+    std.f32.atan2(-ahead.z, ahead.x)
 }
 
 /// How many points it has.
@@ -390,6 +444,11 @@ fn Stage.answer_cloth(mut st: Stage, m: ichor.motion.Motion, what: str, text: st
             .Some([])
         }
         "slips" => .Some([id.to_f64() for id in std.mem.replace(mut st.cloth_slips, [])])
+        "holds" => {
+            let out: Vec<f64> = [if st.cloth_measured { 1.0 } else { 0.0 }]
+            for x in st.cloth_grasps { for v in [x.id.to_f64(), if x.holds { 1.0 } else { 0.0 }, x.off.to_f64()] { out.push(v) } }
+            .Some(out)
+        }
         "cloths" => {
             let out: Vec<f64> = []
             for c in st.cloths {
@@ -420,6 +479,7 @@ fn Stage.lay(mut st: Stage, thing: u64, at: math.Vec3, turn: math.Quat) { if st.
 fn Stage.lay_all(mut st: Stage) {
     st.cloth_grips = []
     st.cloth_slips = []
+    st.cloth_grasps = []
     for c in mut st.cloths {
         let (at, turn) = c.home
         c.fabric = c.weave.fabric.clone()

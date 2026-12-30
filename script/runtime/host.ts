@@ -203,6 +203,13 @@ export const host = {
   grips(all: string): void { ask("grips", all) },
   /** The numbers of those that something pulled the cloth out of since the last time. */
   slips(): number[] { return numbers("slips") },
+  /** Whether there is a picture that measures the grips, and for each that it has measured by its number whether it holds, and how many meters are left
+   * between what holds it and its place on the cloth. */
+  holds(): { measures: boolean; all: Map<number, { holds: boolean; off: number }> } {
+    const n = numbers("holds"), all = new Map<number, { holds: boolean; off: number }>()
+    for (let i = 1; i < n.length; i += 3) all.set(n[i]!, { holds: n[i + 1] !== 0, off: n[i + 2]! })
+    return { measures: n[0] === 1, all }
+  },
   /** The middle of each cloth as it is now, and whether it lies still. */
   cloths(): { thing: number; at: V3; rests: boolean }[] {
     const n = numbers("cloths"), out = []

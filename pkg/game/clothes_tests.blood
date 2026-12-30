@@ -1,7 +1,7 @@
 /// Tests of what the rules of a game do with clothes. What the cloth does is not a part of them.
 namespace ichor.game
 
-priv const CLOSET: str = "{\"models\":{\"crate\":[0.6,0.5,0.5]},\"figures\":[\"Ann\",\"Bea\"],\"bodies\":[\"Bea\"],\"garments\":{\"jeans\":{\"title\":\"Jeans\",\"order\":10,\"takes_in\":true,\"fabric\":\"denim\"},\"tee\":{\"title\":\"T-shirt\",\"order\":20,\"fabric\":\"jersey\"},\"jacket\":{\"title\":\"Jacket\",\"order\":40,\"fabric\":\"wool\",\"size\":[0.6,0.8],\"pieces\":[\"back\",\"collar\"]},\"torn\":{\"why\":\"it has no order\"}}}"
+priv const CLOSET: str = "{\"models\":{\"crate\":[0.6,0.5,0.5]},\"figures\":[\"Ann\",\"Bea\"],\"bodies\":[\"Bea\"],\"garments\":{\"jeans\":{\"title\":\"Jeans\",\"order\":10,\"takes_in\":true,\"fabric\":\"denim\"},\"tee\":{\"title\":\"T-shirt\",\"order\":20,\"fabric\":\"jersey\"},\"jacket\":{\"title\":\"Jacket\",\"order\":40,\"fabric\":\"wool\",\"size\":[0.6,0.8],\"grips\":[\"collar\",\"hem\"]},\"torn\":{\"why\":\"it has no order\"}}}"
 priv const BEA: str = "import { character } from \"ichor\"\nexport default character({\n  figure: \"Bea\",\n  wear: [{ garment: \"tee\", dye: \"#aa3333\" }, \"jeans\"],\n  wardrobe: [[\"jeans\", \"tee\", \"jacket\"]],\n  sight: false,\n  events: { go_out({ self }) { self.wear([...self.wears, \"jacket\"]) } },\n})\n"
 priv const WARDROBE_HALL: str = "import { place, put } from \"ichor\"\nexport default place({ things: { bea: put(\"bea\", { at: [0, 0, -2] }) }, start: { at: [0, 0, 1] } })\n"
 priv fn clothes_test(what: str) -> str { "import { test } from \"ichor\"\nexport default test({\n  place: \"hall\",\n  play({ bot, world, player, expect }) {\n    const bea = world.thing(\"bea\")\n    const has = (names: string): boolean => bea.wears.map(w => w.garment).join(\" \") === names\n    void [bot, player, expect, has]\n    $what\n  },\n})\n" }
@@ -111,16 +111,20 @@ test "a garment that is a thing is the one that someone wears, and a thing again
     }
 }
 
-test "a garment that is a thing says for whom it is cut, and is held by its pieces" {
+test "a garment that is a thing says for whom it is cut, and is held at the places that its file names" {
     provide { std.sys.Host, ichor.script.Js } {
         assert with_coat(COAT, "player.wear([coat])")?.contains("coat is cut for Bea, and player has the figure none")
         assert with_coat(COAT.replace("\"Bea\"", "\"Ann\""), "bot.wait(0.1)")?.contains("no garment can be cut for Ann")
         assert with_coat(COAT.replace("\"jacket\"", "\"torn\""), "bot.wait(0.1)")?.contains("the garment torn can't be read: it has no order")
         assert with_coat(COAT, "bea.wear([\"jacket\", coat])")?.contains("jacket is twice in the clothes of one person")
         assert with_coat(COAT, "bea.wear([{ garment: \"jacket\", as_it_is: true }])")?.contains("only a thing of the place lies somewhere")
-        assert with_coat(COAT, "coat.grip(\"hand\", { at: \"top\", by: bea })")?.contains("a garment is gripped by one of its pieces")
-        assert with_coat(COAT, "coat.grip(\"hand\", { at: { piece: \"hood\" }, by: bea })")?.contains("\"valid\":[\"back\",\"collar\"]")
-        let held = with_coat(COAT, "coat.grip(\"hand\", { at: { piece: \"collar\", at: [0.5, 1] }, by: bea }); expect(coat.grips.length === 1, \"held\"); bea.wear([coat]); expect(coat.grips.length === 0, \"on her\")")?
+        assert with_coat(COAT, "coat.grip(\"hand\", { at: \"top\" as never, by: bea })")?.contains("\"valid\":[\"collar\",\"hem\"]")
+        assert with_coat(COAT, "coat.grip(\"hand\", { at: [0.5, 1], by: bea })")?.contains("a garment is held at a place that its file names")
+        let held = with_coat(COAT, "coat.grip(\"hand\", { at: \"collar\", by: bea }); coat.grip(\"other\", { at: [0, 1, 0], by: player }); bot.wait(0.1); expect(coat.grips[\"hand\"]?.holds && coat.grips[\"other\"]?.holds, \"held\"); bea.wear([coat]); expect(!coat.grips[\"hand\"], \"on her\")")?
         assert held.contains("\"ok\":true,\"passed\":1")
+        // It can hang by some of these places from the start.
+        let hangs: fn(str) -> str = { by => COAT.replace("figure:", "hangs: $by, figure:") }
+        assert with_coat(hangs("\"collar\""), "expect(Object.keys(coat.grips).join() === \"collar\", \"it hangs\"); coat.release(\"collar\"); expect(!coat.grips[\"collar\"], \"let go\")")?.contains("\"ok\":true,\"passed\":1")
+        assert with_coat(hangs("\"hood\" as never"), "bot.wait(0.1)")?.contains("\"valid\":[\"collar\",\"hem\"]")
     }
 }
