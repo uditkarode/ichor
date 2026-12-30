@@ -5,6 +5,7 @@
  * someone comes to have on, and the engine has them ready. A garment can be a thing of the place, too, and then it is that same
  * cloth that someone wears.
  */
+import { host } from "./host.js"
 import { fastenedIn, isGarment, loosen } from "./cloth.js"
 import type { Files, OutfitDef, WardrobeDef, WearDef } from "./defs.js"
 import { Refusal, unknown } from "./refusal.js"

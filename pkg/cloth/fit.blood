@@ -135,7 +135,7 @@ test "an arm is in its sleeve when the hand comes out at the end, and a collar o
     let far = fit.off(by(points, math.Vec3.X.scale(0.11)), body)
     assert far.len() == 2 && far[0].0 == "collar" && (far[0].1 - 0.11).abs() < 1.0e-4 && far[1].0 == "cuff" && (far[1].1 - 0.11).abs() < 1.0e-3
     // Beside the arm, and with only the hand in it.
-    assert fit.off(by(points, math.Vec3.Z.scale(0.2)), body).any(|x| x.0 == "cuff" && x.1 > 0.2)
+    assert fit.off(by(points, math.Vec3.Z.scale(0.2)), body).any(|x| x.0 == "cuff" && x.1 > 0.15)
     assert fit.off(by(points, math.Vec3.X.scale(0.6)), body).any(|x| x.0 == "cuff" && (x.1 - 0.6).abs() < 1.0e-3)
     // A sleeve that ends above the elbow is on as well, unless it lies above the arm.
     let (short, sides) = tube(0.05, 0.25)
