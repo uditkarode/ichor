@@ -22,7 +22,7 @@ You need:
 
 ```sh
 tools/fetch_bistro.sh       # downloads the street, 2.3 GB
-uv run tools/people.py      # downloads the people, 700 MB
+uv run tools/people.py      # downloads the people, 1.7 GB
 uv run tools/props.py       # downloads the objects, like food and bikes, 240 MB
 uv run tools/materials.py   # downloads the materials that games build rooms with, 290 MB
 uv run tools/fabrics.py     # downloads scans of cloth and makes its threads and stitches out of them, 1.2 GB
