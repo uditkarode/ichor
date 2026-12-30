@@ -328,8 +328,8 @@ pub fn Drape.fell(mut d: Drape, solid: ichor.scene.RigSolid, move points: Vec<Ve
 }
 
 /// Steps in which a garment is drawn together: at most so many, the first of them without weight, and the last ones, again at most so many, with little of it,
-/// so that nothing stays stretched by it but still lies on what holds it. `folds` says whether the triangles are small enough for what a crease folds over to
-/// lie on the side that the crease says.
+/// so that nothing stays stretched by it but still lies on what holds it. `folds` says whether the triangles are small enough for pieces that a crease
+/// folds over. Where they are not, these are in the way of nothing, since they are put on anew.
 @derive(Copy) struct Steps { most: u64, light: u64, last: u64, folds: bool }
 
 /// First that is done in triangles that are `ROUGH` times as large. Each step takes a quarter of the time then and moves everything twice as far. After
