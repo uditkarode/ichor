@@ -1481,8 +1481,12 @@ declare module "ichor" {
     readonly is?: "leaves" | "trunk" | "twigs" | "wood" | "paint" | "wall" | "ground" | "glass" | "curtain" | "awning" | "bulbs" | "lamp"
     /** How it sounds. */
     readonly like?: "stone" | "plaster" | "brick" | "wood" | "glass" | "metal" | "fabric" | "ceramic" | "plastic" | "rubber" | "grass"
-    /** What it is woven or knitted of. */
+    /** What it is woven or knitted of. Then `bolt` or `threads` says how its threads run, unless the file does. */
     readonly fabric?: Fabric
+    /** How many meters of cloth 1 is in its texture coordinates, across and down. The warp runs up in the picture, or is turned clockwise from there by the degrees of a third number. */
+    readonly bolt?: readonly [wide: number, high: number, turn?: number]
+    /** For a mesh whose picture stretches: `flat` lays its pieces flat, and the warp runs up in the picture. With `hang` it runs up each piece as it stands, as in clothes. */
+    readonly threads?: "flat" | "hang"
   }>>
   /**
    * A scene of your own to build places on, the default export of a file in assets/: a glTF or FBX file with a street, a yard or a whole house, and
@@ -1626,7 +1630,7 @@ declare module "ichor" {
    * @example
    * export default model({ size: [0.5, 0.15, 0.4], parts: [{ box: [0.5, 0.15, 0.4], swell: 0.02, material: { color: "#7a2f2a", fabric: "corduroy" } }] })
    * // assets/scarecrow.ts, for assets/scarecrow.glb with the materials Coat and Trousers
-   * export default model({ size: [0.7, 1.8, 0.4], file: "scarecrow.glb", materials: { Coat: { fabric: "wool" }, Trousers: { fabric: "denim" } } })
+   * export default model({ size: [0.7, 1.8, 0.4], file: "scarecrow.glb", materials: { Coat: { fabric: "wool", threads: "hang" }, Trousers: { fabric: "denim", threads: "hang" } } })
    */
   export type Fabric = "cotton" | "twill" | "denim" | "jersey" | "rib" | "knit" | "fleece" | "wool" | "corduroy" | "nylon" | "satin" | "linen" | "leather" | "silk"
   /** The materials of the engine, and those of the game. */

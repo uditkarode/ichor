@@ -11,9 +11,9 @@ NAME_lean.dds: how far the surface leans across the warp in red, and along it in
 NAME_look.dds: in red the share of light that is reflected there over the mean, in green how much of what is seen is warp, in blue
 the square of the slope, and in alpha the height.
 All are shares of numbers that the tool writes into shaders/core/threads.h.
-They come from scans of real cloth of known size, which are CC0 and are downloaded to assets/cache/fabrics: those of colormass at
-Poly Haven, and the leather of ambientCG. No good scan is there of nylon taffeta and of ribs. Taffeta is an exact pattern, and ribs are
-the stitches of a scan in folds.
+Most come from scans of real cloth of known size, which are CC0 and are downloaded to assets/cache/fabrics: those of colormass at
+Poly Haven, and the leather of ambientCG. Denim, jersey, nylon and silk are drawn thread by thread from the counts of their threads, as the
+scans show them without the shape of single yarns or are of other counts, and ribs are the stitches of a scan in folds.
 """
 import io
 import pathlib
@@ -23,7 +23,7 @@ import urllib.request
 import zipfile
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 from scipy.ndimage import gaussian_filter, map_coordinates
 
 from pack import put, to_dds
@@ -42,9 +42,6 @@ Image.MAX_IMAGE_PIXELS = None
 SCANS = {
     "cotton": ("stretch_poplin", 291.02, 45.0, 0.47, 0, 1.0, 1.9, 0.62),
     "twill": ("terlenka", 265.71, 45.0, 0.55, 0, 1.0, 1.7, 0.67),
-    # The denim of jeans has about 60 threads of warp and 40 of weft to an inch, and the scan has 79 and 56.
-    "denim": ("denim_fabric_05", 270.15, 50.0, 0.70, 0, 1.3, 1.3, 0.85),
-    "jersey": ("cotton_jersey", 263.60, 45.0, 0.70, 1, 1.0, 1.8, 0.8),
     "rib": ("jogging_melange", 273.47, 48.0, 0.92, 0, 1.0, 1.5, 0.8),
     # A sweater of machines with seven needles to an inch has about 4.5 stitches to a centimeter, and the scan has 5.2.
     "knit": ("knitted_fleece", 266.36, 45.0, 1.75, 0, 1.2, 1.5, 0.75),
@@ -206,21 +203,16 @@ def from_scan(name):
         return lean, shade, np.full_like(shade, warps), wide
     if name in PILE:
         return lean, shade, np.full_like(shade, warps), wide
-    # White weft, the points where a long thread is held down, or else what is steep along the warp and not across it.
-    if name == "denim":
-        under = light / soft(light, 1.5 * thread)
-    elif name == "satin":
+    # The points where a long thread is held down, or else what is steep along the warp and not across it.
+    if name == "satin":
         under = soft((lean**2).sum(2), 0.05 * thread)
     else:
         x, y = (soft(lean[..., c] ** 2, 0.22 * thread) for c in range(2))
         under = y / (x + y + 1e-9)
+        # A few threads that lie flatter must not make one of both ways win there.
+        under /= soft(under, 1.5 * thread)
     order = np.argsort(np.argsort(under, None)).reshape(under.shape) / under.size
-    warp = soft(smooth(warps + 0.08, warps - 0.08, order), 0.7)
-    if name == "denim":
-        # The shader gives the weft its lighter color, so the shade is only what is left without that.
-        steps = np.clip((warp * 16).astype(int), 0, 15)
-        shade = shade / soft((np.bincount(steps.ravel(), shade.ravel(), 16) / np.maximum(np.bincount(steps.ravel(), minlength=16), 1))[steps], 0.7)
-    return lean, shade, warp, wide
+    return lean, shade, soft(smooth(warps + 0.08, warps - 0.08, order), 0.7), wide
 
 
 def rib():
@@ -248,10 +240,10 @@ def rib():
     return lean, shade, take(warp), wide
 
 
-def nylon():
-    """Taffeta of yarn that is pressed flat: 46 threads of warp and 36 of weft to a centimeter, as cloth that is sold as 210T has."""
-    rng = np.random.default_rng(4)
-    wide, warps, wefts = 0.0265, 122, 96
+def filaments(wide, warps, wefts, thick, seed, cover=(1.0, 1.0), uneven=0.0, strands=0.0):
+    """Plain weave of flat yarn without twist. `cover` is how much of their room threads of warp and weft fill, `uneven` how much a thread's width
+    and shade change along its way, and `strands` how steep the single filaments are that show on it."""
+    rng = np.random.default_rng(seed)
     texel = wide / SIDE
     y, x = np.mgrid[0:SIDE, 0:SIDE] / SIDE
     # No thread is as wide as the next one, or straight.
@@ -261,21 +253,172 @@ def nylon():
     i, j = np.floor(x).astype(int) % warps, np.floor(y).astype(int) % wefts
     u, v = 2 * (x - np.floor(x)) - 1, 2 * (y - np.floor(y)) - 1
     up = np.where((i + j) % 2 == 0, 1.0, -1.0)
+    tones = rng.normal(1, 0.03, warps), rng.normal(1, 0.03, wefts)
+
+    def along(threads, number, axis):
+        """Noise that belongs to a thread and changes slowly along it, with a spread of 1."""
+        a = gaussian_filter(rng.normal(size=(threads, SIDE)), (0, 0.05 * SIDE), mode="wrap")
+        return (a / a.std())[number, np.mgrid[0:SIDE, 0:SIDE][axis]]
+
+    more = [uneven * along(n, k, a) if uneven else 0.0 for n, k, a in ((warps, i, 0), (wefts, j, 1))]
     # A flat yarn is a lens across, and bends over the other one along its way.
-    thick = 0.00006
-    lens = lambda a: np.sqrt(np.maximum(1 - 0.92 * np.abs(a) ** 3, 0))
+    lens = lambda a, full: np.sqrt(np.maximum(1 - 0.92 * np.abs(a / full) ** 3, 0))
     bend = lambda a: np.cos(np.pi / 2 * a)
-    warp = thick * (0.5 * up * bend(v) + 0.55 * lens(u))
-    weft = thick * (-0.5 * up * bend(u) + 0.55 * lens(v))
-    share = soft((warp > weft).astype(np.float64), 0.6)
+    warp = thick * (0.5 * up * bend(v) + 0.55 * lens(u, cover[0] * (1 + more[0])))
+    weft = thick * (-0.5 * up * bend(u) + 0.55 * lens(v, cover[1] * (1 + more[1])))
+    over = warp > weft
+    share = soft(over.astype(np.float64), 0.6)
     height = soft(np.maximum(warp, weft), 0.9)
-    tone = rng.normal(1, 0.03, warps)[i] * share + rng.normal(1, 0.03, wefts)[j] * (1 - share)
+    tone = tones[0][i] * share + tones[1][j] * (1 - share)
+    if uneven:
+        tone += 0.4 * (more[0] * share + more[1] * (1 - share))
     low = smooth(0.25, 0.75, (height - height.min()) / np.ptp(height))
-    return leans(height, texel), tone * (0.72 + 0.28 * low), share, wide
+    lean = leans(height, texel)
+    if strands:
+        for axis in (0, 1):
+            fine = gaussian_filter(rng.normal(size=(SIDE, SIDE)), (12, 0.6) if axis == 0 else (0.6, 12), mode="wrap")
+            lean[..., axis] += strands * fine / fine.std() * (share if axis == 0 else 1 - share)
+    return lean, tone * (0.8 + 0.2 * low), share, wide
+
+
+def streaks(rng, turned, long, fine):
+    """Noise that repeats, drawn out into lines `long` pixels long and `fine` wide, which are `turned` degrees clockwise from up, with a spread of 1."""
+    y, x = np.fft.fftfreq(SIDE)[:, None], np.fft.rfftfreq(SIDE)[None]
+    s, c = np.sin(np.radians(turned)), np.cos(np.radians(turned))
+    along, across = x * s - y * c, x * c + y * s
+    a = np.fft.irfft2(np.fft.rfft2(rng.normal(size=(SIDE, SIDE))) * np.exp(-2 * np.pi**2 * ((along * long) ** 2 + (across * fine) ** 2)), (SIDE, SIDE))
+    return a / a.std()
+
+
+def hairs(rng, wide, many, long):
+    """Loose fibers of spun yarn that lie on the cloth: how much of each pixel they cover. There are `many` to a square millimeter, about `long` meters long."""
+    fine, texel = 3, wide / SIDE / 3
+    image = Image.new("L", (SIDE * fine, SIDE * fine))
+    draw = ImageDraw.Draw(image)
+    for _ in range(int(many * (wide * 1000) ** 2)):
+        at, way, bend = rng.uniform(0, SIDE * fine, 2), rng.uniform(0, 2 * np.pi), rng.normal(0, 0.16)
+        points = [at]
+        for _ in range(12):
+            way += bend + rng.normal(0, 0.08)
+            points.append(points[-1] + np.array([np.cos(way), np.sin(way)]) * long * rng.uniform(0.7, 1.3) / 12 / texel)
+        points = np.array(points)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                moved = points + np.array([dx, dy]) * SIDE * fine
+                if (moved.max(0) > 0).all() and (moved.min(0) < SIDE * fine).all():
+                    draw.line([tuple(q) for q in moved], fill=255, width=1)
+    return np.asarray(image, np.float32).reshape(SIDE, fine, SIDE, fine).mean((1, 3)) / 255
+
+
+def uneven(rng, threads, long):
+    """How thick each thread is along its way, with a spread of 1: places where more fibers came together are `long` shares of the picture long."""
+    a = gaussian_filter(rng.normal(size=(threads, SIDE)), (0, long * SIDE), mode="wrap") + 0.6 * gaussian_filter(rng.normal(size=(threads, SIDE)), (0, 0.25 * long * SIDE), mode="wrap") / 2
+    # Spots where many threads side by side are thick would show how often the picture repeats.
+    a -= gaussian_filter(a, (2.5, 0.06 * SIDE), mode="wrap")
+    return a / a.std()
+
+
+def spun(height, share, tone, rng, wide, fuzz, twist, grooves):
+    """What lies on top of spun yarn: fibers that wind around it, `twist` for warp and for weft in degrees from up, the dark of grooves, and loose hairs."""
+    texel = wide / SIDE
+    fibers = streaks(rng, twist[0], 9, 0.7) * share + streaks(rng, twist[1], 9, 0.7) * (1 - share)
+    height = soft(height, 0.9) + 0.000003 * fibers
+    top = smooth(0.02, 0.75, (height - np.quantile(height, 0.01)) / (np.quantile(height, 0.99) - np.quantile(height, 0.01)))
+    shade = tone * (grooves + (1 - grooves) * top) * (1 + 0.09 * fibers)
+    shade /= soft(shade, 0.05 * SIDE)
+    loose = hairs(rng, wide, fuzz, 0.0016)
+    height = height + 0.000015 * soft(loose, 0.6)
+    return leans(height, texel), shade * (1 - 0.5 * loose) + 0.5 * loose * np.quantile(shade, 0.97), share * (1 - 0.5 * loose) + 0.25 * loose, wide
+
+
+def denim():
+    """Twill with the warp over three threads of weft and under one, with 60 threads of warp and 40 of weft to an inch, as in jeans. The shader gives
+    the weft its lighter color."""
+    warps, wefts, wide = 108, 72, 0.0457
+    rng = np.random.default_rng(7)
+    y, x = np.mgrid[0:SIDE, 0:SIDE] / SIDE
+    thick = uneven(rng, warps, 0.08), uneven(rng, wefts, 0.08)
+    wander = uneven(rng, warps, 0.03), uneven(rng, wefts, 0.03)
+    i, j = np.floor(x * warps).astype(int), np.floor(y * wefts).astype(int)
+    row, column = np.mgrid[0:SIDE, 0:SIDE]
+    # Up in the picture the ridges run to the right. No warp stands out as far as the last each time that it comes up.
+    proud = np.clip(rng.normal(1, 0.16, (warps, wefts // 4)), 0.6, 1.4)
+    lies = lambda i, j: np.where((i + j) % 4 == 0, 0.0, proud[i % warps, (i % warps + j) // 4 % (wefts // 4)])
+    # Fibers stand off yarn, so that its edges are nowhere straight.
+    loose = [streaks(rng, turned, 5, 1.2) * 0.07 for turned in (22, 112)]
+    warp, weft, seen = np.full((SIDE, SIDE), -1.0), np.full((SIDE, SIDE), -1.0), i
+    for k in (-1, 0, 1):
+        n = i + k
+        u = 2 * (x * warps - n) - 1 - 0.2 * wander[0][n % warps, row] + loose[0]
+        # Where it dives below a thread of weft a warp is pressed together, and where it lies on top it spreads over its neighbors.
+        v = y * wefts - 0.5 + 0.12 * wander[0][(n + 31) % warps, row] + 0.5 * loose[1]
+        low, share = np.floor(v).astype(int), v - np.floor(v)
+        share = smooth(0.0, 1.0, share)
+        up = lies(n, low) * (1 - share) + lies(n, low + 1) * share
+        full = (0.95 + 0.42 * up) * (1 + 0.14 * thick[0][n % warps, row])
+        h = 0.00013 * up + 0.00010 * full * np.sqrt(np.maximum(1 - 0.94 * (u / full) ** 2, 0)) - 0.001 * (np.abs(u) > full)
+        seen = np.where(h > warp, n % warps, seen)
+        warp = np.maximum(warp, h)
+    for k in (-1, 0, 1):
+        n = j + k
+        v = 2 * (y * wefts - n) - 1 - 0.12 * wander[1][n % wefts, column] + loose[1]
+        full = 0.92 * (1 + 0.1 * thick[1][n % wefts, column])
+        weft = np.maximum(weft, 0.00006 + 0.00009 * full * np.sqrt(np.maximum(1 - 0.94 * (v / full) ** 2, 0)) - 0.001 * (np.abs(v) > full))
+    share = soft((warp > weft).astype(np.float64), 0.6)
+    tone = (1 + 0.08 * thick[0][seen, row]) * share + (1 - share)
+    return spun(np.maximum(np.maximum(warp, weft), 0.0), share, tone, rng, wide, 1.0, (22, 112), 0.4)
+
+
+def jersey():
+    """The right side of plain knitting: 36 columns of stitches and 50 rows to an inch, as in T-shirts. Both legs of a stitch lie on top and lean apart,
+    and their upper ends go behind the next stitch."""
+    columns, rows, wide = 64, 88, 0.045
+    rng = np.random.default_rng(8)
+    y, x = np.mgrid[0:SIDE, 0:SIDE] / SIDE
+    # All stitches of a row are of one yarn.
+    thick, wander = uneven(rng, rows, 0.02), uneven(rng, columns, 0.04)
+    loose = streaks(rng, 0, 4, 1.2) * 0.012
+    row, column = np.mgrid[0:SIDE, 0:SIDE]
+    up = (1 - y) * rows + 0.25 * gaussian_filter(rng.normal(size=(SIDE, SIDE)), 40, mode="wrap") * 140
+    x = x * columns + 0.02 * wander[np.floor(x * columns).astype(int), row]
+    i = np.floor(x)
+    u = x - i - 0.5
+    # What shows between them is the yarn behind.
+    height, tone, best = np.full((SIDE, SIDE), 0.00006), np.full((SIDE, SIDE), 1.0), np.full((SIDE, SIDE), -1.0)
+    for back in (0, 1, 2):
+        j = np.floor(up).astype(int) - back
+        t = (up - j) / 1.75
+        fat = thick[j % rows, column]
+        for side in (-1, 1):
+            middle = side * (0.10 + 0.21 * smooth(0.0, 0.85, t) + 0.012 * rng.normal(size=(rows, columns))[j % rows, i.astype(int) % columns])
+            across, full = np.abs(u - middle + loose), 0.175 * (1 + 0.07 * fat)
+            # It comes up from behind, lies on top, and goes behind again.
+            lies = np.sin(np.pi * np.clip(0.06 + 0.86 * t, 0, 1)) ** 0.8
+            h = np.where((across < full) & (t < 1), 0.00009 * lies + 0.00007 * np.sqrt(np.maximum(1 - 0.94 * (across / full) ** 2, 0)), -1.0)
+            tone = np.where(h > height, 1 + 0.03 * fat, tone)
+            best = np.where(h > height, 1.0, best)
+            height = np.maximum(height, h)
+    share = soft((best > 0).astype(np.float64), 0.6)
+    return spun(height, share, tone, rng, wide, 1.6, (12, 78), 0.5)
+
+
+def nylon():
+    """Taffeta of yarn that is pressed flat: 46 threads of warp and 36 of weft to a centimeter, as cloth that is sold as 210T has."""
+    return filaments(0.0265, 122, 96, 0.00006, 4)
+
+
+def silk():
+    """Habotai as in pkg/scene/measured.blood: 67 threads of warp and 46 of weft to a centimeter, of 6 and 7 grams a kilometer. Reeled silk is
+    not as even as spun plastic, most of all in the weft."""
+    return filaments(0.0269, 180, 124, 0.00005, 5, cover=(0.95, 0.85), uneven=0.09, strands=0.05)
+
+
+# Those that are not simply cut out of a scan.
+DRAWN = {"denim": denim, "jersey": jersey, "rib": rib, "nylon": nylon, "silk": silk}
 
 
 def save(name):
-    lean, shade, warp, wide = {"rib": rib, "nylon": nylon}.get(name, lambda: from_scan(name))()
+    lean, shade, warp, wide = DRAWN[name]() if name in DRAWN else from_scan(name)
     height = height_of(lean, wide / SIDE)
     height -= soft(height, 0.1 * SIDE)
     steepest = float(np.quantile(np.abs(lean), 0.998))
@@ -288,12 +431,13 @@ def save(name):
     most = float(np.quantile(square, 0.998))
     # What the mean normal lacks of its length: light over the whole is as strong as on a flat surface.
     facing = float((1 / np.sqrt(1 + square)).mean())
+    seen = np.clip((height - low) / (high - low), 0, 1)
     pic = lambda *a: Image.fromarray((np.clip(np.dstack(a), 0, 1) * 255 + 0.5).astype(np.uint8))
     flat = np.zeros_like(shade)
     to_dds(pic(lean[..., 0] / steepest * 0.5 + 0.5, lean[..., 1] / steepest * 0.5 + 0.5, flat), OUT / f"{name}_lean.dds", "bc5", False)
-    to_dds(pic(shade / 2, warp, square / most, (height - low) / (high - low)), OUT / f"{name}_look.dds", "bc7", False)
+    to_dds(pic(shade / 2, warp, square / most, seen), OUT / f"{name}_look.dds", "bc7", False)
     grain = name in SCANS and not SCANS[name][3]
-    row = [wide, steepest, most, float(np.clip(square / most, 0, 1).mean() * most), high - low, float(warp.mean()), facing, UNDYED.get(name, 0.0)]
+    row = [wide, steepest, most, float(np.clip(square / most, 0, 1).mean() * most), high - low, float(warp.mean()), facing, UNDYED.get(name, 0.0), float((seen * warp).sum() / warp.sum())]
     note(name, ", ".join(number(x) for x in row) + f", {str(bool(grain)).lower()}")
 
 
@@ -313,7 +457,7 @@ def note(name, row):
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    for name in sys.argv[1:] or [*SCANS, "nylon"]:
+    for name in sys.argv[1:] or {**SCANS, **DRAWN}:
         save(name)
 
 

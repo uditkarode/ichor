@@ -4,6 +4,7 @@ Package {
     deps: [
         Dep { name: "image", source: .Blood }
         Dep { name: "math", source: .Blood }
+        Dep { name: "ichor_cloth" }
     ]
     caps: [.Fs]
     ffi: Ffi {
