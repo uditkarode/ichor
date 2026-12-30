@@ -63,21 +63,21 @@ test "a door that swings pushes loose things ahead of it, and makes the player g
     assert m.within(p.at.add(math.Vec3.new(0.0, 1.0, 0.0)), math.Vec3.new(0.1, 0.3, 0.1), 0.0, .None)?.things.len() == 0
 }
 
-test "something that moves pushes what is in its way, and something that is put somewhere does not" {
+test "what lies on something that moves goes along, and stays behind when that is put somewhere" {
     for placed in [false, true] {
         let m = hall()?
-        let slab = m.add_thing(thing("slab", box_of(0.1, 1.0, 1.0), .Still, math.Vec3.ZERO))?
-        let ball = m.add_thing(thing("box", box_of(0.2, 0.2, 0.2), .Loose, math.Vec3.new(0.4, 0.0, 0.0)))?
+        let slab = m.add_thing(thing("slab", Form { movers: [(0, math.Transform.IDENTITY)], ..box_of(3.0, 0.2, 1.0) }, .Still, math.Vec3.ZERO))?
+        let box = m.add_thing(thing("box", box_of(0.2, 0.2, 0.2), .Loose, math.Vec3.new(0.0, 0.2, 0.0)))?
         for _ in 0..30 { m.step(1.0 / 60.0)? }
-        m.are_seen()
-        // Both go as far, which is more than the way to the box.
-        m.put(slab, math.Vec3.new(0.8, 0.0, 0.0), math.Quat.IDENTITY, placed)?
-        assert m.places()?.filter({ p => p.put }).len() == (if placed { 1 } else { 0 })
-        for _ in 0..30 { m.step(1.0 / 60.0)? }
-        let moved = m.where_is(ball)?.at.x - 0.4
-        assert if placed { moved.abs() < 0.01 } else { moved > 0.3 }
-        m.are_seen()
-        assert !m.places()?.any(|p| p.put)
+        // The same small steps, at 0.6 meters a second.
+        for i in 0..60 {
+            m.are_seen()
+            m.put(slab, math.Vec3.new(-0.01 * (i + 1).to_f32(), 0.0, 0.0), math.Quat.IDENTITY, placed)?
+            assert m.places()?.any(|p| p.put) == placed
+            m.step(1.0 / 60.0)?
+        }
+        let went = m.where_is(box)?.at.x
+        assert if placed { went.abs() < 0.001 } else { went < -0.5 }
     }
 }
 
