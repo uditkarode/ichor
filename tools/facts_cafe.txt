@@ -1,9 +1,9 @@
 # What the materials of assets/honore/honore.gltf are, for tools/facts.py. Those of its props are in facts_props.txt.
 advert             is=plain    like=fabric
 arm                is=plain    like=metal
-ashlar_gray        is=wall     like=stone relief=shadows
-ashlar_pale        is=wall     like=stone relief=shadows
-ashlar_warm        is=wall     like=stone relief=shadows
+ashlar_gray        is=wall     like=stone
+ashlar_pale        is=wall     like=stone
+ashlar_warm        is=wall     like=stone
 awning_cream       is=awning   like=fabric
 awning_green       is=awning   like=fabric
 awning_navy        is=awning   like=fabric
@@ -52,7 +52,7 @@ cross_case         is=plain    like=metal
 cross_frame        is=plain    like=metal
 cross_post         is=plain    like=metal
 crystal            is=glass    like=glass
-curb               is=curb     like=stone gray=0.45
+curb               is=curb     like=stone
 curtain_dim        is=curtain  like=fabric
 curtain_lit        is=curtain  like=fabric
 dark               is=plain    like=stone
@@ -84,8 +84,8 @@ gate_green         is=door     like=wood
 gate_oak           is=door     like=wood
 gate_red           is=door     like=wood
 glass              is=glass    like=glass
-grate              is=ground   like=metal relief=shadows gray=0.45
-gutter             is=road     like=stone gray=0.45
+grate              is=ground   like=metal
+gutter             is=road     like=stone
 gutter_pipe        is=plain    like=metal
 hanging_lamp       is=plain    like=glass
 headlight          is=plain    like=glass
@@ -169,8 +169,8 @@ redwine_wet        is=glass    like=glass
 render             is=wall     like=stone
 rib                is=plain    like=metal
 rim                is=plain    like=metal
-road               is=road     like=stone relief=shadows gray=0.45
-road_paint         is=road     like=stone gray=0.45
+road               is=road     like=stone
+road_paint         is=road     like=stone
 rod                is=plain    like=metal
 roller             is=plain    like=metal
 roller_a           is=plain    like=metal
@@ -182,7 +182,7 @@ sash_gray          is=paint    like=wood
 sash_white         is=paint    like=wood
 seam               is=awning   like=fabric
 seat_cord          is=plain    like=plastic
-setts              is=sidewalk like=stone relief=shadows gray=0.45
+setts              is=sidewalk like=stone
 shade_bulb         is=plain    like=glass
 shop_ceiling       is=plain    like=plaster
 shop_floor         is=plain    like=wood
@@ -233,41 +233,41 @@ signal_go          is=plain    like=glass
 signal_off         is=plain    like=glass
 signal_red         is=plain    like=glass
 signback           is=plain    like=metal
-slabs              is=sidewalk like=stone relief=shadows gray=0.45
-slabs_far          is=sidewalk like=stone gray=0.45
-slabs_mid          is=sidewalk like=stone relief=shadows gray=0.45
-slabs_near         is=sidewalk like=stone relief=shadows gray=0.45
+slabs              is=sidewalk like=stone
+slabs_far          is=sidewalk like=stone
+slabs_mid          is=sidewalk like=stone
+slabs_near         is=sidewalk like=stone
 slate              is=plain    like=stone
 soffit             is=wall     like=plaster
-soil               is=ground   like=grass gray=0.45
+soil               is=ground   like=grass
 soot               is=wall     like=stone
 spout              is=glass    like=glass
 steel              is=plain    like=metal
-stone              is=wall     like=stone relief=shadows
-stone_corner       is=wall     like=stone relief=shadows
-stone_far          is=wall     like=stone relief=shadows
-stone_front        is=wall     like=stone relief=shadows
-stone_haze         is=wall     like=stone relief=shadows
-stone_mild         is=wall     like=stone relief=shadows
-stone_near         is=wall     like=stone relief=shadows
-stone_sun          is=wall     like=stone relief=shadows
+stone              is=wall     like=stone
+stone_corner       is=wall     like=stone
+stone_far          is=wall     like=stone
+stone_front        is=wall     like=stone
+stone_haze         is=wall     like=stone
+stone_mild         is=wall     like=stone
+stone_near         is=wall     like=stone
+stone_sun          is=wall     like=stone
 strip_black        is=plain    like=plastic
 strip_gray         is=plain    like=plastic
 tabletop           is=plain    like=plastic
 tail_light         is=plain    like=glass
 terracotta         is=plain    like=ceramic
-threshold          is=wall     like=stone relief=shadows
+threshold          is=wall     like=stone
 tobacco_sign       is=plain    like=metal
 transom            is=plain    like=metal
 trim_dark          is=wall     like=stone
 tubelight          is=plain    like=glass
 wall_spot          is=plain    like=glass
-washed_cream       is=wall     like=plaster relief=shadows
-washed_gray        is=wall     like=plaster relief=shadows
-washed_old         is=wall     like=plaster relief=shadows
-washed_rose        is=wall     like=plaster relief=shadows
-washed_sand        is=wall     like=plaster relief=shadows
-washed_white       is=wall     like=plaster relief=shadows
+washed_cream       is=wall     like=plaster
+washed_gray        is=wall     like=plaster
+washed_old         is=wall     like=plaster
+washed_rose        is=wall     like=plaster
+washed_sand        is=wall     like=plaster
+washed_white       is=wall     like=plaster
 water              is=glass    like=glass
 water_wet          is=glass    like=glass
 wax                is=plain    like=plastic

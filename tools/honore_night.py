@@ -34,7 +34,7 @@ MATERIALS = {
     "in_mirror": {"color": (0.80, 0.82, 0.80), "rough": 0.03, "metal": 1.0},
     "in_shade": {"color": (0.02, 0.06, 0.04), "rough": 0.3},
     "in_menu": {"rough": 0.7, "maps": {"color": "in_menu"}},
-    "bentwood": {"color": (0.055, 0.022, 0.010), "rough": 0.3},
+    "bentwood": {"color": (0.055, 0.022, 0.010), "rough": 0.5},
     "bottle_green": {"color": (0.008, 0.028, 0.010), "rough": 0.06},
     "bottle_brown": {"color": (0.040, 0.014, 0.004), "rough": 0.06},
     "bottle_amber": {"color": (0.15, 0.050, 0.010), "rough": 0.06},
