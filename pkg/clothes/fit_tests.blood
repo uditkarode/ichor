@@ -3,6 +3,7 @@ namespace ichor.clothes
 fn read_example(name: str) -> Garment needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
     let r = check_garment(std.sys.Fs.read_text("assets/clothes/$name/$name.garment.json")?)
     if r.faults.len() > 0 { std.test.fail_msg(std.text.join(["${f.at}: ${f.why}" for f in r.faults], "\n")) }
+    r.garment.name = name.clone()
     r.garment
 }
 
@@ -156,6 +157,19 @@ test "garments are drawn together on bodies of every build without going through
                 let (into, out) = (cuts(sheet.points, corners, b.points, b.triangles), cuts(b.points, b.triangles, sheet.points, corners))
                 if worn.deep > 0.0 || inside > 0 || into + out > 0 || worn.strain > 0.03 { std.test.fail_msg("$name on $tall $wide: ${worn.deep} deep, $inside triangles inside, $into sides of cloth go through skin and $out of skin through cloth, strain ${worn.strain}, most ${worn.most}") }
             }
+        }
+    }
+}
+
+test "a garment that does not go around a body is refused by its name" {
+    provide { std.sys.Host } {
+        // Its file says that it is for a far wider body than its pieces are, so they are made much narrower for this one.
+        let g = read_example("tube_skirt")?
+        g.made_for.put("hips", 1.25)
+        g.made_for.put("waist", 0.92)
+        match try plain_body(1.75, 1.0).drape([(g, false)], 0.024, .None) {
+            .Ok(d) => std.test.fail_msg("it was put on, with ${d.lies[0].strain}")
+            .Err(f) => if f.at != "tube_skirt: made_for" { std.test.fail_msg("${f.at}: ${f.why}") }
         }
     }
 }

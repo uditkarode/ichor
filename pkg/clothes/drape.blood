@@ -16,7 +16,7 @@ pub struct Drape {
     /// Below which height each was tucked in.
     rims: Vec<f32>
     /// How well each of them lies.
-    lies: Vec<Drawn>
+    pub lies: Vec<Drawn>
 }
 
 /// Whether a garment is worn on the hips or legs, so that others can be tucked into it.
@@ -54,6 +54,11 @@ priv fn Garment.top(g: Garment, l: Layout) -> f32 {
 
 /// Puts the name of a garment before what is wrong with it.
 priv fn of_garment(g: Garment, f: Fault) -> Fault { Fault { at: "${g.name}: ${f.at}", why: f.why.clone(), right: f.right.clone() } }
+
+/// Cloth that is stretched by more than this share on average was cut for a much narrower body. Where a garment is snug it is about 3 percent.
+priv const TIGHT: f32 = 0.08
+/// So far in the skin a point may be, in meters. The solver brings it out of there.
+priv const DEEP: f32 = 0.004
 
 /// The garments of an outfit with pieces that fit a body, cut and sewn. Where their points are comes later.
 struct Tailored { garments: Vec<Garment>, layouts: Vec<Layout>, made: Vec<Made> }
@@ -111,8 +116,11 @@ pub fn Body.drape(b: Body, outfit: [(Garment, bool)], size: f32, before: Option<
             let (own, one) = (t.garments[i].clone(), t.made[i].clone())
             if k > 0 { s = skin.stand(m) }
             let held: Vec<u32> = []
-            for x in own.sits { let c = one.cuts[x.edge.piece.to_u64()]; for p in c.edges[x.edge.edge.to_u64()] { held.push(c.points[p.to_u64()]) } }
+            // What is worn on the shoulders hangs from them by its weight.
+            for x in own.sits { if ["neck", "shoulder"].any(|l| l == LEVELS[x.level.to_u64()]) { continue }; let c = one.cuts[x.edge.piece.to_u64()]; for p in c.edges[x.edge.edge.to_u64()] { held.push(c.points[p.to_u64()]) } }
             let (points, d) = draw_on(one.sheet, one.placed(own, t.layouts[i], s, field), one.covers(own, t.layouts[i]), held, one.off_skin(own), field, s, rims[i])
+            if d.strain > TIGHT { fail of_garment(own, Fault { at: "made_for", why: "on this body its cloth is stretched by ${std.f32.round(d.strain * 100.0).to_u64()} percent on average, so it does not go around it", right: "pieces that are as wide as made_for and ease say. ichor check clothes compares them" }) }
+            if d.deep > DEEP { fail of_garment(own, Fault { at: "the body", why: "the cloth stays ${std.f32.round(d.deep * 1000.0).to_u64()} mm inside of its skin", right: "a body whose arms and legs are apart from each other when it stands" }) }
             t.made[i].sheet.points = move points
             lies[i] = d
         }

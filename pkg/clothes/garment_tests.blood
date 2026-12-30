@@ -131,3 +131,24 @@ test "a list can be made without reading the pieces" {
         assert why.starts_with("pattern.broken: there is no such member") && why.contains("ichor check clothes a/b/tube.garment.json")
     }
 }
+
+test "a collar has cloth on both sides, and then at least two layers" {
+    let faced = tube("").replace("\"side\": \"back\"", "\"side\": \"back\", \"layers\": 2, \"faced\": true")
+    let read = read_garment(faced)
+    assert read.faults == [] && read.garment.panels[1].faced && !read.garment.panels[0].faced
+    // One that is moved as a single layer would be too soft.
+    let thin = read_garment(faced.replace("\"layers\": 2, ", "")).faults
+    assert thin.len() == 1 && thin[0].at == "pattern.panels.back.layers" && thin[0].right.contains("2 or more")
+    let flap: fn(str) -> str = { more => ", \"patches\": [{\"name\": \"flap\", \"what\": \"flap\", \"on\": \"back\", \"at\": [10, 40], \"vertices\": [[0, 0], [12, 0], [12, 6], [0, 6]], \"edges\": [{\"endpoints\": [0, 1]}, {\"endpoints\": [1, 2]}, {\"endpoints\": [2, 3]}, {\"endpoints\": [3, 0]}], \"open\": [0, 1, 3], \"faced\": true$more}]" }
+    let own = read_garment(tube(flap(", \"layers\": 3")))
+    assert own.faults == [] && own.garment.patches[0].piece.faced
+    assert faults_of(tube(flap(""))) == ["patches[0].layers"]
+}
+
+test "a button can be sewn on without a hole, and what has two halves can't" {
+    let one: fn(str) -> str = { more => tube(", \"fastenings\": [{\"at\": {\"panel\": \"front\", \"at\": [20, 30]}, \"size\": 0.017, \"of\": \"brass\", $more}]") }
+    let read = read_garment(one("\"kind\": \"button\""))
+    assert read.faults == [] && read.garment.fastenings[0].to is .None
+    assert faults_of(one("\"kind\": \"button\", \"closed\": false")) == ["fastenings[0].closed"]
+    for kind in ["snap", "hook", "tie"] { assert faults_of(one("\"kind\": \"$kind\"")) == ["fastenings[0].to"] }
+}

@@ -98,6 +98,18 @@ fn Scene.end_mesh(mut s: Scene, first_vertex: u64, first_index: u64, material: u
     (s.meshes.len() - 1).to_u32()
 }
 
+/// Makes a mesh of the vertices and triangles that were added from these on, and returns its index.
+pub fn Scene.add_mesh(mut s: Scene, first_vertex: u64, first_index: u64, material: u32) -> u32 {
+    let mesh = s.end_mesh(first_vertex, first_index, material, math.Vec3.ZERO)
+    let (low, high) = (math.Vec3.splat(std.f32.MAX), math.Vec3.splat(-std.f32.MAX))
+    for v in first_vertex..s.vertex_count() {
+        low = low.min(s.position(v))
+        high = high.max(s.position(v))
+    }
+    s.meshes[mesh.to_u64()].bounds = math.Aabb.new(low, high)
+    mesh
+}
+
 /// Adds a mesh of a ball and returns its index.
 pub fn Scene.add_ball(mut s: Scene, radius: f32, material: u32) -> u32 {
     let first_vertex = s.vertex_count()

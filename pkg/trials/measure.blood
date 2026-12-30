@@ -35,6 +35,30 @@ priv fn through(p: math.Vec3, q: math.Vec3, a: math.Vec3, b: math.Vec3, c: math.
     sides[0] >= 0.0 && sides[1] >= 0.0 && sides[2] >= 0.0
 }
 
+/// The point of a triangle that is nearest to `p`. After Ericson 2004, "Real-Time Collision Detection".
+pub fn nearest_on(p: math.Vec3, a: math.Vec3, b: math.Vec3, c: math.Vec3) -> math.Vec3 {
+    let (ab, ac, ap, bp, cp) = (b.sub(a), c.sub(a), p.sub(a), p.sub(b), p.sub(c))
+    let (d1, d2, d3, d4, d5, d6) = (ab.dot(ap), ac.dot(ap), ab.dot(bp), ac.dot(bp), ab.dot(cp), ac.dot(cp))
+    if d1 <= 0.0 && d2 <= 0.0 { return a }
+    if d3 >= 0.0 && d4 <= d3 { return b }
+    if d6 >= 0.0 && d5 <= d6 { return c }
+    let (va, vb, vc) = (d3 * d6 - d5 * d4, d5 * d2 - d1 * d6, d1 * d4 - d3 * d2)
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 { return a.add(ab.scale(d1 / (d1 - d3))) }
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 { return a.add(ac.scale(d2 / (d2 - d6))) }
+    if va <= 0.0 && d4 >= d3 && d5 >= d6 { return b.lerp(c, (d4 - d3) / ((d4 - d3) + (d5 - d6))) }
+    let k = 1.0 / (va + vb + vc)
+    a.add(ab.scale(vb * k)).add(ac.scale(vc * k))
+}
+
+test "the nearest place of a triangle is found inside of it, on its edges and at its corners" {
+    let (a, b, c) = (math.Vec3.new(0.0, 0.0, 0.0), math.Vec3.new(1.0, 0.0, 0.0), math.Vec3.new(0.0, 1.0, 0.0))
+    assert nearest_on(math.Vec3.new(0.2, 0.3, 5.0), a, b, c).distance(math.Vec3.new(0.2, 0.3, 0.0)) < 1.0e-6
+    assert nearest_on(math.Vec3.new(1.0, 1.0, 1.0), a, b, c).distance(math.Vec3.new(0.5, 0.5, 0.0)) < 1.0e-6
+    assert nearest_on(math.Vec3.new(0.4, -2.0, 1.0), a, b, c).distance(math.Vec3.new(0.4, 0.0, 0.0)) < 1.0e-6
+    assert nearest_on(math.Vec3.new(-1.0, 0.7, 0.0), a, b, c).distance(math.Vec3.new(0.0, 0.7, 0.0)) < 1.0e-6
+    assert nearest_on(math.Vec3.new(3.0, -1.0, 0.0), a, b, c) == b && nearest_on(math.Vec3.new(-1.0, 4.0, 0.0), a, b, c) == c && nearest_on(math.Vec3.new(-1.0, -1.0, 0.0), a, b, c) == a
+}
+
 /// How many sides of the first triangles go through one of the second ones. Triangles that share a point do not count, for when both lists are about the same
 /// cloth.
 pub fn cuts(points: [math.Vec3], triangles: [[u32; 3]], others: [math.Vec3], theirs: [[u32; 3]], same: bool) -> u32 {
