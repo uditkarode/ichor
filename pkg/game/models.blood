@@ -19,6 +19,7 @@ priv fn finish_in(v: std.json.Value) -> ichor.scene.Finish {
     let f = ichor.scene.Finish { of: word_in(v, "of") ?? "", rough: number_in(v, "rough"), glow: number_in(v, "glow") ?? 0.0, beam: number_in(v, "beam") ?? 0.0, fabric: word_in(v, "fabric") ?? "" }
     if word_in(v, "color") is .Some(c) { f.color = ichor.scene.read_color(c) }
     if v.get_view("metal") is .Some(x) { f.metal = x.as_bool() }
+    if v.get_view("thin") is .Some(x) { f.thin = x.as_bool() ?? false }
     f
 }
 

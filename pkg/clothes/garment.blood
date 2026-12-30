@@ -158,8 +158,8 @@ pub struct Patch { pub what: str, pub piece: Panel, pub sewn: Vec<Sewn>, pub sew
 
 /// Two places that games close and open. What `to` is on lies over what `at` is on. A zip closes in the direction of the edge of `at`.
 /// A rivet has no `to`, and `pin` is what the head in its middle is of. A button without it is only sewn on and holds nothing together. Games open and
-/// close what has two places by its name.
-pub struct Fastening { pub name: str, pub kind: str, pub at: Hold, pub to: Option<Hold> = .None, pub size: f32, pub of: str, pub pin: str = "", pub dye: Option<math.Vec3> = .None, pub closed: bool = true }
+/// close what has two places by its name. `thread` is around the hole of a button, and that of the rows beside it when it is left out.
+pub struct Fastening { pub name: str, pub kind: str, pub at: Hold, pub to: Option<Hold> = .None, pub size: f32, pub of: str, pub pin: str = "", pub dye: Option<math.Vec3> = .None, pub thread: Option<math.Vec3> = .None, pub closed: bool = true }
 
 /// Where a garment is worn off: a spot of a piece with its width, height and turn in radians, or all along an edge.
 pub struct Mark { pub what: str, pub at: Hold, pub size: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }, pub turn: f32 = 0.0, pub amount: f32 }
@@ -213,18 +213,49 @@ pub fn Garment.find(g: Garment, name: str) -> Option<u32> {
     .None
 }
 
-/// How far out each piece lies among those of the same garment, from 0 on for what is nearest to the body, or none if they go around in a circle.
-/// A patch is outside of what it is sewn to unless it is `under` that, and what the hole of a button is in is outside of what the button is on.
-pub fn Garment.ranks(g: Garment) -> Option<Vec<u32>> {
+/// Pairs of pieces of which the second lies on the first, or none if they go around in a circle. A patch is outside of what it is sewn to unless it is `under` that, and
+/// what the hole of a button is in is outside of what the button is on. So is the second edge of a zip, unless the other pieces have them the other way
+/// around.
+priv fn Garment.order(g: Garment) -> Option<Vec<(u32, u32)>> {
     let pairs: Vec<(u32, u32)> = []
     for i in 0..g.pieces().to_u32() { if g.piece(i).under is .Some(above) { pairs.push((i, above)) } }
     for k in 0..g.patches.len() {
         let i = (g.panels.len() + k).to_u32()
-        for s in g.patches[k].sewn { if g.patches[k].piece.under != .Some(s.on) { pairs.push((s.on, i)) } }
+        for s in g.patches[k].sewn { if g.patches[k].piece.under != .Some(s.on) {
+            pairs.push((s.on, i))
+            // What covers the piece that it is sewn to covers it too, as the front of trousers does with a coin pocket on the facing.
+            if g.piece(s.on).under is .Some(above) { if above != i { pairs.push((i, above)) } }
+        } }
     }
     for f in g.fastenings { if f.at is .Spot { piece: low, .. } { if f.to is .Some(.Spot { piece: high, .. }) { if low != high { pairs.push((low, high)) } } } }
-    let out: Vec<u32> = std.Vec.filled(g.pieces(), 0u32)
-    for _ in 0..=g.pieces() {
+    let zips = pairs.clone()
+    for f in g.fastenings { if f.at is .Along { side: low } { if f.to is .Some(.Along { side: high }) { if low.piece != high.piece { zips.push((low.piece, high.piece)) } } } }
+    if in_order(g.pieces(), zips) is .Some(_) { .Some(zips) } else if in_order(g.pieces(), pairs) is .Some(_) { .Some(pairs) } else { .None }
+}
+
+/// How far out each piece lies among those of the same garment, from 0 on for what is nearest to the body, or none if they go around in a circle.
+pub fn Garment.ranks(g: Garment) -> Option<Vec<u32>> {
+    let .Some(pairs) = g.order() else { return .None }
+    in_order(g.pieces(), pairs)
+}
+
+/// How many layers one piece lies above another with all that is between them, below zero when it lies beneath, and zero when neither lies on the other.
+fn Garment.layers_up(g: Garment, low: u32, high: u32) -> f32 {
+    let pairs = g.order() ?? []
+    let far: fn([(u32, u32)], u64, u32, u32) -> f32 = { pairs, count, low, high =>
+        // The longest way up from there to each piece, and -1 where none goes.
+        let up: Vec<i32> = std.Vec.filled(count, -1)
+        up[low.to_u64()] = 0
+        for _ in 0..count { for p in pairs { let n = up[p.0.to_u64()]; if n >= 0 && up[p.1.to_u64()] <= n { up[p.1.to_u64()] = n + 1 } } }
+        std.num.max(up[high.to_u64()], 0).to_f32()
+    }
+    far(pairs, g.pieces(), low, high) - far(pairs, g.pieces(), high, low)
+}
+
+/// Numbers from 0 on, so that the second of each pair has a higher one than the first, or none if the pairs go around in a circle.
+priv fn in_order(count: u64, pairs: [(u32, u32)]) -> Option<Vec<u32>> {
+    let out: Vec<u32> = std.Vec.filled(count, 0u32)
+    for _ in 0..=count {
         let changed = false
         for p in pairs {
             if out[p.1.to_u64()] <= out[p.0.to_u64()] {
@@ -561,7 +592,7 @@ priv fn Reader.sewing(mut r: Reader, v: std.json.Value, at: str, known: Known, o
 priv fn Reader.loopers(mut r: Reader, v: std.json.Value, at: str, mut out: Sewing) {
     let .Some(x) = v.get_view("loopers") else { return }
     let here = within(at, "loopers")
-    if !r.object(x, here, ["thread", "stitch", "thick"]) { return }
+    if !r.object(x, here, ["thread", "stitch", "thick", "within"]) { return }
     let sewn = out.rows > 0
     if !sewn && out.kind != "overlock" {
         r.wrong(here, "there is no thread on the inside of a ${out.kind} seam without rows", "\"kind\": \"overlock\", or \"rows\"")
@@ -571,6 +602,7 @@ priv fn Reader.loopers(mut r: Reader, v: std.json.Value, at: str, mut out: Sewin
         thread: if sewn && x.get_view("thread") is .None { out.thread } else { r.needed_color(x, here, "thread") }
         stitch: r.number(x, here, "stitch", 0.0005, 0.05, if sewn { .Some(out.stitch.to_f64()) } else { .None }).to_f32()
         thick: r.number(x, here, "thick", 0.0001, 0.005, .Some(if sewn { out.thick.to_f64() } else { 0.0002 })).to_f32()
+        within: if x.get_view("within") is .None { std.f32.MAX } else { r.number(x, here, "within", 0.005, 2.0, .None).to_f32() }
     })
 }
 
@@ -792,7 +824,7 @@ priv fn Reader.details(mut r: Reader, v: std.json.Value, known: Known, places: [
     let list = r.items(v, "", "fastenings", "buttons, zips and the like")
     for i in 0..list.len() {
         let at = "fastenings[$i]"
-        if !r.object(list[i], at, ["name", "kind", "at", "to", "size", "of", "pin", "dye", "closed"]) { continue }
+        if !r.object(list[i], at, ["name", "kind", "at", "to", "size", "of", "pin", "dye", "thread", "closed"]) { continue }
         let kind = r.word(list[i], at, "kind", FASTENINGS, .None)
         let holds: Vec<Option<Hold>> = []
         for key in ["at", "to"] {
@@ -816,7 +848,7 @@ priv fn Reader.details(mut r: Reader, v: std.json.Value, known: Known, places: [
         let like = [f.kind.clone() for f in g.fastenings if f.kind == kind].len()
         let name = if list[i].get_view("name") is .Some(_) { r.text(list[i], at, "name", "a name that games open and close it by, such as fly") } else if like == 0 { kind.clone() } else { "${kind}_${like + 1}" }
         if g.fastenings.any(|f| f.name == name) { r.wrong("$at.name", "there is another one called $name", "a name of its own for each") }
-        if holds[0] is .Some(h) { r.numbers.fastenings.push(i); g.fastenings.push(Fastening { name, kind, at: h, to: holds[1], size, of, pin, dye, closed }) }
+        if holds[0] is .Some(h) { r.numbers.fastenings.push(i); g.fastenings.push(Fastening { name, kind, at: h, to: holds[1], size, of, pin, dye, thread: r.color(list[i], at, "thread"), closed }) }
     }
     let list = r.items(v, "", "wear", "places that are worn off")
     for i in 0..list.len() {

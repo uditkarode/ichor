@@ -54,7 +54,8 @@ KERNEL_LINE(build_facets) {
         rough = 1.0f - (1.0f - rough) * gloss;
     }
     if ((m.flags & MATERIAL_PAINT) != 0u) { rough = gloss_paint(rough); f0 = max(f0, float3(0.04f)); }
-    bool woven = is_cloth(fabric_at(F, m, ua + (d1 + d2) / 3.0f)) && skin < 0.5f;
+    uint fabric = fabric_at(F, m, ua + (d1 + d2) / 3.0f);
+    bool woven = is_cloth(fabric) && skin < 0.5f;
     if (woven) { f0 = float3(0.0f); diffuse = base; }
     f0 = mix(f0, below, m.coat);
     under_varnish(f0, rough, m.coat, m.coat_roughness);
@@ -70,7 +71,11 @@ KERNEL_LINE(build_facets) {
     }
     if ((m.flags & MATERIAL_WALL) != 0u) diffuse = wall_color(diffuse, p0 + (e1 + e2) / 3.0f, area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f), no_stone(), sqrt(area), 1e6f);
     if ((m.flags & MATERIAL_GROUND) != 0u) walk_on(F, diffuse, rough, p0 + (e1 + e2) / 3.0f, area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f), no_stone(), sqrt(area));
-    if ((m.flags & MATERIAL_CLOTH) != 0u) diffuse *= 1.0f - CLOTH_PASSES;
+    if ((m.flags & MATERIAL_CLOTH) != 0u) {
+        float3 back;
+        f0 = thin_spread(m, fabric, diffuse, back);
+        diffuse = back;
+    }
     if ((m.flags & MATERIAL_FOLIAGE) != 0u) {
         float3 on_plant = leaf_place(F, i, push.a, v, float2(1.0f / 3.0f));
         diffuse = (m.flags & MATERIAL_GROWN) != 0u ? grown_color(diffuse, ua + (d1 + d2) / 3.0f, on_plant, sqrt(area)) : leaf_color(diffuse, on_plant, sqrt(area));

@@ -13,8 +13,8 @@ import { headingOf, add, ahead, clamp, distance, flat, headingTo, mix, RADIANS, 
 import type { World } from "./world.js"
 
 export type ViewName = "eyes" | "behind" | "above" | "angle" | "side" | "fixed"
-/** Angles are in degrees. `fov` is null for that of the scene. */
-export interface ViewState { name: ViewName; far: number; turn: number; down: number; fov: number | null }
+/** Angles are in degrees. `fov` is null for that of the scene, and `on` is what a view from outside looks at in place of the player. */
+export interface ViewState { name: ViewName; far: number; turn: number; down: number; fov: number | null; on?: string | V3 }
 /** Where a camera is and what it takes in. Angles are in radians. One that films someone is sharp at `sharp` meters, and all else is `soft` where they are close. */
 export interface Pose { eye: V3; yaw: number; pitch: number; fov: number; sharp?: number; soft?: boolean }
 /** A number that goes from one value to another. */
@@ -82,6 +82,8 @@ const FOLLOWS = 6
 const LEADS = 0.28
 /** How fast it turns to another side. */
 const TURNS = 8
+/** How steeply `orbit` can have it look up and down, in degrees. */
+const STEEPEST = 85
 /** Nothing is cut off beyond this. */
 const FAR = 1e9
 /** The f-number of a lens that lets all but one distance go soft, at the full strength of `focus`. */
@@ -145,7 +147,7 @@ function posed(w: World): Pose {
     if (def) return framed(w, def).pose
   }
   const [yaw, pitch] = [c.turned * RADIANS, -v.down * RADIANS]
-  const at = add(c.at, [0, isBodiless(w) ? 0 : v.name === "side" ? LOOKS_AT_SIDE : LOOKS_AT, 0])
+  const at = v.on === undefined ? add(c.at, [0, isBodiless(w) ? 0 : v.name === "side" ? LOOKS_AT_SIDE : LOOKS_AT, 0]) : w.middle(v.on)
   return { eye: sub(at, scale(ahead(yaw, pitch), v.far * c.wheel)), yaw, pitch, fov: (v.fov ?? 40) * RADIANS }
 }
 
@@ -410,15 +412,28 @@ export function cameraFace(w: World): object {
   return Object.freeze({
     get view() { return c().view.name },
     get turn() { return c().view.turn },
+    get down() { return c().view.down },
+    get far() { return c().view.far },
     get at() { return [...c().pose.eye] },
-    show(name: ViewName, how: { seconds?: number; far?: number; turn?: number; down?: number; fov?: number } = {}) {
-      const { seconds: _, ...more } = how
+    show(name: ViewName, how: { seconds?: number; far?: number; turn?: number; down?: number; fov?: number; at?: any } = {}) {
+      const { seconds: _, at, ...more } = how
       const h = w.files.game.player ?? {}
       const next = viewOf(name, h, name === (h.view ?? "eyes"), more)
+      if (at !== undefined) {
+        if (name === "eyes" || name === "behind" || name === "fixed") throw new Refusal(`the view "${name}" has no \`at\``, { valid: ["above", "angle", "side"], example: 'world.camera.show("angle", { at: "lamp", far: 3 })' })
+        w.middle(at)
+        next.on = w.meant(at)?.name ?? (typeof at === "string" ? at : [...at] as V3)
+      }
       if (name === "fixed" && !Object.keys(w.def.cameras ?? {}).length) throw new Refusal(`the place ${w.s.place} has no fixed cameras`, { example: 'cameras: { hall: { look: "player", from: "hall.north", up: 2.4 } }' })
       turnFrom(w, seconds(how, 1))
       Object.assign(c(), { view: next, turned: next.turn, at: [...w.s.player.at], wheel: 1, lane: null })
       if (name !== "eyes" && name !== "behind") w.s.player.pitch = 0
+    },
+    orbit(turn: number, up = 0) {
+      if (!looksOn(w) || c().view.name === "fixed") throw new Refusal(`the view "${c().view.name}" does not go around anything`, { valid: ["above", "angle", "side"], example: 'world.camera.show("angle", { at: "lamp", far: 3 })' })
+      const v = c().view
+      c().view = { ...v, turn: v.turn + turn, down: clamp(v.down + up, -STEEPEST, STEEPEST) }
+      c().turned += turn
     },
     zoom(times: number, how?: { seconds?: number }) { if (!(times > 0)) throw new Refusal("a zoom is above 0: 2 shows things twice as large, and 1 ends it", { example: "world.camera.zoom(2, { seconds: 0.5 })" }); c().zoom = glide(c().zoom, times, seconds(how, 0.5), c().time) },
     shake(much = 1, how?: { seconds?: number }) { c().shake = { much: clamp(much, 0, 5), begun: c().time, seconds: Math.max(seconds(how, 0.5), 0.05) } },

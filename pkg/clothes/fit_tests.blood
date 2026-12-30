@@ -75,7 +75,7 @@ test "fitted pieces keep their room around bodies of every build" {
                 for s in own.seams { if !s.gathers {
                     let (a, b) = (own.panels[s.a.piece.to_u64()].length(s.a.edge), own.panels[s.b.piece.to_u64()].length(s.b.edge))
                     let as_drawn = g.panels[s.a.piece.to_u64()].length(s.a.edge) / g.panels[s.b.piece.to_u64()].length(s.b.edge)
-                    if (a / b / as_drawn - 1.0).abs() > APART { std.test.fail_msg("$name on $tall $wide: $a is sewn to $b") }
+                    if (a / b / as_drawn - 1.0).abs() > APART.0 { std.test.fail_msg("$name on $tall $wide: $a is sewn to $b") }
                 } }
             }
         }
@@ -113,8 +113,9 @@ priv fn cells(low: math.Vec3, high: math.Vec3) -> Vec<(i64, i64, i64)> {
     out
 }
 
-/// How many sides of the first triangles go through one of the others.
-fn cuts(p: [math.Vec3], t: [[u32; 3]], q: [math.Vec3], u: [[u32; 3]]) -> u64 {
+/// How many sides of the first triangles go through one of the others. With `same` both are of one cloth, in which triangles that share a point don't
+/// count.
+fn cuts(p: [math.Vec3], t: [[u32; 3]], q: [math.Vec3], u: [[u32; 3]], same: bool) -> u64 {
     let near: Map<(i64, i64, i64), Vec<u64>> = Map.new()
     for i in 0..u.len() {
         let (a, b, c) = (q[u[i][0].to_u64()], q[u[i][1].to_u64()], q[u[i][2].to_u64()])
@@ -124,7 +125,7 @@ fn cuts(p: [math.Vec3], t: [[u32; 3]], q: [math.Vec3], u: [[u32; 3]]) -> u64 {
     for x in t { for k in 0..3u64 {
         let (a, b) = (p[x[k].to_u64()], p[x[(k + 1) % 3].to_u64()])
         let found = false
-        for c in cells(a.min(b), a.max(b)) { if near.get_view(c) is .Some(here) { for i in here { if !found && goes_through(a, b, q[u[i][0].to_u64()], q[u[i][1].to_u64()], q[u[i][2].to_u64()]) { found = true } } } }
+        for c in cells(a.min(b), a.max(b)) { if near.get_view(c) is .Some(here) { for i in here { if !found && !(same && u[i].any(|n| n == x[k] || n == x[(k + 1) % 3])) && goes_through(a, b, q[u[i][0].to_u64()], q[u[i][1].to_u64()], q[u[i][2].to_u64()]) { found = true } } } }
         if found { count += 1 }
     } }
     count
@@ -136,7 +137,7 @@ test "cloth that goes through a skin is found" {
     // A small flag that stands out of the belly, and the same one in front of it.
     for (z, through) in [(0.1f32, true), (0.4, false)] {
         let p = [math.Vec3.new(-0.01, y, z - 0.1), math.Vec3.new(0.01, y, z - 0.1), math.Vec3.new(0.0, y + 0.01, z + 0.1)]
-        assert (cuts(p, [[0, 1, 2]], b.points, b.triangles) > 0) == through
+        assert (cuts(p, [[0, 1, 2]], b.points, b.triangles, false) > 0) == through
     }
 }
 
@@ -154,9 +155,28 @@ test "garments are drawn together on bodies of every build without going through
                     if field.look(p.add(q).add(r).scale(1.0 / 3.0)).0 < 0.0 { inside += 1 }
                 }
                 let corners: Vec<[u32; 3]> = [t.points for t in sheet.triangles]
-                let (into, out) = (cuts(sheet.points, corners, b.points, b.triangles), cuts(b.points, b.triangles, sheet.points, corners))
+                let (into, out) = (cuts(sheet.points, corners, b.points, b.triangles, false), cuts(b.points, b.triangles, sheet.points, corners, false))
+                if cuts(sheet.points, corners, sheet.points, corners, true) > 0 { std.test.fail_msg("$name on $tall $wide goes through itself") }
                 if worn.deep > 0.0 || inside > 0 || into + out > 0 || worn.strain > 0.03 { std.test.fail_msg("$name on $tall $wide: ${worn.deep} deep, $inside triangles inside, $into sides of cloth go through skin and $out of skin through cloth, strain ${worn.strain}, most ${worn.most}") }
             }
+        }
+    }
+}
+
+test "trousers go on over feet that point down, and their pieces lie in their order" {
+    provide { std.sys.Host } {
+        let jeans = read_example("jeans")?
+        let ranks = jeans.ranks() ?? []
+        let of: fn(Garment, Vec<u32>, str) -> u32 = { g, ranks, name => ranks[(g.find(name) ?? 0).to_u64()] }
+        assert of(jeans, ranks, "facing_right") < of(jeans, ranks, "coin_pocket") && of(jeans, ranks, "coin_pocket") < of(jeans, ranks, "front_right") && of(jeans, ranks, "front_right") < of(jeans, ranks, "front_left")
+        for (tall, wide) in [(1.75f32, 1.0f32), (1.95, 0.95), (1.7, 1.2)] {
+            let b = plain_body_in(tall, wide, true)
+            let d = match try b.drape([(jeans.clone(), false)], 0.024, .None) { .Ok(d) => d, .Err(f) => { std.test.fail_msg("on $tall $wide: ${f.at}: ${f.why}"); continue } }
+            let (sheet, corners): (ichor.cloth.Sheet, Vec<[u32; 3]>) = (d.sheets[0].clone(), [t.points for t in d.sheets[0].triangles])
+            let (skin, own) = (cuts(sheet.points, corners, b.points, b.triangles, false) + cuts(b.points, b.triangles, sheet.points, corners, false), cuts(sheet.points, corners, sheet.points, corners, true))
+            // The solver takes apart the few that are left where the fly and the waistband close.
+            if skin > 0 || own * 200 > corners.len() || d.lies[0].strain > 0.03 { std.test.fail_msg("on $tall $wide: $skin sides go through between skin and cloth and $own of ${corners.len() * 3} through the cloth itself, strain ${d.lies[0].strain}") }
+            assert sheet.points.all(|p| p.y >= b.floor - 0.06)
         }
     }
 }

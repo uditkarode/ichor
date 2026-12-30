@@ -24,6 +24,8 @@ pub struct Finish {
     pub beam: f32 = 0.0
     /// What it is woven or knitted of, by its name in `FABRICS`.
     pub fabric: str = ""
+    /// Whether it is a single layer of that, which light gets through.
+    pub thin: bool = false
 }
 
 /// The number of a beam so many degrees wide, from 1 to 15. Each is a third of a doubling wider than the one before.
@@ -57,7 +59,7 @@ pub fn beam_light(flags: u32) -> f32 {
 /// `color`, `rough` and `metal` are those of the pictures on average. `like` is what it sounds like, by the words of
 /// `ichor.sound.Stuff.read`, and `grained` is as in `Coating`.
 /// `folder` is that of the pictures `color`, `normal` and `shine`, for those that are not in `PICTURES`. `now` changes it.
-priv struct Kind { of: str, file: str, folder: str = "", clear: bool = false, glow: f32 = 0.0, beam: f32 = 0.0, wide: f32, color: math.Vec3, rough: f32, metal: bool = false, colored: bool = true, shines: bool = true, floor: bool = false, like: str = "", fabric: str = "", grained: bool = false, now: Option<Finish> = .None }
+priv struct Kind { of: str, file: str, folder: str = "", clear: bool = false, glow: f32 = 0.0, beam: f32 = 0.0, wide: f32, color: math.Vec3, rough: f32, metal: bool = false, colored: bool = true, shines: bool = true, floor: bool = false, like: str = "", fabric: str = "", thin: bool = false, grained: bool = false, now: Option<Finish> = .None }
 
 priv const KINDS: [Kind; 20] = [
     Kind { of: "oak", file: "oak", wide: 1.83, color: math.Vec3 { x: 0.400, y: 0.255, z: 0.135 }, rough: 0.42, like: "wood", grained: true },
@@ -142,8 +144,9 @@ pub struct NewMaterial {
     pub metal: Option<bool> = .None
     pub glow: f32 = 0.0
     pub beam: f32 = 0.0
-    /// What it is woven or knitted of, by its name in `FABRICS`.
+    /// What it is woven or knitted of, by its name in `FABRICS`, and whether it is a single layer of that, which light gets through.
     pub fabric: str = ""
+    pub thin: bool = false
     /// What it sounds like: `wood`, `metal`, `stone` and so on. Wood has a grain.
     pub like: str = ""
 }
@@ -158,7 +161,7 @@ pub fn Scene.name_material(mut s: Scene, x: NewMaterial) {
             k.shines = true
         }
         // Pictures of the engine keep their own average, and a new color changes them.
-        let made = Kind { of: x.name.clone(), file: if x.pictures != "" { x.name.clone() } else { k.file.clone() }, floor, glow: x.glow, beam: x.beam, fabric: if x.fabric == "" { k.fabric.clone() } else { x.fabric.clone() }, wide: x.wide ?? k.wide, like: if x.like == "" { k.like.clone() } else { x.like.clone() }, grained: if x.like == "" { k.grained } else { x.like == "wood" }, ..k }
+        let made = Kind { of: x.name.clone(), file: if x.pictures != "" { x.name.clone() } else { k.file.clone() }, floor, glow: x.glow, beam: x.beam, fabric: if x.fabric == "" { k.fabric.clone() } else { x.fabric.clone() }, thin: x.thin || k.thin, wide: x.wide ?? k.wide, like: if x.like == "" { k.like.clone() } else { x.like.clone() }, grained: if x.like == "" { k.grained } else { x.like == "wood" }, ..k }
         if x.pictures != "" {
             made.color = x.color ?? PLAIN
             made.rough = x.rough ?? 0.8
@@ -188,10 +191,12 @@ pub fn Scene.add_finish(mut s: Scene, f: Finish, floor: bool) -> Coating needs {
     let glow = if f.glow > 0.0 { f.glow } else { k.glow }
     let beam = if f.beam > 0.0 { f.beam } else { k.beam }
     let grained = k.grained
-    let name = "made ${k.file} ${k.like} ${color.x} ${color.y} ${color.z} $rough $metal $glow $beam${if fabric != 0 { " ${FABRICS[fabric.to_u64()]}" } else { "" }}"
+    let thin = f.thin || k.thin
+    let name = "made ${k.file} ${k.like} ${color.x} ${color.y} ${color.z} $rough $metal $glow $beam${if fabric != 0 { " ${FABRICS[fabric.to_u64()]}" } else { "" }}${if thin { " thin" } else { "" }}"
     for i in 0..s.material_names.len() { if s.material_names[i] == name { return Coating { material: i.to_u32(), wide: k.wide, grained } } }
 
     let m = Material { base: color, roughness: rough, specular: math.Vec3.new(if metal { 1.0 } else { 0.0 }, 0.04, 0.0), flags: MATERIAL_METAL_ROUGH, fabric, threads: Threads.Bolt { wide: k.wide, high: k.wide } }
+    if thin { m.flags |= MATERIAL_CLOTH }
     if k.clear {
         m.flags |= MATERIAL_GLASS | MATERIAL_SOLID
         m.depth = GLASS_DEPTH
@@ -259,4 +264,9 @@ test "a game can name materials of its own" { provide { std.sys.MemFs } {
     assert c.fabric == fabric_number("twill") && c.roughness == 0.9
     let silk = s.materials[s.add_finish(Finish { of: "canvas", fabric: "satin" }, false).material.to_u64()].clone()
     assert silk.fabric == fabric_number("satin") && silk.base.x == 0.3
+    // The same cloth as one layer is another material, and only that lets light through.
+    s.name_material(NewMaterial { name: "sail", of: "canvas", thin: true })
+    let sail = s.materials[s.add_finish(Finish.read("sail"), false).material.to_u64()].clone()
+    let veil = s.materials[s.add_finish(Finish { of: "canvas", thin: true }, false).material.to_u64()].clone()
+    assert sail.is_thin() && sail.opens() && veil.is_thin() && !c.is_thin()
 } }

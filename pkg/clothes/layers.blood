@@ -1,0 +1,170 @@
+/// Keeps the layers of a garment from going through each other while it is drawn together: folds, the two legs of trousers, and pieces that lie
+/// on one another.
+namespace ichor.clothes
+
+/// So near to each other two layers are looked after, in meters, and after so many steps it is looked again which ones are.
+priv const BESIDE_IT: f32 = 0.01
+const LOOKS_AGAIN: u64 = 10
+priv const SQUARE_IT: f32 = 0.02
+
+/// A place that is kept on one side of a triangle: 1 for its outside and -1 for its inside.
+@derive(Copy) priv struct KeptOff { place: u32, on: u32, side: f32 }
+
+/// Places are the points of a sheet and, after them, the middles of its triangles.
+struct Layers {
+    triangles: Vec<ichor.cloth.Triangle>
+    points: u64
+    /// Of each point the ones that it shares a triangle with, a triangle that it is in, and the rank of its piece, where it is in one only.
+    rings: Vec<Vec<u32>>
+    own: Vec<u32>
+    ranks: Vec<Option<u32>>
+    near: Vec<KeptOff> = []
+}
+
+fn Layers.of(sheet: ichor.cloth.Sheet) -> Layers {
+    let n = sheet.points.len()
+    let l = Layers { triangles: sheet.triangles.clone(), points: n, rings: [[] for _ in 0..n], own: std.Vec.filled(n, 0), ranks: std.Vec.filled(n, .None) }
+    let met: Vec<bool> = std.Vec.filled(n, false)
+    for i in 0..sheet.triangles.len() {
+        let t = sheet.triangles[i]
+        for p in t.points {
+            let k = p.to_u64()
+            for q in t.points { if !l.rings[k].any(|x| x == q) { l.rings[k].push(q) } }
+            l.own[k] = i.to_u32()
+            if !met[k] { l.ranks[k] = .Some(t.rank) } else if l.ranks[k] != .Some(t.rank) { l.ranks[k] = .None }
+            met[k] = true
+        }
+    }
+    l
+}
+
+priv fn Layers.place(l: Layers, points: [math.Vec3], i: u64) -> math.Vec3 {
+    if i < l.points { return points[i] }
+    let t = l.triangles[i - l.points].points
+    points[t[0].to_u64()].add(points[t[1].to_u64()]).add(points[t[2].to_u64()]).scale(1.0 / 3.0)
+}
+
+/// Whether a place is on a triangle or right beside it in the cloth.
+priv fn Layers.joined(l: Layers, i: u64, t: [u32; 3]) -> bool {
+    if i < l.points { return l.rings[i].any(|x| x == t[0] || x == t[1] || x == t[2]) }
+    l.triangles[i - l.points].points.any(|p| l.rings[p.to_u64()].any(|x| x == t[0] || x == t[1] || x == t[2]))
+}
+
+/// Looks which layers are near each other now, and on which side of each other they are to stay.
+fn Layers.find(mut l: Layers, points: [math.Vec3]) {
+    // What was near before, in the order of the places, and how far this has come in it.
+    let had = l.near.clone()
+    let known: u64 = 0
+    l.near = []
+    let (low, high) = (points[0], points[0])
+    for p in points {
+        low = low.min(p)
+        high = high.max(p)
+    }
+    low = low.sub(math.Vec3.splat(BESIDE_IT * 2.0))
+    let size = high.sub(low).add(math.Vec3.splat(BESIDE_IT * 2.0)).scale(1.0 / SQUARE_IT)
+    let count: [u64; 3] = [size.x.to_u64() + 1, size.y.to_u64() + 1, size.z.to_u64() + 1]
+    let square: fn(math.Vec3, math.Vec3) -> (u64, u64, u64) = { low, p => let q = p.sub(low).scale(1.0 / SQUARE_IT); (q.x.to_u64(), q.y.to_u64(), q.z.to_u64()) }
+    // The triangles of each square one after the other, and where those of a square begin.
+    let first: Vec<u32> = std.Vec.filled(count[0] * count[1] * count[2] + 1, 0)
+    let list: Vec<u32> = []
+    for round in 0..2 {
+        for i in 0..l.triangles.len() {
+            let t = l.triangles[i].points
+            let (a, b, c) = (points[t[0].to_u64()], points[t[1].to_u64()], points[t[2].to_u64()])
+            let (from_, to) = (square(low, a.min(b).min(c).sub(math.Vec3.splat(BESIDE_IT))), square(low, a.max(b).max(c).add(math.Vec3.splat(BESIDE_IT))))
+            for z in from_.2..to.2 + 1 { for y in from_.1..to.1 + 1 { for x in from_.0..to.0 + 1 {
+                let at = (z * count[1] + y) * count[0] + x
+                if round == 0 { first[at + 1] += 1 } else {
+                    list[first[at].to_u64()] = i.to_u32()
+                    first[at] += 1
+                }
+            } } }
+        }
+        if round == 0 {
+            for i in 1..first.len() { first[i] += first[i - 1] }
+            list = std.Vec.filled(first[first.len() - 1].to_u64(), 0)
+        }
+    }
+    // The middle of each triangle, its normal, and the square of how far from the middle something near it can be.
+    let flats: Vec<(math.Vec3, math.Vec3, f32)> = Vec.with_capacity(l.triangles.len())
+    for t in l.triangles {
+        let (a, b, c) = (points[t.points[0].to_u64()], points[t.points[1].to_u64()], points[t.points[2].to_u64()])
+        let middle = a.add(b).add(c).scale(1.0 / 3.0)
+        let wide = std.f32.max(middle.distance(a), std.f32.max(middle.distance(b), middle.distance(c))) + BESIDE_IT
+        flats.push((middle, b.sub(a).cross(c.sub(a)).normalize_or_zero(), wide * wide))
+    }
+    for i in 0..l.points + l.triangles.len() {
+        let p = l.place(points, i)
+        while known < had.len() && had[known].place.to_u64() < i { known += 1 }
+        let (x, y, z) = square(low, p)
+        let at = (z * count[1] + y) * count[0] + x
+        // Filling the list moved the beginning of each square to its end.
+        for k in (if at == 0 { 0 } else { first[at - 1].to_u64() })..first[at].to_u64() {
+            let on = list[k].to_u64()
+            let (middle, normal, wide) = flats[on]
+            let off = p.sub(middle)
+            if off.dot(off) > wide || off.dot(normal).abs() > BESIDE_IT { continue }
+            let t = l.triangles[on]
+            let (a, b, c) = (points[t.points[0].to_u64()], points[t.points[1].to_u64()], points[t.points[2].to_u64()])
+            let way = p.sub(mixed(a, b, c, nearest_in(a, b, c, p)))
+            let far = way.length()
+            if far > BESIDE_IT || l.joined(i, t.points) { continue }
+            let (own, rank): (u64, Option<u32>) = if i < l.points { (l.own[i].to_u64(), l.ranks[i]) } else { (i - l.points, .Some(l.triangles[i - l.points].rank)) }
+            let up = way.dot(normal)
+            let side: f32 = if up < 0.0 { -1.0 } else { 1.0 }
+            let before: Option<f32> = .None
+            for h in known..had.len() { if had[h].place.to_u64() != i { break }; if had[h].on.to_u64() == on { before = .Some(had[h].side) } }
+            // Pieces that lie on each other in an order know which side is right, where both show their outside to the same side.
+            if rank is .Some(r) && r != t.rank && flats[own].1.dot(normal) > 0.5 { side = if r < t.rank { -1.0 } else { 1.0 } } else if before is .Some(s) { side = s } else if up.abs() < far * 0.7 { continue }
+            l.near.push(KeptOff { place: i.to_u32(), on: on.to_u32(), side })
+        }
+    }
+}
+
+/// Pushes layers apart that are nearer than `LAYER`. `before` is where the points were at the last step. It moves along, so that they get no speed.
+fn Layers.push(l: Layers, mut points: Vec<math.Vec3>, mut before: Vec<math.Vec3>) {
+    for x in l.near {
+        let t = l.triangles[x.on.to_u64()].points
+        let (a, b, c) = (points[t[0].to_u64()], points[t[1].to_u64()], points[t[2].to_u64()])
+        let p = l.place(points, x.place.to_u64())
+        let normal = b.sub(a).cross(c.sub(a)).scale(x.side)
+        let (over, long) = (p.sub(a).dot(normal), normal.dot(normal))
+        if over >= 0.0 && over * over >= LAYER * LAYER * long { continue }
+        let up = normal.normalize_or_zero()
+        let high = p.sub(a).dot(up)
+        if high >= LAYER || high < -LAYER * 2.0 { continue }
+        let way = p.sub(mixed(a, b, c, nearest_in(a, b, c, p)))
+        // Beside the triangle another one is nearer, or the cloth ends.
+        if way.sub(up.scale(high)).length() > 0.001 { continue }
+        let by = up.scale((LAYER - high) * 0.25)
+        let own: [u32; 3] = if x.place.to_u64() < l.points { [x.place, x.place, x.place] } else { l.triangles[x.place.to_u64() - l.points].points }
+        for i in 0..(if x.place.to_u64() < l.points { 1 } else { 3u64 }) {
+            points[own[i].to_u64()] = points[own[i].to_u64()].add(by)
+            before[own[i].to_u64()] = before[own[i].to_u64()].add(by)
+        }
+        for k in t {
+            points[k.to_u64()] = points[k.to_u64()].sub(by)
+            before[k.to_u64()] = before[k.to_u64()].sub(by)
+        }
+    }
+}
+
+test "a fold does not go through the cloth beneath it" {
+    // A strip of 40 by 10 cm that lies over itself, with its upper half pressed down.
+    let s = ichor.cloth.Sheet {}
+    for i in 0..41u32 { for k in 0..11u32 {
+        let along = i.to_f32() * 0.01
+        let (x, y) = if along < 0.2 { (along, 0.0f32) } else { (0.4 - along, 0.012f32) }
+        s.points.push(math.Vec3.new(x, y, k.to_f32() * -0.01))
+    } }
+    for i in 0..40u32 { for k in 0..10u32 { let a = i * 11 + k; for t in [[a, a + 11, a + 12], [a, a + 12, a + 1]] { s.triangles.push(ichor.cloth.Triangle { points: t, bolt: [math.Vec2.ZERO, math.Vec2.X, math.Vec2.Y] }) } } }
+    let l = Layers.of(s)
+    let (points, before) = (s.points.clone(), s.points.clone())
+    for step in 0..60 {
+        if step % 5 == 0 { l.find(points) }
+        for i in 23 * 11..points.len() { points[i].y -= 0.0005 }
+        l.push(mut points, mut before)
+    }
+    for i in 0..points.len() { let along = i / 11; if along > 24 { let other = (40 - along) * 11 + i % 11; if points[i].y < points[other].y + 0.0005 { std.test.fail_msg("$along: ${points[i].y} over ${points[other].y}") } } }
+}

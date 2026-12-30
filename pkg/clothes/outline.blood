@@ -141,10 +141,10 @@ fn Panel.share_near(p: Panel, edge: u32, at: math.Vec2) -> (f32, f32) {
 
 /// Whether two lines cross or touch.
 priv fn crosses(a: math.Vec2, b: math.Vec2, c: math.Vec2, d: math.Vec2) -> bool {
+    // Parts of one straight edge are on the same line, where rounding decides on which side a point is. They are never at the same place, though.
+    if std.f32.max(a.x, b.x) < std.f32.min(c.x, d.x) || std.f32.max(c.x, d.x) < std.f32.min(a.x, b.x) || std.f32.max(a.y, b.y) < std.f32.min(c.y, d.y) || std.f32.max(c.y, d.y) < std.f32.min(a.y, b.y) { return false }
     let side: fn(math.Vec2, math.Vec2, math.Vec2) -> f64 = { a, b, p => (b.x - a.x).to_f64() * (p.y - a.y).to_f64() - (b.y - a.y).to_f64() * (p.x - a.x).to_f64() }
     let (p, q, r, s) = (side(a, b, c), side(a, b, d), side(c, d, a), side(c, d, b))
-    // Along the same line they touch where their boxes do.
-    if p == 0.0 && q == 0.0 { return std.f32.max(a.x, b.x) >= std.f32.min(c.x, d.x) && std.f32.max(c.x, d.x) >= std.f32.min(a.x, b.x) && std.f32.max(a.y, b.y) >= std.f32.min(c.y, d.y) && std.f32.max(c.y, d.y) >= std.f32.min(a.y, b.y) }
     p * q <= 0.0 && r * s <= 0.0
 }
 
@@ -203,6 +203,17 @@ test "a piece that crosses itself is found" {
     assert bow.tangled() == .Some((0, 2))
     let square = Panel { corners: [math.Vec2.ZERO, math.Vec2.X, math.Vec2.ONE, math.Vec2.Y], ..bow }
     assert square.tangled() is .None && (square.area() - 1.0).abs() < 1.0e-5
+}
+
+test "a straight edge does not cross itself, whichever way it runs" {
+    for i in 0..200 {
+        let along = math.Vec2.new(std.f32.cos(i.to_f32() * 0.0157), std.f32.sin(i.to_f32() * 0.0157))
+        let up = math.Vec2.new(-along.y, along.x)
+        let first = math.Vec2.new(0.208, -0.024)
+        let corners: Vec<math.Vec2> = [first, first.add(along.scale(0.48)), first.add(along.scale(0.51)).add(up.scale(0.08)), first.sub(along.scale(0.03)).add(up.scale(0.08))]
+        let strip = Panel { name: "strip", corners, edges: [Edge { a: 0, b: 1 }, Edge { a: 1, b: 2 }, Edge { a: 2, b: 3 }, Edge { a: 3, b: 0 }] }
+        if strip.tangled() is .Some(x) { std.test.fail_msg("along ${along.x} ${along.y} its edges ${x.0} and ${x.1} cross") }
+    }
 }
 
 test "a patch is laid down as it is drawn" {

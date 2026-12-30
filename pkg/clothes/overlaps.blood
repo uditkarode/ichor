@@ -1,0 +1,112 @@
+/// How a garment lies over itself when it is put on: a collar stands up from the seam of the neck and folds over, and what a button holds lies on what
+/// the button is on.
+namespace ichor.clothes
+
+/// A place on the seam that a collar stands on: where it is on the collar, as one sees that, where on the body, and the way out from the neck.
+@derive(Copy) struct Foot { on: math.Vec2, at: math.Vec3, out: math.Vec3 }
+
+/// A piece around the neck, from one end of its seam to the other, with the line that it folds over along.
+struct Collar { seam: Vec<Foot>, fold: Vec<math.Vec2> }
+
+/// The piece as a collar, when it is around the neck and sewn to pieces of the trunk.
+fn Garment.collar(g: Garment, piece: u32, l: Layout, s: Stand) -> Option<Collar> {
+    let p = g.panels[piece.to_u64()].clone()
+    if p.limb() != Limb.Head { return .None }
+    let c = Collar { seam: [], fold: [] }
+    let neck = s.neck.place(s.top, 0.0, 0.0, 0.0).0.lerp(s.neck.place(s.top, 0.5, 0.0, 0.0).0, 0.5)
+    for e in 0..p.edges.len().to_u32() {
+        for share in even_shares(16) {
+            let .Some((other, edge, there)) = g.across(piece, (e, share)) else { break }
+            let on = g.panels[other.to_u64()].clone()
+            if on.limb() != Limb.Trunk { break }
+            let q = on.seen(on.along(edge, [there])[0])
+            let high = q.y + l.high[other.to_u64()]
+            let long = l.rings.whole(on.limb(), high)
+            let at = s.place(on.limb(), high, l.turn[other.to_u64()] + (q.x - l.line[other.to_u64()]) / long, long, GAP).0
+            c.seam.push(Foot { on: p.seen(p.along(e, [share])[0]), at, out: math.Vec3.new(at.x - neck.x, 0.0, at.z - neck.z).normalize_or_zero() })
+        }
+    }
+    if c.seam.len() < 2 { return .None }
+    c.seam.sort_by_key { f => (f.on.x * 1.0e6).to_i64() }
+    for f in g.creases { if f.piece == piece && f.outward && f.angle > std.f32.PI * 0.5 { c.fold.push(p.seen(f.a)); c.fold.push(p.seen(f.b)) } }
+    c.fold.sort_by_key { q => (q.x * 1.0e6).to_i64() }
+    .Some(c)
+}
+
+/// How far a place of a collar is beyond the line that it folds over along, below zero for its stand.
+fn Collar.beyond(c: Collar, q: math.Vec2) -> f32 {
+    if c.fold.len() == 0 { return -std.f32.MAX }
+    let i: u64 = 0
+    while i + 2 < c.fold.len() && c.fold[i + 1].x < q.x { i += 1 }
+    let (a, b) = (c.fold[i], c.fold[i + 1])
+    q.y - a.lerp(b, std.f32.clamp((q.x - a.x) / std.f32.max(b.x - a.x, 1.0e-6), 0.0, 1.0)).y
+}
+
+/// Where a place of a collar goes: straight up from its seam to the fold, and from there down and outward. Returns the way out as well.
+fn Collar.place(c: Collar, q: math.Vec2, gap: f32) -> (math.Vec3, math.Vec3) {
+    let i: u64 = 0
+    while i + 2 < c.seam.len() && c.seam[i + 1].on.x < q.x { i += 1 }
+    let (a, b) = (c.seam[i], c.seam[i + 1])
+    let along = (q.x - a.on.x) / std.f32.max(b.on.x - a.on.x, 1.0e-6)
+    let t = std.f32.clamp(along, 0.0, 1.0)
+    let (foot, out) = (a.at.lerp(b.at, t), a.out.lerp(b.out, t).normalize_or_zero())
+    let leaf = std.f32.max(c.beyond(q), 0.0)
+    let up = q.y - a.on.lerp(b.on, t).y - leaf
+    let side = b.at.sub(a.at).normalize_or_zero()
+    // The leaf hangs close to its stand behind, and lies flatter over the shoulders and in front, where the body slopes away less steeply.
+    let steep = 0.25 + 0.45 * out.x.abs() + 0.35 * std.f32.max(out.z, 0.0)
+    let ends = std.f32.max(c.seam[c.seam.len() - 1].on.x, 1.0e-6)
+    let turn = 0.8 * smooth_step(0.7, 1.0, q.x.abs() / ends) * (if q.x > 0.0 { 1.0 } else { -1.0 })
+    let down = out.scale(std.f32.sin(steep)).sub(math.Vec3.Y.scale(std.f32.cos(steep))).scale(std.f32.cos(turn)).sub(side.scale(std.f32.sin(turn)))
+    let past = side.scale((q.x - a.on.lerp(b.on, t).x) * std.f32.cos(turn))
+    (foot.add(math.Vec3.Y.scale(up)).add(down.scale(leaf)).add(past).add(out.scale(gap - GAP + (if leaf > 0.0 { LAYER } else { 0.0 }))), out)
+}
+
+/// Lays the leaf of each collar on what is below it, where it was drawn into that.
+fn Made.lay_collars(mut m: Made, g: Garment, l: Layout, s: Stand, field: Field) {
+    for i in 0..g.panels.len() {
+        let .Some(c) = g.collar(i.to_u32(), l, s) else { continue }
+        if c.fold.len() == 0 { continue }
+        let below = ichor.cloth.Sheet { points: m.sheet.points.clone() }
+        for k in 0..g.panels.len() { if g.panels[k].limb() == Limb.Trunk { for t in 0..m.cuts[k].corners.len() { below.triangles.push(m.sheet.triangles[m.cuts[k].first.to_u64() + t]) } } }
+        let f = field.clone()
+        f.wear(below)
+        for k in 0..m.cuts[i].flat.len() {
+            if c.beyond(g.panels[i].seen(m.cuts[i].flat[k])) < 0.004 { continue }
+            let at = m.cuts[i].points[k].to_u64()
+            for _ in 0..60 {
+                let (far, out) = f.look(m.sheet.points[at])
+                if far >= LAYER { break }
+                m.sheet.points[at] = m.sheet.points[at].add(out.scale(std.f32.max((LAYER - far) * 0.5, 0.0004)))
+            }
+        }
+    }
+}
+
+/// A place on a panel from where one sees it: see `Panel.seen`.
+priv fn Panel.unseen(p: Panel, q: math.Vec2) -> math.Vec2 { p.up.scale(q.y).add(math.Vec2.new(p.up.y, -p.up.x).scale(if p.faces_out() { q.x } else { -q.x })) }
+
+/// What keeps the ends that closed buttons hold together on each other: the two fronts of a shirt, or the ends of a cuff.
+fn Made.closings(m: Made, g: Garment) -> Vec<Cover> {
+    let out: Vec<Cover> = []
+    let known: Vec<(u32, u32)> = []
+    for f in g.fastenings {
+        if !f.closed { continue }
+        let .Spot { piece: low, at: p } = f.at else { continue }
+        let .Some(.Spot { piece: high, at: q }) = f.to else { continue }
+        if low.to_u64() >= g.panels.len() || high.to_u64() >= g.panels.len() || known.contains((low, high)) { continue }
+        known.push((low, high))
+        let (a, b) = (g.panels[low.to_u64()].clone(), g.panels[high.to_u64()].clone())
+        let shift = a.seen(p).sub(b.seen(q))
+        let up = if low == high { 1.0 } else { g.layers_up(low, high) }
+        for k in 0..m.cuts[high.to_u64()].flat.len() {
+            let point = m.cuts[high.to_u64()].points[k]
+            let there = a.unseen(b.seen(m.cuts[high.to_u64()].flat[k]).add(shift))
+            let .Some(s) = m.cuts[low.to_u64()].spot(there) else { continue }
+            let t = m.sheet.triangles[s.triangle.to_u64()]
+            if t.points.any(|x| x == point) { continue }
+            out.push(Cover { point, on: t.points, shares: math.Vec3.new(1.0 - s.second - s.third, s.second, s.third), high: LAYER * up })
+        }
+    }
+    out
+}

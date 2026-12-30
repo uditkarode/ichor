@@ -118,7 +118,7 @@ test "the skin of a piece has no holes, and its edges end on what they are sewn 
             let m = maker(g, laid, DISTANCES[k])
             for name in ["back_left", "coin_pocket", "loop_1", "waistband", "front_right"] {
                 let i = g.find(name) ?? 0
-                let s = m.skin(i, 1.0)
+                let s = m.skin(i, 1.0, false)
                 // Each side of a triangle inside of the piece has another one beyond it, so all that is left alone is the rim.
                 let sides: Map<u64, u32> = Map.new()
                 for c in s.corners { for x in 0..3u64 { let (a, b) = (c[x], c[(x + 1) % 3]); let key = (std.num.min(a, b).to_u64() << 32) | std.num.max(a, b).to_u64(); sides.insert(key, (sides.lookup(key) ?? 0) + 1) } }
@@ -139,7 +139,7 @@ test "threads of the cloth go on over its edges" {
         let m = maker(g, laid_out(g, 0.012), DISTANCES[0])
         for name in ["back_left", "waistband", "back_pocket_left"] {
             let i = g.find(name) ?? 0
-            let s = m.skin(i, 1.0)
+            let s = m.skin(i, 1.0, false)
             let warp = g.piece(i).warp
             let across = math.Vec2.new(warp.y, -warp.x)
             let normals = s.normals()
@@ -250,7 +250,7 @@ test "cloth that was never washed or worn has the color of its dye" {
         let i = g.find("back_left") ?? 0
         let p = g.piece(i)
         let at = math.Vec2.new(0.0, 0.4)
-        let c = p.after(g.gone_at(r, i, p, at, p.bolt(at, true), Crest {}))
+        let c = p.after(g.gone_at(r, i, p, at, p.bolt(at, true), 0.0))
         assert (c.x - g.dye.x).abs() < 0.003 && (c.y - g.dye.y).abs() < 0.004 && (c.z - g.dye.z).abs() < 0.006
     }
 }
@@ -303,5 +303,29 @@ test "a loop that crosses a seam hangs together" {
             // It is 5.4 cm long, on a band of 4 cm.
             if on_band < 130 || on_band > 165 { std.test.fail_msg("$on_band of 200 places of $name are on the band") }
         }
+    }
+}
+
+test "threads and left over cloth of the outseams are drawn on the inside only at the end of the legs" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let m = maker(g, laid_out(g, 0.012), DISTANCES[0])
+        for name in ["back_left", "back_right"] {
+            let i = g.find(name) ?? 0
+            let drawn: f32 = 0.0
+            for x in m.strips(i) {
+                let line = m.relief.shapes[x.on.piece.to_u64()].edges[x.on.edge.to_u64()]
+                for (a, b) in m.drawn_of(x) {
+                    drawn += b - a
+                    for s in [a, (a + b) * 0.5, b] { assert m.is_near_end(i, line.at(s).0, x.loopers.within + 0.004) }
+                }
+            }
+            // The outseam meets the hem nearly at a right angle.
+            if drawn < 0.07 || drawn > 0.085 { std.test.fail_msg("$drawn m of the outseam of $name are drawn inside") }
+        }
+        let yoke = g.find("yoke_left") ?? 0
+        assert m.strips(yoke).len() > 0
+        for x in m.strips(yoke) { assert m.drawn_of(x) == [] }
+        assert m.is_near_end(yoke, math.Vec2.ZERO, std.f32.MAX)
     }
 }

@@ -1,0 +1,46 @@
+/// Pieces with cloth on both sides: collars, the flaps of pockets and tabs. What shows on their inside is a second piece of the same shape with its
+/// outside out, sewn to the first one all around and turned.
+namespace ichor.clothes
+
+/// Where the two pieces lie on each other, over the smooth cloth. The outer one lies as high as it would alone.
+fn Maker.middle(m: Maker, piece: u32) -> f32 {
+    let p = m.garment.piece(piece)
+    (if piece.to_u64() < m.garment.panels.len() { 0.0 } else { thickness(p.fabric) }) - thickness(p.fabric) * PRESSED
+}
+
+/// How far the cloth goes around at the edge, as an angle: a little more than a quarter, so that both pieces meet in a fine groove.
+priv const AROUND_EDGE: f32 = 2.15
+
+/// The way over a turned edge, from the outer piece to where the inner one meets it, as `Maker.over_edge` has it. `r` is how far it stands out, and
+/// `top` is how high the outer piece lies beside it.
+fn Maker.to_middle(m: Maker, piece: u32, r: f32, top: f32) -> Vec<(f32, f32, f32)> {
+    let (n, middle, end) = (m.level.round, m.middle(piece), std.f32.cos(AROUND_EDGE))
+    [{
+        let w = AROUND_EDGE * k.to_f32() / n.to_f32()
+        (r * std.f32.sin(w), middle + (top - middle) * (std.f32.cos(w) - end) / (1.0 - end), r * w)
+    } for k in 1..=n]
+}
+
+/// The cloth and the threads on the inside of a faced piece. `threads` are those of its outside: a lockstitch looks the same from both sides.
+fn Maker.back_of(m: Maker, piece: u32, grow: f32, threads: [Part]) -> Vec<Part> {
+    let out: Vec<Part> = [m.turned_over(piece, m.dress(piece, m.skin(piece, grow, true)))]
+    for p in threads { out.push(m.turned_over(piece, p)) }
+    out
+}
+
+/// A part of the outside as the inside has it: the same places on the piece, as far below its middle as they were above it.
+priv fn Maker.turned_over(m: Maker, piece: u32, p: Part) -> Part {
+    let out = p.mirrored(m.middle(piece) * 2.0)
+    if p.stuff is .Cloth { .. } {
+        // Whoever looks at the inside sees the weft run the other way.
+        let (from_, to) = (m.atlas.shifts[piece.to_u64()], m.atlas.backs[piece.to_u64()] ?? math.Vec2.ZERO)
+        for i in 0..out.wraps.len() {
+            out.wraps[i].tangent = out.wraps[i].tangent.neg()
+            out.uv[i] = math.Vec2.new(from_.x - out.uv[i].x + to.x, out.uv[i].y - from_.y + to.y)
+        }
+    } else {
+        // A thread is only turned around itself.
+        for i in 0..out.uv.len() { out.uv[i].x = 0.5 - out.uv[i].x }
+    }
+    out
+}
