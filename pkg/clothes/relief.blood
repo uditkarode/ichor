@@ -565,13 +565,13 @@ priv fn Relief.grid(r: Relief, g: Garment, piece: u32) -> Grid {
 }
 
 /// What the height at a place is made of.
-@derive(Copy) struct Height { layers: f32, waves: f32, dents: f32 }
+@derive(Copy) struct Height { layers: f32, waves: f32, short: f32, dents: f32 }
 
-fn Height.sum(h: Height) -> f32 { h.layers + h.waves + h.dents }
+fn Height.sum(h: Height) -> f32 { h.layers + h.waves + h.short + h.dents }
 
 /// The height of a piece over the smooth cloth, without what a patch adds by lying on others.
 fn Relief.height(r: Relief, piece: u32, p: math.Vec2) -> Height {
-    let h = Height { layers: 0.0, waves: 0.0, dents: 0.0 }
+    let h = Height { layers: 0.0, waves: 0.0, short: 0.0, dents: 0.0 }
     let g = r.grids[piece.to_u64()]
     let cell = g.cell(p)
     for n in g.near[cell] {
@@ -590,6 +590,7 @@ fn Relief.height(r: Relief, piece: u32, p: math.Vec2) -> Height {
         let w = r.rows[x.row.to_u64()]
         let off = p.distance(w.at[x.hole.to_u64()]) / (w.thick * 1.1)
         if off < 3.0 { h.dents -= w.thick * 0.7 * std.f32.exp(-off * off) }
+        h.short -= r.pit(x, p)
     }
     for a in r.areas {
         if a.piece != piece || p.x < a.low.x || p.y < a.low.y || p.x > a.high.x || p.y > a.high.y || !is_inside(a.border, p) { continue }

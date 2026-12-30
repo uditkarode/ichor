@@ -11,6 +11,27 @@ struct Strip { from_: Side, on: Side, turned: bool, wide: f32, loopers: Loopers,
 /// How far from the seam the threads around a cut edge begin.
 priv const NEEDLE: f32 = 0.0008
 
+/// How far around a hole of a cover stitch the cloth sinks along the row and beside it, as shares of a stitch.
+priv const PIT: math.Vec2 = math.Vec2 { x: 0.32, y: 0.45 }
+
+/// How deep the cloth sinks at a place because of a hole in it. The threads of a cover stitch hold the cloth from both sides at the holes and leave it
+/// room between them, so it stands up once for each stitch. At a hole it lies as deep again as the row.
+fn Relief.pit(r: Relief, x: Hole, p: math.Vec2) -> f32 {
+    let w = r.rows[x.row.to_u64()]
+    let f = r.bands[w.band.to_u64()].finish
+    if !f.sewing.cover { return 0.0 }
+    let k = x.hole.to_u64()
+    let way = w.at[std.num.min(k + 1, w.at.len() - 1)].sub(w.at[std.num.max(k, 1) - 1]).normalize_or_zero()
+    let off = p.sub(w.at[k]).scale(1.0 / f.sewing.stitch)
+    let (along, beside) = (off.dot(way) / PIT.x, off.dot(left_of(way)) / PIT.y)
+    f.groove * std.f32.exp(-along * along - beside * beside)
+}
+
+/// How far beside a row of stitches there are rows of points that go with its holes. The pits of a cover stitch are wider than the thread.
+fn Relief.beside(r: Relief, w: Row) -> Vec<f32> {
+    if r.bands[w.band.to_u64()].finish.sewing.cover { [0.0f32, -0.00062, 0.00062, -0.0015, 0.0015] } else { [0.0f32, -0.00062, 0.00062] }
+}
+
 /// The strips that lie on a piece.
 fn Maker.strips(m: Maker, piece: u32) -> Vec<Strip> {
     let out: Vec<Strip> = []

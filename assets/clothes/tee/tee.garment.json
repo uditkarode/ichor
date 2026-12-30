@@ -885,12 +885,20 @@
    ],
    "kind": "overlock",
    "on": "back",
-   "allowance": 0.0065,
+   "rows": 2,
+   "thread": "#6f6748",
+   "from_edge": 0.0012,
+   "gap": 0.0048,
+   "stitch": 0.0023,
+   "stitches": "cover",
+   "thick": 0.00024,
+   "pucker": 0.5,
    "loopers": {
     "thread": "#6f6748",
     "stitch": 0.0024,
     "thick": 0.0002
-   }
+   },
+   "allowance": 0.0065
   },
   {
    "seam": [
@@ -909,7 +917,49 @@
   {
    "seam": [
     4,
+    7
+   ],
+   "kind": "overlock",
+   "on": "front",
+   "rows": 2,
+   "thread": "#6f6748",
+   "from_edge": 0.0012,
+   "gap": 0.0048,
+   "stitch": 0.0023,
+   "stitches": "cover",
+   "thick": 0.00024,
+   "pucker": 1.0,
+   "loopers": {
+    "thread": "#6f6748",
+    "stitch": 0.0024,
+    "thick": 0.0002
+   },
+   "allowance": 0.0065
+  },
+  {
+   "seam": [
     5,
+    8
+   ],
+   "kind": "overlock",
+   "on": "back",
+   "rows": 2,
+   "thread": "#6f6748",
+   "from_edge": 0.0012,
+   "gap": 0.0048,
+   "stitch": 0.0023,
+   "stitches": "cover",
+   "thick": 0.00024,
+   "pucker": 1.0,
+   "loopers": {
+    "thread": "#6f6748",
+    "stitch": 0.0024,
+    "thick": 0.0002
+   },
+   "allowance": 0.0065
+  },
+  {
+   "seam": [
     6
    ],
    "kind": "overlock",
@@ -923,8 +973,6 @@
   },
   {
    "seam": [
-    7,
-    8,
     9
    ],
    "kind": "overlock",
@@ -952,7 +1000,7 @@
    "stitch": 0.0023,
    "stitches": "cover",
    "thick": 0.00024,
-   "pucker": 0.35,
+   "pucker": 0.7,
    "loopers": {
     "thread": "#6f6748",
     "stitch": 0.0024,
@@ -975,7 +1023,7 @@
    "stitch": 0.0023,
    "stitches": "cover",
    "thick": 0.00024,
-   "pucker": 0.35,
+   "pucker": 0.7,
    "loopers": {
     "thread": "#6f6748",
     "stitch": 0.0024,
@@ -1005,7 +1053,7 @@
    "stitch": 0.0023,
    "stitches": "cover",
    "thick": 0.00024,
-   "pucker": 0.35,
+   "pucker": 0.7,
    "loopers": {}
   },
   {
@@ -1020,7 +1068,7 @@
    "stitch": 0.0023,
    "stitches": "cover",
    "thick": 0.00024,
-   "pucker": 0.35,
+   "pucker": 0.7,
    "loopers": {}
   },
   {
@@ -1035,7 +1083,7 @@
    "stitch": 0.0023,
    "stitches": "cover",
    "thick": 0.00024,
-   "pucker": 0.35,
+   "pucker": 0.7,
    "loopers": {}
   },
   {
@@ -1050,7 +1098,7 @@
    "stitch": 0.0023,
    "stitches": "cover",
    "thick": 0.00024,
-   "pucker": 0.35,
+   "pucker": 0.7,
    "loopers": {}
   },
   {

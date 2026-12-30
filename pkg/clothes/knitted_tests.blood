@@ -230,3 +230,24 @@ test "a tape covers the seam that it is sewn over" {
         if found < 100 || covers < 60 { std.test.fail_msg("$found places, $covers over a seam") }
     }
 }
+
+test "cloth stands up once for each stitch of a cover stitch, and not for those of a lock stitch" {
+    let rows = "\"rows\": 2, \"thread\": \"#ffffff\", \"from_edge\": 0.002, \"gap\": 0.005, \"stitch\": 0.003, \"thick\": 0.0004"
+    // How much deeper the holes of a row lie than the middles between them, 0.8 mm beside the row, as a share of how deep the row lies.
+    let deeper: fn(str) -> f32 = { x =>
+        let r = Relief.new(read_garment(tube(", \"sewing\": [{\"seam\": 0, $x}]")).garment)
+        let (sum, n) = (0.0f32, 0.0f32)
+        for w in r.rows {
+            for i in 1..w.holes.len() - 2 {
+                let beside: fn(Row, f32) -> math.Vec2 = { w, s => let (p, way) = w.line.at(s); p.add(left_of(way).scale(0.0008)) }
+                let (at, between) = (r.height(w.piece, beside(w, w.holes[i])), r.height(w.piece, beside(w, (w.holes[i] + w.holes[i + 1]) * 0.5)))
+                sum += (between.short + between.dents - at.short - at.dents) / r.bands[w.band.to_u64()].finish.groove
+                n += 1.0
+            }
+        }
+        assert n > 100.0
+        sum / n
+    }
+    let (cover, lock) = (deeper("$rows, \"stitches\": \"cover\""), deeper(rows))
+    if cover < 0.35 || lock > 0.08 { std.test.fail_msg("holes lie $cover of a row deeper with a cover stitch, and $lock with a lock stitch") }
+}
