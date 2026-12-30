@@ -262,7 +262,7 @@ test "a worn garment gets new dyes without being worn again, and its threads kee
             let blue = g.painted(w)
             // The seam of the hem is worn, and gives white cotton back in any color.
             let red = math.Vec3.new(0.3, 0.02, 0.02)
-            for i in 0..g.panels.len() { g.panels[i].dye = red }
+            for i in 0..g.panels.len() { g.panels[i].dye_with(red) }
             let new = g.painted(w)
             let (cloth, turned, threads) = (0u64, 0u64, 0u64)
             for i in 0..w.of.len() {

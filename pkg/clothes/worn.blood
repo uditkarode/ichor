@@ -211,6 +211,10 @@ pub fn Garment.painted(g: Garment, w: Wear) -> Picture needs { std.tasks.Tasks }
 fn Panel.after(p: Panel, share: f32) -> math.Vec3 {
     if p.fabric == "leather" { return p.dye.scale(0.7 + 0.6 * share) }
     let left = std.f32.exp(-5.5 * MOST_GONE * share)
+    if p.indigo {
+        let c = ichor.scene.indigo(dyed(p.dye.y, CLEAN.y, left))
+        return math.Vec3.new(c[0], c[1], c[2])
+    }
     math.Vec3.new(dyed(p.dye.x, CLEAN.x, left), dyed(p.dye.y, CLEAN.y, left), dyed(p.dye.z, CLEAN.z, left))
 }
 
