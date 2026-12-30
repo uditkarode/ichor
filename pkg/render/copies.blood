@@ -256,7 +256,7 @@ test "instance storage lasts through the frame that copies from it" {
         let mesh = s.add_box(math.Vec3.ONE, material)
         let object = s.add_object("floor", false)
         s.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
-        s.copied.push(ichor.scene.Model { name: "cube", size: math.Vec3.ONE, middle: math.Vec3.ZERO, material, pieces: [(mesh, math.Transform.IDENTITY)] })
+        s.copied.push(ichor.scene.Model { name: "cube", size: math.Vec3.ONE, middle: math.Vec3.ZERO, pieces: [(mesh, math.Transform.IDENTITY)] })
         let view_ = s.view
         let world = World.load(dev, move s, 64, "shaders")?
         let r = Renderer.new(dev, move world, view_, Settings { width: 128, height: 96, steady: true, own_denoiser: true }, "shaders")?

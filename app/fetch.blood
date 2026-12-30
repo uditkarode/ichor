@@ -28,8 +28,9 @@ fn poly_haven(folders: ichor.game.Folders, want: str) -> str needs { std.sys.Fs,
 }
 
 /// Fetches the files of one thing into a folder of its own, checks them, and writes the script that names them.
-fn fetch_thing(folders: ichor.game.Folders, c: Choice, want: str, name: str, size: Option<math.Vec3>, others: [str]) -> MadeThing needs { std.sys.Fs, std.sys.Process } fails { Refused, ichor.scene.BadFile, std.sys.IoError } {
+fn fetch_thing(folders: ichor.game.Folders, c: Choice, want: str, name: str, size: Option<math.Vec3>, others: [str], like: Option<str>, wide_: Option<str>) -> MadeThing needs { std.sys.Fs, std.sys.Process } fails { Refused, ichor.scene.BadFile, std.sys.IoError } {
     if !is_free(folders, name)? { fail taken(name) }
+    if want == "material" && like is .None { fail Refused { why: "${c.id} needs to say how it sounds: with `like`", valid: [x.clone() for x in LIKE_WORDS], example: "ichor make \"${c.id}\" like=stone" } }
     let id = c.id["polyhaven:".len()..].clone()
     let stage = folders.out("make/$id")
     if std.sys.Fs.exists(stage)? { std.sys.Fs.remove_tree(stage)? }
@@ -40,10 +41,10 @@ fn fetch_thing(folders: ichor.game.Folders, c: Choice, want: str, name: str, siz
     let odd = Refused { why: "Poly Haven tells about $id in a way that is not known here" }
     let v = try { std.json.Value.parse_bytes(std.sys.Fs.read(list)?)? } catch { std.json.Bad { .. } => fail odd, _ => ? }
     std.sys.Fs.remove(list)?
-    let wide = if c.size is .Some(s) { s[0].to_f32() } else { 2.0 }
+    let wide = if c.size is .Some(s) { s[0].to_f32() } else if wide_ is .Some(w) { std.num.parse_f32(w) ?? (fail Refused { why: "wide=$w is no number of meters", example: "wide=2" }) } else { fail Refused { why: "Poly Haven does not say how wide the pictures of $id are", example: "wide=2" } }
     let longest: f32 = 0.0
     if size is .Some(s) { longest = std.f32.max(s.x, std.f32.max(s.y, s.z)) } else if c.size is .Some(s) { for x in s { longest = std.f32.max(longest, x.to_f32()) } }
-    let (files, bytes) = finest_files(v, want, if want == "material" { wide } else { longest }) ?? fail odd
+    let (files, bytes, colors) = finest_files(v, want, if want == "material" { wide } else { longest }) ?? fail odd
     for f in files { if !ichor.scene.is_beside(f.0) || !f.1.url.starts_with(FILES_FROM) { fail odd } }
     if bytes > LARGEST_THING { fail Refused { why: "its files have ${bytes / 1_000_000} MB" } }
     for f in files {
@@ -52,7 +53,7 @@ fn fetch_thing(folders: ichor.game.Folders, c: Choice, want: str, name: str, siz
         fetch(f.1.url, to, LARGEST_FILE)?
         if std.sys.Fs.stat(to)?.len != f.1.size { fail Refused { why: "${f.0} did not come in full" } }
     }
-    let made = if want == "material" { checked_material(c, name, wide, stage)? } else { checked_model(c, name, size, stage, files[0].0)? }
+    let made = if want == "material" { checked_material(c, name, wide, stage, like ?? "")? } else { checked_model(c, name, size, stage, files[0].0, like)? }
     let folder = std.path.join(folders.game, "assets/$name")
     if std.sys.Fs.exists(folder)? { std.sys.Fs.remove_tree(folder)? }
     std.sys.Fs.make_dir_all(std.path.join(folders.game, "assets"))?
@@ -71,6 +72,7 @@ fn fetch_thing(folders: ichor.game.Folders, c: Choice, want: str, name: str, siz
         j.u64(made.triangles)
     }
     j.field_str("license", "CC0")
+    if colors.len() > 0 { j.field_str("color", "it goes by several names there, and this is the first of them; others are ${std.text.join(colors, ", ")}") }
     j.key("megabytes")
     j.f64((bytes / 100_000).to_f64() / 10.0)
     if others.len() > 0 { put_names(mut j, "others", others) }
@@ -96,15 +98,16 @@ priv fn within(v: std.json.Value, names: [str]) -> Option<std.json.Value> {
 /// The files of a thing that is so many meters long, and how many bytes they have. Someone who stands next to it sees about 2000 pixels
 /// for each meter on a 4K screen, so what is large gets pictures of 4096 pixels. Smaller ones are taken where these are missing or too
 /// many bytes.
-fn finest_files(v: std.json.Value, want: str, long: f32) -> Option<(Vec<(str, RemoteFile)>, u64)> {
-    let least: Option<(Vec<(str, RemoteFile)>, u64)> = .None
+fn finest_files(v: std.json.Value, want: str, long: f32) -> Option<(Vec<(str, RemoteFile)>, u64, Vec<str>)> {
+    let least: Option<(Vec<(str, RemoteFile)>, u64, Vec<str>)> = .None
     let details: Vec<str> = if long > 1.0 { ["4k", "2k", "1k"] } else { ["2k", "1k"] }
     for detail in details {
-        let .Some(files) = if want == "material" { files_of_material(v, detail) } else { files_of_model(v, detail) } else { continue }
+        let made: Option<(Vec<(str, RemoteFile)>, Vec<str>)> = if want == "material" { files_of_material(v, detail) } else { files_of_model(v, detail).map({ move f => (f, Vec.new<str>()) }) }
+        let .Some((files, colors)) = made else { continue }
         let bytes: u64 = 0
         for f in files { bytes += f.1.size }
         let fits = bytes <= LARGEST_THING && files.all(|f| f.1.size <= LARGEST_FILE)
-        least = .Some((files, bytes))
+        least = .Some((files, bytes, colors))
         if fits { break }
     }
     least
@@ -124,16 +127,22 @@ fn files_of_model(v: std.json.Value, detail: str) -> Option<Vec<(str, RemoteFile
     .Some(out)
 }
 
-/// The pictures of a material: its color, its relief, and its roughness and metal.
-fn files_of_material(v: std.json.Value, detail: str) -> Option<Vec<(str, RemoteFile)>> {
+/// The pictures of a material: its color, its relief, and its roughness and metal. A few have several colors under other names, of
+/// which the first is taken, and the rest are told about too.
+fn files_of_material(v: std.json.Value, detail: str) -> Option<(Vec<(str, RemoteFile)>, Vec<str>)> {
     let out: Vec<(str, RemoteFile)> = []
+    let more: Vec<str> = []
     for x in [("color.jpg", "Diffuse"), ("normal.jpg", "nor_gl"), ("shine.jpg", "arm")] {
         let found = within(v, [x.1.clone(), detail.clone(), "jpg"])
-        // A few have several colors, of which the first is taken.
-        if found is .None && x.1 == "Diffuse" { for other in ["diff", "col1", "col_1", "col_01", "coll1"] { if found is .None { found = within(v, [other.clone(), detail.clone(), "jpg"]) } } }
+        if found is .None && x.1 == "Diffuse" {
+            for other in ["diff", "col1", "col_1", "col_01", "coll1"] {
+                let had = within(v, [other.clone(), detail.clone(), "jpg"])
+                if had is .Some(_) { if found is .None { found = had } else { more.push(other.clone()) } }
+            }
+        }
         out.push((x.0.clone(), remote(found ?? return .None) ?? return .None))
     }
-    .Some(out)
+    .Some((out, more))
 }
 
 /// What was found out about files, and the script that names them.
@@ -160,20 +169,21 @@ priv fn picture_in(path: str) -> image.Image needs { std.sys.Fs } fails { ichor.
 
 /// Looks at a model that came from elsewhere: its files are whole, and its size is that of its corners. With `wanted` it is made larger or
 /// smaller until it fits in there.
-priv fn checked_model(c: Choice, name: str, wanted: Option<math.Vec3>, stage: str, file: str) -> CheckedThing needs { std.sys.Fs } fails { ichor.scene.BadFile, std.sys.IoError } {
+priv fn checked_model(c: Choice, name: str, wanted: Option<math.Vec3>, stage: str, file: str, like: Option<str>) -> CheckedThing needs { std.sys.Fs } fails { ichor.scene.BadFile, std.sys.IoError } {
     let path = std.path.join(stage, file)
     let triangles = ichor.scene.check_gltf(path, MOST_TRIANGLES)?
     read_pictures(stage)?
     let s = ichor.scene.Scene.new()
     let size = s.add_model_file(name, ichor.scene.FileModel { file: path, turn: FRONT_AT })?.size
     if wanted is .Some(w) { size = size.scale(std.f32.min(w.x / size.x, std.f32.min(w.y / size.y, w.z / size.z))) }
+    let made_of = if like is .Some(w) { "\n          made_of: \"$w\"," } else { "" }
     let script = """
         import { model } from "ichor"
 
         export default model({
           size: ${rounded_size(size)},
           file: "$name/$file",
-          turn: ${short(FRONT_AT.to_f64())},
+          turn: ${short(FRONT_AT.to_f64())},$made_of
           credit: ${std.json.encode(credit_line(c))},
         })
 
@@ -181,17 +191,16 @@ priv fn checked_model(c: Choice, name: str, wanted: Option<math.Vec3>, stage: st
     let shown = "{\"models\":[{\"name\":${std.json.encode(name)},\"size\":${rounded_size(size)},\"file\":\"$name/$file\",\"turn\":$FRONT_AT}]}"
     CheckedThing { script, shown, size, triangles }
 }
-/// Fronts of models at Poly Haven look to +z.
+/// The front of a glTF file looks to +z, as its standard says.
 priv const FRONT_AT: f32 = 180.0
 
 /// Looks at the pictures of a material, and finds its average color and roughness.
-priv fn checked_material(c: Choice, name: str, wide: f32, stage: str) -> CheckedThing needs { std.sys.Fs } fails { ichor.scene.BadFile, std.sys.IoError } {
+priv fn checked_material(c: Choice, name: str, wide: f32, stage: str, like: str) -> CheckedThing needs { std.sys.Fs } fails { ichor.scene.BadFile, std.sys.IoError } {
     read_pictures(stage)?
     let color = average(picture_in(std.path.join(stage, "color.jpg"))?, true)
     let shine = average(picture_in(std.path.join(stage, "shine.jpg"))?, false)
-    let like = if c.source is .Some(s) { s.like.clone() } else { "stone" }
     let hex = "#${hex_of(color.x)}${hex_of(color.y)}${hex_of(color.z)}"
-    let (rough, metal) = (short((std.f32.round(shine.y * 100.0) / 100.0).to_f64()), shine.z > 0.5)
+    let rough = short((std.f32.round(shine.y * 100.0) / 100.0).to_f64())
     let script = """
         import { material } from "ichor"
 
@@ -199,13 +208,13 @@ priv fn checked_material(c: Choice, name: str, wide: f32, stage: str) -> Checked
           pictures: "$name",
           wide: ${short(wide.to_f64())},
           color: "$hex",
-          rough: $rough,${if metal { "\n  metal: true," } else { "" }}
+          rough: $rough,
           like: "$like",
           credit: ${std.json.encode(credit_line(c))},
         })
 
         """
-    let made = "{\"name\":${std.json.encode(name)},\"pictures\":${std.json.encode(name)},\"wide\":$wide,\"color\":\"$hex\",\"rough\":$rough,\"metal\":$metal,\"like\":\"$like\"}"
+    let made = "{\"name\":${std.json.encode(name)},\"pictures\":${std.json.encode(name)},\"wide\":$wide,\"color\":\"$hex\",\"rough\":$rough,\"like\":\"$like\"}"
     CheckedThing { script, shown: "{\"materials\":[$made],\"models\":[${sample_of(name)}]}" }
 }
 

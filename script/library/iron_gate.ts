@@ -7,6 +7,10 @@ const bars = 9
 export default model({
   size: [w, h, 0.05],
   hinge: "left",
+  weight: 50,
+  made_of: "metal",
+  stands: "floor",
+  handle: [-0.46, 0.975, -0.049],
   words: "gate, metal gate, garden gate, prison bars, prison door, iron bars",
   parts: [
     // The frame and its rails.

@@ -29,6 +29,8 @@ export interface PlanDef {
 const INK = "#1f2430", FAINT = "#9aa0ab", PAPER = "#ffffff"
 const FILL = { scene: "#eef0f3", room: "#fdf3e1", zone: "#e8f1fb", goal: "#dff3df" } as const
 const LAND = { water: "#c3dff0", way: "#dccbb0", high: "#e2ead8" } as const
+/** The features of a land that are drawn as ways. */
+const WAYS = ["path", "road", "steps"]
 const THING = { still: "#7d8fa8", loose: "#d99a4e", thin: "#c9d3df" } as const
 /** What stands in the scene, and the names of that. */
 const SCENERY = "#cdd6c4", SCENERY_NAME = "#6d7a5e"
@@ -78,7 +80,7 @@ export function plan(place: PlaceFacts, level: Layout, filled: Filled, def: Plan
     const land = a.uneven?.along
     if (!land) { fill(slabOf(a), a.name === def.goal ? FILL.goal : a.uneven?.water != null ? LAND.water : FILL[a.kind]); continue }
     // A feature of a land has the shape of its line.
-    const color = a.name === def.goal ? FILL.goal : a.uneven!.water !== null ? LAND.water : land.half < 4 ? LAND.way : LAND.high
+    const color = a.name === def.goal ? FILL.goal : a.uneven!.water !== null ? LAND.water : WAYS.includes(land.is) ? LAND.way : LAND.high
     if (land.line.length > 1) line(land.line, Math.max(land.half * 2 * scale, 2), color)
     else shapes.push({ circle: [...px(...land.line[0]!), land.half * scale], color })
   }

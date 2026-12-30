@@ -58,7 +58,11 @@ pub fn mip_size(full: u32, mip: u32) -> u32 { if (full >> mip) == 0 { 1 } else {
 }
 
 /// `denoises` is whether the denoising upscaler of the platform may be used.
-@derive(Copy, Eq) pub struct Device { pub raw: u64, pub queue: u64, pub residency: u64, pub fence: u64, pub timers: u64, pub denoises: bool = true }
+@derive(Copy, Eq) pub struct Device {
+    pub raw: u64, pub queue: u64, pub residency: u64, pub fence: u64, pub timers: u64, pub denoises: bool = true
+    /// Hidden instances leave the structure altogether. Changing visibility needs a full build.
+    pub inactive_hidden: bool = false
+}
 @derive(Copy, Eq) pub struct Buffer { pub raw: u64 = 0, pub address: u64 = 0, pub size: u64 = 0 }
 @derive(Copy, Eq) pub struct Texture { pub raw: u64 = 0, pub handle: u64 = 0, pub width: u32 = 0, pub height: u32 = 0, pub format: Format = .RGBA8 }
 @derive(Copy, Eq) pub struct Shaders {
@@ -75,8 +79,9 @@ pub fn mip_size(full: u32, mip: u32) -> u32 { if (full >> mip) == 0 { 1 } else {
 }
 /// The storage of an acceleration structure, and what is needed to refit it. `room` is how many bytes a build of it needs.
 @derive(Copy, Eq) pub struct Accel {
-    pub raw: u64 = 0, pub handle: u64 = 0, pub scratch: u64 = 0, pub descriptor: u64 = 0
+    pub raw: u64 = 0, pub handle: u64 = 0, pub descriptor: u64 = 0
     /// For bending meshes, bytes to build or refit one, including alignment.
+    /// For a scene, room covers both uses and any temporary instance data.
     pub room: u64 = 0, pub refit: u64 = 0
 }
 @derive(Copy, Eq) pub struct Cmd { pub raw: u64 = 0, pub pool: u64 = 0 }
@@ -239,6 +244,39 @@ pub struct InterpolateFrame {
 
 @derive(Copy) pub struct BufferCopy { pub from_: Buffer, pub from_at: u64, pub to: Buffer, pub to_at: u64, pub size: u64 }
 
+/// The end and the byte count of a run that can go in a single
+/// copy. Both ends must be contiguous. Leave copies within one
+/// buffer separate so joining cannot make the two ranges overlap.
+pub fn copy_run(copies: [BufferCopy], first: u64) -> (u64, u64) {
+    let c = copies[first]
+    let end = first + 1
+    let bytes = c.size
+    if c.from_.raw != c.to.raw {
+        while end < copies.len() {
+            let next = copies[end]
+            if next.from_.raw != c.from_.raw || next.to.raw != c.to.raw ||
+                next.from_at != c.from_at + bytes || next.to_at != c.to_at + bytes { break }
+            bytes += next.size
+            end += 1
+        }
+    }
+    (end, bytes)
+}
+
+test "uploads join only adjacent ranges between the same two buffers" {
+    let a = Buffer { raw: 1 }
+    let b = Buffer { raw: 2 }
+    let c = BufferCopy { from_: a, from_at: 80, to: b, to_at: 8, size: 12 }
+    let d = BufferCopy { from_at: 92, to_at: 20, size: 16, ..c }
+    assert copy_run([c, d], 0) == (2u64, 28u64)
+    assert copy_run([c, d], 1) == (2u64, 16u64)
+    for x in [BufferCopy { from_at: 96, ..d }, BufferCopy { to_at: 24, ..d },
+        BufferCopy { from_: b, ..d }, BufferCopy { to: a, ..d }, c] {
+        assert copy_run([c, x], 0) == (1u64, 12u64)
+    }
+    assert copy_run([BufferCopy { to: a, ..c }, BufferCopy { to: a, ..d }], 0) == (1u64, 12u64)
+}
+
 /// `lost` says that the graphics card takes no more work from this process, and `found` which cards there are when none will do.
 @derive(Show) pub struct GpuError { pub what: str, pub lost: bool = false, pub found: str = "" }
 
@@ -295,7 +333,8 @@ pub service Gpu {
     fn new_scene_accel(dev: Device, meshes: [Accel], instances: Buffer, groups: Buffer, most: u32) -> Accel fails { GpuError }
     /// Builds the structure for where its first `count` instances are now. With `fit` it may keep the order of the last build,
     /// which is quicker, and as good as long as they have moved little and none came or went.
-    fn build_scene(cmd: Cmd, dev: Device, scene: Accel, count: u32, fit: bool, timer: u64)
+    /// The build uses the first `scene.room` bytes of `room` until the scene is ready for tracing.
+    fn build_scene(cmd: Cmd, dev: Device, scene: Accel, count: u32, fit: bool, room: Buffer, timer: u64)
     fn free_accel(dev: Device, a: Accel)
     /// Releases an old instance structure and its buffers without waiting for
     /// newer work. The caller must have waited for their last use, including copies.
