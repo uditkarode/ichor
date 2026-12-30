@@ -97,6 +97,40 @@ test "the instance rows and the build fit side by side at every alignment" {
     }
 }
 
+/// Pack mesh scratch backwards, leaving the front for instance
+/// rows. Each mesh includes an alignment allowance. Even a build
+/// with no scratch gets a distinct address inside the buffer.
+fn mesh_scratch(end: u64, room: u64) -> u64 {
+    let size = std.num.max(room - SCRATCH_ALIGN, 1)
+    (end - size) / SCRATCH_ALIGN * SCRATCH_ALIGN
+}
+
+fn rows_fit(o: Order, room: ichor.gpu.Buffer, rows: u64, count: u32) -> bool {
+    o.mesh_room == room.raw && rows + count.to_u64() * INSTANCE_BYTES <= o.mesh_at
+}
+
+test "refits pack from the end without touching rows that fit" {
+    for start in 0..SCRATCH_ALIGN {
+        let end = start + 4096
+        let total = 0u64
+        for n in [0u64, 1, 255, 256, 257, 480] {
+            let room = n + SCRATCH_ALIGN
+            let at = mesh_scratch(end, room)
+            total += room
+            assert at % SCRATCH_ALIGN == 0 && at < end && at + n <= end
+            assert at >= start + 4096 - total
+            end = at
+        }
+        let (rows, _) = scene_space(start, 0)
+        let b = ichor.gpu.Buffer { raw: 1, address: start, size: 4096 }
+        let o = Order { state: 0, commands: 0, fence: 0, queries: 0, mesh_room: b.raw, mesh_at: end }
+        let count = ((end - rows) / INSTANCE_BYTES).to_u32()
+        assert rows_fit(o, b, rows, count)
+        assert !rows_fit(o, b, rows, count + 1)
+        assert !rows_fit(o, ichor.gpu.Buffer { raw: 2, ..b }, rows, count)
+    }
+}
+
 /// A driver can ask for extra space for refits. Keep the rebuild-only
 /// plan if allowing them would increase the scene's allocation.
 fn scene_sizes(fixed: AccelSizes, moving: AccelSizes) -> (u32, u64, u64) {
