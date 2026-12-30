@@ -1,6 +1,6 @@
 import { each, model } from "ichor"
 
-const paint = { of: "plastic", color: "#2c4f79", rough: 0.42 } as const
+const paint = { of: "iron", color: "#2c4f79", rough: 0.42 } as const
 const r = 0.286
 
 export default model({

@@ -1,7 +1,7 @@
 import { each, model } from "ichor"
 
 const [w, h, d] = [0.46, 1.32, 0.62]
-const paint = { of: "plastic", color: "#8a8d84", rough: 0.4 } as const
+const paint = { of: "iron", color: "#8a8d84", rough: 0.4 } as const
 const drawers = 4
 const high = (h - 0.07) / drawers
 const front = -d / 2
