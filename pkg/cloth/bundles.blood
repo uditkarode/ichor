@@ -30,7 +30,8 @@ fn bundled(beside: [Vec<u32>]) -> Vec<u32> {
     out
 }
 
-/// Groups of up to `BUNDLE` neighbours. Each takes in first those with the fewest ways left to others, so that none is left over between groups.
+/// Groups of up to `BUNDLE` neighbours. Each takes in first those with the fewest ways left to others, so that none is left over between groups, and those that lead into it by more ways,
+/// so that it is round.
 priv fn grown(beside: [Vec<u32>]) -> Vec<Vec<u32>> {
     let out: Vec<Vec<u32>> = []
     let (free, seen) = (std.Vec.filled(beside.len(), true), std.Vec.filled(beside.len(), false))
@@ -51,8 +52,8 @@ priv fn grown(beside: [Vec<u32>]) -> Vec<Vec<u32>> {
             let best: u64 = 0
             for k in 1..near_.len() {
                 let (a, b) = (near_[k], near_[best])
-                let (more, less) = (ways[a.0.to_u64()], ways[b.0.to_u64()])
-                if more < less || (more == less && (a.1 > b.1 || (a.1 == b.1 && a.0 < b.0))) { best = k }
+                let (more, less) = (ways[a.0.to_u64()] + 2 * b.1, ways[b.0.to_u64()] + 2 * a.1)
+                if more < less || (more == less && (a.1 < b.1 || (a.1 == b.1 && a.0 < b.0))) { best = k }
             }
             let p = near_[best].0
             near_[best] = near_[near_.len() - 1]
@@ -106,10 +107,10 @@ test "bundles have each point once, and lie together" {
             }
             if places[first * BUNDLE] == NO_POINT { continue }
             let here = (high.0 - low.0 + 1) * (high.1 - low.1 + 1)
-            assert here <= 60
+            assert here <= 48
             used += 1
             area += here
         }
-        assert used <= wide * long / BUNDLE * 11 / 10 + 1 && area <= used * 25
+        assert used <= wide * long / BUNDLE * 12 / 10 + 1 && area <= used * 24
     }
 }

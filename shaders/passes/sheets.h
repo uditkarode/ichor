@@ -114,6 +114,9 @@ SheetNear meet_pair(uint what, float3 a, float3 b, float3 c) {
 // After so many turns cloth that goes through other cloth is taken out of it by its shape.
 #define CROSSED_LONG 400u
 
+// How much touches a point is known after its first step. Until then each pair takes it for this much, so that all of them together do not push too hard.
+#define SHARED_FIRST 8.0f
+
 // Puts points where `starts` has them, at rest.
 KERNEL_LINE(sheet_start) {
     uint i = push.a + px.x;
@@ -125,17 +128,18 @@ KERNEL_LINE(sheet_start) {
     s.z = a.z + sheet_units(at.z);
     s.light = F.points[i].light;
     s.v = packed_float3(float3(0.0f));
-    s.shared = 0.0f;
+    s.shared = SHARED_FIRST;
     F.states[i] = s;
     F.states[F.cloth_points + i] = s;
-    F.olds[i] = s.v;
     for (uint k = 0u; k < 8u; k++) F.eased[i * 8u + k] = packed_float3(float3(0.0f));
     F.pair_counts[i] = 0u;
     F.pair_counts[F.cloth_points + i] = 0u;
-    SheetPush none = { 0u, 0u, 0u, 0u };
-    F.pushes[i] = none;
     F.crossed[i] = CROSSED_LONG;
     F.cross_marks[i] = 1u;
+    SheetMark mark = { s.x, s.y, s.z };
+    F.marks[i] = mark;
+    F.rests[F.bundle_of[i]].calm = 0.0f;
+    F.rests[F.bundle_of[i]].rests = 0u;
 }
 
 // Moves points and their speeds in one go, for a sheet that is carried off.
@@ -148,8 +152,10 @@ KERNEL_LINE(sheet_jump) {
     s.y = sheet.anchor.y + sheet_units(at.y);
     s.z = sheet.anchor.z + sheet_units(at.z);
     s.v = packed_float3(turned_by(sheet.jump, s.v) + float3(sheet.goes));
+    s.shared = SHARED_FIRST;
     F.states[sheet_side(F, push.b) + i] = s;
-    F.olds[i] = s.v;
+    F.rests[F.bundle_of[i]].calm = 0.0f;
+    F.rests[F.bundle_of[i]].rests = 0u;
 }
 
 // The points of solids that keep their shape: `push.a` is the solid.
@@ -220,9 +226,47 @@ KERNEL_LINE(sheet_follow) {
     s.z = sheet.anchor.z + sheet_units(at.z);
     s.v = packed_float3((now - before) / F.seconds);
     s.light = 0.0f;
+    s.shared = 0.0f;
     F.states[sheet_side(F, push.b) + i] = s;
-    F.olds[i] = s.v;
+    F.rests[F.bundle_of[i]].calm = 0.0f;
+    F.rests[F.bundle_of[i]].rests = 0u;
 }
+
+// The points of a bundle, as the first one and how many there are of them.
+#define BUNDLE_FIRST 0xffffffu
+uint bundle_size(uint v) { return v >> 24; }
+
+// The point that this thread has when a shader goes over all bundles in the list, or NO_POINT.
+uint listed_point(FRAME, uint k) {
+    if (k / BUNDLE >= F.plan[0].ready) return NO_POINT;
+    uint v = F.awake[k / BUNDLE];
+    return k % BUNDLE < bundle_size(v) ? (v & BUNDLE_FIRST) + k % BUNDLE : NO_POINT;
+}
+
+bool is_solved(SheetInfo sheet) { return (sheet.state & (SHEET_AWAY | SHEET_FOLLOWS)) == 0u; }
+// Whether a point takes part in the search that is going on.
+bool looks_now(FRAME, uint i) { return F.rests[F.bundle_of[i]].listed == 2u; }
+
+// Takes a bundle into the list, where it counts from the next turn on that may begin with a search.
+void list_bundle(FRAME, uint b) { if (F.rests[b].listed == 0u && atomic_claim(F.rests[b].listed, 0u, 1u) == 0u) F.awake[atomic_add(F.plan[0].awake, 1u)] = F.bundles[b]; }
+
+// Has a bundle that rests move again. It begins with a whole turn.
+void wake_bundle(FRAME, uint b) {
+    if (F.rests[b].rests == 0u) return;
+    F.rests[b].calm = 0.0f;
+    atomic_and(F.rests[b].rests, 0u);
+    list_bundle(F, b);
+}
+
+// What a bundle calls those next to it for the next frame: 2 has them move with it, and 1 has them listed. One that creeps calls them only in the frames in which it has crept another
+// REST_MOVES. That is enough for them to follow, and else a creep anywhere would keep all of the cloth awake.
+uint call_of(FRAME, uint b) { return F.rests[b].calm < 0.5f * F.seconds ? 2u : F.rests[b].rests == 0u ? 1u : 0u; }
+void call_bundle(FRAME, uint b, uint call) { if (F.rests[b].called < call) atomic_most(F.rests[b].called, call); }
+// Meters a second of a point that wakes what rests next to it within a turn, and how fast something in millimeters a second has to go against cloth that rests to wake it before it gets there.
+#define WAKE_SPEED 0.05f
+#define WAKE_RUSH 50u
+
+bool has_moved(Placement a, Placement b) { return distance(float3(a.x), float3(b.x)) + distance(float3(a.y), float3(b.y)) + distance(float3(a.z), float3(b.z)) + distance(float3(a.at), float3(b.at)) > 0.0f; }
 
 // How many groups of threads so many of them are.
 uint groups_of(uint threads) { return (threads + 63u) / 64u; }
@@ -240,7 +284,9 @@ KERNEL_LINE(sheet_plan) {
         p.finds = p.looks = p.lost = 0u;
     }
     p.slid += p.slips * F.turns_apart;
-    p.look = push.b == 0u || push.b >= p.looked + F.look_turns || float(p.strays) > F.stray_most * 1e6f ? 1u : 0u;
+    p.joined = push.b == 0u || p.awake != p.ready ? 1u : 0u;
+    p.ready = p.awake;
+    p.look = p.joined != 0u || push.b >= p.looked + F.look_turns || float(p.strays) > F.stray_most * 1e6f ? 1u : 0u;
     bool find = p.look != 0u || push.b >= p.found + F.find_turns || float(p.off) > F.off_most * 1e6f || float(p.slid) > F.slid_most * 1e6f;
     if (find) {
         p.known ^= 1u;
@@ -259,15 +305,16 @@ KERNEL_LINE(sheet_plan) {
     p.off = p.strays = p.slips = p.corners = p.edges = p.crosses = p.sides = 0u;
     // What the lists of this search decide is counted by those who fill them.
     uint bales = F.all_bundles / BUNDLE;
-    p.sort[0] = find ? groups_of(F.all_points) : 0u;
+    p.sort[0] = find ? groups_of(p.ready * BUNDLE + F.all_points - F.cloth_points) : 0u;
     p.bundle[0] = p.look != 0u ? groups_of(F.all_bundles) : 0u;
     p.bale[0] = p.look != 0u ? groups_of(bales) : 0u;
     p.meet_bales[0] = p.look != 0u ? groups_of(F.cloth_bundles / BUNDLE * bales) : 0u;
     p.sift[0] = find && p.look == 0u ? groups_of(min(p.nears, F.nears_most)) : 0u;
-    p.each[0] = find ? groups_of(F.cloth_points) : 0u;
+    p.steps[0] = groups_of(p.ready * BUNDLE);
+    p.each[0] = find ? p.steps[0] : 0u;
     p.meet_bundles[0] = p.meet_points[0] = p.cross[0] = p.corner[0] = p.edge[0] = p.side[0] = 0u;
     p.sort[1] = p.sort[2] = p.bundle[1] = p.bundle[2] = p.bale[1] = p.bale[2] = p.meet_bales[1] = p.meet_bales[2] = p.meet_bundles[1] = p.meet_bundles[2] = p.meet_points[1] = p.meet_points[2] = 1u;
-    p.sift[1] = p.sift[2] = p.cross[1] = p.cross[2] = p.corner[1] = p.corner[2] = p.edge[1] = p.edge[2] = p.side[1] = p.side[2] = p.each[1] = p.each[2] = 1u;
+    p.sift[1] = p.sift[2] = p.cross[1] = p.cross[2] = p.corner[1] = p.corner[2] = p.edge[1] = p.edge[2] = p.side[1] = p.side[2] = p.each[1] = p.each[2] = p.steps[1] = p.steps[2] = 1u;
     F.plan[0] = p;
 }
 
@@ -366,16 +413,17 @@ RingShape ring_shape(FRAME, uint from_, uint i, SheetState s, uint more) {
     return r;
 }
 
-// Writes down where all points are that cloth could touch in this frame and how they go.
+// Writes down where all points are that cloth could touch in this frame and how they go. What rests or stands is where it was. `push.c` is the number of the turn.
 KERNEL_LINE(sheet_sort) {
-    uint i = px.x;
+    uint listed = F.plan[0].ready * BUNDLE, i = px.x < listed ? listed_point(F, px.x) : F.cloth_points + px.x - listed;
     if (i >= F.all_points) return;
+    if (i >= F.cloth_points && push.c != 0u && distance(float3(F.solid_points[i - F.cloth_points].now), float3(F.solid_points[i - F.cloth_points].before)) == 0.0f) return;
+    if (px.x < listed && px.x % BUNDLE == 0u) F.rests[F.bundle_of[i]].listed = 2u;
     SheetPoint p = F.points[i];
     SheetState s = sheet_state(F, push.a, i, asfloat(push.b));
     SheetNode n = { s.x, s.y, s.z, 0.0f, s.v, 0u, 0u };
     bool there = true;
-    if (i < F.cloth_points) there = (F.sheets[p.owner].state & SHEET_AWAY) == 0u;
-    else {
+    if (i >= F.cloth_points) {
         float3 at = F.solid_points[i - F.cloth_points].now;
         there = F.solids[p.owner].there != 0u && all(at > F.low) && all(at < F.high);
     }
@@ -397,16 +445,25 @@ KERNEL_LINE(sheet_sort) {
     F.bases[i] = b;
 }
 
-struct SheetFound { SheetPair of[PAIRS_MOST]; float soon[PAIRS_MOST]; uint count; };
+struct SheetFound { SheetPair of[PAIRS_MOST]; float soon[PAIRS_MOST]; uint count, solids; };
+// So many of the pairs of a point are with solids at most. A few hold it off as well as many, and the corners of a fine mesh must not take the room of the cloth on the other side.
+#define SOLIDS_MOST 6u
 
 // Keeps the pairs that will touch first. `soon` is how near the two are in two turns if nothing hits them.
-void keep_pair(INOUT(SheetFound) f, uint what, uint a, uint b, uint c, float soon) {
+void keep_pair(FRAME, INOUT(SheetFound) f, uint what, uint a, uint b, uint c, float soon) {
+    bool solid = max(a, max(b, c)) >= F.cloth_points;
     uint at = f.count;
-    if (at == PAIRS_MOST) {
-        at = 0u;
-        for (uint k = 1u; k < PAIRS_MOST; k++) if (f.soon[k] > f.soon[at]) at = k;
+    if (at == PAIRS_MOST || (solid && f.solids == SOLIDS_MOST)) {
+        // The one that would touch last makes room, among those with solids when there are enough of these.
+        at = PAIRS_MOST;
+        for (uint k = 0u; k < f.count; k++) {
+            bool other = max(f.of[k].a, max(f.of[k].b, f.of[k].c)) >= F.cloth_points;
+            if ((other || !solid || f.solids < SOLIDS_MOST) && (at == PAIRS_MOST || f.soon[k] > f.soon[at])) at = k;
+        }
         if (soon >= f.soon[at]) return;
+        if (max(f.of[at].a, max(f.of[at].b, f.of[at].c)) >= F.cloth_points) f.solids--;
     } else f.count++;
+    if (solid) f.solids++;
     f.of[at].what = what;
     f.of[at].a = a;
     f.of[at].b = b;
@@ -534,9 +591,23 @@ SheetBox box_of(BoxSpan s, uint x, uint y, uint z, uint what) {
 
 float3 way_to_box(SheetBox a, SheetBox b) { return sheet_way(a.x, a.y, a.z, b.x, b.y, b.z); }
 
+// Calls the bundles next to a point of the bundle `b`, or with 0 takes them into the list.
+void call_ring(FRAME, uint b, uint i, uint call) {
+    uint more = F.points[i].more;
+    for (uint part = 0u; part <= more >> 24; part++) {
+        SheetRing r = F.rings[ring_of(F, i, more, part)];
+        for (uint k = 0u; k < 8u; k++) {
+            uint other = F.bundle_of[r.to[k] & RING_POINT];
+            if (other == b) continue;
+            if (call == 0u) list_bundle(F, other);
+            else call_bundle(F, other, call);
+        }
+    }
+}
+
 // Puts a box around the parts of the triangles that are nearest to the points of each bundle.
 KERNEL_LINE(sheet_bundle) {
-    if (px.x >= F.all_bundles) return;
+    if (px.x >= F.all_bundles || (px.x < F.cloth_bundles && F.rests[px.x].listed != 2u)) return;
     uint first = F.members[px.x * BUNDLE], what = 0u;
     BoxSpan span = no_span();
     SheetNode mid = { 0u, 0u, 0u, 0.0f, packed_float3(float3(0.0f)), 0u, 0u };
@@ -556,10 +627,13 @@ KERNEL_LINE(sheet_bundle) {
     if (what != 0u) {
         uint owner = F.points[first].owner;
         what |= owner << BOX_OWNER;
-        if (first >= F.cloth_points) what |= BOX_SOLID;
-        else if (F.sheets[owner].state == 0u) what |= BOX_LOOKS;
+        if (first >= F.cloth_points) what |= BOX_SOLID | (any(max(abs(span.slow), abs(span.fast)) > 1e-3f) ? BOX_MOVES : 0u);
+        else if (is_solved(F.sheets[owner])) what |= BOX_LOOKS;
     }
     F.boxes[px.x] = box_of(span, mid.x, mid.y, mid.z, what);
+    // The triangles between a bundle that moves and its neighbours move too, and either of the two may have to look out for them.
+    if (px.x >= F.cloth_bundles || F.plan[0].joined == 0u || F.rests[px.x].rests != 0u) return;
+    for (uint k = 0u; k < bundle_size(F.bundles[px.x]); k++) call_ring(F, px.x, first + k, 0u);
 }
 
 // The same around the bundles of each bale.
@@ -571,7 +645,7 @@ KERNEL_LINE(sheet_bale) {
     for (uint k = 0u; k < BUNDLE; k++) {
         SheetBox b = F.boxes[px.x * BUNDLE + k];
         if (b.what == 0u) continue;
-        what = b.what;
+        what |= b.what;
         float3 at = way_to_box(mid, b), wide = b.half_, v = b.v, veer = b.veer;
         widen(span, at - wide, at + wide, v - veer, v + veer);
     }
@@ -616,7 +690,7 @@ KERNEL_LINE(sheet_meet_bales) {
     uint bales = F.all_bundles / BUNDLE, a = px.x / bales, b = px.x % bales;
     if (a >= F.cloth_bundles / BUNDLE || b < a) return;
     SheetBox one = F.boxes[F.all_bundles + a], two = F.boxes[F.all_bundles + b];
-    if (one.what == 0u || two.what == 0u || ((one.what | two.what) & BOX_LOOKS) == 0u || !boxes_meet(one, two, reach_for(F, F.fastest), F.look_seconds + F.find_seconds)) return;
+    if (one.what == 0u || two.what == 0u || ((one.what | two.what) & (BOX_LOOKS | BOX_MOVES)) == 0u || !boxes_meet(one, two, reach_for(F, F.fastest), F.look_seconds + F.find_seconds)) return;
     // Places wrap around every 64 m, so things that are as far apart look close.
     if (!all(abs(box_place(F, one) + way_to_box(one, two) - box_place(F, two)) < 1.0f)) return;
     uint rush = boxes_rush(one, two), at = atomic_add(F.plan[0].bales, 1u);
@@ -627,7 +701,7 @@ KERNEL_LINE(sheet_meet_bales) {
     if ((at & 3u) == 0u) atomic_add(F.plan[0].meet_bundles[0], 1u);
 }
 
-// Finds the bundles that may, for each bundle of the first of two bales.
+// Finds the bundles that may, for each bundle of the first of two bales. What rests wakes when something comes near that moves.
 KERNEL_LINE(sheet_meet_bundles) {
     if (px.x / BUNDLE >= F.plan[0].bales) return;
     SheetTwo bales = F.bale_pairs[px.x / BUNDLE];
@@ -639,9 +713,15 @@ KERNEL_LINE(sheet_meet_bundles) {
         SheetBox two[4];
         UNROLL for (uint k = 0u; k < 4u; k++) two[k] = F.boxes[bales.b * BUNDLE + part + k];
         for (uint k = 0u; k < 4u; k++) {
-            uint b = bales.b * BUNDLE + part + k;
-            if (b < a || two[k].what == 0u || !boxes_meet(one, two[k], reach, seconds)) continue;
-            uint rush = boxes_rush(one, two[k]), at = atomic_add(F.plan[0].bundles, 1u);
+            uint b = bales.b * BUNDLE + part + k, either = one.what | two[k].what;
+            if (b < a || two[k].what == 0u || (either & (BOX_LOOKS | BOX_MOVES)) == 0u || !boxes_meet(one, two[k], reach, seconds)) continue;
+            uint rush = boxes_rush(one, two[k]);
+            if (rush > WAKE_RUSH || (either & BOX_MOVES) != 0u) {
+                wake_bundle(F, a);
+                if ((two[k].what & BOX_SOLID) == 0u) wake_bundle(F, b);
+            }
+            if ((either & BOX_LOOKS) == 0u) continue;
+            uint at = atomic_add(F.plan[0].bundles, 1u);
             if (one.rush < rush) atomic_most(F.boxes[a].rush, rush);
             if (two[k].rush < rush) atomic_most(F.boxes[b].rush, rush);
             if (at >= F.bundles_most) {
@@ -757,7 +837,7 @@ KERNEL_LINE(sheet_sift) {
     SheetNode me = F.nodes[i], o = F.nodes[other];
     SheetPoint p = F.points[i], q = F.points[other];
     SheetInfo sheet = F.sheets[p.owner];
-    bool solid = other >= F.cloth_points, looks = sheet.state == 0u, it_looks = false;
+    bool solid = other >= F.cloth_points, looks = is_solved(sheet), it_looks = false;
     float3 to = way_to_node(me, o), against = float3(o.v) - float3(me.v), my_n = flat_normal(me.flat_), its_n = flat_normal(o.flat_);
     float my_slab = flat_slab(me.flat_), its_slab = flat_slab(o.flat_), facing = dot(its_n, my_n), leant = leaning(facing), soon = 1.3f * F.find_seconds;
     float thick = pair_thickness(F, p, q, solid), reach = thick + spare_of(two.a), far_ = nearest_pass(to, against, soon);
@@ -766,7 +846,7 @@ KERNEL_LINE(sheet_sift) {
     bool edges = float(stands_most(me.stands) + stands_most(o.stands)) * STAND_STEP >= EDGES_STAND && far_ < sq(reach) + sq(me.size + o.size) && over_it - my_slab - me.size * leant < reach && over_me - its_slab - o.size * leant < reach, cross_ = false;
     if (!solid) {
         SheetInfo theirs = F.sheets[q.owner];
-        it_looks = theirs.state == 0u;
+        it_looks = is_solved(theirs);
         cross_ = dot(to, to) < sq(me.size + o.size) && abs(dot(to, its_n)) < its_slab + my_slab + me.size * leant && abs(dot(to, my_n)) < my_slab + its_slab + o.size * leant && lies_below(sheet, p, my_n, theirs, q, its_n) == 0;
         // Cloth touches itself right beside a point only where it is folded sharply, and not at all where its triangles are hardly larger than it is thick.
         if ((at_it || at_me || edges) && (flat_between(me, o, facing) || min(me.size, o.size) < 1.3f * thick) && ring_has(F, i, p.more, other)) at_it = at_me = edges = false;
@@ -775,7 +855,10 @@ KERNEL_LINE(sheet_sift) {
     if (at_it && looks) pick(F, PICK_CORNERS, two.a, other);
     if (at_me && solid && looks) pick(F, PICK_CORNERS, two.a, other | PICK_TIP);
     if (at_me && it_looks) pick(F, PICK_CORNERS, other | spare, i);
-    if (edges && (looks || it_looks)) pick(F, PICK_EDGES, looks ? two.a : other | spare, looks ? other : i);
+    if (edges && (looks || it_looks)) {
+        bool mine = looks && (!it_looks || looks_now(F, i));
+        pick(F, PICK_EDGES, mine ? two.a : other | spare, mine ? other : i);
+    }
     if (!cross_) return;
     pick(F, PICK_CROSSES, i, other);
     pick(F, PICK_CROSSES, other, i);
@@ -826,13 +909,13 @@ KERNEL_LINE(sheet_cross) {
                         if (dot(r, t - e * dot(t, e)) < 0.0f) r = -r;
                         out_ += r - face * (2.0f * dot(e, r) / steep);
                     }
-                    atomic_most(F.cross_marks[i], 1u);
-                    atomic_most(F.cross_marks[end], 1u);
-                    atomic_most(F.cross_marks[other], 1u);
-                    atomic_most(F.cross_marks[its.to[l]], 1u);
-                    atomic_most(F.cross_marks[its.to[n]], 1u);
+                    uint marked[5] = { i, end, other, its.to[l], its.to[n] };
+                    for (uint m = 0u; m < 5u; m++) {
+                        atomic_most(F.cross_marks[marked[m]], 1u);
+                        wake_bundle(F, F.bundle_of[marked[m]]);
+                    }
                     float length_ = length(out_);
-                    if (length_ < 1e-3f) continue;
+                    if (length_ < 1e-3f || !looks_now(F, i)) continue;
                     uint slot = atomic_add(F.cross_counts[i], 1u);
                     if (slot >= CROSSES_MOST) continue;
                     bool second = kb > kc;
@@ -845,14 +928,22 @@ KERNEL_LINE(sheet_cross) {
     }
 }
 
-// Tells the point `i` of a pair that it may touch. `soon` is how near the two are in two turns if nothing hits them.
+// Tells the point `i` of a pair that it may touch, or takes it into the list for the next search. `soon` is how near the two are in two turns if nothing hits them.
 void add_find(FRAME, uint i, uint what, uint a, uint b, uint c, float soon) {
-    uint at = atomic_add(F.find_counts[i], 1u);
-    if (at >= FINDS_MOST) {
-        atomic_add(F.plan[0].lost, 1u);
+    if (!looks_now(F, i)) {
+        list_bundle(F, F.bundle_of[i]);
         return;
     }
+    uint at = atomic_add(F.find_counts[i], 1u);
     SheetFind found = { a | (what << 24), b, c, soon };
+    if (at >= FINDS_MOST) {
+        // Only those that touch first are kept in the end, so in a full list the later one of two goes. Cloth that touches already should not.
+        at %= FINDS_MOST;
+        SheetFind had = F.finds[i * FINDS_MOST + at], gone = had;
+        if (had.soon <= soon) gone = found;
+        if (gone.soon < 0.0f && max(gone.a & PAIR_FIRST, max(gone.b, gone.c)) < F.cloth_points) atomic_add(F.plan[0].lost, 1u);
+        if (had.soon <= soon) return;
+    }
     F.finds[i * FINDS_MOST + at] = found;
 }
 
@@ -1054,27 +1145,27 @@ KERNEL_LINE(sheet_sides) {
 
 // Gives each point the pairs that will touch first, out of all that were found. `push.a` is the side of the states.
 KERNEL_LINE(sheet_pick) {
-    uint i = px.x, next = F.plan[0].known * F.cloth_points, known = F.cloth_points - next;
-    if (i >= F.cloth_points) return;
+    uint i = listed_point(F, px.x), next = F.plan[0].known * F.cloth_points, known = F.cloth_points - next;
+    if (i == NO_POINT) return;
     SheetPoint p = F.points[i];
     SheetInfo sheet = F.sheets[p.owner];
     F.pair_counts[next + i] = 0u;
-    if (sheet.state != 0u) return;
+    if (!is_solved(sheet)) return;
     SheetNode me = F.nodes[i];
     F.airs[i] = packed_float3(sheet.windy > 0.0f && dot(F.wind, F.wind) > 0.0f ? F.wind * (sheet.windy * gust(F, from_place(sheet, F.states[sheet_side(F, push.a) + i], float3(0.0f)))) : float3(0.0f));
 
     SheetFound f;
-    f.count = 0u;
+    f.count = f.solids = 0u;
     SheetFind deep = { NO_POINT, 0u, 0u, 1e9f };
     uint count = min(F.find_counts[i], FINDS_MOST);
     for (uint k = 0u; k < count; k++) {
         SheetFind had = F.finds[i * FINDS_MOST + k];
         uint what = had.a >> 24;
-        if ((what & PAIR_DEEP) == 0u) keep_pair(f, what, had.a & PAIR_FIRST, had.b, had.c, had.soon);
+        if ((what & PAIR_DEEP) == 0u) keep_pair(F, f, what, had.a & PAIR_FIRST, had.b, had.c, had.soon);
         else if (had.soon < deep.soon) deep = had;
     }
     // A point that is inside of a solid leaves it by the nearest way.
-    if (deep.a != NO_POINT && (F.skins[i] == 0u || deep.soon < float(0xffffffffu - F.skins[i]) * 1e-7f)) keep_pair(f, PAIR_POINT, deep.a & PAIR_FIRST, deep.b, deep.c, -deep.soon);
+    if (deep.a != NO_POINT && (F.skins[i] == 0u || deep.soon < float(0xffffffffu - F.skins[i]) * 1e-7f)) keep_pair(F, f, PAIR_POINT, deep.a & PAIR_FIRST, deep.b, deep.c, -deep.soon);
 
     // Pairs keep what they pushed, and those that went through each other are not forgotten.
     bool cut = F.cross_marks[i] != 0u;
@@ -1098,7 +1189,7 @@ KERNEL_LINE(sheet_pick) {
         SheetNear m = meet_pair(had.what, way_to_node(me, F.nodes[had.a]), way_to_node(me, F.nodes[had.b]), way_to_node(me, F.nodes[had.c]));
         if (m.on == 0u || m.gap >= 0.0f || m.gap < -0.03f) continue;
         uint before = f.count;
-        keep_pair(f, had.what, had.a, had.b, had.c, m.gap - F.least_gap);
+        keep_pair(F, f, had.what, had.a, had.b, had.c, m.gap - F.least_gap);
         if (f.count > before) {
             f.of[before].push = had.push;
             f.of[before].drag = had.drag;
@@ -1118,13 +1209,6 @@ KERNEL_LINE(sheet_pick) {
     }
     F.pair_counts[next + i] = f.count;
     for (uint k = 0u; k < f.count; k++) F.pairs[(next + i) * PAIRS_MOST + k] = f.of[k];
-}
-
-void add_push(FRAME, uint i, float3 force) {
-    atomic_add(F.pushes[i].x, uint(int(round(force.x * PUSH_UNITS))));
-    atomic_add(F.pushes[i].y, uint(int(round(force.y * PUSH_UNITS))));
-    atomic_add(F.pushes[i].z, uint(int(round(force.z * PUSH_UNITS))));
-    atomic_add(F.pushes[i].count, 1u);
 }
 
 void add_to_solid(FRAME, uint solid, float3 force, float3 at) {
@@ -1157,12 +1241,18 @@ void lean_on(FRAME, uint i, uint solid, float3 force) {
 #define PART_SHARE 0.15f
 #define PART_HARDER 0.45f
 #define PART_FASTEST 3.0f
-// Meters a second at which cloth that went through cloth gets out of it.
-#define CROSSED_SPEED 0.3f
+// They come to rest where they are far enough apart: until then contact also holds back what parts faster than that, except for so many meters a second, with which they get free of each other.
+// Otherwise each such push would leave a kick behind.
+#define PART_FREE 2e-3f
+// The same for cloth and cloth. Many pairs push there at once, and they would throw it about if they were quicker.
+#define CLOTH_PARTS 0.3f
 
 // Two things may come closer by this share of the gap between them in a step, and what is too fast goes by this share.
 #define MEET_CLOSER 0.4f
 #define MEET_HARD 0.7f
+// A pair takes its share of what its points can take before it pushes: when it would touch within three steps, also if one of them got so many meters a second faster. Pairs that only counted
+// once they push would all push a point as if each were alone when something throws it at them.
+#define MEET_SUDDEN 0.3f
 // How much of what a pair does in a step it goes on doing by itself, at most.
 #define MEET_KEEPS 0.5f
 // Meters a second that things may get faster against each other within a turn.
@@ -1204,13 +1294,16 @@ SheetMeeting meeting_now(FRAME, SheetMeet m, SheetState s, SheetState a, SheetSt
 
 // How fast the two sides of a pair should part.
 float meeting_wants(FRAME, SheetMeet m, float gap) {
-    if ((m.what & PAIR_KIND) == PAIR_CROSSED) return CROSSED_SPEED;
-    return gap > 0.0f ? -gap * MEET_CLOSER / F.dt : min(-gap * (PART_SHARE + PART_HARDER * min(-gap / m.thick, 1.0f)) / F.dt, PART_FASTEST);
+    if ((m.what & PAIR_KIND) == PAIR_CROSSED) return CLOTH_PARTS;
+    if (gap > 0.0f) return -gap * MEET_CLOSER / F.dt;
+    return min(-gap * (PART_SHARE + PART_HARDER * min(-gap / m.thick, 1.0f)) / F.dt + PART_FREE, m.solid == 0u ? CLOTH_PARTS : PART_FASTEST);
 }
 
 // What a pair does to its first side in a small step, in newtons.
 float3 meeting_force(FRAME, SheetMeet m, SheetMeeting now) {
-    float push_ = max(0.0f, m.push + (meeting_wants(F, m, now.gap) - now.along) * now.heavy), most = m.grip * push_;
+    float push_ = m.push + (meeting_wants(F, m, now.gap) - now.along) * now.heavy;
+    if (now.gap >= 0.0f) push_ = max(push_, 0.0f);
+    float most = m.grip * max(push_, 0.0f);
     float3 drag = float3(m.drag) - now.slip * now.heavy;
     float size = length(drag);
     if (size > most) drag *= most / size;
@@ -1220,7 +1313,9 @@ float3 meeting_force(FRAME, SheetMeet m, SheetMeeting now) {
 // Looks at all pairs at the start of a turn: where they meet, whether they may touch within it, and what they have to do all the time. `push.a` is the side of the states and
 // `push.b` the share of the frame that has passed.
 KERNEL_LINE(sheet_touch) {
-    uint i = px.x, side = push.a, half_ = F.plan[0].known * F.cloth_points, count = F.pair_counts[half_ + i];
+    uint i = listed_point(F, px.x);
+    if (i == NO_POINT) return;
+    uint side = push.a, half_ = F.plan[0].known * F.cloth_points, count = F.pair_counts[half_ + i], bundle = F.bundle_of[i];
     F.meet_counts[i] = 0u;
     if (count == 0u) return;
     uint from_ = sheet_side(F, side), cloth = 0u, skins = 0u;
@@ -1287,9 +1382,21 @@ KERNEL_LINE(sheet_touch) {
         SheetMeeting now = meeting_now(F, m, F.states[from_ + m.i], F.states[from_ + m.a], F.states[from_ + m.b], F.states[from_ + m.c], 0.0f);
         if (crossed) m.grip = 0.0f;
         if (now.gap < 2.0f * m.thick) slips = max(slips, length(now.slip) * turn);
+        if (push.b == 0u) {
+            // What touches something that has moved lately stays awake with it.
+            bool holds = t.push > 0.0f;
+            if (solid) { if (holds && dot(float3(m.v), float3(m.v)) > 1e-6f) call_bundle(F, bundle, 2u); }
+            else {
+                uint other = F.bundle_of[partner];
+                call_bundle(F, other, min(call_of(F, bundle), holds ? 2u : 1u));
+                call_bundle(F, bundle, min(call_of(F, other), holds ? 2u : 1u));
+            }
+        }
+        // Between two that rest all stays as it is.
+        if (now.heavy == 0.0f) continue;
         float push_ = 0.0f;
         float3 drag = float3(0.0f);
-        if (near_.on != 0u && !skin && !crossed && now.heavy > 0.0f) {
+        if (near_.on != 0u && !skin && !crossed) {
             // What it does beyond that in each step goes over into it bit by bit. Pairs whose points are pushed by many others do so more slowly, or they would swing.
             float keeps = min(MEET_KEEPS, 2.0f * now.alone);
             push_ = max(0.0f, t.push + (meeting_wants(F, m, now.gap) - now.along) * now.heavy * keeps);
@@ -1315,7 +1422,7 @@ KERNEL_LINE(sheet_touch) {
         cloth++;
         for (uint corner = 0u; corner < 3u; corner++) {
             uint other = corner == 0u ? m.a : corner == 1u ? m.b : m.c;
-            if (other == i) continue;
+            if (other == i || (corner == 0u ? a.shared : corner == 1u ? b.shared : c.shared) < 0.0f) continue;
             uint n = atomic_add(F.hear_counts[other], 1u);
             if (n < HEARS_MOST) F.hears[other * HEARS_MOST + n] = at * 4u + corner;
         }
@@ -1357,11 +1464,11 @@ float3 hold_goal(SheetGrip g, SheetHold h, float share) { return mix(turned_by(g
 // Which solids that are not meshes each point may touch until this runs again, as four bytes with one more than their places in `F.shapes`. Grips also take
 // hold here of what slips in between their fingers.
 KERNEL_LINE(sheet_near) {
-    uint i = px.x;
-    if (i >= F.cloth_points) return;
+    uint i = listed_point(F, px.x);
+    if (i == NO_POINT) return;
     SheetPoint p = F.points[i];
     SheetInfo sheet = F.sheets[p.owner];
-    if (sheet.state != 0u) return;
+    if (!is_solved(sheet)) return;
     float share = asfloat(push.b);
     SheetState s = F.states[sheet_side(F, push.a & 1u) + i];
     uint found = 0u, count = 0u;
@@ -1384,9 +1491,87 @@ KERNEL_LINE(sheet_near) {
     }
 }
 
+// Counts how long each bundle has been calm, before the first turn of a frame, and calls those next to one that has not. `push.a` is the side of the states.
+KERNEL_LINE(sheet_calm) {
+    if (px.x == 0u) F.plan[0].awake = 0u;
+    if (px.x >= F.cloth_bundles) return;
+    uint b = px.x, first = F.bundles[b] & BUNDLE_FIRST, count = bundle_size(F.bundles[b]), from_ = sheet_side(F, push.a);
+    if (count == 0u) return;
+    SheetInfo sheet = F.sheets[F.points[first].owner];
+    if ((sheet.state & SHEET_AWAY) != 0u) return;
+    bool stirred = (sheet.state & (SHEET_WAKES | SHEET_FOLLOWS)) != 0u || sheet.windy * length(F.wind) > 0.2f;
+    float went = 0.0f, size = 0.0f;
+    SheetState middle = F.states[from_ + first];
+    for (uint k = 0u; k < count; k++) {
+        SheetState s = F.states[from_ + first + k];
+        SheetMark m = F.marks[first + k];
+        went = max(went, length(sheet_way(m.x, m.y, m.z, s.x, s.y, s.z)));
+        size = max(size, length(way_to(middle, s)));
+        uint grip = F.holds[first + k].grip;
+        if (grip != 0u) stirred = stirred || has_moved(F.grips[grip - 1u].before, F.grips[grip - 1u].now);
+    }
+    // Solids that are meshes are found by the search.
+    for (uint k = 0u; k < F.shape_count && !stirred; k++) {
+        SheetSolid o = F.shapes[k];
+        if (!has_moved(o.before, o.now)) continue;
+        SolidMeet m = meet_solid(F, o, sheet, middle, 0.0f);
+        stirred = m.gap - 1.5f * length(m.v) * F.seconds < size + 0.01f;
+    }
+    float calm = 0.0f;
+    if (stirred || went > REST_MOVES) {
+        for (uint k = 0u; k < count; k++) {
+            SheetState s = F.states[from_ + first + k];
+            SheetMark m = { s.x, s.y, s.z };
+            F.marks[first + k] = m;
+        }
+        if (stirred || F.rests[b].calm < REST_LIVELY) calm = -REST_LIVELY;
+    } else calm = min(F.rests[b].calm + F.seconds, 10.0f);
+    F.rests[b].calm = calm;
+    uint call = call_of(F, b);
+    for (uint k = 0u; k < count && call != 0u; k++) call_ring(F, b, first + k, call);
+}
+
+// Then decides which bundles move in this frame, and lists them and those next to them. `push.a` is the side of the states.
+KERNEL_LINE(sheet_rest) {
+    if (px.x >= F.cloth_bundles) return;
+    uint b = px.x, first = F.bundles[b] & BUNDLE_FIRST, count = bundle_size(F.bundles[b]), from_ = sheet_side(F, push.a), to = F.cloth_points - from_;
+    if (count == 0u) return;
+    uint owner = F.points[first].owner;
+    SheetRest r = F.rests[b];
+    bool away = (F.sheets[owner].state & SHEET_AWAY) != 0u, moves = !away && (r.calm < REST_CALM || r.called == 2u), stops = !moves && r.rests == 0u, listed = !away && (moves || stops || r.called != 0u);
+    for (uint k = 0u; k < count && stops; k++) {
+        SheetState s = F.states[from_ + first + k];
+        s.v = packed_float3(float3(0.0f));
+        s.light = 0.0f;
+        s.shared = -1.0f;
+        F.states[from_ + first + k] = F.states[to + first + k] = s;
+    }
+    if (away) {
+        for (uint k = 0u; k < count; k++) F.nodes[first + k].size = 0.0f;
+        F.boxes[b].what = 0u;
+    }
+    // Searches write to the two halves of the pairs in turn, and one that is not listed can come back at either.
+    uint newest = F.plan[0].known * F.cloth_points, other = F.cloth_points - newest;
+    for (uint k = 0u; k < count && !listed && r.listed != 0u; k++) {
+        uint pairs = F.pair_counts[newest + first + k];
+        F.pair_counts[other + first + k] = pairs;
+        for (uint n = 0u; n < pairs; n++) F.pairs[(other + first + k) * PAIRS_MOST + n] = F.pairs[(newest + first + k) * PAIRS_MOST + n];
+    }
+    r.rests = moves ? 0u : 1u;
+    r.listed = listed ? 1u : 0u;
+    r.called = 0u;
+    if (away) r.calm = 0.0f;
+    F.rests[b] = r;
+    if (listed) F.awake[atomic_add(F.plan[0].awake, 1u)] = F.bundles[b];
+    if (moves) atomic_add(F.reaches[owner].awake, 1u);
+}
+
 // Lets everything go that the grip `push.a` holds, and forgets what it found.
 KERNEL_LINE(sheet_let_go) {
-    if (F.holds[px.x].grip == push.a + 1u) F.holds[px.x].grip = 0u;
+    if (F.holds[px.x].grip == push.a + 1u) {
+        F.holds[px.x].grip = 0u;
+        F.rests[F.bundle_of[px.x]].calm = 0.0f;
+    }
     if (px.x > 0u) return;
     SheetCatch none = { 0u, 0u, NO_POINT, packed_float3(float3(0.0f)), 0.0f };
     F.catches[push.a] = none;
@@ -1403,6 +1588,7 @@ KERNEL_LINE(sheet_ask) {
         h.from_ = h.now;
     }
     F.holds[a.point] = h;
+    F.rests[F.bundle_of[a.point]].calm = 0.0f;
 }
 
 // How far a triangle is from where the grip `g` looks for cloth, or below zero when it does not find it.
@@ -1464,51 +1650,104 @@ KERNEL_LINE(sheet_take) {
     if (distance(at, float3(c.at)) > c.size) return;
     SheetHold h = { push.a + 1u, packed_float3(at), packed_float3(at), c.at };
     F.holds[i] = h;
+    F.rests[F.bundle_of[i]].calm = 0.0f;
 }
 
-// Where a point will be moving at the end of the coming turn if all goes on as in the last one.
-float3 speed_ahead(FRAME, SheetState s, uint i) { return i < F.cloth_points ? 2.0f * float3(s.v) - float3(F.olds[i]) : float3(s.v); }
+// Meters a second at which a fastening draws its two places together.
+#define CLASP_FASTEST 0.5f
 
-// Buttons, zips and ties: each closed pair pulls its two places together in the coming turn, until something pulls harder.
+// The thread between the two places of a fastening, as `SheetMeeting` has it for things that touch: `n` leads from the first place to the second, `more` is how much too long it is, and `along`
+// how fast it gets longer.
+struct SheetThread { float3 n; float more, along, heavy, alone; };
+struct ButtonStates { SheetState s[6]; };
+
+SheetThread thread_now(FRAME, SheetButton b, ButtonStates at) {
+    float3 off = float3(0.0f), v = float3(0.0f), of_a = b.shares_a, of_b = b.shares_b;
+    float light = 0.0f, shared = 0.0f;
+    UNROLL for (uint k = 0u; k < 3u; k++) {
+        SheetState s = at.s[k], o = at.s[k + 3u];
+        off += way_to(at.s[0], o) * of_b[k] - way_to(at.s[0], s) * of_a[k];
+        v += float3(o.v) * of_b[k] - float3(s.v) * of_a[k];
+        light += sq(of_a[k]) * s.light + sq(of_b[k]) * o.light;
+        shared += abs(of_a[k]) * s.light * max(s.shared, abs(of_a[k])) + abs(of_b[k]) * o.light * max(o.shared, abs(of_b[k]));
+    }
+    SheetThread t;
+    float far_ = length(off);
+    t.n = off / max(far_, 1e-9f);
+    t.more = far_ - b.gap;
+    t.along = dot(v, t.n);
+    t.heavy = shared > 0.0f ? MEET_HARD / (shared * F.dt) : 0.0f;
+    t.alone = shared > 0.0f ? light / shared : 0.0f;
+    return t;
+}
+
+// How fast it should get longer.
+float thread_wants(FRAME, SheetThread t) { return t.more < 0.0f ? -t.more * MEET_CLOSER / F.dt : -min(t.more * PART_SHARE / F.dt, CLASP_FASTEST); }
+
+// What the fastenings of a point do to it in a small step. `list` is `SheetPoint.ties`, and `shared` as in `touch_force`.
+float3 tie_force(FRAME, uint from_, uint list, INOUT(float) shared) {
+    float3 force = float3(0.0f);
+    uint first = list & 0xffffffu, count = list >> 24;
+    for (uint k = 0u; k < count; k++) {
+        uint tie = F.ties[first + k], corner = tie % 6u;
+        SheetClasp c = F.clasps[tie / 6u];
+        if (c.holds == 0u) continue;
+        SheetButton b = F.buttons[tie / 6u];
+        ButtonStates at;
+        UNROLL for (uint n = 0u; n < 3u; n++) {
+            at.s[n] = F.states[from_ + b.a[n]];
+            at.s[n + 3u] = F.states[from_ + b.b[n]];
+        }
+        SheetThread t = thread_now(F, b, at);
+        float3 of_a = b.shares_a, of_b = b.shares_b;
+        float mine = corner < 3u ? of_a[corner] : -of_b[corner - 3u], pull = min(c.pull + (t.along - thread_wants(F, t)) * t.heavy, b.most);
+        if (pull > 0.0f || -t.more < 3.0f * F.dt * max(MEET_SUDDEN, t.along)) shared += abs(mine);
+        force += t.n * (max(pull, 0.0f) * mine);
+    }
+    return force;
+}
+
+// Buttons, zips and ties: each closed pair is a thread that holds its two places together when it is tight, until something pulls harder.
 KERNEL_LINE(sheet_fasten) {
     SheetButton b = F.buttons[px.x];
     SheetClasp c = F.clasps[px.x];
-    uint asked = F.asked[px.x];
+    uint asked = F.asked[px.x], one = F.bundle_of[b.a[0]], two = F.bundle_of[b.b[0]];
     if (asked != c.asked) {
+        wake_bundle(F, one);
+        wake_bundle(F, two);
         if ((asked & 1u) != 0u && c.state == CLASP_OPEN) c.state = CLASP_CLOSES;
         if ((asked & 1u) == 0u) c.state = CLASP_OPEN;
         c.asked = asked;
-        c.pull = packed_float3(float3(0.0f));
+        c.pull = 0.0f;
     }
-    SheetState base = sheet_state(F, push.a & 1u, b.a[0], 0.0f);
-    float3 off = float3(0.0f), v = float3(0.0f), shares_a = b.shares_a, shares_b = b.shares_b;
-    float light = 0.0f, turn = F.dt * float(F.turn);
-    for (uint k = 0u; k < 3u; k++) {
-        SheetState s = sheet_state(F, push.a & 1u, b.a[k], 0.0f), o = sheet_state(F, push.a & 1u, b.b[k], 0.0f);
-        off += way_to(base, o) * shares_b[k] - way_to(base, s) * shares_a[k];
-        v += speed_ahead(F, o, b.b[k]) * shares_b[k] - speed_ahead(F, s, b.a[k]) * shares_a[k];
-        light += sq(shares_a[k]) * s.light + sq(shares_b[k]) * o.light;
+    ButtonStates at;
+    float fast = 0.0f;
+    for (uint k = 0u; k < 6u; k++) {
+        at.s[k] = F.states[sheet_side(F, push.a) + (k < 3u ? b.a[k] : b.b[k - 3u])];
+        fast = max(fast, length(float3(at.s[k].v)));
     }
-    if (F.sheets[F.points[b.a[0]].owner].state != 0u || F.sheets[F.points[b.b[0]].owner].state != 0u) c.state = c.state;
-    else if (c.state != CLASP_OPEN && light > 0.0f) {
-        float far_ = length(off), more = far_ - b.gap;
-        float3 want = off * (-min(max(more, 0.0f) * 300.0f, 0.5f) / max(far_, 1e-9f)), pull = float3(c.pull) + (want - v) / (light * turn);
-        // One with a gap is a thread that only holds when it is tight.
-        if (b.gap > 0.0f) {
-            float3 n = off / max(far_, 1e-9f);
-            float next = more + dot(v, n) * turn;
-            pull = n * min(0.0f, next > 0.0f ? dot(pull, n) : 0.0f);
+    c.holds = c.state != CLASP_OPEN && (F.sheets[F.points[b.a[0]].owner].state & SHEET_AWAY) == 0u && (F.sheets[F.points[b.b[0]].owner].state & SHEET_AWAY) == 0u ? 1u : 0u;
+    if (c.holds != 0u) {
+        call_bundle(F, two, call_of(F, one));
+        call_bundle(F, one, call_of(F, two));
+        if (fast > WAKE_SPEED) {
+            wake_bundle(F, one);
+            wake_bundle(F, two);
         }
-        float size = length(pull);
-        if (more < 2e-3f) c.state = CLASP_CLOSED;
-        if (size > b.most) {
-            if (c.state == CLASP_CLOSED && more < 0.01f && push.b != 0u) c.state = CLASP_OPEN;
-            pull *= c.state == CLASP_OPEN ? 0.0f : b.most / size;
-        }
-        c.pull = packed_float3(pull);
-        for (uint k = 0u; k < 3u; k++) {
-            add_push(F, b.b[k], pull * shares_b[k]);
-            add_push(F, b.a[k], pull * -shares_a[k]);
+    }
+    SheetThread t = thread_now(F, b, at);
+    // Between two that rest all stays as it is.
+    if (c.holds != 0u && t.heavy > 0.0f) {
+        // What it does beyond that in each step goes over into it bit by bit, as for things that touch.
+        c.pull = max(c.pull + (t.along - thread_wants(F, t)) * t.heavy * min(MEET_KEEPS, 2.0f * t.alone), 0.0f);
+        if (t.more < 2e-3f) c.state = CLASP_CLOSED;
+        if (c.pull > b.most) {
+            c.pull = b.most;
+            if (c.state == CLASP_CLOSED) {
+                c.state = CLASP_OPEN;
+                c.holds = 0u;
+                c.pull = 0.0f;
+            }
         }
     }
     F.clasps[px.x] = c;
@@ -1533,8 +1772,13 @@ RingStiff ring_stiff(FRAME, uint ring, uint stiff) {
     return a;
 }
 
-// How the neighbours of a point go: the sum of their speeds, how many there are, and one over the height of the lowest triangle at rest.
-struct RingGoes { float3 v; float count, steep; };
+// Yarns rub on each other also when cloth hardly moves, which ends its slowest swings and its creeping: below so many meters a second it loses up to this share of its speed in a second.
+// That is less than a hundredth of its weight, so it still goes wherever something pulls it.
+#define CREEPS 0.008f
+#define CREEP_ENDS 30.0f
+
+// How the neighbours of a point go: the sum of their speeds, how many there are, one over the height of the lowest triangle at rest, and a bit for each that rests.
+struct RingGoes { float3 v; float count, steep; uint rests; };
 // Meters by which a point may move against its neighbours in a step, as a share of that height, and how fast it may go at all. Nothing that cloth does by itself comes near this.
 #define RING_MOST 0.2f
 #define SHEET_FASTEST 60.0f
@@ -1554,6 +1798,7 @@ float3 ring_force(FRAME, uint from_, RingStiff a, uint stiff, SheetState s, Shee
         SheetState o = F.states[from_ + (a.r.to[k] & RING_POINT)];
         e[k] = way_to(s, o);
         w[k] = float3(o.v) - v;
+        if (o.shared < 0.0f) goes.rests |= 1u << k;
     }
     UNROLL for (uint k = 0u; k < 8u; k++) {
         SheetStiff q = a.q[k];
@@ -1628,16 +1873,16 @@ float3 within_bounds(SheetBounds b, float3 v) {
     v = with_ + against * share;
     // What all agree on can still be too much for one of them, and the worst one has the last word.
     for (uint again_ = 0u; again_ < 3u; again_++) {
-        uint worst = 0u;
+        float3 worst = float3(0.0f);
         float most = 0.0f;
         UNROLL for (uint k = 0u; k < 4u; k++) {
             float over = b.least[k] - dot(v, b.n[k]);
             if (b.room[k] < 1e9f && over > most) {
                 most = over;
-                worst = k;
+                worst = b.n[k];
             }
         }
-        v += b.n[worst] * most;
+        v += worst * most;
     }
     return v;
 }
@@ -1664,7 +1909,8 @@ float3 touch_force(FRAME, uint from_, uint i, float3 v, uint meets, float since,
             b[n] = F.states[from_ + meets_[n].b];
             c[n] = F.states[from_ + meets_[n].c];
         }
-        for (uint n = 0u; n < MEETS_AT_ONCE && first + n < all_; n++) {
+        UNROLL for (uint n = 0u; n < MEETS_AT_ONCE; n++) {
+            if (first + n >= all_) continue;
             SheetMeet m = meets_[n];
             uint corner = slots[n] & 3u;
             float3 k = m.shares;
@@ -1672,7 +1918,7 @@ float3 touch_force(FRAME, uint from_, uint i, float3 v, uint meets, float since,
             SheetMeeting now = meeting_now(F, m, s[n], a[n], b[n], c[n], since);
             float3 pushed = meeting_force(F, m, now);
             force += pushed * mine;
-            if (now.gap < 3.0f * F.dt * max(0.0f, -now.along) || dot(pushed, pushed) > 0.0f) shared += abs(mine);
+            if (now.gap < 3.0f * F.dt * max(MEET_SUDDEN, -now.along) || dot(pushed, pushed) > 0.0f) shared += abs(mine);
             if (corner == 3u && m.solid != 0u) lean_on(F, i, m.solid - 1u, pushed * -F.dt);
             if (mine == 0.0f || (m.what & PAIR_KIND) == PAIR_CROSSED) continue;
             // The tightest ones count.
@@ -1680,27 +1926,32 @@ float3 touch_force(FRAME, uint from_, uint i, float3 v, uint meets, float since,
             float least = dot(now.middle, float3(m.n)) * way - max(apart - MEET_NEAREST * m.thick, 0.0f) * (0.5f * MEET_FARTHEST / F.dt), room = dot(v, float3(m.n)) * way - least;
             bounds.with_ += float4(now.middle, 1.0f) * close;
             uint at = 0u;
-            for (uint l = 1u; l < 4u; l++) if (bounds.room[l] > bounds.room[at]) at = l;
-            if (room < bounds.room[at]) {
-                bounds.n[at] = float3(m.n) * way;
-                bounds.least[at] = least;
-                bounds.room[at] = room;
+            float most = bounds.room[0];
+            UNROLL for (uint l = 1u; l < 4u; l++) if (bounds.room[l] > most) {
+                most = bounds.room[l];
+                at = l;
+            }
+            UNROLL for (uint l = 0u; l < 4u; l++) if (l == at && room < most) {
+                bounds.n[l] = float3(m.n) * way;
+                bounds.least[l] = least;
+                bounds.room[l] = room;
             }
         }
     }
     return force;
 }
 
-// What pushes a point in a whole turn: fastenings, and folds that are not flat at rest.
-float3 slow_force(FRAME, uint from_, uint i, SheetState s, SheetPoint p) {
-    SheetPush pushed = F.pushes[i];
-    float3 force = float3(float(int(pushed.x)), float(int(pushed.y)), float(int(pushed.z))) / PUSH_UNITS;
-    uint at = p.creases & 0xffffffu, count = p.creases >> 24;
+// What folds that are not flat at rest add to `bend_force`. `list` is `SheetPoint.creases`.
+float3 crease_force(FRAME, uint from_, uint list) {
+    float3 force = float3(0.0f);
+    uint at = list & 0xffffffu, count = list >> 24;
     for (uint k = 0u; k < count; k++) {
         SheetCrease r = F.creases[at + k];
         SheetState a = F.states[from_ + r.a], b = F.states[from_ + r.b], c = F.states[from_ + r.c], d = F.states[from_ + r.d];
-        float3 along = way_to(a, b), one = cross(along, way_to(a, c)), two = cross(way_to(a, d), along);
-        force += normalize(normalize(one + float3(1e-20f)) + normalize(two + float3(1e-20f)) + float3(1e-20f)) * r.push;
+        float3 along = way_to(a, b), one = normalize(cross(along, way_to(a, c)) + float3(1e-20f)), two = normalize(cross(way_to(a, d), along) + float3(1e-20f));
+        // The push goes along the middle between both normals. That is their sum as long as the fold is nearly flat, and square to their difference when both sides lie on each other.
+        float3 open_ = one + two, shut = one - two;
+        force += (open_ * length(open_) + cross(normalize(along + float3(1e-20f)), shut) * length(shut)) * (0.25f * r.push);
     }
     return force;
 }
@@ -1740,13 +1991,13 @@ void hold_point(FRAME, uint i, SheetInfo sheet, float light, float share, uint h
 // One small step. `push.a` has the side of the states that is read in bit 0, and says in bits 1 and 2 whether the step is the first or the last of its turn. `push.b` is
 // the share of the frame that has passed when it is over, and `push.c` the half of `pulls` for this turn. `push.d` counts the steps of the turn before this one.
 //
-// Folds and the air are much softer than the threads, so what they do in a whole turn goes in with its first step (Tuckerman, Berne and Martyna 1992,
-// "Reversible multiple time scale molecular dynamics").
 KERNEL_LINE(sheet_move) {
-    uint i = px.x, from_ = sheet_side(F, push.a & 1u), to = F.cloth_points - from_;
+    uint i = listed_point(F, px.x), from_ = sheet_side(F, push.a & 1u), to = F.cloth_points - from_;
+    if (i == NO_POINT) return;
     bool first = (push.a & 2u) != 0u, last = (push.a & 4u) != 0u;
     float share = asfloat(push.b), dt = F.dt, since = dt * float(push.d), shared = 0.0f;
     SheetState s = F.states[from_ + i];
+    if (s.shared < 0.0f && (!first || F.rests[F.bundle_of[i]].rests != 0u)) return;
     SheetTurn t = F.at_turn[i];
     RingStiff around = ring_stiff(F, i, i);
     float3 force = float3(0.0f), v = s.v, blows = float3(0.0f);
@@ -1764,21 +2015,17 @@ KERNEL_LINE(sheet_move) {
         t.yields_warp = p.yields_warp;
         t.more = p.more;
         t.bends = p.bends;
+        t.creases = p.creases;
+        t.ties = p.ties;
         t.shapes = F.near_shapes[i];
-        t.about = (F.holds[i].grip != 0u ? TURN_HELD : 0u) | ((F.sheets[p.owner].state & (SHEET_STILL | SHEET_AWAY)) != 0u ? TURN_STILL : F.sheets[p.owner].state != 0u ? TURN_FOLLOWS : 0u);
-        F.olds[i] = s.v;
+        t.about = (F.holds[i].grip != 0u ? TURN_HELD : 0u) | (is_solved(F.sheets[p.owner]) ? 0u : TURN_FOLLOWS);
         blows = F.airs[i];
         t.meets = F.meet_counts[i] | (min(F.hear_counts[i], HEARS_MOST) << 16);
         F.hear_counts[i] = 0u;
-        if ((t.about & (TURN_STILL | TURN_FOLLOWS)) == 0u) force = slow_force(F, from_, i, s, p) * float(F.turn);
-        if (F.quick_bends == 0u && (t.about & (TURN_STILL | TURN_FOLLOWS)) == 0u) force += bend_force(F, from_, s, p.bends) * float(F.turn);
-        SheetPush none = { 0u, 0u, 0u, 0u };
-        F.pushes[i] = none;
     }
-    if ((t.about & (TURN_STILL | TURN_FOLLOWS)) != 0u) {
+    if ((t.about & TURN_FOLLOWS) != 0u) {
         // What touches these does not move them.
-        s.light = 0.0f;
-        if ((t.about & TURN_STILL) != 0u) s.v = packed_float3(float3(0.0f));
+        s.light = s.shared = 0.0f;
         s.x += sheet_units(s.v.x * dt);
         s.y += sheet_units(s.v.y * dt);
         s.z += sheet_units(s.v.z * dt);
@@ -1787,10 +2034,16 @@ KERNEL_LINE(sheet_move) {
         return;
     }
     if ((push.a & 8u) != 0u) F.leans[2u * i].solid = F.leans[2u * i + 1u].solid = 0u;
-    RingGoes goes = { float3(0.0f), 0.0f, 1.0f };
+    RingGoes goes = { float3(0.0f), 0.0f, 1.0f, 0u };
     float3 lasting = float3(0.0f);
     force += ring_force(F, from_, around, i, s, t, first, p, blows, goes, lasting);
-    if (F.quick_bends != 0u) force += bend_force(F, from_, s, t.bends);
+    // A pull runs through cloth that rests as fast as through any other.
+    if (first && goes.rests != 0u && length(v) > WAKE_SPEED) {
+        for (uint k = 0u; k < 8u; k++) if (((goes.rests >> k) & 1u) != 0u) wake_bundle(F, F.bundle_of[around.r.to[k] & RING_POINT]);
+    }
+    // Folds are much softer than threads, but whatever pushes seldom feeds what swings to and fro in twice that time (Tuckerman, Berne and Martyna 1992, "Reversible multiple time scale
+    // molecular dynamics"), and cloth that is pulled tight does.
+    force += bend_force(F, from_, s, t.bends) + crease_force(F, from_, t.creases);
     for (uint k = 0u; k < t.more >> 24; k++) {
         uint stiff = F.cloth_points + (t.more & 0xffffffu) + k;
         force += ring_force(F, from_, ring_stiff(F, ring_of(F, i, t.more, k + 1u), stiff), stiff, s, t, first, p, blows, goes, lasting);
@@ -1809,9 +2062,11 @@ KERNEL_LINE(sheet_move) {
         bounds.room[k] = 1e9f;
     }
     if (t.meets != 0u) force += touch_force(F, from_, i, v, t.meets, since, shared, bounds);
+    if ((t.ties >> 24) != 0u) force += tie_force(F, from_, t.ties, shared);
     s.light = t.light;
     s.shared = shared;
     v += (F.gravity + force * t.light) * dt;
+    v *= 1.0f - CREEP_ENDS * dt * max(0.0f, 1.0f - length(v) / CREEPS);
     v = within_bounds(bounds, v);
     // Whatever goes wrong, cloth stays together.
     float3 with_ = float3(s.v) + goes.v / max(goes.count, 1.0f), against = v - with_;
@@ -1825,10 +2080,10 @@ KERNEL_LINE(sheet_move) {
         SheetMeet m = F.meets[i * PAIRS_MOST + PAIRS_MOST - 1u - k];
         float3 n = m.n, slip = v - float3(m.v);
         float gap = dot(sheet_way(m.x, m.y, m.z, s.x, s.y, s.z) - float3(m.v) * since, n) - m.thick, along = dot(slip, n);
-        float push_ = (gap > 0.0f ? -gap / dt : min(-gap * PART_SHARE / dt, PART_FASTEST)) - along;
-        if (push_ <= 0.0f) continue;
+        float push_ = (gap > 0.0f ? -gap / dt : min(-gap * PART_SHARE / dt + PART_FREE, PART_FASTEST)) - along;
+        if (push_ <= 0.0f && gap >= 0.0f) continue;
         slip -= n * along;
-        float slides = length(slip), holds = m.grip * push_;
+        float slides = length(slip), holds = m.grip * max(push_, 0.0f);
         float3 change = n * push_ - slip * (slides > holds ? holds / slides : 1.0f);
         v += change;
         lean_on(F, i, m.solid - 1u, change * (-1.0f / t.light));
@@ -1842,11 +2097,11 @@ KERNEL_LINE(sheet_move) {
             SolidMeet m = meet_solid(F, b, sheet, s, share - dt / F.seconds);
             float gap = m.gap - max(0.5f * p.thick, F.least_gap);
             float3 slip = v - m.v;
-            float along = dot(slip, m.n), want = gap > 0.0f ? -gap / dt : min(-gap * PART_SHARE / dt, PART_FASTEST);
+            float along = dot(slip, m.n), want = gap > 0.0f ? -gap / dt : min(-gap * PART_SHARE / dt + PART_FREE, PART_FASTEST);
             float push_ = want - along;
-            if (push_ <= 0.0f) continue;
+            if (push_ <= 0.0f && gap >= 0.0f) continue;
             slip -= m.n * along;
-            float slides = length(slip), holds = mix(p.slides, p.grips, b.rough) * push_;
+            float slides = length(slip), holds = mix(p.slides, p.grips, b.rough) * max(push_, 0.0f);
             float3 change = m.n * push_ - slip * (slides > holds ? holds / slides : 1.0f);
             v += change;
             lean_on(F, i, b.number, change * (-1.0f / t.light));
@@ -1919,7 +2174,7 @@ KERNEL_LINE(sheet_reach) {
     uint3 high = uint3(at + REACH_MIDDLE + 1.0f), low = uint3(REACH_MIDDLE + 1.0f - at);
     // Points that lie on something may jitter from one small step to the next without going anywhere.
     SheetBase b = F.bases[i];
-    uint fast = uint(min(length(sheet_way(b.x, b.y, b.z, s.x, s.y, s.z)) / ((1.0f - F.plan[0].gone) * F.seconds) * 1000.0f, 1e6f));
+    uint fast = s.shared < 0.0f ? 0u : uint(min(length(sheet_way(b.x, b.y, b.z, s.x, s.y, s.z)) / ((1.0f - F.plan[0].gone) * F.seconds) * 1000.0f, 1e6f));
     // Asking first is quicker than having all points wait for each other.
     SheetReach now = F.reaches[owner];
     if (now.high_x < high.x) atomic_most(F.reaches[owner].high_x, high.x);
@@ -1960,6 +2215,8 @@ KERNEL_LINE(sheet_receive) {
     s.y = sheet.anchor.y + sheet_units(at.y);
     s.z = sheet.anchor.z + sheet_units(at.z);
     s.v = packed_float3(turned_by(sheet.jump, s.v) + float3(sheet.goes));
+    s.shared = SHARED_FIRST;
     F.states[sheet_side(F, push.b) + i] = s;
-    F.olds[i] = s.v;
+    F.rests[F.bundle_of[i]].calm = 0.0f;
+    F.rests[F.bundle_of[i]].rests = 0u;
 }

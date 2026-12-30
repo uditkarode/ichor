@@ -86,6 +86,7 @@ fn check(dev: ichor.gpu.Device, shaders: str, only: str, film: str) -> u32 needs
     if c.wants("slides") { c.slides()? }
     if c.wants("drifts") { c.drifts()? }
     if c.wants("ball") { c.ball()? }
+    if c.wants("rests") { c.rests()? }
     if c.wants("folds") { c.folds()? }
     if c.wants("crosses") { c.crosses()? }
     if c.wants("demo") { c.demo()? }
@@ -224,6 +225,77 @@ priv fn Checks.ball(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.St
         c.within("$name: meters a second after 4 s", fastest(a, b, t.room.pace), 0.0, 0.05)?
         t.room.close()
     }
+}
+
+/// Lets time pass until no cloth moves, for so many seconds at most, and gives how many went by.
+priv fn Trial.settle(mut t: Trial, most: f32) -> f32 needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    for f in 0..(most * t.room.pace).round().to_u32() {
+        if f > 0 && ![t.room.sheets.awake(i.to_u32()) for i in 0..t.room.cloth.sheets.len()].contains(true) { return f.to_f32() / t.room.pace }
+        t.frame()?
+    }
+    most
+}
+
+/// What the fastest point of the first sheet reaches in so many seconds, in meters a second.
+priv fn Trial.hurries(mut t: Trial, seconds: f32) -> f32 needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let (last, most) = (t.room.points(0), 0.0f32)
+    for _ in 0..(seconds * t.room.pace).round().to_u64() {
+        t.frame()?
+        let now = t.room.points(0)
+        most = std.f32.max(most, fastest(last, now, t.room.pace))
+        last = move now
+    }
+    most
+}
+
+/// Cloth that has come to rest keeps its shape and costs nothing. It wakes where something comes to it, without a jump.
+priv fn Checks.rests(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let args: Vec<str> = [a.clone() for a in WOOL]
+    for a in ["wide=0.7", "long=0.7", "air=1", "radius=0.2", "drop=1.1"] { args.push(a.clone()) }
+    let t = c.open("demo", args)?
+    c.within("rests: seconds until wool that falls over a globe is still", t.settle(10.0)?, 1.0, 8.0)?
+    let a = t.room.points(0)
+    c.within("rests: meters a second of its fastest point then", t.hurries(1.0)?, 0.0, 0.0)?
+    c.within("rests: milliseconds of the card for a frame then", (t.room.spent[t.room.spent.len() - 1]).to_f32(), 0.0, 0.05)?
+
+    t.room.sheets.wake()
+    c.within("rests: meters a second of its fastest point when all of it is woken", t.hurries(1.0)?, 0.0, 0.03)?
+    c.within("rests: seconds until it is still again", t.settle(5.0)?, 0.0, 3.0)?
+    let b = t.room.points(0)
+    let moved: f32 = 0.0
+    for i in 0..a.len() { moved = std.f32.max(moved, a[i].distance(b[i])) }
+    c.within("rests: millimeters that a point is from where it lay before", moved * 1000.0, 0.0, 3.0)?
+
+    // Fingers lift a corner a little, and the other side of the cloth goes on resting.
+    let corner: u64 = 0
+    for i in 0..b.len() { if b[i].x + b[i].z > b[corner].x + b[corner].z { corner = i } }
+    let from_ = b[corner]
+    let .Some(id) = t.room.sheets.grip(ichor.cloth.Grip { hold: .Points { sheet: 0, points: [corner.to_u32()] }, place: put(from_.x, from_.y, from_.z), strength: 30.0 }) else { return }
+    for k in 0..20 {
+        t.room.sheets.move_grip(id, put(from_.x, from_.y + 0.001 * (k + 1).to_f32(), from_.z))
+        t.frame()?
+    }
+    let held = t.room.points(0)
+    let (moving, all_) = t.room.sheets.moving(0)
+    c.within("rests: millimeters that a corner is above where it lay, lifted by 20", (held[corner].y - from_.y) * 1000.0, 19.0, 21.0)?
+    c.within("rests: share of the cloth that moves then", moving.to_f32() / all_.to_f32(), 0.01, 0.7)?
+    t.room.sheets.let_go(id)
+    c.within("rests: seconds until it is still once it was let go", t.settle(8.0)?, 0.5, 6.0)?
+
+    // The globe goes aside under it, and takes it along as far as friction does.
+    let before = t.room.points(0)
+    for k in 0..30 {
+        t.room.sheets.move_solid(0, put(0.0005 * (k + 1).to_f32(), 0.0, 0.0))
+        t.frame()?
+    }
+    let after = t.room.points(0)
+    let top: u64 = 0
+    for i in 0..before.len() { if before[i].y > before[top].y { top = i } }
+    c.within("rests: millimeters that its top goes with the globe under it, which went 15", (after[top].x - before[top].x) * 1000.0, 10.0, 16.0)?
+    let _ = t.settle(8.0)?
+    t.room.wind = math.Vec3.new(6.0, 0.0, 0.0)
+    c.within("rests: meters a second of its fastest point in the wind", t.hurries(0.5)?, 0.1, 20.0)?
+    t.room.close()
 }
 
 /// Cloth that falls onto itself in folds.
