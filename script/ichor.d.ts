@@ -25,7 +25,7 @@ declare module "ichor" {
   /** Clips of the animals that the game can use, which the engine fills in. */
   export interface AnimalClips {}
   export interface Figures {}
-  /** Garments of the library, and those of the game in assets/clothes/NAME/NAME.garment.json. */
+  /** Garments of the library, and those of the game in assets/clothes/NAME/NAME.garment.json. `ichor help patterns` tells how to write one. */
   export interface Garments {}
   /** Movements that `ichor add clip from=FILE game=FOLDER` made for this game, for `act` and `stance`. */
   export interface Clips {}

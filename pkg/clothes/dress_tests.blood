@@ -1,0 +1,45 @@
+/// Tests of dressing the figures of the engine.
+namespace ichor.clothes
+
+/// The rig of the plain body out of its files.
+fn plain_rig() -> ichor.scene.Rig needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.Malformed, ichor.scene.BadFile } {
+    ichor.people.write_plain_body("/plain", "plain")?
+    let s = ichor.scene.Scene.new()
+    s.add_gltf("/plain/plain.gltf")?
+    s.rigs[0].clone()
+}
+
+test "a figure is dressed in a pose of its own, and how its clothes lie is kept" {
+    let skirt = provide { std.sys.Host } { read_example("tube_skirt")? }
+    provide { std.sys.MemFs } {
+        let rig = plain_rig()?
+        let (s, .Some(solid)) = (rig.skeleton, rig.solid) else { std.test.fail_msg("it has no solid"); return }
+        let outfit = [(skirt.clone(), false)]
+        assert cached("/kept", s, solid, outfit)? is .None
+        let d = drape(s, solid, outfit)?
+        // The hands are away from the legs, and the skin is outside of the cloth nowhere.
+        let field = Field.of(solid.posed(d.bones, math.Transform.IDENTITY), solid.triangles)
+        for t in d.sheets[0].triangles {
+            let (a, b, c) = (d.sheets[0].points[t.points[0].to_u64()], d.sheets[0].points[t.points[1].to_u64()], d.sheets[0].points[t.points[2].to_u64()])
+            assert field.look(a.add(b).add(c).scale(1.0 / 3.0)).0 >= 0.0
+        }
+        assert d.lies[0].strain < 0.03
+
+        d.keep("/kept", s, solid)?
+        let .Some(again) = cached("/kept", s, solid, outfit)? else { std.test.fail_msg("it was not kept"); return }
+        assert again.sheets[0].points == d.sheets[0].points && again.sheets[0].triangles.len() == d.sheets[0].triangles.len() && again.bones == d.bones && again.lies[0].strain == d.lies[0].strain
+        // Another garment, another way to wear it, and another body are not the same.
+        let other = skirt.clone()
+        other.digest += 1
+        assert cached("/kept", s, solid, [(other, false)])? is .None
+        assert cached("/kept", s, solid, [(skirt.clone(), true)])? is .None
+        solid.points[0].x += 0.001
+        assert cached("/kept", s, solid, outfit)? is .None
+        solid.points[0].x -= 0.001
+        // A file that was not written to its end is made anew.
+        let name = std.path.join("/kept", kept_name(s, solid, outfit))
+        let bytes = std.sys.Fs.read(name)?
+        std.sys.Fs.write(name, bytes[0..bytes.len() - 400].to_vec())?
+        assert cached("/kept", s, solid, outfit)? is .None
+    }
+}

@@ -123,6 +123,7 @@ export function clothesHelp(library: Library): object {
     example: WARDROBE,
     over_and_under: "The order of a garment says what it goes over: a jacket with 40 is outside of a shirt with 20, however the list has them. { garment: \"shirt\", tucked: true } has the lower edge of a shirt in the trousers.",
     names: "Garments are made ready when a place is loaded, for each one who can come to wear them. So their names have to be in quotes in `wear` or in a call of wear, as they are here.",
+    make: "ichor help patterns tells how to write the file of a garment",
     things: "Hats, glasses, bags and the like are things: ichor help worn",
   }
 }

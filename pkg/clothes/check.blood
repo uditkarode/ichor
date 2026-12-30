@@ -1,0 +1,241 @@
+/// Looks over a garment file and says everything at once that keeps it from being sewn: what the reader finds, and then what is wrong with the
+/// shapes of the pieces, with the lengths of what is sewn together, and with edges that nothing holds.
+namespace ichor.clothes
+
+/// Edges that are sewn together may differ by this share of their length, and always by this many meters. Cloth evens that out.
+priv const UNEVEN: f32 = 0.015
+priv const UNEVEN_LEAST: f32 = 0.003
+/// No piece is wider than this many meters.
+priv const WIDEST: f32 = 6.0
+
+/// Reads a garment and looks it over.
+pub fn check_garment(text: str) -> Reading {
+    let r = read_garment(text)
+    let more: Vec<Fault> = []
+    let g = r.garment
+    let whole = [g.piece(i).is_whole(place_of(g, i), mut more) for i in 0..g.pieces().to_u32()]
+    for i in 0..g.pieces().to_u32() { if whole[i.to_u64()] { g.piece(i).look(place_of(g, i), mut more) } }
+    g.look_seams(r.numbers, whole, mut more)
+    g.look_patches(whole, mut more)
+    g.look_places(r.numbers, whole, mut more)
+    if r.faults.len() == 0 && !whole.any(|w| !w) {
+        g.look_joined(mut more)
+        // Where the pieces are can only be told when they hang together.
+        if !more.any(|f| f.at.starts_with("pattern.stitches") || f.at.starts_with("pattern.panels") && !f.at.contains(".edges[") || f.at.starts_with("sits")) {
+            let l = g.layout(g.made_for, "made_for", mut more)
+            g.look_fit(l, mut more)
+        }
+    }
+    r.faults.append_move(more)
+    r
+}
+
+/// The line of a file that a place such as `pattern.panels.front.edges[2]` is on, from 1 on. For what is missing it is where that belongs.
+pub fn line_of(text: str, at: str) -> u64 {
+    if at.starts_with("line ") { return (std.num.parse_u64(at[5..]) ?? 1) }
+    let b = std.bytes.of_str(text)
+    let here = skip_space(b, 0)
+    for part in at.split(".") {
+        let names = part.split("[")
+        let steps: Vec<(str, Option<u64>)> = []
+        if names[0] != "" { steps.push((names[0].clone(), .None)) }
+        for n in names[1..] { steps.push(("", (try std.num.parse_u64(n[0..n.len() - 1])).ok())) }
+        for s in steps {
+            let next = if s.1 is .Some(i) { item_at(b, here, i) } else { member_at(b, here, s.0) }
+            let .Some(p) = next else { return 1 + newlines(b, here) }
+            here = p
+        }
+    }
+    1 + newlines(b, here)
+}
+
+priv fn newlines(b: [u8], end: u64) -> u64 {
+    let n: u64 = 0
+    for i in 0..std.num.min(end, b.len()) { if b[i] == 10 { n += 1 } }
+    n
+}
+
+priv fn skip_space(b: [u8], from_: u64) -> u64 {
+    let i = from_
+    while i < b.len() && (b[i] == 32 || b[i] == 9 || b[i] == 10 || b[i] == 13) { i += 1 }
+    i
+}
+
+/// Behind the text, object, list or word that begins at `from_`.
+priv fn skip_value(b: [u8], from_: u64) -> u64 {
+    let i = from_
+    let depth: u64 = 0
+    while i < b.len() {
+        let c = b[i]
+        if c == 34 {
+            i += 1
+            while i < b.len() && b[i] != 34 { i += if b[i] == 92 { 2 } else { 1 } }
+            i += 1
+            if depth == 0 { return i }
+            continue
+        }
+        if c == 123 || c == 91 { depth += 1 }
+        if c == 125 || c == 93 {
+            if depth == 0 { return i }
+            depth -= 1
+            if depth == 0 { return i + 1 }
+        }
+        if depth == 0 && c == 44 { return i }
+        i += 1
+    }
+    i
+}
+
+/// Where the value of a member begins in the object at `from_`.
+priv fn member_at(b: [u8], from_: u64, name: str) -> Option<u64> {
+    if from_ >= b.len() || b[from_] != 123 { return .None }
+    let i = skip_space(b, from_ + 1)
+    while i < b.len() && b[i] == 34 {
+        let end = skip_value(b, i)
+        let here = end - i == name.len() + 2 && std.bytes.of_str(name) == b[i + 1..end - 1]
+        i = skip_space(b, skip_space(b, end) + 1)
+        if here { return .Some(i) }
+        i = skip_space(b, skip_value(b, i))
+        if i < b.len() && b[i] == 44 { i = skip_space(b, i + 1) }
+    }
+    .None
+}
+
+/// Where an item begins in the list at `from_`.
+priv fn item_at(b: [u8], from_: u64, number: u64) -> Option<u64> {
+    if from_ >= b.len() || b[from_] != 91 { return .None }
+    let i = skip_space(b, from_ + 1)
+    let n: u64 = 0
+    while i < b.len() && b[i] != 93 {
+        if n == number { return .Some(i) }
+        i = skip_space(b, skip_value(b, i))
+        if i < b.len() && b[i] == 44 { i = skip_space(b, i + 1) }
+        n += 1
+    }
+    .None
+}
+
+/// A length for people to read.
+priv fn cm(meters: f32) -> str {
+    let mm = std.f32.round(meters * 1000.0).to_u64()
+    if mm % 10 == 0 { "${mm / 10} cm" } else { "${mm / 10}.${mm % 10} cm" }
+}
+
+/// Whether each edge goes from one of its corners to another one, and the next edge on from there, so that there is a shape to look at.
+priv fn Panel.is_whole(p: Panel, at: str, mut out: Vec<Fault>) -> bool {
+    if p.corners.len() < 3 || p.edges.len() < 3 || p.edges.any(|e| e.a == e.b || e.a.to_u64() >= p.corners.len() || e.b.to_u64() >= p.corners.len()) { return false }
+    for i in 0..p.edges.len() {
+        let next = (i + 1) % p.edges.len()
+        if p.edges[i].b == p.edges[next].a { continue }
+        out.push(Fault { at: "$at.edges[$next]", why: "it begins at corner ${p.edges[next].a}, and edge $i ends at corner ${p.edges[i].b}", right: "the edges in their order around the piece, each from where the one before it ends" })
+        return false
+    }
+    true
+}
+
+/// What is wrong with the outline of a piece.
+priv fn Panel.look(p: Panel, at: str, mut out: Vec<Fault>) {
+    let times: Vec<u32> = std.Vec.filled(p.corners.len(), 0u32)
+    for e in p.edges { times[e.a.to_u64()] += 1 }
+    for i in 0..times.len() {
+        if times[i] == 0 { out.push(Fault { at: "$at.vertices[$i]", why: "no edge goes to it", right: "only corners that edges go to" }) }
+        if times[i] > 1 { out.push(Fault { at: "$at.vertices[$i]", why: "the edges go through it ${times[i]} times", right: "edges that go around the piece once" }) }
+    }
+    for i in 0..p.edges.len().to_u32() { if p.length(i) < 0.0005 { out.push(Fault { at: "$at.edges[$i]", why: "it is only ${p.length(i) * 1000.0} mm long", right: "corners that lie apart from each other" }) } }
+    if p.tangled() is .Some(x) { out.push(Fault { at: "$at.edges[${x.0}]", why: "it crosses edge ${x.1} of the same piece", right: "edges that don't touch each other but at their ends" }) }
+    let low = p.corners.fold(p.corners[0]) { s, c => s.min(c) }
+    let high = p.corners.fold(p.corners[0]) { s, c => s.max(c) }
+    if std.f32.max(high.x - low.x, high.y - low.y) > WIDEST { out.push(Fault { at: "pattern.units_in_meter", why: "${p.name} is ${std.f32.round(std.f32.max(high.x - low.x, high.y - low.y))} m long by it", right: "how many units of the file are one meter: 100 for centimeters, 1000 for millimeters" }) }
+}
+
+/// Seams between edges that don't belong together, and edges that nothing holds.
+priv fn Garment.look_seams(g: Garment, numbers: Numbers, whole: [bool], mut out: Vec<Fault>) {
+    let sewn: Vec<Vec<u64>> = [std.Vec.filled(g.piece(i.to_u32()).edges.len(), std.u64.MAX) for i in 0..g.pieces()]
+    for i in 0..g.seams.len() {
+        let s = g.seams[i]
+        let at = "pattern.stitches[${numbers.seams[i]}]"
+        for x in [s.a, s.b] {
+            let before = sewn[x.piece.to_u64()][x.edge.to_u64()]
+            if before != std.u64.MAX { out.push(Fault { at: at.clone(), why: if before == numbers.seams[i] { "it sews edge ${x.edge} of ${g.piece(x.piece).name} to itself" } else { "edge ${x.edge} of ${g.piece(x.piece).name} is sewn by stitches[$before] already" }, right: "each edge in one seam. Where three pieces meet, one of them is a patch that is sewn along the seam" }) }
+            sewn[x.piece.to_u64()][x.edge.to_u64()] = numbers.seams[i]
+        }
+        if !whole[s.a.piece.to_u64()] || !whole[s.b.piece.to_u64()] || s.gathers { continue }
+        let (a, b) = (g.piece(s.a.piece).length(s.a.edge), g.piece(s.b.piece).length(s.b.edge))
+        if (a - b).abs() > std.f32.max(UNEVEN * std.f32.max(a, b), UNEVEN_LEAST) { out.push(Fault { at, why: "edge ${s.a.edge} of ${g.piece(s.a.piece).name} is ${cm(a)} long, and edge ${s.b.edge} of ${g.piece(s.b.piece).name} ${cm(b)}", right: "edges of the same length, or {\"seam\": [${numbers.seams[i]}], \"gathers\": true} in sewing when the longer one is gathered on purpose" }) }
+    }
+    let held: Set<u64> = Set.new()
+    for i in 0..g.hems.len() {
+        let e = g.hems[i].edge
+        let _ = held.insert(pair_key(e.piece, e.edge))
+        let seam = sewn[e.piece.to_u64()][e.edge.to_u64()]
+        if seam != std.u64.MAX { out.push(Fault { at: "hems[${numbers.hems[i]}]", why: "edge ${e.edge} of ${g.piece(e.piece).name} is sewn to another piece by stitches[$seam]", right: "an edge that is not sewn to anything" }) }
+    }
+    for f in g.fastenings {
+        if f.at is .Along { side } { let _ = held.insert(pair_key(side.piece, side.edge)) }
+        if f.to is .Some(.Along { side }) { let _ = held.insert(pair_key(side.piece, side.edge)) }
+    }
+    for i in 0..g.panels.len() {
+        let p = g.panels[i]
+        for e in p.open { if sewn[i][e.to_u64()] != std.u64.MAX { out.push(Fault { at: "pattern.panels.${p.name}.open", why: "edge $e is sewn by stitches[${sewn[i][e.to_u64()]}]", right: "the numbers of edges that are not sewn to anything" }) } }
+        if !whole[i] { continue }
+        for e in 0..p.edges.len() {
+            if sewn[i][e] != std.u64.MAX || held.contains(pair_key(i.to_u32(), e.to_u32())) || p.open.contains(e.to_u32()) { continue }
+            out.push(Fault { at: "pattern.panels.${p.name}.edges[$e]", why: "it is ${cm(p.length(e.to_u32()))} long, and nothing is said of it, so there is a hole", right: "a seam in pattern.stitches, a hem, a fastening along it, or $e in \"open\" of the piece when it is left as it is cut" })
+        }
+    }
+}
+
+/// Patches that reach beyond what they are sewn to, or lie on it with their inside out.
+priv fn Garment.look_patches(g: Garment, whole: [bool], mut out: Vec<Fault>) {
+    for i in 0..g.patches.len() {
+        let patch = g.patches[i]
+        if !whole[g.panels.len() + i] { continue }
+        if patch.sewn.len() == 0 { out.push(Fault { at: "patches[$i]", why: "it is not sewn to anything", right: "\"on\" and \"at\" with at least one edge that is not in \"open\", or \"ends\"" }) }
+        let turned: Set<u32> = Set.new()
+        for s in patch.sewn {
+            if !whole[s.on.to_u64()] { continue }
+            let on = g.panels[s.on.to_u64()]
+            if on.faces_out() != patch.piece.faces_out() && turned.insert(s.on) { out.push(Fault { at: "patches[$i].vertices", why: "it goes around the other way than ${on.name}, so its outside would lie on the inside", right: "the corners and edges in the order that goes around like ${on.name}" }) }
+            let far: f32 = 0.0
+            let border = on.border(0.004).0
+            for q in patch.piece.along(s.edge, even_shares(16)) {
+                let there = s.place(patch.piece, q)
+                if !is_inside(border, there) { far = std.f32.max(far, on.nearest(there).2) }
+            }
+            if far > SNAP { out.push(Fault { at: "patches[$i]", why: "its edge ${s.edge} reaches ${cm(far)} beyond ${on.name}", right: "a place on ${on.name}, or the edge in \"open\"" }) }
+            let (long, there) = (patch.piece.length(s.edge), patch.piece.length(s.edge) * s.a.distance(s.b) / std.f32.max(patch.piece.along(s.edge, [0.0])[0].distance(patch.piece.along(s.edge, [1.0])[0]), 1.0e-6))
+            if !s.gathers && (long - there).abs() > std.f32.max(UNEVEN * std.f32.max(long, there), UNEVEN_LEAST) { out.push(Fault { at: "patches[$i].ends", why: "edge ${s.edge} is ${cm(long)} long, and ${cm(there)} on ${on.name}", right: "a \"from\" and a \"to\" that are as far from each other, or \"gathers\": true" }) }
+        }
+    }
+}
+
+/// Buttons, tacks and creases that are not on the piece that they name.
+priv fn Garment.look_places(g: Garment, numbers: Numbers, whole: [bool], mut out: Vec<Fault>) {
+    let spots: Vec<(str, u32, math.Vec2)> = []
+    for i in 0..g.fastenings.len() {
+        let at = "fastenings[${numbers.fastenings[i]}]"
+        if g.fastenings[i].at is .Spot { piece, at: p } { spots.push(("$at.at", piece, p)) }
+        if g.fastenings[i].to is .Some(.Spot { piece, at: p }) { spots.push(("$at.to", piece, p)) }
+    }
+    for i in 0..g.tacks.len() { spots.push(("tacks[${numbers.tacks[i]}].at", g.tacks[i].piece, g.tacks[i].at)) }
+    for i in 0..g.creases.len() { for x in [("from", g.creases[i].a), ("to", g.creases[i].b)] { spots.push(("creases[${numbers.creases[i]}].${x.0}", g.creases[i].piece, x.1)) } }
+    for s in spots {
+        if !whole[s.1.to_u64()] { continue }
+        let p = g.piece(s.1)
+        let far = p.nearest(s.2).2
+        if far > SNAP && !is_inside(p.border(0.004).0, s.2) { out.push(Fault { at: s.0.clone(), why: "it is ${cm(far)} beyond the edge of ${p.name}", right: "a place on it" }) }
+    }
+}
+
+/// Pieces that hang on nothing that sits on the body.
+priv fn Garment.look_joined(g: Garment, mut out: Vec<Fault>) {
+    let same = Same { up: [i for i in 0..g.pieces().to_u32()] }
+    for s in g.seams { same.join(s.a.piece, s.b.piece) }
+    for k in 0..g.patches.len() { for s in g.patches[k].sewn { same.join((g.panels.len() + k).to_u32(), s.on) } }
+    for f in g.fastenings { if f.to is .Some(to) { same.join(f.at.piece(), to.piece()) } }
+    let seated: Set<u32> = Set.new()
+    for s in g.sits { let _ = seated.insert(same.root(s.edge.piece)) }
+    for i in 0..g.panels.len().to_u32() { if !seated.contains(same.root(i)) { out.push(Fault { at: place_of(g, i), why: "no seam or fastening joins it to a piece that is in sits", right: "a seam, or an entry in sits for one of its edges" }) } }
+}
+
+fn Hold.piece(h: Hold) -> u32 { match h { .Spot { piece, .. } => piece, .Along { side } => side.piece } }
