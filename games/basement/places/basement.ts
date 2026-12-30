@@ -20,9 +20,9 @@ export default place({
     rubbish: put("bin_bag", { in: "cell", corner: "north_west" }),
 
     fuse_box: put("fuse_box", { in: "hall", against: "south", shift: 0, height: 1.1 }),
-    fitted_1: put("fitted_fuse", { at: [0.17, 0, 5.81], height: 1.34, state: { place: 1 } }),
-    fitted_2: put("fitted_fuse", { at: [0, 0, 5.81], height: 1.34, state: { place: 2 } }),
-    fitted_3: put("fitted_fuse", { at: [-0.17, 0, 5.81], height: 1.34, state: { place: 3 } }),
+    fitted_1: put("fitted_fuse", { at: [0.17, 0, 5.81], height: 1.34, state: { place: 1 }, hidden: true }),
+    fitted_2: put("fitted_fuse", { at: [0, 0, 5.81], height: 1.34, state: { place: 2 }, hidden: true }),
+    fitted_3: put("fitted_fuse", { at: [-0.17, 0, 5.81], height: 1.34, state: { place: 3 }, hidden: true }),
     stair_door: put("stair_door", { fills: "stairs.door" }),
     steps: put("steps", { in: "stairs", against: "north" }),
     sign_stairs: put("sign_stairs", { in: "hall", against: "north", height: 2.2 }),

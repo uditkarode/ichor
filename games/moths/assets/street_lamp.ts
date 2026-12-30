@@ -2,6 +2,7 @@ import { model } from "ichor"
 
 export default model({
   size: [0.24, 2.36, 0.24],
+  made_of: "metal",
   parts: [
     { cylinder: [0.12, 0.06], material: "iron" },
     { cylinder: [0.035, 2.02], at: [0, 0.06, 0], material: "iron" },

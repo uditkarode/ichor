@@ -49,7 +49,7 @@ Rules and tests can ask how bright a place is (`world.light`, `player.lit`), als
 - `runtime/shots.ts`: a line first asks the engine what it meets (`host.strike`), and then goes through the people, each of whom is a capsule for the body and a ball for the head. So a test without a picture gives the same as the game.
 - What flies (`body: "flying"`) goes along one such line in each tick, so nothing is too fast to meet a wall. In the engine it is thin.
 - `heldAim` in `shots.ts` works out where something is that someone aims with: its barrel goes through the point where a shot goes. It hands that to the engine with the places for both hands. `pkg/people/aims.blood` moves the body as in the recorded clips `stance_aim_*`, `act_shoot_*` and `act_reload_*`, keeps the thing at its place, and puts both hands on it.
-- `runtime/worn.ts` tells which things are worn and which one is in the right hand. `pkg/people/worn.blood` has the places on the body, which go with a bone. Lamps that shine one way are held with their beam ahead: `pkg/scene/beams.blood` finds it in the model.
+- `runtime/worn.ts` tells which things are worn and which one is in the right hand. `pkg/people/worn.blood` has the places on the body, which go with a bone. How a hand has a thing comes from `hold` of its model or its kind, which `runtime/facts.ts` reads.
 - `pkg/people/eyes.blood` moves the player's figure so that its eyes are at the camera, and holds things where the picture shows them. `pkg/scene/crown.blood` splits the head off that figure. The camera's own rays go past the head, and light and mirrors meet all of the figure.
 - `pkg/game/range` is a small game that `pkg/game/spawn_tests.blood` plays, with all of this in its tests.
 

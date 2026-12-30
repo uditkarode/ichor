@@ -2,6 +2,9 @@ import { each, model } from "ichor"
 
 export default model({
   size: [0.38, 1, 0.38],
+  weight: 2.5,
+  made_of: "metal",
+  stands: "ceiling",
   words: "hanging lamp, pendant lamp, industrial lamp, ceiling light, pendant light",
   parts: [
     // It hangs from its top, which goes to the ceiling.

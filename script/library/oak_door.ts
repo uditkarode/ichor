@@ -7,6 +7,10 @@ const panels = [[-0.185, 1.42, 0.25, 0.94], [0.185, 1.42, 0.25, 0.94], [-0.185, 
 export default model({
   size: [w, h, d],
   hinge: "left",
+  weight: 30,
+  made_of: "wood",
+  stands: "floor",
+  handle: [-0.33, 1.05, -0.067],
   words: "door, wooden door, panel door, room door, front door",
   parts: [
     {

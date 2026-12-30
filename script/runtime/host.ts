@@ -58,10 +58,10 @@ export const host = {
   },
   /** Hands the land of a place over, before the place is there. `landAt` is about the last one. */
   land(land: object): void { ask("land", JSON.stringify(land)) },
-  /** The height of the land, that of the water there or nothing, and the meters to the shore of that, below 0 in the water. */
-  landAt(x: number, z: number): { y: number; water: number | null; shore: number } {
+  /** The height of the land, that of the water there or nothing, the meters to the shore of that, below 0 in the water, and the place of the shape in the land that it belongs to. */
+  landAt(x: number, z: number): { y: number; water: number | null; shore: number; whose: number | null } {
     const n = numbers("land_at", "", [x, z])
-    return { y: n[0] ?? 0, water: n[1] === undefined || n[1] < -1e5 ? null : n[1], shore: n[2] ?? 1e6 }
+    return { y: n[0] ?? 0, water: n[1] === undefined || n[1] < -1e5 ? null : n[1], shore: n[2] ?? 1e6, whose: (n[3] ?? -1) < 0 ? null : n[3]! }
   },
   /** The cells that the engine walks on: how many there are on each side, how wide each one is, and the corner in the north west. */
   cells(): { side: number; wide: number; x: number; z: number } { const n = numbers("cells"); return { side: n[0]!, wide: n[1]!, x: n[2]!, z: n[3]! } },
@@ -94,6 +94,8 @@ export const host = {
     const n = numbers("where", "", [thing])
     return { at: [n[0]!, n[1]!, n[2]!], turn: [n[3]!, n[4]!, n[5]!, n[6]!], speed: [n[7]!, n[8]!, n[9]!] }
   },
+  /** The number of what a thing is made of, as in `strike`. */
+  madeOf(thing: number): number { return numbers("made_of", "", [thing])[0]! },
   /** Who has a thing in their hands: 0 for nobody, 1 for the player, and 2 for the first of the characters. */
   hold(thing: number, who: number): void { ask("hold", "", [thing, who]) },
   push(thing: number, speed: V3): void { ask("push", "", [thing, ...speed]) },

@@ -26,10 +26,10 @@ export interface StandsAt {
   readonly low: number
   readonly high: number
   readonly objects: readonly SceneObject[]
+  /** Of a tree: its crown, above people. */
+  readonly crown?: { readonly from: number; readonly radius: number }
 }
 
-/** The trunk of a tree. Its crown is above people. */
-const TRUNK = 0.35
 /** How far outside of an area something still belongs to it. */
 const NEAR = 0.6
 
@@ -39,6 +39,7 @@ const several = (kind: string): string => /(ch|x|s)$/.test(kind) ? `${kind}es` :
 /** The things of a scene with their names. Numbers go from the north to the south, and one that is alone has none. */
 export function standing(scene: Scene, areas: Readonly<Record<string, AreaAt>>): StandsAt[] {
   const all = Object.values(areas).filter(a => scene.areas[a.name])
+  const { treeShape } = scene
   const holds = (a: AreaAt, x: number, z: number, more: number): boolean => { const [u, v] = inward(a.axes, x, z); return Math.abs(u) <= a.hu + more && Math.abs(v) <= a.hv + more }
   // Parts of a room, such as where the barman works, have no names of their own here.
   const homes = all.filter(a => !all.some(o => o !== a && o.height !== null && o.hu * o.hv > a.hu * a.hv && holds(o, a.axes.x, a.axes.z, 0) && o.height === a.height)).sort((a, b) => a.hu * a.hv - b.hu * b.hv)
@@ -52,10 +53,12 @@ export function standing(scene: Scene, areas: Readonly<Record<string, AreaAt>>):
   const numbers = new Map<string, number>()
   return found.map(({ kind, area, thing }) => {
     const [, object, x, z, wide, deep, low, high, turn, ...more] = thing, key = `${area}.${kind}`, n = (numbers.get(key) ?? 0) + 1, tree = kind === "tree"
+    if (tree && !treeShape) throw new Error("a scene with trees needs treeShape")
     numbers.set(key, n)
     return {
       name: counts.get(key) === 1 ? key : `${key}_${n}`, group: `${area}.${several(kind)}`, kind, area, low, high, objects: [[object, x, z, wide, deep, low, high, turn], ...more],
-      foot: { x, z, hu: tree ? TRUNK : wide / 2, hv: tree ? TRUNK : deep / 2, turn: turn * RADIANS },
+      foot: { x, z, hu: tree ? treeShape!.trunk : wide / 2, hv: tree ? treeShape!.trunk : deep / 2, turn: turn * RADIANS },
+      ...(tree ? { crown: treeShape!.crown } : {}),
     }
   })
 }
@@ -80,7 +83,7 @@ export const under = (all: readonly StandsAt[], room: Slab, low: number, high: n
 /** What of the scenery is in a block, by its name. A tree counts as its trunk up to where its crown begins. */
 export const inBlock = (all: readonly StandsAt[], b: Block): StandsAt | null => {
   const low = b.at[1] - b.half[1], high = b.at[1] + b.half[1], s: Slab = { x: b.at[0], z: b.at[2], hu: b.half[0], hv: b.half[2], turn: b.turn }
-  return all.find(t => t.low < high && t.high > low && meet(s, t.foot)) ?? all.find(t => t.kind === "tree" && high > 2.4 && t.high > low && Math.hypot(t.foot.x - s.x, t.foot.z - s.z) < 2.5) ?? null
+  return all.find(t => t.low < high && t.high > low && meet(s, t.foot)) ?? all.find(t => t.crown && high > t.crown.from && t.high > low && Math.hypot(t.foot.x - s.x, t.foot.z - s.z) < t.crown.radius) ?? null
 }
 
 /** What the engine takes out of the scene for them. */
