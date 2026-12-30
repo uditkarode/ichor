@@ -188,6 +188,8 @@ To measure small differences, add `--tolerance PIXELS LEVELS` to a comparison an
 
 For timing, run `--size 320x192 --bench 18` in each checkout on an otherwise idle machine. Use `--rays` separately to count rays by pass, and `--day` to include sunlight. The first shader compilation can take several minutes. CPU times depend on the software driver. Peak Vulkan allocations include host-visible memory, so measure frame times and resident VRAM on the target card as well.
 
+`python3 tools/check_white.py /tmp/ichor-white` checks what the camera takes for white. The engine knows the color of every source of light, so white comes from the sun, the sky and the lamps as they give off their light, each by how much of it arrives at what the camera sees. Colored walls, cloth and glass on the way change nothing about it. The script builds rooms with lamps of known colors, some of them behind red cloth or between red walls, and needs no assets either.
+
 ## Make a game
 
 In Ichor, an AI agent makes the game. You tell the agent what you want, like "make a stealth game in a café". It writes the game, plays it to test it, and looks at pictures of it. You do not write code, and the agent does not change the engine.
@@ -425,7 +427,7 @@ build/ichor do help                                # list all commands
 - **Materials:** skin that lets some light through, hair, glass, wet ground, leaves, stone, and dirty or worn streets
 - **Reflections:** windows, varnish and shiny metal stay sharp when the camera moves
 - **Sky and weather:** clouds, moon, stars, and rain with splashes and drips
-- **Camera:** automatic brightness and white balance, depth of field, motion blur and film grain
+- **Camera:** automatic brightness, white balance by the colors of the lamps, the sun and the sky, depth of field, motion blur and film grain
 - **People:** they walk, talk, sit and look around. If something hits them hard, they fall down and get up again
 - **Player:** you can walk, climb steps, jump, kick things and play as one of the people
 - **Sound:** sound is traced through the street too. Places sound like what is there: birds, crickets, wind in trees, water and rain, which is quieter in a room and drums on its roof. Turn it on with `sound=1`

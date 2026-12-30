@@ -280,8 +280,14 @@ struct State {
     packed_float3 above;
     float sunny;
     packed_float3 below;
-    float pad;
+    // The light of the sources on what the camera looks at, as `SourceLight` has it, over the last moments.
+    float lit;
+    packed_float3 sources;
 };
+
+// What `find_white` finds in one part of the picture: how bright the light of the sources is there, in the colors in which they send it, and how much of the
+// picture shows a surface there. Both are shares of the whole picture.
+struct SourceLight { packed_float3 light; float lit; };
 
 // A triangle whose cover `passes/cutouts.h` measures.
 struct CutoutWork { float u0, v0, u1, v1, u2, v2; uint material; uint pad; };
