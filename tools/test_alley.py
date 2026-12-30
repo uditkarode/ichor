@@ -6,6 +6,8 @@
 
 Run it with: uv run tools/test_alley.py [NAME OF A TEST ...]
 """
+import contextlib
+import io
 import pathlib
 import re
 import tempfile
@@ -191,6 +193,46 @@ class Reading(Case):
         image.reload()
         with self.refused("the picture lost is missing"):
             alley.pixels(image, True)
+
+
+class Gathering(Case):
+    def thing(self, name, *materials):
+        """An object with a triangle of each material."""
+        me = bpy.data.meshes.new(name)
+        me.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0)], [], [(0, 1, 2)] * len(materials))
+        me.uv_layers.new(name="first")
+        for m in materials:
+            me.materials.append(m)
+        me.polygons.foreach_set("material_index", np.arange(len(materials), dtype=np.int32))
+        self.link(name, me)
+
+    def link(self, name, data):
+        bpy.context.scene.collection.objects.link(bpy.data.objects.new(name, data))
+
+    def gathered(self, *left_out):
+        out = io.StringIO()
+        with mock.patch.object(alley, "LEFT_OUT", left_out), contextlib.redirect_stdout(out):
+            kept, placed = alley.gathered(lambda _: "first")
+        return [(name, [p.material.name for p in kept[key]]) for key, name, _ in placed], out.getvalue()
+
+    def test_what_is_left_out_is_in_the_scene(self):
+        oak, sky, fog = (Graph(n).material for n in ("oak", "sky", "fog"))
+        self.thing("table", oak, fog)
+        self.thing("dome", sky)
+        self.assertEqual(self.gathered("sky", "fog"), ([("table", ["oak"])], ""))
+        # Of a material that nothing in the scene has.
+        Graph("glass")
+        with self.refused("LEFT_OUT has names that no surface of the scene has: glass, skye"):
+            self.gathered("skye", "fog", "glass")
+
+    def test_things_that_are_no_shapes_are_told(self):
+        self.thing("table", Graph("oak").material)
+        self.link("eye", bpy.data.cameras.new("eye"))
+        for k in range(2):
+            self.link(f"lamp_{k}", bpy.data.lights.new("lamp", "POINT"))
+        things, said = self.gathered()
+        self.assertEqual(things, [("table", ["oak"])])
+        self.assertIn("left out, since only meshes and curves are read: 1 x camera, 2 x light\n", said)
 
 
 class Writing(Case):
