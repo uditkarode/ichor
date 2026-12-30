@@ -507,6 +507,12 @@ class Clips(Case):
             bend = np.einsum("fa,fa->f", unit(elbow - shoulder), unit(hand - elbow))
             self.assertGreater(bend.min(), np.cos(np.radians(10)), like)
 
+    def test_nobody_stands_in_water(self):
+        source, library = add_clip.source_of(motion.read(self.body(SALUTE)), None, "Take 001"), add_clip.Library()
+        for height, stands in (("ground", True), ("water", False)):
+            made, _, _ = add_clip.make(library, source, "float", "Take 001", add_clip.options(does="treads water", loops=True, way="stays", height=height))
+            self.assertEqual([bool(says["contacts"][side]) for _, _, says in made.values() for side in ("left", "right")], [stands] * 4)
+
     def test_several_clips_are_told_apart(self):
         body = Body()
         body.clip("One", SALUTE)
