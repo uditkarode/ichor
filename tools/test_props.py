@@ -1,0 +1,400 @@
+# /// script
+# requires-python = ">=3.12,<3.14"
+# dependencies = ["etcpak==0.9.15", "meshoptimizer==0.2.30a0", "numba", "ufbx==0.0.13", "pillow", "numpy", "scipy"]
+# ///
+"""Tests what the tools for props, scenery and materials take and refuse, with small models made here. It downloads nothing.
+
+Run it with: uv run tools/test_props.py [NAME OF A TEST ...]
+"""
+import contextlib
+import io
+import json
+import pathlib
+import re
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+import numpy as np
+
+import after_hours
+import base_things
+import facts
+import honore
+import honore_facades
+import honore_textures
+import materials
+import nature
+import props
+from pack import Gltf
+from shapes import Bag, Frame
+
+CORNERS = np.array([(x, y, z) for x in (0, 1) for y in (0, 1) for z in (0, 1)], np.float64)
+SIDES = np.array([(0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1), (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3)])
+
+
+def box(look, low, high, node=""):
+    """A part of twelve triangles between two corners."""
+    pos = CORNERS * np.subtract(high, low) + low
+    return props.Part(look, pos, props.unit(CORNERS - 0.5), CORNERS[:, :2].copy(), SIDES.copy(), node)
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = pathlib.Path(folder.name)
+
+    def refused(self, *words):
+        """Refuses with a message that has all these words."""
+        return self.assertRaisesRegex(SystemExit, "(?s)" + "".join(f"(?=.*{re.escape(w)})" for w in words))
+
+    def patch(self, *args, **more):
+        p = mock.patch.object(*args, **more)
+        self.addCleanup(p.stop)
+        return p.start()
+
+    def quiet(self):
+        return contextlib.redirect_stdout(io.StringIO())
+
+
+class Facts(Case):
+    def test_what_is_wrong_in_a_list_has_its_own_message(self):
+        for text, *words in (
+            ("oak is=timber like=wood", '"timber" is no word for what the material oak (x.txt:1) is', "plain, leaves, trunk"),
+            ("oak is=wood like=timber", '"timber" is no word for what the material oak (x.txt:1) sounds like', "stone, plaster, brick"),
+            ("oak is=wood", "x.txt:1: oak does not say what it sounds like", "Add like= with one of: stone"),
+            ("oak like=wood", "x.txt:1: oak does not say what it is", "Add is= with one of: plain"),
+            ("oak is=wood like=wood shiny=1", 'x.txt:1: oak has "shiny=1"', "is=WORD, like=WORD"),
+            ("oak is=wood like=wood wood", 'x.txt:1: oak has "wood"'),
+            ("oak is=wood like=", 'x.txt:1: oak has "like="'),
+            ("oak is=wood is=plain like=wood", "x.txt:1: oak says is twice"),
+            ("oak is=wood like=wood base=1,0", 'oak has "base=1,0"', "base needs 3 numbers"),
+            ("oak is=wood like=wood varnish=thin", 'oak has "varnish=thin"', "varnish needs a number"),
+            ("oak is=road like=wood gray=1.5", 'oak has "gray=1.5"', "gray goes from 0 to 1"),
+            ("oak is=road like=wood relief=deep", "what the bumps of oak (x.txt:1) do", "shadows"),
+            ("# trees\n\noak is=wood like=wood\noak is=wood like=wood", "x.txt:4: oak is there twice"),
+            ("[car]\noak is=wood like=wood\n[car]", "x.txt:3: [car] is there twice"),
+        ):
+            with self.subTest(text), self.refused(*words):
+                facts.parse(text, "x.txt")
+
+    def test_a_list_says_what_goes_into_a_file(self):
+        said = facts.parse("a is=wood like=wood varnish=0.1 base=1,0.5,0\n[car]\nb is=glass like=glass glow=2,1,0.5\nc is=road like=stone rough=0.8 gray=0.45 relief=shadows", "x.txt")
+        shiny = {"extensions": {"KHR_materials_pbrSpecularGlossiness": {"glossinessFactor": 1}}}
+        g = {"materials": [{"name": "a"}, {"name": "b", "extras": {"shines": "night"}}, {"name": "c"} | shiny]}
+        facts.tell_all(g, said[""] | said["car"], "f.gltf", "x.txt")
+        a, b, c = g["materials"]
+        self.assertEqual(a["extras"], {"is": "wood", "like": "wood"})
+        self.assertEqual(a["pbrMetallicRoughness"]["baseColorFactor"], [1, 0.5, 0, 1])
+        self.assertEqual(a["extensions"]["KHR_materials_clearcoat"], {"clearcoatFactor": 1.0, "clearcoatRoughnessFactor": 0.1})
+        self.assertEqual((b["extras"], b["emissiveFactor"]), ({"shines": "night", "is": "glass", "like": "glass"}, [1, 0.5, 0.25]))
+        self.assertEqual(b["extensions"]["KHR_materials_emissive_strength"], {"emissiveStrength": 2})
+        self.assertEqual(c["extras"], {"is": "road", "like": "stone", "gray": 0.45, "relief": "shadows"})
+        self.assertAlmostEqual(c["extensions"]["KHR_materials_pbrSpecularGlossiness"]["glossinessFactor"], 0.2)
+        self.assertEqual(g["extensionsUsed"], sorted(["KHR_materials_clearcoat", "KHR_materials_emissive_strength", "KHR_materials_pbrSpecularGlossiness"]))
+
+    def test_a_file_has_to_be_said_in_full(self):
+        said = {"oak": {"is": "wood", "like": "wood"}}
+        for g, *words in (
+            ([{"name": "oak"}, {"name": "elm"}], "f.gltf: nothing says what it is, for these materials: elm", 'Add a line for each to x.txt, such as "elm is=plain like=stone"'),
+            ([{"name": "oak"}, {"name": "elm", "extras": {"is": "wood"}}], "nothing says what it sounds like, for these materials: elm"),
+            ([{"name": "oak"}, {}], "number 1, which has no name"),
+            ([{"name": "oak"}, {"name": "elm", "extras": {"is": "tree", "like": "wood"}}], '"tree" is no word for what the material elm of f.gltf is'),
+            ([{"name": "oaks", "extras": {"is": "wood", "like": "wood"}}], "x.txt has names that are not in f.gltf: oak", "Most like oak are: oaks"),
+        ):
+            with self.subTest(words[0]), self.refused(*words):
+                facts.tell_all({"materials": g}, said, "f.gltf", "x.txt")
+
+    def test_a_list_that_is_not_there(self):
+        with self.refused("there is no list kitchen, only", "cafe", "props", "street"):
+            facts.read("kitchen")
+
+    def test_every_list_can_be_read(self):
+        for path in facts.HERE.glob("facts_*.txt"):
+            self.assertTrue(any(facts.read(path.stem.removeprefix("facts_")).values()), path)
+
+    def test_the_words_are_those_of_the_engine(self):
+        matters, sounds = facts.engine_words()
+        self.assertTrue(matters and sounds)
+        # These two are for models that games bring along, as script/ichor.d.ts tells. Nothing that the tools make needs them.
+        self.assertEqual(set(matters) - set(facts.MATERIALS) - {"lamp", "bulbs"}, set())
+        self.assertEqual(set(sounds), set(facts.SOUNDS))
+
+    def test_the_things_of_props_and_bases_are_words(self):
+        for name, kind in props.THINGS.items():
+            facts.node(kind, name)
+        with self.refused('"lamp" is no word for what the node x is', "lamp_post"):
+            facts.node("lamp", "x")
+
+
+class Models(Case):
+    """Models of others, as tools/props.py reads them."""
+
+    def file(self, material, primitive=None):
+        g = Gltf("test")
+        p = box(None, (0, 0, 0), (1, 1, 1))
+        g.g |= {"materials": [{"name": "body"} | material], "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"name": "hull", "mesh": 0}]}
+        g.g["meshes"] = [{"primitives": [{"attributes": {"POSITION": g.floats(p.pos, "VEC3", {"min": [0, 0, 0], "max": [1, 1, 1]})}, "indices": g.add(p.tris.astype(np.uint32).ravel(), "SCALAR", 5125), "material": 0} | (primitive or {})]}]
+        g.save(self.folder / "model.gltf")
+        return self.folder / "model.gltf"
+
+    def test_metal_and_normal_maps_are_said_by_name(self):
+        shiny = {"extensions": {"KHR_materials_pbrSpecularGlossiness": {"specularFactor": [0.9, 0.8, 0.7], "glossinessFactor": 0.75}}}
+        path = self.file(shiny)
+        with self.refused("a car: the file has only the color of the shine of body", "Say in `metal`"):
+            props.read_model(path, "a car")
+        with self.refused("a car: there is no material with a color for its shine called hood. The file has body"):
+            props.read_model(path, "a car", {"body": 1, "hood": 0})
+        with self.refused("a car: body has no picture of its shine", "not 'picture'"):
+            props.read_model(path, "a car", {"body": "picture"})
+        with self.refused("a car: there is no material with a normal map called body"):
+            props.read_model(path, "a car", {"body": 1}, ("body",))
+        metal, paint = (props.read_model(path, "a car", {"body": m})[0].look for m in (1, 0))
+        self.assertEqual((metal.metal, paint.metal, metal.rough), (1, 0, 0.25))
+        np.testing.assert_allclose(metal.base, (0.9, 0.8, 0.7))
+        np.testing.assert_allclose(paint.base, (1, 1, 1))
+
+    def test_a_mesh_without_a_material_or_triangles(self):
+        path = self.file({})
+        g = json.loads(path.read_text())
+        del g["meshes"][0]["primitives"][0]["material"]
+        path.write_text(json.dumps(g))
+        with self.refused("a car: the node hull has a mesh without a material"):
+            props.read_model(path, "a car")
+        with self.refused("a car: the node hull has points, lines or strips"):
+            props.read_model(self.file({}, {"mode": 1}), "a car")
+
+    def model(self, parts, **more):
+        self.patch(props, "fetch", return_value=[None])
+        self.patch(props, "read_model", side_effect=lambda *_: [props.Part(p.look, p.pos, p.nor, p.uv, p.tris, p.node) for p in parts])
+        return props.Model("a car", "someone", "", [], "0" * 64, **more)
+
+    def test_names_that_a_model_does_not_have(self):
+        parts = [box(props.Look("paint"), (0, 0, 0), (1, 1, 1), "hull")]
+        for more in ({"only": ("tin",)}, {"drop": ("tin",)}, {"looks": {("paint", "tin"): props.solid}}):
+            with self.subTest(more), self.refused("a car: there is no part made of tin. The file has paint"):
+                self.model(parts, **more).parts()
+        with self.refused("a car: there is no node or material hub. The file has hull, paint"):
+            self.model(parts, wheels=[(("hub",), None)]).parts()
+
+    def test_what_lets_light_through_says_how(self):
+        parts = [box(props.Look("window", kind="cover"), (0, 0, 0), (1, 1, 1))]
+        for picture in (None, props.Image.new("RGB", (4, 4))):
+            parts[0].look.color = picture
+            with self.refused("a car: window lets light through, and no picture says where", "`glass`, `pane(COLOR)` or `solid`"):
+                self.model(parts).parts()
+        self.assertEqual(self.model(parts, looks={"window": props.pane((0.5, 0.5, 0.5))}).parts()[0].look.kind, "glass")
+
+    def test_triangles_to_leave_out_are_said_by_node(self):
+        parts = [box(props.Look("glass"), (0, 0, 0), (1, 1, 1), "window")]
+        with self.refused("the list of triangles: there is no node door. The file has window"):
+            props.without(parts, {"door": [(0, 1)]})
+        self.assertEqual(len(props.without(parts, {"window": [(0, 1), (4, 6)]})[0].tris), 7)
+
+
+class Written(Case):
+    """Props as they are written."""
+
+    def setUp(self):
+        super().setUp()
+        self.patch(props, "OUT", self.folder / "assets/props")
+        self.patch(facts, "read", return_value={"": {}, "car_red": {"tire": {"is": "plain", "like": "rubber"}, "paint": {"is": "plain", "like": "metal"}}, "beer": {"glass": {"is": "glass", "like": "glass"}}})
+
+    def car(self):
+        """A car with a node for the wheels of each axle."""
+        tire, paint = props.Look("tire"), props.Look("paint")
+        parts = [box(paint, (-0.8, 0.2, -2), (0.8, 1.4, 2), "hull")]
+        for node, z in (("front", -1.2), ("rear", 1.3)):
+            for x in (-0.7, 0.7):
+                parts.append(box(tire, (x - 0.1, 0, z - 0.3), (x + 0.1, 0.6, z + 0.3), node))
+        return props.with_wheels(parts, [*props.pair("front"), *props.pair("rear")], "a car")
+
+    def written(self, name, parts):
+        props.write(name, parts, 64, None, 0.0)
+        return json.loads((props.OUT / name / f"{name}.gltf").read_text())
+
+    def test_each_wheel_is_a_node_with_its_number(self):
+        g = self.written("car_red", self.car())
+        car, *wheels = g["nodes"]
+        self.assertEqual((car["name"], car["extras"], car["children"]), ("car_red", {"is": "car"}, [1, 2, 3, 4]))
+        self.assertEqual([w["extras"] for w in wheels], [{"wheel": n} for n in range(4)])
+        np.testing.assert_allclose([w["translation"] for w in wheels], [(x, 0.3, z) for z in (-1.2, 1.3) for x in (-0.7, 0.7)], atol=1e-6)
+        for w in wheels:
+            (p,) = g["meshes"][w["mesh"]]["primitives"]
+            self.assertEqual(g["materials"][p["material"]]["name"], "car_red_tire")
+            np.testing.assert_allclose(g["accessors"][p["attributes"]["POSITION"]]["min"], (-0.1, -0.3, -0.3), atol=1e-6)
+        self.assertEqual([m["name"] for m in g["materials"]], ["car_red_paint", "car_red_tire"])
+
+    def test_wheels_by_material_and_by_runs_of_triangles(self):
+        tire = props.Look("tire")
+        bike = props.merged([box(tire, (-0.1, 0, z - 0.3), (0.1, 0.6, z + 0.3)) for z in (-0.5, 0.5)])
+        for wheels in ([(("tire",), "front"), (("tire",), "back")], [(("tire",), [(0, 11)]), (("tire",), [(12, 23)])]):
+            parts = props.with_wheels(bike, wheels, "a bicycle")
+            self.assertEqual([(p.wheel, len(p.tris)) for p in parts], [(0, 12), (1, 12)])
+            self.assertTrue(parts[0].pos[parts[0].tris][..., 2].max() < 0 < parts[1].pos[parts[1].tris][..., 2].min())
+        with self.refused("a bicycle: its nodes have nothing for the wheel 1"):
+            props.with_wheels(bike, [(("tire",), None), (("tire",), [(24, 30)])], "a bicycle")
+
+    def test_a_prop_that_no_list_has(self):
+        with self.refused("tools/facts_props.txt says nothing about moped", "Add [moped] and below it what its materials are: tire"):
+            props.write("moped", [box(props.Look("tire"), (0, 0, 0), (1, 1, 1))], 64, None, 0.0)
+
+    def test_what_props_weigh_and_sound_like(self):
+        self.patch(props, "WEIGHTS", {"cup": (0.2, None), "bag": (1, "wool")})
+        self.assertEqual(props.weight("cup", {"ceramic"}), {"kg": 0.2})
+        with self.refused("cup is made of ceramic, metal", "Say in WEIGHTS"):
+            props.weight("cup", {"metal", "ceramic"})
+        with self.refused("WEIGHTS says that bag is made of wool, and its materials are fabric"):
+            props.weight("bag", {"fabric"})
+
+    def test_a_vessel_is_of_solid_glass(self):
+        self.assertIs(self.written("beer", [box(props.Look("glass", kind="glass", depth=0.1), (0, 0, 0), (1, 1, 1))])["nodes"][0]["extras"]["vessel"], True)
+        with self.refused("beer is in VESSELS, and none of its materials is solid glass"):
+            self.written("beer", [box(props.Look("glass", kind="glass"), (0, 0, 0), (1, 1, 1))])
+
+    def test_the_tables_name_the_same_props(self):
+        for table, change, *words in (
+            ("THINGS", {"spaceship": "item"}, "THINGS and PROPS have not the same names", "spaceship"),
+            ("WEIGHTS", {"car_red": (900, "metal")}, "WEIGHTS has to have all things that can be pushed or carried", "car_red"),
+        ):
+            with mock.patch.dict(getattr(props, table), change), self.refused(*words):
+                props.main()
+        with mock.patch.object(sys, "argv", ["props.py", "spaceship"]), self.refused("there is no prop called spaceship, only"):
+            props.main()
+
+    def test_the_cafe_takes_a_car_with_its_wheels(self):
+        self.written("car_red", self.car())
+        self.patch(honore, "ROOT", self.folder)
+        self.patch(honore, "OUT", self.folder / "assets/honore")
+        s = honore.Scene()
+        with self.refused("car_red has no material car_red_roof to paint. It has car_red_paint, car_red_tire"):
+            s.prop("car_red", (0, 0, 0), 0, paint={"roof": {"rough": 0.1}})
+        self.assertEqual([s.prop("car_red", (x, 0, 0), 90, paint={"paint": {"rough": 0.1}}) for x in (0, 5)], ["car_red", "car_red_2"])
+        nodes = s.g.g["nodes"]
+        self.assertEqual([n["name"] for n in nodes[5:]], ["car_red_2", *(f"car_red_2_wheel_{n}" for n in range(4))])
+        self.assertEqual(nodes[5]["children"], [6, 7, 8, 9])
+        self.assertFalse(any("extras" in n for n in nodes[6:]))
+        self.assertEqual([n["mesh"] for n in nodes[:5]], [n["mesh"] for n in nodes[5:]])
+        with mock.patch.object(facts, "tell_all"), self.quiet():
+            s.save()
+        g = json.loads((honore.OUT / "honore.gltf").read_text())
+        self.assertEqual(g["scenes"][0]["nodes"], [0, 5])
+        car, other = base_things.things_of(g, "honore.gltf")
+        self.assertEqual((car["object"], car["kind"], other["object"]), ("car_red", "car", "car_red_2"))
+        np.testing.assert_allclose([car[k] for k in ("wide", "deep", "low", "high")], (1.6, 4, 0, 1.4), atol=1e-6)
+
+
+class Cafe(Case):
+    def scene(self):
+        self.patch(honore, "OUT", self.folder)
+        return honore.Scene()
+
+    def test_nodes_say_what_they_are_and_have_names_of_their_own(self):
+        s = self.scene()
+        with self.refused('"lantern" is no word for what the node lamp is', "lamp_post"):
+            s.node("lamp", 0, "lantern")
+        self.assertEqual([s.node("cup", 0, "item", on="table"), s.node("cup", 0, "item")], ["cup", "cup_2"])
+        self.assertEqual([n["extras"] for n in s.g.g["nodes"]], [{"is": "item", "on": "table"}, {"is": "item"}])
+        s.node("cup_2", 0, "item")
+        with self.refused("these nodes have the same name: cup_2"):
+            s.save()
+
+    def test_materials_say_how_rough_they_are_and_nothing_unknown(self):
+        self.patch(honore, "MATERIALS", {"tin": {"color": (1, 1, 1), "roughh": 0.5}, "zinc": {"color": (1, 1, 1), "metal": 1}})
+        s = self.scene()
+        with self.refused("the material tin says roughh, which nothing reads. It can say", "color", "rough"):
+            s.material("tin")
+        with self.refused("the material zinc does not say how rough it is"):
+            s.material("zinc")
+
+    def test_a_window_says_what_is_behind_it(self):
+        pane = Bag()
+        pane.box("pane", Frame((0, 0, 0), (1, 0, 0), (0, 1, 0)), (0, 1), (0, 1), (0, 0.01))
+        with self.refused("behind a window is no 'office'. Say one of: home, shop, dark"):
+            honore_facades.inner_pane(Bag(), "office", pane)
+
+    def test_letters_that_nobody_listed(self):
+        with self.refused("there are no letters 'Chalkduster', only", "gelasio"):
+            honore_textures.font(20, "Chalkduster")
+
+
+class Frames(Case):
+    """The frames that games/after_hours hangs its paintings in."""
+
+    def file(self, canvas="gold_canvas", picture={"baseColorTexture": {"index": 0}}):
+        return {
+            "nodes": [{"name": "gold", "mesh": 0}, {"name": canvas, "mesh": 1}], "meshes": [{"primitives": [{"material": m}]} for m in (0, 1)],
+            "materials": [{"pbrMetallicRoughness": {}}, {"pbrMetallicRoughness": picture}], "textures": [{"source": 4}],
+        }
+
+    def test_parts_are_found_by_their_names(self):
+        self.assertEqual(after_hours.frame_parts(self.file(), "gold"), (0, 1, 4))
+        with self.refused("the model gold has no node gold_canvas, only gold, picture"):
+            after_hours.frame_parts(self.file("picture"), "gold")
+        with self.refused("the canvas of gold has no picture"):
+            after_hours.frame_parts(self.file(picture={}), "gold")
+
+
+class Things(Case):
+    """The lists of what a place can take away, script/bases/*_things.ts."""
+
+    ROW = '  ["chair", "chair_1", 1, 2, 0.5, 0.5, 0, 0.9, 90, ["cup", 1, 2, 0.1, 0.1, 0.4, 0.5, 0]],'
+
+    def scene(self, *nodes):
+        g = Gltf("test")
+        at = g.floats(CORNERS, "VEC3", {"min": [0, 0, 0], "max": [1, 1, 1]})
+        return g.g | {"meshes": [{"primitives": [{"attributes": {"POSITION": at}}]}], "nodes": [{"name": name, "mesh": 0, "extras": extras} for name, extras in nodes]}
+
+    def test_things_come_from_what_nodes_say(self):
+        g = self.scene(("house", {"is": "fixed"}), ("table", {"is": "table"}), ("tray", {"is": "item", "on": "table"}), ("cup", {"is": "item", "on": "tray"}), ("coin", {"is": "item"}))
+        (table,) = base_things.things_of(g, "x.gltf")
+        self.assertEqual((table["object"], [w["object"] for w in table["with"]]), ("table", ["tray", "cup"]))
+        text = base_things.text_of("x", [table])
+        base_things.check(text, "x_things.ts", {"table", "tray", "cup"})
+        self.assertIn('  ["table", "table", 0.5, 0.5, 1, 1, 0, 1, 0, ["tray", 0.5, 0.5, 1, 1, 0, 1, 0], ["cup", ', text)
+
+    def test_a_scene_that_says_too_little(self):
+        for node, *words in (
+            (("lamp", {}), "x.gltf: the node lamp does not say what it is", "Give it extras.is, one of: fixed, item"),
+            (("lamp", {"is": "lantern"}), '"lantern" is no word for what the node lamp of x.gltf is'),
+            (("cup", {"is": "item", "on": "desk"}), "x.gltf: cup is on desk, and there is no such node"),
+        ):
+            with self.subTest(words[0]), self.refused(*words):
+                base_things.things_of(self.scene(node), "x.gltf")
+
+    def test_what_is_wrong_in_a_list(self):
+        base_things.check(self.ROW, "x.ts", {"chair_1", "cup"})
+        for text, *words in (
+            (self.ROW.replace('["chair"', '["sofa"'), '"sofa" is no word for what the node line 1 of x.ts is'),
+            (self.ROW.replace('["chair"', '["item"'), "x.ts:1: item is nothing that a place can take away"),
+            (self.ROW.replace("0.9, 90,", "0.9,"), "x.ts:1:", "is no object. It needs its name and the numbers x, z, wide, deep, low, high, turn"),
+            (self.ROW.replace("0.5, 0.5, 0, 0.9", "0.5, -0.5, 0, 0.9"), "x.ts:1: chair_1 has a size below 0"),
+            (self.ROW.replace('"cup"', '"mug"'), "x.ts:1: the scene has no object mug"),
+            (self.ROW.replace("90, [", "90, [["), "x.ts:1:"),
+            ("export const things = []", "x.ts: there is nothing in it"),
+        ):
+            with self.subTest(text), self.refused(*words):
+                base_things.check(text, "x.ts", {"chair_1", "cup"})
+
+    def test_the_lists_in_the_repository(self):
+        lists = sorted((base_things.ROOT / "script/bases").glob("*_things.ts"))
+        self.assertEqual([p.name for p in lists], ["bistro_things.ts", "honore_things.ts"])
+        for path in lists:
+            base_things.check(path.read_text(), path.name)
+
+    def test_a_scene_that_is_not_built(self):
+        with self.refused("there is no", "kitchen.gltf. Build it first"):
+            base_things.main("write", "kitchen")
+
+
+class Names(Case):
+    def test_materials_that_nobody_listed(self):
+        for tool in (materials, nature):
+            with self.subTest(tool.__name__), mock.patch.object(sys, "argv", [tool.__name__, "moss"]), self.refused("there is no material called moss, only"):
+                tool.main()
+
+
+if __name__ == "__main__":
+    unittest.main()

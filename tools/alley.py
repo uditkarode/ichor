@@ -4,12 +4,19 @@
 # ///
 """Makes the alley of games/still out of the Blender scene "Hidden Alley" by Poly Haven, https://polyhaven.com, CC0.
 
-Run it with: uv run tools/alley.py [OUT] [CACHE]
-It downloads the scene, and larger versions of those of its pictures that Poly Haven has in 1K there, to assets/cache/alley: 3.2 GB. Most materials of the scene are pictures that glTF can name. Walls and the ground mix several of them by paint, dirt and noise, and those
-are baked into pictures of their own: finer where someone in the alley can come close.
+Run it with: uv run tools/alley.py [OUT] [CACHE] [cpu]
+It downloads the scene to assets/cache/alley, with larger versions of those of its pictures that Poly Haven has in 1K there: 3.2 GB.
+Most materials of the scene are pictures that glTF can name. Walls and the ground mix several of them by paint, dirt and noise, and
+those are baked into pictures of their own: finer where someone in the alley can come close. That needs a graphics card, or `cpu` and
+many hours.
+
+Which picture is the color, the roughness, the metal or the hole of a surface is read from its graph. What a surface is stands in
+tools/facts_alley.txt, by the name of its material in the scene. A graph that cannot be read and a surface that is not in the list are
+errors.
 """
 import collections
 import concurrent.futures as cf
+import functools
 import json
 import math
 import pathlib
@@ -26,6 +33,7 @@ from mathutils.kdtree import KDTree
 from PIL import Image
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import facts  # noqa: E402
 from deepen import deepen  # noqa: E402
 from pack import Gltf, put, tangents  # noqa: E402
 
@@ -46,19 +54,40 @@ BAKED = {
 }
 # The walls whose bricks and joints get their real depth.
 DEEP = ("alley_walls",)
-FOLIAGE = ("leaves", "ivy", "grass", "weed")
-# How many leaves hang in the air.
+# What counts as nothing in the way when the tool works out which walls can be seen: the city behind the alley, wire, plants, and
+# things with so many triangles that looking past them takes too long.
+SEEN_PAST = {
+    "BG_building_a", "BG_building_b", "BG_building_c", "BG_building_d", "BG_building_e", "BG_floor", "BG_floor_02", "modular_chainlink_fence_wire",
+    "tree_small_02", "tree_small_02.001", "tree_small_02_branches", "tree_small_02_branches.001", "tree_small_02_leaves", "tree_small_02_leaves.001",
+    "Bark", "ph_shed_ivy", "grass_medium_01.001", "weed_plant_02", "leaves_scatter", "potted_plant_01_leaves", "potted_plant_01_pot",
+    "fire_hydrant_aged", "street_rat", "street_lamp_01", "tree_stump_02", "rock_moss_set_02",
+}
+# How many leaves hang in the air, and which ones of the heap on the ground they are copies of.
 HANGING = 90
+HUNG = (2566, 2619, 2697, 2211, 853, 635, 1941, 13, 1645, 2506, 152, 1775, 811, 2380)
 # Where one can walk, in the axes of Blender.
 WALK = ((-2.2, 3.6), (-4.6, 13.6), (0.6, 2.2))
 # A place counts as seen when a ray from there ends so many meters from it.
 SEEN_NEAR = 0.35
-PANES = ("blocking_glass_fake", "modular_factory_facade_windows_glass", "modular_urban_apartments_facade_glass")
+# How much light bulbs give.
 BULBS = {"security_light_bulb": 450, "street_lamp_01_bulb": 900, "street_lamp_02_bulb": 900}
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCENE = "https://dl.polyhaven.org/file/ph-assets/Scenes/hidden_alley.zip"
 API = "https://api.polyhaven.com"
+# What the pictures of the scene that are in 1K belong to at Poly Haven.
+SURFACES = "cracked_concrete_wall grey_plaster old_wood_floor raw_plank_wall red_plaster_weathered wall_bricks_plaster".split()
+THINGS = """Barrel_02 Television_01 barrel_03 barrel_stove baseball_bat boombox can_rusted cardboard_box_01 cassette_player concrete_road_barrier
+concrete_road_barrier_02 covered_car exterior_aircon_unit fire_hydrant grass_medium_01 jacaranda_tree large_iron_gate metal_trash_can
+modular_airduct_rectangular_01 modular_chainlink_fence modular_fire_escape modular_industrial_pipes_01 modular_metal_gutter
+modular_pipes_plastic_01 modular_street_seating multi_cleaner_bottle nettle_plant old_tyre outdoor_table_chair_set_01 pipe_wrench
+planter_pot_clay plastic_bottle_gallon plastic_monobloc_chair_01 potted_plant_01 power_box_01 rock_moss_set_02 rollershutter_door
+rollershutter_window_01 rusted_wheel_rim_01 rusted_wheel_rim_02 security_camera_01 security_camera_02 security_light
+spray_paint_bottles_02 street_lamp_01 street_lamp_02 street_rat tree_small_02 tree_stump_02 utility_box_01 utility_box_02
+water_manhole_cover weed_plant_02 wooden_handle_saber""".split()
+# The sky, and heights that nothing here reads.
+ONLY_1K = ("flower_hillside_1k.hdr", "jacaranda_tree_trunk_disp_1k.png", "tree_small_02_branch_disp_1k.png", "tree_small_02_disp_1k.png")
+FACTS = "tools/facts_alley.txt"
 
 begun = time.time()
 
@@ -103,38 +132,55 @@ def scene_files(folder: pathlib.Path) -> None:
 
 def finer_pictures(textures: pathlib.Path, out: pathlib.Path) -> None:
     """The scene's 1K pictures of surfaces in 4K, and those of things in 2K, under the names that they have in the scene."""
-    names = [f.name for f in textures.iterdir() if "_1k." in f.name and not (out / f.name).exists()]
-    if not names:
-        return
-    known = {k.lower(): (k, v["type"]) for t in ("models", "textures") for k, v in answer(f"assets?type={t}").items()}
-    wanted = collections.defaultdict(list)
-    for n in names:
-        of = max((k for k in known if n.lower().startswith(k)), key=len, default=None)
-        if of:
-            wanted[known[of]].append(n)
+    names = {f.name.lower(): f.name for f in textures.iterdir() if "_1k." in f.name}
 
-    def one(asset) -> None:
-        (name, kind), names = asset
-        sizes, has = ("4k", "2k") if kind == 1 else ("2k",), {}
-        files = answer(f"files/{name}").get("blend", {})
-        for size in sizes:
+    def one(name: str, sizes: tuple) -> set:
+        """Takes the finer pictures of what is called `name` at Poly Haven, and returns those of the scene that belong to it."""
+        files, has = answer(f"files/{name}")["blend"], {}
+        for size in ("1k", *sizes):
             for path, f in files.get(size, {}).get("blend", {}).get("include", {}).items():
                 has[path.rsplit("/", 1)[-1].lower()] = f["url"]
-        for n in names:
-            url = next((has[f] for f in (n.lower().replace("_1k.", f"_{s}.") for s in sizes) if f in has), None)
+        own = {n for n in names if n in has}
+        for n in own:
+            url = next((has[f] for f in (n.replace("_1k.", f"_{s}.") for s in sizes) if f in has), None)
             if url:
-                fetch(url, out / n)
+                fetch(url, out / names[n])
+        return own
 
     with cf.ThreadPoolExecutor(8) as pool:
-        list(pool.map(one, wanted.items()))
+        found = set().union(*pool.map(one, *zip(*[(n, ("4k", "2k")) for n in SURFACES], *[(n, ("2k",)) for n in THINGS])))
+    if left := sorted(set(names) - found - set(ONLY_1K)):
+        raise SystemExit(f"these pictures of the scene belong to nothing in SURFACES and THINGS: {', '.join(left)}. Add their names at Poly Haven there, or the pictures to ONLY_1K")
 
 
 # --------------------------------------------------------------------------------------------------------------------
 # What materials are made of
 
 
+def named(sockets, s):
+    """The socket on the other side of the edge of a group."""
+    return next(i for i in sockets if i.identifier == s.identifier)
+
+
+def behind(socket, around=()):
+    """The output that feeds an input, past dots and the edges of groups, and the groups that it is in. Where nothing does, None
+    and the input that has the value."""
+    while socket.is_linked:
+        s = socket.links[0].from_socket
+        if s.node.bl_idname == "NodeReroute":
+            socket = s.node.inputs[0]
+        elif s.node.bl_idname == "NodeGroupInput" and around:
+            socket, around = named(around[-1].inputs, s), around[:-1]
+        elif s.node.bl_idname == "ShaderNodeGroup":
+            end = next(x for x in s.node.node_tree.nodes if x.bl_idname == "NodeGroupOutput")
+            socket, around = named(end.inputs, s), (*around, s.node)
+        else:
+            return s, around
+    return None, socket
+
+
 def source(socket):
-    """The socket that feeds this one, past the dots of the graph."""
+    """The socket that feeds this one within its graph, past the dots."""
     while socket.is_linked:
         s = socket.links[0].from_socket
         if s.node.bl_idname != "NodeReroute":
@@ -143,38 +189,158 @@ def source(socket):
     return None
 
 
-def shader(tree):
-    """The Principled shader that a surface is mostly made of, and the graph that it is in."""
+def shaders(socket, around=()) -> list:
+    """The Principled shaders behind a socket, each with the groups that it is in."""
+    s, around = behind(socket, around)
+    if s is None:
+        return []
+    if s.node.bl_idname == "ShaderNodeBsdfPrincipled":
+        return [(s.node, around)]
+    return [x for i in s.node.inputs if i.type == "SHADER" for x in shaders(i, around)]
 
-    def walk(tree, socket):
-        s = source(socket)
-        if s is None:
-            return None
-        n = s.node
-        if n.bl_idname == "ShaderNodeBsdfPrincipled":
-            return n, tree
-        if n.bl_idname == "ShaderNodeGroup":
-            end = next(x for x in n.node_tree.nodes if x.bl_idname == "NodeGroupOutput")
-            return walk(n.node_tree, end.inputs[s.name])
-        for i in reversed(n.inputs):
-            if i.type == "SHADER":
-                found = walk(tree, i)
-                if found:
-                    return found
+
+def surface(tree):
+    return next(x for x in tree.nodes if x.bl_idname == "ShaderNodeOutputMaterial" and x.is_active_output).inputs["Surface"]
+
+
+def shader(material):
+    """The Principled shader that a surface is made of, and the groups that it is in."""
+    found = shaders(surface(material.node_tree))
+    if len(found) != 1:
+        raise SystemExit(f"{material.name} has {len(found)} Principled shaders, and this tool reads surfaces that have one. If it is glass, say is=pane or is=glass in {FACTS}")
+    return found[0]
+
+
+def pictures_behind(socket, around, seen=None) -> list:
+    """All pictures that go into an input, however they are changed on the way, each with the groups that it is in."""
+    seen = set() if seen is None else seen
+    s, around = behind(socket, around)
+    if s is None or (s.node, around) in seen:
+        return []
+    seen.add((s.node, around))
+    if s.node.bl_idname == "ShaderNodeTexImage":
+        return [(s.node, around)]
+    return [x for i in s.node.inputs for x in pictures_behind(i, around, seen)]
+
+
+class Shown:
+    """A picture that goes into an input as it is: its node, the groups that it is in, and which of its channels, or None for all."""
+
+    def __init__(self, node, around, channel):
+        self.node, self.around, self.channel = node, around, channel
+
+    def values(self) -> np.ndarray:
+        """The one channel of it that says how rough, how much metal or how whole a surface is."""
+        a = pixels(self.node.image, False)[..., self.channel or 0]
+        return a.copy() if self.channel == ALPHA or self.node.image.is_float or self.space() != "sRGB" else np.where(a <= 0.04045, a / 12.92, ((a + 0.055) / 1.055) ** 2.4).astype(np.float32)
+
+    def space(self) -> str:
+        """How the file has its numbers: "sRGB" for colors, "Non-Color" for all else. Floats are light in both."""
+        return self.node.image.colorspace_settings.name
+
+
+CHANNELS, ALPHA = {"Red": 0, "Green": 1, "Blue": 2}, 3
+
+
+def straight(socket, around):
+    """The picture that goes into an input, or None when it is changed on the way."""
+    s, around = behind(socket, around)
+    if s is None:
         return None
+    if s.node.bl_idname == "ShaderNodeSeparateColor" and s.node.mode == "RGB":
+        inner, there = behind(s.node.inputs["Color"], around)
+        if inner is not None and inner.node.bl_idname == "ShaderNodeTexImage" and inner.name == "Color":
+            return Shown(inner.node, there, CHANNELS[s.name])
+    if s.node.bl_idname == "ShaderNodeTexImage":
+        return Shown(s.node, around, ALPHA if s.name == "Alpha" else None)
+    return None
 
-    end = next(x for x in tree.nodes if x.bl_idname == "ShaderNodeOutputMaterial" and x.is_active_output)
-    return walk(tree, end.inputs["Surface"])
+
+def bumps(n, around, name):
+    """The picture of the normals of a surface and how strong they are, or None when it has none."""
+    s, around = behind(n.inputs["Normal"], around)
+    if s is None:
+        return None
+    strength = 1.0
+    while s is not None and s.node.bl_idname == "ShaderNodeNormalMap":
+        if s.node.space != "TANGENT" or s.node.inputs["Strength"].is_linked:
+            raise SystemExit(f"the normals of {name} go through a Normal Map that this tool does not read: it takes those along the surface with one strength")
+        strength *= s.node.inputs["Strength"].default_value
+        s, around = behind(s.node.inputs["Color"], around)
+    if s is None or s.node.bl_idname != "ShaderNodeTexImage":
+        raise SystemExit(f"the normals of {name} are no picture that goes through a Normal Map")
+    if Shown(s.node, around, None).space() != "Non-Color":
+        raise SystemExit(f"the normals of {name} are a picture whose numbers are colors")
+    a = pixels(s.node.image, False)[..., :3].copy()
+    if strength != 1:
+        v = (a * 2 - 1) * strength
+        v[..., 2] += 1 - strength
+        a = v / np.linalg.norm(v, axis=2, keepdims=True) * 0.5 + 0.5
+    return a
 
 
-def pictures_of(tree, out=None) -> list:
-    out = [] if out is None else out
-    for n in tree.nodes:
-        if n.bl_idname == "ShaderNodeTexImage" and n.image:
-            out.append(n)
-        if n.bl_idname == "ShaderNodeGroup" and n.node_tree:
-            pictures_of(n.node_tree, out)
-    return out
+def holes(material, n, around):
+    """The picture that says where a surface has holes, or None when it is whole. It goes into the shader itself, or says how much
+    of the surface is a shader that lets everything through."""
+    alpha = n.inputs["Alpha"]
+    if alpha.is_linked:
+        own = straight(alpha, around)
+        if own is None:
+            raise SystemExit(f"what goes into the alpha of {material.name} is no picture")
+        # A picture without alpha gives 1 everywhere.
+        return None if own.channel == ALPHA and own.node.image.depth not in (32, 64, 128) else own
+    if alpha.default_value < 1:
+        raise SystemExit(f"{material.name} is see-through, and nothing says that it is glass. Say is=glass or is=pane in {FACTS}")
+
+    def walk(socket, around):
+        s, around = behind(socket, around)
+        if s is None or s.node == n:
+            return None
+        parts = [i for i in s.node.inputs if i.type == "SHADER"]
+        if s.node.bl_idname == "ShaderNodeMixShader":
+            clear = [f is not None and f.node.bl_idname == "ShaderNodeBsdfTransparent" for f, _ in (behind(i, around) for i in parts)]
+            mask = straight(s.node.inputs["Fac"], around)
+            if clear == [True, False] and mask:
+                return mask
+            if any(clear):
+                raise SystemExit(f"{material.name} is mixed with a transparent shader in a way that this tool does not read: the transparent one has to be the first, and a picture between them")
+        return next((x for x in (walk(i, around) for i in parts) if x), None)
+
+    return walk(surface(material.node_tree), ())
+
+
+def way_of(name: str, nodes: list):
+    """How the pictures of a surface lie: the node that turns and moves their coordinates or None, and the name of the coordinates
+    or None for those that the mesh shows. All of them have to lie in the same way."""
+    ways = set()
+    for n, around in nodes:
+        mapping, layer = None, None
+        s, around = behind(n.inputs["Vector"], around)
+        if s is not None and s.node.bl_idname == "ShaderNodeMapping":
+            mapping = s.node
+            s, around = behind(mapping.inputs["Vector"], around)
+        if s is not None and s.node.bl_idname == "ShaderNodeAttribute" and s.name == "Vector" and s.node.attribute_type == "GEOMETRY":
+            layer = s.node.attribute_name
+        elif s is not None and not (s.node.bl_idname == "ShaderNodeTexCoord" and s.name == "UV"):
+            raise SystemExit(f"the pictures of {name} lie by {s.name} of {s.node.bl_idname}, and this tool reads coordinates of the mesh")
+        turn = tuple(tuple(mapping.inputs[k].default_value) for k in ("Scale", "Rotation", "Location")) if mapping else None
+        ways.add((turn, layer))
+        found = mapping, layer
+    if len(ways) > 1:
+        raise SystemExit(f"the pictures of {name} lie in {len(ways)} different ways, and a material of a game has one")
+    return found if ways else (None, None)
+
+
+INPUTS = ("Base Color", "Metallic", "Roughness", "Alpha", "Normal")
+
+
+@functools.cache
+def lie_of(material):
+    """The same for a material of the scene, with all pictures that this tool reads of it."""
+    n, around = shader(material)
+    nodes = [p for k in INPUTS for p in pictures_behind(n.inputs[k], around)]
+    mask = holes(material, n, around)
+    return way_of(material.name, nodes + ([(mask.node, mask.around)] if mask else []))
 
 
 class Probe:
@@ -185,27 +351,24 @@ class Probe:
 
     def __enter__(self):
         tree = self.material.node_tree
-        found = shader(tree)
-        if not found:
-            raise SystemExit(f"{self.material.name} has no shader that can be read")
-        n, inner = found
-        e = inner.nodes.new("ShaderNodeEmission")
+        n, around = shader(self.material)
+        self.inner = around[-1].node_tree if around else tree
+        self.made, self.old = self.inner.nodes.new("ShaderNodeEmission"), []
         i, s = n.inputs[self.name], source(n.inputs[self.name])
         if s:
-            inner.links.new(s, e.inputs["Color"])
+            self.inner.links.new(s, self.made.inputs["Color"])
         else:
             v = i.default_value
-            e.inputs["Color"].default_value = (*v[:3], 1) if hasattr(v, "__len__") else (v, v, v, 1)
-        self.made, self.inner, self.old = e, inner, []
-        end = next(x for x in tree.nodes if x.bl_idname == "ShaderNodeOutputMaterial" and x.is_active_output)
-        if inner is tree:
-            self.wire(tree, e.outputs[0], end.inputs["Surface"])
-        else:
-            group = next(x for x in tree.nodes if x.bl_idname == "ShaderNodeGroup" and x.node_tree is inner)
-            inside = next(x for x in inner.nodes if x.bl_idname == "NodeGroupOutput")
-            at = next(k for k, x in enumerate(inside.inputs) if x.type == "SHADER" and source(x) and source(x).node is not e)
-            self.wire(inner, e.outputs[0], inside.inputs[at])
-            self.wire(tree, group.outputs[at], end.inputs["Surface"])
+            self.made.inputs["Color"].default_value = (*v[:3], 1) if hasattr(v, "__len__") else (v, v, v, 1)
+        out = self.made.outputs[0]
+        for group in reversed(around):
+            end = next(x for x in group.node_tree.nodes if x.bl_idname == "NodeGroupOutput")
+            at = [k for k, x in enumerate(group.outputs) if x.type == "SHADER" and x.is_linked]
+            if len(at) != 1:
+                raise SystemExit(f"{self.material.name} takes {len(at)} shaders from its group {group.node_tree.name}, and this tool reads those that take one")
+            self.wire(group.node_tree, out, end.inputs[at[0]])
+            out = group.outputs[at[0]]
+        self.wire(tree, out, surface(tree))
         return self
 
     def wire(self, tree, a, b):
@@ -228,7 +391,7 @@ class Depth(Probe):
 
     def __enter__(self):
         tree = self.inner = self.material.node_tree
-        end = next(x for x in tree.nodes if x.bl_idname == "ShaderNodeOutputMaterial" and x.is_active_output)
+        end = surface(tree).node
         moves = source(end.inputs["Displacement"])
         self.made, self.old = tree.nodes.new("ShaderNodeEmission"), []
         out, scaled = tree.nodes.new("ShaderNodeVectorMath"), tree.nodes.new("ShaderNodeMath")
@@ -294,7 +457,23 @@ class Part:
         self.material, self.points, self.normals, self.uv, self.colors = material, points, normals, uv, colors
 
 
-def parts_of(me, slots) -> list:
+def coordinates(me, vert, name) -> np.ndarray:
+    """Where each corner of a mesh lies in pictures: by the coordinates of that name, or by those that it shows for None."""
+    layer = me.attributes.get(name) if name else next((me.attributes[u.name] for u in me.uv_layers if u.active_render), None)
+    if layer is None and name:
+        raise SystemExit(f"{me.name} has no coordinates called {name}, only {', '.join(u.name for u in me.uv_layers)}")
+    if layer is None:
+        # As in Blender, which has all of such a mesh at the corner of its pictures.
+        return np.zeros((len(vert), 2), np.float32)
+    wide = {"FLOAT2": 2, "FLOAT_VECTOR": 3}[layer.data_type]
+    a = np.empty(len(layer.data) * wide, np.float32)
+    layer.data.foreach_get("vector", a)
+    a = a.reshape(-1, wide)[:, :2]
+    return a if layer.domain == "CORNER" else a[vert]
+
+
+def parts_of(me, slots, layers) -> list:
+    """The parts of a mesh. `layers` gives the name of the coordinates that a material lies by, or None for those that it shows."""
     me.calc_loop_triangles()
     n, loops = len(me.loop_triangles), len(me.loops)
     if n == 0:
@@ -307,11 +486,6 @@ def parts_of(me, slots) -> list:
     me.vertices.foreach_get("co", co)
     me.corner_normals.foreach_get("vector", normals)
     co, normals, tri = co.reshape(-1, 3), normals.reshape(-1, 3), tri.reshape(-1, 3)
-    uv = np.zeros(loops * 2, np.float32)
-    layer = next((u for u in me.uv_layers if u.active_render), None)
-    if layer:
-        layer.data.foreach_get("uv", uv)
-    uv = uv.reshape(-1, 2)
     colors = {}
     for a in me.color_attributes:
         c = np.empty(len(a.data) * 4, np.float32)
@@ -327,7 +501,7 @@ def parts_of(me, slots) -> list:
         if slot is None:
             continue
         t = tri[mat == k].reshape(-1)
-        out.append(Part(slot, co[vert[t]], normals[t], uv[t], {n: c[t] for n, c in colors.items()}))
+        out.append(Part(slot, co[vert[t]], normals[t], coordinates(me, vert, layers(slot))[t], {n: c[t] for n, c in colors.items()}))
     return out
 
 
@@ -382,7 +556,7 @@ def pixels(image, color: bool) -> np.ndarray:
     """A picture as numbers from 0 to 1, from its top on, as a file for games has them."""
     w, h = image.size
     if w == 0:
-        return np.full((4, 4, 4), 0.5, np.float32)
+        raise SystemExit(f"the picture {image.name} is missing: {image.filepath}")
     a = np.empty(w * h * 4, np.float32)
     image.pixels.foreach_get(a)
     a = a.reshape(h, w, 4)[::-1]
@@ -396,6 +570,7 @@ class Alley:
         self.out, self.g, self.saving, self.pool = out, Gltf("alley.py"), [], cf.ThreadPoolExecutor(6)
         self.g.g |= {"materials": [], "textures": [], "images": [], "meshes": [], "nodes": [], "extensionsUsed": ["KHR_materials_emissive_strength", "KHR_materials_diffuse_transmission", "KHR_materials_transmission"]}
         self.materials, self.meshes, self.names = {}, {}, {}
+        self.facts, self.said = facts.read("alley")[""], set()
         (out / "textures").mkdir(parents=True, exist_ok=True)
 
     def picture(self, name: str, a: np.ndarray, alpha: bool = False) -> dict:
@@ -412,80 +587,73 @@ class Alley:
 
     # -- Materials that need no bake of their own place ---------------------------------------------------------------
 
+    def fact(self, name: str) -> dict:
+        """What the list says about a material."""
+        if name not in self.facts:
+            raise SystemExit(f"nothing says what {name} is. Add a line for it to {FACTS}, such as \"{name} is=plain like=metal\"")
+        self.said.add(name)
+        return self.facts[name]
+
     def material(self, m):
         """The number of a material, and how its coordinates are turned and moved."""
         if m.name in self.materials:
             return self.materials[m.name]
-        name = m.name.lower().replace(".", "_").replace(" ", "_")
-        out = {"name": name, "pbrMetallicRoughness": {"metallicFactor": 0, "roughnessFactor": 1}}
-        rough = out["pbrMetallicRoughness"]
-        way = np.eye(2, 3)
-        n, tree = shader(m.node_tree) or (None, None)
-        nodes = pictures_of(m.node_tree)
-        foliage = any(w in name for w in FOLIAGE)
-        if m.name in PANES:
-            rough |= {"baseColorFactor": [0.012, 0.014, 0.016, 1], "roughnessFactor": 0.06}
-        elif m.name in BULBS:
+        name, what = m.name.lower().replace(".", "_").replace(" ", "_"), self.fact(m.name)["is"]
+        out = {"doubleSided": not m.use_backface_culling, "pbrMetallicRoughness": {"metallicFactor": 0, "roughnessFactor": 1}}
+        facts.put(out, self.fact(m.name))
+        rough, way = out["pbrMetallicRoughness"], np.eye(2, 3)
+        if m.name in BULBS:
             rough |= {"baseColorFactor": [0.8, 0.8, 0.8, 1], "roughnessFactor": 0.4}
-            out |= {"emissiveFactor": [1, 0.6407, 0.3122], "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": BULBS[m.name]}}, "extras": {"shines": "night"}}
-        elif "glass" in name:
+            out |= {"emissiveFactor": [1, 0.6407, 0.3122], "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": BULBS[m.name]}}}
+            out["extras"]["shines"] = "night"
+        elif what == "pane":
+            rough |= {"baseColorFactor": [0.012, 0.014, 0.016, 1], "roughnessFactor": 0.06}
+        elif what == "glass":
             rough |= {"baseColorFactor": [1, 1, 1, 1], "roughnessFactor": 0.05}
             out["extensions"] = {"KHR_materials_transmission": {"transmissionFactor": 1}}
-        elif n:
-            mapping = next((x for x in m.node_tree.nodes if x.bl_idname == "ShaderNodeMapping" and x.outputs[0].is_linked), None)
-            if mapping and nodes:
-                size, turn, at = (mapping.inputs[k].default_value for k in ("Scale", "Rotation", "Location"))
-                c, k = math.cos(turn[2]), math.sin(turn[2])
-                way = np.array([[c * size[0], -k * size[1], at[0]], [k * size[0], c * size[1], at[1]]])
-            base, alpha = self.colors(m, n, name, mapping, nodes, foliage)
-            if isinstance(base, tuple):
-                rough["baseColorFactor"] = list(base) + [1]
-            else:
-                rough["baseColorTexture"] = self.picture(name + "_color", base, alpha)
-            if alpha:
-                out |= {"alphaMode": "MASK", "alphaCutoff": 0.4}
-            if foliage:
-                out["extensions"] = {"KHR_materials_diffuse_transmission": {"diffuseTransmissionFactor": 0.5}}
-            r, metal = self.value(n, "Roughness", nodes, "rough"), self.value(n, "Metallic", nodes, "metal")
-            if isinstance(r, float) and isinstance(metal, float):
-                rough |= {"roughnessFactor": r, "metallicFactor": metal}
-            else:
-                shape = (r if not isinstance(r, float) else metal).shape
-                orm = np.ones((*shape, 3), np.float32)
-                orm[..., 1] = r if isinstance(r, float) or r.shape == shape else np.asarray(Image.fromarray(r).resize(shape[::-1]))
-                orm[..., 2] = metal if isinstance(metal, float) or metal.shape == shape else np.asarray(Image.fromarray(metal).resize(shape[::-1]))
-                rough |= {"metallicRoughnessTexture": self.picture(name + "_shine", orm), "metallicFactor": 0 if isinstance(metal, float) and metal == 0 else 1}
-            bumps = next((x for x in nodes if "_nor" in x.image.name.lower() or "normal" in x.image.name.lower()), None)
-            if bumps:
-                out["normalTexture"] = self.picture(name + "_normal", pixels(bumps.image, False))
         else:
-            rough |= {"baseColorFactor": [0.05, 0.05, 0.05, 1], "roughnessFactor": 0.8}
-        out["doubleSided"] = foliage or "wire" in name or m.name in PANES or not m.use_backface_culling
-        kind = "leaves" if foliage else "bulb" if m.name in BULBS else "part"
+            way = self.read(m, name, out)
+            if what == "leaves":
+                out["extensions"] = {"KHR_materials_diffuse_transmission": {"diffuseTransmissionFactor": 0.5}}
+        kind = "leaves" if what == "leaves" else "bulb" if m.name in BULBS else "part"
         out["name"] = f"alley_{kind}_{len(self.g.g['materials'])}"
-        if foliage:
-            out["extras"] = {"is": "leaves", "like": "grass"}
         self.g.g["materials"].append(out)
         self.materials[m.name] = (len(self.g.g["materials"]) - 1, way)
         return self.materials[m.name]
 
-    def colors(self, m, n, name, mapping, nodes, foliage):
-        s = source(n.inputs["Base Color"])
-        if s is None:
-            return tuple(float(x) for x in n.inputs["Base Color"].default_value[:3]), False
-        if s.node.bl_idname == "ShaderNodeTexImage" and not foliage:
-            a = pixels(s.node.image, True)
-        else:
-            a = self.flat(m, name, mapping, nodes)
-        cut = source(n.inputs["Alpha"])
-        mask = next((x.image for x in nodes if "_alpha" in x.image.name.lower()), None)
-        if mask is None and foliage:
-            mask = next((x.image for x in nodes if "_diff" in x.image.name.lower() and x.outputs["Alpha"].is_linked), None)
+    def read(self, m, name: str, out: dict) -> np.ndarray:
+        """Writes into a material what the shader of `m` has, and returns how its coordinates are turned and moved."""
+        n, around = shader(m)
+        mapping, _ = lie_of(m)
+        rough = out["pbrMetallicRoughness"]
+        base, mask = n.inputs["Base Color"], holes(m, n, around)
+        if behind(base, around)[0] is None:
             if mask:
-                return self.cut(a, pixels(mask, True)[..., 3]), True
-        if mask and (cut or foliage):
-            return self.cut(a, pixels(mask, False)[..., 0]), True
-        return a, False
+                raise SystemExit(f"{m.name} has holes and one color, and this tool cuts holes into pictures")
+            rough["baseColorFactor"] = [float(x) for x in behind(base, around)[1].default_value[:3]] + [1]
+        else:
+            shown = straight(base, around)
+            color = pixels(shown.node.image, True) if shown and shown.channel is None and shown.space() == "sRGB" else self.flat(m, "Base Color", n, around, name)
+            rough["baseColorTexture"] = self.picture(name + "_color", self.cut(color, mask.values()) if mask else color, bool(mask))
+        if mask:
+            out |= {"alphaMode": "MASK", "alphaCutoff": 0.4}
+        r, metal = (self.value(m, k, n, around, name) for k in ("Roughness", "Metallic"))
+        if isinstance(r, float) and isinstance(metal, float):
+            rough |= {"roughnessFactor": r, "metallicFactor": metal}
+        else:
+            shape = (r if not isinstance(r, float) else metal).shape
+            orm = np.ones((*shape, 3), np.float32)
+            for channel, v in ((1, r), (2, metal)):
+                orm[..., channel] = v if isinstance(v, float) or v.shape == shape else np.asarray(Image.fromarray(v).resize(shape[::-1]))
+            rough |= {"metallicRoughnessTexture": self.picture(name + "_shine", orm), "metallicFactor": 0 if isinstance(metal, float) and metal == 0 else 1}
+        relief = bumps(n, around, m.name)
+        if relief is not None:
+            out["normalTexture"] = self.picture(name + "_normal", relief)
+        if not mapping:
+            return np.eye(2, 3)
+        size, turn, at = (mapping.inputs[k].default_value for k in ("Scale", "Rotation", "Location"))
+        c, k = math.cos(turn[2]), math.sin(turn[2])
+        return np.array([[c * size[0], -k * size[1], at[0]], [k * size[0], c * size[1], at[1]]])
 
     @staticmethod
     def cut(a, mask):
@@ -493,26 +661,22 @@ class Alley:
             mask = np.asarray(Image.fromarray(mask).resize(a.shape[1::-1], Image.LANCZOS))
         return np.concatenate([a[..., :3], mask[..., None]], 2)
 
-    @staticmethod
-    def value(n, socket, nodes, word):
-        s = source(n.inputs[socket])
+    def value(self, m, socket: str, n, around, name: str):
+        """How rough a surface is or how much of it is metal: a number, or one for each pixel."""
+        s, own = behind(n.inputs[socket], around)
         if s is None:
-            return float(n.inputs[socket].default_value)
-        found = next((x for x in nodes if x is s.node), None) or next((x for x in nodes if word in x.image.name.lower()), None)
-        if found:
-            return pixels(found.image, False)[..., 0].copy()
-        arm = next((x for x in nodes if "_arm" in x.image.name.lower()), None)
-        if arm:
-            return pixels(arm.image, False)[..., 1 if word == "rough" else 2].copy()
-        return 0.7 if word == "rough" else 0.0
+            return float(own.default_value)
+        shown = straight(n.inputs[socket], around)
+        return shown.values() if shown else self.flat(m, socket, n, around, name)[..., 0].copy()
 
-    def flat(self, m, name, mapping, nodes):
-        """The colors of a surface whose pictures are changed on the way: baked on a square that shows each picture once."""
-        size = max((max(x.image.size) for x in nodes if "_diff" in x.image.name.lower()), default=256)
+    def flat(self, m, socket: str, n, around, name: str) -> np.ndarray:
+        """What goes into an input whose pictures are changed on the way: baked on a square that shows each picture once."""
+        size = max((max(x.image.size) for x, _ in pictures_behind(n.inputs[socket], around)), default=256)
+        mapping, layer = lie_of(m)
         me = bpy.data.meshes.new(name)
         # High above the ground, where no moss grows.
         me.from_pydata([(0, 0, 60), (1, 0, 60), (1, 1, 60), (0, 1, 60)], [], [(0, 1, 2, 3)])
-        uv = me.uv_layers.new(name="flat")
+        uv = me.uv_layers.new(name=layer or "flat")
         for k, c in enumerate([(0, 0), (1, 0), (1, 1), (0, 1)]):
             uv.data[k].uv = c
         me.materials.append(m)
@@ -521,12 +685,13 @@ class Alley:
         old = {k: tuple(mapping.inputs[k].default_value) for k in ("Scale", "Rotation", "Location")} if mapping else {}
         for k in old:
             mapping.inputs[k].default_value = (1, 1, 1) if k == "Scale" else (0, 0, 0)
-        with Probe(m, "Base Color"):
-            image = bake([o], [m], name, size, "EMIT", True, 1)
+        color = socket == "Base Color"
+        with Probe(m, socket):
+            image = bake([o], [m], name, size, "EMIT", color, 1)
         for k, v in old.items():
             mapping.inputs[k].default_value = v
         bpy.data.objects.remove(o)
-        a = pixels(image, True).copy()
+        a = pixels(image, color).copy()
         bpy.data.images.remove(image)
         return a
 
@@ -562,6 +727,9 @@ class Alley:
     def save(self) -> None:
         for s in self.saving:
             s.result()
+        if unused := sorted(set(self.facts) - self.said):
+            raise SystemExit(f"{FACTS} has names that no surface of the scene has: {', '.join(unused)}. Take them out")
+        facts.tell(self.g.g, {}, "alley.gltf", FACTS)
         self.g.g["scenes"], self.g.g["scene"] = [{"nodes": list(range(len(self.g.g["nodes"])))}], 0
         self.g.save(self.out / "alley.gltf")
 
@@ -626,6 +794,7 @@ def joined(name: str, pieces: list, objects: dict):
         index.append(np.full(len(q) // 3, materials.index(p.material), np.int32))
         for o, inverse in objects.items():
             points_in[o].append(q @ inverse[:3, :3].T + inverse[:3, 3])
+        # As in Blender, what a mesh has no paint for is black.
         for c in names:
             colors[c].append(p.colors.get(c, np.zeros((len(q), 4), np.float32)))
     points, normals, uv = np.concatenate(points).astype(np.float32), np.concatenate(normals), np.concatenate(uv)
@@ -768,8 +937,8 @@ def in_the_air(alley: Alley, kept: dict) -> None:
     """Leaves that hang where they were when time stopped, most of them below the tree."""
     rng = np.random.default_rng(7)
     heap = next(p for parts in kept.values() for p in parts if p.material.name == "leaves_scatter")
-    leaves = [x for x in singly(heap) if 0.05 < np.ptp(x.points, 0).max() < 0.16]
-    meshes = [alley.mesh([leaves[k]]) for k in rng.choice(len(leaves), 14, replace=False)]
+    leaves = singly(heap)
+    meshes = [alley.mesh([leaves[k]]) for k in HUNG]
     for k in range(HANGING):
         at = rng.normal((-0.6, 9.4), (1.7, 2.6)) if k % 3 else (rng.uniform(-1.6, 1.7), rng.uniform(-4, 5))
         turn = np.array(Euler(rng.uniform(0, 2 * math.pi, 3)).to_matrix().to_4x4())
@@ -777,44 +946,60 @@ def in_the_air(alley: Alley, kept: dict) -> None:
         alley.place(meshes[k % len(meshes)], "hanging_leaf", turn)
 
 
-def ready() -> None:
+def ready(cpu: bool) -> None:
     s = bpy.context.scene
     s.render.engine = "CYCLES"
-    try:
+    s.cycles.device = "CPU" if cpu else "GPU"
+    if not cpu:
+        kind = "METAL" if sys.platform == "darwin" else "OPTIX"
         p = bpy.context.preferences.addons["cycles"].preferences
-        p.compute_device_type = "METAL" if sys.platform == "darwin" else "OPTIX"
-        p.get_devices()
+        try:
+            p.compute_device_type = kind
+            p.get_devices()
+        except TypeError:
+            raise SystemExit(f"this Blender cannot bake with {kind}. {ON_CPU}") from None
         for d in p.devices:
-            d.use = d.type != "CPU"
-        s.cycles.device = "GPU"
-    except TypeError:
-        s.cycles.device = "CPU"
+            d.use = d.type == kind
+        if not any(d.use for d in p.devices):
+            raise SystemExit(f"there is no graphics card that Blender can bake on with {kind}. {ON_CPU}")
     s.cycles.use_denoising = False
     s.cycles.use_adaptive_sampling = False
 
 
+ON_CPU = "To bake on the processor, which takes many hours, add the word cpu"
+
+
 def main() -> None:
-    out = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "games/still/assets/alley"
-    cache = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "assets/cache/alley"
+    places = [x for x in sys.argv[1:] if x != "cpu"]
+    out = pathlib.Path(places[0]) if places else ROOT / "games/still/assets/alley"
+    cache = pathlib.Path(places[1]) if len(places) > 1 else ROOT / "assets/cache/alley"
     folder, finer = cache / "files", cache / "finer"
     scene_files(folder)
     finer_pictures(folder / "textures", finer)
     tell("downloaded")
     bpy.ops.wm.open_mainfile(filepath=str(folder / "ph_hidden_alley.blend"), load_ui=False, use_scripts=False)
+    missing = set()
     for i in bpy.data.images:
         name = pathlib.PurePath(i.filepath.replace("\\", "/")).name
-        for at in (finer / name, folder / "textures" / name):
-            if name and at.exists():
-                i.filepath = str(at)
-                i.reload()
-                break
-    ready()
+        at = next((f for f in (finer / name, folder / "textures" / name) if name and f.exists()), None)
+        if at:
+            i.filepath = str(at)
+            i.reload()
+        elif i.source == "FILE" and not i.packed_file:
+            missing.add(i.name)
+    ready("cpu" in sys.argv[1:])
     tell("opened")
 
     group_of = {m: g for g, (_, ms) in BAKED.items() for m in ms}
     alley = Alley(out)
     kept, pieces, solid = {}, collections.defaultdict(list), []
     placed = []
+
+    def layers(m):
+        """The coordinates of surfaces that are baked are those that the mesh shows, and glass has no pictures."""
+        plain = m.name in group_of or m.name in LEFT_OUT or m.name in BULBS or alley.fact(m.name)["is"] in ("glass", "pane")
+        return None if plain else lie_of(m)[1]
+
     d = bpy.context.evaluated_depsgraph_get()
     for i in d.object_instances:
         o = i.object
@@ -828,18 +1013,23 @@ def main() -> None:
         me = o.to_mesh() if curve else o.data
         key = (me.as_pointer(), o.name if curve else "", tuple(m.name if m else "" for m in slots))
         if key not in kept:
-            kept[key] = [p for p in parts_of(me, slots) if p.material.name not in LEFT_OUT]
+            kept[key] = [p for p in parts_of(me, slots, layers) if p.material.name not in LEFT_OUT]
         if curve:
             o.to_mesh_clear()
         placed.append((key, o.name, np.array(i.matrix_world)))
     tell(len(placed), "things of", len(kept), "meshes")
+    used = {p.material for parts in kept.values() for p in parts}
+    if lost := sorted({x.image.name for m in used for x, _ in pictures_behind(surface(m.node_tree), ())} & missing):
+        raise SystemExit(f"these pictures of the scene are missing: {', '.join(lost)}. Delete {folder} to download it again")
+    if unseen := sorted(SEEN_PAST - {m.name for m in used}):
+        raise SystemExit(f"SEEN_PAST has names that no surface of the scene has: {', '.join(unseen)}")
 
     for key, name, world in placed:
         for p in kept[key]:
             q = p.points @ world[:3, :3].T + world[:3, 3]
             if p.material.name in group_of:
                 pieces[group_of[p.material.name]].append((p, world))
-            if p.material.name in group_of or (len(p.points) < 60000 and not any(w in p.material.name.lower() for w in FOLIAGE + ("wire", "bg_"))):
+            if p.material.name not in SEEN_PAST:
                 solid.append(q)
     views = Views(np.concatenate(solid).astype(np.float32).reshape(-1, 3, 3))
     tell("seen from the alley:", len(views.hits), "places")
@@ -877,9 +1067,10 @@ def main() -> None:
             maps[kind] = alley.picture(f"{name}_{kind}", a)
             tell(name, kind, "baked")
         alley.g.g["materials"].append({"name": name, "pbrMetallicRoughness": {"baseColorTexture": maps["color"], "metallicRoughnessTexture": maps["shine"], "metallicFactor": 0}, "normalTexture": maps["normal"], "extras": {"relief": "carved" if name in DEEP else "shadows"}})
+        facts.put(alley.g.g["materials"][-1], alley.fact(name))
         me = o.data
         me.uv_layers["baked"].active_render = True
-        part = parts_of(me, [len(alley.g.g["materials"]) - 1] * len(materials))
+        part = parts_of(me, [len(alley.g.g["materials"]) - 1] * len(materials), lambda _: "baked")
         whole = Part(len(alley.g.g["materials"]) - 1, *(np.concatenate([getattr(p, k) for p in part]) for k in ("points", "normals", "uv")), {})
         if name in DEEP:
             alley.place(alley.mesh([whole], depth, views.away_from(whole.points)), name)
