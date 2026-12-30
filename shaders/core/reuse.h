@@ -300,14 +300,16 @@ float cloth_lost(FRAME, uint at, uint before, Pixel x) {
 // come to different answers would show as spots.
 #define LOST_PLACES 8
 #define LOST_REACH 1.2f
-float cells_lost(FRAME, float3 p, float3 n, uint at) {
+float cells_lost(FRAME, Pixel x, uint at) {
+    float3 p = x.p, n = unpack_direction(x.ng);
+    uint layer = (pixel_flags(x) & MATERIAL_CLOTH) != 0u ? cloth_layer(F.path_points[at].instance) : 0u;
     uint rng = random_seed(uint2(at, 0u), F.frame, 64u);
     float3 t, b;
     basis(n, t, b);
     float sum = 0.0f, known = 0.0f;
     for (int i = 0; i < LOST_PLACES; i++) {
         float2 u = (random2(rng) - 0.5f) * LOST_REACH;
-        uint cell = cache_find(F, cell_place(F, p + t * u.x + b * u.y, n, float3(random2(rng), random(rng))));
+        uint cell = cache_find(F, cell_place(F, p + t * u.x + b * u.y, n, layer, float3(random2(rng), random(rng))));
         if (cell == NO_HIT) continue;
         sum += 1.0f - exp2(-abs(cell_fell(F.cells[cell].count)));
         known += 1.0f;
@@ -332,7 +334,7 @@ float history_lost(FRAME, uint at, uint before, Pixel x, float limit) {
         lost = max(lost, share_changed_from(luminance(max(unpack_signed_light(q.color), float3(0.0f))) / white, light_changed(F, x.p, n, -1)));
         if (lost > limit || lost == 1.0f) return lost;
     }
-    return max(lost, cells_lost(F, x.p, unpack_direction(x.ng), at));
+    return max(lost, cells_lost(F, x, at));
 }
 // From here on the past of a pixel is not worth a look.
 #define ALL_LOST 0.9f

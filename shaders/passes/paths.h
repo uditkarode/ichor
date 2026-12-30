@@ -225,15 +225,15 @@ KERNEL_LINE(find_paths) {
             w.p = a.p;
             w.n = pack_direction(a.lit);
             uint kind = flags | (a.matte ? 0u : PATH_FIXED) | (dot(a.n, a.lit) < 0.0f ? PENDING_BEHIND : 0u);
-            w.white = pack_color(a.white, 0.0f) | (kind << 24);
+            w.white = pack_color(a.white * 0.5f, 0.0f) | (kind << 24);
             w.pixel = at;
-            w.sunny = pack_color(a.sunny * 0.25f, 0.0f);
+            w.sunny = pack_color(a.sunny * 0.25f, 0.0f) | (a.layer << 24);
             w.rng = rng;
             // Keep only the hits to be explored, together in dispatch order.
             F.pending[atomic_add(F.lists[LIST_EXPLORE].count, 1u)] = w;
             return;
         } else {
-            c = path_of(a.p, pack_direction(a.n), tame(F, a.light) / (1.0f - own), 0.0f, flags | (a.matte ? 0u : PATH_FIXED));
+            c = path_of(a.p, pack_direction(a.n), tame_sent(F, a.light, a.layer) / (1.0f - own), 0.0f, flags | (a.matte ? 0u : PATH_FIXED));
         }
     }
     // explore_paths evaluates the surface itself for the paths on its list.
@@ -254,8 +254,9 @@ KERNEL_LINE(explore_paths) {
     uint at = w.pixel, flags = w.white >> 24;
     Pixel x = primary_pixel(F, at);
     float3 n = unpack_direction(w.n);
-    cache_add(F, float3(w.p), n, tame(F, sunless + sun), tame(F, sunless), float3(0.0f), rng);
-    float3 light = tame(F, unpack_color(w.white).rgb * sunless + unpack_color(w.sunny).rgb * 4.0f * sun);
+    uint layer = w.sunny >> 24;
+    cache_add(F, float3(w.p), n, layer, tame_sent(F, sunless + sun, layer), tame_sent(F, sunless, layer), float3(0.0f), rng);
+    float3 light = tame_sent(F, unpack_color(w.white).rgb * 2.0f * sunless + unpack_color(w.sunny).rgb * 4.0f * sun, layer);
     float3 v = normalize(F.camera_position - float3(x.p)), dir = normalize(float3(w.p) - float3(x.p));
     Brdf m = pixel_brdf(F, x, v);
     float pdf;

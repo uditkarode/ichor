@@ -8,6 +8,7 @@ KERNEL(cache_trace) {
     uint2 at = min(px * CACHE_SPREAD + uint2(random2(rng) * float(CACHE_SPREAD)), uint2(F.size) - 1u);
     Pixel x = primary_pixel(F, pixel_index(F, at));
     if (x.t < 0.0f) return;
+    uint layers[CACHE_BOUNCES];
     float3 n = unpack_direction(x.n), t, b, ps[CACHE_BOUNCES], ns[CACHE_BOUNCES], white[CACHE_BOUNCES], sun[CACHE_BOUNCES], sunny[CACHE_BOUNCES], lamps[CACHE_BOUNCES], apart[CACHE_BOUNCES];
     basis(n, t, b);
     float3 dir = to_world(sample_cosine(random2(rng)), t, b, n), ng = unpack_direction(x.ng), origin = offset_origin(x.p, ng), end = float3(0.0f), end_apart = float3(0.0f);
@@ -27,13 +28,23 @@ KERNEL(cache_trace) {
     float2 changed = float2(0.0f);
     for (int k = 0; k <= CACHE_BOUNCES; k++) {
         Hit h;
-        if (!trace_bounce(F, origin, dir, h)) { end = sky_radiance(F, dir); break; }
+        float counts;
+        if (!trace_between(F, origin, dir, rng, h, counts)) { end = sky_radiance(F, dir); break; }
         Bounce s = rough_bounce(F, origin + dir * h.t, dir, h);
+        if (k > 0) lamps[k - 1] += lamp_touched(F, s, dir, h.t);
         pick_side(s, rng);
+        s.white *= counts;
+        s.diffuse *= counts;
         // Lamps count where they shine on a surface, and here only for what they give back.
         if (k == CACHE_BOUNCES) {
             float3 all, sunless;
-            if (cache_light_changed(F, s.p, s.ng, 1e6f, rng, all, sunless, end_apart, changed)) end = sent_back(F, s, dir, sunless, max(all - sunless, float3(0.0f)));
+            if (cache_light_changed(F, s.p, s.ng, s.layer, 1e6f, rng, all, sunless, end_apart, changed)) end = sent_back(F, s, dir, sunless, max(all - sunless, float3(0.0f)));
+            else if (cloth_here(F) != 0u && s.layer != 0u) {
+                // Few rays come behind layers of cloth, so what is not known there yet would be missing for long.
+                float3 from_sun;
+                sunless = explore(F, s.p, s.ng, rng, from_sun);
+                end = sent_back(F, s, dir, sunless, from_sun);
+            }
             end_apart = s.white * max(end_apart, float3(0.0f));
             changed *= luminance(s.white);
             break;
@@ -41,10 +52,11 @@ KERNEL(cache_trace) {
         origin = offset_origin(s.p, s.ng);
         ps[k] = s.p;
         ns[k] = s.ng;
+        layers[k] = s.layer;
         white[k] = s.white;
         sun[k] = sun_shadowed(F, s.p, s.n, s.ng, rng);
         sunny[k] = sent_back(F, s, dir, float3(0.0f), sun[k]);
-        lamps[k] = fixed_lamps_on(F, s.p, s.n, s.ng, 3, rng);
+        lamps[k] = fixed_lamps_on(F, s.p, s.n, s.ng, 3, true, rng);
         apart[k] = spots_on(F, s.p, s.ng, rng);
         count = k + 1;
         basis(s.n, t, b);
@@ -53,7 +65,7 @@ KERNEL(cache_trace) {
     }
     for (int k = count - 1; k >= 0; k--) {
         float3 sunless = lamps[k] + end, from_apart = apart[k] + end_apart;
-        changed = cache_add_changed(F, ps[k], ns[k], sunless + sun[k], sunless, from_apart, changed, rng) * luminance(white[k]);
+        changed = cache_add_changed(F, ps[k], ns[k], layers[k], sunless + sun[k], sunless, from_apart, changed, rng) * luminance(white[k]);
         end = white[k] * sunless + sunny[k];
         end_apart = white[k] * from_apart;
     }
@@ -79,7 +91,7 @@ void clear_sums(FRAME, uint at) {
     }
 }
 
-void resolve_cell_apart(FRAME, uint at, uint count) {
+void resolve_cell_apart(FRAME, uint at, uint key, uint count) {
     CellApart c;
     if (F.relight != 0u || !lamps_apart(F) || apart_anew(F)) {
         c.light = float3(0.0f);
@@ -92,7 +104,7 @@ void resolve_cell_apart(FRAME, uint at, uint count) {
         if (count > 0u) {
             CellApartSum s = F.sums_apart[at];
             float all = min(c.known + float(count), APART_SAMPLES), w = min(float(count) / all, 1.0f);
-            c.light = mix(float3(c.light), float3(float(s.r), float(s.g), float(s.b)) * (left / (CELL_UNIT * float(count) * max(F.state[0].exposure_before, 1e-9f))), w);
+            c.light = mix(float3(c.light), float3(float(s.r), float(s.g), float(s.b)) * (left / (cell_unit(key) * float(count) * max(F.state[0].exposure_before, 1e-9f))), w);
             c.known = all;
         }
     }
@@ -106,7 +118,8 @@ KERNEL_LINE(cache_resolve) {
     // Always empty the half selected by frame parity. Fog borrows it next.
     float jump = F.state[0].exposure / max(F.state[0].exposure_before, 1e-9f);
     if (F.relight == 0u && !lamps_changed(F) && jump > 0.8f && jump < 1.25f && (at >= F.cache_size / 2u) != ((F.frame & 1u) != 0u)) return;
-    if (F.cache_keys[at] == 0u) return;
+    uint key = F.cache_keys[at];
+    if (key == 0u) return;
     // Only the two count words matter until another ray arrives.
     uint count = F.cells[at].count, samples = F.sums[at].count;
     // What was gathered under another light is wrong now.
@@ -118,7 +131,7 @@ KERNEL_LINE(cache_resolve) {
         uint rng = random_seed(uint2(at, 0u), F.frame, 22u);
         have = max(uint(float(have) * exp(-2.0f * F.delta_time * min(F.state[0].fading * 10.0f, 4.0f)) + random(rng)), 4u);
     }
-    if (has_apart_tables(F)) resolve_cell_apart(F, at, samples);
+    if (has_apart_tables(F)) resolve_cell_apart(F, at, key, samples);
     if (samples == 0u) {
         age++;
         if (age > 90u) F.cache_keys[at] = have = age = 0u;
@@ -127,7 +140,7 @@ KERNEL_LINE(cache_resolve) {
     }
     Cell c = F.cells[at];
     CellSum s = F.sums[at];
-    float k = 1.0f / (CELL_UNIT * float(s.count) * max(F.state[0].exposure_before, 1e-9f));
+    float k = 1.0f / (cell_unit(key) * float(s.count) * max(F.state[0].exposure_before, 1e-9f));
     float now = saturate(float(s.changed) / (255.0f * float(s.count)));
     have = min(have + s.count, F.steady_light != 0u && light_spreads(F) ? min(F.cache_memory, CACHE_STIRRED) : F.cache_memory);
     float w = max(float(s.count) / float(have), now);

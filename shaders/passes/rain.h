@@ -47,7 +47,7 @@ float3 light_in_drops(FRAME, float3 p, float3 dir, INOUT(uint) rng) {
     if (!trace_bounce(F, p, d, h)) return light + sky_radiance(F, d);
     Bounce b = rough_bounce(F, p + d * h.t, d, h);
     pick_side(b, rng);
-    if (cache_light(F, b.p, b.ng, 1e6f, rng, all, sunless)) light += b.white * all;
+    if (cache_light(F, b.p, b.ng, b.layer, 1e6f, rng, all, sunless)) light += b.white * all;
     return light;
 }
 
