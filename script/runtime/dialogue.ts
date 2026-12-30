@@ -7,7 +7,7 @@ import type { ChoiceDef, DialogueDef, StepDef } from "./defs.js"
 import { halt, turn } from "./people.js"
 import { Refusal, unknown } from "./refusal.js"
 import { flat, headingTo } from "./vec.js"
-import type { PersonState, World } from "./world.js"
+import type { PersonState, ThingState, World } from "./world.js"
 
 export interface TalkState {
   name: string
@@ -53,7 +53,14 @@ function go(w: World, to: string | null | undefined): void {
   if (!said(t, d).length) settle(w, t, d)
   else tell(w, t, d)
 }
-function tell(w: World, t: TalkState, d: StepDef): void { const [who, text] = said(t, d)[t.line]!; w.story.add(w.s.time, `line ${text}`, `${who ?? "the narrator"} says "${text}"`); w.s.camera.jumps = true }
+/** Whoever says a line: a character, the player or a thing, such as a radio. */
+const speakerOf = (w: World, who: string): PersonState | ThingState | null => w.person(who) ?? w.thing(who)
+function tell(w: World, t: TalkState, d: StepDef): void {
+  const [who, text] = said(t, d)[t.line]!
+  if (who !== null && !speakerOf(w, who)) throw unknown(`speaker in the step ${t.step} of the dialogue ${t.name}`, who, ["player", ...w.s.people.map(p => p.name), ...w.s.things.map(x => x.name)])
+  w.story.add(w.s.time, `line ${text}`, `${who ?? "the narrator"} says "${text}"`)
+  w.s.camera.jumps = true
+}
 /** After the last line of a step: the choices, or the next step. */
 function settle(w: World, t: TalkState, d: StepDef): void {
   if (choices(w).length) { t.chooses = true; t.begun = w.s.time; return }
@@ -95,7 +102,7 @@ export function dialogueFace(w: World): object | null {
   const t = w.s.talk
   if (!t) return null
   const [who, text] = said(t, stepOf(w, t))[t.line] ?? [null, ""]
-  const x = who === null ? null : w.person(who)
+  const x = who === null ? null : speakerOf(w, who)
   return { who: x ? w.labelOf(x) : "", by: who, text, choices: t.chooses ? choices(w).map((c, n) => ({ text: c.text, choose: () => choose(w, n) })) : [], next: () => goOn(w) }
 }
 export const speaks = (w: World, name: string): boolean => { const t = w.s.talk; return t !== null && !t.chooses && w.s.time - t.begun < 6 && said(t, stepOf(w, t))[t.line]?.[0] === name }

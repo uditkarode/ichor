@@ -8,6 +8,7 @@ priv fn spare_of(text: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoE
 
 test "fields in extras that nothing reads are found with what has them" { provide { std.sys.MemFs } {
     assert spare_of("\"materials\":[{\"name\":\"wine\",\"extras\":{\"is\":\"glass\",\"vesel\":true}},{\"extras\":{\"vesel\":1,\"dust\":0.5}}]")? == ["\"vesel\" in the extras of its material \"wine\", its material 1"]
+    assert spare_of("\"animations\":[{\"name\":\"hit\",\"extras\":{\"hangs\":{\"left\":true,\"right\":[[0,0.5]]}}}]")?.len() == 0
     // Two with the same name are said once.
     assert spare_of("\"animations\":[{\"name\":\"hit\",\"extras\":{\"spead\":1}},{\"name\":\"hit\",\"extras\":{\"spead\":1}}]")? == ["\"spead\" in the extras of its clip \"hit\""]
     std.sys.Fs.symlink("a.gltf", "link.gltf")?
@@ -47,4 +48,18 @@ test "all that the engine takes in is read, and the message lists it" { provide 
     assert !theirs.own && theirs.fields.len() == 1 && theirs.fields[0].field == "a"
     std.sys.Fs.write("c.glb", std.bytes.of_str("no model"))?
     assert spare_fields("c.glb")?.fields.len() == 0
+} }
+
+test "parts of a file that don't show are told, and what is read is not" { provide { std.sys.MemFs } {
+    let used = "\"extensionsUsed\":[\"KHR_lights_punctual\",\"KHR_materials_sheen\",\"KHR_materials_unlit\"]"
+    let cloth = "\"materials\":[{\"name\":\"cloth\",\"extensions\":{\"KHR_materials_ior\":{\"ior\":1.4},\"KHR_materials_specular\":{\"specularColorTexture\":{\"index\":0}}}}]"
+    let wires = "\"meshes\":[{\"name\":\"wires\",\"primitives\":[{\"mode\":1},{\"targets\":[{}]}]}],\"accessors\":[{\"max\":[0]}]"
+    let clip = "\"animations\":[{\"name\":\"still\",\"samplers\":[{\"input\":0}],\"channels\":[{\"target\":{\"path\":\"pointer\"}}]}]"
+    let _ = spare_of("$used,$cloth,$wires,$clip")?
+    let all = spare_fields("a.gltf")?.parts
+    let words = ["KHR_lights_punctual is not read", "KHR_materials_sheen is not read", "\"specularColorTexture\" in KHR_materials_specular of its material \"cloth\"", "\"wires\" has lines or points in 1 of its 2 parts", "\"wires\" has other shapes", "\"still\" has 1 tracks", "\"still\" has no length"]
+    assert all.len() == words.len()
+    for i in 0..words.len() { assert all[i].contains(words[i]) }
+    write_square(("?", "?"))?
+    assert spare_fields("a.gltf")?.parts.len() == 0
 } }

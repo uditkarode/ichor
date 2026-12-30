@@ -1,0 +1,32 @@
+/// Where games take hold of garments: the places that a garment's file names under `grips`.
+namespace ichor.clothes
+
+/// The points of the sheet of a garment that whoever holds it at a place has in hand: all along a part of an edge, or the three around a spot.
+pub fn Made.held(m: Made, g: Garment, h: Handle) -> Vec<u32> {
+    let middle = 0.5 * (h.from_ + h.to)
+    let (piece, at) = match h.at {
+        .Spot { piece, at } => (piece, at)
+        .Along { side } => {
+            let c: view Cut = m.cuts[side.piece.to_u64()]
+            if c.edges.len() > 0 {
+                let (line, shares) = (c.edges[side.edge.to_u64()].clone(), c.shares[side.edge.to_u64()].clone())
+                let out = [c.points[line[i].to_u64()] for i in 0..line.len() if shares[i] >= h.from_ && shares[i] <= h.to]
+                if out.len() > 0 { return out }
+                let near: u64 = 0
+                for i in 0..line.len() { if (shares[i] - middle).abs() < (shares[near] - middle).abs() { near = i } }
+                return [c.points[line[near].to_u64()]]
+            }
+            // A pocket that is only drawn has no cloth of its own, so whoever takes it has that which it is on.
+            (side.piece, g.piece(side.piece).along(side.edge, [middle])[0])
+        }
+    }
+    let (own, there) = g.ground(piece, at)
+    let .Some(s) = m.cuts[own.to_u64()].spot(there) else { return [] }
+    m.sheet.triangles[s.triangle.to_u64()].points.to_vec()
+}
+
+/// The points that a garment of an outfit is held by at the place with this name, or none when its file has no such place.
+pub fn Drape.held(d: Drape, garment: u64, name: str) -> Option<Vec<u32>> {
+    for h in d.garments[garment].grips { if h.name == name { return .Some(Made { sheet: d.sheets[garment].clone(), cuts: d.cuts[garment].clone() }.held(d.garments[garment], h)) } }
+    .None
+}

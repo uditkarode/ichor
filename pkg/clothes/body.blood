@@ -11,6 +11,10 @@ pub struct Body {
     pub points: Vec<math.Vec3>
     pub triangles: Vec<[u32; 3]>
     pub joints: Joints
+    /// How high the floor is that it stands on, from which its heights count. Feet that point down while trousers are put on go below it.
+    pub floor: f32
+    /// What it measures, where that was found in another pose than this one.
+    stood: Option<Measures> = .None
     /// The triangles of what it wears already, with the limb that each goes around.
     worn: Vec<([math.Vec3; 3], Limb)> = []
 }
@@ -21,21 +25,26 @@ pub struct Body {
     /// Left and right: shoulder, elbow, wrist and hip, knee, ankle.
     pub arms: [[math.Vec3; 3]; 2]
     pub legs: [[math.Vec3; 3]; 2]
+    /// Where the toes begin.
+    pub toes: [math.Vec3; 2]
 }
 
-priv fn joint(s: ichor.scene.Skeleton, places: [math.Transform], name: str) -> math.Vec3 fails { Fault } {
-    let .Some(i) = s.names.find_index(|n| n == name) else { fail Fault { at: "the body", why: "it has no bone called $name", right: "a figure that ichor add character made" } }
-    places[i].translation
+/// The joint that is this for a person, by its name in `ichor.scene.ROLES`.
+fn joint_of(s: ichor.scene.Skeleton, role: str) -> u64 fails { Fault } {
+    s.joint(role) ?? fail Fault { at: "the body", why: "it does not say which of its joints is $role", right: "the figure of a person, as ichor help bodies tells" }
 }
 
-/// A body out of its skin. `places` has where each bone is then.
+priv fn joint(s: ichor.scene.Skeleton, places: [math.Transform], role: str) -> math.Vec3 fails { Fault } { places[joint_of(s, role)?].translation }
+
+/// A body out of its skin, which stands on its lowest point. `places` has where each bone is then.
 pub fn Body.new(s: ichor.scene.Skeleton, places: [math.Transform], move points: Vec<math.Vec3>, move triangles: Vec<[u32; 3]>) -> Body fails { Fault } {
     let j = Joints {
-        pelvis: joint(s, places, "Pelvis")?, neck: joint(s, places, "Neck")?, head: joint(s, places, "Head")?
-        arms: [[joint(s, places, "L UpperArm")?, joint(s, places, "L Forearm")?, joint(s, places, "L Hand")?], [joint(s, places, "R UpperArm")?, joint(s, places, "R Forearm")?, joint(s, places, "R Hand")?]]
-        legs: [[joint(s, places, "L Thigh")?, joint(s, places, "L Calf")?, joint(s, places, "L Foot")?], [joint(s, places, "R Thigh")?, joint(s, places, "R Calf")?, joint(s, places, "R Foot")?]]
+        pelvis: joint(s, places, "hips")?, neck: joint(s, places, "neck")?, head: joint(s, places, "head")?
+        arms: [[joint(s, places, "leftUpperArm")?, joint(s, places, "leftLowerArm")?, joint(s, places, "leftHand")?], [joint(s, places, "rightUpperArm")?, joint(s, places, "rightLowerArm")?, joint(s, places, "rightHand")?]]
+        legs: [[joint(s, places, "leftUpperLeg")?, joint(s, places, "leftLowerLeg")?, joint(s, places, "leftFoot")?], [joint(s, places, "rightUpperLeg")?, joint(s, places, "rightLowerLeg")?, joint(s, places, "rightFoot")?]]
+        toes: [joint(s, places, "leftToes")?, joint(s, places, "rightToes")?]
     }
-    Body { points: move points, triangles: move triangles, joints: j }
+    Body { floor: points.fold(std.f32.MAX) { s, p => std.f32.min(s, p.y) }, points: move points, triangles: move triangles, joints: j }
 }
 
 /// One closed line where a plane cuts through the skin, out of pieces in no order.
@@ -139,7 +148,15 @@ fn at_height(joints: [math.Vec3], y: f32) -> math.Vec3 {
 
 /// Places in the middle of the trunk and of a leg at a height.
 fn Body.spine(b: Body, y: f32) -> math.Vec3 { if y < b.joints.pelvis.y { math.Vec3.new(b.joints.pelvis.x, y, b.joints.pelvis.z) } else { at_height([b.joints.pelvis, b.joints.neck], y) } }
-fn Body.leg_bone(b: Body, side: u64, y: f32) -> math.Vec3 { at_height(b.joints.legs[side], y) }
+fn Body.leg_bone(b: Body, side: u64, y: f32) -> math.Vec3 { let l = b.joints.legs[side]; at_height([l[0], l[1], l[2], b.joints.toes[side]], y) }
+
+/// The place of the bones of an arm that is nearest to `p`.
+fn Body.arm_bone(b: Body, side: u64, p: math.Vec3) -> math.Vec3 {
+    let a = b.joints.arms[side]
+    let on: fn(math.Vec3, math.Vec3, math.Vec3) -> math.Vec3 = { a, b, p => let way = b.sub(a); a.add(way.scale(std.f32.clamp(p.sub(a).dot(way) / way.dot(way), 0.0, 1.0))) }
+    let (upper, lower) = (on(a[0], a[1], p), on(a[1], a[2], p))
+    if upper.distance(p) < lower.distance(p) { upper } else { lower }
+}
 
 /// What a tape touches around the trunk or a leg at a height, from the origin on with x to the left and y to the front.
 fn Body.level(b: Body, y: f32, inside: math.Vec3) -> Vec<math.Vec2> { b.ring(math.Vec3.new(0.0, y, 0.0), math.Vec3.Y, math.Vec3.X, inside) }
@@ -190,8 +207,9 @@ fn Body.crotch(b: Body) -> f32 {
 
 /// All measures of a body, by the names in `MEASURES`.
 pub fn Body.measures(b: Body) -> Measures {
+    if b.stood is .Some(m) { return m.clone() }
     let j = b.joints
-    let (low, high) = (b.points.fold(std.f32.MAX) { s, p => std.f32.min(s, p.y) }, b.points.fold(-std.f32.MAX) { s, p => std.f32.max(s, p.y) })
+    let (low, high) = (b.floor, b.points.fold(-std.f32.MAX) { s, p => std.f32.max(s, p.y) })
     let m = Measures {}
     let mean: fn([[math.Vec3; 3]; 2], u64) -> f32 = { of, k => (of[0][k].y + of[1][k].y) * 0.5 }
     let (hip, shoulder, knee, ankle) = (mean(j.legs, 0), mean(j.arms, 0), mean(j.legs, 1), mean(j.legs, 2))
@@ -205,6 +223,7 @@ pub fn Body.measures(b: Body) -> Measures {
     m.put("neck_height", j.neck.y - low)
     m.put("shoulder_height", shoulder - low)
     m.put("chest_height", chest.0 - low)
+    m.put("underarm_height", underarm - low)
     m.put("waist_height", waist - low)
     m.put("hip_height", seat - low)
     m.put("inseam", crotch - low)

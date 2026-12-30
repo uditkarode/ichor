@@ -50,8 +50,9 @@ uint side_of(float3 n) {
 float3 patch_place(float3 p, float3 ng, float size) { return (p + ng * (size * 0.1f)) / size; }
 
 struct PatchKey { uint first, key; };
-PatchKey patch_key(FRAME, int3 at, int level, uint side) {
-    uint h = hash_combine(hash_combine(hash_combine(uint(at.x), uint(at.y)), uint(at.z)), uint(level) * 8u + side);
+// Both sides of thin cloth have cells of their own, since where it folds they face the same way: `face` is as `cloth_face` has it.
+PatchKey patch_key(FRAME, int3 at, int level, uint side, uint face) {
+    uint h = hash_combine(hash_combine(hash_combine(uint(at.x), uint(at.y)), uint(at.z)), uint(level) * 8u + side + face * 1024u);
     PatchKey k;
     k.first = h & (F.patch_count - 1u) & ~(PATCH_PROBES - 1u);
     k.key = max(hash1(h ^ 0x5bd1e995u ^ uint(at.x) * 73856093u ^ uint(at.z) * 19349663u), 1u);
@@ -61,8 +62,8 @@ uint patch_find(FRAME, PatchKey k) {
     for (uint i = 0u; i < PATCH_PROBES; i++) if (F.patch_keys[k.first + i] == k.key) return k.first + i;
     return NO_HIT;
 }
-uint patch_claim(FRAME, float3 p, float3 ng, int level) {
-    PatchKey k = patch_key(F, int3(floor(patch_place(p, ng, patch_size(level)))), level, side_of(ng));
+uint patch_claim(FRAME, float3 p, float3 ng, uint face, int level) {
+    PatchKey k = patch_key(F, int3(floor(patch_place(p, ng, patch_size(level)))), level, side_of(ng), face);
     for (uint i = 0u; i < PATCH_PROBES; i++) if (atomic_get(F.patch_keys[k.first + i]) == k.key) return k.first + i;
     for (uint i = 0u; i < PATCH_PROBES; i++) {
         uint key = atomic_claim(F.patch_keys[k.first + i], 0u, k.key);
@@ -184,7 +185,7 @@ void settle_bounced(INOUT(Bounced) b, float found) {
     b.known = b.known / found * saturate(found * 8.0f);
 }
 
-BouncedBoth patches_of(FRAME, float3 p, float3 ng, float3 n, float3 to, float rough, int level) {
+BouncedBoth patches_of(FRAME, float3 p, float3 ng, uint face, float3 n, float3 to, float rough, int level) {
     BouncedBoth b;
     b.most = b.apart = no_bounced();
     bool both = lamps_apart(F);
@@ -206,7 +207,7 @@ BouncedBoth patches_of(FRAME, float3 p, float3 ng, float3 n, float3 to, float ro
             }
             float w = w3.x * w3.y * w3.z * faces[axis];
             if (w < 0.004f) continue;
-            uint at = patch_find(F, patch_key(F, int3(c), level, side));
+            uint at = patch_find(F, patch_key(F, int3(c), level, side, face));
             if (at == NO_HIT) continue;
             Patch s = F.patches[at];
             if ((s.count & 0xffffu) == 0u) continue;
@@ -240,24 +241,24 @@ void even_bounced(INOUT(Bounced) all) {
 }
 
 // Blends two sizes of cells, so that no line shows where one takes over from the other.
-Bounced bounced_at(FRAME, float3 p, float3 ng, float3 n, float3 to, float rough, bool moves) {
+Bounced bounced_at(FRAME, float3 p, float3 ng, uint face, float3 n, float3 to, float rough, bool moves) {
     float l = patch_level(F, p, moves);
     int level = int(floor(l));
     float more = smoothstep(0.6f, 1.0f, l - float(level));
     bool both = lamps_apart(F);
-    BouncedBoth all, a = patches_of(F, p, ng, n, to, rough, level);
+    BouncedBoth all, a = patches_of(F, p, ng, face, n, to, rough, level);
     all.most = all.apart = no_bounced();
     add_bounced(all.most, a.most, 1.0f - more);
     add_bounced(all.apart, a.apart, 1.0f - more);
     // Where a cell knows little, the larger ones count.
     float of_most = more + (1.0f - more) * (1.0f - a.most.known), of_apart = both ? more + (1.0f - more) * (1.0f - a.apart.known) : 0.0f;
     if (max(of_most, of_apart) > 0.03f) {
-        a = patches_of(F, p, ng, n, to, rough, level + 1);
+        a = patches_of(F, p, ng, face, n, to, rough, level + 1);
         add_bounced(all.most, a.most, of_most);
         add_bounced(all.apart, a.apart, of_apart);
     }
     if (all.most.known < 0.3f || both && all.apart.known < 0.3f) {
-        a = patches_of(F, p, ng, n, to, rough, level + 3);
+        a = patches_of(F, p, ng, face, n, to, rough, level + 3);
         add_bounced(all.most, a.most, max(0.3f - all.most.known, 0.0f));
         add_bounced(all.apart, a.apart, max(0.3f - all.apart.known, 0.0f));
     }
@@ -273,17 +274,17 @@ Bounced bounced_at(FRAME, float3 p, float3 ng, float3 n, float3 to, float rough,
 
 // The light on a white surface from one cell, that around the point moved by chance: `u` is from 0 to 1. The mean over many rays is the
 // blend of `bounced_at` for the axis that the surface faces most.
-Bounced bounced_by_chance(FRAME, float3 p, float3 ng, float3 n, bool moves, float3 u, float pick) {
+Bounced bounced_by_chance(FRAME, float3 p, float3 ng, uint face, float3 n, bool moves, float3 u, float pick) {
     float l = patch_level(F, p, moves);
     int level = int(floor(l)) + (pick < smoothstep(0.6f, 1.0f, fract(l)) ? 1 : 0);
     uint side = side_of(ng), axis = side >> 1;
     float3 q = patch_place(p, ng, patch_size(level)), moved = q + u - 0.5f;
     if (abs(ng[axis]) > 0.985f) moved[axis] = q[axis];
     Bounced b = no_bounced();
-    uint at = patch_find(F, patch_key(F, int3(floor(moved)), level, side));
-    if (at == NO_HIT) at = patch_find(F, patch_key(F, int3(floor(q)), level, side));
+    uint at = patch_find(F, patch_key(F, int3(floor(moved)), level, side, face));
+    if (at == NO_HIT) at = patch_find(F, patch_key(F, int3(floor(q)), level, side, face));
     // Out of sight there are only the larger ones, if any.
-    if (at == NO_HIT) at = patch_find(F, patch_key(F, int3(floor(patch_place(p, ng, patch_size(level + 3)))), level + 3, side));
+    if (at == NO_HIT) at = patch_find(F, patch_key(F, int3(floor(patch_place(p, ng, patch_size(level + 3)))), level + 3, side, face));
     if (at == NO_HIT) return b;
     Patch s = F.patches[at];
     add_patch(b, s, 1.0f, n, n, 0.667f);

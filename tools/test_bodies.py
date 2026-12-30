@@ -1,8 +1,11 @@
 # /// script
 # requires-python = ">=3.12,<3.14"
 # dependencies = [
-#     "DracoPy==2.2.0", "meshoptimizer==0.2.30a0", "etcpak==0.9.15", "numba==0.68.1", "pillow==13.0.0", "numpy==2.5.5", "scipy==1.18.1",
+#     "DracoPy==2.2.0", "meshoptimizer==0.2.30a0", "etcpak==0.9.15", "numba==0.68.1", "pillow==13.0.0", "numpy==2.5.5", "scipy==1.18.1", "gpytoolbox==0.3.8",
 # ]
+# [tool.uv]
+# # gpytoolbox 0.3.8 asks for older ones, and remeshes to the same points with these.
+# override-dependencies = ["numpy==2.5.5", "scipy==1.18.1"]
 # ///
 """Tests what `ichor add character`, `ichor check body` and `ichor add clip` take and refuse, with a small body made here.
 
@@ -10,13 +13,17 @@ Run it with: uv run tools/test_bodies.py [NAME OF A TEST ...]
 """
 import argparse
 import copy
+import io
 import json
 import pathlib
+import re
 import shutil
 import struct
 import subprocess
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 import numpy as np
 from PIL import Image
@@ -24,10 +31,15 @@ from scipy.spatial.transform import Rotation
 
 import add_character
 import add_clip
+import bvh
 import check_body
 import figure_motion as motion
+import figure_read
+import figure_told
+import figure_solid
 import clip_says
 import licenses
+import moves
 from figure_bones import MORE, REQUIRED
 from figure_fit import unit
 from figure_read import Refused
@@ -113,6 +125,17 @@ class Body:
 
     def node(self, name):
         return next(n for n in self.g["nodes"] if n["name"] == name)
+
+    def texture(self, color, coordinates=0, **more):
+        """A small picture of one color, as a material names it."""
+        out = io.BytesIO()
+        Image.new("RGB", (4, 4), color).save(out, "PNG")
+        self.data += bytes(-len(self.data) % 4)
+        self.g["bufferViews"].append({"buffer": 0, "byteOffset": len(self.data), "byteLength": len(out.getvalue())})
+        self.data += out.getvalue()
+        self.g.setdefault("images", []).append({"bufferView": len(self.g["bufferViews"]) - 1, "mimeType": "image/png"})
+        self.g.setdefault("textures", []).append({"source": len(self.g["images"]) - 1})
+        return {"index": len(self.g["textures"]) - 1, "texCoord": coordinates} | more
 
     def clip(self, name, moves, seconds=1.0, extras=None):
         """Adds a clip that turns bones or moves the hips. `moves` has a function of the share of the time for each."""
@@ -349,6 +372,68 @@ class Bodies(Case):
         self.assertEqual(out["face_moves"], ["eyes", "lids"])
         self.assertTrue((self.game / "out/man.png").exists())
 
+    def test_stated_joints_stay_where_they_are(self):
+        # A spine right above the legs, a chest without an upper chest, and shoulders at the breastbone.
+        moved = {"spine": ("hips", (0, 0.905, 0)), "chest": ("spine", (0, 1.24, -0.01)), "upperChest": ("chest", (0, 1.28, -0.02)), "leftShoulder": ("upperChest", (0.1, 1.3, 0.02)), "rightShoulder": ("upperChest", (-0.1, 1.3, 0.02))}
+        with mock.patch.dict(JOINTS, moved):
+            path = Body().write(self.folder / "man.glb", SAID | {"bones": SAID["bones"] | {"upperChest": None}})
+        out = self.add(path)
+        at = self.figure()[1]
+        bones = self.figure()[0]["skins"][0]["extras"]["bones"]
+        for b in ("spine", "chest", "leftShoulder", "rightShoulder"):
+            np.testing.assert_allclose(at[bones[b]], moved[b][1], atol=1e-4, err_msg=b)
+        # What the body lacks is between its neighbors.
+        self.assertTrue(1.24 < at[bones["upperChest"]][1] < 1.44)
+        self.assertEqual([n.split()[0] for n in out["notes"]], ["leftShoulder", "rightShoulder"])
+        self.assertIn("From 35 on it is taken to be at rest there", out["notes"][0])
+
+    def test_joints_with_which_nobody_can_bend_are_refused(self):
+        for moved, words in (
+            ({"chest": ("spine", (0, 1.0, 0))}, ('chest ("Bone.chest") is no higher than spine ("Bone.spine")', "say null for a chest")),
+            ({"spine": ("hips", (0, 0.88, 0))}, ('spine ("Bone.spine") is no higher than the middle of both upper legs',)),
+            ({"leftShoulder": ("upperChest", (0.17, 1.4, -0.02))}, ('leftShoulder ("Bone.leftShoulder") is no farther in than leftUpperArm', '"leftShoulder": null')),
+            ({"rightShoulder": ("upperChest", (-0.16, 1.45, -0.02))}, ('rightShoulder ("Bone.rightShoulder") is only 3% of the way between both arms farther in than rightUpperArm', "from 5% on")),
+        ):  # fmt: skip
+            with mock.patch.dict(JOINTS, moved):
+                body = Body()
+            self.refused(lambda: self.check(body), *words)
+        # A shoulder that nobody states is made.
+        with mock.patch.dict(JOINTS, {"leftShoulder": ("upperChest", (0.17, 1.4, -0.02))}):
+            body = Body()
+        self.assertTrue(self.check(body, SAID | {"bones": SAID["bones"] | {"leftShoulder": None}})["ok"])
+
+    def test_a_shoulder_that_is_made_is_told(self):
+        line = lambda s: f"{s}Shoulder, so it is put at 35% of the way from the middle between both arms to {s}UpperArm, and 1% of the height of the body above that. It does not rise with the arm"
+        for gone in ([], ["right"], ["left", "right"]):
+            lacks = self.check(said=SAID | {"bones": SAID["bones"] | {f"{s}Shoulder": None for s in gone}})["lacks"]
+            self.assertEqual([x for x in lacks if "Shoulder" in x], [line(s) for s in gone])
+        self.add(self.folder / "man.glb")
+        at, high = self.figure()[1], 1.78
+        np.testing.assert_allclose(at["L Clavicle"], [0.35 * 0.17, 1.4 + 0.01 * high, -0.02], atol=2e-3)
+        lacks = self.check(said=SAID | {"bones": SAID["bones"] | {"rightToes": None}})["lacks"]
+        self.assertIn("rightToes, so its feet bend where those of most people do", lacks)
+
+    def test_the_fabrics_have_to_be_there(self):
+        self.assertIn("denim", figure_told.fabrics())
+        path = self.folder / "fabrics.blood"
+        for text in ("pub const OTHERS: [str; 1] = [\"wool\"]", "FABRICS: [str; 1] = [\"\"]"):
+            path.write_text(text)
+            self.refused(lambda: figure_told.fabrics(path), "fabrics.blood has no names of fabrics")
+
+    def test_a_hand_with_few_knuckles_says_where_it_points(self):
+        for bones, points in (([], "the farthest of what moves with it"), (["leftIndexProximal"], "leftIndexProximal")):
+            gone = {f"left{f}Proximal": None for f in ("Index", "Middle", "Ring", "Little") if f"left{f}Proximal" not in bones}
+            lacks = self.check(said=SAID | {"bones": SAID["bones"] | gone})["lacks"]
+            self.assertEqual([x for x in lacks if "hand is turned" in x], [f"two or more of leftIndexProximal, leftMiddleProximal, leftRingProximal, leftLittleProximal, so the left hand is turned as its forearm is and points to {points}, or straight on where that is over 45 degrees aside"])
+
+    def test_labels_need_texture_coordinates(self):
+        Image.new("RGB", (8, 8), (255, 0, 0)).save(self.folder / "what.png")
+        (self.folder / "what.json").write_text(json.dumps({"#ff0000": {"is": "skin"}}))
+        body = Body()
+        del body.g["meshes"][0]["primitives"][2]["attributes"]["TEXCOORD_0"]
+        self.refused(lambda: self.check(body, SAID | {"materials": SAID["materials"] | {"shirt": {"labels": "what.png"}}}), 'the mesh "body" has no texture coordinates', "what.png")
+        self.assertTrue(self.check(body)["ok"])
+
     def test_cloth_can_say_how_many_meters_it_is(self):
         self.add(Body().write(self.folder / "man.glb", SAID | {"materials": SAID["materials"] | {"shirt": {"is": "cloth", "fabric": "wool", "bolt": [1.5, 0.75, 90]}}}))
         made = next(m for m in self.figure()[0]["materials"] if m["name"].startswith("man_cloth_2"))
@@ -358,6 +443,29 @@ class Bodies(Case):
         out = self.add(Body().write(self.folder / "man.glb", SAID | {"materials": SAID["materials"] | {"shirt": {"is": "cloth", "fabric": "none"}}}))
         made = next(m for m in self.figure()[0]["materials"] if m["name"].startswith("man_cloth_2"))
         self.assertEqual((made["extras"]["layer"], made["extras"]["fabric"], out["materials"]["shirt"]), ("cloth", "none", "cloth"))
+
+    def test_a_body_without_clothes_of_its_own_can_wear_garments(self):
+        bare = {m: {"is": "skin"} for m in ("skin", "shirt", "trousers")} | {"eyes": {"is": "eyes"}, "shoes": {"is": "thing"}}
+        out = self.add(Body().write(self.folder / "bare.glb", SAID | {"materials": bare}), "bare")
+        self.assertEqual(out["wears_garments"], "yes")
+        g, _ = self.figure("bare")
+        [solid] = [i for i, n in enumerate(g["nodes"]) if n.get("extras") == {"solid": "cloth"}]
+        self.assertIn(solid, g["scenes"][0]["nodes"])
+        [part] = g["meshes"][g["nodes"][solid]["mesh"]]["primitives"]
+        self.assertNotIn("material", part)
+        self.assertEqual(sorted(part["attributes"]), ["JOINTS_0", "POSITION", "WEIGHTS_0"])
+        tris = np.frombuffer((self.game / "assets/figures/bare/bare.bin").read_bytes(), np.uint32, g["accessors"][part["indices"]]["count"], g["bufferViews"][g["accessors"][part["indices"]]["bufferView"]]["byteOffset"]).reshape(-1, 3)
+        self.assertGreater(len(tris), 5000)
+        self.assertEqual(figure_solid.fault(tris), "")
+
+    def test_who_can_wear_no_garments_is_told_why(self):
+        out = self.add(Body().write(self.folder / "man.glb", SAID))
+        self.assertEqual(out["wears_garments"], "no: it has clothes of its own")
+        # The boxes of the feet and of the toes share an edge, so their skin is no closed surface.
+        bare = {m: {"is": "skin"} for m in ("skin", "shirt", "trousers", "shoes")} | {"eyes": {"is": "eyes"}}
+        out = self.add(Body().write(self.folder / "torn.glb", SAID | {"materials": bare}), "torn")
+        self.assertIn("no: cloth can't lie on the skin: more than two triangles meet at an edge", out["wears_garments"])
+        self.assertFalse(any("extras" in n for n in self.figure("torn")[0]["nodes"]))
 
     def test_a_child_moves_as_a_woman_does(self):
         self.add(Body().write(self.folder / "kid.glb", SAID | {"person": "child"}), "kid", height=1.1)
@@ -422,6 +530,81 @@ class Bodies(Case):
         self.assertEqual(sorted({m["extras"]["layer"] for m in self.figure()[0]["materials"]}), ["cloth", "eyes", "hair", "skin"])
 
 
+class Models(Case):
+    """What is read out of a file, and what is left out of it."""
+
+    def read(self, body):
+        return figure_read.read(body.write(self.folder / "man.glb", SAID))
+
+    def looks(self, **more):
+        """The materials of a body whose first one has these fields, with a second set of texture coordinates."""
+        body = Body()
+        for p in body.g["meshes"][0]["primitives"]:
+            n = body.g["accessors"][p["attributes"]["POSITION"]]["count"]
+            p["attributes"]["TEXCOORD_1"] = body.numbers(np.full((n, 2), 0.25), "VEC2")
+        body.g["materials"][0] |= {k: f(body) for k, f in more.items()}
+        return self.read(body)
+
+    def test_a_relief_is_as_high_as_its_scale_says(self):
+        color = (178, 128, 220)
+        plain, twice = (np.asarray(self.looks(normalTexture=lambda b, s=s: b.texture(color, **s)).looks[0].normal.convert("RGB"))[0, 0] / 127.5 - 1 for s in ({}, {"scale": 2.0}))
+        np.testing.assert_allclose(plain, np.array(color) / 127.5 - 1, atol=1e-6)
+        self.assertAlmostEqual(twice[0] / twice[2], 2 * plain[0] / plain[2], delta=0.03)
+        self.assertAlmostEqual(np.linalg.norm(twice), 1, delta=0.01)
+
+    def test_pictures_that_lie_elsewhere_are_left_out(self):
+        rough = lambda b: {"baseColorTexture": b.texture((9, 9, 9)), "metallicRoughnessTexture": b.texture((0, 51, 102), 1), "metallicFactor": 0.5}
+        out = self.looks(pbrMetallicRoughness=rough, normalTexture=lambda b: b.texture((128, 128, 255), extensions={"KHR_texture_transform": {"scale": [2, 2]}}), emissiveTexture=lambda b: b.texture((255, 0, 0), 1), emissiveFactor=lambda b: [1, 1, 1])
+        look = out.looks[0]
+        self.assertEqual((look.normal, look.rough, look.metal, look.emissive, look.glow), (None, None, None, None, [0, 0, 0]))
+        self.assertAlmostEqual(look.roughness, 0.2)
+        self.assertAlmostEqual(look.metallic, 0.2)
+        self.assertEqual([x.split(" of 1 material: skin. ")[0] for x in out.left_out], [f"man.glb: left out the picture of the {k}" for k in ("metal and roughness", "relief", "glow")])
+        self.assertIn("so the mean of it is everywhere", out.left_out[0])
+        self.assertEqual(self.looks(pbrMetallicRoughness=lambda b: {"baseColorTexture": b.texture((9, 9, 9))}, normalTexture=lambda b: b.texture((128, 128, 255))).left_out, [])
+
+    def test_the_first_picture_says_where_all_lie(self):
+        out = self.looks(normalTexture=lambda b: b.texture((128, 128, 255), 1))
+        self.assertEqual((out.left_out, np.ptp(out.parts[0].uv), np.ptp(out.parts[1].uv)), ([], 0, 1))
+
+    def test_what_is_left_out_is_told(self):
+        self.assertNotIn("notes", self.check())
+        body = Body()
+        parts = body.g["meshes"][0]["primitives"]
+        for k in (0, 2):
+            body.g["materials"][k]["occlusionTexture"] = body.texture((200, 200, 200))
+        parts[0]["targets"] = [{"POSITION": body.numbers(np.zeros((3, 3)), "VEC3")}]
+        parts += [parts[1] | {"mode": 1}, parts[1] | {"indices": body.numbers(np.array([0, 1, 9999]), "SCALAR", 5125)}, parts[1] | {"indices": body.numbers(np.array([0]), "SCALAR", 5125)}]
+        said = SAID | {"face": dict.fromkeys(SAID["face"])}
+        notes = self.check(body, said)["notes"]
+        self.assertEqual(notes, [
+            "man.glb: left out the occlusion of 2 materials: skin, shirt. The engine finds itself how much light gets where",
+            "man.glb: left out damaged shapes: 1 blend shape: body.shut. They have another number of corners than their mesh",
+            "man.glb: left out lines and points of 1 mesh: body. They have no surface",
+            "man.glb: left out damaged parts of 1 mesh: body. Their triangles have corners that are not there",
+            "man.glb: left out empty parts of 1 mesh: body. They have no corners or no triangles",
+        ])  # fmt: skip
+        self.assertEqual(self.add(self.folder / "man.glb")["notes"], notes)
+
+    def test_extensions_that_nothing_reads_are_told(self):
+        body = Body()
+        for k, names in ((0, ("KHR_materials_transmission", "KHR_materials_clearcoat")), (1, ("KHR_materials_clearcoat", "VRMC_materials_mtoon")), (4, ("KHR_materials_emissive_strength", "KHR_materials_anisotropy", "KHR_materials_pbrSpecularGlossiness"))):
+            body.g["materials"][k]["extensions"] = {n: {} for n in names}
+        why = "Nothing here reads it, so the other fields of the material say all about its look"
+        self.assertEqual(self.read(body).left_out, [f"man.glb: left out KHR_materials_clearcoat of 2 materials: skin, eyes. {why}", f"man.glb: left out VRMC_materials_mtoon of 1 material: eyes. {why}"])
+        self.assertEqual(len(self.check(body)["notes"]), 2)
+        # VRM 0 has them in a list of its own.
+        body = Body()
+        shaders = ["VRM/MToon", "VRM_USE_GLTFSHADER", "VRM/MToon", "VRM/UnlitTexture"]
+        body.g["extensions"] = {"VRM": {"materialProperties": [{"name": "any", "shader": s} for s in shaders]}}
+        self.assertEqual(self.read(body).left_out, [f"man.glb: left out the shader VRM/MToon of 2 materials: skin, shirt. {why}", f"man.glb: left out the shader VRM/UnlitTexture of 1 material: trousers. {why}"])
+
+    def test_pictures_need_the_coordinates_that_they_name(self):
+        body = Body()
+        body.g["materials"][2]["pbrMetallicRoughness"]["baseColorTexture"] = body.texture((9, 9, 9), 1)
+        self.refused(lambda: self.read(body), 'the mesh "body" in man.glb has no TEXCOORD_1', 'its material "shirt"')
+
+
 SALUTE = {("rightUpperArm", "rotation"): lambda t: Rotation.from_euler("z", 40 * np.sin(np.pi * t), degrees=True).as_quat()}
 
 
@@ -441,7 +624,7 @@ class FromBlender(Case):
 
 class Clips(Case):
     def add(self, path, **how):
-        args = {"source": str(path), "game": str(self.game), "name": "", "does": "", "speed": None, "loops": "", "way": "", "clip": "", "begin": None, "end": None, "rest": None} | how
+        args = {"source": str(path), "game": str(self.game), "name": "", "does": "", "speed": None, "loops": "", "way": "", "height": "", "stands": "", "hangs": "", "clip": "", "begin": None, "end": None, "rest": None} | how
         return add_clip.add(argparse.Namespace(**args))
 
     def body(self, moves, name="Take 001", extras=None, said=None, body=None):
@@ -457,7 +640,30 @@ class Clips(Case):
         self.refused(lambda: self.add(path), count=4)
         self.refused(lambda: self.add(path, **whole | {"way": "sideways"}), "way=sideways")
         self.refused(lambda: self.add(path, **whole | {"name": "wave"}), "the library has 'wave' already")
+        self.refused(lambda: self.add(path, **whole | {"hangs": "left_hand"}), "hangs=left_hand for the clip 'Take 001' says no hands")
+        # The motion is one second long.
+        for spans in ([[0, 1.5]], [[-0.1, 0.5]], [[0, 0.6], [0.5, 0.9]], [[0, 0.5], [0.5, 0.9]], [[0.6, 0.2]], [[0.5]], [0, 0.5], "yes", 1):
+            self.refused(lambda spans=spans: self.add(path, **whole | {"hangs": json.dumps({"left": True, "right": spans})}), "for right for the clip 'Take 001'")
+        self.refused(lambda: self.add(path, **whole | {"hangs": '{"left_hand": true}'}), "It names the hands that hang")
         self.assertTrue(self.add(path, **whole)["ok"])
+
+    def test_hands_that_hang_are_said_or_still_open(self):
+        whole = {"name": "hello", "does": "salutes", "speed": 0.0, "loops": "no"}
+        for extras, given, hands in (
+            (None, {"hangs": "left"}, {"left": True}),
+            (None, {"hangs": "both"}, {"left": True, "right": True}),
+            (None, {"hangs": "none"}, None),
+            (None, {"hangs": '{"left": false, "right": [[0, 0.4], [0.7, 1]]}'}, {"right": [[0, 0.4], [0.7, 1]]}),
+            ({"hangs": {"left": True}}, {}, {"left": True}),
+            # Spans are seconds of the file, and the clip is the part of it from 0.2 to 0.8 s.
+            ({"hangs": {"left": [[0, 0.1], [0.15, 0.5], [0.7, 1]]}}, {"begin": 0.2, "end": 0.8}, {"left": [[0, 0.3], [0.5, 0.6]]}),
+            (None, {}, None),
+        ):
+            clip = self.add(self.body(SALUTE, extras=extras), **whole, **given)["clips"][0]
+            for a in json.loads((self.game / "assets/clips/hello.gltf").read_text())["animations"]:
+                self.assertEqual(a["extras"].get("hangs"), hands)
+            self.assertEqual("still_open" in clip, not given and hands is None)
+        self.assertIn("hangs= is not said for the clip 'Take 001'", clip["still_open"][0]["why"])
 
     def test_the_file_can_say_it(self):
         out = self.add(self.body(SALUTE, "hello", {"does": "salutes", "speed": 0, "loops": False}))
@@ -529,6 +735,116 @@ class Clips(Case):
             made, _, _ = add_clip.make(library, source, "float", "Take 001", add_clip.options(does="treads water", loops=True, way="stays", height=height))
             self.assertEqual([bool(says["contacts"][side]) for _, _, says in made.values() for side in ("left", "right")], [stands] * 4)
 
+    def hips(self, name="hello"):
+        """How high the hips of a man are at each moment of a clip that was written."""
+        g = json.loads((self.game / f"assets/clips/{name}.gltf").read_text())
+        way = next(c for c in g["animations"][0]["channels"] if c["target"]["path"] == "translation")
+        x = g["accessors"][g["animations"][0]["samplers"][way["sampler"]]["output"]]
+        return np.frombuffer((self.game / f"assets/clips/{name}.bin").read_bytes(), np.float32, x["count"] * 3, g["bufferViews"][x["bufferView"]]["byteOffset"]).reshape(-1, 3)[:, 1]
+
+    def test_a_clip_can_say_how_high_it_is(self):
+        # Someone hangs 30 cm below where they stand in the end.
+        up = lambda t: [0, 0.92 - 0.3 * (t < 0.5), 0]
+        whole = {"name": "hello", "does": "gets up", "speed": 0.0, "loops": "no"}
+        self.assertEqual(self.add(self.body(SALUTE), **whole)["clips"][0]["height"], "ground")
+        stands = self.hips()[0]
+        path = self.body({("hips", "translation"): up})
+        self.add(path, **whole)
+        self.assertAlmostEqual(self.hips()[0], stands, delta=0.01)
+        for more in ({"stands": "0.6,1"}, {"height": "ground", "stands": "0.6,1"}):
+            self.add(path, **whole, **more)
+            self.assertAlmostEqual(self.hips()[-1], stands, delta=0.01)
+            self.assertLess(self.hips()[0], stands - 0.25)
+        high = self.add(path, **whole, height="file")["clips"][0]
+        self.assertEqual(high["height"], "file")
+        self.assertAlmostEqual(self.hips()[-1], stands, delta=0.05)
+        self.assertLess(self.hips()[0], stands - 0.25)
+        self.add(path, **whole, height="seat")
+        self.assertLess(self.hips().mean(), stands - 0.25)
+        self.add(path, **whole, height="water")
+        self.assertAlmostEqual(self.hips().mean(), stands, delta=0.05)
+        # The file can say it as well.
+        self.add(self.body({("hips", "translation"): up}, "hello", {"does": "gets up", "speed": 0, "loops": False, "stands": [0.6, 1]}))
+        self.assertAlmostEqual(self.hips()[-1], stands, delta=0.01)
+
+    def test_a_wrong_height_is_refused(self):
+        path, whole = self.body(SALUTE), {"name": "hello", "does": "salutes", "speed": 0.0, "loops": "no"}
+        self.assertEqual(len(self.refused(lambda: self.add(path, **whole, height="2"), "height=2 for the clip")["failed"][0]["valid"]), 4)
+        for stands in ("0.5", "0.5,x", "0.8,0.2", "-1,0.5", "0,1,2"):
+            self.refused(lambda s=stands: self.add(path, **whole, stands=s), f"stands={stands} has to be two seconds")
+        self.refused(lambda: self.add(path, **whole, stands="0.5,3"), "goes on after its end, which is at 1.00 s")
+        self.refused(lambda: self.add(path, **whole, stands="0,1", height="seat"), "stands=0,1 says when a foot is on the ground, and height=seat")
+        self.refused(lambda: add_clip.options(does="waves", hight="seat"), "a clip has no option hight")
+
+    def test_names_that_never_play_are_refused(self):
+        path, whole = self.body(SALUTE), {"does": "salutes", "speed": 0.0, "loops": "no"}
+        for name in ("wave", "swim", "pull_up", "reload", "act_wave", "walk_neutral_01", "shoot_pistol"):
+            self.refused(lambda n=name: self.add(path, **whole, name=n), f"the library has {name!r} already")
+
+    def test_the_taken_names_are_those_of_the_engine(self):
+        root, words = add_clip.ROOT, json.loads((add_clip.ROOT / "tools/labels/moves/taken.json").read_text())
+        text = re.sub(r"/\*.*?\*/", "", (root / "script/ichor.d.ts").read_text(), flags=re.DOTALL)
+        kinds = {k: re.findall(r'"(\w+)"', re.search(rf"export type {k} =(.*?)\n  export ", text, re.DOTALL)[1]) for k in ("Gesture", "Stance")}
+        self.assertEqual((words["act"], words["stance"]), (kinds["Gesture"], kinds["Stance"]))
+        every = {n for names in words.values() for n in names}
+        rules, deeds, play = ((root / f).read_text() for f in ("script/runtime/moves.ts", "pkg/people/acts.blood", "app/play.blood"))
+        table = lambda name: set(re.findall(r"(\w+): ", re.search(rf"const {name}.*? = \{{(.*?)\n\}}", rules, re.DOTALL)[1]))
+        self.assertEqual((table("REACHES") | table("GESTURES")) - every, set())
+        self.assertEqual({n for n in re.findall(r'\("(\w+)", \.', deeds)} - every, set())
+        self.assertIn(re.search(r'RELOADS: str = "(\w+)"', play)[1], every)
+
+    def test_animations_that_move_no_bones_are_told(self):
+        whole = {"does": "salutes", "speed": 0.0, "loops": "no"}
+
+        def shapes(body, name, path="weights"):
+            """An animation that moves the shape of the eyes, or something that is no node."""
+            at = body.numbers(np.array([0.0, 1.0]), "SCALAR", min=[0.0], max=[1.0])
+            target = {"node": len(body.order), "path": path} if path == "weights" else {"path": path}
+            body.g.setdefault("animations", []).append({"name": name, "samplers": [{"input": at, "output": body.numbers(np.array([0.0, 1.0]), "SCALAR")}], "channels": [{"sampler": 0, "target": target}]})
+
+        body = Body()
+        shapes(body, "blinks")
+        shapes(body, "smiles")
+        shapes(body, "shines", "pointer")
+        path = self.body(SALUTE, "hello", body=body)
+        told = ["moves.glb: left out 2 animations: blinks, smiles. They move blend shapes and no bones", "moves.glb: left out 1 animation: shines. They move no bones"]
+        self.assertEqual(self.add(path, **whole, name="hello")["notes"], told)
+        self.refused(lambda: self.add(path, **whole, clip="blinks", name="blinks"), "the clip 'blinks' of moves.glb moves blend shapes and no bones")
+        self.assertEqual(self.refused(lambda: self.add(path, **whole, clip="hallo", name="hallo"), "moves.glb has no clip 'hallo'")["failed"][0]["valid"], ["hello"])
+        with self.assertRaisesRegex(Refused, "the clip 'shines' of moves.glb moves no bones"):
+            moves.only(motion.read(path), "act_wave", "shines")
+        # One that moves both keeps its bones.
+        body = Body()
+        shapes(body, "hello")
+        both = body.g.pop("animations")[0]
+        body.clip("hello", SALUTE)
+        own = body.g["animations"][0]
+        own["samplers"].append(both["samplers"][0])
+        own["channels"].append({"sampler": len(own["samplers"]) - 1, "target": both["channels"][0]["target"]})
+        notes = self.add(body.write(self.folder / "moves.glb"), **whole, name="hello")["notes"]
+        self.assertEqual(notes, ["moves.glb: left out the blend shapes in 1 animation: hello. A clip moves bones alone"])
+        body = Body()
+        shapes(body, "blinks")
+        self.refused(lambda: motion.read(body.write(self.folder / "moves.glb")), "moves.glb has no animation in it that moves bones. blinks moves blend shapes and no bones")
+
+    def test_what_nobody_reads_in_the_extras_is_told(self):
+        said = {"does": "salutes", "speed": 0, "loops": False}
+        self.assertNotIn("notes", self.add(self.body(SALUTE, "hello", said)))
+        notes = self.add(self.body(SALUTE, "hello", said | {"mood": "glad", "hight": "seat"}))["notes"]
+        self.assertEqual(notes, ["moves.glb: left out mood, hight in the extras of the clip 'hello'. It can say does, speed, loops, way, height, stands, hangs there"])
+
+    def test_a_shoulder_that_is_made_is_told(self):
+        bones = {b: n for b, n in SAID["bones"].items() if b != "leftShoulder"}
+        notes = self.add(self.body(SALUTE, said={"bones": bones}), name="hello", does="salutes", speed=0.0, loops="no")["notes"]
+        self.assertEqual(notes, ["the file lacks leftShoulder, so it is put at 35% of the way from the middle between both arms to leftUpperArm, and 1% of the height of the body above that"])
+
+    def test_a_hand_without_knuckles_says_where_it_points(self):
+        bones = {b: n for b, n in SAID["bones"].items() if "Proximal" not in b or "Thumb" in b}
+        whole = {"name": "hello", "does": "salutes", "speed": 0.0, "loops": "no"}
+        self.assertNotIn("notes", self.add(self.body(SALUTE), **whole))
+        notes = self.add(self.body(SALUTE, said={"bones": bones}), **whole)["notes"]
+        self.assertEqual([n[:32] for n in notes], ["the file lacks two or more of le", "the file lacks two or more of ri"])
+
     def test_several_clips_are_told_apart(self):
         body = Body()
         body.clip("One", SALUTE)
@@ -548,6 +864,79 @@ class Clips(Case):
         body.clip("hello", SALUTE)
         body.g["animations"][0]["channels"][0]["target"]["path"] = "translation"
         self.refused(lambda: self.add(body.write(self.folder / "moves.glb")), "moves.glb is damaged")
+
+
+BVH = """HIERARCHY
+ROOT Hips
+{
+OFFSET 0 0 0
+CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation
+End Site
+{
+OFFSET 0 10 0
+}
+}
+MOTION
+Frames: 3
+Frame Time: 0.5
+"""
+
+
+class Library(Case):
+    """What tools/moves.py makes the movements of the library of."""
+
+    def test_a_file_that_was_cut_off_is_refused(self):
+        path, line = self.folder / "walk.bvh", "0 90 0 0 0 0\n"
+        path.write_text(BVH + line * 3)
+        self.assertEqual(bvh.read(path).clips, {"walk": (0.0, 1.0)})
+        for data, words in ((line * 2, "It was cut off"), (line * 2 + "0 90", "It was cut off"), (line * 4, "It is damaged")):
+            path.write_text(BVH + data)
+            self.refused(lambda: bvh.read(path), "walk.bvh says that it has 3 moments with 6 numbers each, which are 18", words)
+
+    def test_channels_that_nothing_reads(self):
+        path, line = self.folder / "walk.bvh", "0 90 0 0 45 0 1 1\n"
+        text = BVH.replace("CHANNELS 6", "CHANNELS 8").replace("Yrotation", "Yrotation Xscale Yscale")
+        path.write_text(text + line * 3)
+        out = bvh.read(path)
+        why = "It is neither a position nor a rotation, and stays the same over the clip"
+        self.assertEqual(out.left_out, [f"walk.bvh: left out the channel {c} of 1 bone: Hips. {why}" for c in ("Xscale", "Yscale")])
+        path.write_text(text + line * 2 + line.replace("1 1", "1 2"))
+        self.refused(lambda: bvh.read(path), "walk.bvh has channels that are neither a position nor a rotation, and they change over the clip: Hips Yscale")
+        # Some write them in capitals.
+        path.write_text(BVH.replace("Xrotation", "XROTATION").replace("Yposition", "YPOSITION") + "0 90 0 0 45 0\n" * 3)
+        capitals = bvh.read(path)
+        self.assertEqual(capitals.left_out, [])
+        for a in (out, capitals):
+            m = a.at("walk", np.array([0.0]))[0, 0]
+            np.testing.assert_allclose((m[1, 3], m[1, 1]), (90, np.cos(np.pi / 4)), atol=1e-6)
+
+    def test_the_foot_that_kicks_is_the_one_that_is_named(self):
+        # The left foot comes higher, at the left, and the right one goes to the right.
+        std = types.SimpleNamespace(index={"Pelvis": 0, "L Toe0": 1, "R Toe0": 2})
+        at = np.array([[[0, 1, 0], [0.1, 0, 0], [-0.1, 0, 0]], [[0, 1, 0], [1, 0.9, 0], [-0.1, 0, 0]], [[0, 1, 0], [0.1, 0, 0], [-1, 0.7, 0]]], float)
+        for side, moment, foot in (("L", 1, 1), ("R", 2, 2)):
+            m = types.SimpleNamespace(turn=np.tile(np.eye(3), (3, 1, 1, 1)), root=np.zeros((3, 3)))
+            with mock.patch.object(moves.motion, "settle", lambda *_: at):
+                moves.kicks_ahead(side)(std, m, None)
+            np.testing.assert_allclose((m.turn[0, 0] @ (at[moment, foot] - at[moment, 0]))[[0, 2]], [0, 1], atol=1e-9)
+
+    def test_each_movement_says_where_it_is_from(self):
+        for name in moves.MOVES:
+            site, _, given = moves.told(name)
+            self.assertEqual("moment" in given, site == "ACCAD", name)
+            add_clip.options(**{k: v for k, v in given.items() if k not in ("moment", "clip")})
+            self.assertTrue((add_clip.ROOT / "tools/labels/moves" / moves.SITES[site][1]).exists())
+        self.assertIn("act_kick", self.refused(lambda: moves.told("act_kik"), "there is no movement act_kik")["failed"][0]["valid"])
+        for told, words in ((("Mixamo", "kick", {}), "act_kick is from 'Mixamo'"), (("ACCAD", "a/b", {"does": "kicks"}), "act_kick does not say its moment")):
+            with mock.patch.dict(moves.MOVES, {"act_kick": told}):
+                self.refused(lambda: moves.told("act_kick"), words)
+
+    def test_a_file_with_several_clips_needs_the_one_that_is_meant(self):
+        one, two = (motion.Motion(pathlib.Path("kick.glb")) for _ in range(2))
+        one.clips, two.clips = dict.fromkeys("A"), dict.fromkeys("AB")
+        self.assertEqual((moves.only(one, "act_kick", None), moves.only(two, "act_kick", "B")), ("A", "B"))
+        self.assertEqual(self.refused(lambda: moves.only(two, "act_kick", None), "kick.glb has 2 clips")["failed"][0]["valid"], ["A", "B"])
+        self.refused(lambda: moves.only(one, "act_kick", "B"), "kick.glb has no clip 'B'")
 
 
 STILL = np.zeros((2, 3))
@@ -605,7 +994,8 @@ class Says(unittest.TestCase):
     def test_wrong_words_are_refused(self):
         whole = {"who": "man", "does": "waves", "speed": 0, "loops": True, "seconds": 1.0, "contacts": {"left": [], "right": []}}
         self.assertEqual(clip_says.extras(**whole)["for"], "man")
-        for more in ({"who": "boy"}, {"does": ""}, {"speed": -1}, {"speed": 1}, {"loops": "yes"}, {"way": "sideways"}, {"holds": "sword"}, {"at": "ear"}, {"mood": "glad"}, {"contacts": {"left": [[0, 2]], "right": []}}):
+        self.assertEqual(clip_says.extras(**whole, holds="cup", hangs={"left": [[0, 0.5]], "right": False})["hangs"], {"left": [[0, 0.5]]})
+        for more in ({"who": "boy"}, {"does": ""}, {"speed": -1}, {"speed": 1}, {"loops": "yes"}, {"way": "sideways"}, {"holds": "sword"}, {"at": "ear"}, {"mood": "glad"}, {"hangs": ["left"]}, {"hangs": {"left": [[0, 2]]}}, {"holds": "cup", "hangs": {"right": True}}, {"contacts": {"left": [[0, 2]], "right": []}}):
             with self.assertRaises(Refused, msg=str(more)):
                 clip_says.extras(**whole | more)
 

@@ -70,6 +70,7 @@ pub struct Actor {
     priv from_: Vec<ichor.scene.Pose> = []
     priv since: f32 = 1.0e6
     priv last: Vec<ichor.scene.Pose> = []
+    hang: Hanging = Hanging {}
     /// What the last two steps showed.
     worn: Worn = Worn {}
     worn_before: Worn = Worn {}
@@ -259,6 +260,7 @@ pub fn Actor.seek(mut a: Actor, seconds: f32) {
 priv fn Actor.begin(mut a: Actor, clip: u64, at: f32) {
     if a.clip == clip && a.doing == .Some(.Own) { return }
     a.from_ = [p for p in a.last]
+    a.hang.from_ = a.hang.last
     a.since = if a.from_.len() == 0 { FADE } else { 0.0 }
     a.clip = clip
     a.time = at
@@ -366,6 +368,7 @@ pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.V
         if a.holds is .Some(clip) {
             let arm = c.moves[clip].clip.at(k.skeleton, k.tracks[clip], a.time)
             for i in k.body.arm { poses[i] = arm[i] }
+            a.hang.now[1] = c.hanging(clip, a.time)[1]
         }
     }
     a.overlay(c, mut poses, going, dt)
@@ -452,8 +455,13 @@ priv fn Actor.stride(mut a: Actor, c: Cast, dt: f32) -> Vec<ichor.scene.Pose> {
     a.going += std.f32.clamp(to - a.going, -LONGER * dt, LONGER * dt)
     let going = a.going
     let poses = c.pose(a.kind, a.clip, a.time)
-    if a.since < FADE { ichor.scene.mix_poses(mut poses, a.from_, 1.0 - soft(a.since / FADE)) }
+    a.hang.now = c.hanging(a.clip, a.time)
+    if a.since < FADE {
+        ichor.scene.mix_poses(mut poses, a.from_, 1.0 - soft(a.since / FADE))
+        a.hang.goes_to(a.hang.from_, 1.0 - soft(a.since / FADE))
+    }
     a.last = [p for p in poses]
+    a.hang.last = a.hang.now
     a.legs = Legs { clip: a.clip, at: a.time }
     if going < 0.002 { return poses }
     let runs = soft((a.pace.abs() - RUN_FROM) / (RUN_AT - RUN_FROM))
@@ -469,8 +477,23 @@ priv fn Actor.stride(mut a: Actor, c: Cast, dt: f32) -> Vec<ichor.scene.Pose> {
     a.raise(c.kinds[a.kind], steps)
     if going > 0.05 { a.legs = if runs > 0.5 { Legs { clip: a.run, at: runs_at } } else { Legs { clip: a.walk, at: walks_at } } }
     ichor.scene.mix_poses(mut poses, steps, going)
+    let hang = Hanging { now: c.hanging(a.walk, walks_at) }
+    hang.goes_to(c.hanging(a.run, runs_at), runs)
+    a.hang.goes_to(hang.now, going)
     poses
 }
+
+/// How much the left and the right arm hang, from 0 to 1, in the pose of this step of time, and in those of `last`, `from_`, `before` and `leaving` that are kept.
+/// It goes over from one to the other as these poses do.
+struct Hanging { now: [f32; 2] = [0.0, 0.0], last: [f32; 2] = [0.0, 0.0], from_: [f32; 2] = [0.0, 0.0], before: [f32; 2] = [0.0, 0.0], leaving: [f32; 2] = [0.0, 0.0] }
+
+fn Hanging.goes_to(mut x: Hanging, to: [f32; 2], much: f32) { for h in 0..2u64 { x.now[h] = blend(x.now[h], to[h], much) } }
+
+/// How much both arms hang at a moment of a clip.
+fn Cast.hanging(c: Cast, clip: u64, t: f32) -> [f32; 2] { [soft(c.moves[clip].hanging(0, t)), soft(c.moves[clip].hanging(1, t))] }
+
+/// Takes the arms out of the body as far as they hang.
+fn Actor.free_arms(a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>) { for h in 0..2u64 { if a.hang.now[h] > 0.0 { k.open_arm(mut poses, h, a.hang.now[h]) } } }
 
 /// Takes how high the feet are from the pose of a clip that walks.
 fn Actor.raise(mut a: Actor, k: Kind, steps: [ichor.scene.Pose]) {
@@ -597,7 +620,7 @@ priv fn Actor.look(mut a: Actor, c: Cast, f: Frames, shift: math.Vec3, mut poses
     let origin = a.origin()
     let back = turn.conjugate()
     let head = f.at[b.head].add(shift)
-    let eyes = head.add(f.turns[b.head].mul_vec3(math.Vec3.new(0.10, 0.07, 0.0)))
+    let eyes = f.at[k.face.eyes[0]].add(f.at[k.face.eyes[1]]).scale(0.5).add(shift)
     a.eyes = origin.add(turn.mul_vec3(eyes))
 
     let talks = a.now.doing == .Talk

@@ -11,7 +11,7 @@ priv const NEAR_CURVE: f32 = 0.002
 /// From this number of contours on, which is below zero for the font, a glyph consists of others.
 priv const PUT_TOGETHER: u64 = 32768
 
-struct Letters { bytes: Vec<u8>, characters: u64, places: u64, outlines: u64, widths: u64, wide_ones: u64, long: bool, em: f32 }
+struct Letters { bytes: Vec<u8>, characters: u64, places: u64, outlines: u64, widths: u64, wide_ones: u64, long: bool, em: f32, capitals: f32 = 0.0 }
 
 priv fn short(b: [u8], at: u64) -> u64 { std.bytes.load_u16_be(b, at).to_u64() }
 
@@ -38,10 +38,27 @@ fn Letters.read(path: str) -> Letters needs { std.sys.Fs } fails { std.sys.IoErr
         em: short(bytes, at[5] + 18).to_f32(), bytes: move bytes
     }
     for i in 0..glyphs { if l.place(i + 1) > l.place(i) && short(l.bytes, l.place(i)) >= PUT_TOGETHER { fail BadFile { path: path.clone(), why: "its glyph $i is put together from others, which would stay empty. tools/fonts.py makes a font without such glyphs" } } }
+    let big: Vec<Stroke> = []
+    l.trace(l.shape(CAPITAL), 0.0, mut big)
+    for s in big { l.capitals = std.f32.max(l.capitals, s.a.y) }
+    if !(l.capitals > 0.0) { fail BadFile { path: path.clone(), why: "it has no H, which tells how high its capitals are" } }
     l
 }
+/// The H.
+priv const CAPITAL: u32 = 72
 
-/// The number of the shape of a character. 0 is a box.
+/// The characters of a text that it has no letter for, each once.
+fn Letters.lacks(l: Letters, text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in text.chars() {
+        let one = ""
+        one.push_char(c)
+        if l.shape(c) == 0 && !out.contains(one) { out.push(one) }
+    }
+    out
+}
+
+/// The number of the shape of a character. 0 is a box, for those that it has no letter for.
 priv fn Letters.shape(l: Letters, character: u32) -> u64 {
     let (c, t) = (character.to_u64(), l.characters)
     let twice = short(l.bytes, t + 6)
@@ -140,11 +157,7 @@ priv fn add_contour(k: [Knot], mut out: Vec<Stroke>) {
 fn Faces.add_text(mut f: Faces, l: Letters, text: str, height: f32, depth: f32, place: math.Transform) {
     let strokes: Vec<Stroke> = []
     let wide: f32 = 0.0
-    let big: Vec<Stroke> = []
-    l.trace(l.shape(72), 0.0, mut big)
-    let tall: f32 = 0.0
-    for s in big { tall = std.f32.max(tall, s.a.y) }
-    let scale = height / (if tall > 0.0 { tall } else { 0.7 })
+    let scale = height / l.capitals
     for c in text.chars() {
         let shape = l.shape(c)
         l.trace(shape, wide, mut strokes)
@@ -213,6 +226,8 @@ test "letters are flat shapes whose capitals have the height that they are given
         assert way.dot(k[0].n) >= 0.0
         if k[0].n.z < -0.9 { if k[0].p.x + k[1].p.x + k[2].p.x > 0.0 { left += way.length() } else { right += way.length() } }
     }
+    let lacks = l.lacks("a\u{4E2D}b\u{4E2D}")
+    assert l.lacks("EXIT 4").len() == 0 && lacks.len() == 1 && lacks[0] == "\u{4E2D}"
     // Both have a hole or a gap in the middle.
     assert left > 0.0025 && left < 0.007 && right > 0.0025 && right < 0.007
 } }

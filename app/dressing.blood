@@ -1,0 +1,147 @@
+/// What the picture does when someone's clothes change.
+namespace ichor
+
+/// Meters above someone's feet from where one sees whether they are in a room.
+priv const CHEST: f32 = 1.2
+/// For how many people each frame finds that out.
+priv const AIRED: u64 = 4
+
+/// Has the picture follow what people wear. When a place opens, and under commands, all is waited for, so that nobody is seen without their clothes.
+fn Session.tend_clothes(mut s: Session) needs { ichor.gpu.Gpu, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
+    if s.plays.len() == 0 { return }
+    let told: Vec<str> = []
+    let at = [s.people.all[w.who].now.at for w in s.plays[0].closet.wearers]
+    s.plays[0].closet.shelter(mut s.r.world, s.motion, at)
+    // The closet hears of the cloths of the place and changes none of them.
+    let cloths = std.mem.replace(mut s.plays[0].stage.cloths, [])
+    defer s.plays[0].stage.cloths = move cloths
+    s.plays[0].closet.tend(mut s.r, s.playing, cloths, mut told)?
+    for n in 0..s.plays[0].closet.loose.len() {
+        let worn = s.plays[0].closet.has_on(n)
+        s.plays[0].stage.cloths[s.plays[0].closet.loose[n].cloth].worn = worn
+    }
+    for why in move told { s.plays[0].tells.push(Refused { why, example: "ichor help clothes" }.answer()) }
+}
+
+/// Keeps the wind away from the clothes of whoever is in a room. `at` is where all who can wear something stand. When a place opens all of them are looked at,
+/// and otherwise a few in each frame, one after the other.
+fn Closet.shelter(mut c: Closet, mut w: ichor.render.World, m: ichor.motion.Motion, at: [math.Vec3]) {
+    for _ in 0..if c.opens { at.len() } else { std.num.min(at.len(), AIRED) } {
+        let i = c.aired % at.len()
+        c.aired += 1
+        let windy = 1.0 - ichor.game.room_around(m, at[i].add(math.Vec3.new(0.0, CHEST, 0.0)))
+        // Things are among the cloths of the place, which find that out by themselves.
+        for k in 0..c.wearers[i].racks.len() { if c.wearers[i].things[k] is .None { w.sheets[0].shelter(c.wearers[i].racks[k].sheet, windy) } }
+    }
+}
+
+/// Lets other processes work out how the clothes lie that someone waits for, on half of the cores.
+fn Session.send_for_drapes(mut s: Session) needs { std.os.Libc, std.sys.Process } {
+    if s.plays.len() == 0 || s.plays[0].closet.drapes.awaited.len() == 0 { return }
+    s.plays[0].closet.drapes.work(std.num.max(std.os.cpu_count() / 2, 2) - 1)
+}
+
+/// Brings the picture up to what everyone shall wear. While someone plays, that goes on over many frames, and otherwise it is done at once. `cloths` are
+/// those of the place, and `told` hears what can't be put on.
+fn Closet.tend(mut c: Closet, mut r: ichor.render.Renderer, playing: bool, cloths: [ichor.game.Cloth], mut told: Vec<str>) needs { ichor.gpu.Gpu, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
+    if c.wearers.len() == 0 && c.loose.len() == 0 { return }
+    c.note(mut r.world)
+    let opens = std.mem.replace(mut c.opens, false)
+    // Nothing lies on anybody yet when a place opens, also in a game that was saved.
+    if opens { for w in mut c.wearers { w.slips = [] } }
+    let waits = opens || !playing
+    while true {
+        for x in c.changes(mut told) { c.change(mut r.world, x, cloths) }
+        if !waits || !c.awaits() { break }
+        c.drapes.work_here()
+    }
+    c.dye(mut r, [x.color for x in cloths], mut told)?
+    if waits {
+        r.dress_all()?
+        c.note(mut r.world)
+    }
+    c.fasten(mut r.world)
+}
+
+/// Takes note of who has got their clothes in the picture.
+priv fn Closet.note(mut c: Closet, mut w: ichor.render.World) { for who in w.dressed() { for k in 0..c.wearers.len() { if c.wearers[k].who == who { c.dressed(k) } } } }
+
+/// Opens what someone wears open from now on, and closes the rest as far as the two halves are together. Things among it are cloths of the place, which do that by
+/// themselves.
+priv fn Closet.fasten(mut c: Closet, mut world: ichor.render.World) needs { ichor.gpu.Gpu } {
+    for k in 0..c.wearers.len() {
+        // Whoever is being dressed gets their clothes as the rules want them by then.
+        if c.wearers[k].puts_on is .Some(_) { continue }
+        for o in c.wearers[k].has.clone() {
+            let i = o.garment.to_u64()
+            if c.wearers[k].things[i] is .Some(_) { continue }
+            let wants = c.shall_close(k, i, [])
+            for n in 0..wants.len() {
+                let had = c.wearers[k].racks[i].closed[n]
+                if wants[n] == had { continue }
+                let share = if wants[n] < had { wants[n] } else if world.sheets[0].points(c.wearers[k].racks[i].sheet) is .Some(now) { std.f32.max(c.wearers[k].racks[i].rows[n].reaches(now, wants[n]), had) } else { had }
+                if share == had { continue }
+                world.sheets[0].fasten(c.wearers[k].racks[i].sheet, n.to_u32(), share)
+                c.wearers[k].racks[i].closed[n] = share
+            }
+        }
+    }
+}
+
+priv fn Closet.change(mut c: Closet, mut world: ichor.render.World, x: Change, cloths: [ichor.game.Cloth]) {
+    match x {
+        .Off { wearer, garments } => world.undress(c.wearers[wearer].who, [c.wearers[wearer].racks[g.to_u64()].sheet for g in garments])
+        .Loose { wearer, garments } => {
+            world.leave_cabin(c.wearers[wearer].who)
+            world.let_loose(c.wearers[wearer].who, [c.wearers[wearer].racks[g.to_u64()].sheet for g in garments])
+        }
+        .Slip { wearer, on } => {
+            world.leave_cabin(c.wearers[wearer].who)
+            world.slip_on(c.wearers[wearer].who, c.wearers[wearer].layered(on))
+        }
+        .Stay { wearer } => world.leave_cabin(c.wearers[wearer].who)
+        .Dress { wearer, on, lies, gives, off } => {
+            let closed = [c.shall_close(wearer, o.garment.to_u64(), cloths) for o in on]
+            for i in 0..on.len() { if gives.contains(on[i].garment) { c.wearers[wearer].racks[on[i].garment.to_u64()].closed = closed[i].clone() } }
+            let w: view Wearer = c.wearers[wearer]
+            let layers = w.layered(on)
+            let clothes = [ichor.render.PutOn { there: layers[i].0, here: w.racks[on[i].garment.to_u64()].here, points: lies.points[i].clone(), order: layers[i].1, comes: gives.contains(on[i].garment), closed: closed[i].clone() } for i in 0..on.len()]
+            world.dress(w.who, move clothes, [w.racks[g.to_u64()].sheet for g in off], w.dummy.skeleton.poses_of(lies.bones))
+        }
+    }
+}
+
+/// The sheets of garments of someone, each with how far out it lies among them, from 1 on.
+priv fn Wearer.layered(w: Wearer, on: [On]) -> Vec<(u32, u32)> {
+    let layers = ichor.clothes.layers_of([(w.garments[o.garment.to_u64()].clone(), o.tucked) for o in on])
+    [(w.racks[on[i].garment.to_u64()].sheet, (layers.find_index(|l| l == i) ?? i).to_u32() + 1) for i in 0..on.len()]
+}
+
+/// Gives garments the colors that the rules say, which shows at once.
+priv fn Closet.dye(mut c: Closet, mut r: ichor.render.Renderer, colors: [math.Vec3], mut told: Vec<str>) needs { ichor.gpu.Gpu, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
+    for k in 0..c.wearers.len() { for (i, dye) in c.wearers[k].dyes() {
+        let rack = c.wearers[k].racks[i].clone()
+        if rack.dye == dye { continue }
+        c.dye_rack(mut r, rack, "${c.wearers[k].name} ${c.wearers[k].wardrobe[i]}", dye, mut told)?
+        c.wearers[k].racks[i].dye = dye
+    } }
+    for n in 0..c.loose.len() {
+        let .Some(rack) = c.loose[n].rack.clone() else { continue }
+        let dye = colors[c.loose[n].cloth]
+        if rack.dye == dye { continue }
+        c.dye_rack(mut r, rack, c.loose[n].name, dye, mut told)?
+        c.loose[n].rack = .Some(Rack { dye, ..rack })
+    }
+}
+
+priv fn Closet.dye_rack(c: Closet, mut r: ichor.render.Renderer, rack: Rack, name: str, dye: math.Vec3, mut told: Vec<str>) needs { ichor.gpu.Gpu, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
+    if rack.worn is .Some((picture, n)) {
+        let new = ichor.scene.TextureFile { srgb: true, ..painted(c.worn[n].garment.dyed(dye).painted(c.worn[n].wear), name) }
+        try { r.change_picture(picture, new)? } catch {
+            std.sys.IoError { path, kind } => told.push("$path: $kind")
+            ichor.scene.BadFile { path, why } => told.push("$path: $why")
+            _ => ?
+        }
+    }
+    for (material, look) in rack.dyed { r.wear(material.to_u64(), ichor.scene.Material { base: ichor.scene.cloth_material(0, dye).base, ..look })? }
+}

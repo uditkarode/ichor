@@ -188,7 +188,10 @@ fn Actor.point_with(a: Actor, k: Kind, f: Frames, l: Load, hand: u64) -> (ichor.
     if l.grip == .Ahead && l.thumb.y > 0.5 {
         let turn = pointing(way)
         let (hold, fist) = own.on_grip(held, way, turn.mul_vec3(math.Vec3.Y), l.thick, 1.0)
-        return (ichor.scene.Place { at: held.sub(turn.mul_vec3(l.place())), turn }, hold, fist)
+        let thing = ichor.scene.Place { at: held.sub(turn.mul_vec3(l.place())), turn }
+        if seen is .Some(_) { return (thing, hold, fist) }
+        let free = k.held_clear(f, hand, hold, level_way(chest), l, thing)
+        return (ichor.scene.Place { at: thing.at.add(free.at).sub(hold.at), turn }, free, fist)
     }
     let up = if seen is .Some(_) { 1.6 } else { 1.1 }
     // Where it goes on beyond the thumb, how the forearm comes to it, and where the elbow is.
@@ -196,10 +199,18 @@ fn Actor.point_with(a: Actor, k: Kind, f: Frames, l: Load, hand: u64) -> (ichor.
         else if seen is .Some(_) { (way, inward.add(math.Vec3.Y.scale(0.15)), inward.scale(-0.9).add(math.Vec3.new(0.0, -0.4, 0.0))) }
         else { (way, math.Vec3.NEG_Y.add(inward.scale(0.2)), inward.scale(-0.3).add(math.Vec3.new(0.0, -0.2, -0.9))) }
     let at = own.at_handle(held, along, fingers, l.thick)
-    if l.grip == .Ahead && seen is .None {
-        at.at = shoulder.add(chest.mul_vec3(math.Vec3.new(-0.05 * own.side, -0.98, 0.17).scale(long)))
+    let hangs = l.grip == .Ahead && seen is .None
+    if hangs {
+        at.at = hanging(shoulder, shoulder.add(chest.mul_vec3(math.Vec3.new(-0.05 * own.side, 0.0, 0.17).scale(long))), long)
         held = at.at.add(at.turn.mul_vec3(own.fist(l.thick)))
     }
     let turn = if l.grip == .Blade { at.turn.mul(l.beside(own).turn) } else { pointing(way) }
-    (ichor.scene.Place { at: held.sub(turn.mul_vec3(l.place())), turn }, Hold { at: at.at, turn: at.turn, much: 1.0, elbow: elbow.normalize_or_zero(), sure: 0.8 }, own.around(l.thick))
+    let (thing, hold) = (ichor.scene.Place { at: held.sub(turn.mul_vec3(l.place())), turn }, Hold { at: at.at, turn: at.turn, much: 1.0, elbow: elbow.normalize_or_zero(), sure: 0.8 })
+    if seen is .None {
+        let free = k.held_clear(f, hand, hold, if hangs { chest.mul_vec3(math.Vec3.X.scale(-own.side)) } else { level_way(chest) }, l, thing)
+        let there = if hangs { hanging(shoulder, free.at, long) } else { free.at }
+        thing.at = thing.at.add(there).sub(hold.at)
+        hold.at = there
+    }
+    (thing, hold, own.around(l.thick))
 }

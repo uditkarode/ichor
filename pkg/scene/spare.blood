@@ -11,8 +11,8 @@ priv const NAMED_AT_MOST: u64 = 6
 /// read there, where that is not inside of another field.
 @derive(std.Json) pub struct SpareField { pub field: str, pub of: str, pub known: Vec<str> = [] }
 
-/// All of them in a file, and whether a tool of this engine wrote that.
-pub struct Spare { pub own: bool = false, pub fields: Vec<SpareField> = [] }
+/// All of them in a file, and whether a tool of this engine wrote that. `parts` are lines about other parts of the file that don't show.
+pub struct Spare { pub own: bool = false, pub fields: Vec<SpareField> = [], pub parts: Vec<str> = [] }
 
 /// What the engine reads in the extras of something in a list of a file, by the structs that take them in.
 priv fn known_in(list: str) -> Vec<str> {
@@ -28,7 +28,7 @@ priv fn known_in(list: str) -> Vec<str> {
 }
 
 priv struct Search {
-    /// Whether a field is read, by its list and the way to it.
+    /// Whether a field takes values of its own type only, by its list and the way to it.
     known: Map<str, bool> = Map.new()
     /// What has each field that nothing reads, by the same, in the order in which they were found.
     found: Vec<(str, str, Vec<str>)> = []
@@ -43,7 +43,8 @@ priv fn Search.note(mut x: Search, list: str, field: str, of: str) {
 }
 
 /// Looks through a value in the extras of something. `before` and `after` are the text around it there, and `way` leads to it. A field is read
-/// when a value of a wrong type makes the whole wrong.
+/// when a value of a wrong type makes the whole wrong. One that takes several types, as `hangs` of a clip, is only found by its name, and whoever
+/// reads it looks through what is in it.
 priv fn Search.go(mut x: Search, list: str, v: std.json.Value, before: str, after: str, way: str, of: str) {
     match v {
         .List { items } => for i in 0..items.len() { x.go(list, items[i], "$before[", "]$after", way, of) }
@@ -53,7 +54,7 @@ priv fn Search.go(mut x: Search, list: str, v: std.json.Value, before: str, afte
             let (head, tail) = ("$before{${std.json.encode(keys[k])}:", "${std.text.join(rest, "")}}$after")
             let is_known = x.known.lookup("$list $field") ?? TYPES.any(|t| !fits(list, "$head${t.0}$tail"))
             x.known.insert("$list $field", is_known)
-            if is_known { x.go(list, values[k], head, tail, "$field.", of) } else { x.note(list, field, of) }
+            if is_known { x.go(list, values[k], head, tail, "$field.", of) } else if way != "" || !known_in(list).contains(field) { x.note(list, field, of) }
         }
         _ => {}
     }
@@ -119,6 +120,67 @@ pub fn spare_fields(path: str) -> Spare needs { std.sys.Fs } fails { std.sys.IoE
     for f in x.found {
         let more = if f.2.len() > NAMED_AT_MOST { " and ${f.2.len() - NAMED_AT_MOST} more" } else { "" }
         out.fields.append_move([SpareField { field: f.1.clone(), of: "${std.text.join(f.2[0..std.num.min(f.2.len(), NAMED_AT_MOST)].to_vec(), ", ")}$more", known: if f.1.contains(".") { [] } else { known_in(f.0) } }])
+    }
+    out.parts = unread_parts(.Object { keys, values })
+    out
+}
+
+/// What is read of each extension of materials, by the structs that take them in.
+priv fn known_of(extension: str) -> Option<Vec<str>> {
+    let all = match extension {
+        "KHR_materials_unlit" => std.json.encode(GUnlit {})
+        "KHR_materials_transmission" => std.json.encode(GTransmission {})
+        "KHR_materials_specular" => std.json.encode(GSpecular {})
+        "KHR_materials_volume" => std.json.encode(GVolume {})
+        "KHR_materials_ior" => std.json.encode(GIndex {})
+        "KHR_materials_diffuse_transmission" => std.json.encode(GThin {})
+        "KHR_materials_clearcoat" => std.json.encode(GCoat {})
+        "KHR_materials_emissive_strength" => std.json.encode(GStrength {})
+        _ => return .None
+    }
+    if (try std.json.Value.parse(all)).ok() is .Some(.Object { keys, .. }) { .Some([keys[k].clone() for k in 0..keys.len()]) } else { .None }
+}
+
+priv fn items_of(v: std.json.Value, name: str) -> Vec<std.json.Value> { if v.get_view(name) is .Some(.List { items }) { [items[i].clone() for i in 0..items.len()] } else { [] } }
+priv fn text_in(v: std.json.Value, name: str) -> str { if v.get_view(name) is .Some(x) { x.as_str() ?? "" } else { "" } }
+priv fn name_in(v: std.json.Value, i: u64) -> str { let name = text_in(v, "name"); if name == "" { "$i" } else { "\"$name\"" } }
+
+/// What a file has that does not show here, as lines for whoever made it: extensions, lines and points, shapes that its meshes can take, and clips
+/// or parts of them that move nothing.
+priv fn unread_parts(file: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in items_of(file, "extensionsUsed") { if x.as_str() is .Some(name) { if !READ_EXTENSIONS.any(|r| r == name) && unread_in([name.clone()]) is .Some(_) { out.push("$name is not read: ${instead_of(name)}") } } }
+    let materials = items_of(file, "materials")
+    for i in 0..materials.len() {
+        let .Some(.Object { keys, values }) = materials[i].get_view("extensions") else { continue }
+        for k in 0..keys.len() {
+            let .Some(known) = known_of(keys[k]) else { continue }
+            if values[k] is .Object { keys: fields, .. } {
+                let lost = [fields[n].clone() for n in 0..fields.len() if !known.contains(fields[n]) && fields[n] != "extras" && fields[n] != "extensions"]
+                if lost.len() > 0 { out.push("${quoted(lost)} in ${keys[k]} of its material ${name_in(materials[i], i)} is not read") }
+            }
+        }
+    }
+    let meshes = items_of(file, "meshes")
+    for i in 0..meshes.len() {
+        let parts = items_of(meshes[i], "primitives")
+        let thin = [p.clone() for p in parts if (if p.get_view("mode") is .Some(m) { m.as_u64() ?? 4 } else { 4 }) < 4].len()
+        if thin > 0 { out.push("its mesh ${name_in(meshes[i], i)} has lines or points in $thin of its ${parts.len()} parts, and only triangles show") }
+        if parts.any(|p| items_of(p, "targets").len() > 0) { out.push("its mesh ${name_in(meshes[i], i)} has other shapes to turn into (morph targets), and keeps its own") }
+    }
+    let accessors = items_of(file, "accessors")
+    let clips = items_of(file, "animations")
+    for i in 0..clips.len() {
+        let lost: u64 = 0
+        for c in items_of(clips[i], "channels") { if c.get_view("target") is .Some(t) { if t.get_view("node") is .None || !["translation", "rotation", "scale"].any(|p| p == text_in(t, "path")) { lost += 1 } } }
+        if lost > 0 { out.push("its clip ${name_in(clips[i], i)} has $lost tracks that move no node, and those don't play") }
+        let long = items_of(clips[i], "samplers").any { x =>
+            let at = if x.get_view("input") is .Some(n) { n.as_u64() ?? accessors.len() } else { accessors.len() }
+            if at >= accessors.len() { return true }
+            let most = items_of(accessors[at], "max")
+            most.len() == 0 || (most[0].as_f64() ?? 0.0) > 0.0
+        }
+        if !long { out.push("its clip ${name_in(clips[i], i)} has no length, and is left out") }
     }
     out
 }

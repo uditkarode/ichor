@@ -100,6 +100,7 @@ def group_of(b, tris, look, word):
     # Exporters leave out what is no metal, and glTF takes that for metal, so only things are believed.
     metal = look.metallic if word == "thing" else 0.0
     g.metallic, g.roughness = metal, look.roughness
+    g.passes = look.passes if word == "thing" else 0.0
     if look.rough is not None or (look.metal is not None and metal):
         shape = look.rough or look.metal
         channel = lambda img, much: Image.new("L", shape.size, 255) if img is None or not much else img.convert("L").resize(shape.size)

@@ -116,3 +116,20 @@ test "a bone has the size of what is above it" {
     // Joint 7 is not in the list, and joints 0 and 1 change places.
     assert renumber([0x0007_0100], slot) == [0x0100_0001]
 }
+
+test "what a mesh lacks for what it says is told" { provide { std.sys.MemFs } {
+    let uv = "\"TEXCOORD_0\":2"
+    assert why_not(uv, "$uv,\"COLOR_0\":3")?.contains("the colors of its corners are not all there")
+    assert why_not(uv, "$uv,\"JOINTS_0\":2")?.contains("JOINTS_0 and no WEIGHTS_0")
+    assert why_not(uv, "$uv,\"WEIGHTS_0\":2")?.contains("WEIGHTS_0 and no JOINTS_0")
+    assert why_not(uv, "\"_X\":2")?.contains("it has no TEXCOORD_0")
+    assert why_not("\"indices\"", "\"mode\":9,\"indices\"")?.contains("mode 9")
+    assert why_not("\"count\":6", "\"count\":5")?.contains("its triangles are not all there")
+} }
+
+test "a file can only depend on the parts of the format that are read, each by its name" { provide { std.sys.MemFs } {
+    for (name, words) in [("KHR_materials_sheen", "Bake it"), ("KHR_lights_punctual", "its lamps give no light"), ("KHR_materials_unlit_more", "Bake it")] {
+        let why = why_not("{\"buffers\"", "{\"extensionsRequired\":[\"$name\"],\"buffers\"")?
+        assert why.contains("depends on $name") && why.contains(words)
+    }
+} }

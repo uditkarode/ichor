@@ -145,8 +145,9 @@ struct LampCell {
 // What a frame keeps of a lamp for the next one: where it is, which way it faces and how strong it is, the same for when its last
 // change began, and the frame of that. `apart` is zero, or one more than its place in `LampChanges::apart_of`, with
 // `APART_LIT` if it gave light before, and the frame when it got the place from the ninth bit on.
-// `swept` is about the share of its light that thin cloth moving near it has changed of late.
-struct LampWatch { packed_float3 at; float strength; packed_float3 way; uint apart; packed_float3 at_first; float strength_first; packed_float3 way_first; uint since; float swept; uint pad_a, pad_b, pad_c; };
+// `swept` is about the share of its light that thin cloth moving near it has changed of late. For paths, `shaded` is the share that ends on thin cloth
+// around it, which is `gap` meters away on average.
+struct LampWatch { packed_float3 at; float strength; packed_float3 way; uint apart; packed_float3 at_first; float strength_first; packed_float3 way_first; uint since; float swept, shaded, gap; uint pad; };
 // A lamp that changed. The names that end in `before` are for the last frame, and those in `first` for when the change began.
 // `turned` is the share of its light that went elsewhere because it turned, for a lamp without a beam, and `age` for how many frames it is so.
 struct LampChange {
@@ -171,8 +172,8 @@ struct LampChanges {
     // Changes to the exact inputs of weigh_lamps, even ones too small to
     // warrant throwing out the lighting history. Cells can span many frames.
     uint revision;
-    // How many of `cloth_moving` there are.
-    uint cloth_moves;
+    // How many of `cloth_moving` there are, and how many lamps that thin cloth is around.
+    uint cloth_moves, shaded;
 };
 
 // Some triangles of thin cloth that lie together. `placed` is where `placements` has them, or NO_HIT for what stands still.
@@ -259,6 +260,9 @@ struct ClothBox { packed_float3 low; float moved; packed_float3 high; uint shows
 #define MATERIAL_BEAM (15u << BEAM_SHIFT)
 // Stone, plaster and cloth. Set for surfaces, from what the material and its textures say.
 #define SURFACE_MATTE 0x80000000u
+// Set for surfaces that are seen from behind, by the order of the corners of their triangle. A surface may use a bit that means something else for materials,
+// since `load_surface` clears it first.
+#define SURFACE_BACK 0x40000000u
 
 // Light that arrives on one side of these also leaves from the other.
 #define MATERIAL_PASSES (MATERIAL_FOLIAGE | MATERIAL_CLOTH)
@@ -315,8 +319,14 @@ struct State {
     packed_float3 above;
     float sunny;
     packed_float3 below;
-    float pad;
+    // The light of the sources on what the camera looks at, as `SourceLight` has it, over the last moments.
+    float lit;
+    packed_float3 sources;
 };
+
+// What `find_white` finds in one part of the picture: how bright the light of the sources is there, in the colors in which they send it, and how much of the
+// picture shows a surface there. Both are shares of the whole picture.
+struct SourceLight { packed_float3 light; float lit; };
 
 // A triangle whose cover `passes/cutouts.h` measures.
 struct CutoutWork { float u0, v0, u1, v1, u2, v2; uint material; uint pad; };
@@ -329,6 +339,8 @@ struct CutoutWork { float u0, v0, u1, v1, u2, v2; uint material; uint pad; };
 #define PIXEL_MATTE 4u
 // Its own relief keeps the sun away.
 #define PIXEL_IN_JOINT 16u
+// The same bit says of thin cloth that it is seen from behind.
+#define PIXEL_BACK 16u
 // Meters.
 #define MOVED_LEAST 2e-5f
 
@@ -385,7 +397,7 @@ struct Shift { uint light; float jacobian; };
 struct Sharing { uint light, offsets; Shift to[PAIRS]; };
 // What thin cloth leaves of the light between a pixel and the end of its path, as `pack_light` has it, in scenes where some goes straight through: for
 // the path of the last frame, for the one that is found now, and for that one at each partner. Until there are partners, `to` first holds what is left
-// along a new ray and the chance that cloth gave it, and then what is left from here to the old path and from the old place to the new one.
+// along a new ray and how much likelier cloth made it, and then what is left from here to the old path and from the old place to the new one.
 struct PathLeft { uint before, now; uint to[PAIRS]; };
 
 // What the rays of a frame bring to a cell of the fog.
@@ -426,17 +438,18 @@ struct PatchApart { packed_float3 p, share, rest; };
 
 // A place that a lamp shines on, as a small lamp itself. `front` is its light along the normal, for white surfaces over pi, and `back` that
 // on its other side. `size2` is the square of its radius.
-// Several layers of thin cloth on each other are one spot, whose front is `deep` meters before `p`.
-struct Spot { packed_float3 p; float size2; packed_float3 n; float deep; packed_float3 front; float pad_front; packed_float3 back; float pad_back; };
+// Several layers of thin cloth on each other are one spot. `inner` is where the lamp shines on the first of them, and `p` lies on the last.
+struct Spot { packed_float3 p, inner, n, front, back; float size2; };
 // A spot as its lamp alone makes it, and for thin cloth what the light of the other spots adds to that. `area` is over pi. `passes` is what the threads pass
-// on, or zero where there is no thin cloth, and `gives_back` what they send back. `arrives` is the share of the light of the others that is not hidden, by
+// on, or zero where there is no thin cloth, and `gives_back` what is sent back. `touches` tells how closely cloth lies on its lamp, whose light then goes to and
+// fro between the two before all else. `arrives` is the share of the light of the others that is not hidden, by
 // color, and `from_others` what they bring to a white surface over pi: that of this frame and of the last one, which take turns.
 struct SpotLit {
     Spot s;
     packed_float3 passes;
     float area;
     packed_float3 gives_back;
-    float pad_a;
+    float touches;
     packed_float3 arrives;
     float pad_b;
     packed_float3 from_others_a;
@@ -444,6 +457,9 @@ struct SpotLit {
     packed_float3 from_others_b;
     float pad_d;
 };
+
+// So many places on the lamps themselves follow in that table, for the light that they give back.
+#define LAMP_PLACES 32u
 
 #define PATH_NONE 0u
 #define PATH_EXISTS 1u
@@ -477,7 +493,7 @@ struct List { uint count, groups, one, also_one; };
 
 // A first hit whose light is not known yet. `n` is on the side that gets the light, which PENDING_BEHIND says is the far one.
 #define PENDING_BEHIND 32u
-// The high byte of white holds the flags, leaving a word for the pixel.
+// The high byte of `white`, which is halved, holds the flags, and that of `sunny` the layer of cloth.
 struct Pending { packed_float3 p; uint n; uint white; uint pixel; uint sunny; uint rng; };
 // Sunlight at the first point where light enters the skin, and the share of each color reaching the pixel.
 struct Entrance { packed_float2 sun; uint weight; };

@@ -3,7 +3,7 @@ namespace ichor.scene
 
 /// Moments a second that are kept of each part.
 priv const REEL_RATE: f32 = 30.0
-/// Clips that are longer are cut off there.
+/// The seconds of the longest clip that a model can play.
 priv const LONGEST: f32 = 60.0
 
 /// Where each piece of a model is at each moment of its clips, on the model as it stands.
@@ -33,7 +33,10 @@ priv fn reel_of(o: Opened, path: str, names: [str]) -> Option<Reel> fails { BadF
     for n in names { if !clips.any(|c| c.name == n) { fail BadFile { path: path.clone(), why: if clips.len() == 0 { "it has no clip \"$n\", nor any other" } else { "it has no clip \"$n\". It has ${quoted([c.name.clone() for c in clips])}" } } } }
     let played = [i for i in 0..clips.len() if names.any(|n| n == clips[i].name)]
     let seconds: f32 = 0.0
-    for i in played { seconds = std.f32.max(seconds, std.f32.min(clips[i].seconds, LONGEST)) }
+    for i in played {
+        if clips[i].seconds > LONGEST { fail BadFile { path: path.clone(), why: "its clip \"${clips[i].name}\" is ${clips[i].seconds.to_u64()} seconds long, and a model can play ${LONGEST.to_u64()} at most. Make it shorter, or leave it out of clips" } }
+        seconds = std.f32.max(seconds, clips[i].seconds)
+    }
     let nodes = Nodes { g: o.g.clone() }
     let places: Vec<Vec<math.Transform>> = []
     let count = std.f32.ceil(seconds * REEL_RATE).to_u64() + 1

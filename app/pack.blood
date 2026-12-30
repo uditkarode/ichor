@@ -26,6 +26,10 @@ struct Cargo {
     sources: Sources
     /// What the pictures of its places are without.
     lacks: Vec<str> = []
+    /// The names of all outfits that its people come to have on, how many of them had to be worked out, and the seconds that this took.
+    outfits: Vec<str> = []
+    worked_out: u64 = 0
+    dressing: f64 = 0.0
 }
 
 /// The whole path of a file, by which it is listed once. Links in it stay as they are.
@@ -76,11 +80,46 @@ fn Cargo.add_garment(mut c: Cargo, name: str) needs { std.sys.Fs } fails { Refus
     for e in std.sys.Fs.list(folder)? { if !(std.sys.Fs.stat(std.path.join(folder, e.name))?.kind is .Dir) { c.add_told(std.path.join(folder, e.name), "clothes", true) } }
 }
 
-/// All garments that someone in a place can come to wear.
-fn garments_in(f: ichor.game.Filling) -> Vec<str> {
+/// Takes what a link points to in place of the link. That has to lie in the game or in `assets`, whose folders can be links themselves, so
+/// that nothing else of this computer gets into a package.
+fn Cargo.follow_links(mut c: Cargo) needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let engine = std.path.resolve(c.folders.engine)?
+    let assets = std.path.join(engine, "assets")
+    let homes: Vec<str> = [c.whole(std.path.resolve(c.folders.game)?)]
+    if std.sys.Fs.exists(assets)? {
+        homes.push(c.whole(std.path.resolve(assets)?))
+        for e in std.sys.Fs.list(assets)? { homes.push(c.whole(std.path.resolve(std.path.join(assets, e.name))?)) }
+    }
+    let loads: Vec<Load> = [l.clone() for l in c.files.values_view()]
+    for l in mut loads {
+        let path = l.from_.clone()
+        let real = c.whole(std.path.resolve(path)?)
+        let is_link = real != path && real != c.whole(std.path.join(engine, l.to))
+        if is_link && !homes.any(|h| real == h || real.starts_with("$h/")) { fail Refused { why: "$path leads through a link to $real, which is neither in the game nor in assets/. Put the file itself there, since nothing else of this computer goes into a package" } }
+        l.from_ = real
+        c.files.insert(path, l.clone())
+    }
+}
+
+/// Adds how each outfit lies that people in a place come to have on, and works out those that nobody has worked out yet. So whoever plays does not wait for them.
+fn Cargo.add_drapes(mut c: Cargo, mut closet: Closet) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    let begun = std.perf.now_ns()
+    let told: Vec<str> = []
+    let (names, new) = closet.work_out(mut told)?
+    for n in names { if !c.outfits.contains(n) { c.outfits.push(n.clone()) } }
+    c.worked_out += new
+    c.dressing += (std.perf.now_ns() - begun).to_f64() / 1.0e9
+    for why in told { if !c.lacks.contains(why) { c.lacks.push(why.clone()) } }
+    for path in closet.kept()? { c.add(path, "clothes") }
+}
+
+/// All garments of a place: those that someone there can come to wear, and those among its `cloths`.
+fn garments_in(f: ichor.game.Filling, cloths: [ichor.game.Cloth]) -> Vec<str> {
+    let all = f.player_wardrobe.garments.clone()
+    for p in f.people { for g in p.wardrobe.garments { all.push(g.clone()) } }
+    for c in cloths { if c.weave.garment != "" { all.push(c.weave.garment.clone()) } }
     let out: Vec<str> = []
-    for list in [p.wardrobe.clone() for p in f.people] { for name in list { if !out.contains(name) { out.push(name.clone()) } } }
-    for name in f.player_wardrobe { if !out.contains(name) { out.push(name.clone()) } }
+    for name in all { if !out.contains(name) { out.push(name.clone()) } }
     out
 }
 
@@ -127,7 +166,7 @@ priv fn Cargo.add_place(mut c: Cargo, made: Made) needs { std.sys.Fs } fails { R
             for e in std.sys.Fs.list(clips)? { if e.name.ends_with(".gltf") && ichor.scene.has_moves_for(std.path.join(clips, e.name), whose)? { c.add_model(std.path.join(clips, e.name), "movements")? } }
         }
     }
-    for name in garments_in(filling) { c.add_garment(name)? }
+    for name in garments_in(filling, made.stage.cloths) { c.add_garment(name)? }
     for t in made.scene.threads()? { c.add(t.path, "materials") }
     if made.scene.bare_cloth() is .Some(why) { if !c.lacks.contains(why) { c.lacks.push(why.clone()) } }
     let pictures: Vec<str> = []
@@ -221,7 +260,7 @@ priv fn copy_some(from_: str, to: str, ends: [str]) -> u64 needs { std.sys.Fs } 
 priv fn own_system() -> str { if std.os.target() is .MacOs { "mac" } else if std.os.target() is .Windows { "windows" } else { "linux" } }
 
 /// Makes the package and tells about it.
-fn pack(args: [str]) -> str needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Env, std.sys.Process } {
+fn pack(args: [str]) -> str needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks } {
     try { pack_game(args)? } catch {
         Refused { why, valid, example } => Refused { why, valid, example }.answer()
         ichor.game.Wrong { json } => json
@@ -301,7 +340,7 @@ fn Cargo.without_maker(c: Cargo, own: [OwnFile], credits: str) -> Vec<str> {
     out
 }
 
-priv fn pack_game(args: [str]) -> str needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Env, std.sys.Process } fails { Refused, ichor.game.Wrong, ichor.game.Broken, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
+priv fn pack_game(args: [str]) -> str needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks } fails { Refused, ichor.game.Wrong, ichor.game.Broken, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
     let Order { system, folders, anyway, dlss, limit, tried } = order_of(args)?
     let engine = folders.engine.clone()
     // The program and what it loads besides, which other systems have in a folder of their own.
@@ -320,6 +359,7 @@ priv fn pack_game(args: [str]) -> str needs { std.os.Libc, ichor.script.Js, icho
     for place in g.places()? {
         let made = make_place(mut g, folders, library, place)?
         cargo.add_place(made)?
+        cargo.add_drapes(mut made.closet)?
     }
     let own = try { std.json.decode<Vec<OwnFile>>(g.tell("engine_own_files", "", library)?)? } catch { std.json.Bad { .. } => fail Refused { why: "the engine's scripts told files that can't be read" }, _ => ? }
     g.close()
@@ -338,6 +378,7 @@ priv fn pack_game(args: [str]) -> str needs { std.os.Libc, ichor.script.Js, icho
     let fonts = ichor.game.game_fonts(folders)?
     for f in ichor.game.fonts_of(folders)? { cargo.add(f, "fonts") }
     if fonts.len() > 0 { cargo.add(std.path.join(folders.game, "${ichor.game.FONTS}/fonts.json"), "fonts") }
+    cargo.follow_links()?
     let nameless = cargo.without_maker(own, own_words)
     if nameless.len() > 0 && !anyway { fail Refused { why: "nobody says who made ${std.text.join(nameless.clone(), ", ")} and whether that may be passed on. Write a line about each into $words_at, which begins with its name, or pack it all the same with anyway=1", example: "old_chair: \"Old chair\" by Someone, CC BY 4.0, https://example.com/old_chair" } }
     for x in own { if x.credit is .Some(text) { own_words.push("\n${x.name}: $text\n") } }
@@ -417,6 +458,14 @@ priv fn pack_game(args: [str]) -> str needs { std.os.Libc, ichor.script.Js, icho
     kinds.sort_by { a, b => b.1.cmp(a.1) }
     for k in kinds { j.field_f64(k.0, megabytes(k.1)) }
     j.end_object()
+    if cargo.outfits.len() > 0 {
+        j.key("outfits")
+        j.begin_object()
+        j.field_u64("all", cargo.outfits.len())
+        j.field_u64("worked_out", cargo.worked_out)
+        j.field_f64("seconds", round_to(cargo.dressing, 10.0))
+        j.end_object()
+    }
     j.key("largest_mb")
     j.begin_object()
     largest.sort_by { a, b => b.0.cmp(a.0) }

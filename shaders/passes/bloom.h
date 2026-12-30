@@ -20,6 +20,14 @@ float4 bloom_from(FRAME, bool first, uint level, float2 edge, float2 uv) {
     return float4(c * min(LAMP_GLOWS / bright, 1.0f), luminance(c) * min(LAMP_SHOWN / bright, 1.0f));
 }
 
+float4 add_glare(FRAME, Push push, uint2 px, float2 uv, float4 c) {
+    if (push.b != 0u) c += float4(tex_clamp(F.glare, uv).rgb, 0.0f);
+    if (F.spark_count > 0u) {
+        for (uint i = 0u; i < 4u; i++) c += float4(light_of_sparks(F, min(px * 2u + uint2(i & 1u, i >> 1), uint2(F.size_out) - 1u), F.state[0].exposure) * 0.25f, 0.0f);
+    }
+    return min(c, float4(60000.0f));
+}
+
 // A pixel of level `push.a` from the one above it, and with the light kept from lamps if `push.b` is 1.
 float4 shrink_bloom(FRAME, Push push, uint2 px, bool first) {
     float2 uv = (float2(px) + 0.5f) / bloom_size(F, push.a + 1u), d = 1.0f / bloom_size(F, push.a);
@@ -39,15 +47,78 @@ float4 shrink_bloom(FRAME, Push push, uint2 px, bool first) {
         c += bloom_from(F, first, push.a, edge, uv + s * d * 2.0f) * 0.03125f;
         c += bloom_from(F, first, push.a, edge, uv + (i < 2 ? float2(s.x, 0.0f) : float2(0.0f, s.x)) * d * 2.0f) * 0.0625f;
     }
-    if (push.b != 0u) c += float4(tex_clamp(F.glare, uv).rgb, 0.0f);
-    if (first && F.spark_count > 0u) {
-        for (uint i = 0u; i < 4u; i++) c += float4(light_of_sparks(F, min(px * 2u + uint2(i & 1u, i >> 1), uint2(F.size_out) - 1u), F.state[0].exposure) * 0.25f, 0.0f);
-    }
+    if (first) return add_glare(F, push, px, uv, c);
     return min(c, float4(60000.0f));
+}
+
+// For an exact halving, the thirteen samples fall on the centers and
+// corners of the new pixels. Four neighboring pixels share a 4 by 4
+// grid of centers and a 3 by 3 grid of corners (25 lookups for 52 taps).
+struct BloomRow { float4 left, right; };
+
+BloomRow bloom_centers(FRAME, float4 x, float y) {
+    float4 a = bloom_from(F, true, 0u, float2(1.0f), float2(x.x, y));
+    float4 b = bloom_from(F, true, 0u, float2(1.0f), float2(x.y, y));
+    float4 c = bloom_from(F, true, 0u, float2(1.0f), float2(x.z, y));
+    float4 d = bloom_from(F, true, 0u, float2(1.0f), float2(x.w, y));
+    BloomRow row;
+    row.left = a + 2.0f * b + c;
+    row.right = b + 2.0f * c + d;
+    return row;
+}
+
+BloomRow bloom_corners(FRAME, float3 x, float y) {
+    float4 a = bloom_from(F, true, 0u, float2(1.0f), float2(x.x, y));
+    float4 b = bloom_from(F, true, 0u, float2(1.0f), float2(x.y, y));
+    float4 c = bloom_from(F, true, 0u, float2(1.0f), float2(x.z, y));
+    BloomRow row;
+    row.left = a + b;
+    row.right = b + c;
+    return row;
+}
+
+// The centers have weights 1:2:1 along both axes. Each corner adds four.
+void bloom_first(FRAME, Push push, uint2 px) {
+    uint2 p = px * 2u;
+    float2 size = bloom_size(F, 1u), d = 1.0f / F.size_out;
+    float2 a = (float2(p) + 0.5f) / size, b = (float2(p) + 1.5f) / size;
+    float2 mid = (a + b) * 0.5f;
+    float4 x = float4(a.x - 2.0f * d.x, a.x, b.x, b.x + 2.0f * d.x);
+    float3 corners = float3(a.x - d.x, mid.x, b.x + d.x);
+    BloomRow c = bloom_centers(F, x, a.y - 2.0f * d.y);
+    float4 ul = c.left, ur = c.right;
+    c = bloom_centers(F, x, a.y);
+    ul += 2.0f * c.left;
+    ur += 2.0f * c.right;
+    float4 ll = c.left, lr = c.right;
+    c = bloom_centers(F, x, b.y);
+    ul += c.left;
+    ur += c.right;
+    ll += 2.0f * c.left;
+    lr += 2.0f * c.right;
+    c = bloom_centers(F, x, b.y + 2.0f * d.y);
+    ll += c.left;
+    lr += c.right;
+    c = bloom_corners(F, corners, a.y - d.y);
+    ul += 4.0f * c.left;
+    ur += 4.0f * c.right;
+    c = bloom_corners(F, corners, mid.y);
+    ul += 4.0f * c.left;
+    ur += 4.0f * c.right;
+    ll += 4.0f * c.left;
+    lr += 4.0f * c.right;
+    c = bloom_corners(F, corners, b.y + d.y);
+    ll += 4.0f * c.left;
+    lr += 4.0f * c.right;
+    tex_write(F.bloom_images[0].t, p, add_glare(F, push, p, a, ul * 0.03125f));
+    tex_write(F.bloom_images[0].t, p + uint2(1u, 0u), add_glare(F, push, p + uint2(1u, 0u), float2(b.x, a.y), ur * 0.03125f));
+    tex_write(F.bloom_images[0].t, p + uint2(0u, 1u), add_glare(F, push, p + uint2(0u, 1u), float2(a.x, b.y), ll * 0.03125f));
+    tex_write(F.bloom_images[0].t, p + 1u, add_glare(F, push, p + 1u, b, lr * 0.03125f));
 }
 
 // Only the first level converts the light and gathers sparks.
 KERNEL(bloom_down) {
+    if (push.d != 0u) { bloom_first(F, push, px); return; }
     float4 c;
     if (push.a == 0u) c = shrink_bloom(F, push, px, true);
     else c = shrink_bloom(F, push, px, false);

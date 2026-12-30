@@ -24,11 +24,19 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 CACHE = ROOT / "assets/cache/after_hours"
 ASSETS = ROOT / "games/after_hours/assets"
 
-MODELS = """marble_bust_01 gothic_statue horse_statue_01 bronze_whale_statue bronze_ray_statue antique_estoc wooden_handle_saber kite_shield
-antique_katana_01 ornate_medieval_dagger ornate_medieval_mace ornate_war_hammer antique_ceramic_vase_01 brass_vase_02 ceramic_vase_01
-mantel_clock_01 Chandelier_01 sofa_02 metal_office_desk security_camera_01""".split()
-FLOORS = "herringbone_parquet marble_01 floor_tiles_06".split()
-ONLY_PARTS = "fancy_picture_frame_01 fancy_picture_frame_02 quatrefoil_jacquard_fabric painted_plaster_wall diagonal_parquet grey_cartago_03".split()
+# What comes from Poly Haven, with what most of it is made of, in the words that `like` of `ichor make` takes.
+MODELS = {
+    "marble_bust_01": "stone", "gothic_statue": "stone", "horse_statue_01": "ceramic", "bronze_whale_statue": "metal", "bronze_ray_statue": "metal",
+    "antique_estoc": "metal", "wooden_handle_saber": "metal", "kite_shield": "wood", "antique_katana_01": "metal", "ornate_medieval_dagger": "metal",
+    "ornate_medieval_mace": "metal", "ornate_war_hammer": "metal", "antique_ceramic_vase_01": "ceramic", "brass_vase_02": "metal", "ceramic_vase_01": "ceramic",
+    "mantel_clock_01": "wood", "Chandelier_01": "metal", "sofa_02": "fabric", "metal_office_desk": "metal", "security_camera_01": "metal",
+}
+FLOORS = {"herringbone_parquet": "wood", "marble_01": "stone", "floor_tiles_06": "stone"}
+ONLY_PARTS = {
+    "fancy_picture_frame_01": "wood", "fancy_picture_frame_02": "wood", "quatrefoil_jacquard_fabric": "fabric", "painted_plaster_wall": "plaster",
+    "diagonal_parquet": "wood", "grey_cartago_03": "stone",
+}
+FILES = MODELS | FLOORS | ONLY_PARTS
 
 # Name: number in the collection, meters that the canvas is wide, frame, size of the frame, and percent cut off left, top, right and bottom.
 PAINTINGS = {
@@ -53,9 +61,11 @@ def read(url: str) -> bytes:
 
 def from_poly_haven(name: str) -> pathlib.Path:
     """The folder of a model or a material, which `ichor make` puts into a game."""
+    if name not in FILES:
+        raise SystemExit(f"nothing says what {name} is made of. Add it to ONLY_PARTS in tools/after_hours.py, which has {', '.join(ONLY_PARTS)}")
     folder = CACHE / "game/assets" / name.lower()
     if not folder.exists():
-        told = subprocess.run([ROOT / "bin/ichor", "make", f"polyhaven:{name}", f"game={CACHE / 'game'}"], cwd=ROOT, capture_output=True, text=True)
+        told = subprocess.run([ROOT / "bin/ichor", "make", f"polyhaven:{name}", f"like={FILES[name]}", f"game={CACHE / 'game'}"], cwd=ROOT, capture_output=True, text=True)
         if not folder.exists():
             raise SystemExit(f"{name} could not be downloaded: {told.stdout}{told.stderr}")
     return folder
@@ -196,9 +206,9 @@ def main() -> None:
     (CACHE / "game/assets").mkdir(parents=True, exist_ok=True)
     (CACHE / "game/game.ts").write_text('import { game } from "ichor"\n\nexport default game({ title: "Parts", first: "none" })\n')
     # The first one alone, since it also fetches the list of all models.
-    from_poly_haven(MODELS[0])
+    from_poly_haven(next(iter(MODELS)))
     with cf.ThreadPoolExecutor(5) as pool:
-        list(pool.map(from_poly_haven, MODELS + FLOORS + ONLY_PARTS))
+        list(pool.map(from_poly_haven, FILES))
         list(pool.map(lambda x: painting(x[0]), PAINTINGS.values()))
         list(pool.map(lambda x: copy(x, 1024), MODELS))
         list(pool.map(lambda x: copy(x, 2048), FLOORS))

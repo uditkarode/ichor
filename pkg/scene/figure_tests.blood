@@ -49,19 +49,44 @@ priv fn why_no_figure(animal: bool) -> str needs { std.sys.Fs } fails { std.sys.
 }
 
 test "a clip says whose it is, how it goes and when feet are on the ground" { provide { std.sys.MemFs } {
-    write_person("$SAYS,\"way\":\"arms\",\"holds\":\"phone\",\"at\":\"ear\",\"looks\":\"hand\",\"speaks\":true", BODY, LOOK)?
+    write_person("$SAYS,\"way\":\"arms\",\"holds\":\"phone\",\"at\":\"ear\",\"looks\":\"hand\",\"speaks\":true,\"hangs\":{\"left\":true}", BODY, LOOK)?
     let all = load_moves("p.gltf")?
     assert all.len() == 1
     let m = all[0]
     assert m.clip.name == "walk" && m.clip.speed == 1.2 && m.clip.loops && m.does == "walks" && m.lead == 0.1
     assert m.whose == .Woman && m.is_for(.Woman) && !m.is_for(.Man)
-    assert m.way == .Some(.Arms) && m.holds == .Call && m.looks && m.speaks
+    assert m.way == .Some(.Arms) && m.holds == .Call && m.looks && m.speaks && m.hangs[0] == [(0.0, 1.0)] && m.hangs[1].len() == 0
     assert m.stands(0, 0.3) && !m.stands(0, 0.8) && m.stands(1, 0.05) && !m.stands(1, 0.3) && m.stands(1, 0.7)
     // A clip that goes on from its beginning has the same feet on the ground then.
     assert m.stands(0, 1.3) && !m.stands(0, 1.8)
     write_person(SAYS.replace("woman", "all"), BODY, LOOK)?
     let everyone = load_moves("p.gltf")?
-    assert everyone[0].is_for(.Woman) && everyone[0].is_for(.Man) && everyone[0].way is .None && everyone[0].holds == .Nothing && !everyone[0].speaks
+    assert everyone[0].is_for(.Woman) && everyone[0].is_for(.Man) && everyone[0].way is .None && everyone[0].holds == .Nothing && !everyone[0].speaks && everyone[0].hangs[0].len() == 0 && everyone[0].hangs[1].len() == 0
+} }
+
+test "an arm hangs within the spans of its clip, and goes over to that and back at their ends" { provide { std.sys.MemFs } {
+    // The clip is a second long. Each of these has its right hand at some moments, and how much that hangs then.
+    let cases: [(str, bool, [(f32, f32)])] = [
+        ("true", true, [(0.0, 1.0), (0.5, 1.0), (1.0, 1.0)])
+        ("false", true, [(0.0, 0.0), (0.5, 0.0)])
+        ("[[0.2,0.8]]", true, [(0.1, 0.0), (0.2, 0.0), (0.3, 0.5), (0.4, 1.0), (0.6, 1.0), (0.7, 0.5), (0.9, 0.0), (1.3, 0.5)])
+        // What hangs at the end of a clip that loops and at its beginning goes on without a change.
+        ("[[0,0.3],[0.6,1]]", true, [(0.0, 1.0), (0.1, 1.0), (0.2, 0.5), (0.45, 0.0), (0.7, 0.5), (0.9, 1.0), (1.0, 1.0), (1.2, 0.5)])
+        ("[[0,0.5]]", true, [(0.0, 0.0), (0.1, 0.5), (0.25, 1.0), (0.4, 0.5), (0.9, 0.0)])
+        ("[[0.5,1]]", true, [(0.0, 0.0), (0.6, 0.5), (0.75, 1.0), (0.9, 0.5)])
+        // One that is done once has nothing before it and after it.
+        ("[[0,0.5]]", false, [(0.0, 1.0), (0.1, 1.0), (0.4, 0.5), (0.9, 0.0), (1.4, 0.0)])
+        ("[[0.5,1]]", false, [(0.0, 0.0), (0.6, 0.5), (0.9, 1.0), (1.4, 1.0)])
+    ]
+    for (said, loops, moments) in cases {
+        write_person("${SAYS.replace("\"loops\":true", "\"loops\":$loops")},\"hangs\":{\"right\":$said}", BODY, LOOK)?
+        let m = load_moves("p.gltf")?[0]
+        assert m.clip.loops == loops
+        for (t, much) in moments {
+            assert m.hanging(0, t) == 0.0
+            assert (if (m.hanging(1, t) - much).abs() < 0.01 { "" } else { "$said at $t: ${m.hanging(1, t)}" }) == ""
+        }
+    }
 } }
 
 test "what a clip does not say is asked for by its name, and so is what can't be" { provide { std.sys.MemFs } {
@@ -85,6 +110,16 @@ test "what a clip does not say is asked for by its name, and so is what can't be
         ("\"lead\":0.1", "\"lead\":0.1,\"holds\":\"phone\"", "does not say at, where the phone is. It can be \"fingers\", \"ear\"")
         ("\"lead\":0.1", "\"lead\":0.1,\"holds\":\"cup\",\"at\":\"ear\"", "says at, which only a clip that holds a phone has")
         ("\"lead\":0.1", "\"lead\":0.1,\"looks\":\"up\"", "says looks \"up\"")
+        ("\"lead\":0.1", "\"lead\":0.1,\"hangs\":[\"left\"]", "says hangs [\"left\"]. It names the hands that hang beside the body or move freely around it, as in {\"left\": true")
+        ("\"lead\":0.1", "\"lead\":0.1,\"hangs\":{\"left_hand\":true}", "says hangs for \"left_hand\", a hand that hangs beside the body or moves freely around it. It can be \"left\", \"right\"")
+        ("\"lead\":0.1", "\"lead\":0.1,\"hangs\":{\"left\":\"yes\"}", "says hangs with \"yes\" for left. It can be true, false or a list of [from, to] in seconds")
+        ("\"lead\":0.1", "\"lead\":0.1,\"hangs\":{\"left\":true,\"right\":[[0,0.2],[0.5,1.2]]}", "says hangs with [[0,0.2],[0.5,1.2]] for right")
+        ("\"lead\":0.1", "\"lead\":0.1,\"hangs\":{\"left\":[[-0.1,0.2]]}", "says hangs with [[-0.1,0.2]] for left")
+        ("\"lead\":0.1", "\"lead\":0.1,\"hangs\":{\"left\":[[0,0.6],[0.5,0.9]]}", "says hangs with [[0,0.6],[0.5,0.9]] for left")
+        ("\"lead\":0.1", "\"lead\":0.1,\"hangs\":{\"left\":[[0,0.5],[0.5,0.9]]}", "says hangs with [[0,0.5],[0.5,0.9]] for left")
+        ("\"lead\":0.1", "\"lead\":0.1,\"hangs\":{\"left\":[[0.6,0.2]]}", "within the 1.0 seconds of the clip and beginning after the one before has ended")
+        ("\"lead\":0.1", "\"lead\":0.1,\"hangs\":{\"left\":[[0.2]]}", "says hangs with [[0.2]] for left")
+        ("\"lead\":0.1", "\"lead\":0.1,\"holds\":\"cup\",\"hangs\":{\"right\":[[0,0.5]]}", "says hangs for right, and holds a cup in that hand")
     ] {
         let why = no_clip(x.0, x.1)?
         assert (if why.contains(x.2) { "" } else { "${x.1}: $why" }) == ""
@@ -169,4 +204,10 @@ test "each material of a figure says what of it it is" { provide { std.sys.MemFs
     assert why_no_figure(true)? == "ok"
     write_person(SAYS, BODY, LOOK)?
     assert why_no_figure(true)?.contains("says layer \"skin\", what of the figure it is. It can be \"hair\", \"eyes\", \"mouth\", \"hide\", \"thing\"")
+} }
+
+test "a figure whose bones share a name is refused" { provide { std.sys.MemFs } {
+    write_person(SAYS, BODY, LOOK)?
+    std.sys.Fs.write("p.gltf", std.bytes.of_str(std.sys.Fs.read_text("p.gltf")?.replace("{\"name\":\"j_${ROLES[80]}\"}", "{\"name\":\"Root\"}")))?
+    assert why_no_figure(false)?.contains("root is \"Root\", and several of its joints have that name")
 } }

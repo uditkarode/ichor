@@ -45,6 +45,26 @@ test "a game says what the materials of a model file are, by the names that the 
     }
 }
 
+test "two different model files of one name are refused where a game uses the name, and one model as two kinds of file is one" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let yard = "import { place, put } from \"ichor\"\nexport default place({ things: { one: put(\"block\", { at: [0, 0, -2] }) }, start: { at: [0, 0, 1] } })\n"
+        let block = BLOCK.replace("\"indices\":1}", "\"indices\":1,\"material\":0}").replace("\"accessors\"", "\"materials\":[{\"name\":\"Rock\",\"extras\":{\"like\":\"stone\"}}],\"accessors\"")
+        let with: fn((str, str), str, str) -> Vec<(str, str)> = { other, file, place => [("game.ts", GAME), ("assets/a/block.gltf", file.clone()), (other.0.clone(), other.1.clone()), ("places/yard.ts", place.clone())] }
+        let twice = write_game(with(("assets/b/block.gltf", block.clone()), block, yard))?
+        let wrong = attempt(twice, with_files(twice.game)?, Aim {})?
+        if !wrong.contains("two files have the name block") || !wrong.contains("a/block.gltf") || !wrong.contains("b/block.gltf") { std.test.fail_msg(wrong) }
+        // Nobody has to name files that no script uses.
+        std.sys.Fs.write(std.path.join(twice.game, "places/yard.ts"), std.bytes.of_str(yard.replace("{ place, put }", "{ place }").replace("one: put(\"block\", { at: [0, 0, -2] })", "")))?
+        let unused = attempt(twice, with_files(twice.game)?, Aim {})?
+        if !unused.contains("\"ok\":true") { std.test.fail_msg(unused) }
+        std.sys.Fs.remove_tree(twice.game)?
+        let kinds = write_game(with(("assets/a/block.glb", "no model"), block, yard))?
+        let one = attempt(kinds, with_files(kinds.game)?, Aim {})?
+        if one.contains("two files") { std.test.fail_msg(one) }
+        std.sys.Fs.remove_tree(kinds.game)?
+    }
+}
+
 /// What `try` says about a yard with a pillar out of `file`, for which its script says `more`.
 priv fn pillar_says(file: str, more: str, kind: str) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
     let yard = "import { place, put } from \"ichor\"\nexport default place({ things: { one: put(\"${if kind == "" { "pillar" } else { "mill" }}\", { at: [0, 0, -2] }) }, start: { at: [0, 0, 1] } })\n"

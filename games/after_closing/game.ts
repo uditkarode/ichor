@@ -12,5 +12,5 @@ export default game({
     /** They are on their way out, and how long it took them. */
     leaving: false, took: 0,
   },
-  player: { view: "angle", figure: "Male_Adult_10_hood", label: "Rafe", click_to_walk: true, camera_far: 21, walk: 1.9, run: 3.9, sneak: 1.1, reach: 1.7 },
+  player: { view: "angle", figure: "Male_Adult_12", label: "Rafe", click_to_walk: true, camera_far: 21, walk: 1.9, run: 3.9, sneak: 1.1, reach: 1.7 },
 })

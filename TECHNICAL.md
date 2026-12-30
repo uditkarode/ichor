@@ -77,6 +77,10 @@ Pick the settings that fit your screen:
 - **60 Hz without DLSS 5:** use `dlss5=0 upscale=1.5 budget=15`. Ichor draws 60 frames per second and changes the quality to keep that speed.
 - **120 Hz or more:** use `upscale=2 between=1`. One drawn frame and one extra frame take 22 ms together. RTX 50 cards can add up to 5 extra frames.
 
+The driver compiles the shaders when they first run, which can take a minute. Ichor keeps the result in `build/spirv/pipelines`, with a file for each shader, so that later starts are quick.
+
+In rare cases the driver compiles a shader that traces rays wrongly. A surface such as water is then white or grey, or light is much too bright, and it stays that way at every start. Delete `build/spirv/pipelines`, and the next start compiles them all again. The cause is not known: of 360 such results that could be compared with a second one, 7 were different.
+
 ### On Windows
 
 You build the Windows version on a Mac or on Linux. Download [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases), the compiler, and give the script its folder:
@@ -120,6 +124,14 @@ To change the time of day while it is open, run one of these:
 build/ichor do set look=night
 build/ichor do set look=dusk
 ```
+
+### The cloth and the clothes
+
+Both need the pictures of the threads: `uv run tools/fabrics.py`.
+
+`./build/ichor play game=games/cloth` is a cloth and a round lamp. The left mouse button pinches the cloth and drags it, the wheel takes the hand nearer or farther, and the right button turns the view. `F` changes the fabric, `C` the color, and `R` drops the cloth anew.
+
+`./build/ichor play game=games/wardrobe` has two people in jeans, a T-shirt and a jacket of real cloth. `1`, `2` and `3` are whole outfits, `J`, `T` and `K` take a single piece off or put it on, `C` changes the color of the shirt, and `X` says whose clothes the keys change. The bodies are not in git: the figures `bare_man` and `plain` go into `games/wardrobe/assets/figures`.
 
 ### Take a photo
 
@@ -191,6 +203,8 @@ Use `--case glass --motion --views` in both runs to check moving reflections and
 To measure small differences, add `--tolerance PIXELS LEVELS` to a comparison and run the script with `uv run --with pillow`. Each image must stay within both limits, the number of pixels that differ and the largest change to any 8-bit channel. The script reports both values for every changed image. Use `--tolerance 0 0` to check exact pixel values. Restarts and repeated runs still require identical PNG files.
 
 For timing, run `--size 320x192 --bench 18` in each checkout on an otherwise idle machine. Use `--rays` separately to count rays by pass, and `--day` to include sunlight. The first shader compilation can take several minutes. CPU times depend on the software driver. Peak Vulkan allocations include host-visible memory, so measure frame times and resident VRAM on the target card as well.
+
+`python3 tools/check_white.py /tmp/ichor-white` checks what the camera takes for white. The engine knows the color of every source of light, so white comes from the sun, the sky and the lamps as they give off their light, each by how much of it arrives at what the camera sees. Colored walls, cloth and glass on the way change nothing about it. The script builds rooms with lamps of known colors, some of them behind red cloth or between red walls, and needs no assets either.
 
 ### Check cloth against real cloth
 
@@ -276,6 +290,7 @@ On a computer with little graphics memory, like many laptops, games start with s
 - **Stories:** talks where the player picks an answer, and short films with their own cameras
 - **Hands:** the player can see their own arms and body, aim and reload. People can wear hats, masks and bags
 - **Cloth:** curtains, flags, blankets and tablecloths that fall, fold, get caught and let light through in their color. A hand, a thing or the mouse can take hold of them. Try it with `./build/ichor play game=games/cloth`
+- **Clothes:** people can wear trousers, shirts and jackets of real cloth, in any color, and change them while you play. A jacket can also lie on a chair until someone puts it on. They need a body without clothes: `ichor help clothes` tells how
 - **Fights:** things that shoot, fly, hit and explode, and enemies that come in waves
 - **Screens:** menus, health bars, lists and buttons, written like a web page. Text can be in many languages
 - **Saves and settings:** saved games, a pause menu, and settings for sound, mouse, keys and gamepads
@@ -408,8 +423,10 @@ The files are in `out/pack` in the folder of your game. Use `out=` to choose ano
 
 - **Checks:** `pack` runs `ichor try` first, and stops if your game has mistakes. Use `anyway=1` to make the package anyway.
 - **Size:** only the models, pictures, people and sounds that your game uses go into the package. The answer lists what takes up the most space. Use `textures=1024` to make it smaller. The normal value is 2048.
+- **Links:** if a file is a link, `pack` takes the file it points to. That file has to be in your game or in `assets/`. If it is somewhere else, `pack` stops and says which one it is.
+- **Clothes:** it takes a few seconds to work out how an outfit lies on a body. `pack` does that for what everyone wears at the start, and takes along the outfits that people had on while you tried your game. All others are worked out while someone plays, and people go on in what they wear until then.
 - **Icon:** save a square picture as `icon.png` next to `game.ts`. Without one, the icon is the first letter of the title.
-- **Credits:** `pack` writes a `CREDITS.txt` with everyone whose work is inside. If your game has its own models, movements, pictures or sound files, write who made each one: in `credit` in the script of a model, or in a file called `credits.txt` next to `game.ts`. Use one line for each, with the name of its file and a colon before the rest. A figure has it in its own file. If it is missing somewhere, `pack` stops, because maybe you are not allowed to share that file. For all that comes with the engine, `licenses/sources.json` says it.
+- **Credits:** `pack` writes a `CREDITS.txt` with everyone whose work is inside. If your game has its own models, movements, pictures or sound files, write who made each one: in `credit` in the script of a model, or in a file called `credits.txt` next to `game.ts`. Use one line for each, with the name of its file and a colon before the rest. Name the license as `licenses/sources.json` does, for example `CC BY 4.0`, and `CREDITS.txt` also says where to read it. A figure has it in its own file. If it is missing somewhere, `pack` stops, because maybe you are not allowed to share that file. For all that comes with the engine, `licenses/sources.json` says it.
 - **DLSS:** if you ran the scripts that download DLSS, DLSS 5 and Open Image Denoise, `pack` puts them into the package, and the game uses them on RTX cards. On Linux, DLSS 5 comes with Proton, which makes the zip about 0.6 GB bigger. NVIDIA has rules for sharing DLSS, and the answer tells you about them. Use `dlss=0` to leave all of it out. The game then uses the denoiser of Ichor.
 
 The first time that someone starts the game, it measures how fast the graphics card is. Then it picks a picture size that runs at 60 frames per second, or at 30 on slow cards. Players can choose another size in the settings under "Resolution". It changes with the next start. If the game cannot start, a window says why. A file called `log.txt` says more. It is in a folder with the name of your game, together with the saved games and settings. You find that folder here:
@@ -466,7 +483,7 @@ build/ichor do help                                # list all commands
 - **Materials:** skin that lets some light through, cloth that colors the light that shines through it, hair, glass, wet ground, leaves, stone, and dirty or worn streets
 - **Reflections:** windows, varnish and shiny metal stay sharp when the camera moves
 - **Sky and weather:** clouds, moon, stars, and rain with splashes and drips
-- **Camera:** automatic brightness and white balance, depth of field, motion blur and film grain
+- **Camera:** automatic brightness, white balance by the colors of the lamps, the sun and the sky, depth of field, motion blur and film grain
 - **People:** they walk, talk, sit and look around. If something hits them hard, they fall down and get up again
 - **Player:** you can walk, climb steps, jump, kick things and play as one of the people
 - **Sound:** sound is traced through the street too. Places sound like what is there: birds, crickets, wind in trees, water and rain, which is quieter in a room and drums on its roof. Turn it on with `sound=1`
@@ -488,6 +505,7 @@ build/ichor do help                                # list all commands
 | `pkg/motion` | Physics |
 | `pkg/crowd`, `pkg/people` | Where people go and how they move |
 | `pkg/clothes` | Reads the patterns of garments, looks for what is wrong in them, fits them to any body, sews them and puts them on. `assets/clothes` has garments |
+| `pkg/dress` | Lets clothes that were put on a body fall on the graphics card until they rest |
 | `pkg/sound` | Sound. `pkg/coreaudio` plays it on a Mac, and `pkg/speaker` on Linux and Windows |
 | `shaders` | Shaders, shared by Metal and Slang |
 | `tools` | Scripts that download and build the assets, and train the denoiser |

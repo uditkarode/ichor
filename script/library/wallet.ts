@@ -7,7 +7,7 @@ const note = { of: "paper", color: "#9fb08c" } as const
 
 export default model({
   size: [w, h, d],
-  hold: { grip: "flat", thumb: "back" },
+  hold: { grip: "flat", thumb: "back", palm: "bottom" },
   weight: 0.12,
   made_of: "fabric",
   stands: "floor",

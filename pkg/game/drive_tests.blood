@@ -114,3 +114,35 @@ test "a car that parks closes the ground below it, and two can ride in one" {
         assert answer.contains("\"ok\":true,\"passed\":1")
     }
 }
+
+test "what one rides in says how low its floor is, whether it has doors, and whether one sits astride it" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let car = CAR.replace("[0.36, 0.48, 0]] }", "[0.36, 0.48, 0]], floor: 0.3, doors: true }")
+        let mule = CAR.replace("[0.36, 0.48, 0]] }", "[0.36, 0.48, 0]], astride: true }")
+        let field = GROUND.replace("other: put(\"car\"", "mate: put(\"man\", { at: [6, 0, 7] }), ear: put(\"ear\", { at: [6, 0, 4] }), other: put(\"mule\"")
+        // Two get into `what`. The second one sits so high above it, and it has doors that `ear` hears, or none.
+        let both: fn(str, str, str) -> str = { what, high, hears => "import { test } from \"ichor\"\nexport default test({ place: \"field\", within: 60, play({ bot, world, expect }) {\n  const what = world.thing(\"$what\"), man = world.thing(\"man\"), mate = world.thing(\"mate\")\n  bot.wait(1)\n  man.getIn(what)\n  bot.waitUntil(() => what.driver === man, \"one drives\", 20)\n  mate.getIn(what)\n  bot.waitUntil(() => what.riders.length === 2, \"the other sits beside them\", 20)\n  bot.wait(0.5)\n  const high = mate.at[1] - what.at[1]\n  expect(Math.abs(high - $high) < 0.03, `it is $${high} m above it`)\n  expect(world.thing(\"ear\").heard.includes(\"door\") === $hears, `there was $${world.thing(\"ear\").heard}`)\n} })\n" }
+        let answer = tried_field([("kinds/car.ts", car), ("kinds/mule.ts", mule), ("kinds/man.ts", MAN), ("kinds/ear.ts", EAR), ("places/field.ts", field), ("tests/car.ts", both("car", "0.18", "true")), ("tests/mule.ts", both("other", "0.48", "false"))])?
+        if !answer.contains("\"ok\":true,\"passed\":2") { std.test.fail_msg(answer) }
+    }
+}
+
+test "a motor sounds as high as what it drives says" {
+    provide { std.sys.Host, ichor.script.Js } {
+        for (says, pitch) in [("", 1.0f32), (", motor: 1.7", 1.7)] {
+            let field = GROUND.replace("  start: {", "  on: { start({ world }) { world.thing(\"man\").getIn(\"other\") } },\n  start: {").replace("[15, 0, 6]", "[13.5, 0, 0]")
+            let folders = write_game([("game.ts", FIELD), ("kinds/car.ts", CAR.replace("[0.36, 0.48, 0]] }", "[0.36, 0.48, 0]]$says }")), ("kinds/man.ts", MAN), ("places/field.ts", field)])?
+            defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+            let g = Game.open(folders, LIBRARY, .None)?
+            defer g.close()
+            let set = g.set("field", LIBRARY)?
+            let _ = g.call(mut set.stage, mut set.motion, "engine_begin", "{\"seed\":1}")?
+            let high: Option<f32> = .None
+            for _ in 0..600 {
+                let _ = g.call(mut set.stage, mut set.motion, "engine_tick", frame(""))?
+                if set.stage.news.loops is .Some(l) { for s in l { if s.name == "motor" && high is .None { high = .Some(s.pitch) } } }
+            }
+            if ((high ?? 0.0) - pitch).abs() > 0.01 { std.test.fail_msg("with \"$says\" it sounds ${high ?? 0.0} high") }
+        }
+    }
+}

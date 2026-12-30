@@ -99,7 +99,7 @@ test "what can't be spawned is told with what would do" {
 /// A yard with a box that nobody can spawn, and with someone in it.
 priv const FEW: [(str, str); 5] = [
     ("game.ts", "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"yard\" })\n")
-    ("kinds/hat.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.3, 0.1, 0.3] }, carry: true, hold: { grip: \"flat\", thumb: \"back\" } })\n")
+    ("kinds/hat.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.3, 0.1, 0.3] }, carry: true, hold: { grip: \"flat\", thumb: \"back\", palm: \"bottom\" } })\n")
     ("kinds/guard.ts", "import { character } from \"ichor\"\nexport default character({ figure: \"Ann\", most: 1, names: [\"scout\"] })\n")
     ("kinds/post.ts", "import { character } from \"ichor\"\nexport default character({ figure: \"Ann\" })\n")
     ("places/yard.ts", "import { place, put } from \"ichor\"\nexport default place({ things: { post: put(\"post\", { at: [3, 0, 0], items: [\"hat\", \"hat\"] }) }, start: { at: [0, 0, 0] } })\n")

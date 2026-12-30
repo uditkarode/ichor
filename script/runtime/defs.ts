@@ -45,11 +45,14 @@ export interface KindDef extends ThingFacts {
   events?: Record<string, Rule>
 }
 /** A garment by its name, or with what is different about it on this person. */
-export type WearDef = string | { garment: string; dye?: string; tucked?: boolean }
+export type WearDef = string | { garment: string; dye?: string; tucked?: boolean; fastened?: Readonly<Record<string, number | boolean>>; thing?: string; as_it_is?: boolean }
+/** Clothes that go together, and all that someone comes to have on. `any` stands for each choice of some of its garments. */
+export type OutfitDef = readonly (string | { garment: string; tucked?: boolean } | { kind: string })[]
+export type WardrobeDef = readonly (OutfitDef | { any: OutfitDef })[]
 export interface CharacterDef {
   figure: string
   wear?: readonly WearDef[]
-  wardrobe?: readonly string[]
+  wardrobe?: WardrobeDef
   most?: number
   names?: readonly string[]
   label?: string | ((event: any) => string)
@@ -65,7 +68,7 @@ export interface CharacterDef {
   events?: Record<string, Rule>
 }
 export type ViewName = "eyes" | "behind" | "above" | "angle" | "side" | "fixed"
-export interface PlayerDef { view?: ViewName; label?: string; pointer?: boolean; click_to_walk?: boolean; camera_far?: number; camera_turn?: number; camera_down?: number; camera_fov?: number; camera_cut?: number | false; camera_back?: number; camera_right?: number; camera_up?: number; figure?: string; wear?: readonly WearDef[]; wardrobe?: readonly string[]; walk?: number; run?: number; sneak?: number; reach?: number; throws?: number; pulls_up?: number }
+export interface PlayerDef { view?: ViewName; label?: string; pointer?: boolean; click_to_walk?: boolean; camera_far?: number; camera_turn?: number; camera_down?: number; camera_fov?: number; camera_cut?: number | false; camera_back?: number; camera_right?: number; camera_up?: number; figure?: string; wear?: readonly WearDef[]; wardrobe?: WardrobeDef; walk?: number; run?: number; sneak?: number; reach?: number; throws?: number; pulls_up?: number }
 export interface GameDef { title: string; first: string; state?: Record<string, Data>; player?: PlayerDef; keys?: Record<string, string | readonly string[]>; effects?: boolean; menu?: false | Partial<Record<"save" | "settings" | "restart" | "quit", boolean>> }
 export interface Put { put: string; where: Record<string, any> }
 export interface PlaceDef {

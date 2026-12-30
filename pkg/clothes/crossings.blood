@@ -1,0 +1,42 @@
+/// Where seams cross, the layers that lie to one side of the first go into the second and make it thicker there.
+namespace ichor.clothes
+
+/// A lump in a seam or a hem: it begins at `at`, goes `wide` along the edge toward `along` and `deep` into the piece toward `up`.
+@derive(Copy) struct Lump { at: math.Vec2, along: math.Vec2, up: math.Vec2, wide: f32, deep: f32, rise: f32 }
+
+/// The layers of a seam are folded once more where another one takes them in, and pressed.
+priv const TAKEN_IN: f32 = 1.3
+
+/// The lumps of all pieces, for each piece those that lie on it.
+fn Relief.crossings(r: Relief) -> Vec<Vec<Lump>> {
+    let out: Vec<Vec<Lump>> = [[] for _ in r.shapes]
+    for i in 0..r.shapes.len() {
+        let n = r.shapes[i].edges.len()
+        for c in 0..n {
+            // At each corner of a piece, one edge may have layers beside it, and the other one go into a seam whose layers lie on the piece beyond.
+            let before = (c + n - 1) % n
+            for (a, b, at_start) in [(before, c, true), (c, before, false)] {
+                let (own, into) = (r.finishes[i][a].clone(), r.finishes[i][b].clone())
+                if own.rise <= 0.0 || own.wide <= 0.0 || own.ending != .Lap { continue }
+                let .Some(o) = into.other else { continue }
+                let there = r.finishes[o.piece.to_u64()][o.edge.to_u64()].clone()
+                if there.rise <= 0.0 || there.wide <= 0.0 { continue }
+                let l = r.shapes[o.piece.to_u64()].edges[o.edge.to_u64()]
+                // Edges that are sewn together run against each other, but for those of pieces that lie on each other.
+                let first = at_start == into.turned
+                let (at, way) = l.at(if first { 0.0 } else { l.long() })
+                out[o.piece.to_u64()].push(Lump { at, along: if first { way } else { way.neg() }, up: left_of(way), wide: own.wide, deep: there.wide, rise: own.rise * TAKEN_IN })
+            }
+        }
+    }
+    out
+}
+
+/// How much farther out the cloth lies at a place because of a lump.
+fn Lump.height(x: Lump, p: math.Vec2) -> f32 {
+    let q = p.sub(x.at)
+    let (along, up) = (q.dot(x.along), q.dot(x.up))
+    if along < -0.003 || along > x.wide + 0.003 || up < -0.001 || up > x.deep + 0.003 { return 0.0 }
+    // Cloth can't bend sharply over so many layers.
+    x.rise * smooth_step(-0.003, 0.0015, along) * smooth_step(x.wide + 0.003, x.wide - 0.002, along) * smooth_step(x.deep + 0.003, x.deep - 0.002, up)
+}

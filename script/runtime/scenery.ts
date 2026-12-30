@@ -2,7 +2,7 @@
  * What stands in the scene of a base by itself: lamp posts, trees, the tables of a café. Each has a name out of its area and what it is,
  * such as "square.lamp_post_2", and a place can take it away with `without`. "bar.tables" are all tables of the bar.
  */
-import type { AreaAt, Scene } from "./areas.js"
+import type { AreaAt, Scene, TreeShape } from "./areas.js"
 import type { Block } from "./host.js"
 import type { GoneMade } from "./handover.js"
 import { inward, meet, RADIANS } from "./flat.js"
@@ -30,35 +30,34 @@ export interface StandsAt {
   readonly crown?: { readonly from: number; readonly radius: number }
 }
 
-/** How far outside of an area something still belongs to it. */
-const NEAR = 0.6
+/** What stands in none of the areas has this name in the place of theirs. */
+export const ELSEWHERE = "elsewhere"
 
+const isShape = (s: TreeShape | Readonly<Record<string, TreeShape>>): s is TreeShape => "trunk" in s && typeof s.trunk === "number"
 const blockOf = ([, x, z, wide, deep, low, high, turn]: SceneObject): Block => ({ at: [x, (low + high) / 2, z], half: [wide / 2, (high - low) / 2, deep / 2], turn: turn * RADIANS })
 const several = (kind: string): string => /(ch|x|s)$/.test(kind) ? `${kind}es` : `${kind}s`
 
 /** The things of a scene with their names. Numbers go from the north to the south, and one that is alone has none. */
 export function standing(scene: Scene, areas: Readonly<Record<string, AreaAt>>): StandsAt[] {
-  const all = Object.values(areas).filter(a => scene.areas[a.name])
-  const { treeShape } = scene
-  const holds = (a: AreaAt, x: number, z: number, more: number): boolean => { const [u, v] = inward(a.axes, x, z); return Math.abs(u) <= a.hu + more && Math.abs(v) <= a.hv + more }
-  // Parts of a room, such as where the barman works, have no names of their own here.
-  const homes = all.filter(a => !all.some(o => o !== a && o.height !== null && o.hu * o.hv > a.hu * a.hv && holds(o, a.axes.x, a.axes.z, 0) && o.height === a.height)).sort((a, b) => a.hu * a.hv - b.hu * b.hv)
-  const found: { kind: string; area: string; thing: SceneThing }[] = []
-  for (const t of scene.things ?? []) {
-    const home = homes.find(a => holds(a, t[2], t[3], 0)) ?? homes.find(a => holds(a, t[2], t[3], NEAR))
-    if (home) found.push({ kind: t[0], area: home.name, thing: t })
+  const shapes = scene.treeShape, shapeOf = (object: string): TreeShape => {
+    const s = shapes === undefined ? undefined : isShape(shapes) ? shapes : shapes[object]
+    if (!s) throw new Error(`the scene ${scene.file} has the tree ${object} and needs its treeShape`)
+    return s
   }
+  const holds = (a: AreaAt, x: number, z: number): boolean => { const [u, v] = inward(a.axes, x, z); return Math.abs(u) <= a.hu && Math.abs(v) <= a.hv }
+  // Of areas that overlap, the smaller one has what stands in both.
+  const homes = Object.values(areas).filter(a => scene.areas[a.name] && scene.areas[a.name]!.part_of === undefined).sort((a, b) => a.hu * a.hv - b.hu * b.hv)
+  const found = (scene.things ?? []).map(t => ({ kind: t[0], area: homes.find(a => holds(a, t[2], t[3]))?.name ?? ELSEWHERE, thing: t }))
   const counts = new Map<string, number>()
   for (const f of found) counts.set(`${f.area}.${f.kind}`, (counts.get(`${f.area}.${f.kind}`) ?? 0) + 1)
   const numbers = new Map<string, number>()
   return found.map(({ kind, area, thing }) => {
-    const [, object, x, z, wide, deep, low, high, turn, ...more] = thing, key = `${area}.${kind}`, n = (numbers.get(key) ?? 0) + 1, tree = kind === "tree"
-    if (tree && !treeShape) throw new Error("a scene with trees needs treeShape")
+    const [, object, x, z, wide, deep, low, high, turn, ...more] = thing, key = `${area}.${kind}`, n = (numbers.get(key) ?? 0) + 1, tree = kind === "tree" ? shapeOf(object) : null
     numbers.set(key, n)
     return {
       name: counts.get(key) === 1 ? key : `${key}_${n}`, group: `${area}.${several(kind)}`, kind, area, low, high, objects: [[object, x, z, wide, deep, low, high, turn], ...more],
-      foot: { x, z, hu: tree ? treeShape!.trunk : wide / 2, hv: tree ? treeShape!.trunk : deep / 2, turn: turn * RADIANS },
-      ...(tree ? { crown: treeShape!.crown } : {}),
+      foot: { x, z, hu: tree ? tree.trunk : wide / 2, hv: tree ? tree.trunk : deep / 2, turn: turn * RADIANS },
+      ...(tree ? { crown: tree.crown } : {}),
     }
   })
 }

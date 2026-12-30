@@ -20,12 +20,20 @@ ASIDE = 30
 class Motion:
     """The nodes of a file with their places at rest, and what moves them. `clips` has the seconds between which each of them goes on,
     `extras` what the file says about it, and `at(name, times)` gives the matrices of all nodes beside their parents, for each time.
-    `joints` are the nodes that move skin."""
+    `joints` are the nodes that move skin, `still` has the animations that move no bones, each with what it moves, and `left_out` a line for
+    each kind of thing in the file that is not taken."""
 
     def __init__(self, path):
         self.path, self.names, self.parents, self.rest, self.joints, self.clips, self.extras, self.aims = path, [], [], [], set(), {}, {}, {}
+        self.still, self.left_out = {}, []
         # What a body has beside them, as figure_told.py reads it.
         self.parts, self.looks, self.humanoid = [], [], {}
+
+    def need(self, name, example=""):
+        """Refuses a clip that the file does not have, or that moves no bones."""
+        if name not in self.clips:
+            why = f"the clip {name!r} of {self.path.name} moves {self.still[name]}" if name in self.still else f"{self.path.name} has no clip {name!r}"
+            raise Refused(why, list(self.clips), example)
 
     def order(self):
         done, out = set(), []
@@ -118,8 +126,13 @@ def from_gltf(path):
     for i, a in enumerate(g.get("animations", [])):
         curves = [curve(f, a["samplers"][c["sampler"]], c["target"], len(nodes)) for c in a["channels"] if "node" in c["target"] and c["target"]["path"] in WIDE]
         name = str(a.get("name") or f"clip_{i}")
+        shapes = any(c["target"].get("path") == "weights" for c in a["channels"])
         if not curves:
+            out.still[name] = "blend shapes and no bones" if shapes else "no bones"
+            f.leave("", "animation", name, f"They move {out.still[name]}")
             continue
+        if shapes:
+            f.leave("the blend shapes in", "animation", name, "A clip moves bones alone")
         own[name] = curves
         if name in out.clips:
             raise Refused(f"{path.name} has two clips with the name {name}. Give each its own")
@@ -132,7 +145,7 @@ def from_gltf(path):
             {"translation": m, "rotation": t, "scale": s}[c.path][:, c.node] = between(c.keys, c.values, times, c.how)
         return about @ matrices(m, t, s) if out.vrm == "0" else matrices(m, t, s)
 
-    out.at = at
+    out.at, out.left_out = at, f.left_out()
     return out
 
 
@@ -148,7 +161,7 @@ def read(path):
     except figure_read.DAMAGED as e:
         raise Refused(f"{path.name} is damaged, or it is no {path.suffix.lower()[1:]} file: {type(e).__name__} {e}") from None
     if not out.clips:
-        raise Refused(f"{path.name} has no animation in it")
+        raise Refused(f"{path.name} has no animation in it" + (f" that moves bones. {'; '.join(f'{n} moves {what}' for n, what in out.still.items())}" if out.still else ""))
     return out
 
 
@@ -171,10 +184,11 @@ def points(places):
 
 class Source:
     """A file with motion, and what its bones are. `pose` is where its nodes are when the body stands as the standard skeleton does: at
-    rest, where it looks along +z, or with `moment` at that moment, where it may look any way."""
+    rest, where it looks along +z, or with `moment` at that moment, where it may look any way. `notes` has a line for each thing in that
+    pose that nobody says."""
 
     def __init__(self, motion, rig, pose, moment=False):
-        self.motion, self.rig, self.pose, self.moment = motion, rig, pose, moment
+        self.motion, self.rig, self.pose, self.moment, self.notes = motion, rig, pose, moment, []
 
     def on(self, std):
         """What it takes to move `std`: the ways of the file that are left, up and ahead of the body, the turns of its bones in the pose
@@ -185,7 +199,7 @@ class Source:
             ways = trunk_ways(rig)
             rig.at = rig.at @ ways.T
         at, _ = figure_fit.places(points(rig.at), rig, std)
-        turns = figure_fit.turns(at, std, rig)
+        turns, self.notes = figure_fit.turns(at, std, rig)
         if not self.moment:
             return ways, turns, np.eye(3)
         # Feet are flat in a pose at rest. In a moment of a motion they are as the leg has them.
@@ -355,17 +369,17 @@ def face_front(std, m, goes, by_hips=False):
     m.root -= m.root[0] * [1, 0, 1]
 
 
-def on_ground(std, m, times, ball, stands=(0.0, 1.0)):
-    """Puts the lowest place of the feet in a part of the clip where feet are that stand. Returns how fast each foot goes at the moments in
-    which it is on the ground, in meters a second."""
+def on_ground(std, m, times, ball, stands=None):
+    """Puts the lowest place of the feet where feet are that stand: in all of the clip, or between the two seconds that `stands` has. Returns
+    how fast each foot goes at the moments in which it is on the ground, in meters a second."""
     at, i = settle(std, m), std.index
     toes = np.stack([at[:, i[f"{s} Toe0"]] for s in "LR"], 1)
     ankles = np.stack([at[:, i[f"{s} Foot"]] for s in "LR"], 1)
     high = ball + (std["L Foot"][1] - std["L Toe0"][1])
-    some = slice(int(stands[0] * (len(at) - 1)), int(stands[1] * (len(at) - 1)) + 1)
+    dt = times[1] - times[0]
+    some = slice(None) if stands is None else (times >= stands[0] - dt / 2) & (times <= stands[1] + dt / 2)
     low = min(np.percentile(toes[some, :, 1], 3) - ball, np.percentile(ankles[some, :, 1], 3) - high)
     m.root[:, 1] -= low
-    dt = times[1] - times[0]
     speeds = []
     for k in range(2):
         p = toes[:, k] - [0, low + ball, 0]

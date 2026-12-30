@@ -14,7 +14,7 @@ priv const CELL: f32 = 0.008
 const REACH: f32 = 0.024
 
 /// The shares of the corners of a triangle that make its point nearest to `p`.
-priv fn nearest_in(a: math.Vec3, b: math.Vec3, c: math.Vec3, p: math.Vec3) -> math.Vec3 {
+fn nearest_in(a: math.Vec3, b: math.Vec3, c: math.Vec3, p: math.Vec3) -> math.Vec3 {
     let (ab, ac, ap) = (b.sub(a), c.sub(a), p.sub(a))
     let (d1, d2) = (ab.dot(ap), ac.dot(ap))
     if d1 <= 0.0 && d2 <= 0.0 { return math.Vec3.X }
@@ -34,7 +34,7 @@ priv fn nearest_in(a: math.Vec3, b: math.Vec3, c: math.Vec3, p: math.Vec3) -> ma
     math.Vec3.new(va / all, vb / all, vc / all)
 }
 
-priv fn mixed(a: math.Vec3, b: math.Vec3, c: math.Vec3, by: math.Vec3) -> math.Vec3 { a.scale(by.x).add(b.scale(by.y)).add(c.scale(by.z)) }
+fn mixed(a: math.Vec3, b: math.Vec3, c: math.Vec3, by: math.Vec3) -> math.Vec3 { a.scale(by.x).add(b.scale(by.y)).add(c.scale(by.z)) }
 
 /// The corners of the grid from the first to the last that may be nearer than `REACH` to something between two places, along one way of it.
 priv fn reached(least: f32, most: f32, count: u64) -> std.Range { std.f32.max(std.f32.ceil((least - REACH) / CELL), 0.0).to_u64()..std.num.min(std.f32.max((most + REACH) / CELL + 1.0, 0.0).to_u64(), count) }
@@ -89,14 +89,21 @@ pub fn Field.of(points: [math.Vec3], triangles: [[u32; 3]]) -> Field {
 
 priv fn Field.at(f: Field, x: u64, y: u64, z: u64) -> u64 { (z * f.count[1] + y) * f.count[0] + x }
 
-/// Makes a garment that is worn already part of the body, so that the next one stays outside of it.
-fn Field.wear(mut f: Field, sheet: ichor.cloth.Sheet) {
+/// Cloth is folded over where its outside shows toward the body by more than this, as the cosine of the angle to the way out.
+priv const TURNED_OVER: f32 = 0.2
+
+/// Makes a garment that is worn already part of the body, so that the next one stays outside of it. `ways` has the way out from the body for each triangle, or
+/// nothing where the outside of all cloth shows away from it.
+fn Field.wear(mut f: Field, sheet: ichor.cloth.Sheet, ways: [math.Vec3]) {
     let normals: Vec<math.Vec3> = std.Vec.filled(sheet.points.len(), math.Vec3.ZERO)
     let sides: Map<u64, u32> = Map.new()
     let key: fn([u32; 3], u64) -> u64 = { t, k => let (a, b) = (t[k], t[(k + 1) % 3]); pair_key(std.num.min(a, b), std.num.max(a, b)) }
-    for t in sheet.triangles {
+    for i in 0..sheet.triangles.len() {
+        let t = sheet.triangles[i]
         let (a, b, c) = (sheet.points[t.points[0].to_u64()], sheet.points[t.points[1].to_u64()], sheet.points[t.points[2].to_u64()])
         let n = b.sub(a).cross(c.sub(a))
+        // A hem or a collar that is folded over shows its inside.
+        if i < ways.len() && n.dot(ways[i]) < -TURNED_OVER * n.length() * ways[i].length() { n = n.scale(-1.0) }
         for p in t.points { normals[p.to_u64()] = normals[p.to_u64()].add(n) }
         for k in 0..3u64 { sides.insert(key(t.points, k), (sides.lookup(key(t.points, k)) ?? 0) + 1) }
     }
@@ -121,6 +128,23 @@ fn Field.wear(mut f: Field, sheet: ichor.cloth.Sheet) {
     for i in 0..near.len() { f.far[i] = std.f32.min(f.far[i], near[i]) }
 }
 
+/// The corners of the box around the skin.
+fn Field.box(f: Field) -> (math.Vec3, math.Vec3) { (f.low, f.low.add(math.Vec3.new(f.count[0].to_f32(), f.count[1].to_f32(), f.count[2].to_f32()).scale(CELL))) }
+
+/// How far a place is from the skin.
+fn Field.off(f: Field, p: math.Vec3) -> f32 {
+    let q = p.sub(f.low).scale(1.0 / CELL)
+    if q.x < 0.0 || q.y < 0.0 || q.z < 0.0 || q.x >= (f.count[0] - 1).to_f32() || q.y >= (f.count[1] - 1).to_f32() || q.z >= (f.count[2] - 1).to_f32() { return REACH }
+    let (x, y, z) = (q.x.to_u64(), q.y.to_u64(), q.z.to_u64())
+    let (u, v) = (q.x - x.to_f32(), q.y - y.to_f32())
+    let (i, up) = (f.at(x, y, z), f.count[0])
+    let k = i + up * f.count[1]
+    let (a, b) = (f.far[i] + (f.far[i + 1] - f.far[i]) * u, f.far[i + up] + (f.far[i + up + 1] - f.far[i + up]) * u)
+    let (c, d) = (f.far[k] + (f.far[k + 1] - f.far[k]) * u, f.far[k + up] + (f.far[k + up + 1] - f.far[k + up]) * u)
+    let (low, high) = (a + (b - a) * v, c + (d - c) * v)
+    low + (high - low) * (q.z - z.to_f32())
+}
+
 /// How far a place is from the skin, and the way out.
 pub fn Field.look(f: Field, p: math.Vec3) -> (f32, math.Vec3) {
     let q = p.sub(f.low).scale(1.0 / CELL)
@@ -138,6 +162,25 @@ pub fn Field.look(f: Field, p: math.Vec3) -> (f32, math.Vec3) {
     (low + (high - low) * w, math.Vec3.new(dx, dy, high - low).normalize_or_zero())
 }
 
+test "cloth over a hem that is folded over stays outside of it" {
+    // A post, and a tube of 12 cm around it that goes up 10 cm and has its upper 4 cm folded down over itself.
+    let post: Vec<math.Vec3> = [math.Vec3.new(0.0, -0.2, 0.0), math.Vec3.new(0.0, 0.2, 0.0)]
+    for y in [-0.2f32, 0.2] { for k in 0..24u32 { let a = k.to_f32() / 12.0 * std.f32.PI; post.push(math.Vec3.new(std.f32.sin(a) * 0.05, y, std.f32.cos(a) * 0.05)) } }
+    let skin: Vec<[u32; 3]> = []
+    for k in 0..24u32 { let (p, q) = (2 + k, 2 + (k + 1) % 24); for t in [[0u32, q, p], [1, p + 24, q + 24], [p, q, q + 24], [p, q + 24, p + 24]] { skin.push(t) } }
+    let (sheet, ways): (ichor.cloth.Sheet, Vec<math.Vec3>) = (ichor.cloth.Sheet {}, [])
+    let around: fn(u32) -> math.Vec3 = { k => let a = k.to_f32() / 24.0 * std.f32.PI; math.Vec3.new(std.f32.sin(a), 0.0, std.f32.cos(a)) }
+    for i in 0..15u32 { for k in 0..48u32 { sheet.points.push(around(k).scale(if i <= 10 { 0.06 } else { 0.066 }).add(math.Vec3.Y.scale(if i <= 10 { i.to_f32() } else { 20.0 - i.to_f32() } * 0.01))) } }
+    for i in 0..14u32 { for k in 0..48u32 { let (a, b) = (i * 48 + k, i * 48 + (k + 1) % 48); for t in [[a, b, b + 48], [a, b + 48, a + 48]] { sheet.triangles.push(ichor.cloth.Triangle { points: t, bolt: [math.Vec2.ZERO, math.Vec2.X, math.Vec2.Y] }); ways.push(around(k)) } } }
+    let f = Field.of(post, skin)
+    f.wear(sheet, ways)
+    for k in 0..12u32 { for y in [0.02f32, 0.05, 0.07, 0.09] {
+        let (inner, outer) = (around(k * 4).scale(0.055).add(math.Vec3.Y.scale(y)), around(k * 4).scale(0.075).add(math.Vec3.Y.scale(y)))
+        let (far, out) = f.look(outer)
+        if f.off(inner) > 0.0 || far < 0.006 || out.dot(around(k * 4)) < 0.6 { std.test.fail_msg("at $y the inside is ${f.off(inner)}, and the outside $far, with a way out that is ${out.dot(around(k * 4))} of straight") }
+    } }
+}
+
 test "a field tells how far places are from a skin" {
     // A ball out of rings, 20 cm wide.
     let (points, triangles): (Vec<math.Vec3>, Vec<[u32; 3]>) = ([math.Vec3.new(0.0, -0.1, 0.0)], [])
@@ -150,7 +193,7 @@ test "a field tells how far places are from a skin" {
         let way = math.Vec3.new(std.f32.sin(i.to_f32() * 1.7), std.f32.cos(i.to_f32() * 2.3), std.f32.sin(i.to_f32() * 0.9 + 1.0)).normalize_or_zero()
         for d in [-0.015f32, -0.004, 0.003, 0.018] {
             let (far, out) = f.look(way.scale(0.1 + d))
-            if (far - d).abs() > 0.002 || out.dot(way) < 0.97 { std.test.fail_msg("$d is $far, out ${out.dot(way)}") }
+            if (far - d).abs() > 0.002 || out.dot(way) < 0.97 || (f.off(way.scale(0.1 + d)) - far).abs() > 1.0e-6 { std.test.fail_msg("$d is $far, out ${out.dot(way)}") }
         }
     }
     assert f.look(math.Vec3.ZERO).0 < -0.02 && f.look(math.Vec3.new(0.0, 0.5, 0.0)).0 > 0.02

@@ -1,0 +1,67 @@
+/// What tells whether a garment is on someone, from what its file says of its pieces.
+namespace ichor.clothes
+
+/// The numbers of the bones in `ichor.cloth.Posture`.
+priv const TRUNK: u32 = 0
+priv const HIPS: u32 = 1
+priv const LOWER: u32 = 2
+
+/// How someone stands whose bones are at these places.
+pub fn posture_of(s: ichor.scene.Skeleton, places: [ichor.scene.Place]) -> ichor.cloth.Posture fails { Fault } {
+    let at: fn([ichor.scene.Place], u64) -> math.Transform = { places, i => math.Transform.from_rotation_translation(places[i].turn, places[i].at) }
+    let neck = joint_of(s, "neck")?
+    let out = ichor.cloth.Posture { bones: [at(places, s.parents[neck].to_u64()), at(places, joint_of(s, "hips")?)], limbs: [] }
+    for roles in [["leftUpperArm", "leftLowerArm", "leftHand"], ["rightUpperArm", "rightLowerArm", "rightHand"], ["leftUpperLeg", "leftLowerLeg", "leftFoot"], ["rightUpperLeg", "rightLowerLeg", "rightFoot"]] {
+        let lower = joint_of(s, roles[1])?
+        out.limbs.push([places[joint_of(s, roles[0])?].at, places[lower].at, places[joint_of(s, roles[2])?].at])
+        out.bones.push(at(places, lower))
+    }
+    out
+}
+
+/// How a figure stood when clothes were put on it.
+pub fn Lies.posture(l: Lies, s: ichor.scene.Skeleton) -> ichor.cloth.Posture fails { Fault } { posture_in(s, l.bones)? }
+priv fn posture_in(s: ichor.scene.Skeleton, bones: [u32]) -> ichor.cloth.Posture fails { Fault } { posture_of(s, s.bones(s.poses_of(bones)))? }
+
+/// The number of an arm or a leg in `ichor.cloth.Posture`.
+priv fn Limb.number(l: Limb) -> Option<u32> { match l { .LeftArm => .Some(0), .RightArm => .Some(1), .LeftLeg => .Some(2), .RightLeg => .Some(3), _ => .None } }
+
+/// The edges of a garment that its file says the level of, and what goes around arms and legs. Where all of it is on someone, `ichor.cloth.Fit.settled` has to find.
+pub fn Drape.fit(d: Drape, garment: u64) -> ichor.cloth.Fit {
+    let (g, made): (view Garment, Made) = (d.garments[garment], Made { sheet: d.sheets[garment].clone(), cuts: d.cuts[garment].clone() })
+    let out = ichor.cloth.Fit {}
+    for s in g.sits {
+        let level = LEVELS[s.level.to_u64()]
+        let limb = g.panels[s.edge.piece.to_u64()].limb().number()
+        let bone = if level == "neck" || level == "shoulder" || level == "chest" { TRUNK } else if level == "waist" || level == "hips" || level == "crotch" { HIPS } else if limb is .Some(n) { LOWER + n } else { continue }
+        out.seats.push(ichor.cloth.Seat { piece: g.panels[s.edge.piece.to_u64()].name.clone(), bone, points: made.held(g, Handle { name: "", at: .Along { side: s.edge }, from_: 0.0, to: 1.0 }) })
+    }
+    // Sides that only one triangle has are where the cloth ends.
+    let sides: Map<u64, u32> = Map.new()
+    for t in made.sheet.triangles { for k in 0..3u64 {
+        let key = pair_key(std.num.min(t.points[k], t.points[(k + 1) % 3]), std.num.max(t.points[k], t.points[(k + 1) % 3]))
+        sides.insert(key, (sides.lookup(key) ?? 0) + 1)
+    } }
+    for n in 0u32..4 {
+        let sleeve = ichor.cloth.Sleeve { limb: n, triangles: [], open: [] }
+        for i in 0..g.panels.len() {
+            if g.panels[i].limb().number() != .Some(n) { continue }
+            let c: view Cut = made.cuts[i]
+            let ends: Set<u32> = Set.new()
+            for t in c.corners {
+                let p = [c.points[k.to_u64()] for k in t]
+                sleeve.triangles.push([p[0], p[1], p[2]])
+                for k in 0..3u64 {
+                    let (a, b) = (p[k], p[(k + 1) % 3])
+                    if sides.lookup(pair_key(std.num.min(a, b), std.num.max(a, b))) == .Some(1) { ends.insert(a); ends.insert(b) }
+                }
+            }
+            let open: Vec<u32> = []
+            for p in ends.items_view() { open.push(p) }
+            open.sort()
+            sleeve.open.push((g.panels[i].name.clone(), open))
+        }
+        if sleeve.triangles.len() > 0 { out.sleeves.push(move sleeve) }
+    }
+    out
+}

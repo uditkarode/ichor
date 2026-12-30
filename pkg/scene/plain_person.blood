@@ -48,9 +48,9 @@ pub fn plain_person(arm: [math.Vec3; 3]) -> Skeleton {
     s
 }
 
-/// A clip in which they stand still for a second with both feet on the ground.
+/// A clip in which they stand still for a second with both feet on the ground and their arms beside them.
 pub fn Skeleton.still_movement(s: Skeleton, name: str, speed: f32) -> Movement {
-    Movement { clip: Clip { name: name.clone(), seconds: 1.0, speed, names: [n.clone() for n in s.names], poses: [p for p in s.rest] }, whose: .Man, contacts: [[(0.0, 1.0)], [(0.0, 1.0)]] }
+    Movement { clip: Clip { name: name.clone(), seconds: 1.0, speed, names: [n.clone() for n in s.names], poses: [p for p in s.rest] }, whose: .Man, contacts: [[(0.0, 1.0)], [(0.0, 1.0)]], hangs: [[(0.0, 1.0)], [(0.0, 1.0)]] }
 }
 
 /// The clips without which nobody can be there, for `ichor.people.Cast.add`.

@@ -1,0 +1,182 @@
+/// Snaps, hooks with their eyes, and ribbons that are tied.
+namespace ichor.clothes
+
+/// The outlines of the parts of a snap from their middle to their edge, as shares of its radius: the cap that shows, the ring that holds the other half from
+/// the inside of the garment, the stud, and what it goes into.
+priv const CAP: [(f32, f32); 7] = [(0.0, 0.30), (0.35, 0.285), (0.65, 0.235), (0.85, 0.165), (0.96, 0.09), (1.0, 0.03), (0.98, -0.02)]
+priv const RING: [(f32, f32); 7] = [(0.0, 0.01), (0.42, 0.01), (0.46, 0.09), (0.62, 0.13), (0.80, 0.10), (0.86, 0.02), (0.84, -0.02)]
+priv const STUD: [(f32, f32); 9] = [(0.0, 0.40), (0.17, 0.39), (0.26, 0.33), (0.28, 0.26), (0.24, 0.18), (0.25, 0.12), (0.50, 0.10), (0.78, 0.08), (0.84, -0.02)]
+priv const SOCKET: [(f32, f32); 7] = [(0.0, 0.01), (0.31, 0.01), (0.33, 0.13), (0.42, 0.15), (0.64, 0.11), (0.82, 0.06), (0.84, -0.02)]
+
+/// A round wire or thread along a line of places beside a spot of a piece, x and y on the piece and z out of the smooth cloth. It is stiff.
+fn Maker.wire(m: Maker, mut out: Part, piece: u32, at: math.Vec2, line: [math.Vec3], thick: f32) {
+    let sides = std.num.max(m.level.around, 2) * 2
+    let first = out.wraps.len().to_u32()
+    let thread = out.stuff is .Thread { .. }
+    let (normal, far) = (math.Vec3.Z, 0.0f32)
+    for j in 0..line.len() {
+        let along = line[std.num.min(j + 1, line.len() - 1)].sub(line[if j > 0 { j - 1 } else { 0 }]).normalize_or_zero()
+        // The way out of the wire turns with it and never around it.
+        let flat = normal.sub(along.scale(along.dot(normal)))
+        normal = if flat.length() > 0.05 { flat.normalize_or_zero() } else { along.cross(if along.x.abs() < 0.7 { math.Vec3.X } else { math.Vec3.Y }).normalize_or_zero() }
+        let side = along.cross(normal)
+        if j > 0 { far += line[j].distance(line[j - 1]) }
+        for i in 0..=sides {
+            let share = i.to_f32() / sides.to_f32()
+            let w = share * 2.0 * std.f32.PI
+            let n = normal.scale(std.f32.cos(w)).add(side.scale(std.f32.sin(w)))
+            let p = line[j].add(n.scale(thick * 0.5))
+            let beside = math.Vec2.new(p.x, p.y)
+            let _ = out.add(m.fixed(piece, at, beside, p.z, n, along), if thread { math.Vec2.new(share, far / (thick * TURN)) } else { beside })
+        }
+    }
+    let row = (sides + 1).to_u32()
+    for j in 0..(line.len() - 1).to_u32() { for i in 0..sides.to_u32() {
+        let k = first + j * row + i
+        out.face(k, k + 1, k + row)
+        out.face(k + 1, k + row + 1, k + row)
+    } }
+    for (j, next, ring) in [(0u64, 1u64, first), (line.len() - 1, line.len() - 2, first + (line.len() - 1).to_u32() * row)] {
+        let out_of = line[j].sub(line[next]).normalize_or_zero()
+        let beside = math.Vec2.new(line[j].x, line[j].y)
+        let middle = out.add(m.fixed(piece, at, beside, line[j].z, out_of, out_of.cross(normal).normalize_or_zero()), if thread { math.Vec2.new(0.5, far / (thick * TURN)) } else { beside })
+        for i in 0..sides.to_u32() { if j == 0 { out.face(middle, ring + i + 1, ring + i) } else { out.face(middle, ring + i, ring + i + 1) } }
+    }
+}
+
+/// What was made on the outside of a piece as it lies on its inside.
+fn Maker.inside_out(m: Maker, piece: u32, at: math.Vec2, p: Part) -> Part { p.mirrored(m.height(piece, at) - m.thick_at(piece, at)) }
+
+/// A round part of a fastening whose outline is in shares of its radius.
+priv fn Maker.disc(m: Maker, f: Fastening, outline: [(f32, f32)], piece: u32, at: math.Vec2, up: f32) -> Part {
+    let out = Part { stuff: .Metal { of: f.of.clone(), dye: f.dye } }
+    m.turned(mut out, piece, at, [(x.0 * f.size * 0.5, x.1 * f.size * 0.5) for x in outline], up)
+    out
+}
+
+/// A snap: the cap shows on the outer piece and has the socket behind it, and the stud on the inner piece goes in there and is held by a ring from behind.
+fn Maker.snap(m: Maker, f: Fastening) -> Vec<Part> {
+    let .Spot { piece: low, at: p } = f.at else { return [] }
+    let .Some(.Spot { piece: high, at: q }) = f.to else { return [] }
+    let r = f.size * 0.5
+    let out: Vec<Part> = [m.disc(f, CAP, high, q, m.highest(high, q, r))]
+    if m.level.round < 3 { return out }
+    out.push(m.inside_out(low, p, m.disc(f, RING, low, p, 0.0)))
+    out.push(m.disc(f, STUD, low, p, m.highest(low, p, r * 0.84)))
+    out.push(m.inside_out(high, q, m.disc(f, SOCKET, high, q, 0.0)))
+    out
+}
+
+/// A part of a circle in `n` steps, flat on the cloth at the height `up`.
+priv fn ring_part(middle: math.Vec2, r: f32, from_: f32, to: f32, up: f32, n: u64) -> Vec<math.Vec3> {
+    let out: Vec<math.Vec3> = []
+    for i in 0..=n { let w = from_ + (to - from_) * i.to_f32() / n.to_f32(); out.push(middle.add(math.Vec2.new(std.f32.cos(w), std.f32.sin(w)).scale(r)).extend(up)) }
+    out
+}
+
+/// A hook of wire on the inside of the outer piece, sewn on behind its bend, and the eye on the outside of the inner piece that its bend goes around. Closed, both
+/// are between the two pieces, where nobody sees them.
+fn Maker.hook(m: Maker, f: Fastening) -> Vec<Part> {
+    if f.closed > 0.0 || m.level.round < 3 { return [] }
+    let .Spot { piece: low, at: p } = f.at else { return [] }
+    let .Some(.Spot { piece: high, at: q }) = f.to else { return [] }
+    let (long, thick) = (f.size, f.size * 0.09)
+    let n: u64 = if m.level.round >= 6 { 12 } else { 6 }
+    // Along the hook is x and across it y, and its bend is at 0.
+    let turned: fn(Vec<math.Vec3>, math.Vec2) -> Vec<math.Vec3> = { line, way => [math.Vec3.new(v.x * way.x - v.y * way.y, v.x * way.y + v.y * way.x, v.z) for v in line] }
+    let hook = Part { stuff: .Metal { of: f.of.clone(), dye: f.dye } }
+    let eye = Part { stuff: .Metal { of: f.of.clone(), dye: f.dye } }
+    let (hook_sewn, eye_sewn) = (Part { stuff: .Thread { color: f.thread ?? math.Vec3.ONE } }, Part { stuff: .Thread { color: f.thread ?? math.Vec3.ONE } })
+    let (up, high_up) = (thick * 0.5, m.highest(low, p, long * 0.5) + thick * 0.5)
+    let ring = long * 0.12
+    for side in [-1.0f32, 1.0] {
+        let foot = math.Vec2.new(-0.82 * long, side * (ring + thick * 0.6))
+        let line = ring_part(foot, ring, side * 0.35 * std.f32.PI, side * 1.5 * std.f32.PI, up, n)
+        // From the ring forward, up around the bend, and back above itself to the tip.
+        let y = side * thick * 0.55
+        line.push(math.Vec3.new(-0.55 * long, y, up))
+        for k in 0..=n / 2 { let w = std.f32.PI * (k.to_f32() / (n / 2).to_f32() - 0.5); line.push(math.Vec3.new(std.f32.cos(w) * thick * 1.1, y, up + thick * 1.1 * (1.0 + std.f32.sin(w)))) }
+        line.push(math.Vec3.new(-0.42 * long, y, up + thick * 1.7))
+        m.wire(mut hook, high, q, turned(line, f.way), thick)
+        let far = math.Vec2.new(0.42 * long, side * 0.34 * long)
+        m.wire(mut eye, low, p, turned(ring_part(far, ring, -side * 0.5 * std.f32.PI, side * 1.2 * std.f32.PI, high_up, n), f.way), thick)
+        // Three stitches go over each ring.
+        for k in 0..3u32 {
+            let w = side * std.f32.PI * (0.65 + 0.35 * k.to_f32())
+            let over: fn(math.Vec2, f32, f32, f32, f32) -> Vec<math.Vec3> = { c, w, ring, thick, up =>
+                let d = math.Vec2.new(std.f32.cos(w), std.f32.sin(w))
+                [c.add(d.scale(ring + thick * x.0)).extend(up + thick * x.1) for x in [(-1.0f32, -0.7f32), (-0.65, 0.5), (0.0, 0.85), (0.65, 0.5), (1.0, -0.7)]]
+            }
+            m.wire(mut hook_sewn, high, q, turned(over(foot, w, ring, thick, up), f.way), TACK * 0.8)
+            m.wire(mut eye_sewn, low, p, turned(over(far, w - side * 0.6 * std.f32.PI, ring, thick, high_up), f.way), TACK * 0.8)
+        }
+    }
+    // The eye is one wire that comes towards the hook between its rings.
+    m.wire(mut eye, low, p, turned([math.Vec3.new(x.0 * long, x.1 * long, high_up) for x in [(0.42f32, -0.22f32), (0.20, -0.20), (0.05, -0.12), (0.0, 0.0), (0.05, 0.12), (0.20, 0.20), (0.42, 0.22)]], f.way), thick)
+    [m.inside_out(high, q, hook), m.inside_out(high, q, hook_sewn), eye, eye_sewn]
+}
+
+/// How thick a ribbon is.
+priv const RIBBON: f32 = 0.0005
+
+/// A ribbon that lies along a line of places on a piece, each with how far it is above the cloth there. It goes along with the cloth.
+priv fn Maker.ribbon(m: Maker, mut out: Part, piece: u32, line: [(math.Vec2, f32)], wide: f32) {
+    let first = out.wraps.len().to_u32()
+    for j in 0..line.len() {
+        let (a, b) = (line[if j > 0 { j - 1 } else { 0 }], line[std.num.min(j + 1, line.len() - 1)])
+        let along = b.0.sub(a.0).extend(b.1 - a.1).normalize_or_zero()
+        let flat = math.Vec2.new(along.x, along.y).normalize_or_zero()
+        let side = if flat.length() > 0.5 { left_of(flat) } else { left_of(b.0.sub(line[0].0).normalize_or_zero()) }
+        let over = along.cross(side.extend(0.0)).normalize_or_zero()
+        // Around it: its upper face from right to left, and its lower one back.
+        for x in [(-0.5f32, 1.0f32), (0.5, 1.0), (0.5, -1.0), (-0.5, -1.0)] {
+            let p = line[j].0.add(side.scale(x.0 * wide))
+            let normal = over.scale(x.1).add(side.extend(0.0).scale(x.0 * 0.6)).normalize_or_zero()
+            let _ = out.add(m.hang(piece, p, m.height(piece, p) + line[j].1 + RIBBON * 0.5 * (1.0 + x.1 * over.z.abs()), normal, along), p.sub(line[0].0))
+        }
+    }
+    for j in 0..(line.len() - 1).to_u32() { for i in 0..4u32 {
+        let (a, b) = (first + j * 4 + i, first + j * 4 + (i + 1) % 4)
+        out.face(a, a + 4, b)
+        out.face(b, a + 4, b + 4)
+    } }
+    // Both ends are cut straight.
+    for (j, next) in [(0u64, 1u64), (line.len() - 1, line.len() - 2)] {
+        let away = line[j].0.sub(line[next].0).extend(line[j].1 - line[next].1).normalize_or_zero()
+        let row = first + (j * 4).to_u32()
+        let end = out.wraps.len().to_u32()
+        for i in 0..4u64 {
+            let (w, uv) = (out.wraps[row.to_u64() + i], out.uv[row.to_u64() + i])
+            let _ = out.add(ichor.cloth.Wrap { normal: m.hang(piece, line[j].0, 0.0, away, math.Vec3.Z).normal, tangent: w.normal, ..w }, uv)
+        }
+        for x in if j == 0 { [[1u32, 2, 3], [0, 1, 3]] } else { [[3u32, 2, 1], [3, 1, 0]] } { out.face(end + x[0], end + x[1], end + x[2]) }
+    }
+}
+
+/// Two ribbons. Tied, they are a bow on the outer piece: `size` is how long that is, and it lies along `way` with its two ends to the right of it. Open, each hangs
+/// from its own place to that side.
+fn Maker.tie(m: Maker, f: Fastening) -> Vec<Part> {
+    let .Spot { piece: low, at: p } = f.at else { return [] }
+    let .Some(.Spot { piece: high, at: q }) = f.to else { return [] }
+    let out = Part { stuff: .Metal { of: f.of.clone(), dye: f.dye } }
+    let (wide, down) = (f.size * 0.13, left_of(f.way).neg())
+    let steps: u64 = match m.level.round { 6 => 12, 3 => 8, _ => 4 }
+    if f.closed == 0.0 {
+        for x in [(low, p), (high, q)] { m.ribbon(mut out, x.0, [(x.1.add(down.scale(f.size * 0.9 * i.to_f32() / steps.to_f32())), 0.0001f32) for i in 0..=steps], wide) }
+        return [out]
+    }
+    for side in [-1.0f32, 1.0] {
+        let end = f.way.scale(side * 0.55).add(down.scale(0.84))
+        m.ribbon(mut out, high, [(q.add(end.scale(f.size * 0.62 * i.to_f32() / steps.to_f32())), 0.0001f32) for i in 0..=steps], wide)
+        // A loop goes out along the cloth, turns at its end and comes back above itself.
+        let line: Vec<(math.Vec2, f32)> = []
+        for i in 0..=2 * steps {
+            let w = std.f32.PI * i.to_f32() / (2 * steps).to_f32()
+            line.push((q.add(f.way.scale(side * f.size * 0.5 * std.f32.sin(w))), RIBBON * 1.5 + wide * 0.35 * (1.0 - std.f32.cos(w)) * (0.4 + 0.6 * std.f32.sin(w))))
+        }
+        m.ribbon(mut out, high, line, wide)
+    }
+    let r = wide * 0.62
+    m.turned(mut out, high, q, [(0.0, r * 1.25), (r * 0.45, r * 1.15), (r * 0.8, r * 0.85), (r, r * 0.4), (r * 0.95, 0.0)], m.height(high, q))
+    [out]
+}

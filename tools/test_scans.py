@@ -2,14 +2,15 @@
 # requires-python = ">=3.12,<3.14"
 # dependencies = ["etcpak==0.9.15", "meshoptimizer==0.2.30a0", "numba", "pillow==13.0.0", "numpy", "scipy", "ufbx==0.0.13"]
 # ///
-"""Tests how tools/scans.py, tools/seated.py, tools/walkers.py and tools/poses.py use what tools/labels/people says about a scan, on a sheet
-of cloth and skin that is made here.
+"""Tests how tools/scans.py, tools/scan_maps.py, tools/seated.py, tools/walkers.py and tools/poses.py use what tools/labels/people says
+about a scan, on a sheet of cloth and skin that is made here.
 
 Run it with: uv run tools/test_scans.py [NAME OF A TEST ...]
 """
 import json
 import pathlib
 import re
+import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -24,8 +25,13 @@ import people_labels
 import poses
 import scans
 import seated
+import walkers
 from pack import Gltf
 from people_labels import PLACED, Refused, Scanned
+
+# The tests need no rays, and Open3D is large.
+with mock.patch.dict(sys.modules, {"open3d": mock.Mock()}):
+    import scan_maps
 
 COLORS = {
     "skin": (224, 160, 128), "vest": (48, 96, 208), "letters": (144, 64, 176), "hair": (128, 64, 16), "floor": (20, 20, 20), "phone": (96, 128, 32),
@@ -104,10 +110,43 @@ class Prepared(Case):
         self.assertEqual([s.bones[s.bone[at(h)]] for h in (1.5, 0.9)], ["head", "upperChest"])
         np.testing.assert_allclose(s.along[at(0.9)], (0, -1, 0))
 
-    def test_leaves_the_floor_away(self):
+    def test_leaves_away_what_is_dropped(self):
+        lowest = lambda s: s.pos[np.unique(s.tris)][:, 1].min()
+        # The lowest of eight rows is floor. The phone above it stays, since it leaves a hole in the hand that holds it.
+        self.assertAlmostEqual(lowest(scans.prepared("One", False)), 0.2, places=5)
+        for part, drop, low in (("cup", True, 0.4), ("cup", False, 0.2), ("floor", False, 0.2)):
+            with self.subTest(part=part, drop=drop), mock.patch.dict(KINDS, phone={"is": "thing", "part": part} | ({"drop": True} if drop else {})):
+                self.label()
+                self.assertAlmostEqual(lowest(scans.prepared("One", False)), low, places=5)
+
+    def test_closes_the_hand_that_held_something(self):
+        self.label(rows=("hair", "skin", "skin", "skin", "vest", "vest", "vest", "floor"))
+        labels, said = self.folder / "One/One.png", self.folder / "One/One.json"
+        a = np.array(Image.open(labels))
+        a[16:24, 24:40] = COLORS["phone"]
+        Image.fromarray(a).save(labels)
+        said.write_text(json.dumps(json.loads(said.read_text()) | {"#608020": KINDS["phone"]}))
         s = scans.prepared("One", False)
-        # The lowest of eight rows is floor. What else is dropped stays for the tools that bend the scan.
-        self.assertAlmostEqual(s.pos[np.unique(s.tris)][:, 1].min(), 0.2, places=5)
+        area = lambda s: np.linalg.norm(np.cross(s.pos[s.tris[:, 1]] - s.pos[s.tris[:, 0]], s.pos[s.tris[:, 2]] - s.pos[s.tris[:, 0]]), axis=1).sum() / 2
+        whole, count = area(s), len(s.pos)
+        first, colors = scans.empty_hands(s)
+        self.assertLess(area(scans.Scan(s.pos, None, None, s.tris[:first], None, None)), 0.95 * whole)
+        self.assertAlmostEqual(area(s), whole, places=6)
+        self.assertEqual({s.labels.kinds[k]["is"] for k in s.kind[count:]}, {"skin"})
+        # The phone and the rim of the skin around it are green in the picture, and the patch is not.
+        a = np.full((64, 64, 3), (220, 160, 130), np.uint8)
+        a[16:25, 24:41] = 0, 200, 0
+        np.testing.assert_allclose(colors(Image.fromarray(a))[count:], np.tile([220, 160, 130], (len(s.pos) - count, 1)), atol=0.01)
+
+    def test_hands_that_hold_nothing(self):
+        self.label(rows=("hair", "skin", "skin", "skin", "vest", "vest", "vest", "floor"))
+        s = scans.prepared("One", False)
+        tris, pos = s.tris.copy(), s.pos.copy()
+        # Vertices at the rim of a shoe can be of the floor, and stay.
+        s.kind[tris[0]] = np.flatnonzero(s.labels.which(part="floor"))[0]
+        self.assertEqual(scans.empty_hands(s)[0], len(tris))
+        np.testing.assert_array_equal(s.tris, tris)
+        np.testing.assert_array_equal(s.pos, pos)
 
     def test_labels_of_another_layout(self):
         self.label(high=32)
@@ -159,6 +198,34 @@ class Standing(Case):
     def test_scans_that_are_only_bent(self):
         with self.refused("One.body.json", "as it was scanned", "Someone"):
             scans.make("One")
+
+
+class Shine(unittest.TestCase):
+    """How much of the light tools/scan_maps.py lets cloth throw back."""
+
+    def test_cloth_shines_as_its_fabric(self):
+        rough = {f: 0.95 - 2 * scan_maps.shine_of({"is": "cloth", "garment": "coat", "fabric": f}) for f in people_labels.FABRICS}
+        smooth = {"satin": 0.45, "silk": 0.5, "nylon": 0.5, "leather": 0.5}
+        self.assertEqual({f: round(r, 6) for f, r in rough.items()}, {f: smooth.get(f, 0.9) for f in people_labels.FABRICS})
+        self.assertEqual(scan_maps.shine_of({"is": "cloth", "garment": "coat", "fabric": "cotton", "part": "waxed"}), scan_maps.WAXED)
+        self.assertEqual(scan_maps.shine_of({"is": "skin"}), 0)
+
+    def test_the_shader_takes_it_so(self):
+        self.assertIn("is_worn(m) ? max(0.95f - 2.0f * gloss, 0.3f)", (scans.ROOT / "shaders/core/scene.h").read_text())
+
+    def test_numbers_that_cannot_be_read(self):
+        for text in ("", "fn fabric_rough(f: u32) -> f32 { match FABRICS[f] { \"satin\" => 0.4 } }", "fn fabric_rough(f: u32) -> f32 { match FABRICS[f] { \"velvet\" => 0.4, _ => 0.9 } }"):
+            with self.subTest(text), self.assertRaisesRegex(Refused, "fabrics.blood: `fabric_rough` does not say"):
+                scan_maps.shines(text)
+
+
+class Walkers(unittest.TestCase):
+    def test_names_that_nobody_has(self):
+        walking = [{"scan": s, "at": i} for i, s in enumerate(("coat", "suit", "coat"))]
+        self.assertEqual([p["at"] for p in walkers.chosen([], walking)], [2, 1])
+        self.assertEqual([p["scan"] for p in walkers.chosen(["suit"], walking)], ["suit"])
+        with self.assertRaisesRegex(SystemExit, "there is no walker called cape, hat, only coat, suit"):
+            walkers.chosen(["cape", "suit", "hat"], walking)
 
 
 class Laid(Case):

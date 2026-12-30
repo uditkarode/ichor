@@ -116,6 +116,9 @@ priv fn game_tools() -> Vec<mcp.Tool> fails { mcp.Error } {
             c.args.push(Arg { name: "speed", kind: .Number, what: "how many meters a second it goes ahead in the file, or 0 when it stays where it is. An answer without it tells what is measured" })
             c.args.push(Arg { name: "loops", kind: .Text, what: "yes when its end goes over into its beginning, or no" })
             c.args.push(Arg { name: "way", kind: .Text, what: "for self.stance: arms when only what is above the waist counts, low for someone who keeps low, walks, along or up when it goes on as far as they move, or stays" })
+            c.args.push(Arg { name: "height", kind: .Text, what: "what of it is as high as the game has it: ground for the lower foot of someone who stands, which it is when left out, seat, water, or file for the ground of the file at y = 0" })
+            c.args.push(Arg { name: "stands", kind: .Text, what: "the two seconds of the clip between which the lower foot is on the ground, such as: 1.2,2" })
+            c.args.push(Arg { name: "hangs", kind: .Text, what: "which hands hang beside the body, are on the hips or move freely around it: left, right, both or none, or from which second to which, such as: {\"left\": true, \"right\": [[0, 1.5]]}" })
             c.args.push(Arg { name: "clip", kind: .Text, what: "which one, when the file has several" })
             c.args.push(Arg { name: "begin", kind: .Number, what: "in seconds, to take a part of it" })
             c.args.push(Arg { name: "end", kind: .Number, what: "in seconds" })
@@ -163,7 +166,7 @@ priv fn Display.call_game(d: Display, name: str, arguments: str) -> mcp.Tool.Res
         for t in GAME_TOOLS {
             if t.0 != name { continue }
             command = t.1.clone()
-            for field in ["place", "test", "name", "moves", "does", "loops", "way", "clip"] { if v.get_view(field) is .Some(x) { if x.as_str() is .Some(text) { args.push("$field=$text") } } }
+            for field in ["place", "test", "name", "moves", "does", "loops", "way", "height", "stands", "hangs", "clip"] { if v.get_view(field) is .Some(x) { if x.as_str() is .Some(text) { args.push("$field=$text") } } }
             for field in ["runs", "seconds", "seed"] { if v.get_view(field) is .Some(x) { if x.as_f64() is .Some(n) { args.push("$field=${n.to_u64()}") } } }
             for field in ["height", "speed", "begin", "end", "rest"] { if v.get_view(field) is .Some(x) { if x.as_f64() is .Some(n) { args.push("$field=$n") } } }
             if v.get_view("mark") is .Some(x) { if x.as_u64() is .Some(n) { args.push("mark=$n") } }

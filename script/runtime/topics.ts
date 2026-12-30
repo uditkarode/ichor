@@ -20,7 +20,7 @@ export const COMMANDS: Record<string, { about: string; more?: string; example: s
   help: { about: "What there is to know about a word", example: "ichor help kind" },
   find: { about: "Lists the models or materials that fit a few words, of the game, the library and Poly Haven, and changes nothing", more: "kind=model|material and size=WxHxD narrow it down. What is in the library can be put by its name, and ichor make fetches one of the others.", example: 'ichor find "bread oven"' },
   make: { about: "Finds a model or a material by a few words, or writes a box that holds its place", more: "It looks in the game, the library and Poly Haven. The answer has its name and its size. picture=FILE.png saves how it looks from all sides, and size=WxHxD, name=, kind=model|material and from=library|polyhaven|box narrow it down. A material from Poly Haven needs like=, how it sounds, and wide= where Poly Haven does not say how large its pictures are. A placeholder box needs size=.", example: 'ichor make "mossy stone floor" like=stone game=games/cafe_night picture=out/chair.png' },
-  add: { about: "Makes a figure for the game out of a model of a person or an animal, or a movement for all people out of the animation in a file, or writes the script of a model file for you to fill in", more: 'add model assets/FILE.glb lists the materials, nodes, clips and pictures of a file, and what has to be stated about it, and writes assets/NAME.ts with empty fields. `hold` in its answer tells the ways that a hand can have it. `unread` has the fields in its extras that do nothing here. For a person the file is a .glb, .gltf or .vrm. ichor help bodies tells how a model says what its bones and materials are. add clip needs name= for what the game calls it, does= for what someone does in it, speed= for how many meters a second it goes ahead, 0 when it stays, and loops=yes|no. clip= is the one to take when the file has several, and begin= and end= cut it in seconds. The game has it as self.act("salute"), and as self.stance("wade") when way= says how the body goes on in it: ichor help stance. Look at the pictures in out/NAME.png before you use it.', example: 'ichor add clip salute.glb game=games/cafe_night name=salute does="salutes with the right hand" speed=0 loops=no' },
+  add: { about: "Makes a figure for the game out of a model of a person or an animal, or a movement for all people out of the animation in a file, or writes the script of a model file for you to fill in", more: 'add model assets/FILE.glb lists the materials, nodes, clips and pictures of a file, and what has to be stated about it, and writes assets/NAME.ts with empty fields. `hold` in its answer tells the ways that a hand can have it. `unread` has the fields in its extras that do nothing here. For a person the file is a .glb, .gltf or .vrm. ichor help bodies tells how a model says what its bones and materials are. add clip needs name= for what the game calls it, does= for what someone does in it, speed= for how many meters a second it goes ahead, 0 when it stays, and loops=yes|no. hangs=left|right|both|none names the hands that hang beside the body, are on the hips or move freely around it, which then go aside for someone wider or in more clothes. A hand that touches a thigh, the face or the other hand, or that is held up, is none of these. When a hand is so for a part of the clip, say from which second to which: hangs={"left": true, "right": [[0, 1.5], [2, 3]]}, in seconds of the file as begin= and end= are. The answer has `still_open` as long as that is not said. clip= is the one to take when the file has several, and begin= and end= cut it in seconds. height= says what is as high as the game has it: ground for the lower foot, which it is when left out, seat, water, or file for the ground of the file at y = 0. stands=1.2,2 says between which seconds of the clip the lower foot is on the ground. The game has it as self.act("salute"), and as self.stance("wade") when way= says how the body goes on in it: ichor help stance. Look at the pictures in out/NAME.png before you use it.', example: 'ichor add clip salute.glb game=games/cafe_night name=salute does="salutes with the right hand" speed=0 loops=no' },
   check: { about: "Tells everything that is wrong at once: `check body FILE` with a model of a person that ichor add character would take, and `check clothes FILE` with a garment", more: "It changes nothing. ichor help bodies tells what a body needs, and ichor help patterns how to write a garment, whose patterns are in NAME.garment.json. When nothing is wrong with one it tells how many pieces and seams it has and what it weighs.", example: "ichor check body downloads/thief.glb" },
   try: { about: "Checks the types, whether all things fit where they go, and plays all tests, in seconds and without a picture", more: "A place without a test runs for one second, to find rules that fail. place=NAME looks at one place only, test=WORD at the tests with that in their name, and seed=N gives world.random other numbers. Each mistake has the line, the right names and an example. Each test has 20 seconds, and `timeout: 60` in its file gives it more. `unread` lists fields in the extras of model files from elsewhere that do nothing here, such as a misspelt one. It is ok when `ok` is true and each place has its goal reached by a test.", example: "ichor try game=games/cafe_night" },
   run: { about: "Runs a piece of TypeScript at the first moment of a place, and tells what it returns", more: "The code can use world, player, bot and level, as in a test. Nothing that it changes stays. It has 20 seconds, and timeout=60 gives it more. place=NAME is for another place than the first one, mark=N for the moment that the human marked, and replay=FILE runs a call of a kernel again.", example: "ichor run 'bot.take(\"key\"); return player.items' game=games/cafe_night" },
@@ -189,11 +189,12 @@ const WORN = `// kinds/headlamp.ts
 export default kind({
   model: { box: [0.07, 0.05, 0.04], color: "#30343a" },
   worn: "forehead",
+  hold: { grip: "around", thumb: "left" },
   state: { on: true },
   pose: ({ self }) => ({ lit: self.on }),
 })
 // kinds/backpack.ts
-export default kind({ model: { box: [0.3, 0.42, 0.18], color: "#4a5d3a" }, body: "loose", worn: "back", most: 4 })
+export default kind({ model: { box: [0.3, 0.42, 0.18], color: "#4a5d3a" }, body: "loose", weight: 3, worn: "back", hold: { grip: "handle", at: [0, 0.4, 0], thumb: "left" }, most: 4 })
 // kinds/torch.ts, which stays on in the left hand while the right one takes other things
 export default kind({ model: "flashlight", worn: "left_hand" })
 // kinds/guard.ts, in a character
@@ -244,7 +245,7 @@ function standsIn(scene: string, scenes: Readonly<Record<string, Scene>>): objec
   if (!all.length) return {}
   const areas: Record<string, string> = {}
   for (const a of new Set(all.map(s => s.area))) areas[a] = [...new Set(all.filter(s => s.area === a).map(s => s.group))].map(g => { const of = all.filter(s => s.group === g); return of.length === 1 ? of[0]!.kind : `${g.slice(a.length + 1)} (${of.length})` }).join(", ")
-  return { without: { about: "What a place can take away. `without: [\"square.trees\"]` takes all of them, and `without: [\"square.tree_2\"]` one. ichor plan square draws where each one stands.", areas } }
+  return { without: { about: "What a place can take away. `without: [\"square.trees\"]` takes all of them, and `without: [\"square.tree_2\"]` one. What stands in none of its areas is `elsewhere.trees`. ichor plan square draws where each one stands.", areas } }
 }
 
 /** The spots that every area has. */
@@ -375,11 +376,13 @@ things: { desk: put("desk", { in: "office", against: "east" }), lamp: put("desk_
     kind: CLOTH,
     put: 'put("shawl", { on: "lamp" }) lays it over a thing, and { at: [0, 2, 0] } lets it fall from there. shawl.put(...) in a rule does so again, flat and with nothing that holds it but what it `hangs` by.',
     hang: 'hangs: "top" in the model lets it begin upright and held there. self.release("top") takes it down.',
-    grips: "Any number of grips at once, each with a name: self.grip(\"left\", { at: \"top_left\", by: player, bone: \"left_hand\" }), self.release(\"left\"), and self.grips for their names. `ichor help Grip` tells about strength and shift.",
+    grips: "Any number of grips at once, each with a name: self.grip(\"left\", { at: \"top_left\", by: player, bone: \"left_hand\" }), and self.release(\"left\"). A grip takes hold once what holds is within 3 cm of the cloth there, and never pulls it over: self.grips[\"left\"] has whether it holds and how many meters are missing. `ichor help Grip` tells about strength and shift.",
     with_the_mouse: PINCH,
     look: 'pose: ({ self }) => ({ fabric: self.fabric, color: self.color }) changes it while it runs, with fabrics: ["wool", "denim"] in the model for those that it can become. `ichor help Fabric` lists the fabrics.',
-    fastenings: 'fastens: { zip: ["left", "right"], button: [[0.1, 0.9], [0.9, 0.9]] } in the model, and fastened: { zip: self.zip, button: true } in the pose, with self.zip from 0 to 1.',
+    fastenings: 'fastens: { zip: ["left", "right"], button: [[0.1, 0.9], [0.9, 0.9]] } in the model, and fastened: { zip: self.zip, button: true } in the pose, with self.zip from 0 to 1. Each closes only where its two halves are within 3 cm of each other, and self.closed has how much of it is.',
     ask: "self.at is its middle as it lies now, self.rests whether it lies still, and world.pointer.over and world.ray meet it where it is. All of that comes from the picture, a few frames late.",
+    facts: "It weighs what its fabric weighs, sounds like that, and is held by grips, so a kind of cloth says no `weight`, `made_of` or `hold`.",
+    garments: "A jacket on a chair is a kind whose model is { garment: \"jacket\", figure: \"NAME\" }, and people can put it on: ichor help clothes",
     in_a_test: "Without a picture a cloth stays flat where it was put. Rules, grips and their names work as always, and so do lines to it.",
   }
   if (/^(sounds?|loops?|audio|music|recordings?|wav|ogg|mp3)$/.test(w)) return {
@@ -492,7 +495,8 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
     face: "Names of blend shapes for blinkLeft, blinkRight, aa (the mouth opens), mouthSmileLeft and mouthSmileRight, or null.",
     exact_names: "What the model says itself does not have to be in the file: bones with the names of VRM 1.0, shapes with those of VRM 1.0 or ARKit, and materials with is, fabric and threads in their extras.",
     license: 'One of the words in licenses/sources.json of the engine, such as CC0, CC BY 4.0 or "own work". What allows less than to pass it on in a game is "not to pass on".',
-    movements: "A file for ichor add clip says its bones in the same way, and needs nothing else of this. At rest the arms may hang lower than in a T-pose.",
+    movements: "A file for ichor add clip says its bones in the same way, and needs nothing else of this. At rest the arms may hang lower than in a T-pose. `notes` in an answer lists what was left out of a file or taken for granted.",
+    joints: "The joints of spine, chest, upperChest, neck and head go up in this order. A shoulder is farther in than its arm by at least 5% of the way between both arms, or it is null. One that lies 35 degrees or more off the way of a standard one is taken to be at rest there. A hand with fewer than two knuckles is turned as its forearm is.",
     example: BODY,
   }
   if (/^(aim|aiming|aims?_?at|reload(ing|s)?|rifles?|pistols?)$/.test(w)) return {
@@ -506,7 +510,7 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
   }
   if (/^(hands?|arms?|carry(ing)?|hold(ing)?|held|first.?person|body)$/.test(w)) return {
     ok: true, about: "`carry` in a kind lets `use` put it into the hands of the player, and pickUp into those of a character. The last one of player.items that is not worn is in the hands, and the others are in the pockets.",
-    hold: "`hold` says how: grip \"around\" for a bottle, \"flat\" for a book or a key, \"level\" for a plate, \"handle\" for a suitcase, \"two_hands\" for a crate, \"ahead\" for what has its front where they look, with thumb: \"front\" for a flashlight that the fingers go around and thumb: \"top\" for a drill with a grip below it, and \"blade\" for a sword. The models of the library have it, and one of your own gets it in its file or in the kind. `ichor help Hold` has all parts.",
+    hold: "`hold` says how: grip \"around\" for a bottle, \"flat\" for a book or a key, with palm: \"bottom\" for the side that lies on the palm, \"level\" for a plate, \"handle\" for a suitcase, \"two_hands\" for a crate, \"ahead\" for what has its front where they look, with thumb: \"front\" for a flashlight that the fingers go around and thumb: \"top\" for a drill with a grip below it, and \"blade\" for a sword. The models of the library have it, and one of your own gets it in its file or in the kind. `ichor help Hold` has all parts.",
     drink: "`rim` is how wide the opening is that they drink from, for player.act(\"drink\") with a cup or a bottle in the hand.",
     eyes: 'With a `figure` for the player in game.ts and view: "eyes", the player has their own arms, hands and body before them: what they carry, aim, throw, use and drink. Without a figure only the thing is to be seen.',
     example: `export default game({ title: "Bakery", first: "shop", player: { view: "eyes", figure: "Chef_Female_01" } })
@@ -516,10 +520,11 @@ export default kind({ model: { box: [0.5, 0.04, 0.35], color: "#9aa0a6" }, body:
     aim: "ichor help aiming", worn: "ichor help worn",
   }
   if (/^(patterns?|sewing|tailors?|seams?|garment_files?)$/.test(w)) return patternHelp()
-  if (/^(clothes|clothing|garments?|outfits?|wear(s|ing)?|dress(ed|ing)?|shirts?|trousers|jackets?|cloth)$/.test(w)) return clothesHelp(library)
+  if (/^(clothes|clothing|garments?|outfits?|wear(s|ing)?|dress(ed|ing)?|shirts?|trousers|jackets?)$/.test(w)) return clothesHelp(library)
   if (/^(worn|hats?|helmets?|masks?|glasses|backpacks?|rucksacks?|holsters?|belts?|headlamps?|equip(ment)?)$/.test(w)) return {
     ok: true, clothes: "ichor help clothes tells about shirts, trousers and all else that is cloth", about: '`worn` in a kind is where on someone it is: around the "head" for a hat, at the "forehead" for a headlamp, "face" for a mask, "eyes" for glasses, "back", "belt" or "left_hand". It is among their `items` as any other thing, and shows there and shines while their hands do something else.', example: WORN,
     on_and_off: "The use key and pickUp put it on, and so does give. drop takes it off.",
+    hold: "Whoever takes it, puts it down or gives it away has it in the hand for a moment, so it needs a `hold` as all else that is carried: `ichor help hands`.",
     fits: 'It fits figures of all sizes. Its front looks ahead, and on the back to the back. `worn: { on: "back", long: true }` is for a rifle or a sword, which goes across the back, or hangs from the belt. `worn: { on: "head", shift: [0, 0.02, 0] }` moves it.',
     own_eyes: "The player does not see what is on their own head, but its light, its shadow and it in a mirror.",
   }

@@ -2500,7 +2500,7 @@ KERNEL_LINE(sheet_zone) {
     atomic_most(F.held[HELD_TRIES], tries);
 }
 
-// The normal of each point: the mean of those of its triangles, by their areas.
+// The normal of each point: the mean of those of its triangles, by the angles that they have there, as in `pkg/cloth/wrap.blood`.
 KERNEL_LINE(sheet_face) {
     uint i = push.a + px.x, from_ = sheet_side(F, push.b);
     SheetPoint p = F.points[i];
@@ -2510,7 +2510,11 @@ KERNEL_LINE(sheet_face) {
         SheetRing r = F.rings[ring_of(F, i, p.more, part)];
         float3 at[8];
         UNROLL for (uint k = 0u; k < 8u; k++) at[k] = way_to(s, F.states[from_ + (r.to[k] & RING_POINT)]);
-        UNROLL for (uint k = 0u; k < 8u; k++) if ((r.to[k] & RING_JOINED) != 0u) face += cross(at[k], at[(k + 1u) & 7u]);
+        UNROLL for (uint k = 0u; k < 8u; k++) if ((r.to[k] & RING_JOINED) != 0u) {
+            float3 next = at[(k + 1u) & 7u], one = cross(at[k], next);
+            float size = length(one);
+            face += one * (atan2(size, dot(at[k], next)) / max(size, 1e-20f));
+        }
     }
     F.normals[i] = packed_float3(face / max(length(face), 1e-20f));
 }
@@ -2525,7 +2529,7 @@ KERNEL_LINE(sheet_drape) {
     uint from_ = sheet_side(F, push.d);
     SheetState a = F.states[from_ + w.a];
     float3 b = way_to(a, F.states[from_ + w.b]), c = way_to(a, F.states[from_ + w.c]);
-    float2 share = wrap_halves(w.shares), weft_shares = wrap_halves(w.weft);
+    float2 share = wrap_halves(w.shares), weft_shares = wrap_halves(w.weft), beside = wrap_halves(w.beside) * WRAP_BESIDE;
     float3 k = float3(1.0f - share.x - share.y, share.x, share.y), flat_ = b * k.y + c * k.z;
     float3 na = F.normals[w.a], nb = F.normals[w.b], nc = F.normals[w.c], n = normalize(na * k.x + nb * k.y + nc * k.z);
     float3 far_ = k * k * float3(dot(flat_, na), dot(flat_ - b, nb), dot(flat_ - c, nc)) + 0.5f * k.x * k.y * k.z * float3(dot(b + c, na), dot(c - 2.0f * b, nb), dot(b - 2.0f * c, nc));
@@ -2537,7 +2541,9 @@ KERNEL_LINE(sheet_drape) {
     at += n * w.out_;
     float3 weft = b * weft_shares.x + c * weft_shares.y;
     weft = normalize(weft - n * dot(weft, n));
-    float3 warp = cross(n, weft), normal = unpack_direction(w.normal), tangent = unpack_direction(w.tangent & 0xfffeffffu);
+    float3 warp = cross(n, weft);
+    at += weft * beside.x + warp * beside.y;
+    float3 normal = unpack_direction(w.normal), tangent = unpack_direction(w.tangent & 0xfffeffffu);
     uint to = push.b + px.x;
     F.positions_before[push.c + px.x] = F.positions[to];
     F.positions[to] = packed_float3(from_place(sheet, a, -at));

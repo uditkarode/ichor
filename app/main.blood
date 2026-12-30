@@ -58,10 +58,12 @@ const USAGE: str = """
         answer has a picture of the figure in poses. With moves=animal it is an animal. ichor help bodies tells more.
     ichor check body FILE [height=METERS]
         Tells whether add character would take a model of a person, and all that is missing or wrong. It changes nothing.
-    ichor add clip FILE name=NAME does="WHAT SOMEONE DOES" speed=METERS_A_SECOND loops=yes|no [game=.] [way=WAY] [clip=CLIP]
+    ichor add clip FILE name=NAME does="WHAT SOMEONE DOES" speed=METERS_A_SECOND loops=yes|no [game=.] [way=WAY] [height=ground|seat|water|file] [stands=FROM,TO] [hangs=HANDS] [clip=CLIP]
             [begin=SECONDS] [end=SECONDS] [rest=SECONDS]
         Makes a movement for all people of a game out of the animation of a person in a glTF, GLB or VRM file. Its bones are
         told as those of a body are. The game plays it with self.act("NAME"), and with way= also with self.stance("NAME").
+        hangs=left|right|both|none names the hands that hang beside the body or move freely, so that they go aside for a wider one. Within a
+        part of the clip it is, in seconds, hangs='{"left": true, "right": [[0, 1.5], [2, 3]]}'.
         The answer tells when its feet are on the ground and how much they slide, and has a picture of it in steps.
     ichor add model FILE [game=.] [name=NAME]
         Writes the script of a glTF file in the assets/ of a game, with empty fields for what only a person can know: what each
@@ -120,7 +122,7 @@ fn quote_arg(a: str) -> str {
 pub fn main() -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } {
     let args = std.os.args()
     if std.os.target() is .MacOs {
-        provide { ichor.metal.Mtl, ichor.metal.Pads, ichor.metal.Metal, ichor.metal.Window, ichor.coreaudio.Av, ichor.coreaudio.CoreAudio, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start } { report(args) }
+        provide { std.tasks.PoolTasks, ichor.metal.Mtl, ichor.metal.Pads, ichor.metal.Metal, ichor.metal.Window, ichor.coreaudio.Av, ichor.coreaudio.CoreAudio, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start } { report(args) }
     } else if std.os.target() is .Windows {
         provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Win, ichor.vulkan.Vulkan, ichor.vulkan.WinWindow, ichor.speaker.Lib, ichor.speaker.Memory, ichor.speaker.Call, ichor.speaker.Wasapi, ichor.sound.Desktop, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start } { report(args) } }
     } else {
@@ -128,7 +130,7 @@ pub fn main() -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Env,
     }
 }
 
-priv fn report(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } {
+priv fn report(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     // A game that runs asks for this, also a packed one.
     let drapes = args.len() == 2 && args[0] == "drape"
     if !drapes { if packed_game() is .Some(folder) { return start_packed(folder, args) } }
@@ -150,7 +152,7 @@ priv fn wrong(what: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, ichor.sound.SoundError, std.sys.IoError, std.Malformed, Refused, mcp.Error, mcp.stdio.Error } {
+priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, ichor.sound.SoundError, std.sys.IoError, std.Malformed, Refused, mcp.Error, mcp.stdio.Error } {
     let command = if args.len() > 0 { args[0].clone() } else { "" }
     if GAME_COMMANDS.any(|c| c == command) {
         let answer = about_game(command, args[1..])?
@@ -252,7 +254,7 @@ priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.S
     // DLSS 5 brings its own detail and takes most of the time, so a trace that is finer than this would not last.
     if plays && option(args, "upscale") is .None && settings.upscale < 2.0 && ichor.gpu.Gpu.info(dev).uses.contains("dlss5") && option(args, "dlss5") != .Some("0") && width.to_u64() * height.to_u64() > PIXELS_1440 { settings.upscale = 2.0 }
     let s = if folders.game != "" {
-        try { open_play(dev, folders, option(args, "place"), move settings, screen, |_| {})? } catch {
+        try { open_play(dev, open_game(folders, option(args, "place"))?, move settings, screen, |_| {})? } catch {
             ichor.gpu.GpuError { what, lost, found } => {
                 if chosen is .None || lost { fail ichor.gpu.GpuError { what, lost, found } }
                 forget_size(folders)?

@@ -45,6 +45,15 @@ test "two pieces that lie on each other go into a seam together" {
     assert places_of(twice) == ["pattern.stitches[3]"]
 }
 
+test "a piece that is sewn along a zip says that it lies behind the opening" {
+    let zipped: fn(str) -> str = { more => whole_tube(", \"fastenings\": [{\"kind\": \"zip\", \"at\": {\"panel\": \"front\", \"edge\": 1}, \"to\": {\"panel\": \"back\", \"edge\": 3}, \"size\": 0.005, \"of\": \"brass\"}]")
+        .replace("[{\"panel\": \"front\", \"edge\": 1}, {\"panel\": \"back\", \"edge\": 3}]", "[{\"panel\": \"front\", \"edge\": 1}, {\"panel\": \"behind\", \"edge\": 3}]")
+        .replace("\"side\": \"back\"}}", "\"side\": \"back\"}, \"behind\": {\"vertices\": [[41, 0], [45, 0], [45, 60], [41, 60]], \"edges\": [{\"endpoints\": [0, 1]}, {\"endpoints\": [1, 2]}, {\"endpoints\": [2, 3]}, {\"endpoints\": [3, 0]}], \"open\": [0, 1, 2], \"around\": \"hips\", \"side\": \"left\"$more}}") }
+    assert places_of(zipped(", \"under\": \"back\"")) == []
+    let faults = check_garment(zipped("")).faults
+    assert [f.at.clone() for f in faults] == ["pattern.stitches[0]"] && faults[0].right.contains("\"under\": \"back\" in behind")
+}
+
 test "outlines go around a piece once" {
     let front = "\"front\": {\"vertices\": [[0, 0], [41, 0], [41, 60], [0, 60]]"
     let crossed = places_of(whole_tube("").replace(front, "\"front\": {\"vertices\": [[0, 0], [41, 0], [0, 60], [41, 60]]"))
@@ -63,8 +72,12 @@ test "patches, buttons and pieces are where something holds them" {
     let turned = pocket("[10, 20]").replace("[[0, 0], [12, 0], [12, 14], [0, 14]]", "[[12, 0], [0, 0], [0, 14], [12, 14]]")
     assert places_of(whole_tube(turned)) == ["patches[0].vertices"]
     assert places_of(whole_tube(pocket("[10, 20]").replace("\"open\": [2]", "\"open\": [0, 1, 2, 3]"))) == ["patches[0]"]
-    let button = ", \"fastenings\": [{\"kind\": \"button\", \"at\": {\"panel\": \"front\", \"at\": [20, 61]}, \"to\": {\"panel\": \"back\", \"at\": [20, 59]}, \"size\": 0.01, \"of\": \"horn\"}]"
+    let button = ", \"fastenings\": [{\"kind\": \"button\", \"at\": {\"panel\": \"front\", \"at\": [20, 61]}, \"to\": {\"panel\": \"back\", \"at\": [20, 59]}, \"size\": 0.01, \"of\": \"horn\", \"face\": \"ringed\", \"thread\": \"#a18c6b\", \"way\": [1, 0]}]"
     assert places_of(whole_tube(button)) == ["fastenings[0].at"]
+    // A hole that goes over the edge.
+    assert places_of(whole_tube(button.replace("61]", "50]").replace("[1, 0]", "[0, 1]"))) == ["fastenings[0].way"]
+    assert places_of(whole_tube(", \"grips\": {\"hook\": {\"panel\": \"front\", \"at\": [20, 58]}}")) == []
+    assert places_of(whole_tube(", \"grips\": {\"hook\": {\"panel\": \"front\", \"at\": [20, 62]}}")) == ["grips.hook.at"]
     let alone = whole_tube("").replace("\"stitches\": [[{\"panel\": \"front\", \"edge\": 1}, {\"panel\": \"back\", \"edge\": 3}], [{\"panel\": \"back\", \"edge\": 1}, {\"panel\": \"front\", \"edge\": 3}]]", "\"stitches\": [[{\"panel\": \"front\", \"edge\": 1}, {\"panel\": \"front\", \"edge\": 3}], [{\"panel\": \"back\", \"edge\": 1}, {\"panel\": \"back\", \"edge\": 3}]]")
     assert places_of(alone) == ["pattern.panels.back"]
 }

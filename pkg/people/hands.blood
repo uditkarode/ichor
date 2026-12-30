@@ -22,6 +22,10 @@ namespace ichor.people
     Blade
 }
 
+/// Meters between the body, with its clothes, and what someone carries that way. What two hands have before the belly is pushed by it in each step, and what
+/// hangs from a hand swings a little.
+fn Grip.stands_off(g: Grip) -> f32 { match g { .Both => 0.045, .Handle => 0.02, _ => 0.01 } }
+
 /// These by the names that games have for them in `hold`.
 pub const GRIPS: [(str, Grip); 7] = [("around", .Around), ("flat", .Flat), ("level", .Level), ("handle", .Handle), ("two_hands", .Both), ("ahead", .Ahead), ("blade", .Blade)]
 pub fn Grip.named(name: str) -> Option<Grip> {
@@ -35,6 +39,8 @@ pub fn Grip.named(name: str) -> Option<Grip> {
     pub grip: Grip
     /// The side of it that is at the thumb, for what the fingers go around, what is flat and what hangs from the hand.
     pub thumb: math.Vec3 = math.Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    /// The side of something flat that lies on the palm.
+    pub palm: math.Vec3 = math.Vec3 { x: 0.0, y: -1.0, z: 0.0 }
     /// The place on it that the hand has, beside its middle. Two hands have it between them. Without one it is the middle, or the edge of something flat.
     pub at: Option<math.Vec3> = .None
     /// How thick it is there.
@@ -43,6 +49,8 @@ pub fn Grip.named(name: str) -> Option<Grip> {
     pub half: f32 = 0.0
     /// Whether two hands are below it with their palms up, and not at its sides.
     pub below: bool = false
+    /// How far ahead of the hips what two hands carry begins.
+    pub ahead: f32 = 0.0
     /// Whether what hangs from the hand is held up before their eyes, as a lantern.
     pub raised: bool = false
     /// Half the width of the opening at its top that they drink from.
@@ -56,6 +64,8 @@ priv const BELOW: f32 = 0.17
 priv const FROM_EDGE: f32 = 0.1
 /// How much higher and nearer to the belly something comes at most for arms that don't quite get around it.
 priv const NEARER: f32 = 0.08
+/// How far what lies level is over the skin where the fingers begin, in halves of the thickness of a finger, since they are bent a little below it.
+priv const LEVEL_OVER: f32 = 0.5
 /// How thick a handle is that something hangs from.
 priv const HANDLE_ROUND: f32 = 0.022
 
@@ -98,6 +108,8 @@ priv fn Load.from_below(l: Load, parts: [(math.Vec3, math.Vec3)]) -> Load {
 pub fn Load.carried_by(l: Load, k: Kind, parts: [(math.Vec3, math.Vec3)]) -> Load {
     if l.grip != .Both || k.creature is .Some(_) { return l }
     let p = l.place()
+    let middle = k.carries_at() - p.y
+    let l = Load { ahead: k.reaches(k.still, math.Vec3.Z, math.Vec3.X.scale(l.size.x * 0.5), middle - l.size.y * 0.5, middle + l.size.y * 0.5) + l.grip.stands_off(), ..l }
     let last = std.f32.max(l.size.z * 0.5 - PALM_HALF, p.z)
     let z = p.z
     loop {
@@ -127,15 +139,14 @@ fn facing(along: math.Vec3, out: math.Vec3) -> math.Quat {
     math.Quat.from_axis_angle(x, std.f32.atan2(x.dot(y.cross(out)), y.dot(out))).mul(q)
 }
 
-/// The side of it that looks away from the palm: the front of what is upright there, and the top of what lies. What is flat lies on its widest side.
+/// The side of it that looks away from the palm: the front of what is upright there, and the top of what lies. What is flat shows the side across from the one on the palm.
 /// What looks ahead has its top up, and a blade its right side at the fingers, in either hand.
 priv fn Load.outside(l: Load, side: f32) -> math.Vec3 {
     let t = l.thumb.abs()
     if l.grip == .Ahead { return math.Vec3.X.scale(-side) }
     if l.grip == .Blade { return math.Vec3.Y.scale(side) }
-    if l.grip != .Flat { return if t.y > 0.5 { math.Vec3.NEG_Z } else { math.Vec3.Y } }
-    let s = l.size.add(t.scale(1.0e6))
-    if s.y <= s.x && s.y <= s.z { math.Vec3.Y } else if s.z <= s.x { math.Vec3.NEG_Z } else { math.Vec3.NEG_X }
+    if l.grip == .Flat { return l.palm.neg() }
+    if t.y > 0.5 { math.Vec3.NEG_Z } else { math.Vec3.Y }
 }
 
 /// Where the middle of the thing is in the space of a hand.
@@ -143,7 +154,7 @@ fn Load.beside(l: Load, hand: Palm) -> ichor.scene.Pose {
     let (s, p, thumb, skin) = (l.size, l.place(), l.thumb.scale(hand.side), hand.skin())
     match l.grip {
         // The fingers are bent a little below it.
-        .Level => ichor.scene.Pose { at: skin.add(math.Vec3.new(hand.parts[0] * 0.6 - p.x, hand.finger * 0.5 + s.y * 0.5, -p.z)), turn: math.Quat.IDENTITY }
+        .Level => ichor.scene.Pose { at: skin.add(math.Vec3.new(hand.parts[0] * 0.6 - p.x, hand.finger * LEVEL_OVER + s.y * 0.5, -p.z)), turn: math.Quat.IDENTITY }
         .Handle => {
             // Its top is at the wrist, since the hand is down.
             let turn = hand.rod.mul(facing(math.Vec3.NEG_Y, thumb.cross(math.Vec3.NEG_Y)).conjugate())
@@ -165,53 +176,47 @@ fn Load.beside(l: Load, hand: Palm) -> ichor.scene.Pose {
     }
 }
 
-/// How far the joints of a finger are bent, from the hand to its end, and which part of the way the thumb has gone from
-/// beside the hand to across the palm.
-@derive(Copy) struct Fist { joints: [f32; 3], thumb: f32, index: f32 = 1.0 }
-
-const LOOSE: Fist = Fist { joints: [0.18, 0.16, 0.1], thumb: 0.0 }
-const STRAIGHT: Fist = Fist { joints: [0.02, 0.05, 0.03], thumb: 0.0 }
-/// A fist with the index finger out.
-const POINTING: Fist = Fist { joints: [1.35, 1.6, 1.0], thumb: 0.9, index: 0.04 }
+/// How far the joints of a finger are bent, from the hand to its end, and the turns of the three bones of the thumb in the space of the hand. The index
+/// finger bends `index` times as much as the others.
+@derive(Copy) struct Fist { joints: [f32; 3], thumb: [math.Quat; 3], index: f32 = 1.0 }
 
 /// The same with all fingers alike.
 fn Fist.closed(f: Fist) -> Fist { Fist { index: 1.0, ..f } }
 
 fn Fist.mix(a: Fist, b: Fist, t: f32) -> Fist {
-    Fist { joints: [blend(a.joints[0], b.joints[0], t), blend(a.joints[1], b.joints[1], t), blend(a.joints[2], b.joints[2], t)], thumb: blend(a.thumb, b.thumb, t), index: blend(a.index, b.index, t) }
+    Fist { joints: [blend(a.joints[0], b.joints[0], t), blend(a.joints[1], b.joints[1], t), blend(a.joints[2], b.joints[2], t)], thumb: [a.thumb[0].nlerp(b.thumb[0], t), a.thumb[1].nlerp(b.thumb[1], t), a.thumb[2].nlerp(b.thumb[2], t)], index: blend(a.index, b.index, t) }
 }
 
 /// The fingers that hold something, and those of a hand that something flat or large lies against.
 fn Load.fist(l: Load, hand: Palm) -> Fist {
     match l.grip {
-        .Flat => Fist { joints: [0.12, 0.14, 0.1], thumb: 0.75 }
-        .Level => Fist { joints: [0.1, 0.2, 0.15], thumb: 0.45 }
-        .Both => STRAIGHT
+        .Flat => hand.pinching(l.size.dot(l.outside(hand.side).abs()))
+        .Level => hand.below(hand.finger * LEVEL_OVER)
+        .Both => hand.straight()
         _ => hand.around(l.thick)
     }
 }
 
-/// The turns of the three bones of a right thumb: beside the hand, and across the palm over closed fingers.
-priv const THUMB_OPEN: [math.Quat; 3] = [math.Quat { x: -0.824, y: -0.328, z: -0.067, w: 0.457 }, math.Quat { x: 0.0, y: 0.0, z: 0.216, w: 0.977 }, math.Quat { x: 0.0, y: 0.0, z: 0.159, w: 0.987 }]
-priv const THUMB_OVER: [math.Quat; 3] = [math.Quat { x: -0.817, y: -0.507, z: 0.148, w: 0.232 }, math.Quat { x: 0.0, y: 0.0, z: 0.276, w: 0.961 }, math.Quat { x: 0.0, y: 0.0, z: 0.298, w: 0.955 }]
-
 /// Bends the fingers of a hand as far as `much` tells.
 fn bend_fingers(k: Kind, mut poses: Vec<ichor.scene.Pose>, hand: u64, f: Fist, much: f32) {
     if much <= 0.0 { return }
-    let side: f32 = if hand == 1 { 1.0 } else { -1.0 }
-    for n in 0..5u64 {
+    let (before, above) = (k.body.arms[hand][2], math.Quat.IDENTITY)
+    for j in 0..3u64 {
+        let i = k.body.fingers[hand][0][j]
+        // Bones between two joints of the thumb go along with the first of them.
+        let over = above.mul(k.still.turns[before].conjugate()).mul(k.still.turns[k.skeleton.parents[i].to_u64()])
+        poses[i].turn = poses[i].turn.nlerp(over.conjugate().mul(f.thumb[j]), much)
+        before = i
+        above = f.thumb[j]
+    }
+    for n in 1..5u64 {
         for j in 0..3u64 {
             let i = k.body.fingers[hand][n][j]
-            let to = if n == 0 {
-                let q = THUMB_OPEN[j].nlerp(THUMB_OVER[j], f.thumb)
-                math.Quat.from_xyzw(q.x * side, q.y * side, q.z, q.w)
-            } else {
-                // A finger keeps its place beside the others, and bends around z.
-                let bent = f.joints[j] * (if n == 1 { f.index } else { 1.0 })
-                let own = k.skeleton.rest[i].turn
-                let flat = math.Quat.from_xyzw(own.x, own.y, 0.0, own.w).normalize_or_identity()
-                (if j == 0 { flat.nlerp(math.Quat.IDENTITY, 0.5) } else { math.Quat.IDENTITY }).mul(math.Quat.from_rotation_z(bent))
-            }
+            // A finger keeps its place beside the others, and bends around z.
+            let bent = f.joints[j] * (if n == 1 { f.index } else { 1.0 })
+            let own = k.skeleton.rest[i].turn
+            let flat = math.Quat.from_xyzw(own.x, own.y, 0.0, own.w).normalize_or_identity()
+            let to = (if j == 0 { flat.nlerp(math.Quat.IDENTITY, 0.5) } else { math.Quat.IDENTITY }).mul(math.Quat.from_rotation_z(bent))
             poses[i].turn = poses[i].turn.nlerp(to, much)
         }
     }
@@ -250,7 +255,7 @@ priv fn Load.grasp(l: Load, k: Kind, f: Frames, middle: math.Vec3, q: math.Quat,
 /// Where one of these hands is, as near to there as both arms get.
 fn Load.with_both(l: Load, k: Kind, f: Frames, middle: math.Vec3, q: math.Quat, rise: f32, hand: u64, much: f32, elbow: math.Vec3) -> Hold {
     let (both, back) = l.grasp(k, f, middle, q, rise)
-    Hold { at: both[hand].at.add(back), turn: both[hand].turn, much, elbow, sure: 0.8 }
+    k.elbow_out(f, hand, Hold { at: both[hand].at.add(back), turn: both[hand].turn, much, elbow, sure: 0.8 })
 }
 
 /// Lets the bones of a shoulder go along with a hand that is far up or ahead.
@@ -302,7 +307,7 @@ fn twist(k: Kind, mut poses: Vec<ichor.scene.Pose>, angle: f32) {
 priv fn own_hand(side: f32) -> Palm {
     let z = math.Vec3.new(0.23 * side, -0.17 * side, 0.958)
     let x = math.Vec3.X.sub(z.scale(z.x)).normalize_or_zero()
-    Palm { side, roots: math.Vec3.new(0.09, 0.0025, -0.0105 * side), rod: facing(x, z.cross(x)), finger: 0.0114, parts: [0.033, 0.0228] }
+    Palm { roots: math.Vec3.new(0.09, 0.0025, -0.0105 * side), rod: facing(x, z.cross(x)), finger: 0.0114, parts: [0.033, 0.0228], side, ..Palm.none() }
 }
 
 test "the side of a thing that a game names is at the thumb, and what lies in the hand looks away from the palm" {
@@ -324,12 +329,12 @@ test "the side of a thing that a game names is at the thumb, and what lies in th
         assert seen(hand, sword.turn, math.Vec3.NEG_Z).distance(math.Vec3.new(0.0, 0.0, side)) < 1.0e-3 && seen(hand, sword.turn, math.Vec3.NEG_X).distance(math.Vec3.X) < 1.0e-3
         assert seen(hand, lamp.turn, math.Vec3.NEG_Z).distance(math.Vec3.new(0.0, 0.0, side)) < 1.0e-3 && seen(hand, lamp.turn, math.Vec3.Y).distance(math.Vec3.NEG_X) < 1.0e-3
         assert seen(hand, drill.turn, math.Vec3.Y).distance(math.Vec3.new(0.0, 0.0, side)) < 1.0e-3 && seen(hand, drill.turn, math.Vec3.NEG_Z).distance(math.Vec3.X) < 1.0e-3
-        for (size, thumb, out) in [(math.Vec3.new(0.15, 0.03, 0.22), math.Vec3.Z, math.Vec3.Y), (math.Vec3.new(0.3, 0.4, 0.02), math.Vec3.Y, math.Vec3.NEG_Z), (math.Vec3.new(0.02, 0.3, 0.2), math.Vec3.Y, math.Vec3.NEG_X)] {
-            let own = Load.new(size, .Flat, thumb).beside(hand)
+        for (size, thumb, out) in [(math.Vec3.new(0.15, 0.03, 0.22), math.Vec3.Z, math.Vec3.Y), (math.Vec3.new(0.3, 0.4, 0.02), math.Vec3.Y, math.Vec3.NEG_Z), (math.Vec3.new(0.02, 0.3, 0.2), math.Vec3.Y, math.Vec3.NEG_X), (math.Vec3.new(0.15, 0.03, 0.22), math.Vec3.Z, math.Vec3.NEG_Y), (math.Vec3.new(0.2, 0.2, 0.2), math.Vec3.X, math.Vec3.Z)] {
+            let own = Load { palm: out.neg(), ..Load.new(size, .Flat, thumb) }.beside(hand)
             assert own.turn.mul_vec3(out).distance(math.Vec3.Y) < 1.0e-3 && own.turn.mul_vec3(thumb).distance(math.Vec3.new(0.0, 0.0, side)) < 1.0e-3
             // Its edge is in the hand, between the wrist and the fingers.
             let edge = own.at.x - size.dot(out.cross(thumb).abs()) * 0.5
-            assert edge > 0.04 && edge < hand.roots.x - 0.02 && own.at.y < 0.04
+            assert edge > 0.04 && edge < hand.roots.x - 0.02 && own.at.y - size.dot(out.abs()) * 0.5 < 0.025
         }
     }
 }

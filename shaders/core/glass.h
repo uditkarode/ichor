@@ -151,24 +151,24 @@ float3 light_off(FRAME, Bounce s, float3 dir, float gone, bool ask, bool shaded,
     }
     pick_side(s, rng);
     float3 all, sunless, sun = sun_shadowed(F, s.p, s.n, s.ng, rng);
-    if (ask || !cache_light(F, s.p, s.ng, gone, rng, all, sunless)) {
+    if (ask || !cache_light(F, s.p, s.ng, s.layer, gone, rng, all, sunless)) {
         float3 t, b, beyond, beyond_sunless;
         basis(s.ng, t, b);
         float3 to = to_world(sample_cosine(random2(rng)), t, b, s.ng), from_ = offset_origin(s.p, s.ng);
         Hit h;
-        sunless = fixed_lamps_on(F, s.p, s.ng, s.ng, 4, rng);
+        sunless = fixed_lamps_on(F, s.p, s.ng, s.ng, 4, false, rng);
         float3 apart = spots_on(F, s.p, s.ng, false, rng), beyond_apart;
         float2 changed;
         if (!trace_bounce(F, from_, to, h)) sunless += sky_radiance(F, to);
         else {
             Bounce x = rough_bounce(F, from_ + to * h.t, to, h);
             pick_side(x, rng);
-            if (cache_light_changed(F, x.p, x.ng, 1e6f, rng, beyond, beyond_sunless, beyond_apart, changed)) {
+            if (cache_light_changed(F, x.p, x.ng, x.layer, 1e6f, rng, beyond, beyond_sunless, beyond_apart, changed)) {
                 sunless += sent_back(F, x, to, beyond_sunless, max(beyond - beyond_sunless, float3(0.0f)));
                 apart += x.white * max(beyond_apart, float3(0.0f));
             }
         }
-        cache_add(F, s.p, s.ng, sunless + sun, sunless, apart, rng);
+        cache_add(F, s.p, s.ng, s.layer, sunless + sun, sunless, apart, rng);
         sunless += apart + apart_lamps_on(F, s.p, s.ng, s.ng, false, rng);
     }
     if (calm) return light;

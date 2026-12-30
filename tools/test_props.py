@@ -30,6 +30,7 @@ import honore_textures
 import materials
 import nature
 import props
+import scenery
 import seats
 from pack import Gltf
 from shapes import Bag, Frame
@@ -136,9 +137,21 @@ class Facts(Case):
         with self.refused("tools/facts_street.txt has names that are in none of the files: elm"):
             facts.main("street", [one])
 
+    def test_a_part_for_a_model_that_is_not_there(self):
+        text = "\n[cup]\nglaze is=plain like=ceramic\n"
+        self.assertEqual(list(facts.parse(text, "x.txt", ("cup", "jug"))), ["", "cup"])
+        with self.refused("x.txt:2: there is no model cup, only jug, vase"):
+            facts.parse(text, "x.txt", ("jug", "vase"))
+        with self.refused("x.txt:2: there is no model cup, since this list is about one scene"):
+            facts.parse(text, "x.txt", ())
+        self.patch(facts, "read", return_value=facts.parse("oak is=wood like=wood\n[cup]\n", "x.txt"))
+        with self.refused("tools/facts_street.txt has a part for cup, and the files are street"):
+            facts.main("street", [self.folder / "street.gltf"])
+
     def test_every_list_can_be_read(self):
         for path in facts.HERE.glob("facts_*.txt"):
-            self.assertTrue(any(facts.read(path.stem.removeprefix("facts_")).values()), path)
+            name = path.stem.removeprefix("facts_")
+            self.assertTrue(any(facts.read(name, props.PROPS if name == "props" else ()).values()), path)
 
     def test_the_words_are_those_of_the_engine(self):
         matters, sounds = facts.engine_words()
@@ -151,6 +164,77 @@ class Facts(Case):
             facts.node(kind, name)
         with self.refused('"lamp" is no word for what the node x is', "lamp_post"):
             facts.node("lamp", "x")
+
+
+class Lists(Case):
+    """What tools/scenery.py reads about a scene of others."""
+
+    def test_what_is_wrong_in_a_list_is_said_with_its_line(self):
+        held, lamp = {"of": {"leaf": 0.1}, "held_by": "middle"}, {"nodes": {"lamp": 1}, "glass": "pane", "bulb": "wire", "material": {"name": "bulb"}}
+        for said, line, *words in (
+            ({"leafs": {}}, 2, 'the list has "leafs", which nothing reads', "leaves, hems, lit"),
+            ({"scene": {"strat": [0, 0]}}, 3, '"scene" has "strat"', "start, props, outside"),
+            ({"materials": {"stones": {"stones": "cobble"}, "oak": {"gleam": 1}}}, 7, '"oak" of "materials" has "gleam"', "glow, stones, is, like"),
+            ({"nodes": {"pot": {"count": 1, "below": {"leaf": {"wind": {"moves": "leans", "stif": 1}}}}}}, 9, '"wind" of "leaf" of "below" of "pot" of "nodes" has "stif"', "moves, root, axis, reach, stiff"),
+            ({"nodes": {"pot": {"cout": 1}}}, 4, '"pot" of "nodes" has "cout"', "count, below, up, is"),
+            ({"nodes": {"chair": {"count": 2, "up": "x"}}}, 5, '"chair" of "nodes" has "up" "x". It can be "z"'),
+            ({"nodes": {"chair": {"seat": {"high": 0.4}}}}, 5, '"seat" of "chair" of "nodes" has "high"', "height"),
+            ({"leaves": {"hedge": held | {"coore": 1.9}}}, 8, '"hedge" of "leaves" has "coore"', "of, held_by, count, core"),
+            ({"leaves": {"hedge": {"of": {"leaf": 0.1}}}}, 3, '"hedge" of "leaves" does not say held_by'),
+            ({"leaves": {"hedge": held | {"held_by": "midle"}}}, 7, '"hedge" is held by "midle"', "middle, foot"),
+            ({"hems": {"awning": {"of": "cloth", "first": 0}}}, 3, '"awning" of "hems" does not say along'),
+            ({"lit": {"house": {"of": "curtain", "brigt": [1]}}}, 5, '"house" of "lit" has "brigt"', "of, dim, some, bright"),
+            ({"lit": {"house": {"of": "curtain"}}}, 3, '"house" of "lit" does not say which', "dim, some, bright"),
+            ({"lamps": [lamp, lamp | {"outter": True}]}, 22, '"lamps" has "outter"', "outer"),
+            ({"lamps": [lamp | {"material": {"name": "bulb", "extras": {"shine": "x"}}}]}, 12, '"extras" of "material" of "lamps" has "shine"', "shines"),
+            ({"rests": {"nodes": [], "off": []}}, 4, '"rests" has "off"', "nodes, of"),
+        ):
+            with self.subTest(said), self.refused(f"x.json:{line}: ", *words):
+                scenery.check(json.dumps(said, indent=2), "x.json")
+        with self.refused("x.json: oak is there twice in one place"):
+            scenery.check('{"materials": {"oak": {}, "oak": {}}}', "x.json")
+
+    def test_a_line_is_found_where_the_same_name_is_elsewhere(self):
+        text = '{"a": {"b": {"c": "b"}},\n "b": [{"c": 1},\n  {"b": 2, "c":\n 3}],\n "c": 4}'
+        for way, line in (((), 1), (("a",), 1), (("b",), 2), (("b", 1), 3), (("b", 1, "c"), 3), (("c",), 5)):
+            self.assertEqual(scenery.line_of(text, way), line, way)
+
+    def test_axes_are_turned_where_the_list_says_which_goes_up(self):
+        half = 0.5 ** 0.5
+        path = self.folder / "room.gltf"
+        path.write_text(json.dumps({"buffers": [], "nodes": [
+            {"name": "chair", "rotation": [-half, 0, 0, half], "translation": [5, 0, 1], "scale": [1, 2, 3], "children": [1]},
+            {"name": "legs", "rotation": [0, half, 0, half], "translation": [1, 2, 3]},
+        ]}))
+        seat = {"at": [0, 0, 0], "heading": 180, "height": 0.5}
+        for said, up in (({"seat": seat}, (0, 0, 1)), ({"seat": seat, "up": "z"}, (0, 1, 0)), ({"loose": True, "up": "z"}, (0, 1, 0))):
+            with self.subTest(said):
+                s = scenery.Scene(path, 1.0)
+                legs = s.world(1)
+                scenery.add_nodes(s, {"chair": said}, {})
+                np.testing.assert_allclose(scenery.up_in(s, 0), up, atol=1e-12)
+                np.testing.assert_allclose(s.world(1), legs, atol=1e-12)
+                self.assertEqual(s.g["nodes"][0]["extras"], {k: v for k, v in said.items() if k != "up"})
+
+    def test_the_lists_in_the_repository(self):
+        for path in (scenery.HERE / "labels").glob("*.json"):
+            self.assertTrue(scenery.check(path.read_text(), path.name))
+        for name, folder in (("street", "labels"), ("moss", "labels/stones")):
+            with self.refused(f"there is no list {name} in tools/{folder}, only "):
+                scenery.listed(name, scenery.HERE / folder)
+
+    def test_the_fields_are_those_of_the_engine(self):
+        """What a list can say is what the engine reads, but for the pictures of a material."""
+        text = "".join((facts.ENGINE / "scene" / f).read_text() for f in ("gltf.blood", "told.blood"))
+
+        def fields(name):
+            body = re.sub(r"///.*", "", re.search(rf"struct {name} \{{(.*?)\}}", text, re.S)[1])
+            return {k for k, kind in re.findall(r"(\w+): (\w+(?:<\w+>)?)", body) if kind != "Option<GTextureRef>"}
+
+        for name, ours in (("GSceneExtras", scenery.OF_SCENE), ("GMaterialExtras", scenery.OF_MATERIAL), ("GNodeExtras", scenery.OF_NODE), ("GWind", scenery.INSIDE["wind"]), ("GSeat", scenery.INSIDE["seat"]), ("GBody", scenery.INSIDE["alive"])):
+            self.assertEqual(fields(name), set(ours), name)
+        levels = re.search(r"const LITS: .*?= \[(.*?)\]", text)[1]
+        self.assertEqual(tuple(re.findall(r'"(\w+)"', levels)), scenery.LEVELS)
 
 
 class Models(Case):
@@ -171,16 +255,28 @@ class Models(Case):
             props.read_model(path, "a car")
         with self.refused("a car: there is no material with a color for its shine called hood. The file has body"):
             props.read_model(path, "a car", {"body": 1, "hood": 0})
-        with self.refused("a car: body has no picture of its shine", "not 'picture'"):
-            props.read_model(path, "a car", {"body": "picture"})
+        with self.refused("a car: body has no picture of its shine", "not (0.1, 0.3)"):
+            props.read_model(path, "a car", {"body": (0.1, 0.3)})
         with self.refused("a car: there is no material with a normal map called body"):
             props.read_model(path, "a car", {"body": 1}, ("body",))
-        with self.refused("a car: `metal` says 'steel' for body. It can be 1, 0 or \"picture\""):
-            props.read_model(path, "a car", {"body": "steel"})
+        for wrong in ("steel", (0.3, 0.1), (0.1,), (0.1, 30)):
+            with self.subTest(wrong), self.refused(f"a car: `metal` says {wrong!r} for body. It can be 1, 0 or two numbers"):
+                props.read_model(path, "a car", {"body": wrong})
         metal, paint = (props.read_model(path, "a car", {"body": m})[0].look for m in (1, 0))
         self.assertEqual((metal.metal, paint.metal, metal.rough), (1, 0, 0.25))
         np.testing.assert_allclose(metal.base, (0.9, 0.8, 0.7))
         np.testing.assert_allclose(paint.base, (1, 1, 1))
+
+    def test_two_numbers_say_where_a_picture_shows_metal(self):
+        # These give back 0.10, 0.22 and 0.40 of the light.
+        shine = props.Image.fromarray(np.uint8([[(v, v, v, 255) for v in (89, 128, 168)]]))
+        self.patch(props.Image, "open", side_effect=lambda *_: shine)
+        path = self.file({"extensions": {"KHR_materials_pbrSpecularGlossiness": {"specularGlossinessTexture": {"index": 0}}}}, {"attributes": {"POSITION": 0, "TEXCOORD_0": 0}})
+        path.write_text(json.dumps(json.loads(path.read_text()) | {"images": [{"bufferView": 0}], "textures": [{"source": 0}]}))
+        for said, metal in ((0, (0, 0, 0)), (1, (1, 1, 1)), ((0.12, 0.32), (0, 0.5, 1)), ((0.3, 0.5), (0, 0, 0.5))):
+            with self.subTest(said):
+                (part,) = props.read_model(path, "a car", {"body": said})
+                np.testing.assert_allclose(np.asarray(part.look.orm)[0, :, 2] / 255, metal, atol=0.02)
 
     def test_a_mesh_without_a_material_or_triangles(self):
         path = self.file({})
@@ -191,6 +287,34 @@ class Models(Case):
             props.read_model(path, "a car")
         with self.refused("a car: the node hull has points, lines or strips"):
             props.read_model(self.file({}, {"mode": 1}), "a car")
+
+    def told(self, material, primitive=None, **more):
+        """What is said about a file while it is read. `more` goes into the file."""
+        path = self.file(material, primitive)
+        path.write_text(json.dumps(json.loads(path.read_text()) | more))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            props.read_model(path, "a car")
+        return out.getvalue()
+
+    def test_what_a_file_has_and_nobody_takes_is_said(self):
+        spot = {"attributes": {"POSITION": 0, "TEXCOORD_0": 0}}
+        images = {"images": [{"bufferView": 0}], "textures": [{"source": 0}]}
+        self.patch(props.Image, "open", side_effect=lambda *_: props.Image.new("RGB", (4, 4)))
+        self.assertEqual(self.told({}), "")
+        self.assertEqual(self.told({"normalTexture": {"index": 0, "scale": 1}, "emissiveFactor": [0, 0, 0], "alphaCutoff": 0.5}, spot, **images), "")
+        for material, what in (
+            ({"emissiveFactor": [1, 0, 0]}, "emissiveFactor"), ({"emissiveFactor": [1, 1, 1], "emissiveTexture": {"index": 0}}, "emissiveTexture"),
+            ({"occlusionTexture": {"index": 0}}, "occlusionTexture"), ({"normalTexture": {"index": 0, "scale": 0.5}}, "scale of normalTexture"),
+            ({"alphaMode": "MASK", "alphaCutoff": 0.2}, "alphaCutoff"), ({"alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 0.3]}}, "alpha of the color"),
+            ({"pbrMetallicRoughness": {"baseColorTexture": {"index": 0, "texCoord": 1}}}, "texCoord"),
+            ({"pbrMetallicRoughness": {"baseColorTexture": {"index": 0, "extensions": {"KHR_texture_transform": {"scale": [2, 2]}}}}}, "KHR_texture_transform"),
+            ({"extensions": {"KHR_materials_sheen": {}}}, "KHR_materials_sheen"),
+        ):
+            with self.subTest(what):
+                self.assertEqual(self.told(material, spot, **images), f"a car, {self.folder / 'model.gltf'}: left out: {what} of 1 material\n")
+        self.assertIn("left out: targets of 1 mesh, COLOR_0 of 1 mesh; 1 mesh without TEXCOORD_0", self.told({"normalTexture": {"index": 0}}, {"attributes": {"POSITION": 0, "COLOR_0": 0}, "targets": [{}]}, **images))
+        self.assertIn("left out: skin of 1 node, 2 animations\n", self.told({}, nodes=[{"name": "hull", "mesh": 0, "skin": 0}], animations=[{}, {}]))
 
     def model(self, parts, **more):
         self.patch(props, "fetch", return_value=[None])
@@ -359,6 +483,21 @@ class Cafe(Case):
         with self.refused("behind a window is no 'office'. Say one of: home, shop, dark"):
             honore_facades.inner_pane(Bag(), "office", pane)
 
+    def test_a_shop_is_wide_enough_for_its_door(self):
+        def windows(wide, **more):
+            """Where the front of a shop has glass."""
+            self.patch(honore_quarter, "SHOWN", {})
+            honore_quarter.shop_front(Bag(), Frame((0, 0, 0), (1, 0, 0), (0, 0, 1)), (0, wide), 4.0, "cheese", np.random.default_rng(1), **more)
+            return [(round(x0, 2), round(x1, 2)) for _, x0, x1, _ in honore_quarter.SHOWN.get("cheese", [])]
+
+        self.assertEqual([windows(3, door=k) for k in (0, 1, None)], [[(1.22, 2.76)], [(0.24, 1.78)], [(0.24, 2.76)]])
+        for more in ({"door": 0}, {"door": 1}, {}):
+            with self.subTest(more), self.refused("the front of the shop cheese is 2.60 m wide, and with a door it needs 2.68 m", '"door": None'):
+                windows(2.6, **more)
+        self.assertEqual([windows(2.6, door=None), windows(2.6, shut=True)], [[(0.24, 2.36)], []])
+        with self.refused("the door of the shop cheese is 'left'. It can be 0 for the left end, 1 for the right end, or None"):
+            windows(3, door="left")
+
     def test_leaves_and_hems_say_what_holds_them(self):
         b = Bag()
         b.quad("leaf", (0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), pivot=(0, 0.5, 0))
@@ -450,6 +589,17 @@ class Cafe(Case):
         with self.refused("someone.gltf does not say in the `layer` of its material strands"):
             seats.body(self.folder, {"figure": "someone", "clip": "sits", "time": 0})
 
+    def test_a_front_has_shops_and_what_is_listed(self):
+        b, f, look = Bag(), Frame((0, 0, 0), (1, 0, 0), (0, 0, 1)), honore_quarter.SAND
+        rng = np.random.default_rng(0)
+        with self.refused("a front has a 'windw'", "door, gate, window, wall, bread, books"):
+            honore_quarter.ground_floor(b, f, 9.0, (("wall", 2.0), ("windw", 2.4)), look, rng)
+        with self.refused("a door of a front says color", "It can say paint"):
+            honore_quarter.ground_floor(b, f, 9.0, (("door", 2.0, {"color": "gate_red"}),), look, rng)
+        with self.refused("a wall of a front says paint", "It can say nothing"):
+            honore_quarter.ground_floor(b, f, 9.0, (("wall", 2.0, {"paint": "gate_red"}),), look, rng)
+        honore_quarter.ground_floor(b, f, 9.0, (("wall", 2.0), ("window", 2.4), ("door", 2.0, {"paint": "gate_red"})), look, rng)
+
     def test_letters_that_nobody_listed(self):
         with self.refused("there are no letters 'Chalkduster', only", "gelasio"):
             honore_textures.font(20, "Chalkduster")
@@ -470,6 +620,23 @@ class Frames(Case):
             after_hours.frame_parts(self.file("picture"), "gold")
         with self.refused("the canvas of gold has no picture"):
             after_hours.frame_parts(self.file(picture={}), "gold")
+
+
+class Fetched(Case):
+    """What tools/after_hours.py gets from Poly Haven."""
+
+    def test_each_file_says_what_it_is_made_of(self):
+        self.patch(after_hours, "CACHE", self.folder)
+        make = self.patch(after_hours.subprocess, "run", side_effect=lambda *_, **__: (self.folder / "game/assets/chandelier_01").mkdir(parents=True))
+        self.assertEqual(after_hours.from_poly_haven("Chandelier_01"), self.folder / "game/assets/chandelier_01")
+        self.assertEqual(make.call_args.args[0][1:4], ["make", "polyhaven:Chandelier_01", "like=metal"])
+        with self.refused("nothing says what oak_veneer_01 is made of", "ONLY_PARTS in tools/after_hours.py", "diagonal_parquet"):
+            after_hours.from_poly_haven("oak_veneer_01")
+
+    def test_the_words_are_those_of_make(self):
+        words = re.search(r"const LIKE_WORDS: .*?= \[(.*?)\]", (after_hours.ROOT / "app/make.blood").read_text())[1]
+        self.assertLessEqual(set(after_hours.FILES.values()), set(re.findall(r'"(\w+)"', words)))
+        self.assertLessEqual({source for source, *_ in after_hours.RECOLORED.values()}, set(after_hours.FILES))
 
 
 class Things(Case):

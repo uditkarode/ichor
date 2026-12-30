@@ -12,7 +12,7 @@ priv const MEANS: [math.Vec3; 8] = [
     math.Vec3 { x: 0.082, y: 0.098, z: 0.034 }, math.Vec3 { x: 0.125, y: 0.088, z: 0.056 }, math.Vec3 { x: 0.215, y: 0.195, z: 0.168 }, math.Vec3 { x: 0.430, y: 0.345, z: 0.235 }
     math.Vec3 { x: 0.800, y: 0.830, z: 0.880 }, math.Vec3 { x: 0.260, y: 0.230, z: 0.190 }, math.Vec3 { x: 0.105, y: 0.078, z: 0.043 }, math.Vec3 { x: 0.240, y: 0.215, z: 0.180 }
 ]
-/// The most plants that one rule puts somewhere.
+/// The most plants that one rule can put in places of their own.
 priv const MOST_PLANTS: u64 = 60000
 /// Meters behind the end of the ground up to which trees grow that have no place of their own.
 priv const WOODS_BEYOND: f32 = 220.0
@@ -353,16 +353,16 @@ priv fn Scene.plant(mut s: Scene, mut l: Land, rock: u32) needs { std.sys.Fs } f
                 l.growths.push(g.clone())
                 continue
             }
-            let every = std.f32.max(r.every.to_f32(), 0.2)
+            let every = r.every.to_f32()
             let trunk = trunk_of(r.kind)
             let reach = if trunk is .Some(_) && r.on.len() == 0 && r.from_to.len() == 0 && l.def.beyond != "sea" { l.half + WOODS_BEYOND } else { l.half }
             let last = std.f32.ceil(reach / every).to_i32()
             let count: u64 = 0
             for k in -last..last { for i in -last..last {
-                if count >= MOST_PLANTS { break }
                 let (x, z) = ((i.to_f32() + 0.5) * every, (k.to_f32() + 0.5) * every)
                 let .Some((p, form)) = l.plant_in(n, every, i, k, g.forms.len()) else { continue }
                 count += 1
+                if count > MOST_PLANTS { fail BadFile { path: "land.plants.${r.name}", why: "more than $MOST_PLANTS ${r.kind} would stand there, one every ${r.every} m, and that is the most. Give it a larger every, features to grow in with in, or a part of the ground with from and to" } }
                 for v in p { g.forms[form].places.push(v) }
                 if x.abs() > l.half + 4.0 || z.abs() > l.half + 4.0 { continue }
                 let owner = object ?? s.add_object("trunks and rocks", false)
@@ -459,4 +459,14 @@ test "a land has ground, water and trees, and each tree has a trunk" { provide {
     assert on == 0 && beside > 500
     let waters = [s.materials[s.meshes[i.mesh.to_u64()].material.to_u64()].liquid for i in s.instances if s.materials[s.meshes[i.mesh.to_u64()].material.to_u64()].flags & MATERIAL_WATER != 0]
     assert waters.len() > 0 && !waters.any(|w| w != .Lake)
+} }
+
+test "a rule for more plants than there can be is refused by its name" { provide { std.sys.MemFs } {
+    let why: Vec<str> = []
+    for every in [0.4f64, 4.0] {
+        let s = Scene.new()
+        let def = LandDef { size: 110.0, ground: "grass", rough: 0.0, seed: 1.0, beyond: "flat", shapes: [], plants: [PlantRule { name: "pebbles", kind: "stones", every, least: 1.0, most: 1.0 }] }
+        why.push(try { s.add_land(Land.new(def)?)?; "" } catch { BadFile { path, why } => "$path: $why" })
+    }
+    assert why[0].starts_with("land.plants.pebbles: more than 60000 stones") && why[1] == ""
 } }

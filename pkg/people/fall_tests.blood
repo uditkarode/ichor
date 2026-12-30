@@ -8,7 +8,7 @@ priv const HELD: [str; 14] = ["hips", "chest", "upperChest", "head", "leftUpperA
 test "someone gets up from their back and from their front, above the ground and without a jump" {
     let s = someone()
     let c = Cast.new(s.still_movements(1.2))
-    c.add("someone", s)?
+    c.add("someone", s, Outline {})?
     let dt: f32 = 1.0 / 60.0
     for quarter in [-0.5f32, 0.5] {
         let a = Actor.new(c, 0, 1)
@@ -46,4 +46,32 @@ test "someone gets up from their back and from their front, above the ground and
         assert steps < 200
         assert was[s.joint("head") ?? 0].at.y > 1.5
     }
+}
+
+test "the knees of someone who gets up go to their own sides, also when their legs begin beside each other's place" {
+    let s = someone()
+    for (n, x) in [("leftUpperLeg", -0.01f32), ("rightUpperLeg", 0.01)] { s.rest[s.joint(n) ?? 0].at.x = x }
+    let c = Cast.new(s.still_movements(1.2))
+    c.add("someone", s, Outline {})?
+    let dt: f32 = 1.0 / 60.0
+    let a = Actor.new(c, 0, 1)
+    for _ in 0..5 { let _ = a.step(c, math.Vec3.splat(50.0), dt, { _ => Option.Some(0.0) }) }
+    // They lie on their front.
+    let over = a.turn().mul(math.Quat.from_rotation_x(0.5 * std.f32.PI))
+    let rest = s.bones(s.rest)
+    let held: Vec<(u64, ichor.scene.Place)> = []
+    for n in HELD {
+        let i = s.joint(n) ?? 0
+        held.push((i, ichor.scene.Place { at: math.Vec3.new(0.0, 0.13, 0.0).add(over.mul_vec3(rest[i].at.sub(rest[0].at))), turn: over.mul(rest[i].turn) }))
+    }
+    let _ = a.lie(c, held, dt)
+    let _ = a.get_up(c, a.above_feet(c).mul(math.Vec3.new(1.0, 0.0, 1.0)))
+    let apart: f32 = -1.0
+    while a.gets_up() {
+        let _ = a.step(c, math.Vec3.splat(50.0), dt, { _ => Option.Some(0.0) })
+        let (now, _) = a.bones(c)
+        let across = now[s.joint("leftLowerLeg") ?? 0].at.sub(now[s.joint("rightLowerLeg") ?? 0].at)
+        apart = std.f32.max(apart, a.turn().conjugate().mul_vec3(across).x)
+    }
+    assert apart > 0.2
 }

@@ -133,6 +133,8 @@ pub struct World {
     priv levels: Vec<Level>
     priv figures: Vec<Bender>
     pub bodies: Bodies
+    /// Where people are dressed out of sight.
+    cabins: Vec<Cabin> = []
     /// The level, the mesh and the figure of the structure that is built anew.
     priv fresh_of: (u64, u64, u64)
     /// What the instances are called and where they were when the scene was loaded.
@@ -150,6 +152,9 @@ pub struct World {
     vessel_words: ichor.gpu.Buffer
     edges_texture: ichor.gpu.Texture
     kept: Kept
+    /// The handles of `textures`, two words for each, and the keys in `kept` of those that are pictures of the scene.
+    texture_words: Vec<u32>
+    texture_keys: Vec<str>
     /// What is in each placement of `accel` before those of the copies, in words.
     placed_names: Vec<str>
     /// The structures that `accel` is over.
@@ -215,8 +220,9 @@ priv struct Bender { levels: (u64, u64), source_shift: u32, pivots: Vec<math.Vec
 
 /// What has to be bent for a frame: vertices of figures, as their first one and how many there are, meshes in the wind, and
 /// the structures around them, of which the one at `fresh` is built anew. `rested` are vertices of figures that moved in the
-/// last frame and rest now, and `held` are such vertices in the wind.
-pub struct Bending { pub vertices: Vec<Bend>, pub solids: Vec<BendSolid>, pub rested: Vec<(u32, u32)>, pub blown: Vec<ichor.scene.Blown>, pub held: Vec<(u32, u32)>, pub meshes: Vec<ichor.gpu.Accel>, pub fresh: u64, pub lights_move: bool }
+/// last frame and rest now, and `held` are such vertices in the wind. `hidden` are the steps of whoever is dressed out of sight, and `gives` the clothes that
+/// come from there.
+pub struct Bending { pub vertices: Vec<Bend>, pub solids: Vec<BendSolid>, pub rested: Vec<(u32, u32)>, pub blown: Vec<ichor.scene.Blown>, pub held: Vec<(u32, u32)>, pub meshes: Vec<ichor.gpu.Accel>, pub fresh: u64, pub lights_move: bool, hidden: Vec<HiddenBend> = [], gives: Vec<Gives> = [] }
 
 /// Figures rest until a part of them has moved this far, in pixels of the picture. Four times as far when it is not in view.
 priv const UNSEEN_STEP: f32 = 0.2
@@ -705,7 +711,7 @@ pub fn World.place_figure(mut w: World, figure: u64, to_world: math.Transform, b
     w.figures[figure].goes(to_world, shown, placed)
     w.figures[figure].bones = [b for b in bones]
     w.figures[figure].own = own
-    w.bodies.follow(figure, bones, to_world, w.figures[figure].stale)
+    w.bodies.follow(figure, bones, to_world, w.figures[figure].stale, shown, own)
 }
 
 priv fn Bender.goes(mut f: Bender, to_world: math.Transform, shown: bool, placed: bool) {
@@ -784,6 +790,7 @@ pub fn World.settle_figures(mut w: World, c: Camera, aspect: f32, height: f32) -
         let seen = d.dot(forward) > d.length() * wide - 1.5
         // Out of the picture, where only shadows and mirrors show it, a figure counts as twice as far away.
         let far_ = d.length() * zoom * (if seen { 1.0 } else { 2.0 })
+        w.bodies.see(i, 2.0 * far_ / height)
         let level = first
         for d in 0..DETAIL_UP_TO.len() {
             if first + d + 1 < end && far_ > DETAIL_UP_TO[d] * (if had <= first + d { 1.1 } else { 1.0 }) { level = first + d + 1 }
@@ -837,7 +844,6 @@ pub fn World.settle_figures(mut w: World, c: Camera, aspect: f32, height: f32) -
         }
         w.figures[i].remember()
     }
-    out.solids = w.bodies.settle(mut w.poses)
     if worst < FITS_UP_TO.1 && w.turns % 8 != 0 { out.fresh = 0xffff_ffff }
     if out.fresh < out.meshes.len() {
         let (level, mesh, figure) = w.fresh_of
@@ -1785,7 +1791,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         edges: (edges.x, edges.z, 1.0 / (edges.step * ichor.scene.EDGES_SIDE.to_f32()))
         edges_texture
         street: if s.start is .Some(p) { p.y } else { -1.0e6 }
-        kept: move kept
+        kept: move kept, texture_words: move handles, texture_keys: move keys
         bending_bytes: refit + extra
     }
     w.plant()
@@ -1793,6 +1799,10 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         let out = SheetOut { positions: w.positions, positions_before: w.positions_before, vertices: w.vertices, first: [w.first_blown + x for x in sheet_first], first_before: [w.before_blown + x for x in sheet_first] }
         w.sheets.push(Sheets.load(dev, shaders, s.cloth, out, 1, SheetPace {})?)
         w.sheets[0].watch(true)
+        // Nobody is there yet, and what is only in a wardrobe is not either.
+        for b in w.bodies.all { w.sheets[0].show_solid(b.solid, false) }
+        for n in 0..s.cloth.sheets.len() { if s.cloth.sheets[n].wearer > 0 { w.show_sheet(n.to_u32(), false) } }
+        for c in s.cabins { w.cabins.push(Cabin.load(dev, c, s.rigs[c.rig.to_u64()].skeleton, w.sheets[0])?) }
         w.sewn = std.mem.replace(mut s.cloth, ichor.cloth.Cloth {})
         w.woven = std.mem.replace(mut s.woven, [])
     }

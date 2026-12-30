@@ -94,6 +94,55 @@ priv fn held(p: [math.Vec2]) -> f32 {
     sum * 0.5
 }
 
+/// What is wrong when a line has less than `least` points at different places.
+priv fn too_short(what: str, line: [math.Vec3], closed: bool, least: u64) -> Option<str> {
+    let count = apart(line, closed).len()
+    if count >= least { return .None }
+    .Some("$what has ${if count == 1 { "1 point" } else { "$count points" }}, and needs $least at different places or more")
+}
+
+/// Whether a point is inside of a loop.
+priv fn encloses(loop_: [math.Vec2], p: math.Vec2) -> bool {
+    let inside_ = false
+    for i in 0..loop_.len() {
+        let (a, b) = (loop_[i], loop_[(i + 1) % loop_.len()])
+        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) { inside_ = !inside_ }
+    }
+    inside_
+}
+
+/// Whether a line of one loop goes through one of another. Loops may touch.
+priv fn cut_each_other(p: [math.Vec2], q: [math.Vec2]) -> bool {
+    for i in 0..p.len() { for j in 0..q.len() {
+        let (a, b, c, d) = (p[i], p[(i + 1) % p.len()], q[j], q[(j + 1) % q.len()])
+        if cross2(a, b, c) * cross2(a, b, d) < 0.0 && cross2(c, d, a) * cross2(c, d, b) < 0.0 && [cross2(a, b, c), cross2(a, b, d), cross2(c, d, a), cross2(c, d, b)].all(|x| x.abs() > TOUCHES) { return true }
+    } }
+    false
+}
+/// Square meters below which two lines only touch each other.
+priv const TOUCHES: f32 = 1.0e-7
+
+/// What is wrong with the lines that a shape is made of, if something is: it would be missing, or be something else than they say.
+fn Shape.wrong(s: Shape) -> Option<str> {
+    match s {
+        .Lathe(line, _, _, _) => too_short("a `lathe` of it", [q.extend(0.0) for q in line], false, 2)
+        .Tube(line, radii, _, _) => {
+            if radii.len() != 1 && radii.len() != line.len() { return .Some("a `tube` of it has ${line.len()} points, and ${radii.len()} numbers as `radius`. Give one for all of it, or one for each point") }
+            too_short("a `tube` of it", line, false, 2)
+        }
+        .Sheet(loops, _, _, _) => {
+            for k in 0..loops.len() { if too_short(if k == 0 { "an `outline` of it" } else { "a hole in an `outline` of it" }, [q.extend(0.0) for q in loops[k]], true, 3) is .Some(why) { return .Some(why) } }
+            for i in 0..loops.len() { for j in i + 1..loops.len() { if cut_each_other(loops[i], loops[j]) { return .Some("a hole in an `outline` of it goes over ${if i == 0 { "its edge" } else { "another hole" }}. Give the points of what is left as the outline") } } }
+            for hole in loops[1..] {
+                let middle = hole.fold(math.Vec2.ZERO) { sum, q => sum.add(q) }.scale(1.0 / hole.len().to_f32())
+                if encloses(hole, middle) && !encloses(loops[0], middle) { return .Some("a hole in an `outline` of it lies outside of that") }
+            }
+            .None
+        }
+        _ => .None
+    }
+}
+
 /// Adds what an outline makes that is turned around y. Its points have their distance from there and their height, and what they hold is
 /// solid. Where the outline begins or ends away from the axis, a flat piece closes it. `oval` is the depth over the width. With 3 or more
 /// `sides` it has so many flat ones, one of which looks to the front, and the distances are those of its corners.
@@ -186,7 +235,7 @@ fn Faces.add_tube(mut f: Faces, points: [math.Vec3], radii: [f32], bend: Option<
     if points.len() < 2 || radii.len() == 0 { return }
     let closed = points.len() > 3 && points[0].distance(points[points.len() - 1]) < 1.0e-6
     let own = if closed { points[0..points.len() - 1] } else { points }
-    let sizes: Vec<f32> = [radii[std.num.min(i, radii.len() - 1)] for i in 0..own.len()]
+    let sizes: Vec<f32> = [radii[if radii.len() == 1 { 0 } else { i }] for i in 0..own.len()]
     let line = rounded(own, closed, bend ?? 1.0e9, if bend is .None { 9.0 } else { 0.0 })
     if line.len() < 2 { return }
     if closed { line.push(Step { along: line[0].along + own.len().to_f32(), ..line[0] }) }

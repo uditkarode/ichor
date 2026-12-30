@@ -1,0 +1,121 @@
+/// Bands: pieces that hang on others by one line that goes around a limb, as waistbands and cuffs do. They are often cut in a bow, so that they narrow to one
+/// side, and lie straight around the body all the same.
+namespace ichor.clothes
+
+/// Edges of a piece that follow on each other, and what each of them is sewn to.
+priv struct BandEdges { edges: Vec<u32>, to: Vec<Side> }
+
+/// The edges of a band go on into each other: the cosine of the way that the one ends in and the next one begins in is not below this.
+priv const GOES_ON: f32 = 0.87
+
+/// The edges along which a piece is sewn to others of the same limb, when they are a single line around it without a corner, as those of a waistband or a cuff.
+fn Garment.band(g: Garment, i: u64) -> Option<BandEdges> {
+    let p = g.panels[i].clone()
+    let n = p.edges.len()
+    let to: Vec<Option<Side>> = std.Vec.filled(n, .None)
+    for s in g.seams { for (own, other) in [(s.a, s.b), (s.b, s.a)] {
+        if own.piece.to_u64() != i || other.piece.to_u64() == i { continue }
+        if g.panels[other.piece.to_u64()].kind() != p.kind() { return .None }
+        to[own.edge.to_u64()] = .Some(other)
+    } }
+    let begins = [e for e in 0..n if to[e] is .Some(_) && to[(e + n - 1) % n] is .None]
+    if begins.len() != 1 { return .None }
+    let out = BandEdges { edges: [], to: [] }
+    let (across, up) = (0.0f32, 0.0f32)
+    let way: Option<math.Vec2> = .None
+    for k in 0..n {
+        let e = (begins[0] + k) % n
+        let .Some(other) = to[e] else { break }
+        let line = p.along(e.to_u32(), even_shares(12))
+        let last = line.len() - 1
+        if way is .Some(w) { if w.dot(line[1].sub(line[0]).normalize_or_zero()) < GOES_ON { return .None } }
+        way = .Some(line[last].sub(line[last - 1]).normalize_or_zero())
+        for j in 1..line.len() { let by = p.seen(line[j]).sub(p.seen(line[j - 1])); across += by.x.abs(); up += by.y.abs() }
+        out.edges.push(e.to_u32())
+        out.to.push(other)
+    }
+    if up > across { .None } else { .Some(out) }
+}
+
+/// Makes a band as much wider as what it is sewn to, and moves the corners between its edges so that each is as long as its partner. A bent band is not as
+/// high at its ends as it is drawn there, so its width cannot come from the heights of its places.
+fn fit_band(g: Garment, mut out: Garment, l: Layout, i: u64) {
+    if g.panels[i].limb() == Limb.Head { return }
+    let .Some(b) = g.band(i) else { return }
+    let .Some(first) = out.panels[i].grade else { return }
+    let own = first.clone()
+    let long = [out.panels[b.to[k].piece.to_u64()].length(b.to[k].edge) * g.panels[i].length(b.edges[k]) / g.panels[b.to[k].piece.to_u64()].length(b.to[k].edge) for k in 0..b.edges.len()]
+    let all = long.fold(0.0f32) { s, x => s + x }
+    // The edge of a bent band does not grow as much as the band gets wider, so that is found step by step.
+    let wide = between(first.wide, l.high[i], false)
+    for _ in 0..8 {
+        own.wide = [(0.0, wide)]
+        out.panels[i].grade = .Some(own.clone())
+        let now: f32 = 0.0
+        for e in b.edges { now += out.panels[i].length(e) }
+        wide *= all / now
+    }
+    if b.edges.len() < 2 { return }
+    let ends: Vec<f32> = []
+    let sum: f32 = 0.0
+    for k in 0..long.len() { sum += long[k]; ends.push(if k + 1 == long.len() { 1.0 } else { sum / all }) }
+    own.runs.push(Run { edges: b.edges.clone(), ends })
+    out.panels[i].grade = .Some(own.clone())
+}
+
+/// A line that is this straight, in meters, is no bow.
+priv const STRAIGHT: f32 = 0.001
+
+/// Finds the bows in which bands are cut.
+fn Garment.find_bows(mut g: Garment) {
+    for i in 0..g.panels.len() {
+        g.panels[i].bow = []
+        if g.panels[i].limb() == Limb.Head { continue }
+        let .Some(b) = g.band(i) else { continue }
+        let p = g.panels[i].clone()
+        let bow: Vec<math.Vec2> = [p.seen(p.along(b.edges[0], [0.0])[0])]
+        for e in b.edges { let line = p.along(e, even_shares(12)); for q in line[1..] { bow.push(p.seen(q)) } }
+        if bow[0].x > bow[bow.len() - 1].x { bow.reverse() }
+        let (low, high) = (bow.fold(std.f32.MAX) { s, q => std.f32.min(s, q.y) }, bow.fold(-std.f32.MAX) { s, q => std.f32.max(s, q.y) })
+        if high - low > STRAIGHT { g.panels[i].bow = move bow }
+    }
+}
+
+/// How high the line of a bow is on average.
+priv fn level(bow: [math.Vec2]) -> f32 {
+    let (sum, long) = (0.0f32, 0.0f32)
+    for i in 0..bow.len() - 1 { let far = bow[i].distance(bow[i + 1]); sum += (bow[i].y + bow[i + 1].y) * 0.5 * far; long += far }
+    sum / long
+}
+
+/// A place of a piece as it lies around the limb: how far to the right, and how high. For a band that is cut in a bow, that is along the bow and away from it.
+fn Panel.lies(p: Panel, q: math.Vec2) -> math.Vec2 {
+    let s = p.seen(q)
+    let n = p.bow.len()
+    if n == 0 { return s }
+    let (near, x, up, begun) = (std.f32.MAX, 0.0f32, 0.0f32, 0.0f32)
+    for i in 0..n - 1 {
+        let long = p.bow[i].distance(p.bow[i + 1])
+        let way = p.bow[i + 1].sub(p.bow[i]).scale(1.0 / long)
+        let off = s.sub(p.bow[i])
+        // Beyond its ends the line goes on straight.
+        let along = std.f32.clamp(off.dot(way), if i == 0 { -std.f32.MAX } else { 0.0 }, if i + 2 == n { std.f32.MAX } else { long })
+        let aside = off.sub(way.scale(along))
+        if aside.length() < near { near = aside.length(); x = begun + along; up = way.x * aside.y - way.y * aside.x }
+        begun += long
+    }
+    math.Vec2.new(p.bow[0].x + x, level(p.bow) + up)
+}
+
+/// The place on a piece that `lies` where it is said.
+fn Panel.lying_at(p: Panel, at: math.Vec2) -> math.Vec2 {
+    let n = p.bow.len()
+    if n == 0 { return p.unseen(at) }
+    let (left, i) = (at.x - p.bow[0].x, 0u64)
+    while i + 2 < n && left > p.bow[i].distance(p.bow[i + 1]) { left -= p.bow[i].distance(p.bow[i + 1]); i += 1 }
+    let way = p.bow[i + 1].sub(p.bow[i]).normalize_or_zero()
+    p.unseen(p.bow[i].add(way.scale(left)).add(math.Vec2.new(-way.y, way.x).scale(at.y - level(p.bow))))
+}
+
+/// A place on a panel from where one sees it: see `Panel.seen`.
+priv fn Panel.unseen(p: Panel, q: math.Vec2) -> math.Vec2 { p.up.scale(q.y).add(math.Vec2.new(p.up.y, -p.up.x).scale(if p.faces_out() { q.x } else { -q.x })) }

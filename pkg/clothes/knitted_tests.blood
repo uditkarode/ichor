@@ -1,0 +1,407 @@
+/// Tests of the T-shirt, and of what sewing looks like on the inside.
+namespace ichor.clothes
+
+priv const TEE: str = "assets/clothes/tee/tee.garment.json"
+
+priv fn faults_with(sewing: str) -> Vec<str> { [f.at.clone() for f in read_garment(tube(", \"sewing\": [{\"seam\": 0, $sewing}]")).faults] }
+
+test "the thread of the inside is as in the rows, or as the file says" {
+    let rows = "\"rows\": 2, \"thread\": \"#ffffff\", \"from_edge\": 0.002, \"gap\": 0.005, \"stitch\": 0.003, \"thick\": 0.0004"
+    let of: fn(str) -> Sewing = { x => let g = read_garment(tube(", \"sewing\": [{\"seam\": 0, $x}]")); assert g.faults == []; g.garment.seams[0].sewing.clone() }
+    let same = of("$rows, \"stitches\": \"cover\", \"loopers\": {}")
+    assert same.cover && !same.chain
+    let l = same.loopers ?? Loopers { thread: math.Vec3.ZERO, stitch: 0.0, thick: 0.0 }
+    assert l.thread == same.thread && l.stitch == same.stitch && l.thick == same.thick
+    let own = of("$rows, \"loopers\": {\"thread\": \"#000000\", \"stitch\": 0.002, \"thick\": 0.0002}")
+    let k = own.loopers ?? l
+    assert !own.cover && k.thread == math.Vec3.ZERO && (k.stitch - 0.002).abs() < 1.0e-7 && (k.thick - 0.0002).abs() < 1.0e-7
+    assert of("$rows").loopers is .None
+    assert of("\"kind\": \"overlock\", \"loopers\": {\"thread\": \"#ffffff\", \"stitch\": 0.0025}").loopers is .Some(_)
+}
+
+test "threads of the inside that can't be are refused" {
+    assert faults_with("\"kind\": \"overlock\", \"loopers\": {\"thread\": \"#ffffff\"}") == ["sewing[0].loopers.stitch"]
+    assert faults_with("\"kind\": \"overlock\", \"loopers\": {\"stitch\": 0.0025}") == ["sewing[0].loopers.thread"]
+    assert faults_with("\"kind\": \"overlock\", \"loopers\": {\"thread\": \"white\", \"stitch\": 0.0025}") == ["sewing[0].loopers.thread"]
+    assert faults_with("\"kind\": \"overlock\", \"loopers\": {\"thread\": \"#ffffff\", \"stitch\": 0.0025, \"rows\": 2}") == ["sewing[0].loopers.rows"]
+    assert faults_with("\"kind\": \"overlock\", \"loopers\": {\"thread\": \"#ffffff\", \"stitch\": 0.0025, \"within\": 0}") == ["sewing[0].loopers.within"]
+    assert faults_with("\"kind\": \"plain\", \"loopers\": {\"thread\": \"#ffffff\", \"stitch\": 0.0025}") == ["sewing[0].loopers"]
+    assert faults_with("\"rows\": 1, \"thread\": \"#ffffff\", \"from_edge\": 0.002, \"stitch\": 0.003, \"stitches\": \"cover\"") == ["sewing[0].stitches"]
+}
+
+test "the T-shirt is whole and has what T-shirts have" {
+    provide { std.sys.Host } {
+        let read = check_garment(std.sys.Fs.read_text(TEE)?)
+        for f in read.faults { std.test.fail_msg("$f") }
+        let g = read.garment
+        for name in ["front", "back", "sleeve_left", "sleeve_right", "collar", "neck_tape"] { if g.find(name) is .None { std.test.fail_msg("no $name") } }
+        for i in 0..g.pieces() { assert g.piece(i.to_u32()).faces_out() && g.piece(i.to_u32()).tangled() is .None }
+        let collar = g.find("collar") ?? 0
+        assert g.fabric == "jersey" && g.piece(collar).fabric == "rib"
+        for i in 0..g.seams.len() {
+            let s = g.seams[i]
+            let (a, b) = (g.piece(s.a.piece).length(s.a.edge), g.piece(s.b.piece).length(s.b.edge))
+            if s.a.piece != s.b.piece && (s.a.piece == collar || s.b.piece == collar) {
+                // The band is cut shorter than the neckline and stretched onto it, so that it lies flat.
+                let share = if s.a.piece == collar { a / b } else { b / a }
+                if !s.gathers || share < 0.78 || share > 0.95 { std.test.fail_msg("the band is $share times as long as the neckline") }
+            } else if (a - b).abs() > 1.0e-4 { std.test.fail_msg("seam $i joins $a m and $b m") }
+        }
+        // Rows of a hem lie on both sides of the cut edge that they cover.
+        let hems: u64 = 0
+        for h in g.hems {
+            if h.sewing.rows == 0 { continue }
+            assert h.sewing.cover && h.sewing.rows == 2 && h.sewing.inset < h.fold && h.sewing.inset + h.sewing.gap > h.fold
+            hems += 1
+        }
+        assert hems == 4
+    }
+}
+
+test "threads of the inside go into the innermost layer at both ends and lie on it between them" {
+    provide { std.sys.Host } {
+        let g = load_garment(TEE)?
+        let m = maker(g, laid_out(g, 0.012), DISTANCES[0])
+        let checked: u64 = 0
+        for w in m.relief.rows {
+            for i in 0..w.at.len() - 1 {
+                if i % 23 != 0 { continue }
+                let p = Part { stuff: .Thread { color: w.thread } }
+                let (a, b) = (m.seat(w.piece, w.at[i]), m.seat(w.piece, w.at[i + 1]))
+                m.lower(mut p, a.piece, a.at, b.at, w.thick, 0.0, 0.0)
+                // Four rings of three vertices. The one in the middle of a ring is the farthest from the cloth.
+                for j in [0u64, 3] { let under = m.innermost(a.piece, a.at.lerp(b.at, j.to_f32() / 3.0)) - p.wraps[j * 3 + 1].out; if under > w.thick * 0.12 { std.test.fail_msg("a thread stands $under m below its hole on ${g.piece(w.piece).name}") } }
+                for j in [1u64, 2] {
+                    let under = m.innermost(a.piece, a.at.lerp(b.at, j.to_f32() / 3.0)) - p.wraps[j * 3 + 1].out
+                    if under < w.thick * 0.35 || under > w.thick * 0.95 { std.test.fail_msg("a thread is $under m below ${g.piece(w.piece).name}") }
+                }
+                for v in p.wraps { assert (v.normal.length() - 1.0).abs() < 1.0e-3 && v.tangent.dot(v.normal).abs() < 1.0e-3 }
+                checked += 1
+            }
+        }
+        if checked < 60 { std.test.fail_msg("only $checked stitches") }
+    }
+}
+
+test "on a hem the inside is the turned cloth, and beyond its cut edge the piece itself" {
+    provide { std.sys.Host } {
+        let g = load_garment(TEE)?
+        let r = Relief.new(g)
+        let m = maker(g, laid_out(g, 0.012), DISTANCES[0])
+        let i = g.find("front") ?? 0
+        let t = thickness("jersey")
+        let (on, off) = (math.Vec2.new(0.07, 0.012), math.Vec2.new(0.07, 0.024))
+        let under = r.height(i, on).sum() - m.innermost(i, on)
+        if under < 1.8 * t || under > 3.0 * t { std.test.fail_msg("the turned cloth is $under m below the outside") }
+        assert m.innermost(i, off) == m.height(i, off)
+    }
+}
+
+test "what an overlocked seam leaves over lies on the inside, as wide as the file says" {
+    provide { std.sys.Host } {
+        let g = load_garment(TEE)?
+        let m = maker(g, laid_out(g, 0.012), DISTANCES[0])
+        let i = g.find("back") ?? 0
+        let strips = m.strips(i)
+        // Two shoulders, two sides, two armholes and three parts of the neckline.
+        assert strips.len() == 9
+        for x in strips {
+            let line = m.relief.shapes[x.on.piece.to_u64()].edges[x.on.edge.to_u64()]
+            let p = m.left_over(x, (0.0, line.long()), 1.0)
+            assert p.stuff is .Cloth { fabric, .. } && fabric == g.piece(x.from_.piece).fabric
+            // The flat part of it, without its cut edge.
+            let area: f32 = 0.0
+            for k in 0..p.indices.len() / 3 { let q = [p.uv[p.indices[k * 3 + n].to_u64()] for n in 0..3u64]; area += cross(q[1].sub(q[0]), q[2].sub(q[0])).abs() * 0.5 }
+            let other = m.relief.shapes[x.from_.piece.to_u64()].edges[x.from_.edge.to_u64()].long()
+            if (area / (other * x.wide) - 1.0).abs() > 0.12 { std.test.fail_msg("${area / other} m of ${g.piece(x.from_.piece).name} are left over") }
+            for s in [0.2f32, 0.5, 0.8] {
+                let at = line.at(s * line.long()).0.add(left_of(way_at(line, s * line.long())).scale(x.wide * 0.6))
+                let under = m.height(i, at) - m.innermost(i, at)
+                if under < 0.0009 { std.test.fail_msg("what is left over of ${g.piece(x.from_.piece).name} is only $under m below the outside") }
+            }
+            // Its outside points out, as that of its piece does.
+            let out: u64 = 0
+            for w in p.wraps { if w.normal.z > 0.5 { out += 1 } }
+            if out * 5 < p.wraps.len() * 3 { std.test.fail_msg("$out of ${p.wraps.len()} places of ${g.piece(x.from_.piece).name} face out") }
+        }
+    }
+}
+
+test "the T-shirt keeps to the number of triangles of each level" {
+    provide { std.sys.Host } {
+        provide { std.tasks.PoolTasks } {
+            let g = load_garment(TEE)?
+            let laid = laid_out(g, 0.012)
+            let before = std.u64.MAX
+            for k in 0..DISTANCES.len() {
+                let start = std.perf.now_ns()
+                let d = g.details(laid, DISTANCES[k])
+                let seconds = (std.perf.now_ns() - start).to_f64() / 1.0e9
+                let count = d.triangles()
+                if count > DISTANCES[k].most || count >= before || seconds > 20.0 { std.test.fail_msg("level $k has $count triangles and takes $seconds s") }
+                before = count
+                for p in d.parts {
+                    for i in p.indices { assert i.to_u64() < p.wraps.len() }
+                    for w in p.wraps { assert (w.normal.length() - 1.0).abs() < 1.0e-3 && (w.tangent.length() - 1.0).abs() < 1.0e-3 && w.out.abs() < 0.012 }
+                    if p.stuff is .Cloth { .. } { for u in p.uv { assert u.x >= 0.0 && u.y >= 0.0 && u.x <= d.atlas.size.x && u.y <= d.atlas.size.y } }
+                }
+            }
+        }
+    }
+}
+
+test "stitches sink deeper into a knit than into denim" {
+    let w = Sewing { rows: 2, thick: 0.0003 }
+    let (knit, denim) = (w.groove("jersey", 2.0 * thickness("jersey")), w.groove("denim", 2.0 * thickness("denim")))
+    if knit < 1.4 * denim || knit > 0.5 * thickness("jersey") || denim < 0.42 * w.thick { std.test.fail_msg("$knit m into jersey and $denim m into denim") }
+    provide { std.sys.Host } {
+        let g = load_garment(TEE)?
+        let r = Relief.new(g)
+        let i = g.find("front") ?? 0
+        let s = g.hems.find(|h| h.edge.piece == i) ?? return std.test.fail_msg("no hem")
+        // The hem is straight in the middle of the front.
+        let at: fn(Relief, u32, f32) -> f32 = { r, i, y => r.height(i, math.Vec2.new(0.0, y)).layers + r.height(i, math.Vec2.new(0.0, y)).dents }
+        let row = s.sewing.inset
+        let deep = at(r, i, row * 0.6) - at(r, i, row)
+        if deep < 0.0002 || deep > 0.0008 { std.test.fail_msg("the row of the hem lies $deep m deep") }
+    }
+}
+
+test "a thread that crosses the cut edge of a hem goes over it" {
+    provide { std.sys.Host } {
+        let g = load_garment(TEE)?
+        let i = g.find("front") ?? 0
+        let h = g.hems[g.hems.find_index(|h| h.edge.piece == i) ?? 0].sewing.clone()
+        let m = maker(g, laid_out(g, 0.012), DISTANCES[0])
+        let thick: f32 = 0.0003
+        for x in [0.02f32, 0.05, 0.08] {
+            let (a, b) = (math.Vec2.new(x, h.inset), math.Vec2.new(x + 0.002, h.inset + h.gap))
+            let p = Part { stuff: .Thread { color: math.Vec3.ONE } }
+            m.across(mut p, i, a, b, thick, 0.0)
+            // The vertex in the middle of each ring of three is on the side of the body.
+            let rings = p.wraps.len() / 3
+            assert rings >= 4
+            for k in 0..rings - 1 {
+                let (from_, to) = (p.wraps[k * 3 + 1], p.wraps[k * 3 + 4])
+                let (s, e) = (m.place_of(from_, i), m.place_of(to, i))
+                for j in 1..8u64 {
+                    let u = j.to_f32() / 8.0
+                    let stands = m.innermost(i, s.lerp(e, u)) - (from_.out + (to.out - from_.out) * u)
+                    if stands < -thick * 0.12 { std.test.fail_msg("the thread is ${-stands} m deep in the cloth") }
+                    if stands > 0.0022 { std.test.fail_msg("the thread hangs $stands m below the cloth") }
+                }
+            }
+        }
+    }
+}
+
+/// Where on a piece a vertex hangs.
+priv fn Maker.place_of(m: Maker, w: ichor.cloth.Wrap, piece: u32) -> math.Vec2 {
+    let t = m.finder.laid[w.spot.triangle.to_u64()]
+    assert t.piece == piece
+    t.at[0].scale(1.0 - w.spot.second - w.spot.third).add(t.at[1].scale(w.spot.second)).add(t.at[2].scale(w.spot.third))
+}
+
+test "a tape covers the seam that it is sewn over" {
+    provide { std.sys.Host } {
+        let g = load_garment(TEE)?
+        let m = maker(g, laid_out(g, 0.012), DISTANCES[0])
+        let (back, tape) = (g.find("back") ?? 0, g.find("neck_tape") ?? 0)
+        let k = tape.to_u64() - g.panels.len()
+        let s = m.relief.placed[k] ?? return std.test.fail_msg("the tape lies nowhere")
+        let border = m.relief.shapes[tape.to_u64()].border
+        let (low, high) = (border.fold(border[0]) { a, p => a.min(p) }, border.fold(border[0]) { a, p => a.max(p) })
+        let (found, covers): (u64, u64) = (0, 0)
+        for i in 1..60u64 { for j in 1..20u64 {
+            let q = math.Vec2.new(low.x + (high.x - low.x) * i.to_f32() / 60.0, low.y + (high.y - low.y) * j.to_f32() / 20.0)
+            if !is_inside(border, q) { continue }
+            found += 1
+            let at = s.place(g.piece(tape), q)
+            let under = m.height(tape, q)
+            // The way to the back and from there to the tape rounds the place, and beside the end of what the tape covers its height has small steps.
+            assert m.innermost(back, at) <= under + 0.00002 && under < m.height(back, at)
+            for x in m.strips(back) {
+                let l = m.relief.shapes[x.on.piece.to_u64()].edges[x.on.edge.to_u64()]
+                let (along, d) = l.nearest(at, 0, l.points.len() - 2)
+                if d < 0.0 || d > x.wide { continue }
+                covers += 1
+                if under > m.strip_height(x, along, d) - 0.0003 { std.test.fail_msg("the seam comes through the tape at ${q.x}, ${q.y}") }
+            }
+        } }
+        if found < 100 || covers < 60 { std.test.fail_msg("$found places, $covers over a seam") }
+    }
+}
+
+test "a row of stitches sinks through all that its seam lays below the cloth" {
+    provide { std.sys.Host } {
+        let g = load_garment(TEE)?
+        let r = Relief.new(g)
+        let front = g.find("front") ?? 0
+        let two = Sewing { rows: 2, thick: 0.00024 }.groove("jersey", 2.0 * thickness("jersey") * PRESSED)
+        let found: u64 = 0
+        for f in r.finishes[front.to_u64()] {
+            if f.ending != .Lap || f.sewing.rows == 0 { continue }
+            found += 1
+            // Both edges that were folded over lie below the piece here, so there are three layers and not two.
+            if f.groove < 1.3 * two || f.groove > 1.6 * two { std.test.fail_msg("the row lies ${f.groove} m deep, and would lie $two m deep in two layers") }
+        }
+        assert found >= 2
+    }
+}
+
+test "cloth stands up once for each stitch of a cover stitch, and not for those of a lock stitch" {
+    let rows = "\"rows\": 2, \"thread\": \"#ffffff\", \"from_edge\": 0.002, \"gap\": 0.005, \"stitch\": 0.003, \"thick\": 0.0004"
+    // How much deeper the holes of a row lie than the middles between them, 0.8 mm beside the row, as a share of how deep the row lies.
+    let deeper: fn(str) -> f32 = { x =>
+        let r = Relief.new(read_garment(tube(", \"sewing\": [{\"seam\": 0, $x}]")).garment)
+        let (sum, n) = (0.0f32, 0.0f32)
+        for w in r.rows {
+            for i in 1..w.holes.len() - 2 {
+                let beside: fn(Row, f32) -> math.Vec2 = { w, s => let (p, way) = w.line.at(s); p.add(left_of(way).scale(0.0008)) }
+                let (at, between) = (r.height(w.piece, beside(w, w.holes[i])), r.height(w.piece, beside(w, (w.holes[i] + w.holes[i + 1]) * 0.5)))
+                sum += (between.short + between.dents - at.short - at.dents) / r.bands[w.band.to_u64()].finish.groove
+                n += 1.0
+            }
+        }
+        assert n > 100.0
+        sum / n
+    }
+    let (cover, lock) = (deeper("$rows, \"stitches\": \"cover\""), deeper(rows))
+    if cover < 0.35 || lock > 0.15 { std.test.fail_msg("holes lie $cover of a row deeper with a cover stitch, and $lock with a lock stitch") }
+}
+
+test "small creases are spread over the panels as strong as the file says, and none goes over a seam" {
+    provide { std.sys.Host } {
+        assert read_garment(tube(", \"wash\": {\"creased\": 0.25}")).garment.wash.creased == 0.25
+        assert Relief.new(read_garment(tube(", \"wash\": {\"fade\": 0.2}")).garment).ridges.len() == 0
+        let g = load_garment(TEE)?
+        g.wash.creased = 1.0
+        let all = Relief.new(g)
+        g.wash.creased = 0.5
+        let half = Relief.new(g)
+        assert all.ridges.len() == half.ridges.len()
+        let area: f32 = 0.0
+        for i in 0..all.shapes.len() - 1 { let b = all.shapes[i].border; for k in 0..b.len() { area += cross(b[k], b[(k + 1) % b.len()]) * 0.5 } }
+        // About one on 18 square centimeters, without those that a seam is in the way of.
+        let every = area / all.ridges.len().to_f32()
+        if every < 0.0018 || every > 0.0045 { std.test.fail_msg("there is a crease on every $every square meters") }
+        for k in 0..all.ridges.len() {
+            let c = all.ridges[k]
+            let half_ = math.Vec2.new(std.f32.cos(c.turn), std.f32.sin(c.turn)).scale(c.size.x * 0.5)
+            let border = all.shapes[c.piece.to_u64()].border
+            for k in [-2.0f32, -1.0, 0.0, 1.0, 2.0] {
+                let beside = left_of(half_.normalize_or_zero()).scale(c.size.y * k)
+                assert is_inside(border, c.at.sub(half_).add(beside)) && is_inside(border, c.at.add(half_).add(beside))
+            }
+            assert (half.ridges[k].amount * 2.0 - c.amount).abs() < 1.0e-5 && c.amount.abs() * CREASED * c.size.y < 0.0032
+            // The cloth lies on the skin, so a crease that went in would show it.
+            assert c.amount > 0.0
+        }
+    }
+}
+
+test "the lower piece of a seam puckers beside the upper one, and lies flat where that ends on it" {
+    provide { std.sys.Host } {
+        let g = load_garment(TEE)?
+        let r = Relief.new(g)
+        let piece = g.find("sleeve_left") ?? 0
+        let checked: u64 = 0
+        for e in 0..r.finishes[piece.to_u64()].len() {
+            let f = r.finishes[piece.to_u64()][e]
+            if f.ending != .Tongue || f.waves == 0.0 { continue }
+            let l = r.shapes[piece.to_u64()].edges[e]
+            let (at_edge, beside) = (0.0f32, 0.0f32)
+            for i in 10..90 {
+                let (p, way) = l.at(l.long() * i.to_f32() / 100.0)
+                at_edge = std.f32.max(at_edge, r.height(piece, p.add(left_of(way).scale(0.0002))).waves.abs())
+                beside = std.f32.max(beside, r.height(piece, p.add(left_of(way).scale(0.006))).waves.abs())
+            }
+            if at_edge > 0.00005 || beside < 0.0001 { std.test.fail_msg("puckers are $at_edge m high at the seam and $beside m beside it") }
+            checked += 1
+        }
+        // Both parts of its head below the armhole, and one side of the seam under the arm.
+        assert checked == 3
+    }
+}
+
+/// How much longer or shorter the sides of triangles are than on the bolt, on average, as a share.
+priv fn off_length(s: ichor.cloth.Sheet) -> f32 {
+    let (sum, n) = (0.0f32, 0.0f32)
+    for t in s.triangles { for k in 0..3u64 {
+        let j = (k + 1) % 3
+        sum += (s.points[t.points[k].to_u64()].distance(s.points[t.points[j].to_u64()]) / t.bolt[k].distance(t.bolt[j]) - 1.0).abs()
+        n += 1.0
+    } }
+    sum / n
+}
+
+test "clothes that were put on in large triangles lie the same in small ones" {
+    provide { std.sys.Host } {
+        let d = match try plain_body(1.75, 1.0).drape([(load_garment(TEE)?, false)], 0.024, .None) { .Ok(d) => d, .Err(f) => { std.test.fail_msg("${f.at}: ${f.why}"); return } }
+        let f = match try d.finer(0.010) { .Ok(f) => f, .Err(f) => { std.test.fail_msg("${f.at}: ${f.why}"); return } }
+        let (large, small) = (d.sheets[0].clone(), f.sheets[0].clone())
+        if small.points.len() < large.points.len() * 4 { std.test.fail_msg("${small.points.len()} points instead of ${large.points.len()}") }
+        // A point that was carried over to a wrong place would stretch all triangles around it.
+        let (before, after) = (off_length(large), off_length(small))
+        if after > before + 0.02 { std.test.fail_msg("sides are off by $after on average, and by $before before") }
+        for t in small.triangles { for k in 0..3u64 {
+            let j = (k + 1) % 3
+            let long = small.points[t.points[k].to_u64()].distance(small.points[t.points[j].to_u64()])
+            if long > t.bolt[k].distance(t.bolt[j]) * 1.6 + 0.002 { std.test.fail_msg("a side is $long m long and ${t.bolt[k].distance(t.bolt[j])} m on the bolt") }
+        } }
+        assert f.garments.len() == 1 && f.cuts[0].len() == d.cuts[0].len()
+    }
+}
+
+test "what a seam leaves over lies on the piece that it is turned to, up to where the seam meets the next one" {
+    provide { std.sys.Host } {
+        let g = load_garment(TEE)?
+        let m = maker(g, laid_out(g, 0.016), DISTANCES[0])
+        let seen: u64 = 0
+        for i in 0..g.panels.len() {
+            let shape = m.relief.shapes[i]
+            for x in m.strips(i.to_u32()) { for k in [0.0f32, 0.5, 1.0] {
+                let line = shape.edges[x.on.edge.to_u64()]
+                let s = std.num.clamp(k * line.long(), 0.0004, line.long() - 0.0004)
+                let (q, out) = m.leaves(x, k)
+                for d in [0.0001f32, x.wide * 0.55, x.wide] {
+                    // Where the piece is narrower than that, it goes on over the next seam.
+                    if !is_inside(shape.border, line.at(s).0.add(left_of(way_at(line, s)).scale(d))) { continue }
+                    let there = m.goes(x.from_.piece, q.add(out.scale(d))).0.piece
+                    if there != x.on.piece { std.test.fail_msg("what ${g.piece(x.from_.piece).name} leaves over on ${g.piece(x.on.piece).name} lies on ${g.piece(there).name} at $k, $d m from the seam") }
+                    seen += 1
+                }
+            } }
+        }
+        assert seen > 60
+    }
+}
+
+test "a seam that goes on below the next piece stays short of the hem or the collar at its end" {
+    provide { std.sys.Host } {
+        let g = load_garment(TEE)?
+        let m = maker(g, laid_out(g, 0.016), DISTANCES[0])
+        let (seen, below) = (0u64, 0u64)
+        for i in 0..g.panels.len() {
+            let shape = m.relief.shapes[i]
+            let finishes = m.relief.finishes[i]
+            let s = m.skin(i.to_u32(), 1.0, false)
+            for e in 0..shape.edges.len() {
+                let before = (e + shape.edges.len() - 1) % shape.edges.len()
+                let corner = shape.edges[e].points[0]
+                for (own, other, way) in [(before, e, shape.edges[before].at(shape.edges[before].long()).1), (e, before, shape.edges[e].at(0.0).1)] {
+                    if finishes[own].ending == .Tongue || finishes[other].ending != .Tongue { continue }
+                    let out = left_of(way).neg()
+                    seen += 1
+                    for p in s.at {
+                        if p.distance(corner) > 0.004 { continue }
+                        let over = p.sub(corner).dot(out)
+                        if over > 0.0003 { std.test.fail_msg("at a corner of ${g.piece(i.to_u32()).name} a point is $over m beyond the edge") }
+                        if p.sub(corner).length() > 0.0015 && !is_inside(shape.border, p) { below += 1 }
+                    }
+                }
+            }
+        }
+        assert seen >= 6 && below >= seen
+    }
+}

@@ -472,8 +472,9 @@ def coordinates(me, vert, name) -> np.ndarray:
     return a if layer.domain == "CORNER" else a[vert]
 
 
-def parts_of(me, slots, layers) -> list:
-    """The parts of a mesh. `layers` gives the name of the coordinates that a material lies by, or None for those that it shows."""
+def parts_of(me, of: str, slots, layers) -> list:
+    """The parts of the mesh of the object `of`. `layers` gives the name of the coordinates that a material lies by, or None for those that it
+    shows."""
     me.calc_loop_triangles()
     n, loops = len(me.loop_triangles), len(me.loops)
     if n == 0:
@@ -499,7 +500,7 @@ def parts_of(me, slots, layers) -> list:
     for k in np.unique(mat):
         slot = slots[min(max(k, 0), len(slots) - 1)] if slots else None
         if slot is None:
-            continue
+            raise SystemExit(f"{of} has {(mat == k).sum()} triangles without a material, so nothing says what they are. Give them one in the scene")
         t = tri[mat == k].reshape(-1)
         out.append(Part(slot, co[vert[t]], normals[t], coordinates(me, vert, layers(slot))[t], {n: c[t] for n, c in colors.items()}))
     return out
@@ -570,7 +571,7 @@ class Alley:
         self.out, self.g, self.saving, self.pool = out, Gltf("alley.py"), [], cf.ThreadPoolExecutor(6)
         self.g.g |= {"materials": [], "textures": [], "images": [], "meshes": [], "nodes": [], "extensionsUsed": ["KHR_materials_emissive_strength", "KHR_materials_diffuse_transmission", "KHR_materials_transmission"]}
         self.materials, self.meshes, self.names = {}, {}, {}
-        self.facts, self.said = facts.read("alley")[""], set()
+        self.facts, self.said = facts.read("alley", ())[""], set()
         (out / "textures").mkdir(parents=True, exist_ok=True)
 
     def picture(self, name: str, a: np.ndarray, alpha: bool = False) -> dict:
@@ -933,6 +934,36 @@ class Views:
         return np.where([seen.find(p)[2] < SEEN_NEAR for p in middle], far, 1e9)
 
 
+def gathered(layers) -> tuple[dict, list]:
+    """The parts of each mesh and curve of the scene, without those in LEFT_OUT, and for each thing the key of its parts, its name and where it
+    is. `layers` is that of `parts_of`."""
+    kept, placed, names, others = {}, [], set(), collections.Counter()
+    d = bpy.context.evaluated_depsgraph_get()
+    for i in d.object_instances:
+        o = i.object
+        if o.type not in ("MESH", "CURVE"):
+            others[o.type.lower()] += 1
+            continue
+        slots = [s.material for s in o.material_slots]
+        slots = [m.original if m else None for m in slots]
+        names |= {m.name for m in slots if m}
+        if slots and all(m and m.name in LEFT_OUT for m in slots):
+            continue
+        curve = o.type == "CURVE"
+        me = o.to_mesh() if curve else o.data
+        key = (me.as_pointer(), o.name if curve else "", tuple(m.name if m else "" for m in slots))
+        if key not in kept:
+            kept[key] = [p for p in parts_of(me, o.name, slots, layers) if p.material.name not in LEFT_OUT]
+        if curve:
+            o.to_mesh_clear()
+        placed.append((key, o.name, np.array(i.matrix_world)))
+    if others:
+        tell("left out, since only meshes and curves are read:", ", ".join(f"{n} x {kind}" for kind, n in sorted(others.items())))
+    if unseen := sorted(set(LEFT_OUT) - names):
+        raise SystemExit(f"LEFT_OUT has names that no surface of the scene has: {', '.join(unseen)}")
+    return kept, placed
+
+
 def in_the_air(alley: Alley, kept: dict) -> None:
     """Leaves that hang where they were when time stopped, most of them below the tree."""
     rng = np.random.default_rng(7)
@@ -992,31 +1023,14 @@ def main() -> None:
 
     group_of = {m: g for g, (_, ms) in BAKED.items() for m in ms}
     alley = Alley(out)
-    kept, pieces, solid = {}, collections.defaultdict(list), []
-    placed = []
+    pieces, solid = collections.defaultdict(list), []
 
     def layers(m):
         """The coordinates of surfaces that are baked are those that the mesh shows, and glass has no pictures."""
         plain = m.name in group_of or m.name in LEFT_OUT or m.name in BULBS or alley.fact(m.name)["is"] in ("glass", "pane")
         return None if plain else lie_of(m)[1]
 
-    d = bpy.context.evaluated_depsgraph_get()
-    for i in d.object_instances:
-        o = i.object
-        if o.type not in ("MESH", "CURVE"):
-            continue
-        slots = [s.material for s in o.material_slots]
-        slots = [m.original if m else None for m in slots]
-        if slots and all(m is None or m.name in LEFT_OUT for m in slots):
-            continue
-        curve = o.type == "CURVE"
-        me = o.to_mesh() if curve else o.data
-        key = (me.as_pointer(), o.name if curve else "", tuple(m.name if m else "" for m in slots))
-        if key not in kept:
-            kept[key] = [p for p in parts_of(me, slots, layers) if p.material.name not in LEFT_OUT]
-        if curve:
-            o.to_mesh_clear()
-        placed.append((key, o.name, np.array(i.matrix_world)))
+    kept, placed = gathered(layers)
     tell(len(placed), "things of", len(kept), "meshes")
     used = {p.material for parts in kept.values() for p in parts}
     if lost := sorted({x.image.name for m in used for x, _ in pictures_behind(surface(m.node_tree), ())} & missing):
@@ -1070,7 +1084,7 @@ def main() -> None:
         facts.put(alley.g.g["materials"][-1], alley.fact(name))
         me = o.data
         me.uv_layers["baked"].active_render = True
-        part = parts_of(me, [len(alley.g.g["materials"]) - 1] * len(materials), lambda _: "baked")
+        part = parts_of(me, name, [len(alley.g.g["materials"]) - 1] * len(materials), lambda _: "baked")
         whole = Part(len(alley.g.g["materials"]) - 1, *(np.concatenate([getattr(p, k) for p in part]) for k in ("points", "normals", "uv")), {})
         if name in DEEP:
             alley.place(alley.mesh([whole], depth, views.away_from(whole.points)), name)

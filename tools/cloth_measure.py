@@ -9,6 +9,7 @@ FABRIC is a name of `FABRICS` in pkg/scene/fabrics.blood, with the numbers of pk
 Without names it takes all that the measurement has real values for.
 
 bend: a strip is pushed over an edge until its end hangs 41.5 degrees below it. Half of its length then is the bending length (Peirce 1930, ISO 9073-7).
+  Along the bias it twists where warp and weft differ in stiffness, which the equation knows nothing of, and hangs further down.
 drape: a round piece lies on a smaller round stand. The drape coefficient is the share of what sticks out that its shadow still covers (Cusick 1968, ISO 9073-9),
   and the folds are the waves of that shadow.
 stretch: how much longer a strip gets with a weight of 98 N to each meter of its width, or of 4.9 N where it is cut along the bias (FAST-2 and FAST-3).
@@ -23,6 +24,7 @@ from PIL import Image, ImageDraw
 from scipy.spatial import Delaunay
 
 import cloth_reference as reference
+import people_labels
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -64,13 +66,9 @@ REAL = {
 
 def fabrics():
     """The numbers of the engine's fabrics, from the table that it is built with."""
-    names = re.search(r"FABRICS: \[str; \d+\] = \[(.*?)\]", (ROOT / "pkg/scene/fabrics.blood").read_text())[1].replace('"', "").split(", ")
     rows = re.findall(r"^    Measured \{(.*?)\}", (ROOT / "pkg/scene/measured.blood").read_text(), re.S | re.M)
-    out = {}
-    for name, row in zip(names, rows, strict=True):
-        if name:
-            out[name] = {k: float(v) for k, v in re.findall(r"(\w+): ([-\d.e]+)", row)}
-    return out
+    # The first row is for what is no cloth, and the numbers of the fabrics begin at 1.
+    return {name: {k: float(v) for k, v in re.findall(r"(\w+): ([-\d.e]+)", row)} for name, row in zip(people_labels.fabrics(), rows[1:], strict=True)}
 
 
 def disc(radius, stand, apart):
@@ -249,7 +247,10 @@ def main():
             was = f", {100 * f['drape']:.1f}% in the laboratory" if "drape" in f else ""
             print(f"{name}: {100 * r['drape']:.1f}%{was}, {100 * cusick(f):.1f}% by Cusick, {r['folds']} folds" + (f", {f['folds']} in the laboratory" if f.get("folds") else ""), flush=True)
         elif a.what == "bend":
-            print(f"{name}: " + ", ".join(f"{way} {1000 * bending_length(f, way):.1f} mm, by the equation {1000 * elastica(f, way):.1f}" for way in WAYS), flush=True)
+            print(f"{name}: " + ", ".join(f"{way} {1000 * bending_length(f, way):.1f} mm, by the equation {1000 * elastica(f, way):.1f}" for way in WAYS), end="", flush=True)
+            # Peirce's formula, from which `BIAS` in pkg/trials/laboratory.blood takes the length.
+            long = 2 * (f["bend_bias"] / (f["weight"] * reference.G)) ** (1 / 3)
+            print(f"; {1000 * long:.1f} mm along the bias hang {droop(f, long, WAYS['bias'], long / 20):.1f} degrees below the edge", flush=True)
         elif a.what == "stretch":
             print(f"{name}: " + ", ".join(f"{way} {100 * longer(f, way):.2f}%" for way in WAYS), flush=True)
         elif "slides" in f:

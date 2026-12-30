@@ -45,3 +45,12 @@ test "only the clips play that a game names, and one that is not there is refuse
     assert made(MILL, ["spin"])? == "it has no clip \"spin\". It has \"turn\""
     assert made(MILL.replace("\"animations\"", "\"nothing\""), ["turn"])? == "it has no clip \"turn\", nor any other"
 } }
+
+test "a clip that is longer than a model can play is refused with its length" { provide { std.sys.MemFs } {
+    let slow = mill_bytes()
+    for i in 0..5u64 { for k in 0..4u64 { slow[(9 + i) * 4 + k] = ((i.to_f32() * 20.0).to_bits() >> (k.to_u32() * 8) & 255).to_u8() } }
+    std.sys.Fs.write("mill.bin", slow)?
+    let why = made(MILL, ["turn"])?
+    assert why.contains("\"turn\" is 80 seconds long") && why.contains("60 at most")
+    assert made(MILL, [])? == "stands"
+} }

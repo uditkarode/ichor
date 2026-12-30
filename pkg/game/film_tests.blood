@@ -236,6 +236,17 @@ test "a dialogue shows the choices that fit, and does what they do" {
     }
 }
 
+test "a thing can speak in a dialogue, and nobody who isn't there" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let talk: fn(str) -> str = { who => "import { dialogue } from \"ichor\"\nexport default dialogue({ with: \"ann\", steps: { hello: { says: [[\"ann\", \"Hello.\"], [\"$who\", \"Who is there?\"]] } } })\n" }
+        let heard = a_test("world.talk(\"chat\")\nbot.wait(0.5)\nworld.dialogue?.next()\nconst own = world.dialogue\nexpect(own?.by === \"box\" && own.who.toLowerCase() === \"box\" && own.text === \"Who is there?\", `the box speaks: $${own?.by} $${own?.who}`)")
+        let right = looked("", [("dialogues/chat.ts", talk("box")), ("tests/chat.ts", heard.clone())])?
+        if !right.contains("\"ok\":true,\"passed\":1") { std.test.fail_msg(right) }
+        let wrong = looked("", [("dialogues/chat.ts", talk("bob")), ("tests/chat.ts", heard)])?
+        if !wrong.contains("\"ok\":false") || !wrong.contains("bob") || !wrong.contains("\"ann\"") { std.test.fail_msg(wrong) }
+    }
+}
+
 test "slow motion, zoom, focus and shaking reach the engine, and the world slows down" {
     provide { std.sys.Host, ichor.script.Js } {
         let place = ROOMS.replace("start: \"hall.middle\",", "start: \"hall.middle\",\n  on: { start({ world }) { world.speed(0.25, { seconds: 0 }); world.camera.zoom(2, { seconds: 0 }); world.camera.focus(\"ann\", { seconds: 0 }); world.camera.shake(3, { seconds: 5 }) } },")

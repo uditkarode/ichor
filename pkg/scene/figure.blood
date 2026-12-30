@@ -81,6 +81,9 @@ pub struct Movement {
     pub looks: bool = false
     /// Whether the lips move in it.
     pub speaks: bool = false
+    /// The seconds between which the left hand and the right one hang beside the body, are on the hips or move freely around it, in order, so that they may go
+    /// aside for a wider one. What touches something, such as a thigh, the face or the other hand, stays where the clip has it, and so does a hand that is held up.
+    pub hangs: [Vec<(f32, f32)>; 2] = [[], []]
 }
 
 /// Contacts are said in thousandths of a second.
@@ -91,6 +94,27 @@ pub fn Movement.stands(m: Movement, foot: u64, seconds: f32) -> bool {
     let long = m.clip.seconds
     let t = seconds - std.f32.floor(seconds / long) * long
     m.contacts[foot].any(|x| t >= x.0 - ROUNDING && t <= x.1 + ROUNDING)
+}
+
+/// Seconds in which an arm goes over to hanging where a span of `hangs` begins, and back before it ends.
+priv const HANGS_IN: f32 = 0.2
+
+/// How much the left hand (0) or the right one (1) hangs at a moment of the clip, from 0 to 1. A span that begins or ends with the clip has no such end there,
+/// but in a clip that loops only when its hand hangs on both sides of it.
+pub fn Movement.hanging(m: Movement, hand: u64, seconds: f32) -> f32 {
+    let long = m.clip.seconds
+    let spans = m.hangs[hand]
+    if spans.len() == 0 { return 0.0 }
+    let t = if m.clip.loops { seconds - std.f32.floor(seconds / long) * long } else { std.f32.clamp(seconds, 0.0, long) }
+    let (from_start, to_end) = (spans[0].0 <= ROUNDING, spans[spans.len() - 1].1 >= long - ROUNDING)
+    let goes_on = !m.clip.loops || (from_start && to_end)
+    let most = 0.0f32
+    for i in 0..spans.len() {
+        let since = if i == 0 && from_start && goes_on { HANGS_IN } else { t - spans[i].0 }
+        let left = if i + 1 == spans.len() && to_end && goes_on { HANGS_IN } else { spans[i].1 - t }
+        most = std.f32.max(most, std.f32.min(std.f32.min(since, left) / HANGS_IN, 1.0))
+    }
+    most
 }
 
 pub fn Movement.is_for(m: Movement, moves: Whose) -> bool { m.whose == .All || m.whose == moves }
@@ -112,6 +136,7 @@ priv const ANIMAL_PARTS: [str; 5] = ["hair", "eyes", "mouth", "hide", "thing"]
     at: str = ""
     looks: str = ""
     speaks: bool = false
+    hangs: Option<std.json.Value> = .None
 }
 /// `shifts` has x, y and z for each joint.
 @derive(std.Json) priv struct GFit {
@@ -126,7 +151,9 @@ priv const ANIMAL_PARTS: [str; 5] = ["hair", "eyes", "mouth", "hide", "thing"]
     shifts: Vec<f64> = []
     face: f64 = 1.0
 }
-priv const CLIP_FIELDS: [str; 11] = ["for", "does", "speed", "loops", "contacts", "lead", "way", "holds", "at", "looks", "speaks"]
+priv const CLIP_FIELDS: [str; 12] = ["for", "does", "speed", "loops", "contacts", "lead", "way", "holds", "at", "looks", "speaks", "hangs"]
+/// The names in `hangs`, in the order of `Movement.hangs`.
+priv const HANDS: [str; 2] = ["left", "right"]
 priv const BODY_FIELDS: [str; 10] = ["person", "moves", "height", "eyes", "ball", "bones", "only", "size", "shifts", "face"]
 
 priv fn whose_of(word: str) -> Whose { match word { "woman" => .Woman, "man" => .Man, _ => .All } }
@@ -156,6 +183,46 @@ priv fn spans_of(all: Option<Vec<Vec<f64>>>) -> Vec<(f32, f32)> {
     out
 }
 
+/// When a hand hangs in a clip that is so many seconds long: always for true, never for false or for a hand that `hangs` does not name, or within its spans.
+/// `None` is for what is none of these.
+priv fn hanging_of(hangs: Option<std.json.Value>, hand: str, long: f32) -> Option<Vec<(f32, f32)>> {
+    let .Some(all) = hangs else { return .Some([]) }
+    match all.get_view(hand) {
+        .None => .Some([])
+        .Some(v) => match v {
+            .Bool { value } => .Some(if value { [(0.0, long)] } else { [] })
+            .List { items } => {
+                let (out, free): (Vec<(f32, f32)>, f64) = ([], -1.0)
+                for i in 0..items.len() {
+                    let .List { items: ends } = items[i] else { return .None }
+                    if ends.len() != 2 { return .None }
+                    let (a, b) = (ends[0].as_f64() ?? return .None, ends[1].as_f64() ?? return .None)
+                    if !(a >= 0.0 && a > free && b > a && b <= long.to_f64() + ROUNDING.to_f64()) { return .None }
+                    out.push((a.to_f32(), b.to_f32()))
+                    free = b
+                }
+                .Some(out)
+            }
+            _ => .None
+        }
+    }
+}
+
+/// What is wrong with what a clip says about hands that hang.
+priv fn wrong_hangs(e: GClipExtras, long: f32) -> Option<str> {
+    let .Some(all) = e.hangs else { return .None }
+    let .Object { keys, .. } = all else { return .Some("says hangs ${all.encode()}. It names the hands that hang beside the body or move freely around it, as in {\"left\": true, \"right\": [[0, 1.5]]}") }
+    for i in 0..keys.len() { if wrong_word("hangs for", keys[i], HANDS, "a hand that hangs beside the body or moves freely around it") is .Some(why) { return .Some(why) } }
+    for h in HANDS {
+        let .Some(spans) = hanging_of(e.hangs, h, long) else {
+            let said = if all.get_view(h) is .Some(v) { v.encode() } else { "" }
+            return .Some("says hangs with $said for $h. It can be true, false or a list of [from, to] in seconds, each within the $long seconds of the clip and beginning after the one before has ended")
+        }
+        if h == "right" && e.holds != "" && spans.len() > 0 { return .Some("says hangs for right, and holds a ${e.holds} in that hand") }
+    }
+    .None
+}
+
 /// What is wrong with what a clip of a person says about itself. `fields` are the names that its `extras` have.
 priv fn wrong_clip(e: GClipExtras, clip: Clip, fields: [str]) -> Option<str> {
     for f in fields { if !CLIP_FIELDS.any(|x| x == f) { return .Some("says $f, which no clip of a person has. It can say ${quoted(CLIP_FIELDS)}") } }
@@ -175,6 +242,7 @@ priv fn wrong_clip(e: GClipExtras, clip: Clip, fields: [str]) -> Option<str> {
     if e.holds != "" { if wrong_word("holds", e.holds, ["phone", "cup"], "what is in the right hand") is .Some(why) { return .Some(why) } }
     if e.holds == "phone" { if wrong_word("at", e.at, ["fingers", "ear"], "where the phone is") is .Some(why) { return .Some(why) } } else if e.at != "" { return .Some("says at, which only a clip that holds a phone has") }
     if e.looks != "" { if wrong_word("looks", e.looks, ["hand"], "where the eyes stay") is .Some(why) { return .Some(why) } }
+    if wrong_hangs(e, clip.seconds) is .Some(why) { return .Some(why) }
     if !clip.names.any(|n| n == "Root") { return .Some("moves no node \"Root\". A clip moves the nodes that have the names of the skeleton of the library, as ichor add clip writes them") }
     .None
 }
@@ -205,6 +273,7 @@ pub fn load_moves(path: str) -> Vec<Movement> needs { std.sys.Fs } fails { std.s
         out.append_move([Movement {
             clip: clips[i].clone(), whose: whose_of(e.whose), does: e.does.clone(), lead: (e.lead ?? 0.0).to_f32(), contacts: [spans_of(c.left), spans_of(c.right)], way
             holds: match e.holds { "phone" => if e.at == "ear" { Holds.Call } else { Holds.Phone }, "cup" => .Cup, _ => .Nothing }, looks: e.looks == "hand", speaks: e.speaks
+            hangs: [hanging_of(e.hangs, HANDS[0], clips[i].seconds) ?? [], hanging_of(e.hangs, HANDS[1], clips[i].seconds) ?? []]
         }])
     }
     out
@@ -229,6 +298,9 @@ priv fn wrong_body(e: GFit, joints: [str], fields: [str]) -> Option<str> {
     for (role, node) in e.bones.entries() {
         if role_number(role) is .None { return .Some("says in bones which node is \"$role\", and no figure has that. It can have ${quoted(ROLES)}") }
         if !joints.any(|j| j == node) { return .Some("says in bones that $role is \"$node\", which is none of its joints. They are ${quoted(joints)}") }
+        let same: u64 = 0
+        for j in joints { if j == node { same += 1 } }
+        if same > 1 { return .Some("says in bones that $role is \"$node\", and several of its joints have that name. Give each a name of its own") }
         if taken.lookup(node) is .Some(other) { return .Some("says in bones that \"$node\" is both $other and $role") }
         taken.insert(node.clone(), role.clone())
     }

@@ -3,7 +3,11 @@ namespace ichor.people
 priv const SECOND: u64 = 60
 
 /// The figure of the other tests in a size, with bones of arms and fingers that have their x axis along them, as those of the library do.
-priv fn cast_in(size: f32) -> Cast fails { ichor.scene.BadFile } {
+priv fn cast_in(size: f32) -> Cast fails { ichor.scene.BadFile } { cast_dressed(size, 0.17 * size, 0.15 * size)? }
+/// The same in clothes that go that far aside and ahead.
+priv fn cast_dressed(size: f32, wide: f32, deep: f32) -> Cast fails { ichor.scene.BadFile } { cast_moving(size, wide, deep, [])? }
+/// The same with some more clips of one second, by their names, and the spans in which their hands hang.
+priv fn cast_moving(size: f32, wide: f32, deep: f32, more: [(str, [Vec<(f32, f32)>; 2])]) -> Cast fails { ichor.scene.BadFile } {
     let s = someone()
     let (at, turns): (Vec<math.Vec3>, Vec<math.Quat>) = ([], [])
     for i in 0..s.rest.len() {
@@ -29,8 +33,9 @@ priv fn cast_in(size: f32) -> Cast fails { ichor.scene.BadFile } {
     if s.person is .Some(p) { s.person = .Some(ichor.scene.Person { person: p.person.clone(), height: p.height * size, eyes: p.eyes * size, ball: p.ball * size, moves: p.moves, joints: p.joints.clone() }) }
     let moves = s.still_movements(1.2)
     for n in ["stance_aim_pistol", "stance_aim_rifle"] { moves.append_move([s.still_movement(n, 0.0)]) }
+    for (n, hangs) in more { moves.append_move([ichor.scene.Movement { hangs: hangs.clone(), ..s.still_movement(n, 0.0) }]) }
     let c = Cast.new(move moves)
-    c.add("someone", s)?
+    c.add("someone", s, dressed(s, size, wide, deep))?
     c
 }
 
@@ -279,4 +284,93 @@ test "someone small does not kneel for what only taller people have to kneel for
         let a = after_a_second(c, State { at: math.Vec3.ZERO, heading: 0.0, act: .Some(takes) })
         assert (a.deep > 0.05) == kneels
     }
+}
+
+test "arms and what they hold stay outside of what someone wears, however wide that is" {
+    let at = math.Vec3.new(3.0, 0.0, 2.0)
+    for tall in [0.7f32, 1.0] { for (wide, deep) in [(0.17f32, 0.15f32), (0.24, 0.2), (0.3, 0.26)] {
+        let c = cast_dressed(tall, wide * tall, deep * tall)?
+        let k = c.kinds[0]
+        let loads: Vec<Option<Load>> = [.None]
+        for (size, grip, thumb) in [(math.Vec3.new(0.08, 0.1, 0.08), Grip.Around, math.Vec3.Y), (math.Vec3.new(0.2, 0.03, 0.2), .Level, math.Vec3.Y), (math.Vec3.new(0.15, 0.03, 0.22), .Flat, math.Vec3.Z), (math.Vec3.new(0.12, 0.35, 0.45), .Handle, math.Vec3.NEG_X), (math.Vec3.new(0.05, 0.05, 0.2), .Ahead, math.Vec3.NEG_Z), (math.Vec3.new(0.12, 0.04, 0.9), .Blade, math.Vec3.Y), (math.Vec3.new(0.4, 0.3, 0.3), .Both, math.Vec3.Y)] {
+            let own = Load { at: if grip == .Handle { .Some(math.Vec3.new(0.0, 0.17, 0.0)) } else if grip == .Blade { .Some(math.Vec3.new(0.0, 0.0, 0.36)) } else { .None }, ..Load.new(size, grip, thumb) }
+            loads.push(.Some(own.carried_by(k, [(math.Vec3.ZERO, size)])))
+        }
+        for load in loads { for hand in 0..2u64 {
+            let both = if load is .Some(l) { l.grip == .Both } else { false }
+            if both && hand == 0 { continue }
+            let a = after_a_second(c, State { at, heading: 0.0, load: if hand == 1 { load } else { .None }, left: if hand == 0 { load } else { .None } })
+            let (bones, _) = a.bones(c)
+            let hips = bones[k.body.root].at
+            // Straight, as their body is not turned. The front of the figure looks to -z here.
+            let free: fn(math.Vec3, math.Vec3, f32, f32, f32) -> f32 = { p, hips, tall, wide, deep => beside_clothes(hips, p, tall, wide * tall, deep * tall) }
+            for h in 0..2u64 {
+                let arm = k.body.arms[h]
+                // The sleeve goes 3 cm around the bones. It may overlap the clothes a little, and their outline is measured to about a centimeter.
+                for t in [0.4f32, 0.7, 1.0] { assert free(bones[arm[1]].at.lerp(bones[arm[2]].at, t), hips, tall, wide, deep) > 0.03 * tall - LAPS - 0.01 }
+                for n in 1..5u64 { for j in 0..3u64 { assert free(bones[k.body.fingers[h][n][j]].at, hips, tall, wide, deep) > k.palms[h].finger * 0.6 } }
+            }
+            let .Some(l) = load else { continue }
+            let .Some(p) = (if hand == 1 { a.held(c) } else { a.wears(c, .LeftHand, l.size, math.Vec3.ZERO, false) }) else { std.test.fail_msg("nothing is in their hand"); return }
+            for up in [-0.5f32, 0.0, 0.5] { for side in [math.Vec3.X, math.Vec3.NEG_X, math.Vec3.Z, math.Vec3.NEG_Z] { assert free(p.at.add(p.turn.mul_vec3(side.scale(0.5).add(math.Vec3.Y.scale(up)).mul(l.size))), hips, tall, wide, deep) > 0.0 } }
+        } }
+    } }
+}
+
+priv fn Actor.wrists(a: Actor, c: Cast) -> [math.Vec3; 2] {
+    let (bones, _) = a.bones(c)
+    [bones[c.kinds[0].body.arms[0][2]].at, bones[c.kinds[0].body.arms[1][2]].at]
+}
+/// Lets someone go on for a second, and tells how far a wrist goes in one step of time at most.
+priv fn Actor.goes_on(mut a: Actor, c: Cast) -> f32 {
+    let (fastest, before) = (0.0f32, [math.Vec3.ZERO; 2])
+    for i in 0..SECOND {
+        let _ = a.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) })
+        let now = a.wrists(c)
+        if i > 0 { for h in 0..2u64 { fastest = std.f32.max(fastest, now[h].distance(before[h])) } }
+        before = now
+    }
+    fastest
+}
+
+test "an arm goes out of a wide body in clips that say that it hangs, and stays where the others have it" {
+    let clips: [(str, [Vec<(f32, f32)>; 2])] = [("claps", [[], []]), ("reads", [[(0.0, 1.0)], []]), ("points", [[(0.3, 0.8)], []])]
+    let (c, thin) = (cast_moving(1.0, 0.3, 0.26, clips)?, cast_moving(1.0, 0.1, 0.1, clips)?)
+    // Both do the same, and nothing is in the way of the second one.
+    let (a, other) = (Actor.new(c, 0, 1), Actor.new(thin, 0, 1))
+    for (clip, moved) in [("", [true, true]), ("claps", [false, false]), ("reads", [true, false]), ("claps", [false, false])] {
+        if clip != "" {
+            a.play(c.find(0, clip) ?? 0)
+            other.play(thin.find(0, clip) ?? 0)
+        }
+        let fastest = a.goes_on(c)
+        let _ = other.goes_on(thin)
+        assert clip == "" || fastest < 0.03
+        let (at, free) = (a.wrists(c), other.wrists(thin))
+        for h in 0..2u64 { if moved[h] { assert at[h].x.abs() > free[h].x.abs() + 0.05 } else { assert at[h].distance(free[h]) < 0.001 } }
+    }
+    // With a span, the arm goes out and comes back each time that the clip is played. Whoever was saved while another clip goes over into this one does the same.
+    a.play(c.find(0, "points") ?? 0)
+    other.play(thin.find(0, "points") ?? 0)
+    for _ in 0..12 {
+        let _ = a.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) })
+        let _ = other.step(thin, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) })
+    }
+    let out = ichor.scene.Tape.blank()
+    a.keep(mut out, c)
+    let (b, back) = (Actor.new(c, 0, 1), ichor.scene.Tape.of(out.bytes()))
+    b.keep(mut back, c)
+    let (most, least) = (0.0f32, 1.0f32)
+    for i in 0..SECOND * 2 {
+        let _ = a.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) })
+        let _ = b.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) })
+        let _ = other.step(thin, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) })
+        let (at, free) = (a.wrists(c), other.wrists(thin))
+        assert at[0].distance(b.wrists(c)[0]) < 1.0e-4 && at[1].distance(free[1]) < 0.001
+        if i >= SECOND {
+            most = std.f32.max(most, at[0].distance(free[0]))
+            least = std.f32.min(least, at[0].distance(free[0]))
+        }
+    }
+    assert most > 0.05 && least < 0.001
 }

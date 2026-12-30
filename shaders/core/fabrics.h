@@ -56,8 +56,10 @@ float2 warp_at(FRAME, Material m, float2 uv) {
 // The pictures: how the surface leans, and its shade, its share of warp, the square of its slope and its height.
 #define FABRIC_LEAN(fabric) F.textures[F.threads + 2u * (fabric) - 2u].t
 #define FABRIC_LOOK(fabric) F.textures[F.threads + 2u * (fabric) - 1u].t
-// Pixels wider than this share of a picture show the mean of all threads.
+// Pixels wider than this share of a picture show the mean of all threads. Pile and grain can be moved from spot to spot to anywhere, so that nobody sees them repeat, and what is uneven
+// in them is seen from further away.
 #define THREADS_SEEN 0.08f
+#define GRAIN_SEEN 0.2f
 
 // Whether the weft lies on top on the back of a fabric, as most of the warp does on its face. The face is the side that its triangles turn counterclockwise.
 bool weft_behind(uint fabric) { return fabric == FABRIC_TWILL || fabric == FABRIC_DENIM || fabric == FABRIC_SATIN; }

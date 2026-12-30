@@ -305,14 +305,31 @@ class Finished(unittest.TestCase):
             people_labels.finished(g, "Someone")
 
 
+class Fabrics(Case):
+    def test_there_have_to_be_some(self):
+        self.assertIn("wool", people_labels.fabrics())
+        path = self.folder / "fabrics.blood"
+        for text in ('pub const OTHERS: [str; 1] = ["wool"]', "FABRICS: [str; 0] = []"):
+            path.write_text(text)
+            with self.refused("fabrics.blood has no names of fabrics"):
+                people_labels.fabrics(path)
+
+
 class Clips(Case):
     def test_reads(self):
         self.assertEqual(self.clips(**{"from": 0.5, "to": 2, "holds": "cup"})["f_act_wave"]["does"], "waves")
+        for speed in (0, 1.4):
+            self.assertEqual(self.clips(speed=speed, **{"in": "xy"})["f_act_wave"]["speed"], speed)
 
     def test_refuses(self):
         for field in CLIP:
             with self.subTest(field), self.refused("clips.json", "f_act_wave needs", f"`{field}`"):
                 self.clips(**{field: None})
+        for speed in (-1, "fast", True, float("nan"), float("inf")):
+            with self.subTest(speed=speed), self.refused("f_act_wave has the `speed`", "a number of meters a second, 0 or more"):
+                self.clips(speed=speed)
+        with self.refused("f_act_wave is `in` 'yz'", "static, xy, xyz"):
+            self.clips(**{"in": "yz"})
         with self.refused("f_act_wave has fast, which nobody reads", "clip, for, name"):
             self.clips(fast=1)
         with self.refused("`for` 'lady'", "woman, man"):
@@ -363,6 +380,12 @@ class Ours(unittest.TestCase):
 
     def test_clips(self):
         self.assertEqual({x["for"] for x in people_labels.clips().values() if x["name"] == "idle_neutral_01"}, {"woman", "man"})
+        for file, x in people_labels.clips().items():
+            # Hands that lie on the thighs or clap stay where they are.
+            if x["name"].startswith(("sit_", "act_clap")):
+                self.assertNotIn("hangs", x, file)
+            if x["name"].startswith("walk_"):
+                self.assertEqual(x["hangs"], {"left": True, "right": True}, file)
 
 
 if __name__ == "__main__":

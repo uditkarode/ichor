@@ -182,7 +182,7 @@ export function layLand(land: LandFacts, ask: AskLand, materials: readonly strin
     if (wrong !== undefined) { if (!features[wrong]) refused.push(unknown("feature", wrong, all, { at })); continue }
     if ((p.from === undefined) !== (p.to === undefined)) { refuse(at, "from and to are two corners, so both are needed", { example: `${name}: { grow: "${p.grow}", from: [-20, -20], to: [20, 0] }` }); continue }
     const [least, most] = p.size ?? [0.8, 1.2]
-    plants.push({ kind: p.grow, on: [...on], from_to: p.from && p.to ? [...p.from, ...p.to] : [], every, least, most, away: Object.entries(p.away_from ?? {}).map(([of, meters]) => ({ of, meters })), groups: p.groups ?? 0, dense: p.dense ?? false, color: p.color ?? null })
+    plants.push({ name, kind: p.grow, on: [...on], from_to: p.from && p.to ? [...p.from, ...p.to] : [], every, least, most, away: Object.entries(p.away_from ?? {}).map(([of, meters]) => ({ of, meters })), groups: p.groups ?? 0, dense: p.dense ?? false, color: p.color ?? null })
   }
 
   const heights: number[] = []

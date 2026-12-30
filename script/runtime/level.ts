@@ -71,7 +71,7 @@ export function kindFacts(files: Files, sizes: Record<string, V3>): Record<strin
   const out: Record<string, KindFacts> = {}
   for (const [name, k] of files.kinds) {
     const model = typeof k.model === "string" ? k.model : `${isCloth(k.model) ? "cloth" : "box"} of ${name}`, own = files.models.get(model)
-    const size = typeof k.model === "string" ? own?.size ?? sizes[model] : isCloth(k.model) ? sizeOfCloth(k.model) : k.model.box
+    const size = typeof k.model === "string" ? own?.size ?? sizes[model] : isCloth(k.model) ? sizeOfCloth(k.model, files.garments) : k.model.box
     out[name] = { person: false, ...(own?.parts ? { parts: () => partsFor(own) } : {}), model, body: k.body === "flying" ? "thin" : k.body ?? "still", use: !!k.carry || k.on?.["use"] !== undefined, ...(isCloth(k.model) ? { drapes: true } : {}), ...(size ? { size } : {}), ...(own?.top === undefined ? {} : { top: own.top }), ...(files.origins.has(model) ? { from: files.origins.get(model)! } : {}), ...(own?.hinge && own.hinge !== "middle" ? { hinge: own.hinge } : {}), weight: told(files, k, k.model, "weight"), stands: told(files, k, k.model, "stands"), inside: told(files, k, k.model, "inside"), joins: told(files, k, k.model, "joins") }
   }
   for (const [name, c] of files.characters) { const { height, eyes } = builtAs(files, c.figure); out[name] = { person: true, model: c.figure, body: "still", use: false, size: [0.5, height, 0.5], eyes } }
@@ -107,7 +107,7 @@ export function levelOf(files: Files, name: string): Laid {
     return { ...p, at, heading, turn: turned(heading), block: { ...p.block, at: middle, turn: heading }, area: areaOf(layout, [at[0], at[1] + 0.1, at[2]]), on: moved ? null : p.on, ...(moved && p.faces ? { faces: false } : {}), top: p.top + at[1] - p.at[1], walled: p.walled && !moved, front: null, swing: null }
   }
   const spots = (): Record<string, V3> => { const player = someone("player"); return player ? { ...filled.spots, player } : filled.spots }
-  const ask = questions(layout, { things: now, spots, kinds: () => kinds, number }, onLand())
+  const ask = questions(layout, { things: now, spots, kinds: () => kinds, number, eyes: () => builtAs(files, files.game.player?.figure).eyes }, onLand())
   return {
     name, base: layout.base, start: filled.start, questions: ask,
     map: {
