@@ -927,7 +927,7 @@ priv fn shown_pictures(s: ichor.scene.Scene, used: [bool], threads: u32) -> Vec<
             }
             continue
         }
-        for t in [m.base_texture, m.specular_texture, m.normal_texture, m.emissive_texture, m.strand_texture, m.fabric_texture] {
+        for t in [m.base_texture, m.specular_texture, m.normal_texture, m.emissive_texture, m.strand_texture, m.fabric_texture, m.stones] {
             if t != ichor.scene.NO_TEXTURE { needed[t.to_u64()] = true }
         }
         // A sample can blend any of the land layers.
@@ -972,9 +972,9 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
             .Some(t) => t
             .None => match kept.pictures.lookup(key) {
                 .Some(t) => t
-                .None => if f.is_dds()? {
+                .None => if f.stones || f.is_dds()? {
                     packing.finish(dev)?
-                    load_texture(dev, f, texture_limit)?
+                    if f.stones { stones_texture(dev, f)? } else { load_texture(dev, f, texture_limit)? }
                 } else { packing.load_picture(dev, kept.bake.for_pictures(dev)?, f, texture_limit)? }
             }
         }
@@ -987,33 +987,6 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     packing.finish(dev)?
     told(PICTURES_SHARE)
     let ways = pane_ways(s)
-    // Upload the intermediate table only to bake new stone maps. Keep
-    // handles in pairs even when the first texture will be the ground map.
-    let first_textures = ichor.gpu.Buffer {}
-    let maps: Map<str, u32> = Map.new()
-    for i in 0..s.materials.len() {
-        let m = s.materials[i]
-        if !used[i] || m.flags & (ichor.scene.MATERIAL_WALL | ichor.scene.MATERIAL_GROUND) == 0 || m.normal_texture == ichor.scene.NO_TEXTURE { continue }
-        let key = keys[m.normal_texture.to_u64()].clone()
-        if maps.lookup(key) is .Some(at) {
-            s.materials[i].stones = at
-            continue
-        }
-        let t = match had.stones.lookup(key) {
-            .Some(t) => t
-            .None => {
-                if first_textures.raw == 0 { first_textures = upload(dev, handles)? }
-                stones_texture(dev, mut kept.bake, first_textures, m.normal_texture)?
-            }
-        }
-        kept.stones.insert(key.clone(), t)
-        maps.insert(move key, list.len().to_u32())
-        s.materials[i].stones = list.len().to_u32()
-        handles.push(t.handle.to_u32())
-        handles.push((t.handle >> 32).to_u32())
-        list.push(t)
-    }
-    ichor.gpu.Gpu.free_buffer(dev, first_textures)
     // edge_distance samples only red. Without ground the distance
     // is the maximum everywhere, including under any future copies.
     let ground = s.instances.any(|i| s.materials[s.meshes[i.mesh.to_u64()].material.to_u64()].flags & ichor.scene.MATERIAL_GROUND != 0)

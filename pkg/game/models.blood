@@ -128,7 +128,7 @@ priv fn in_assets(folders: Folders, file: str) -> str { if file == "" { "" } els
 
 /// What a game says about materials, with the whole paths of the pictures in its assets/.
 fn at_home(folders: Folders, said: [ichor.scene.Said]) -> Vec<ichor.scene.Said> {
-    [ichor.scene.Said { pictures: ichor.scene.Pictures { color: in_assets(folders, x.pictures.color), normal: in_assets(folders, x.pictures.normal), rough: in_assets(folders, x.pictures.rough), metal: in_assets(folders, x.pictures.metal), packed: in_assets(folders, x.pictures.packed), glow: in_assets(folders, x.pictures.glow), opacity: in_assets(folders, x.pictures.opacity) }, ..x.clone() } for x in said]
+    [ichor.scene.Said { pictures: ichor.scene.Pictures { color: in_assets(folders, x.pictures.color), normal: in_assets(folders, x.pictures.normal), rough: in_assets(folders, x.pictures.rough), metal: in_assets(folders, x.pictures.metal), packed: in_assets(folders, x.pictures.packed), glow: in_assets(folders, x.pictures.glow), opacity: in_assets(folders, x.pictures.opacity), stones: in_assets(folders, x.pictures.stones) }, ..x.clone() } for x in said]
 }
 
 /// The wheels that a model has, as script/runtime/vehicles.ts tells them.

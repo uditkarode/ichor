@@ -3,7 +3,7 @@
 namespace ichor.scene
 
 /// Pictures by what they are for, as whole paths. Where one is empty, the material keeps what its file has.
-@derive(std.Json) pub struct Pictures { pub color: str = "", pub normal: str = "", pub rough: str = "", pub metal: str = "", pub packed: str = "", pub glow: str = "", pub opacity: str = "" }
+@derive(std.Json) pub struct Pictures { pub color: str = "", pub normal: str = "", pub rough: str = "", pub metal: str = "", pub packed: str = "", pub glow: str = "", pub opacity: str = "", pub stones: str = "" }
 
 /// What a game says about a material of a model file, by its name in the file. `is` is a word of `MATTERS`, `like` what it sounds like and
 /// `fabric` what it is woven or knitted of. `normal` says which way green goes in its picture of directions, `alpha` is the alphaMode of glTF
@@ -90,7 +90,7 @@ priv fn Opened.dress(mut o: Opened, path: str, i: u64, x: Said) needs { std.sys.
     let p = x.pictures
     check_word(path, of, "normal", x.normal, NORMALS)?
     check_word(path, of, "alpha", x.alpha, ALPHAS)?
-    for y in [("color", p.color.clone()), ("normal", p.normal.clone()), ("rough", p.rough.clone()), ("metal", p.metal.clone()), ("packed", p.packed.clone()), ("glow", p.glow.clone()), ("opacity", p.opacity.clone())] {
+    for y in [("color", p.color.clone()), ("normal", p.normal.clone()), ("rough", p.rough.clone()), ("metal", p.metal.clone()), ("packed", p.packed.clone()), ("glow", p.glow.clone()), ("opacity", p.opacity.clone()), ("stones", p.stones.clone())] {
         if y.1 == "" || std.sys.Fs.exists(y.1)? { continue }
         let folder = std.path.parent(y.1) ?? "."
         let there: Vec<str> = if std.sys.Fs.exists(folder)? { [e.name.clone() for e in std.sys.Fs.list(folder)? if e.kind != .Dir] } else { [] }
@@ -147,6 +147,11 @@ priv fn Opened.dress(mut o: Opened, path: str, i: u64, x: Said) needs { std.sys.
     if p.glow != "" {
         m.emissive_texture = .Some(GTextureRef { index: o.add_picture(file_at(p.glow)), ..at.clone() })
         m.emissive = [1.0, 1.0, 1.0]
+    }
+    if p.stones != "" {
+        let e = m.extras.clone() ?? no_extras()
+        e.stones = .Some(GTextureRef { index: o.add_picture(file_at(p.stones)), ..at.clone() })
+        m.extras = .Some(e)
     }
     if x.bright != 1.0 {
         if !(x.bright >= 0.0) { fail BadFile { path: path.clone(), why: "$of has bright: ${x.bright}, and that has to be 0 or more" } }

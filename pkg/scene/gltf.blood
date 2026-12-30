@@ -127,9 +127,10 @@ priv fn picture_of(t: GTexture) -> Option<u64> {
 /// about the materials of people, when something shines ("night" for from dusk to dawn, and "dims" for what has less light then, "runs" for
 /// that with a pattern that moves), the index of refraction of what is around solid glass, how much dust lies on it, and what its bumps do:
 /// with "shadows" those of its normal map cast shadows on it in the sun, as those of walls and ground do, and with "carved" its triangles
-/// have their shape. `fabric` is what it is woven or knitted of, and `fabrics` a picture that says it for each place. Without
+/// have their shape. `fabric` is what it is woven or knitted of, and `fabrics` a picture that says it for each place. `stones` is a map of
+/// the single stones of a wall or of paving, which tools/stones.py makes. Without
 /// `vertex_colors` the colors of the corners in its meshes mean something else and don't show.
-@derive(std.Json) priv struct GMaterialExtras { is: str = "", like: str = "", layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, relief: str = "", fabric: str = "", fabrics: Option<GTextureRef>, vertex_colors: bool = true }
+@derive(std.Json) priv struct GMaterialExtras { is: str = "", like: str = "", layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, relief: str = "", fabric: str = "", fabrics: Option<GTextureRef>, stones: Option<GTextureRef> = .None, vertex_colors: bool = true }
 @derive(std.Json) priv struct GSkin { joints: Vec<u64>, @std.Json(rename: "inverseBindMatrices") inverse_bind: Option<u64>, extras: Option<GFit> }
 /// What `tools/add_character.py` says about how clips fit a figure. `shifts` has x, y and z for each joint.
 @derive(std.Json) priv struct GFit { size: f64 = 1.0, shifts: Vec<f64> = [], face: f64 = 1.0, woman: bool = false }
@@ -223,6 +224,8 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
         out.strand_texture = use_texture(mut s, g, pictures, e.strands, false)
         out.fabric = fabric_number(e.fabric)
         out.fabric_texture = use_texture(mut s, g, pictures, e.fabrics, false)
+        out.stones = use_texture(mut s, g, pictures, e.stones, false)
+        if out.stones != NO_TEXTURE { s.textures[out.stones.to_u64()].stones = true }
         if e.layer == "head" || e.layer == "body" { out.flags |= MATERIAL_PERSON }
     }
     let spec_gloss = false

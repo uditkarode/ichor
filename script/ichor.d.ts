@@ -1502,6 +1502,11 @@ declare module "ichor" {
     readonly glow?: string
     /** Gray: white is there and black is not. It needs `alpha`. */
     readonly opacity?: string
+    /**
+     * The single stones or bricks of a `wall` or the `ground`, so that each gets a shade of its own. It lies on the surface as the picture of directions
+     * does. tools/stones.py of the engine makes it from numbers: the rows of the wall and their joints, or the outline of each stone.
+     */
+    readonly stones?: string
   }
   /**
    * A scene of your own to build places on, the default export of a file in assets/: a glTF file with a street, a yard or a whole house, and

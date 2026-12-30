@@ -70,7 +70,7 @@ pub const BEAM_SHIFT: u32 = 20
     pub emissive_texture: u32 = NO_TEXTURE
     /// Which way hair runs, as the cosine and sine of twice the angle.
     pub strand_texture: u32 = NO_TEXTURE
-    /// Where the single stones are, which `ichor.render.World.load` finds out.
+    /// Where the single stones of a wall or of paving are: see pkg/render/stones.blood.
     pub stones: u32 = NO_TEXTURE
     pub flags: u32 = 0
     pub dye: Dye = Dye {}
@@ -128,6 +128,8 @@ pub struct TextureFile {
     pub normals: bool = false
     /// Whether it holds how rough a surface is and whether it is metal, for which half the size is enough.
     pub rough: bool = false
+    /// Whether it is a map of single stones: see pkg/render/stones.blood.
+    pub stones: bool = false
     /// Its color on average as shares of light, once `Scene.find_colors` has read it.
     pub mean: Option<math.Vec3> = .None
     /// The bytes of the picture, where they are in no file as they are.

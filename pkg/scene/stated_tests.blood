@@ -75,6 +75,17 @@ priv fn light_by(program: str) -> math.Vec3 needs { std.sys.Fs } fails { std.sys
     load_model("a.gltf")?.materials[0].emissive
 }
 
+test "a file names the map of the stones of a wall" { provide { std.sys.MemFs } {
+    let s = square_of("\"normalTexture\":{\"index\":0},\"extras\":{\"is\":\"wall\",\"stones\":{\"index\":0}}", [])?
+    assert s.textures[s.materials[0].stones.to_u64()].stones
+    // Nobody looks for stones in what says nothing of them.
+    assert square_of("\"normalTexture\":{\"index\":0},\"extras\":{\"is\":\"wall\"}", [])?.materials[0].stones == NO_TEXTURE
+    write_dot("map.tga", [7, 5, 0, 255])?
+    let told = square_of("\"extras\":{\"is\":\"wall\"}", [Said { name: "it", pictures: Pictures { stones: "map.tga" } }])?
+    let map = told.textures[told.materials[0].stones.to_u64()]
+    assert map.stones && map.path == "map.tga" && !map.srgb
+} }
+
 test "the program that made a file changes nothing" { provide { std.sys.MemFs } { assert light_by("ichor tools/facts.py")? == light_by("Blender")? } }
 
 test "corners that a file paints black are black" { provide { std.sys.MemFs } {

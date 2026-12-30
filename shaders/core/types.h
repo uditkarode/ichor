@@ -41,7 +41,7 @@ struct Material {
     uint flags;
     // Which way hair runs: the cosine and sine of twice the angle, and shorter where that is less clear.
     uint strand_texture;
-    // Where the single stones of a wall or of paving are: see `pkg/render/stones.blood`.
+    // The map of the single stones of a wall or of paving: see `pkg/render/stones.blood`.
     uint stones;
     // What clothes or hair are dyed with: a factor for each color as `dye_of` reads it, and how much of their own color stays.
     uint dye;
