@@ -1008,6 +1008,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
         "bench" => s.bench(w, mut j)?
         "cost" => s.cost(w, mut j)?
         "stats" => s.stats(w, mut j)?
+        "cloths" => s.tell_cloths(w, mut j)?
         "flicker" => s.flicker(w, mut j)?
         "record" => s.record(w, mut j)?
         "game" => {

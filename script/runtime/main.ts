@@ -384,7 +384,11 @@ const calls: Record<string, (text: string) => unknown> = {
       // A key that leaves a screen is for that screen alone.
       if (w.s.screens.paused) i.use = i.throw = i.jump = false
       if (screens!.types() || menu) i.keys = []
-      if (screens!.handle(w, { ...i, click, keys: menu ? pressed : over ? [] : pressed.filter(k => !taken.includes(k)) })) i.click = false
+      if (screens!.handle(w, { ...i, click, keys: menu ? pressed : over ? [] : pressed.filter(k => !taken.includes(k)) })) {
+        // Nor does it do what the game has on the mouse.
+        i.click = false
+        i.keys = actionsOn(pressed.filter(k => k !== "click"))
+      }
       i.pointer = screens!.mouse
       if (click && !holdsUse(pressed)) i.use = false
     }

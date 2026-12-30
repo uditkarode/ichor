@@ -137,3 +137,37 @@ priv fn Session.holder_of(s: Session, g: ichor.game.ClothGrip) -> Option<math.Tr
     let (sin, cos) = (std.f32.sin(heading), std.f32.cos(heading))
     .Some(math.Transform.from_rotation_translation(place.turn, place.at.add(math.Vec3.new(cos * shift.x + sin * shift.z, shift.y, sin * shift.x - cos * shift.z))))
 }
+
+/// Lets the world run on for some seconds and tells how each cloth lies then, with the mean milliseconds of each step of the graphics card meanwhile.
+fn Session.tell_cloths(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
+    if s.plays.len() == 0 || s.plays[0].stage.cloths.len() == 0 { fail Refused { why: "no cloth is in this place", example: "model: { cloth: [1.4, 1.4], fabric: \"silk\" } in kinds/NAME.ts" } }
+    let frames = std.num.max(s.frames_in(w.number("seconds", 1.0)?)?, 1)
+    let all: Vec<StepCost> = []
+    s.r.apart = true
+    defer s.r.apart = false
+    for _ in 0..frames {
+        s.advance(1.0 / 60.0)?
+        let t = ichor.gpu.Gpu.timers_ms(s.r.dev, s.r.steps.len())
+        for i in 0..t.len() { add_step(mut all, s.r.steps[i], t[i] / frames.to_f64(), []) }
+    }
+    j.key("cloths")
+    j.begin_array()
+    for c in s.plays[0].stage.cloths {
+        let corners: Vec<[u32; 3]> = [[c.triangles[i * 3], c.triangles[i * 3 + 1], c.triangles[i * 3 + 2]] for i in 0..c.triangles.len() / 3]
+        j.begin_object()
+        j.field_str("name", c.weave.name)
+        j.field_str("fabric", c.fabric)
+        j.field_u64("points", c.spots.len())
+        j.field_bool("rests", c.rests)
+        if c.now.len() > 0 { j.field_u64("crossings", ichor.trials.cuts(c.now, corners, c.now, corners, true).to_u64()) }
+        j.end_object()
+    }
+    j.end_array()
+    j.key("card_ms")
+    j.begin_object()
+    let sum: f64 = 0.0
+    for a in all { sum += a.ms }
+    j.field_f64("all", round_to(sum, 100.0))
+    for a in all { if a.ms >= 0.01 { j.field_f64(a.name, round_to(a.ms, 100.0)) } }
+    j.end_object()
+}
