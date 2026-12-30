@@ -95,12 +95,17 @@ fn Actor.take_stance(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, go
     if clip.speed > 0.0 { a.carriage.phase += v * dt / (clip.speed * clip.seconds * k.skeleton.size()) } else { a.carriage.phase += dt / clip.seconds }
     a.carriage.phase -= std.f32.floor(a.carriage.phase)
     let over = c.pose(a.kind, x.clip, a.carriage.phase * clip.seconds)
-    if x.still is .Some(still) { ichor.scene.mix_poses(mut over, c.pose(a.kind, still, a.carriage.time), 1.0 - soft(a.carriage.moves)) }
+    let hang = Hanging { now: c.hanging(x.clip, a.carriage.phase * clip.seconds) }
+    if x.still is .Some(still) {
+        ichor.scene.mix_poses(mut over, c.pose(a.kind, still, a.carriage.time), 1.0 - soft(a.carriage.moves))
+        hang.goes_to(c.hanging(still, a.carriage.time), 1.0 - soft(a.carriage.moves))
+    }
     match x.way {
         .Arms => lay_over(k, mut poses, over, much, if a.seat is .Some(_) { 0.0 } else { much * (1.0 - going) })
         .Low => ichor.scene.mix_poses(mut poses, over, much * (1.0 - going))
         _ => ichor.scene.mix_poses(mut poses, over, much)
     }
+    a.hang.goes_to(hang.now, if x.way == .Low { much * (1.0 - going) } else { much })
     let legs = match x.way { .Arms => if a.seat is .Some(_) { 0.0 } else { much * (1.0 - going) }, .Low => much * (1.0 - going), _ => much }
     if legs > 0.5 {
         a.legs = Legs { clip: x.clip, at: a.carriage.phase * clip.seconds }
@@ -111,6 +116,7 @@ fn Actor.take_stance(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, go
 /// Lets the pose of now fade away, for someone who goes over to another stance.
 priv fn Actor.change_stance(mut a: Actor) {
     a.leaving = [p for p in a.before]
+    a.hang.leaving = a.hang.before
     a.left_since = 0.0
     a.carriage.phase = 0.0
     a.carriage.time = 0.0

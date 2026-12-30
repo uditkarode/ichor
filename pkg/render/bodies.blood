@@ -1,21 +1,56 @@
-/// Bodies that cloth lies on: the solids of figures that wear garments, bent in each frame as their bones are.
+/// Bodies that cloth lies on: the solids of figures that wear garments, bent in each frame as their bones are, and what their clothes do meanwhile.
 namespace ichor.render
 
 /// Words of a point before it is bent: its place, four joints and their weights. See `SolidRest` in shaders/passes/figures.h.
 priv const SOLID_REST_WORDS: u64 = 5
-
-/// The body of a figure, which is one of the solids of the scene's cloth. Its points begin at `first` in both buffers of `Bodies`. `now` are its bones
-/// in the world, and `before` those of the last frame, or none for someone who was put where they are.
-struct Body { figure: u64, solid: u32, first: u32, points: u32, now: Vec<u32> = [], before: Vec<u32> = [] }
-
-/// `rest` has the points of all bodies before they are bent, and `points` where they are in the world, now and before.
-pub struct Bodies { rest: ichor.gpu.Buffer = ichor.gpu.Buffer {}, pub points: ichor.gpu.Buffer = ichor.gpu.Buffer {}, all: Vec<Body> = [] }
-
-/// Words of a `SolidPoint` in shaders/core/sheets.h.
+/// Words and bytes of a `SolidPoint` in shaders/core/sheets.h.
 priv const SOLID_POINT_WORDS: u64 = 6
+const SOLID_POINT_BYTES: u64 = 24
 
-/// A solid to bend for a frame, with where both of its poses begin in the bones of the frame.
-@derive(Copy, Show, Eq) pub struct BendSolid { pub first: u32, pub points: u32, pub pose: u32, pub before: u32 }
+/// Clothes are not solved where a pixel of the picture covers more meters than this, since nobody can see folds there.
+priv const UNSEEN_FOLDS: f32 = 0.02
+/// So many garments are solved at once, those of whoever is nearest first.
+priv const SOLVED: u64 = 24
+/// Meters that a part of a body moves at most in a frame when it goes there by itself.
+priv const HOPS: f32 = 0.4
+/// Frames for which clothes keep their place on the skin of someone who was put somewhere or took another pose in one go. In the first one they come along, and
+/// in the second one they get the speed that the body has by then.
+priv const HOP_FRAMES: u32 = 2
+/// Seconds that cloth moves on when time stands still and clothes have to come along or are new.
+const BLINK: f32 = 1.0 / 1800.0
+
+/// How a body stands: its bones, as `ichor.scene.Skeleton.matrices` writes them, and its place in the world.
+struct Stand { bones: Vec<u32>, place: math.Transform }
+
+/// The body of a figure, which is one of the solids of the scene's cloth. Its points begin at `first` in both buffers of `Bodies`, and `pivots` are where its
+/// bones begin in the pose that it was made in.
+struct Body {
+    figure: u64, rig: u64, solid: u32, first: u32, points: u32, pivots: Vec<math.Vec3> = []
+    /// How it stands in the coming frame, and how it stood when its clothes moved last.
+    now: Option<Stand> = .None
+    before: Option<Stand> = .None
+    /// Whether it was put where it is, without a way there.
+    jumps: bool = false
+    /// Whether it is shown in the coming frame, and whether it and its clothes are in the world.
+    shown: bool = false
+    there: bool = false
+    own: Own = .No
+    /// Meters that a pixel of the picture covers where it is.
+    pixel: f32 = 0.0
+    /// The sheets that it has on.
+    on: Vec<u32> = []
+    /// Whether these are too far away to be solved, for how many frames they keep their place on the skin anyway, and whether they do so now.
+    far: bool = false
+    held: u32 = 0
+    clings: bool = false
+}
+
+/// `rest` has the points of all bodies before they are bent, and `points` where they are in the world, now and before. `news` tells that clothes came to
+/// someone since cloth moved last, and `dressed` are the figures who got theirs since someone asked.
+pub struct Bodies { rest: ichor.gpu.Buffer = ichor.gpu.Buffer {}, pub points: ichor.gpu.Buffer = ichor.gpu.Buffer {}, all: Vec<Body> = [], news: bool = false, dressed: Vec<u64> = [] }
+
+/// A solid to bend for a frame, with where both of its poses begin in the bones of the frame. `solid` is its number among those of the cloth, and `at` its place.
+@derive(Copy) pub struct BendSolid { pub first: u32, pub points: u32, pub pose: u32, pub before: u32, pub solid: u32, pub at: math.Vec3 }
 
 /// The words of the solids of all figures that cloth lies on, one after the other.
 priv fn body_words(s: ichor.scene.Scene) -> (Vec<u32>, Vec<Body>) {
@@ -23,8 +58,9 @@ priv fn body_words(s: ichor.scene.Scene) -> (Vec<u32>, Vec<Body>) {
     let all: Vec<Body> = []
     for figure in 0..s.figures.len() {
         let .Some(number) = s.figures[figure].solid else { continue }
-        let .Some(solid) = s.rigs[s.figures[figure].rig.to_u64()].solid else { continue }
-        all.push(Body { figure, first: (words.len() / SOLID_REST_WORDS).to_u32(), solid: number, points: solid.points.len().to_u32() })
+        let rig = s.figures[figure].rig.to_u64()
+        let .Some(solid) = s.rigs[rig].solid else { continue }
+        all.push(Body { figure, rig, first: (words.len() / SOLID_REST_WORDS).to_u32(), solid: number, points: solid.points.len().to_u32(), pivots: [m.inverse().translation for m in s.rigs[rig].skeleton.inverse_bind] })
         for i in 0..solid.points.len() {
             push_vec3(mut words, solid.points[i])
             words.push(solid.joints[i])
@@ -37,56 +73,206 @@ priv fn body_words(s: ichor.scene.Scene) -> (Vec<u32>, Vec<Body>) {
 fn Bodies.load(dev: ichor.gpu.Device, s: ichor.scene.Scene) -> Bodies needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let (words, all) = body_words(s)
     if words.len() == 0 { words = [0 for _ in 0..SOLID_REST_WORDS] }
-    Bodies { rest: upload(dev, words)?, points: ichor.gpu.Gpu.new_buffer(dev, words.len() / SOLID_REST_WORDS * SOLID_POINT_WORDS * 4, .Zeroed)?, all: move all }
+    Bodies { rest: upload(dev, words)?, points: ichor.gpu.Gpu.new_buffer(dev, words.len() / SOLID_REST_WORDS * SOLID_POINT_BYTES, .Zeroed)?, all: move all }
 }
 
-/// How many bones the poses of all bodies have in a frame.
+/// How many bones the poses of all bodies have in a frame at most, with those of whoever is being dressed.
 fn Bodies.bones_of(b: Bodies, s: ichor.scene.Scene) -> u64 {
-    let sum: u64 = 0
-    for x in b.all { sum += s.rigs[s.figures[x.figure].rig.to_u64()].skeleton.names.len() * 2 }
-    sum
+    let (sum, most): (u64, u64) = (0, 0)
+    for x in b.all {
+        let own = s.rigs[x.rig].skeleton.names.len()
+        sum += own * 2
+        most = std.num.max(most, own)
+    }
+    sum + most * (HIDDEN_ROUNDS.to_u64() + 1)
 }
 
 /// Bones, as `ichor.scene.Skeleton.matrices` writes them, for a figure at a place in the world.
-fn in_world(bones: [u32], to_world: math.Transform) -> Vec<u32> {
-    let out: Vec<u32> = Vec.with_capacity(bones.len())
-    for i in 0..bones.len() / ichor.scene.BONE_WORDS {
-        let t = to_world.mul(bone_place(bones, i.to_u32()))
+fn in_world(s: Stand) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(s.bones.len())
+    for i in 0..s.bones.len() / ichor.scene.BONE_WORDS {
+        let t = s.place.mul(bone_place(s.bones, i.to_u32()))
         for v in [t.x_axis, t.y_axis, t.z_axis, t.translation] { push_vec3(mut out, v) }
     }
     out
 }
 
-/// Takes over the pose of a figure. With `jumps` it was put there, and its skin did not move on the way.
-fn Bodies.follow(mut b: Bodies, figure: u64, bones: [u32], to_world: math.Transform, jumps: bool) {
+/// Takes over the pose of a figure. With `jumps` it was put there. Someone who was never shown has no bones yet.
+fn Bodies.follow(mut b: Bodies, figure: u64, bones: [u32], to_world: math.Transform, jumps: bool, shown: bool, own: Own) {
     for x in mut b.all {
         if x.figure != figure { continue }
-        x.now = in_world(bones, to_world)
-        if jumps { x.before = [] }
+        if bones.len() > 0 { x.now = .Some(Stand { bones: [v for v in bones], place: to_world }) }
+        x.jumps = x.jumps || jumps
+        x.shown = shown
+        x.own = own
     }
 }
 
-/// What to bend for the next frame. Its poses go to the end of `poses`.
-fn Bodies.settle(mut b: Bodies, mut poses: Vec<u32>) -> Vec<BendSolid> {
-    let out: Vec<BendSolid> = []
-    for x in mut b.all {
-        if x.now.len() == 0 { continue }
-        let pose = add_pose(mut poses, x.now)
-        let before = if x.before.len() == 0 { pose } else { add_pose(mut poses, x.before) }
-        out.push(BendSolid { first: x.first, points: x.points, pose, before })
-        x.before = x.now.clone()
+/// Tells how much of a figure a pixel of the picture covers.
+fn Bodies.see(mut b: Bodies, figure: u64, pixel: f32) { for x in mut b.all { if x.figure == figure { x.pixel = pixel } } }
+
+/// Decides whose clothes are solved: those that are near enough to see their folds, and no more than `SOLVED`.
+fn Bodies.choose(mut b: Bodies) {
+    let order = [i for i in 0..b.all.len() if b.all[i].there && b.all[i].on.len() > 0]
+    order.sort_by { i, k => if b.all[i].pixel < b.all[k].pixel { Ordering.Less } else if b.all[i].pixel > b.all[k].pixel { Ordering.Greater } else { Ordering.Equal } }
+    let count: u64 = 0
+    for i in order {
+        count += b.all[i].on.len()
+        // They come nearer than they went before it changes back, so that it doesn't change with every step.
+        b.all[i].far = b.all[i].pixel > UNSEEN_FOLDS * (if b.all[i].far { 0.9 } else { 1.0 }) || count > SOLVED
     }
-    out
+}
+
+/// Whether it gets into the pose of the coming frame in one go.
+fn Body.hops(x: Body) -> bool {
+    if x.jumps || !x.there { return true }
+    if x.now is .Some(now) { if x.before is .Some(before) { return farthest_step(x.pivots, now.bones, before.bones) > HOPS } }
+    false
+}
+
+/// How it stands when the coming frame begins. Whoever is put somewhere is there from the beginning on, and takes the new pose there when they wear something,
+/// so that this comes along.
+fn Body.start(x: Body) -> Option<Stand> {
+    let .Some(now) = x.now.clone() else { return .None }
+    let .Some(before) = x.before.clone() else { return .Some(now) }
+    if !x.hops() { return .Some(before) }
+    .Some(if x.on.len() == 0 { now } else { Stand { bones: before.bones.clone(), place: now.place } })
+}
+
+/// Whether something of it has to be shown although time stands still.
+priv fn Body.has_news(x: Body) -> bool { x.on.len() > 0 && x.now is .Some(_) && (x.shown != x.there || (x.shown && x.jumps)) }
+
+/// Brings all bodies and their clothes up to a frame of `seconds`, and adds to `out` what has to be done for them. At most `rounds` hidden steps go to whoever
+/// is being dressed. Returns the seconds by which cloth moves on.
+pub fn World.settle_clothes(mut w: World, mut out: Bending, seconds: f32, rounds: u32) -> f32 {
+    if w.sheets.len() == 0 { return 0.0 }
+    w.settle_cabins(mut out, rounds)
+    let goes = if seconds > 0.0 { seconds } else if w.bodies.news || out.gives.len() > 0 || w.bodies.all.any(|x| x.has_news()) { BLINK } else { 0.0 }
+    if goes > 0.0 {
+        w.bodies.news = false
+        w.bodies.choose()
+        for i in 0..w.bodies.all.len() { w.settle_body(i, mut out) }
+    }
+    for g in out.gives { w.take_clothes(g) }
+    goes
+}
+
+priv fn World.settle_body(mut w: World, i: u64, mut out: Bending) {
+    let (solid, shown) = (w.bodies.all[i].solid, w.bodies.all[i].shown)
+    let .Some(now) = w.bodies.all[i].now.clone() else { return }
+    let .Some(start) = w.bodies.all[i].start() else { return }
+    let on = w.bodies.all[i].on.clone()
+    let hops = w.bodies.all[i].hops()
+    let back = !w.bodies.all[i].there
+    if shown != w.bodies.all[i].there {
+        w.sheets[0].show_solid(solid, shown)
+        for n in on { w.show_sheet(n, shown) }
+        w.bodies.all[i].there = shown
+    }
+    if !shown { return }
+    if w.bodies.all[i].before.clone() is .Some(before) { if hops && on.len() > 0 {
+        let by = now.place.mul(before.place.inverse())
+        for n in on { w.sheets[0].carry(n, by) }
+        w.bodies.all[i].held = HOP_FRAMES
+        if back || (w.bodies.all[i].jumps && now.place != before.place) { for n in on { w.sheets_laid[n.to_u64()] = true } }
+    } }
+    let clings = w.bodies.all[i].far || w.bodies.all[i].held > 0
+    if clings != w.bodies.all[i].clings { for n in on { w.sheets[0].follow(n, solid, clings) } }
+    w.bodies.all[i].clings = clings
+    w.bodies.all[i].held = std.num.max(w.bodies.all[i].held, 1) - 1
+    // Whoever has their eyes in a body does not see its clothes either.
+    let whole = w.bodies.all[i].own == .Whole
+    for (n, m) in w.sheet_movers { if on.contains(n) { w.movers[m].own = whole } }
+
+    let pose = add_pose(mut w.poses, in_world(now))
+    let before = add_pose(mut w.poses, in_world(start))
+    out.solids.push(BendSolid { first: w.bodies.all[i].first, points: w.bodies.all[i].points, pose, before, solid, at: now.place.translation })
+    w.bodies.all[i].before = .Some(now)
+    w.bodies.all[i].jumps = false
+}
+
+/// Someone has on what they were dressed in out of sight.
+fn World.take_clothes(mut w: World, g: Gives) {
+    let there = w.bodies.all[g.body].there
+    let wearer = w.bodies.all[g.body].figure.to_u32() + 1
+    for n in g.off { w.show_sheet(n, false) }
+    for x in g.clothes {
+        w.sheets[0].set_order(x.there, wearer, x.order)
+        if !x.comes { continue }
+        w.show_sheet(x.there, there)
+        for k in 0..x.closed.len() { w.sheets[0].fasten(x.there, k.to_u32(), x.closed[k]) }
+        w.sheets_laid[x.there.to_u64()] = true
+        w.sheets[0].follow(x.there, w.bodies.all[g.body].solid, w.bodies.all[g.body].clings)
+    }
+    w.bodies.all[g.body].on = [x.there for x in g.clothes]
+    if w.bodies.all[g.body].before is .None { w.bodies.all[g.body].before = .Some(Stand { bones: g.start.bones.clone(), place: g.start.place }) }
+    w.bodies.news = true
+    w.bodies.dressed.push(w.bodies.all[g.body].figure)
+}
+
+/// Takes garments off someone, whose sheets these are. They are not in the world from the next frame on.
+pub fn World.undress(mut w: World, figure: u64, sheets: [u32]) {
+    w.leave_cabin(figure)
+    for i in 0..w.bodies.all.len() {
+        if w.bodies.all[i].figure != figure { continue }
+        for n in sheets { w.show_sheet(n, false) }
+        w.bodies.all[i].on = [n for n in w.bodies.all[i].on if !sheets.any(|x| x == n)]
+    }
+}
+
+/// Someone does not wear these sheets any more, which go on in the world as they lie on them now.
+pub fn World.let_loose(mut w: World, figure: u64, sheets: [u32]) {
+    for i in 0..w.bodies.all.len() {
+        if w.bodies.all[i].figure != figure { continue }
+        for n in sheets {
+            w.sheets[0].set_order(n, 0, 0)
+            if w.bodies.all[i].clings { w.sheets[0].follow(n, w.bodies.all[i].solid, false) }
+            for (k, m) in w.sheet_movers { if k == n { w.movers[m].own = false } }
+            w.show_sheet(n, true)
+        }
+        w.bodies.all[i].on = [n for n in w.bodies.all[i].on if !sheets.any(|x| x == n)]
+    }
+}
+
+/// Someone has got into garments by themselves. `on` is all that they have on now, each with how far out it lies, and it goes on as it is.
+pub fn World.slip_on(mut w: World, figure: u64, on: [(u32, u32)]) {
+    for i in 0..w.bodies.all.len() {
+        if w.bodies.all[i].figure != figure { continue }
+        for (n, order) in on {
+            w.sheets[0].set_order(n, figure.to_u32() + 1, order)
+            if w.bodies.all[i].clings { w.sheets[0].follow(n, w.bodies.all[i].solid, true) }
+        }
+        w.bodies.all[i].on = [x.0 for x in on]
+    }
+}
+
+/// The sheets that a figure has on.
+pub fn World.wears(w: World, figure: u64) -> Vec<u32> {
+    for b in w.bodies.all { if b.figure == figure { return b.on.clone() } }
+    []
+}
+
+/// The figures who have got the clothes that they waited for, since someone asked last.
+pub fn World.dressed(mut w: World) -> Vec<u64> { std.mem.replace(mut w.bodies.dressed, []) }
+
+/// Gives the bodies that the card has just bent to the solver.
+fn World.give_bodies(mut w: World, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, bent: [BendSolid]) needs { ichor.gpu.Gpu } {
+    if bent.len() == 0 { return }
+    let copies = [ichor.gpu.BufferCopy { from_: w.bodies.points, from_at: b.first.to_u64() * SOLID_POINT_BYTES, to: w.sheets[0].solid_points, to_at: w.sheets[0].first_point(b.solid).to_u64() * SOLID_POINT_BYTES, size: b.points.to_u64() * SOLID_POINT_BYTES } for b in bent]
+    for b in bent { w.sheets[0].move_solid(b.solid, math.Transform.from_translation(b.at)) }
+    ichor.gpu.Gpu.copy_buffers(cmd, dev, copies)
 }
 
 /// Where the graphics card has the points of someone's body: now, and at the start of the last frame. Nothing for a figure that cloth does not lie on,
 /// or that was not shown yet. The third is the pose that they were bent with, in the world.
 pub fn World.body_of(w: World, dev: ichor.gpu.Device, figure: u64) -> Option<(Vec<math.Vec3>, Vec<math.Vec3>, Vec<u32>)> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     for x in w.bodies.all {
-        if x.figure != figure || x.now.len() == 0 { continue }
-        let copy = ichor.gpu.Gpu.new_buffer(dev, x.points.to_u64() * SOLID_POINT_WORDS * 4, .Host)?
+        if x.figure != figure { continue }
+        // What the clothes moved on last is what was bent.
+        let .Some(stand) = x.before else { continue }
+        let copy = ichor.gpu.Gpu.new_buffer(dev, x.points.to_u64() * SOLID_POINT_BYTES, .Host)?
         let cmd = ichor.gpu.Gpu.begin(dev)
-        ichor.gpu.Gpu.copy_buffers(cmd, dev, [ichor.gpu.BufferCopy { from_: w.bodies.points, from_at: x.first.to_u64() * SOLID_POINT_WORDS * 4, to: copy, to_at: 0, size: copy.size }])
+        ichor.gpu.Gpu.copy_buffers(cmd, dev, [ichor.gpu.BufferCopy { from_: w.bodies.points, from_at: x.first.to_u64() * SOLID_POINT_BYTES, to: copy, to_at: 0, size: copy.size }])
         ichor.gpu.Gpu.commit(cmd)
         ichor.gpu.Gpu.wait(cmd)?
         ichor.gpu.Gpu.release(cmd)
@@ -98,37 +284,68 @@ pub fn World.body_of(w: World, dev: ichor.gpu.Device, figure: u64) -> Option<(Ve
             now.push(vec3_at(words, i * SOLID_POINT_WORDS))
             before.push(vec3_at(words, i * SOLID_POINT_WORDS + 3))
         }
-        return .Some((now, before, x.now.clone()))
+        return .Some((now, before, in_world(stand)))
     }
     .None
 }
 
-test "a body that moves knows where it was, and one that is put somewhere was there" {
+priv fn standing(x: f32) -> (Vec<u32>, math.Transform) {
     let bones: Vec<u32> = []
     push_transform(mut bones, math.Transform.IDENTITY)
-    let b = Bodies { all: [Body { figure: 3, solid: 0, first: 20, points: 7 }] }
-    let poses: Vec<u32> = []
-    assert b.settle(mut poses).len() == 0
-    let x_of: fn([u32], u32) -> f32 = { words, pose => bone_place(words, pose).translation.x }
+    (bones, math.Transform.from_translation(math.Vec3.X.scale(x)))
+}
 
-    b.follow(3, bones, math.Transform.from_translation(math.Vec3.X), true)
-    b.follow(2, bones, math.Transform.from_translation(math.Vec3.X.scale(9.0)), true)
-    let first = b.settle(mut poses)
-    assert first == [BendSolid { first: 20, points: 7, pose: 0, before: 0 }] && x_of(poses, 0) == 1.0
+/// Puts the figure of the test at `x`.
+priv fn go(mut b: Bodies, x: f32, jumps: bool) {
+    let (bones, place) = standing(x)
+    b.follow(3, bones, place, jumps, true, .No)
+}
 
-    poses.clear()
-    b.follow(3, bones, math.Transform.from_translation(math.Vec3.X.scale(1.5)), false)
-    let second = b.settle(mut poses)[0]
-    assert x_of(poses, second.pose) == 1.5 && x_of(poses, second.before) == 1.0
+/// What a frame does when it is through.
+priv fn rest(mut b: Bodies) {
+    b.all[0].before = b.all[0].now.clone()
+    b.all[0].jumps = false
+    b.all[0].there = true
+}
 
-    // Someone who stands still did not move either.
-    poses.clear()
-    b.follow(3, bones, math.Transform.from_translation(math.Vec3.X.scale(1.5)), false)
-    let third = b.settle(mut poses)[0]
-    assert x_of(poses, third.before) == 1.5
+priv fn place_of_start(b: Body) -> f32 { if b.start() is .Some(s) { s.place.translation.x } else { -1.0 } }
 
-    poses.clear()
-    b.follow(3, bones, math.Transform.from_translation(math.Vec3.X.scale(40.0)), true)
-    let put = b.settle(mut poses)[0]
-    assert put.pose == put.before && x_of(poses, put.pose) == 40.0
+test "a body begins a frame where it was, and one that is put somewhere is there from its beginning on" {
+    let b = Bodies { all: [Body { figure: 3, rig: 0, solid: 0, first: 20, points: 7, pivots: [math.Vec3.ZERO] }] }
+    assert b.all[0].start() is .None
+    let (bones, place) = standing(1.0)
+    b.follow(3, bones, place, true, true, .No)
+    b.follow(2, bones, standing(9.0).1, true, true, .No)
+    assert place_of_start(b.all[0]) == 1.0
+
+    rest(mut b)
+    go(mut b, 1.5, false)
+    assert place_of_start(b.all[0]) == 1.0 && !b.all[0].hops()
+    rest(mut b)
+    go(mut b, 40.0, true)
+    assert place_of_start(b.all[0]) == 40.0 && b.all[0].hops()
+
+    // Someone who takes another pose in one go does so where they are, and what they wear comes along from the old one.
+    rest(mut b)
+    let raised: Vec<u32> = []
+    push_transform(mut raised, math.Transform.from_translation(math.Vec3.Y))
+    b.follow(3, raised, standing(40.0).1, false, true, .No)
+    assert b.all[0].hops()
+    if b.all[0].start() is .Some(s) { assert bone_place(s.bones, 0).translation.y == 1.0 }
+    b.all[0].on = [5]
+    if b.all[0].start() is .Some(s) { assert bone_place(s.bones, 0).translation.y == 0.0 }
+}
+
+test "clothes are solved where folds can be seen, for the nearest people first" {
+    let b = Bodies { all: [Body { figure: i.to_u64(), rig: 0, solid: i, first: 0, points: 1, there: true, on: [k for k in 0u32..10] } for i in 0u32..4] }
+    for i in 0..4 { b.see(i, [0.004f32, 0.021, 0.001, 0.002][i]) }
+    b.choose()
+    assert [x.far for x in b.all] == [true, true, false, false]
+    // Someone who comes closer has to come a little closer than they were when it ended.
+    b.all[2].on = []
+    for (pixel, far_) in [(0.021f32, true), (0.019, true), (0.017, false), (0.019, false), (0.021, true)] {
+        b.see(0, pixel)
+        b.choose()
+        assert b.all[0].far == far_
+    }
 }

@@ -8,7 +8,7 @@ priv const HELD: [str; 14] = ["hips", "chest", "upperChest", "head", "leftUpperA
 test "someone gets up from their back and from their front, above the ground and without a jump" {
     let s = someone()
     let c = Cast.new(s.still_movements(1.2))
-    c.add("someone", s)?
+    c.add("someone", s, Outline {})?
     let dt: f32 = 1.0 / 60.0
     for quarter in [-0.5f32, 0.5] {
         let a = Actor.new(c, 0, 1)
@@ -52,7 +52,7 @@ test "the knees of someone who gets up go to their own sides, also when their le
     let s = someone()
     for (n, x) in [("leftUpperLeg", -0.01f32), ("rightUpperLeg", 0.01)] { s.rest[s.joint(n) ?? 0].at.x = x }
     let c = Cast.new(s.still_movements(1.2))
-    c.add("someone", s)?
+    c.add("someone", s, Outline {})?
     let dt: f32 = 1.0 / 60.0
     let a = Actor.new(c, 0, 1)
     for _ in 0..5 { let _ = a.step(c, math.Vec3.splat(50.0), dt, { _ => Option.Some(0.0) }) }

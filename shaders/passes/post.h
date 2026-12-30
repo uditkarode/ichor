@@ -29,7 +29,8 @@ float3 film(FRAME, float3 c) {
     c = mix(float3(bright), c, F.saturation * (1.0f - 0.2f * cold * smoothstep(0.01f, 0.12f, bright)));
     return linear_to_screen(saturate(c));
 }
-float3 develop(FRAME, float3 c) { return film(F, c / float3(F.state[0].white) * F.state[0].exposure); }
+float3 develop_with(FRAME, float3 c, float exposure) { return film(F, c / float3(F.state[0].white) * exposure); }
+float3 develop(FRAME, float3 c) { return develop_with(F, c, F.state[0].exposure); }
 
 #define VIEW_INPUT 0u
 #define VIEW_DEPTH 1u
@@ -63,7 +64,8 @@ KERNEL(show_view) {
     if (push.a == VIEW_MOTION) c = float3(abs(tex_read(F.motion, at).xy) * F.size * 0.1f, 0.0f);
     if (push.a == VIEW_COPIES && F.steady_light == 0u) c = float3(tex_read(F.glare, at).a * (1.0f / 255.0f));
     if (push.a == VIEW_REACH) c = float3(saturate(log2(max(reach_at(F, at), 0.01f)) * 0.08f + 0.5f));
-    if (push.a == VIEW_AVERAGE) { float4 sum = tex_read(F.accumulated, px); c = develop(F, sum.rgb / max(sum.a, 1.0f)); }
+    // Its frames may have had an exposure of their own.
+    if (push.a == VIEW_AVERAGE) { float4 sum = tex_read(F.accumulated, px); c = develop_with(F, sum.rgb / max(sum.a, 1.0f), F.fixed_exposure > 0.0f ? F.fixed_exposure : F.state[0].exposure); }
     tex_write(F.display_out, px, float4(saturate(c), 1.0f));
 }
 
@@ -91,45 +93,87 @@ KERNEL(exposure_count) {
     atomic_add(F.histogram[bin], w);
 }
 
-// The color of the light on what the camera looks at, with a luminance of one: what comes from the surfaces over their own color.
-// Where there is little but sky, that says less, and white is that of daylight.
-float4 white_sample(FRAME, uint i) {
-    float2 uv = (float2(float(i % 16u), float(i / 16u)) + 0.5f) / float2(16.0f, 9.0f);
-    float4 guide = tex_clamp(F.diffuse, uv), c = tex_clamp(F.bloom_levels[2].t, uv);
-    // shade has made the guide darker by its fourth number.
-    float3 own = guide.rgb / max(guide.a, 1e-3f);
-    float least = min(own.x, min(own.y, own.z));
-    float4 sample_ = float4(0.0f, 0.0f, 0.0f, max3(own) > 0.0f ? 1.0f / (16.0f * 9.0f) : 0.0f);
-    if (least < 0.01f) return sample_;
-    float3 l = c.rgb * (c.a / max(luminance(c.rgb), 1e-9f)) / own;
-    float bright = luminance(l);
-    // Strong light counts more, after Finlayson and Trezzi 2004, "Shades of Gray". So the sun decides where it shines on
-    // more than a few things, and else the shade. What would be far brighter than white is a lamp. A surface that gives back
-    // hardly any of one color, as red cloth does of blue, says little about how much of that is in the light.
-    if (bright > 0.0f) sample_.rgb = l / bright * sq(min(bright * F.state[0].exposure, 4.0f)) * smoothstep(0.01f, 0.08f, least);
-    return sample_;
+// Places across the picture and down it that `find_white` looks at. As in `pkg/render/renderer.blood`.
+#define WHITE_ACROSS 32u
+#define WHITE_DOWN 18u
+#define WHITE_BOUNCES 2
+
+// Light in the color in which its source sends it, as strong as what arrives of it.
+float3 as_sent(float3 light, float3 arrives) { return light * (luminance(arrives) / max(luminance(light), 1e-9f)); }
+
+// The light of the sun, the sky and the lamps at a place, on a white surface over pi. Whatever it meets on its way takes from its strength, and leaves it
+// its color: a lamp counts for its own behind red cloth and between red walls too.
+float3 light_of_sources(FRAME, float3 p, float3 n, INOUT(uint) rng) {
+    float3 light = float3(0.0f), through = float3(1.0f), left, t, b;
+    for (int k = 0; ; k++) {
+        light += as_sent(sun_on(F, p, n), through * sun_shadowed(F, p, n, n, rng));
+        float3 lamps = fixed_lamps_sent(F, p, n, n, 4, false, rng, left);
+        light += as_sent(lamps, through * lamps * left);
+        lamps = apart_lamps_sent(F, p, n, n, false, rng, left);
+        light += as_sent(lamps, through * lamps * left);
+        if (k == WHITE_BOUNCES) return light;
+        basis(n, t, b);
+        float3 d = to_world(sample_cosine(random2(rng)), t, b, n), origin = offset_origin(p, n);
+        Hit h;
+        if (!trace_bounce(F, origin, d, h)) {
+            float3 sky = sky_radiance(F, d);
+            return light + as_sent(sky, through * sky);
+        }
+        Bounce s = rough_bounce(F, origin + d * h.t, d, h);
+        pick_side(s, rng);
+        through *= s.white;
+        p = s.p;
+        n = s.ng;
+    }
+}
+
+// Finds what light the things in the picture have from the sources: at some place in each part of it, and at others in the next frame.
+KERNEL_LINE(find_white) {
+    // The first frame has none before it to go on from, so it looks longer.
+    uint rounds = F.reset != 0u ? 64u : 1u, rng = random_seed(px, F.frame, 64u);
+    float3 light = float3(0.0f);
+    float lit = 0.0f, share = 1.0f / float(rounds * WHITE_ACROSS * WHITE_DOWN);
+    for (uint i = 0u; i < rounds; i++) {
+        float2 uv = (float2(float(px.x % WHITE_ACROSS), float(px.x / WHITE_ACROSS)) + random2(rng)) / float2(float(WHITE_ACROSS), float(WHITE_DOWN));
+        Pixel x = primary_pixel(F, pixel_index(F, min(uint2(uv * F.size), uint2(F.size) - 1u)));
+        // The sky and what only glows do not say how things are lit.
+        if (x.t < 0.0f || ((x.diffuse | x.f0) & 0xffffffu) == 0u) continue;
+        // Leaves and thin cloth have light on both sides.
+        float3 n = unpack_direction(x.ng);
+        if (random(rng) < pixel_brdf(F, x, normalize(F.camera_position - float3(x.p))).back) n = -n;
+        float3 l = finite_or_zero(light_of_sources(F, x.p, n, rng));
+        // What is far brighter than white looks the same as white, and counts no more than that.
+        light += l * min(F.state[0].exposure, 4.0f / max(luminance(l), 1e-9f)) * share;
+        lit += share;
+    }
+    SourceLight o;
+    o.light = light;
+    o.lit = lit;
+    F.source_light[px.x] = o;
 }
 
 // What a camera takes for white, where `day` is one in bright places and zero at night. Shade and sunlight become neutral. Of
 // what is warmer than daylight, as a low sun is, a part stays, and so does most of the warmth of lamps at night. In a bright
-// room no more than WARMEST stays, as eyes get used to its lamps and to the light from a wooden floor.
+// room no more than WARMEST stays, as eyes get used to its lamps.
 #define DAYLIGHT_WARM 0.27f
 #define WARMEST 0.2f
+// Light with so much more or less green than daylight and glowing things have is colored, and stays so.
+#define COLORED 0.2f
 float3 camera_white(float3 light, float balance, float day) {
     float3 l = log(light);
     float warm = 0.5f * (l.x - l.z), full = min(warm, DAYLIGHT_WARM * day), more = max(warm - full, 0.0f);
     float stays = mix(0.45f * more, WARMEST * (1.0f - exp(-0.6f / WARMEST * more)), day), taken = balance * (warm - stays);
-    // The green that daylight and glowing things have, over the root of their red times their blue. What is found beyond that
-    // is by day mostly the color of the things around. At night it is also what sky and lamps lack together.
-    float green = mix(warm > 0.0f ? 0.21f * warm * warm : 0.25f * warm, 0.3f * warm, day);
-    float beyond = mix(0.2f, 0.05f, day);
-    green += clamp(l.y - 0.5f * (l.x + l.z) - green, -beyond, beyond);
+    // The green over the root of red times blue, and what daylight and glowing things have of it.
+    float usual = mix(warm > 0.0f ? 0.21f * warm * warm : 0.25f * warm, 0.3f * warm, day);
+    float green = clamp(l.y - 0.5f * (l.x + l.z), usual - COLORED, usual + COLORED);
     // Grays in photographs lean a little to magenta, at night more than by day.
     return exp(float3(taken, green * balance + mix(0.08f, 0.04f, day), -taken));
 }
+// Light on things that hardly shows, at an exposure of one.
+#define FAINT 1e-4f
 
 struct Meter {
-    float4 colors[16 * 9];
+    float4 light[64];
     uint bins[EXPOSURE_BINS];
 };
 #ifndef __METAL_VERSION__
@@ -142,8 +186,10 @@ KERNEL_LINE(exposure_resolve) {
 #ifdef __METAL_VERSION__
     threadgroup Meter meter;
 #endif
-    // One group gathers the grid and drains the histogram for next frame.
-    for (uint i = px.x; i < 16u * 9u; i += 64u) meter.colors[i] = white_sample(F, i);
+    // One group adds up the light of the sources and drains the histogram for next frame.
+    float4 found = float4(0.0f);
+    for (uint i = px.x; i < WHITE_ACROSS * WHITE_DOWN; i += 64u) found += float4(float3(F.source_light[i].light), F.source_light[i].lit);
+    meter.light[px.x] = found;
     for (uint i = px.x; i < EXPOSURE_BINS; i += 64u) {
         meter.bins[i] = F.histogram[i];
         F.histogram[i] = 0u;
@@ -155,15 +201,19 @@ KERNEL_LINE(exposure_resolve) {
 #endif
     // Keep the same order of addition, including for very bright lights.
     if (px.x != 0u) return;
-    float4 gathered = float4(0.0f);
-    for (int i = 0; i < 16 * 9; i++) gathered += meter.colors[i];
-    float level = luminance(gathered.rgb);
+    float4 light = float4(0.0f);
+    for (int i = 0; i < 64; i++) light += meter.light[i];
+    if (F.reset == 0u) light = mix(float4(float3(F.state[0].sources), F.state[0].lit), light, 1.0f - exp(-F.delta_time * 4.0f));
+    F.state[0].sources = packed_float3(light.rgb);
+    F.state[0].lit = light.a;
+    // Where nothing has light, and where there is little but sky, white is that of daylight.
+    float3 color = (light.rgb + FAINT) / (luminance(light.rgb) + FAINT);
+    color = clamp(mix(float3(1.0f), color, smoothstep(0.05f, 0.4f, light.a)), float3(0.1f), float3(8.0f));
     float day = smoothstep(5.0f, 2.0f, log2(max(F.state[0].exposure, 1e-9f)));
-    float3 light = level > 0.0f ? mix(float3(1.0f), gathered.rgb / level, smoothstep(0.05f, 0.4f, gathered.a)) : float3(1.0f);
-    float3 white = camera_white(clamp(light, float3(0.1f), float3(8.0f)), F.balance, day);
-    white /= luminance(white);
+    float3 white = camera_white(color, F.balance, day);
     if (luminance(F.fixed_white) > 0.0f) white = F.fixed_white;
-    F.state[0].white = packed_float3(F.reset != 0u || luminance(F.fixed_white) > 0.0f ? white : mix(float3(F.state[0].white), white, 1.0f - exp(-F.delta_time * 4.0f)));
+    else white /= luminance(white);
+    F.state[0].white = packed_float3(white);
     float total = 0.0f, ev = 0.0f, bright = EXPOSURE_MIN;
     for (int i = 0; i < EXPOSURE_BINS; i++) total += float(meter.bins[i]);
     // In a room, what is behind the windows is far brighter than all else, and so are lamps. They may be white, so a second
@@ -229,8 +279,9 @@ KERNEL(tonemap) {
     float3 c = seen.rgb;
     float focused = 1.0f - seen.a;
     if (focused > 0.0f) {
-        // Glass bends the colors by different amounts, so red and blue come out a little larger than green.
-        c = mix(c, float3(tex_clamp(F.linear, uv - from_middle * (0.5f * FRINGE_RED)).x, c.y, tex_clamp(F.linear, uv - from_middle * (0.5f * FRINGE_BLUE)).z), focused);
+        // Glass bends the colors by different amounts, so red and blue come out a little larger than green. All three are from the
+        // sharp picture: `c` is blurred here already, and edges would take the hue of a color that is blurred more than the others.
+        c = mix(c, float3(tex_clamp(F.linear, uv - from_middle * (0.5f * FRINGE_RED)).x, tex_read(F.linear, px).y, tex_clamp(F.linear, uv - from_middle * (0.5f * FRINGE_BLUE)).z), focused);
         // The lens and the filter before the sensor blur the finest detail. Four reads between pixels are a blur of three by three.
         float2 d = 0.5f / size, e = float2(d.x, -d.y);
         float3 soft = (tex_clamp(F.linear, uv + d).rgb + tex_clamp(F.linear, uv - d).rgb + tex_clamp(F.linear, uv + e).rgb + tex_clamp(F.linear, uv - e).rgb) * 0.25f;

@@ -40,14 +40,14 @@ float3 light_in_drops(FRAME, float3 p, float3 dir, INOUT(uint) rng) {
     float3 light = lamps_in_air(F, p, dir, true, 8, 8.0f, false, rng);
     float3 sun = sun_at(F, p) * drop_shine(dot(dir, F.sun_direction));
     float keep = max3(sun) > 0.0f ? worth_a_ray(F, luminance(sun)) : 0.0f;
-    if (random(rng) < keep && trace_open(F, p, sun_sample(F, random2(rng)), 1e6f)) light += sun / keep;
+    if (random(rng) < keep) light += sun * light_left(F, p, sun_sample(F, random2(rng)), 1e6f) / keep;
     float2 u = random2(rng);
     float3 d = through_drop(dir, float3(u, random(rng))), all, sunless;
     Hit h;
     if (!trace_bounce(F, p, d, h)) return light + sky_radiance(F, d);
     Bounce b = rough_bounce(F, p + d * h.t, d, h);
     pick_side(b, rng);
-    if (cache_light(F, b.p, b.ng, 1e6f, rng, all, sunless)) light += b.white * all;
+    if (cache_light(F, b.p, b.ng, b.layer, 1e6f, rng, all, sunless)) light += b.white * all;
     return light;
 }
 

@@ -1,0 +1,25 @@
+namespace ichor.clothes
+
+test "what was draped on someone is on them, and not on an arm or a leg that is elsewhere" {
+    let outfit = provide { std.sys.Host } { [(read_example("jeans")?, false), (read_example("plain_shirt")?, false)] }
+    provide { std.sys.MemFs } {
+        let rig = plain_rig()?
+        let (s, .Some(solid)) = (rig.skeleton, rig.solid) else { std.test.fail_msg("it has no solid"); return }
+        let d = drape(s, solid, outfit)?
+        let stands = posture_in(s, d.bones)?
+        for (n, limbs) in [(0u64, [2u32, 3]), (1, [0, 1])] {
+            let points = d.sheets[n].points.clone()
+            let fit = d.fit(n).settled(points, stands)
+            assert fit.seats.len() == outfit[n].0.sits.len() && [x.limb for x in fit.sleeves] == limbs
+            for x in fit.off(points, stands) { std.test.fail_msg("${x.0} is ${x.1} m away") }
+            // The other limb is where it was, and with it the piece that goes around it.
+            let elsewhere = stands.clone()
+            for k in 0..3u64 { elsewhere.limbs[limbs[0].to_u64()][k] = elsewhere.limbs[limbs[0].to_u64()][k].add(math.Vec3.Z.scale(0.4)) }
+            let off = fit.off(points, elsewhere)
+            assert off.len() == 1 && off[0].0 == fit.sleeves[0].piece && off[0].1 > 0.1
+            // The whole of it lies 30 cm lower.
+            let low = [p.sub(math.Vec3.Y.scale(0.3)) for p in points]
+            assert fit.off(low, stands).len() >= fit.seats.len()
+        }
+    }
+}

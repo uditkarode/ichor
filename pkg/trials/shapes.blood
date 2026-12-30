@@ -1,6 +1,28 @@
 /// Things to try cloth on.
 namespace ichor.trials
 
+/// The top of a round table, whose triangles all meet in the middle, with its upper side at the origin.
+pub fn round_top(radius: f32, thick: f32, parts: u64) -> ichor.cloth.SolidMesh {
+    let rings: [(f32, f32); 3] = [(radius, 0.0), (radius, -thick), (0.0, -thick)]
+    let points: Vec<math.Vec3> = [at(0.0, 0.0, 0.0)]
+    for (r, y) in rings { for i in 0..parts {
+        let a = i.to_f32() / parts.to_f32() * 2.0 * std.f32.PI
+        points.push(at(r * a.cos(), y, r * a.sin()))
+    } }
+    let triangles: Vec<[u32; 3]> = []
+    let n = parts.to_u32()
+    for i in 0u32..n {
+        let next = (i + 1) % n
+        triangles.push([0, 1 + next, 1 + i])
+        for k in 0u32..2 {
+            let (a, b, c, d) = (1 + k * n + i, 1 + k * n + next, 1 + (k + 1) * n + i, 1 + (k + 1) * n + next)
+            triangles.push([a, b, c])
+            triangles.push([b, d, c])
+        }
+    }
+    ichor.cloth.SolidMesh { name: "round top", points, triangles }
+}
+
 /// A pipe with a round end on both sides around a line from point to point, as a finger, an arm or a hook is. Its corners are about `spacing` apart.
 pub fn pipe(line: [math.Vec3], radius: f32, spacing: f32) -> ichor.cloth.SolidMesh {
     let around = std.num.max((2.0 * std.f32.PI * radius / spacing).round().to_u64(), 6)
@@ -96,9 +118,9 @@ test "a pipe is closed and looks outside, also around corners" {
 
 test "a sleeve is sewn together and has its outside outside" {
     let s = sleeve(0.06, 0.3, 0.01, 0)
-    assert s.points.len() == 38 * 31 && s.triangles.len() == 38 * 30 * 2 && s.fault(1) is .None
+    assert s.points.len() == 38 * 36 && s.triangles.len() == 38 * 35 * 2 && s.fault(1) is .None
     // Every edge but those of the two hems has a fold.
-    assert s.folds.len() == 38 * 30 * 3 - 38
+    assert s.folds.len() == 38 * 35 * 3 - 38
     for t in s.triangles {
         let (a, b, c) = (s.points[t.points[0].to_u64()], s.points[t.points[1].to_u64()], s.points[t.points[2].to_u64()])
         let n = b.sub(a).cross(c.sub(a))

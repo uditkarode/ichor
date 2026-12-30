@@ -39,7 +39,9 @@
     "assets/materials/brass_normal", "assets/materials/brass_shine", "assets/materials/iron", "assets/materials/iron_normal",
     "assets/materials/iron_shine", "assets/materials/paper", "assets/materials/paper_normal", "assets/materials/paper_shine", "assets/materials/plastic",
     "assets/materials/plastic_normal", "assets/materials/plastic_shine", "assets/materials/rubber", "assets/materials/rubber_normal",
-    "assets/materials/rubber_shine", "assets/fabrics/nylon_look", "assets/fabrics/nylon_lean"
+    "assets/materials/rubber_shine", "assets/fabrics/denim_look", "assets/fabrics/denim_lean", "assets/fabrics/jersey_look", "assets/fabrics/jersey_lean",
+    "assets/fabrics/knit_look", "assets/fabrics/knit_lean", "assets/fabrics/rib_look", "assets/fabrics/rib_lean", "assets/fabrics/nylon_look",
+    "assets/fabrics/nylon_lean", "assets/fabrics/silk_look", "assets/fabrics/silk_lean", "assets/fabrics/wool_look", "assets/fabrics/wool_lean"
   ],
   "sources": [
     {"part": "The scene and the people", "what": "the street", "title": "niagara_bistro", "url": "https://github.com/zeux/niagara_bistro", "by": "zeux", "license": "MIT", "files": ["assets/bistro"], "note": "It is an edit of NVIDIA's rtxdi-assets (https://github.com/NVIDIAGameWorks/rtxdi-assets), after Amazon Lumberyard Bistro in the Open Research Content Archive (https://developer.nvidia.com/orca/amazon-lumberyard-bistro), which is under CC BY 4.0", "texts": ["licenses/niagara_bistro.txt"]},
@@ -144,12 +146,7 @@
     {"part": "Materials", "what": "cloth", "title": "Rough Linen", "url": "https://polyhaven.com/a/rough_linen", "by": "colormass and Rico Cilliers", "license": "CC0", "files": ["assets/materials/cloth", "assets/materials/cloth_normal", "assets/materials/cloth_shine"]},
     {"part": "Threads of cloth", "what": "cotton", "title": "Stretch Poplin", "url": "https://polyhaven.com/a/stretch_poplin", "by": "colormass and Rico Cilliers", "license": "CC0", "files": ["assets/fabrics/cotton_look", "assets/fabrics/cotton_lean"]},
     {"part": "Threads of cloth", "what": "twill", "title": "Terlenka", "url": "https://polyhaven.com/a/terlenka", "by": "colormass and Rico Cilliers", "license": "CC0", "files": ["assets/fabrics/twill_look", "assets/fabrics/twill_lean"]},
-    {"part": "Threads of cloth", "what": "denim", "title": "Denim Fabric 05", "url": "https://polyhaven.com/a/denim_fabric_05", "by": "colormass and Rico Cilliers", "license": "CC0", "files": ["assets/fabrics/denim_look", "assets/fabrics/denim_lean"]},
-    {"part": "Threads of cloth", "what": "jersey", "title": "Cotton Jersey", "url": "https://polyhaven.com/a/cotton_jersey", "by": "colormass and Rico Cilliers", "license": "CC0", "files": ["assets/fabrics/jersey_look", "assets/fabrics/jersey_lean"]},
-    {"part": "Threads of cloth", "what": "rib", "title": "Jogging Melange", "url": "https://polyhaven.com/a/jogging_melange", "by": "colormass and Rico Cilliers", "license": "CC0", "files": ["assets/fabrics/rib_look", "assets/fabrics/rib_lean"]},
-    {"part": "Threads of cloth", "what": "knit", "title": "Knitted Fleece", "url": "https://polyhaven.com/a/knitted_fleece", "by": "colormass and Rico Cilliers", "license": "CC0", "files": ["assets/fabrics/knit_look", "assets/fabrics/knit_lean"]},
     {"part": "Threads of cloth", "what": "fleece", "title": "Polar Fleece", "url": "https://polyhaven.com/a/polar_fleece", "by": "colormass and Rico Cilliers", "license": "CC0", "files": ["assets/fabrics/fleece_look", "assets/fabrics/fleece_lean"]},
-    {"part": "Threads of cloth", "what": "wool", "title": "Caban", "url": "https://polyhaven.com/a/caban", "by": "colormass and Rico Cilliers", "license": "CC0", "files": ["assets/fabrics/wool_look", "assets/fabrics/wool_lean"]},
     {"part": "Threads of cloth", "what": "corduroy", "title": "Ribbed Corduroy", "url": "https://polyhaven.com/a/ribbed_corduroy", "by": "colormass and Rico Cilliers", "license": "CC0", "files": ["assets/fabrics/corduroy_look", "assets/fabrics/corduroy_lean"]},
     {"part": "Threads of cloth", "what": "satin", "title": "Crepe Satin", "url": "https://polyhaven.com/a/crepe_satin", "by": "colormass and Rico Cilliers", "license": "CC0", "files": ["assets/fabrics/satin_look", "assets/fabrics/satin_lean"]},
     {"part": "Threads of cloth", "what": "linen", "title": "Rough Linen", "url": "https://polyhaven.com/a/rough_linen", "by": "colormass and Rico Cilliers", "license": "CC0", "files": ["assets/fabrics/linen_look", "assets/fabrics/linen_lean"]},

@@ -56,8 +56,10 @@ float2 warp_at(FRAME, Material m, float2 uv) {
 // The pictures: how the surface leans, and its shade, its share of warp, the square of its slope and its height.
 #define FABRIC_LEAN(fabric) F.textures[F.threads + 2u * (fabric) - 2u].t
 #define FABRIC_LOOK(fabric) F.textures[F.threads + 2u * (fabric) - 1u].t
-// Pixels wider than this share of a picture show the mean of all threads.
+// Pixels wider than this share of a picture show the mean of all threads. Pile and grain can be moved from spot to spot to anywhere, so that nobody sees them repeat, and what is uneven
+// in them is seen from further away.
 #define THREADS_SEEN 0.08f
+#define GRAIN_SEEN 0.2f
 
 // Whether the weft lies on top on the back of a fabric, as most of the warp does on its face. The face is the side that its triangles turn counterclockwise.
 bool weft_behind(uint fabric) { return fabric == FABRIC_TWILL || fabric == FABRIC_DENIM || fabric == FABRIC_SATIN; }
@@ -110,14 +112,19 @@ Bolt bolt_at(FRAME, uint instance, uint3 v, float2 bary, float3 e1, float3 e2, f
     return b;
 }
 
-// Pile and grain have no threads that would break, so their picture is moved from spot to spot, which hides that it repeats: after Quilez
-// 2015, "Texture repetition". `at` becomes the place in the picture for this spot, and `other` that for the one that it goes over into,
-// whose share comes back.
+// The picture is moved from spot to spot, which hides that it repeats: after Quilez 2015, "Texture repetition". Pile and grain have no threads that
+// would break, and weaves go on where they are moved by whole repeats. `at` becomes the place in the picture for this spot, and `other` that for the
+// one that it goes over into, whose share comes back.
 float scatter(Threads t, INOUT(float2) at, OUT(float2) other) {
     other = at;
-    if (!t.grain) return 0.0f;
+    if (t.alike.x == 0.0f) return 0.0f;
     float k = noise4(float3(at * 1.3f, 0.5f)).x * 7.0f, i = floor(k);
-    other += dice4(hash1(uint(i) + 1u)).xy;
-    at += dice4(hash1(uint(i))).xy;
+    float2 by = dice4(hash1(uint(i))).xy, next = dice4(hash1(uint(i) + 1u)).xy;
+    if (t.alike.x > 0.0f) {
+        by = floor(by * t.alike) / t.alike;
+        next = floor(next * t.alike) / t.alike;
+    }
+    other += next;
+    at += by;
     return smoothstep(0.3f, 0.7f, k - i);
 }

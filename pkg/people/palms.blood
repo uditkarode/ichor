@@ -15,6 +15,11 @@ namespace ichor.people
     finger: f32
     /// The lengths of the first two parts of a finger.
     parts: [f32; 2]
+    /// The three joints of the thumb, and their turns at rest.
+    thumb: [math.Vec3; 3]
+    open: [math.Quat; 3]
+    /// How far along a handle the thumb lies beside the index finger, from the middle of the fingers.
+    lane: f32
 }
 
 /// Measures a hand at rest. `fingers` has the numbers of the three joints of the thumb and of each finger, and `named` is the name of the figure.
@@ -35,22 +40,29 @@ fn Palm.of(named: str, still: Frames, wrist: u64, fingers: [[u64; 3]; 5], side: 
         if far < SHORTEST { fail joined(named, joint_of(hand, n, 0), joint_of(hand, n - 1, 0)) }
         apart += far / 3.0
     }
+    for j in 1..3u64 { if still.at[fingers[0][j]].distance(still.at[fingers[0][j - 1]]) < SHORTEST { fail joined(named, joint_of(hand, 0, j), joint_of(hand, 0, j - 1)) } }
     let back = still.turns[wrist].conjugate()
     let z = back.mul_vec3(still.at[fingers[1][0]].sub(still.at[fingers[4][0]])).normalize_or_zero().scale(side)
     let x = math.Vec3.X.sub(z.scale(z.x)).normalize_or_zero()
-    Palm { side, roots: back.mul_vec3(roots.sub(still.at[wrist])), rod: facing(x, z.cross(x)), finger: apart * 0.5, parts: [first, second] }
+    let (thumb, open) = ([math.Vec3.ZERO; 3], [math.Quat.IDENTITY; 3])
+    for j in 0..3u64 {
+        thumb[j] = back.mul_vec3(still.at[fingers[0][j]].sub(still.at[wrist]))
+        open[j] = back.mul(still.turns[fingers[0][j]])
+    }
+    let lane = back.mul_vec3(still.at[fingers[1][0]].sub(roots)).dot(z) * side + apart
+    Palm { side, roots: back.mul_vec3(roots.sub(still.at[wrist])), rod: facing(x, z.cross(x)), finger: apart * 0.5, parts: [first, second], thumb, open, lane }
 }
 
 /// Joints that are nearer to each other than this are at one place.
 priv const SHORTEST: f32 = 0.001
 
-priv fn joint_of(hand: str, finger: u64, part: u64) -> str { "$hand${FINGERS[finger]}${["Proximal", "Intermediate", "Distal"][part]}" }
+priv fn joint_of(hand: str, finger: u64, part: u64) -> str { "$hand${FINGERS[finger]}${(if finger == 0 { ["Metacarpal", "Proximal", "Distal"] } else { ["Proximal", "Intermediate", "Distal"] })[part]}" }
 priv fn joined(named: str, a: str, b: str) -> ichor.scene.BadFile {
     ichor.scene.BadFile { path: named.clone(), why: "its joints $a and $b are at one place. Hands close around things by the lengths and the thickness of their fingers, so each of these joints has to be where that part of the finger begins" }
 }
 
 /// For who has no hands.
-fn Palm.none() -> Palm { Palm { side: 1.0, roots: math.Vec3.ZERO, rod: math.Quat.IDENTITY, finger: 0.0, parts: [0.0, 0.0] } }
+fn Palm.none() -> Palm { Palm { side: 1.0, roots: math.Vec3.ZERO, rod: math.Quat.IDENTITY, finger: 0.0, parts: [0.0, 0.0], thumb: [math.Vec3.ZERO; 3], open: [math.Quat.IDENTITY; 3], lane: 0.0 } }
 
 /// The skin of the flat hand where the fingers begin.
 fn Palm.skin(p: Palm) -> math.Vec3 { math.Vec3.new(p.roots.x, p.roots.y + p.finger, p.roots.z) }
@@ -58,18 +70,76 @@ fn Palm.skin(p: Palm) -> math.Vec3 { math.Vec3.new(p.roots.x, p.roots.y + p.fing
 /// From the middle of something of that thickness to the joints of the fingers around it.
 priv fn Palm.around_far(p: Palm, thick: f32) -> f32 { std.f32.max(thick * 0.5, 0.006) + p.finger }
 
-/// Fingers around something of that thickness. Each of their parts touches it with its middle.
-fn Palm.around(p: Palm, thick: f32) -> Fist {
+/// How far a hand reaches around the middle of something of that thickness in it.
+fn Palm.reach_around(p: Palm, thick: f32) -> f32 { p.around_far(thick) + p.finger }
+
+/// How far the fingers bend around something of that thickness. Each of their parts touches it with its middle.
+priv fn Palm.bends(p: Palm, thick: f32) -> [f32; 3] {
     let far = p.around_far(thick)
     let bend = 2.0 * std.f32.atan(p.parts[0] * 0.5 / far)
-    let thumb = std.f32.clamp(1.2 - 0.9 * thick / std.f32.max(p.roots.length(), SHORTEST), 0.35, 1.0)
-    Fist { joints: [std.f32.min(bend * 0.85, 1.35), std.f32.min(bend, 1.65), std.f32.min(2.0 * std.f32.atan(p.parts[1] * 0.5 / far), 1.1)], thumb }
+    [std.f32.min(bend * 0.85, 1.35), std.f32.min(bend, 1.65), std.f32.min(2.0 * std.f32.atan(p.parts[1] * 0.5 / far), 1.1)]
+}
+
+/// Fingers and a thumb around something of that thickness.
+fn Palm.around(p: Palm, thick: f32) -> Fist { Fist { joints: p.bends(thick), thumb: p.thumb_around(p.fist(thick), p.around_far(thick), p.lane) } }
+
+/// A thumb that closes from the side of the wrist around what has its middle at `middle`, until its joints are as `far` from there as those of the
+/// fingers. The first part gets it to there, and the others touch the thing with their middles. `lane` is how far along a handle it lies.
+priv fn Palm.thumb_around(p: Palm, middle: math.Vec3, far: f32, lane: f32) -> [math.Quat; 3] {
+    let (ahead, up, along) = (p.rod.mul_vec3(math.Vec3.X), p.rod.mul_vec3(math.Vec3.Y), p.rod.mul_vec3(math.Vec3.Z).scale(p.side))
+    let (at, out) = (p.thumb[0], p.open)
+    for j in 0..3u64 {
+        // The last part has no joint at its end. It is about as long as the one before.
+        let long = p.thumb[std.num.min(j + 1, 2)].distance(p.thumb[std.num.min(j, 1)])
+        let beside = std.f32.clamp(lane - at.sub(middle).dot(along), -0.7 * long, 0.7 * long)
+        let across = std.f32.sqrt(long * long - beside * beside)
+        let (x, y) = (at.sub(middle).dot(ahead), at.sub(middle).dot(up))
+        let from_ = std.f32.max(std.f32.sqrt(x * x + y * y), SHORTEST)
+        let to = std.f32.sqrt(far * far + p.thumb[1].distance(p.thumb[2]) * p.thumb[1].distance(p.thumb[2]) * 0.25)
+        let turned = std.f32.acos(std.f32.clamp((from_ * from_ + across * across - to * to) / (2.0 * from_ * across), -1.0, 1.0))
+        let (inward, onward) = (math.Vec3.new(-x / from_, -y / from_, 0.0), math.Vec3.new(y / from_, -x / from_, 0.0))
+        let flat = inward.scale(std.f32.cos(turned)).add(onward.scale(std.f32.sin(turned))).scale(across)
+        let way = ahead.scale(flat.x).add(up.scale(flat.y)).add(along.scale(beside))
+        let half = math.Vec3.new(x + flat.x * 0.5, y + flat.y * 0.5, 0.0)
+        out[j] = facing(way, ahead.scale(-half.x).add(up.scale(-half.y)))
+        at = at.add(way)
+    }
+    out
+}
+
+/// A thumb as it is at rest, but no farther out of the palm than `most`.
+priv fn Palm.thumb_below(p: Palm, most: f32) -> [math.Quat; 3] {
+    let (at, out) = (p.thumb[0], p.open)
+    for j in 0..3u64 {
+        let long = p.thumb[std.num.min(j + 1, 2)].distance(p.thumb[std.num.min(j, 1)])
+        let own = p.open[j].mul_vec3(math.Vec3.X)
+        let rise = std.f32.clamp((std.f32.min(at.y + own.y * long, most) - at.y) / long, -0.9, 0.9)
+        let way = math.Vec3.new(own.x, 0.0, own.z).normalize_or_zero().scale(std.f32.sqrt(1.0 - rise * rise)).add(math.Vec3.Y.scale(rise))
+        out[j] = math.Quat.from_rotation_arc(own, way).mul(p.open[j])
+        at = at.add(way.scale(long))
+    }
+    out
+}
+
+/// A hand with nothing in it.
+fn Palm.loose(p: Palm) -> Fist { Fist { joints: [0.18, 0.16, 0.1], thumb: p.open } }
+/// One that is flat, as if it lay on a table.
+fn Palm.straight(p: Palm) -> Fist { Fist { joints: [0.02, 0.05, 0.03], thumb: p.thumb_below(p.roots.y) } }
+/// A fist with the index finger out, and the thumb over the others.
+fn Palm.pointing(p: Palm) -> Fist { Fist { joints: [1.35, 1.6, 1.0], thumb: p.thumb_around(p.fist(0.0), p.around_far(0.0) + p.finger * 2.0, p.lane - p.finger * 2.0), index: 0.04 } }
+/// One that has something lie on it whose lower side is `up` meters over the skin.
+fn Palm.below(p: Palm, up: f32) -> Fist { Fist { joints: [0.1, 0.2, 0.15], thumb: p.thumb_below(p.roots.y + up) } }
+/// One that has something flat of that thickness between the palm and the thumb, which lies on it. To the thumb it is the top of something very wide.
+fn Palm.pinching(p: Palm, thick: f32) -> Fist {
+    let wide: f32 = 0.5
+    let middle = math.Vec3.new(p.roots.x, p.skin().y + thick - wide, p.roots.z)
+    Fist { joints: [0.12, 0.14, 0.1], thumb: p.thumb_around(middle, wide + p.finger, p.lane) }
 }
 
 /// The middle of something of that thickness in the closed hand. It touches the palm and the first parts of the fingers, which begin beyond it.
 fn Palm.fist(p: Palm, thick: f32) -> math.Vec3 {
     let far = p.around_far(thick)
-    p.roots.add(p.rod.mul_vec3(math.Vec3.new(-far * std.f32.tan(p.around(thick).joints[0] * 0.5), far, 0.0)))
+    p.roots.add(p.rod.mul_vec3(math.Vec3.new(-far * std.f32.tan(p.bends(thick)[0] * 0.5), far, 0.0)))
 }
 
 /// The hand around a handle at `point`: its wrist and its turn. The handle goes on to `thumb` where the thumb is, and the fingers go to `fingers`
@@ -85,6 +155,13 @@ fn Palm.at_handle(p: Palm, point: math.Vec3, thumb: math.Vec3, fingers: math.Vec
 priv fn hand_like(size: f32, slope: f32, side: f32) -> (Frames, [[u64; 3]; 5]) {
     let f = Frames { turns: [math.Quat.IDENTITY], at: [math.Vec3.ZERO] }
     let fingers: [[u64; 3]; 5] = [[0; 3]; 5]
+    let thumb: [math.Vec3; 3] = [math.Vec3.new(0.027, 0.006, 0.032), math.Vec3.new(0.05, 0.017, 0.045), math.Vec3.new(0.08, 0.032, 0.053)]
+    for j in 0..3u64 {
+        fingers[0][j] = f.at.len()
+        let way = thumb[std.num.min(j + 1, 2)].sub(thumb[std.num.min(j, 1)]).mul(math.Vec3.new(1.0, 1.0, side))
+        f.at.push(thumb[j].mul(math.Vec3.new(1.0, 1.0, side)).scale(size))
+        f.turns.push(facing(way, math.Vec3.new(0.3, 0.0, -side)))
+    }
     for n in 1..5u64 {
         let z = 0.022 * (2.0 - n.to_f32())
         for (j, along) in [(0u64, 0.09f32), (1, 0.126), (2, 0.15)] {
@@ -121,6 +198,23 @@ test "a hand of any size closes around what is in it, with the thing between its
                     at = at.add(way.scale(p.parts[j]))
                 }
             }
+            // The thumb gets around the other side, beside the index finger. That of a small hand may not get around what is thick.
+            let (at, turns) = (p.thumb[0], p.around(thick).thumb)
+            for j in 0..3u64 {
+                let long = p.thumb[std.num.min(j + 1, 2)].distance(p.thumb[std.num.min(j, 1)])
+                let gap = f32.INFINITY
+                for i in 0..=20 {
+                    let off = at.add(turns[j].mul_vec3(math.Vec3.X).scale(long * i.to_f32() / 20.0)).sub(middle)
+                    gap = std.f32.min(gap, off.sub(along.scale(off.dot(along))).length() - thick * 0.5)
+                }
+                // Its last part touches. The middle one goes from a joint that is beside something thin to one that is over it, and is a little farther off between them.
+                assert gap > 0.6 * p.finger && (j == 0 || gap < (if j == 2 { 1.6 } else { 1.7 }) * p.finger || thick > 0.05 * size)
+                at = at.add(turns[j].mul_vec3(math.Vec3.X).scale(long))
+                if j > 0 { assert (at.sub(middle).dot(along) * side - p.lane).abs() < 0.006 * size }
+                // Its inner side is at the thing.
+                let inward = middle.sub(at)
+                assert turns[j].mul_vec3(math.Vec3.Y).dot(inward.sub(along.scale(inward.dot(along)))) > 0.0
+            }
         }
     } } }
 }
@@ -156,6 +250,34 @@ test "a figure whose fingers have no length is refused with its name and the joi
         try { let _ = Palm.of("Mannequin", f, 0, fingers, 1.0)?; "" } catch { ichor.scene.BadFile { path, why } => "$path: $why" }
     }
     assert why(1, 0, 0).contains("Mannequin: its joints rightIndexProximal and rightHand are at one place")
-    assert why(3, 2, 8).contains("its joints rightRingDistal and rightRingIntermediate are at one place")
-    assert why(2, 0, 1).contains("its joints rightMiddleProximal and rightIndexProximal are at one place")
+    assert why(3, 2, 11).contains("its joints rightRingDistal and rightRingIntermediate are at one place")
+    assert why(2, 0, 4).contains("its joints rightMiddleProximal and rightIndexProximal are at one place")
+    assert why(0, 1, 1).contains("its joints rightThumbProximal and rightThumbMetacarpal are at one place")
+}
+
+test "a thumb lies under what is on a flat hand, on what is flat in it, and over the fingers of a fist" {
+    for size in [0.7f32, 1.0] { for side in [1.0f32, -1.0] {
+        let (f, fingers) = hand_like(size, 0.25, side)
+        let p = Palm.of("someone", f, 0, fingers, side)?
+        let ends: fn(Palm, Fist) -> [math.Vec3; 3] = { p, fist =>
+            let (at, out) = (p.thumb[0], [math.Vec3.ZERO; 3])
+            for j in 0..3u64 {
+                at = at.add(fist.thumb[j].mul_vec3(math.Vec3.X).scale(p.thumb[std.num.min(j + 1, 2)].distance(p.thumb[std.num.min(j, 1)])))
+                out[j] = at
+            }
+            out
+        }
+        // At rest it is out of the palm.
+        assert ends(p, p.loose())[1].distance(p.thumb[2]) < 1.0e-4 && p.thumb[2].y > p.skin().y + 0.01 * size
+        for e in ends(p, p.straight()) { assert e.y < p.roots.y + 0.002 }
+        for e in ends(p, p.below(0.004)) { assert e.y < p.roots.y + 0.006 }
+        // Something flat is under its skin, which is as far from the joints as that of the fingers.
+        for thick in [0.004f32, 0.02] { for j in 1..3u64 { assert (ends(p, p.pinching(thick))[j].y - p.skin().y - thick - p.finger).abs() < 0.004 * size } }
+        // The fingers of a fist are around nothing, with the thumb around them.
+        let (middle, along) = (p.fist(0.0), p.rod.mul_vec3(math.Vec3.Z))
+        for j in 1..3u64 {
+            let off = ends(p, p.pointing())[j].sub(middle)
+            assert off.sub(along.scale(off.dot(along))).length() > p.around_far(0.0) + p.finger * 1.9
+        }
+    } }
 }

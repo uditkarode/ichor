@@ -15,7 +15,8 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let s: State = load(raw)
         s.keeps = Sys.allocate(1, keeps.len() + 1)
         let _ = Sys.put_bytes(s.keeps, keeps, keeps.len())
-        s.pipelines = s.open_pipelines()
+        // The one file that earlier engines had for all pipelines.
+        drop_file(std.path.join(keeps, "pipelines.bin"))
         store(raw, s)
         for i in 0..ORDERS + 1 {
             let o: Order = load(s.order(i))
@@ -438,13 +439,6 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let s: State = load(dev.raw)
         let d = s.desk()
         s.submit_uploads(mut d)
-        let m: Moving = load(s.moving)
-        if m.made > 0 {
-            s.keep_pipelines()
-            m = load(s.moving)
-            m.made = 0
-            store(s.moving, m)
-        }
         let i: u64 = 0
         while load<Order>(s.order(i)).taken == 1 { i += 1 }
         // More command buffers at once than this backend has.

@@ -32,7 +32,7 @@ priv fn group(pairs: u64, walkers: u64) -> (People, ichor.motion.Motion) fails {
 
     let body = someone()
     let p = People { cast: ichor.people.Cast.new(body.still_movements(1.3)), all: [], crowds: [], walkers: [], pairs: [], dice: ichor.people.Dice.new(11), bones: [], first_rig: 0, seats, placed: [], plans: [] }
-    p.cast.add("someone", body)?
+    p.cast.add("someone", body, ichor.people.Outline {})?
     if body.person is .Some(who) { p.plans.append_move([ichor.motion.DollPlan.new(body, who)]) }
     p.crowds.append_move([ichor.crowd.Crowd.new(s, math.Vec3.new(0.0, 1.7, 0.0), [], 0)])
     for _ in 0..pairs * 2 + walkers { p.bones.push([]) }
@@ -206,7 +206,7 @@ priv fn with_clips() -> ichor.people.Cast fails { ichor.scene.BadFile } {
         clips.append_move([move m])
     }
     let cast = ichor.people.Cast.new(move clips)
-    cast.add("someone", body)?
+    cast.add("someone", body, ichor.people.Outline {})?
     cast
 }
 

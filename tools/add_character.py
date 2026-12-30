@@ -2,8 +2,11 @@
 # requires-python = ">=3.12,<3.14"
 # dependencies = [
 #     "DracoPy==2.2.0", "meshoptimizer==0.2.30a0", "etcpak==0.9.15", "numba==0.68.1",
-#     "pillow==13.0.0", "numpy==2.5.5", "scipy==1.18.1",
+#     "pillow==13.0.0", "numpy==2.5.5", "scipy==1.18.1", "gpytoolbox==0.3.8",
 # ]
+# [tool.uv]
+# # gpytoolbox 0.3.8 asks for older ones, and remeshes to the same points with these.
+# override-dependencies = ["numpy==2.5.5", "scipy==1.18.1"]
 # ///
 """Makes a figure for a game out of a model of a person or an animal, as `ichor add character` does.
 
@@ -71,14 +74,14 @@ def add(args):
     sheet = game / "out" / f"{args.name}.png"
     with tempfile.TemporaryDirectory() as scratch:
         made = pathlib.Path(scratch) / "made"
-        groups, counts = figure_look.write(fitted, made, args.name, told)
+        groups, counts, dressed = figure_look.write(fitted, made, args.name, told)
         slides = figure_sheet.slide(fitted, figure_sheet.Clip(fitted.std, "walk_neutral_01"))
         figure_sheet.sheet(fitted, sheet)
         file = put_in(game, made, args.name)
     notes = model.left_out + fitted.notes
     return {
         "ok": True, "name": args.name, "file": str(file), "person": told.person, "height": round(fitted.body.height, 2), "triangles": dict(zip(("near", "middle", "far"), counts)),
-        "foot_slide_cm": round(slides, 1), "materials": figure_told.materials(model, told), "face_moves": face, "moves_with": figure_told.carried(told), "lacks": figure_told.lacking(model, told),
+        "foot_slide_cm": round(slides, 1), "materials": figure_told.materials(model, told), "wears_garments": "no: " + dressed if dressed else "yes", "face_moves": face, "moves_with": figure_told.carried(told), "lacks": figure_told.lacking(model, told),
         "source": told.source, "license": told.license, "sheet": str(sheet), "use": f'figure: "{args.name}"',
     } | ({"notes": notes} if notes else {})  # fmt: skip
 

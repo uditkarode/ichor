@@ -11,16 +11,19 @@ float shade_share(FRAME, float3 sun) {
 // The distance that stands for a free way to the sun.
 #define SUN_OPEN 60000.0f
 
+// The share of the sun's light that the ray of a pixel found: all of it, none, or what goes straight on through thin cloth.
+float sun_seen(FRAME, uint at) { return float(F.sun_far[at]) >= SUN_OPEN ? 1.0f : cloth_here(F) == CLOTH_OPEN ? float(F.sun_left[at]) : 0.0f; }
+
 // How far a ray to the sun gets from each pixel, or a negative number where none is sent.
 KERNEL_HOLES(find_sun) {
     Pixel x = primary_pixel(F, pixel_index(F, px));
-    float far_ = -1.0f;
+    float far_ = -1.0f, left = 0.0f;
     // Solid glass gives back no light of its own.
     if (x.t >= 0.0f && ((x.diffuse | x.f0) & 0xffffffu) != 0u && shows(F, sun_at(F, x.p))) {
         uint flags = pixel_flags(x), rng = random_seed(px, F.frame, 61u);
         float3 d = sun_from(F, px), ng = unpack_direction(x.ng);
         bool front = dot(d, ng) > 0.0f, faces = dot(d, unpack_direction(x.n)) > 0.0f, skin = (flags & MATERIAL_SKIN) != 0u, hair = (flags & MATERIAL_HAIR) != 0u;
-        if ((flags & PIXEL_IN_JOINT) != 0u) far_ = 0.01f;
+        if ((flags & (PIXEL_IN_JOINT | MATERIAL_CLOTH)) == PIXEL_IN_JOINT) far_ = 0.01f;
         else if (hair || (flags & MATERIAL_PASSES) != 0u || (front && faces) || (skin && (front || faces))) {
             float3 from_ = offset_origin(x.p, front || skin ? ng : -ng);
             uint at = pixel_index(F, px);
@@ -34,9 +37,11 @@ KERNEL_HOLES(find_sun) {
             }
             if (hair) from_ += d * hair_depth(unpack_color(x.f0).rgb, random(rng));
             far_ = trace_until(F, holes, from_, d, SUN_OPEN);
+            if (far_ < SUN_OPEN && cloth_here(F) == CLOTH_OPEN) left = luminance(light_left_holes(F, holes, from_, d, SUN_OPEN));
         }
     }
     F.sun_far[pixel_index(F, px)] = half(far_);
+    if (cloth_here(F) == CLOTH_OPEN) F.sun_left[pixel_index(F, px)] = half(left);
 }
 
 // Neighbors along a strand count more for a pixel with hair than those beside it, which are other strands.
@@ -61,24 +66,24 @@ float sun_around(FRAME, uint2 px, Pixel x, float own, OUT(bool) full, OUT(float)
     if (own < 0.0f) return 0.0f;
     int2 size = int2(F.size);
     bool open = own >= SUN_OPEN, mixed = false, hair = (pixel_flags(x) & MATERIAL_HAIR) != 0u;
-    float way = open ? 0.0f : own, blocked = open ? 0.0f : 1.0f;
+    float way = open ? 0.0f : own, blocked = open ? 0.0f : 1.0f, own_seen = sun_seen(F, pixel_index(F, px));
     for (int i = 0; i < 16; i++) {
         int k = i & 7, reach = i < 8 ? 1 : 3;
         int2 p = int2(px) + int2(k < 3 ? -1 : k < 5 ? 0 : 1, k == 0 || k == 3 || k == 5 ? -1 : k == 1 || k == 6 ? 0 : 1) * reach;
         if (any(p < int2(0)) || any(p >= size)) continue;
         float v = float(F.sun_far[pixel_index(F, uint2(p))]);
         if (v < 0.0f) continue;
-        mixed = mixed || (v >= SUN_OPEN) != open;
+        mixed = mixed || abs(sun_seen(F, pixel_index(F, uint2(p))) - own_seen) > 1e-3f;
         if (v < SUN_OPEN) { way += v; blocked += 1.0f; }
     }
     // Hair is finer than a pixel.
     full = open && !mixed && !hair;
-    if (!mixed) return open ? 1.0f : 0.0f;
+    if (!mixed) return own_seen;
     // Edges of up to two pixels are sharper without it.
     float spread = min(2.0f * SUN_RADIUS * (way / blocked) / (x.t * F.pixel_angle) * 0.25f, 2.0f);
     // How deep a ray starts in hair is up to chance.
     if (hair) spread = 1.0f;
-    if (spread < 0.6f) return open ? 1.0f : 0.0f;
+    if (spread < 0.6f) return own_seen;
     // One over the depth changes evenly over the picture of a plane.
     float3 ng = unpack_direction(x.ng);
     float depth = tex_read(F.depth, px).x, away = dot(float3(x.p) - F.camera_position, ng);
@@ -91,7 +96,7 @@ float sun_around(FRAME, uint2 px, Pixel x, float own, OUT(bool) full, OUT(float)
             if (any(p < int2(0)) || any(p >= size)) continue;
             float v = float(F.sun_far[pixel_index(F, uint2(p))]);
             if (v < 0.0f) continue;
-            float seen = v >= SUN_OPEN ? 1.0f : 0.0f, w = exp(-0.5f * float(k * k + y * y) / (spread * spread));
+            float seen = sun_seen(F, pixel_index(F, uint2(p))), w = exp(-0.5f * float(k * k + y * y) / (spread * spread));
             // Strands beside each other can be in the light and in the shade.
             if (hair) w = combed_weight(c, float2(float(k), float(y)));
             all_sum += seen * w;
@@ -314,8 +319,8 @@ void shade_pixel(FRAME, HOLES, uint2 px, bool clean) {
             float3 d = sun_from(F, px);
             float pdf;
             float far_ = float(F.sun_far[at]);
-            bool open = far_ >= SUN_OPEN, full;
-            float rays, around = sun_around(F, px, x, far_, full, rays);
+            bool full;
+            float rays, around = sun_around(F, px, x, far_, full, rays), seen = far_ < 0.0f ? 0.0f : sun_seen(F, at);
             if (F.steady_light != 0u) sunlit = around = sun_over_time(F, px, x, around, rays);
             if (around > 0.0f) {
                 float3 from_ = unpack_direction(x.ng);
@@ -326,7 +331,7 @@ void shade_pixel(FRAME, HOLES, uint2 px, bool clean) {
                 // The oil on skin and the skin under it get their light at different points. Where the light enters is up to
                 // chance and differs by color, so only what it changes against light that enters here is weighted by that.
                 Entrance e = F.entries[at];
-                float3 film = open ? brdf_eval_layer(m, v, d, true, pdf) : float3(0.0f), here = open ? brdf_eval_layer(m, v, d, false, pdf) : float3(0.0f);
+                float3 film = seen > 0.0f ? brdf_eval_layer(m, v, d, true, pdf) * seen : float3(0.0f), here = seen > 0.0f ? brdf_eval_layer(m, v, d, false, pdf) * seen : float3(0.0f);
                 float3 sum = unpack_light(e.weight) * (m.diffuse * skin_light(e.sun) - here);
                 Surface s;
                 s.p = x.p;
@@ -353,7 +358,7 @@ void shade_pixel(FRAME, HOLES, uint2 px, bool clean) {
             } else {
                 direct = (pixel_is_cloth(x) ? brdf_eval(woven_brdf(x, v), v, d, pdf) : brdf_eval(m, v, d, pdf)) * sun;
                 if (m.hair || F.steady_light != 0u) light += direct * around;
-                else if (open) light += direct;
+                else light += direct * seen;
                 given = around;
             }
             if (F.denoiser != DENOISER_OWN) {

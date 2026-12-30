@@ -35,6 +35,28 @@ priv fn picture_key(f: ichor.scene.TextureFile, limit: u32) -> str needs { std.s
     "$own ${at.len} ${at.modified}"
 }
 
+/// Shows another picture in place of texture `number` of the scene.
+fn World.change_picture(mut w: World, dev: ichor.gpu.Device, number: u32, to: ichor.scene.TextureFile, limit: u32) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, ichor.scene.BadFile } {
+    let i = number.to_u64()
+    let key = picture_key(to, limit)?
+    let old = std.mem.replace(mut w.texture_keys[i], key.clone())
+    if old == key { return }
+    let t = match w.kept.pictures.lookup(key) {
+        .Some(t) => t
+        .None => {
+            let packing = Packing {}
+            defer { let _ = try { packing.finish(dev)? } }
+            packing.load_picture(dev, w.kept.bake.for_pictures(dev)?, to, limit)?
+        }
+    }
+    w.kept.pictures.insert(key, t)
+    w.texture_words[i * 2] = t.handle.to_u32()
+    w.texture_words[i * 2 + 1] = (t.handle >> 32).to_u32()
+    let new = upload(dev, w.texture_words)?
+    ichor.gpu.Gpu.free_buffer(dev, std.mem.replace(mut w.textures, new))
+    if !w.texture_keys.contains(old) { if w.kept.pictures.remove(old) is .Some(gone) { ichor.gpu.Gpu.free_texture(dev, gone) } }
+}
+
 /// The number of a mesh in its own space.
 priv fn mesh_number(s: ichor.scene.Scene, m: u32, holes: Holes) -> u64 {
     let mesh = s.meshes[m.to_u64()]
@@ -70,9 +92,11 @@ priv fn structures_of(dev: ichor.gpu.Device, geometries: [ichor.gpu.TriangleGeom
 
 /// Gives back what the graphics card holds for a world, apart from what `next` took over.
 fn World.free(w: World, dev: ichor.gpu.Device, next: Kept) needs { ichor.gpu.Gpu } {
-    for b in [w.positions, w.vertices, w.indices, w.instances, w.materials, w.textures, w.light_refs, w.lights, w.facets, w.first_facet, w.aliases, w.lamps, w.lamp_spots, w.lamp_parts, w.placements, w.groups, w.before, w.waiting, w.bent, w.bones, w.bodies.rest, w.bodies.points, w.blown, w.cloth.places, w.positions_before, w.vessel_words] {
+    for b in [w.positions, w.vertices, w.indices, w.instances, w.materials, w.textures, w.light_refs, w.lights, w.facets, w.first_facet, w.aliases, w.lamps, w.lamp_spots, w.lamp_parts, w.placements, w.groups, w.before, w.waiting, w.bent, w.bones, w.bodies.rest, w.bodies.points, w.blown, w.cloth.places, w.positions_before, w.cloth_parts, w.cloth_pieces, w.cloth_sums, w.cloth_boxes, w.vessel_words] {
         ichor.gpu.Gpu.free_buffer(dev, b)
     }
+    for x in w.sheets { x.free(dev) }
+    for x in w.cabins { x.fitting.free(dev) }
     for b in w.glowing.buffers() { ichor.gpu.Gpu.free_buffer(dev, b) }
     ichor.gpu.Gpu.free_accel(dev, w.accel)
     w.copies.free(dev)

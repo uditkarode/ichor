@@ -4,7 +4,8 @@ namespace ichor.clothes
 
 /// What a part of the drawn mesh is made of.
 pub enum Stuff {
-    Cloth { fabric: str, dye: math.Vec3 }
+    /// `own` tells that the pieces keep this color when the garment is dyed.
+    Cloth { fabric: str, dye: math.Vec3, own: bool }
     Thread { color: math.Vec3 }
     Metal { of: str, dye: Option<math.Vec3> }
 }
@@ -14,7 +15,7 @@ pub struct Part {
     pub stuff: Stuff
     pub wraps: Vec<ichor.cloth.Wrap> = []
     /// For cloth, where the vertex lies on the garment's `Atlas`, in meters, with x across the warp and y along it. For threads, how far around
-    /// and how many turns along it is. For metal, places on its surface in meters.
+    /// and how many turns along it is. For metal, places in the pictures of `metal_pictures` in meters, with the rim of what is round `RIM` from the middle.
     pub uv: Vec<math.Vec2> = []
     pub indices: Vec<u32> = []
 }
@@ -23,19 +24,24 @@ pub struct Details { pub parts: Vec<Part>, pub atlas: Atlas }
 
 pub fn Details.triangles(d: Details) -> u64 { d.parts.fold(0u64) { n, p => n + p.indices.len() / 3 } }
 
-/// All pieces side by side on one sheet, each turned so that its warp goes up. `shifts` is what is added to a piece's place on the bolt.
-pub struct Atlas { pub shifts: Vec<math.Vec2> = [], pub size: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 } }
+/// All pieces side by side on one sheet, each turned so that its warp goes up. `shifts` is what is added to a piece's place on the bolt. `backs` is the same
+/// for the second pieces on the inside of those that are faced, whose places on the bolt are mirrored: x is below zero where it is above on the first.
+pub struct Atlas { pub shifts: Vec<math.Vec2> = [], pub backs: Vec<Option<math.Vec2>> = [], pub size: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 } }
 
 /// How fine a mesh is: at most so many triangles, the sizes of those on plain cloth and along edges, and how many pieces round things have.
 @derive(Copy) pub struct Distance { pub most: u64, pub plain: f32, pub edge: f32, pub round: u64, pub puckers: bool, pub stitch: u64, pub around: u64 }
 
 /// From near to far. A pixel of a 4K picture with a view of 40 degrees is a quarter of a millimeter at 1.3 m, one at 5 m, and three at 15 m.
 pub const DISTANCES: [Distance; 4] = [
-    Distance { most: 600_000, plain: 0.0055, edge: 0.0013, round: 6, puckers: true, stitch: 5, around: 4 }
+    Distance { most: 600_000, plain: 0.0055, edge: 0.0013, round: 6, puckers: true, stitch: 4, around: 4 }
     Distance { most: 150_000, plain: 0.010, edge: 0.0034, round: 3, puckers: true, stitch: 2, around: 2 }
     Distance { most: 40_000, plain: 0.020, edge: 0.012, round: 2, puckers: false, stitch: 0, around: 0 }
     Distance { most: 10_000, plain: 0.045, edge: 0.034, round: 1, puckers: false, stitch: 0, around: 0 }
 ]
+
+/// How large the triangles of plain cloth are when a mesh has to do with fewer than it would like. They stay small enough for the folds of the simulated
+/// cloth to look round, so what is sewn gets coarser before them.
+fn Distance.plainest(d: Distance, grow: f32) -> f32 { d.plain * std.f32.min(grow, 1.5) }
 
 /// Finds the triangle of the simulated cloth that a place on a piece is in.
 struct Finder { laid: Vec<Laid>, low: Vec<math.Vec2>, across: Vec<u64>, cells: Vec<Vec<Vec<u32>>> }
@@ -50,10 +56,11 @@ fn Finder.new(pieces: u64, laid: [Laid]) -> Finder {
         let (low, high) = (math.Vec2.splat(std.f32.MAX), math.Vec2.splat(-std.f32.MAX))
         for t in laid { if t.piece.to_u64() == i { for q in t.at { low = low.min(q); high = high.max(q) } } }
         if low.x > high.x { low = math.Vec2.ZERO; high = math.Vec2.ZERO }
-        let across = ((high.x - low.x) / WIDE).to_u64() + 1
+        let last = high.sub(low).scale(1.0 / WIDE)
+        let across = last.x.to_u64() + 1
         f.low.push(low)
         f.across.push(across)
-        f.cells.push([[] for _ in 0..across * (((high.y - low.y) / WIDE).to_u64() + 1)])
+        f.cells.push([[] for _ in 0..across * (last.y.to_u64() + 1)])
     }
     for k in 0..laid.len() {
         let t = laid[k]
@@ -100,7 +107,7 @@ fn Finder.spot(f: Finder, piece: u32, p: math.Vec2) -> ichor.cloth.Spot {
 }
 
 /// What the details of one garment are made from.
-struct Maker { garment: view Garment, relief: Relief, finder: Finder, simulated: Vec<bool>, atlas: Atlas, level: Distance }
+struct Maker { garment: view Garment, relief: Relief, finder: Finder, simulated: Vec<bool>, covers: Vec<Overlap>, atlas: Atlas, level: Distance }
 
 /// A direction on a piece as the weft, the warp and the outside of the cloth have it.
 priv fn in_cloth(p: Panel, v: math.Vec3) -> math.Vec3 { math.Vec3.new(p.warp.y * v.x - p.warp.x * v.y, p.warp.x * v.x + p.warp.y * v.y, v.z) }
@@ -124,14 +131,20 @@ fn Maker.goes(m: Maker, piece: u32, at: math.Vec2) -> (Place, math.Vec2) {
 /// How far out of the smooth cloth the outside of a piece is.
 fn Maker.height(m: Maker, piece: u32, at: math.Vec2) -> f32 {
     let h = m.relief.height(piece, at)
-    let own = if m.level.puckers { h.sum() } else { h.layers }
+    // Short ridges take triangles that are much smaller than they are.
+    let own = if !m.level.puckers { h.layers } else if m.level.edge > 0.002 { h.sum() - h.short } else { h.sum() }
     if piece.to_u64() < m.garment.panels.len() { return own }
     if m.simulated[piece.to_u64()] { return own + thickness(m.garment.piece(piece).fabric) }
+    // What is turned in at the edges of a facing makes it thicker towards the body.
+    if m.relief.behind(m.garment, piece) { return m.lift_facing(piece, at) + own - h.layers * 2.0 }
     own + m.relief.lift(m.garment, piece, at)
 }
 
 /// Hangs a vertex on the cloth. `normal` and `tangent` are directions on the piece, with z out of it.
-fn Maker.hang(m: Maker, piece: u32, at: math.Vec2, out: f32, normal: math.Vec3, tangent: math.Vec3) -> ichor.cloth.Wrap {
+fn Maker.hang(m: Maker, piece: u32, at: math.Vec2, out: f32, normal: math.Vec3, tangent: math.Vec3) -> ichor.cloth.Wrap { m.hang_at(piece, at, m.gives_way(piece, at, out), normal, tangent) }
+
+/// The same exactly so far out, whatever lies over it.
+priv fn Maker.hang_at(m: Maker, piece: u32, at: math.Vec2, out: f32, normal: math.Vec3, tangent: math.Vec3) -> ichor.cloth.Wrap {
     let (p, turn) = m.goes(piece, at)
     let on = m.garment.piece(p.piece)
     let n = in_cloth(on, turned_by(normal, turn)).normalize_or_zero()
@@ -139,8 +152,16 @@ fn Maker.hang(m: Maker, piece: u32, at: math.Vec2, out: f32, normal: math.Vec3, 
     ichor.cloth.Wrap { spot: m.finder.spot(p.piece, p.at), out, normal: n, tangent: t.sub(n.scale(n.dot(t))).normalize_or_zero() }
 }
 
+/// Hangs a vertex of something stiff that is fixed at one place of a piece, `beside` from there.
+fn Maker.fixed(m: Maker, piece: u32, at: math.Vec2, beside: math.Vec2, out: f32, normal: math.Vec3, tangent: math.Vec3) -> ichor.cloth.Wrap {
+    let (p, turn) = m.goes(piece, at)
+    let b = in_cloth(m.garment.piece(p.piece), turned_by(beside.extend(0.0), turn))
+    ichor.cloth.Wrap { beside: math.Vec2.new(b.x, b.y), ..m.hang_at(piece, at, out, normal, tangent) }
+}
+
 /// A piece of the drawn mesh before it hangs on the cloth: places on the piece with their heights, and where they lie on the bolt.
-struct Skin { at: Vec<math.Vec2> = [], height: Vec<f32> = [], bolt: Vec<math.Vec2> = [], corners: Vec<[u32; 3]> = [] }
+/// `back` is for the second piece of a faced one, drawn as if one saw it from outside: see `Maker.back_of`.
+struct Skin { at: Vec<math.Vec2> = [], height: Vec<f32> = [], bolt: Vec<math.Vec2> = [], corners: Vec<[u32; 3]> = [], back: bool = false }
 
 fn Skin.add(mut s: Skin, at: math.Vec2, height: f32, bolt: math.Vec2) -> u32 {
     s.at.push(at)
@@ -153,7 +174,7 @@ fn Skin.add(mut s: Skin, at: math.Vec2, height: f32, bolt: math.Vec2) -> u32 {
 @derive(Copy) struct Rim { vertex: u32, out: math.Vec2, edge: u32, inner: bool }
 
 /// The way of a line around `s`, evened out over a millimeter to both sides.
-priv fn way_at(l: Course, s: f32) -> math.Vec2 {
+fn way_at(l: Course, s: f32) -> math.Vec2 {
     let way = l.at(std.f32.min(s + 0.001, l.long())).0.sub(l.at(std.f32.max(s - 0.001, 0.0)).0)
     way.normalize_or_zero()
 }
@@ -162,7 +183,7 @@ priv fn way_at(l: Course, s: f32) -> math.Vec2 {
 priv fn Finish.inset(f: Finish) -> f32 { if f.ending == .Fold || f.ending == .Lap { f.stack * 0.5 } else { 0.0 } }
 
 /// Lays points along the border of a piece, moved in by where its edges begin to bend.
-priv fn Maker.border(m: Maker, piece: u32, step: f32, mut skin: Skin) -> (Vec<math.Vec2>, Vec<Rim>) {
+fn Maker.border(m: Maker, piece: u32, step: f32, mut skin: Skin) -> (Vec<math.Vec2>, Vec<Rim>) {
     let shape = m.relief.shapes[piece.to_u64()]
     let finishes = m.relief.finishes[piece.to_u64()]
     let count = shape.edges.len()
@@ -191,9 +212,12 @@ priv fn Maker.border(m: Maker, piece: u32, step: f32, mut skin: Skin) -> (Vec<ma
             let angle = std.f32.atan2(turn, o.dot(u))
             let n = if m.level.round > 2 { std.f32.ceil(angle / 0.45).to_u64() } else { 1 }
             for i in 0..=n {
+                let (edge, inner) = (if i * 2 <= n { before } else { e }, i > 0 && i < n)
+                // What goes on below the next piece ends with its seam.
+                if inner && finishes[edge].ending == .Tongue { continue }
                 let w = angle * i.to_f32() / n.to_f32()
                 let (x, y) = (std.f32.cos(w), std.f32.sin(w))
-                rims.push(Rim { vertex, out: math.Vec2.new(o.x * x - o.y * y, o.x * y + o.y * x), edge: (if i * 2 <= n { before } else { e }).to_u32(), inner: i > 0 && i < n })
+                rims.push(Rim { vertex, out: math.Vec2.new(o.x * x - o.y * y, o.x * y + o.y * x), edge: edge.to_u32(), inner })
             }
         } else {
             rims.push(Rim { vertex, out: o.add(u).normalize_or_zero(), edge: e.to_u32(), inner: false })
@@ -216,47 +240,61 @@ priv fn Maker.border(m: Maker, piece: u32, step: f32, mut skin: Skin) -> (Vec<ma
     (line, rims)
 }
 
-/// The way over an edge as places farther out, the height there, and how much cloth lies on the way.
-priv fn Maker.over_edge(m: Maker, piece: u32, rim: Rim, base: math.Vec2) -> Vec<(f32, f32, f32)> {
+/// In how many steps the part of a hem goes on that is folded to the inside. A wide one has to follow the folds of the cloth.
+fn Maker.steps_inside(m: Maker, piece: u32) -> u64 {
+    let wide: f32 = 0.0
+    if !m.garment.piece(piece).faced { for f in m.relief.finishes[piece.to_u64()] { if f.ending == .Fold { wide = std.f32.max(wide, f.fold) } } }
+    std.num.clamp(std.f32.ceil(wide / (m.level.plain * 1.6)).to_u64(), 2, 8)
+}
+
+/// The way over an edge as places farther out, the height there, and how much cloth lies on the way. All ways of a piece have as many places.
+fn Maker.over_edge(m: Maker, piece: u32, rim: Rim, base: math.Vec2, back: bool, steps: u64) -> Vec<(f32, f32, f32)> {
     let f = m.relief.finishes[piece.to_u64()][rim.edge.to_u64()]
     let top = m.height(piece, base)
     let t = thickness(m.garment.piece(piece).fabric) * PRESSED
     let n = m.level.round
     let out: Vec<(f32, f32, f32)> = []
     match f.ending {
+        .Fold if m.garment.piece(piece).faced => { out = m.to_middle(piece, f.inset(), top) }
         .Fold => {
             let r = f.stack * 0.5
+            // The fold of a twisted hem goes out and in along with its ridges.
+            let wavy = if m.level.puckers { f.twist * 0.6 * m.relief.height(piece, base).waves } else { 0.0 }
             for k in 1..=n {
                 let w = std.f32.PI * k.to_f32() / n.to_f32()
-                out.push((r * std.f32.sin(w), top - r * (1.0 - std.f32.cos(w)), r * w))
+                out.push(((r + wavy) * std.f32.sin(w), top - r * (1.0 - std.f32.cos(w)), r * w))
             }
             // Between two folds only one of them goes on inside.
             let far_ = if rim.inner { 0.0005 } else { std.f32.max(f.fold - r, 0.0005) }
-            for x in [0.5f32, 1.0] { out.push((-far_ * x, m.height(piece, base.sub(rim.out.scale(far_ * x))) - f.stack, r * std.f32.PI + far_ * x)) }
+            for k in 1..=steps { let x = k.to_f32() / steps.to_f32(); out.push((-far_ * x, m.height(piece, base.sub(rim.out.scale(far_ * x))) - f.stack, r * std.f32.PI + far_ * x)) }
             out.push((-far_ - 0.0002, out[out.len() - 1].1 + t * 0.9, r * std.f32.PI + far_ + t * 0.9))
         }
         .Lap => {
             let r = f.stack * 0.5
             // Both sides of a seam that nothing holds flat bend in and meet.
             let valley = if f.other is .Some(o) { m.relief.finishes[o.piece.to_u64()][o.edge.to_u64()].ending == .Lap } else { false }
-            let deep: f32 = if valley { -0.0011 } else { -0.0004 }
+            let deep: f32 = if back { m.middle(piece) * 2.0 + 0.0002 } else if valley { -0.0011 } else { -0.0004 }
+            // A fold is round below as well, so there is a dark gap between it and what it lies on. Two that meet end where they touch.
+            let turn = std.f32.PI * (if valley || back { 0.5 } else { 0.8 })
             for k in 1..=n {
-                let w = std.f32.PI * 0.5 * k.to_f32() / n.to_f32()
+                let w = turn * k.to_f32() / n.to_f32()
                 out.push((r * std.f32.sin(w), std.f32.max(top - r * (1.0 - std.f32.cos(w)), deep), r * w))
             }
-            let wall = std.f32.max(out[out.len() - 1].1 - deep, 0.0)
-            out.push((r, deep, r * std.f32.PI * 0.5 + wall))
-            for _ in 0..2 { out.push((r, deep, r * std.f32.PI * 0.5 + wall)) }
+            let last = out[out.len() - 1]
+            out.push((last.0, deep, r * turn + std.f32.max(last.1 - deep, 0.0)))
         }
         .Tongue => {
             let long = if f.other is .Some(_) { 0.002 } else { 0.007 }
-            for k in 1..=n + 3 { let x = long * std.f32.min(k.to_f32() / 2.0, 1.0); out.push((x, top - 0.0001 * std.f32.min(k.to_f32(), 2.0), x)) }
+            for k in 1..=3u64 { let x = long * std.f32.min(k.to_f32() / 2.0, 1.0); out.push((x, top - 0.0001 * std.f32.min(k.to_f32(), 2.0), x)) }
         }
         .Cut => {
-            out.push((0.0, top - t, t))
-            for _ in 1..n + 3 { out.push((-0.001, top - t, t + 0.001)) }
+            let p = m.garment.piece(piece)
+            let thick = if p.faced { t } else { thickness(p.fabric) * p.layers.to_f32() }
+            out.push((0.0, top - thick, thick))
+            out.push((-0.001, top - thick, thick + 0.001))
         }
     }
+    while out.len() < n + steps + 1 { out.push(out[out.len() - 1]) }
     out
 }
 
@@ -290,40 +328,59 @@ priv fn Spread.offer(mut s: Spread, p: math.Vec2, reach: f32) {
     s.put(p)
 }
 
-/// How large triangles are around a place: small in and beside bands, and larger with the distance to them.
+/// Cloth that is creased by more than this angle goes around the crease within a few millimeters.
+const FOLDS_OVER: f32 = 1.5
+
+/// How large triangles are around a place: small in and beside bands and at folds, and larger with the distance to them.
 priv fn Maker.size_at(m: Maker, piece: u32, p: math.Vec2, grow: f32) -> f32 {
     let g = m.relief.grids[piece.to_u64()]
-    let c = p.sub(g.low).scale(1.0 / SQUARE)
-    let cell = std.num.min(std.f32.max(c.y, 0.0).to_u64(), g.up - 1) * g.across + std.num.min(std.f32.max(c.x, 0.0).to_u64(), g.across - 1)
-    let size = m.level.plain * grow
+    let cell = g.cell(p)
+    let size = m.level.plainest(grow)
+    if m.level.puckers {
+        for k in g.ridges[cell] {
+            let x = m.relief.ridges[k.to_u64()]
+            if x.near(p) is .Some((_, off)) { size = std.f32.min(size, std.f32.max(x.size.y * 0.42, m.level.edge) * grow + std.f32.max(off.abs() - 1.5, 0.0) * x.size.y * 0.2) }
+        }
+    }
     for n in g.near[cell] {
         let b = m.relief.bands[n.band.to_u64()]
         let d = b.line.nearest(p, n.first.to_u64(), n.last.to_u64()).1
         let far_ = std.f32.max(if d < 0.0 { -d } else { d - b.finish.wide }, 0.0)
         size = std.f32.min(size, m.level.edge * 1.35 * grow + far_ * 0.3)
     }
+    for c in m.garment.creases { if c.piece == piece && c.angle >= FOLDS_OVER { size = std.f32.min(size, m.level.edge * 1.35 * grow + nearest_on(c.a, c.b, p).1 * 0.3) } }
     size
 }
 
 /// Cuts a piece into triangles that are fine where it is sewn.
-fn Maker.skin(m: Maker, piece: u32, grow: f32) -> Skin {
-    let skin = Skin {}
+fn Maker.skin(m: Maker, piece: u32, grow: f32, back: bool) -> Skin {
+    let skin = Skin { back }
     let level = m.level
     let step = level.edge * grow
     let (border, rims) = m.border(piece, step, mut skin)
     let s = Spread.new(border, std.f32.max(step, 0.0008))
     for p in border { s.put(p) }
     let free: fn([math.Vec2], math.Vec2) -> bool = { border, p => is_inside(border, p) }
-    // First come the lines that shape what is sewn: a row of points in each hole and one between them, with others close beside.
-    if level.stitch > 4 {
+    // First come folds. A row of points lies on each of them, with one beside it on both sides, so that no triangle reaches from one side to the other. The
+    // points on it are so close that none of those that come later gets between two of them.
+    for c in m.garment.creases {
+        if c.piece != piece || c.angle < FOLDS_OVER { continue }
+        let beside = left_of(c.b.sub(c.a).normalize_or_zero())
+        for (off, apart) in [(0.0f32, 0.8f32), (1.2, 1.35), (-1.2, 1.35)] {
+            let n = std.num.max(std.f32.ceil(c.a.distance(c.b) / (step * apart)).to_u64(), 1)
+            for i in 0..=n { let p = c.a.lerp(c.b, i.to_f32() / n.to_f32()).add(beside.scale(step * off)); if free(border, p) { s.offer(p, step * 0.6) } }
+        }
+    }
+    // Then the lines that shape what is sewn: points in each hole and between two of them, and others beside the dent that the thread draws.
+    if level.stitch > 2 {
         for w in m.relief.rows {
             if w.piece != piece { continue }
-            for side in [0.0f32, -0.00062, 0.00062] {
+            for side in m.relief.beside(w) {
                 for i in 0..w.holes.len() * 2 - 1 {
                     let at = if i % 2 == 0 { w.holes[i / 2] } else { (w.holes[i / 2] + w.holes[i / 2 + 1]) * 0.5 }
                     let (p, way) = w.line.at(at)
                     let q = p.add(left_of(way).scale(side))
-                    if free(border, q) { s.offer(q, 0.00045 * grow) }
+                    if free(border, q) { s.offer(q, 0.0008 * grow) }
                 }
             }
         }
@@ -332,7 +389,7 @@ fn Maker.skin(m: Maker, piece: u32, grow: f32) -> Skin {
         if b.piece != piece || (b.finish.wide == 0.0 && b.finish.waves == 0.0) { continue }
         let f = b.finish
         // Both sides of the step where the layers below end, and what is beyond it.
-        let beside: Vec<(f32, f32)> = if f.wide > 0.0 { [(f.wide - 0.0009, 1.0f32), (f.wide, 1.0), (f.wide + 0.0009, 1.0), (f.wide + 0.0009 + step * 1.6, 1.5)] } else { [(step * 1.4, 1.3f32), (-step * 1.4, 1.3)] }
+        let beside: Vec<(f32, f32)> = if f.wide > 0.0 { [(f.wide - f.slope(), 1.0f32), (f.wide, 1.0), (f.wide + f.slope(), 1.0), (f.wide + f.slope() + step * 1.6, 1.5)] } else { [(step * 1.4, 1.3f32), (-step * 1.4, 1.3)] }
         if !level.puckers {
             if f.wide <= 0.0 { continue }
             beside = [(f.wide, 1.0f32)]
@@ -344,9 +401,10 @@ fn Maker.skin(m: Maker, piece: u32, grow: f32) -> Skin {
         }
     }
     // Then even rows of points, from the finest to the coarsest, each where its size is called for.
-    let size = level.edge * 1.35 * grow
+    let most = level.plainest(grow)
+    let size = std.f32.min(level.edge * 1.35 * grow, most)
     while true {
-        let last = size >= level.plain * grow * 0.999
+        let last = size >= most * 0.999
         let up = (s.up.to_f32() * s.cell / (size * 0.866)).to_u64() + 2
         let across = (s.across.to_f32() * s.cell / size).to_u64() + 2
         for j in 0..up {
@@ -358,7 +416,7 @@ fn Maker.skin(m: Maker, piece: u32, grow: f32) -> Skin {
             }
         }
         if last { break }
-        size = std.f32.min(size * 1.28, level.plain * grow)
+        size = std.f32.min(size * 1.28, most)
     }
     m.fill(piece, mut skin, border, s)
     m.edges(piece, mut skin, rims)
@@ -401,10 +459,11 @@ priv fn Maker.fill(m: Maker, piece: u32, mut skin: Skin, border: [math.Vec2], s:
 /// Bends the border down or over, all around.
 priv fn Maker.edges(m: Maker, piece: u32, mut skin: Skin, rims: [Rim]) {
     let ways: Vec<Vec<u32>> = []
+    let steps = m.steps_inside(piece)
     for r in rims {
         let base = skin.at[r.vertex.to_u64()]
         let way: Vec<u32> = [r.vertex]
-        for x in m.over_edge(piece, r, base) { way.push(skin.add(base.add(r.out.scale(x.0)), x.1, base.add(r.out.scale(x.2)))) }
+        for x in m.over_edge(piece, r, base, skin.back, steps) { way.push(skin.add(base.add(r.out.scale(x.0)), x.1, base.add(r.out.scale(x.2)))) }
         ways.push(way)
     }
     let solid: fn(Skin, u32, u32, u32) -> bool = { s, a, b, c =>
@@ -463,9 +522,9 @@ fn Part.add(mut p: Part, w: ichor.cloth.Wrap, uv: math.Vec2) -> u32 {
 fn Part.face(mut p: Part, a: u32, b: u32, c: u32) { for x in [a, b, c] { p.indices.push(x) } }
 
 /// Hangs the skin of a piece on the cloth.
-priv fn Maker.dress(m: Maker, piece: u32, skin: Skin) -> Part {
+fn Maker.dress(m: Maker, piece: u32, skin: Skin) -> Part {
     let p = m.garment.piece(piece)
-    let out = Part { stuff: .Cloth { fabric: p.fabric.clone(), dye: p.dye } }
+    let out = Part { stuff: .Cloth { fabric: p.fabric.clone(), dye: p.dye, own: p.own_dye } }
     let normals = skin.normals()
     let wefts = skin.wefts(normals, math.Vec2.new(p.warp.y, -p.warp.x))
     for i in 0..skin.at.len() { let _ = out.add(m.hang(piece, skin.at[i], skin.height[i], normals[i], wefts[i]), p.bolt(skin.bolt[i], true).add(m.atlas.shifts[piece.to_u64()])) }
@@ -474,21 +533,27 @@ priv fn Maker.dress(m: Maker, piece: u32, skin: Skin) -> Part {
 }
 
 /// Where a stitch is on its way from a hole to the next. A thread that is drawn tight lies a little aslant between them.
-fn on_stitch(a: math.Vec2, b: math.Vec2, thick: f32, u: f32) -> math.Vec2 { a.lerp(b, 0.03 + 0.94 * u).add(left_of(b.sub(a).normalize_or_zero()).scale((0.5 - u) * thick * 0.3)) }
+fn on_stitch(a: math.Vec2, b: math.Vec2, thick: f32, u: f32) -> math.Vec2 { a.lerp(b, 0.02 + 0.96 * u).add(left_of(b.sub(a).normalize_or_zero()).scale((0.5 - u) * thick * 0.45)) }
+
+/// Where the part `j` of `n` of a stitch ends, as a share of the way between its holes. A tight thread goes into the cloth steeply, so its parts are short
+/// near them.
+fn part_way(j: u64, n: u64) -> f32 { let even = j.to_f32() / n.to_f32(); even - 0.135 * std.f32.sin(even * 2.0 * std.f32.PI) }
 
 /// One stitch from a hole to the next: a thread that comes out of the cloth, lies on it and goes in again. `up` is added to the height of the cloth.
-fn Maker.stitch(m: Maker, mut out: Part, piece: u32, a: math.Vec2, b: math.Vec2, thick: f32, up: f32, turns: f32) {
+fn Maker.stitch(m: Maker, mut out: Part, piece: u32, a: math.Vec2, b: math.Vec2, thick: f32, up: f32, turns: f32) { m.loop_of(mut out, piece, a, b, thick, up, turns, m.level.stitch, m.level.around) }
+
+/// The same in `n` parts along the thread, with `around` sides.
+fn Maker.loop_of(m: Maker, mut out: Part, piece: u32, a: math.Vec2, b: math.Vec2, thick: f32, up: f32, turns: f32, n: u64, around: u64) {
     let r = thick * 0.5
-    let (n, around) = (m.level.stitch, m.level.around)
     let way = b.sub(a).normalize_or_zero()
     let side = left_of(way)
     let long = a.distance(b)
     let middle: Vec<(math.Vec2, f32)> = []
     for j in 0..=n {
-        let u = j.to_f32() / n.to_f32()
+        let u = part_way(j, n)
         let p = on_stitch(a, b, thick, u)
-        let arch = std.f32.pow(std.f32.max(std.f32.sin(u * std.f32.PI), 0.0), 0.5)
-        middle.push((p, m.height(piece, p) + up + r * (-0.8 + 1.55 * arch)))
+        let arch = std.f32.pow(std.f32.max(std.f32.sin(u * std.f32.PI), 0.0), 0.35)
+        middle.push((p, m.height(piece, p) + up + r * (-1.0 + 1.7 * arch)))
     }
     let first = out.wraps.len().to_u32()
     for j in 0..=n {
@@ -499,8 +564,9 @@ fn Maker.stitch(m: Maker, mut out: Part, piece: u32, a: math.Vec2, b: math.Vec2,
         for i in 0..=around {
             let x = std.f32.PI * (1.12 * i.to_f32() / around.to_f32() - 0.06)
             let normal = side.extend(0.0).scale(-std.f32.cos(x)).add(over.scale(std.f32.sin(x)))
-            let at = p.sub(side.scale(std.f32.cos(x) * r * 1.06))
-            let _ = out.add(m.hang(piece, at, h + std.f32.sin(x) * r * 0.9, normal, along), math.Vec2.new(i.to_f32() / around.to_f32() * 0.5, turns + long * (j.to_f32() / n.to_f32()) / (thick * TURN)))
+            // The tension of the thread presses it flat.
+            let at = p.sub(side.scale(std.f32.cos(x) * r * 1.12))
+            let _ = out.add(m.hang(piece, at, h + std.f32.sin(x) * r * 0.82, normal, along), math.Vec2.new(i.to_f32() / around.to_f32() * 0.5, turns + p.distance(middle[0].0) / (thick * TURN)))
         }
     }
     let row = (around + 1).to_u32()
@@ -514,14 +580,14 @@ fn Maker.stitch(m: Maker, mut out: Part, piece: u32, a: math.Vec2, b: math.Vec2,
 /// How far a thread goes on while its plies turn around once, beside its thickness.
 pub const TURN: f32 = 3.4
 
-priv fn part_of(mut parts: Vec<Part>, color: math.Vec3) -> u64 {
+fn part_of(mut parts: Vec<Part>, color: math.Vec3) -> u64 {
     for i in 0..parts.len() { if parts[i].stuff is .Thread { color: c } { if c == color { return i } } }
     parts.push(Part { stuff: .Thread { color } })
     parts.len() - 1
 }
 
 /// All threads of one piece.
-priv fn Maker.threads(m: Maker, piece: u32) -> Vec<Part> {
+fn Maker.threads(m: Maker, piece: u32) -> Vec<Part> {
     let parts: Vec<Part> = []
     if m.level.stitch == 0 { return parts }
     for w in m.relief.rows {
@@ -536,50 +602,38 @@ priv fn Maker.threads(m: Maker, piece: u32) -> Vec<Part> {
         let place: fn(math.Vec2, f32, f32, f32, f32) -> math.Vec2 = { at, c, s, x, y => at.add(math.Vec2.new(x * c - y * s, x * s + y * c)) }
         // Two threads lie along it, and a dense zigzag covers them.
         for y in [-0.25f32, 0.25] { m.stitch(mut parts[k], piece, place(t.at, c, s, -t.size.x * 0.5, t.size.y * y), place(t.at, c, s, t.size.x * 0.5, t.size.y * y), TACK * 1.4, 0.0, 0.0) }
-        let n = std.num.max(std.f32.ceil(t.size.x / (TACK * 0.62)).to_u64(), 2)
+        let n = std.num.max(std.f32.ceil(t.size.x / (TACK * 1.05)).to_u64(), 2)
+        let along: fn(u32, u64, u64, f32) -> f32 = { seed, i, n, long => ((i.to_f32() + (chance(seed, i.to_i64()) - 0.5) * 0.5) / n.to_f32() - 0.5) * long }
         for i in 0..n {
-            let (x, z) = ((i.to_f32() / n.to_f32() - 0.5) * t.size.x, ((i + 1).to_f32() / n.to_f32() - 0.5) * t.size.x)
-            let off = 1.0 + (chance(piece * 77 + 5, i.to_i64()) - 0.5) * 0.18
+            let (x, z) = (along(piece * 77 + 6, i, n, t.size.x), along(piece * 77 + 6, i + 1, n, t.size.x))
+            let off = 1.0 + (chance(piece * 77 + 5, i.to_i64()) - 0.5) * 0.3
             let (from_, to) = if i % 2 == 0 { (-0.5f32, 0.5f32) } else { (0.5f32, -0.5f32) }
-            m.stitch(mut parts[k], piece, place(t.at, c, s, x, t.size.y * from_ * off), place(t.at, c, s, z, t.size.y * to * off), TACK, TACK * 0.7, i.to_f32() * 0.37)
+            // Each thread lies partly on the one before it.
+            m.stitch(mut parts[k], piece, place(t.at, c, s, x, t.size.y * from_ * off), place(t.at, c, s, z, t.size.y * to * off), TACK, TACK * (0.55 + 0.4 * chance(piece * 77 + 7, i.to_i64())), i.to_f32() * 0.37)
         }
     }
     for f in m.garment.fastenings {
         if f.kind != "button" { continue }
-        if f.to is .Some(.Spot { piece: p, at }) { if p == piece { m.buttonhole(mut parts, piece, at, f.size) } }
+        if f.to is .Some(.Spot { piece: p, at }) { if p == piece { m.buttonhole(mut parts, piece, at, f) } }
     }
     parts
 }
 
 /// How thick the thread of tacks and buttonholes is.
-priv const TACK: f32 = 0.00042
+const TACK: f32 = 0.0005
 
-/// A hole along the warp or the weft, whichever goes away from the nearest edge, with a dense row of stitches all around.
-priv fn Maker.buttonhole(m: Maker, mut parts: Vec<Part>, piece: u32, at: math.Vec2, size: f32) {
-    let shape = m.relief.shapes[piece.to_u64()]
-    let (least, out) = (std.f32.MAX, math.Vec2.X)
-    for l in shape.edges { let (s, d) = l.nearest(at, 0, l.points.len() - 2); if d.abs() < least { least = d.abs(); out = at.sub(l.at(s).0).normalize_or_zero() } }
-    let color = math.Vec3.ONE
-    for w in m.relief.rows { if w.piece == piece { color = w.thread; break } }
-    let k = part_of(mut parts, color)
-    let side = left_of(out)
-    let (long, half) = (size * 1.22, 0.0011f32)
-    // Around the slit: along one side, around its end, back, and around the eye that the button's shank stands in.
-    let ring: Vec<(math.Vec2, math.Vec2)> = []
-    let n = std.f32.ceil(long / (TACK * 0.8)).to_u64()
-    for i in 0..=n { ring.push((at.add(out.scale(long * i.to_f32() / n.to_f32() - 0.001)).add(side.scale(half * 0.3)), side)) }
-    for i in 1..6u64 { let w = std.f32.PI * (0.5 - i.to_f32() / 6.0); let way = out.scale(std.f32.cos(w)).add(side.scale(std.f32.sin(w))); ring.push((at.add(out.scale(long - 0.001)).add(way.scale(half * 0.3)), way)) }
-    for i in 0..=n { ring.push((at.add(out.scale(long * (1.0 - i.to_f32() / n.to_f32()) - 0.001)).sub(side.scale(half * 0.3)), side.neg())) }
-    for i in 0..ring.len() {
-        let (p, way) = ring[i]
-        m.stitch(mut parts[k], piece, p, p.add(way.scale(0.0021 + 0.0003 * chance(piece + 3, i.to_i64()))), TACK, 0.0001, i.to_f32() * 0.4)
-    }
+/// A place of something stiff and its normal after it leans by `lean`: so many meters up for each meter along x and y of the piece.
+fn leaning(lean: math.Vec2, beside: math.Vec2, out: f32, normal: math.Vec3) -> (math.Vec2, f32, math.Vec3) {
+    let flat = math.Vec2.new(normal.x, normal.y)
+    (beside.sub(lean.scale(out)), out + lean.dot(beside), flat.sub(lean.scale(normal.z)).extend(normal.z + lean.dot(flat)).normalize_or_zero())
 }
 
-/// Turns an outline around the middle of something round and flat, from its middle on top to where it meets the cloth.
-priv fn Maker.turned(m: Maker, mut out: Part, piece: u32, at: math.Vec2, outline: [(f32, f32)], up: f32) {
-    let around: u64 = match m.level.round { 6 => 36, 3 => 18, 2 => 10, _ => 6 }
+/// Turns an outline around the middle of something round and flat, from its middle on top to where it meets the cloth. It stands `up` high and leans.
+fn Maker.turned(m: Maker, mut out: Part, piece: u32, at: math.Vec2, outline: [(f32, f32)], up: f32, lean: math.Vec2 = math.Vec2.ZERO) {
+    let around: u64 = match m.level.round { 6 => 36, 3 => 20, 2 => 10, _ => 6 }
     let first = out.wraps.len().to_u32()
+    let wide: f32 = 0.0
+    for x in outline { wide = std.f32.max(wide, x.0) }
     for k in 0..outline.len() {
         let (r, h) = outline[k]
         let (p, q) = (outline[if k > 0 { k - 1 } else { 0 }], outline[std.num.min(k + 1, outline.len() - 1)])
@@ -590,7 +644,8 @@ priv fn Maker.turned(m: Maker, mut out: Part, piece: u32, at: math.Vec2, outline
             let w = i.to_f32() / around.to_f32() * 2.0 * std.f32.PI
             let way = math.Vec2.new(std.f32.cos(w), std.f32.sin(w))
             let normal = way.extend(0.0).scale(-dh / long).add(math.Vec3.Z.scale(dr / long))
-            let _ = out.add(m.hang(piece, at.add(way.scale(r)), up + h, normal, left_of(way).extend(0.0)), way.scale(r))
+            let (beside, high, turned) = leaning(lean, way.scale(r), h, normal)
+            let _ = out.add(m.fixed(piece, at, beside, up + high, turned, left_of(way).extend(0.0)), way.scale(r / wide * RIM))
         }
     }
     let n = around.to_u32()
@@ -611,21 +666,23 @@ fn Maker.metal(m: Maker, f: Fastening) -> Vec<Part> {
         m.teeth(mut out, f)
         return [out]
     }
-    // A button is sewn or pressed on where `at` is, and what has the hole lies between that and its head.
-    let hold = if f.closed && f.kind == "button" { f.to ?? f.at } else { f.at }
-    let .Spot { piece, at } = hold else { return [] }
-    let top: f32 = -1.0
-    for i in 0..12 { let w = i.to_f32() * 0.5236; for x in [0.5f32, 1.0] { top = std.f32.max(top, m.height(piece, at.add(math.Vec2.new(std.f32.cos(w), std.f32.sin(w)).scale(r * x)))) } }
+    match f.kind {
+        "button" => { return m.button(f) }
+        "snap" => { return m.snap(f) }
+        "hook" => { return m.hook(f) }
+        "tie" => { return m.tie(f) }
+        _ => {}
+    }
+    let .Spot { piece, at } = f.at else { return [] }
+    let top = m.highest(piece, at, r)
     if f.kind == "rivet" {
-        // A flat ring, and the round head of the pin that holds it.
-        m.turned(mut out, piece, at, [(r * 0.29, r * 0.02), (r * 0.33, r * 0.12), (r * 0.44, r * 0.17), (r * 0.70, r * 0.18), (r * 0.88, r * 0.15), (r * 0.97, r * 0.08), (r, 0.0), (r * 0.99, -0.0005)], top)
+        // A ring that is a little higher along its middle, and in its wider hole the round head of the pin that holds it.
+        m.turned(mut out, piece, at, [(r * 0.40, -r * 0.04), (r * 0.42, r * 0.10), (r * 0.49, r * 0.155), (r * 0.70, r * 0.20), (r * 0.88, r * 0.18), (r * 0.97, r * 0.11), (r, r * 0.02), (r * 0.97, -0.0003)], top)
         let pin = Part { stuff: .Metal { of: f.pin.clone(), dye: if f.pin == f.of { f.dye } else { .None } } }
-        m.turned(mut pin, piece, at, [(0.0, r * 0.36), (r * 0.12, r * 0.345), (r * 0.22, r * 0.28), (r * 0.29, r * 0.17), (r * 0.31, r * 0.05), (r * 0.31, -0.0005)], top)
+        m.turned(mut pin, piece, at, [(0.0, r * 0.40), (r * 0.12, r * 0.38), (r * 0.22, r * 0.31), (r * 0.29, r * 0.19), (r * 0.32, r * 0.04), (r * 0.32, -0.0005)], top)
         return [out, pin]
     }
-    if f.kind != "button" { return [] }
-    m.turned(mut out, piece, at, [(0.0, r * 0.20), (r * 0.30, r * 0.20), (r * 0.52, r * 0.215), (r * 0.60, r * 0.25), (r * 0.655, r * 0.29), (r * 0.70, r * 0.27), (r * 0.74, r * 0.255), (r * 0.80, r * 0.28), (r * 0.88, r * 0.31), (r * 0.95, r * 0.285), (r * 0.99, r * 0.22), (r, r * 0.15), (r * 0.97, r * 0.07), (r * 0.88, r * 0.02), (r * 0.4, 0.0), (r * 0.36, -0.002)], top + 0.0004)
-    [out]
+    []
 }
 
 /// A block of metal on a piece: `long` along `way`, `wide` across it, from `low` to `high` over the smooth cloth, with edges that are cut off.
@@ -681,9 +738,11 @@ fn Garment.atlas(g: Garment, relief: Relief) -> Atlas {
         for q in relief.shapes[i].border { let b = p.bolt(q, true); low = low.min(b); high = high.max(b) }
         // What is folded over goes on beyond the edge.
         let more: f32 = 0.004
-        for f in relief.finishes[i] { more = std.f32.max(more, f.fold + f.stack * 2.0 + 0.004) }
+        for f in relief.finishes[i] { more = std.f32.max(more, std.f32.max(f.fold + f.stack * 2.0, f.wide) + 0.004) }
         boxes.push((low.sub(math.Vec2.splat(more)), high.add(math.Vec2.splat(more))))
     }
+    let faced: Vec<u64> = [i for i in 0..g.pieces() if g.piece(i.to_u32()).faced]
+    for i in faced { let (low, high) = boxes[i]; boxes.push((math.Vec2.new(-high.x, low.y), math.Vec2.new(-low.x, high.y))) }
     let order: Vec<u64> = [i for i in 0..boxes.len()]
     order.sort_by_key { i => ((boxes[i].0.y - boxes[i].1.y) * 1.0e6).to_i64() }
     let area: f32 = 0.0
@@ -706,6 +765,9 @@ fn Garment.atlas(g: Garment, relief: Relief) -> Atlas {
         let side = std.f32.max(most, y + tall)
         if side < best { best = side; out = Atlas { shifts: move shifts, size: math.Vec2.splat(side) } }
     }
+    out.backs = [.None for _ in 0..g.pieces()]
+    for k in 0..faced.len() { out.backs[faced[k]] = .Some(out.shifts[g.pieces() + k]) }
+    out.shifts.truncate(g.pieces())
     out
 }
 
@@ -715,7 +777,8 @@ pub fn Garment.details(g: Garment, laid: [Laid], level: Distance) -> Details nee
     let finder = Finder.new(g.pieces(), laid)
     let simulated = [finder.has(i.to_u32()) for i in 0..g.pieces()]
     let atlas = g.atlas(relief)
-    let m = Maker { garment: g, relief, finder, simulated, atlas, level }
+    let covers = g.covers(relief, simulated)
+    let m = Maker { garment: g, relief, finder, simulated, covers, atlas, level }
     let pieces = [i.to_u32() for i in 0..g.pieces()]
     let grow: f32 = 1.0
     let out = Details { parts: [], atlas: m.atlas.clone() }
@@ -736,15 +799,18 @@ pub fn Garment.details(g: Garment, laid: [Laid], level: Distance) -> Details nee
 
 /// The cloth and the threads of a piece.
 priv fn Maker.piece(m: Maker, piece: u32, grow: f32) -> Vec<Part> {
-    let out: Vec<Part> = [m.dress(piece, m.skin(piece, grow))]
+    let out: Vec<Part> = [m.dress(piece, m.skin(piece, grow, false))]
     let threads = m.threads(piece)
+    if m.garment.piece(piece).faced { out.append_move(m.back_of(piece, grow, threads)) }
     for p in move threads { out.push(p) }
+    let inside = m.inside(piece, grow)
+    for p in move inside { out.push(p) }
     out
 }
 
-priv fn same_stuff(a: Stuff, b: Stuff) -> bool {
-    match (a, b) {
-        (.Cloth { fabric: f, dye: d }, .Cloth { fabric: g, dye: e }) => f == g && d == e
+priv fn same_stuff(one: Stuff, other: Stuff) -> bool {
+    match (one, other) {
+        (.Cloth { fabric: f, dye: d, own: a }, .Cloth { fabric: g, dye: e, own: b }) => f == g && d == e && a == b
         (.Thread { color: c }, .Thread { color: d }) => c == d
         (.Metal { of: f, dye: d }, .Metal { of: g, dye: e }) => f == g && d == e
         _ => false

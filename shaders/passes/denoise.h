@@ -47,7 +47,7 @@ Past find_past(FRAME, uint2 px, Pixel x) {
         // illumination at this surface can invalidate its filter history.
         float2 change = light_changed(F, x.p, unpack_direction(x.n), -1);
         if (share_changed_from(0.0f, change) > MOSTLY_LOST ||
-            cells_lost(F, x.p, unpack_direction(x.ng), pixel_index(F, px)) > MOSTLY_LOST) return w;
+            cells_lost(F, x, pixel_index(F, px)) > MOSTLY_LOST) return w;
     }
     // Mirror images move with what they show, which lies behind the surface.
     float reach = tex_read(F.specular_distance, px).x;

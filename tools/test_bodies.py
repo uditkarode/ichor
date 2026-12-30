@@ -1,8 +1,11 @@
 # /// script
 # requires-python = ">=3.12,<3.14"
 # dependencies = [
-#     "DracoPy==2.2.0", "meshoptimizer==0.2.30a0", "etcpak==0.9.15", "numba==0.68.1", "pillow==13.0.0", "numpy==2.5.5", "scipy==1.18.1",
+#     "DracoPy==2.2.0", "meshoptimizer==0.2.30a0", "etcpak==0.9.15", "numba==0.68.1", "pillow==13.0.0", "numpy==2.5.5", "scipy==1.18.1", "gpytoolbox==0.3.8",
 # ]
+# [tool.uv]
+# # gpytoolbox 0.3.8 asks for older ones, and remeshes to the same points with these.
+# override-dependencies = ["numpy==2.5.5", "scipy==1.18.1"]
 # ///
 """Tests what `ichor add character`, `ichor check body` and `ichor add clip` take and refuse, with a small body made here.
 
@@ -33,6 +36,7 @@ import check_body
 import figure_motion as motion
 import figure_read
 import figure_told
+import figure_solid
 import clip_says
 import licenses
 import moves
@@ -440,6 +444,29 @@ class Bodies(Case):
         made = next(m for m in self.figure()[0]["materials"] if m["name"].startswith("man_cloth_2"))
         self.assertEqual((made["extras"]["layer"], made["extras"]["fabric"], out["materials"]["shirt"]), ("cloth", "none", "cloth"))
 
+    def test_a_body_without_clothes_of_its_own_can_wear_garments(self):
+        bare = {m: {"is": "skin"} for m in ("skin", "shirt", "trousers")} | {"eyes": {"is": "eyes"}, "shoes": {"is": "thing"}}
+        out = self.add(Body().write(self.folder / "bare.glb", SAID | {"materials": bare}), "bare")
+        self.assertEqual(out["wears_garments"], "yes")
+        g, _ = self.figure("bare")
+        [solid] = [i for i, n in enumerate(g["nodes"]) if n.get("extras") == {"solid": "cloth"}]
+        self.assertIn(solid, g["scenes"][0]["nodes"])
+        [part] = g["meshes"][g["nodes"][solid]["mesh"]]["primitives"]
+        self.assertNotIn("material", part)
+        self.assertEqual(sorted(part["attributes"]), ["JOINTS_0", "POSITION", "WEIGHTS_0"])
+        tris = np.frombuffer((self.game / "assets/figures/bare/bare.bin").read_bytes(), np.uint32, g["accessors"][part["indices"]]["count"], g["bufferViews"][g["accessors"][part["indices"]]["bufferView"]]["byteOffset"]).reshape(-1, 3)
+        self.assertGreater(len(tris), 5000)
+        self.assertEqual(figure_solid.fault(tris), "")
+
+    def test_who_can_wear_no_garments_is_told_why(self):
+        out = self.add(Body().write(self.folder / "man.glb", SAID))
+        self.assertEqual(out["wears_garments"], "no: it has clothes of its own")
+        # The boxes of the feet and of the toes share an edge, so their skin is no closed surface.
+        bare = {m: {"is": "skin"} for m in ("skin", "shirt", "trousers", "shoes")} | {"eyes": {"is": "eyes"}}
+        out = self.add(Body().write(self.folder / "torn.glb", SAID | {"materials": bare}), "torn")
+        self.assertIn("no: cloth can't lie on the skin: more than two triangles meet at an edge", out["wears_garments"])
+        self.assertFalse(any("extras" in n for n in self.figure("torn")[0]["nodes"]))
+
     def test_a_child_moves_as_a_woman_does(self):
         self.add(Body().write(self.folder / "kid.glb", SAID | {"person": "child"}), "kid", height=1.1)
         says = self.figure("kid")[0]["skins"][0]["extras"]
@@ -597,7 +624,7 @@ class FromBlender(Case):
 
 class Clips(Case):
     def add(self, path, **how):
-        args = {"source": str(path), "game": str(self.game), "name": "", "does": "", "speed": None, "loops": "", "way": "", "height": "", "stands": "", "clip": "", "begin": None, "end": None, "rest": None} | how
+        args = {"source": str(path), "game": str(self.game), "name": "", "does": "", "speed": None, "loops": "", "way": "", "height": "", "stands": "", "hangs": "", "clip": "", "begin": None, "end": None, "rest": None} | how
         return add_clip.add(argparse.Namespace(**args))
 
     def body(self, moves, name="Take 001", extras=None, said=None, body=None):
@@ -613,7 +640,30 @@ class Clips(Case):
         self.refused(lambda: self.add(path), count=4)
         self.refused(lambda: self.add(path, **whole | {"way": "sideways"}), "way=sideways")
         self.refused(lambda: self.add(path, **whole | {"name": "wave"}), "the library has 'wave' already")
+        self.refused(lambda: self.add(path, **whole | {"hangs": "left_hand"}), "hangs=left_hand for the clip 'Take 001' says no hands")
+        # The motion is one second long.
+        for spans in ([[0, 1.5]], [[-0.1, 0.5]], [[0, 0.6], [0.5, 0.9]], [[0, 0.5], [0.5, 0.9]], [[0.6, 0.2]], [[0.5]], [0, 0.5], "yes", 1):
+            self.refused(lambda spans=spans: self.add(path, **whole | {"hangs": json.dumps({"left": True, "right": spans})}), "for right for the clip 'Take 001'")
+        self.refused(lambda: self.add(path, **whole | {"hangs": '{"left_hand": true}'}), "It names the hands that hang")
         self.assertTrue(self.add(path, **whole)["ok"])
+
+    def test_hands_that_hang_are_said_or_still_open(self):
+        whole = {"name": "hello", "does": "salutes", "speed": 0.0, "loops": "no"}
+        for extras, given, hands in (
+            (None, {"hangs": "left"}, {"left": True}),
+            (None, {"hangs": "both"}, {"left": True, "right": True}),
+            (None, {"hangs": "none"}, None),
+            (None, {"hangs": '{"left": false, "right": [[0, 0.4], [0.7, 1]]}'}, {"right": [[0, 0.4], [0.7, 1]]}),
+            ({"hangs": {"left": True}}, {}, {"left": True}),
+            # Spans are seconds of the file, and the clip is the part of it from 0.2 to 0.8 s.
+            ({"hangs": {"left": [[0, 0.1], [0.15, 0.5], [0.7, 1]]}}, {"begin": 0.2, "end": 0.8}, {"left": [[0, 0.3], [0.5, 0.6]]}),
+            (None, {}, None),
+        ):
+            clip = self.add(self.body(SALUTE, extras=extras), **whole, **given)["clips"][0]
+            for a in json.loads((self.game / "assets/clips/hello.gltf").read_text())["animations"]:
+                self.assertEqual(a["extras"].get("hangs"), hands)
+            self.assertEqual("still_open" in clip, not given and hands is None)
+        self.assertIn("hangs= is not said for the clip 'Take 001'", clip["still_open"][0]["why"])
 
     def test_the_file_can_say_it(self):
         out = self.add(self.body(SALUTE, "hello", {"does": "salutes", "speed": 0, "loops": False}))
@@ -781,7 +831,7 @@ class Clips(Case):
         said = {"does": "salutes", "speed": 0, "loops": False}
         self.assertNotIn("notes", self.add(self.body(SALUTE, "hello", said)))
         notes = self.add(self.body(SALUTE, "hello", said | {"mood": "glad", "hight": "seat"}))["notes"]
-        self.assertEqual(notes, ["moves.glb: left out mood, hight in the extras of the clip 'hello'. It can say does, speed, loops, way, height, stands there"])
+        self.assertEqual(notes, ["moves.glb: left out mood, hight in the extras of the clip 'hello'. It can say does, speed, loops, way, height, stands, hangs there"])
 
     def test_a_shoulder_that_is_made_is_told(self):
         bones = {b: n for b, n in SAID["bones"].items() if b != "leftShoulder"}
@@ -944,7 +994,8 @@ class Says(unittest.TestCase):
     def test_wrong_words_are_refused(self):
         whole = {"who": "man", "does": "waves", "speed": 0, "loops": True, "seconds": 1.0, "contacts": {"left": [], "right": []}}
         self.assertEqual(clip_says.extras(**whole)["for"], "man")
-        for more in ({"who": "boy"}, {"does": ""}, {"speed": -1}, {"speed": 1}, {"loops": "yes"}, {"way": "sideways"}, {"holds": "sword"}, {"at": "ear"}, {"mood": "glad"}, {"contacts": {"left": [[0, 2]], "right": []}}):
+        self.assertEqual(clip_says.extras(**whole, holds="cup", hangs={"left": [[0, 0.5]], "right": False})["hangs"], {"left": [[0, 0.5]]})
+        for more in ({"who": "boy"}, {"does": ""}, {"speed": -1}, {"speed": 1}, {"loops": "yes"}, {"way": "sideways"}, {"holds": "sword"}, {"at": "ear"}, {"mood": "glad"}, {"hangs": ["left"]}, {"hangs": {"left": [[0, 2]]}}, {"holds": "cup", "hangs": {"right": True}}, {"contacts": {"left": [[0, 2]], "right": []}}):
             with self.assertRaises(Refused, msg=str(more)):
                 clip_says.extras(**whole | more)
 

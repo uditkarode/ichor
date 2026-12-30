@@ -3,6 +3,8 @@ import type { Scene } from "./areas.js"
 import type { Travel } from "./carriers.js"
 import { Refusal } from "./refusal.js"
 import type { CameraDef } from "./camera.js"
+import { isCloth } from "./cloth.js"
+import type { ClothDef } from "./cloth.js"
 import type { PoseEffect } from "./effects.js"
 import type { LandFacts } from "./land.js"
 import type { V3 } from "./host.js"
@@ -19,10 +21,10 @@ import type { Worn, WornPlace } from "./worn.js"
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type Data = string | number | boolean | null | Data[] | { [key: string]: Data }
 export type Rule = (event: any) => void
-export interface Pose { turn?: number; tilt?: number; slide?: V3; seconds?: number; shown?: boolean; model?: string; lit?: boolean; effect?: string | PoseEffect | null; play?: number }
+export interface Pose { turn?: number; tilt?: number; slide?: V3; seconds?: number; shown?: boolean; model?: string; lit?: boolean; effect?: string | PoseEffect | null; play?: number; fabric?: string; color?: string; fastened?: Record<string, number | boolean> }
 
 export interface KindDef extends ThingFacts {
-  model: string | { box: V3; color?: string }
+  model: string | { box: V3; color?: string } | ClothDef
   label?: string | ((event: any) => string)
   state?: Record<string, Data>
   body?: "still" | "loose" | "thin" | "flying"
@@ -43,11 +45,14 @@ export interface KindDef extends ThingFacts {
   events?: Record<string, Rule>
 }
 /** A garment by its name, or with what is different about it on this person. */
-export type WearDef = string | { garment: string; dye?: string; tucked?: boolean }
+export type WearDef = string | { garment: string; dye?: string; tucked?: boolean; fastened?: Readonly<Record<string, number | boolean>>; thing?: string; as_it_is?: boolean }
+/** Clothes that go together, and all that someone comes to have on. `any` stands for each choice of some of its garments. */
+export type OutfitDef = readonly (string | { garment: string; tucked?: boolean } | { kind: string })[]
+export type WardrobeDef = readonly (OutfitDef | { any: OutfitDef })[]
 export interface CharacterDef {
   figure: string
   wear?: readonly WearDef[]
-  wardrobe?: readonly string[]
+  wardrobe?: WardrobeDef
   most?: number
   names?: readonly string[]
   label?: string | ((event: any) => string)
@@ -63,7 +68,7 @@ export interface CharacterDef {
   events?: Record<string, Rule>
 }
 export type ViewName = "eyes" | "behind" | "above" | "angle" | "side" | "fixed"
-export interface PlayerDef { view?: ViewName; label?: string; pointer?: boolean; click_to_walk?: boolean; camera_far?: number; camera_turn?: number; camera_down?: number; camera_fov?: number; camera_cut?: number | false; camera_back?: number; camera_right?: number; camera_up?: number; figure?: string; wear?: readonly WearDef[]; wardrobe?: readonly string[]; walk?: number; run?: number; sneak?: number; reach?: number; throws?: number; pulls_up?: number }
+export interface PlayerDef { view?: ViewName; label?: string; pointer?: boolean; click_to_walk?: boolean; camera_far?: number; camera_turn?: number; camera_down?: number; camera_fov?: number; camera_cut?: number | false; camera_back?: number; camera_right?: number; camera_up?: number; figure?: string; wear?: readonly WearDef[]; wardrobe?: WardrobeDef; walk?: number; run?: number; sneak?: number; reach?: number; throws?: number; pulls_up?: number }
 export interface GameDef { title: string; first: string; state?: Record<string, Data>; player?: PlayerDef; keys?: Record<string, string | readonly string[]>; effects?: boolean; menu?: false | Partial<Record<"save" | "settings" | "restart" | "quit", boolean>> }
 export interface Put { put: string; where: Record<string, any> }
 export interface PlaceDef {
@@ -87,10 +92,10 @@ export interface ChoiceDef { text: string; if?: (event: any) => boolean; do?: Ru
 export interface StepDef { says: string | Line | readonly Line[]; do?: Rule; choices?: ChoiceDef[]; next?: string | ((event: any) => string | null) }
 export interface DialogueDef { with: string; start?: string; steps: Record<string, StepDef>; end?: Rule; camera?: "cuts" | "stays" }
 /** What a game says about a material of a model file, by its name there. */
-export type FileMaterials = Readonly<Record<string, { readonly is?: string; readonly like?: string; readonly fabric?: string; readonly threads?: string; readonly bolt?: readonly number[]; readonly pictures?: Readonly<Record<string, string>>; readonly normal?: string; readonly alpha?: string; readonly bright?: number; readonly vertex_colors?: boolean }>>
+export type FileMaterials = Readonly<Record<string, { readonly is?: string; readonly like?: string; readonly fabric?: string; readonly threads?: string; readonly bolt?: readonly number[]; readonly thin?: boolean; readonly pictures?: Readonly<Record<string, string>>; readonly normal?: string; readonly alpha?: string; readonly bright?: number; readonly vertex_colors?: boolean }>>
 export interface ModelDef extends ThingFacts { size: V3; file?: string; origin?: "middle" | "file"; turn?: number; materials?: FileMaterials; hidden?: readonly string[]; clips?: readonly string[]; words?: string; parts?: object[]; vessel?: boolean; body?: "thin"; drives?: Drives; climb?: "ladder" | "rope"; hinge?: "middle" | "left" | "right"; top?: number; credit?: string; placeholder?: boolean }
 /** The name of a material, or what it is made of. */
-export interface MaterialDef { of?: string; color?: string; rough?: number; metal?: boolean; fabric?: string; glow?: number; beam?: number; grain?: boolean; grip?: number; pictures?: string; wide?: number; like?: string; credit?: string; words?: string }
+export interface MaterialDef { of?: string; color?: string; rough?: number; metal?: boolean; fabric?: string; thin?: boolean; glow?: number; beam?: number; grain?: boolean; grip?: number; pictures?: string; wide?: number; like?: string; credit?: string; words?: string }
 export interface ScreenDef { show?: (event: any) => boolean; view: (event: any) => any; pauses?: boolean; layer?: number; cutscenes?: boolean; shows?: readonly EngineLine[] }
 /** What the engine shows of a game by itself. */
 export type EngineLine = "prompt" | "message" | "lines"
@@ -104,8 +109,8 @@ export type Made =
   | { of: "cutscene"; def: CutsceneDef } | { of: "dialogue"; def: DialogueDef } | { of: "base"; def: Scene }
 
 export const game = (def: GameDef): Made => ({ of: "game", def })
-/** What is worn can be taken, too. */
-export const kind = (def: KindDef): Made => ({ of: "kind", def: def.worn && !def.carry ? { ...def, carry: true } : def })
+/** What is worn can be taken, too, and a cloth is in nobody's way. */
+export const kind = (def: KindDef): Made => ({ of: "kind", def: isCloth(def.model) ? { body: "thin", ...def } : def.worn && !def.carry ? { ...def, carry: true } : def })
 export const character = (def: CharacterDef): Made => ({ of: "character", def })
 export const place = (def: PlaceDef): Made => ({ of: "place", def })
 export const model = (def: ModelDef): Made => ({ of: "model", def })

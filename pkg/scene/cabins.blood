@@ -1,0 +1,6 @@
+/// Cabins, in which people put on their clothes out of sight.
+namespace ichor.scene
+
+/// Where all who have the figure `rig` are dressed. The first solid of its cloth is their body, and its sheets are all garments that one of them can come to
+/// wear.
+pub struct Cabin { pub rig: u32, pub cloth: ichor.cloth.Cloth }

@@ -31,38 +31,57 @@ struct SheetBend { uint to; float stiff, loss; };
 // A fold that is not flat at rest pushes its four points along its normal.
 struct SheetCrease { uint a, b, c, d; float push; };
 
-// Where a point is and how it moves. `touched` counts what touches it.
-struct SheetState { uint x, y, z; float light; packed_float3 v; uint touched; };
+// Where a point is and how it moves. `shared` adds up its shares of all that touches it.
+struct SheetState { uint x, y, z; float light; packed_float3 v; float shared; };
 
-// What the small steps of a turn have to know of a point: what it hears of its rings, the solids near it, and whether it is held or asleep.
-struct SheetTurn { float light, loss, squeezed, slope, hard; uint more, shapes, about, bends; };
+// What the small steps of a turn have to know of a point: what it hears of its rings, the solids near it, and whether it is held or asleep. `meets` has how many
+// SheetMeets it keeps, then the skins of solids among them, and then how many of other points it is part of, in 8, 8 and 16 bits. `lasting` is the force that stays as it is for the
+// turn, of the air and of stretch that lasts.
+struct SheetTurn { float light, loss, squeezed, slope, hard; uint more, shapes, about, bends, meets; packed_float3 lasting; };
 #define TURN_HELD 1u
 #define TURN_STILL 2u
 #define TURN_FOLLOWS 4u
 
-// What pushes a point in the coming turn, in steps of `1 / PUSH_UNITS` newtons.
+// What fastenings do to a point in the coming turn, in steps of `1 / PUSH_UNITS` newtons.
 struct SheetPush { uint x, y, z, count; };
 #define PUSH_UNITS 16777216.0f
 
 // Two things that touch or soon may. The first corner is the point that keeps the pair. PAIR_POINT is that point against the triangle a, b, c. PAIR_EDGES is the
-// edge from it to a against the edge from b to c. PAIR_TRIANGLE is its triangle with b and c against the point a. `push` and `drag` are what the pair does,
-// in newtons.
+// edge from it to a against the edge from b to c. PAIR_TRIANGLE is its triangle with b and c against the point a. `push` and `drag` are what the pair has to do
+// all the time to hold against what lies on it, in newtons.
 struct SheetPair { uint what, a, b, c; float push; packed_float3 drag; };
 #define PAIR_POINT 1u
 #define PAIR_EDGES 2u
 #define PAIR_TRIANGLE 3u
 #define PAIR_KIND 3u
+// An edge from the point that keeps it to a that goes through a triangle, whose nearest corners are b and c. `drag` is the way out for the edge, and `push` has how far along it that is
+// and the share of c, as 16 bits each.
+#define PAIR_CROSSED 0u
 // On which side of the triangle the point is, or on which side of the other edge, seen along the cross product.
 #define PAIR_BEHIND 4u
+// Two edges that have gone past each other at an end: whichever side they are on when they meet again is right.
+#define PAIR_LOOSE 8u
 #define PAIRS_MOST 8u
+#define CROSSES_MOST 2u
+
+// A pair as the small steps of a turn see it. `i` is the point that keeps it. The shares of the other corners add up with that of `i` to 0 between two pieces of cloth, and to
+// 1 against a solid, whose corners have the share 0 and the number of `i`. `n` leads from the second thing to the first. A solid is met at the place x, y, z at the
+// start of the turn, where it moves with `v`, and `solid` is one more than its number. `about` is `SheetPair.what`.
+struct SheetMeet { uint i, a, b, c; packed_float3 shares; float thick; packed_float3 n; float grip; packed_float3 drag; float push; uint x, y, z; uint solid; packed_float3 v; uint what; };
+// How many pairs of others a point hears of.
+#define HEARS_MOST 24u
 
 // A point in the grid, and the next one in the same cell in its lower 24 bits. The upper ones have how far from the point those parts of its triangles reach that are
 // nearer to it than to their other corners, in quarters of a millimeter.
-struct SheetNode { uint x, y, z, next; };
+// `v` is how fast it goes. `flat_` has the normal there in 11 bits for each of two numbers, and above them how far those parts leave the plane through the point, in steps of
+// FLAT_STEP meters.
+struct SheetNode { uint x, y, z, next; packed_float3 v; uint flat_; };
+#define FLAT_STEP 5e-5f
 #define NODE_LAST 0xffffffu
 
-// `windy` is how much of the wind gets to a sheet. One that is carried off turns by `jump` about the anchor `was`, which gets `jump.at` away from `anchor`.
-struct SheetInfo { Anchor anchor, was; float windy; uint state; uint wearer, order, first, count; Placement jump; };
+// `windy` is how much of the wind gets to a sheet. One that is carried off turns by `jump` about the anchor `was`, which gets `jump.at` away from `anchor`,
+// and goes faster by `goes`.
+struct SheetInfo { Anchor anchor, was; float windy; uint state; uint wearer, order, first, count; Placement jump; packed_float3 goes; };
 // One that sleeps, one that is not there, and one that goes where a solid goes. None of them is solved.
 #define SHEET_STILL 1u
 #define SHEET_AWAY 2u
@@ -73,7 +92,9 @@ struct SheetCling { uint a, b, c; float second, third, high; };
 // How a vertex of the drawn mesh hangs on its triangle. `shares` has those of the second and the third corner, as 16 bits each from -1 to 1.
 // `normal` and `tangent` are directions as `pack_direction` makes them, with z out of the cloth, x along the weft and y square to both. The tangent has the side of
 // the bitangent as `Vertex` does. `weft` has how much of the ways from the first corner to the two others makes up the way of the weft.
-struct Wrap { uint a, b, c; uint shares; float out_; uint normal, tangent; uint weft; };
+// `beside` is how far it is from its spot along x and y, as 16 bits each from -1 to 1 times `WRAP_BESIDE` meters.
+#define WRAP_BESIDE 0.064f
+struct Wrap { uint a, b, c; uint shares; float out_; uint normal, tangent; uint weft; uint beside; };
 
 #define SOLID_GROUND 0u
 #define SOLID_BALL 1u

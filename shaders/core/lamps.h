@@ -10,16 +10,27 @@ SHARED_CONST int3 LAMP_SIDES = int3(32, 16, 32);
 #define LAMP_CELLS (32u * 16u * 32u)
 // The least chance of a lamp whose light never arrived, beside that of one whose light always does.
 #define LAMP_HIDDEN 0.08f
+// The least share by which the strongest lamp is picked in scenes with thin cloth. What comes through that is often less than a cell can count.
+#define LAMP_VEILED 0.004f
+float seen_or_veiled(FRAME, float seen) { return cloth_here(F) != 0u ? max(seen, LAMP_VEILED) : seen; }
 
 // In the sun lamps hardly count. Paths find them there by chance.
 bool lamps_matter(FRAME) { return F.state[0].exposure >= (F.steady_light != 0u ? 0.01f : 0.1f); }
 
-// The end of a ray from `p` to the point `to` further on, on a lamp. The far side of a closed one is seen through its near side.
+// The end of a ray from `p` to the point `to` further on, on a lamp. The far side of a closed one is seen through its near side. In scenes with thin cloth
+// `lamp_left` finds that itself, since cloth may lie closer to the lamp than its middle is known.
 float3 near_side(FRAME, float3 p, uint lamp, float3 to) {
-    if (F.lamps[lamp].closed == 0u) return to;
+    if (F.lamps[lamp].closed == 0u || cloth_here(F) != 0u) return to;
     float3 dir = normalize(to);
     float behind = dot(to + p - float3(F.lamp_spots[lamp].at), dir);
     return behind > 0.0f ? to - dir * (2.0f * behind) : to;
+}
+// The same for the middle of a lamp, which in a closed one lies behind its own surface: up to the ball around the whole lamp.
+float3 near_middle(FRAME, float3 p, uint lamp) {
+    LampSpot l = F.lamp_spots[lamp];
+    float3 to = float3(l.at) - p;
+    if (F.lamps[lamp].closed == 0u || cloth_here(F) != 0u) return to;
+    return to * max(1.0f - 1.02f * l.radius / max(length(to), 1e-6f), 0.05f);
 }
 
 // Cells of lamps that begin at the ground belong to what is above it.
@@ -168,6 +179,11 @@ LampPick pick_fixed_lamp(FRAME, uint cell, float u, float v) {
     return o;
 }
 
+// Whether a ray to a lamp stands for one that arrived, where `left` is the share of the light that it found. Thin cloth in the way lets it by chance.
+bool counts_as_arrived(float3 left, INOUT(uint) rng) {
+    float most = max3(left);
+    return most >= 1.0f || (most > 0.0f && random(rng) < most);
+}
 // Remembers whether light of a lamp that a cell keeps arrived. Some ten thousand times are enough.
 void note_lamp(FRAME, uint cell, uint slot, bool arrived) {
     if (cell == NO_HIT || slot == NO_HIT) return;

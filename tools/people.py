@@ -481,7 +481,7 @@ def clip(name, x):
     bones, at = people_labels.read_json(people_labels.FOLDER / "rocketbox.bones.json"), places(nodes, all_move, all_turn)
     toes, feet = (np.stack([at[bones[f"{s}{b}"]] for s in ("left", "right")], 1) for b in ("Toes", "Foot"))
     on = clip_says.contacts(toes, at[bones["root"]], stands(x["for"], bones["leftToes"]), fine - fine[0], speed, x["loops"])
-    more = {k: x[k] for k in ("holds", "at", "looks", "speaks") if k in x}
+    more = {k: x[k] for k in ("holds", "at", "looks", "speaks", "hangs") if k in x}
     extras = clip_says.extras(x["for"], x["does"], speed, x["loops"], seconds, on, clip_says.lead(feet, fine - fine[0]) if speed > 0 else None, **more)
     g = Gltf("tools/people.py")
     add_bones(g, nodes)

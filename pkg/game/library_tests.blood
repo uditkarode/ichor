@@ -95,6 +95,17 @@ test "a game says what cloth is made of, and a wrong word tells the right ones" 
     }
 }
 
+test "thin cloth of a game needs a fabric" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let veil = "import { material } from \"ichor\"\nexport default material({ color: \"#b01010\", fabric: \"silk\", thin: true })\n"
+        let crate = "import { model } from \"ichor\"\nexport default model({ size: [0.5, 0.5, 0.5], parts: [{ box: [0.5, 0.5, 0.5], material: { of: \"veil\", thin: true } }] })\n"
+        let game: fn(str, str) -> Vec<(str, str)> = { veil, crate => [("assets/veil.ts", veil.clone()), ("assets/crate.ts", crate.clone()), ("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("tests/opens.ts", OPENS)] }
+        assert tried(game(veil, crate))?.contains("\"ok\":true")
+        let bare = tried(game(veil.replace(" fabric: \"silk\",", ""), crate))?
+        assert bare.contains("thin cloth needs a fabric") && bare.contains("assets/veil") && bare.contains("assets/crate")
+    }
+}
+
 test "games can name all fabrics" {
     provide { std.sys.Host } {
         let types = std.sys.Fs.read_text("script/ichor.d.ts")?

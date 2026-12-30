@@ -1,0 +1,87 @@
+namespace ichor.people
+
+/// Adds a round tube to a skin, with its sides `half.x` and `half.z` from the line that goes up from `low`, as high as `half.y`. It hangs on one bone, and is open
+/// ahead by `open` radians.
+priv fn Skin.add_tube(mut s: Skin, bone: u64, low: math.Vec3, half: math.Vec3, open: f32) {
+    let (first, count) = (s.points.len().to_u32(), 32u32)
+    for y in 0..2 { for i in 0..=count {
+        let way = open * 0.5 + (std.f32.TAU - open) * i.to_f32() / count.to_f32()
+        s.points.push(low.add(math.Vec3.new(std.f32.sin(way) * half.x, half.y * y.to_f32(), std.f32.cos(way) * half.z)))
+        s.bones.push(bone)
+    } }
+    for i in 0..count {
+        let (a, b) = (first + i, first + count + 1 + i)
+        s.triangles.push([a, a + 1, b])
+        s.triangles.push([b, a + 1, b + 1])
+    }
+}
+
+/// The body of the figure of the tests, times `size`, in something that is as wide and as deep as that and goes down to the thighs.
+fn dressed(k: ichor.scene.Skeleton, size: f32, wide: f32, deep: f32) -> Outline {
+    let skin = Skin {}
+    let of: fn(ichor.scene.Skeleton, str) -> u64 = { k, role => k.joint(role) ?? 0 }
+    let hips = k.bones(k.rest)[of(k, "root")].at
+    for (role, low, high) in [("hips", 0.72f32, 1.1f32), ("upperChest", 1.1, 1.42)] { skin.add_tube(of(k, role), math.Vec3.new(hips.x, low * size, hips.z), math.Vec3.new(wide, (high - low) * size, deep), 0.0) }
+    for side in ["left", "right"] {
+        let still = k.bones(k.rest)
+        let (elbow, hip) = (still[of(k, "${side}LowerArm")].at, still[of(k, "${side}UpperLeg")].at)
+        skin.add_tube(of(k, "${side}UpperLeg"), math.Vec3.new(hip.x, 0.5 * size, hip.z), math.Vec3.new(0.08, 0.4, 0.08).scale(size), 0.0)
+        let wrist = still[of(k, "${side}Hand")].at
+        // A sleeve around the forearm, which points down in this figure.
+        skin.add_tube(of(k, "${side}LowerArm"), math.Vec3.new(wrist.x, wrist.y, wrist.z), math.Vec3.new(0.03 * size, elbow.y - wrist.y, 0.03 * size), 0.0)
+    }
+    Outline.of(k, skin)
+}
+
+/// How far a point is outside of what `dressed` has around the hips, and below zero inside.
+fn beside_clothes(hips: math.Vec3, p: math.Vec3, size: f32, wide: f32, deep: f32) -> f32 {
+    if p.y < 0.74 * size || p.y > 1.4 * size { return 1.0 }
+    let (x, z) = (p.x - hips.x, p.z - hips.z)
+    let far = std.f32.hypot(x, z)
+    if far < 1.0e-4 { return -std.f32.min(wide, deep) }
+    let (s, c) = (x / far / wide, z / far / deep)
+    far - 1.0 / std.f32.sqrt(s * s + c * c)
+}
+
+test "the outline of a body is as far from its middle as its skin, also where that is open" {
+    let k = someone()
+    let c = Cast.new(k.still_movements(1.2))
+    let skin = Skin {}
+    skin.add_tube(k.joint("hips") ?? 0, math.Vec3.new(0.0, 0.8, 0.0), math.Vec3.new(0.2, 0.3, 0.14), 0.0)
+    // An open jacket.
+    skin.add_tube(k.joint("upperChest") ?? 0, math.Vec3.new(0.0, 1.15, 0.0), math.Vec3.new(0.2, 0.2, 0.2), 0.9)
+    c.add("someone", k, Outline.of(k, skin))?
+    let kind = c.kinds[0]
+    for (way, y, far) in [(math.Vec3.X, 0.95f32, 0.2f32), (math.Vec3.NEG_X, 0.95, 0.2), (math.Vec3.Z, 0.95, 0.14), (math.Vec3.NEG_Z, 1.05, 0.14), (math.Vec3.Z, 1.25, 0.2), (math.Vec3.NEG_X, 1.25, 0.2)] {
+        assert (kind.reaches(kind.still, way, math.Vec3.ZERO, y, y) - far).abs() < 0.012
+    }
+    // Nothing is there over it and below it, and nobody without skin is in the way.
+    assert kind.reaches(kind.still, math.Vec3.X, math.Vec3.ZERO, 0.6, 0.7) == 0.0
+    assert Outline.of(k, Skin {}).rings.len() == 0
+    // It goes along with its bone.
+    let f = kind.still
+    let bent = Frames { turns: [q for q in f.turns], at: [p.add(math.Vec3.X.scale(0.3)) for p in f.at] }
+    assert (kind.clear_along(bent, [Ball { at: math.Vec3.new(0.3, 0.95, 0.0), far: 0.02 }], math.Vec3.X) - 0.22).abs() < 0.012
+}
+
+test "only skin and clothes are measured, where the pose at rest has them" {
+    let s = ichor.scene.Scene.new()
+    let k = ichor.scene.plain_person([math.Vec3.new(0.2, 1.428, -0.02), math.Vec3.new(0.24, 1.15, -0.03), math.Vec3.new(0.25, 0.9, 0.02)])
+    let hips = k.joint("hips") ?? 0
+    let parts: Vec<ichor.scene.RigPart> = []
+    for (n, flags) in [(0u64, ichor.scene.MATERIAL_PERSON), (1, ichor.scene.MATERIAL_WORN), (2, ichor.scene.MATERIAL_HAIR)] {
+        let material = s.add_material("layer $n", ichor.scene.Material { flags })
+        for i in 0..3u32 {
+            s.add_vertex(math.Vec3.new(n.to_f32(), i.to_f32(), 0.0), math.Vec3.Y, math.Vec3.X, 1.0, 0.0, 0.0)
+            s.indices.push(i)
+        }
+        s.meshes.push(ichor.scene.Mesh { first_vertex: n.to_u32() * 3, vertices: 3, first_index: n.to_u32() * 3, triangles: 1, material, bounds: math.Aabb.new(math.Vec3.ZERO, math.Vec3.ONE) })
+        parts.push(ichor.scene.RigPart { mesh: n.to_u32(), detail: 0, joints: std.Vec.filled(3, hips.to_u32()), weights: std.Vec.filled(3, 255u32) })
+    }
+    s.rigs.push(ichor.scene.Rig { name: "someone", skeleton: k.clone(), parts })
+    let skin = Skin.of(s, 0)
+    assert skin.points.len() == 6 && skin.triangles.len() == 2 && skin.triangles[1] == [3, 4, 5]
+    // The bone took its points along to where it is at rest.
+    let up = k.bones(k.rest)[hips].at
+    for (i, p) in [(0u64, math.Vec3.ZERO), (1, math.Vec3.X)] { assert skin.points[i * 3].distance(p.add(up)) < 1.0e-4 && skin.bones[i * 3] == hips }
+}

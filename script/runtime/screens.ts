@@ -262,15 +262,15 @@ export class Screens {
   get mouse(): readonly [number, number] { return this.pointer ?? [this.size[0] / 2, this.size[1] / 2] }
   /** Takes what someone did while the mouse is free. Tells whether a button took the click. */
   handle(w: World, h: Handling): boolean {
-    if (!this.laid) return false
     const [width, height] = this.size
     const at = (this.pointer ??= [width / 2, height / 2])
     if (h.mouse[0] || h.mouse[1]) {
       this.pointed = true
       at[0] = clamp(at[0] + h.mouse[0], 0, width - 1)
       at[1] = clamp(at[1] + h.mouse[1], 0, height - 1)
-      this.act(w, { point: [at[0], at[1]] })
+      if (this.laid) this.act(w, { point: [at[0], at[1]] })
     }
+    if (!this.laid) return false
     if (h.wheel) this.act(w, { wheel: h.wheel, at: [at[0], at[1]] })
     const { asks } = w.s.screens
     if (asks !== null && h.raw?.length) {
@@ -360,14 +360,15 @@ export class Screens {
   /** The picture of the screens, with the mouse when it is free. */
   picture(free: boolean): number[] {
     this.changed = false
-    if (!this.laid) return []
-    const out = this.views.length ? paint(this.laid, free ? this.pointer : null) : [...this.size]
+    const out = this.laid && this.views.length ? paint(this.laid, free ? this.pointer : null) : [...this.size]
     if (!free) { this.pointer = null; this.pointed = false }
     const p = this.w?.s.pointer
     if (!free || (!p && (!this.pointer || !this.pointed))) return this.views.length ? out : []
     const [x, y] = this.pointer ?? [this.size[0] / 2, this.size[1] / 2]
-    const r = Math.max(this.size[1] / 150, 4) * (p?.over && p.over === this.w!.s.player.target ? 1.6 : 1)
-    return [...out, 1, Math.round(x - r), Math.round(y - r), Math.round(r * 2), Math.round(r * 2), Math.round(r), Math.max(Math.round(r / 4), 1), 0xffffffff, 0x000000c0]
+    // It is larger where a click does something or a pinch takes hold, and full while it holds a cloth.
+    const holds = this.w?.s.grips.some(g => g.by === "pointer"), over = p?.over
+    const r = Math.max(this.size[1] / 150, 4) * (!holds && over && (over === this.w!.s.player.target || this.w!.thing(over)?.cloth) ? 1.6 : 1)
+    return [...out, 1, Math.round(x - r), Math.round(y - r), Math.round(r * 2), Math.round(r * 2), Math.round(r), Math.max(Math.round(r / 4), 1), 0xffffffff, holds ? 0xffffffff : 0x000000c0]
   }
 
   /** The screens as text, and what is wrong with them. */

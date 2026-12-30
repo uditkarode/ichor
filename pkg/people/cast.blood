@@ -37,6 +37,8 @@ pub struct Kind {
     elbows: [math.Vec3; 2]
     /// The left hand and the right one.
     palms: [Palm; 2]
+    /// How far the body reaches with what it wears.
+    outline: Outline
     /// The body and the clips of one that is no person.
     pub creature: Option<Creature> = .None
 }
@@ -104,8 +106,8 @@ priv fn above(s: ichor.scene.Skeleton, from_: u64) -> Vec<bool> {
 /// The ways in which people walk, of which everybody has one of their own.
 const WALKS: [str; 8] = ["walk_neutral_01", "walk_neutral_02", "walk_neutral_03", "walk_cool_01", "walk_stroll_01", "walk_self-assured", "walk_slow_01", "walk_fast_01"]
 
-/// Adds a kind of person. `name` is that of the figure, for messages.
-pub fn Cast.add(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton) fails { ichor.scene.BadFile } {
+/// Adds a kind of person. `name` is that of the figure, for messages, and `outline` how far their body reaches.
+pub fn Cast.add(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton, move outline: Outline) fails { ichor.scene.BadFile } {
     let .Some(p) = skeleton.person else { fail ichor.scene.BadFile { path: name.clone(), why: "it does not say who it is, so nobody can be made of it" } }
     let kind = c.kinds.len()
     let (up, low): ([[u64; 3]; 2], [[u64; 4]; 2]) = ([[0; 3]; 2], [[0; 4]; 2])
@@ -138,7 +140,7 @@ pub fn Cast.add(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton) fails { 
     }
     let palms: [Palm; 2] = [Palm.of(name, still, up[0][2], body.fingers[0], -1.0)?, Palm.of(name, still, up[1][2], body.fingers[1], 1.0)?]
     let ahead = skeleton.rest[face.eyes[0]].turn.mul_vec3(math.Vec3.X)
-    c.kinds.push(Kind { name: name.clone(), skeleton: skeleton.clone(), moves: p.moves, basic: .None, face, body, tracks, first, ahead, high: p.eyes, tall: p.height, ball: p.ball, chest: still.turns[p.joint("upperChest")], still, elbows, palms })
+    c.kinds.push(Kind { name: name.clone(), skeleton: skeleton.clone(), moves: p.moves, basic: .None, face, body, tracks, first, ahead, high: p.eyes, tall: p.height, ball: p.ball, chest: still.turns[p.joint("upperChest")], still, elbows, palms, outline })
     let walks = c.some(kind, WALKS)
     match (c.find(kind, "idle_neutral_01"), c.find(kind, "run_neutral"), c.find(kind, "drink_idle")) {
         (.Some(stands), .Some(runs), .Some(drinks)) if walks.len() > 0 => c.kinds[kind].basic = .Some(Basic { stands, walks, runs, drinks })
@@ -174,7 +176,7 @@ pub fn Cast.add_creature(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton,
     let creature = Creature.new(skeleton, facts, clips)
     c.kinds.push(Kind {
         name: name.clone(), skeleton: skeleton.clone(), moves: .All, basic: .None, face: Face.none(), body, tracks: [], first: [], ahead: math.Vec3.Z, high: creature.facts.eye_height.to_f32(), tall: std.f64.max(creature.facts.shoulder, creature.facts.eye_height).to_f32(), ball: 0.0, chest: math.Quat.IDENTITY
-        still: frames(skeleton, skeleton.rest), elbows: [math.Vec3.ZERO; 2], palms: [Palm.none(); 2], creature: .Some(creature)
+        still: frames(skeleton, skeleton.rest), elbows: [math.Vec3.ZERO; 2], palms: [Palm.none(); 2], outline: Outline {}, creature: .Some(creature)
     })
 }
 

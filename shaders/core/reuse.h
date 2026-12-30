@@ -53,30 +53,34 @@ void write_path_surface(FRAME, uint at, Pixel x) {
 }
 
 uint pixel_flags(Pixel x) { return x.diffuse >> 24; }
+// The side of thin cloth that is seen, as `cloth_face` has it.
+uint pixel_face(Pixel x) { return (pixel_flags(x) & MATERIAL_CLOTH) == 0u ? 0u : (pixel_flags(x) & PIXEL_BACK) != 0u ? 2u : 1u; }
 float3 pixel_diffuse(Pixel x) { return unpack_color(x.diffuse).rgb; }
 // What a pixel keeps of cloth, or the fabric alone for leather: from the lowest bit, the fabric in 4 bits, the warp's share in 8, the way of the warp around the normal in 12, which
-// goes once around for half a turn since both ends of a thread are alike, and what the threads mirror, as `Cloth` has it, in 8, up to 4.
+// goes once around for half a turn since both ends of a thread are alike, and what the threads mirror, as `Cloth` has it, in 8, up to 4. Other thin cloth has
+// what it passes on in 24 bits above the first 4. That of fabrics is in the place of `f0`.
 uint pack_cloth(Surface s, float3 n) {
-    if (!is_cloth(s.fabric)) return s.fabric;
+    if (!is_cloth(s.fabric)) return s.fabric | ((s.flags & MATERIAL_CLOTH) != 0u ? pack_color(s.through, 0.0f) << 4 : 0u);
     float3 t, b;
     basis(n, t, b);
     float turn = fract(atan2(dot(s.warp, b), dot(s.warp, t)) / PI + 1.0f);
     return s.fabric | (uint(saturate(s.warp_share) * 255.0f + 0.5f) << 4) | ((uint(turn * 4096.0f + 0.5f) & 4095u) << 12) | (uint(saturate(luminance(s.f0) / (4.0f * FIBER_F0)) * 255.0f + 0.5f) << 24);
 }
-bool pixel_is_cloth(Pixel x) { return is_cloth(x.cloth & 15u); }
+uint pixel_fabric(Pixel x) { return x.cloth & 15u; }
+bool pixel_is_cloth(Pixel x) { return is_cloth(pixel_fabric(x)); }
 // For pixels that are cloth.
 Brdf woven_brdf(Pixel x, float3 v) {
     float3 n = unpack_direction(x.n), t, b;
     basis(n, t, b);
     float turn = float((x.cloth >> 12) & 4095u) * (PI / 4096.0f);
-    return cloth_brdf(n, v, pixel_diffuse(x), x.cloth & 15u, t * cos(turn) + b * sin(turn), float((x.cloth >> 4) & 255u) / 255.0f, float(x.cloth >> 24) * (4.0f / 255.0f), pixel_flags(x) & MATERIAL_PASSES);
+    return cloth_brdf(n, v, pixel_diffuse(x), x.cloth & 15u, t * cos(turn) + b * sin(turn), float((x.cloth >> 4) & 255u) / 255.0f, float(x.cloth >> 24) * (4.0f / 255.0f), (pixel_flags(x) & MATERIAL_CLOTH) != 0u ? unpack_color(x.f0).rgb : float3(0.0f));
 }
 // And for all others. Passes that take the two apart are faster where there is no cloth.
 Brdf plain_brdf(Pixel x, float3 v) {
     float4 f = unpack_color(x.f0);
     uint flags = pixel_flags(x);
     float3 n = unpack_direction(x.n);
-    return make_brdf(n, (flags & (MATERIAL_SKIN | MATERIAL_HAIR)) != 0u ? unpack_direction(x.ng) : n, v, pixel_diffuse(x), f.rgb, f.a, flags, (flags & PIXEL_MATTE) != 0u);
+    return make_brdf(n, (flags & (MATERIAL_SKIN | MATERIAL_HAIR)) != 0u ? unpack_direction(x.ng) : n, v, pixel_diffuse(x), f.rgb, (flags & MATERIAL_CLOTH) != 0u ? unpack_color(x.cloth >> 4).rgb : float3(0.0f), f.a, flags, (flags & PIXEL_MATTE) != 0u);
 }
 Brdf whole_brdf(Pixel x, float3 v) {
     if (pixel_is_cloth(x)) return woven_brdf(x, v);
@@ -230,9 +234,16 @@ float3 path_light(FRAME, Pixel x, float3 v, Brdf m, Reservoir r, OUT(Leg) leg) {
     return f * unpack_light(r.light) * w;
 }
 
-bool path_open(FRAME, Pixel x, float3 dir, float far_) {
-    float3 ng = unpack_direction(x.ng);
-    return trace_open(F, offset_origin(x.p, dot(dir, ng) > 0.0f ? ng : -ng), dir, far_ * 0.998f);
+// What is left of the light from the end of a path: nothing behind something solid. Cloth counts almost up to there, since layers lie close to each other.
+float3 path_left(FRAME, Pixel x, float3 dir, float far_) {
+    float3 ng = unpack_direction(x.ng), origin = offset_origin(x.p, dot(dir, ng) > 0.0f ? ng : -ng);
+    // A path may end at thin cloth, which counts nearly up to there. So the ray has to meet that very point, also where it grazes the cloth.
+    if (cloth_here(F) != 0u && far_ < 1e6f) {
+        dir = float3(x.p) + dir * far_ - origin;
+        far_ = length(dir);
+        dir /= far_;
+    }
+    return light_left_to(F, origin, dir, far_ * 0.998f, cloth_reach(far_), NO_HIT);
 }
 
 // Where the surface behind a pixel was in the last frame, in pixels.
@@ -258,18 +269,55 @@ float history_worth(FRAME, uint at, uint count) {
     return min(float(count), mix(MOST_PATHS, 1.0f, pow(copies, 0.3f)));
 }
 
+// Shadows of cloth that moves may trail behind by about so many meters, or by so many pixels where those are wider.
+#define TRAIL 0.03f
+#define TRAIL_PIXELS 2.0f
+// How little is known any more of the light along the way from a surface to the end of a path, from 0 to 1, since thin cloth on it has moved.
+float way_changed(FRAME, Pixel x, Path p) {
+    if (cloth_here(F) == 0u || (p.tag & PATH_EXISTS) == 0u) return 0.0f;
+    float3 to = (p.tag & PATH_SKY) != 0u ? float3(x.p) + float3(p.p) * 1e4f : float3(p.p);
+    return saturate(cloth_moved_between(F, x.p, to) / max(TRAIL, TRAIL_PIXELS * x.t * F.pixel_angle));
+}
+// The same for one path. One that ends where cloth has moved is of no use, since its end is now behind the cloth or in the air in front of it. That says nothing
+// about the light from there, which `way_changed` is about.
+float path_changed(FRAME, Pixel x, Path p) {
+    if (cloth_here(F) == 0u || (p.tag & (PATH_EXISTS | PATH_SKY | PATH_LIGHT)) != PATH_EXISTS) return way_changed(F, x, p);
+    return cloth_moved_between(F, p.p, p.p) > 0.0f ? 1.0f : way_changed(F, x, p);
+}
+// How little is known of all light of a pixel. The paths around it are as many of each kind as there is light of that kind. Its own is not asked: whether that
+// one goes may not depend on what it is.
+#define CLOTH_PLACES 6
+float cloth_lost(FRAME, uint at, uint before, Pixel x) {
+    if (cloth_here(F) == 0u || F.changes[0].cloth_moves == 0u) return 0.0f;
+    uint rng = random_seed(uint2(at, 1u), F.frame, 65u);
+    int2 size = int2(F.size), p = int2(int(before) % size.x, int(before) / size.x);
+    float sum = 0.0f, known = 0.0f;
+    for (int i = 0; i < CLOTH_PLACES; i++) {
+        float angle = TAU * random(rng), r = 1.5f + 6.0f * random(rng);
+        int2 j = p + int2(floor(r * float2(cos(angle), sin(angle)) + 0.5f));
+        if (any(j < int2(0)) || any(j >= size)) continue;
+        Path q = F.paths[j.y * size.x + j.x];
+        if ((q.tag & PATH_EXISTS) == 0u || !(q.weight > 0.0f)) continue;
+        sum += way_changed(F, x, q);
+        known += 1.0f;
+    }
+    return known > 0.0f ? sum / known : 0.0f;
+}
+
 // The same share for the cells of the light cache around a point of a surface. Single cells have few samples, and neighbors that
 // come to different answers would show as spots.
 #define LOST_PLACES 8
 #define LOST_REACH 1.2f
-float cells_lost(FRAME, float3 p, float3 n, uint at) {
+float cells_lost(FRAME, Pixel x, uint at) {
+    float3 p = x.p, n = unpack_direction(x.ng);
+    uint layer = (pixel_flags(x) & MATERIAL_CLOTH) != 0u ? cloth_layer(F.path_points[at].instance, pixel_face(x) == 2u) : 0u;
     uint rng = random_seed(uint2(at, 0u), F.frame, 64u);
     float3 t, b;
     basis(n, t, b);
     float sum = 0.0f, known = 0.0f;
     for (int i = 0; i < LOST_PLACES; i++) {
         float2 u = (random2(rng) - 0.5f) * LOST_REACH;
-        uint cell = cache_find(F, cell_place(F, p + t * u.x + b * u.y, n, float3(random2(rng), random(rng))));
+        uint cell = cache_find(F, cell_place(F, p + t * u.x + b * u.y, n, layer, float3(random2(rng), random(rng))));
         if (cell == NO_HIT) continue;
         sum += 1.0f - exp2(-abs(cell_fell(F.cells[cell].count)));
         known += 1.0f;
@@ -277,23 +325,24 @@ float cells_lost(FRAME, float3 p, float3 n, uint at) {
     return known > 0.0f ? sum / known : 0.0f;
 }
 
-// How much of the light that a pixel had in the last frame is no longer right, from 0 to 1, since lamps changed: from what they
-// do to its surface, and from what the light cache found out about all light around it.
+// How much of the light that a pixel had in the last frame is no longer right, from 0 to 1, since lamps changed or cloth
+// has moved: from what they do to its surface, and from what the light cache found out about all light around it.
 // When only a threshold matters, a direct change over that threshold
 // settles the question without the eight cache probes. Use 1 for the
 // exact share that weights a reservoir.
 float history_lost(FRAME, uint at, uint before, Pixel x, float limit) {
-    if (F.steady_light != 0u || !lamps_changed(F) || x.t < 0.0f) return 0.0f;
-    float lost = 0.0f;
+    if (F.steady_light != 0u || x.t < 0.0f) return 0.0f;
+    float lost = cloth_lost(F, at, before, x);
+    if (!lamps_changed(F) || lost > limit || lost == 1.0f) return lost;
     if (changed_now(F)) {
         Path q = F.paths[before];
         if ((q.tag & PATH_LIGHT) != 0u && is_from_changed(F, float3(q.p))) return 1.0f;
         float3 n = unpack_direction(x.n), v = normalize(F.camera_position - float3(x.p));
         float white = max(luminance(pixel_white(F, x, v)), 0.01f);
-        lost = share_changed_from(luminance(max(unpack_signed_light(q.color), float3(0.0f))) / white, light_changed(F, x.p, n, -1));
+        lost = max(lost, share_changed_from(luminance(max(unpack_signed_light(q.color), float3(0.0f))) / white, light_changed(F, x.p, n, -1)));
         if (lost > limit || lost == 1.0f) return lost;
     }
-    return max(lost, cells_lost(F, x.p, unpack_direction(x.ng), at));
+    return max(lost, cells_lost(F, x, at));
 }
 // From here on the past of a pixel is not worth a look.
 #define ALL_LOST 0.9f

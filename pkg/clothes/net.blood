@@ -291,6 +291,21 @@ fn Net.force(mut n: Net, a: u32, b: u32) -> bool {
     false
 }
 
+/// Makes a line from one point to another that stays, through all points that lie on it. Returns these with both ends, and none where it would cross another
+/// line that has to stay.
+fn Net.lay(mut n: Net, a: u32, b: u32) -> Option<Vec<u32>> {
+    let (p, q) = (n.points[a.to_u64()], n.points[b.to_u64()])
+    let way = [i for i in 0..n.points.len().to_u32() if i != a && i != b && nearest_on(p, q, n.points[i.to_u64()]).1 <= SAME]
+    way.sort_by { i, k => let (x, y) = (n.points[i.to_u64()].distance(p), n.points[k.to_u64()].distance(p)); if x < y { Ordering.Less } else if x > y { Ordering.Greater } else { Ordering.Equal } }
+    way.push(b)
+    let out: Vec<u32> = [a]
+    for i in way {
+        if !n.force(out[out.len() - 1], i) { return .None }
+        out.push(i)
+    }
+    .Some(out)
+}
+
 /// Fills the inside with points about `size` apart, and moves them until the triangles are even.
 fn Net.fill(mut n: Net, border: [math.Vec2], size: f32) {
     let low = math.Vec2.splat(std.f32.MAX)
@@ -435,5 +450,8 @@ test "a line on a piece stays, and points on it are shared" {
     assert n.insert(math.Vec2.new(0.05, 0.063), true, 0) == .Some(line[1])
     // Another one cannot cross it.
     let (a, b) = (n.insert(math.Vec2.new(0.02, 0.15), true, 0) ?? NONE, n.insert(math.Vec2.new(0.15, 0.02), true, 0) ?? NONE)
-    assert !n.force(a, b)
+    assert !n.force(a, b) && n.lay(a, b) is .None
+    // One that goes through its points has a side from each to the next.
+    let first = n.insert(math.Vec2.new(0.01, 0.037), true, 0) ?? NONE
+    assert n.lay(first, line[2]) == .Some([first, line[0], line[1], line[2]])
 }

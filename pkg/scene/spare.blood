@@ -28,7 +28,7 @@ priv fn known_in(list: str) -> Vec<str> {
 }
 
 priv struct Search {
-    /// Whether a field is read, by its list and the way to it.
+    /// Whether a field takes values of its own type only, by its list and the way to it.
     known: Map<str, bool> = Map.new()
     /// What has each field that nothing reads, by the same, in the order in which they were found.
     found: Vec<(str, str, Vec<str>)> = []
@@ -43,7 +43,8 @@ priv fn Search.note(mut x: Search, list: str, field: str, of: str) {
 }
 
 /// Looks through a value in the extras of something. `before` and `after` are the text around it there, and `way` leads to it. A field is read
-/// when a value of a wrong type makes the whole wrong.
+/// when a value of a wrong type makes the whole wrong. One that takes several types, as `hangs` of a clip, is only found by its name, and whoever
+/// reads it looks through what is in it.
 priv fn Search.go(mut x: Search, list: str, v: std.json.Value, before: str, after: str, way: str, of: str) {
     match v {
         .List { items } => for i in 0..items.len() { x.go(list, items[i], "$before[", "]$after", way, of) }
@@ -53,7 +54,7 @@ priv fn Search.go(mut x: Search, list: str, v: std.json.Value, before: str, afte
             let (head, tail) = ("$before{${std.json.encode(keys[k])}:", "${std.text.join(rest, "")}}$after")
             let is_known = x.known.lookup("$list $field") ?? TYPES.any(|t| !fits(list, "$head${t.0}$tail"))
             x.known.insert("$list $field", is_known)
-            if is_known { x.go(list, values[k], head, tail, "$field.", of) } else { x.note(list, field, of) }
+            if is_known { x.go(list, values[k], head, tail, "$field.", of) } else if way != "" || !known_in(list).contains(field) { x.note(list, field, of) }
         }
         _ => {}
     }

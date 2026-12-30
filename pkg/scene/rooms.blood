@@ -236,6 +236,7 @@ pub fn Scene.add_slabs(mut s: Scene, name: str, thin: bool, blocks: [Slab]) need
             boxes.push((at.sub(half), at.add(half)))
             let c = s.add_finish(Finish { pane: blocks[i].pane, ..Finish.read(blocks[i].of) }, blocks[i].floor)?
             coatings.push(c)
+            if !thin { s.walls.push(ichor.cloth.Solid { shape: .Box { half: b.half }, place: b.frame(), rough: s.materials[c.material.to_u64()].roughness }) }
             grains.push(crossed(blocks[i].grain, std.f32.round(b.heading / QUARTER)))
         }
         let lists: Vec<Faces> = []
@@ -246,6 +247,7 @@ pub fn Scene.add_slabs(mut s: Scene, name: str, thin: bool, blocks: [Slab]) need
             object = .Some(owner)
             s.objects[owner.to_u64()].built = true
             s.objects[owner.to_u64()].thin = thin
+            s.objects[owner.to_u64()].walled = !thin
             let mesh = s.add_faces(x)
             s.instances.push(Instance { mesh, object: owner, to_world: frame })
         }

@@ -114,7 +114,8 @@ priv fn picture_of(t: GTexture) -> Option<u64> {
 /// How much of the usual 0.04 what is no metal mirrors.
 @derive(std.Json) priv struct GSpecular { @std.Json(rename: "specularFactor") factor: f64 = 1.0 }
 @derive(std.Json) priv struct GIndex { ior: f64 = 1.5 }
-@derive(std.Json) priv struct GThin { @std.Json(rename: "diffuseTransmissionFactor") factor: f64 = 0.0 }
+/// The color is that of the cloth where the file has none.
+@derive(std.Json) priv struct GThin { @std.Json(rename: "diffuseTransmissionFactor") factor: f64 = 0.0, @std.Json(rename: "diffuseTransmissionColorFactor") color: Option<Vec<f64>> = .None }
 @derive(std.Json) priv struct GStrength { @std.Json(rename: "emissiveStrength") strength: f64 = 1.0 }
 /// A color that shows without any light on it.
 @derive(std.Json) priv struct GUnlit {}
@@ -276,7 +277,6 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
             out.specular_at = placing_in(m, p.specular_texture)
         }
         if e.specular is .Some(x) { mirrors *= x.factor.to_f32() }
-        if e.thin is .Some(x) { if x.factor > 0.0 { out.flags |= MATERIAL_CLOTH } }
         if e.strength is .Some(x) { out.emissive = out.emissive.scale(x.strength.to_f32()) }
         if e.coat is .Some(x) {
             out.coat = x.factor.to_f32()
@@ -323,8 +323,35 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
         }
     }
     if out.flags & MATERIAL_HAIR != 0 { out.roughness = 0.4 }
+    if passing(m) is .Some(x) {
+        let share = x.factor.to_f32()
+        if out.matter == .Leaves {
+            // How light gets through leaves follows from what they give back.
+            out.base = out.base.scale(1.0 - share)
+        } else {
+            if says_cloth(m) { out.flags |= MATERIAL_CLOTH }
+            out.passes = share
+            if x.color is .Some(c) { out.passes_color = .Some(vec3_or(c, math.Vec3.ONE)) }
+        }
+    }
     out
 }
+
+/// What a material says of light that it passes on to all sides of its other side, if it does.
+priv fn passing(m: GMaterial) -> Option<GThin> {
+    let .Some(e) = m.extensions else { return .None }
+    let .Some(x) = e.thin else { return .None }
+    if x.factor > 0.0 { .Some(x.clone()) } else { .None }
+}
+
+/// Whether it says that it is cloth: what it is woven of, or that it is a curtain or an awning.
+priv fn says_cloth(m: GMaterial) -> bool {
+    let .Some(e) = m.extras else { return false }
+    e.fabric != "" || e.fabrics is .Some(_) || e.is == "curtain" || e.is == "awning"
+}
+
+/// Whether light gets through it and nobody says through what.
+fn passes_unsaid(m: GMaterial) -> bool { passing(m) is .Some(_) && !says_cloth(m) && matter_of(m) != .Leaves }
 
 /// Where an accessor's first element is in its buffer, and the bytes from one element to the next.
 priv fn place(g: GFile, accessor: u64, tight: u64) -> (u64, u64, u64) {
@@ -954,4 +981,28 @@ test "the specular factor scales what a surface mirrors" {
     let g = std.json.decode<GFile>("{\"materials\":[{\"pbrMetallicRoughness\":{\"metallicFactor\":0}},{\"pbrMetallicRoughness\":{\"metallicFactor\":0},\"extensions\":{\"KHR_materials_specular\":{\"specularFactor\":0.5}}}]}")?
     let m = [material(mut s, g, [], x) for x in g.materials]
     assert (m[0].specular.y - 0.04).abs() < 1.0e-6 && (m[1].specular.y - 0.02).abs() < 1.0e-6
+}
+
+test "a model says how much light its thin cloth passes on, and in which color" {
+    let s = Scene.new()
+    let thin = "\"extensions\":{\"KHR_materials_diffuse_transmission\":"
+    let g = std.json.decode<GFile>("{\"materials\":[{$thin{\"diffuseTransmissionFactor\":0.25}}},{$thin{\"diffuseTransmissionFactor\":0.5,\"diffuseTransmissionColorFactor\":[1,0.5,0]}},\"extras\":{\"fabric\":\"cotton\"}},{$thin{}}},{}]}")?
+    let m = [material(mut s, g, [], x) for x in g.materials]
+    assert [x.passes_light() for x in m] == [true, true, false, false]
+    assert m[0].passes == 0.25 && m[0].passes_color is .None && !m[0].opens()
+    assert m[1].passes_color == .Some(math.Vec3.new(1.0, 0.5, 0.0)) && m[1].opens()
+}
+
+test "what passes light is cloth when it says so, and leaves are leaves" {
+    let s = Scene.new()
+    let of: fn(str) -> str = { says => "{\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.4,0.6,0.2,1]},\"extensions\":{\"KHR_materials_diffuse_transmission\":{\"diffuseTransmissionFactor\":0.5}},\"extras\":{$says}}" }
+    let all: Vec<str> = [of(""), of("\"like\":\"fabric\""), of("\"is\":\"leaves\""), of("\"fabric\":\"silk\""), of("\"fabric\":\"none\""), of("\"is\":\"curtain\""), of("\"is\":\"awning\"")]
+    let g = std.json.decode<GFile>("{\"materials\":[${std.text.join(all, ",")}]}")?
+    let m = [material(mut s, g, [], x) for x in g.materials]
+    assert [x.is_thin() for x in m] == [false, false, false, true, true, true, true]
+    assert [passes_unsaid(x) for x in g.materials] == [true, true, false, false, false, false, false]
+    let color = math.Vec3.new(0.4, 0.6, 0.2)
+    for i in 0..m.len() { if i != 2 { assert m[i].passes_light() && m[i].passes == 0.5 && m[i].base == color } }
+    // What leaves let through is missing from what they give back.
+    assert !m[2].passes_light() && m[2].flags & MATERIAL_FOLIAGE != 0 && m[2].base.distance(color.scale(0.5)) < 1.0e-6
 }

@@ -4,7 +4,7 @@ const gold = "brass"
 
 export default model({
   size: [0.032, 0.0026, 0.032],
-  hold: { grip: "flat", at: [0, 0.0013, 0], thumb: "back" },
+  hold: { grip: "flat", at: [0, 0.0013, 0], thumb: "back", palm: "bottom" },
   weight: 0.015,
   made_of: "metal",
   stands: "floor",

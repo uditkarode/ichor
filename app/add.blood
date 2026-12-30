@@ -14,7 +14,7 @@ priv fn jobs() -> Vec<Job> {
         }
         Job {
             command: "add", what: "clip", tool: "tools/add_clip.py", example: "ichor add clip downloads/salute.glb game=games/heist name=salute does=\"salutes with the right hand\" speed=0 loops=no", needs: []
-            options: [("game", "--game"), ("name", "--name"), ("does", "--does"), ("speed", "--speed"), ("loops", "--loops"), ("way", "--way"), ("height", "--height"), ("stands", "--stands"), ("clip", "--clip"), ("begin", "--begin"), ("end", "--end"), ("rest", "--rest")]
+            options: [("game", "--game"), ("name", "--name"), ("does", "--does"), ("speed", "--speed"), ("loops", "--loops"), ("way", "--way"), ("height", "--height"), ("stands", "--stands"), ("hangs", "--hangs"), ("clip", "--clip"), ("begin", "--begin"), ("end", "--end"), ("rest", "--rest")]
         }
         Job { command: "check", what: "body", tool: "tools/check_body.py", example: "ichor check body downloads/thief.glb", options: [("height", "--height")], needs: [] }
     ]

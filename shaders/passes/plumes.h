@@ -25,14 +25,14 @@ float3 plume_middle(Plume q, float high) {
 float3 light_in_plume(FRAME, float3 p, float3 dir, INOUT(uint) rng) {
     float3 light = lamps_in_air(F, p, dir, false, 8, 6.0f, false, rng), sun = sun_at(F, p) * phase_mie(dot(dir, F.sun_direction), 0.3f);
     float keep = max3(sun) > 0.0f ? worth_a_ray(F, luminance(sun)) : 0.0f;
-    if (random(rng) < keep && trace_open(F, p, sun_sample(F, random2(rng)), 1e6f)) light += sun / keep;
+    if (random(rng) < keep) light += sun * light_left(F, p, sun_sample(F, random2(rng)), 1e6f) / keep;
     float z = 1.0f - 2.0f * random(rng), s = sqrt(max(0.0f, 1.0f - z * z)), phi = TAU * random(rng);
     float3 d = float3(s * cos(phi), z, s * sin(phi)), all, sunless;
     Hit h;
     if (!trace_bounce(F, p, d, h)) return light + sky_radiance(F, d);
     Bounce b = rough_bounce(F, p + d * h.t, d, h);
     pick_side(b, rng);
-    if (cache_light(F, b.p, b.ng, 1e6f, rng, all, sunless)) light += b.white * all;
+    if (cache_light(F, b.p, b.ng, b.layer, 1e6f, rng, all, sunless)) light += b.white * all;
     return light;
 }
 

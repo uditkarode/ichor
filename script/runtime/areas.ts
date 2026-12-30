@@ -247,7 +247,7 @@ const SILL = { deep: 0.04, thick: 0.03 } as const
 const WHITE = "paint #ece9e1"
 /** A material of a wall. One that is told by a color is painted. */
 const painted = (material: string): string => material.startsWith("#") ? `paint ${material}` : material
-const MATERIALS = ["oak", "walnut", "pine", "steel", "brass", "iron", "paper", "leather", "plaster", "brick", "concrete", "tiles", "glass", "rubber", "cloth", "plastic", "paint"] as const satisfies readonly MaterialName[]
+const MATERIALS = ["oak", "walnut", "pine", "steel", "brass", "iron", "paper", "leather", "plaster", "brick", "concrete", "tiles", "glass", "rubber", "cloth", "plastic", "paint", "opal"] as const satisfies readonly MaterialName[]
 const HANGS = { north_of: "north", east_of: "east", south_of: "south", west_of: "west" } as const satisfies Record<string, Side>
 const EVERYWHERE = ["middle", "north", "east", "south", "west"] as const
 

@@ -22,6 +22,8 @@ Use --case cutout-figures with the same assets to include large masked
 triangles whose solid stand-ins have to share a scene with animated figures.
 With --case fabric, use the same assets/fabrics in both checkouts. Optional
 thread maps for wool, leather and denim affect the comparison.
+The cases of VEILS have cloth between a light and a white wall in a black
+tunnel. tools/check_cloth.py knows how bright that wall has to be.
 Use --extended for long histories, rain and changes of scale, --changes for
 abrupt and small lamp changes, --views for the renderer's debug
 views and --restart to check that replaying the same commands is deterministic.
@@ -56,6 +58,113 @@ import subprocess
 PEOPLE = ("figures", "portrait", "cutout-figures")
 CUTOUTS = ("cutouts", "cutout-figures")
 
+# Cloth in a black tunnel, in meters: a round lamp at LAMP, up to three sheets across the whole tunnel, and the wall at its end. Nothing
+# else gives light back, so the light on the wall can be worked out.
+TUNNEL = dict(wide=3., high=3., back=1., wall=-2.5)
+LAMP, LAMP_RADIUS = (.15, 1.6, 0.), .1
+SHEETS = [(-1., (.8, .3, .25)), (-1.05, (.8, .7, .2)), (-1.1, (.3, .5, .8))]
+# The sheet that lies on the lamp, so far from its glass.
+SHROUD_GAP = .001
+WALL_COLOR, WALL_ROUGH = (.5, .5, .5), .3
+# The share of light that sheets of no fabric pass on to all sides of their other side.
+SHEET_PASSES = .45
+# Sheets of a tunnel, or None where the scene is another one.
+VEILS = {"open": 0, "veil": 1, "veils": 2, "veils3": 3, "shroud": 0, "gauze": 1, "gauze2": 2, "gauze3": 3, "cocoon": 0, "cotton": 1, "silks": 3, "billow": 0,
+         "furnace": None, "bleached": None, "shade": None, "sunny": None, "card": None}
+# What sheets are woven of. Black linen only lets light through between its threads.
+WOVEN = {"gauze": "linen", "gauze2": "linen", "gauze3": "linen", "cocoon": "linen", "cotton": "cotton", "silks": "silk", "bleached": "cotton", "billow": "cotton"}
+BLACK = ("gauze", "gauze2", "gauze3", "cocoon")
+
+
+def ball(center, radius, steps=3):
+    """The corners and triangles of a round thing, from the 20 sides of an icosahedron."""
+    g = (1 + 5 ** .5) / 2
+    points = [(-1, g, 0), (1, g, 0), (-1, -g, 0), (1, -g, 0), (0, -1, g), (0, 1, g), (0, -1, -g), (0, 1, -g), (g, 0, -1), (g, 0, 1), (-g, 0, -1), (-g, 0, 1)]
+    sides = [(0, 11, 5), (0, 5, 1), (0, 1, 7), (0, 7, 10), (0, 10, 11), (1, 5, 9), (5, 11, 4), (11, 10, 2), (10, 7, 6), (7, 1, 8),
+             (3, 9, 4), (3, 4, 2), (3, 2, 6), (3, 6, 8), (3, 8, 9), (4, 9, 5), (2, 4, 11), (6, 2, 10), (8, 6, 7), (9, 8, 1)]
+
+    def unit(p):
+        far = sum(v * v for v in p) ** .5
+        return tuple(v / far for v in p)
+
+    points = [unit(p) for p in points]
+    for _ in range(steps):
+        middles, finer = {}, []
+
+        def middle(a, b):
+            key = min(a, b), max(a, b)
+            if key not in middles:
+                middles[key] = len(points)
+                points.append(unit([u + v for u, v in zip(points[a], points[b])]))
+            return middles[key]
+
+        for a, b, c in sides:
+            d, e, f = middle(a, b), middle(b, c), middle(c, a)
+            finer += [(a, d, f), (b, e, d), (c, f, e), (d, e, f)]
+        sides = finer
+    return [tuple(c + radius * v for c, v in zip(center, p)) for p in points], points, sides
+
+
+def veil(case, shape):
+    """Scenes whose light can be worked out by hand: see `tools/check_cloth.py`."""
+    wide, high, back, wall = TUNNEL["wide"], TUNNEL["high"], TUNNEL["back"], TUNNEL["wall"]
+
+    def black(center, size, emission=None):
+        shape(*box_shape(center, size), (0, 0, 0), .9, emission=emission, specular=0)
+
+    def sheet(corners, color, matter=None):
+        normal = (0, 1, 0) if case == "shade" else (0, 0, 1)
+        shape(corners, [normal] * 4, [(0, 1, 2), (0, 2, 3)], (0, 0, 0) if case in BLACK else color, .9, specular=0, cloth=True, matter=matter, fabric=WOVEN.get(case))
+
+    if case in ("shade", "sunny", "card"):
+        # A well that the sun shines into, one meter deep. Its lid is cloth, or open, or white.
+        for x, z, w, d in [(-1.55, 0, .1, 3.2), (1.55, 0, .1, 3.2), (0, -1.55, 3.2, .1), (0, 1.55, 3.2, .1)]:
+            black((x, .5, z), (w, 1, d))
+        lid = [(-1.5, 1, 1.5), (1.5, 1, 1.5), (1.5, 1, -1.5), (-1.5, 1, -1.5)]
+        if case == "shade":
+            sheet(lid, SHEETS[0][1])
+        floor = 1 if case == "card" else 0
+        shape([(x, floor, z) for x, _, z in lid], [(0, 1, 0)] * 4, [(0, 1, 2), (0, 2, 3)], WALL_COLOR, WALL_ROUGH, specular=0)
+        return
+    glow = [1, 1, 1] if case in ("furnace", "bleached") else None
+    x, y, long, middle = wide / 2, high / 2, back - wall, (back + wall) / 2
+    for center, size in [((-x - .05, y, middle), (.1, high, long)), ((x + .05, y, middle), (.1, high, long)), ((0, -.05, middle), (wide, .1, long)),
+                         ((0, high + .05, middle), (wide, .1, long)), ((0, y, back + .05), (wide, high, .1))]:
+        black(center, size, glow)
+    across = [(-x, 0), (x, 0), (x, high), (-x, high)]
+    if case in ("furnace", "bleached"):
+        # Light of the same strength from all sides. A sheet in it may never look brighter than that.
+        black((0, y, wall - .05), (wide, high, .1), glow)
+        sheet([(u / 3, 1 + v / 3, SHEETS[0][0]) for u, v in across], (.9, .9, .9))
+        return
+    shape([(u, v, wall) for u, v in across], [(0, 0, 1)] * 4, [(0, 1, 2), (0, 2, 3)], WALL_COLOR, WALL_ROUGH, specular=0)
+    shape(*ball(LAMP, LAMP_RADIUS), (0, 0, 0), .9, emission=[1, 1, 1], specular=0)
+    if case in ("shroud", "cocoon"):
+        shape(*ball(LAMP, LAMP_RADIUS + SHROUD_GAP), (0, 0, 0) if case in BLACK else SHEETS[0][1], .9, specular=0, cloth=True, fabric=WOVEN.get(case))
+    if case == "billow":
+        # A hem that wind swings, whose shadow moves over the wall.
+        corners, normals, sides = box_shape((0, 1.6, SHEETS[0][0]), (2.4, .5, .004))
+        shape([p for p in corners], normals, sides, SHEETS[0][1], .9, specular=0, cloth=True, matter="awning", fabric=WOVEN[case])
+    for z, color in SHEETS[:VEILS[case]]:
+        sheet([(u, v, z) for u, v in across], color)
+
+
+def box_shape(center, size):
+    vertices, normals, sides = [], [], []
+    for axis in range(3):
+        for sign in (-1, 1):
+            normal = [0, 0, 0]
+            normal[axis] = sign
+            i = len(vertices)
+            sides += [(i, i + 1, i + 2), (i + 2, i + 3, i)]
+            for x, y in [(-1, -1), (1, -1), (1, 1), (-1, 1)]:
+                v = normal.copy()
+                v[(axis + 1) % 3] = x
+                v[(axis + 2) % 3] = y * sign
+                vertices.append([p + c * r / 2 for p, c, r in zip(center, v, size)])
+                normals.append(normal)
+    return vertices, normals, sides
+
 
 def scene(folder, case):
     """Matte surfaces, a metal box and mirror, and an area light."""
@@ -78,24 +187,46 @@ def scene(folder, case):
         if emission:
             material.update(emissiveFactor=emission, extensions=dict(KHR_materials_emissive_strength=dict(emissiveStrength=10.)))
         materials.append(material)
-        vertices, normals, indices = [], [], []
-        for axis in range(3):
-            for sign in (-1, 1):
-                normal = [0, 0, 0]
-                normal[axis] = sign
-                indices.extend((len(vertices) + i,) for i in [0, 1, 2, 2, 3, 0])
-                for x, y in [(-1, -1), (1, -1), (1, 1), (-1, 1)]:
-                    v = normal.copy()
-                    v[(axis + 1) % 3] = x
-                    v[(axis + 2) % 3] = y * sign
-                    vertices.append([p + c * r / 2 for p, c, r in zip(center, v, size)])
-                    normals.append(normal)
-        attributes = dict(POSITION=add(vertices, "fff", "VEC3"), NORMAL=add(normals, "fff", "VEC3"))
-        meshes.append(dict(primitives=[dict(attributes=attributes, indices=add(indices, "I", "SCALAR"),
-                                            material=len(materials) - 1)]))
-        nodes.append(dict(mesh=len(meshes) - 1, name=f"box{len(nodes)}"))
+        vertices, normals, sides = box_shape(center, size)
+        place(vertices, normals, sides, f"box{len(nodes)}")
         return vertices
 
+    def place(vertices, normals, sides, name):
+        attributes = dict(POSITION=add(vertices, "fff", "VEC3"), NORMAL=add(normals, "fff", "VEC3"))
+        meshes.append(dict(primitives=[dict(attributes=attributes, indices=add([(i,) for side in sides for i in side], "I", "SCALAR"),
+                                            material=len(materials) - 1)]))
+        nodes.append(dict(mesh=len(meshes) - 1, name=name))
+
+    def shape(vertices, normals, sides, color, rough, emission=None, specular=1, cloth=False, matter=None, fabric=None):
+        """A mesh of its own, whose surface mirrors `specular` of what others do. Light shines through `cloth`, as much as the fabric lets it."""
+        material = dict(doubleSided=True, pbrMetallicRoughness=dict(baseColorFactor=[*color, 1], metallicFactor=0, roughnessFactor=rough),
+                        extensions=dict(KHR_materials_specular=dict(specularFactor=specular)))
+        if emission:
+            material["emissiveFactor"] = emission
+            material["extensions"]["KHR_materials_emissive_strength"] = dict(emissiveStrength=10.)
+        if cloth:
+            material["extensions"]["KHR_materials_diffuse_transmission"] = dict(diffuseTransmissionFactor=SHEET_PASSES)
+        if matter or fabric:
+            material["extras"] = {k: v for k, v in (("is", matter), ("fabric", fabric)) if v}
+        materials.append(material)
+        place(vertices, normals, sides, f"shape{len(nodes)}")
+
+    def write():
+        (folder / "scene.bin").write_bytes(data)
+        model = dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=list(range(len(nodes))))],
+                     meshes=meshes, nodes=nodes, materials=materials, buffers=[dict(uri="scene.bin", byteLength=len(data))],
+                     bufferViews=views, accessors=accessors)
+        if case in ("wind", *CUTOUTS):
+            model.update(images=[dict(uri="pattern.png")], textures=[dict(source=0)])
+        if case == "textures":
+            model.update(images=[dict(uri=f"texture-{i}.png") for i in range(len(pictures))],
+                         textures=[dict(source=i) for i in range(len(pictures))])
+        (folder / "scene.gltf").write_text(json.dumps(model))
+
+    if case in VEILS:
+        veil(case, shape)
+        write()
+        return
     box((0, -.1, 0), (12, .2, 12), (.45, .44, .4))
     box((0, 2, -3), (12, 4, .2), (.55, .53, .45))
     box((-3, 2, 0), (.2, 4, 6), (.6, .12, .1))
@@ -214,16 +345,7 @@ def scene(folder, case):
             materials[-1]["extensions"] = dict(KHR_materials_transmission=dict(transmissionFactor=1),
                                                KHR_materials_volume=dict(thicknessFactor=.2, attenuationDistance=2))
             nodes[-1]["extras"] = dict(vessel=True)
-    (folder / "scene.bin").write_bytes(data)
-    model = dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=list(range(len(nodes))))],
-                 meshes=meshes, nodes=nodes, materials=materials, buffers=[dict(uri="scene.bin", byteLength=len(data))],
-                 bufferViews=views, accessors=accessors)
-    if case in ("wind", *CUTOUTS):
-        model.update(images=[dict(uri="pattern.png")], textures=[dict(source=0)])
-    if case == "textures":
-        model.update(images=[dict(uri=f"texture-{i}.png") for i in range(len(pictures))],
-                     textures=[dict(source=i) for i in range(len(pictures))])
-    (folder / "scene.gltf").write_text(json.dumps(model))
+    write()
 
 
 def build_layer(folder):
@@ -454,7 +576,7 @@ def main():
                         help="limits per reference image for changed pixels and channel difference (requires Pillow)")
     drivers = sorted(Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json"))
     parser.add_argument("--driver", type=Path, default=drivers[0] if drivers else None)
-    parser.add_argument("--case", choices=["room", "ground", "textures", "cutouts", "glass", "coat", "fabric", "wind", *PEOPLE, "indices", "unlit", "lamps", "many", "vessels"], default="room")
+    parser.add_argument("--case", choices=["room", "ground", "textures", "cutouts", "glass", "coat", "fabric", "wind", *PEOPLE, "indices", "unlit", "lamps", "many", "vessels", *VEILS], default="room")
     parser.add_argument("--mode", choices=["steady", "paths"], help="only run one lighting mode")
     parser.add_argument("--size", default="160x96", help="output and initial trace size (WIDTHxHEIGHT)")
     parser.add_argument("--denoiser", choices=["own", "learned", "both", "dlss", "oidn"], default="own")

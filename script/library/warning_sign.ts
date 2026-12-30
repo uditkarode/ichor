@@ -7,7 +7,7 @@ const triangle = (r: number, y: number) => [[-r * 0.866, y - r / 2], [r * 0.866,
 
 export default model({
   size: [w, h, d],
-  hold: { grip: "flat", thumb: "top" },
+  hold: { grip: "flat", thumb: "top", palm: "back" },
   weight: 0.5,
   made_of: "metal",
   stands: "floor",

@@ -262,10 +262,11 @@ KERNEL_HOLES(primary) {
             x.ng = pack_direction(skin_normal(s));
         }
         bool joint = F.sun_illuminance.x > 0.0f && random(rng) >= relief_open(F, h, s, sun_sample(F, random2(rng)), rng);
-        x.diffuse = pack_color(s.diffuse, float((((s.flags & ~MATERIAL_HAIR) | (hair ? MATERIAL_HAIR : 0u)) & PIXEL_FLAGS) | (moved ? PIXEL_MOVED : 0u) | ((s.flags & SURFACE_MATTE) != 0u ? PIXEL_MATTE : 0u) | (joint ? PIXEL_IN_JOINT : 0u)) / 255.0f);
-        x.f0 = pack_color(s.f0, s.roughness);
+        x.diffuse = pack_color(s.diffuse, float((((s.flags & ~MATERIAL_HAIR) | (hair ? MATERIAL_HAIR : 0u)) & PIXEL_FLAGS) | (moved ? PIXEL_MOVED : 0u) | ((s.flags & SURFACE_MATTE) != 0u ? PIXEL_MATTE : 0u) | ((s.flags & MATERIAL_CLOTH) != 0u ? ((s.flags & SURFACE_BACK) != 0u ? PIXEL_BACK : 0u) : joint ? PIXEL_IN_JOINT : 0u)) / 255.0f);
         x.cloth = hair ? 0u : pack_cloth(s, unpack_direction(x.n));
+        x.f0 = pack_color(pixel_is_cloth(x) && (s.flags & MATERIAL_CLOTH) != 0u ? s.through : s.f0, s.roughness);
         float3 glow = through * s.emissive;
+        if (cloth_here(F) == CLOTH_OPEN && (s.flags & MATERIAL_CLOTH) != 0u) glow += through * finite_or_zero(seen_through_cloth(F, r, h.t, straight_through(F, h, r.dir), rng));
         float bright = max3(glow) * F.state[0].exposure;
         if (F.denoiser != DENOISER_OWN && bright > DENOISED_MOST) lamp = glow * (1.0f - DENOISED_MOST / bright);
         base += glow - lamp;
@@ -521,7 +522,8 @@ KERNEL_LINE_HOLES(reflect_panes) {
         q.dir = l.dir;
         q.t_max = min(l.reach, 1.0f);
         // Lamps behind bottles and glasses are left to the mirror's own ray.
-        if (!(max3(lamps) > 0.0f) || random(rng) > keep || (rough < 0.2f && near_vessel(F, r.origin) && trace_solid(F, q, MASK_GLASS, vessel)) || !trace_open(F, offset_origin(g.p, g.n), l.dir, l.reach)) lamps = float3(0.0f);
+        if (!(max3(lamps) > 0.0f) || random(rng) > keep || (rough < 0.2f && near_vessel(F, r.origin) && trace_solid(F, q, MASK_GLASS, vessel)) ) lamps = float3(0.0f);
+        else lamps *= light_left(F, offset_origin(g.p, g.n), l.dir, l.reach);
         lamps = finite_or_zero(tame(F, lamps / keep));
     }
     Hit glass;
@@ -538,6 +540,8 @@ KERNEL_LINE_HOLES(reflect_panes) {
         Bounce s = sharp_bounce(F, dir, h, max(rough * rough * 0.5f, F.pixel_angle));
         s.glow *= by_chance;
         light = calm ? calm_light(F, s, dir, h.instance >= F.first_mover) : light_in_mirror(F, s, dir, h.t, rng);
+        // The ray that aims at lamps has gone through cloth already.
+        if (cloth_here(F) == CLOTH_OPEN && !aims) light += seen_through_cloth(F, r, h.t, straight_through(F, h, dir), rng);
     }
     float3 p = float3(w.p) + dir * h.t;
     // What enlarges the picture follows the image where that is most of what a pixel shows.

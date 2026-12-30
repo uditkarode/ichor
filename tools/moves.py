@@ -87,7 +87,7 @@ MOVES = {
     "act_kick": ("ACCAD", "Male2_bvh/Male2_G2_FrontKick", {"does": "kicks ahead", "moment": 1.121, "by_hips": True, "begin": 0.3, "end": 1.6, "change": kicks_ahead("R")}),
     "act_swing": ("Mesh2Motion", "two-handed-horizontal-swing", {"does": "swings something long with both hands from the side"}),
     "act_slash": ("Mesh2Motion", "sword-attack", {"does": "slashes with a sword"}),
-    "act_hit": ("Mesh2Motion", "hit-chest", {"does": "is hit in the chest", "stretch": 1.7}),
+    "act_hit": ("Mesh2Motion", "hit-chest", {"does": "is hit in the chest", "stretch": 1.7, "hangs": {"left": True, "right": True}}),
     "act_pull_up": ("Mesh2Motion", "ledge-climb-up", {"does": "pulls themselves up over an edge", "change": carried, "stands": (3.2, 3.46)}),
 }
 

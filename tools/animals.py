@@ -2,8 +2,11 @@
 # requires-python = ">=3.12,<3.14"
 # dependencies = [
 #     "DracoPy==2.2.0", "meshoptimizer==0.2.30a0", "etcpak==0.9.15", "numba==0.68.1",
-#     "pillow==13.0.0", "numpy==2.5.5", "scipy==1.18.1",
+#     "pillow==13.0.0", "numpy==2.5.5", "scipy==1.18.1", "gpytoolbox==0.3.8",
 # ]
+# [tool.uv]
+# # gpytoolbox 0.3.8 asks for older ones, and remeshes to the same points with these.
+# override-dependencies = ["numpy==2.5.5", "scipy==1.18.1"]
 # ///
 """Fetches the animals of the library and makes their figures in assets/animals.
 

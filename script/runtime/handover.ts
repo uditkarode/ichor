@@ -1,4 +1,5 @@
 /** What the scripts hand to the engine when a place is loaded, as JSON. The engine's side is app/game. */
+import type { Wardrobe } from "./clothes.js"
 import type { FileMaterials } from "./defs.js"
 import { host } from "./host.js"
 import type { Block, Q4, V3 } from "./host.js"
@@ -59,8 +60,8 @@ export interface LandShapeMade { name: string; is: string; line: number[]; wide:
 export interface PlantsMade { name: string; kind: string; on: string[]; from_to: number[]; every: number; least: number; most: number; away: { of: string; meters: number }[]; groups: number; dense: boolean; color: string | null }
 
 /** What a game says about a material of a file by its name there, as pkg/scene/stated.blood reads it. Pictures are paths in assets/. */
-export interface SaidMade { name: string; is: string; like: string; fabric: string; threads: string; bolt: readonly number[]; pictures: Readonly<Record<string, string>>; normal: string; alpha: string; bright: number; vertex_colors: boolean }
-export const saidOf = (materials: FileMaterials = {}): SaidMade[] => Object.entries(materials).map(([name, m]) => ({ name, is: m.is ?? "", like: m.like ?? "", fabric: m.fabric ?? "", threads: m.threads ?? "", bolt: m.bolt ?? [], pictures: m.pictures ?? {}, normal: m.normal ?? "", alpha: m.alpha ?? "", bright: m.bright ?? 1, vertex_colors: m.vertex_colors ?? true }))
+export interface SaidMade { name: string; is: string; like: string; fabric: string; threads: string; bolt: readonly number[]; thin: boolean; pictures: Readonly<Record<string, string>>; normal: string; alpha: string; bright: number; vertex_colors: boolean }
+export const saidOf = (materials: FileMaterials = {}): SaidMade[] => Object.entries(materials).map(([name, m]) => ({ name, is: m.is ?? "", like: m.like ?? "", fabric: m.fabric ?? "", threads: m.threads ?? "", bolt: m.bolt ?? [], thin: m.thin ?? false, pictures: m.pictures ?? {}, normal: m.normal ?? "", alpha: m.alpha ?? "", bright: m.bright ?? 1, vertex_colors: m.vertex_colors ?? true }))
 
 /** A material of the game. What it leaves out is that of `of`. */
 export interface MaterialMade {
@@ -73,6 +74,7 @@ export interface MaterialMade {
   rough: number | null
   metal: boolean | null
   fabric: string | null
+  thin: boolean
   glow: number | null
   beam: number | null
   grain: boolean | null
@@ -80,19 +82,19 @@ export interface MaterialMade {
   like: string | null
 }
 
-/** How a hand has a thing: see `Load` in pkg/people/hands.blood. `thumb` is the way to the side of it that is at the thumb, `at` a point of its model, and
- * `rim` how wide the opening is that one drinks from, or 0. */
-export interface HoldMade { grip: string; thumb: V3; at: V3 | null; thick: number | null; raised: boolean; rim: number }
+/** How a hand has a thing: see `Load` in pkg/people/hands.blood. `thumb` is the way to the side of it that is at the thumb, `palm` to the one of
+ * something flat that lies on the palm, `at` a point of its model, and `rim` how wide the opening is that one drinks from, or 0. */
+export interface HoldMade { grip: string; thumb: V3; palm: V3 | null; at: V3 | null; thick: number | null; raised: boolean; rim: number }
 
 /** Things and characters in the order that the host's numbers count them in. */
 /** Those with `spare` are not in the world until a rule spawns them, and come after all others. */
 export interface Filling {
   models: ModelMade[]
   things: { name: string; kind: string; model: string; spare?: boolean; body: "still" | "loose" | "thin" | "flying"; /** What its kind says of these, which goes before what its models say. */ weight: number | null; made_of: string | null; /** For what goes into a hand, one for each of `forms`. */ holds: HoldMade[]; worn: { on: string; shift: V3; long: boolean } | null; at: V3; turn: Q4; shown: boolean; /** The models that a pose can show it with, its own first. */ forms: string[]; /** For what drives: see `Drives` in pkg/game/machines.blood. */ drives?: object }[]
-  people: { name: string; kind: string; figure: string; /** Meters that they are high when they stand. */ tall: number; at: V3; heading: number; spare?: boolean; /** The garments that they can come to wear. */ wardrobe?: readonly string[] }[]
+  people: { name: string; kind: string; figure: string; /** Meters that they are high when they stand. */ tall: number; at: V3; heading: number; spare?: boolean; /** What they can come to wear. */ wardrobe?: Wardrobe }[]
   /** The figure of the player, or nothing for a player whose body is not shown. */
   player: string | null
-  player_wardrobe?: readonly string[]
+  player_wardrobe?: Wardrobe
   /** The models that there can be copies of: those that kinds show, and the pieces of effects. */
   copied: string[]
   /** The lamp of effects, with how many there are of it. */
@@ -118,6 +120,8 @@ export interface ModelMade {
   vessel?: boolean
   /** The model before it in the list that this one is, without any glow. There is no such model when that one has no glow either. */
   off?: string
+  /** For a cloth: meters across and along its warp, whether it begins upright, and the lines on it that each fastening closes, eight numbers for each. */
+  cloth?: { /** Those that its pose can ask for. */ fabrics: string[]; size: [number, number]; upright: boolean; fabric: string; color: string; settled: number; hem: number; fastens: number[][]; /** For a garment: its name, and the figure that it is cut for. */ garment?: string; figure?: string }
   /** Its wheels, which turn, and more parts beside those of its file. */
   wheels?: { at: V3; radius: number; wide: number }[]
   more?: object[]

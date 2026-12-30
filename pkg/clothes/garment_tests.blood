@@ -76,7 +76,12 @@ test "patches lie on a piece, turned, and are sewn along the edges that are not 
 test "a zip goes along edges, and a button is at a spot" {
     let zip = ", \"fastenings\": [{\"kind\": \"zip\", \"at\": {\"panel\": \"front\", \"edge\": 1}, \"to\": {\"panel\": \"back\", \"edge\": 3}, \"size\": 0.005, \"of\": \"brass\"}]"
     assert faults_of(tube(zip)) == []
-    assert faults_of(tube(zip.replace("\"zip\"", "\"button\""))) == ["fastenings[0].at", "fastenings[0].to"]
+    // The second edge lies over the first, unless another fastening has these pieces the other way around.
+    let g = read_garment(tube(zip)).garment
+    assert g.ranks() == .Some([0, 1])
+    g.fastenings.push(Fastening { name: "button", kind: "button", at: .Spot { piece: 1, at: math.Vec2.ZERO }, to: .Some(.Spot { piece: 0, at: math.Vec2.ZERO }), size: 0.01, of: "horn", face: "ringed" })
+    assert g.ranks() == .Some([1, 0])
+    assert faults_of(tube(zip.replace("\"zip\"", "\"button\", \"face\": \"ringed\", \"thread\": \"#a18c6b\", \"way\": [1, 0]"))) == ["fastenings[0].at", "fastenings[0].to"]
 }
 
 test "pieces know which of them lies under which" {
@@ -129,5 +134,116 @@ test "a list can be made without reading the pieces" {
         assert label.name == "tube" && label.title == "Tube" && label.order == 10 && label.fabric == "denim" && !label.tucked
         let why = try { let _ = load_garment("a/b/tube.garment.json")?; "" } catch { ichor.scene.BadFile { why, .. } => why, _ => ? }
         assert why.starts_with("pattern.broken: there is no such member") && why.contains("ichor check clothes a/b/tube.garment.json")
+    }
+}
+
+test "a collar has cloth on both sides, and then at least two layers" {
+    let faced = tube("").replace("\"side\": \"back\"", "\"side\": \"back\", \"layers\": 2, \"faced\": true")
+    let read = read_garment(faced)
+    assert read.faults == [] && read.garment.panels[1].faced && !read.garment.panels[0].faced
+    // One that is moved as a single layer would be too soft.
+    let thin = read_garment(faced.replace("\"layers\": 2, ", "")).faults
+    assert thin.len() == 1 && thin[0].at == "pattern.panels.back.layers" && thin[0].right.contains("2 or more")
+    let flap: fn(str) -> str = { more => ", \"patches\": [{\"name\": \"flap\", \"what\": \"flap\", \"on\": \"back\", \"at\": [10, 40], \"vertices\": [[0, 0], [12, 0], [12, 6], [0, 6]], \"edges\": [{\"endpoints\": [0, 1]}, {\"endpoints\": [1, 2]}, {\"endpoints\": [2, 3]}, {\"endpoints\": [3, 0]}], \"open\": [0, 1, 3], \"faced\": true$more}]" }
+    let own = read_garment(tube(flap(", \"layers\": 3")))
+    assert own.faults == [] && own.garment.patches[0].piece.faced
+    assert faults_of(tube(flap(""))) == ["patches[0].layers"]
+}
+
+test "a zip can be closed in part, and everything else is closed or open" {
+    let zip: fn(str) -> str = { more => tube(", \"fastenings\": [{\"kind\": \"zip\", \"at\": {\"panel\": \"front\", \"edge\": 1}, \"to\": {\"panel\": \"back\", \"edge\": 3}, \"size\": 0.005, \"of\": \"brass\"$more}]") }
+    for (more, share) in [("", 1.0f32), (", \"closed\": true", 1.0), (", \"closed\": false", 0.0), (", \"closed\": 0.4", 0.4), (", \"closed\": 0", 0.0)] {
+        let read = read_garment(zip(more))
+        assert read.faults == [] && read.garment.fastenings[0].closed == share
+    }
+    for more in ["1.2", "-0.1", "\"half\""] { assert faults_of(zip(", \"closed\": $more")) == ["fastenings[0].closed"] }
+    let button = tube(", \"fastenings\": [{\"kind\": \"button\", \"at\": {\"panel\": \"front\", \"at\": [20, 30]}, \"to\": {\"panel\": \"back\", \"at\": [20, 30]}, \"size\": 0.017, \"of\": \"brass\", \"face\": \"ringed\", \"thread\": \"#a18c6b\", \"way\": [1, 0], \"closed\": 0.4}]")
+    let faults = read_garment(button).faults
+    assert faults.len() == 1 && faults[0].at == "fastenings[0].closed" && faults[0].right == "true or false"
+}
+
+test "a button can be sewn on without a hole, and what has two halves can't" {
+    let one: fn(str) -> str = { more => tube(", \"fastenings\": [{\"at\": {\"panel\": \"front\", \"at\": [20, 30]}, \"size\": 0.017, \"of\": \"brass\", $more}]") }
+    let read = read_garment(one("\"kind\": \"button\", \"face\": \"dished\""))
+    assert read.faults == [] && read.garment.fastenings[0].to is .None
+    assert faults_of(one("\"kind\": \"button\", \"face\": \"dished\", \"closed\": false")) == ["fastenings[0].closed"]
+    for (kind, more) in [("snap", ""), ("hook", ", \"thread\": \"#112233\", \"way\": [1, 0]"), ("tie", ", \"way\": [1, 0]")] { assert faults_of(one("\"kind\": \"$kind\"$more")) == ["fastenings[0].to"] }
+}
+
+test "a fastening states how it looks, and what it has no use for is refused" {
+    let one: fn(str) -> str = { more => tube(", \"fastenings\": [{\"at\": {\"panel\": \"front\", \"at\": [20, 30]}, \"to\": {\"panel\": \"back\", \"at\": [20, 30]}, \"size\": 0.017, $more}]") }
+    let needs: fn(str) -> Vec<str> = { text => [f.at.split(".")[1].clone() for f in read_garment(text).faults] }
+    assert needs(one("\"kind\": \"button\", \"of\": \"brass\"")) == ["face", "thread", "way"]
+    assert needs(one("\"kind\": \"hook\", \"of\": \"steel\"")) == ["thread", "way"]
+    assert needs(one("\"kind\": \"tie\", \"of\": \"cloth\"")) == ["way", "dye"]
+    assert needs(one("\"kind\": \"snap\", \"of\": \"plastic\"")) == ["dye"]
+    assert needs(one("\"kind\": \"snap\", \"of\": \"brass\", \"face\": \"dished\", \"thread\": \"#ffffff\", \"way\": [0, 1]")) == ["face", "thread", "way"]
+    assert needs(one("\"kind\": \"button\", \"of\": \"horn\", \"face\": \"four holes\", \"thread\": \"#ffffff\", \"way\": [0, 0]")) == ["way"]
+    let whole = read_garment(one("\"kind\": \"button\", \"of\": \"plastic\", \"dye\": \"#e8e4da\", \"face\": \"four holes\", \"thread\": \"#ffffff\", \"way\": [0, 2]"))
+    assert whole.faults == [] && whole.garment.fastenings[0].way == math.Vec2.Y
+    // A flat button is sewn on with thread even where it has no hole to go through.
+    let spare = one("\"kind\": \"button\", \"of\": \"horn\", \"face\": \"two holes\"").replace(", \"to\": {\"panel\": \"back\", \"at\": [20, 30]}", "")
+    assert needs(spare) == ["thread"]
+}
+
+test "indigo wears by its measured colors, a new dye is a plain color, and what is no dye is refused" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let p = g.panels[0].clone()
+        assert g.indigo && p.indigo
+        // New denim is nearly gray, and never as blue as twice its green while it wears.
+        for k in 0..11u32 {
+            let c = p.after(k.to_f32() * 0.1)
+            assert c.z < c.y * 1.56 && c.x < c.y * 1.06 && c.x > c.y * 0.58
+        }
+        assert p.after(0.0).distance(p.dye) < 0.0005
+        p.dye_with(math.Vec3.new(0.3, 0.02, 0.02))
+        assert !p.indigo && p.after(0.3).x > p.after(0.3).z * 2.0
+        let read = read_garment(tube("").replace("#ff8000", "blue"))
+        assert [f.at.clone() for f in read.faults] == ["dye"]
+        assert read_garment(tube("").replace("#ff8000", "indigo")).garment.panels[1].indigo
+    }
+}
+
+test "wear that can't be drawn as the file says is refused" {
+    let wear: fn(str) -> str = { of => ", \"wear\": [$of]" }
+    let faults: fn(str) -> Vec<Fault> = { text => read_garment(tube(text)).faults }
+    let edge = faults(wear("{\"what\": \"fray\", \"panel\": \"front\", \"edge\": 0, \"amount\": 0.5}"))
+    assert edge.len() == 1 && edge[0].at == "wear[0].size" && edge[0].right.contains("how far in from the edge")
+    assert faults(wear("{\"what\": \"fray\", \"panel\": \"front\", \"edge\": 0, \"size\": 0.3, \"amount\": 0.5}")) == []
+    assert faults(wear("{\"what\": \"fray\", \"panel\": \"front\", \"edge\": 0, \"size\": 0.3, \"turn\": 10, \"amount\": 0.5}"))[0].at == "wear[0].turn"
+    let dirt = faults(wear("{\"what\": \"dirt\", \"panel\": \"front\", \"at\": [20, 20], \"size\": [10, 10], \"amount\": 0.5}"))
+    assert dirt.len() == 1 && dirt[0].at == "wear[0].what" && dirt[0].right.contains("whiskers")
+
+    let was = "\"fabric\": \"denim\""
+    assert tube("").contains(was)
+    let of_: fn(str, str, str) -> Vec<Fault> = { was, fabric, more => read_garment(tube(more).replace(was, fabric)).faults }
+    let (washed, spot) = (", \"wash\": {\"fade\": 0.2}", wear("{\"what\": \"fade\", \"panel\": \"front\", \"at\": [20, 20], \"size\": [10, 10], \"amount\": 0.5}"))
+    let leather = "\"fabric\": \"leather\""
+    assert of_(was, leather, "") == [] && of_(was, leather, ", \"wash\": {\"creased\": 0.2}") == []
+    assert [f.at.clone() for f in of_(was, leather, washed)] == ["wash"] && [f.at.clone() for f in of_(was, leather, spot)] == ["wear[0]"]
+    assert of_(was, "\"fabric\": \"wool\"", washed) == []
+    // Indigo goes over blue to white on cotton.
+    let blue: fn(str, str) -> Vec<Fault> = { fabric, more => let t = tube(more).replace("\"fabric\": \"denim\"", "\"fabric\": \"$fabric\""); let at = t.find("\"dye\": \"") ?? 0; read_garment("${t[0..at]}\"dye\": \"indigo\"${t[at + 16..]}").faults }
+    assert blue("denim", washed) == [] && blue("wool", "") == []
+    assert blue("wool", washed).any(|f| f.at == "pattern.panels.front.dye" && f.why.contains("cotton"))
+}
+
+test "a garment names the places that it is held at" {
+    let read = read_garment(tube(", \"grips\": {\"top\": {\"panel\": \"front\", \"edge\": 2, \"from\": 0.4, \"to\": 0.6}, \"side\": {\"panel\": \"back\", \"edge\": 1}, \"middle\": {\"panel\": \"front\", \"at\": [20, 30]}}"))
+    assert read.faults == [] && [h.name.clone() for h in read.garment.grips] == ["top", "side", "middle"]
+    let (top, side, middle) = (read.garment.grips[0].clone(), read.garment.grips[1].clone(), read.garment.grips[2].clone())
+    let .Along { side: along } = top.at else { std.test.fail_msg("it is an edge"); return }
+    assert along == Side { piece: 0, edge: 2 } && top.from_ == 0.4 && top.to == 0.6
+    assert side.from_ == 0.0 && side.to == 1.0
+    let .Spot { piece, at } = middle.at else { std.test.fail_msg("it is a spot"); return }
+    assert piece == 0 && at.distance(math.Vec2.new(0.2, 0.3)) < 1.0e-6
+    for x in [
+        ("[]", "grips"), ("{\"top\": {\"panel\": \"frnt\", \"edge\": 2}}", "grips.top.panel"), ("{\"top\": {\"panel\": \"front\", \"edge\": 7}}", "grips.top.edge")
+        ("{\"top\": {\"panel\": \"front\", \"edge\": 2, \"from\": 0.6, \"to\": 0.6}}", "grips.top.to"), ("{\"top\": {\"panel\": \"front\", \"at\": [20, 30], \"to\": 0.5}}", "grips.top")
+        ("{\"the top\": {\"panel\": \"front\", \"edge\": 2}}", "grips.the top"), ("{\"top\": {\"panel\": \"front\", \"edge\": 2, \"with\": 1}}", "grips.top.with")
+    ] {
+        let at = faults_of(tube(", \"grips\": ${x.0}"))
+        if at.len() != 1 || at[0] != x.1 { std.test.fail_msg("${x.0} is refused at ${std.text.join(at, "; ")}") }
     }
 }

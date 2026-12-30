@@ -4,6 +4,7 @@
  * test finds what is wrong with it. pkg/game/film.blood takes it over.
  */
 import { bodyOf } from "./animals.js"
+import { clothOn } from "./cloth.js"
 import type { PlayerDef } from "./defs.js"
 import { ANYBODY } from "./figures.js"
 import { host } from "./host.js"
@@ -14,8 +15,8 @@ import { headingOf, add, ahead, clamp, distance, headingTo, mix, RADIANS, scale,
 import type { World } from "./world.js"
 
 export type ViewName = "eyes" | "behind" | "above" | "angle" | "side" | "fixed"
-/** Angles are in degrees. `fov` is null for that of the scene. */
-export interface ViewState { name: ViewName; far: number; turn: number; down: number; fov: number | null }
+/** Angles are in degrees. `fov` is null for that of the scene, and `on` is what a view from outside looks at in place of the player. */
+export interface ViewState { name: ViewName; far: number; turn: number; down: number; fov: number | null; on?: string | V3 }
 /** Where a camera is and what it takes in. Angles are in radians. One that films someone is sharp at `sharp` meters, and all else is `soft` where they are close. */
 export interface Pose { eye: V3; yaw: number; pitch: number; fov: number; sharp?: number; soft?: boolean }
 /** A number that goes from one value to another. */
@@ -82,6 +83,8 @@ const FOLLOWS = 6
 const LEADS = 0.28
 /** How fast it turns to another side. */
 const TURNS = 8
+/** How steeply `orbit` can have it look up and down, in degrees. */
+const STEEPEST = 85
 /** Nothing is cut off beyond this. */
 const FAR = 1e9
 /** The f-number of a lens that lets all but one distance go soft, at the full strength of `focus`. */
@@ -145,7 +148,7 @@ function posed(w: World): Pose {
     if (def) return framed(w, def).pose
   }
   const [yaw, pitch] = [c.turned * RADIANS, -v.down * RADIANS]
-  const at = add(c.at, [0, isBodiless(w) ? 0 : v.name === "side" ? LOOKS_AT_SIDE : w.built(w.s.player).height / 2, 0])
+  const at = v.on === undefined ? add(c.at, [0, isBodiless(w) ? 0 : v.name === "side" ? LOOKS_AT_SIDE : w.built(w.s.player).height / 2, 0]) : w.middle(v.on)
   return { eye: sub(at, scale(ahead(yaw, pitch), v.far * c.wheel)), yaw, pitch, fov: (v.fov ?? 40) * RADIANS }
 }
 
@@ -228,7 +231,7 @@ export const frontOf = (w: World, c: CameraDef): number => subject(w, c.look).fr
 // --- The pointer
 
 /** Where a ray from the camera through a point of the picture goes, from the first place that is not cut off. */
-function rayThrough(w: World, x: number, y: number): { from: V3; way: V3 } {
+export function rayThrough(w: World, x: number, y: number): { from: V3; way: V3 } {
   const { eye, yaw, pitch, fov } = w.s.camera.pose
   const [width, height] = w.size
   const half = Math.tan(fov / 2)
@@ -262,11 +265,13 @@ export function pointed(w: World, x: number, y: number): { at: V3 | null; over: 
     if (d < far) { far = d; over = p.name }
   }
   for (const t of w.s.things) {
-    if (t.gone || t.holder || !t.shown || w.kindOf(t).body !== "thin") continue
+    if (t.gone || t.holder || !t.shown || t.cloth || w.kindOf(t).body !== "thin") continue
     const [a, b, c] = w.map.sizeOf(t.model)
     const d = meets(from, way, add(t.at, turned(t.turn, [0, b / 2, 0])), Math.max(Math.min(Math.max(a, c) / 2, 0.8), 0.12), Math.max(b / 2, 0.12))
     if (d < far) { far = d; over = t.name }
   }
+  const cloth = clothOn(w, from, way, Math.min(far, 300))
+  if (cloth) return { at: cloth.at, over: cloth.thing.name }
   return { at: far < Infinity ? add(from, scale(way, far)) : null, over }
 }
 /** The point of the picture that shows a place in the world, or null when that is out of view. */
@@ -419,15 +424,28 @@ export function cameraFace(w: World): object {
   return Object.freeze({
     get view() { return c().view.name },
     get turn() { return c().view.turn },
+    get down() { return c().view.down },
+    get far() { return c().view.far },
     get at() { return [...c().pose.eye] },
-    show(name: ViewName, how: { seconds?: number; far?: number; turn?: number; down?: number; fov?: number } = {}) {
-      const { seconds: _, ...more } = how
+    show(name: ViewName, how: { seconds?: number; far?: number; turn?: number; down?: number; fov?: number; at?: any } = {}) {
+      const { seconds: _, at, ...more } = how
       const h = w.files.game.player ?? {}
       const next = viewOf(name, h, name === (h.view ?? "eyes"), more)
+      if (at !== undefined) {
+        if (name === "eyes" || name === "behind" || name === "fixed") throw new Refusal(`the view "${name}" has no \`at\``, { valid: ["above", "angle", "side"], example: 'world.camera.show("angle", { at: "lamp", far: 3 })' })
+        w.middle(at)
+        next.on = w.meant(at)?.name ?? (typeof at === "string" ? at : [...at] as V3)
+      }
       if (name === "fixed" && !Object.keys(w.def.cameras ?? {}).length) throw new Refusal(`the place ${w.s.place} has no fixed cameras`, { example: 'cameras: { hall: { look: "player", from: "hall.north", up: 2.4 } }' })
       turnFrom(w, seconds(how, 1))
       Object.assign(c(), { view: next, turned: next.turn, at: [...w.s.player.at], wheel: 1, lane: null })
       if (name !== "eyes" && name !== "behind") w.s.player.pitch = 0
+    },
+    orbit(turn: number, up = 0) {
+      if (!looksOn(w) || c().view.name === "fixed") throw new Refusal(`the view "${c().view.name}" does not go around anything`, { valid: ["above", "angle", "side"], example: 'world.camera.show("angle", { at: "lamp", far: 3 })' })
+      const v = c().view
+      c().view = { ...v, turn: v.turn + turn, down: clamp(v.down + up, -STEEPEST, STEEPEST) }
+      c().turned += turn
     },
     zoom(times: number, how?: { seconds?: number }) { if (!(times > 0)) throw new Refusal("a zoom is above 0: 2 shows things twice as large, and 1 ends it", { example: "world.camera.zoom(2, { seconds: 0.5 })" }); c().zoom = glide(c().zoom, times, seconds(how, 0.5), c().time) },
     shake(much = 1, how?: { seconds?: number }) { c().shake = { much: clamp(much, 0, 5), begun: c().time, seconds: Math.max(seconds(how, 0.5), 0.05) } },

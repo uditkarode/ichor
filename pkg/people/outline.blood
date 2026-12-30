@@ -1,0 +1,333 @@
+/// How far a body and what it wears reach, so that arms, and what is in the hands, stay outside of them.
+///
+/// It is measured on the figure at rest, on all of its layers that are skin or clothes. The trunk and the thighs have rings around them that go along with
+/// their bones. The head, the arms and the lower legs are no part of it, and hair is not either.
+namespace ichor.people
+
+/// Meters from one ring to the next, and how many directions each has.
+priv const STEP: f32 = 0.025
+priv const WAYS: u64 = 24
+/// Points on the skin are no farther from each other than this, so that no ring misses it.
+priv const FINE: f32 = 0.012
+/// The bones that have rings, by their roles.
+priv const TRUNK: [str; 6] = ["hips", "spine", "chest", "upperChest", "leftUpperLeg", "rightUpperLeg"]
+/// The bones of an arm that have a thickness, with the one at their end.
+priv const LIMBS: [(str, str); 4] = [("leftUpperArm", "leftLowerArm"), ("rightUpperArm", "rightLowerArm"), ("leftLowerArm", "leftHand"), ("rightLowerArm", "rightHand")]
+/// Radians by which an arm that hangs opens at most.
+priv const MOST_OPEN: f32 = 0.7
+/// An arm goes on around a body for no more meters than this.
+priv const MOST_ASIDE: f32 = 0.35
+
+/// The skin of a figure at rest with what it wears: points in the space of the figure, the bone that each hangs on most, and triangles.
+pub struct Skin { points: Vec<math.Vec3> = [], bones: Vec<u64> = [], triangles: Vec<[u32; 3]> = [] }
+
+/// The rings of one bone, which are around a line that goes up from `low`, in the space of the figure at rest. For each ring and each direction, from ahead over
+/// the left, `far` is how far the skin is from there, and `most` is the farthest.
+priv struct Rings { bone: u64, low: math.Vec3, far: Vec<f32>, most: f32 }
+
+pub struct Outline {
+    rings: Vec<Rings> = []
+    /// Half the thickness of the left and of the right arm with the sleeve, above the elbow and above the wrist.
+    uppers: [f32; 2] = [0.0, 0.0]
+    arms: [f32; 2] = [0.0, 0.0]
+}
+
+/// The skin of a rig near by.
+pub fn Skin.of(s: ichor.scene.Scene, rig: u64) -> Skin {
+    let out = Skin {}
+    let k = s.rigs[rig].skeleton.clone()
+    let places = k.places(k.rest)
+    let moved = [places[i].mul(k.inverse_bind[i]) for i in 0..places.len()]
+    for p in s.rigs[rig].parts {
+        let mesh = s.meshes[p.mesh.to_u64()]
+        if p.detail != 0 || s.materials[mesh.material.to_u64()].flags & (ichor.scene.MATERIAL_PERSON | ichor.scene.MATERIAL_WORN) == 0 { continue }
+        let first = out.points.len().to_u32()
+        for i in 0..mesh.vertices.to_u64() {
+            let v = (mesh.first_vertex.to_u64() + i) * 3
+            let from_ = math.Vec3.new(f32.from_bits(s.positions[v]), f32.from_bits(s.positions[v + 1]), f32.from_bits(s.positions[v + 2]))
+            let (at, much, bone, most) = (math.Vec3.ZERO, 0.0f32, 0u64, 0u32)
+            for n in 0..4u32 {
+                let (joint, share) = (((p.joints[i] >> (n * 8)) & 255).to_u64(), (p.weights[i] >> (n * 8)) & 255)
+                if share == 0 { continue }
+                at = at.add(moved[joint].transform_point3(from_).scale(share.to_f32()))
+                much += share.to_f32()
+                if share <= most { continue }
+                bone = joint
+                most = share
+            }
+            out.points.push(at.scale(1.0 / std.f32.max(much, 1.0)))
+            out.bones.push(bone)
+        }
+        let index = mesh.first_index.to_u64()
+        for t in 0..mesh.triangles.to_u64() { out.triangles.push([first + s.indices[index + t * 3], first + s.indices[index + t * 3 + 1], first + s.indices[index + t * 3 + 2]]) }
+    }
+    out
+}
+
+/// For each bone the number of the one among `roles` that it goes along with: itself, or what it hangs on.
+priv fn goes_with(k: ichor.scene.Skeleton, p: ichor.scene.Person, roles: [str]) -> Vec<Option<u64>> {
+    let own = [p.joint(r) for r in roles]
+    let ends = [p.joint(r) for r in ["neck", "leftShoulder", "rightShoulder", "leftUpperArm", "rightUpperArm", "leftHand", "rightHand", "leftLowerLeg", "rightLowerLeg"]]
+    let out: Vec<Option<u64>> = []
+    for i in 0..k.names.len() {
+        out.push(if own.find_index(|o| o == i) is .Some(n) { .Some(n) } else if ends.contains(i) || k.parents[i] == ichor.scene.NO_BONE { .None } else { out[k.parents[i].to_u64()] })
+    }
+    out
+}
+
+/// Points all over the skin that goes along with each of some bones.
+priv fn Skin.around(s: Skin, of: [Option<u64>], count: u64) -> Vec<Vec<math.Vec3>> {
+    let out: Vec<Vec<math.Vec3>> = [[] for _ in 0..count]
+    for t in s.triangles {
+        let c = [s.points[i.to_u64()] for i in t]
+        let own = [of[s.bones[i.to_u64()]] for i in t]
+        if own.all(|o| o is .None) { continue }
+        let long = std.f32.max(c[0].distance(c[1]), std.f32.max(c[1].distance(c[2]), c[2].distance(c[0])))
+        let n = std.num.clamp(std.f32.ceil(long / FINE).to_u64(), 1, 64)
+        for i in 0..=n { for j in 0..=n - i {
+            let share: [u64; 3] = [i, j, n - i - j]
+            let nearest: u64 = if share[0] >= share[1] && share[0] >= share[2] { 0 } else if share[1] >= share[2] { 1 } else { 2 }
+            let .Some(k) = own[nearest] else { continue }
+            out[k].push(c[0].scale(i.to_f32()).add(c[1].scale(j.to_f32())).add(c[2].scale(share[2].to_f32())).scale(1.0 / n.to_f32()))
+        } }
+    }
+    out
+}
+
+/// Measures someone. Whoever has no skin there is in nobody's way.
+pub fn Outline.of(k: ichor.scene.Skeleton, skin: Skin) -> Outline {
+    let .Some(p) = k.person else { return Outline {} }
+    let out = Outline {}
+    let still = k.bones(k.rest)
+    let trunk = skin.around(goes_with(k, p, TRUNK), TRUNK.len())
+    for n in 0..TRUNK.len() { if trunk[n].len() > 0 { out.rings.push(Rings.around(p.joint(TRUNK[n]), trunk[n])) } }
+    let limbs = skin.around(goes_with(k, p, [l.0.clone() for l in LIMBS]), LIMBS.len())
+    for n in 0..LIMBS.len() {
+        let (from_, to) = (still[p.joint(LIMBS[n].0)].at, still[p.joint(LIMBS[n].1)].at)
+        let (way, sum, count) = (to.sub(from_), 0.0f32, 0.0f32)
+        for q in limbs[n] {
+            let along = q.sub(from_).dot(way) / way.dot(way)
+            if along < 0.6 || along > 1.0 { continue }
+            sum += q.sub(from_).sub(way.scale(along)).length()
+            count += 1.0
+        }
+        let half = sum / std.f32.max(count, 1.0)
+        if n < 2 { out.uppers[n] = half } else { out.arms[n - 2] = half }
+    }
+    out
+}
+
+priv fn Rings.around(bone: u64, points: [math.Vec3]) -> Rings {
+    let (low, high) = (points[0], points[0])
+    for q in points {
+        low = low.min(q)
+        high = high.max(q)
+    }
+    let middle = math.Vec3.new((low.x + high.x) * 0.5, low.y, (low.z + high.z) * 0.5)
+    let count = std.f32.round((high.y - low.y) / STEP).to_u64() + 1
+    let far: Vec<f32> = std.Vec.filled(count * WAYS, 0.0f32)
+    for q in points {
+        let d = q.sub(middle)
+        let way = std.f32.round(way_of(d)).to_u64() % WAYS
+        let i = std.f32.round(d.y / STEP).to_u64() * WAYS + way
+        far[i] = std.f32.max(far[i], std.f32.hypot(d.x, d.z))
+    }
+    // Where a ring has no skin, as beside the opening of a jacket, it goes on from one side of that to the other.
+    let whole = [f for f in far]
+    for i in 0..far.len() {
+        if whole[i] > 0.0 { continue }
+        let (ring, way) = (i / WAYS * WAYS, i % WAYS)
+        let (left, right): (Option<u64>, Option<u64>) = (.None, .None)
+        for n in 1..WAYS {
+            if left is .None && whole[ring + (way + n) % WAYS] > 0.0 { left = .Some(n) }
+            if right is .None && whole[ring + (way + WAYS - n) % WAYS] > 0.0 { right = .Some(n) }
+        }
+        if left is .Some(l) { if right is .Some(r) { far[i] = blend(whole[ring + (way + l) % WAYS], whole[ring + (way + WAYS - r) % WAYS], l.to_f32() / (l + r).to_f32()) } }
+    }
+    // The edge of a jacket or of a belt is no step for an arm that goes along it: next to it the outline comes in only as much as it goes up or down.
+    for n in 1..count { for w in 0..WAYS { far[n * WAYS + w] = std.f32.max(far[n * WAYS + w], far[(n - 1) * WAYS + w] - STEP) } }
+    for n in 1..count { for w in 0..WAYS {
+        let i = (count - 1 - n) * WAYS + w
+        far[i] = std.f32.max(far[i], far[i + WAYS] - STEP)
+    } }
+    let most = far.fold(0.0f32, { a, b => std.f32.max(a, b) })
+    Rings { bone, low: middle, far, most }
+}
+
+/// The direction of a point around the line of its rings, from 0 up to `WAYS`.
+priv fn way_of(d: math.Vec3) -> f32 {
+    let way = std.f32.atan2(d.x, d.z) / std.f32.TAU
+    (way - std.f32.floor(way)) * WAYS.to_f32()
+}
+
+/// How deep in the body a ball is, and the shortest way out for it.
+priv fn Rings.holds(r: Rings, k: Kind, f: Frames, p: math.Vec3, ball: f32) -> (f32, math.Vec3) {
+    let turn = f.turns[r.bone].mul(k.still.turns[r.bone].conjugate())
+    let d = turn.conjugate().mul_vec3(p.sub(f.at[r.bone])).add(k.still.at[r.bone]).sub(r.low)
+    let (high, count, far) = (d.y / STEP, r.far.len() / WAYS, std.f32.hypot(d.x, d.z))
+    if high <= -1.0 || high >= count.to_f32() || far >= r.most + ball { return (0.0, math.Vec3.ZERO) }
+    let (way, ring) = (way_of(d), std.f32.floor(high))
+    let (w, off) = (std.f32.floor(way), 0.0f32)
+    for (n, part_) in [(ring, 1.0 - (high - ring)), (ring + 1.0, high - ring)] {
+        if n < 0.0 || n >= count.to_f32() { continue }
+        let i = n.to_u64() * WAYS
+        off += blend(r.far[i + w.to_u64() % WAYS], r.far[i + (w.to_u64() + 1) % WAYS], way - w) * part_
+    }
+    if off <= 0.0 || far >= off + ball { return (0.0, math.Vec3.ZERO) }
+    (off + ball - far, turn.mul_vec3(if far > 1.0e-4 { math.Vec3.new(d.x / far, 0.0, d.z / far) } else { math.Vec3.Z }))
+}
+
+/// A ball that has to stay outside of a body, in the space of the figure. When the wrist goes somewhere, it goes `share` of the way.
+@derive(Copy) struct Ball { at: math.Vec3, far: f32, share: f32 = 1.0 }
+
+/// The ball that is the deepest in someone's body when their wrist goes on by `off`: how far the wrist has to go for that one, and where to.
+priv fn Kind.deepest(k: Kind, f: Frames, balls: [Ball], off: math.Vec3) -> (f32, math.Vec3) {
+    let out = (0.0f32, math.Vec3.ZERO)
+    for b in balls { for r in k.outline.rings {
+        let (deep, way) = r.holds(k, f, b.at.add(off.scale(b.share)), b.far)
+        if deep / b.share > out.0 { out = (deep / b.share, way) }
+    } }
+    out
+}
+
+/// Less than this is on the skin and not in it.
+priv const ON_SKIN: f32 = 0.0005
+
+/// How far a wrist has to go along `way` for all balls to be outside of the body.
+fn Kind.clear_along(k: Kind, f: Frames, balls: [Ball], way: math.Vec3) -> f32 {
+    let off = 0.0f32
+    for _ in 0..24 {
+        let (deep, _) = k.deepest(f, balls, way.scale(off))
+        if deep < ON_SKIN { break }
+        off += deep
+    }
+    std.f32.min(off, MOST_ASIDE)
+}
+
+/// The clothes of a figure are part of its model, so nothing presses them together where a sleeve lies against a shirt. These meters of the two may overlap
+/// there: about the thickness of both cloths, without which each arm would stand off from the body.
+priv const LAPS: f32 = 0.005
+
+/// The balls of a forearm from `elbow` to `wrist`. The elbow goes about half as far as the wrist.
+fn Kind.forearm(k: Kind, hand: u64, elbow: math.Vec3, wrist: math.Vec3) -> [Ball; 3] {
+    let far = std.f32.max(k.outline.arms[hand] - LAPS, 0.0)
+    [Ball { at: elbow.lerp(wrist, 0.35), far, share: 0.65 }, Ball { at: elbow.lerp(wrist, 0.7), far, share: 0.85 }, Ball { at: wrist, far }]
+}
+
+/// The balls of an upper arm down to its elbow. What is nearer to the shoulder belongs to the body.
+fn Kind.upper_arm(k: Kind, f: Frames, hand: u64) -> Vec<Ball> {
+    let own = k.body.arms[hand]
+    let far = std.f32.max(k.outline.uppers[hand] - LAPS, 0.0)
+    [Ball { at: f.at[own[0]].lerp(f.at[own[1]], 0.75), far }, Ball { at: f.at[own[1]], far }]
+}
+
+/// The balls of a forearm and its hand down to the ends of the fingers.
+fn Kind.lower_arm(k: Kind, f: Frames, hand: u64) -> Vec<Ball> {
+    let balls: Vec<Ball> = [x for x in k.forearm(hand, f.at[k.body.arms[hand][1]], f.at[k.body.arms[hand][2]])]
+    let finger = k.palms[hand].finger
+    for n in 0..5u64 {
+        let (first, last) = (k.body.fingers[hand][n][0], k.body.fingers[hand][n][2])
+        balls.push(Ball { at: f.at[first], far: finger })
+        balls.push(Ball { at: f.at[last].add(f.turns[last].mul_vec3(math.Vec3.X.scale(k.palms[hand].parts[1] * 0.8))), far: finger })
+    }
+    balls
+}
+
+/// The way over the ground from the middle of the hips, with what is around them, to a place. It changes as smoothly as that does.
+fn Kind.way_from_middle(k: Kind, f: Frames, to: math.Vec3) -> math.Vec3 {
+    let r = k.outline.rings[0]
+    let middle = f.at[r.bone].add(f.turns[r.bone].mul(k.still.turns[r.bone].conjugate()).mul_vec3(r.low.sub(k.still.at[r.bone])))
+    to.sub(middle).mul(math.Vec3.new(1.0, 0.0, 1.0)).normalize_or_zero()
+}
+
+/// The turn around `joint` towards `way` with which all balls are outside of the body: the smallest one for the ball that is the last to be free.
+fn Kind.opens(k: Kind, f: Frames, balls: [Ball], joint: math.Vec3, way: math.Vec3) -> f32 {
+    let (axis, near) = (way.cross(math.Vec3.Y), 0.0f32)
+    let inside: fn(Kind, Frames, Ball, math.Vec3, math.Vec3, f32) -> bool = { k, f, b, joint, axis, angle =>
+        let at = joint.add(math.Quat.from_axis_angle(axis, angle).mul_vec3(b.at.sub(joint)))
+        k.outline.rings.any(|r| r.holds(k, f, at, b.far).0 > 0.0)
+    }
+    for b in balls {
+        if !inside(k, f, b, joint, axis, near) { continue }
+        let far = MOST_OPEN
+        for _ in 0..12 {
+            let t = (near + far) * 0.5
+            if inside(k, f, b, joint, axis, t) { near = t } else { far = t }
+        }
+    }
+    near
+}
+
+/// Opens an arm `much` of the way out of the body that a clip has it in, since the clip was made for another body or for other clothes. The upper arm turns at
+/// the shoulder, and the forearm goes along without turning. If that is not enough for the forearm and the hand, the whole arm turns on. Both turns go away
+/// from the middle of the body, one towards the elbow and one towards the wrist, so they change as smoothly as the pose does.
+fn Kind.open_arm(k: Kind, mut poses: Vec<ichor.scene.Pose>, hand: u64, much: f32) {
+    if k.outline.rings.len() == 0 { return }
+    let (f, arm) = (frames(k.skeleton, poses), k.body.arms[hand])
+    let (shoulder, elbow, wrist) = (f.at[arm[0]], f.at[arm[1]], f.at[arm[2]])
+    let turned: fn(math.Vec3, f32) -> math.Quat = { way, angle => math.Quat.from_axis_angle(way.cross(math.Vec3.Y), angle) }
+    let out = k.way_from_middle(f, elbow)
+    let first = turned(out, k.opens(f, k.upper_arm(f, hand), shoulder, out) * much)
+    let on = shoulder.add(first.mul_vec3(elbow.sub(shoulder))).sub(elbow)
+    let away = k.way_from_middle(f, wrist.add(on))
+    let then = turned(away, k.opens(f, [Ball { at: b.at.add(on), ..b } for b in k.lower_arm(f, hand)], shoulder, away) * much)
+    let upper = then.mul(first).mul(f.turns[arm[0]])
+    poses[arm[0]].turn = f.turns[k.skeleton.parents[arm[0]].to_u64()].conjugate().mul(upper).normalize_or_identity()
+    poses[arm[1]].turn = upper.conjugate().mul(then).mul(f.turns[arm[1]]).normalize_or_identity()
+}
+
+/// Where the elbow is of an arm whose hand goes to `h`.
+priv fn Kind.elbow_for(k: Kind, f: Frames, hand: u64, h: Hold) -> math.Vec3 {
+    let arm = k.body.arms[hand]
+    let (shoulder, upper, lower) = (f.at[arm[0]], k.skeleton.rest[arm[1]].at.length(), k.skeleton.rest[arm[2]].at.length())
+    let way = h.at.sub(shoulder)
+    let far = std.f32.clamp(way.length(), (upper - lower).abs() + 0.1, (upper + lower) * (0.9995 - 0.02 * h.sure))
+    let dir = way.normalize_or_zero()
+    let along = (upper * upper - lower * lower + far * far) / (2.0 * far)
+    let own = f.turns[arm[0]].mul_vec3(k.still.turns[arm[0]].conjugate().mul_vec3(k.elbows[hand]))
+    let side = own.lerp(h.elbow, h.sure)
+    shoulder.add(dir.scale(along)).add(side.sub(dir.scale(side.dot(dir))).normalize_or_zero().scale(std.f32.sqrt(std.f32.max(upper * upper - along * along, 0.0))))
+}
+
+/// The same hold with the elbow as far out as it takes for the forearm to be outside of the body, for a hand whose place is given.
+fn Kind.elbow_out(k: Kind, f: Frames, hand: u64, h: Hold) -> Hold {
+    let turned: fn(Hold, math.Vec3, f32) -> Hold = { h, out, t => Hold { elbow: h.elbow.lerp(out, t).normalize_or_zero(), sure: blend(h.sure, 1.0, std.f32.min(t * 4.0, 1.0)), ..h } }
+    let inside: fn(Kind, Frames, u64, Hold) -> bool = { k, f, hand, h =>
+        let (deep, _) = k.deepest(f, k.forearm(hand, k.elbow_for(f, hand, h), h.at)[..2], math.Vec3.ZERO)
+        deep > ON_SKIN
+    }
+    if !inside(k, f, hand, h) { return h }
+    let (out, near, far) = (math.Vec3.X.scale(if hand == 1 { -1.0 } else { 1.0 }), 0.0f32, 1.0f32)
+    for _ in 0..10 {
+        let t = (near + far) * 0.5
+        if inside(k, f, hand, turned(h, out, t)) { near = t } else { far = t }
+    }
+    turned(h, out, far)
+}
+
+/// The same hold as far along `way` as it takes for the forearm, the hand and what is in it to be outside of the body. `thing` is where that is while the
+/// hand is at `h`.
+fn Kind.held_clear(k: Kind, f: Frames, hand: u64, h: Hold, way: math.Vec3, l: Load, thing: ichor.scene.Place) -> Hold {
+    if k.outline.rings.len() == 0 { return h }
+    let own = k.palms[hand]
+    let balls: Vec<Ball> = [x for x in k.forearm(hand, k.elbow_for(f, hand, h), h.at)]
+    balls.push(Ball { at: h.at.add(h.turn.mul_vec3(own.roots)), far: own.finger })
+    if l.closes() { balls.push(Ball { at: h.at.add(h.turn.mul_vec3(own.fist(l.thick))), far: own.reach_around(l.thick) }) }
+    // The middles of its four sides, at three heights.
+    for up in [-1.0f32, 0.0, 1.0] { for side in [math.Vec3.X, math.Vec3.NEG_X, math.Vec3.Z, math.Vec3.NEG_Z] {
+        balls.push(Ball { at: thing.at.add(thing.turn.mul_vec3(side.add(math.Vec3.Y.scale(up)).mul(l.size).scale(0.5))), far: l.grip.stands_off() })
+    } }
+    Hold { at: h.at.add(way.scale(k.clear_along(f, balls, way))), ..h }
+}
+
+/// How far the body reaches from the line through its hips towards `way` between two heights, for what lies against it there and goes on by `half` to
+/// both sides.
+fn Kind.reaches(k: Kind, f: Frames, way: math.Vec3, half: math.Vec3, low: f32, high: f32) -> f32 {
+    let (hips, out) = (f.at[k.body.root], 0.0f32)
+    let rows = std.f32.ceil(std.f32.max(high - low, 0.0) / STEP).to_u64() + 1
+    for i in 0..=rows { for x in [-1.0f32, -0.5, 0.0, 0.5, 1.0] {
+        let at = math.Vec3.new(hips.x, blend(low, high, i.to_f32() / rows.to_f32()), hips.z).add(half.scale(x))
+        out = std.f32.max(out, k.clear_along(f, [Ball { at, far: 0.0 }], way))
+    } }
+    out
+}

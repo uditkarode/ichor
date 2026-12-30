@@ -6,6 +6,7 @@ import { areaOf, base, baseNames, isIn, names, standingIn } from "./areas.js"
 import { removable } from "./scenery.js"
 import type { Facing, PlaceFacts, WhereFacts } from "./areas.js"
 import type { Files } from "./defs.js"
+import { isCloth, sizeOfCloth } from "./cloth.js"
 import { told } from "./facts.js"
 import { fill, settle } from "./fill.js"
 import { onLand } from "./swimming.js"
@@ -69,9 +70,9 @@ export const scenesOf = (files: Files): Readonly<Record<string, Scene>> => ({ ..
 export function kindFacts(files: Files, sizes: Record<string, V3>): Record<string, KindFacts> {
   const out: Record<string, KindFacts> = {}
   for (const [name, k] of files.kinds) {
-    const model = typeof k.model === "string" ? k.model : `box of ${name}`, own = files.models.get(model)
-    const size = typeof k.model === "string" ? own?.size ?? sizes[model] : k.model.box
-    out[name] = { person: false, ...(own?.parts ? { parts: () => partsFor(own) } : {}), model, body: k.body === "flying" ? "thin" : k.body ?? "still", use: !!k.carry || k.on?.["use"] !== undefined, ...(size ? { size } : {}), ...(own?.top === undefined ? {} : { top: own.top }), ...(files.origins.has(model) ? { from: files.origins.get(model)! } : {}), ...(own?.hinge && own.hinge !== "middle" ? { hinge: own.hinge } : {}), weight: told(files, k, k.model, "weight"), stands: told(files, k, k.model, "stands"), inside: told(files, k, k.model, "inside"), joins: told(files, k, k.model, "joins") }
+    const model = typeof k.model === "string" ? k.model : `${isCloth(k.model) ? "cloth" : "box"} of ${name}`, own = files.models.get(model)
+    const size = typeof k.model === "string" ? own?.size ?? sizes[model] : isCloth(k.model) ? sizeOfCloth(k.model, files.garments) : k.model.box
+    out[name] = { person: false, ...(own?.parts ? { parts: () => partsFor(own) } : {}), model, body: k.body === "flying" ? "thin" : k.body ?? "still", use: !!k.carry || k.on?.["use"] !== undefined, ...(isCloth(k.model) ? { drapes: true } : {}), ...(size ? { size } : {}), ...(own?.top === undefined ? {} : { top: own.top }), ...(files.origins.has(model) ? { from: files.origins.get(model)! } : {}), ...(own?.hinge && own.hinge !== "middle" ? { hinge: own.hinge } : {}), weight: told(files, k, k.model, "weight"), stands: told(files, k, k.model, "stands"), inside: told(files, k, k.model, "inside"), joins: told(files, k, k.model, "joins") }
   }
   for (const [name, c] of files.characters) { const { height, eyes } = builtAs(files, c.figure); out[name] = { person: true, model: c.figure, body: "still", use: false, size: [0.5, height, 0.5], eyes } }
   return out
@@ -143,7 +144,7 @@ export function levelOf(files: Files, name: string): Laid {
       },
       anew() { filled = placed; numbers = new Map(counted) },
       before: (what, from) => ask.before(what, from),
-      sizeOf: model => files.models.get(model)?.size ?? sizes[model] ?? kinds[model.replace("box of ", "")]?.size ?? (() => { throw new Refusal(`nobody knows how large ${model} is`, { at: `assets/${model}` }) })(),
+      sizeOf: model => files.models.get(model)?.size ?? sizes[model] ?? kinds[model.replace(/^(box|cloth) of /, "")]?.size ?? (() => { throw new Refusal(`nobody knows how large ${model} is`, { at: `assets/${model}` }) })(),
     },
     fill(library, problems) {
       sizes = library

@@ -72,6 +72,20 @@ float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng, OUT(float3) firs
             continue;
         }
 
+        // Between the threads of thin cloth light goes on as if nothing were there, and chance says which of the two a ray does. Like a pane this
+        // changes neither where a ray is said to come from nor how it was picked, so its weight against rays to lamps stays right.
+        if (cloth_here(F) == CLOTH_OPEN) {
+            float3 straight = straight_through(F, h, r.dir);
+            float goes = max3(straight);
+            if (goes > 0.0f && random(rng) < goes) {
+                through *= straight / goes;
+                r.origin += r.dir * behind_layer(h.t);
+                if (++panes > 64) break;
+                continue;
+            }
+            through /= 1.0f - goes;
+        }
+
         age(F, s, bounce == 0);
         if (bounce == 0) {
             soak(F, s, h.instance < F.first_mover);
@@ -126,7 +140,10 @@ float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng, OUT(float3) firs
             float3 f = brdf_eval(m, v, d, pdf);
             if (glow > 0.0f && dot(d, s.ng) < 0.0f) light += through * m.diffuse * skin_glow(F, holes, s.p, s.ng, d) * sun_at(F, s.p);
             float3 from_ = dot(d, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng);
-            if (max3(f) > 0.0f && random(rng) < (bounce == 0 ? relief_open(F, h, s, d, rng) : 1.0f) && trace_visible(F, holes, from_ + s.lift + d * deep, d, 1e6f)) light += through * f * sun_at(F, s.p) * sun_past_glass(F, s.p, dot(d, s.ng) > 0.0f ? s.ng : -s.ng, from_, d, 14);
+            if (max3(f) > 0.0f && random(rng) < (bounce == 0 ? relief_open(F, h, s, d, rng) : 1.0f)) {
+                float3 left = light_left_holes(F, holes, from_ + s.lift + d * deep, d, 1e6f);
+                if (max3(left) > 0.0f) light += through * left * f * sun_at(F, s.p) * sun_past_glass(F, s.p, dot(d, s.ng) > 0.0f ? s.ng : -s.ng, from_, d, 14);
+            }
         }
         if (F.light_count > 0u) {
             cell = lamp_cell(F, s.p, float3(random2(rng), random(rng)));
@@ -140,8 +157,7 @@ float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng, OUT(float3) firs
             if (ls.pdf > 0.0f && max3(f) > 0.0f) {
                 float3 from = (dot(ls.dir, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng)) + ls.dir * deep, way = s.p + ls.dir * ls.distance - from;
                 float far_ = length(way);
-                if (trace_visible(F, holes, from, way / far_, lamp_reach(far_)))
-                    light += through * f * ls.radiance / ls.pdf * mis(ls.pdf, pdf);
+                light += through * lamp_left_holes(F, holes, from, way / far_, far_) * f * ls.radiance / ls.pdf * mis(ls.pdf, pdf);
             }
         }
 

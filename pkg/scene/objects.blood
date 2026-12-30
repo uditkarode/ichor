@@ -11,6 +11,8 @@ pub struct Object {
     pub bends: bool = false
     /// The hips and the neck of a body without a skeleton, such as a scan of someone, that breathes and is never quite still.
     pub alive: Option<Body> = .None
+    /// Whether its boxes are in `Scene.walls`.
+    pub walled: bool = false
     /// Whether it is only seen, as skirting boards are: nothing strikes it.
     pub thin: bool = false
     /// Whether it is a bottle, a glass or the like, through which the sun throws a pattern of light on what is around it.
@@ -89,7 +91,7 @@ pub fn Scene.add_material_like(mut s: Scene, name: str, m: Material, like: str) 
     (s.materials.len() - 1).to_u32()
 }
 
-priv fn Scene.end_mesh(mut s: Scene, first_vertex: u64, first_index: u64, material: u32, half: math.Vec3) -> u32 {
+fn Scene.end_mesh(mut s: Scene, first_vertex: u64, first_index: u64, material: u32, half: math.Vec3) -> u32 {
     s.meshes.push(Mesh {
         first_vertex: first_vertex.to_u32()
         vertices: (s.vertex_count() - first_vertex).to_u32()
@@ -99,6 +101,18 @@ priv fn Scene.end_mesh(mut s: Scene, first_vertex: u64, first_index: u64, materi
         bounds: math.Aabb.new(half.scale(-1.0), half)
     })
     (s.meshes.len() - 1).to_u32()
+}
+
+/// Makes a mesh of the vertices and triangles that were added from these on, and returns its index.
+pub fn Scene.add_mesh(mut s: Scene, first_vertex: u64, first_index: u64, material: u32) -> u32 {
+    let mesh = s.end_mesh(first_vertex, first_index, material, math.Vec3.ZERO)
+    let (low, high) = (math.Vec3.splat(std.f32.MAX), math.Vec3.splat(-std.f32.MAX))
+    for v in first_vertex..s.vertex_count() {
+        low = low.min(s.position(v))
+        high = high.max(s.position(v))
+    }
+    s.meshes[mesh.to_u64()].bounds = math.Aabb.new(low, high)
+    mesh
 }
 
 /// Adds a mesh of a ball and returns its index.

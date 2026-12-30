@@ -25,7 +25,7 @@ tools/fetch_bistro.sh       # downloads the street, 2.3 GB
 uv run tools/people.py      # downloads the people, 1.7 GB
 uv run tools/props.py       # downloads the objects, like food and bikes, 240 MB
 uv run tools/materials.py   # downloads the materials that games build rooms with, 290 MB
-uv run tools/fabrics.py     # downloads scans of cloth and makes its threads and stitches out of them, 1.2 GB
+uv run tools/fabrics.py     # downloads scans of cloth and makes its threads and stitches out of them, 540 MB
 uv run tools/nature.py      # downloads the ground and bark of open land, 200 MB
 uv run tools/animals.py     # downloads the animals, 21 MB
 blood build ichor.main --release -o build/ichor
@@ -33,6 +33,8 @@ build/ichor open
 ```
 
 If you have the people from before their files said who they are and what they wear, run `uv run tools/people.py` again.
+
+The numbers in `shaders/core/threads.h` belong to the pictures that `tools/fabrics.py` makes. When a pull changes either of them, run it again. Cloth whose pictures are missing is refused with the command that makes them.
 
 ### Controls
 
@@ -74,6 +76,10 @@ Pick the settings that fit your screen:
 - **60 Hz:** use `upscale=1.5 between=1`. Ichor draws 30 frames per second, and DLSS adds one extra frame between every two, so you get 60. Without `between=1`, you get 33 frames per second and no extra frames.
 - **60 Hz without DLSS 5:** use `dlss5=0 upscale=1.5 budget=15`. Ichor draws 60 frames per second and changes the quality to keep that speed.
 - **120 Hz or more:** use `upscale=2 between=1`. One drawn frame and one extra frame take 22 ms together. RTX 50 cards can add up to 5 extra frames.
+
+The driver compiles the shaders when they first run, which can take a minute. Ichor keeps the result in `build/spirv/pipelines`, with a file for each shader, so that later starts are quick.
+
+In rare cases the driver compiles a shader that traces rays wrongly. A surface such as water is then white or grey, or light is much too bright, and it stays that way at every start. Delete `build/spirv/pipelines`, and the next start compiles them all again. The cause is not known: of 360 such results that could be compared with a second one, 7 were different.
 
 ### On Windows
 
@@ -190,6 +196,8 @@ To measure small differences, add `--tolerance PIXELS LEVELS` to a comparison an
 
 For timing, run `--size 320x192 --bench 18` in each checkout on an otherwise idle machine. Use `--rays` separately to count rays by pass, and `--day` to include sunlight. The first shader compilation can take several minutes. CPU times depend on the software driver. Peak Vulkan allocations include host-visible memory, so measure frame times and resident VRAM on the target card as well.
 
+`python3 tools/check_white.py /tmp/ichor-white` checks what the camera takes for white. The engine knows the color of every source of light, so white comes from the sun, the sky and the lamps as they give off their light, each by how much of it arrives at what the camera sees. Colored walls, cloth and glass on the way change nothing about it. The script builds rooms with lamps of known colors, some of them behind red cloth or between red walls, and needs no assets either.
+
 ### Check cloth against real cloth
 
 `pkg/scene/measured.blood` has the weight, thickness, stiffness, friction, air and light of every fabric, and says for each number who measured it or what it was derived from. Two programs do with cloth of these numbers what textile laboratories do with real cloth.
@@ -206,6 +214,24 @@ build/trials check only=bends                 # or drapes, or tilts
 ```
 
 Without names, `drape` also takes 15 real fabrics whose stiffness and drape were measured on the same piece, and prints both. Folds of stiff cloth need points that are close together: silk crepe de chine drapes to 38.7% with points 5.2 mm apart, 33.3% with 4 mm and 32.5% with 2.2 mm.
+
+`python3 tools/cloth_light.py` runs the shader that lights cloth on the processor, and checks that each fabric gives back the color that it was given. It needs `clang++`.
+
+### Check light through cloth
+
+`tools/check_cloth.py` works out by hand how much light arrives at a wall behind a lamp and up to three sheets of cloth, from the sizes of the scene and without rays. It then renders the same wall with the slow reference and with a frame of `light=paths` or `light=steady`, and tells the share of the right light that each of them has. It also checks that cloth in a room that glows from all sides never looks brighter than the room, and what a frame does while cloth moves in the wind.
+
+```sh
+uv run tools/check_cloth.py /tmp/cloth              # all scenes
+uv run tools/check_cloth.py /tmp/cloth gauze billow # one that lets light straight through, and one that moves
+```
+
+`tools/check_round.py` looks at tubes of cloth that are made of 16, 32 and 128 sides, in light from all around and from one side. It tells how much the brightness and the contrast of the threads jump from side to side, and whether the threads are on average as bright from near as the cloth is from afar.
+
+```sh
+uv run tools/check_round.py /tmp/round              # denim and jersey
+uv run tools/check_round.py /tmp/round silk --samples 120 --frames 4
+```
 
 ## Make a game
 
@@ -255,6 +281,8 @@ On a computer with little graphics memory, like many laptops, games start with s
 - **Cameras:** through the eyes of the player, from behind, from the side or from above
 - **Stories:** talks where the player picks an answer, and short films with their own cameras
 - **Hands:** the player can see their own arms and body, aim and reload. People can wear hats, masks and bags
+- **Cloth:** curtains, flags, blankets and tablecloths that fall, fold, get caught and let light through in their color. A hand, a thing or the mouse can take hold of them. Try it with `./build/ichor play game=games/cloth`
+- **Clothes:** people can wear trousers, shirts and jackets of real cloth, in any color, and change them while you play. A jacket can also lie on a chair until someone puts it on. They need a body without clothes: `ichor help clothes` tells how
 - **Fights:** things that shoot, fly, hit and explode, and enemies that come in waves
 - **Screens:** menus, health bars, lists and buttons, written like a web page. Text can be in many languages
 - **Saves and settings:** saved games, a pause menu, and settings for sound, mouse, keys and gamepads
@@ -388,6 +416,7 @@ The files are in `out/pack` in the folder of your game. Use `out=` to choose ano
 - **Checks:** `pack` runs `ichor try` first, and stops if your game has mistakes. Use `anyway=1` to make the package anyway.
 - **Size:** only the models, pictures, people and sounds that your game uses go into the package. The answer lists what takes up the most space. Use `textures=1024` to make it smaller. The normal value is 2048.
 - **Links:** if a file is a link, `pack` takes the file it points to. That file has to be in your game or in `assets/`. If it is somewhere else, `pack` stops and says which one it is.
+- **Clothes:** it takes a few seconds to work out how an outfit lies on a body. `pack` does that for what everyone wears at the start, and takes along the outfits that people had on while you tried your game. All others are worked out while someone plays, and people go on in what they wear until then.
 - **Icon:** save a square picture as `icon.png` next to `game.ts`. Without one, the icon is the first letter of the title.
 - **Credits:** `pack` writes a `CREDITS.txt` with everyone whose work is inside. If your game has its own models, movements, pictures or sound files, write who made each one: in `credit` in the script of a model, or in a file called `credits.txt` next to `game.ts`. Use one line for each, with the name of its file and a colon before the rest. Name the license as `licenses/sources.json` does, for example `CC BY 4.0`, and `CREDITS.txt` also says where to read it. A figure has it in its own file. If it is missing somewhere, `pack` stops, because maybe you are not allowed to share that file. For all that comes with the engine, `licenses/sources.json` says it.
 - **DLSS:** if you ran the scripts that download DLSS, DLSS 5 and Open Image Denoise, `pack` puts them into the package, and the game uses them on RTX cards. On Linux, DLSS 5 comes with Proton, which makes the zip about 0.6 GB bigger. NVIDIA has rules for sharing DLSS, and the answer tells you about them. Use `dlss=0` to leave all of it out. The game then uses the denoiser of Ichor.
@@ -443,10 +472,10 @@ build/ichor do help                                # list all commands
 - **Light:** ReSTIR PT, which shares light paths between pixels and frames, and a light cache for the whole scene
 - **Denoising and upscaling:** MetalFX on Mac, and Open Image Denoise and DLSS on RTX cards. Ichor also has its own denoiser for other cards. Use `denoiser=learned` to turn on the version with a small neural network, which you can train with `tools/denoiser`
 - **Extra frames:** MetalFX or DLSS can add frames between the drawn ones
-- **Materials:** skin that lets some light through, hair, glass, wet ground, leaves, stone, and dirty or worn streets
+- **Materials:** skin that lets some light through, cloth that colors the light that shines through it, hair, glass, wet ground, leaves, stone, and dirty or worn streets
 - **Reflections:** windows, varnish and shiny metal stay sharp when the camera moves
 - **Sky and weather:** clouds, moon, stars, and rain with splashes and drips
-- **Camera:** automatic brightness and white balance, depth of field, motion blur and film grain
+- **Camera:** automatic brightness, white balance by the colors of the lamps, the sun and the sky, depth of field, motion blur and film grain
 - **People:** they walk, talk, sit and look around. If something hits them hard, they fall down and get up again
 - **Player:** you can walk, climb steps, jump, kick things and play as one of the people
 - **Sound:** sound is traced through the street too. Places sound like what is there: birds, crickets, wind in trees, water and rain, which is quieter in a room and drums on its roof. Turn it on with `sound=1`
@@ -468,6 +497,7 @@ build/ichor do help                                # list all commands
 | `pkg/motion` | Physics |
 | `pkg/crowd`, `pkg/people` | Where people go and how they move |
 | `pkg/clothes` | Reads the patterns of garments, looks for what is wrong in them, fits them to any body, sews them and puts them on. `assets/clothes` has garments |
+| `pkg/dress` | Lets clothes that were put on a body fall on the graphics card until they rest |
 | `pkg/sound` | Sound. `pkg/coreaudio` plays it on a Mac, and `pkg/speaker` on Linux and Windows |
 | `shaders` | Shaders, shared by Metal and Slang |
 | `tools` | Scripts that download and build the assets, and train the denoiser |

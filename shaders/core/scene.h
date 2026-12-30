@@ -75,6 +75,22 @@ struct Footprint {
     float3 dx, dy;
 };
 
+// Turns the part of a triangle that a pixel shows into that of the round cloth that it stands for, whose normal is `n`. Each triangle leans in its own way, and threads would get coarser
+// or fade out from one to the next. It is laid down on the triangle again, where the places of its threads are known.
+void round_off(INOUT(Footprint) fp, float3 dir, float3 n, float3 ng) {
+    if (dot(n, ng) < 0.0f) n = -n;
+    float c = min(dot(n, dir), -0.02f);
+    float3 between = (n + ng) / (1.0f + dot(n, ng));
+    fp.dx -= dir * dot(dir, fp.dx);
+    fp.dy -= dir * dot(dir, fp.dy);
+    fp.dx -= dir * (dot(n, fp.dx) / c);
+    fp.dy -= dir * (dot(n, fp.dy) / c);
+    fp.dx -= n * dot(n, fp.dx);
+    fp.dy -= n * dot(n, fp.dy);
+    fp.dx -= between * dot(ng, fp.dx);
+    fp.dy -= between * dot(ng, fp.dy);
+}
+
 struct Texels { float2 uv; float2 dx, dy; float density; float width; };
 
 float3 texture_rgb(FRAME, uint index, Texels at) {
@@ -165,18 +181,78 @@ float3 fine_slope(FRAME, uint instance, uint3 v, float2 bary, float3 e1, float3 
     return e1 * ((x * c - y * b) * k) + e2 * ((y * a - x * b) * k);
 }
 
-// The color of cotton without dye, the share of all white light in denim that the weft can give back, and how much more of the rest comes from the
-// highest parts of the warp than from its mean.
-#define UNDYED float3(1.0f, 0.95f, 0.85f)
-#define WEFT_MOST 0.7f
-#define RUBBED 4.0f
-// How uneven its warp is spun: single threads, and a few side by side.
-#define SLUBS float2(0.35f, 0.15f)
+// What the warp of denim gives back without indigo. The weft has no color: a pile of raw cotton is cream, but in photos of raw and of washed denim its single threads are white.
+#define WARP_COTTON float3(1.0f, 0.98f, 0.96f)
+// The most of the light of a dark cloth that comes from its weft, new and washed, and the light that new denim gives back in all.
+#define WEFT_MOST float2(0.6f, 0.36f)
+#define NEW_DENIM 0.034f
+// How much of its light the weft keeps in washing, and by how much wear this has happened.
+#define WEFT_WASHED 0.7f
+#define WASHED 0.2f
+// How far the amount of dye spreads in a warp, as the deviation of its logarithm: between what stands out and what lies deep, and from thread to thread.
+// First on new denim, then what wear adds until nothing is left. A little wear already takes the dye off what stands out, down to the last number.
+#define DYE_DEEP float3(0.15f, 2.0f, 0.7f)
+#define DYE_UNEVEN float2(0.04f, 0.15f)
+// The same from weft to weft, whose thicker places press the warp outward.
+#define DYE_LEVEL float2(0.02f, 0.05f)
+// How many meters a pixel covers across the warp and along it when a third of the relief is left. Warps are narrow, and go over three threads at a time. The last one is for the
+// shorter of both: pictures are kept in halved sizes, and what is read between two of them is softer than the pixel.
+#define DYE_SEEN float3(0.00111f, 0.00179f, 0.00054f)
+// What stands out has less dye and also gets more light. A pixel that evens out both would be too dark by so much of the relief.
+#define DYE_EVENED 0.4f
+// How uneven a few warps side by side are spun, as a share of their light.
+#define SLUBS 0.05f
 
-// Thick and thin places along the warp, as a factor for its light. `at` is a place on the bolt in meters.
-float slubs(float2 at, float wide) {
-    float one = noise4(float3(at.x * 1100.0f, at.y * 45.0f, 0.5f)).x - 0.5f, some = noise4(float3(at.x * 260.0f, at.y * 14.0f, 3.5f)).x - 0.5f;
-    return 1.0f + one * SLUBS.x * shown(0.0009f, wide) + some * SLUBS.y * shown(0.004f, wide);
+// How many threads of warp a meter has, and how quickly the spread of their dye gets less for a pixel that goes over several of them.
+#define DYE_THREADS 2360.0f
+#define DYE_MIXED 0.67f
+
+// `noise4` where the last of its three numbers is a whole one.
+float4 noise4_on(float2 p, int z) {
+    float2 f = floor(p), u = p - f;
+    int3 i = int3(int2(f), z);
+    u = u * u * (3.0f - 2.0f * u);
+    return mix(mix(lattice4(i), lattice4(i + int3(1, 0, 0)), u.x), mix(lattice4(i + int3(0, 1, 0)), lattice4(i + int3(1, 1, 0)), u.x), u.y);
+}
+// How much more or less dye a thread has than the others, as the mean of those that a pixel of `across` meters goes over. A thread keeps its dye over 4 to 17 millimeters, so that
+// its floats are alike, and seen from afar what is left of them are short upright streaks.
+float dye_of_threads(float2 at, float across) {
+    int n = int(clamp(ceil(across * DYE_THREADS), 1.0f, 4.0f));
+    float sum = 0.0f;
+    for (int i = 0; i < n; i++) {
+        float x = (at.x + ((float(i) + 0.5f) / float(n) - 0.5f) * across) * DYE_THREADS;
+        sum += 0.85f * (noise4_on(float2(x, at.y * 260.0f), 0).x - 0.5f) + 0.5f * (noise4_on(float2(x, at.y * 60.0f), 7).x - 0.5f);
+    }
+    // Smooth noise spreads by 0.215 around its half.
+    return sum / (0.215f * float(n));
+}
+
+// The color of a warp where `look` is its relief, so that all of the warp together gives back `color`. Indigo stays on the outside of cotton. It is rubbed off
+// first where a thread stands out, which goes from navy over blue to white, and what is left takes light as Beer's law says. A pixel is `wide` at most and goes over `across` meters of
+// threads, and leaves the share `left` of how much the relief differs.
+float3 indigo(float3 color, float worn, float height, Threads t, float2 at, float wide, float across, float left) {
+    float deep = min(DYE_DEEP.x + DYE_DEEP.y * worn, DYE_DEEP.z) * shown(0.0014f, wide), uneven = (DYE_UNEVEN.x + DYE_UNEVEN.y * worn) * shown(0.004f, across), over = across * DYE_THREADS;
+    if (deep <= 0.0f && uneven <= 0.0f) return color;
+    float spread = deep * left, much = deep * ((t.top - height) / t.rise - DYE_EVENED * (1.0f - left * left));
+    if (uneven > 0.0f) much += uneven * dye_of_threads(at, across) + (DYE_LEVEL.x + DYE_LEVEL.y * worn) * shown(0.0025f, wide) * (noise4_on(float2(at.x * 160.0f, at.y * 900.0f), 3).x - 0.5f) / 0.215f;
+    // The mean over a spread as Gauss has it, by three of its places. Dye is added until this is the color.
+    float3 back = clamp(color / WARP_COTTON, float3(1e-4f), float3(0.95f)), dye = -log(back);
+    float far_ = exp(1.732f * sqrt(spread * spread + uneven * uneven / sqrt(1.0f + DYE_MIXED * over * over)));
+    for (int i = 0; i < 3; i++) dye += log((exp(-dye * far_) + 4.0f * exp(-dye) + exp(-dye / far_)) / (6.0f * back));
+    return WARP_COTTON * exp(-dye * exp(much));
+}
+
+// Threads light each other. Where only the share `shade` of light arrives, what the threads around give back fills up the rest, and more so the lighter their color is. So white cloth
+// hardly has shade, and the gaps of a yellow one are a deeper yellow.
+float3 between_threads(float shade, float3 color) { return pow(float3(max(shade, 0.02f)), 1.0f - saturate(color)); }
+
+// Where more fibers came together yarn is thicker, and its cloth lighter. In knitted cloth it runs across, so such places are 8 millimeters wide and 3 high, with others of 2 millimeters
+// among them.
+float spun_uneven(Threads t, float2 at, float wide) {
+    float much = t.uneven * shown(0.006f, wide);
+    if (much <= 0.0f) return 1.0f;
+    float small = noise4(float3(at * 500.0f, 5.0f)).x - 0.5f, more = noise4(float3(at.x * 125.0f, at.y * 330.0f, 9.0f)).x - 0.5f;
+    return 1.0f + much * (small * shown(0.003f, wide) + 0.9f * more) / 0.215f;
 }
 
 // Reads a picture of threads over the footprint `dx` and `dy`, or where these are zero at a mip.
@@ -191,15 +267,22 @@ void weave(FRAME, INOUT(Surface) s, uint instance, uint3 v, float2 bary, float3 
     s.warp = b.turned ? b.across : b.warp;
     rest = t.mean;
     float4 look = float4(0.5f, t.warp, 0.0f, t.top);
-    if (b.said && F.threads != NO_TEXTURE && s.wide <= THREADS_SEEN * t.wide) {
+    // Threads repeat, and flicker where a frame has fewer rays than threads. So their detail is that of the rays, not of the finished picture, which has more pixels.
+    float2 pixel = float2(fp.width);
+    float wide = s.wide;
+    if (fp.width == 0.0f) {
+        fp.dx /= F.detail;
+        fp.dy /= F.detail;
+        wide /= F.detail;
+        pixel = float2(length(float2(dot(b.dx, fp.dx), dot(b.dx, fp.dy))), length(float2(dot(b.dy, fp.dx), dot(b.dy, fp.dy))));
+    }
+    float seen = (t.alike.x < 0.0f ? GRAIN_SEEN : THREADS_SEEN) * t.wide;
+    if (b.said && F.threads != NO_TEXTURE && wide <= seen) {
         float2 at = b.at / t.wide, other, lean, dx = float2(0.0f), dy = float2(0.0f);
         float lod = 0.0f, share = scatter(t, at, other);
         if (fp.width == 0.0f) {
-            // Threads repeat, and flicker where a frame has fewer rays than threads. So their detail is that of the rays, not of the finished
-            // picture, which has more pixels.
-            float k = 1.0f / (F.detail * t.wide);
-            dx = float2(dot(b.dx, fp.dx), dot(b.dy, fp.dx)) * k;
-            dy = float2(dot(b.dx, fp.dy), dot(b.dy, fp.dy)) * k;
+            dx = float2(dot(b.dx, fp.dx), dot(b.dy, fp.dx)) / t.wide;
+            dy = float2(dot(b.dx, fp.dy), dot(b.dy, fp.dy)) / t.wide;
         } else lod = log2(max(fp.width / t.wide * tex_size(FABRIC_LOOK(s.fabric)).x, 1.0f));
         look = threads_at(FABRIC_LOOK(s.fabric), at, dx, dy, lod);
         lean = threads_at(FABRIC_LEAN(s.fabric), at, dx, dy, lod).xy;
@@ -207,24 +290,31 @@ void weave(FRAME, INOUT(Surface) s, uint instance, uint3 v, float2 bary, float3 
             look = mix(look, threads_at(FABRIC_LOOK(s.fabric), other, dx, dy, lod), share);
             lean += (threads_at(FABRIC_LEAN(s.fabric), other, dx, dy, lod).xy - lean) * share;
         }
-        lean = (lean * 2.0f - 1.0f) * t.lean;
+        // They go over into their mean before they end.
+        float ends = smoothstep(0.5f, 1.0f, wide / seen);
+        look = mix(look, float4(0.5f, t.warp, t.mean / t.square, t.top), ends);
+        lean = (lean * 2.0f - 1.0f) * (t.lean * (1.0f - ends));
         rest = clamp(look.b * t.square - dot(lean, lean), 0.0f, t.mean * 2.0f);
         s.n = normalize(s.n + b.across * lean.x + b.warp * lean.y);
     }
     s.warp_share = b.turned ? 1.0f - look.g : look.g;
+    if (b.said) look.r *= spun_uneven(t, b.at, wide);
+    float3 color = s.diffuse;
     if (t.weft > 0.0f) {
-        // Indigo stays on the outside of the warp. So white light comes from the weft, and from the core of the warp where the dye is worn off, as on all that
-        // stands out. The darker the cloth, the less there is of it. The color is that of the face.
-        float3 most = s.diffuse / UNDYED;
-        float white = min(most.r, min(most.g, most.b)), weft = min(t.weft, WEFT_MOST * white / (1.0f - t.warp)), core = (white - weft * (1.0f - t.warp)) / t.warp;
+        // The color is that of the face. In a dark cloth nearly all light can come from the weft, and in a light one the weft is no darker than the rest.
+        float worn = saturate(1.0f - log(max(luminance(s.diffuse), 1e-4f)) / log(NEW_DENIM)), washed = saturate(worn / WASHED);
+        float least = max(min(s.diffuse.r, min(s.diffuse.g, s.diffuse.b)), 1e-4f), white = max(0.95f, least);
+        float weft = min(min(max(t.weft * mix(1.0f, WEFT_WASHED, washed), least), white), mix(WEFT_MOST.x, WEFT_MOST.y, washed) * least / (1.0f - t.warp));
+        float3 warp = (s.diffuse - weft * (1.0f - t.warp)) / t.warp;
         if (b.said && !b.turned) {
-            look.r *= slubs(b.at, s.wide);
-            core *= max(1.0f + RUBBED * (look.a - t.top), 0.0f);
+            float2 part = pixel / DYE_SEEN.xy;
+            warp = indigo(warp, worn, look.a, t, b.at, wide, pixel.x, exp(-dot(part, part) - min(pixel.x, pixel.y) / DYE_SEEN.z));
+            look.r *= 1.0f + (noise4(float3(b.at.x * 260.0f, b.at.y * 14.0f, 3.0f)).x - 0.5f) * SLUBS * shown(0.004f, wide);
         }
-        s.diffuse = mix(UNDYED * weft, (s.diffuse - UNDYED * white) / t.warp + UNDYED * core, s.warp_share);
+        s.diffuse = mix(float3(weft), warp, s.warp_share);
     }
     // Slopes turn away from light by as much from far away, where they are only a number.
-    s.diffuse = min(s.diffuse * (look.r * 2.0f * mix(1.0f, t.facing, min(rest / t.mean, 1.0f)) / t.facing), float3(0.95f));
+    s.diffuse = min(s.diffuse * between_threads(look.r * 2.0f, color) * (mix(1.0f, t.facing, min(rest / t.mean, 1.0f)) / t.facing), float3(0.95f));
 }
 
 // Hanika 2021, "Hacking the Shadow Terminator": how far the smooth surface that the normals of a triangle's corners describe
@@ -285,13 +375,15 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     float3 area = cross(e1, e2);
     float area2 = length(area);
     s.ng = area / max(area2, 1e-20f);
-    if (dot(s.ng, dir) > 0.0f) s.ng = -s.ng;
+    bool back = dot(s.ng, dir) > 0.0f;
+    if (back) s.ng = -s.ng;
 
     float3 n = unpack_direction(a.normal) * wa + unpack_direction(b.normal) * h.bary.x + unpack_direction(c.normal) * h.bary.y;
     n = normalize(instance_normal(i, n));
     float3 t = unpack_direction(a.tangent & 0xfffeffffu) * wa + unpack_direction(b.tangent & 0xfffeffffu) * h.bary.x + unpack_direction(c.tangent & 0xfffeffffu) * h.bary.y;
     t = instance_vector(i, t);
     float side = (a.tangent & 0x10000u) != 0u ? -1.0f : 1.0f;
+    if (fp.width == 0.0f && (m.fabric != NO_FABRIC || m.fabric_texture != NO_TEXTURE || is_worn(m))) round_off(fp, dir, n, s.ng);
 
     TriangleUV coords = triangle_uv(F, h.instance, v);
     float2 ua = coords.a, du1 = coords.b - ua, du2 = coords.c - ua;
@@ -462,7 +554,13 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     if (dot(s.strand, s.strand) > 0.0f) s.roughness = HAIR_ROUGHNESS * sqrt(1.0f + sq(saturate(100.0f * (fp.width > 0.0f ? fp.width : min(length(fp.dx), length(fp.dy))))));
     s.stone = no_stone();
     if (m.stones != NO_TEXTURE) s.stone = stone_at(F, m.stones, at.uv, 0.5f * log2(max(at.density, 1e-12f)) + log2(s.wide));
-    if ((m.flags & MATERIAL_CLOTH) != 0u) s.diffuse *= 1.0f - CLOTH_PASSES;
+    s.through = float3(0.0f);
+    bool thin = (CAMERA_OMITS & OMIT_CLOTH) == 0u && passes_light(m);
+    if (thin) {
+        float3 back;
+        s.through = thin_spread(m, s.fabric, s.diffuse, back);
+        s.diffuse = back;
+    }
     if ((m.flags & MATERIAL_FOLIAGE) != 0u) {
         float3 on_plant = leaf_place(F, i, h.instance, v, h.bary);
         s.diffuse = (m.flags & MATERIAL_GROWN) != 0u ? grown_color(s.diffuse, at.uv, on_plant, s.wide) : leaf_color(s.diffuse, on_plant, s.wide);
@@ -485,6 +583,6 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         s.coat_roughness = w.depth;
         s.tint = float3(1.0f);
     }
-    s.flags = m.flags | (skin > 0.5f ? MATERIAL_SKIN : 0u) | (matte ? SURFACE_MATTE : 0u);
+    s.flags = (m.flags & ~SURFACE_BACK) | (thin ? MATERIAL_CLOTH : 0u) | (skin > 0.5f ? MATERIAL_SKIN : 0u) | (matte ? SURFACE_MATTE : 0u) | (back ? SURFACE_BACK : 0u);
     return s;
 }

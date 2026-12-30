@@ -373,6 +373,7 @@ CLIP_MORE = {
     "at": "\"ear\" or \"fingers\", where a phone is", "looks": "\"hand\" when the eyes stay on what the hand holds", "speaks": "true when the lips move in the clip itself",
     "speed": "how many meters a second it goes, for a file without the node MotionExtractionHelper",
     "in": "\"static\", \"xy\" or \"xyz\", the folder of the library that it is from, when the file is in several of them",
+    "hangs": "for \"left\" and \"right\" whether that hand hangs beside the body, is on the hip or moves freely around it, so that it goes aside for a wider one: true, or a list of [from, to] in seconds of the clip. A hand that touches something or is held up is left out",
 }
 # The folders of the library that have clips.
 CLIP_FOLDERS = ("static", "xy", "xyz")

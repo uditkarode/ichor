@@ -11,13 +11,22 @@ pub struct Layout {
     /// front of a leg is halfway between front and side.
     pub turn: Vec<f32>
     pub rings: Rings
+    /// Where it is open or can be opened, for the trunk and for each arm, from the lowest place to the highest one.
+    openings: [Vec<Opening>; 3] = [[], [], []]
 }
 
-/// How far around a garment is at each height, for the trunk, the legs, the arms and the neck with the head.
-pub struct Rings { pub trunk: Vec<Ring>, pub legs: [Vec<Ring>; 2], pub arms: [Vec<Ring>; 2], pub neck: Vec<Ring> = [] }
+/// A place in the way around the trunk or an arm that something closes: how high and at which turn it is, and how far apart the two places are there that a
+/// button would hold together, in meters.
+@derive(Copy) struct Opening { high: f32, turn: f32, apart: f32 }
+
+/// How far around a garment is at each height, for the trunk, the legs, the arms and the neck with the head. Above `under_arms` the front and the back lie flat
+/// before and behind the shoulders, so what goes around there, as a collar does with the pieces that it is sewn to, says nothing about how wide they are.
+pub struct Rings { pub trunk: Vec<Ring>, pub legs: [Vec<Ring>; 2], pub arms: [Vec<Ring>; 2], pub neck: Vec<Ring> = [], under_arms: f32 = std.f32.MAX }
 
 /// A closed way around a garment at a height, and how far it can be stretched, in meters.
-@derive(Copy) pub struct Ring { pub high: f32, pub long: f32, pub most: f32 }
+/// `open` is the piece, and how far to the right on it, where that way goes on over a button or a zip that is open, and `over` how far the ends would lie over
+/// each other there.
+@derive(Copy) pub struct Ring { pub high: f32, pub long: f32, pub most: f32, pub open: Option<(u32, f32)> = .None, pub over: f32 = 0.0 }
 
 /// The girths of a body with the measures that say how high they are, about which share of the height of a grown-up that is, and what they go
 /// around: the trunk, a leg or an arm.
@@ -76,11 +85,11 @@ priv fn Garment.ties(g: Garment) -> Vec<Tie> {
         let (a, b) = (g.panels[e.0.piece.to_u64()].clone(), g.panels[e.1.piece.to_u64()].clone())
         let long = std.f32.min(a.length(e.0.edge), b.length(e.1.edge))
         let (p, q) = (a.along(e.0.edge, shares), b.along(e.1.edge, shares))
-        for i in 0..shares.len() { out.push(Tie { a: e.0.piece, p: a.seen(p[i]), b: e.1.piece, q: b.seen(q[if e.2 { i } else { shares.len() - 1 - i }]), weight: long, of: n.to_u32() }) }
+        for i in 0..shares.len() { out.push(Tie { a: e.0.piece, p: a.lies(p[i]), b: e.1.piece, q: b.lies(q[if e.2 { i } else { shares.len() - 1 - i }]), weight: long, of: n.to_u32() }) }
     }
     for n in 0..g.fastenings.len() {
         let f = g.fastenings[n]
-        if f.at is .Spot { piece: a, at: p } { if f.to is .Some(.Spot { piece: b, at: q }) { if a != b && a.to_u64() < g.panels.len() && b.to_u64() < g.panels.len() { out.push(Tie { a, p: g.panels[a.to_u64()].seen(p), b, q: g.panels[b.to_u64()].seen(q), weight: 0.05, of: (edges.len() + n).to_u32() }) } } }
+        if f.at is .Spot { piece: a, at: p } { if f.to is .Some(.Spot { piece: b, at: q }) { if a != b && a.to_u64() < g.panels.len() && b.to_u64() < g.panels.len() { out.push(Tie { a, p: g.panels[a.to_u64()].lies(p), b, q: g.panels[b.to_u64()].lies(q), weight: 0.05, of: (edges.len() + n).to_u32() }) } } }
     }
     out
 }
@@ -121,7 +130,7 @@ priv fn meaning(name: str) -> str {
 }
 
 /// How high a level is on a body, or the name of the measure that is missing for it.
-priv fn height_of(m: Measures, level: u32) -> (Option<f32>, str) {
+fn height_of(m: Measures, level: u32) -> (Option<f32>, str) {
     let name = match LEVELS[level.to_u64()] {
         "neck" => "neck_height", "shoulder" => "shoulder_height", "chest" => "chest_height", "waist" => "waist_height", "hips" => "hip_height", "crotch" => "inseam"
         "knee" => "knee_height", "ankle" => "ankle_height", "elbow" => "arm_to_elbow", _ => "arm"
@@ -141,7 +150,7 @@ priv fn Panel.outlined(p: Panel) -> Outline {
     let shares: Vec<f32> = []
     let count: Vec<u64> = std.Vec.filled(p.edges.len(), 0u64)
     for e in edges { shares.push(count[e.to_u64()].to_f32()); count[e.to_u64()] += 1 }
-    Outline { points: [p.seen(q) for q in points], shares: [shares[i] / count[edges[i].to_u64()].to_f32() for i in 0..shares.len()], edges }
+    Outline { points: [p.lies(q) for q in points], shares: [shares[i] / count[edges[i].to_u64()].to_f32() for i in 0..shares.len()], edges }
 }
 
 priv fn chords(of: Outline, piece: u32, high: f32) -> Vec<Chord> {
@@ -158,23 +167,29 @@ priv fn chords(of: Outline, piece: u32, high: f32) -> Vec<Chord> {
     [Chord { piece, left: ends[k * 2].0, right: ends[k * 2 + 1].0, from_: (ends[k * 2].1, ends[k * 2].2), to: (ends[k * 2 + 1].1, ends[k * 2 + 1].2) } for k in 0..ends.len() / 2]
 }
 
-/// The place that an edge is sewn or zipped to.
-priv fn Garment.across(g: Garment, piece: u32, at: (u32, f32)) -> Option<(u32, u32, f32)> {
+/// The place that an edge is sewn or zipped to. A piece that is sewn along a zip lies behind the opening, and the way around goes on beyond that.
+fn Garment.across(g: Garment, piece: u32, at: (u32, f32)) -> Option<(u32, u32, f32)> {
     let own = Side { piece, edge: at.0 }
-    for s in g.seams {
-        // What lies beneath a piece is only caught in its seam, and the way goes on beyond that.
-        if g.piece(s.a.piece).under == .Some(s.b.piece) || g.piece(s.b.piece).under == .Some(s.a.piece) { continue }
-        let share = if s.turned { at.1 } else { 1.0 - at.1 }
-        if s.a == own { return .Some((s.b.piece, s.b.edge, share)) }
-        if s.b == own { return .Some((s.a.piece, s.a.edge, share)) }
-    }
     for f in g.fastenings {
         if f.at is .Along { side: a } { if f.to is .Some(.Along { side: b }) {
             if a == own { return .Some((b.piece, b.edge, 1.0 - at.1)) }
             if b == own { return .Some((a.piece, a.edge, 1.0 - at.1)) }
         } }
     }
+    for s in g.seams {
+        // What lies beneath a piece is only caught in its seam, and the way goes on beyond that.
+        if g.layered(s) { continue }
+        let share = if s.turned { at.1 } else { 1.0 - at.1 }
+        if s.a == own { return .Some((s.b.piece, s.b.edge, share)) }
+        if s.b == own { return .Some((s.a.piece, s.a.edge, share)) }
+    }
     .None
+}
+
+/// Whether a zip along an edge is open at a share of that. It closes from the beginning of the edge of `at` on.
+priv fn Garment.unzipped(g: Garment, piece: u32, at: (u32, f32)) -> bool {
+    let own = Side { piece, edge: at.0 }
+    g.fastenings.any(|f| if f.at is .Along { side: a } { if f.to is .Some(.Along { side: b }) { (a == own && at.1 > f.closed) || (b == own && 1.0 - at.1 > f.closed) } else { false } } else { false })
 }
 
 /// A button holds what is at most so far above or below it, in meters.
@@ -184,6 +199,7 @@ priv const HOLDS: f32 = 0.12
 priv fn Garment.walk(g: Garment, all: [Chord], start: u64, high: f32, highs: [f32]) -> Option<(Ring, Vec<u32>)> {
     let (long, more) = (0.0f32, 0.0f32)
     let pieces: Vec<u32> = []
+    let (open, over): (Option<(u32, f32)>, f32) = (.None, 0.0)
     let (at, entry) = (start, all[start].left)
     for _ in 0..all.len() + 1 {
         let c = all[at]
@@ -193,29 +209,34 @@ priv fn Garment.walk(g: Garment, all: [Chord], start: u64, high: f32, highs: [f3
         let next: Option<(u64, f32)> = .None
         let leave = c.right
         if g.across(c.piece, c.to) is .Some(o) {
+            if g.unzipped(c.piece, c.to) { open = .Some((c.piece, c.right)) }
             let near: f32 = 0.2
             for k in 0..all.len() { if all[k].piece == o.0 && all[k].from_.0 == o.1 && (all[k].from_.1 - o.2).abs() < near { near = (all[k].from_.1 - o.2).abs(); next = .Some((k, all[k].left)) } }
         } else {
             let near = HOLDS
+            let loose = false
             for f in g.fastenings {
                 let .Spot { piece: a, at: x } = f.at else { continue }
                 let .Some(.Spot { piece: b, at: y }) = f.to else { continue }
                 for (m, u, n, v) in [(a, x, b, y), (b, y, a, x)] {
                     if m != c.piece || n.to_u64() >= g.panels.len() { continue }
-                    let (here, there) = (p.seen(u), g.panels[n.to_u64()].seen(v))
+                    let (here, there) = (p.lies(u), g.panels[n.to_u64()].lies(v))
                     let far = (here.y + highs[m.to_u64()] - high).abs()
                     // The end that lies on top or beneath reaches a little beyond the button.
                     if far >= near || here.x < c.left || c.right - here.x > HOLDS { continue }
-                    for k in 0..all.len() { if all[k].piece == n && there.x >= all[k].left && there.x - all[k].left < HOLDS && there.x < all[k].right { near = far; next = .Some((k, there.x)); leave = here.x } }
+                    for k in 0..all.len() { if all[k].piece == n && there.x >= all[k].left && there.x - all[k].left < HOLDS && there.x < all[k].right { near = far; next = .Some((k, there.x)); leave = here.x; loose = f.closed == 0.0 } }
                 }
             }
+            if loose { if next is .Some((k, x)) { open = .Some((c.piece, leave)); over = c.right - leave + x - all[k].left } }
         }
+        // The two ends of a collar that nothing holds together meet in front.
+        if next is .None && p.limb() == Limb.Head && g.across(c.piece, c.to) is .None && g.across(all[start].piece, all[start].from_) is .None { next = .Some((start, all[start].left)) }
         let .Some(o) = next else { return .None }
         long += leave - entry
         more += (leave - entry) * p.stretch()
         if o.0 == start {
             long -= o.1 - all[start].left
-            return .Some((Ring { high, long, most: long + more }, pieces))
+            return .Some((Ring { high, long, most: long + more, open, over }, pieces))
         }
         at = o.0
         entry = o.1
@@ -266,7 +287,21 @@ priv fn ring_at(of: [Ring], high: f32, reach: f32) -> Option<Ring> {
     best
 }
 
-/// How far around the garment is at a height of a piece, in the turns of `Layout.turn`.
+/// Whether anything is known of how far around the garment is there.
+priv fn Rings.go_around(r: Rings, limb: Limb) -> bool {
+    match limb {
+        .LeftArm => r.arms[0].len() > 0
+        .RightArm => r.arms[1].len() > 0
+        .LeftLeg => r.legs[0].len() + r.trunk.len() > 0
+        .RightLeg => r.legs[1].len() + r.trunk.len() > 0
+        .Head => r.neck.len() + r.trunk.len() > 0
+        .Trunk => r.trunk.len() > 0
+    }
+}
+
+priv fn Limb.word(l: Limb) -> str { match l { .Trunk => "trunk", .Head => "neck", .LeftArm => "left arm", .RightArm => "right arm", .LeftLeg => "left leg", .RightLeg => "right leg" } }
+
+/// How far around the garment is at a height of a piece, in the turns of `Layout.turn`. `Garment.layout` refuses pieces for which that is not known.
 fn Rings.whole(r: Rings, limb: Limb, high: f32) -> f32 {
     let far = std.f32.MAX
     match limb {
@@ -281,9 +316,127 @@ fn Rings.whole(r: Rings, limb: Limb, high: f32) -> f32 {
             if ring_at(r.neck, high, far) is .Some(x) { return x.long }
             if ring_at(r.trunk, high, far) is .Some(x) { return x.long }
         }
-        .Trunk => { if ring_at(r.trunk, high, far) is .Some(x) { return x.long } }
+        .Trunk => { if ring_at(r.trunk, std.f32.min(high, r.under_arms), far) is .Some(x) { return x.long } }
     }
     1.0
+}
+
+/// The highest place where a way goes around the trunk below the arms.
+priv fn Rings.top(r: Rings) -> f32 {
+    let top: f32 = -std.f32.MAX
+    for x in r.trunk { if x.high <= r.under_arms { top = std.f32.max(top, x.high) } }
+    if top == -std.f32.MAX { std.f32.MAX } else { top }
+}
+
+/// The two sides of an opening go apart by this many meters on each meter from the last place that is closed.
+priv const SPREADS: f32 = 0.35
+/// And so far apart they are where none is closed, in meters: on an arm, and on the trunk at the height of the arms or at the upper end of what is worn on the hips.
+priv const LOOSE: f32 = 0.04
+
+/// Where the ways around the trunk and the arms are open, from what closes them. `neck` is how far around the neck of the body is: a front that nothing closes
+/// hangs down from both sides of that.
+priv fn Garment.openings(g: Garment, l: Layout, neck: f32) -> [Vec<Opening>; 3] {
+    let out: [Vec<Opening>; 3] = [[], [], []]
+    if !g.fastenings.any(|f| f.to is .Some(_) && f.closed < 1.0) { return out }
+    let turned: fn(Garment, Layout, u32, math.Vec2) -> f32 = { g, l, piece, q => let i = piece.to_u64(); l.turn[i] + (q.x - l.line[i]) / l.rings.whole(g.panels[i].limb(), q.y + l.high[i]) }
+    for map in 0..3u64 {
+        let rings = if map == 0 { [r for r in l.rings.trunk if r.high <= l.rings.under_arms] } else { l.rings.arms[map - 1].clone() }
+        // How high each place is that is closed or open, at which turn, and how far the ends would lie over each other. A closed way doesn't tell its turn.
+        let places: Vec<(f32, bool, Option<f32>, f32)> = []
+        for r in rings { places.push((r.high, r.open is .None, if r.open is .Some((piece, x)) { .Some(turned(g, l, piece, math.Vec2.new(x, r.high - l.high[piece.to_u64()]))) } else { .None }, r.over)) }
+        // No way goes around where the sleeves are, so buttons and zips say it alone there.
+        let (top, over) = if rings.len() > 0 { (rings[rings.len() - 1].high, rings[rings.len() - 1].over) } else { (-std.f32.MAX, 0.0f32) }
+        if map == 0 { for f in g.fastenings {
+            if f.to is .None { continue }
+            let (piece, spots): (u32, Vec<(math.Vec2, bool)>) = match f.at {
+                .Spot { piece, at } => if piece.to_u64() < g.panels.len() { (piece, [(at, f.closed > 0.0)]) } else { (piece, []) }
+                .Along { side } => { let shares = even_shares(24); let along = g.panels[side.piece.to_u64()].along(side.edge, shares); (side.piece, [(along[i], shares[i] <= f.closed) for i in 0..shares.len()]) }
+            }
+            for (at, closed) in spots {
+                let p = g.panels[piece.to_u64()].clone()
+                let q = p.lies(at)
+                if p.limb().map() == 0 && p.limb() != Limb.Head && q.y + l.high[piece.to_u64()] > top { places.push((q.y + l.high[piece.to_u64()], closed, .Some(turned(g, l, piece, q)), over)) }
+            }
+        } }
+        places.sort_by { a, b => if a.0 < b.0 { Ordering.Less } else if a.0 > b.0 { Ordering.Greater } else { Ordering.Equal } }
+        for (high, closed, _, over) in places {
+            let (near, turn) = (std.f32.MAX, 0.0f32)
+            for p in places { if p.2 is .Some(t) { if (p.0 - high).abs() < near { near = (p.0 - high).abs(); turn = t } } }
+            let far = places.fold(std.f32.MAX) { s, p => if p.1 { std.f32.min(s, (p.0 - high).abs()) } else { s } }
+            // Between the arms there is little room to move aside.
+            let wide = if map == 0 { std.f32.min(LOOSE + std.f32.max(top - high, 0.0) * SPREADS, neck / std.f32.PI) } else { LOOSE }
+            out[map].push(Opening { high, turn, apart: if closed { 0.0 } else { std.f32.min(far * SPREADS, over + wide) } })
+        }
+    }
+    out
+}
+
+/// Counts the turns of all pieces around the trunk or an arm from what is opposite of its opening on, so that each piece stays on the side of the opening that
+/// its seams lead to, however far it reaches over to the other one. `steps` are those of the seams, see `Garment.layout`.
+priv fn Layout.unroll(mut l: Layout, maps: [u32], steps: [(u32, u32, f32, f32, u32)]) {
+    for map in 0..3u64 {
+        if l.openings[map].len() == 0 { continue }
+        let widest = l.openings[map].fold(l.openings[map][0]) { w, o => if o.apart > w.apart { o } else { w } }
+        let opposite = widest.turn + 0.5
+        let left = [i for i in 0..maps.len() if maps[i].to_u64() == map]
+        while left.len() > 0 {
+            // Whatever is nearest to the opposite side begins, and then come those that are sewn to it.
+            let first = left.fold(left[0]) { n, i => if off(l.turn[i], opposite) < off(l.turn[n], opposite) { i } else { n } }
+            l.turn[first] = opposite + near_turn(l.turn[first], opposite)
+            let known: Set<u64> = Set.new()
+            let _ = known.insert(first)
+            let grew = true
+            while grew {
+                grew = false
+                for (a, b, by, _, _) in steps {
+                    let (a, b) = (a.to_u64(), b.to_u64())
+                    if known.contains(a) == known.contains(b) { continue }
+                    let (other, there) = if known.contains(a) { (b, l.turn[a] - by) } else { (a, l.turn[b] + by) }
+                    // Between the legs the front meets the back half a turn away.
+                    if off(l.turn[other], there) > 0.25 { continue }
+                    l.turn[other] = there + near_turn(l.turn[other], there)
+                    let _ = known.insert(other)
+                    grew = true
+                }
+            }
+            left = [i for i in left if !known.contains(i)]
+        }
+        for o in mut l.openings[map] { o.turn = widest.turn + near_turn(o.turn, widest.turn) }
+    }
+}
+
+/// So many turns from the line of an opening a seam still joins its two sides.
+priv const AT_OPENING: f32 = 0.1
+
+/// Whether a place of a panel is on the line of an opening, where that is closed.
+priv fn Layout.closes(l: Layout, g: Garment, at: (u32, math.Vec2)) -> bool {
+    let (i, limb) = (at.0.to_u64(), g.panels[at.0.to_u64()].limb())
+    let high = at.1.y + l.high[i]
+    let (apart, opposite) = l.open_at(limb, high)
+    l.openings[limb.map().to_u64()].len() > 0 && apart <= 0.0 && off(l.turn[i] + (at.1.x - l.line[i]) / l.rings.whole(limb, high), opposite + 0.5) < AT_OPENING
+}
+
+/// How far apart the two sides of the opening are at a height, and the turn that is opposite of it.
+fn Layout.open_at(l: Layout, limb: Limb, high: f32) -> (f32, f32) {
+    let map = limb.map().to_u64()
+    let count = l.openings[map].len()
+    if count == 0 { return (0.0, 0.0) }
+    let k: u64 = 0
+    while k + 1 < count && l.openings[map][k + 1].high <= high { k += 1 }
+    let (a, b) = (l.openings[map][k], l.openings[map][std.num.min(k + 1, count - 1)])
+    let share = if b.high > a.high { std.f32.clamp((high - a.high) / (b.high - a.high), 0.0, 1.0) } else { 0.0 }
+    (a.apart + (b.apart - a.apart) * share, (if a.apart > b.apart { a.turn } else { b.turn }) + 0.5)
+}
+
+/// How a place of a panel lies on the body: how high, at which turn, and how long the way around is there with what is open in it.
+fn Layout.place(l: Layout, i: u64, limb: Limb, q: math.Vec2) -> (f32, f32, f32) {
+    let high = q.y + l.high[i]
+    let long = l.rings.whole(limb, high)
+    let turn = l.turn[i] + (q.x - l.line[i]) / long
+    let (apart, opposite) = l.open_at(limb, high)
+    if apart <= 0.0 { return (high, turn, long) }
+    // Both sides move away from the opening, and what is opposite of it stays where it is.
+    (high, opposite + (turn - opposite) * long / (long + apart), long + apart)
 }
 
 /// The turn that a side of a limb is at. Those of legs are counted around the hips.
@@ -303,7 +456,7 @@ priv const SAID: f32 = 0.05
 priv const WRONG: f32 = 0.18
 
 /// The shortest way from turn `b` to turn `a`.
-priv fn near_turn(a: f32, b: f32) -> f32 { a - b - std.f32.round(a - b) }
+fn near_turn(a: f32, b: f32) -> f32 { a - b - std.f32.round(a - b) }
 priv fn off(a: f32, b: f32) -> f32 { near_turn(a, b).abs() }
 
 /// The turns of all pieces that seams lead to from one piece, when that is at the side that its file says.
@@ -361,28 +514,48 @@ pub fn Garment.layout(g: Garment, m: Measures, whose: str, mut faults: Vec<Fault
             faults.push(Fault { at: "$whose.$name", why: "it is missing, and sits[$i] needs it to say how high ${LEVELS[s.level.to_u64()]} is", right: "how many meters it is ${meaning(name)}" })
             continue
         }
-        let line = [p.seen(q).y for q in p.along(s.edge.edge, even_shares(8))]
+        let line = [p.lies(q).y for q in p.along(s.edge.edge, even_shares(8))]
         held.push((s.edge.piece, h + s.above - line.fold(0.0f32) { a, y => a + y } / line.len().to_f32(), 10.0))
     }
     let pairs = [(t.a, t.b, t.q.y - t.p.y, t.weight) for t in ties if maps[t.a.to_u64()] == maps[t.b.to_u64()]]
     let high = balance(count, pairs, held)
     let line: Vec<f32> = []
     for p in g.panels {
-        let xs = [p.seen(q).x for q in p.border(0.01).0]
+        let xs = [p.lies(q).x for q in p.border(0.01).0]
         line.push((xs.fold(std.f32.MAX) { a, x => std.f32.min(a, x) } + xs.fold(-std.f32.MAX) { a, x => std.f32.max(a, x) }) * 0.5)
     }
 
     let rings = g.rings(high)
+    // A hole in a seam is told as one, and not as a way around that it interrupts.
+    if !faults.any(|f| f.at.contains(".edges[")) {
+        let told: Vec<Limb> = []
+        for i in 0..count {
+            let limb = g.panels[i].limb()
+            if rings.go_around(limb) || told.any(|t| t == limb) { continue }
+            told.push(limb)
+            faults.push(Fault { at: "pattern.panels.${g.panels[i].name}.around", why: "nothing of the garment goes all the way around the ${limb.word()}, so nobody can tell how far around it is there", right: "seams from piece to piece around the ${limb.word()}, or a button, a hook or a zip where it opens, with \"closed\": false when it hangs open" })
+        }
+    }
+    rings.under_arms = m.get("underarm_height") ?? std.f32.MAX
     let sides = [p.side_turn() for p in g.panels]
     // How many turns the first piece of a tie is beyond the second one, and for one that is between the legs perhaps half a turn more, since the
     // front meets the back there.
     let steps: Vec<(u32, u32, f32, f32, u32)> = []
+    let places: Vec<(u32, math.Vec2)> = []
+    // How much each of them counts. Around the neck the way is so much shorter than around the trunk that a collar can't say where the fronts are.
+    let counts: Vec<f32> = []
+    let top = rings.top()
+    let behind = [near_turn(s, 0.0).abs() - 0.25 for s in sides]
     for t in ties {
         let (a, b) = (t.a.to_u64(), t.b.to_u64())
         if maps[a] != maps[b] { continue }
+        // On top of the shoulders the front is sewn to the back, which is half a turn away from it.
+        if behind[a] * behind[b] < -0.001 && t.p.y + high[a] > top && t.q.y + high[b] > top { continue }
         let (la, lb) = (g.panels[a].limb(), g.panels[b].limb())
         let by = (t.q.x - line[b]) / rings.whole(lb, t.q.y + high[b]) - (t.p.x - line[a]) / rings.whole(la, t.p.y + high[a])
         steps.push((t.a, t.b, by, if la == lb && (la == Limb.LeftLeg || la == Limb.RightLeg) { 0.5 } else { 1.0 }, t.of))
+        places.push((t.a, t.p))
+        counts.push(if (la == Limb.Head) == (lb == Limb.Head) { 1.0 } else { 0.01 })
     }
     // One piece whose side is wrong must not turn the others. So the seams are followed from each piece in turn, and what fits most sides counts.
     let (guess, fits) = (sides.clone(), 0u64)
@@ -394,7 +567,7 @@ pub fn Garment.layout(g: Garment, m: Measures, whose: str, mut faults: Vec<Fault
     let around: Vec<(u32, u32, f32, f32)> = []
     for i in 0..steps.len() {
         let s = steps[i]
-        around.push((s.0, s.1, s.2 + std.f32.round((guess[s.0.to_u64()] - guess[s.1.to_u64()] - s.2) / s.3) * s.3, 1.0))
+        around.push((s.0, s.1, s.2 + std.f32.round((guess[s.0.to_u64()] - guess[s.1.to_u64()] - s.2) / s.3) * s.3, counts[i]))
     }
     let turn = to_sides(balance(count, around, [(i.to_u32(), guess[i] + (if off(guess[i], sides[i]) < WRONG { near_turn(sides[i], guess[i]) } else { 0.0 }), SAID) for i in 0..count]), around, sides)
     for i in 0..count {
@@ -434,35 +607,87 @@ pub fn Garment.layout(g: Garment, m: Measures, whose: str, mut faults: Vec<Fault
         for i in 0..count { if maps[i] == arm { high[i] += wide * 0.5 - by } }
         for k in 0..rings.arms[(arm - 1).to_u64()].len() { rings.arms[(arm - 1).to_u64()][k].high += wide * 0.5 - by }
     }
-    Layout { high, line, turn, rings }
+    let out = Layout { high, line, turn, rings }
+    out.openings = g.openings(out, m.get("neck") ?? 0.0)
+    // A zip or a button is where the two sides go apart, so only seams count here, and none that joins both sides below or above the opening.
+    let shut: Vec<i32> = std.Vec.filled(g.seams.len(), 0)
+    for i in 0..steps.len() { let of = steps[i].4.to_u64(); if of < shut.len() { shut[of] += if out.closes(g, places[i]) { 1 } else { -1 } } }
+    out.unroll(maps, [x for x in steps if x.4.to_u64() < shut.len() && shut[x.4.to_u64()] <= 0])
+    out
 }
 
 /// How far the pieces may be from what `made_for` and `ease` say, in meters and as a share.
 priv const NEAR: f32 = 0.015
 priv const NEARLY: f32 = 0.02
 
-/// Compares how far around the pieces are with the body that they say they are made for.
-fn Garment.look_fit(g: Garment, l: Layout, mut faults: Vec<Fault>) {
+/// The joints between which a garment gets longer or shorter for another body, and about which share of the height of a grown-up they are at.
+priv const JOINTS: [(str, f32); 6] = [("ankle_height", 0.05), ("knee_height", 0.28), ("inseam", 0.46), ("waist_height", 0.61), ("shoulder_height", 0.79), ("neck_height", 0.84)]
+
+/// Whether a part of it goes around each leg. What hangs around both of them has no crotch, so nothing of it counts from there.
+fn Garment.has_legs(g: Garment) -> bool { g.panels.any(|p| p.limb() == Limb.LeftLeg || p.limb() == Limb.RightLeg) }
+
+/// The lowest and the highest place of the pieces of one of the maps, without collars.
+priv fn Garment.ends(g: Garment, l: Layout, map: u32) -> (f32, f32) {
+    let (low, top) = (std.f32.MAX, -std.f32.MAX)
+    for i in 0..g.panels.len() { if g.panels[i].limb().map() == map && g.panels[i].limb() != Limb.Head { for q in g.panels[i].border(0.02).0 { let y = g.panels[i].lies(q).y + l.high[i]; low = std.f32.min(low, y); top = std.f32.max(top, y) } } }
+    (low, top)
+}
+
+/// Tells which measures of the body that it is made for are missing, of those that say how it is fitted to another one: around the body wherever the garment
+/// goes around it, how high that is, and the joints between its two ends.
+fn Garment.ask(g: Garment, l: Layout, mut faults: Vec<Fault>) {
     let m = g.made_for
-    let .Some(tall) = m.get("height") else {
-        faults.push(Fault { at: "made_for.height", why: "it is missing", right: "how many meters it is from the floor to the top of the head" })
-        return
+    let ask: fn(Measures, str, str, mut Vec<Fault>) = { m, name, why, mut faults =>
+        if m.get(name) is .None && !faults.any(|f| f.at == "made_for.$name") { faults.push(Fault { at: "made_for.$name", why: "it is missing$why", right: "how many meters it is ${meaning(name)}" }) }
     }
+    let .Some(tall) = m.get("height") else { ask(m, "height", "", mut faults); return }
     for x in GIRTHS {
         let rings: Vec<Ring> = match x.3 { 0 => l.rings.trunk.clone(), 1 => l.rings.legs[0].clone(), _ => l.rings.arms[0].clone() }
         if rings.len() == 0 { continue }
         // Whether the garment reaches there can be told from a usual body when the measure is missing.
         let said = m.get(x.1)
         let at = (said ?? tall * x.2) * (if x.0 == "upper_arm" && said is .Some(_) { 0.5 } else { 1.0 }) * (if x.3 == 2 { -1.0 } else { 1.0 }) - (if x.0 == "thigh" { 0.02 } else { 0.0 })
+        let least: f32 = -0.02
+        // What hangs from the neck or the shoulders is as wide as the chest needs it, also where its armholes end below that, and so is each leg of trousers
+        // as the thigh needs it where they hang down between the legs.
+        let hangs = (x.0 == "chest" && g.sits_at(["neck", "shoulder"])) || (x.0 == "thigh" && l.rings.trunk.len() > 0)
+        if at < rings[0].high + least || (at > rings[rings.len() - 1].high - least && !hangs) { continue }
+        ask(m, x.1, ", and the garment reaches there", mut faults)
+        ask(m, x.0, ", and the garment goes around there", mut faults)
+    }
+    for x in GIRTHS { if m.get(x.0) is .Some(_) { ask(m, x.1, ", so nobody can tell where ${x.0} was measured", mut faults) } }
+    let (low, top) = g.ends(l, 0)
+    for (name, share) in JOINTS {
+        if name == "inseam" && !g.has_legs() { continue }
+        let at = m.get(name) ?? tall * share
+        if at < low + 0.03 || at > top - 0.03 { continue }
+        ask(m, name, ", and the garment reaches from below it to above it, so nobody can tell how much longer each part gets on another body", mut faults)
+        if name == "shoulder_height" { ask(m, "shoulders", ", and the garment lies on them", mut faults) }
+    }
+    for map in 1..3u32 {
+        let (low, top) = g.ends(l, map)
+        if low > top { continue }
+        ask(m, "arm_to_elbow", ", and the garment has sleeves", mut faults)
+        if low < -tall * 0.16 - 0.03 { ask(m, "arm", ", and the sleeves reach beyond the elbow", mut faults) }
+    }
+    if g.panels.any(|p| p.limb() == Limb.Head) { ask(m, "neck", ", and the garment goes around there", mut faults) }
+}
+
+/// Compares how far around the pieces are with the body that they say they are made for.
+fn Garment.look_fit(g: Garment, l: Layout, mut faults: Vec<Fault>) {
+    let m = g.made_for
+    g.ask(l, mut faults)
+    let .Some(tall) = m.get("height") else { return }
+    for x in GIRTHS {
+        let rings: Vec<Ring> = match x.3 { 0 => l.rings.trunk.clone(), 1 => l.rings.legs[0].clone(), _ => l.rings.arms[0].clone() }
+        if rings.len() == 0 { continue }
+        let said = m.get(x.1)
+        let at = (said ?? tall * x.2) * (if x.0 == "upper_arm" && said is .Some(_) { 0.5 } else { 1.0 }) * (if x.3 == 2 { -1.0 } else { 1.0 }) - (if x.0 == "thigh" { 0.02 } else { 0.0 })
         // An edge that sits at a level counts there, on whichever side of it the edge is.
         let least: f32 = if said is .None { 0.03 } else { -0.02 }
         if at < rings[0].high + least || at > rings[rings.len() - 1].high - least { continue }
-        if said is .None { faults.push(Fault { at: "made_for.${x.1}", why: "it is missing, and the garment reaches there", right: "how many meters it is ${meaning(x.1)}" }) }
-        let .Some(body) = m.get(x.0) else {
-            faults.push(Fault { at: "made_for.${x.0}", why: "it is missing, and the garment goes around there", right: "how many meters it is ${meaning(x.0)}" })
-            continue
-        }
         if said is .None { continue }
+        let .Some(body) = m.get(x.0) else { continue }
         let .Some(r) = ring_at(rings, at, 0.02) else { continue }
         if g.ease.get(x.0) is .Some(e) {
             if (r.long - body - e).abs() > std.f32.max(NEAR, NEARLY * r.long) { faults.push(Fault { at: "ease.${x.0}", why: "the pieces are ${cm(r.long)} around there, which is ${signed(r.long - body)} beside the ${cm(body)} of made_for and not ${signed(e)}", right: "${std.f32.round((r.long - body) * 1000.0) / 1000.0}, or pieces that are ${cm(body + e)} around" }) }

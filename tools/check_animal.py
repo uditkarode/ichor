@@ -2,8 +2,11 @@
 # requires-python = ">=3.12,<3.14"
 # dependencies = [
 #     "DracoPy==2.2.0", "meshoptimizer==0.2.30a0", "etcpak==0.9.15", "numba==0.68.1",
-#     "pillow==13.0.0", "numpy==2.5.5", "scipy==1.18.1",
+#     "pillow==13.0.0", "numpy==2.5.5", "scipy==1.18.1", "gpytoolbox==0.3.8",
 # ]
+# [tool.uv]
+# # gpytoolbox 0.3.8 asks for older ones, and remeshes to the same points with these.
+# override-dependencies = ["numpy==2.5.5", "scipy==1.18.1"]
 # ///
 """Checks how animals are made out of a model and NAME.animal.json, on an animal of boxes that it builds itself.
 
@@ -392,7 +395,8 @@ def lost_pictures(t):
 
 
 def lent(t):
-    """The paws of a borrower are turned as those of the other animal, also when its trunk has to be turned for its shoulders."""
+    """Whose shoulders would be too low with the bent back of the other animal bends its own back less. Its hips and paws are turned as
+    those of the other one."""
     assert t.says(but("clips", "Take 003", to={"does": "sniff", "loops": False}))["ok"]
     model(t.path, ahead=15)
     t.file.write_text(json.dumps(TOLD | {"borrow": {"sniff": "boxes"}}))
@@ -404,9 +408,11 @@ def lent(t):
         at = next(m.at for m in c.clips if m.label == "sniff")
         return np.stack([at[:, b, :3, :3] @ c.rest[b, :3, :3].T for b in bones(c)])
 
-    trunks, paws = ([turns(name, bones) for name in ("boxes", "borrower")] for bones in (lambda c: [c.hips], lambda c: [leg.bones[-1] for leg in c.legs]))
-    assert np.abs(trunks[0] - trunks[1]).max() > 0.1
-    assert np.abs(paws[0] - paws[1]).max() < 0.02
+    hips, chests, paws = ([turns(name, bones) for name in ("boxes", "borrower")] for bones in (lambda c: [c.hips], lambda c: [c.chest], lambda c: [leg.bones[-1] for leg in c.legs]))
+    # How far the chest looks up. It looks down here, so these are below zero.
+    up = [c[0, :, 1, 2] for c in chests]
+    assert up[0].min() < -0.6 and up[1].min() > up[0].min() + 0.1 and (up[1] > up[0] - 0.001).all()
+    assert np.abs(hips[0] - hips[1]).max() < 0.02 and np.abs(paws[0] - paws[1]).max() < 0.02
 
 
 def main():

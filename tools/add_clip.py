@@ -7,12 +7,12 @@
 """Makes a clip that all people can play out of the motion in a glTF or VRM file, as `ichor add clip` does.
 
 Run it with: uv run tools/add_clip.py --from FILE --game GAME --name NAME --does WORDS --speed METERS_A_SECOND --loops yes|no [--way WAY]
-[--height ground|seat|water|file] [--stands FROM,TO] [--clip CLIP] [--begin SECONDS] [--end SECONDS] [--rest SECONDS]
+[--height ground|seat|water|file] [--stands FROM,TO] [--hangs HANDS] [--clip CLIP] [--begin SECONDS] [--end SECONDS] [--rest SECONDS]
 Without --height it is ground: the lower foot is on the ground at the lowest moment of the clip, or with --stands at that between these two
 seconds of it, counted from --begin. With seat the hips are where those of someone on a chair are, with water where those of someone who stands
 are, and with file they are as high above the ground as in the file, whose ground is y = 0.
-The file can say does, speed, loops, way, height and stands itself, in the extras of its animation. It says what its bones are as a body does,
-with those of VRM or in NAME.body.json beside it. The tool writes GAME/assets/clips/NAME.gltf, with the clip for women and for men, and pictures
+The file can say does, speed, loops, way, height, stands and hangs itself, in the extras of its animation. It says what its bones are as a body
+does, with those of VRM or in NAME.body.json beside it. The tool writes GAME/assets/clips/NAME.gltf, with the clip for women and for men, and pictures
 of it to GAME/out/NAME.png. What it prints is JSON. `notes` in it has what the tool left out of the file, and what it took for granted about the
 pose at rest.
 """
@@ -51,16 +51,16 @@ HEIGHTS = {
     "water": "the hips of someone who swims, as high as those of someone who stands", "file": "the ground of the file, at y = 0, for someone who lies, hangs or jumps",
 }  # fmt: skip
 # What the extras of an animation can say about its clip.
-SAYS = ("does", "speed", "loops", "way", "height", "stands")
-OPTIONS = {"does": "", "speed": 0.0, "loops": False, "way": "", "begin": None, "end": None, "by_hips": False, "height": "ground", "stretch": 1.0, "change": None, "stands": None}
+SAYS = ("does", "speed", "loops", "way", "height", "stands", "hangs")
+OPTIONS = {"does": "", "speed": 0.0, "loops": False, "way": "", "hangs": {}, "begin": None, "end": None, "by_hips": False, "height": "ground", "stretch": 1.0, "change": None, "stands": None}
 
 
 def options(**given):
     """What there is to say about a clip beside its source: what it `does`, its `speed` in meters a second as it goes in its file, or for each
-    of the two skeletons, whether it `loops`, and its `way`. `by_hips` turns it to where the hips look, and otherwise the pose at rest says
-    what is ahead. `height` is one of `HEIGHTS`. `stands` has the two seconds of the clip between which the lower foot is on the ground, or
-    None when it is there at the lowest moment of all of it. `stretch` is how much longer it takes than in its file, and `change` a function
-    that changes the motion."""
+    of the two skeletons, whether it `loops`, its `way`, and when its hands hang: `hangs`, in seconds of its file, or None when nobody says it.
+    `by_hips` turns it to where the hips look, and otherwise the pose at rest says what is ahead. `height` is one of `HEIGHTS`. `stands` has
+    the two seconds of the clip between which the lower foot is on the ground, or None when it is there at the lowest moment of all of it.
+    `stretch` is how much longer it takes than in its file, and `change` a function that changes the motion."""
     if wrong := [k for k in given if k not in OPTIONS]:
         raise Refused(f"a clip has no option {', '.join(wrong)}", OPTIONS)
     return types.SimpleNamespace(**(OPTIONS | given))
@@ -104,6 +104,13 @@ def measured(library, source, clip, how):
     return types.SimpleNamespace(seconds=end - begin, hips=hips, feet=feet, apart=motion.gap(std, m))
 
 
+def cut(hangs, begin, long, stretch):
+    """What `hangs` says about the seconds of a file from `begin` on that a clip is made of, in seconds of that clip."""
+    moment = lambda t: min(round((min(max(t, begin), begin + long) - begin) * stretch, 3), long * stretch)
+    parts = lambda x: [[moment(a), moment(b)] for a, b in x if a < begin + long and b > begin]
+    return {hand: x if isinstance(x, bool) else parts(x) for hand, x in hangs.items()}
+
+
 def make(library, source, name, clip, how):
     """The motion for both skeletons with what each says about itself, and what is measured on it."""
     begin, end = span(source, clip, how)
@@ -111,6 +118,7 @@ def make(library, source, name, clip, how):
     count = max(int(round(seconds * motion.FPS)), 2) + 1
     local, times = source.motion.at(clip, np.linspace(begin, end, count)), np.linspace(0, seconds, count)
     made, told = {}, {}
+    hangs = cut(how.hangs or {}, begin - source.motion.clips[clip][0], end - begin, how.stretch)
     for like, std in library.std.items():
         m = motion.give(source, local, std, library.fingers[like])
         motion.face_front(std, m, how.speed != 0, how.by_hips)
@@ -133,7 +141,7 @@ def make(library, source, name, clip, how):
         lead = clip_says.lead(at[:, foot[1]], times) if speed > 0 else None
         # Nobody stands in water that is as deep as they swim in.
         stood = {"left": [], "right": []} if how.height == "water" else clip_says.contacts(at[:, foot[0]], m.root, library.ball[like], times, 0 if how.way == "up" else speed, how.loops)
-        says = clip_says.extras(like, how.does, speed, how.loops, seconds, stood, lead, way=how.way)
+        says = clip_says.extras(like, how.does, speed, how.loops, seconds, stood, lead, way=how.way, hangs=hangs)
         made[like] = (std, m, says)
         if like == "man":
             told = {"name": name, "clip": clip, "seconds": round(seconds, 2), "height": how.height, **{k: v for k, v in says.items() if k != "for"}}
@@ -277,6 +285,11 @@ def stood(said, height):
     return out
 
 
+HANDS = {"left": {"left": True}, "right": {"right": True}, "both": {"left": True, "right": True}, "none": {}}
+SPANS = '{"left": true, "right": [[0, 1.5], [2, 3]]}'
+OPEN = "hangs= is not said{}: which hands hang beside the body, are on the hips or move freely around it, so that they go aside for someone wider or in more clothes. Until then all have their arms where the file has them. A hand that touches something, such as a thigh, the face or the other hand, or that is held up, is not one of these. One that is so for a part of the clip says from which second to which"
+
+
 def says_what(args, moves, clip):
     """What the arguments and the file say about a clip, and refusals for what neither says or says wrongly."""
     own, at, wrong = moves.extras[clip], f" for the clip {clip!r}", []
@@ -295,7 +308,17 @@ def says_what(args, moves, clip):
             stands = stood(said["stands"], height)
         except Refused as e:
             wrong.append(e)
-    return options(does=said["does"] or "", speed=said["speed"], loops=said["loops"], way=said["way"] or "", begin=args.begin, end=args.end, height=height, stands=stands), wrong
+    hangs = said["hangs"]
+    if isinstance(hangs, str):
+        try:
+            hangs = HANDS[hangs] if hangs in HANDS else json.loads(hangs)
+        except ValueError:
+            wrong.append(Refused(f"hangs={hangs}{at} says no hands", (*HANDS, SPANS)))
+            hangs = {}
+    if hangs is not None:
+        first, last = moves.clips[clip]
+        wrong += [Refused(f"{x.why}{at}", x.valid) for x in clip_says.wrong_hangs(hangs, last - first)]
+    return options(does=said["does"] or "", speed=said["speed"], loops=said["loops"], way=said["way"] or "", hangs=hangs, begin=args.begin, end=args.end, height=height, stands=stands), wrong
 
 
 def numbers(how, clip, facts):
@@ -350,7 +373,8 @@ def add(args):
         write(made, times, name, file)
         sheet(doll, made["man"][1], times, pictures, name)
         use = f'self.act("{name}")' + (f', or self.stance("{name}") for as long as it takes' if how.way else "")
-        out.append(told | {"file": str(file), "sheet": str(pictures), "use": use})
+        still = {"still_open": [{"why": OPEN.format(f" for the clip {clip!r}"), "valid": [*HANDS, SPANS]}]} if how.hangs is None else {}
+        out.append(told | {"file": str(file), "sheet": str(pictures), "use": use} | still)
     source.on(library.std["man"])
     bones = [b for b, n in STANDARD.items() if n in source.rig.of]
     notes = moves.left_out + [f"{path.name}: left out {', '.join(more)} in the extras of the clip {c!r}. It can say {', '.join(SAYS)} there" for c in clips if (more := [k for k in moves.extras[c] if k not in SAYS])]
@@ -363,7 +387,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--from", dest="source", required=True)
     p.add_argument("--game", required=True)
-    for word in ("--name", "--does", "--loops", "--way", "--height", "--stands", "--clip"):
+    for word in ("--name", "--does", "--loops", "--way", "--height", "--stands", "--hangs", "--clip"):
         p.add_argument(word, default="")
     for number in ("--speed", "--begin", "--end", "--rest"):
         p.add_argument(number, type=float)

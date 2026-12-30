@@ -133,14 +133,16 @@ priv fn position(s: ichor.scene.Scene, i: u64) -> math.Vec3 { math.Vec3.new(f32.
 /// Meters within which points of the scenery become one. Bodies can't feel what is finer, and a chair's weave has a
 /// hundred thousand triangles.
 priv const JOINED_WITHIN: f32 = 0.02
+/// The same for cloth that only light meets, where each layer counts.
+priv const CLOTH_JOINED_WITHIN: f32 = 0.0005
 
 /// The first point in each cell of a grid, and which one stands for each of `points`.
-priv fn join(points: [math.Vec3]) -> (Vec<math.Vec3>, Vec<u32>) {
+priv fn join(points: [math.Vec3], within: f32) -> (Vec<math.Vec3>, Vec<u32>) {
     let kept: Vec<math.Vec3> = []
     let of: Vec<u32> = Vec.with_capacity(points.len())
     let cells: Map<u64, u32> = Map.new()
     for p in points {
-        let c = [(std.f32.floor(x / JOINED_WITHIN).to_i64() + 1048576).to_u64() & 0x1fffff for x in [p.x, p.y, p.z]]
+        let c = [(std.f32.floor(x / within).to_i64() + 1048576).to_u64() & 0x1fffff for x in [p.x, p.y, p.z]]
         let cell = c[0] | (c[1] << 21) | (c[2] << 42)
         if cells.get_view(cell) is .Some(n) { of.push(n) } else {
             cells.insert(cell, kept.len().to_u32())
@@ -172,7 +174,7 @@ priv fn scenery(s: ichor.scene.Scene, kinds: [u8], hues: [u64], cloth: bool) -> 
         )
         if near.distance(s.view.eye) > (if s.land is .Some(_) { SOLID_WITHIN * 8.0 } else { SOLID_WITHIN }) { continue }
         let places = [i.to_world.transform_point3(position(s, mesh.first_vertex.to_u64() + k)) for k in 0..mesh.vertices.to_u64()]
-        let joined = join(places)
+        let joined = join(places, if cloth { CLOTH_JOINED_WITHIN } else { JOINED_WITHIN })
         let id = surface_id(kinds[mesh.material.to_u64()], hues[mesh.material.to_u64()], m)
         let at: u64 = 0
         while at < ids.len() && ids[at] != id { at += 1 }
@@ -189,8 +191,13 @@ priv fn scenery(s: ichor.scene.Scene, kinds: [u8], hues: [u64], cloth: bool) -> 
             let one = low | ((c[0] + c[1] + c[2] - low - high) << 21) | (high << 42)
             if had.get_view(one) is .Some(_) { continue }
             had.insert(one, true)
+            // A ray only meets the front of a triangle, and light comes to cloth from both sides.
             for x in c { indices.push(first + x.to_u32()) }
             of.push(at.to_u8())
+            if cloth {
+                for k in [0u64, 2, 1] { indices.push(first + c[k].to_u32()) }
+                of.push(at.to_u8())
+            }
         }
     }
     if !cloth { add_land(s, kinds, hues, mut points, mut indices, mut of, mut ids) }
@@ -334,7 +341,7 @@ priv const KNOCKS_FROM: f32 = 0.35
 priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8], hues: [u64], chairs: [Chair]) -> Motion fails { bbox3d.WorldError } {
     let w = bbox3d.World.new(bbox3d.WorldDef { gravity: bbox3d.Vec3 { x: 0.0, y: -9.81, z: 0.0 }, hit_event_threshold: KNOCKS_FROM })?
     let triangles: u64 = 0
-    for (cloth, filter) in [(false, bbox3d.Filter { category_bits: SCENERY }), (true, bbox3d.Filter { category_bits: SHADE, mask_bits: 0 })] {
+    for (cloth, filter) in [(false, bbox3d.Filter { category_bits: SCENERY }), (true, bbox3d.Filter { category_bits: SHADE, mask_bits: SHADE })] {
         let (all, materials) = scenery(s, kinds, hues, cloth)
         let .Some(mesh) = all else { continue }
         if !cloth { triangles = mesh.triangle_count() }

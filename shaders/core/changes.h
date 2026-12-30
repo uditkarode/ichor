@@ -40,6 +40,41 @@ float lamp_around(float3 at, float3 way, float strength, float radius, uint flag
     return light * (beam == 0u ? 0.5f : beam_share(beam, -dot(way, to) / d) / min(2.42f * beam_width(beam), 1.0f));
 }
 
+// Cloth that moves by this share of its distance from a lamp has other folds there.
+#define CLOTH_FOLDS 0.25f
+// Thin cloth closer than this to a lamp counts as its shade.
+#define SHADE_REACH 0.5f
+// From this share of its light on that ends on thin cloth around it, `LampWatch::shaded` counts.
+#define SHADED_ENOUGH 0.02f
+// About the share of all directions from a point in which a box is.
+float share_of_box(ClothBox b, float3 p) {
+    float3 size = float3(b.high) - float3(b.low), d = 0.5f * (float3(b.low) + float3(b.high)) - p;
+    float d2 = dot(d, d);
+    float3 way = abs(d) / sqrt(max(d2, 1e-9f));
+    float area = dot(way, float3(size.y * size.z, size.z * size.x, size.x * size.y));
+    return area / max(area + 2.0f * TAU * d2, 1e-9f);
+}
+float box_distance(ClothBox b, float3 p) { return length(max(max(float3(b.low) - p, p - float3(b.high)), float3(0.0f))); }
+// About how much of a lamp's light goes elsewhere than in the last frame because thin cloth near it has moved.
+float swept_by_cloth(FRAME, float3 at, float radius) {
+    uint count = min(F.changes[0].cloth_moves, F.cloth_part_count);
+    float sum = 0.0f;
+    for (uint i = 0u; i < count; i++) {
+        ClothBox b = F.cloth_moving[i];
+        sum += share_of_box(b, at) * saturate(b.moved / (CLOTH_FOLDS * max(box_distance(b, at), max(radius, 0.02f))));
+    }
+    return saturate(sum);
+}
+// How much of the light of a lamp goes into thin cloth right around it.
+float shaded_by_cloth(FRAME, float3 at, float radius) {
+    float sum = 0.0f;
+    for (uint i = 0u; i < F.cloth_part_count; i++) {
+        ClothBox b = F.cloth_boxes[i];
+        if (b.shows != 0u && box_distance(b, at) < radius + SHADE_REACH) sum += share_of_box(b, at);
+    }
+    return saturate(sum);
+}
+
 // The share of a lamp's light that arrives in a cell, as far as that knows.
 float share_seen(FRAME, uint cell, uint lamp) {
     if (cell == NO_HIT) return 1.0f;

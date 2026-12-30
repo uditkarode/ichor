@@ -195,6 +195,40 @@ export const host = {
   /** Copies of a model that a thing shows from now on, in place of those of the same model that it showed before. The bytes are
    * those of `Copies` in script/kernels/ichor.rs. */
   copies(thing: number, model: string, copies: ArrayBuffer): void { engine("copies", `${thing} ${model}`, copies) },
+  // --- Cloth. `put` lays it down flat again.
+
+  /** The fabric and the color of a cloth, and how far each of its fastenings is closed. Tells whether there are such. */
+  dress(thing: number, fabric: string, color: string, closed: readonly number[]): boolean { return numbers("dress", `${fabric} ${color}`, [thing, ...closed]).length > 0 },
+  /** All that holds cloth, as JSON: see `Held` in pkg/game/cloths.blood. */
+  grips(all: string): void { ask("grips", all) },
+  /** The numbers of those that something pulled the cloth out of since the last time. */
+  slips(): number[] { return numbers("slips") },
+  /** Whether there is a picture that measures the grips, and for each that it has measured by its number whether it holds, and how many meters are left
+   * between what holds it and its place on the cloth. */
+  holds(): { measures: boolean; all: Map<number, { holds: boolean; off: number }> } {
+    const n = numbers("holds"), all = new Map<number, { holds: boolean; off: number }>()
+    for (let i = 1; i < n.length; i += 3) all.set(n[i]!, { holds: n[i + 1] !== 0, off: n[i + 2]! })
+    return { measures: n[0] === 1, all }
+  },
+  /** The pieces of a garment that is a thing that are not where they belong on someone, or nothing while no picture has told where both are. */
+  piecesOff(thing: number, who: number): { piece: string; cm: number }[] | null { return JSON.parse(ask("pieces_off", "", [thing, who]) as string) },
+  /** How much of each fastening of a cloth is closed in the picture, by the number of its thing. */
+  shut(): Map<number, number[]> {
+    const n = numbers("shut"), all = new Map<number, number[]>()
+    for (let i = 0; i < n.length; i += 2 + n[i + 1]!) all.set(n[i]!, n.slice(i + 2, i + 2 + n[i + 1]!))
+    return all
+  },
+  /** The middle of each cloth as it is now, and whether it lies still. */
+  cloths(): { thing: number; at: V3; rests: boolean }[] {
+    const n = numbers("cloths"), out = []
+    for (let i = 0; i < n.length; i += 5) out.push({ thing: n[i]!, at: [n[i + 1]!, n[i + 2]!, n[i + 3]!] as V3, rests: n[i + 4] !== 0 })
+    return out
+  },
+  /** The first cloth on a straight way, the way out of it, and the point of the cloth there: from 0 to 1 across it and along its warp. */
+  clothRay(from: V3, to: V3): { share: number; thing: number; normal: V3; part: [number, number] } | null {
+    const n = numbers("cloth_ray", "", [...from, ...to])
+    return n.length ? { share: n[0]!, thing: n[1]!, normal: [n[2]!, n[3]!, n[4]!], part: [n[5]!, n[6]!] } : null
+  },
   /** All effects that there are, in place of those of the last time. `time` is that of the world, and `thing` a number or null. */
   effects(time: number, all: object[]): void { ask("effects", JSON.stringify({ time, all })) },
   log(text: string): void { ask("log", text) },

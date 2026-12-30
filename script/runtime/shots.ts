@@ -4,6 +4,7 @@
  */
 import { EYES_LOW } from "./figures.js"
 import { bodyOf } from "./animals.js"
+import { clothOn } from "./cloth.js"
 import { STUFFS, told } from "./facts.js"
 import type { Stuff } from "./facts.js"
 import { host } from "./host.js"
@@ -81,6 +82,8 @@ export function trace(w: World, from: V3, to: V3, past: readonly string[] = [], 
     best = { at: add(from, scale(way, meters)), normal: h.normal, meters, like: STUFFS[h.kind] ?? null, thing, person: null, part: null }
     break
   }
+  const cloth = clothOn(w, from, way, best?.meters ?? far)
+  if (cloth && !past.includes(cloth.thing.name)) best = { at: cloth.at, normal: cloth.normal, meters: cloth.meters, like: "fabric", thing: cloth.thing, person: null, part: null }
   if (!people) return best
   for (let i = -1; i < w.s.people.length; i++) {
     const p = i < 0 ? w.s.player : w.s.people[i]!
