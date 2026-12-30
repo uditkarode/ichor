@@ -354,7 +354,7 @@ fn Maker.skin(m: Maker, piece: u32, grow: f32, back: bool) -> Skin {
     if level.stitch > 2 {
         for w in m.relief.rows {
             if w.piece != piece { continue }
-            for side in [0.0f32, -0.0011, 0.0011] {
+            for side in m.relief.beside(w) {
                 for i in 0..w.holes.len() * 2 - 1 {
                     let at = if i % 2 == 0 { w.holes[i / 2] } else { (w.holes[i / 2] + w.holes[i / 2 + 1]) * 0.5 }
                     let (p, way) = w.line.at(at)

@@ -21,7 +21,7 @@ export const patternHelp = (): object => ({
   units: "Places on a piece are in the units of the pattern, with y up: `units_in_meter` is 100 for centimeters. All other numbers are in meters, and angles in degrees.",
   garment: {
     order: "0 to 100, which garment lies outside: underwear 0, trousers 10, shirt 20, jumper 30, jacket 40, coat 50. `tucked: true` puts the lower end of a shirt into the trousers",
-    fabric: "cotton, twill, denim, jersey, rib, knit, fleece, wool, corduroy, nylon, satin, linen, leather or silk. `dye` is its color, or \"indigo\" for blue jeans, which goes over blue to white as it wears, and `wash: { fade, uneven }` how much of that is washed out, 0 to 1",
+    fabric: "cotton, twill, denim, jersey, rib, knit, fleece, wool, corduroy, nylon, satin, linen, leather or silk. `dye` is its color, or \"indigo\" for blue jeans, which goes over blue to white as it wears, and `wash: { fade, uneven, creased }` how much of that is washed out and how strong small creases from washing and sitting are, 0 to 1",
     made_for: "the measures of the body that the pieces are drawn for. ichor check clothes names each one that it needs. Heights are from the floor up: height, neck_height, shoulder_height, chest_height, waist_height, hip_height, inseam, knee_height, calf_height, ankle_height. Lengths are shoulders, arm and arm_to_elbow, and the others go around head, neck, chest, waist, hips, thigh, knee, calf, ankle, upper_arm, elbow and wrist",
     ease: "how much wider than that body the garment is at each of them. On other bodies it keeps this room",
   },

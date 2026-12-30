@@ -1,0 +1,35 @@
+/// The small flat creases that washing, folding and sitting leave in cloth. They are spread over the panels of a garment as `creased` in its `wash` says,
+/// and are the same whenever it is drawn.
+namespace ichor.clothes
+
+/// One is on so many square meters, they are so long and so wide, and a crest stands up by this share of the width at most. They all go out, since the
+/// cloth lies on the skin. With half of them, plain cloth in a studio's light is as uneven as the chest of a T-shirt on a photo: by 0.8 % for waves from 2 to 8 cm.
+priv const CREASE_EVERY: f32 = 0.0018
+priv const CREASE_LONG: (f32, f32) = (0.040, 0.160)
+priv const CREASE_WIDE: (f32, f32) = (0.011, 0.028)
+priv const CREASE_HIGH: f32 = 0.11
+
+/// A number between two others that is always the same for the same seed and place.
+priv fn one_of(within: (f32, f32), seed: u32, i: i64) -> f32 { within.0 + (within.1 - within.0) * chance(seed, i) }
+
+fn Relief.add_creases(mut r: Relief, g: Garment) {
+    if g.wash.creased <= 0.0 { return }
+    for i in 0..g.panels.len() {
+        let piece = i.to_u32()
+        let border = r.shapes[i].border.clone()
+        let (low, high) = (math.Vec2.splat(std.f32.MAX), math.Vec2.splat(-std.f32.MAX))
+        for p in border { low = low.min(p); high = high.max(p) }
+        let size = high.sub(low)
+        for k in 0..std.f32.round(size.x * size.y / CREASE_EVERY).to_i64() {
+            let seed = 7000 + piece * 16
+            let at = low.add(math.Vec2.new(chance(seed, k) * size.x, chance(seed + 1, k) * size.y))
+            let (long, wide, turn) = (one_of(CREASE_LONG, seed + 2, k), one_of(CREASE_WIDE, seed + 3, k), chance(seed + 4, k) * std.f32.PI)
+            let half = math.Vec2.new(std.f32.cos(turn), std.f32.sin(turn)).scale(long * 0.525)
+            // A seam holds the cloth flat, so none reaches it, with its ends or its sides.
+            let side = left_of(half.normalize_or_zero()).scale(wide * 2.0)
+            if [half.add(side), half.sub(side), side.sub(half), half.add(side).neg()].any(|c| !is_inside(border, at.add(c))) { continue }
+            let high_ = g.wash.creased * CREASE_HIGH / CREASED * one_of((0.3, 1.0), seed + 5, k)
+            r.ridges.push(Ridge { piece, at, size: math.Vec2.new(long, wide), turn, amount: high_, seed: 9000 + piece * 4096 + k.to_u32() * 3 })
+        }
+    }
+}

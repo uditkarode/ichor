@@ -1,0 +1,25 @@
+/// Clothes are put on in large triangles, which is quick. Small ones fold as thin cloth does.
+namespace ichor.clothes
+
+/// The same clothes with points `size` meters apart, lying as they lie now.
+pub fn Drape.finer(d: Drape, size: f32) -> Drape fails { Fault } {
+    let out = d.clone()
+    if d.garments.len() == 0 { return out }
+    let t = tailor(d.outfit, d.garments[0].made_for, size)?
+    for i in 0..d.sheets.len() {
+        let normals = d.sheets[i].normals()
+        let made = t.made[i].clone()
+        for k in 0..made.cuts.len() {
+            // What moves with the cloth below it has no triangles.
+            if made.cuts[k].corners.len() == 0 { continue }
+            for j in 0..made.cuts[k].flat.len() {
+                let p = made.cuts[k].flat[j]
+                let .Some(spot) = d.cuts[i][k].spot(p) else { fail of_garment(d.garments[i], Fault { at: "${d.garments[i].piece(k.to_u32()).name}", why: "with smaller triangles the piece reaches ${p.x}, ${p.y}, where its large ones have no cloth", right: "an outline without a bend that is sharper than the large triangles" }) }
+                made.sheet.points[made.cuts[k].points[j].to_u64()] = d.sheets[i].smooth_at(normals, spot)
+            }
+        }
+        out.sheets[i] = made.sheet.clone()
+        out.cuts[i] = made.cuts.clone()
+    }
+    out
+}

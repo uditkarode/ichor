@@ -24,32 +24,34 @@ fn maker(g: view Garment, laid: [Laid], level: Distance) -> Maker {
 
 test "every stitch lies beside its seam, as far away and as long as the file says" {
     provide { std.sys.Host } {
-        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
-        let r = Relief.new(g)
-        let checked: u64 = 0
-        for b in r.bands {
-            let w = b.finish.sewing
-            for w_ in r.rows {
-                if w_.piece != b.piece || w.rows == 0 || w_.thread != w.thread { continue }
-                let last = b.line.points.len() - 2
-                // The rows of this band are those whose middle is as far from it as the file says.
-                let far_ = b.line.nearest(w_.at[w_.at.len() / 2], 0, last).1
-                let mine = false
-                for k in 0..w.rows { if (far_ - w.inset - w.gap * k.to_f32()).abs() < 2.0e-5 { mine = true } }
-                if !mine { continue }
-                for i in 0..w_.at.len() {
-                    let (s, d) = b.line.nearest(w_.at[i], 0, last)
-                    // Past the end of its seam a row goes on straight, as far as `PAST` says.
-                    let most = if s < 1.0e-5 || s > b.line.long() - 1.0e-5 { far_ * std.f32.sqrt(1.0 + PAST * PAST) } else { far_ }
-                    if d < far_ - 1.0e-4 || d > most + 1.0e-4 { std.test.fail_msg("a stitch on ${g.piece(b.piece).name} is $d m from its seam, not $far_") }
+        // The jeans have about 13 m of rows with 3.3 mm for a stitch, and the T-shirt 4.4 m with 2.3 mm.
+        for (path, least) in [("assets/clothes/jeans/jeans.garment.json", 3000u64), ("assets/clothes/tee/tee.garment.json", 1500)] {
+            let g = load_garment(path)?
+            let r = Relief.new(g)
+            let checked: u64 = 0
+            for b in r.bands {
+                let w = b.finish.sewing
+                for w_ in r.rows {
+                    if w_.piece != b.piece || w.rows == 0 || w_.thread != w.thread { continue }
+                    let last = b.line.points.len() - 2
+                    // The rows of this band are those whose middle is as far from it as the file says.
+                    let far_ = b.line.nearest(w_.at[w_.at.len() / 2], 0, last).1
+                    let mine = false
+                    for k in 0..w.rows { if (far_ - w.inset - w.gap * k.to_f32()).abs() < 2.0e-5 { mine = true } }
+                    if !mine { continue }
+                    for i in 0..w_.at.len() {
+                        let (s, d) = b.line.nearest(w_.at[i], 0, last)
+                        // Past the end of its seam a row goes on straight, as far as `PAST` says.
+                        let most = if s < 1.0e-5 || s > b.line.long() - 1.0e-5 { far_ * std.f32.sqrt(1.0 + PAST * PAST) } else { far_ }
+                        if d < far_ - 1.0e-4 || d > most + 1.0e-4 { std.test.fail_msg("a stitch on ${g.piece(b.piece).name} is $d m from its seam, not $far_") }
+                    }
+                    for i in 1..w_.holes.len() { assert ((w_.holes[i] - w_.holes[i - 1]) / w.stitch - 1.0).abs() < 0.2 }
+                    assert (w_.line.long() / (w_.holes.len() - 1).to_f32() / w.stitch - 1.0).abs() < 0.08
+                    checked += w_.at.len()
                 }
-                for i in 1..w_.holes.len() { assert ((w_.holes[i] - w_.holes[i - 1]) / w.stitch - 1.0).abs() < 0.2 }
-                assert (w_.line.long() / (w_.holes.len() - 1).to_f32() / w.stitch - 1.0).abs() < 0.08
-                checked += w_.at.len()
             }
+            if checked < least { std.test.fail_msg("only $checked stitches in $path") }
         }
-        // About 13 m of rows with 3.3 mm for a stitch.
-        if checked < 3000 { std.test.fail_msg("only $checked stitches") }
     }
 }
 
