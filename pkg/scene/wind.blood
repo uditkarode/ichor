@@ -122,11 +122,10 @@ priv fn join(mut up: Vec<u32>, a: u32, b: u32) {
 }
 
 /// Vertices that hang together, and the box around them.
-struct Piece { vertices: Vec<u32>, middle: math.Vec3, low: math.Vec3, high: math.Vec3 }
+struct Piece { vertices: Vec<u32>, low: math.Vec3, high: math.Vec3 }
 
-/// The pieces of a mesh that are not connected. Small ones that are within the same cube of `lump` meters count as one,
-/// such as the petals of a flower.
-fn Scene.pieces(s: Scene, mesh: Mesh, points: [math.Vec3], lump: f32) -> Vec<Piece> {
+/// The pieces of a mesh that are not connected.
+fn Scene.pieces(s: Scene, mesh: Mesh, points: [math.Vec3]) -> Vec<Piece> {
     let up: Vec<u32> = [v.to_u32() for v in 0..points.len()]
     let same: Map<u64, u32> = Map.with_capacity(points.len())
     for v in 0..points.len() {
@@ -137,15 +136,6 @@ fn Scene.pieces(s: Scene, mesh: Mesh, points: [math.Vec3], lump: f32) -> Vec<Pie
         let at = mesh.first_index.to_u64() + t * 3
         join(mut up, s.indices[at], s.indices[at + 1])
         join(mut up, s.indices[at], s.indices[at + 2])
-    }
-    let first = gather(mut up, points)
-    let small: u64 = 0
-    for p in first { if p.low.distance(p.high) < lump { small += 1 } }
-    if small * 2 < first.len() { return first }
-    let lumps: Map<u64, u32> = Map.new()
-    for p in first {
-        let key = cell_of(p.middle, lump)
-        if lumps.lookup(key) is .Some(other) { join(mut up, other, p.vertices[0]) } else { lumps.insert(key, p.vertices[0]) }
     }
     gather(mut up, points)
 }
@@ -159,14 +149,12 @@ priv fn gather(mut up: Vec<u32>, points: [math.Vec3]) -> Vec<Piece> {
         let k = place.lookup(r) ?? out.len()
         if k == out.len() {
             place.insert(r, k)
-            out.push(Piece { vertices: [], middle: math.Vec3.ZERO, low: p, high: p })
+            out.push(Piece { vertices: [], low: p, high: p })
         }
         out[k].vertices.push(v.to_u32())
-        out[k].middle = out[k].middle.add(p)
         out[k].low = out[k].low.min(p)
         out[k].high = out[k].high.max(p)
     }
-    for k in 0..out.len() { out[k].middle = out[k].middle.scale(1.0 / out[k].vertices.len().to_f32()) }
     out
 }
 

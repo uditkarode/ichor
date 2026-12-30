@@ -74,8 +74,6 @@ const LITS: [str; 3] = ["dim", "some", "bright"]
     whole: Option<u64> = .None
 }
 
-priv fn listed_words(all: [str]) -> str { std.text.join(["\"$x\"" for x in all], ", ") }
-
 /// Whether a list of numbers is a point.
 priv fn is_point(v: [f64]) -> bool { v.len() == 3 && v.all(|x| x.abs() < 1.0e6) }
 priv fn point(v: [f64]) -> math.Vec3 { math.Vec3.new(v[0].to_f32(), v[1].to_f32(), v[2].to_f32()) }
@@ -87,7 +85,7 @@ priv fn Moves.read(word: str) -> Option<Moves> {
 
 /// What is wrong with what a node says about the wind.
 priv fn wrong_wind(w: GWind) -> Option<str> {
-    let .Some(moves) = Moves.read(w.moves) else { return .Some("its wind has moves \"${w.moves}\", which can be ${listed_words([m.0.clone() for m in MOVES])}") }
+    let .Some(moves) = Moves.read(w.moves) else { return .Some("its wind has moves \"${w.moves}\", which can be ${quoted([m.0.clone() for m in MOVES])}") }
     if moves == .Stays { return .None }
     if !is_point(w.root) { return .Some("its wind needs a root, a point [x, y, z] that stays where it is") }
     if !(w.reach > 0.0) { return .Some("its wind needs a reach above 0: ${if moves == .Leans { "how high it is" } else if moves == .Hangs { "how long it hangs down" } else { "how far it sags" }}, in the units of the node") }
@@ -106,18 +104,11 @@ priv fn wrong_seat(g: GFile, x: GSeat) -> Option<str> {
 priv fn tells_table(n: GNode) -> bool { if n.extras is .Some(e) { e.table } else { false } }
 priv fn tells_seat(n: GNode) -> bool { if n.extras is .Some(e) { e.seat is .Some(_) } else { false } }
 
-/// Some names for a message, which does not get longer than one can read.
-priv fn named_nodes(names: [str]) -> str {
-    if names.len() == 0 { return "none" }
-    let first = std.text.join(["\"$x\"" for x in names[0..std.num.min(names.len(), 12)]], ", ")
-    if names.len() > 12 { "$first and ${names.len() - 12} more" } else { first }
-}
-
 /// What is wrong when `said` means the one node of `all` that has a name.
 priv fn wrong_name(said: str, name: str, needs_: str, all: [str]) -> Option<str> {
     let count: u64 = 0
     for x in all { if x == name { count += 1 } }
-    if count == 1 { .None } else if count > 1 { .Some("$said, and $count nodes of that name say $needs_. Give each a name of its own") } else { .Some("$said, and no node of that name says $needs_. Those that do are ${named_nodes(all)}") }
+    if count == 1 { .None } else if count > 1 { .Some("$said, and $count nodes of that name say $needs_. Give each a name of its own") } else { .Some("$said, and no node of that name says $needs_. ${if all.len() == 0 { "None does" } else { "Those that do are ${quoted(all)}" }}") }
 }
 
 /// Adds what the materials of a node and of those below it sound like, each word once.
@@ -134,15 +125,15 @@ priv fn wrong_node(g: GFile, i: u64, e: GNodeExtras) -> Option<str> {
     if e.wind is .Some(w) { if wrong_wind(w) is .Some(why) { return .Some(why) } }
     if e.alive is .Some(b) { if !is_point(b.hips) || !is_point(b.neck) { return .Some("alive needs hips and neck, each a point [x, y, z]") } }
     if e.seat is .Some(x) { if wrong_seat(g, x) is .Some(why) { return .Some(why) } }
-    if e.solid != "" && Solidity.read(e.solid) is .None { return .Some("it has solid \"${e.solid}\", which can be ${listed_words([x.0.clone() for x in SOLIDS])}") }
-    if e.lit != "" && !LITS.any(|x| x == e.lit) { return .Some("it has lit \"${e.lit}\", which can be ${listed_words(LITS)}") }
+    if e.solid != "" && Solidity.read(e.solid) is .None { return .Some("it has solid \"${e.solid}\", which can be ${quoted([x.0.clone() for x in SOLIDS])}") }
+    if e.lit != "" && !LITS.any(|x| x == e.lit) { return .Some("it has lit \"${e.lit}\", which can be ${quoted(LITS)}") }
     if e.kg < 0.0 { return .Some("it has kg ${e.kg}, which has to be above 0") }
     if e.loose && !(e.kg > 0.0) { return .Some("it is loose, and needs its weight as kg") }
     if e.loose || e.made_of != "" {
         let all: Vec<str> = []
         likes_below(g, i, mut all)
-        if e.made_of != "" && !all.contains(e.made_of) { return .Some("it has made_of \"${e.made_of}\", and none of its materials says that as like. They say ${listed_words(all)}") }
-        if e.made_of == "" && all.len() > 1 { return .Some("it is loose, and its materials are like ${listed_words(all)}. Say with made_of which of these it sounds like when it falls") }
+        if e.made_of != "" && !all.contains(e.made_of) { return .Some("it has made_of \"${e.made_of}\", and none of its materials says that as like. They say ${quoted(all)}") }
+        if e.made_of == "" && all.len() > 1 { return .Some("it is loose, and its materials are like ${quoted(all)}. Say with made_of which of these it sounds like when it falls") }
     }
     if e.chair != "" {
         let chairs: Vec<str> = [x.name.clone() for x in g.nodes if tells_seat(x)]
@@ -178,7 +169,7 @@ fn check_told(g: GFile, path: str) fails { BadFile } {
     }
     for m in g.materials {
         let .Some(e) = m.extras else { continue }
-        if e.solid != "" && Solidity.read(e.solid) is .None { fail BadFile { path: path.clone(), why: "material \"${m.name}\" has solid \"${e.solid}\", which can be ${listed_words([x.0.clone() for x in SOLIDS])}" } }
+        if e.solid != "" && Solidity.read(e.solid) is .None { fail BadFile { path: path.clone(), why: "material \"${m.name}\" has solid \"${e.solid}\", which can be ${quoted([x.0.clone() for x in SOLIDS])}" } }
         let ground = match Matter.read(e.is) { .Ground | .Road | .Sidewalk | .Curb => true, _ => false }
         if e.gray != 0.0 && (!ground || e.gray < 0.0 || e.gray > 1.0) { fail BadFile { path: path.clone(), why: "material \"${m.name}\" has gray ${e.gray}, which is a share from 0 to 1 for what says is: road, sidewalk, curb or ground" } }
     }
