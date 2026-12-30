@@ -577,6 +577,23 @@ class Frames(Case):
             after_hours.frame_parts(self.file(picture={}), "gold")
 
 
+class Fetched(Case):
+    """What tools/after_hours.py gets from Poly Haven."""
+
+    def test_each_file_says_what_it_is_made_of(self):
+        self.patch(after_hours, "CACHE", self.folder)
+        make = self.patch(after_hours.subprocess, "run", side_effect=lambda *_, **__: (self.folder / "game/assets/chandelier_01").mkdir(parents=True))
+        self.assertEqual(after_hours.from_poly_haven("Chandelier_01"), self.folder / "game/assets/chandelier_01")
+        self.assertEqual(make.call_args.args[0][1:4], ["make", "polyhaven:Chandelier_01", "like=metal"])
+        with self.refused("nothing says what oak_veneer_01 is made of", "ONLY_PARTS in tools/after_hours.py", "diagonal_parquet"):
+            after_hours.from_poly_haven("oak_veneer_01")
+
+    def test_the_words_are_those_of_make(self):
+        words = re.search(r"const LIKE_WORDS: .*?= \[(.*?)\]", (after_hours.ROOT / "app/make.blood").read_text())[1]
+        self.assertLessEqual(set(after_hours.FILES.values()), set(re.findall(r'"(\w+)"', words)))
+        self.assertLessEqual({source for source, *_ in after_hours.RECOLORED.values()}, set(after_hours.FILES))
+
+
 class Things(Case):
     """The lists of what a place can take away, script/bases/*_things.ts."""
 
