@@ -139,27 +139,36 @@ fn Drapes.work_here(mut d: Drapes) needs { std.sys.Fs, std.tasks.Tasks } {
 fn Closet.work_out(mut c: Closet, mut told: Vec<str>) -> (Vec<str>, u64) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
     for u in c.unfit { told.push(u.why.clone()) }
     let names: Vec<str> = []
-    let new: Vec<(u64, u64)> = []
-    for k in 0..c.wearers.len() {
-        for i in 0..c.wearers[k].outfits.len() {
-            let on = c.wearers[k].outfits[i].clone()
+    let new: u64 = 0
+    let left: Vec<(u64, Vec<On>)> = []
+    for k in 0..c.wearers.len() { for on in c.wearers[k].outfits { left.push((k, on.clone())) } }
+    while left.len() > 0 {
+        let (later, rests): (Vec<(u64, Vec<On>)>, Vec<(u64, Vec<On>)>) = ([], [])
+        for (k, on) in left {
             let (name, asked) = c.wearers[k].asks(on)
             if names.contains(name) { continue }
             names.push(name.clone())
-            match c.drapes.ask(name, asked)? {
-                .Known { .. } => {}
-                .Later => new.push((k, i))
-                .Never { why } => told.push(c.wearers[k].cannot(on, why))
-            }
+            let answer = c.drapes.ask(name, asked)?
+            if answer is .Later { later.push((k, on.clone())) } else { c.wearers[k].tell_never(on, answer, mut told, k, mut rests) }
         }
+        c.drapes.work_here()
+        new += later.len()
+        for (k, on) in later {
+            let (name, asked) = c.wearers[k].asks(on)
+            let answer = c.drapes.ask(name, asked)?
+            c.wearers[k].tell_never(on, answer, mut told, k, mut rests)
+        }
+        left = move rests
     }
-    c.drapes.work_here()
-    for (k, i) in new {
-        let on = c.wearers[k].outfits[i].clone()
-        let (name, asked) = c.wearers[k].asks(on)
-        if c.drapes.ask(name, asked)? is .Never { why } { told.push(c.wearers[k].cannot(on, why)) }
-    }
-    (names, new.len())
+    (names, new)
+}
+
+/// When these clothes can't be put on, `told` hears why, and `rests` gets those of them that may go on, for the wearer `k`.
+priv fn Wearer.tell_never(w: Wearer, on: [On], answer: DrapeAnswer, mut told: Vec<str>, k: u64, mut rests: Vec<(u64, Vec<On>)>) {
+    let .Never { why } = answer else { return }
+    let n = w.cannot(on, why)
+    told.push(n.why.clone())
+    if n.rest is .Some(rest) && rest.len() > 0 { rests.push((k, rest.clone())) }
 }
 
 /// The files that tell how the outfits of these people and the garments that are things lie, and where garments are worn, as far as they are there.
