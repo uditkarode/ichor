@@ -514,6 +514,8 @@ pub struct Renderer {
     priv rained: Option<math.Vec3>
     /// Whether there were sparks in the last frame.
     priv sparked: bool
+    /// Motion blur alone leaves a zero blur radius without writing it.
+    priv sharp: [bool; 2] = [true; 2]
     /// Whether the patterns that clouds are made of are there.
     priv baked: bool
     priv shape_baked: bool
@@ -1593,9 +1595,10 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } f
     let rain = r.look.rain > 0.0 && (r.store.rain_sum.size < bytes || r.store.roofs.width == 1)
     let sparks = r.world.spark_count() > 0 && r.store.spark_space(r.settings).size < bytes
     let sum = sums && r.store.accumulated.width != r.settings.width
-    let lens = r.look.has_lens() && r.store.radii[0].width == 1
+    let lens = r.look.has_lens() && r.store.reach.width == 1
+    let blur = r.look.aperture > 0.0 && r.store.radii[1].width == 1
     let apart = r.needs_apart()
-    if !clouds && !shape && !fog && !overlay && !rain && !sparks && !sum && !lens && !apart { return }
+    if !clouds && !shape && !fog && !overlay && !rain && !sparks && !sum && !lens && !blur && !apart { return }
     r.land(0)?
     // The main light cache is already live. Start only its new tables empty.
     if apart { remake(r.dev, mut r.store.lamplight.apart, APART_BYTES, .Zeroed)? }
@@ -1625,9 +1628,11 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } f
     if lens {
         let across = (r.settings.width + LENS_TILE - 1) / LENS_TILE
         let down = (r.settings.height + LENS_TILE - 1) / LENS_TILE
-        let (w, h) = ((r.settings.width + 1) / 2, (r.settings.height + 1) / 2)
         r.store.tiles = again(r.dev, r.store.tiles, across, down)?
         r.store.reach = again(r.dev, r.store.reach, across, down)?
+    }
+    if blur {
+        let (w, h) = ((r.settings.width + 1) / 2, (r.settings.height + 1) / 2)
         // The lens finishes with the half-size picture before bloom
         // starts. For odd dimensions only the lens rounds up.
         if r.store.shrunk.raw == 0 && (r.store.bloom[0].width < w || r.store.bloom[0].height < h) {
@@ -2096,14 +2101,18 @@ priv fn light_rain(fresh: bool) -> Task { task_with("light_rain", if fresh { 1 }
 priv fn Renderer.open_lens(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
     let across = r.store.tiles.width
     let down = r.store.tiles.height
-    let half = (r.store.radii[0].width, r.store.radii[0].height)
     let groups: Vec<Vec<Task>> = [
         [task("find_focus", 64, 1)]
         [task("lens_tiles", across, down)]
         [task("spread_tiles", across, down)]
-        [task("shrink_picture", half.0, half.1)]
-        [task("open_aperture", half.0, half.1)]
     ]
+    let now = (r.frame % 2).to_u64()
+    r.sharp[now] = r.look.aperture <= 0.0
+    if !r.sharp[now] {
+        let half = (r.store.radii[0].width, r.store.radii[0].height)
+        groups.push([task_with("shrink_picture", if r.sharp[1 - now] { 1 } else { 0 }, half.0, half.1)])
+        groups.push([task("open_aperture", half.0, half.1)])
+    }
     r.run(w, "lens", groups)
 }
 
@@ -3362,13 +3371,20 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
             r.world.show_glowing([Spark { at: math.Vec3.ONE, way: math.Vec3.ZERO, wide: 0.1, heat: 1.0 }], [])
             let _ = r.draw(0.016)?
             assert r.store.sparks_on.size == 258 * 146 * 4 && r.steps.contains("clear_sparks")
+            assert r.steps.contains("find_focus") && r.steps.contains("spread_tiles")
+            assert !r.steps.contains("shrink_picture") && !r.steps.contains("open_aperture")
+            assert r.store.radii[0].width == 1 && r.store.radii[1].height == 1
+            r.look.aperture = 4.0
+            let _ = r.draw(0.016)?
             assert r.store.radii[0].width == 129 && r.store.radii[1].height == 73
             assert r.store.radii[0].format == .R16F && r.store.shrunk.raw == 0
             assert r.store.bloom[0].width == 129 && r.store.bloom[0].height == 73
             let lens_order: Vec<str> = [x.clone() for x in r.steps if x == "shrink_picture" || x == "open_aperture"]
             assert lens_order == ["shrink_picture", "open_aperture"]
-            let _ = r.draw(0.016)?
             assert !r.steps.contains("clear_sparks") && r.steps.contains("draw_sparks")
+            r.look.aperture = 0.0
+            let _ = r.draw(0.016)?
+            assert !r.steps.contains("open_aperture") && r.sharp[1 - (r.frame % 2).to_u64()]
             let both = ichor.scene.MATERIAL_PERSON | ichor.scene.MATERIAL_GLASS | ichor.scene.MATERIAL_SOLID
             for flags in [ichor.scene.MATERIAL_PERSON, ichor.scene.MATERIAL_GLASS, ichor.scene.MATERIAL_WATER, both, 0] {
                 let next = ichor.scene.Scene.new()

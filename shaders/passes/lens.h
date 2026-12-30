@@ -62,7 +62,7 @@ KERNEL(lens_tiles) {
             float speed = dot(v, v);
             if (speed > most) { most = speed; fastest = v; }
             least = min(least, speed);
-            blur = max(blur, abs(blur_radius(F, tex_read(F.depth, uint2(x, y)).x)));
+            if (F.lens_open > 0.0f) blur = max(blur, abs(blur_radius(F, tex_read(F.depth, uint2(x, y)).x)));
         }
     }
     fastest *= F.size_out * F.shutter;
@@ -110,7 +110,10 @@ KERNEL(shrink_picture) {
         high = max(high, r);
     }
     float2 was = uv + tex_clamp(F.motion, uv).xy;
-    if (F.reset == 0u && F.resized == 0u && all(was > 0.0f) && all(was < 1.0f)) now = mix(clamp(tex_clamp(F.radii_before, was).x, low, high), now, 0.1f);
+    if (F.reset == 0u && F.resized == 0u && all(was > 0.0f) && all(was < 1.0f)) {
+        float before = push.a != 0u ? 0.0f : tex_clamp(F.radii_before, was).x;
+        now = mix(clamp(before, low, high), now, 0.1f);
+    }
     tex_write(F.sharp_out, px, float4(tex_clamp(F.linear, uv).rgb, now));
     tex_write(F.radii_out, px, float4(now));
 }
