@@ -72,8 +72,10 @@ test "patches, buttons and pieces are where something holds them" {
     let turned = pocket("[10, 20]").replace("[[0, 0], [12, 0], [12, 14], [0, 14]]", "[[12, 0], [0, 0], [0, 14], [12, 14]]")
     assert places_of(whole_tube(turned)) == ["patches[0].vertices"]
     assert places_of(whole_tube(pocket("[10, 20]").replace("\"open\": [2]", "\"open\": [0, 1, 2, 3]"))) == ["patches[0]"]
-    let button = ", \"fastenings\": [{\"kind\": \"button\", \"at\": {\"panel\": \"front\", \"at\": [20, 61]}, \"to\": {\"panel\": \"back\", \"at\": [20, 59]}, \"size\": 0.01, \"of\": \"horn\"}]"
+    let button = ", \"fastenings\": [{\"kind\": \"button\", \"at\": {\"panel\": \"front\", \"at\": [20, 61]}, \"to\": {\"panel\": \"back\", \"at\": [20, 59]}, \"size\": 0.01, \"of\": \"horn\", \"face\": \"ringed\", \"thread\": \"#a18c6b\", \"way\": [1, 0]}]"
     assert places_of(whole_tube(button)) == ["fastenings[0].at"]
+    // A hole that goes over the edge.
+    assert places_of(whole_tube(button.replace("61]", "50]").replace("[1, 0]", "[0, 1]"))) == ["fastenings[0].way"]
     assert places_of(whole_tube(", \"grips\": {\"hook\": {\"panel\": \"front\", \"at\": [20, 58]}}")) == []
     assert places_of(whole_tube(", \"grips\": {\"hook\": {\"panel\": \"front\", \"at\": [20, 62]}}")) == ["grips.hook.at"]
     let alone = whole_tube("").replace("\"stitches\": [[{\"panel\": \"front\", \"edge\": 1}, {\"panel\": \"back\", \"edge\": 3}], [{\"panel\": \"back\", \"edge\": 1}, {\"panel\": \"front\", \"edge\": 3}]]", "\"stitches\": [[{\"panel\": \"front\", \"edge\": 1}, {\"panel\": \"front\", \"edge\": 3}], [{\"panel\": \"back\", \"edge\": 1}, {\"panel\": \"back\", \"edge\": 3}]]")

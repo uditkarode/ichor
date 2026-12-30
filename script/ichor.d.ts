@@ -61,7 +61,8 @@ declare module "ichor" {
   export type FigureName = keyof Figures & string
   /** Something to wear made of cloth, of the library or out of the game's assets/clothes. `ichor help clothes` lists them. */
   export type GarmentName = keyof Garments & string
-  /** A garment that someone wears. `dye` is its color, that of its file by default, and `tucked` whether the lower edge of a shirt is in the trousers. */
+  /** A garment that someone wears. `dye` is its color, that of its file by default, and `tucked` whether the lower edge of a shirt is in
+   * the trousers or the skirt that is worn with it, whose file has `takes_in: true`. */
   export interface Worn {
     readonly garment: GarmentName
     readonly dye?: Color

@@ -246,7 +246,7 @@ test "a hem whose thread is shorter takes the cloth along it up, and only there"
 test "creases bend, zips and buttons hold, and hems are thicker" {
     let more = ", \"creases\": [{\"panel\": \"front\", \"from\": [20, 0], \"to\": [20, 60], \"angle\": 40, \"toward\": \"outside\"}],
         \"hems\": [{\"panel\": \"front\", \"edge\": 0, \"fold\": 0.03, \"turns\": 2, \"rows\": 1, \"thread\": \"#ffffff\", \"from_edge\": 0.027, \"stitch\": 0.003}],
-        \"fastenings\": [{\"name\": \"fly\", \"kind\": \"zip\", \"at\": {\"panel\": \"front\", \"edge\": 2}, \"to\": {\"panel\": \"back\", \"edge\": 2}, \"size\": 0.005, \"of\": \"brass\"}, {\"kind\": \"button\", \"at\": {\"panel\": \"front\", \"at\": [3.3, 41.7]}, \"to\": {\"panel\": \"back\", \"at\": [30.1, 20.9]}, \"size\": 0.017, \"of\": \"brass\"}]"
+        \"fastenings\": [{\"name\": \"fly\", \"kind\": \"zip\", \"at\": {\"panel\": \"front\", \"edge\": 2}, \"to\": {\"panel\": \"back\", \"edge\": 2}, \"size\": 0.005, \"of\": \"brass\"}, {\"kind\": \"button\", \"at\": {\"panel\": \"front\", \"at\": [3.3, 41.7]}, \"to\": {\"panel\": \"back\", \"at\": [30.1, 20.9]}, \"size\": 0.017, \"of\": \"brass\", \"face\": \"ringed\", \"thread\": \"#a18c6b\", \"way\": [1, 0]}]"
     let (g, m) = made_of(tube(more))
     let bent = [f for f in m.sheet.folds if f.angle != 0.0]
     assert (0.6 / bent.len().to_f32() - SIZE).abs() < 0.0005

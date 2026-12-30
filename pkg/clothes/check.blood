@@ -228,7 +228,10 @@ priv fn Garment.look_places(g: Garment, numbers: Numbers, whole: [bool], mut out
     for i in 0..g.fastenings.len() {
         let at = "fastenings[${numbers.fastenings[i]}]"
         if g.fastenings[i].at is .Spot { piece, at: p } { spots.push(("$at.at", piece, p)) }
-        if g.fastenings[i].to is .Some(.Spot { piece, at: p }) { spots.push(("$at.to", piece, p)) }
+        if g.fastenings[i].to is .Some(.Spot { piece, at: p }) {
+            spots.push(("$at.to", piece, p))
+            if g.fastenings[i].kind == "button" { spots.push(("$at.way", piece, p.add(g.fastenings[i].way.scale(g.fastenings[i].size * HOLE_LONG)))) }
+        }
     }
     for i in 0..g.tacks.len() { spots.push(("tacks[${numbers.tacks[i]}].at", g.tacks[i].piece, g.tacks[i].at)) }
     for h in g.grips { if h.at is .Spot { piece, at: p } { spots.push(("grips.${h.name}.at", piece, p)) } }
@@ -237,7 +240,7 @@ priv fn Garment.look_places(g: Garment, numbers: Numbers, whole: [bool], mut out
         if !whole[s.1.to_u64()] { continue }
         let p = g.piece(s.1)
         let far = p.nearest(s.2).2
-        if far > SNAP && !is_inside(p.border(0.004).0, s.2) { out.push(Fault { at: s.0.clone(), why: "it is ${cm(far)} beyond the edge of ${p.name}", right: "a place on it" }) }
+        if far > SNAP && !is_inside(p.border(0.004).0, s.2) { out.push(Fault { at: s.0.clone(), why: if s.0.ends_with(".way") { "the hole goes ${cm(far)} beyond the edge of ${p.name}" } else { "it is ${cm(far)} beyond the edge of ${p.name}" }, right: if s.0.ends_with(".way") { "a direction away from the edge" } else { "a place on it" } }) }
     }
 }
 

@@ -190,7 +190,7 @@ test "the hole of a button has threads of its own color, all around a dark slit"
         let m = maker(g, laid_out(g, 0.012), DISTANCES[0])
         let .Some(.Spot { piece, at }) = f.to else { return }
         let parts: Vec<Part> = []
-        m.buttonhole(mut parts, piece, at, f.size, f.thread)
+        m.buttonhole(mut parts, piece, at, f)
         assert parts.len() == 2 && f.thread is .Some(_)
         // More than two stitches to the millimeter, so that no cloth shows between them. Each of them has a knot.
         let count = parts[1].indices.len() / 3 / (3 * 3 * 2 + 2 * 3 * 2)

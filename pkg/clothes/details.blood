@@ -597,7 +597,7 @@ fn Maker.threads(m: Maker, piece: u32) -> Vec<Part> {
     }
     for f in m.garment.fastenings {
         if f.kind != "button" { continue }
-        if f.to is .Some(.Spot { piece: p, at }) { if p == piece { m.buttonhole(mut parts, piece, at, f.size, f.thread) } }
+        if f.to is .Some(.Spot { piece: p, at }) { if p == piece { m.buttonhole(mut parts, piece, at, f) } }
     }
     parts
 }
@@ -649,7 +649,13 @@ fn Maker.metal(m: Maker, f: Fastening) -> Vec<Part> {
         m.teeth(mut out, f)
         return [out]
     }
-    if f.kind == "button" { return m.button(f) }
+    match f.kind {
+        "button" => { return m.button(f) }
+        "snap" => { return m.snap(f) }
+        "hook" => { return m.hook(f) }
+        "tie" => { return m.tie(f) }
+        _ => {}
+    }
     let .Spot { piece, at } = f.at else { return [] }
     let top = m.highest(piece, at, r)
     if f.kind == "rivet" {

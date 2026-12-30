@@ -1,7 +1,7 @@
 /// Tests of what the rules of a game do with clothes. What the cloth does is not a part of them.
 namespace ichor.game
 
-priv const CLOSET: str = "{\"models\":{\"crate\":[0.6,0.5,0.5]},\"figures\":[\"Ann\",\"Bea\"],\"bodies\":[\"Bea\"],\"garments\":{\"jeans\":{\"title\":\"Jeans\",\"order\":10,\"fabric\":\"denim\"},\"tee\":{\"title\":\"T-shirt\",\"order\":20,\"fabric\":\"jersey\"},\"jacket\":{\"title\":\"Jacket\",\"order\":40,\"fabric\":\"wool\",\"size\":[0.6,0.8],\"pieces\":[\"back\",\"collar\"]},\"torn\":{\"why\":\"it has no order\"}}}"
+priv const CLOSET: str = "{\"models\":{\"crate\":[0.6,0.5,0.5]},\"figures\":[\"Ann\",\"Bea\"],\"bodies\":[\"Bea\"],\"garments\":{\"jeans\":{\"title\":\"Jeans\",\"order\":10,\"takes_in\":true,\"fabric\":\"denim\"},\"tee\":{\"title\":\"T-shirt\",\"order\":20,\"fabric\":\"jersey\"},\"jacket\":{\"title\":\"Jacket\",\"order\":40,\"fabric\":\"wool\",\"size\":[0.6,0.8],\"pieces\":[\"back\",\"collar\"]},\"torn\":{\"why\":\"it has no order\"}}}"
 priv const BEA: str = "import { character } from \"ichor\"\nexport default character({\n  figure: \"Bea\",\n  wear: [{ garment: \"tee\", dye: \"#aa3333\" }, \"jeans\"],\n  wardrobe: [[\"jeans\", \"tee\", \"jacket\"]],\n  sight: false,\n  events: { go_out({ self }) { self.wear([...self.wears, \"jacket\"]) } },\n})\n"
 priv const WARDROBE_HALL: str = "import { place, put } from \"ichor\"\nexport default place({ things: { bea: put(\"bea\", { at: [0, 0, -2] }) }, start: { at: [0, 0, 1] } })\n"
 priv fn clothes_test(what: str) -> str { "import { test } from \"ichor\"\nexport default test({\n  place: \"hall\",\n  play({ bot, world, player, expect }) {\n    const bea = world.thing(\"bea\")\n    const has = (names: string): boolean => bea.wears.map(w => w.garment).join(\" \") === names\n    void [bot, player, expect, has]\n    $what\n  },\n})\n" }
@@ -78,6 +78,18 @@ test "any of some garments are all choices of them" {
         assert all.contains("\"ok\":true,\"passed\":1")
         let many = dressed(BEA.replace("[\"jeans\", \"tee\", \"jacket\"]", "{ any: [${std.text.join(std.Vec.filled(9, "\"tee\""), ", ")}] }"), "bot.wait(0.1)", WARDROBE_GAME)?
         assert many.contains("any of 9 garments are 511 outfits")
+    }
+}
+
+test "a shirt is tucked into what takes it in, and never into nothing" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let tucked = "{ garment: \"tee\", tucked: true }"
+        let alone = dressed(BEA.replace("[\"jeans\", \"tee\", \"jacket\"]", "[$tucked, \"jacket\"]"), "bot.wait(0.1)", WARDROBE_GAME)?
+        assert alone.contains("tee is tucked in, and nothing that is worn with it takes it in") && alone.contains("\"at\":\"kinds/bea.ts:5\"") && alone.contains("\"valid\":[\"jeans\"]")
+        // Of any choice of them, those with the shirt and without the trousers are none.
+        let any = BEA.replace("[\"jeans\", \"tee\", \"jacket\"]", "{ any: [\"jeans\", $tucked, \"jacket\"] }")
+        assert dressed(any, "bea.wear([\"jeans\", $tucked]); bea.wear([\"jeans\", $tucked, \"jacket\"]); bea.wear([\"jacket\"]); expect(has(\"jacket\"), \"on\")", WARDROBE_GAME)?.contains("\"ok\":true,\"passed\":1")
+        assert dressed(any, "bea.wear([$tucked, \"jacket\"])", WARDROBE_GAME)?.contains("tee is tucked in, and nothing that is worn with it takes it in")
     }
 }
 

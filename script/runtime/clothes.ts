@@ -12,7 +12,7 @@ import type { Library } from "./library.js"
 import type { PersonState, ThingState, World } from "./world.js"
 
 /** What a garment file says about itself, or why it can't be read. Those with a higher `order` go over those with a lower one. `size` is how large its largest piece is, in meters across and up. */
-export interface GarmentFacts { title?: string; order?: number; fabric?: string; tucked?: boolean; size?: [number, number]; pieces?: string[]; why?: string }
+export interface GarmentFacts { title?: string; order?: number; fabric?: string; tucked?: boolean; takes_in?: boolean; size?: [number, number]; pieces?: string[]; why?: string }
 
 /** A garment that someone wears. Without a dye it has that of its file, and without `tucked` it hangs as its file says. `thing` is the thing that it is, and
  * `as_it_is` tells that it goes on as it lay when it was put on. */
@@ -47,9 +47,17 @@ export function clothesIn(files: Files, list: readonly WearDef[], figure: string
       ...(at ? { at } : {}), ...(files.bodies.length ? { valid: files.bodies } : { example: "ichor add character from=FILE game=FOLDER, with a model of someone without clothes" }),
     })
   }
+  const loose = tuckedAlone(files, out)
+  if (loose) {
+    const takers = Object.keys(files.garments).filter(name => files.garments[name]!.takes_in)
+    throw new Refusal(`${loose.garment} is tucked in, and nothing that is worn with it takes it in`, { ...(at ? { at } : {}), ...(takers.length ? { valid: takers } : {}), example: `{ garment: "${loose.garment}", tucked: false }, or "takes_in": true in the file of what it goes into` })
+  }
   const order = (x: Worn): number => files.garments[x.garment]!.order ?? 0
   return out.sort((a, b) => order(a) - order(b))
 }
+
+/** What is tucked in where nothing takes it in. */
+const tuckedAlone = <T extends { garment: string; tucked?: boolean }>(files: Files, worn: readonly T[]): T | undefined => worn.find(x => isTucked(files, x) && !worn.some(o => o !== x && files.garments[o.garment]?.takes_in))
 
 /** A garment of an outfit, whether its lower edge is in the trousers, and for a thing the kind of that. */
 export interface Part { garment: string; tucked: boolean; kind?: string }
@@ -74,11 +82,11 @@ function outfitIn(files: Files, list: OutfitDef, figure: string, at?: string): P
   return worn.map(x => ({ garment: x.garment, tucked: isTucked(files, x), ...(kinds.has(x.garment) ? { kind: kinds.get(x.garment)! } : {}) }))
 }
 
-/** The outfits that an entry of a wardrobe stands for. */
+/** The outfits that an entry of a wardrobe stands for. Of the choices of `any`, those count that can be worn: a shirt is not tucked in without trousers. */
 function outfitsIn(files: Files, x: WardrobeDef[number], figure: string, at?: string): Part[][] {
   if (!("any" in x)) return [outfitIn(files, x, figure, at)]
   if (x.any.length > MOST_ANY) throw new Refusal(`any of ${x.any.length} garments are ${2 ** x.any.length - 1} outfits, and there can be ${MOST_ANY} garments in \`any\``, { ...(at ? { at } : {}), example: OUTFITS })
-  return outfitIn(files, x.any, figure, at).reduce<Part[][]>((out, part) => [...out, ...out.map(o => [...o, part])], [[]])
+  return outfitIn(files, x.any, figure, at).reduce<Part[][]>((out, part) => [...out, ...out.map(o => [...o, part])], [[]]).filter(o => !tuckedAlone(files, o))
 }
 
 /** What is wrong with the clothes that characters and the player begin with, and with their wardrobes. */
@@ -192,10 +200,10 @@ export function clothesHelp(library: Library): object {
   const all = Object.entries(library.garments).sort(([, a], [, b]) => (a.order ?? 0) - (b.order ?? 0))
   return {
     ok: true, about: "`wear` of a character, and of the player in game.ts, is what they have on: garments of real cloth that hang, fold and swing by themselves. self.wear([...]) and player.wear([...]) change all of it at once, at any time, to another outfit of their `wardrobe`.",
-    garments: all.length ? Object.fromEntries(all.map(([name, g]) => [name, g.why ? `can't be read: ${g.why}` : `${g.title}, ${g.fabric}, order ${g.order}${g.tucked ? ", in the trousers" : ""}`])) : "there are none yet: they are files assets/clothes/NAME/NAME.garment.json",
+    garments: all.length ? Object.fromEntries(all.map(([name, g]) => [name, g.why ? `can't be read: ${g.why}` : `${g.title}, ${g.fabric}, order ${g.order}${g.tucked ? ", tucked in" : ""}${g.takes_in ? ", others can be tucked into it" : ""}`])) : "there are none yet: they are files assets/clothes/NAME/NAME.garment.json",
     fit: library.bodies.length ? `These figures can wear them: ${library.bodies.join(", ")}. The clothes of all others are a part of their body` : "No figure here can wear them: the clothes of the figures of the library are a part of their body. ichor add character makes one out of a model of someone without clothes",
     example: WARDROBE,
-    over_and_under: "The order of a garment says what it goes over: a jacket with 40 is outside of a shirt with 20, however the list has them. { garment: \"shirt\", tucked: true } has the lower edge of a shirt in the trousers.",
+    over_and_under: "The order of a garment says what it goes over: a jacket with 40 is outside of a shirt with 20, however the list has them. { garment: \"shirt\", tucked: true } has the lower edge of a shirt in the trousers or the skirt that is worn with it: the outermost garment below it whose file has \"takes_in\": true.",
     wardrobe: `All outfits that someone comes to have on beside that of wear, from the skin outwards. Working out how one lies takes seconds, so ichor pack does that for each of them, and a rule that puts on another one is refused. Colors make no other outfit, and nothing at all needs no entry. { any: ["jeans", "tee", "jacket"] } are all 7 choices of these, for a game in which the player picks clothes, with ${MOST_ANY} garments at most.`,
     things: 'A garment can be a thing, which is the same cloth: model: { garment: "jacket", figure: "NAME" } in kinds/coat.ts. It lies on a chair, is gripped like any cloth, and self.wear([...self.wears, world.thing("coat")]) puts it on, with ["jeans", "tee", { kind: "coat" }] in the wardrobe. When it comes off, it lies around them as it did, until coat.put({ on: "chair" }) or grips move it. ichor help GarmentModel',
     make: "ichor help patterns tells how to write the file of a garment",

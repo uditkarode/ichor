@@ -49,8 +49,11 @@ pub const SEAMS: [str; 3] = ["plain", "overlock", "flat felled"]
 pub const PATCHES: [str; 7] = ["pocket", "loop", "flap", "label", "placket", "facing", "patch"]
 pub const FASTENINGS: [str; 6] = ["button", "snap", "hook", "zip", "tie", "rivet"]
 pub const STUFFS: [str; 10] = ["copper", "brass", "steel", "nickel", "gunmetal", "plastic", "horn", "shell", "wood", "cloth"]
-/// The shapes of a button from its front: with a ring around a raised middle, or sinking towards the middle.
-pub const FACES: [str; 2] = ["ringed", "dished"]
+/// Buttons from their front. The first two have a shank behind them: with a ring around a raised middle, or sinking towards the middle. The others are flat and
+/// sewn on through their holes.
+pub const FACES: [str; 4] = ["ringed", "dished", "two holes", "four holes"]
+/// What can have any color, so that the file has to say which.
+priv const COLORLESS: [str; 2] = ["plastic", "cloth"]
 pub const WORN: [str; 5] = ["fade", "whiskers", "fray", "dirt", "crease"]
 
 /// Something in a file that is missing or wrong: its place, such as `pattern.panels.front.edges[2]`, why, and what would be right.
@@ -170,8 +173,9 @@ pub struct Patch { pub what: str, pub piece: Panel, pub sewn: Vec<Sewn>, pub sew
 /// Two places that games close and open. What `to` is on lies over what `at` is on. A zip closes in the direction of the edge of `at`, and `closed` is how
 /// much of it is, from 0 to 1, counted from the beginning of that edge. All others are closed, 1, or open, 0.
 /// A rivet has no `to`, and `pin` is what the head in its middle is of. A button without it is only sewn on and holds nothing together. Games open and
-/// close what has two places by its name. `thread` is around the hole of a button, and that of the rows beside it when it is left out.
-pub struct Fastening { pub name: str, pub kind: str, pub at: Hold, pub to: Option<Hold> = .None, pub size: f32, pub of: str, pub pin: str = "", pub face: str = "ringed", pub dye: Option<math.Vec3> = .None, pub thread: Option<math.Vec3> = .None, pub closed: f32 = 1.0 }
+/// close what has two places by its name. `face` is that of a button. `thread` is around the hole that a button goes through, in the holes of a flat one, and holds a
+/// hook. `way` is a direction on the piece of `to`: from a button along its hole, from the bend of a hook to where it opens, and along the bow of what is tied.
+pub struct Fastening { pub name: str, pub kind: str, pub at: Hold, pub to: Option<Hold> = .None, pub size: f32, pub of: str, pub pin: str = "", pub face: str = "", pub dye: Option<math.Vec3> = .None, pub thread: Option<math.Vec3> = .None, pub way: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }, pub closed: f32 = 1.0 }
 
 /// A place that hands, hooks and nails hold a garment at: a spot of a piece, or an edge from one share of its length to another. Games call it by its name.
 pub struct Handle { pub name: str, pub at: Hold, pub from_: f32 = 0.0, pub to: f32 = 1.0 }
@@ -191,8 +195,10 @@ pub struct Garment {
     pub license: str = ""
     /// Which garment lies outside: underwear has 0, trousers 10, a shirt 20, a jumper 30, a jacket 40 and a coat 50.
     pub order: u32 = 0
-    /// Whether its lower end goes inside of what is worn on the legs, unless a game says otherwise.
+    /// Whether its lower end goes inside of another garment, unless a game says otherwise.
     pub tucked: bool = false
+    /// Whether others can be tucked into its upper end.
+    pub takes_in: bool = false
     pub fabric: str = ""
     /// The color of the dye, as light and not as in pictures.
     pub dye: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
@@ -370,8 +376,8 @@ pub struct Reading { pub garment: Garment, pub faults: Vec<Fault>, pub numbers: 
 /// Where each seam and so on of a garment is in the lists of its file, since those that are wrong are left out.
 pub struct Numbers { pub seams: Vec<u64> = [], pub hems: Vec<u64> = [], pub creases: Vec<u64> = [], pub tacks: Vec<u64> = [], pub fastenings: Vec<u64> = [] }
 
-priv const TOP: [str; 24] = [
-    "ichor", "title", "source", "license", "order", "tucked", "fabric", "dye", "wash", "made_for", "ease", "pattern", "sits", "sewing", "hems", "creases", "patches", "tacks", "fastenings", "grips", "wear"
+priv const TOP: [str; 25] = [
+    "ichor", "title", "source", "license", "order", "tucked", "takes_in", "fabric", "dye", "wash", "made_for", "ease", "pattern", "sits", "sewing", "hems", "creases", "patches", "tacks", "fastenings", "grips", "wear"
     // What the files of GarmentCode have beside their pattern.
     "properties", "parameters", "parameter_order"
 ]
@@ -544,6 +550,17 @@ pub fn Panel.dye_with(mut p: Panel, color: math.Vec3) {
 priv fn Reader.needed_color(mut r: Reader, v: std.json.Value, at: str, key: str) -> math.Vec3 {
     if v.get_view(key) is .None { r.wrong(within(at, key), "it is missing", COLOR) }
     r.color(v, at, key) ?? math.Vec3.ONE
+}
+
+/// Refuses what a kind of fastening has no use for.
+priv fn Reader.unused(mut r: Reader, v: std.json.Value, at: str, key: str, kind: str, why: str) {
+    if kind != "" && v.get_view(key) is .Some(_) { r.wrong(within(at, key), "this $kind $why", "a $kind without it") }
+}
+
+/// Which way a fastening goes on its outer piece.
+priv fn Reader.needed_way(mut r: Reader, v: std.json.Value, at: str) -> math.Vec2 {
+    if v.get_view("way") is .None { r.wrong(within(at, "way"), "it is missing", "a direction on the piece of \"to\", such as [1, 0]: along the hole of a button, to where a hook opens, or along the bow of what is tied") }
+    r.way(v, at, "way")
 }
 
 priv fn Reader.fabric(mut r: Reader, v: std.json.Value, at: str, otherwise: Option<str>) -> str { r.word(v, at, "fabric", ichor.scene.FABRICS[1..], otherwise) }
@@ -924,7 +941,7 @@ priv fn Reader.details(mut r: Reader, v: std.json.Value, known: Known, places: [
     let list = r.items(v, "", "fastenings", "buttons, zips and the like")
     for i in 0..list.len() {
         let at = "fastenings[$i]"
-        if !r.object(list[i], at, ["name", "kind", "at", "to", "size", "of", "pin", "face", "dye", "thread", "closed"]) { continue }
+        if !r.object(list[i], at, ["name", "kind", "at", "to", "size", "of", "pin", "face", "dye", "thread", "way", "closed"]) { continue }
         let kind = r.word(list[i], at, "kind", FASTENINGS, .None)
         let holds: Vec<Option<Hold>> = []
         for key in ["at", "to"] {
@@ -942,15 +959,19 @@ priv fn Reader.details(mut r: Reader, v: std.json.Value, known: Known, places: [
         let of = r.word(list[i], at, "of", STUFFS, .None)
         let pin = r.word(list[i], at, "pin", STUFFS, .Some(of.clone()))
         if kind != "rivet" && kind != "" && list[i].get_view("pin") is .Some(_) { r.wrong("$at.pin", "a $kind has no pin", "a $kind without it") }
-        let face = r.word(list[i], at, "face", FACES, .Some("ringed"))
-        if kind != "button" && kind != "" && list[i].get_view("face") is .Some(_) { r.wrong("$at.face", "a $kind has no face", "a $kind without it") }
+        let holds_together = list[i].get_view("to") is .Some(_)
+        let face = if kind == "button" { r.word(list[i], at, "face", FACES, .None) } else { r.unused(list[i], at, "face", kind, "has no face"); "" }
+        let sewn = kind == "hook" || kind == "button" && (holds_together || face.ends_with("holes"))
+        if !sewn { r.unused(list[i], at, "thread", kind, "shows no thread") } else if list[i].get_view("thread") is .None { r.wrong("$at.thread", "it is missing", COLOR) }
+        let way = if kind == "hook" || kind == "tie" || kind == "button" && holds_together { r.needed_way(list[i], at) } else { r.unused(list[i], at, "way", kind, "looks the same all around"); math.Vec2.ZERO }
+        if COLORLESS.any(|c| c == of) && list[i].get_view("dye") is .None { r.wrong("$at.dye", "it is missing, and what is of $of can have any color", COLOR) }
         let (dye, closed) = (r.color(list[i], at, "dye"), r.closed(list[i], at, kind == "zip"))
         if kind == "button" && list[i].get_view("to") is .None && list[i].get_view("closed") is .Some(_) { r.wrong("$at.closed", "a button without \"to\" holds nothing together, so it is neither open nor closed", "\"to\" with the place of its hole, or a button without \"closed\"") }
         // Without a name they are called after their kind: button, button_2, button_3.
         let like = [f.kind.clone() for f in g.fastenings if f.kind == kind].len()
         let name = if list[i].get_view("name") is .Some(_) { r.text(list[i], at, "name", "a name that games open and close it by, such as fly") } else if like == 0 { kind.clone() } else { "${kind}_${like + 1}" }
         if g.fastenings.any(|f| f.name == name) { r.wrong("$at.name", "there is another one called $name", "a name of its own for each") }
-        if holds[0] is .Some(h) { r.numbers.fastenings.push(i); g.fastenings.push(Fastening { name, kind, at: h, to: holds[1], size, of, pin, face, dye, thread: r.color(list[i], at, "thread"), closed }) }
+        if holds[0] is .Some(h) { r.numbers.fastenings.push(i); g.fastenings.push(Fastening { name, kind, at: h, to: holds[1], size, of, pin, face, dye, thread: r.color(list[i], at, "thread"), way, closed }) }
     }
     r.grips(v, known, mut g)
     let list = r.items(v, "", "wear", "places that are worn off")
@@ -995,6 +1016,7 @@ priv fn Reader.head(mut r: Reader, v: std.json.Value, mut g: Garment) {
     g.license = r.text(v, "", "license", "how others may use the pattern, such as CC0 or MIT")
     g.order = r.count(v, "", "order", 0, MOST_ORDER, .None)
     g.tucked = r.flag(v, "", "tucked", false)
+    g.takes_in = r.flag(v, "", "takes_in", false)
     g.fabric = r.fabric(v, "", .None)
     if v.get_view("dye") is .None { r.wrong("dye", "it is missing", DYE) }
     if r.dye(v, "") is .Some(d) { g.dye = d.0; g.indigo = d.1 }

@@ -79,9 +79,9 @@ test "a zip goes along edges, and a button is at a spot" {
     // The second edge lies over the first, unless another fastening has these pieces the other way around.
     let g = read_garment(tube(zip)).garment
     assert g.ranks() == .Some([0, 1])
-    g.fastenings.push(Fastening { name: "button", kind: "button", at: .Spot { piece: 1, at: math.Vec2.ZERO }, to: .Some(.Spot { piece: 0, at: math.Vec2.ZERO }), size: 0.01, of: "horn" })
+    g.fastenings.push(Fastening { name: "button", kind: "button", at: .Spot { piece: 1, at: math.Vec2.ZERO }, to: .Some(.Spot { piece: 0, at: math.Vec2.ZERO }), size: 0.01, of: "horn", face: "ringed" })
     assert g.ranks() == .Some([1, 0])
-    assert faults_of(tube(zip.replace("\"zip\"", "\"button\""))) == ["fastenings[0].at", "fastenings[0].to"]
+    assert faults_of(tube(zip.replace("\"zip\"", "\"button\", \"face\": \"ringed\", \"thread\": \"#a18c6b\", \"way\": [1, 0]"))) == ["fastenings[0].at", "fastenings[0].to"]
 }
 
 test "pieces know which of them lies under which" {
@@ -157,17 +157,33 @@ test "a zip can be closed in part, and everything else is closed or open" {
         assert read.faults == [] && read.garment.fastenings[0].closed == share
     }
     for more in ["1.2", "-0.1", "\"half\""] { assert faults_of(zip(", \"closed\": $more")) == ["fastenings[0].closed"] }
-    let button = tube(", \"fastenings\": [{\"kind\": \"button\", \"at\": {\"panel\": \"front\", \"at\": [20, 30]}, \"to\": {\"panel\": \"back\", \"at\": [20, 30]}, \"size\": 0.017, \"of\": \"brass\", \"closed\": 0.4}]")
+    let button = tube(", \"fastenings\": [{\"kind\": \"button\", \"at\": {\"panel\": \"front\", \"at\": [20, 30]}, \"to\": {\"panel\": \"back\", \"at\": [20, 30]}, \"size\": 0.017, \"of\": \"brass\", \"face\": \"ringed\", \"thread\": \"#a18c6b\", \"way\": [1, 0], \"closed\": 0.4}]")
     let faults = read_garment(button).faults
     assert faults.len() == 1 && faults[0].at == "fastenings[0].closed" && faults[0].right == "true or false"
 }
 
 test "a button can be sewn on without a hole, and what has two halves can't" {
     let one: fn(str) -> str = { more => tube(", \"fastenings\": [{\"at\": {\"panel\": \"front\", \"at\": [20, 30]}, \"size\": 0.017, \"of\": \"brass\", $more}]") }
-    let read = read_garment(one("\"kind\": \"button\""))
+    let read = read_garment(one("\"kind\": \"button\", \"face\": \"dished\""))
     assert read.faults == [] && read.garment.fastenings[0].to is .None
-    assert faults_of(one("\"kind\": \"button\", \"closed\": false")) == ["fastenings[0].closed"]
-    for kind in ["snap", "hook", "tie"] { assert faults_of(one("\"kind\": \"$kind\"")) == ["fastenings[0].to"] }
+    assert faults_of(one("\"kind\": \"button\", \"face\": \"dished\", \"closed\": false")) == ["fastenings[0].closed"]
+    for (kind, more) in [("snap", ""), ("hook", ", \"thread\": \"#112233\", \"way\": [1, 0]"), ("tie", ", \"way\": [1, 0]")] { assert faults_of(one("\"kind\": \"$kind\"$more")) == ["fastenings[0].to"] }
+}
+
+test "a fastening states how it looks, and what it has no use for is refused" {
+    let one: fn(str) -> str = { more => tube(", \"fastenings\": [{\"at\": {\"panel\": \"front\", \"at\": [20, 30]}, \"to\": {\"panel\": \"back\", \"at\": [20, 30]}, \"size\": 0.017, $more}]") }
+    let needs: fn(str) -> Vec<str> = { text => [f.at.split(".")[1].clone() for f in read_garment(text).faults] }
+    assert needs(one("\"kind\": \"button\", \"of\": \"brass\"")) == ["face", "thread", "way"]
+    assert needs(one("\"kind\": \"hook\", \"of\": \"steel\"")) == ["thread", "way"]
+    assert needs(one("\"kind\": \"tie\", \"of\": \"cloth\"")) == ["way", "dye"]
+    assert needs(one("\"kind\": \"snap\", \"of\": \"plastic\"")) == ["dye"]
+    assert needs(one("\"kind\": \"snap\", \"of\": \"brass\", \"face\": \"dished\", \"thread\": \"#ffffff\", \"way\": [0, 1]")) == ["face", "thread", "way"]
+    assert needs(one("\"kind\": \"button\", \"of\": \"horn\", \"face\": \"four holes\", \"thread\": \"#ffffff\", \"way\": [0, 0]")) == ["way"]
+    let whole = read_garment(one("\"kind\": \"button\", \"of\": \"plastic\", \"dye\": \"#e8e4da\", \"face\": \"four holes\", \"thread\": \"#ffffff\", \"way\": [0, 2]"))
+    assert whole.faults == [] && whole.garment.fastenings[0].way == math.Vec2.Y
+    // A flat button is sewn on with thread even where it has no hole to go through.
+    let spare = one("\"kind\": \"button\", \"of\": \"horn\", \"face\": \"two holes\"").replace(", \"to\": {\"panel\": \"back\", \"at\": [20, 30]}", "")
+    assert needs(spare) == ["thread"]
 }
 
 test "indigo wears by its measured colors, a new dye is a plain color, and what is no dye is refused" {

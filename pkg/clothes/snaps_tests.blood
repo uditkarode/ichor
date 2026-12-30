@@ -1,0 +1,149 @@
+/// Tests of snaps, hooks, ties and flat buttons, on cloth that lies flat.
+namespace ichor.clothes
+
+/// The tube of the tests with one fastening from the middle of its front to the middle of its back.
+priv fn fastened(more: str) -> Garment needs { std.test.Asserts } {
+    let read = read_garment(tube(", \"fastenings\": [{\"at\": {\"panel\": \"front\", \"at\": [20, 30]}, \"to\": {\"panel\": \"back\", \"at\": [20, 30]}, $more}]"))
+    for f in read.faults { std.test.fail_msg("${f.at}: ${f.why}") }
+    read.garment
+}
+
+/// Where the corners of a part are around the middle of its fastening, on flat cloth.
+priv fn places_on(p: Part, laid: [Laid]) -> Vec<math.Vec3> {
+    let out: Vec<math.Vec3> = []
+    for w in p.wraps {
+        let at = laid[w.spot.triangle.to_u64()].at
+        out.push(at[0].add(at[1].sub(at[0]).scale(w.spot.second)).add(at[2].sub(at[0]).scale(w.spot.third)).add(w.beside).sub(math.Vec2.new(0.2, 0.3)).extend(w.out))
+    }
+    out
+}
+
+/// Which side of a flat piece something is on, and how far it reaches from the middle of the fastening: the least and the greatest height, and the farthest away.
+@derive(Copy) priv struct Reach { piece: u32, low: f32, high: f32, far: f32 }
+
+priv fn reach_of(p: Part, laid: [Laid]) -> Reach {
+    let out = Reach { piece: laid[p.wraps[0].spot.triangle.to_u64()].piece, low: std.f32.MAX, high: -std.f32.MAX, far: 0.0 }
+    for q in places_on(p, laid) {
+        out.low = std.f32.min(out.low, q.z)
+        out.high = std.f32.max(out.high, q.z)
+        out.far = std.f32.max(out.far, math.Vec2.new(q.x, q.y).length())
+    }
+    out
+}
+
+/// How much space a part takes that is closed all around, which is below zero when its triangles look inwards. Everything lies on flat cloth.
+priv fn space_of(p: Part, laid: [Laid]) -> f32 {
+    let places = places_on(p, laid)
+    let sum: f32 = 0.0
+    for k in 0..p.indices.len() / 3 { let (a, b, c) = (places[p.indices[k * 3].to_u64()], places[p.indices[k * 3 + 1].to_u64()], places[p.indices[k * 3 + 2].to_u64()]); sum += a.dot(b.cross(c)) / 6.0 }
+    sum
+}
+
+/// Everything that is drawn looks out of what it belongs to: the normals of its corners are on the side that its triangles are seen from.
+priv fn looks_out(p: Part, laid: [Laid]) -> f32 {
+    let (right, all_) = (0u64, 0u64)
+    let places = places_on(p, laid)
+    for k in 0..p.indices.len() / 3 {
+        let at = [p.indices[k * 3].to_u64(), p.indices[k * 3 + 1].to_u64(), p.indices[k * 3 + 2].to_u64()]
+        let face = places[at[1]].sub(places[at[0]]).cross(places[at[2]].sub(places[at[0]]))
+        if face.length() < 1.0e-12 { continue }
+        all_ += 1
+        if face.dot(p.wraps[at[0]].normal.add(p.wraps[at[1]].normal).add(p.wraps[at[2]].normal)) > 0.0 { right += 1 }
+    }
+    right.to_f32() / all_.to_f32()
+}
+
+test "all parts of a fastening look outwards at every distance" {
+    for more in [
+        "\"kind\": \"snap\", \"size\": 0.012, \"of\": \"brass\"", "\"kind\": \"hook\", \"size\": 0.014, \"of\": \"steel\", \"thread\": \"#ffffff\", \"way\": [0.6, 0.8], \"closed\": false"
+        "\"kind\": \"tie\", \"size\": 0.09, \"of\": \"cloth\", \"dye\": \"#803040\", \"way\": [1, 0]", "\"kind\": \"tie\", \"size\": 0.09, \"of\": \"cloth\", \"dye\": \"#803040\", \"way\": [1, 0], \"closed\": false"
+        "\"kind\": \"button\", \"size\": 0.011, \"of\": \"shell\", \"face\": \"four holes\", \"thread\": \"#ffffff\", \"way\": [1, 0]", "\"kind\": \"button\", \"size\": 0.02, \"of\": \"horn\", \"face\": \"two holes\", \"thread\": \"#ffffff\", \"way\": [0, 1]"
+    ] {
+        let g = fastened(more)
+        let laid = laid_out(g, 0.012)
+        for level in DISTANCES {
+            let parts = maker(g, laid, level).metal(g.fastenings[0])
+            if parts.len() == 0 && level.round >= 3 { std.test.fail_msg("nothing is drawn of $more") }
+            for p in parts { let share = looks_out(p, laid); if share < 0.97 { std.test.fail_msg("$more: $share of the triangles look out, ${p.indices.len() / 3} in all with ${level.round} around") } }
+        }
+    }
+}
+
+test "a snap has its cap outside, its stud between the pieces and its ring on the skin" {
+    let g = fastened("\"kind\": \"snap\", \"size\": 0.012, \"of\": \"brass\"")
+    let laid = laid_out(g, 0.012)
+    let m = maker(g, laid, DISTANCES[0])
+    let all_ = [reach_of(p, laid) for p in m.metal(g.fastenings[0])]
+    assert all_.len() == 4
+    let (cap, ring, stud, socket): (Reach, Reach, Reach, Reach) = (all_[0], all_[1], all_[2], all_[3])
+    assert cap.piece == 1 && cap.high > 0.0015 && (cap.far - 0.006).abs() < 1.0e-4
+    assert socket.piece == 1 && socket.low < -0.0005 && socket.high < 0.0006
+    assert stud.piece == 0 && stud.high > 0.002
+    assert ring.piece == 0 && ring.low < -0.0005
+    // The stud goes into the cap when the two pieces lie on each other.
+    assert stud.high < cap.high + thickness("denim")
+    // From far away only the cap is left.
+    assert maker(g, laid, DISTANCES[3]).metal(g.fastenings[0]).len() == 1
+}
+
+test "a hook is on the inside of the outer piece and its eye on the outside of the other, and closed they are out of sight" {
+    let how = "\"kind\": \"hook\", \"size\": 0.014, \"of\": \"steel\", \"thread\": \"#336699\", \"way\": [1, 0]"
+    let g = fastened("$how, \"closed\": false")
+    let laid = laid_out(g, 0.012)
+    let m = maker(g, laid, DISTANCES[0])
+    let parts = m.metal(g.fastenings[0])
+    assert parts.len() == 4
+    let (hook, sewn, eye, eye_sewn): (Reach, Reach, Reach, Reach) = (reach_of(parts[0], laid), reach_of(parts[1], laid), reach_of(parts[2], laid), reach_of(parts[3], laid))
+    assert hook.piece == 1 && hook.high < 0.0 && sewn.piece == 1 && eye.piece == 0 && eye.low > 0.0 && eye_sewn.piece == 0
+    assert parts[1].stuff is .Thread { color } && color == (g.fastenings[0].thread ?? math.Vec3.ZERO)
+    assert maker(fastened(how), laid, DISTANCES[0]).metal(fastened(how).fastenings[0]).len() == 0
+}
+
+test "a tied ribbon is a bow as long as the file says, and an open one hangs from both places" {
+    let how = "\"kind\": \"tie\", \"size\": 0.09, \"of\": \"cloth\", \"dye\": \"#803040\", \"way\": [1, 0]"
+    let shut = fastened(how)
+    let laid = laid_out(shut, 0.012)
+    let bow = maker(shut, laid, DISTANCES[0]).metal(shut.fastenings[0])
+    assert bow.len() == 1 && space_of(bow[0], laid) > 0.0
+    let (left, right, low, high) = (std.f32.MAX, -std.f32.MAX, std.f32.MAX, -std.f32.MAX)
+    assert bow[0].wraps.all(|w| laid[w.spot.triangle.to_u64()].piece == 1)
+    for at in places_on(bow[0], laid) {
+        left = std.f32.min(left, at.x)
+        right = std.f32.max(right, at.x)
+        low = std.f32.min(low, at.y)
+        high = std.f32.max(high, at.y)
+    }
+    if (right - left - 0.09).abs() > 0.004 { std.test.fail_msg("the bow is ${right - left} long") }
+    // Its ends hang to the right of its way, which is down here.
+    assert low < -0.04 && high < 0.012
+    let open = fastened("$how, \"closed\": false")
+    let ends = maker(open, laid, DISTANCES[0]).metal(open.fastenings[0])
+    assert [0u32, 1].all(|piece| ends[0].wraps.any(|w| laid[w.spot.triangle.to_u64()].piece == piece))
+}
+
+test "one sees through the holes of a flat button, and its thread goes through them" {
+    for (face, count) in [("two holes", 2u64), ("four holes", 4)] {
+        let g = fastened("\"kind\": \"button\", \"size\": 0.02, \"of\": \"shell\", \"face\": \"$face\", \"thread\": \"#ffffff\", \"way\": [1, 0]")
+        let laid = laid_out(g, 0.012)
+        let m = maker(g, laid, DISTANCES[0])
+        let parts = m.metal(g.fastenings[0])
+        assert parts.len() == 2 && parts[1].stuff is .Thread { .. }
+        let places = places_on(parts[0], laid)
+        // Rays go down onto the front all over the button. What they miss is in the holes.
+        let (missed, hit) = (0u64, 0u64)
+        for i in 0..120u32 { for j in 0..120u32 {
+            let p = math.Vec2.new((i.to_f32() + 0.5) / 60.0 - 1.0, (j.to_f32() + 0.5) / 60.0 - 1.0).scale(0.01)
+            if p.length() > 0.0093 { continue }
+            let covered = false
+            for k in 0..parts[0].indices.len() / 3 {
+                let (a, b, c) = (places[parts[0].indices[k * 3].to_u64()], places[parts[0].indices[k * 3 + 1].to_u64()], places[parts[0].indices[k * 3 + 2].to_u64()])
+                let side: fn(math.Vec3, math.Vec3, math.Vec2) -> f32 = { a, b, p => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) }
+                if side(a, b, p) > 0.0 && side(b, c, p) > 0.0 && side(c, a, p) > 0.0 { covered = true; break }
+            }
+            if covered { hit += 1 } else { missed += 1 }
+        } }
+        let share = missed.to_f32() / (missed + hit).to_f32()
+        let want = count.to_f32() * 0.105 * 0.105 / (0.93 * 0.93)
+        if (share - want).abs() > want * 0.2 { std.test.fail_msg("$face: $share of the front is open, and the holes are $want of it") }
+    }
+}

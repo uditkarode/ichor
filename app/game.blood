@@ -88,6 +88,7 @@ fn put_garments(mut j: std.json.Writer, folders: [str]) needs { std.sys.Fs } fai
             j.field_f64("order", g.order.to_f64())
             j.field_str("fabric", g.fabric)
             j.field_bool("tucked", g.tucked)
+            j.field_bool("takes_in", g.takes_in)
             let size = g.spread()
             j.key("size")
             j.begin_array()

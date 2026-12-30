@@ -424,7 +424,19 @@ test "garments go on from the skin outward, and what is tucked in goes on before
         assert layers_of([(shirt.clone(), true), (skirt.clone(), false)]) == [0, 1]
         assert layers_of([(shirt.clone(), true), (vest.clone(), false), (skirt.clone(), false)]) == [1, 0, 2]
         assert layers_of([(skirt.clone(), false), (vest.clone(), true)]) == [1, 0]
-        assert layers_of([(shirt.clone(), true)]) == [0]
+        // It goes into the outer one of two that take others in, and what is tucked in with it keeps its place beneath it.
+        let (long, jumper) = (skirt.clone(), shirt.clone())
+        long.order = 0
+        jumper.order = 30
+        assert layers_of([(skirt.clone(), false), (shirt.clone(), true), (long, false)]) == [2, 1, 0]
+        assert layers_of([(jumper, true), (shirt.clone(), true), (skirt.clone(), false)]) == [1, 0, 2]
+        // Only what says so takes others in.
+        skirt.takes_in = false
+        assert layers_of([(shirt.clone(), true), (skirt.clone(), false)]) == [1, 0]
+        match try plain_body(1.75, 1.0).drape([(shirt.clone(), true), (skirt.clone(), false)], 0.024, .None) {
+            .Ok(_) => std.test.fail_msg("it was tucked into nothing")
+            .Err(f) => assert f.at == "plain_shirt: tucked" && f.right.contains("\"takes_in\": true")
+        }
     }
 }
 

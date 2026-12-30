@@ -4388,7 +4388,11 @@
    "size": 0.017,
    "of": "gunmetal",
    "face": "dished",
-   "thread": "#1a2130"
+   "thread": "#1a2130",
+   "way": [
+    0,
+    1
+   ]
   },
   {
    "name": "cuff_left",
@@ -4410,7 +4414,11 @@
    "size": 0.017,
    "of": "gunmetal",
    "face": "dished",
-   "thread": "#1a2130"
+   "thread": "#1a2130",
+   "way": [
+    -1,
+    0
+   ]
   },
   {
    "name": "tab_left",
@@ -4432,7 +4440,11 @@
    "size": 0.017,
    "of": "gunmetal",
    "face": "dished",
-   "thread": "#1a2130"
+   "thread": "#1a2130",
+   "way": [
+    -1,
+    0
+   ]
   },
   {
    "name": "spare_left",
@@ -4468,7 +4480,11 @@
    "size": 0.017,
    "of": "gunmetal",
    "face": "dished",
-   "thread": "#1a2130"
+   "thread": "#1a2130",
+   "way": [
+    0,
+    1
+   ]
   },
   {
    "name": "cuff_right",
@@ -4490,7 +4506,11 @@
    "size": 0.017,
    "of": "gunmetal",
    "face": "dished",
-   "thread": "#1a2130"
+   "thread": "#1a2130",
+   "way": [
+    1,
+    0
+   ]
   },
   {
    "name": "tab_right",
@@ -4512,7 +4532,11 @@
    "size": 0.017,
    "of": "gunmetal",
    "face": "dished",
-   "thread": "#1a2130"
+   "thread": "#1a2130",
+   "way": [
+    1,
+    0
+   ]
   },
   {
    "name": "spare_right",
@@ -4548,7 +4572,11 @@
    "size": 0.017,
    "of": "gunmetal",
    "face": "dished",
-   "thread": "#1a2130"
+   "thread": "#1a2130",
+   "way": [
+    1,
+    0
+   ]
   },
   {
    "name": "chest",
@@ -4570,7 +4598,11 @@
    "size": 0.017,
    "of": "gunmetal",
    "face": "dished",
-   "thread": "#1a2130"
+   "thread": "#1a2130",
+   "way": [
+    1,
+    0
+   ]
   },
   {
    "name": "front_1",
@@ -4592,7 +4624,11 @@
    "size": 0.017,
    "of": "gunmetal",
    "face": "dished",
-   "thread": "#1a2130"
+   "thread": "#1a2130",
+   "way": [
+    1,
+    0
+   ]
   },
   {
    "name": "front_2",
@@ -4614,7 +4650,11 @@
    "size": 0.017,
    "of": "gunmetal",
    "face": "dished",
-   "thread": "#1a2130"
+   "thread": "#1a2130",
+   "way": [
+    1,
+    0
+   ]
   },
   {
    "name": "front_3",
@@ -4636,7 +4676,11 @@
    "size": 0.017,
    "of": "gunmetal",
    "face": "dished",
-   "thread": "#1a2130"
+   "thread": "#1a2130",
+   "way": [
+    1,
+    0
+   ]
   },
   {
    "name": "waist",
@@ -4658,7 +4702,11 @@
    "size": 0.017,
    "of": "gunmetal",
    "face": "dished",
-   "thread": "#1a2130"
+   "thread": "#1a2130",
+   "way": [
+    1,
+    0
+   ]
   }
  ],
  "tacks": [
