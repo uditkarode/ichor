@@ -350,7 +350,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
     else refused.push(unknown("base", place.base, Object.keys(scenes), { at: "base" }))
     if (place.land) refuse("land", `a place on the scene ${place.base} has its ground already, so it can't have a land too`)
   }
-  const land = place.land && place.base === undefined ? layLand(place.land, ask) : null
+  const land = place.land && place.base === undefined ? layLand(place.land, ask, materials) : null
   if (land) {
     refused.push(...land.refused)
     scene = { file: null, about: "", start: { at: "ground.middle", facing: 0 }, areas: land.areas }

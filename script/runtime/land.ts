@@ -139,8 +139,8 @@ function curve(p: readonly Point[]): Point[] {
 
 export interface LandLaid { readonly made: LandMade; readonly areas: Readonly<Record<string, SceneArea>>; readonly refused: readonly Refusal[] }
 
-/** Reads a land and finds the places of its features. */
-export function layLand(land: LandFacts, ask: AskLand): LandLaid {
+/** Reads a land and finds the places of its features. `materials` are the names that a fence, a wall or steps can be of. */
+export function layLand(land: LandFacts, ask: AskLand, materials: readonly string[]): LandLaid {
   const refused: Refusal[] = [], shapes: LandShapeMade[] = [], plants: PlantsMade[] = [], half = land.size / 2
   const refuse = (at: string, why: string, more: { valid?: readonly string[]; example?: string } = {}): void => { refused.push(new Refusal(why, { at, ...more })) }
   const size = land.size >= 20 && land.size <= 1000 ? land.size : 100
@@ -158,7 +158,9 @@ export function layLand(land: LandFacts, ask: AskLand): LandLaid {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) { refuse(at, `"${name}" can't be the name of a feature: letters, digits and _ can be in it`); continue }
     if (k.line ? !f.along || f.along.length < 2 : f.is !== "sea" && !f.at) { refuse(at, k.line ? `a ${f.is} goes along two points or more` : `it does not say where the ${f.is} is`, { example }); continue }
     if ((f.is === "sea" || f.is === "cliff") && (side === null || side < 0)) { refuse(at, f.is === "sea" ? "it does not say on which side of the land the sea is" : "it does not say on which side of its line the high ground is", { valid: SIDES.map(s => `side: "${s}"`), example }); continue }
-    if (f.of !== undefined && k.made !== "fence" && k.made !== "wall" && k.made !== "steps" && !(GROUNDS as readonly string[]).includes(f.of)) { refused.push(unknown("ground", f.of, GROUNDS, { at })); continue }
+    const built = k.made === "fence" || k.made === "wall" || k.made === "steps"
+    if (f.of !== undefined && !built && !(GROUNDS as readonly string[]).includes(f.of)) { refused.push(unknown("ground", f.of, GROUNDS, { at })); continue }
+    if (f.of !== undefined && built && !/^#[0-9a-fA-F]{6}$/.test(f.of) && !materials.includes(f.of)) { refused.push(unknown("material", f.of, materials, { at, example: `of: "${k.of}"  or  of: "#c8b89a"` })); continue }
     const wide = f.wide ?? k.wide, tall = (k.tall ? f[k.tall[0]] ?? k.tall[1] : 0) * (f.is === "valley" ? -1 : 1)
     if (wide <= 0 || f.is !== "valley" && tall < 0) { refuse(at, `its sizes have to be above 0`, { example }); continue }
     // The sea begins so many meters from the middle of the land on its side.
