@@ -59,7 +59,7 @@ priv fn Made.put(m: Made, g: Garment, l: Layout, steps: Steps, move points: Vec<
     let held: Vec<u32> = []
     // What is worn on the shoulders hangs from them by its weight.
     for x in g.sits { if ["neck", "shoulder"].any(|l| l == LEVELS[x.level.to_u64()]) { continue }; let c = m.cuts[x.edge.piece.to_u64()]; for p in c.edges[x.edge.edge.to_u64()] { held.push(c.points[p.to_u64()]) } }
-    draw_on(m.sheet, m.cuts, m.levels(g), steps, move points, m.covers(g, l), held, m.off_skin(g), field, s, rim)
+    draw_on(m.sheet, m.cuts, Layers.of(m.sheet, m.levels(g), m.zipped(g)), steps, move points, m.covers(g, l), held, m.off_skin(g), field, s, rim)
 }
 
 /// Puts the name of a garment before what is wrong with it.

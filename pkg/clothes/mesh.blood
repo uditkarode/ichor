@@ -94,6 +94,12 @@ priv fn Division.of(g: Garment) -> Division {
         beside[a].push((b, !s.turned))
         beside[b].push((a, !s.turned))
     }
+    // The two sides of a zip have their points beside each other, so that they close in one line.
+    for f in g.fastenings { if f.at is .Along { side: x } { if f.to is .Some(.Along { side: y }) {
+        let (a, b) = (first[x.piece.to_u64()] + x.edge.to_u64(), first[y.piece.to_u64()] + y.edge.to_u64())
+        beside[a].push((b, true))
+        beside[b].push((a, true))
+    } } }
     let d = Division { first, lists: std.Vec.filled(count, std.u64.MAX), turned: std.Vec.filled(count, false), stops: [], long: [] }
     for i in 0..count {
         if d.lists[i] != std.u64.MAX { continue }
@@ -532,8 +538,7 @@ priv fn Made.fasten(mut m: Made, g: Garment) fails { Fault } {
                 pairs.push((spots[0], spots[1]))
             }
             (.Along { side: a }, .Along { side: b }) => {
-                let n = std.num.max(std.f32.round(g.piece(a.piece).length(a.edge) / ZIP).to_u64(), 1)
-                for s in even_shares(n) {
+                for s in m.cuts[a.piece.to_u64()].shares[a.edge.to_u64()] {
                     let (p, q) = (m.cuts[a.piece.to_u64()].edge_spot(a.edge, s), m.cuts[b.piece.to_u64()].edge_spot(b.edge, 1.0 - s))
                     pairs.push((p, q))
                 }
@@ -543,8 +548,17 @@ priv fn Made.fasten(mut m: Made, g: Garment) fails { Fault } {
         m.sheet.fastenings.push(ichor.cloth.Fastening { name: f.name.clone(), pairs, strength: strength_of(f.kind), closed: if f.closed { 1.0 } else { 0.0 } })
     }
 }
-/// The two sides of a zip are held together so often, in meters.
-priv const ZIP: f32 = 0.01
+
+/// The points of the sheet on the two sides of each closed zip that are beside each other.
+fn Made.zipped(m: Made, g: Garment) -> Vec<(u32, u32)> {
+    let out: Vec<(u32, u32)> = []
+    for f in g.fastenings { if f.closed { if f.at is .Along { side: x } { if f.to is .Some(.Along { side: y }) {
+        let (a, b) = (m.cuts[x.piece.to_u64()].clone(), m.cuts[y.piece.to_u64()].clone())
+        let (low, high) = (a.edges[x.edge.to_u64()].clone(), b.edges[y.edge.to_u64()].clone())
+        for k in 0..low.len() { out.push((a.points[low[k].to_u64()], b.points[high[high.len() - 1 - k].to_u64()])) }
+    } } } }
+    out
+}
 
 /// What the cloth of it weighs, in kilograms.
 pub fn Made.weight(m: Made) -> f32 {

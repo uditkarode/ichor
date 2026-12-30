@@ -387,8 +387,8 @@ priv fn Field.lift(f: Field, sheet: ichor.cloth.Sheet, mut points: Vec<math.Vec3
 
 /// Draws a sheet together from where its points are, outside of the skin. What is below the height `rim` is tucked in there, so it is laid
 /// against the body of `s`, and gives way when it has more cloth than there is room. What is `held` stays as high as it is, and
-/// each point as far from the skin as `off_skin` says. `cuts` are the pieces of the sheet, and `order` says how far up its triangles lie, see `Made.levels`.
-fn draw_on(sheet: ichor.cloth.Sheet, cuts: [Cut], order: [u32], steps: Steps, move points: Vec<math.Vec3>, covers: [Cover], held: [u32], off_skin: [f32], field: Field, s: Stand, rim: f32) -> Put {
+/// each point as far from the skin as `off_skin` says. `cuts` are the pieces of the sheet, and `layers` keeps them apart.
+fn draw_on(sheet: ichor.cloth.Sheet, cuts: [Cut], move layers: Layers, steps: Steps, move points: Vec<math.Vec3>, covers: [Cover], held: [u32], off_skin: [f32], field: Field, s: Stand, rim: f32) -> Put {
     let rods = rods(sheet)
     let sides = rods.len() - sheet.folds.len()
     let before = points.clone()
@@ -396,7 +396,6 @@ fn draw_on(sheet: ichor.cloth.Sheet, cuts: [Cut], order: [u32], steps: Steps, mo
     let closed: Vec<(ichor.cloth.Spot, ichor.cloth.Spot, f32)> = []
     for f in sheet.fastenings { if f.other is .None { for k in 0..(f.pairs.len().to_f32() * f.closed + 0.5).to_u64() { closed.push((f.pairs[k].0, f.pairs[k].1, f.gap)) } } }
     let levels = [(i.to_u64(), points[i.to_u64()].y) for i in held]
-    let layers = Layers.of(sheet, order)
     let (low, high) = field.box()
     for p in points { low = low.min(p); high = high.max(p) }
     low = low.sub(math.Vec3.splat(STRAYS))
@@ -453,8 +452,11 @@ fn draw_on(sheet: ichor.cloth.Sheet, cuts: [Cut], order: [u32], steps: Steps, mo
                 let long = way.length()
                 if long <= f.2 { continue }
                 let by = way.scale((long - f.2) / long * 0.25)
-                for k in sheet.triangles[f.0.triangle.to_u64()].points { points[k.to_u64()] = points[k.to_u64()].add(by) }
-                for k in sheet.triangles[f.1.triangle.to_u64()].points { points[k.to_u64()] = points[k.to_u64()].sub(by) }
+                for (s, own) in [(f.0, by), (f.1, by.scale(-1.0))] {
+                    let shares: [f32; 3] = [1.0 - s.second - s.third, s.second, s.third]
+                    let all = shares[0] * shares[0] + shares[1] * shares[1] + shares[2] * shares[2]
+                    for k in 0..3u64 { let p = sheet.triangles[s.triangle.to_u64()].points[k].to_u64(); points[p] = points[p].add(own.scale(shares[k] / all)) }
+                }
             }
             for (i, y) in levels { points[i].y += (y - points[i].y) * 0.5 }
             for i in 0..points.len() {
@@ -550,6 +552,11 @@ fn Made.off_skin(m: Made, g: Garment) -> Vec<f32> {
         let p = m.cuts[i].points[k].to_u64()
         out[p] = std.f32.min(out[p], GAP + LAYER * ranks[i].to_f32() + g.over_itself(i.to_u32(), m.cuts[i].flat[k]))
     } }
+    for (a, b) in m.zipped(g) {
+        let far = std.f32.max(out[a.to_u64()], out[b.to_u64()])
+        out[a.to_u64()] = far
+        out[b.to_u64()] = far
+    }
     out
 }
 

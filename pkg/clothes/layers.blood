@@ -28,7 +28,8 @@ struct Layers {
     near: Vec<KeptOff> = []
 }
 
-fn Layers.of(sheet: ichor.cloth.Sheet, levels: [u32]) -> Layers {
+/// `zipped` are pairs of points beside each other, between which the cloth goes on as at a seam.
+fn Layers.of(sheet: ichor.cloth.Sheet, levels: [u32], zipped: [(u32, u32)]) -> Layers {
     let n = sheet.points.len()
     let l = Layers { triangles: sheet.triangles.clone(), levels: levels.to_vec(), points: n, rings: [[] for _ in 0..n], own: std.Vec.filled(n, 0), ranks: std.Vec.filled(n, .None) }
     let met: Vec<bool> = std.Vec.filled(n, false)
@@ -42,6 +43,7 @@ fn Layers.of(sheet: ichor.cloth.Sheet, levels: [u32]) -> Layers {
             met[k] = true
         }
     }
+    for (a, b) in zipped { for (one, other) in [(a, b), (b, a)] { for p in l.rings[one.to_u64()].clone() { if !l.rings[p.to_u64()].any(|x| x == other) { l.rings[p.to_u64()].push(other) } } } }
     l
 }
 
@@ -201,7 +203,7 @@ test "a fold does not go through the cloth beneath it" {
         s.points.push(math.Vec3.new(x, y, k.to_f32() * -0.01))
     } }
     for i in 0..40u32 { for k in 0..10u32 { let a = i * 11 + k; for t in [[a, a + 11, a + 12], [a, a + 12, a + 1]] { s.triangles.push(ichor.cloth.Triangle { points: t, bolt: [math.Vec2.ZERO, math.Vec2.X, math.Vec2.Y] }) } } }
-    let l = Layers.of(s, [t.rank for t in s.triangles])
+    let l = Layers.of(s, [t.rank for t in s.triangles], [])
     let (points, before) = (s.points.clone(), s.points.clone())
     for step in 0..100 {
         if step % 5 == 0 { assert l.find(points) }
@@ -220,7 +222,7 @@ test "layers that press on each other come to rest where they are" {
         for i in 0..11u32 { for k in 0..11u32 { s.points.push(math.Vec3.new(i.to_f32() * 0.02, n.to_f32() * 0.002, k.to_f32() * -0.02)) } }
         for i in 0..10u32 { for k in 0..10u32 { let a = first + i * 11 + k; for t in [[a, a + 11, a + 12], [a, a + 12, a + 1]] { s.triangles.push(ichor.cloth.Triangle { points: t, bolt: [math.Vec2.ZERO, math.Vec2.X, math.Vec2.Y] }) } } }
     }
-    let l = Layers.of(s, [t.rank for t in s.triangles])
+    let l = Layers.of(s, [t.rank for t in s.triangles], [])
     let (points, before) = (s.points.clone(), s.points.clone())
     for step in 0..200 {
         if step % LOOKS_AGAIN == 0 { assert l.find(points) }
@@ -245,7 +247,7 @@ test "cloth in a heap is told, and no place has more neighbours than are looked 
             for i in 0..11u32 { for k in 0..11u32 { s.points.push(math.Vec3.new(i.to_f32() * 0.02, n.to_f32() * 0.00001, k.to_f32() * -0.02)) } }
             for i in 0..10u32 { for k in 0..10u32 { let a = first + i * 11 + k; for t in [[a, a + 11, a + 12], [a, a + 12, a + 1]] { s.triangles.push(ichor.cloth.Triangle { points: t, bolt: [math.Vec2.ZERO, math.Vec2.X, math.Vec2.Y] }) } } }
         }
-        let l = Layers.of(s, [t.rank for t in s.triangles])
+        let l = Layers.of(s, [t.rank for t in s.triangles], [])
         assert l.find(s.points) == lies
         assert l.near.len() > 0 && l.near.len() <= (s.points.len() + s.triangles.len()) * NEAREST
     }

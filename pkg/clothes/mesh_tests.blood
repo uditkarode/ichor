@@ -214,7 +214,14 @@ test "creases bend, zips and buttons hold, and hems are thicker" {
     assert (0.6 / bent.len().to_f32() - SIZE).abs() < 0.0005
     for f in bent { assert (f.angle.abs() - 40.0 * std.f32.PI / 180.0).abs() < 1.0e-5 }
     assert [f.name.clone() for f in m.sheet.fastenings] == ["fly", "button"]
-    assert m.sheet.fastenings[0].pairs.len() == 42
+    // Each point on one side of the zip has one of the other side beside it.
+    let zipped = m.zipped(g)
+    assert zipped.len() == m.cuts[0].edges[2].len() && zipped.len() == m.cuts[1].edges[2].len() && m.sheet.fastenings[0].pairs.len() == zipped.len()
+    for k in 0..zipped.len() { for (s, p) in [(m.sheet.fastenings[0].pairs[k].0, zipped[k].0), (m.sheet.fastenings[0].pairs[k].1, zipped[k].1)] {
+        let shares: [f32; 3] = [1.0 - s.second - s.third, s.second, s.third]
+        let at = m.sheet.triangles[s.triangle.to_u64()].points
+        assert [i for i in 0..3u64 if at[i] == p && shares[i] > 0.999].len() == 1
+    } }
     for x in [(m.sheet.fastenings[1].pairs[0].0, 0u64, math.Vec2.new(0.033, 0.417)), (m.sheet.fastenings[1].pairs[0].1, 1, math.Vec2.new(0.301, 0.209))] {
         let (s, c) = (x.0, m.cuts[x.1].clone())
         let t = [c.flat[k.to_u64()] for k in c.corners[(s.triangle - c.first).to_u64()]]
