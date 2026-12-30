@@ -102,12 +102,23 @@ priv fn uneven(piece: u32, i: u64, salt: u32) -> f32 { chance(piece * 7 + salt, 
 priv const HOLE: f32 = 0.00022
 priv const HOLE_SEWN: f32 = 0.0022
 
-/// A hole along the warp or the weft, whichever goes away from the nearest edge, with a dense row of stitches all around. The shank of the button stands at
-/// its end beside that edge.
-fn Maker.buttonhole(m: Maker, mut parts: Vec<Part>, piece: u32, at: math.Vec2, size: f32, thread: Option<math.Vec3>) {
-    let shape = m.relief.shapes[piece.to_u64()]
+/// Which way the hole of a button goes at a place of a piece: away from one of its edges. All holes of a piece go away from the same edge, the one that is
+/// nearest to them taken together, so that a row of buttons beside a front has one way even where its last button is as near to the neck.
+fn Maker.hole_way(m: Maker, piece: u32, at: math.Vec2) -> math.Vec2 {
+    let holes: Vec<math.Vec2> = [at]
+    for f in m.garment.fastenings { if f.kind == "button" { if f.to is .Some(.Spot { piece: p, at: q }) { if p == piece && q != at { holes.push(q) } } } }
     let (least, out) = (std.f32.MAX, math.Vec2.X)
-    for l in shape.edges { let (s, d) = l.nearest(at, 0, l.points.len() - 2); if d.abs() < least { least = d.abs(); out = at.sub(l.at(s).0).normalize_or_zero() } }
+    for l in m.relief.shapes[piece.to_u64()].edges {
+        let away: f32 = 0.0
+        for q in holes { away += l.nearest(q, 0, l.points.len() - 2).1.abs() }
+        if away < least { least = away; out = at.sub(l.at(l.nearest(at, 0, l.points.len() - 2).0).0).normalize_or_zero() }
+    }
+    out
+}
+
+/// The hole of a button, with a dense row of stitches all around. The shank of the button stands at the end of it that is nearer to the edge.
+fn Maker.buttonhole(m: Maker, mut parts: Vec<Part>, piece: u32, at: math.Vec2, size: f32, thread: Option<math.Vec3>) {
+    let out = m.hole_way(piece, at)
     let color = math.Vec3.ONE
     if thread is .Some(c) { color = c } else { for w in m.relief.rows { if w.piece == piece { color = w.thread; break } } }
     let side = left_of(out)
