@@ -244,7 +244,7 @@ function standsIn(scene: string, scenes: Readonly<Record<string, Scene>>): objec
   if (!all.length) return {}
   const areas: Record<string, string> = {}
   for (const a of new Set(all.map(s => s.area))) areas[a] = [...new Set(all.filter(s => s.area === a).map(s => s.group))].map(g => { const of = all.filter(s => s.group === g); return of.length === 1 ? of[0]!.kind : `${g.slice(a.length + 1)} (${of.length})` }).join(", ")
-  return { without: { about: "What a place can take away. `without: [\"square.trees\"]` takes all of them, and `without: [\"square.tree_2\"]` one. ichor plan square draws where each one stands.", areas } }
+  return { without: { about: "What a place can take away. `without: [\"square.trees\"]` takes all of them, and `without: [\"square.tree_2\"]` one. What stands in none of its areas is `elsewhere.trees`. ichor plan square draws where each one stands.", areas } }
 }
 
 /** The spots that every area has. */

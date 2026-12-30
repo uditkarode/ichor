@@ -591,6 +591,21 @@ test("things of the scene go by their names", () => {
   refuses(onPlaza({}, {}, { without: ["plaza.lamp"] }), "without", "plaza.lamp_posts")
   refuses(onPlaza({ shop: room("6x5 m", { at: [30, 12], door_to: "plaza" }) }), "areas.shop", "the kiosk", 'without: ["plaza.kiosk"]', "at: [")
 })
+test("a thing of the scene belongs to the area that it stands in, and has a name when it stands in none", () => {
+  const town = scenes["town"]!, corner = { from: [12, 8] as const, to: [18, 12] as const, floor: 0 }
+  const with_corner = (more: object): void => { scenes["corner"] = { ...town, areas: { ...town.areas, corner: { ...corner, ...more } }, things: [...town.things!, ["bench", "bench", 25, -0.3, 1.5, 0.5, 0, 0.8, 0]] } }
+  const names = (): string[] => removable(make(onPlaza({}, {}, { base: "corner" })).level.standing).filter(n => /lamp_post$|bench$/.test(n))
+  with_corner({})
+  holds(names().sort().join() === "corner.lamp_post,elsewhere.bench,plaza.lamp_post", `an area of its own: ${names().join()}`)
+  const m = make(onPlaza({}, {}, { base: "corner", without: ["elsewhere.bench"] }))
+  holds(m.refused.length === 0 && m.level.base.gone.map(g => g.of).join() === "bench", `gone are ${m.level.base.gone.map(g => g.of).join()}; ${m.refused.map(r => r.why).join("; ")}`)
+  const drawn = make(onPlaza({}, {}, { base: "corner", start: { at: [25, 0, 1] } })), { text } = plan(drawn.place, drawn.level, drawn.filled, { name: "corner", wide: 600, high: 500 })
+  holds(text.includes("of the scene elsewhere: bench (25, -0.3)"), `the plan tells ${text}`)
+  // What is said to be a part of the plaza has no things of its own.
+  with_corner({ part_of: "plaza" })
+  holds(!names().includes("corner.lamp_post") && removable(make(onPlaza({}, {}, { base: "corner" })).level.standing).includes("plaza.lamp_post_2"), `a part of the plaza: ${names().join()}`)
+  delete scenes["corner"]
+})
 test("rooms that can't stand at a point", () => {
   refuses(onPlaza({ shop: shop({ at: [-20, 40] }) }), "areas.shop", "open to the sky", "plaza")
   refuses(onPlaza({ shop: shop({ at: [11, 24] }) }), "areas.shop", "outside of plaza", "at: [")

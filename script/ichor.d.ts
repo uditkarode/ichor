@@ -1142,7 +1142,7 @@ declare module "ichor" {
     land?: Land
     /**
      * What of the base is taken away: single things such as "square.lamp_post_2", or all of a kind in an area, as "bar.tables" and
-     * "square.trees". What stands on them goes too. `ichor plan square` draws them with their names, and `ichor help honore` lists them.
+     * "square.trees". What stands in none of the areas is "elsewhere.trees". What stands on them goes too. `ichor plan square` draws them with their names, and `ichor help honore` lists them.
      */
     without?: readonly SceneryName[]
     /** The sky and the weather. What one hears of the outside goes by it too: `ichor help outside`. */

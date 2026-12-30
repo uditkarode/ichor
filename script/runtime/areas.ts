@@ -103,10 +103,11 @@ export interface Scene {
   readonly things?: readonly SceneThing[]
   /**
    * The trunk and the crown of its trees, for what is worked out around them: `trunk` is half of how wide it is, and `crown` begins at a
-   * height above the ground and goes as far around the trunk as `radius`.
+   * height above the ground and goes as far around the trunk as `radius`. Where they differ, each has its own by the name of its object.
    */
-  readonly treeShape?: { readonly trunk: number; readonly crown: { readonly from: number; readonly radius: number } }
+  readonly treeShape?: TreeShape | Readonly<Record<string, TreeShape>>
 }
+export interface TreeShape { readonly trunk: number; readonly crown: { readonly from: number; readonly radius: number } }
 /** A rectangle between two corners, x to the east and z to the south. */
 export interface SceneBlock { readonly frame?: string; readonly from: readonly [x: number, z: number]; readonly to: readonly [x: number, z: number] }
 export interface SceneArea extends SceneBlock {
@@ -118,6 +119,8 @@ export interface SceneArea extends SceneBlock {
   readonly spots?: Readonly<Record<string, readonly [x: number, z: number]>>
   /** Areas that lie in the same rectangle and don't belong to it. */
   readonly without?: readonly string[]
+  /** The area that it is a part of, as the place behind a counter is of a bar. What stands in it has the name of that one: "bar.stools". */
+  readonly part_of?: string
   /** An empty floor that new rooms can stand on. */
   readonly empty?: boolean
   /** For a part of a land, whose ground goes up and down. */

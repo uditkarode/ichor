@@ -5,6 +5,7 @@ import type { Rect, Side, Slab } from "./flat.js"
 import type { Filled, Placed } from "./fill.js"
 import { slabOf } from "./areas.js"
 import type { AreaAt, Layout, PlaceFacts } from "./areas.js"
+import { ELSEWHERE } from "./scenery.js"
 import type { StandsAt } from "./scenery.js"
 import type { Font } from "./ui.js"
 
@@ -91,7 +92,7 @@ export function plan(place: PlaceFacts, level: Layout, filled: Filled, def: Plan
   for (const w of level.windows) { const a = level.areas[w.area]!, h = w.side === "north" || w.side === "south" ? a.hu : a.hv; if (areas.includes(a)) line(sideOf(a, w.side, (w.at - w.wide / 2) / h, (w.at + w.wide / 2) / h, 0.06), Math.max(2, 0.12 * scale), "#7fb4de") }
   for (const s of Object.values(level.surfaces)) if (areas.some(a => a.name === s.area)) for (const t of s.tops) fill(t, "#ddd2c0")
   // What of the scene stands there, a tree with the edge of its crown.
-  const scenery = level.standing.filter(s => { const [x, y] = px(s.foot.x, s.foot.z); return areas.some(a => a.name === s.area) && x > 0 && y > 0 && x < def.wide && y < def.high - FOOT })
+  const scenery = level.standing.filter(s => { const [x, y] = px(s.foot.x, s.foot.z); return (s.area === ELSEWHERE || areas.some(a => a.name === s.area)) && x > 0 && y > 0 && x < def.wide && y < def.high - FOOT })
   for (const s of scenery) fill({ ...s.foot, hu: Math.max(s.foot.hu, 2 / scale), hv: Math.max(s.foot.hv, 2 / scale) }, SCENERY)
   const doors = level.doors.filter(d => areas.some(a => a.name === d.of || a.name === d.to))
   for (const d of doors) {
@@ -256,7 +257,7 @@ function told(place: PlaceFacts, level: Layout, filled: Filled, def: PlanDef, nu
   const groups = new Map<string, string[]>()
   for (const p of things) if (!p.person) { const key = p.area ?? "elsewhere"; groups.set(key, [...groups.get(key) ?? [], item(p)]) }
   // One line for each area, since `without` takes them by these names.
-  const there = [...new Set(scenery.map(s => s.area))].map(a => `of the scene in ${a}: ${scenery.filter(s => s.area === a).map(s => `${s.name.split(".")[1]!} (${round(s.foot.x)}, ${round(s.foot.z)})`).join(" | ")}`)
+  const there = [...new Set(scenery.map(s => s.area))].map(a => `of the scene ${a === ELSEWHERE ? a : `in ${a}`}: ${scenery.filter(s => s.area === a).map(s => `${s.name.split(".")[1]!} (${round(s.foot.x)}, ${round(s.foot.z)})`).join(" | ")}`)
   if (level.gone.length) there.push(`taken away: ${level.gone.map(s => s.name).join(" ")}`)
   const missing = Object.keys(puts).filter(n => !filled.things[n])
   // As many things to a line as it takes.

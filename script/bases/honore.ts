@@ -29,9 +29,9 @@ export const honore = {
       },
     },
     // Where guests stand in front of the counter.
-    counter: { frame: "cafe", from: [0.3, -7.95], to: [6.9, -6.4], floor: 0, height: 4.3, spots: { middle: [4.5, -7.4], south: [3.6, -7], east: [6.2, -7.4], west: [2.2, -7.5] } },
+    counter: { frame: "cafe", from: [0.3, -7.95], to: [6.9, -6.4], floor: 0, height: 4.3, part_of: "bar", spots: { middle: [4.5, -7.4], south: [3.6, -7], east: [6.2, -7.4], west: [2.2, -7.5] } },
     // Where the barman works, between the counter and the bottles.
-    behind_counter: { frame: "cafe", from: [0.3, -9.32], to: [5.4, -8.63], floor: 0, height: 4.3, spots: { middle: [2.4, -9], north: [2.4, -9], east: [5, -9], south: [2.4, -9], west: [0.7, -8.9] } },
+    behind_counter: { frame: "cafe", from: [0.3, -9.32], to: [5.4, -8.63], floor: 0, height: 4.3, part_of: "bar", spots: { middle: [2.4, -9], north: [2.4, -9], east: [5, -9], south: [2.4, -9], west: [0.7, -8.9] } },
     // Under the red awning. The tables and guests are north of its middle.
     terrace: {
       frame: "cafe", from: [-3.85, -9.5], to: [0, 4], floor: 0, height: 3.3,
