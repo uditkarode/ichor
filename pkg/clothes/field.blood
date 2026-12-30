@@ -39,6 +39,48 @@ fn mixed(a: math.Vec3, b: math.Vec3, c: math.Vec3, by: math.Vec3) -> math.Vec3 {
 /// The corners of the grid from the first to the last that may be nearer than `REACH` to something between two places, along one way of it.
 priv fn reached(least: f32, most: f32, count: u64) -> std.Range { std.f32.max(std.f32.ceil((least - REACH) / CELL), 0.0).to_u64()..std.num.min(std.f32.max((most + REACH) / CELL + 1.0, 0.0).to_u64(), count) }
 
+/// On which side of the way from one point to another a line straight up is, the same for both triangles that have that side.
+priv fn beside(points: [math.Vec3], i: u32, k: u32, x: f32, z: f32) -> bool {
+    let (p, q) = (points[std.num.min(i, k).to_u64()], points[std.num.max(i, k).to_u64()])
+    ((q.x - p.x) * (z - p.z) - (q.z - p.z) * (x - p.x) > 0.0) != (i > k)
+}
+
+/// How high a line straight up goes through a triangle, and 1 where it goes into the body there or -1 where it goes out of it.
+priv fn crossed(points: [math.Vec3], t: [u32; 3], x: f32, z: f32) -> Option<(f32, i32)> {
+    let (a, b, c) = (points[t[0].to_u64()], points[t[1].to_u64()], points[t[2].to_u64()])
+    let area = (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)
+    if area == 0.0 { return .None }
+    let first = beside(points, t[0], t[1], x, z)
+    if beside(points, t[1], t[2], x, z) != first || beside(points, t[2], t[0], x, z) != first { return .None }
+    let u = ((x - a.x) * (c.z - a.z) - (z - a.z) * (c.x - a.x)) / area
+    let v = ((b.x - a.x) * (z - a.z) - (b.z - a.z) * (x - a.x)) / area
+    .Some((a.y + (b.y - a.y) * u + (c.y - a.y) * v, if area > 0.0 { 1 } else { -1 }))
+}
+
+/// Which triangles have the body on both sides, since they are in another part of it. A body may be of closed parts that overlap, such as a neck that goes into a
+/// trunk, and nothing finds its way out of it at those.
+priv fn buried(points: [math.Vec3], triangles: [[u32; 3]], low: math.Vec3, count: [u64; 3]) -> Vec<bool> {
+    // The triangles over each square of the grid, as seen from above.
+    let over: Vec<Vec<u32>> = [[] for _ in 0..count[0] * count[2]]
+    for i in 0..triangles.len() {
+        let (a, b, c) = (points[triangles[i][0].to_u64()].sub(low), points[triangles[i][1].to_u64()].sub(low), points[triangles[i][2].to_u64()].sub(low))
+        let (least, most) = (a.min(b).min(c), a.max(b).max(c))
+        for z in (least.z / CELL).to_u64()..(most.z / CELL).to_u64() + 1 { for x in (least.x / CELL).to_u64()..(most.x / CELL).to_u64() + 1 { over[z * count[0] + x].push(i.to_u32()) } }
+    }
+    let out: Vec<bool> = []
+    for t in triangles {
+        let (a, b, c) = (points[t[0].to_u64()], points[t[1].to_u64()], points[t[2].to_u64()])
+        let (middle, way) = (a.add(b).add(c).scale(1.0 / 3.0), b.sub(a).cross(c.sub(a)).normalize_or_zero().scale(0.0002))
+        out.push([middle.add(way), middle.sub(way)].all(|p| {
+            let q = p.sub(low)
+            let n: i32 = 0
+            for i in over[(q.z / CELL).to_u64() * count[0] + (q.x / CELL).to_u64()] { if crossed(points, triangles[i.to_u64()], p.x, p.z) is .Some((y, into)) { if y > p.y { n += into } } }
+            n != 0
+        }))
+    }
+    out
+}
+
 pub fn Field.of(points: [math.Vec3], triangles: [[u32; 3]]) -> Field {
     let (low, high) = (points[0], points[0])
     for p in points { low = low.min(p); high = high.max(p) }
@@ -46,44 +88,42 @@ pub fn Field.of(points: [math.Vec3], triangles: [[u32; 3]]) -> Field {
     let size = high.add(math.Vec3.splat(REACH + CELL)).sub(low)
     let count: [u64; 3] = [(size.x / CELL).to_u64() + 2, (size.y / CELL).to_u64() + 2, (size.z / CELL).to_u64() + 2]
     let f = Field { low, count, far: std.Vec.filled(count[0] * count[1] * count[2], REACH) }
-    // Where lines straight up through the grid go through the skin: on every second stretch they are inside.
-    let through: Vec<Vec<f32>> = [[] for _ in 0..count[0] * count[2]]
-    // On which side of the way from one point to another a line is, the same for both triangles that have that side.
-    let beside: fn([math.Vec3], u32, u32, f32, f32) -> bool = { points, i, k, x, z =>
-        let (p, q) = (points[std.num.min(i, k).to_u64()], points[std.num.max(i, k).to_u64()])
-        ((q.x - p.x) * (z - p.z) - (q.z - p.z) * (x - p.x) > 0.0) != (i > k)
-    }
+    // Where lines straight up through the grid go into the body and out of it.
+    let through: Vec<Vec<(f32, i32)>> = [[] for _ in 0..count[0] * count[2]]
     for t in triangles {
         let (a, b, c) = (points[t[0].to_u64()].sub(low), points[t[1].to_u64()].sub(low), points[t[2].to_u64()].sub(low))
         let (least, most) = (a.min(b).min(c), a.max(b).max(c))
-        for z in reached(least.z, most.z, count[2]) { for y in reached(least.y, most.y, count[1]) { for x in reached(least.x, most.x, count[0]) {
-            let p = math.Vec3.new(x.to_f32() * CELL, y.to_f32() * CELL, z.to_f32() * CELL)
-            let d = p.distance(mixed(a, b, c, nearest_in(a, b, c, p)))
-            let i = f.at(x, y, z)
-            if d < f.far[i] { f.far[i] = d }
-        } } }
-        let area = (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)
-        if area == 0.0 { continue }
         let on: fn(f32, f32, u64) -> std.Range = { least, most, count => std.f32.max(std.f32.floor(least / CELL), 0.0).to_u64()..std.num.min((most / CELL).to_u64() + 2, count) }
         for z in on(least.z, most.z, count[2]) { for x in on(least.x, most.x, count[0]) {
-            let (px, pz) = (x.to_f32() * CELL, z.to_f32() * CELL)
-            let first = beside(points, t[0], t[1], px + low.x, pz + low.z)
-            if beside(points, t[1], t[2], px + low.x, pz + low.z) != first || beside(points, t[2], t[0], px + low.x, pz + low.z) != first { continue }
-            let u = ((px - a.x) * (c.z - a.z) - (pz - a.z) * (c.x - a.x)) / area
-            let v = ((b.x - a.x) * (pz - a.z) - (b.z - a.z) * (px - a.x)) / area
-            through[z * count[0] + x].push(a.y + (b.y - a.y) * u + (c.y - a.y) * v)
+            if crossed(points, t, x.to_f32() * CELL + low.x, z.to_f32() * CELL + low.z) is .Some((y, into)) { through[z * count[0] + x].push((y - low.y, into)) }
         } }
     }
+    let inside: Vec<bool> = std.Vec.filled(f.far.len(), false)
     for z in 0..count[2] { for x in 0..count[0] {
         let line = through[z * count[0] + x].clone()
         if line.len() == 0 { continue }
-        line.sort_by { a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }
+        line.sort_by { a, b => if a.0 < b.0 { Ordering.Less } else if a.0 > b.0 { Ordering.Greater } else { Ordering.Equal } }
         let k: u64 = 0
+        let deep: i32 = 0
         for y in 0..count[1] {
-            while k < line.len() && line[k] < y.to_f32() * CELL { k += 1 }
-            if k % 2 == 1 { let i = f.at(x, y, z); f.far[i] = -f.far[i] }
+            while k < line.len() && line[k].0 < y.to_f32() * CELL { deep += line[k].1; k += 1 }
+            inside[f.at(x, y, z)] = deep != 0
         }
     } }
+    let hidden = buried(points, triangles, low, count)
+    for k in 0..triangles.len() {
+        let t = triangles[k]
+        let (a, b, c) = (points[t[0].to_u64()].sub(low), points[t[1].to_u64()].sub(low), points[t[2].to_u64()].sub(low))
+        let (least, most) = (a.min(b).min(c), a.max(b).max(c))
+        for z in reached(least.z, most.z, count[2]) { for y in reached(least.y, most.y, count[1]) { for x in reached(least.x, most.x, count[0]) {
+            let i = f.at(x, y, z)
+            if hidden[k] && inside[i] { continue }
+            let p = math.Vec3.new(x.to_f32() * CELL, y.to_f32() * CELL, z.to_f32() * CELL)
+            let d = p.distance(mixed(a, b, c, nearest_in(a, b, c, p)))
+            if d < f.far[i] { f.far[i] = d }
+        } } }
+    }
+    for i in 0..f.far.len() { if inside[i] { f.far[i] = -f.far[i] } }
     f
 }
 
@@ -181,13 +221,38 @@ test "cloth over a hem that is folded over stays outside of it" {
     } }
 }
 
-test "a field tells how far places are from a skin" {
-    // A ball out of rings, 20 cm wide.
+/// A ball out of rings, 20 cm wide.
+priv fn ball(middle: math.Vec3) -> (Vec<math.Vec3>, Vec<[u32; 3]>) {
     let (points, triangles): (Vec<math.Vec3>, Vec<[u32; 3]>) = ([math.Vec3.new(0.0, -0.1, 0.0)], [])
     for i in 1..20u32 { for k in 0..40u32 { let (a, b) = (i.to_f32() / 20.0 * std.f32.PI, k.to_f32() / 20.0 * std.f32.PI); points.push(math.Vec3.new(std.f32.sin(a) * std.f32.cos(b), -std.f32.cos(a), std.f32.sin(a) * std.f32.sin(b)).scale(0.1)) } }
     points.push(math.Vec3.new(0.0, 0.1, 0.0))
     let at: fn(u32, u32) -> u32 = { i, k => if i == 0 { 0 } else if i == 20 { 761 } else { 1 + (i - 1) * 40 + k % 40 } }
     for i in 0..20u32 { for k in 0..40u32 { for t in [[at(i, k), at(i + 1, k), at(i + 1, k + 1)], [at(i, k), at(i + 1, k + 1), at(i, k + 1)]] { if t[0] != t[1] && t[1] != t[2] && t[2] != t[0] { triangles.push(t) } } } }
+    ([p.add(middle) for p in points], triangles)
+}
+
+test "where two parts of a body overlap is inside of it, and the way out from there goes out of both" {
+    let (points, triangles) = ball(math.Vec3.ZERO)
+    let (more, others) = ball(math.Vec3.new(0.0, 0.12, 0.0))
+    for t in others { triangles.push([t[0] + points.len().to_u32(), t[1] + points.len().to_u32(), t[2] + points.len().to_u32()]) }
+    points.append_move(more)
+    let f = Field.of(points, triangles)
+    // Up through the middle of both, the lower end of the upper ball is at 2 cm and the upper end of the lower one at 10 cm.
+    for i in 0..29 { let y = -0.06 + 0.01 * i.to_f32() * 0.8; if f.off(math.Vec3.new(0.0, y, 0.0)) > -REACH + 0.001 { std.test.fail_msg("$y up in the middle is ${f.off(math.Vec3.new(0.0, y, 0.0))} from the skin") } }
+    // Around the waist that they have together, 8 cm wide, from a little inside of it.
+    for k in 0..12 {
+        let a = k.to_f32() / 6.0 * std.f32.PI
+        let way = math.Vec3.new(std.f32.cos(a), 0.0, std.f32.sin(a))
+        for (wide, y) in [(0.068f32, 0.06f32), (0.075, 0.04), (0.075, 0.08)] {
+            let (far, out) = f.look(way.scale(wide).add(math.Vec3.Y.scale(y)))
+            if far >= 0.0 || out.dot(way) < 0.5 { std.test.fail_msg("$wide from the middle at $y it is $far from the skin, with a way out that is ${out.dot(way)} of straight") }
+        }
+        assert f.off(way.scale(0.09).add(math.Vec3.Y.scale(0.06))) > 0.004
+    }
+}
+
+test "a field tells how far places are from a skin" {
+    let (points, triangles) = ball(math.Vec3.ZERO)
     let f = Field.of(points, triangles)
     for i in 0..60 {
         let way = math.Vec3.new(std.f32.sin(i.to_f32() * 1.7), std.f32.cos(i.to_f32() * 2.3), std.f32.sin(i.to_f32() * 0.9 + 1.0)).normalize_or_zero()

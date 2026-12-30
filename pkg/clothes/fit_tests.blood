@@ -462,6 +462,24 @@ test "trousers go on over feet that point down, and their pieces lie in their or
     }
 }
 
+test "the way out from the seam of a collar goes around the neck, also where the seam lies right over the middle of it" {
+    provide { std.sys.Host } {
+        let b = plain_body_in(1.78, 1.0, false)
+        let (faults, m): (Vec<Fault>, Measures) = ([], b.measures())
+        let jacket = read_example("jacket")?.graded(m)?
+        let l = jacket.layout(m, "the body", mut faults)
+        let s = b.stand(m)
+        // With a neck that begins lower than the seam, the front and the back meet over its middle.
+        s.top -= 0.04
+        let .Some(c) = jacket.collar(jacket.find("collar") ?? 0, l, s) else { assert false }
+        for f in c.seam {
+            // The ends of the seam are in front, and its middle behind.
+            let behind = f.on.x.abs() < c.seam[c.seam.len() - 1].on.x * 0.2
+            if (f.out.length() - 1.0).abs() > 0.001 || (behind && f.out.z > -0.5) { std.test.fail_msg("at ${f.on.x} m along the collar the way out is ${f.out.x} aside and ${f.out.z} ahead") }
+        }
+    }
+}
+
 test "the legs of trousers come back when they got through each other" {
     provide { std.sys.Host } {
         let b = plain_body_in(1.7, 1.15, true)
