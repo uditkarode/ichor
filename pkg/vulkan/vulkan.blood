@@ -551,6 +551,8 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let o: Order = load(cmd.raw)
         let s: State = load(o.state)
         let d = s.desk()
+        // This order may read what was uploaded since it began.
+        s.submit_uploads(mut d)
         s.send(mut d, cmd.raw)
         let m: Moving = load(s.moving)
         m.busy = cmd.raw
