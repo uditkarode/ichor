@@ -2,7 +2,7 @@
 namespace ichor.clothes
 
 /// Triangles about `size` large over the panels and pockets of a garment, as a simulation has them.
-priv fn laid_out(g: Garment, size: f32) -> Vec<Laid> needs { std.test.Asserts } {
+fn laid_out(g: Garment, size: f32) -> Vec<Laid> needs { std.test.Asserts } {
     let out: Vec<Laid> = []
     for i in 0..g.pieces() {
         if i >= g.panels.len() && !g.patches[i - g.panels.len()].is_cloth() { continue }
@@ -14,7 +14,7 @@ priv fn laid_out(g: Garment, size: f32) -> Vec<Laid> needs { std.test.Asserts } 
     out
 }
 
-priv fn maker(g: view Garment, laid: [Laid], level: Distance) -> Maker {
+fn maker(g: view Garment, laid: [Laid], level: Distance) -> Maker {
     let relief = Relief.new(g)
     let finder = Finder.new(g.pieces(), laid)
     let simulated = [finder.has(i.to_u32()) for i in 0..g.pieces()]

@@ -123,7 +123,8 @@ fn thickness(fabric: str) -> f32 { if ichor.scene.measured(ichor.scene.fabric_nu
 struct Band { piece: u32, line: Course, finish: Finish, seed: u32, edges: Vec<u32> = [] }
 
 /// A row of stitches on a piece. Each stitch goes from one of the `holes` to the next, which are places along the line, and `at` is where they are.
-struct Row { piece: u32, line: Course, holes: Vec<f32>, at: Vec<math.Vec2>, thick: f32, thread: math.Vec3, chain: bool }
+/// It is the row `number` of the band that it lies beside, counted from the edge.
+struct Row { piece: u32, line: Course, holes: Vec<f32>, at: Vec<math.Vec2>, thick: f32, thread: math.Vec3, band: u32, number: u32 }
 
 /// Where the needle went in: the number of a row, and that of the hole in it.
 @derive(Copy) struct Hole { row: u32, hole: u32 }
@@ -276,7 +277,8 @@ priv fn Garment.finishes(g: Garment) -> Vec<Vec<Finish>> {
             let fabric = g.piece(top.piece).fabric
             let t = thickness(fabric) * PRESSED
             let (waves, every) = puckers(fabric, w.pucker)
-            let held = w.rows > 0
+            // What is overlocked lies to one side, and the lower piece goes on flat below the seam.
+            let held = w.rows > 0 || (w.kind == "overlock" && w.loopers is .Some(_))
             // Two more layers lie in a felled seam. Where nothing is stitched down, both pieces bend inward, and what is left over lies to one side or to both.
             let (rise, lower) = if w.kind == "flat felled" { (2.0 * t, 0.0f32) } else if held { (1.8 * t, 0.0f32) } else if w.kind == "overlock" { (1.7 * t, 0.0f32) } else { (0.9 * t, 0.9 * t) }
             out[top.piece.to_u64()][top.edge.to_u64()] = Finish { ending: .Lap, sewing: w.clone(), rise, wide: w.allowance, stack: 2.0 * t, waves, every, other: .Some(under), turned: s.turned }
@@ -373,7 +375,7 @@ priv fn Course.longer(l: Course, by: f32) -> Course {
 }
 
 /// Whole stitches along a line, some a little longer than others as a machine makes them.
-priv fn holes_along(long: f32, stitch: f32, seed: u32) -> Vec<f32> {
+fn holes_along(long: f32, stitch: f32, seed: u32) -> Vec<f32> {
     let n = std.num.max(std.f32.round(long / stitch).to_u64(), 1)
     let out: Vec<f32> = []
     for i in 0..=n {
@@ -487,7 +489,7 @@ priv fn Relief.add_rows(mut r: Relief, g: Garment) {
                 if line.points.len() < 2 { continue }
                 let holes = holes_along(line.long(), w.stitch, r.bands[b].seed * 5 + k)
                 let at = [line.at(s).0 for s in holes]
-                r.rows.push(Row { piece: r.bands[b].piece, line, holes, at, thick: w.thick, thread: w.thread, chain: w.chain })
+                r.rows.push(Row { piece: r.bands[b].piece, line, holes, at, thick: w.thick, thread: w.thread, band: b.to_u32(), number: k })
             }
         }
     }
