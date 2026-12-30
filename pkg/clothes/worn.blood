@@ -252,8 +252,12 @@ fn Garment.color_at(g: Garment, r: Relief, piece: u32, p: Panel, at: math.Vec2, 
     for k in 0..g.wear.len() { let m = g.wear[k]; if m.what != "dirt" && m.what != "whiskers" { marks += m.amount * m.at_place(r, piece, at, 500 + k.to_u32() * 3) } }
     let creases: f32 = 0.0
     for c in r.ridges { if c.piece == piece { creases += c.amount * c.rubbed(at) } }
-    let rub = 0.26 * b.crest + 0.17 * std.f32.min(b.layers, 2.2) + 0.24 * b.step + 0.46 * b.edge - 0.20 * b.held
-    let faded = w.fade * (0.82 + 0.55 * marks) + w.uneven * (rub * (0.55 + 0.45 * std.f32.clamp(marks, 0.0, 1.0)) + 0.34 * marks + 0.62 * creases + 0.08 * streaks + 0.16 * fold.broad * (0.8 + 0.35 * clouds) + 0.44 * fold.line * std.f32.max(0.62 + 0.5 * wander2(24 + piece, bolt.x / 0.013, bolt.y / 0.013) + 0.35 * wander2(25 + piece, bolt.x / 0.004, bolt.y / 0.004), 0.0)) + 0.03 * clouds
+    // What lies on top of the rest is rubbed first: a belt loop more than a pocket.
+    let on_top = if piece.to_u64() < g.panels.len() { 0.0 } else { std.f32.min(std.f32.max(r.lift(g, piece, at), 0.0) / 0.001, 3.5) }
+    let rub = 0.42 * b.crest + 0.17 * std.f32.min(b.layers, 2.2) + 0.26 * b.step + 0.48 * b.edge - 0.20 * b.held + 0.07 * on_top
+    // Folds wear where the wearer and the world rub them, which the marks of the file say.
+    let used = 0.3 + 0.7 * std.f32.clamp(marks * 1.6, 0.0, 1.0)
+    let faded = w.fade * (0.82 + 0.55 * marks) + w.uneven * (rub * (0.55 + 0.45 * std.f32.clamp(marks, 0.0, 1.0)) + 0.34 * marks + 0.62 * creases + 0.035 * streaks + 0.16 * used * fold.broad * (0.8 + 0.35 * clouds) + 0.44 * used * fold.line * std.f32.max(0.62 + 0.5 * wander2(24 + piece, bolt.x / 0.013, bolt.y / 0.013) + 0.35 * wander2(25 + piece, bolt.x / 0.004, bolt.y / 0.004), 0.0)) + 0.03 * clouds
     let left = std.f32.exp(-5.5 * std.f32.clamp(faded, 0.0, 1.05))
     let c = math.Vec3.new(dyed(p.dye.x, CLEAN.x, left), dyed(p.dye.y, CLEAN.y, left), dyed(p.dye.z, CLEAN.z, left))
     r.thread_at(piece, at) ?? c

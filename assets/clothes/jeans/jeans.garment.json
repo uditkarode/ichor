@@ -5,9 +5,9 @@
  "license": "MIT",
  "order": 10,
  "fabric": "denim",
- "dye": "#27344a",
+ "dye": "#333e4f",
  "wash": {
-  "fade": 0.3,
+  "fade": 0.24,
   "uneven": 0.7
  },
  "made_for": {
@@ -1588,11 +1588,11 @@
    "allowance": 0.0104,
    "pucker": 0.55,
    "rows": 2,
-   "thread": "#a07a45",
+   "thread": "#ab935f",
    "from_edge": 0.0016,
    "gap": 0.0064,
    "stitch": 0.0033,
-   "thick": 0.00055
+   "thick": 0.00043
   },
   {
    "seam": [
@@ -1613,10 +1613,10 @@
    "allowance": 0.0125,
    "pucker": 0.5,
    "rows": 1,
-   "thread": "#a07a45",
+   "thread": "#ab935f",
    "from_edge": 0.0016,
    "stitch": 0.0033,
-   "thick": 0.00055
+   "thick": 0.00043
   },
   {
    "seam": [
@@ -1627,10 +1627,10 @@
    "allowance": 0.0125,
    "pucker": 0.5,
    "rows": 1,
-   "thread": "#a07a45",
+   "thread": "#ab935f",
    "from_edge": 0.0016,
    "stitch": 0.0033,
-   "thick": 0.00055
+   "thick": 0.00043
   },
   {
    "seam": [
@@ -1641,11 +1641,11 @@
    "allowance": 0.0104,
    "pucker": 0.5,
    "rows": 2,
-   "thread": "#a07a45",
+   "thread": "#ab935f",
    "from_edge": 0.0016,
    "gap": 0.0064,
    "stitch": 0.0033,
-   "thick": 0.00055
+   "thick": 0.00043
   },
   {
    "seam": [
@@ -1656,11 +1656,11 @@
    "allowance": 0.0104,
    "pucker": 0.55,
    "rows": 2,
-   "thread": "#a07a45",
+   "thread": "#ab935f",
    "from_edge": 0.0016,
    "gap": 0.0064,
    "stitch": 0.0033,
-   "thick": 0.00055
+   "thick": 0.00043
   },
   {
    "seam": [
@@ -1681,10 +1681,10 @@
    "allowance": 0.0125,
    "pucker": 0.5,
    "rows": 1,
-   "thread": "#a07a45",
+   "thread": "#ab935f",
    "from_edge": 0.0016,
    "stitch": 0.0033,
-   "thick": 0.00055
+   "thick": 0.00043
   },
   {
    "seam": [
@@ -1695,10 +1695,10 @@
    "allowance": 0.0125,
    "pucker": 0.5,
    "rows": 1,
-   "thread": "#a07a45",
+   "thread": "#ab935f",
    "from_edge": 0.0016,
    "stitch": 0.0033,
-   "thick": 0.00055
+   "thick": 0.00043
   },
   {
    "seam": [
@@ -1709,11 +1709,11 @@
    "allowance": 0.0104,
    "pucker": 0.5,
    "rows": 2,
-   "thread": "#a07a45",
+   "thread": "#ab935f",
    "from_edge": 0.0016,
    "gap": 0.0064,
    "stitch": 0.0033,
-   "thick": 0.00055
+   "thick": 0.00043
   },
   {
    "seam": [
@@ -1724,11 +1724,11 @@
    "allowance": 0.0104,
    "pucker": 0.5,
    "rows": 2,
-   "thread": "#a07a45",
+   "thread": "#ab935f",
    "from_edge": 0.0016,
    "gap": 0.0064,
    "stitch": 0.0033,
-   "thick": 0.00055
+   "thick": 0.00043
   },
   {
    "seam": [
@@ -1739,11 +1739,11 @@
    "allowance": 0.0104,
    "pucker": 0.5,
    "rows": 2,
-   "thread": "#a07a45",
+   "thread": "#ab935f",
    "from_edge": 0.0016,
    "gap": 0.0064,
    "stitch": 0.0033,
-   "thick": 0.00055
+   "thick": 0.00043
   },
   {
    "seam": [
@@ -1754,11 +1754,11 @@
    "allowance": 0.0104,
    "pucker": 0.5,
    "rows": 2,
-   "thread": "#a07a45",
+   "thread": "#ab935f",
    "from_edge": 0.0016,
    "gap": 0.0064,
    "stitch": 0.0033,
-   "thick": 0.00055
+   "thick": 0.00043
   },
   {
    "seam": [
@@ -1777,10 +1777,10 @@
    "pucker": 0.35,
    "stitches": "chain",
    "rows": 1,
-   "thread": "#a07a45",
+   "thread": "#ab935f",
    "from_edge": 0.0016,
    "stitch": 0.0033,
-   "thick": 0.00055
+   "thick": 0.00043
   }
  ],
  "hems": [
@@ -1790,13 +1790,13 @@
    "fold": 0.0127,
    "turns": 2,
    "rows": 1,
-   "thread": "#a07a45",
+   "thread": "#ab935f",
    "from_edge": 0.0109,
    "stitch": 0.0033,
-   "thick": 0.00055,
+   "thick": 0.00043,
    "stitches": "chain",
-   "pucker": 0.7,
-   "twist": 0.75
+   "pucker": 1.0,
+   "twist": 0.8
   },
   {
    "panel": "back_left",
@@ -1804,13 +1804,13 @@
    "fold": 0.0127,
    "turns": 2,
    "rows": 1,
-   "thread": "#a07a45",
+   "thread": "#ab935f",
    "from_edge": 0.0109,
    "stitch": 0.0033,
-   "thick": 0.00055,
+   "thick": 0.00043,
    "stitches": "chain",
-   "pucker": 0.7,
-   "twist": 0.75
+   "pucker": 1.0,
+   "twist": 0.8
   },
   {
    "panel": "front_left",
@@ -1818,11 +1818,11 @@
    "fold": 0.0118,
    "turns": 1,
    "rows": 2,
-   "thread": "#a07a45",
+   "thread": "#ab935f",
    "from_edge": 0.0018,
    "gap": 0.0064,
    "stitch": 0.0033,
-   "thick": 0.00055,
+   "thick": 0.00043,
    "pucker": 0.45
   },
   {
@@ -1831,13 +1831,13 @@
    "fold": 0.0127,
    "turns": 2,
    "rows": 1,
-   "thread": "#a07a45",
+   "thread": "#ab935f",
    "from_edge": 0.0109,
    "stitch": 0.0033,
-   "thick": 0.00055,
+   "thick": 0.00043,
    "stitches": "chain",
-   "pucker": 0.7,
-   "twist": 0.75
+   "pucker": 1.0,
+   "twist": 0.8
   },
   {
    "panel": "back_right",
@@ -1845,13 +1845,13 @@
    "fold": 0.0127,
    "turns": 2,
    "rows": 1,
-   "thread": "#a07a45",
+   "thread": "#ab935f",
    "from_edge": 0.0109,
    "stitch": 0.0033,
-   "thick": 0.00055,
+   "thick": 0.00043,
    "stitches": "chain",
-   "pucker": 0.7,
-   "twist": 0.75
+   "pucker": 1.0,
+   "twist": 0.8
   },
   {
    "panel": "front_right",
@@ -1859,11 +1859,11 @@
    "fold": 0.0118,
    "turns": 1,
    "rows": 2,
-   "thread": "#a07a45",
+   "thread": "#ab935f",
    "from_edge": 0.0018,
    "gap": 0.0064,
    "stitch": 0.0033,
-   "thick": 0.00055,
+   "thick": 0.00043,
    "pucker": 0.45
   },
   {
@@ -1872,10 +1872,10 @@
    "fold": 0.039,
    "turns": 1,
    "rows": 1,
-   "thread": "#a07a45",
+   "thread": "#ab935f",
    "from_edge": 0.0022,
    "stitch": 0.0033,
-   "thick": 0.00055,
+   "thick": 0.00043,
    "pucker": 0.25
   },
   {
@@ -1884,10 +1884,10 @@
    "fold": 0.011,
    "turns": 1,
    "rows": 1,
-   "thread": "#a07a45",
+   "thread": "#ab935f",
    "from_edge": 0.0018,
    "stitch": 0.0033,
-   "thick": 0.00055
+   "thick": 0.00043
   },
   {
    "panel": "waistband",
@@ -1895,10 +1895,10 @@
    "fold": 0.0102,
    "turns": 1,
    "rows": 1,
-   "thread": "#a07a45",
+   "thread": "#ab935f",
    "from_edge": 0.0018,
    "stitch": 0.0033,
-   "thick": 0.00055
+   "thick": 0.00043
   },
   {
    "panel": "waistband",
@@ -1906,10 +1906,10 @@
    "fold": 0.011,
    "turns": 1,
    "rows": 1,
-   "thread": "#a07a45",
+   "thread": "#ab935f",
    "from_edge": 0.0018,
    "stitch": 0.0033,
-   "thick": 0.00055
+   "thick": 0.00043
   },
   {
    "panel": "front_left",
@@ -1923,11 +1923,11 @@
    "fold": 0.0125,
    "turns": 2,
    "rows": 2,
-   "thread": "#a07a45",
+   "thread": "#ab935f",
    "from_edge": 0.002,
    "gap": 0.0075,
    "stitch": 0.0033,
-   "thick": 0.00055
+   "thick": 0.00043
   },
   {
    "panel": "back_pocket_right",
@@ -1935,11 +1935,11 @@
    "fold": 0.0125,
    "turns": 2,
    "rows": 2,
-   "thread": "#a07a45",
+   "thread": "#ab935f",
    "from_edge": 0.002,
    "gap": 0.0075,
    "stitch": 0.0033,
-   "thick": 0.00055
+   "thick": 0.00043
   },
   {
    "panel": "coin_pocket",
@@ -1947,10 +1947,10 @@
    "fold": 0.011,
    "turns": 1,
    "rows": 1,
-   "thread": "#a07a45",
+   "thread": "#ab935f",
    "from_edge": 0.0088,
    "stitch": 0.0033,
-   "thick": 0.00055
+   "thick": 0.00043
   }
  ],
  "patches": [
@@ -2022,11 +2022,11 @@
    ],
    "sewing": {
     "rows": 2,
-    "thread": "#a07a45",
+    "thread": "#ab935f",
     "from_edge": 0.0018,
     "gap": 0.0064,
     "stitch": 0.0033,
-    "thick": 0.00055,
+    "thick": 0.00043,
     "allowance": 0.0105,
     "pucker": 0.5
    }
@@ -2099,11 +2099,11 @@
    ],
    "sewing": {
     "rows": 2,
-    "thread": "#a07a45",
+    "thread": "#ab935f",
     "from_edge": 0.0018,
     "gap": 0.0064,
     "stitch": 0.0033,
-    "thick": 0.00055,
+    "thick": 0.00043,
     "allowance": 0.0105,
     "pucker": 0.5
    }
@@ -2170,11 +2170,11 @@
    ],
    "sewing": {
     "rows": 2,
-    "thread": "#a07a45",
+    "thread": "#ab935f",
     "from_edge": 0.0018,
     "gap": 0.0064,
     "stitch": 0.0033,
-    "thick": 0.00055,
+    "thick": 0.00043,
     "allowance": 0.0105,
     "pucker": 0.5
    }
@@ -2248,11 +2248,11 @@
    "under": "front_left",
    "sewing": {
     "rows": 2,
-    "thread": "#a07a45",
+    "thread": "#ab935f",
     "from_edge": 0.0012,
     "gap": 0.0064,
     "stitch": 0.0033,
-    "thick": 0.00055,
+    "thick": 0.00043,
     "pucker": 0.4
    }
   },
@@ -2328,11 +2328,11 @@
    ],
    "sewing": {
     "rows": 2,
-    "thread": "#a07a45",
+    "thread": "#ab935f",
     "from_edge": 0.0023,
     "gap": 0.0074,
     "stitch": 0.003,
-    "thick": 0.00055,
+    "thick": 0.00043,
     "pucker": 0.3
    }
   },
@@ -2408,11 +2408,11 @@
    ],
    "sewing": {
     "rows": 2,
-    "thread": "#a07a45",
+    "thread": "#ab935f",
     "from_edge": 0.0023,
     "gap": 0.0074,
     "stitch": 0.003,
-    "thick": 0.00055,
+    "thick": 0.00043,
     "pucker": 0.3
    }
   },
@@ -2488,11 +2488,11 @@
    ],
    "sewing": {
     "rows": 2,
-    "thread": "#a07a45",
+    "thread": "#ab935f",
     "from_edge": 0.0023,
     "gap": 0.0074,
     "stitch": 0.003,
-    "thick": 0.00055,
+    "thick": 0.00043,
     "pucker": 0.3
    }
   },
@@ -2568,11 +2568,11 @@
    ],
    "sewing": {
     "rows": 2,
-    "thread": "#a07a45",
+    "thread": "#ab935f",
     "from_edge": 0.0023,
     "gap": 0.0074,
     "stitch": 0.003,
-    "thick": 0.00055,
+    "thick": 0.00043,
     "pucker": 0.3
    }
   },
@@ -2648,11 +2648,11 @@
    ],
    "sewing": {
     "rows": 2,
-    "thread": "#a07a45",
+    "thread": "#ab935f",
     "from_edge": 0.0023,
     "gap": 0.0074,
     "stitch": 0.003,
-    "thick": 0.00055,
+    "thick": 0.00043,
     "pucker": 0.3
    }
   },
@@ -2727,13 +2727,13 @@
     }
    ],
    "fabric": "leather",
-   "dye": "#8a5330",
+   "dye": "#6f5a42",
    "sewing": {
     "rows": 1,
-    "thread": "#a07a45",
+    "thread": "#ab935f",
     "from_edge": 0.0028,
     "stitch": 0.0036,
-    "thick": 0.00055
+    "thick": 0.00043
    }
   }
  ],
@@ -2861,7 +2861,7 @@
     0.2
    ],
    "turn": 90,
-   "thread": "#a07a45"
+   "thread": "#ab935f"
   },
   {
    "panel": "back_pocket_left",
@@ -2874,7 +2874,7 @@
     0.2
    ],
    "turn": 90,
-   "thread": "#a07a45"
+   "thread": "#ab935f"
   },
   {
    "panel": "back_pocket_right",
@@ -2887,7 +2887,7 @@
     0.2
    ],
    "turn": 90,
-   "thread": "#a07a45"
+   "thread": "#ab935f"
   },
   {
    "panel": "back_pocket_right",
@@ -2900,7 +2900,7 @@
     0.2
    ],
    "turn": 90,
-   "thread": "#a07a45"
+   "thread": "#ab935f"
   },
   {
    "panel": "front_left",
@@ -2913,7 +2913,7 @@
     0.2
    ],
    "turn": 25,
-   "thread": "#a07a45"
+   "thread": "#ab935f"
   },
   {
    "panel": "loop_1",
@@ -2926,7 +2926,7 @@
     0.18
    ],
    "turn": 0,
-   "thread": "#a07a45"
+   "thread": "#ab935f"
   },
   {
    "panel": "loop_1",
@@ -2939,7 +2939,7 @@
     0.18
    ],
    "turn": 0,
-   "thread": "#a07a45"
+   "thread": "#ab935f"
   },
   {
    "panel": "loop_2",
@@ -2952,7 +2952,7 @@
     0.18
    ],
    "turn": 0,
-   "thread": "#a07a45"
+   "thread": "#ab935f"
   },
   {
    "panel": "loop_2",
@@ -2965,7 +2965,7 @@
     0.18
    ],
    "turn": 0,
-   "thread": "#a07a45"
+   "thread": "#ab935f"
   },
   {
    "panel": "loop_3",
@@ -2978,7 +2978,7 @@
     0.18
    ],
    "turn": 0,
-   "thread": "#a07a45"
+   "thread": "#ab935f"
   },
   {
    "panel": "loop_3",
@@ -2991,7 +2991,7 @@
     0.18
    ],
    "turn": 0,
-   "thread": "#a07a45"
+   "thread": "#ab935f"
   },
   {
    "panel": "loop_4",
@@ -3004,7 +3004,7 @@
     0.18
    ],
    "turn": 0,
-   "thread": "#a07a45"
+   "thread": "#ab935f"
   },
   {
    "panel": "loop_4",
@@ -3017,7 +3017,7 @@
     0.18
    ],
    "turn": 0,
-   "thread": "#a07a45"
+   "thread": "#ab935f"
   },
   {
    "panel": "loop_5",
@@ -3030,7 +3030,7 @@
     0.18
    ],
    "turn": 0,
-   "thread": "#a07a45"
+   "thread": "#ab935f"
   },
   {
    "panel": "loop_5",
@@ -3043,7 +3043,7 @@
     0.18
    ],
    "turn": 0,
-   "thread": "#a07a45"
+   "thread": "#ab935f"
   }
  ],
  "wear": [
@@ -3102,6 +3102,48 @@
    ],
    "turn": 0,
    "amount": 0.42
+  },
+  {
+   "what": "fade",
+   "panel": "back_left",
+   "at": [
+    0.8,
+    23.75
+   ],
+   "size": [
+    15.0,
+    30.0
+   ],
+   "turn": 0,
+   "amount": 0.35
+  },
+  {
+   "what": "fade",
+   "panel": "front_left",
+   "at": [
+    0.0,
+    8.55
+   ],
+   "size": [
+    17.0,
+    15.0
+   ],
+   "turn": 0,
+   "amount": 0.3
+  },
+  {
+   "what": "fade",
+   "panel": "front_left",
+   "at": [
+    0.0,
+    25.65
+   ],
+   "size": [
+    12.0,
+    26.0
+   ],
+   "turn": 0,
+   "amount": 0.22
   },
   {
    "what": "whiskers",
@@ -3498,6 +3540,48 @@
    ],
    "turn": 0,
    "amount": 0.42
+  },
+  {
+   "what": "fade",
+   "panel": "back_right",
+   "at": [
+    -0.8,
+    23.75
+   ],
+   "size": [
+    15.0,
+    30.0
+   ],
+   "turn": 0,
+   "amount": 0.35
+  },
+  {
+   "what": "fade",
+   "panel": "front_right",
+   "at": [
+    0.0,
+    8.55
+   ],
+   "size": [
+    17.0,
+    15.0
+   ],
+   "turn": 0,
+   "amount": 0.3
+  },
+  {
+   "what": "fade",
+   "panel": "front_right",
+   "at": [
+    0.0,
+    25.65
+   ],
+   "size": [
+    12.0,
+    26.0
+   ],
+   "turn": 0,
+   "amount": 0.22
   },
   {
    "what": "whiskers",
