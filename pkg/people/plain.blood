@@ -12,6 +12,10 @@ priv struct PlainLimb { bone: str, a: math.Vec3, b: math.Vec3, from_: f32, to: f
 /// Meters between the points of what is drawn near by and farther away, and of the solid that cloth lies on.
 priv const PLAIN_STEPS: [f32; 2] = [0.01, 0.022]
 priv const PLAIN_SOLID: f32 = 0.0125
+/// Meters from the ground to the top of the head and to the eyes at rest, and to the joints of the toes in the first pose of `m_idle_neutral_01`.
+priv const PLAIN_HEIGHT: f32 = 1.79
+priv const PLAIN_EYES: f32 = 1.665
+priv const PLAIN_BALL: f32 = 0.0073
 /// Limbs that are nearer to each other than this many meters flow together, and up to that distance skin moves with both.
 priv const FLOWS: f32 = 0.025
 priv const SHARES: f32 = 0.05
@@ -306,11 +310,11 @@ pub fn write_plain_body(folder: str, name: str) needs { std.sys.Fs } fails { std
     let first = bones.len()
     nodes.push("{\"name\":\"$name\",\"mesh\":0,\"skin\":0,\"extensions\":{\"MSFT_lod\":{\"ids\":[${first + 1}]}}}")
     nodes.push("{\"name\":\"$name farther away\",\"mesh\":1,\"skin\":0}")
-    nodes.push("{\"name\":\"$name solid\",\"mesh\":2,\"skin\":0,\"extras\":{\"solid\":true}}")
+    nodes.push("{\"name\":\"$name solid\",\"mesh\":2,\"skin\":0,\"extras\":{\"solid\":\"cloth\"}}")
     let bind = f.add(binds, 5126, "MAT4", bones.len(), "")
     let joints = std.text.join(["$i" for i in 0..bones.len()], ",")
     let named = std.text.join(["\"${b.role}\":\"${b.name}\"" for b in bones], ",")
-    let text = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"ichor plain body\"},\"extensionsUsed\":[\"MSFT_lod\"],\"scene\":0,\"scenes\":[{\"nodes\":[0,$first,${first + 2}]}],\"nodes\":[${std.text.join(nodes, ",")}],\"meshes\":[${std.text.join(meshes, ",")}],\"skins\":[{\"joints\":[$joints],\"inverseBindMatrices\":$bind,\"extras\":{\"person\":\"man\",\"bones\":{$named}}}],\"materials\":[{\"name\":\"skin\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.62,0.44,0.34,1.0],\"metallicFactor\":0,\"roughnessFactor\":0.55},\"extras\":{\"is\":\"skin\",\"layer\":\"skin\"}}],\"accessors\":[${std.text.join(f.accessors, ",")}],\"bufferViews\":[${std.text.join(f.views, ",")}],\"buffers\":[{\"uri\":\"$name.bin\",\"byteLength\":${f.bytes.len()}}]}"
+    let text = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"ichor plain body\",\"extras\":{\"about\":\"a body without clothes, made out of numbers\",\"source\":\"made by the engine itself\",\"license\":\"own work\"}},\"extensionsUsed\":[\"MSFT_lod\"],\"scene\":0,\"scenes\":[{\"nodes\":[0,$first,${first + 2}]}],\"nodes\":[${std.text.join(nodes, ",")}],\"meshes\":[${std.text.join(meshes, ",")}],\"skins\":[{\"joints\":[$joints],\"inverseBindMatrices\":$bind,\"extras\":{\"person\":\"man\",\"height\":$PLAIN_HEIGHT,\"eyes\":$PLAIN_EYES,\"ball\":$PLAIN_BALL,\"bones\":{$named}}}],\"materials\":[{\"name\":\"skin\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.62,0.44,0.34,1.0],\"metallicFactor\":0,\"roughnessFactor\":0.55},\"extras\":{\"is\":\"skin\",\"layer\":\"skin\"}}],\"accessors\":[${std.text.join(f.accessors, ",")}],\"bufferViews\":[${std.text.join(f.views, ",")}],\"buffers\":[{\"uri\":\"$name.bin\",\"byteLength\":${f.bytes.len()}}]}"
     std.sys.Fs.make_dir_all(folder)?
     std.sys.Fs.write(std.path.join(folder, "$name.gltf"), std.bytes.of_str(text))?
     std.sys.Fs.write(std.path.join(folder, "$name.bin"), f.bytes.view_of().to_vec())?
@@ -330,7 +334,7 @@ test "a plain body is closed at every level and as large as a person" {
             high = high.max(p)
         }
         for t in solid.triangles { volume += solid.points[t[0].to_u64()].dot(solid.points[t[1].to_u64()].cross(solid.points[t[2].to_u64()])) / 6.0 }
-        assert low.y > -0.005 && low.y < 0.01 && high.y > 1.76 && high.y < 1.82
+        assert low.y > -0.005 && low.y < 0.01 && (high.y - PLAIN_HEIGHT).abs() < 0.005
         // Triangles that are seen from outside go counterclockwise, which makes the volume more than nothing. A person has 55 to 95 liters.
         assert volume > 0.055 && volume < 0.095
     }
@@ -384,6 +388,8 @@ test "the files of a plain body are read as a figure with bones, levels and a so
         assert solid.triangles.len() > 20000 && solid.triangles.len() < 40000
         let still = solid.posed(m, math.Transform.IDENTITY)
         for i in 0..still.len() { assert still[i].distance(solid.points[i]) < 1.0e-4 }
+
+        for i in 0..k.names.len() { if k.names[i] == "LEye" { assert (k.places(k.rest)[i].translation.y - PLAIN_EYES).abs() < 1.0e-4 } }
 
         // Bones lead back to the poses that they are from.
         let bow = [p for p in k.rest]

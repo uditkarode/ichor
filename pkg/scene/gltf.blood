@@ -53,7 +53,7 @@ namespace ichor.scene
 }
 /// Someone who sits or stands at a node and looks along its -z, as `Placed` has it. `way` has x and z of each corner. What is below a node that
 /// `swings` hangs from its top and moves in the wind, and a mesh that is `loose` can be pushed.
-@derive(std.Json) priv struct GNodeExtras { person: str = "", clip: str = "", time: f64 = 0.0, pace: f64 = 1.0, seat: f64 = 0.0, dye: Vec<f64> = [], keeps: f64 = 1.0, hair: Vec<f64> = [], alive: f64 = 0.0, swings: f64 = 0.0, loose: f64 = 0.0, walk: str = "", way: Vec<f64> = [], solid: bool = false }
+@derive(std.Json) priv struct GNodeExtras { person: str = "", clip: str = "", time: f64 = 0.0, pace: f64 = 1.0, seat: f64 = 0.0, dye: Vec<f64> = [], keeps: f64 = 1.0, hair: Vec<f64> = [], alive: f64 = 0.0, swings: f64 = 0.0, loose: f64 = 0.0, walk: str = "", way: Vec<f64> = [], solid: str = "" }
 @derive(std.Json) priv struct GSetting { name: str, value: f64 }
 @derive(std.Json) priv struct GSceneExtras { settings: Vec<GSetting> = [] }
 @derive(std.Json) priv struct GScene { nodes: Vec<u64> = [], extras: Option<GSceneExtras> }
@@ -385,7 +385,7 @@ pub fn takes_clothes(text: str) -> bool {
 }
 
 /// Whether a mesh is only there for cloth to lie on.
-fn is_solid(n: GNode) -> bool { if n.extras is .Some(e) { e.solid } else { false } }
+fn is_solid(n: GNode) -> bool { if n.extras is .Some(e) { e.solid == "cloth" } else { false } }
 
 priv fn solid_in(g: GFile, files: [std.bytes.Bytes], m: GMesh, slot: [u32]) -> RigSolid {
     let out = RigSolid { points: [], triangles: [], joints: [], weights: [] }
@@ -802,9 +802,9 @@ test "walls, ground and what asks for it have shadows in their joints" {
 }
 
 test "garments fit a figure with a solid and without clothes of its own" {
-    let figure: fn(str, str) -> str = { layer, solid => "{\"materials\":[{\"extras\":{\"layer\":\"skin\"}},{\"extras\":{\"layer\":\"$layer\"}}],\"nodes\":[{\"mesh\":0,\"skin\":0},{\"mesh\":1,\"skin\":0,\"extras\":{\"solid\":$solid}}]}" }
-    assert takes_clothes(figure("eyes", "true")) && !takes_clothes(figure("eyes", "false"))
-    assert !takes_clothes(figure("body", "true")) && !takes_clothes(figure("cloth", "true")) && !takes_clothes("no file")
+    let figure: fn(str, str) -> str = { layer, solid => "{\"materials\":[{\"extras\":{\"layer\":\"skin\"}},{\"extras\":{\"layer\":\"$layer\"}}],\"nodes\":[{\"mesh\":0,\"skin\":0},{\"mesh\":1,\"skin\":0,\"extras\":{\"solid\":\"$solid\"}}]}" }
+    assert takes_clothes(figure("eyes", "cloth")) && !takes_clothes(figure("eyes", "yes"))
+    assert !takes_clothes(figure("body", "cloth")) && !takes_clothes(figure("cloth", "cloth")) && !takes_clothes("no file")
 }
 
 test "a model says what its clothes are made of" {
