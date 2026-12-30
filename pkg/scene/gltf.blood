@@ -1,4 +1,4 @@
-/// Makes scenes and clips out of model files, which `open_file` and `open_model` have brought into a plain form of glTF 2.0.
+/// Makes scenes and clips out of model files, which `open_file` has brought into a plain form of glTF 2.0.
 namespace ichor.scene
 
 @derive(std.Json) priv struct GBuffer { uri: str = "" }
@@ -37,7 +37,8 @@ namespace ichor.scene
 @derive(std.Json) priv struct GPrimitive { attributes: GAttributes, indices: Option<u64>, material: Option<u64>, mode: u64 = 4 }
 @derive(std.Json) priv struct GMesh { name: str = "", primitives: Vec<GPrimitive> }
 @derive(std.Json) priv struct GLod { ids: Vec<u64> = [] }
-@derive(std.Json) priv struct GNodeExtensions { @std.Json(rename: "MSFT_lod") lod: Option<GLod> }
+@derive(std.Json) priv struct GVisibility { visible: bool = true }
+@derive(std.Json) priv struct GNodeExtensions { @std.Json(rename: "MSFT_lod") lod: Option<GLod>, @std.Json(rename: "KHR_node_visibility") visibility: Option<GVisibility> = .None }
 @derive(std.Json) priv struct GNode {
     name: str = ""
     mesh: Option<u64>
@@ -52,8 +53,9 @@ namespace ichor.scene
     extras: Option<GNodeExtras>
 }
 /// Someone who sits or stands at a node and looks along its -z, as `Placed` has it. `way` has x and z of each corner. What is below a node that
-/// `swings` hangs from its top and moves in the wind, and a mesh that is `loose` can be pushed.
-@derive(std.Json) priv struct GNodeExtras { person: str = "", clip: str = "", time: f64 = 0.0, pace: f64 = 1.0, seat: f64 = 0.0, dye: Vec<f64> = [], keeps: f64 = 1.0, hair: Vec<f64> = [], alive: f64 = 0.0, swings: f64 = 0.0, loose: f64 = 0.0, walk: str = "", way: Vec<f64> = [] }
+/// `swings` hangs from its top and moves in the wind, and a mesh that is `loose` can be pushed. What is `hidden` is not there, with all
+/// that is below it.
+@derive(std.Json) priv struct GNodeExtras { person: str = "", clip: str = "", time: f64 = 0.0, pace: f64 = 1.0, seat: f64 = 0.0, dye: Vec<f64> = [], keeps: f64 = 1.0, hair: Vec<f64> = [], alive: f64 = 0.0, swings: f64 = 0.0, loose: f64 = 0.0, walk: str = "", way: Vec<f64> = [], hidden: bool = false }
 @derive(std.Json) priv struct GSetting { name: str, value: f64 }
 @derive(std.Json) priv struct GSceneExtras { settings: Vec<GSetting> = [] }
 @derive(std.Json) priv struct GScene { nodes: Vec<u64> = [], extras: Option<GSceneExtras> }
@@ -126,8 +128,9 @@ priv fn picture_of(t: GTexture) -> Option<u64> {
 /// about the materials of people, when something shines ("night" for from dusk to dawn, and "dims" for what has less light then, "runs" for
 /// that with a pattern that moves), the index of refraction of what is around solid glass, how much dust lies on it, and what its bumps do:
 /// with "shadows" those of its normal map cast shadows on it in the sun, as those of walls and ground do, and with "carved" its triangles
-/// have their shape. `fabric` is what it is woven or knitted of, and `fabrics` a picture that says it for each place.
-@derive(std.Json) priv struct GMaterialExtras { is: str = "", like: str = "", layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, relief: str = "", fabric: str = "", fabrics: Option<GTextureRef> }
+/// have their shape. `fabric` is what it is woven or knitted of, and `fabrics` a picture that says it for each place. Without
+/// `vertex_colors` the colors of the corners in its meshes mean something else and don't show.
+@derive(std.Json) priv struct GMaterialExtras { is: str = "", like: str = "", layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, relief: str = "", fabric: str = "", fabrics: Option<GTextureRef>, vertex_colors: bool = true }
 @derive(std.Json) priv struct GSkin { joints: Vec<u64>, @std.Json(rename: "inverseBindMatrices") inverse_bind: Option<u64>, extras: Option<GFit> }
 /// What `tools/add_character.py` says about how clips fit a figure. `shifts` has x, y and z for each joint.
 @derive(std.Json) priv struct GFit { size: f64 = 1.0, shifts: Vec<f64> = [], face: f64 = 1.0, woman: bool = false }
@@ -139,7 +142,7 @@ priv fn picture_of(t: GTexture) -> Option<u64> {
 @derive(std.Json) priv struct GDds { source: u64 }
 @derive(std.Json) priv struct GTextureExtensions { @std.Json(rename: "MSFT_texture_dds") dds: Option<GDds>, @std.Json(rename: "EXT_texture_webp") webp: Option<GDds> = .None }
 @derive(std.Json) priv struct GTexture { source: Option<u64>, extensions: Option<GTextureExtensions> }
-@derive(std.Json) priv struct GImage { uri: str = "", @std.Json(rename: "bufferView") view: Option<u64> }
+@derive(std.Json) priv struct GImage { name: str = "", uri: str = "", @std.Json(rename: "bufferView") view: Option<u64> }
 @derive(std.Json) priv struct GPerspective { yfov: f64 = 0.9 }
 @derive(std.Json) priv struct GCamera { perspective: Option<GPerspective> }
 @derive(std.Json) priv struct GAsset { version: str = "2.0", generator: str = "" }
@@ -159,8 +162,6 @@ priv fn picture_of(t: GTexture) -> Option<u64> {
     cameras: Vec<GCamera> = []
     skins: Vec<GSkin> = []
     animations: Vec<GAnimation> = []
-    /// Whether other programs than the engine's tools have made it, so that its lamps are not made for the tint that all lamps get.
-    foreign: bool = false
 }
 
 /// Varnish from this roughness on is no mirror.
@@ -260,7 +261,8 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
         }
     }
     let shines = if m.extras is .Some(e) { e.shines.clone() } else { "" }
-    if shines == "" { out.emissive = if g.foreign { out.emissive.div(LAMP_TINT) } else { warm_light(out.emissive) } }
+    // All lamps get their tint later.
+    if shines == "" { out.emissive = out.emissive.div(LAMP_TINT) }
     if shines == "dims" { out.flags |= MATERIAL_SIGN }
     if shines == "runs" { out.flags |= MATERIAL_SIGN | MATERIAL_RUNS }
     if shines == "night" { out.flags |= MATERIAL_LANTERN } else { out.emissive = out.emissive.scale(lamp_gain(out.matter == .Lamp, out.emissive_texture != NO_TEXTURE)) }
@@ -480,14 +482,18 @@ priv fn nodes_in(a: GAnimation) -> Vec<u64> {
     out
 }
 
+/// Whether nobody is meant to see a node and what is below it.
+fn is_hidden(n: GNode) -> bool { if n.extras is .Some(e) { e.hidden } else { false } }
+
 /// The nodes of a file, to ask where its meshes are while its clips play.
 struct Nodes { g: GFile }
 
-/// Where the meshes without bones are at a moment, in the order in which `Scene.add_gltf` adds them.
-fn Nodes.meshes_at(n: Nodes, clips: [Clip], seconds: f32) -> Vec<math.Transform> {
+/// Where the meshes without bones are at a moment of those of its clips that `played` names by their places, in the order in which
+/// `Scene.add_gltf` adds them.
+fn Nodes.meshes_at(n: Nodes, clips: [Clip], played: [u64], seconds: f32) -> Vec<math.Transform> {
     let g = n.g
     let own = [local(x) for x in g.nodes]
-    for c in 0..clips.len() {
+    for c in played {
         let moved = nodes_in(g.animations[c])
         let tracks = [i.to_u32() for i in 0..moved.len()]
         let poses = clips[c].at(Skeleton { rest: [Pose {} for _ in moved] }, tracks, seconds)
@@ -498,6 +504,7 @@ fn Nodes.meshes_at(n: Nodes, clips: [Clip], seconds: f32) -> Vec<math.Transform>
     if g.scene < g.scenes.len() { for x in g.scenes[g.scene].nodes { todo.push((x, math.Transform.IDENTITY)) } }
     while (try todo.pop()).ok() is .Some(next) {
         let node = g.nodes[next.0]
+        if is_hidden(node) { continue }
         let world = next.1.mul(own[next.0])
         if node.mesh is .Some(m) && node.skin is .None { for p in g.meshes[m].primitives { if p.mode == 4 { out.push(world) } } }
         for c in node.children { todo.push((c, world)) }
@@ -508,7 +515,7 @@ fn Nodes.meshes_at(n: Nodes, clips: [Clip], seconds: f32) -> Vec<math.Transform>
 /// The clips in a `.gltf` or `.glb` file.
 pub fn load_clips(path: str) -> Vec<Clip> needs { std.sys.Fs } fails { std.sys.IoError, BadFile } { clips_of(open_file(path, [])?, path)? }
 
-priv fn clips_of(o: Opened, path: str) -> Vec<Clip> fails { BadFile } {
+fn clips_of(o: Opened, path: str) -> Vec<Clip> fails { BadFile } {
     let out: Vec<Clip> = []
     for a in o.g.animations {
         let seconds: f32 = 0.0
@@ -557,12 +564,14 @@ priv fn clips_of(o: Opened, path: str) -> Vec<Clip> fails { BadFile } {
 }
 
 /// Loads a model file as a scene. What has bones there stands still, as its file leaves it.
-pub fn load_model(path: str) -> Scene needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } { load_model_as(path, [])? }
+pub fn load_model(path: str) -> Scene needs { std.sys.Fs } fails { std.sys.IoError, BadFile } { load_model_as(FileModel { file: path.clone() })? }
 
-/// The same for a file about whose materials a game says something.
-pub fn load_model_as(path: str, said: [Said]) -> Scene needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
+/// The same for a file about which a game states something. Its size and turn stay those of the file.
+pub fn load_model_as(m: FileModel) -> Scene needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let s = Scene.new()
-    s.add_opened(open_model(path, said)?)
+    let o = open_file(m.file, m.said)?
+    o.leave_out(m.file, m.hidden)?
+    s.add_opened(o)
     let rigs = move s.rigs
     s.rigs = []
     for r in rigs { s.add_statue(r) }
@@ -611,7 +620,6 @@ pub fn Scene.add_gltf(mut s: Scene, path: str) needs { std.sys.Fs } fails { std.
 fn Scene.add_opened(mut s: Scene, o: Opened) {
     let g = o.g
     let files = o.files
-    for n in o.notes { s.notes.push(n.clone()) }
     let first_material = s.materials.len()
     for m in g.materials {
         let made = material(mut s, g, o.pictures, m)
@@ -673,6 +681,7 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
     while (try todo.pop()).ok() is .Some(next) {
         let (index, parent, owner, swings) = next
         let node = g.nodes[index]
+        if is_hidden(node) { continue }
         if node.extras is .Some(e) { swings = swings || e.swings != 0.0 }
         let world = parent.mul(local(node))
         if node.mesh is .Some(m) && node.skin is .Some(k) {
@@ -772,7 +781,9 @@ test "a light says when it shines, and signs are less bright than lamps" {
     assert m[1].flags & MATERIAL_SIGN != 0 && m[1].flags & MATERIAL_LANTERN == 0 && m[1].flags & MATERIAL_RUNS == 0
     assert m[4].flags & MATERIAL_SIGN != 0 && m[4].flags & MATERIAL_RUNS != 0
     assert m[0].emissive == math.Vec3.new(2.0, 1.0, 0.5)
-    assert m[1].emissive == m[0].emissive.scale(LAMP_GAIN) && m[3].emissive == m[1].emissive && m[2].emissive == m[0].emissive
+    // The tint that all lamps get later is taken out of what shines always.
+    let always = m[0].emissive.div(LAMP_TINT)
+    assert m[1].emissive == m[0].emissive.scale(LAMP_GAIN) && m[2].emissive == always && m[3].emissive == always.scale(LAMP_GAIN)
 }
 
 test "dull varnish is a plain surface" {
