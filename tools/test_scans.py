@@ -12,12 +12,14 @@ import pathlib
 import re
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
 from PIL import Image
 
 import hair
+import patches
 import people_labels
 import poses
 import scans
@@ -117,6 +119,20 @@ class Prepared(Case):
         with self.refused("One_shape.npy is missing", "uv run tools/scan_maps.py One"):
             scans.prepared("One")
 
+    def test_maps_of_other_labels(self):
+        self.patch(scans, "MAPS", self.folder)
+        np.save(self.folder / "One_shape.npy", sheet().pos + (0, 1, 0))
+        with self.refused("One_shape.npy was made from other labels", "uv run tools/scan_maps.py One"):
+            scans.prepared("One")
+        (self.folder / "One_labels.txt").write_text(scans.sum_of_labels("One"))
+        np.testing.assert_allclose(scans.prepared("One").pos, sheet().pos + (0, 1, 0), atol=1e-6)
+        # Who the figures are is not in the maps, and where a garment is, is.
+        self.label(figure="Another")
+        scans.prepared("One")
+        self.label(rows=("hair", "skin", "vest", "vest", "letters", "vest", "phone", "floor"))
+        with self.refused("One_shape.npy was made from other labels"):
+            scans.prepared("One")
+
 
 class Standing(Case):
     """Someone who stays as they were scanned."""
@@ -126,6 +142,7 @@ class Standing(Case):
         self.patch(scans, "MAPS", self.folder)
         self.patch(scans, "OUT", self.folder)
         np.save(self.folder / "One_shape.npy", sheet().pos)
+        (self.folder / "One_labels.txt").write_text(scans.sum_of_labels("One"))
         for kind, mode, color in (("light", "RGB", (200, 200, 200)), ("gloss", "RGBA", (0, 128, 0, 255))):
             Image.new(mode, (64, 64), color).save(self.folder / f"One_{kind}.png")
 
@@ -186,6 +203,26 @@ class Hair(unittest.TestCase):
         self.assertEqual(share[:144].max(), 0)
         self.assertGreater(share[144:].min(), 0.3)
 
+    def test_how_deep_in_the_hair_a_vertex_is(self):
+        # Each half of the strip has its own vertices, as at the seams of a picture, and the first 2 of 10 cm are bare.
+        x = np.concatenate([np.linspace(0, 0.05, 26), np.linspace(0.05, 0.1, 26)])
+        pos = np.array([(a, b, 0) for a in x for b in (0, 0.002)])
+        tris = np.array([t for k in range(51) if k != 25 for t in ((2 * k, 2 * k + 1, 2 * k + 2), (2 * k + 1, 2 * k + 3, 2 * k + 2))])
+        much = hair.inward((pos[:, 0] > 0.0201).astype(float), pos, tris, 0.04)
+        np.testing.assert_allclose(much, np.clip((pos[:, 0] - 0.02) / 0.04, 0, 1), atol=1e-6)
+
+    def test_strands_take_their_color_from_inside_the_hair(self):
+        # Brown hair on 10 x 10 cm, with orange cloth beside it that has colored its edge.
+        x, y = (v.ravel() for v in np.meshgrid(np.linspace(0, 1, 21), np.linspace(0, 1, 21)))
+        pos, uv = np.column_stack([0.1 * x, 0.1 * y, 0 * x]), np.column_stack([x, 1 - y])
+        tris = np.array([t for j in range(20) for i in range(20) for a in (21 * j + i,) for t in ((a, a + 1, a + 21), (a + 1, a + 22, a + 21))])
+        img = np.full((64, 64, 3), (60, 45, 35), np.uint8)
+        img[:, :6] = 240, 120, 0
+        ways = np.zeros((64, 64)), np.ones((64, 64))
+        red = lambda **k: np.asarray(hair.cover(pos, pos * 0 + (0, 0, 1), uv, tris, Image.fromarray(img), np.ones(441), np.ones((64, 64)), ways, "cropped", details=hair.DETAILS[:1], **k)[0])[..., 0]
+        self.assertGreater(red().max(), 200)
+        self.assertLess(red(deep=(x > 0.15).astype(float)).max(), 130)
+
     def test_the_shade_under_hair_ends_with_the_paint(self):
         uv, tris = np.array([[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]), np.array([[0, 1, 2], [0, 2, 3]])
         much = hair.covered(Image.new("RGB", (64, 64)), uv, tris, np.ones(4), np.repeat([[0.0, 1.0]], 64, 0).repeat(32, 1))[..., 0]
@@ -234,6 +271,15 @@ class Bodies(Case):
         self.assertFalse(b.is_(drop=True)[np.unique(b.tris)].any())
         self.assertTrue(b.is_(garment="vest")[np.unique(b.tris)].any())
 
+    def test_closed_places_have_no_letters(self):
+        self.label(rows=("hair", "skin", "vest", "letters", "phone", "letters", "vest", "floor"))
+        b = self.body()
+        b.cut()
+        new, letters = b.kind[b.scanned[0] :], b.labels.which(part="letters")
+        self.assertTrue(b.labels.which(garment="vest", part=None)[new].any())
+        self.assertTrue(letters[b.kind[np.unique(b.tris[: b.scanned[1]])]].any())
+        self.assertFalse(letters[new].any())
+
     def test_closes_a_collar(self):
         open_, b = self.body(), self.body(collar=("vest", -0.3))
         self.assertGreater(b.covered.sum(), 0)
@@ -252,6 +298,75 @@ class Bodies(Case):
         self.assertAlmostEqual(seated.shown(b, garment="vest", part=None).mean(), 2 / 8)
         with self.refused("One.json has nothing with {'garment': 'coat'}"):
             seated.shown(b, garment="coat")
+
+    def test_a_dye_reaches_over_the_rims_of_pieces(self):
+        b = self.body()
+        self.patch(seated, "WIDE", 128)
+        # The scan has the left half of its picture, and what the labels have in the other half begins too early.
+        b.uv = b.uv * (0.5, 1)
+        b.labels.at[:, 31:] = np.flatnonzero(b.labels.which(**{"is": "skin"}))[0]
+        dyed = seated.shown(b, garment="vest").mean(0)
+        np.testing.assert_allclose(dyed[2:67], 3 / 8, atol=0.02)
+        self.assertEqual(dyed[70:].max(), 0)
+
+    def test_a_dye_leaves_letters_that_are_finer_than_triangles(self):
+        b = self.body()
+        self.patch(seated, "WIDE", 128)
+        vest, letters = (np.flatnonzero(b.labels.which(garment="vest", part=p))[0] for p in (None, "letters"))
+        # No corner of a triangle is on the letters, and the scan has the left half of its picture.
+        b.kind[b.kind == letters], b.uv = vest, b.uv * (0.5, 1)
+        rows = np.repeat((b.labels.at[:, 0] == letters), 2)
+        whole, own = seated.shown(b, garment="vest"), seated.shown(b, garment="vest", part=None)
+        self.assertTrue(whole[rows].any())
+        np.testing.assert_array_equal(whole & ~own, whole & rows[:, None])
+
+    def test_closed_places_take_no_color_of_another_thing(self):
+        # A round hole in a ring of 48 corners: one half of it is white skin and the other a black vest.
+        b = self.body()
+        x = np.arange(48) * np.pi / 24
+        ring = lambda far: np.column_stack([far * np.cos(x), far * np.sin(x), 0 * x])
+        around = np.array([t for i in range(48) for j in [(i + 1) % 48] for t in ((i, j, 48 + i), (j, 48 + j, 48 + i))])
+        p, inner = patches.patch(ring(0.05), 0.012)
+        b.pos, b.tris, b.scanned = np.concatenate([ring(0.06), p]), np.concatenate([around, inner + 48]), (96, 96)
+        skin, vest = (np.flatnonzero(b.labels.which(**said))[0] for said in ({"is": "skin"}, {"garment": "vest", "part": None}))
+        b.kind = np.where(b.pos[:, 1] > 0, skin, vest)
+        ((*_, new),) = [np.split(c, [96]) for c in b.into_patches([np.repeat(np.where(b.kind == skin, 255.0, 0.0)[:, None], 3, 1) * (np.arange(len(b.pos)) < 96)[:, None]])]
+        self.assertGreater(len(new), 40)
+        self.assertGreater(new[b.kind[96:] == skin].min(), 250)
+        self.assertLess(new[b.kind[96:] == vest].max(), 5)
+
+    def test_threads_of_closed_places(self):
+        # The left half of the picture is scanned cloth, and the right half a place that was closed.
+        a = np.random.default_rng(1).normal(100, 4, (256, 256))
+        a[:, 60:63], a[:, 40:43], a[:, 128:] = 250, 0, 100
+        # The upper half of the cloth is printed.
+        a[:128, :128] = np.random.default_rng(2).normal(128, 60, (128, 128))
+        plain = np.repeat([False, True], 32)[:, None].repeat(64, 1)
+        uv = np.array([(x, y) for x in (0, 0.5, 1) for y in (0, 1)], float)
+        tris = np.array([(0, 1, 2), (1, 3, 2), (2, 3, 4), (3, 5, 4)])
+        b = SimpleNamespace(scanned=(4, 2), uv=uv, corners=tris, tris=tris)
+        new = np.asarray(seated.Body.with_threads(b, Image.fromarray(np.dstack([a] * 3).round().astype(np.uint8)), plain, np.ones(6))).astype(float)[:, 130:]
+        self.assertGreater(new.std(), 3)
+        self.assertGreater(new.min(), 80)
+        self.assertLess(new.max(), 120)
+
+    def test_a_ribbon_goes_around_the_whole_crown(self):
+        # A crown from 14 to 24 cm over the joint of the head, and in front a band below it. The hat is 8 cm around, and 9 at the band.
+        around, high = (x.ravel() for x in np.meshgrid(np.linspace(-np.pi, np.pi, 73)[:-1], np.linspace(0.11, 0.24, 14)))
+        far, band = np.where(high < 0.135, 0.09, 0.08), (high < 0.135) & (np.abs(around) < 1.5)
+        q, tris = np.column_stack([far * np.sin(around), high, far * np.cos(around)]), np.array([(72 * j + i, 72 * j + (i + 1) % 72, 72 * j + 72 + i) for j in range(13) for i in range(72)])
+        hat = lambda there: SimpleNamespace(bones=SimpleNamespace(turns={"Head": np.eye(3)}), in_head=lambda: q, pos=q, tris=tris, is_=lambda garment, part: {"crown": there & (high > 0.135), "band": band}.get(part, band & False), guest=SimpleNamespace(hat=()), labels=SimpleNamespace(path=self.folder / "One.png"))
+        ((name, at, *_),) = seated.hat(hat(np.ones(len(q), bool)))
+        self.assertEqual(name, "ribbon")
+        front, behind = (np.hypot(at[m, 0], at[m, 2]) for m in (at[:, 2] > 0.05, at[:, 2] < -0.05))
+        np.testing.assert_allclose(front, 0.0915, atol=0.004)
+        np.testing.assert_allclose(behind, 0.0815, atol=0.004)
+        self.assertGreater(at[:, 1].min(), 0.10)
+        self.assertLess(at[:, 1].max(), 0.16)
+        turned = np.degrees(np.arctan2(at[:, 0], at[:, 2]))
+        self.assertLess(np.diff(np.sort(turned)).max(), 5)
+        with self.refused("One.png", "'crown'", "all around"):
+            next(seated.hat(hat(np.abs(around) < 2)))
 
     def test_a_figure_that_nobody_told_of(self):
         with self.refused("does not say who Nobody is", "It has Someone"):
