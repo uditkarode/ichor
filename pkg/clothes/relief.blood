@@ -220,7 +220,7 @@ fn shape_of(p: Panel) -> Shape {
     let edges: Vec<Course> = []
     for e in 0..p.edges.len() {
         let n = std.num.max(std.f32.ceil(p.length(e.to_u32()) / 0.002).to_u64(), 1)
-        let points = p.along(e.to_u32(), even_shares(if p.edges[e].bend is .Straight { 1 } else { n }))
+        let points = p.along(e.to_u32(), even_shares(if p.edges[e].bend is .Straight && p.grade is .None { 1 } else { n }))
         for i in 0..points.len() - 1 { border.push(points[i]) }
         edges.push(course_of(move points))
     }

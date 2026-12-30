@@ -11,6 +11,8 @@ pub struct Drape {
     pub cuts: Vec<Vec<Cut>>
     /// The bones of the figure in the pose that they were put on in, as `Skeleton.matrices` writes them.
     pub bones: Vec<u32> = []
+    /// How far apart the points of its cloth are, in meters.
+    pub size: f32
     /// The garments as they were given, and whether each is tucked in.
     outfit: Vec<(Garment, bool)>
     /// Below which height each was tucked in.
@@ -48,17 +50,25 @@ priv fn Body.wear(mut b: Body, sheet: ichor.cloth.Sheet, g: Garment, cuts: [Cut]
 /// How high the upper end of a garment is above the floor.
 priv fn Garment.top(g: Garment, l: Layout) -> f32 {
     let y = -std.f32.MAX
-    for i in 0..g.panels.len() { if g.panels[i].limb().map() == 0 { for q in g.panels[i].border(0.02).0 { y = std.f32.max(y, g.panels[i].seen(q).y + l.high[i]) } } }
+    for i in 0..g.panels.len() { if g.panels[i].limb().map() == 0 { for q in g.panels[i].border(0.02).0 { y = std.f32.max(y, g.panels[i].lies(q).y + l.high[i]) } } }
     y
+}
+
+/// Draws a garment together on a body from where its points are.
+priv fn Made.put(m: Made, g: Garment, l: Layout, steps: Steps, move points: Vec<math.Vec3>, field: Field, s: Stand, rim: f32) -> Put {
+    let held: Vec<u32> = []
+    // What is worn on the shoulders hangs from them by its weight.
+    for x in g.sits { if ["neck", "shoulder"].any(|l| l == LEVELS[x.level.to_u64()]) { continue }; let c = m.cuts[x.edge.piece.to_u64()]; for p in c.edges[x.edge.edge.to_u64()] { held.push(c.points[p.to_u64()]) } }
+    draw_on(m.sheet, m.cuts, Layers.of(m.sheet, m.order(g), m.zipped(g), steps.folds), steps, move points, m.covers(g, l), held, m.off_skin(g), field, s, rim)
 }
 
 /// Puts the name of a garment before what is wrong with it.
 priv fn of_garment(g: Garment, f: Fault) -> Fault { Fault { at: "${g.name}: ${f.at}", why: f.why.clone(), right: f.right.clone() } }
 
 /// Cloth that is stretched by more than this share on average was cut for a much narrower body. Where a garment is snug it is about 3 percent.
-priv const TIGHT: f32 = 0.08
+const TIGHT: f32 = 0.08
 /// So far in the skin a point may be, in meters. The solver brings it out of there.
-priv const DEEP: f32 = 0.004
+const DEEP: f32 = 0.004
 
 /// The garments of an outfit with pieces that fit a body, cut and sewn. Where their points are comes later.
 struct Tailored { garments: Vec<Garment>, layouts: Vec<Layout>, made: Vec<Made> }
@@ -114,17 +124,22 @@ pub fn Body.drape(b: Body, outfit: [(Garment, bool)], size: f32, before: Option<
         if !still {
             let (own, one) = (t.garments[i].clone(), t.made[i].clone())
             if k > 0 { s = skin.stand(m) }
-            let held: Vec<u32> = []
-            // What is worn on the shoulders hangs from them by its weight.
-            for x in own.sits { if ["neck", "shoulder"].any(|l| l == LEVELS[x.level.to_u64()]) { continue }; let c = one.cuts[x.edge.piece.to_u64()]; for p in c.edges[x.edge.edge.to_u64()] { held.push(c.points[p.to_u64()]) } }
-            let (points, d) = draw_on(one.sheet, one.placed(own, t.layouts[i], s, field), one.covers(own, t.layouts[i]), held, one.off_skin(own), field, s, rims[i])
+            let rough = try { make(own, size * ROUGH)? } catch { f => fail of_garment(own, f) }
+            let first = rough.put(own, t.layouts[i], AT_FIRST, rough.placed(own, t.layouts[i], s, field), field, s, rims[i])
+            if first.lost { fail of_garment(own, first.restless(own)) }
+            one.sheet.points = one.carried(rough, first.points)
+            one.fold_collars(own, t.layouts[i], s, field)
+            let put = one.put(own, t.layouts[i], SETTLING, one.sheet.points.clone(), field, s, rims[i])
+            let d = put.lies
+            if put.lost { fail of_garment(own, put.restless(own)) }
             if d.strain > TIGHT { fail of_garment(own, Fault { at: "made_for", why: "on this body its cloth is stretched by ${std.f32.round(d.strain * 100.0).to_u64()} percent on average, so it does not go around it", right: "pieces that are as wide as made_for and ease say. ichor check clothes compares them" }) }
             if d.deep > DEEP { fail of_garment(own, Fault { at: "the body", why: "the cloth stays ${std.f32.round(d.deep * 1000.0).to_u64()} mm inside of its skin", right: "a body whose arms and legs are apart from each other when it stands" }) }
-            t.made[i].sheet.points = move points
+            if !put.rests { fail of_garment(own, put.restless(own)) }
+            t.made[i].sheet.points = put.points.clone()
             t.made[i].lay_collars(own, t.layouts[i], s, field)
             lies[i] = d
         }
         if k + 1 < layers.len() { field.wear(t.made[i].sheet); skin.wear(t.made[i].sheet, t.garments[i], t.made[i].cuts) }
     }
-    Drape { sheets: [x.sheet.clone() for x in t.made], garments: t.garments.clone(), cuts: [x.cuts.clone() for x in t.made], outfit: [(o.0.clone(), o.1) for o in outfit], rims, lies }
+    Drape { sheets: [x.sheet.clone() for x in t.made], garments: t.garments.clone(), cuts: [x.cuts.clone() for x in t.made], size, outfit: [(o.0.clone(), o.1) for o in outfit], rims, lies }
 }

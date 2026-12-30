@@ -44,6 +44,7 @@ fn dress(g: Given) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, 
     let d = try { ichor.clothes.drape(who.rig.skeleton, solid, who.outfit)? } catch { ichor.clothes.Fault { at, why, right } => fail ichor.gpu.GpuError { what: "$at: $why. $right" } }
     d.keep(g.word("keep", "build/drapes"), who.rig.skeleton, solid)?
     std.sys.Stdio.write_out("dressed in ${(std.perf.now_ns() - begun).to_f64() / 1.0e9} s\n")?
+    for i in 0..d.sheets.len() { std.sys.Stdio.write_out("${d.sheets[i].name}: ${d.sheets[i].points.len()} points, sides ${d.lies[i].strain * 100.0}% too long on average, in the last ten steps the most restless piece went ${d.lies[i].moves * 1000.0} mm and the fastest point ${d.lies[i].fastest * 1000.0} mm\n")? }
     if g.word("out", "") != "" { write_lying(g.word("out", ""), d, solid)? }
 }
 

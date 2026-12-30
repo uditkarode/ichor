@@ -63,6 +63,15 @@ test "a figure is dressed in a pose of its own, and how its clothes lie is kept"
         solid.points[0].x += 0.001
         assert cached("/kept", s, solid, outfit)? is .None
         solid.points[0].x -= 0.001
+        // Cloth with fewer points is kept beside it.
+        assert cached("/kept", s, solid, outfit, SIZE * 1.5)? is .None
+        let rough = drape(s, solid, outfit, SIZE * 1.5)?
+        assert rough.sheets[0].points.len() * 2 < d.sheets[0].points.len() && rough.lies[0].strain < 0.03
+        rough.keep("/kept", s, solid)?
+        for (size, points) in [(SIZE, d.sheets[0].points.clone()), (SIZE * 1.5, rough.sheets[0].points.clone())] {
+            let .Some(kept) = cached("/kept", s, solid, outfit, size)? else { std.test.fail_msg("cloth with points $size m apart was not kept"); return }
+            assert kept.sheets[0].points == points && sewn_for(s, solid, [skirt.clone()], size)?.sheets[0].points.len() == points.len()
+        }
         // What a hand holds has a bone of its own, and the clothes stay the same.
         let more = s.clone()
         more.names.push("Cup".clone())
