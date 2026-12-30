@@ -8,6 +8,8 @@ priv fn spare_of(text: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoE
 
 test "fields in extras that nothing reads are found with what has them" { provide { std.sys.MemFs } {
     assert spare_of("\"materials\":[{\"name\":\"wine\",\"extras\":{\"is\":\"glass\",\"vesel\":true}},{\"extras\":{\"vesel\":1,\"dust\":0.5}}]")? == ["\"vesel\" in the extras of its material \"wine\", its material 1"]
+    std.sys.Fs.symlink("a.gltf", "link.gltf")?
+    assert spare_fields("link.gltf")?.fields.len() == 1
     // Beside the others of a chair, and in a list whose entries need a name and a value.
     let inside = spare_of("\"nodes\":[{\"name\":\"chair\",\"extras\":{\"seat\":{\"at\":[0,0,0],\"height\":0.4,\"hight\":0.5}}}],\"scenes\":[{\"extras\":{\"settings\":[{\"name\":\"hour\",\"value\":3,\"step\":1}]}}]")?
     assert inside == ["\"seat.hight\" in the extras of its node \"chair\"", "\"settings.step\" in the extras of its scene 0"]
