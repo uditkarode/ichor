@@ -472,8 +472,9 @@ def coordinates(me, vert, name) -> np.ndarray:
     return a if layer.domain == "CORNER" else a[vert]
 
 
-def parts_of(me, slots, layers) -> list:
-    """The parts of a mesh. `layers` gives the name of the coordinates that a material lies by, or None for those that it shows."""
+def parts_of(me, of: str, slots, layers) -> list:
+    """The parts of the mesh of the object `of`. `layers` gives the name of the coordinates that a material lies by, or None for those that it
+    shows."""
     me.calc_loop_triangles()
     n, loops = len(me.loop_triangles), len(me.loops)
     if n == 0:
@@ -499,7 +500,7 @@ def parts_of(me, slots, layers) -> list:
     for k in np.unique(mat):
         slot = slots[min(max(k, 0), len(slots) - 1)] if slots else None
         if slot is None:
-            continue
+            raise SystemExit(f"{of} has {(mat == k).sum()} triangles without a material, so nothing says what they are. Give them one in the scene")
         t = tri[mat == k].reshape(-1)
         out.append(Part(slot, co[vert[t]], normals[t], coordinates(me, vert, layers(slot))[t], {n: c[t] for n, c in colors.items()}))
     return out
@@ -1007,13 +1008,13 @@ def main() -> None:
             continue
         slots = [s.material for s in o.material_slots]
         slots = [m.original if m else None for m in slots]
-        if slots and all(m is None or m.name in LEFT_OUT for m in slots):
+        if slots and all(m and m.name in LEFT_OUT for m in slots):
             continue
         curve = o.type == "CURVE"
         me = o.to_mesh() if curve else o.data
         key = (me.as_pointer(), o.name if curve else "", tuple(m.name if m else "" for m in slots))
         if key not in kept:
-            kept[key] = [p for p in parts_of(me, slots, layers) if p.material.name not in LEFT_OUT]
+            kept[key] = [p for p in parts_of(me, o.name, slots, layers) if p.material.name not in LEFT_OUT]
         if curve:
             o.to_mesh_clear()
         placed.append((key, o.name, np.array(i.matrix_world)))
@@ -1070,7 +1071,7 @@ def main() -> None:
         facts.put(alley.g.g["materials"][-1], alley.fact(name))
         me = o.data
         me.uv_layers["baked"].active_render = True
-        part = parts_of(me, [len(alley.g.g["materials"]) - 1] * len(materials), lambda _: "baked")
+        part = parts_of(me, name, [len(alley.g.g["materials"]) - 1] * len(materials), lambda _: "baked")
         whole = Part(len(alley.g.g["materials"]) - 1, *(np.concatenate([getattr(p, k) for p in part]) for k in ("points", "normals", "uv")), {})
         if name in DEEP:
             alley.place(alley.mesh([whole], depth, views.away_from(whole.points)), name)

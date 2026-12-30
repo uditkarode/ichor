@@ -172,6 +172,19 @@ class Reading(Case):
             alley.coordinates(me, np.arange(3), "second")
         self.assertEqual(alley.coordinates(me, np.arange(3), "first").shape, (3, 2))
 
+    def test_every_triangle_has_a_material(self):
+        me = bpy.data.meshes.new("plate")
+        me.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [], [(0, 1, 2), (0, 2, 3)])
+        me.uv_layers.new(name="first")
+        oak, elm = Graph("oak").material, Graph("elm").material
+        for slots, numbers, much in (([], (0, 0), 2), ([None], (0, 0), 2), ([oak, None], (0, 1), 1)):
+            me.polygons.foreach_set("material_index", np.array(numbers, np.int32))
+            with self.subTest(slots), self.refused(f"table has {much} triangles without a material", "Give them one in the scene"):
+                alley.parts_of(me, "table", slots, lambda _: "first")
+        # Blender shows the last material where a number is too high.
+        me.polygons.foreach_set("material_index", np.array((0, 7), np.int32))
+        self.assertEqual([(p.material, len(p.points)) for p in alley.parts_of(me, "table", [oak, elm], lambda _: "first")], [(oak, 3), (elm, 3)])
+
     def test_a_picture_that_is_not_there(self):
         image = bpy.data.images.new("lost", 2, 2)
         image.source, image.filepath = "FILE", str(self.folder / "lost.png")
