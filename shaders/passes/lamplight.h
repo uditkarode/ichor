@@ -713,7 +713,7 @@ float3 steady_light(FRAME, uint2 px, Pixel x, float3 v) {
     LitFrom from_ = lit_from(b.way / max(b.much, 1e-9f), ng);
     if (pixel_is_cloth(x)) {
         Brdf m = woven_brdf(x, v);
-        light += m.diffuse * (m.cloth.past - m.cloth.past_grazing * GRAZING_MEAN) * b.light * (lit_turned(from_, ng, n) * corner) + fibers_albedo(m) * tex_read(F.gloss_soft, px).rgb;
+        light += m.diffuse * cloth_past_mean(m.cloth) * b.light * (lit_turned(from_, ng, n) * corner) + fibers_albedo(m) * tex_read(F.gloss_soft, px).rgb;
         if (max3(m.through) > 0.0f) light += m.through * bounced_at(F, x.p, -ng, -n, -n, 1.0f, moves).light;
         return light;
     }
