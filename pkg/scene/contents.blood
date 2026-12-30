@@ -5,7 +5,8 @@ namespace ichor.scene
 pub struct MaterialInFile { pub name: str, pub is: str, pub like: str, pub alpha: str, pub pictures: Vec<(str, str)>, pub open: Vec<str> }
 
 /// `size` is that of all that it shows. `clips` have their seconds, and `missing` says what somebody has to state before it can be shown.
-pub struct Contents { pub size: math.Vec3, pub materials: Vec<MaterialInFile> = [], pub nodes: Vec<str> = [], pub clips: Vec<(str, f32)> = [], pub pictures: Vec<str> = [], pub missing: Vec<str> = [] }
+/// `spare` are the fields in its extras that nothing reads.
+pub struct Contents { pub size: math.Vec3, pub materials: Vec<MaterialInFile> = [], pub nodes: Vec<str> = [], pub clips: Vec<(str, f32)> = [], pub pictures: Vec<str> = [], pub missing: Vec<str> = [], pub spare: Vec<str> = [] }
 
 /// The path of a picture, or its name and place in the file that holds it.
 priv fn Opened.picture_name(o: Opened, i: u64) -> str {
@@ -36,6 +37,7 @@ pub fn look_into(path: str) -> Contents needs { std.sys.Fs } fails { std.sys.IoE
     check_told(o.g, path)?
     for c in clips_of(o, path)? { out.clips.push((c.name.clone(), c.seconds)) }
     for x in o.missing { out.missing.push(x.clone()) }
+    out.spare = [f.said() for f in spare_fields(path)?.fields]
     let s = Scene.new()
     out.size = s.add_opened_model("", FileModel { file: path.clone() }, o)?.size
     out

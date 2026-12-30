@@ -136,13 +136,13 @@ function wrong(files: Files): Refusal[] {
 /** What `try` found so far. */
 interface Found { cutscene?: string; shot?: number; test?: string; /** For a place that no test is about. */ place?: string; step?: string; second?: number; happened?: string[] }
 interface AllFound<T> { failed: (Told & Found)[]; passed: string[]; proven: T; filmed: T; log: Record<string, string[]>; took: Record<string, number> }
-const found: AllFound<Set<string>> & { began: number } = { failed: [], passed: [], proven: new Set(), filmed: new Set(), log: {}, took: {}, began: 0 }
+const found: AllFound<Set<string>> & { began: number; unread: string[] } = { failed: [], passed: [], proven: new Set(), filmed: new Set(), log: {}, took: {}, began: 0, unread: [] }
 /** The same as text, for the process that this one helps. */
 type Part = AllFound<string[]> & { places: string[] }
 /** Milliseconds that a test counts for before it was ever played, those that a helper has to save to be worth its start, and those from which on the answer tells how long one took. */
 const [UNPLAYED, WORTH, SLOW] = [4000, 4000, 10000]
-/** Mistakes in one answer. The rest is counted. */
-const MOST_FAILED = 12
+/** Mistakes in one answer, and fields in model files that nothing reads. The rest is counted. */
+const [MOST_FAILED, MOST_UNREAD] = [12, 12]
 /** How many lines of what happened are told of a test that failed, and of the live game. */
 const HAPPENED = 14
 /** When the live game was last asked about. */
@@ -594,6 +594,15 @@ const calls: Record<string, (text: string) => unknown> = {
     return found.failed.length ? found.failed.length : undefined
   },
 
+  /** What nothing reads in the extras of model files. It is a mistake where the engine's own tools wrote it. */
+  engine_spare(text: string) {
+    for (const { file, wrong, fields } of JSON.parse(text) as { file: string; wrong: boolean; fields: { field: string; of: string; known: string[] }[] }[]) for (const { field, of, known } of fields) {
+      if (wrong) found.failed.push({ why: `nothing reads "${field}", which is in the extras of ${of}`, at: file, ...(known.length ? { valid: known } : {}) })
+      else found.unread.push(`${file}: "${field}" in the extras of ${of}`)
+    }
+    return undefined
+  },
+
   /** All that `try` found, in the order of the tests that the text names, however many processes played them. */
   engine_answer(text: string) {
     const { files } = game()
@@ -608,6 +617,7 @@ const calls: Record<string, (text: string) => unknown> = {
     return {
       ok: !found.failed.length, passed: found.passed.length, ...(found.failed.length ? { failed: found.failed.slice(0, MOST_FAILED) } : {}),
       ...(found.failed.length > MOST_FAILED ? { more_failed: found.failed.length - MOST_FAILED } : {}),
+      ...(found.unread.length ? { unread: found.unread.slice(0, MOST_UNREAD) } : {}), ...(found.unread.length > MOST_UNREAD ? { more_unread: found.unread.length - MOST_UNREAD } : {}),
       ...(places.length ? { places } : {}), ...(slow.length ? { seconds: Object.fromEntries(slow) } : {}), ...(Object.keys(found.log).length ? { log: found.log } : {}),
     }
   },

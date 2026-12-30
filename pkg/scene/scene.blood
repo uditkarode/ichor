@@ -274,6 +274,8 @@ pub struct Scene {
     pub unseen: Vec<Instance> = []
     /// Doorways that people walk through, from one side of their wall to the other, with the way through along z.
     pub doorways: Vec<Block> = []
+    /// The model files that it is made of.
+    pub files: Set<str> = Set.new()
 }
 
 pub const ATTRIBUTE_WORDS: u64 = 4

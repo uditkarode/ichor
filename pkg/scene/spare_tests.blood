@@ -1,0 +1,42 @@
+namespace ichor.scene
+
+/// What nothing reads in a file with these lists, one line for each field.
+priv fn spare_of(text: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write("a.gltf", std.bytes.of_str("{\"asset\":{\"version\":\"2.0\"},$text}"))?
+    [f.said() for f in spare_fields("a.gltf")?.fields]
+}
+
+test "fields in extras that nothing reads are found with what has them" { provide { std.sys.MemFs } {
+    assert spare_of("\"materials\":[{\"name\":\"wine\",\"extras\":{\"is\":\"glass\",\"vesel\":true}},{\"extras\":{\"vesel\":1,\"dust\":0.5}}]")? == ["\"vesel\" in the extras of its material \"wine\", its material 1"]
+    // Beside the others of a chair, and in a list whose entries need a name and a value.
+    let inside = spare_of("\"nodes\":[{\"name\":\"chair\",\"extras\":{\"seat\":{\"at\":[0,0,0],\"height\":0.4,\"hight\":0.5}}}],\"scenes\":[{\"extras\":{\"settings\":[{\"name\":\"hour\",\"value\":3,\"step\":1}]}}]")?
+    assert inside == ["\"seat.hight\" in the extras of its node \"chair\"", "\"settings.step\" in the extras of its scene 0"]
+    // Nothing is read in the extras of anything else.
+    let other = spare_of("\"extras\":{\"by\":1},\"meshes\":[{\"name\":\"cube\",\"extras\":{\"is\":\"wall\"}}],\"materials\":[{\"name\":\"m\",\"normalTexture\":{\"index\":0,\"extras\":{\"like\":\"wood\"}}}]")?
+    assert other == ["\"by\" in the extras of the file itself", "\"is\" in the extras of \"cube\" of its meshes", "\"like\" in the extras of its material \"m\""]
+    let many = std.text.join(["{\"extras\":{\"uid\":$i}}" for i in 0..9u64], ",")
+    assert spare_of("\"nodes\":[$many]")? == ["\"uid\" in the extras of its node 0, its node 1, its node 2, its node 3, its node 4, its node 5 and 3 more"]
+} }
+
+test "all that the engine takes in is read, and the message lists it" { provide { std.sys.MemFs } {
+    let node = GNodeExtras { alive: .Some(GBody {}), seat: .Some(GSeat {}), wind: .Some(GWind {}) }
+    let picture = GTextureRef { index: 0, extensions: .Some(GRefExtensions { shift: .Some(GShift { set: .Some(1) }) }) }
+    let material = GMaterialExtras { gloss: .Some(picture.clone()), strands: .Some(picture.clone()), fabrics: .Some(picture.clone()), stones: .Some(picture.clone()) }
+    let scene = GSceneExtras { settings: [GSetting { name: "hour", value: 1.0 }] }
+    assert spare_of("\"nodes\":[{\"extras\":${std.json.encode(node)}}],\"materials\":[{\"extras\":${std.json.encode(material)}}],\"scenes\":[{\"extras\":${std.json.encode(scene)}}],\"skins\":[{\"joints\":[0],\"extras\":${std.json.encode(GFit {})}}],\"animations\":[{\"channels\":[],\"samplers\":[],\"extras\":${std.json.encode(GClipExtras {})}}]")?.len() == 0
+    std.sys.Fs.write("a.gltf", std.bytes.of_str("{\"asset\":{\"version\":\"2.0\",\"generator\":\"ichor tools/props.py\"},\"nodes\":[{\"extras\":{\"vesel\":true}}]}"))?
+    let ours = spare_fields("a.gltf")?
+    assert ours.own && ours.fields[0].known.contains("vessel") && ours.fields[0].known.contains("seat") && !ours.fields[0].known.contains("like")
+    // The text of a .glb file ends before its buffer.
+    let text = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"Blender\"},\"nodes\":[{\"extras\":{\"a\":1}}]}"
+    let glb = std.bytes.Bytes.new()
+    for n in [GLB, 2, (28 + text.len()).to_u32(), text.len().to_u32(), 0x4E4F_534A] { glb.push_u32_le(n) }
+    glb.push_str(text)
+    glb.push_u32_le(0)
+    glb.push_u32_le(BINARY)
+    std.sys.Fs.write("b.glb", glb.into_vec())?
+    let theirs = spare_fields("b.glb")?
+    assert !theirs.own && theirs.fields.len() == 1 && theirs.fields[0].field == "a"
+    std.sys.Fs.write("c.glb", std.bytes.of_str("no model"))?
+    assert spare_fields("c.glb")?.fields.len() == 0
+} }
