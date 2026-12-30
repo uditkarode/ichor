@@ -42,7 +42,7 @@ pub struct Actor {
     pub kind: u64
     pub now: State
     pub shown: bool = false
-    pub seat: Option<Seat> = .None
+    pub seat: Option<ichor.scene.Seat> = .None
     pub clip: u64
     pub time: f32 = 0.0
     /// How fast a clip that they were told to play runs.
@@ -267,7 +267,7 @@ priv fn Actor.has_cup(a: Actor) -> bool { a.carries && a.holds is .Some(_) && a.
 
 /// Which clips fit what someone does.
 priv fn Actor.choices(a: Actor, c: Cast, d: Doing) -> Vec<u64> {
-    if a.seat is .Some(s) && a.stays_seated() { return if s.table { c.some(a.kind, AT_TABLES) } else { c.some(a.kind, ON_CHAIRS) } }
+    if a.seat is .Some(s) && a.stays_seated() { return if s.table is .Some(_) { c.some(a.kind, AT_TABLES) } else { c.some(a.kind, ON_CHAIRS) } }
     c.some(a.kind, clips_for(if d == .Phone && a.has_cup() { .Drink } else { d }))
 }
 

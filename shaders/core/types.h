@@ -41,9 +41,9 @@ struct Material {
     uint flags;
     // Which way hair runs: the cosine and sine of twice the angle, and shorter where that is less clear.
     uint strand_texture;
-    // Where the single stones of a wall or of paving are: see `pkg/render/stones.blood`.
+    // The map of the single stones of a wall or of paving: see `pkg/render/stones.blood`.
     uint stones;
-    // What clothes or hair are dyed with: a factor for each color as `dye_of` reads it, and how much of their own color stays.
+    // What clothes or hair are dyed with: a factor for each color as `dye_of` reads it, and how much of their own color stays. Of ground too.
     uint dye;
     float dye_keeps;
     // The index of refraction of solid glass over that of what is around it.
@@ -226,6 +226,8 @@ struct ClothBox { packed_float3 low; float moved; packed_float3 high; uint pad; 
 #define MATERIAL_GROWN 33554432u
 #define MATERIAL_RELIEF 67108864u
 #define MATERIAL_CARVED 134217728u
+#define MATERIAL_ROAD 268435456u
+#define MATERIAL_CURTAIN 536870912u
 #define SIGN_STEPS 8.0f
 // How wide the beam of a lamp is that shines one way: a number from 1 to 15 in these bits, or 0 for one that shines all around.
 #define BEAM_SHIFT 20u
@@ -389,16 +391,32 @@ struct PatchSum { uint r, g, b, around, x, y, z, open, count; };
 struct PatchSpot { packed_float3 light; float around; packed_float3 way; uint count; };
 // Every ray contributes to both sums while a lamp is apart. Keep
 // their common count in PatchSum.
-struct PatchSpotSum { uint r, g, b, around, open; };
+struct PatchSpotSum { uint r, g, b, around, open_r, open_g, open_b; };
 // Where a cell adds up the spots, the share of their light that arrives, and what comes by
 // more than one bounce: see `core/spots.h`. The sample count is shared
 // with the result in PatchSpot.
-struct PatchApart { packed_float3 p; float share; packed_float3 rest; };
+struct PatchApart { packed_float3 p, share, rest; };
 
 // A place that a lamp shines on, as a small lamp itself. `front` is its light along the normal, for white surfaces over pi, and `back` that
 // on its other side. `size2` is the square of its radius.
 // Several layers of thin cloth on each other are one spot, whose front is `deep` meters before `p`.
 struct Spot { packed_float3 p; float size2; packed_float3 n; float deep; packed_float3 front; float pad_front; packed_float3 back; float pad_back; };
+// A spot as its lamp alone makes it, and for thin cloth what the light of the other spots adds to that. `area` is over pi. `passes` is what the threads pass
+// on, or zero where there is no thin cloth, and `gives_back` what they send back. `arrives` is the share of the light of the others that is not hidden, by
+// color, and `from_others` what they bring to a white surface over pi: that of this frame and of the last one, which take turns.
+struct SpotLit {
+    Spot s;
+    packed_float3 passes;
+    float area;
+    packed_float3 gives_back;
+    float pad_a;
+    packed_float3 arrives;
+    float pad_b;
+    packed_float3 from_others_a;
+    float pad_c;
+    packed_float3 from_others_b;
+    float pad_d;
+};
 
 #define PATH_NONE 0u
 #define PATH_EXISTS 1u

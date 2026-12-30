@@ -5,10 +5,11 @@ namespace ichor.game
 priv const LOOKS: f32 = 150.0
 priv const NEAREST: f32 = 1.5
 
-/// What the scenery of a place has outside. A scene from a file is a street.
+/// What the scenery of a place has outside. A scene from a file has only what it says about that.
 pub fn grounds_of(s: ichor.scene.Scene) -> ichor.sound.Grounds {
-    let .Some(l) = s.land else { return ichor.sound.Grounds { street: true } }
-    let out = ichor.sound.Grounds { half: l.half }
+    let setting = ichor.sound.Setting.read(s.outside)
+    let .Some(l) = s.land else { return ichor.sound.Grounds { setting } }
+    let out = ichor.sound.Grounds { half: l.half, setting }
     let bare = l.def.ground == "sand" || l.def.ground == "rock" || l.def.ground == "pebbles" || l.def.ground == "gravel"
     out.snow = l.def.ground == "snow" || (l.def.snow ?? 1.0e6) < 3.0
     out.grass = if out.snow { 0.0 } else if l.def.plants.any(|p| p.kind == "tall_grass" || p.kind == "reeds") { 1.0 } else if bare { 0.1 } else { 0.6 }
@@ -77,10 +78,27 @@ fn Stage.noise_at(mut st: Stage, m: ichor.motion.Motion, at: math.Vec3) -> f32 {
     db
 }
 
-/// What a ray meets, for the sound, which goes on over the end of a land that is `half` meters from its middle.
+/// What a ray meets, for the sound, which goes on over the end of a land that is `half` meters from its middle. A door of glass is a pane.
 pub fn heard_from(m: ichor.motion.Motion, half: f32, from: math.Vec3, toward: math.Vec3, reach: f32) -> Option<ichor.sound.Met> {
     match m.ray(from, toward, reach) {
-        .Some(hit) => if std.f32.max((from.x + toward.x * hit.distance).abs(), (from.z + toward.z * hit.distance).abs()) > half - 0.1 { .None } else { .Some(ichor.sound.Met { distance: hit.distance, normal: hit.normal, stuff: ichor.sound.Stuff.from_index(hit.kind.to_u64()) }) }
+        .Some(hit) => if std.f32.max((from.x + toward.x * hit.distance).abs(), (from.z + toward.z * hit.distance).abs()) > half - 0.1 { .None } else { .Some(ichor.sound.Met { distance: hit.distance, normal: hit.normal, stuff: ichor.sound.Stuff.from_index(hit.kind.to_u64()), pane: hit.pane || (hit.door && hit.kind.to_u64() == ichor.sound.Stuff.Glass.index().to_u64()), door: hit.door }) }
         .None => .None
     }
+}
+
+/// How many rays look for a room around a point, and how many meters far.
+priv const ROOM_RAYS: u64 = 16
+priv const ROOM_REACH: f32 = 25.0
+
+/// How much of a room is around a point: 0 where a quarter of the ways up and to the sides lead into the open, and 1 where
+/// nearly all of them end at a ceiling or a wall.
+pub fn room_around(m: ichor.motion.Motion, at: math.Vec3) -> f32 {
+    let ends: f32 = 0.0
+    for i in 0..ROOM_RAYS {
+        // Evenly over the upper half of a ball.
+        let y = (i.to_f32() + 0.5) / ROOM_RAYS.to_f32()
+        let (flat, turn) = (std.f32.sqrt(1.0 - y * y), i.to_f32() * 2.399963)
+        if m.ray(at, math.Vec3.new(flat * std.f32.cos(turn), y, flat * std.f32.sin(turn)), ROOM_REACH) is .Some(_) { ends += 1.0 }
+    }
+    std.f32.clamp((ends / ROOM_RAYS.to_f32() - 0.75) / 0.2, 0.0, 1.0)
 }

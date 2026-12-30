@@ -111,7 +111,7 @@ fn State.repaint(s: State, order: u64, at: u64, f: ichor.gpu.PaintFrame) needs {
         let frame = d.put(InsideFrame { picture: dlss_image(f.picture, true), motion: dlss_image(f.motion, false), strength: f.strength, reset: if f.reset { 1 } else { 0 } })
         s.barrier(mut d, o.commands)
         let _ = Call.c3(s.dlss5.run, o.commands, b.helper, frame)
-        s.bind_tables(o.commands)
+        forget_tables(order)
         s.barrier(mut d, o.commands)
         return
     }

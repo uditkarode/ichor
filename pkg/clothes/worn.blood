@@ -128,6 +128,9 @@ fn wander2(seed: u32, x: f32, y: f32) -> f32 {
     low * (1.0 - b) + high * b
 }
 
+/// How far from a fold the cloth is bleached, in meters: 2 to 3 mm on photos of jeans.
+priv const BLEACHED: f32 = 0.0024
+
 /// What the seams and hems near a place do to it. `thick` is how thick its cloth is.
 fn Relief.rubbed(r: Relief, piece: u32, p: math.Vec2, thick: f32) -> Rubbed {
     let out = Rubbed { crest: 0.0, layers: 0.0, step: 0.0, edge: 0.0, held: 0.0 }
@@ -141,22 +144,37 @@ fn Relief.rubbed(r: Relief, piece: u32, p: math.Vec2, thick: f32) -> Rubbed {
         let some = 0.82 + 0.24 * wander(b.seed + 300, s / 0.013) + 0.14 * wander(b.seed + 301, s / 0.0031)
         // Puckers are rubbed by as much as they stand out: a flat waistband has few pale places, and the rope of a hem has many.
         if f.waves > 0.0 { let v = b.pucker(s, d) / thick; out.crest += if v > 0.0 { std.f32.min(v * v / (v + 0.35), 1.1) } else { v } }
-        if b.ridge(s, d) is .Some((between, high)) { out.crest += between * (1.5 * high - 0.55) }
+        // The ridges between two rows are rubbed on their tops from one row to the other, and the valleys keep their dye. On photos both are about as wide.
+        if b.ridge(s, d) is .Some((between, high)) {
+            let top = smooth_step(0.30, 0.75, high)
+            out.crest += std.f32.min(f.waves / thick, 1.0) * (top * std.f32.min(between * 1.6, 1.0) - 0.75 * (1.0 - top) * between)
+        }
         let lasts = b.line.lasts(p, s)
         if f.rise > 0.0 && d >= 0.0 {
             // Where two bands cross, twice as much cloth lies below.
             out.layers += smooth_step(f.wide + f.slope(), f.wide - f.slope(), d) * (0.75 + 0.5 * wander(b.seed + 302, s / 0.021)) * lasts
-            // Over an edge that nothing holds down the cloth is only round, and is rubbed less.
-            let loose = f.slope() > 0.001
-            let off = (d - f.wide + 0.0005) / (if loose { 0.0026f32 } else { 0.0011 })
-            if off.abs() < 3.0 { out.step = std.f32.max(out.step, std.f32.exp(-off * off) * some * lasts * (if loose { 0.35f32 } else { 1.0 })) }
+            let last = f.sewing.inset + f.sewing.gap * (std.num.max(f.sewing.rows, 1) - 1).to_f32()
+            if f.slope() < 0.001 && f.wide > last {
+                // Beyond the last row the end of what is folded in stands up below the cloth. All of that strip is rubbed, with a ragged border.
+                let end = f.wide + 0.0009 * wander(b.seed + 303, s / 0.0035)
+                out.step = std.f32.max(out.step, smooth_step(last + 0.0002, last + 0.0009, d) * smooth_step(end + 0.0009, end - 0.0009, d) * some * lasts)
+            } else {
+                // Over an edge that nothing holds down the cloth is only round, and is rubbed less.
+                let off = (d - f.wide + 0.0005) / 0.0026
+                if off.abs() < 3.0 { out.step = std.f32.max(out.step, std.f32.exp(-off * off) * some * lasts * 0.35) }
+            }
         }
-        let off = d / 0.0015
-        if off.abs() < 3.0 {
-            if f.ending == .Fold || f.ending == .Lap { out.edge = std.f32.max(out.edge, std.f32.exp(-off * off) * some * lasts) } else if f.ending == .Tongue { out.held = std.f32.max(out.held, std.f32.exp(-off * off)) }
+        if f.ending == .Fold || f.ending == .Lap {
+            // A fold is bleached from where it turns to its first row of stitches, and as far without any.
+            let wide = (if f.sewing.rows > 0 { std.f32.min(f.sewing.inset, BLEACHED) } else { BLEACHED }) * (0.95 + 0.25 * wander(b.seed + 304, s / 0.0042))
+            let off = std.f32.min(d, 0.0) / 0.0022
+            if off > -3.0 && d < wide + 0.0010 { out.edge = std.f32.max(out.edge, std.f32.exp(-off * off) * smooth_step(wide + 0.0009, wide - 0.0004, d) * some * lasts) }
+        } else if f.ending == .Tongue {
+            let off = d / 0.0015
+            if off.abs() < 3.0 { out.held = std.f32.max(out.held, std.f32.exp(-off * off)) }
         }
         for k in 0..f.sewing.rows {
-            let off = (d - f.sewing.inset - f.sewing.gap * k.to_f32()) / 0.0009
+            let off = (d - f.sewing.inset - f.sewing.gap * k.to_f32()) / 0.0007
             if off.abs() < 3.0 { out.held = std.f32.max(out.held, std.f32.exp(-off * off)) }
         }
     }
@@ -169,12 +187,15 @@ fn Relief.rubbed(r: Relief, piece: u32, p: math.Vec2, thick: f32) -> Rubbed {
     out
 }
 
-/// How much a place is rubbed for being on the crest of a crease, or kept for lying beside it. The worn line ends sharply on both sides.
+/// How much a place is rubbed for being on the crest of a crease, or kept for lying beside it. The worn line on a narrow crease ends sharply on both sides.
+/// Wide ones are only bent softly, and are pale without any border.
 fn Ridge.rubbed(c: Ridge, p: math.Vec2) -> f32 {
     let .Some((along, off)) = c.near(p) else { return 0.0 }
     let some = 0.85 + 0.4 * wander2(c.seed + 2, p.x / 0.0045, p.y / 0.0045)
     let beside = off.abs() - 2.0
-    along * (some * smooth_step(1.3, 0.5, off.abs()) - 0.24 * std.f32.exp(-beside * beside * 0.9))
+    let soft = smooth_step(0.004, 0.008, c.size.y)
+    let top = smooth_step(1.3, 0.5, off.abs()) * (1.0 - soft) + std.f32.exp(-off * off) * soft
+    along * (some * top - 0.24 * (1.0 - 0.6 * soft) * std.f32.exp(-beside * beside * 0.9))
 }
 
 /// How much a mark of the file rubs a place, from 0 to 1.
@@ -235,6 +256,57 @@ pub fn Garment.worn(g: Garment, folds: Folds, width: u64) -> Wear needs { std.ta
     let lines = std.tasks.par_map_dynamic(rows, 16, |y| g.wear_row(r, threads, finder, folds, atlas, pixel, y, width, height))
     for l in lines { out.gone.append_copy(l.0); out.of.append_copy(l.1) }
     out
+}
+
+/// Whether its file says that it was washed or worn, so that `Garment.worn` finds anything.
+pub fn Garment.is_worn(g: Garment) -> bool { g.wash.fade > 0.0 || g.wash.uneven > 0.0 || g.wear.len() > 0 }
+
+/// The garment in another color. Pieces with a color of their own keep it.
+pub fn Garment.dyed(g: Garment, dye: math.Vec3) -> Garment {
+    let out = g.clone()
+    out.dye = dye
+    out.indigo = false
+    for p in mut out.panels { if !p.own_dye { p.dye_with(dye) } }
+    for i in 0..out.patches.len() { if !out.patches[i].piece.own_dye { out.patches[i].piece.dye_with(dye) } }
+    out
+}
+
+/// Raise this whenever `Garment.worn` gives something else for the same file.
+priv const WORN_VERSION: u32 = 1
+
+/// The name of a file for the wear of a garment as it was cut for a body, without folds. It is another one when anything about them is.
+pub fn Garment.worn_name(g: Garment, width: u64) -> str {
+    let h = digested(digested(digested(NOTHING_DIGESTED, WORN_VERSION.to_u64()), g.digest), width)
+    for x in MEASURES { h = digested(h, (g.made_for.get(x.0) ?? 0.0).to_bits().to_u64()) }
+    "$h.worn"
+}
+
+priv fn sum_of_bytes(bytes: [u8]) -> u32 {
+    let h = NOTHING_DIGESTED
+    for b in bytes { h = digested(h, b.to_u64()) }
+    ((h ^ (h >> 32)) & 0xffff_ffff).to_u32()
+}
+
+/// Reads a file that `Wear.keep` wrote, or nothing when it isn't there or was damaged.
+pub fn wear_in(path: str) -> Option<Wear> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? { return .None }
+    let bytes = std.sys.Fs.read(path)?
+    if bytes.len() < 12 { return .None }
+    let (width, height) = (std.bytes.load_u32_le(bytes, 0).to_u64(), std.bytes.load_u32_le(bytes, 4).to_u64())
+    let n = width * height
+    if bytes.len() != 12 + 2 * n || sum_of_bytes(bytes[12..]) != std.bytes.load_u32_le(bytes, 8) { return .None }
+    .Some(Wear { width, height, gone: bytes[12..12 + n].to_vec(), of: bytes[12 + n..].to_vec() })
+}
+
+/// Keeps it for `wear_in`, in a folder that is made when it isn't there.
+pub fn Wear.keep(w: Wear, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all: Vec<u8> = Vec.with_capacity(12 + w.gone.len() * 2)
+    let own: Vec<u8> = w.gone.clone()
+    own.append_copy(w.of)
+    for x in [w.width.to_u32(), w.height.to_u32(), sum_of_bytes(own)] { for k in 0..4u32 { all.push(((x >> (8 * k)) & 255).to_u8()) } }
+    all.append_move(own)
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+    std.sys.Fs.write_atomic(path, all)?
 }
 
 /// The picture of a worn garment for the dyes that it has now.
@@ -368,7 +440,13 @@ priv fn scratched(p: math.Vec2) -> f32 {
 /// How much of what can go is gone at a place of a piece, from 0 to 1.
 fn Garment.gone_at(g: Garment, r: Relief, piece: u32, p: Panel, at: math.Vec2, bolt: math.Vec2, fold: Fold) -> f32 {
     let w = g.wash
-    if p.fabric == "leather" { return std.f32.clamp(0.46 + 0.17 * wander2(5, bolt.x / 0.004, bolt.y / 0.004) + 0.14 * wander2(6, bolt.x / 0.013, bolt.y / 0.017) + 0.30 * scratched(bolt), 0.0, 1.0) }
+    if p.fabric == "leather" {
+        // Its cut edges take up water and dirt, and are darker than the rest.
+        let far_: f32 = 1.0
+        for l in r.shapes[piece.to_u64()].edges { far_ = std.f32.min(far_, l.nearest(at, 0, l.points.len() - 2).1.abs()) }
+        let rim = std.f32.exp(-far_ / (0.0022 + 0.0009 * wander2(7, bolt.x / 0.006, bolt.y / 0.006)))
+        return std.f32.clamp(0.50 + 0.07 * wander2(5, bolt.x / 0.004, bolt.y / 0.004) + 0.17 * wander2(6, bolt.x / 0.013, bolt.y / 0.017) + 0.30 * scratched(bolt) - 0.46 * rim, 0.0, 1.0)
+    }
     let b = r.rubbed(piece, at, thickness(p.fabric))
     // Single slubs are in the threads themselves, as the shaders draw them. Here are those of a few threads side by side, which run along the warp.
     let streaks = 0.6 * wander2(31 + piece, bolt.x / 0.0010, bolt.y / 0.022) + 0.25 * wander2(32 + piece, bolt.x / 0.0034, bolt.y / 0.050)
@@ -391,7 +469,7 @@ fn Garment.gone_at(g: Garment, r: Relief, piece: u32, p: Panel, at: math.Vec2, b
     for k in r.grids[piece.to_u64()].ridges[r.grids[piece.to_u64()].cell(at)] { let c = r.ridges[k.to_u64()]; creases += c.amount * c.rubbed(at) }
     // What lies on top of the rest is rubbed first: a belt loop more than a pocket.
     let on_top = if piece.to_u64() < g.panels.len() { 0.0 } else { std.f32.min(std.f32.max(r.lift(g, piece, at), 0.0) / 0.001, 3.5) }
-    let rub = 0.26 * b.crest + 0.07 * std.f32.min(b.layers, 2.2) + 0.17 * b.step + 0.34 * b.edge - 0.10 * b.held + 0.03 * on_top
+    let rub = 0.26 * b.crest + 0.07 * std.f32.min(b.layers, 2.2) + 0.20 * b.step + 0.36 * b.edge - 0.15 * b.held + 0.03 * on_top
     // Folds wear where the wearer and the world rub them, which the marks of the file say.
     let used = 0.5 + 0.5 * std.f32.clamp(marks * 5.0, 0.0, 1.0)
     let broken = std.f32.max(0.55 + 0.6 * wander2(24 + piece, bolt.x / 0.013, bolt.y / 0.013) + 0.45 * wander2(25 + piece, bolt.x / 0.004, bolt.y / 0.004), 0.0)
@@ -452,4 +530,28 @@ test "a fold is worn in a line along its top, 2 to 5 mm wide with sharp borders,
     if !(along[0] >= along[1] && along[1] > along[2] && along[2] > along[3] && along[3] < 0.1) { std.test.fail_msg("$along from the middle to the end") }
     let leg = Folds.found([p.extend(std.f32.sqrt(0.0064 - p.x * p.x)) for p in places], corners, laid)
     for x in [-0.03f32, 0.0, 0.021] { let f = leg.at(finder, 0, math.Vec2.new(x, 0.08), 1.0); if f.line > 0.0 || f.stands > 0.05 { std.test.fail_msg("a leg is worn by ${f.line} at $x, where it stands out by ${f.stands}") } }
+}
+
+test "a garment is dyed but for the pieces with a color of their own" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("assets/clothes/plain_shirt/plain_shirt.garment.json")? }
+    let g = read_garment(text.replace("\"neckband\": {", "\"neckband\": { \"dye\": \"#00ff00\",")).garment
+    let red = g.dyed(math.Vec3.X)
+    for p in red.panels { assert p.own_dye == (p.name == "neckband") && p.dye == (if p.name == "neckband" { math.Vec3.Y } else { math.Vec3.X }) }
+    assert red.panels.len() == 5 && red.dye == math.Vec3.X && !g.is_worn()
+}
+
+test "wear is read as it was kept, and a damaged file counts for nothing" {
+    provide { std.sys.MemFs } {
+        let w = Wear { width: 3, height: 2, gone: [1, 2, 3, 4, 5, 255], of: [0, 0, 1, 1, NOTHING, NOTHING] }
+        assert wear_in("/kept/1.worn")? is .None
+        w.keep("/kept/1.worn")?
+        let x = wear_in("/kept/1.worn")? ?? Wear { width: 0, height: 0, gone: [], of: [] }
+        assert x.width == 3 && x.height == 2 && x.gone == w.gone && x.of == w.of
+        let bytes = std.sys.Fs.read("/kept/1.worn")?
+        bytes[14] = 9
+        std.sys.Fs.write("/kept/1.worn", bytes)?
+        assert wear_in("/kept/1.worn")? is .None
+        std.sys.Fs.write("/kept/1.worn", [b for b in bytes[..5]])?
+        assert wear_in("/kept/1.worn")? is .None
+    }
 }

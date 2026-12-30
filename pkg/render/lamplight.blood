@@ -5,9 +5,9 @@ namespace ichor.render
 priv const PATCHES: u32 = 524288
 priv const PATCH_BYTES: u64 = 60
 priv const PATCH_SUM_BYTES: u64 = 36
-priv const PATCH_APART_BYTES: u64 = 28
+priv const PATCH_APART_BYTES: u64 = 36
 priv const PATCH_SPOT_BYTES: u64 = 32
-priv const PATCH_SPOT_SUM_BYTES: u64 = 20
+priv const PATCH_SPOT_SUM_BYTES: u64 = 28
 /// Tables for the light of lamps that move or switch. Laid out in Lamplight.write.
 priv const APART_CELLS: u64 = CACHE_CELLS.to_u64() * (16 + 12)
 priv const APART_BYTES: u64 = APART_CELLS + PATCHES.to_u64() * (PATCH_APART_BYTES + PATCH_SPOT_BYTES + PATCH_SPOT_SUM_BYTES)
@@ -15,6 +15,8 @@ priv const APART_BYTES: u64 = APART_CELLS + PATCHES.to_u64() * (PATCH_APART_BYTE
 const SPOTS: u32 = 256
 const SPOTS_LOW: u32 = 96
 priv const SPOT_BYTES: u64 = 64
+/// As `SpotLit`.
+const SPOT_LIT_BYTES: u64 = 144
 priv const LAMP_SHAPE_BYTES: u64 = 24
 
 /// Pictures of the traced size, some of them for this frame and the one before, and the cells of light in the world.
@@ -34,6 +36,8 @@ struct Lamplight {
     apart: ichor.gpu.Buffer
     /// What the lamps that move or were switched shine on.
     spots: ichor.gpu.Buffer
+    /// What the spots bring to each other, only for worlds with thin cloth.
+    spots_lit: ichor.gpu.Buffer
     /// How large each lamp looks from each side.
     shapes: ichor.gpu.Buffer
 }
@@ -55,6 +59,7 @@ priv fn new_lamplight(dev: ichor.gpu.Device, used: bool, share: bool, width: u32
         patch_sums: ichor.gpu.Gpu.new_buffer(dev, n * PATCH_SUM_BYTES, .Private)?
         apart: ichor.gpu.Buffer {}
         spots: ichor.gpu.Gpu.new_buffer(dev, SPOTS.to_u64() * SPOT_BYTES, .Private)?
+        spots_lit: ichor.gpu.Gpu.new_buffer(dev, SPOT_LIT_BYTES, .Private)?
         shapes: ichor.gpu.Gpu.new_buffer(dev, if used { LAMPS_NEAR.to_u64() * LAMP_SHAPE_BYTES } else { 4 }, .Private)?
     }
 }
@@ -127,5 +132,6 @@ fn Lamplight.write(l: Lamplight, mut b: Block, now: u64, color: ichor.gpu.Textur
     b.buffer_from("PatchSpot", "patch_spots", l.apart, first + n * PATCH_APART_BYTES)
     b.buffer_from("PatchSpotSum", "patch_spot_sums", l.apart, first + n * (PATCH_APART_BYTES + PATCH_SPOT_BYTES))
     b.buffer("Spot", "spots", l.spots)
+    b.buffer("SpotLit", "spots_lit", l.spots_lit)
     b.uint("patch_count", PATCHES)
 }

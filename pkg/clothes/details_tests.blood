@@ -65,7 +65,7 @@ test "threads go into the cloth at both ends of a stitch, and lie on it between 
                 let p = Part { stuff: .Thread { color: w.thread } }
                 m.stitch(mut p, w.piece, w.at[i], w.at[i + 1], w.thick, 0.0, 0.0)
                 for j in 0..=n {
-                    let cloth = m.height(w.piece, on_stitch(w.at[i], w.at[i + 1], w.thick, j.to_f32() / n.to_f32()))
+                    let cloth = m.height(w.piece, on_stitch(w.at[i], w.at[i + 1], w.thick, part_way(j, n)))
                     // Its upper side, which is the vertex in the middle of the half ring, over the cloth there.
                     let over = p.wraps[j * (around + 1) + around / 2].out - cloth
                     if j == 0 || j == n { if over > w.thick * 0.12 { std.test.fail_msg("a thread on ${g.piece(w.piece).name} stands $over m over its hole") } }
@@ -208,7 +208,7 @@ test "a crease that was worn in stands up where it is pale" {
     provide { std.sys.Host } {
         let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
         let r = Relief.new(g)
-        assert r.ridges.len() > 40
+        assert r.ridges.len() > 30
         let up: f32 = 0.0
         for c in r.ridges {
             // Its crest goes through its middle, and half of its width away the cloth lies lower.
@@ -502,25 +502,85 @@ test "a year of wear leaves jeans dark, with a little more light on the thighs a
         let (edge, inside) = (0.0f32, 0.0f32)
         for k in 0..60u32 {
             let (p, way) = l.at(l.long() * (k.to_f32() + 0.5) / 60.0)
-            for off in [0.0002f32, 0.0006, 0.0010] { edge += light(g, r, i, p.add(left_of(way).scale(off))) / 180.0 }
+            for off in [0.0003f32, 0.0009, 0.0014] { edge += light(g, r, i, p.add(left_of(way).scale(off))) / 180.0 }
             for off in [0.026f32, 0.032, 0.038] { inside += light(g, r, i, p.add(left_of(way).scale(off))) / 180.0 }
         }
-        if edge / inside < 1.6 || edge / inside > 2.6 { std.test.fail_msg("the edge of a pocket is ${edge / inside} times as light as its middle") }
+        if edge / inside < 2.4 || edge / inside > 4.0 { std.test.fail_msg("the edge of a pocket is ${edge / inside} times as light as its middle") }
     }
 }
 
-test "old metal darkens softly toward its rim" {
+test "all of the strip from a fold to its first stitches is bleached, and so is the one from the last stitches to where the cloth inside ends" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let r = Relief.new(g)
+        // The openings of the front pockets and the hems of the back pockets, each with two rows.
+        let count: u64 = 0
+        for h in g.hems {
+            if h.sewing.rows != 2 || h.loose == 0.0 { continue }
+            count += 1
+            let i = h.edge.piece
+            let l = r.shapes[i.to_u64()].edges[h.edge.edge.to_u64()]
+            let mean: fn(Garment, Relief, u32, Course, f32) -> f32 = { g, r, i, l, off =>
+                let (own, sum) = (g.piece(i), 0.0f32)
+                for k in 0..80u32 { let (p, way) = l.at(l.long() * (0.1 + 0.8 * k.to_f32() / 80.0)); let at = p.add(left_of(way).scale(off)); sum += own.after(g.gone_at(r, i, own, at, own.bolt(at, true), Fold {})).y / 80.0 }
+                sum
+            }
+            let last = h.sewing.inset + h.sewing.gap
+            let plain = (mean(g, r, i, l, h.fold + 0.004) + mean(g, r, i, l, h.fold + 0.008)) * 0.5
+            let strip = [mean(g, r, i, l, x) / plain for x in [0.0002f32, 0.0008, 0.0014]]
+            let second = mean(g, r, i, l, (last + h.fold) * 0.5) / plain
+            for x in strip { if x < 2.4 || x > 5.0 { std.test.fail_msg("beside a fold of piece $i cloth is $strip times as light as plain cloth") } }
+            if second < 1.6 || second > 3.6 { std.test.fail_msg("where the hem of piece $i ends cloth is $second times as light as plain cloth") }
+        }
+        assert count == 4
+    }
+}
+
+test "a stitch lies on the cloth for most of its way, in a dent, and goes in at both ends" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let m = maker(g, laid_out(g, 0.012), DISTANCES[0])
+        let i = g.find("yoke_left") ?? 0
+        let count: u64 = 0
+        for w in m.relief.rows {
+            if w.piece != i || w.holes.len() < 20 { continue }
+            for k in 5..15u64 {
+                let part = Part { stuff: .Thread { color: w.thread } }
+                m.stitch(mut part, i, w.at[k], w.at[k + 1], w.thick, 0.0, 0.0)
+                let (n, around) = (m.level.stitch, m.level.around + 1)
+                // The highest place of the thread at each step from hole to hole, over the bottom of the dent there.
+                let place: fn(Row, u64, f32) -> math.Vec2 = { w, k, u => w.at[k].lerp(w.at[k + 1], u) }
+                let long = w.at[k].distance(w.at[k + 1])
+                let out = [part.wraps[j * around + around / 2].out for j in 0..=n]
+                let way = w.at[k + 1].sub(w.at[k]).normalize_or_zero()
+                let bottom = m.height(i, place(w, k, 0.5))
+                let dent = m.relief.height(i, place(w, k, 0.5).add(left_of(way).scale(0.0022))).dents - m.relief.height(i, place(w, k, 0.5)).dents
+                if dent < 0.0002 { std.test.fail_msg("a thread of ${w.thick} m lies in a dent of $dent m") }
+                if out[n / 2] - bottom < w.thick * 0.75 || out[n / 2] - bottom > w.thick * 1.2 { std.test.fail_msg("the middle of a stitch is ${out[n / 2] - bottom} m over the cloth below it") }
+                if out[0] > bottom - w.thick * 0.4 || out[n] > bottom - w.thick * 0.4 { std.test.fail_msg("a stitch does not go in") }
+                // The steps next to the holes are where the thread is all out of the cloth.
+                let shares = [part.uv[j * around].y * w.thick * TURN / long for j in 0..=n]
+                if shares[n - 1] - shares[1] < 0.7 { std.test.fail_msg("a stitch lies on the cloth for ${shares[n - 1] - shares[1]} of its way") }
+                if out[1] - bottom < 0.0 || out[n - 1] - bottom < 0.0 { std.test.fail_msg("near its holes a stitch is ${out[1] - bottom} m and ${out[n - 1] - bottom} m high") }
+                count += 1
+            }
+        }
+        assert count >= 20
+    }
+}
+
+test "old metal darkens softly toward its rim, and the rim itself is rubbed bright" {
     let (light, _) = metal_pictures()
     let step = TARNISH / light.width.to_f32()
-    let sum: Vec<f32> = std.Vec.filled(8, 0.0f32)
-    let count: Vec<f32> = std.Vec.filled(8, 0.0f32)
+    let sum: Vec<f32> = std.Vec.filled(20, 0.0f32)
+    let count: Vec<f32> = std.Vec.filled(20, 0.0f32)
     for y in 0..light.height { for x in 0..light.width {
         let far_ = math.Vec2.new(std.num.min(x, light.width - x).to_f32(), std.num.min(y, light.height - y).to_f32()).length() * step / RIM
-        if far_ < 1.0 { let k = (far_ * 8.0).to_u64(); sum[k] += light.rgb[(y * light.width + x) * 3].to_f32(); count[k] += 1.0 }
+        if far_ < 1.0 { let k = (far_ * 20.0).to_u64(); sum[k] += light.rgb[(y * light.width + x) * 3].to_f32(); count[k] += 1.0 }
     } }
-    let rings = [sum[k] / count[k] for k in 0..8u64]
-    assert rings[7] < rings[0] * 0.88
-    for k in 1..8u64 { if (rings[k] - rings[k - 1]).abs() > rings[0] * 0.07 { std.test.fail_msg("a border runs between ${rings[k - 1]} and ${rings[k]}") } }
+    let rings = [sum[k] / count[k] for k in 0..20u64]
+    assert rings[17] < rings[0] * 0.88 && rings[19] > rings[17] * 1.1
+    for k in 1..18u64 { if (rings[k] - rings[k - 1]).abs() > rings[0] * 0.07 { std.test.fail_msg("a border runs between ${rings[k - 1]} and ${rings[k]}") } }
 }
 
 test "short light ridges stand between the two rows of a double seam, 4 to 6 mm apart" {

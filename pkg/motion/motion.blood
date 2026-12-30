@@ -4,8 +4,6 @@ namespace ichor.motion
 
 /// Triangles farther than this from the start are not solid, which keeps loading short.
 priv const SOLID_WITHIN: f32 = 70.0
-/// Things smaller than this are not worth bumping into.
-priv const SOLID_FROM: f32 = 0.3
 priv const HULL_CORNERS: u64 = 32
 priv const HULL_SAMPLES: u64 = 600
 /// Bits that tell kinds of shapes apart.
@@ -81,8 +79,9 @@ pub struct Seen { pub index: u64, pub name: str, pub mass: f32, pub at: math.Vec
     pub mass: f32
 }
 
-/// The first solid thing on a straight way.
-@derive(Copy) pub struct Hit { pub distance: f32, pub normal: math.Vec3, pub kind: u8 }
+/// The first solid thing on a straight way. `pane` and `door` tell whether it is one between a room and the open, or what stands in a
+/// doorway.
+@derive(Copy) pub struct Hit { pub distance: f32, pub normal: math.Vec3, pub kind: u8, pub pane: bool = false, pub door: bool = false }
 
 @derive(Show) pub struct MotionError { pub what: str }
 
@@ -115,6 +114,8 @@ pub struct Motion {
     /// The things among them that drive.
     pub rigs: Vec<Rig> = []
     waters: Waters = Waters {}
+    /// The openings that doors stand in, each with the way from the world to its middle.
+    priv doorways: Vec<(math.Transform, math.Vec3)> = []
 }
 
 fn vec3(v: math.Vec3) -> bbox3d.Vec3 { bbox3d.Vec3 { x: v.x, y: v.y, z: v.z } }
@@ -163,17 +164,15 @@ priv fn scenery(s: ichor.scene.Scene, kinds: [u8], cloth: bool) -> (Option<bbox3
         let m = s.materials[mesh.material.to_u64()]
         // `add_land` does the ground of a land, and water has a floor of its own.
         if (m.flags & ichor.scene.MATERIAL_LAND != 0 && m.depth == 0.0) || m.flags & ichor.scene.MATERIAL_WATER != 0 { continue }
-        if m.flags & (ichor.scene.MATERIAL_CUTOUT | ichor.scene.MATERIAL_BLEND | ichor.scene.MATERIAL_FOLIAGE) != 0 || (m.flags & ichor.scene.MATERIAL_CLOTH != 0) != cloth { continue }
+        if (if cloth { s.solidity(i) != .Walk || m.flags & ichor.scene.MATERIAL_CLOTH == 0 } else { s.solidity(i) != .Yes }) { continue }
         let b = s.bounds(i)
-        let size = b.max.sub(b.min)
-        if std.f32.max(std.f32.max(size.x, size.y), size.z) < SOLID_FROM { continue }
         let near = math.Vec3.new(
             std.f32.clamp(s.view.eye.x, b.min.x, b.max.x), std.f32.clamp(s.view.eye.y, b.min.y, b.max.y), std.f32.clamp(s.view.eye.z, b.min.z, b.max.z)
         )
         if near.distance(s.view.eye) > (if s.land is .Some(_) { SOLID_WITHIN * 8.0 } else { SOLID_WITHIN }) { continue }
         let places = [i.to_world.transform_point3(position(s, mesh.first_vertex.to_u64() + k)) for k in 0..mesh.vertices.to_u64()]
         let joined = join(places, if cloth { CLOTH_JOINED_WITHIN } else { JOINED_WITHIN })
-        let id = surface_id(kinds[mesh.material.to_u64()], s, m, s.material_names[mesh.material.to_u64()])
+        let id = surface_id(kinds[mesh.material.to_u64()], s, m)
         let at: u64 = 0
         while at < ids.len() && ids[at] != id { at += 1 }
         // A triangle has one byte for its material.
@@ -213,7 +212,7 @@ priv fn add_land(s: ichor.scene.Scene, kinds: [u8], mut points: Vec<bbox3d.Vec3>
             if m.flags & ichor.scene.MATERIAL_LAND == 0 || m.depth != 0.0 { continue }
             if mesh.bounds.min.x > end || mesh.bounds.max.x < -end || mesh.bounds.min.z > end || mesh.bounds.max.z < -end { continue }
         }
-        let id = surface_id(kinds[mesh.material.to_u64()], s, m, s.material_names[mesh.material.to_u64()])
+        let id = surface_id(kinds[mesh.material.to_u64()], s, m)
         let at: u64 = 0
         while at < ids.len() && ids[at] != id { at += 1 }
         if at == 256 { at = 255 } else if at == ids.len() { ids.push(id) }
@@ -240,20 +239,37 @@ priv const SHEET: f32 = 8.0
 priv const LIGHT: f32 = 10.0
 priv const DENSE: f32 = 400.0
 
-/// The square meters of a mesh in the world.
-priv fn area(s: ichor.scene.Scene, i: ichor.scene.Instance) -> f32 {
-    let mesh = s.meshes[i.mesh.to_u64()]
-    let out: f32 = 0.0
-    for t in 0..mesh.triangles.to_u64() {
-        let c = [i.to_world.transform_point3(position(s, (mesh.first_vertex + s.indices[mesh.first_index.to_u64() + t * 3 + k]).to_u64())) for k in 0..3]
-        out += c[1].sub(c[0]).cross(c[2].sub(c[0])).length() * 0.5
+/// Refuses loose things whose weight or sound nobody told. The last ones are props, which have their own.
+priv fn need_facts(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8]) fails { MotionError } {
+    let parts: Map<u32, u8> = Map.new()
+    let order: Vec<u32> = []
+    let differ: Vec<u32> = []
+    for k in s.movers() {
+        let i = s.instances[k.to_u64()]
+        let kind = kinds[s.meshes[i.mesh.to_u64()].material.to_u64()]
+        match parts.lookup(i.object) {
+            .Some(before) => { if before != kind { differ.push(i.object) } }
+            .None => {
+                parts.insert(i.object, kind)
+                order.push(i.object)
+            }
+        }
     }
-    out
+    let on_shelves: u64 = 0
+    for p in props { on_shelves += p.1 }
+    for o in order[0..order.len() - on_shelves] {
+        let x = s.objects[o.to_u64()]
+        if !(x.kg > 0.0) { fail MotionError { what: "nobody told what ${x.name} weighs, which can be pushed. Give its node kg" } }
+        if x.body is .None && differ.contains(o) { fail MotionError { what: "${x.name} is made of several things that sound different. Give its node made_of, with the like of one of its materials" } }
+    }
 }
 
 /// Solid shapes for everything in the scene. `props` says how many of the last loose objects are props, by name, count
 /// and shape. `kinds` is a small number for each material of the scene, which knocks and rays give back.
-pub fn Motion.new(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8], chairs: [Chair]) -> Motion fails { MotionError } { try { build(s, props, kinds, chairs)? } catch { e => fail told(e) } }
+pub fn Motion.new(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8], chairs: [Chair]) -> Motion fails { MotionError } {
+    need_facts(s, props, kinds)?
+    try { build(s, props, kinds, chairs)? } catch { e => fail told(e) }
+}
 
 /// Something to sit on: `hips` is on top of its seat, where someone who sits there has them, and `heading` the way they face,
 /// in radians clockwise from north.
@@ -370,10 +386,9 @@ priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8],
         for h in hulls { volume += h.volume }
         // They rest until something touches them, since not all of them stand on the ground.
         let id = w.create_body(bbox3d.BodyDef { body_type: .Dynamic, position: pos(center), is_awake: false, angular_damping: 0.2 })?
-        let kind = kinds[s.meshes[first.mesh.to_u64()].material.to_u64()]
-        let surface_of_all: f32 = 0.0
-        for k in lists[at] { surface_of_all += area(s, s.instances[movers[k].to_u64()]) }
-        let density = std.f32.clamp(SHEET * surface_of_all / std.f32.max(volume, 1.0e-6), LIGHT, DENSE)
+        let own = s.objects[first.object.to_u64()]
+        let kind = kinds[(own.body ?? s.meshes[first.mesh.to_u64()].material).to_u64()]
+        let density = own.kg / std.f32.max(volume, 1.0e-6)
         for hull in hulls { let _ = w.create_hull(id, bbox3d.ShapeDef { density, filter: bbox3d.Filter { category_bits: LOOSE }, material: surface(kind), user_data: at + 1, enable_hit_events: true }, hull)? }
         let back = math.Transform.from_translation(center.scale(-1.0))
         bodies.push(Body {
@@ -417,7 +432,7 @@ priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8],
             })
         }
     }
-    Motion { world: move w, bodies, shelves, solid_triangles: triangles, shapes: bbox3d.GeometryTable.new(), waters: waters_of(s) }
+    Motion { world: move w, bodies, shelves, solid_triangles: triangles, shapes: bbox3d.GeometryTable.new(), waters: waters_of(s), doorways: [(d.frame().inverse(), d.half) for d in s.doorways] }
 }
 
 /// The most seconds that one call makes up for.
@@ -473,7 +488,17 @@ priv fn forward(mut m: Motion, seconds: f32) fails { bbox3d.WorldError } {
 /// The first solid thing from `from` along the unit vector `direction`, up to `reach` meters away.
 pub fn Motion.ray(m: Motion, from: math.Vec3, direction: math.Vec3, reach: f32) -> Option<Hit> {
     let .Some(h) = (m.world.cast_ray_closest(pos(from), vec3(direction.scale(reach)), bbox3d.QueryFilter { mask_bits: SCENERY | LOOSE | PLACED }) ?? .None) else { return .None }
-    .Some(Hit { distance: h.fraction * reach, normal: math.Vec3.new(h.normal.x, h.normal.y, h.normal.z), kind: kind_in(h.user_material_id) })
+    let distance = h.fraction * reach
+    let door = h.user_material_id & DOOR != 0 || m.in_doorway(from.add(direction.scale(distance)))
+    .Some(Hit { distance, normal: math.Vec3.new(h.normal.x, h.normal.y, h.normal.z), kind: kind_in(h.user_material_id), pane: h.user_material_id & PANE != 0, door })
+}
+
+/// Whether a point is inside of a doorway, and not on its sides or its floor.
+priv fn Motion.in_doorway(m: Motion, p: math.Vec3) -> bool {
+    m.doorways.any({ d =>
+        let q = d.0.transform_point3(p)
+        q.x.abs() < d.1.x - 0.01 && q.y.abs() < d.1.y - 0.01 && q.z.abs() < d.1.z + 0.05
+    })
 }
 
 /// The name of a body.

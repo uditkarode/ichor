@@ -7,6 +7,7 @@ const brass = { of: "brass", color: "#c99a45", rough: 0.25 } as const
 /** A heavy door with a wheel and bolts on both sides. */
 export default model({
   size: [1.18, 2.28, 0.16],
+  handle: [-0.2, 1.14, -0.1],
   hinge: "left",
   parts: [
     { box: [1.18, 2.28, 0.1], round: 0.01, material: steel },

@@ -118,7 +118,12 @@ BlockLine line_for(Texels16 x, uint part, bool fine) {
             float d = dot(da, da) + dot(db, db);
             if (d < off) { off = d; l.a = wa; l.b = wb; l.low_a = la; l.low_b = lb; }
         }
+        // The same two endpoints select the same steps and fit.
+        if (round_ > 0u && all(l.a == best.a) && all(l.b == best.b) && l.low_a == best.low_a && l.low_b == best.low_b) break;
         float4 ends_a = read_end(l.a, l.low_a, fine), ends_b = read_end(l.b, l.low_b, fine);
+        // Endpoints are bytes and weights are in sixty-fourths. The
+        // bias and step are exact, and shared by every texel in the part.
+        float4 from_a = ends_a + 0.5f, slope = (ends_b - ends_a) / 64.0f;
         l.steps = uint2(0u);
         l.wrong = 0.0f;
         // Sums for the ends that would fit these steps best.
@@ -130,7 +135,7 @@ BlockLine line_for(Texels16 x, uint part, bool fine) {
             float least = 1e20f, share = 0.0f;
             for (uint k = 0u; k < many; k++) {
                 float w = float(fine ? SIXTEEN_STEPS[k] : EIGHT_STEPS[k]);
-                float4 d = floor((ends_a * (64.0f - w) + ends_b * w + 32.0f) / 64.0f) - x.t[i];
+                float4 d = floor(from_a + slope * w) - x.t[i];
                 float e = dot(d, d);
                 if (e < least) { least = e; chosen = k; share = w / 64.0f; }
             }
@@ -145,6 +150,7 @@ BlockLine line_for(Texels16 x, uint part, bool fine) {
             sum_b += x.t[i] * share;
         }
         if (l.wrong < best.wrong) best = l;
+        if (round_ == 2u) break;
         float det = aa * bb - ab * ab;
         if (abs(det) < 1e-3f || best.wrong == 0.0f) break;
         a = (sum_a * bb - sum_b * ab) / det;
@@ -220,7 +226,11 @@ KERNEL(pack_picture) {
                 p += float3(c.x * c.y, c.y * c.z, c.z * c.x);
             }
             float off = off_line(count, s, q, p) + off_line(16.0f - count, sum - s, squares - q, products - p);
-            if (off < least) { least = off; way = k; }
+            if (off < least) {
+                least = off;
+                way = k;
+                if (off == 0.0f) break;
+            }
         }
         uint part = (BLOCK_PARTS[way >> 1] >> ((way & 1u) * 16u)) & 0xffffu;
         BlockLine first = line_for(x, part ^ 0xffffu, false), second = line_for(x, part, false);

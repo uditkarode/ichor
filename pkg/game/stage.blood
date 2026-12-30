@@ -3,7 +3,7 @@
 namespace ichor.game
 
 /// What the scripts hand over about the scene of a place: see script/runtime/handover.ts.
-@derive(std.Json) pub struct Base { pub scene: Option<str>, pub own: bool = false, pub said: Vec<ichor.scene.Said> = [], pub start: Vec<f64>, pub cuts: Vec<Piece>, pub doorways: Vec<Piece>, pub boxes: Vec<Slab>, pub lamps: Vec<Lamp>, pub materials: Vec<Surface> = [], pub land: Option<ichor.scene.LandDef> = .None, pub clear: Vec<f64> = [], pub spots: Vec<f64> = [], pub gone: Vec<Taken> = [], pub roofs: Vec<Cover> = [] }
+@derive(std.Json) pub struct Base { pub scene: Option<str>, pub own: bool = false, pub outside: str = "", pub said: Vec<ichor.scene.Said> = [], pub hidden: Vec<str> = [], pub start: Vec<f64>, pub cuts: Vec<Piece>, pub doorways: Vec<Piece>, pub boxes: Vec<Slab>, pub lamps: Vec<Lamp>, pub materials: Vec<Surface> = [], pub land: Option<ichor.scene.LandDef> = .None, pub clear: Vec<f64> = [], pub spots: Vec<f64> = [], pub gone: Vec<Taken> = [], pub roofs: Vec<Cover> = [] }
 /// The spots of all areas of a place.
 pub fn Base.stands(b: Base) -> Vec<math.Vec3> { [vec(b.spots, k * 3) for k in 0..b.spots.len() / 3] }
 @derive(std.Json) pub struct Piece { pub at: Vec<f64>, pub half: Vec<f64>, pub turn: f64 }
@@ -11,19 +11,28 @@ pub fn Base.stands(b: Base) -> Vec<math.Vec3> { [vec(b.spots, k * 3) for k in 0.
 @derive(std.Json) pub struct Taken { pub of: str, pub block: Piece }
 /// The roof of a room. `half` is half the size of its walls along the ridge and across it.
 @derive(std.Json) pub struct Cover { pub at: Vec<f64>, pub half: Vec<f64>, pub turn: f64, pub high: f64, pub eaves: f64, pub hip: bool, pub material: str, pub gable: str }
-/// `thin` boxes are only seen, as skirting boards are.
-@derive(std.Json) pub struct Slab { pub block: Piece, pub material: str, pub thin: bool = false }
-@derive(std.Json) pub struct Lamp { pub at: Vec<f64>, pub lumen: f64 }
-@derive(std.Json) pub struct Surface { pub name: str, pub of: Option<str>, pub pictures: Option<str>, pub wide: Option<f64>, pub color: Option<str>, pub rough: Option<f64>, pub metal: Option<bool>, pub glow: Option<f64>, pub beam: Option<f64> = .None, pub like: Option<str>, pub fabric: Option<str> = .None, pub thin: bool = false }
+/// `thin` boxes are only seen, as skirting boards are. A `floor` is laid as one, and the boards of a box run along its own x, or along z.
+@derive(std.Json) pub struct Slab { pub block: Piece, pub material: str, pub thin: bool = false, pub floor: bool = false, pub along_z: bool = false }
+/// `hangs` is how far above its middle the ceiling is.
+@derive(std.Json) pub struct Lamp { pub at: Vec<f64>, pub lumen: f64, pub hangs: f64 }
+@derive(std.Json) pub struct Surface { pub name: str, pub of: Option<str>, pub pictures: Option<str>, pub wide: Option<f64>, pub color: Option<str>, pub rough: Option<f64>, pub metal: Option<bool>, pub glow: Option<f64>, pub beam: Option<f64> = .None, pub like: Option<str>, pub grain: Option<bool> = .None, pub fabric: Option<str> = .None, pub thin: bool = false, pub grip: Option<f64> = .None }
 
 /// The things and characters of a place.
-@derive(std.Json) pub struct Filling { pub things: Vec<Placement>, pub people: Vec<Role>, pub player: Option<str>, pub player_wardrobe: Vec<str> = [], pub pieces: Vec<str> = [], pub glows: Option<Glows> = .None }
-@derive(std.Json) pub struct Placement { pub name: str, pub kind: str, pub model: str, pub body: str, pub weight: Option<f64>, pub grip: Option<str>, pub worn: Option<Wearing> = .None, pub at: Vec<f64>, pub turn: Vec<f64>, pub forms: Vec<str>, pub spare: bool = false, pub drives: Option<Drives> = .None }
-/// Where on someone it is worn, and how far it is moved there: to its right, up and to its front.
-@derive(std.Json) pub struct Wearing { pub on: str, pub shift: Vec<f64> }
-@derive(std.Json) pub struct Role { pub name: str, pub kind: str, pub figure: str, pub at: Vec<f64>, pub heading: f64, pub spare: bool = false, pub wardrobe: Vec<str> = [] }
-/// A garment that someone wears: its color as `#rrggbb` when it has another one than its file says, and whether its lower edge is in the trousers.
-@derive(std.Json) pub struct Wear { pub garment: str, pub dye: Option<str> = .None, pub tucked: Option<bool> = .None }
+@derive(std.Json) pub struct Filling { pub things: Vec<Placement>, pub people: Vec<Role>, pub player: Option<str>, pub player_wardrobe: Wardrobe = Wardrobe {}, pub pieces: Vec<str> = [], pub glows: Option<Glows> = .None }
+@derive(std.Json) pub struct Placement { pub name: str, pub kind: str, pub model: str, pub body: str, pub weight: Option<f64>, pub made_of: Option<str> = .None, pub holds: Vec<Holding> = [], pub worn: Option<Wearing> = .None, pub at: Vec<f64>, pub turn: Vec<f64>, pub forms: Vec<str>, pub spare: bool = false, pub drives: Option<Drives> = .None }
+/// How a hand has a thing: see `Load` in pkg/people/hands.blood. `at` is a point of its model, and `rim` how wide the opening is that one drinks from.
+@derive(std.Json) pub struct Holding { pub grip: str, pub thumb: Vec<f64>, pub at: Option<Vec<f64>>, pub thick: Option<f64>, pub raised: bool, pub rim: f64 }
+/// Where on someone it is worn, how far it is moved there, to its right, up and to its front, and whether it is worn as a rifle or a sword is.
+@derive(std.Json) pub struct Wearing { pub on: str, pub shift: Vec<f64>, pub long: bool = false }
+@derive(std.Json) pub struct Role { pub name: str, pub kind: str, pub figure: str, pub at: Vec<f64>, pub heading: f64, pub spare: bool = false, pub wardrobe: Wardrobe = Wardrobe {} }
+/// What someone can come to wear: garments of their own, and things of these kinds. `outfits` are all that they come to have on together, each from the skin
+/// outwards.
+@derive(std.Json) pub struct Wardrobe { pub garments: Vec<str> = [], pub kinds: Vec<str> = [], pub outfits: Vec<Vec<OutfitPart>> = [] }
+/// A garment of an outfit, whether its lower edge is in the trousers, and the kind of the thing that it is when it is one.
+@derive(std.Json) pub struct OutfitPart { pub garment: str, pub tucked: bool, pub kind: str = "" }
+/// A garment that someone wears: its color as `#rrggbb` when it has another one than its file says, and whether its lower edge is in the trousers. `thing` is the
+/// number of the thing that it is, and `as_it_is` tells that it goes on as that lies.
+@derive(std.Json) pub struct Wear { pub garment: str, pub dye: Option<str> = .None, pub tucked: Option<bool> = .None, pub thing: Option<u64> = .None, pub as_it_is: bool = false }
 
 /// What a script asked is answered with this.
 pub enum Answer { Numbers { list: Vec<f64> }, Text { text: str } }
@@ -75,15 +84,15 @@ pub const RIDES: u64 = 5
 @derive(Copy) pub struct Shown { pub at: math.Vec3, pub heading: f32 = 0.0, pub speed: f32 = 0.0, pub side: f32 = 0.0, pub low: bool = false, pub doing: u64 = 0, pub seat: f32 = 0.0, pub looks: Option<math.Vec3> = .None, pub away: bool = false }
 
 /// Someone with a thing in their hand that is made to be aimed: who that is as in `host.hold`, the thing and where it is once it is up, the
-/// places of both hands on it, which part of the way up it has come, the eyes that all this is about, seconds since the last shot, and
+/// places of both hands on it, whether it is held as a rifle, which part of the way up it has come, the eyes that all this is about, seconds since the last shot, and
 /// how hard that kicked.
-@derive(Copy) pub struct Aimer { pub who: u64, pub thing: u64, pub at: math.Vec3, pub turn: math.Quat, pub grip: math.Vec3, pub rest: math.Vec3, pub much: f32, pub eyes: math.Vec3, pub shot: f32, pub kick: f32 }
+@derive(Copy) pub struct Aimer { pub who: u64, pub thing: u64, pub at: math.Vec3, pub turn: math.Quat, pub grip: math.Vec3, pub rest: math.Vec3, pub long: bool, pub much: f32, pub eyes: math.Vec3, pub shot: f32, pub kick: f32 }
 
 /// What the names of characters have who are ready to be spawned.
 pub const SPARE: str = " spare "
 
 /// Numbers for each of them.
-priv const AIMER: u64 = 21
+priv const AIMER: u64 = 22
 
 /// A sound of a rule. One that goes on has the same `key` for as long as it does.
 pub struct Sounding { pub key: str, pub name: str, pub at: math.Vec3, pub loud: f32, pub speech: bool, pub pitch: f32 = 1.0 }
@@ -105,10 +114,9 @@ pub struct Stage {
     priv closed: Vec<ichor.crowd.Closed> = []
     /// Things that someone has in their hands, the last one last, with who that is as in `host.hold`.
     pub held: Vec<(u64, u64)> = []
-    /// How each thing is held, when its kind says that.
-    pub grips: Vec<str> = []
-    /// Where on someone each thing is worn, and how far it is moved there.
-    pub worn: Vec<Option<(str, math.Vec3)>> = []
+    /// How each thing is held, for each of its forms, and where on someone it is worn.
+    pub holds: Vec<Vec<Holding>> = []
+    pub worn: Vec<Option<Wearing>> = []
     /// The loose things of the scene before anything happened.
     priv fresh: Vec<u8> = []
     /// The number of the first character of the game among all people who have a body.
@@ -150,6 +158,8 @@ pub struct Stage {
     /// The cloth of the place, by the numbers of its sheets in the scene, and all that holds some of it.
     pub cloths: Vec<Cloth> = []
     pub cloth_grips: Vec<ClothGrip> = []
+    /// The grips that something pulled the cloth out of, until the scripts hear of them.
+    pub cloth_slips: Vec<u64> = []
     /// The parts of the scene that each lamp of an effect is made of, with their places in it.
     pub glows: Vec<Vec<(u64, math.Transform)>> = []
     /// The seconds that the clips of each thing's model played, and the parts of the scene that move in one.
@@ -178,25 +188,38 @@ priv fn past(n: f64) -> Option<u64> { if n < 0.0 { .None } else { .Some(n.to_u64
 
 priv fn block_of(p: Piece) -> ichor.scene.Block { ichor.scene.Block { at: vec(p.at, 0), half: vec(p.half, 0), heading: p.turn.to_f32() } }
 
+priv fn slab_of(x: Slab) -> ichor.scene.Slab { ichor.scene.Slab { block: block_of(x.block), of: x.material.clone(), floor: x.floor, grain: if x.along_z { math.Vec3.Z } else { math.Vec3.X } } }
+
 /// Where the file of its scene is.
 pub fn Base.file(b: Base, folders: Folders) -> Option<str> { b.scene.clone().map({ move f => if b.own { std.path.join(folders.game, "assets/$f") } else { std.path.join(folders.engine, f) } }) }
 
+/// Reads the file of the scene of a place. The physics and the sound need to know what each of its surfaces is, so nobody may leave that open.
+priv fn Base.open(b: Base, folders: Folders, file: str) -> ichor.scene.Scene needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
+    let s = ichor.scene.load_model_as(ichor.scene.FileModel { file: file.clone(), said: at_home(folders, b.said), hidden: b.hidden.clone() })?
+    if b.outside != "" {
+        if !ichor.scene.OUTSIDES.any(|w| w == b.outside) { fail ichor.scene.BadFile { path: file.clone(), why: "its base has outside: \"${b.outside}\", which is none of ${ichor.scene.quoted(ichor.scene.OUTSIDES)}" } }
+        s.outside = b.outside.clone()
+    }
+    if s.outside == "" { fail ichor.scene.BadFile { path: file.clone(), why: "nobody says what one hears outside in it. Its base needs outside, which is one of ${ichor.scene.quoted(ichor.scene.OUTSIDES)}" } }
+    let mute = s.mute_materials()
+    if mute.any(|n| n == "") { fail ichor.scene.BadFile { path: file.clone(), why: "some of its surfaces have no material, or one without a name, so nobody can say what they sound like. Give them one with a name in the file" } }
+    if mute.len() > 0 { fail ichor.scene.BadFile { path: file.clone(), why: "nobody says what these materials of it sound like: ${ichor.scene.quoted(mute)}. In the materials of its base each of them needs like, which is one of ${ichor.scene.quoted(ichor.scene.LIKES)}" } }
+    s
+}
+
 /// The scene that a place stands on, with its rooms and doorways, and with the light of all lamps.
-pub fn scene_of(b: Base, folders: Folders) -> ichor.scene.Scene needs { ichor.scene.Fbx, std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
-    let s = if b.file(folders) is .Some(file) { ichor.scene.load_model_as(file, b.said)? } else { ichor.scene.Scene.new() }
-    let _ = s.settle_ground()
-    let _ = s.take([ichor.scene.Gone { of: g.of.clone(), block: block_of(g.block) } for g in b.gone])
+pub fn scene_of(b: Base, folders: Folders) -> ichor.scene.Scene needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
+    let s = if b.file(folders) is .Some(file) { b.open(folders, file)? } else { ichor.scene.Scene.new() }
+    let _ = s.take(b.file(folders) ?? "", [ichor.scene.Gone { of: g.of.clone(), block: block_of(g.block) } for g in b.gone])?
     if b.cuts.len() > 0 { let _ = s.cut([block_of(p) for p in b.cuts]) }
-    name_materials(mut s, folders, b.materials)
-    if b.scene is .None { s.add_land(ichor.scene.Land.new(ichor.scene.LandDef { clear: b.clear.clone(), pools: pools_of(b), ..(b.land.clone() ?? open_land()) })) }
-    s.add_blocks([(block_of(x.block), x.material.clone()) for x in b.boxes if !x.thin && x.material != "water"])
-    s.add_blocks_as("trim", true, [(block_of(x.block), x.material.clone()) for x in b.boxes if x.thin])
-    for r in b.roofs { s.add_roof(ichor.scene.Roof { at: vec(r.at, 0), half: math.Vec2.new(r.half[0].to_f32(), r.half[1].to_f32()), heading: r.turn.to_f32(), high: r.high.to_f32(), eaves: r.eaves.to_f32(), hip: r.hip, material: r.material.clone(), gable: r.gable.clone() }) }
-    for l in b.lamps { s.add_lamp(vec(l.at, 0), l.lumen.to_f32()) }
-    let _ = s.light_lanterns()
-    let _ = s.light_spots()
-    let _ = s.light_windows()
+    name_materials(mut s, folders, b.materials)?
+    if b.scene is .None { s.add_land(ichor.scene.Land.new(ichor.scene.LandDef { clear: b.clear.clone(), pools: pools_of(b), ..(b.land.clone() ?? open_land()) })?)? }
+    s.add_slabs("rooms", false, [slab_of(x) for x in b.boxes if !x.thin && x.material != "water"])?
+    s.add_slabs("trim", true, [slab_of(x) for x in b.boxes if x.thin])?
+    for r in b.roofs { s.add_roof(ichor.scene.Roof { at: vec(r.at, 0), half: math.Vec2.new(r.half[0].to_f32(), r.half[1].to_f32()), heading: r.turn.to_f32(), high: r.high.to_f32(), eaves: r.eaves.to_f32(), hip: r.hip, material: r.material.clone(), gable: r.gable.clone() })? }
+    for l in b.lamps { s.add_lamp(vec(l.at, 0), l.lumen.to_f32(), l.hangs.to_f32())? }
     s.doorways = [block_of(p) for p in b.doorways]
+    if s.start is .None { s.start = .Some(vec(b.start, 0)) }
     s.view.eye = vec(b.start, 0).add(math.Vec3.new(0.0, 1.6, 0.0))
     // The physics keep which color each surface sends back.
     s.find_colors()
@@ -210,14 +233,16 @@ priv fn pools_of(b: Base) -> Vec<f64> {
     out
 }
 
-/// Makes the materials of a game known to a scene.
-fn name_materials(mut s: ichor.scene.Scene, folders: Folders, all: [Surface]) {
+/// Makes the materials of a game known to a scene. What is wrong with one is told with its file.
+fn name_materials(mut s: ichor.scene.Scene, folders: Folders, all: [Surface]) needs { std.sys.Fs } fails { ichor.scene.BadFile } {
     for x in all {
-        s.name_material(ichor.scene.NewMaterial {
-            name: x.name.clone(), of: x.of.clone() ?? "", pictures: if x.pictures is .Some(p) { std.path.join(folders.game, "assets/$p") } else { "" }
-            wide: x.wide.map({ move v => v.to_f32() }), color: if x.color is .Some(c) { ichor.scene.read_color(c) } else { .None }, rough: x.rough.map({ move v => v.to_f32() })
-            metal: x.metal, glow: (x.glow ?? 0.0).to_f32(), beam: (x.beam ?? 0.0).to_f32(), like: x.like.clone() ?? "", fabric: x.fabric.clone() ?? "", thin: x.thin
-        })
+        try {
+            s.name_material(ichor.scene.NewMaterial {
+                name: x.name.clone(), of: x.of.clone() ?? "", pictures: if x.pictures is .Some(p) { std.path.join(folders.game, "assets/$p") } else { "" }
+                wide: x.wide.map({ move v => v.to_f32() }), color: if x.color is .Some(c) { .Some(ichor.scene.need_color(c)?) } else { .None }, rough: x.rough.map({ move v => v.to_f32() })
+                metal: x.metal, glow: (x.glow ?? 0.0).to_f32(), beam: (x.beam ?? 0.0).to_f32(), like: x.like.clone() ?? "", grain: x.grain, grip: (x.grip ?? 1.0).to_f32(), fabric: x.fabric.clone() ?? "", thin: x.thin
+            })?
+        } catch { ichor.scene.BadFile { why, .. } => fail ichor.scene.BadFile { path: "assets/${x.name}", why } }
     }
 }
 
@@ -236,13 +261,8 @@ priv fn open_land() -> ichor.scene.LandDef {
     }
 }
 
-/// What each material of a scene is made of, as the physics and the sound count it. Where nobody says it, what moves is wood, and the rest
-/// is stone.
-pub fn kinds_of(s: ichor.scene.Scene) -> Vec<u8> {
-    let loose: Vec<bool> = std.Vec.filled(s.materials.len(), false)
-    for i in s.instances { if s.objects[i.object.to_u64()].moves { loose[s.meshes[i.mesh.to_u64()].material.to_u64()] = true } }
-    [(ichor.sound.Stuff.read(s.material_likes[m]) ?? (if loose[m] { ichor.sound.Stuff.Wood } else { ichor.sound.Stuff.Stone })).index() for m in 0..s.materials.len()]
-}
+/// What each material of a scene is made of, as the physics and the sound count it.
+pub fn kinds_of(s: ichor.scene.Scene) -> Vec<u8> { [ichor.sound.index_of(ichor.sound.Stuff.read(like)) for like in s.material_likes] }
 
 /// Takes all things out of the way, for scripts that work out anew where they go.
 pub fn Stage.clear(mut st: Stage, mut m: ichor.motion.Motion) fails { ichor.motion.MotionError } {
@@ -273,12 +293,41 @@ pub fn Stage.forms_of(st: Stage, t: Placement) -> Vec<u64> {
     order
 }
 
+/// What a thing is made of in one of its forms, and how many kilograms it weighs: what its kind says, the model of that form, or its own model.
+priv fn Stage.stuff_of(st: Stage, t: Placement, order: [u64], form: u64) -> Option<ichor.sound.Stuff> {
+    if t.made_of is .Some(of) { return ichor.sound.Stuff.read(of) }
+    let own = st.shapes[order[form]].stuff()
+    if own is .Some(_) { own } else { st.shapes[order[0]].stuff() }
+}
+priv fn Stage.weight_of(st: Stage, t: Placement, order: [u64], form: u64) -> Option<f32> {
+    if t.weight is .Some(w) { return .Some(w.to_f32()) }
+    let own = st.shapes[order[form]].weight
+    if own is .Some(_) { own } else { st.shapes[order[0]].weight }
+}
+
+/// Fails with all kinds of solid things that do not say what they are made of.
+priv fn Stage.need_stuff(st: Stage, f: Filling) fails { Wrong } {
+    let (seen, failed): (Vec<str>, Vec<str>) = ([], [])
+    for t in f.things {
+        if (t.body != "still" && t.body != "loose") || seen.contains(t.kind) { continue }
+        seen.push(t.kind.clone())
+        let order = st.forms_of(t)
+        if order.len() == 0 || st.stuff_of(t, order, 0) is .Some(_) { continue }
+        let likes = [x.clone() for x in st.shapes[order[0]].likes if x != ""]
+        let has = if likes.len() == 0 { "None of its materials says it." } else { "Its materials are of ${std.text.join(likes, ", ")}${if likes.len() < st.shapes[order[0]].likes.len() { ", and some do not say it" } else { "" }}." }
+        let words = std.text.join([std.json.encode(x.word()) for x in ichor.sound.STUFFS], ",")
+        failed.push("{\"why\":${std.json.encode("${t.kind} is solid, and neither its kind nor its model ${t.model} says what most of it is made of, for how it sounds: with `made_of`. $has")},\"at\":${std.json.encode("kinds/${t.kind}")},\"valid\":[$words],\"example\":${std.json.encode("made_of: \"${if likes.len() > 0 { likes[0] } else { "wood" }}\"")}}")
+    }
+    if failed.len() > 0 { fail Wrong { json: "{\"ok\":false,\"failed\":[${std.text.join(failed, ",")}]}" } }
+}
+
 /// Puts the models of a place into the scene, and finds its lamps. Each thing has all of its forms there, of which one at a time
 /// is shown. Returns the parts in the scene that move with them, for each thing and each of `forms_of`. `text` is what
 /// `filling` was read from.
-pub fn Stage.furnish(mut st: Stage, mut s: ichor.scene.Scene, folders: Folders, filling: Filling, text: str) -> Vec<Vec<Vec<(u64, math.Transform)>>> needs { ichor.scene.Fbx, std.sys.Fs } fails { Wrong, Broken, std.sys.IoError } {
+pub fn Stage.furnish(mut st: Stage, mut s: ichor.scene.Scene, folders: Folders, filling: Filling, text: str) -> Vec<Vec<Vec<(u64, math.Transform)>>> needs { std.sys.Fs } fails { Wrong, Broken, std.sys.IoError } {
     let models = add_models(mut s, folders, text)?
     st.shapes = shapes_of(s, models)
+    st.need_stuff(filling)?
     let weaves = weaves_in(text)
     let movers: Vec<Vec<Vec<(u64, math.Transform)>>> = []
     for i in 0..filling.things.len() {
@@ -307,19 +356,19 @@ pub fn Stage.fill(mut st: Stage, mut m: ichor.motion.Motion, f: Filling, movers:
         let forms: Vec<ichor.motion.Form> = []
         for n in 0..order.len() {
             let s = st.shapes[order[n]]
-            forms.push(ichor.motion.Form { size: s.size, middle: s.middle, corners: [c for c in s.corners], round: s.round, solids: s.solids.clone(), kind: s.kind, movers: if i < movers.len() { movers[i][n].clone() } else { [] } })
-            if t.drives is .Some(d) { forms[n] = lifted(forms[n], d) }
+            forms.push(ichor.motion.Form { size: s.size, middle: s.middle, corners: [c for c in s.corners], round: s.round, solids: s.solids.clone(), kind: ichor.sound.index_of(st.stuff_of(t, order, n)), weight: st.weight_of(t, order, n), movers: if i < movers.len() { movers[i][n].clone() } else { [] } })
+            if t.drives is .Some(_) { if s.rides is .Some(b) { put_on_wheels(mut forms[n], b) } }
         }
         let matters = t.body != "loose" && (order.any(|k| is_wide(st.shapes[k].size)) || (i < movers.len() && movers[i].any(|f| f.any(|x| st.light.shines(x.0)))))
         st.matters.push(matters)
         let mode: ichor.motion.Mode = if t.spare { .Gone } else { match t.body { "loose" => .Loose, "thin" | "flying" => .Thin, _ => .Still } }
-        let _ = m.add_thing(ichor.motion.Thing { name: t.name.clone(), forms, mode, weight: if t.weight is .Some(w) { .Some(w.to_f32()) } else { .None }, at: vec(t.at, 0), turn: turn_in(t.turn, 0) })?
+        let _ = m.add_thing(ichor.motion.Thing { name: t.name.clone(), forms, mode, at: vec(t.at, 0), turn: turn_in(t.turn, 0) })?
         for n in 0..order.len() { if st.shapes[order[n]].reel is .Some(_) && i < movers.len() { for k in 0..movers[i][n].len() { st.reels.insert(movers[i][n][k].0, Reeled { thing: i, shape: order[n], piece: k, back: movers[i][n][k].1.inverse() }) } } }
         if t.drives is .Some(d) { if i < movers.len() { st.equip(mut m, i, d, order, movers[i]) } else { st.equip(mut m, i, d, order, []) } }
         st.played.push(0.0)
         st.forms.push(order)
-        st.grips.push(if t.grip is .Some(x) { x.clone() } else { "" })
-        st.worn.push(if t.worn is .Some(x) { .Some((x.on.clone(), vec(x.shift, 0))) } else { .None })
+        st.holds.push(t.holds.clone())
+        st.worn.push(t.worn.clone())
         st.closed.push(ichor.crowd.Closed.new())
         st.close(m, i)?
     }
@@ -354,12 +403,6 @@ priv fn Stage.arrange(mut st: Stage, m: ichor.motion.Motion) fails { ichor.motio
 priv fn Stage.shift(mut st: Stage, thing: u64) { if st.matters[thing] { st.shifted = 2 } }
 
 /// The shape that a thing has now.
-/// Where the light of a thing goes in its own space when that goes one way, also while it is off, or zero.
-pub fn Stage.beam_of(st: Stage, thing: u64) -> math.Vec3 {
-    for f in st.forms[thing] { if st.shapes[f].beam != math.Vec3.ZERO { return st.shapes[f].beam } }
-    math.Vec3.ZERO
-}
-
 pub fn Stage.shape_of(st: Stage, m: ichor.motion.Motion, thing: u64) -> Shape { st.shapes[st.forms[thing][m.form(thing)]].clone() }
 
 /// Closes the ground below a thing that stands on it, or opens it when the thing is gone.
@@ -386,8 +429,7 @@ priv fn Stage.carried(st: Stage, m: ichor.motion.Motion, facing: f32) -> Vec<(u6
         let who = h.1
         let (at, heading) = if who < 2 { (st.pawn.at, facing) } else if who - 2 < st.news.people.len() { (st.news.people[who - 2].at, st.news.people[who - 2].heading) } else { continue }
         let turn = math.Quat.from_rotation_y(-heading)
-        let ahead = turn.mul(ichor.scene.beam_ahead(st.beam_of(h.0)))
-        let hand = math.Transform.from_rotation_translation(ahead, at.add(turn.mul_vec3(CARRIED)))
+        let hand = math.Transform.from_rotation_translation(turn, at.add(turn.mul_vec3(CARRIED)))
         for x in m.movers_of(h.0) { out.push((x.0, hand.mul(x.1))) }
         hands.push((h.0, ichor.scene.Place { at: at.add(turn.mul_vec3(CARRIED)), turn }))
     }
@@ -443,6 +485,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             mark([st.light.lux(m, vec(n, 0), st.carried(m, if n.len() > 3 { n[3].to_f32() } else { 0.0 })).to_f64()])
         }
         "noise" => mark([st.noise_at(m, vec(n, 0)).to_f64()])
+        "made_of" => mark([m.stuff(n[0].to_u64()).to_f64()])
         "size" => {
             for s in st.shapes { if s.name == text { return mark([s.size.x.to_f64(), s.size.y.to_f64(), s.size.z.to_f64(), s.middle.x.to_f64(), s.middle.y.to_f64(), s.middle.z.to_f64()]) } }
             mark([])
@@ -571,7 +614,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             mark([])
         }
         "aims" => {
-            st.news.aims = [Aimer { who: n[i * AIMER].to_u64(), thing: n[i * AIMER + 1].to_u64(), at: vec(n, i * AIMER + 2), turn: turn_in(n, i * AIMER + 5), grip: vec(n, i * AIMER + 9), rest: vec(n, i * AIMER + 12), much: n[i * AIMER + 15].to_f32(), eyes: vec(n, i * AIMER + 16), shot: n[i * AIMER + 19].to_f32(), kick: n[i * AIMER + 20].to_f32() } for i in 0..n.len() / AIMER]
+            st.news.aims = [Aimer { who: n[i * AIMER].to_u64(), thing: n[i * AIMER + 1].to_u64(), at: vec(n, i * AIMER + 2), turn: turn_in(n, i * AIMER + 5), grip: vec(n, i * AIMER + 9), rest: vec(n, i * AIMER + 12), long: n[i * AIMER + 15] != 0.0, much: n[i * AIMER + 16].to_f32(), eyes: vec(n, i * AIMER + 17), shot: n[i * AIMER + 20].to_f32(), kick: n[i * AIMER + 21].to_f32() } for i in 0..n.len() / AIMER]
             mark([])
         }
         "person" => {
@@ -651,7 +694,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             if n[0].to_f32() > before { st.news.shake = .Some((n[0].to_f32(), n[1].to_f32())) }
             mark([])
         }
-        "dress" | "grips" | "cloths" | "cloth_ray" => mark(st.answer_cloth(m, what, text, n) ?? [])
+        "dress" | "grips" | "slips" | "cloths" | "cloth_ray" => mark(st.answer_cloth(m, what, text, n) ?? [])
         "effects" => {
             st.tell_effects(text)
             mark([])
