@@ -209,11 +209,12 @@ fn Layers.find(mut l: Layers, points: [math.Vec3]) -> bool {
             if far > BESIDE_IT { continue }
             let facing = flats[if i < l.points { l.own[i].to_u64() } else { i - l.points }].1.dot(normal)
             let folded: Option<f32> = if facing < 0.0 { l.folded(i, on) } else { .None }
-            if (if folded is .Some(_) { l.touches(i, t.points) } else { l.joined(i, t.points) }) { continue }
-            let up = way.dot(normal)
-            let side: f32 = if up < 0.0 { -1.0 } else { 1.0 }
             // Pieces that lie on each other in an order know which side is right, where both show their outside to the same side.
             let over = if facing > 0.5 { l.over(i, on) } else { 0 }
+            // Beside the seam that joins them two layers are near each other as well, but only what has no order may go on from one to the other there.
+            if (if folded is .Some(_) || over != 0 { l.touches(i, t.points) } else { l.joined(i, t.points) }) { continue }
+            let up = way.dot(normal)
+            let side: f32 = if up < 0.0 { -1.0 } else { 1.0 }
             if folded is .Some(s) { side = s } else if over != 0 { side = over.to_f32() } else if l.side_before(had, begins, i, on) is .Some(s) { side = s } else if up.abs() < far * 0.7 { continue }
             let one = KeptOff { place: i.to_u32(), on: on.to_u32(), side }
             if fars.len() < NEAREST {

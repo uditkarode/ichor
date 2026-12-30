@@ -283,7 +283,12 @@ test "trousers go on over feet that point down, and their pieces lie in their or
             let (sheet, corners): (ichor.cloth.Sheet, Vec<[u32; 3]>) = (d.sheets[0].clone(), [t.points for t in d.sheets[0].triangles])
             let (skin, own) = (cuts(sheet.points, corners, b.points, b.triangles, false) + cuts(b.points, b.triangles, sheet.points, corners, false), cuts(sheet.points, corners, sheet.points, corners, true))
             // The solver takes apart the few that are left where the fly and the waistband close.
-            if skin > 0 || own * 200 > corners.len() || d.lies[0].strain > 0.03 { std.test.fail_msg("on $tall $wide: $skin sides go through between skin and cloth and $own of ${corners.len() * 3} through the cloth itself, strain ${d.lies[0].strain}") }
+            if skin > 0 || own * 200 > corners.len() || d.lies[0].strain > 0.03 {
+                let pairs: Vec<str> = []
+                let of: fn(Drape, [[u32; 3]], u64) -> Vec<[u32; 3]> = { d, corners, i => let c = d.cuts[0][i].clone(); corners[c.first.to_u64()..c.first.to_u64() + c.corners.len()].to_vec() }
+                for i in 0..jeans.pieces() { for k in 0..jeans.pieces() { let n = cuts(sheet.points, of(d, corners, i), sheet.points, of(d, corners, k), true); if n > 0 { pairs.push("$n of ${jeans.piece(i.to_u32()).name} through ${jeans.piece(k.to_u32()).name}") } } }
+                std.test.fail_msg("on $tall $wide: $skin sides go through between skin and cloth and $own of ${corners.len() * 3} through the cloth itself, strain ${d.lies[0].strain}: $pairs")
+            }
             assert sheet.points.all(|p| p.y >= b.floor - 0.06)
         }
     }
