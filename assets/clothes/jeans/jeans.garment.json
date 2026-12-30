@@ -1718,11 +1718,11 @@
    "allowance": 0.0104,
    "pucker": 0.55,
    "rows": 2,
-   "thread": "#927650",
-   "from_edge": 0.0016,
+   "thread": "#a18c6b",
+   "from_edge": 0.002,
    "gap": 0.0064,
    "stitch": 0.0033,
-   "thick": 0.0005
+   "thick": 0.00068
   },
   {
    "seam": [
@@ -1755,10 +1755,10 @@
     "within": 0.075
    },
    "rows": 1,
-   "thread": "#927650",
-   "from_edge": 0.0016,
+   "thread": "#a18c6b",
+   "from_edge": 0.002,
    "stitch": 0.0033,
-   "thick": 0.0005
+   "thick": 0.00068
   },
   {
    "seam": [
@@ -1775,10 +1775,10 @@
     "within": 0.075
    },
    "rows": 1,
-   "thread": "#927650",
-   "from_edge": 0.0016,
+   "thread": "#a18c6b",
+   "from_edge": 0.002,
    "stitch": 0.0033,
-   "thick": 0.0005
+   "thick": 0.00068
   },
   {
    "seam": [
@@ -1789,11 +1789,11 @@
    "allowance": 0.0104,
    "pucker": 0.5,
    "rows": 2,
-   "thread": "#927650",
-   "from_edge": 0.0016,
+   "thread": "#a18c6b",
+   "from_edge": 0.002,
    "gap": 0.0064,
    "stitch": 0.0033,
-   "thick": 0.0005
+   "thick": 0.00068
   },
   {
    "seam": [
@@ -1804,11 +1804,11 @@
    "allowance": 0.0104,
    "pucker": 0.55,
    "rows": 2,
-   "thread": "#927650",
-   "from_edge": 0.0016,
+   "thread": "#a18c6b",
+   "from_edge": 0.002,
    "gap": 0.0064,
    "stitch": 0.0033,
-   "thick": 0.0005
+   "thick": 0.00068
   },
   {
    "seam": [
@@ -1841,10 +1841,10 @@
     "within": 0.075
    },
    "rows": 1,
-   "thread": "#927650",
-   "from_edge": 0.0016,
+   "thread": "#a18c6b",
+   "from_edge": 0.002,
    "stitch": 0.0033,
-   "thick": 0.0005
+   "thick": 0.00068
   },
   {
    "seam": [
@@ -1861,10 +1861,10 @@
     "within": 0.075
    },
    "rows": 1,
-   "thread": "#927650",
-   "from_edge": 0.0016,
+   "thread": "#a18c6b",
+   "from_edge": 0.002,
    "stitch": 0.0033,
-   "thick": 0.0005
+   "thick": 0.00068
   },
   {
    "seam": [
@@ -1875,11 +1875,11 @@
    "allowance": 0.0104,
    "pucker": 0.5,
    "rows": 2,
-   "thread": "#927650",
-   "from_edge": 0.0016,
+   "thread": "#a18c6b",
+   "from_edge": 0.002,
    "gap": 0.0064,
    "stitch": 0.0033,
-   "thick": 0.0005
+   "thick": 0.00068
   },
   {
    "seam": [
@@ -1890,11 +1890,11 @@
    "allowance": 0.0104,
    "pucker": 0.5,
    "rows": 2,
-   "thread": "#927650",
-   "from_edge": 0.0016,
+   "thread": "#a18c6b",
+   "from_edge": 0.002,
    "gap": 0.0064,
    "stitch": 0.0033,
-   "thick": 0.0005
+   "thick": 0.00068
   },
   {
    "seam": [
@@ -1905,11 +1905,11 @@
    "allowance": 0.0104,
    "pucker": 0.5,
    "rows": 2,
-   "thread": "#927650",
-   "from_edge": 0.0016,
+   "thread": "#a18c6b",
+   "from_edge": 0.002,
    "gap": 0.0064,
    "stitch": 0.0033,
-   "thick": 0.0005
+   "thick": 0.00068
   },
   {
    "seam": [
@@ -1920,11 +1920,11 @@
    "allowance": 0.0104,
    "pucker": 0.5,
    "rows": 2,
-   "thread": "#927650",
-   "from_edge": 0.0016,
+   "thread": "#a18c6b",
+   "from_edge": 0.002,
    "gap": 0.0064,
    "stitch": 0.0033,
-   "thick": 0.0005
+   "thick": 0.00068
   },
   {
    "seam": [
@@ -1940,14 +1940,14 @@
    "kind": "flat felled",
    "on": "waistband",
    "allowance": 0.0102,
-   "pucker": 0.35,
+   "pucker": 0.5,
    "stitches": "chain",
    "loopers": {},
    "rows": 1,
-   "thread": "#927650",
-   "from_edge": 0.0016,
+   "thread": "#a18c6b",
+   "from_edge": 0.002,
    "stitch": 0.0033,
-   "thick": 0.0005
+   "thick": 0.00068
   }
  ],
  "hems": [
@@ -1957,10 +1957,10 @@
    "fold": 0.0127,
    "turns": 2,
    "rows": 1,
-   "thread": "#927650",
+   "thread": "#a18c6b",
    "from_edge": 0.0109,
    "stitch": 0.0033,
-   "thick": 0.0005,
+   "thick": 0.00068,
    "stitches": "chain",
    "loopers": {},
    "pucker": 1.0,
@@ -1972,10 +1972,10 @@
    "fold": 0.0127,
    "turns": 2,
    "rows": 1,
-   "thread": "#927650",
+   "thread": "#a18c6b",
    "from_edge": 0.0109,
    "stitch": 0.0033,
-   "thick": 0.0005,
+   "thick": 0.00068,
    "stitches": "chain",
    "loopers": {},
    "pucker": 1.0,
@@ -1988,12 +1988,12 @@
    "turns": 1,
    "loose": 0.0014,
    "rows": 2,
-   "thread": "#927650",
-   "from_edge": 0.0018,
+   "thread": "#a18c6b",
+   "from_edge": 0.0024,
    "gap": 0.0064,
    "stitch": 0.0033,
-   "thick": 0.0005,
-   "pucker": 0.45
+   "thick": 0.00068,
+   "pucker": 0.5
   },
   {
    "panel": "front_right",
@@ -2001,10 +2001,10 @@
    "fold": 0.0127,
    "turns": 2,
    "rows": 1,
-   "thread": "#927650",
+   "thread": "#a18c6b",
    "from_edge": 0.0109,
    "stitch": 0.0033,
-   "thick": 0.0005,
+   "thick": 0.00068,
    "stitches": "chain",
    "loopers": {},
    "pucker": 1.0,
@@ -2016,10 +2016,10 @@
    "fold": 0.0127,
    "turns": 2,
    "rows": 1,
-   "thread": "#927650",
+   "thread": "#a18c6b",
    "from_edge": 0.0109,
    "stitch": 0.0033,
-   "thick": 0.0005,
+   "thick": 0.00068,
    "stitches": "chain",
    "loopers": {},
    "pucker": 1.0,
@@ -2032,12 +2032,12 @@
    "turns": 1,
    "loose": 0.0014,
    "rows": 2,
-   "thread": "#927650",
-   "from_edge": 0.0018,
+   "thread": "#a18c6b",
+   "from_edge": 0.0024,
    "gap": 0.0064,
    "stitch": 0.0033,
-   "thick": 0.0005,
-   "pucker": 0.45
+   "thick": 0.00068,
+   "pucker": 0.5
   },
   {
    "panel": "waistband",
@@ -2045,12 +2045,12 @@
    "fold": 0.039,
    "turns": 1,
    "rows": 1,
-   "thread": "#927650",
-   "from_edge": 0.0022,
+   "thread": "#a18c6b",
+   "from_edge": 0.0024,
    "stitch": 0.0033,
-   "thick": 0.0005,
+   "thick": 0.00068,
    "loopers": {},
-   "pucker": 0.25
+   "pucker": 0.4
   },
   {
    "panel": "waistband",
@@ -2058,10 +2058,10 @@
    "fold": 0.011,
    "turns": 1,
    "rows": 1,
-   "thread": "#927650",
+   "thread": "#a18c6b",
    "from_edge": 0.0018,
    "stitch": 0.0033,
-   "thick": 0.0005
+   "thick": 0.00068
   },
   {
    "panel": "waistband",
@@ -2069,10 +2069,10 @@
    "fold": 0.0102,
    "turns": 1,
    "rows": 1,
-   "thread": "#927650",
+   "thread": "#a18c6b",
    "from_edge": 0.0018,
    "stitch": 0.0033,
-   "thick": 0.0005
+   "thick": 0.00068
   },
   {
    "panel": "waistband",
@@ -2080,10 +2080,10 @@
    "fold": 0.011,
    "turns": 1,
    "rows": 1,
-   "thread": "#927650",
+   "thread": "#a18c6b",
    "from_edge": 0.0018,
    "stitch": 0.0033,
-   "thick": 0.0005
+   "thick": 0.00068
   },
   {
    "panel": "front_left",
@@ -2098,11 +2098,11 @@
    "turns": 2,
    "loose": 0.0014,
    "rows": 2,
-   "thread": "#927650",
-   "from_edge": 0.002,
-   "gap": 0.0075,
+   "thread": "#a18c6b",
+   "from_edge": 0.0024,
+   "gap": 0.0072,
    "stitch": 0.0033,
-   "thick": 0.0005
+   "thick": 0.00068
   },
   {
    "panel": "back_pocket_right",
@@ -2111,11 +2111,11 @@
    "turns": 2,
    "loose": 0.0014,
    "rows": 2,
-   "thread": "#927650",
-   "from_edge": 0.002,
-   "gap": 0.0075,
+   "thread": "#a18c6b",
+   "from_edge": 0.0024,
+   "gap": 0.0072,
    "stitch": 0.0033,
-   "thick": 0.0005
+   "thick": 0.00068
   },
   {
    "panel": "coin_pocket",
@@ -2124,10 +2124,10 @@
    "turns": 1,
    "loose": 0.0008,
    "rows": 1,
-   "thread": "#927650",
+   "thread": "#a18c6b",
    "from_edge": 0.0088,
    "stitch": 0.0033,
-   "thick": 0.0005
+   "thick": 0.00068
   }
  ],
  "patches": [
@@ -2199,12 +2199,12 @@
    ],
    "sewing": {
     "rows": 2,
-    "thread": "#927650",
-    "from_edge": 0.0018,
+    "thread": "#a18c6b",
+    "from_edge": 0.0021,
     "gap": 0.0064,
     "stitch": 0.0033,
-    "thick": 0.0005,
-    "allowance": 0.0105,
+    "thick": 0.00068,
+    "allowance": 0.0108,
     "pucker": 0.5
    }
   },
@@ -2276,12 +2276,12 @@
    ],
    "sewing": {
     "rows": 2,
-    "thread": "#927650",
-    "from_edge": 0.0018,
+    "thread": "#a18c6b",
+    "from_edge": 0.0021,
     "gap": 0.0064,
     "stitch": 0.0033,
-    "thick": 0.0005,
-    "allowance": 0.0105,
+    "thick": 0.00068,
+    "allowance": 0.0108,
     "pucker": 0.5
    }
   },
@@ -2347,12 +2347,12 @@
    ],
    "sewing": {
     "rows": 2,
-    "thread": "#927650",
-    "from_edge": 0.0018,
+    "thread": "#a18c6b",
+    "from_edge": 0.0021,
     "gap": 0.0064,
     "stitch": 0.0033,
-    "thick": 0.0005,
-    "allowance": 0.0105,
+    "thick": 0.00068,
+    "allowance": 0.0108,
     "pucker": 0.5
    }
   },
@@ -2425,11 +2425,11 @@
    "under": "front_left",
    "sewing": {
     "rows": 2,
-    "thread": "#927650",
+    "thread": "#a18c6b",
     "from_edge": 0.0012,
     "gap": 0.0064,
     "stitch": 0.0033,
-    "thick": 0.0005,
+    "thick": 0.00068,
     "loopers": {},
     "pucker": 0.4
    }
@@ -2507,11 +2507,11 @@
    ],
    "sewing": {
     "rows": 2,
-    "thread": "#927650",
+    "thread": "#a18c6b",
     "from_edge": 0.0023,
     "gap": 0.0074,
     "stitch": 0.003,
-    "thick": 0.0005,
+    "thick": 0.00068,
     "pucker": 0.3
    }
   },
@@ -2588,11 +2588,11 @@
    ],
    "sewing": {
     "rows": 2,
-    "thread": "#927650",
+    "thread": "#a18c6b",
     "from_edge": 0.0023,
     "gap": 0.0074,
     "stitch": 0.003,
-    "thick": 0.0005,
+    "thick": 0.00068,
     "pucker": 0.3
    }
   },
@@ -2669,11 +2669,11 @@
    ],
    "sewing": {
     "rows": 2,
-    "thread": "#927650",
+    "thread": "#a18c6b",
     "from_edge": 0.0023,
     "gap": 0.0074,
     "stitch": 0.003,
-    "thick": 0.0005,
+    "thick": 0.00068,
     "pucker": 0.3
    }
   },
@@ -2750,11 +2750,11 @@
    ],
    "sewing": {
     "rows": 2,
-    "thread": "#927650",
+    "thread": "#a18c6b",
     "from_edge": 0.0023,
     "gap": 0.0074,
     "stitch": 0.003,
-    "thick": 0.0005,
+    "thick": 0.00068,
     "pucker": 0.3
    }
   },
@@ -2831,11 +2831,11 @@
    ],
    "sewing": {
     "rows": 2,
-    "thread": "#927650",
+    "thread": "#a18c6b",
     "from_edge": 0.0023,
     "gap": 0.0074,
     "stitch": 0.003,
-    "thick": 0.0005,
+    "thick": 0.00068,
     "pucker": 0.3
    }
   },
@@ -2911,14 +2911,14 @@
     }
    ],
    "fabric": "leather",
-   "dye": "#70543e",
+   "dye": "#5d4e3f",
    "layers": 2,
    "sewing": {
     "rows": 1,
-    "thread": "#927650",
+    "thread": "#a18c6b",
     "from_edge": 0.0028,
     "stitch": 0.0036,
-    "thick": 0.0005
+    "thick": 0.00068
    }
   }
  ],
@@ -3046,7 +3046,7 @@
     0.2
    ],
    "turn": 90,
-   "thread": "#927650"
+   "thread": "#a18c6b"
   },
   {
    "panel": "back_pocket_left",
@@ -3059,7 +3059,7 @@
     0.2
    ],
    "turn": 90,
-   "thread": "#927650"
+   "thread": "#a18c6b"
   },
   {
    "panel": "back_pocket_right",
@@ -3072,7 +3072,7 @@
     0.2
    ],
    "turn": 90,
-   "thread": "#927650"
+   "thread": "#a18c6b"
   },
   {
    "panel": "back_pocket_right",
@@ -3085,7 +3085,7 @@
     0.2
    ],
    "turn": 90,
-   "thread": "#927650"
+   "thread": "#a18c6b"
   },
   {
    "panel": "front_left",
@@ -3098,7 +3098,7 @@
     0.2
    ],
    "turn": 25,
-   "thread": "#927650"
+   "thread": "#a18c6b"
   },
   {
    "panel": "loop_1",
@@ -3111,7 +3111,7 @@
     0.2
    ],
    "turn": 0,
-   "thread": "#927650"
+   "thread": "#a18c6b"
   },
   {
    "panel": "loop_1",
@@ -3124,7 +3124,7 @@
     0.2
    ],
    "turn": 0,
-   "thread": "#927650"
+   "thread": "#a18c6b"
   },
   {
    "panel": "loop_2",
@@ -3137,7 +3137,7 @@
     0.2
    ],
    "turn": 0,
-   "thread": "#927650"
+   "thread": "#a18c6b"
   },
   {
    "panel": "loop_2",
@@ -3150,7 +3150,7 @@
     0.2
    ],
    "turn": 0,
-   "thread": "#927650"
+   "thread": "#a18c6b"
   },
   {
    "panel": "loop_3",
@@ -3163,7 +3163,7 @@
     0.2
    ],
    "turn": 0,
-   "thread": "#927650"
+   "thread": "#a18c6b"
   },
   {
    "panel": "loop_3",
@@ -3176,7 +3176,7 @@
     0.2
    ],
    "turn": 0,
-   "thread": "#927650"
+   "thread": "#a18c6b"
   },
   {
    "panel": "loop_4",
@@ -3189,7 +3189,7 @@
     0.2
    ],
    "turn": 0,
-   "thread": "#927650"
+   "thread": "#a18c6b"
   },
   {
    "panel": "loop_4",
@@ -3202,7 +3202,7 @@
     0.2
    ],
    "turn": 0,
-   "thread": "#927650"
+   "thread": "#a18c6b"
   },
   {
    "panel": "loop_5",
@@ -3215,7 +3215,7 @@
     0.2
    ],
    "turn": 0,
-   "thread": "#927650"
+   "thread": "#a18c6b"
   },
   {
    "panel": "loop_5",
@@ -3228,7 +3228,7 @@
     0.2
    ],
    "turn": 0,
-   "thread": "#927650"
+   "thread": "#a18c6b"
   }
  ],
  "wear": [
@@ -3237,14 +3237,14 @@
    "panel": "front_left",
    "at": [
     0.4,
-    66.162
+    66.656
    ],
    "size": [
-    16.0,
-    48.0
+    17.0,
+    49.0
    ],
    "turn": 0,
-   "amount": 0.23
+   "amount": 0.26
   },
   {
    "what": "fade",
@@ -3320,323 +3320,351 @@
    "what": "whiskers",
    "panel": "front_left",
    "at": [
-    -3.488,
-    89.369
+    -0.87,
+    87.888
    ],
    "size": [
-    13.021,
-    0.412
+    16.705,
+    0.83
    ],
-   "turn": 4.0,
-   "amount": 0.21871920678631587
+   "turn": 8.9,
+   "amount": 0.2300332569822451
   },
   {
    "what": "whiskers",
    "panel": "front_left",
    "at": [
-    -3.928,
-    87.124
+    -1.355,
+    85.802
    ],
    "size": [
-    10.159,
-    0.417
+    16.877,
+    1.024
    ],
-   "turn": 7.4,
-   "amount": 0.36390492427168836
+   "turn": 5.5,
+   "amount": 0.23060648536386272
   },
   {
    "what": "whiskers",
    "panel": "front_left",
    "at": [
-    -5.125,
-    85.702
+    -2.98,
+    83.124
    ],
    "size": [
-    12.698,
-    0.341
+    14.536,
+    1.093
    ],
-   "turn": 16.5,
-   "amount": 0.427455779107066
+   "turn": 13.8,
+   "amount": 0.36910005668687856
   },
   {
    "what": "whiskers",
    "panel": "front_left",
    "at": [
-    -3.818,
-    83.57
+    -1.381,
+    79.576
    ],
    "size": [
-    16.091,
-    0.266
+    12.222,
+    0.778
    ],
-   "turn": 15.9,
-   "amount": 0.3391675471278825
+   "turn": 10.6,
+   "amount": 0.2925079208546062
   },
   {
    "what": "whiskers",
    "panel": "front_left",
    "at": [
-    -5.257,
-    82.472
+    -3.307,
+    77.417
    ],
    "size": [
-    12.196,
-    0.331
+    14.23,
+    1.384
    ],
-   "turn": 17.8,
-   "amount": 0.59102058153847
+   "turn": 17.9,
+   "amount": 0.29584525089820213
   },
   {
    "what": "whiskers",
    "panel": "front_left",
    "at": [
-    -6.182,
-    80.724
+    -4.598,
+    74.166
    ],
    "size": [
-    15.43,
-    0.213
+    10.594,
+    0.804
    ],
-   "turn": 21.1,
-   "amount": 0.35934696341990635
+   "turn": 18.7,
+   "amount": 0.3084064241763679
   },
   {
    "what": "whiskers",
    "panel": "front_left",
    "at": [
-    -6.998,
-    79.41
+    -6.19,
+    84.234
    ],
    "size": [
-    14.276,
-    0.426
+    6.618,
+    0.297
    ],
-   "turn": 18.8,
-   "amount": 0.33521396007644755
+   "turn": 15.2,
+   "amount": 0.38563985847769944
   },
   {
    "what": "whiskers",
    "panel": "front_left",
    "at": [
-    -4.865,
-    77.156
+    -3.828,
+    82.355
    ],
    "size": [
-    14.334,
-    0.376
+    8.967,
+    0.273
    ],
-   "turn": 20.5,
-   "amount": 0.4809149947509177
-  },
-  {
-   "what": "whiskers",
-   "panel": "front_left",
-   "at": [
-    -4.978,
-    75.371
-   ],
-   "size": [
-    13.267,
-    0.304
-   ],
-   "turn": 22.9,
-   "amount": 0.38683115616875996
-  },
-  {
-   "what": "whiskers",
-   "panel": "front_left",
-   "at": [
-    -7.156,
-    73.798
-   ],
-   "size": [
-    10.919,
-    0.422
-   ],
-   "turn": 34.4,
-   "amount": 0.26863151708643174
+   "turn": 15.1,
+   "amount": 0.34493725856517865
   },
   {
    "what": "whiskers",
    "panel": "back_left",
    "at": [
-    -0.286,
-    54.13
+    -0.539,
+    54.919
    ],
    "size": [
-    14.22,
-    0.255
+    12.202,
+    0.442
    ],
-   "turn": 2.5,
-   "amount": 0.07676947732806663
+   "turn": 4.2,
+   "amount": 0.08261254423807446
   },
   {
    "what": "whiskers",
    "panel": "back_left",
    "at": [
-    -0.958,
-    52.591
+    -4.791,
+    53.848
    ],
    "size": [
-    16.298,
-    0.264
+    9.19,
+    0.308
    ],
-   "turn": 8.2,
-   "amount": 0.20759359375925812
+   "turn": 16.3,
+   "amount": 0.06609003539045957
   },
   {
    "what": "whiskers",
    "panel": "back_left",
    "at": [
-    0.335,
-    50.188
+    -0.468,
+    53.113
    ],
    "size": [
-    12.54,
-    0.471
+    18.743,
+    0.286
    ],
-   "turn": 10.8,
-   "amount": 0.21216756618308366
+   "turn": 6.2,
+   "amount": 0.11771968437071756
   },
   {
    "what": "whiskers",
    "panel": "back_left",
    "at": [
-    5.41,
-    49.089
+    0.779,
+    51.474
    ],
    "size": [
-    8.848,
-    0.26
+    17.761,
+    0.476
    ],
-   "turn": -5.0,
-   "amount": 0.16973405294646693
+   "turn": 10.0,
+   "amount": 0.17877895317710027
   },
   {
    "what": "whiskers",
    "panel": "back_left",
    "at": [
-    1.806,
-    48.62
+    -1.476,
+    49.515
    ],
    "size": [
-    15.381,
-    0.314
-   ],
-   "turn": 3.8,
-   "amount": 0.34643062920240103
-  },
-  {
-   "what": "whiskers",
-   "panel": "back_left",
-   "at": [
-    -2.254,
-    47.307
-   ],
-   "size": [
-    18.737,
-    0.401
-   ],
-   "turn": 4.4,
-   "amount": 0.2851021098692156
-  },
-  {
-   "what": "whiskers",
-   "panel": "back_left",
-   "at": [
-    -7.298,
-    46.442
-   ],
-   "size": [
-    8.951,
-    0.309
-   ],
-   "turn": 19.4,
-   "amount": 0.22808168789537248
-  },
-  {
-   "what": "whiskers",
-   "panel": "back_left",
-   "at": [
-    1.964,
-    45.408
-   ],
-   "size": [
-    18.467,
-    0.231
-   ],
-   "turn": 3.8,
-   "amount": 0.31051632191215955
-  },
-  {
-   "what": "whiskers",
-   "panel": "back_left",
-   "at": [
-    -0.389,
-    43.164
-   ],
-   "size": [
-    11.114,
-    0.393
-   ],
-   "turn": -5.2,
-   "amount": 0.47892397195700603
-  },
-  {
-   "what": "whiskers",
-   "panel": "back_left",
-   "at": [
-    -1.313,
-    41.272
-   ],
-   "size": [
-    13.905,
+    15.419,
     0.277
    ],
-   "turn": -4.3,
-   "amount": 0.2500357529927497
+   "turn": 2.9,
+   "amount": 0.4339512520697123
   },
   {
    "what": "whiskers",
    "panel": "back_left",
    "at": [
-    -5.518,
-    40.411
+    -0.594,
+    47.471
    ],
    "size": [
-    7.358,
+    12.916,
+    0.24
+   ],
+   "turn": 2.5,
+   "amount": 0.36673619080432296
+  },
+  {
+   "what": "whiskers",
+   "panel": "back_left",
+   "at": [
+    -0.854,
+    45.633
+   ],
+   "size": [
+    11.202,
+    0.327
+   ],
+   "turn": -1.0,
+   "amount": 0.49432138683901994
+  },
+  {
+   "what": "whiskers",
+   "panel": "back_left",
+   "at": [
+    4.454,
+    44.521
+   ],
+   "size": [
+    8.141,
+    0.284
+   ],
+   "turn": -23.2,
+   "amount": 0.395457109471216
+  },
+  {
+   "what": "whiskers",
+   "panel": "back_left",
+   "at": [
+    0.882,
+    43.941
+   ],
+   "size": [
+    15.153,
+    0.429
+   ],
+   "turn": -3.6,
+   "amount": 0.3662447582139717
+  },
+  {
+   "what": "whiskers",
+   "panel": "back_left",
+   "at": [
+    -2.375,
+    42.478
+   ],
+   "size": [
+    17.484,
+    0.266
+   ],
+   "turn": -3.2,
+   "amount": 0.45227545201297675
+  },
+  {
+   "what": "whiskers",
+   "panel": "back_left",
+   "at": [
+    -5.015,
+    41.389
+   ],
+   "size": [
+    9.965,
+    0.282
+   ],
+   "turn": 16.9,
+   "amount": 0.36182036161038145
+  },
+  {
+   "what": "whiskers",
+   "panel": "back_left",
+   "at": [
+    -0.657,
+    40.926
+   ],
+   "size": [
+    13.768,
+    0.477
+   ],
+   "turn": -9.7,
+   "amount": 0.2527544170467493
+  },
+  {
+   "what": "whiskers",
+   "panel": "back_left",
+   "at": [
+    2.703,
+    39.582
+   ],
+   "size": [
+    8.222,
+    0.357
+   ],
+   "turn": -26.9,
+   "amount": 0.20220353363739943
+  },
+  {
+   "what": "whiskers",
+   "panel": "back_left",
+   "at": [
+    1.165,
+    39.025
+   ],
+   "size": [
+    14.413,
+    0.458
+   ],
+   "turn": -5.2,
+   "amount": 0.26412386965498635
+  },
+  {
+   "what": "whiskers",
+   "panel": "back_left",
+   "at": [
+    -1.627,
+    38.093
+   ],
+   "size": [
+    8.598,
     0.352
    ],
-   "turn": 12.0,
-   "amount": 0.20002860239419978
+   "turn": 8.4,
+   "amount": 0.21129909572398908
   },
   {
    "what": "whiskers",
    "panel": "back_left",
    "at": [
-    0.102,
-    38.826
+    1.042,
+    36.786
    ],
    "size": [
-    16.942,
-    0.381
+    18.772,
+    0.316
    ],
-   "turn": -7.8,
-   "amount": 0.25764366348061946
+   "turn": -5.2,
+   "amount": 0.15758343503703756
   },
   {
    "what": "whiskers",
    "panel": "back_left",
    "at": [
-    -3.651,
-    37.505
+    3.784,
+    36.025
    ],
    "size": [
-    6.344,
-    0.269
+    10.577,
+    0.334
    ],
-   "turn": 9.4,
-   "amount": 0.20611493078449558
+   "turn": -16.7,
+   "amount": 0.12606674802963005
   },
   {
    "what": "fray",
@@ -3661,14 +3689,14 @@
    "panel": "front_right",
    "at": [
     -0.4,
-    66.162
+    66.656
    ],
    "size": [
-    16.0,
-    48.0
+    17.0,
+    49.0
    ],
    "turn": 0,
-   "amount": 0.23
+   "amount": 0.26
   },
   {
    "what": "fade",
@@ -3744,365 +3772,323 @@
    "what": "whiskers",
    "panel": "front_right",
    "at": [
-    3.743,
-    89.369
+    2.017,
+    87.312
    ],
    "size": [
-    10.403,
-    0.386
+    15.774,
+    0.895
    ],
-   "turn": -7.3,
-   "amount": 0.3761203953592858
+   "turn": -5.5,
+   "amount": 0.3622701689472914
   },
   {
    "what": "whiskers",
    "panel": "front_right",
    "at": [
-    5.126,
-    86.989
+    2.232,
+    83.749
    ],
    "size": [
-    12.533,
-    0.263
+    11.971,
+    0.699
    ],
-   "turn": -6.7,
-   "amount": 0.23413333385535798
+   "turn": -12.8,
+   "amount": 0.252303364699595
   },
   {
    "what": "whiskers",
    "panel": "front_right",
    "at": [
-    6.159,
-    84.686
+    2.297,
+    79.743
    ],
    "size": [
-    17.249,
-    0.367
+    11.406,
+    1.381
    ],
-   "turn": -14.1,
-   "amount": 0.4244431815485221
+   "turn": -18.8,
+   "amount": 0.3304073155994568
   },
   {
    "what": "whiskers",
    "panel": "front_right",
    "at": [
-    3.98,
-    82.738
+    1.964,
+    76.429
    ],
    "size": [
-    14.056,
-    0.331
+    10.873,
+    0.674
    ],
-   "turn": -17.4,
-   "amount": 0.4968440388068051
+   "turn": -16.5,
+   "amount": 0.1740431146712294
   },
   {
    "what": "whiskers",
    "panel": "front_right",
    "at": [
-    5.65,
-    81.447
+    4.855,
+    73.767
    ],
    "size": [
-    12.432,
-    0.409
+    15.036,
+    0.681
    ],
-   "turn": -20.3,
-   "amount": 0.5608205330075181
+   "turn": -18.8,
+   "amount": 0.2880775735669704
   },
   {
    "what": "whiskers",
    "panel": "front_right",
    "at": [
-    4.677,
-    80.253
+    6.141,
+    79.104
    ],
    "size": [
-    18.277,
-    0.438
+    9.753,
+    0.335
    ],
-   "turn": -24.0,
-   "amount": 0.46211034399985684
-  },
-  {
-   "what": "whiskers",
-   "panel": "front_right",
-   "at": [
-    6.978,
-    79.152
-   ],
-   "size": [
-    11.824,
-    0.276
-   ],
-   "turn": -18.4,
-   "amount": 0.3618037999450589
-  },
-  {
-   "what": "whiskers",
-   "panel": "front_right",
-   "at": [
-    5.566,
-    77.331
-   ],
-   "size": [
-    11.128,
-    0.253
-   ],
-   "turn": -19.5,
-   "amount": 0.46459261462172147
-  },
-  {
-   "what": "whiskers",
-   "panel": "front_right",
-   "at": [
-    5.86,
-    75.865
-   ],
-   "size": [
-    16.592,
-    0.421
-   ],
-   "turn": -27.6,
-   "amount": 0.42023756308349375
-  },
-  {
-   "what": "whiskers",
-   "panel": "front_right",
-   "at": [
-    7.388,
-    74.564
-   ],
-   "size": [
-    13.2,
-    0.418
-   ],
-   "turn": -32.0,
-   "amount": 0.478257357703154
+   "turn": -17.5,
+   "amount": 0.37739048832961014
   },
   {
    "what": "whiskers",
    "panel": "back_right",
    "at": [
-    1.428,
-    53.341
+    1.448,
+    54.147
    ],
    "size": [
-    17.902,
-    0.437
+    17.832,
+    0.243
    ],
-   "turn": -6.1,
-   "amount": 0.08196050304015708
+   "turn": 4.5,
+   "amount": 0.12720496419183233
   },
   {
    "what": "whiskers",
    "panel": "back_right",
    "at": [
-    -3.644,
-    52.592
+    4.364,
+    53.059
    ],
    "size": [
-    8.868,
-    0.302
+    9.987,
+    0.25
    ],
-   "turn": 12.4,
-   "amount": 0.06556840243212567
+   "turn": -17.6,
+   "amount": 0.10176397135346588
   },
   {
    "what": "whiskers",
    "panel": "back_right",
    "at": [
-    0.633,
-    51.943
+    1.281,
+    51.919
    ],
    "size": [
-    17.428,
-    0.315
+    12.578,
+    0.379
    ],
-   "turn": -6.8,
-   "amount": 0.19033407187463405
+   "turn": 5.1,
+   "amount": 0.2410433990823486
   },
   {
    "what": "whiskers",
    "panel": "back_right",
    "at": [
-    -1.625,
-    49.632
+    -1.589,
+    50.804
    ],
    "size": [
-    16.206,
-    0.286
+    9.16,
+    0.332
    ],
-   "turn": -4.5,
-   "amount": 0.17642873495912365
+   "turn": 26.4,
+   "amount": 0.1928347192658789
   },
   {
    "what": "whiskers",
    "panel": "back_right",
    "at": [
-    -5.287,
-    48.839
+    1.763,
+    50.247
    ],
    "size": [
-    8.283,
-    0.305
+    12.292,
+    0.237
    ],
-   "turn": 6.9,
-   "amount": 0.14114298796729893
+   "turn": 8.0,
+   "amount": 0.3447285002861833
   },
   {
    "what": "whiskers",
    "panel": "back_right",
    "at": [
-    0.78,
-    47.897
+    2.135,
+    48.709
    ],
    "size": [
-    14.015,
-    0.327
+    13.022,
+    0.349
    ],
-   "turn": -7.8,
-   "amount": 0.43146173379646213
+   "turn": 4.8,
+   "amount": 0.30273415951354826
   },
   {
    "what": "whiskers",
    "panel": "back_right",
    "at": [
-    4.072,
-    47.044
+    -1.758,
+    47.305
    ],
    "size": [
-    8.287,
-    0.213
+    17.644,
+    0.328
    ],
-   "turn": -28.3,
-   "amount": 0.3451693870371697
+   "turn": 1.1,
+   "amount": 0.4236919065704307
   },
   {
    "what": "whiskers",
    "panel": "back_right",
    "at": [
-    -2.028,
-    45.927
+    -4.96,
+    46.517
    ],
    "size": [
-    12.049,
-    0.265
+    7.649,
+    0.273
    ],
-   "turn": -3.1,
-   "amount": 0.48136610903965465
+   "turn": 12.2,
+   "amount": 0.3389535252563446
   },
   {
    "what": "whiskers",
    "panel": "back_right",
    "at": [
-    3.11,
-    45.122
+    -0.961,
+    45.13
    ],
    "size": [
-    7.532,
-    0.333
+    17.105,
+    0.264
    ],
-   "turn": -21.8,
-   "amount": 0.38509288723172375
+   "turn": -1.5,
+   "amount": 0.28642270776921697
   },
   {
    "what": "whiskers",
    "panel": "back_right",
    "at": [
-    1.843,
-    44.421
+    1.866,
+    43.821
    ],
    "size": [
-    16.687,
-    0.255
+    7.346,
+    0.249
    ],
-   "turn": 0.8,
-   "amount": 0.3795732799067169
+   "turn": -23.2,
+   "amount": 0.22913816621537358
   },
   {
    "what": "whiskers",
    "panel": "back_right",
    "at": [
-    0.836,
-    42.217
+    -0.313,
+    43.111
    ],
    "size": [
-    11.514,
-    0.365
+    14.003,
+    0.415
    ],
-   "turn": 7.5,
-   "amount": 0.3547581754627006
+   "turn": -7.6,
+   "amount": 0.5239185367031853
   },
   {
    "what": "whiskers",
    "panel": "back_right",
    "at": [
-    0.173,
-    40.708
+    -5.087,
+    41.866
    ],
    "size": [
-    18.173,
-    0.263
+    9.371,
+    0.259
    ],
-   "turn": 5.4,
-   "amount": 0.4076847883523485
+   "turn": 3.3,
+   "amount": 0.4191348293625483
   },
   {
    "what": "whiskers",
    "panel": "back_right",
    "at": [
-    -4.231,
-    39.545
+    -1.484,
+    41.213
    ],
    "size": [
-    10.984,
-    0.35
+    15.289,
+    0.425
    ],
-   "turn": 27.2,
-   "amount": 0.3261478306818788
+   "turn": -5.6,
+   "amount": 0.3022799987896088
   },
   {
    "what": "whiskers",
    "panel": "back_right",
    "at": [
-    0.678,
-    38.503
+    1.438,
+    39.78
    ],
    "size": [
-    17.076,
+    16.768,
+    0.489
+   ],
+   "turn": -10.2,
+   "amount": 0.34662009486625306
+  },
+  {
+   "what": "whiskers",
+   "panel": "back_right",
+   "at": [
+    -0.504,
+    37.497
+   ],
+   "size": [
+    12.476,
     0.427
    ],
-   "turn": 7.2,
-   "amount": 0.1876487289437845
+   "turn": -5.2,
+   "amount": 0.23118523632489826
   },
   {
    "what": "whiskers",
    "panel": "back_right",
    "at": [
-    -0.385,
-    36.692
+    -0.585,
+    35.359
    ],
    "size": [
-    17.755,
-    0.371
+    11.267,
+    0.45
    ],
-   "turn": 6.1,
-   "amount": 0.09983591479962423
+   "turn": -4.9,
+   "amount": 0.10556530783676057
   },
   {
    "what": "whiskers",
    "panel": "back_right",
    "at": [
-    -5.006,
-    35.798
+    3.55,
+    34.196
    ],
    "size": [
-    10.153,
-    0.347
+    7.907,
+    0.333
    ],
-   "turn": 21.5,
-   "amount": 0.07986873183969939
+   "turn": -27.8,
+   "amount": 0.08445224626940846
   },
   {
    "what": "fray",

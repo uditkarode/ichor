@@ -374,7 +374,7 @@ priv const DRAWN: f32 = 0.3
 /// loosely, and hardly into what is woven tightly.
 fn Sewing.groove(w: Sewing, fabric: str, layers: f32) -> f32 {
     let air = if ichor.scene.measured(ichor.scene.fabric_number(fabric)) is .Some(m) { std.f32.max(1.0 - m.weight / (m.thick * YARN), 0.0) } else { 0.0 }
-    std.f32.max(w.thick * 0.42, layers * air * DRAWN)
+    std.f32.max(w.thick * 0.5, layers * air * DRAWN)
 }
 
 /// Whether two edges that follow each other are sewn as one.
@@ -619,7 +619,7 @@ fn Relief.height(r: Relief, piece: u32, p: math.Vec2) -> Height {
     }
     for x in g.holes[cell] {
         let w = r.rows[x.row.to_u64()]
-        let off = p.distance(w.at[x.hole.to_u64()]) / (w.thick * 1.1)
+        let off = p.distance(w.at[x.hole.to_u64()]) / (w.thick * 0.8)
         if off < 3.0 { h.dents -= w.thick * 0.7 * std.f32.exp(-off * off) }
     }
     for x in r.lumps[piece.to_u64()] { h.layers += x.height(p) }
@@ -656,7 +656,7 @@ fn Band.ridge(b: Band, s: f32, d: f32) -> Option<(f32, f32)> {
     if x <= 0.0 || x >= (w.rows - 1).to_f32() { return .None }
     let u = x - std.f32.floor(x)
     let far_ = s / (w.gap * RIDGES)
-    let t = far_ + 0.5 * wander(b.seed + 95, far_ * 0.37) + (u - 0.5) * 0.5 * wander(b.seed + 96, far_ * 0.13)
+    let t = far_ + 0.85 * wander(b.seed + 95, far_ * 0.37) + (u - 0.5) * 0.5 * wander(b.seed + 96, far_ * 0.13)
     let k = std.f32.floor(t)
     let round_ = std.f32.pow(0.5 - 0.5 * std.f32.cos((t - k) * 2.0 * std.f32.PI), 0.7)
     .Some((std.f32.sqrt(4.0 * u * (1.0 - u)), round_ * (0.55 + 0.45 * chance(b.seed + 97, k.to_i64()))))
