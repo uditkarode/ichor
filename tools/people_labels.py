@@ -347,6 +347,7 @@ CLIP = {
 CLIP_MORE = {
     "from": "the second of the file at which it begins", "to": "the second at which it ends", "holds": "\"phone\" or \"cup\", what the engine puts into the right hand",
     "at": "\"ear\" or \"fingers\", where a phone is", "looks": "\"hand\" when the eyes stay on what the hand holds", "speaks": "true when the lips move in the clip itself",
+    "hangs": "for \"left\" and \"right\" whether that hand hangs beside the body, is on the hip or moves freely around it, so that it goes aside for a wider one: true, or a list of [from, to] in seconds of the clip. A hand that touches something or is held up is left out",
 }
 
 

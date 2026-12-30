@@ -441,7 +441,7 @@ class FromBlender(Case):
 
 class Clips(Case):
     def add(self, path, **how):
-        args = {"source": str(path), "game": str(self.game), "name": "", "does": "", "speed": None, "loops": "", "way": "", "clip": "", "begin": None, "end": None, "rest": None} | how
+        args = {"source": str(path), "game": str(self.game), "name": "", "does": "", "speed": None, "loops": "", "way": "", "hangs": "", "clip": "", "begin": None, "end": None, "rest": None} | how
         return add_clip.add(argparse.Namespace(**args))
 
     def body(self, moves, name="Take 001", extras=None, said=None, body=None):
@@ -457,7 +457,30 @@ class Clips(Case):
         self.refused(lambda: self.add(path), count=4)
         self.refused(lambda: self.add(path, **whole | {"way": "sideways"}), "way=sideways")
         self.refused(lambda: self.add(path, **whole | {"name": "wave"}), "the library has 'wave' already")
+        self.refused(lambda: self.add(path, **whole | {"hangs": "left_hand"}), "hangs=left_hand for the clip 'Take 001' says no hands")
+        # The motion is one second long.
+        for spans in ([[0, 1.5]], [[-0.1, 0.5]], [[0, 0.6], [0.5, 0.9]], [[0, 0.5], [0.5, 0.9]], [[0.6, 0.2]], [[0.5]], [0, 0.5], "yes", 1):
+            self.refused(lambda spans=spans: self.add(path, **whole | {"hangs": json.dumps({"left": True, "right": spans})}), "for right for the clip 'Take 001'")
+        self.refused(lambda: self.add(path, **whole | {"hangs": '{"left_hand": true}'}), "It names the hands that hang")
         self.assertTrue(self.add(path, **whole)["ok"])
+
+    def test_hands_that_hang_are_said_or_still_open(self):
+        whole = {"name": "hello", "does": "salutes", "speed": 0.0, "loops": "no"}
+        for extras, given, hands in (
+            (None, {"hangs": "left"}, {"left": True}),
+            (None, {"hangs": "both"}, {"left": True, "right": True}),
+            (None, {"hangs": "none"}, None),
+            (None, {"hangs": '{"left": false, "right": [[0, 0.4], [0.7, 1]]}'}, {"right": [[0, 0.4], [0.7, 1]]}),
+            ({"hangs": {"left": True}}, {}, {"left": True}),
+            # Spans are seconds of the file, and the clip is the part of it from 0.2 to 0.8 s.
+            ({"hangs": {"left": [[0, 0.1], [0.15, 0.5], [0.7, 1]]}}, {"begin": 0.2, "end": 0.8}, {"left": [[0, 0.3], [0.5, 0.6]]}),
+            (None, {}, None),
+        ):
+            clip = self.add(self.body(SALUTE, extras=extras), **whole, **given)["clips"][0]
+            for a in json.loads((self.game / "assets/clips/hello.gltf").read_text())["animations"]:
+                self.assertEqual(a["extras"].get("hangs"), hands)
+            self.assertEqual("still_open" in clip, not given and hands is None)
+        self.assertIn("hangs= is not said for the clip 'Take 001'", clip["still_open"][0]["why"])
 
     def test_the_file_can_say_it(self):
         out = self.add(self.body(SALUTE, "hello", {"does": "salutes", "speed": 0, "loops": False}))
@@ -605,7 +628,8 @@ class Says(unittest.TestCase):
     def test_wrong_words_are_refused(self):
         whole = {"who": "man", "does": "waves", "speed": 0, "loops": True, "seconds": 1.0, "contacts": {"left": [], "right": []}}
         self.assertEqual(clip_says.extras(**whole)["for"], "man")
-        for more in ({"who": "boy"}, {"does": ""}, {"speed": -1}, {"speed": 1}, {"loops": "yes"}, {"way": "sideways"}, {"holds": "sword"}, {"at": "ear"}, {"mood": "glad"}, {"contacts": {"left": [[0, 2]], "right": []}}):
+        self.assertEqual(clip_says.extras(**whole, holds="cup", hangs={"left": [[0, 0.5]], "right": False})["hangs"], {"left": [[0, 0.5]]})
+        for more in ({"who": "boy"}, {"does": ""}, {"speed": -1}, {"speed": 1}, {"loops": "yes"}, {"way": "sideways"}, {"holds": "sword"}, {"at": "ear"}, {"mood": "glad"}, {"hangs": ["left"]}, {"hangs": {"left": [[0, 2]]}}, {"holds": "cup", "hangs": {"right": True}}, {"contacts": {"left": [[0, 2]], "right": []}}):
             with self.assertRaises(Refused, msg=str(more)):
                 clip_says.extras(**whole | more)
 

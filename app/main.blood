@@ -58,10 +58,12 @@ const USAGE: str = """
         answer has a picture of the figure in poses. With moves=animal it is an animal. ichor help bodies tells more.
     ichor check body FILE [height=METERS]
         Tells whether add character would take a model of a person, and all that is missing or wrong. It changes nothing.
-    ichor add clip FILE name=NAME does="WHAT SOMEONE DOES" speed=METERS_A_SECOND loops=yes|no [game=.] [way=WAY] [clip=CLIP]
+    ichor add clip FILE name=NAME does="WHAT SOMEONE DOES" speed=METERS_A_SECOND loops=yes|no [game=.] [way=WAY] [hangs=HANDS] [clip=CLIP]
             [begin=SECONDS] [end=SECONDS] [rest=SECONDS]
         Makes a movement for all people of a game out of the animation of a person in a glTF, GLB or VRM file. Its bones are
         told as those of a body are. The game plays it with self.act("NAME"), and with way= also with self.stance("NAME").
+        hangs=left|right|both|none names the hands that hang beside the body or move freely, so that they go aside for a wider one. Within a
+        part of the clip it is, in seconds, hangs='{"left": true, "right": [[0, 1.5], [2, 3]]}'.
         The answer tells when its feet are on the ground and how much they slide, and has a picture of it in steps.
     ichor add model FILE [game=.] [name=NAME]
         Writes the script of a glTF file in the assets/ of a game, with empty fields for what only a person can know: what each
