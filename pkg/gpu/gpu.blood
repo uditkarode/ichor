@@ -58,7 +58,11 @@ pub fn mip_size(full: u32, mip: u32) -> u32 { if (full >> mip) == 0 { 1 } else {
 }
 
 /// `denoises` is whether the denoising upscaler of the platform may be used.
-@derive(Copy, Eq) pub struct Device { pub raw: u64, pub queue: u64, pub residency: u64, pub fence: u64, pub timers: u64, pub denoises: bool = true }
+@derive(Copy, Eq) pub struct Device {
+    pub raw: u64, pub queue: u64, pub residency: u64, pub fence: u64, pub timers: u64, pub denoises: bool = true
+    /// Hidden instances leave the structure altogether. Changing visibility needs a full build.
+    pub inactive_hidden: bool = false
+}
 @derive(Copy, Eq) pub struct Buffer { pub raw: u64 = 0, pub address: u64 = 0, pub size: u64 = 0 }
 @derive(Copy, Eq) pub struct Texture { pub raw: u64 = 0, pub handle: u64 = 0, pub width: u32 = 0, pub height: u32 = 0, pub format: Format = .RGBA8 }
 @derive(Copy, Eq) pub struct Shaders {

@@ -22,7 +22,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
             o.state = raw
             store(s.order(i), o)
         }
-        ichor.gpu.Device { raw, queue: s.queue, residency: 0, fence: 0, timers: s.timers }
+        ichor.gpu.Device { raw, queue: s.queue, residency: 0, fence: 0, timers: s.timers, inactive_hidden: true }
     }
 
     /// The driver goes on improving shaders on threads of its own, which end with the device.
@@ -375,10 +375,13 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         defer { if !ready { s.drop_buffer(addresses) } }
         for i in 0..meshes.len() { store(addresses.mapped + i * 8, meshes[i].handle) }
         let geometry = d.put(InstanceGeometryInfo { data: InstanceData { instances: rows.address } })
-        let p = s.plan(mut d, SCENE, FAST_TRACE, geometry, [most])
-        let t = s.new_tree(mut d, SCENE, p.sizes.structure)?
+        let fixed = s.plan(mut d, SCENE, FAST_TRACE, geometry, [most])
+        let moving = s.plan(mut d, SCENE, MAY_CHANGE | FAST_TRACE, geometry, [most])
+        let (flags, bytes, room) = scene_sizes(fixed.sizes, moving.sizes)
+        let t = s.new_tree(mut d, SCENE, bytes)?
         defer { if !ready { s.drop_tree(t) } }
-        let scratch = s.buffer(mut d, p.sizes.scratch + SCRATCH_ALIGN, [IN_CARD, 0], BUFFER_USES)?
+        let scratch = s.buffer(mut d, room + SCRATCH_ALIGN, [IN_CARD, 0], BUFFER_USES)?
+        t.flags = flags
         t.scratch = aligned(scratch.address)
         t.placements = instances.address
         t.groups = groups.address
@@ -418,9 +421,13 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let _ = Call.c4(s.calls.dispatch, o.commands, (count.to_u64() + 63) / 64, 1, 1)
         s.barrier(mut d, o.commands)
         let geometry = d.put(InstanceGeometryInfo { data: InstanceData { instances: t.rows } })
-        // new_scene_accel already sized both buffers for the largest
-        // instance count. Only the build range changes from frame to frame.
-        let build = d.put(AccelBuild { level: SCENE, flags: FAST_TRACE, to: t.structure, count: 1, geometries: geometry, scratch: t.scratch })
+        // The renderer requests a refit only for small motions with
+        // the same active instances. Periodically rebuild for tracing.
+        let update = fit && t.flags & MAY_CHANGE != 0
+        let build = d.put(AccelBuild {
+            level: SCENE, flags: t.flags, mode: if update { 1 } else { 0 }
+            from_: if update { t.structure } else { 0 }, to: t.structure, count: 1, geometries: geometry, scratch: t.scratch
+        })
         let range = d.put(BuildRange { triangles: count })
         let _ = Call.c4(s.calls.build_accels, o.commands, 1, build, d.put(range))
         s.barrier(mut d, o.commands)

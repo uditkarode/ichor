@@ -2174,7 +2174,9 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     if bending.vertices.len() + bending.rested.len() + bending.blown.len() + bending.held.len() > 0 || bending.lights_move { r.bend(w, bending) }
     // The bounds can change without any transform changing when meshes bend.
     if r.world.scene_changed || bending.meshes.len() > 0 || r.world.copies.move_now || !r.world.copies.same {
-        let fit = r.world.stayed && r.world.copies.same && r.world.scene_fits + 1 < SCENE_LASTS
+        // Copies can change visibility on the card even when the count stays the same.
+        let stable = !r.dev.inactive_hidden || !r.world.copies.move_now
+        let fit = stable && r.world.stayed && r.world.copies.same && r.world.scene_fits + 1 < SCENE_LASTS
         ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel, r.world.copies.structures, fit, r.steps.len())
         r.world.scene_fits = if fit { r.world.scene_fits + 1 } else { 0 }
         r.world.scene_changed = false
@@ -3075,6 +3077,7 @@ test "the scene follows transforms, jumps and masks but rests between changes" {
         let gray = scene.add_material("matte", ichor.scene.Material { base: math.Vec3.splat(0.4) })
         let mesh = scene.add_box(math.Vec3.splat(0.5), gray)
         let object = scene.add_object("box", true)
+        scene.copied.push(ichor.scene.Model { name: "cube", size: math.Vec3.ONE, middle: math.Vec3.ZERO, material: gray, pieces: [(mesh, math.Transform.IDENTITY)] })
         scene.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
         let view_ = scene.view
         let world = World.load(dev, move scene, 64, "shaders")?
@@ -3109,6 +3112,13 @@ test "the scene follows transforms, jumps and masks but rests between changes" {
         r.world.unhide(0)
         let _ = r.draw(0.016)?
         assert r.steps.contains("build_scene")
+
+        r.dev.inactive_hidden = true
+        for size in [0.5f32, 0.0, 0.5] {
+            r.world.show_copies(1, "cube", [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, size])
+            let _ = r.draw(0.016)?
+            assert r.steps.contains("build_scene") && r.world.scene_fits == 0
+        }
     }
 }
 
