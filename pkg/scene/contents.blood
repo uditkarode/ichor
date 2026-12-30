@@ -5,7 +5,7 @@ namespace ichor.scene
 pub struct MaterialInFile { pub name: str, pub is: str, pub like: str, pub alpha: str, pub pictures: Vec<(str, str)>, pub open: Vec<str> }
 
 /// `size` is that of all that it shows, and `from_origin` as in `Model`. `clips` have their seconds, and `missing` says what somebody has to state before it can be shown.
-/// `spare` are the fields in its extras that nothing reads.
+/// `spare` are the fields in its extras that nothing reads, and other parts of it that don't show.
 pub struct Contents { pub size: math.Vec3, pub from_origin: math.Vec3 = math.Vec3.ZERO, pub materials: Vec<MaterialInFile> = [], pub nodes: Vec<str> = [], pub clips: Vec<(str, f32)> = [], pub pictures: Vec<str> = [], pub missing: Vec<str> = [], pub spare: Vec<str> = [] }
 
 /// The path of a picture, or its name and place in the file that holds it.
@@ -34,7 +34,10 @@ pub fn look_into(path: str) -> Contents needs { std.sys.Fs } fails { std.sys.IoE
     o.ready(path, [])?
     for c in clips_of(o, path)? { out.clips.push((c.name.clone(), c.seconds)) }
     for x in o.missing { out.missing.push(x.clone()) }
-    out.spare = [f.said() for f in spare_fields(path)?.fields]
+    if wrong_model(o.g) is .Some(why) { out.missing.push(why) }
+    let spare = spare_fields(path)?
+    out.spare = [f.said() for f in spare.fields]
+    for p in spare.parts { out.spare.push(p.clone()) }
     let s = Scene.new()
     let m = s.add_opened_model("", FileModel { file: path.clone() }, o)?
     out.size = m.size

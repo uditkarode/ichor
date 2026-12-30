@@ -1614,7 +1614,7 @@ declare module "ichor" {
      * `extras` of the material, and it stays as it is. Of those floors, cars drive on a `road`, people prefer a `sidewalk`, a `curb` is its
      * edge, and `ground` is any other. A `decal` is paint, dirt or a crack on another surface, and throws no shadow. `plain` is none of these.
      *
-     * The wind moves what says so in the file itself, in the `extras` of a node, which are custom properties in Blender:
+     * In the file of a scene, the wind moves what says so itself, in the `extras` of a node, which are custom properties in Blender:
      * `"wind": { "moves": "leans", "root": [0, 0, 0], "reach": 4 }` is a tree of 4 meters that stands on the point `root` of its node.
      * A node with a `curtain` below it has light behind it at night with `"lit": "dim"`, "some" or "bright".
      */

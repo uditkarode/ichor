@@ -215,3 +215,44 @@ test "what a node says about an object is about the mesh that it has" { provide 
     let fine = why_not("\"nodes\":[{\"mesh\":0}]", lid.replace("{\"kg\":3}", "{\"vessel\":true}"))?
     if fine != "1" { std.test.fail_msg(fine) }
 } }
+
+/// Why the square can't be a model when its node says this, or nothing.
+priv fn wrong_as_model(extras: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    write_square(("\"materials\":[{\"normalTexture\":{\"index\":0}}]", "\"materials\":[$WOODEN]"))?
+    std.sys.Fs.write("a.gltf", std.bytes.of_str(std.sys.Fs.read_text("a.gltf")?.replace("\"nodes\":[{\"mesh\":0}]", "\"nodes\":[{\"name\":\"it\",\"mesh\":0,\"extras\":{$extras}}]")))?
+    let s = Scene.new()
+    try {
+        let _ = s.add_model_file("it", FileModel { file: "a.gltf" })?
+        ""
+    } catch { BadFile { why, .. } => why, _ => ? }
+}
+
+test "a model is refused when its file has what its script or its kind says" { provide { std.sys.MemFs } {
+    for (extras, words) in [
+        ("\"kg\":4", "weight"), ("\"made_of\":\"wood\"", "made_of"), ("\"loose\":true,\"kg\":4", "body: \"loose\""), ("\"table\":true", "table"), ("\"solid\":\"walk\"", "solid \"walk\"")
+        ("\"wind\":{\"moves\":\"leans\",\"root\":[0,0,0],\"reach\":2}", "scene of a place"), ("\"seat\":{\"at\":[0,0,0],\"heading\":0,\"height\":0.4}", "seat"), ("\"alive\":{\"hips\":[0,0.9,0],\"neck\":[0,1.5,0]}", "characters")
+    ] {
+        let why = wrong_as_model(extras)?
+        if !why.contains("its node \"it\" has") || !why.contains(words) { std.test.fail_msg("$extras: $why") }
+        // Whoever adds the file is told the same before a game uses it.
+        assert look_into("a.gltf")?.missing.contains(why)
+    }
+    assert wrong_as_model("\"solid\":\"no\"")?.contains("body: \"thin\"")
+    for extras in ["\"vessel\":true", "\"wind\":{\"moves\":\"stays\"}", "\"solid\":\"yes\""] { assert wrong_as_model(extras)? == "" }
+} }
+
+test "one goes through the parts of a model that say that they are not solid" { provide { std.sys.MemFs } {
+    let nodes = "\"nodes\":[{\"children\":[1,2]},{\"name\":\"seat\",\"mesh\":0},{\"name\":\"shade\",\"mesh\":0,\"translation\":[0,3,0]}]"
+    let tops: Vec<f32> = []
+    for text in [nodes.clone(), nodes.replace("[0,3,0]", "[0,3,0],\"extras\":{\"solid\":\"no\"}")] {
+        write_square(("\"nodes\":[{\"mesh\":0}]", text.clone()))?
+        let s = Scene.new()
+        let m = s.add_model_file("it", FileModel { file: "a.gltf" })?
+        assert m.pieces.len() == 2 && (m.size.y - 3.0).abs() < 0.01
+        let top: f32 = 0.0
+        for x in m.solids { top = std.f32.max(top, x.middle.y + x.size.y * 0.5) }
+        if m.solids.len() == 0 { top = m.size.y }
+        tops.push(top)
+    }
+    assert tops[0] > 2.9 && tops[1] < 0.1
+} }

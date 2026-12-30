@@ -53,11 +53,13 @@ priv fn wrong_prop(g: GFile) -> Option<str> {
     }
     if sounds.len() > 1 { return .Some("its nodes have made_of ${quoted(sounds)}, and what stands around is one thing. Leave the one that most of its weight is of") }
     if alive.len() > 1 { return .Some("its nodes ${quoted(alive)} are all alive, and what stands around is one thing. Give each a file of its own") }
-    for x in g.scenes { if x.extras is .Some(e) {
-        for (name, there) in [("settings", e.settings.len() > 0), ("start", e.start.len() > 0), ("props", e.props != ""), ("outside", e.outside != "")] {
-            if there { return .Some("its scene has $name, which only the scene around it can say") }
-        }
-    } }
+    for x in g.scenes { if x.extras is .Some(e) { if scene_facts(e) is .Some(name) { return .Some("its scene has $name, which only the scene around it can say") } } }
+    .None
+}
+
+/// The first field of a scene that is about all that is there.
+fn scene_facts(e: GSceneExtras) -> Option<str> {
+    for (name, there) in [("settings", e.settings.len() > 0), ("start", e.start.len() > 0), ("props", e.props != ""), ("outside", e.outside != "")] { if there { return .Some(name.clone()) } }
     .None
 }
 

@@ -86,7 +86,7 @@ pub fn put_model_files(mut j: std.json.Writer, game: str) needs { std.sys.Fs } f
 
 /// What nothing reads in the extras of a model file. It is `wrong` in a file of the game that a tool of the engine wrote, for no other program
 /// has words of its own there.
-@derive(std.Json) priv struct SpareIn { file: str, wrong: bool, fields: Vec<ichor.scene.SpareField> }
+@derive(std.Json) priv struct SpareIn { file: str, wrong: bool, fields: Vec<ichor.scene.SpareField>, parts: Vec<str> }
 
 /// Looks for that in all model files of a game, and in those from elsewhere that its places have, for `engine_spare`.
 fn spare_in(folders: Folders, used: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -96,13 +96,13 @@ fn spare_in(folders: Folders, used: [str]) -> str needs { std.sys.Fs } fails { s
     for file in model_files(assets, [])? {
         let path = std.path.join(assets, file)
         let x = ichor.scene.spare_fields(path)?
-        if x.fields.len() > 0 { out.append_move([SpareIn { file: "assets/$file", wrong: x.own, fields: x.fields.clone() }]) }
+        if x.fields.len() + x.parts.len() > 0 { out.append_move([SpareIn { file: "assets/$file", wrong: x.own, fields: x.fields.clone(), parts: x.parts.clone() }]) }
         own.insert(path)
     }
     for path in used {
         if own.contains(path) { continue }
         let x = ichor.scene.spare_fields(path)?
-        if x.fields.len() > 0 { out.append_move([SpareIn { file: path.clone(), wrong: false, fields: x.fields.clone() }]) }
+        if x.fields.len() + x.parts.len() > 0 { out.append_move([SpareIn { file: path.clone(), wrong: false, fields: x.fields.clone(), parts: x.parts.clone() }]) }
     }
     std.json.encode(out)
 }
