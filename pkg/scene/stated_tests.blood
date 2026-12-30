@@ -50,6 +50,20 @@ test "light goes through what says that it is glass, and a share of it is refuse
     assert why_of("\"alphaMode\":\"MASK\"", [Said { name: "it", is: "glass" }])?.contains("glass with holes")
 } }
 
+test "glass that gives off light is refused with both ways out" { provide { std.sys.MemFs } {
+    let clear = "\"pbrMetallicRoughness\":{\"metallicFactor\":0},\"extensions\":{\"KHR_materials_transmission\":{\"transmissionFactor\":1}"
+    let glows = "\"emissiveFactor\":[1,0.5,0],$clear}"
+    let why = why_of(glows, [])?
+    assert why.contains("material \"it\" is glass and gives off light") && why.contains("bright: 0") && why.contains("alpha: \"opaque\"")
+    assert why_of("\"extras\":{\"is\":\"glass\"},\"emissiveFactor\":[1,0.5,0]", [])?.contains("gives off light")
+    let glass = square_of(glows, [Said { name: "it", bright: 0.0 }])?.materials[0]
+    assert glass.flags & MATERIAL_GLASS != 0 && !glass.glows()
+    let lamp = square_of(glows, [Said { name: "it", is: "plain", alpha: "opaque" }])?.materials[0]
+    assert lamp.flags & MATERIAL_GLASS == 0 && lamp.glows()
+    assert square_of("\"emissiveFactor\":[0,0,0],$clear}", [])?.materials[0].flags & MATERIAL_GLASS != 0
+    assert why_of("$clear,\"KHR_materials_diffuse_transmission\":{\"diffuseTransmissionFactor\":0.5}}", [])?.contains("as thin cloth does")
+} }
+
 test "words and types in extras are checked by their names" { provide { std.sys.MemFs } {
     for x in [
         ("{\"is\":\"glas\"}", "is: \"glas\"", "curtain"), ("{\"shines\":\"always\"}", "shines: \"always\"", "night, dims"), ("{\"relief\":\"deep\"}", "relief: \"deep\"", "carved")
@@ -229,6 +243,7 @@ test "a scene that says nothing about itself lists what it could say" { provide 
     let fields = ["is", "shines", "start", "outside", "wind", "lit", "seat", "loose"]
     assert all.len() == fields.len()
     for i in 0..all.len() { assert all[i].starts_with(fields[i]) }
+    assert all[0].contains("\"number 0\"")
     write_square(("\"nodes\":[{\"mesh\":0}]", "\"nodes\":[{\"mesh\":0,\"extras\":{\"loose\":true,\"kg\":2,\"wind\":{\"moves\":\"stays\"}}}]"))?
     let less = left_open("a.gltf")?
     assert less.len() == 6 && !less.any(|l| l.starts_with("wind") || l.starts_with("loose"))
