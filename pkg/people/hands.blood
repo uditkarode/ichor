@@ -40,6 +40,8 @@ pub fn Grip.named(name: str) -> Option<Grip> {
     pub thick: f32 = 0.0
     /// How far two hands are to the left and to the right of `at`.
     pub half: f32 = 0.0
+    /// Whether two hands are below it with their palms up, and not at its sides.
+    pub below: bool = false
     /// Whether what hangs from the hand is held up before their eyes, as a lantern.
     pub raised: bool = false
     /// Half the width of the opening at its top that they drink from.
@@ -51,8 +53,11 @@ const PALM_AT: f32 = 0.095
 const SKIN: f32 = 0.014
 /// Half the width of a palm.
 priv const PALM_HALF: f32 = 0.04
-/// The farthest that a hand is from the middle of what two hands carry.
-priv const WIDEST: f32 = 0.35
+/// How far hands below something are from its middle at most, and from the edge of it that is next to whoever carries it.
+priv const BELOW: f32 = 0.17
+priv const FROM_EDGE: f32 = 0.1
+/// How much nearer to the belly something comes for arms that don't quite get around it.
+priv const NEARER: f32 = 0.04
 /// How thick a handle is that something hangs from.
 priv const HANDLE_ROUND: f32 = 0.022
 
@@ -60,7 +65,7 @@ priv const HANDLE_ROUND: f32 = 0.022
 pub fn Load.new(size: math.Vec3, grip: Grip, thumb: math.Vec3) -> Load {
     let along = if grip == .Ahead || grip == .Blade { math.Vec3.Z } else { thumb.abs() }
     let across = size.add(along.scale(1.0e6))
-    Load { size, grip, thumb, thick: if grip == .Handle { HANDLE_ROUND } else { std.f32.min(across.x, std.f32.min(across.y, across.z)) }, half: std.f32.min(size.x * 0.5, WIDEST) }
+    Load { size, grip, thumb, thick: if grip == .Handle { HANDLE_ROUND } else { std.f32.min(across.x, std.f32.min(across.y, across.z)) }, half: size.x * 0.5 }
 }
 
 fn Load.place(l: Load) -> math.Vec3 { l.at ?? math.Vec3.ZERO }
@@ -75,7 +80,35 @@ pub fn Load.made_of(l: Load, parts: [(math.Vec3, math.Vec3)]) -> Load {
         to = std.f32.max(to, q.0.x + q.1.x * 0.5)
     }
     if from_ >= to { return l }
-    Load { at: .Some(math.Vec3.new((from_ + to) * 0.5, p.y, p.z)), half: std.f32.min((to - from_) * 0.5, WIDEST), ..l }
+    Load { at: .Some(math.Vec3.new((from_ + to) * 0.5, p.y, p.z)), half: (to - from_) * 0.5, ..l }
+}
+
+/// The same with both hands below what it is made of there.
+priv fn Load.from_below(l: Load, parts: [(math.Vec3, math.Vec3)]) -> Load {
+    let half = std.f32.clamp(l.half - PALM_HALF, 0.0, BELOW)
+    let (x, z) = (l.place().x, std.f32.max(l.size.z * 0.5 - FROM_EDGE, 0.0))
+    let low = f32.INFINITY
+    for q in parts { for side in [-1.0f32, 1.0] {
+        if (q.0.x - x - half * side).abs() > q.1.x * 0.5 + PALM_HALF || (q.0.z - z).abs() > q.1.z * 0.5 + PALM_HALF { continue }
+        low = std.f32.min(low, q.0.y - q.1.y * 0.5)
+    } }
+    Load { at: .Some(math.Vec3.new(x, if low < f32.INFINITY { low } else { -l.size.y * 0.5 }, z)), half, below: true, ..l }
+}
+
+/// The same as someone of this kind carries it. Two hands have it at its sides, as near to `at` as the arms get, and below it where they
+/// don't get around it.
+pub fn Load.carried_by(l: Load, k: Kind, parts: [(math.Vec3, math.Vec3)]) -> Load {
+    if l.grip != .Both || k.creature is .Some(_) { return l }
+    let p = l.place()
+    let last = std.f32.max(l.size.z * 0.5 - PALM_HALF, p.z)
+    let z = p.z
+    loop {
+        let own = Load { at: .Some(math.Vec3.new(p.x, p.y, z)), ..l }.made_of(parts)
+        let (_, back) = own.grasp(k, k.still, own.before_belly(k, k.still), math.Quat.IDENTITY, UPWARD)
+        if back.length() < 0.001 { return own }
+        if z >= last { return if back.length() <= NEARER { own } else { l.from_below(parts) } }
+        z = std.f32.min(z + 0.02, last)
+    }
 }
 
 /// Whether it stands in the hand with its top up, as a cup or a bottle.
@@ -158,7 +191,7 @@ fn Load.fist(l: Load) -> Fist {
     match l.grip {
         .Flat => Fist { joints: [0.12, 0.14, 0.1], thumb: 0.75 }
         .Level => Fist { joints: [0.1, 0.2, 0.15], thumb: 0.45 }
-        .Both => Fist { joints: [0.12, 0.3, 0.25], thumb: 0.2 }
+        .Both => STRAIGHT
         _ => around(l.thick)
     }
 }
@@ -193,6 +226,38 @@ fn bend_fingers(k: Kind, mut poses: Vec<ichor.scene.Pose>, hand: u64, f: Fist, m
 /// Where a hand should be: its wrist and its turn in the space of the figure, and how much of the way there it goes.
 /// `elbow` is where the elbow points as far as `sure` tells.
 @derive(Copy) struct Hold { at: math.Vec3, turn: math.Quat, much: f32, elbow: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, sure: f32 = 0.0 }
+
+/// How far a wrist that should be `at` has to come back for the arm to get there. It stays as far to the side, which is where `across` looks, so
+/// that a hand at the side of something stays out of it.
+priv fn too_far(k: Kind, f: Frames, hand: u64, at: math.Vec3, across: math.Vec3) -> math.Vec3 {
+    let (out, long) = (at.sub(f.at[k.body.arms[hand][0]]), arm_length(k, hand))
+    let aside = out.dot(across)
+    let rest = out.sub(across.scale(aside))
+    let most = std.f32.sqrt(std.f32.max(long * long - aside * aside, 0.0))
+    if rest.length() <= most { math.Vec3.ZERO } else { rest.scale(most / rest.length() - 1.0) }
+}
+
+/// Both wrists and their turns for hands at the sides of something, or below it. `middle` is between the palms, `q` turns from ahead to where
+/// they look, and the fingers go up by `rise` for each meter ahead. Where an arm is too short, both come back by the last number.
+priv fn Load.grasp(l: Load, k: Kind, f: Frames, middle: math.Vec3, q: math.Quat, rise: f32) -> ([ichor.scene.Pose; 2], math.Vec3) {
+    let (both, back) = ([ichor.scene.Pose {}, ichor.scene.Pose {}], math.Vec3.ZERO)
+    for hand in 0..2u64 {
+        let side: f32 = if hand == 1 { 1.0 } else { -1.0 }
+        let (along, out) = if l.below { (math.Vec3.Z, math.Vec3.Y) } else { (math.Vec3.new(0.0, rise, 1.0), math.Vec3.X.scale(side)) }
+        let turn = q.mul(facing(along, out))
+        let at = middle.sub(q.mul_vec3(math.Vec3.X.scale(l.half * side).add(out.scale(SKIN)))).sub(turn.mul_vec3(math.Vec3.X.scale(PALM_AT)))
+        both[hand] = ichor.scene.Pose { at, turn }
+        let short = too_far(k, f, hand, at, q.mul_vec3(math.Vec3.X))
+        if short.length() > back.length() { back = short }
+    }
+    (both, back)
+}
+
+/// Where one of these hands is, as near to there as both arms get.
+fn Load.with_both(l: Load, k: Kind, f: Frames, middle: math.Vec3, q: math.Quat, rise: f32, hand: u64, much: f32, elbow: math.Vec3) -> Hold {
+    let (both, back) = l.grasp(k, f, middle, q, rise)
+    Hold { at: both[hand].at.add(back), turn: both[hand].turn, much, elbow, sure: 0.8 }
+}
 
 /// Lets the bones of a shoulder go along with a hand that is far up or ahead.
 priv fn raise_shoulder(k: Kind, f: Frames, mut poses: Vec<ichor.scene.Pose>, hand: u64, to: math.Vec3, much: f32) {
