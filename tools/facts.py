@@ -147,8 +147,9 @@ def fact(text, of, place):
     return key, numbers
 
 
-def parse(text, file):
-    """What a list says: the facts by the name of the material, in a dictionary for each model, and those before the first model under ""."""
+def parse(text, file, models=None):
+    """What a list says: the facts by the name of the material, in a dictionary for each model, and those before the first model under "".
+    `models` are those that it can have, or None where whoever reads it does not know them."""
     out = {"": {}}
     model = ""
     for number, line in enumerate(text.splitlines(), 1):
@@ -157,6 +158,8 @@ def parse(text, file):
             continue
         if head := re.fullmatch(r"\[(\S+)\]", line.strip()):
             model = head[1]
+            if models is not None and model not in models:
+                refuse(f"{place}: there is no model {model}, " + (f"only {', '.join(models)}" if models else "since this list is about one scene, whose materials stand below no name in brackets"))
             if model in out:
                 refuse(f"{place}: [{model}] is there twice")
             out[model] = {}
@@ -178,11 +181,11 @@ def parse(text, file):
     return out
 
 
-def read(name):
+def read(name, models=None):
     path = HERE / f"facts_{name}.txt"
     if not path.exists():
         refuse(f"there is no list {name}, only {', '.join(sorted(p.stem.removeprefix('facts_') for p in HERE.glob('facts_*.txt')))}")
-    return parse(path.read_text(), f"tools/{path.name}")
+    return parse(path.read_text(), f"tools/{path.name}", models)
 
 
 def light(m, glow):
@@ -245,8 +248,10 @@ def tell_all(g, facts, file, source):
 
 def main(name, files):
     source = f"tools/facts_{name}.txt"
-    lists, missing = read(name), None
-    for path in map(Path, files):
+    lists, missing, files = read(name), None, [Path(f) for f in files]
+    if lists[""] and (idle := [k for k in lists if k and k not in [f.stem for f in files]]):
+        refuse(f"{source} has a part for {', '.join(idle)}, and the files are {', '.join(f.stem for f in files)}")
+    for path in files:
         g = json.loads(path.read_text())
         # A list with models has the materials of this one below its name.
         facts = {f"{path.stem}_{k}": v for k, v in lists[path.stem].items()} if path.stem in lists else lists[""]

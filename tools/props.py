@@ -138,10 +138,58 @@ def known(names, have, what, of):
         raise SystemExit(f"{of}: there is no {what} {', '.join(missing)}. The file has {', '.join(dict.fromkeys(have))}")
 
 
+def left_out(g, drawn):
+    """What a file says about the look or the shape of a model that `read_model` does not take, and how many have it. `drawn` has its
+    nodes with a mesh, each with one of the primitives there."""
+    who = {}
+
+    def tell(what, kind, number):
+        who.setdefault((what, kind), set()).add(number)
+
+    pictures = {}
+    for i in sorted({p["material"] for _, p in drawn}):
+        m = g["materials"][i]
+        more = dict(m.get("extensions", {}))
+        color = more.pop("KHR_materials_pbrSpecularGlossiness", m.get("pbrMetallicRoughness", {}))
+        pictures[i] = [x for x in (*color.values(), m.get("normalTexture")) if isinstance(x, dict)]
+        for name in more:
+            tell(name, "material", i)
+        if any(m.get("emissiveFactor", ())):
+            tell("emissiveTexture" if "emissiveTexture" in m else "emissiveFactor", "material", i)
+        if "occlusionTexture" in m:
+            tell("occlusionTexture", "material", i)
+        if m.get("normalTexture", {}).get("scale", 1) != 1:
+            tell("scale of normalTexture", "material", i)
+        if m.get("alphaMode") == "MASK" and m.get("alphaCutoff", 0.5) != 0.5:
+            tell("alphaCutoff", "material", i)
+        if m.get("alphaMode") in ("MASK", "BLEND") and color.get("diffuseFactor", color.get("baseColorFactor", [1] * 4))[3] != 1:
+            tell("alpha of the color", "material", i)
+        for x in pictures[i]:
+            if x.get("texCoord", 0) != 0:
+                tell("texCoord", "material", i)
+            for name in x.get("extensions", {}):
+                tell(name, "material", i)
+    flat = 0
+    for number, (i, p) in enumerate(drawn):
+        if "skin" in g["nodes"][i]:
+            tell("skin", "node", i)
+        for name in g["nodes"][i].get("extensions", {}):
+            tell(name, "node", i)
+        for name in (*(k for k in ("targets",) if k in p), *(k for k in ("COLOR_0",) if k in p["attributes"]), *p.get("extensions", {})):
+            tell(name, "mesh", number)
+        flat += "TEXCOORD_0" not in p["attributes"] and len(pictures[p["material"]]) > 0
+    many = lambda n, one, more: f"{n} {one if n == 1 else more}"
+    lost = [f"{what} of {many(len(x), kind, 'meshes' if kind == 'mesh' else kind + 's')}" for (what, kind), x in who.items()]
+    lost += [many(len(g["animations"]), "animation", "animations")] if g.get("animations") else []
+    return "; ".join([f"left out: {', '.join(lost)}"] * bool(lost) + [f"{many(flat, 'mesh', 'meshes')} without TEXCOORD_0, so one spot of their pictures is all over them"] * bool(flat))
+
+
 def read_model(path, of, metal={}, down=()):
-    """The parts of a model. `metal` says for each material that has only the color of its shine whether it is metal: 1, 0, or
-    "picture" where that differs from place to place. `down` names those whose normal map has its green pointing down, against
-    the rule of glTF. `of` is the name of the model, for messages."""
+    """The parts of a model, with a message about what else the file has. `metal` says for each material that has only the color of its
+    shine whether it is metal: 1, 0, or two numbers where its picture tells that. These are shares of the light that meets a place head on:
+    one that gives back up to the first is not metal, and one that gives back the second or more is. What is not metal gives back at most
+    about 0.08, and metal more than 0.5. `down` names those whose normal map has its green pointing down, against the rule of glTF. `of` is
+    the name of the model, for messages."""
     raw = path.read_bytes()
     if raw[:4] == b"glTF":
         size = struct.unpack("<I", raw[12:16])[0]
@@ -174,9 +222,9 @@ def read_model(path, of, metal={}, down=()):
     known(down, [n for n, m in zip(names, g["materials"]) if "normalTexture" in m], "material with a normal map called", of)
     known(metal, shiny, "material with a color for its shine called", of)
     if silent := [n for n in shiny if n not in metal]:
-        raise SystemExit(f"{of}: the file has only the color of the shine of {', '.join(silent)}. Say in `metal` of this model whether each is metal: 1, 0 or \"picture\"")
-    if wrong := [n for n, said in metal.items() if said not in (0, 1, "picture")]:
-        raise SystemExit(f"{of}: `metal` says {metal[wrong[0]]!r} for {wrong[0]}. It can be 1, 0 or \"picture\"")
+        raise SystemExit(f"{of}: the file has only the color of the shine of {', '.join(silent)}. Say in `metal` of this model whether each is metal: 1, 0 or two numbers")
+    if wrong := [n for n, said in metal.items() if said not in (0, 1) and not (isinstance(said, tuple) and len(said) == 2 and 0 <= said[0] < said[1] <= 1)]:
+        raise SystemExit(f"{of}: `metal` says {metal[wrong[0]]!r} for {wrong[0]}. It can be 1, 0 or two numbers from 0 to 1, the smaller one first, like (0.12, 0.32)")
 
     looks = []
     for name, m in zip(names, g["materials"]):
@@ -199,8 +247,8 @@ def read_model(path, of, metal={}, down=()):
             continue
         both = both.convert("RGBA")
         s = linear(both) * shine
-        # What is not metal gives back at most about 0.08 of the light that meets it head on, and metal more than 0.5.
-        share = {"picture": np.clip((s.max(2) - 0.12) / 0.2, 0, 1), 0: np.zeros(s.shape[:2]), 1: np.ones(s.shape[:2])}[metal[name]]
+        said = metal[name]
+        share = np.clip((s.max(2) - said[0]) / (said[1] - said[0]), 0, 1) if isinstance(said, tuple) else np.full(s.shape[:2], float(said))
         paint = (linear(color.resize(both.size)) if color is not None else np.ones_like(s)) * diffuse
         out = picture(paint * (1 - share[..., None]) + s * share[..., None], True)
         if kind != "solid" and color is not None:
@@ -208,7 +256,7 @@ def read_model(path, of, metal={}, down=()):
         rough = 1.0 - np.asarray(both)[..., 3] / 255.0 * gloss
         looks.append(Look(name, (1, 1, 1), 1.0, 1.0, kind, out, picture(np.dstack([np.zeros_like(rough), rough, share])), normal, two))
 
-    parts = []
+    parts, drawn = [], []
 
     def walk(i, outer):
         n = g["nodes"][i]
@@ -224,11 +272,14 @@ def read_model(path, of, metal={}, down=()):
             nor = unit(values(a["NORMAL"]).astype(np.float64) @ np.linalg.inv(m[:3, :3])) if "NORMAL" in a else normals(pos, tris)
             uv = values(a["TEXCOORD_0"]).astype(np.float64) if "TEXCOORD_0" in a else np.zeros((len(pos), 2))
             parts.append(Part(looks[p["material"]], pos, nor, uv, tris, n.get("name", "")))
+            drawn.append((i, p))
         for c in n.get("children", []):
             walk(c, m)
 
     for i in g["scenes"][g["scene"]]["nodes"]:
         walk(i, np.eye(4))
+    if lost := left_out(g, drawn):
+        print(f"{of}, {path.relative_to(ROOT) if path.is_relative_to(ROOT) else path}: {lost}", flush=True)
     return parts
 
 
@@ -406,7 +457,7 @@ def write(name, parts, most, triangles, most_off, centered=True):
     if middle:
         g.g["nodes"][0]["children"] = [groups.index(n) for n in middle]
         g.g["nodes"] += [{"name": f"{name}_wheel_{n}", "mesh": groups.index(n), "translation": at.tolist(), "extras": {"wheel": n}} for n, at in middle.items()]
-    said = facts.read("props").get(name)
+    said = facts.read("props", PROPS).get(name)
     if said is None:
         raise SystemExit(f"tools/facts_props.txt says nothing about {name}. Add [{name}] and below it what its materials are: {', '.join(m['name'].removeprefix(name + '_') for m in g.g['materials'])}")
     facts.tell_all(g.g, {f"{name}_{k}": v for k, v in said.items()}, f"{name}.gltf", f"tools/facts_props.txt under [{name}]")
@@ -960,7 +1011,7 @@ class Made:
 
 MAPS = ("diff", "nor_gl", "arm")
 # What of the red car is metal, since its file has only the color of the shine.
-MICRA = dict.fromkeys(("Chromes", "alloy", "alloy_insert", "Lights", "light_rear", "material_21"), 1) | {"wheelgroup": "picture"}
+MICRA = dict.fromkeys(("Chromes", "alloy", "alloy_insert", "Lights", "light_rear", "material_21"), 1) | {"wheelgroup": (0.12, 0.32)}
 MICRA |= dict.fromkeys(("ground_occlu", "CarSecondary", "CarPlastics", "CarPlasticsGlossy", "plastics_gum", "material", "Glass", "Interior", "LightGlass", "BlackMatte", "LightGlassRed", "light_black", "light_chev", "light_orange", "light_fog", "GlassClear", "Glass_Tinted", "glass_dotted", "Glass_Dark"), 0)
 RED, WHITE = (0.34, 0.016, 0.022), (0.8, 0.79, 0.76)
 # Where the pictures come from on shapes that are made here.
@@ -1094,7 +1145,7 @@ PROPS = {
     "car_dark": sketchfab("8171332b39be45e896a7fdf3c3e66354", "000-060", "cc53aa1b3b673227ca1fde1a503df9a2a31ab083d654038e4a689d72dac9b8df", "nickbroad", "Golf R32", size=4.15, turn=(0, 180, 0), triangles=50000, most=1024, off=0.004, wheels=GOLF_WHEELS, axles=(-1.158, 1.339), lent=("car_red", 0.055), sheets="car_dark", drop=("GlassHeater",), down=("TyreTread", "TyreWall"), looks={"FrontBumper": paint((0.01, 0.01, 0.011), 0.4), "Seat": CABIN, "Rubber": RUBBER, "PlasticBlack": PLASTIC, ("Paint", "Paint2"): varnished(0.05, (0.006, 0.007, 0.009), 0.5, 0.0, 0.07, WORN), "Glass": pane((0.74, 0.79, 0.76)), "GlassTinted": pane((0.5, 0.53, 0.51)), "GlassHeadlight": pane((0.9, 0.9, 0.9)), "GlassTaillight": pane((0.6, 0.02, 0.02)), "GlassTaillightAmber": pane((0.7, 0.25, 0.02)), ("LicenseWhite", "LicenseYellow"): with_plate("DK-418-RN", (0, 0.4, 1, 0.6), FLIP)}),
     "van_white": sketchfab("5c0007c0c6ed4d298b8c80646efa09d2", "000-032", "d16b32f3e47dc8716217c46dee08b6afc8b38bb430d06f260b28344375d1b6ec", "ProPolyModels", "Suzuki Carry Minivan", wheels=[(numbered(51, 52, 55, 58, 61), None), (numbered(5, 6, 9, 12, 15), None), (numbered(38, 41, 44, 47, 48), None), (numbered(25, 26, 29, 32, 35), None)], axles=(-0.874, 0.938), straight=True, size=3.25, turn=(0, -135, 0), triangles=45000, off=0.004, looks={"S_Boya": varnished(0.05, (0.8, 0.8, 0.78), 0.5, 0.0, 0.05, WORN), "Material_326": pane((0.7, 0.74, 0.72)), "Zemin": with_plate("BX-902-QM", (0.01, 0.553, 0.71, 0.78), MIRROR)}),
     "bicycle": sketchfab("99d6dce2e49e4ba185ac108ab044524d", "000-054", "ea89f5da6545ea57e4e14fc4e267e15e2a198c5a37f0bec470100b0b24f47e06", "oksana_grym", "Bike Ardis Verona 28\"", wheels=VERONA_WHEELS, size=1.8, triangles=35000, most=1024, off=0.0015),
-    "racing_bicycle": sketchfab("223901fe94de4d55b6324e7d7e273469", "000-115", "1a962b683f4b776d56a9a5a12d55e9a1461e7bc0685918c056b8789e0c7b5b8a", "topfrank2013", "Racing Bicycle", metal={"BiciCorsa_A1": "picture"}, wheels=[(("Object_3",), [(5148, 6107)]), (("Object_3",), [(6108, 7787)])], size=1.68, turn=(0, 180, 0), triangles=40000, off=0.0015),
+    "racing_bicycle": sketchfab("223901fe94de4d55b6324e7d7e273469", "000-115", "1a962b683f4b776d56a9a5a12d55e9a1461e7bc0685918c056b8789e0c7b5b8a", "topfrank2013", "Racing Bicycle", metal={"BiciCorsa_A1": (0.12, 0.32)}, wheels=[(("Object_3",), [(5148, 6107)]), (("Object_3",), [(6108, 7787)])], size=1.68, turn=(0, 180, 0), triangles=40000, off=0.0015),
     "moped": sketchfab("bb7549d851784b238b917ade58dad1c5", "000-047", "84597451be90ca37caff5a47064464c16f7abb36fed20c8f669b49acb5d03b17", "kird3rf", "Moped - Vespa Piaggio Bravo", wheels=[(("Hjul",), "front"), (("Hjul",), "back")], size=1.7, triangles=40000, down=("Main", "Motor_og_dempere", "Hjul"), looks={"Main": solid}, off=0.0015),
     "scooter": sketchfab("d8d0022e70d048b4a87f7248655f73bf", "000-123", "ae7d8a5b614135765e5fc1843cf008aab23902f7a7fa732987f782060dba2ba5", "alban", "Vespa px125", size=1.75, triangles=26000, off=0.0015),
     "hand_truck": poly_haven("hand_truck", "8k", MAPS, "cd1f924de1da6e151b53daa80cf1f27f2414427793f44cbbba724ead6fb0e35f", "Mutanzom3D"),

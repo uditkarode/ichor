@@ -128,6 +128,14 @@ def walk(p, folder):
     return f"walks {p['scan']}: {counts} triangles of {guest.scan}, legs {pose.legs:.2f}, {clips['walks'].said['speed'] * pose.legs:.2f} m/s"
 
 
+def chosen(names, walking):
+    """One of each kind of walker in `walking`, or those with the names."""
+    there = {p["scan"]: p for p in walking}
+    if unknown := [n for n in names if n not in there]:
+        raise SystemExit(f"there is no walker called {', '.join(unknown)}, only {', '.join(there)}")
+    return [there[n] for n in names or there]
+
+
 def make(people, folder):
     with futures.ProcessPoolExecutor(4) as pool:
         for line in pool.map(walk, people, [folder] * len(people)):
@@ -138,4 +146,4 @@ def make(people, folder):
 if __name__ == "__main__":
     from honore_people import WALKING
 
-    make(list({p["scan"]: p for p in WALKING if p["scan"] in (sys.argv[1:] or WALKERS)}.values()), ROOT / "assets/honore/people")
+    make(chosen(sys.argv[1:], WALKING), ROOT / "assets/honore/people")
