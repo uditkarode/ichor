@@ -218,14 +218,16 @@ priv fn pools_of(b: Base) -> Vec<f64> {
     out
 }
 
-/// Makes the materials of a game known to a scene.
+/// Makes the materials of a game known to a scene. What is wrong with one is told with its file.
 fn name_materials(mut s: ichor.scene.Scene, folders: Folders, all: [Surface]) needs { std.sys.Fs } fails { ichor.scene.BadFile } {
     for x in all {
-        s.name_material(ichor.scene.NewMaterial {
-            name: x.name.clone(), of: x.of.clone() ?? "", pictures: if x.pictures is .Some(p) { std.path.join(folders.game, "assets/$p") } else { "" }
-            wide: x.wide.map({ move v => v.to_f32() }), color: if x.color is .Some(c) { .Some(ichor.scene.need_color(c)?) } else { .None }, rough: x.rough.map({ move v => v.to_f32() })
-            metal: x.metal, glow: (x.glow ?? 0.0).to_f32(), beam: (x.beam ?? 0.0).to_f32(), like: x.like.clone() ?? "", grain: x.grain, grip: (x.grip ?? 1.0).to_f32(), fabric: x.fabric.clone() ?? ""
-        })?
+        try {
+            s.name_material(ichor.scene.NewMaterial {
+                name: x.name.clone(), of: x.of.clone() ?? "", pictures: if x.pictures is .Some(p) { std.path.join(folders.game, "assets/$p") } else { "" }
+                wide: x.wide.map({ move v => v.to_f32() }), color: if x.color is .Some(c) { .Some(ichor.scene.need_color(c)?) } else { .None }, rough: x.rough.map({ move v => v.to_f32() })
+                metal: x.metal, glow: (x.glow ?? 0.0).to_f32(), beam: (x.beam ?? 0.0).to_f32(), like: x.like.clone() ?? "", grain: x.grain, grip: (x.grip ?? 1.0).to_f32(), fabric: x.fabric.clone() ?? ""
+            })?
+        } catch { ichor.scene.BadFile { why, .. } => fail ichor.scene.BadFile { path: "assets/${x.name}", why } }
     }
 }
 

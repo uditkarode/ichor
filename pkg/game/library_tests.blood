@@ -52,6 +52,24 @@ test "a model of the library is there for a game without a file of its own" {
     }
 }
 
+test "models of the library say what they weigh and what they are made of" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let engine = std.path.resolve(".")?
+        let folders = Folders { engine: engine.clone(), game: engine.clone() }
+        let (names, untold): (Vec<str>, Vec<str>) = ([], [])
+        for e in std.sys.Fs.list("script/library")? {
+            if !e.name.ends_with(".ts") { continue }
+            let (name, text) = (e.name[0..e.name.len() - 3].clone(), std.sys.Fs.read_text("script/library/${e.name}")?)
+            if text.contains("parts: [") { names.push(name) } else if !text.contains("  weight: ") || !text.contains("  made_of: ") { untold.push(name) }
+        }
+        let text = ask_engine(folders, "{}", "engine_models", std.json.encode(names))?
+        let s = ichor.scene.Scene.new()
+        for x in shapes_of(s, add_models(mut s, folders, text)?) { if x.weight is .None || x.stuff() is .None { untold.push(x.name.clone()) } }
+        // A flash of light weighs nothing.
+        assert names.len() > 50 && untold == ["muzzle_flash"]
+    }
+}
+
 test "a game names a material of its own in models and rooms" {
     provide { std.sys.Host, ichor.script.Js } {
         let hull = "import { material } from \"ichor\"\nexport default material({ of: \"steel\", color: \"#24405c\", rough: 0.6 })\n"

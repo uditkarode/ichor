@@ -191,7 +191,7 @@ priv fn checked_model(c: Choice, name: str, wanted: Option<math.Vec3>, stage: st
     let shown = "{\"models\":[{\"name\":${std.json.encode(name)},\"size\":${rounded_size(size)},\"file\":\"$name/$file\",\"turn\":$FRONT_AT}]}"
     CheckedThing { script, shown, size, triangles }
 }
-/// Fronts of models at Poly Haven look to +z.
+/// The front of a glTF file looks to +z, as its standard says.
 priv const FRONT_AT: f32 = 180.0
 
 /// Looks at the pictures of a material, and finds its average color and roughness.
