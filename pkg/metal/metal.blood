@@ -548,9 +548,18 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
     }
 
     fn copy_buffers(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, copies: [ichor.gpu.BufferCopy]) {
+        let i = 0u64
+        while i < copies.len() && copies[i].size == 0 { i += 1 }
+        if i == copies.len() { return }
         let e = Mtl.blit_encoder(obj(cmd.raw))
         Mtl.wait_fence(e, obj(dev.fence))
-        for c in copies { Mtl.copy_buffer(e, obj(c.from_.raw), c.from_at, obj(c.to.raw), c.to_at, c.size) }
+        while i < copies.len() {
+            let c = copies[i]
+            let (end, bytes) = ichor.gpu.copy_run(copies, i)
+            i = end
+            if bytes == 0 { continue }
+            Mtl.copy_buffer(e, obj(c.from_.raw), c.from_at, obj(c.to.raw), c.to_at, bytes)
+        }
         Mtl.update_fence(e, obj(dev.fence))
         Mtl.end(e)
     }

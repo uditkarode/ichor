@@ -121,6 +121,9 @@ fn Field.wear(mut f: Field, sheet: ichor.cloth.Sheet) {
     for i in 0..near.len() { f.far[i] = std.f32.min(f.far[i], near[i]) }
 }
 
+/// The corners of the box around the skin.
+fn Field.box(f: Field) -> (math.Vec3, math.Vec3) { (f.low, f.low.add(math.Vec3.new(f.count[0].to_f32(), f.count[1].to_f32(), f.count[2].to_f32()).scale(CELL))) }
+
 /// How far a place is from the skin.
 fn Field.off(f: Field, p: math.Vec3) -> f32 {
     let q = p.sub(f.low).scale(1.0 / CELL)

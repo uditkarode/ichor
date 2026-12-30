@@ -213,6 +213,7 @@ pub fn Body.measures(b: Body) -> Measures {
     m.put("neck_height", j.neck.y - low)
     m.put("shoulder_height", shoulder - low)
     m.put("chest_height", chest.0 - low)
+    m.put("underarm_height", underarm - low)
     m.put("waist_height", waist - low)
     m.put("hip_height", seat - low)
     m.put("inseam", crotch - low)

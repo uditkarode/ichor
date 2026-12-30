@@ -121,7 +121,7 @@ fn Tube.place(t: Tube, high: f32, turn: f32, long: f32, gap: f32) -> (math.Vec3,
 priv fn smooth(a: f32, b: f32, x: f32) -> f32 { let t = std.f32.clamp((x - a) / (b - a), 0.0, 1.0); t * t * (3.0 - 2.0 * t) }
 
 /// All tubes of a body, and the heights where they meet. `low` is the floor, and `ground` the lowest point of feet that point down.
-struct Stand { trunk: Tube, legs: [Tube; 2], arms: [Tube; 2], neck: Tube, crotch: f32, underarm: f32, top: f32, low: f32, ground: f32 }
+struct Stand { trunk: Tube, legs: [Tube; 2], arms: [Tube; 2], neck: Tube, crotch: f32, underarm: f32, top: f32, low: f32, ground: f32, knees: [f32; 2], ankles: [f32; 2] }
 
 fn Body.stand(b: Body, m: Measures) -> Stand {
     let j = b.joints
@@ -139,6 +139,7 @@ fn Body.stand(b: Body, m: Measures) -> Stand {
         arms: [b.tube(.Arm { side: 0 }, j.arms[0][0], up[0], -long[0] - 0.03, -0.05, crotch), b.tube(.Arm { side: 1 }, j.arms[1][0], up[1], -long[1] - 0.03, -0.05, crotch)]
         neck: b.tube(.Neck, floor, math.Vec3.Y, top + 0.015, j.head.y - low, crotch)
         crotch: crotch - low, underarm: underarm - low, top, low, ground: b.points.fold(low) { s, p => std.f32.min(s, p.y) }
+        knees: [j.legs[0][1].y - low, j.legs[1][1].y - low], ankles: [j.legs[0][2].y - low, j.legs[1][2].y - low]
     }
 }
 
@@ -167,6 +168,26 @@ fn Stand.place(s: Stand, limb: Limb, high: f32, turn: f32, long: f32, gap: f32) 
     (body.0.lerp(flat, share), body.1.lerp(out, share).normalize_or_zero())
 }
 
+/// Trousers that are too narrow for a foot are put on above it, with folds from the knee on, and not stretched around it. These are the heights of the lower end
+/// of each leg of a garment as its pieces have it, and on this body.
+fn Stand.hems(s: Stand, g: Garment, l: Layout) -> [(f32, f32); 2] {
+    let out: [(f32, f32); 2] = [(0.0, 0.0), (0.0, 0.0)]
+    for k in 0..2u64 {
+        let limb: Limb = if k == 0 { .LeftLeg } else { .RightLeg }
+        let hem = s.knees[k]
+        for i in 0..g.panels.len() { if g.panels[i].limb() == limb { for q in g.panels[i].border(0.02).0 { hem = std.f32.min(hem, g.panels[i].lies(q).y + l.high[i]) } } }
+        out[k] = (hem, hem)
+        let t = s.legs[k].clone()
+        let high = std.f32.min(s.ankles[k] + 0.04, s.knees[k])
+        while high > hem {
+            let i = std.num.min((std.f32.max(high - t.low, 0.0) / SECTION).to_u64(), t.rings.len() - 1)
+            if around(t.rings[i]) + 2.0 * std.f32.PI * GAP > l.rings.whole(limb, high) * 0.5 { out[k] = (hem, high + SECTION); break }
+            high -= SECTION
+        }
+    }
+    out
+}
+
 /// Cloth is put on so far from the skin, in meters, and each piece that lies on another one so much farther.
 const GAP: f32 = 0.004
 const LAYER: f32 = 0.002
@@ -177,8 +198,21 @@ priv fn Garment.over_itself(g: Garment, piece: u32, at: math.Vec2) -> f32 {
     for f in g.fastenings {
         let .Spot { piece: low, .. } = f.at else { continue }
         let .Some(.Spot { piece: high, at: hole }) = f.to else { continue }
-        if low == piece && high == piece { out = std.f32.max(out, LAYER * (1.0 - smooth(0.05, 0.12, at.distance(hole)))) }
+        if f.closed && low == piece && high == piece { out = std.f32.max(out, LAYER * (1.0 - smooth(0.05, 0.12, at.distance(hole)))) }
     }
+    out
+}
+
+/// How the triangles of a garment lie to each other. Each piece has two layers, of which the second one is where it lies over its own other end.
+fn Made.order(m: Made, g: Garment) -> Order {
+    let (n, pieces) = (g.pieces(), g.over_under())
+    let out = Order { layers: std.Vec.filled(m.sheet.triangles.len(), 0), count: n * 2, over: [] }
+    for a in 0..n * 2 { for b in 0..n * 2 { out.over.push(if a / 2 == b / 2 { (b % 2).to_i32() - (a % 2).to_i32() } else { pieces[a / 2 * n + b / 2] }) } }
+    for i in 0..m.cuts.len() { for t in 0..m.cuts[i].corners.len() {
+        let c = [m.cuts[i].flat[x.to_u64()] for x in m.cuts[i].corners[t]]
+        let ends = g.over_itself(i.to_u32(), c[0].add(c[1]).add(c[2]).scale(1.0 / 3.0)) > LAYER * 0.5
+        out.layers[m.cuts[i].first.to_u64() + t] = i.to_u32() * 2 + (if ends { 1 } else { 0 })
+    } }
     out
 }
 
@@ -188,6 +222,7 @@ fn Made.placed(m: Made, g: Garment, l: Layout, s: Stand, field: Field) -> Vec<ma
     let out: Vec<math.Vec3> = std.Vec.filled(m.sheet.points.len(), math.Vec3.ZERO)
     let count: Vec<f32> = std.Vec.filled(m.sheet.points.len(), 0.0f32)
     let ranks = g.ranks() ?? []
+    let hems = s.hems(g, l)
     for i in 0..m.cuts.len() {
         let patch: Option<Sewn> = if i >= g.panels.len() { if g.patches[i - g.panels.len()].sewn.len() == 0 { .None } else { .Some(g.patches[i - g.panels.len()].sewn[0]) } } else { .None }
         let on = if patch is .Some(w) { w.on.to_u64() } else { i }
@@ -202,11 +237,11 @@ fn Made.placed(m: Made, g: Garment, l: Layout, s: Stand, field: Field) -> Vec<ma
                 if count[at] > 0.0 { continue }
                 flat = w.place(g.patches[i - g.panels.len()].piece, flat)
             }
-            let q = p.seen(flat)
+            let q = p.lies(flat)
             let high = q.y + l.high[on]
             let long = l.rings.whole(limb, high)
             let gap = GAP + LAYER * ranks[i].to_f32() + g.over_itself(i.to_u32(), m.cuts[i].flat[k])
-            let (place, way) = if collar is .Some(c) { c.place(q, gap) } else { s.place(limb, high, l.turn[on] + (q.x - l.line[on]) / long, long, gap) }
+            let (place, way) = if collar is .Some(c) { c.place(q, gap) } else { s.place(limb, raised(limb, high, s, hems), l.turn[on] + (q.x - l.line[on]) / long, long, gap) }
             sum[at] = sum[at].add(place)
             out[at] = out[at].add(way)
             count[at] += 1.0
@@ -227,8 +262,8 @@ fn Made.placed(m: Made, g: Garment, l: Layout, s: Stand, field: Field) -> Vec<ma
 /// Two points of a sheet with the distance that they want to have, and how much of the way there they go at each step.
 @derive(Copy) priv struct Rod { a: u32, b: u32, long: f32, share: f32 }
 
-/// The sides of the triangles, and across each fold the distance that flat cloth has there.
-priv fn rods(sheet: ichor.cloth.Sheet) -> Vec<Rod> {
+/// The sides of the triangles, and across each fold the distance that flat cloth has there, to which it goes back by the share `stiff`.
+priv fn rods(sheet: ichor.cloth.Sheet, stiff: f32) -> Vec<Rod> {
     let long: Map<u64, (f32, f32)> = Map.new()
     let order: Vec<u64> = []
     let corner: Map<(u32, u32, u32), (f32, f32)> = Map.new()
@@ -252,7 +287,7 @@ priv fn rods(sheet: ichor.cloth.Sheet) -> Vec<Rod> {
         let along = (c.0 - (1.0 - d.0)) * s / n
         // A crease brings the two sides nearer to each other.
         let flat = c.1 * c.1 + d.1 * d.1 + 2.0 * c.1 * d.1 * std.f32.cos(f.angle)
-        out.push(Rod { a: f.c, b: f.d, long: std.f32.sqrt(along * along + std.f32.max(flat, 0.0)), share: if f.angle == 0.0 { 0.03 } else { 0.2 } })
+        out.push(Rod { a: f.c, b: f.d, long: std.f32.sqrt(along * along + std.f32.max(flat, 0.0)), share: if f.angle == 0.0 { stiff } else { 0.2 } })
     }
     out
 }
@@ -267,6 +302,9 @@ struct Cover { point: u32, on: [u32; 3], shares: math.Vec3, high: f32 }
     pub most: f32
     /// How deep the deepest point is in the skin, in meters.
     pub deep: f32
+    /// How far the most restless piece still went in the last ten steps on average, and how far the fastest point did, in meters.
+    pub moves: f32 = 0.0
+    pub fastest: f32 = 0.0
 }
 
 /// How the sides of a sheet lie with its points here. `field` is that of the skin.
@@ -283,19 +321,58 @@ priv fn lying(sides: [Rod], points: [math.Vec3], field: Field) -> Drawn {
 pub fn Drape.fell(mut d: Drape, solid: ichor.scene.RigSolid, move points: Vec<Vec<math.Vec3>>) {
     let field = Field.of(solid.posed(d.bones, math.Transform.IDENTITY), solid.triangles)
     for i in 0..d.sheets.len() {
-        let all = rods(d.sheets[i])
+        let all = rods(d.sheets[i], SETTLING.stiff)
         d.lies[i] = lying(all[0..all.len() - d.sheets[i].folds.len()], points[i], field)
         d.sheets[i].points = points[i].clone()
     }
 }
 
-/// Steps in which the garment is drawn together, the first of them without weight and the last ones too, so that nothing stays stretched by it,
-/// and how far everything falls in one of the others, in meters. That is slow enough for the few rounds of each step to carry the weight from one end of the garment to the other.
-priv const STEPS_ON: u64 = 700
-priv const LIGHT: u64 = 200
-priv const LAST: u64 = 120
+/// Steps in which a garment is drawn together: at most so many, the first of them without weight, and the last ones, again at most so many, with little of it,
+/// so that nothing stays stretched by it but still lies on what holds it. `folds` says whether the triangles are small enough for pieces that a crease
+/// folds over. Where they are not, these are in the way of nothing, since they are put on anew. Between large triangles there is more cloth that is
+/// `stiff`, see `rods`.
+@derive(Copy) struct Steps { most: u64, light: u64, last: u64, folds: bool, stiff: f32 }
+
+/// First that is done in triangles that are `ROUGH` times as large. Each step takes a quarter of the time then and moves everything twice as far. After
+/// that the garment itself only has to settle.
+const ROUGH: f32 = 2.0
+const AT_FIRST: Steps = Steps { most: 700, light: 200, last: 100, folds: false, stiff: 0.12 }
+const SETTLING: Steps = Steps { most: 400, light: 0, last: 160, folds: true, stiff: 0.03 }
+
+/// How far everything falls in one of the steps with weight, in meters. That is slow enough for the few rounds of each step to carry the weight from one end
+/// of the garment to the other.
 priv const FALL: f32 = 0.00006
+priv const LITTLE: f32 = 0.15
 priv const PULLS: u64 = 5
+
+/// It is looked after every `LOOKS_AGAIN` steps how far the points of each piece moved in them on average, in meters. Below the first of these numbers a
+/// piece rests. Once all do, most of the weight is taken off, and once they do again, the garment is put on. A piece that moves farther than the second in the
+/// end did not come to rest.
+priv const RESTS: f32 = 0.0006
+priv const RESTLESS: f32 = 0.003
+/// Nothing counts as resting before so many steps with weight.
+priv const SOON: u64 = 60
+/// Cloth that goes this far beyond the body and the place where it was put, in meters, does not come back.
+priv const STRAYS: f32 = 0.5
+
+/// How a garment lies in the end: how far each of its pieces still moved in the last `LOOKS_AGAIN` of so many steps, whether they all came to rest, and whether
+/// it was given up because its cloth lay in a heap or flew off.
+struct Put { points: Vec<math.Vec3>, lies: Drawn, steps: u64, moves: Vec<f32>, rests: bool, lost: bool = false }
+
+/// How far the points of each piece are from where they were on average, in meters.
+priv fn moved(cuts: [Cut], points: [math.Vec3], last: [math.Vec3]) -> Vec<f32> {
+    [c.points.fold(0.0f32) { s, p => s + points[p.to_u64()].distance(last[p.to_u64()]) } / std.num.max(c.points.len(), 1).to_f32() for c in cuts]
+}
+
+/// What is wrong with a garment that did not come to rest: the piece that moves farthest.
+fn Put.restless(p: Put, g: Garment) -> Fault {
+    let worst: u64 = 0
+    for i in 1..p.moves.len() { if !(p.moves[i] <= p.moves[worst]) { worst = i } }
+    Fault { at: place_of(g, worst.to_u32()), why: "it does not come to rest on this body: after ${p.steps} steps it still moves ${std.f32.round(p.moves[worst] * 10000.0) / 10.0} mm in $LOOKS_AGAIN of them", right: "pieces that are as long and wide as the body they go around. ichor check clothes compares them with made_for and ease" }
+}
+
+/// Friction of cloth on skin: the push along it over that onto it when cloth slips.
+priv const SKIN_GRIPS: f32 = 0.35
 
 /// So near to the skin is what is tucked in, in meters.
 priv const TUCKED: f32 = 0.006
@@ -319,19 +396,38 @@ priv fn Field.lift(f: Field, sheet: ichor.cloth.Sheet, mut points: Vec<math.Vec3
 
 /// Draws a sheet together from where its points are, outside of the skin. What is below the height `rim` is tucked in there, so it is laid
 /// against the body of `s`, and gives way when it has more cloth than there is room. What is `held` stays as high as it is, and
-/// each point as far from the skin as `off_skin` says.
-fn draw_on(sheet: ichor.cloth.Sheet, move points: Vec<math.Vec3>, covers: [Cover], held: [u32], off_skin: [f32], field: Field, s: Stand, rim: f32) -> (Vec<math.Vec3>, Drawn) {
-    let rods = rods(sheet)
+/// each point as far from the skin as `off_skin` says. `cuts` are the pieces of the sheet, and `layers` keeps them apart.
+fn draw_on(sheet: ichor.cloth.Sheet, cuts: [Cut], move layers: Layers, steps: Steps, move points: Vec<math.Vec3>, covers: [Cover], held: [u32], off_skin: [f32], field: Field, s: Stand, rim: f32) -> Put {
+    let rods = rods(sheet, steps.stiff)
     let sides = rods.len() - sheet.folds.len()
     let before = points.clone()
     // Buttons and zips that are closed, and how far apart their two places are then.
     let closed: Vec<(ichor.cloth.Spot, ichor.cloth.Spot, f32)> = []
     for f in sheet.fastenings { if f.other is .None { for k in 0..(f.pairs.len().to_f32() * f.closed + 0.5).to_u64() { closed.push((f.pairs[k].0, f.pairs[k].1, f.gap)) } } }
     let levels = [(i.to_u64(), points[i.to_u64()].y) for i in held]
-    let layers = Layers.of(sheet)
-    for step in 0..STEPS_ON {
-        let fall: f32 = if step < LIGHT || step >= STEPS_ON - LAST { 0.0 } else { FALL }
-        if step % LOOKS_AGAIN == 0 { layers.find(points) }
+    let (low, high) = field.box()
+    for p in points { low = low.min(p); high = high.max(p) }
+    low = low.sub(math.Vec3.splat(STRAYS))
+    high = high.add(math.Vec3.splat(STRAYS))
+    let seen = points.clone()
+    // The step from which on there is little weight.
+    let light_from = steps.most - steps.last
+    let step: u64 = 0
+    while step < light_from + steps.last {
+        let fall: f32 = if step < steps.light { 0.0 } else if step >= light_from { FALL * LITTLE } else { FALL }
+        if step % LOOKS_AGAIN == 0 {
+            let moves = moved(cuts, points, seen)
+            let rest = moves.all(|m| m < RESTS)
+            if rest && step >= light_from + 2 * LOOKS_AGAIN { break }
+            if rest && step >= steps.light + SOON && step < light_from { light_from = step }
+            let stays = points.all(|p| p.x > low.x && p.y > low.y && p.z > low.z && p.x < high.x && p.y < high.y && p.z < high.z)
+            if !stays || !layers.find(points) {
+                let lies = lying(rods[0..sides], points, field)
+                return Put { points: move points, lies, steps: step, moves, rests: false, lost: true }
+            }
+            seen = points.clone()
+        }
+        step += 1
         for i in 0..points.len() {
             let p = points[i]
             let way = p.sub(before[i]).scale(0.94)
@@ -358,8 +454,7 @@ fn draw_on(sheet: ichor.cloth.Sheet, move points: Vec<math.Vec3>, covers: [Cover
                 let up = b.sub(a).cross(d.sub(a)).normalize_or_zero()
                 let on = a.scale(c.shares.x).add(b.scale(c.shares.y)).add(d.scale(c.shares.z))
                 let off = points[c.point.to_u64()].sub(on).dot(up) - c.high
-                points[c.point.to_u64()] = points[c.point.to_u64()].sub(up.scale(off * 0.5))
-                for k in c.on { points[k.to_u64()] = points[k.to_u64()].add(up.scale(off * 0.25)) }
+                part([c.point, c.point, c.point], math.Vec3.X, c.on, c.shares, up, -off * 0.5, mut points, mut before)
             }
             layers.push(mut points, mut before)
             for f in closed {
@@ -368,8 +463,11 @@ fn draw_on(sheet: ichor.cloth.Sheet, move points: Vec<math.Vec3>, covers: [Cover
                 let long = way.length()
                 if long <= f.2 { continue }
                 let by = way.scale((long - f.2) / long * 0.25)
-                for k in sheet.triangles[f.0.triangle.to_u64()].points { points[k.to_u64()] = points[k.to_u64()].add(by) }
-                for k in sheet.triangles[f.1.triangle.to_u64()].points { points[k.to_u64()] = points[k.to_u64()].sub(by) }
+                for (s, own) in [(f.0, by), (f.1, by.scale(-1.0))] {
+                    let shares: [f32; 3] = [1.0 - s.second - s.third, s.second, s.third]
+                    let all = shares[0] * shares[0] + shares[1] * shares[1] + shares[2] * shares[2]
+                    for k in 0..3u64 { let p = sheet.triangles[s.triangle.to_u64()].points[k].to_u64(); points[p] = points[p].add(own.scale(shares[k] / all)) }
+                }
             }
             for (i, y) in levels { points[i].y += (y - points[i].y) * 0.5 }
             for i in 0..points.len() {
@@ -384,15 +482,72 @@ fn draw_on(sheet: ichor.cloth.Sheet, move points: Vec<math.Vec3>, covers: [Cover
                 }
                 if far >= off_skin[i] { continue }
                 let p = points[i].add(out.scale(off_skin[i] - far))
-                // Skin holds cloth, so that it stays where it was put instead of sliding down.
+                // Skin holds cloth by the force that presses it on, so that a waistband stays up and a sleeve slides down, and does not throw it back.
                 let slide = p.sub(before[i])
-                points[i] = p.sub(slide.sub(out.scale(slide.dot(out))).scale(0.35))
+                let off = slide.dot(out)
+                let along = slide.sub(out.scale(off))
+                points[i] = p.sub(along.scale(std.f32.min(SKIN_GRIPS * (off_skin[i] - far) / std.f32.max(along.length(), 1.0e-9), 1.0)))
+                if off > 0.0 { before[i] = before[i].add(out.scale(off)) }
             }
         }
     }
     for _ in 0..AT_LAST { field.lift(sheet, mut points, off_skin) }
-    let lies = lying(rods[0..sides], points, field)
-    (move points, lies)
+    let (lies, moves) = (lying(rods[0..sides], points, field), moved(cuts, points, seen))
+    lies.moves = moves.fold(0.0f32) { s, m => std.f32.max(s, m) }
+    for i in 0..points.len() { lies.fastest = std.f32.max(lies.fastest, points[i].distance(seen[i])) }
+    Put { points: move points, lies, steps: step, rests: moves.all(|m| m < RESTLESS), moves }
+}
+
+/// The height on this body for one of the pieces, see `Stand.hems`.
+priv fn raised(limb: Limb, high: f32, s: Stand, hems: [(f32, f32); 2]) -> f32 {
+    if limb != Limb.LeftLeg && limb != Limb.RightLeg { return high }
+    let k: u64 = if limb == Limb.LeftLeg { 0 } else { 1 }
+    let ((from_, to), knee) = (hems[k], s.knees[k])
+    if high >= knee || from_ == to { high } else { knee - (knee - high) * (knee - to) / (knee - from_) }
+}
+
+/// A collar is too narrow to be folded over in large triangles, so it is put on anew, up from where its seam lies now and over onto what is below it.
+fn Made.fold_collars(mut m: Made, g: Garment, l: Layout, s: Stand, field: Field) {
+    for i in 0..g.panels.len() {
+        let .Some(c) = g.collar(i.to_u32(), l, s) else { continue }
+        let others: Set<u32> = Set.new()
+        for k in 0..m.cuts.len() { if k != i { for p in m.cuts[k].points { let _ = others.insert(p) } } }
+        let own = m.cuts[i].clone()
+        let neck = s.neck.place(s.top, 0.0, 0.0, 0.0).0.lerp(s.neck.place(s.top, 0.5, 0.0, 0.0).0, 0.5)
+        c.seam = []
+        for k in 0..own.points.len() {
+            if !others.contains(own.points[k]) { continue }
+            let at = m.sheet.points[own.points[k].to_u64()]
+            c.seam.push(Foot { on: g.panels[i].seen(own.flat[k]), at, out: math.Vec3.new(at.x - neck.x, 0.0, at.z - neck.z).normalize_or_zero() })
+        }
+        if c.seam.len() < 2 { continue }
+        c.seam.sort_by_key { f => (f.on.x * 1.0e6).to_i64() }
+        for k in 0..own.points.len() {
+            if others.contains(own.points[k]) { continue }
+            let (p, out) = c.place(g.panels[i].seen(own.flat[k]), GAP)
+            for _ in 0..40 {
+                if field.look(p).0 >= GAP { break }
+                p = p.add(out.scale(0.002))
+            }
+            m.sheet.points[own.points[k].to_u64()] = p
+        }
+    }
+    m.lay_collars(g, l, s, field)
+}
+
+/// Places for the points of this sheet on that of the same garment in other triangles, which lies at `points`.
+fn Made.carried(m: Made, other: Made, points: [math.Vec3]) -> Vec<math.Vec3> {
+    let out: Vec<math.Vec3> = std.Vec.filled(m.sheet.points.len(), math.Vec3.ZERO)
+    let count: Vec<f32> = std.Vec.filled(m.sheet.points.len(), 0.0)
+    for i in 0..m.cuts.len() { for k in 0..m.cuts[i].flat.len() {
+        // Large triangles cut the corners of bent edges.
+        let .Some(s) = other.cuts[i].spot_near(m.cuts[i].flat[k], std.f32.MAX) else { continue }
+        let p = m.cuts[i].points[k].to_u64()
+        out[p] = out[p].add(spot_at(other.sheet, points, s))
+        count[p] += 1.0
+    } }
+    for p in 0..out.len() { out[p] = out[p].scale(1.0 / std.f32.max(count[p], 1.0)) }
+    out
 }
 
 priv fn spot_at(sheet: ichor.cloth.Sheet, points: [math.Vec3], s: ichor.cloth.Spot) -> math.Vec3 {
@@ -408,6 +563,11 @@ fn Made.off_skin(m: Made, g: Garment) -> Vec<f32> {
         let p = m.cuts[i].points[k].to_u64()
         out[p] = std.f32.min(out[p], GAP + LAYER * ranks[i].to_f32() + g.over_itself(i.to_u32(), m.cuts[i].flat[k]))
     } }
+    for (a, b) in m.zipped(g) {
+        let far = std.f32.max(out[a.to_u64()], out[b.to_u64()])
+        out[a.to_u64()] = far
+        out[b.to_u64()] = far
+    }
     out
 }
 
@@ -441,10 +601,9 @@ fn Made.covers(m: Made, g: Garment, l: Layout) -> Vec<Cover> {
 /// The place of piece `o` that lies over a place of piece `i`, by how both lie on the body.
 priv fn Garment.over(g: Garment, l: Layout, i: u32, o: u32, at: math.Vec2) -> math.Vec2 {
     let (a, b) = (g.panels[i.to_u64()].clone(), g.panels[o.to_u64()].clone())
-    let q = a.seen(at)
+    let q = a.lies(at)
     let high = q.y + l.high[i.to_u64()]
     let turn = l.turn[i.to_u64()] - l.turn[o.to_u64()]
     let x = q.x - l.line[i.to_u64()] + (turn - std.f32.round(turn)) * l.rings.whole(b.limb(), high) + l.line[o.to_u64()]
-    let right = math.Vec2.new(b.up.y, -b.up.x).scale(if b.faces_out() { 1.0 } else { -1.0 })
-    b.up.scale(high - l.high[o.to_u64()]).add(right.scale(x))
+    b.lying_at(math.Vec2.new(x, high - l.high[o.to_u64()]))
 }
