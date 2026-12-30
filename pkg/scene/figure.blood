@@ -1,0 +1,283 @@
+/// What figures of people and the clips that move them say about themselves, in the `extras` of their glTF files: who it is, which joint is the
+/// left hand, how high the eyes are, whose movement a clip is and when its feet are on the ground. `tools/people.py`, `ichor add character` and
+/// `ichor add clip` write it. What is missing or can't be is refused, with what it could be.
+namespace ichor.scene
+
+/// What each joint of a person is, by the names of VRM 1.0, with `root` for the one that carries all others and names of its own for a face.
+pub const ROLES: [str; 81] = [
+    "root", "hips", "spine", "chest", "upperChest", "neck", "head", "jaw", "middleBrow", "upperLip", "lowerLip", "nose", "tongue"
+    "leftShoulder", "leftUpperArm", "leftLowerArm", "leftHand", "leftUpperLeg", "leftLowerLeg", "leftFoot", "leftToes"
+    "rightShoulder", "rightUpperArm", "rightLowerArm", "rightHand", "rightUpperLeg", "rightLowerLeg", "rightFoot", "rightToes"
+    "leftThumbMetacarpal", "leftThumbProximal", "leftThumbDistal", "leftIndexProximal", "leftIndexIntermediate", "leftIndexDistal", "leftMiddleProximal", "leftMiddleIntermediate", "leftMiddleDistal"
+    "leftRingProximal", "leftRingIntermediate", "leftRingDistal", "leftLittleProximal", "leftLittleIntermediate", "leftLittleDistal"
+    "rightThumbMetacarpal", "rightThumbProximal", "rightThumbDistal", "rightIndexProximal", "rightIndexIntermediate", "rightIndexDistal", "rightMiddleProximal", "rightMiddleIntermediate", "rightMiddleDistal"
+    "rightRingProximal", "rightRingIntermediate", "rightRingDistal", "rightLittleProximal", "rightLittleIntermediate", "rightLittleDistal"
+    "leftEye", "leftUpperLid", "leftLowerLid", "leftInnerBrow", "leftOuterBrow", "leftCheek", "leftMasseter", "leftUpperLip", "leftLowerLip", "leftLipCorner", "leftCanine"
+    "rightEye", "rightUpperLid", "rightLowerLid", "rightInnerBrow", "rightOuterBrow", "rightCheek", "rightMasseter", "rightUpperLip", "rightLowerLip", "rightLipCorner", "rightCanine"
+]
+
+/// The place of a role in `ROLES`.
+pub fn role_number(role: str) -> Option<u64> {
+    for i in 0..ROLES.len() { if ROLES[i] == role { return .Some(i) } }
+    .None
+}
+
+/// Whose movements someone has, or whose a clip is.
+@derive(Copy, Eq, Show) pub enum Whose { Woman, Man, All }
+
+/// What a figure says about the body of a person. Meters are above the ground, for someone who stands at rest.
+pub struct Person {
+    /// "woman", "man" or "child".
+    pub person: str
+    pub moves: Whose
+    /// To the top of the head or of what is on it, and to the middle of the eyes.
+    pub height: f32
+    pub eyes: f32
+    /// To the joints of the toes, in the first pose of the clip that stands.
+    pub ball: f32
+    /// The number of the joint for each of `ROLES`.
+    pub joints: Vec<u64>
+    /// Whether the clothes were made for one way to sit, and tear when they do anything else.
+    pub sits: bool = false
+}
+
+/// The joint that is this for a person: one of `ROLES`.
+pub fn Skeleton.joint(s: Skeleton, role: str) -> Option<u64> {
+    let .Some(p) = s.person else { return .None }
+    let .Some(n) = role_number(role) else { return .None }
+    .Some(p.joints[n])
+}
+
+/// How the body goes on in a clip that someone carries themselves by until they are told otherwise. `Arms` is above the waist, and the legs
+/// walk meanwhile. `Low` is for who stays, and keeps low when they walk. `Walks` and `Along` go on as far as they move over the ground, the first
+/// with the feet on it and the second with hands and feet where the clip has them. `Up` goes on as far as they move up or down, and `Stays` by
+/// itself.
+@derive(Copy, Eq, Show) pub enum Way { Arms, Low, Walks, Along, Up, Stays }
+pub const CARRIAGES: [(str, Way); 6] = [("arms", .Arms), ("low", .Low), ("walks", .Walks), ("along", .Along), ("up", .Up), ("stays", .Stays)]
+pub fn Way.word(w: Way) -> str {
+    for x in CARRIAGES { if x.1 == w { return x.0.clone() } }
+    ""
+}
+
+/// What the right hand holds in a clip. A phone lies across the fingers, or is at the ear as for a call.
+@derive(Copy, Eq, Show) pub enum Holds { Nothing, Phone, Call, Cup }
+
+/// A clip of a person and what it says about itself.
+pub struct Movement {
+    pub clip: Clip
+    pub whose: Whose = .All
+    /// What someone does in it, as a sentence for people who choose one.
+    pub does: str = ""
+    /// Seconds at which the left foot is farthest ahead of the right one.
+    pub lead: f32 = 0.0
+    /// The seconds between which the left foot and the right one stand on the ground, in order.
+    pub contacts: [Vec<(f32, f32)>; 2] = [[], []]
+    pub way: Option<Way> = .None
+    pub holds: Holds = .Nothing
+    /// Whether the eyes stay on what the hand holds.
+    pub looks: bool = false
+    /// Whether the lips move in it.
+    pub speaks: bool = false
+}
+
+/// Contacts are said in thousandths of a second.
+priv const ROUNDING: f32 = 0.001
+
+/// Whether the left foot (0) or the right one (1) is on the ground at a moment of the clip.
+pub fn Movement.stands(m: Movement, foot: u64, seconds: f32) -> bool {
+    let long = m.clip.seconds
+    let t = seconds - std.f32.floor(seconds / long) * long
+    m.contacts[foot].any(|x| t >= x.0 - ROUNDING && t <= x.1 + ROUNDING)
+}
+
+pub fn Movement.is_for(m: Movement, moves: Whose) -> bool { m.whose == .All || m.whose == moves }
+
+/// The words for what a material of a figure is. The last one is for animals, which have these alone.
+const PARTS: [str; 12] = ["body", "head", "skin", "cloth", "eyes", "hair", "strands", "lashes", "glasses", "mouth", "thing", "hide"]
+priv const ANIMAL_PARTS: [str; 5] = ["hair", "eyes", "mouth", "hide", "thing"]
+
+@derive(std.Json) priv struct GContacts { left: Option<Vec<Vec<f64>>> = .None, right: Option<Vec<Vec<f64>>> = .None }
+@derive(std.Json) priv struct GClipExtras {
+    speed: Option<f64> = .None
+    loops: Option<bool> = .None
+    @std.Json(rename: "for") whose: str = ""
+    does: str = ""
+    contacts: Option<GContacts> = .None
+    lead: Option<f64> = .None
+    way: str = ""
+    holds: str = ""
+    at: str = ""
+    looks: str = ""
+    speaks: bool = false
+}
+/// `shifts` has x, y and z for each joint.
+@derive(std.Json) priv struct GFit {
+    person: str = ""
+    moves: str = ""
+    height: f64 = 0.0
+    eyes: f64 = 0.0
+    ball: Option<f64> = .None
+    bones: Map<str, str> = Map.new()
+    only: str = ""
+    size: f64 = 1.0
+    shifts: Vec<f64> = []
+    face: f64 = 1.0
+}
+priv const CLIP_FIELDS: [str; 11] = ["for", "does", "speed", "loops", "contacts", "lead", "way", "holds", "at", "looks", "speaks"]
+priv const BODY_FIELDS: [str; 10] = ["person", "moves", "height", "eyes", "ball", "bones", "only", "size", "shifts", "face"]
+
+priv fn whose_of(word: str) -> Whose { match word { "woman" => .Woman, "man" => .Man, _ => .All } }
+
+/// What is wrong with a word that has to be one of a few, or that is missing.
+priv fn wrong_word(field: str, word: str, words: [str], what: str) -> Option<str> {
+    if words.any(|w| w == word) { return .None }
+    .Some("${if word == "" { "does not say $field, $what" } else { "says $field \"$word\", $what" }}. It can be ${quoted(words)}")
+}
+
+priv fn is_number(x: f64, least: f64, most: f64) -> bool { x >= least && x <= most }
+
+/// What is wrong with the seconds in which a foot is on the ground.
+priv fn wrong_spans(side: str, spans: Option<Vec<Vec<f64>>>, seconds: f64) -> Option<str> {
+    let .Some(all) = spans else { return .Some("says contacts without $side: a list of [from, to] in seconds, [] for a foot that is never on the ground") }
+    let before = 0.0f64
+    for x in all {
+        if x.len() != 2 || !(x[0] >= before && x[1] >= x[0] && x[1] <= seconds + 0.001) { return .Some("says contacts with ${std.json.encode(all)} for $side. Each has to be [from, to] in seconds, one after the other and within the $seconds seconds of the clip") }
+        before = x[1]
+    }
+    .None
+}
+
+priv fn spans_of(all: Option<Vec<Vec<f64>>>) -> Vec<(f32, f32)> {
+    let out: Vec<(f32, f32)> = []
+    if all is .Some(spans) { for x in spans { out.push((x[0].to_f32(), x[1].to_f32())) } }
+    out
+}
+
+/// What is wrong with what a clip of a person says about itself. `fields` are the names that its `extras` have.
+priv fn wrong_clip(e: GClipExtras, clip: Clip, fields: [str]) -> Option<str> {
+    for f in fields { if !CLIP_FIELDS.any(|x| x == f) { return .Some("says $f, which no clip of a person has. It can say ${quoted(CLIP_FIELDS)}") } }
+    if wrong_word("for", e.whose, ["woman", "man", "all"], "whose movement it is") is .Some(why) { return .Some(why) }
+    if e.does == "" { return .Some("does not say does, what someone does in it, such as \"salutes with the right hand\"") }
+    let .Some(speed) = e.speed else { return .Some("does not say speed, the meters a second that it goes, 0 for one that stays") }
+    if !is_number(speed, 0.0, 20.0) { return .Some("says speed $speed. It can be from 0 to 20 meters a second") }
+    if e.loops is .None { return .Some("does not say loops, whether its end goes over into its beginning: true or false") }
+    let .Some(c) = e.contacts else { return .Some("does not say contacts, when its feet are on the ground, as in {\"left\": [[0, 0.4]], \"right\": [[0.3, 0.8]]}. ichor add clip measures it") }
+    if wrong_spans("left", c.left, clip.seconds.to_f64()) is .Some(why) { return .Some(why) }
+    if wrong_spans("right", c.right, clip.seconds.to_f64()) is .Some(why) { return .Some(why) }
+    if speed > 0.0 {
+        let .Some(lead) = e.lead else { return .Some("has a speed and does not say lead, the second at which the left foot is farthest ahead. ichor add clip measures it") }
+        if !is_number(lead, 0.0, clip.seconds.to_f64()) { return .Some("says lead $lead. It can be from 0 to the ${clip.seconds} seconds of the clip") }
+    } else if e.lead is .Some(_) { return .Some("says lead, which only a clip with a speed above 0 has") }
+    if e.way != "" { if wrong_word("way", e.way, [w.0.clone() for w in CARRIAGES], "how the body goes on in it") is .Some(why) { return .Some(why) } }
+    if e.holds != "" { if wrong_word("holds", e.holds, ["phone", "cup"], "what is in the right hand") is .Some(why) { return .Some(why) } }
+    if e.holds == "phone" { if wrong_word("at", e.at, ["fingers", "ear"], "where the phone is") is .Some(why) { return .Some(why) } } else if e.at != "" { return .Some("says at, which only a clip that holds a phone has") }
+    if e.looks != "" { if wrong_word("looks", e.looks, ["hand"], "where the eyes stay") is .Some(why) { return .Some(why) } }
+    if !clip.names.any(|n| n == "Root") { return .Some("moves no node \"Root\". A clip moves the nodes that have the names of the skeleton of the library, as ichor add clip writes them") }
+    .None
+}
+
+/// Something in a list of a file, with what it says as it is.
+@derive(std.Json) priv struct GSaying { extras: Option<std.json.Value> = .None }
+@derive(std.Json) priv struct GSayings { animations: Vec<GSaying> = [], skins: Vec<GSaying> = [] }
+
+/// The names of the fields in some `extras`.
+priv fn fields_of(all: [GSaying], i: u64) -> Vec<str> {
+    if i >= all.len() { return [] }
+    let .Some(x) = all[i].extras else { return [] }
+    match x { .Object { keys, .. } => [keys[k].clone() for k in 0..keys.len()], _ => [] }
+}
+
+/// The clips of people in a `.gltf` or `.glb` file.
+pub fn load_moves(path: str) -> Vec<Movement> needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let o = open_file(path, [])?
+    let clips = clips_of(o, path)?
+    let said = read_as<GSayings>(path)?.animations
+    let out: Vec<Movement> = Vec.with_capacity(clips.len())
+    for i in 0..clips.len() {
+        let e = o.g.animations[i].extras.clone() ?? GClipExtras {}
+        if wrong_clip(e, clips[i], fields_of(said, i)) is .Some(why) { fail BadFile { path: path.clone(), why: "its clip \"${clips[i].name}\" $why" } }
+        let c = e.contacts ?? GContacts {}
+        let way: Option<Way> = .None
+        for w in CARRIAGES { if w.0 == e.way { way = .Some(w.1) } }
+        out.append_move([Movement {
+            clip: clips[i].clone(), whose: whose_of(e.whose), does: e.does.clone(), lead: (e.lead ?? 0.0).to_f32(), contacts: [spans_of(c.left), spans_of(c.right)], way
+            holds: match e.holds { "phone" => if e.at == "ear" { Holds.Call } else { Holds.Phone }, "cup" => .Cup, _ => .Nothing }, looks: e.looks == "hand", speaks: e.speaks
+        }])
+    }
+    out
+}
+
+/// What is wrong with what the skin of a person says. `joints` are the names of its joints.
+priv fn wrong_body(e: GFit, joints: [str], fields: [str]) -> Option<str> {
+    for f in fields { if !BODY_FIELDS.any(|x| x == f) { return .Some("says $f, which no figure has. It can say ${quoted(BODY_FIELDS)}") } }
+    if wrong_word("person", e.person, ["woman", "man", "child"], "who it is") is .Some(why) { return .Some(why) }
+    if e.moves != "" || e.person == "child" { if wrong_word("moves", e.moves, ["woman", "man"], "whose clips it plays") is .Some(why) { return .Some(why) } }
+    if !is_number(e.height, 0.2, 5.0) { return .Some("${if e.height == 0.0 { "does not say height" } else { "says height ${e.height}" }}, the meters from the ground to the top of the head. They can be from 0.2 to 5") }
+    if !is_number(e.eyes, 0.1, e.height) { return .Some("${if e.eyes == 0.0 { "does not say eyes" } else { "says eyes ${e.eyes}" }}, the meters from the ground to the eyes. They can be from 0.1 to its height of ${e.height}") }
+    let .Some(ball) = e.ball else { return .Some("does not say ball, the meters from the ground to the joints of the toes when it stands") }
+    if !is_number(ball, -0.2, 0.5) { return .Some("says ball $ball, the meters from the ground to the joints of the toes when it stands. They can be from -0.2 to 0.5") }
+    if e.only != "" { if wrong_word("only", e.only, ["sits"], "all that its clothes let it do") is .Some(why) { return .Some(why) } }
+    if !is_number(e.size, 0.05, 20.0) { return .Some("says size ${e.size}. It can be from 0.05 to 20 times that of whom the clips are made for") }
+    if !is_number(e.face, 0.0, 20.0) { return .Some("says face ${e.face}. It can be from 0 to 20") }
+    if e.shifts.len() != 0 && e.shifts.len() != joints.len() * 3 { return .Some("says shifts with ${e.shifts.len()} numbers. It has to be x, y and z for each of its ${joints.len()} joints") }
+    let missing = [r.clone() for r in ROLES if e.bones.get_view(r) is .None]
+    if missing.len() > 0 { return .Some("does not say in bones which node is ${quoted(missing)}") }
+    let taken: Map<str, str> = Map.new()
+    for (role, node) in e.bones.entries() {
+        if role_number(role) is .None { return .Some("says in bones which node is \"$role\", and no figure has that. It can have ${quoted(ROLES)}") }
+        if !joints.any(|j| j == node) { return .Some("says in bones that $role is \"$node\", which is none of its joints. They are ${quoted(joints)}") }
+        if taken.lookup(node) is .Some(other) { return .Some("says in bones that \"$node\" is both $other and $role") }
+        taken.insert(node.clone(), role.clone())
+    }
+    .None
+}
+
+/// What the skin of a person says, for joints with these names. `wrong_body` has looked at it before.
+priv fn person_of(e: GFit, names: [str]) -> Option<Person> {
+    let joints: Vec<u64> = []
+    for r in ROLES {
+        let node = e.bones.lookup(r) ?? ""
+        for i in 0..names.len() { if names[i] == node { joints.push(i) } }
+    }
+    if joints.len() != ROLES.len() { return .None }
+    .Some(Person { person: e.person.clone(), moves: whose_of(if e.moves != "" { e.moves } else { e.person }), height: e.height.to_f32(), eyes: e.eyes.to_f32(), ball: (e.ball ?? 0.0).to_f32(), joints, sits: e.only == "sits" })
+}
+
+/// What is wrong with a material of a figure.
+priv fn wrong_layer(e: GMaterialExtras, animal: bool) -> Option<str> {
+    if wrong_word("layer", e.layer, if animal { ANIMAL_PARTS[..] } else { PARTS[..11] }, "what of the figure it is") is .Some(why) { return .Some(why) }
+    if animal { return .None }
+    if (e.layer == "body" || e.layer == "head") && e.gloss is .None { return .Some("is the layer ${e.layer} and has no gloss, the picture that says where it is skin") }
+    if (e.layer == "body" || e.layer == "cloth") && e.fabric == "" && e.fabrics is .None { return .Some("is the layer ${e.layer} and does not say its fabric, one of ${quoted(FABRICS[1..])}, or \"none\" for cloth without threads of its own") }
+    .None
+}
+
+/// Adds the figure of a person or of an animal, which becomes the last rig of the scene. A figure has one skin, and all that is known about it
+/// is in its file.
+pub fn Scene.add_figure_file(mut s: Scene, path: str, animal: bool) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let o = open_file(path, [])?
+    let g = o.g
+    if g.skins.len() != 1 { fail BadFile { path: path.clone(), why: "it has ${g.skins.len()} skins, and a figure has one" } }
+    if !animal {
+        let e = g.skins[0].extras.clone() ?? GFit {}
+        let why = wrong_body(e, [g.nodes[n].name.clone() for n in g.skins[0].joints], fields_of(read_as<GSayings>(path)?.skins, 0))
+        if why is .Some(why) { fail BadFile { path: path.clone(), why: "its skin $why. ichor help bodies tells what a figure says" } }
+    }
+    for i in 0..g.materials.len() { if wrong_layer(g.materials[i].extras.clone() ?? no_extras(), animal) is .Some(why) { fail BadFile { path: path.clone(), why: "${called(g.materials[i], i)} $why" } } }
+    let before = s.rigs.len()
+    s.add_opened(o)
+    if s.rigs.len() != before + 1 { fail BadFile { path: path.clone(), why: "it has ${s.rigs.len() - before} meshes on its joints that are no levels of detail of each other, and a figure has one" } }
+}
+
+/// What a figure says for people who choose one, without its shape.
+pub struct FigureWords { pub about: str = "", pub person: str = "", pub height: f32 = 0.0, pub eyes: f32 = 0.0, pub sits: bool = false }
+@derive(std.Json) priv struct GAbout { about: str = "" }
+@derive(std.Json) priv struct GAboutAsset { extras: Option<GAbout> = .None }
+@derive(std.Json) priv struct GAboutSkin { extras: Option<GFit> = .None }
+@derive(std.Json) priv struct GAboutFile { asset: GAboutAsset = GAboutAsset {}, skins: Vec<GAboutSkin> = [] }
+
+pub fn figure_words(path: str) -> FigureWords needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let f = read_as<GAboutFile>(path)?
+    let e = if f.skins.len() > 0 { f.skins[0].extras.clone() ?? GFit {} } else { GFit {} }
+    FigureWords { about: if f.asset.extras is .Some(x) { x.about.clone() } else { "" }, person: e.person.clone(), height: e.height.to_f32(), eyes: e.eyes.to_f32(), sits: e.only == "sits" }
+}

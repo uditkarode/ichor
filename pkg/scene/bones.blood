@@ -28,11 +28,13 @@ pub struct Skeleton {
     pub inverse_bind: Vec<math.Transform> = []
     /// How clips fit bones of other lengths than theirs, for figures that were made by `ichor add character`.
     pub fit: Option<Fit> = .None
+    /// What the figure of a person says about its body.
+    pub person: Option<Person> = .None
 }
 
 /// A clip has the places of its own bones. On these, the place of bone i becomes `place * size + shifts[i]`. `face` is how
-/// much farther than usual the bones of the face move, and `woman` whose clips fit.
-pub struct Fit { pub size: f32, pub shifts: Vec<math.Vec3>, pub face: f32 = 1.0, pub woman: bool = false }
+/// much farther than usual the bones of the face move.
+pub struct Fit { pub size: f32, pub shifts: Vec<math.Vec3>, pub face: f32 = 1.0 }
 
 /// How large someone is beside those whom the clips are made for.
 pub fn Skeleton.size(s: Skeleton) -> f32 { if s.fit is .Some(f) { f.size } else { 1.0 } }

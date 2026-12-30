@@ -136,23 +136,21 @@ priv fn picture_of(t: GTexture) -> Option<u64> {
     extensions: Option<GMaterialExtensions>
     extras: Option<GMaterialExtras>
 }
-/// What a material is, as `Matter.read` takes it, and what it sounds like, as `ichor.sound.Stuff.read` does. Then what `tools/people.py` says
-/// about the materials of people, when something shines ("night" for from dusk to dawn, and "dims" for what has less light then, "runs" for
-/// that with a pattern that moves), the index of refraction of what is around solid glass, how much dust lies on it, and what its bumps do:
-/// with "shadows" those of its normal map cast shadows on it in the sun, and with "carved" its triangles
-/// have their shape. `gray` is the share of the color that feet, wheels and weather have taken from ground. `fabric` is what it is woven or knitted of, and `fabrics` a
-/// picture that says it for each place. `stones` is a map of the single stones of a wall or of paving, which tools/stones.py makes.
-/// have their shape. `fabric` is what it is woven or knitted of, and `fabrics` a picture that says it for each place.
-/// How its threads run is `bolt`, with the meters that 1 is in the texture coordinates across and down and the degrees that the warp is turned
-/// `vertex_colors` the colors of the corners in its meshes mean something else and don't show.
-@derive(std.Json) priv struct GMaterialExtras { is: str = "", like: str = "", layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, gray: f64 = 0.0, relief: str = "", solid: str = "", fabric: str = "", fabrics: Option<GTextureRef>, threads: str = "", bolt: Vec<f64> = [], stones: Option<GTextureRef> = .None, vertex_colors: bool = true }
+/// What a material is, as `Matter.read` takes it, and what it sounds like, as `ichor.sound.Stuff.read` does. `layer` is which part of a figure
+/// it is, as in figure.blood, with `gloss`, how glossy that is and where it is skin, and `strands`, which way its hair runs. A `scanned` one has
+/// the pits of a scan. When something shines is "night" for from dusk to dawn, "dims" for what has less light then, and "runs" for that with a
+/// pattern that moves. `around` is the index of refraction of what is around solid glass, `dust` how much dust lies on it, and `gray` the share
+/// of the color that feet, wheels and weather have taken from ground. With the `relief` "shadows" the bumps of its normal map cast shadows on it
+/// in the sun, and with "carved" its triangles have their shape. `fabric` is what it is woven or knitted of, and `fabrics` a picture that says it
+/// for each place. How its threads run is `bolt`, with the meters that 1 is in the texture coordinates across and down and the degrees that the
+/// warp is turned clockwise from up in the picture, or else `threads`: "flat" or "hang", as in `Threads`. `stones` is a map of the single stones
+/// of a wall or of paving, which tools/stones.py makes. Without `vertex_colors` the colors of the corners in its meshes mean something else and
+/// don't show.
+@derive(std.Json) priv struct GMaterialExtras { is: str = "", like: str = "", layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, gray: f64 = 0.0, relief: str = "", solid: str = "", fabric: str = "", fabrics: Option<GTextureRef>, threads: str = "", bolt: Vec<f64> = [], stones: Option<GTextureRef> = .None, vertex_colors: bool = true, scanned: bool = false }
 @derive(std.Json) priv struct GSkin { joints: Vec<u64>, @std.Json(rename: "inverseBindMatrices") inverse_bind: Option<u64>, extras: Option<GFit> }
-/// What `tools/add_character.py` says about how clips fit a figure. `shifts` has x, y and z for each joint.
-@derive(std.Json) priv struct GFit { size: f64 = 1.0, shifts: Vec<f64> = [], face: f64 = 1.0, woman: bool = false }
 @derive(std.Json) priv struct GTarget { node: Option<u64>, path: str }
 @derive(std.Json) priv struct GChannel { sampler: u64, target: GTarget }
 @derive(std.Json) priv struct GSampler { input: u64, output: u64, interpolation: str = "LINEAR" }
-@derive(std.Json) priv struct GClipExtras { speed: f64 = 0.0, loops: bool = true }
 @derive(std.Json) priv struct GAnimation { name: str = "", channels: Vec<GChannel>, samplers: Vec<GSampler>, extras: Option<GClipExtras> }
 @derive(std.Json) priv struct GDds { source: u64 }
 @derive(std.Json) priv struct GTextureExtensions { @std.Json(rename: "MSFT_texture_dds") dds: Option<GDds>, @std.Json(rename: "EXT_texture_webp") webp: Option<GDds> = .None }
@@ -456,9 +454,12 @@ priv fn skeleton(g: GFile, files: [std.bytes.Bytes], skin: GSkin) -> (Skeleton, 
             )
         })
     }
-    if skin.extras is .Some(f) && f.shifts.len() == skin.joints.len() * 3 {
-        let shifts = [math.Vec3.new(f.shifts[x.1 * 3].to_f32(), f.shifts[x.1 * 3 + 1].to_f32(), f.shifts[x.1 * 3 + 2].to_f32()) for x in depth]
-        out.fit = .Some(Fit { size: f.size.to_f32(), shifts, face: f.face.to_f32(), woman: f.woman })
+    if skin.extras is .Some(f) {
+        if f.shifts.len() == skin.joints.len() * 3 {
+            let shifts = [math.Vec3.new(f.shifts[x.1 * 3].to_f32(), f.shifts[x.1 * 3 + 1].to_f32(), f.shifts[x.1 * 3 + 2].to_f32()) for x in depth]
+            out.fit = .Some(Fit { size: f.size.to_f32(), shifts, face: f.face.to_f32() })
+        }
+        out.person = person_of(f, out.names)
     }
     (out, slot)
 }
@@ -561,8 +562,8 @@ fn clips_of(o: Opened, path: str) -> Vec<Clip> fails { BadFile } {
                 }
             }
         }
-        let speed = if a.extras is .Some(e) { e.speed.to_f32() } else { 0.0 }
-        out.push(Clip { name: a.name.clone(), seconds, speed, loops: if a.extras is .Some(e) { e.loops } else { true }, names: [o.g.nodes[n].name.clone() for n in nodes], poses })
+        let e = a.extras.clone() ?? GClipExtras {}
+        out.push(Clip { name: a.name.clone(), seconds, speed: (e.speed ?? 0.0).to_f32(), loops: e.loops ?? true, names: [o.g.nodes[n].name.clone() for n in nodes], poses })
     }
     out
 }

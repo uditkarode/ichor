@@ -113,7 +113,7 @@ priv fn above(s: ichor.scene.Skeleton, name: str) -> Vec<bool> {
 }
 
 /// Whether a figure plays the clips for women.
-pub fn is_woman(name: str, skeleton: ichor.scene.Skeleton) -> bool { if skeleton.fit is .Some(f) { f.woman } else { name.contains("Female") } }
+pub fn is_woman(name: str, skeleton: ichor.scene.Skeleton) -> bool { if skeleton.person is .Some(p) { p.moves == .Woman } else { name.contains("Female") } }
 
 /// Adds a kind of person.
 pub fn Cast.add(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton) {

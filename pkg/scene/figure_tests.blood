@@ -1,0 +1,170 @@
+/// Tries what figures and clips of people say about themselves.
+namespace ichor.scene
+
+priv const SAYS: str = "\"for\":\"woman\",\"does\":\"walks\",\"speed\":1.2,\"loops\":true,\"contacts\":{\"left\":[[0,0.6]],\"right\":[[0,0.1],[0.5,1]]},\"lead\":0.1"
+priv const BODY: str = "\"person\":\"woman\",\"height\":1.7,\"eyes\":1.6,\"ball\":0.005,\"size\":0.9,\"face\":1.1"
+priv const LOOK: str = "\"layer\":\"skin\""
+
+/// Writes someone with a joint for each role, one triangle and a clip, in which the clip, the skin and the material say this.
+priv fn write_person(clip: str, body: str, look: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let b: Vec<u8> = []
+    for v in [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] { b.push_u32_le(v.to_bits()) }
+    for w in [0u32, 6, 6, 255, 255, 255] { b.push_u32_le(w) }
+    for v in [0.0f32, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.2] { b.push_u32_le(v.to_bits()) }
+    std.sys.Fs.write("p.bin", b)?
+    let nodes = std.text.join([if i == 0 { "{\"name\":\"Root\",\"children\":[${std.text.join(["$k" for k in 1..81], ",")}]}" } else { "{\"name\":\"j_${ROLES[i]}\"}" } for i in 0..81], ",")
+    let bones = std.text.join([if i == 0 { "\"root\":\"Root\"" } else { "\"${ROLES[i]}\":\"j_${ROLES[i]}\"" } for i in 0..81], ",")
+    std.sys.Fs.write("p.gltf", std.bytes.of_str(std.text.join([
+        "{\"asset\":{\"version\":\"2.0\",\"extras\":{\"about\":\"someone for tests\"}},\"scene\":0,\"scenes\":[{\"nodes\":[0,81]}],\"nodes\":[$nodes,{\"name\":\"body\",\"mesh\":0,\"skin\":0}]"
+        "\"buffers\":[{\"uri\":\"p.bin\",\"byteLength\":92}]"
+        "\"bufferViews\":[{\"buffer\":0,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":36,\"byteLength\":12},{\"buffer\":0,\"byteOffset\":48,\"byteLength\":12},{\"buffer\":0,\"byteOffset\":60,\"byteLength\":8},{\"buffer\":0,\"byteOffset\":68,\"byteLength\":24}]"
+        "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,0]},{\"bufferView\":1,\"componentType\":5121,\"count\":3,\"type\":\"VEC4\"},{\"bufferView\":2,\"componentType\":5121,\"normalized\":true,\"count\":3,\"type\":\"VEC4\"},{\"bufferView\":3,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\",\"min\":[0],\"max\":[1]},{\"bufferView\":4,\"componentType\":5126,\"count\":2,\"type\":\"VEC3\"}]"
+        "\"meshes\":[{\"name\":\"body\",\"primitives\":[{\"attributes\":{\"POSITION\":0,\"JOINTS_0\":1,\"WEIGHTS_0\":2},\"material\":0}]}]"
+        "\"materials\":[{\"name\":\"look\",\"extras\":{$look}}]"
+        "\"skins\":[{\"joints\":[${std.text.join(["$k" for k in 0..81], ",")}],\"extras\":{$body,\"bones\":{$bones}}}]"
+        "\"animations\":[{\"name\":\"walk\",\"channels\":[{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"translation\"}}],\"samplers\":[{\"input\":3,\"output\":4}],\"extras\":{$clip}}]}"
+    ], ",")))?
+}
+
+/// Why the clip can't be used after a change of what it says.
+priv fn no_clip(from_: str, to: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    assert SAYS.contains(from_)
+    write_person(SAYS.replace(from_, to), BODY, LOOK)?
+    try { "${load_moves("p.gltf")?.len()} clips" } catch { BadFile { path, why } => "$path: $why", _ => ? }
+}
+
+/// Why the figure can't be used after a change of what its skin says.
+priv fn no_body(from_: str, to: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    assert BODY.contains(from_)
+    write_person(SAYS, BODY.replace(from_, to), LOOK)?
+    why_no_figure(false)?
+}
+
+priv fn why_no_figure(animal: bool) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let s = Scene.new()
+    try {
+        s.add_figure_file("p.gltf", animal)?
+        "ok"
+    } catch { BadFile { path, why } => "$path: $why", _ => ? }
+}
+
+test "a clip says whose it is, how it goes and when feet are on the ground" { provide { std.sys.MemFs } {
+    write_person("$SAYS,\"way\":\"arms\",\"holds\":\"phone\",\"at\":\"ear\",\"looks\":\"hand\",\"speaks\":true", BODY, LOOK)?
+    let all = load_moves("p.gltf")?
+    assert all.len() == 1
+    let m = all[0]
+    assert m.clip.name == "walk" && m.clip.speed == 1.2 && m.clip.loops && m.does == "walks" && m.lead == 0.1
+    assert m.whose == .Woman && m.is_for(.Woman) && !m.is_for(.Man)
+    assert m.way == .Some(.Arms) && m.holds == .Call && m.looks && m.speaks
+    assert m.stands(0, 0.3) && !m.stands(0, 0.8) && m.stands(1, 0.05) && !m.stands(1, 0.3) && m.stands(1, 0.7)
+    // A clip that goes on from its beginning has the same feet on the ground then.
+    assert m.stands(0, 1.3) && !m.stands(0, 1.8)
+    write_person(SAYS.replace("woman", "all"), BODY, LOOK)?
+    let everyone = load_moves("p.gltf")?
+    assert everyone[0].is_for(.Woman) && everyone[0].is_for(.Man) && everyone[0].way is .None && everyone[0].holds == .Nothing && !everyone[0].speaks
+} }
+
+test "what a clip does not say is asked for by its name, and so is what can't be" { provide { std.sys.MemFs } {
+    assert no_clip("walks", "walks")? == "1 clips"
+    for x in [
+        ("\"for\":\"woman\",", "", "p.gltf: its clip \"walk\" does not say for, whose movement it is. It can be \"woman\", \"man\", \"all\"")
+        ("\"for\":\"woman\"", "\"for\":\"girl\"", "says for \"girl\", whose movement it is. It can be \"woman\", \"man\", \"all\"")
+        ("\"does\":\"walks\",", "", "does not say does")
+        ("\"speed\":1.2,", "", "does not say speed")
+        ("1.2", "-1", "says speed -1")
+        ("\"loops\":true,", "", "does not say loops")
+        ("\"contacts\"", "\"contact\"", "says contact, which no clip of a person has. It can say \"for\", \"does\"")
+        ("\"left\"", "\"links\"", "says contacts without left")
+        ("[[0,0.1],[0.5,1]]", "[[0,0.1],[0.5,1.2]]", "[0.5,1.2]] for right. Each has to be [from, to]")
+        ("[[0,0.1],[0.5,1]]", "[[0.5,1],[0,0.1]]", "one after the other")
+        (",\"lead\":0.1", "", "does not say lead")
+        ("\"lead\":0.1", "\"lead\":3", "says lead 3")
+        ("1.2", "0", "says lead, which only a clip with a speed above 0 has")
+        ("\"lead\":0.1", "\"lead\":0.1,\"way\":\"flies\"", "says way \"flies\", how the body goes on in it. It can be \"arms\", \"low\", \"walks\", \"along\", \"up\", \"stays\"")
+        ("\"lead\":0.1", "\"lead\":0.1,\"holds\":\"book\"", "says holds \"book\"")
+        ("\"lead\":0.1", "\"lead\":0.1,\"holds\":\"phone\"", "does not say at, where the phone is. It can be \"fingers\", \"ear\"")
+        ("\"lead\":0.1", "\"lead\":0.1,\"holds\":\"cup\",\"at\":\"ear\"", "says at, which only a clip that holds a phone has")
+        ("\"lead\":0.1", "\"lead\":0.1,\"looks\":\"up\"", "says looks \"up\"")
+    ] {
+        let why = no_clip(x.0, x.1)?
+        assert (if why.contains(x.2) { "" } else { "${x.1}: $why" }) == ""
+    }
+    write_person(SAYS, BODY, LOOK)?
+    std.sys.Fs.write("p.gltf", std.bytes.of_str(std.sys.Fs.read_text("p.gltf")?.replace("\"Root\"", "\"root\"")))?
+    let why = try { let _ = load_moves("p.gltf")?; "" } catch { BadFile { why, .. } => why, _ => ? }
+    assert why.contains("moves no node \"Root\"")
+} }
+
+test "a figure says who it is and which joint is which" { provide { std.sys.MemFs } {
+    write_person(SAYS, "$BODY,\"only\":\"sits\"", LOOK)?
+    let s = Scene.new()
+    s.add_figure_file("p.gltf", false)?
+    let k = s.rigs[0].skeleton
+    let .Some(p) = k.person else { assert false; return }
+    assert p.person == "woman" && p.moves == .Woman && p.height == 1.7 && p.eyes == 1.6 && p.ball == 0.005 && p.sits
+    assert p.joints.len() == ROLES.len()
+    for r in ROLES { assert k.names[k.joint(r) ?? 999] == (if r == "root" { "Root" } else { "j_$r" }) }
+    assert k.joint("tail") is .None
+    let w = figure_words("p.gltf")?
+    assert w.about == "someone for tests" && w.person == "woman" && w.height == 1.7 && w.eyes == 1.6 && w.sits
+    write_person(SAYS, BODY.replace("\"woman\"", "\"child\",\"moves\":\"man\""), LOOK)?
+    let child = Scene.new()
+    child.add_figure_file("p.gltf", false)?
+    let .Some(c) = child.rigs[0].skeleton.person else { assert false; return }
+    assert c.moves == .Man && c.person == "child" && !c.sits
+} }
+
+test "what a figure does not say is asked for by its name, and so is what can't be" { provide { std.sys.MemFs } {
+    assert no_body("woman", "woman")? == "ok"
+    for x in [
+        ("\"person\":\"woman\",", "", "p.gltf: its skin does not say person, who it is. It can be \"woman\", \"man\", \"child\"")
+        ("\"woman\"", "\"child\"", "does not say moves, whose clips it plays. It can be \"woman\", \"man\"")
+        ("\"woman\"", "\"robot\"", "says person \"robot\"")
+        ("\"height\":1.7,", "", "does not say height")
+        ("1.7", "170", "says height 170")
+        ("\"eyes\":1.6,", "", "does not say eyes")
+        ("1.6", "1.8", "says eyes 1.8")
+        ("\"ball\":0.005,", "", "does not say ball")
+        ("0.005", "2", "says ball 2")
+        ("\"face\":1.1", "\"face\":1.1,\"only\":\"stands\"", "says only \"stands\", all that its clothes let it do. It can be \"sits\"")
+        ("0.9", "0", "says size 0")
+        ("\"face\":1.1", "\"face\":1.1,\"shifts\":[0,1,2]", "says shifts with 3 numbers")
+        ("\"face\":1.1", "\"face\":1.1,\"woman\":true", "says woman, which no figure has. It can say \"person\", \"moves\"")
+    ] {
+        let why = no_body(x.0, x.1)?
+        assert (if why.contains(x.2) { "" } else { "${x.1}: $why" }) == ""
+    }
+    for x in [
+        ("\"leftHand\":\"j_leftHand\",", "", "does not say in bones which node is \"leftHand\"")
+        ("\"leftHand\":\"j_leftHand\"", "\"leftHand\":\"hand.L\"", "says in bones that leftHand is \"hand.L\", which is none of its joints")
+        ("\"leftHand\":\"j_leftHand\"", "\"leftHand\":\"j_rightHand\"", "is both")
+        ("\"leftHand\":\"j_leftHand\"", "\"leftHand\":\"j_leftHand\",\"tail\":\"Root\"", "which node is \"tail\", and no figure has that")
+    ] {
+        write_person(SAYS, BODY, LOOK)?
+        let text = std.sys.Fs.read_text("p.gltf")?
+        assert text.contains(x.0)
+        std.sys.Fs.write("p.gltf", std.bytes.of_str(text.replace(x.0, x.1)))?
+        let why = why_no_figure(false)?
+        assert (if why.contains(x.2) { "" } else { "${x.1}: $why" }) == ""
+    }
+} }
+
+test "each material of a figure says what of it it is" { provide { std.sys.MemFs } {
+    for x in [
+        ("\"like\":\"fabric\"", "p.gltf: its material \"look\" does not say layer, what of the figure it is. It can be \"body\", \"head\", \"skin\"")
+        ("\"layer\":\"fur\"", "layer")
+        ("\"layer\":\"hide\"", "says layer \"hide\"")
+        ("\"layer\":\"head\"", "is the layer head and has no gloss")
+        ("\"layer\":\"cloth\"", "does not say its fabric, one of")
+        ("\"layer\":\"cloth\",\"fabric\":\"none\"", "ok")
+        ("\"layer\":\"thing\"", "ok")
+    ] {
+        write_person(SAYS, BODY, x.0)?
+        let why = why_no_figure(false)?
+        assert (if why.contains(x.1) { "" } else { "${x.0}: $why" }) == ""
+    }
+    write_person(SAYS, BODY, "\"layer\":\"hide\"")?
+    assert why_no_figure(true)? == "ok"
+    write_person(SAYS, BODY, LOOK)?
+    assert why_no_figure(true)?.contains("says layer \"skin\", what of the figure it is. It can be \"hair\", \"eyes\", \"mouth\", \"hide\", \"thing\"")
+} }

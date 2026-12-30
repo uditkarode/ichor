@@ -57,9 +57,12 @@ priv fn unread_in(required: [str]) -> Option<str> {
     .None
 }
 
+/// Some programs write a mark before the text that says how its letters are written.
+priv fn without_mark(text: [u8]) -> [u8] { if text.len() > 3 && text[0] == 0xEF && text[1] == 0xBB && text[2] == 0xBF { text[3..] } else { text } }
+
 /// The text of a file as JSON.
 priv fn parsed(path: str, text: [u8]) -> GFile fails { BadFile } {
-    let text = if text.len() > 3 && text[0] == 0xEF && text[1] == 0xBB && text[2] == 0xBF { text[3..] } else { text }
+    let text = without_mark(text)
     if (try std.json.decode_bytes<GFile>(text)).ok() is .Some(g) { if g.asset.version.starts_with("2") { return g } }
     let .Some(whole) = (try std.json.Value.parse_bytes(text)).ok() else { fail BadFile { path: path.clone(), why: "it is not valid glTF" } }
     if whole.get_view("asset") is .Some(a) { if a.get_view("version") is .Some(.Str { value }) { if !value.starts_with("2") { fail BadFile { path: path.clone(), why: "it is glTF $value, and only glTF 2.0 can be read" } } } }
@@ -156,6 +159,12 @@ priv fn read_text_of(path: str) -> (Vec<u8>, u64, u64) needs { std.sys.Fs } fail
 fn read_words(path: str) -> GFile needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let (all, begin, end) = read_text_of(path)?
     parsed(path, all[begin..end])?
+}
+
+/// The parts of the text of a file that `T` has.
+fn read_as<T: std.Json>(path: str) -> T needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let (all, begin, end) = read_text_of(path)?
+    (try std.json.decode_bytes<T>(without_mark(all[begin..end]))).ok() ?? { fail BadFile { path: path.clone(), why: "it is not valid glTF" } }
 }
 
 /// Reads a `.gltf` or `.glb` file as it is, with its buffers.
