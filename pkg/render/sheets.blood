@@ -351,7 +351,7 @@ priv fn laid_out(dev: ichor.gpu.Device, move kernels: Map<str, ichor.gpu.Pipelin
         ("clasps", count * 5), ("olds", n * 3), ("airs", n * 3), ("pushes", n * 4), ("pair_counts", n * 2), ("near_shapes", n), ("holds", n * 10), ("pulls", GRIPS * 2), ("sums", sum_words)
     ]
     for (name, words) in zeroed { buffers.insert(name.clone(), ichor.gpu.Gpu.new_buffer(dev, std.num.max(words, 1) * 4, .Zeroed)?) }
-    let private: [(str, u64); 11] = [("crosses", n * 2 * 8), ("clings", n * 6), ("meets", n * 8 * 24), ("hears", n * 24), ("at_turn", n * 10), ("states", n * 2 * STATE_WORDS), ("normals", n * 3), ("pairs", n * 2 * 8 * 8), ("heads", buckets.to_u64()), ("nodes", all_ * 8), ("catches", GRIPS * 7)]
+    let private: [(str, u64); 11] = [("crosses", n * 2 * 8), ("clings", n * 6), ("meets", n * 8 * 24), ("hears", n * 24), ("at_turn", n * 13), ("states", n * 2 * STATE_WORDS), ("normals", n * 3), ("pairs", n * 2 * 8 * 8), ("heads", buckets.to_u64()), ("nodes", all_ * 8), ("catches", GRIPS * 7)]
     for (name, words) in private { buffers.insert(name.clone(), ichor.gpu.Gpu.new_buffer(dev, words * 4, .Private)?) }
 
     // Each step has a slot of its own in the buffers that the processor writes and reads, until the card is done with it.

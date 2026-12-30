@@ -553,9 +553,9 @@ test "a stitch lies on the cloth for most of its way, in a dent, and goes in at 
                 let long = w.at[k].distance(w.at[k + 1])
                 let out = [part.wraps[j * around + around / 2].out for j in 0..=n]
                 let way = w.at[k + 1].sub(w.at[k]).normalize_or_zero()
-                let beside = (m.height(i, place(w, k, 0.5).add(left_of(way).scale(0.0022))) + m.height(i, place(w, k, 0.5).sub(left_of(way).scale(0.0022)))) * 0.5
                 let bottom = m.height(i, place(w, k, 0.5))
-                if beside - bottom < 0.0002 { std.test.fail_msg("a thread of ${w.thick} m lies in a dent of ${beside - bottom} m") }
+                let dent = m.relief.height(i, place(w, k, 0.5).add(left_of(way).scale(0.0022))).dents - m.relief.height(i, place(w, k, 0.5)).dents
+                if dent < 0.0002 { std.test.fail_msg("a thread of ${w.thick} m lies in a dent of $dent m") }
                 if out[n / 2] - bottom < w.thick * 0.75 || out[n / 2] - bottom > w.thick * 1.2 { std.test.fail_msg("the middle of a stitch is ${out[n / 2] - bottom} m over the cloth below it") }
                 if out[0] > bottom - w.thick * 0.4 || out[n] > bottom - w.thick * 0.4 { std.test.fail_msg("a stitch does not go in") }
                 // The steps next to the holes are where the thread is all out of the cloth.

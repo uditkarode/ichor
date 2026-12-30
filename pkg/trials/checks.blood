@@ -109,7 +109,8 @@ fn check(dev: ichor.gpu.Device, shaders: str, only: str, film: str) -> u32 needs
 /// Hanging cloth is longer by what its weight and its stiffness say: half of its weight on each meter of width, over its stiffness.
 priv fn Checks.hangs(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     for (stiff, heavy) in [("100", "0.2"), ("200", "0.2"), ("200", "0.4")] {
-        let t = c.open("hang", ["warp=$stiff", "weft=$stiff", "weight=$heavy", "both=0", "shear=20", "wide=0.2", "loss=0.05"])?
+        let t = c.open("hang", ["warp=$stiff", "weft=$stiff", "weight=$heavy", "both=0", "shear=20", "wide=0.2", "loss=0.02"])?
+        c.within("hangs: share of $stiff N/m that a step carries", t.room.sheets.softest, 1.0, 1.0)?
         t.run(8.0)?
         let (low, high) = box_of(t.room.points(0))
         let (k, w) = (std.num.parse_f32(stiff) ?? 0.0, std.num.parse_f32(heavy) ?? 0.0)

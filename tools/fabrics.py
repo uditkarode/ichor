@@ -51,7 +51,7 @@ SCANS = {
     "leather": ("ambient", "Leather030", 2, 450.0, 300.0, 0.0, 0, 0.3, 0.65, 0.5, "pile"),
 }
 # Fabrics whose weft is not dyed, and the share of light that this gives back.
-UNDYED = {"denim": 0.55}
+UNDYED = {"denim": 0.8}
 
 
 def fetch(path, url):
@@ -390,7 +390,9 @@ def stitches(rng, columns, rows, leg, places, slip, thick, rough=1.0, behind=0.3
         lies = np.sin(np.pi * np.clip(0.06 + 0.86 * t, 0, 1)) ** 0.8
         for n, side in enumerate((-1, 1)):
             middle = side * (places[0] + (places[1] - places[0]) * smooth(0.0, 0.85, t)) - tilt * (smooth(0.0, 0.85, t) - 0.5) + off[n, j % rows, i]
-            across = (u - middle) / (leg * (1 + 0.07 * rough * fat[j % rows, column])) + loose
+            # Yarn that leans is as thick as any other, so it is wider from side to side.
+            lean = (side * (places[1] - places[0]) - tilt) / 0.85 / 1.75 * rows / columns
+            across = (u - middle) / (leg * np.hypot(1, lean) * (1 + 0.07 * rough * fat[j % rows, column])) + loose
             # It comes up from behind, lies on top, and goes behind again.
             h = np.where((np.abs(across) < 1) & (t < 1), thick * (0.56 * lies + 0.44 * np.sqrt(np.maximum(1 - 0.94 * across**2, 0)) + 0.5 * tilt * side), -1.0)
             top = h > height
@@ -403,9 +405,13 @@ def stitches(rng, columns, rows, leg, places, slip, thick, rough=1.0, behind=0.3
 
 
 def jersey():
-    """36 columns of stitches and 50 rows to an inch, as in T-shirts."""
+    """36 columns of stitches and 54 rows to an inch, as in T-shirts, of single yarn."""
     rng, wide = np.random.default_rng(8), 0.045
-    return spun(*stitches(rng, 64, 88, 0.21, (0.08, 0.34), 0.012, 0.00014, 0.6, 0.55), rng, wide, 1.6, 0.0016, 0.7)
+    height, share, tone, fibers = stitches(rng, 64, 96, 0.135, (0.05, 0.43), 0.025, 0.0004, 0.2, 0.0, 0.37)
+    # Loops lie over each other, so the cloth is twice as thick as its yarn, and the gaps are that deep. Light goes into yarn and comes out beside, which evens
+    # out its flanks.
+    tone = tone * open_sky(soft(height, 0.9), wide / SIDE, np.full_like(height, 0.2))
+    return spun(0.2 * height, share, tone, fibers, rng, wide, 1.6, 0.0016, 1.0)
 
 
 def knit():
@@ -442,7 +448,7 @@ def silk():
 
 # Those that are not simply cut out of a scan, and how often their weave repeats across and along the picture: every 4 threads in this twill and
 # every 2 in plain weave.
-DRAWN = {"denim": (denim, 27, 18), "jersey": (jersey, 64, 88), "knit": (knit, 24, 35), "rib": (rib, 40, 90), "nylon": (nylon, 61, 48), "silk": (silk, 90, 62)}
+DRAWN = {"denim": (denim, 27, 18), "jersey": (jersey, 64, 96), "knit": (knit, 24, 35), "rib": (rib, 40, 90), "nylon": (nylon, 61, 48), "silk": (silk, 90, 62)}
 
 
 def save(name):
