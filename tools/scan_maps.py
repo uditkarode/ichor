@@ -12,6 +12,7 @@ ID_light.png   how much light of the scanner's room is painted into the color, t
 ID_relief.png  how the surface leans between the vertices, out of the scan's finest mesh, and threads out of its color, for
                those in scans.NEAR. It is a direction in the axes of tools/scans.py, so it fits any layout.
 ID_shape.npy   the places of its vertices without the spikes that hair on arms, chests and brows leaves on the skin
+ID_labels.txt  the sum of the labels that these were made from, by which tools/scans.py knows when they have to be made again
 """
 import sys
 import urllib.request
@@ -266,6 +267,7 @@ def make(name):
     painted_light(v, f, vt, ft, mask, small).save(TO / f"{name}_light.png")
     if name in scans.NEAR:
         relief(v, f, vt, ft, *fine_mesh(name), color, spikes).save(TO / f"{name}_relief.png")
+    (TO / f"{name}_labels.txt").write_text(scans.sum_of_labels(name))
     print(f"{name}: " + ", ".join(f"{k} {m:.2f}" for k, m in zip(("skin", "hair", "smooth", "cloth"), mask[used].mean(0))), flush=True)
 
 

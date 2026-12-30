@@ -54,7 +54,7 @@ fn State.release(s: State, raw: u64) needs { Sys, Call, std.Unsafe } {
             let p: Picture = load(raw)
             let _ = Call.c3(s.calls.delete_view, s.device, p.view_, 0)
             let _ = Call.c3(s.calls.delete_image, s.device, p.image, 0)
-            let _ = Call.c3(s.calls.free, s.device, p.memory, 0)
+            s.free_image_memory(p.memory)
         }
         .Accel => s.drop_tree(load(raw))
         .Holes => s.drop_micromap(load(raw))
@@ -93,7 +93,7 @@ fn Lifetime.finish(l: Lifetime, device: u64) needs { Sys, Call, std.Unsafe } {
     }
     Sys.free(l.handles)
     let pages: Pages = load(l.pages)
-    assert pages.active == 0 && pages.idle == 0 && pages.count == 0
+    assert pages.active == 0 && pages.idle == 0 && pages.count == 0 && pages.images == 0
     Sys.free(l.pages)
     Sys.free(l.objects)
 }

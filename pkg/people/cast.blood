@@ -35,6 +35,8 @@ pub struct Kind {
     /// The figure at rest, and where its elbows point then.
     still: Frames
     elbows: [math.Vec3; 2]
+    /// The left hand and the right one.
+    palms: [Palm; 2]
     /// The body and the clips of one that is no person.
     pub creature: Option<Creature> = .None
 }
@@ -85,7 +87,7 @@ pub fn Cast.new(move moves: Vec<ichor.scene.Movement>) -> Cast {
     out
 }
 
-priv const FINGERS: [str; 5] = ["Thumb", "Index", "Middle", "Ring", "Little"]
+const FINGERS: [str; 5] = ["Thumb", "Index", "Middle", "Ring", "Little"]
 priv fn fingers_of(p: ichor.scene.Person, side: str) -> [[u64; 3]; 5] {
     let out: [[u64; 3]; 5] = [[0; 3]; 5]
     for n in 0..5u64 { for j in 0..3u64 { out[n][j] = p.joint("$side${FINGERS[n]}${if n == 0 { ["Metacarpal", "Proximal", "Distal"][j] } else { ["Proximal", "Intermediate", "Distal"][j] }}") } }
@@ -134,8 +136,9 @@ pub fn Cast.add(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton) fails { 
         let fore = still.at[arm[2]].sub(still.at[arm[1]]).normalize_or_zero()
         elbows[i] = straight.scale(straight.dot(fore)).sub(fore).normalize_or_zero()
     }
+    let palms: [Palm; 2] = [Palm.of(name, still, up[0][2], body.fingers[0], -1.0)?, Palm.of(name, still, up[1][2], body.fingers[1], 1.0)?]
     let ahead = skeleton.rest[face.eyes[0]].turn.mul_vec3(math.Vec3.X)
-    c.kinds.push(Kind { name: name.clone(), skeleton: skeleton.clone(), moves: p.moves, basic: .None, face, body, tracks, first, ahead, high: p.eyes, tall: p.height, ball: p.ball, chest: still.turns[p.joint("upperChest")], still, elbows })
+    c.kinds.push(Kind { name: name.clone(), skeleton: skeleton.clone(), moves: p.moves, basic: .None, face, body, tracks, first, ahead, high: p.eyes, tall: p.height, ball: p.ball, chest: still.turns[p.joint("upperChest")], still, elbows, palms })
     let walks = c.some(kind, WALKS)
     match (c.find(kind, "idle_neutral_01"), c.find(kind, "run_neutral"), c.find(kind, "drink_idle")) {
         (.Some(stands), .Some(runs), .Some(drinks)) if walks.len() > 0 => c.kinds[kind].basic = .Some(Basic { stands, walks, runs, drinks })
@@ -171,7 +174,7 @@ pub fn Cast.add_creature(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton,
     let creature = Creature.new(skeleton, facts, clips)
     c.kinds.push(Kind {
         name: name.clone(), skeleton: skeleton.clone(), moves: .All, basic: .None, face: Face.none(), body, tracks: [], first: [], ahead: math.Vec3.Z, high: creature.facts.eye_height.to_f32(), tall: std.f64.max(creature.facts.shoulder, creature.facts.eye_height).to_f32(), ball: 0.0, chest: math.Quat.IDENTITY
-        still: frames(skeleton, skeleton.rest), elbows: [math.Vec3.ZERO; 2], creature: .Some(creature)
+        still: frames(skeleton, skeleton.rest), elbows: [math.Vec3.ZERO; 2], palms: [Palm.none(); 2], creature: .Some(creature)
     })
 }
 

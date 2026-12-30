@@ -17,11 +17,13 @@ const GRIPS = {
   level: 'hold: { grip: "level" }',
   handle: 'hold: { grip: "handle", at: [0, 0.35, 0], thumb: "left" }',
   two_hands: 'hold: { grip: "two_hands", at: [0, 0.2, 0] }',
-  ahead: 'hold: { grip: "ahead", at: [0, 0.02, 0.04] }',
+  ahead: 'hold: { grip: "ahead", at: [0, 0.02, 0.04], thumb: "front" }',
   blade: 'hold: { grip: "blade", at: [0, 0.02, 0.3] }',
 } as const
 export type Grip = keyof typeof GRIPS
-const WITH_THUMB: readonly Grip[] = ["around", "flat", "handle"]
+/** The sides that can be at the thumb, for the grips that need to know. */
+const ALL_SIDES = Object.keys(SIDES)
+const AT_THUMB: { readonly [K in Grip]?: readonly string[] } = { around: ALL_SIDES, flat: ALL_SIDES, handle: ALL_SIDES, ahead: ["front", "top"] }
 const WITH_PLACE: readonly Grip[] = ["handle", "two_hands", "ahead", "blade"]
 export interface Hold { grip: Grip; at?: V3; thumb?: Side; thick?: number; raised?: boolean }
 
@@ -41,7 +43,7 @@ export function told<K extends keyof ThingFacts>(files: Files, kind: KindDef, mo
 }
 
 /** How a hand has a thing. What is made to be aimed has its grip there. */
-export const holdOf = (files: Files, kind: KindDef, model: KindDef["model"]): Hold | null => told(files, kind, model, "hold") ?? (kind.aim ? { grip: "ahead", at: kind.aim.grip } : null)
+export const holdOf = (files: Files, kind: KindDef, model: KindDef["model"]): Hold | null => told(files, kind, model, "hold") ?? (kind.aim ? { grip: "ahead", at: kind.aim.grip, thumb: "top" } : null)
 
 /** Whether a thing of a kind is in a hand while someone has it. What is worn elsewhere is not. */
 const inHand = (k: KindDef): boolean => !k.worn || (typeof k.worn === "string" ? k.worn : k.worn.on) === "left_hand"
@@ -58,7 +60,8 @@ export function wrongHold(name: string, hold: Hold | null): Refusal | null {
   const { grip } = hold
   if (!(grip in GRIPS)) return new Refusal(`there is no grip "${grip}" for the hold of ${name}`, { at, valid: Object.keys(GRIPS), example: GRIPS.around })
   if (WITH_PLACE.includes(grip) && !hold.at) return new Refusal(`the hold of ${name} lacks \`at\`, the point of the model that the hand has${grip === "two_hands" ? ", or that is between both hands" : ""}`, { at, example: GRIPS[grip] })
-  if (WITH_THUMB.includes(grip) && !(hold.thumb && hold.thumb in SIDES)) return new Refusal(`the hold of ${name} lacks \`thumb\`, the side of it that is at the thumb`, { at, valid: Object.keys(SIDES), example: GRIPS[grip] })
+  const sides = AT_THUMB[grip]
+  if (sides && !sides.includes(hold.thumb ?? "")) return new Refusal(`the hold of ${name} ${hold.thumb === undefined ? "lacks `thumb`" : `says thumb: "${hold.thumb}"`}, the side of it that is at the thumb${grip === "ahead" ? ': "front" when the fingers go around what looks ahead, as around a flashlight, and "top" when they go around a grip below it, as that of a drill' : ""}`, { at, valid: sides, example: GRIPS[grip] })
   return null
 }
 

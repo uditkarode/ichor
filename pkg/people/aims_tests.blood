@@ -2,7 +2,7 @@ namespace ichor.people
 
 priv const SECOND: u64 = 60
 
-/// The figure of the other tests in a size, with arm bones that have their x axis along the arm, as those of the library do.
+/// The figure of the other tests in a size, with bones of arms and fingers that have their x axis along them, as those of the library do.
 priv fn cast_in(size: f32) -> Cast fails { ichor.scene.BadFile } {
     let s = someone()
     let (at, turns): (Vec<math.Vec3>, Vec<math.Quat>) = ([], [])
@@ -14,10 +14,11 @@ priv fn cast_in(size: f32) -> Cast fails { ichor.scene.BadFile } {
         let name = s.names[i]
         let next = i
         let is_arm = name.ends_with("UpperArm") || name.ends_with("LowerArm")
-        let is_hand = name.ends_with("Hand")
-        let side: f32 = if name.starts_with("right") { 1.0 } else { -1.0 }
+        let is_hand = name.ends_with("Hand") || ["Thumb", "Index", "Middle", "Ring", "Little"].any(|f| name.contains(f))
+        let (side, mark): (f32, str) = if name.starts_with("right") { (1.0, "right") } else { (-1.0, "left") }
+        let of: fn(ichor.scene.Skeleton, str) -> u64 = { s, role => s.joint(role) ?? 0 }
         for j in 0..s.rest.len() { if s.parents[j] == i.to_u32() { next = j } }
-        turns.push(if !is_arm && !is_hand { math.Quat.IDENTITY } else if is_hand { facing(math.Vec3.new(0.0, -1.0, 0.0), math.Vec3.new(side, 0.0, 0.0)) } else { facing(at[next].sub(at[i]), math.Vec3.new(side, 0.0, 0.0)) })
+        turns.push(if !is_arm && !is_hand { math.Quat.IDENTITY } else if is_hand { facing(at[of(s, "${mark}Hand")].sub(at[of(s, "${mark}LowerArm")]), math.Vec3.new(side, 0.0, 0.0)) } else { facing(at[next].sub(at[i]), math.Vec3.new(side, 0.0, 0.0)) })
     }
     for i in 0..s.rest.len() {
         let up = s.parents[i]
@@ -48,7 +49,7 @@ priv fn hand_of(a: Actor, c: Cast, name: str) -> math.Vec3 {
 /// Heading 0 is north, which is -z, and so is the front of a thing. Its right is at +x.
 priv const GUN: Aiming = Aiming { at: math.Vec3 { x: 3.06, y: 1.38, z: 1.7 }, turn: math.Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }, grip: math.Vec3 { x: 0.0, y: 0.0, z: 0.12 }, rest: math.Vec3 { x: 0.0, y: 0.0, z: -0.1 }, much: 1.0, long: true }
 /// A flashlight.
-priv fn lamp_ahead() -> Load { Load.new(math.Vec3.new(0.04, 0.04, 0.2), .Ahead, math.Vec3.Y) }
+priv fn lamp_ahead() -> Load { Load.new(math.Vec3.new(0.04, 0.04, 0.2), .Ahead, math.Vec3.NEG_Z) }
 priv fn with_gun(x: Aiming) -> State { State { at: math.Vec3.new(3.0, 0.0, 2.0), heading: 0.0, load: .Some(Load.new(math.Vec3.new(0.05, 0.2, 0.7), .Ahead, math.Vec3.Y)), aim: .Some(x) } }
 
 test "what someone aims with is where the rules have it, with both hands on it, and goes down with them" {
@@ -206,12 +207,12 @@ test "both hands lie on the surface of what they carry and never inside, and arm
                 let a = after_a_second(c, State { at, heading: 0.0, load: .Some(load), view })
                 let .Some(p) = a.held(c) else { std.test.fail_msg("nothing is in their hands"); return }
                 let (bones, _) = a.bones(c)
-                for name in ["rightHand", "leftHand"] {
-                    let hand = bones[c.kinds[0].skeleton.names.index_of(name)?]
-                    let own: fn(ichor.scene.Place, ichor.scene.Place, f32) -> math.Vec3 = { p, hand, along => p.turn.conjugate().mul_vec3(hand.at.add(hand.turn.mul_vec3(math.Vec3.new(along, SKIN, 0.0))).sub(p.at)) }
+                for (n, name) in [(1u64, "rightHand"), (0, "leftHand")] {
+                    let (hand, own) = (bones[c.kinds[0].skeleton.names.index_of(name)?], c.kinds[0].palms[n])
+                    let seen: fn(ichor.scene.Place, ichor.scene.Place, math.Vec3) -> math.Vec3 = { p, hand, v => p.turn.conjugate().mul_vec3(hand.at.add(hand.turn.mul_vec3(v)).sub(p.at)) }
                     // From the wrist over the palm to the ends of the fingers.
-                    for along in [0.0f32, PALM_AT, 0.18] { assert outside(own(p, hand, along), size) > -0.012 }
-                    let palm = own(p, hand, PALM_AT)
+                    let palm = seen(p, hand, own.skin())
+                    for along in [-own.roots.x, 0.0, own.parts[0] + own.parts[1] * 1.9] { assert outside(seen(p, hand, own.skin().add(math.Vec3.X.scale(along))), size) > -0.012 }
                     assert outside(palm, size) < 0.012
                     if load.below { assert (palm.y + high * 0.5).abs() < 0.012 } else { assert (palm.x.abs() - wide * 0.5).abs() < 0.012 && (palm.y + 0.02).abs() < 0.012 && palm.z > back - 0.012 }
                 }
@@ -236,6 +237,39 @@ test "what hangs from the hand is before the eyes when it is a lantern, and besi
     }
     let (low, high) = (height(c, case_, v, at), height(c, Load { raised: true, ..case_ }, v, at))
     assert low.0 < 0.8 && high.0 > low.0 + 0.3 && low.1 > 0.999 && high.1 > 0.999
+}
+
+test "fingers close around a handle in hands of any size, whichever way it is held" {
+    let at = math.Vec3.new(3.0, 0.0, 2.0)
+    for tall in [0.6f32, 1.0, 1.25] {
+        let c = cast_in(tall)?
+        let k = c.kinds[0]
+        for (grip, thumb) in [(Grip.Around, math.Vec3.Y), (.Around, math.Vec3.Z), (.Handle, math.Vec3.X), (.Ahead, math.Vec3.NEG_Z), (.Ahead, math.Vec3.Y), (.Blade, math.Vec3.Y)] { for thick in [0.02f32, 0.035] {
+            let load = Load { at: .Some(math.Vec3.new(0.01, 0.05, 0.03)), thick, ..Load.new(math.Vec3.new(0.1, 0.2, 0.2), grip, thumb) }
+            for view in [Option<View>.None, Option<View>.Some(View { eye: at.add(math.Vec3.new(0.0, 1.64 * tall, 0.0)), way: math.Vec3.NEG_Z })] { for hand in 0..2u64 {
+                let a = after_a_second(c, State { at, heading: 0.0, load: if hand == 1 { .Some(load) } else { .None }, left: if hand == 0 { .Some(load) } else { .None }, view })
+                let .Some(p) = (if hand == 1 { a.held(c) } else { a.wears(c, .LeftHand, load.size, math.Vec3.ZERO, false) }) else { std.test.fail_msg("nothing is in their hand"); return }
+                let (bones, _) = a.bones(c)
+                let (point, along, own) = (p.at.add(p.turn.mul_vec3(load.place())), p.turn.mul_vec3(if grip == .Ahead && thumb == math.Vec3.Y { math.Vec3.new(0.0, 1.0, -0.45).normalize_or_zero() } else { load.thumb }), k.palms[hand])
+                // From the joints of the fingers to the surface of the handle, beside how thick half a finger is.
+                let (least, most) = (f32.INFINITY, 0.0f32)
+                for n in 1..5u64 { for j in 0..2u64 {
+                    let (from_, to) = (bones[k.body.fingers[hand][n][j]].at, bones[k.body.fingers[hand][n][j + 1]].at)
+                    let gap = f32.INFINITY
+                    for i in 0..=20 {
+                        let off = from_.lerp(to, i.to_f32() / 20.0).sub(point)
+                        gap = std.f32.min(gap, off.sub(along.scale(off.dot(along))).length() - thick * 0.5)
+                    }
+                    least = std.f32.min(least, gap / own.finger)
+                    most = std.f32.max(most, gap / own.finger)
+                } }
+                assert least > 0.8 && most < 1.45
+                // The forearm goes on in the hand.
+                let (wrist, elbow) = (bones[k.body.arms[hand][2]], bones[k.body.arms[hand][1]])
+                if view is .None { assert wrist.turn.mul_vec3(math.Vec3.X).dot(wrist.at.sub(elbow.at).normalize_or_zero()) > 0.65 }
+            } }
+        } }
+    }
 }
 
 test "someone small does not kneel for what only taller people have to kneel for" {
