@@ -6,11 +6,12 @@ namespace ichor.clothes
 pub const FORMAT: str = "garment 1"
 
 /// What bodies are measured by, in meters. Lengths are those of someone who stands upright.
-pub const MEASURES: [(str, str); 25] = [
+pub const MEASURES: [(str, str); 26] = [
     ("height", "from the floor to the top of the head")
     ("neck_height", "from the floor to the bottom of the neck")
     ("shoulder_height", "from the floor to the shoulder joints")
     ("chest_height", "from the floor to the fullest part of the chest")
+    ("underarm_height", "from the floor to where the arms begin")
     ("waist_height", "from the floor to the waist")
     ("hip_height", "from the floor to the fullest part of the seat")
     ("inseam", "from the floor to the crotch")

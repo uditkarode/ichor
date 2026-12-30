@@ -176,7 +176,7 @@ pub fn Garment.graded(g: Garment, to: Measures) -> Garment fails { Fault } {
             wide *= much * drawn / fitted
         }
     }
-    deepen(g, mut out, l)
+    deepen(g, mut out, l, to)
     for map in 1..3u32 {
         cap(g, mut out, l, map)?
         notch(g, mut out, map)
@@ -252,30 +252,36 @@ priv fn Garment.holes(g: Garment, now: Garment) -> (f32, f32) {
     (a, b)
 }
 
-/// Makes armholes longer by the same share from their lower to their upper end, as `cap` does with sleeves, so that places that are sewn together stay
-/// beside each other. Thicker arms need larger armholes: where the trunk's own growth does not make them as much larger as the sleeves are wider,
-/// they reach farther down.
-priv fn deepen(g: Garment, mut out: Garment, l: Layout) {
+/// Armholes that get smaller for thin arms end at least so far below the arm, in meters.
+priv const BELOW_ARM: f32 = 0.02
+
+/// Makes armholes longer or shorter by the same share from their lower to their upper end, as `cap` does with sleeves, so that places that are sewn together stay
+/// beside each other. Thicker arms need larger armholes and thinner ones smaller: where the trunk's own growth does not change them as much as the sleeves,
+/// they reach farther down, or less far, but never up into the arm.
+priv fn deepen(g: Garment, mut out: Garment, l: Layout, to: Measures) {
     let (low, top) = g.armholes(l)
     if top - low < 0.05 { return }
-    let much: f32 = 1.0
+    let much: f32 = 0.0
     for p in out.panels { if p.limb().map() > 0 { if p.grade is .Some(o) { much = std.f32.max(much, between(o.wide, 0.0, false)) } } }
+    if much == 0.0 { return }
     let trunk = [i for i in 0..g.panels.len() if g.panels[i].limb().map() == 0]
     let .Some(first) = out.panels[trunk[0]].grade else { return }
     // The fullest place of the chest is about where armholes end, so the end of the armhole takes its place.
     let tall = [x for x in first.tall if x.0 < low - 0.04 || x.0 > top + 0.02]
     tall.push((top, between(first.tall, top, true)))
     let base = between(first.tall, low, true)
-    let (least, most) = (0.0f32, (base - between(first.tall, g.made_for.get("waist_height") ?? low, true)) * 0.6)
+    let deepest = (base - between(first.tall, g.made_for.get("waist_height") ?? low, true)) * 0.6
+    let highest = if to.get("underarm_height") is .Some(u) { std.f32.clamp(u - BELOW_ARM - base, 0.0, (between(first.tall, top, true) - base) * 0.4) } else { 0.0 }
+    let (least, most) = (-highest, deepest)
     let by: f32 = 0.0
-    for _ in 0..17 {
+    for _ in 0..18 {
         let next = tall.clone()
         next.push((low, base - by))
         next.sort_by { a, b => if a.0 < b.0 { Ordering.Less } else { Ordering.Greater } }
         for i in trunk { if out.panels[i].grade is .Some(o) { let own = o.clone(); own.tall = next.clone(); out.panels[i].grade = .Some(own) } }
         let (before, now) = g.holes(out)
-        if by == 0.0 && now >= before * much { return }
         if now < before * much { least = by } else { most = by }
+        if by == 0.0 && now < before * much { most = deepest }
         by = (least + most) * 0.5
     }
 }

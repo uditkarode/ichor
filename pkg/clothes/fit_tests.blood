@@ -107,6 +107,30 @@ test "sleeves and collars are as long as what they are sewn to in each of their 
     }
 }
 
+test "the upper ends of sleeves keep their shape on thin and on thick arms" {
+    provide { std.sys.Host } {
+        for name in ["plain_shirt", "tee"] {
+            let g = load_garment("assets/clothes/$name/$name.garment.json")?
+            // How high the upper end is beside its width.
+            let steep: fn(Panel) -> f32 = { p =>
+                let line = [p.seen(q) for q in p.border(0.005).0]
+                let (low, high) = (line.fold(line[0]) { s, q => s.min(q) }, line.fold(line[0]) { s, q => s.max(q) })
+                let widest = line.fold(line[0]) { s, q => if q.x > s.x { q } else { s } }
+                (high.y - widest.y) / (high.x - low.x)
+            }
+            for (tall, wide) in [(1.75f32, 1.0f32), (1.75, 0.85), (1.75, 1.25)] {
+                let m = plain_body(tall, wide).measures()
+                let own = g.graded(m)?
+                for i in 0..g.panels.len() {
+                    if g.panels[i].limb().map() == 0 { continue }
+                    let (was, is_) = (steep(g.panels[i]), steep(own.panels[i]))
+                    if (is_ / was - 1.0).abs() > 0.2 { std.test.fail_msg("$name on $tall $wide: ${g.panels[i].name} is $is_ times as high as wide above the arm, and was drawn $was") }
+                }
+            }
+        }
+    }
+}
+
 test "the outline for the details is that of the fitted piece" {
     provide { std.sys.Host } {
         let g = read_example("tube_skirt")?.graded(plain_body(1.75, 1.25).measures())?
