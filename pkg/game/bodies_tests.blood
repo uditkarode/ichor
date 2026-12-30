@@ -82,3 +82,23 @@ test "only a clip that says its way is a stance, and one with something wrong in
         assert told.contains("its clip does not say loops") && told.contains("assets/clips/bad.gltf")
     }
 }
+
+/// The town with one who is small, and without the clip that is refused.
+priv fn town() -> str { TOWN.replace(",\"bad\":{\"why\":\"its clip does not say loops\"}", "").replace("\"people\":{", "\"people\":{\"Kid\":{\"person\":\"child\",\"height\":1,\"eyes\":0.9,\"sits\":false},").replace("[\"Ann\"", "[\"Kid\",\"Ann\"") }
+/// A game whose player has these settings.
+priv fn with_player(player: str) -> (str, str) { ("game.ts", "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"yard\", player: { $player } })\n") }
+
+test "whoever looks on hears as high as the eyes of the player are, and where the camera is when there is no player" {
+    provide { std.sys.Host, ichor.script.Js } {
+        for (figure, eyes) in [("Ann", Option<f32>.Some(1.4)), ("Kid", .Some(0.9)), ("none", .None)] {
+            let folders = write_game([with_player("figure: \"$figure\", view: \"above\""), ("kinds/ann.ts", ann_who("")), ("places/yard.ts", SQUARE)])?
+            defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+            let l = live_with(folders, town())?
+            defer l.game.close()
+            let _ = l.ask("engine_begin", "{\"seed\":1}")?
+            l.ticks(2)?
+            let f = l.set.stage.film
+            assert f.ear.distance(if eyes is .Some(y) { l.set.stage.pawn.at.add(math.Vec3.new(0.0, y, 0.0)) } else { f.eye }) < 0.02
+        }
+    }
+}

@@ -371,7 +371,8 @@ export function direct(w: World, dt: number): void {
   const sharp = blur > 0 && c.focus ? distance(pose.eye, w.middle(c.focus)) : (w.filming && pose.sharp) || 0
   // With all in the picture as far away as from above, a lens has nothing to blur.
   const aperture = blur > 0 ? 4 * (OPEN / 4) ** blur : w.filming && pose.soft ? PORTRAIT : directed && !w.filming && c.view.name !== "fixed" ? 0 : -1
-  const ear = w.filming || c.view.name === "fixed" ? pose.eye : add(p.at, [0, 1.6, 0])
+  // Who looks on at a player from far away hears what that player hears. Without one there is only the camera.
+  const ear = w.filming || c.view.name === "fixed" || isBodiless(w) ? pose.eye : w.eyes(p)
   const [back, right, up] = w.shoulder ?? [0, 0, 0]
   host.film([
     directed ? 1 : 0, ...pose.eye, ...(directed ? [seen.yaw, seen.pitch] : [seen.yaw - pose.yaw, seen.pitch - pose.pitch]), directed || zoom !== 1 || c.view.fov ? pose.fov : 0, 0, sharp, aperture, c.jumps ? 1 : 0, pace(w),
