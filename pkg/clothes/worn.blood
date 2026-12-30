@@ -273,7 +273,7 @@ pub fn Garment.dyed(g: Garment, dye: math.Vec3) -> Garment {
 }
 
 /// Raise this whenever `Garment.worn` gives something else for the same file.
-priv const WORN_VERSION: u32 = 1
+priv const WORN_VERSION: u32 = 2
 
 /// The name of a file for the wear of a garment as it was cut for a body, without folds. It is another one when anything about them is.
 pub fn Garment.worn_name(g: Garment, width: u64) -> str {
@@ -438,6 +438,9 @@ priv fn scratched(p: math.Vec2) -> f32 {
     most
 }
 
+/// So much of the dye is gone of all cloth when its folds have been through as many washes as they show.
+priv const WASHED: f32 = 0.15
+
 /// How much of what can go is gone at a place of a piece, from 0 to 1.
 fn Garment.gone_at(g: Garment, r: Relief, piece: u32, p: Panel, at: math.Vec2, bolt: math.Vec2, fold: Fold) -> f32 {
     let w = g.wash
@@ -471,8 +474,8 @@ fn Garment.gone_at(g: Garment, r: Relief, piece: u32, p: Panel, at: math.Vec2, b
     // What lies on top of the rest is rubbed first: a belt loop more than a pocket.
     let on_top = if piece.to_u64() < g.panels.len() { 0.0 } else { std.f32.min(std.f32.max(r.lift(g, piece, at), 0.0) / 0.001, 3.5) }
     let rub = 0.26 * b.crest + 0.07 * std.f32.min(b.layers, 2.2) + 0.20 * b.step + 0.36 * b.edge - 0.15 * b.held + 0.03 * on_top
-    // Folds wear where the wearer and the world rub them, which the marks of the file say.
-    let used = 0.5 + 0.5 * std.f32.clamp(marks * 5.0, 0.0, 1.0)
+    // Folds wear where the wearer and the world rub them, which the marks of the file say, and in every wash. Raw cloth has no pale folds.
+    let used = 0.5 * std.f32.min(w.fade / WASHED, 1.0) + 0.5 * std.f32.clamp(marks * 5.0, 0.0, 1.0)
     let broken = std.f32.max(0.55 + 0.6 * wander2(24 + piece, bolt.x / 0.013, bolt.y / 0.013) + 0.45 * wander2(25 + piece, bolt.x / 0.004, bolt.y / 0.004), 0.0)
     let faded = w.fade * (0.82 + 0.55 * marks) + w.uneven * (rub + 0.52 * marks + 0.52 * creases + 0.055 * streaks + used * (0.06 * fold.stands + 0.34 * fold.line * (0.4 + 0.6 * broken) - 0.12 * fold.deep)) + 0.012 * clouds
     std.f32.clamp(faded / MOST_GONE, 0.0, 1.0)

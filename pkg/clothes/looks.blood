@@ -11,6 +11,7 @@ pub fn look_of(stuff: str, dye: Option<math.Vec3>) -> Look {
         "brass" => Look { color: math.Vec3.new(0.70, 0.54, 0.27), rough: 0.36, metal: true }
         "steel" => Look { color: math.Vec3.new(0.56, 0.56, 0.55), rough: 0.48, metal: true }
         "nickel" => Look { color: math.Vec3.new(0.66, 0.62, 0.56), rough: 0.45, metal: true }
+        "gunmetal" => Look { color: math.Vec3.new(0.30, 0.28, 0.26), rough: 0.42, metal: true }
         "horn" => Look { color: math.Vec3.new(0.1, 0.06, 0.035), rough: 0.35, metal: false }
         "shell" => Look { color: math.Vec3.new(0.74, 0.72, 0.68), rough: 0.22, metal: false }
         "wood" => Look { color: math.Vec3.new(0.27, 0.16, 0.085), rough: 0.6, metal: false }
