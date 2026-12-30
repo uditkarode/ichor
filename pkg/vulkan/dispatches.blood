@@ -19,6 +19,7 @@ priv const SHADER_WRITE: u32 = 0x40
     frame: u64 = 0, frame_at: u64 = 0, pipeline: u64 = 0
     push: PushData = PushData { a: 0, b: 0, c: 0, d: 0, width: 0, height: 0 }
     commands: u64 = 0, space: u64 = 0, layout: u64 = 0, sets: u64 = 0
+    storage: StorageSync = StorageSync {}
     barrier: u64 = 0, bind_pipeline: u64 = 0, bind_sets: u64 = 0, push_set: u64 = 0
     constants: u64 = 0, dispatch: u64 = 0, dispatch_indirect: u64 = 0
 }
@@ -26,7 +27,7 @@ priv const SHADER_WRITE: u32 = 0x40
 fn State.recording(s: State) -> Recording {
     Recording {
         space: s.desk, layout: s.layout, sets: s.sets
-        barrier: s.calls.barrier, bind_pipeline: s.calls.bind_pipeline, bind_sets: s.calls.bind_sets
+        storage: s.storage, barrier: s.calls.barrier, bind_pipeline: s.calls.bind_pipeline, bind_sets: s.calls.bind_sets
         push_set: s.calls.push_set, constants: s.calls.push
         dispatch: s.calls.dispatch, dispatch_indirect: s.calls.dispatch_indirect
     }
@@ -85,7 +86,55 @@ priv fn Dispatches.access(c: Dispatches, stages: u64) -> u32 {
     if stages & STAGE_INDIRECT != 0 { mask | INDIRECT_READ } else { mask }
 }
 
+/// A direct compute dependency between shaders that only exchange
+/// storage buffers. The stages and access flags are fixed, so the
+/// same dependency can be used throughout the life of the device.
+@repr(C) @derive(Copy) struct StorageSync { call: u64 = 0, dependency: u64 = 0 }
+
+priv const STORAGE_READ: u64 = 0x2_0000_0000
+priv const STORAGE_WRITE: u64 = 0x4_0000_0000
+
+@repr(C) @derive(Copy) priv struct MemoryBarrier2 {
+    kind: u32 = 1000314000, next: u64 = 0
+    from_: u64 = STAGE_COMPUTE, before: u64 = STORAGE_WRITE
+    to: u64 = STAGE_COMPUTE, after: u64
+}
+
+@repr(C) @derive(Copy) priv struct DependencyInfo {
+    kind: u32 = 1000314003, next: u64 = 0, flags: u32 = 0
+    count: u32 = 1, memory: u64
+    buffer_count: u32 = 0, buffers: u64 = 0, image_count: u32 = 0, images: u64 = 0
+}
+
+fn storage_sync(life: Lifetime, call: u64) -> StorageSync needs { Sys, std.Unsafe } {
+    if call == 0 { return StorageSync {} }
+    let size = std.mem.size_of<DependencyInfo>()
+    let at = life.host(size + std.mem.size_of<MemoryBarrier2>())
+    store(at + size, MemoryBarrier2 { after: STORAGE_READ | STORAGE_WRITE })
+    store(at, DependencyInfo { memory: at + size })
+    StorageSync { call, dependency: at }
+}
+
+priv fn Dispatches.storage_between(c: Dispatches, from_: u64, to: u64) -> bool {
+    c.frame_access == 0 && from_ == STAGE_COMPUTE && to == STAGE_COMPUTE
+}
+
+test "storage dependencies leave indirect and frame access on the general path" {
+    assert std.mem.size_of<MemoryBarrier2>() == 48 && std.mem.size_of<DependencyInfo>() == 64
+    let both = STAGE_COMPUTE | STAGE_INDIRECT
+    let c = Dispatches {}
+    assert c.storage_between(STAGE_COMPUTE, STAGE_COMPUTE)
+    assert !c.storage_between(both, STAGE_COMPUTE) && !c.storage_between(STAGE_COMPUTE, both)
+    assert !c.storage_between(STAGE_COMPUTE, STAGE_INDIRECT)
+    c.separate(false)
+    assert !c.storage_between(STAGE_COMPUTE, STAGE_COMPUTE)
+}
+
 fn Recording.between_dispatches(s: Recording, mut d: Desk, from_: u64, to: u64) needs { Call, std.Unsafe } {
+    if s.storage.call != 0 && s.dispatches.storage_between(from_, to) {
+        let _ = Call.c2(s.storage.call, s.commands, s.storage.dependency)
+        return
+    }
     let memory = d.put(MemoryBarrier { before: SHADER_WRITE, after: s.dispatches.access(to) })
     let _ = Call.c10(s.barrier, s.commands, from_, to, 0, 1, memory, 0, 0, 0, 0)
 }
@@ -105,6 +154,7 @@ test "120 dependent compute groups use 119 compute barriers even with empty pass
                 assert from_ == STAGE_COMPUTE && to == STAGE_COMPUTE
                 let frame = if (i - 1) % 3 == 0 { UNIFORM_READ } else { 0u32 }
                 assert group.access(to) == (SHADER_READ | SHADER_WRITE | frame)
+                assert group.storage_between(from_, to) == (frame == 0)
                 barriers += 1
             }
             if i % 2 == 0 { assert group.next(false) == (0u64, 0u64) }
