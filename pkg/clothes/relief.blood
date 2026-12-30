@@ -363,7 +363,8 @@ priv fn Garment.finishes(g: Garment, shapes: [Shape]) -> Vec<Vec<Finish>> {
     }
     for z in g.fastenings {
         if z.kind != "zip" { continue }
-        if z.at is .Along { side } { out[side.piece.to_u64()][side.edge.to_u64()].ending = .Tongue }
+        // Its tape goes on below the other side, also where a piece behind the opening is sewn along it.
+        if z.at is .Along { side } { out[side.piece.to_u64()][side.edge.to_u64()].ending = .Tongue; out[side.piece.to_u64()][side.edge.to_u64()].other = .None }
         if z.to is .Some(.Along { side }) {
             let t = thickness(g.piece(side.piece).fabric) * PRESSED
             // The fold has to lie on the other side, all of it.

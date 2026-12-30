@@ -35,7 +35,7 @@ fn Maker.button(m: Maker, f: Fastening) -> Vec<Part> {
     let .Spot { piece, at } = f.at else { return [] }
     let r = f.size * 0.5
     let out = Part { stuff: .Metal { of: f.of.clone(), dye: f.dye } }
-    let (on, place) = if f.closed { if f.to is .Some(.Spot { piece: p, at: q }) { (p, q) } else { (piece, at) } } else { (piece, at) }
+    let (on, place) = if f.closed > 0.0 { if f.to is .Some(.Spot { piece: p, at: q }) { (p, q) } else { (piece, at) } } else { (piece, at) }
     let through = if f.to is .Some(.Spot { piece: p, at: q }) { m.thick_at(p, q) } else { 2.0 * thickness(m.garment.piece(piece).fabric) }
     let shank = if on == piece && place == at { through + 0.0006 } else { 0.0004 }
     let outline = if f.face == "dished" { DISHED[..].to_vec() } else { RINGED[..].to_vec() }

@@ -590,18 +590,21 @@ priv fn Made.fasten(mut m: Made, g: Garment) fails { Fault } {
             }
             _ => continue
         }
-        m.sheet.fastenings.push(ichor.cloth.Fastening { name: f.name.clone(), pairs, strength: strength_of(f.kind), closed: if f.closed { 1.0 } else { 0.0 } })
+        m.sheet.fastenings.push(ichor.cloth.Fastening { name: f.name.clone(), pairs, strength: strength_of(f.kind), closed: f.closed })
     }
 }
 
-/// The points of the sheet on the two sides of each closed zip that are beside each other.
+/// How many of so many pairs are closed, from the first one on.
+fn closed_of(pairs: u64, share: f32) -> u64 { std.f32.round(share * pairs.to_f32()).to_u64() }
+
+/// The points of the sheet on the two sides of each zip that are beside each other, as far as it is closed.
 fn Made.zipped(m: Made, g: Garment) -> Vec<(u32, u32)> {
     let out: Vec<(u32, u32)> = []
-    for f in g.fastenings { if f.closed { if f.at is .Along { side: x } { if f.to is .Some(.Along { side: y }) {
+    for f in g.fastenings { if f.at is .Along { side: x } { if f.to is .Some(.Along { side: y }) {
         let (a, b) = (m.cuts[x.piece.to_u64()].clone(), m.cuts[y.piece.to_u64()].clone())
         let (low, high) = (a.edges[x.edge.to_u64()].clone(), b.edges[y.edge.to_u64()].clone())
-        for k in 0..low.len() { out.push((a.points[low[k].to_u64()], b.points[high[high.len() - 1 - k].to_u64()])) }
-    } } } }
+        for k in 0..closed_of(low.len(), f.closed) { out.push((a.points[low[k].to_u64()], b.points[high[high.len() - 1 - k].to_u64()])) }
+    } } }
     out
 }
 

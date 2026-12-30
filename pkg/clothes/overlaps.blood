@@ -88,7 +88,7 @@ fn Made.closings(m: Made, g: Garment) -> Vec<Cover> {
     let out: Vec<Cover> = []
     let known: Vec<(u32, u32)> = []
     for f in g.fastenings {
-        if !f.closed { continue }
+        if f.closed == 0.0 { continue }
         let .Spot { piece: low, at: p } = f.at else { continue }
         let .Some(.Spot { piece: high, at: q }) = f.to else { continue }
         if low.to_u64() >= g.panels.len() || high.to_u64() >= g.panels.len() || known.contains((low, high)) { continue }

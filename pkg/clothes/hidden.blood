@@ -53,7 +53,7 @@ priv fn Relief.on_panel(r: Relief, g: Garment, piece: u32, at: math.Vec2) -> mat
 fn Garment.covers(g: Garment, r: Relief, simulated: [bool]) -> Vec<Overlap> {
     let out: Vec<Overlap> = []
     for f in g.fastenings {
-        if !f.closed { continue }
+        if closed_of(1, f.closed) == 0 { continue }
         let .Spot { piece: low, at: p } = f.at else { continue }
         let .Some(.Spot { piece: high, at: q }) = f.to else { continue }
         if low.to_u64() >= g.panels.len() || high.to_u64() >= g.panels.len() || out.any(|c| c.low == low && c.high == high) { continue }

@@ -169,7 +169,7 @@ test "a closed button lies on the cloth with its hole, and an open one leaves ro
             let .Some(f) = all.find(|f| f.name == name) else { std.test.fail_msg("nothing is called $name"); return }
             let .Spot { piece: low, at: p } = f.at else { return }
             let .Some(.Spot { piece: high, at: q }) = f.to else { return }
-            let (shut, open) = (m.metal(f), m.metal(Fastening { closed: false, ..f.clone() }))
+            let (shut, open) = (m.metal(f), m.metal(Fastening { closed: 0.0, ..f.clone() }))
             // The head and the round back that holds it, both of metal.
             assert shut.len() == 2 && open.len() == 2
             let head = f.size * 0.5 * 0.255
