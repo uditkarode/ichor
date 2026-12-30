@@ -633,6 +633,8 @@ def dress(path):
             for kind in ("images", "textures"):
                 if kind in grown:
                     grown[kind] += 1
+        # The pictures of scans stretch, and the ways of the warp in this one are those of pieces that are laid flat.
+        x["look"]["extras"]["threads"] = "flat"
     put(path, json.dumps(g).encode())
     return f"{path.stem}: dressed"
 

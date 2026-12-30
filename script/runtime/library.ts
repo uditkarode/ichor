@@ -63,7 +63,7 @@ export function takeModels(files: Files, library: Library): Refusal[] {
     if (f.why || files.models.has(name) || files.materials.has(name) || files.bases.has(name)) continue
     files.models.set(name, { size: f.size, file: f.file, turn: 180 })
     files.clips_there.set(name, f.clips)
-    if (f.missing.length && used(files).has(name)) out.push(new Refusal(f.missing.join(". "), { at: `assets/${f.file}`, example: `ichor add model from=assets/${f.file} game=GAME` }))
+    if (f.missing.length && used(files).has(name)) out.push(new Refusal(f.missing.join(". "), { at: `assets/${f.file}`, example: `ichor add model assets/${f.file} game=GAME` }))
   }
   const named = used(files)
   for (const f of library.files) if (f.why && named.has(nameOf(f.file)) && !files.models.has(nameOf(f.file)) && !files.kinds.has(nameOf(f.file))) out.push(new Refusal(`it can't be read: ${f.why}`, { at: `assets/${f.file}` }))

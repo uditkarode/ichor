@@ -1005,6 +1005,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.uint("thrown_suns", thrown.len().to_u32())
     for k in 0..THROWN_SUNS { b.float3("throwing_$k", if k < thrown.len() { thrown[k] } else { math.Vec3.Y }) }
     b.float3("edges", math.Vec3.new(w.edges.0, w.edges.1, w.edges.2))
+    b.float("street", w.street)
     b.uint("cache_size", CACHE_CELLS)
     b.uint("cache_memory", m.cache_memory)
     b.float("near", NEAR)
@@ -1858,6 +1859,7 @@ test "glass keeps one light map per vessel but only one batch of sums" {
         let count = VESSELS_AT_ONCE + 3
         for i in 0..count {
             let object = scene.add_object("glass $i", false)
+            scene.objects[object.to_u64()].vessel = true
             scene.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
         }
         let view_ = scene.view
@@ -2156,7 +2158,8 @@ priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending) needs { ichor.gpu.Gp
     for v in b.vertices { ichor.gpu.Gpu.dispatch(pass, figures, r.blocks, w.block, [v.part, v.source_shift, v.first_bone, v.previous], v.count, 1) }
     for v in b.blown {
         let kernel = if v.body { breathe } else if v.cloth { cloth } else { leaves }
-        ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [v.first, r.world.place_of(v.instance), if v.alone { 1 } else { 0 }, v.motion], v.vertices, 1)
+        let tells = if v.cloth { v.framed } else { v.alone }
+        ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [v.first, r.world.place_of(v.instance), if tells { 1 } else { 0 }, v.motion], v.vertices, 1)
     }
     for v in b.held { ichor.gpu.Gpu.dispatch(pass, hold, r.blocks, w.block, [v.0, 0, 0, 0], v.1, 1) }
     for v in b.rested { ichor.gpu.Gpu.dispatch(pass, hold, r.blocks, w.block, [v.0, 1, 0, 0], v.1, 1) }
@@ -3025,8 +3028,8 @@ test "only solids and their proxies need bounce triangles" {
         let dev = ichor.gpu.Gpu.open(Set.new(), "")?
         defer ichor.gpu.Gpu.close(dev)
         let s = ichor.scene.Scene.new()
-        for flags in [0u32, ichor.scene.MATERIAL_GLASS, ichor.scene.MATERIAL_BLEND, ichor.scene.MATERIAL_STRANDS, ichor.scene.MATERIAL_CUTOUT] {
-            let material = s.add_material("surface", ichor.scene.Material { flags })
+        for (flags, matter) in [(0u32, ichor.scene.Matter.Plain), (ichor.scene.MATERIAL_GLASS, .Plain), (ichor.scene.MATERIAL_BLEND, .Plain), (ichor.scene.MATERIAL_BLEND, .Decal), (ichor.scene.MATERIAL_STRANDS, .Plain), (ichor.scene.MATERIAL_CUTOUT, .Plain)] {
+            let material = s.add_material("surface", ichor.scene.Material { flags, matter })
             let mesh = s.add_box(math.Vec3.ONE, material)
             let object = s.add_object("box", false)
             s.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
@@ -3037,7 +3040,7 @@ test "only solids and their proxies need bounce triangles" {
             }
         }
         let w = World.load(dev, move s, 64, "shaders")?
-        assert w.facet_counts == [12u32, 0, 0, 12, 0, 0]
+        assert w.facet_counts == [12u32, 0, 0, 0, 12, 0, 0]
         assert w.facets.size == 24 * 12
     }
 }
