@@ -134,8 +134,8 @@ def only(moves, name, clip):
     """The clip of a file that a movement is made of: the one that `MOVES` names, or the only one that there is."""
     if clip is None and len(moves.clips) > 1:
         raise Refused(f"{moves.path.name} has {len(moves.clips)} clips. Say in MOVES which one {name} is made of", moves.clips, f'"clip": "{next(iter(moves.clips))}"')
-    if clip is not None and clip not in moves.clips:
-        raise Refused(f"{name} is made of the clip {clip!r}, which {moves.path.name} does not have", moves.clips)
+    if clip is not None:
+        moves.need(clip)
     return clip or next(iter(moves.clips))
 
 
@@ -155,6 +155,8 @@ def main():
         tells["hands"] = {s: np.round(at[len(at) // 2, std.index[f"{s} Hand"]], 2).tolist() for s in "LR"}
         write(made, times, name, PEOPLE / "clips" / f"{name}.gltf")
         sheet(doll, m, times, ROOT / "out/moves" / f"{name}.png", name, scale=170)
+        if notes := moves.left_out + source.notes:
+            tells["notes"] = notes
         print(json.dumps(tells), flush=True)
     if "pull_up" in PATHS:
         path = PATHS["pull_up"]

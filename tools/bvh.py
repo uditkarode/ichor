@@ -3,7 +3,10 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from figure_motion import Motion, matrices
-from figure_read import Refused
+from figure_read import Refused, left_out
+
+# What a channel can move, in small letters.
+MOVES = tuple(f"{way}{what}" for way in "xyz" for what in ("position", "rotation"))
 
 
 def read(path):
@@ -43,6 +46,11 @@ def read(path):
     data = data.reshape(count, width)
     if count < 2:
         raise Refused(f"{path.name} has no motion in it")
+    others = [(k, name, c) for k, (name, c) in enumerate((n, c) for n, own in zip(out.names, channels) for c in own) if c.lower() not in MOVES]
+    if moved := [f"{name} {c}" for k, name, c in others if np.ptp(data[:, k]) > 0]:
+        raise Refused(f"{path.name} has channels that are neither a position nor a rotation, and they change over the clip: {', '.join(moved)}. Export it without them")
+    for c in dict.fromkeys(c for _, _, c in others):
+        out.left_out.append(left_out(path.name, f"the channel {c} of", "bone", [n for _, n, own in others if own == c], "It is neither a position nor a rotation, and stays the same over the clip"))
     offsets = np.array(offsets)
     still = np.tile([0.0, 0.0, 0.0, 1.0], (len(offsets), 1))
     out.rest = matrices(offsets, still, np.ones_like(offsets))
@@ -54,9 +62,9 @@ def read(path):
         for i, own in enumerate(channels):
             v = data[pick, first : first + len(own)]
             first += len(own)
-            turns = [k for k, c in enumerate(own) if c.endswith("rotation")]
+            turns = [k for k, c in enumerate(own) if c.lower() in MOVES and c.lower().endswith("rotation")]
             for k, c in enumerate(own):
-                if c.endswith("position"):
+                if c.lower() in MOVES and c.lower().endswith("position"):
                     m[:, i, "XYZ".index(c[0].upper())] = v[:, k]
             if turns:
                 t[:, i] = Rotation.from_euler("".join(own[k][0].upper() for k in turns), v[:, turns], degrees=True).as_quat().reshape(-1, 4)

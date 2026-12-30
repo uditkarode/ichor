@@ -20,12 +20,20 @@ ASIDE = 30
 class Motion:
     """The nodes of a file with their places at rest, and what moves them. `clips` has the seconds between which each of them goes on,
     `extras` what the file says about it, and `at(name, times)` gives the matrices of all nodes beside their parents, for each time.
-    `joints` are the nodes that move skin."""
+    `joints` are the nodes that move skin, `still` has the animations that move no bones, each with what it moves, and `left_out` a line for
+    each kind of thing in the file that is not taken."""
 
     def __init__(self, path):
         self.path, self.names, self.parents, self.rest, self.joints, self.clips, self.extras, self.aims = path, [], [], [], set(), {}, {}, {}
+        self.still, self.left_out = {}, []
         # What a body has beside them, as figure_told.py reads it.
         self.parts, self.looks, self.humanoid = [], [], {}
+
+    def need(self, name, example=""):
+        """Refuses a clip that the file does not have, or that moves no bones."""
+        if name not in self.clips:
+            why = f"the clip {name!r} of {self.path.name} moves {self.still[name]}" if name in self.still else f"{self.path.name} has no clip {name!r}"
+            raise Refused(why, list(self.clips), example)
 
     def order(self):
         done, out = set(), []
@@ -118,8 +126,13 @@ def from_gltf(path):
     for i, a in enumerate(g.get("animations", [])):
         curves = [curve(f, a["samplers"][c["sampler"]], c["target"], len(nodes)) for c in a["channels"] if "node" in c["target"] and c["target"]["path"] in WIDE]
         name = str(a.get("name") or f"clip_{i}")
+        shapes = any(c["target"].get("path") == "weights" for c in a["channels"])
         if not curves:
+            out.still[name] = "blend shapes and no bones" if shapes else "no bones"
+            f.leave("", "animation", name, f"They move {out.still[name]}")
             continue
+        if shapes:
+            f.leave("the blend shapes in", "animation", name, "A clip moves bones alone")
         own[name] = curves
         if name in out.clips:
             raise Refused(f"{path.name} has two clips with the name {name}. Give each its own")
@@ -132,7 +145,7 @@ def from_gltf(path):
             {"translation": m, "rotation": t, "scale": s}[c.path][:, c.node] = between(c.keys, c.values, times, c.how)
         return about @ matrices(m, t, s) if out.vrm == "0" else matrices(m, t, s)
 
-    out.at = at
+    out.at, out.left_out = at, f.left_out()
     return out
 
 
@@ -148,7 +161,7 @@ def read(path):
     except figure_read.DAMAGED as e:
         raise Refused(f"{path.name} is damaged, or it is no {path.suffix.lower()[1:]} file: {type(e).__name__} {e}") from None
     if not out.clips:
-        raise Refused(f"{path.name} has no animation in it")
+        raise Refused(f"{path.name} has no animation in it" + (f" that moves bones. {'; '.join(f'{n} moves {what}' for n, what in out.still.items())}" if out.still else ""))
     return out
 
 

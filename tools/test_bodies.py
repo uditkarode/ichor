@@ -724,6 +724,46 @@ class Clips(Case):
         self.assertEqual({n for n in re.findall(r'\("(\w+)", \.', deeds)} - every, set())
         self.assertIn(re.search(r'RELOADS: str = "(\w+)"', play)[1], every)
 
+    def test_animations_that_move_no_bones_are_told(self):
+        whole = {"does": "salutes", "speed": 0.0, "loops": "no"}
+
+        def shapes(body, name, path="weights"):
+            """An animation that moves the shape of the eyes, or something that is no node."""
+            at = body.numbers(np.array([0.0, 1.0]), "SCALAR", min=[0.0], max=[1.0])
+            target = {"node": len(body.order), "path": path} if path == "weights" else {"path": path}
+            body.g.setdefault("animations", []).append({"name": name, "samplers": [{"input": at, "output": body.numbers(np.array([0.0, 1.0]), "SCALAR")}], "channels": [{"sampler": 0, "target": target}]})
+
+        body = Body()
+        shapes(body, "blinks")
+        shapes(body, "smiles")
+        shapes(body, "shines", "pointer")
+        path = self.body(SALUTE, "hello", body=body)
+        told = ["moves.glb: left out 2 animations: blinks, smiles. They move blend shapes and no bones", "moves.glb: left out 1 animation: shines. They move no bones"]
+        self.assertEqual(self.add(path, **whole, name="hello")["notes"], told)
+        self.refused(lambda: self.add(path, **whole, clip="blinks", name="blinks"), "the clip 'blinks' of moves.glb moves blend shapes and no bones")
+        self.assertEqual(self.refused(lambda: self.add(path, **whole, clip="hallo", name="hallo"), "moves.glb has no clip 'hallo'")["failed"][0]["valid"], ["hello"])
+        with self.assertRaisesRegex(Refused, "the clip 'shines' of moves.glb moves no bones"):
+            moves.only(motion.read(path), "act_wave", "shines")
+        # One that moves both keeps its bones.
+        body = Body()
+        shapes(body, "hello")
+        both = body.g.pop("animations")[0]
+        body.clip("hello", SALUTE)
+        own = body.g["animations"][0]
+        own["samplers"].append(both["samplers"][0])
+        own["channels"].append({"sampler": len(own["samplers"]) - 1, "target": both["channels"][0]["target"]})
+        notes = self.add(body.write(self.folder / "moves.glb"), **whole, name="hello")["notes"]
+        self.assertEqual(notes, ["moves.glb: left out the blend shapes in 1 animation: hello. A clip moves bones alone"])
+        body = Body()
+        shapes(body, "blinks")
+        self.refused(lambda: motion.read(body.write(self.folder / "moves.glb")), "moves.glb has no animation in it that moves bones. blinks moves blend shapes and no bones")
+
+    def test_what_nobody_reads_in_the_extras_is_told(self):
+        said = {"does": "salutes", "speed": 0, "loops": False}
+        self.assertNotIn("notes", self.add(self.body(SALUTE, "hello", said)))
+        notes = self.add(self.body(SALUTE, "hello", said | {"mood": "glad", "hight": "seat"}))["notes"]
+        self.assertEqual(notes, ["moves.glb: left out mood, hight in the extras of the clip 'hello'. It can say does, speed, loops, way, height, stands there"])
+
     def test_a_hand_without_knuckles_says_where_it_points(self):
         bones = {b: n for b, n in SAID["bones"].items() if "Proximal" not in b or "Thumb" in b}
         whole = {"name": "hello", "does": "salutes", "speed": 0.0, "loops": "no"}
@@ -779,6 +819,23 @@ class Library(Case):
             path.write_text(BVH + data)
             self.refused(lambda: bvh.read(path), "walk.bvh says that it has 3 moments with 6 numbers each, which are 18", words)
 
+    def test_channels_that_nothing_reads(self):
+        path, line = self.folder / "walk.bvh", "0 90 0 0 45 0 1 1\n"
+        text = BVH.replace("CHANNELS 6", "CHANNELS 8").replace("Yrotation", "Yrotation Xscale Yscale")
+        path.write_text(text + line * 3)
+        out = bvh.read(path)
+        why = "It is neither a position nor a rotation, and stays the same over the clip"
+        self.assertEqual(out.left_out, [f"walk.bvh: left out the channel {c} of 1 bone: Hips. {why}" for c in ("Xscale", "Yscale")])
+        path.write_text(text + line * 2 + line.replace("1 1", "1 2"))
+        self.refused(lambda: bvh.read(path), "walk.bvh has channels that are neither a position nor a rotation, and they change over the clip: Hips Yscale")
+        # Some write them in capitals.
+        path.write_text(BVH.replace("Xrotation", "XROTATION").replace("Yposition", "YPOSITION") + "0 90 0 0 45 0\n" * 3)
+        capitals = bvh.read(path)
+        self.assertEqual(capitals.left_out, [])
+        for a in (out, capitals):
+            m = a.at("walk", np.array([0.0]))[0, 0]
+            np.testing.assert_allclose((m[1, 3], m[1, 1]), (90, np.cos(np.pi / 4)), atol=1e-6)
+
     def test_each_movement_says_where_it_is_from(self):
         for name in moves.MOVES:
             site, _, given = moves.told(name)
@@ -791,11 +848,11 @@ class Library(Case):
                 self.refused(lambda: moves.told("act_kick"), words)
 
     def test_a_file_with_several_clips_needs_the_one_that_is_meant(self):
-        path = types.SimpleNamespace(name="kick.glb")
-        one, two = (types.SimpleNamespace(path=path, clips=dict.fromkeys(c)) for c in (["A"], ["A", "B"]))
+        one, two = (motion.Motion(pathlib.Path("kick.glb")) for _ in range(2))
+        one.clips, two.clips = dict.fromkeys("A"), dict.fromkeys("AB")
         self.assertEqual((moves.only(one, "act_kick", None), moves.only(two, "act_kick", "B")), ("A", "B"))
         self.assertEqual(self.refused(lambda: moves.only(two, "act_kick", None), "kick.glb has 2 clips")["failed"][0]["valid"], ["A", "B"])
-        self.refused(lambda: moves.only(one, "act_kick", "B"), "act_kick is made of the clip 'B'")
+        self.refused(lambda: moves.only(one, "act_kick", "B"), "kick.glb has no clip 'B'")
 
 
 STILL = np.zeros((2, 3))

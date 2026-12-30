@@ -13,7 +13,8 @@ seconds of it, counted from --begin. With seat the hips are where those of someo
 are, and with file they are as high above the ground as in the file, whose ground is y = 0.
 The file can say does, speed, loops, way, height and stands itself, in the extras of its animation. It says what its bones are as a body does,
 with those of VRM or in NAME.body.json beside it. The tool writes GAME/assets/clips/NAME.gltf, with the clip for women and for men, and pictures
-of it to GAME/out/NAME.png. What it prints is JSON. `notes` in it has what the tool took for granted about the pose at rest.
+of it to GAME/out/NAME.png. What it prints is JSON. `notes` in it has what the tool left out of the file, and what it took for granted about the
+pose at rest.
 """
 import argparse
 import json
@@ -49,6 +50,8 @@ HEIGHTS = {
     "ground": "the lower foot of someone who stands, walks, crouches or kneels", "seat": "the seat of someone who sits on something",
     "water": "the hips of someone who swims, as high as those of someone who stands", "file": "the ground of the file, at y = 0, for someone who lies, hangs or jumps",
 }  # fmt: skip
+# What the extras of an animation can say about its clip.
+SAYS = ("does", "speed", "loops", "way", "height", "stands")
 OPTIONS = {"does": "", "speed": 0.0, "loops": False, "way": "", "begin": None, "end": None, "by_hips": False, "height": "ground", "stretch": 1.0, "change": None, "stands": None}
 
 
@@ -277,7 +280,7 @@ def stood(said, height):
 def says_what(args, moves, clip):
     """What the arguments and the file say about a clip, and refusals for what neither says or says wrongly."""
     own, at, wrong = moves.extras[clip], f" for the clip {clip!r}", []
-    said = {k: getattr(args, k) if getattr(args, k) not in (None, "") else own.get(k) for k in ("does", "speed", "loops", "way", "height", "stands")}
+    said = {k: getattr(args, k) if getattr(args, k) not in (None, "") else own.get(k) for k in SAYS}
     if isinstance(said["loops"], str):
         said["loops"] = {"yes": True, "no": False}.get(said["loops"], said["loops"])
     if not isinstance(said["does"], str) or not said["does"].strip():
@@ -319,9 +322,9 @@ def add(args):
     if not game.is_dir():
         raise Refused(f"there is no game in {game}. Make one with: ichor new {game}", (), EXAMPLE)
     moves = motion.read(path)
-    if args.clip and args.clip not in moves.clips:
-        raise Refused(f"{path.name} has no clip {args.clip!r}", list(moves.clips), f"{EXAMPLE} clip={next(iter(moves.clips))}")
-    clips, about = [args.clip] if args.clip else list(moves.clips), ("name", "does", "speed", "loops", "way", "height", "stands", "begin", "end", "rest")
+    if args.clip:
+        moves.need(args.clip, f"{EXAMPLE} clip={next(iter(moves.clips))}")
+    clips, about = [args.clip] if args.clip else list(moves.clips), ("name", *SAYS, "begin", "end", "rest")
     if len(clips) > 1 and any(getattr(args, k) not in (None, "") for k in about):
         raise Refused(f"{path.name} has {len(clips)} clips. Say with clip= which one {'=, '.join(about)}= are about", clips, f'{EXAMPLE} clip="{clips[0]}"')
     source, library, of_library = source_of(moves, args.rest, clips[0]), Library(), taken()
@@ -349,7 +352,9 @@ def add(args):
         use = f'self.act("{name}")' + (f', or self.stance("{name}") for as long as it takes' if how.way else "")
         out.append(told | {"file": str(file), "sheet": str(pictures), "use": use})
     source.on(library.std["man"])
-    notes = source.notes + [f"the file lacks {x}" for x in figure_told.hands([b for b, n in STANDARD.items() if n in source.rig.of])]
+    bones = [b for b, n in STANDARD.items() if n in source.rig.of]
+    notes = moves.left_out + [f"{path.name}: left out {', '.join(more)} in the extras of the clip {c!r}. It can say {', '.join(SAYS)} there" for c in clips if (more := [k for k in moves.extras[c] if k not in SAYS])]
+    notes += source.notes + [f"the file lacks {x}" for x in figure_told.hands(bones)]
     answer = {"ok": True, "clips": out, "source": moves.source, "license": moves.license, "next": "Put a line for each file into credits.txt of the game: where it is from, and its license"}
     return answer | ({"notes": notes} if notes else {})
 
