@@ -1,0 +1,92 @@
+/// Says what the steps of the solver leave of a fabric.
+namespace ichor.cloth
+
+/// Seconds of a small step of the solver.
+pub const STEP: f32 = 1.0 / 7200.0
+
+/// By this share a meter of cloth may get longer under its own weight. Triangles that are so low that a step only carries cloth that gives more are too fine.
+pub const LONGER_MOST: f32 = 0.05
+
+/// What is left of a fabric in a sheet. A step only carries so much stiffness for the weight of a triangle and for how high it is where it is lowest, so cloth of fine triangles is softer than
+/// its fabric.
+@derive(Copy) pub struct Kept {
+    pub sheet: u32 = 0
+    pub fabric: u32 = 0
+    /// Newtons a meter against stretching along the yarns in the triangle that keeps the least of it, and what the fabric has there.
+    pub stretch: f32 = 0.0
+    pub had: f32 = 0.0
+    /// By what share a meter of such cloth gets longer under its own weight. It is 0 where nothing had to go.
+    pub longer: f32 = 0.0
+    /// The share of the stiffness against bending that is left where the most of it had to go.
+    pub bend: f32 = 1.0
+    /// How many triangles are too fine, the finest one, and how high it is where it is lowest, in meters.
+    pub too_fine: u32 = 0
+    pub finest: u32 = 0
+    pub height: f32 = 0.0
+}
+
+/// What is left of each fabric in each sheet, for whoever makes sheets.
+pub fn Cloth.kept(cloth: Cloth) -> Vec<Kept> { cloth.layout(STEP).kept }
+
+priv fn rounded(v: f32, by: f32) -> f32 { std.f32.round(v * by) / by }
+
+/// What whoever made the sheet should know, with the name of the fabric, or nothing when all of it is left.
+pub fn Kept.says(k: Kept, name: str) -> Option<str> {
+    if k.longer == 0.0 && k.bend > 0.99 { return .None }
+    let said = "$name keeps"
+    if k.longer > 0.0 { said = "$said ${std.f32.round(k.stretch).to_u32()} of its ${std.f32.round(k.had).to_u32()} newtons a meter against stretching, so that a meter of it gets ${rounded(k.longer * 100.0, 10.0)} % longer under its own weight" }
+    if k.bend <= 0.99 { said = "$said${if k.longer > 0.0 { ", and" } else { "" }} ${std.f32.round(k.bend * 100.0).to_u32()} % of its stiffness against bending" }
+    said = "$said, where its triangles are the finest."
+    // What it gets longer goes with one over the height squared.
+    if k.too_fine > 0 { said = "$said ${k.too_fine} of them are too fine: number ${k.finest} is ${rounded(k.height * 1000.0, 10.0)} mm high and should be at least ${rounded(k.height * std.f32.sqrt(k.longer / LONGER_MOST) * 1000.0 + 0.05, 10.0)} mm." }
+    .Some(said)
+}
+
+priv fn Layout.kept_of(mut l: Layout, sheet: u32, fabric: u32) -> u64 {
+    for i in 0..l.kept.len() { if l.kept[i].sheet == sheet && l.kept[i].fabric == fabric { return i } }
+    l.kept.push(Kept { sheet, fabric })
+    l.kept.len() - 1
+}
+
+/// Notes what is left of the stiffness of a triangle against stretching. `gives` is what the solver adds to it at first.
+fn Layout.note_stretch(mut l: Layout, sheet: u32, number: u32, t: Triangle, f: Fabric, held: Carried, gives: f32) {
+    let k = l.kept_of(sheet, t.fabric)
+    for (left, had) in [(held.weft / (1.0 + gives), f.weft), (held.warp / (1.0 + gives), f.warp)] {
+        if left > 0.99 * had { continue }
+        let longer = 9.81 * f.weight / left
+        if longer > LONGER_MOST { l.kept[k].too_fine += 1 }
+        if longer > l.kept[k].longer {
+            let long = std.f32.max(t.bolt[0].distance(t.bolt[1]), std.f32.max(t.bolt[1].distance(t.bolt[2]), t.bolt[2].distance(t.bolt[0])))
+            l.kept[k] = Kept { stretch: left, had, longer, finest: number, height: 2.0 * t.bolt_area().abs() / long, ..l.kept[k] }
+        }
+        // One triangle counts once.
+        if longer > LONGER_MOST { return }
+    }
+}
+
+fn Layout.note_bend(mut l: Layout, sheet: u32, fabrics: (u32, u32), left: f32) {
+    for f in [fabrics.0, fabrics.1] {
+        let k = l.kept_of(sheet, f)
+        l.kept[k].bend = std.f32.min(l.kept[k].bend, left)
+    }
+}
+
+test "a sheet says what is left of its fabric, and which triangle is too fine" {
+    let silk = Fabric { weight: 0.072, thickness: 0.00022, warp: 2550.0, weft: 19500.0, both: 100.0, shear: 13.8, bend_warp: 1.86e-6, bend_bias: 3.0e-6, bend_weft: 6.18e-6 }
+    let jersey = Fabric { weight: 0.145, warp: 100.0, weft: 50.0, both: 10.0, shear: 20.0, bend_warp: 2.0e-6, bend_bias: 2.0e-6, bend_weft: 2.0e-6 }
+    let cloth = Cloth { sheets: [grid(0.2, 0.2, 0.01, 0), grid(0.2, 0.2, 0.01, 1)], fabrics: [silk, jersey] }
+    let kept = cloth.kept()
+    assert kept.len() == 2 && kept[0].had == 19500.0 && kept[0].stretch > 40.0 && kept[0].stretch < 90.0 && kept[0].too_fine == 0
+    assert kept[0].says("silk") is .Some(_)
+    assert kept[1].says("jersey") is .None
+    // The same silk with points half as far apart, and one of its triangles pressed flat.
+    let fine = Cloth { sheets: [grid(0.2, 0.2, 0.01, 0)], fabrics: [silk] }
+    let t = fine.sheets[0].triangles[200]
+    let base = t.bolt[1].sub(t.bolt[0])
+    let foot = t.bolt[0].add(base.scale(t.bolt[2].sub(t.bolt[0]).dot(base) / base.dot(base)))
+    let up = t.bolt[2].sub(foot)
+    fine.sheets[0].triangles[200].bolt[2] = foot.add(up.scale(0.002 / up.length()))
+    let k = fine.kept()[0]
+    assert k.too_fine == 1 && k.finest == 200 && (k.height - 0.002).abs() < 1.0e-5
+    assert (k.says("silk") ?? "").contains("1 of them are too fine: number 200 is 2.0 mm high")
+}

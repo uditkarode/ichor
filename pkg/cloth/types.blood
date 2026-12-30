@@ -16,8 +16,6 @@ namespace ichor.cloth
     pub both: f32 = 50.0
     /// The force over the angle in radians by which warp and weft leave the right angle.
     pub shear: f32 = 50.0
-    /// The share of the stiffness that is left when the cloth is squeezed along the warp or the weft.
-    pub squeezed: f32 = 1.0
     /// The moment of a meter of width over its curvature in N m, for cloth that bends along the warp, at 45 degrees to it and along the weft.
     pub bend_warp: f32 = 1.0e-5
     pub bend_bias: f32 = 1.0e-5

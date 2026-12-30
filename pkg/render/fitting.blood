@@ -96,7 +96,7 @@ pub fn Fitting.step(mut f: Fitting, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, b
 pub fn Fitting.give(mut f: Fitting, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, mut world: Sheets, pairs: [(u32, u32)], by: math.Transform) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     for (there, here) in pairs {
         world.put_away(there, false)
-        world.hand_over(cmd, dev, there, f.sheets, here, by)?
+        world.hand_over(cmd, dev, there, f.sheets, here, by, math.Vec3.ZERO)?
     }
     for i in 0..f.count { f.sheets.put_away(i, true) }
     f.busy = false

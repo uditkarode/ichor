@@ -79,6 +79,36 @@ pub fn pipe(line: [math.Vec3], radius: f32, spacing: f32) -> ichor.cloth.SolidMe
     m
 }
 
+/// What a lathe makes: an outline of radius and height that goes from the lower end of the axis to its upper one, turned around y in so many steps.
+pub fn turned(outline: [math.Vec2], around: u32) -> ichor.cloth.SolidMesh {
+    let m = ichor.cloth.SolidMesh {}
+    let below: Option<(u32, u32)> = .None
+    for p in outline {
+        let (first, count) = (m.points.len().to_u32(), if p.x == 0.0 { 1u32 } else { around })
+        for k in 0..count {
+            let a = k.to_f32() / around.to_f32() * 2.0 * std.f32.PI
+            m.points.push(math.Vec3.new(p.x * a.cos(), p.y, p.x * a.sin()))
+        }
+        if below is .Some(low) {
+            for k in 0..around {
+                let (a, b) = (low.0 + k % low.1, low.0 + (k + 1) % low.1)
+                let (c, d) = (first + k % count, first + (k + 1) % count)
+                if a != b { m.triangles.push([a, c, b]) }
+                if c != d { m.triangles.push([b, c, d]) }
+            }
+        }
+        below = .Some((first, count))
+    }
+    m
+}
+
+test "what a lathe makes has its outside outside" {
+    let m = turned([math.Vec2.new(0.0, 0.0), math.Vec2.new(0.1, 0.0), math.Vec2.new(0.1, 0.2), math.Vec2.new(0.0, 0.2)], 64)
+    let volume: f32 = 0.0
+    for t in m.triangles { volume += m.points[t[0].to_u64()].dot(m.points[t[1].to_u64()].cross(m.points[t[2].to_u64()])) / 6.0 }
+    assert m.points.len() == 2 + 2 * 64 && (volume - std.f32.PI * 0.002).abs() < 2.0e-5
+}
+
 /// A sleeve: cloth that is sewn to a tube around y, with its outside outside.
 pub fn sleeve(radius: f32, length: f32, spacing: f32, fabric: u32) -> ichor.cloth.Sheet {
     let around = 2.0 * std.f32.PI * radius
@@ -118,9 +148,9 @@ test "a pipe is closed and looks outside, also around corners" {
 
 test "a sleeve is sewn together and has its outside outside" {
     let s = sleeve(0.06, 0.3, 0.01, 0)
-    assert s.points.len() == 38 * 31 && s.triangles.len() == 38 * 30 * 2 && s.fault(1) is .None
+    assert s.points.len() == 38 * 36 && s.triangles.len() == 38 * 35 * 2 && s.fault(1) is .None
     // Every edge but those of the two hems has a fold.
-    assert s.folds.len() == 38 * 30 * 3 - 38
+    assert s.folds.len() == 38 * 35 * 3 - 38
     for t in s.triangles {
         let (a, b, c) = (s.points[t.points[0].to_u64()], s.points[t.points[1].to_u64()], s.points[t.points[2].to_u64()])
         let n = b.sub(a).cross(c.sub(a))

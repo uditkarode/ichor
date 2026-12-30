@@ -2,30 +2,39 @@
 namespace ichor.cloth
 
 /// A flat sheet that lies on y = 0 around the origin with its outside up. `width` runs across the warp, along x, and `length` along it, towards -z.
-/// Its points are `spacing` apart, or a little less or more so that they fit.
+/// Its points are `spacing` apart, or a little less or more so that they fit, in rows along the weft. Those inside are shifted by a quarter of that to either side by turns, so
+/// that all triangles but those at the border have equal sides: with points that have different numbers of neighbours, one kind gives way to the other when the cloth
+/// bends, which makes it softer.
 pub fn grid(width: f32, length: f32, spacing: f32, fabric: u32) -> Sheet {
     let nx = std.num.max(std.f32.round(width / spacing).to_u32(), 1)
-    let ny = std.num.max(std.f32.round(length / spacing).to_u32(), 1)
+    let ny = std.num.max(std.f32.round(length / (spacing * 0.8660254)).to_u32(), 1)
     let (dx, dy) = (width / nx.to_f32(), length / ny.to_f32())
+    let flat: Vec<math.Vec2> = []
+    for j in 0..ny + 1 {
+        let shift: f32 = if j % 2 == 0 { -0.25 } else { 0.25 }
+        for i in 0..nx + 1 { flat.push(math.Vec2.new((i.to_f32() + (if i == 0 || i == nx { 0.0 } else { shift })) * dx, j.to_f32() * dy)) }
+    }
     let s = Sheet {}
-    for j in 0..ny + 1 { for i in 0..nx + 1 { s.points.push(math.Vec3.new(i.to_f32() * dx - width * 0.5, 0.0, length * 0.5 - j.to_f32() * dy)) } }
+    for p in flat { s.points.push(math.Vec3.new(p.x - width * 0.5, 0.0, length * 0.5 - p.y)) }
     for j in 0..ny {
         for i in 0..nx {
-            // Diagonals that go both ways by turns let the cloth bend as easily to one side as to the other.
-            let corners: [(u32, u32); 6] = if (i + j) % 2 == 0 { [(i, j), (i + 1, j), (i + 1, j + 1), (i, j), (i + 1, j + 1), (i, j + 1)] } else { [(i, j), (i + 1, j), (i, j + 1), (i + 1, j), (i + 1, j + 1), (i, j + 1)] }
-            for k in 0..2 {
-                let t = Triangle { points: [0; 3], bolt: [math.Vec2.ZERO; 3], fabric }
-                for n in 0..3 {
-                    let (x, y) = corners[k * 3 + n]
-                    t.points[n] = y * (nx + 1) + x
-                    t.bolt[n] = math.Vec2.new(x.to_f32() * dx, y.to_f32() * dy)
-                }
-                s.triangles.push(t)
+            let low = j * (nx + 1) + i
+            let high = low + nx + 1
+            if j % 2 == 0 {
+                s.add_flat(flat, fabric, [low, low + 1, high])
+                s.add_flat(flat, fabric, [low + 1, high + 1, high])
+            } else {
+                s.add_flat(flat, fabric, [low, low + 1, high + 1])
+                s.add_flat(flat, fabric, [low, high + 1, high])
             }
         }
     }
     s.fold_edges()
     s
+}
+
+priv fn Sheet.add_flat(mut s: Sheet, flat: [math.Vec2], fabric: u32, points: [u32; 3]) {
+    s.triangles.push(Triangle { points, bolt: [flat[points[0].to_u64()], flat[points[1].to_u64()], flat[points[2].to_u64()]], fabric })
 }
 
 /// Vertices that are closer than this are one point.
@@ -134,8 +143,8 @@ pub fn Triangle.bolt_area(t: Triangle) -> f32 {
 test "a grid has the points, folds and places that its size asks for" {
     let s = grid(0.3, 0.2, 0.1, 2)
     assert s.points.len() == 12 && s.triangles.len() == 12
-    // Each cell has a fold inside, and 2 x 2 and 3 x 1 lie between cells.
-    assert s.folds.len() == 6 + 4 + 3
+    // 5 between the triangles of each two rows, and the 3 edges of the row in the middle.
+    assert s.folds.len() == 5 + 5 + 3
     let area: f32 = 0.0
     for t in s.triangles {
         assert t.fabric == 2 && t.bolt_area() > 0.0

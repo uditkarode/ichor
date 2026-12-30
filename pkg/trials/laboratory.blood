@@ -180,7 +180,7 @@ fn kept() needs { std.sys.Stdio } fails { std.sys.IoError } {
         let line = ichor.scene.FABRICS[i].clone()
         for apart in [0.02f32, 0.015, 0.01, 0.007, 0.005, 0.0035, 0.0025] {
             let cloth = ichor.cloth.Cloth { sheets: [ichor.cloth.grid(apart * 20.0, apart * 20.0, apart, 0)], fabrics: [m.cloth()] }
-            let l = cloth.layout(1.0 / 7200.0, 1.0 / 7200.0)
+            let l = cloth.layout(1.0 / 7200.0)
             line = "$line | ${apart * 1000.0} mm: bending ${l.limpest}, stretch ${l.softest}"
         }
         std.sys.Stdio.write_out("$line\n")?

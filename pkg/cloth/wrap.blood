@@ -346,7 +346,8 @@ priv fn dome() -> Sheet {
 test "a surface is as fine as asked, without gaps, and closer to the round shape than the triangles" {
     let s = dome()
     let d = s.surface(3)
-    assert d.indices.len() == s.triangles.len() * 9 * 3 && d.positions.len() == 61 * 61 && s.wraps.len() == d.positions.len()
+    // 20 x 23 cells.
+    assert d.indices.len() == s.triangles.len() * 9 * 3 && d.positions.len() == 61 * 70 && s.wraps.len() == d.positions.len()
     // At its border the points know only triangles on one side, so their normals lean there. The first number is for triangles without such a point.
     let worst: [f32; 2] = [0.0, 0.0]
     let flat: [f32; 2] = [0.0, 0.0]
