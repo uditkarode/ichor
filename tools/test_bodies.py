@@ -852,6 +852,16 @@ class Library(Case):
             m = a.at("walk", np.array([0.0]))[0, 0]
             np.testing.assert_allclose((m[1, 3], m[1, 1]), (90, np.cos(np.pi / 4)), atol=1e-6)
 
+    def test_the_foot_that_kicks_is_the_one_that_is_named(self):
+        # The left foot comes higher, at the left, and the right one goes to the right.
+        std = types.SimpleNamespace(index={"Pelvis": 0, "L Toe0": 1, "R Toe0": 2})
+        at = np.array([[[0, 1, 0], [0.1, 0, 0], [-0.1, 0, 0]], [[0, 1, 0], [1, 0.9, 0], [-0.1, 0, 0]], [[0, 1, 0], [0.1, 0, 0], [-1, 0.7, 0]]], float)
+        for side, moment, foot in (("L", 1, 1), ("R", 2, 2)):
+            m = types.SimpleNamespace(turn=np.tile(np.eye(3), (3, 1, 1, 1)), root=np.zeros((3, 3)))
+            with mock.patch.object(moves.motion, "settle", lambda *_: at):
+                moves.kicks_ahead(side)(std, m, None)
+            np.testing.assert_allclose((m.turn[0, 0] @ (at[moment, foot] - at[moment, 0]))[[0, 2]], [0, 1], atol=1e-9)
+
     def test_each_movement_says_where_it_is_from(self):
         for name in moves.MOVES:
             site, _, given = moves.told(name)

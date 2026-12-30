@@ -34,14 +34,18 @@ SITES = {
 }  # fmt: skip
 
 
-def kicks_ahead(std, m, times):
-    """Turns the motion so that the foot that comes highest goes straight ahead."""
-    at = motion.settle(std, m)
-    feet = np.stack([at[:, std.index[f"{s} Toe0"]] for s in "LR"], 1)
-    f, k = np.unravel_index(np.argmax(feet[:, :, 1]), feet.shape[:2])
-    way = feet[f, k] - at[f, std.index["Pelvis"]]
-    q = Rotation.from_rotvec([0, -np.arctan2(way[0], way[2]), 0]).as_matrix()
-    m.turn, m.root = np.einsum("ab,fnbc->fnac", q, m.turn), m.root @ q.T
+def kicks_ahead(side):
+    """Turns a motion so that the foot of a side, "L" or "R", is straight ahead where it is highest."""
+
+    def change(std, m, times):
+        at = motion.settle(std, m)
+        foot = at[:, std.index[f"{side} Toe0"]]
+        f = np.argmax(foot[:, 1])
+        way = foot[f] - at[f, std.index["Pelvis"]]
+        q = Rotation.from_rotvec([0, -np.arctan2(way[0], way[2]), 0]).as_matrix()
+        m.turn, m.root = np.einsum("ab,fnbc->fnac", q, m.turn), m.root @ q.T
+
+    return change
 
 
 PATHS = {}
@@ -80,7 +84,7 @@ MOVES = {
     "act_shoot_rifle": ("Mesh2Motion", "rifle-fire", {"does": "shoots a rifle once", "end": 0.5}),
     "act_reload_rifle": ("Mesh2Motion", "rifle-reload", {"does": "puts a new magazine into a rifle"}),
     "act_punch": ("Mesh2Motion", "punch-cross", {"does": "punches with the rear hand"}),
-    "act_kick": ("ACCAD", "Male2_bvh/Male2_G2_FrontKick", {"does": "kicks ahead", "moment": 1.121, "by_hips": True, "begin": 0.3, "end": 1.6, "change": kicks_ahead}),
+    "act_kick": ("ACCAD", "Male2_bvh/Male2_G2_FrontKick", {"does": "kicks ahead", "moment": 1.121, "by_hips": True, "begin": 0.3, "end": 1.6, "change": kicks_ahead("R")}),
     "act_swing": ("Mesh2Motion", "two-handed-horizontal-swing", {"does": "swings something long with both hands from the side"}),
     "act_slash": ("Mesh2Motion", "sword-attack", {"does": "slashes with a sword"}),
     "act_hit": ("Mesh2Motion", "hit-chest", {"does": "is hit in the chest", "stretch": 1.7}),
