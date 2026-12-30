@@ -455,7 +455,7 @@ fn Garment.gone_at(g: Garment, r: Relief, piece: u32, p: Panel, at: math.Vec2, b
     let marks: f32 = 0.0
     for k in 0..g.wear.len() { let m = g.wear[k]; if m.what != "dirt" && m.what != "whiskers" { marks += m.amount * m.at_place(r, piece, at, 500 + k.to_u32() * 3) } }
     // What the wearer rubs on a leg is the pocket, where one lies on it.
-    if piece.to_u64() >= g.panels.len() && p.under is .None {
+    if piece.to_u64() >= g.panels.len() && !r.behind(g, piece) {
         if r.below(g, piece, at) is .Some(q) {
             for k in 0..g.wear.len() {
                 let m = g.wear[k]

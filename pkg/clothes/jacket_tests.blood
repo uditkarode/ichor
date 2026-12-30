@@ -234,6 +234,24 @@ test "the rows of the jacket run along their seams as far away and with as long 
     }
 }
 
+test "a pocket below its flap has its rows of stitches on itself, and lies on the front" {
+    provide { std.sys.Host } {
+        let g = load_garment(JACKET)?
+        let r = Relief.new(g)
+        for (pocket, front) in [("pocket_left", "front_left"), ("pocket_right", "front_right")] {
+            let (i, on) = (g.find(pocket) ?? 0, g.find(front) ?? 0)
+            assert !r.behind(g, i) && r.lift(g, i, math.Vec2.new(0.0, -0.09)) > 0.0
+            // Two rows go down, around and up again, with the lowest at the lower edge.
+            let long: f32 = 0.0
+            let low: f32 = 0.0
+            for w in r.rows { if w.piece == i && r.bands[w.band.to_u64()].finish.ending != .Fold { long += w.line.long(); for p in w.at { low = std.f32.min(low, p.y) } } }
+            let edge = g.piece(i).corners.fold(0.0f32) { s, c => std.f32.min(s, c.y) }
+            if long < 0.6 || low > edge + 0.003 { std.test.fail_msg("$pocket has $long m of stitches, the lowest at $low, and its edge is at $edge") }
+            for a in r.areas { assert a.piece != on }
+        }
+    }
+}
+
 test "plain cloth is drawn finer than it is simulated, however many threads there are" {
     provide { std.sys.Host } {
         let g = load_garment(JACKET)?
