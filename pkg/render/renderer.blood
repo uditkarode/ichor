@@ -1655,8 +1655,11 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool, sky: bool) needs { ichor.
     let rain = r.look.rain > 0.0 && (r.store.rain_sum.size < bytes || r.store.roofs.width == 1)
     let sparks = r.world.spark_count() > 0 && r.store.spark_space(r.settings).size < bytes
     let sum = sums && r.store.accumulated.width != r.settings.width
-    let lens = r.look.has_lens() && r.store.reach.width == 1
-    let blur = r.look.aperture > 0.0 && r.store.radii[1].width == 1
+    let across = (r.settings.width + LENS_TILE - 1) / LENS_TILE
+    let down = (r.settings.height + LENS_TILE - 1) / LENS_TILE
+    let (w, h) = ((r.settings.width + 1) / 2, (r.settings.height + 1) / 2)
+    let lens = r.look.has_lens() && (r.store.reach.width != across || r.store.reach.height != down)
+    let blur = r.look.aperture > 0.0 && (r.store.radii[1].width != w || r.store.radii[1].height != h)
     let apart = r.needs_apart()
     if !clouds && !shape && !fog && !overlay && !rain && !sparks && !sum && !lens && !blur && !apart { return }
     r.land(0)?
@@ -1684,19 +1687,21 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool, sky: bool) needs { ichor.
     }
     if sparks { remake(r.dev, mut r.store.sparks_on, bytes, .Private)? }
     if lens {
-        let across = (r.settings.width + LENS_TILE - 1) / LENS_TILE
-        let down = (r.settings.height + LENS_TILE - 1) / LENS_TILE
-        r.store.tiles = again(r.dev, r.store.tiles, across, down)?
-        r.store.reach = again(r.dev, r.store.reach, across, down)?
+        // The lens writes every tile before spread_tiles, then every
+        // reach before shrink_picture or the shutter reads it.
+        r.store.tiles = retarget(r.dev, r.store.tiles, across, down)?
+        r.store.reach = retarget(r.dev, r.store.reach, across, down)?
     }
     if blur {
-        let (w, h) = ((r.settings.width + 1) / 2, (r.settings.height + 1) / 2)
         // The lens finishes with the half-size picture before bloom
         // starts. For odd dimensions only the lens rounds up.
         if r.store.shrunk.raw == 0 && (r.store.bloom[0].width < w || r.store.bloom[0].height < h) {
             r.store.shrunk = target(r.dev, w, h, .RGBA16F)?
         }
-        for i in 0..2 { r.store.radii[i] = again(r.dev, r.store.radii[i], w, h)? }
+        // Until each side has a full picture, shrink_picture uses
+        // zero for its history instead of reading the new texture.
+        r.sharp = [true; 2]
+        for i in 0..2 { r.store.radii[i] = retarget(r.dev, r.store.radii[i], w, h)? }
     }
     if sum { r.store.accumulated = again(r.dev, r.store.accumulated, r.settings.width, r.settings.height)? }
 }
