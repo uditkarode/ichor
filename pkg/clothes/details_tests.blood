@@ -529,7 +529,7 @@ test "a year of wear leaves jeans dark, with a little more light on the thighs a
     }
 }
 
-test "all of the strip from a fold to its first stitches is bleached, and so is the one from the last stitches to where the cloth inside ends" {
+test "a hem is paler than plain cloth all over: most from its fold to its first stitches, and also between the rows and up to where the cloth inside ends" {
     provide { std.sys.Host } {
         let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
         let r = Relief.new(g)
@@ -550,6 +550,10 @@ test "all of the strip from a fold to its first stitches is bleached, and so is 
             let strip = [mean(g, r, i, l, x) / plain for x in [0.0002f32, 0.0008, 0.0014]]
             let second = mean(g, r, i, l, (last + h.fold) * 0.5) / plain
             for x in strip { if x < 2.4 || x > 5.0 { std.test.fail_msg("beside a fold of piece $i cloth is $strip times as light as plain cloth") } }
+            // On photos all of a hem is rubbed, since it stands up on the cloth that is folded in.
+            let between: f32 = 0.0
+            for x in [0.3f32, 0.4, 0.5, 0.6, 0.7] { between += mean(g, r, i, l, h.sewing.inset + h.sewing.gap * x) / plain / 5.0 }
+            if between < 1.7 || between > 2.8 { std.test.fail_msg("between the rows of the hem of piece $i cloth is $between times as light as plain cloth") }
             if second < 1.6 || second > 3.6 { std.test.fail_msg("where the hem of piece $i ends cloth is $second times as light as plain cloth") }
         }
         assert count == 4
