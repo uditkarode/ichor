@@ -51,6 +51,27 @@ test "a garment that nothing closes around the body is refused, and one that ope
     }
 }
 
+test "each measure that a garment needs is asked for by the check and when it is put on" {
+    provide { std.sys.Host } {
+        // The jeans need nothing of the arms, and the shirt nothing below the hips.
+        let wanted: Vec<(str, Vec<str>)> = [("tube_skirt", ["height", "waist", "waist_height", "hips", "hip_height"]), ("plain_shirt", ["height", "neck", "neck_height", "shoulder_height", "shoulders", "chest", "chest_height", "waist", "waist_height", "hips", "hip_height", "arm_to_elbow", "upper_arm"]), ("jeans", ["height", "waist_height", "hips", "hip_height", "inseam", "thigh", "knee", "knee_height", "calf", "calf_height", "ankle", "ankle_height"])]
+        for (name, needs) in wanted {
+            let g = read_example(name)?
+            for x in g.made_for.of {
+                let less = g.clone()
+                less.made_for.of = [y.clone() for y in g.made_for.of if y.0 != x.0]
+                let faults: Vec<Fault> = []
+                let l = less.layout(less.made_for, "made_for", mut faults)
+                less.ask(l, mut faults)
+                let told = faults.any(|f| f.at == "made_for.${x.0}")
+                let put = match try less.graded(plain_body(1.7, 1.0).measures()) { .Ok(_) => "", .Err(f) => f.at.clone() }
+                if needs.any(|n| n == x.0) != told || told != (put == "made_for.${x.0}") { std.test.fail_msg("$name without ${x.0}: the check tells $faults, and putting it on ends with \"$put\"") }
+            }
+            for n in needs { if g.made_for.get(n) is .None { std.test.fail_msg("$name has no $n") } }
+        }
+    }
+}
+
 test "a side that a file says wrongly is told, whichever piece it is" {
     provide { std.sys.Host } {
         for k in 0..2u64 {

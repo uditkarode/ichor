@@ -53,12 +53,12 @@ priv const APART: (f32, f32) = (0.05, 0.005)
 /// So many rounds bring both sides of all seams of an armhole or a neckline to the same length.
 priv const NOTCHED: u64 = 64
 
-/// The heights of both bodies side by side, for the trunk and the legs or for an arm.
-priv fn tall_of(from_: Measures, to: Measures, map: u32) -> Vec<(f32, f32)> fails { Fault } {
+/// The heights of both bodies side by side, for the trunk and the legs or for an arm. Where the legs meet says nothing about a garment without `legs`.
+priv fn tall_of(from_: Measures, to: Measures, map: u32, legs: bool) -> Vec<(f32, f32)> fails { Fault } {
     let out: Vec<(f32, f32)> = []
     if map == 0 {
         out.push((0.0, 0.0))
-        for name in HEIGHTS { if from_.get(name) is .Some(a) { if to.get(name) is .Some(b) { if a > out[out.len() - 1].0 + 0.02 && b > out[out.len() - 1].1 + 0.02 { out.push((a, b)) } } } }
+        for name in HEIGHTS { if name == "inseam" && !legs { continue }; if from_.get(name) is .Some(a) { if to.get(name) is .Some(b) { if a > out[out.len() - 1].0 + 0.02 && b > out[out.len() - 1].1 + 0.02 { out.push((a, b)) } } } }
         for name in FULLEST { if from_.get(name) is .Some(a) { if to.get(name) is .Some(b) {
             for i in 0..out.len() - 1 {
                 let (p, q) = (out[i], out[i + 1])
@@ -157,15 +157,17 @@ priv fn wide_of(g: Garment, l: Layout, to: Measures, kind: Limb) -> Vec<(f32, f3
 }
 
 /// Whether an edge of it sits at one of these levels.
-priv fn Garment.sits_at(g: Garment, names: [str]) -> bool { g.sits.any(|s| names.any(|n| n == LEVELS[s.level.to_u64()])) }
+fn Garment.sits_at(g: Garment, names: [str]) -> bool { g.sits.any(|s| names.any(|n| n == LEVELS[s.level.to_u64()])) }
 
 /// The garment with pieces that fit a body with these measures.
 pub fn Garment.graded(g: Garment, to: Measures) -> Garment fails { Fault } {
     let faults: Vec<Fault> = []
     let l = g.layout(g.made_for, "made_for", mut faults)
+    g.ask(l, mut faults)
     if faults.len() > 0 { fail faults[0].clone() }
+    for x in g.made_for.of { if to.get(x.0) is .None { fail Fault { at: "the body", why: "nobody measured ${x.0} of it, and made_for has that", right: "how many meters it is ${meaning(x.0)}" } } }
     let out = g.clone()
-    let talls = [tall_of(g.made_for, to, map)? for map in 0..3u32]
+    let talls = [tall_of(g.made_for, to, map, g.has_legs())? for map in 0..3u32]
     for i in 0..g.panels.len() {
         let limb = g.panels[i].limb()
         out.panels[i].grade = .Some(Grade { high: l.high[i], line: l.line[i], tall: talls[limb.map().to_u64()].clone(), wide: wide_of(g, l, to, limb)? })

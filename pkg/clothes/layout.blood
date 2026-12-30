@@ -620,28 +620,74 @@ pub fn Garment.layout(g: Garment, m: Measures, whose: str, mut faults: Vec<Fault
 priv const NEAR: f32 = 0.015
 priv const NEARLY: f32 = 0.02
 
-/// Compares how far around the pieces are with the body that they say they are made for.
-fn Garment.look_fit(g: Garment, l: Layout, mut faults: Vec<Fault>) {
+/// The joints between which a garment gets longer or shorter for another body, and about which share of the height of a grown-up they are at.
+priv const JOINTS: [(str, f32); 6] = [("ankle_height", 0.05), ("knee_height", 0.28), ("inseam", 0.46), ("waist_height", 0.61), ("shoulder_height", 0.79), ("neck_height", 0.84)]
+
+/// Whether a part of it goes around each leg. What hangs around both of them has no crotch, so nothing of it counts from there.
+fn Garment.has_legs(g: Garment) -> bool { g.panels.any(|p| p.limb() == Limb.LeftLeg || p.limb() == Limb.RightLeg) }
+
+/// The lowest and the highest place of the pieces of one of the maps, without collars.
+priv fn Garment.ends(g: Garment, l: Layout, map: u32) -> (f32, f32) {
+    let (low, top) = (std.f32.MAX, -std.f32.MAX)
+    for i in 0..g.panels.len() { if g.panels[i].limb().map() == map && g.panels[i].limb() != Limb.Head { for q in g.panels[i].border(0.02).0 { let y = g.panels[i].lies(q).y + l.high[i]; low = std.f32.min(low, y); top = std.f32.max(top, y) } } }
+    (low, top)
+}
+
+/// Tells which measures of the body that it is made for are missing, of those that say how it is fitted to another one: around the body wherever the garment
+/// goes around it, how high that is, and the joints between its two ends.
+fn Garment.ask(g: Garment, l: Layout, mut faults: Vec<Fault>) {
     let m = g.made_for
-    let .Some(tall) = m.get("height") else {
-        faults.push(Fault { at: "made_for.height", why: "it is missing", right: "how many meters it is from the floor to the top of the head" })
-        return
+    let ask: fn(Measures, str, str, mut Vec<Fault>) = { m, name, why, mut faults =>
+        if m.get(name) is .None && !faults.any(|f| f.at == "made_for.$name") { faults.push(Fault { at: "made_for.$name", why: "it is missing$why", right: "how many meters it is ${meaning(name)}" }) }
     }
+    let .Some(tall) = m.get("height") else { ask(m, "height", "", mut faults); return }
     for x in GIRTHS {
         let rings: Vec<Ring> = match x.3 { 0 => l.rings.trunk.clone(), 1 => l.rings.legs[0].clone(), _ => l.rings.arms[0].clone() }
         if rings.len() == 0 { continue }
         // Whether the garment reaches there can be told from a usual body when the measure is missing.
         let said = m.get(x.1)
         let at = (said ?? tall * x.2) * (if x.0 == "upper_arm" && said is .Some(_) { 0.5 } else { 1.0 }) * (if x.3 == 2 { -1.0 } else { 1.0 }) - (if x.0 == "thigh" { 0.02 } else { 0.0 })
+        let least: f32 = -0.02
+        // What hangs from the neck or the shoulders is as wide as the chest needs it, also where its armholes end below that, and so is each leg of trousers
+        // as the thigh needs it where they hang down between the legs.
+        let hangs = (x.0 == "chest" && g.sits_at(["neck", "shoulder"])) || (x.0 == "thigh" && l.rings.trunk.len() > 0)
+        if at < rings[0].high + least || (at > rings[rings.len() - 1].high - least && !hangs) { continue }
+        ask(m, x.1, ", and the garment reaches there", mut faults)
+        ask(m, x.0, ", and the garment goes around there", mut faults)
+    }
+    for x in GIRTHS { if m.get(x.0) is .Some(_) { ask(m, x.1, ", so nobody can tell where ${x.0} was measured", mut faults) } }
+    let (low, top) = g.ends(l, 0)
+    for (name, share) in JOINTS {
+        if name == "inseam" && !g.has_legs() { continue }
+        let at = m.get(name) ?? tall * share
+        if at < low + 0.03 || at > top - 0.03 { continue }
+        ask(m, name, ", and the garment reaches from below it to above it, so nobody can tell how much longer each part gets on another body", mut faults)
+        if name == "shoulder_height" { ask(m, "shoulders", ", and the garment lies on them", mut faults) }
+    }
+    for map in 1..3u32 {
+        let (low, top) = g.ends(l, map)
+        if low > top { continue }
+        ask(m, "arm_to_elbow", ", and the garment has sleeves", mut faults)
+        if low < -tall * 0.16 - 0.03 { ask(m, "arm", ", and the sleeves reach beyond the elbow", mut faults) }
+    }
+    if g.panels.any(|p| p.limb() == Limb.Head) { ask(m, "neck", ", and the garment goes around there", mut faults) }
+}
+
+/// Compares how far around the pieces are with the body that they say they are made for.
+fn Garment.look_fit(g: Garment, l: Layout, mut faults: Vec<Fault>) {
+    let m = g.made_for
+    g.ask(l, mut faults)
+    let .Some(tall) = m.get("height") else { return }
+    for x in GIRTHS {
+        let rings: Vec<Ring> = match x.3 { 0 => l.rings.trunk.clone(), 1 => l.rings.legs[0].clone(), _ => l.rings.arms[0].clone() }
+        if rings.len() == 0 { continue }
+        let said = m.get(x.1)
+        let at = (said ?? tall * x.2) * (if x.0 == "upper_arm" && said is .Some(_) { 0.5 } else { 1.0 }) * (if x.3 == 2 { -1.0 } else { 1.0 }) - (if x.0 == "thigh" { 0.02 } else { 0.0 })
         // An edge that sits at a level counts there, on whichever side of it the edge is.
         let least: f32 = if said is .None { 0.03 } else { -0.02 }
         if at < rings[0].high + least || at > rings[rings.len() - 1].high - least { continue }
-        if said is .None { faults.push(Fault { at: "made_for.${x.1}", why: "it is missing, and the garment reaches there", right: "how many meters it is ${meaning(x.1)}" }) }
-        let .Some(body) = m.get(x.0) else {
-            faults.push(Fault { at: "made_for.${x.0}", why: "it is missing, and the garment goes around there", right: "how many meters it is ${meaning(x.0)}" })
-            continue
-        }
         if said is .None { continue }
+        let .Some(body) = m.get(x.0) else { continue }
         let .Some(r) = ring_at(rings, at, 0.02) else { continue }
         if g.ease.get(x.0) is .Some(e) {
             if (r.long - body - e).abs() > std.f32.max(NEAR, NEARLY * r.long) { faults.push(Fault { at: "ease.${x.0}", why: "the pieces are ${cm(r.long)} around there, which is ${signed(r.long - body)} beside the ${cm(body)} of made_for and not ${signed(e)}", right: "${std.f32.round((r.long - body) * 1000.0) / 1000.0}, or pieces that are ${cm(body + e)} around" }) }
