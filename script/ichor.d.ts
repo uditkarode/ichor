@@ -368,8 +368,8 @@ declare module "ichor" {
     model?: ModelName
     /** Whether what glows on its model gives light. true by default. `ichor help light` has a lamp with a switch. */
     lit?: boolean
-    /** How fast the clips in the glTF or FBX file of its model run: 1 as they were made, 0 to stand still, and less than 0 backwards. All parts
-     * with a clip of their own move, over and over, such as the sails of a windmill: `play: self.wind`. What is solid stays as it is without them. */
+    /** How fast the `clips` of its model run: 1 as they were made, 0 to stand still, and less than 0 backwards. The parts that they move
+     * do that over and over, such as the sails of a windmill: `play: self.wind`. What is solid stays as it is without them. */
     play?: number
     /** An effect that goes on for as long as the pose has it, on top of the thing and as wide as that: `effect: self.burns ? "fire" : null`. `ichor help effects` lists them all. */
     effect?: EffectName | PoseEffect | null
@@ -1507,8 +1507,8 @@ declare module "ichor" {
   // Models
 
   /**
-   * A model of your own, the default export of a file in assets/: simple shapes, or a glTF or FBX file beside it. A place can put such a file
-   * without this too, by the name of the file: `put("Old_Chair", ...)` for assets/Old Chair.fbx. This is for another size, direction or `hinge`.
+   * A model of your own, the default export of a file in assets/: simple shapes, or a glTF file beside it. A place can put such a file
+   * without this too, by the name of the file: `put("Old_Chair", ...)` for assets/Old Chair.glb. This is for another size, direction or `hinge`.
    * @example
    * export default model({
    *   size: [0.9, 2.05, 0.05],
@@ -1524,12 +1524,16 @@ declare module "ichor" {
   export interface ModelDef {
     /** Width, height and depth. Its front looks to -z, and it stands on y = 0. A model from a file has the size of its file without this. */
     size?: Vec3
-    /** A .glb, .gltf or .fbx file in assets/. It is scaled to `size`. `play` in a pose runs its clips. */
+    /** A .glb or .gltf file in assets/. Blender exports these from all others. It is scaled to `size`. */
     file?: string
     /** Degrees that the file is turned by, clockwise from above, so that its front looks to -z. */
     turn?: number
-    /** What the materials of the file are, where the file does not say it, as most FBX files don't. */
+    /** What the materials of the file are, where the file does not say it. */
     materials?: FileMaterials
+    /** The clips in the file that `play` in a pose runs, all together, by their names. `ichor add model` lists them. */
+    clips?: readonly string[]
+    /** Nodes in the file that nobody shall see, by their names, with all that is below them: shapes for physics, rougher versions, a floor of the shop window. */
+    hidden?: readonly string[]
     /**
      * Room that they leave free, as in a shelf, is free for rays, hands and other things. A house, a tent or a car can be one
      * model: things, people and the start can be `at` points inside of it. What sticks out of `size` is only seen.
@@ -1548,7 +1552,7 @@ declare module "ichor" {
    * What materials in a model file are, by their names in the file. A name that the file does not have is refused, with a list of those that it has.
    * @example
    * export default model({
-   *   file: "Oak Tree.fbx",
+   *   file: "Oak Tree.glb",
    *   materials: { Leaves: { is: "leaves", like: "grass" }, Bark: { is: "trunk", like: "wood" } },
    * })
    */
@@ -1556,16 +1560,48 @@ declare module "ichor" {
     /**
      * `leaves` have the holes of their picture, light goes through them, and wind moves them. Wind also moves `trunk`, `twigs`, an `awning` and `bulbs` on a string.
      * Light goes through `glass`. A `wall`, the `ground` and what has `paint` on wood get traces of weather and use. Some windows with a `curtain` have light
-     * behind them at night. A `lamp` with a picture of its light is as bright as one without.
+     * behind them at night. A `lamp` with a picture of its light is as bright as one without. `plain` is none of these.
      */
-    readonly is?: "leaves" | "trunk" | "twigs" | "wood" | "paint" | "wall" | "ground" | "glass" | "curtain" | "awning" | "bulbs" | "lamp"
+    readonly is?: "plain" | "leaves" | "trunk" | "twigs" | "wood" | "paint" | "wall" | "ground" | "glass" | "curtain" | "awning" | "bulbs" | "lamp"
     /** How it sounds. */
     readonly like?: "stone" | "plaster" | "brick" | "wood" | "glass" | "metal" | "fabric" | "ceramic" | "plastic" | "rubber" | "grass"
     /** What it is woven or knitted of. */
     readonly fabric?: Fabric
+    /** Whether it is a single layer of its `fabric`, which light gets through, for curtains, flags and lampshades: see `thin` of `material`. */
+    readonly thin?: boolean
+    /** Pictures for it, as paths in assets/, for files that name none or others. */
+    readonly pictures?: FilePictures
+    /**
+     * Which way green goes in its picture of directions. A glTF file has `up`, as OpenGL and Blender do. DirectX and Unreal have `down`. With a
+     * `normal` in `pictures` this has to be there. Without one, "down" turns the green of the picture in the file around.
+     */
+    readonly normal?: "up" | "down"
+    /** How much of it is there: all, what its picture has as more than half there, or as much as that says. It goes before what the file says, and what is not `is: "glass"` lets no light through then. */
+    readonly alpha?: "opaque" | "mask" | "blend"
+    /** What the light that it gives off is multiplied with: 1 by default. */
+    readonly bright?: number
+    /** `false` where the colors at the corners of its meshes stand for something else, such as how much wind moves them, and shall not show. */
+    readonly vertex_colors?: false
   }>>
+  /** Pictures for a material in a model file, by what they are for: PNG, JPEG, TGA, WebP, BMP, TIFF, PSD, EXR or DDS files in assets/. */
+  export interface FilePictures {
+    /** In place of the color of the file. */
+    readonly color?: string
+    /** Which way the surface faces. It needs `normal`. */
+    readonly normal?: string
+    /** Gray: white is rough and black is smooth. */
+    readonly rough?: string
+    /** Gray: white is metal. */
+    readonly metal?: string
+    /** Both of these in one, as glTF has them: rough in green and metal in blue. */
+    readonly packed?: string
+    /** The light that it gives off, in place of that of the file. */
+    readonly glow?: string
+    /** Gray: white is there and black is not. It needs `alpha`. */
+    readonly opacity?: string
+  }
   /**
-   * A scene of your own to build places on, the default export of a file in assets/: a glTF or FBX file with a street, a yard or a whole house, and
+   * A scene of your own to build places on, the default export of a file in assets/: a glTF file with a street, a yard or a whole house, and
    * names for the parts of it. Places name it as their `base`, by the name of the file. What it looks like is what is solid.
    * @example
    * export default base({
@@ -1578,10 +1614,12 @@ declare module "ichor" {
   export function base(def: BaseDef): Base
   export interface Base { readonly base: true }
   export interface BaseDef {
-    /** A .glb, .gltf or .fbx file in assets/. It is used as it is: in meters, with y up and the ground near y = 0. An FBX file is turned and scaled to that. */
+    /** A .glb or .gltf file in assets/. It is used as it is: in meters, with y up and the ground near y = 0. */
     file: string
-    /** What the materials of the file are, where the file does not say it, as most FBX files don't. */
+    /** What the materials of the file are, where the file does not say it. */
     materials?: FileMaterials
+    /** Nodes in the file that nobody shall see, by their names, with all that is below them. */
+    hidden?: readonly string[]
     /** What it is, in a sentence. */
     about: string
     start: { readonly at: string; readonly facing: Direction | string | number }

@@ -10,7 +10,7 @@ KERNEL_LINE(measure_cover) {
     for (int i = 0; i <= 12; i++) {
         for (int j = 0; j <= 12 - i; j++) {
             float x = tex_repeat(F.textures[m.base_texture].t, a + e1 * (float(i) / 12.0f) + e2 * (float(j) / 12.0f), lod).a;
-            sum += (m.flags & MATERIAL_BLEND) != 0u ? x : x > m.cutoff ? 1.0f : 0.0f;
+            sum += (m.flags & MATERIAL_BLEND) != 0u ? x * m.cutoff : x > m.cutoff ? 1.0f : 0.0f;
         }
     }
     F.cover[px.x] = sum / 91.0f;

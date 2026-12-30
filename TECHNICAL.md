@@ -128,7 +128,7 @@ At 2560x1440 this takes about 12 seconds on an RTX 5070. More samples give a bet
 
 ### Your own scenes
 
-You can open `.glb`, `.gltf` and `.fbx` files. Characters with bones in these files do not move. Use `people=0` to remove the people who come with the street.
+You can open `.glb` and `.gltf` files. Characters with bones in these files do not move. Use `people=0` to remove the people who come with the street.
 
 ```sh
 build/ichor open scene=Sponza/glTF/Sponza.gltf people=0
@@ -295,14 +295,12 @@ When a file changes, the running game changes too. You do not have to start it a
 
 You can use models that were made for Unity, Unreal, Godot or Blender:
 
-1. Put the file into the folder `assets` of the game, as `.glb`, `.gltf` or `.fbx`. If it came with a folder of textures, copy that too.
-2. Put it in a place by the name of the file. `put("Old_Chair", { at: [2, 0, 1] })` puts `assets/Old Chair.fbx` there. `ichor help models` lists the names and sizes.
-
-If a model comes in more than one of these formats, `.glb` is the best one, because it says the most about the materials.
+1. Put the file into the folder `assets` of the game, as `.glb` or `.gltf`. If it came with a folder of textures, copy that too. A model that comes only as `.fbx`, `.obj` or `.blend` has to become a `.glb` first: open it in Blender and export it as glTF 2.0.
+2. Put it in a place by the name of the file. `put("Old_Chair", { at: [2, 0, 1] })` puts `assets/Old Chair.glb` there. `ichor help models` lists the names and sizes.
 
 - **Size:** Ichor reads it from the file. To change the size, or which way the model faces, make a file for it in `assets`. `ichor help model` shows how.
-- **Textures:** they can be PNG, JPEG, TGA, WebP, BMP, TIFF, PSD, EXR or DDS files. Many FBX files name only some of their textures. Ichor finds the others by their names, like `Chair_Normal.png` or `Chair_ORM.png` next to `Chair_BaseColor.png`. If a color texture of an FBX file is missing, `ichor try` tells you which one.
-- **Materials:** many FBX files do not say which materials are leaves or glass. Without that, leaves have no holes, and you cannot see through the glass. You can say it with `materials` in a file for the model in `assets`. `ichor help FileMaterials` shows how. In a `.glb` file it can also be in the `extras` of a material: `"is": "leaves"` and `"like": "grass"`.
+- **Textures:** they can be PNG, JPEG, TGA, WebP, BMP, TIFF, PSD, EXR or DDS files. If one that the file names is missing, `ichor try` tells you which.
+- **Materials:** many files do not say which materials are leaves or glass. Without that, wind does not move the leaves, and you cannot see through the glass. You can say it with `materials` in a file for the model in `assets`. `ichor help FileMaterials` shows how. In a `.glb` file it can also be in the `extras` of a material: `"is": "leaves"` and `"like": "grass"`.
 - **Movement:** parts that move in the file can move in the game, like the sails of a windmill. Look for `play` in `ichor help pose`.
 - **People and animals:** `ichor add character` makes a character out of a file, and `ichor add clip` adds a movement.
 
@@ -402,7 +400,7 @@ build/ichor do help                                # list all commands
 - **Light:** ReSTIR PT, which shares light paths between pixels and frames, and a light cache for the whole scene
 - **Denoising and upscaling:** MetalFX on Mac, and Open Image Denoise and DLSS on RTX cards. Ichor also has its own denoiser for other cards. Use `denoiser=learned` to turn on the version with a small neural network, which you can train with `tools/denoiser`
 - **Extra frames:** MetalFX or DLSS can add frames between the drawn ones
-- **Materials:** skin that lets some light through, hair, glass, wet ground, leaves, stone, and dirty or worn streets
+- **Materials:** skin that lets some light through, cloth that colors the light that shines through it, hair, glass, wet ground, leaves, stone, and dirty or worn streets
 - **Reflections:** windows, varnish and shiny metal stay sharp when the camera moves
 - **Sky and weather:** clouds, moon, stars, and rain with splashes and drips
 - **Camera:** automatic brightness and white balance, depth of field, motion blur and film grain
@@ -423,7 +421,7 @@ build/ichor do help                                # list all commands
 | `pkg/light` | Works out how bright a place is without a graphics card, for the tests of games |
 | `pkg/interface` | Letters and boxes over the picture, for the screens of games |
 | `pkg/gpu` | The interface for graphics cards. `pkg/metal` and `pkg/vulkan` are the two versions of it |
-| `pkg/scene` | Loads scenes and models. `pkg/scene/fbx` has the reader for FBX files |
+| `pkg/scene` | Loads scenes and models |
 | `pkg/motion` | Physics |
 | `pkg/crowd`, `pkg/people` | Where people go and how they move |
 | `pkg/sound` | Sound. `pkg/coreaudio` plays it on a Mac, and `pkg/speaker` on Linux and Windows |

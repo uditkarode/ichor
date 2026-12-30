@@ -19,21 +19,26 @@ fn Opened.tints_of(o: Opened, color: Option<u64>, count: u64) -> Vec<f32> {
     // Bytes and shorts are fractions of one, also where a file leaves that out.
     let whole = if o.g.accessors[i].normalized { 1.0 } else { whole_of(o.g.accessors[i].component) }
     let out: Vec<f32> = Vec.with_capacity(count * 3)
-    let (least, most) = (1.0f32, 0.0f32)
+    let least: f32 = 1.0
     for k in 0..count { for n in 0..3u64 {
         let x = std.f64.clamp(all[k * width + n] / whole, 0.0, 1.0).to_f32()
         least = std.f32.min(least, x)
-        most = std.f32.max(most, x)
         out.push(x)
     } }
-    // White leaves colors as they are, and black all over is a layer that nobody has painted.
-    if least > 1.0 - SAME_COLOR || most < SAME_COLOR { [] } else { out }
+    // White leaves colors as they are.
+    if least > 1.0 - SAME_COLOR { [] } else { out }
 }
 
 /// A share of light as a byte of a picture.
 fn coded(light: f32) -> u8 {
     let x = std.f32.clamp(light, 0.0, 1.0)
     std.f32.round((if x <= 0.0031308 { x * 12.92 } else { 1.055 * std.f32.pow(x, 1.0 / 2.4) - 0.055 }) * 255.0).to_u8()
+}
+
+/// The share of light that a byte of a picture stands for.
+fn light_of(byte: u8) -> f32 {
+    let x = byte.to_f32() / 255.0
+    if x <= 0.04045 { x / 12.92 } else { std.f32.pow((x + 0.055) / 1.055, 2.4) }
 }
 
 priv fn has_pictures(m: GMaterial) -> bool { leading(m) is .Some(_) }
@@ -152,7 +157,7 @@ fn Opened.paint(mut o: Opened, c: Corners, m: GMaterial) -> GPrimitive {
     apart.colors = []
     let picture = o.add_picture(TextureFile { path: "colors", srgb: true, held: pixels.into_vec() })
     let painted = m.clone()
-    show_picture(mut painted, picture)
+    show_picture(mut painted, GTextureRef { index: picture })
     o.g.materials.append_move([painted])
     o.keep(apart, .Some(o.g.materials.len() - 1))
 }

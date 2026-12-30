@@ -142,7 +142,7 @@ priv fn Session.holder_of(s: Session, g: ichor.game.ClothGrip) -> Option<math.Tr
 }
 
 /// Lets the world run on for some seconds and tells how each cloth lies then, with the mean milliseconds of each step of the graphics card meanwhile.
-fn Session.tell_cloths(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.scene.Fbx, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
+fn Session.tell_cloths(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
     if s.plays.len() == 0 || s.plays[0].stage.cloths.len() == 0 { fail Refused { why: "no cloth is in this place", example: "model: { cloth: [1.4, 1.4], fabric: \"silk\" } in kinds/NAME.ts" } }
     let frames = std.num.max(s.frames_in(w.number("seconds", 1.0)?)?, 1)
     let times = FrameTimes {}

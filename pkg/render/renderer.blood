@@ -156,7 +156,7 @@ priv const CLEANING: [str; 6] = [
     "gather_light", "limit_light", "soften_first", "soften_a", "soften_b", "join_light"
 ]
 /// Those of the light for games.
-priv const LAMPLIGHT: [str; 11] = ["cast_spots", "patch_trace", "patch_resolve", "clear_patches", "trace_lamps", "trace_gloss", "keep_light", "hold_light", "blur_first", "blur_a", "blur_b"]
+priv const LAMPLIGHT: [str; 12] = ["cast_spots", "light_spots", "patch_trace", "patch_resolve", "clear_patches", "trace_lamps", "trace_gloss", "keep_light", "hold_light", "blur_first", "blur_a", "blur_b"]
 priv const LEARNING: [str; 4] = ["recall_light", "learned_soften", "learned_join", "learned_enlarge"]
 priv const NETWORK: [str; 14] = [
     "learn_tell", "learn_first", "learn_32_32", "learn_32_48", "learn_48_48", "learn_48_64", "learn_64_64", "learn_64_80", "learn_80_80"
@@ -1753,6 +1753,8 @@ priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ic
     // Those near thin cloth change when that moves.
     let apart = if r.settings.steady && (r.world.first_loose_light < r.world.light_count || (r.world.cloth_part_count > 0 && r.world.light_count > 0)) { APART_BYTES } else { 4 }
     if r.store.lamplight.apart.size != apart { remake(r.dev, mut r.store.lamplight.apart, apart, .Private)? }
+    let lit = if r.settings.steady && r.world.cloth_part_count > 0 { SPOTS.to_u64() * SPOT_LIT_BYTES } else { SPOT_LIT_BYTES }
+    if r.store.lamplight.spots_lit.size != lit { remake(r.dev, mut r.store.lamplight.spots_lit, lit, .Zeroed)? }
     // clear_words invalidates the headers, even when the first weigh_lamps
     // only covers part of the grid. A previous world can have different IDs.
     let cells = if r.world.light_count > 0 { LAMP_CELLS.to_u64() * LAMP_CELL_BYTES } else { LAMP_CELL_BYTES }
@@ -1945,10 +1947,10 @@ test "thin cloth is watched in each frame when it can move, and only in the firs
             r.apart = true
             for frame in 0..3 {
                 let _ = r.draw(0.016)?
-                let order: Vec<str> = [s.clone() for s in r.steps if s == "watch_cloth" || s == "watch_lamps" || s == "cast_spots"]
+                let order: Vec<str> = [s.clone() for s in r.steps if s == "watch_cloth" || s == "watch_lamps" || s == "cast_spots" || s == "light_spots"]
                 if !thin { assert !order.contains("watch_cloth") && !order.contains("cast_spots") }
-                else if frame == 0 || moves { assert order == ["watch_cloth", "watch_lamps", "cast_spots"] }
-                else { assert order == ["watch_lamps", "cast_spots"] }
+                else if frame == 0 || moves { assert order == ["watch_cloth", "watch_lamps", "cast_spots", "light_spots"] }
+                else { assert order == ["watch_lamps", "cast_spots", "light_spots"] }
             }
             assert (r.store.lamplight.apart.size == APART_BYTES) == thin
             assert r.store.sun_left.size == if thin { 160 * 96 * 2 } else { 4 }
@@ -2285,7 +2287,10 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     let apart = r.store.lamplight.apart.size >= APART_BYTES
     if r.world.lamps_near > 0 && (!steady || apart || r.reset || r.relight) {
         groups.push([task("watch_lamps", r.world.lamps_near, 1)])
-        if apart { groups.push([task("cast_spots", r.settings.spots(), 1)]) }
+        if apart {
+            groups.push([task("cast_spots", r.settings.spots(), 1)])
+            if r.world.cloth_part_count > 0 { groups.push([task("light_spots", r.settings.spots(), 1)]) }
+        }
     }
     groups.append_move([
         move begins

@@ -6,7 +6,7 @@ priv const PLAN_HIGH: u32 = 1000
 
 /// Draws a place as it is at its first moment into the PNG file `out` and returns what it shows as JSON. `areas` are those
 /// to show alone.
-pub fn plan(folders: Folders, library: str, place: Option<str>, areas: Vec<str>, out: str) -> str needs { ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+pub fn plan(folders: Folders, library: str, place: Option<str>, areas: Vec<str>, out: str) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
     let g = try { Game.open(folders, library, .None)? } catch { Wrong { json } => return json, _ => ? }
     defer g.close()
     let text = try {
