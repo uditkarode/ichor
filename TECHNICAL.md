@@ -134,7 +134,7 @@ You can open `.glb` and `.gltf` files. Characters with bones in these files do n
 build/ichor open scene=Sponza/glTF/Sponza.gltf people=0
 ```
 
-Ichor shows such a file as it is. The leaves stand still, no lamp is lit but what glows in the file, and nothing can be pushed, until the file says more. When you open it, Ichor lists what it does not say.
+Ichor shows such a file as it is. The leaves stand still, no lamp is lit but what glows in the file, and nothing can be pushed, until the file says more. When you open it, Ichor lists what it does not say, and what it has to say before a game can use it.
 
 The file says it in the `extras` of its materials, its nodes and its scene. In Blender these are custom properties: `bpy.context.object["wind"] = {"moves": "leans", "root": [0, 0, 0], "reach": 4}`. Turn on Custom Properties when you export. All lengths are in the units of the node, with y up, as in glTF.
 
@@ -143,12 +143,15 @@ The file says it in the `extras` of its materials, its nodes and its scene. In B
 | Material | `"is": "leaves"` | What it is: leaves, a wall, a road, the pane of a window and so on. `ichor help FileMaterials` has all words. |
 | Material | `"shines": "night"` | What glows does so from dusk to dawn. With `"dims"` it has less light at night. Without it, it always glows. |
 | Material | `"relief": "shadows"` | The bumps of its normal map cast shadows in the sun. |
+| Material | `"gray": 0.45` | The colors of a road, a sidewalk, a curb or the ground go this far towards gray, from 0 to 1. |
 | Material | `"solid": "walk"` | People walk around it, and what is thrown goes through. `"no"` is for what nothing meets. |
 | Node | `"wind": {"moves": "leans", "root": [0, 0, 0], "reach": 4}` | A plant that stands on `root` and is 4 meters high. A lamp `"hangs"` from `root`, and a `"string"` goes from `root` along `axis` and sags by `reach`. `stiff` from 0 to 1 makes it move less. |
 | Node | `"lit": "some"` | A curtain with a lamp behind it at night: `"dim"`, `"some"` or `"bright"`. |
 | Node | `"seat": {"at": [0, 0, 0], "heading": 180, "height": 0.45, "table": "Table 3"}` | Someone can sit there. `at` is on the floor, `heading` is clockwise from -z, and `table` is the name of another node with `"table": true`. |
 | Node | `"loose": true, "kg": 4` | You can push it and pick it up. |
+| Node | `"wheel": 0` | The wheel of a car, which turns by itself. The number is its place in `drives.wheels` of the model. |
 | Node | `"solid": "no"`, `"hidden": true` | Nothing meets it, or nobody sees it. |
+| Scene | `"outside": "town"` | What one hears outside: `"town"`, `"country"`, `"forest"`, `"sea"` or `"none"`. |
 | Scene | `"start": [0, 0, 2]` | A point on the ground where someone can stand. People walk to wherever a way leads from there. |
 
 Single leaves flutter when each vertex has the point that holds its leaf, as the attribute `_PIVOT`. The hems of an awning also need `_ALONG`, the way that the held edge runs.
