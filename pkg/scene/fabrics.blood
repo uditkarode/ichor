@@ -38,6 +38,7 @@ pub fn Material.is_cloth(m: Material) -> bool { m.fabric_now() != 0 || m.fabric_
 /// The fabrics that things here can be made of.
 priv fn Scene.fabrics_used(s: Scene) -> Vec<str> {
     let used: Vec<bool> = std.Vec.filled(FABRICS.len(), false)
+    for f in s.fabrics_ready { used[fabric_number(f).to_u64()] = true }
     for m in s.materials {
         used[m.fabric_now().to_u64()] = true
         if m.fabric_picture() != NO_TEXTURE { for i in 0..used.len() { used[i] = true } }

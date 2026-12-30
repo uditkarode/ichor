@@ -3,6 +3,7 @@
  * a body and a head, which comes from where they are and how they stand. So a test without a picture gives the same.
  */
 import { bodyOf } from "./animals.js"
+import { clothOn } from "./cloth.js"
 import { host } from "./host.js"
 import type { Q4, V3 } from "./host.js"
 import { Refusal } from "./refusal.js"
@@ -76,6 +77,8 @@ export function trace(w: World, from: V3, to: V3, past: readonly string[] = [], 
     best = { at: add(from, scale(way, meters)), normal: h.normal, meters, like: LIKE[h.kind] ?? "stone", thing, person: null, part: null }
     break
   }
+  const cloth = clothOn(w, from, way, best?.meters ?? far)
+  if (cloth && !past.includes(cloth.thing.name)) best = { at: cloth.at, normal: cloth.normal, meters: cloth.meters, like: "fabric", thing: cloth.thing, person: null, part: null }
   if (!people) return best
   for (let i = -1; i < w.s.people.length; i++) {
     const p = i < 0 ? w.s.player : w.s.people[i]!

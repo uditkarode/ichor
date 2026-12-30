@@ -26,6 +26,8 @@ export interface KindFacts {
   /** Meters above its bottom where things on it stand. Its top by default. */
   readonly top?: number
   readonly body: "still" | "loose" | "thin"
+  /** Whether it is a cloth, which hangs over the edges of what it lies on. */
+  readonly drapes?: boolean
   /** Whether someone has to get at it: it has a rule for `use`, or can be carried. */
   readonly use: boolean
   /** The edge that it turns about, as seen from its front, for doors and lids. They need room to swing open. */
@@ -76,6 +78,8 @@ const PERSON: V3 = [0.5, 1.8, 0.5]
 const BODY = 0.3
 /** How much two things may share and still not cut into each other. */
 const TOUCH = 0.005
+/** How far above something a cloth begins that is laid on it. */
+const LAID = 0.03
 /** Heights that a foot steps over. */
 const STEP = 0.03
 
@@ -553,6 +557,12 @@ class Filler {
     const b = this.board(area), beside = w.next_to ? this.placed[w.next_to]?.block.at ?? this.level.spots[w.next_to] ?? null : null
     // What has its top below its upper edge holds things inside.
     const inside = p ? p.block.at[1] + p.block.half[1] - p.top : 0, rim = inside > 0.01 ? 0.05 : -0.02
+    if (t.facts.drapes) {
+      // It lies above the highest part, and falls over the rest from there.
+      const top = tops[0]!, a = axes(top.slab.x, top.slab.z, top.heading), [x, z] = outward(a, w.shift === undefined ? 0 : -w.shift, 0), [u, v] = inward(b.area.axes, x, z)
+      const heading = w.facing === undefined ? top.heading : this.facing(w.facing, b.area, top.slab.x, top.slab.z, null, true) ?? top.heading
+      return this.try(t, b, u, v, heading, { ...how, y: top.y + Math.max(inside, 0) + LAID, on, beside: null, exact: true })
+    }
     if (inside > 0.01 && t.size[1] > inside) { this.why = `it is ${meters(t.size[1])} high, and there is ${meters(inside)} inside ${on}`; return null }
     let small = true
     for (const top of tops) {
