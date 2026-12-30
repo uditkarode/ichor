@@ -1,0 +1,11 @@
+{
+  "#3060d0": {"is": "cloth", "garment": "trousers", "fabric": "twill"},
+  "#30a050": {"is": "cloth", "garment": "shirt", "fabric": "linen"},
+  "#d0a020": {"is": "thing", "part": "sole"},
+  "#e0a080": {"is": "skin"},
+  "#9040b0": {"is": "cloth", "garment": "shoes", "fabric": "leather"},
+  "#d06020": {"is": "thing", "part": "button"},
+  "#20a0a0": {"is": "cloth", "garment": "belt", "fabric": "leather"},
+  "#c04080": {"is": "thing", "part": "buckle"},
+  "#708030": {"is": "cloth", "garment": "socks", "fabric": "jersey"}
+}

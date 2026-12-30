@@ -66,7 +66,6 @@ pub struct Crowd {
     priv orders: Vec<(u64, u32)> = []
     priv busy: bool = false
     priv dice: u32
-    priv avoid_before: Vec<math.Vec3> = []
 }
 
 /// Cells that the search for ways looks at in one step.
@@ -118,7 +117,6 @@ pub fn Crowd.restart(mut c: Crowd, walkers: [Walker], seed: u32) {
     c.search = Search.new(c.ground.grid)
     c.orders = []
     c.busy = false
-    c.avoid_before = []
     c.dice = seed.wrapping_mul(2654435769).wrapping_add(1)
     if c.ground.spots.len() == 0 { return }
     let i: u64 = 0
@@ -232,22 +230,16 @@ priv fn next_corner(route: [math.Vec3], at: math.Vec3) -> u64 {
 /// Whether a person is out of the world between two rounds of their route.
 pub fn Crowd.is_away(c: Crowd, person: u64) -> bool { c.minds[person].away }
 
-/// Moves everyone on. `avoid` lists what else stands or walks around, like the player.
-pub fn Crowd.step(mut c: Crowd, seconds: f32, avoid: [math.Vec3]) {
+/// What else stands or goes around, like the player, and its speed.
+@derive(Copy) pub struct Other { pub at: math.Vec3, pub speed: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 } }
+
+/// Moves everyone on, around each other and around the others.
+pub fn Crowd.step(mut c: Crowd, seconds: f32, avoid: [Other]) {
     if c.minds.len() == 0 || c.ground.spots.len() == 0 || !(seconds > 0.0) { return }
     let time = std.f32.min(seconds, 0.25)
     let steps = std.num.max(std.f32.ceil(time / LONGEST_STEP).to_u64(), 1)
     let dt = time / steps.to_f32()
-    let others: Vec<Neighbor> = []
-    for i in 0..avoid.len() {
-        let was = if c.avoid_before.len() == avoid.len() { c.avoid_before[i] } else { avoid[i] }
-        let vx = (avoid[i].x - was.x) / time
-        let vz = (avoid[i].z - was.z) / time
-        // A jump is not a movement.
-        let still = vx * vx + vz * vz > 100.0
-        others.push(Neighbor { x: avoid[i].x, z: avoid[i].z, vx: if still { 0.0 } else { vx }, vz: if still { 0.0 } else { vz }, radius: BESIDE + 0.15 })
-    }
-    c.avoid_before = [a for a in avoid]
+    let others: Vec<Neighbor> = [Neighbor { x: o.at.x, z: o.at.z, vx: o.speed.x, vz: o.speed.z, radius: BESIDE + 0.15 } for o in avoid]
     for _ in 0..steps {
         c.find_ways(SEARCH_CELLS)
         for i in 0..c.minds.len() { if !c.minds[i].gone { c.decide(i, dt) } }

@@ -107,6 +107,7 @@ fn Scene.add_lit(mut s: Scene, mesh: u32, level: u64) -> u32 {
     let m = s.materials[of]
     m.emissive = m.base.mul(ROOM_LIGHT[level - 1])
     m.emissive_texture = m.base_texture
+    m.emissive_at = Placing {}
     m.flags |= MATERIAL_LANTERN
     let (name, like) = ("${s.material_names[of]}_${LITS[level - 1]}", s.material_likes[of].clone())
     let material = s.add_material_like(name, m, like)

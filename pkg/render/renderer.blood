@@ -135,8 +135,8 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 /// Seconds of a step of cloth that nobody sees.
 priv const SETTLE_STEP: f32 = 1.0 / 60.0
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 64] = [
-    "place_copies", "bend_figures", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
+priv const KERNELS: [str; 65] = [
+    "place_copies", "bend_figures", "bend_solids", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "watch_cloth", "watch_lamps", "build_facets", "clear_words",
     "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "cache_trace", "cache_resolve", "find_sun", "shade",
@@ -706,8 +706,11 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer_from("uint", "motions", w.blown, (w.first_figure - w.first_swing).to_u64() * 4)
     b.buffer("packed_float2", "cloth", w.cloth.places)
     b.buffer("Placement", "bones", w.bones)
+    b.buffer("SolidRest", "solid_rest", w.bodies.rest)
+    b.buffer("SolidPoint", "solid_points", w.bodies.points)
     b.buffer("packed_float3", "positions_before", w.positions_before)
     b.buffer("Material", "materials", w.materials)
+    b.buffer_from("Placing", "placings", w.materials, w.material_list.len() * MATERIAL_WORDS * 4)
     b.buffer("Tex", "textures", w.textures)
     b.buffer("LightRef", "light_refs", w.light_refs)
     // After build_lights only the moving triangles at the end need
@@ -2247,6 +2250,7 @@ priv fn Renderer.place_copies(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } 
 /// Moves the vertices of figures and of leaves, and fits the structures for rays to them.
 priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending, seconds: f32) needs { ichor.gpu.Gpu } {
     let .Some(figures) = r.kernels.made.get_view("bend_figures") else { return }
+    let .Some(solids) = r.kernels.made.get_view("bend_solids") else { return }
     let .Some(leaves) = r.kernels.made.get_view("sway_leaves") else { return }
     let .Some(cloth) = r.kernels.made.get_view("sway_cloth") else { return }
     let .Some(breathe) = r.kernels.made.get_view("breathe") else { return }
@@ -2254,6 +2258,7 @@ priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending, seconds: f32) needs 
     let .Some(lights) = r.kernels.made.get_view("move_lights") else { return }
     let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "bend", r.steps.len())
     for v in b.vertices { ichor.gpu.Gpu.dispatch(pass, figures, r.blocks, w.block, [v.part, v.source_shift, v.first_bone, v.previous], v.count, 1) }
+    for v in b.solids { ichor.gpu.Gpu.dispatch(pass, solids, r.blocks, w.block, [v.first, 0, v.pose, v.before], v.points, 1) }
     for v in b.blown {
         let kernel = match v.kind { .Body => breathe, .Hem => cloth, .Leaves => leaves, .Sheet => { continue } }
         let tells = if v.kind == .Hem { v.framed } else { v.alone }
@@ -2339,7 +2344,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     let w = r.start(seconds, true)?
     r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)
     r.place_copies(w)
-    if bending.vertices.len() + bending.rested.len() + bending.blown.len() + bending.held.len() + bending.meshes.len() > 0 || bending.lights_move { r.bend(w, bending, seconds) } else { r.drape(w, seconds) }
+    if bending.vertices.len() + bending.solids.len() + bending.rested.len() + bending.blown.len() + bending.held.len() + bending.meshes.len() > 0 || bending.lights_move { r.bend(w, bending, seconds) } else { r.drape(w, seconds) }
     // The bounds can change without any transform changing when meshes bend.
     if r.world.scene_changed || bending.meshes.len() > 0 || r.world.copies.move_now || !r.world.copies.same {
         // Copies can change visibility on the card even when the count stays the same.
@@ -3360,6 +3365,29 @@ test "sheets move in every frame until they sleep, and stand still while no time
         let none = settled(mut world, c, false)
         assert none.blown.len() == 0 && none.held.len() == 0 && none.meshes.len() == 0
         assert world.leafy.all(|l| l.fitted == 0)
+    }
+}
+
+test "what is put somewhere takes no cloth along" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        let scene = draped(true)
+        let mesh = scene.add_box(math.Vec3.splat(0.2), 0)
+        let object = scene.add_object("a box", true)
+        scene.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
+        let view_ = scene.view
+        let world = World.load(dev, move scene, 64, "shaders")?
+        assert world.carried.len() == 1
+        let (solid, mover) = (world.carried[0].solid.to_u64(), world.carried[0].mover)
+        for (x, put, along) in [(0.1f32, false, true), (0.3, true, false), (0.5, false, true), (9.0, false, false)] {
+            world.sheets[0].solids[solid].before = world.sheets[0].solids[solid].solid.place
+            world.place(mover, math.Transform.from_translation(math.Vec3.X.scale(x)), true)
+            if put { world.was_put(mover) }
+            world.carry_solids()
+            let s: view Standing = world.sheets[0].solids[solid]
+            assert (s.solid.place.translation.x - x).abs() < 1.0e-6 && (s.before != s.solid.place) == along
+        }
     }
 }
 

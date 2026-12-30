@@ -125,7 +125,9 @@ priv fn wrong_node(g: GFile, i: u64, e: GNodeExtras) -> Option<str> {
     if e.wind is .Some(w) { if wrong_wind(w) is .Some(why) { return .Some(why) } }
     if e.alive is .Some(b) { if !is_point(b.hips) || !is_point(b.neck) { return .Some("alive needs hips and neck, each a point [x, y, z]") } }
     if e.seat is .Some(x) { if wrong_seat(g, x) is .Some(why) { return .Some(why) } }
-    if e.solid != "" && Solidity.read(e.solid) is .None { return .Some("it has solid \"${e.solid}\", which can be ${quoted([x.0.clone() for x in SOLIDS])}") }
+    if e.solid == "cloth" {
+        if g.nodes[i].mesh is .None || g.nodes[i].skin is .None { return .Some("it has solid \"cloth\", which is the body of a figure for its clothes and needs a mesh with a skin") }
+    } else if e.solid != "" && Solidity.read(e.solid) is .None { return .Some("it has solid \"${e.solid}\", which can be ${quoted([x.0.clone() for x in SOLIDS])}") }
     if e.lit != "" && !LITS.any(|x| x == e.lit) { return .Some("it has lit \"${e.lit}\", which can be ${quoted(LITS)}") }
     if e.kg < 0.0 { return .Some("it has kg ${e.kg}, which has to be above 0") }
     if e.loose && !(e.kg > 0.0) { return .Some("it is loose, and needs its weight as kg") }
@@ -138,6 +140,12 @@ priv fn wrong_node(g: GFile, i: u64, e: GNodeExtras) -> Option<str> {
     if e.chair != "" {
         let chairs: Vec<str> = [x.name.clone() for x in g.nodes if tells_seat(x)]
         if wrong_name("someone sits on the chair \"${e.chair}\"", e.chair, "seat", chairs) is .Some(why) { return .Some(why) }
+    }
+    if e.on != "" {
+        let count: u64 = 0
+        for n in g.nodes { if n.name == e.on { count += 1 } }
+        if count == 0 { return .Some("it is on \"${e.on}\", and no node has that name") }
+        if count > 1 { return .Some("it is on \"${e.on}\", and $count nodes have that name. Give each a name of its own") }
     }
     .None
 }

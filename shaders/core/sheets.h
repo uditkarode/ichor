@@ -101,6 +101,9 @@ struct SheetSolid {
 // Where the points of all solid meshes are in the world, at the end of this frame and at its start. Those of a mesh that bends come from whoever bends it.
 struct SolidPoint { packed_float3 now, before; };
 
+// A point of the solid of a figure before it is bent, and up to four bones that it moves with and their weights, a byte each.
+struct SolidRest { packed_float3 p; uint joints, weights; };
+
 // What cloth does to a solid, added up over a frame in steps of `1 / SUM_UNITS` newton seconds, and that times meters about its place.
 struct SolidSum { uint x, y, z, turn_x, turn_y, turn_z; };
 #define SUM_UNITS 1048576.0f

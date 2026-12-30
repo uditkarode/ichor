@@ -76,7 +76,7 @@ fn State.new_micromap(s: State, parts: ichor.gpu.Buffer, split: [(u32, u32)], tr
 
     let commands = s.uploads(mut d)
     let from_: Held = load(parts.raw)
-    let _ = Call.c5(s.calls.copy, commands, from_.buffer, data.buffer, 1, d.put(BufferPart { from_: 0, to: data_at - data.address, size: parts.size }))
+    let _ = Call.c5(s.calls.copy, commands, from_.buffer, data.buffer, 1, d.put(BufferPart { from_: from_.offset, to: data_at - data.address, size: parts.size }))
     s.barrier(mut d, commands)
     let _ = Call.c3(s.calls.build_micromaps, commands, 1, d.put(MicromapBuild { to: out.micromap, parts: data_at, scratch: aligned(scratch.address), triangles: list_at, ..build }))
     s.barrier(mut d, commands)

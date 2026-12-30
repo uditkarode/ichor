@@ -36,6 +36,7 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.F
     let dev = ichor.gpu.Gpu.open(Set.new(), g.word("keeps", "build"))?
     defer ichor.gpu.Gpu.close(dev)
     if name == "check" { return if check(dev, g.word("shaders", "shaders"), g.word("only", ""))? == 0 { 0 } else { 1 } }
+    if name == "worn" { return worn(dev, g)? }
     let .Some(cloth) = scene(name, g) else { fail ichor.gpu.GpuError { what: "there is no trial called $name" } }
     let r = Room.new(dev, move cloth, g.word("shaders", "shaders"), ichor.render.SheetPace { step: 1.0 / g.num("steps", 7200.0), turn: g.num("turn", 4.0).to_u32(), find: g.num("find", 1.0 / 120.0) })?
     defer r.close()

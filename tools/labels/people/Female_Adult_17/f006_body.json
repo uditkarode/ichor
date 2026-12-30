@@ -1,0 +1,9 @@
+{
+  "#e0a080": {"is": "skin"},
+  "#3060d0": {"is": "thing", "part": "sole"},
+  "#30a050": {"is": "cloth", "garment": "shoes", "fabric": "leather"},
+  "#d0a020": {"is": "cloth", "garment": "T-shirt", "fabric": "jersey"},
+  "#9040b0": {"is": "cloth", "garment": "jeans", "fabric": "denim"},
+  "#d06020": {"is": "thing", "part": "bracelet"},
+  "#20a0a0": {"is": "thing", "part": "button"}
+}

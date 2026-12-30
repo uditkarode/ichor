@@ -1,0 +1,126 @@
+/// Small engine buffers share ordinary Vulkan buffers. A page goes
+/// back as soon as its last slice does. Internal scratch, acceleration
+/// structures and exported memory keep their own allocation paths.
+namespace ichor.vulkan
+
+/// Keep each slice aligned even for a frame descriptor. A bit per
+/// slot covers a 16 KiB page. Larger buffers stand on their own.
+priv const SLOT_BYTES: u64 = 256
+priv const PAGE_BYTES: u64 = SLOT_BYTES * 64
+priv const SMALL_BYTES: u64 = PAGE_BYTES / 4
+
+@derive(Copy) priv struct BufferPage {
+    held: Held
+    kind: u32
+    next: u64
+    used: u64 = 0
+}
+
+priv fn slots(size: u64) -> u64 { (size + SLOT_BYTES - 1) / SLOT_BYTES }
+
+/// Each shift removes starts whose run is one slot too short.
+priv fn available(used: u64, count: u64) -> Option<u64> {
+    let free = ~used
+    for _ in 1..count { free &= free >> 1 }
+    if free == 0 { return .None }
+    .Some(free.trailing_zeros())
+}
+
+test "small Vulkan buffers take a whole free run, including the last slot" {
+    assert slots(1) == 1 && slots(256) == 1 && slots(257) == 2
+    assert available(0, slots(SMALL_BYTES)) == .Some(0)
+    assert available(0b1011, 2) == .Some(4)
+    assert available(0b1011, 1) == .Some(2)
+    assert available(std.u64.mask_below(63), 1) == .Some(63)
+    assert available(std.u64.mask_below(63), 2) == .None
+    assert available(FOREVER, 1) == .None
+}
+
+priv fn slice_of(page: BufferPage, at: u64, first: u64, size: u64) -> Held needs { std.Unsafe } {
+    let used = page.used | (std.u64.mask_below(slots(size)) << first)
+    store(at, BufferPage { used, ..page })
+    let offset = first * SLOT_BYTES
+    let b = page.held
+    Held {
+        page: at, offset, size, address: b.address + offset
+        mapped: if b.mapped == 0 { 0 } else { b.mapped + offset }
+        ..b
+    }
+}
+
+fn State.user_buffer(s: State, mut d: Desk, bytes: u64, wanted: [u32]) -> Held needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    let size = std.num.max(bytes, 16)
+    if size > SMALL_BYTES { return s.buffer(mut d, size, wanted, BUFFER_USES)? }
+    // Shared, cached and device buffers each have a distinct first choice.
+    let kind = wanted[0]
+    let head: u64 = load(s.life.pages)
+    let at = head
+    while at != 0 {
+        let p: BufferPage = load(at)
+        if p.kind == kind && p.used != FOREVER {
+            if available(p.used, slots(size)) is .Some(first) { return slice_of(p, at, first, size) }
+        }
+        at = p.next
+    }
+    // A tight heap can still have room for the individual buffer.
+    let b = try { s.buffer(mut d, PAGE_BYTES, wanted, BUFFER_USES)? } catch {
+        ichor.gpu.GpuError { lost, what } => {
+            if lost { fail ichor.gpu.GpuError { lost, what } }
+            return s.buffer(mut d, size, wanted, BUFFER_USES)?
+        }
+    }
+    let p = BufferPage { held: b, kind, next: head }
+    at = record(p)
+    store(s.life.pages, at)
+    slice_of(p, at, 0, size)
+}
+
+/// Only the last slice destroys the Vulkan buffer and frees its memory.
+fn Lifetime.last_slice(l: Lifetime, h: Held) -> bool needs { Sys, std.Unsafe } {
+    let p: BufferPage = load(h.page)
+    let taken = std.u64.mask_below(slots(h.size)) << (h.offset / SLOT_BYTES)
+    assert p.used & taken == taken
+    p.used ^= taken
+    if p.used != 0 {
+        store(h.page, p)
+        return false
+    }
+    let at: u64 = load(l.pages)
+    if at == h.page { store(l.pages, p.next) } else {
+        let prev: BufferPage = load(at)
+        while prev.next != h.page {
+            at = prev.next
+            prev = load(at)
+        }
+        prev.next = p.next
+        store(at, prev)
+    }
+    Sys.free(h.page)
+    true
+}
+
+test "buffer slices share storage until the last release and reuse gaps" {
+    provide { std.Unsafe } { provide { Sys, Call } {
+        let life = Lifetime.new()
+        defer { life.finish(0) }
+        let b = Held { state: 1, buffer: 2, memory: 3, mapped: 1024, address: 4096, size: PAGE_BYTES }
+        let p = BufferPage { held: b, kind: FOR_HOST, next: 0 }
+        let at = record(p)
+        store(life.pages, at)
+        let a = slice_of(p, at, 0, 512)
+        let c = slice_of(load(at), at, 2, 16)
+        assert c.buffer == a.buffer && c.memory == a.memory && c.size == 16
+        assert c.offset == 512 && c.address == a.address + 512 && c.mapped == a.mapped + 512
+        assert !life.last_slice(a)
+        assert available(load<BufferPage>(at).used, slots(512)) == .Some(0)
+        let d = slice_of(load(at), at, 0, 16)
+        let other = BufferPage { held: Held { mapped: 0, ..b }, kind: IN_CARD, next: at }
+        let head = record(other)
+        store(life.pages, head)
+        let e = slice_of(other, head, 63, SLOT_BYTES)
+        assert e.address + e.size == b.address + PAGE_BYTES && e.mapped == 0
+        assert !life.last_slice(c)
+        assert life.last_slice(d) && load<BufferPage>(head).next == 0
+        assert life.last_slice(e) && load<u64>(life.pages) == 0
+    } }
+}

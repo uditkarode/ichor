@@ -41,6 +41,9 @@ pub fn Actor.part(a: Actor, c: Cast, name: str) -> Option<ichor.scene.Place> {
 /// Whether they were shown once, so that there is a pose to fall from.
 pub fn Actor.has_pose(a: Actor) -> bool { a.worn.poses.len() > 0 }
 
+/// Whether they were put somewhere since the step before the last one, so that nothing between that place and this one was in their way.
+pub fn Actor.was_put(a: Actor) -> bool { a.fresh || a.placed }
+
 /// Takes the pose along to where `now` has just put them, so that they did not get there by a movement.
 pub fn Actor.moved(mut a: Actor) {
     a.fresh = true

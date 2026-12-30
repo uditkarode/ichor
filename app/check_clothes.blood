@@ -1,0 +1,64 @@
+/// `ichor check clothes`: what is wrong with the file of a garment, or what is in it.
+namespace ichor
+
+/// Runs `ichor check`. All that is wrong with a file is told at once.
+fn check_file(args: [str]) -> str needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let example = "ichor check clothes assets/clothes/tube_skirt/tube_skirt.garment.json"
+    if args.len() == 0 || args[0] != "clothes" { fail Refused { why: "check looks over a body or a garment", valid: ["body", "clothes"], example } }
+    if args.len() != 2 { fail Refused { why: "check clothes needs one file", example } }
+    let path = args[1]
+    if !path.ends_with(ichor.clothes.ENDING) { fail Refused { why: "garments are in files called NAME${ichor.clothes.ENDING}, and this is $path", example } }
+    if !std.sys.Fs.exists(path)? { fail Refused { why: "there is no file $path", example } }
+    let text = try { std.sys.Fs.read_text(path)? } catch { std.Malformed { .. } => fail Refused { why: "$path is no text in UTF-8", example }, _ => ? }
+    tell_garment(text)
+}
+
+/// The answer to `ichor check clothes` for the text of a file.
+fn tell_garment(text: str) -> str {
+    let read = ichor.clothes.check_garment(text)
+    let made: Option<ichor.clothes.Made> = .None
+    if read.faults.len() == 0 { made = try { .Some(ichor.clothes.make(read.garment, ichor.clothes.SIZE)?) } catch { f => { read.faults.push(f); .None } } }
+    let j = std.json.Writer.new()
+    j.begin_object()
+    j.field_bool("ok", read.faults.len() == 0)
+    if made is .Some(m) {
+        let g = read.garment
+        j.field_str("title", g.title)
+        j.field_u64("pieces", g.panels.len())
+        j.field_u64("patches", g.patches.len())
+        j.field_u64("seams", g.seams.len())
+        j.field_f64("kilograms", (std.f32.round(m.weight() * 1000.0) / 1000.0).to_f64())
+        j.field_u64("points", m.sheet.points.len())
+        j.field_u64("triangles", m.sheet.triangles.len())
+    } else {
+        j.field_str("why", if read.faults.len() == 1 { "one thing is wrong" } else { "${read.faults.len()} things are wrong" })
+        j.key("wrong")
+        j.begin_array()
+        for f in read.faults {
+            j.begin_object()
+            j.field_str("at", f.at)
+            j.field_u64("line", ichor.clothes.line_of(text, f.at))
+            j.field_str("why", f.why)
+            j.field_str("right", f.right)
+            j.end_object()
+        }
+        j.end_array()
+    }
+    j.end_object()
+    j.finish()
+}
+
+test "a file of a garment is told with all that is wrong, and where" {
+    let answer = tell_garment("{\n  \"ichor\": \"garment 1\",\n  \"title\": 5\n}")
+    assert answer.starts_with("{\"ok\":false,\"why\":\"") && answer.contains("{\"at\":\"title\",\"line\":3,\"why\":\"it is 5\"") && answer.contains("\"at\":\"pattern\",\"line\":1")
+}
+
+test "the garment that ichor help patterns shows has no faults" {
+    provide { std.sys.Host } {
+        let parts = std.sys.Fs.read_text("script/runtime/patterns.ts")?.split("`")
+        // The first text between backquotes is the example.
+        let at = parts.find_index(|p| p.starts_with("{\n  \"ichor\": \"garment 1\"")) ?? 0
+        let answer = tell_garment(parts[at])
+        if !answer.starts_with("{\"ok\":true") { std.test.fail_msg(answer) }
+    }
+}
