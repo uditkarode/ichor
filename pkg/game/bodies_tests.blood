@@ -180,27 +180,12 @@ test "the eyes of someone in a seat are as high above it as fits how tall they a
     }
 }
 
-test "each swims from the depth that fits how tall they are, and stands on the ground before that" {
-    provide { std.sys.Host, ichor.script.Js } {
-        let who: fn(str) -> str = { figure => "import { character } from \"ichor\"\nexport default character({ figure: \"$figure\", sight: false })\n" }
-        // Kid swims from 0.69 m on, Ann from 1.04 m and Bob from 1.39 m.
-        let yard = "import { place, put } from \"ichor\"\nexport default place({\n  land: { size: 160, rough: 0, beyond: \"flat\", features: { low: { is: \"lake\", at: [-30, -20], wide: 20, deep: 0.9 }, high: { is: \"lake\", at: [30, -20], wide: 20, deep: 1.25 } }, plants: {} },\n  things: { kid: put(\"kid\", { at: [-2, 0, 0] }), ann: put(\"ann\", { at: [0, 0, 0] }), bob: put(\"bob\", { at: [2, 0, 0] }) },\n  start: { at: [0, 0, 6], facing: 0 },\n})\n"
-        let code = "const out = {}; for (const [lake, x] of [['low', -30], ['high', 30]]) { for (const n of ['kid', 'ann', 'bob']) { const p = world.thing(n); p.put([x, -1, -20]); bot.wait(1.5); out[lake + ' ' + n] = [p.swims, Math.round((p.at[1] - world.ray([p.at[0], 4, p.at[2]], { along: [0, -1, 0], meters: 9 }, { past: p }).at[1]) * 100) / 100]; p.put([0, 0, 0]) } } return out"
-        let folders = write_game([with_player(""), ("kinds/kid.ts", who("Kid")), ("kinds/ann.ts", who("Ann")), ("kinds/bob.ts", who("Bob")), ("places/yard.ts", yard)])?
-        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
-        let answer = trial(folders, town(), Aim {}, code)?
-        for (who, swims) in [("low kid", true), ("low ann", false), ("low bob", false), ("high kid", true), ("high ann", true), ("high bob", false)] {
-            if !answer.contains("\"$who\":[$swims,${if swims { "" } else { "0" }}") { std.test.fail_msg("$who: $answer") }
-        }
-    }
-}
-
 test "what is seen from a place goes by the eyes of the player" {
     provide { std.sys.Host, ichor.script.Js } {
         let yard = "import { place, put } from \"ichor\"\nexport default place({\n  things: { ann: put(\"ann\", { at: [4, 0, 4] }), fence: put(\"fence\", { at: [0, 0, 2] }), box: put(\"box\", { at: [0, 0, -2] }) },\n  start: { at: [0, 0, 4] },\n})\n"
         let block: fn(str) -> str = { size => "import { kind } from \"ichor\"\nexport default kind({ model: { box: $size }, body: \"still\" })\n" }
         for (player, sees) in [("figure: \"Ann\"", true), ("figure: \"Kid\"", false), ("", true)] {
-            let folders = write_game([with_player(player), ("kinds/ann.ts", ann_who("")), ("kinds/fence.ts", block("[3, 1.1, 0.1]")), ("kinds/box.ts", block("[0.5, 1, 0.5]")), ("places/yard.ts", yard)])?
+            let folders = write_game([with_player(player), ("kinds/ann.ts", ann_who("")), ("kinds/fence.ts", block("[3, 1.1, 0.1]")), ("kinds/box.ts", block("[0.5, 1, 0.5]")), ("places/yard.ts", yard.clone())])?
             defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
             let answer = trial(folders, town(), Aim {}, "return [level.canSee([0, 0, 4], 'box'), level.canSee('ann', 'fence')]")?
             assert answer.contains("[$sees,true]")

@@ -42,7 +42,7 @@ const TOPICS: { words: RegExp; answer: object }[] = [
   {
     words: /^(swim(s|ming|mers?)?|div(e|es|ing)|float(s|ing)?|pools?|boats?|rafts?|splash(es)?)$/,
     answer: {
-      about: "Lakes, rivers and the sea of a land, and pools, are water that everybody can swim in. Someone 1.8 m tall swims from 1.25 m on, and others from as much more or less as they are taller or smaller. Swimmers are slower. The player goes down while they sneak, and up again after that. They walk out at the shore, and before an edge that is up to 0.7 m above the water space pulls them out.",
+      about: "Lakes, rivers and the sea of a land, and pools, are water that everybody can swim in. Where it is deeper than 1.25 m the player swims: slower, down while they sneak, and up again after that. They walk out at the shore, and before an edge that is up to 0.7 m above the water space pulls them out.",
       things: "Loose things float when they are lighter than the water that they take the place of, 1000 kg for each cubic meter: a kind of 0.5 x 0.5 x 0.5 m floats up to a weight of 125 kg, and sinks above that. What floats lies still and carries whoever gets on it. A raft: export default kind({ model: { box: [2.4, 0.3, 2.4], color: \"#a07a50\" }, body: \"loose\", weight: 700 })",
       a_pool: "import { pool } from \"ichor\"\nareas: { basin: pool([2, -6], [8, -2], { deep: 1.6, walls: \"tiles\" }) }\n// Its walls are 0.15 m higher than the water, so whoever wants to get in needs steps, a ladder or `pulls_up`. `walls: null` fills a room: pool([-3, -3], [3, 3], { deep: 0.6, walls: null })",
       a_lake: "land: { features: { lake: { is: \"lake\", at: [0, -20], wide: 18, deep: 3 } } }",
