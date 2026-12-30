@@ -237,3 +237,12 @@ test "what hangs from the hand is before the eyes when it is a lantern, and besi
     let (low, high) = (height(c, case_, v, at), height(c, Load { raised: true, ..case_ }, v, at))
     assert low.0 < 0.8 && high.0 > low.0 + 0.3 && low.1 > 0.999 && high.1 > 0.999
 }
+
+test "someone small does not kneel for what only taller people have to kneel for" {
+    for (size, kneels) in [(1.0f32, true), (0.7, false)] {
+        let c = cast_in(size)?
+        let takes = Act { deed: .Take, since: 0.6, seconds: 1.4, touch: 0.6, to: .Some(math.Vec3.new(0.0, 0.6, -0.4)) }
+        let a = after_a_second(c, State { at: math.Vec3.ZERO, heading: 0.0, act: .Some(takes) })
+        assert (a.deep > 0.05) == kneels
+    }
+}

@@ -40,7 +40,8 @@ priv const GOES: f32 = 0.35
 priv const CHANGES: f32 = 0.3
 /// Seconds that a hand stays where it got to.
 priv const STAYS: f32 = 0.12
-/// Between these heights above the ground, in meters, someone who reaches for something bends their knees more and more.
+/// Between these heights above the ground, in meters, someone whose shoulders are as high as `TALL` and who reaches for something bends their knees
+/// more and more.
 priv const KNEES_FROM: f32 = 0.72
 priv const KNEES_TO: f32 = 0.15
 /// The farthest that a trunk leans for something, in radians, that for something as high as the shoulders, and how fast it follows.
@@ -180,7 +181,7 @@ fn Actor.overlay(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, going:
         } }
     }
     // The camera in someone's eyes stays where it is while they reach for something.
-    let deep = if act is .Some(x) { if a.now.view is .None { a.depth(x) } else { 0.0 } } else { 0.0 }
+    let deep = if act is .Some(x) { if a.now.view is .None { a.depth(k, x) } else { 0.0 } } else { 0.0 }
     a.deep += std.f32.clamp(deep - a.deep, -1.9 * dt, 1.9 * dt)
     if a.deep > 0.001 && !seated { if c.find(a.kind, "act_crouch") is .Some(clip) {
         let (t, much) = (a.deep * c.moves[clip].clip.seconds * 0.9999, soft(a.deep / 0.2) * (1.0 - going))
@@ -205,10 +206,11 @@ fn Actor.carry_over(mut a: Actor, root: u64) {
 }
 
 /// How far someone goes down on their knees for what they do, from 0 to 1.
-priv fn Actor.depth(a: Actor, x: Act) -> f32 {
+priv fn Actor.depth(a: Actor, k: Kind, x: Act) -> f32 {
     if !x.deed.is_reach() { return 0.0 }
     let .Some(to) = a.goal(x) else { return 0.0 }
-    let low = std.f32.clamp((KNEES_FROM - to.y) / (KNEES_FROM - KNEES_TO), 0.0, 1.0)
+    let size = k.still.at[k.body.arms[1][0]].y / TALL
+    let low = std.f32.clamp((KNEES_FROM - to.y / size) / (KNEES_FROM - KNEES_TO), 0.0, 1.0)
     // The knees begin first and are the last to be straight.
     low * (if x.since < x.touch { soft(x.since / (x.touch * 0.92)) } else { 1.0 - soft((x.since - x.touch - STAYS * 0.5) / std.f32.max(x.seconds - x.touch - STAYS * 0.5, 0.1)) })
 }
