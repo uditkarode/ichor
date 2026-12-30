@@ -86,7 +86,7 @@ export function animalTopic(library: Library): object {
       const { walk, trot, run } = b.speeds
       return [name, { shoulders: `${tenth(b.tall)} m high`, walk: tenth(walk), trot: tenth(trot), run: tenth(run), clips: Object.keys(b.does) }]
     })),
-    act: `self.act(NAME, { at, seconds }) with ${Object.keys(ANIMAL_ACTS).join(", ")}, or a clip of its own. Others hear bark and howl.`,
+    act: `self.act(NAME, { at, seconds }) with ${Object.entries(ANIMAL_ACTS).map(([n, s]) => `${n} (${s} s)`).join(", ")}, or a clip of its own, once. Without seconds it takes as long as it says here. Others hear bark and howl.`,
     sit: "self.sit() without a chair. It stays there until a task needs it to stand. bark, howl and wag go on while it sits.",
     things: "pickUp, putDown and handOver use the mouth. Animals do not throw or knock.",
     more: "ichor add character horse.glb name=horse game=FOLDER moves=animal makes one out of a glTF model with bones. horse.animal.json beside the model says all about it: which way it looks, how high its shoulders are, which bone is which, what each material is, what each clip does, whether it loops and how fast it goes, what it borrows from another animal, and its speeds. The first time that file is missing: the command writes it with empty fields, and answers what belongs there, what the model has to choose from, and with pictures of its bones and clips. Fill it in and run the command again. Then look at the sheet that the answer names. The files of the animals here are in tools/labels/animals.",
