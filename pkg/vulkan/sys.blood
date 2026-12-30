@@ -11,6 +11,7 @@ pub shareable extern service Sys {
     fn put_words(to: u64, @ptr from_: [u32], bytes: u64) -> u64 = "memcpy";
     fn put_bytes(to: u64, @ptr from_: [u8], bytes: u64) -> u64 = "memcpy";
     fn get_words(@ptr mut to: [u32], from_: u64, bytes: u64) -> u64 = "memcpy";
+    fn get_bytes(@ptr mut to: [u8], from_: u64, bytes: u64) -> u64 = "memcpy";
     fn wait_for(files: u64, count: u64, milliseconds: i32) -> i32 = "poll";
     fn close(file: i32) -> i32 = "close";
     @c_symbol("ichor_wayland_event") fn note_event() -> std.ffi.CFn<fn(u64, u64, u32, u64, u64) -> i32>;

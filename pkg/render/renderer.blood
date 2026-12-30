@@ -1153,9 +1153,10 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
     if set.steady { tables.push(0) } else {
         for i in 0..PAIR_SIDES.len() { tables.append_move(short_pairs(PAIR_SIDES[i], i.to_u32() + 1)) }
     }
-    // steady_picture finishes reading the upscaler output before the
-    // lens or bloom needs its half-size picture.
-    let fresh = upscaler_picture(dev, set)?
+    // With an upscaler the first bloom level borrows the corner of
+    // its output after steady_picture. Each use fills its part before reading.
+    let (first_w, first_h) = if set.own_denoiser { set.bloom_size(0) } else { (set.width, set.height) }
+    let fresh = target(dev, first_w, first_h, .RGBA16F)?
     let bloom: Vec<ichor.gpu.Texture> = []
     let bloom_handles: Vec<u32> = []
     // The small levels stay in the group, except for its output
@@ -1164,7 +1165,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
     let probe = if tail < BLOOM_LEVELS { target(dev, 1, 1, .RGBA16F)? } else { ichor.gpu.Texture {} }
     for i in 0..BLOOM_LEVELS {
         let (w, h) = set.bloom_size(i)
-        let t = if i == 0 && !set.own_denoiser { fresh }
+        let t = if i == 0 { fresh }
             else if i > tail && i != 6 { probe }
             else { target(dev, w, h, .RGBA16F)? }
         bloom_handles.push(t.handle.to_u32())
@@ -3800,6 +3801,7 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
             let _ = r.draw(0.016)?
             assert r.store.radii[0].width == 129 && r.store.radii[1].height == 73
             assert r.store.radii[0].format == .R16F && r.store.shrunk.raw == 0
+            assert r.store.bloom[0] == r.store.fresh
             assert r.store.bloom[0].width == 129 && r.store.bloom[0].height == 73
             let lens_order: Vec<str> = [x.clone() for x in r.steps if x == "shrink_picture" || x == "open_aperture"]
             assert lens_order == ["shrink_picture", "open_aperture"]

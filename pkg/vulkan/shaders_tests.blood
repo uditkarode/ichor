@@ -76,3 +76,237 @@ test "kept pipelines come back as they were written, and a file that is not whol
         assert read_sealed("kept")?.len() == 0
     }
 }
+
+/// What the pretended driver refuses to begin a cache with.
+priv const REFUSED: [u8; 4] = [1, 2, 3, 4]
+
+@repr(C) @derive(Copy) priv struct PretendedCache { count: u64, made: u64 = 0 }
+
+// A driver that makes a pipeline of the sum of a shader's code and of its word, and notes both in the cache, 16 bytes for each.
+// `device` is where it counts the pipelines that it did not find there.
+
+@c_fn("ichor_test_new_module") fn pretend_module(device: u64, info: u64, with_: u64, out: u64) -> i32 {
+    provide { std.Unsafe } { provide { Sys } {
+        let m: ModuleInfo = load(info)
+        let code: Vec<u8> = std.Vec.filled(m.size, 0)
+        let _ = Sys.get_bytes(mut code, m.code, m.size)
+        store(out, record(sum_of(code, m.size)))
+    } }
+    0
+}
+
+@c_fn("ichor_test_new_cache") fn pretend_cache(device: u64, info: u64, with_: u64, out: u64) -> i32 {
+    provide { std.Unsafe } { provide { Sys } {
+        let begin: PipelineCacheInfo = load(info)
+        if begin.size == REFUSED.len() { return -13 }
+        let raw = Sys.allocate(1, 1024)
+        store(raw, PretendedCache { count: begin.size })
+        let _ = Sys.copy(raw + 16, begin.data, begin.size)
+        store(out, raw)
+    } }
+    0
+}
+
+@c_fn("ichor_test_cache_data") fn pretend_data(device: u64, cache: u64, size: u64, to: u64) -> i32 {
+    provide { std.Unsafe } { provide { Sys } {
+        let held: PretendedCache = load(cache)
+        store(size, held.count)
+        if to != 0 { let _ = Sys.copy(to, cache + 16, held.count) }
+    } }
+    0
+}
+
+@c_fn("ichor_test_new_pipelines") fn pretend_pipeline(device: u64, cache: u64, count: u64, info: u64, with_: u64, out: u64) -> i32 {
+    provide { std.Unsafe } { provide { Sys } {
+        let p: PipelineInfo = load(info)
+        let code: u64 = load(p.stage.module)
+        let word: u64 = if p.stage.constants == 0 { 0 } else { load<u32>(load<SpecializationInfo>(p.stage.constants).data).to_u64() + 1 }
+        store(out, record(code))
+        let held: PretendedCache = load(cache)
+        let end = cache + 16 + held.count
+        let at = cache + 16
+        while at < end {
+            if load<u64>(at) == code && load<u64>(at + 8) == word { return 0 }
+            at += 16
+        }
+        store(end, code)
+        store(end + 8, word)
+        store(cache, PretendedCache { count: held.count + 16, made: held.made + 1 })
+    } }
+    0
+}
+
+@c_fn("ichor_test_drop_cache") fn pretend_drop_cache(device: u64, cache: u64, with_: u64) {
+    provide { std.Unsafe } { provide { Sys } {
+        store(device, load<u64>(device) + load<PretendedCache>(cache).made)
+        Sys.free(cache)
+    } }
+}
+
+@c_fn("ichor_test_drop") fn pretend_drop(device: u64, it: u64, with_: u64) { provide { std.Unsafe } { provide { Sys } { Sys.free(it) } } }
+
+extern service Pretended {
+    @c_symbol("ichor_test_new_module") fn new_module() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> i32>;
+    @c_symbol("ichor_test_new_cache") fn new_cache() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> i32>;
+    @c_symbol("ichor_test_cache_data") fn cache_data() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> i32>;
+    @c_symbol("ichor_test_new_pipelines") fn new_pipelines() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64, u64) -> i32>;
+    @c_symbol("ichor_test_drop_cache") fn drop_cache() -> std.ffi.CFn<fn(u64, u64, u64)>;
+    @c_symbol("ichor_test_drop") fn drop() -> std.ffi.CFn<fn(u64, u64, u64)>;
+}
+
+/// A backend on that driver, with no more than pipelines need.
+priv fn pretended(driver: u64) -> State needs { Sys, Pretended, std.Unsafe } {
+    let blank = Sys.allocate(1, std.mem.size_of<State>())
+    defer { Sys.free(blank) }
+    let s: State = load(blank)
+    s.calls.new_module = Pretended.new_module().raw()
+    s.calls.free_module = Pretended.drop().raw()
+    s.calls.new_pipeline_cache = Pretended.new_cache().raw()
+    s.calls.delete_pipeline_cache = Pretended.drop_cache().raw()
+    s.calls.pipeline_cache_data = Pretended.cache_data().raw()
+    s.calls.new_pipelines = Pretended.new_pipelines().raw()
+    s.calls.delete_pipeline = Pretended.drop().raw()
+    s.life = Lifetime.new()
+    s.desk = s.life.host(DESK_BYTES)
+    s.keeps = s.life.host(5)
+    let _ = Sys.put_bytes(s.keeps, "keeps", 5)
+    s.device = record(0u64)
+    s.driver = driver
+    s
+}
+
+/// Makes the pipelines `a` and `b` and returns how many of them the driver did not find in a file. `first` and `second` are numbers
+/// in the code of the two.
+priv fn State.makes(s: State, first: u32, second: u32, word: Option<u32>) -> u64 needs { Sys, Call, std.Unsafe, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
+    let op: fn(u32, u32) -> u32 = { code, length => (length << 16) | code }
+    let words: Vec<u32> = [
+        0x07230203, 0x10600, 0, 20, 0
+        op(ENTRY, 4), 5, 3, 0x61
+        op(ENTRY, 4), 5, 4, 0x62
+        op(16, 6), 3, 17, 8, 8, 1
+        op(16, 6), 4, 17, 8, 8, 1
+        op(FUNCTION, 5), 1, 3, 0, 2, op(LABEL, 2), 10, op(1, 3), 1, first, op(253, 1), op(FUNCTION_END, 1)
+        op(FUNCTION, 5), 1, 4, 0, 2, op(LABEL, 2), 12, op(1, 3), 1, second, op(253, 1), op(FUNCTION_END, 1)
+    ]
+    let code = s.life.host(words.len() * 4)
+    let _ = Sys.put_words(code, words, words.len() * 4)
+    let raw = Parts.new(move words).keep(s.life, code)
+    let before: u64 = load(s.device)
+    assert s.pipelines_of(ichor.gpu.Shaders { raw, specialization: word }, ["a", "b"])?.len() == 2
+    load<u64>(s.device) - before
+}
+
+priv fn State.end(s: State) needs { Sys, Call, std.Unsafe } {
+    s.life.finish(s.device)
+    Sys.free(s.device)
+}
+
+/// As `makes`, in a start of the engine by itself.
+priv fn start(driver: u64, first: u32, second: u32, word: Option<u32>) -> u64 needs { Sys, Call, Pretended, std.Unsafe, std.sys.Fs, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
+    let s = pretended(driver)
+    defer { s.end() }
+    s.makes(first, second, word)?
+}
+
+/// How many files there are, each of which has to hold one pipeline.
+priv fn files_of_one() -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files = std.sys.Fs.list("keeps/pipelines")?
+    for f in files { assert std.sys.Fs.read(std.path.join("keeps/pipelines", f.name))?.len() == 16 + SEAL }
+    files.len()
+}
+
+test "a start makes only the pipelines that no file has for these shaders and this driver" {
+    provide { std.Unsafe, std.tasks.PoolTasks } { provide { std.sys.MemFs, Sys, Call, Pretended } {
+        assert start(1, 7, 7, .None)? == 2
+        assert start(1, 7, 7, .None)? == 0
+        // A change of one shader leaves the other alone, and the way back costs nothing.
+        assert start(1, 8, 7, .None)? == 1
+        assert start(1, 8, 7, .None)? == 0
+        assert start(1, 7, 7, .None)? == 0
+        // Two versions of `a` and one of `b`.
+        assert files_of_one()? == 3
+        // Each word makes a pipeline of its own, and takes nothing from the others.
+        for word in [333u32, 5] {
+            assert start(1, 7, 7, .Some(word))? == 2
+            assert start(1, 7, 7, .Some(word))? == 0
+        }
+        assert start(1, 7, 7, .None)? == 0
+        assert start(2, 7, 7, .None)? == 2
+        assert start(2, 7, 7, .None)? == 0
+    } }
+}
+
+test "engines that run at the same time keep what both of them made" {
+    provide { std.Unsafe, std.tasks.PoolTasks } { provide { std.sys.MemFs, Sys, Call, Pretended } {
+        let (one, other) = (pretended(1), pretended(1))
+        defer { one.end(); other.end() }
+        assert one.makes(7, 7, .Some(1))? == 2
+        assert other.makes(7, 7, .Some(2))? == 2
+        assert one.makes(7, 7, .Some(3))? == 2
+        for word in 1..4u32 { assert start(1, 7, 7, .Some(word))? == 0 }
+        // Neither wrote into a file of the other.
+        assert files_of_one()? == 6
+    } }
+}
+
+test "a file that is cut, that the driver refuses or that no longer fits is replaced" {
+    provide { std.Unsafe, std.tasks.PoolTasks } { provide { std.sys.MemFs, Sys, Call, Pretended } {
+        assert start(1, 7, 7, .None)? == 2
+        for f in std.sys.Fs.list("keeps/pipelines")? {
+            let file = std.path.join("keeps/pipelines", f.name)
+            let whole = std.sys.Fs.read(file)?
+            std.sys.Fs.write(file, [x for x in whole[0..20]])?
+            assert start(1, 7, 7, .None)? == 1
+            assert std.sys.Fs.read(file)? == whole
+            for content in [REFUSED.to_vec(), std.Vec.filled(16, 9u8)] {
+                let sealed = content.clone()
+                sealed.append_move(std.Vec.filled(SEAL, 0))
+                write_sealed(file, move sealed)?
+                assert start(1, 7, 7, .None)? == 1
+                assert start(1, 7, 7, .None)? == 0
+            }
+        }
+    } }
+}
+
+/// Files get no time here when they are written. This gives one to those that have none, or that were used since.
+priv fn note_time(ns: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for f in std.sys.Fs.list("keeps/pipelines")? {
+        let file = std.path.join("keeps/pipelines", f.name)
+        if std.sys.Fs.stat(file)?.modified.ns >= 0 { std.sys.Fs.set_times(file, .Omit, .At { value: std.time.Timestamp { ns } })? }
+    }
+}
+
+test "changing between versions of a shader drops the one that was not used for longest" {
+    provide { std.Unsafe, std.tasks.PoolTasks } { provide { std.sys.MemFs, Sys, Call, Pretended } {
+        assert start(1, 7, 7, .None)? == 2
+        note_time(-2)?
+        assert start(1, 8, 7, .None)? == 1
+        note_time(-1)?
+        // Back to the older one, and on to a third.
+        assert start(1, 7, 7, .None)? == 0
+        assert start(1, 9, 7, .None)? == 1
+        assert start(1, 7, 7, .None)? == 0
+        assert start(1, 8, 7, .None)? == 1
+    } }
+}
+
+priv fn names_in(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names = [f.name.clone() for f in std.sys.Fs.list(folder)?]
+    names.sort()
+    names
+}
+
+test "a shader keeps the files of its two newest versions" {
+    provide { std.sys.MemFs } {
+        let made = 0i64
+        for (shader, version) in [("a", 1u64), ("a.333", 1), ("ab", 1), ("a", 2), ("a", 3), ("a", 4), ("a", 3)] {
+            keep_version("kept", shader, version, std.Vec.filled(SEAL + 3, 0))?
+            made += 1
+            std.sys.Fs.set_times("kept/$shader.$version", .Now, .At { value: std.time.Timestamp { ns: made } })?
+        }
+        assert names_in("kept")? == ["a.3", "a.333.1", "a.4", "ab.1"]
+        keep_version("kept", "a", 5, std.Vec.filled(SEAL + 3, 0))?
+        assert names_in("kept")? == ["a.3", "a.333.1", "a.5", "ab.1"]
+    }
+}
