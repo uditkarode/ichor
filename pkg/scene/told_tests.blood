@@ -125,7 +125,7 @@ test "words and values that nobody can follow are refused with those that there 
 
 test "a car needs a part of its own for each of its wheels" {
     let hub = Hub { at: math.Vec3.ZERO, radius: 0.3 }
-    let m = Model { name: "car", size: math.Vec3.ONE, middle: math.Vec3.ZERO, material: 0, pieces: [], wheels: [.None, .Some(0), .Some(1)] }
+    let m = Model { name: "car", size: math.Vec3.ONE, middle: math.Vec3.ZERO, pieces: [], wheels: [.None, .Some(0), .Some(1)] }
     m.need_wheels([hub, hub])?
     // Each is refused by its own number, also where a wheel has two parts.
     let why: fn(Model, Vec<Hub>) -> str = { m, hubs => try { m.need_wheels(hubs)?; "" } catch { BadFile { why, .. } => why } }

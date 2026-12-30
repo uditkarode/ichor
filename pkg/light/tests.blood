@@ -24,7 +24,7 @@ priv fn motion_of(s: ichor.scene.Scene) -> ichor.motion.Motion fails { ichor.mot
 test "a lamp gives what its lumen say, and walls add to it" { provide { std.sys.MemFs } {
     let given: Vec<f32> = []
     for of in ["#000000", "plaster"] {
-        let s = room(of)
+        let s = room(of)?
         s.add_lamp(math.Vec3.new(0.0, 2.0, 0.0), 1000.0, 0.0)?
         let m = motion_of(s)?
         let l = Light.new(s, NIGHT)

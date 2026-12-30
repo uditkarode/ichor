@@ -521,14 +521,18 @@ test "a lamp with a beam shines out of the side that it says" { provide { std.sy
             for t in 0..mesh.triangles.to_u64() {
                 let k = [at[s.indices[mesh.first_index.to_u64() + t * 3 + n].to_u64()] for n in 0..3u64]
                 let area = k[1].sub(k[0]).cross(k[2].sub(k[0])).scale(0.5)
-                if area.normalize_or_zero().dot(math.Vec3.NEG_Z.scale(side.y)) > 0.99 { much += area.length() } else { wrong += area.length() }
+                if area.normalize_or_zero().dot(math.Vec3.NEG_Z.scale(side.y)) >= ON_SIDE { much += area.length() } else { wrong += area.length() }
             }
         }
-        assert (much / (std.f32.PI * 0.02 * 0.02) - 1.0).abs() < 0.05 && wrong == 0.0
+        // A little less than the whole circle, because its edge is round.
+        assert (much / (std.f32.PI * 0.02 * 0.02) - 1.0).abs() < 0.1 && wrong == 0.0
         // The rest of it is there too, and dark.
         assert m.pieces.len() == 2
     }
-    assert refused_part(disk).contains("does not say out of which of its sides") && refused_part(ModelPart { lens: .Some(math.Vec3.X), ..disk.clone() }).contains("nothing flat")
+    assert refused_part(disk).contains("does not say out of which of its sides")
+    // A cone ends in a point, so nothing of it looks up.
+    let cone = ModelPart { shape: .Lathe([math.Vec2.new(0.0, 0.0), math.Vec2.new(0.02, 0.0), math.Vec2.new(0.0, 0.1)], 0.0, 1.0, 0), finish: disk.finish.clone(), lens: .Some(math.Vec3.Y) }
+    assert refused_part(cone).contains("nothing flat") && refused_part(ModelPart { lens: .Some(math.Vec3.NEG_Y), ..cone.clone() }) == ""
 } }
 
 /// How far to the right of its picture a vertex of a mesh is.
