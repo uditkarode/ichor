@@ -324,7 +324,8 @@ pub fn Drape.fell(mut d: Drape, solid: ichor.scene.RigSolid, move points: Vec<Ve
     }
 }
 
-/// Steps in which a garment is drawn together: at most so many, the first of them without weight and the last ones too, so that nothing stays stretched by it.
+/// Steps in which a garment is drawn together: at most so many, the first of them without weight, and the last ones with little of it, so that nothing stays
+/// stretched by it but still lies on what holds it.
 @derive(Copy) struct Steps { most: u64, light: u64, last: u64 }
 
 /// First that is done in triangles that are `ROUGH` times as large. Each step takes a quarter of the time then and moves everything twice as far. After
@@ -336,10 +337,11 @@ const SETTLING: Steps = Steps { most: 300, light: 0, last: 60 }
 /// How far everything falls in one of the steps with weight, in meters. That is slow enough for the few rounds of each step to carry the weight from one end
 /// of the garment to the other.
 priv const FALL: f32 = 0.00006
+priv const LITTLE: f32 = 0.15
 priv const PULLS: u64 = 5
 
 /// It is looked after every `LOOKS_AGAIN` steps how far the points of each piece moved in them on average, in meters. Below the first of these numbers a
-/// piece rests, and the weight is taken off once all do. One that moves farther than the second in the end did not come to rest.
+/// piece rests, and most of the weight is taken off once all do. One that moves farther than the second in the end did not come to rest.
 priv const RESTS: f32 = 0.0006
 priv const RESTLESS: f32 = 0.003
 /// Nothing counts as resting before so many steps with weight.
@@ -401,11 +403,11 @@ fn draw_on(sheet: ichor.cloth.Sheet, cuts: [Cut], move layers: Layers, steps: St
     low = low.sub(math.Vec3.splat(STRAYS))
     high = high.add(math.Vec3.splat(STRAYS))
     let seen = points.clone()
-    // The step from which on there is no weight any more.
+    // The step from which on there is little weight.
     let light_from = steps.most - steps.last
     let step: u64 = 0
     while step < light_from + steps.last {
-        let fall: f32 = if step < steps.light || step >= light_from { 0.0 } else { FALL }
+        let fall: f32 = if step < steps.light { 0.0 } else if step >= light_from { FALL * LITTLE } else { FALL }
         if step % LOOKS_AGAIN == 0 {
             let moves = moved(cuts, points, seen)
             if step >= steps.light + SOON && step < light_from && moves.all(|m| m < RESTS) { light_from = step }

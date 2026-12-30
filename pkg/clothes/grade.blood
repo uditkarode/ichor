@@ -167,7 +167,14 @@ pub fn Garment.graded(g: Garment, to: Measures) -> Garment fails { Fault } {
         if g.panels[i].limb() != Limb.Head { continue }
         let (before, now) = g.partners(out, i.to_u32(), 0)
         let much = if before > 0.0 { now / before } else if g.made_for.get("neck") is .Some(a) { (to.get("neck") ?? a) / a } else { 1.0 }
-        if out.panels[i].grade is .Some(o) { let own = o.clone(); own.wide = [(0.0, much)]; out.panels[i].grade = .Some(own) }
+        // The edge of a bent band does not grow as much as the band gets wider, so that is found step by step.
+        let wide = much
+        for _ in 0..8 {
+            if out.panels[i].grade is .Some(o) { let own = o.clone(); own.wide = [(0.0, wide)]; out.panels[i].grade = .Some(own) }
+            let (drawn, fitted) = g.sewn_edges(out, i.to_u32())
+            if drawn == 0.0 { break }
+            wide *= much * drawn / fitted
+        }
     }
     deepen(g, mut out, l)
     for map in 1..3u32 {
@@ -203,6 +210,17 @@ pub fn Garment.graded(g: Garment, to: Measures) -> Garment fails { Fault } {
         if (off - 1.0).abs() > std.f32.max(APART.0, APART.1 / out.panels[s.b.piece.to_u64()].length(s.b.edge)) { fail Fault { at: "made_for", why: "for this body ${g.panels[s.a.piece.to_u64()].name} and ${g.panels[s.b.piece.to_u64()].name} no longer have the same length where they are sewn together: ${cm(out.panels[s.a.piece.to_u64()].length(s.a.edge))} and ${cm(out.panels[s.b.piece.to_u64()].length(s.b.edge))}", right: "pieces that are made for a body that is more like it" } }
     }
     out
+}
+
+/// How long the own edges of a piece are that are sewn to pieces of other parts of the body, before and after it is fitted.
+priv fn Garment.sewn_edges(g: Garment, now: Garment, piece: u32) -> (f32, f32) {
+    let (a, b) = (0.0f32, 0.0f32)
+    for s in g.seams { for (own, other) in [(s.a, s.b), (s.b, s.a)] {
+        if own.piece != piece || g.panels[other.piece.to_u64()].limb() == g.panels[piece.to_u64()].limb() { continue }
+        a += g.panels[piece.to_u64()].length(own.edge)
+        b += now.panels[piece.to_u64()].length(own.edge)
+    } }
+    (a, b)
 }
 
 /// How long the edges are that a piece is sewn to on pieces of another map or limb, before and after those are fitted.
