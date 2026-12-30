@@ -247,16 +247,18 @@ priv fn Garment.wear_row(g: Garment, r: Relief, threads: [math.Vec3], finder: Fi
     let gone: Vec<u8> = std.Vec.filled(width, 0u8)
     let of_: Vec<u8> = std.Vec.filled(width, NOTHING)
     let up = (height.to_f32() - y.to_f32() - 0.5) * pixel
-    for i in 0..g.pieces() {
+    // The outside of each piece, and the mirrored one on the inside of those that have it.
+    let laid: Vec<(u64, f32, math.Vec2)> = [(i, 1.0, atlas.shifts[i]) for i in 0..g.pieces()]
+    for i in 0..g.pieces() { if atlas.backs[i] is .Some(s) { laid.push((i, -1.0, s)) } }
+    for (i, side, shift) in laid {
         let p = g.piece(i.to_u32())
         let (low, high) = (math.Vec2.splat(std.f32.MAX), math.Vec2.splat(-std.f32.MAX))
-        for q in r.shapes[i].border { let b = p.bolt(q, true); low = low.min(b); high = high.max(b) }
+        for q in r.shapes[i].border { let b = p.bolt(q, true); let own = math.Vec2.new(b.x * side, b.y); low = low.min(own); high = high.max(own) }
         let more: f32 = 0.003
         for f in r.finishes[i] { more = std.f32.max(more, f.fold + f.stack * 2.0 + 0.003) }
-        let shift = atlas.shifts[i]
         let v = up - shift.y
         if v < low.y - more || v > high.y + more { continue }
-        let across = math.Vec2.new(p.warp.y, -p.warp.x)
+        let across = math.Vec2.new(p.warp.y, -p.warp.x).scale(side)
         let folded = finder.has(i.to_u32())
         let first = std.f32.max((low.x - more + shift.x) / pixel, 0.0).to_u64()
         let last = std.num.min(std.f32.max((high.x + more + shift.x) / pixel, 0.0).to_u64() + 1, width)
@@ -265,7 +267,7 @@ priv fn Garment.wear_row(g: Garment, r: Relief, threads: [math.Vec3], finder: Fi
             let at = across.scale(bolt.x).add(p.warp.scale(bolt.y))
             of_[x] = i.to_u8()
             if r.thread_at(i.to_u32(), at) is .Some(c) { if threads.find_index(|x| x == c) is .Some(k) { of_[x] = (g.pieces() + k).to_u8() } }
-            gone[x] = (g.gone_at(r, i.to_u32(), p, at, bolt, if folded { folds.crest(finder, i.to_u32(), at) } else { Crest {} }) * 255.0 + 0.5).to_u8()
+            gone[x] = (g.gone_at(r, i.to_u32(), p, at, bolt, if folded { folds.crest(finder, i.to_u32(), at, side) } else { Crest {} }) * 255.0 + 0.5).to_u8()
         }
     }
     (gone, of_)
@@ -274,9 +276,10 @@ priv fn Garment.wear_row(g: Garment, r: Relief, threads: [math.Vec3], finder: Fi
 /// How far from the middle of a worn line half of its wear is gone, in meters.
 priv const LINE: f32 = 0.0055
 
-fn Folds.crest(f: Folds, finder: Finder, piece: u32, at: math.Vec2) -> Crest {
+/// `side` is 1 for the outside of the cloth and -1 for the inside, which stands out where the outside lies deep.
+fn Folds.crest(f: Folds, finder: Finder, piece: u32, at: math.Vec2, side: f32) -> Crest {
     let s = finder.spot(piece, at)
-    let c = f.bends[s.triangle.to_u64()]
+    let c = [Swell { out: x.out * side, up: x.up.scale(side), xx: x.xx * side, xy: x.xy * side, yy: x.yy * side } for x in f.bends[s.triangle.to_u64()]]
     let first = 1.0 - s.second - s.third
     let out = c[0].out * first + c[1].out * s.second + c[2].out * s.third
     let broad = std.f32.clamp(if out > 0.0008 { (out - 0.0008) / 0.0024 } else if out < 0.0 { out / 0.0035 } else { 0.0 }, -0.8, 1.2)
@@ -353,9 +356,10 @@ test "a fold is worn in a thin line along its crest, and cloth that is only roun
     for p in places { let d = (p.x - slant * (p.y - 0.04)) / 0.008; points.push(p.extend(0.006 * std.f32.exp(-d * d))) }
     let folds = Folds.found(points, corners, laid)
     for y in [0.03f32, 0.037, 0.045] {
-        let lines = [folds.crest(finder, 0, math.Vec2.new(slant * (y - 0.04) + off, y)).line for off in [0.0f32, 0.006, -0.006, 0.03]]
+        let lines = [folds.crest(finder, 0, math.Vec2.new(slant * (y - 0.04) + off, y), 1.0).line for off in [0.0f32, 0.006, -0.006, 0.03]]
+        assert folds.crest(finder, 0, math.Vec2.new(slant * (y - 0.04), y), -1.0).line == 0.0
         if !(lines[0] > 0.8 && lines[1] < 0.2 && lines[2] < 0.2 && lines[3] == 0.0) { std.test.fail_msg("$lines at $y") }
     }
     let leg = Folds.found([p.extend(std.f32.sqrt(0.0064 - p.x * p.x)) for p in places], corners, laid)
-    for x in [-0.03f32, 0.0, 0.021] { assert leg.crest(finder, 0, math.Vec2.new(x, 0.04)).line < 0.02 }
+    for x in [-0.03f32, 0.0, 0.021] { assert leg.crest(finder, 0, math.Vec2.new(x, 0.04), 1.0).line < 0.02 }
 }

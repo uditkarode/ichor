@@ -182,6 +182,8 @@ struct Relief {
     areas: Vec<Area> = []
     dents: Vec<Dent> = []
     ridges: Vec<Ridge> = []
+    /// For each piece, where other seams go into its own.
+    lumps: Vec<Vec<Lump>> = []
     grids: Vec<Grid> = []
     /// For each patch, which of its sewn edges tells where all of it lies.
     placed: Vec<Option<Sewn>> = []
@@ -298,6 +300,8 @@ priv fn Garment.finishes(g: Garment) -> Vec<Vec<Finish>> {
         // Cloth that is folded around does not lie as flat as cloth that a seam holds.
         f.stack = (h.turns + 1).to_f32() * thickness(fabric) * 1.2
         f.rise = h.turns.to_f32() * t * 0.5
+        // What both pieces of a faced one have folded in lies between them, and each lies farther out by half of it.
+        if g.piece(h.edge.piece).faced { f.rise = h.turns.to_f32() * t; f.stack = 2.0 * t + 2.0 * f.rise }
         f.wide = h.fold
         f.waves = if h.sewing.rows > 0 { waves * (1.0 + h.twist * 0.6) } else { 0.0 }
         f.every = every * (1.0 + h.twist * 0.35)
@@ -403,6 +407,7 @@ fn holes_along(long: f32, stitch: f32, seed: u32) -> Vec<f32> {
 fn Relief.new(g: Garment) -> Relief {
     let r = Relief { shapes: [shape_of(g.piece(i.to_u32())) for i in 0..g.pieces()], finishes: g.finishes() }
     for i in 0..g.pieces() { r.add_bands(i.to_u32()) }
+    r.lumps = r.crossings()
     for k in 0..g.patches.len() { r.add_patch(g, k) }
     for f in g.fastenings {
         if f.kind == "rivet" { if f.at is .Spot { piece, at } { r.dents.push(Dent { piece, at, radius: f.size * 0.5, deep: thickness(g.piece(piece).fabric) * 1.2 }) } }
@@ -591,6 +596,7 @@ fn Relief.height(r: Relief, piece: u32, p: math.Vec2) -> Height {
         let off = p.distance(w.at[x.hole.to_u64()]) / (w.thick * 1.1)
         if off < 3.0 { h.dents -= w.thick * 0.7 * std.f32.exp(-off * off) }
     }
+    for x in r.lumps[piece.to_u64()] { h.layers += x.height(p) }
     for a in r.areas {
         if a.piece != piece || p.x < a.low.x || p.y < a.low.y || p.x > a.high.x || p.y > a.high.y || !is_inside(a.border, p) { continue }
         let far_: f32 = 1.0
