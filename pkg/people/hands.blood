@@ -56,8 +56,8 @@ priv const PALM_HALF: f32 = 0.04
 /// How far hands below something are from its middle at most, and from the edge of it that is next to whoever carries it.
 priv const BELOW: f32 = 0.17
 priv const FROM_EDGE: f32 = 0.1
-/// How much nearer to the belly something comes for arms that don't quite get around it.
-priv const NEARER: f32 = 0.04
+/// How much higher and nearer to the belly something comes at most for arms that don't quite get around it.
+priv const NEARER: f32 = 0.08
 /// How thick a handle is that something hangs from.
 priv const HANDLE_ROUND: f32 = 0.022
 
