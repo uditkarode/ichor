@@ -223,7 +223,7 @@ class Bodies(Case):
         wool = {"is": "cloth", "fabric": "wool"}
         for entry, words in (
             (wool | {"threads": "up"}, 'threads is "up"'), (wool | {"threads": "flat", "bolt": [1, 1]}, "threads and bolt"), (wool | {"bolt": [1]}, "bolt is [1]"), (wool | {"bolt": [1, 0]}, "bolt is [1, 0]"),
-            (wool | {"bolt": [1, 1, True]}, "bolt is [1, 1, true]"), (wool | {"bolt": 2}, "bolt is 2"), ({"is": "skin", "threads": "hang"}, "has threads, and only cloth"), ({"is": "cloth", "fabric": "none", "bolt": [1, 1]}, "has bolt, and only cloth"),
+            (wool | {"bolt": [1, 1, True]}, "bolt is [1, 1, true]"), (wool | {"bolt": 2}, "bolt is 2"), (wool | {"bolt": [10**400, 1]}, "bolt is [1000"), (wool | {"bolt": [1, 1e-30]}, "bolt is [1, 1e-30]"), (wool | {"bolt": [1, 1, float("nan")]}, "bolt is [1, 1, NaN]"), ({"is": "skin", "threads": "hang"}, "has threads, and only cloth"), ({"is": "cloth", "fabric": "none", "bolt": [1, 1]}, "has bolt, and only cloth"),
         ):  # fmt: skip
             self.refused(lambda e=entry: self.check(said=SAID | {"materials": SAID["materials"] | {"shirt": e}}), words)
         self.refused(lambda: self.check(said=SAID | {"face": SAID["face"] | {"aa": "open"}}), 'face.aa is "open"', "no blend shape")

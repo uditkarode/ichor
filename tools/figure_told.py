@@ -302,7 +302,7 @@ class Reader:
         elif "threads" in given and given["threads"] not in list(THREADS):
             self.refuse(f"{at}.threads is {json.dumps(given['threads'])}", THREADS)
         elif "bolt" in given and not is_bolt(given["bolt"]):
-            self.refuse(f"{at}.bolt is {json.dumps(given['bolt'])[:60]}. It is [WIDE, HIGH], the meters of cloth that 1 in the texture coordinates is, and can have the degrees that the warp is turned clockwise as a third number", (), '"bolt": [1.4, 1.4]')
+            self.refuse(f"{at}.bolt is {json.dumps(given['bolt'])[:60]}. It is [WIDE, HIGH], the meters of cloth that 1 in the texture coordinates is, from 0.001 to 1000, and can have the degrees that the warp is turned clockwise as a third number", (), '"bolt": [1.4, 1.4]')
         else:
             out.threads = given
 
@@ -485,8 +485,8 @@ class Reader:
 
 def is_bolt(x):
     """Whether these are the meters of cloth across and up, with or without the degrees that the warp is turned."""
-    numbers = isinstance(x, list) and len(x) in (2, 3) and all(isinstance(v, (int, float)) and not isinstance(v, bool) and np.isfinite(v) for v in x)
-    return numbers and x[0] > 0 and x[1] > 0
+    numbers = isinstance(x, list) and len(x) in (2, 3) and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in x)
+    return numbers and all(0.001 <= v <= 1000 for v in x[:2]) and all(-360 <= v <= 360 for v in x[2:])
 
 
 def shown(model, p):
