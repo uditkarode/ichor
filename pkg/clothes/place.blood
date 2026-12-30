@@ -120,16 +120,12 @@ priv fn Tube.place(t: Tube, high: f32, turn: f32, long: f32, gap: f32) -> (math.
 
 priv fn smooth(a: f32, b: f32, x: f32) -> f32 { let t = std.f32.clamp((x - a) / (b - a), 0.0, 1.0); t * t * (3.0 - 2.0 * t) }
 
-/// All tubes of a body, and the heights where they meet.
-struct Stand { trunk: Tube, legs: [Tube; 2], arms: [Tube; 2], neck: Tube, crotch: f32, underarm: f32, top: f32, low: f32, ankles: f32 }
-
-/// Cloth that hangs lower than the ankles is put on above the feet, with its height squeezed to this share, and comes down over them when it is
-/// drawn together.
-priv const SQUEEZED: f32 = 0.2
+/// All tubes of a body, and the heights where they meet. `low` is the floor, and `ground` the lowest point of feet that point down.
+struct Stand { trunk: Tube, legs: [Tube; 2], arms: [Tube; 2], neck: Tube, crotch: f32, underarm: f32, top: f32, low: f32, ground: f32 }
 
 fn Body.stand(b: Body, m: Measures) -> Stand {
     let j = b.joints
-    let low = b.points.fold(std.f32.MAX) { s, p => std.f32.min(s, p.y) }
+    let low = b.floor
     let floor = math.Vec3.new((j.legs[0][0].x + j.legs[1][0].x) * 0.5, low, j.pelvis.z)
     let get: fn(Measures, str) -> f32 = { m, name => m.get(name) ?? 0.0 }
     let (crotch, top, underarm) = (low + get(m, "inseam"), get(m, "neck_height"), b.underarm())
@@ -137,15 +133,12 @@ fn Body.stand(b: Body, m: Measures) -> Stand {
     let long: [f32; 2] = [j.arms[0][0].distance(j.arms[0][2]), j.arms[1][0].distance(j.arms[1][2])]
     let up: [math.Vec3; 2] = [j.arms[0][0].sub(j.arms[0][2]).normalize_or_zero(), j.arms[1][0].sub(j.arms[1][2]).normalize_or_zero()]
     let legs: [Tube; 2] = [b.tube(.Leg { side: 0 }, floor, math.Vec3.Y, SECTION, crotch - low - 0.01, crotch), b.tube(.Leg { side: 1 }, floor, math.Vec3.Y, SECTION, crotch - low - 0.01, crotch)]
-    // Where the leg is thinnest, between the foot and the calf.
-    let thin: (f32, f32) = (std.f32.MAX, 0.0)
-    for i in 0..legs[0].rings.len() / 3 { let long = around(legs[0].rings[i]); if long < thin.0 { thin = (long, legs[0].low + i.to_f32() * SECTION) } }
     Stand {
         trunk: b.tube(.Trunk, floor, math.Vec3.Y, SECTION, underarm - low, crotch)
         legs
         arms: [b.tube(.Arm { side: 0 }, j.arms[0][0], up[0], -long[0] - 0.03, -0.05, crotch), b.tube(.Arm { side: 1 }, j.arms[1][0], up[1], -long[1] - 0.03, -0.05, crotch)]
         neck: b.tube(.Neck, floor, math.Vec3.Y, top + 0.015, j.head.y - low, crotch)
-        crotch: crotch - low, underarm: underarm - low, top, low, ankles: thin.1 + SECTION
+        crotch: crotch - low, underarm: underarm - low, top, low, ground: b.points.fold(low) { s, p => std.f32.min(s, p.y) }
     }
 }
 
@@ -153,7 +146,6 @@ fn Body.stand(b: Body, m: Measures) -> Stand {
 fn Stand.place(s: Stand, limb: Limb, high: f32, turn: f32, long: f32, gap: f32) -> (math.Vec3, math.Vec3) {
     if limb == Limb.LeftArm || limb == Limb.RightArm { return s.arms[if limb == Limb.LeftArm { 0 } else { 1 }].place(high, turn, long, gap) }
     if limb == Limb.Head { return s.neck.place(high, turn, long, gap) }
-    let high = if high < s.ankles { s.ankles - (s.ankles - high) * SQUEEZED } else { high }
     let body = s.trunk.place(high, turn, long, gap)
     if limb != Limb.Trunk && high < s.crotch + 0.06 {
         let left = limb == Limb.LeftLeg
@@ -317,8 +309,6 @@ fn draw_on(sheet: ichor.cloth.Sheet, move points: Vec<math.Vec3>, covers: [Cover
     let closed: Vec<(ichor.cloth.Spot, ichor.cloth.Spot, f32)> = []
     for f in sheet.fastenings { if f.other is .None { for k in 0..(f.pairs.len().to_f32() * f.closed + 0.5).to_u64() { closed.push((f.pairs[k].0, f.pairs[k].1, f.gap)) } } }
     let levels = [(i.to_u64(), points[i.to_u64()].y) for i in held]
-    // What was put on squeezed grows to its size during the steps without weight.
-    let first = [std.f32.min(points[r.a.to_u64()].distance(points[r.b.to_u64()]) / r.long, 1.0) for r in rods]
     let layers = Layers.of(sheet)
     for step in 0..STEPS_ON {
         let fall: f32 = if step < LIGHT || step >= STEPS_ON - LAST { 0.0 } else { FALL }
@@ -342,10 +332,9 @@ fn draw_on(sheet: ichor.cloth.Sheet, move points: Vec<math.Vec3>, covers: [Cover
                 for (k, share) in [(a, x), (b, y), (c, z)] { points[k] = points[k].add(out.scale(much * share * 1.5)) }
             }
         }
-        let grown = std.f32.min(step.to_f32() / (LIGHT.to_f32() * 0.75), 1.0)
         for _ in 0..PULLS {
             for i in 0..rods.len() {
-                let r = Rod { long: rods[i].long * (first[i] + (1.0 - first[i]) * grown), ..rods[i] }
+                let r = rods[i]
                 let (a, b) = (points[r.a.to_u64()], points[r.b.to_u64()])
                 let way = b.sub(a)
                 let long = way.length()
@@ -380,7 +369,7 @@ fn draw_on(sheet: ichor.cloth.Sheet, move points: Vec<math.Vec3>, covers: [Cover
                     let to_middle = math.Vec3.new(s.trunk.at.x - points[i].x, 0.0, s.trunk.at.z - points[i].z)
                     points[i] = points[i].add(if out == math.Vec3.ZERO { to_middle.normalize_or_zero().scale(0.002) } else { out.scale((TUCKED - far) * 0.2) })
                 }
-                points[i].y = std.f32.max(points[i].y, s.low + 0.002)
+                points[i].y = std.f32.max(points[i].y, s.ground + 0.002)
                 if far >= off_skin[i] { continue }
                 let p = points[i].add(out.scale(off_skin[i] - far))
                 // Skin holds cloth, so that it stays where it was put instead of sliding down.
@@ -422,13 +411,16 @@ fn Made.covers(m: Made, g: Garment, l: Layout) -> Vec<Cover> {
         if o.to_u64() >= g.panels.len() { continue }
         let own: Set<u32> = Set.new()
         for p in m.cuts[o.to_u64()].points { let _ = own.insert(p) }
+        // What is sewn to a piece beneath another one, such as a coin pocket on a facing, lies between both.
+        let between = i < g.panels.len() && g.patches.any(|x| x.piece.under != .Some(i.to_u32()) && x.sewn.any(|w| w.on.to_u64() == i))
+        let high = LAYER * (if between { 2.0 } else { 1.0 }) * (if ranks[i] > ranks[o.to_u64()] { 1.0 } else { -1.0 })
         for k in 0..m.cuts[i].flat.len() {
             let point = m.cuts[i].points[k]
             if own.contains(point) { continue }
             let there = if sewn is .Some(w) { w.place(g.patches[i - g.panels.len()].piece, m.cuts[i].flat[k]) } else { g.over(l, i.to_u32(), o, m.cuts[i].flat[k]) }
             let .Some(s) = m.cuts[o.to_u64()].spot(there) else { continue }
             let t = m.sheet.triangles[s.triangle.to_u64()]
-            out.push(Cover { point, on: t.points, shares: math.Vec3.new(1.0 - s.second - s.third, s.second, s.third), high: LAYER * (if ranks[i] > ranks[o.to_u64()] { 1.0 } else { -1.0 }) })
+            out.push(Cover { point, on: t.points, shares: math.Vec3.new(1.0 - s.second - s.third, s.second, s.third), high })
         }
     }
     out

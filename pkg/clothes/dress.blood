@@ -2,23 +2,35 @@
 namespace ichor.clothes
 
 /// How far the upper arms and the thighs are turned out from straight down while clothes are put on, in radians. So far away from the sides cloth
-/// gets between them without a fold.
+/// gets between them without a fold. Legs stay as at rest where nothing goes around a single one, since a skirt would have to go around both.
 priv const ARMS_OUT: f32 = 0.8
 priv const LEGS_OUT: f32 = 0.14
+/// How far feet point down from level while trousers go on over them, in radians. A foot that stands is longer than a hem is wide.
+priv const FEET_DOWN: f32 = 1.2
 
 priv fn bone_of(s: ichor.scene.Skeleton, name: str) -> u64 fails { Fault } {
     s.names.find_index(|n| n == name) ?? fail Fault { at: "the body", why: "it has no bone called $name", right: "a figure that ichor add character made" }
 }
 
-/// The place of each bone in the pose in which clothes are put on: as at rest, with the arms and legs away from each other.
-fn places_apart(s: ichor.scene.Skeleton) -> Vec<math.Transform> fails { Fault } {
+/// The place of each bone in the pose in which clothes are put on: as at rest, with the arms away from the sides, and with `legs` the legs from each other. `feet`
+/// says whether they point down.
+fn places_apart(s: ichor.scene.Skeleton, legs: bool, feet: bool) -> Vec<math.Transform> fails { Fault } {
     let poses = s.rest.clone()
     for (bone, end, out) in [("UpperArm", "Hand", ARMS_OUT), ("Thigh", "Foot", LEGS_OUT)] { for (side, left) in [("L", 1.0f32), ("R", -1.0f32)] {
+        if bone == "Thigh" && !legs { continue }
         let bones = s.bones(poses)
         let (i, k) = (bone_of(s, "$side $bone")?, bone_of(s, "$side $end")?)
         let way = bones[k].at.sub(bones[i].at)
         let turn = math.Quat.from_rotation_z((out - std.f32.atan2(way.x * left, -way.y)) * left).mul(bones[i].turn)
         poses[i].turn = if s.parents[i] == ichor.scene.NO_BONE { turn } else { bones[s.parents[i].to_u64()].turn.inverse().mul(turn) }
+    } }
+    if feet { for side in ["L", "R"] {
+        let bones = s.bones(poses)
+        let (i, k) = (bone_of(s, "$side Foot")?, bone_of(s, "$side Toe0")?)
+        let way = bones[k].at.sub(bones[i].at)
+        let level = math.Vec3.new(way.x, 0.0, way.z)
+        let turn = math.Quat.from_axis_angle(math.Vec3.Y.cross(level).normalize_or_zero(), std.f32.max(FEET_DOWN - std.f32.atan2(-way.y, level.length()), 0.0)).mul(bones[i].turn)
+        poses[i].turn = bones[s.parents[i].to_u64()].turn.inverse().mul(turn)
     } }
     let bones = s.bones(poses)
     let (arms, foot) = (bones[bone_of(s, "L UpperArm")?].at.sub(bones[bone_of(s, "R UpperArm")?].at), bones[bone_of(s, "L Toe0")?].at.sub(bones[bone_of(s, "L Foot")?].at))
@@ -26,29 +38,39 @@ fn places_apart(s: ichor.scene.Skeleton) -> Vec<math.Transform> fails { Fault } 
     s.places(poses)
 }
 
-/// The body that clothes are put on for a figure, and its bones then, as `Skeleton.matrices` writes them.
-fn body_of(s: ichor.scene.Skeleton, solid: ichor.scene.RigSolid) -> (Body, Vec<u32>) fails { Fault } {
-    let places = places_apart(s)?
+/// A figure with its bones at these places, and the bones as `Skeleton.matrices` writes them.
+priv fn body_with(s: ichor.scene.Skeleton, solid: ichor.scene.RigSolid, places: [math.Transform]) -> (Body, Vec<u32>) fails { Fault } {
     let bones: Vec<u32> = []
     s.matrices(places, mut bones)
     (Body.new(s, places, solid.posed(bones, math.Transform.IDENTITY), solid.triangles.clone())?, bones)
 }
 
+/// The body that an outfit is put on for a figure, and its bones then.
+fn body_of(s: ichor.scene.Skeleton, solid: ichor.scene.RigSolid, outfit: [(Garment, bool)]) -> (Body, Vec<u32>) fails { Fault } {
+    let trousers = outfit.any(|o| o.0.panels.any(|p| p.limb() == Limb.LeftLeg || p.limb() == Limb.RightLeg))
+    let stands = body_with(s, solid, places_apart(s, trousers, false)?)?
+    if !trousers { return stands }
+    let (body, bones) = body_with(s, solid, places_apart(s, true, true)?)?
+    body.floor = stands.0.floor
+    (body, bones)
+}
+
 /// Dresses a figure. The garments are in any order; `true` tucks one into what is worn on the hips and legs. What can't be put on fails with the
 /// name of the garment first.
 pub fn drape(s: ichor.scene.Skeleton, solid: ichor.scene.RigSolid, outfit: [(Garment, bool)]) -> Drape fails { Fault } {
-    let (body, bones) = body_of(s, solid)?
+    let (body, bones) = body_of(s, solid, outfit)?
     let d = body.drape(outfit, SIZE, .None)?
     d.bones = bones
     d
 }
 
-/// The same with one more garment. What lies beneath it stays as it is, and what lies over it is put on again.
+/// The same with one more garment. What lies beneath it stays as it is, and what lies over it is put on again. So is all of it where the first
+/// trousers come to a skirt or a shirt, for which the legs are turned out.
 pub fn add(d: Drape, s: ichor.scene.Skeleton, solid: ichor.scene.RigSolid, garment: Garment, tucked: bool) -> Drape fails { Fault } {
     let outfit = [(o.0.clone(), o.1) for o in d.outfit]
     outfit.push((garment.clone(), tucked))
-    let (body, bones) = body_of(s, solid)?
-    let out = body.drape(outfit, SIZE, .Some(d.clone()))?
+    let (body, bones) = body_of(s, solid, outfit)?
+    let out = body.drape(outfit, SIZE, if bones == d.bones { .Some(d.clone()) } else { .None })?
     out.bones = bones
     out
 }

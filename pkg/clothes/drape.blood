@@ -92,7 +92,6 @@ pub fn Body.drape(b: Body, outfit: [(Garment, bool)], size: f32, before: Option<
     let skin = b.clone()
     let s = skin.stand(m)
     let field = Field.of(b.points, b.triangles)
-    let floor = b.points.fold(std.f32.MAX) { s, p => std.f32.min(s, p.y) }
     let layers = layers_of(outfit)
     let rims: Vec<f32> = std.Vec.filled(n, -std.f32.MAX)
     let lies: Vec<Drawn> = std.Vec.filled(n, Drawn { strain: 0.0, most: 0.0, deep: 0.0 })
@@ -101,7 +100,7 @@ pub fn Body.drape(b: Body, outfit: [(Garment, bool)], size: f32, before: Option<
     for k in 0..layers.len() {
         let i = layers[k]
         // Tucked in below the highest of what it goes into.
-        if outfit[i].1 { for o in layers[k + 1..] { if outfit[o].0.takes_in() { rims[i] = std.f32.max(rims[i], floor + t.garments[o].top(t.layouts[o]) - 0.01) } } }
+        if outfit[i].1 { for o in layers[k + 1..] { if outfit[o].0.takes_in() { rims[i] = std.f32.max(rims[i], b.floor + t.garments[o].top(t.layouts[o]) - 0.01) } } }
         let same: Option<u64> = .None
         if before is .Some(d) { if still && k < known.len() {
             let o = known[k]
