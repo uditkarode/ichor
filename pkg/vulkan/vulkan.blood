@@ -524,6 +524,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let s: State = load(dev.raw)
         let d = s.desk()
         let o = s.ordered(cmd.raw)
+        let batch = Copies {}
         while i < copies.len() {
             let c = copies[i]
             let (end, bytes) = ichor.gpu.copy_run(copies, i)
@@ -531,9 +532,17 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
             if bytes == 0 { continue }
             let from_: Held = load(c.from_.raw)
             let to: Held = load(c.to.raw)
-            let _ = Call.c5(s.calls.copy, o.commands, from_.buffer, to.buffer, 1, d.put(BufferPart { from_: from_.offset + c.from_at, to: to.offset + c.to_at, size: bytes }))
-            d.used = 0
+            let at = to.offset + c.to_at
+            if batch.count != 0 && !joins_copy(batch, from_.buffer, to.buffer, at) {
+                let _ = Call.c5(s.calls.copy, o.commands, batch.from_, batch.to, batch.count, d.at)
+                d.used = 0
+                batch.count = 0
+            }
+            let _ = d.put(BufferPart { from_: from_.offset + c.from_at, to: at, size: bytes })
+            batch = Copies { from_: from_.buffer, to: to.buffer, end: at + bytes, count: batch.count + 1 }
         }
+        let _ = Call.c5(s.calls.copy, o.commands, batch.from_, batch.to, batch.count, d.at)
+        d.used = 0
         s.barrier(mut d, o.commands)
     }
 
