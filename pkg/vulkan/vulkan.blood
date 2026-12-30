@@ -83,7 +83,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         }
         h.state = dev.raw
         if h.mapped != 0 {
-            if memory != .Upload { let _ = Sys.fill(h.mapped, 0, h.size) }
+            if memory != .Upload && memory != .Scratch { let _ = Sys.fill(h.mapped, 0, h.size) }
         } else if memory != .Scratch {
             let _ = Call.c5(s.calls.fill, s.writes(mut d), h.buffer, h.offset, if h.page == 0 { FOREVER } else { (h.size + 3) / 4 * 4 }, 0)
             h.batch = load<Moving>(s.moving).batch
@@ -96,14 +96,18 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let d = s.desk()
         let h = s.user_buffer(mut d, words.len() * 4, [IN_CARD, 0])?
         h.state = dev.raw
-        let at: u64 = 0
-        while at < words.len() {
-            let (buffer, mapped, from_, n) = s.stage(mut d, words.len() - at, 4)
-            let _ = Sys.put_words(mapped, words[at..at + n], n * 4)
-            let _ = Call.c5(s.calls.copy, s.writes(mut d), buffer, h.buffer, 1, d.put(BufferPart { from_, to: h.offset + at * 4, size: n * 4 }))
-            at += n
+        if words.len() > 0 && h.mapped != 0 {
+            let _ = Sys.put_words(h.mapped, words, words.len() * 4)
+        } else {
+            let at: u64 = 0
+            while at < words.len() {
+                let (buffer, mapped, from_, n) = s.stage(mut d, words.len() - at, 4)
+                let _ = Sys.put_words(mapped, words[at..at + n], n * 4)
+                let _ = Call.c5(s.calls.copy, s.writes(mut d), buffer, h.buffer, 1, d.put(BufferPart { from_, to: h.offset + at * 4, size: n * 4 }))
+                at += n
+            }
+            if at > 0 { h.batch = load<Moving>(s.moving).batch }
         }
-        if at > 0 { h.batch = load<Moving>(s.moving).batch }
         ichor.gpu.Buffer { raw: s.life.keep(.Buffer, h), address: h.address, size: words.len() * 4 }
     }
 
@@ -146,7 +150,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let image: u64 = load(out)
         let requirements = d.room(24, 8)
         let _ = Call.c3(s.calls.image_needs, s.device, image, requirements)
-        let .Some(memory) = s.allocate(mut d, requirements, [IN_CARD, 0]) else {
+        let .Some((memory, _)) = s.allocate(mut d, requirements, [IN_CARD, 0]) else {
             let _ = Call.c3(s.calls.delete_image, s.device, image, 0)
             fail failed(what, -2)
         }

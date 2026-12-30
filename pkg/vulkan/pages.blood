@@ -107,7 +107,12 @@ fn State.user_buffer(s: State, mut d: Desk, bytes: u64, wanted: [u32]) -> Held n
     let kind = wanted[0]
     if s.life.try_slice(kind, size) is .Some(h) { return h }
     // A tight heap can still have room for the individual buffer.
-    let b = try { s.buffer(mut d, PAGE_BYTES, wanted, BUFFER_USES)? } catch {
+    let b = try {
+        // Initialize small private buffers in place where the card
+        // exposes coherent host access to device memory.
+        if kind == IN_CARD { s.buffer(mut d, PAGE_BYTES, [IN_CARD | FOR_HOST, IN_CARD, 0], BUFFER_USES)? }
+        else { s.buffer(mut d, PAGE_BYTES, wanted, BUFFER_USES)? }
+    } catch {
         ichor.gpu.GpuError { lost, what } => {
             if lost { fail ichor.gpu.GpuError { lost, what } }
             return s.buffer(mut d, size, wanted, BUFFER_USES)?

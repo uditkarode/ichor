@@ -36,8 +36,8 @@ priv fn image_format(f: ichor.gpu.Format, storage: bool) -> u32 {
 /// Sampled, and copied from and to.
 priv const IMAGE_READ: u32 = 7
 priv const IMAGE_WRITE: u32 = 8
-/// Allocates memory for a buffer or an image. Takes the first of the `wanted` kinds that it can use and that has room.
-fn State.allocate(s: State, mut d: Desk, requirements: u64, wanted: [u32]) -> Option<u64> needs { Sys, Call, std.Unsafe } {
+/// The memory and the first of the requested kinds that had room.
+fn State.allocate(s: State, mut d: Desk, requirements: u64, wanted: [u32]) -> Option<(u64, u32)> needs { Sys, Call, std.Unsafe } {
     let size: u64 = load(requirements)
     let bits: u32 = load(requirements + 16)
     let count: u32 = load(s.memory_kinds)
@@ -49,10 +49,10 @@ fn State.allocate(s: State, mut d: Desk, requirements: u64, wanted: [u32]) -> Op
             let next = d.put(AllocateFlags {})
             let info = d.put(AllocateInfo { next, size, memory_type: i })
             let result = Call.c4(s.calls.allocate, s.device, info, 0, out)
-            if result == 0 { return .Some(load(out)) }
+            if result == 0 { return .Some((load(out), flags)) }
             // Reclaim the empty pages on device memory or allocation pressure.
             if (result == -2 || result == -10) && s.discard_pages() {
-                if Call.c4(s.calls.allocate, s.device, info, 0, out) == 0 { return .Some(load(out)) }
+                if Call.c4(s.calls.allocate, s.device, info, 0, out) == 0 { return .Some((load(out), flags)) }
             }
         }
     }
@@ -66,15 +66,17 @@ fn State.buffer(s: State, mut d: Desk, bytes: u64, wanted: [u32], usage: u32) ->
     let buffer: u64 = load(out)
     let requirements = d.room(24, 8)
     let _ = Call.c3(s.calls.buffer_needs, s.device, buffer, requirements)
-    let .Some(memory) = s.allocate(mut d, requirements, wanted) else {
+    let .Some((memory, flags)) = s.allocate(mut d, requirements, wanted) else {
         let _ = Call.c3(s.calls.delete_buffer, s.device, buffer, 0)
         fail failed("a buffer of $size bytes", -2)
     }
     let result = Call.c4(s.calls.bind_buffer, s.device, buffer, memory, 0)
     let mapped: u64 = 0
-    if result == 0 && wanted[0] & 2 != 0 {
+    if result == 0 && flags & FOR_HOST == FOR_HOST {
         result = Call.c6(s.calls.map, s.device, memory, 0, FOREVER, 0, out)
-        mapped = load(out)
+        if result == 0 { mapped = load(out) }
+        // A private page can still be initialized through staging.
+        else if result != LOST && wanted[wanted.len() - 1] & FOR_HOST == 0 { result = 0 }
     }
     if result < 0 {
         let _ = Call.c3(s.calls.delete_buffer, s.device, buffer, 0)
