@@ -23,8 +23,14 @@ pub fn Stuff.read(word: str) -> Option<Stuff> {
     }
 }
 
-/// As one says it, for people.
-pub fn Stuff.word(s: Stuff) -> str { std.text.ascii_lower_str("$s").split(".")[1].clone() }
+/// The word that `Stuff.read` takes for it.
+pub fn Stuff.word(s: Stuff) -> str {
+    match s {
+        .Cloth => "fabric"
+        .Plants => "grass"
+        _ => std.text.ascii_lower_str("$s").split(".")[1].clone()
+    }
+}
 
 pub fn Stuff.index(s: Stuff) -> u8 {
     for i in 0..STUFFS.len() { if STUFFS[i] == s { return i.to_u8() } }
