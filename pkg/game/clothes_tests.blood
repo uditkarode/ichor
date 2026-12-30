@@ -17,6 +17,9 @@ priv fn with_coat(coat: str, what: str) -> str needs { ichor.script.Js, std.sys.
     answer
 }
 
+/// The answer of `try` has to say this.
+fn says(answer: str, what: str) needs { std.test.Asserts } { if !answer.contains(what) { std.test.fail_msg("$what is not in $answer") } }
+
 /// What `try` says about a game with someone in a hall.
 priv fn dressed(bea: str, what: str, game: str) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
     let folders = write_game([("game.ts", game.clone()), ("kinds/bea.ts", bea.clone()), ("places/hall.ts", WARDROBE_HALL), ("tests/clothes.ts", clothes_test(what))])?
@@ -29,45 +32,47 @@ priv const WARDROBE_GAME: str = "import { game } from \"ichor\"\nexport default 
 test "someone begins with their clothes, from the skin outwards, and a rule changes them" {
     provide { std.sys.Host, ichor.script.Js } {
         let answer = dressed(BEA, "expect(has(\"jeans tee\"), \"dressed\"); expect(bea.wears[1]!.dye === \"#aa3333\", \"red\"); bea.send(\"go_out\"); bot.wait(0.1); expect(has(\"jeans tee jacket\"), \"with a jacket\"); expect(bea.wears[1]!.dye === \"#aa3333\", \"still red\"); bea.wear([]); expect(has(\"\"), \"bare\")", WARDROBE_GAME)?
-        assert answer.contains("\"ok\":true,\"passed\":1")
+        says(answer, "\"ok\":true,\"passed\":1")
     }
 }
 
 test "wrong clothes are refused with those that there are" {
     provide { std.sys.Host, ichor.script.Js } {
         let typo = dressed(BEA.replace("\"jeans\"]", "\"jeens\"]"), "bot.wait(0.1)", WARDROBE_GAME)?
-        assert typo.contains("\"at\":\"kinds/bea.ts:4\"") && typo.contains("\"valid\":[\"jeans\"")
+        says(typo, "\"at\":\"kinds/bea.ts:4\"")
+        says(typo, "\"valid\":[\"jeans\"")
         let twice = dressed(BEA.replace("\"jeans\"]", "\"tee\"]"), "bot.wait(0.1)", WARDROBE_GAME)?
-        assert twice.contains("tee is twice")
+        says(twice, "tee is twice")
         let faded = dressed(BEA.replace("#aa3333", "#a33"), "bot.wait(0.1)", WARDROBE_GAME)?
-        assert faded.contains("is no color for tee")
+        says(faded, "is no color for tee")
         let torn = dressed(BEA.replace("\"jeans\"]", "\"torn\"]"), "bot.wait(0.1)", WARDROBE_GAME)?
-        assert torn.contains("the garment torn can't be read: it has no order")
+        says(torn, "the garment torn can't be read: it has no order")
     }
 }
 
 test "only a body without clothes of its own can wear something" {
     provide { std.sys.Host, ichor.script.Js } {
         let own = dressed(BEA.replace("\"Bea\"", "\"Ann\""), "bot.wait(0.1)", WARDROBE_GAME)?
-        assert own.contains("Ann can't wear garments") && own.contains("\"valid\":[\"Bea\"]")
+        says(own, "Ann can't wear garments")
+        says(own, "\"valid\":[\"Bea\"]")
         let nobody = dressed(BEA, "bot.wait(0.1)", WARDROBE_GAME.replace("first: \"hall\"", "first: \"hall\", player: { wear: [\"jeans\"] }"))?
-        assert nobody.contains("a player who wears something needs a figure")
+        says(nobody, "a player who wears something needs a figure")
     }
 }
 
 test "an outfit that the wardrobe is without is refused with what to add to it" {
     provide { std.sys.Host, ichor.script.Js } {
         let alone = dressed(BEA, "bea.wear([\"jeans\"])", WARDROBE_GAME)?
-        assert alone.contains("jeans alone is no outfit in the wardrobe of bea. Add [\\\"jeans\\\"] to it in kinds/bea.ts")
+        says(alone, "jeans alone is no outfit in the wardrobe of bea. Add [\\\"jeans\\\"] to it in kinds/bea.ts")
         let tucked = dressed(BEA, "bea.wear([\"jacket\", \"jeans\", { garment: \"tee\", tucked: true }])", WARDROBE_GAME)?
-        assert tucked.contains("jeans, tee and jacket are no outfit in the wardrobe of bea. Add [\\\"jeans\\\", { garment: \\\"tee\\\", tucked: true }, \\\"jacket\\\"] to it")
+        says(tucked, "jeans, tee and jacket are no outfit in the wardrobe of bea. Add [\\\"jeans\\\", { garment: \\\"tee\\\", tucked: true }, \\\"jacket\\\"] to it")
         let colors = dressed(BEA, "bea.wear([\"jeans\", { garment: \"tee\", dye: \"#3333aa\", tucked: false }]); expect(has(\"jeans tee\"), \"another color\")", WARDROBE_GAME)?
-        assert colors.contains("\"ok\":true,\"passed\":1")
+        says(colors, "\"ok\":true,\"passed\":1")
         let player = WARDROBE_GAME.replace("first: \"hall\"", "first: \"hall\", player: { figure: \"Bea\", wear: [\"jeans\"], wardrobe: [[\"jacket\"]] }")
-        assert dressed(BEA, "player.wear([\"jacket\"]); expect(player.wears[0]!.garment === \"jacket\", \"a jacket\")", player)?.contains("\"ok\":true,\"passed\":1")
-        assert dressed(BEA, "player.wear([\"tee\"])", player)?.contains("Add [\\\"tee\\\"] to it in game.ts")
+        says(dressed(BEA, "player.wear([\"jacket\"]); expect(player.wears[0]!.garment === \"jacket\", \"a jacket\")", player)?, "\"ok\":true,\"passed\":1")
+        says(dressed(BEA, "player.wear([\"tee\"])", player)?, "Add [\\\"tee\\\"] to it in game.ts")
         let left = with_coat(COAT, "bea.wear([\"tee\", coat]); coat.put({ at: [2, 0, 0] })")?
-        assert left.contains("tee alone is no outfit in the wardrobe of bea")
+        says(left, "tee alone is no outfit in the wardrobe of bea")
     }
 }
 
@@ -75,9 +80,9 @@ test "any of some garments are all choices of them" {
     provide { std.sys.Host, ichor.script.Js } {
         let free = BEA.replace("[\"jeans\", \"tee\", \"jacket\"]", "{ any: [\"jacket\", \"jeans\", \"tee\"] }")
         let all = dressed(free, "for (const some of [[\"jeans\"], [\"tee\"], [\"jacket\"], [\"jeans\", \"tee\"], [\"jeans\", \"jacket\"], [\"tee\", \"jacket\"], [\"jeans\", \"tee\", \"jacket\"]] as const) { bea.wear(some); expect(has(some.join(\" \")), some.join(\" \")) }", WARDROBE_GAME)?
-        assert all.contains("\"ok\":true,\"passed\":1")
+        says(all, "\"ok\":true,\"passed\":1")
         let many = dressed(BEA.replace("[\"jeans\", \"tee\", \"jacket\"]", "{ any: [${std.text.join(std.Vec.filled(9, "\"tee\""), ", ")}] }"), "bot.wait(0.1)", WARDROBE_GAME)?
-        assert many.contains("any of 9 garments are 511 outfits")
+        says(many, "any of 9 garments are 511 outfits")
     }
 }
 
@@ -85,47 +90,52 @@ test "a shirt is tucked into what takes it in, and never into nothing" {
     provide { std.sys.Host, ichor.script.Js } {
         let tucked = "{ garment: \"tee\", tucked: true }"
         let alone = dressed(BEA.replace("[\"jeans\", \"tee\", \"jacket\"]", "[$tucked, \"jacket\"]"), "bot.wait(0.1)", WARDROBE_GAME)?
-        assert alone.contains("tee is tucked in, and nothing that is worn with it takes it in") && alone.contains("\"at\":\"kinds/bea.ts:5\"") && alone.contains("\"valid\":[\"jeans\"]")
+        says(alone, "tee is tucked in, and nothing that is worn with it takes it in")
+        says(alone, "\"at\":\"kinds/bea.ts:5\"")
+        says(alone, "\"valid\":[\"jeans\"]")
         // Of any choice of them, those with the shirt and without the trousers are none.
         let any = BEA.replace("[\"jeans\", \"tee\", \"jacket\"]", "{ any: [\"jeans\", $tucked, \"jacket\"] }")
-        assert dressed(any, "bea.wear([\"jeans\", $tucked]); bea.wear([\"jeans\", $tucked, \"jacket\"]); bea.wear([\"jacket\"]); expect(has(\"jacket\"), \"on\")", WARDROBE_GAME)?.contains("\"ok\":true,\"passed\":1")
-        assert dressed(any, "bea.wear([$tucked, \"jacket\"])", WARDROBE_GAME)?.contains("tee is tucked in, and nothing that is worn with it takes it in")
+        says(dressed(any, "bea.wear([\"jeans\", $tucked]); bea.wear([\"jeans\", $tucked, \"jacket\"]); bea.wear([\"jacket\"]); expect(has(\"jacket\"), \"on\")", WARDROBE_GAME)?, "\"ok\":true,\"passed\":1")
+        says(dressed(any, "bea.wear([$tucked, \"jacket\"])", WARDROBE_GAME)?, "tee is tucked in, and nothing that is worn with it takes it in")
     }
 }
 
 test "a wardrobe with something that nobody can wear is refused" {
     provide { std.sys.Host, ichor.script.Js } {
         let typo = dressed(BEA.replace("\"tee\", \"jacket\"]", "\"tee\", \"jackit\"]"), "bot.wait(0.1)", WARDROBE_GAME)?
-        assert typo.contains("\"at\":\"kinds/bea.ts:5\"") && typo.contains("\"valid\":[\"jacket\"")
+        says(typo, "\"at\":\"kinds/bea.ts:5\"")
+        says(typo, "\"valid\":[\"jacket\"")
         let kind = dressed(BEA.replace("\"tee\", \"jacket\"]", "\"tee\", { kind: \"bea\" }]"), "bot.wait(0.1)", WARDROBE_GAME)?
-        assert kind.contains("there is no kind of garment")
+        says(kind, "there is no kind of garment")
+        let own = dressed(BEA.replace("\"Bea\"", "\"Ann\"").replace("  wear: [{ garment: \"tee\", dye: \"#aa3333\" }, \"jeans\"],\n", ""), "bot.wait(0.1)", WARDROBE_GAME)?
+        says(own, "Ann can't wear garments")
     }
 }
 
 test "a garment that is a thing is the one that someone wears, and a thing again when it comes off" {
     provide { std.sys.Host, ichor.script.Js } {
         let worn = with_coat(COAT, "bea.wear([...bea.wears, coat]); expect(has(\"jeans tee jacket\"), \"on\"); expect(bea.wears[2]!.thing === \"coat\" && coat.holder !== null && !coat.shown, \"it is hers\"); bea.wear(bea.wears.filter(w => w.thing !== \"coat\")); expect(has(\"jeans tee\") && coat.holder === null && coat.shown, \"off\"); expect(Math.hypot(coat.at[0], coat.at[2] + 2) < 0.1, \"it is where she is\"); bea.wear([{ garment: \"jacket\", thing: \"coat\", as_it_is: true }]); expect(has(\"jacket\"), \"slipped on\"); coat.put({ at: [2, 0, 0] }); expect(has(\"\") && coat.at[0] === 2, \"put elsewhere\")")?
-        assert worn.contains("\"ok\":true,\"passed\":1")
+        says(worn, "\"ok\":true,\"passed\":1")
         let gone = with_coat(COAT, "bea.wear([coat]); bea.remove(); expect(coat.removed, \"gone with her\")")?
-        assert gone.contains("\"ok\":true,\"passed\":1")
+        says(gone, "\"ok\":true,\"passed\":1")
     }
 }
 
 test "a garment that is a thing says for whom it is cut, and is held at the places that its file names" {
     provide { std.sys.Host, ichor.script.Js } {
-        assert with_coat(COAT, "player.wear([coat])")?.contains("coat is cut for Bea, and player has the figure none")
-        assert with_coat(COAT.replace("\"Bea\"", "\"Ann\""), "bot.wait(0.1)")?.contains("no garment can be cut for Ann")
-        assert with_coat(COAT.replace("\"jacket\"", "\"torn\""), "bot.wait(0.1)")?.contains("the garment torn can't be read: it has no order")
-        assert with_coat(COAT, "bea.wear([\"jacket\", coat])")?.contains("jacket is twice in the clothes of one person")
-        assert with_coat(COAT, "bea.wear([{ garment: \"jacket\", as_it_is: true }])")?.contains("only a thing of the place lies somewhere")
-        assert with_coat(COAT, "coat.grip(\"hand\", { at: \"top\" as never, by: bea })")?.contains("\"valid\":[\"collar\",\"hem\"]")
-        assert with_coat(COAT, "coat.grip(\"hand\", { at: [0.5, 1], by: bea })")?.contains("a garment is held at a place that its file names")
+        says(with_coat(COAT, "player.wear([coat])")?, "coat is cut for Bea, and player has the figure none")
+        says(with_coat(COAT.replace("\"Bea\"", "\"Ann\""), "bot.wait(0.1)")?, "no garment can be cut for Ann")
+        says(with_coat(COAT.replace("\"jacket\"", "\"torn\""), "bot.wait(0.1)")?, "the garment torn can't be read: it has no order")
+        says(with_coat(COAT, "bea.wear([\"jacket\", coat])")?, "jacket is twice in the clothes of one person")
+        says(with_coat(COAT, "bea.wear([{ garment: \"jacket\", as_it_is: true }])")?, "only a thing of the place lies somewhere")
+        says(with_coat(COAT, "coat.grip(\"hand\", { at: \"top\" as never, by: bea })")?, "\"valid\":[\"collar\",\"hem\"]")
+        says(with_coat(COAT, "coat.grip(\"hand\", { at: [0.5, 1], by: bea })")?, "a garment is held at a place that its file names")
         let held = with_coat(COAT, "coat.grip(\"hand\", { at: \"collar\", by: bea }); coat.grip(\"other\", { at: [0, 1, 0], by: player }); bot.wait(0.1); expect(coat.grips[\"hand\"]?.holds && coat.grips[\"other\"]?.holds, \"held\"); bea.wear([coat]); expect(!coat.grips[\"hand\"], \"on her\")")?
-        assert held.contains("\"ok\":true,\"passed\":1")
+        says(held, "\"ok\":true,\"passed\":1")
         // It can hang by some of these places from the start.
         let hangs: fn(str) -> str = { by => COAT.replace("figure:", "hangs: $by, figure:") }
-        assert with_coat(hangs("\"collar\""), "expect(Object.keys(coat.grips).join() === \"collar\", \"it hangs\"); coat.release(\"collar\"); expect(!coat.grips[\"collar\"], \"let go\")")?.contains("\"ok\":true,\"passed\":1")
-        assert with_coat(hangs("\"hood\" as never"), "bot.wait(0.1)")?.contains("\"valid\":[\"collar\",\"hem\"]")
+        says(with_coat(hangs("\"collar\""), "expect(Object.keys(coat.grips).join() === \"collar\", \"it hangs\"); coat.release(\"collar\"); expect(!coat.grips[\"collar\"], \"let go\")")?, "\"ok\":true,\"passed\":1")
+        says(with_coat(hangs("\"hood\" as never"), "bot.wait(0.1)")?, "\"valid\":[\"collar\",\"hem\"]")
     }
 }
 
@@ -133,23 +143,24 @@ test "buttons and zips of a garment open and close by the names in its file, wor
     provide { std.sys.Host, ichor.script.Js } {
         let undone = COAT.replace("  on: {", "  state: { chest: true, front: 0.5 },\n  pose: ({ self }) => ({ fastened: { chest: self.chest, front: self.front } }),\n  on: {")
         let all = "const reads = (): string => coat.closed[\"chest\"] + \" \" + coat.closed[\"front\"]; bot.wait(0.1); expect(reads() === \"1 0.5\", \"as in its file, and not \" + reads()); "
-        assert with_coat(COAT, all)?.contains("\"ok\":true,\"passed\":1")
-        assert with_coat(undone, "$all coat.chest = false; coat.front = 0.75; bot.wait(0.1); expect(reads() === \"0 0.75\", \"open, and not \" + reads())")?.contains("\"ok\":true,\"passed\":1")
-        assert with_coat(undone.replace("chest: self.chest", "chest: self.front"), "bot.wait(0.1)")?.contains("chest of jacket is a button, which is open or closed, and never 0.5 of it")
+        says(with_coat(COAT, all)?, "\"ok\":true,\"passed\":1")
+        says(with_coat(undone, "$all coat.chest = false; coat.front = 0.75; bot.wait(0.1); expect(reads() === \"0 0.75\", \"open, and not \" + reads())")?, "\"ok\":true,\"passed\":1")
+        says(with_coat(undone.replace("chest: self.chest", "chest: self.front"), "bot.wait(0.1)")?, "chest of jacket is a button, which is open or closed, and never 0.5 of it")
         let typo = with_coat(undone.replace("chest: self.chest", "cheast: self.chest"), "bot.wait(0.1)")?
-        assert typo.contains("cheast") && typo.contains("\"valid\":[\"chest\"")
+        says(typo, "cheast")
+        says(typo, "\"valid\":[\"chest\"")
         // For what someone wears the outfit says it, and it is none of another kind.
         let open_ = dressed(BEA, "bea.wear([\"jeans\", \"tee\", { garment: \"jacket\", fastened: { front: false } }]); expect(bea.wears[2]!.fastened?.[\"front\"] === false, \"open\"); bot.wait(0.1)", WARDROBE_GAME)?
-        assert open_.contains("\"ok\":true,\"passed\":1")
-        assert dressed(BEA, "bea.wear([\"jeans\", { garment: \"tee\", fastened: { front: false } }])", WARDROBE_GAME)?.contains("fastening of tee")
-        assert with_coat(COAT, "bea.wear([{ garment: \"jacket\", thing: \"coat\", fastened: { chest: false } }])")?.contains("coat is a thing, whose pose says what of it is closed")
+        says(open_, "\"ok\":true,\"passed\":1")
+        says(dressed(BEA, "bea.wear([\"jeans\", { garment: \"tee\", fastened: { front: false } }])", WARDROBE_GAME)?, "fastening of tee")
+        says(with_coat(COAT, "bea.wear([{ garment: \"jacket\", thing: \"coat\", fastened: { chest: false } }])")?, "coat is a thing, whose pose says what of it is closed")
     }
 }
 
 test "without a picture nobody knows what of a garment is not on, and only who it is cut for is asked" {
     provide { std.sys.Host, ichor.script.Js } {
-        assert with_coat(COAT, "expect(coat.pieces_off(bea) === null, \"not known\"); bea.wear([{ garment: \"jacket\", thing: \"coat\", as_it_is: true }]); expect(has(\"jacket\"), \"on\")")?.contains("\"ok\":true,\"passed\":1")
-        assert with_coat(COAT, "coat.pieces_off(player)")?.contains("coat is cut for Bea")
-        assert with_coat("import { kind } from \"ichor\"\nexport default kind({ model: { cloth: [1, 1], fabric: \"silk\" } })\n", "coat.pieces_off(bea)")?.contains("is no garment")
+        says(with_coat(COAT, "expect(coat.pieces_off(bea) === null, \"not known\"); bea.wear([{ garment: \"jacket\", thing: \"coat\", as_it_is: true }]); expect(has(\"jacket\"), \"on\")")?, "\"ok\":true,\"passed\":1")
+        says(with_coat(COAT, "coat.pieces_off(player)")?, "coat is cut for Bea")
+        says(with_coat("import { kind } from \"ichor\"\nexport default kind({ model: { cloth: [1, 1], fabric: \"silk\" } })\n", "coat.pieces_off(bea)")?, "is no garment")
     }
 }

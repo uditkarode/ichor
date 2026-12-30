@@ -22,27 +22,32 @@ pub fn Sheet.normals(s: Sheet) -> Vec<math.Vec3> {
     [n.normalize_or_zero() for n in out]
 }
 
-/// How much of the way from the flat triangle to the surface that its normals ask for the drawn one is, as in Boubekeur and Alexa 2008,
-/// "Phong Tessellation". `shaders/passes/sheets.h` has the same.
-priv const ROUND: f32 = 0.75
+/// Behind cloth that someone wears is their skin, and the solver keeps so many meters between its triangles and that. The smooth surface sinks in behind them by less.
+priv const SINKS: f32 = 0.001
 
 /// The smooth surface at a spot: where it is, its normal, and the way of the weft in it.
+///
+/// It goes through the points of the cloth along the plane that their normals stand on, as in Vlachos, Peters, Boyd and Mitchell 2001, "Curved PN Triangles",
+/// so that it has no kink where triangles meet. `sheet_drape` in shaders/passes/sheets.h does the same.
 struct Surface { at: math.Vec3, normal: math.Vec3, weft: math.Vec3 }
 
 fn Sheet.surface_at(s: Sheet, normals: [math.Vec3], spot: Spot) -> Surface {
     let t = s.triangles[spot.triangle.to_u64()]
     let share: [f32; 3] = [1.0 - spot.second - spot.third, spot.second, spot.third]
-    let (flat, normal) = (math.Vec3.ZERO, math.Vec3.ZERO)
+    let (flat, sum, normal) = (math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO)
     for k in 0..3 {
         flat = flat.add(s.points[t.points[k].to_u64()].scale(share[k]))
+        sum = sum.add(s.points[t.points[k].to_u64()])
         normal = normal.add(normals[t.points[k].to_u64()].scale(share[k]))
     }
     normal = normal.normalize_or_zero()
     let at = flat
     for k in 0..3 {
-        let n = normals[t.points[k].to_u64()]
-        at = at.sub(n.scale(ROUND * share[k] * flat.sub(s.points[t.points[k].to_u64()]).dot(n)))
+        let (p, n) = (s.points[t.points[k].to_u64()], normals[t.points[k].to_u64()])
+        at = at.sub(n.scale(share[k] * share[k] * flat.sub(p).dot(n) + 0.5 * share[0] * share[1] * share[2] * sum.sub(p.scale(3.0)).dot(n)))
     }
+    let high = at.sub(flat).dot(normal)
+    if s.wearer > 0 && high < 0.0 { at = at.add(normal.scale(high / std.f32.sqrt(1.0 + high * high / (SINKS * SINKS)) - high)) }
     Surface { at, normal, weft: square_to(s.weft_of(t), normal) }
 }
 
@@ -361,18 +366,102 @@ test "a surface is as fine as asked, without gaps, and closer to the round shape
     let d = s.surface(3)
     // 20 x 23 cells.
     assert d.indices.len() == s.triangles.len() * 9 * 3 && d.positions.len() == 61 * 70 && s.wraps.len() == d.positions.len()
-    let (worst, flat): (f32, f32) = (0.0, 0.0)
+    // At its border the points know only triangles on one side, so their normals lean there. The first number is for triangles without such a point.
+    let worst: [f32; 2] = [0.0, 0.0]
+    let flat: [f32; 2] = [0.0, 0.0]
     let normals = s.normals()
     for i in 0..d.positions.len() {
-        worst = std.f32.max(worst, (d.positions[i].length() - 0.5).abs())
         let w = s.wraps[i]
+        let k = if s.triangles[w.spot.triangle.to_u64()].points.any(|q| std.f32.max(s.points[q.to_u64()].x.abs(), s.points[q.to_u64()].z.abs()) > 0.199) { 1u64 } else { 0 }
+        worst[k] = std.f32.max(worst[k], (d.positions[i].length() - 0.5).abs())
         let t = s.triangles[w.spot.triangle.to_u64()]
         let p = s.points[t.points[0].to_u64()].scale(1.0 - w.spot.second - w.spot.third).add(s.points[t.points[1].to_u64()].scale(w.spot.second)).add(s.points[t.points[2].to_u64()].scale(w.spot.third))
-        flat = std.f32.max(flat, (p.length() - 0.5).abs())
+        flat[k] = std.f32.max(flat[k], (p.length() - 0.5).abs())
         assert s.surface_at(normals, w.spot).at.distance(d.positions[i]) < 1.0e-6
         assert d.normals[i].dot(d.positions[i].scale(2.0)) > 0.998
     }
-    assert worst < flat * 0.5
+    assert worst[0] < flat[0] * 0.25 && worst[1] < flat[1] * 0.7
+}
+
+/// Cloth bent around a tube, for tests, with points `step` apart. When it is hollow the outside of the cloth is the inside of the tube. The second list has the
+/// triangles without a point at the border.
+priv fn tube(radius: f32, step: f32, hollow: bool) -> (Sheet, Vec<u64>) {
+    let s = grid(8.0 * step, 8.0 * step, step, 0)
+    let up: f32 = if hollow { -radius } else { radius }
+    let edge = [std.f32.max(p.x.abs(), p.z.abs()) > 3.1 * step for p in s.points]
+    for i in 0..s.points.len() {
+        let p = s.points[i]
+        s.points[i] = math.Vec3.new(radius * std.f32.sin(p.x / radius), up * std.f32.cos(p.x / radius), p.z)
+    }
+    let inner: Vec<u64> = []
+    for i in 0..s.triangles.len() { if !s.triangles[i].points.any(|p| edge[p.to_u64()]) { inner.push(i) } }
+    (s, inner)
+}
+
+/// How far the drawn surface is from the corners of a triangle where it meets them, and how much it leans against their normals beside them.
+priv fn Sheet.kinks(s: Sheet, normals: [math.Vec3], triangle: u64) -> (f32, f32) {
+    let (off, leans) = (0.0f32, 0.0f32)
+    let t = s.triangles[triangle]
+    for k in 0..3u64 {
+        let (p, n) = (s.points[t.points[k].to_u64()], normals[t.points[k].to_u64()])
+        let near: fn(u64, u64, f32) -> f32 = { corner, k, there => if corner == k { there } else { 0.0 } }
+        off = std.f32.max(off, s.surface_at(normals, Spot { triangle: triangle.to_u32(), second: near(1, k, 1.0), third: near(2, k, 1.0) }).at.distance(p))
+        for to in [(k + 1) % 3, (k + 2) % 3] {
+            let beside = Spot { triangle: triangle.to_u32(), second: near(1, k, 0.99) + near(1, to, 0.01), third: near(2, k, 0.99) + near(2, to, 0.01) }
+            leans = std.f32.max(leans, s.surface_at(normals, beside).at.sub(p).normalize_or_zero().dot(n).abs())
+        }
+    }
+    (off, leans)
+}
+
+/// Spots all over a triangle.
+priv fn spots_on(triangle: u64) -> Vec<Spot> {
+    let out: Vec<Spot> = []
+    for j in 0..=8u64 { for k in 0..=8 - j { out.push(Spot { triangle: triangle.to_u32(), second: j.to_f32() / 8.0, third: k.to_f32() / 8.0 }) } }
+    out
+}
+
+test "drawn cloth goes through its points without a kink, is round where it is bent, and flat where it is flat" {
+    let (s, inner) = tube(0.02, 0.01, false)
+    let normals = s.normals()
+    assert inner.len() > 40
+    let worst: f32 = 0.0
+    for i in inner {
+        for x in spots_on(i) {
+            let at = s.surface_at(normals, x).at
+            worst = std.f32.max(worst, (std.f32.sqrt(at.x * at.x + at.y * at.y) - 0.02).abs())
+        }
+        let (off, leans) = s.kinks(normals, i)
+        if off > 1.0e-6 || leans > 0.02 { std.test.fail_msg("the drawn cloth is $off m from a point and leans by $leans against its normal there") }
+    }
+    if worst > 5.0e-5 { std.test.fail_msg("on a tube with a radius of 2 cm a place is $worst m off the round shape") }
+    let flat = grid(0.08, 0.08, 0.01, 0)
+    let up = flat.normals()
+    for i in 0..flat.triangles.len() { for x in spots_on(i) { assert flat.surface_at(up, x).at.y == 0.0 } }
+}
+
+test "worn cloth sinks in behind its triangles by less than the solver keeps between them and skin" {
+    let (s, inner) = tube(0.016, 0.02, true)
+    let normals = s.normals()
+    let sinks: fn(Sheet, [math.Vec3], [u64]) -> f32 = { s, normals, inner =>
+        let most: f32 = 0.0
+        for i in inner { for x in spots_on(i) {
+            let t = s.triangles[i]
+            let flat = s.points[t.points[0].to_u64()].scale(1.0 - x.second - x.third).add(s.points[t.points[1].to_u64()].scale(x.second)).add(s.points[t.points[2].to_u64()].scale(x.third))
+            let f = s.surface_at(normals, x)
+            most = std.f32.max(most, flat.sub(f.at).dot(f.normal))
+        } }
+        most
+    }
+    // A curtain is as round on this side as on the other.
+    assert sinks(s, normals, inner) > 0.002
+    s.wearer = 1
+    let most = sinks(s, normals, inner)
+    if most >= 0.001 || most < 0.0006 { std.test.fail_msg("worn cloth sinks in by $most m") }
+    for i in inner {
+        let (off, leans) = s.kinks(normals, i)
+        if off > 1.0e-6 || leans > 0.03 { std.test.fail_msg("worn cloth is $off m from a point and leans by $leans against its normal there") }
+    }
 }
 
 test "a hem is as wide as asked, whatever the triangles are, without holes, and as round as the cloth" {

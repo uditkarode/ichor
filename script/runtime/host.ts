@@ -122,12 +122,12 @@ export const host = {
   // --- The player's body
 
   stand(at: V3, placed = false): void { ask("stand", "", [...at, placed ? 1 : 0]) },
-  /** Walks for a moment towards a speed over the ground, and jumps. `eyes` is how high these are. Returns the feet, the
+  /** Walks for a moment towards a speed over the ground, and jumps. `eyes` is how high these are, and `size` how large they are beside someone who is 1.8 m tall. Returns the feet, the
    * speed, whether they are on the ground, and the thing that they stand against, or -1. `pressed` is the thing
-   * that moves and presses them against something, or -1. */
-  walk(speedX: number, speedZ: number, jump: number, eyes: number, seconds: number, dives: boolean, sneaks: boolean): { at: V3; speed: V3; grounded: boolean; touches: number; pressed: number; swims: boolean; deep: number } {
-    const n = numbers("walk", "", [speedX, speedZ, jump, eyes, seconds, dives ? 1 : 0, sneaks ? 1 : 0])
-    return { at: [n[0]!, n[1]!, n[2]!], speed: [n[3]!, n[4]!, n[5]!], grounded: n[6] !== 0, touches: n[7]!, pressed: n[8]!, swims: n[9] !== 0, deep: n[10]! }
+   * that moves and presses them against something, or -1. Whoever fell out of the world was `put` back to where they stood. */
+  walk(speedX: number, speedZ: number, jump: number, eyes: number, seconds: number, dives: boolean, sneaks: boolean, size: number): { at: V3; speed: V3; grounded: boolean; touches: number; pressed: number; swims: boolean; deep: number; put: boolean } {
+    const n = numbers("walk", "", [speedX, speedZ, jump, eyes, seconds, dives ? 1 : 0, sneaks ? 1 : 0, size])
+    return { at: [n[0]!, n[1]!, n[2]!], speed: [n[3]!, n[4]!, n[5]!], grounded: n[6] !== 0, touches: n[7]!, pressed: n[8]!, swims: n[9] !== 0, deep: n[10]!, put: n[11] !== 0 }
   },
   /** Whether there is water in the place, and the height of its surface at a point, or null where there is none. */
   wet(): boolean { return numbers("wet")[0] === 1 },

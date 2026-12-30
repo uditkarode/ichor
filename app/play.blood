@@ -209,7 +209,7 @@ fn open_play(dev: ichor.gpu.Device, move opening: Opening, move settings: ichor.
         session.hearing.grounds = session.plays[0].stage.grounds.clone()
         session.player.on = true
         session.give_body(bodied)?
-        session.plays[0].keeping = Keeping.read(folders, session.r.settings.upscale, ichor.gpu.Gpu.info(session.r.dev).uses.contains("dlss5"), screen)?
+        session.plays[0].keeping = Keeping.read(folders, session.r.settings.upscale, ichor.gpu.Gpu.info(session.r.dev).uses.contains("dlss5"), session.makes_frames(), screen)?
         session.read_tuned(true)?
         session.begin_play("{\"seed\":1}")?
         session
@@ -227,7 +227,8 @@ fn Session.open_screens(mut s: Session, folders: ichor.game.Folders, slots: [str
         for slot in slots { pictures.append_move([image.decode(std.sys.Fs.read(std.path.join(folders.user, "$slot.png"))?, image.Caps {})?]) }
         s.r.open_interface("script/fonts", pictures, ichor.game.fonts_of(folders)?)?
     } catch {
-        ichor.interface.BadFont { .. } => fail Refused { why: "the letters in script/fonts can't be read" }
+        ichor.interface.BadFont { why } => fail Refused { why: "a font can't be read. $why" }
+        ichor.game.Broken { why } => fail Refused { why }
         image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => fail Refused { why: "a picture in assets/ can't be read. Screens show PNG files" }
         _ => ?
     }

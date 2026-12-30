@@ -81,8 +81,9 @@ export interface Scene {
   readonly file: string | null
   /** Whether the file is in the folder assets of the game, and not in that of the engine. */
   readonly own?: boolean
-  /** What the game says about the materials of the file. */
+  /** What the game says about the materials of the file, and who made it. */
   readonly materials?: FileMaterials
+  readonly credit?: string
   /** The nodes in the file that nobody shall see. */
   readonly hidden?: readonly string[]
   /** What one hears outside. */

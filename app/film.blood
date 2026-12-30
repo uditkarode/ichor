@@ -27,10 +27,7 @@ fn Session.direct(mut s: Session, seconds: f32) fails { ichor.motion.MotionError
     }
     if s.plays[0].stage.riding is .Some(r) { s.player.sit_along(r.heading) } else { s.player.face(s.yaw * RADIANS, seconds) }
     s.look_out(seconds)
-    if f.jumps {
-        s.r.jumps = true
-        s.hearing.mixer.put_ear()
-    }
+    if f.jumps { s.camera_was_put() }
     if !f.has_lens() { return }
     s.plays[0].lens = .Some(Lens { fov_y: s.r.camera.fov_y, focus: s.r.look.focus, aperture: s.r.look.aperture })
     if f.directed {

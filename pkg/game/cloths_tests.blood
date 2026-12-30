@@ -1,7 +1,7 @@
 /// Tries cloth in small games, without a picture.
 namespace ichor.game
 
-priv const SHAWL: str = "import { kind } from \"ichor\"\nimport type { Color, Fabric } from \"ichor\"\nexport default kind({\n  model: { cloth: [1.2, 0.8], fabric: \"silk\", color: \"#8a2f3c\", fastens: { zip: [\"left\", \"right\"], button: [[0.1, 0.9], [0.9, 0.9]] } },\n  state: { fabric: \"silk\" as Fabric, color: \"#8a2f3c\" as Color, zip: 0 },\n  pose: ({ self }) => ({ fabric: self.fabric, color: self.color, fastened: { zip: self.zip } }),\n})\n"
+priv const SHAWL: str = "import { kind } from \"ichor\"\nimport type { Color, Fabric } from \"ichor\"\nexport default kind({\n  model: { cloth: [1.2, 0.8], fabric: \"silk\", fabrics: [\"wool\"], color: \"#8a2f3c\", fastens: { zip: [\"left\", \"right\"], button: [[0.1, 0.9], [0.9, 0.9]] } },\n  state: { fabric: \"silk\" as Fabric, color: \"#8a2f3c\" as Color, zip: 0 },\n  pose: ({ self }) => ({ fabric: self.fabric, color: self.color, fastened: { zip: self.zip } }),\n})\n"
 priv const CURTAIN: str = "import { kind } from \"ichor\"\nexport default kind({ model: { cloth: [1.4, 2], fabric: \"linen\", hangs: [\"top\", [0.5, 0.5]] } })\n"
 priv const PARLOR: str = "import { place, put } from \"ichor\"\nexport default place({\n  things: { stand: put(\"crate\", { at: [0, 0, -2] }), shawl: put(\"shawl\", { on: \"stand\" }), curtain: put(\"curtain\", { at: [3, 0.5, -2], facing: \"south\" }) },\n  start: { at: [0, 0, 1] },\n})\n"
 priv fn draped(play: str) -> str { "import { test } from \"ichor\"\nexport default test({\n  place: \"yard\",\n  play({ bot, world, player, expect }) {\n    const shawl = world.thing(\"shawl\"), curtain = world.thing(\"curtain\")\n    void [player, shawl, curtain]\n    bot.wait(0.1)\n$play\n  },\n})\n" }
@@ -37,7 +37,7 @@ test "a cloth lies over what it is put on, hangs by its upper edge, and is held 
     expect(Object.keys(curtain.grips).length === 2, \"it hangs again\")
     bot.wait(0.1)
     expect(Math.abs(shawl.at[0] - 2) < 0.01 && Math.abs(shawl.at[1] - 2) < 0.02, \"it is where it was put\")")?
-        assert answer.contains("\"ok\":true,\"passed\":1")
+        says(answer, "\"ok\":true,\"passed\":1")
     }
 }
 
@@ -53,7 +53,7 @@ test "a line meets a cloth where it is, and takes hold of the first one" {
     world.release(\"fingers\")
     expect(!world.grips[\"fingers\"], \"it lets go\")
     expect(world.grip(\"fingers\", { by: { from: [9, 1, 9], to: [9, 1, 20] } }) === null && !world.grips[\"fingers\"], \"there is nothing to hold\")")?
-        assert answer.contains("\"ok\":true,\"passed\":1")
+        says(answer, "\"ok\":true,\"passed\":1")
     }
 }
 
@@ -65,20 +65,21 @@ priv fn told(from_: str, to: str, play: str) -> str needs { ichor.script.Js, std
 
 test "what a cloth can't have is told with what would fit" {
     provide { std.sys.Host, ichor.script.Js } {
-        assert told("[1.2, 0.8]", "[1.2, 0.01]", "")?.contains("a cloth has two sides of 0.05 to 12 meters")
-        assert told("fabric: \"silk\",", "fabric: \"silk\", hem: 0.5,", "")?.contains("meters wide, and not 0.5")
-        assert told("fabric: \"silk\",", "fabric: \"silk\", settled: -1,", "")?.contains("seconds when the place shows, and not for -1")
-        assert told("  state:", "  carry: true,\n  state:", "")?.contains("a cloth has no carry")
-        assert told("  state:", "  made_of: \"metal\",\n  state:", "")?.contains("a cloth has no made_of")
-        assert told("", "", "    player.give(shawl)")?.contains("shawl is a cloth, which nobody carries")
-        assert told("  state:", "  body: \"loose\",\n  state:", "")?.contains("a cloth has no body")
-        assert told("[0.9, 0.9]]", "[0.9, 1.9]]", "")?.contains("is no point of a cloth")
-        assert told("color: self.color", "turn: 20", "")?.contains("whose pose has no turn")
-        assert told("", "", "    world.thing(\"stand\").grip(\"a\", { at: \"top\", by: player })")?.contains("stand is no cloth")
-        assert told("", "", "    shawl.grip(\"a\", { by: player })")?.contains("does not say at which part")
-        assert told("", "", "    world.grip(\"a\", { by: { from: [0, 3, -2], to: [0, 0, -2] } }); shawl.grip(\"b\", { at: \"top\" }); world.grip(\"a\", { by: player } as never)")?.contains("a took hold of shawl where a line met it")
-        assert told("", "", "    shawl.grip(\"a\", { at: \"top\", by: player, strength: 0 })")?.contains("a strength above 0 newtons")
-        assert told("\"silk\", color", "\"tin\", color", "")?.contains("\"ok\":false")
+        says(told("[1.2, 0.8]", "[1.2, 0.01]", "")?, "a cloth has two sides of 0.05 to 12 meters")
+        says(told("fabrics: [\"wool\"], ", "", "    shawl.fabric = \"wool\"\n    bot.wait(0.1)")?, "shawl can't be of wool, since the file of its kind does not say that it can")
+        says(told("fabric: \"silk\",", "fabric: \"silk\", hem: 0.5,", "")?, "meters wide, and not 0.5")
+        says(told("fabric: \"silk\",", "fabric: \"silk\", settled: -1,", "")?, "seconds when the place shows, and not for -1")
+        says(told("  state:", "  carry: true,\n  state:", "")?, "a cloth has no carry")
+        says(told("  state:", "  made_of: \"metal\",\n  state:", "")?, "a cloth has no made_of")
+        says(told("", "", "    player.give(shawl)")?, "shawl is a cloth, which nobody carries")
+        says(told("  state:", "  body: \"loose\",\n  state:", "")?, "a cloth has no body")
+        says(told("[0.9, 0.9]]", "[0.9, 1.9]]", "")?, "is no point of a cloth")
+        says(told("color: self.color", "turn: 20", "")?, "whose pose has no turn")
+        says(told("", "", "    world.thing(\"stand\").grip(\"a\", { at: \"top\", by: player })")?, "stand is no cloth")
+        says(told("", "", "    shawl.grip(\"a\", { by: player })")?, "does not say at which part")
+        says(told("", "", "    world.grip(\"a\", { by: { from: [0, 3, -2], to: [0, 0, -2] } }); shawl.grip(\"b\", { at: \"top\" }); world.grip(\"a\", { by: player } as never)")?, "a took hold of shawl where a line met it")
+        says(told("", "", "    shawl.grip(\"a\", { at: \"top\", by: player, strength: 0 })")?, "a strength above 0 newtons")
+        says(told("\"silk\", fabrics", "\"tin\", fabrics", "")?, "\"ok\":false")
     }
 }
 
@@ -155,7 +156,10 @@ test "cloth that has flown apart tells of it" {
     let r = c.drawn_out(0, 1) ?? Rip { point: 0, at: math.Vec3.ZERO, share: 0.0 }
     assert (r.share - 5.0).abs() < 1.0e-5 && r.point == 2 && r.at.z == 5.0
     let told = c.fault(r, 12)
-    assert told.contains("the silk of rag flies apart") && told.contains("frame 12") && told.contains("[0.0, 1.0]") && told.contains("5.0 times")
+    says(told, "the silk of rag flies apart")
+    says(told, "frame 12")
+    says(told, "[0.0, 1.0]")
+    says(told, "5.0 times")
     // There is no triangle after the first one.
     assert c.drawn_out(1, 8) is .Some(none) && none.share == 0.0
     c.now[1] = math.Vec3.splat(std.f32.NAN)

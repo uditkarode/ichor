@@ -20,6 +20,15 @@ fn State.new_turns(s: State, mut d: Desk, next: u64) -> u64 needs { Call, std.Un
     load(out)
 }
 
+/// Commands, timestamps and diagnostic checkpoints now target
+/// this part. Bindings are local to each command buffer.
+fn select_part(mut o: Order, part: u64) {
+    o.part = part
+    o.commands = o.parts[part]
+    o.recording.commands = o.commands
+    o.recording.frame = 0
+}
+
 /// Ends the part of an order that is being written, and begins the next one.
 fn State.hand_over(s: State, order: u64, stop: Stop) needs { Call, std.Unsafe } {
     let d = s.desk()
@@ -28,9 +37,8 @@ fn State.hand_over(s: State, order: u64, stop: Stop) needs { Call, std.Unsafe } 
     let ended = Call.c1(s.calls.end, o.commands)
     if o.trouble == 0 { o.trouble = ended }
     o.stops[o.part] = stop
-    o.part += 1
-    o.commands = o.parts[o.part]
-    o.frame = 0
+    let next = o.part + 1
+    select_part(mut o, next)
     store(order, o)
     let _ = Call.c2(s.calls.begin, o.commands, d.put(BeginInfo {}))
     let _ = Call.c10(s.calls.barrier, o.commands, STAGE_ALL | STAGE_HOST, STAGE_ALL, 0, 1, d.put(MemoryBarrier { before: ACCESS_WRITE | ACCESS_HOST_WRITE, after: ACCESS_READ | ACCESS_WRITE }), 0, 0, 0, 0)
@@ -38,7 +46,11 @@ fn State.hand_over(s: State, order: u64, stop: Stop) needs { Call, std.Unsafe } 
 
 /// The parts of an order for the queue, as an array of `SubmitInfo`.
 priv fn submits(mut d: Desk, o: Order) -> u64 needs { std.Unsafe } {
-    let all: Vec<SubmitInfo> = []
+    // Reserve the array before its pointed-to data. Most orders have
+    // only one part and need just the command buffer handle.
+    if o.part == 0 { return d.put(SubmitInfo { commands: d.put(o.commands) }) }
+    let stride = std.mem.size_of<SubmitInfo>()
+    let at = d.room((o.part + 1) * stride, std.mem.align_of<SubmitInfo>())
     for i in 0..o.part + 1 {
         let times = TimelineSubmit {}
         let x = SubmitInfo { commands: d.put(o.parts[i]) }
@@ -57,10 +69,38 @@ priv fn submits(mut d: Desk, o: Order) -> u64 needs { std.Unsafe } {
             x.signal_count = 1
             x.signals = d.put(stop.turns)
         }
-        if o.part > 0 { x.next = d.put(times) }
-        all.push(x)
+        x.next = d.put(times)
+        store(at + i * stride, x)
     }
-    let at = d.put(all[0])
-    for i in 1..all.len() { let _ = d.put(all[i]) }
     at
+}
+
+test "submission parts keep their command buffers and handover values" {
+    provide { std.Unsafe } { provide { Sys } {
+        let d = Desk { at: Sys.allocate(1, 1024), size: 1024 }
+        defer { Sys.free(d.at) }
+        let o = Order { state: 0, commands: 11, fence: 0, parts: [11, 12, 13] }
+        o.stops[0] = Stop { turns: 71, turn: 100 }
+        o.stops[1] = Stop { turns: 72, turn: 200 }
+        for last in 0..PARTS {
+            o.recording.frame = 71
+            select_part(mut o, last)
+            assert o.recording.frame == 0 && o.recording.commands == 11 + last
+            d.used = 0
+            let at = submits(mut d, o)
+            for i in 0..last + 1 {
+                let x: SubmitInfo = load(at + i * std.mem.size_of<SubmitInfo>())
+                assert x.command_count == 1 && load<u64>(x.commands) == 11 + i
+                assert (x.wait_count == 1) == (i > 0) && (x.signal_count == 1) == (i < last)
+                if last == 0 { assert x.next == 0; continue }
+                let times: TimelineSubmit = load(x.next)
+                assert times.wait_count == x.wait_count && times.signal_count == x.signal_count
+                if i > 0 {
+                    assert load<u64>(x.waits) == 70 + i && load<u64>(times.waits) == i * 100
+                    assert load<u32>(x.stages) == STAGE_ALL.to_u32()
+                }
+                if i < last { assert load<u64>(x.signals) == 71 + i && load<u64>(times.signals) == i * 100 + 99 }
+            }
+        }
+    } }
 }

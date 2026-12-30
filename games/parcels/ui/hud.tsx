@@ -3,6 +3,7 @@ import { INK, PAPER, RED, SOFT } from "../shared/colors.js"
 import { clock, delivered, ROUND, secondsLeft } from "../shared/round.js"
 
 export default screen({
+  shows: ["prompt", "lines"],
   show: ({ world }) => world.state.started && world.stage === "play",
   view: ({ player, world }) => {
     const left = secondsLeft(world)

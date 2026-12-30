@@ -213,7 +213,7 @@ fn Session.put(mut s: Session, name: str, v: f32) {
         "eye.x" | "eye.y" | "eye.z" => {
             let e = s.r.camera.eye
             s.r.camera.eye = match name { "eye.x" => math.Vec3.new(v, e.y, e.z), "eye.y" => math.Vec3.new(e.x, v, e.z), _ => math.Vec3.new(e.x, e.y, v) }
-            s.hearing.mixer.put_ear()
+            s.camera_was_put()
         }
         "yaw" => { s.yaw = v }
         "pitch" => { s.pitch = std.f32.clamp(v, -89.0, 89.0) }
@@ -268,6 +268,12 @@ fn Session.put(mut s: Session, name: str, v: f32) {
     s.aim()
 }
 
+/// Says that the camera was put where it is and did not go there, so that neither light nor sound goes on from where it was.
+fn Session.camera_was_put(mut s: Session) {
+    s.r.jumps = true
+    s.hearing.mixer.put_ear()
+}
+
 /// Points the camera along yaw and pitch.
 pub fn Session.aim(mut s: Session) {
     let y = s.yaw * RADIANS
@@ -307,6 +313,9 @@ pub fn Session.advance(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, icho
     let own = s.r.camera
     if s.eyes_on is .Some(b) {
         let c = s.with_room(b)
+        // What put the player's camera somewhere is nothing to this one.
+        s.r.jumps = b.jumps_to(c, s.people.all[b.who].placed)
+        c.drawn = true
         s.eyes_on = .Some(c)
         s.r.camera = s.camera_beside(c)
     }
@@ -599,7 +608,7 @@ fn Session.live(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.scrip
     if s.hearing.on {
         for a in s.people.all {
             if !a.shown || a.now.at.distance(s.r.camera.eye) > STEPS_HEARD { continue }
-            for at in a.landings() { s.hearing.footstep(s.people.cast.kinds[a.kind].name, at, surface_at(s.motion, at), std.f32.max(a.now.speed, 0.4)) }
+            for at in a.landings() { if surface_at(s.motion, at) is .Some(of) { s.hearing.footstep(s.people.cast.kinds[a.kind].name, at, of, std.f32.max(a.now.speed, 0.4)) } }
         }
     }
 }
@@ -616,6 +625,44 @@ fn Session.forget_all(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, st
 const CHANGES: [str; 14] = ["replay", "material", "set", "undo", "go", "look", "walk", "throw", "push", "person", "listen", "load", "restart", "reload"]
 
 test "what changes the world is a command" { for c in CHANGES { assert commands().any(|x| x.name == c) } }
+
+/// Commands that draw the world or measure how cloth lies in it. What they show is worth nothing while a cloth has flown apart, so they fail then.
+const SHOWS: [str; 7] = ["step", "wait", "shot", "shots", "strip", "photo", "cloths"]
+
+/// The answer to a command that ran, with what `j` holds of it. `torn` is what is wrong with a cloth, which the others tell beside what they did.
+priv fn answer_to(command: str, move j: std.json.Writer, torn: Option<str>, ms: f64) -> str {
+    let fails_ = torn is .Some(_) && holds(SHOWS, command)
+    if !fails_ {
+        if torn is .Some(fault) { j.field_str("fault", fault) }
+        j.field_bool("ok", true)
+    }
+    j.field_f64("ms", round_to(ms, 10.0))
+    j.end_object()
+    let told = j.finish()
+    if torn is .Some(fault) && fails_ {
+        let first = Refused { why: fault.clone() }.answer()
+        return "${first[0..first.len() - 1]},${told[1..]}"
+    }
+    told
+}
+
+priv fn ninth_frame(command: str, torn: Option<str>) -> str {
+    let j = std.json.Writer.new()
+    j.begin_object()
+    j.field_u64("frame", 9)
+    answer_to(command, move j, torn, 1.5)
+}
+
+test "what shows a cloth that has flown apart fails, and the rest tells of it" {
+    for c in SHOWS { assert commands().any(|x| x.name == c) }
+    let fault = "the \"silk\" flies apart"
+    for c in SHOWS {
+        let answer = ninth_frame(c, .Some(fault.clone()))
+        assert is_refusal(answer) && error_of(answer) == fault && answer.ends_with(",\"frame\":9,\"ms\":1.5}")
+        assert ninth_frame(c, .None) == "{\"frame\":9,\"ok\":true,\"ms\":1.5}"
+    }
+    assert ninth_frame("press", .Some(fault)) == "{\"frame\":9,\"fault\":\"the \\\"silk\\\" flies apart\",\"ok\":true,\"ms\":1.5}"
+}
 
 /// Runs a command and returns its answer, without a line break.
 pub fn Session.run(mut s: Session, line: str) -> str needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
@@ -641,11 +688,7 @@ pub fn Session.run(mut s: Session, line: str) -> str needs { ichor.gpu.Gpu, icho
         image.Error.PixelLimit { w, h } => .Some(Refused { why: "a picture of $w by $h pixels is too large" })
     }
     if why is .Some(x) { return x.answer() }
-    if s.torn_cloth() is .Some(fault) { j.field_str("fault", fault) }
-    j.field_bool("ok", true)
-    j.field_f64("ms", round_to((std.perf.now_ns() - started).to_f64() / 1000000.0, 10.0))
-    j.end_object()
-    j.finish()
+    answer_to(w.command, move j, s.torn_cloth(), (std.perf.now_ns() - started).to_f64() / 1000000.0)
 }
 
 /// The answer to a command that did nothing.
@@ -770,6 +813,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             let .Ok { value: m } = (try s.past.pop()) else { fail Refused { why: "there is nothing to undo. It takes back set, go, look and load" } }
             s.r.look = m.look
             s.r.camera = m.camera
+            s.camera_was_put()
             s.yaw = m.yaw
             s.pitch = m.pitch
             s.r.speed = m.speed
@@ -789,6 +833,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             let d = s.r.camera.forward
             let right = d.cross(math.Vec3.new(0.0, 1.0, 0.0)).normalize_or_zero()
             s.r.camera.eye = s.r.camera.eye.add(d.scale(f)).add(right.scale(r)).add(math.Vec3.new(0.0, u, 0.0))
+            s.camera_was_put()
             for n in ["eye.x", "eye.y", "eye.z"] { if s.get(n) is .Some(v) { j.field_f64(n, round_to(v.to_f64(), 1000.0)) } }
         }
         "look" => {
@@ -796,7 +841,8 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             if w.plain.len() > 0 {
                 if !s.player.on || s.plays.len() == 0 { fail Refused { why: "only the player of a game can look at something by its name", example: "look x=-14 y=1.2 z=12" } }
                 s.move_player("look", std.json.encode(w.plain[0]))?
-            } else if w.text("x") is .Some(_) {
+            } else if w.text("x") is .Some(_) || w.text("y") is .Some(_) || w.text("z") is .Some(_) {
+                if w.text("x") is .None || w.text("z") is .None { fail Refused { why: "look needs x= and z= of the point to face. Without y= it is as high as the camera", example: "look x=-14 z=12" } }
                 let e = s.r.camera.eye
                 let d = math.Vec3.new(w.number("x", 0.0)?, w.number("y", e.y)?, w.number("z", 0.0)?).sub(e).normalize_or_zero()
                 s.yaw = std.f32.atan2(d.x, -d.z) / RADIANS
@@ -835,7 +881,10 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
                 s.set_body(who)?
                 if who is .Some(_) && w.text("view") is .None { s.set_behind(true)? }
             }
-            if w.text("view") is .Some(v) { s.set_behind(v == "behind")? }
+            if w.text("view") is .Some(v) {
+                if v == "behind" && s.player.body is .None { fail Refused { why: "the player has no body for the camera to be behind", valid: [s.people.cast.kinds[a.kind].name.clone() for a in s.people.all], example: "walk body=0" } }
+                s.set_behind(v == "behind")?
+            }
             if w.plain.len() > 0 || w.text("x") is .Some(_) || w.text("z") is .Some(_) {
                 if s.plays.len() > 0 { fail Refused { why: "in a game the rules move the player", valid: ["press", "put", "replay"], example: "put bar.middle" } }
                 if w.text("x") is .None || w.text("z") is .None { fail Refused { why: "walk to needs x= and z=, the place to walk to", example: "walk to x=-14 z=12" } }
@@ -1071,6 +1120,9 @@ pub fn Session.need_paint(mut s: Session, strength: f32) needs { ichor.gpu.Gpu, 
     if s.r.prepare_paint() is .Some(why) { fail Refused { why } }
 }
 
+/// Whether pictures between drawn ones are made up while someone plays, which goes with DLSS on graphics cards that can.
+fn Session.makes_frames(s: Session) -> bool needs { ichor.gpu.Gpu } { s.r.settings.upscaler == .Dlss && ichor.gpu.Gpu.info(s.r.dev).uses.contains("frames") }
+
 /// Refuses where `count` pictures between others cannot be made up.
 pub fn Session.need_between(mut s: Session, count: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused } {
     if count == 0.0 { return }
@@ -1169,6 +1221,18 @@ fn save_png(path: str, width: u32, height: u32, pixels: [u32], wide: u64) -> (u3
     (w, h)
 }
 
+/// How bright a picture is on the whole: 0 is black and 1 is white.
+priv fn mean_of(pixels: [u32]) -> f64 {
+    let sum: u64 = 0
+    for p in pixels { sum += distance(p, 0) }
+    sum.to_f64() / (std.num.max(pixels.len(), 1) * 3).to_f64() / 255.0
+}
+
+test "a black picture has a mean of 0 and a white one of 1" {
+    assert mean_of([0xff000000u32, 0xff000000]) == 0.0 && mean_of([0xffffffffu32]) == 1.0
+    assert mean_of([0xff000000u32, 0xffffffff]) == 0.5 && mean_of([0xff0000ffu32]) == 1.0 / 3.0
+}
+
 /// Where and how much two pictures differ. The box holds the blocks of 16 pixels that changed by more than a trace.
 priv fn put_change(mut j: std.json.Writer, a: [u32], b: [u32], width: u64) {
     let sum: u64 = 0
@@ -1223,6 +1287,7 @@ fn Session.shot(mut s: Session, out: Option<str>, view_: Option<str>, wide: u64,
     j.field_u64("width", w.to_u64())
     j.field_u64("height", h.to_u64())
     s.put_state(mut j)
+    j.field_f64("mean", round_to(mean_of(p), 100000.0))
     if s.last_shot.len() == p.len() { put_change(mut j, s.last_shot, p, s.r.settings.width.to_u64()) }
     s.last_shot = move p
 }
@@ -1241,6 +1306,7 @@ priv fn Session.photo(mut s: Session, w: Words, mut j: std.json.Writer) needs { 
     j.field_str("path", std.path.join(s.folder, path))
     j.field_u64("width", width.to_u64())
     j.field_u64("height", height.to_u64())
+    j.field_f64("mean", round_to(mean_of(p), 100000.0))
 }
 
 /// Steps of a series that looks random, and is the same for the same `dice`.
