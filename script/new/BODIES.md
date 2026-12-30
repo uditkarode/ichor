@@ -1,0 +1,113 @@
+# How to make a body in Blender
+
+`ichor add character` takes a model of a person as a `.glb`, `.gltf` or `.vrm` file. This tells what the model needs, and how to export it from Blender. `ichor check body FILE` tells at any time what is still missing.
+
+To begin with something that works, run this in the folder of the engine. It makes a plain body with all bones, shapes and materials:
+
+    blender -b --python tools/blender_body.py -- body.glb body.blend
+
+Open `body.blend`, put your own shape in the place of the plain one, and export it as below.
+
+## The body
+
+- **Size:** real size in meters. In Blender, one unit is one meter.
+- **Place:** it stands on the ground, z = 0 in Blender, in the middle.
+- **Front:** it looks at you in the front view (Numpad 1), which is along -Y. Its left arm is at +X, on the right side of your screen.
+- **Pose:** a T-pose. Arms go straight out to the sides with palms down. Legs are straight, and feet are side by side and point straight ahead.
+- **Apply all:** select the mesh and the armature, then *Object > Apply > All Transforms*.
+
+If the armature has another rest pose: pose it as a T-pose, apply the armature modifier of the mesh, use *Pose > Apply > Apply Pose as Rest Pose*, and add the modifier again. Do that before you make shape keys, since Blender applies no modifier to a mesh that has them.
+
+## The bones
+
+Give the bones these names, and nobody has to say which is which. They are those of VRM 1.0. Where a bone begins is where the body bends.
+
+| Needed | |
+|---|---|
+| `hips` | at the crotch. All others hang on it |
+| `spine` | the lowest bone of the trunk |
+| `head` | from the top of the neck |
+| `leftUpperArm` `leftLowerArm` `leftHand` | from the shoulder joint, the elbow and the wrist |
+| `leftUpperLeg` `leftLowerLeg` `leftFoot` | from the hip joint, the knee and the ankle |
+| the same with `right` | |
+
+| Better with | |
+|---|---|
+| `chest` `upperChest` `neck` | the trunk bends softly |
+| `leftShoulder` | shoulders rise with the arms |
+| `leftToes` | feet bend at the ball |
+| `leftEye` | eyes look around. The bone begins in the middle of the eyeball |
+| `jaw` | the mouth moves, when there is no shape `aa` |
+| `leftThumbMetacarpal` `leftThumbProximal` `leftThumbDistal` | the thumb |
+| `leftIndexProximal` `leftIndexIntermediate` `leftIndexDistal`, and `Middle`, `Ring`, `Little` | hands hold things |
+
+Every corner of the mesh needs a weight. To get them, select the mesh, then the armature with Shift, and use *Object > Parent > With Automatic Weights*. Look at shoulders, hips and knees in a pose, and paint the weights better where they fold badly.
+
+Other bones are fine, such as those of a skirt or of long hair. They move with the bone that they hang on.
+
+## The face
+
+Shape keys with these names let the face move: `blinkLeft`, `blinkRight`, `aa` (the mouth opens), `mouthSmileLeft` and `mouthSmileRight`. Each shows the end of that movement alone.
+
+## The materials
+
+Say of each material what it is. In *Material Properties > Custom Properties*, add a property `is` of the type String with one of these words:
+
+| `is` | |
+|---|---|
+| `skin` | bare skin |
+| `eyes` | eyeballs |
+| `hair` | hair, beards and brows. A property `runs` with `u` or `v` says along which side of its texture the hair runs |
+| `lashes` | eyelashes |
+| `mouth` | teeth, tongue and gums |
+| `nails` | nails |
+| `glasses` | glasses |
+| `cloth` | clothes. A property `fabric` says of what, such as `denim`, `jersey`, `wool` or `leather`. `ichor help fabric` lists them all, and `none` is for what has no threads that one could see, such as a cape of plastic. All others also need `threads` or `bolt`, see below |
+| `thing` | anything else |
+
+- Give each material a name of its own, and give skin a material of its own. A body that is to wear garments of the engine has no clothes of its own.
+- The mesh needs UVs, since the threads of cloth and the pictures lie on them. A property `threads` says how those of cloth run: `hang` is up each piece as it stands, which is right for most clothes, and `flat` is up in the picture, for UVs whose pieces all stand upright. When the UVs are to scale, `bolt` says it better: a property of the type *Float Array* with the meters of cloth that the picture is wide and high, such as 1.4 and 1.4. A third number turns the warp clockwise by so many degrees.
+- Light goes through all of a material or through none of it: glasses get a *Transmission* of 1, no metal, no emission and no holes, and all else gets 0.
+- Colors, roughness, metal and normal maps come from the *Principled BSDF*.
+
+**One material for several things:** paint a second picture on the same UVs with one flat color for each thing, without soft edges, and save it as PNG beside the model. `what.json` beside `what.png` says what the colors are, and the file below names the picture as `labels`.
+
+    {"#ff0000": {"is": "cloth", "garment": "jacket", "fabric": "wool", "threads": "hang"}, "#00ff00": {"is": "skin"}}
+
+## The export
+
+1. Select the mesh and the armature.
+2. *File > Export > glTF 2.0*, with the format *glTF Binary (.glb)*.
+3. *Include*: turn on *Selected Objects* and *Custom Properties*.
+4. *Transform*: leave *+Y Up* on.
+5. *Data > Mesh*: turn on *UVs* and *Normals*. *Data > Shape Keys* and *Data > Skinning* stay on.
+6. Turn *Animation* off.
+
+## The file beside it
+
+Then run
+
+    ichor add character body.glb game=FOLDER name=NAME
+
+It writes `body.body.json` beside the model, with an empty field for all that the model does not say, and tells what goes into each. For a body that follows the names above, that is this:
+
+    {
+      "person": "woman",
+      "about": "a woman with short gray hair",
+      "source": "made by us",
+      "license": "own work"
+    }
+
+- `person` is `woman`, `man` or `child`: whose movements the body gets. A child gets those of a woman, in its own size.
+- `about` is a line for `ichor help figures`. It can be left out.
+- `license` is one of the words in `licenses/sources.json`, such as `CC0` or `CC BY 4.0`. What you made yourself is your `own work`. What allows less than to pass it on in a game is `not to pass on`: it works at home, and `ichor pack` refuses it.
+
+A model whose bones, shapes or materials have other names says here which is which, with `bones`, `face` and `materials`. `ichor help bodies` has an example. Fill in the fields and run the command again.
+
+The answer names a picture of the figure in poses. Look at it: elbows and knees bend where the bones have them, and nothing is left behind.
+
+## Movements
+
+`ichor add clip` takes the animation of a person in a `.glb`, `.gltf` or `.vrm` file, with the bones named as above or in the same kind of file beside it. Turn *Animation* on for that export. A custom property `does`, `speed` or `loops` of an action says that about the clip, and otherwise the command does:
+
+    ichor add clip wave.glb game=FOLDER name=hello does="waves with both hands" speed=0 loops=no

@@ -13,6 +13,8 @@ whole() { case $1 in /*) echo "$1" ;; *) echo "$here/$1" ;; esac; }
 command=$1
 args=()
 named=
+what=
+for a in "${@:2}"; do case $a in *=*) ;; *) what=$a; break ;; esac; done
 for a in "$@"; do
   value=${a#*=}
   case $a in
@@ -20,6 +22,14 @@ for a in "$@"; do
     out=* | film=* | picture=*) a="${a%%=*}=$(whole "$value")" ;;
     # These can also be something that is no file, or a file of the engine.
     from=* | replay=* | run=* | props=*) [ -e "$here/$value" ] && a="${a%%=*}=$(whole "$value")" ;;
+  esac
+  # The model of these has nothing in front of it.
+  case "$command $what" in "add character" | "add clip" | "check body")
+    case $a in
+      character | clip | body) ;;
+      *=*) [ -f "$here/$a" ] && a=$(whole "$a") ;;
+      */* | *.*) a=$(whole "$a") ;;
+    esac ;;
   esac
   args+=("$a")
 done
