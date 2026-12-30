@@ -88,14 +88,17 @@ export function takeModels(files: Files, library: Library): Refusal[] {
   }
   // Packages often have the same model as both kinds of file, and a .glb is whole by itself.
   const isWhole = (f: ModelFile): number => (f.file.toLowerCase().endsWith(".glb") ? 0 : 1)
+  const named = used(files), taken = new Map<string, string>(), stem = (file: string): string => file.replace(/\.\w+$/, "")
   for (const f of [...library.files].sort((a, b) => isWhole(a) - isWhole(b))) {
-    const name = nameOf(f.file)
-    if (f.why || files.models.has(name) || files.materials.has(name) || files.bases.has(name)) continue
+    const name = nameOf(f.file), other = taken.get(name)
+    if (f.why || files.materials.has(name) || files.bases.has(name)) continue
+    if (other !== undefined && stem(other) !== stem(f.file) && named.has(name)) out.push(new Refusal(`two files have the name ${name}: assets/${other} and assets/${f.file}. A script says which one it is`, { at: `assets/${f.file}`, example: `// assets/${name}.ts\nimport { model } from "ichor"\nexport default model({ file: "${other}" })` }))
+    if (files.models.has(name)) continue
+    taken.set(name, f.file)
     files.models.set(name, { size: f.size, file: f.file, turn: 180 })
     files.clips_there.set(name, f.clips)
-    if (f.missing.length && used(files).has(name)) out.push(new Refusal(f.missing.join(". "), { at: `assets/${f.file}`, example: `ichor add model assets/${f.file} game=GAME` }))
+    if (f.missing.length && named.has(name)) out.push(new Refusal(f.missing.join(". "), { at: `assets/${f.file}`, example: `ichor add model assets/${f.file} game=GAME` }))
   }
-  const named = used(files)
   for (const f of library.files) if (f.why && named.has(nameOf(f.file)) && !files.models.has(nameOf(f.file)) && !files.kinds.has(nameOf(f.file))) out.push(new Refusal(`it can't be read: ${f.why}`, { at: `assets/${f.file}` }))
   return out
 }

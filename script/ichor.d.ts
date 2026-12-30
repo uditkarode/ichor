@@ -1544,7 +1544,8 @@ declare module "ichor" {
 
   /**
    * A model of your own, the default export of a file in assets/: simple shapes, or a glTF file beside it. A place can put such a file
-   * without this too, by the name of the file: `put("Old_Chair", ...)` for assets/Old Chair.glb. This is for another size, direction or `hinge`.
+   * without this too, by the name of the file: `put("Old_Chair", ...)` for assets/Old Chair.glb. This is for another size, direction or `hinge`,
+   * and for two files in different folders that have the same name.
    * @example
    * export default model({
    *   size: [0.9, 2.05, 0.05],
