@@ -102,7 +102,7 @@ priv fn Body.tube(b: Body, core: Core, at: math.Vec3, up: math.Vec3, low: f32, h
 }
 
 /// A place beside the skin: `turn` of the way around at a height, on a ring that is `long` but never inside of the skin, and `gap` away from that.
-priv fn Tube.place(t: Tube, high: f32, turn: f32, long: f32, gap: f32) -> (math.Vec3, math.Vec3) {
+fn Tube.place(t: Tube, high: f32, turn: f32, long: f32, gap: f32) -> (math.Vec3, math.Vec3) {
     let k = std.f32.clamp((high - t.low) / SECTION, 0.0, (t.rings.len() - 1).to_f32())
     let (i, share) = (std.num.min(k.to_u64(), t.rings.len() - 1), k - std.f32.floor(k))
     let next = std.num.min(i + 1, t.rings.len() - 1)
@@ -168,8 +168,8 @@ fn Stand.place(s: Stand, limb: Limb, high: f32, turn: f32, long: f32, gap: f32) 
 }
 
 /// Cloth is put on so far from the skin, in meters, and each piece that lies on another one so much farther.
-priv const GAP: f32 = 0.004
-priv const LAYER: f32 = 0.002
+const GAP: f32 = 0.004
+const LAYER: f32 = 0.002
 
 /// How much farther out a place of a piece lies because it is buttoned over the other end of the same piece, as the end of a waistband with the hole is.
 priv fn Garment.over_itself(g: Garment, piece: u32, at: math.Vec2) -> f32 {
@@ -177,7 +177,7 @@ priv fn Garment.over_itself(g: Garment, piece: u32, at: math.Vec2) -> f32 {
     for f in g.fastenings {
         let .Spot { piece: low, .. } = f.at else { continue }
         let .Some(.Spot { piece: high, at: hole }) = f.to else { continue }
-        if low == piece && high == piece { out = std.f32.max(out, LAYER * 1.5 * (1.0 - smooth(0.05, 0.12, at.distance(hole)))) }
+        if low == piece && high == piece { out = std.f32.max(out, LAYER * (1.0 - smooth(0.05, 0.12, at.distance(hole)))) }
     }
     out
 }
@@ -193,6 +193,7 @@ fn Made.placed(m: Made, g: Garment, l: Layout, s: Stand, field: Field) -> Vec<ma
         let on = if patch is .Some(w) { w.on.to_u64() } else { i }
         let p = g.panels[on].clone()
         let limb = p.limb()
+        let collar: Option<Collar> = if i < g.panels.len() { g.collar(i.to_u32(), l, s) } else { .None }
         for k in 0..m.cuts[i].flat.len() {
             let at = m.cuts[i].points[k].to_u64()
             let flat = m.cuts[i].flat[k]
@@ -204,7 +205,8 @@ fn Made.placed(m: Made, g: Garment, l: Layout, s: Stand, field: Field) -> Vec<ma
             let q = p.seen(flat)
             let high = q.y + l.high[on]
             let long = l.rings.whole(limb, high)
-            let (place, way) = s.place(limb, high, l.turn[on] + (q.x - l.line[on]) / long, long, GAP + LAYER * ranks[i].to_f32() + g.over_itself(i.to_u32(), m.cuts[i].flat[k]))
+            let gap = GAP + LAYER * ranks[i].to_f32() + g.over_itself(i.to_u32(), m.cuts[i].flat[k])
+            let (place, way) = if collar is .Some(c) { c.place(q, gap) } else { s.place(limb, high, l.turn[on] + (q.x - l.line[on]) / long, long, gap) }
             sum[at] = sum[at].add(place)
             out[at] = out[at].add(way)
             count[at] += 1.0
@@ -256,7 +258,7 @@ priv fn rods(sheet: ichor.cloth.Sheet) -> Vec<Rod> {
 }
 
 /// What keeps a point on its side of the piece that it lies on or beneath.
-priv struct Cover { point: u32, on: [u32; 3], shares: math.Vec3, high: f32 }
+struct Cover { point: u32, on: [u32; 3], shares: math.Vec3, high: f32 }
 
 /// How a garment lies on a body after it was drawn together.
 @derive(Copy) pub struct Drawn {
@@ -422,9 +424,7 @@ fn Made.covers(m: Made, g: Garment, l: Layout) -> Vec<Cover> {
         if o.to_u64() >= g.panels.len() { continue }
         let own: Set<u32> = Set.new()
         for p in m.cuts[o.to_u64()].points { let _ = own.insert(p) }
-        // What is sewn to a piece beneath another one, such as a coin pocket on a facing, lies between both.
-        let between = i < g.panels.len() && g.patches.any(|x| x.piece.under != .Some(i.to_u32()) && x.sewn.any(|w| w.on.to_u64() == i))
-        let high = LAYER * (if between { 2.0 } else { 1.0 }) * (if ranks[i] > ranks[o.to_u64()] { 1.0 } else { -1.0 })
+        let high = LAYER * g.layers_up(o, i.to_u32())
         for k in 0..m.cuts[i].flat.len() {
             let point = m.cuts[i].points[k]
             if own.contains(point) { continue }
@@ -434,6 +434,7 @@ fn Made.covers(m: Made, g: Garment, l: Layout) -> Vec<Cover> {
             out.push(Cover { point, on: t.points, shares: math.Vec3.new(1.0 - s.second - s.third, s.second, s.third), high })
         }
     }
+    out.append_move(m.closings(g))
     out
 }
 

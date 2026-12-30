@@ -75,7 +75,7 @@ test "fitted pieces keep their room around bodies of every build" {
                 for s in own.seams { if !s.gathers {
                     let (a, b) = (own.panels[s.a.piece.to_u64()].length(s.a.edge), own.panels[s.b.piece.to_u64()].length(s.b.edge))
                     let as_drawn = g.panels[s.a.piece.to_u64()].length(s.a.edge) / g.panels[s.b.piece.to_u64()].length(s.b.edge)
-                    if (a / b / as_drawn - 1.0).abs() > APART { std.test.fail_msg("$name on $tall $wide: $a is sewn to $b") }
+                    if (a / b / as_drawn - 1.0).abs() > APART.0 { std.test.fail_msg("$name on $tall $wide: $a is sewn to $b") }
                 } }
             }
         }

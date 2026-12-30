@@ -13,6 +13,8 @@ pub struct Body {
     pub joints: Joints
     /// How high the floor is that it stands on, from which its heights count. Feet that point down while trousers are put on go below it.
     pub floor: f32
+    /// What it measures, where that was found in another pose than this one.
+    stood: Option<Measures> = .None
     /// The triangles of what it wears already, with the limb that each goes around.
     worn: Vec<([math.Vec3; 3], Limb)> = []
 }
@@ -195,6 +197,7 @@ fn Body.crotch(b: Body) -> f32 {
 
 /// All measures of a body, by the names in `MEASURES`.
 pub fn Body.measures(b: Body) -> Measures {
+    if b.stood is .Some(m) { return m.clone() }
     let j = b.joints
     let (low, high) = (b.floor, b.points.fold(-std.f32.MAX) { s, p => std.f32.max(s, p.y) })
     let m = Measures {}

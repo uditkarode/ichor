@@ -45,13 +45,14 @@ priv fn body_with(s: ichor.scene.Skeleton, solid: ichor.scene.RigSolid, places: 
     (Body.new(s, places, solid.posed(bones, math.Transform.IDENTITY), solid.triangles.clone())?, bones)
 }
 
-/// The body that an outfit is put on for a figure, and its bones then.
+/// The body that an outfit is put on for a figure, and its bones then. It is measured in one pose, whatever it puts on, so that a garment is cut the same
+/// with everything that it is worn with.
 fn body_of(s: ichor.scene.Skeleton, solid: ichor.scene.RigSolid, outfit: [(Garment, bool)]) -> (Body, Vec<u32>) fails { Fault } {
     let trousers = outfit.any(|o| o.0.panels.any(|p| p.limb() == Limb.LeftLeg || p.limb() == Limb.RightLeg))
-    let stands = body_with(s, solid, places_apart(s, trousers, false)?)?
-    if !trousers { return stands }
-    let (body, bones) = body_with(s, solid, places_apart(s, true, true)?)?
-    body.floor = stands.0.floor
+    let stands = body_with(s, solid, places_apart(s, true, false)?)?.0
+    let (body, bones) = body_with(s, solid, places_apart(s, trousers, trousers)?)?
+    body.floor = stands.floor
+    body.stood = .Some(stands.measures())
     (body, bones)
 }
 
@@ -76,7 +77,7 @@ pub fn add(d: Drape, s: ichor.scene.Skeleton, solid: ichor.scene.RigSolid, garme
 }
 
 /// Raise this whenever the same files give another drape.
-priv const VERSION: u32 = 2
+priv const VERSION: u32 = 3
 
 /// The name of the file that has the drape of an outfit on a body. It is another one when anything about them is. Bones after the last one that moves the body
 /// have no part in it, since games add some for what a hand holds.
@@ -138,10 +139,11 @@ pub fn cached(folder: str, s: ichor.scene.Skeleton, solid: ichor.scene.RigSolid,
 /// The sheets of garments that were cut and sewn for a figure, with their points where they were cut, which is nowhere on the body. The sheets of a drape have
 /// the same points and triangles in the same order, whatever they are worn with.
 pub fn sewn_for(s: ichor.scene.Skeleton, solid: ichor.scene.RigSolid, garments: [Garment]) -> Drape fails { Fault } {
-    let (body, bones) = body_of(s, solid)?
-    let t = tailor([(g.clone(), false) for g in garments], body.measures(), SIZE)?
+    let outfit = [(g.clone(), false) for g in garments]
+    let (body, bones) = body_of(s, solid, outfit)?
+    let t = tailor(outfit, body.measures(), SIZE)?
     let n = garments.len()
-    Drape { sheets: [x.sheet.clone() for x in t.made], garments: t.garments.clone(), cuts: [x.cuts.clone() for x in t.made], outfit: [(g.clone(), false) for g in garments], rims: std.Vec.filled(n, -std.f32.MAX), lies: std.Vec.filled(n, Drawn { strain: 0.0, most: 0.0, deep: 0.0 }), bones }
+    Drape { sheets: [x.sheet.clone() for x in t.made], garments: t.garments.clone(), cuts: [x.cuts.clone() for x in t.made], outfit, rims: std.Vec.filled(n, -std.f32.MAX), lies: std.Vec.filled(n, Drawn { strain: 0.0, most: 0.0, deep: 0.0 }), bones }
 }
 
 priv fn sum_of(words: [u32]) -> u32 {

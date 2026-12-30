@@ -22,10 +22,12 @@ test "legs are turned out and feet point down only for trousers" {
             let way = b.joints.toes[k].sub(b.joints.legs[k][2])
             assert b.joints.legs[k][2].x.abs() > a.joints.legs[k][2].x.abs() + 0.04 && (std.f32.atan2(-way.y, math.Vec2.new(way.x, way.z).length()) - FEET_DOWN).abs() < 0.01
         }
-        // The floor is beneath the soles as they stand, and measures count from there.
+        // The floor is beneath the soles as they stand, and measures count from there. They are the same for all that is worn, and so is each sheet.
         let low = b.points.fold(std.f32.MAX) { s, p => std.f32.min(s, p.y) }
-        assert low < b.floor - 0.05 && (b.floor - a.floor).abs() < 0.03
-        assert ((b.measures().get("height") ?? 0.0) - (a.measures().get("height") ?? 9.0)).abs() < 0.03
+        assert low < b.floor - 0.05 && b.floor == a.floor
+        assert a.measures().of.len() == MEASURES.len() && b.measures().of == a.measures().of
+        let (alone, both) = (sewn_for(s, solid, [skirt.clone()])?.sheets[0].clone(), sewn_for(s, solid, [skirt.clone(), jeans.clone()])?.sheets[0].clone())
+        assert alone.points.len() == both.points.len() && [t.bolt for t in alone.triangles] == [t.bolt for t in both.triangles]
     }
 }
 
