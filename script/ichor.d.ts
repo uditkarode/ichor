@@ -1462,8 +1462,8 @@ declare module "ichor" {
   export type FileMaterials = Readonly<Record<string, {
     /**
      * `leaves` have the holes of their picture, and light goes through them. `trunk` and `twigs` are what holds them. An `awning` is cloth on a frame.
-     * Light goes through `glass`. A `pane` is the glass of a window or a door between a room and the open, and a `door` the leaf of such a door: one hears less
-     * through them. A `wall`, all floors outside and what has `paint` on wood get traces of weather and use. Of those floors, cars drive on a `road`, people
+     * Light goes through `glass`. A `pane` is the glass of a window or a door between a room and the open, and a `door` the leaf of such a door: in the room one
+     * hears more of what is outside through them than through walls. A `wall`, all floors outside and what has `paint` on wood get traces of weather and use. Of those floors, cars drive on a `road`, people
      * prefer a `sidewalk`, a `curb` is its edge, and `ground` is any other. `plain` is none of these.
      *
      * The wind moves what says so in the file itself, in the `extras` of a node, which are custom properties in Blender:
