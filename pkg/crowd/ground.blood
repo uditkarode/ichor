@@ -226,8 +226,10 @@ priv fn add_triangle(mut v: Voxels, a: math.Vec3, b: math.Vec3, c: math.Vec3, ki
 priv const GROUND_LAYER: i32 = 128
 /// Meters of water that people walk through.
 priv const WADES: f32 = 0.45
-/// Meters of water above the ground of those who swim.
-priv const SWIMS: f32 = 0.95
+/// Meters of water in which even the tallest swim. The ground of deeper water is so far below its surface.
+priv const SWIMS: f32 = 1.5
+/// Meters of water that carry whoever is in them, so that steep ground below stops nobody.
+priv const CARRIES: f32 = 0.95
 
 /// Puts everything in the scene that people can't walk through into voxels.
 priv fn voxels(s: ichor.scene.Scene, start: math.Vec3) -> Voxels {
@@ -288,7 +290,7 @@ priv fn mark_land(mut v: Voxels, l: ichor.scene.Land) {
         v.low[at] = y - (GROUND_LAYER.to_f32() + 0.5) * LAYER
         if px.abs() > l.half - BODY || pz.abs() > l.half - BODY { continue }
         mark(mut v.solid, at, GROUND_LAYER, GROUND_LAYER)
-        if !swims && l.normal(px, pz).y < FLAT { continue }
+        if level - bottom <= CARRIES && l.normal(px, pz).y < FLAT { continue }
         mark(mut v.flat, at, GROUND_LAYER, GROUND_LAYER)
     } }
 }

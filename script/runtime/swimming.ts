@@ -12,8 +12,8 @@ export interface SwimState { readonly before: StanceState | null; until: number;
 
 /** Meters from the place of a swimmer like `ANYBODY` to the surface: of one who gets on, who lies in the water, and of one who stays, who is upright. */
 const AFLOAT = 0.87, UPRIGHT = 1.35
-/** The least meters of water above the ground of characters where they swim. */
-const DEEP = 0.9
+/** Meters of water from which someone like `ANYBODY` swims, and those up to which they go on when they come to a shore. The player has the same in pkg/motion/water.blood. */
+const DEEP = 1.25, SHALLOW = 0.92
 /** Seconds between two strokes. */
 const STROKES = 1.5
 /** How high the eyes of such a swimmer are above their place. */
@@ -47,7 +47,7 @@ export function wet(w: World, p: PersonState, swims: boolean, deep: number, fell
 export function wade(w: World, p: PersonState, dt: number): void {
   if (!host.wet()) return
   const level = p.climbs || p.rides ? null : host.water(p.at[0], p.at[2]), ground = level === null ? null : host.open(p.at[0], p.at[2])
-  const swims = level !== null && level - (ground ?? p.at[1]) > DEEP
+  const swims = level !== null && level - (ground ?? p.at[1]) > (p.swims ? SHALLOW : DEEP) * w.sizeOf(p)
   if (p.swims || swims) wet(w, p, swims, swims ? level - p.at[1] : 0)
   if (!p.swims || level === null) return
   const bottom = host.floor([p.at[0], level, p.at[2]]) ?? -Infinity

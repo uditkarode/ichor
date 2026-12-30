@@ -694,7 +694,7 @@ declare module "ichor" {
     readonly posture: "stands" | "sits" | "lies"
     /** What they climb. */
     readonly climbs: Thing | null
-    /** Whether they swim, which everybody does where the water is deeper than 1.25 m. */
+    /** Whether they swim. Someone 1.8 m tall does from 1.25 m of water on, and others from as much more or less as they are taller or smaller. */
     readonly swims: boolean
     /** Whether their eyes are below the water. The player dives while they sneak. */
     readonly dives: boolean
