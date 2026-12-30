@@ -40,15 +40,17 @@ KERNEL(sky_multiple) {
 }
 
 KERNEL(sky_map) {
-    float3 d = sky_direction((float2(px) + 0.5f) / tex_size(F.sky)), through;
+    float3 d = sky_direction((float2(px) + 0.5f) / tex_size(F.sky));
     float3 p = float3(0.0f, GROUND_RADIUS + 0.05f, 0.0f);
     float ground = sphere_exit(p, d, GROUND_RADIUS);
     bool down = ground > 0.0f && d.y < 0.0f;
-    float3 c = float3(0.0f);
-    for (int i = 0; i < 2; i++) {
-        float3 sun = i == 0 ? F.day_direction : F.moon_direction, light = i == 0 ? F.day_illuminance : F.moon_illuminance;
-        c += scatter_air(F, p, d, sun, down ? ground : sphere_exit(p, d, TOP_RADIUS), 32, through) * light;
-        if (down) c += through * sun_transmittance(F, p, sun) * light * (saturate(sun.y) * 0.2f * INV_PI);
+    bool moon = any(F.moon_illuminance != 0.0f);
+    Scattered air = scatter_air(F, p, d, F.day_direction, F.moon_direction, moon, down ? ground : sphere_exit(p, d, TOP_RADIUS), 32);
+    float3 c = air.first * F.day_illuminance;
+    if (down) c += air.through * sun_transmittance(F, p, F.day_direction) * F.day_illuminance * (saturate(F.day_direction.y) * 0.2f * INV_PI);
+    if (moon) {
+        c += air.second * F.moon_illuminance;
+        if (down) c += air.through * sun_transmittance(F, p, F.moon_direction) * F.moon_illuminance * (saturate(F.moon_direction.y) * 0.2f * INV_PI);
     }
     float3 night = float3(0.35f, 0.55f, 1.0f) * mix(1.0f, 0.4f, saturate(d.y)) * F.night;
     // The air above a city glows with its lamps, most of all near the roofs.
@@ -62,19 +64,23 @@ KERNEL_LINE(prepare) {
     F.changes[0].count = F.changes[0].recent = F.changes[0].moving = F.changes[0].arrived = F.changes[0].apart = F.changes[0].apart_now = F.changes[0].apart_before = 0u;
     if (F.relight != 0u) for (uint i = 0u; i < APART_MOST; i++) F.changes[0].apart_of[i] = 0u;
     F.lists[LIST_EXPLORE].count = F.lists[LIST_PANES].count = F.lists[LIST_PATHS].count = F.lists[LIST_LOOK].count = F.lists[LIST_GLASS].count = F.lists[LIST_REST].count = F.lists[LIST_SHARE].count = 0u;
-    float3 p = float3(0.0f, GROUND_RADIUS + 0.05f, 0.0f);
-    F.state[0].sun = packed_float3(sun_transmittance(F, p, F.sun_direction) * F.sun_illuminance);
-    // Single clouds take in light from the whole sky, and a closed cover takes it in like a level surface.
-    float3 up = float3(0.0f);
-    float level = smoothstep(0.65f, 1.0f, F.clouds);
-    for (int i = 0; i < 32; i++) {
-        float z = (float(i) + 0.5f) / 32.0f, r = sqrt(1.0f - z * z), phi = float(i) * 2.39996323f;
-        up += clear_sky(F, float3(r * cos(phi), z, r * sin(phi))) * (mix(1.0f, 2.0f * z, level) / 32.0f);
+    // The sun and the light above and below the clouds can stay
+    // in the frame state until their inputs change.
+    if (push.a == 0u) {
+        float3 p = float3(0.0f, GROUND_RADIUS + 0.05f, 0.0f);
+        F.state[0].sun = packed_float3(sun_transmittance(F, p, F.sun_direction) * F.sun_illuminance);
+        // Single clouds take in light from the whole sky, and a closed cover takes it in like a level surface.
+        float3 up = float3(0.0f);
+        float level = smoothstep(0.65f, 1.0f, F.clouds);
+        for (int i = 0; i < 32; i++) {
+            float z = (float(i) + 0.5f) / 32.0f, r = sqrt(1.0f - z * z), phi = float(i) * 2.39996323f;
+            up += clear_sky(F, float3(r * cos(phi), z, r * sin(phi))) * (mix(1.0f, 2.0f * z, level) / 32.0f);
+        }
+        F.state[0].above = packed_float3(up);
+        // The ground gives back a fifth of its light. At night it glows with the lamps of the city.
+        float3 lit = float3(F.state[0].sun) * (max(F.sun_direction.y, 0.0f) * (1.0f - 0.85f * F.clouds)) + PI * up;
+        F.state[0].below = packed_float3(lit * (0.2f * INV_PI) + F.emission * 8e-5f);
     }
-    F.state[0].above = packed_float3(up);
-    // The ground gives back a fifth of its light. At night it glows with the lamps of the city.
-    float3 lit = float3(F.state[0].sun) * (max(F.sun_direction.y, 0.0f) * (1.0f - 0.85f * F.clouds)) + PI * up;
-    F.state[0].below = packed_float3(lit * (0.2f * INV_PI) + F.emission * 8e-5f);
     float sunny = 0.0f;
     for (int i = 0; i < 5; i++) sunny += 0.2f * cloud_shadow(F, F.camera_position + float3(i == 1 ? 25.0f : i == 2 ? -25.0f : 0.0f, 0.0f, i == 3 ? 25.0f : i == 4 ? -25.0f : 0.0f));
     float change = F.delta_time > 0.0f && F.relight == 0u && F.reset == 0u ? abs(sunny - F.state[0].sunny) / F.delta_time : 0.0f;

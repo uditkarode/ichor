@@ -61,14 +61,13 @@ priv const CACHED: u32 = 8
     timers: u64
     /// The name of the pass that each timer measures, `LABEL_BYTES` for each.
     labels: u64
-    /// `VkPipelineCache`.
-    pipelines: u64 = 0
-    /// The folder for the file of `State.keep_pipelines`, as a text for C.
+    /// A sum of what the driver says about itself and the card. What one driver makes of a shader is of no use to another.
+    driver: u64
+    /// The folder for `State.versions_folder`, as a text for C.
     keeps: u64 = 0
 }
 
-/// `made` counts pipelines that may not be in the file of the cache yet, which has `kept` bytes, and `sent` the orders of the engine.
-/// `brush` is the `Brush` that is open, and `placer` the pipeline of `PLACE_INSTANCES`, once a scene needed it.
+/// `sent` counts the orders of the engine. `brush` is the `Brush` that is open, and `placer` the pipeline of `PLACE_INSTANCES`, once a scene needed it.
 @repr(C) @derive(Copy) priv struct Moving {
     next_texture: u32 = 1, uploading: u32 = 0, staged: u64 = 0
     /// Number of the current batch of uploads. Zero means a resource has none.
@@ -81,7 +80,7 @@ priv const CACHED: u32 = 8
     /// Latest order on the device queue, 1 for presentation, 0 once
     /// a wait has covered it. Older frames may be waited for first.
     busy: u64 = 0
-    trouble: i32 = 0, made: u32 = 0, spares: u32 = 0, kept: u64 = 0, sent: u64 = 0, brush: u64 = 0, placer: u64 = 0
+    trouble: i32 = 0, spares: u32 = 0, sent: u64 = 0, brush: u64 = 0, placer: u64 = 0
 }
 
 /// A command buffer. `Cmd.raw` and `Pass.raw` are its address.
@@ -320,6 +319,9 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
     defer { if !ready { Sys.free(name) } }
     let title = c_text(about + 36, 255)
     let _ = Sys.put_bytes(name, title, title.len())
+    // From apiVersion to the end of pipelineCacheUUID.
+    let identity: Vec<u8> = std.Vec.filled(292, 0)
+    let _ = Sys.get_bytes(mut identity, about + 16, 292)
     let period: f32 = load(about + 736)
     let integrated: u32 = if load<u32>(about + 32) == 1 { 1 } else { 0 }
 
@@ -332,7 +334,7 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
         storage: storage_sync(life, if sync2 { Call.find(of_device, device, c"vkCmdPipelineBarrier2") } else { 0 })
         life
         has, dlss, dlss5, oidn
-        get, instance, physical, device, queue, family: queues, memory_kinds, name, integrated, desk, layout, heap, sets
+        get, instance, physical, device, queue, family: queues, memory_kinds, name, integrated, driver: sum_of(identity, 292), desk, layout, heap, sets
         nanoseconds: period.to_f64()
         orders: new_orders(mut d, of_device, device, queues, life)?
         staging: 0
