@@ -1,0 +1,109 @@
+/// Who made what comes with the engine, and what may be done with it. `licenses/sources.json` says it, and nothing goes into a package that
+/// neither this list nor a file itself says anything about.
+namespace ichor
+
+priv const SOURCES: str = "licenses/sources.json"
+
+/// A license by the word that `sources.json` and the files of figures have for it. `why` says why something under it stays out of packages.
+@derive(std.Json) struct License { name: str, url: str = "", passes_on: bool, why: str = "" }
+
+/// A heading of CREDITS.txt, with what holds for all that is below it.
+@derive(std.Json) struct CreditPart { name: str, note: str = "" }
+
+/// A work of someone else, under the heading `part`. `files` has the files that are made of it: a file without the end of its name, a folder
+/// with all that is in it, or `PROGRAM` for what is compiled into the program. The longest of all names that fit a file counts, and several
+/// works can have the same one. It is empty when the files name the work themselves, as those of figures do. `texts` are the files with the text of the license, which has to come along.
+@derive(std.Json) struct Work {
+    @std.Json(rename: "part") part_: str, what: str = "", title: str, url: str, by: str = "", license: str, files: Vec<str>, note: str = "", texts: Vec<str> = []
+}
+
+/// `own` are the files that were made for the engine. They have names like those in `files`, and can have works of others in them as well.
+@derive(std.Json) struct Sources { licenses: Vec<License>, parts: Vec<CreditPart>, own: Vec<str>, sources: Vec<Work> }
+
+const PROGRAM: str = "program"
+
+fn sources_of(engine: str) -> Sources needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    try { std.json.decode<Sources>(std.sys.Fs.read_text(std.path.join(engine, SOURCES))?)? } catch {
+        std.json.Bad { .. } | std.Malformed { .. } => fail Refused { why: "$SOURCES can't be read" }
+        _ => ?
+    }
+}
+
+/// Refuses what has a license that is not in the list, or that does not allow to pass it on. `what` is it in a sentence.
+fn Sources.check(s: Sources, what: str, license: str) fails { Refused } {
+    let names = [l.name.clone() for l in s.licenses]
+    if license == "" { fail Refused { why: "nobody says which license $what has", valid: names } }
+    for l in s.licenses {
+        if l.name != license { continue }
+        if l.passes_on { return }
+        fail Refused { why: "$what can't go into a package, since ${l.why}" }
+    }
+    fail Refused { why: "$what has the license \"$license\", which $SOURCES does not have", valid: names }
+}
+
+/// The numbers of the works that a file of the engine is made of, which are none for what was made for it, or nothing when nobody says it.
+fn Sources.of_file(s: Sources, path: str) -> Option<Vec<u64>> {
+    let name = path.clone()
+    let whole = true
+    loop {
+        let made_of = [k for k in 0..s.sources.len() if s.sources[k].files.any(|f| f == name)]
+        if made_of.len() > 0 || s.own.any(|f| f == name) { return .Some(made_of) }
+        let short_ = if whole { without_ending(name) } else { name.clone() }
+        name = if short_ != name { short_ } else { std.path.parent(name) ?? return .None }
+        whole = false
+        if name == "" || name == "." || name == "/" { return .None }
+    }
+}
+
+/// The number of the work that a file names as its source, by its title or its address.
+fn Sources.named(s: Sources, source: str) -> Option<u64> {
+    for k in 0..s.sources.len() { if s.sources[k].title == source || s.sources[k].url == source { return .Some(k) } }
+    .None
+}
+
+fn without_ending(path: str) -> str {
+    let name = std.path.file_name(path) ?? ""
+    let parts = name.split(".")
+    if parts.len() < 2 { path.clone() } else { path[0..path.len() - parts[parts.len() - 1].len() - 1].clone() }
+}
+
+/// What a glTF file says about itself in `asset.extras`.
+@derive(std.Json) struct SaysItself { about: str = "", source: str = "", license: str = "" }
+@derive(std.Json) priv struct SayingAsset { extras: Option<SaysItself> = .None }
+@derive(std.Json) priv struct SayingFile { asset: SayingAsset = SayingAsset {} }
+
+fn said_in(path: str) -> Option<SaysItself> needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
+    if !path.ends_with(".gltf") { return .None }
+    let f = try { std.json.decode_bytes<SayingFile>(std.sys.Fs.read(path)?)? } catch { std.json.Bad { .. } => fail ichor.scene.BadFile { path: path.clone(), why: "its asset.extras can't be read" }, _ => ? }
+    if f.asset.extras is .Some(e) { if e.source != "" || e.license != "" { return .Some(e.clone()) } }
+    .None
+}
+
+priv fn work(title: str, files: [str]) -> Work { Work { part_: "Things", title: title.clone(), url: "https://a.b/$title", license: "CC0", files: [f.clone() for f in files] } }
+
+test "each file of the engine is found in the list by its name, or by the folder that it is in" {
+    let s = Sources { licenses: [], parts: [], own: ["assets/props/mat", "assets/people"], sources: [work("cup", ["assets/props/cup", "assets/props/tray"]), work("tray", ["assets/props/tray"]), work("walk", ["assets/people/clips/walk"])] }
+    assert s.of_file("assets/props/cup/cup.gltf") == .Some([0]) && s.of_file("assets/props/tray.gltf") == .Some([0, 1]) && s.of_file("assets/people/clips/walk.gltf") == .Some([2])
+    assert s.of_file("assets/props/mat/mat.bin") == .Some([]) && s.of_file("assets/people/clips/run.gltf") == .Some([]) && s.of_file("assets/props/fork.gltf") is .None
+    assert s.named("cup") == .Some(0) && s.named("https://a.b/walk") == .Some(2) && s.named("fork") is .None
+}
+
+@derive(std.Json) priv struct NotInside { not_inside: Vec<str> }
+
+test "the list and THIRD_PARTY.md tell of the same works" {
+    provide { std.sys.Host } {
+        let s = sources_of(".")?
+        for x in s.sources {
+            assert s.parts.any(|p| p.name == x.part_) && s.licenses.any(|l| l.name == x.license && l.passes_on)
+            for t in x.texts { assert t.starts_with("build/") || std.sys.Fs.exists(t)? }
+        }
+        for l in s.licenses { assert l.passes_on || l.why != "" }
+        let text = std.sys.Fs.read_text("THIRD_PARTY.md")?
+        let links = [x.split(")")[0].clone() for x in text.split("](")[1..]]
+        let missing = [x.url.clone() for x in s.sources if !links.contains(x.url)]
+        let elsewhere = std.json.decode<NotInside>(std.sys.Fs.read_text(SOURCES)?)?.not_inside
+        for l in links { if l.starts_with("https://") && !elsewhere.contains(l) && !s.sources.any(|x| x.url == l) && !s.licenses.any(|x| x.url == l) { missing.push(l.clone()) } }
+        if missing.len() > 0 { std.sys.Stdio.eprintln("only one of licenses/sources.json and THIRD_PARTY.md has ${std.text.join(missing.clone(), ", ")}") }
+        assert missing.len() == 0
+    }
+}

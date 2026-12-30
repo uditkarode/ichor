@@ -590,6 +590,19 @@ priv fn height_at(p: math.Vec3, from_: f32, size: f32, ground: math.Vec3 -> Opti
     std.f32.clamp((ground(math.Vec3.new(p.x, from_ + most, p.z)) ?? from_) - from_, -most, most)
 }
 
+/// A leg whose knee or elbow would be lower than `low` has it there, and its foot at the same height as before.
+priv fn Leg.rested(l: Leg, low: f32) -> Leg {
+    if l.knee.y >= low { return l }
+    let (upper, lower) = (l.hip.distance(l.knee), l.knee.distance(l.ankle))
+    let along: fn(math.Vec3, math.Vec3, f32, f32) -> math.Vec3 = { from_, to, long, y =>
+        let far = std.f32.sqrt(std.f32.max(long * long - (from_.y - y) * (from_.y - y), 0.0))
+        let way = math.Vec3.new(to.x - from_.x, 0.0, to.z - from_.z).normalize_or_zero().scale(far)
+        math.Vec3.new(from_.x + way.x, y, from_.z + way.z)
+    }
+    let knee = along(l.hip, l.knee, upper, low)
+    Leg { hip: l.hip, knee, ankle: along(knee, l.ankle, lower, l.ankle.y) }
+}
+
 /// Bends the legs so that the feet stay where they stand and touch the ground. `was` is the pose as the clips have it, and `stands`
 /// says which feet are on the ground in it.
 priv fn Wild.stand(mut w: Wild, b: Creature, mut f: Frames, was: Frames, stands: [bool], turn: math.Quat, origin: math.Vec3, now: State, spin: f32, dt: f32, ground: math.Vec3 -> Option<f32>) {
@@ -624,7 +637,8 @@ priv fn Wild.stand(mut w: Wild, b: Creature, mut f: Frames, was: Frames, stands:
         let ankle = goal.add(spun.mul_vec3(was.at[end].sub(b.sole(was, i))))
         let to = f.at[end].lerp(ankle, hold)
         let leg = Leg { hip: f.at[hip], knee: f.at[knee], ankle: f.at[end] }
-        let now_ = leg.reach(to, 0.0, if l.ahead { math.Vec3.Z } else { math.Vec3.NEG_Z })
+        // The shoulders of one who lies can be lower than its upper arms are long.
+        let now_ = leg.reach(to, 0.0, if l.ahead { math.Vec3.Z } else { math.Vec3.NEG_Z }).rested(w.feet[i].floor.at + b.size * (0.06 - w.falls.at))
         b.swing(mut f, hip, math.Quat.from_rotation_arc(leg.knee.sub(leg.hip).normalize_or_zero(), now_.knee.sub(now_.hip).normalize_or_zero()), leg.hip)
         b.swing(mut f, knee, math.Quat.from_rotation_arc(f.at[end].sub(f.at[knee]).normalize_or_zero(), now_.ankle.sub(now_.knee).normalize_or_zero()), f.at[knee])
         if hold < 0.5 { continue }

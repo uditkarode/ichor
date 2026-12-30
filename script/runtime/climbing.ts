@@ -181,7 +181,7 @@ function hang(w: World, p: PersonState, heading: number, thing: number): void {
   const x = w.s.player
   x.velocity = [0, 0, 0]
   x.grounded = true
-  x.height += (1.6 - x.height) * 0.15
+  x.height += (w.built(p).eyes - x.height) * 0.15
   host.ride({ thing, at: p.at, heading, eyes: x.height, back: -1, up: 0 })
 }
 

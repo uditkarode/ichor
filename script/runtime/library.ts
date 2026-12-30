@@ -5,6 +5,8 @@ import { Refusal } from "./refusal.js"
 import type { V3 } from "./host.js"
 import type { Recording } from "./recordings.js"
 import type { AnimalBody } from "./animals.js"
+import type { PersonBody } from "./figures.js"
+import type { GarmentFacts } from "./clothes.js"
 
 /** A model file in assets/, as the engine measured it, with where the middle of its bottom is in it, why it can't be read or an empty text, its clips, and what somebody has to state before it can be shown. */
 export interface ModelFile { file: string; size: V3; from: V3; why: string; clips: string[]; missing: string[] }
@@ -20,18 +22,26 @@ export interface Library {
   files: ModelFile[]
   /** Those of the figures that are animals. */
   animals: Record<string, AnimalBody>
+  /** Those that are people, and what is wrong with the files of others. */
+  people: Record<string, PersonBody>
+  broken: Record<string, string>
+  /** What each figure looks like. */
+  about: Record<string, string>
+  /** Those of the figures that garments fit, and the garments of the engine and of the game. */
+  bodies: string[]
+  garments: Record<string, GarmentFacts>
 }
 
 /** Reads what is there. A model out of parts goes before one from a file with the same name, because the files may be missing. */
 export function readLibrary(): Library {
-  const { models, figures, animals, sounds, files } = JSON.parse(host.library() || "{}") as { models?: Record<string, V3>; figures?: string[]; animals?: Record<string, AnimalBody>; sounds?: Recording[]; files?: ModelFile[] }
+  const { models, figures, animals, people, broken, about, bodies, garments, sounds, files } = JSON.parse(host.library() || "{}") as { models?: Record<string, V3>; figures?: string[]; animals?: Record<string, AnimalBody>; people?: Library["people"]; broken?: Library["broken"]; about?: Library["about"]; bodies?: string[]; garments?: Record<string, GarmentFacts>; sounds?: Recording[]; files?: ModelFile[] }
   const made = (globalThis as unknown as { files_of_library?: Record<string, Made> }).files_of_library ?? {}
   const parts = new Map(Object.entries(made).flatMap(([name, m]) => {
     if (m.of !== "model") return []
     const size = m.def.parts ? m.def.size : models?.[name]
     return size ? [[name, { ...m.def, size }] as const] : []
   }))
-  return { models: { ...models, ...Object.fromEntries([...parts].map(([name, def]) => [name, def.size])) }, parts, figures: figures ?? [], animals: animals ?? {}, sounds: sounds ?? [], files: files ?? [] }
+  return { models: { ...models, ...Object.fromEntries([...parts].map(([name, def]) => [name, def.size])) }, parts, figures: figures ?? [], animals: animals ?? {}, people: people ?? {}, broken: broken ?? {}, about: about ?? {}, bodies: bodies ?? [], garments: garments ?? {}, sounds: sounds ?? [], files: files ?? [] }
 }
 
 /** The name of a model file: that of the file without its folder and its ending, with _ for all that no name can have. */
@@ -40,7 +50,7 @@ export const nameOf = (file: string): string => file.slice(file.lastIndexOf("/")
 const rounded = (size: V3): string => JSON.stringify(size.map(x => Number(x.toPrecision(3))))
 
 /** The size of a file that is turned by some degrees. */
-const turnedSize = ([wide, high, deep]: V3, turn: number): V3 => (Math.abs(turn) % 180 === 90 ? [deep, high, wide] : [wide, high, deep])
+export const turnedSize = ([wide, high, deep]: V3, turn: number): V3 => (Math.abs(turn) % 180 === 90 ? [deep, high, wide] : [wide, high, deep])
 
 /** Where the middle of the bottom of a model is from the origin of its file, or what is missing to tell that. */
 function fromOrigin(def: ModelDef, f: ModelFile | null | undefined, at: string): V3 | Refusal {
@@ -102,10 +112,8 @@ export function plainKinds(files: Files, library: Library): void {
   }
 }
 
-/** Adds the models of the library that kinds of the game name to those of the game, for their model and for poses with another one. */
-export function takeUsed(files: Files, library: Library, paths: readonly string[]): void {
-  const text = paths.filter(p => p.startsWith("kinds/")).map(p => host.file(`${p}.js`)).join("\n")
-  const named = new Set([...text.matchAll(/["'`](\w+)["'`]/g)].map(m => m[1]!))
-  for (const k of files.kinds.values()) if (typeof k.model === "string") named.add(k.model)
+/** Adds the models out of parts that kinds of the game use to those of the game. */
+export function takeUsed(files: Files, library: Library): void {
+  const named = new Set([...files.kinds.values()].flatMap(k => [k.model, ...k.forms ?? [], ...k.shows ?? []]))
   for (const [name, def] of library.parts) if (named.has(name) && !files.models.has(name)) files.models.set(name, def)
 }

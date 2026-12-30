@@ -1,0 +1,245 @@
+/// Someone in clothes, in a room without a picture: the plain body of `pkg/people/plain.blood` plays a clip, and garments lie on the solid that its bones bend.
+namespace ichor.trials
+
+/// A garment that is cut out of the layer that lies `ease` meters around the plain body. It covers what moves most with some of its bones, between two
+/// heights at rest. So clothes can be tried before anybody has sewn some.
+struct Shell { name: str, bones: Vec<str>, low: f32, high: f32, ease: f32, order: u32, fabric: ichor.cloth.Fabric }
+
+fn shell_named(name: str, ease: f32) -> Option<Shell> {
+    let jersey = ichor.cloth.Fabric { weight: 0.16, thickness: 0.0006, warp: 300.0, weft: 200.0, both: 40.0, shear: 60.0, bend_warp: 6.0e-6, bend_bias: 6.0e-6, bend_weft: 6.0e-6 }
+    let denim = ichor.cloth.Fabric { weight: 0.4, thickness: 0.0009, warp: 2500.0, weft: 1500.0, both: 200.0, shear: 150.0, bend_warp: 6.0e-5, bend_bias: 4.0e-5, bend_weft: 3.0e-5 }
+    match name {
+        "tee" => .Some(Shell { name: "tee", bones: ["Pelvis", "Spine", "Spine1", "Spine2", "L Clavicle", "R Clavicle", "L UpperArm", "R UpperArm"], low: 0.9, high: 1.6, ease, order: 20, fabric: jersey })
+        "trousers" => .Some(Shell { name: "trousers", bones: ["Pelvis", "Spine", "L Thigh", "R Thigh", "L Calf", "R Calf"], low: 0.13, high: 1.03, ease, order: 10, fabric: denim })
+        _ => .None
+    }
+}
+
+/// Sews a shell with points about `step` meters apart. Each of its triangles is as large on the bolt as it is there, with the warp upward.
+fn sewn(s: Shell, step: f32, fabric: u32) -> ichor.cloth.Sheet {
+    let (layer, bones) = ichor.people.plain_layer(step, s.ease)
+    let number = std.Vec.filled(layer.points.len(), std.u32.MAX)
+    let covered: Vec<bool> = Vec.with_capacity(layer.points.len())
+    for i in 0..layer.points.len() {
+        let bone: u32 = 0
+        let most: u32 = 0
+        for k in 0..4u32 {
+            let share = (layer.weights[i] >> (k * 8)) & 255
+            if share <= most { continue }
+            most = share
+            bone = (layer.joints[i] >> (k * 8)) & 255
+        }
+        covered.push(layer.points[i].y > s.low && layer.points[i].y < s.high && s.bones.any(|n| n == bones[bone.to_u64()]))
+    }
+    let out = ichor.cloth.Sheet { name: s.name.clone(), wearer: 1, order: s.order, windy: 0.0 }
+    for t in layer.triangles {
+        if !(covered[t[0].to_u64()] && covered[t[1].to_u64()] && covered[t[2].to_u64()]) { continue }
+        for p in t {
+            if number[p.to_u64()] != std.u32.MAX { continue }
+            number[p.to_u64()] = out.points.len().to_u32()
+            out.points.push(layer.points[p.to_u64()])
+        }
+        let points: [u32; 3] = [number[t[0].to_u64()], number[t[1].to_u64()], number[t[2].to_u64()]]
+        let a = out.points[points[0].to_u64()]
+        let (b, c) = (out.points[points[1].to_u64()].sub(a), out.points[points[2].to_u64()].sub(a))
+        let n = b.cross(c).normalize_or_zero()
+        let up = if n.y.abs() < 0.98 { math.Vec3.Y } else { math.Vec3.Z }
+        let warp = up.sub(n.scale(up.dot(n))).normalize_or_zero()
+        let weft = warp.cross(n)
+        out.triangles.push(ichor.cloth.Triangle { points, bolt: [math.Vec2.ZERO, math.Vec2.new(b.dot(weft), b.dot(warp)), math.Vec2.new(c.dot(weft), c.dot(warp))], fabric })
+    }
+    out.fold_edges()
+    out
+}
+
+/// Hangs a finer shell on the simulated one, as the drawn mesh of a garment does.
+priv fn hang(mut s: ichor.cloth.Sheet, fine: ichor.cloth.Sheet) fails { ichor.gpu.GpuError } {
+    let normals = fine.normals()
+    let tangents = [n.cross(if n.y.abs() < 0.9 { math.Vec3.Y } else { math.Vec3.X }).normalize_or_zero() for n in normals]
+    try { s.wrap(fine.points, normals, tangents, std.Vec.filled(fine.points.len(), false), 0.05)? } catch { ichor.cloth.TooFar { vertex } => { fail ichor.gpu.GpuError { what: "point $vertex of the fine ${s.name} is too far from the coarse one" } } }
+}
+
+test "shells are whole, and a fine one hangs on a coarse one" {
+    for name in ["trousers", "tee"] {
+        let .Some(s) = shell_named(name, 0.01) else { assert false }
+        let coarse = sewn(s, 0.03, 0)
+        let fine = sewn(s, 0.02, 0)
+        let sides = corners(coarse)
+        assert coarse.fault(1) is .None && coarse.points.len() > 300 && cuts(coarse.points, sides, coarse.points, sides, true) == 0
+        hang(mut coarse, fine)?
+        assert coarse.wraps.len() == fine.points.len()
+    }
+}
+
+/// Someone who moves in what they wear. `before` is where the points of their body were at the end of the last frame.
+struct Worn {
+    dev: ichor.gpu.Device
+    sheets: ichor.render.Sheets
+    cloth: ichor.cloth.Cloth
+    skeleton: ichor.scene.Skeleton
+    body: ichor.scene.RigSolid
+    clip: ichor.scene.Clip
+    tracks: Vec<u32>
+    given: ichor.gpu.Buffer
+    /// The finer meshes that hang on the cloth and where the card puts their points, if there are any.
+    fine: Vec<ichor.cloth.Sheet>
+    drawn: ichor.render.SheetOut
+    before: Vec<math.Vec3>
+    pace: f32 = 60.0
+    /// Seconds in which they go over from standing at rest to their clip.
+    comes: f32 = 1.0
+    time: f32 = 0.0
+    way: f32 = 0.0
+    spent: Vec<f64> = []
+}
+
+fn Worn.new(dev: ichor.gpu.Device, shaders: str, rig: ichor.scene.Rig, move clip: ichor.scene.Clip, shells: [Shell], step: f32, drawn_step: f32, pace: ichor.render.SheetPace) -> Worn needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let .Some(body) = rig.solid.clone() else { fail ichor.gpu.GpuError { what: "the figure has no solid for cloth to lie on" } }
+    if body.fault() is .Some(why) { fail ichor.gpu.GpuError { what: "cloth can't lie on the solid of the figure, since $why" } }
+    let cloth = ichor.cloth.Cloth {}
+    let fine: Vec<ichor.cloth.Sheet> = []
+    for i in 0..shells.len() {
+        cloth.fabrics.push(shells[i].fabric)
+        let sheet = sewn(shells[i], step, i.to_u32())
+        if drawn_step > 0.0 {
+            fine.push(sewn(shells[i], drawn_step, i.to_u32()))
+            hang(mut sheet, fine[i])?
+        }
+        cloth.sheets.push(move sheet)
+    }
+    let drawn = ichor.render.SheetOut {}
+    if fine.len() > 0 {
+        let count: u64 = 0
+        for f in fine {
+            drawn.first.push(count.to_u32())
+            drawn.first_before.push(count.to_u32())
+            count += f.points.len()
+        }
+        drawn.positions = ichor.gpu.Gpu.new_buffer(dev, count * 12, .Host)?
+        drawn.positions_before = ichor.gpu.Gpu.new_buffer(dev, count * 12, .Private)?
+        drawn.vertices = ichor.gpu.Gpu.new_buffer(dev, count * 8, .Private)?
+    }
+    cloth.meshes.push(ichor.cloth.SolidMesh { name: rig.name.clone(), points: body.points.clone(), triangles: body.triangles.clone(), bends: true })
+    cloth.solids.push(ichor.cloth.Solid { shape: .Mesh { mesh: 0 }, rough: 0.8 })
+    cloth.solids.push(ichor.cloth.Solid { shape: .Ground })
+    let sheets = ichor.render.Sheets.load(dev, shaders, cloth, drawn, 1, pace)?
+    sheets.watch(true)
+    let tracks = rig.skeleton.tracks(clip)
+    let given = ichor.gpu.Gpu.new_buffer(dev, body.points.len() * 24, .Shared)?
+    let before = body.points.clone()
+    Worn { dev, sheets: move sheets, cloth: move cloth, skeleton: rig.skeleton.clone(), body: move body, clip: move clip, tracks: move tracks, given, fine: move fine, drawn: move drawn, before: move before }
+}
+
+/// Where the points of the body are at a time, and the place of its feet.
+priv fn Worn.body_at(w: Worn, time: f32) -> Vec<math.Vec3> {
+    let t = std.f32.clamp(time / w.comes, 0.0, 1.0)
+    let share = t * t * (3.0 - 2.0 * t)
+    let plays = w.clip.at(w.skeleton, w.tracks, time)
+    let poses = [w.skeleton.rest[i].mix(plays[i], share) for i in 0..plays.len()]
+    let bones: Vec<u32> = []
+    w.skeleton.matrices(w.skeleton.places(poses), mut bones)
+    w.body.posed(bones, math.Transform.from_translation(math.Vec3.new(0.0, 0.0, w.way)))
+}
+
+/// Moves on by one frame and waits for the card.
+fn Worn.frame(mut w: Worn) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let seconds = 1.0 / w.pace
+    w.time += seconds
+    if w.time > w.comes { w.way += w.clip.speed * seconds }
+    let now = w.body_at(w.time)
+    let words: Vec<u32> = Vec.with_capacity(now.len() * 6)
+    for i in 0..now.len() { for v in [now[i], w.before[i]] { for x in [v.x, v.y, v.z] { words.push(x.to_bits()) } } }
+    ichor.gpu.Gpu.write(w.given, 0, words)
+    let cmd = ichor.gpu.Gpu.begin(w.dev)
+    ichor.gpu.Gpu.copy_buffers(cmd, w.dev, [ichor.gpu.BufferCopy { from_: w.given, from_at: 0, to: w.sheets.solid_points, to_at: w.sheets.first_point(0).to_u64() * 24, size: words.len() * 4 }])
+    w.sheets.move_solid(0, math.Transform.from_translation(math.Vec3.new(0.0, 1.0, w.way)))
+    let _ = w.sheets.step(cmd, w.dev, ichor.render.SheetMoment { seconds, time: w.time }, 0)
+    ichor.gpu.Gpu.commit(cmd)
+    ichor.gpu.Gpu.wait(cmd)?
+    let (from_, to) = ichor.gpu.Gpu.gpu_span(cmd)
+    ichor.gpu.Gpu.release(cmd)
+    w.spent.push((to - from_) * 1000.0)
+    w.before = move now
+}
+
+fn Worn.close(w: Worn) needs { ichor.gpu.Gpu } {
+    w.sheets.free(w.dev)
+    for b in [w.given, w.drawn.positions, w.drawn.positions_before, w.drawn.vertices] { if b.size > 0 { ichor.gpu.Gpu.free_buffer(w.dev, b) } }
+}
+
+/// Where the card has put the points of a finer mesh.
+priv fn Worn.drawn_points(w: Worn, sheet: u64) -> Vec<math.Vec3> needs { ichor.gpu.Gpu } {
+    let words = std.Vec.filled(w.fine[sheet].points.len() * 3, 0u32)
+    ichor.gpu.Gpu.read(w.drawn.positions, w.drawn.first[sheet].to_u64() * 12, mut words)
+    [math.Vec3.new(f32.from_bits(words[i * 3]), f32.from_bits(words[i * 3 + 1]), f32.from_bits(words[i * 3 + 2])) for i in 0..words.len() / 3]
+}
+
+/// Frames of a body and of what it wears, for whoever counts and draws them later without the card.
+struct Film { shots: u32 = 0, words: Vec<u32> = [] }
+
+priv fn Film.take(mut f: Film, points: [math.Vec3]) { for p in points { for x in [p.x, p.y, p.z] { f.words.push(x.to_bits()) } } }
+
+/// Writes the number of meshes, of frames in the file and of all frames, the points and triangles of each mesh with the body first, the milliseconds of all
+/// frames, the triangles, and then all places.
+priv fn Film.write(move f: Film, path: str, body: ichor.scene.RigSolid, sheets: [ichor.cloth.Sheet], spent: [f64]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let head: Vec<u32> = [sheets.len().to_u32() + 1, f.shots, spent.len().to_u32(), body.points.len().to_u32(), body.triangles.len().to_u32()]
+    for s in sheets { for v in [s.points.len(), s.triangles.len()] { head.push(v.to_u32()) } }
+    for v in spent { head.push(v.to_f32().to_bits()) }
+    for t in body.triangles { for p in t { head.push(p) } }
+    for s in sheets { for t in s.triangles { for p in t.points { head.push(p) } } }
+    head.append_move(f.words)
+    let bytes: Vec<u8> = Vec.with_capacity(head.len() * 4)
+    for v in head { for k in 0..4u32 { bytes.push(((v >> (8 * k)) & 255).to_u8()) } }
+    std.sys.Fs.write(path, bytes)?
+}
+
+/// `trials worn figure=FILE clip=FILE wears=trousers,tee step=0.0125 fine=0 out=PATH`: moves the plain body in clothes, prints how long the card worked for a
+/// frame, and writes where all points are. `step` is how far apart those of the cloth are. With `fine` above zero a mesh with that distance hangs on it and is
+/// drawn, and goes to `PATH.fine`. What the cloth did is counted from these files, without the card.
+fn worn(dev: ichor.gpu.Device, g: Given) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let shells: Vec<Shell> = []
+    for (name, ease) in [("trousers", 0.007f32), ("tee", 0.013)] {
+        if !g.word("wears", "trousers,tee").contains(name) { continue }
+        if shell_named(name, g.num("ease_$name", ease)) is .Some(s) { shells.push(move s) }
+    }
+    let (rig, clip) = figure_of(g.word("figure", ""), g.word("clip", ""))?
+    let w = Worn.new(dev, g.word("shaders", "shaders"), rig, move clip, shells, g.num("step", 0.0125), g.num("fine", 0.0), ichor.render.SheetPace { step: 1.0 / g.num("steps", 7200.0), turn: g.num("turn", 4.0).to_u32(), find: g.num("find", 1.0 / 120.0) })?
+    defer w.close()
+    w.comes = g.num("comes", w.comes)
+    let line = "body ${w.body.points.len()} points"
+    for i in 0..w.cloth.sheets.len() { line.push(", ${w.cloth.sheets[i].name} ${w.cloth.sheets[i].points.len()}${if w.fine.len() > 0 { " and ${w.fine[i].points.len()} drawn" } else { "" }}") }
+    std.sys.Stdio.write_out("$line, clip ${w.clip.seconds} s at ${w.clip.speed} m/s\n")?
+    let film = g.num("film", 1.0).to_u64()
+    let (cloth, fine) = (Film {}, Film {})
+    for f in 0..(g.num("seconds", 1.0) * w.pace).round().to_u64() {
+        w.frame()?
+        if f % film != 0 { continue }
+        cloth.shots += 1
+        cloth.take(w.before)
+        for i in 0..w.cloth.sheets.len() { cloth.take(w.sheets.newest_points(i.to_u32())) }
+        if w.fine.len() == 0 { continue }
+        fine.shots += 1
+        fine.take(w.before)
+        for i in 0..w.fine.len() { fine.take(w.drawn_points(i)) }
+    }
+    let spent = w.spent.clone()
+    spent.sort_by { a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }
+    let sum: f64 = 0.0
+    for v in spent { sum += v }
+    std.sys.Stdio.write_out("the card worked ${sum / spent.len().to_f64()} ms for a frame, ${spent[spent.len() / 2]} in the middle one and ${spent[spent.len() - 1]} at most\n")?
+    let path = g.word("out", "build/worn.film")
+    cloth.write(path, w.body, w.cloth.sheets, w.spent)?
+    if w.fine.len() > 0 { fine.write("$path.fine", w.body, w.fine, w.spent)? }
+    0
+}
+
+/// The first figure of a file, and the first clip of another one.
+priv fn figure_of(figure: str, clip: str) -> (ichor.scene.Rig, ichor.scene.Clip) needs { std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError } {
+    try {
+        let s = ichor.scene.Scene.new()
+        s.add_gltf(figure)?
+        let clips = ichor.scene.load_clips(clip)?
+        if s.rigs.len() == 0 || clips.len() == 0 { fail ichor.gpu.GpuError { what: "there is no figure in $figure, or no clip in $clip" } }
+        (s.rigs[0].clone(), clips[0].clone())
+    } catch { ichor.scene.BadFile { path, why } => { fail ichor.gpu.GpuError { what: "$path: $why" } }, _ => ? }
+}

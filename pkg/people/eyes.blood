@@ -52,18 +52,17 @@ fn Actor.come_to_view(mut a: Actor, fresh: bool, dt: f32) -> f32 {
 }
 
 /// Where a hand is that holds something before their eyes. The thing has its place in the picture, and the hand goes to it.
-fn Actor.hold_in_view(a: Actor, v: View, l: Load, hand: u64, has: f32) -> Hold {
+fn Actor.hold_in_view(a: Actor, k: Kind, f: Frames, v: View, l: Load, hand: u64, has: f32) -> Hold {
     let side: f32 = if hand == 1 { 1.0 } else { -1.0 }
     let q = a.view_turn(v)
     let elbow = q.mul_vec3(math.Vec3.new(-0.6 * side, -0.75, -0.15)).normalize_or_zero()
     match l.grip {
         .Both => {
             // They look over its top.
-            let far = 0.29 + std.f32.min(l.size.z, 0.8) * 0.5
+            let far = 0.34 + std.f32.min(l.size.z, 0.8) * 0.5
             let middle = a.in_view(v, 0.0, 0.7, far).sub(math.Vec3.new(0.0, std.f32.min(l.size.y * 0.5, 0.35), 0.0))
-            let turn = q.mul(facing(math.Vec3.new(0.25 * side, 0.2, 1.0), math.Vec3.new(side, 0.12, 0.0)))
-            let palm = middle.add(q.mul_vec3(math.Vec3.new(-l.place().x - (l.half + SKIN) * side, l.place().y, 0.02)))
-            Hold { at: palm.sub(turn.mul_vec3(math.Vec3.new(PALM_AT, 0.0, 0.0))), turn, much: has, elbow: q.mul_vec3(math.Vec3.new(-0.8 * side, -0.6, -0.2)).normalize_or_zero(), sure: 0.8 }
+            let between = middle.add(q.mul_vec3(l.place().mul(math.Vec3.new(-1.0, 1.0, -1.0))))
+            l.with_both(k, f, between, q, 0.2, hand, has, q.mul_vec3(math.Vec3.new(-0.8 * side, -0.6, -0.2)).normalize_or_zero())
         }
         .Handle => {
             let turn = q.mul(facing(math.Vec3.new(0.1 * side, -0.4, 1.0), math.Vec3.new(side, 0.0, 0.0)))

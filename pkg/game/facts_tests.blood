@@ -104,7 +104,7 @@ test "what drives, is climbed, is opened or sat on says where" {
         assert shut.contains("jug turns on its hinge when someone uses it, and neither its kind nor its model says where a hand has it: with `handle`") && shut.contains("\"example\":\"handle: [-0.38, 1, -0.0")
         assert tried_kind(opens, [("assets/jug.ts", door("handle: [-0.38, 1, -0.06],"))])?.contains("\"ok\":true")
 
-        let ann = ("kinds/ann.ts", "import { character } from \"ichor\"\nexport default character({ figure: \"Ann\" })\n")
+        let ann = ("kinds/ann.ts", "import { character } from \"ichor\"\nexport default character({ figure: \"Ann\", most: 1 })\n")
         let sits = playing("const ann = world.spawn(\"ann\", { at: [1, 0, 0] }); bot.wait(0.1); ann.sit(\"jug\"); bot.wait(4); expect(ann.task === \"sit\", \"Ann sits\")")
         assert tried_kind(box_with("label: \"jug\""), [ann.clone(), sits.clone()])?.contains("nobody can sit on jug, because neither its kind nor its model says where: with `seat`")
         assert tried_kind(box_with("seat: [0, 0.2, 0]"), [ann, sits])?.contains("\"ok\":true,\"passed\":1")

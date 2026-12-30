@@ -11,6 +11,7 @@
 #define CAMERA_OMITS (lighting_mode >> 4u)
 #endif
 #include "core/types.h"
+#include "core/sheets.h"
 #include "frame"
 #include "slang/core.h"
 #include "passes/sky.h"

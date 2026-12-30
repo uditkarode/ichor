@@ -6,8 +6,8 @@ namespace ichor.game
 const FILES: [(str, str); 8] = [
     ("game.ts", "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"yard\", state: { heard: 0, name: \"\" as string, loud: 0.5, on: false, size: \"small\" as string, bag: { a: \"apple\" as string, b: \"\" as string },  }, keys: { torch: \"f\" } })\n")
     ("kinds/gate.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [1, 2, 0.1] }, state: { open: false }, pose: ({ self }) => ({ turn: self.open ? 90 : 0, seconds: 2 }), on: { use({ self }) { self.open = true } } })\n")
-    ("kinds/ball.ts", "import { kind } from \"ichor\"\nexport default kind({ model: \"crate\", weight: 4, body: \"loose\", carry: true, hold: { grip: \"two_hands\", at: [0, 0.2, 0] }, state: { hits: 0 }, on: { hit({ self }) { self.hits += 1 } }, events: { jump({ self }) { self.push([0.6, 3, 0.4]) } } })\n")
-    ("kinds/guard.ts", "import { character } from \"ichor\"\nexport default character({ figure: \"Ann\", walk: 1, hearing: 4, on: { hear({ world }) { world.state.heard += 1 } } })\n")
+    ("kinds/ball.ts", "import { kind } from \"ichor\"\nexport default kind({ model: \"crate\", weight: 4, body: \"loose\", carry: true, hold: { grip: \"two_hands\", at: [0, 0.2, 0] }, most: 4, state: { hits: 0 }, on: { hit({ self }) { self.hits += 1 } }, events: { jump({ self }) { self.push([0.6, 3, 0.4]) } } })\n")
+    ("kinds/guard.ts", "import { character } from \"ichor\"\nexport default character({ figure: \"Ann\", walk: 1, hearing: 4, most: 2, on: { hear({ world }) { world.state.heard += 1 } } })\n")
     ("places/yard.ts", "import { place, put } from \"ichor\"\nexport default place({\n  things: { gate: put(\"gate\", { at: [3, 0, -2] }), ball: put(\"ball\", { at: [0, 0, -2] }), other: put(\"ball\", { at: [0.2, 0.9, -2.1] }), ann: put(\"guard\", { at: [-3, 0, -3] }) },\n  start: { at: [0, 0, 1] },\n  on: { tick({ world }) { if (Math.round(world.time * 60) === 60) world.save(\"checkpoint\") } },\n})\n")
     ("ui/desk.tsx", "import { screen } from \"ichor\"\nexport default screen({\n  show: ({ world }) => world.state.on,\n  pauses: true,\n  view: ({ world }) => (\n    <box style={{ width: 700, margin: 60, padding: 30, gap: 20, backgroundColor: \"#15181d\", borderRadius: 10, transition: 0.3, enter: { opacity: 0, top: 40 }, leave: { opacity: 0 } }}>\n      <text style={{ fontSize: 30 }}>{world.texts.title}</text>\n      <text>{world.texts.apples(3)}</text>\n      <input name=\"name\" value={world.state.name} set={t => { world.state.name = t }} hint=\"Your name\" />\n      <slider name=\"loud\" value={world.state.loud} set={v => { world.state.loud = v }} tip=\"How loud it is\" />\n      <choice name=\"size\" value={world.state.size} of={[\"small\", \"large\"]} set={v => { world.state.size = v }} />\n      <grid columns={2} style={{ gap: 8 }}>\n        {([\"a\", \"b\"] as const).map(k => (\n          <slot key={k} id={k} drop={from => { const f = from as \"a\" | \"b\", x = world.state.bag[k]; world.state.bag = { ...world.state.bag, [k]: world.state.bag[f], [f]: x } }} tip={world.state.bag[k] || undefined}>\n            <text>{world.state.bag[k]}</text>\n          </slot>\n        ))}\n      </grid>\n      <button press={() => { world.state.on = false }}><text>Close</text></button>\n    </box>\n  ),\n})\n")
     ("texts/en.ts", "import { texts } from \"ichor\"\nexport default texts({ title: \"The desk\", apples: (n: number) => `$${n} apples` })\n")
@@ -164,6 +164,25 @@ test "settings that do not fit are the usual ones, and the others hold" {
         assert told.contains("\"music\":0.25") && told.contains("\"upscaling\":\"auto\"") && told.contains("\"resolution\":\"auto\"")
         // What is on the keyboard counts as the key that the rules go by, and that one is free.
         assert told.contains("\"counts\":{") && told.contains("\"x\":\"e\"") && told.contains("\"e\":\"\"")
+    }
+}
+
+test "the settings offer made-up frames only where the graphics card makes them" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let all: Vec<(str, str)> = [(f.0.clone(), f.1.clone()) for f in FILES]
+        let folders = write_game(all)?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        folders.user = std.path.join(folders.game, "out/saves")
+        let r = run_in(folders)?
+        defer r.game.close()
+        let _ = r.ask("engine_begin", "{\"seed\":1}")?
+        let open = r.ask("engine_save", "")?.replace("\"menu\":null", "\"menu\":\"settings\"").replace("\"page\":\"sound\"", "\"page\":\"picture\"")
+        for makes in [true, false] {
+            let _ = r.ask("engine_begin", "{\"seed\":1,\"keep\":$open,\"person\":{\"upscaler\":\"DLSS\",\"frames\":$makes,\"settings\":{},\"saves\":[]}}")?
+            let _ = r.ask("engine_paint", "[1280,720]")?
+            let told = r.ask("engine_screens", "")?
+            assert told.contains("DLSS") && told.contains("Frame generation") == makes
+        }
     }
 }
 

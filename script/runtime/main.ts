@@ -11,7 +11,7 @@ import { choose } from "./dialogue.js"
 import { sorted } from "./defs.js"
 import type { Data, Files, KindDef, ModelDef, PlaceDef, TestDef } from "./defs.js"
 import { isButton } from "./buttons.js"
-import { forEffects, makesEffects } from "./effects.js"
+import { forEffects } from "./effects.js"
 import { holdOf, missingFacts, SIDES, takeFacts, told as factOf } from "./facts.js"
 import { saidOf, unlit } from "./handover.js"
 import type { Base, Filling, HoldMade, MaterialMade, ModelMade } from "./handover.js"
@@ -20,7 +20,7 @@ import { host } from "./host.js"
 import type { V3 } from "./host.js"
 import { add, ahead, RADIANS, scale } from "./vec.js"
 import { help } from "./help.js"
-import { find, listOf } from "./find.js"
+import { find, listOf, ownAssets } from "./find.js"
 import type { Asked } from "./find.js"
 import { kernelHelp } from "./kernel_help.js"
 import { topic } from "./topics.js"
@@ -33,7 +33,7 @@ import { partsOf } from "./plan.js"
 import { entry, places, told } from "./trace.js"
 import type { Told } from "./trace.js"
 import { resting } from "./people.js"
-import { carrySpawned, FLASH, mostOf, NO_SPARES, spawnedBy } from "./spawn.js"
+import { carrySpawned, FLASH, mostOf, NO_SPARES, sparesIn } from "./spawn.js"
 import type { Spares } from "./spawn.js"
 import { freshPose, inWords, keyOf, NO_SCREENS, SOFT, World } from "./world.js"
 import type { Input, Arrival, PersonState, WorldState } from "./world.js"
@@ -52,12 +52,14 @@ import { explain, IMPORTS, SHAPES, UNUSED } from "./mistakes.js"
 import type { Laid } from "./level.js"
 import { clipsOf } from "./animals.js"
 import { plainKinds, takeModels, readLibrary, takeUsed } from "./library.js"
-import { readClips } from "./stances.js"
+import { readClips, wrongClips } from "./stances.js"
+import { builtAs, wrongFigures } from "./figures.js"
 import { wornOf } from "./worn.js"
+import { clothesOf, keptClothes, wardrobes, wrongClothes } from "./clothes.js"
 import type { Library } from "./library.js"
 
 /** What stays for as long as the scripts are loaded. */
-interface Loaded { files: Files; library: Library; /** The files, without their endings. */ paths: string[] }
+interface Loaded { files: Files; library: Library }
 let loaded: Loaded | null = null
 let laid: Laid | null = null
 let filling: Filling | null = null
@@ -72,7 +74,7 @@ let coming: Kept | null = null
 /** Which filling is there, to tell whether a save fits it. That takes a while for many things, and most tests never ask. */
 let filled = (): string => ""
 /** Whoever plays: their settings and their saved games. A test has none. */
-interface Person { upscaler?: string; paints?: boolean; detail?: string; sizes?: string[]; resolution?: string; settings: Partial<Settings> | null; saves: Row[] }
+interface Person { upscaler?: string; frames?: boolean; paints?: boolean; detail?: string; sizes?: string[]; resolution?: string; settings: Partial<Settings> | null; saves: Row[] }
 /** Whether the mouse was free in the last frame. */
 let free = false
 let loadProblems: Told[] = []
@@ -142,7 +144,7 @@ function wrong(files: Files): Refusal[] {
   for (const [name, all] of Object.entries(ownKeys(files))) if (!all.some(k => !isButton(k))) out.push(new Refusal(`${name} is on no key, so that only someone with a gamepad has it`, { at: "game.ts", example: `keys: { ${name}: ["f", "${all[0] ?? "right_trigger"}"] }` }))
   for (const name of files.kinds.keys()) if (files.characters.has(name)) out.push(new Refusal(`two files have the name ${name}`, { at: `kinds/${name}` }))
   const named = (name: string, at: () => string): void => { const bad = badName(name); if (bad) out.push(new Refusal(bad.why, { ...bad.more, at: at() })) }
-  for (const name of [...files.kinds.keys(), ...files.characters.keys()]) if (!files.plain.has(name)) named(name, () => `kinds/${name}.ts`)
+  for (const [name, k] of [...files.kinds, ...files.characters]) if (!files.plain.has(name)) for (const n of [name, ...k.names ?? []]) named(n, () => `kinds/${name}.ts`)
   for (const [place, p] of files.places) for (const part of ["things", "areas"] as const) for (const name of Object.keys(p[part] ?? {})) named(name, () => entry(`places/${place}.js`, `${part}.${name}`))
   return out
 }
@@ -150,15 +152,17 @@ function wrong(files: Files): Refusal[] {
 /** What `try` found so far. */
 interface Found { cutscene?: string; shot?: number; test?: string; /** For a place that no test is about. */ place?: string; step?: string; second?: number; happened?: string[] }
 interface AllFound<T> { failed: (Told & Found)[]; passed: string[]; proven: T; filmed: T; log: Record<string, string[]>; took: Record<string, number> }
-const found: AllFound<Set<string>> & { began: number } = { failed: [], passed: [], proven: new Set(), filmed: new Set(), log: {}, took: {}, began: 0 }
+const found: AllFound<Set<string>> & { began: number; unread: string[] } = { failed: [], passed: [], proven: new Set(), filmed: new Set(), log: {}, took: {}, began: 0, unread: [] }
 /** The same as text, for the process that this one helps. */
 type Part = AllFound<string[]> & { places: string[] }
 /** Milliseconds that a test counts for before it was ever played, those that a helper has to save to be worth its start, and those from which on the answer tells how long one took. */
 const [UNPLAYED, WORTH, SLOW] = [4000, 4000, 10000]
-/** Mistakes in one answer. The rest is counted. */
-const MOST_FAILED = 12
+/** Mistakes in one answer, and fields in model files that nothing reads. The rest is counted. */
+const [MOST_FAILED, MOST_UNREAD] = [12, 12]
 /** How many lines of what happened are told of a test that failed, and of the live game. */
 const HAPPENED = 14
+/** The garments that each kind of character and the player can wear in the place that was filled last. */
+let ready: Record<string, readonly string[]> = {}
 /** When the live game was last asked about. */
 let asked_at = -1
 
@@ -176,26 +180,33 @@ const calls: Record<string, (text: string) => unknown> = {
   /** Runs a call of a kernel again that was written down. */
   engine_call_again(text: string) { return plain(callAgain(text)) },
 
-  /** Reads what the files export. The text has what of the engine's own hints the screens show. Returns the names as types, and what is wrong. */
-  engine_load(text: string) {
+  /** Reads what the files export. Returns the names as types, and what is wrong. */
+  engine_load() {
     const made = (globalThis as unknown as { files_of_game: Record<string, unknown> }).files_of_game
     const library = readLibrary()
     const { files, problems } = sorted(made)
-    files.shows = new Set(JSON.parse(text) as string[])
     files.clips = readClips()
     files.animals = library.animals
+    files.people = library.people
+    files.garments = library.garments
+    files.bodies = library.bodies
     problems.push(...takeModels(files, library))
     plainKinds(files, library)
-    if ([...files.kinds.values()].some(k => k.aim) && !files.kinds.has(FLASH)) { files.kinds.set(FLASH, { model: FLASH, body: "thin", most: 6 }); files.plain.add(FLASH) }
-    takeUsed(files, library, Object.keys(made))
+    // Something that is aimed gives light when it shoots.
+    if ([...files.kinds.values()].some(k => k.aim)) {
+      const own = files.kinds.get(FLASH)
+      if (!own) files.plain.add(FLASH)
+      files.kinds.set(FLASH, { model: FLASH, body: "thin", most: 6, ...own })
+    }
+    takeUsed(files, library)
     problems.push(...takeFacts(files))
     problems.push(...takeVehicles(files))
-    loaded = { files, library, paths: Object.keys(made) }
-    problems.push(...takeSounds(files, library.sounds), ...hidden(made), ...wrong(files), ...missingFigure(files, library), ...missingFacts(files))
+    loaded = { files, library }
+    problems.push(...wrongFigures(files, library), ...wrongClips(), ...takeSounds(files, library.sounds), ...hidden(made), ...wrong(files), ...wrongClothes(files), ...missingFigure(files, library), ...missingFacts(files))
     loadProblems = [...rustProblems, ...problems.map(told)]
     const known = knownPlaces(files)
     return {
-      names: declared(files, { ...known, spawned: spawnedBy(files, Object.keys(made)), models: Object.keys(library.models), figures: library.figures, clips: [...files.clips.keys()], animalClips: clipsOf(library.animals) }),
+      names: declared(files, { ...known, spawned: [...files.kinds.keys(), ...files.characters.keys()].filter(k => !files.plain.has(k) && mostOf(files, k) !== undefined), models: Object.keys(library.models), figures: library.figures, garments: Object.keys(library.garments), clips: [...files.clips.keys()], animalClips: clipsOf(library.animals) }),
       problems: loadProblems,
       title: files.game.title, first: files.game.first, places: [...files.places.keys()],
       tests: [...files.tests].map(([name, t]) => ({ name, place: t.place })),
@@ -222,12 +233,14 @@ const calls: Record<string, (text: string) => unknown> = {
 
   /** Works out where all things are, with questions about the scene. */
   engine_fill(name: string) {
-    const { files, library, paths } = game()
+    const { files, library } = game()
     const problems: Refusal[] = []
     const placed = laid!.fill(library.models, problems)
     const def = files.places.get(name)!
     const things: Filling["things"] = []
     const people: Filling["people"] = []
+    ready = wardrobes(files)
+    const dressed = (kind: string): { wardrobe?: readonly string[] } => (ready[kind]?.length ? { wardrobe: ready[kind] } : {})
     const models = new Set<string>()
     for (const t of arrival?.items ?? []) {
       const kind = files.kinds.get(t.kind)
@@ -241,40 +254,37 @@ const calls: Record<string, (text: string) => unknown> = {
       // The player has it already.
       if (!at || things.some(t => t.name === n)) continue
       const kind = files.kinds.get(p.put)
-      if (!kind) { people.push({ name: n, kind: p.put, figure: files.characters.get(p.put)!.figure, at: at.at, heading: at.heading }); continue }
-      const model = modelName(p.put, kind.model), forms = formsOf(p.put, model, p.where["state"])
+      if (!kind) { people.push({ name: n, kind: p.put, figure: files.characters.get(p.put)!.figure, tall: builtAs(files, files.characters.get(p.put)!.figure).height, at: at.at, heading: at.heading, ...dressed(p.put) }); continue }
+      const model = modelName(p.put, kind.model), forms = formsOf(p.put, model)
       models.add(model)
       things.push({ name: n, kind: p.put, model, body: kind.body ?? "still", weight: kind.weight ?? null, made_of: kind.made_of ?? null, holds: holdsOf(kind, forms), worn: wornOf(kind), at: at.at, turn: at.turn, shown: true, forms, ...drivesOf(kind) })
     }
-    // Spare ones of the kinds that rules spawn here.
     spares = { things: {}, people: {}, models: {} }
-    for (const kind of spawnedBy(files, paths, name).keys()) {
-      const most = mostOf(files, kind), k = files.kinds.get(kind), at = Array.from({ length: most }, (_, i) => (k ? things : people).length + i)
+    for (const [kind, most] of sparesIn(files, name)) {
+      const k = files.kinds.get(kind), at = Array.from({ length: most }, (_, i) => (k ? things : people).length + i)
       const model = k ? modelName(kind, k.model) : ""
       ;(k ? spares.things : spares.people)[kind] = at
       if (k) { spares.models[kind] = model; models.add(model) }
       for (let i = 0; i < most; i++) {
         if (k) things.push({ name: `${kind} spare ${i}`, kind, model, spare: true, body: k.body ?? "still", weight: k.weight ?? null, made_of: k.made_of ?? null, holds: holdsOf(k, formsOf(kind, model)), worn: wornOf(k), at: BELOW, turn: [0, 0, 0, 1], shown: true, forms: formsOf(kind, model), ...drivesOf(k) })
-        else people.push({ name: `${kind} spare ${i}`, kind, figure: files.characters.get(kind)!.figure, at: laid!.start.at, heading: 0, spare: true })
+        else people.push({ name: `${kind} spare ${i}`, kind, figure: files.characters.get(kind)!.figure, tall: builtAs(files, files.characters.get(kind)!.figure).height, at: laid!.start.at, heading: 0, spare: true, ...dressed(kind) })
       }
     }
     const all = new Set(things.flatMap(t => t.forms))
     for (const m of all) models.add(m)
-    // What rules show copies of.
-    for (const f of [...[...files.kinds.keys(), ...files.characters.keys()].map(k => `kinds/${k}.js`), `places/${name}.js`]) {
-      const text = host.file(f)
-      if (/\.show\(/.test(text)) for (const m of modelsIn(text)) models.add(m)
-    }
+    const copied = new Set(things.flatMap(t => files.kinds.get(t.kind)!.shows ?? []).filter(isModel))
+    for (const m of copied) models.add(m)
     const { figure } = files.game.player ?? {}
     const plain = (m: string): ModelMade => (m.startsWith("box of ") ? boxMade(files, m) : modelMade(files.models.get(m), m, library.models[m]!))
     const drivers = new Map([...files.kinds].flatMap(([n, k]) => (k.drives ? [[modelName(n, k.model), k] as const] : [])))
     const made = (m: string): ModelMade => { const k = drivers.get(m), x = plain(m), f = k && factsOf(k); return f ? withWheels(x, f, m.startsWith("box of ")) : x }
     const lit = [...models].filter(m => !m.endsWith(unlit("")))
-    filling = { models: [...lit.map(made), ...lit.filter(m => all.has(unlit(m))).map(m => ({ ...made(m), name: unlit(m), off: m }))], things, people, player: figure === undefined || figure === "none" ? null : figure }
+    filling = { models: [...lit.map(made), ...lit.filter(m => all.has(unlit(m))).map(m => ({ ...made(m), name: unlit(m), off: m }))], copied: [...copied], things, people, player: figure === undefined || figure === "none" ? null : figure }
+    if (ready["player"]?.length) filling.player_wardrobe = ready["player"]
     filled = once(() => mark(`${name} ${JSON.stringify([things, people])}`))
-    if (scripts().some(f => makesEffects(host.file(`${f}.js`)))) {
-      const { models: more, ...others } = forEffects()
-      filling = { ...filling, ...others, models: [...filling.models, ...more] }
+    if (files.game.effects) {
+      const { models: more, pieces, glows } = forEffects()
+      filling = { ...filling, glows, copied: [...copied, ...pieces], models: [...filling.models, ...more] }
     }
     laid!.count(things.filter(t => !t.spare).map(t => t.name))
     laidOut.add(name)
@@ -406,11 +416,12 @@ const calls: Record<string, (text: string) => unknown> = {
 
   /** What there is to know about a word. */
   engine_help(text: string) {
-    const { word, types, names, own, kernels } = JSON.parse(text) as { word: string; types: string; names: string; own: Asked["own"]; kernels: Record<string, string> }
+    const { word, types, names, kernels } = JSON.parse(text) as { word: string; types: string; names: string; kernels: Record<string, string> }
+    const own = ownAssets()
     const known = listOf(word, own) ?? kernelHelp(word, kernels) ?? (isType(word, types) ? null : topic(word, readLibrary(), loaded ? scenesOf(loaded.files) : scenes)) ?? help(word, types, names)
     if ((known as { ok: boolean }).ok) return known
     // Many words that are asked about are things.
-    const { here } = find({ words: word, want: "model", size: null, own, list: "" }), first = here.list[0]
+    const { here } = find({ words: word, want: "model", size: null, list: "" }, own), first = here.list[0]
     if (!first || !here.sure) return known
     return {
       ok: true, about: `"${word}" is no word of the rules, but there are models of it`, models: here.list.map(c => `${c.id}${c.size ? ` ${c.size.map(x => Number(x.toPrecision(2))).join("x")}` : ""}`),
@@ -419,7 +430,17 @@ const calls: Record<string, (text: string) => unknown> = {
   },
 
   /** What fits a few words, for `ichor make`. */
-  engine_find(text: string) { return find(JSON.parse(text) as Asked) },
+  engine_find(text: string) { return find(JSON.parse(text) as Asked, ownAssets()) },
+
+  /** Who made the models, materials and scenes in the game's assets/, for `ichor pack`. `files` is where those lie that came as files. */
+  engine_own_files() {
+    const { files } = game()
+    return [
+      ...[...files.models].filter(([, m]) => !m.placeholder).map(([name, m]) => ({ name, files: m.file ?? "", credit: m.credit })),
+      ...[...files.materials].map(([name, m]) => ({ name, files: m.pictures ?? "", credit: m.credit })),
+      ...[...files.bases].map(([name, b]) => ({ name, files: b.file ?? "", credit: b.credit })),
+    ].filter(x => x.files || x.credit)
+  },
 
   /** The game on one screen. */
   engine_brief(text: string) {
@@ -608,6 +629,15 @@ const calls: Record<string, (text: string) => unknown> = {
     return found.failed.length ? found.failed.length : undefined
   },
 
+  /** What nothing reads in the extras of model files. It is a mistake where the engine's own tools wrote it. */
+  engine_spare(text: string) {
+    for (const { file, wrong, fields } of JSON.parse(text) as { file: string; wrong: boolean; fields: { field: string; of: string; known: string[] }[] }[]) for (const { field, of, known } of fields) {
+      if (wrong) found.failed.push({ why: `nothing reads "${field}", which is in the extras of ${of}`, at: file, ...(known.length ? { valid: known } : {}) })
+      else found.unread.push(`${file}: "${field}" in the extras of ${of}`)
+    }
+    return undefined
+  },
+
   /** All that `try` found, in the order of the tests that the text names, however many processes played them. */
   engine_answer(text: string) {
     const { files } = game()
@@ -622,6 +652,7 @@ const calls: Record<string, (text: string) => unknown> = {
     return {
       ok: !found.failed.length, passed: found.passed.length, ...(found.failed.length ? { failed: found.failed.slice(0, MOST_FAILED) } : {}),
       ...(found.failed.length > MOST_FAILED ? { more_failed: found.failed.length - MOST_FAILED } : {}),
+      ...(found.unread.length ? { unread: found.unread.slice(0, MOST_UNREAD) } : {}), ...(found.unread.length > MOST_UNREAD ? { more_unread: found.unread.length - MOST_UNREAD } : {}),
       ...(places.length ? { places } : {}), ...(slow.length ? { seconds: Object.fromEntries(slow) } : {}), ...(Object.keys(found.log).length ? { log: found.log } : {}),
     }
   },
@@ -723,22 +754,12 @@ const takeProblems = (w: World): (Told & { rule: string; count: number })[] => {
   return out
 }
 
-/** The files of the game that the scripts were read from. */
-const scripts = (): string[] => Object.keys((globalThis as unknown as { files_of_game: Record<string, unknown> }).files_of_game)
 const isModel = (name: string): boolean => game().files.models.has(name) || name in game().library.models
-/** The models that a file names. A name that is put together from parts can be that of any model of the game. */
-function modelsIn(text: string): string[] {
-  if (/\bmodel\s*:[^,\n]*(`|\+)/.test(text)) return [...game().files.models.keys()]
-  return [...text.matchAll(/["'](\w+)["']/g)].map(m => m[1]!).filter(isModel)
-}
-
-/** The models that a thing can have, its own first: those that the file of its kind and its state name, and the same without light when a pose can switch it off. */
-function formsOf(kind: string, own: string, state: Record<string, Data> = {}): string[] {
+/** The models that a thing can have: the one that it begins with, those that its kind says, and each of them with its lamps off. */
+function formsOf(kind: string, first: string): string[] {
   const def = game().files.kinds.get(kind)!
-  if (!def.pose) return def.drives ? [own, unlit(own)] : [own]
-  const text = host.file(`kinds/${kind}.js`)
-  const all = [...new Set([own, ...modelsIn(text), ...Object.values(state).filter(v => typeof v === "string" && isModel(v)) as string[]])]
-  return def.drives || /\blit\b/.test(text) ? all.flatMap(m => [m, unlit(m)]) : all
+  if (!def.pose && !def.drives) return [first]
+  return [...new Set([first, modelName(kind, def.model), ...(def.forms ?? []).filter(isModel)])].flatMap(m => [m, unlit(m)])
 }
 
 /** What the engine has to hear of how a kind drives, when it does. */
@@ -763,7 +784,7 @@ const modelMade = (def: ModelDef | undefined, name: string, size: [number, numbe
  */
 function begin(seed: number, keep: WorldState | null, kept: Kept | null = null, person: Person | null = null): World {
   const { files } = game()
-  useSettings(files, person?.settings ?? null, person !== null, person?.upscaler, person?.detail, person?.paints, person?.sizes, person?.resolution)
+  useSettings(files, person?.settings ?? null, person !== null, person?.upscaler, person?.detail, person?.paints, person?.sizes, person?.resolution, person?.frames)
   useSaves(person?.saves ?? null)
   const s = fresh(seed), from = kept?.state ?? (keep && revived(keep))
   if (from) carryOver(from, s, kept)
@@ -771,7 +792,8 @@ function begin(seed: number, keep: WorldState | null, kept: Kept | null = null, 
   settings().by = s.pad.by
   const w = new World(files, laid!.map, s, () => fresh(seed), spares)
   useWorld(w)
-  w.shows = filling!.player !== null
+  w.figure = filling!.player
+  w.wardrobes = ready
   laid!.follow(name => w.person(name)?.at ?? null, name => { const t = w.thing(name); return !!t && (t.gone || !t.shown || t.holder !== null) })
   w.keeps = () => ({
     filling: filled(), motion: person && !w.wants.still ? "" : host.motion(), heard: w.heard,
@@ -802,7 +824,7 @@ function goOn(w: World, kept: Kept | null): void {
   const { cutscenes, dialogues } = w.files
   if (s.cutscene && !cutscenes.has(s.cutscene.name)) s.cutscene = null
   if (s.talk && !(s.talk.step in (dialogues.get(s.talk.name)?.steps ?? {}) && w.person(s.talk.with))) s.talk = null
-  w.resettle()
+  w.resettle(kept !== null)
   if (!kept) host.stand(s.player.at)
   for (const t of s.things) {
     if (t.falls && w.kindOf(t).body === "loose" && !t.gone && !t.holder) host.push(t.slot, t.falls)
@@ -822,7 +844,7 @@ function goOn(w: World, kept: Kept | null): void {
   host.music(s.music?.name ?? null, s.music?.loud ?? 1, SOFT)
   if (!kept) { seatAll(w); return }
   w.heard = kept.heard as World["heard"]
-  host.standAs(s.player.at, s.player.velocity, s.player.grounded, !!s.player.swims)
+  host.standAs(s.player.at, s.player.velocity, s.player.grounded, !!s.player.swims, true)
   seatAll(w)
   if (!isExact(kept, filled()) || !host.bringMotion(kept.motion)) for (const [name, { speed, spin }] of Object.entries(kept.speeds)) { const t = w.thing(name); if (t && !t.holder && !t.gone) host.moveAs(w.number(t), speed, spin) }
 }
@@ -842,7 +864,7 @@ function fresh(seed: number): WorldState {
   const brought = new Map((arrival?.items ?? []).filter(i => f.things.some(t => t.name === i.name)).map(i => [i.name, i]))
   const copy = (d: Record<string, Data> | undefined): Record<string, Data> => cloned(d ?? {})
   const person = (name: string, kind: string, at: [number, number, number], heading: number, state: Record<string, Data>, route: string[], wait: number): WorldState["people"][number] => ({
-    name, kind, state, at: [...at], heading, speed: 0, side: 0, spin: 0, sneaks: false, posture: "stands", seat: null, act: null, stance: null, items: [], task: resting(0), route: { spots: route, wait }, notice: 0, sees: {}, saying: null, looks: null, stride: 0, loops: [], slot: -1, spawned: false, until: null, aim: null, pushed: [0, 0, 0],
+    name, kind, state, at: [...at], heading, speed: 0, side: 0, spin: 0, sneaks: false, posture: "stands", seat: null, act: null, stance: null, items: [], task: resting(0), route: { spots: route, wait }, notice: 0, sees: {}, saying: null, looks: null, stride: 0, loops: [], clothes: clothesOf(files, kind), slot: -1, spawned: false, until: null, aim: null, pushed: [0, 0, 0],
   })
   const came = arrival?.at ? laid!.map.at(arrival.at) : null
   const start = { at: came ?? laid!.start.at, heading: laid!.start.heading }
@@ -856,14 +878,14 @@ function fresh(seed: number): WorldState {
       const where = def.things[p.name]!.where
       return { ...person(p.name, p.kind, p.at, p.heading, { ...copy(files.characters.get(p.kind)!.state), ...copy(where["state"]) }, (where["patrol"] as string[] | undefined) ?? [], (where["wait"] as number | undefined) ?? 2), slot }
     }),
-    player: { ...person("player", "player", start.at, start.heading, {}, [], 0), items: [...brought.keys()], pitch: 0, velocity: [0, 0, 0], grounded: true, runs: false, height: 1.64, lit: 1, target: null, hint: null, recoil: 0, settles: 0 },
+    player: { ...person("player", "player", start.at, start.heading, {}, [], 0), items: [...brought.keys()], pitch: 0, velocity: [0, 0, 0], grounded: true, runs: false, height: builtAs(files, filling!.player).eyes, lit: 1, target: null, hint: null, recoil: 0, settles: 0 },
     turns: {}, named: {}, removed: [], keys: {}, pad: { ...NO_PAD, pulls: {} }, timers: [], effects: [], effects_made: 0, touching: [], inside: {}, screens: NO_SCREENS, look: null, loops: [], music: def.music ? { name: def.music, loud: 1 } : null, next: null, arrival,
     camera: freshCamera(), pointer: null, going: null, cutscene: null, talk: null,
   }
   host.reset()
   f.things.forEach((t, i) => {
     if (t.spare) return
-    host.put(i, t.at, t.turn)
+    host.put(i, t.at, t.turn, true)
     host.model(i, t.model)
     host.body(i, brought.has(t.name) ? 0 : t.body === "still" ? 1 : t.body === "loose" ? 2 : 3)
   })
@@ -911,10 +933,10 @@ function carryOver(from: WorldState, to: WorldState, kept: Kept | null = null): 
   if (from.music === null || (from.music && files.recordings.has(from.music.name))) to.music = from.music
   to.player = { ...to.player, ...from.player }
   for (const p of [to.player, ...to.people]) p.items = p.items.filter(n => to.things.some(t => t.name === n && t.holder === p.name))
-  host.stand(to.player.at)
+  host.stand(to.player.at, kept !== null)
   // What is not there in these files any more is nobody's aim, and no event waits for it.
   const there = new Set(["player", ...to.things.map(t => t.name), ...to.people.map(p => p.name)])
-  for (const p of [to.player, ...to.people]) mended(p, there, to.time)
+  for (const p of [to.player, ...to.people]) { mended(p, there, to.time); p.clothes = keptClothes(files, p, ready[p.kind] ?? []) }
   const events = new Map([...to.things, ...to.people].map(x => [x.name, Object.keys((files.kinds.get(x.kind) ?? files.characters.get(x.kind))?.events ?? {})]))
   to.timers = from.timers.filter(t => events.get(t.who)?.includes(t.event))
 }

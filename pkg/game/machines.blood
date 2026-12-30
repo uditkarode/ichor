@@ -85,6 +85,8 @@ fn Stage.answer_machine(mut st: Stage, mut m: ichor.motion.Motion, what: str, n:
             st.pawn = ichor.motion.Pawn.new(vec(n, 1))
             st.pawn.on_ground = true
             st.eyes = n[5].to_f32()
+            st.low = false
+            st.news.stood = st.news.stood || n[8] != 0.0
             .Some(done)
         }
         _ => .None

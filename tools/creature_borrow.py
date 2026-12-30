@@ -61,9 +61,9 @@ def arc(a, b):
     return np.eye(3) if s < 1e-9 else Rotation.from_rotvec(axis / s * np.arctan2(s, c)).as_matrix()
 
 
-def reach(at, below, leg, to):
+def reach(at, below, leg, to, keeps=None):
     """Bends a leg so that its third joint gets to a place, with the middle one to the side where it belongs. Bones that hang on it
-    go along."""
+    go along. `keeps` is how the third joint is turned in the end, which is as before when it is left out."""
     a, b, c = leg.joints
     hip, knee, end = at[a, :3, 3].copy(), at[b, :3, 3].copy(), at[c, :3, 3].copy()
     up, low = np.linalg.norm(knee - hip), np.linalg.norm(end - knee)
@@ -85,7 +85,7 @@ def reach(at, below, leg, to):
             at[i, :3, 3] = turn @ (at[i, :3, 3] - middle) + to
             at[i, :3, :3] = turn @ at[i, :3, :3]
 
-    keeps = at[c, :3, :3].copy()
+    keeps = at[c, :3, :3].copy() if keeps is None else keeps
     spin(a, arc(knee - hip, bent - hip), hip, hip)
     spin(b, arc(at[c, :3, 3] - at[b, :3, 3], ends - bent), at[b, :3, 3].copy(), bent)
     spin(c, keeps @ at[c, :3, :3].T, at[c, :3, 3].copy(), ends)
@@ -119,6 +119,7 @@ def borrowed(own, other, movement):
     half = sum(leg.front for leg in own.legs)
     goal = lambda some: begin(own, rest, own.legs[some]) + (begin(other, theirs, other.legs[some]) - begin(other, other.rest, other.legs[some])) * by
     hips, shoulders = goal(slice(half, None)), goal(slice(0, half or None))
+    level = at[:, :, :3, :3].copy()
     at[:, :, :3, 3] += (hips - begin(own, at, own.legs[half:]))[:, None]
     for f in range(n if half else 0):
         middle, front = hips[f], begin(own, at[f], own.legs[:half])
@@ -129,13 +130,15 @@ def borrowed(own, other, movement):
     below = [tree.below(i) for i in range(len(parents))]
     soles = movement.soles()
     for k, (mine, their) in enumerate(zip(own.legs, other.legs)):
-        foot = mine.bones[-1]
+        foot, ankle = mine.bones[-1], mine.joints[2]
         first = other.rest[their.bones[-1], :3, :3] @ their.sole + other.rest[their.bones[-1], :3, 3]
         own_first = rest[foot, :3, :3] @ mine.sole + rest[foot, :3, 3]
         goal = own_first + (soles[:, k] - first) * by
         for f in range(n):
+            # What turned the trunk for the height of the shoulders is not for the paws.
             sole = at[f, foot, :3, :3] @ mine.sole + at[f, foot, :3, 3]
-            reach(at[f], below, mine, at[f, mine.joints[2], :3, 3] + goal[f] - sole)
+            paw = level[f, ankle] @ at[f, ankle, :3, :3].T @ (sole - at[f, ankle, :3, 3])
+            reach(at[f], below, mine, goal[f] - paw, level[f, ankle])
     # Small animals move their legs faster.
     faster = by**0.5 if movement.does in GAITS else 1.0
     return Movement(own, f"{movement.name} of {other.name}", movement.does, movement.label, movement.seconds * faster, rigid(at), movement.loops, movement.speed * by / faster)

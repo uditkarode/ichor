@@ -16,15 +16,24 @@ pub struct Measure {
     jumps: Vec<(str, f32, f64)> = []
 }
 
-/// The parts that are looked at. The first two are the balls of the feet, and the next two are the hands.
-const PARTS: [str; 11] = ["L Toe0", "R Toe0", "L Hand", "R Hand", "Head", "Root", "Spine2", "L Forearm", "R Forearm", "L Calf", "R Calf"]
+/// The parts that are looked at, by their names in `ichor.scene.ROLES`. The first two are the balls of the feet, and the next two are the hands.
+const PARTS: [str; 11] = ["leftToes", "rightToes", "leftHand", "rightHand", "head", "hips", "upperChest", "leftLowerArm", "rightLowerArm", "leftLowerLeg", "rightLowerLeg"]
+/// Which of them tells how far someone went.
+const HIPS: u64 = 5
 /// Up to this many meters above the ground the ball of a foot rests on it.
 const LEVEL: f32 = 0.013
 /// Only a change of speed of more than this, in meters a second, counts as a jump.
 const JUMPS: f32 = 1.2
 
+/// The joints of `PARTS`, or why nobody can tell which these are.
+priv fn joints_of(k: ichor.people.Kind) -> Vec<u64> fails { Refused } {
+    let out: Vec<u64> = []
+    for role in PARTS { out.push(k.skeleton.joint(role) ?? fail Refused { why: "the figure ${k.name} does not say in bones which of its joints is $role, so its movement can't be measured", valid: k.skeleton.names.clone() }) }
+    out
+}
+
 /// Looks at the last step of time.
-fn Measure.look(mut m: Measure, p: People, seconds: f64) {
+fn Measure.look(mut m: Measure, p: People, seconds: f64) fails { Refused } {
     let a = p.all[m.who]
     // Whoever lies is moved by the physics.
     if !a.has_pose() || p.down.any(|d| d.who == m.who) {
@@ -32,21 +41,12 @@ fn Measure.look(mut m: Measure, p: People, seconds: f64) {
         return
     }
     if p.cast.kinds[a.kind].creature is .Some(b) { return m.look_at_animal(a, b, p.cast, seconds) }
-    let names = p.cast.kinds[a.kind].skeleton.names
+    let joints = joints_of(p.cast.kinds[a.kind])?
     let (now, before) = a.bones(p.cast)
-    let way: Vec<math.Vec3> = []
-    let high: Vec<f32> = []
-    for part_ in PARTS {
-        for i in 0..names.len() {
-            if names[i] != part_ { continue }
-            way.push(now[i].at.sub(before[i].at))
-            high.push(std.f32.max(now[i].at.y, before[i].at.y))
-        }
-    }
+    let way: Vec<math.Vec3> = [now[i].at.sub(before[i].at) for i in joints]
     m.ticks += 1
-    if way.len() < PARTS.len() { return }
-    for k in 0..2 { if high[k] < a.now.at.y + LEVEL { m.slide += math.Vec3.new(way[k].x, 0.0, way[k].z).length() } }
-    m.went += math.Vec3.new(way[5].x, 0.0, way[5].z).length()
+    for k in 0..2 { if std.f32.max(now[joints[k]].at.y, before[joints[k]].at.y) < a.now.at.y + LEVEL { m.slide += math.Vec3.new(way[k].x, 0.0, way[k].z).length() } }
+    m.went += math.Vec3.new(way[HIPS].x, 0.0, way[HIPS].z).length()
     for k in 2..4 { m.hand = std.f32.max(m.hand, way[k].length() * 60.0) }
     for k in 0..PARTS.len() {
         if m.way.len() == 0 { break }

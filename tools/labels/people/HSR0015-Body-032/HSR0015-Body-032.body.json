@@ -1,0 +1,33 @@
+{
+  "person": "woman",
+  "bones": {
+    "hips": {"at": [0.0569, 0.9185, -0.0524], "up": [-0.0435, 0.999, -0.0096], "front": [0.1113, -0.0047, -0.9938]},
+    "spine": {"at": [0.0526, 1.0167, -0.0534], "up": [-0.0435, 0.999, -0.0096], "front": [0.1411, -0.0034, -0.99]},
+    "chest": {"at": [0.0472, 1.142, -0.0546], "up": [-0.0435, 0.999, -0.0096], "front": [0.1708, -0.0021, -0.9853]},
+    "upperChest": {"at": [0.0417, 1.2672, -0.0558], "up": [-0.0435, 0.999, -0.0096], "front": [0.1961, -0.0009, -0.9806]},
+    "neck": {"at": [0.0376, 1.4097, -0.0676], "up": [-0.0411, 0.9969, -0.0668], "front": [0.2249, -0.0559, -0.9728]},
+    "head": {"at": [0.0454, 1.4758, -0.069], "up": [-0.0358, 0.99, -0.1361], "front": [0.2597, -0.1223, -0.9579]},
+    "leftUpperArm": {"at": [-0.1153, 1.3546, -0.0873]},
+    "leftLowerArm": {"at": [-0.138, 1.1005, -0.1132]},
+    "leftHand": {"at": [-0.1443, 0.8546, -0.188], "fingers": [-0.2713, -0.8313, -0.4851], "palm": [0.8399, -0.4506, 0.3026]},
+    "leftUpperLeg": {"at": [-0.024, 0.9159, -0.0615]},
+    "leftLowerLeg": {"at": [-0.0635, 0.5364, -0.0294]},
+    "leftFoot": {"at": [-0.1061, 0.1821, 0.1781], "sole": [0.0005, -0.1838, -0.0003]},
+    "leftToes": {"at": [-0.0961, 0.0278, 0.0948]},
+    "rightUpperArm": {"at": [0.1912, 1.355, -0.026]},
+    "rightLowerArm": {"at": [0.2418, 1.1077, -0.0221]},
+    "rightHand": {"at": [0.2668, 0.8622, -0.0954], "fingers": [0.2835, -0.9206, -0.2686], "palm": [-0.9195, -0.3405, 0.1965]},
+    "rightUpperLeg": {"at": [0.1378, 0.9211, -0.0434]},
+    "rightLowerLeg": {"at": [0.1139, 0.5301, -0.0208]},
+    "rightFoot": {"at": [0.0859, 0.1548, -0.0441], "sole": [-0.0001, -0.1549, 0.0002]},
+    "rightToes": {"at": [0.0788, 0.0341, -0.201]},
+    "leftEye": {"at": [0.0222, 1.5839, -0.1581]},
+    "rightEye": {"at": [0.0781, 1.5866, -0.1474]}
+  },
+  "materials": {"scan": {"layer": "body", "labels": "HSR0015-Body-032.png", "bones": "HSR0015-Body-032_bones.png", "strands": "HSR0015-Body-032_strands.png"}},
+  "figures": {
+    "Female_Scan_green": {"about": "woman, long dark hair, green striped sweater, jeans, black boots", "hair": {"style": "wavy", "wave": [0.002, 0.1], "color": [0.062, 0.038, 0.026]}}
+  },
+  "source": "https://huggingface.co/datasets/digitalrealitylab/HSRD-100 HSR0015-Body-032, HSRD-100: 100 High-Quality 3D Human Scans Dataset, Digital Reality Lab, 2025",
+  "license": "CC BY 4.0"
+}
