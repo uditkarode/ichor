@@ -17,7 +17,10 @@ priv fn Rounded.far(p: Rounded, q: math.Vec3) -> f32 {
 fn plain_body(tall: f32, wide: f32) -> Body { plain_body_in(tall, wide, false) }
 
 /// The same with feet that point down, as trousers need them.
-fn plain_body_in(tall: f32, wide: f32, feet_down: bool) -> Body {
+fn plain_body_in(tall: f32, wide: f32, feet_down: bool) -> Body { plain_body_with(tall, wide, 0.0, feet_down) }
+
+/// The same with a belly that is round and hangs over, as thick as `belly` times the height.
+fn plain_body_with(tall: f32, wide: f32, belly: f32, feet_down: bool) -> Body {
     let at: fn(f32, f32, f32, f32) -> math.Vec3 = { tall, x, y, z => math.Vec3.new(x, y, z).scale(tall) }
     let parts: Vec<Rounded> = [
         Rounded { a: at(tall, 0.0, 0.53, 0.0), b: at(tall, 0.0, 0.61, 0.0), ra: 0.088 * wide, rb: 0.078 * wide, deep: 0.72 }
@@ -26,6 +29,7 @@ fn plain_body_in(tall: f32, wide: f32, feet_down: bool) -> Body {
         Rounded { a: at(tall, 0.0, 0.80, 0.0), b: at(tall, 0.0, 0.88, 0.005), ra: 0.032 * wide, rb: 0.03 * wide, deep: 1.0 }
         Rounded { a: at(tall, 0.0, 0.91, 0.005), b: at(tall, 0.0, 0.95, 0.005), ra: 0.043, rb: 0.045, deep: 1.2 }
     ]
+    if belly > 0.0 { parts.push(Rounded { a: at(tall, 0.0, 0.625, 0.045), b: at(tall, 0.0, 0.67, 0.035), ra: belly, rb: belly * 0.9, deep: 1.0 }) }
     let j = Joints { pelvis: at(tall, 0.0, 0.53, 0.0), neck: at(tall, 0.0, 0.83, 0.0), head: at(tall, 0.0, 0.89, 0.0), arms: [[math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO], [math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO]], legs: [[math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO], [math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO]], toes: [math.Vec3.ZERO, math.Vec3.ZERO] }
     for side in 0..2u64 {
         let s: f32 = if side == 0 { 1.0 } else { -1.0 }
