@@ -64,7 +64,7 @@ KERNEL_LINE(find_lamps) {
             r.color = light * (sum / luminance(light));
             // Test the chosen lamp while its position, cell and surface
             // are still here. A blocked candidate contributes nothing.
-            bool arrives = counts_as_arrived(lamp_shows(F, x.p, unpack_direction(x.ng), r.p), rng);
+            bool arrives = counts_as_arrived(lamp_shows(F, x.p, unpack_direction(x.ng), r.p, NO_HIT), rng);
             note_lamp(F, cell, r.id - 1u, arrives);
             if (arrives && (pixel_flags(x) & MATERIAL_HAIR) != 0u) {
                 uint hair_rng = random_seed(index_pixel(F, at), F.frame, 63u);
@@ -203,7 +203,7 @@ KERNEL_LINE(find_paths) {
 KERNEL_LINE(explore_paths) {
     if (px.x >= F.lists[LIST_EXPLORE].count) return;
     uint rng = F.pending[px.x].rng;
-    float3 sun, sunless = explore(F, float3(F.pending[px.x].p), unpack_direction(F.pending[px.x].n), rng, sun);
+    float3 sun, sunless = explore(F, float3(F.pending[px.x].p), unpack_direction(F.pending[px.x].n), true, rng, sun);
     // Read after the rays, which are slower the more a shader holds on to.
     Pending w = F.pending[px.x];
     uint at = w.pixel, flags = w.white >> 24;

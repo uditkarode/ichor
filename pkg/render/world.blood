@@ -361,13 +361,14 @@ priv fn thin_parts(s: ichor.scene.Scene, order: [u64], first_mover: u64) -> (Vec
         let mesh = s.meshes[s.instances[order[k]].mesh.to_u64()]
         if !mesh.proxy && mesh.triangles > 0 && s.materials[mesh.material.to_u64()].is_thin() { cloth.push((k.to_u32(), mesh.triangles)) }
     }
-    let least = CLOTH_PART_LEAST
+    let resting = CLOTH_PART_LEAST
+    let movers = CLOTH_PART_LEAST
     loop {
         let words: Vec<u32> = []
         let moving: u32 = 0
         for (k, triangles) in cloth {
             let moves = k.to_u64() >= first_mover
-            let most = if moves { std.num.max(least, (triangles + CLOTH_PARTS_OF_MESH - 1) / CLOTH_PARTS_OF_MESH) } else { least }
+            let most = if moves { std.num.max(movers, (triangles + CLOTH_PARTS_OF_MESH - 1) / CLOTH_PARTS_OF_MESH) } else { resting }
             let first: u32 = 0
             while first < triangles {
                 let count = std.num.min(most, triangles - first)
@@ -376,8 +377,8 @@ priv fn thin_parts(s: ichor.scene.Scene, order: [u64], first_mover: u64) -> (Vec
                 first += count
             }
         }
-        if words.len() / 3 <= CLOTH_PARTS_MOST || least >= 1 << 24 { return (words, moving) }
-        least *= 2
+        if words.len() / 3 <= CLOTH_PARTS_MOST || movers >= 1 << 24 { return (words, moving) }
+        if resting < 1 << 24 { resting *= 2 } else { movers *= 2 }
     }
 }
 

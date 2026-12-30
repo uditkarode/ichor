@@ -392,7 +392,7 @@ build/ichor do help                                # list all commands
 - **Light:** ReSTIR PT, which shares light paths between pixels and frames, and a light cache for the whole scene
 - **Denoising and upscaling:** MetalFX on Mac, and Open Image Denoise and DLSS on RTX cards. Ichor also has its own denoiser for other cards. Use `denoiser=learned` to turn on the version with a small neural network, which you can train with `tools/denoiser`
 - **Extra frames:** MetalFX or DLSS can add frames between the drawn ones
-- **Materials:** skin that lets some light through, hair, glass, wet ground, leaves, stone, and dirty or worn streets
+- **Materials:** skin that lets some light through, cloth that colors the light that shines through it, hair, glass, wet ground, leaves, stone, and dirty or worn streets
 - **Reflections:** windows, varnish and shiny metal stay sharp when the camera moves
 - **Sky and weather:** clouds, moon, stars, and rain with splashes and drips
 - **Camera:** automatic brightness and white balance, depth of field, motion blur and film grain

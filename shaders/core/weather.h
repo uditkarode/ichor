@@ -38,7 +38,7 @@ float3 lamps_in_air(FRAME, float3 p, float3 dir, bool drops, int tries, float sh
     float total = 0.0f, best = 0.0f, far_ = 0.0f;
     float3 lamp = float3(0.0f), to = dir;
     if (F.light_count == 0u) return lamp;
-    uint cell = lamp_cell(F, p, float3(random2(rng), random(rng))), slot = NO_HIT;
+    uint cell = lamp_cell(F, p, float3(random2(rng), random(rng))), slot = NO_HIT, light = NO_HIT;
     float rest = lamp_rest(F, cell);
     for (int i = 0; i < tries; i++) {
         LampPick x = pick_lamp(F, cell, rest, (float(i) + random(rng)) / float(tries), random(rng));
@@ -49,11 +49,11 @@ float3 lamps_in_air(FRAME, float3 p, float3 dir, bool drops, int tries, float sh
         float3 e = s.radiance * (drops ? drop_shine(c) : phase_mie(c, FOG_FORWARD));
         float target_ = luminance(e) * x.seen, w = target_ / s.pdf;
         total += w;
-        if (random(rng) * total < w) { best = target_; lamp = e; to = s.dir; far_ = s.distance; slot = x.slot; }
+        if (random(rng) * total < w) { best = target_; lamp = e; to = s.dir; far_ = s.distance; slot = x.slot; light = x.light; }
     }
     float keep = worth_a_ray(F, total / float(tries) * share);
     if (best <= 0.0f || random(rng) >= keep) return float3(0.0f);
-    float3 left = lamp_left(F, p, to, far_);
+    float3 left = lamp_left(F, p, to, far_, F.lights[light].lamp);
     note_lamp(F, cell, slot, counts_as_arrived(left, rng));
     lamp *= left * total / (best * float(tries) * keep);
     return exact ? lamp : tame(F, lamp * 10.0f) * 0.1f;

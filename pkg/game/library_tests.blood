@@ -79,9 +79,9 @@ test "thin cloth of a game needs a fabric" {
     provide { std.sys.Host, ichor.script.Js, ichor.scene.Fbx } {
         let veil = "import { material } from \"ichor\"\nexport default material({ color: \"#b01010\", fabric: \"silk\", thin: true })\n"
         let crate = "import { model } from \"ichor\"\nexport default model({ size: [0.5, 0.5, 0.5], parts: [{ box: [0.5, 0.5, 0.5], material: { of: \"veil\", thin: true } }] })\n"
-        let game: fn(str) -> Vec<(str, str)> = { veil => [("assets/veil.ts", veil.clone()), ("assets/crate.ts", crate.clone()), ("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("tests/opens.ts", OPENS)] }
-        assert tried(game(veil))?.contains("\"ok\":true")
-        let bare = tried(game(veil.replace(" fabric: \"silk\",", "")))?
+        let game: fn(str, str) -> Vec<(str, str)> = { veil, crate => [("assets/veil.ts", veil.clone()), ("assets/crate.ts", crate.clone()), ("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("tests/opens.ts", OPENS)] }
+        assert tried(game(veil, crate))?.contains("\"ok\":true")
+        let bare = tried(game(veil.replace(" fabric: \"silk\",", ""), crate))?
         assert bare.contains("thin cloth needs a fabric") && bare.contains("assets/veil") && bare.contains("assets/crate")
     }
 }
