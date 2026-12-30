@@ -359,11 +359,11 @@ fn is_up(at: u64) -> bool needs { std.Unsafe } { load<Chain>(at).stuck == 0 }
 
 /// How long the graphics card took for the last frame that is done.
 priv fn State.frame_seconds(s: State) -> f64 needs { std.Unsafe } {
-    let last = Order { state: 0, commands: 0, fence: 0, queries: 0 }
+    let last = Order { state: 0, commands: 0, fence: 0 }
     let before: f64 = 0.0
     for i in 0..ORDERS {
         let o: Order = load(s.order(i))
-        if o.sent == 1 || o.timed == 0 { continue }
+        if o.sent == 1 || o.steps.timed == 0 { continue }
         if o.ended > last.ended {
             before = last.ended
             last = o
