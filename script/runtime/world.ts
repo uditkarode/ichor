@@ -1077,6 +1077,7 @@ export class World {
       host.body(t.slot, bodyFor(this.kindOf(t), t))
       if (!t.holder && !t.gone) this.settle(t)
     }
+    tellGrips(this, true)
   }
   /** What a rule gives back, or nothing when there is a number in it that is none. Things stay as they are then. */
   private given<T>(rule: string, f: Function, got: T): T | undefined {

@@ -288,7 +288,7 @@ const calls: Record<string, (text: string) => unknown> = {
       if (/\.show\(/.test(text)) for (const m of modelsIn(text)) models.add(m)
     }
     const { figure } = files.game.player ?? {}
-    const plain = (m: string): ModelMade => (m.startsWith("box of ") ? boxMade(files, m) : m.startsWith("cloth of ") ? clothMade(m, files.kinds.get(m.slice(9))!.model as ClothDef, fabricsIn(scripts().map(f => host.file(`${f}.js`)).join("\n")), files.garments) : modelMade(files.models.get(m), m, library.models[m]!))
+    const plain = (m: string): ModelMade => (m.startsWith("box of ") ? boxMade(files, m) : m.startsWith("cloth of ") ? clothMade(m, files.kinds.get(m.slice(9))!.model as ClothDef, fabricsIn(scripts().map(f => host.file(`${f}.js`)).join("\n")), files.garments) : modelMade(files.models.get(m) ?? library.parts.get(m), m, library.models[m]!))
     const drivers = new Map([...files.kinds].flatMap(([n, k]) => (k.drives ? [[modelName(n, k.model), k] as const] : [])))
     const made = (m: string): ModelMade => { const k = drivers.get(m), x = plain(m), f = k && factsOf(k); return f ? withWheels(x, f, m.startsWith("box of ")) : x }
     const lit = [...models].filter(m => !m.endsWith(unlit("")))
