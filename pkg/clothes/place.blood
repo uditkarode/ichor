@@ -262,8 +262,8 @@ fn Made.placed(m: Made, g: Garment, l: Layout, s: Stand, field: Field) -> Vec<ma
 /// Two points of a sheet with the distance that they want to have, and how much of the way there they go at each step.
 @derive(Copy) priv struct Rod { a: u32, b: u32, long: f32, share: f32 }
 
-/// The sides of the triangles, and across each fold the distance that flat cloth has there.
-priv fn rods(sheet: ichor.cloth.Sheet) -> Vec<Rod> {
+/// The sides of the triangles, and across each fold the distance that flat cloth has there, to which it goes back by the share `stiff`.
+priv fn rods(sheet: ichor.cloth.Sheet, stiff: f32) -> Vec<Rod> {
     let long: Map<u64, (f32, f32)> = Map.new()
     let order: Vec<u64> = []
     let corner: Map<(u32, u32, u32), (f32, f32)> = Map.new()
@@ -287,7 +287,7 @@ priv fn rods(sheet: ichor.cloth.Sheet) -> Vec<Rod> {
         let along = (c.0 - (1.0 - d.0)) * s / n
         // A crease brings the two sides nearer to each other.
         let flat = c.1 * c.1 + d.1 * d.1 + 2.0 * c.1 * d.1 * std.f32.cos(f.angle)
-        out.push(Rod { a: f.c, b: f.d, long: std.f32.sqrt(along * along + std.f32.max(flat, 0.0)), share: if f.angle == 0.0 { 0.03 } else { 0.2 } })
+        out.push(Rod { a: f.c, b: f.d, long: std.f32.sqrt(along * along + std.f32.max(flat, 0.0)), share: if f.angle == 0.0 { stiff } else { 0.2 } })
     }
     out
 }
@@ -321,7 +321,7 @@ priv fn lying(sides: [Rod], points: [math.Vec3], field: Field) -> Drawn {
 pub fn Drape.fell(mut d: Drape, solid: ichor.scene.RigSolid, move points: Vec<Vec<math.Vec3>>) {
     let field = Field.of(solid.posed(d.bones, math.Transform.IDENTITY), solid.triangles)
     for i in 0..d.sheets.len() {
-        let all = rods(d.sheets[i])
+        let all = rods(d.sheets[i], SETTLING.stiff)
         d.lies[i] = lying(all[0..all.len() - d.sheets[i].folds.len()], points[i], field)
         d.sheets[i].points = points[i].clone()
     }
@@ -329,14 +329,15 @@ pub fn Drape.fell(mut d: Drape, solid: ichor.scene.RigSolid, move points: Vec<Ve
 
 /// Steps in which a garment is drawn together: at most so many, the first of them without weight, and the last ones, again at most so many, with little of it,
 /// so that nothing stays stretched by it but still lies on what holds it. `folds` says whether the triangles are small enough for pieces that a crease
-/// folds over. Where they are not, these are in the way of nothing, since they are put on anew.
-@derive(Copy) struct Steps { most: u64, light: u64, last: u64, folds: bool }
+/// folds over. Where they are not, these are in the way of nothing, since they are put on anew. Between large triangles there is more cloth that is
+/// `stiff`, see `rods`.
+@derive(Copy) struct Steps { most: u64, light: u64, last: u64, folds: bool, stiff: f32 }
 
 /// First that is done in triangles that are `ROUGH` times as large. Each step takes a quarter of the time then and moves everything twice as far. After
 /// that the garment itself only has to settle.
 const ROUGH: f32 = 2.0
-const AT_FIRST: Steps = Steps { most: 700, light: 200, last: 100, folds: false }
-const SETTLING: Steps = Steps { most: 400, light: 0, last: 160, folds: true }
+const AT_FIRST: Steps = Steps { most: 700, light: 200, last: 100, folds: false, stiff: 0.12 }
+const SETTLING: Steps = Steps { most: 400, light: 0, last: 160, folds: true, stiff: 0.03 }
 
 /// How far everything falls in one of the steps with weight, in meters. That is slow enough for the few rounds of each step to carry the weight from one end
 /// of the garment to the other.
@@ -397,7 +398,7 @@ priv fn Field.lift(f: Field, sheet: ichor.cloth.Sheet, mut points: Vec<math.Vec3
 /// against the body of `s`, and gives way when it has more cloth than there is room. What is `held` stays as high as it is, and
 /// each point as far from the skin as `off_skin` says. `cuts` are the pieces of the sheet, and `layers` keeps them apart.
 fn draw_on(sheet: ichor.cloth.Sheet, cuts: [Cut], move layers: Layers, steps: Steps, move points: Vec<math.Vec3>, covers: [Cover], held: [u32], off_skin: [f32], field: Field, s: Stand, rim: f32) -> Put {
-    let rods = rods(sheet)
+    let rods = rods(sheet, steps.stiff)
     let sides = rods.len() - sheet.folds.len()
     let before = points.clone()
     // Buttons and zips that are closed, and how far apart their two places are then.
