@@ -325,7 +325,7 @@ class Cafe(Case):
 
     def test_lamps_give_the_light_that_the_tables_say(self):
         self.assertAlmostEqual(np.dot(honore.honore_night.glow(2500, 6000), (0.2126, 0.7152, 0.0722)), 6, places=1)
-        self.patch(honore, "MATERIALS", {"neon": {"rough": 0.6, "glow": (18, 9, 1.8), "shines": "night"}})
+        self.patch(honore, "MATERIALS", {"neon": {"color": (0.8, 0.8, 0.8), "rough": 0.6, "glow": (18, 9, 1.8), "shines": "night"}})
         s = self.scene()
         s.material("neon")
         (m,) = s.g.g["materials"]
