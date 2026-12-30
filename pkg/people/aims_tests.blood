@@ -195,7 +195,7 @@ test "both hands lie on the surface of what they carry and never inside, and arm
     let at = math.Vec3.new(3.0, 0.0, 2.0)
     let (nearer, under) = (0u64, 0u64)
     for tall in [0.7f32, 1.0, 1.15] {
-        let c = cast_in(tall)
+        let c = cast_in(tall)?
         let eye = View { eye: at.add(math.Vec3.new(0.0, 1.64 * tall, 0.0)), way: math.Vec3.NEG_Z }
         for wide in [0.12f32, 0.4, 0.7, 1.1] { for deep in [0.2f32, 0.55] { for high in [0.2f32, 0.55] { for back in [0.0f32, 0.08] {
             let size = math.Vec3.new(wide, high, deep)
@@ -206,8 +206,8 @@ test "both hands lie on the surface of what they carry and never inside, and arm
                 let a = after_a_second(c, State { at, heading: 0.0, load: .Some(load), view })
                 let .Some(p) = a.held(c) else { std.test.fail_msg("nothing is in their hands"); return }
                 let (bones, _) = a.bones(c)
-                for name in ["R Hand", "L Hand"] {
-                    let hand = bones[c.kinds[0].skeleton.names.index_of(name) ?? 0]
+                for name in ["rightHand", "leftHand"] {
+                    let hand = bones[c.kinds[0].skeleton.names.index_of(name)?]
                     let own: fn(ichor.scene.Place, ichor.scene.Place, f32) -> math.Vec3 = { p, hand, along => p.turn.conjugate().mul_vec3(hand.at.add(hand.turn.mul_vec3(math.Vec3.new(along, SKIN, 0.0))).sub(p.at)) }
                     // From the wrist over the palm to the ends of the fingers.
                     for along in [0.0f32, PALM_AT, 0.18] { assert outside(own(p, hand, along), size) > -0.012 }
