@@ -41,11 +41,14 @@ struct Wearer {
     /// What the picture shows on them, and what they are being dressed in out of sight.
     has: Vec<On> = []
     puts_on: Option<Vec<On>> = .None
-    /// What can't be put on this body, so that it is told once.
-    never: Option<Vec<On>> = .None
+    /// What can't be put on this body together, so that each is told once.
+    never: Vec<Never> = []
     /// The file for how `wants` lies.
     asked: str = ""
 }
+
+/// Clothes that can't be put on together, and why. `rest` are those without the one that does not go on, when it is known which one that is.
+struct Never { on: Vec<On>, rest: Option<Vec<On>>, why: str }
 
 /// A garment that can't be cut for someone, and why. `told` is the number that the rules have for them.
 struct Unfit { told: u64, garment: str, why: str }
@@ -134,8 +137,21 @@ fn Wearer.asks(w: Wearer, on: [On]) -> (str, Dressing) {
     (ichor.clothes.kept_name(w.dummy.skeleton, w.dummy.solid, outfit), Dressing { figure: w.dummy.file.clone(), clothes })
 }
 
-/// What there is to say of clothes that someone can't have on together.
-fn Wearer.cannot(w: Wearer, on: [On], why: str) -> str { "${w.name} can't put on ${std.text.join([w.wardrobe[o.garment.to_u64()].clone() for o in on], ", ")}: $why" }
+priv fn Wearer.names(w: Wearer, on: [On]) -> str { std.text.join([w.wardrobe[o.garment.to_u64()].clone() for o in on], ", ") }
+
+/// Takes note of why clothes can't be put on together. `why` begins with the name of the garment that does not go on, and that one stays off then.
+fn Wearer.cannot(w: Wearer, on: [On], why: str) -> Never {
+    let off = on.find_index(|o| why.starts_with("${w.garments[o.garment.to_u64()].name}: "))
+    let rest = if off is .Some(k) { untucked([on[i] for i in 0..on.len() if i != k], w.garments) } else { [] }
+    let has = if rest.len() > 0 { ". The rest goes on: ${w.names(rest)}" } else { "" }
+    Never { on: on.to_vec(), rest: if off is .Some(_) { .Some(rest) } else { .None }, why: "${w.name} can't put on ${w.names(on)}: $why$has" }
+}
+
+/// What of these clothes can be put on, as far as that is known. When it is not known which of them does not go on, that is what they have on.
+fn Wearer.possible(w: Wearer, move on: Vec<On>) -> Vec<On> {
+    while w.never.find(|n| n.on == on) is .Some(n) { on = n.rest ?? return w.has.clone() }
+    on
+}
 
 /// How rough skin is for cloth, as `rough` of `ichor.cloth.Solid` has it.
 const SKIN_ROUGH: f32 = 0.8
@@ -381,6 +397,12 @@ fn Closet.has_on(c: Closet, loose: u64) -> bool {
     c.wearers.any(|w| w.wants.any(|o| w.things[o.garment.to_u64()] == .Some(loose)) || w.has.any(|o| w.things[o.garment.to_u64()] == .Some(loose)))
 }
 
+/// Has someone put on these clothes as far as they go on.
+priv fn Wearer.shall_have(mut w: Wearer, move on: Vec<On>) {
+    w.wants = w.possible(on)
+    w.asked = w.asks(w.wants).0
+}
+
 /// Takes over what someone wears from now on.
 fn Closet.wear(mut c: Closet, told: u64, worn: [ichor.game.Wear]) {
     for u in c.unfit { if u.told == told && worn.any(|x| x.thing is .None && x.garment == u.garment) { c.refused.push(u.why.clone()) } }
@@ -392,12 +414,11 @@ fn Closet.wear(mut c: Closet, told: u64, worn: [ichor.game.Wear]) {
             wants.push(On { garment: i.to_u32(), tucked: x.tucked ?? c.wearers[k].garments[i].tucked })
             if x.as_it_is { slips.push(i.to_u32()) }
         } }
-        wants = untucked(wants, c.wearers[k].garments)
         c.wearers[k].slips = move slips
-        let (name, _) = c.wearers[k].asks(wants)
-        c.wearers[k].asked = name
         c.wearers[k].worn = [x.clone() for x in worn]
-        c.wearers[k].wants = move wants
+        // What failed for a reason that is not about a garment can go well the next time.
+        c.wearers[k].never.retain({ n => n.rest is .Some(_) })
+        c.wearers[k].shall_have(untucked(wants, c.wearers[k].garments))
     }
 }
 
@@ -475,7 +496,7 @@ fn Closet.changes(mut c: Closet, mut told: Vec<str>) -> Vec<Change> needs { std.
             c.wearers[i].puts_on = .None
             continue
         }
-        if is_outfit(c.wearers[i].puts_on, wants) || is_outfit(c.wearers[i].never, wants) { continue }
+        if is_outfit(c.wearers[i].puts_on, wants) { continue }
         let w = c.wearers[i]
         let (name, asked) = w.asks(wants)
         let answer = try { c.drapes.ask(name, asked)? } catch { std.sys.IoError { path, kind } => DrapeAnswer.Never { why: "$path: $kind" } }
@@ -488,8 +509,10 @@ fn Closet.changes(mut c: Closet, mut told: Vec<str>) -> Vec<Change> needs { std.
             }
             .Later => {}
             .Never { why } => {
-                told.push(w.cannot(wants, why))
-                c.wearers[i].never = .Some(wants)
+                let n = w.cannot(wants, why)
+                told.push(n.why.clone())
+                c.wearers[i].never.push(move n)
+                c.wearers[i].shall_have(wants)
             }
         }
     }
@@ -500,10 +523,10 @@ fn Closet.changes(mut c: Closet, mut told: Vec<str>) -> Vec<Change> needs { std.
 fn Closet.dressed(mut c: Closet, wearer: u64) { if std.mem.replace(mut c.wearers[wearer].puts_on, .None) is .Some(on) { c.wearers[wearer].has = on } }
 
 /// Whether it is not known yet how the clothes lie that someone shall wear.
-fn Closet.awaits(c: Closet) -> bool { c.wearers.any(|w| w.wants != w.has && !is_outfit(w.puts_on, w.wants) && !is_outfit(w.never, w.wants)) }
+fn Closet.awaits(c: Closet) -> bool { c.wearers.any(|w| w.wants != w.has && !is_outfit(w.puts_on, w.wants)) }
 
-/// Whether everyone has on what they shall wear, or can't.
-fn Closet.is_settled(c: Closet) -> bool { c.wearers.all(|w| w.wants == w.has || is_outfit(w.never, w.wants)) }
+/// Whether everyone has on what they shall wear, as far as it can be put on.
+fn Closet.is_settled(c: Closet) -> bool { c.wearers.all(|w| w.wants == w.has) }
 
 /// Tells what someone wears by the rules and what the picture shows on them, and how their body for cloth is on the graphics card: how far the point is that moved most in the last frame, and how far any
 /// is from where the processor has it. `out` is a file for the body, as an OBJ.
@@ -671,6 +694,23 @@ test "clothes change when it is known how they lie, and come off at once" {
         std.sys.Fs.write("${c.drapes.awaited[0].path}.txt", std.bytes.of_str("plain_shirt: it is too narrow"))?
         assert c.changes(mut told).len() == 0 && c.changes(mut told).len() == 0 && c.is_settled()
         assert told == ["Ann can't put on plain_shirt: plain_shirt: it is too narrow"]
+        // What goes on is put on without it.
+        c.wear(2, [ichor.game.Wear { garment: "tube_skirt" }, ichor.game.Wear { garment: "plain_shirt", tucked: .Some(true) }])
+        assert c.changes(mut told).len() == 0
+        std.sys.Fs.write("${c.drapes.awaited[0].path}.txt", std.bytes.of_str("plain_shirt: it is too narrow"))?
+        assert c.changes(mut told).len() == 0 && told.len() == 2 && !c.is_settled()
+        assert told[1] == "Ann can't put on tube_skirt, plain_shirt: plain_shirt: it is too narrow. The rest goes on: tube_skirt"
+        match c.changes(mut told)[0] { .Dress { wearer, on, .. } => assert wearer == 0 && on == [On { garment: 1, tucked: false }], _ => std.test.fail_msg("she did not put on the skirt") }
+        c.dressed(0)
+        c.wear(2, [ichor.game.Wear { garment: "tube_skirt" }, ichor.game.Wear { garment: "plain_shirt", tucked: .Some(true) }])
+        assert c.is_settled() && c.changes(mut told).len() == 0 && told.len() == 2
+        // Packing works out how the rest lies as well.
+        c.wearers[0].outfits = [c.wearers[0].never[1].on.clone()]
+        let (name, asked) = c.wearers[0].asks(c.wearers[0].outfits[0])
+        assert c.drapes.ask(name, asked)? is .Later
+        std.sys.Fs.write("${c.drapes.awaited[0].path}.txt", std.bytes.of_str("plain_shirt: it is too narrow"))?
+        let (names, new) = provide { std.tasks.PoolTasks } { c.work_out(mut told)? }
+        assert names.len() == 2 && names[1] == c.wearers[0].asked && new == 0 && told.len() == 3 && told[2] == told[1]
     }
 }
 
