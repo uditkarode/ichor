@@ -171,10 +171,11 @@ def points(places):
 
 class Source:
     """A file with motion, and what its bones are. `pose` is where its nodes are when the body stands as the standard skeleton does: at
-    rest, where it looks along +z, or with `moment` at that moment, where it may look any way."""
+    rest, where it looks along +z, or with `moment` at that moment, where it may look any way. `notes` has a line for each thing in that
+    pose that nobody says."""
 
     def __init__(self, motion, rig, pose, moment=False):
-        self.motion, self.rig, self.pose, self.moment = motion, rig, pose, moment
+        self.motion, self.rig, self.pose, self.moment, self.notes = motion, rig, pose, moment, []
 
     def on(self, std):
         """What it takes to move `std`: the ways of the file that are left, up and ahead of the body, the turns of its bones in the pose
@@ -185,7 +186,7 @@ class Source:
             ways = trunk_ways(rig)
             rig.at = rig.at @ ways.T
         at, _ = figure_fit.places(points(rig.at), rig, std)
-        turns = figure_fit.turns(at, std, rig)
+        turns, self.notes = figure_fit.turns(at, std, rig)
         if not self.moment:
             return ways, turns, np.eye(3)
         # Feet are flat in a pose at rest. In a moment of a motion they are as the leg has them.

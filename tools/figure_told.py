@@ -36,6 +36,9 @@ GLASS = ("eyes", "mouth", "glasses", "thing")
 THREADS = ("hang", "flat")
 # Meters that a body is high, and degrees that a limb may be off its way in a T-pose.
 SMALLEST, LARGEST, STRAIGHT = 0.4, 3.5, 20.0
+# How much farther in than its arm a shoulder has to be to lift it, as a share of the way from one arm to the other.
+INSIDE = 0.05
+KNUCKLES = tuple(f"{f}Proximal" for f in ("Index", "Middle", "Ring", "Little"))
 HELP = "ichor help bodies"
 
 
@@ -247,6 +250,8 @@ class Reader:
                 self.refuse(f'{at} has to be an object such as {{"is": "skin"}}, and not {json.dumps(entry)[:60]}')
                 continue
             m = self.told.matter[k] = self.matter(entry, at, ("materials", name), OF_MATERIAL, model.path.parent)
+            for bare in dict.fromkeys(p.name for p in used if p.look == k and p.uv is None) if m.labels is not None else ():
+                self.refuse(f'the mesh "{bare}" has no texture coordinates, so nothing says where on it the colors of {m.file.name} are. Give it some in Blender, or a material of its own with is in place of labels')
             if any(part.word in GLASS for part in (m.parts if m.labels is not None else [m])):
                 self.glass(model.looks[k])
 
@@ -420,8 +425,28 @@ class Reader:
         if bent:
             shown = "; ".join(f"{a} is {d:.0f} degrees off from {what}" for a, d, what in bent)
             self.refuse(f"{file} is not in a T-pose, as VRM 1.0 has it: {shown}. Pose it so in Blender, apply the armature modifier of the mesh, make it the rest pose with Pose > Apply > Apply Pose as Rest Pose, and bind the mesh again")
+        self.joints_in_place(at)
         if height is None and self.high is not None and not SMALLEST <= self.high <= LARGEST:
             self.refuse(f"{file} is {self.high:.4g} m high, and people are from {SMALLEST} to {LARGEST} m. Lengths in glTF are meters: export it at its real size, or give height=")
+
+    def joints_in_place(self, at):
+        """Refuses bones of the trunk and the shoulders with which a body would bend the wrong way. `at` has where the joints are."""
+        named = lambda b: f'{b} ("{self.model.names[self.told.bones[b]]}")'
+        low, below = (at["leftUpperLeg"] + at["rightUpperLeg"])[1] / 2, "the middle of both upper legs"
+        for b in ("spine", "chest", "upperChest", "neck", "head"):
+            if b not in at:
+                continue
+            if at[b][1] <= low:
+                self.refuse(f"{named(b)} is no higher than {below}. The joints of spine, chest, upperChest, neck and head go up in this order. Name the bones that lie so, and say null for a chest, upperChest or neck that the body lacks")
+                self.offers.add("nodes")
+            low, below = at[b][1], named(b)
+        across = at["leftUpperArm"] - at["rightUpperArm"]
+        for s, x in (("left", 1.0), ("right", -1.0)):
+            if f"{s}Shoulder" in at:
+                inside = float((at[f"{s}UpperArm"] - at[f"{s}Shoulder"]) @ across * x / (across @ across))
+                if inside < INSIDE:
+                    where = f"only {inside:.0%} of the way between both arms farther in than" if inside > 0 else "no farther in than"
+                    self.refuse(f'{named(f"{s}Shoulder")} is {where} {named(f"{s}UpperArm")}, and it lifts the arm from {INSIDE:.0%} on. Put its joint at the inner end of the collarbone, or say "{s}Shoulder": null in bones')
 
     def stands(self, moment):
         """Checks the pose that a motion is measured from. Arms may hang lower than in a T-pose, and with `moment` the body may look any way."""
@@ -440,6 +465,8 @@ class Reader:
             self.refuse(f"nobody stands in a T-pose {when} in {self.model.path.name}: {'; '.join(f'{b} is {d:.0f} degrees off from {what}' for b, d, what in bent)}. {hint}")
         elif not moment and left[0] < np.cos(np.radians(STRAIGHT)):
             self.refuse(f"the left arm and leg in {self.model.path.name} are not at +x at rest, where they are for someone who looks along +z. Either the body looks another way, or left and right are swapped in bones. Turn it in Blender, apply that with Object > Apply > All Transforms, and export it again")
+        else:
+            self.joints_in_place(at)
 
     # --- All of it
 
@@ -568,10 +595,22 @@ def materials(model, told):
     return {model.looks[k].name: word(m) if m.labels is None else {f"{p.garment}, {word(p)}" if p.garment else word(p): m.file.name for p in m.parts} for k, m in told.matter.items()}
 
 
+def hands(bones):
+    """How a hand is turned that has too few knuckles to say so."""
+    out = []
+    for s in ("left", "right"):
+        own = [f"{s}{k}" for k in KNUCKLES if f"{s}{k}" in bones]
+        if len(own) < 2:
+            points = own[0] if own else "the farthest of what moves with it"
+            out.append(f"two or more of {', '.join(f'{s}{k}' for k in KNUCKLES)}, so the {s} hand is turned as its forearm is and points to {points}, or straight on where that is over 45 degrees aside")
+    return out
+
+
 def lacking(model, told):
     """What a body could have beside what it needs, and what follows from doing without it."""
     has, out = told.bones, []
     fingers = [b for b in MORE if any(f in b for f in ("Thumb", "Index", "Middle", "Ring", "Little"))]
+    out += hands(has)
     if not any(b in has for b in fingers):
         out.append("bones of the fingers, so its hands keep the shape that they have")
     elif lost := [b for b in fingers if b not in has]:

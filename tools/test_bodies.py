@@ -18,6 +18,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 from PIL import Image
@@ -362,6 +363,50 @@ class Bodies(Case):
         self.assertEqual([m["extras"].get("threads") for m in g["materials"]], [None, None, "hang", "hang", "hang"])
         self.assertEqual(out["face_moves"], ["eyes", "lids"])
         self.assertTrue((self.game / "out/man.png").exists())
+
+    def test_stated_joints_stay_where_they_are(self):
+        # A spine right above the legs, a chest without an upper chest, and shoulders at the breastbone.
+        moved = {"spine": ("hips", (0, 0.905, 0)), "chest": ("spine", (0, 1.24, -0.01)), "upperChest": ("chest", (0, 1.28, -0.02)), "leftShoulder": ("upperChest", (0.1, 1.3, 0.02)), "rightShoulder": ("upperChest", (-0.1, 1.3, 0.02))}
+        with mock.patch.dict(JOINTS, moved):
+            path = Body().write(self.folder / "man.glb", SAID | {"bones": SAID["bones"] | {"upperChest": None}})
+        out = self.add(path)
+        at = self.figure()[1]
+        bones = self.figure()[0]["skins"][0]["extras"]["bones"]
+        for b in ("spine", "chest", "leftShoulder", "rightShoulder"):
+            np.testing.assert_allclose(at[bones[b]], moved[b][1], atol=1e-4, err_msg=b)
+        # What the body lacks is between its neighbors.
+        self.assertTrue(1.24 < at[bones["upperChest"]][1] < 1.44)
+        self.assertEqual([n.split()[0] for n in out["notes"]], ["leftShoulder", "rightShoulder"])
+        self.assertIn("From 35 on it is taken to be at rest there", out["notes"][0])
+
+    def test_joints_with_which_nobody_can_bend_are_refused(self):
+        for moved, words in (
+            ({"chest": ("spine", (0, 1.0, 0))}, ('chest ("Bone.chest") is no higher than spine ("Bone.spine")', "say null for a chest")),
+            ({"spine": ("hips", (0, 0.88, 0))}, ('spine ("Bone.spine") is no higher than the middle of both upper legs',)),
+            ({"leftShoulder": ("upperChest", (0.17, 1.4, -0.02))}, ('leftShoulder ("Bone.leftShoulder") is no farther in than leftUpperArm', '"leftShoulder": null')),
+            ({"rightShoulder": ("upperChest", (-0.16, 1.45, -0.02))}, ('rightShoulder ("Bone.rightShoulder") is only 3% of the way between both arms farther in than rightUpperArm', "from 5% on")),
+        ):  # fmt: skip
+            with mock.patch.dict(JOINTS, moved):
+                body = Body()
+            self.refused(lambda: self.check(body), *words)
+        # A shoulder that nobody states is made.
+        with mock.patch.dict(JOINTS, {"leftShoulder": ("upperChest", (0.17, 1.4, -0.02))}):
+            body = Body()
+        self.assertTrue(self.check(body, SAID | {"bones": SAID["bones"] | {"leftShoulder": None}})["ok"])
+
+    def test_a_hand_with_few_knuckles_says_where_it_points(self):
+        for bones, points in (([], "the farthest of what moves with it"), (["leftIndexProximal"], "leftIndexProximal")):
+            gone = {f"left{f}Proximal": None for f in ("Index", "Middle", "Ring", "Little") if f"left{f}Proximal" not in bones}
+            lacks = self.check(said=SAID | {"bones": SAID["bones"] | gone})["lacks"]
+            self.assertEqual([x for x in lacks if "hand is turned" in x], [f"two or more of leftIndexProximal, leftMiddleProximal, leftRingProximal, leftLittleProximal, so the left hand is turned as its forearm is and points to {points}, or straight on where that is over 45 degrees aside"])
+
+    def test_labels_need_texture_coordinates(self):
+        Image.new("RGB", (8, 8), (255, 0, 0)).save(self.folder / "what.png")
+        (self.folder / "what.json").write_text(json.dumps({"#ff0000": {"is": "skin"}}))
+        body = Body()
+        del body.g["meshes"][0]["primitives"][2]["attributes"]["TEXCOORD_0"]
+        self.refused(lambda: self.check(body, SAID | {"materials": SAID["materials"] | {"shirt": {"labels": "what.png"}}}), 'the mesh "body" has no texture coordinates', "what.png")
+        self.assertTrue(self.check(body)["ok"])
 
     def test_cloth_can_say_how_many_meters_it_is(self):
         self.add(Body().write(self.folder / "man.glb", SAID | {"materials": SAID["materials"] | {"shirt": {"is": "cloth", "fabric": "wool", "bolt": [1.5, 0.75, 90]}}}))
