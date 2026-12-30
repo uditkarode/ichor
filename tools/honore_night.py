@@ -6,6 +6,7 @@ Light is given in candelas for each square meter, as a light meter reads it. Wha
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
+import chairs
 import honore_rooms
 import honore_textures
 from honore_people import someone
@@ -235,6 +236,9 @@ def bar(b, e):
 # Tables in the room: along the front and how deep, and which way their two chairs face.
 ROOM_TABLES = [(4.95, -1.15, 0), (7.05, -1.25, 0), (5.7, -3.05, 0), (1.9, -1.2, 0), (-0.6, -1.2, 0), (-3.4, -1.25, 0), (3.1, -3.3, 0), (-1.9, -3.4, 0)]
 BENCH_TABLES = [-4.4, -2.5, -0.6, 1.3, 3.2, 5.1]
+SIDES = (-1, 1)
+# Who sits at these tables: along, out and the side of the chair.
+AT_TABLE = {(4.95, -1.15, -1): "in_a", (4.95, -1.15, 1): "in_b", (5.7, -3.05, -1): "in_c", (5.7, -3.05, 1): "in_d"}
 
 
 def room(b, f):
@@ -318,6 +322,10 @@ def bentwood_chair():
     return b
 
 
+def bentwood_seat(table):
+    return chairs.told(-0.03, 0.47, table)
+
+
 def candle(cup="candle_glass"):
     """A low cup of milky glass, or of something else, with a candle in it whose flame looks over the rim."""
     b = Bag()
@@ -339,9 +347,11 @@ def furnish(s, f, table):
         x, y, z = f.at(a, 0, o)
         here = s.add("table", table, "table", (x, 0, z), 20)
         s.add("candle", candle, "item", (x + 0.05, 0.7315, z - 0.08), on=here)
-        for side in (-1, 1) if turn == 0 else (1,):
+        for side in SIDES if turn == 0 else (1,):
             p = f.at(a + 0.56 * side, 0, o) if turn == 0 else f.at(a, 0, o + 0.56)
-            s.add("bentwood_chair", bentwood_chair, "chair", tuple(p), -2.66 + (180 if side > 0 else 0) if turn == 0 else 87.3)
+            chair = s.add("bentwood_chair", bentwood_chair, "chair", tuple(p), -2.66 + (180 if side > 0 else 0) if turn == 0 else 87.3, says=bentwood_seat(here))
+            if guest := AT_TABLE.get((a, o, side)):
+                s.chairs[guest] = chair
 
 
 # --- On the front of the café

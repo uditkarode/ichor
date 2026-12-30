@@ -78,7 +78,7 @@ def plane_tree(seed, high=8.4, wide=3.0, leaves=8000):
         second = unit(np.cross(some[:, 2] - some[:, 0], some[:, 3] - some[:, 0]))
         nor = np.stack([unit(first + second), first, unit(first + second), second], 1)
         tris = (np.arange(n)[:, None, None] * 4 + np.array([(0, 1, 2), (0, 2, 3)])).reshape(-1, 3)
-        b.add(name, some.reshape(-1, 3), nor.reshape(-1, 3), np.tile(LEAF, (n, 1)), tris)
+        b.add(name, some.reshape(-1, 3), nor.reshape(-1, 3), np.tile(LEAF, (n, 1)), tris, np.repeat(some[:, 0], 4, 0))
     return b
 
 
@@ -105,6 +105,8 @@ def shrub(b, center, radius, rng, material="leaf_box", count=900, flowers=None):
     at = np.asarray(center) + way * np.asarray(radius) * rng.uniform(0.80, 1.03, (count, 1))
     d, u = unit(rng.normal(size=(count, 3))), unit(way + 0.7 * rng.normal(size=(count, 3)))
     s = np.cross(d, u)
+    # The end of a leaf that is closer to the middle of the bush holds it.
+    stem = np.where((d * way).sum(1, keepdims=True) > 0, -d, d)
     for name, part, big in ((material, slice(None), 0.026), (flowers, slice(0, count // 7), 0.024)):
         if name is None:
             continue
@@ -112,7 +114,7 @@ def shrub(b, center, radius, rng, material="leaf_box", count=900, flowers=None):
         p = np.stack([at[part] + lift + (x * d[part] + y * s[part]) * big for x, y in ((-1, -0.6), (1, -0.6), (1, 0.6), (-1, 0.6))], 1)
         n = len(p)
         tris = (np.arange(n)[:, None, None] * 4 + np.array([(0, 1, 2), (0, 2, 3)])).reshape(-1, 3)
-        b.add(name, p.reshape(-1, 3), np.repeat(unit(np.cross(p[:, 1] - p[:, 0], p[:, 3] - p[:, 0])), 4, 0), np.tile(LEAF, (n, 1)), tris)
+        b.add(name, p.reshape(-1, 3), np.repeat(unit(np.cross(p[:, 1] - p[:, 0], p[:, 3] - p[:, 0])), 4, 0), np.tile(LEAF, (n, 1)), tris, np.repeat(at[part] + lift + stem[part] * big, 4, 0))
 
 
 def planter(seed, flowers):
@@ -348,12 +350,13 @@ def furnish(s, table):
     """`s` is the scene of tools/honore.py."""
     for x, z, go in ((-13.95, 8.5, True), (CURB + 0.33, 8.5, True), (CURB + 0.33, -35.6, False)):
         s.add("signal_go" if go else "signal_stop", lambda: signal(go), "signal", (x, 0, z), 180)
-    trees = [(f"plane_{k}", lambda k=k: plane_tree(300 + k)) for k in range(3)]
-    for k, (x, z) in enumerate(TREES):
-        name, make = trees[k % 3]
-        s.add("tree_grate", tree_grate, "fixed", (x, 0, z), on=s.add(name, make, "tree", (x, 0, z), 47.0 * k % 360))
+    trees = [plane_tree(300 + k) for k in range(3)]
+    leans = [{"wind": {"moves": "leans", "root": [0.0, 0.0, 0.0], "reach": round(b.top(), 3)}} for b in trees]
+    for i, (x, z) in enumerate(TREES):
+        k = i % 3
+        s.add("tree_grate", tree_grate, "fixed", (x, 0, z), on=s.add(f"plane_{k}", lambda: trees[k], "tree", (x, 0, z), 47.0 * i % 360, says=leans[k]))
     for x, z in ((13.5, -21.5), (19.0, -18.5)):
-        s.add("plane_1", trees[1][1], "tree", (x, -0.05, z), 130)
+        s.add("plane_1", lambda: trees[1], "tree", (x, -0.05, z), 130, says=leans[1])
     for x, z, turn in BENCHES:
         s.add("bench", bench, "bench", (x, 0, z), turn)
     s.add("poster_column", poster_column, "column", (COLUMN[0], 0, COLUMN[1]))
@@ -389,9 +392,10 @@ def furnish(s, table):
 def terraces(s, table):
     """Tables and chairs in front of the places to eat on the square."""
     for x, z, turn in ((-37.4, 13.0, 0), (-39.4, 13.1, 8), (-41.4, 12.9, -5), (-38.4, 11.4, 4), (-40.5, 11.3, 0), (-43.4, -13.0, 0), (-45.4, -13.1, 6), (-47.3, -12.9, -4), (-44.4, -11.5, 0)):
-        s.add("small_candle", small_candle, "item", (x + 0.21, 0.7315, z - 0.12), on=s.add("table", table, "table", (x, 0, z), turn))
+        here = s.add("table", table, "table", (x, 0, z), turn)
+        s.add("small_candle", small_candle, "item", (x + 0.21, 0.7315, z - 0.12), on=here)
         for side in (-1, 1):
-            s.add("bentwood_chair", honore_night.bentwood_chair, "chair", (x + side * 0.56, 0, z + 0.05 * side), turn - 90 * side)
+            s.add("bentwood_chair", honore_night.bentwood_chair, "chair", (x + side * 0.56, 0, z + 0.05 * side), turn - 90 * side, says=honore_night.bentwood_seat(here))
 
 
 def parked(s):

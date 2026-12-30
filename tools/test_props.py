@@ -23,10 +23,14 @@ import base_things
 import facts
 import honore
 import honore_facades
+import honore_people
+import honore_quarter
+import honore_street
 import honore_textures
 import materials
 import nature
 import props
+import seats
 from pack import Gltf
 from shapes import Bag, Frame
 
@@ -307,6 +311,97 @@ class Cafe(Case):
         pane.box("pane", Frame((0, 0, 0), (1, 0, 0), (0, 1, 0)), (0, 1), (0, 1), (0, 0.01))
         with self.refused("behind a window is no 'office'. Say one of: home, shop, dark"):
             honore_facades.inner_pane(Bag(), "office", pane)
+
+    def test_leaves_and_hems_say_what_holds_them(self):
+        b = Bag()
+        b.quad("leaf", (0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), pivot=(0, 0.5, 0))
+        b.quad("leaf", (2, 0, 0), (3, 0, 0), (3, 1, 0), (2, 1, 0))
+        # A quarter turn about y, so that x becomes -z.
+        turned = Bag().take(b, np.array([(0, 0, 1), (0, 1, 0), (-1, 0, 0)]), move=(5, 0, 0), size=2.0).merged()["leaf"]
+        np.testing.assert_allclose(turned.pivot, [(5, 1, 0)] * 4 + [tuple(p) for p in turned[0][4:]])
+        self.assertIsNone(turned.along)
+        with self.assertRaisesRegex(ValueError, "3 vertices are held at 2 points"):
+            b.add("leaf", np.zeros((3, 3)), np.zeros((3, 3)), np.zeros((3, 2)), [(0, 1, 2)], np.zeros((2, 3)))
+
+        # Its front is the line z = 0, and the street in front of it is on the side of z.
+        shop = Bag()
+        honore_quarter.awning(shop, Frame((0, 0, 0), (1, 0, 0), (0, 0, 1)), (0, 4), 3.0, "awning_green")
+        cloth = shop.merged()["awning_green"]
+        hangs = (cloth.along != 0).any(1)
+        self.assertTrue(0 < hangs.sum() < len(hangs))
+        np.testing.assert_allclose(cloth.pivot[~hangs], cloth[0][~hangs])
+        np.testing.assert_allclose(cloth.pivot[hangs][:, 1], 3.0 - 0.52)
+        # The street is to the left of the held edge.
+        np.testing.assert_allclose(np.cross((0, 1, 0), cloth.along[hangs]), [(0, 0, 1)] * hangs.sum())
+
+        s = self.scene()
+        self.patch(facts, "tell_all")
+        s.node("shop", s.mesh(shop), "fixed")
+        with self.quiet():
+            s.save()
+        g = json.loads((self.folder / "honore.gltf").read_text())
+        has = {g["materials"][p["material"]]["name"]: sorted(k for k in p["attributes"] if k.startswith("_")) for p in g["meshes"][0]["primitives"]}
+        self.assertEqual(has, {"awning_green": ["_ALONG", "_PIVOT"], "steel": []})
+
+    def test_leaves_of_trees_and_bushes_hang_on_their_stems(self):
+        for bag, names in ((honore_street.plane_tree(1, leaves=300), ("leaf_gold", "leaf_green", "leaf_brown")), (honore_street.planter(1, "flower_red"), ("leaf_box", "flower_red"))):
+            for name, piece in bag.merged().items():
+                self.assertEqual(piece.pivot is not None, name in names, name)
+                if name in names:
+                    leaves, stems = piece[0].reshape(-1, 4, 3), piece.pivot.reshape(-1, 4, 3)
+                    self.assertTrue((stems == stems[:, :1]).all())
+                    self.assertLess(np.linalg.norm(leaves - stems, axis=2).max(), 0.2)
+
+    def test_guests_sit_on_chairs_at_tables(self):
+        s = self.scene()
+        self.patch(honore.seats, "clear", side_effect=lambda folder, person, place: place)
+        self.patch(honore.Scene, "prop", return_value="prop")
+        with self.quiet():
+            honore.furniture(s)
+            honore.honore_night.furnish(s, honore.CAFE, honore.table_model)
+        s.people()
+        nodes = {n["name"]: n.get("extras", {}) for n in s.g.g["nodes"]}
+        sitting = {name: x for name, x in nodes.items() if "sits" in x}
+        self.assertEqual(set(sitting), set(honore.AT_TABLE) | set(honore.honore_night.AT_TABLE.values()))
+        self.assertEqual(len({x["chair"] for x in sitting.values()}), len(sitting))
+        for name, x in sitting.items():
+            self.assertIs(nodes[nodes[x["chair"]]["seat"]["table"]]["table"], True, name)
+        # Everyone sits where their chair says it, and can reach their table, which is not behind them.
+        at = {n["name"]: np.array(n["translation"]) for n in s.g.g["nodes"]}
+        for name, x in sitting.items():
+            chair = next(n for n in s.g.g["nodes"] if n["name"] == x["chair"])
+            _, sin, _, cos = chair["rotation"]
+            front = np.array([-2 * sin * cos, 0, -(cos * cos - sin * sin)])
+            behind = chair["extras"]["seat"]["at"][2]
+            self.assertLess(np.linalg.norm(at[name] - (at[x["chair"]] - front * behind)), 0.09, name)
+            to = at[nodes[x["chair"]]["seat"]["table"]] - at[name]
+            self.assertGreater(front @ to, 0, name)
+            self.assertLess(np.linalg.norm(to), 1.1, name)
+
+        with mock.patch.dict(honore.AT_TABLE, clear=True), self.refused("AT_TABLE in tools/honore.py has to say of each guest who sits", "hood"):
+            honore.furniture(s)
+        s.chairs.clear()
+        with self.refused("hood sits, and no chair is for them"):
+            s.people()
+
+    def test_a_scan_says_where_it_breathes(self):
+        s = self.scene()
+        self.patch(honore_people, "SCANNED", [("someone", (0, 1), 90)])
+        with mock.patch.object(s, "borrow", return_value=(0, {}, [])), self.refused("assets/scans/someone/someone.gltf does not say in the `alive` of its node", "uv run tools/scans.py someone"):
+            s.scans()
+        s.models.clear()
+        body = {"hips": [0, 1, 0], "neck": [0, 1.5, 0]}
+        with mock.patch.object(s, "borrow", return_value=(0, {"alive": body}, [])):
+            s.scans()
+        self.assertEqual(s.g.g["nodes"][-1]["extras"], {"alive": body})
+
+    def test_hair_is_known_by_its_layer(self):
+        self.patch(seats, "load_gltf", return_value=({"skins": [{"joints": [], "inverseBindMatrices": 0}], "meshes": [{"primitives": [{"material": 0}]}], "materials": [{"name": "strands"}]}, None, lambda a: np.zeros((0, 16))))
+        self.patch(seats.poses, "Clip", return_value=mock.Mock(times=np.zeros(1)))
+        self.patch(seats.poses, "Body")
+        (self.folder / "someone").mkdir()
+        with self.refused("someone.gltf does not say in the `layer` of its material strands"):
+            seats.body(self.folder, {"figure": "someone", "clip": "sits", "time": 0})
 
     def test_letters_that_nobody_listed(self):
         with self.refused("there are no letters 'Chalkduster', only", "gelasio"):
