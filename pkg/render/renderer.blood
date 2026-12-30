@@ -431,6 +431,14 @@ priv struct Store {
 /// the clouds at one moment, `shift` being how far they had drifted, in kilometers.
 @derive(Copy) priv struct Clouds { old: u64, new: u64, out: u64, part: u32, shift: [(f32, f32); 3] }
 
+/// Besides the sky map, these are the inputs of draw_clouds and
+/// the light above and below the clouds in prepare.
+@derive(Copy, Eq) priv struct CloudPicture {
+    shift: (f32, f32)
+    seed: u32
+    cover: f32, emission: f32, warmth: f32
+}
+
 /// Camera movement only changes the shadow pattern when the map center snaps to a new position.
 @derive(Copy, Eq) priv struct CloudShadow {
     shift: (f32, f32)
@@ -511,6 +519,9 @@ pub struct Renderer {
     priv shape_baked: bool
     priv shadow: Option<CloudShadow>
     priv clouds: Clouds
+    /// A picture made with several skies or seeds has no single stamp.
+    priv cloud_done: [Option<CloudPicture>; 3] = [.None, .None, .None]
+    priv cloud_started: Option<CloudPicture> = .None
     /// How far the wind has carried the clouds, in kilometers.
     pub blown: (f64, f64)
     /// Frames since the light last changed.
@@ -1824,7 +1835,19 @@ test "calm clouds keep their shadows until the map center, sun, cover or drift c
         assert r.store.cloud_shape.width == 128 && r.store.cloud_detail.width == 64 && r.store.weather.width == 512
         assert r.steps.contains("cast_cloud_shadows") && r.steps.contains("bake_cloud_shape")
         let _ = r.draw(0.016)?
-        assert !r.steps.contains("cast_cloud_shadows") && r.steps.contains("draw_clouds")
+        assert !r.steps.contains("cast_cloud_shadows") && r.steps.contains("copy_clouds")
+        r.forget()
+        let _ = r.draw(0.016)?
+        assert !r.steps.contains("draw_clouds") && !r.steps.contains("copy_clouds")
+        r.look.warmth += 0.01
+        let _ = r.draw(0.016)?
+        assert r.steps.contains("draw_clouds")
+        r.look.warmth -= 0.01
+        let _ = r.draw(0.016)?
+        assert r.cloud_started is .None
+        r.frame += CLOUD_MAP_PARTS
+        let _ = r.draw(0.016)?
+        assert r.steps.contains("draw_clouds")
         r.camera.eye.x += 0.1
         let _ = r.draw(0.016)?
         assert !r.steps.contains("cast_cloud_shadows")
@@ -1925,6 +1948,8 @@ priv fn Renderer.draw_sky(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
     }
     r.step(w, "sky_map", 512, 512)
     r.sky_of = .Some(r.look)
+    r.cloud_done = [.None, .None, .None]
+    r.cloud_started = .None
 }
 
 priv fn Renderer.sky_is_old(r: Renderer) -> bool {
@@ -1965,12 +1990,27 @@ priv fn Renderer.draw_clouds(mut r: Renderer, w: Work, fresh: bool) needs { icho
     let stride: u32 = if fresh { 1 } else if parts == 4 && r.clouds.part % 4 == 0 { CLOUD_MAP_SHARE / 2 } else { CLOUD_MAP_SHARE }
     let grids: u32 = if stride == CLOUD_MAP_SHARE { parts } else { 1 }
     let side = CLOUD_MAP_SIDE / stride
-    let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "draw_clouds", r.steps.len())
-    for i in 0..grids { ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [r.clouds.part + i, stride, 0, 0], side, side) }
-    ichor.gpu.Gpu.end_pass(pass, r.dev)
-    r.steps.push("draw_clouds")
+    let picture = CloudPicture {
+        shift: r.clouds.shift[r.clouds.out], seed: r.frame / CLOUD_MAP_PARTS
+        cover: r.look.clouds, emission: r.look.emission, warmth: r.look.warmth
+    }
+    if r.clouds.part == 0 { r.cloud_started = .Some(picture) }
+    else if r.cloud_started != .Some(picture) { r.cloud_started = .None }
+    // Keep the interleaving and fade. If the destination doesn't
+    // already match, fill this part even if the previous map has it,
+    // since the light or the seed can still change halfway through.
+    if r.cloud_done[r.clouds.out] != .Some(picture) {
+        let same = r.cloud_done[r.clouds.new] == .Some(picture)
+        r.cloud_done[r.clouds.out] = .None
+        let name = if same { "copy_clouds" } else { "draw_clouds" }
+        let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, name, r.steps.len())
+        for i in 0..grids { ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [r.clouds.part + i, stride, if same { 1 } else { 0 }, 0], side, side) }
+        ichor.gpu.Gpu.end_pass(pass, r.dev)
+        r.steps.push(name.clone())
+    }
     r.clouds.part += parts
     if r.clouds.part >= CLOUD_MAP_PARTS {
+        r.cloud_done[r.clouds.out] = r.cloud_started
         let c = r.clouds
         let old = if fresh { c.out } else { c.new }
         let next: u64 = 0
