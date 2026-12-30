@@ -261,18 +261,55 @@ float history_worth(FRAME, uint at, uint count) {
     return min(float(count), mix(MOST_PATHS, 1.0f, pow(copies, 0.3f)));
 }
 
+// Shadows of cloth that moves may trail behind by about so many meters, or by so many pixels where those are wider.
+#define TRAIL 0.03f
+#define TRAIL_PIXELS 2.0f
+// How little is known any more of the light along the way from a surface to the end of a path, from 0 to 1, since thin cloth on it has moved.
+float way_changed(FRAME, Pixel x, Path p) {
+    if (cloth_here(F) == 0u || (p.tag & PATH_EXISTS) == 0u) return 0.0f;
+    float3 to = (p.tag & PATH_SKY) != 0u ? float3(x.p) + float3(p.p) * 1e4f : float3(p.p);
+    return saturate(cloth_moved_between(F, x.p, to) / max(TRAIL, TRAIL_PIXELS * x.t * F.pixel_angle));
+}
+// The same for one path. One that ends where cloth has moved is of no use, since its end is now behind the cloth or in the air in front of it. That says nothing
+// about the light from there, which `way_changed` is about.
+float path_changed(FRAME, Pixel x, Path p) {
+    if (cloth_here(F) == 0u || (p.tag & (PATH_EXISTS | PATH_SKY | PATH_LIGHT)) != PATH_EXISTS) return way_changed(F, x, p);
+    return cloth_moved_between(F, p.p, p.p) > 0.0f ? 1.0f : way_changed(F, x, p);
+}
+// How little is known of all light of a pixel. The paths around it are as many of each kind as there is light of that kind. Its own is not asked: whether that
+// one goes may not depend on what it is.
+#define CLOTH_PLACES 6
+float cloth_lost(FRAME, uint at, uint before, Pixel x) {
+    if (cloth_here(F) == 0u || F.changes[0].cloth_moves == 0u) return 0.0f;
+    uint rng = random_seed(uint2(at, 1u), F.frame, 65u);
+    int2 size = int2(F.size), p = int2(int(before) % size.x, int(before) / size.x);
+    float sum = 0.0f, known = 0.0f;
+    for (int i = 0; i < CLOTH_PLACES; i++) {
+        float angle = TAU * random(rng), r = 1.5f + 6.0f * random(rng);
+        int2 j = p + int2(floor(r * float2(cos(angle), sin(angle)) + 0.5f));
+        if (any(j < int2(0)) || any(j >= size)) continue;
+        Path q = F.paths[j.y * size.x + j.x];
+        if ((q.tag & PATH_EXISTS) == 0u || !(q.weight > 0.0f)) continue;
+        sum += way_changed(F, x, q);
+        known += 1.0f;
+    }
+    return known > 0.0f ? sum / known : 0.0f;
+}
+
 // The same share for the cells of the light cache around a point of a surface. Single cells have few samples, and neighbors that
 // come to different answers would show as spots.
 #define LOST_PLACES 8
 #define LOST_REACH 1.2f
-float cells_lost(FRAME, float3 p, float3 n, uint at) {
+float cells_lost(FRAME, Pixel x, uint at) {
+    float3 p = x.p, n = unpack_direction(x.ng);
+    uint layer = (pixel_flags(x) & MATERIAL_CLOTH) != 0u ? cloth_layer(F.path_points[at].instance) : 0u;
     uint rng = random_seed(uint2(at, 0u), F.frame, 64u);
     float3 t, b;
     basis(n, t, b);
     float sum = 0.0f, known = 0.0f;
     for (int i = 0; i < LOST_PLACES; i++) {
         float2 u = (random2(rng) - 0.5f) * LOST_REACH;
-        uint cell = cache_find(F, cell_place(F, p + t * u.x + b * u.y, n, float3(random2(rng), random(rng))));
+        uint cell = cache_find(F, cell_place(F, p + t * u.x + b * u.y, n, layer, float3(random2(rng), random(rng))));
         if (cell == NO_HIT) continue;
         sum += 1.0f - exp2(-abs(cell_fell(F.cells[cell].count)));
         known += 1.0f;
@@ -280,23 +317,24 @@ float cells_lost(FRAME, float3 p, float3 n, uint at) {
     return known > 0.0f ? sum / known : 0.0f;
 }
 
-// How much of the light that a pixel had in the last frame is no longer right, from 0 to 1, since lamps changed: from what they
-// do to its surface, and from what the light cache found out about all light around it.
+// How much of the light that a pixel had in the last frame is no longer right, from 0 to 1, since lamps changed or cloth
+// has moved: from what they do to its surface, and from what the light cache found out about all light around it.
 // When only a threshold matters, a direct change over that threshold
 // settles the question without the eight cache probes. Use 1 for the
 // exact share that weights a reservoir.
 float history_lost(FRAME, uint at, uint before, Pixel x, float limit) {
-    if (F.steady_light != 0u || !lamps_changed(F) || x.t < 0.0f) return 0.0f;
-    float lost = 0.0f;
+    if (F.steady_light != 0u || x.t < 0.0f) return 0.0f;
+    float lost = cloth_lost(F, at, before, x);
+    if (!lamps_changed(F) || lost > limit || lost == 1.0f) return lost;
     if (changed_now(F)) {
         Path q = F.paths[before];
         if ((q.tag & PATH_LIGHT) != 0u && is_from_changed(F, float3(q.p))) return 1.0f;
         float3 n = unpack_direction(x.n), v = normalize(F.camera_position - float3(x.p));
         float white = max(luminance(pixel_white(F, x, v)), 0.01f);
-        lost = share_changed_from(luminance(max(unpack_signed_light(q.color), float3(0.0f))) / white, light_changed(F, x.p, n, -1));
+        lost = max(lost, share_changed_from(luminance(max(unpack_signed_light(q.color), float3(0.0f))) / white, light_changed(F, x.p, n, -1)));
         if (lost > limit || lost == 1.0f) return lost;
     }
-    return max(lost, cells_lost(F, x.p, unpack_direction(x.ng), at));
+    return max(lost, cells_lost(F, x, at));
 }
 // From here on the past of a pixel is not worth a look.
 #define ALL_LOST 0.9f

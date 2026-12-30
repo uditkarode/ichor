@@ -92,7 +92,7 @@ KERNEL(patch_trace) {
         bool behind = turns_over(s, rng);
         float3 all, sunless;
         float2 changed;
-        bool known = cache_light_changed(F, s.p, s.ng, 1e6f, rng, all, sunless, rest, changed);
+        bool known = cache_light_changed(F, s.p, s.ng, s.layer, 1e6f, rng, all, sunless, rest, changed);
         if (known) light = sent_back(F, s, dir, sunless, max(all - sunless, float3(0.0f)));
         else {
             float3 sun;

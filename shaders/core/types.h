@@ -452,7 +452,7 @@ struct List { uint count, groups, one, also_one; };
 
 // A first hit whose light is not known yet. `n` is on the side that gets the light, which PENDING_BEHIND says is the far one.
 #define PENDING_BEHIND 32u
-// The high byte of white holds the flags, leaving a word for the pixel.
+// The high byte of `white`, which is halved, holds the flags, and that of `sunny` the layer of cloth.
 struct Pending { packed_float3 p; uint n; uint white; uint pixel; uint sunny; uint rng; };
 // Sunlight at the first point where light enters the skin, and the share of each color reaching the pixel.
 struct Entrance { packed_float2 sun; uint weight; };

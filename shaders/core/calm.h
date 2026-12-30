@@ -68,12 +68,12 @@ float3 calm_lamps_on(FRAME, float3 p, float3 n, float3 ng, float3 back) {
 }
 
 // What the light cache has at a place, blended between the four cells around it.
-float3 calm_cache_on(FRAME, float3 p, float3 n) {
+float3 calm_cache_on(FRAME, float3 p, float3 n, uint layer) {
     float3 t, b, all = float3(0.0f);
     basis(n, t, b);
     float size = cell_size(cell_level(F, p, 0.5f)), weight = 0.0f;
     for (int i = 0; i < 4; i++) {
-        uint at = cache_find(F, cell_place(F, p + (t * ((i & 1) != 0 ? 0.35f : -0.35f) + b * ((i >> 1) != 0 ? 0.35f : -0.35f)) * size, n, float3(0.5f)));
+        uint at = cache_find(F, cell_place(F, p + (t * ((i & 1) != 0 ? 0.35f : -0.35f) + b * ((i >> 1) != 0 ? 0.35f : -0.35f)) * size, n, layer, float3(0.5f)));
         if (at == NO_HIT || (F.cells[at].count & 0xffffu) < 4u) continue;
         all += float3(F.cells[at].sunless) + (lamps_apart(F) ? float3(F.cells_apart[at].light) : float3(0.0f));
         weight += 1.0f;
@@ -93,7 +93,7 @@ float3 calm_side(FRAME, Bounce s, float3 dir, Bounced b, float3 back) {
     float sure = saturate(b.known / CALM_SURE);
     float3 sunless = float3(0.0f);
     if (sure > 0.0f) sunless = (b.light + calm_lamps_on(F, s.p, s.n, s.ng, back)) * sure;
-    if (sure < 1.0f) sunless += calm_cache_on(F, s.p, s.ng) * (1.0f - sure);
+    if (sure < 1.0f) sunless += calm_cache_on(F, s.p, s.ng, s.layer) * (1.0f - sure);
     return sent_back(F, s, dir, sunless, calm_sun_on(F, s.p, s.n, s.ng));
 }
 float3 calm_light(FRAME, Bounce s, float3 dir, bool moves) {
