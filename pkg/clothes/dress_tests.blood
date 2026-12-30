@@ -9,6 +9,26 @@ fn plain_rig() -> ichor.scene.Rig needs { std.sys.Fs, std.test.Asserts } fails {
     s.rigs[0].clone()
 }
 
+test "legs are turned out and feet point down only for trousers" {
+    let jeans = provide { std.sys.Host } { read_example("jeans")? }
+    let skirt = provide { std.sys.Host } { read_example("tube_skirt")? }
+    provide { std.sys.MemFs } {
+        let rig = plain_rig()?
+        let (s, .Some(solid)) = (rig.skeleton, rig.solid) else { std.test.fail_msg("it has no solid"); return }
+        let (a, b) = (body_of(s, solid, [(skirt.clone(), false)])?.0, body_of(s, solid, [(skirt.clone(), false), (jeans.clone(), false)])?.0)
+        let rest = s.places(s.rest)
+        for k in 0..2u64 {
+            assert a.joints.legs[k][2].distance(rest[bone_of(s, if k == 0 { "L Foot" } else { "R Foot" })?].translation) < 1.0e-4
+            let way = b.joints.toes[k].sub(b.joints.legs[k][2])
+            assert b.joints.legs[k][2].x.abs() > a.joints.legs[k][2].x.abs() + 0.04 && (std.f32.atan2(-way.y, math.Vec2.new(way.x, way.z).length()) - FEET_DOWN).abs() < 0.01
+        }
+        // The floor is beneath the soles as they stand, and measures count from there.
+        let low = b.points.fold(std.f32.MAX) { s, p => std.f32.min(s, p.y) }
+        assert low < b.floor - 0.05 && (b.floor - a.floor).abs() < 0.03
+        assert ((b.measures().get("height") ?? 0.0) - (a.measures().get("height") ?? 9.0)).abs() < 0.03
+    }
+}
+
 test "a figure is dressed in a pose of its own, and how its clothes lie is kept" {
     let skirt = provide { std.sys.Host } { read_example("tube_skirt")? }
     provide { std.sys.MemFs } {
