@@ -49,8 +49,8 @@ fn State.set_layouts(s: State, mut d: Desk, mut m: Moving) needs { Call, std.Uns
 }
 
 /// The caller also assigns a texture index before saving Moving.
-fn State.add_layout(s: State, mut d: Desk, image: u64, range: Range, clear: bool) -> Moving needs { Call, std.Unsafe } {
-    let m: Moving = load(s.moving)
+fn State.add_layout(s: State, mut d: Desk, image: u64, range: Range, clear: bool) -> Moving needs { Sys, Call, std.Unsafe } {
+    let m = s.ready_uploads(mut d)
     if m.uploading == 0 {
         s.start(mut d, s.uploader())
         m.uploading = 1

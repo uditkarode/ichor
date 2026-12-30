@@ -118,13 +118,23 @@ test "Vulkan copies can grow either end of a disjoint destination span" {
 }
 
 /// Moving.uploading is zero when idle, one when recording, or
-/// WRITING when a batch still has writes to make visible.
+/// WRITING with writes still to make visible, and SENT until
+/// the uploader and its staging space can be reused.
 priv const WRITING: u32 = 2
+priv const SENT: u32 = 3
+
+/// The next batch needs both the command buffer and the staging space.
+fn State.ready_uploads(s: State, mut d: Desk) -> Moving needs { Sys, Call, std.Unsafe } {
+    let m: Moving = load(s.moving)
+    if m.uploading != SENT { return m }
+    s.flush(mut d)
+    load(s.moving)
+}
 
 /// Fills and clears of new resources can overlap until their first
 /// use or the end of the batch.
-fn State.writes(s: State, mut d: Desk) -> u64 needs { Call, std.Unsafe } {
-    let m: Moving = load(s.moving)
+fn State.writes(s: State, mut d: Desk) -> u64 needs { Sys, Call, std.Unsafe } {
+    let m = s.ready_uploads(mut d)
     if m.uploading == 0 { s.start(mut d, s.uploader()) }
     if m.uploading != WRITING {
         m.uploading = WRITING
@@ -135,8 +145,8 @@ fn State.writes(s: State, mut d: Desk) -> u64 needs { Call, std.Unsafe } {
 
 /// A build may use the buffers just filled. A copy into a texture
 /// may replace its clear. Wait for all those writes together.
-fn State.uploads(s: State, mut d: Desk) -> u64 needs { Call, std.Unsafe } {
-    let m: Moving = load(s.moving)
+fn State.uploads(s: State, mut d: Desk) -> u64 needs { Sys, Call, std.Unsafe } {
+    let m = s.ready_uploads(mut d)
     if m.uploading == 0 { s.start(mut d, s.uploader()) }
     let commands = load<Order>(s.uploader()).commands
     if m.uploading != 1 || m.layouts.count != 0 {
@@ -148,28 +158,56 @@ fn State.uploads(s: State, mut d: Desk) -> u64 needs { Call, std.Unsafe } {
     commands
 }
 
+priv fn State.send_uploads(s: State, mut d: Desk, mut m: Moving) needs { Call, std.Unsafe } {
+    s.set_layouts(mut d, mut m)
+    s.send(mut d, s.uploader())
+    if m.trouble == 0 { m.trouble = load<Order>(s.uploader()).trouble }
+    m.uploading = SENT
+}
+
+/// The frame follows these commands on the same queue. Wait upon
+/// reuse, except for large batches whose temporary blocks go back now.
+fn State.submit_uploads(s: State, mut d: Desk) needs { Sys, Call, std.Unsafe } {
+    if load<UploadBlock>(s.staging).next != 0 { s.finish_uploads(mut d); return }
+    let m: Moving = load(s.moving)
+    if m.uploading == 0 || m.uploading == SENT { return }
+    s.send_uploads(mut d, mut m)
+    store(s.moving, m)
+}
+
 fn State.flush(s: State, mut d: Desk) needs { Sys, Call, std.Unsafe } {
     let m: Moving = load(s.moving)
     if m.uploading == 0 { return }
-    s.set_layouts(mut d, mut m)
-    if m.uploading == WRITING { s.barrier(mut d, load<Order>(s.uploader()).commands) }
-    s.send(mut d, s.uploader())
+    if m.uploading != SENT { s.send_uploads(mut d, mut m) }
     s.finish(mut d, s.uploader())
-    let o: Order = load(s.uploader())
     m.uploading = 0
     m.batch += 1
     m.staged = 0
     m.staging_at = 0
-    if m.trouble == 0 { m.trouble = o.trouble }
+    if m.trouble == 0 { m.trouble = load<Order>(s.uploader()).trouble }
     store(s.moving, m)
+}
+
+priv fn uploading_batch(m: Moving, batch: u64) -> bool {
+    m.uploading != 0 && m.batch == batch
+}
+
+test "freeing an upload waits for its own batch even after submission" {
+    let m = Moving { batch: 3 }
+    assert !uploading_batch(m, 3)
+    for status in [1u32, WRITING, SENT] {
+        m.uploading = status
+        assert uploading_batch(m, 3)
+        assert !uploading_batch(m, 2) && !uploading_batch(m, 0)
+    }
 }
 
 /// Replacing a set of pictures used to submit and wait for each new one
 /// before destroying the old one. Only flush a batch that touches the old
-/// resource. Uploads are synchronous, frames and presentations are not.
+/// resource, even if those uploads are already on their way.
 fn State.before_free(s: State, batch: u64) needs { Sys, Call, std.Unsafe } {
     let m: Moving = load(s.moving)
-    if m.uploading != 0 && m.batch == batch {
+    if uploading_batch(m, batch) {
         let d = s.desk()
         s.flush(mut d)
     }
@@ -235,7 +273,7 @@ test "staging grows on demand within the batch budget" {
 /// The buffer, mapped address, offset and number of whole words or image rows
 /// that fit. A full batch or a failed allocation simply starts a new batch.
 fn State.stage(s: State, mut d: Desk, left: u64, unit: u64) -> (u64, u64, u64, u64) needs { Sys, Call, std.Unsafe } {
-    let m: Moving = load(s.moving)
+    let m = s.ready_uploads(mut d)
     let current = if m.staging_at == 0 { s.staging } else { m.staging_at }
     let block: UploadBlock = load(current)
     assert unit > 0 && unit <= block.held.size

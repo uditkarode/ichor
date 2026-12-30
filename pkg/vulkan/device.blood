@@ -562,9 +562,9 @@ fn stamp(order: u64, timer: u64, ends: bool) needs { Call, std.Unsafe } {
 
 fn State.send(s: State, mut d: Desk, at: u64) needs { Call, std.Unsafe } {
     let o: Order = load(at)
-    // One barrier covers the final pass, subsequent submissions
-    // and host readback, even when the last pass was empty.
-    let pending = o.recording.dispatches.any() || o.steps.mesh_room != 0
+    // One barrier covers the final pass and host readback. Uploads
+    // must also reach the frame that follows on the same queue.
+    let pending = at == s.uploader() || o.recording.dispatches.any() || o.steps.mesh_room != 0
     let stages = if pending { STAGE_HOST | STAGE_ALL } else { STAGE_HOST }
     let after = if pending { ACCESS_HOST_READ | ACCESS_READ | ACCESS_WRITE } else { ACCESS_HOST_READ }
     let memory = d.put(MemoryBarrier { before: ACCESS_WRITE, after })

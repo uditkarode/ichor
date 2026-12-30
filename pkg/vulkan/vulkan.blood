@@ -441,7 +441,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
     fn begin(dev: ichor.gpu.Device) -> ichor.gpu.Cmd {
         let s: State = load(dev.raw)
         let d = s.desk()
-        s.finish_uploads(mut d)
+        s.submit_uploads(mut d)
         let m: Moving = load(s.moving)
         if m.made > 0 {
             s.keep_pipelines()
