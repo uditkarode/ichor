@@ -88,9 +88,10 @@ export interface HoldMade { grip: string; thumb: V3; at: V3 | null; thick: numbe
 export interface Filling {
   models: ModelMade[]
   things: { name: string; kind: string; model: string; spare?: boolean; body: "still" | "loose" | "thin" | "flying"; /** What its kind says of these, which goes before what its models say. */ weight: number | null; made_of: string | null; /** For what goes into a hand, one for each of `forms`. */ holds: HoldMade[]; worn: { on: string; shift: V3; long: boolean } | null; at: V3; turn: Q4; shown: boolean; /** The models that a pose can show it with, its own first. */ forms: string[]; /** For what drives: see `Drives` in pkg/game/machines.blood. */ drives?: object }[]
-  people: { name: string; kind: string; figure: string; at: V3; heading: number; spare?: boolean }[]
+  people: { name: string; kind: string; figure: string; /** Meters that they are high when they stand. */ tall: number; at: V3; heading: number; spare?: boolean; /** The garments that they can come to wear. */ wardrobe?: readonly string[] }[]
   /** The figure of the player, or nothing for a player whose body is not shown. */
   player: string | null
+  player_wardrobe?: readonly string[]
   /** The models that fly in effects, and the lamp of these with how many there are of it. */
   pieces?: string[]
   glows?: { model: string; count: number }

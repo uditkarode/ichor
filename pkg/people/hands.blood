@@ -174,7 +174,6 @@ fn bend_fingers(k: Kind, mut poses: Vec<ichor.scene.Pose>, hand: u64, f: Fist, m
     for n in 0..5u64 {
         for j in 0..3u64 {
             let i = k.body.fingers[hand][n][j]
-            if i == 0 { continue }
             let to = if n == 0 {
                 let q = THUMB_OPEN[j].nlerp(THUMB_OVER[j], f.thumb)
                 math.Quat.from_xyzw(q.x * side, q.y * side, q.z, q.w)

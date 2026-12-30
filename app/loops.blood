@@ -13,7 +13,9 @@ fn Hearing.keep_on(mut h: Hearing, all: [ichor.game.Sounding]) {
         let found = false
         for x in all {
             if x.key != l.asked.key { continue }
+            let placed = l.asked.placed || x.placed
             l.asked = x.clone()
+            l.asked.placed = placed
             found = true
         }
         if !found && l.voice is .Some(id) { h.mixer.end(id) }
@@ -36,7 +38,7 @@ fn Hearing.run_loops(mut h: Hearing, ear: math.Vec3, seconds: f32) {
                 h.mixer.end(id)
                 h.loops[i].voice = .None
             } else {
-                h.mixer.move_to(id, at)
+                if std.mem.replace(mut h.loops[i].asked.placed, false) { h.mixer.put_at(id, at) } else { h.mixer.move_to(id, at) }
                 h.mixer.set_loud(id, loud)
                 h.mixer.set_pitch(id, h.loops[i].asked.pitch)
             }

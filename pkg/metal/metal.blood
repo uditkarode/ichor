@@ -522,6 +522,8 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
 
     fn barrier(pass: ichor.gpu.Pass) { Mtl.memory_barrier(obj(pass.raw), BARRIER_BUFFERS | BARRIER_TEXTURES) }
 
+    fn shader_barrier(pass: ichor.gpu.Pass) { Mtl.memory_barrier(obj(pass.raw), BARRIER_BUFFERS) }
+
     fn copy_texture_to_buffer(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, t: ichor.gpu.Texture, b: ichor.gpu.Buffer) {
         let e = Mtl.blit_encoder(obj(cmd.raw))
         Mtl.wait_fence(e, obj(dev.fence))

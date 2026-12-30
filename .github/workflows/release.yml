@@ -39,7 +39,7 @@ jobs:
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
 
-      # The libraries are for Blender, MediaPipe and Open3D, which make the models of some games.
+      # The libraries are for Blender and Open3D, which make the models of some games.
       - name: Install the tools
         run: |
           sudo apt-get update -q

@@ -27,11 +27,8 @@
 // Fine threads without twist, one over and one under, with a soft gloss: scarves and light curtains.
 #define FABRIC_SILK 14u
 #define FABRICS 15u
-// What someone changed to be no fabric, whatever a mask says of it.
+// What someone changed to be no fabric, whatever a picture says of it.
 #define NO_FABRIC_AT_ALL 15u
-
-// A mask of a person numbers what is worn from 1 on: see `tools/people.py`.
-uint worn_fabric(uint cloth) { return cloth == 1u ? FABRIC_JERSEY : cloth == 2u ? FABRIC_TWILL : cloth == 3u ? FABRIC_COTTON : NO_FABRIC; }
 
 // Half a turn has so many ways for the warp to run. Where a garment turns slowly, its threads stay straight and break between two of them,
 // as they do where a tailor sews two pieces together.
@@ -62,10 +59,13 @@ float2 warp_at(FRAME, Material m, float2 uv) {
 // Pixels wider than this share of a picture show the mean of all threads.
 #define THREADS_SEEN 0.08f
 
+// Whether the weft lies on top on the back of a fabric, as most of the warp does on its face. The face is the side that its triangles turn counterclockwise.
+bool weft_behind(uint fabric) { return fabric == FABRIC_TWILL || fabric == FABRIC_DENIM || fabric == FABRIC_SATIN; }
+
 // A place on a bolt of cloth, across its warp and along it in meters, how that changes over the surface, and which ways across and along
 // are in the world. `n` is the side that is seen. Where nothing says how threads run they are not `said`, and the warp is only some way.
-struct Bolt { float2 at; float3 dx, dy, across, warp; bool said; };
-Bolt bolt_at(FRAME, uint instance, uint3 v, float2 bary, float3 e1, float3 e2, float3 n, float2 way) {
+struct Bolt { float2 at; float3 dx, dy, across, warp; bool said, turned; };
+Bolt bolt_at(FRAME, uint instance, uint3 v, float2 bary, float3 e1, float3 e2, float3 n, float2 way, uint fabric) {
     if (v.x >= F.first_blown) v -= F.wind_shifts[instance - F.first_swing];
     else if (v.x >= F.first_bent) v -= F.figure_parts[instance - F.first_figure].rest_shift;
     v -= F.first_cloth;
@@ -85,6 +85,7 @@ Bolt bolt_at(FRAME, uint instance, uint3 v, float2 bary, float3 e1, float3 e2, f
     b.dx = g1 * dot(d1, side) + g2 * dot(d2, side);
     b.dy = g1 * dot(d1, way) + g2 * dot(d2, way);
     b.said = dot(b.dy, b.dy) > 0.0f;
+    b.turned = weft_behind(fabric) && dot(area, n) < 0.0f;
     if (!b.said) {
         basis(n, b.across, b.warp);
         return b;
@@ -95,6 +96,16 @@ Bolt bolt_at(FRAME, uint instance, uint3 v, float2 bary, float3 e1, float3 e2, f
     if (dot(b.dx, b.across) < 0.0f) {
         b.at.x = -b.at.x;
         b.dx = -b.dx;
+    }
+    // Where the warp goes over three threads and under one, the weft does so on the back. That is the same picture after a quarter turn.
+    if (b.turned) {
+        float2 seen = b.at;
+        float3 dx = b.dx, across = b.across;
+        b.at = float2(seen.y, -seen.x);
+        b.dx = b.dy;
+        b.dy = -dx;
+        b.across = b.warp;
+        b.warp = -across;
     }
     return b;
 }

@@ -51,7 +51,7 @@ test "a door that swings pushes loose things ahead of it, and makes the player g
     for _ in 0..30 { m.walk(mut p, math.Vec3.ZERO, 0.0, 1.0 / 60.0)? }
     for i in 0..60 {
         let angle = -1.6 * (i.to_f32() + 1.0) / 60.0
-        m.put(door, leaf_at(angle), turned(angle))?
+        m.put(door, leaf_at(angle), turned(angle), false)?
         m.walk(mut p, math.Vec3.ZERO, 0.0, 1.0 / 60.0)?
         m.step(1.0 / 60.0)?
         assert m.where_is(door)?.at.distance(leaf_at(angle)) < 1.0e-5
@@ -63,6 +63,24 @@ test "a door that swings pushes loose things ahead of it, and makes the player g
     let beside = seen(p.at)
     assert std.f32.hypot(std.f32.max(beside.x - 0.0225, 0.0), std.f32.max(beside.z - 0.9, 0.0)) > 0.22
     assert m.within(p.at.add(math.Vec3.new(0.0, 1.0, 0.0)), math.Vec3.new(0.1, 0.3, 0.1), 0.0, .None)?.things.len() == 0
+}
+
+test "what lies on something that moves goes along, and stays behind when that is put somewhere" {
+    for placed in [false, true] {
+        let m = hall()?
+        let slab = m.add_thing(thing("slab", Form { movers: [(0, math.Transform.IDENTITY)], ..box_of(3.0, 0.2, 1.0) }, .Still, math.Vec3.ZERO))?
+        let box = m.add_thing(thing("box", box_of(0.2, 0.2, 0.2), .Loose, math.Vec3.new(0.0, 0.2, 0.0)))?
+        for _ in 0..30 { m.step(1.0 / 60.0)? }
+        // The same small steps, at 0.6 meters a second.
+        for i in 0..60 {
+            m.are_seen()
+            m.put(slab, math.Vec3.new(-0.01 * (i + 1).to_f32(), 0.0, 0.0), math.Quat.IDENTITY, placed)?
+            assert m.places()?.any(|p| p.put) == placed
+            m.step(1.0 / 60.0)?
+        }
+        let went = m.where_is(box)?.at.x
+        assert if placed { went.abs() < 0.001 } else { went < -0.5 }
+    }
 }
 
 test "a small thing that is thrown at a shut door stays on this side of it" {
@@ -81,12 +99,12 @@ test "whoever stands between a door and a wall comes out of there" {
     // The hinge is 0.1 m from the wall, and the door opens until it is along the wall.
     let hinge = math.Vec3.new(1.9, 0.0, 0.0)
     let door = m.add_thing(thing("door", box_of(0.045, 2.0, 0.9), .Still, hinge.add(leaf_at(1.5))))?
-    m.put(door, hinge.add(leaf_at(1.5)), turned(1.5))?
+    m.put(door, hinge.add(leaf_at(1.5)), turned(1.5), false)?
     let p = Pawn.new(math.Vec3.new(1.6, 0.0, 0.5))
     for _ in 0..30 { m.walk(mut p, math.Vec3.ZERO, 0.0, 1.0 / 60.0)? }
     for i in 0..60 {
         let angle = 1.5 - 1.5 * (i.to_f32() + 1.0) / 60.0
-        m.put(door, hinge.add(leaf_at(angle)), turned(angle))?
+        m.put(door, hinge.add(leaf_at(angle)), turned(angle), false)?
         m.walk(mut p, math.Vec3.ZERO, 0.0, 1.0 / 60.0)?
         m.step(1.0 / 60.0)?
     }
@@ -145,7 +163,7 @@ priv fn door_and_box() -> Motion fails { MotionError } {
 priv fn swing_on(mut m: Motion) -> u64 fails { MotionError } {
     for i in 0..60 {
         let angle = -0.6 - 0.01 * i.to_f32()
-        m.put(0, leaf_at(angle), turned(angle))?
+        m.put(0, leaf_at(angle), turned(angle), false)?
         m.step(1.0 / 60.0)?
     }
     m.fingerprint()?
@@ -158,10 +176,10 @@ test "things are saved with their modes, their forms and what moves them" {
     assert m.fingerprint()? != start
     for i in 0..30 {
         let angle = -0.02 * (i.to_f32() + 1.0)
-        m.put(0, leaf_at(angle), turned(angle))?
+        m.put(0, leaf_at(angle), turned(angle), false)?
         m.step(1.0 / 60.0)?
     }
-    m.put(0, leaf_at(-0.6), turned(-0.6))?
+    m.put(0, leaf_at(-0.6), turned(-0.6), false)?
     let saved = m.save()
     let end = swing_on(mut m)?
     m.set_mode(0, .Gone)?

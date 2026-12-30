@@ -208,9 +208,11 @@ fn Session.get(s: Session, name: str) -> Option<f32> {
 
 fn Session.put(mut s: Session, name: str, v: f32) {
     match name {
-        "eye.x" => { s.r.camera.eye.x = v }
-        "eye.y" => { s.r.camera.eye.y = v }
-        "eye.z" => { s.r.camera.eye.z = v }
+        "eye.x" | "eye.y" | "eye.z" => {
+            let e = s.r.camera.eye
+            s.r.camera.eye = match name { "eye.x" => math.Vec3.new(v, e.y, e.z), "eye.y" => math.Vec3.new(e.x, v, e.z), _ => math.Vec3.new(e.x, e.y, v) }
+            s.hearing.mixer.put_ear()
+        }
         "yaw" => { s.yaw = v }
         "pitch" => { s.pitch = std.f32.clamp(v, -89.0, 89.0) }
         "roll" => { s.r.camera.roll = v * RADIANS }
@@ -584,12 +586,17 @@ fn Session.live(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.scrip
     if plays { s.play_on(seconds)? } else {
         s.people.brace(mut s.motion, seconds)?
         s.motion.step(seconds)?
-        for p in s.motion.places()? { s.r.world.place(p.mover, p.to_world, p.shown) }
+        for p in s.motion.places()? {
+            s.r.world.place(p.mover, p.to_world, p.shown)
+            if p.put { s.r.world.was_put(p.mover) }
+        }
+        s.motion.are_seen()
         if s.player.on { s.look_out(seconds) }
     }
     s.motion_ms = (std.perf.now_ns() - moved).to_f64() / 1000000.0
     let began = std.perf.now_ns()
-    s.people.step(mut s.motion, if s.player.on { s.player.eyes() } else { s.r.camera.eye }, seconds * s.pace())?
+    let player: Option<ichor.crowd.Other> = if s.player.on { .Some(ichor.crowd.Other { at: s.player.pawn.at, speed: s.player.pawn.velocity }) } else { .None }
+    s.people.step(mut s.motion, if s.player.on { s.player.eyes() } else { s.r.camera.eye }, player, seconds * s.pace())?
     s.people_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
     s.people.settle(mut s.r.world)
     if plays {
@@ -915,7 +922,14 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
                 j.end_object()
             }
             j.end_array()
-            put_names(mut j, "clips", [m.clip.name.clone() for m in s.people.cast.moves])
+            let clips: Vec<str> = []
+            for m in s.people.cast.moves { if !clips.contains(m.clip.name) { clips.push(m.clip.name.clone()) } }
+            put_names(mut j, "clips", clips)
+        }
+        "wears" => {
+            let n = number("index", w.plain[0])?
+            if n < 0.0 || n >= s.people.all.len().to_f32() { fail Refused { why: "there is no person ${w.plain[0]}. The command people lists them", example: "people" } }
+            s.tell_clothes(n.to_u64(), w.text("out"), mut j)?
         }
         "person" => {
             let n = number("index", w.plain[0])?
@@ -931,7 +945,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             let clip: Option<u64> = .None
             if w.text("clip") is .Some(name) {
                 clip = s.people.cast.find(a.kind, name)
-                if clip is .None { fail Refused { why: "there is no clip $name", valid: [m.clip.name.clone() for m in s.people.cast.moves] } }
+                if clip is .None { fail Refused { why: "there is no clip $name for ${s.people.cast.kinds[a.kind].name}", valid: s.people.cast.names(a.kind) } }
             }
             let doing: Option<ichor.people.Doing> = .None
             if w.text("doing") is .Some(name) { for d in DOINGS { if d.0 == name { doing = .Some(d.1) } } }
