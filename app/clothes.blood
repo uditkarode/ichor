@@ -29,6 +29,8 @@ struct Wearer {
     garments: Vec<ichor.clothes.Garment>
     /// For those of the wardrobe that are things, their numbers in `Closet.loose`. They come after all others.
     things: Vec<Option<u64>>
+    /// All that they come to have on together in this place.
+    outfits: Vec<Vec<On>>
     racks: Vec<Rack> = []
     /// What the rules say that they wear, with the colors, and the same by numbers.
     worn: Vec<ichor.game.Wear> = []
@@ -96,13 +98,39 @@ fn Closet.new(s: ichor.scene.Scene, people: People, filling: ichor.game.Filling,
             garments.push(out.loose[n].garment.clone())
             things.push(.Some(n))
         }
+        let outfits: Vec<Vec<On>> = []
+        for o in wardrobe.outfits {
+            let on: Vec<On> = []
+            for x in o { if out.part_at(names, things, x) is .Some(n) { on.push(On { garment: n.to_u32(), tucked: x.tucked }) } }
+            // One with a kind of thing that this place does not have is for another place.
+            if on.len() == o.len() { outfits.push(move on) }
+        }
         let dummy = Dummy { file: figure_file(figures, figure)? ?? "", skeleton: rig.skeleton.clone(), solid }
         // The rules count the player as 1, and the characters from 2 on.
         let told = if i < filling.people.len() { i + 2 } else { 1 }
-        out.wearers.push(Wearer { name: name.clone(), kind: kind.clone(), who, told, at: people.all[who].now.at, dummy, wardrobe: names, files, garments, things })
+        out.wearers.push(Wearer { name: name.clone(), kind: kind.clone(), who, told, at: people.all[who].now.at, dummy, wardrobe: names, files, garments, things, outfits })
     }
     out
 }
+
+/// The number that a part of an outfit has among the garments `names`, of which `things` tells those that are things.
+priv fn Closet.part_at(c: Closet, names: [str], things: [Option<u64>], x: ichor.game.OutfitPart) -> Option<u64> {
+    for i in 0..names.len() {
+        let is_it = if things[i] is .Some(n) { c.loose[n].kind == x.kind } else { x.kind == "" && names[i] == x.garment }
+        if is_it { return .Some(i) }
+    }
+    .None
+}
+
+/// The name of the file that tells how garments of someone lie when they have them on together, and what another process has to know to work that out.
+fn Wearer.asks(w: Wearer, on: [On]) -> (str, Dressing) {
+    let outfit = [(w.garments[o.garment.to_u64()].clone(), o.tucked) for o in on]
+    let clothes = [Hung { file: w.files[o.garment.to_u64()].clone(), tucked: o.tucked } for o in on]
+    (ichor.clothes.kept_name(w.dummy.skeleton, w.dummy.solid, outfit), Dressing { figure: w.dummy.file.clone(), clothes })
+}
+
+/// What there is to say of clothes that someone can't have on together.
+fn Wearer.cannot(w: Wearer, on: [On], why: str) -> str { "${w.name} can't put on ${std.text.join([w.wardrobe[o.garment.to_u64()].clone() for o in on], ", ")}: $why" }
 
 /// How rough skin is for cloth, as `rough` of `ichor.cloth.Solid` has it.
 const SKIN_ROUGH: f32 = 0.8
@@ -271,8 +299,8 @@ fn Closet.wear(mut c: Closet, told: u64, worn: [ichor.game.Wear]) {
             if x.as_it_is { slips.push(i.to_u32()) }
         } }
         c.wearers[k].slips = move slips
-        let outfit = [(c.wearers[k].garments[o.garment.to_u64()].clone(), o.tucked) for o in wants]
-        c.wearers[k].asked = ichor.clothes.kept_name(c.wearers[k].dummy.skeleton, c.wearers[k].dummy.solid, outfit)
+        let (name, _) = c.wearers[k].asks(wants)
+        c.wearers[k].asked = name
         c.wearers[k].worn = [x.clone() for x in worn]
         c.wearers[k].wants = move wants
     }
@@ -354,8 +382,8 @@ fn Closet.changes(mut c: Closet, mut told: Vec<str>) -> Vec<Change> needs { std.
         }
         if is_outfit(c.wearers[i].puts_on, wants) || is_outfit(c.wearers[i].never, wants) { continue }
         let w = c.wearers[i]
-        let asked = Dressing { figure: w.dummy.file.clone(), clothes: [Hung { file: w.files[o.garment.to_u64()].clone(), tucked: o.tucked } for o in wants] }
-        let answer = try { c.drapes.ask(w.asked, asked)? } catch { std.sys.IoError { path, kind } => DrapeAnswer.Never { why: "$path: $kind" } }
+        let (name, asked) = w.asks(wants)
+        let answer = try { c.drapes.ask(name, asked)? } catch { std.sys.IoError { path, kind } => DrapeAnswer.Never { why: "$path: $kind" } }
         match answer {
             .Known { lies } => {
                 let gives = taken_over(lies.points, wants, has)
@@ -365,7 +393,7 @@ fn Closet.changes(mut c: Closet, mut told: Vec<str>) -> Vec<Change> needs { std.
             }
             .Later => {}
             .Never { why } => {
-                told.push("${w.name} can't put on ${std.text.join([w.wardrobe[o.garment.to_u64()].clone() for o in wants], ", ")}: $why")
+                told.push(w.cannot(wants, why))
                 c.wearers[i].never = .Some(wants)
             }
         }

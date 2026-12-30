@@ -47,7 +47,7 @@ import { bring, expire, itemsOf, removePerson, removeThing, spawn } from "./spaw
 import type { Spares, SpawnDef } from "./spawn.js"
 import { gestureNames, isGesture, isStance, mostOf, secondsOf, showStance, STANCES, stanceNames } from "./stances.js"
 import type { StanceState } from "./stances.js"
-import { canWear, putOn } from "./clothes.js"
+import { canWear, needWithout, putOn } from "./clothes.js"
 import type { Clothes, Wardrobe } from "./clothes.js"
 import { MENUS } from "./menu.js"
 import type { Menu } from "./menu.js"
@@ -643,6 +643,7 @@ export class World {
         w.meddle()
         const t = me(o), where = w.relation(to)
         if (t.spawned && t.gone) throw new Refusal(`${t.name} was removed, and what was spawned does not come back`, { example: `world.spawn("${t.kind}", { at: self.at })` })
+        needWithout(w, t)
         // Something spawned goes right to a point, as fast as that can be, for what moves in each tick.
         if (t.spawned && Array.isArray(where["at"]) && Object.keys(where).every(k => k === "at" || k === "facing" && typeof where["facing"] === "number")) { w.letGo(t); w.place(t, where["at"] as V3, where["facing"] === undefined ? t.turn : byHeading(where["facing"] as number * RADIANS)); return }
         const p = w.map.resolve(t.name, t.kind, where)
@@ -651,7 +652,7 @@ export class World {
         w.place(t, p.at, p.turn)
         if (who) layDown(w, who, t)
       },
-      remove: o => removeThing(w, me(o)),
+      remove: o => { needWithout(w, me(o)); removeThing(w, me(o)) },
       stick: (o, to?) => { const t = me(o); if (!t.gone && !t.holder) stick(w, t, to === undefined || to === null ? null : w.one(to)) },
       show: (o, copies: Copies, how: { model: string }) => w.spread(me(o), copies, how.model),
       push: (o, speed: V3) => w.push(me(o), speed),
@@ -711,6 +712,7 @@ export class World {
       drop: (o, what) => {
         const t = w.thingOf(what)
         if (t.holder !== me(o).name) return
+        needWithout(w, t)
         w.letGo(t)
         const at = add(me(o).at, scale(ahead(me(o).heading), 0.5))
         w.place(t, [at[0], host.top([at[0], at[1] + 1, at[2]]) ?? at[1], at[2]], byHeading(me(o).heading))

@@ -248,7 +248,7 @@ const calls: Record<string, (text: string) => unknown> = {
     const def = files.places.get(name)!
     const things: Filling["things"] = []
     const people: Filling["people"] = []
-    ready = wardrobes(files, paths)
+    ready = wardrobes(files)
     const dressed = (kind: string): { wardrobe?: Wardrobe } => (canWear(ready[kind]) ? { wardrobe: ready[kind]! } : {})
     const models = new Set<string>()
     for (const t of arrival?.items ?? []) {
@@ -303,12 +303,6 @@ const calls: Record<string, (text: string) => unknown> = {
     laidOut.add(name)
     found.failed.push(...problems.map(told))
     return { filling, problems: problems.map(told) }
-  },
-
-  /** What each kind of character, and "player", has on when the place that was filled last begins, for those who can wear something. */
-  engine_wears() {
-    const { files } = game()
-    return Object.entries(ready).filter(([, w]) => canWear(w)).map(([kind]) => ({ kind, wears: clothesOf(files, kind).worn }))
   },
 
   /** The plan of the place that was filled last, for a person or an agent to look at: what to answer, and the parts of its picture. */
