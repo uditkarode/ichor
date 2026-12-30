@@ -107,3 +107,13 @@ test "the list and THIRD_PARTY.md tell of the same works" {
         assert missing.len() == 0
     }
 }
+
+test "the list tells who made the threads of every fabric" {
+    let s = provide { std.sys.Host } { sources_of(".")? }
+    for i in 1..ichor.scene.FABRICS.len() {
+        for kind in ["look", "lean"] {
+            let file = "assets/fabrics/${ichor.scene.FABRICS[i]}_$kind.dds"
+            if s.of_file(file) is .None { std.test.fail_msg("nobody says who made $file") }
+        }
+    }
+}
