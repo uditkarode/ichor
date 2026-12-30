@@ -115,12 +115,12 @@ test "the inside of a faced piece has a place of its own on the sheet of colors"
             let p = g.panels[i].clone()
             // Four places on the leaf, on the outside and mirrored on the inside.
             for x in [-0.15f32, -0.05, 0.04, 0.17] {
-                let at = p.bolt(math.Vec2.new(x, 0.06), true)
+                let at = p.bolt(math.Vec2.new(x, 0.02), true)
                 let .Some(back) = a.backs[i] else { std.test.fail_msg("the collar has no inside"); return }
                 for q in [at.add(a.shifts[i]), math.Vec2.new(-at.x, at.y).add(back)] {
                     let (u, v) = ((q.x / step).to_u64(), w.height - 1 - (q.y / step).to_u64())
                     let of_ = w.of[v * w.width + u].to_u64()
-                    if of_ != i { std.test.fail_msg("piece $of_ is there instead of the collar") }
+                    if of_ != i { std.test.fail_msg("piece $of_ is at $x instead of the collar, at pixel $u $v of ${w.width} x ${w.height}, which is ${q.x} ${q.y} of ${a.size.x} ${a.size.y}") }
                 }
             }
         }
@@ -313,5 +313,25 @@ test "what is folded over or left over on the inside lies on cloth, on bodies of
         let told = "${faults.len()} places"
         for x in faults { if told.len() < 1600 { told = "$told\n$x" } }
         if faults.len() > 0 { std.test.fail_msg(told) }
+    }
+}
+
+test "between two layers that lie on each other nothing of the jacket is thick, and their edges are" {
+    provide { std.sys.Host } {
+        let g = load_garment(JACKET)?
+        let m = maker(g, laid_out(g, SIZE), DISTANCES[0])
+        let pairs = ["${g.piece(c.low).name} ${g.piece(c.high).name}" for c in m.covers]
+        for p in ["front_right front_left", "front_yoke_right front_yoke_left", "cuff_left cuff_left", "front_left pocket_left", "front_left flap_left", "pocket_left flap_left"] { if !pairs.any(|q| q == p) { std.test.fail_msg("$p are not among ${pairs.len()} covers"); return } }
+        let (at, low) = (0u32, 0u32)
+        for i in 0..g.panels.len().to_u32() { if g.panels[i.to_u64()].name == "front_left" { at = i }; if g.panels[i.to_u64()].name == "front_right" { low = i } }
+        let edge = g.piece(at).corners.fold(0.0f32) { s, c => std.f32.min(s, c.x) }
+        for y in [0.05f32, 0.15, 0.25] {
+            // The left front lies on the right one, whose place there is as far on the other side of the middle.
+            let under = math.Vec2.new(edge + 0.012, y)
+            let far_ = [m.gives_way(low, math.Vec2.new(edge - 0.010, y), 0.001), m.gives_way(low, math.Vec2.new(edge, y), 0.001), m.gives_way(low, under, 0.001), m.gives_way(low, under, -0.001)]
+            if far_[0] != 0.001 || far_[1] < 0.0 || far_[1] > 0.0004 || far_[2] != 0.0 || far_[3] != -0.001 { std.test.fail_msg("the lower front is ${far_[0]} ${far_[1]} ${far_[2]} ${far_[3]} out at $y") }
+            let own = [m.gives_way(at, math.Vec2.new(edge + 0.001, y), -0.001), m.gives_way(at, under, -0.001), m.gives_way(at, under, 0.001), m.gives_way(at, math.Vec2.new(-edge + 0.03, y), -0.001)]
+            if own[0] != -0.001 || own[1] != 0.0 || own[2] != 0.001 || own[3] != -0.001 { std.test.fail_msg("the upper front is ${own[0]} ${own[1]} ${own[2]} ${own[3]} out at $y") }
+        }
     }
 }
