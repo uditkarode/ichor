@@ -2,12 +2,12 @@
 /// and are the same whenever it is drawn.
 namespace ichor.clothes
 
-/// On photos of a T-shirt that was washed and worn there is about one on so many square meters, they are so long and so wide, and a crest stands up by
-/// this share of the width at most. As many go in as out.
-priv const CREASE_EVERY: f32 = 0.0045
-priv const CREASE_LONG: (f32, f32) = (0.030, 0.090)
-priv const CREASE_WIDE: (f32, f32) = (0.013, 0.022)
-priv const CREASE_HIGH: f32 = 0.06
+/// One is on so many square meters, they are so long and so wide, and a crest stands up by this share of the width at most. As many go in as out. With
+/// half of them, plain cloth in a studio's light is as uneven as the chest of a T-shirt on a photo: by 0.8 % for waves from 2 to 8 cm.
+priv const CREASE_EVERY: f32 = 0.0018
+priv const CREASE_LONG: (f32, f32) = (0.040, 0.160)
+priv const CREASE_WIDE: (f32, f32) = (0.011, 0.028)
+priv const CREASE_HIGH: f32 = 0.11
 
 /// A number between two others that is always the same for the same seed and place.
 priv fn one_of(within: (f32, f32), seed: u32, i: i64) -> f32 { within.0 + (within.1 - within.0) * chance(seed, i) }

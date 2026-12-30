@@ -265,15 +265,15 @@ test "small creases are spread over the panels as strong as the file says, and n
         assert all.ridges.len() == half.ridges.len()
         let (out, area) = (0u64, 0.0f32)
         for i in 0..all.shapes.len() - 1 { let b = all.shapes[i].border; for k in 0..b.len() { area += cross(b[k], b[(k + 1) % b.len()]) * 0.5 } }
-        // About one on 45 square centimeters, without those that a seam is in the way of.
+        // About one on 18 square centimeters, without those that a seam is in the way of.
         let every = area / all.ridges.len().to_f32()
-        if every < 0.0045 || every > 0.0090 { std.test.fail_msg("there is a crease on every $every square meters") }
+        if every < 0.0018 || every > 0.0045 { std.test.fail_msg("there is a crease on every $every square meters") }
         for k in 0..all.ridges.len() {
             let c = all.ridges[k]
             let half_ = math.Vec2.new(std.f32.cos(c.turn), std.f32.sin(c.turn)).scale(c.size.x * 0.5)
             let border = all.shapes[c.piece.to_u64()].border
             assert is_inside(border, c.at.sub(half_)) && is_inside(border, c.at.add(half_))
-            assert (half.ridges[k].amount * 2.0 - c.amount).abs() < 1.0e-5 && c.amount.abs() * CREASED * c.size.y < 0.0015
+            assert (half.ridges[k].amount * 2.0 - c.amount).abs() < 1.0e-5 && c.amount.abs() * CREASED * c.size.y < 0.0032
             if c.amount > 0.0 { out += 1 }
         }
         assert out * 10 > all.ridges.len() * 4 && out * 10 < all.ridges.len() * 6
