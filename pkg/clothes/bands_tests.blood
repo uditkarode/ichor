@@ -1,20 +1,9 @@
-/// Tests of bands that are cut in a bow.
+/// Tests of bands that are cut in a bow, on the waistband of the jeans.
 namespace ichor.clothes
-
-/// The jeans with their waistband in a bow, whose ends are 4 cm higher than its middle.
-priv fn bowed_jeans() -> Garment needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
-    let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
-    let band = (g.find("waistband") ?? 0).to_u64()
-    let corners = g.panels[band].corners.clone()
-    let (low, high) = (corners.fold(1.0f32) { s, c => std.f32.min(s, c.x) }, corners.fold(0.0f32) { s, c => std.f32.max(s, c.x) })
-    for i in 0..corners.len() { let x = (corners[i].x * 2.0 - low - high) / (high - low); g.panels[band].corners[i].y += x * x * 0.04 }
-    g.find_bows()
-    g
-}
 
 test "a band that is cut in a bow is fitted to the edges that it is sewn to" {
     provide { std.sys.Host } {
-        let g = bowed_jeans()?
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
         let band = g.find("waistband") ?? 0
         for (tall, wide) in [(1.75f32, 1.0f32), (1.6, 0.9), (1.9, 1.25)] {
             let own = g.graded(plain_body(tall, wide).measures())?
@@ -33,7 +22,7 @@ test "a band that is cut in a bow is fitted to the edges that it is sewn to" {
 
 test "a band that is cut in a bow lies straight around the body" {
     provide { std.sys.Host } {
-        let g = bowed_jeans()?
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
         let p = g.panels[(g.find("waistband") ?? 0).to_u64()].clone()
         assert p.bow.len() > 0
         for q in p.border(0.01).0 { let back = p.lying_at(p.lies(q)); if back.distance(q) > 0.0005 { std.test.fail_msg("${q.x} ${q.y} comes back as ${back.x} ${back.y}") } }
@@ -50,7 +39,7 @@ test "a band that is cut in a bow lies straight around the body" {
         if high - low > 0.0005 || (right - left - long).abs() > 0.002 { std.test.fail_msg("it lies between $low and $high, and is ${right - left} long instead of $long") }
         let above = p.lies(p.lying_at(math.Vec2.new((left + right) * 0.5, low + 0.03)))
         assert (above.y - low - 0.03).abs() < 0.001
-        // Nothing of the garment as it was drawn is a bow.
-        assert load_garment("assets/clothes/jeans/jeans.garment.json")?.panels.all(|p| p.bow.len() == 0)
+        // Nothing else of the jeans is a bow.
+        for q in g.panels { assert (q.bow.len() > 0) == (q.name == "waistband") }
     }
 }
