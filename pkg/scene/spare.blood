@@ -38,7 +38,7 @@ priv struct Search {
 }
 
 priv fn Search.note(mut x: Search, list: str, field: str, of: str) {
-    for f in mut x.found { if f.0 == list && f.1 == field { f.2.push(of.clone()); return } }
+    for f in mut x.found { if f.0 == list && f.1 == field { if !f.2.contains(of) { f.2.push(of.clone()) }; return } }
     x.found.append_move([(list.clone(), field.clone(), [of.clone()])])
 }
 
