@@ -1,0 +1,13 @@
+{
+  "person": "woman",
+  "bones": "rocketbox.bones.json",
+  "materials": {
+    "f001_body": {"layer": "body", "labels": "f001_body.png", "threads": "f001_body_threads.png"},
+    "f001_head": {"layer": "head", "labels": "f001_head.png", "strands": "f001_head_strands.png", "eye": {"middle": [0.2637, 0.9325], "wide": 0.045}},
+    "f001_opacity": {"layer": "hair", "labels": "f001_opacity.png", "strands": "f001_opacity_strands.png"}
+  },
+  "hair": {"style": "tied", "color": [0.35, 0.2, 0.112]},
+  "about": "woman, blond hair tied back, pink shirt, jeans",
+  "source": "https://github.com/microsoft/Microsoft-Rocketbox Assets/Avatars/Adults/Female_Adult_01, Copyright (c) 2020 Microsoft",
+  "license": "MIT"
+}

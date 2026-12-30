@@ -27,9 +27,13 @@ float2 place_before(FRAME, float4 p) {
     float y = dot(d, F.camera_up_before) / (dot(F.camera_up_before, F.camera_up_before) * z);
     return float2(x, -y) * 0.5f + 0.5f;
 }
+// The motion of what has no place in the last frame. It leads out of the picture, where nobody finds light to go on from.
+#define NO_PAST 4.0f
+// Whether an instance was put where it is. The axes of its placement in the last frame are zero then.
+bool was_put(FRAME, uint instance) { return instance >= F.first_mover && all(float3(F.placements_before[instance - F.first_mover].x) == 0.0f); }
 // Where the point of a hit was in the last frame, in case its instance moves.
 float3 place_of_hit_before(FRAME, Hit h, float3 p) {
-    if (h.instance < F.first_mover) return p;
+    if (h.instance < F.first_mover || was_put(F, h.instance)) return p;
     Placement b = F.placements_before[h.instance - F.first_mover];
     uint3 v = triangle_vertices(F, F.instances[h.instance], h.primitive);
     float3 p0, p1, p2;

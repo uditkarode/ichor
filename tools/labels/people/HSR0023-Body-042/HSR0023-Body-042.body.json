@@ -1,0 +1,33 @@
+{
+  "person": "man",
+  "bones": {
+    "hips": {"at": [-0.0183, 0.8187, -0.001], "up": [0.0047, 0.9961, 0.0881], "front": [-0.1661, 0.0877, -0.9822]},
+    "spine": {"at": [-0.0177, 0.9303, 0.0089], "up": [0.0047, 0.9961, 0.0881], "front": [-0.2233, 0.0869, -0.9709]},
+    "chest": {"at": [-0.017, 1.0726, 0.0215], "up": [0.0047, 0.9961, 0.0881], "front": [-0.2797, 0.0859, -0.9563]},
+    "upperChest": {"at": [-0.0164, 1.2149, 0.034], "up": [0.0047, 0.9961, 0.0881], "front": [-0.3272, 0.0848, -0.9411]},
+    "neck": {"at": [-0.0196, 1.3777, 0.0369], "up": [0.0509, 0.9983, 0.0282], "front": [-0.4345, 0.0475, -0.8994]},
+    "head": {"at": [-0.0284, 1.4248, 0.0014], "up": [0.0972, 0.9939, -0.0519], "front": [-0.5594, 0.0114, -0.8288]},
+    "leftUpperArm": {"at": [-0.1913, 1.3201, 0.1043]},
+    "leftLowerArm": {"at": [-0.2613, 1.081, 0.1407]},
+    "leftHand": {"at": [-0.2742, 0.8456, 0.0929], "fingers": [-0.0885, -0.9701, -0.2259], "palm": [0.8885, -0.1794, 0.4223]},
+    "leftUpperLeg": {"at": [-0.1164, 0.8165, 0.0154]},
+    "leftLowerLeg": {"at": [-0.1157, 0.4369, -0.0208]},
+    "leftFoot": {"at": [-0.0874, 0.0814, -0.0177], "sole": [0.0, -0.0817, 0.0001]},
+    "leftToes": {"at": [-0.1015, 0.0171, -0.2093]},
+    "rightUpperArm": {"at": [0.1595, 1.3087, -0.0187]},
+    "rightLowerArm": {"at": [0.2178, 1.0677, -0.088]},
+    "rightHand": {"at": [0.1633, 0.8621, -0.2014], "fingers": [-0.1965, -0.7967, -0.5716], "palm": [-0.6569, -0.3258, 0.6799]},
+    "rightUpperLeg": {"at": [0.0799, 0.821, -0.0174]},
+    "rightLowerLeg": {"at": [0.1057, 0.4504, 0.0531]},
+    "rightFoot": {"at": [0.1096, 0.109, 0.2105], "sole": [0.0, -0.1094, 0.0]},
+    "rightToes": {"at": [0.1106, 0.0119, 0.0741]},
+    "leftEye": {"at": [-0.0843, 1.5492, -0.0548]},
+    "rightEye": {"at": [-0.0445, 1.5435, -0.0873]}
+  },
+  "materials": {"scan": {"layer": "body", "labels": "HSR0023-Body-042.png", "bones": "HSR0023-Body-042_bones.png", "strands": "HSR0023-Body-042_strands.png"}},
+  "figures": {
+    "Male_Scan_gray": {"about": "older man, gray hair, polo shirt with light blue stripes, light trousers, gray sneakers", "hair": {"style": "cropped", "long": 0.03, "short": 0.012}}
+  },
+  "source": "https://huggingface.co/datasets/digitalrealitylab/HSRD-100 HSR0023-Body-042, HSRD-100: 100 High-Quality 3D Human Scans Dataset, Digital Reality Lab, 2025",
+  "license": "CC BY 4.0"
+}

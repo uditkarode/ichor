@@ -1,0 +1,134 @@
+/// Bodies that cloth lies on: the solids of figures that wear garments, bent in each frame as their bones are.
+namespace ichor.render
+
+/// Words of a point before it is bent: its place, four joints and their weights. See `SolidRest` in shaders/passes/figures.h.
+priv const SOLID_REST_WORDS: u64 = 5
+
+/// The body of a figure, which is one of the solids of the scene's cloth. Its points begin at `first` in both buffers of `Bodies`. `now` are its bones
+/// in the world, and `before` those of the last frame, or none for someone who was put where they are.
+struct Body { figure: u64, solid: u32, first: u32, points: u32, now: Vec<u32> = [], before: Vec<u32> = [] }
+
+/// `rest` has the points of all bodies before they are bent, and `points` where they are in the world, now and before.
+pub struct Bodies { rest: ichor.gpu.Buffer = ichor.gpu.Buffer {}, pub points: ichor.gpu.Buffer = ichor.gpu.Buffer {}, all: Vec<Body> = [] }
+
+/// Words of a `SolidPoint` in shaders/core/sheets.h.
+priv const SOLID_POINT_WORDS: u64 = 6
+
+/// A solid to bend for a frame, with where both of its poses begin in the bones of the frame.
+@derive(Copy, Show, Eq) pub struct BendSolid { pub first: u32, pub points: u32, pub pose: u32, pub before: u32 }
+
+/// The words of the solids of all figures that cloth lies on, one after the other.
+priv fn body_words(s: ichor.scene.Scene) -> (Vec<u32>, Vec<Body>) {
+    let words: Vec<u32> = []
+    let all: Vec<Body> = []
+    for figure in 0..s.figures.len() {
+        let .Some(number) = s.figures[figure].solid else { continue }
+        let .Some(solid) = s.rigs[s.figures[figure].rig.to_u64()].solid else { continue }
+        all.push(Body { figure, first: (words.len() / SOLID_REST_WORDS).to_u32(), solid: number, points: solid.points.len().to_u32() })
+        for i in 0..solid.points.len() {
+            push_vec3(mut words, solid.points[i])
+            words.push(solid.joints[i])
+            words.push(solid.weights[i])
+        }
+    }
+    (words, all)
+}
+
+fn Bodies.load(dev: ichor.gpu.Device, s: ichor.scene.Scene) -> Bodies needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let (words, all) = body_words(s)
+    if words.len() == 0 { words = [0 for _ in 0..SOLID_REST_WORDS] }
+    Bodies { rest: upload(dev, words)?, points: ichor.gpu.Gpu.new_buffer(dev, words.len() / SOLID_REST_WORDS * SOLID_POINT_WORDS * 4, .Zeroed)?, all: move all }
+}
+
+/// How many bones the poses of all bodies have in a frame.
+fn Bodies.bones_of(b: Bodies, s: ichor.scene.Scene) -> u64 {
+    let sum: u64 = 0
+    for x in b.all { sum += s.rigs[s.figures[x.figure].rig.to_u64()].skeleton.names.len() * 2 }
+    sum
+}
+
+/// Bones, as `ichor.scene.Skeleton.matrices` writes them, for a figure at a place in the world.
+fn in_world(bones: [u32], to_world: math.Transform) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(bones.len())
+    for i in 0..bones.len() / ichor.scene.BONE_WORDS {
+        let t = to_world.mul(bone_place(bones, i.to_u32()))
+        for v in [t.x_axis, t.y_axis, t.z_axis, t.translation] { push_vec3(mut out, v) }
+    }
+    out
+}
+
+/// Takes over the pose of a figure. With `jumps` it was put there, and its skin did not move on the way.
+fn Bodies.follow(mut b: Bodies, figure: u64, bones: [u32], to_world: math.Transform, jumps: bool) {
+    for x in mut b.all {
+        if x.figure != figure { continue }
+        x.now = in_world(bones, to_world)
+        if jumps { x.before = [] }
+    }
+}
+
+/// What to bend for the next frame. Its poses go to the end of `poses`.
+fn Bodies.settle(mut b: Bodies, mut poses: Vec<u32>) -> Vec<BendSolid> {
+    let out: Vec<BendSolid> = []
+    for x in mut b.all {
+        if x.now.len() == 0 { continue }
+        let pose = add_pose(mut poses, x.now)
+        let before = if x.before.len() == 0 { pose } else { add_pose(mut poses, x.before) }
+        out.push(BendSolid { first: x.first, points: x.points, pose, before })
+        x.before = x.now.clone()
+    }
+    out
+}
+
+/// Where the graphics card has the points of someone's body: now, and at the start of the last frame. Nothing for a figure that cloth does not lie on,
+/// or that was not shown yet. The third is the pose that they were bent with, in the world.
+pub fn World.body_of(w: World, dev: ichor.gpu.Device, figure: u64) -> Option<(Vec<math.Vec3>, Vec<math.Vec3>, Vec<u32>)> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    for x in w.bodies.all {
+        if x.figure != figure || x.now.len() == 0 { continue }
+        let copy = ichor.gpu.Gpu.new_buffer(dev, x.points.to_u64() * SOLID_POINT_WORDS * 4, .Host)?
+        let cmd = ichor.gpu.Gpu.begin(dev)
+        ichor.gpu.Gpu.copy_buffers(cmd, dev, [ichor.gpu.BufferCopy { from_: w.bodies.points, from_at: x.first.to_u64() * SOLID_POINT_WORDS * 4, to: copy, to_at: 0, size: copy.size }])
+        ichor.gpu.Gpu.commit(cmd)
+        ichor.gpu.Gpu.wait(cmd)?
+        ichor.gpu.Gpu.release(cmd)
+        let words: Vec<u32> = [0 for _ in 0..x.points.to_u64() * SOLID_POINT_WORDS]
+        ichor.gpu.Gpu.read(copy, 0, mut words)
+        ichor.gpu.Gpu.free_buffer(dev, copy)
+        let (now, before): (Vec<math.Vec3>, Vec<math.Vec3>) = ([], [])
+        for i in 0..x.points.to_u64() {
+            now.push(vec3_at(words, i * SOLID_POINT_WORDS))
+            before.push(vec3_at(words, i * SOLID_POINT_WORDS + 3))
+        }
+        return .Some((now, before, x.now.clone()))
+    }
+    .None
+}
+
+test "a body that moves knows where it was, and one that is put somewhere was there" {
+    let bones: Vec<u32> = []
+    push_transform(mut bones, math.Transform.IDENTITY)
+    let b = Bodies { all: [Body { figure: 3, solid: 0, first: 20, points: 7 }] }
+    let poses: Vec<u32> = []
+    assert b.settle(mut poses).len() == 0
+    let x_of: fn([u32], u32) -> f32 = { words, pose => bone_place(words, pose).translation.x }
+
+    b.follow(3, bones, math.Transform.from_translation(math.Vec3.X), true)
+    b.follow(2, bones, math.Transform.from_translation(math.Vec3.X.scale(9.0)), true)
+    let first = b.settle(mut poses)
+    assert first == [BendSolid { first: 20, points: 7, pose: 0, before: 0 }] && x_of(poses, 0) == 1.0
+
+    poses.clear()
+    b.follow(3, bones, math.Transform.from_translation(math.Vec3.X.scale(1.5)), false)
+    let second = b.settle(mut poses)[0]
+    assert x_of(poses, second.pose) == 1.5 && x_of(poses, second.before) == 1.0
+
+    // Someone who stands still did not move either.
+    poses.clear()
+    b.follow(3, bones, math.Transform.from_translation(math.Vec3.X.scale(1.5)), false)
+    let third = b.settle(mut poses)[0]
+    assert x_of(poses, third.before) == 1.5
+
+    poses.clear()
+    b.follow(3, bones, math.Transform.from_translation(math.Vec3.X.scale(40.0)), true)
+    let put = b.settle(mut poses)[0]
+    assert put.pose == put.before && x_of(poses, put.pose) == 40.0
+}

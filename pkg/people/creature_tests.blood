@@ -50,7 +50,7 @@ priv fn cast_of(s: ichor.scene.Skeleton, move facts: CreatureFacts) -> Cast {
     }
     let names: Vec<str> = [n.clone() for n in s.names]
     let clips: Vec<ichor.scene.Clip> = [ichor.scene.Clip { name: "idle", seconds: 1.0, names: names.clone(), poses: [p for p in s.rest] }, ichor.scene.Clip { name: "walk", seconds: 1.0, speed: 0.45, names, poses: steps }]
-    let c = Cast.new([ichor.scene.Clip { name: name.clone(), seconds: 1.0, speed, names: [n.clone() for n in s.names], poses: [p for p in s.rest] } for (name, speed) in [("m_idle_neutral_01", 0.0f32), ("m_walk_neutral_01", 1.2)]])
+    let c = Cast.new([])
     c.add_creature("dog", s, move facts, move clips)
     c
 }

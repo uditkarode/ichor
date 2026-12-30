@@ -1,0 +1,103 @@
+/// A room out of sight in which someone is dressed. Their clothes begin as they were draped, on a body that stands at the origin, and come along by contact
+/// while that body goes over to the pose that it has in the world. Then the sheets of the world take over how they lie. What someone wore before is
+/// seen until then.
+namespace ichor.render
+
+/// The most that a joint moves on the way, in meters a second, which is the speed of someone who stretches.
+pub const WAY_SPEED: f32 = 1.5
+/// Hidden steps at the end of the way, in which cloth comes to rest on the body.
+pub const WAY_RESTS: u32 = 15
+/// Seconds of a hidden step.
+pub const HIDDEN_STEP: f32 = 1.0 / 60.0
+
+/// The way of a body from the pose that its clothes were draped in to the one that it has now. `last` is the pose that the way led to when it was asked
+/// before. The body goes on moving meanwhile.
+pub struct Way { pub from_: Vec<ichor.scene.Pose> = [], last: Vec<ichor.scene.Pose> = [], pub moves: u32 = 0, done: u32 = 0 }
+
+pub fn Way.new(k: ichor.scene.Skeleton, move from_: Vec<ichor.scene.Pose>, to: [ichor.scene.Pose]) -> Way {
+    let (a, b) = (k.places(from_), k.places(to))
+    let far: f32 = 0.0
+    for i in 0..a.len() { far = std.f32.max(far, a[i].translation.distance(b[i].translation)) }
+    // It begins and ends slowly, and is half as fast again as the mean in its middle.
+    Way { from_, last: [p for p in to], moves: std.f32.ceil(far * 1.5 / (WAY_SPEED * HIDDEN_STEP)).to_u32() + 1 }
+}
+
+pub fn Way.is_over(w: Way) -> bool { w.done >= w.moves + WAY_RESTS }
+
+/// The poses of the next steps, `rounds` at most. `to` is the pose that the body has now, and the last step of the way has just that one.
+pub fn Way.next(mut w: Way, to: [ichor.scene.Pose], rounds: u32) -> Vec<Vec<ichor.scene.Pose>> {
+    let out: Vec<Vec<ichor.scene.Pose>> = []
+    let count = std.num.min(rounds, w.moves + WAY_RESTS - w.done)
+    for n in 0..count {
+        let t = std.f32.min((w.done + n + 1).to_f32() / w.moves.to_f32(), 1.0)
+        let share = t * t * (3.0 - 2.0 * t)
+        let part = (n + 1).to_f32() / count.to_f32()
+        out.push([w.from_[i].mix(if n + 1 == count { to[i] } else { w.last[i].mix(to[i], part) }, share) for i in 0..to.len()])
+    }
+    w.done += count
+    w.last = [p for p in to]
+    out
+}
+
+/// The bones of a hidden step, at its end and at its start, as `Skeleton.matrices` writes them.
+pub struct HiddenPose { pub now: Vec<u32>, pub before: Vec<u32> }
+
+/// Where someone is dressed. `sheets` has all garments that they can wear, in the order of the wardrobe, and their body as its first solid. `busy` tells
+/// whether someone is being dressed whom the world has not taken over yet.
+pub struct Fitting { pub sheets: Sheets, count: u32, way: Way = Way {}, before: Vec<u32> = [], pub busy: bool = false }
+
+/// `count` is how many sheets there are.
+pub fn Fitting.new(move sheets: Sheets, count: u32) -> Fitting {
+    for i in 0..count { sheets.put_away(i, true) }
+    Fitting { sheets, count }
+}
+
+pub fn Fitting.free(f: Fitting, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu } { f.sheets.free(dev) }
+
+priv fn bones_in(k: ichor.scene.Skeleton, poses: [ichor.scene.Pose]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    k.matrices(k.places(poses), mut out)
+    out
+}
+
+/// Begins to dress someone, also when they are half dressed. `clothes` are the sheets that they put on, with their points as they were draped on a body in
+/// the pose `drape`. `now` is the pose that the body has in the world.
+pub fn Fitting.begin(mut f: Fitting, k: ichor.scene.Skeleton, clothes: [(u32, Vec<math.Vec3>)], move drape: Vec<ichor.scene.Pose>, now: [ichor.scene.Pose]) needs { ichor.gpu.Gpu } {
+    for i in 0..f.count { f.sheets.put_away(i, !clothes.any(|c| c.0 == i)) }
+    for (sheet, points) in clothes { f.sheets.put(sheet, points) }
+    f.before = bones_in(k, drape)
+    f.way = Way.new(k, move drape, now)
+    f.busy = true
+}
+
+/// The next hidden steps, `rounds` at most, for a body that has the pose `now` in the world. Each needs the body bent as it says, and then `step`.
+pub fn Fitting.next(mut f: Fitting, k: ichor.scene.Skeleton, now: [ichor.scene.Pose], rounds: u32) -> Vec<HiddenPose> {
+    let out: Vec<HiddenPose> = []
+    for poses in f.way.next(now, rounds) {
+        let bones = bones_in(k, poses)
+        out.push(HiddenPose { now: bones.clone(), before: f.before.clone() })
+        f.before = move bones
+    }
+    out
+}
+
+/// Whether the clothes lie on the body as it stood when `next` was asked last, so that the world can have them.
+pub fn Fitting.is_ready(f: Fitting) -> bool { f.busy && f.way.is_over() }
+
+/// Moves the clothes on by a hidden step. The points of the body for it are in `body` from the byte `at` on, as `SolidPoint` in shaders/core/sheets.h.
+pub fn Fitting.step(mut f: Fitting, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, body: ichor.gpu.Buffer, at: u64, bytes: u64) needs { ichor.gpu.Gpu } {
+    ichor.gpu.Gpu.copy_buffers(cmd, dev, [ichor.gpu.BufferCopy { from_: body, from_at: at, to: f.sheets.solid_points, to_at: f.sheets.first_point(0).to_u64() * 24, size: bytes }])
+    f.sheets.move_solid(0, math.Transform.from_translation(math.Vec3.Y))
+    let _ = f.sheets.step(cmd, dev, SheetMoment { seconds: HIDDEN_STEP }, ichor.gpu.TIMER_SLOTS)
+}
+
+/// Gives the clothes to the sheets of the world, before their step in the same command. `pairs` has the number of each sheet in the world and here, and `by`
+/// is the place of the body in the world when `next` was asked last.
+pub fn Fitting.give(mut f: Fitting, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, mut world: Sheets, pairs: [(u32, u32)], by: math.Transform) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    for (there, here) in pairs {
+        world.put_away(there, false)
+        world.hand_over(cmd, dev, there, f.sheets, here, by)?
+    }
+    for i in 0..f.count { f.sheets.put_away(i, true) }
+    f.busy = false
+}

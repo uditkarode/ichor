@@ -4,6 +4,7 @@
  * through its places in a fixed order and takes the first that fits: it stands on something, cuts into nothing, leaves
  * doorways and the start free, keeps all free ground connected, and has room for a person before it if it can be used.
  */
+import { ANYBODY } from "./figures.js"
 import type { Block, host, Q4, V3 } from "./host.js"
 import { STANDS } from "./facts.js"
 import type { Stands } from "./facts.js"
@@ -23,6 +24,8 @@ export interface KindFacts {
   readonly model: string
   /** Width, height and depth, for a kind whose size is known already: a box, or a person. */
   readonly size?: V3
+  /** How high the eyes of a person are who stands. */
+  readonly eyes?: number
   /** Where the middle of its bottom is from the origin of its file, for one that a place puts by that. */
   readonly from?: V3
   /** Tells the solid parts of its model, when the game made that out of some. To work them out takes a while. */
@@ -83,7 +86,7 @@ export interface Filled {
 
 /** Meters of free ground that using something needs before it, and what a person takes up. */
 export const FRONT = 0.8
-const PERSON: V3 = [0.5, 1.8, 0.5]
+const PERSON: V3 = [0.5, ANYBODY.height, 0.5]
 const BODY = 0.3
 /** How much two things may share and still not cut into each other. */
 const TOUCH = 0.005
