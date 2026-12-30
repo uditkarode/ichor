@@ -117,7 +117,7 @@ fn Stage.weave(mut st: Stage, mut s: ichor.scene.Scene, thing: u64, t: Placement
     }
     sheet.name = t.name.clone()
     sheet.points = c.begins()
-    c.sheet = s.add_sheet(move sheet, SPLIT, material, if w.hem > 0.0 { std.f32.max(w.hem, apart / SPLIT.to_f32()) } else { 0.0 })
+    c.sheet = s.add_sheet(move sheet, SPLIT, material, w.hem)
     st.cloths.push(move c)
 }
 

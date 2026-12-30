@@ -1036,8 +1036,9 @@ export class World {
     for (const t of this.s.things) {
       const way = this.def.things[t.name]?.where["way"] as unknown[] | undefined
       if (t.track) { if (way) resume(this, t, way, this.travelOf(t) ?? { speed: 0 }); else t.track = null }
-      this.ask(t)
+      // The engine has it as its kind says, and the pose may say otherwise.
       if (t.cloth) dress(this, t, {}, true)
+      this.ask(t)
       host.model(t.slot, t.lit ? t.model : unlit(t.model))
       host.body(t.slot, bodyFor(this.kindOf(t), t))
       if (!t.holder && !t.gone) this.settle(t)
