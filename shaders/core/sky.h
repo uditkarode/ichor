@@ -61,11 +61,22 @@ float phase_mie(float c, float g) {
     return k * (1.0f + c * c) / pow(max(1.0f + g * g - 2.0f * g * c, 1e-4f), 1.5f);
 }
 
-// Light that the air scatters towards `origin` along `dir`, for sunlight of strength one, and what the air lets through.
-float3 scatter_air(FRAME, float3 origin, float3 dir, float3 sun, float t_max, int steps, OUT(float3) through) {
-    float c = dot(dir, sun), pr = phase_rayleigh(c), pm = phase_mie(c, 0.8f);
-    float3 light = float3(0.0f);
-    through = float3(1.0f);
+float2 air_phases(float3 dir, float3 sun) {
+    float c = dot(dir, sun);
+    return float2(phase_rayleigh(c), phase_mie(c, 0.8f));
+}
+float3 air_gain(FRAME, Air a, float3 p, float3 sun, float2 phase) {
+    return (a.rayleigh * phase.x + float3(a.mie * phase.y)) * sun_transmittance(F, p, sun) + (a.rayleigh + float3(a.mie)) * multiple_scattering(F, p, sun);
+}
+
+// Sunlight and moonlight cross the same air. Keep their colors separate
+// while sharing the distances, density and transmission of each step.
+struct Scattered { float3 first, second, through; };
+Scattered scatter_air(FRAME, float3 origin, float3 dir, float3 sun, float3 other, bool both, float t_max, int steps) {
+    float2 phases = air_phases(dir, sun), extra = air_phases(dir, other);
+    Scattered s;
+    s.first = s.second = float3(0.0f);
+    s.through = float3(1.0f);
     float before = 0.0f;
     for (int i = 0; i < steps; i++) {
         float next = sq((float(i) + 1.0f) / float(steps)) * t_max, dt = next - before;
@@ -73,11 +84,16 @@ float3 scatter_air(FRAME, float3 origin, float3 dir, float3 sun, float t_max, in
         before = next;
         Air a = air_at(length(p) - GROUND_RADIUS, F.haze);
         float3 step_through = exp(-a.extinction * dt);
-        float3 gained = (a.rayleigh * pr + float3(a.mie * pm)) * sun_transmittance(F, p, sun) + (a.rayleigh + float3(a.mie)) * multiple_scattering(F, p, sun);
-        light += through * (gained - gained * step_through) / max(a.extinction, float3(1e-7f));
-        through *= step_through;
+        float3 extinction = max(a.extinction, float3(1e-7f));
+        float3 gained = air_gain(F, a, p, sun, phases);
+        s.first += s.through * (gained - gained * step_through) / extinction;
+        if (both) {
+            gained = air_gain(F, a, p, other, extra);
+            s.second += s.through * (gained - gained * step_through) / extinction;
+        }
+        s.through *= step_through;
     }
-    return light;
+    return s;
 }
 
 float2 sky_uv(float3 d) { return direction_octahedron(d.xzy) * 0.5f + 0.5f; }

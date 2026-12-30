@@ -40,15 +40,17 @@ KERNEL(sky_multiple) {
 }
 
 KERNEL(sky_map) {
-    float3 d = sky_direction((float2(px) + 0.5f) / tex_size(F.sky)), through;
+    float3 d = sky_direction((float2(px) + 0.5f) / tex_size(F.sky));
     float3 p = float3(0.0f, GROUND_RADIUS + 0.05f, 0.0f);
     float ground = sphere_exit(p, d, GROUND_RADIUS);
     bool down = ground > 0.0f && d.y < 0.0f;
-    float3 c = float3(0.0f);
-    for (int i = 0; i < 2; i++) {
-        float3 sun = i == 0 ? F.day_direction : F.moon_direction, light = i == 0 ? F.day_illuminance : F.moon_illuminance;
-        c += scatter_air(F, p, d, sun, down ? ground : sphere_exit(p, d, TOP_RADIUS), 32, through) * light;
-        if (down) c += through * sun_transmittance(F, p, sun) * light * (saturate(sun.y) * 0.2f * INV_PI);
+    bool moon = any(F.moon_illuminance != 0.0f);
+    Scattered air = scatter_air(F, p, d, F.day_direction, F.moon_direction, moon, down ? ground : sphere_exit(p, d, TOP_RADIUS), 32);
+    float3 c = air.first * F.day_illuminance;
+    if (down) c += air.through * sun_transmittance(F, p, F.day_direction) * F.day_illuminance * (saturate(F.day_direction.y) * 0.2f * INV_PI);
+    if (moon) {
+        c += air.second * F.moon_illuminance;
+        if (down) c += air.through * sun_transmittance(F, p, F.moon_direction) * F.moon_illuminance * (saturate(F.moon_direction.y) * 0.2f * INV_PI);
     }
     float3 night = float3(0.35f, 0.55f, 1.0f) * mix(1.0f, 0.4f, saturate(d.y)) * F.night;
     // The air above a city glows with its lamps, most of all near the roofs.
