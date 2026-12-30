@@ -86,6 +86,9 @@ pub struct Panel {
     /// The way of the warp on it.
     pub warp: math.Vec2 = math.Vec2 { x: 0.0, y: 1.0 }
     pub layers: u32 = 1
+    /// Whether a second piece of the same shape and cloth lies on its inside, with its outside out, as in a collar or the flap of a pocket. A hem of it is
+    /// where both are sewn together and turned, with as much cloth between them as the hem folds.
+    pub faced: bool = false
     pub fabric: str = ""
     pub dye: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
     /// The bone whose part of the body it goes around, one of `PARTS`.
@@ -154,7 +157,8 @@ pub struct Patch { pub what: str, pub piece: Panel, pub sewn: Vec<Sewn>, pub sew
 @derive(Copy) pub enum Hold { Spot { piece: u32, at: math.Vec2 }, Along { side: Side } }
 
 /// Two places that games close and open. What `to` is on lies over what `at` is on. A zip closes in the direction of the edge of `at`.
-/// A rivet has no `to`, and `pin` is what the head in its middle is of. Games open and close it by its name.
+/// A rivet has no `to`, and `pin` is what the head in its middle is of. A button without it is only sewn on and holds nothing together. Games open and
+/// close what has two places by its name.
 pub struct Fastening { pub name: str, pub kind: str, pub at: Hold, pub to: Option<Hold> = .None, pub size: f32, pub of: str, pub pin: str = "", pub dye: Option<math.Vec3> = .None, pub closed: bool = true }
 
 /// Where a garment is worn off: a spot of a piece with its width, height and turn in radians, or all along an edge.
@@ -612,11 +616,13 @@ priv fn Reader.pattern(mut r: Reader, v: std.json.Value, mut g: Garment) -> Know
         if !is_plain(keys[i]) { r.wrong(at, "the name has other signs than letters, digits, _ and -", "a name such as front_left") }
         if known.names.contains(keys[i]) { r.wrong(at, "there are two of that name", "a name of its own for each piece") }
         let p = Panel { name: keys[i].clone(), fabric: g.fabric.clone(), dye: g.dye }
-        if r.object(values[i], at, ["vertices", "edges", "warp", "layers", "fabric", "dye", "around", "side", "up", "under", "open", "translation", "rotation", "label"]) {
+        if r.object(values[i], at, ["vertices", "edges", "warp", "layers", "faced", "fabric", "dye", "around", "side", "up", "under", "open", "translation", "rotation", "label"]) {
             r.outline(values[i], at, known.unit, whole, mut p)
             p.warp = r.way(values[i], at, "warp")
             p.up = r.way(values[i], at, "up")
             p.layers = r.count(values[i], at, "layers", 1, 8, .Some(1))
+            p.faced = r.flag(values[i], at, "faced", false)
+            if p.faced && p.layers < 2 { r.wrong("$at.layers", "it is ${p.layers}, and a faced piece is at least two layers thick", "\"layers\": 2 or more") }
             p.fabric = r.fabric(values[i], at, .Some(g.fabric.clone()))
             p.dye = r.color(values[i], at, "dye") ?? g.dye
             p.around = r.word(values[i], at, "around", PARTS, .None)
@@ -669,12 +675,14 @@ priv fn Reader.patches(mut r: Reader, v: std.json.Value, mut known: Known, mut g
     for i in 0..list.len() {
         let at = "patches[$i]"
         let p = Panel { name: "", fabric: g.fabric.clone(), dye: g.dye }
-        if !r.object(list[i], at, ["name", "what", "on", "at", "turn", "vertices", "edges", "open", "ends", "under", "sewing", "warp", "layers", "fabric", "dye"]) { continue }
+        if !r.object(list[i], at, ["name", "what", "on", "at", "turn", "vertices", "edges", "open", "ends", "under", "sewing", "warp", "layers", "faced", "fabric", "dye"]) { continue }
         p.name = r.text(list[i], at, "name", "a name for the patch, such as back_pocket_left")
         if p.name != "" && !is_plain(p.name) { r.wrong("$at.name", "it has other signs than letters, digits, _ and -", "a name such as back_pocket_left") }
         if known.names.contains(p.name) { r.wrong("$at.name", "there is another piece called ${p.name}", "a name of its own for each piece") }
         r.outline(list[i], at, known.unit, false, mut p)
         p.layers = r.count(list[i], at, "layers", 1, 8, .Some(1))
+        p.faced = r.flag(list[i], at, "faced", false)
+        if p.faced && p.layers < 2 { r.wrong("$at.layers", "it is ${p.layers}, and a faced piece is at least two layers thick", "\"layers\": 2 or more") }
         p.fabric = r.fabric(list[i], at, .Some(g.fabric.clone()))
         p.dye = r.color(list[i], at, "dye") ?? g.dye
         p.warp = r.way(list[i], at, "warp")
@@ -795,7 +803,7 @@ priv fn Reader.details(mut r: Reader, v: std.json.Value, known: Known, places: [
                 if kind != "" && holds[holds.len() - 1] is .Some(h) { if (h is .Along { .. }) != (kind == "zip") { r.wrong(here, if kind == "zip" { "a zip goes along edges" } else { "a $kind is at a spot" }, if kind == "zip" { "{\"panel\": NAME, \"edge\": NUMBER}" } else { "{\"panel\": NAME, \"at\": [x, y]}" }) } }
             } else {
                 holds.push(.None)
-                if key == "at" || (kind != "rivet" && kind != "") { r.wrong(here, "it is missing", "{\"panel\": NAME, \"at\": [x, y]}, or an \"edge\" for a zip") }
+                if key == "at" || (kind != "rivet" && kind != "button" && kind != "") { r.wrong(here, "it is missing", "{\"panel\": NAME, \"at\": [x, y]}, or an \"edge\" for a zip") }
             }
         }
         let size = r.number(list[i], at, "size", 0.001, 0.2, .None).to_f32()
@@ -803,6 +811,7 @@ priv fn Reader.details(mut r: Reader, v: std.json.Value, known: Known, places: [
         let pin = r.word(list[i], at, "pin", STUFFS, .Some(of.clone()))
         if kind != "rivet" && kind != "" && list[i].get_view("pin") is .Some(_) { r.wrong("$at.pin", "a $kind has no pin", "a $kind without it") }
         let (dye, closed) = (r.color(list[i], at, "dye"), r.flag(list[i], at, "closed", true))
+        if kind == "button" && list[i].get_view("to") is .None && list[i].get_view("closed") is .Some(_) { r.wrong("$at.closed", "a button without \"to\" holds nothing together, so it is neither open nor closed", "\"to\" with the place of its hole, or a button without \"closed\"") }
         // Without a name they are called after their kind: button, button_2, button_3.
         let like = [f.kind.clone() for f in g.fastenings if f.kind == kind].len()
         let name = if list[i].get_view("name") is .Some(_) { r.text(list[i], at, "name", "a name that games open and close it by, such as fly") } else if like == 0 { kind.clone() } else { "${kind}_${like + 1}" }

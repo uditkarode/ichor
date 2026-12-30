@@ -163,7 +163,7 @@ priv fn Garment.across(g: Garment, piece: u32, at: (u32, f32)) -> Option<(u32, u
     let own = Side { piece, edge: at.0 }
     for s in g.seams {
         // What lies beneath a piece is only caught in its seam, and the way goes on beyond that.
-        if g.piece(s.a.piece).under == .Some(s.b.piece) || g.piece(s.b.piece).under == .Some(s.a.piece) { continue }
+        if g.layered(s) { continue }
         let share = if s.turned { at.1 } else { 1.0 - at.1 }
         if s.a == own { return .Some((s.b.piece, s.b.edge, share)) }
         if s.b == own { return .Some((s.a.piece, s.a.edge, share)) }

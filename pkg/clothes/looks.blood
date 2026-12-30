@@ -23,6 +23,9 @@ pub fn look_of(stuff: str, dye: Option<math.Vec3>) -> Look {
 /// The pictures of a thread have this many of its turns, one below the other, and go around the half of it that shows.
 pub const TURNS: u64 = 12
 
+/// Plies have dark gaps between them, so a thread is drawn with its color times this to look as its file says.
+pub const THREAD_GAIN: f32 = 1.42
+
 /// How rough a thread is.
 pub const THREAD_ROUGH: f32 = 0.78
 
@@ -54,7 +57,7 @@ pub fn thread_pictures() -> (Picture, Picture) {
             let dy = (at(height, across, x, (y + 1) % high) - at(height, across, x, (y + high - 1) % high)) * 4.5
             let n = math.Vec3.new(-dx, -dy, 1.0).normalize_or_zero()
             for v in [n.x, n.y, n.z] { ways.rgb.push(part(v)) }
-            let l = (0.4 + 0.6 * std.f32.pow(std.f32.clamp(height[y * across + x], 0.0, 1.0), 0.8)) * dull
+            let l = (0.33 + 0.5 * std.f32.pow(std.f32.clamp(height[y * across + x], 0.0, 1.0), 0.8)) * dull
             for v in [l, l, l * yellow] { light.rgb.push(as_picture(v)) }
         }
     }
@@ -105,9 +108,16 @@ test "every stuff that a garment file can name has a look of its own" {
     assert red.color.x == 0.5 && !red.metal
 }
 
-test "the picture of a thread goes on where it ends, and its plies run aslant" {
+test "the picture of a thread goes on where it ends, keeps the color of the thread, and its plies run aslant" {
     let (ways, light) = thread_pictures()
     let (w, h) = (light.width, light.height)
+    let (sum, white) = (0.0f64, 0u64)
+    for i in 0..w * h {
+        sum += std.f64.pow((light.rgb[i * 3 + 1].to_f64() / 255.0 + 0.055) / 1.055, 2.4)
+        if light.rgb[i * 3 + 1] == 255 { white += 1 }
+    }
+    let mean = sum.to_f32() / (w * h).to_f32() * THREAD_GAIN
+    if (mean - 1.0).abs() > 0.04 || white > 0 { std.test.fail_msg("threads are drawn $mean times as light as they are, and $white places are too light for a picture") }
     let at: fn(Picture, u64, u64) -> f32 = { p, x, y => p.rgb[(y * p.width + x) * 3].to_f32() }
     let (seam, inside) = (0.0f32, 0.0f32)
     for x in 0..w { seam += (at(light, x, 0) - at(light, x, h - 1)).abs(); inside += (at(light, x, h / 2) - at(light, x, h / 2 - 1)).abs() }

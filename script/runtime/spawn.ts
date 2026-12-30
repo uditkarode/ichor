@@ -5,6 +5,7 @@
  * are made too, which nobody meets or draws until `spawn` gives them out. `remove` hands them back. The numbers of the spare
  * ones come after those of what the place itself has.
  */
+import { freshCloth, loosen } from "./cloth.js"
 import type { Data, Files, KindDef, Put } from "./defs.js"
 import { clothesOf } from "./clothes.js"
 import { host } from "./host.js"
@@ -221,7 +222,7 @@ function newThing(w: World, kind: string, def: KindDef, slot: number, name: stri
   const model = w.spares.models[kind]!
   const t: ThingState = {
     name, kind, state: { ...cloned(def.state ?? {}), ...cloned(where.state ?? {}) }, home: { at: [...at], turn: [...turn] }, placed: [...at], track: null, held: 0, at: [...at], turn: [...turn], pose: freshPose(), shown: true, gone: false, holder: null,
-    model, lit: true, effect: null, copies: {}, showed: {}, slot, spawned: true, until: where.seconds === undefined ? null : w.s.time + where.seconds, flight: null, stuck: null,
+    model, lit: true, effect: null, copies: {}, showed: {}, slot, spawned: true, until: where.seconds === undefined ? null : w.s.time + where.seconds, flight: null, stuck: null, ...freshCloth(def),
   }
   host.model(slot, model)
   w.enter(t)
@@ -253,6 +254,7 @@ export function removeThing(w: World, t: ThingState): void {
   t.gone = true
   t.flight = t.stuck = null
   w.quiet(t.name)
+  loosen(w, t.name)
   host.body(t.slot, 0)
   w.letBurn(t, null)
   // What came out of it stays where it was.
@@ -266,6 +268,7 @@ export function removePerson(w: World, p: PersonState): void {
   for (const name of [...p.items]) { const t = w.thing(name); if (t) removeThing(w, t) }
   p.aim = p.act = p.saying = null
   w.quiet(p.name)
+  loosen(w, p.name)
   w.leave(p)
   host.away(p.slot)
 }

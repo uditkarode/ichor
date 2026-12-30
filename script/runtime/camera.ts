@@ -3,6 +3,7 @@
  * side, at fixed places of the level or where a cutscene has it. All of it is worked out here, with and without a picture, so that a
  * test finds what is wrong with it. pkg/game/film.blood takes it over.
  */
+import { clothOn } from "./cloth.js"
 import type { PlayerDef } from "./defs.js"
 import { host } from "./host.js"
 import type { V3 } from "./host.js"
@@ -219,7 +220,7 @@ export const frontOf = (w: World, c: CameraDef): number => subject(w, c.look).fr
 // --- The pointer
 
 /** Where a ray from the camera through a point of the picture goes, from the first place that is not cut off. */
-function rayThrough(w: World, x: number, y: number): { from: V3; way: V3 } {
+export function rayThrough(w: World, x: number, y: number): { from: V3; way: V3 } {
   const { eye, yaw, pitch, fov } = w.s.camera.pose
   const [width, height] = w.size
   const half = Math.tan(fov / 2)
@@ -252,11 +253,13 @@ export function pointed(w: World, x: number, y: number): { at: V3 | null; over: 
     if (d < far) { far = d; over = p.name }
   }
   for (const t of w.s.things) {
-    if (t.gone || t.holder || !t.shown || w.kindOf(t).body !== "thin") continue
+    if (t.gone || t.holder || !t.shown || t.cloth || w.kindOf(t).body !== "thin") continue
     const [a, b, c] = w.map.sizeOf(t.model)
     const d = meets(from, way, add(t.at, turned(t.turn, [0, b / 2, 0])), Math.max(Math.min(Math.max(a, c) / 2, 0.8), 0.12), Math.max(b / 2, 0.12))
     if (d < far) { far = d; over = t.name }
   }
+  const cloth = clothOn(w, from, way, Math.min(far, 300))
+  if (cloth) return { at: cloth.at, over: cloth.thing.name }
   return { at: far < Infinity ? add(from, scale(way, far)) : null, over }
 }
 /** The point of the picture that shows a place in the world, or null when that is out of view. */
