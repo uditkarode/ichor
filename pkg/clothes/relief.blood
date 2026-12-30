@@ -35,6 +35,15 @@ fn Course.at(l: Course, s: f32) -> (math.Vec2, math.Vec2) {
     (a.lerp(b, if span > 0.0 { std.f32.clamp((s - l.lengths[i]) / span, 0.0, 1.0) } else { 0.0 }), b.sub(a).normalize_or_zero())
 }
 
+/// How much there is of what is sewn along a line, at a place to which `s` is nearest, from 0 to 1. It ends with the line, and goes on where the next one
+/// begins.
+fn Course.lasts(l: Course, p: math.Vec2, s: f32) -> f32 {
+    let (first, last) = (l.points[0], l.points[l.points.len() - 1])
+    if first.distance(last) < 1.0e-5 { return 1.0 }
+    let inside = if s < 1.0e-5 { p.sub(first).dot(l.at(0.0).1) } else if s > l.long() - 1.0e-5 { last.sub(p).dot(l.at(l.long()).1) } else { std.f32.min(s, l.long() - s) }
+    smooth_step(-0.0006, 0.0006, inside)
+}
+
 /// What is to the left of someone who goes this way.
 fn left_of(way: math.Vec2) -> math.Vec2 { math.Vec2.new(-way.y, way.x) }
 
@@ -115,6 +124,12 @@ struct Finish {
     turned: bool = false
 }
 
+/// Half of the way that the cloth takes down to where nothing is folded below it. Stitches beside that make it bend sharply, and without them it lies over
+/// the edge below like a bridge.
+fn Finish.slope(f: Finish) -> f32 {
+    if f.sewing.rows > 0 && (f.wide - f.sewing.inset - f.sewing.gap * (f.sewing.rows - 1).to_f32()).abs() < 0.0035 { 0.0009 } else { 0.0030 }
+}
+
 /// Cloth in a seam is pressed to this share of its thickness.
 const PRESSED: f32 = 0.85
 
@@ -152,7 +167,7 @@ fn Ridge.near(c: Ridge, p: math.Vec2) -> Option<(f32, f32)> {
 }
 
 /// How high the crest of a crease stands that is worn as much as can be, as a share of how wide it is.
-const CREASED: f32 = 0.42
+const CREASED: f32 = 0.20
 
 /// The parts of a band that are near a cell of a grid.
 @derive(Copy) struct Near { band: u32, first: u32, last: u32 }
@@ -584,8 +599,9 @@ fn Relief.height(r: Relief, piece: u32, p: math.Vec2) -> Height {
         let b = r.bands[n.band.to_u64()]
         let (s, d) = b.line.nearest(p, n.first.to_u64(), n.last.to_u64())
         let f = b.finish
-        if f.rise > 0.0 && d >= -0.001 { h.layers += f.rise * smooth_step(f.wide + 0.0009, f.wide - 0.0009, d) }
+        if f.rise > 0.0 && d >= -0.001 { h.layers += f.rise * smooth_step(f.wide + f.slope(), f.wide - f.slope(), d) * b.line.lasts(p, s) }
         if f.waves > 0.0 { h.waves += b.pucker(s, d) }
+        if b.ridge(s, d) is .Some((between, high)) { h.short += f.waves * 0.9 * between * (high - 0.4) }
         // The thread draws a groove.
         for k in 0..f.sewing.rows {
             let off = (d - f.sewing.inset - f.sewing.gap * k.to_f32()) / 0.0009
@@ -618,6 +634,26 @@ fn Relief.height(r: Relief, piece: u32, p: math.Vec2) -> Height {
     h
 }
 
+/// How far apart the short ridges between two rows of stitches are, as a share of how far apart the rows are. On photos of two pairs of jeans they are
+/// 4 to 6 mm apart between rows that are 6 mm apart.
+priv const RIDGES: f32 = 0.8
+
+/// Between two rows of stitches the cloth stands up in short ridges that go from one row to the other, with narrow valleys. Returns how far from the rows
+/// a place is, from 0 at a row to 1 halfway between two, and how high its ridge is, from 0 in a valley to 1.
+fn Band.ridge(b: Band, s: f32, d: f32) -> Option<(f32, f32)> {
+    let w = b.finish.sewing
+    // A cover stitch draws the cloth in at its holes.
+    if b.finish.waves == 0.0 || w.rows < 2 || w.gap <= 0.0 || w.cover { return .None }
+    let x = (d - w.inset) / w.gap
+    if x <= 0.0 || x >= (w.rows - 1).to_f32() { return .None }
+    let u = x - std.f32.floor(x)
+    let far_ = s / (w.gap * RIDGES)
+    let t = far_ + 0.5 * wander(b.seed + 95, far_ * 0.37) + (u - 0.5) * 0.5 * wander(b.seed + 96, far_ * 0.13)
+    let k = std.f32.floor(t)
+    let round_ = std.f32.pow(0.5 - 0.5 * std.f32.cos((t - k) * 2.0 * std.f32.PI), 0.7)
+    .Some((std.f32.sqrt(4.0 * u * (1.0 - u)), round_ * (0.55 + 0.45 * chance(b.seed + 97, k.to_i64()))))
+}
+
 /// How far a pucker of a band stands out `s` along it and `d` beside it.
 fn Band.pucker(b: Band, s: f32, d: f32) -> f32 {
     let f = b.finish
@@ -625,16 +661,16 @@ fn Band.pucker(b: Band, s: f32, d: f32) -> f32 {
     let far_ = s / f.every
     let x = far_ + d * f.twist * 0.9 / f.every + 1.3 * (1.0 - f.twist) * wander(b.seed + 60, far_ * 0.29)
     let loose = (wander(b.seed, x) + 0.55 * wander(b.seed + 40, x * 2.3 + 0.37)) * 0.95 * (0.75 + 0.7 * wander(b.seed + 61, far_ * 0.19))
-    // The ridges of a rope are narrow and steeper on one side. No two are as far apart, as long, as high or as much aslant.
+    // The ridges of a rope are round and steeper on one side, with narrow valleys. No two are as far apart, as long, as high or as much aslant.
     let lean = 1.0 + 0.5 * wander(b.seed + 82, far_ * 0.31)
     let turned = far_ + d * f.twist * 0.9 * lean / f.every
     let turn = turned + 0.75 * wander(b.seed + 80, turned * 0.37)
     let ridge = std.f32.floor(turn)
-    let phase = turn - ridge - 0.5
-    let off = phase / (if phase < 0.0 { 0.20f32 } else { 0.13 })
-    let high = 0.25 + 1.0 * chance(b.seed + 90, ridge.to_i64())
+    let phase = turn - ridge
+    let up = smooth_step(0.0, 1.0, if phase < 0.62 { phase / 0.62 } else { (1.0 - phase) / 0.38 })
+    let high = 0.45 + 0.8 * chance(b.seed + 90, ridge.to_i64())
     let far_up = std.f32.max(d - f.wide * (0.35 + 0.9 * chance(b.seed + 91, ridge.to_i64())), 0.0) / 0.006
-    let rope = 1.7 * high * std.f32.exp(-off * off - far_up * far_up) - 0.4
+    let rope = 1.55 * high * std.f32.pow(up, 0.7) * std.f32.exp(-far_up * far_up) - 0.5
     let wave = loose + (rope + 0.35 * loose - loose) * f.twist
     // Cloth is held where it is stitched, and stands up between and beside that.
     let here = if d < 0.0 { 0.75 * std.f32.exp(d / 0.008) } else if d <= f.wide { 1.0 } else { 0.8 * std.f32.exp((f.wide - d) / 0.009) }

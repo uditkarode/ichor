@@ -157,3 +157,22 @@ test "a button can be sewn on without a hole, and what has two halves can't" {
     assert faults_of(one("\"kind\": \"button\", \"closed\": false")) == ["fastenings[0].closed"]
     for kind in ["snap", "hook", "tie"] { assert faults_of(one("\"kind\": \"$kind\"")) == ["fastenings[0].to"] }
 }
+
+test "indigo wears by its measured colors, a new dye is a plain color, and what is no dye is refused" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let p = g.panels[0].clone()
+        assert g.indigo && p.indigo
+        // New denim is nearly gray, and never as blue as twice its green while it wears.
+        for k in 0..11u32 {
+            let c = p.after(k.to_f32() * 0.1)
+            assert c.z < c.y * 1.56 && c.x < c.y * 1.06 && c.x > c.y * 0.58
+        }
+        assert p.after(0.0).distance(p.dye) < 0.0005
+        p.dye_with(math.Vec3.new(0.3, 0.02, 0.02))
+        assert !p.indigo && p.after(0.3).x > p.after(0.3).z * 2.0
+        let read = read_garment(tube("").replace("#ff8000", "blue"))
+        assert [f.at.clone() for f in read.faults] == ["dye"]
+        assert read_garment(tube("").replace("#ff8000", "indigo")).garment.panels[1].indigo
+    }
+}

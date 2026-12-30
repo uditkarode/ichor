@@ -14,7 +14,7 @@ pub struct Part {
     pub stuff: Stuff
     pub wraps: Vec<ichor.cloth.Wrap> = []
     /// For cloth, where the vertex lies on the garment's `Atlas`, in meters, with x across the warp and y along it. For threads, how far around
-    /// and how many turns along it is. For metal, places on its surface in meters.
+    /// and how many turns along it is. For metal, places in the pictures of `metal_pictures` in meters, with the rim of what is round `RIM` from the middle.
     pub uv: Vec<math.Vec2> = []
     pub indices: Vec<u32> = []
 }
@@ -229,7 +229,7 @@ priv fn Maker.steps_inside(m: Maker, piece: u32) -> u64 {
 }
 
 /// The way over an edge as places farther out, the height there, and how much cloth lies on the way. All ways of a piece have as many places.
-priv fn Maker.over_edge(m: Maker, piece: u32, rim: Rim, base: math.Vec2, back: bool, steps: u64) -> Vec<(f32, f32, f32)> {
+fn Maker.over_edge(m: Maker, piece: u32, rim: Rim, base: math.Vec2, back: bool, steps: u64) -> Vec<(f32, f32, f32)> {
     let f = m.relief.finishes[piece.to_u64()][rim.edge.to_u64()]
     let top = m.height(piece, base)
     let t = thickness(m.garment.piece(piece).fabric) * PRESSED
@@ -239,9 +239,11 @@ priv fn Maker.over_edge(m: Maker, piece: u32, rim: Rim, base: math.Vec2, back: b
         .Fold if m.garment.piece(piece).faced => { out = m.to_middle(piece, f.inset(), top) }
         .Fold => {
             let r = f.stack * 0.5
+            // The fold of a twisted hem goes out and in along with its ridges.
+            let wavy = if m.level.puckers { f.twist * 0.6 * m.relief.height(piece, base).waves } else { 0.0 }
             for k in 1..=n {
                 let w = std.f32.PI * k.to_f32() / n.to_f32()
-                out.push((r * std.f32.sin(w), top - r * (1.0 - std.f32.cos(w)), r * w))
+                out.push(((r + wavy) * std.f32.sin(w), top - r * (1.0 - std.f32.cos(w)), r * w))
             }
             // Between two folds only one of them goes on inside.
             let far_ = if rim.inner { 0.0005 } else { std.f32.max(f.fold - r, 0.0005) }
@@ -350,7 +352,7 @@ fn Maker.skin(m: Maker, piece: u32, grow: f32, back: bool) -> Skin {
         if b.piece != piece || (b.finish.wide == 0.0 && b.finish.waves == 0.0) { continue }
         let f = b.finish
         // Both sides of the step where the layers below end, and what is beyond it.
-        let beside: Vec<(f32, f32)> = if f.wide > 0.0 { [(f.wide - 0.0009, 1.0f32), (f.wide, 1.0), (f.wide + 0.0009, 1.0), (f.wide + 0.0009 + step * 1.6, 1.5)] } else { [(step * 1.4, 1.3f32), (-step * 1.4, 1.3)] }
+        let beside: Vec<(f32, f32)> = if f.wide > 0.0 { [(f.wide - f.slope(), 1.0f32), (f.wide, 1.0), (f.wide + f.slope(), 1.0), (f.wide + f.slope() + step * 1.6, 1.5)] } else { [(step * 1.4, 1.3f32), (-step * 1.4, 1.3)] }
         if !level.puckers {
             if f.wide <= 0.0 { continue }
             beside = [(f.wide, 1.0f32)]
@@ -580,6 +582,8 @@ const TACK: f32 = 0.00042
 fn Maker.turned(m: Maker, mut out: Part, piece: u32, at: math.Vec2, outline: [(f32, f32)], up: f32) {
     let around: u64 = match m.level.round { 6 => 48, 3 => 20, 2 => 10, _ => 6 }
     let first = out.wraps.len().to_u32()
+    let wide: f32 = 0.0
+    for x in outline { wide = std.f32.max(wide, x.0) }
     for k in 0..outline.len() {
         let (r, h) = outline[k]
         let (p, q) = (outline[if k > 0 { k - 1 } else { 0 }], outline[std.num.min(k + 1, outline.len() - 1)])
@@ -590,7 +594,7 @@ fn Maker.turned(m: Maker, mut out: Part, piece: u32, at: math.Vec2, outline: [(f
             let w = i.to_f32() / around.to_f32() * 2.0 * std.f32.PI
             let way = math.Vec2.new(std.f32.cos(w), std.f32.sin(w))
             let normal = way.extend(0.0).scale(-dh / long).add(math.Vec3.Z.scale(dr / long))
-            let _ = out.add(m.hang(piece, at.add(way.scale(r)), up + h, normal, left_of(way).extend(0.0)), way.scale(r))
+            let _ = out.add(m.hang(piece, at.add(way.scale(r)), up + h, normal, left_of(way).extend(0.0)), way.scale(r / wide * RIM))
         }
     }
     let n = around.to_u32()
