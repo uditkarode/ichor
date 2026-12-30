@@ -1,13 +1,5 @@
-/// Tries what the names of pictures say, and the kinds of files that they come in.
+/// Tries the kinds of files that pictures come in, and how several become one.
 namespace ichor.scene
-
-test "the name of a picture says what it is for" {
-    for x in [
-        ("T_Trim_Metal_BaseColor", Role.Color, "ttrimmetal"), ("wall_nor_gl_2k", .Normal, "wall"), ("wall_nor_dx_1k", .NormalDown, "wall"), ("Crate_MetallicSmoothness", .Smooth, "crate"), ("T_Rock_ORM", .Packed, "trock")
-        ("Armchair_01_roughness_1k", .Rough, "armchair01"), ("Chair_AO", .Other, "chair"), ("Lamp-Emissive", .Glow, "lamp"), ("Crate_Albedo_1024", .Color, "crate"), ("GunMetallic", .Metal, "gun")
-    ] { assert role_in(x.0) == (Option.Some(x.1), x.2.clone()) }
-    assert role_in("colormap2").0 is .None && role_in("apple").0 is .None
-}
 
 /// A picture of one pixel.
 priv fn dot(r: u8, g: u8, b: u8, a: u8) -> image.Image { image.Image { w: 1, h: 1, pixels: [r, g, b, a] } }
@@ -22,27 +14,12 @@ test "roughness and metal come out of whichever channels have them" {
     assert both.w == 2 && both.pixels[0..3] == [7u8, 10, 99] && both.pixels[4..7] == [7u8, 20, 99]
 }
 
-/// The directions of a surface with bumps, with green up or down.
-priv fn bumps(down: bool) -> image.Image {
-    let pixels: Vec<u8> = []
-    for y in 0..64u64 { for x in 0..64u64 {
-        // Pictures have their first row at the top.
-        let n = math.Vec3.new(-0.5 * std.f32.cos(x.to_f32() * 0.4) * std.f32.sin(y.to_f32() * 0.3), 0.4 * std.f32.sin(x.to_f32() * 0.4) * std.f32.cos(y.to_f32() * 0.3), 1.0).normalize_or_zero()
-        for v in [n.x, if down { -n.y } else { n.y }, n.z] { pixels.push((v * 127.0 + 128.0).to_u8()) }
-        pixels.push(255)
-    } }
-    image.Image { w: 64, h: 64, pixels }
-}
-
-test "bumps tell whether green goes up or down" { assert points_down(bumps(true)) && !points_down(bumps(false)) && !points_down(dot(128, 128, 255, 255)) }
-
-test "alpha has holes, or shares, or no meaning" {
-    let with: fn([u8]) -> Alpha = { alphas =>
-        let pixels: Vec<u8> = []
-        for a in alphas { for x in [0u8, 0, 0, a] { pixels.push(x) } }
-        alpha_of(image.Image { w: alphas.len().to_u32(), h: 1, pixels })
-    }
-    assert with([255, 255, 251]) is .Full && with([255, 0, 0, 255]) is .Holes && with([255, 128, 100, 90]) is .Shares(_)
+test "colored glass leaves white light where its picture is not there" {
+    // Black that covers half, white that covers half, and what is not there at all.
+    let p = image.Image { w: 3, h: 1, pixels: [0, 0, 0, 128, 255, 255, 255, 128, 0, 0, 0, 0] }
+    let q = over_white(p, Over { color: math.Vec3.new(1.0, 0.5, 1.0), much: 1.0 })
+    assert q.pixels[0] == coded(1.0 - 128.0 / 255.0) && q.pixels[4] == 255 && q.pixels[5] == coded(1.0 - 64.0 / 255.0)
+    assert q.pixels[8..12] == [255u8, 255, 255, 255]
 }
 
 /// The start of a PSD file with one row of two colors, and what comes after the colors.

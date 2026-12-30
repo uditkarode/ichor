@@ -35,14 +35,17 @@ void turn_over(INOUT(Bounce) s) {
     s.f0 = float3(0.0f);
     s.matte = false;
 }
-// Picks one of the sides, which counts twice.
-void pick_side(INOUT(Bounce) s, INOUT(uint) rng) {
-    if (!is_thin(s)) return;
-    if (random(rng) < 0.5f) turn_over(s);
+// Picks one of the sides, which counts twice, and says whether it is the other one.
+bool turns_over(INOUT(Bounce) s, INOUT(uint) rng) {
+    if (!is_thin(s)) return false;
+    bool turns = random(rng) < 0.5f;
+    if (turns) turn_over(s);
     s.white *= 2.0f;
     s.diffuse *= 2.0f;
     s.f0 *= 2.0f;
+    return turns;
 }
+void pick_side(INOUT(Bounce) s, INOUT(uint) rng) { turns_over(s, rng); }
 
 // From the short form of the triangle, with a single read.
 Bounce rough_bounce(FRAME, float3 p, float3 dir, Hit h) {
@@ -74,6 +77,56 @@ Bounce rough_bounce(FRAME, float3 p, float3 dir, Hit h) {
     b.light = NO_LIGHT;
     if ((flags & FACET_LAMP) != 0u) b.light = F.instances[h.instance].first_light + h.primitive;
     return b;
+}
+
+// Layers of thin cloth that are closer to each other than this give almost all light that leaves one of them to the next.
+#define LAYERS_TOGETHER 0.03f
+
+// Several layers together are as one, with all light that goes to and fro between them: Kubelka 1954, "New Contributions to the Optics of Intensely
+// Light-Scattering Materials. Part II". `behind` is what they give back of light from the other side.
+struct Layers { float3 back, through, behind; };
+Layers no_layers() {
+    Layers a;
+    a.back = a.behind = float3(0.0f);
+    a.through = float3(1.0f);
+    return a;
+}
+// Adds the one that light meets next, where `open` of it goes straight on.
+void add_layer(INOUT(Layers) a, Bounce s, float3 open) {
+    // A mirror sends the light on in one direction only.
+    float3 back = mix(s.diffuse, s.white, smoothstep(0.1f, 0.4f, s.roughness)), through = min(s.through + open, 1.0f - back), again = 1.0f / max(1.0f - a.behind * back, float3(0.05f));
+    a.back += a.through * a.through * back * again;
+    a.behind = back + through * through * a.behind * again;
+    a.through *= through * again;
+}
+
+// What arrives of the light of a lamp at the far side of thin cloth, which gives back the share `back` of it. Where the next layers on the way lie close to
+// this one, what they spread arrives too. This is for lamps that are apart: rays that bounce bring it for the others.
+float3 lamp_left_behind(FRAME, float3 origin, float3 dir, float far_, uint lamp, float3 back) {
+    Layers a = no_layers();
+    a.behind = back;
+    float solid_to = lamp_reach(far_), last = 0.0f;
+    Ray r;
+    r.origin = origin;
+    r.dir = dir;
+    r.t_min = 0.0f;
+    r.t_max = cloth_reach(far_);
+    Hit h;
+    for (int i = 0; i < LAYERS_MOST && max3(a.through) > LAYERS_LEAST; i++) {
+        bool found = trace_first(F, r, h), thin = found && is_thin_cloth(F, h);
+        if (!found || (h.t > solid_to && !thin) || is_lamp(F, h, lamp)) return a.through;
+        if (!thin) break;
+        float3 open = straight_through(F, h, dir);
+        if (h.t - last < LAYERS_TOGETHER) {
+            add_layer(a, rough_bounce(F, origin + dir * h.t, dir, h), open);
+            last = h.t;
+        } else {
+            a.through *= open;
+            last = -1.0f;
+        }
+        r.t_min = behind_layer(h.t);
+    }
+    return float3(0.0f);
 }
 // With all of its textures, for reflections.
 Bounce sharp_bounce(FRAME, float3 dir, Hit h, float cone) {
@@ -145,7 +198,7 @@ float worth_a_ray(FRAME, float light) { return clamp(light * F.state[0].exposure
 float3 lamp_shows(FRAME, float3 p, float3 ng, float3 lamp) {
     float3 origin = offset_origin(p, dot(lamp - p, ng) > 0.0f ? ng : -ng), d = lamp - origin;
     float far_ = length(d);
-    return lamp_left(F, origin, d / far_, far_);
+    return lamp_left(F, origin, d / far_, far_, NO_HIT);
 }
 
 // Cloth may lie right on a lamp. Then nearly all of its light comes from the few points of the lamp that are closest, which are seldom picked, while a ray
@@ -187,8 +240,9 @@ float3 fixed_lamps_on(FRAME, float3 p, float3 n, float3 ng, int tries, bool rays
 }
 
 // The same for the lamps that are apart. There are few, so each one is looked at.
-float3 apart_lamps_on(FRAME, float3 p, float3 n, float3 ng, INOUT(uint) rng) {
-    if (!lamps_apart(F)) return float3(0.0f);
+// With `past_cloth` only what has gone straight on through thin cloth counts, whose way beyond that no spot knows.
+float3 apart_lamps_on(FRAME, float3 p, float3 n, float3 ng, bool past_cloth, INOUT(uint) rng) {
+    if (!lamps_apart(F) || (past_cloth && cloth_here(F) != CLOTH_OPEN)) return float3(0.0f);
     float total = 0.0f, best = 0.0f;
     uint lamp = 0u;
     for (uint i = 0u; i < APART_MOST; i++) {
@@ -206,10 +260,11 @@ float3 apart_lamps_on(FRAME, float3 p, float3 n, float3 ng, INOUT(uint) rng) {
     LightSample s = light_from(F, l, light_point(l, random2(rng)) - p, l.share);
     float3 light = s.radiance * (saturate(dot(n, s.dir)) * INV_PI);
     if (s.pdf <= 0.0f || max3(light) <= 0.0f) return float3(0.0f);
-    return light * lamp_shows(F, p, ng, p + s.dir * s.distance) * (total / (best * s.pdf * keep));
+    float3 left = lamp_shows(F, p, ng, p + s.dir * s.distance);
+    return past_cloth && all(left >= 1.0f) ? float3(0.0f) : light * left * (total / (best * s.pdf * keep));
 }
 // The light of all lamps.
-float3 lamps_on(FRAME, float3 p, float3 n, float3 ng, int tries, bool rays, INOUT(uint) rng) { return fixed_lamps_on(F, p, n, ng, tries, rays, rng) + apart_lamps_on(F, p, n, ng, rng); }
+float3 lamps_on(FRAME, float3 p, float3 n, float3 ng, int tries, bool rays, INOUT(uint) rng) { return fixed_lamps_on(F, p, n, ng, tries, rays, rng) + apart_lamps_on(F, p, n, ng, false, rng); }
 
 // The light that the cache has with that of the lamps that are apart.
 bool cache_light(FRAME, float3 p, float3 n, uint layer, float t, INOUT(uint) rng, OUT(float3) all, OUT(float3) sunless) {
@@ -217,7 +272,7 @@ bool cache_light(FRAME, float3 p, float3 n, uint layer, float t, INOUT(uint) rng
     float2 changed;
     if (!cache_light_changed(F, p, n, layer, t, rng, all, sunless, apart, changed)) return false;
     if (!lamps_apart(F)) return true;
-    apart = max(apart, float3(0.0f)) + apart_lamps_on(F, p, n, n, rng);
+    apart = max(apart, float3(0.0f)) + apart_lamps_on(F, p, n, n, false, rng);
     all += apart;
     sunless += apart;
     return true;
@@ -285,9 +340,10 @@ float3 tame_sent(FRAME, float3 c, uint layer) { return tame_to(c, brightest(F) *
 // Light at a surface that the cache has no entry for, the sun apart: a lamp, and a path that ends where the cache has one.
 // What the path meets counts for the light it gives back, since the lamps are asked for theirs at each surface.
 #define EXPLORE_BOUNCES 3
-float3 explore(FRAME, float3 p, float3 n, INOUT(uint) rng, OUT(float3) sun) {
+// Without `apart` the light of lamps that are apart stays out, for those who get it from the spots.
+float3 explore(FRAME, float3 p, float3 n, bool apart, INOUT(uint) rng, OUT(float3) sun) {
     sun = sun_shadowed(F, p, n, n, rng);
-    float3 light = lamps_on(F, p, n, n, 4, true, rng), through = float3(1.0f), t, b;
+    float3 light = apart ? lamps_on(F, p, n, n, 4, true, rng) : fixed_lamps_on(F, p, n, n, 4, true, rng), through = float3(1.0f), t, b;
     for (int k = 0; k < EXPLORE_BOUNCES; k++) {
         basis(n, t, b);
         float3 d = to_world(sample_cosine(random2(rng)), t, b, n), origin = offset_origin(p, n), all, sunless;
@@ -298,8 +354,11 @@ float3 explore(FRAME, float3 p, float3 n, INOUT(uint) rng, OUT(float3) sun) {
         Bounce s = rough_bounce(F, origin + d * h.t, d, h);
         light += through * lamp_touched(F, s, d, h.t);
         pick_side(s, rng);
-        if (cache_light(F, s.p, s.ng, s.layer, 1e6f, rng, all, sunless)) return light + through * sent_back(F, s, d, sunless, max(all - sunless, float3(0.0f)));
-        light += through * sent_back(F, s, d, lamps_on(F, s.p, s.ng, s.ng, 1, k + 1 < EXPLORE_BOUNCES, rng), sun_shadowed(F, s.p, s.ng, s.ng, rng));
+        float3 left_out;
+        float2 changed;
+        if (apart ? cache_light(F, s.p, s.ng, s.layer, 1e6f, rng, all, sunless) : cache_light_changed(F, s.p, s.ng, s.layer, 1e6f, rng, all, sunless, left_out, changed)) return light + through * sent_back(F, s, d, sunless, max(all - sunless, float3(0.0f)));
+        bool goes_on = k + 1 < EXPLORE_BOUNCES;
+        light += through * sent_back(F, s, d, apart ? lamps_on(F, s.p, s.ng, s.ng, 1, goes_on, rng) : fixed_lamps_on(F, s.p, s.ng, s.ng, 1, goes_on, rng), sun_shadowed(F, s.p, s.ng, s.ng, rng));
         through *= s.white;
         p = s.p;
         n = s.ng;
@@ -316,7 +375,7 @@ float3 light_in_mirror(FRAME, Bounce s, float3 dir, float t, INOUT(uint) rng) {
         if (i == 1) turn_over(s);
         float3 all, sunless, sun;
         if (cache_light(F, s.p, s.ng, s.layer, t, rng, all, sunless)) sun = sun_shadowed(F, s.p, s.n, s.ng, rng);
-        else sunless = explore(F, s.p, s.ng, rng, sun);
+        else sunless = explore(F, s.p, s.ng, true, rng, sun);
         light += sent_back(F, s, dir, sunless, sun);
     }
     return light;

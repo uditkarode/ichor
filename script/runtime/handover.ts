@@ -8,8 +8,11 @@ export interface Base {
   scene: string | null
   /** Whether that file is in assets/ of the game. */
   own: boolean
-  /** What the game says about the materials of that file. */
+  /** What the game says about the materials of that file, and the nodes in it that nobody shall see. */
   said: SaidMade[]
+  hidden: string[]
+  /** What one hears outside in it, or an empty text where its file says that. */
+  outside: string
   look: object
   /** Where the player begins. The walkable ground is found from here. */
   start: V3
@@ -54,9 +57,9 @@ export interface LandMade {
 export interface LandShapeMade { name: string; is: string; line: number[]; wide: number; high: number; soft: number; height: number | null; of: string; side: number }
 export interface PlantsMade { kind: string; on: string[]; from_to: number[]; every: number; least: number; most: number; away: { of: string; meters: number }[]; groups: number; color: string | null }
 
-/** What a game says about a material of a file: its name there, what it is, what it sounds like, and what it is woven or knitted of. */
-export interface SaidMade { name: string; is: string; like: string; fabric: string }
-export const saidOf = (materials: FileMaterials = {}): SaidMade[] => Object.entries(materials).map(([name, m]) => ({ name, is: m.is ?? "", like: m.like ?? "", fabric: m.fabric ?? "" }))
+/** What a game says about a material of a file by its name there, as pkg/scene/stated.blood reads it. Pictures are paths in assets/. */
+export interface SaidMade { name: string; is: string; like: string; fabric: string; thin: boolean; threads: string; bolt: readonly number[]; pictures: Readonly<Record<string, string>>; normal: string; alpha: string; bright: number; vertex_colors: boolean }
+export const saidOf = (materials: FileMaterials = {}): SaidMade[] => Object.entries(materials).map(([name, m]) => ({ name, is: m.is ?? "", like: m.like ?? "", fabric: m.fabric ?? "", thin: m.thin ?? false, threads: m.threads ?? "", bolt: m.bolt ?? [], pictures: m.pictures ?? {}, normal: m.normal ?? "", alpha: m.alpha ?? "", bright: m.bright ?? 1, vertex_colors: m.vertex_colors ?? true }))
 
 /** A material of the game. What it leaves out is that of `of`. */
 export interface MaterialMade {
@@ -95,9 +98,13 @@ export interface ModelMade {
   file: string | null
   /** Degrees that the file is turned by, clockwise from above. */
   turn: number
-  /** What the game says about the materials of the file. */
+  /** What the game says about the materials of the file, the nodes in it that nobody shall see, and the clips that `play` runs. */
   said?: SaidMade[]
+  hidden?: readonly string[]
+  clips?: readonly string[]
   parts: object[] | null
+  /** Whether it is a bottle, a glass or the like: see `Object.vessel` in pkg/scene/objects.blood. */
+  vessel?: boolean
   /** The model before it in the list that this one is, without any glow. */
   off?: string
   /** Its wheels, which turn, and more parts beside those of its file. */

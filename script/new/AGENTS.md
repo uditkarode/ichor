@@ -13,5 +13,5 @@ This folder is a whole game. The engine reads it, and you write it: strict TypeS
 
 - A test for each rule that matters, and one that reaches the goal of each place, as a player would.
 - Say where things go in words, such as `{ in: "office", against: "north" }`. The engine works out the numbers.
-- `ichor make "old leather armchair"` finds a model or a material. A place can put any model by its name, and also any `.glb`, `.gltf` or `.fbx` file in `assets/`: `put("Old_Chair", ...)` for `assets/Old Chair.fbx`. `ichor help models` has the names and sizes.
+- `ichor make "old leather armchair"` finds a model or a material. A place can put any model by its name, and also any `.glb` or `.gltf` file in `assets/`: `put("Old_Chair", ...)` for `assets/Old Chair.glb`. `ichor help models` has the names and sizes. What such a file is made of, only you can say: `ichor add model assets/FILE.glb` lists what it has and writes a script with empty fields.
 - All that changes is in `state`. A variable outside of it is lost when the game is saved.

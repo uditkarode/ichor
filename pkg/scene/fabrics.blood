@@ -29,8 +29,19 @@ priv fn Material.is_masked(m: Material) -> bool { m.flags & MATERIAL_PERSON != 0
 /// What all of it is made of by now, or 0.
 pub fn Material.fabric_now(m: Material) -> u32 { m.tuned.fabric ?? m.fabric }
 
-/// The picture that says it for each place, unless someone changed all of it.
-pub fn Material.fabric_picture(m: Material) -> u32 { if m.tuned.fabric is .Some(_) { NO_TEXTURE } else { m.fabric_texture } }
+/// The picture that says it for each place, unless all of it is of one.
+pub fn Material.fabric_picture(m: Material) -> u32 { if m.tuned.fabric is .Some(_) || m.fabric != 0 { NO_TEXTURE } else { m.fabric_texture } }
+
+/// How a file or a game says which way threads run.
+const SAY_THREADS: str = "It takes \"bolt\": [WIDE, HIGH], where 1 in its texture coordinates is so many meters of cloth and the warp runs up in the picture, with the degrees that the warp is turned clockwise as a third number. For a mesh whose picture stretches it takes \"threads\": \"flat\", which lays its pieces flat, or \"hang\", where the warp also runs up each piece as in clothes"
+
+/// How threads run by the words of a file, or nothing where these make no sense. `bolt` has the meters across and down for 1 in the texture
+/// coordinates, and can have the degrees that the warp is turned.
+fn Threads.read(word: str, bolt: [f64]) -> Option<Threads> {
+    if bolt.len() == 0 { return match word { "" => .Some(Threads.Unsaid), "flat" => .Some(Threads.Flat), "hang" => .Some(Threads.Hang), _ => .None } }
+    if word != "" || bolt.len() == 1 || bolt.len() > 3 || !(bolt[0] > 0.0 && bolt[1] > 0.0) { return .None }
+    .Some(Threads.Bolt { wide: bolt[0].to_f32(), high: bolt[1].to_f32(), turn: if bolt.len() == 3 { (bolt[2] * std.f64.PI / 180.0).to_f32() } else { 0.0 } })
+}
 
 /// Whether some of it can be made of a fabric.
 pub fn Material.is_cloth(m: Material) -> bool { m.fabric_now() != 0 || m.fabric_picture() != NO_TEXTURE || (m.tuned.fabric is .None && m.is_masked()) }
@@ -60,10 +71,14 @@ pub fn Scene.threads(s: Scene) -> Vec<TextureFile> needs { std.sys.Fs } fails { 
     out
 }
 
-/// What to tell someone when cloth here has no threads up close, since their pictures have not been made.
+/// What to tell someone when cloth here has no threads up close: their pictures have not been made, or nothing says how they run.
 pub fn Scene.bare_cloth(s: Scene) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
     let bare = [name.clone() for name in s.fabrics_loaded() if !has_threads(name)?]
-    if bare.len() == 0 { .None } else { .Some("cloth has no threads up close, since $THREADS has no pictures for ${std.text.join(bare, ", ")}. uv run tools/fabrics.py makes them") }
+    if bare.len() > 0 { out.push("cloth has no threads up close, since $THREADS has no pictures for ${std.text.join(bare, ", ")}. uv run tools/fabrics.py makes them") }
+    let unsaid = ["\"${s.material_names[i]}\"" for i in 0..s.materials.len() if s.materials[i].is_cloth() && s.materials[i].threads == Threads.Unsaid]
+    if unsaid.len() > 0 { out.push("cloth has no threads up close, since nothing says how they run over ${std.text.join(unsaid, ", ")}. $SAY_THREADS") }
+    if out.len() == 0 { .None } else { .Some(std.text.join(out, "\n")) }
 }
 
 /// Adds two pictures for each fabric to the textures, and returns the number of the first one. A fabric that is not loaded has those
@@ -83,6 +98,21 @@ test "fabrics have the numbers that shaders know them by" {
     assert fabric_number("silk") == 14
     assert fabric_number("tin") == 0
 }
+
+test "threads run as something says" { provide { std.sys.MemFs } {
+    assert Threads.read("", []) == .Some(Threads.Unsaid) && Threads.read("hang", []) == .Some(Threads.Hang)
+    assert Threads.read("", [2.0, 0.5]) == .Some(Threads.Bolt { wide: 2.0, high: 0.5 })
+    assert Threads.read("up", []) is .None && Threads.read("flat", [1.0, 1.0]) is .None
+    assert Threads.read("", [1.0]) is .None && Threads.read("", [1.0, 0.0]) is .None && Threads.read("", [1.0, 1.0, 0.0, 0.0]) is .None
+
+    let s = Scene.new()
+    let _ = s.add_material("coat", Material { fabric: 8 })
+    for kind in ["lean", "look"] { std.sys.Fs.make_dir_all(THREADS)?; std.sys.Fs.write("$THREADS/wool_$kind.dds", [])? }
+    let why = s.bare_cloth()? ?? ""
+    assert why.contains("\"coat\"") && why.contains("\"threads\": \"flat\"")
+    s.materials[0].threads = Threads.Hang
+    assert s.bare_cloth()? is .None
+} }
 
 test "threads are only looked for on cloth" {
     assert Material { fabric: 3 }.is_cloth()

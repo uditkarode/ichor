@@ -53,7 +53,7 @@ float3 lamps_in_air(FRAME, float3 p, float3 dir, bool drops, int tries, float sh
     }
     float keep = worth_a_ray(F, total / float(tries) * share);
     if (best <= 0.0f || random(rng) >= keep) return float3(0.0f);
-    float3 left = lamp_left(F, p, to, far_);
+    float3 left = lamp_left(F, p, to, far_, NO_HIT);
     note_lamp(F, cell, slot, counts_as_arrived(left, rng));
     lamp *= left * total / (best * float(tries) * keep);
     return exact ? lamp : tame(F, lamp * 10.0f) * 0.1f;

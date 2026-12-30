@@ -53,10 +53,12 @@ pub struct Model {
     pub material: u32
     /// Its meshes, with where each is on it.
     pub pieces: Vec<(u32, math.Transform)>
-    /// For each of these the wheel that it is a part of, once `Scene.part_wheels` found them.
+    /// For each of these the wheel that it is a part of, as its file says, or empty when it has none.
     pub wheels: Vec<Option<u64>> = []
     /// How these move in the clips of its file, when it has any.
     pub reel: Option<Reel> = .None
+    /// See `Object.vessel`.
+    pub vessel: bool = false
 }
 
 fn turned(degrees: math.Vec3) -> math.Quat {
@@ -208,23 +210,33 @@ pub fn Scene.add_model(mut s: Scene, name: str, size: math.Vec3, parts: [ModelPa
 /// The largest size in meters that a file can have by itself.
 priv const LARGEST: f32 = 100000.0
 
-/// Makes a model out of a glTF or FBX file, which is turned by degrees around y, clockwise from above, and then gets the size `size`, or keeps its
-/// own. `said` is what the game says about its materials.
-pub fn Scene.add_model_file(mut s: Scene, name: str, path: str, size: Option<math.Vec3>, turn: f32, said: [Said]) -> Model needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
+/// Makes a model out of a glTF file and what a game states about it.
+pub fn Scene.add_model_file(mut s: Scene, name: str, m: FileModel) -> Model needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let o = open_file(m.file, m.said)?
+    o.leave_out(m.file, m.hidden)?
+    s.add_opened_model(name, m, o)?
+}
+
+/// The same for a file that is open.
+fn Scene.add_opened_model(mut s: Scene, name: str, m: FileModel, o: Opened) -> Model fails { BadFile } {
+    let (path, size) = (m.file.clone(), m.size)
     let (first, objects, rigs, people, view_) = (s.instances.len(), s.objects.len(), s.rigs.len(), s.people.len(), s.view)
-    let o = open_model(path, said)?
     if o.g.animations.len() > 0 && !o.g.meshes.any(|m| m.primitives.len() > 0) { fail BadFile { path: path.clone(), why: "it has a movement and no meshes. Movements for people are added with: ichor add clip from=FILE game=FOLDER" } }
+    let outside = s.outside.clone()
     s.add_opened(o)
     s.view = view_
+    s.outside = outside
     let moving = s.instances.len() - first
     // What has bones stands still, as its file leaves it.
     let bent = s.rigs[rigs..].to_vec()
     s.rigs.truncate(rigs)
     for r in bent { s.add_statue(r) }
-    let around = math.Transform.from_quat(turned(math.Vec3.new(turn, 0.0, 0.0)))
+    let around = math.Transform.from_quat(turned(math.Vec3.new(m.turn, 0.0, 0.0)))
     let found = [Instance { to_world: around.mul(s.instances[i].to_world), ..s.instances[i] } for i in first..s.instances.len()]
+    let wheels = [s.objects[i.object.to_u64()].wheel for i in found]
     s.people.truncate(people)
     s.instances.truncate(first)
+    let vessel = s.objects[objects..].any(|x| x.vessel)
     s.objects.truncate(objects)
     if found.len() == 0 { fail BadFile { path: path.clone(), why: "there are no surfaces in it to show" } }
     let (low, high) = (math.Vec3.splat(1.0e30), math.Vec3.splat(-1.0e30))
@@ -238,16 +250,18 @@ pub fn Scene.add_model_file(mut s: Scene, name: str, path: str, size: Option<mat
     // It stands on the middle of its bottom.
     let bottom = math.Vec3.new((low.x + high.x) * 0.5, low.y, (low.z + high.z) * 0.5)
     let fit = math.Transform.from_scale_rotation_translation(scale, math.Quat.IDENTITY, bottom.mul(scale).scale(-1.0))
-    let m = s.model_of(name, [(i.mesh, fit.mul(i.to_world)) for i in found], .None, [])
-    if reel_of(o, path) is .Some(r) { m.reel = .Some(r.put(fit.mul(around), [m.pieces[i].1 for i in moving..m.pieces.len()])) }
-    m
+    let made = s.model_of(name, [(i.mesh, fit.mul(i.to_world)) for i in found], .None, [])
+    made.vessel = vessel
+    if wheels.any(|w| w is .Some(_)) { made.wheels = wheels }
+    if reel_of(o, path, m.clips)? is .Some(r) { made.reel = .Some(r.put(fit.mul(around), [made.pieces[i].1 for i in moving..made.pieces.len()])) }
+    made
 }
 
 /// Makes a model out of a thing in the library in `folder`, or returns nothing where it is not there.
-pub fn Scene.add_library_model(mut s: Scene, name: str, folder: str, size: Option<math.Vec3>) -> Option<Model> needs { Fbx, std.sys.Fs } fails { std.sys.IoError, BadFile } {
+pub fn Scene.add_library_model(mut s: Scene, name: str, folder: str, size: Option<math.Vec3>) -> Option<Model> needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let path = std.path.join(folder, "$name/$name.gltf")
     if !std.sys.Fs.exists(path)? { return .None }
-    .Some(s.add_model_file(name, path, size, 0.0, [])?)
+    .Some(s.add_model_file(name, FileModel { file: path, size })?)
 }
 
 /// Finds out what most of the pieces is made of, and what of them is solid within `size`, or the size that they have. `parts`
@@ -327,13 +341,14 @@ pub fn Scene.without_glow(mut s: Scene, m: Model, name: str) -> Model {
         s.meshes.push(mesh)
         pieces.push(((s.meshes.len() - 1).to_u32(), p.1))
     }
-    Model { name: name.clone(), size: m.size, middle: m.middle, corners: [c for c in m.corners], round: m.round, solids: m.solids.clone(), material: m.material, pieces, wheels: m.wheels.clone(), reel: m.reel.clone() }
+    Model { name: name.clone(), size: m.size, middle: m.middle, corners: [c for c in m.corners], round: m.round, solids: m.solids.clone(), material: m.material, pieces, wheels: m.wheels.clone(), reel: m.reel.clone(), vessel: m.vessel }
 }
 
 /// Puts a model into the scene as something that moves and begins at `at`. Returns its object, and its movers with the places
 /// that they have on it. Several models can go into the same object.
 pub fn Scene.place_model(mut s: Scene, m: Model, object: Option<u32>, at: math.Transform) -> (u32, Vec<(u64, math.Transform)>) {
     let o = object ?? s.add_object(m.name, true)
+    if m.vessel { s.objects[o.to_u64()].vessel = true }
     let first = s.movers().len()
     for p in m.pieces { s.instances.push(Instance { mesh: p.0, object: o, to_world: at.mul(p.1) }) }
     (o, [(first + i, m.pieces[i].1) for i in 0..m.pieces.len()])
@@ -393,7 +408,7 @@ test "movers of models are counted on from those that are there" { provide { std
     assert s.movers().len() == 6
 } }
 
-test "a game says what the materials of a model from a file are made of" { provide { std.sys.MemFs, Fbx } {
+test "a game says what the materials of a model from a file are made of" { provide { std.sys.MemFs } {
     // A triangle whose material is called Coat.
     let triangle = "{\"asset\":{\"version\":\"2.0\"},\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[{\"name\":\"Coat\"}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],\"buffers\":[{\"uri\":\"a.bin\",\"byteLength\":36}]}"
     std.sys.Fs.write("a.gltf", std.bytes.of_str(triangle))?
@@ -401,11 +416,13 @@ test "a game says what the materials of a model from a file are made of" { provi
     let corners: Vec<u8> = [if (i == 14 || i == 30) { 128 } else if (i == 15 || i == 31) { 63 } else { 0 } for i in 0..36]
     std.sys.Fs.write("a.bin", corners)?
     let s = Scene.new()
-    s.add_model_file("a", "a.gltf", .None, 0.0, [Said { name: "Coat", fabric: "wool" }])?
+    s.add_model_file("a", FileModel { file: "a.gltf", said: [Said { name: "Coat", fabric: "wool", threads: "hang" }] })?
+    let bare = try { let _ = s.add_model_file("d", FileModel { file: "a.gltf", said: [Said { name: "Coat", fabric: "wool" }] })?; "" } catch { BadFile { why, .. } => why, _ => ? }
+    assert bare.contains("nothing says how the threads of its material \"Coat\" run") && bare.contains("\"threads\": \"flat\"")
     assert [s.materials[i].fabric for i in 0..s.materials.len() if s.material_names[i] == "Coat"] == [fabric_number("wool")]
-    let told = try { let _ = s.add_model_file("b", "a.gltf", .None, 0.0, [Said { name: "Cloak", fabric: "wool" }])?; "" } catch { BadFile { why, .. } => why, _ => ? }
+    let told = try { let _ = s.add_model_file("b", FileModel { file: "a.gltf", said: [Said { name: "Cloak", fabric: "wool" }] })?; "" } catch { BadFile { why, .. } => why, _ => ? }
     assert told == "it has no material \"Cloak\". It has \"Coat\""
-    let wrong = try { let _ = s.add_model_file("c", "a.gltf", .None, 0.0, [Said { name: "Coat", fabric: "tin" }])?; "" } catch { BadFile { why, .. } => why, _ => ? }
+    let wrong = try { let _ = s.add_model_file("c", FileModel { file: "a.gltf", said: [Said { name: "Coat", fabric: "tin" }] })?; "" } catch { BadFile { why, .. } => why, _ => ? }
     assert wrong.starts_with("there is no fabric tin. The fabrics are cotton, ")
     std.sys.Fs.write("b.gltf", std.bytes.of_str(triangle.replace("\"name\":\"Coat\"", "\"name\":\"Coat\",\"extras\":{\"fabric\":\"tin\"}")))?
     let odd = try { s.add_gltf("b.gltf")?; "" } catch { BadFile { why, .. } => why, _ => ? }

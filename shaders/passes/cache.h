@@ -9,7 +9,7 @@ KERNEL(cache_trace) {
     Pixel x = primary_pixel(F, pixel_index(F, at));
     if (x.t < 0.0f) return;
     uint layers[CACHE_BOUNCES];
-    float3 n = unpack_direction(x.n), t, b, ps[CACHE_BOUNCES], ns[CACHE_BOUNCES], white[CACHE_BOUNCES], sun[CACHE_BOUNCES], sunny[CACHE_BOUNCES], lamps[CACHE_BOUNCES], apart[CACHE_BOUNCES];
+    float3 n = unpack_direction(x.n), t, b, ps[CACHE_BOUNCES], ns[CACHE_BOUNCES], white[CACHE_BOUNCES], sun[CACHE_BOUNCES], sunny[CACHE_BOUNCES], lamps[CACHE_BOUNCES], apart[CACHE_BOUNCES], past_cloth[CACHE_BOUNCES];
     basis(n, t, b);
     float3 dir = to_world(sample_cosine(random2(rng)), t, b, n), ng = unpack_direction(x.ng), origin = offset_origin(x.p, ng), end = float3(0.0f), end_apart = float3(0.0f);
     // Half of the paths from what mirrors begin at what is seen in it.
@@ -32,20 +32,23 @@ KERNEL(cache_trace) {
         if (!trace_between(F, origin, dir, rng, h, counts)) { end = sky_radiance(F, dir); break; }
         Bounce s = rough_bounce(F, origin + dir * h.t, dir, h);
         if (k > 0) lamps[k - 1] += lamp_touched(F, s, dir, h.t);
-        pick_side(s, rng);
+        bool behind = turns_over(s, rng);
         s.white *= counts;
         s.diffuse *= counts;
         // Lamps count where they shine on a surface, and here only for what they give back.
         if (k == CACHE_BOUNCES) {
             float3 all, sunless;
-            if (cache_light_changed(F, s.p, s.ng, s.layer, 1e6f, rng, all, sunless, end_apart, changed)) end = sent_back(F, s, dir, sunless, max(all - sunless, float3(0.0f)));
-            else if (cloth_here(F) != 0u && s.layer != 0u) {
+            if (cache_light_changed(F, s.p, s.ng, s.layer, 1e6f, rng, all, sunless, end_apart, changed)) {
+                end = sent_back(F, s, dir, sunless, max(all - sunless, float3(0.0f)));
+                if (behind && lamps_apart(F) && has_spot(F, s.p, s.ng)) end_apart = float3(0.0f);
+            } else if (cloth_here(F) != 0u && s.layer != 0u) {
                 // Few rays come behind layers of cloth, so what is not known there yet would be missing for long.
                 float3 from_sun;
-                sunless = explore(F, s.p, s.ng, rng, from_sun);
+                sunless = explore(F, s.p, s.ng, false, rng, from_sun);
                 end = sent_back(F, s, dir, sunless, from_sun);
+                end_apart = spots_on(F, s.p, s.ng, behind, rng);
             }
-            end_apart = s.white * max(end_apart, float3(0.0f));
+            end_apart = s.white * (max(end_apart, float3(0.0f)) + apart_lamps_on(F, s.p, s.ng, s.ng, true, rng));
             changed *= luminance(s.white);
             break;
         }
@@ -57,7 +60,8 @@ KERNEL(cache_trace) {
         sun[k] = sun_shadowed(F, s.p, s.n, s.ng, rng);
         sunny[k] = sent_back(F, s, dir, float3(0.0f), sun[k]);
         lamps[k] = fixed_lamps_on(F, s.p, s.n, s.ng, 3, true, rng);
-        apart[k] = spots_on(F, s.p, s.ng, rng);
+        apart[k] = spots_on(F, s.p, s.ng, behind, rng);
+        past_cloth[k] = apart_lamps_on(F, s.p, s.n, s.ng, true, rng);
         count = k + 1;
         basis(s.n, t, b);
         dir = to_world(sample_cosine(random2(rng)), t, b, s.n);
@@ -67,7 +71,7 @@ KERNEL(cache_trace) {
         float3 sunless = lamps[k] + end, from_apart = apart[k] + end_apart;
         changed = cache_add_changed(F, ps[k], ns[k], layers[k], sunless + sun[k], sunless, from_apart, changed, rng) * luminance(white[k]);
         end = white[k] * sunless + sunny[k];
-        end_apart = white[k] * from_apart;
+        end_apart = white[k] * (from_apart + past_cloth[k]);
     }
 }
 

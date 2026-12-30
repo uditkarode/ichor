@@ -58,7 +58,8 @@ float3 lamp_arrives(FRAME, Pixel x, Brdf m, uint light, float2 u, INOUT(uint) rn
     if (!front && m.back == 0.0f) return float3(0.0f);
     float3 from_ = offset_origin(x.p, front ? ng : -ng), to = near_side(F, from_, a.lamp, point - from_);
     float far_ = length(to);
-    float3 left = lamp_left(F, from_, to / far_, far_);
+    bool behind = !front && cloth_here(F) != 0u && m.woven && F.lamps_watched[a.lamp].apart != 0u;
+    float3 left = behind ? lamp_left_behind(F, from_, to / far_, far_, a.lamp, m.diffuse) : lamp_left(F, from_, to / far_, far_, a.lamp);
     return !m.hair || (max3(left) > 0.0f && hair_open(F, x, to / far_, rng)) ? left : float3(0.0f);
 }
 // From nearby each point of a lamp is another light. From farther
@@ -73,6 +74,25 @@ float3 lamp_colored(FRAME, Pixel x, float3 v, Brdf m, uint light, float2 u, floa
     float pdf;
     return s.pdf > 0.0f ? brdf_eval(m, v, s.dir, pdf) * s.radiance / s.pdf : float3(0.0f);
 }
+// What a surface gives back of the light of a lamp that is a ball, on both of its sides. Cloth that lies on a lamp has it right behind it.
+float3 ball_on(FRAME, Pixel x, float3 v, Brdf m, uint lamp) {
+    LampSpot l = F.lamp_spots[lamp];
+    Light first = F.lights[F.lamps[lamp].light];
+    // All of its surface, from one part of it and the share of the light that this has.
+    float area = first.area / max(first.share, 1e-9f), r = sqrt(area * 0.25f * INV_PI), pdf;
+    float3 to = float3(l.at) - float3(x.p), n = m.woven ? m.n : m.nd, sum = float3(0.0f);
+    float d = max(length(to), 1e-6f);
+    to *= 1.0f / d;
+    for (int side = 0; side < 2; side++) {
+        float c = dot(n, to), much = light_of_ball(d / r, c);
+        if (much > 0.0f) {
+            float3 from_ = normalize(to + n * (max(min(r / d, 1.0f) - c, 0.0f) + 1e-3f));
+            sum += brdf_eval(m, v, from_, pdf) * (PI * much / max(dot(n, from_), 1e-3f));
+        }
+        n = -n;
+    }
+    return sum * (l.strength / area);
+}
 // The same without chance, for the strongest lamp: from nearby a few points of it stand for all, and its highlight is as if it were round.
 float3 lamp_even(FRAME, Pixel x, float3 v, Brdf m, uint lamp, float kept, float3 gray) {
     Lamp l = F.lamps[lamp];
@@ -85,13 +105,16 @@ float3 lamp_even(FRAME, Pixel x, float3 v, Brdf m, uint lamp, float kept, float3
     only_shine(shine);
     without_shine(under);
     float3 round_ = lamp_unshadowed(F, x, v, under, lamp, 0.0f) * color, points = float3(0.0f);
-    for (int i = 0; i < NEAR_POINTS; i++) {
+    float ball = cloth_here(F) != 0u ? lamp_is_ball(l, F.lamp_shapes[lamp]) : 0.0f;
+    for (int i = 0; i < NEAR_POINTS && ball < 1.0f; i++) {
         Light part = F.lights[part_of_lamp(F, l, (float(i) + 0.5f) / float(NEAR_POINTS))];
         LightSample s = light_from(F, part, near_point(part, i) - float3(x.p), part.share * (l.closed != 0u ? 2.0f : 1.0f));
         float pdf;
         if (s.pdf > 0.0f) points += brdf_eval(under, v, s.dir, pdf) * s.radiance / max(s.pdf, 1e-6f);
     }
-    return lamp_unshadowed(F, x, v, shine, lamp, kept) * color + mix(round_, points * (1.0f / float(NEAR_POINTS)), near_);
+    points *= 1.0f / float(NEAR_POINTS);
+    if (ball > 0.0f) points = mix(points, ball_on(F, x, v, under, lamp) * color, ball);
+    return lamp_unshadowed(F, x, v, shine, lamp, kept) * color + mix(round_, points, near_);
 }
 // How far the shares of the others mean the same for two pixels, by how much those would bring to each. A pixel that faces a bright
 // lamp behind a wall has a small share of much, and one beside it that faces away has a large share of little.
@@ -133,7 +156,7 @@ KERNEL(trace_lamps) {
                 float3 f = lamp_unshadowed(F, x, v, m, lamp, kept_ray);
                 float bright = luminance(f), w = bright * max(seen, LAMP_HIDDEN);
                 if (!(w > 0.0f)) continue;
-                float strong = bright * seen * (lamp_name(lamp) == name_was ? 1.5f : 1.0f);
+                float strong = bright * seen_or_veiled(F, seen) * (lamp_name(lamp) == name_was ? 1.5f : 1.0f);
                 if (strong > most) {
                     // The one before goes to the others.
                     most = strong;
