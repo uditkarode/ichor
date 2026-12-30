@@ -46,7 +46,7 @@ test "a game takes along the garments that someone in it can come to wear, its o
             std.sys.Fs.write("$folder/$CLOTHES/$name/$name${ichor.clothes.ENDING}", std.bytes.of_str(label(title)))?
             std.sys.Fs.write("$folder/$CLOTHES/$name/print.dds", std.bytes.of_str("x"))?
         }
-        let filling = try { ichor.game.filling_in("{\"things\":[],\"people\":[{\"name\":\"ann\",\"kind\":\"ann\",\"figure\":\"Ann\",\"at\":[0,0,0],\"heading\":0,\"wardrobe\":{\"garments\":[\"tee\"]}}],\"player\":null,\"player_wardrobe\":[\"jeans\",\"tee\"]}")? } catch { ichor.game.Wrong { json } => { assert json == ""; return } }
+        let filling = try { ichor.game.filling_in("{\"things\":[],\"people\":[{\"name\":\"ann\",\"kind\":\"ann\",\"figure\":\"Ann\",\"at\":[0,0,0],\"heading\":0,\"wardrobe\":{\"garments\":[\"tee\"]}}],\"player\":null,\"player_wardrobe\":{\"garments\":[\"jeans\",\"tee\"]}}")? } catch { ichor.game.Wrong { json } => { assert json == ""; return } }
         assert garments_in(filling, []) == ["tee", "jeans"]
         let c = Cargo { folders: ichor.game.Folders { engine: "/e", game: "/g" } }
         for name in garments_in(filling, []) { c.add_garment(name)? }
