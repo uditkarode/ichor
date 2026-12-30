@@ -173,6 +173,7 @@ fn check(dev: ichor.gpu.Device, shaders: str, only: str, film: str, jacket: str)
     if c.wants("nail") { c.nail()? }
     if c.wants("carried") { c.carried()? }
     if c.wants("handed") { c.handed()? }
+    if c.wants("follows") { c.follows()? }
     if c.wants("squashed") { c.squashed()? }
     if c.wants("hemmed") { c.hemmed()? }
     if c.wants("sunk") { c.sunk()? }
@@ -840,6 +841,60 @@ priv fn Checks.handed(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.
     c.within("handed: millimeters from where the other solver has it", most * 1000.0, 0.0, 0.5)?
     a.room.close()
     b.room.close()
+}
+
+/// Where points are that were moved by `by` and go a centimeter to the side in each of `n` frames.
+priv fn drawn_along(by: math.Transform, points: [math.Vec3], n: u32) -> Vec<math.Vec3> { [by.transform_point3(p).add(math.Vec3.X.scale(0.01 * n.to_f32())) for p in points] }
+
+/// Cloth that comes from another solver and follows a mesh that bends keeps its place over it, and goes on from there when it is let go. With `hidden` neither is in the world until
+/// the first frame, as when a place opens.
+priv fn Checks.follows(mut c: Checks) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    for hidden in [true, false] {
+        let plate = ichor.cloth.grid(0.5, 0.5, 0.05, 0)
+        // Garments have no places until someone is dressed in them. A list of so many points goes to the card in another way than a short one.
+        let sheet = ichor.cloth.grid(0.4, 0.4, 0.005, 0)
+        let laid = [[p.add(math.Vec3.Y.scale(0.01 * k)) for p in sheet.points] for k in [1.0f32, 2.0]]
+        for i in 0..sheet.points.len() { sheet.points[i] = math.Vec3.ZERO }
+        let cloth = ichor.cloth.Cloth { sheets: [sheet.clone(), sheet.clone()], fabrics: [ichor.cloth.Fabric {}] }
+        cloth.meshes.push(ichor.cloth.SolidMesh { name: "body", points: plate.points.clone(), triangles: [t.points for t in plate.triangles], bends: true })
+        cloth.solids.push(ichor.cloth.Solid { shape: .Ball { radius: 0.1 }, place: math.Transform.from_translation(at(0.0, -5.0, 0.0)) })
+        cloth.solids.push(ichor.cloth.Solid { shape: .Mesh { mesh: 0 } })
+        let a = Room.new(c.dev, cloth.clone(), c.shaders, ichor.render.SheetPace {})?
+        let b = Room.new(c.dev, move cloth, c.shaders, ichor.render.SheetPace {})?
+        a.gravity = math.Vec3.ZERO
+        b.gravity = math.Vec3.ZERO
+        a.sheets.move_solid(1, a.bend(1, plate.points, plate.points)?)
+        for k in 0..2u32 { a.sheets.put(k, laid[k.to_u64()]) }
+        a.run(0.1)?
+
+        let by = math.Transform.from_rotation_translation(math.Quat.from_rotation_y(0.7), at(7.0, 0.8, 2.9))
+        for k in 0..2u32 { b.sheets.put_away(k, hidden) }
+        b.sheets.show_solid(1, !hidden)
+        let cmd = ichor.gpu.Gpu.begin(c.dev)
+        for k in 0..2u32 { b.sheets.hand_over(cmd, c.dev, k, a.sheets, k, by, math.Vec3.ZERO)? }
+        ichor.gpu.Gpu.commit(cmd)
+        ichor.gpu.Gpu.wait(cmd)?
+        ichor.gpu.Gpu.release(cmd)
+        b.sheets.show_solid(1, true)
+        for k in 0..2u32 {
+            b.sheets.put_away(k, false)
+            b.sheets.carry(k, math.Transform {})
+            b.sheets.follow(k, 1, true)
+        }
+        for n in 1..9u32 {
+            if n == 3 { for k in 0..2u32 { b.sheets.follow(k, 1, false) } }
+            b.sheets.move_solid(1, b.bend(1, drawn_along(by, plate.points, n), drawn_along(by, plate.points, n - 1))?)
+            b.frame()?
+            for k in 0..2u32 {
+                let (now, goal) = (b.points(k), drawn_along(by, a.points(k), n))
+                let most: f32 = 0.0
+                for i in 0..now.len() { most = std.f32.max(most, now[i].distance(goal[i])) }
+                c.within("follows${if hidden { ", hidden first" } else { "" }}: millimeters of sheet $k from its place over the mesh in frame $n", most * 1000.0, 0.0, 1.0)?
+            }
+        }
+        a.close()
+        b.close()
+    }
 }
 
 /// Whatever solids do, cloth between them holds together: it gets no longer than it can, and stays where it is.
