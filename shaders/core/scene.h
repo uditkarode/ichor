@@ -146,16 +146,16 @@ float3 fine_slope(FRAME, uint instance, uint3 v, float2 bary, float3 e1, float3 
     return e1 * ((x * c - y * b) * k) + e2 * ((y * a - x * b) * k);
 }
 
-// What the threads of denim give back without indigo: the warp, and the weft, which takes a trace of it from the water.
+// What the threads of denim give back without indigo.
 #define WARP_COTTON float3(1.0f, 0.98f, 0.96f)
-#define WEFT_COTTON float3(0.92f, 0.96f, 1.0f)
+#define WEFT_COTTON float3(1.0f, 0.99f, 0.97f)
 // The most of the light of a dark cloth that comes from its weft, and the light that new denim gives back in all.
 #define WEFT_MOST 0.85f
 #define NEW_DENIM 0.034f
 // How far the amount of dye spreads in a warp, as the deviation of its logarithm: between what stands out and what lies deep, and from thread to thread.
 // First on new denim, then what wear adds until nothing is left.
-#define DYE_DEEP float2(0.15f, 0.95f)
-#define DYE_UNEVEN float2(0.05f, 0.5f)
+#define DYE_DEEP float2(0.15f, 0.8f)
+#define DYE_UNEVEN float2(0.05f, 0.85f)
 // How many meters a pixel covers when it evens out half of a warp's relief.
 #define DYE_SEEN 0.0008f
 // How uneven a few warps side by side are spun, as a share of their light.
@@ -213,11 +213,10 @@ void weave(FRAME, INOUT(Surface) s, uint instance, uint3 v, float2 bary, float3 
     }
     s.warp_share = b.turned ? 1.0f - look.g : look.g;
     if (t.weft > 0.0f) {
-        // The color is that of the face. In a dark cloth nearly all light can come from the weft. Wear stains it and lays the warp's fibers over it, until both are
-        // as light as the cloth.
+        // The color is that of the face. In a dark cloth nearly all light can come from the weft, and in a light one the weft is no darker than the rest.
         float3 most = s.diffuse / WEFT_COTTON;
         float least = min(most.r, min(most.g, most.b)), worn = saturate(1.0f - log(max(luminance(s.diffuse), 1e-4f)) / log(NEW_DENIM));
-        float weft = min(max(t.weft * (1.0f - worn), least), WEFT_MOST * least / (1.0f - t.warp));
+        float weft = min(max(t.weft, least), WEFT_MOST * least / (1.0f - t.warp));
         float3 warp = (s.diffuse - WEFT_COTTON * (weft * (1.0f - t.warp))) / t.warp;
         if (b.said && !b.turned) {
             warp = indigo(warp, worn, look.a, t, b.at, s.wide);
