@@ -58,6 +58,9 @@ c = np.cos(np.radians(-2.66))
 CAFE = Frame((2.45, 0, 0), (s, 0, -c), (-c, 0, -s))
 # What a material can say in the tables of MATERIALS.
 SAYS = set("color rough metal maps size project glow shines coat mirror thin cut glass depth index around drink".split())
+MAPS = {"color", "normal", "shine", "glow"}
+# What can be said of a material of a prop, in place of what the prop has.
+PAINTS = set("color rough metal glow shines map".split())
 MATERIALS = honore_night.materials(honore_textures.MATERIALS | honore_quarter_textures.MATERIALS | chairs.MATERIALS | pharmacy.MATERIALS)
 
 
@@ -934,18 +937,18 @@ class Scene:
             raise SystemExit(f"the material {name} says {', '.join(wrong)}, which nothing reads. It can say {', '.join(sorted(SAYS))}")
         if "rough" not in x:
             raise SystemExit(f"the material {name} does not say how rough it is. Give it `rough`, from 0 to 1")
-        m = {"name": name, "pbrMetallicRoughness": {"baseColorFactor": [*x.get("color", (1, 1, 1)), 1.0], "metallicFactor": x.get("metal", 0.0), "roughnessFactor": x["rough"]}}
         maps = x.get("maps", {})
+        if wrong := sorted(set(maps) - MAPS):
+            raise SystemExit(f"the material {name} has a picture for {', '.join(wrong)}, which nothing reads. There can be one for {', '.join(sorted(MAPS))}")
+        if "color" not in x and "color" not in maps:
+            raise SystemExit(f"the material {name} does not say which color it has. Give it `color`, or a picture of it in `maps`")
+        m = {"name": name, "pbrMetallicRoughness": {"baseColorFactor": [*x.get("color", (1, 1, 1)), 1.0], "metallicFactor": x.get("metal", 0.0), "roughnessFactor": x["rough"]}}
         if "color" in maps:
             m["pbrMetallicRoughness"]["baseColorTexture"] = self.texture(maps["color"])
         if "shine" in maps:
             m["pbrMetallicRoughness"]["metallicRoughnessTexture"] = self.texture(maps["shine"])
         if "normal" in maps:
             m["normalTexture"] = self.texture(maps["normal"])
-        if "glow" in x:
-            m["emissiveFactor"] = list(x["glow"])
-            if "glow" in maps:
-                m["emissiveTexture"] = self.texture(maps["glow"])
         e = {}
         extras = {}
         if x.get("glass"):
@@ -967,6 +970,10 @@ class Scene:
                 e["KHR_materials_pbrSpecularGlossiness"]["diffuseTexture"] = self.texture(maps["color"])
         if e:
             m["extensions"] = e
+        if "glow" in x:
+            facts.light(m, x["glow"])
+            if "glow" in maps:
+                m["emissiveTexture"] = self.texture(maps["glow"])
         if x.get("cut"):
             m["alphaMode"] = "MASK"
         if "shines" in x:
@@ -1050,6 +1057,8 @@ class Scene:
         paint = {f"{model}_{key}": x for key, x in paint.items()}
         if wrong := [k for k in paint if k not in names]:
             raise SystemExit(f"{model} has no material {', '.join(wrong)} to paint. It has {', '.join(names)}")
+        if wrong := sorted({k for x in paint.values() for k in x} - PAINTS):
+            raise SystemExit(f"the paint of {model} says {', '.join(wrong)}, which nothing reads. It can say {', '.join(sorted(PAINTS))}")
         data = (folder / g["buffers"][0]["uri"]).read_bytes()
         mine = self.g.g
         while len(self.g.data) % 4:
@@ -1073,7 +1082,9 @@ class Scene:
                 pbr["baseColorFactor"] = [*x.get("color", pbr["baseColorFactor"][:3]), 1.0]
                 pbr["metallicFactor"], pbr["roughnessFactor"] = x.get("metal", pbr["metallicFactor"]), x.get("rough", pbr["roughnessFactor"])
                 if "glow" in x:
-                    m |= {"emissiveFactor": list(x["glow"]), "extras": m["extras"] | {"shines": x["shines"]}}
+                    facts.light(m, x["glow"])
+                if "shines" in x:
+                    m["extras"]["shines"] = x["shines"]
                 if "map" in x:
                     m["emissiveTexture"] = self.texture(x["map"])
             mine["materials"].append(m)

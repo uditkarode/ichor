@@ -378,7 +378,7 @@ def write(name, parts, most, triangles, most_off, centered=True):
         if k.two:
             made["doubleSided"] = True
         if k.glow:
-            made["emissiveFactor"] = list(k.glow)
+            facts.light(made, k.glow)
         if k.lit is not None:
             made["emissiveTexture"] = texture(k.lit, f"lit{i}", "bc7", True)
         if k.shines:

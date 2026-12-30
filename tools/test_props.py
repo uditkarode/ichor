@@ -122,8 +122,7 @@ class Facts(Case):
     def test_the_words_are_those_of_the_engine(self):
         matters, sounds = facts.engine_words()
         self.assertTrue(matters and sounds)
-        # These two are for models that games bring along, as script/ichor.d.ts tells. Nothing that the tools make needs them.
-        self.assertEqual(set(matters) - set(facts.MATERIALS) - {"lamp", "bulbs"}, set())
+        self.assertEqual(set(matters), set(facts.MATERIALS))
         self.assertEqual(set(sounds), set(facts.SOUNDS))
 
     def test_the_things_of_props_and_bases_are_words(self):
@@ -275,6 +274,8 @@ class Written(Case):
         s = honore.Scene()
         with self.refused("car_red has no material car_red_roof to paint. It has car_red_paint, car_red_tire"):
             s.prop("car_red", (0, 0, 0), 0, paint={"roof": {"rough": 0.1}})
+        with self.refused("the paint of car_red says dull, which nothing reads. It can say color, glow"):
+            s.prop("car_red", (0, 0, 0), 0, paint={"paint": {"dull": 0.1}})
         self.assertEqual([s.prop("car_red", (x, 0, 0), 90, paint={"paint": {"rough": 0.1}}) for x in (0, 5)], ["car_red", "car_red_2"])
         nodes = s.g.g["nodes"]
         self.assertEqual([n["name"] for n in nodes[5:]], ["car_red_2", *(f"car_red_2_wheel_{n}" for n in range(4))])
@@ -306,12 +307,28 @@ class Cafe(Case):
             s.save()
 
     def test_materials_say_how_rough_they_are_and_nothing_unknown(self):
-        self.patch(honore, "MATERIALS", {"tin": {"color": (1, 1, 1), "roughh": 0.5}, "zinc": {"color": (1, 1, 1), "metal": 1}})
+        self.patch(honore, "MATERIALS", {
+            "tin": {"color": (1, 1, 1), "roughh": 0.5}, "zinc": {"color": (1, 1, 1), "metal": 1},
+            "lead": {"rough": 0.5, "maps": {"normal": "dents"}}, "gold": {"rough": 0.5, "maps": {"color": "gold", "metal": "gold"}},
+        })
         s = self.scene()
         with self.refused("the material tin says roughh, which nothing reads. It can say", "color", "rough"):
             s.material("tin")
         with self.refused("the material zinc does not say how rough it is"):
             s.material("zinc")
+        with self.refused("the material lead does not say which color it has"):
+            s.material("lead")
+        with self.refused("the material gold has a picture for metal, which nothing reads. There can be one for color, glow, normal, shine"):
+            s.material("gold")
+
+    def test_lamps_give_the_light_that_the_tables_say(self):
+        self.assertAlmostEqual(np.dot(honore.honore_night.glow(2500, 6000), (0.2126, 0.7152, 0.0722)), 6, places=1)
+        self.patch(honore, "MATERIALS", {"neon": {"rough": 0.6, "glow": (18, 9, 1.8), "shines": "night"}})
+        s = self.scene()
+        s.material("neon")
+        (m,) = s.g.g["materials"]
+        np.testing.assert_allclose(m["emissiveFactor"], (1, 0.5, 0.1))
+        self.assertEqual((m["extensions"], m["extras"]), ({"KHR_materials_emissive_strength": {"emissiveStrength": 18}}, {"shines": "night"}))
 
     def test_a_window_says_what_is_behind_it(self):
         pane = Bag()
