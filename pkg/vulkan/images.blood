@@ -1,0 +1,157 @@
+/// Small textures share allocations with other optimal images only.
+/// Each page has one alignment and set of compatible memory types.
+/// Buffers and images with a dedicated allocation never share a page.
+namespace ichor.vulkan
+
+@repr(C) @derive(Copy) priv struct ImageNeeds { kind: u32 = 1000146001, next: u64 = 0, image: u64 }
+@repr(C) @derive(Copy) priv struct Dedicated { kind: u32 = 1000127000, next: u64 = 0, preferred: u32 = 0, required: u32 = 0 }
+@repr(C) @derive(Copy) priv struct Requirements { kind: u32 = 1000146003, next: u64, size: u64 = 0, alignment: u64 = 0, bits: u32 = 0 }
+@repr(C) @derive(Copy) priv struct DedicatedImage { kind: u32 = 1000127001, next: u64 = 0, image: u64, buffer: u64 = 0 }
+
+@repr(C) @derive(Copy) struct ImageMemory { handle: u64, page: u64 = 0, first: u64 = 0, count: u64 = 0 }
+@derive(Copy) priv struct ImagePage {
+    next: u64, handle: u64, step: u64, bits: u32, capacity: u64
+    taken: u64 = 0
+    used: [u64; 4] = [0, 0, 0, 0]
+}
+
+/// A slot is at least 256 bytes. At most 64 per image and 256 per page.
+priv fn image_step(r: Requirements, dedicated: Dedicated) -> u64 {
+    if dedicated.preferred != 0 || dedicated.required != 0 || r.size > 16384 || r.alignment > 4096 { return 0 }
+    std.num.max(256, r.alignment)
+}
+
+/// A free run can start in the preceding word.
+priv fn ImagePage.find_slots(p: ImagePage, count: u64) -> Option<u64> {
+    let tail = 0u64
+    for i in 0..(p.capacity + 63) / 64 {
+        let word = p.used[i]
+        if word != FOREVER {
+            let start = 64 * i
+            if tail > 0 && tail + word.trailing_zeros() >= count { return .Some(start - tail) }
+            if available(word, count) is .Some(first) {
+                if start + first + count > p.capacity { break }
+                return .Some(start + first)
+            }
+        }
+        tail = word.leading_zeros()
+    }
+    .None
+}
+
+priv fn ImagePage.flip(mut p: ImagePage, first: u64, count: u64) {
+    let i = first / 64
+    let n = std.num.min(count, 64 - first % 64)
+    p.used[i] ^= std.u64.mask_below(n) << (first % 64)
+    if n < count { p.used[i + 1] ^= std.u64.mask_below(count - n) }
+}
+
+test "a texture page respects the image alignment and both dedicated flags" {
+    let r = Requirements { next: 0, alignment: 64, size: 256 }
+    assert image_step(r, Dedicated {}) == 256
+    assert image_step(r, Dedicated { preferred: 1 }) == 0
+    assert image_step(r, Dedicated { required: 1 }) == 0
+    assert image_step(Requirements { size: 16385, ..r }, Dedicated {}) == 0
+    assert image_step(Requirements { alignment: 8192, ..r }, Dedicated {}) == 0
+    for step in [256u64, 512, 1024, 2048, 4096] {
+        assert image_step(Requirements { alignment: step, ..r }, Dedicated {}) == step
+        let n = 65536 / step
+        let p = ImagePage { handle: 1, next: 0, step, bits: 1, capacity: n }
+        for i in 0..n {
+            assert p.find_slots(1) == .Some(i)
+            p.flip(i, 1)
+        }
+        assert p.find_slots(1) is .None
+        p.flip(2, 2)
+        assert p.find_slots(3) is .None && p.find_slots(2) == .Some(2)
+    }
+}
+
+test "image slots can cross a word boundary and come back in any order" {
+    let p = ImagePage { handle: 0, next: 0, step: 256, bits: 1, capacity: 256, used: [FOREVER, FOREVER, FOREVER, FOREVER] }
+    for count in 1..65u64 {
+        for first in 0..257 - count {
+            p.flip(first, count)
+            assert p.find_slots(count) == .Some(first)
+            if count < 64 { assert p.find_slots(count + 1) is .None }
+            p.flip(first, count)
+        }
+    }
+}
+
+priv fn State.image_slice(s: State, mut d: Desk, r: Requirements, step: u64) -> Option<(ImageMemory, u64)> needs { Sys, Call, std.Unsafe } {
+    let count = (r.size + step - 1) / step
+    let at = load<Pages>(s.life.pages).images
+    let first = 0u64
+    let last = 0u64
+    // Fill holes on the oldest pages before keeping a newer page live.
+    while at != 0 {
+        let p: ImagePage = load(at)
+        if p.capacity - p.taken >= count && p.bits == r.bits && p.step == step {
+            if p.find_slots(count) is .Some(start) { first = start; break }
+        }
+        last = at
+        at = p.next
+    }
+    if at == 0 {
+        let size = if r.size <= 4096 { 32768u64 } else { 65536u64 }
+        let .Some((handle, _)) = s.allocate(mut d, size, r.bits, [IN_CARD, 0], 0) else { return .None }
+        at = record(ImagePage { next: 0, handle, step, bits: r.bits, capacity: size / step })
+        if last == 0 {
+            let pages: Pages = load(s.life.pages)
+            pages.images = at
+            store(s.life.pages, pages)
+        } else {
+            let p: ImagePage = load(last)
+            p.next = at
+            store(last, p)
+        }
+    }
+    let p: ImagePage = load(at)
+    p.flip(first, count)
+    p.taken += count
+    store(at, p)
+    .Some((ImageMemory { handle: p.handle, page: at, first, count }, first * step))
+}
+
+fn State.image_memory(s: State, mut d: Desk, image: u64) -> Option<(ImageMemory, u64)> needs { Sys, Call, std.Unsafe } {
+    let dedicated = d.put(Dedicated {})
+    let out = d.put(Requirements { next: dedicated })
+    let _ = Call.c3(s.calls.image_needs, s.device, d.put(ImageNeeds { image }), out)
+    let r: Requirements = load(out)
+    let use: Dedicated = load(dedicated)
+    let step = image_step(r, use)
+    if step != 0 {
+        if s.image_slice(mut d, r, step) is .Some(part) { return .Some(part) }
+    }
+    // A tight heap can still fit just the image itself.
+    let next = if use.preferred != 0 || use.required != 0 { d.put(DedicatedImage { image }) } else { 0u64 }
+    let .Some((handle, _)) = s.allocate(mut d, r.size, r.bits, [IN_CARD, 0], next) else { return .None }
+    .Some((ImageMemory { handle }, 0))
+}
+
+fn State.free_image_memory(s: State, m: ImageMemory) needs { Sys, Call, std.Unsafe } {
+    if m.page != 0 {
+        let p: ImagePage = load(m.page)
+        p.flip(m.first, m.count)
+        p.taken -= m.count
+        if p.taken > 0 { store(m.page, p); return }
+        assert p.used == [0u64, 0, 0, 0]
+        let pages: Pages = load(s.life.pages)
+        if pages.images == m.page {
+            pages.images = p.next
+            store(s.life.pages, pages)
+        } else {
+            let before = pages.images
+            let prev: ImagePage = load(before)
+            while prev.next != m.page {
+                before = prev.next
+                prev = load(before)
+            }
+            prev.next = p.next
+            store(before, prev)
+        }
+        Sys.free(m.page)
+    }
+    let _ = Call.c3(s.calls.free, s.device, m.handle, 0)
+}
