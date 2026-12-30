@@ -223,29 +223,33 @@ fn State.build_static(s: State, plans: [Plan], mut trees: Vec<Tree>) needs { Sys
     // Get one 64-bit size for each. Drivers can report no savings at all.
     let sizes = d.room(n * 8, 8)
     check(Call.c8(s.calls.query_results, s.device, queries, 0, n, n * 8, sizes, 8, 3), "the compacted sizes")?
-    let copies: Vec<(u64, Tree)> = []
-    let done = false
-    defer { if !done { for i in 0..copies.len() { s.drop_tree(copies[i].1) } } }
-    let used = d.used
+    // Only pack the final copies. Uncompacted originals have to be
+    // independently releasable even when a neighbor does not shrink.
+    let smaller: Vec<u64> = []
+    let indices: Vec<u64> = []
     for i in 0..n {
         let bytes: u64 = load(sizes + i * 8)
         if bytes == 0 || bytes >= plans[i].sizes.structure { continue }
-        d.used = used
-        copies.push((begin + i, s.new_tree(mut d, MESH, bytes)?))
+        smaller.push(bytes)
+        indices.push(begin + i)
     }
-    if copies.len() == 0 { return }
+    if indices.len() == 0 { return }
+    let copies: Vec<Tree> = Vec.with_capacity(indices.len())
+    let done = false
+    defer { if !done { for i in 0..copies.len() { s.drop_tree(copies[i]) } } }
+    s.mesh_trees(smaller, mut copies)?
     // Record only after every allocation succeeds, so a failed build
     // cannot leave copies in the next frame's upload commands.
     let commands = s.uploads(mut d)
-    for (i, t) in copies {
-        let _ = Call.c2(s.calls.copy_accel, commands, d.put(AccelCopy { from_: trees[i].structure, to: t.structure }))
+    for i in 0..indices.len() {
+        let _ = Call.c2(s.calls.copy_accel, commands, d.put(AccelCopy { from_: trees[indices[i]].structure, to: copies[i].structure }))
     }
     s.barrier(mut d, commands)
     s.flush(mut d)
     check(load<Moving>(s.moving).trouble, "copying the acceleration structures")?
-    for (i, t) in copies {
-        s.drop_tree(trees[i])
-        trees[i] = t
+    for i in 0..indices.len() {
+        s.drop_tree(trees[indices[i]])
+        trees[indices[i]] = copies[i]
     }
     done = true
 }
