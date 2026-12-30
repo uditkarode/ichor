@@ -31,6 +31,7 @@ priv fn load_on(mut t: ichor.scene.Tape, mut x: Option<Load>) {
     t.maybe_vector(mut l.at)
     t.real(mut l.thick)
     t.real(mut l.half)
+    t.flag(mut l.below)
     t.flag(mut l.raised)
     t.real(mut l.rim)
     let n: u64 = 0
