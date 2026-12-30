@@ -1853,6 +1853,10 @@ test "calm clouds keep their shadows until the map center, sun, cover or drift c
         assert r.steps.contains("cast_cloud_shadows") && r.steps.contains("bake_cloud_shape")
         let _ = r.draw(0.016)?
         assert !r.steps.contains("cast_cloud_shadows") && r.steps.contains("copy_clouds")
+        for _ in 1..CLOUD_MAP_PARTS / 4 { let _ = r.draw(0.016)? }
+        assert r.clouds.part == 0 && r.clouds.old == r.clouds.new && r.clouds.new != r.clouds.out
+        let _ = r.draw(0.016)?
+        assert r.clouds.part == 4 && !r.steps.contains("copy_clouds") && !r.steps.contains("draw_clouds")
         r.forget()
         let _ = r.draw(0.016)?
         assert !r.steps.contains("draw_clouds") && !r.steps.contains("copy_clouds")
@@ -2030,6 +2034,13 @@ priv fn Renderer.draw_clouds(mut r: Renderer, w: Work, fresh: bool) needs { icho
     if r.clouds.part >= CLOUD_MAP_PARTS {
         r.cloud_done[r.clouds.out] = r.cloud_started
         let c = r.clouds
+        // If both complete maps match, one sample gives the whole
+        // fade. Keep the other as the starting point for the next map.
+        // A partial map or a change of seed still needs all three.
+        if c.new != c.out && r.cloud_started is .Some && r.cloud_done[c.new] == r.cloud_started {
+            r.clouds = Clouds { old: c.out, new: c.out, out: c.new, part: 0, shift: c.shift }
+            return
+        }
         let old = if fresh { c.out } else { c.new }
         let next: u64 = 0
         while next == old || next == c.out { next += 1 }
