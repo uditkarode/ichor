@@ -255,16 +255,28 @@ class Models(Case):
             props.read_model(path, "a car")
         with self.refused("a car: there is no material with a color for its shine called hood. The file has body"):
             props.read_model(path, "a car", {"body": 1, "hood": 0})
-        with self.refused("a car: body has no picture of its shine", "not 'picture'"):
-            props.read_model(path, "a car", {"body": "picture"})
+        with self.refused("a car: body has no picture of its shine", "not (0.1, 0.3)"):
+            props.read_model(path, "a car", {"body": (0.1, 0.3)})
         with self.refused("a car: there is no material with a normal map called body"):
             props.read_model(path, "a car", {"body": 1}, ("body",))
-        with self.refused("a car: `metal` says 'steel' for body. It can be 1, 0 or \"picture\""):
-            props.read_model(path, "a car", {"body": "steel"})
+        for wrong in ("steel", (0.3, 0.1), (0.1,), (0.1, 30)):
+            with self.subTest(wrong), self.refused(f"a car: `metal` says {wrong!r} for body. It can be 1, 0 or two numbers"):
+                props.read_model(path, "a car", {"body": wrong})
         metal, paint = (props.read_model(path, "a car", {"body": m})[0].look for m in (1, 0))
         self.assertEqual((metal.metal, paint.metal, metal.rough), (1, 0, 0.25))
         np.testing.assert_allclose(metal.base, (0.9, 0.8, 0.7))
         np.testing.assert_allclose(paint.base, (1, 1, 1))
+
+    def test_two_numbers_say_where_a_picture_shows_metal(self):
+        # These give back 0.10, 0.22 and 0.40 of the light.
+        shine = props.Image.fromarray(np.uint8([[(v, v, v, 255) for v in (89, 128, 168)]]))
+        self.patch(props.Image, "open", side_effect=lambda *_: shine)
+        path = self.file({"extensions": {"KHR_materials_pbrSpecularGlossiness": {"specularGlossinessTexture": {"index": 0}}}}, {"attributes": {"POSITION": 0, "TEXCOORD_0": 0}})
+        path.write_text(json.dumps(json.loads(path.read_text()) | {"images": [{"bufferView": 0}], "textures": [{"source": 0}]}))
+        for said, metal in ((0, (0, 0, 0)), (1, (1, 1, 1)), ((0.12, 0.32), (0, 0.5, 1)), ((0.3, 0.5), (0, 0, 0.5))):
+            with self.subTest(said):
+                (part,) = props.read_model(path, "a car", {"body": said})
+                np.testing.assert_allclose(np.asarray(part.look.orm)[0, :, 2] / 255, metal, atol=0.02)
 
     def test_a_mesh_without_a_material_or_triangles(self):
         path = self.file({})
