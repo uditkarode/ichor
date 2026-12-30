@@ -44,9 +44,9 @@ test "only a body without clothes of its own can wear something" {
     }
 }
 
-test "a garment whose name is in no quotes was not made ready" {
+test "a garment that no file has in quotes was not made ready" {
     provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
-        let hidden = dressed(BEA, "player.wear([`${"$"}{\"jack\"}et` as \"jeans\"])", WARDROBE_GAME.replace("first: \"hall\"", "first: \"hall\", player: { figure: \"Bea\", wear: [\"jeans\"] }"))?
+        let hidden = dressed(BEA.replace("\"jacket\"", "\"tee\""), "player.wear([`${"$"}{\"jack\"}et` as \"jeans\"])", WARDROBE_GAME.replace("first: \"hall\"", "first: \"hall\", player: { figure: \"Bea\", wear: [\"jeans\"] }"))?
         assert hidden.contains("jacket was not made for player")
         let told = dressed(BEA, "player.wear([\"jacket\"]); expect(player.wears[0]!.garment === \"jacket\", \"a jacket\")", WARDROBE_GAME.replace("first: \"hall\"", "first: \"hall\", player: { figure: \"Bea\", wear: [\"jeans\"] }"))?
         assert told.contains("\"ok\":true,\"passed\":1")
