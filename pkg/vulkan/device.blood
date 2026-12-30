@@ -416,11 +416,9 @@ fn State.barrier(s: State, mut d: Desk, commands: u64) needs { Call, std.Unsafe 
     let _ = Call.c10(s.calls.barrier, commands, STAGE_ALL, STAGE_ALL, 0, 1, memory, 0, 0, 0, 0)
 }
 
-/// At the start of a command buffer and after a third-party pass,
-/// restore the tables and make the next dispatch set all its bindings.
-fn State.bind_tables(s: State, at: u64) needs { Call, std.Unsafe } {
+/// An external pass may have changed the tables and pipeline.
+fn forget_tables(at: u64) needs { std.Unsafe } {
     let o: Order = load(at)
-    let _ = Call.c8(s.calls.bind_sets, o.commands, COMPUTE, s.layout, 0, 2, s.sets, 0, 0)
     o.frame = 0
     store(at, o)
 }
@@ -438,8 +436,8 @@ fn State.start(s: State, mut d: Desk, at: u64) needs { Call, std.Unsafe } {
     o.taken = 1
     o.timed = 0
     o.trouble = 0
+    o.frame = 0
     store(at, o)
-    if at != s.uploader() { s.bind_tables(at) }
 }
 
 /// Writes the time at which a step begins or ends.
