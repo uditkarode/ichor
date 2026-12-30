@@ -1,5 +1,5 @@
 /// What a garment file says: flat pieces of cloth, how they are sewn together, what is sewn onto them, and which body they are cut for.
-/// GARMENTS.md has the format. Places on a piece are in the units of its pattern there, and in meters here.
+/// `ichor help patterns` tells how to write one. Places on a piece are in the units of its pattern there, and in meters here.
 namespace ichor.clothes
 
 /// What `ichor` has to say in a garment file.

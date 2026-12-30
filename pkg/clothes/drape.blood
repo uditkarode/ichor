@@ -9,6 +9,8 @@ pub struct Drape {
     pub garments: Vec<Garment>
     /// Where the points and triangles of each piece are in its sheet, panels first and patches after them.
     pub cuts: Vec<Vec<Cut>>
+    /// The bones of the figure in the pose that they were put on in, as `Skeleton.matrices` writes them.
+    pub bones: Vec<u32> = []
     /// The garments as they were given, and whether each is tucked in.
     outfit: Vec<(Garment, bool)>
     /// Below which height each was tucked in.
