@@ -175,7 +175,7 @@ fn Stand.hems(s: Stand, g: Garment, l: Layout) -> [(f32, f32); 2] {
     for k in 0..2u64 {
         let limb: Limb = if k == 0 { .LeftLeg } else { .RightLeg }
         let hem = s.knees[k]
-        for i in 0..g.panels.len() { if g.panels[i].limb() == limb { for q in g.panels[i].border(0.02).0 { hem = std.f32.min(hem, g.panels[i].seen(q).y + l.high[i]) } } }
+        for i in 0..g.panels.len() { if g.panels[i].limb() == limb { for q in g.panels[i].border(0.02).0 { hem = std.f32.min(hem, g.panels[i].lies(q).y + l.high[i]) } } }
         out[k] = (hem, hem)
         let t = s.legs[k].clone()
         let high = std.f32.min(s.ankles[k] + 0.04, s.knees[k])
@@ -237,7 +237,7 @@ fn Made.placed(m: Made, g: Garment, l: Layout, s: Stand, field: Field) -> Vec<ma
                 if count[at] > 0.0 { continue }
                 flat = w.place(g.patches[i - g.panels.len()].piece, flat)
             }
-            let q = p.seen(flat)
+            let q = p.lies(flat)
             let high = q.y + l.high[on]
             let long = l.rings.whole(limb, high)
             let gap = GAP + LAYER * ranks[i].to_f32() + g.over_itself(i.to_u32(), m.cuts[i].flat[k])
@@ -600,10 +600,9 @@ fn Made.covers(m: Made, g: Garment, l: Layout) -> Vec<Cover> {
 /// The place of piece `o` that lies over a place of piece `i`, by how both lie on the body.
 priv fn Garment.over(g: Garment, l: Layout, i: u32, o: u32, at: math.Vec2) -> math.Vec2 {
     let (a, b) = (g.panels[i.to_u64()].clone(), g.panels[o.to_u64()].clone())
-    let q = a.seen(at)
+    let q = a.lies(at)
     let high = q.y + l.high[i.to_u64()]
     let turn = l.turn[i.to_u64()] - l.turn[o.to_u64()]
     let x = q.x - l.line[i.to_u64()] + (turn - std.f32.round(turn)) * l.rings.whole(b.limb(), high) + l.line[o.to_u64()]
-    let right = math.Vec2.new(b.up.y, -b.up.x).scale(if b.faces_out() { 1.0 } else { -1.0 })
-    b.up.scale(high - l.high[o.to_u64()]).add(right.scale(x))
+    b.lying_at(math.Vec2.new(x, high - l.high[o.to_u64()]))
 }

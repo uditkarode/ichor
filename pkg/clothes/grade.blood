@@ -189,6 +189,7 @@ pub fn Garment.graded(g: Garment, to: Measures) -> Garment fails { Fault } {
         notch(g, mut out, map)
     }
     notch(g, mut out, COLLARS)
+    for i in 0..g.panels.len() { fit_band(g, mut out, l, i) }
     for k in 0..out.patches.len() { for n in 0..out.patches[k].sewn.len() {
         // A patch keeps its size, and its middle goes where the pieces go.
         let s = out.patches[k].sewn[n]
@@ -209,6 +210,7 @@ pub fn Garment.graded(g: Garment, to: Measures) -> Garment fails { Fault } {
         if out.fastenings[i].to is .Some(.Spot { piece, at }) { out.fastenings[i].to = .Some(.Spot { piece, at: moved(out, piece, at) }) }
     }
     out.made_for = to.clone()
+    out.find_bows()
     for i in 0..g.seams.len() {
         let s = g.seams[i]
         if s.gathers || s.a.piece == s.b.piece { continue }

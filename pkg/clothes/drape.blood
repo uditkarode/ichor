@@ -50,7 +50,7 @@ priv fn Body.wear(mut b: Body, sheet: ichor.cloth.Sheet, g: Garment, cuts: [Cut]
 /// How high the upper end of a garment is above the floor.
 priv fn Garment.top(g: Garment, l: Layout) -> f32 {
     let y = -std.f32.MAX
-    for i in 0..g.panels.len() { if g.panels[i].limb().map() == 0 { for q in g.panels[i].border(0.02).0 { y = std.f32.max(y, g.panels[i].seen(q).y + l.high[i]) } } }
+    for i in 0..g.panels.len() { if g.panels[i].limb().map() == 0 { for q in g.panels[i].border(0.02).0 { y = std.f32.max(y, g.panels[i].lies(q).y + l.high[i]) } } }
     y
 }
 

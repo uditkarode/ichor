@@ -83,9 +83,6 @@ fn Made.lay_collars(mut m: Made, g: Garment, l: Layout, s: Stand, field: Field) 
     }
 }
 
-/// A place on a panel from where one sees it: see `Panel.seen`.
-priv fn Panel.unseen(p: Panel, q: math.Vec2) -> math.Vec2 { p.up.scale(q.y).add(math.Vec2.new(p.up.y, -p.up.x).scale(if p.faces_out() { q.x } else { -q.x })) }
-
 /// What keeps the ends that closed buttons hold together on each other: the two fronts of a shirt, or the ends of a cuff.
 fn Made.closings(m: Made, g: Garment) -> Vec<Cover> {
     let out: Vec<Cover> = []
@@ -97,11 +94,11 @@ fn Made.closings(m: Made, g: Garment) -> Vec<Cover> {
         if low.to_u64() >= g.panels.len() || high.to_u64() >= g.panels.len() || known.contains((low, high)) { continue }
         known.push((low, high))
         let (a, b) = (g.panels[low.to_u64()].clone(), g.panels[high.to_u64()].clone())
-        let shift = a.seen(p).sub(b.seen(q))
+        let shift = a.lies(p).sub(b.lies(q))
         let up = if low == high { 1.0 } else { g.layers_up(low, high) }
         for k in 0..m.cuts[high.to_u64()].flat.len() {
             let point = m.cuts[high.to_u64()].points[k]
-            let there = a.unseen(b.seen(m.cuts[high.to_u64()].flat[k]).add(shift))
+            let there = a.lying_at(b.lies(m.cuts[high.to_u64()].flat[k]).add(shift))
             let .Some(s) = m.cuts[low.to_u64()].spot(there) else { continue }
             let t = m.sheet.triangles[s.triangle.to_u64()]
             if t.points.any(|x| x == point) { continue }

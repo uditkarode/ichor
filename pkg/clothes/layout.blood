@@ -76,11 +76,11 @@ priv fn Garment.ties(g: Garment) -> Vec<Tie> {
         let (a, b) = (g.panels[e.0.piece.to_u64()].clone(), g.panels[e.1.piece.to_u64()].clone())
         let long = std.f32.min(a.length(e.0.edge), b.length(e.1.edge))
         let (p, q) = (a.along(e.0.edge, shares), b.along(e.1.edge, shares))
-        for i in 0..shares.len() { out.push(Tie { a: e.0.piece, p: a.seen(p[i]), b: e.1.piece, q: b.seen(q[if e.2 { i } else { shares.len() - 1 - i }]), weight: long, of: n.to_u32() }) }
+        for i in 0..shares.len() { out.push(Tie { a: e.0.piece, p: a.lies(p[i]), b: e.1.piece, q: b.lies(q[if e.2 { i } else { shares.len() - 1 - i }]), weight: long, of: n.to_u32() }) }
     }
     for n in 0..g.fastenings.len() {
         let f = g.fastenings[n]
-        if f.at is .Spot { piece: a, at: p } { if f.to is .Some(.Spot { piece: b, at: q }) { if a != b && a.to_u64() < g.panels.len() && b.to_u64() < g.panels.len() { out.push(Tie { a, p: g.panels[a.to_u64()].seen(p), b, q: g.panels[b.to_u64()].seen(q), weight: 0.05, of: (edges.len() + n).to_u32() }) } } }
+        if f.at is .Spot { piece: a, at: p } { if f.to is .Some(.Spot { piece: b, at: q }) { if a != b && a.to_u64() < g.panels.len() && b.to_u64() < g.panels.len() { out.push(Tie { a, p: g.panels[a.to_u64()].lies(p), b, q: g.panels[b.to_u64()].lies(q), weight: 0.05, of: (edges.len() + n).to_u32() }) } } }
     }
     out
 }
@@ -141,7 +141,7 @@ priv fn Panel.outlined(p: Panel) -> Outline {
     let shares: Vec<f32> = []
     let count: Vec<u64> = std.Vec.filled(p.edges.len(), 0u64)
     for e in edges { shares.push(count[e.to_u64()].to_f32()); count[e.to_u64()] += 1 }
-    Outline { points: [p.seen(q) for q in points], shares: [shares[i] / count[edges[i].to_u64()].to_f32() for i in 0..shares.len()], edges }
+    Outline { points: [p.lies(q) for q in points], shares: [shares[i] / count[edges[i].to_u64()].to_f32() for i in 0..shares.len()], edges }
 }
 
 priv fn chords(of: Outline, piece: u32, high: f32) -> Vec<Chord> {
@@ -202,7 +202,7 @@ priv fn Garment.walk(g: Garment, all: [Chord], start: u64, high: f32, highs: [f3
                 let .Some(.Spot { piece: b, at: y }) = f.to else { continue }
                 for (m, u, n, v) in [(a, x, b, y), (b, y, a, x)] {
                     if m != c.piece || n.to_u64() >= g.panels.len() { continue }
-                    let (here, there) = (p.seen(u), g.panels[n.to_u64()].seen(v))
+                    let (here, there) = (p.lies(u), g.panels[n.to_u64()].lies(v))
                     let far = (here.y + highs[m.to_u64()] - high).abs()
                     // The end that lies on top or beneath reaches a little beyond the button.
                     if far >= near || here.x < c.left || c.right - here.x > HOLDS { continue }
@@ -363,14 +363,14 @@ pub fn Garment.layout(g: Garment, m: Measures, whose: str, mut faults: Vec<Fault
             faults.push(Fault { at: "$whose.$name", why: "it is missing, and sits[$i] needs it to say how high ${LEVELS[s.level.to_u64()]} is", right: "how many meters it is ${meaning(name)}" })
             continue
         }
-        let line = [p.seen(q).y for q in p.along(s.edge.edge, even_shares(8))]
+        let line = [p.lies(q).y for q in p.along(s.edge.edge, even_shares(8))]
         held.push((s.edge.piece, h + s.above - line.fold(0.0f32) { a, y => a + y } / line.len().to_f32(), 10.0))
     }
     let pairs = [(t.a, t.b, t.q.y - t.p.y, t.weight) for t in ties if maps[t.a.to_u64()] == maps[t.b.to_u64()]]
     let high = balance(count, pairs, held)
     let line: Vec<f32> = []
     for p in g.panels {
-        let xs = [p.seen(q).x for q in p.border(0.01).0]
+        let xs = [p.lies(q).x for q in p.border(0.01).0]
         line.push((xs.fold(std.f32.MAX) { a, x => std.f32.min(a, x) } + xs.fold(-std.f32.MAX) { a, x => std.f32.max(a, x) }) * 0.5)
     }
 

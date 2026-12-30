@@ -106,6 +106,8 @@ pub struct Panel {
     pub open: Vec<u32> = []
     /// How it was made longer and wider for a body, see `Garment.graded`. The corners stay as they are in the file.
     pub grade: Option<Grade> = .None
+    /// The line along which it is sewn to others as one sees it, from left to right, when it is a band that is cut in a bow. See `Garment.find_bows`.
+    pub bow: Vec<math.Vec2> = []
 }
 
 /// An edge of a piece. Pieces are numbered with all panels first and then all patches.
@@ -954,6 +956,7 @@ pub fn read_garment(text: str) -> Reading {
     }
     r.details(v, known, places, mut g)
     if r.faults.len() == 0 && g.ranks() is .None { r.wrong("under", "the pieces lie under each other in a circle", "an order in which each piece that is under another one comes before it") }
+    if r.faults.len() == 0 { g.find_bows() }
     Reading { garment: g, faults: r.faults, numbers: r.numbers }
 }
 
