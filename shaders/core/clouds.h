@@ -100,9 +100,12 @@ float3 cloud_glow(FRAME, float3 beam, float phase, float depth, float extinction
 
 // What the sun and the moon make of the air on the first `t` kilometers of a ray, under so much cloud.
 float3 air_before_clouds(FRAME, float3 d, float t, OUT(float3) passes) {
-    float3 from = above_ground(float3(0.0f, 0.05f, 0.0f)), light = scatter_air(F, from, d, F.cloud_sun_direction, t, 6, passes) * F.cloud_sun_illuminance;
     // After sunset the clouds have the moon's light, while the air still has that of both.
-    if (dot(F.cloud_sun_direction, F.day_direction) < 0.9999f) light += scatter_air(F, from, d, F.day_direction, t, 6, passes) * F.day_illuminance;
+    bool both = dot(F.cloud_sun_direction, F.day_direction) < 0.9999f;
+    float3 from = above_ground(float3(0.0f, 0.05f, 0.0f));
+    Scattered air = scatter_air(F, from, d, F.cloud_sun_direction, F.day_direction, both, t, 6);
+    passes = air.through;
+    float3 light = air.first * F.cloud_sun_illuminance + air.second * F.day_illuminance;
     // The air under a closed cover lies in its shadow.
     return light * mix(1.0f, 0.3f * cloud_intake(F), smoothstep(0.5f, 1.0f, F.clouds));
 }

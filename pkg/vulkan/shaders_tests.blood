@@ -1,0 +1,78 @@
+/// What is kept in `build/spirv` between two starts, and what becomes of files that aren't whole.
+namespace ichor.vulkan
+
+/// SPIR-V as short as it can be: the header, and the end of a function.
+priv const SMALLEST: [u8; 24] = [3, 2, 35, 7, 0, 6, 1, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 56, 0, 1, 0]
+
+/// slangc on a disk that is full while there is a file named `full`: it leaves the beginning, and ends with the code in that file.
+layer PretendedSlangc: std.sys.Process needs { std.sys.Fs } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let to = cmd.args[cmd.args.len() - 1].clone()
+        assert to.ends_with(".spv")
+        let code = 0u8
+        if std.sys.Fs.exists("full")? {
+            code = std.sys.Fs.read("full")?[0]
+            std.sys.Fs.write(to, [x for x in SMALLEST[0..20]])?
+        } else { std.sys.Fs.write(to, [x for x in SMALLEST])? }
+        std.sys.Output { status: std.sys.Exit.Code { code }, stdout: "", stderr: "cannot write output file" }
+    }
+    fn self_path() -> str { "" }
+    fn pid() -> u32 { 7 }
+    fn kill(pid: u64, sig: i32) {}
+    fn ignore_sigpipe() {}
+    fn exit(code: u8) {}
+}
+
+test "shaders that slangc could not write in full are never taken as compiled" {
+    provide { std.sys.MemFs, PretendedSlangc } {
+        let file = "$CACHE/${hash("a shader")}.spv"
+        for code in [2u8, 0] {
+            std.sys.Fs.write("full", [code])?
+            assert (try spirv("a shader")).is_err()
+            // Neither under its name nor beside it.
+            for f in std.sys.Fs.list(CACHE)? { assert f.name.ends_with(".slang") }
+        }
+        std.sys.Fs.remove("full")?
+        assert spirv("a shader")? == [x for x in SMALLEST]
+        assert std.sys.Fs.read(file)? == [x for x in SMALLEST]
+        assert std.sys.Fs.list(CACHE)?.len() == 2
+
+        // Cut files from an earlier start are compiled again: the beginning, nothing at all, and the right length without the end.
+        let blank = [x for x in SMALLEST]
+        for i in 16..24u64 { blank[i] = 0 }
+        for cut in [[x for x in SMALLEST[0..20]], [], blank] {
+            std.sys.Fs.write(file, cut)?
+            assert spirv("a shader")? == [x for x in SMALLEST]
+            assert std.sys.Fs.read(file)? == [x for x in SMALLEST]
+        }
+        // A whole one is taken as it is, without slangc.
+        std.sys.Fs.write("full", [2])?
+        assert spirv("a shader")? == [x for x in SMALLEST]
+    }
+}
+
+test "kept pipelines come back as they were written, and a file that is not whole is thrown away" {
+    provide { std.sys.MemFs } {
+        // The room for the seal comes on top.
+        let made: fn(u64) -> Vec<u8> = { count => [(if i < count { (i * 7 + i / 256) % 256 } else { 0 }).to_u8() for i in 0..count + SEAL] }
+        for count in [0u64, 1, 8, 1003] {
+            write_sealed("kept", made(count))?
+            assert read_sealed("kept")? == [x for x in made(count)[0..count]]
+        }
+        let whole = std.sys.Fs.read("kept")?
+        let swapped = [x for x in whole]
+        for i in 0..8u64 {
+            swapped[i] = whole[i + 8]
+            swapped[i + 8] = whole[i]
+        }
+        let changed = [x for x in whole]
+        changed[500] ^= 1
+        // Ended early, a bit that changed, two words that changed places, and files without a seal.
+        for broken in [[x for x in whole[0..700]], changed, swapped, made(1003), [1u8, 2, 3], []] {
+            std.sys.Fs.write("kept", broken)?
+            assert read_sealed("kept")?.len() == 0
+            assert !std.sys.Fs.exists("kept")?
+        }
+        assert read_sealed("kept")?.len() == 0
+    }
+}

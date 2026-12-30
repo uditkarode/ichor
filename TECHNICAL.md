@@ -34,6 +34,8 @@ build/ichor open
 
 If you have the people from before their files said who they are and what they wear, run `uv run tools/people.py` again.
 
+The numbers in `shaders/core/threads.h` belong to the pictures that `tools/fabrics.py` makes. When a pull changes either of them, run it again. Cloth whose pictures are missing is refused with the command that makes them.
+
 ### Controls
 
 | Key | What it does |
@@ -218,6 +220,13 @@ uv run tools/check_cloth.py /tmp/cloth              # all scenes
 uv run tools/check_cloth.py /tmp/cloth gauze billow # one that lets light straight through, and one that moves
 ```
 
+`tools/check_round.py` looks at tubes of cloth that are made of 16, 32 and 128 sides, in light from all around and from one side. It tells how much the brightness and the contrast of the threads jump from side to side, and whether the threads are on average as bright from near as the cloth is from afar.
+
+```sh
+uv run tools/check_round.py /tmp/round              # denim and jersey
+uv run tools/check_round.py /tmp/round silk --samples 120 --frames 4
+```
+
 ## Make a game
 
 In Ichor, an AI agent makes the game. You tell the agent what you want, like "make a stealth game in a café". It writes the game, plays it to test it, and looks at pictures of it. You do not write code, and the agent does not change the engine.
@@ -400,7 +409,7 @@ The files are in `out/pack` in the folder of your game. Use `out=` to choose ano
 - **Checks:** `pack` runs `ichor try` first, and stops if your game has mistakes. Use `anyway=1` to make the package anyway.
 - **Size:** only the models, pictures, people and sounds that your game uses go into the package. The answer lists what takes up the most space. Use `textures=1024` to make it smaller. The normal value is 2048.
 - **Icon:** save a square picture as `icon.png` next to `game.ts`. Without one, the icon is the first letter of the title.
-- **Credits:** `pack` writes a `CREDITS.txt` with everyone whose work is inside. If your game has its own models, movements or sound files, write who made each one in a file called `credits.txt` next to `game.ts`. Use one line for each, with the name of its file. If a line is missing, `pack` stops, because maybe you are not allowed to share that file.
+- **Credits:** `pack` writes a `CREDITS.txt` with everyone whose work is inside. If your game has its own models, movements, pictures or sound files, write who made each one: in `credit` in the script of a model, or in a file called `credits.txt` next to `game.ts`. Use one line for each, with the name of its file and a colon before the rest. A figure has it in its own file. If it is missing somewhere, `pack` stops, because maybe you are not allowed to share that file. For all that comes with the engine, `licenses/sources.json` says it.
 - **DLSS:** if you ran the scripts that download DLSS, DLSS 5 and Open Image Denoise, `pack` puts them into the package, and the game uses them on RTX cards. On Linux, DLSS 5 comes with Proton, which makes the zip about 0.6 GB bigger. NVIDIA has rules for sharing DLSS, and the answer tells you about them. Use `dlss=0` to leave all of it out. The game then uses the denoiser of Ichor.
 
 The first time that someone starts the game, it measures how fast the graphics card is. Then it picks a picture size that runs at 60 frames per second, or at 30 on slow cards. Players can choose another size in the settings under "Resolution". It changes with the next start. If the game cannot start, a window says why. A file called `log.txt` says more. It is in a folder with the name of your game, together with the saved games and settings. You find that folder here:

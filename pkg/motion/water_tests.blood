@@ -8,7 +8,7 @@ priv fn pond() -> ichor.scene.Scene needs { std.sys.Fs } fails { ichor.scene.Bad
 }
 
 priv fn box(mut m: Motion, x: f32, y: f32, weight: f32) -> u64 fails { MotionError } {
-    m.add_thing(Thing { name: "box", forms: [Form { size: math.Vec3.splat(0.5), middle: math.Vec3.new(0.0, 0.25, 0.0), weight: .Some(weight) }], mode: .Loose, at: math.Vec3.new(x, y, 0.0) })?
+    m.add_thing(Thing { name: "box", forms: [Form { white: 0.2, size: math.Vec3.splat(0.5), middle: math.Vec3.new(0.0, 0.25, 0.0), weight: .Some(weight) }], mode: .Loose, at: math.Vec3.new(x, y, 0.0) })?
 }
 
 test "things float by their weight, and go on the same way after a load" { provide { std.sys.MemFs } {
@@ -51,4 +51,16 @@ test "a pawn swims where it is deep, dives, comes up again and stands where it i
     for _ in 0..300 { m.walk(mut p, math.Vec3.new(0.0, 0.0, 1.0), 0.0, 1.0 / 60.0)? }
     // Past the end of the water it falls to the ground.
     assert !p.swims && p.on_ground && p.at.z > 4.0 && p.at.y.abs() < 0.1
+} }
+
+test "someone small swims from less water on, and has as much of themselves above it" { provide { std.sys.MemFs } {
+    let s = pond()?
+    let m = Motion.new(s, [], std.Vec.filled(s.materials.len(), 0u8), [])?
+    let p = Pawn.new(math.Vec3.new(0.0, 5.0, 0.0))
+    p.size = 0.6
+    assert p.swims_in(1.0) && !Pawn.new(math.Vec3.ZERO).swims_in(1.0)
+    for _ in 0..300 { m.walk(mut p, math.Vec3.ZERO, 0.0, 1.0 / 60.0)? }
+    assert p.swims && (p.at.y - (3.0 - TREADS * 0.6)).abs() < 0.05
+    for _ in 0..60 { m.walk(mut p, math.Vec3.new(1.0, 0.0, 0.0), 0.0, 1.0 / 60.0)? }
+    assert p.swims && (p.at.y - (3.0 - AFLOAT * 0.6)).abs() < 0.1
 } }

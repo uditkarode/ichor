@@ -18,7 +18,8 @@ import sys
 
 import numpy as np
 from PIL import Image, ImageDraw
-from scipy import ndimage
+from scipy import ndimage, sparse
+from scipy.sparse.csgraph import dijkstra
 from scipy.spatial import cKDTree
 
 import people_labels
@@ -315,23 +316,24 @@ def linear(img):
     return (np.asarray(img.convert("RGB")).astype(np.float32) / 255) ** 2.2
 
 
-def cover(pos, nor, uv, tris, img, hair, painted, ways, style, change=None, seed=1, details=DETAILS):
+def cover(pos, nor, uv, tris, img, hair, painted, ways, style, change=None, seed=1, details=DETAILS, deep=None):
     """Hair for any surface with y up, in meters. `img` is its color texture, `uv` has its origin at the top left, `hair` says for each
     vertex from 0 to 1 whether there is hair, `painted` is a picture of that, `ways` which way it runs, as `Surface` has it, and
     `style` is one of STYLES, with values that `change` replaces. Returns a small texture with the colors of the strands; for each
     of `details` the positions, normals, tangents with four numbers, uv, triangles, and the vertex of the surface that each vertex
     moves with; and the color texture with the hair darker, as it is between strands. The material needs extras
-    {"layer": "strands"}."""
-    rng = np.random.default_rng(seed)
+    {"layer": "strands"}. Where `deep` is given, which is like `hair`, strands take their colors only from there."""
+    rng, share = np.random.default_rng(seed), covered(img, uv, tris, hair, painted)
     if "color" in (change or {}):
-        img = recolored(img, covered(img, uv, tris, hair, painted), change["color"])
-    s = Surface(pos, nor, uv, tris, linear(img), hair, ways, rng)
+        img = recolored(img, share, change["color"])
+    own = img if deep is None else inner(img, covered(img, uv, tris, deep, painted))
+    s = Surface(pos, nor, uv, tris, linear(own), hair, ways, rng)
     strands = groom(s, style, change or {}, rng)
     made = []
     for much in details:
         p, n, along, at, from_, t = ribbons(strands, *much)
         made.append((p, n, np.column_stack([along, np.ones(len(along))]), at, t, from_))
-    return color_picture(strands), made, shaded(img, covered(img, uv, tris, hair, painted), (change or {}).get("under", 0.72) * s.gaps)
+    return color_picture(strands), made, shaded(img, share, (change or {}).get("under", 0.72) * s.gaps)
 
 
 # --- Figures
@@ -477,6 +479,16 @@ def way_of_head(g, read, level):
     return np.column_stack([np.cross(up, front), up, front])
 
 
+def inward(share, pos, tris, wide=0.008):
+    """How deep each vertex of a scan is in its hair, from 0 at the edge to 1 at `wide` meters from it."""
+    _, one = np.unique(pos.round(6), axis=0, return_inverse=True)
+    e = one.ravel()[np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]])]
+    long, count = np.linalg.norm(pos[tris] - pos[tris[:, [1, 2, 0]]], axis=2).T.ravel(), one.max() + 1
+    bare = np.unique(one.ravel()[share < 0.5])
+    far = dijkstra(sparse.csr_matrix((np.maximum(long, 1e-9), e.T), (count, count)), False, bare, min_only=True)
+    return share * np.clip(far[one.ravel()] / wide, 0, 1)
+
+
 def grow_scan(path):
     """Gives a scan its hair. In the picture mask.png beside it, green is where there is hair, red which way it runs, as in the pictures of
     tools/labels/people, and blue where its whorl is."""
@@ -493,10 +505,13 @@ def grow_scan(path):
     green = ndimage.uniform_filter(green / 255.0, 2 * (green.shape[0] // 1024) + 1)
     at = np.clip((uv % 1 * green.shape[::-1]).astype(int), 0, np.array(green.shape[::-1]) - 1)
     change |= whorl_in(pos @ turn, blue[at[:, 1], at[:, 0]] > 127)
+    tris = read(part["indices"]).reshape(-1, 3).astype(np.int64)
+    where = green[at[:, 1], at[:, 0]]
     img = picture(path.parent / image_of(g, part["material"])["uri"]).convert("RGB")
     # A scan without a skeleton is some way off, and has one mesh for all distances.
     details = DETAILS if "skins" in g else DETAILS[1:2]
-    colors, levels, scalp = cover(pos @ turn, nor @ turn, uv, read(part["indices"]).reshape(-1, 3).astype(np.int64), img, green[at[:, 1], at[:, 0]], green, ways, style, change, sum(path.stem.encode()), details)
+    # Skin shows through thin hair at an edge, and what is beside hair has colored it.
+    colors, levels, scalp = cover(pos @ turn, nor @ turn, uv, tris, img, where, green, ways, style, change, sum(path.stem.encode()), details, inward(where, pos, tris))
     out = put_on(g, data, path, part, (colors, scalp))
     for mesh, (p, n, along, *more) in zip(g["meshes"], levels):
         strands = strands_of(out, (p @ turn.T, n @ turn.T, np.column_stack([along[:, :3] @ turn.T, along[:, 3]]), *more))
@@ -518,6 +533,12 @@ def covered(img, uv, tris, hair, painted):
         pen.polygon([tuple(p) for p in points], fill=int(h * 255))
     edge = Image.fromarray(ndimage.gaussian_filter(np.asarray(painted, np.float32), len(painted) / 500)).resize(img.size, Image.BILINEAR)
     return np.asarray(out.resize(img.size, Image.BILINEAR))[..., None] / np.float32(255) * np.clip(np.asarray(edge) * 2 - 1, 0, 1)[..., None]
+
+
+def inner(img, share):
+    """The picture with the color of the nearest point that is most of all hair, at every point."""
+    near = ndimage.distance_transform_edt(share[..., 0] < 0.9 * share.max(), return_distances=False, return_indices=True)
+    return Image.fromarray(np.asarray(img.convert("RGB"))[near[0], near[1]])
 
 
 def shaded(img, share, much):

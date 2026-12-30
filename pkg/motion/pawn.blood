@@ -23,6 +23,8 @@ pub struct Pawn {
     pub turned: f32 = 0.0
     /// How far down the ground lets them go, for what comes from above.
     priv down: f32 = 0.0
+    /// How large they are beside someone who is 1.8 m tall, which tells how deep they are in water.
+    pub size: f32 = 1.0
     /// Whether it swims, the meters of water above its feet, and whether it goes down in it.
     pub swims: bool = false
     pub deep: f32 = 0.0
@@ -91,7 +93,7 @@ pub fn Pawn.shove(mut p: Pawn, speed: math.Vec3) {
 }
 
 /// Puts it somewhere at rest.
-pub fn Pawn.put(mut p: Pawn, at: math.Vec3) { p = Pawn.new(at) }
+pub fn Pawn.put(mut p: Pawn, at: math.Vec3) { p = Pawn { size: p.size, ..Pawn.new(at) } }
 
 fn from3(v: bbox3d.Vec3) -> math.Vec3 { math.Vec3.new(v.x, v.y, v.z) }
 
@@ -122,6 +124,7 @@ priv fn meet(m: Motion, at: math.Vec3) -> Vec<Met> fails { bbox3d.WorldError } {
 /// Moves the pawn on by `seconds`. `goal` is how fast it should go over the ground, and `jump` how fast it should leave it.
 pub fn Motion.walk(mut m: Motion, mut p: Pawn, goal: math.Vec3, jump: f32, seconds: f32) fails { MotionError } {
     let hardest: f32 = 0.0
+    p.lost = false
     if seconds > 0.0 {
         let (n, dt) = steps_of(seconds)
         try {
@@ -156,7 +159,7 @@ priv fn go(mut m: Motion, mut p: Pawn, goal: math.Vec3, jump: f32, dt: f32) fail
         }
     }
     p.landed = 0.0
-    if !swims || p.deep < AFLOAT + 0.05 { p.ground(mut m, mut v, dt)? } else if under(m, p.at, 0.0)? is .Some(u) {
+    if !swims || p.deep < AFLOAT * p.size + 0.05 { p.ground(mut m, mut v, dt)? } else if under(m, p.at, 0.0)? is .Some(u) {
         // The bottom holds whoever dives.
         v.y = std.f32.max(v.y, -u.above * 4.0)
         p.lift = 0.0

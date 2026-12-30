@@ -130,18 +130,13 @@ The models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) come 
 
 ## Fabrics
 
-`tools/fabrics.py` makes the threads, stitches and pile that clothes have up close out of scans of real cloth, which are CC0. It cuts a square out of each that repeats, takes its color away, and makes its relief deeper. Nylon is its own work, and the folds of ribs are too.
+`tools/fabrics.py` makes the threads and pile that these fabrics have up close out of scans of real cloth, which are CC0. It cuts a square out of each that repeats, takes its color away, and makes its relief deeper. It draws denim, jersey, knits, ribs, nylon, silk and wool itself.
 
 | Fabric | From |
 |---|---|
 | cotton | [Stretch Poplin](https://polyhaven.com/a/stretch_poplin) by colormass and Rico Cilliers |
 | twill | [Terlenka](https://polyhaven.com/a/terlenka) by colormass and Rico Cilliers |
-| denim | [Denim Fabric 05](https://polyhaven.com/a/denim_fabric_05) by colormass and Rico Cilliers |
-| jersey | [Cotton Jersey](https://polyhaven.com/a/cotton_jersey) by colormass and Rico Cilliers |
-| rib | [Jogging Melange](https://polyhaven.com/a/jogging_melange) by colormass and Rico Cilliers |
-| knit | [Knitted Fleece](https://polyhaven.com/a/knitted_fleece) by colormass and Rico Cilliers |
 | fleece | [Polar Fleece](https://polyhaven.com/a/polar_fleece) by colormass and Rico Cilliers |
-| wool | [Caban](https://polyhaven.com/a/caban) by colormass and Rico Cilliers |
 | corduroy | [Ribbed Corduroy](https://polyhaven.com/a/ribbed_corduroy) by colormass and Rico Cilliers |
 | satin | [Crepe Satin](https://polyhaven.com/a/crepe_satin) by colormass and Rico Cilliers |
 | linen | [Rough Linen](https://polyhaven.com/a/rough_linen) by colormass and Rico Cilliers |
@@ -152,6 +147,8 @@ The models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) come 
 The scene is modeled after the photograph [Paris 75001 Rue Saint-Honoré Sidewalk café](https://commons.wikimedia.org/wiki/File:Paris_75001_Rue_Saint-Honor%C3%A9_Sidewalk_caf%C3%A9.jpg) by Maria Eklind, [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/). The photograph gave the camera, the place of things and their colors.
 
 `tools/honore.py` builds this scene and makes its pictures. Some of them take details from scans of [Poly Haven](https://polyhaven.com), which are CC0: [Plastered Wall 03](https://polyhaven.com/a/plastered_wall_03) by Rob Tuytel, [Scuffed Cement](https://polyhaven.com/a/scuffed_cement) by Dimitrios Savva and Dario Barresi, [Concrete Floor Worn 001](https://polyhaven.com/a/concrete_floor_worn_001) by Dimitrios Savva and Rico Cilliers, and [Asphalt 04](https://polyhaven.com/a/asphalt_04) by Sergej Majboroda and Jenelle van Heerden. It also uses props from the table above, some in other colors. Its letters are drawn with fonts from [Google Fonts](https://fonts.google.com), all under OFL 1.1: Gelasio, Arimo, Archivo Black, Tinos, Kaushan Script, Pinyon Script, Bodoni Moda, Libre Baskerville, Cabin, Rokkitt and Caveat Brush.
+
+The letters on its signs and on those of the street are of the fonts [Gelasio](https://fonts.google.com/specimen/Gelasio), [Arimo](https://fonts.google.com/specimen/Arimo), [Archivo Black](https://fonts.google.com/specimen/Archivo+Black), [Pinyon Script](https://fonts.google.com/specimen/Pinyon+Script), [Kaushan Script](https://fonts.google.com/specimen/Kaushan+Script), [Tinos](https://fonts.google.com/specimen/Tinos), [Bodoni Moda](https://fonts.google.com/specimen/Bodoni+Moda), [Libre Baskerville](https://fonts.google.com/specimen/Libre+Baskerville), [Cabin](https://fonts.google.com/specimen/Cabin), [Rokkitt](https://fonts.google.com/specimen/Rokkitt) and [Caveat Brush](https://fonts.google.com/specimen/Caveat+Brush), all under OFL 1.1.
 
 The people whom `tools/scans.py`, `tools/seated.py` and `tools/walkers.py` put there are scans of real people in their own clothes, who agreed to it: Digital Reality Lab, [HSRD-100: 100 High-Quality 3D Human Scans Dataset](https://huggingface.co/datasets/digitalrealitylab/HSRD-100), 2025, full repository at [humanscanrepository.com](https://humanscanrepository.com/), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The tools turn them, take away the floor and some of their triangles, repair and resize their pictures, take the light of the scanner's room out of them, smooth what hair left on their skin, grow strands of hair where they have hair, change the colors of some of the clothes, hair and skin, put a print on one shirt, add glasses and phones, and bend them into other poses, to sit or to walk. Where their skin, hair, clothes and bones are is said in the pictures and lists of `tools/labels/people`, which were drawn after the scans.
 

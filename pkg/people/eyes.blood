@@ -53,7 +53,8 @@ fn Actor.come_to_view(mut a: Actor, fresh: bool, dt: f32) -> f32 {
 
 /// Where a hand is that holds something before their eyes. The thing has its place in the picture, and the hand goes to it.
 fn Actor.hold_in_view(a: Actor, k: Kind, f: Frames, v: View, l: Load, hand: u64, has: f32) -> Hold {
-    let side: f32 = if hand == 1 { 1.0 } else { -1.0 }
+    let hand_ = k.palms[hand]
+    let side = hand_.side
     let q = a.view_turn(v)
     let elbow = q.mul_vec3(math.Vec3.new(-0.6 * side, -0.75, -0.15)).normalize_or_zero()
     match l.grip {
@@ -65,17 +66,17 @@ fn Actor.hold_in_view(a: Actor, k: Kind, f: Frames, v: View, l: Load, hand: u64,
             l.with_both(k, f, between, q, 0.2, hand, has, q.mul_vec3(math.Vec3.new(-0.8 * side, -0.6, -0.2)).normalize_or_zero())
         }
         .Handle => {
-            let turn = q.mul(facing(math.Vec3.new(0.1 * side, -0.4, 1.0), math.Vec3.new(side, 0.0, 0.0)))
+            let turn = l.turned(hand_, q.mul(facing(math.Vec3.new(0.1 * side, -0.4, 1.0), math.Vec3.new(side, 0.0, 0.0))))
             let handle_ = a.in_view(v, 0.24 * side, 0.7, 0.45).add(math.Vec3.new(0.0, std.f32.min(l.size.y * 0.5, 0.15), 0.0))
-            Hold { at: handle_.sub(turn.mul_vec3(HANDLE)), turn, much: has, elbow, sure: 0.8 }
+            Hold { at: handle_.sub(turn.mul_vec3(hand_.fist(l.thick))), turn, much: has, elbow, sure: 0.8 }
         }
         .Level => {
             let turn = q.mul(facing(math.Vec3.new(0.3 * side, 0.05, 1.0), math.Vec3.Y))
-            Hold { at: a.in_view(v, 0.2 * side, 0.72, 0.45).sub(turn.mul_vec3(l.beside(side).at)), turn, much: has, elbow, sure: 0.8 }
+            Hold { at: a.in_view(v, 0.2 * side, 0.72, 0.45).sub(turn.mul_vec3(l.beside(hand_).at)), turn, much: has, elbow, sure: 0.8 }
         }
         _ => {
-            let turn = q.mul(if l.stands() { facing(math.Vec3.new(0.45 * side, 0.1, 1.0), math.Vec3.new(side, 0.0, -0.4)) } else { facing(math.Vec3.new(0.35 * side, 0.45, 1.0), math.Vec3.new(side, 0.1, -0.6)) })
-            Hold { at: a.in_view(v, 0.21 * side, 0.66, 0.42).sub(turn.mul_vec3(l.beside(side).at)), turn, much: has, elbow, sure: 0.8 }
+            let turn = l.turned(hand_, q.mul(if l.stands() { facing(math.Vec3.new(0.45 * side, 0.0, 1.0), math.Vec3.new(side, 0.0, -0.4)) } else { facing(math.Vec3.new(0.35 * side, 0.45, 1.0), math.Vec3.new(side, 0.1, -0.6)) }))
+            Hold { at: a.in_view(v, 0.21 * side, 0.66, 0.42).sub(turn.mul_vec3(l.beside(hand_).at)), turn, much: has, elbow, sure: 0.8 }
         }
     }
 }

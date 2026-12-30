@@ -16,6 +16,8 @@ export type ClothPart = string | readonly [across: number, up: number]
 export interface ClothDef {
   cloth: readonly [wide: number, long: number]
   fabric: string
+  /** Others that its pose can give it. */
+  fabrics?: readonly string[]
   color?: string
   hangs?: ClothPart | readonly ClothPart[]
   fastens?: Readonly<Record<string, readonly [ClothPart, ClothPart]>>
@@ -29,9 +31,6 @@ const EDGES: Readonly<Record<string, Line>> = {
   top: [0, 1, 1, 1], bottom: [0, 0, 1, 0], left: [0, 0, 0, 1], right: [1, 0, 1, 1],
   top_left: [0, 1, 0, 1], top_right: [1, 1, 1, 1], bottom_left: [0, 0, 0, 0], bottom_right: [1, 0, 1, 0],
 }
-/** The fabrics of the engine that a text names, in the order of `Fabric` in ichor.d.ts. */
-export const FABRICS = ["cotton", "twill", "denim", "jersey", "rib", "knit", "fleece", "wool", "corduroy", "nylon", "satin", "linen", "leather", "silk"]
-export const fabricsIn = (text: string): string[] => FABRICS.filter(f => ['"', "'", "`"].some(q => text.includes(q + f + q)))
 /** The parts of a body that can hold a cloth, as pkg/people names them. */
 const BONES = ["right_hand", "left_hand", "head", "chest", "hips", "right_foot", "left_foot"]
 /** Meters of a side: a cloth that is smaller is no cloth, and one that is larger takes more points than the card moves in time. */
@@ -102,9 +101,9 @@ export function clothMistakes(name: string, def: KindDef): Refusal[] {
 }
 
 /** How the engine makes it: `upright` is for one that hangs, and the lines of `fastens` are in the order of their names. */
-export const clothMade = (name: string, c: ClothDef, fabrics: string[]): ModelMade => ({
+export const clothMade = (name: string, c: ClothDef): ModelMade => ({
   name, size: sizeOfCloth(c), made_of: "fabric", file: null, turn: 0, parts: null,
-  cloth: { fabrics, size: [...c.cloth], upright: c.hangs !== undefined, fabric: c.fabric, color: c.color ?? "#d8d2c4", settled: c.settled ?? 0, hem: c.hem ?? HEM, fastens: Object.values(c.fastens ?? {}).map(([a, b]) => [...lineOf(a), ...lineOf(b)]) },
+  cloth: { fabrics: [...c.fabrics ?? []], size: [...c.cloth], upright: c.hangs !== undefined, fabric: c.fabric, color: c.color ?? "#d8d2c4", settled: c.settled ?? 0, hem: c.hem ?? HEM, fastens: Object.values(c.fastens ?? {}).map(([a, b]) => [...lineOf(a), ...lineOf(b)]) },
 })
 export const freshCloth = (def: KindDef): { cloth?: ClothState } => (isCloth(def.model) ? { cloth: { fabric: def.model.fabric, color: def.model.color ?? "#d8d2c4", closed: {}, rests: false } } : {})
 
@@ -118,6 +117,7 @@ export function showCloth(w: World, t: ThingState, want: { fabric?: string; colo
   for (const n of Object.keys(want.fastened ?? {})) if (!names.includes(n)) throw unknown(`fastening of ${t.kind}`, n, names, { example: 'fastens: { zip: ["left", "right"] }' })
   const closed = Object.fromEntries(names.map(n => [n, clamp(Number(want.fastened?.[n] ?? 0), 0, 1)]))
   const now = { fabric: want.fabric ?? c.fabric, color: want.color ?? c.color ?? "#d8d2c4", closed, rests: was.rests }
+  if (now.fabric !== c.fabric && !c.fabrics?.includes(now.fabric)) throw new Refusal(`${t.name} can't be of ${now.fabric}, since the file of its kind does not say that it can`, { at: `kinds/${t.kind}.ts`, example: `fabrics: ${JSON.stringify([...c.fabrics ?? [], now.fabric])}` })
   if (!always && now.fabric === was.fabric && now.color === was.color && names.every(n => closed[n] === (was.closed[n] ?? 0))) return
   t.cloth = now
   if (!host.dress(t.slot, now.fabric, now.color, names.map(n => closed[n]!))) throw new Refusal(`${t.name} can't be of ${now.fabric} in ${now.color}`, { example: 'pose: ({ self }) => ({ fabric: "silk", color: "#8a2f3c" })' })

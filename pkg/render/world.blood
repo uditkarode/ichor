@@ -313,7 +313,7 @@ priv fn push_vec3(mut out: Vec<u32>, v: math.Vec3) {
 priv const NO_FABRIC_AT_ALL: u32 = 15
 
 /// The words of `Material` in the shaders.
-const MATERIAL_WORDS: u64 = 34
+const MATERIAL_WORDS: u64 = 35
 
 /// The materials, and behind them where the pictures lie of those that have some in other places than the first.
 priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
@@ -347,6 +347,7 @@ priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
         out.push(m.passes.to_bits())
         out.push(if m.passes_color is .Some(c) { color_word(c) } else { 0 })
         out.push(m.pits.to_bits())
+        out.push(m.liquid.number())
         let own = [m.specular_at, m.normal_at, m.emissive_at]
         if own.any(|p| p.moves()) {
             out.push(placings.len().to_u32() + 1)
@@ -1226,7 +1227,7 @@ priv const PICTURES_SHARE: f32 = 0.6
 /// Loads a scene and takes over what the world before it has too.
 fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limit: u32, shaders: str, had: Kept, told: f32 -> ()) -> World needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed, ichor.scene.BadFile } {
     let kept = Kept { bake: Bake.after(had.bake, bake_source(shaders, ichor.gpu.Gpu.language())?) }
-    let lacks = s.bare_cloth()?
+    let lacks = s.bare_cloth()
     let threads = s.add_threads()?
     let used = shown_materials(s)
     let needed = shown_pictures(s, used, threads)
