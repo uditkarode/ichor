@@ -203,12 +203,15 @@ priv fn Garment.over_itself(g: Garment, piece: u32, at: math.Vec2) -> f32 {
     out
 }
 
-/// How far up each triangle lies: a step of two for each piece beneath it, and one more where its piece lies over its own other end.
-fn Made.levels(m: Made, g: Garment) -> Vec<u32> {
-    let out = [t.rank * 2 for t in m.sheet.triangles]
+/// How the triangles of a garment lie to each other. Each piece has two layers, of which the second one is where it lies over its own other end.
+fn Made.order(m: Made, g: Garment) -> Order {
+    let (n, pieces) = (g.pieces(), g.over_under())
+    let out = Order { layers: std.Vec.filled(m.sheet.triangles.len(), 0), count: n * 2, over: [] }
+    for a in 0..n * 2 { for b in 0..n * 2 { out.over.push(if a / 2 == b / 2 { (b % 2).to_i32() - (a % 2).to_i32() } else { pieces[a / 2 * n + b / 2] }) } }
     for i in 0..m.cuts.len() { for t in 0..m.cuts[i].corners.len() {
         let c = [m.cuts[i].flat[x.to_u64()] for x in m.cuts[i].corners[t]]
-        if g.over_itself(i.to_u32(), c[0].add(c[1]).add(c[2]).scale(1.0 / 3.0)) > LAYER * 0.5 { out[m.cuts[i].first.to_u64() + t] += 1 }
+        let ends = g.over_itself(i.to_u32(), c[0].add(c[1]).add(c[2]).scale(1.0 / 3.0)) > LAYER * 0.5
+        out.layers[m.cuts[i].first.to_u64() + t] = i.to_u32() * 2 + (if ends { 1 } else { 0 })
     } }
     out
 }

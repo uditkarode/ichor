@@ -255,6 +255,33 @@ fn Garment.layers_up(g: Garment, low: u32, high: u32) -> f32 {
     far(pairs, g.pieces(), low, high) - far(pairs, g.pieces(), high, low)
 }
 
+/// How any two pieces lie to each other where they overlap: at `a * g.pieces() + b` there is 1 where `b` lies over `a`, -1 where it lies beneath, and 0 where
+/// neither is said. What is `under` a piece, with the patches on it, is also under those that this one is sewn to side by side: a pocket that hangs
+/// behind the front of trousers and reaches beyond the side seam is behind their back there.
+fn Garment.over_under(g: Garment) -> Vec<i32> {
+    let n = g.pieces()
+    let pairs = g.order() ?? []
+    let all = pairs.clone()
+    for (low, high) in pairs {
+        let hangs = g.piece(low).under == .Some(high) || (low.to_u64() >= g.panels.len() && g.patches[low.to_u64() - g.panels.len()].sewn.any(|s| g.piece(s.on).under == .Some(high)))
+        if !hangs { continue }
+        for s in g.seams { for (x, y) in [(s.a.piece, s.b.piece), (s.b.piece, s.a.piece)] {
+            if x == high && y != low && !s.turned && !pairs.any(|p| p == (low, y) || p == (y, low)) { all.push((low, y)) }
+        } }
+    }
+    if in_order(n, all) is .None { all = pairs.clone() }
+    let out: Vec<i32> = std.Vec.filled(n * n, 0)
+    for low in 0..n {
+        let todo: Vec<u32> = [low.to_u32()]
+        while (try todo.pop()).ok() is .Some(i) { for p in all { if p.0 == i && out[low * n + p.1.to_u64()] == 0 {
+            out[low * n + p.1.to_u64()] = 1
+            out[p.1.to_u64() * n + low] = -1
+            todo.push(p.1)
+        } } }
+    }
+    out
+}
+
 /// Numbers from 0 on, so that the second of each pair has a higher one than the first, or none if the pairs go around in a circle.
 priv fn in_order(count: u64, pairs: [(u32, u32)]) -> Option<Vec<u32>> {
     let out: Vec<u32> = std.Vec.filled(count, 0u32)
