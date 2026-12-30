@@ -85,7 +85,7 @@ KERNEL_LINE(build_facets) {
     f.f0 = pack_color(f0, rough);
     if (i.first_light < UNLISTED) f.diffuse |= FACET_LAMP << 24;
     uint at = F.first_facet[push.a] + px.x;
-    if (push.a < F.first_figure) {
+    if (push.a < F.first_sheet) {
         RigidFacet r;
         r.normal = pack_direction(area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f));
         r.colors = f;

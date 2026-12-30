@@ -206,7 +206,8 @@ Brdf make_brdf(float3 n, float3 nd, float3 v, float3 diffuse, float3 f0, float3 
     m.matte_more = matte_inside(m.matte, diffuse, m.nov);
     return m;
 }
-// `color` is what the cloth gives back of light from all sides, `mirrors` is as in `Cloth`, and `thin` as above.
+// `color` is what the cloth gives back of light from all sides, `mirrors` is as in `Cloth`, and `thin` as above: over all ways out, so much of the light comes
+// through its fibers.
 Brdf cloth_brdf(float3 n, float3 v, float3 color, uint fabric, float3 warp, float warp_share, float mirrors, float3 thin) {
     Brdf m;
     m.n = m.nd = n;
@@ -218,7 +219,7 @@ Brdf cloth_brdf(float3 n, float3 v, float3 color, uint fabric, float3 warp, floa
     m.cloth = make_cloth(fabric, color, warp, warp_share, mirrors, m.diffuse);
     m.alpha = sqrt(sq(m.cloth.wide.x) * m.cloth.share.x + sq(m.cloth.wide.y) * m.cloth.share.y) / sqrt(max(m.cloth.share.x + m.cloth.share.y, 1e-6f));
     m.diffuse *= cloth_past(m.cloth, m.nov);
-    m.through = thin * cloth_past(m.cloth, m.nov);
+    m.through = thin * cloth_past(m.cloth, m.nov) / cloth_past_mean(m.cloth);
     float s = luminance(threads_albedo(m.cloth, m.nov)), t = luminance(m.through), d = luminance(m.diffuse) + luminance(m.cloth.loose) * loose_albedo(m.cloth, m.nov);
     m.specular_chance = clamp(s / max(s + d + t, 1e-6f), 0.1f, 0.95f);
     m.back = t / max(d + t, 1e-6f);
@@ -233,7 +234,7 @@ float loose_chance(Brdf m) {
 }
 
 Brdf surface_brdf(Surface s, float3 v) {
-    if (is_cloth(s.fabric)) return cloth_brdf(s.n, v, s.diffuse, s.fabric, s.warp, s.warp_share, luminance(s.f0) / FIBER_F0, s.through);
+    if (is_cloth(s.fabric)) return cloth_brdf(s.n, v, s.diffuse, s.fabric, normalize(s.warp - s.n * dot(s.n, s.warp)), s.warp_share, luminance(s.f0) / FIBER_F0, s.through);
     if (dot(s.strand, s.strand) > 0.0f) return make_brdf(s.strand, s.smooth_, v, s.diffuse, s.tint, s.through, s.roughness, s.flags | MATERIAL_HAIR, false);
     return make_brdf(s.n, s.n, v, s.diffuse, s.f0, s.through, s.roughness, s.flags & ~MATERIAL_HAIR, (s.flags & SURFACE_MATTE) != 0u);
 }

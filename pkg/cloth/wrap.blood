@@ -1,0 +1,326 @@
+/// How drawn vertices hang on the simulated cloth.
+namespace ichor.cloth
+
+/// A drawn mesh: what a renderer needs of each vertex, and three vertices for each triangle.
+pub struct Drawn {
+    pub positions: Vec<math.Vec3> = []
+    pub normals: Vec<math.Vec3> = []
+    pub tangents: Vec<math.Vec3> = []
+    /// Where each vertex lies on the bolt, in meters, x across the warp and y along it.
+    pub bolt: Vec<math.Vec2> = []
+    pub indices: Vec<u32> = []
+}
+
+/// The normal of each point: the mean of those of its triangles, by their areas.
+pub fn Sheet.normals(s: Sheet) -> Vec<math.Vec3> {
+    let out = std.Vec.filled(s.points.len(), math.Vec3.ZERO)
+    for t in s.triangles {
+        let (a, b, c) = (s.points[t.points[0].to_u64()], s.points[t.points[1].to_u64()], s.points[t.points[2].to_u64()])
+        let n = b.sub(a).cross(c.sub(a))
+        for p in t.points { out[p.to_u64()] = out[p.to_u64()].add(n) }
+    }
+    [n.normalize_or_zero() for n in out]
+}
+
+/// How much of the way from the flat triangle to the surface that its normals ask for the drawn one is, as in Boubekeur and Alexa 2008,
+/// "Phong Tessellation". `shaders/passes/sheets.h` has the same.
+priv const ROUND: f32 = 0.75
+
+/// The smooth surface at a spot: where it is, its normal, and the way of the weft in it.
+struct Surface { at: math.Vec3, normal: math.Vec3, weft: math.Vec3 }
+
+fn Sheet.surface_at(s: Sheet, normals: [math.Vec3], spot: Spot) -> Surface {
+    let t = s.triangles[spot.triangle.to_u64()]
+    let share: [f32; 3] = [1.0 - spot.second - spot.third, spot.second, spot.third]
+    let (flat, normal) = (math.Vec3.ZERO, math.Vec3.ZERO)
+    for k in 0..3 {
+        flat = flat.add(s.points[t.points[k].to_u64()].scale(share[k]))
+        normal = normal.add(normals[t.points[k].to_u64()].scale(share[k]))
+    }
+    normal = normal.normalize_or_zero()
+    let at = flat
+    for k in 0..3 {
+        let n = normals[t.points[k].to_u64()]
+        at = at.sub(n.scale(ROUND * share[k] * flat.sub(s.points[t.points[k].to_u64()]).dot(n)))
+    }
+    Surface { at, normal, weft: square_to(s.weft_of(t), normal) }
+}
+
+priv fn square_to(v: math.Vec3, normal: math.Vec3) -> math.Vec3 { v.sub(normal.scale(v.dot(normal))).normalize_or_zero() }
+
+/// Which way the place on the bolt changes in x where a triangle is now.
+priv fn Sheet.weft_of(s: Sheet, t: Triangle) -> math.Vec3 {
+    let (u, v) = (t.bolt[1].sub(t.bolt[0]), t.bolt[2].sub(t.bolt[0]))
+    let k = 1.0 / (u.x * v.y - u.y * v.x)
+    let a = s.points[t.points[0].to_u64()]
+    s.points[t.points[1].to_u64()].sub(a).scale(v.y * k).add(s.points[t.points[2].to_u64()].sub(a).scale(-u.y * k))
+}
+
+priv fn Surface.into(f: Surface, v: math.Vec3) -> math.Vec3 { math.Vec3.new(v.dot(f.weft), v.dot(f.normal.cross(f.weft)), v.dot(f.normal)) }
+
+/// The shares of the second and third corner for the point of the plane of a triangle that is nearest to `p`.
+priv fn shares_of(a: math.Vec3, b: math.Vec3, c: math.Vec3, p: math.Vec3) -> (f32, f32) {
+    let (u, v, w) = (b.sub(a), c.sub(a), p.sub(a))
+    let (uu, uv, vv, wu, wv) = (u.dot(u), u.dot(v), v.dot(v), w.dot(u), w.dot(v))
+    let k = 1.0 / std.f32.max(uu * vv - uv * uv, 1.0e-30)
+    ((vv * wu - uv * wv) * k, (uu * wv - uv * wu) * k)
+}
+
+/// The point of a triangle that is nearest to `p`, as shares of its second and third corner. After Ericson 2004, "Real-Time Collision Detection".
+pub fn nearest_on(a: math.Vec3, b: math.Vec3, c: math.Vec3, p: math.Vec3) -> (f32, f32) {
+    let (ab, ac, ap) = (b.sub(a), c.sub(a), p.sub(a))
+    let (d1, d2) = (ab.dot(ap), ac.dot(ap))
+    if d1 <= 0.0 && d2 <= 0.0 { return (0.0, 0.0) }
+    let bp = p.sub(b)
+    let (d3, d4) = (ab.dot(bp), ac.dot(bp))
+    if d3 >= 0.0 && d4 <= d3 { return (1.0, 0.0) }
+    let vc = d1 * d4 - d3 * d2
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 { return (d1 / (d1 - d3), 0.0) }
+    let cp = p.sub(c)
+    let (d5, d6) = (ab.dot(cp), ac.dot(cp))
+    if d6 >= 0.0 && d5 <= d6 { return (0.0, 1.0) }
+    let vb = d5 * d2 - d1 * d6
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 { return (0.0, d2 / (d2 - d6)) }
+    let va = d3 * d6 - d5 * d4
+    if va <= 0.0 && d4 - d3 >= 0.0 && d5 - d6 >= 0.0 {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6))
+        return (1.0 - w, w)
+    }
+    let k = 1.0 / (va + vb + vc)
+    (vb * k, vc * k)
+}
+
+/// The triangles near each place, by the cells of a grid that their boxes touch.
+struct Near { cells: Map<u64, Vec<u32>>, size: f32 }
+
+fn Near.new(s: Sheet) -> Near {
+    let sum: f32 = 0.0
+    for t in s.triangles { sum += s.points[t.points[0].to_u64()].distance(s.points[t.points[1].to_u64()]) }
+    let n = Near { cells: Map.new(), size: std.f32.max(2.0 * sum / s.triangles.len().to_f32(), 1.0e-4) }
+    for i in 0..s.triangles.len() {
+        let t = s.triangles[i]
+        let (a, b, c) = (s.points[t.points[0].to_u64()], s.points[t.points[1].to_u64()], s.points[t.points[2].to_u64()])
+        let (low, high) = (cell_of(a.min(b).min(c), n.size), cell_of(a.max(b).max(c), n.size))
+        for z in low.2..high.2 + 1 { for y in low.1..high.1 + 1 { for x in low.0..high.0 + 1 {
+            let key = cell_key(x, y, z)
+            let here = n.cells.remove(key) ?? []
+            here.push(i.to_u32())
+            n.cells.insert(key, move here)
+        } } }
+    }
+    n
+}
+
+/// The spot of a sheet that is nearest to a place, if one is closer than `reach`.
+fn Near.find(n: Near, s: Sheet, p: math.Vec3, reach: f32) -> Option<Spot> {
+    let best: Option<Spot> = .None
+    let least = reach
+    let middle = cell_of(p, n.size)
+    let ring: i64 = 0
+    // Cells in shells from the inside out. What a shell holds is at least so many cells less one away.
+    while ring == 0 || (ring - 1).to_f32() * n.size < least {
+        for z in -ring..ring + 1 { for y in -ring..ring + 1 { for x in -ring..ring + 1 {
+            if std.num.max(x.abs(), std.num.max(y.abs(), z.abs())) != ring { continue }
+            let .Some(here) = n.cells.get_view(cell_key(middle.0 + x, middle.1 + y, middle.2 + z)) else { continue }
+            for i in here {
+                let t = s.triangles[i.to_u64()]
+                let (a, b, c) = (s.points[t.points[0].to_u64()], s.points[t.points[1].to_u64()], s.points[t.points[2].to_u64()])
+                let (second, third) = nearest_on(a, b, c, p)
+                let d = a.add(b.sub(a).scale(second)).add(c.sub(a).scale(third)).distance(p)
+                if d < least || (d == least && best is .None) {
+                    least = d
+                    best = .Some(Spot { triangle: i, second, third })
+                }
+            }
+        } } }
+        ring += 1
+    }
+    best
+}
+
+/// Hangs the vertices of a drawn mesh on the sheet as it is now, each on the triangle that is nearest to it. `flipped` says for which vertices the bitangent
+/// is on the other side. Fails with the number of a vertex that is farther than `reach` from the sheet.
+pub fn Sheet.wrap(mut s: Sheet, positions: [math.Vec3], normals: [math.Vec3], tangents: [math.Vec3], flipped: [bool], reach: f32) fails { TooFar } {
+    let near = Near.new(s)
+    let smooth = s.normals()
+    let out: Vec<Wrap> = Vec.with_capacity(positions.len())
+    for i in 0..positions.len() {
+        let p = positions[i]
+        let .Some(spot) = near.find(s, p, reach) else { fail TooFar { vertex: i } }
+        let t = s.triangles[spot.triangle.to_u64()]
+        let (a, b, c) = (s.points[t.points[0].to_u64()], s.points[t.points[1].to_u64()], s.points[t.points[2].to_u64()])
+        // The normal of the smooth surface has to go through the vertex. That of the flat triangle is a good first guess.
+        let f = s.surface_at(smooth, spot)
+        for _ in 0..8 {
+            let off = p.sub(f.at)
+            let (x, y) = shares_of(a, b, c, a.add(off.sub(f.normal.scale(off.dot(f.normal)))))
+            spot = Spot { second: std.f32.clamp(spot.second + x, -1.0, 1.0), third: std.f32.clamp(spot.third + y, -1.0, 1.0), ..spot }
+            f = s.surface_at(smooth, spot)
+        }
+        out.push(Wrap { spot, out: p.sub(f.at).dot(f.normal), normal: f.into(normals[i]), tangent: f.into(tangents[i]), flipped: flipped[i] })
+    }
+    s.wraps = move out
+}
+
+/// Folds the edge of a sheet under, which is a rectangle on the bolt: what of its drawn surface is within `wide` meters of the edge is there once more,
+/// `under` meters below.
+pub fn Sheet.hem(mut s: Sheet, mut d: Drawn, wide: f32, under: f32) {
+    if d.bolt.len() == 0 { return }
+    let (low, high) = (d.bolt[0], d.bolt[0])
+    for p in d.bolt {
+        low = low.min(p)
+        high = high.max(p)
+    }
+    let again: Map<u32, u32> = Map.new()
+    for t in 0..d.indices.len() / 3 {
+        let corners = [d.indices[t * 3], d.indices[t * 3 + 1], d.indices[t * 3 + 2]]
+        let farthest: f32 = 0.0
+        for v in corners {
+            let (a, b) = (d.bolt[v.to_u64()].sub(low), high.sub(d.bolt[v.to_u64()]))
+            farthest = std.f32.max(farthest, std.f32.min(std.f32.min(a.x, a.y), std.f32.min(b.x, b.y)))
+        }
+        // Rounding must not take a row of triangles away.
+        if farthest > wide * 1.001 { continue }
+        for v in corners {
+            let below = if again.lookup(v) is .Some(n) { n } else {
+                let (i, n) = (v.to_u64(), d.positions.len().to_u32())
+                d.positions.push(d.positions[i].sub(d.normals[i].scale(under)))
+                d.normals.push(d.normals[i])
+                d.tangents.push(d.tangents[i])
+                d.bolt.push(d.bolt[i])
+                s.wraps.push(Wrap { out: s.wraps[i].out - under, ..s.wraps[i] })
+                again.insert(v, n)
+                n
+            }
+            d.indices.push(below)
+        }
+    }
+}
+
+/// A vertex of a drawn mesh that is too far from the cloth to hang on it.
+pub struct TooFar { pub vertex: u64 }
+
+/// Draws the sheet itself: each triangle becomes `split` times `split` ones on the smooth surface.
+pub fn Sheet.surface(mut s: Sheet, split: u32) -> Drawn {
+    let d = Drawn {}
+    let smooth = s.normals()
+    let n = std.num.max(split, 1)
+    s.wraps.clear()
+    // Vertices on the edge of two triangles are one, unless a seam gives them two places on the bolt.
+    let shared: Map<u64, Vec<u32>> = Map.new()
+    for t in 0..s.triangles.len() {
+        let tri = s.triangles[t]
+        let row: Vec<u32> = []
+        let above: Vec<u32> = []
+        for j in 0..n + 1 {
+            for i in 0..n + 1 - j {
+                let step = 1.0 / n.to_f32()
+                let spot = Spot { triangle: t.to_u32(), second: i.to_f32() * step, third: j.to_f32() * step }
+                let place = tri.bolt[0].add(tri.bolt[1].sub(tri.bolt[0]).scale(spot.second)).add(tri.bolt[2].sub(tri.bolt[0]).scale(spot.third))
+                let key = edge_place(tri.points, i, j, n)
+                let same: Option<u32> = .None
+                if key is .Some(k) { if shared.get_view(k) is .Some(there) { for v in there { if d.bolt[v.to_u64()].distance(place) < 1.0e-5 { same = .Some(v) } } } }
+                let v = if same is .Some(v) { v } else {
+                    let f = s.surface_at(smooth, spot)
+                    let number = d.positions.len().to_u32()
+                    d.positions.push(f.at)
+                    d.normals.push(f.normal)
+                    d.tangents.push(f.weft)
+                    d.bolt.push(place)
+                    s.wraps.push(Wrap { spot, flipped: tri.bolt_area() < 0.0 })
+                    if key is .Some(k) {
+                        let there = shared.remove(k) ?? []
+                        there.push(number)
+                        shared.insert(k, move there)
+                    }
+                    number
+                }
+                row.push(v)
+            }
+            if j > 0 {
+                for i in 0..n + 1 - j {
+                    let (a, b, c) = (above[i.to_u64()], above[i.to_u64() + 1], row[i.to_u64()])
+                    for v in [a, b, c] { d.indices.push(v) }
+                    if i + 1 < n + 1 - j { for v in [b, row[i.to_u64() + 1], c] { d.indices.push(v) } }
+                }
+            }
+            above = std.mem.replace(mut row, [])
+        }
+    }
+    d
+}
+
+/// The same number for the same place of an edge or a corner, whichever triangle it is seen from, and none inside of a triangle.
+priv fn edge_place(p: [u32; 3], i: u32, j: u32, n: u32) -> Option<u64> {
+    let k = n - i - j
+    // A corner is an edge from a point to itself.
+    if k == n { return .Some(along(p[0], p[0], 0, n)) }
+    if i == n { return .Some(along(p[1], p[1], 0, n)) }
+    if j == n { return .Some(along(p[2], p[2], 0, n)) }
+    if j == 0 { return .Some(along(p[0], p[1], i, n)) }
+    if i == 0 { return .Some(along(p[0], p[2], j, n)) }
+    if k == 0 { return .Some(along(p[1], p[2], j, n)) }
+    .None
+}
+
+priv fn along(a: u32, b: u32, step: u32, n: u32) -> u64 {
+    let (low, high, at) = if a <= b { (a, b, step) } else { (b, a, n - step) }
+    (low.to_u64() << 36) | (high.to_u64() << 12) | at.to_u64()
+}
+
+/// A sheet over a dome, for tests.
+priv fn dome() -> Sheet {
+    let s = grid(0.4, 0.4, 0.02, 0)
+    for i in 0..s.points.len() {
+        let p = s.points[i]
+        s.points[i] = math.Vec3.new(p.x, std.f32.sqrt(0.25 - p.x * p.x - p.z * p.z), p.z)
+    }
+    s
+}
+
+test "a surface is as fine as asked, without gaps, and closer to the round shape than the triangles" {
+    let s = dome()
+    let d = s.surface(3)
+    assert d.indices.len() == s.triangles.len() * 9 * 3 && d.positions.len() == 61 * 61 && s.wraps.len() == d.positions.len()
+    let (worst, flat): (f32, f32) = (0.0, 0.0)
+    let normals = s.normals()
+    for i in 0..d.positions.len() {
+        worst = std.f32.max(worst, (d.positions[i].length() - 0.5).abs())
+        let w = s.wraps[i]
+        let t = s.triangles[w.spot.triangle.to_u64()]
+        let p = s.points[t.points[0].to_u64()].scale(1.0 - w.spot.second - w.spot.third).add(s.points[t.points[1].to_u64()].scale(w.spot.second)).add(s.points[t.points[2].to_u64()].scale(w.spot.third))
+        flat = std.f32.max(flat, (p.length() - 0.5).abs())
+        assert s.surface_at(normals, w.spot).at.distance(d.positions[i]) < 1.0e-6
+        assert d.normals[i].dot(d.positions[i].scale(2.0)) > 0.998
+    }
+    assert worst < flat * 0.5
+}
+
+test "a detail hangs where it was put, however the cloth turns" {
+    let s = dome()
+    // A thread that stands 2 mm out and one that lies 1 mm inside.
+    let places: Vec<math.Vec3> = []
+    let ways: Vec<math.Vec3> = []
+    for i in 0..40 {
+        let way = math.Vec3.new((i.to_f32() * 0.31).sin() * 0.3, 1.0, (i.to_f32() * 0.77).cos() * 0.3).normalize_or_zero()
+        places.push(way.scale(if i % 2 == 0 { 0.502f32 } else { 0.499f32 }))
+        ways.push(way)
+    }
+    let across = [w.cross(math.Vec3.new(0.0, 0.0, 1.0)).normalize_or_zero() for w in ways]
+    s.wrap(places, ways, across, std.Vec.filled(40, false), 0.01)?
+    s.moved(math.Transform.from_rotation_translation(math.Quat.from_axis_angle(math.Vec3.new(0.0, 0.0, 1.0), 1.1), math.Vec3.new(3.0, 1.0, 2.0)))
+    let turn = math.Transform.from_rotation_z(1.1)
+    let normals = s.normals()
+    for i in 0..40 {
+        let w = s.wraps[i]
+        assert (w.out - (if i % 2 == 0 { 0.002f32 } else { -0.001f32 })).abs() < 2.0e-4
+        let f = s.surface_at(normals, w.spot)
+        let p = f.at.add(f.normal.scale(w.out))
+        assert p.distance(turn.transform_point3(places[i]).add(math.Vec3.new(3.0, 1.0, 2.0))) < 2.0e-5
+        let warp = f.normal.cross(f.weft)
+        let t = f.weft.scale(w.tangent.x).add(warp.scale(w.tangent.y)).add(f.normal.scale(w.tangent.z))
+        assert t.distance(turn.transform_vector3(across[i])) < 1.0e-4
+    }
+    let far_ = try s.wrap([math.Vec3.new(0.0, 5.0, 0.0)], [math.Vec3.ONE], [math.Vec3.ONE], [false], 0.01)
+    assert far_.is_err()
+}

@@ -58,7 +58,11 @@ pub fn mip_size(full: u32, mip: u32) -> u32 { if (full >> mip) == 0 { 1 } else {
 }
 
 /// `denoises` is whether the denoising upscaler of the platform may be used.
-@derive(Copy, Eq) pub struct Device { pub raw: u64, pub queue: u64, pub residency: u64, pub fence: u64, pub timers: u64, pub denoises: bool = true }
+@derive(Copy, Eq) pub struct Device {
+    pub raw: u64, pub queue: u64, pub residency: u64, pub fence: u64, pub timers: u64, pub denoises: bool = true
+    /// Hidden instances leave the structure altogether. Changing visibility needs a full build.
+    pub inactive_hidden: bool = false
+}
 @derive(Copy, Eq) pub struct Buffer { pub raw: u64 = 0, pub address: u64 = 0, pub size: u64 = 0 }
 @derive(Copy, Eq) pub struct Texture { pub raw: u64 = 0, pub handle: u64 = 0, pub width: u32 = 0, pub height: u32 = 0, pub format: Format = .RGBA8 }
 @derive(Copy, Eq) pub struct Shaders {
@@ -75,8 +79,9 @@ pub fn mip_size(full: u32, mip: u32) -> u32 { if (full >> mip) == 0 { 1 } else {
 }
 /// The storage of an acceleration structure, and what is needed to refit it. `room` is how many bytes a build of it needs.
 @derive(Copy, Eq) pub struct Accel {
-    pub raw: u64 = 0, pub handle: u64 = 0, pub scratch: u64 = 0, pub descriptor: u64 = 0
+    pub raw: u64 = 0, pub handle: u64 = 0, pub descriptor: u64 = 0
     /// For bending meshes, bytes to build or refit one, including alignment.
+    /// For a scene, room covers both uses and any temporary instance data.
     pub room: u64 = 0, pub refit: u64 = 0
 }
 @derive(Copy, Eq) pub struct Cmd { pub raw: u64 = 0, pub pool: u64 = 0 }
@@ -295,7 +300,8 @@ pub service Gpu {
     fn new_scene_accel(dev: Device, meshes: [Accel], instances: Buffer, groups: Buffer, most: u32) -> Accel fails { GpuError }
     /// Builds the structure for where its first `count` instances are now. With `fit` it may keep the order of the last build,
     /// which is quicker, and as good as long as they have moved little and none came or went.
-    fn build_scene(cmd: Cmd, dev: Device, scene: Accel, count: u32, fit: bool, timer: u64)
+    /// The build uses the first `scene.room` bytes of `room` until the scene is ready for tracing.
+    fn build_scene(cmd: Cmd, dev: Device, scene: Accel, count: u32, fit: bool, room: Buffer, timer: u64)
     fn free_accel(dev: Device, a: Accel)
     /// Releases an old instance structure and its buffers without waiting for
     /// newer work. The caller must have waited for their last use, including copies.
@@ -311,6 +317,8 @@ pub service Gpu {
     fn dispatch_indirect(pass: Pass, pipeline: Pipeline, frame: Buffer, frame_at: u64, push: [u32], args: Buffer, args_at: u64)
     /// What follows in the pass begins when what came before it is done.
     fn barrier(pass: Pass)
+    /// The same between shaders that hand buffers to each other and to nobody else. It is quicker, which counts for many short ones in a row.
+    fn shader_barrier(pass: Pass)
     fn copy_texture_to_buffer(cmd: Cmd, dev: Device, t: Texture, b: Buffer)
     /// Fills consecutive mips from level zero. Each byte offset is a multiple
     /// of 16 and starts a mip with no gaps between its rows.

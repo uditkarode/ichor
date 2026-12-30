@@ -123,8 +123,6 @@ const LONGEST_WAIT: f32 = 600.0
 const WIDEST: u64 = 16384
 /// Meters.
 const STEPS_HEARD: f32 = 22.0
-priv const ROOM_RAYS: u64 = 16
-priv const ROOM_REACH: f32 = 25.0
 
 pub fn Session.new(move r: ichor.render.Renderer, move motion: ichor.motion.Motion, move people: People, move hearing: Hearing) -> Session {
     let f = r.camera.forward
@@ -298,6 +296,7 @@ pub fn Session.head(s: Session) -> ichor.sound.Head { ichor.sound.Head { at: s.e
 
 /// Moves the world on by `seconds` and draws it.
 pub fn Session.advance(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+    let waits = s.cloth_waits()
     s.come_to(seconds)?
     let own = s.r.camera
     if s.eyes_on is .Some(b) {
@@ -310,6 +309,7 @@ pub fn Session.advance(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, icho
     s.paint_screens()?
     s.screens_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
     s.gpu_ms = s.r.draw(seconds)?
+    if waits { s.settle_cloth(seconds)? }
     s.stale = false
     s.load += (s.gpu_ms - s.load) * (if s.settled == 0 { 1.0 } else { 0.1 })
 }
@@ -319,7 +319,7 @@ pub fn Session.advance(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, icho
 fn Session.run_on(mut s: Session, frames: u64, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     for k in 0..frames {
         // A budget follows the time of each frame, and the last frame has to be there when this returns.
-        if k + 1 == frames || s.budget > 0.0 { s.advance(seconds)? } else {
+        if k + 1 == frames || s.budget > 0.0 || s.cloth_waits() { s.advance(seconds)? } else {
             s.come_to(seconds)?
             s.paint_screens()?
             s.r.draw_ahead(seconds)?
@@ -339,20 +339,7 @@ fn Session.come_to(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.sc
     s.frames += 1
     s.fit()?
     s.r.between = s.between
-    s.r.indoors = s.room_around(if s.eyes_on is .Some(b) { s.camera_beside(b).eye } else { s.r.camera.eye })
-}
-
-/// How much of a room is around a point: 0 where a quarter of the ways up and to the sides lead into the open, and 1 where
-/// nearly all of them end at a ceiling or a wall.
-priv fn Session.room_around(s: Session, at: math.Vec3) -> f32 {
-    let ends: f32 = 0.0
-    for i in 0..ROOM_RAYS {
-        // Evenly over the upper half of a ball.
-        let y = (i.to_f32() + 0.5) / ROOM_RAYS.to_f32()
-        let (flat, turn) = (std.f32.sqrt(1.0 - y * y), i.to_f32() * 2.399963)
-        if s.motion.ray(at, math.Vec3.new(flat * std.f32.cos(turn), y, flat * std.f32.sin(turn)), ROOM_REACH) is .Some(_) { ends += 1.0 }
-    }
-    std.f32.clamp((ends / ROOM_RAYS.to_f32() - 0.75) / 0.2, 0.0, 1.0)
+    s.r.indoors = ichor.game.room_around(s.motion, if s.eyes_on is .Some(b) { s.camera_beside(b).eye } else { s.r.camera.eye })
 }
 
 /// Draws the world once more as it is, without time going by.
@@ -382,7 +369,7 @@ pub fn Session.flow(mut s: Session, seconds: f32, rate: f64) needs { ichor.gpu.G
     s.frames += 1
     s.rate = rate
     s.fit()?
-    s.r.indoors = s.room_around(s.r.camera.eye)
+    s.r.indoors = ichor.game.room_around(s.motion, s.r.camera.eye)
     // With a fixed size, only the time of a frame tells that a game is slow. Making pictures up takes time too, so it stays on.
     let slow = s.pace > 0 || (s.fixed && s.load > 18.0)
     s.r.between = worth_making(s.load * rate / 1000.0, if s.fills_all || (s.fills_in && slow) { std.num.max(s.between, s.r.fill_in()) } else { s.between }, s.r.between)
@@ -594,6 +581,7 @@ fn Session.live(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.scrip
     s.people.settle(mut s.r.world)
     if plays {
         s.show_held(seconds * s.pace())?
+        s.move_cloths(seconds * s.pace())?
         s.show_effects()?
     }
     if s.hearing.on {
@@ -822,6 +810,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             for n in ["eye.x", "eye.y", "eye.z"] { if s.get(n) is .Some(v) { j.field_f64(n, round_to(v.to_f64(), 1000.0)) } }
             if s.player.on { s.put_player(mut j) }
         }
+        "drag" => s.drag(w, mut j)?
         "walk" => {
             if w.text("on") is .Some(_) { s.set_walking(w.number("on", 1.0)? != 0.0)? }
             if w.text("body") is .Some(name) {
@@ -1006,6 +995,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
         "bench" => s.bench(w, mut j)?
         "cost" => s.cost(w, mut j)?
         "stats" => s.stats(w, mut j)?
+        "cloths" => s.tell_cloths(w, mut j)?
         "flicker" => s.flicker(w, mut j)?
         "record" => s.record(w, mut j)?
         "game" => {
@@ -1099,6 +1089,33 @@ fn Session.throws_from(s: Session) -> math.Vec3 {
 fn Session.wide_of(s: Session, w: Words) -> u64 fails { Refused } { w.count("wide", s.wide, WIDEST)? }
 
 /// The frames of 1/60 second that make up a time.
+/// Moves the pointer of a game with a button down.
+priv fn Session.drag(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
+    if s.plays.len() == 0 || !s.plays[0].mouse_free { fail Refused { why: "there is no pointer to drag: a game has one in its views from outside and on its screens", valid: ["press", "look"], example: "press w seconds=1" } }
+    let frames = std.num.max(s.frames_in(w.number("seconds", 0.5)?)?, 1)
+    let button = w.text("button") ?? "click"
+    let from_ = math.Vec2.new(w.number("x", s.plays[0].pointer.x)?, w.number("y", s.plays[0].pointer.y)?)
+    let to = math.Vec2.new(w.number("to_x", from_.x)?, w.number("to_y", from_.y)?)
+    let wheel = w.number("wheel", 0.0)? / frames.to_f32()
+    let times = FrameTimes {}
+    s.plays[0].put_pointer(from_)
+    s.run_on(1, 1.0 / 60.0)?
+    if button != "none" && !s.is_down(button) { s.hold(button, LONG_AGO)? }
+    for n in 0..frames {
+        s.plays[0].put_pointer(from_.lerp(to, (n + 1).to_f32() / frames.to_f32()))
+        s.plays[0].wheel += wheel
+        s.timed_frame(mut times)?
+    }
+    if button != "none" && w.number("keep", 0.0)? == 0.0 {
+        s.let_go(button)
+        if button == "click" { s.plays[0].released = true }
+        s.run_on(1, 1.0 / 60.0)?
+    }
+    j.field_f64("x", to.x.to_f64())
+    j.field_f64("y", to.y.to_f64())
+    times.tell(mut j)
+}
+
 fn Session.frames_in(s: Session, seconds: f32) -> u64 fails { Refused } {
     if seconds < 0.0 || seconds > LONGEST_WAIT { fail Refused { why: "seconds go from 0 to ${LONGEST_WAIT.to_u64()}" } }
     std.f32.round(seconds * 60.0).to_u64()

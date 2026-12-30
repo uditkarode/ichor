@@ -101,7 +101,8 @@ pub fn add_models(mut s: ichor.scene.Scene, folders: Folders, text: str) -> Vec<
             continue
         }
         let made = try {
-            let filed: Option<ichor.scene.Model> = if parts.len() > 0 { .None }
+            let filed: Option<ichor.scene.Model> = if m.get_view("cloth") is .Some(_) { .Some(s.cloth_model(name, size)) }
+            else if parts.len() > 0 { .None }
             else if word_in(m, "file") is .Some(file) { .Some(s.add_model_file(name, file_model(folders, file, .Some(size), number_in(m, "turn") ?? 0.0, m)?)?) }
             else { s.add_library_model(name, std.path.join(folders.engine, "assets/props"), .None)? }
             // What a game builds out of boxes and balls has no nodes, and its wheels don't turn.

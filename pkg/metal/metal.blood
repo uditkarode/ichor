@@ -75,7 +75,6 @@ priv fn forget(dev: ichor.gpu.Device, o: Obj) needs { Mtl } {
 
 priv fn forget_accel(dev: ichor.gpu.Device, a: ichor.gpu.Accel) needs { Mtl } {
     if a.raw != 0 { forget(dev, obj(a.raw)) }
-    if a.scratch != 0 { forget(dev, obj(a.scratch)) }
     if a.descriptor != 0 { Mtl.release(obj(a.descriptor)) }
 }
 
@@ -474,15 +473,14 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         let s = Mtl.accel_sizes(obj(dev.raw), d)
         let .Some(a) = Mtl.new_accel(obj(dev.raw), s.structure) else { fail ichor.gpu.GpuError { what: "out of graphics memory: the scene structure" } }
         keep(dev, a)
-        let scratch = raw_buffer(dev, std.num.max(s.scratch, s.refit), OPTION_PRIVATE)?
-        ichor.gpu.Accel { raw: a.raw, handle: Mtl.handle(a), scratch: scratch.raw, descriptor: d.raw }
+        ichor.gpu.Accel { raw: a.raw, handle: Mtl.handle(a), room: std.num.max(s.scratch, s.refit), descriptor: d.raw }
     }
 
-    fn build_scene(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, scene: ichor.gpu.Accel, count: u32, fit: bool, timer: u64) {
+    fn build_scene(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, scene: ichor.gpu.Accel, count: u32, fit: bool, room: ichor.gpu.Buffer, timer: u64) {
         let e = timed_accel_encoder(cmd, dev, timer)
         Mtl.set_instance_count(obj(scene.descriptor), count.to_u64())
         Mtl.wait_fence(e, obj(dev.fence))
-        if fit { Mtl.accel_refit(e, obj(scene.raw), obj(scene.descriptor), obj(scene.raw), obj(scene.scratch), 0) } else { Mtl.accel_build(e, obj(scene.raw), obj(scene.descriptor), obj(scene.scratch), 0) }
+        if fit { Mtl.accel_refit(e, obj(scene.raw), obj(scene.descriptor), obj(scene.raw), obj(room.raw), 0) } else { Mtl.accel_build(e, obj(scene.raw), obj(scene.descriptor), obj(room.raw), 0) }
         Mtl.update_fence(e, obj(dev.fence))
         Mtl.end(e)
     }
@@ -523,6 +521,8 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
     }
 
     fn barrier(pass: ichor.gpu.Pass) { Mtl.memory_barrier(obj(pass.raw), BARRIER_BUFFERS | BARRIER_TEXTURES) }
+
+    fn shader_barrier(pass: ichor.gpu.Pass) { Mtl.memory_barrier(obj(pass.raw), BARRIER_BUFFERS) }
 
     fn copy_texture_to_buffer(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, t: ichor.gpu.Texture, b: ichor.gpu.Buffer) {
         let e = Mtl.blit_encoder(obj(cmd.raw))

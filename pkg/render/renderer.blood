@@ -132,15 +132,17 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
     pub least: f32 = 1.0e9
 }
 
+/// Seconds of a step of cloth that nobody sees.
+priv const SETTLE_STEP: f32 = 1.0 / 60.0
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 66] = [
+priv const KERNELS: [str; 65] = [
     "place_copies", "bend_figures", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "measure_cloth", "watch_cloth", "watch_lamps", "build_facets", "clear_words",
     "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "cache_trace", "cache_resolve", "find_sun", "shade",
     "find_fog", "keep_fog", "sum_fog", "cover_fog", "light_plumes", "draw_plumes", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings", "clear_sparks", "draw_sparks",
-    "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "take_small", "lay_interface", "copy_picture", "seek",
+    "bloom_down", "bloom_up", "exposure_count", "exposure_resolve", "tonemap", "take_small", "lay_interface", "copy_picture", "seek",
 ]
 /// Steady light runs LAMPLIGHT in place of these.
 priv const PATH_KERNELS: [str; 11] = [
@@ -198,6 +200,7 @@ priv const POINT_BYTES: u64 = 20
 priv fn surface_bytes(steady: bool) -> u64 { if steady { POINT_BYTES } else { PIXEL_BYTES } }
 priv fn primary_bytes(steady: bool) -> u64 { if steady { PIXEL_BYTES - POINT_BYTES } else { PIXEL_BYTES } }
 priv const PATH_BYTES: u64 = 32
+priv const PATH_LEFT_BYTES: u64 = 16
 /// Different even sizes so the tables do not repeat together. Signed byte offsets fit up to 254.
 priv const PAIR_SIDES: [u32; 2] = [254, 230]
 /// Lists of pixels, as in `shaders/core/types.h`.
@@ -369,6 +372,8 @@ priv struct Store {
     pixels: ichor.gpu.Buffer
     /// The fabric word of each pixel and both histories, only for scenes with fabric.
     fabrics: ichor.gpu.Buffer
+    /// What thin cloth leaves of the light of each pixel's paths, in scenes where some goes straight through.
+    path_left: ichor.gpu.Buffer
     surfaces: [ichor.gpu.Buffer; 2]
     paths: [ichor.gpu.Buffer; 2]
     through: ichor.gpu.Buffer
@@ -432,6 +437,14 @@ priv struct Store {
 /// Pictures of the clouds. While a new one is being drawn, the last one fades in over the one before it. A picture shows
 /// the clouds at one moment, `shift` being how far they had drifted, in kilometers.
 @derive(Copy) priv struct Clouds { old: u64, new: u64, out: u64, part: u32, shift: [(f32, f32); 3] }
+
+/// Besides the sky map, these are the inputs of draw_clouds and
+/// the light above and below the clouds in prepare.
+@derive(Copy, Eq) priv struct CloudPicture {
+    shift: (f32, f32)
+    seed: u32
+    cover: f32, emission: f32, warmth: f32
+}
 
 /// Camera movement only changes the shadow pattern when the map center snaps to a new position.
 @derive(Copy, Eq) priv struct CloudShadow {
@@ -508,11 +521,16 @@ pub struct Renderer {
     priv rained: Option<math.Vec3>
     /// Whether there were sparks in the last frame.
     priv sparked: bool
+    /// Motion blur alone leaves a zero blur radius without writing it.
+    priv sharp: [bool; 2] = [true; 2]
     /// Whether the patterns that clouds are made of are there.
     priv baked: bool
     priv shape_baked: bool
     priv shadow: Option<CloudShadow>
     priv clouds: Clouds
+    /// A picture made with several skies or seeds has no single stamp.
+    priv cloud_done: [Option<CloudPicture>; 3] = [.None, .None, .None]
+    priv cloud_started: Option<CloudPicture> = .None
     /// How far the wind has carried the clouds, in kilometers.
     pub blown: (f64, f64)
     /// Frames since the light last changed.
@@ -656,6 +674,12 @@ priv fn Store.color_at(s: Store, now: u64) -> ichor.gpu.Texture {
     if s.color.raw == 0 { s.glare[1 - now] } else { s.color }
 }
 
+/// By steady_picture all rays and filters have finished with the pane
+/// buffer. At the coarsest trace it may not hold a word per output pixel.
+priv fn Store.spark_space(s: Store, set: Settings) -> ichor.gpu.Buffer {
+    if !set.own_denoiser && s.panes.size >= set.width.to_u64() * set.height.to_u64() * 4 { s.panes } else { s.sparks_on }
+}
+
 priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: World, s: Store, m: Moment) {
     let aspect = set.width.to_f32() / set.height.to_f32()
     let (forward, right, up) = axes(m.camera, aspect)
@@ -718,6 +742,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer_from("uint", "pixel_cloth", s.fabrics, 2 * cloth)
     b.buffer_from("uint", "surface_cloth", s.fabrics, now * cloth)
     b.buffer_from("uint", "cloth_before", s.fabrics, (1 - now) * cloth)
+    b.buffer("PathLeft", "path_left", s.path_left)
     // The last frame's paths live up to reuse_before. merge_paths then
     // replaces them, reading only the candidates in paths_shared.
     b.buffer("Path", "paths", if set.steady { s.panes } else { s.paths[0] })
@@ -901,7 +926,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.volume_out("rain_light_out", s.rain_light[now])
     b.volume("rain_light_before", s.rain_light[1 - now])
     b.buffer("uint", "rain_sum", s.rain_sum)
-    b.buffer("uint", "sparks_on", s.sparks_on)
+    b.buffer("uint", "sparks_on", s.spark_space(set))
     b.buffer_from("Spark", "sparks", w.glowing.spark_words, m.frame.to_u64() % RING * MOST_SPARKS * SPARK_WORDS * 4)
     b.buffer_from("Plume", "plumes", w.glowing.plume_words, m.frame.to_u64() % RING * MOST_PLUMES * PLUME_WORDS * 4)
     b.buffer("PlumeLight", "plume_light", w.glowing.plume_light)
@@ -1000,6 +1025,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.uint("apart_tables", if s.lamplight.apart.size >= APART_BYTES { 1 } else { 0 })
     b.uint("first_mover", w.first_mover)
     b.uint("first_figure", w.first_figure)
+    b.uint("first_sheet", w.first_sheet)
     b.uint("first_bent", w.first_bent)
     b.uint("first_blown", w.first_blown)
     b.uint("first_swing", w.first_swing)
@@ -1078,6 +1104,11 @@ test "the two histories stay separate until the upscaler finishes with the previ
     }
 }
 
+/// The first level can occupy a corner of a larger picture.
+priv fn Settings.bloom_size(s: Settings, level: u32) -> (u32, u32) {
+    (ichor.gpu.mip_size(s.width, level + 1), ichor.gpu.mip_size(s.height, level + 1))
+}
+
 priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32, height: u32) -> Store needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError } {
     let n = width.to_u64() * height.to_u64()
     let for_paths = if set.steady { 1 } else { n }
@@ -1085,10 +1116,14 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
     if set.steady { tables.push(0) } else {
         for i in 0..PAIR_SIDES.len() { tables.append_move(short_pairs(PAIR_SIDES[i], i.to_u32() + 1)) }
     }
+    // steady_picture finishes reading the upscaler output before the
+    // lens or bloom needs its half-size picture.
+    let fresh = upscaler_picture(dev, set)?
     let bloom: Vec<ichor.gpu.Texture> = []
     let bloom_handles: Vec<u32> = []
     for i in 0..BLOOM_LEVELS {
-        let t = storage(dev, ichor.gpu.mip_size(set.width, i + 1), ichor.gpu.mip_size(set.height, i + 1), .RGBA16F)?
+        let (w, h) = set.bloom_size(i)
+        let t = if i == 0 && !set.own_denoiser { fresh } else { storage(dev, w, h, .RGBA16F)? }
         bloom_handles.push(t.handle.to_u32())
         bloom_handles.push((t.handle >> 32).to_u32())
         bloom.push(t)
@@ -1137,7 +1172,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         sun_left: ichor.gpu.Gpu.new_buffer(dev, 4, .Private)?
         sparks_on: ichor.gpu.Gpu.new_buffer(dev, 4, .Private)?
         linear: [storage(dev, set.width, set.height, .RGBA16F)?, storage(dev, set.width, set.height, .RGBA16F)?, upscaler_picture(dev, set)?]
-        fresh: upscaler_picture(dev, set)?
+        fresh
         cleaning: new_cleaning(dev, set, width, height)?
         learned: new_learned(dev, set.learned, shaders, width, height)?
         tiles: storage(dev, 1, 1, .RGBA16F)?
@@ -1151,7 +1186,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         small: Small { words: ichor.gpu.Gpu.new_buffer(dev, SMALL_WIDTH.to_u64() * SMALL_HEIGHT.to_u64() * 4, .Shared)? }
         state: ichor.gpu.Gpu.new_buffer(dev, 256, .Shared)?
         ray_counts: ichor.gpu.Gpu.new_buffer(dev, count_bytes(), .Shared)?
-        histogram: ichor.gpu.Gpu.new_buffer(dev, EXPOSURE_BINS.to_u64() * 4, .Shared)?
+        histogram: ichor.gpu.Gpu.new_buffer(dev, EXPOSURE_BINS.to_u64() * 4, .Zeroed)?
         pixels: ichor.gpu.Gpu.new_buffer(dev, n * primary_bytes(set.steady), .Scratch)?
         // After a reset or resize the previous surfaces and paths
         // are invalid. Primary and reuse_before write fresh history.
@@ -1160,6 +1195,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         through: ichor.gpu.Gpu.new_buffer(dev, n * 4, .Scratch)?
         entries: ichor.gpu.Buffer {}
         fabrics: ichor.gpu.Buffer {}
+        path_left: ichor.gpu.Buffer {}
         lists: ichor.gpu.Gpu.new_buffer(dev, LISTS * LIST_BYTES, .Private)?
         listed: ichor.gpu.Buffer {}
         seen: ichor.gpu.Gpu.new_buffer(dev, n * SEEN_BYTES, .Scratch)?
@@ -1201,10 +1237,13 @@ priv fn Store.make_material_room(mut s: Store, dev: ichor.gpu.Device, set: Setti
     let n = s.surfaces[0].size / surface_bytes(set.steady)
     let entries = if world.skin { n * 12 } else { 12 }
     let fabrics = if world.has_fabric() { n * (if set.steady { 4 } else { 12 }) } else { 4 }
+    let left = if !set.steady && world.thin_cloth() == 2 { n * PATH_LEFT_BYTES } else { PATH_LEFT_BYTES }
+    if s.path_left.size != left { remake(dev, mut s.path_left, left, .Zeroed)? }
     if s.fabrics.size != fabrics { remake(dev, mut s.fabrics, fabrics, if set.steady { .Scratch } else { .Zeroed })? }
-    // Bending is finished before primary writes the first Pane. Nothing
-    // in this buffer survives to the next frame, even across scenes.
-    let panes = std.num.max(n * pane_bytes(world, set.steady), world.bending_bytes)
+    // Meshes finish before the scene build, which in turn finishes
+    // before primary writes the first Pane. None lasts to the next frame.
+    let builds = std.num.max(world.bending_bytes, world.accel.room)
+    let panes = std.num.max(n * pane_bytes(world, set.steady), builds)
     let listed = listed_bytes(set, n)
     if s.entries.size != entries { remake(dev, mut s.entries, entries, .Scratch)? }
     if s.panes.size != panes { remake(dev, mut s.panes, panes, .Scratch)? }
@@ -1595,12 +1634,13 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } f
     let fog = r.look.fog != 0.0 && r.store.fog_sums.size <= 4
     let overlay = (r.look.fog != 0.0 || r.world.plume_count() > 0) && (r.store.overlay.width != r.store.depth.width || r.store.overlay.height != r.store.depth.height)
     let rain = r.look.rain > 0.0 && (r.store.rain_sum.size < bytes || r.store.roofs.width == 1)
-    let sparks = r.world.spark_count() > 0 && r.store.sparks_on.size < bytes
+    let sparks = r.world.spark_count() > 0 && r.store.spark_space(r.settings).size < bytes
     let sum = sums && r.store.accumulated.width != r.settings.width
-    let lens = r.look.has_lens() && r.store.radii[0].width == 1
+    let lens = r.look.has_lens() && r.store.reach.width == 1
+    let blur = r.look.aperture > 0.0 && r.store.radii[1].width == 1
     let apart = r.needs_apart()
     let threads = r.world.thin_cloth() == CLOTH_OPEN && r.store.sun_left.size < bytes / 2
-    if !clouds && !shape && !fog && !overlay && !rain && !sparks && !sum && !lens && !apart && !threads { return }
+    if !clouds && !shape && !fog && !overlay && !rain && !sparks && !sum && !lens && !blur && !apart && !threads { return }
     r.land(0)?
     // The main light cache is already live. Start only its new tables empty.
     if apart { remake(r.dev, mut r.store.lamplight.apart, APART_BYTES, .Zeroed)? }
@@ -1631,12 +1671,14 @@ priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } f
     if lens {
         let across = (r.settings.width + LENS_TILE - 1) / LENS_TILE
         let down = (r.settings.height + LENS_TILE - 1) / LENS_TILE
-        let (w, h) = ((r.settings.width + 1) / 2, (r.settings.height + 1) / 2)
         r.store.tiles = again(r.dev, r.store.tiles, across, down)?
         r.store.reach = again(r.dev, r.store.reach, across, down)?
+    }
+    if blur {
+        let (w, h) = ((r.settings.width + 1) / 2, (r.settings.height + 1) / 2)
         // The lens finishes with the half-size picture before bloom
         // starts. For odd dimensions only the lens rounds up.
-        if r.store.shrunk.raw == 0 && (r.store.bloom[0].width != w || r.store.bloom[0].height != h) {
+        if r.store.shrunk.raw == 0 && (r.store.bloom[0].width < w || r.store.bloom[0].height < h) {
             r.store.shrunk = target(r.dev, w, h, .RGBA16F)?
         }
         for i in 0..2 { r.store.radii[i] = again(r.dev, r.store.radii[i], w, h)? }
@@ -1767,7 +1809,7 @@ priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ic
     let cells = if r.world.light_count > 0 { LAMP_CELLS.to_u64() * LAMP_CELL_BYTES } else { LAMP_CELL_BYTES }
     if r.store.lamp_cells.size != cells { remake(r.dev, mut r.store.lamp_cells, cells, .Private)? }
     let w = r.start(0.0, false)?
-    ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel, r.world.copies.structures, false, ichor.gpu.TIMER_SLOTS)
+    ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel, r.world.copies.structures, false, r.store.panes, ichor.gpu.TIMER_SLOTS)
     r.step(w, "clear_words", CACHE_CELLS, 1)
     if r.settings.steady { r.step(w, "clear_patches", PATCHES, 1) }
     let .Some(kernel) = r.kernels.made.get_view("build_facets") else { return }
@@ -1839,12 +1881,25 @@ test "calm clouds keep their shadows until the map center, sun, cover or drift c
         r.look.sun_height = 0.6
         let _ = r.draw(0.016)?
         assert r.store.weather.width == 1 && r.store.cloud_shape.width == 1 && !r.steps.contains("cast_cloud_shadows")
+        assert r.steps.contains("sky_transmittance") && r.steps.contains("sky_multiple") && r.steps.contains("sky_map")
         r.look.clouds = 0.4
         let _ = r.draw(0.016)?
         assert r.store.cloud_shape.width == 128 && r.store.cloud_detail.width == 64 && r.store.weather.width == 512
         assert r.steps.contains("cast_cloud_shadows") && r.steps.contains("bake_cloud_shape")
         let _ = r.draw(0.016)?
-        assert !r.steps.contains("cast_cloud_shadows") && r.steps.contains("draw_clouds")
+        assert !r.steps.contains("cast_cloud_shadows") && r.steps.contains("copy_clouds")
+        r.forget()
+        let _ = r.draw(0.016)?
+        assert !r.steps.contains("draw_clouds") && !r.steps.contains("copy_clouds")
+        r.look.warmth += 0.01
+        let _ = r.draw(0.016)?
+        assert r.steps.contains("draw_clouds")
+        r.look.warmth -= 0.01
+        let _ = r.draw(0.016)?
+        assert r.cloud_started is .None
+        r.frame += CLOUD_MAP_PARTS
+        let _ = r.draw(0.016)?
+        assert r.steps.contains("draw_clouds")
         r.camera.eye.x += 0.1
         let _ = r.draw(0.016)?
         assert !r.steps.contains("cast_cloud_shadows")
@@ -1854,6 +1909,10 @@ test "calm clouds keep their shadows until the map center, sun, cover or drift c
         r.look.sun_heading += 0.01
         let _ = r.draw(0.016)?
         assert r.steps.contains("cast_cloud_shadows")
+        assert !r.steps.contains("sky_transmittance") && !r.steps.contains("sky_multiple") && r.steps.contains("sky_map")
+        r.look.haze += 0.1
+        let _ = r.draw(0.016)?
+        assert r.steps.contains("sky_transmittance") && r.steps.contains("sky_multiple") && r.steps.contains("sky_map")
         r.look.clouds += 0.01
         let _ = r.draw(0.016)?
         assert r.steps.contains("cast_cloud_shadows")
@@ -1967,10 +2026,16 @@ test "thin cloth is watched in each frame when it can move, and only in the firs
 }
 
 priv fn Renderer.draw_sky(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
-    r.step(w, "sky_transmittance", 256, 64)
-    r.step(w, "sky_multiple", 32, 32)
+    // These tables cover every sun angle. Only haze changes the air.
+    let same_air = if r.sky_of is .Some(was) { was.haze == r.look.haze } else { false }
+    if !same_air {
+        r.step(w, "sky_transmittance", 256, 64)
+        r.step(w, "sky_multiple", 32, 32)
+    }
     r.step(w, "sky_map", 512, 512)
     r.sky_of = .Some(r.look)
+    r.cloud_done = [.None, .None, .None]
+    r.cloud_started = .None
 }
 
 priv fn Renderer.sky_is_old(r: Renderer) -> bool {
@@ -2011,12 +2076,27 @@ priv fn Renderer.draw_clouds(mut r: Renderer, w: Work, fresh: bool) needs { icho
     let stride: u32 = if fresh { 1 } else if parts == 4 && r.clouds.part % 4 == 0 { CLOUD_MAP_SHARE / 2 } else { CLOUD_MAP_SHARE }
     let grids: u32 = if stride == CLOUD_MAP_SHARE { parts } else { 1 }
     let side = CLOUD_MAP_SIDE / stride
-    let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "draw_clouds", r.steps.len())
-    for i in 0..grids { ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [r.clouds.part + i, stride, 0, 0], side, side) }
-    ichor.gpu.Gpu.end_pass(pass, r.dev)
-    r.steps.push("draw_clouds")
+    let picture = CloudPicture {
+        shift: r.clouds.shift[r.clouds.out], seed: r.frame / CLOUD_MAP_PARTS
+        cover: r.look.clouds, emission: r.look.emission, warmth: r.look.warmth
+    }
+    if r.clouds.part == 0 { r.cloud_started = .Some(picture) }
+    else if r.cloud_started != .Some(picture) { r.cloud_started = .None }
+    // Keep the interleaving and fade. If the destination doesn't
+    // already match, fill this part even if the previous map has it,
+    // since the light or the seed can still change halfway through.
+    if r.cloud_done[r.clouds.out] != .Some(picture) {
+        let same = r.cloud_done[r.clouds.new] == .Some(picture)
+        r.cloud_done[r.clouds.out] = .None
+        let name = if same { "copy_clouds" } else { "draw_clouds" }
+        let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, name, r.steps.len())
+        for i in 0..grids { ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [r.clouds.part + i, stride, if same { 1 } else { 0 }, 0], side, side) }
+        ichor.gpu.Gpu.end_pass(pass, r.dev)
+        r.steps.push(name.clone())
+    }
     r.clouds.part += parts
     if r.clouds.part >= CLOUD_MAP_PARTS {
+        r.cloud_done[r.clouds.out] = r.cloud_started
         let c = r.clouds
         let old = if fresh { c.out } else { c.new }
         let next: u64 = 0
@@ -2100,14 +2180,18 @@ priv fn light_rain(fresh: bool) -> Task { task_with("light_rain", if fresh { 1 }
 priv fn Renderer.open_lens(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
     let across = r.store.tiles.width
     let down = r.store.tiles.height
-    let half = (r.store.radii[0].width, r.store.radii[0].height)
     let groups: Vec<Vec<Task>> = [
-        [task("find_focus", 1, 1)]
+        [task("find_focus", 64, 1)]
         [task("lens_tiles", across, down)]
         [task("spread_tiles", across, down)]
-        [task("shrink_picture", half.0, half.1)]
-        [task("open_aperture", half.0, half.1)]
     ]
+    let now = (r.frame % 2).to_u64()
+    r.sharp[now] = r.look.aperture <= 0.0
+    if !r.sharp[now] {
+        let half = (r.store.radii[0].width, r.store.radii[0].height)
+        groups.push([task_with("shrink_picture", if r.sharp[1 - now] { 1 } else { 0 }, half.0, half.1)])
+        groups.push([task("open_aperture", half.0, half.1)])
+    }
     r.run(w, "lens", groups)
 }
 
@@ -2117,21 +2201,22 @@ priv fn Renderer.finish_picture(mut r: Renderer, w: Work, glare: bool) needs { i
     if r.look.has_lens() { r.open_lens(w) }
     let sparks = r.world.spark_count()
     if sparks > 0 {
-        if !r.sparked { r.step(w, "clear_sparks", r.settings.width, r.settings.height) }
+        // Only regular frames with an upscaler ran steady_picture.
+        let clear = if r.settings.own_denoiser { !r.sparked } else { !glare || r.settings.learned }
+        if clear { r.step(w, "clear_sparks", r.settings.width, r.settings.height) }
         r.step(w, "draw_sparks", sparks, 1)
     }
     r.sparked = sparks > 0
     let groups: Vec<Vec<Task>> = []
     for i in 0..BLOOM_LEVELS {
-        let t = r.store.bloom[i.to_u64()]
-        groups.push([Task { name: "bloom_down", push: [i, if i == 0 && glare { 1 } else { 0 }, 0, 0], over: .Threads { width: t.width, height: t.height } }])
+        let (width, height) = r.settings.bloom_size(i)
+        groups.push([Task { name: "bloom_down", push: [i, if i == 0 && glare { 1 } else { 0 }, 0, 0], over: .Threads { width, height } }])
     }
     for k in 1..BLOOM_LEVELS {
         let i = BLOOM_LEVELS - 1 - k
-        let t = r.store.bloom[i.to_u64()]
-        groups.push([task_with("bloom_up", i, t.width, t.height)])
+        let (width, height) = r.settings.bloom_size(i)
+        groups.push([task_with("bloom_up", i, width, height)])
     }
-    groups[0].push(task("exposure_clear", EXPOSURE_BINS, 1))
     if r.look.rain > 0.0 {
         for i in 0..RAIN_BOXES.len() {
             let box = RAIN_BOXES[i]
@@ -2140,11 +2225,12 @@ priv fn Renderer.finish_picture(mut r: Renderer, w: Work, glare: bool) needs { i
         }
         for x in SPLASHES { groups[0].push(Task { name: "draw_splashes", push: [x.0.to_bits(), x.1, 0, 0], over: .Threads { width: x.1, height: x.1 } }) }
         groups[0].push(Task { name: "draw_drips", push: [0, DRIPS_SIDE, 0, 0], over: .Threads { width: DRIPS_SIDE, height: DRIPS_SIDE } })
-        // The rings read the second of the smaller pictures.
-        groups[2].push(task("draw_rings", r.input_width, r.input_height))
+        // draw_rings reads bloom_levels[2]. Start after bloom_down
+        // has finished that level, alongside the next one.
+        groups[3].push(task("draw_rings", r.input_width, r.input_height))
     }
     groups[1].push(task("exposure_count", r.settings.width / 4, r.settings.height / 4))
-    groups[BLOOM_LEVELS.to_u64()].push(task("exposure_resolve", 1, 1))
+    groups[BLOOM_LEVELS.to_u64()].push(task("exposure_resolve", 64, 1))
     groups.push([task("tonemap", r.settings.width, r.settings.height)])
     r.run(w, "picture", groups)
 }
@@ -2161,7 +2247,7 @@ priv fn Renderer.place_copies(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } 
 }
 
 /// Moves the vertices of figures and of leaves, and fits the structures for rays to them.
-priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending) needs { ichor.gpu.Gpu } {
+priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending, seconds: f32) needs { ichor.gpu.Gpu } {
     let .Some(figures) = r.kernels.made.get_view("bend_figures") else { return }
     let .Some(leaves) = r.kernels.made.get_view("sway_leaves") else { return }
     let .Some(cloth) = r.kernels.made.get_view("sway_cloth") else { return }
@@ -2171,8 +2257,8 @@ priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending) needs { ichor.gpu.Gp
     let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "bend", r.steps.len())
     for v in b.vertices { ichor.gpu.Gpu.dispatch(pass, figures, r.blocks, w.block, [v.part, v.source_shift, v.first_bone, v.previous], v.count, 1) }
     for v in b.blown {
-        let kernel = if v.body { breathe } else if v.cloth { cloth } else { leaves }
-        let tells = if v.cloth { v.framed } else { v.alone }
+        let kernel = match v.kind { .Body => breathe, .Hem => cloth, .Leaves => leaves, .Sheet => { continue } }
+        let tells = if v.kind == .Hem { v.framed } else { v.alone }
         ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [v.first, r.world.place_of(v.instance), if tells { 1 } else { 0 }, v.motion], v.vertices, 1)
     }
     for v in b.held { ichor.gpu.Gpu.dispatch(pass, hold, r.blocks, w.block, [v.0, 0, 0, 0], v.1, 1) }
@@ -2180,9 +2266,34 @@ priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending) needs { ichor.gpu.Gp
     if b.lights_move { ichor.gpu.Gpu.dispatch(pass, lights, r.blocks, w.block, [r.world.first_loose_light, 0, 0, 0], r.world.light_count - r.world.first_loose_light, 1) }
     ichor.gpu.Gpu.end_pass(pass, r.dev)
     r.steps.push("bend")
+    r.drape(w, seconds)
     if b.meshes.len() == 0 { return }
     ichor.gpu.Gpu.bend_meshes(w.cmd, r.dev, b.meshes, b.fresh, r.store.panes, r.steps.len())
     r.steps.push("bend_meshes")
+}
+
+/// Moves the cloth. Bodies are where this frame has them by now.
+priv fn Renderer.drape(mut r: Renderer, w: Work, seconds: f32) needs { ichor.gpu.Gpu } {
+    if r.world.sheets.len() == 0 || seconds == 0.0 { return }
+    r.world.carry_solids()
+    let moment = SheetMoment { seconds, wind: street_wind(r.look), wind_way: street_way(r.blown), time: r.time.to_f32() }
+    if r.world.sheets[0].step(w.cmd, r.dev, moment, r.steps.len()) { r.steps.push("sheets") }
+}
+
+/// Lets so many seconds go by for cloth alone while all else stands still, and returns once it lies as it does then. The next picture begins anew.
+pub fn Renderer.settle_cloth(mut r: Renderer, seconds: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if r.world.sheets.len() == 0 { return }
+    r.land(0)?
+    r.reset = true
+    r.world.carry_solids()
+    for _ in 0..(seconds / SETTLE_STEP).round().to_u32() {
+        let cmd = ichor.gpu.Gpu.begin(r.dev)
+        defer ichor.gpu.Gpu.release(cmd)
+        let moves = r.world.sheets[0].step(cmd, r.dev, SheetMoment { seconds: SETTLE_STEP, wind: street_wind(r.look), wind_way: street_way(r.blown), time: r.time.to_f32() }, 0)
+        ichor.gpu.Gpu.commit(cmd)
+        ichor.gpu.Gpu.wait(cmd)?
+        if !moves { return }
+    }
 }
 
 /// Draws the next frame, `seconds` after the last one. Returns the milliseconds that the graphics card worked.
@@ -2221,15 +2332,22 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.world.settle_wind(mut bending, r.camera, aspect, street_wind(r.look), street_way(r.blown), r.time.to_f32(), seconds == 0.0)
     r.world.settle_land(r.camera.eye, seconds)
     r.world.make_room(r.dev)?
+    // A growing flock can require a larger instance structure.
+    if r.world.accel.room > r.store.panes.size {
+        r.land(0)?
+        r.store.make_material_room(r.dev, r.settings, r.world)?
+    }
     r.store.covered = r.settings.requires_overlay() || r.look.fog != 0.0 || r.world.plume_count() > 0
     let w = r.start(seconds, true)?
     r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)
     r.place_copies(w)
-    if bending.vertices.len() + bending.rested.len() + bending.blown.len() + bending.held.len() > 0 || bending.lights_move { r.bend(w, bending) }
+    if bending.vertices.len() + bending.rested.len() + bending.blown.len() + bending.held.len() + bending.meshes.len() > 0 || bending.lights_move { r.bend(w, bending, seconds) } else { r.drape(w, seconds) }
     // The bounds can change without any transform changing when meshes bend.
     if r.world.scene_changed || bending.meshes.len() > 0 || r.world.copies.move_now || !r.world.copies.same {
-        let fit = r.world.stayed && r.world.copies.same && r.world.scene_fits + 1 < SCENE_LASTS
-        ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel, r.world.copies.structures, fit, r.steps.len())
+        // Copies can change visibility on the card even when the count stays the same.
+        let stable = !r.dev.inactive_hidden || !r.world.copies.move_now
+        let fit = stable && r.world.stayed && r.world.copies.same && r.world.scene_fits + 1 < SCENE_LASTS
+        ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel, r.world.copies.structures, fit, r.store.panes, r.steps.len())
         r.world.scene_fits = if fit { r.world.scene_fits + 1 } else { 0 }
         r.world.scene_changed = false
         r.steps.push("build_scene")
@@ -2943,13 +3061,20 @@ pub fn Renderer.all_sources(r: Renderer, language: str) -> Vec<str> needs { std.
     [shader_source(r.shaders, "$language/all.$language", b.declaration())?, shader_source(r.shaders, "$language/matrices.$language", b.declaration())?, bake_source(r.shaders, language)?]
 }
 
+/// Shows cloth in another material, such as another fabric of `Scene.fabrics_ready`.
+pub fn Renderer.wear(mut r: Renderer, material: u64, to: ichor.scene.Material) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    r.land(0)?
+    r.world.wear(r.dev, material, to)?
+}
+
 /// Changes materials by their numbers in `Names.materials`. All others get back what they came with.
 pub fn Renderer.change_materials(mut r: Renderer, changes: [(u64, ichor.scene.Tuned)]) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     r.land(0)?
     r.world.change_materials(r.dev, changes)?
     // A first fabric needs zero cloth words for the previous surfaces.
     // Keep the history if the last fabric was just removed.
-    if r.store.fabrics.size <= 4 && r.world.has_fabric() { r.store.make_material_room(r.dev, r.settings, r.world)? }
+    let first_open = !r.settings.steady && r.store.path_left.size <= PATH_LEFT_BYTES && r.world.thin_cloth() == 2
+    if (r.store.fabrics.size <= 4 && r.world.has_fabric()) || first_open { r.store.make_material_room(r.dev, r.settings, r.world)? }
 }
 
 /// Shows another scene from the next frame on, seen from where the camera is. This is quick for one that has most of its pictures
@@ -3138,6 +3263,7 @@ test "the scene follows transforms, jumps and masks but rests between changes" {
         let gray = scene.add_material("matte", ichor.scene.Material { base: math.Vec3.splat(0.4) })
         let mesh = scene.add_box(math.Vec3.splat(0.5), gray)
         let object = scene.add_object("box", true)
+        scene.copied.push(ichor.scene.Model { name: "cube", size: math.Vec3.ONE, middle: math.Vec3.ZERO, material: gray, pieces: [(mesh, math.Transform.IDENTITY)] })
         scene.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
         let view_ = scene.view
         let world = World.load(dev, move scene, 64, "shaders")?
@@ -3172,6 +3298,93 @@ test "the scene follows transforms, jumps and masks but rests between changes" {
         r.world.unhide(0)
         let _ = r.draw(0.016)?
         assert r.steps.contains("build_scene")
+
+        r.dev.inactive_hidden = true
+        for size in [0.5f32, 0.0, 0.5] {
+            r.world.show_copies(1, "cube", [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, size])
+            let _ = r.draw(0.016)?
+            assert r.steps.contains("build_scene") && r.world.scene_fits == 0
+        }
+    }
+}
+
+/// Two sheets with a floor below them.
+priv fn draped(waves: bool) -> ichor.scene.Scene {
+    let s = ichor.scene.Scene.new()
+    let gray = s.add_material("floor", ichor.scene.Material { base: math.Vec3.splat(0.4) })
+    let wool = s.add_material("wool", ichor.scene.Material { base: math.Vec3.splat(0.6) })
+    let floor = s.add_box(math.Vec3.new(4.0, 0.1, 4.0), gray)
+    let object = s.add_object("floor", false)
+    s.instances.push(ichor.scene.Instance { mesh: floor, object, to_world: math.Transform.IDENTITY })
+    let fabric = s.cloth_fabric(8)
+    if waves { for n in 0..2 {
+        let sheet = ichor.cloth.grid(1.0, 1.0, 0.25, fabric)
+        sheet.moved(math.Transform.from_translation(math.Vec3.new(0.0, 0.5 + n.to_f32(), 0.0)))
+        let _ = s.add_sheet(move sheet, 1, wool, 0.0)
+    } }
+    s
+}
+
+/// What has to bend in the next frame.
+priv fn settled(mut w: World, c: Camera, still: bool) -> Bending {
+    let b = w.settle_figures(c, 1.6, 720.0)
+    w.settle_wind(mut b, c, 1.6, math.Vec3.ZERO, math.Vec3.ZERO, 0.0, still)
+    b
+}
+
+test "sheets move in every frame until they sleep, and stand still while no time passes" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        let scene = draped(true)
+        let view_ = scene.view
+        let own = scene.cloth.sheets[0].wraps.len().to_u32()
+        let triangles = scene.cloth.sheets[0].triangles.len()
+        let world = World.load(dev, move scene, 64, "shaders")?
+        assert world.first_mover == 1 && world.first_swing == 1 && world.first_sheet == 1 && world.first_figure == 3
+        // Those of the floor have their normal beside their colors, and those of the sheets have none.
+        assert world.facets.size == 12 * 12 + triangles * 2 * 8
+        let c = Camera { eye: view_.eye, forward: view_.forward, fov_y: view_.fov_y }
+        let fresh: Vec<u64> = []
+        for n in 0..12 {
+            let b = settled(mut world, c, false)
+            assert b.blown.len() == 2 && b.meshes.len() == 2 && b.held.len() == 0
+            if b.fresh < 2 { fresh.push(n * 10 + b.fresh) }
+        }
+        // They take turns to be built anew.
+        assert fresh == [30u64, 41, 70, 81, 110]
+        let paused = settled(mut world, c, true)
+        assert paused.blown.len() == 0 && paused.meshes.len() == 0 && paused.held == [(0u32, own), (own, own)]
+        let later = settled(mut world, c, true)
+        assert later.blown.len() == 0 && later.held.len() == 0
+        assert settled(mut world, c, false).blown.len() == 2
+        world.sheets[0].put_away(0, true)
+        let one = settled(mut world, c, false)
+        assert one.blown.len() == 1 && one.blown[0].sheet == 1 && one.held == [(0u32, own)]
+        world.sheets[0].put_away(1, true)
+        for _ in 0..3 { let _ = settled(mut world, c, false) }
+        let none = settled(mut world, c, false)
+        assert none.blown.len() == 0 && none.held.len() == 0 && none.meshes.len() == 0
+        assert world.leafy.all(|l| l.fitted == 0)
+    }
+}
+
+test "sheets move after everything else that bends and before rays look for them" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        for waves in [false, true] {
+            let scene = draped(waves)
+            let view_ = scene.view
+            let world = World.load(dev, move scene, 64, "shaders")?
+            let r = Renderer.new(dev, move world, view_, Settings { width: 160, height: 96, own_denoiser: true }, "shaders")?
+            let _ = r.draw(0.016)?
+            let _ = r.draw(0.016)?
+            let order: Vec<str> = [x.clone() for x in r.steps if x == "bend" || x == "sheets" || x == "bend_meshes" || x == "build_scene"]
+            if waves { assert order == ["bend", "sheets", "bend_meshes", "build_scene"] } else { assert order.len() == 0 }
+            let _ = r.draw(0.0)?
+            assert !r.steps.contains("sheets") && !r.steps.contains("bend_meshes") && r.steps.contains("bend") == waves
+        }
     }
 }
 
@@ -3196,6 +3409,53 @@ test "only MetalFX frame generation adds a display and keeps the latest picture"
             assert r.prepare_between(1) is .None
             assert r.store.display[side] == first && r.store.display[1 - side] != first
             assert r.prepare_between(2) is .None && r.store.display[side] == first
+        }
+    }
+}
+
+test "only paths in scenes with cloth that light goes straight through keep what it leaves" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        let linen = ichor.scene.fabric_number("linen")
+        for steady in [false, true] {
+            for (flags, fabric) in [(0u32, linen), (ichor.scene.MATERIAL_CLOTH, 0), (ichor.scene.MATERIAL_CLOTH, linen)] {
+                let scene = ichor.scene.Scene.new()
+                let cloth = scene.add_material("cloth", ichor.scene.Material { flags, fabric, passes: 0.3 })
+                let mesh = scene.add_box(math.Vec3.ONE, cloth)
+                let object = scene.add_object("cloth", false)
+                scene.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
+                let view_ = scene.view
+                let world = World.load(dev, move scene, 64, "shaders")?
+                let r = Renderer.new(dev, move world, view_, Settings { width: 160, height: 96, steady, own_denoiser: true }, "shaders")?
+                let all = r.store.surfaces[0].size / surface_bytes(steady) * PATH_LEFT_BYTES
+                let open = flags != 0 && fabric != 0 && !steady
+                assert r.store.path_left.size == (if open { all } else { PATH_LEFT_BYTES })
+                r.change_materials([(cloth.to_u64(), ichor.scene.Tuned { fabric: .Some(linen) })])?
+                assert r.store.path_left.size == (if flags != 0 && !steady { all } else { PATH_LEFT_BYTES })
+            }
+        }
+    }
+}
+
+test "after upscaling the lens and bloom can share the output and sparks can use the pane buffer" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        for upscaler in [ichor.gpu.Upscaler.Dlss, .MetalFx] {
+            let set = Settings { width: 161, height: 97, upscaler }
+            let s = new_store(dev, set, "shaders", 108, 64)?
+            assert s.fresh.width == 161 && s.fresh.height == 97
+            assert s.bloom[0] == s.fresh
+            let bytes = set.width.to_u64() * set.height.to_u64() * 4
+            s.panes = ichor.gpu.Buffer { raw: 2, size: bytes }
+            assert s.spark_space(set) == s.panes
+            assert s.spark_space(Settings { own_denoiser: true, ..set }) == s.sparks_on
+            s.panes.size -= 4
+            assert s.spark_space(set) == s.sparks_on
+            assert s.bloom[0].width >= (set.width + 1) / 2 && s.bloom[0].height >= (set.height + 1) / 2
+            assert set.bloom_size(0) == (80u32, 48u32)
+            assert set.bloom_size(BLOOM_LEVELS - 1) == (1u32, 1u32)
         }
     }
 }
@@ -3336,13 +3596,20 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
             r.world.show_glowing([Spark { at: math.Vec3.ONE, way: math.Vec3.ZERO, wide: 0.1, heat: 1.0 }], [])
             let _ = r.draw(0.016)?
             assert r.store.sparks_on.size == 258 * 146 * 4 && r.steps.contains("clear_sparks")
+            assert r.steps.contains("find_focus") && r.steps.contains("spread_tiles")
+            assert !r.steps.contains("shrink_picture") && !r.steps.contains("open_aperture")
+            assert r.store.radii[0].width == 1 && r.store.radii[1].height == 1
+            r.look.aperture = 4.0
+            let _ = r.draw(0.016)?
             assert r.store.radii[0].width == 129 && r.store.radii[1].height == 73
             assert r.store.radii[0].format == .R16F && r.store.shrunk.raw == 0
             assert r.store.bloom[0].width == 129 && r.store.bloom[0].height == 73
             let lens_order: Vec<str> = [x.clone() for x in r.steps if x == "shrink_picture" || x == "open_aperture"]
             assert lens_order == ["shrink_picture", "open_aperture"]
-            let _ = r.draw(0.016)?
             assert !r.steps.contains("clear_sparks") && r.steps.contains("draw_sparks")
+            r.look.aperture = 0.0
+            let _ = r.draw(0.016)?
+            assert !r.steps.contains("open_aperture") && r.sharp[1 - (r.frame % 2).to_u64()]
             let both = ichor.scene.MATERIAL_PERSON | ichor.scene.MATERIAL_GLASS | ichor.scene.MATERIAL_SOLID
             for flags in [ichor.scene.MATERIAL_PERSON, ichor.scene.MATERIAL_GLASS, ichor.scene.MATERIAL_WATER, both, 0] {
                 let next = ichor.scene.Scene.new()
@@ -3387,9 +3654,11 @@ test "tracing reuses scratch only after its last reader, also after resizing" {
                     r.world.bending_bytes = r.store.panes.size + 256
                     r.store.make_material_room(dev, r.settings, r.world)?
                     assert r.store.panes.size == r.world.bending_bytes
+                    r.world.accel.room = r.store.panes.size + 512
                 }
                 assert r.store.listed.size == 258 * 146 * (if steady { 4 } else { 8 })
                 let _ = r.draw(0.016)?
+                if person { assert r.store.panes.size == r.world.accel.room }
                 assert r.steps.contains("look_through_glass") == (flags & ichor.scene.MATERIAL_SOLID != 0)
                 if person && !steady {
                     assert r.world.first_loose_light > 0 && r.steps.contains("pack_lamp_paths")

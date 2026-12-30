@@ -143,6 +143,11 @@ pub struct Stage {
     /// Sparks, fire and the like, and the time of the world.
     pub effects: Vec<Effect> = []
     pub clock: f64 = 0.0
+    /// The cloth of the place, by the numbers of its sheets in the scene, and all that holds some of it.
+    pub cloths: Vec<Cloth> = []
+    pub cloth_grips: Vec<ClothGrip> = []
+    /// The grips that something pulled the cloth out of, until the scripts hear of them.
+    pub cloth_slips: Vec<u64> = []
     /// The parts of the scene that each lamp of an effect is made of, with their places in it.
     pub glows: Vec<Vec<(u64, math.Transform)>> = []
     /// The seconds that the clips of each thing's model played, and the parts of the scene that move in one.
@@ -283,7 +288,17 @@ pub fn Stage.forms_of(st: Stage, t: Placement) -> Vec<u64> {
 pub fn Stage.furnish(mut st: Stage, mut s: ichor.scene.Scene, folders: Folders, filling: Filling, text: str) -> Vec<Vec<Vec<(u64, math.Transform)>>> needs { std.sys.Fs } fails { Wrong, Broken, std.sys.IoError } {
     let models = add_models(mut s, folders, text)?
     st.shapes = shapes_of(s, models)
-    let movers = [[s.place_model(models[k], .None, math.Transform.IDENTITY).1.clone() for k in st.forms_of(t)] for t in filling.things]
+    let weaves = weaves_in(text)
+    let movers: Vec<Vec<Vec<(u64, math.Transform)>>> = []
+    for i in 0..filling.things.len() {
+        let t = filling.things[i]
+        let own: Vec<Vec<(u64, math.Transform)>> = []
+        if weave_of(weaves, t.model) is .Some(w) {
+            st.weave(mut s, i, t, w)
+            own.push([])
+        } else { for k in st.forms_of(t) { own.push(s.place_model(models[k], .None, math.Transform.IDENTITY).1.clone()) } }
+        movers.push(own)
+    }
     // Only kernels and effects make copies.
     let kernels = has_kernels(folders)?
     for x in models { if kernels || filling.pieces.contains(x.name) { s.copied.push(x.clone()) } }
@@ -444,6 +459,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
         "put" => {
             let t = n[0].to_u64()
             m.put(t, vec(n, 1), turn_in(n, 4))?
+            st.lay(t, vec(n, 1), turn_in(n, 4))
             st.shift(t)
             st.close(m, t)?
             mark([])
@@ -514,6 +530,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             st.held = []
             st.riding = .None
             st.effects = []
+            st.lay_all()
             st.clock = 0.0
             m.load(st.fresh)?
             st.arranged = false
@@ -639,6 +656,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             if n[0].to_f32() > before { st.news.shake = .Some((n[0].to_f32(), n[1].to_f32())) }
             mark([])
         }
+        "dress" | "grips" | "slips" | "cloths" | "cloth_ray" => mark(st.answer_cloth(m, what, text, n) ?? [])
         "effects" => {
             st.tell_effects(text)
             mark([])

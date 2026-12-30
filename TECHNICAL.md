@@ -25,7 +25,7 @@ tools/fetch_bistro.sh       # downloads the street, 2.3 GB
 uv run tools/people.py      # downloads the people, 700 MB
 uv run tools/props.py       # downloads the objects, like food and bikes, 240 MB
 uv run tools/materials.py   # downloads the materials that games build rooms with, 290 MB
-uv run tools/fabrics.py     # downloads scans of cloth and makes its threads and stitches out of them, 1.2 GB
+uv run tools/fabrics.py     # downloads scans of cloth and makes its threads and stitches out of them, 540 MB
 uv run tools/nature.py      # downloads the ground and bark of open land, 200 MB
 blood build ichor.main --release -o build/ichor
 build/ichor open
@@ -187,6 +187,34 @@ To measure small differences, add `--tolerance PIXELS LEVELS` to a comparison an
 
 For timing, run `--size 320x192 --bench 18` in each checkout on an otherwise idle machine. Use `--rays` separately to count rays by pass, and `--day` to include sunlight. The first shader compilation can take several minutes. CPU times depend on the software driver. Peak Vulkan allocations include host-visible memory, so measure frame times and resident VRAM on the target card as well.
 
+### Check cloth against real cloth
+
+`pkg/scene/measured.blood` has the weight, thickness, stiffness, friction, air and light of every fabric, and says for each number who measured it or what it was derived from. Two programs do with cloth of these numbers what textile laboratories do with real cloth.
+
+```sh
+# Slow and exact, without a graphics card: tools/cloth_reference.py.
+uv run tools/cloth_measure.py bend            # half of the length that hangs 41.5 degrees below an edge
+uv run tools/cloth_measure.py drape silk wool # the shadow of a round piece on a round stand, and its folds
+uv run tools/cloth_measure.py stretch         # a strip with a weight on it
+uv run tools/cloth_measure.py slide           # a board that leans more and more
+# The same on the solver that games use.
+blood build ichor.trials.main --release -o build/trials
+build/trials check only=bends                 # or drapes, or tilts
+```
+
+Without names, `drape` also takes 15 real fabrics whose stiffness and drape were measured on the same piece, and prints both. Folds of stiff cloth need points that are close together: silk crepe de chine drapes to 38.7% with points 5.2 mm apart, 33.3% with 4 mm and 32.5% with 2.2 mm.
+
+`python3 tools/cloth_light.py` runs the shader that lights cloth on the processor, and checks that each fabric gives back the color that it was given. It needs `clang++`.
+
+### Check light through cloth
+
+`tools/check_cloth.py` works out by hand how much light arrives at a wall behind a lamp and up to three sheets of cloth, from the sizes of the scene and without rays. It then renders the same wall with the slow reference and with a frame of `light=paths` or `light=steady`, and tells the share of the right light that each of them has. It also checks that cloth in a room that glows from all sides never looks brighter than the room, and what a frame does while cloth moves in the wind.
+
+```sh
+uv run tools/check_cloth.py /tmp/cloth              # all scenes
+uv run tools/check_cloth.py /tmp/cloth gauze billow # one that lets light straight through, and one that moves
+```
+
 ## Make a game
 
 In Ichor, an AI agent makes the game. You tell the agent what you want, like "make a stealth game in a café". It writes the game, plays it to test it, and looks at pictures of it. You do not write code, and the agent does not change the engine.
@@ -235,6 +263,7 @@ On a computer with little graphics memory, like many laptops, games start with s
 - **Cameras:** through the eyes of the player, from behind, from the side or from above
 - **Stories:** talks where the player picks an answer, and short films with their own cameras
 - **Hands:** the player can see their own arms and body, aim and reload. People can wear hats, masks and bags
+- **Cloth:** curtains, flags, blankets and tablecloths that fall, fold, get caught and let light through in their color. A hand, a thing or the mouse can take hold of them. Try it with `./build/ichor play game=games/cloth`
 - **Fights:** things that shoot, fly, hit and explode, and enemies that come in waves
 - **Screens:** menus, health bars, lists and buttons, written like a web page. Text can be in many languages
 - **Saves and settings:** saved games, a pause menu, and settings for sound, mouse, keys and gamepads

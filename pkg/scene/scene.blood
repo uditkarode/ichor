@@ -247,6 +247,14 @@ pub struct Scene {
     pub objects: Vec<Object> = []
     pub textures: Vec<TextureFile> = []
     pub instances: Vec<Instance> = []
+    /// All cloth that is simulated and what it can touch, and the instances that show its sheets.
+    pub cloth: ichor.cloth.Cloth = ichor.cloth.Cloth {}
+    pub drapes: Vec<Drape> = []
+    /// The fabrics of `cloth` by their numbers in `FABRICS`, and the boxes of rooms as cloth meets them.
+    pub woven: Vec<u32> = []
+    pub walls: Vec<ichor.cloth.Solid> = []
+    /// Fabrics that cloth here can change into, whose threads are loaded with it.
+    pub fabrics_ready: Vec<str> = []
     pub rigs: Vec<Rig> = []
     pub figures: Vec<Figure> = []
     /// `BENT_WORDS` for each flexible vertex of a rig, shared by its figures.

@@ -4,6 +4,8 @@
 #define STEADY_SHARE 0.8f
 
 KERNEL(steady_picture) {
+    // Prepare the space that the rays leave for sparks.
+    if (F.spark_count > 0u) F.sparks_on[px.y * uint(F.size_out.x) + px.x] = 0u;
     float3 c = tex_read(F.fresh, px).rgb;
     if (F.reset != 0u) { tex_write(F.linear_out, px, float4(c, 1.0f)); return; }
     float2 uv = (float2(px) + 0.5f) / F.size_out;

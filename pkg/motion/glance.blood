@@ -1,18 +1,28 @@
-/// Rays of light, which go through glass, and tell how much light a surface sends back.
+/// Rays of light, which go through glass, and tell how much light a surface sends back and thin cloth lets through.
 namespace ichor.motion
 
-/// What a ray of light meets first. `white` is the share of light that it sends back.
-@derive(Copy) pub struct Glance { pub share: f32, pub at: math.Vec3, pub normal: math.Vec3, pub white: f32 }
+/// What a ray of light meets first. `white` is the share of light that it sends back. Where it is `thin` cloth, that passes the share `through` on to all
+/// sides behind it, and lets `open` of what comes along this ray go straight on between its threads.
+@derive(Copy) pub struct Glance { pub share: f32, pub at: math.Vec3, pub normal: math.Vec3, pub white: f32, pub thin: bool = false, pub through: f32 = 0.0, pub open: f32 = 0.0 }
 
 /// The number of a surface has its kind in the lowest byte. Above that is how white it is, from 1 to `WHITEST`, or 0 where nobody
-/// says so, then whether light goes through it, and how well tires hold on it, as a place in `GRIPS`.
+/// says so, then whether light goes through it, and how well tires hold on it, as a place in `GRIPS`. Above that is how much light thin cloth passes on, from
+/// 0 to `PASSES_MOST`, the number of its fabric, and `THIN`.
 priv const WHITEST: u64 = 15
+priv const FABRIC_AT: u64 = 16
+priv const PASSES_AT: u64 = 24
+priv const PASSES_MOST: u64 = 255
+priv const THIN: u64 = 1 << 32
 priv const CLEAR: u64 = 0x1000
 /// What nobody says anything about, and pictures that are not known.
 priv const USUAL_WHITE: f32 = 0.2
 /// Rays go on this far behind glass, in meters, and through so many panes.
 priv const BEHIND: f32 = 0.004
+/// And this far behind cloth, whose layers lie on each other.
+priv const BEHIND_CLOTH: f32 = 0.0002
 priv const PANES: u64 = 8
+/// Light of which less is left behind cloth does not count.
+priv const LEAST_LEFT: f32 = 0.0001
 
 fn surface_id(kind: u8, s: ichor.scene.Scene, m: ichor.scene.Material, name: str) -> u64 { hue_id(kind, s, m) | (grip_of(name) << 13) | (match m.matter { .Pane => PANE, .Door => DOOR, _ => 0 }) }
 
@@ -34,15 +44,33 @@ fn grip_in(id: u64) -> f32 { GRIPS[std.num.min((id >> 13) & 7, GRIPS.len() - 1)]
 priv fn hue_id(kind: u8, s: ichor.scene.Scene, m: ichor.scene.Material) -> u64 {
     if m.flags & ichor.scene.MATERIAL_GLASS != 0 { return kind.to_u64() | CLEAR }
     let c = s.color_of(m) ?? m.base.scale(USUAL_WHITE)
-    let white = std.f32.clamp(0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z, 0.0, 1.0)
-    kind.to_u64() | (std.num.clamp(std.f32.round(std.f32.sqrt(white) * WHITEST.to_f32()).to_u64(), 1, WHITEST) << 8)
+    let cloth: u64 = 0
+    if m.is_thin() {
+        let (through, back) = m.spread(c)
+        c = back
+        cloth = THIN | (m.fabric_now().to_u64() << FABRIC_AT) | (std.f32.round(std.f32.sqrt(bright(through)) * PASSES_MOST.to_f32()).to_u64() << PASSES_AT)
+    }
+    kind.to_u64() | (std.num.clamp(std.f32.round(std.f32.sqrt(bright(c)) * WHITEST.to_f32()).to_u64(), 1, WHITEST) << 8) | cloth
 }
+
+/// How bright a color is, from 0 to 1.
+priv fn bright(c: math.Vec3) -> f32 { std.f32.clamp(0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z, 0.0, 1.0) }
 
 fn kind_in(id: u64) -> u8 { (id & 255).to_u8() }
 
 priv fn white_in(id: u64) -> f32 {
     let w = (id >> 8) & 15
     if w == 0 { USUAL_WHITE } else { (w.to_f32() / WHITEST.to_f32()) * (w.to_f32() / WHITEST.to_f32()) }
+}
+
+priv fn through_in(id: u64) -> f32 {
+    let p = ((id >> PASSES_AT) & PASSES_MOST).to_f32() / PASSES_MOST.to_f32()
+    p * p
+}
+
+/// The share that goes straight on between threads, for light that meets them at an angle with this cosine to their normal.
+priv fn open_in(id: u64, cosine: f32) -> f32 {
+    if ichor.scene.measured(((id >> FABRIC_AT) & 255).to_u32()) is .Some(m) { m.open_at(cosine) } else { 0.0 }
 }
 
 /// What a ray of light can meet: only what the scene itself has, or things that stand somewhere too, such as doors and
@@ -66,11 +94,31 @@ pub fn Motion.glance(m: Motion, from: math.Vec3, to: math.Vec3, meets: Meets) ->
         let rest = way.scale(1.0 - begin)
         let .Some(h) = (m.world.cast_ray_closest(pos(from.add(way.scale(begin))), vec3(rest), bbox3d.QueryFilter { mask_bits: mask_of(meets) }) ?? .None) else { return .None }
         let share = begin + h.fraction * (1.0 - begin)
-        if h.user_material_id & CLEAR == 0 { return .Some(Glance { share, at: from.add(way.scale(share)), normal: from3(h.normal), white: white_in(h.user_material_id) }) }
+        let id = h.user_material_id
+        if id & CLEAR == 0 {
+            let normal = from3(h.normal)
+            return .Some(Glance { share, at: from.add(way.scale(share)), normal, white: white_in(id), thin: id & THIN != 0, through: through_in(id), open: open_in(id, normal.dot(way) / far) })
+        }
         begin = share + BEHIND / far
         if begin >= 1.0 { return .None }
     }
     .None
+}
+
+/// What is left of light on the straight way from one place to another: all of it with nothing in between, none behind something solid, and what goes
+/// straight on between the threads of thin cloth. Only cloth counts beyond the share `solid_to` of the way.
+pub fn Motion.light_left(m: Motion, from: math.Vec3, to: math.Vec3, meets: Meets, solid_to: f32 = 1.0) -> f32 {
+    let way = to.sub(from)
+    let behind = BEHIND_CLOTH / std.f32.max(way.length(), 1.0e-6)
+    let (left, begin) = (1.0f32, 0.0f32)
+    while left > LEAST_LEFT && begin < 1.0 {
+        let .Some(h) = m.glance(from.add(way.scale(begin)), to, meets) else { return left }
+        begin += h.share * (1.0 - begin)
+        if !h.thin { return if begin > solid_to { left } else { 0.0 } }
+        left *= h.open
+        begin += behind
+    }
+    if left > LEAST_LEFT { left } else { 0.0 }
 }
 
 /// Where a mover is that belongs to a thing that is not loose, if it is shown.

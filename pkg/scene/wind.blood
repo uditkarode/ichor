@@ -1,6 +1,6 @@
 /// What the wind moves: plants, the hems of awnings, strings of lamps and lamps on cords, as their files say it (`told.blood`). Everything
 /// turns about the place that holds it, so that no leaf and no cable gets longer. Bodies without a skeleton, which breathe, move in the
-/// same way.
+/// same way. Sheets have their vertices here too, but only the solver of `pkg/cloth` moves them.
 namespace ichor.scene
 
 /// Instances that turn together, as one piece.
@@ -21,14 +21,17 @@ pub struct Swinger {
     pub pace: f32
 }
 
+/// What moves the vertices of a mesh: the wind in leaves and in the hems of awnings, the breath of a body, or the solver for cloth.
+@derive(Copy, Eq, Show) pub enum Blows { Leaves, Hem, Body, Sheet }
+
 /// A mesh whose vertices move on their own. All instances of it share them.
 @derive(Copy) pub struct Blown {
     pub mesh: u32
     /// The first of its vertices among all of these.
     pub first: u32
     pub vertices: u32
-    pub cloth: bool
-    /// For cloth: whether the frame of an awning is behind it, which it does not blow through.
+    pub kind: Blows
+    /// For a hem: whether the frame of an awning is behind it, which it does not blow through.
     pub framed: bool
     /// The instance whose wind it takes, and whether that is the only one.
     pub instance: u32
@@ -37,11 +40,14 @@ pub struct Swinger {
     pub motion: u32
     /// How far each vertex is from the original in the vertex arrays.
     pub shift: u32
-    pub body: bool
+    /// For `Sheet`: the number of the sheet that it is a part of.
+    pub sheet: u32 = 0
 }
 
 pub struct Windy {
     pub swingers: Vec<Swinger> = []
+    /// How many of them, at their end, are the parts of a sheet each, which no wind turns.
+    pub sheets: u64 = 0
     pub blown: Vec<Blown> = []
     pub motions: Vec<u32> = []
     /// The vertices that move on their own come after all others.
@@ -222,13 +228,13 @@ priv fn Windy.point(mut w: Windy, p: math.Vec3) {
 }
 
 /// Gives a mesh a copy of its vertices that can move, and returns how to move it.
-priv fn Scene.add_blown(mut s: Scene, mut w: Windy, instance: u32, moves: [Move], cloth: bool, hips: Option<math.Vec3>) -> Blown {
+priv fn Scene.add_blown(mut s: Scene, mut w: Windy, instance: u32, moves: [Move], kind: Blows, hips: Option<math.Vec3>) -> Blown {
     let i = s.instances[instance.to_u64()]
     let from_ = s.meshes[i.mesh.to_u64()]
     let first = s.vertex_count().to_u32()
     let back = i.to_world.inverse()
     let motion = w.motions.len()
-    let leaves = !cloth && hips is .None
+    let leaves = kind == .Leaves
     if hips is .Some(h) && moves.len() > 0 {
         // Every vertex of a body turns about the same hips and neck.
         w.point(h)
@@ -245,6 +251,7 @@ priv fn Scene.add_blown(mut s: Scene, mut w: Windy, instance: u32, moves: [Move]
         let at = from_.first_vertex.to_u64() + v
         for k in 0..3 { s.positions.push(s.positions[at * 3 + k]) }
         for k in 0..ATTRIBUTE_WORDS { s.attributes.push(s.attributes[at * ATTRIBUTE_WORDS + k]) }
+        if kind == .Sheet { continue }
         let m = moves[v]
         if leaves {
             let piece = m.piece.to_u64()
@@ -259,10 +266,10 @@ priv fn Scene.add_blown(mut s: Scene, mut w: Windy, instance: u32, moves: [Move]
         w.motions.push(pack_direction(back.transform_vector3(m.way).normalize_or_zero()))
         w.motions.push(m.swing.to_bits())
         w.motions.push(m.pace.to_bits())
-        if !cloth { w.motions.push(m.begin.to_bits()) }
+        if kind != .Hem { w.motions.push(m.begin.to_bits()) }
     }
     s.meshes.push(Mesh { first_vertex: first, ..from_ })
-    Blown { mesh: (s.meshes.len() - 1).to_u32(), first: first - w.first_vertex, vertices: from_.vertices, cloth, framed: cloth && s.materials[from_.material.to_u64()].matter == .Awning, instance, alone: true, motion: motion.to_u32(), shift: first - from_.first_vertex, body: hips is .Some }
+    Blown { mesh: (s.meshes.len() - 1).to_u32(), first: first - w.first_vertex, vertices: from_.vertices, kind, framed: kind == .Hem && s.materials[from_.material.to_u64()].matter == .Awning, instance, alone: true, motion: motion.to_u32(), shift: first - from_.first_vertex }
 }
 
 /// From 0 below `from_` to 1 above `to`, without a kink.
@@ -347,10 +354,9 @@ pub fn Scene.find_windy(mut s: Scene) -> Windy {
             let held = s.meshes[x.mesh.to_u64()].held
             if body is .None && held == 0 { continue }
             if !done.contains(x.mesh) {
-                let b = if body is .Some(b) { s.add_blown(mut w, group[n], breath[n], false, .Some(x.to_world.inverse().transform_point3(b.hips))) } else {
+                let b = if body is .Some(b) { s.add_blown(mut w, group[n], breath[n], .Body, .Some(x.to_world.inverse().transform_point3(b.hips))) } else {
                     let h = s.held[(held - 1).to_u64()].clone()
-                    let cloth = h.along.len() > 0
-                    s.add_blown(mut w, group[n], if cloth { s.hems(x, h) } else { s.leaves(x, h) }, cloth, .None)
+                    if h.along.len() > 0 { s.add_blown(mut w, group[n], s.hems(x, h), .Hem, .None) } else { s.add_blown(mut w, group[n], s.leaves(x, h), .Leaves, .None) }
                 }
                 done.insert(x.mesh, w.blown.len())
                 w.blown.push(b)
@@ -361,7 +367,24 @@ pub fn Scene.find_windy(mut s: Scene) -> Windy {
         }
         w.swingers.push(if body is .None && first.wind != 0 { s.winds[(first.wind - 1).to_u64()].swinger(group) } else { still(group) })
     }
+    s.find_sheets(mut w)
     w
+}
+
+/// Gives each part of a sheet a copy of its vertices. Those that belong to one sheet are drawn as one piece.
+priv fn Scene.find_sheets(mut s: Scene, mut w: Windy) {
+    let known: Map<u32, u64> = Map.new()
+    let begins = w.swingers.len()
+    for d in s.drapes {
+        let b = Blown { sheet: d.sheet, ..s.add_blown(mut w, d.instance, [], .Sheet, .None) }
+        w.blown.push(b)
+        s.instances[d.instance.to_u64()].mesh = b.mesh
+        if known.lookup(d.sheet) is .Some(k) { w.swingers[k].instances.push(d.instance) } else {
+            known.insert(d.sheet, w.swingers.len())
+            w.swingers.push(still([d.instance]))
+        }
+    }
+    w.sheets = w.swingers.len() - begins
 }
 
 test "gusts pass by with the wind and keep their mean" {
@@ -396,7 +419,7 @@ test "a body turns about its hips and neck, and its feet stay" {
     assert moves[2].view_of().any({ m => m.begin > 0.0005 })
     s.objects[object.to_u64()].alive = .Some(body)
     let w = s.find_windy()
-    assert w.blown.len() == 4 && w.blown.all(|b| b.body) && w.swingers.len() == 1
+    assert w.blown.len() == 4 && w.blown.all(|b| b.kind == .Body) && w.swingers.len() == 1
     // Its hips come first, in the space of the mesh.
     assert (f32.from_bits(w.motions[1]) - 0.82).abs() < 1.0e-5
 }
@@ -475,10 +498,10 @@ test "cloth moves below the edge that holds it" {
     s.meshes[mesh.to_u64()].held = s.add_held([math.Vec3.new(p.x, 0.2, p.z) for p in points], [if p.y > 0.0 { math.Vec3.ZERO } else { math.Vec3.X } for p in points])
     s.instances.push(Instance { mesh, object: s.add_object("awning", false), to_world: math.Transform.IDENTITY })
     let w = s.find_windy()
-    assert w.blown.len() == 1 && w.blown[0].cloth && w.blown[0].framed && w.swingers.len() == 1 && w.swingers[0].lean == 0.0
+    assert w.blown.len() == 1 && w.blown[0].kind == .Hem && w.blown[0].framed && w.swingers.len() == 1 && w.swingers[0].lean == 0.0
     for v in 0..24u64 { assert (f32.from_bits(w.motions[v * 6 + 4]) > 0.0) == (points[v].y < 0.0) }
     // A curtain that hangs in the open has no frame.
     s.materials[cloth.to_u64()].matter = .Curtain
     let other = s.find_windy()
-    assert other.blown.len() == 1 && other.blown[0].cloth && !other.blown[0].framed
+    assert other.blown.len() == 1 && other.blown[0].kind == .Hem && !other.blown[0].framed
 }
