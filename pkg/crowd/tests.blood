@@ -246,7 +246,7 @@ test "people walk around someone in their way" {
     let closest: f32 = 100.0
     let there = false
     for _ in 0..900 {
-        c.step(1.0 / 60.0, [math.Vec3.new(0.0, 1.7, 0.0)])
+        c.step(1.0 / 60.0, [Other { at: math.Vec3.new(0.0, 0.0, 0.0) }])
         let at = c.people()[0].at
         closest = std.f32.min(closest, flat_distance(at, math.Vec3.ZERO))
         there = there || flat_distance(at, to) < 0.3

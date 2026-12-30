@@ -4,6 +4,7 @@
  "source": "drafted for Ichor from the usual measures of five-pocket jeans",
  "license": "MIT",
  "order": 10,
+ "takes_in": true,
  "fabric": "denim",
  "dye": "indigo",
  "wash": {
@@ -3019,7 +3020,13 @@
     ]
    },
    "size": 0.017,
-   "of": "copper"
+   "of": "copper",
+   "face": "ringed",
+   "thread": "#a18c6b",
+   "way": [
+    1,
+    0
+   ]
   },
   {
    "kind": "rivet",

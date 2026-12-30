@@ -6,7 +6,6 @@ import { animalTopic } from "./animals.js"
 import { effectsHelp } from "./effects.js"
 import { clothesHelp } from "./clothes.js"
 import { patternHelp } from "./patterns.js"
-import { LOOKS, SEATED } from "./figures.js"
 import { FEATURES } from "./land.js"
 import { GESTURES } from "./moves.js"
 import { machineHelp } from "./machines.js"
@@ -21,14 +20,14 @@ export const COMMANDS: Record<string, { about: string; more?: string; example: s
   help: { about: "What there is to know about a word", example: "ichor help kind" },
   find: { about: "Lists the models or materials that fit a few words, of the game, the library and Poly Haven, and changes nothing", more: "kind=model|material and size=WxHxD narrow it down. What is in the library can be put by its name, and ichor make fetches one of the others.", example: 'ichor find "bread oven"' },
   make: { about: "Finds a model or a material by a few words, or writes a box that holds its place", more: "It looks in the game, the library and Poly Haven. The answer has its name and its size. picture=FILE.png saves how it looks from all sides, and size=WxHxD, name=, kind=model|material and from=library|polyhaven|box narrow it down. A material from Poly Haven needs like=, how it sounds, and wide= where Poly Haven does not say how large its pictures are. A placeholder box needs size=.", example: 'ichor make "mossy stone floor" like=stone game=games/cafe_night picture=out/chair.png' },
-  add: { about: "Makes a figure for the game out of a model of a person or an animal, or a movement for all people out of the animation in a file, or writes the script of a model file for you to fill in", more: 'add model assets/FILE.glb lists the materials, nodes, clips and pictures of a file, and what has to be stated about it, and writes assets/NAME.ts with empty fields. For a person the file is a .glb, .gltf or .vrm. ichor help bodies tells how a model says what its bones and materials are. add clip needs name= for what the game calls it, does= for what someone does in it, speed= for how many meters a second it goes ahead, 0 when it stays, and loops=yes|no. clip= is the one to take when the file has several, and begin= and end= cut it in seconds. The game has it as self.act("salute"), and as self.stance("wade") when way= says how the body goes on in it: ichor help stance. Look at the pictures in out/NAME.png before you use it.', example: 'ichor add clip salute.glb game=games/cafe_night name=salute does="salutes with the right hand" speed=0 loops=no' },
+  add: { about: "Makes a figure for the game out of a model of a person or an animal, or a movement for all people out of the animation in a file, or writes the script of a model file for you to fill in", more: 'add model assets/FILE.glb lists the materials, nodes, clips and pictures of a file, and what has to be stated about it, and writes assets/NAME.ts with empty fields. `hold` in its answer tells the ways that a hand can have it. `unread` has the fields in its extras that do nothing here. For a person the file is a .glb, .gltf or .vrm. ichor help bodies tells how a model says what its bones and materials are. add clip needs name= for what the game calls it, does= for what someone does in it, speed= for how many meters a second it goes ahead, 0 when it stays, and loops=yes|no. clip= is the one to take when the file has several, and begin= and end= cut it in seconds. The game has it as self.act("salute"), and as self.stance("wade") when way= says how the body goes on in it: ichor help stance. Look at the pictures in out/NAME.png before you use it.', example: 'ichor add clip salute.glb game=games/cafe_night name=salute does="salutes with the right hand" speed=0 loops=no' },
   check: { about: "Tells everything that is wrong at once: `check body FILE` with a model of a person that ichor add character would take, and `check clothes FILE` with a garment", more: "It changes nothing. ichor help bodies tells what a body needs, and ichor help patterns how to write a garment, whose patterns are in NAME.garment.json. When nothing is wrong with one it tells how many pieces and seams it has and what it weighs.", example: "ichor check body downloads/thief.glb" },
-  try: { about: "Checks the types, whether all things fit where they go, and plays all tests, in seconds and without a picture", more: "A place without a test runs for one second, to find rules that fail. place=NAME looks at one place only, test=WORD at the tests with that in their name, and seed=N gives world.random other numbers. Each mistake has the line, the right names and an example. Each test has 20 seconds, and `timeout: 60` in its file gives it more. It is ok when `ok` is true and each place has its goal reached by a test.", example: "ichor try game=games/cafe_night" },
+  try: { about: "Checks the types, whether all things fit where they go, and plays all tests, in seconds and without a picture", more: "A place without a test runs for one second, to find rules that fail. place=NAME looks at one place only, test=WORD at the tests with that in their name, and seed=N gives world.random other numbers. Each mistake has the line, the right names and an example. Each test has 20 seconds, and `timeout: 60` in its file gives it more. `unread` lists fields in the extras of model files from elsewhere that do nothing here, such as a misspelt one. It is ok when `ok` is true and each place has its goal reached by a test.", example: "ichor try game=games/cafe_night" },
   run: { about: "Runs a piece of TypeScript at the first moment of a place, and tells what it returns", more: "The code can use world, player, bot and level, as in a test. Nothing that it changes stays. It has 20 seconds, and timeout=60 gives it more. place=NAME is for another place than the first one, mark=N for the moment that the human marked, and replay=FILE runs a call of a kernel again.", example: "ichor run 'bot.take(\"key\"); return player.items' game=games/cafe_night" },
   plan: { about: "Draws a place from above with the names of all areas, things, characters and their ways, and tells the same as text", more: "Names of areas behind it show those alone, larger. place=NAME is for another place than the first one, and out=FILE.png says where the picture goes. Things without room for their name have a number that the text explains.", example: "ichor plan hall kitchen game=games/cafe_night" },
   bots: { about: "Lets many players play by themselves and tells where they got stuck, what failed, and what nobody ever used", more: "place=, runs=, seconds= and seed= can be told. Without runs= it takes about a minute at most, for all places together. Each finding has the replay that shows it.", example: "ichor bots game=games/cafe_night" },
   done: { about: "Tries the whole game, and when that is ok writes the sentence into journal.md, which brief tells", more: "mark=N takes a mark of the human off the list.", example: "ichor done 'The guard hears a glass that breaks' game=games/cafe_night" },
-  pack: { about: "Makes a folder and a zip of the game that people start with a double click, without any tools", more: "for=mac|windows|linux says for which system, and out=FOLDER where it goes, which is out/pack in the game otherwise. It runs `ichor try` first and refuses a game with mistakes, unless anyway=1 is there. Only what the game uses goes inside: the answer has its size and the largest parts in megabytes, and textures=1024 makes pictures smaller. icon.png beside game.ts is the icon. Models, figures, movements and sound files of the game's own need a line in credits.txt beside game.ts, with the name of the file, who made it and the license.", example: "ichor pack game=games/cafe_night for=windows" },
+  pack: { about: "Makes a folder and a zip of the game that people start with a double click, without any tools", more: "for=mac|windows|linux says for which system, and out=FOLDER where it goes, which is out/pack in the game otherwise. It runs `ichor try` first and refuses a game with mistakes, unless anyway=1 is there. Only what the game uses goes inside: the answer has its size and the largest parts in megabytes, and textures=1024 makes pictures smaller. icon.png beside game.ts is the icon. Files of the game's own say who made them, or it is refused: a model, a material with pictures or a scene with `credit` in its script, a figure in the file itself, and all others, such as sounds, pictures and movements, with a line in credits.txt beside game.ts. It has the name of the file without its ending, a colon, who made it and the license: `radio, bell: made for this game`.", example: "ichor pack game=games/cafe_night for=windows" },
   play: { about: "Opens the game in a window for a human", more: "place=NAME begins in another place. Files that change are read again while it runs, and what goes on stays. The M key marks a moment, which brief lists then. Commands of `ichor do` work with it too.", example: "ichor play game=games/cafe_night" },
   serve: { about: "Runs the game without a window, for `ichor do`", more: "It takes some seconds to begin, prints a line when it is ready and runs until `ichor do quit`, so start it in the background. name=NAME lets several run side by side, and then each command is ichor do name=NAME .... size=1280x720 makes it faster. Files that change are read again while it runs.", example: "ichor serve game=games/cafe_night size=1280x720 name=mine" },
   do: { about: "Sends a command to the game that runs: look at it, press keys, take pictures", more: "In a game these are of use: game tells what goes on, set state.fuses=3 safe.open=true changes the state so that a late moment can be looked at, shot out=FILE.png takes a picture, press w seconds=1 holds a key, put bar.middle puts the player somewhere, look right=30 turns the view, click \"Again\" presses a button, screens tells what the screens show, replay TEST pictures=6 strip=1 shows a test, strip of=guard count=8 shows a movement, cost tells what a frame takes and which rules take most of it, mark, restart and quit. `ichor do help shot` tells more about one of them.", example: "ichor do shot out=out/now.png" },
@@ -52,7 +51,7 @@ const BODY = `// thief.body.json, beside thief.glb
 /** Tenths of a second that each sound lasts. */
 const LASTS: Record<string, number> = {
   steps: 3, door: 8, lock: 4, knock: 4, thud: 3, wood: 3, metal: 16, glass: 12, crash: 13, paper: 6, coins: 6, click: 1, drawer: 6, switch: 1, voice: 7, shout: 5, whistle: 7, bell: 51, alarm: 40,
-  splash: 9, engine: 56, pop: 2, whoosh: 4, beep: 1, buzz: 7, chime: 19, heartbeat: 4, phone: 22, tick: 1, horn: 6, bang: 9, bark: 5, howl: 31,
+  splash: 9, engine: 56, pop: 2, whoosh: 4, beep: 1, buzz: 7, chime: 19, heartbeat: 4, phone: 22, tick: 1, horn: 6, bang: 9, bark: 5, howl: 31, whisper: 7,
 }
 /** Meters from where a character makes a sound out that loses some decibels on the way. */
 const far = (level: number, less = 0): number => Math.max(Math.round(10 ** ((level - less - FAINT) / 20)), 0)
@@ -132,11 +131,12 @@ const SHOOTING = `// game.ts
 keys: { fire: "click" },
 
 // kinds/blaster.ts
-export default kind({ model: { box: [0.05, 0.16, 0.3], color: "#5a6672" }, body: "loose", carry: true, aim: { as: "pistol", muzzle: [0, 0.13, -0.15], grip: [0, 0.05, 0.09], rest: [0, 0.04, 0.09] } })
+export default kind({ model: { box: [0.05, 0.16, 0.3], color: "#5a6672" }, body: "loose", carry: true, aim: { as: "pistol", muzzle: [0, 0.13, -0.15], grip: [0, 0.05, 0.09], rest: [0, 0.04, 0.09] }, most: 1 })
 
 // kinds/drone.ts
 export default kind({
   model: { box: [0.5, 0.2, 0.5] },
+  most: 3,
   state: { health: 2 },
   events: {
     shot({ self, world }) {
@@ -149,7 +149,7 @@ export default kind({
 })
 
 // kinds/shard.ts
-export default kind({ model: { box: [0.1, 0.02, 0.06] }, body: "loose" })
+export default kind({ model: { box: [0.1, 0.02, 0.06] }, body: "loose", most: 30 })
 
 // places/yard.ts
 on: {
@@ -193,7 +193,7 @@ export default kind({
   pose: ({ self }) => ({ lit: self.on }),
 })
 // kinds/backpack.ts
-export default kind({ model: { box: [0.3, 0.42, 0.18], color: "#4a5d3a" }, body: "loose", worn: "back" })
+export default kind({ model: { box: [0.3, 0.42, 0.18], color: "#4a5d3a" }, body: "loose", worn: "back", most: 4 })
 // kinds/torch.ts, which stays on in the left hand while the right one takes other things
 export default kind({ model: "flashlight", worn: "left_hand" })
 // kinds/guard.ts, in a character
@@ -375,10 +375,10 @@ things: { desk: put("desk", { in: "office", against: "east" }), lamp: put("desk_
     kind: CLOTH,
     put: 'put("shawl", { on: "lamp" }) lays it over a thing, and { at: [0, 2, 0] } lets it fall from there. shawl.put(...) in a rule does so again, flat and with nothing that holds it but what it `hangs` by.',
     hang: 'hangs: "top" in the model lets it begin upright and held there. self.release("top") takes it down.',
-    grips: "Any number of grips at once, each with a name: self.grip(\"left\", { at: \"top_left\", by: player, bone: \"left_hand\" }), self.release(\"left\"), and self.grips for their names. `ichor help Grip` tells about strength and shift.",
+    grips: "Any number of grips at once, each with a name: self.grip(\"left\", { at: \"top_left\", by: player, bone: \"left_hand\" }), and self.release(\"left\"). A grip takes hold once what holds is within 3 cm of the cloth there, and never pulls it over: self.grips[\"left\"] has whether it holds and how many meters are missing. `ichor help Grip` tells about strength and shift.",
     with_the_mouse: PINCH,
-    look: 'pose: ({ self }) => ({ fabric: self.fabric, color: self.color }) changes it while it runs. `ichor help Fabric` lists the fabrics.',
-    fastenings: 'fastens: { zip: ["left", "right"], button: [[0.1, 0.9], [0.9, 0.9]] } in the model, and fastened: { zip: self.zip, button: true } in the pose, with self.zip from 0 to 1.',
+    look: 'pose: ({ self }) => ({ fabric: self.fabric, color: self.color }) changes it while it runs, with fabrics: ["wool", "denim"] in the model for those that it can become. `ichor help Fabric` lists the fabrics.',
+    fastenings: 'fastens: { zip: ["left", "right"], button: [[0.1, 0.9], [0.9, 0.9]] } in the model, and fastened: { zip: self.zip, button: true } in the pose, with self.zip from 0 to 1. Each closes only where its two halves are within 3 cm of each other, and self.closed has how much of it is.',
     ask: "self.at is its middle as it lies now, self.rests whether it lies still, and world.pointer.over and world.ray meet it where it is. All of that comes from the picture, a few frames late.",
     facts: "It weighs what its fabric weighs, sounds like that, and is held by grips, so a kind of cloth says no `weight`, `made_of` or `hold`.",
     garments: "A jacket on a chair is a kind whose model is { garment: \"jacket\", figure: \"NAME\" }, and people can put it on: ichor help clothes",
@@ -476,8 +476,8 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
   }
   if (/^figures?$/.test(w)) return {
     ok: true, about: "Figures for `figure:` of a character and of the player in game.ts.",
-    figures: Object.fromEntries(library.figures.filter(f => !SEATED.includes(f)).map(f => [f, LOOKS[f] ?? (library.animals[f] ? "an animal" : "a figure of this game")])),
-    only_for_sitting: library.figures.filter(f => SEATED.includes(f)).join(", ") || undefined,
+    figures: Object.fromEntries(library.figures.filter(f => !library.people[f]?.sits).map(f => [f, library.broken[f] ? `can't be used: ${library.broken[f]}` : library.about[f] || (library.animals[f] ? "an animal" : "its file does not say how it looks")])),
+    only_for_sitting: library.figures.filter(f => library.people[f]?.sits).join(", ") || undefined,
     animals: Object.keys(library.animals).length ? "ichor help animals tells about these" : undefined,
     more: "ichor add character FILE game=FOLDER name=NAME makes one out of a model of a person, and with moves=animal out of one of an animal. ichor help bodies tells what the model needs",
   }
@@ -508,7 +508,7 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
   }
   if (/^(hands?|arms?|carry(ing)?|hold(ing)?|held|first.?person|body)$/.test(w)) return {
     ok: true, about: "`carry` in a kind lets `use` put it into the hands of the player, and pickUp into those of a character. The last one of player.items that is not worn is in the hands, and the others are in the pockets.",
-    hold: "`hold` says how: grip \"around\" for a bottle, \"flat\" for a book or a key, \"level\" for a plate, \"handle\" for a suitcase, \"two_hands\" for a crate, \"ahead\" for a flashlight, whose front looks to where they look, and \"blade\" for a sword. The models of the library have it, and one of your own gets it in its file or in the kind. `ichor help Hold` has all parts.",
+    hold: "`hold` says how: grip \"around\" for a bottle, \"flat\" for a book or a key, \"level\" for a plate, \"handle\" for a suitcase, \"two_hands\" for a crate, \"ahead\" for what has its front where they look, with thumb: \"front\" for a flashlight that the fingers go around and thumb: \"top\" for a drill with a grip below it, and \"blade\" for a sword. The models of the library have it, and one of your own gets it in its file or in the kind. `ichor help Hold` has all parts.",
     drink: "`rim` is how wide the opening is that they drink from, for player.act(\"drink\") with a cup or a bottle in the hand.",
     eyes: 'With a `figure` for the player in game.ts and view: "eyes", the player has their own arms, hands and body before them: what they carry, aim, throw, use and drink. Without a figure only the thing is to be seen.',
     example: `export default game({ title: "Bakery", first: "shop", player: { view: "eyes", figure: "Chef_Female_01" } })
@@ -544,7 +544,7 @@ export default kind({ model: { box: [0.5, 0.04, 0.35], color: "#9aa0a6" }, body:
     marks: 'world.spawn("mark", { at: hit.at, up: hit.normal, seconds: 30 }) lays something flat on what was hit.',
     lines: "world.ray(self, player)?.what === player tells whether nothing is between them, and world.near(at, meters) who and what is around a point. world.blast(at, { meters, speed }) pushes loose things and lets characters fall, but for those behind a wall.",
     held_down: 'player.isDown("fire") in a tick rule is for what goes on while the key is down, and on.release tells for how long it was.',
-    most: "The bodies and pictures of what files spawn are made when the place is loaded: 64 for each kind of thing and 8 for each kind of character, or `most` in the kind. A new one takes the place of the oldest that flies or has `seconds`.",
+    most: "Each kind that rules spawn or launch says with `most` how many of it there can be at a time, since their bodies and pictures are made when the place is loaded. A new one takes the place of the oldest that flies or has `seconds`. What a character of the place comes with needs no `most`.",
     bots: 'bot.press("click", 0.1, { at: "drone_1" }) aims and shoots in a test.', game: "games/paint_yard is a whole game of this",
   }
   if (/^(stances?|crawl|ride|clips?|gestures?|fight|shoot)$/.test(w)) return {

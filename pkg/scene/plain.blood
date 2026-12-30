@@ -121,7 +121,7 @@ fn Opened.settle(mut o: Opened, accessor: u64, width: u64, whole: bool) {
     o.g.accessors[accessor] = o.g.accessors[new].clone()
 }
 
-/// The corners of a mesh, out of their buffers. What the file does not have is empty.
+/// The corners of a mesh, out of their buffers. What the file does not have is empty. `colors` has red, green, blue and alpha for each.
 struct Corners {
     points: Vec<f32> = []
     normals: Vec<f32> = []
@@ -156,7 +156,7 @@ fn Corners.pick(c: Corners, triangles: [u32], apart: bool) -> Corners {
     }
     Corners {
         points: picked(c.points, order, 3), normals: picked(c.normals, order, 3), tangents: picked(c.tangents, order, 4), coords: picked(c.coords, order, 2)
-        joints: picked(c.joints, order, 4), weights: picked(c.weights, order, 4), colors: picked(c.colors, order, 3)
+        joints: picked(c.joints, order, 4), weights: picked(c.weights, order, 4), colors: picked(c.colors, order, 4)
         pivots: picked(c.pivots, order, 3), along: picked(c.along, order, 3), triangles: corners
     }
 }
@@ -216,30 +216,10 @@ priv fn named_by(m: GMaterial) -> Vec<GTextureRef> {
         if e.spec_gloss is .Some(p) { all.append_move([p.diffuse_texture.clone(), p.specular_texture.clone()]) }
         if e.transmission is .Some(t) { all.push(t.texture.clone()) }
     }
-    if m.extras is .Some(e) { all.append_move([e.gloss.clone(), e.strands.clone()]) }
+    if m.extras is .Some(e) { all.append_move([e.gloss.clone(), e.strands.clone(), e.fabrics.clone(), e.stones.clone()]) }
     let out: Vec<GTextureRef> = []
     for r in all { if r is .Some(x) { out.push(x.clone()) } }
     out
-}
-
-/// The reference to the picture whose texture coordinates count for a material. Its other pictures use the same.
-priv fn leading(m: GMaterial) -> Option<GTextureRef> {
-    if m.metal_rough is .Some(p) { if p.base_texture is .Some(r) { return .Some(r.clone()) } }
-    if m.extensions is .Some(e) { if e.spec_gloss is .Some(p) { if p.diffuse_texture is .Some(r) { return .Some(r.clone()) } } }
-    if m.normal is .Some(r) { return .Some(r.clone()) }
-    if m.metal_rough is .Some(p) { if p.texture is .Some(r) { return .Some(r.clone()) } }
-    m.emissive_texture.clone()
-}
-
-/// Moves texture coordinates as `KHR_texture_transform` says.
-priv fn shift_all(t: GShift, mut coords: Vec<f32>) {
-    let part: fn(Vec<f64>, u64, f64) -> f32 = { v, i, none => if v.len() < 2 { none.to_f32() } else { v[i].to_f32() } }
-    let (sin, cos) = (std.f32.sin(t.rotation.to_f32()), std.f32.cos(t.rotation.to_f32()))
-    for i in 0..coords.len() / 2 {
-        let (u, v) = (coords[i * 2] * part(t.scale, 0, 1.0), coords[i * 2 + 1] * part(t.scale, 1, 1.0))
-        coords[i * 2] = part(t.offset, 0, 0.0) + cos * u + sin * v
-        coords[i * 2 + 1] = part(t.offset, 1, 0.0) - sin * u + cos * v
-    }
 }
 
 /// The corners of the triangles of a primitive, whichever way it lists them.
@@ -274,16 +254,24 @@ fn Opened.plain_parts(mut o: Opened, p: GPrimitive, path: str, solid: bool) -> V
     for x in [a.pivot, a.along] { if x is .Some(i) { if !o.has(i, 3) || o.g.accessors[i].count != count { fail BadFile { path: path.clone(), why: "its _PIVOT or _ALONG has to be a VEC3 for each corner" } } } }
     if (p.material ?? 0) >= std.num.max(o.g.materials.len(), 1) { fail BadFile { path: path.clone(), why: "it names a material that it does not have" } }
 
-    let shift: Option<GShift> = .None
-    let set: u64 = 0
-    if p.material is .Some(m) { if m < o.g.materials.len() { if leading(o.g.materials[m]) is .Some(r) {
-        set = r.set
-        if r.extensions is .Some(e) { shift = e.shift.clone() }
-        if shift is .Some(t) { set = t.set ?? set }
-    } } }
-    if shift is .Some(t) { if t.offset.all(|x| x == 0.0) && t.scale.all(|x| x == 1.0) && t.rotation == 0.0 { shift = .None } }
-    if set == 1 && a.second_uv is .Some(_) { a.uv = a.second_uv }
+    // A solid has no pictures, whatever its material says.
+    let m: Option<GMaterial> = if solid { .None } else if p.material is .Some(i) && i < o.g.materials.len() { .Some(o.g.materials[i].clone()) } else { .None }
+    let shift = shift_of(GTextureRef { index: 0 })
+    let still = shift
+    if m is .Some(m) { if leading(m) is .Some(r) {
+        shift = shift_of(r)
+        let set = set_of(r)
+        if set > 0 && set < SETS {
+            let own = [a.uv, a.second_uv, a.third_uv, a.fourth_uv][set]
+            if own is .None { o.leave_open(path, "${called(m, p.material ?? 0)} has its pictures on TEXCOORD_$set, which a mesh with it does not have. Export the file again with all its UV maps")? }
+            a.uv = own
+        }
+        // Tangents belong to the picture of the normals.
+        if placing_in(m, m.normal).moves() { a.tangent = .None }
+    } }
     a.second_uv = .None
+    a.third_uv = .None
+    a.fourth_uv = .None
     if a.uv is .Some(i) {
         if !o.has(i, 2) || o.g.accessors[i].count != count { fail BadFile { path: path.clone(), why: "its texture coordinates are not all there" } }
         let kind = o.g.accessors[i].component
@@ -306,9 +294,9 @@ fn Opened.plain_parts(mut o: Opened, p: GPrimitive, path: str, solid: bool) -> V
         corners = [x.to_u32() for x in o.read(i, 1)]
         if corners.any(|c| c.to_u64() >= count) { fail BadFile { path: path.clone(), why: "its triangles name corners that it does not have" } }
     }
-    let painted = if p.material is .Some(m) && m < o.g.materials.len() { (o.g.materials[m].extras.clone() ?? no_extras()).vertex_colors } else { true }
-    let tints = if painted { o.tints_of(a.color, count) } else { [] }
-    if p.mode == 4 && !faces && shift is .None && tints.len() == 0 && (p.indices is .None || o.g.accessors[p.indices ?? 0].sparse is .None) && std.num.max(corners.len(), count) >= 3 { return [GPrimitive { attributes: a, ..p.clone() }] }
+    let hidden = if m is .Some(m) { !shows_colors(m) } else { false }
+    let tints = if solid || hidden { [] } else { o.tints_of(a.color, count, if m is .Some(m) { m.alpha_mode != "OPAQUE" } else { false }) }
+    if p.mode == 4 && !faces && shift == still && tints.len() == 0 && (p.indices is .None || o.g.accessors[p.indices ?? 0].sparse is .None) && std.num.max(corners.len(), count) >= 3 { return [GPrimitive { attributes: a, ..p.clone() }] }
 
     if p.indices is .None { corners = [i.to_u32() for i in 0..count] }
     let triangles = listed(corners, p.mode)
@@ -321,8 +309,8 @@ fn Opened.plain_parts(mut o: Opened, p: GPrimitive, path: str, solid: bool) -> V
     if a.weights is .Some(i) { c.weights = floats(o.read(i, 4)) }
     if a.pivot is .Some(i) { c.pivots = floats(o.read(i, 3)) }
     if a.along is .Some(i) { c.along = floats(o.read(i, 3)) }
-    if shift is .Some(t) {
-        shift_all(t, mut c.coords)
+    if shift != still {
+        shift_all(shift, mut c.coords)
         // Pictures that are turned or mirrored have other tangents, which `find_tangents` works out.
         c.tangents = []
     }
@@ -331,7 +319,7 @@ fn Opened.plain_parts(mut o: Opened, p: GPrimitive, path: str, solid: bool) -> V
         c.tangents = []
         c.face()
     }
-    if c.colors.len() > 0 { o.dye(c, p.material) } else { [o.keep(c, p.material)] }
+    if c.colors.len() > 0 { o.dye(c, p.material, path)? } else { [o.keep(c, p.material)] }
 }
 
 /// Checks that each node hangs below one other at most, and that all they name is there.

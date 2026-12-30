@@ -5,18 +5,20 @@
  * someone comes to have on, and the engine has them ready. A garment can be a thing of the place, too, and then it is that same
  * cloth that someone wears.
  */
-import { isGarment, loosen } from "./cloth.js"
+import { host } from "./host.js"
+import { fastenedIn, isGarment, loosen } from "./cloth.js"
 import type { Files, OutfitDef, WardrobeDef, WearDef } from "./defs.js"
 import { Refusal, unknown } from "./refusal.js"
 import type { Library } from "./library.js"
 import type { PersonState, ThingState, World } from "./world.js"
 
-/** What a garment file says about itself, or why it can't be read. Those with a higher `order` go over those with a lower one. `size` is how large its largest piece is, in meters across and up. */
-export interface GarmentFacts { title?: string; order?: number; fabric?: string; tucked?: boolean; size?: [number, number]; pieces?: string[]; why?: string }
+/** What a garment file says about itself, or why it can't be read. Those with a higher `order` go over those with a lower one. `size` is how large its largest piece is, in meters across and up,
+ * `grips` the names of the places that whoever holds it takes, and `fastenings` what can be opened and closed, with how much of it is closed at first. */
+export interface GarmentFacts { title?: string; order?: number; fabric?: string; tucked?: boolean; takes_in?: boolean; size?: [number, number]; grips?: string[]; fastenings?: Record<string, { kind: string; closed: number }>; why?: string }
 
 /** A garment that someone wears. Without a dye it has that of its file, and without `tucked` it hangs as its file says. `thing` is the thing that it is, and
- * `as_it_is` tells that it goes on as it lay when it was put on. */
-export interface Worn { garment: string; dye?: string; tucked?: boolean; thing?: string; as_it_is?: boolean }
+ * `as_it_is` tells that it goes on as it lay when it was put on. `fastened` has what is open or closed other than its file says. */
+export interface Worn { garment: string; dye?: string; tucked?: boolean; fastened?: Readonly<Record<string, number | boolean>>; thing?: string; as_it_is?: boolean }
 /** All that someone wears, from the skin outwards, and whether a rule said so. Until then it is what their file says. */
 export interface Clothes { worn: Worn[]; told?: boolean }
 
@@ -32,7 +34,7 @@ export function clothesIn(files: Files, list: readonly WearDef[], figure: string
   const more = { ...(at ? { at } : {}), example: EXAMPLE }
   const out: Worn[] = []
   for (const x of list) {
-    const { garment, dye, tucked, thing, as_it_is } = typeof x === "string" ? { garment: x } as Exclude<WearDef, string> : x
+    const { garment, dye, tucked, fastened, thing, as_it_is } = typeof x === "string" ? { garment: x } as Exclude<WearDef, string> : x
     if (!Object.hasOwn(files.garments, garment)) throw unknown("garment", garment, Object.keys(files.garments), more)
     const { why } = files.garments[garment]!
     if (why) throw new Refusal(`the garment ${garment} can't be read: ${why}`, at ? { at } : {})
@@ -40,16 +42,26 @@ export function clothesIn(files: Files, list: readonly WearDef[], figure: string
     if (dye !== undefined && !/^#[0-9a-f]{6}$/i.test(dye)) throw new Refusal(`"${dye}" is no color for ${garment}`, { ...more, valid: ["#aa3333"] })
     if (thing !== undefined && at) throw new Refusal(`nobody begins with the thing ${thing} on, since a rule puts that on`, { at, example: `${EXAMPLE}, or self.wear([...self.wears, "${thing}"]) in a rule` })
     if (as_it_is && thing === undefined) throw new Refusal(`${garment} can't be put on as it is, since only a thing of the place lies somewhere`, { ...more, example: `{ garment: "${garment}", thing: "coat", as_it_is: true }` })
-    out.push({ garment, ...(dye === undefined ? {} : { dye }), ...(tucked === undefined ? {} : { tucked }), ...(thing === undefined ? {} : { thing }), ...(as_it_is ? { as_it_is } : {}) })
+    if (fastened !== undefined && thing !== undefined) throw new Refusal(`${thing} is a thing, whose pose says what of it is closed`, { ...more, example: `pose: ({ self }) => ({ fastened: { ${Object.keys(fastened)[0] ?? "NAME"}: self.closed } })` })
+    try { fastenedIn({ garment, figure }, files.garments, fastened) } catch (e) { if (!(e instanceof Refusal) || !at) throw e; throw new Refusal(e.why, { ...e.more, at }) }
+    out.push({ garment, ...(dye === undefined ? {} : { dye }), ...(tucked === undefined ? {} : { tucked }), ...(fastened === undefined ? {} : { fastened: { ...fastened } }), ...(thing === undefined ? {} : { thing }), ...(as_it_is ? { as_it_is } : {}) })
   }
   if (out.length && !files.bodies.includes(figure)) {
     throw new Refusal(`${figure} can't wear garments, since it has clothes of its own that are a part of its body, or no solid skin for cloth to lie on`, {
       ...(at ? { at } : {}), ...(files.bodies.length ? { valid: files.bodies } : { example: "ichor add character from=FILE game=FOLDER, with a model of someone without clothes" }),
     })
   }
+  const loose = tuckedAlone(files, out)
+  if (loose) {
+    const takers = Object.keys(files.garments).filter(name => files.garments[name]!.takes_in)
+    throw new Refusal(`${loose.garment} is tucked in, and nothing that is worn with it takes it in`, { ...(at ? { at } : {}), ...(takers.length ? { valid: takers } : {}), example: `{ garment: "${loose.garment}", tucked: false }, or "takes_in": true in the file of what it goes into` })
+  }
   const order = (x: Worn): number => files.garments[x.garment]!.order ?? 0
   return out.sort((a, b) => order(a) - order(b))
 }
+
+/** What is tucked in where nothing takes it in. */
+const tuckedAlone = <T extends { garment: string; tucked?: boolean }>(files: Files, worn: readonly T[]): T | undefined => worn.find(x => isTucked(files, x) && !worn.some(o => o !== x && files.garments[o.garment]?.takes_in))
 
 /** A garment of an outfit, whether its lower edge is in the trousers, and for a thing the kind of that. */
 export interface Part { garment: string; tucked: boolean; kind?: string }
@@ -74,11 +86,11 @@ function outfitIn(files: Files, list: OutfitDef, figure: string, at?: string): P
   return worn.map(x => ({ garment: x.garment, tucked: isTucked(files, x), ...(kinds.has(x.garment) ? { kind: kinds.get(x.garment)! } : {}) }))
 }
 
-/** The outfits that an entry of a wardrobe stands for. */
+/** The outfits that an entry of a wardrobe stands for. Of the choices of `any`, those count that can be worn: a shirt is not tucked in without trousers. */
 function outfitsIn(files: Files, x: WardrobeDef[number], figure: string, at?: string): Part[][] {
   if (!("any" in x)) return [outfitIn(files, x, figure, at)]
   if (x.any.length > MOST_ANY) throw new Refusal(`any of ${x.any.length} garments are ${2 ** x.any.length - 1} outfits, and there can be ${MOST_ANY} garments in \`any\``, { ...(at ? { at } : {}), example: OUTFITS })
-  return outfitIn(files, x.any, figure, at).reduce<Part[][]>((out, part) => [...out, ...out.map(o => [...o, part])], [[]])
+  return outfitIn(files, x.any, figure, at).reduce<Part[][]>((out, part) => [...out, ...out.map(o => [...o, part])], [[]]).filter(o => !tuckedAlone(files, o))
 }
 
 /** What is wrong with the clothes that characters and the player begin with, and with their wardrobes. */
@@ -173,8 +185,21 @@ export function putOn(w: World, p: PersonState, list: readonly WearDef[]): void 
   }), figure))
   const had = (p.clothes?.worn ?? []).flatMap(x => x.thing ?? []), has = next.flatMap(x => x.thing ?? [])
   p.clothes = { worn: next, told: true }
+  for (const x of next) if (x.as_it_is && !had.includes(x.thing!)) {
+    const off = piecesOff(w, w.thing(x.thing!)!, p)
+    if (off?.length) throw new Refusal(`${x.thing} is not on ${p.name} yet: ${off.map(o => `${o.piece} is ${o.cm} cm away`).join(", ")}`, { example: `if (${x.thing}.pieces_off(self)?.length === 0) self.wear([...self.wears, { garment: "${x.garment}", thing: "${x.thing}", as_it_is: true }])` })
+  }
   for (const name of has) if (!had.includes(name)) { loosen(w, name); w.dressIn(p, w.thing(name)!) }
   for (const name of had) if (!has.includes(name)) w.comeOff(p, w.thing(name)!)
+}
+
+/** The pieces of a garment that is a thing which are not where they belong on someone, with the centimeters that are left. */
+export function piecesOff(w: World, t: ThingState, p: PersonState): { piece: string; cm: number }[] | null {
+  const model = w.kindOf(t).model
+  if (!isGarment(model)) throw new Refusal(`${t.name} is no garment, so nobody can have it on`, { example: 'model: { garment: "jacket", figure: "ben" }' })
+  const figure = figureOf(w.files, p.kind)
+  if (model.figure !== figure) throw new Refusal(`${t.name} is cut for ${model.figure}, and ${p.name} has the figure ${figure}`, { at: `kinds/${t.kind}.ts`, example: `model: { garment: "${model.garment}", figure: "${figure}" }` })
+  return host.piecesOff(t.slot, p === w.s.player ? 1 : p.slot + 2)
 }
 
 const WARDROBE = `export default character({
@@ -188,16 +213,19 @@ const WARDROBE = `export default character({
 })`
 
 /** What `ichor help clothes` says. */
+const listed = (what: string, names: string[]): string => (names.length ? `, ${what} ${names.join(", ")}` : "")
 export function clothesHelp(library: Library): object {
   const all = Object.entries(library.garments).sort(([, a], [, b]) => (a.order ?? 0) - (b.order ?? 0))
   return {
     ok: true, about: "`wear` of a character, and of the player in game.ts, is what they have on: garments of real cloth that hang, fold and swing by themselves. self.wear([...]) and player.wear([...]) change all of it at once, at any time, to another outfit of their `wardrobe`.",
-    garments: all.length ? Object.fromEntries(all.map(([name, g]) => [name, g.why ? `can't be read: ${g.why}` : `${g.title}, ${g.fabric}, order ${g.order}${g.tucked ? ", in the trousers" : ""}`])) : "there are none yet: they are files assets/clothes/NAME/NAME.garment.json",
+    garments: all.length ? Object.fromEntries(all.map(([name, g]) => [name, g.why ? `can't be read: ${g.why}` : `${g.title}, ${g.fabric}, order ${g.order}${g.tucked ? ", tucked in" : ""}${g.takes_in ? ", others can be tucked into it" : ""}${listed("held at", g.grips ?? [])}${listed("fastened with", Object.entries(g.fastenings ?? {}).map(([n, f]) => `${n} (${f.kind}${f.closed ? "" : ", open"})`))}`])) : "there are none yet: they are files assets/clothes/NAME/NAME.garment.json",
     fit: library.bodies.length ? `These figures can wear them: ${library.bodies.join(", ")}. The clothes of all others are a part of their body` : "No figure here can wear them: the clothes of the figures of the library are a part of their body. ichor add character makes one out of a model of someone without clothes",
     example: WARDROBE,
-    over_and_under: "The order of a garment says what it goes over: a jacket with 40 is outside of a shirt with 20, however the list has them. { garment: \"shirt\", tucked: true } has the lower edge of a shirt in the trousers.",
+    over_and_under: "The order of a garment says what it goes over: a jacket with 40 is outside of a shirt with 20, however the list has them. { garment: \"shirt\", tucked: true } has the lower edge of a shirt in the trousers or the skirt that is worn with it: the outermost garment below it whose file has \"takes_in\": true.",
     wardrobe: `All outfits that someone comes to have on beside that of wear, from the skin outwards. Working out how one lies takes seconds, so ichor pack does that for each of them, and a rule that puts on another one is refused. Colors make no other outfit, and nothing at all needs no entry. { any: ["jeans", "tee", "jacket"] } are all 7 choices of these, for a game in which the player picks clothes, with ${MOST_ANY} garments at most.`,
     things: 'A garment can be a thing, which is the same cloth: model: { garment: "jacket", figure: "NAME" } in kinds/coat.ts. It lies on a chair, is gripped like any cloth, and self.wear([...self.wears, world.thing("coat")]) puts it on, with ["jeans", "tee", { kind: "coat" }] in the wardrobe. When it comes off, it lies around them as it did, until coat.put({ on: "chair" }) or grips move it. ichor help GarmentModel',
+    open_and_closed: 'self.wear([{ garment: "jacket", fastened: { chest: false } }]) puts it on with that button open, and changes it at once when they wear it already. For a thing its pose says so: fastened: { chest: self.buttoned }. What a file has under `fastenings` can be opened and closed. ichor help Fastened',
+    getting_into_it: 'A clip can do the whole act: grips hold the coat at places that its file names, coat.grip("right", { at: "front_left", by: self, bone: "right_hand" }), and the clip moves the arms into the sleeves. ichor help Grip',
     make: "ichor help patterns tells how to write the file of a garment",
     others: "Hats, glasses, bags and the like are things that are no cloth: ichor help worn",
   }

@@ -1434,7 +1434,8 @@ export const inputs = (laid: Laid): Box[] => buttons(laid).filter(b => b.control
 /** The button that has this text or name. */
 export function find(laid: Laid, text: string): Box {
   const all = buttons(laid)
-  const b = all.find(b => b.name === text || words(b) === text) ?? all.find(b => words(b).toLowerCase() === text.toLowerCase())
+  const [b, ...more] = [all.filter(b => b.name === text), all.filter(b => words(b) === text), all.filter(b => words(b).toLowerCase() === text.toLowerCase())].find(f => f.length) ?? []
+  if (more.length) throw new Refusal(`${more.length + 1} buttons have the text "${text}", so it does not tell which one is meant. Each can have a name of its own`, { valid: [b!, ...more].flatMap(x => x.name ?? []), example: `<button name="${text.toLowerCase().replace(/\W+/g, "_")}_1" press={…}>` })
   if (!b) throw all.length ? unknown("button", text, all.map(b => words(b) || b.name || b.path)) : new Refusal(`there is no button "${text}", since no screen with buttons shows`)
   return b
 }
@@ -1501,7 +1502,7 @@ export function inspect(laid: Laid, sights = NO_SIGHTS): string {
 }
 
 /** Something that is wrong with a screen, and the sizes of the picture at which it is. */
-export interface Problem { readonly what: string; readonly element: string; readonly why: string; readonly change: string; readonly at: readonly string[] }
+export interface Problem { readonly what: string; readonly element: string; readonly why: string; readonly change: string; readonly at: readonly string[]; /** Whether it is about something that is not fully there, as while it fades. */ readonly faint: boolean }
 
 export const SIZES: readonly (readonly [width: number, height: number])[] = [[1920, 1080], [1280, 720], [3440, 1440]]
 /** Pixels that a text has to have at least, those from which on it counts as large, and as large when it is bold. */
@@ -1529,18 +1530,16 @@ export function problems(views: readonly View[], means: Means, held: Held = UNTO
   const found = new Map<string, Problem & { at: string[] }>(), { moves: _, ...still } = means
   for (const [width, height] of sizes) {
     const size = `${width}x${height}`
-    wrongs(lay(views, width, height, still, held), (what, b, why, change) => {
+    wrongs(lay(views, width, height, still, held), (what, b, why, change, faint = false) => {
       const key = `${what} ${b.path}`, old = found.get(key)
-      if (!old) found.set(key, { what, element: told(b), why, change, at: [size] })
+      if (!old) found.set(key, { what, element: told(b), why, change, faint, at: [size] })
       else if (!old.at.includes(size)) old.at.push(size)
     })
   }
   return [...found.values()]
 }
 
-/** What a mistake says about something that is not fully there. */
-export const FAINT = " at an opacity of "
-function wrongs(laid: Laid, add: (what: string, b: Box, why: string, change: string) => void): void {
+function wrongs(laid: Laid, add: (what: string, b: Box, why: string, change: string, faint?: boolean) => void): void {
   const n = (v: number): string => String(Math.ceil(v))
   let painted: { readonly area: Area; readonly color: number | null }[] = []
   const check_text = (b: Box, t: Letters, opacity: number): void => {
@@ -1579,8 +1578,8 @@ function wrongs(laid: Laid, add: (what: string, b: Box, why: string, change: str
         const has = Math.max(...x.map(c => contrast(over(light_of(color), color % 256 / 255, c), c)))
         if (has >= needs) continue
         const best = contrast([1, 1, 1], x[1]) > contrast([0, 0, 0], x[0]) ? "#ffffff" : "#000000"
-        add("weak contrast", b, `its color ${look.color}${opacity < 1 ? `${FAINT}${opacity.toFixed(2)}` : ""} has a contrast of ${has.toFixed(1)} to ${x[0].every((v, i) => Math.abs(v - x[1][i]!) < 0.01) ? hex(x[0]) : `${hex(x[0])} and up to ${hex(x[1])}`} behind it, and needs ${needs}`,
-          `make it ${best === "#ffffff" ? "lighter" : "darker"}, up to ${best}, or change what is behind it`)
+        add("weak contrast", b, `its color ${look.color}${opacity < 1 ? ` at an opacity of ${opacity.toFixed(2)}` : ""} has a contrast of ${has.toFixed(1)} to ${x[0].every((v, i) => Math.abs(v - x[1][i]!) < 0.01) ? hex(x[0]) : `${hex(x[0])} and up to ${hex(x[1])}`} behind it, and needs ${needs}`,
+          `make it ${best === "#ffffff" ? "lighter" : "darker"}, up to ${best}, or change what is behind it`, opacity < 1)
         break
       }
     }

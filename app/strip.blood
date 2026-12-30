@@ -1,16 +1,16 @@
 /// Movements as pictures side by side: some moments of a world that runs, with a camera that can go along with someone.
 namespace ichor
 
-/// A camera beside someone, that goes where they go. `way` is where it looks from, in radians clockwise from north, and `high` how
-/// far above their feet it looks at.
-@derive(Copy) pub struct Beside { who: u64, way: f32, far: f32, high: f32 = MIDDLE, above: bool = false }
+/// A camera beside someone, that goes where they go. `way` is where it looks from, in radians clockwise from north, `high` how far above
+/// their feet it looks at, and `eye` how far above them it is at least. `drawn` tells whether a picture showed what it sees.
+@derive(Copy) pub struct Beside { who: u64, way: f32, far: f32, high: f32, eye: f32, above: bool = false, drawn: bool = false }
 
 /// The sides that someone can be seen from, with the degrees clockwise from the way that they face.
 const SIDES: [(str, f32); 5] = [("front", 0.0), ("right", 90.0), ("back", 180.0), ("left", 270.0), ("above", 0.0)]
-/// The height that the camera looks at, the height that it is at, and that at which it needs room, which is above what stands on
-/// tables. Then how much it takes in from top to bottom, in radians.
-const MIDDLE: f32 = 0.95
-const LOOKS_FROM: f32 = 1.3
+/// The height that the camera looks at and the height that it is at, as parts of how high someone is.
+const MIDDLE: f32 = 0.53
+const LOOKS_FROM: f32 = 0.72
+/// The height at which it needs room, which is above what stands on tables. Then how much it takes in from top to bottom, in radians.
 const HAS_ROOM: f32 = 1.55
 const TAKES_IN: f32 = 0.8
 /// Pixels of a strip from left to right, how many pictures of one person are in a row, and how many of all there is.
@@ -21,8 +21,8 @@ const OF_ALL: u64 = 4
 const NARROW: f32 = 0.62
 
 fn strip_args() -> Vec<Arg> { [
-    text("of", "player, the name of a character or the index of a person, whom the camera goes along with"), choice("from", [x.0.clone() for x in SIDES], "the side of them that the camera is on, right by default")
-    num("far", "meters from them to the camera, 3 by default"), num("high", "how far above their feet the camera looks at, 0.95 by default: 1.6 for the face")
+    text("of", "player, the name of a character or the index of a person, whom the camera goes along with"), choice("from", [x.0.clone() for x in SIDES], "the side of them that the camera is on, right by default. Where a wall is close behind it, it goes on to the next side with room")
+    num("far", "meters from them to the camera, 3 by default"), num("high", "how far above their feet the camera looks at, a bit more than half as high as they are by default: 1.6 for the face of most people")
 ] }
 
 /// The person that a command names: the player's body, a character of the game, or as `people` tells it.
@@ -45,8 +45,12 @@ fn Session.beside(s: Session, w: Words) -> Option<Beside> fails { Refused } {
     let from_ = w.text("from") ?? "right"
     let turn: f32 = 0.0
     for x in SIDES { if x.0 == from_ { turn = x.1 * RADIANS } }
-    .Some(Beside { who, way: s.people.all[who].now.heading + turn, far: std.f32.clamp(w.number("far", 3.0)?, 0.3, 50.0), high: std.f32.clamp(w.number("high", MIDDLE)?, 0.0, 3.0), above: from_ == "above" })
+    let b = Beside.of(who, s.people.cast.kinds[s.people.all[who].kind])
+    .Some(Beside { way: s.people.all[who].now.heading + turn, far: std.f32.clamp(w.number("far", b.far)?, 0.3, 50.0), high: std.f32.clamp(w.number("high", b.high)?, 0.0, 3.0), above: from_ == "above", ..b })
 }
+
+/// The camera for someone of this kind when nobody says more.
+priv fn Beside.of(who: u64, k: ichor.people.Kind) -> Beside { Beside { who, way: 0.0, far: 3.0, high: k.height() * MIDDLE, eye: k.height() * LOOKS_FROM } }
 
 /// The ground below someone. Someone who lies is as high as their hips.
 priv fn Session.below(s: Session, who: u64) -> math.Vec3 {
@@ -73,12 +77,22 @@ fn Session.with_room(s: Session, b: Beside) -> Beside {
     b
 }
 
+/// Whether the camera is put to another place when it is `now` there: at first, when it goes around to another side, and with someone who
+/// was `placed` somewhere.
+fn Beside.jumps_to(b: Beside, now: Beside, placed: bool) -> bool { !b.drawn || now.way != b.way || placed }
+
+/// Goes back from someone's side to the camera's own place.
+fn Session.leave_side(mut s: Session) {
+    if s.eyes_on is .Some(_) { s.r.jumps = true }
+    s.eyes_on = .None
+}
+
 /// Where that camera is now. It comes nearer where a wall is in the way.
 fn Session.camera_beside(s: Session, b: Beside) -> ichor.render.Camera {
     let to = s.below(b.who).add(math.Vec3.new(0.0, b.high, 0.0))
     let out = b.out()
     let far = std.f32.max(s.free_way(b) * b.far, 0.3)
-    let eye = to.add(out.scale(far)).add(math.Vec3.new(0.0, if b.above { 0.0 } else { std.f32.max(LOOKS_FROM - b.high, 0.1) }, 0.0))
+    let eye = to.add(out.scale(far)).add(math.Vec3.new(0.0, if b.above { 0.0 } else { std.f32.max(b.eye - b.high, 0.1) }, 0.0))
     ichor.render.Camera { eye, forward: to.sub(eye).normalize_or_zero(), fov_y: TAKES_IN, roll: 0.0 }
 }
 
@@ -160,7 +174,7 @@ fn Session.strip(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor
     let every = std.num.max(s.frames_in(w.number("every", 0.15)?)?, 1)
     let keys = w.text("press") ?? ""
     s.eyes_on = s.beside(w)?
-    defer s.eyes_on = .None
+    defer s.leave_side()
     if keys != "" {
         let seconds = w.number("seconds", (count * every).to_f32() / 60.0)?
         for k in keys.split(",") {
@@ -177,7 +191,7 @@ fn Session.strip(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor
     for k in 0..count {
         if k > 0 { for _ in 0..every {
             s.advance(1.0 / 60.0)?
-            if s.eyes_on is .Some(_) { measure.look(s.people, s.time - began) }
+            if s.eyes_on is .Some(_) { measure.look(s.people, s.time - began)? }
         } }
         p.add(width, height, s.r.picture()?, k + 1, s.time - began)?
     }
@@ -202,4 +216,27 @@ test "pictures of a strip stand beside each other" {
     for k in 0..2u64 { p.add(64, 36, std.Vec.filled(64 * 36, 0x00ff0000u32), k + 1, 0.5) ?? {} }
     assert p.cells.len() == 2 && p.cells[0].w == 640
     assert p.cells[1].pixels[p.cells[1].pixels.len() - 2] == 255
+}
+
+test "the camera beside someone is as high as fits how tall they are" {
+    let seen: Vec<Beside> = []
+    for part_ in [1.0f32, 0.5] {
+        let body = ichor.scene.plain_person([math.Vec3.new(0.2, 1.428, -0.02), math.Vec3.new(0.4, 1.23, -0.02), math.Vec3.new(0.58, 1.046, 0.08)])
+        let cast = ichor.people.Cast.new(body.still_movements(1.3))
+        if body.person is .Some(p) { body.person = .Some(ichor.scene.Person { height: p.height * part_, ..p.clone() }) }
+        cast.add("someone", body)?
+        let b = Beside.of(0, cast.kinds[0])
+        assert b.high > cast.kinds[0].height() * 0.5 && b.high < b.eye && b.eye < cast.kinds[0].height()
+        seen.push(b)
+    }
+    assert (seen[1].high - seen[0].high * 0.5).abs() < 1.0e-4 && (seen[1].eye - seen[0].eye * 0.5).abs() < 1.0e-4
+}
+
+test "the camera beside someone goes along with them, and is put somewhere at first, at another side and with whoever is put" {
+    let b = Beside { who: 0, way: 0.0, far: 3.0, high: 0.95, eye: 1.3 }
+    assert b.jumps_to(b, false)
+    b.drawn = true
+    let around = b
+    around.way = 0.5
+    assert !b.jumps_to(b, false) && b.jumps_to(around, false) && b.jumps_to(b, true)
 }

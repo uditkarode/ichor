@@ -30,6 +30,8 @@ namespace ichor.scene
     @std.Json(rename: "TANGENT") tangent: Option<u64>
     @std.Json(rename: "TEXCOORD_0") uv: Option<u64>
     @std.Json(rename: "TEXCOORD_1") second_uv: Option<u64> = .None
+    @std.Json(rename: "TEXCOORD_2") third_uv: Option<u64> = .None
+    @std.Json(rename: "TEXCOORD_3") fourth_uv: Option<u64> = .None
     @std.Json(rename: "COLOR_0") color: Option<u64> = .None
     @std.Json(rename: "JOINTS_0") joints: Option<u64>
     @std.Json(rename: "WEIGHTS_0") weights: Option<u64>
@@ -67,6 +69,8 @@ namespace ichor.scene
     wind: Option<GWind> = .None, solid: str = "", lit: str = "", hidden: bool = false
     /// A bottle, a glass or the like, through which the sun throws a pattern of light.
     vessel: bool = false
+    /// The name of the node that it stands, lies or hangs on. tools/base_things.py lists for scripts what goes when a place takes that away.
+    on: str = ""
 }
 @derive(std.Json) priv struct GSetting { name: str, value: f64 }
 /// Values that a session starts with, a point on the ground where someone can stand, a list of props beside the file, and what one hears outside.
@@ -82,7 +86,8 @@ priv fn picture_of(t: GTexture) -> Option<u64> {
 /// How a material moves, turns and scales its texture coordinates.
 @derive(std.Json) priv struct GShift { offset: Vec<f64> = [], rotation: f64 = 0.0, scale: Vec<f64> = [], @std.Json(rename: "texCoord") set: Option<u64> }
 @derive(std.Json) priv struct GRefExtensions { @std.Json(rename: "KHR_texture_transform") shift: Option<GShift> }
-@derive(std.Json) priv struct GTextureRef { index: u64, @std.Json(rename: "texCoord") set: u64 = 0, extensions: Option<GRefExtensions> = .None }
+/// `scale` is only there for normals: how much steeper they are than in their picture.
+@derive(std.Json) priv struct GTextureRef { index: u64, @std.Json(rename: "texCoord") set: u64 = 0, scale: f64 = 1.0, extensions: Option<GRefExtensions> = .None }
 @derive(std.Json) priv struct GMetalRough {
     @std.Json(rename: "baseColorFactor") base: Vec<f64> = []
     @std.Json(rename: "metallicFactor") metallic: f64 = 1.0
@@ -133,27 +138,29 @@ priv fn picture_of(t: GTexture) -> Option<u64> {
     @std.Json(rename: "pbrMetallicRoughness") metal_rough: Option<GMetalRough>
     @std.Json(rename: "normalTexture") normal: Option<GTextureRef>
     @std.Json(rename: "emissiveTexture") emissive_texture: Option<GTextureRef>
+    /// How much light from the surroundings gets to each place. The specification says that programs should ignore it when they work that out
+    /// themselves, as this one does, so it is only listed.
+    @std.Json(rename: "occlusionTexture") occlusion: Option<GTextureRef> = .None
     @std.Json(rename: "emissiveFactor") emissive: Vec<f64> = []
     extensions: Option<GMaterialExtensions>
     extras: Option<GMaterialExtras>
 }
-/// What a material is, as `Matter.read` takes it, and what it sounds like, as `ichor.sound.Stuff.read` does. Then what `tools/people.py` says
-/// about the materials of people, when something shines ("night" for from dusk to dawn, and "dims" for what has less light then, "runs" for
-/// that with a pattern that moves), the index of refraction of what is around solid glass, how much dust lies on it, and what its bumps do:
-/// with "shadows" those of its normal map cast shadows on it in the sun, and with "carved" its triangles
-/// have their shape. `gray` is the share of the color that feet, wheels and weather have taken from ground, and what is `finished` shows all
-/// of weather, wear and gloss in its pictures already. `fabric` is what it is woven or knitted of, and `fabrics` a picture that says it for
-/// each place. How its threads run is said by `threads` or `bolt`, as `Threads.read` takes them. `stones` is a map of the single stones of
-/// a wall or of paving, which tools/stones.py makes. Without `vertex_colors` the colors of the corners in its meshes mean something else
-/// and don't show. `grip` is that of `Material`.
-@derive(std.Json) priv struct GMaterialExtras { is: str = "", like: str = "", layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, gray: f64 = 0.0, finished: bool = false, relief: str = "", solid: str = "", fabric: str = "", fabrics: Option<GTextureRef>, threads: str = "", bolt: Vec<f64> = [], stones: Option<GTextureRef> = .None, vertex_colors: bool = true, grip: f64 = 1.0 }
+/// What a material is, as `Matter.read` takes it, and what it sounds like, as `ichor.sound.Stuff.read` does. `layer` is which part of a figure it
+/// is, as in figure.blood, with `gloss`, how glossy that is and where it is skin, and `strands`, which way its hair runs. A `scanned` one has the
+/// pits of a scan. When something shines is "night" for from dusk to dawn, "dims" for what has less light then, and "runs" for that with a pattern
+/// that moves. `around` is the index of refraction of what is around solid glass, and a `drink` is one in a glass. `dust` is how much dust lies on
+/// it, and `gray` the share of the color that feet, wheels and weather have taken from ground. What is `finished` shows all of weather, wear and
+/// gloss in its pictures already. With the `relief` "shadows" the bumps of its normal map cast shadows on it in the sun, and with "carved" its
+/// triangles have their shape. `fabric` is what it is woven or knitted of, and `fabrics` a picture that says it for each place. How its threads run
+/// is `bolt`, with the meters that 1 is in the texture coordinates across and down and the degrees that the warp is turned clockwise from up in the
+/// picture, or else `threads`: "flat" or "hang", as in `Threads`. `stones` is a map of the single stones of a wall or of paving, which
+/// tools/stones.py makes. Without `vertex_colors` the colors of the corners in its meshes mean something else and don't show. `grip` is that of
+/// `Material`.
+@derive(std.Json) priv struct GMaterialExtras { is: str = "", like: str = "", layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, gray: f64 = 0.0, finished: bool = false, relief: str = "", solid: str = "", fabric: str = "", fabrics: Option<GTextureRef>, threads: str = "", bolt: Vec<f64> = [], stones: Option<GTextureRef> = .None, vertex_colors: bool = true, scanned: bool = false, grip: f64 = 1.0, drink: bool = false }
 @derive(std.Json) priv struct GSkin { joints: Vec<u64>, @std.Json(rename: "inverseBindMatrices") inverse_bind: Option<u64>, extras: Option<GFit> }
-/// What `tools/add_character.py` says about how clips fit a figure. `shifts` has x, y and z for each joint.
-@derive(std.Json) priv struct GFit { size: f64 = 1.0, shifts: Vec<f64> = [], face: f64 = 1.0, woman: bool = false }
 @derive(std.Json) priv struct GTarget { node: Option<u64>, path: str }
 @derive(std.Json) priv struct GChannel { sampler: u64, target: GTarget }
 @derive(std.Json) priv struct GSampler { input: u64, output: u64, interpolation: str = "LINEAR" }
-@derive(std.Json) priv struct GClipExtras { speed: f64 = 0.0, loops: bool = true }
 @derive(std.Json) priv struct GAnimation { name: str = "", channels: Vec<GChannel>, samplers: Vec<GSampler>, extras: Option<GClipExtras> }
 @derive(std.Json) priv struct GDds { source: u64 }
 @derive(std.Json) priv struct GTextureExtensions { @std.Json(rename: "MSFT_texture_dds") dds: Option<GDds>, @std.Json(rename: "EXT_texture_webp") webp: Option<GDds> = .None }
@@ -206,6 +213,9 @@ priv fn use_texture(mut s: Scene, g: GFile, pictures: [TextureFile], r: Option<G
     s.add_texture(TextureFile { srgb, ..pictures[image].clone() })
 }
 
+/// Meters that the pits and steps in the surface of a scan are deep.
+priv const SCAN_PITS: f32 = 0.003
+
 priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) -> Material {
     let out = Material { cutoff: m.cutoff.to_f32(), emissive: vec3_or(m.emissive, math.Vec3.ZERO), matter: matter_of(m) }
     if m.alpha_mode == "MASK" { out.flags |= MATERIAL_CUTOUT }
@@ -229,11 +239,13 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
     out.normal_texture = use_texture(mut s, g, pictures, m.normal, false)
     if out.normal_texture != NO_TEXTURE {
         s.textures[out.normal_texture.to_u64()].normals = true
+        out.normal_at = placing_in(m, m.normal)
         let relief = if m.extras is .Some(e) { e.relief.clone() } else { "" }
         if relief == "carved" { out.flags |= MATERIAL_CARVED }
         else if relief == "shadows" { out.flags |= MATERIAL_RELIEF }
     }
     out.emissive_texture = use_texture(mut s, g, pictures, m.emissive_texture, true)
+    out.emissive_at = placing_in(m, m.emissive_texture)
     if m.extras is .Some(e) {
         out.dust = e.dust.to_f32()
         out.dye.keeps = 1.0 - e.gray.to_f32()
@@ -241,13 +253,16 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
         if e.layer == "hair" { out.flags |= MATERIAL_HAIR }
         if e.layer == "strands" { out.flags |= MATERIAL_HAIR | MATERIAL_STRANDS }
         if e.layer == "eyes" { out.flags |= MATERIAL_EYE }
-        out.strand_texture = use_texture(mut s, g, pictures, e.strands, false)
+        if e.layer == "head" || e.layer == "hair" { out.strand_texture = use_texture(mut s, g, pictures, e.strands, false) }
         out.fabric = fabric_number(e.fabric)
         out.fabric_texture = use_texture(mut s, g, pictures, e.fabrics, false)
         out.stones = use_texture(mut s, g, pictures, e.stones, false)
         if out.stones != NO_TEXTURE { s.textures[out.stones.to_u64()].stones = true }
         out.threads = Threads.read(e.threads, e.bolt) ?? Threads.Unsaid
-        if e.layer == "head" || e.layer == "body" { out.flags |= MATERIAL_PERSON }
+        if e.layer == "head" || e.layer == "body" || e.layer == "skin" { out.flags |= MATERIAL_PERSON }
+        if e.layer == "body" || e.layer == "cloth" { out.flags |= MATERIAL_WORN }
+        out.head = e.layer == "head"
+        if e.scanned { out.pits = SCAN_PITS }
     }
     let spec_gloss = false
     let mirrors: f32 = 0.04
@@ -259,13 +274,9 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
             out.roughness = 1.0 - p.gloss.to_f32()
             out.base_texture = use_texture(mut s, g, pictures, p.diffuse_texture, true)
             out.specular_texture = use_texture(mut s, g, pictures, p.specular_texture, true)
+            out.specular_at = placing_in(m, p.specular_texture)
         }
         if e.specular is .Some(x) { mirrors *= x.factor.to_f32() }
-        if e.thin is .Some(x) { if x.factor > 0.0 {
-            out.flags |= MATERIAL_CLOTH
-            out.passes = x.factor.to_f32()
-            if x.color is .Some(c) { out.passes_color = .Some(vec3_or(c, math.Vec3.ONE)) }
-        } }
         if e.strength is .Some(x) { out.emissive = out.emissive.scale(x.strength.to_f32()) }
         if e.coat is .Some(x) {
             out.coat = x.factor.to_f32()
@@ -279,7 +290,10 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
                     out.depth = v.distance.to_f32()
                 }
                 if e.index is .Some(x) { out.index = x.ior.to_f32() }
-                if m.extras is .Some(x) { out.index /= x.around.to_f32() }
+                if m.extras is .Some(x) {
+                    out.index /= x.around.to_f32()
+                    if x.drink { out.liquid = .Drink }
+                }
             }
         }
     }
@@ -297,18 +311,47 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
         out.roughness = p.roughness.to_f32()
         out.base_texture = use_texture(mut s, g, pictures, p.base_texture, true)
         out.specular_texture = use_texture(mut s, g, pictures, p.texture, false)
+        out.specular_at = placing_in(m, p.texture)
         if out.specular_texture != NO_TEXTURE { s.textures[out.specular_texture.to_u64()].rough = true }
     }
     if out.flags & MATERIAL_PERSON != 0 {
         if m.extras is .Some(e) {
             out.specular_texture = use_texture(mut s, g, pictures, e.gloss, false)
-            // What is not skin is hair on a head, and cloth elsewhere.
-            out.roughness = if e.layer == "head" { 0.5 } else { 0.92 }
+            out.specular_at = Placing {}
+            // That of hair. Cloth and skin take theirs from the picture.
+            if out.head { out.roughness = 0.5 }
         }
     }
     if out.flags & MATERIAL_HAIR != 0 { out.roughness = 0.4 }
+    if passing(m) is .Some(x) {
+        let share = x.factor.to_f32()
+        if out.matter == .Leaves {
+            // How light gets through leaves follows from what they give back.
+            out.base = out.base.scale(1.0 - share)
+        } else {
+            if says_cloth(m) { out.flags |= MATERIAL_CLOTH }
+            out.passes = share
+            if x.color is .Some(c) { out.passes_color = .Some(vec3_or(c, math.Vec3.ONE)) }
+        }
+    }
     out
 }
+
+/// What a material says of light that it passes on to all sides of its other side, if it does.
+priv fn passing(m: GMaterial) -> Option<GThin> {
+    let .Some(e) = m.extensions else { return .None }
+    let .Some(x) = e.thin else { return .None }
+    if x.factor > 0.0 { .Some(x.clone()) } else { .None }
+}
+
+/// Whether it says that it is cloth: what it is woven of, or that it is a curtain or an awning.
+priv fn says_cloth(m: GMaterial) -> bool {
+    let .Some(e) = m.extras else { return false }
+    e.fabric != "" || e.fabrics is .Some(_) || e.is == "curtain" || e.is == "awning"
+}
+
+/// Whether light gets through it and nobody says through what.
+fn passes_unsaid(m: GMaterial) -> bool { passing(m) is .Some(_) && !says_cloth(m) && matter_of(m) != .Leaves }
 
 /// Where an accessor's first element is in its buffer, and the bytes from one element to the next.
 priv fn place(g: GFile, accessor: u64, tight: u64) -> (u64, u64, u64) {
@@ -507,9 +550,12 @@ priv fn skeleton(g: GFile, files: [std.bytes.Bytes], skin: GSkin) -> (Skeleton, 
             )
         })
     }
-    if skin.extras is .Some(f) && f.shifts.len() == skin.joints.len() * 3 {
-        let shifts = [math.Vec3.new(f.shifts[x.1 * 3].to_f32(), f.shifts[x.1 * 3 + 1].to_f32(), f.shifts[x.1 * 3 + 2].to_f32()) for x in depth]
-        out.fit = .Some(Fit { size: f.size.to_f32(), shifts, face: f.face.to_f32(), woman: f.woman })
+    if skin.extras is .Some(f) {
+        if f.shifts.len() == skin.joints.len() * 3 {
+            let shifts = [math.Vec3.new(f.shifts[x.1 * 3].to_f32(), f.shifts[x.1 * 3 + 1].to_f32(), f.shifts[x.1 * 3 + 2].to_f32()) for x in depth]
+            out.fit = .Some(Fit { size: f.size.to_f32(), shifts, face: f.face.to_f32() })
+        }
+        out.person = person_of(f, out.names)
     }
     out.joints = slot.clone()
     (out, slot)
@@ -613,8 +659,8 @@ fn clips_of(o: Opened, path: str) -> Vec<Clip> fails { BadFile } {
                 }
             }
         }
-        let speed = if a.extras is .Some(e) { e.speed.to_f32() } else { 0.0 }
-        out.push(Clip { name: a.name.clone(), seconds, speed, loops: if a.extras is .Some(e) { e.loops } else { true }, names: [o.g.nodes[n].name.clone() for n in nodes], poses })
+        let e = a.extras.clone() ?? GClipExtras {}
+        out.push(Clip { name: a.name.clone(), seconds, speed: (e.speed ?? 0.0).to_f32(), loops: e.loops ?? true, names: [o.g.nodes[n].name.clone() for n in nodes], poses })
     }
     out
 }
@@ -626,7 +672,9 @@ pub fn load_model(path: str) -> Scene needs { std.sys.Fs } fails { std.sys.IoErr
 pub fn load_model_as(m: FileModel) -> Scene needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let o = open_file(m.file, m.said)?
     o.leave_out(m.file, m.hidden)?
-    scene_of(o)
+    let s = scene_of(o)
+    s.files.insert(m.file.clone())
+    s
 }
 
 /// The scene in a file of which nobody has stated anything, as near as it can be shown, and what has to be stated before a game takes it.
@@ -681,7 +729,11 @@ fn Scene.add_statue(mut s: Scene, r: Rig) {
 }
 
 /// Adds what is in a `.gltf` or `.glb` file to a scene. Meshes with bones become rigs.
-pub fn Scene.add_gltf(mut s: Scene, path: str) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } { s.add_opened(open_file(path, [])?) }
+pub fn Scene.add_gltf(mut s: Scene, path: str) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let o = open_file(path, [])?
+    s.files.insert(path.clone())
+    s.add_opened(o)
+}
 
 fn Scene.add_opened(mut s: Scene, o: Opened) {
     let g = o.g
@@ -721,7 +773,7 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
                 for k in 0..a.count { s.indices.push(k.to_u32()) }
             }
             if p.attributes.tangent is .None && p.attributes.uv is .Some(_) && p.material is .Some(m) {
-                if m < g.materials.len() && g.materials[m].normal is .Some(_) { s.find_tangents(first_vertex, first_index) }
+                if m < g.materials.len() && g.materials[m].normal is .Some(_) { s.find_tangents(first_vertex, first_index, s.materials[first_material + m].normal_at) }
             }
             s.meshes.push(Mesh {
                 first_vertex: first_vertex.to_u32()
@@ -876,6 +928,31 @@ test "a model says what its clothes are made of" {
     assert made[2].threads == Threads.Bolt { wide: 0.5, high: 0.25, turn: std.f32.PI * 0.5 }
 }
 
+test "a layer says what is skin, clothes, hair and eyes, however rough it is and whatever pictures it has" {
+    let s = Scene.new()
+    let layers: [(str, u32, bool); 10] = [
+        ("body", MATERIAL_PERSON | MATERIAL_WORN, false), ("head", MATERIAL_PERSON, true), ("skin", MATERIAL_PERSON, false), ("cloth", MATERIAL_WORN, false), ("hair", MATERIAL_HAIR, true)
+        ("strands", MATERIAL_HAIR | MATERIAL_STRANDS, false), ("eyes", MATERIAL_EYE, false), ("glasses", 0, false), ("lashes", 0, false), ("", 0, false)
+    ]
+    let looks = std.text.join(["{\"pbrMetallicRoughness\":{\"roughnessFactor\":0.95},\"extras\":{\"layer\":\"${x.0}\",\"strands\":{\"index\":0}}}" for x in layers], ",")
+    let g = std.json.decode<GFile>("{\"textures\":[{\"source\":0}],\"materials\":[$looks]}")?
+    let pictures = [TextureFile { path: "a.png", srgb: false }]
+    for i in 0..layers.len() {
+        let m = material(mut s, g, pictures, g.materials[i])
+        assert m.flags & (MATERIAL_PERSON | MATERIAL_WORN | MATERIAL_HAIR | MATERIAL_STRANDS | MATERIAL_EYE) == layers[i].1
+        assert (m.strand_texture != NO_TEXTURE) == layers[i].2 && m.head == (layers[i].0 == "head") && m.pits == 0.0
+    }
+    let scan = std.json.decode<GFile>("{\"materials\":[{\"extras\":{\"layer\":\"head\",\"scanned\":true}}]}")?
+    assert material(mut s, scan, [], scan.materials[0]).pits == SCAN_PITS
+}
+
+test "a drink says that it is one, and other glass is none" {
+    let s = Scene.new()
+    let clear = "\"extensions\":{\"KHR_materials_transmission\":{\"transmissionFactor\":1.0},\"KHR_materials_volume\":{\"thicknessFactor\":1.0}}"
+    let g = std.json.decode<GFile>("{\"materials\":[{$clear,\"extras\":{\"is\":\"glass\",\"drink\":true}},{$clear,\"extras\":{\"is\":\"glass\"}}]}")?
+    assert [material(mut s, g, [], x).liquid for x in g.materials] == [Liquid.Drink, Liquid.None]
+}
+
 test "a light says when it shines, and has the color and the strength of its file" {
     let s = Scene.new()
     let g = std.json.decode<GFile>("{\"textures\":[{\"source\":0}],\"materials\":[{\"name\":\"shop\",\"emissiveFactor\":[2,1,0.5],\"extras\":{\"shines\":\"night\"}},{\"name\":\"shop\",\"emissiveFactor\":[2,1,0.5],\"extras\":{\"shines\":\"dims\"}},{\"emissiveFactor\":[2,1,0.5],\"emissiveTexture\":{\"index\":0}},{\"emissiveFactor\":[1,0.5,0.25],\"extensions\":{\"KHR_materials_emissive_strength\":{\"emissiveStrength\":2}}},{\"name\":\"cross\",\"emissiveFactor\":[0,4,0],\"extras\":{\"shines\":\"runs\"}}]}")?
@@ -911,7 +988,21 @@ test "a model says how much light its thin cloth passes on, and in which color" 
     let thin = "\"extensions\":{\"KHR_materials_diffuse_transmission\":"
     let g = std.json.decode<GFile>("{\"materials\":[{$thin{\"diffuseTransmissionFactor\":0.25}}},{$thin{\"diffuseTransmissionFactor\":0.5,\"diffuseTransmissionColorFactor\":[1,0.5,0]}},\"extras\":{\"fabric\":\"cotton\"}},{$thin{}}},{}]}")?
     let m = [material(mut s, g, [], x) for x in g.materials]
-    assert [x.is_thin() for x in m] == [true, true, false, false]
+    assert [x.passes_light() for x in m] == [true, true, false, false]
     assert m[0].passes == 0.25 && m[0].passes_color is .None && !m[0].opens()
     assert m[1].passes_color == .Some(math.Vec3.new(1.0, 0.5, 0.0)) && m[1].opens()
+}
+
+test "what passes light is cloth when it says so, and leaves are leaves" {
+    let s = Scene.new()
+    let of: fn(str) -> str = { says => "{\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.4,0.6,0.2,1]},\"extensions\":{\"KHR_materials_diffuse_transmission\":{\"diffuseTransmissionFactor\":0.5}},\"extras\":{$says}}" }
+    let all: Vec<str> = [of(""), of("\"like\":\"fabric\""), of("\"is\":\"leaves\""), of("\"fabric\":\"silk\""), of("\"fabric\":\"none\""), of("\"is\":\"curtain\""), of("\"is\":\"awning\"")]
+    let g = std.json.decode<GFile>("{\"materials\":[${std.text.join(all, ",")}]}")?
+    let m = [material(mut s, g, [], x) for x in g.materials]
+    assert [x.is_thin() for x in m] == [false, false, false, true, true, true, true]
+    assert [passes_unsaid(x) for x in g.materials] == [true, true, false, false, false, false, false]
+    let color = math.Vec3.new(0.4, 0.6, 0.2)
+    for i in 0..m.len() { if i != 2 { assert m[i].passes_light() && m[i].passes == 0.5 && m[i].base == color } }
+    // What leaves let through is missing from what they give back.
+    assert !m[2].passes_light() && m[2].flags & MATERIAL_FOLIAGE != 0 && m[2].base.distance(color.scale(0.5)) < 1.0e-6
 }

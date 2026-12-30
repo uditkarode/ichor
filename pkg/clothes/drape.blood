@@ -21,18 +21,16 @@ pub struct Drape {
     pub lies: Vec<Drawn>
 }
 
-/// Whether a garment is worn on the hips or legs, so that others can be tucked into it.
-priv fn Garment.takes_in(g: Garment) -> bool { !g.sits.any(|s| { let l = LEVELS[s.level.to_u64()]; !(l == "waist" || l == "hips" || l == "crotch") }) }
-
-/// The numbers of the garments from the skin outward. What is tucked in is put on before what it goes into.
+/// The numbers of the garments from the skin outward. What is tucked in is put on before what it goes into, which is the outermost one below it that takes
+/// others in.
 pub fn layers_of(outfit: [(Garment, bool)]) -> Vec<u64> {
     let out: Vec<u64> = []
     for order in 0..=MOST_ORDER.to_u32() { for i in 0..outfit.len() { if outfit[i].0.order == order { out.push(i) } } }
-    for i in 0..outfit.len() {
+    for i in out.clone() {
         if !outfit[i].1 { continue }
         let own = out.find_index(|k| k == i) ?? 0
-        let into = out.find_index(|k| outfit[k].0.takes_in()) ?? own
-        if into >= own { continue }
+        let into = own
+        for k in 0..own { if outfit[out[k]].0.takes_in { into = k } }
         for k in into..own { out[own + into - k] = out[own + into - k - 1] }
         out[into] = i
     }
@@ -131,6 +129,9 @@ pub fn Body.drape(b: Body, outfit: [(Garment, bool)], size: f32, before: Option<
     for (g, _) in outfit { for p in g.panels { if crotch < thighs && (p.limb() == Limb.LeftLeg || p.limb() == Limb.RightLeg) {
         fail Fault { at: "${g.name}: pattern.panels.${p.name}.around", why: "it goes around one leg, and the solid of this body has none that are apart from each other above the middle of the thighs, as under a skirt", right: "a body with two legs, or a garment without pieces around single legs" }
     } } }
+    for i in 0..n { if outfit[i].1 && ![k for k in 0..n if k != i].any(|k| outfit[k].0.takes_in) {
+        fail Fault { at: "${outfit[i].0.name}: tucked", why: "it is tucked in, and nothing that is worn with it takes it in", right: "\"takes_in\": true in the file of what it goes into, such as trousers, or a garment that is not tucked in" }
+    } }
     let t = tailor(outfit, m, size)?
     let skin = b.clone()
     let s = skin.stand(m)
@@ -143,7 +144,7 @@ pub fn Body.drape(b: Body, outfit: [(Garment, bool)], size: f32, before: Option<
     for k in 0..layers.len() {
         let i = layers[k]
         let room = Room { rim: -std.f32.MAX, around: [] }
-        if outfit[i].1 { for o in layers[k + 1..] { if outfit[o].0.takes_in() { room.shut(t.garments[o], t.layouts[o], b.floor) } } }
+        if outfit[i].1 { for o in layers[k + 1..] { if outfit[o].0.takes_in { room.shut(t.garments[o], t.layouts[o], b.floor) } } }
         if room.around.len() > 0 { rooms[i] = room.digest() }
         let same: Option<u64> = .None
         if before is .Some(d) { if still && k < known.len() {

@@ -12,7 +12,7 @@ priv fn rails() -> Motion fails { MotionError } {
     Motion.new(s, [], [7], [])?
 }
 
-priv fn deck_of(x: f32, y: f32, z: f32) -> Form { Form { size: math.Vec3.new(x, y, z), middle: math.Vec3.new(0.0, y * 0.5, 0.0), kind: 3 } }
+priv fn deck_of(x: f32, y: f32, z: f32) -> Form { Form { white: 0.2, size: math.Vec3.new(x, y, z), middle: math.Vec3.new(0.0, y * 0.5, 0.0), kind: 3 } }
 priv fn facing(heading: f32) -> math.Quat { math.Quat.from_rotation_y(-heading) }
 
 test "whoever and whatever stands on a platform goes with it, without sliding" {
@@ -33,7 +33,7 @@ test "whoever and whatever stands on a platform goes with it, without sliding" {
         at = math.Vec3.new(8.0, 3.0, 0.0).scale(t * t * (3.0 - 2.0 * t))
         m.walk(mut p, math.Vec3.ZERO, 0.0, TICK)?
         m.step(TICK)?
-        m.put(deck, math.Vec3.new(-10.0, 0.1, 0.0).add(at), math.Quat.IDENTITY)?
+        m.put(deck, math.Vec3.new(-10.0, 0.1, 0.0).add(at), math.Quat.IDENTITY, false)?
         m.carry(mut p, TICK)?
         worst = std.f32.max(worst, p.at.sub(begun.0).sub(at).length())
         assert p.on_ground
@@ -47,6 +47,19 @@ test "whoever and whatever stands on a platform goes with it, without sliding" {
     assert m.where_is(box)?.at.sub(begun.1).sub(at).length() < 0.03
 }
 
+test "a platform that is put elsewhere leaves whoever stands on it where they are, however near that is" {
+    for placed in [false, true] {
+        let m = rails()?
+        let deck = m.add_thing(Thing { name: "deck", forms: [deck_of(3.0, 0.2, 3.0)], at: math.Vec3.new(-5.0, 0.0, 0.0) })?
+        let p = Pawn.new(math.Vec3.new(-5.0, 0.2, 0.0))
+        for _ in 0..30 { m.walk(mut p, math.Vec3.ZERO, 0.0, TICK)? }
+        m.step(TICK)?
+        m.put(deck, math.Vec3.new(-4.5, 0.0, 0.0), math.Quat.IDENTITY, placed)?
+        m.carry(mut p, TICK)?
+        assert (p.at.x - (if placed { -5.0 } else { -4.5 })).abs() < 0.01
+    }
+}
+
 test "a wheel that turns takes them around and turns their view" {
     let m = rails()?
     let disc = m.add_thing(Thing { name: "disc", forms: [deck_of(4.0, 0.2, 4.0)], at: math.Vec3.new(-5.0, 0.0, 0.0) })?
@@ -56,7 +69,7 @@ test "a wheel that turns takes them around and turns their view" {
     for i in 0..180 {
         m.walk(mut p, math.Vec3.ZERO, 0.0, TICK)?
         m.step(TICK)?
-        m.put(disc, math.Vec3.new(-5.0, 0.0, 0.0), facing((i.to_f32() + 1.0) / 180.0 * std.f32.PI * 0.5))?
+        m.put(disc, math.Vec3.new(-5.0, 0.0, 0.0), facing((i.to_f32() + 1.0) / 180.0 * std.f32.PI * 0.5), false)?
         m.carry(mut p, TICK)?
         view += p.turned
     }
@@ -75,7 +88,7 @@ test "someone who jumps on a platform comes down on it again" {
         x += 5.0 * TICK
         m.walk(mut p, math.Vec3.ZERO, if i == 20 { JUMP } else { 0.0 }, TICK)?
         m.step(TICK)?
-        m.put(deck, math.Vec3.new(x, 0.0, 0.0), math.Quat.IDENTITY)?
+        m.put(deck, math.Vec3.new(x, 0.0, 0.0), math.Quat.IDENTITY, false)?
         m.carry(mut p, TICK)?
         flew = flew || !p.on_ground
     }
@@ -92,7 +105,7 @@ test "the side of a train pushes someone ahead, and someone between it and a wal
         for _ in 0..1200 {
             if x + 2.0 > 5.9 || pressed is .Some(_) { break }
             x += speed * TICK
-            m.put(train, math.Vec3.new(x, 0.0, 0.0), math.Quat.IDENTITY)?
+            m.put(train, math.Vec3.new(x, 0.0, 0.0), math.Quat.IDENTITY, false)?
             m.walk(mut p, math.Vec3.ZERO, 0.0, TICK)?
             m.step(TICK)?
             // Never inside of it.
@@ -117,7 +130,7 @@ test "what comes down on someone is told before it is inside of them, and they s
         for _ in 0..600 {
             if p.pressed is .Some(_) || y < 1.0 { break }
             y -= speed * TICK
-            m.put(press, math.Vec3.new(0.0, y, 0.0), math.Quat.IDENTITY)?
+            m.put(press, math.Vec3.new(0.0, y, 0.0), math.Quat.IDENTITY, false)?
             m.walk(mut p, math.Vec3.ZERO, 0.0, TICK)?
             m.step(TICK)?
         }

@@ -36,12 +36,12 @@ priv fn write_lying(path: str, d: ichor.clothes.Drape, solid: ichor.scene.RigSol
     std.sys.Fs.write(path, bytes)?
 }
 
-/// What `trials dress` does: `keep=FOLDER` is where the drape goes.
+/// What `trials dress` does: `keep=FOLDER` is where the drape goes, and `size` how many meters the points of the cloth are apart.
 fn dress(g: Given) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, ichor.scene.BadFile, ichor.gpu.GpuError } {
     let who = someone(g)?
     let .Some(solid) = who.rig.solid else { return }
     let begun = std.perf.now_ns()
-    let d = try { ichor.clothes.drape(who.rig.skeleton, solid, who.outfit)? } catch { ichor.clothes.Fault { at, why, right } => fail ichor.gpu.GpuError { what: "$at: $why. $right" } }
+    let d = try { ichor.clothes.drape(who.rig.skeleton, solid, who.outfit, g.num("size", ichor.clothes.SIZE))? } catch { ichor.clothes.Fault { at, why, right } => fail ichor.gpu.GpuError { what: "$at: $why. $right" } }
     d.keep(g.word("keep", "build/drapes"), who.rig.skeleton, solid)?
     std.sys.Stdio.write_out("dressed in ${(std.perf.now_ns() - begun).to_f64() / 1.0e9} s\n")?
     for i in 0..d.sheets.len() { std.sys.Stdio.write_out("${d.sheets[i].name}: ${d.sheets[i].points.len()} points, sides ${d.lies[i].strain * 100.0}% too long on average, skin ${d.lies[i].out * 1000.0} mm through it, in the last ten steps the most restless piece went ${d.lies[i].moves * 1000.0} mm and the fastest point ${d.lies[i].fastest * 1000.0} mm\n")? }

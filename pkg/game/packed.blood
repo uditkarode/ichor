@@ -51,6 +51,3 @@ priv fn copy_scripts(from_: str, to: str, names: [str]) needs { std.sys.Fs } fai
         for end in ["", ".map"] { let _ = std.sys.Fs.copy_file(std.path.join(from_, "$n$end"), "$path$end")? }
     }
 }
-
-/// Whether a game has kernels, compiled or not.
-fn has_kernels(f: Folders) -> bool needs { std.sys.Fs } fails { Broken, std.sys.IoError } { if f.packed { read_pack(f.engine)?.kernels.len() > 0 } else { rust_files(f)?.len() > 0 } }

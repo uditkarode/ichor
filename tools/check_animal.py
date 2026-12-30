@@ -53,15 +53,17 @@ TOLD = {
 }
 
 
-def model(path):
-    """Writes the animal of boxes, with a walk in which each leg swings, a clip in which it stands, and one that is of no use."""
+def model(path, ahead=0):
+    """Writes the animal of boxes, with a walk in which each leg swings, a clip in which it stands, and one that is of no use, in which it
+    also bends its chest down. `ahead` moves its front legs away from the chest."""
     g = Gltf("tools/check_animal.py")
     names = [b[0] for b in BONES]
+    places = {n: PLACES[n] + [ahead * n.startswith("arm"), 0, 0] for n in names}
     pos, nor, on, tris = [], [], [], []
-    for i, (name, _, place, half) in enumerate(BONES):
+    for i, (name, _, _, half) in enumerate(BONES):
         if half:
             tris.append(FACES + 8 * len(pos))
-            pos.append(np.array(place) + CORNERS * half)
+            pos.append(places[name] + CORNERS * half)
             nor.append(CORNERS / 3**0.5)
             on.append(np.full(8, i))
     pos, nor, on = (np.concatenate(x) for x in (pos, nor, on))
@@ -72,8 +74,8 @@ def model(path):
     collar = on[tris[:, 0]] == names.index("throat")
     parts = [{"attributes": shape, "indices": g.add(tris[mine].ravel(), "SCALAR", 5125), "material": k} for k, mine in enumerate((~collar, collar))]
     back = np.tile(np.eye(4), (len(names), 1, 1))
-    back[:, :3, 3] = [-PLACES[n] for n in names]
-    beside = [PLACES[n] - (PLACES[up] if up else 0) for n, up, _, _ in BONES]
+    back[:, :3, 3] = [-places[n] for n in names]
+    beside = [places[n] - (places[up] if up else 0) for n, up, _, _ in BONES]
     g.g |= {
         # As exporters write it, which leave out that it is no metal.
         "materials": [{"name": "coat", "pbrMetallicRoughness": {"baseColorFactor": [0.4, 0.3, 0.2, 1]}}, {"name": "collar", "pbrMetallicRoughness": {"metallicFactor": 1.0, "roughnessFactor": 0.3}}],
@@ -89,8 +91,10 @@ def model(path):
     at = g.floats(times[:, None], "SCALAR", {"min": [0.0], "max": [1.0]})
     for clip, much in (("Take 001", 0.35), ("Take 002", 0.0), ("Take 003", 0.1)):
         made = {"name": clip, "samplers": [], "channels": []}
-        for bone, late in (("arm_a_l", 0.0), ("arm_a_r", 0.5), ("thigh_a_l", 0.5), ("thigh_a_r", 0.0)):
-            swing = much * np.sin(2 * np.pi * (times + late))
+        turns = {bone: much * np.sin(2 * np.pi * (times + late)) for bone, late in (("arm_a_l", 0.0), ("arm_a_r", 0.5), ("thigh_a_l", 0.5), ("thigh_a_r", 0.0))}
+        if clip == "Take 003":
+            turns["breast"] = -0.8 * np.sin(np.pi * times)
+        for bone, swing in turns.items():
             made["samplers"].append({"input": at, "output": g.floats(Rotation.from_euler("z", swing[:, None]).as_quat(), "VEC4")})
             made["channels"].append({"sampler": len(made["samplers"]) - 1, "target": {"node": names.index(bone), "path": "rotation"}})
         g.g["animations"].append(made)
@@ -249,8 +253,26 @@ def other_ways(t):
     assert facts["hips"] == 0 and g["nodes"][0]["name"].endswith(" back")
 
 
+def lent(t):
+    """The paws of a borrower are turned as those of the other animal, also when its trunk has to be turned for its shoulders."""
+    assert t.says(but("clips", "Take 003", to={"does": "sniff", "loops": False}))["ok"]
+    model(t.path, ahead=15)
+    t.file.write_text(json.dumps(TOLD | {"borrow": {"sniff": "boxes"}}))
+    assert creature_add.add(t.path, t.game, "borrower")["ok"]
+    find = creature_add.finder([t.game / "assets/figures"])
+
+    def turns(name, bones):
+        c = find(name)
+        at = next(m.at for m in c.clips if m.label == "sniff")
+        return np.stack([at[:, b, :3, :3] @ c.rest[b, :3, :3].T for b in bones(c)])
+
+    trunks, paws = ([turns(name, bones) for name in ("boxes", "borrower")] for bones in (lambda c: [c.hips], lambda c: [leg.bones[-1] for leg in c.legs]))
+    assert np.abs(trunks[0] - trunks[1]).max() > 0.1
+    assert np.abs(paws[0] - paws[1]).max() < 0.02
+
+
 def main():
-    for check in (first_time, whole, one_missing, wrong, other_ways):
+    for check in (first_time, whole, one_missing, wrong, other_ways, lent):
         with tempfile.TemporaryDirectory() as folder:
             check(Trial(pathlib.Path(folder)))
         print("ok", check.__name__, flush=True)

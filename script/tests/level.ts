@@ -158,7 +158,7 @@ test("what a room is made of", () => {
   const { refused, base: b } = base(mossy, scenes, ["moss"])
   holds(refused.length === 0 && b.boxes.some(x => x.material === "moss"), "a room can have a material of the game")
   holds(b.cuts.some(c => c.at[1] - c.half[1] < -0.05 && c.half[0] > 1.9), "the ground is taken away where its floor is")
-  refuses(mossy, "areas.cellar", "moss", "plaster")
+  refuses(mossy, "areas.cellar", "moss", "brass")
 })
 test("rooms on rooms, and on a turned hall", () => {
   const { level, refused, filled } = make({ base: "hall", areas: { office: room("4x3 m", { north_of: "hall", door_to: "hall" }), store: room("2.5x2.5 m", { east_of: "office", door_to: "office" }) }, things: { safe: put("safe", { in: "store" }) }, start: "yard.middle" })

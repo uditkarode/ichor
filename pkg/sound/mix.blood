@@ -28,12 +28,10 @@ priv const MASKED_OUTSIDE: f32 = 0.12
 
 /// How fast followers come after their goals, as a rate a second.
 priv const PULL: f32 = 25.0
-/// A goal that moves farther than this at once, in meters, has jumped and did not travel.
-priv const LEAP: f32 = 5.0
 
 fn Follower.new(at: math.Vec3) -> Follower { Follower { at, goal: at } }
 
-fn Follower.aim(mut f: Follower, goal: math.Vec3) { if goal.distance(f.goal) > LEAP { f = Follower.new(goal) } else { f.goal = goal } }
+fn Follower.aim(mut f: Follower, goal: math.Vec3) { f.goal = goal }
 
 fn Follower.advance(mut f: Follower, seconds: f32) {
     let off = f.at.sub(f.goal)
@@ -235,6 +233,16 @@ pub fn Mixer.seed(mut m: Mixer) -> u32 {
 }
 
 pub fn Mixer.move_to(mut m: Mixer, id: u64, at: math.Vec3) { for v in mut m.voices { if v.id == id { v.at = at } } }
+/// The same for what was put there and did not move there.
+pub fn Mixer.put_at(mut m: Mixer, id: u64, at: math.Vec3) {
+    for v in mut m.voices {
+        if v.id != id { continue }
+        v.at = at
+        v.heard_at = Follower.new(at)
+    }
+}
+/// The next head is where the listener was put, and they did not move there.
+pub fn Mixer.put_ear(mut m: Mixer) { m.head = .None }
 pub fn Mixer.has(m: Mixer, id: u64) -> bool {
     for v in m.voices { if v.id == id { return true } }
     false

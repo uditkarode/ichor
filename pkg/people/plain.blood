@@ -378,6 +378,10 @@ test "the files of a plain body are read as a figure with bones, levels and a so
         assert s.rigs.len() == 1 && s.rigs[0].details == 2 && s.rigs[0].parts.len() == 2 && s.instances.len() == 0
         let k = s.rigs[0].skeleton
         assert k.names.len() == 81
+        let figure = ichor.scene.Scene.new()
+        figure.add_figure_file("/plain/plain.gltf", false)?
+        let .Some(who) = figure.rigs[0].skeleton.person else { assert false }
+        assert who.height == PLAIN_HEIGHT && who.eyes == PLAIN_EYES && who.ball == PLAIN_BALL && who.moves == .Man
         // At rest each bone leaves the skin where it was made.
         let m: Vec<u32> = []
         k.matrices(k.places(k.rest), mut m)

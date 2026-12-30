@@ -23,6 +23,9 @@ test "what goes into a hand says how that has it" {
         let where = tried_kind(box_with("carry: true, hold: { grip: \"handle\", thumb: \"left\" }"), [])?
         assert where.contains("the hold of jug lacks `at`")
         let thumb = tried_kind(box_with("carry: true, hold: { grip: \"flat\" }"), [])?
+        let ahead = tried_kind(box_with("carry: true, hold: { grip: \"ahead\", at: [0, 0, 0] }"), [])?
+        assert ahead.contains("the hold of jug lacks `thumb`") && ahead.contains("\"valid\":[\"front\",\"top\"]")
+        assert tried_kind(box_with("carry: true, hold: { grip: \"ahead\", at: [0, 0, 0], thumb: \"left\" }"), [])?.contains("the hold of jug says thumb: \\\"left\\\"")
         assert thumb.contains("the hold of jug lacks `thumb`") && thumb.contains("\"valid\":[\"top\",\"bottom\",\"front\",\"back\",\"left\",\"right\"]")
         // What is only given by a rule is asked for when that happens, and what is worn needs none.
         let given = tried_kind(box_with("label: \"jug\""), [playing("player.give(\"jug\")")])?
@@ -104,7 +107,7 @@ test "what drives, is climbed, is opened or sat on says where" {
         assert shut.contains("jug turns on its hinge when someone uses it, and neither its kind nor its model says where a hand has it: with `handle`") && shut.contains("\"example\":\"handle: [-0.38, 1, -0.0")
         assert tried_kind(opens, [("assets/jug.ts", door("handle: [-0.38, 1, -0.06],"))])?.contains("\"ok\":true")
 
-        let ann = ("kinds/ann.ts", "import { character } from \"ichor\"\nexport default character({ figure: \"Ann\" })\n")
+        let ann = ("kinds/ann.ts", "import { character } from \"ichor\"\nexport default character({ figure: \"Ann\", most: 1 })\n")
         let sits = playing("const ann = world.spawn(\"ann\", { at: [1, 0, 0] }); bot.wait(0.1); ann.sit(\"jug\"); bot.wait(4); expect(ann.task === \"sit\", \"Ann sits\")")
         assert tried_kind(box_with("label: \"jug\""), [ann.clone(), sits.clone()])?.contains("nobody can sit on jug, because neither its kind nor its model says where: with `seat`")
         assert tried_kind(box_with("seat: [0, 0.2, 0]"), [ann, sits])?.contains("\"ok\":true,\"passed\":1")

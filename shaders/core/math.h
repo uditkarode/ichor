@@ -121,3 +121,7 @@ float4 unpack_color(uint p) {
     float4 v = float4(float(p & 255u), float((p >> 8) & 255u), float((p >> 16) & 255u), float(p >> 24)) / 255.0f;
     return float4(v.xyz * v.xyz, v.w);
 }
+
+// A number as one without a sign that is larger for larger numbers, for `atomic_least` and `atomic_most`, and back.
+uint ordered(float x) { uint u = asuint(x); return (u >> 31) != 0u ? ~u : u | 0x80000000u; }
+float from_ordered(uint u) { return asfloat((u >> 31) != 0u ? u & 0x7fffffffu : ~u); }

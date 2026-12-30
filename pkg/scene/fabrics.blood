@@ -18,13 +18,6 @@ fn fabric_rough(fabric: u32) -> f32 { match FABRICS[fabric.to_u64()] { "satin" =
 
 /// Where tools/fabrics.py puts the pictures of threads, two for each fabric.
 priv const THREADS: str = "assets/fabrics"
-/// The fabrics that the masks of people number from 1 on where no material says it, as `worn_fabric` in the shaders has them.
-priv const WORN: [str; 3] = ["jersey", "twill", "cotton"]
-/// Rougher than this is what people wear, as `CLOTH_ROUGHNESS` in the shaders.
-priv const WORN_ROUGHNESS: f32 = 0.9
-
-/// Whether it is a person's, whose mask says what is worn.
-priv fn Material.is_masked(m: Material) -> bool { m.flags & MATERIAL_PERSON != 0 && m.specular_texture != NO_TEXTURE && (m.strand_texture == NO_TEXTURE || m.roughness > WORN_ROUGHNESS) }
 
 /// What all of it is made of by now, or 0.
 pub fn Material.fabric_now(m: Material) -> u32 { m.tuned.fabric ?? m.fabric }
@@ -44,7 +37,7 @@ fn Threads.read(word: str, bolt: [f64]) -> Option<Threads> {
 }
 
 /// Whether some of it can be made of a fabric.
-pub fn Material.is_cloth(m: Material) -> bool { m.fabric_now() != 0 || m.fabric_picture() != NO_TEXTURE || (m.tuned.fabric is .None && m.is_masked()) }
+pub fn Material.is_cloth(m: Material) -> bool { m.fabric_now() != 0 || m.fabric_picture() != NO_TEXTURE }
 
 /// The fabrics that things here can be made of.
 priv fn Scene.fabrics_used(s: Scene) -> Vec<str> {
@@ -53,39 +46,49 @@ priv fn Scene.fabrics_used(s: Scene) -> Vec<str> {
     for m in s.materials {
         used[m.fabric_now().to_u64()] = true
         if m.fabric_picture() != NO_TEXTURE { for i in 0..used.len() { used[i] = true } }
-        if m.tuned.fabric is .None && m.is_masked() { for name in WORN { used[fabric_number(name).to_u64()] = true } }
     }
     [FABRICS[i].clone() for i in 1..FABRICS.len() if used[i]]
 }
 
 priv fn thread_pictures(name: str) -> Vec<TextureFile> { [TextureFile { path: "$THREADS/${name}_$kind.dds", srgb: false } for kind in ["lean", "look"]] }
 
-priv fn has_threads(name: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } { thread_pictures(name).all(|p| std.sys.Fs.exists(p.path)?) }
-
 /// The fabrics whose threads are loaded with it.
 pub fn Scene.fabrics_loaded(s: Scene) -> Vec<str> { if s.tunes { [FABRICS[i].clone() for i in 1..FABRICS.len()] } else { s.fabrics_used() } }
 
+/// Refuses fabrics whose pictures have not been made.
+priv fn need_threads(names: [str]) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let bare: Vec<str> = []
+    let first: Option<str> = .None
+    for name in names {
+        for p in thread_pictures(name) {
+            if std.sys.Fs.exists(p.path)? { continue }
+            if first is .None { first = .Some(p.path.clone()) }
+            if !bare.contains(name) { bare.push(name.clone()) }
+        }
+    }
+    if first is .Some(path) { fail BadFile { path: path.clone(), why: "it is not there, and cloth of ${std.text.join(bare, ", ")} is drawn from pictures of its threads. Make them with: uv run tools/fabrics.py ${std.text.join(bare, " ")}" } }
+}
+
 /// The pictures of the threads of all that is here.
-pub fn Scene.threads(s: Scene) -> Vec<TextureFile> needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn Scene.threads(s: Scene) -> Vec<TextureFile> needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let out: Vec<TextureFile> = []
-    for name in s.fabrics_used() { if has_threads(name)? { out.append_move(thread_pictures(name)) } }
+    let used = s.fabrics_used()
+    need_threads(used)?
+    for name in used { out.append_move(thread_pictures(name)) }
     out
 }
 
-/// What to tell someone when cloth here has no threads up close: their pictures have not been made, or nothing says how they run.
-pub fn Scene.bare_cloth(s: Scene) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
-    let out: Vec<str> = []
-    let bare = [name.clone() for name in s.fabrics_loaded() if !has_threads(name)?]
-    if bare.len() > 0 { out.push("cloth has no threads up close, since $THREADS has no pictures for ${std.text.join(bare, ", ")}. uv run tools/fabrics.py makes them") }
+/// What to tell someone when cloth here has no threads up close because nothing says how they run.
+pub fn Scene.bare_cloth(s: Scene) -> Option<str> {
     let unsaid = ["\"${s.material_names[i]}\"" for i in 0..s.materials.len() if s.materials[i].is_cloth() && s.materials[i].threads == Threads.Unsaid]
-    if unsaid.len() > 0 { out.push("cloth has no threads up close, since nothing says how they run over ${std.text.join(unsaid, ", ")}. $SAY_THREADS") }
-    if out.len() == 0 { .None } else { .Some(std.text.join(out, "\n")) }
+    if unsaid.len() == 0 { .None } else { .Some("cloth has no threads up close, since nothing says how they run over ${std.text.join(unsaid, ", ")}. $SAY_THREADS") }
 }
 
 /// Adds two pictures for each fabric to the textures, and returns the number of the first one. A fabric that is not loaded has those
 /// of another one in its place.
-pub fn Scene.add_threads(mut s: Scene) -> u32 needs { std.sys.Fs } fails { std.sys.IoError } {
-    let there = [name.clone() for name in s.fabrics_loaded() if has_threads(name)?]
+pub fn Scene.add_threads(mut s: Scene) -> u32 needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let there = s.fabrics_loaded()
+    need_threads(there)?
     if there.len() == 0 { return NO_TEXTURE }
     let first = s.textures.len().to_u32()
     for i in 1..FABRICS.len() { s.textures.append_move(thread_pictures(if there.contains(FABRICS[i]) { FABRICS[i] } else { there[0] })) }
@@ -100,7 +103,7 @@ test "fabrics have the numbers that shaders know them by" {
     assert fabric_number("tin") == 0
 }
 
-test "threads run as something says" { provide { std.sys.MemFs } {
+test "threads run as something says" {
     assert Threads.read("", []) == .Some(Threads.Unsaid) && Threads.read("hang", []) == .Some(Threads.Hang)
     assert Threads.read("", [2.0, 0.5]) == .Some(Threads.Bolt { wide: 2.0, high: 0.5 })
     assert Threads.read("up", []) is .None && Threads.read("flat", [1.0, 1.0]) is .None
@@ -108,17 +111,42 @@ test "threads run as something says" { provide { std.sys.MemFs } {
 
     let s = Scene.new()
     let _ = s.add_material("coat", Material { fabric: 8 })
-    for kind in ["lean", "look"] { std.sys.Fs.make_dir_all(THREADS)?; std.sys.Fs.write("$THREADS/wool_$kind.dds", [])? }
-    let why = s.bare_cloth()? ?? ""
+    let why = s.bare_cloth() ?? ""
     assert why.contains("\"coat\"") && why.contains("\"threads\": \"flat\"")
     s.materials[0].threads = Threads.Hang
-    assert s.bare_cloth()? is .None
+    assert s.bare_cloth() is .None
+}
+
+/// What is said when the pictures of its threads are asked for, or nothing.
+priv fn refusal(s: Scene) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    try {
+        let _ = s.threads()?
+        ""
+    } catch {
+        BadFile { path, why } => "$path: $why"
+        _ => ?
+    }
+}
+
+test "a fabric whose pictures are not all there is refused with its name, the file and the command that makes it" { provide { std.sys.MemFs } {
+    let s = Scene.new()
+    assert refusal(s)? == "" && s.add_threads()? == NO_TEXTURE
+    let _ = s.add_material("coat", Material { fabric: fabric_number("wool") })
+    std.sys.Fs.make_dir_all(THREADS)?
+    std.sys.Fs.write("$THREADS/wool_lean.dds", [])?
+    let why = refusal(s)?
+    assert why.starts_with("assets/fabrics/wool_look.dds: ") && why.ends_with("uv run tools/fabrics.py wool")
+    s.fabrics_ready.push("denim")
+    let both = refusal(s)?
+    assert both.starts_with("assets/fabrics/denim_lean.dds: ") && both.ends_with("uv run tools/fabrics.py denim wool")
+    for name in ["wool", "denim"] { for kind in ["lean", "look"] { std.sys.Fs.write("$THREADS/${name}_$kind.dds", [])? } }
+    assert refusal(s)? == "" && s.threads()?.len() == 4
+    assert s.add_threads()? == 0 && s.textures.len() == 2 * (FABRICS.len() - 1)
 } }
 
 test "threads are only looked for on cloth" {
     assert Material { fabric: 3 }.is_cloth()
     assert Material { tuned: Tuned { fabric: .Some(3) } }.is_cloth() && !Material { fabric: 3, tuned: Tuned { fabric: .Some(0) } }.is_cloth()
-    assert Material { flags: MATERIAL_PERSON, specular_texture: 0 }.is_cloth()
-    assert !Material { flags: MATERIAL_PERSON, specular_texture: 0, strand_texture: 1, roughness: 0.5 }.is_cloth()
-    assert !Material { specular_texture: 0 }.is_cloth()
+    assert Material { fabric_texture: 2 }.is_cloth()
+    assert !Material { flags: MATERIAL_PERSON | MATERIAL_WORN, specular_texture: 0 }.is_cloth()
 }

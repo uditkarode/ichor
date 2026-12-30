@@ -56,10 +56,11 @@ fn Finder.new(pieces: u64, laid: [Laid]) -> Finder {
         let (low, high) = (math.Vec2.splat(std.f32.MAX), math.Vec2.splat(-std.f32.MAX))
         for t in laid { if t.piece.to_u64() == i { for q in t.at { low = low.min(q); high = high.max(q) } } }
         if low.x > high.x { low = math.Vec2.ZERO; high = math.Vec2.ZERO }
-        let across = ((high.x - low.x) / WIDE).to_u64() + 1
+        let last = high.sub(low).scale(1.0 / WIDE)
+        let across = last.x.to_u64() + 1
         f.low.push(low)
         f.across.push(across)
-        f.cells.push([[] for _ in 0..across * (((high.y - low.y) / WIDE).to_u64() + 1)])
+        f.cells.push([[] for _ in 0..across * (last.y.to_u64() + 1)])
     }
     for k in 0..laid.len() {
         let t = laid[k]
@@ -106,7 +107,7 @@ fn Finder.spot(f: Finder, piece: u32, p: math.Vec2) -> ichor.cloth.Spot {
 }
 
 /// What the details of one garment are made from.
-struct Maker { garment: view Garment, relief: Relief, finder: Finder, simulated: Vec<bool>, atlas: Atlas, level: Distance }
+struct Maker { garment: view Garment, relief: Relief, finder: Finder, simulated: Vec<bool>, covers: Vec<Overlap>, atlas: Atlas, level: Distance }
 
 /// A direction on a piece as the weft, the warp and the outside of the cloth have it.
 priv fn in_cloth(p: Panel, v: math.Vec3) -> math.Vec3 { math.Vec3.new(p.warp.y * v.x - p.warp.x * v.y, p.warp.x * v.x + p.warp.y * v.y, v.z) }
@@ -140,7 +141,10 @@ fn Maker.height(m: Maker, piece: u32, at: math.Vec2) -> f32 {
 }
 
 /// Hangs a vertex on the cloth. `normal` and `tangent` are directions on the piece, with z out of it.
-fn Maker.hang(m: Maker, piece: u32, at: math.Vec2, out: f32, normal: math.Vec3, tangent: math.Vec3) -> ichor.cloth.Wrap {
+fn Maker.hang(m: Maker, piece: u32, at: math.Vec2, out: f32, normal: math.Vec3, tangent: math.Vec3) -> ichor.cloth.Wrap { m.hang_at(piece, at, m.gives_way(piece, at, out), normal, tangent) }
+
+/// The same exactly so far out, whatever lies over it.
+priv fn Maker.hang_at(m: Maker, piece: u32, at: math.Vec2, out: f32, normal: math.Vec3, tangent: math.Vec3) -> ichor.cloth.Wrap {
     let (p, turn) = m.goes(piece, at)
     let on = m.garment.piece(p.piece)
     let n = in_cloth(on, turned_by(normal, turn)).normalize_or_zero()
@@ -152,7 +156,7 @@ fn Maker.hang(m: Maker, piece: u32, at: math.Vec2, out: f32, normal: math.Vec3, 
 fn Maker.fixed(m: Maker, piece: u32, at: math.Vec2, beside: math.Vec2, out: f32, normal: math.Vec3, tangent: math.Vec3) -> ichor.cloth.Wrap {
     let (p, turn) = m.goes(piece, at)
     let b = in_cloth(m.garment.piece(p.piece), turned_by(beside.extend(0.0), turn))
-    ichor.cloth.Wrap { beside: math.Vec2.new(b.x, b.y), ..m.hang(piece, at, out, normal, tangent) }
+    ichor.cloth.Wrap { beside: math.Vec2.new(b.x, b.y), ..m.hang_at(piece, at, out, normal, tangent) }
 }
 
 /// A piece of the drawn mesh before it hangs on the cloth: places on the piece with their heights, and where they lie on the bolt.
@@ -593,7 +597,7 @@ fn Maker.threads(m: Maker, piece: u32) -> Vec<Part> {
     }
     for f in m.garment.fastenings {
         if f.kind != "button" { continue }
-        if f.to is .Some(.Spot { piece: p, at }) { if p == piece { m.buttonhole(mut parts, piece, at, f.size, f.thread) } }
+        if f.to is .Some(.Spot { piece: p, at }) { if p == piece { m.buttonhole(mut parts, piece, at, f) } }
     }
     parts
 }
@@ -645,7 +649,13 @@ fn Maker.metal(m: Maker, f: Fastening) -> Vec<Part> {
         m.teeth(mut out, f)
         return [out]
     }
-    if f.kind == "button" { return m.button(f) }
+    match f.kind {
+        "button" => { return m.button(f) }
+        "snap" => { return m.snap(f) }
+        "hook" => { return m.hook(f) }
+        "tie" => { return m.tie(f) }
+        _ => {}
+    }
     let .Spot { piece, at } = f.at else { return [] }
     let top = m.highest(piece, at, r)
     if f.kind == "rivet" {
@@ -750,7 +760,8 @@ pub fn Garment.details(g: Garment, laid: [Laid], level: Distance) -> Details nee
     let finder = Finder.new(g.pieces(), laid)
     let simulated = [finder.has(i.to_u32()) for i in 0..g.pieces()]
     let atlas = g.atlas(relief)
-    let m = Maker { garment: g, relief, finder, simulated, atlas, level }
+    let covers = g.covers(relief, simulated)
+    let m = Maker { garment: g, relief, finder, simulated, covers, atlas, level }
     let pieces = [i.to_u32() for i in 0..g.pieces()]
     let grow: f32 = 1.0
     let out = Details { parts: [], atlas: m.atlas.clone() }

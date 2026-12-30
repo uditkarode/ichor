@@ -263,7 +263,7 @@ test "creases that cross each other are refused, and one that ends on another be
 test "creases bend, zips and buttons hold, and hems are thicker" {
     let more = ", \"creases\": [{\"panel\": \"front\", \"from\": [20, 0], \"to\": [20, 60], \"angle\": 40, \"toward\": \"outside\"}],
         \"hems\": [{\"panel\": \"front\", \"edge\": 0, \"fold\": 0.03, \"turns\": 2, \"rows\": 1, \"thread\": \"#ffffff\", \"from_edge\": 0.027, \"stitch\": 0.003}],
-        \"fastenings\": [{\"name\": \"fly\", \"kind\": \"zip\", \"at\": {\"panel\": \"front\", \"edge\": 2}, \"to\": {\"panel\": \"back\", \"edge\": 2}, \"size\": 0.005, \"of\": \"brass\"}, {\"kind\": \"button\", \"at\": {\"panel\": \"front\", \"at\": [3.3, 41.7]}, \"to\": {\"panel\": \"back\", \"at\": [30.1, 20.9]}, \"size\": 0.017, \"of\": \"brass\"}]"
+        \"fastenings\": [{\"name\": \"fly\", \"kind\": \"zip\", \"at\": {\"panel\": \"front\", \"edge\": 2}, \"to\": {\"panel\": \"back\", \"edge\": 2}, \"size\": 0.005, \"of\": \"brass\"}, {\"kind\": \"button\", \"at\": {\"panel\": \"front\", \"at\": [3.3, 41.7]}, \"to\": {\"panel\": \"back\", \"at\": [30.1, 20.9]}, \"size\": 0.017, \"of\": \"brass\", \"face\": \"ringed\", \"thread\": \"#a18c6b\", \"way\": [1, 0]}]"
     let (g, m) = made_of(tube(more))
     let bent = [f for f in m.sheet.folds if f.angle != 0.0]
     assert (0.6 / bent.len().to_f32() - SIZE).abs() < 0.0005
@@ -317,5 +317,23 @@ test "each piece lies on the bolt along its own warp, whichever side it is drawn
             assert cross(bolt[1].sub(bolt[0]), bolt[2].sub(bolt[0])) > 0.0
         }
         assert inside > 100 && outside > 100
+    }
+}
+
+test "whoever holds a garment by one of its places has the points there in hand" {
+    let (g, m) = made_of(tube(", \"grips\": {\"top\": {\"panel\": \"front\", \"edge\": 2, \"from\": 0.25, \"to\": 0.75}, \"tip\": {\"panel\": \"front\", \"edge\": 2, \"from\": 0.5, \"to\": 0.501}, \"middle\": {\"panel\": \"back\", \"at\": [20, 30]}, \"pocket\": {\"panel\": \"pocket\", \"edge\": 2}},
+        \"patches\": [{\"name\": \"pocket\", \"what\": \"label\", \"on\": \"back\", \"at\": [10, 20], \"vertices\": [[0, 0], [4, 0], [4, 2], [0, 2]], \"edges\": [{\"endpoints\": [0, 1]}, {\"endpoints\": [1, 2]}, {\"endpoints\": [2, 3]}, {\"endpoints\": [3, 0]}]}]"))
+    // Where each point is on its piece, in meters.
+    let flat: fn(Made, u64, u32) -> math.Vec2 = { m, piece, p => for i in 0..m.cuts[piece].points.len() { if m.cuts[piece].points[i] == p { return m.cuts[piece].flat[i] } }; math.Vec2.new(-1.0, -1.0) }
+    let top = m.held(g, g.grips[0])
+    assert (0.205 / SIZE).to_u64() <= top.len() + 1
+    for p in top { let at = flat(m, 0, p); assert (at.y - 0.6).abs() < 1.0e-5 && at.x > 0.1024 && at.x < 0.3076 }
+    // A stretch that is shorter than the points are apart still has the nearest one.
+    let tip = m.held(g, g.grips[1])
+    assert tip.len() == 1 && flat(m, 0, tip[0]).distance(math.Vec2.new(0.205, 0.6)) < SIZE
+    for (k, middle) in [(2u64, math.Vec2.new(0.2, 0.3)), (3, math.Vec2.new(0.12, 0.22))] {
+        let there = m.held(g, g.grips[k])
+        assert there.len() == 3
+        for p in there { assert flat(m, 1, p).distance(middle) < 2.0 * SIZE }
     }
 }

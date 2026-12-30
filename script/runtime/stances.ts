@@ -1,5 +1,7 @@
 /** How people carry their whole body until a rule tells otherwise, and the movements of clips that the game brings itself. The engine's
  * side is in pkg/people/stances.blood. */
+import type { Files } from "./defs.js"
+import { Refusal } from "./refusal.js"
 import type { V3 } from "./host.js"
 import { GESTURES, pointOf } from "./moves.js"
 import { host } from "./host.js"
@@ -14,24 +16,26 @@ export interface StanceState {
   about: string | null
 }
 
-/** A clip in assets/clips of a game. */
-export interface ClipFacts { seconds: number; loops: boolean; speed: number }
+/** A clip in assets/clips of a game. `way` is how the body goes on in it for those who take it as a stance. */
+export interface ClipFacts { seconds: number; loops: boolean; speed: number; way?: string }
 
-/** For each stance the most meters a second that someone gets on with it, how high the eyes are of the player who is in it when that is not as
- * usual, and what it is. */
+/** For each stance the most meters a second that someone gets on with it, how high the eyes are of the player who is in it, as a part of how high
+ * they are when they stand, and what it is. */
 export const STANCES: Record<string, { most: number; eyes?: number; about: string }> = {
   block: { most: 1.4, about: "forearms before the face" },
-  crouch: { most: 0.9, eyes: 1.0, about: "down on one knee, and low when they walk" },
-  crawl: { most: 0.55, eyes: 0.45, about: "flat on the ground, on elbows and knees" },
+  crouch: { most: 0.9, eyes: 1 / 1.64, about: "down on one knee, and low when they walk" },
+  crawl: { most: 0.55, eyes: 0.45 / 1.64, about: "flat on the ground, on elbows and knees" },
   climb: { most: 0.7, about: "on a ladder 0.35 m before them. The arms and legs go on as far as they move up or down" },
-  swim: { most: 1.1, eyes: 1.15, about: "breaststroke, and upright with moving arms while they stay. Their hips are 0.92 m above their place. Whoever is in deep water swims without it, too" },
+  swim: { most: 1.1, eyes: 1.15 / 1.64, about: "breaststroke, and upright with moving arms while they stay. Their hips are 0.92 m above their place. Whoever is in deep water swims without it, too" },
   push: { most: 0.6, about: "leaning into something heavy 0.9 m before them, with both hands 1.13 m high" },
-  drive: { most: 0, eyes: 0.76, about: "sitting with both hands on a wheel 0.33 m before them and 0.5 m above the seat. Their place is the top of the seat" },
-  ride: { most: 0, eyes: 0.78, about: "astride with reins in the hands. Their place is the top of the saddle" },
+  drive: { most: 0, eyes: 0.76 / 1.64, about: "sitting with both hands on a wheel 0.33 m before them and 0.5 m above the seat. Their place is the top of the seat" },
+  ride: { most: 0, eyes: 0.78 / 1.64, about: "astride with reins in the hands. Their place is the top of the saddle" },
 }
 
-export const isStance = (w: World, name: string): boolean => name in STANCES || w.files.clips.has(name)
-export const stanceNames = (w: World): string[] => [...Object.keys(STANCES), ...w.files.clips.keys()]
+/** The names of the stances, and of the clips of the game that say the way of one. */
+export const stancesOf = (files: Files): string[] => [...Object.keys(STANCES), ...[...files.clips].flatMap(([name, c]) => (c.way ? [name] : []))]
+export const isStance = (w: World, name: string): boolean => name in STANCES || !!w.files.clips.get(name)?.way
+export const stanceNames = (w: World): string[] => stancesOf(w.files)
 export const isGesture = (w: World, name: string): boolean => name in GESTURES || w.files.clips.has(name)
 export const gestureNames = (w: World): string[] => [...Object.keys(GESTURES), ...w.files.clips.keys()]
 export const secondsOf = (w: World, gesture: string): number => GESTURES[gesture] ?? w.files.clips.get(gesture)?.seconds ?? 1
@@ -65,6 +69,8 @@ export function pullUpAt(seconds: number): { up: number; ahead: number } {
 
 /** The clips in assets/clips of the game, as the engine read them. */
 export function readClips(): Map<string, ClipFacts> {
-  const { clips } = JSON.parse(host.library() || "{}") as { clips?: Record<string, ClipFacts> }
-  return new Map(Object.entries(clips ?? {}))
+  return new Map(Object.entries(clipsThere()).flatMap(([name, c]) => ("why" in c ? [] : [[name, c] as const])))
 }
+const clipsThere = (): Record<string, ClipFacts | { why: string }> => (JSON.parse(host.library() || "{}") as { clips?: Record<string, ClipFacts | { why: string }> }).clips ?? {}
+/** What is wrong with the files of the others. */
+export const wrongClips = (): Refusal[] => Object.entries(clipsThere()).flatMap(([name, c]) => ("why" in c ? [new Refusal(c.why, { at: `assets/clips/${name}.gltf` })] : []))

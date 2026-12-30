@@ -30,38 +30,62 @@ test "options and systems that there are none of are refused with those that the
     }
 }
 
-test "what may not be passed on stays out" {
-    assert (try check_figure("Female_MH_03")).ok() is .None && (try check_figure("Female_Adult_03")).ok() is .Some(_)
-    let files = ["/g/assets/chair.glb", "/g/assets/thief/thief.gltf", "/g/assets/figures/yuna/yuna.gltf", "/g/assets/clips/walk.gltf", "/e/assets/props/cup/cup.gltf", "/g/assets/chair.dds", "/g/assets/radio.ogg", "/g/assets/pirates/Models/GLB format/ship.glb"]
-    let words = "thief: \"Thief\" by Someone, CC BY 4.0"
-    assert without_maker(files, "/g/assets", words) == ["chair", "yuna", "walk", "radio", "pirates"]
-    assert without_maker(files, "/g/assets", "$words\nchair, walk, radio, pirates and yuna: made for this game").len() == 0
+priv fn figure_with(folder: str, extras: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = std.path.join(folder, "thief.gltf")
+    std.sys.Fs.write(path, std.bytes.of_str("{\"asset\":{\"version\":\"2.0\"$extras}}"))?
+    path
 }
 
 test "a game takes along the garments that someone in it can come to wear, its own ones first" {
+    let sources = provide { std.sys.Host } { sources_of(".")? }
     provide { std.sys.MemFs } {
-        let label: fn(str) -> str = { title => "{\"ichor\":\"${ichor.clothes.FORMAT}\",\"title\":\"$title\",\"source\":\"by Ann\",\"license\":\"CC0\",\"order\":20,\"fabric\":\"jersey\",\"dye\":\"#aa3333\"}" }
+        let label: fn(str, str) -> str = { title, license => "{\"ichor\":\"${ichor.clothes.FORMAT}\",\"title\":\"$title\",\"source\":\"by Ann\",\"license\":\"$license\",\"order\":20,\"fabric\":\"jersey\",\"dye\":\"#aa3333\"}" }
         for (folder, name, title) in [("/e", "tee", "T-shirt"), ("/g", "tee", "Our shirt"), ("/e", "jeans", "Jeans"), ("/e", "coat", "Coat")] {
             std.sys.Fs.make_dir_all("$folder/$CLOTHES/$name")?
-            std.sys.Fs.write("$folder/$CLOTHES/$name/$name${ichor.clothes.ENDING}", std.bytes.of_str(label(title)))?
+            std.sys.Fs.write("$folder/$CLOTHES/$name/$name${ichor.clothes.ENDING}", std.bytes.of_str(label(title, if name == "coat" { "free" } else { "CC0" })))?
             std.sys.Fs.write("$folder/$CLOTHES/$name/print.dds", std.bytes.of_str("x"))?
         }
         let filling = try { ichor.game.filling_in("{\"things\":[],\"people\":[{\"name\":\"ann\",\"kind\":\"ann\",\"figure\":\"Ann\",\"at\":[0,0,0],\"heading\":0,\"wardrobe\":{\"garments\":[\"tee\"]}}],\"player\":null,\"player_wardrobe\":{\"garments\":[\"jeans\",\"tee\"]}}")? } catch { ichor.game.Wrong { json } => { assert json == ""; return } }
         assert garments_in(filling, []) == ["jeans", "tee"]
-        let c = Cargo { folders: ichor.game.Folders { engine: "/e", game: "/g" } }
+        let c = Cargo { folders: ichor.game.Folders { engine: "/e", game: "/g" }, sources }
         for name in garments_in(filling, []) { c.add_garment(name)? }
         let to = [l.to.clone() for l in c.files.values_view()]
         to.sort()
         assert to == ["assets/clothes/jeans/jeans.garment.json", "assets/clothes/jeans/print.dds", "game/assets/clothes/tee/print.dds", "game/assets/clothes/tee/tee.garment.json"]
-        assert c.tailors == ["Jeans: by Ann, CC0", "Our shirt: by Ann, CC0"]
+        assert [(x.what.clone(), x.source.clone(), x.license.clone()) for x in c.said] == [("Jeans", "by Ann", "CC0"), ("Our shirt", "by Ann", "CC0")]
+        // One that nobody may pass on, or whose license nobody knows, does not go inside.
+        let why = try { c.add_garment("coat")?; "" } catch { Refused { why, .. } => why, _ => "another failure" }
+        assert why.contains("the garment coat has the license \"free\"")
     }
 }
 
-test "a model tells who made it" {
-    assert credit_in("  credit: \"CC0, Vase, by Ann\",") == .Some("CC0, Vase, by Ann")
-    assert credit_in("export default model({ file: \"a.glb\", credit: \"Chairs by Ann, CC BY 4.0\" })") == .Some("Chairs by Ann, CC BY 4.0")
-    assert credit_in("  credit: \"The \\\"Old\\\" Chair\",") == .Some("The \"Old\" Chair")
-    assert credit_in("  credit: \"$HOLDS_PLACE of: a chair\",") is .None && credit_in("export default model({})") is .None
+test "a figure goes inside only when it says who made it and that it may be passed on" {
+    provide { std.sys.Host } {
+        let folder = std.path.resolve("out/figures-${std.perf.now_ns()}")?
+        std.sys.Fs.make_dir_all(folder)?
+        let sources = sources_of(".")?
+        for (extras, told) in [
+            ("", "does not say where it is from"), (",\"extras\":{\"source\":\"Scans\"}", "does not say where it is from"), (",\"extras\":{\"source\":\"Epic\",\"license\":\"MetaHuman\"}", "can't go into a package, since it is made of MetaHuman files")
+            (",\"extras\":{\"source\":\"Scans\",\"license\":\"CC-BY\"}", "has the license \"CC-BY\", which licenses/sources.json does not have"), (",\"extras\":{\"source\":\"Scans\",\"license\":\"CC BY 4.0\"}", "")
+        ] {
+            let why = try { check_figure(sources, "thief", figure_with(folder, extras)?)?; "" } catch { Refused { why, .. } => why, _ => "another failure" }
+            assert if told == "" { why == "" } else { why.contains(told) && why.contains("the figure thief") }
+        }
+        std.sys.Fs.remove_tree(folder)?
+    }
+}
+
+test "what a game brings itself is asked about, and what the engine brings is in the list" {
+    provide { std.sys.Host } {
+        let c = Cargo { folders: ichor.game.Folders { engine: "/e", game: "/g" }, sources: sources_of(".")? }
+        for x in [("/g/assets/chair.glb", "models"), ("/g/assets/vase.glb", "models"), ("/g/assets/wall/color.png", "materials"), ("/g/assets/radio.ogg", "sounds"), ("/g/assets/bell.wav", "sounds"), ("/e/assets/props/fork/fork.gltf", "models"), ("/e/assets/props/unheard/unheard.gltf", "models")] { c.add(x.0, x.1) }
+        let own = [OwnFile { name: "chair", files: "chair.glb", credit: .None }, OwnFile { name: "vase", files: "vase.glb", credit: .Some("Vase by Ann, CC0") }, OwnFile { name: "old_wall", files: "wall", credit: .None }, OwnFile { name: "unused", files: "unused.glb", credit: .None }]
+        assert c.without_maker(own, "") == ["bell", "chair", "old_wall", "radio"]
+        assert c.without_maker(own, "bell, radio: made for this game\nchair: \"Chair\" by Bob, CC0\nold_wall: a photo of mine") == []
+        let (used, unknown) = c.works([PROGRAM.clone()])
+        assert unknown == ["assets/props/unheard/unheard.gltf"]
+        assert used.any(|k| c.sources.sources[k].title == "Cutlery") && used.any(|k| c.sources.sources[k].title == "bbox3d") && !used.any(|k| c.sources.sources[k].title == "Croissant")
+    }
 }
 
 priv fn put_files(built: str, names: str) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -95,7 +119,7 @@ test "Proton keeps its links and its programs in a package" {
         make_runnable(std.path.join(proton, "proton"))?
         std.sys.Fs.symlink("/", std.path.join(proton, "z:"))?
         let data = std.path.join(built, "data")
-        assert add_networks("linux", built, data, ["dlss5"])?.len() == 0
+        add_networks("linux", built, data, ["dlss5"])?
         let to = std.path.join(data, "build/dlss5")
         assert std.sys.Fs.stat(std.path.join(to, "proton/z:"))?.kind is .Symlink && std.sys.Fs.stat(std.path.join(to, "proton/proton"))?.mode & 0o111 != 0
         assert std.sys.Fs.stat(std.path.join(to, "data"))?.kind is .Dir && !std.sys.Fs.exists(std.path.join(to, "log.txt"))?
@@ -121,7 +145,8 @@ test "the shaders of a package are found without a graphics card" {
 
 test "a package has ready how all outfits lie that the game states, and no others" {
     let garments = provide { std.sys.Host } { two_garments()? }
-    provide { std.sys.MemFs } {
+    let sources = provide { std.sys.Host } { sources_of(".")? }
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
         write_two(garments)?
         let s = ichor.scene.Scene.new()
         let filling = guests(["Ann", "Ann"])
@@ -135,14 +160,14 @@ test "a package has ready how all outfits lie that the game states, and no other
         std.sys.Fs.make_dir_all("/game/out/drapes")?
         std.sys.Fs.write("/game/out/drapes/1.drape", std.bytes.of_str("x"))?
 
-        let cargo = Cargo { folders }
+        let cargo = Cargo { folders, sources: sources.clone() }
         cargo.add_drapes(mut c)?
         let stated = ["game/out/drapes/${c.wearers[0].asks(on).0}" for on in c.wearers[0].outfits]
         let to = [l.to.clone() for l in cargo.files.values_view()]
         assert stated.len() == 2 && to.len() == 2 && to.contains(stated[0]) && to.contains(stated[1])
         assert cargo.outfits.len() == 2 && cargo.worked_out == 2 && cargo.dressing > 0.0 && cargo.lacks.len() == 0
 
-        let again = Cargo { folders: ichor.game.Folders { engine: "/engine", game: "/game" } }
+        let again = Cargo { folders: ichor.game.Folders { engine: "/engine", game: "/game" }, sources }
         again.add_drapes(mut c)?
         assert again.outfits.len() == 2 && again.worked_out == 0 && [l.to.clone() for l in again.files.values_view()].len() == 2
     }

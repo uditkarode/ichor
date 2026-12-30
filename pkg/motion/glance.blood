@@ -5,9 +5,9 @@ namespace ichor.motion
 /// sides behind it, and lets `open` of what comes along this ray go straight on between its threads.
 @derive(Copy) pub struct Glance { pub share: f32, pub at: math.Vec3, pub normal: math.Vec3, pub white: f32, pub thin: bool = false, pub through: f32 = 0.0, pub open: f32 = 0.0 }
 
-/// The number of a surface has its kind in the lowest byte. Above that is how white it is, from 1 to `WHITEST`, or 0 where nobody
-/// says so, then whether light goes through it, and from bit `HOLDS` on how well tires hold on it, in hundredths. Above that is the number of the fabric of thin
-/// cloth, how much light that passes on, from 0 to `PASSES_MOST`, and `THIN`.
+/// The number of a surface has its kind in the lowest byte. Above that is how white it is, from 0 to `WHITEST`, then whether light goes
+/// through it, and from bit `HOLDS` on how well tires hold on it, in hundredths. Above that is the number of the fabric of thin cloth, how
+/// much light that passes on, from 0 to `PASSES_MOST`, and `THIN`.
 priv const WHITEST: u64 = 15
 priv const FABRIC_AT: u64 = 28
 priv const PASSES_AT: u64 = 36
@@ -15,8 +15,6 @@ priv const PASSES_MOST: u64 = 255
 priv const THIN: u64 = 1 << 44
 priv const CLEAR: u64 = 0x1000
 priv const HOLDS: u64 = 20
-/// What nobody says anything about, and pictures that are not known.
-priv const USUAL_WHITE: f32 = 0.2
 /// Rays go on this far behind glass, in meters, and through so many panes.
 priv const BEHIND: f32 = 0.004
 /// And this far behind cloth, whose layers lie on each other.
@@ -25,37 +23,42 @@ priv const PANES: u64 = 8
 /// Light of which less is left behind cloth does not count.
 priv const LEAST_LEFT: f32 = 0.0001
 
-fn surface_id(kind: u8, s: ichor.scene.Scene, m: ichor.scene.Material) -> u64 {
-    hue_id(kind, s, m) | (match m.matter { .Pane => PANE, .Door => DOOR, _ => 0 }) | (std.f32.clamp(std.f32.round(m.grip * 100.0), 0.0, 255.0).to_u64() << HOLDS)
+fn surface_id(kind: u8, hue: u64, m: ichor.scene.Material) -> u64 {
+    kind.to_u64() | hue | (match m.matter { .Pane => PANE, .Door => DOOR, _ => 0 }) | held(m.grip)
 }
 
 /// Panes and doors between a room and the open.
 const PANE: u64 = 0x10000
 const DOOR: u64 = 0x20000
 
+/// How well tires hold on a surface, as the bits of its number.
+fn held(grip: f32) -> u64 { std.f32.clamp(std.f32.round(grip * 100.0), 0.0, 255.0).to_u64() << HOLDS }
 /// How well tires hold on the surface with this number: 1 as on dry asphalt.
 fn grip_in(id: u64) -> f32 { ((id >> HOLDS) & 255).to_f32() * 0.01 }
 
-priv fn hue_id(kind: u8, s: ichor.scene.Scene, m: ichor.scene.Material) -> u64 {
-    if m.flags & ichor.scene.MATERIAL_GLASS != 0 { return kind.to_u64() | CLEAR }
-    let c = s.color_of(m) ?? m.base.scale(USUAL_WHITE)
-    let cloth: u64 = 0
-    if m.is_thin() {
-        let (through, back) = m.spread(c)
-        c = back
-        cloth = THIN | (m.fabric_now().to_u64() << FABRIC_AT) | (std.f32.round(std.f32.sqrt(bright(through)) * PASSES_MOST.to_f32()).to_u64() << PASSES_AT)
-    }
-    kind.to_u64() | (std.num.clamp(std.f32.round(std.f32.sqrt(bright(c)) * WHITEST.to_f32()).to_u64(), 1, WHITEST) << 8) | cloth
-}
+/// The share of light that a material sends back, with all its colors together. `Scene.find_colors` has to have looked at its picture.
+pub fn white_of(s: ichor.scene.Scene, m: ichor.scene.Material) -> f32 fails { ichor.scene.BadFile } { white_in_color(s.color_of(m)?) }
+/// The share of light that a color sends back.
+pub fn white_in_color(c: math.Vec3) -> f32 { std.f32.clamp(0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z, 0.0, 1.0) }
 
-/// How bright a color is, from 0 to 1.
-priv fn bright(c: math.Vec3) -> f32 { std.f32.clamp(0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z, 0.0, 1.0) }
+/// What each material of a scene is to light, as the bits of `surface_id`.
+fn hues_of(s: ichor.scene.Scene) -> Vec<u64> fails { ichor.scene.BadFile } {
+    let out: Vec<u64> = []
+    for m in s.materials {
+        if m.flags & ichor.scene.MATERIAL_GLASS != 0 { out.push(CLEAR); continue }
+        if !m.passes_light() { out.push(hue_of(white_of(s, m)?)); continue }
+        let (through, back) = m.spread(s.color_of(m)?)
+        out.push(hue_of(white_in_color(back)) | THIN | (m.fabric_now().to_u64() << FABRIC_AT) | (std.f32.round(std.f32.sqrt(white_in_color(through)) * PASSES_MOST.to_f32()).to_u64() << PASSES_AT))
+    }
+    out
+}
+fn hue_of(white: f32) -> u64 { std.f32.round(std.f32.sqrt(white) * WHITEST.to_f32()).to_u64() << 8 }
 
 fn kind_in(id: u64) -> u8 { (id & 255).to_u8() }
 
 priv fn white_in(id: u64) -> f32 {
-    let w = (id >> 8) & 15
-    if w == 0 { USUAL_WHITE } else { (w.to_f32() / WHITEST.to_f32()) * (w.to_f32() / WHITEST.to_f32()) }
+    let w = ((id >> 8) & 15).to_f32() / WHITEST.to_f32()
+    w * w
 }
 
 priv fn through_in(id: u64) -> f32 {

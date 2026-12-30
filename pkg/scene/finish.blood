@@ -2,7 +2,7 @@
 namespace ichor.scene
 
 /// Where tools/materials.py puts the pictures.
-priv const PICTURES: str = "assets/materials"
+pub const MATERIALS: str = "assets/materials"
 /// The most light that anything but a lamp gives back.
 const WHITEST: f32 = 0.86
 /// What the light of all lamps is multiplied by where the setting `warmth` is as it comes.
@@ -59,7 +59,7 @@ pub fn beam_light(flags: u32) -> f32 {
 /// `color`, `rough` and `metal` are those of the pictures on average. `like` is what it sounds like, by the words of
 /// `ichor.sound.Stuff.read`, and `grained` is as in `Coating`.
 /// `coat` is the roughness of a clear layer on top, under which its light leaves less at a slant.
-/// `folder` is that of the pictures `color`, `normal` and `shine`, for those that are not in `PICTURES`. `now` changes it.
+/// `folder` is that of the pictures `color`, `normal` and `shine`, for those that are not in `MATERIALS`. `now` changes it.
 priv struct Kind { of: str, file: str, folder: str = "", clear: bool = false, coat: Option<f32> = .None, glow: f32 = 0.0, beam: f32 = 0.0, wide: f32, color: math.Vec3, rough: f32, metal: bool = false, colored: bool = true, shines: bool = true, floor: bool = false, like: str = "", fabric: str = "", thin: bool = false, grained: bool = false, grip: f32 = 1.0, now: Option<Finish> = .None }
 
 priv const KINDS: [Kind; 22] = [
@@ -127,7 +127,7 @@ pub fn Finish.read(text: str) -> Finish {
 /// The path of a picture of a material, if it is there. `what` is `color`, `normal` or `shine`.
 priv fn Kind.picture(k: Kind, what: str) -> Option<str> needs { std.sys.Fs } {
     if k.folder == "" {
-        let path = "$PICTURES/${k.file}${if what == "color" { "" } else { "_$what" }}.dds"
+        let path = "$MATERIALS/${k.file}${if what == "color" { "" } else { "_$what" }}.dds"
         return if std.sys.Fs.exists(path) ?? false { .Some(path) } else { .None }
     }
     for end in ["jpg", "png", "webp", "dds"] {
@@ -214,7 +214,10 @@ pub fn Scene.add_finish(mut s: Scene, f: Finish, floor: bool) -> Coating needs {
     for i in 0..s.material_names.len() { if s.material_names[i] == name { return Coating { material: i.to_u32(), wide: k.wide, grained } } }
 
     let m = Material { base: color, roughness: rough, specular: math.Vec3.new(if metal { 1.0 } else { 0.0 }, 0.04, 0.0), flags: MATERIAL_METAL_ROUGH, fabric, grip: k.grip, threads: Threads.Bolt { wide: k.wide, high: k.wide } }
-    if thin { m.flags |= MATERIAL_CLOTH }
+    if thin {
+        if fabric == 0 { fail BadFile { path: "material ${f.of}", why: "it is thin, and nobody says what it is woven of. Add a fabric, such as fabric: \"silk\"" } }
+        m.flags |= MATERIAL_CLOTH
+    }
     if k.coat is .Some(dull) {
         m.coat = 1.0
         m.coat_roughness = dull

@@ -38,7 +38,7 @@ export function overlays(w: World): Over[] {
   }
   const talk = w.face.dialogue as Spoken | null
   if (!film && !talk && w.s.stage === "play" && !w.s.screens.paused) {
-    const has = w.files.shows
+    const has = new Set([...w.files.screens.values()].flatMap(s => s.shows ?? []))
     const { prompt, message, lines } = w.face as { prompt: string | null; message: string | null; lines: { who: string; text: string }[] }
     const said = has.has("lines") ? [] : lines.slice(-3), told = has.has("message") ? null : message, uses = has.has("prompt") || hasPointer(w) ? null : prompt
     if (!has.has("prompt") && w.s.camera.view.name === "eyes") add("dot", -50, <box style={{ ...FULL, justifyContent: "center", alignItems: "center" }}><box style={{ width: 8, height: 8, borderRadius: 4, borderWidth: 1, borderColor: "#00000080", backgroundColor: uses === null ? "#ffffff90" : "#ffffff" }} /></box>)

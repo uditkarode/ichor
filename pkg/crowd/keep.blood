@@ -49,6 +49,5 @@ pub fn Crowd.keep(mut c: Crowd, mut t: ichor.scene.Tape) {
         c.orders[i] = (who, cell)
     }
     t.number(mut c.dice)
-    t.vectors(mut c.avoid_before)
     c.busy = false
 }

@@ -1,5 +1,7 @@
 // The material model: a diffuse base under a GGX specular layer that keeps its energy at any roughness. Hair and cloth have their own.
 
+// Whether light that arrives on one side also leaves from the other, through cloth or through something else that is thin. Leaves have `leaf_through`.
+bool passes_light(Material m) { return (m.flags & MATERIAL_CLOTH) != 0u || m.passes > 0.0f; }
 // What a layer of thin cloth passes on to all sides of its other side, and in `back` what it gives back. `color` is what it is dyed.
 float3 thin_spread(Material m, uint fabric, float3 color, OUT(float3) back) {
     if (is_cloth(fabric)) return cloth_spread(fabric, color, back);
@@ -20,6 +22,8 @@ struct Surface {
     float3 diffuse, f0, through;
     float3 emissive;
     float roughness;
+    // The share of it that is metal, and the share that water from rain covers, both from 0 to 1. `soak` finds the second one.
+    float metal, water;
     // The varnish on top of all that.
     float coat, coat_roughness;
     // How much of the roughness, to the fourth power, is relief of the normal map that is too small for the pixel.
@@ -39,6 +43,9 @@ struct Surface {
     Stone stone;
     float wide;
 };
+
+// The share of metal in what a file gives as a color that it mirrors: nothing else mirrors as much of what meets it head on.
+float metal_in(float3 f0) { return smoothstep(0.06f, 0.2f, max3(f0)); }
 
 float3 fresnel(float3 f0, float u) {
     float f90 = saturate(50.0f * f0.g);

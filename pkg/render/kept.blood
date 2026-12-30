@@ -22,11 +22,12 @@ fn number_of(start: u64, words: [u32]) -> u64 {
 
 /// What tells a picture from all others, and from itself after its file was written again.
 priv fn picture_key(f: ichor.scene.TextureFile, limit: u32) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    let own = "${f.path} ${f.srgb} ${f.normals} ${f.rough} ${f.stones} ${f.at} $limit"
+    let own = "${f.path} ${f.srgb} ${f.normals} ${f.rough} ${f.stones} ${f.patches} ${f.at} $limit"
     if f.sources.len() > 0 {
         for s in f.sources { own.push(" (${picture_key(s, limit)?})") }
         for c in f.channels { own.push(" ${c.source ?? 9} ${c.channel} ${c.flip} ${c.much}") }
         if f.over is .Some(x) { own.push(" over ${x.color.x} ${x.color.y} ${x.color.z} ${x.much}") }
+        if f.steeper is .Some(x) { own.push(" steeper $x") }
         return own
     }
     if f.held.len() > 0 { return "$own ${f.held.len()} ${number_of(0, [b.to_u32() for b in f.held])}" }
@@ -91,7 +92,7 @@ priv fn structures_of(dev: ichor.gpu.Device, geometries: [ichor.gpu.TriangleGeom
 
 /// Gives back what the graphics card holds for a world, apart from what `next` took over.
 fn World.free(w: World, dev: ichor.gpu.Device, next: Kept) needs { ichor.gpu.Gpu } {
-    for b in [w.positions, w.vertices, w.indices, w.instances, w.materials, w.textures, w.light_refs, w.lights, w.facets, w.first_facet, w.aliases, w.lamps, w.lamp_spots, w.lamp_parts, w.placements, w.groups, w.before, w.waiting, w.bent, w.bones, w.bodies.rest, w.bodies.points, w.blown, w.cloth.places, w.positions_before, w.cloth_parts, w.cloth_boxes, w.vessel_words] {
+    for b in [w.positions, w.vertices, w.indices, w.instances, w.materials, w.textures, w.light_refs, w.lights, w.facets, w.first_facet, w.aliases, w.lamps, w.lamp_spots, w.lamp_parts, w.placements, w.groups, w.before, w.waiting, w.bent, w.bones, w.bodies.rest, w.bodies.points, w.blown, w.cloth.places, w.positions_before, w.cloth_parts, w.cloth_pieces, w.cloth_sums, w.cloth_boxes, w.vessel_words] {
         ichor.gpu.Gpu.free_buffer(dev, b)
     }
     for x in w.sheets { x.free(dev) }

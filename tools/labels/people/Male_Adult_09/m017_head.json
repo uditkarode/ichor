@@ -1,0 +1,7 @@
+{
+  "#e0a080": {"is": "skin"},
+  "#804010": {"is": "hair"},
+  "#40c0ff": {"is": "eyes"},
+  "#d03050": {"is": "mouth"},
+  "#3060d0": {"is": "thing", "part": "hair tie"}
+}

@@ -181,18 +181,24 @@ def main():
     print(f"{path.name}: {len(text) // 1024} KB")
 
 
-def sizes_of(font, kern=None):
-    """What fonts.json has about a font."""
+def sizes_of(font, file, kern=None):
+    """What fonts.json has about a file of a font."""
     h = font["hhea"]
     widths = {c: font["hmtx"][g][0] for c, g in font.getBestCmap().items()}
-    return {"em": font["head"].unitsPerEm, "up": h.ascent, "down": -h.descent, "gap": h.lineGap, "widths": widths, **(kern or {})}
+    return {"file": file, "em": font["head"].unitsPerEm, "up": h.ascent, "down": -h.descent, "gap": h.lineGap, "widths": widths, **(kern or {})}
 
 
-def write_sizes(out, sizes, replaces):
-    """Writes fonts.json. What is there about other fonts stays."""
+def write_list(out, fonts, replaces):
+    """Writes fonts.json, the list of the fonts of a game: `name` in styles, or the language with `language`, `font` with the title,
+    `license` with the file that has its text, and the sizes of the letters. Those that `replaces` is true for are left out of what is there."""
     path = out / "fonts.json"
-    old = json.loads(path.read_text()) if path.exists() else {}
-    path.write_text(json.dumps({**{k: v for k, v in old.items() if k not in replaces}, **sizes}, separators=(",", ":")))
+    old = json.loads(path.read_text()) if path.exists() else []
+    path.write_text(json.dumps([*(x for x in old if not replaces(x)), *fonts], separators=(",", ":")))
+
+
+def title_of(font):
+    """What a font calls itself, without its weight."""
+    return font["name"].getDebugName(16) or font["name"].getDebugName(1)
 
 
 def own_font(game, name, source, normal=400, bold=None):
@@ -202,7 +208,7 @@ def own_font(game, name, source, normal=400, bold=None):
     folder, file = source.split("/")
     data = urllib.request.urlopen(SOURCE + folder + "/" + urllib.parse.quote(file)).read()
     (out / f"{name}.license.txt").write_bytes(urllib.request.urlopen(SOURCE + folder + "/OFL.txt").read())
-    sizes = {}
+    about = {"name": name, "font": title_of(TTFont(io.BytesIO(data))), "license": f"{name}.license.txt"}
     for weight, value in (("normal", normal), ("bold", bold)):
         if value is None:
             continue
@@ -213,16 +219,16 @@ def own_font(game, name, source, normal=400, bold=None):
         font = small(whole, LETTERS + SIGNS)
         path = out / (f"{name}.ttf" if weight == "normal" else f"{name}_bold.ttf")
         font.save(path)
-        sizes[weight] = sizes_of(font, kern)
-        print(f"{path}: {path.stat().st_size // 1024} KB, {len(sizes[weight]['widths'])} characters")
-    write_sizes(out, {name: sizes}, {name})
+        about[weight] = sizes_of(font, path.name, kern)
+        print(f"{path}: {path.stat().st_size // 1024} KB, {len(about[weight]['widths'])} characters")
+    write_list(out, [about], lambda x: x["name"] == name)
 
 
 def for_game(game):
     """Writes the fonts for the large alphabets that the texts of a game use, and `fonts.json` with the sizes of their letters."""
     known = {*LETTERS, *SIGNS}
     out = game / "assets/fonts"
-    sizes = {}
+    fonts = []
     for language, (folder, name, digest) in LARGE.items():
         texts = game / "texts" / f"{language}.ts"
         if not texts.exists():
@@ -238,17 +244,18 @@ def for_game(game):
         source = fetch(folder, name, digest)
         out.mkdir(parents=True, exist_ok=True)
         (out / "license.txt").write_bytes(urllib.request.urlopen(SOURCE + folder + "/OFL.txt").read())
-        sizes[language] = {}
+        about = {"name": language, "language": True, "font": title_of(TTFont(io.BytesIO(source))), "license": "license.txt"}
         for weight, value in WEIGHTS:
             font = small(instancer.instantiateVariableFont(TTFont(io.BytesIO(source)), {"wght": value}, inplace=True), letters)
             path = out / (f"{language}.ttf" if weight == "normal" else f"{language}_bold.ttf")
             font.save(path)
-            sizes[language][weight] = sizes_of(font)
-            widths = sizes[language][weight]["widths"]
+            about[weight] = sizes_of(font, path.name)
+            widths = about[weight]["widths"]
             missing = {ord(c) for c in texts.read_text() if ord(c) in letters} - set(widths)
             print(f"{path}: {path.stat().st_size // 1024} KB, {len(widths)} characters" + (f", and it lacks {' '.join(map(chr, sorted(missing)))}" if missing else ""))
-    if sizes:
-        write_sizes(out, sizes, LARGE)
+        fonts.append(about)
+    if fonts:
+        write_list(out, fonts, lambda x: x.get("language"))
     else:
         print(f"{game}/texts has none of {', '.join(f'{x}.ts' for x in LARGE)}")
 

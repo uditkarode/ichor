@@ -106,7 +106,7 @@ fn mesh_scratch(end: u64, room: u64) -> u64 {
 }
 
 fn rows_fit(o: Order, room: ichor.gpu.Buffer, rows: u64, count: u32) -> bool {
-    o.mesh_room == room.raw && rows + count.to_u64() * INSTANCE_BYTES <= o.mesh_at
+    o.steps.mesh_room == room.raw && rows + count.to_u64() * INSTANCE_BYTES <= o.steps.mesh_at
 }
 
 test "refits pack from the end without touching rows that fit" {
@@ -123,7 +123,7 @@ test "refits pack from the end without touching rows that fit" {
         }
         let (rows, _) = scene_space(start, 0)
         let b = ichor.gpu.Buffer { raw: 1, address: start, size: 4096 }
-        let o = Order { state: 0, commands: 0, fence: 0, queries: 0, mesh_room: b.raw, mesh_at: end }
+        let o = Order { state: 0, commands: 0, fence: 0, steps: Steps { mesh_room: b.raw, mesh_at: end } }
         let count = ((end - rows) / INSTANCE_BYTES).to_u32()
         assert rows_fit(o, b, rows, count)
         assert !rows_fit(o, b, rows, count + 1)

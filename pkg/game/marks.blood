@@ -14,11 +14,8 @@ namespace ichor.game
 /// The numbers that each mark has, as MARK_NUMBERS in script/runtime/ui.ts.
 const MARK_NUMBERS: u64 = 10
 
-/// Meters from the eyes to the top of a head, and how high the eyes of someone are who sits, keeps low or lies.
+/// Meters from the eyes to the top of a head.
 const SKULL: f32 = 0.14
-const EYES_SITTING: f32 = 1.2
-const EYES_LOW: f32 = 1.05
-const EYES_LYING: f32 = 0.2
 
 pub fn Sight.is_drawn(s: Sight) -> bool { s.seen == .Shows || s.seen == .Edge }
 
@@ -32,10 +29,7 @@ priv fn Stage.head_of(st: Stage, who: u64, drawn: bool) -> Option<math.Vec3> {
 }
 
 /// The top of the head of a character for the rules.
-fn Shown.top(p: Shown) -> math.Vec3 {
-    let eyes = if p.doing == LIES { EYES_LYING } else if p.doing == SITS { EYES_SITTING } else if p.low { EYES_LOW } else { 1.64 }
-    p.at.add(math.Vec3.new(0.0, eyes + SKULL, 0.0))
-}
+fn Shown.top(p: Shown) -> math.Vec3 { p.at.add(math.Vec3.new(0.0, p.eyes + SKULL, 0.0)) }
 
 /// The point that a mark stands on without its height above that, and the thing that it is over. None when that is gone.
 priv fn Stage.place_of(st: Stage, m: ichor.motion.Motion, n: [f64], drawn: bool) -> Option<(math.Vec3, Option<u64>)> fails { ichor.motion.MotionError } {

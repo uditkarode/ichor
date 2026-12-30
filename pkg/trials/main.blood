@@ -4,12 +4,12 @@ namespace ichor.trials
 
 pub fn main() -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     let args = std.os.args()
-    if std.os.target() is .MacOs { provide { ichor.metal.Mtl, ichor.metal.Pads, ichor.metal.Metal } { report(args) } } else {
+    if std.os.target() is .MacOs { provide { std.tasks.PoolTasks, ichor.metal.Mtl, ichor.metal.Pads, ichor.metal.Metal } { report(args) } } else {
         provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Vulkan } { report(args) } }
     }
 }
 
-pub fn report(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.Fs } {
+pub fn report(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.tasks.Tasks, std.sys.Stdio, std.sys.Fs } {
     try { start(args)? } catch {
         ichor.gpu.GpuError { what, .. } => wrong(what)
         std.sys.IoError { path, kind } => wrong("$path: $kind")
@@ -28,7 +28,7 @@ priv fn wrong(what: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed, ichor.scene.BadFile } {
+priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.tasks.Tasks, std.sys.Stdio, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed, ichor.scene.BadFile } {
     let g = Given { args: [a.clone() for a in args] }
     let name = if args.len() > 0 { args[0].clone() } else { "hang" }
     if name == "source" {

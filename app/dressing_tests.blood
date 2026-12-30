@@ -30,7 +30,7 @@ test "clothes are on when a place opens, and come and go while the game goes on"
         let (shirt, skirt) = (c.wearers[0].racks[0].sheet, c.wearers[0].racks[1].sheet)
         let bones: Vec<u32> = []
         c.wearers[0].dummy.skeleton.matrices(c.wearers[0].dummy.skeleton.places(c.wearers[0].dummy.skeleton.rest), mut bones)
-        r.world.place_figure(0, math.Transform.IDENTITY, bones, true, .No)
+        r.world.place_figure(0, math.Transform.IDENTITY, bones, true, false, .No)
         assert r.world.wears(0) == []
 
         c.wear(2, [ichor.game.Wear { garment: "tube_skirt", dye: .Some("#ff0000") }])
@@ -97,22 +97,22 @@ test "a garment that lies in the place is put on, goes on as it lies when it com
         assert shirt == cloths[0].sheet && skirt != shirt
         let bones: Vec<u32> = []
         c.wearers[0].dummy.skeleton.matrices(c.wearers[0].dummy.skeleton.places(c.wearers[0].dummy.skeleton.rest), mut bones)
-        r.world.place_figure(0, math.Transform.IDENTITY, bones, true, .No)
+        r.world.place_figure(0, math.Transform.IDENTITY, bones, true, false, .No)
 
         let told: Vec<str> = []
-        let colors = [cloths[0].color]
         c.wear(2, [ichor.game.Wear { garment: "tube_skirt" }, ichor.game.Wear { garment: "plain_shirt", thing: .Some(0) }])
-        c.tend(mut r, false, colors, mut told)?
+        c.tend(mut r, false, cloths, mut told)?
         assert told.len() == 0 && c.is_settled() && c.has_on(0) && r.world.wears(0) == [skirt, shirt]
         c.wear(2, [ichor.game.Wear { garment: "tube_skirt" }])
-        c.tend(mut r, true, colors, mut told)?
+        c.tend(mut r, true, cloths, mut told)?
         assert c.is_settled() && !c.has_on(0) && r.world.wears(0) == [skirt]
         // It is on her in the same frame, and the skirt is gone.
         c.wear(2, [ichor.game.Wear { garment: "plain_shirt", thing: .Some(0), as_it_is: true }])
-        c.tend(mut r, true, colors, mut told)?
+        c.tend(mut r, true, cloths, mut told)?
         assert c.is_settled() && c.has_on(0) && r.world.wears(0) == [shirt]
         // The rule of its kind gives it another color, whoever has it.
-        c.tend(mut r, true, [math.Vec3.X], mut told)?
+        cloths[0].color = math.Vec3.X
+        c.tend(mut r, true, cloths, mut told)?
         if c.loose[0].rack.clone() is .Some(rack) { assert rack.dye == math.Vec3.X } else { std.test.fail_msg("it is not in the picture") }
     }
 }

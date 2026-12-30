@@ -236,7 +236,7 @@ priv fn play_packed(pack: ichor.game.Pack, own: str, program: str, args: [str]) 
         s.put("upscale", upscale)
     }
     s.budget = if option(given, "budget") is .Some(x) { number("budget", x)?.to_f64() } else { 1000.0 / frames.to_f64() * BUSY }
-    s.fills_in = s.r.settings.upscaler == .Dlss
+    s.fills_in = s.makes_frames()
     s.r.warm_up(SCALES)?
     let _ = loading.show(dev, 1.0)
     s.mark_beginning()?

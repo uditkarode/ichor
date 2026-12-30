@@ -10,13 +10,13 @@ import type { PersonState, World } from "./world.js"
 /** `before` is how they carried their body on land, `until` when the next stroke is heard, and `low` how far the surface is above their place. */
 export interface SwimState { readonly before: StanceState | null; until: number; under: boolean; low: number }
 
-/** Meters from the place of a swimmer to the surface: of one who gets on, who lies in the water, and of one who stays, who is upright. */
+/** Meters from the place of a swimmer like `ANYBODY` to the surface: of one who gets on, who lies in the water, and of one who stays, who is upright. */
 const AFLOAT = 0.87, UPRIGHT = 1.35
 /** The least meters of water above the ground of characters where they swim. */
 const DEEP = 0.9
 /** Seconds between two strokes. */
 const STROKES = 1.5
-/** How high the eyes of a swimmer are above their place. */
+/** How high the eyes of such a swimmer are above their place. */
 export const eyesIn = (lies: boolean): number => lies ? 1.12 : 1.5
 
 /** The engine as things are placed with it. The open ground goes on along the surface of deep water, where people swim, but things
@@ -51,7 +51,7 @@ export function wade(w: World, p: PersonState, dt: number): void {
   if (p.swims || swims) wet(w, p, swims, swims ? level - p.at[1] : 0)
   if (!p.swims || level === null) return
   const bottom = host.floor([p.at[0], level, p.at[2]]) ?? -Infinity
-  const rests = Math.min(Math.hypot(p.speed, p.side) > 0.2 ? AFLOAT : UPRIGHT, level - bottom)
+  const rests = Math.min((Math.hypot(p.speed, p.side) > 0.2 ? AFLOAT : UPRIGHT) * w.sizeOf(p), level - bottom)
   p.swims.low += (rests - p.swims.low) * (1 - Math.exp(-3 * dt))
   p.at = [p.at[0], level - p.swims.low, p.at[2]]
 }

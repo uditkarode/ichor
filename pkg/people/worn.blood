@@ -33,7 +33,7 @@ priv fn Kind.wears(k: Kind, on: WornOn, size: math.Vec3, long: bool) -> (ichor.s
     let s = tall / EYES_AT
     // Its front is at -z, and that of a figure at z.
     let ahead = math.Quat.from_rotation_y(std.f32.PI)
-    let eyes_z = if k.face.eyes[0] == 0 { k.still.at[b.head].z + 0.09 * s } else { k.still.at[k.face.eyes[0]].z }
+    let eyes_z = k.still.at[k.face.eyes[0]].z
     match on {
         .Head => (ichor.scene.Place { at: math.Vec3.new(0.0, tall + HAT_AT * s + size.y * 0.5, eyes_z - SKULL_BACK * s), turn: ahead }, b.head)
         .Forehead => (ichor.scene.Place { at: math.Vec3.new(0.0, tall + 0.055 * s, eyes_z + FOREHEAD * s + size.z * 0.5), turn: ahead }, b.head)
@@ -82,7 +82,7 @@ priv fn Actor.left_held(a: Actor, k: Kind, w: Worn) -> Option<ichor.scene.Place>
     let .Some(l) = a.left else { return .None }
     if a.left_fixed is .Some(p) { if a.up != 0.0 { return .Some(w.in_world(p.at, p.turn)) } }
     let hand = k.skeleton.bones(w.poses)[k.body.arms[0][2]]
-    .Some(l.in_hand(w, hand, -1.0, a.carriage.arms > 0.5))
+    .Some(l.in_hand(w, hand, k.palms[0], a.carriage.arms > 0.5))
 }
 
 /// Moves the left arm to what is in that hand.
@@ -100,11 +100,11 @@ fn Actor.use_left(mut a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>, mut f
     if l.points_ahead() {
         let (place, hold, fist) = a.point_with(k, frames(k.skeleton, poses), l, 0)
         put_hand(k, mut poses, 0, Hold { much, ..hold })
-        if much > 0.5 { a.left_fixed = .Some(place) }
+        if much > 0.5 { a.left_fixed = .Some(hold.brings(k, poses, 0, place)) }
         fists[0] = fist
     } else {
         put_hand(k, mut poses, 0, a.hold_of(k, poses, l, 0, much))
-        fists[0] = l.fist()
+        fists[0] = l.fist(k.palms[0])
     }
     closed[0] = has
 }
