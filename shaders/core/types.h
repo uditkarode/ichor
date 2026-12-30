@@ -145,8 +145,9 @@ struct LampCell {
 // What a frame keeps of a lamp for the next one: where it is, which way it faces and how strong it is, the same for when its last
 // change began, and the frame of that. `apart` is zero, or one more than its place in `LampChanges::apart_of`, with
 // `APART_LIT` if it gave light before, and the frame when it got the place from the ninth bit on.
-// `swept` is about the share of its light that thin cloth moving near it has changed of late.
-struct LampWatch { packed_float3 at; float strength; packed_float3 way; uint apart; packed_float3 at_first; float strength_first; packed_float3 way_first; uint since; float swept; uint pad_a, pad_b, pad_c; };
+// `swept` is about the share of its light that thin cloth moving near it has changed of late. For paths, `shaded` is the share that ends on thin cloth
+// around it, which is `gap` meters away on average.
+struct LampWatch { packed_float3 at; float strength; packed_float3 way; uint apart; packed_float3 at_first; float strength_first; packed_float3 way_first; uint since; float swept, shaded, gap; uint pad; };
 // A lamp that changed. The names that end in `before` are for the last frame, and those in `first` for when the change began.
 // `turned` is the share of its light that went elsewhere because it turned, for a lamp without a beam, and `age` for how many frames it is so.
 struct LampChange {
@@ -171,8 +172,8 @@ struct LampChanges {
     // Changes to the exact inputs of weigh_lamps, even ones too small to
     // warrant throwing out the lighting history. Cells can span many frames.
     uint revision;
-    // How many of `cloth_moving` there are.
-    uint cloth_moves;
+    // How many of `cloth_moving` there are, and how many lamps that thin cloth is around.
+    uint cloth_moves, shaded;
 };
 
 // Some triangles of thin cloth that lie together. `placed` is where `placements` has them, or NO_HIT for what stands still.
@@ -396,7 +397,7 @@ struct Shift { uint light; float jacobian; };
 struct Sharing { uint light, offsets; Shift to[PAIRS]; };
 // What thin cloth leaves of the light between a pixel and the end of its path, as `pack_light` has it, in scenes where some goes straight through: for
 // the path of the last frame, for the one that is found now, and for that one at each partner. Until there are partners, `to` first holds what is left
-// along a new ray and the chance that cloth gave it, and then what is left from here to the old path and from the old place to the new one.
+// along a new ray and how much likelier cloth made it, and then what is left from here to the old path and from the old place to the new one.
 struct PathLeft { uint before, now; uint to[PAIRS]; };
 
 // What the rays of a frame bring to a cell of the fog.

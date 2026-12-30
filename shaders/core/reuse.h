@@ -236,8 +236,14 @@ float3 path_light(FRAME, Pixel x, float3 v, Brdf m, Reservoir r, OUT(Leg) leg) {
 
 // What is left of the light from the end of a path: nothing behind something solid. Cloth counts almost up to there, since layers lie close to each other.
 float3 path_left(FRAME, Pixel x, float3 dir, float far_) {
-    float3 ng = unpack_direction(x.ng);
-    return light_left_to(F, offset_origin(x.p, dot(dir, ng) > 0.0f ? ng : -ng), dir, far_ * 0.998f, cloth_reach(far_), NO_HIT);
+    float3 ng = unpack_direction(x.ng), origin = offset_origin(x.p, dot(dir, ng) > 0.0f ? ng : -ng);
+    // A path may end at thin cloth, which counts nearly up to there. So the ray has to meet that very point, also where it grazes the cloth.
+    if (cloth_here(F) != 0u && far_ < 1e6f) {
+        dir = float3(x.p) + dir * far_ - origin;
+        far_ = length(dir);
+        dir /= far_;
+    }
+    return light_left_to(F, origin, dir, far_ * 0.998f, cloth_reach(far_), NO_HIT);
 }
 
 // Where the surface behind a pixel was in the last frame, in pixels.

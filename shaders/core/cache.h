@@ -13,6 +13,11 @@
 // times more, in units as many times larger.
 #define CLOTH_BRIGHTER 16.0f
 float cell_unit(uint key) { return (key & 1u) != 0u ? CELL_UNIT / CLOTH_BRIGHTER : CELL_UNIT; }
+// Samples are counted in so many parts. Cloth on a lamp may get more light than a sum takes at a high exposure, and so does each of its samples. One that is
+// too bright then has as many fewer parts, which leaves the mean of such samples as it is.
+#define SAMPLE_PARTS 256u
+// A cell of cloth takes no more samples than this at a time, and the sums have room for them.
+#define CLOTH_SAMPLES 8192u
 
 // Cells grow in steps with the distance from the camera, which `blur` spreads.
 int cell_level(FRAME, float3 p, float blur) {
@@ -111,6 +116,15 @@ float2 cache_add_changed(FRAME, float3 p, float3 n, uint layer, float3 all, floa
     uint at = cache_claim(F, c);
     if (at == NO_HIT) return changed;
     float k = F.state[0].exposure * cell_unit(c.key), most = CELL_BRIGHTEST * CELL_UNIT;
+    uint parts = SAMPLE_PARTS;
+    if (layer != 0u) {
+        if (F.sums[at].count >= CLOTH_SAMPLES * SAMPLE_PARTS) return changed;
+        float bright = max3(all) * k;
+        if (bright > most) {
+            parts = max(uint(float(SAMPLE_PARTS) * most / bright), 1u);
+            k *= float(parts) / float(SAMPLE_PARTS);
+        }
+    }
     // Rounded by chance. Up from one half, light that only goes from cell to cell would stay for ever.
     float up = random(rng);
     uint3 a = uint3(min(all * k, float3(most)) + up), s = uint3(min(sunless * k, float3(most)) + up);
@@ -136,9 +150,9 @@ float2 cache_add_changed(FRAME, float3 p, float3 n, uint layer, float3 all, floa
             atomic_add(F.sums_apart[at].b, o.z);
         }
     }
-    atomic_add(F.sums[at].count, 1u);
+    atomic_add(F.sums[at].count, parts);
     if (lamps_changed(F)) changed += light_changed(F, p, n, int((F.cells[at].count >> 16) & 0xffu));
-    if (changed.x + changed.y > 0.0f) atomic_add(F.sums[at].changed, uint(255.0f * share_changed_in(luminance(all), changed)));
+    if (changed.x + changed.y > 0.0f) atomic_add(F.sums[at].changed, uint(float(parts) * (255.0f / float(SAMPLE_PARTS)) * share_changed_in(luminance(all), changed)));
     return changed;
 }
 void cache_add(FRAME, float3 p, float3 n, uint layer, float3 all, float3 sunless, float3 apart, INOUT(uint) rng) { cache_add_changed(F, p, n, layer, all, sunless, apart, float2(0.0f), rng); }

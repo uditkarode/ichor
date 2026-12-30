@@ -1515,7 +1515,9 @@ priv fn Session.compare(mut s: Session, w: Words, mut j: std.json.Writer) needs 
     let look = s.r.look
     defer s.r.look = look
     defer s.stale = true
-    s.r.look.fixed_exposure = e
+    // Paths hold very bright light back, which goes by the exposure. When light is compared they get their own, since an exact image with few samples of a
+    // dark place is mostly black.
+    if !light { s.r.look.fixed_exposure = e }
     s.r.look.fixed_white = white
     s.r.look.grain = 0.0
     s.r.forget()
@@ -1563,6 +1565,7 @@ priv fn Session.compare(mut s: Session, w: Words, mut j: std.json.Writer) needs 
         j.begin_array()
         for k in [10u64, 50, 90] { j.f64(round_to(shares[shares.len() * k / 100], 1000.0)) }
         j.end_array()
+        s.r.look.fixed_exposure = e
         s.r.show(9)?
     }
     let p = s.r.picture()?
