@@ -78,6 +78,8 @@ priv const CACHED: u32 = 8
 
 /// A command buffer. `Cmd.raw` and `Pass.raw` are its address.
 @repr(C) @derive(Copy) priv struct Order {
+    /// Pass.raw can address just this first member (both have C layout).
+    recording: Recording = Recording {}
     state: u64, commands: u64, fence: u64, queries: u64
     /// `commands` is number `part` of these, with a stop after each of those before it: see `parts.blood`.
     parts: [u64; 3] = [0; 3], part: u64 = 0
@@ -93,12 +95,6 @@ priv const CACHED: u32 = 8
     /// A batch of bending meshes can still be running. Its scratch
     /// occupies the end of this buffer, from `mesh_at` onwards.
     mesh_room: u64 = 0, mesh_at: u64 = 0
-    dispatches: Dispatches = Dispatches {}
-    /// Compute bindings survive pass boundaries within a command buffer.
-    /// A zero frame invalidates all three. A zero pipeline by
-    /// itself only invalidates the pipeline and its push constants.
-    frame: u64 = 0, frame_at: u64 = 0, pipeline: u64 = 0
-    push: PushData = PushData { a: 0, b: 0, c: 0, d: 0, width: 0, height: 0 }
     /// Completed step timers and the first unused query.
     timed: u64 = 0, next_query: u64 = 2
     /// When it ran, in seconds.
@@ -129,6 +125,7 @@ priv fn failed(what: str, code: i32) -> ichor.gpu.GpuError {
 priv fn check(code: i32, what: str) fails { ichor.gpu.GpuError } { if code < 0 { fail failed(what, code) } }
 
 fn State.desk(s: State) -> Desk { Desk { at: s.desk, size: DESK_BYTES } }
+fn Recording.desk(s: Recording) -> Desk { Desk { at: s.space, size: DESK_BYTES } }
 
 /// Zeros with the head of a structure in front.
 fn Desk.blank(mut d: Desk, kind: u32, bytes: u64, next: u64) -> u64 needs { Sys, std.Unsafe } {
@@ -421,7 +418,7 @@ priv fn order_bytes() -> u64 { reading_at(0, ichor.gpu.TIMER_SLOTS / 2) }
 /// With no intervening work a pass begins at the preceding pass's
 /// end timestamp. Copies, builds and external passes clear dispatches.
 fn shares_time(o: Order) -> bool {
-    o.timer < ichor.gpu.TIMER_SLOTS / 2 && o.dispatches.any()
+    o.timer < ichor.gpu.TIMER_SLOTS / 2 && o.recording.dispatches.any()
 }
 
 priv fn Order.take_query(mut o: Order, timer: u64, ends: bool) -> u64 {
@@ -438,15 +435,15 @@ test "consecutive compute passes use one timestamp at each boundary" {
     for i in 0..120u64 {
         if !shares_time(o) { assert o.take_query(i, false) == 2 }
         o.timer = i
-        let _ = o.dispatches.next(false)
-        o.dispatches.separate()
+        let _ = o.recording.dispatches.next(false)
+        o.recording.dispatches.separate()
         assert o.take_query(i, true) == i + 3
     }
     assert o.next_query == 123 && o.timed == 120
     o.timer = ichor.gpu.TIMER_SLOTS
     assert o.take_query(o.timer, true) == 0 && !shares_time(o)
     o.timer = 127
-    o.dispatches = Dispatches {}
+    o.recording.dispatches = Dispatches {}
     assert !shares_time(o) && o.take_query(127, false) == 123
     assert o.take_query(127, true) == 124
     assert o.take_query(123, false) == 125 && o.take_query(123, true) == 126
@@ -473,11 +470,11 @@ fn State.barrier(s: State, mut d: Desk, commands: u64) needs { Call, std.Unsafe 
 /// instance placement can overlap mesh builds, handled by build_scene.
 fn State.ordered(s: State, at: u64) -> Order needs { Call, std.Unsafe } {
     let o: Order = load(at)
-    if o.mesh_room != 0 || o.dispatches.any() {
+    if o.mesh_room != 0 || o.recording.dispatches.any() {
         let d = s.desk()
         s.barrier(mut d, o.commands)
         o.mesh_room = 0
-        o.dispatches = Dispatches {}
+        o.recording.dispatches = Dispatches {}
         store(at, o)
     }
     o
@@ -486,7 +483,7 @@ fn State.ordered(s: State, at: u64) -> Order needs { Call, std.Unsafe } {
 /// An external pass may have changed the tables and pipeline.
 fn forget_tables(at: u64) needs { std.Unsafe } {
     let o: Order = load(at)
-    o.frame = 0
+    o.recording.frame = 0
     store(at, o)
 }
 
@@ -495,7 +492,7 @@ fn State.start(s: State, mut d: Desk, at: u64) needs { Call, std.Unsafe } {
     o.commands = o.parts[0]
     o.part = 0
     o.mesh_room = 0
-    o.dispatches = Dispatches {}
+    o.recording.dispatches = Dispatches {}
     let _ = Call.c2(s.calls.begin, o.commands, d.put(BeginInfo {}))
     if o.queries != 0 {
         let _ = Call.c4(s.calls.reset_queries, o.commands, o.queries, 0, o.reset.to_u64())
@@ -506,7 +503,7 @@ fn State.start(s: State, mut d: Desk, at: u64) needs { Call, std.Unsafe } {
     o.timed = 0
     o.next_query = 2
     o.trouble = 0
-    o.frame = 0
+    o.recording.frame = 0
     store(at, o)
 }
 
@@ -528,12 +525,12 @@ fn State.send(s: State, mut d: Desk, at: u64) needs { Call, std.Unsafe } {
     let o: Order = load(at)
     // One barrier covers the final pass, subsequent submissions
     // and host readback, even when the last pass was empty.
-    let pending = o.dispatches.any() || o.mesh_room != 0
+    let pending = o.recording.dispatches.any() || o.mesh_room != 0
     let stages = if pending { STAGE_HOST | STAGE_ALL } else { STAGE_HOST }
     let after = if pending { ACCESS_HOST_READ | ACCESS_READ | ACCESS_WRITE } else { ACCESS_HOST_READ }
     let memory = d.put(MemoryBarrier { before: ACCESS_WRITE, after })
     let _ = Call.c10(s.calls.barrier, o.commands, STAGE_ALL, stages, 0, 1, memory, 0, 0, 0, 0)
-    o.dispatches = Dispatches {}
+    o.recording.dispatches = Dispatches {}
     o.mesh_room = 0
     if o.queries != 0 { let _ = Call.c4(s.calls.stamp, o.commands, STAGE_BOTTOM, o.queries, 1) }
     let ended = Call.c1(s.calls.end, o.commands)

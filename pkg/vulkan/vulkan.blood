@@ -20,6 +20,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         for i in 0..ORDERS + 1 {
             let o: Order = load(s.order(i))
             o.state = raw
+            o.recording = s.recording()
             store(s.order(i), o)
         }
         ichor.gpu.Device { raw, queue: s.queue, residency: 0, fence: 0, timers: s.timers, inactive_hidden: true }
@@ -414,12 +415,12 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         // Placement reads instance data and addresses, never the mesh
         // structures. If its rows fit ahead of the refits, the barrier
         // before the scene build can wait for both jobs together.
-        if o.dispatches.any() || (o.mesh_room != 0 && !rows_fit(o, room, rows, count)) { s.barrier(mut d, o.commands) }
-        o.dispatches = Dispatches {}
+        if o.recording.dispatches.any() || (o.mesh_room != 0 && !rows_fit(o, room, rows, count)) { s.barrier(mut d, o.commands) }
+        o.recording.dispatches = Dispatches {}
         o.mesh_room = 0
         // Placement changes the pipeline and push constants but
         // uses the same layout and leaves the frame descriptor alone.
-        o.pipeline = 0
+        o.recording.pipeline = 0
         store(cmd.raw, o)
         let _ = Call.c3(s.calls.bind_pipeline, o.commands, COMPUTE, t.pipeline)
         let data = d.put(PlaceData { placements: t.placements, rows, meshes: t.meshes, groups: t.groups, count })
@@ -466,31 +467,28 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         if o.mesh_room != 0 { o = s.ordered(cmd.raw) }
         s.mark(o.commands, label, timer)
         if !shares_time(o) { s.write_time(mut o, cmd.raw, timer, false) }
+        o.recording.commands = o.commands
         o.timer = timer
         store(cmd.raw, o)
         ichor.gpu.Pass { raw: cmd.raw }
     }
 
     fn dispatch(pass: ichor.gpu.Pass, pipeline: ichor.gpu.Pipeline, frame: ichor.gpu.Buffer, frame_at: u64, push: [u32], width: u32, height: u32) {
-        let o: Order = load(pass.raw)
-        let s: State = load(o.state)
-        let d = s.desk()
-        s.prepare_dispatch(mut d, pass.raw, o, pipeline.raw, frame, frame_at, push, width, height, pass.indirect)
+        let o: Recording = load(pass.raw)
+        o.prepare_dispatch(pass.raw, pipeline.raw, frame, frame_at, push, width, height, pass.indirect)
         let (w, h) = workgroups(pipeline.row_width, width, height)
-        let _ = Call.c4(s.calls.dispatch, o.commands, w.to_u64(), h.to_u64(), 1)
+        let _ = Call.c4(o.dispatch, o.commands, w.to_u64(), h.to_u64(), 1)
     }
 
     fn dispatch_indirect(pass: ichor.gpu.Pass, pipeline: ichor.gpu.Pipeline, frame: ichor.gpu.Buffer, frame_at: u64, push: [u32], args: ichor.gpu.Buffer, args_at: u64) {
-        let o: Order = load(pass.raw)
-        let s: State = load(o.state)
-        let d = s.desk()
+        let o: Recording = load(pass.raw)
         let h: Held = load(args.raw)
-        s.prepare_dispatch(mut d, pass.raw, o, pipeline.raw, frame, frame_at, push, 0xffff_ffff, 0xffff_ffff, true)
-        let _ = Call.c3(s.calls.dispatch_indirect, o.commands, h.buffer, h.offset + args_at)
+        o.prepare_dispatch(pass.raw, pipeline.raw, frame, frame_at, push, 0xffff_ffff, 0xffff_ffff, true)
+        let _ = Call.c3(o.dispatch_indirect, o.commands, h.buffer, h.offset + args_at)
     }
 
     fn barrier(pass: ichor.gpu.Pass) {
-        let o: Order = load(pass.raw)
+        let o: Recording = load(pass.raw)
         o.dispatches.separate()
         store(pass.raw, o)
     }
@@ -560,7 +558,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
     fn end_pass(pass: ichor.gpu.Pass, dev: ichor.gpu.Device) {
         let s: State = load(dev.raw)
         let o: Order = load(pass.raw)
-        o.dispatches.separate()
+        o.recording.dispatches.separate()
         let timer = o.timer
         s.write_time(mut o, pass.raw, timer, true)
         store(pass.raw, o)

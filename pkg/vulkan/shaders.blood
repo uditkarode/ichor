@@ -167,30 +167,35 @@ test "a push changes all the words that differ, even across indirect dispatches"
     assert changed_range(PushData { a: 3, ..indirect }, was) == (0u64, 24u64)
 }
 
-fn State.prepare_dispatch(s: State, mut d: Desk, at: u64, o: Order, pipeline: u64, frame: ichor.gpu.Buffer, frame_at: u64, push: [u32], width: u32, height: u32, indirect: bool) needs { Call, std.Unsafe } {
+fn Recording.prepare_dispatch(o: Recording, at: u64, pipeline: u64, frame: ichor.gpu.Buffer, frame_at: u64, push: [u32], width: u32, height: u32, indirect: bool) needs { Call, std.Unsafe } {
     let commands = o.commands
+    let d = o.desk()
     let dispatches = o.dispatches
     let (from_, to) = dispatches.next(indirect)
-    if from_ != 0 { s.between_dispatches(mut d, commands, from_, to) }
+    if from_ != 0 { o.between_dispatches(mut d, from_, to) }
     let first = o.frame == 0 || o.pipeline == 0
     let change = first || o.pipeline != pipeline
-    if change { let _ = Call.c3(s.calls.bind_pipeline, commands, COMPUTE, pipeline) }
+    if change { let _ = Call.c3(o.bind_pipeline, commands, COMPUTE, pipeline) }
     let bind = o.frame != frame.raw || o.frame_at != frame_at
     if bind {
         // Orders that only copy buffers or read back pictures need
         // no descriptor sets. Bind on the first frame dispatch.
-        if o.frame == 0 { let _ = Call.c8(s.calls.bind_sets, commands, COMPUTE, s.layout, 0, 2, s.sets, 0, 0) }
+        if o.frame == 0 { let _ = Call.c8(o.bind_sets, commands, COMPUTE, o.layout, 0, 2, o.sets, 0, 0) }
         let h: Held = load(frame.raw)
         let part = d.put(BufferRef { buffer: h.buffer, at: h.offset + frame_at, size: std.num.min(h.size - frame_at, FRAME_BYTES) })
-        let _ = Call.c6(s.calls.push_set, commands, COMPUTE, s.layout, 2, 1, d.put(SetWrite { set: 0, binding: 0, element: 0, resource: 6, buffers: part }))
+        let _ = Call.c6(o.push_set, commands, COMPUTE, o.layout, 2, 1, d.put(SetWrite { set: 0, binding: 0, element: 0, resource: 6, buffers: part }))
     }
-    let p: [u32; 4] = [0; 4]
-    for i in 0..push.len() { p[i] = push[i] }
-    let data = PushData { a: p[0], b: p[1], c: p[2], d: p[3], width, height }
+    let n = push.len()
+    assert n <= 4
+    let data = PushData {
+        a: if n > 0 { push[0] } else { 0 }, b: if n > 1 { push[1] } else { 0 }
+        c: if n > 2 { push[2] } else { 0 }, d: if n > 3 { push[3] } else { 0 }
+        width, height
+    }
     // All frame dispatches use the same pipeline layout.
     let (offset, size) = if first { (0u64, std.mem.size_of<PushData>()) } else { changed_range(data, o.push) }
     if size != 0 {
-        let _ = Call.c6(s.calls.push, commands, s.layout, 32, offset, size, d.put(data) + offset)
+        let _ = Call.c6(o.constants, commands, o.layout, 32, offset, size, d.put(data) + offset)
     } else if !bind && !change && dispatches == o.dispatches { return }
-    store(at, Order { dispatches, frame: frame.raw, frame_at, pipeline, push: data, ..o })
+    store(at, Recording { dispatches, frame: frame.raw, frame_at, pipeline, push: data, ..o })
 }

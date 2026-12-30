@@ -30,7 +30,7 @@ fn State.hand_over(s: State, order: u64, stop: Stop) needs { Call, std.Unsafe } 
     o.stops[o.part] = stop
     o.part += 1
     o.commands = o.parts[o.part]
-    o.frame = 0
+    o.recording.frame = 0
     store(order, o)
     let _ = Call.c2(s.calls.begin, o.commands, d.put(BeginInfo {}))
     let _ = Call.c10(s.calls.barrier, o.commands, STAGE_ALL | STAGE_HOST, STAGE_ALL, 0, 1, d.put(MemoryBarrier { before: ACCESS_WRITE | ACCESS_HOST_WRITE, after: ACCESS_READ | ACCESS_WRITE }), 0, 0, 0, 0)
