@@ -69,6 +69,8 @@ namespace ichor.scene
     wind: Option<GWind> = .None, solid: str = "", lit: str = "", hidden: bool = false
     /// A bottle, a glass or the like, through which the sun throws a pattern of light.
     vessel: bool = false
+    /// The name of the node that it stands, lies or hangs on. tools/base_things.py lists for scripts what goes when a place takes that away.
+    on: str = ""
 }
 @derive(std.Json) priv struct GSetting { name: str, value: f64 }
 /// Values that a session starts with, a point on the ground where someone can stand, a list of props beside the file, and what one hears outside.
