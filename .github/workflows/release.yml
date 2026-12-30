@@ -83,7 +83,7 @@ jobs:
             assets/*
             !assets/cache
             games/${{ inputs.game }}/assets
-          key: models-${{ inputs.game }}-${{ hashFiles('tools/*.py', 'tools/*.sh', 'tools/*.json', 'games/*/fetch.sh') }}
+          key: models-${{ inputs.game }}-${{ hashFiles('tools/*.py', 'tools/*.sh', 'tools/*.json', 'tools/*.txt', 'tools/labels/**', 'games/*/fetch.sh') }}
 
       # The list of files comes from here because GitHub answers few questions without a token.
       - name: Download and make the models

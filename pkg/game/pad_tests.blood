@@ -14,7 +14,7 @@ const PAD_FILES: [(str, str); 6] = [
 priv fn plays_with_pad(what: str) -> str { "import { test } from \"ichor\"\nexport default test({ place: \"yard\", play({ bot, world, player, expect }) {\nvoid player\n$what\n} })\n" }
 
 /// What `try` says about the game with one more file, or another one in the place of one that it has.
-priv fn pad_tried(path: str, text: str) -> str needs { ichor.script.Js, ichor.scene.Fbx, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+priv fn pad_tried(path: str, text: str) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
     let all: Vec<(str, str)> = [(f.0.clone(), if f.0 == path { text.clone() } else { f.1.clone() }) for f in PAD_FILES]
     if !all.any(|f| f.0 == path) { all.push((path.clone(), text.clone())) }
     let folders = write_game(all)?
@@ -27,7 +27,7 @@ priv fn pad_tried(path: str, text: str) -> str needs { ichor.script.Js, ichor.sc
 priv fn trouble(answer: str) -> str { if answer.contains("\"ok\":true,\"passed\":1") { "" } else { answer.clone() } }
 
 test "a game is walked, looked around in and used with a gamepad, without a word about it in its files" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let answer = pad_tried("tests/it.ts", plays_with_pad("""
     bot.stick("left", [0, 1], 1)
     const slow = 1 - player.at[2]
@@ -73,7 +73,7 @@ test "a game is walked, looked around in and used with a gamepad, without a word
 }
 
 test "the keys of a game are on buttons, and hints name what the player used last" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let answer = pad_tried("tests/it.ts", plays_with_pad("""
     const { settings } = world
     expect(settings.keys["use"] === "e" && settings.keys["fire"] === "click" && settings.keys["gas"] === "g", "it begins with the keys")
@@ -105,7 +105,7 @@ test "the keys of a game are on buttons, and hints name what the player used las
 }
 
 test "aiming with a stick goes slower with the left trigger and over what can be hit" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let answer = pad_tried("tests/it.ts", plays_with_pad("""
     player.put({ at: [0, 0, 0], facing: 90 })
     bot.wait(0.1)
@@ -128,7 +128,7 @@ test "aiming with a stick goes slower with the left trigger and over what can be
 }
 
 test "the pause screen and the screens of a game take a gamepad" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let answer = pad_tried("tests/it.ts", plays_with_pad("""
     world.state.asks = true
     bot.wait(0.1)
@@ -179,7 +179,7 @@ priv fn item_in(v: std.json.Value, name: str, i: u64) -> f64 {
 }
 
 test "a gamepad at the window turns the view, shakes, and keeps what its owner chose" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let folders = write_game(PAD_FILES)?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
         folders.user = std.path.join(folders.game, "out/saves")
@@ -203,7 +203,7 @@ test "a gamepad at the window turns the view, shakes, and keeps what its owner c
 }
 
 test "a view from outside, its pointer and a dialogue take a gamepad" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let body = """
           const from = player.at
           bot.stick("left", [0, 1], 0.4)
@@ -243,7 +243,7 @@ test "a view from outside, its pointer and a dialogue take a gamepad" {
 }
 
 test "a gamepad clicks at the world and skips a cutscene" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let rooms = ROOMS.replace("cameras:", "on: { click({ world, what }) { world.state.said = `at $${what?.name ?? \"the ground\"}` } },\n      cameras:")
         let folders = write_game([("game.ts", a_game("view: \"angle\"")), ("kinds/box.ts", USED), ("kinds/ann.ts", ANN), ("places/rooms.ts", rooms), ("cutscenes/meeting.ts", MEETING)])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
@@ -265,7 +265,7 @@ test "a gamepad clicks at the world and skips a cutscene" {
 }
 
 test "a car is driven with a gamepad" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let answer = tried_field([("kinds/car.ts", CAR), ("kinds/man.ts", MAN), ("places/field.ts", GROUND), ("tests/it.ts", """
             import { test } from "ichor"
             export default test({ place: "field", within: 60, play({ bot, world, player, expect }) {

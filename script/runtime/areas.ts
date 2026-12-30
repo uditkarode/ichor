@@ -83,6 +83,10 @@ export interface Scene {
   /** What the game says about the materials of the file, and who made it. */
   readonly materials?: FileMaterials
   readonly credit?: string
+  /** The nodes in the file that nobody shall see. */
+  readonly hidden?: readonly string[]
+  /** What one hears outside. */
+  readonly outside?: string
   /** What `ichor help` tells about it. */
   readonly about: string
   readonly start: { readonly at: string; readonly facing: Facing }
@@ -927,7 +931,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   }
   const look = place.look
   return {
-    base: { ...(land ? { land: land.made } : {}), clear: scene.file === null ? clearings() : [], spots: Object.values(spots).flat(), scene: scene.file, own: scene.own ?? false, said: saidOf(scene.materials), look: typeof look === "string" ? { from: look } : look ?? {}, start: start.at, cuts, boxes, lamps, gone: madeGone(gone), roofs, doorways: doors.map(d => ({ at: [d.at[0], d.at[1] + d.high / 2, d.at[2]], half: [d.wide / 2, d.high / 2, d.deep / 2], turn: d.heading })) },
+    base: { ...(land ? { land: land.made } : {}), clear: scene.file === null ? clearings() : [], spots: Object.values(spots).flat(), scene: scene.file, own: scene.own ?? false, said: saidOf(scene.materials), hidden: [...(scene.hidden ?? [])], outside: scene.outside ?? "", look: typeof look === "string" ? { from: look } : look ?? {}, start: start.at, cuts, boxes, lamps, gone: madeGone(gone), roofs, doorways: doors.map(d => ({ at: [d.at[0], d.at[1] + d.high / 2, d.at[2]], half: [d.wide / 2, d.high / 2, d.deep / 2], turn: d.heading })) },
     areas, doors, windows, surfaces, spots, standing: stands.filter(s => !gone.has(s)), gone: [...gone], start, refused,
   }
 }

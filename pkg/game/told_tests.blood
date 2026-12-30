@@ -7,7 +7,7 @@ priv const SHELF: str = "import { place, put } from \"ichor\"\nexport default pl
 priv const BREAKS: str = "import { test } from \"ichor\"\nexport default test({ place: \"yard\", play({ bot, world }) { bot.wait(0.1); world.thing(\"vase\").broken = true; bot.wait(0.1) } })\n"
 
 test "a pose gives a thing only models that its kind names" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let yard = SHELF.replace("THING", "vase")
         assert tried([("kinds/vase.ts", VASE), ("places/yard.ts", yard.clone()), ("tests/breaks.ts", BREAKS)])?.contains("\"ok\":true,\"passed\":1")
         let told = tried([("kinds/vase.ts", VASE.replace("  forms: [\"crate\"],\n", "")), ("places/yard.ts", yard.clone()), ("tests/breaks.ts", BREAKS)])?
@@ -22,7 +22,7 @@ priv const HUD: str = "import { screen } from \"ichor\"\nexport default screen({
 priv const READS: str = "import { test } from \"ichor\"\nexport default test({ place: \"yard\", play({ bot, expect }) { bot.lookAt(\"tea\"); bot.wait(0.3); expect(bot.reads(\"HERE\"), \"the own screen\"); expect(SHOWN, \"the engine\") } })\n"
 
 test "the engine shows what the use key does until a screen says that it does" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let yard = SHELF.replace("THING", "tea")
         assert tried([("kinds/tea.ts", TEA), ("places/yard.ts", yard.clone()), ("ui/hud.tsx", HUD), ("tests/reads.ts", READS.replace("SHOWN", "!bot.reads(\"Drink the tea\")"))])?.contains("\"ok\":true,\"passed\":1")
         assert tried([("kinds/tea.ts", TEA), ("places/yard.ts", yard.clone()), ("ui/hud.tsx", HUD.replace("[\"prompt\"]", "[]")), ("tests/reads.ts", READS.replace("SHOWN", "bot.reads(\"Drink the tea\")"))])?.contains("\"ok\":true,\"passed\":1")

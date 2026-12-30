@@ -19,7 +19,7 @@ priv fn range(edits: [(str, str, str)]) -> Folders needs { std.sys.Fs } fails { 
 }
 
 test "rules spawn, shoot, push and blast as the tests of the range tell" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let folders = range([])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
         let answer = attempt(folders, LIBRARY, Aim {})?
@@ -31,7 +31,7 @@ test "rules spawn, shoot, push and blast as the tests of the range tell" {
 priv const SPAWNS: str = "  on: {\n    start({ world }) { world.spawn(\"guard\", { at: [4, 0, 4], name: \"scout\" }); world.spawn(\"ball\", { at: [0, 3, 0], state: { worth: 7 } }) },\n"
 
 test "what was spawned is in a saved state, goes on from it, and stays when a file changes" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let folders = range([("places/yard.ts", "  on: {\n", SPAWNS)])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
         let a = live(folders)?
@@ -63,7 +63,7 @@ test "what was spawned is in a saved state, goes on from it, and stays when a fi
 }
 
 test "a place that begins anew has nothing left of what was spawned" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         // The first press spawns, and the second one begins anew.
         let folders = range([("places/yard.ts", "world.state.shots += 1", "if (world.all(\"ball\").length > 0) world.restart()\n      else { world.spawn(\"ball\", { at: [0, 0, 0] }); world.spawn(\"guard\", { in: \"yard\", name: \"scout\" }) }")])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
@@ -85,7 +85,7 @@ test "a place that begins anew has nothing left of what was spawned" {
 }
 
 test "what can't be spawned is told with what would do" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let folders = range([("kinds/rare.ts", "most: 2", "most: 0")])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
         assert trial(folders, LIBRARY, Aim {}, "world.spawn(\"rare\", { at: [0, 0, 0] })")?.contains("which is the most that there can be")
@@ -106,7 +106,7 @@ priv const FEW: [(str, str); 5] = [
 ]
 
 test "a kind is only spawned when its file says how many there can be" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let folders = write_game([(x.0.clone(), x.1.clone()) for x in FEW])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
         // The types tell it, and the rule does too where these are passed by.
@@ -122,7 +122,7 @@ test "a kind is only spawned when its file says how many there can be" {
 }
 
 test "someone who comes with two things of a kind has both, though rules spawn none of it" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         let folders = write_game([(x.0.clone(), x.1.clone()) for x in FEW])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
         assert trial(folders, LIBRARY, Aim {}, "return world.thing(\"post\").items.length")?.contains("\"result\":2")
@@ -138,7 +138,7 @@ priv fn hits(state: str) -> f64 {
 }
 
 test "a saved game of someone who plays has what was spawned, and its rules go on" {
-    provide { std.sys.Host, ichor.scene.Fbx, ichor.script.Js } {
+    provide { std.sys.Host, ichor.script.Js } {
         // The ball jumps half a second after the game was saved, which its own event does, and strikes the ground again.
         let spawns = "  on: { start({ world }) { world.spawn(\"ball\", { at: [1, 0, 0], name: \"mine\", state: { hits: 40 } }).after(1.5, \"jump\"); world.spawn(\"guard\", { at: [-2, 0, 3], name: \"scout\" }).goTo([2, 0, 3]) },"
         let files: Vec<(str, str)> = [(f.0.clone(), if f.0 == "places/yard.ts" { f.1.replace("  on: {", spawns) } else { f.1.clone() }) for f in FILES]

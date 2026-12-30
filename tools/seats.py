@@ -23,7 +23,10 @@ def body(folder, person):
         bone[:] = np.c_[pose.facing(j).as_matrix()[0], pose[j][0]] @ bind.T
     out = []
     for p in g["meshes"][0]["primitives"]:
-        if any(x in g["materials"][p["material"]]["name"] for x in ("hair", "strands")):
+        m = g["materials"][p["material"]]
+        if "layer" not in m.get("extras", {}):
+            raise SystemExit(f"{home / name / name}.gltf does not say in the `layer` of its material {m['name']} what it is a layer of. Make the figure again")
+        if m["extras"]["layer"] in ("hair", "strands"):
             continue
         pos, joints, weights = (read(p["attributes"][k]).astype(np.float64) for k in ("POSITION", "JOINTS_0", "WEIGHTS_0"))
         by = bones[joints.astype(int)]

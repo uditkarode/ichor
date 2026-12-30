@@ -12,7 +12,11 @@ priv const CLEAR: u64 = 0x1000
 priv const BEHIND: f32 = 0.004
 priv const PANES: u64 = 8
 
-fn surface_id(kind: u8, hue: u64, name: str) -> u64 { kind.to_u64() | hue | (grip_of(name) << 13) }
+fn surface_id(kind: u8, hue: u64, m: ichor.scene.Material, name: str) -> u64 { kind.to_u64() | hue | (grip_of(name) << 13) | (match m.matter { .Pane => PANE, .Door => DOOR, _ => 0 }) }
+
+/// Panes and doors between a room and the open.
+const PANE: u64 = 0x10000
+const DOOR: u64 = 0x20000
 
 /// How well tires hold: on what is firm, on trodden soil, on gravel, on grass and sand, and on snow.
 priv const GRIPS: [f32; 5] = [1.0, 0.75, 0.5, 0.55, 0.3]

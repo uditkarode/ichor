@@ -85,7 +85,7 @@ priv fn parts_in(list: std.json.Value) -> Vec<ichor.scene.ModelPart> {
 
 /// Adds the models of a place to a scene: those out of parts, those from files of the game, and those of the library.
 /// `text` is what `Game.ask_filling` returned.
-pub fn add_models(mut s: ichor.scene.Scene, folders: Folders, text: str) -> Vec<ichor.scene.Model> needs { ichor.scene.Fbx, std.sys.Fs } fails { Wrong, Broken, std.sys.IoError } {
+pub fn add_models(mut s: ichor.scene.Scene, folders: Folders, text: str) -> Vec<ichor.scene.Model> needs { std.sys.Fs } fails { Wrong, Broken, std.sys.IoError } {
     let out: Vec<ichor.scene.Model> = []
     let .Some(v) = (try std.json.Value.parse(text)).ok() else { fail odd("models") }
     let .Some(all) = v.get_view("models") else { fail odd("models") }
@@ -94,16 +94,20 @@ pub fn add_models(mut s: ichor.scene.Scene, folders: Folders, text: str) -> Vec<
         let .Some(m) = all.at_view(i) else { continue }
         let name = word_in(m, "name") ?? ""
         let size = place_in(m, "size") ?? math.Vec3.ONE
-        let parts = if m.get_view("parts") is .Some(list) { parts_in(list) } else { [] }
+        let parts: Vec<ichor.scene.ModelPart> = if m.get_view("parts") is .Some(list) { parts_in(list) } else { [] }
         if word_in(m, "off") is .Some(lit) {
             for k in 0..out.len() { if out[k].name == lit && s.glows(out[k]) { out.append_move([s.without_glow(out[k], name)]) } }
             continue
         }
         let made = try {
-            let x = if parts.len() > 0 { s.add_model(name, size, parts)? }
-            else if word_in(m, "file") is .Some(file) { s.add_model_file(name, std.path.join(folders.game, "assets/$file"), .Some(size), number_in(m, "turn") ?? 0.0, said_in(m))? }
-            else { s.add_library_model(name, std.path.join(folders.engine, "assets/props"), .None)? ?? s.add_model(name, size, [ichor.scene.ModelPart { shape: .Box(size, .None) }])? }
-            if m.get_view("wheels") is .Some(list) { s.part_wheels(mut x, hubs_in(list)) }
+            let filed: Option<ichor.scene.Model> = if parts.len() > 0 { .None }
+            else if word_in(m, "file") is .Some(file) { .Some(s.add_model_file(name, file_model(folders, file, .Some(size), number_in(m, "turn") ?? 0.0, m)?)?) }
+            else { s.add_library_model(name, std.path.join(folders.engine, "assets/props"), .None)? }
+            // What a game builds out of boxes and balls has no nodes, and its wheels don't turn.
+            if filed is .Some(x) { if m.get_view("wheels") is .Some(list) { x.need_wheels(hubs_in(list))? } }
+            if parts.len() == 0 { parts.push(ichor.scene.ModelPart { shape: .Box(size, .None) }) }
+            let x = filed ?? s.add_model(name, size, parts)?
+            if m.get_view("vessel") is .Some(.Bool { value: true }) { x.vessel = true }
             if m.get_view("more") is .Some(list) { if list.len() > 0 { x.add(s.add_model("$name more", size, parts_in(list))?) } }
             x
         } catch {
@@ -115,12 +119,19 @@ pub fn add_models(mut s: ichor.scene.Scene, folders: Folders, text: str) -> Vec<
     out
 }
 
-/// What the game says about the materials of the file of a model.
-priv fn said_in(m: std.json.Value) -> Vec<ichor.scene.Said> {
-    let out: Vec<ichor.scene.Said> = []
-    let .Some(list) = m.get_view("said") else { return out }
-    for i in 0..list.len() { if list.at_view(i) is .Some(x) { out.push(ichor.scene.Said { name: word_in(x, "name") ?? "", is: word_in(x, "is") ?? "", like: word_in(x, "like") ?? "", fabric: word_in(x, "fabric") ?? "" }) } }
-    out
+/// What the game states about the file of a model, as script/runtime/handover.ts has it.
+@derive(std.Json) priv struct Stated { said: Vec<ichor.scene.Said> = [], hidden: Vec<str> = [], clips: Vec<str> = [] }
+priv fn file_model(folders: Folders, file: str, size: Option<math.Vec3>, turn: f32, m: std.json.Value) -> ichor.scene.FileModel fails { Wrong } {
+    let .Some(x) = (try std.json.decode<Stated>(m.encode())).ok() else { fail odd("models") }
+    ichor.scene.FileModel { file: std.path.join(folders.game, "assets/$file"), size, turn, said: at_home(folders, x.said), hidden: x.hidden.clone(), clips: x.clips.clone() }
+}
+
+/// The path of a file in the assets/ of a game, or nothing for none.
+priv fn in_assets(folders: Folders, file: str) -> str { if file == "" { "" } else { std.path.join(folders.game, "assets/$file") } }
+
+/// What a game says about materials, with the whole paths of the pictures in its assets/.
+fn at_home(folders: Folders, said: [ichor.scene.Said]) -> Vec<ichor.scene.Said> {
+    [ichor.scene.Said { pictures: ichor.scene.Pictures { color: in_assets(folders, x.pictures.color), normal: in_assets(folders, x.pictures.normal), rough: in_assets(folders, x.pictures.rough), metal: in_assets(folders, x.pictures.metal), packed: in_assets(folders, x.pictures.packed), glow: in_assets(folders, x.pictures.glow), opacity: in_assets(folders, x.pictures.opacity), stones: in_assets(folders, x.pictures.stones) }, ..x.clone() } for x in said]
 }
 
 /// The wheels that a model has, as script/runtime/vehicles.ts tells them.

@@ -3,27 +3,22 @@
 Light is given in candelas for each square meter, as a light meter reads it. What shines only from dusk to dawn has
 "shines": "night", and signs and lamps that are bright enough for the day and dim themselves have "dims".
 """
-import zlib
-
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
+import chairs
 import honore_rooms
 import honore_textures
 from honore_people import someone
 from honore_rooms import heat
 from honore_textures import CURB, STREET, font, noise, picture
-from shapes import Bag, Frame, tilt, unit
-
-# The engine takes this much green and blue out of all lamps, for the orange of old street lamps.
-WARMTH = 0.85
-TINT = 1 - WARMTH * np.array([0.0, 0.3, 0.62])
+from shapes import Bag, Frame, tilt
 
 
 def glow(color, strength):
-    """What a material needs to shine with so many candelas. `color` is a heat in kelvin, or red, green and blue."""
+    """What a material needs to shine with so many candelas for each square meter. `color` is a heat in kelvin, or red, green and blue."""
     c = heat(color) if np.isscalar(color) else np.asarray(color, np.float64)
-    return tuple(float(v) for v in c * strength / 1000 / TINT)
+    return tuple(float(v) for v in c * strength / 1000)
 
 
 MATERIALS = {
@@ -46,25 +41,25 @@ MATERIALS = {
     "bottle_clear": {"color": (0.17, 0.185, 0.175), "rough": 0.05},
     "bottle_red": {"color": (0.09, 0.006, 0.006), "rough": 0.06},
     "bottle_label": {"color": (0.42, 0.37, 0.28), "rough": 0.7},
-    "opal": {"color": (0.82, 0.79, 0.73), "rough": 0.3, "glow": glow(2500, 130)},
+    "opal": {"color": (0.82, 0.79, 0.73), "rough": 0.3, "glow": glow(2500, 390)},
     # The lamps beside the windows, whiter than those deep in the room, light the terrace from the side.
     "opal_window": {"color": (0.82, 0.79, 0.73), "rough": 0.3, "glow": glow(3100, 800), "shines": "night"},
-    "shade_bulb": {"color": (0.8, 0.8, 0.8), "glow": glow(2500, 6000), "shines": "night"},
-    **{f"led_{k}": {"color": (0.8, 0.8, 0.8), "glow": glow(2700, strength), "shines": "night"} for k, strength in enumerate((110, 45, 150, 30, 85, 300))},
-    "kitchen": {"color": (0.7, 0.7, 0.68), "rough": 0.6, "glow": glow(3400, 14)},
+    "shade_bulb": {"color": (0.8, 0.8, 0.8), "rough": 0.6, "glow": glow(2500, 6000), "shines": "night"},
+    **{f"led_{k}": {"color": (0.8, 0.8, 0.8), "rough": 0.6, "glow": glow(2700, strength), "shines": "night"} for k, strength in enumerate((110, 45, 150, 30, 85, 300))},
+    "kitchen": {"color": (0.7, 0.7, 0.68), "rough": 0.6, "glow": glow(3400, 42)},
     # What burns on the terrace and above it.
-    "downlight": {"color": (0.35, 0.35, 0.35), "glow": glow(2700, 1000), "shines": "night"},
+    "downlight": {"color": (0.35, 0.35, 0.35), "rough": 0.6, "glow": glow(2700, 1000), "shines": "night"},
     "menu_case": {"color": (0.7, 0.68, 0.6), "rough": 0.3, "maps": {"color": "menu_case", "glow": "menu_case_lit"}, "glow": glow(3000, 50), "shines": "night"},
     "neon_red": {"color": (0.55, 0.35, 0.33), "rough": 0.2, "glow": glow((3.2, 0.10, 0.09), 2200), "shines": "night"},
     "candle_cup": {"color": (0.018, 0.018, 0.020), "rough": 0.3},
     "candle_glass": {"color": (0.70, 0.66, 0.58), "rough": 0.25, "thin": 0.5, "glow": glow(1900, 34), "maps": {"glow": "candle_glow"}, "size": 0.1, "shines": "night"},
     "wax": {"color": (0.80, 0.72, 0.55), "rough": 0.5, "glow": glow(1900, 90), "shines": "night"},
-    "flame": {"color": (0.8, 0.7, 0.5), "glow": glow(1950, 9000), "shines": "night"},
+    "flame": {"color": (0.8, 0.7, 0.5), "rough": 0.6, "glow": glow(1950, 9000), "shines": "night"},
     # The street.
     "lantern_glass": {"color": (0.45, 0.46, 0.44), "rough": 0.12, "glow": glow(3700, 18000), "maps": {"glow": "lantern_glow"}, "shines": "night"},
     "lamp_head": {"color": (0.35, 0.36, 0.36), "rough": 0.15, "glow": glow(3500, 24000), "shines": "night"},
     "hanging_lamp": {"color": (0.35, 0.36, 0.36), "rough": 0.15, "glow": glow(3200, 9000), "shines": "night"},
-    "wall_spot": {"color": (0.35, 0.35, 0.35), "glow": glow(2700, 28000), "shines": "night"},
+    "wall_spot": {"color": (0.35, 0.35, 0.35), "rough": 0.6, "glow": glow(2700, 28000), "shines": "night"},
     "tail_light": {"color": (0.20, 0.01, 0.01), "rough": 0.2, "glow": glow((3.2, 0.06, 0.03), 2500), "shines": "night"},
     "signal_red": {"color": (0.10, 0.01, 0.01), "rough": 0.2, "glow": glow((3.2, 0.12, 0.05), 9000), "shines": "night"},
     "headlight": {"color": (0.55, 0.56, 0.56), "rough": 0.1, "glow": glow(4200, 26000), "shines": "night"},
@@ -77,7 +72,7 @@ AT_NIGHT = {
     "poster_care": {"glow": glow((1, 1, 1), 16), "shines": "night"},
     "poster_shop": {"glow": glow((1, 0.95, 0.88), 12), "shines": "night"},
     "sign": {"glow": glow((1, 1, 1), 15), "shines": "night"},
-    "bright": {"glow": (3.4, 3.5, 3.6), "maps": {"glow": "bright"}, "shines": "dims"},
+    "bright": {"glow": (3.4, 2.61, 1.7), "maps": {"glow": "bright"}, "shines": "dims"},
     "cross": {"shines": "runs"},
     "word_white": {"shines": "dims"},
     "bus_lamps": {"shines": "dims"},
@@ -85,12 +80,12 @@ AT_NIGHT = {
 
 # Things of assets/props that shine at night, for `Scene.prop`: phones, and the fire of the heaters.
 PHONE = {"Wallpaper": {"glow": glow(6200, 60), "shines": "night"}}
-HEATER = {"heater_burner_grid": {"glow": glow(1250, 3500), "map": "burner_glow", "shines": "night"}, "heater_dish": {"rough": 0.6}}
+HEATER = {"burner_grid": {"glow": glow(1250, 3500), "map": "burner_glow", "shines": "night"}, "dish": {"rough": 0.6}}
 
-# How many of the homes and of the shops have light, and how bright white is in each of their pictures.
-# `EVENING` can be any number, and each gives light to other windows.
+# What can be behind a window: how many of these rooms have light in the evening, and how bright white is in each of their
+# pictures. `EVENING` can be any number, and each gives light to other windows.
 EVENING = 1862
-HOMES, SHOPS = (0.28, (48, 16, 30, 10, 36, 20)), (0.68, (40, 10, 26, 16))
+ROOMS = {"home": (0.28, (48, 16, 30, 10, 36, 20)), "shop": (0.68, (40, 10, 26, 16)), "dark": (0.0, ())}
 # What the light of the shops leans to: some have warm bulbs and some have white panels.
 SHOP_WHITES = ((1.0, 0.93, 0.80), (1.06, 1.0, 0.92), (0.90, 1.02, 1.20), (1.0, 1.0, 1.0))
 BLINDS = {"curtain_lit": glow(2500, 20), "curtain_dim": glow(2700, 7)}
@@ -102,64 +97,22 @@ def materials(all_):
     """The materials of the scene with all that shines at night."""
     out = {**all_, **MATERIALS}
     for name, x in AT_NIGHT.items():
-        if name not in out:
-            continue
         old = out[name]
         maps = old.get("maps", {}) | x.get("maps", {})
         if "glow" in x and "color" in maps and "glow" not in maps:
             maps |= {"glow": f"{name}_lit"}
         out[name] = old | x | ({"maps": maps} if maps else {})
     for source in ("pane", "display"):
-        for kind, (_, strengths) in (("home", HOMES), ("shop", SHOPS)):
+        for kind, (_, strengths) in ROOMS.items():
             for k, strength in enumerate(strengths):
-                x = all_.get(source, all_["pane"])
+                x = all_[source]
                 out[f"{source}_{kind}_{k}"] = {k_: v for k_, v in x.items() if k_ not in ("size", "project")} | {"maps": x.get("maps", {}) | {"glow": f"{kind}_{k}"}, "glow": glow(SHOP_WHITES[k] if kind == "shop" else (1, 1, 1), strength), "shines": "night"}
     for name, light in BLINDS.items():
-        out[name] = all_["curtain"] | {"glow": light, "shines": "night"}
-    out["blind"] = all_["curtain"]
+        out[name] = all_["blind"] | {"glow": light, "shines": "night"}
     for name, light in BANDS.items():
-        if name in all_:
-            maps = all_[name].get("maps", {})
-            out[f"{name}_lit"] = all_[name] | {"glow": light, "maps": maps | ({"glow": maps["color"]} if "color" in maps else {}), "shines": "night"}
+        maps = all_[name]["maps"]
+        out[f"{name}_lit"] = all_[name] | {"glow": light, "maps": maps | {"glow": maps["color"]}, "shines": "night"}
     return out
-
-
-def light_windows(b):
-    """Gives some of the windows and shops in a bag a room with light behind them, and hangs lit cloth where a blind is in
-    front of one. The place of a window decides, so a house keeps its lights."""
-    lit = []
-    for source in ("pane", "display"):
-        keep = []
-        for part in b.parts.pop(source, []):
-            p, n, _, tris = part
-            size = np.ptp(p, axis=0)
-            middle = (p.min(0) + p.max(0)) / 2
-            r = np.random.default_rng(zlib.crc32(np.round(middle * 4).astype(np.int64).tobytes(), EVENING))
-            shop = source == "display" or middle[1] < 3.3
-            chance, strengths = SHOPS if shop else HOMES
-            if len(p) != 4 or min(np.hypot(size[0], size[2]), size[1]) < 0.4 or r.random() > chance:
-                keep.append(part)
-                continue
-            along = unit(np.cross([0, 1, 0], n[0]))
-            a = p @ along
-            u, v = (a - a.min()) / np.ptp(a), (p[:, 1].max() - p[:, 1]) / size[1]
-            b.add(f"{source}_{'shop' if shop else 'home'}_{r.integers(len(strengths))}", p, n, np.stack([u, v], 1), tris)
-            lit.append((middle, size[1], r.random()))
-        if keep:
-            b.parts[source] = keep
-    for part in b.parts.pop("curtain", []):
-        middle = (part[0].min(0) + part[0].max(0)) / 2
-        name = "blind"
-        for at, tall, much in lit:
-            if np.hypot(*(at - middle)[[0, 2]]) < 0.3 and abs(at[1] - middle[1]) < tall / 2:
-                name = "curtain_lit" if much < 0.6 else "curtain_dim"
-        b.parts.setdefault(name, []).append(part)
-    for name in BANDS:
-        for part in b.parts.pop(name, []):
-            middle = (part[0].min(0) + part[0].max(0)) / 2
-            below = any(at[1] < 3.3 and np.hypot(*(at - middle)[[0, 2]]) < 0.8 for at, _, _ in lit)
-            b.parts.setdefault(f"{name}_lit" if below else name, []).append(part)
-    return b
 
 
 # --- The room
@@ -279,6 +232,9 @@ def bar(b, e):
 # Tables in the room: along the front and how deep, and which way their two chairs face.
 ROOM_TABLES = [(4.95, -1.15, 0), (7.05, -1.25, 0), (5.7, -3.05, 0), (1.9, -1.2, 0), (-0.6, -1.2, 0), (-3.4, -1.25, 0), (3.1, -3.3, 0), (-1.9, -3.4, 0)]
 BENCH_TABLES = [-4.4, -2.5, -0.6, 1.3, 3.2, 5.1]
+SIDES = (-1, 1)
+# Who sits at these tables: along, out and the side of the chair.
+AT_TABLE = {(4.95, -1.15, -1): "in_a", (4.95, -1.15, 1): "in_b", (5.7, -3.05, -1): "in_c", (5.7, -3.05, 1): "in_d"}
 
 
 def room(b, f):
@@ -342,7 +298,7 @@ def front(b, f):
             b.box("frame", f, (x, x + 0.045), (0.02, top - 0.03), (-0.045, 0.012), edge=0.004, skip="hH")
         for y0, y1 in ((0.02, 0.5), (top - 0.1, top - 0.035)):
             b.box("frame", f, (a + 0.071, q - 0.071), (y0, y1), (-0.03, 0.035), edge=0.004, skip="aA")
-        b.box("glass", f, (a + 0.07, q - 0.07), (0.5, top - 0.1), (0.0, 0.005), skip="aAhHo")
+        b.box("front_glass", f, (a + 0.07, q - 0.07), (0.5, top - 0.1), (0.0, 0.005), skip="aAhHo")
 
 
 def bentwood_chair():
@@ -362,6 +318,10 @@ def bentwood_chair():
     return b
 
 
+def bentwood_seat(table):
+    return chairs.told(-0.03, 0.47, table)
+
+
 def candle(cup="candle_glass"):
     """A low cup of milky glass, or of something else, with a candle in it whose flame looks over the rim."""
     b = Bag()
@@ -372,22 +332,22 @@ def candle(cup="candle_glass"):
     return b
 
 
-# Where candles stand on the tables of the terrace: x and z. The first one is near, and stands in a black cup.
+# Where a candle stands on each of the tables of the terrace: x and z. The first one is near, and stands in a black cup.
 CANDLES = [(1.13, -4.03), (-0.66, -2.95), (-0.73, -4.62), (1.17, -5.27), (0.93, -8.56), (-0.72, -5.88), (1.47, -6.37)]
 
 
 def furnish(s, f, table):
-    """Tables, chairs and candles. `s` is the scene and `table` makes one of its tables."""
+    """Tables, chairs and candles in the room. `s` is the scene and `table` makes one of its tables."""
     spots = [(a, o, t) for a, o, t in ROOM_TABLES] + [(a, -DEEP + 0.92, 90) for a in BENCH_TABLES]
     for a, o, turn in spots:
         x, y, z = f.at(a, 0, o)
-        s.add("table", table, (x, 0, z), 20)
-        s.add("candle", candle, (x + 0.05, 0.7315, z - 0.08), 0)
-        for side in (-1, 1) if turn == 0 else (1,):
+        here = s.add("table", table, "table", (x, 0, z), 20)
+        s.add("candle", candle, "item", (x + 0.05, 0.7315, z - 0.08), on=here)
+        for side in SIDES if turn == 0 else (1,):
             p = f.at(a + 0.56 * side, 0, o) if turn == 0 else f.at(a, 0, o + 0.56)
-            s.add("bentwood_chair", bentwood_chair, tuple(p), -2.66 + (180 if side > 0 else 0) if turn == 0 else 87.3)
-    for k, (x, z) in enumerate(CANDLES):
-        s.add("candle" if k else "candle_black", (lambda: candle()) if k else (lambda: candle("candle_cup")), (x, 0.733, z), 0)
+            chair = s.add("bentwood_chair", bentwood_chair, "chair", tuple(p), -2.66 + (180 if side > 0 else 0) if turn == 0 else 87.3, says=bentwood_seat(here))
+            if guest := AT_TABLE.get((a, o, side)):
+                s.chairs[guest] = chair
 
 
 # --- On the front of the café
@@ -405,19 +365,20 @@ def outside(b, f):
 
 # --- The street
 
-# Where old lanterns on posts stand: x, z and how high their light is.
-OLD_LANTERNS = [(CURB + 0.35, 2.6, 3.5), (CURB + 0.35, 14.0, 3.5), (STREET + 2.2, -11.8, 3.5), (STREET + 2.2, 4.0, 3.5), (STREET + 2.2, 20.0, 3.5), (STREET - 5.2, -31.8, 3.5)]
+# Where old lanterns on posts stand: x and z.
+LANTERNS = [(CURB + 0.35, 2.6), (CURB + 0.35, 14.0), (STREET + 2.2, -11.8), (STREET + 2.2, 4.0), (STREET + 2.2, 20.0), (STREET - 5.2, -31.8)]
 
 HANGING_LAMP = (-4.0, 6.6, -4.6)
+# The bowl of glass below the head of a tall lamp.
+BOWL = [(0.0, -0.20), (0.09, -0.185), (0.16, -0.145), (0.19, -0.083)]
 
 
-def old_lantern(b, at):
+def old_lantern():
     """One of the lanterns of Paris, a glass case with four sides on a post of cast iron."""
-    x, z, high = at
-    c = (x, 0.0, z)
-    b.turned("iron", [(0.17, 0.0), (0.17, 0.10), (0.14, 0.14), (0.13, 0.55), (0.15, 0.60), (0.10, 0.68), (0.075, 0.95), (0.09, 1.0), (0.052, 1.06), (0.042, high - 0.35), (0.06, high - 0.3), (0.035, high - 0.24), (0.03, high - 0.06), (0.09, high)], c, 20, smooth=40)
+    b, high = Bag(), 3.5
+    b.turned("iron", [(0.17, 0.0), (0.17, 0.10), (0.14, 0.14), (0.13, 0.55), (0.15, 0.60), (0.10, 0.68), (0.075, 0.95), (0.09, 1.0), (0.052, 1.06), (0.042, high - 0.35), (0.06, high - 0.3), (0.035, high - 0.24), (0.03, high - 0.06), (0.09, high)], sides=20, smooth=40)
     low, top, tall = 0.105, 0.185, 0.46
-    corner = lambda r, y: [np.array([x + r * i, high + y, z + r * j]) for i, j in ((-1, 1), (1, 1), (1, -1), (-1, -1))]
+    corner = lambda r, y: [np.array([r * i, high + y, r * j]) for i, j in ((-1, 1), (1, 1), (1, -1), (-1, -1))]
     p, q = corner(low, 0.0), corner(top, tall)
     for k in range(4):
         i = (k + 1) % 4
@@ -425,19 +386,16 @@ def old_lantern(b, at):
         b.tube("iron", [p[k], q[k]], 0.011, 5)
         b.tube("iron", [q[k], q[i]], 0.014, 5)
         b.tube("iron", [p[k], p[i]], 0.012, 5)
-    b.turned("iron", [(0.20, 0.0), (0.19, 0.03), (0.13, 0.13), (0.10, 0.15), (0.11, 0.17), (0.06, 0.24), (0.02, 0.26), (0.02, 0.32), (0.0, 0.34)], (x, high + tall, z), 4 * 5, smooth=40)
+    b.turned("iron", [(0.20, 0.0), (0.19, 0.03), (0.13, 0.13), (0.10, 0.15), (0.11, 0.17), (0.06, 0.24), (0.02, 0.26), (0.02, 0.32), (0.0, 0.34)], (0, high + tall, 0), 4 * 5, smooth=40)
+    return b
 
 
-def street(b, lamps):
-    """Lanterns, and the bowls of glass below the heads of the tall lamps, which are at `lamps`. One more lamp hangs from a
-    cable above the parked cars."""
-    for at in OLD_LANTERNS:
-        old_lantern(b, at)
+def hanging_lamp(b):
+    """A lamp on a cable above the parked cars."""
     x, y, z = HANGING_LAMP
     b.tube("black", [(2.4, y + 0.9, z), (x, y + 0.24, z), (STREET, y + 1.6, z)], 0.006, 5)
     b.turned("black", [(0.0, 0.25), (0.05, 0.24), (0.07, 0.08), (0.27, 0.0), (0.27, -0.085), (0.19, -0.083)][::-1], HANGING_LAMP, 20, smooth=40)
-    for name, p in (*(("lamp_head", p) for p in lamps), ("hanging_lamp", HANGING_LAMP)):
-        b.turned(name, [(0.0, -0.20), (0.09, -0.185), (0.16, -0.145), (0.19, -0.083)], p, 20, smooth=60)
+    b.turned("hanging_lamp", BOWL, HANGING_LAMP, 20, smooth=60)
 
 
 def far_lights(b, house, first, bay):
@@ -454,11 +412,12 @@ def far_lights(b, house, first, bay):
     b.turned("signal_red", [(0.0, 0.0), (0.13, 0.0), (0.15, -0.02)], (-13.2, 3.4, -150.0), 12, turn=flat)
 
 
-def headlights(b, cars):
-    """The front lamps of cars, each with the place of the car, and the height and distance of its lamps."""
-    for (x, y, z), high, apart, front in cars:
-        for s in (-1, 1):
-            b.turned("headlight", [(0.0, 0.0), (0.05, 0.0), (0.062, -0.01)], (x + s * apart, y + high, z + front), 16, turn=tilt((1, 0, 0), -90))
+def headlights(high, apart, front):
+    """The front lamps of a car: how high they are, how far from its middle to both sides, and how far in front of it."""
+    b = Bag()
+    for s in (-1, 1):
+        b.turned("headlight", [(0.0, 0.0), (0.05, 0.0), (0.062, -0.01)], (s * apart, high, front), 16, turn=tilt((1, 0, 0), -90))
+    return b
 
 
 # --- Who is inside
@@ -552,7 +511,7 @@ def menu(save):
     w, h = 768, 1040
     im = Image.new("RGB", (w, h), (22, 24, 23))
     d = ImageDraw.Draw(im)
-    chalk = "Chalkduster.ttf"
+    chalk = "caveat_brush"
     d.text((w / 2, 90), "Plats du jour", font=font(86, chalk), fill=(226, 224, 214), anchor="mm")
     d.line([(150, 160), (w - 150, 156)], fill=(200, 198, 190), width=5)
     for k, (dish, price) in enumerate((("Soupe à l'oignon", "9"), ("Œuf mayonnaise", "7"), ("Confit de canard", "19"), ("Steak frites", "21"), ("Moules marinières", "17"), ("Croque-monsieur", "13"), ("Tarte aux pommes", "8"), ("Crème brûlée", "8"))):
@@ -567,12 +526,12 @@ def menu_case(save):
     w, h = 432, 784
     im = Image.new("RGB", (w, h), (238, 230, 212))
     d = ImageDraw.Draw(im)
-    d.text((w / 2, 60), "Le Merle Bavard", font=font(46, "Brush Script.ttf"), fill=(120, 16, 24), anchor="mm")
+    d.text((w / 2, 60), "Le Merle Bavard", font=font(46, "kaushan_script"), fill=(120, 16, 24), anchor="mm")
     rng = np.random.default_rng(9)
     y = 120
     for k in range(26):
         if k % 7 == 0:
-            d.text((w / 2, y + 8), ("Entrées", "Plats", "Desserts", "Boissons")[k // 7], font=font(26, "Didot.ttc"), fill=(40, 34, 30), anchor="mm")
+            d.text((w / 2, y + 8), ("Entrées", "Plats", "Desserts", "Boissons")[k // 7], font=font(26, "bodoni_moda"), fill=(40, 34, 30), anchor="mm")
         else:
             d.rectangle([40, y + 4, 40 + rng.uniform(150, 280), y + 9], fill=(92, 84, 76))
             d.rectangle([w - 70, y + 4, w - 42, y + 9], fill=(92, 84, 76))
