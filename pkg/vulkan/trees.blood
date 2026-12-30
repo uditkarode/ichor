@@ -22,6 +22,8 @@ priv const SHRUNK_SIZE: u32 = 1000150000
     structure: u64, address: u64
     /// What holds it.
     buffer: u64 = 0, memory: u64 = 0
+    /// Address of the number still in a shared mesh buffer. Zero for a buffer of its own.
+    owners: u64 = 0
     /// For a mesh that bends: its geometries, how many there are, and their `BuildRange`s.
     geometries: u64 = 0, ranges: u64 = 0
     /// Geometries of a mesh.
@@ -114,16 +116,77 @@ test "scene refits fit both scratch sizes in the original memory budget" {
     assert scene_sizes(fixed, AccelSizes { structure: 769, ..fixed }) == (FAST_TRACE, 768u64, 256u64)
 }
 
-fn State.new_tree(s: State, mut d: Desk, level: u32, bytes: u64) -> Tree needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
-    let b = s.buffer(mut d, bytes, [IN_CARD], STRUCTURE_USES)?
+/// The first structure takes ownership of the buffer. Later ones
+/// add a reference only once Vulkan has created the structure.
+priv fn State.tree_in(s: State, mut d: Desk, level: u32, bytes: u64, b: Held, at: u64, owners: u64) -> Tree needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
     let out = d.result()
-    let result = Call.c4(s.calls.new_accel, s.device, d.put(AccelInfo { buffer: b.buffer, at: 0, size: bytes, level }), 0, out)
+    let result = Call.c4(s.calls.new_accel, s.device, d.put(AccelInfo { buffer: b.buffer, at, size: bytes, level }), 0, out)
     if result < 0 {
-        s.drop_buffer(b)
+        if at == 0 {
+            s.drop_buffer(b)
+            if owners != 0 { Sys.free(owners) }
+        }
         fail failed("an acceleration structure", result)
     }
+    if owners != 0 { store(owners, load<u64>(owners) + 1) }
     let structure: u64 = load(out)
-    Tree { structure, address: Call.address(s.calls.accel_address, s.device, d.put(AccelAddressInfo { structure })), buffer: b.buffer, memory: b.memory }
+    Tree { structure, address: Call.address(s.calls.accel_address, s.device, d.put(AccelAddressInfo { structure })), buffer: b.buffer, memory: b.memory, owners }
+}
+
+fn State.new_tree(s: State, mut d: Desk, level: u32, bytes: u64) -> Tree needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    let b = s.buffer(mut d, bytes, [IN_CARD], STRUCTURE_USES)?
+    s.tree_in(mut d, level, bytes, b, 0, 0)?
+}
+
+/// Meshes that stay together in the world can share a buffer. Vulkan
+/// needs each offset to be a multiple of 256, just like our scratch.
+priv const MESH_BLOCK: u64 = 16 * 1048576
+priv fn mesh_block(sizes: [u64]) -> (u64, u64) {
+    let bytes = sizes[0]
+    for i in 1..sizes.len() {
+        let end = aligned(bytes) + sizes[i]
+        if end > MESH_BLOCK { return (i, bytes) }
+        bytes = end
+    }
+    (sizes.len(), bytes)
+}
+
+test "mesh buffers align the starts and stop after a large structure" {
+    assert mesh_block([40, 32, 17]) == (3u64, 529u64)
+    assert mesh_block([256, MESH_BLOCK - 256, 1]) == (2u64, MESH_BLOCK)
+    assert mesh_block([MESH_BLOCK + 1, 16]) == (1u64, MESH_BLOCK + 1)
+}
+
+fn State.mesh_trees(s: State, sizes: [u64], mut trees: Vec<Tree>) needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    assert trees.len() == 0
+    while trees.len() < sizes.len() {
+        let first = trees.len()
+        let (count, bytes) = mesh_block(sizes[first..sizes.len()])
+        let d = s.desk()
+        let block: Option<Held> = .None
+        if count > 1 {
+            try {
+                block = .Some(s.buffer(mut d, bytes, [IN_CARD], STRUCTURE_USES)?)
+            } catch {
+                ichor.gpu.GpuError { lost, what } => { if lost { fail ichor.gpu.GpuError { lost, what } } }
+            }
+        }
+        // A fragmented heap may still fit each individual mesh.
+        if block is .Some(b) {
+            let owners = record(0u64)
+            let at = 0u64
+            for i in first..first + count {
+                d.used = 0
+                trees.push(s.tree_in(mut d, MESH, sizes[i], b, at, owners)?)
+                at = aligned(at + sizes[i])
+            }
+        } else {
+            for i in first..first + count {
+                d.used = 0
+                trees.push(s.new_tree(mut d, MESH, sizes[i])?)
+            }
+        }
+    }
 }
 
 /// As on Metal, limit the temporary space during a build. A larger
@@ -189,8 +252,16 @@ fn State.build_static(s: State, plans: [Plan], mut trees: Vec<Tree>) needs { Sys
 
 fn State.drop_tree(s: State, t: Tree) needs { Sys, Call, std.Unsafe } {
     let _ = Call.c3(s.calls.delete_accel, s.device, t.structure, 0)
-    let _ = Call.c3(s.calls.delete_buffer, s.device, t.buffer, 0)
-    let _ = Call.c3(s.calls.free, s.device, t.memory, 0)
+    let last = true
+    if t.owners != 0 {
+        let left = load<u64>(t.owners) - 1
+        last = left == 0
+        if last { Sys.free(t.owners) } else { store(t.owners, left) }
+    }
+    if last {
+        let _ = Call.c3(s.calls.delete_buffer, s.device, t.buffer, 0)
+        let _ = Call.c3(s.calls.free, s.device, t.memory, 0)
+    }
     if t.addresses != 0 {
         s.drop_buffer(load(t.addresses))
         Sys.free(t.addresses)

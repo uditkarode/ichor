@@ -293,32 +293,32 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         if parts.len() == 0 { return [] }
         let s: State = load(dev.raw)
         let plans: Vec<Plan> = []
-        let trees: Vec<Tree> = []
-        let done = false
-        defer { if !done { for i in 0..trees.len() { s.drop_tree(trees[i]) } } }
+        let kept: Vec<u64> = []
+        let attached = false
+        defer { if !attached { for i in 0..kept.len() { Sys.free(kept[i]) } } }
         let largest: u64 = 0
         let first: u64 = 0
         for n in parts {
             // What says how it is built stays, for `bend_meshes`.
             let bytes = n.to_u64() * PLAN_BYTES + PLAN_BYTES
-            let kept = Desk { at: Sys.allocate(1, bytes), size: bytes }
-            let plan = kept.at
-            let held = false
-            defer { if !held { Sys.free(plan) } }
-            let p = s.plan_mesh(mut kept, MAY_CHANGE | FAST_TRACE, geometries[first..first + n.to_u64()], 0)
-            let d = s.desk()
-            let t = s.new_tree(mut d, MESH, p.sizes.structure)?
-            defer { if !held { s.drop_tree(t) } }
-            t.count = n
-            t.geometries = load<AccelBuild>(p.build).geometries
-            t.ranges = p.ranges
-            t.plan = plan
+            let plan = Desk { at: Sys.allocate(1, bytes), size: bytes }
+            kept.push(plan.at)
+            let p = s.plan_mesh(mut plan, MAY_CHANGE | FAST_TRACE, geometries[first..first + n.to_u64()], 0)
             largest = std.num.max(largest, p.sizes.scratch)
             plans.push(p)
-            trees.push(t)
-            held = true
             first += n.to_u64()
         }
+        let trees: Vec<Tree> = Vec.with_capacity(parts.len())
+        let done = false
+        defer { if !done { for i in 0..trees.len() { s.drop_tree(trees[i]) } } }
+        s.mesh_trees([p.sizes.structure for p in plans], mut trees)?
+        for i in 0..trees.len() {
+            trees[i].count = parts[i]
+            trees[i].geometries = load<AccelBuild>(plans[i].build).geometries
+            trees[i].ranges = plans[i].ranges
+            trees[i].plan = kept[i]
+        }
+        attached = true
         let d = s.desk()
         let room = s.buffer(mut d, largest + SCRATCH_ALIGN, [IN_CARD, 0], BUFFER_USES)?
         let commands = s.uploads(mut d)
