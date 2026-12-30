@@ -15,17 +15,38 @@ float blur_radius(FRAME, float depth) {
 // Jimenez 2014. Any three by three pixels hold values from all over 0 to 1.
 float interleaved_noise(float2 p) { return fract(52.9829189f * fract(dot(p, float2(0.06711056f, 0.00583715f)))); }
 
-// Focuses on the nearest third of what is in the middle of the picture, as cameras do that choose for themselves.
+#ifndef __METAL_VERSION__
+groupshared float depths[49];
+#endif
+
+// The nearest third of a 7 by 7 grid. Each sample counts those
+// closer than itself. Break ties by position so only one sets focus.
 KERNEL_LINE(find_focus) {
-    float near_[49];
-    for (int i = 0; i < 49; i++) near_[i] = tex_read(F.depth, uint2(F.size * (float2(0.5f) + (float2(float(i % 7), float(i / 7)) - 3.0f) * float2(0.025f, 0.04f)))).x / F.near;
-    float best = 0.0f;
-    for (int i = 0; i < 49; i++) {
-        int nearer = 0;
-        for (int k = 0; k < 49; k++) nearer += near_[k] > near_[i] || (near_[k] == near_[i] && k < i) ? 1 : 0;
-        if (nearer == 16) best = near_[i];
+#ifdef __METAL_VERSION__
+    threadgroup float depths[49];
+#endif
+    uint i = px.x;
+    float best;
+    if (F.focus > 0.0f) {
+        if (i != 0u) return;
+        best = 1.0f / F.focus;
+    } else {
+        if (i < 49u) {
+            float2 cell = float2(float(i % 7u), float(i / 7u)) - 3.0f;
+            uint2 at = uint2(F.size * (float2(0.5f) + cell * float2(0.025f, 0.04f)));
+            depths[i] = tex_read(F.depth, at).x / F.near;
+        }
+#ifdef __METAL_VERSION__
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+#else
+        GroupMemoryBarrierWithGroupSync();
+#endif
+        if (i >= 49u) return;
+        best = depths[i];
+        uint nearer = 0u;
+        for (uint k = 0u; k < 49u; k++) nearer += depths[k] > best || (depths[k] == best && k < i) ? 1u : 0u;
+        if (nearer != 16u) return;
     }
-    if (F.focus > 0.0f) best = 1.0f / F.focus;
     best = min(best, 1.0f / NEAREST_FOCUS);
     F.state[0].focus = F.reset != 0u ? best : mix(F.state[0].focus, best, 1.0f - exp(-F.delta_time * 5.0f));
 }

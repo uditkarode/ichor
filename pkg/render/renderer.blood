@@ -2056,7 +2056,7 @@ priv fn Renderer.open_lens(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
     let down = r.store.tiles.height
     let half = (r.store.radii[0].width, r.store.radii[0].height)
     let groups: Vec<Vec<Task>> = [
-        [task("find_focus", 1, 1)]
+        [task("find_focus", 64, 1)]
         [task("lens_tiles", across, down)]
         [task("spread_tiles", across, down)]
         [task("shrink_picture", half.0, half.1)]
