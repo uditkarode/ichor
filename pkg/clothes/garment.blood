@@ -115,8 +115,10 @@ pub struct Sewing {
     pub rows: u32 = 0
     /// The piece that the rows are on. In a flat felled seam it is the one whose folded edge lies on top.
     pub on: u32 = 0
-    /// Whether the thread makes a chain on the inside, and not the same stitches as on the outside.
+    /// Whether the thread makes a chain on the inside, or runs there from row to row and covers what is between them. A plain stitch looks alike on both sides.
     pub chain: bool = false
+    pub cover: bool = false
+    pub loopers: Option<Loopers> = .None
     /// How far the thread has drawn the cloth up between the stitches, from 0 to 1.
     pub pucker: f32 = 0.5
     pub thread: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
@@ -524,7 +526,7 @@ priv fn Reader.outline(mut r: Reader, v: std.json.Value, at: str, unit: f32, who
     }
 }
 
-priv const SEWING: [str; 11] = ["kind", "rows", "on", "stitches", "thread", "from_edge", "gap", "stitch", "thick", "pucker", "allowance"]
+priv const SEWING: [str; 12] = ["kind", "rows", "on", "stitches", "thread", "from_edge", "gap", "stitch", "thick", "pucker", "allowance", "loopers"]
 
 priv fn with_sewing(names: [str]) -> Vec<str> {
     let out = [n.clone() for n in names]
@@ -537,15 +539,39 @@ priv fn Reader.sewing(mut r: Reader, v: std.json.Value, at: str, known: Known, o
     let out = Sewing { kind: r.word(v, at, "kind", SEAMS, .Some("plain")), rows: r.count(v, at, "rows", 0, 6, .Some(0)), on: other }
     if v.get_view("on") is .Some(_) { out.on = r.piece(v, at, "on", known) ?? other }
     out.allowance = r.number(v, at, "allowance", 0.0, 0.05, .Some(0.01)).to_f32()
-    if out.rows == 0 { return out }
+    if out.rows == 0 {
+        r.loopers(v, at, mut out)
+        return out
+    }
     out.thread = r.needed_color(v, at, "thread")
     out.inset = r.number(v, at, "from_edge", 0.0, 0.1, .None).to_f32()
     if out.rows > 1 { out.gap = r.number(v, at, "gap", 0.0005, 0.1, .None).to_f32() }
     out.stitch = r.number(v, at, "stitch", 0.0005, 0.05, .None).to_f32()
     out.thick = r.number(v, at, "thick", 0.0001, 0.005, .Some(0.0005)).to_f32()
-    out.chain = r.word(v, at, "stitches", ["lock", "chain"], .Some("lock")) == "chain"
+    let stitches = r.word(v, at, "stitches", ["lock", "chain", "cover"], .Some("lock"))
+    out.chain = stitches == "chain"
+    out.cover = stitches == "cover"
+    if out.cover && out.rows < 2 { r.wrong(within(at, "stitches"), "a cover stitch runs from row to row, and there is one row", "\"rows\": 2, or \"chain\"") }
     out.pucker = r.number(v, at, "pucker", 0.0, 1.0, .Some(0.5)).to_f32()
+    r.loopers(v, at, mut out)
     out
+}
+
+/// The thread on the inside. What is left out is as in the rows, where there are any.
+priv fn Reader.loopers(mut r: Reader, v: std.json.Value, at: str, mut out: Sewing) {
+    let .Some(x) = v.get_view("loopers") else { return }
+    let here = within(at, "loopers")
+    if !r.object(x, here, ["thread", "stitch", "thick"]) { return }
+    let sewn = out.rows > 0
+    if !sewn && out.kind != "overlock" {
+        r.wrong(here, "there is no thread on the inside of a ${out.kind} seam without rows", "\"kind\": \"overlock\", or \"rows\"")
+        return
+    }
+    out.loopers = .Some(Loopers {
+        thread: if sewn && x.get_view("thread") is .None { out.thread } else { r.needed_color(x, here, "thread") }
+        stitch: r.number(x, here, "stitch", 0.0005, 0.05, if sewn { .Some(out.stitch.to_f64()) } else { .None }).to_f32()
+        thick: r.number(x, here, "thick", 0.0001, 0.005, .Some(if sewn { out.thick.to_f64() } else { 0.0002 })).to_f32()
+    })
 }
 
 priv fn seam_numbers(v: std.json.Value) -> Option<Vec<u64>> {

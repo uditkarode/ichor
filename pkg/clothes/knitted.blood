@@ -1,0 +1,243 @@
+/// What sewing looks like on the inside of a garment: the cloth that seams leave over, the threads around its cut edges, and the lower threads of
+/// rows. It is drawn where a `sewing` has `loopers`.
+namespace ichor.clothes
+
+/// The thread on the inside of a seam or a hem: its color, how long its stitches are, and how thick it is.
+@derive(Copy) pub struct Loopers { pub thread: math.Vec3, pub stitch: f32, pub thick: f32 }
+
+/// What a seam leaves over of the piece `from_`, all along one of its edges. It lies on the inside of the piece `on`, `wide` across.
+struct Strip { from_: Side, on: Side, turned: bool, wide: f32, loopers: Loopers, wrapped: bool }
+
+/// How far from the seam the threads around a cut edge begin.
+priv const NEEDLE: f32 = 0.0008
+
+/// The strips that lie on a piece.
+fn Maker.strips(m: Maker, piece: u32) -> Vec<Strip> {
+    let out: Vec<Strip> = []
+    let finishes = m.relief.finishes[piece.to_u64()]
+    for e in 0..finishes.len() {
+        let f = finishes[e]
+        if f.ending != .Lap || f.sewing.allowance < 0.002 { continue }
+        if f.other is .Some(o) { if f.sewing.loopers is .Some(l) { out.push(Strip { from_: o, on: Side { piece, edge: e.to_u32() }, turned: f.turned, wide: f.sewing.allowance, loopers: l, wrapped: f.sewing.kind == "overlock" }) } }
+    }
+    out
+}
+
+/// How far out of the smooth cloth the strip is `s` along the seam and `d` beside it.
+priv fn Maker.strip_height(m: Maker, x: Strip, s: f32, d: f32) -> f32 {
+    let line = m.relief.shapes[x.on.piece.to_u64()].edges[x.on.edge.to_u64()]
+    let at = line.at(s).0.add(left_of(way_at(line, s)).scale(d))
+    let t = thickness(m.garment.piece(x.from_.piece).fabric) * PRESSED
+    let own = m.height(x.on.piece, at)
+    let folded = m.folded(x.on.piece, at)
+    // It begins at the piece that it belongs to, and then lies below the left over cloth of the other one.
+    let flat = if folded is .Some(h) { h - t } else { own - t - thickness(m.garment.piece(x.on.piece).fabric) * PRESSED }
+    flat * smooth_step(0.0, 0.0018, d) - 0.0003 * smooth_step(0.0018, 0.0, d)
+}
+
+/// How far out of the smooth cloth the turned part of a hem is, for a place on the piece that it covers.
+priv fn Maker.folded(m: Maker, piece: u32, at: math.Vec2) -> Option<f32> {
+    let shape = m.relief.shapes[piece.to_u64()]
+    let finishes = m.relief.finishes[piece.to_u64()]
+    let least: Option<f32> = .None
+    for e in 0..finishes.len() {
+        let f = finishes[e]
+        if f.ending != .Fold { continue }
+        let l = shape.edges[e]
+        let (s, d) = l.nearest(at, 0, l.points.len() - 2)
+        if d < 0.0 || d > f.fold { continue }
+        // The turned part has three rows of points, each as far below the outside as the fold is thick.
+        let r = f.stack * 0.5
+        let far_ = std.f32.max(f.fold - r, 0.0005)
+        let u = std.f32.clamp((d - r) / far_, 0.0, 1.0) * 2.0
+        let (p, inward) = (l.at(s).0, left_of(way_at(l, s)))
+        let k = if u < 1.0 { 0.0f32 } else { 1.0 }
+        let (a, b) = (m.height(piece, p.add(inward.scale(r + far_ * k * 0.5))), m.height(piece, p.add(inward.scale(r + far_ * (k + 1.0) * 0.5))))
+        let h = a + (b - a) * (u - k) - f.stack
+        least = .Some(if least is .Some(x) { std.f32.min(x, h) } else { h })
+    }
+    least
+}
+
+/// How far out of the smooth cloth the innermost layer of a piece is: its own cloth, what is folded over there, what seams leave over, or a facing.
+fn Maker.innermost(m: Maker, piece: u32, at: math.Vec2) -> f32 {
+    let least = m.height(piece, at)
+    if m.folded(piece, at) is .Some(h) { least = std.f32.min(least, h) }
+    for x in m.strips(piece) {
+        let l = m.relief.shapes[x.on.piece.to_u64()].edges[x.on.edge.to_u64()]
+        let (s, d) = l.nearest(at, 0, l.points.len() - 2)
+        if d >= 0.0 && d <= x.wide { least = std.f32.min(least, m.strip_height(x, s, d)) }
+    }
+    for k in 0..m.garment.patches.len() {
+        let p = m.garment.patches[k].piece
+        let i = (m.garment.panels.len() + k).to_u32()
+        if p.under is .None || m.simulated[i.to_u64()] { continue }
+        let .Some(s) = m.relief.placed[k] else { continue }
+        if s.on != piece { continue }
+        let zero = s.place(p, math.Vec2.ZERO)
+        let (x, y) = (s.place(p, math.Vec2.X).sub(zero), s.place(p, math.Vec2.Y).sub(zero))
+        let q = math.Vec2.new(at.sub(zero).dot(x), at.sub(zero).dot(y))
+        if is_inside(m.relief.shapes[i.to_u64()].border, q) { least = std.f32.min(least, m.height(i, q)) }
+    }
+    least
+}
+
+/// A thread on the inside of a piece. `path` has places on the piece, each with how far out of the smooth cloth the middle of the thread is there.
+/// One sees the half of it that is turned to the body.
+priv fn Maker.cord(m: Maker, mut out: Part, piece: u32, path: [(math.Vec2, f32)], thick: f32, turns: f32) {
+    let around: u64 = 3
+    let r = thick * 0.5
+    let first = out.wraps.len().to_u32()
+    let last = path.len() - 1
+    let gone: f32 = 0.0
+    for j in 0..=last {
+        let (p, h) = path[j]
+        let (q, w) = (path[if j > 0 { j - 1 } else { 0 }], path[std.num.min(j + 1, last)])
+        if j > 0 { gone += p.distance(path[j - 1].0) }
+        let along = w.0.sub(q.0).extend(w.1 - q.1).normalize_or_zero()
+        let side = left_of(math.Vec2.new(along.x, along.y).normalize_or_zero())
+        let down = math.Vec3.Z.neg().add(along.scale(along.z)).normalize_or_zero()
+        for i in 0..=around {
+            let x = std.f32.PI * (1.12 * i.to_f32() / around.to_f32() - 0.06)
+            let normal = side.extend(0.0).scale(-std.f32.cos(x)).add(down.scale(std.f32.sin(x)))
+            let _ = out.add(m.hang(piece, p.sub(side.scale(std.f32.cos(x) * r * 1.12)), h - std.f32.sin(x) * r * 0.82, normal, along), math.Vec2.new(i.to_f32() / around.to_f32() * 0.5, turns + gone / (thick * TURN)))
+        }
+    }
+    let row = (around + 1).to_u32()
+    for j in 0..last.to_u32() { for i in 0..around.to_u32() {
+        let k = first + j * row + i
+        out.face(k, k + 1, k + row)
+        out.face(k + 1, k + row + 1, k + row)
+    } }
+}
+
+/// A thread from one place to another on whatever lies innermost. Both ends go into the cloth. In between it is bent to the left by `bow` at most.
+fn Maker.lower(m: Maker, mut out: Part, piece: u32, a: math.Vec2, b: math.Vec2, thick: f32, bow: f32, turns: f32) {
+    let side = left_of(b.sub(a).normalize_or_zero())
+    let path: Vec<(math.Vec2, f32)> = []
+    for j in 0..5u64 {
+        let u = j.to_f32() / 4.0
+        let arch = std.f32.pow(std.f32.max(std.f32.sin(u * std.f32.PI), 0.0), 0.65)
+        // A loop is widest where the next one goes through it.
+        let p = a.lerp(b, u).add(side.scale(bow * std.f32.sin(std.f32.PI * std.f32.pow(u, 1.5))))
+        path.push((p, m.innermost(piece, p) + thick * 0.5 * (1.0 - 1.45 * arch)))
+    }
+    m.cord(mut out, piece, path, thick, turns)
+}
+
+/// The left over cloth itself, up to its cut edge.
+fn Maker.left_over(m: Maker, x: Strip, grow: f32) -> Part {
+    let line = m.relief.shapes[x.on.piece.to_u64()].edges[x.on.edge.to_u64()]
+    let other = m.relief.shapes[x.from_.piece.to_u64()].edges[x.from_.edge.to_u64()]
+    let t = thickness(m.garment.piece(x.from_.piece).fabric) * PRESSED
+    let skin = Skin {}
+    let rows: [(f32, f32); 5] = [(0.0001, 0.0), (0.0018, 0.0), (x.wide * 0.55, 0.0), (x.wide - 0.0002, 0.0), (x.wide, t * 0.9)]
+    let n = std.num.max(std.f32.ceil(line.long() / (m.level.edge * 1.6 * grow)).to_u64(), 1)
+    for i in 0..=n {
+        let share = i.to_f32() / n.to_f32()
+        let s = share * line.long()
+        // As places beyond the edge of its own piece, from where the seam carries them over to the other one.
+        let far_ = (if x.turned { share } else { 1.0 - share }) * other.long()
+        let (q, out) = (other.at(far_).0, left_of(way_at(other, far_)).neg())
+        for (d, up) in rows { let _ = skin.add(q.add(out.scale(d)), m.strip_height(x, s, d) + up, q.add(out.scale(d))) }
+    }
+    let row = rows.len().to_u32()
+    for i in 0..n.to_u32() { for k in 0..row - 1 {
+        let a = i * row + k
+        // Along the seam runs along the edge of the piece `on`, and the other edge runs against that unless it is turned.
+        if x.turned { skin.corners.push([a, a + 1, a + row]); skin.corners.push([a + 1, a + row + 1, a + row]) } else { skin.corners.push([a, a + row, a + 1]); skin.corners.push([a + 1, a + row, a + row + 1]) }
+    } }
+    m.dress(x.from_.piece, skin)
+}
+
+/// The threads around the cut edge of a strip: at each stitch one goes straight to the edge and comes back aslant, and at both sides they are linked.
+priv fn Maker.wrapped(m: Maker, mut out: Part, x: Strip) {
+    let line = m.relief.shapes[x.on.piece.to_u64()].edges[x.on.edge.to_u64()]
+    let (thick, r) = (x.loopers.thick, x.loopers.thick * 0.5)
+    let seed = x.on.piece * 131 + x.on.edge * 29 + 11
+    let holes = holes_along(line.long(), x.loopers.stitch, seed)
+    let place: fn(Course, f32, f32) -> math.Vec2 = { line, s, d => line.at(s).0.add(left_of(way_at(line, s)).scale(d)) }
+    let lay: fn(Maker, mut Part, Strip, (f32, f32), (f32, f32), f32, f32) -> () = { m, out, x, a, b, bow, turns =>
+        let line = m.relief.shapes[x.on.piece.to_u64()].edges[x.on.edge.to_u64()]
+        let path: Vec<(math.Vec2, f32)> = []
+        for j in 0..4u64 {
+            let u = j.to_f32() / 3.0
+            let arch = std.f32.sin(u * std.f32.PI)
+            let (s, d) = (a.0 + (b.0 - a.0) * u, a.1 + (b.1 - a.1) * u + bow * arch)
+            path.push((line.at(s).0.add(left_of(way_at(line, s)).scale(d)), m.strip_height(x, s, std.f32.min(d, x.wide)) - x.loopers.thick * (0.3 * arch + 0.05)))
+        }
+        m.cord(mut out, x.on.piece, path, x.loopers.thick, turns)
+    }
+    for i in 0..holes.len() - 1 {
+        let (s, z) = (holes[i], holes[i + 1])
+        let turns = s / (thick * TURN)
+        let (near, far_) = (NEEDLE + r * chance(seed, i.to_i64()), x.wide + r * 0.6 * (chance(seed + 1, i.to_i64()) - 0.5))
+        lay(m, mut out, x, (s, near), (s + (z - s) * 0.12, far_), 0.0, turns)
+        lay(m, mut out, x, (s + (z - s) * 0.12, far_), (z, near), 0.0, turns + 0.3)
+        lay(m, mut out, x, (s, near), (z, near), -r * 0.8, turns + 0.6)
+        lay(m, mut out, x, (s + (z - s) * 0.12, x.wide), (z + (z - s) * 0.12, x.wide), r * 1.3, turns + 0.8)
+    }
+}
+
+/// Where a place of a row is on the panel that is innermost there. The rows of a pocket go through the cloth that it is sewn to.
+fn Maker.seat(m: Maker, piece: u32, at: math.Vec2) -> Place {
+    if piece.to_u64() < m.garment.panels.len() { return Place { piece, at } }
+    m.relief.below(m.garment, piece, at) ?? Place { piece, at }
+}
+
+/// The lower threads of the rows on a piece, through the holes that the upper ones go into.
+priv fn Maker.lower_threads(m: Maker, mut parts: Vec<Part>, piece: u32) {
+    for w in m.relief.rows {
+        if w.piece != piece { continue }
+        let sewing = m.relief.bands[w.band.to_u64()].finish.sewing
+        let .Some(l) = sewing.loopers else { continue }
+        let k = part_of(mut parts, l.thread)
+        let seats = [m.seat(piece, p) for p in w.at]
+        // A cover stitch goes from each hole to the nearest one of the next row, and from there to the next hole of its own.
+        let across: Vec<Place> = []
+        if sewing.cover {
+            for o in m.relief.rows {
+                if o.band != w.band || o.number != w.number + 1 { continue }
+                let near = w.at[w.at.len() / 2]
+                if o.line.nearest(near, 0, o.line.points.len() - 2).1.abs() > sewing.gap * 1.5 { continue }
+                let j: u64 = 0
+                for p in w.at {
+                    while j + 1 < o.at.len() && o.at[j + 1].distance_sq(p) < o.at[j].distance_sq(p) { j += 1 }
+                    across.push(m.seat(piece, o.at[j]))
+                }
+                break
+            }
+        }
+        for i in 0..seats.len() - 1 {
+            let (a, b) = (seats[i], seats[i + 1])
+            if a.piece != b.piece { continue }
+            let turns = w.holes[i] / (l.thick * TURN)
+            if sewing.chain {
+                for bow in [-1.05f32, 1.05] { m.lower(mut parts[k], a.piece, a.at, b.at, l.thick, l.thick * bow, turns + bow) }
+            } else if sewing.cover {
+                for bow in [-0.45f32, 0.45] { m.lower(mut parts[k], a.piece, a.at, b.at, l.thick, l.thick * bow, turns + bow) }
+                if across.len() > 0 {
+                    let c = across[i]
+                    if c.piece == a.piece {
+                        m.lower(mut parts[k], a.piece, a.at, c.at, l.thick, 0.0, turns)
+                        m.lower(mut parts[k], a.piece, c.at, b.at, l.thick, 0.0, turns + 0.5)
+                    }
+                }
+            } else {
+                m.lower(mut parts[k], a.piece, a.at, b.at, l.thick, 0.0, turns)
+            }
+        }
+    }
+}
+
+/// All that is on the inside of a piece. Threads are only drawn where those on the outside are round.
+fn Maker.inside(m: Maker, piece: u32, grow: f32) -> Vec<Part> {
+    let parts: Vec<Part> = []
+    if !m.level.puckers { return parts }
+    let near = m.level.stitch > 4
+    if near { m.lower_threads(mut parts, piece) }
+    let strips = m.strips(piece)
+    for x in strips { if near && x.wrapped { let k = part_of(mut parts, x.loopers.thread); m.wrapped(mut parts[k], x) } }
+    for x in strips { parts.push(m.left_over(x, grow)) }
+    parts
+}

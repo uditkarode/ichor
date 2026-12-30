@@ -1,0 +1,1386 @@
+{
+ "ichor": "garment 1",
+ "title": "T-shirt",
+ "source": "drafted for Ichor from the measures of men's T-shirts of size M",
+ "license": "MIT",
+ "order": 20,
+ "fabric": "jersey",
+ "dye": "#6f6748",
+ "made_for": {
+  "height": 1.795,
+  "neck": 0.39,
+  "neck_height": 1.505,
+  "shoulder_height": 1.41,
+  "shoulders": 0.37,
+  "chest": 0.951,
+  "chest_height": 1.31,
+  "waist": 0.905,
+  "waist_height": 1.1,
+  "hips": 0.915,
+  "hip_height": 0.9,
+  "arm": 0.55,
+  "arm_to_elbow": 0.28,
+  "upper_arm": 0.305
+ },
+ "ease": {
+  "chest": 0.089,
+  "waist": 0.125,
+  "upper_arm": 0.05
+ },
+ "pattern": {
+  "units_in_meter": 100,
+  "panels": {
+   "front": {
+    "vertices": [
+     [
+      -25.5,
+      0.0
+     ],
+     [
+      25.5,
+      0.0
+     ],
+     [
+      26.0,
+      44.368
+     ],
+     [
+      22.5,
+      67.1
+     ],
+     [
+      9.0,
+      71.5
+     ],
+     [
+      0.0,
+      61.3
+     ],
+     [
+      -9.0,
+      71.5
+     ],
+     [
+      -22.5,
+      67.1
+     ],
+     [
+      -26.0,
+      44.368
+     ]
+    ],
+    "edges": [
+     {
+      "label": "hem",
+      "endpoints": [
+       0,
+       1
+      ]
+     },
+     {
+      "label": "side_left",
+      "endpoints": [
+       1,
+       2
+      ],
+      "curvature": {
+       "type": "cubic",
+       "params": [
+        [
+         0.31553,
+         0.0013
+        ],
+        [
+         0.6845,
+         -0.00356
+        ]
+       ]
+      }
+     },
+     {
+      "label": "armhole_left",
+      "endpoints": [
+       2,
+       3
+      ],
+      "curvature": {
+       "type": "cubic",
+       "params": [
+        [
+         0.03093,
+         0.21519
+        ],
+        [
+         0.54209,
+         0.23136
+        ]
+       ]
+      }
+     },
+     {
+      "label": "shoulder_left",
+      "endpoints": [
+       3,
+       4
+      ]
+     },
+     {
+      "label": "neck_left",
+      "endpoints": [
+       4,
+       5
+      ],
+      "curvature": {
+       "type": "cubic",
+       "params": [
+        [
+         0.29767,
+         0.26265
+        ],
+        [
+         0.76167,
+         0.2701
+        ]
+       ]
+      }
+     },
+     {
+      "label": "neck_right",
+      "endpoints": [
+       5,
+       6
+      ],
+      "curvature": {
+       "type": "cubic",
+       "params": [
+        [
+         0.23833,
+         0.2701
+        ],
+        [
+         0.70233,
+         0.26265
+        ]
+       ]
+      }
+     },
+     {
+      "label": "shoulder_right",
+      "endpoints": [
+       6,
+       7
+      ]
+     },
+     {
+      "label": "armhole_right",
+      "endpoints": [
+       7,
+       8
+      ],
+      "curvature": {
+       "type": "cubic",
+       "params": [
+        [
+         0.45791,
+         0.23136
+        ],
+        [
+         0.96907,
+         0.21519
+        ]
+       ]
+      }
+     },
+     {
+      "label": "side_right",
+      "endpoints": [
+       8,
+       0
+      ],
+      "curvature": {
+       "type": "cubic",
+       "params": [
+        [
+         0.3155,
+         -0.00356
+        ],
+        [
+         0.68447,
+         0.0013
+        ]
+       ]
+      }
+     }
+    ],
+    "around": "chest",
+    "side": "front"
+   },
+   "back": {
+    "vertices": [
+     [
+      -25.5,
+      0.0
+     ],
+     [
+      25.5,
+      0.0
+     ],
+     [
+      26.0,
+      44.368
+     ],
+     [
+      22.5,
+      67.1
+     ],
+     [
+      9.0,
+      71.5
+     ],
+     [
+      0.0,
+      69.3
+     ],
+     [
+      -6.947,
+      69.969
+     ],
+     [
+      -9.0,
+      71.5
+     ],
+     [
+      -22.5,
+      67.1
+     ],
+     [
+      -26.0,
+      44.368
+     ]
+    ],
+    "edges": [
+     {
+      "label": "hem",
+      "endpoints": [
+       0,
+       1
+      ]
+     },
+     {
+      "label": "side_right",
+      "endpoints": [
+       1,
+       2
+      ],
+      "curvature": {
+       "type": "cubic",
+       "params": [
+        [
+         0.31553,
+         0.0013
+        ],
+        [
+         0.6845,
+         -0.00356
+        ]
+       ]
+      }
+     },
+     {
+      "label": "armhole_right",
+      "endpoints": [
+       2,
+       3
+      ],
+      "curvature": {
+       "type": "cubic",
+       "params": [
+        [
+         0.02696,
+         0.18941
+        ],
+        [
+         0.62746,
+         0.18823
+        ]
+       ]
+      }
+     },
+     {
+      "label": "shoulder_right",
+      "endpoints": [
+       3,
+       4
+      ]
+     },
+     {
+      "label": "neck_a",
+      "endpoints": [
+       4,
+       5
+      ],
+      "curvature": {
+       "type": "cubic",
+       "params": [
+        [
+         0.19797,
+         0.16706
+        ],
+        [
+         0.4548,
+         0.13327
+        ]
+       ]
+      }
+     },
+     {
+      "label": "neck_b",
+      "endpoints": [
+       5,
+       6
+      ],
+      "curvature": {
+       "type": "cubic",
+       "params": [
+        [
+         0.4682,
+         0.04506
+        ],
+        [
+         0.77786,
+         0.05989
+        ]
+       ]
+      }
+     },
+     {
+      "label": "neck_end",
+      "endpoints": [
+       6,
+       7
+      ],
+      "curvature": {
+       "type": "cubic",
+       "params": [
+        [
+         0.35173,
+         0.10178
+        ],
+        [
+         0.6699,
+         0.102
+        ]
+       ]
+      }
+     },
+     {
+      "label": "shoulder_left",
+      "endpoints": [
+       7,
+       8
+      ]
+     },
+     {
+      "label": "armhole_left",
+      "endpoints": [
+       8,
+       9
+      ],
+      "curvature": {
+       "type": "cubic",
+       "params": [
+        [
+         0.37254,
+         0.18823
+        ],
+        [
+         0.97304,
+         0.18941
+        ]
+       ]
+      }
+     },
+     {
+      "label": "side_left",
+      "endpoints": [
+       9,
+       0
+      ],
+      "curvature": {
+       "type": "cubic",
+       "params": [
+        [
+         0.3155,
+         -0.00356
+        ],
+        [
+         0.68447,
+         0.0013
+        ]
+       ]
+      }
+     }
+    ],
+    "around": "chest",
+    "side": "back"
+   },
+   "sleeve_left": {
+    "vertices": [
+     [
+      -17.4,
+      0.0
+     ],
+     [
+      17.4,
+      0.0
+     ],
+     [
+      19.4,
+      6.862
+     ],
+     [
+      0.0,
+      21.5
+     ],
+     [
+      -19.4,
+      6.862
+     ]
+    ],
+    "edges": [
+     {
+      "label": "hem",
+      "endpoints": [
+       0,
+       1
+      ]
+     },
+     {
+      "label": "under_back",
+      "endpoints": [
+       1,
+       2
+      ]
+     },
+     {
+      "label": "cap_back",
+      "endpoints": [
+       2,
+       3
+      ],
+      "curvature": {
+       "type": "cubic",
+       "params": [
+        [
+         0.26623,
+         0.13903
+        ],
+        [
+         0.85019,
+         -0.11304
+        ]
+       ]
+      }
+     },
+     {
+      "label": "cap_front",
+      "endpoints": [
+       3,
+       4
+      ],
+      "curvature": {
+       "type": "cubic",
+       "params": [
+        [
+         0.26934,
+         -0.20323
+        ],
+        [
+         0.71257,
+         0.20657
+        ]
+       ]
+      }
+     },
+     {
+      "label": "under_front",
+      "endpoints": [
+       4,
+       0
+      ]
+     }
+    ],
+    "around": "leftUpperArm",
+    "side": "left"
+   },
+   "sleeve_right": {
+    "vertices": [
+     [
+      -17.4,
+      0.0
+     ],
+     [
+      17.4,
+      0.0
+     ],
+     [
+      19.4,
+      6.862
+     ],
+     [
+      -0.0,
+      21.5
+     ],
+     [
+      -19.4,
+      6.862
+     ]
+    ],
+    "edges": [
+     {
+      "label": "hem",
+      "endpoints": [
+       0,
+       1
+      ]
+     },
+     {
+      "label": "under_front",
+      "endpoints": [
+       1,
+       2
+      ]
+     },
+     {
+      "label": "cap_front",
+      "endpoints": [
+       2,
+       3
+      ],
+      "curvature": {
+       "type": "cubic",
+       "params": [
+        [
+         0.28743,
+         0.20657
+        ],
+        [
+         0.73066,
+         -0.20323
+        ]
+       ]
+      }
+     },
+     {
+      "label": "cap_back",
+      "endpoints": [
+       3,
+       4
+      ],
+      "curvature": {
+       "type": "cubic",
+       "params": [
+        [
+         0.14981,
+         -0.11304
+        ],
+        [
+         0.73377,
+         0.13903
+        ]
+       ]
+      }
+     },
+     {
+      "label": "under_back",
+      "endpoints": [
+       4,
+       0
+      ]
+     }
+    ],
+    "around": "rightUpperArm",
+    "side": "right"
+   },
+   "collar": {
+    "vertices": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      6.381,
+      0.0
+     ],
+     [
+      15.127,
+      0.0
+     ],
+     [
+      27.756,
+      0.0
+     ],
+     [
+      40.384,
+      0.0
+     ],
+     [
+      42.75,
+      0.0
+     ],
+     [
+      42.75,
+      2.0
+     ],
+     [
+      0.0,
+      2.0
+     ]
+    ],
+    "edges": [
+     {
+      "label": "back_b",
+      "endpoints": [
+       0,
+       1
+      ]
+     },
+     {
+      "label": "back_a",
+      "endpoints": [
+       1,
+       2
+      ]
+     },
+     {
+      "label": "front_right",
+      "endpoints": [
+       2,
+       3
+      ]
+     },
+     {
+      "label": "front_left",
+      "endpoints": [
+       3,
+       4
+      ]
+     },
+     {
+      "label": "back_end",
+      "endpoints": [
+       4,
+       5
+      ]
+     },
+     {
+      "label": "end",
+      "endpoints": [
+       5,
+       6
+      ]
+     },
+     {
+      "label": "fold",
+      "endpoints": [
+       6,
+       7
+      ]
+     },
+     {
+      "label": "begin",
+      "endpoints": [
+       7,
+       0
+      ]
+     }
+    ],
+    "around": "neck",
+    "side": "front right",
+    "fabric": "rib"
+   }
+  },
+  "stitches": [
+   [
+    {
+     "panel": "front",
+     "edge": 3
+    },
+    {
+     "panel": "back",
+     "edge": 7
+    }
+   ],
+   [
+    {
+     "panel": "front",
+     "edge": 6
+    },
+    {
+     "panel": "back",
+     "edge": 3
+    }
+   ],
+   [
+    {
+     "panel": "front",
+     "edge": 1
+    },
+    {
+     "panel": "back",
+     "edge": 9
+    }
+   ],
+   [
+    {
+     "panel": "front",
+     "edge": 8
+    },
+    {
+     "panel": "back",
+     "edge": 1
+    }
+   ],
+   [
+    {
+     "panel": "sleeve_left",
+     "edge": 3
+    },
+    {
+     "panel": "front",
+     "edge": 2
+    }
+   ],
+   [
+    {
+     "panel": "sleeve_left",
+     "edge": 2
+    },
+    {
+     "panel": "back",
+     "edge": 8
+    }
+   ],
+   [
+    {
+     "panel": "sleeve_left",
+     "edge": 1
+    },
+    {
+     "panel": "sleeve_left",
+     "edge": 4
+    }
+   ],
+   [
+    {
+     "panel": "sleeve_right",
+     "edge": 2
+    },
+    {
+     "panel": "front",
+     "edge": 7
+    }
+   ],
+   [
+    {
+     "panel": "sleeve_right",
+     "edge": 3
+    },
+    {
+     "panel": "back",
+     "edge": 2
+    }
+   ],
+   [
+    {
+     "panel": "sleeve_right",
+     "edge": 4
+    },
+    {
+     "panel": "sleeve_right",
+     "edge": 1
+    }
+   ],
+   [
+    {
+     "panel": "collar",
+     "edge": 0
+    },
+    {
+     "panel": "back",
+     "edge": 5
+    }
+   ],
+   [
+    {
+     "panel": "collar",
+     "edge": 1
+    },
+    {
+     "panel": "back",
+     "edge": 4
+    }
+   ],
+   [
+    {
+     "panel": "collar",
+     "edge": 2
+    },
+    {
+     "panel": "front",
+     "edge": 5
+    }
+   ],
+   [
+    {
+     "panel": "collar",
+     "edge": 3
+    },
+    {
+     "panel": "front",
+     "edge": 4
+    }
+   ],
+   [
+    {
+     "panel": "collar",
+     "edge": 4
+    },
+    {
+     "panel": "back",
+     "edge": 6
+    }
+   ],
+   [
+    {
+     "panel": "collar",
+     "edge": 5
+    },
+    {
+     "panel": "collar",
+     "edge": 7
+    }
+   ]
+  ]
+ },
+ "sits": [
+  {
+   "panel": "front",
+   "edge": 3,
+   "at": "neck",
+   "above": -0.012
+  },
+  {
+   "panel": "front",
+   "edge": 6,
+   "at": "neck",
+   "above": -0.012
+  }
+ ],
+ "sewing": [
+  {
+   "seam": [
+    0,
+    1
+   ],
+   "kind": "overlock",
+   "on": "back",
+   "allowance": 0.0065,
+   "loopers": {
+    "thread": "#6f6748",
+    "stitch": 0.0024,
+    "thick": 0.0002
+   }
+  },
+  {
+   "seam": [
+    2,
+    3
+   ],
+   "kind": "overlock",
+   "on": "back",
+   "allowance": 0.0065,
+   "loopers": {
+    "thread": "#6f6748",
+    "stitch": 0.0024,
+    "thick": 0.0002
+   }
+  },
+  {
+   "seam": [
+    4,
+    5,
+    6
+   ],
+   "kind": "overlock",
+   "on": "sleeve_left",
+   "allowance": 0.0065,
+   "loopers": {
+    "thread": "#6f6748",
+    "stitch": 0.0024,
+    "thick": 0.0002
+   }
+  },
+  {
+   "seam": [
+    7,
+    8,
+    9
+   ],
+   "kind": "overlock",
+   "on": "sleeve_right",
+   "allowance": 0.0065,
+   "loopers": {
+    "thread": "#6f6748",
+    "stitch": 0.0024,
+    "thick": 0.0002
+   }
+  },
+  {
+   "seam": [
+    10,
+    11,
+    14
+   ],
+   "kind": "overlock",
+   "on": "back",
+   "gathers": true,
+   "rows": 2,
+   "thread": "#6f6748",
+   "from_edge": 0.0012,
+   "gap": 0.0048,
+   "stitch": 0.0023,
+   "stitches": "cover",
+   "thick": 0.00024,
+   "pucker": 0.35,
+   "loopers": {
+    "thread": "#6f6748",
+    "stitch": 0.0024,
+    "thick": 0.0002
+   },
+   "allowance": 0.0065
+  },
+  {
+   "seam": [
+    12,
+    13
+   ],
+   "kind": "overlock",
+   "on": "front",
+   "gathers": true,
+   "rows": 2,
+   "thread": "#6f6748",
+   "from_edge": 0.0012,
+   "gap": 0.0048,
+   "stitch": 0.0023,
+   "stitches": "cover",
+   "thick": 0.00024,
+   "pucker": 0.35,
+   "loopers": {
+    "thread": "#6f6748",
+    "stitch": 0.0024,
+    "thick": 0.0002
+   },
+   "allowance": 0.0065
+  },
+  {
+   "seam": [
+    15
+   ],
+   "kind": "plain",
+   "on": "collar",
+   "allowance": 0.005
+  }
+ ],
+ "hems": [
+  {
+   "panel": "front",
+   "edge": 0,
+   "fold": 0.02,
+   "turns": 1,
+   "rows": 2,
+   "thread": "#6f6748",
+   "from_edge": 0.0165,
+   "gap": 0.0056,
+   "stitch": 0.0023,
+   "stitches": "cover",
+   "thick": 0.00024,
+   "pucker": 0.35,
+   "loopers": {}
+  },
+  {
+   "panel": "back",
+   "edge": 0,
+   "fold": 0.02,
+   "turns": 1,
+   "rows": 2,
+   "thread": "#6f6748",
+   "from_edge": 0.0165,
+   "gap": 0.0056,
+   "stitch": 0.0023,
+   "stitches": "cover",
+   "thick": 0.00024,
+   "pucker": 0.35,
+   "loopers": {}
+  },
+  {
+   "panel": "sleeve_left",
+   "edge": 0,
+   "fold": 0.02,
+   "turns": 1,
+   "rows": 2,
+   "thread": "#6f6748",
+   "from_edge": 0.0165,
+   "gap": 0.0056,
+   "stitch": 0.0023,
+   "stitches": "cover",
+   "thick": 0.00024,
+   "pucker": 0.35,
+   "loopers": {}
+  },
+  {
+   "panel": "sleeve_right",
+   "edge": 0,
+   "fold": 0.02,
+   "turns": 1,
+   "rows": 2,
+   "thread": "#6f6748",
+   "from_edge": 0.0165,
+   "gap": 0.0056,
+   "stitch": 0.0023,
+   "stitches": "cover",
+   "thick": 0.00024,
+   "pucker": 0.35,
+   "loopers": {}
+  },
+  {
+   "panel": "collar",
+   "edge": 6,
+   "fold": 0.019,
+   "turns": 1
+  }
+ ],
+ "patches": [
+  {
+   "name": "neck_tape",
+   "what": "facing",
+   "on": "back",
+   "under": "back",
+   "at": [
+    8.91,
+    71.38
+   ],
+   "vertices": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     -1.071,
+     -0.975
+    ],
+    [
+     -2.4,
+     -1.558
+    ],
+    [
+     -3.824,
+     -1.853
+    ],
+    [
+     -5.272,
+     -1.995
+    ],
+    [
+     -6.726,
+     -2.057
+    ],
+    [
+     -8.182,
+     -2.078
+    ],
+    [
+     -9.638,
+     -2.078
+    ],
+    [
+     -11.093,
+     -2.057
+    ],
+    [
+     -12.547,
+     -1.995
+    ],
+    [
+     -13.996,
+     -1.853
+    ],
+    [
+     -15.42,
+     -1.558
+    ],
+    [
+     -16.748,
+     -0.975
+    ],
+    [
+     -17.819,
+     -0.0
+    ],
+    [
+     -18.598,
+     -0.628
+    ],
+    [
+     -17.282,
+     -1.82
+    ],
+    [
+     -15.704,
+     -2.516
+    ],
+    [
+     -14.135,
+     -2.844
+    ],
+    [
+     -12.612,
+     -2.993
+    ],
+    [
+     -11.119,
+     -3.057
+    ],
+    [
+     -9.643,
+     -3.078
+    ],
+    [
+     -8.176,
+     -3.078
+    ],
+    [
+     -6.701,
+     -3.057
+    ],
+    [
+     -5.208,
+     -2.993
+    ],
+    [
+     -3.685,
+     -2.844
+    ],
+    [
+     -2.115,
+     -2.516
+    ],
+    [
+     -0.537,
+     -1.82
+    ],
+    [
+     0.779,
+     -0.628
+    ]
+   ],
+   "edges": [
+    {
+     "endpoints": [
+      0,
+      1
+     ]
+    },
+    {
+     "endpoints": [
+      1,
+      2
+     ]
+    },
+    {
+     "endpoints": [
+      2,
+      3
+     ]
+    },
+    {
+     "endpoints": [
+      3,
+      4
+     ]
+    },
+    {
+     "endpoints": [
+      4,
+      5
+     ]
+    },
+    {
+     "endpoints": [
+      5,
+      6
+     ]
+    },
+    {
+     "endpoints": [
+      6,
+      7
+     ]
+    },
+    {
+     "endpoints": [
+      7,
+      8
+     ]
+    },
+    {
+     "endpoints": [
+      8,
+      9
+     ]
+    },
+    {
+     "endpoints": [
+      9,
+      10
+     ]
+    },
+    {
+     "endpoints": [
+      10,
+      11
+     ]
+    },
+    {
+     "endpoints": [
+      11,
+      12
+     ]
+    },
+    {
+     "endpoints": [
+      12,
+      13
+     ]
+    },
+    {
+     "endpoints": [
+      13,
+      14
+     ]
+    },
+    {
+     "endpoints": [
+      14,
+      15
+     ]
+    },
+    {
+     "endpoints": [
+      15,
+      16
+     ]
+    },
+    {
+     "endpoints": [
+      16,
+      17
+     ]
+    },
+    {
+     "endpoints": [
+      17,
+      18
+     ]
+    },
+    {
+     "endpoints": [
+      18,
+      19
+     ]
+    },
+    {
+     "endpoints": [
+      19,
+      20
+     ]
+    },
+    {
+     "endpoints": [
+      20,
+      21
+     ]
+    },
+    {
+     "endpoints": [
+      21,
+      22
+     ]
+    },
+    {
+     "endpoints": [
+      22,
+      23
+     ]
+    },
+    {
+     "endpoints": [
+      23,
+      24
+     ]
+    },
+    {
+     "endpoints": [
+      24,
+      25
+     ]
+    },
+    {
+     "endpoints": [
+      25,
+      26
+     ]
+    },
+    {
+     "endpoints": [
+      26,
+      27
+     ]
+    },
+    {
+     "endpoints": [
+      27,
+      0
+     ]
+    }
+   ],
+   "open": [
+    13,
+    27,
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "sewing": {
+    "rows": 1,
+    "thread": "#6f6748",
+    "from_edge": 0.0014,
+    "stitch": 0.0026,
+    "thick": 0.00024,
+    "stitches": "chain",
+    "pucker": 0.25,
+    "loopers": {}
+   }
+  }
+ ]
+}

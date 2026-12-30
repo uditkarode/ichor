@@ -5,7 +5,7 @@
  "license": "MIT",
  "order": 10,
  "fabric": "denim",
- "dye": "#273045",
+ "dye": "#2a2f3b",
  "wash": {
   "fade": 0.1,
   "uneven": 0.75
@@ -1588,7 +1588,7 @@
    "allowance": 0.0104,
    "pucker": 0.55,
    "rows": 2,
-   "thread": "#ab8a50",
+   "thread": "#967340",
    "from_edge": 0.0016,
    "gap": 0.0064,
    "stitch": 0.0033,
@@ -1613,7 +1613,7 @@
    "allowance": 0.0125,
    "pucker": 0.5,
    "rows": 1,
-   "thread": "#ab8a50",
+   "thread": "#967340",
    "from_edge": 0.0016,
    "stitch": 0.0033,
    "thick": 0.0005
@@ -1627,7 +1627,7 @@
    "allowance": 0.0125,
    "pucker": 0.5,
    "rows": 1,
-   "thread": "#ab8a50",
+   "thread": "#967340",
    "from_edge": 0.0016,
    "stitch": 0.0033,
    "thick": 0.0005
@@ -1641,7 +1641,7 @@
    "allowance": 0.0104,
    "pucker": 0.5,
    "rows": 2,
-   "thread": "#ab8a50",
+   "thread": "#967340",
    "from_edge": 0.0016,
    "gap": 0.0064,
    "stitch": 0.0033,
@@ -1656,7 +1656,7 @@
    "allowance": 0.0104,
    "pucker": 0.55,
    "rows": 2,
-   "thread": "#ab8a50",
+   "thread": "#967340",
    "from_edge": 0.0016,
    "gap": 0.0064,
    "stitch": 0.0033,
@@ -1681,7 +1681,7 @@
    "allowance": 0.0125,
    "pucker": 0.5,
    "rows": 1,
-   "thread": "#ab8a50",
+   "thread": "#967340",
    "from_edge": 0.0016,
    "stitch": 0.0033,
    "thick": 0.0005
@@ -1695,7 +1695,7 @@
    "allowance": 0.0125,
    "pucker": 0.5,
    "rows": 1,
-   "thread": "#ab8a50",
+   "thread": "#967340",
    "from_edge": 0.0016,
    "stitch": 0.0033,
    "thick": 0.0005
@@ -1709,7 +1709,7 @@
    "allowance": 0.0104,
    "pucker": 0.5,
    "rows": 2,
-   "thread": "#ab8a50",
+   "thread": "#967340",
    "from_edge": 0.0016,
    "gap": 0.0064,
    "stitch": 0.0033,
@@ -1724,7 +1724,7 @@
    "allowance": 0.0104,
    "pucker": 0.5,
    "rows": 2,
-   "thread": "#ab8a50",
+   "thread": "#967340",
    "from_edge": 0.0016,
    "gap": 0.0064,
    "stitch": 0.0033,
@@ -1739,7 +1739,7 @@
    "allowance": 0.0104,
    "pucker": 0.5,
    "rows": 2,
-   "thread": "#ab8a50",
+   "thread": "#967340",
    "from_edge": 0.0016,
    "gap": 0.0064,
    "stitch": 0.0033,
@@ -1754,7 +1754,7 @@
    "allowance": 0.0104,
    "pucker": 0.5,
    "rows": 2,
-   "thread": "#ab8a50",
+   "thread": "#967340",
    "from_edge": 0.0016,
    "gap": 0.0064,
    "stitch": 0.0033,
@@ -1777,7 +1777,7 @@
    "pucker": 0.35,
    "stitches": "chain",
    "rows": 1,
-   "thread": "#ab8a50",
+   "thread": "#967340",
    "from_edge": 0.0016,
    "stitch": 0.0033,
    "thick": 0.0005
@@ -1790,7 +1790,7 @@
    "fold": 0.0127,
    "turns": 2,
    "rows": 1,
-   "thread": "#ab8a50",
+   "thread": "#967340",
    "from_edge": 0.0109,
    "stitch": 0.0033,
    "thick": 0.0005,
@@ -1804,7 +1804,7 @@
    "fold": 0.0127,
    "turns": 2,
    "rows": 1,
-   "thread": "#ab8a50",
+   "thread": "#967340",
    "from_edge": 0.0109,
    "stitch": 0.0033,
    "thick": 0.0005,
@@ -1818,7 +1818,7 @@
    "fold": 0.0118,
    "turns": 1,
    "rows": 2,
-   "thread": "#ab8a50",
+   "thread": "#967340",
    "from_edge": 0.0018,
    "gap": 0.0064,
    "stitch": 0.0033,
@@ -1831,7 +1831,7 @@
    "fold": 0.0127,
    "turns": 2,
    "rows": 1,
-   "thread": "#ab8a50",
+   "thread": "#967340",
    "from_edge": 0.0109,
    "stitch": 0.0033,
    "thick": 0.0005,
@@ -1845,7 +1845,7 @@
    "fold": 0.0127,
    "turns": 2,
    "rows": 1,
-   "thread": "#ab8a50",
+   "thread": "#967340",
    "from_edge": 0.0109,
    "stitch": 0.0033,
    "thick": 0.0005,
@@ -1859,7 +1859,7 @@
    "fold": 0.0118,
    "turns": 1,
    "rows": 2,
-   "thread": "#ab8a50",
+   "thread": "#967340",
    "from_edge": 0.0018,
    "gap": 0.0064,
    "stitch": 0.0033,
@@ -1872,7 +1872,7 @@
    "fold": 0.039,
    "turns": 1,
    "rows": 1,
-   "thread": "#ab8a50",
+   "thread": "#967340",
    "from_edge": 0.0022,
    "stitch": 0.0033,
    "thick": 0.0005,
@@ -1884,7 +1884,7 @@
    "fold": 0.011,
    "turns": 1,
    "rows": 1,
-   "thread": "#ab8a50",
+   "thread": "#967340",
    "from_edge": 0.0018,
    "stitch": 0.0033,
    "thick": 0.0005
@@ -1895,7 +1895,7 @@
    "fold": 0.0102,
    "turns": 1,
    "rows": 1,
-   "thread": "#ab8a50",
+   "thread": "#967340",
    "from_edge": 0.0018,
    "stitch": 0.0033,
    "thick": 0.0005
@@ -1906,7 +1906,7 @@
    "fold": 0.011,
    "turns": 1,
    "rows": 1,
-   "thread": "#ab8a50",
+   "thread": "#967340",
    "from_edge": 0.0018,
    "stitch": 0.0033,
    "thick": 0.0005
@@ -1923,7 +1923,7 @@
    "fold": 0.0125,
    "turns": 2,
    "rows": 2,
-   "thread": "#ab8a50",
+   "thread": "#967340",
    "from_edge": 0.002,
    "gap": 0.0075,
    "stitch": 0.0033,
@@ -1935,7 +1935,7 @@
    "fold": 0.0125,
    "turns": 2,
    "rows": 2,
-   "thread": "#ab8a50",
+   "thread": "#967340",
    "from_edge": 0.002,
    "gap": 0.0075,
    "stitch": 0.0033,
@@ -1947,7 +1947,7 @@
    "fold": 0.011,
    "turns": 1,
    "rows": 1,
-   "thread": "#ab8a50",
+   "thread": "#967340",
    "from_edge": 0.0088,
    "stitch": 0.0033,
    "thick": 0.0005
@@ -2022,7 +2022,7 @@
    ],
    "sewing": {
     "rows": 2,
-    "thread": "#ab8a50",
+    "thread": "#967340",
     "from_edge": 0.0018,
     "gap": 0.0064,
     "stitch": 0.0033,
@@ -2099,7 +2099,7 @@
    ],
    "sewing": {
     "rows": 2,
-    "thread": "#ab8a50",
+    "thread": "#967340",
     "from_edge": 0.0018,
     "gap": 0.0064,
     "stitch": 0.0033,
@@ -2170,7 +2170,7 @@
    ],
    "sewing": {
     "rows": 2,
-    "thread": "#ab8a50",
+    "thread": "#967340",
     "from_edge": 0.0018,
     "gap": 0.0064,
     "stitch": 0.0033,
@@ -2248,7 +2248,7 @@
    "under": "front_left",
    "sewing": {
     "rows": 2,
-    "thread": "#ab8a50",
+    "thread": "#967340",
     "from_edge": 0.0012,
     "gap": 0.0064,
     "stitch": 0.0033,
@@ -2328,7 +2328,7 @@
    ],
    "sewing": {
     "rows": 2,
-    "thread": "#ab8a50",
+    "thread": "#967340",
     "from_edge": 0.0023,
     "gap": 0.0074,
     "stitch": 0.003,
@@ -2408,7 +2408,7 @@
    ],
    "sewing": {
     "rows": 2,
-    "thread": "#ab8a50",
+    "thread": "#967340",
     "from_edge": 0.0023,
     "gap": 0.0074,
     "stitch": 0.003,
@@ -2488,7 +2488,7 @@
    ],
    "sewing": {
     "rows": 2,
-    "thread": "#ab8a50",
+    "thread": "#967340",
     "from_edge": 0.0023,
     "gap": 0.0074,
     "stitch": 0.003,
@@ -2568,7 +2568,7 @@
    ],
    "sewing": {
     "rows": 2,
-    "thread": "#ab8a50",
+    "thread": "#967340",
     "from_edge": 0.0023,
     "gap": 0.0074,
     "stitch": 0.003,
@@ -2648,7 +2648,7 @@
    ],
    "sewing": {
     "rows": 2,
-    "thread": "#ab8a50",
+    "thread": "#967340",
     "from_edge": 0.0023,
     "gap": 0.0074,
     "stitch": 0.003,
@@ -2730,7 +2730,7 @@
    "dye": "#6f5a42",
    "sewing": {
     "rows": 1,
-    "thread": "#ab8a50",
+    "thread": "#967340",
     "from_edge": 0.0028,
     "stitch": 0.0036,
     "thick": 0.0005
@@ -2861,7 +2861,7 @@
     0.2
    ],
    "turn": 90,
-   "thread": "#ab8a50"
+   "thread": "#967340"
   },
   {
    "panel": "back_pocket_left",
@@ -2874,7 +2874,7 @@
     0.2
    ],
    "turn": 90,
-   "thread": "#ab8a50"
+   "thread": "#967340"
   },
   {
    "panel": "back_pocket_right",
@@ -2887,7 +2887,7 @@
     0.2
    ],
    "turn": 90,
-   "thread": "#ab8a50"
+   "thread": "#967340"
   },
   {
    "panel": "back_pocket_right",
@@ -2900,7 +2900,7 @@
     0.2
    ],
    "turn": 90,
-   "thread": "#ab8a50"
+   "thread": "#967340"
   },
   {
    "panel": "front_left",
@@ -2913,7 +2913,7 @@
     0.2
    ],
    "turn": 25,
-   "thread": "#ab8a50"
+   "thread": "#967340"
   },
   {
    "panel": "loop_1",
@@ -2926,7 +2926,7 @@
     0.2
    ],
    "turn": 0,
-   "thread": "#ab8a50"
+   "thread": "#967340"
   },
   {
    "panel": "loop_1",
@@ -2939,7 +2939,7 @@
     0.2
    ],
    "turn": 0,
-   "thread": "#ab8a50"
+   "thread": "#967340"
   },
   {
    "panel": "loop_2",
@@ -2952,7 +2952,7 @@
     0.2
    ],
    "turn": 0,
-   "thread": "#ab8a50"
+   "thread": "#967340"
   },
   {
    "panel": "loop_2",
@@ -2965,7 +2965,7 @@
     0.2
    ],
    "turn": 0,
-   "thread": "#ab8a50"
+   "thread": "#967340"
   },
   {
    "panel": "loop_3",
@@ -2978,7 +2978,7 @@
     0.2
    ],
    "turn": 0,
-   "thread": "#ab8a50"
+   "thread": "#967340"
   },
   {
    "panel": "loop_3",
@@ -2991,7 +2991,7 @@
     0.2
    ],
    "turn": 0,
-   "thread": "#ab8a50"
+   "thread": "#967340"
   },
   {
    "panel": "loop_4",
@@ -3004,7 +3004,7 @@
     0.2
    ],
    "turn": 0,
-   "thread": "#ab8a50"
+   "thread": "#967340"
   },
   {
    "panel": "loop_4",
@@ -3017,7 +3017,7 @@
     0.2
    ],
    "turn": 0,
-   "thread": "#ab8a50"
+   "thread": "#967340"
   },
   {
    "panel": "loop_5",
@@ -3030,7 +3030,7 @@
     0.2
    ],
    "turn": 0,
-   "thread": "#ab8a50"
+   "thread": "#967340"
   },
   {
    "panel": "loop_5",
@@ -3043,7 +3043,7 @@
     0.2
    ],
    "turn": 0,
-   "thread": "#ab8a50"
+   "thread": "#967340"
   }
  ],
  "wear": [

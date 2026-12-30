@@ -258,12 +258,32 @@ priv fn rods(sheet: ichor.cloth.Sheet) -> Vec<Rod> {
 struct Cover { point: u32, on: [u32; 3], shares: math.Vec3, high: f32 }
 
 /// How a garment lies on a body after it was drawn together.
-@derive(Copy) struct Drawn {
+@derive(Copy) pub struct Drawn {
     /// How far the sides of the triangles are beyond their length, as shares: on average, and what 99 of 100 are below.
-    strain: f32
-    most: f32
+    pub strain: f32
+    pub most: f32
     /// How deep the deepest point is in the skin, in meters.
-    deep: f32
+    pub deep: f32
+}
+
+/// How the sides of a sheet lie with its points here. `field` is that of the skin.
+priv fn lying(sides: [Rod], points: [math.Vec3], field: Field) -> Drawn {
+    let strains = [points[r.a.to_u64()].distance(points[r.b.to_u64()]) / r.long - 1.0 for r in sides]
+    strains.sort_by { a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }
+    let mean = strains.fold(0.0f32) { s, x => s + std.f32.max(x, 0.0) } / strains.len().to_f32()
+    let deep: f32 = 0.0
+    for p in points { deep = std.f32.max(deep, -field.look(p).0) }
+    Drawn { strain: mean, most: strains[strains.len() * 99 / 100], deep }
+}
+
+/// Lays the clothes of a drape where they fell to: `points` are those of each sheet now.
+pub fn Drape.fell(mut d: Drape, solid: ichor.scene.RigSolid, move points: Vec<Vec<math.Vec3>>) {
+    let field = Field.of(solid.posed(d.bones, math.Transform.IDENTITY), solid.triangles)
+    for i in 0..d.sheets.len() {
+        let all = rods(d.sheets[i])
+        d.lies[i] = lying(all[0..all.len() - d.sheets[i].folds.len()], points[i], field)
+        d.sheets[i].points = points[i].clone()
+    }
 }
 
 /// Steps in which the garment is drawn together, the first of them without weight, and how far everything falls in one of the others, in
@@ -356,12 +376,8 @@ fn draw_on(sheet: ichor.cloth.Sheet, move points: Vec<math.Vec3>, covers: [Cover
             }
         }
     }
-    let strains = [points[r.a.to_u64()].distance(points[r.b.to_u64()]) / r.long - 1.0 for r in rods[0..sides]]
-    strains.sort_by { a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }
-    let deep = points.fold(0.0f32) { s, p => std.f32.max(s, -field.look(p).0) }
-    let mean = strains.fold(0.0f32) { s, x => s + std.f32.max(x, 0.0) } / strains.len().to_f32()
-    let most = strains[strains.len() * 99 / 100]
-    (move points, Drawn { strain: mean, most, deep })
+    let lies = lying(rods[0..sides], points, field)
+    (move points, lies)
 }
 
 priv fn spot_at(sheet: ichor.cloth.Sheet, points: [math.Vec3], s: ichor.cloth.Spot) -> math.Vec3 {

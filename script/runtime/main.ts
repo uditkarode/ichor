@@ -6,6 +6,8 @@ import { Bot, Failed, moment, watched } from "./bot.js"
 import { Bots } from "./bots.js"
 import type { PlayersTold, WayTold } from "./bots.js"
 import { freshCamera, hasPointer, keepCamera, pointed, shownAt } from "./camera.js"
+import { clothMade, clothMistakes, fabricsIn, freshCloth, isCloth, sizeOfCloth } from "./cloth.js"
+import type { ClothDef } from "./cloth.js"
 import { play as playCutscene, running as filmRunning } from "./cutscene.js"
 import { choose } from "./dialogue.js"
 import { sorted } from "./defs.js"
@@ -127,6 +129,7 @@ function wrong(files: Files): Refusal[] {
   }
   if (files.places.size && !files.places.has(files.game.first)) out.push(new Refusal(`game.ts begins with the place "${files.game.first}", which is not there`, { at: "game.ts", valid: [...files.places.keys()] }))
   for (const [name, all] of Object.entries(ownKeys(files))) if (!all.some(k => !isButton(k))) out.push(new Refusal(`${name} is on no key, so that only someone with a gamepad has it`, { at: "game.ts", example: `keys: { ${name}: ["f", "${all[0] ?? "right_trigger"}"] }` }))
+  for (const [name, k] of files.kinds) out.push(...clothMistakes(name, k))
   for (const name of files.kinds.keys()) if (files.characters.has(name)) out.push(new Refusal(`two files have the name ${name}`, { at: `kinds/${name}` }))
   const named = (name: string, at: () => string): void => { const bad = badName(name); if (bad) out.push(new Refusal(bad.why, { ...bad.more, at: at() })) }
   for (const name of [...files.kinds.keys(), ...files.characters.keys()]) if (!files.plain.has(name)) named(name, () => `kinds/${name}.ts`)
@@ -179,7 +182,7 @@ const calls: Record<string, (text: string) => unknown> = {
     plainKinds(files, library)
     if ([...files.kinds.values()].some(k => k.aim) && !files.kinds.has(FLASH)) { files.kinds.set(FLASH, { model: FLASH, body: "thin", most: 6 }); files.plain.add(FLASH) }
     takeUsed(files, library, Object.keys(made))
-    takeVehicles(files.kinds, m => (typeof m === "string" ? files.models.get(m)?.size ?? library.models[m] ?? null : m.box))
+    takeVehicles(files.kinds, m => (typeof m === "string" ? files.models.get(m)?.size ?? library.models[m] ?? null : isCloth(m) ? sizeOfCloth(m) : m.box))
     loaded = { files, library, paths: Object.keys(made) }
     problems.push(...takeSounds(files, library.sounds), ...hidden(made), ...wrong(files), ...wrongClothes(files))
     loadProblems = [...rustProblems, ...problems.map(told)]
@@ -259,7 +262,7 @@ const calls: Record<string, (text: string) => unknown> = {
     const { figure } = files.game.player ?? {}
     // All views but that out of the player's eyes show them.
     const seen = (files.game.player?.view ?? def.view ?? "eyes") !== "eyes" || (def.view ?? "eyes") !== "eyes"
-    const plain = (m: string): ModelMade => (m.startsWith("box of ") ? boxMade(files, m) : modelMade(files.models.get(m), m, library.models[m]!))
+    const plain = (m: string): ModelMade => (m.startsWith("box of ") ? boxMade(files, m) : m.startsWith("cloth of ") ? clothMade(m, files.kinds.get(m.slice(9))!.model as ClothDef, fabricsIn(scripts().map(f => host.file(`${f}.js`)).join("\n"))) : modelMade(files.models.get(m), m, library.models[m]!))
     const drivers = new Map([...files.kinds].flatMap(([n, k]) => (k.drives ? [[modelName(n, k.model), k] as const] : [])))
     const made = (m: string): ModelMade => { const k = drivers.get(m), x = plain(m), f = k && factsOf(k, m, x.size); return f ? withWheels(x, f, m.startsWith("box of ")) : x }
     const lit = [...models].filter(m => !m.endsWith(unlit("")))
@@ -427,7 +430,7 @@ const calls: Record<string, (text: string) => unknown> = {
       ok: true, title: files.game.title, about,
       ...(files.game.state ? { state: state(files.game.state) } : {}),
       places: Object.fromEntries([...files.places].map(([n, p]) => [n, line(`base ${p.base ?? "none"}`, `areas ${Object.keys(p.areas ?? {}).join(" ") || "none of its own"}`, `things ${Object.entries(p.things).map(([k, v]) => (k === v.put ? k : `${k}:${v.put}`)).join(" ")}`, p.goal ? "has a goal" : "no goal")])),
-      kinds: Object.fromEntries([...files.kinds].filter(([n]) => !files.plain.has(n)).map(([n, k]) => [n, line(typeof k.model === "string" ? `model ${k.model}` : "a plain box", state(k.state), rules(k))])),
+      kinds: Object.fromEntries([...files.kinds].filter(([n]) => !files.plain.has(n)).map(([n, k]) => [n, line(typeof k.model === "string" ? `model ${k.model}` : isCloth(k.model) ? `a cloth of ${k.model.cloth.join("x")} m, ${k.model.fabric}` : "a plain box", state(k.state), rules(k))])),
       characters: Object.fromEntries([...files.characters].map(([n, k]) => [n, line(`figure ${k.figure}`, state(k.state), rules(k))])),
       screens: [...files.screens.keys()], ...(files.cutscenes.size ? { cutscenes: [...files.cutscenes.keys()] } : {}), ...(files.dialogues.size ? { dialogues: [...files.dialogues.keys()] } : {}), models: [...files.models.keys()], tests: [...files.tests.keys()],
       last_try: result ?? "never", done,
@@ -739,12 +742,12 @@ function formsOf(kind: string, own: string, state: Record<string, Data> = {}): s
 /** What the engine has to hear of how a kind drives, when it does. */
 function drivesOf(def: KindDef, model: string): { drives?: object } {
   const { files, library } = game()
-  const made = def.drives ? drivesMade(def, model, typeof def.model === "string" ? files.models.get(model)?.size ?? library.models[model]! : def.model.box) : null
+  const made = def.drives ? drivesMade(def, model, typeof def.model === "string" ? files.models.get(model)?.size ?? library.models[model]! : isCloth(def.model) ? sizeOfCloth(def.model) : def.model.box) : null
   return made ? { drives: made } : {}
 }
 
-/** A model that a kind describes as a box has the kind's name. */
-const modelName = (kind: string, m: string | { box: [number, number, number] }): string => (typeof m === "string" ? m : `box of ${kind}`)
+/** A model that a kind describes as a box or a cloth has the kind's name. */
+const modelName = (kind: string, m: KindDef["model"]): string => (typeof m === "string" ? m : isCloth(m) ? `cloth of ${kind}` : `box of ${kind}`)
 function boxMade(files: Files, name: string): ModelMade {
   const m = files.kinds.get(name.slice(7))!.model as { box: [number, number, number]; color?: string }
   return { name, size: m.box, file: null, turn: 0, parts: [{ box: m.box, round: 0.004, material: { color: m.color ?? "#9a9a96", rough: 0.7 } }] }
@@ -850,14 +853,14 @@ function fresh(seed: number): WorldState {
     place: laid!.name, time: 0, tick: 0, dt: 1 / 60, dice: seed | 0, stage: "play", ending: "", shared: { ...copy(files.game.state), ...copy(arrival?.shared) },
     things: f.things.filter(t => !t.spare).map((t, slot) => ({
       name: t.name, kind: t.kind, state: { ...copy(files.kinds.get(t.kind)!.state), ...copy(brought.get(t.name)?.state ?? def.things[t.name]!.where["state"]) }, home: { at: [...t.at], turn: [...t.turn] }, placed: [...t.at],
-      at: [...t.at], turn: [...t.turn], pose: freshPose(), shown: true, gone: false, holder: brought.has(t.name) ? "player" : null, model: t.model, lit: true, effect: null, track: null, held: 0, copies: {}, showed: {}, slot, spawned: false, until: null, flight: null, stuck: null,
+      at: [...t.at], turn: [...t.turn], pose: freshPose(), shown: true, gone: false, holder: brought.has(t.name) ? "player" : null, model: t.model, lit: true, effect: null, track: null, held: 0, copies: {}, showed: {}, slot, spawned: false, until: null, flight: null, stuck: null, ...freshCloth(files.kinds.get(t.kind)!),
     })),
     people: f.people.filter(p => !p.spare).map((p, slot) => {
       const where = def.things[p.name]!.where
       return { ...person(p.name, p.kind, p.at, p.heading, { ...copy(files.characters.get(p.kind)!.state), ...copy(where["state"]) }, (where["patrol"] as string[] | undefined) ?? [], (where["wait"] as number | undefined) ?? 2), slot }
     }),
     player: { ...person("player", "player", start.at, start.heading, {}, [], 0), items: [...brought.keys()], pitch: 0, velocity: [0, 0, 0], grounded: true, runs: false, height: 1.64, lit: 1, target: null, hint: null, recoil: 0, settles: 0 },
-    turns: {}, named: {}, removed: [], keys: {}, pad: { ...NO_PAD, pulls: {} }, timers: [], effects: [], effects_made: 0, touching: [], inside: {}, screens: NO_SCREENS, look: null, loops: [], music: def.music ? { name: def.music, loud: 1 } : null, next: null, arrival,
+    turns: {}, named: {}, removed: [], keys: {}, pad: { ...NO_PAD, pulls: {} }, timers: [], effects: [], effects_made: 0, grips: [], grips_made: 0, touching: [], inside: {}, screens: NO_SCREENS, look: null, loops: [], music: def.music ? { name: def.music, loud: 1 } : null, next: null, arrival,
     camera: freshCamera(), pointer: null, going: null, cutscene: null, talk: null,
   }
   host.reset()
@@ -874,6 +877,8 @@ function fresh(seed: number): WorldState {
 }
 
 /** Lets what was going on in `from` go on in `to`, as far as the same things are in both. `kept` is the saved game that `from` is of. */
+/** Whether something or someone is there that can hold a cloth. */
+const holds = (s: WorldState, who: string): boolean => who === "player" || [...s.things, ...s.people].some(x => x.name === who)
 function carryOver(from: WorldState, to: WorldState, kept: Kept | null = null): void {
   if (from.place !== to.place) return
   const { files } = game()
@@ -891,7 +896,7 @@ function carryOver(from: WorldState, to: WorldState, kept: Kept | null = null): 
     const { state, slot, placed, model } = t
     // What moved since the place put it stays there, unless the place puts it elsewhere now.
     const stays = exact || (kept ? kept.moved.includes(t.name) : !was.track && same(was.placed, placed))
-    return { ...t, ...was, state, slot, placed, home: stays ? was.home : t.home, ...(exact ? {} : { model, lit: true, shown: true }) }
+    return { ...t, ...was, state, slot, placed, cloth: t.cloth, home: stays ? was.home : t.home, ...(exact ? {} : { model, lit: true, shown: true }) }
   })
   const removed = new Map((from.removed ?? []).map(p => [p.name, p])), spots = laid!.map.spots()
   const people = to.people.map(p => {
@@ -907,6 +912,8 @@ function carryOver(from: WorldState, to: WorldState, kept: Kept | null = null): 
   for (const t of to.things) if (t.holder && t.holder !== "player" && !to.people.some(p => p.name === t.holder)) t.holder = null
   to.effects = (from.effects ?? []).filter(e => e.thing === null || to.things.some(t => t.name === e.thing))
   to.effects_made = from.effects_made ?? 0
+  to.grips = (from.grips ?? []).filter(g => [g.cloth, g.of].every(n => n === null || to.things.some(t => t.name === n && t.cloth)) && (!g.by || typeof g.by !== "object" || !("who" in g.by) || holds(to, g.by.who)))
+  to.grips_made = from.grips_made ?? 0
   to.loops = (from.loops ?? []).filter(l => files.sounds.has(l.name) && (l.who === null || [...to.things, ...to.people].some(x => x.name === l.who)))
   if (from.music === null || (from.music && files.recordings.has(from.music.name))) to.music = from.music
   to.player = { ...to.player, ...from.player }

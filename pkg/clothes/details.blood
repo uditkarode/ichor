@@ -155,7 +155,7 @@ fn Skin.add(mut s: Skin, at: math.Vec2, height: f32, bolt: math.Vec2) -> u32 {
 @derive(Copy) struct Rim { vertex: u32, out: math.Vec2, edge: u32, inner: bool }
 
 /// The way of a line around `s`, evened out over a millimeter to both sides.
-priv fn way_at(l: Course, s: f32) -> math.Vec2 {
+fn way_at(l: Course, s: f32) -> math.Vec2 {
     let way = l.at(std.f32.min(s + 0.001, l.long())).0.sub(l.at(std.f32.max(s - 0.001, 0.0)).0)
     way.normalize_or_zero()
 }
@@ -674,7 +674,7 @@ fn Garment.atlas(g: Garment, relief: Relief) -> Atlas {
         for q in relief.shapes[i].border { let b = p.bolt(q, true); low = low.min(b); high = high.max(b) }
         // What is folded over goes on beyond the edge.
         let more: f32 = 0.004
-        for f in relief.finishes[i] { more = std.f32.max(more, f.fold + f.stack * 2.0 + 0.004) }
+        for f in relief.finishes[i] { more = std.f32.max(more, std.f32.max(f.fold + f.stack * 2.0, f.wide) + 0.004) }
         boxes.push((low.sub(math.Vec2.splat(more)), high.add(math.Vec2.splat(more))))
     }
     let faced: Vec<u64> = [i for i in 0..g.pieces() if g.piece(i.to_u32()).faced]
@@ -738,6 +738,8 @@ priv fn Maker.piece(m: Maker, piece: u32, grow: f32) -> Vec<Part> {
     let threads = m.threads(piece)
     if m.garment.piece(piece).faced { out.append_move(m.back_of(piece, grow, threads)) }
     for p in move threads { out.push(p) }
+    let inside = m.inside(piece, grow)
+    for p in move inside { out.push(p) }
     out
 }
 

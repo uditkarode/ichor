@@ -56,7 +56,7 @@ priv fn tall_of(from_: Measures, to: Measures, map: u32) -> Vec<(f32, f32)> fail
                 let (p, q) = (out[i], out[i + 1])
                 if !(a > p.0 + 0.03 && a < q.0 - 0.03 && b > p.1 + 0.03 && b < q.1 - 0.03) { continue }
                 let (all, below, above) = ((q.1 - p.1) / (q.0 - p.0), (b - p.1) / (a - p.0), (q.1 - b) / (q.0 - a))
-                if [below / all, above / all].any(|x| x > STRETCHED || x < 1.0 / STRETCHED) { continue }
+                if [below / all, above / all].any(|x| x > STRETCHED || x < 1.0 / STRETCHED) || [below, above].any(|x| x > MOST || x < 1.0 / MOST) { continue }
                 out.push((a, b))
                 out.sort_by { a, b => if a.0 < b.0 { Ordering.Less } else { Ordering.Greater } }
                 break

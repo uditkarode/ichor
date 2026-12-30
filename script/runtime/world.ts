@@ -7,6 +7,8 @@ import { beginCamera, cameraFace, direct, isBodiless, looksOn, pace as paceOf, s
 import type { CameraState, Pose as CameraPose } from "./camera.js"
 import { aimAround, needsBody, pan, point, send as sendPlayer, steer } from "./control.js"
 import type { Going, PointerState } from "./control.js"
+import { dress, grip, gripsOf, lay, posed, release, seeCloths, tellGrips } from "./cloth.js"
+import type { ClothState, GripDef, GripState } from "./cloth.js"
 import { Costs, lineOf } from "./cost.js"
 import { filmed, play as playCutscene, roll } from "./cutscene.js"
 import type { CutsceneState, Unframed } from "./cutscene.js"
@@ -97,6 +99,8 @@ export interface ThingState {
   /** For what drives: whether its motor or its tires are heard, and whether the pose of its kind says when its lamps are on. */
   runs?: boolean
   own_light?: boolean
+  /** For a cloth. */
+  cloth?: ClothState | undefined
 }
 export interface PersonState {
   name: string
@@ -182,6 +186,9 @@ export interface WorldState {
   /** Sparks, fire and the like, and how many there were since the place began. */
   effects: EffectState[]
   effects_made: number
+  /** All that holds a cloth, and how many of these there were. */
+  grips: GripState[]
+  grips_made: number
   /** Who touches whom, and who is in which area, so that rules hear of the beginning. */
   touching: string[]
   inside: Record<string, string>
@@ -283,6 +290,8 @@ export const TOUCH = 0.8
 const FEET = 0.15
 /** How far beside the middle of the view something can be to be used, as a cosine. */
 const AIM = Math.cos(24 * RADIANS)
+/** Meters a second below which something loose counts as still. */
+const STILL = 0.02
 const EVERY = { light: 6, sight: 4, target: 3, loops: 20 }
 /** Decibels that a sound that goes on has to become quieter before someone who knows of it forgets it. */
 const FORGETS = 6
@@ -625,6 +634,8 @@ export class World {
       speed: o => (isVehicle(w, me(o)) ? speedOf(me(o)) : size3(w.kindOf(me(o)).body === "loose" ? host.where(me(o).slot).speed : me(o).flight?.speed ?? [0, 0, 0])),
       driver: o => { const p = driverOf(w, me(o)); return p && w.shapeOf(p) },
       riders: o => ridersIn(w, me(o)).map(p => w.shapeOf(p)),
+      grips: o => gripsOf(w, me(o).name),
+      rests: o => me(o).cloth?.rests ?? (w.kindOf(me(o)).body !== "loose" || size3(host.where(me(o).slot).speed) < STILL),
     }, {
       put: (o, to) => {
         w.meddle()
@@ -642,6 +653,8 @@ export class World {
       stick: (o, to?) => { const t = me(o); if (!t.gone && !t.holder) stick(w, t, to === undefined || to === null ? null : w.one(to)) },
       show: (o, copies: Copies, how: { model: string }) => w.spread(me(o), copies, how.model),
       push: (o, speed: V3) => w.push(me(o), speed),
+      grip: (o, name: string, how: GripDef) => { grip(w, me(o), name, how) },
+      release: (o, name?: string) => release(w, me(o).name, name),
     }))
   }
   private makePeople(): object {
@@ -822,7 +835,10 @@ export class World {
       settings: () => settings().face,
       texts: () => w.files.texts.get(settings().face.language)?.all ?? {},
       menu: () => w.s.screens.menu,
+      grips: () => gripsOf(w, null),
     }, {
+      grip: (_, name: string, how: GripDef) => { const t = grip(w, null, name, how); return t && w.shapeOf(t) },
+      release: (_, name?: string) => release(w, null, name),
       save: (_, slot: string = AUTO) => { checkSlot(slot); w.askSave(slot) },
       load: (_, slot: string | null = null) => { w.wants.load = slot },
       openMenu: (_, which: Menu = "pause") => { if (!MENUS.includes(which)) throw unknown("part of the menu", which, MENUS); w.openMenu(which) },
@@ -914,6 +930,7 @@ export class World {
     t.flight = t.stuck = null
     host.body(t.slot, bodyFor(this.kindOf(t), t))
     this.settle(t)
+    lay(this, t)
   }
   /** Changes the speed of something loose, or of something that flies. */
   push(t: ThingState, speed: V3): void {
@@ -1030,6 +1047,7 @@ export class World {
       const way = this.def.things[t.name]?.where["way"] as unknown[] | undefined
       if (t.track) { if (way) resume(this, t, way, this.travelOf(t) ?? { speed: 0 }); else t.track = null }
       this.ask(t)
+      if (t.cloth) dress(this, t, {}, true)
       host.model(t.slot, t.lit ? t.model : unlit(t.model))
       host.body(t.slot, bodyFor(this.kindOf(t), t))
       if (!t.holder && !t.gone) this.settle(t)
@@ -1059,12 +1077,21 @@ export class World {
     p.now = part >= 1 ? [...p.to] : p.from.map((x, i) => x + (p.to[i]! - x) * eased)
     this.settle(t)
   }
+  /** Shows what a pose says of a cloth. Tells whether the pose is one that the thing can have. */
+  private wears(t: ThingState, want: Pose): boolean {
+    try {
+      posed(t, want)
+      dress(this, t, want)
+      return true
+    } catch (e) { this.fail(`${t.kind}.pose`, e); return false }
+  }
   /** Asks the kind of a thing for its pose, and shows all of it that takes no time. */
   private ask(t: ThingState): Pose | undefined {
     const def = this.kindOf(t)
     if (!def.pose || t.gone) return undefined
     const want = this.given(`${t.kind}.pose`, def.pose, this.call(`${t.kind}.pose`, def.pose, { self: this.shapeOf(t) }) as Pose | undefined)
     if (want) {
+      if (!this.wears(t, want)) return undefined
       const slide = want.slide ?? [0, 0, 0]
       const to = [want.turn ?? 0, want.tilt ?? 0, slide[0], slide[1], slide[2]]
       const p = t.pose
@@ -1429,9 +1456,10 @@ export class World {
     this.call(`${this.s.place}.start`, this.def.on?.["start"], {})
     for (const p of this.s.people) if (p.route.spots.length && p.task.name === "none") p.task = { ...resting(0), name: "patrol", step: 0 }
     for (const x of [...this.s.things, ...this.s.people]) if (!x.spawned && this.isThere(x) && !("home" in x && x.gone)) this.tell(x, "start")
-    for (const t of this.s.things) this.pose(t)
+    for (const t of this.s.things) { if (t.cloth && !t.gone) lay(this, t); this.pose(t) }
     lampsOff(this)
     this.tellEffects()
+    tellGrips(this, true)
   }
 
   /** Whether a rule asked for another place, or for a saved game that the engine has to begin with. */
@@ -1519,6 +1547,7 @@ export class World {
       if (met && k.who >= 0) this.tell(met, "hit", { speed: k.speed, at: k.at, normal: k.normal, part: k.at[1] > this.eyes(met as PersonState)[1] - 0.15 ? "head" : "body", other: this.shapeOf(t) })
     }
     for (const m of host.moved()) { const t = this.slots[m.thing]; if (t) { t.at = m.at; t.turn = m.turn; t.home = { at: m.at, turn: m.turn } } }
+    seeCloths(this)
     drive(this, i.dt)
     fly(this, i.dt)
     this.meet()
@@ -1553,6 +1582,7 @@ export class World {
     if (s.cutscene) roll(this)
     this.judge()
     this.film(given.dt)
+    tellGrips(this)
   }
   /** Moves the camera on by some seconds of whoever plays. */
   film(seconds: number): void {

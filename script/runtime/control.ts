@@ -3,6 +3,7 @@
  * and ways that the player walks by themselves. Each tick becomes an input as it is in first person, which world.ts carries out.
  */
 import { hasPointer, isBodiless, looksOn, pointed } from "./camera.js"
+import { wheel } from "./cloth.js"
 import { host } from "./host.js"
 import type { V3 } from "./host.js"
 import { Refusal } from "./refusal.js"
@@ -188,7 +189,7 @@ export function point(w: World, i: Input): void {
   if (i.pointer) s.pointer = { x: i.pointer[0], y: i.pointer[1], at: null, over: null }
   else s.pointer ??= { x: w.size[0] / 2, y: w.size[1] / 2, at: null, over: null }
   Object.assign(s.pointer, pointed(w, s.pointer.x, s.pointer.y))
-  if (i.wheel) s.camera.wheel = clamp(s.camera.wheel * Math.exp(clamp(i.wheel * 0.01, -0.5, 0.5)), 0.45, 1.8)
+  if (i.wheel && !wheel(w, i.wheel)) s.camera.wheel = clamp(s.camera.wheel * Math.exp(clamp(i.wheel * 0.01, -0.5, 0.5)), 0.45, 1.8)
   if (i.click && !s.talk) click(w, s.pointer)
 }
 function click(w: World, { at, over }: PointerState): void {

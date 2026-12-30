@@ -174,12 +174,15 @@ priv fn Mark.at_place(k: Mark, r: Relief, piece: u32, p: math.Vec2, seed: u32) -
     }
 }
 
+/// The share of light that the surface of threads gives back before it gets to any dye. It is white, so the darkest blue is nearly black.
+priv const SURFACE: f32 = 0.013
+
 /// The share of light that a pile of dyed threads gives back, after Kubelka and Munk 1931: `dye` is what it gives back when nothing is washed out,
 /// `clean` what it gives back without any dye, and `left` how much of the dye is left.
 fn dyed(dye: f32, clean: f32, left: f32) -> f32 {
-    let taken: fn(f32) -> f32 = { back => (1.0 - back) * (1.0 - back) / (2.0 * back) }
-    let k = taken(clean) + (taken(std.f32.clamp(dye, 0.004, 0.98)) - taken(clean)) * left
-    1.0 + k - std.f32.sqrt(k * k + 2.0 * k)
+    let taken: fn(f32) -> f32 = { back => let b = std.f32.clamp((back - SURFACE) / (1.0 - SURFACE), 0.004, 0.98); (1.0 - b) * (1.0 - b) / (2.0 * b) }
+    let k = taken(clean) + (taken(dye) - taken(clean)) * left
+    SURFACE + (1.0 - SURFACE) * (1.0 + k - std.f32.sqrt(k * k + 2.0 * k))
 }
 
 /// Cotton that was washed often.

@@ -84,7 +84,7 @@ pub fn Scene.add_material_like(mut s: Scene, name: str, m: Material, like: str) 
     (s.materials.len() - 1).to_u32()
 }
 
-priv fn Scene.end_mesh(mut s: Scene, first_vertex: u64, first_index: u64, material: u32, half: math.Vec3) -> u32 {
+fn Scene.end_mesh(mut s: Scene, first_vertex: u64, first_index: u64, material: u32, half: math.Vec3) -> u32 {
     s.meshes.push(Mesh {
         first_vertex: first_vertex.to_u32()
         vertices: (s.vertex_count() - first_vertex).to_u32()

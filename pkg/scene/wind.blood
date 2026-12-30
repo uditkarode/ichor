@@ -1,5 +1,6 @@
 /// What the wind moves: plants, the hems of awnings, strings of lamps and lamps on cords. Everything turns about the place that holds it,
-/// so that no leaf and no cable gets longer. Bodies without a skeleton, which breathe, move in the same way.
+/// so that no leaf and no cable gets longer. Bodies without a skeleton, which breathe, move in the same way. Sheets have their vertices
+/// here too, but only the solver of `pkg/cloth` moves them.
 namespace ichor.scene
 
 /// Instances that turn together, as one piece.
@@ -20,13 +21,16 @@ pub struct Swinger {
     pub pace: f32
 }
 
+/// What moves the vertices of a mesh: the wind in leaves and in the hems of awnings, the breath of a body, or the solver for cloth.
+@derive(Copy, Eq, Show) pub enum Blows { Leaves, Hem, Body, Sheet }
+
 /// A mesh whose vertices move on their own. All instances of it share them.
 @derive(Copy) pub struct Blown {
     pub mesh: u32
     /// The first of its vertices among all of these.
     pub first: u32
     pub vertices: u32
-    pub cloth: bool
+    pub kind: Blows
     /// The instance whose wind it takes, and whether that is the only one.
     pub instance: u32
     pub alone: bool
@@ -34,11 +38,14 @@ pub struct Swinger {
     pub motion: u32
     /// How far each vertex is from the original in the vertex arrays.
     pub shift: u32
-    pub body: bool
+    /// For `Sheet`: the number of the sheet that it is a part of.
+    pub sheet: u32 = 0
 }
 
 pub struct Windy {
     pub swingers: Vec<Swinger> = []
+    /// How many of them, at their end, are the parts of a sheet each, which no wind turns.
+    pub sheets: u64 = 0
     pub blown: Vec<Blown> = []
     pub motions: Vec<u32> = []
     /// The vertices that move on their own come after all others.
@@ -323,13 +330,13 @@ priv fn Windy.point(mut w: Windy, p: math.Vec3) {
 }
 
 /// Gives a mesh a copy of its vertices that can move, and returns how to move it.
-priv fn Scene.add_blown(mut s: Scene, mut w: Windy, instance: u32, moves: [Move], cloth: bool, hips: Option<math.Vec3>) -> Blown {
+priv fn Scene.add_blown(mut s: Scene, mut w: Windy, instance: u32, moves: [Move], kind: Blows, hips: Option<math.Vec3>) -> Blown {
     let i = s.instances[instance.to_u64()]
     let from_ = s.meshes[i.mesh.to_u64()]
     let first = s.vertex_count().to_u32()
     let back = i.to_world.inverse()
     let motion = w.motions.len()
-    let leaves = !cloth && hips is .None
+    let leaves = kind == .Leaves
     if hips is .Some(h) && moves.len() > 0 {
         // Every vertex of a body turns about the same hips and neck.
         w.point(h)
@@ -346,6 +353,7 @@ priv fn Scene.add_blown(mut s: Scene, mut w: Windy, instance: u32, moves: [Move]
         let at = from_.first_vertex.to_u64() + v
         for k in 0..3 { s.positions.push(s.positions[at * 3 + k]) }
         for k in 0..ATTRIBUTE_WORDS { s.attributes.push(s.attributes[at * ATTRIBUTE_WORDS + k]) }
+        if kind == .Sheet { continue }
         let m = moves[v]
         if leaves {
             let piece = m.piece.to_u64()
@@ -360,14 +368,14 @@ priv fn Scene.add_blown(mut s: Scene, mut w: Windy, instance: u32, moves: [Move]
         w.motions.push(pack_direction(back.transform_vector3(m.way).normalize_or_zero()))
         w.motions.push(m.swing.to_bits())
         w.motions.push(m.pace.to_bits())
-        if !cloth { w.motions.push(m.begin.to_bits()) }
+        if kind != .Hem { w.motions.push(m.begin.to_bits()) }
     }
     s.meshes.push(Mesh { first_vertex: first, ..from_ })
-    Blown { mesh: (s.meshes.len() - 1).to_u32(), first: first - w.first_vertex, vertices: from_.vertices, cloth, instance, alone: true, motion: motion.to_u32(), shift: first - from_.first_vertex, body: hips is .Some }
+    Blown { mesh: (s.meshes.len() - 1).to_u32(), first: first - w.first_vertex, vertices: from_.vertices, kind, instance, alone: true, motion: motion.to_u32(), shift: first - from_.first_vertex }
 }
 
 /// What an instance is to the wind.
-@derive(Copy, Eq) priv enum Part { Still, Leaves, Trunk, Twigs, Cloth, String, Pendulum }
+@derive(Copy, Eq) priv enum Part { Still, Leaves, Trunk, Twigs, Cloth, String, Pendulum, Sheet }
 
 priv fn Scene.part(s: Scene, i: Instance) -> Part {
     let mesh = s.meshes[i.mesh.to_u64()]
@@ -453,6 +461,7 @@ pub fn Scene.find_windy(mut s: Scene) -> Windy {
     if s.figures.len() == 0 { s.first_bent = w.first_vertex }
     let parts_of: Vec<Vec<u32>> = [[] for _ in 0..s.objects.len()]
     let part: Vec<Part> = [s.part(i) for i in s.instances]
+    for d in s.drapes { part[d.instance.to_u64()] = .Sheet }
     for i in 0..s.instances.len() { if !s.meshes[s.instances[i].mesh.to_u64()].proxy { parts_of[s.instances[i].object.to_u64()].push(i.to_u32()) } }
     let done: Map<u32, u64> = Map.new()
     for object in parts_of {
@@ -463,7 +472,7 @@ pub fn Scene.find_windy(mut s: Scene) -> Windy {
                 let mesh = s.instances[i].mesh
                 if !done.contains(mesh) {
                     let local = s.instances[i].to_world.inverse().transform_point3(hips)
-                    let b = s.add_blown(mut w, object[n], moves[n], false, .Some(local))
+                    let b = s.add_blown(mut w, object[n], moves[n], .Body, .Some(local))
                     done.insert(mesh, w.blown.len())
                     w.blown.push(b)
                 }
@@ -473,6 +482,7 @@ pub fn Scene.find_windy(mut s: Scene) -> Windy {
             continue
         }
         let kinds: Vec<Part> = [part[i.to_u64()] for i in object]
+        if kinds.contains(.Sheet) { continue }
         if kinds.contains(.String) {
             if s.string_of(object) is .Some(b) { w.swingers.push(b) }
             continue
@@ -502,7 +512,7 @@ pub fn Scene.find_windy(mut s: Scene) -> Windy {
                 part[i.to_u64()] = .Still
                 continue
             }
-            let b = s.add_blown(mut w, i, moves, cloth, .None)
+            let b = s.add_blown(mut w, i, moves, if cloth { .Hem } else { .Leaves }, .None)
             done.insert(old.mesh, w.blown.len())
             w.blown.push(b)
         }
@@ -519,7 +529,24 @@ pub fn Scene.find_windy(mut s: Scene) -> Windy {
         let held = climbs || kinds.contains(.Cloth)
         w.swingers.push(if held { Swinger { instances: together, root: math.Vec3.ZERO, axis: math.Vec3.ZERO, reach: 0.0, lean: 0.0, swing: 0.0, pace: 0.0 } } else { s.stem_of(together, part, tree) })
     }
+    s.find_sheets(mut w)
     w
+}
+
+/// Gives each part of a sheet a copy of its vertices. Those that belong to one sheet are drawn as one piece.
+priv fn Scene.find_sheets(mut s: Scene, mut w: Windy) {
+    let known: Map<u32, u64> = Map.new()
+    let begins = w.swingers.len()
+    for d in s.drapes {
+        let b = Blown { sheet: d.sheet, ..s.add_blown(mut w, d.instance, [], .Sheet, .None) }
+        w.blown.push(b)
+        s.instances[d.instance.to_u64()].mesh = b.mesh
+        if known.lookup(d.sheet) is .Some(k) { w.swingers[k].instances.push(d.instance) } else {
+            known.insert(d.sheet, w.swingers.len())
+            w.swingers.push(Swinger { instances: [d.instance], root: math.Vec3.ZERO, axis: math.Vec3.ZERO, reach: 0.0, lean: 0.0, swing: 0.0, pace: 0.0 })
+        }
+    }
+    w.sheets = w.swingers.len() - begins
 }
 
 /// A plant leans about the foot of its trunk. One without any trunk does about the foot of the part that begins highest,
