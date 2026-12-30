@@ -82,7 +82,7 @@ export interface MaterialMade {
 export interface Filling {
   models: ModelMade[]
   things: { name: string; kind: string; model: string; spare?: boolean; body: "still" | "loose" | "thin" | "flying"; weight: number | null; /** How it is held, when its kind says that. */ grip: "one_hand" | "two_hands" | "by_handle" | null; worn: { on: string; shift: V3 } | null; at: V3; turn: Q4; shown: boolean; /** The models that a pose can show it with, its own first. */ forms: string[]; /** For what drives: see `Drives` in pkg/game/machines.blood. */ drives?: object }[]
-  people: { name: string; kind: string; figure: string; at: V3; heading: number; spare?: boolean; /** The garments that they can come to wear. */ wardrobe?: readonly string[] }[]
+  people: { name: string; kind: string; figure: string; /** Meters that they are high when they stand. */ tall: number; at: V3; heading: number; spare?: boolean; /** The garments that they can come to wear. */ wardrobe?: readonly string[] }[]
   /** The figure of the player, or nothing for a player whose body is not shown. */
   player: string | null
   player_wardrobe?: readonly string[]

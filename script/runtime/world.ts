@@ -1673,7 +1673,7 @@ export class World {
       this.dressed.set(who, now)
       host.wears(who, worn)
     }
-    host.loops(this.s.loops.map(keyOf), this.s.loops.flatMap(l => [...this.placeOf(l), l.loud, l.speech ? 1 : 0, l.pitch ?? 1, this.placed.has(l.who) ? 1 : 0]))
+    host.loops(this.s.loops.map(keyOf), this.s.loops.flatMap(l => [...this.placeOf(l), l.loud, l.speech ? 1 : 0, l.pitch ?? 1, l.who !== null && this.placed.has(l.who) ? 1 : 0]))
     this.placed.clear()
   }
 }
