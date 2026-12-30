@@ -262,13 +262,18 @@ class Bodies(Case):
         self.refused(lambda: self.add(self.folder / "man.glb", name=""), "name= is missing")
 
     def test_a_damaged_model_is_refused(self):
-        for way, x in ((("meshes", 0), []), (("skins", 0, "joints", 3), 999), (("nodes", 2), 7), (("materials", 1, "pbrMetallicRoughness"), {"baseColorFactor": [1, 1]}), (("accessors", 3, "count"), 0), (("asset",), 2.5)):
+        for way, x in ((("meshes", 0), []), (("skins", 0, "joints", 3), 999), (("nodes", 2), 7), (("nodes", 0, "translation", 0), None), (("materials", 1, "pbrMetallicRoughness"), {"baseColorFactor": [1, 1]}), (("accessors", 3, "count"), 0), (("asset",), 2.5)):
             body = Body()
             here = body.g
             for k in way[:-1]:
                 here = here[k]
             here[way[-1]] = x
             self.refused(lambda b=body: self.check(b), "man.glb is damaged")
+
+    def test_a_bone_without_size_is_refused(self):
+        body = Body()
+        body.g["nodes"][body.order.index("leftHand")]["scale"] = [0, 1, 1]
+        self.refused(lambda: self.check(body), '"Bone.leftHand" has the size 0')
 
     def test_the_pose_is_checked(self):
         body = Body()

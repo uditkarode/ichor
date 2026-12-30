@@ -140,7 +140,7 @@ def joined(model, resting=False):
         if p.joints is not None and p.weights.sum() > 0:
             w = p.weights / np.maximum(p.weights.sum(1, keepdims=True), 1e-9)
             js = np.unique(p.joints[w > 0])
-            m = {j: every[int(j)] @ p.inverse.get(int(j), np.linalg.inv(model.world[int(j)])) for j in js}
+            m = {j: every[int(j)] @ p.inverse[int(j)] for j in js}
             table = np.zeros((max(js.max(), p.joints.max()) + 1, 4, 4))
             for j, x in m.items():
                 table[j] = x

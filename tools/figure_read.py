@@ -335,6 +335,8 @@ def read_gltf(path):
             if p is None:
                 out.local[i] = np.diag([-1.0, 1.0, -1.0, 1.0]) @ out.local[i]
     out.place()
+    if not np.isfinite(out.world).all():
+        raise ValueError("a node has no place")
     out.looks = [look_of(f, m, i) for i, m in enumerate(g.get("materials", []))]
     shown = drawn_nodes(g)
     for i, n in enumerate(nodes):
@@ -373,7 +375,7 @@ def read_gltf(path):
                         inverse = f.numbers(skin["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1).astype(float)
                     else:
                         inverse = np.linalg.inv(out.world[nodes_of])
-                    if len(inverse) < len(nodes_of):
+                    if len(inverse) < len(nodes_of) or not np.isfinite(inverse).all():
                         raise ValueError("a skin says too little about its bones")
                     part.inverse = {int(j): inverse[k] for k, j in enumerate(nodes_of)}
             for k, t in enumerate(p.get("targets", [])):

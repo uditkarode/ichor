@@ -148,6 +148,19 @@ class Reader:
             if len(of) > 1:
                 self.refuse(f'"{model.names[n]}" can\'t be {" and ".join(of)} at once')
 
+    def sizes(self):
+        """Refuses bones that are pressed flat or to a point, since nothing on them can be seen. What hangs on such a node is flat as well,
+        so only the first of them is named."""
+        model, first = self.model, set()
+        flat = np.linalg.norm(model.world[:, :3, :3], axis=1).min(1) < 1e-6
+        for n in {*self.skinned, *self.told.bones.values()}:
+            if flat[n]:
+                while model.parents[n] is not None and flat[model.parents[n]]:
+                    n = model.parents[n]
+                first.add(n)
+        for n in sorted(first):
+            self.refuse(f'"{model.names[n]}" has the size 0, and with it all that hangs on it. Give it its scale of 1 in Blender')
+
     def follows(self):
         """What further bones and meshes move with, where they hang on none of the bones."""
         model, told = self.model, self.told
@@ -398,6 +411,7 @@ class Reader:
             self.refuse(f"no mesh in {model.path.name} hangs on bones, so nothing moves its skin. In Blender, select the mesh and then the armature, and use Object > Parent > With Automatic Weights")
         else:
             self.bones()
+            self.sizes()
             known = not self.wrong
             self.follows()
         for m in model.missing:
