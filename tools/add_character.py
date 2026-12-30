@@ -2,14 +2,15 @@
 # requires-python = ">=3.12,<3.14"
 # dependencies = [
 #     "ufbx==0.0.13", "DracoPy==2.2.0", "meshoptimizer==0.2.30a0", "etcpak==0.9.15", "numba==0.68.1",
-#     "pillow==13.0.0", "numpy==2.5.5", "scipy==1.18.1", "usd-core==26.11",
+#     "pillow==13.0.0", "numpy==2.5.5", "scipy==1.18.1",
 # ]
 # ///
-"""Makes a figure for a game out of a model of a person or an animal from anywhere, as `ichor add character` does.
+"""Makes a figure for a game out of a model of a person or an animal, as `ichor add character` does.
 
-Run it with: uv run tools/add_character.py --from FILE_OR_FOLDER_OR_ZIP --game GAME --moves man|woman|animal [--name NAME] [--height METERS]
-It writes GAME/assets/figures/NAME with NAME.gltf, its textures and recipe.json, and a sheet of poses to GAME/out/NAME.png. What
-it prints is JSON.
+Run it with: uv run tools/add_character.py --from FILE --game GAME --name NAME [--height METERS] [--moves animal]
+The model is a glTF, GLB or VRM file. What a person is made of is in the file or in NAME.body.json beside it, as tools/figure_told.py
+reads it, and what an animal is in NAME.animal.json. It writes GAME/assets/figures/NAME with NAME.gltf and its textures, and a sheet of
+poses to GAME/out/NAME.png. What it prints is JSON.
 """
 import argparse
 import json
@@ -19,165 +20,66 @@ import shutil
 import sys
 import tempfile
 
-import numpy as np
-
 import creature_add
-import figure_bones
 import figure_face
 import figure_fit
 import figure_look
 import figure_read
-import figure_shape
 import figure_sheet
+import figure_told
 from figure_read import Refused
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PEOPLE = ROOT / "assets/people"
 LIBRARIES = (PEOPLE, ROOT / "assets/honore/people", ROOT / "assets/animals")
-EXAMPLE = "ichor add character from=downloads/thief.glb game=games/heist moves=man name=thief height=1.75"
-# What may be up in a file, the likeliest first.
-UPS = [np.array(x, float) for x in ((0, 1, 0), (0, 0, 1), (0, 0, -1), (0, -1, 0), (1, 0, 0), (-1, 0, 0))]
-# Names of files that say nothing about the character.
-PLAIN = r"^(scene|model|source|character|mesh|untitled|export|avatar|figure|body|output|low|high)?[_\d]*$"
+EXAMPLE = "ichor add character downloads/thief.glb game=games/heist name=thief"
 
 
-def name_for(wanted, path, source, title):
-    """The name of the figure: the wanted one, or one out of the names of the files."""
-    if wanted:
-        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,47}", wanted) or wanted == "clips":
-            raise Refused(f"{wanted!r} can't be the name of a figure. Names begin with a letter and have letters, digits, _ and -", (), EXAMPLE)
-        name = wanted
-    else:
-        plain = lambda s: re.sub(r"[^a-z0-9]+", "_", re.sub(r"([a-z])([A-Z])", r"\1_\2", s).lower()).strip("_")[:40].strip("_")
-        texts = [plain(s) for s in (path.stem, title, source.stem, path.parent.name)]
-        name = next((t for t in texts if not re.match(PLAIN, t)), "character")
-        name = name if name[0].isalpha() else f"figure_{name}"
-    for library in LIBRARIES:
-        if (library / name).exists():
-            raise Refused(f"the library has a figure with the name {name} already. Give name= for another one", (), EXAMPLE)
-    return name
+def check_name(name):
+    if not name:
+        raise Refused("name= is missing: what the game calls the figure", (), EXAMPLE)
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,47}", name) or name == "clips":
+        raise Refused(f"{name!r} can't be the name of a figure. Names begin with a letter and have letters, digits, _ and -", (), EXAMPLE)
+    if any((library / name).exists() for library in LIBRARIES):
+        raise Refused(f"the library has a figure with the name {name} already. Give name= another one", (), EXAMPLE)
 
 
-def fit(model, body, height, moves):
-    """Hangs a body with bones on the standard skeleton. Returns the figure and what is to be told about it."""
-    told = {"matched": [], "guessed": [], "missing": []}
-    boned = any(p.joints is not None for p in model.parts)
-    try:
-        rig = figure_bones.recognise(model, body.at, body, figure_fit.used_nodes(body, len(model.names)), UPS, model.path.name)
-    except Refused:
-        if boned:
-            raise
-        rig = figure_shape.rig_for(model, body, UPS)
-    ways, _ = figure_fit.upright(rig, body)
-    figure_fit.set_up(body, rig, ways, height)
-    std = figure_fit.Standard(PEOPLE, moves)
-    at, made = figure_fit.places(body, rig, std)
-    turned = figure_fit.turns(at, std, rig)
-    shaped = rig.how == "by its shape"
-    weights, merged = (figure_shape.weights_for(rig, std, at, body.pos), {}) if shaped else figure_fit.carried(body, rig, std, at, made)
-    if shaped:
-        weights = figure_shape.take_apart(body, std, weights)
-    fitted = figure_fit.Fitted(body, std, at, turned, weights)
-    face = figure_face.move(fitted, model, rig)
-
-    fingers = {f"{b[0]} {b[8]}" for b in rig.of if "Finger" in b}
-    limbs = [b for b in rig.of if b[1:2] == " " and "Finger" not in b]
-    if shaped:
-        told["guessed"].append("the model has no bones, so all joints and how they move the skin come from its shape. Look at the sheet before you use it")
-    else:
-        told["matched"].append(f"its bones, {rig.how}: {len(limbs)} of arms and legs, {len(rig.spine)} of the spine, {len(fingers)} fingers")
-    told["guessed"] += rig.guessed
-    if made and not shaped:
-        told["guessed"].append(f"joints that the model lacks, by the shape of the body: {', '.join(made)}")
-    if merged:
-        shown = [f"{a} moves with {b}" for a, b in merged.items()]
-        told["matched"].append(f"bones that people of the library lack, with their nearest one: {'; '.join(shown[:6])}{f' and {len(shown) - 6} more' if len(shown) > 6 else ''}")
-    if not fingers:
-        told["missing"].append("bones of the fingers, so its hands keep the shape that they have")
-    tell_face(told, face)
-    return fitted, told
-
-
-def tell_face(told, face):
-    if face:
-        told["matched"].append(f"the face moves: {', '.join(face)}")
-    lacks = [what for part, what in (("lids", "blinks"), ("jaw", "moves its mouth when it talks"), ("eyes", "turns its eyes")) if part not in face]
-    if lacks:
-        told["missing"].append(f"bones or blend shapes of the face, so it never {' or '.join(lacks)}")
-
-
-def look_told(told, model, groups, tone):
-    """What there is to say about materials."""
-    skin = [g for g in groups if getattr(g, "skin", 0) > 0.01]
-    if tone is None:
-        told["missing"].append("a color of skin on its face, so skin is lit like cloth")
-    elif skin:
-        told["matched"].append("its skin, by the color of the face")
-    if not any(look.normal is not None for look in model.looks):
-        told["missing"].append("normal maps, so its cloth has no fine folds")
-    if not any(look.base is not None for look in model.looks):
-        told["missing"].append("textures, so each material has one color")
-    told["missing"] += [f"the picture {name}, in whose place there is one color" for name in dict.fromkeys(model.missing)]
+def put_in(game, made, name):
+    """Puts a finished figure into the game, in the place of an older one of its name. Returns where its file is."""
+    to = game / "assets/figures" / name
+    if to.exists():
+        shutil.rmtree(to)
+    to.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(made, to)
+    return to / f"{name}.gltf"
 
 
 def add(args):
-    game = pathlib.Path(args.game)
+    game, path = pathlib.Path(args.game), pathlib.Path(args.source)
     if not game.is_dir():
         raise Refused(f"there is no game in {game}. Make one with: ichor new {game}", (), EXAMPLE)
-    source = pathlib.Path(args.source)
+    check_name(args.name)
     if args.moves == "animal":
-        if not args.name:
-            raise Refused("an animal needs name=, which characters of the game call it by", (), creature_add.EXAMPLE)
-        return creature_add.add(source, game, name_for(args.name, source, source, ""), args.height)
-    if args.height is not None and not figure_fit.SMALLEST <= args.height <= figure_fit.LARGEST:
-        raise Refused(f"height={args.height} is no height in meters for someone who walks like a person", [f"{figure_fit.SMALLEST} to {figure_fit.LARGEST}"], EXAMPLE)
+        return creature_add.add(path, game, args.name, args.height)
+    if args.height is not None and not figure_told.SMALLEST <= args.height <= figure_told.LARGEST:
+        raise Refused(f"height={args.height} is no height in meters for a person", [f"{figure_told.SMALLEST} to {figure_told.LARGEST}"], EXAMPLE)
+    model = figure_read.read(path)
+    told = figure_told.read(model, writes=True, height=args.height)
+    fitted = figure_fit.hang(model, told, PEOPLE, args.height)
+    face = figure_face.move(fitted, told, model.gaze)
+    fitted.settle(figure_sheet.Clip(fitted.std, "idle_neutral_01"))
+    sheet = game / "out" / f"{args.name}.png"
     with tempfile.TemporaryDirectory() as scratch:
-        scratch = pathlib.Path(scratch)
-        path, folder = figure_read.find_model(source, scratch / "unpacked" if source.suffix.lower() == ".zip" else scratch)
-        model = figure_read.read(path, folder)
-        name = name_for(args.name, path, source, model.title)
-        body = figure_fit.joined(model)
-        away = figure_fit.left_out(model, body)
-        boned = any(p.joints is not None for p in model.parts)
-        try:
-            fitted, told = fit(model, body, args.height, args.moves)
-        except Refused as e:
-            raise Refused(f"{e.why}. If it is an animal, give moves=animal", e.valid, e.example) if boned else e
-        fitted.settle(figure_sheet.Clip(fitted.std, "idle_neutral_01"))
-        made = scratch / "made"
-        counts, groups, tone = figure_look.write(fitted, made, name)
-        look_told(told, model, groups, tone)
+        made = pathlib.Path(scratch) / "made"
+        groups, counts = figure_look.write(fitted, made, args.name, told)
         slides = figure_sheet.slide(fitted, figure_sheet.Clip(fitted.std, "walk_neutral_01"))
-        sheet = game / "out" / f"{name}.png"
         figure_sheet.sheet(fitted, sheet)
-        if away:
-            told["left_out"] = [f"{n}, which is no part of the body" for n in away]
-        recipe = {
-            "source": source.name, "model": path.name, "title": model.title, "author": model.author, "license": model.license,
-            "height": round(fitted.body.height, 3), "moves": fitted.std.like, **told,
-        }
-        (made / "recipe.json").write_text(json.dumps(recipe, indent=1, ensure_ascii=False) + "\n")
-        to = game / "assets/figures" / name
-        if to.exists():
-            shutil.rmtree(to)
-        to.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(made, to)
-    answer = {"ok": True, "name": name, "file": str(to / f"{name}.gltf"), "height": round(fitted.body.height, 2), "triangles": dict(zip(("near", "middle", "far"), counts))}
-    answer |= {"foot_slide_cm": round(slides, 1), **told}
-    if model.license:
-        answer["license"] = model.license
-    else:
-        answer["missing"].append("a license: none is named in the file or beside it, so find out whether the game may use it")
-    return answer | {"sheet": str(sheet), "use": f'figure: "{name}"'}
-
-
-def refusal(e):
-    """The answer that says all that is wrong, and which file to change."""
-    failed = []
-    for r in e.all or [e]:
-        example = r.example or ("" if e.all else EXAMPLE)
-        failed.append({"why": r.why} | ({"valid": [str(v) for v in r.valid]} if r.valid else {}) | ({"example": example} if example else {}))
-    return {"ok": False, "failed": failed} | ({"file": str(e.file)} if e.file else {}) | e.has
+        file = put_in(game, made, args.name)
+    return {
+        "ok": True, "name": args.name, "file": str(file), "person": told.person, "height": round(fitted.body.height, 2), "triangles": dict(zip(("near", "middle", "far"), counts)),
+        "foot_slide_cm": round(slides, 1), "materials": figure_told.materials(model, told), "face_moves": face, "moves_with": figure_told.carried(told), "lacks": figure_told.lacking(model, told),
+        "source": told.source, "license": told.license, "sheet": str(sheet), "use": f'figure: "{args.name}"',
+    }  # fmt: skip
 
 
 def main():
@@ -186,11 +88,11 @@ def main():
     p.add_argument("--game", required=True)
     p.add_argument("--name", default="")
     p.add_argument("--height", type=float)
-    p.add_argument("--moves", choices=(*figure_fit.FIGURES, "animal"), required=True)
+    p.add_argument("--moves", choices=("animal",), default="")
     try:
         answer = add(p.parse_args())
     except Refused as e:
-        answer = refusal(e)
+        answer = e.answer(EXAMPLE)
     print(json.dumps(answer, ensure_ascii=False, separators=(",", ":")))
     sys.exit(0 if answer["ok"] else 1)
 

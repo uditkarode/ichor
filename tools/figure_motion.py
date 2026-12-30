@@ -1,28 +1,29 @@
-"""Reads the motion of a person from FBX, glTF, VRM or BVH, and gives it to the standard skeleton that all clips have."""
-import re
+"""Reads the motion of a person from a glTF or VRM file, and gives it to the standard skeleton that all clips have."""
+import struct
 
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-import figure_bones
 import figure_fit
 import figure_read
 from figure_read import Refused
 
 FPS = 30
-UPS = [np.array(x, float) for x in ((0, 1, 0), (0, 0, 1), (0, 0, -1), (0, -1, 0), (1, 0, 0), (-1, 0, 0))]
-KINDS = (".fbx", ".glb", ".gltf", ".vrm", ".bvh")
-# Meters: a foot, a hand or a knee this near its lowest place is on the ground, when it moves slower than that in a second.
-ON_GROUND, STANDS = 0.03, 0.35
+KINDS = (*figure_read.KINDS, ".vrma")
+# Meters: a foot this near its lowest place is on the ground.
+ON_GROUND = 0.03
 MOST_SECONDS = 120.0
+# Degrees that someone who gets on may go beside the way that they look.
+ASIDE = 30
 
 
 class Motion:
     """The nodes of a file with their places at rest, and what moves them. `clips` has the seconds between which each of them goes on,
-    and `at(name, times)` gives the matrices of all nodes beside their parents, for each time."""
+    `extras` what the file says about it, and `at(name, times)` gives the matrices of all nodes beside their parents, for each time.
+    `joints` are the nodes that move skin."""
 
     def __init__(self, path):
-        self.path, self.names, self.parents, self.rest, self.used, self.clips, self.aims, self.humanoid = path, [], [], [], set(), {}, {}, {}
+        self.path, self.names, self.parents, self.rest, self.joints, self.clips, self.extras, self.aims, self.humanoid = path, [], [], [], set(), {}, {}, {}, {}
 
     def order(self):
         done, out = set(), []
@@ -84,7 +85,12 @@ def from_gltf(path):
             rest.append((np.array(n.get("translation", [0, 0, 0]), float), np.array(n.get("rotation", [0, 0, 0, 1]), float), np.array(n.get("scale", [1, 1, 1]), float)))
     move, turn, size = (np.array([r[k] for r in rest]).reshape(len(nodes), -1) for k in range(3))
     out.rest = matrices(move, turn, size)
-    out.used = {j for s in g.get("skins", []) for j in s["joints"]}
+    out.joints = {j for s in g.get("skins", []) for j in s["joints"]}
+    figure_read.says(out, g)
+    if out.vrm == "0":
+        # People in VRM 0 look along -z.
+        about = np.array([p is None for p in out.parents])[:, None, None] * np.diag([-2.0, 0.0, -2.0, 0.0]) + np.eye(4)
+        out.rest = about @ out.rest
     own = {}
     for i, a in enumerate(g.get("animations", [])):
         channels = [c for c in a["channels"] if "node" in c["target"] and c["target"]["path"] in ("translation", "rotation", "scale")]
@@ -93,7 +99,10 @@ def from_gltf(path):
             continue
         ends = [f.numbers(a["samplers"][c["sampler"]]["input"])[[0, -1], 0] for c in channels]
         own[name] = (a, channels)
+        if name in out.clips:
+            raise Refused(f"{path.name} has two clips with the name {name}. Give each its own")
         out.clips[name] = (float(min(e[0] for e in ends)), float(max(e[1] for e in ends)))
+        out.extras[name] = a["extras"] if isinstance(a.get("extras"), dict) else {}
 
     def at(name, times):
         a, channels = own[name]
@@ -102,104 +111,23 @@ def from_gltf(path):
             x = a["samplers"][c["sampler"]]
             v = between(f.numbers(x["input"])[:, 0].astype(float), f.numbers(x["output"]), times, x.get("interpolation", "LINEAR"))
             {"translation": m, "rotation": t, "scale": s}[c["target"]["path"]][:, c["target"]["node"]] = v
-        return matrices(m, t, s)
-
-    out.at = at
-    return out
-
-
-def from_fbx(path):
-    import ufbx
-
-    try:
-        scene = ufbx.load_file(str(path), target_axes=ufbx.axes_right_handed_y_up, target_unit_meters=1.0, space_conversion=ufbx.SpaceConversion.MODIFY_GEOMETRY)
-    except Exception as e:  # noqa: BLE001 - ufbx raises its own kinds
-        raise Refused(f"{path.name} can't be read: {e}") from None
-    out = Motion(path)
-    index = {n.typed_id: i for i, n in enumerate(scene.nodes)}
-    out.names = [n.name or f"node_{i}" for i, n in enumerate(scene.nodes)]
-    out.parents = [index[n.parent.typed_id] if n.parent is not None else None for n in scene.nodes]
-    out.rest = np.array([figure_read.matrix(n.node_to_parent) for n in scene.nodes])
-    out.used = {index[c.bone_node.typed_id] for m in scene.meshes for s in m.skin_deformers for c in s.clusters if c.bone_node is not None}
-    stacks = {s.name or f"clip_{i}": s for i, s in enumerate(scene.anim_stacks)}
-    out.clips = {n: (s.time_begin, s.time_end) for n, s in stacks.items() if s.time_end > s.time_begin}
-
-    def at(name, times):
-        m, t, s = np.zeros((len(times), len(scene.nodes), 3)), np.zeros((len(times), len(scene.nodes), 4)), np.ones((len(times), len(scene.nodes), 3))
-        for i, n in enumerate(scene.nodes):
-            for k, time in enumerate(times):
-                x = ufbx.evaluate_transform(stacks[name].anim, n, float(time))
-                m[k, i], t[k, i], s[k, i] = (x.translation.x, x.translation.y, x.translation.z), (x.rotation.x, x.rotation.y, x.rotation.z, x.rotation.w), (x.scale.x, x.scale.y, x.scale.z)
-        return matrices(m, t, s)
-
-    out.at = at
-    return out
-
-
-def from_bvh(path):
-    """A BVH file: bones with their places beside each other, and for each moment the turns of all of them in degrees."""
-    out = Motion(path)
-    words = iter(path.read_text(errors="replace").split())
-    offsets, channels, way = [], [], []
-    try:
-        for w in words:
-            if w in ("ROOT", "JOINT", "End"):
-                name = next(words)
-                out.names.append(f"{out.names[way[-1]]}_end" if w == "End" else name)
-                out.parents.append(way[-1] if way else None)
-                offsets.append(np.zeros(3))
-                channels.append([])
-            elif w == "{":
-                way.append(len(out.names) - 1)
-            elif w == "}":
-                way.pop()
-            elif w == "OFFSET":
-                offsets[way[-1]] = np.array([float(next(words)) for _ in range(3)])
-            elif w == "CHANNELS":
-                channels[way[-1]] = [next(words) for _ in range(int(next(words)))]
-            elif w == "MOTION":
-                break
-        next(words)
-        count = int(next(words))
-        next(words)
-        next(words)
-        step = float(next(words))
-        width = sum(map(len, channels))
-        data = np.array([float(x) for x in words])
-        data = data[: len(data) // width * width].reshape(-1, width)
-        count = min(count, len(data))
-    except (StopIteration, ValueError, IndexError, ZeroDivisionError) as e:
-        raise Refused(f"{path.name} is damaged, or it is no BVH file: {type(e).__name__} {e}") from None
-    if count < 2:
-        raise Refused(f"{path.name} has no motion in it")
-    offsets = np.array(offsets)
-    still = np.tile([0.0, 0.0, 0.0, 1.0], (len(offsets), 1))
-    out.rest = matrices(offsets, still, np.ones_like(offsets))
-    out.clips = {path.stem: (0.0, (count - 1) * step)}
-
-    def at(name, times):
-        pick = np.clip(np.round(times / step).astype(int), 0, count - 1)
-        m, t, first = np.repeat(offsets[None], len(times), 0), np.repeat(still[None], len(times), 0), 0
-        for i, own in enumerate(channels):
-            v = data[pick, first : first + len(own)]
-            first += len(own)
-            turns = [k for k, c in enumerate(own) if c.endswith("rotation")]
-            for k, c in enumerate(own):
-                if c.endswith("position"):
-                    m[:, i, "XYZ".index(c[0].upper())] = v[:, k]
-            if turns:
-                t[:, i] = Rotation.from_euler("".join(own[k][0].upper() for k in turns), v[:, turns], degrees=True).as_quat().reshape(-1, 4)
-        return matrices(m, t, np.ones_like(m))
+        return about @ matrices(m, t, s) if out.vrm == "0" else matrices(m, t, s)
 
     out.at = at
     return out
 
 
 def read(path):
-    kind = path.suffix.lower()
-    if kind not in KINDS:
-        raise Refused(f"{path.name} is no file with motion that can be read", KINDS)
-    out = from_bvh(path) if kind == ".bvh" else from_fbx(path) if kind == ".fbx" else from_gltf(path)
+    if path.suffix.lower() not in KINDS:
+        raise Refused(f"{path.name} is no glTF, GLB or VRM file. {figure_read.EXPORT}", KINDS)
+    if path.suffix.lower() != ".vrma":
+        figure_read.need_gltf(path)
+    elif not path.exists():
+        raise Refused(f"there is no file {path}")
+    try:
+        out = from_gltf(path)
+    except (KeyError, IndexError, ValueError, TypeError, struct.error, UnicodeDecodeError, RecursionError) as e:
+        raise Refused(f"{path.name} is damaged, or it is no {path.suffix.lower()[1:]} file: {type(e).__name__} {e}") from None
     if not out.clips:
         raise Refused(f"{path.name} has no animation in it")
     return out
@@ -214,81 +142,43 @@ def flat_turns(m):
     return np.where(np.linalg.det(r)[..., None, None] < 0, -r, r)
 
 
-def stands(places, rig):
-    """How far a pose is from someone who stands straight, from 0 on."""
-    at = lambda b: places[rig.of[b]]
-    ends = [b if f"L {b}" in rig.of and f"R {b}" in rig.of else None for b in ("Foot", "Calf")]
-    foot = next((b for b in ends if b), "Thigh")
-    unit = figure_fit.unit
-    trunk = unit((at("L UpperArm") + at("R UpperArm") - at("L Thigh") - at("R Thigh")) / 2)
-    out = 0.0
-    for s in "LR":
-        out += np.arccos(np.clip(unit(at(f"{s} Thigh") - at(f"{s} {foot}")) @ trunk, -1, 1))
-        if f"{s} Calf" in rig.of and f"{s} Foot" in rig.of:
-            out += np.arccos(np.clip(unit(at(f"{s} Calf") - at(f"{s} Thigh")) @ unit(at(f"{s} Foot") - at(f"{s} Calf")), -1, 1))
-    return out
-
-
-def shape_of(places):
-    """A body with a point for each node, so that bones can be told by where they are."""
-    b = figure_fit.Body()
-    n = len(places)
-    b.pos, b.nor, b.tris, b.morphs = places.copy(), np.zeros((n, 3)), np.zeros((0, 3), int), []
-    b.on, b.much = np.arange(n)[:, None], np.ones((n, 1))
+def points(places):
+    """A body with a point for each node, which measures as one with skin does."""
+    b, n = figure_fit.Body(), len(places)
+    b.pos, b.tris, b.morphs, b.height = places, np.zeros((0, 3), int), [], float(np.ptp(places[:, 1]))
+    b.look, b.on, b.much = np.zeros(0, int), np.arange(n)[:, None], np.ones((n, 1))
     return b
 
 
 class Source:
-    """A file with motion whose bones are known: how the standard skeleton is turned in the pose that it is measured in."""
+    """A file with motion, and what its bones are. `pose` is where its nodes are when the body stands as the standard skeleton does: at
+    rest, where it looks along +z, or with `moment` at that moment, where it may look any way."""
 
-    def __init__(self, motion, sample):
-        self.motion = motion
-        used = motion.used or set(range(len(motion.names)))
-        rest = motion.world(motion.rest)
-        self.rig, self.pose, self.of_motion = self.known(rest, used), rest, False
-        # Files of motion capture often have bones at rest that lie in a heap. Their straightest moment tells more.
-        if self.rig is None or stands(rest[:, :3, 3], self.rig) > 1.2:
-            moments = motion.world(sample)
-            first = self.rig or next((r for r in (self.known(moments[k], used) for k in np.linspace(0, len(moments) - 1, 7).astype(int)) if r), None)
-            if first is None:
-                figure_bones.recognise(motion, rest[:, :3, 3], shape_of(rest[:, :3, 3]), used, UPS, motion.path.name)
-            best = min(range(len(moments)), key=lambda k: stands(moments[k][:, :3, 3], first))
-            self.pose, self.of_motion = moments[best], True
-            self.rig = self.known(self.pose, used) or first
-
-    def known(self, world, used):
-        at = world[:, :3, 3]
-        try:
-            return figure_bones.recognise(self.motion, at.copy(), shape_of(at), used, UPS, self.motion.path.name)
-        except Refused:
-            return None
+    def __init__(self, motion, rig, pose, moment=False):
+        self.motion, self.rig, self.pose, self.moment = motion, rig, pose, moment
 
     def on(self, std):
-        """What it takes to move `std`: the turns of its bones in the pose that was measured, the ways of the file that are left, up
-        and ahead of the trunk then, and the turn from there to the ground."""
-        rig, body = self.rig, shape_of(self.pose[:, :3, 3])
+        """What it takes to move `std`: the ways of the file that are left, up and ahead of the body, the turns of its bones in the pose
+        that was measured, and the turn from there to the ground."""
+        rig, ways = self.rig, np.eye(3)
         rig.at = self.pose[:, :3, 3].copy()
-        if self.of_motion:
+        if self.moment:
             ways = trunk_ways(rig)
-        else:
-            ways, _ = figure_fit.upright(rig, body)
-        figure_fit.set_up(body, rig, ways, None)
-        at, _ = figure_fit.places(body, rig, std)
+            rig.at = rig.at @ ways.T
+        at, _ = figure_fit.places(points(rig.at), rig, std)
         turns = figure_fit.turns(at, std, rig)
-        if not self.of_motion:
+        if not self.moment:
             return ways, turns, np.eye(3)
         # Feet are flat in a pose at rest. In a moment of a motion they are as the leg has them.
         for s in "LR":
             foot, toe = f"{s} Foot", f"{s} Toe0"
-            if foot in rig.of and toe in rig.of:
+            if toe in rig.of:
                 calf = turns[std.index[f"{s} Calf"]] @ std.turns[std.index[f"{s} Calf"]].T
                 by = figure_fit.arc(calf @ (std[toe] - std[foot]), rig.at[rig.of[toe]] - rig.at[rig.of[foot]]) @ calf
                 for b in (foot, toe):
                     turns[std.index[b]] = by @ std.turns[std.index[b]]
-        # The files have y up.
         up = np.array([0.0, 1.0, 0.0])
-        ahead = ways[2] if abs(ways[2] @ up) < 0.7 else ways[1]
-        ahead = figure_fit.unit(ahead - up * (ahead @ up))
+        ahead = figure_fit.unit(ways[2] - up * (ways[2] @ up))
         return ways, turns, np.stack([np.cross(up, ahead), up, ahead]) @ ways.T
 
 
@@ -306,10 +196,10 @@ def nodes_for(rig, std):
     of, line = rig.of, [rig.of["Pelvis"], *rig.spine]
     middle = (len(line) - 1) / 2
     top = line[-1]
-    neck = of.get("Neck", of.get("Head", top))
+    neck = of.get("Neck", of["Head"])
     out = {"Root": (line[0], line[0], 0.0), "Pelvis": (line[0], line[0], 0.0), "Spine": (line[0], line[0], 0.0), "Spine2": (top, top, 0.0)}
     out["Spine1"] = (line[int(middle)], line[min(int(middle) + 1, len(line) - 1)], middle - int(middle))
-    out["Neck"], out["Head"] = (neck, neck, 0.0), (of.get("Head", neck),) * 2 + (0.0,)
+    out["Neck"], out["Head"] = (neck, neck, 0.0), (of["Head"], of["Head"], 0.0)
     for s in "LR":
         last = top
         for b in ("Clavicle", "UpperArm", "Forearm", "Hand"):
@@ -373,15 +263,14 @@ def give(source, local, std, fingers):
             out.turn[:, i] = out.turn[:, std.parents[i]] @ (fingers[i] if "Finger" in b else std.local[i])
     # The legs tell how large the steps are.
     node = lambda b: places[:, rig.of[b]]
-    legs = [b for b in ("Thigh", "Calf", "Foot") if f"L {b}" in rig.of and f"R {b}" in rig.of]
+    legs = ("Thigh", "Calf", "Foot")
     own = np.mean([length(places.transpose(1, 0, 2), [rig.of[f"{s} {b}"] for b in legs]) for s in "LR"])
     size = np.mean([length(std.at, [std.index[f"{s} {b}"] for b in legs]) for s in "LR"]) / own
     hips = (node("L Thigh") + node("R Thigh")) / 2 * size
     out.root = np.zeros((count, 3))
     at = settle(std, out)
     out.root = hips - (at[:, std.index["L Thigh"]] + at[:, std.index["R Thigh"]]) / 2
-    if all(f"{s} {b}" in rig.of for s in "LR" for b in ("Forearm", "Hand")):
-        keep_hands(std, out, node, size)
+    keep_hands(std, out, node, size)
     out.turn, out.root, out.size = np.einsum("ab,fnbc->fnac", ground, out.turn), out.root @ ground.T, size
     return out
 
@@ -420,14 +309,16 @@ def ahead_of(std, m):
     return way / np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-9)
 
 
-def face_front(std, m, sure=False):
-    """Turns the motion so that it goes on to +z, which is ahead, and begins in the middle. With `sure` the file has a pose at rest that
-    looks ahead, so that hips which are turned aside, as in those who aim, stay so."""
-    ahead = ahead_of(std, m).mean(0)
-    if sure and ahead[2] > 0.25:
-        ahead = np.array([0.0, 0.0, 1.0])
+def face_front(std, m, goes, by_hips=False):
+    """Turns the motion so that it begins in the middle and looks along +z, where the pose at rest looks, or with `by_hips` where the hips
+    look most of the time. One that `goes` on gets the way that it takes there."""
+    ahead = ahead_of(std, m).mean(0) if by_hips else np.array([0.0, 0.0, 1.0])
     gone = (m.root[-1] - m.root[0]) * [1, 0, 1]
-    if np.linalg.norm(gone) > 0.6 and figure_fit.unit(gone) @ figure_fit.unit(ahead) > 0.8:
+    if goes and np.linalg.norm(gone) > 0.25:
+        off = np.degrees(np.arctan2(gone[0], gone[2]) - np.arctan2(ahead[0], ahead[2]))
+        off = (off + 180) % 360 - 180
+        if abs(off) > ASIDE:
+            raise Refused(f"it goes {abs(off):.0f} degrees to the {'left' if off > 0 else 'right'} of where the body looks at rest, and with a speed it has to go ahead. Give speed=0 if it is a step aside, or turn the motion in Blender")
         ahead = gone
     q = Rotation.from_rotvec([0, -np.arctan2(ahead[0], ahead[2]), 0]).as_matrix()
     m.turn, m.root = np.einsum("ab,fnbc->fnac", q, m.turn), m.root @ q.T
@@ -435,8 +326,8 @@ def face_front(std, m, sure=False):
 
 
 def on_ground(std, m, times, ball, stands=(0.0, 1.0)):
-    """Puts the lowest place of the feet in a part of the clip where feet are that stand, and returns when each of them is on the ground and how far they
-    slide then, in meters a second."""
+    """Puts the lowest place of the feet in a part of the clip where feet are that stand. Returns how fast each foot goes at the moments in
+    which it is on the ground, in meters a second."""
     at, i = settle(std, m), std.index
     toes = np.stack([at[:, i[f"{s} Toe0"]] for s in "LR"], 1)
     ankles = np.stack([at[:, i[f"{s} Foot"]] for s in "LR"], 1)
@@ -445,19 +336,12 @@ def on_ground(std, m, times, ball, stands=(0.0, 1.0)):
     low = min(np.percentile(toes[some, :, 1], 3) - ball, np.percentile(ankles[some, :, 1], 3) - high)
     m.root[:, 1] -= low
     dt = times[1] - times[0]
-    out, speeds = {}, []
-    for k, name in enumerate(("left_foot", "right_foot")):
+    speeds = []
+    for k in range(2):
         p = toes[:, k] - [0, low + ball, 0]
         v = np.gradient(p, dt, axis=0)
-        near = (p[:, 1] < ON_GROUND) & (np.abs(v[:, 1]) < 0.5)
-        out[name], speeds = near, [*speeds, *[v[j] for j in np.flatnonzero(near)]]
-    return out, np.array(speeds).reshape(-1, 3)
-
-
-def spans(near, times):
-    """The seconds between which something is on the ground."""
-    edges = np.flatnonzero(np.diff(np.concatenate([[0], near.astype(int), [0]])))
-    return [[round(float(times[a] - times[0]), 2), round(float(times[b - 1] - times[0]), 2)] for a, b in zip(edges[::2], edges[1::2]) if b - a > 2]
+        speeds.append(v[(p[:, 1] < ON_GROUND) & (np.abs(v[:, 1]) < 0.5)])
+    return np.concatenate(speeds)
 
 
 def gap(std, m):
@@ -479,9 +363,3 @@ def close(m, frames):
         k = len(m.root) - 1 - n + j
         m.root[k] = m.root[k] - off * part
         m.turn[k] = np.einsum("nab,nbc->nac", Rotation.from_rotvec(step * part).as_matrix(), m.turn[k])
-
-
-def slug(name):
-    """A plain name out of that of a clip."""
-    text = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", re.split(r"[|:]", name)[-1]).lower()
-    return re.sub(r"[^a-z0-9]+", "_", text).strip("_")[:40] or "clip"
