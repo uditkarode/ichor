@@ -68,6 +68,8 @@ float relief_open(FRAME, Hit h, Surface s, float3 to, INOUT(uint) rng) {
     float3 t = instance_vector(i, unpack_direction(a.tangent & 0xfffeffffu) * (1.0f - h.bary.x - h.bary.y) + unpack_direction(b.tangent & 0xfffeffffu) * h.bary.x + unpack_direction(c.tangent & 0xfffeffffu) * h.bary.y);
     t = normalize(t - s.smooth_ * dot(s.smooth_, t));
     float2 way = float2(dot(t, along), dot(cross(s.smooth_, t), along) * ((a.tangent & 0x10000u) != 0u ? -1.0f : 1.0f));
+    uv = placed_uv(F, m, PLACED_NORMAL, uv);
+    step_ = placed_way(F, m, PLACED_NORMAL, step_);
     float2 size = tex_size(F.textures[m.normal_texture].t);
     float texels = length(step_ * size);
 

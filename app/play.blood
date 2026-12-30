@@ -499,7 +499,7 @@ priv fn Session.act_of(s: Session, acts: [ichor.game.Move], who: u64) -> Option<
             let .Some(clip) = s.people.cast.done_by(s.kind_of(who), x.name) else { return .None }
             return .Some(ichor.people.Act { deed: .Play, since: x.since, seconds: x.seconds, to: x.to, clip, loose: x.name == "pull_up" })
         }
-        return .Some(ichor.people.Act { deed, since: x.since, seconds: x.seconds, touch: x.touch, to: x.to, load: if x.thing is .Some(t) { s.load_of_thing(t) } else { .None } })
+        return .Some(ichor.people.Act { deed, since: x.since, seconds: x.seconds, touch: x.touch, to: x.to, load: if x.thing is .Some(t) { s.load_of_thing(t, who) } else { .None } })
     }
     .None
 }
@@ -531,8 +531,8 @@ priv fn Session.stunt_of(s: Session, acts: [ichor.game.Move], who: u64, role: u6
 
 priv fn vec(n: [f64]) -> math.Vec3 { math.Vec3.new(n[0].to_f32(), n[1].to_f32(), n[2].to_f32()) }
 
-/// How someone holds a thing. Nobody has one in their hand of which nothing says how.
-priv fn Session.load_of_thing(s: Session, thing: u64) -> Option<ichor.people.Load> {
+/// How someone holds a thing. `who` is as in `host.hold`. Nobody has one in their hand of which nothing says how.
+priv fn Session.load_of_thing(s: Session, thing: u64, who: u64) -> Option<ichor.people.Load> {
     let holds = s.plays[0].stage.holds[thing]
     let form = s.motion.form(thing)
     if form >= holds.len() { return .None }
@@ -544,7 +544,8 @@ priv fn Session.load_of_thing(s: Session, thing: u64) -> Option<ichor.people.Loa
     if h.thick is .Some(x) { own.thick = x.to_f32() }
     own.raised = h.raised
     own.rim = h.rim.to_f32() * 0.5
-    .Some(if grip == .Both { own.made_of([(x.middle.sub(shape.middle), x.size) for x in shape.solids]) } else { own })
+    let kind = s.kind_of(who)
+    .Some(if kind < s.people.cast.kinds.len() { own.carried_by(s.people.cast.kinds[kind], [(x.middle.sub(shape.middle), x.size) for x in shape.solids]) } else { own })
 }
 
 /// Whether a thing of the place is there to be seen, beside what people hold.
@@ -570,7 +571,7 @@ priv fn Session.held_now(s: Session, acts: [ichor.game.Move]) -> Vec<(u64, u64)>
 /// What someone has in their hands. Of several things it is the last one that is not worn.
 priv fn Session.load_of(s: Session, who: u64) -> Option<ichor.people.Load> {
     let out: Option<ichor.people.Load> = .None
-    for h in s.plays[0].in_hands { if h.1 == who && s.plays[0].stage.worn[h.0] is .None { out = s.load_of_thing(h.0) } }
+    for h in s.plays[0].in_hands { if h.1 == who && s.plays[0].stage.worn[h.0] is .None { out = s.load_of_thing(h.0, who) } }
     out
 }
 
@@ -583,7 +584,7 @@ priv fn Session.worn_on(s: Session, thing: u64) -> Option<ichor.people.WornOn> {
 /// What someone wears in their left hand.
 fn Session.left_of(s: Session, who: u64) -> Option<ichor.people.Load> {
     let out: Option<ichor.people.Load> = .None
-    for h in s.plays[0].in_hands { if h.1 == who { if s.worn_on(h.0) == .Some(.LeftHand) { out = s.load_of_thing(h.0) } } }
+    for h in s.plays[0].in_hands { if h.1 == who { if s.worn_on(h.0) == .Some(.LeftHand) { out = s.load_of_thing(h.0, who) } } }
     out
 }
 

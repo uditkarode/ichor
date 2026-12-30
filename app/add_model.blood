@@ -36,6 +36,7 @@ fn add_model(args: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError } 
     }
     j.field_str("next", "Fill in what is empty, or take the line out where it is of no use. ichor help model tells what the fields mean")
     if c.missing.len() > 0 { put_names(mut j, "missing", c.missing) }
+    if c.spare.len() > 0 { put_names(mut j, "unread", c.spare) }
     j.key("materials")
     j.begin_array()
     for m in c.materials {
@@ -92,6 +93,11 @@ test "add model lists what a file has and leaves open what nobody has stated" { 
     std.sys.Fs.write("g/assets/old_block.ts", std.bytes.of_str("mine"))?
     let again = add_model(["model", "g/assets/old/Old Block.gltf", "game=g"])?
     assert again.contains("\"kept\":\"g/assets/old_block.ts\"") && again.contains("\"entry\":") && std.sys.Fs.read_text("g/assets/old_block.ts")? == "mine"
+    // So does a word that nothing reads, which the answer names.
+    assert !again.contains("unread")
+    let spelt = std.sys.Fs.read_text("g/assets/old/Old Block.gltf")?.replace("\"like\":\"grass\"", "\"likes\":\"grass\"")
+    std.sys.Fs.write("g/assets/old/Old Block.gltf", std.bytes.of_str(spelt))?
+    assert add_model(["model", "g/assets/old/Old Block.gltf", "game=g"])?.contains("\"unread\":[\"\\\"likes\\\" in the extras of its material \\\"Moss\\\"\"]")
     std.sys.Fs.write("g/b.glb", [])?
     assert add_model(["model", "g/b.glb", "game=g"])?.contains("is not in the assets/ of g") && add_model(["model", "c.glb", "game=g"])?.contains("there is no file c.glb")
     assert add_model(["model", "game=g"])?.contains("needs a file") && add_model(["model", "size=2", "a.glb"])?.contains("takes one file, and not \\\"size=2\\\", ")
