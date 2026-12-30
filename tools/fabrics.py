@@ -51,7 +51,7 @@ SCANS = {
     "leather": ("ambient", "Leather030", 2, 450.0, 300.0, 0.0, 0, 0.3, 0.65, 0.5, "pile"),
 }
 # Fabrics whose weft is not dyed, and the share of light that this gives back.
-UNDYED = {"denim": 0.55}
+UNDYED = {"denim": 0.8}
 
 
 def fetch(path, url):

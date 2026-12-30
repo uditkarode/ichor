@@ -218,6 +218,13 @@ uv run tools/check_cloth.py /tmp/cloth              # all scenes
 uv run tools/check_cloth.py /tmp/cloth gauze billow # one that lets light straight through, and one that moves
 ```
 
+`tools/check_round.py` looks at tubes of cloth that are made of 16, 32 and 128 sides, in light from all around and from one side. It tells how much the brightness and the contrast of the threads jump from side to side, and whether the threads are on average as bright from near as the cloth is from afar.
+
+```sh
+uv run tools/check_round.py /tmp/round              # denim and jersey
+uv run tools/check_round.py /tmp/round silk --samples 120 --frames 4
+```
+
 ## Make a game
 
 In Ichor, an AI agent makes the game. You tell the agent what you want, like "make a stealth game in a café". It writes the game, plays it to test it, and looks at pictures of it. You do not write code, and the agent does not change the engine.
