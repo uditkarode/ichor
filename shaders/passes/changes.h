@@ -6,47 +6,61 @@
 #define SHADED_LEAST 0.35f
 #define SHADED_MOST 12u
 
-// Puts two boxes around each piece of the thin cloth, one as it lies now and one that also holds where it was.
+// So many meters cloth counts as moved that comes into view or goes out of it.
+#define CLOTH_APPEARS 1.0f
+
+ClothBox no_box() {
+    ClothBox b;
+    b.low = packed_float3(float3(1e30f));
+    b.high = packed_float3(float3(-1e30f));
+    b.moved = 0.0f;
+    b.shows = 0u;
+    return b;
+}
+ClothBox both_boxes(ClothBox a, ClothBox b) {
+    a.low = packed_float3(min(float3(a.low), float3(b.low)));
+    a.high = packed_float3(max(float3(a.high), float3(b.high)));
+    a.moved = max(a.moved, b.moved);
+    a.shows |= b.shows;
+    return a;
+}
+
+// Puts two boxes around each piece of the thin cloth, one as it lies now and one that also holds where it was. What was put elsewhere at once has no way
+// there, so its box of the last frame tells.
 KERNEL_LINE(measure_cloth) {
     ClothPiece c = F.cloth_pieces[px.x];
-    Instance i = F.instances[c.instance];
-    float3 low = float3(1e30f), high = float3(-1e30f), low_before = low, high_before = high;
-    float moved = 0.0f;
-    Hit h;
-    h.instance = c.instance;
-    h.t = 0.0f;
-    for (uint k = 0u; k < c.count; k++) {
-        h.primitive = c.first + k;
-        uint3 v = triangle_vertices(F, i, h.primitive);
-        for (uint n = 0u; n < 3u; n++) {
-            h.bary = float2(n == 1u ? 1.0f : 0.0f, n == 2u ? 1.0f : 0.0f);
-            float3 p = instance_point(i, float3(F.positions[v[n]])), was = F.relight != 0u ? p : place_of_hit_before(F, h, p);
-            low = min(low, p);
-            high = max(high, p);
-            low_before = min(low_before, was);
-            high_before = max(high_before, was);
-            moved = max(moved, length(p - was));
+    ClothBox b = no_box(), old = F.cloth_piece_boxes[2u * px.x];
+    if (c.placed == NO_HIT || F.placements[c.placed].mask != 0u) {
+        Instance i = F.instances[c.instance];
+        float3 low = float3(b.low), high = float3(b.high);
+        Hit h;
+        h.instance = c.instance;
+        h.t = 0.0f;
+        for (uint k = 0u; k < c.count; k++) {
+            h.primitive = c.first + k;
+            uint3 v = triangle_vertices(F, i, h.primitive);
+            for (uint n = 0u; n < 3u; n++) {
+                h.bary = float2(n == 1u ? 1.0f : 0.0f, n == 2u ? 1.0f : 0.0f);
+                float3 p = instance_point(i, float3(F.positions[v[n]]));
+                low = min(low, p);
+                high = max(high, p);
+                b.moved = max(b.moved, F.relight != 0u ? 0.0f : length(p - place_of_hit_before(F, h, p)));
+            }
         }
+        b.low = packed_float3(low);
+        b.high = packed_float3(high);
+        b.shows = 1u;
     }
-    ClothBox b;
-    b.low = packed_float3(low);
-    b.high = packed_float3(high);
-    b.moved = moved;
-    b.pad = 0u;
+    if (F.relight != 0u) old = b;
+    if (b.shows != old.shows) b.moved = CLOTH_APPEARS;
+    else if (b.shows != 0u) b.moved = max(b.moved, max(max3(abs(float3(b.low) - float3(old.low))), max3(abs(float3(b.high) - float3(old.high)))));
     F.cloth_piece_boxes[2u * px.x] = b;
-    b.low = packed_float3(min(low, low_before));
-    b.high = packed_float3(max(high, high_before));
-    F.cloth_piece_boxes[2u * px.x + 1u] = b;
+    F.cloth_piece_boxes[2u * px.x + 1u] = both_boxes(b, old);
 }
 
 ClothBox box_of_part(FRAME, ClothPart c, uint which) {
     ClothBox all = F.cloth_piece_boxes[2u * c.first + which];
-    for (uint i = 1u; i < c.count; i++) {
-        ClothBox b = F.cloth_piece_boxes[2u * (c.first + i) + which];
-        all.low = packed_float3(min(float3(all.low), float3(b.low)));
-        all.high = packed_float3(max(float3(all.high), float3(b.high)));
-        all.moved = max(all.moved, b.moved);
-    }
+    for (uint i = 1u; i < c.count; i++) all = both_boxes(all, F.cloth_piece_boxes[2u * (c.first + i) + which]);
     return all;
 }
 // Puts the pieces of each part together, and lists the parts that have moved.

@@ -404,18 +404,23 @@ priv fn thin_parts(s: ichor.scene.Scene, order: [u64], first_mover: u64) -> (Vec
 
 /// So many triangles of a part one thread measures.
 priv const CLOTH_PIECE: u32 = 64
+/// The placement of a piece that stands still.
+priv const STANDS: u32 = 0xffff_ffff
 
-/// Splits the parts of `thin_parts` into pieces. Returns three words for each piece, and for each part its first piece and how many it has.
-priv fn thin_pieces(parts: [u32]) -> (Vec<u32>, Vec<u32>) {
+/// Splits the parts of `thin_parts` into pieces. Returns the words of a `ClothPiece` for each, and for each part its first piece and how many it has.
+/// `groups` has the first instance of each placement, in their order.
+priv fn thin_pieces(parts: [u32], groups: [u32], first_mover: u32) -> (Vec<u32>, Vec<u32>) {
     let pieces: Vec<u32> = []
     let of_parts: Vec<u32> = []
     for i in 0..parts.len() / 3 {
         let count = parts[i * 3 + 2]
-        of_parts.push((pieces.len() / 3).to_u32())
+        let placed = STANDS
+        if parts[i * 3] >= first_mover { for g in 0..groups.len() { if groups[g] <= parts[i * 3] { placed = g.to_u32() } else { break } } }
+        of_parts.push((pieces.len() / 4).to_u32())
         of_parts.push((count + CLOTH_PIECE - 1) / CLOTH_PIECE)
         let first: u32 = 0
         while first < count {
-            for x in [parts[i * 3], parts[i * 3 + 1] + first, std.num.min(CLOTH_PIECE, count - first)] { pieces.push(x) }
+            for x in [parts[i * 3], parts[i * 3 + 1] + first, std.num.min(CLOTH_PIECE, count - first), placed] { pieces.push(x) }
             first += CLOTH_PIECE
         }
     }
@@ -1544,8 +1549,8 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     blown.append_move(windy.motions)
     let (cloth_words, cloth_parts_moving) = thin_parts(s, order, first_mover)
     let cloth_part_count = (cloth_words.len() / 3).to_u32()
-    let (piece_words, part_words) = thin_pieces(cloth_words)
-    let cloth_piece_count = (piece_words.len() / 3).to_u32()
+    let (piece_words, part_words) = thin_pieces(cloth_words, groups, first_mover.to_u32())
+    let cloth_piece_count = (piece_words.len() / 4).to_u32()
     let w = World {
         positions
         first_swing: first_swing.to_u32()
@@ -1616,7 +1621,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         cloth_boxes: ichor.gpu.Gpu.new_buffer(dev, std.num.max((cloth_part_count + cloth_piece_count).to_u64(), 1) * 2 * CLOTH_BOX_BYTES, .Private)?
         cloth_part_count
         cloth_parts_moving
-        cloth_pieces: if cloth_piece_count == 0 { ichor.gpu.Gpu.new_buffer(dev, 12, .Private)? } else { upload(dev, piece_words)? }
+        cloth_pieces: if cloth_piece_count == 0 { ichor.gpu.Gpu.new_buffer(dev, 16, .Private)? } else { upload(dev, piece_words)? }
         cloth_piece_count
         cloth_pieces_moving: if cloth_parts_moving < cloth_part_count { part_words[cloth_parts_moving.to_u64() * 2] } else { cloth_piece_count }
         first_loose_light
@@ -1897,18 +1902,20 @@ test "thin cloth is split into parts, those that can move first" {
     }
     assert covered == [1000000u32, 0, 10000]
     // The pieces of a part are its triangles in the same order, and few enough for one thread.
-    let (pieces, parts) = thin_pieces(words)
+    let (pieces, parts) = thin_pieces(words, [0, 2], 2)
     let next: u32 = 0
     for i in 0..parts.len() / 2 {
         assert parts[i * 2] == next
         let at = words[i * 3 + 1]
         for k in next..next + parts[i * 2 + 1] {
-            let p = k.to_u64() * 3
+            let p = k.to_u64() * 4
             assert pieces[p] == words[i * 3] && pieces[p + 1] == at && pieces[p + 2] > 0 && pieces[p + 2] <= CLOTH_PIECE
+            // The second placement begins with the third box, which moves.
+            assert pieces[p + 3] == if words[i * 3] == 2 { 1 } else { STANDS }
             at += pieces[p + 2]
         }
         assert at == words[i * 3 + 1] + words[i * 3 + 2]
         next += parts[i * 2 + 1]
     }
-    assert next.to_u64() == pieces.len() / 3
+    assert next.to_u64() == pieces.len() / 4
 }
