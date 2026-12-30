@@ -218,6 +218,21 @@ priv fn shares_at(limbs: [PlainLimb], of: [u32], p: math.Vec3) -> (u32, u32) {
     (joints, weights | left)
 }
 
+/// The surface that lies `out` meters around the plain body, with points about `step` meters apart that move with the bones as its skin does, and the names
+/// of those bones. Clothes that fit the body can be cut out of it.
+pub fn plain_layer(step: f32, out: f32) -> (ichor.scene.RigSolid, Vec<str>) {
+    let (limbs, bones) = (plain_limbs(), plain_bones())
+    let of = bones_of(limbs, bones)
+    let (points, triangles) = plain_surface([PlainLimb { from_: l.from_ + out, to: l.to + out, ..l.clone() } for l in limbs], step)
+    let layer = ichor.scene.RigSolid { points, triangles, joints: [], weights: [] }
+    for p in layer.points {
+        let (j, w) = shares_at(limbs, of, p)
+        layer.joints.push(j)
+        layer.weights.push(w)
+    }
+    (layer, [b.name.clone() for b in bones])
+}
+
 /// The turn of a bone at rest in the space of the figure.
 priv fn PlainBone.turn(b: PlainBone) -> math.Quat {
     let x = b.x.normalize_or_zero()
@@ -318,6 +333,15 @@ test "a plain body is closed at every level and as large as a person" {
         assert low.y > -0.005 && low.y < 0.01 && high.y > 1.76 && high.y < 1.82
         // Triangles that are seen from outside go counterclockwise, which makes the volume more than nothing. A person has 55 to 95 liters.
         assert volume > 0.055 && volume < 0.095
+    }
+}
+
+test "a layer around a plain body is closed and as far away as it says" {
+    let limbs = plain_limbs()
+    for out in [0.007f32, 0.02] {
+        let (layer, names) = plain_layer(0.02, out)
+        assert layer.fault() is .None && names.len() == 81 && layer.joints.len() == layer.points.len()
+        for p in layer.points { assert (far_from(limbs, p) - out).abs() < 0.002 }
     }
 }
 
