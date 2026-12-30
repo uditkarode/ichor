@@ -5,13 +5,20 @@ namespace ichor.vulkan
 /// A function of a module: where its words begin and end, and the other functions that it names.
 priv struct Function { id: u32, from_: u64, to: u64, names: Vec<u32> }
 
+/// A run of consecutive instructions for a single entry, for one
+/// function (counted from 1), or for every entry when both are zero.
+@derive(Copy) priv struct Section { from_: u64, to: u64, entry: u32 = 0, function: u32 = 0 }
+
+priv fn Section.stays(s: Section, id: u32, needed: [bool]) -> bool {
+    (s.entry == 0 || s.entry == id) && (s.function == 0 || needed[s.function.to_u64() - 1])
+}
+
 /// A module whose functions were found.
 struct Parts {
     words: Vec<u32>
     entries: Map<str, u32>
     functions: Vec<Function>
-    /// For each id the function that makes it, counted from 1. All functions share the others.
-    maker: Vec<u32>
+    sections: Vec<Section>
 }
 
 priv const HEADER: u64 = 5
@@ -37,6 +44,7 @@ priv const DESCRIPTOR_SET: u32 = 34
 
 fn Parts.new(move words: Vec<u32>, specialized: bool) -> Parts {
     let functions: Vec<Function> = []
+    // For each id the function that makes it, counted from 1.
     let maker: Vec<u32> = std.Vec.filled(words[3].to_u64(), 0)
     let entries: Map<str, u32> = Map.new()
     let entry_ids: Vec<u32> = []
@@ -72,9 +80,11 @@ fn Parts.new(move words: Vec<u32>, specialized: bool) -> Parts {
         }
         at += length
     }
+    let first = if functions.len() > 0 { functions[0].from_ } else { words.len() }
+    let sections = split_header(words, first, maker)
     // Slang generally inlines every helper. Entry points cannot
     // call one another, so skip the scan for function references.
-    if separate { return Parts { words: move words, functions, maker, entries } }
+    if separate { return Parts { words: move words, functions, sections, entries } }
     // Not only calls name functions, so each word that can be one counts. At worst a number brings one along that nobody needs.
     let is_function: Vec<bool> = std.Vec.filled(maker.len(), false)
     for f in functions { is_function[f.id.to_u64()] = true }
@@ -83,7 +93,31 @@ fn Parts.new(move words: Vec<u32>, specialized: bool) -> Parts {
             if w.to_u64() < is_function.len() && is_function[w.to_u64()] && !functions[i].names.contains(w) { functions[i].names.push(w) }
         }
     }
-    Parts { words: move words, functions, maker, entries }
+    Parts { words: move words, functions, sections, entries }
+}
+
+/// Classify the common prefix once. Consecutive decorations often
+/// belong to the same function, and most types and constants are shared.
+priv fn split_header(words: [u32], first: u64, maker: [u32]) -> Vec<Section> {
+    let sections: Vec<Section> = [Section { from_: 0, to: HEADER }]
+    let at = HEADER
+    while at < first {
+        let code = words[at] & 0xffff
+        let length = std.num.max((words[at] >> 16).to_u64(), 1)
+        if code != NAME && code != MEMBER_NAME {
+            let entry = if code == ENTRY { words[at + 2] } else if MODES.any(|c| c == code) { words[at + 1] } else { 0u32 }
+            let function = 0u32
+            if DECORATIONS.any(|c| c == code) && length > 1 && words[at + 1].to_u64() < maker.len() {
+                function = maker[words[at + 1].to_u64()]
+            }
+            let last = sections.len() - 1
+            let s = sections[last]
+            if s.to == at && s.entry == entry && s.function == function { sections[last].to += length }
+            else { sections.push(Section { from_: at, to: at + length, entry, function }) }
+        }
+        at += length
+    }
+    sections
 }
 
 /// The name in an entry, which begins at the word `at`.
@@ -101,7 +135,6 @@ priv fn text_at(words: [u32], at: u64) -> str {
 
 /// The module with one entry, the functions that it needs, and all types and constants. It is empty when there is no such entry.
 fn Parts.entry(p: Parts, name: str) -> Vec<u32> {
-    let first = if p.functions.len() > 0 { p.functions[0].from_ } else { p.words.len() }
     let .Some(id) = p.entries.get_view(name) else { return [] }
     let needed: Vec<bool> = std.Vec.filled(p.functions.len(), false)
     let next: Vec<u32> = [id]
@@ -115,23 +148,16 @@ fn Parts.entry(p: Parts, name: str) -> Vec<u32> {
             for c in p.functions[i].names { next.push(c) }
         }
     }
-    let size = first
+    let size = 0u64
+    for s in p.sections {
+        if s.stays(id, needed) { size += s.to - s.from_ }
+    }
     for i in 0..p.functions.len() { if needed[i] { size += p.functions[i].to - p.functions[i].from_ } }
     let out: Vec<u32> = Vec.with_capacity(size)
-    for w in p.words[0..HEADER] { out.push(w) }
-    let at = HEADER
-    while at < first {
-        let code = p.words[at] & 0xffff
-        let length = std.num.max((p.words[at] >> 16).to_u64(), 1)
-        let maker = if length > 1 && p.words[at + 1].to_u64() < p.maker.len() { p.maker[p.words[at + 1].to_u64()] } else { 0 }
-        let stays =
-            if code == NAME || code == MEMBER_NAME { false }
-            else if code == ENTRY { p.words[at + 2] == id }
-            else if MODES.any(|c| c == code) { p.words[at + 1] == id }
-            else if DECORATIONS.any(|c| c == code) { maker == 0 || needed[maker.to_u64() - 1] }
-            else { true }
-        if stays { for w in p.words[at..at + length] { out.push(w) } }
-        at += length
+    for s in p.sections {
+        if s.stays(id, needed) {
+            for w in p.words[s.from_..s.to] { out.push(w) }
+        }
     }
     for i in 0..p.functions.len() { if needed[i] { for w in p.words[p.functions[i].from_..p.functions[i].to] { out.push(w) } } }
     out
@@ -175,6 +201,22 @@ test "dispatch a single row of a picture with the picture kernel's group size" {
     assert workgroups(picture, 9, 1) == (2, 1)
     assert workgroups(picture, 65, 1) == (9, 1)
     assert workgroups(picture, 65, 17) == (9, 3)
+}
+
+test "split headers keep common instructions on both sides of omitted names" {
+    let op: fn(u32, u32) -> u32 = { code, length => (length << 16) | code }
+    let p = Parts.new([
+        0x07230203, 0x10600, 0, 8, 0
+        op(ENTRY, 4), 5, 3, 0x61
+        op(ENTRY, 4), 5, 4, 0x62
+        op(16, 3), 4, 17
+        op(19, 2), 1
+        op(NAME, 3), 1, 0x63
+        op(MEMBER_NAME, 4), 2, 0, 0x64
+        op(19, 2), 2
+    ], false)
+    assert p.entry("a") == [0x07230203u32, 0x10600, 0, 8, 0, op(ENTRY, 4), 5, 3, 0x61, op(19, 2), 1, op(19, 2), 2]
+    assert p.entry("b").len() == HEADER + 4 + 3 + 4
 }
 
 test "literals equal to other entries do not pull in their bodies" {

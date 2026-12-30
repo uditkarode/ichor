@@ -66,15 +66,15 @@ LEAVES = {
 
 MATERIALS = {
     # Fronts of houses.
-    "ashlar_warm": stone((1.08, 1, 0.91)),
-    "ashlar_pale": stone((1.11, 1.066, 1.005)),
-    "ashlar_gray": stone((0.8903, 0.8862, 0.8627)),
-    "washed_cream": wall((1.08, 0.96, 0.7826)),
-    "washed_white": wall((1.105, 1.052, 0.9573)),
+    "ashlar_warm": stone((1.0, 1.0, 1.0)),
+    "ashlar_pale": stone((1.08, 1.12, 1.16)),
+    "ashlar_gray": stone((0.80, 0.86, 0.92)),
+    "washed_cream": wall((1.0, 0.96, 0.86)),
+    "washed_white": wall((1.05, 1.08, 1.08)),
     "washed_sand": wall((0.94, 0.80, 0.60)),
     "washed_rose": wall((0.96, 0.80, 0.70)),
-    "washed_gray": wall((0.8986, 0.8747, 0.8154)),
-    "washed_old": wall((0.6728, 0.623, 0.5399)),
+    "washed_gray": wall((0.78, 0.82, 0.84)),
+    "washed_old": wall((0.42, 0.42, 0.40)),
     "sash_white": {"color": (0.62, 0.62, 0.59), "rough": 0.45},
     "sash_gray": {"color": (0.34, 0.36, 0.37), "rough": 0.45},
     "louvre_white": {"color": (0.72, 0.72, 0.69), "rough": 0.6, "maps": {"color": "louvre", "normal": "louvre_normal"}},
@@ -83,7 +83,7 @@ MATERIALS = {
     "zinc_sheet": {"color": (0.27, 0.29, 0.31), "rough": 0.5},
     "chimney_pot": {"color": (0.42, 0.17, 0.09), "rough": 0.85},
     "gutter_pipe": {"color": (0.20, 0.21, 0.215), "rough": 0.55},
-    "threshold": stone((0.9071, 0.8615, 0.8035)),
+    "threshold": stone((0.78, 0.80, 0.82)),
     "meter_box": {"color": (0.42, 0.41, 0.37), "rough": 0.6},
     "gate_green": paint((0.022, 0.040, 0.031)),
     "gate_blue": paint((0.026, 0.036, 0.058)),
@@ -106,11 +106,11 @@ MATERIALS = {
     "awning_cream": cloth((0.72, 0.64, 0.48)),
     "awning_rust": cloth((0.30, 0.085, 0.035)),
     # The ground.
-    "setts": {"color": (1.014, 1, 0.9775), "rough": 0.8, "maps": {"color": "setts", "normal": "setts_normal"}, "project": flat_on_ground(2.4)},
-    "road_paint": {"color": (1.014, 1, 0.9775), "rough": 0.8, "maps": {"color": "road_paint"}, "project": flat_on_ground(2.0)},
+    "setts": {"rough": 0.8, "maps": {"color": "setts", "normal": "setts_normal"}, "project": flat_on_ground(2.4)},
+    "road_paint": {"rough": 0.8, "maps": {"color": "road_paint"}, "project": flat_on_ground(2.0)},
     "manhole": {"color": (1.014, 1, 0.9775), "rough": 0.6, "maps": {"color": "manhole", "normal": "manhole_normal"}},
-    "grate": {"color": (1.014, 1, 0.9775), "rough": 0.6, "maps": {"color": "grate", "normal": "grate_normal"}},
-    "soil": {"color": (0.0456, 0.032, 0.0215), "rough": 1.0},
+    "grate": {"rough": 0.6, "maps": {"color": "grate", "normal": "grate_normal"}},
+    "soil": {"color": (0.045, 0.032, 0.022), "rough": 1.0},
     # What stands in the street.
     "city_green": {"color": (0.010, 0.034, 0.022), "rough": 0.4, "coat": 0.2},
     "city_brown": {"color": (0.040, 0.026, 0.018), "rough": 0.45},
@@ -119,7 +119,7 @@ MATERIALS = {
     "bin_sack": {"color": (0.30, 0.42, 0.34), "rough": 0.35, "thin": 0.5},
     "bark_of_plane": {"rough": 0.9, "maps": {"color": "plane_bark"}, "size": 1.2},
     **{name: {"rough": 0.6, "cut": True, "maps": {"color": name}} for name in LEAVES},
-    "planter": {"color": (0.6307, 0.5678, 0.4872), "rough": 0.8},
+    "planter": {"color": (0.36, 0.35, 0.33), "rough": 0.8},
     **{f"show_{k}": {"rough": 0.35, "coat": 0.05, "maps": {"color": f"show_{k}", "glow": f"show_{k}_lit"}, "glow": glow((1.0, 0.97, 0.90), POSTER), "shines": "night"} for k in range(3)},
     "advert": {"rough": 0.3, "coat": 0.03, "maps": {"color": "advert", "glow": "advert_lit"}, "glow": glow((1.0, 1.0, 1.0), POSTER), "shines": "night"},
     "magazines": {"rough": 0.4, "maps": {"color": "magazines", "glow": "magazines_lit"}, "glow": glow((1.0, 0.95, 0.86), 16), "shines": "night"},
@@ -133,7 +133,7 @@ for _name, (_kelvin, _strength) in WINDOWS.items():
     # The same rooms after closing time.
     MATERIALS[f"window_{_name}_dark"] = {"color": (0.9, 0.9, 0.9), "rough": 0.7, "maps": {"color": f"window_{_name}"}}
 for _name, (_, _back, _, _, _) in SHOPS.items():
-    MATERIALS[f"wood_{_name}"] = {"color": linear(_back), "rough": 0.45, "coat": 0.15}
+    MATERIALS[f"wood_{_name}"] = {"color": linear(_back), "rough": 0.5, "coat": 0.15}
     MATERIALS[f"sign_{_name}"] = {"rough": 0.45, "coat": 0.15, "maps": {"color": f"sign_{_name}"}}
 
 

@@ -113,8 +113,14 @@ fn State.before_free(s: State, batch: u64) needs { Sys, Call, std.Unsafe } {
     if m.uploading != 0 && m.batch == batch {
         let d = s.desk()
         s.flush(mut d)
-        m = load(s.moving)
     }
+    s.wait_if_busy()
+}
+
+/// Waiting on the most recent frame fence already covers the earlier
+/// submissions, including any handover to the denoiser.
+fn State.wait_if_busy(s: State) needs { Call, std.Unsafe } {
+    let m: Moving = load(s.moving)
     if m.busy != 0 && Call.c1(s.calls.wait_idle, s.device) == 0 {
         m.busy = 0
         store(s.moving, m)

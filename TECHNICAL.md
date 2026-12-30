@@ -144,6 +144,7 @@ The file says it in the `extras` of its materials, its nodes and its scene. In B
 | Material | `"shines": "night"` | What glows does so from dusk to dawn. With `"dims"` it has less light at night. Without it, it always glows. |
 | Material | `"relief": "shadows"` | The bumps of its normal map cast shadows in the sun. |
 | Material | `"gray": 0.45` | The colors of a road, a sidewalk, a curb or the ground go this far towards gray, from 0 to 1. |
+| Material | `"finished": true` | The pictures of a wall, painted wood or a floor outside show weather, wear and gloss already, and Ichor adds none. |
 | Material | `"solid": "walk"` | People walk around it, and what is thrown goes through. `"no"` is for what nothing meets. |
 | Node | `"wind": {"moves": "leans", "root": [0, 0, 0], "reach": 4}` | A plant that stands on `root` and is 4 meters high. A lamp `"hangs"` from `root`, and a `"string"` goes from `root` along `axis` and sags by `reach`. `stiff` from 0 to 1 makes it move less. |
 | Node | `"lit": "some"` | A curtain with a lamp behind it at night: `"dim"`, `"some"` or `"bright"`. |
@@ -296,7 +297,8 @@ The agent uses these commands. Each one prints one line of JSON.
 | `ichor run 'CODE' game=FOLDER` | Runs some code in the game and prints the result |
 | `ichor find "bread oven"` | Lists models and materials that fit the words, and changes nothing |
 | `ichor make "old leather armchair" game=FOLDER` | Finds a model or a material and adds it to the game. It looks in the game, in Ichor's own models, and on [Poly Haven](https://polyhaven.com) |
-| `ichor add character from=FILE game=FOLDER moves=man` | Adds a person or an animal from a model file, like FBX, VRM or glTF. `moves` is `man`, `woman` or `animal` |
+| `ichor add character FILE game=FOLDER name=NAME` | Adds a person from a glTF, GLB or VRM file, or an animal with `moves=animal`. It tells what the file has to say beside its shape |
+| `ichor check body FILE` | Tells what a model of a person still needs for that, and changes nothing |
 | `ichor add model FILE game=FOLDER` | Lists the materials, parts, movements and pictures of a model file in `assets`, and writes a file for you to say what they are |
 | `ichor done "WHAT CHANGED" game=FOLDER` | Runs all tests and writes the change down |
 | `ichor play game=FOLDER` | Opens the game in a window |
@@ -320,7 +322,7 @@ You can use models that were made for Unity, Unreal, Godot or Blender:
 - **Materials:** many files do not say which materials are leaves or glass, or what they sound like. Ichor does not guess it. Without it, no light goes through the leaves, and you cannot see through the glass. `ichor add model FILE` lists what a file has and writes a file for it in `assets`, with empty fields for you to fill in. `ichor help FileMaterials` shows what they mean. In a `.glb` file it can also be in the `extras` of a material: `"is": "leaves"` and `"like": "grass"`.
 - **Things nobody should see:** `hidden` in that file takes out parts by their names, like shapes for physics.
 - **Movement:** parts that move in the file can move in the game, like the sails of a windmill. `clips` in the file for the model says which movements, and `ichor help pose` shows how `play` runs them.
-- **People and animals:** `ichor add character` makes a character out of a file, and `ichor add clip` adds a movement.
+- **People and animals:** `ichor add character` makes a character out of a file, and `ichor add clip` adds a movement. [BODIES.md](script/new/BODIES.md) tells how to make a body in Blender.
 
 Files that are packed with Draco or meshopt, or have KTX2 textures, do not work. Ichor says so, and what to change when you export them again.
 
