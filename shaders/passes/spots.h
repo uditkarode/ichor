@@ -4,7 +4,7 @@
 #define SPOT_BEAM 2.0f
 
 // What the light of a lamp along `dir` meets first, and what that gives back and passes on. `least` is where the lamp itself ends, before which only cloth
-// that lies on it counts. `straight` is the part of `through` that no thread was in the way of, which rays towards the lamp bring, and `touches` tells how
+// that lies on it counts. The light of a closed lamp begins on its surface, so cloth that goes through its inside gets none there. `straight` is the part of `through` that no thread was in the way of, which rays towards the lamp bring, and `touches` tells how
 // closely cloth lies on the lamp.
 struct SpotFound { Bounce to; Layers layers; float3 straight, inner; float t, touches; };
 bool find_spot(FRAME, uint lamp, float3 origin, float3 dir, float least, OUT(SpotFound) s) {
@@ -20,14 +20,15 @@ bool find_spot(FRAME, uint lamp, float3 origin, float3 dir, float least, OUT(Spo
     bool found = false;
     float3 white = float3(0.0f);
     float ends = -1.0f;
+    bool inside = F.lamps[lamp].closed != 0u;
     Hit h;
     for (int i = 0; i < LAYERS_MOST; i++) {
         if (!trace_solid(F, r, MASK_SOLID | MASK_PROXY | MASK_SELF, h) || (found && h.t - s.t > LAYERS_TOGETHER)) return found;
         Bounce to = rough_bounce(F, origin + dir * h.t, dir, h);
         r.t_min = behind_layer(h.t);
         bool thin = cloth_here(F) != 0u && is_thin_cloth(F, h);
-        if (h.t < least && !thin) {
-            if (is_lamp(F, h, lamp)) { white = to.white; ends = h.t; }
+        if (h.t < least && (inside || !thin)) {
+            if (is_lamp(F, h, lamp)) { white = to.white; ends = h.t; inside = false; }
             continue;
         }
         if (found && (!thin || dot(to.ng, s.to.ng) < LAYERS_ALONG)) return found;
