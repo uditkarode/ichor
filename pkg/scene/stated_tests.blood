@@ -224,10 +224,10 @@ test "a look into a file lists what it has and what it leaves open" { provide { 
 test "a scene that says nothing about itself lists what it could say" { provide { std.sys.MemFs } {
     write_square(("?", "?"))?
     let all = left_open("a.gltf")?
-    let fields = ["is", "shines", "start", "wind", "lit", "seat", "loose"]
+    let fields = ["is", "shines", "start", "outside", "wind", "lit", "seat", "loose"]
     assert all.len() == fields.len()
     for i in 0..all.len() { assert all[i].starts_with(fields[i]) }
     write_square(("\"nodes\":[{\"mesh\":0}]", "\"nodes\":[{\"mesh\":0,\"extras\":{\"loose\":true,\"kg\":2,\"wind\":{\"moves\":\"stays\"}}}]"))?
     let less = left_open("a.gltf")?
-    assert less.len() == 5 && !less.any(|l| l.starts_with("wind") || l.starts_with("loose"))
+    assert less.len() == 6 && !less.any(|l| l.starts_with("wind") || l.starts_with("loose"))
 } }

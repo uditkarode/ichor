@@ -90,6 +90,19 @@ pub const BEAM_SHIFT: u32 = 20
     /// The place of what it is woven or knitted of in `FABRICS`, or 0. With a texture each place has its own, 16 times that in its red.
     pub fabric: u32 = 0
     pub fabric_texture: u32 = NO_TEXTURE
+    pub threads: Threads = Threads.Unsaid
+}
+
+/// How the threads of cloth run over a mesh. `fabric_texture` can turn them at each place.
+@derive(Copy, Eq, Show) pub enum Threads {
+    /// Nothing says it, so none are seen up close.
+    Unsaid
+    /// The texture coordinates are places on the bolt, where 1 is `wide` or `high` meters. The warp runs up in the picture, or `turn` radians clockwise from that.
+    Bolt { wide: f32, high: f32, turn: f32 = 0.0 }
+    /// Each piece that the texture coordinates cut out is laid flat, without what the picture stretches. Its warp runs up in the picture.
+    Flat
+    /// The same, with the warp of each piece running up the thing as it stands.
+    Hang
 }
 
 /// What someone changed of a material by eye: what is added to its roughness, after its pictures, and factors for what it mirrors

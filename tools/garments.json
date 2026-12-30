@@ -36,7 +36,7 @@
 "HSR0081-Body-004": {
   "hat": "linen", "top": "wool", "legs": "denim", "shoes": "jersey",
   "more": [
-    ["blouse", "shirt", "body", ["f", -25, 90.4, -20.5, 89.8], ["f", 24, 87.4, 27, 87.2], ["b", -26, 87.5, -22, 87.5], ["b", 20.5, 89, 25, 89.5], ["l", 2.5, 87.4, 9, 87.4], ["r", 14, 89.6, 19, 90.6], ["f", 10, 148.3, 11, 150]],
+    ["blouse", "cotton", "body", ["f", -25, 90.4, -20.5, 89.8], ["f", 24, 87.4, 27, 87.2], ["b", -26, 87.5, -22, 87.5], ["b", 20.5, 89, 25, 89.5], ["l", 2.5, 87.4, 9, 87.4], ["r", 14, 89.6, 19, 90.6], ["f", 10, 148.3, 11, 150]],
     ["top", "", "", ["f", -15, 95, -15, 74], ["f", 15, 95, 15, 74], ["b", -15, 95, -15, 74], ["b", 10, 95, 10, 74]]],
   "plain": [["f", -11.3, 114.3, 1.25], ["f", 17.3, 113.2, 1.25], ["b", -20.3, 98.7, 1.05], ["b", -20.5, 96.3, 1.05], ["b", -20.6, 94, 1.05], ["b", -20.8, 91.8, 1.05], ["b", -21, 89.7, 1.05], ["b", 21.9, 99.1, 1], ["b", 22.3, 97, 1], ["b", 22.8, 94.9, 1], ["b", 23.3, 92.8, 1], ["b", 23.9, 90.9, 1]]},
 "HSR0112-Body-018": {
@@ -56,18 +56,18 @@
   "bare": "hands", "top": "wool", "legs": "wool", "shoes": "leather",
   "more": [["turtleneck", "jersey", "body", ["f", 0, 152, 0, 136]]]},
 "Business_Male_04": {
-  "bare": "hands", "top": "wool", "sleeves": "shirt", "legs": "wool", "shoes": "leather",
+  "bare": "hands", "top": "wool", "sleeves": "cotton", "legs": "wool", "shoes": "leather",
   "more": [["sleeves", "", "", ["f", -6, 153, -2, 146], ["f", 6, 153, 2, 146]]]},
 "Business_Male_07": {
-  "top": "shirt", "legs": "denim", "shoes": "leather",
+  "top": "cotton", "legs": "denim", "shoes": "leather",
   "more": [
     ["tie", "satin", "body", 5, ["f", -1, 150, 0, 104]],
     ["belt", "leather", "around", 2.5, ["f", -18, 98, 0, 96.5, 18, 98], ["b", -18, 100, 18, 100], ["l", -10, 99, 10, 99], ["r", -10, 99, 10, 99]]]},
 "Chef_Female_01": {"top": "twill", "legs": "twill", "shoes": "leather"},
-"Female_Adult_01": {"top": "shirt", "legs": "denim", "shoes": "leather"},
+"Female_Adult_01": {"top": "cotton", "legs": "denim", "shoes": "leather"},
 "Female_Adult_02": {
   "top": "knit", "legs": "denim", "shoes": "leather",
-  "more": [["legs", "", "", 12, ["f", -12, 90, -12, 60, 0, 60, 0, 90, 12, 90, 12, 60], ["b", -12, 90, -12, 60, 0, 60, 0, 90, 12, 90, 12, 60]], ["collar", "shirt", "body", ["f", -4, 151, -6, 147], ["f", 4, 151, 5, 146]]]},
+  "more": [["legs", "", "", 12, ["f", -12, 90, -12, 60, 0, 60, 0, 90, 12, 90, 12, 60], ["b", -12, 90, -12, 60, 0, 60, 0, 90, 12, 90, 12, 60]], ["collar", "cotton", "body", ["f", -4, 151, -6, 147], ["f", 4, 151, 5, 146]]]},
 "Female_Adult_07": {
   "top": "twill", "legs": "denim", "shoes": "leather",
   "more": [["T-shirt", "jersey", "body", ["f", 0, 139, 0, 134]], ["shoes", "", "", ["f", -11, 30, -11, 8], ["f", 11, 30, 11, 8], ["b", -11, 30, -11, 8], ["b", 11, 30, 11, 8]]]},
@@ -75,7 +75,7 @@
   "top": "jersey", "legs": "denim", "shoes": "leather",
   "more": [["belt", "leather", "around", 1.5, ["f", -5, 94, 6, 94]]]},
 "Female_Adult_15": {
-  "top": "shirt", "legs": "wool", "shoes": "leather",
+  "top": "cotton", "legs": "wool", "shoes": "leather",
   "more": [["legs", "", "", 10, ["f", -12, 88, -12, 50, 0, 50, 0, 88, 12, 88, 12, 50], ["b", -12, 88, -12, 50, 0, 50, 0, 88, 12, 88, 12, 50]], ["shoes", "", "", ["f", -11, 36, -11, 8], ["f", 11, 36, 11, 8], ["b", -11, 36, -11, 8], ["b", 11, 36, 11, 8]]]},
 "Female_Adult_17": {"top": "jersey", "legs": "denim", "shoes": "leather"},
 "Male_Adult_02": {"bare": "hands", "top": "knit", "legs": "twill", "shoes": "leather", "ribs": {"neck": 3, "waist": 6, "wrists": 5}},

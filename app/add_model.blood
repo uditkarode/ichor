@@ -61,8 +61,7 @@ fn add_model(args: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError } 
 priv fn entry_for(file: str, c: ichor.scene.Contents) -> str {
     let lines: Vec<str> = []
     for m in c.materials {
-        let empty = [x.0.clone() for x in [("is", m.is.clone()), ("like", m.like.clone())] if x.1 == ""]
-        if m.name != "" && empty.len() > 0 { lines.push("    ${std.json.encode(m.name)}: { ${std.text.join(["$e: \"\"" for e in empty], ", ")} },\n") }
+        if m.name != "" && m.open.len() > 0 { lines.push("    ${std.json.encode(m.name)}: { ${std.text.join(["$x: \"\"" for x in m.open], ", ")} },\n") }
     }
     let materials = if lines.len() > 0 { "  materials: {\n${std.text.join(lines, "")}  },\n" } else { "" }
     let clips = if c.clips.len() > 0 { "  // Those of ${std.text.join([std.json.encode(x.0) for x in c.clips], ", ")} that `play` runs.\n  clips: [],\n" } else { "" }
@@ -82,11 +81,11 @@ priv fn entry_for(file: str, c: ichor.scene.Contents) -> str {
 
 test "add model lists what a file has and leaves open what nobody has stated" { provide { std.sys.MemFs } {
     std.sys.Fs.make_dir_all("g/assets/old")?
-    std.sys.Fs.write("g/assets/old/Old Block.gltf", std.bytes.of_str("{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"name\":\"block\",\"mesh\":0}],\"materials\":[{\"name\":\"Old Rock\"},{\"name\":\"Moss\",\"extras\":{\"is\":\"leaves\",\"like\":\"grass\"}}],\"meshes\":[{\"primitives\":[{\"material\":0,\"attributes\":{\"POSITION\":0},\"indices\":1}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"},{\"bufferView\":1,\"componentType\":5121,\"count\":12,\"type\":\"SCALAR\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":48},{\"buffer\":0,\"byteOffset\":48,\"byteLength\":12}],\"buffers\":[{\"byteLength\":60,\"uri\":\"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAA/AAIBAAEDAAMCAQID\"}]}"))?
+    std.sys.Fs.write("g/assets/old/Old Block.gltf", std.bytes.of_str("{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"name\":\"block\",\"mesh\":0}],\"materials\":[{\"name\":\"Old Rock\"},{\"name\":\"Moss\",\"extras\":{\"is\":\"leaves\",\"like\":\"grass\"}},{\"name\":\"Rug\",\"extras\":{\"is\":\"plain\",\"like\":\"fabric\",\"fabric\":\"wool\"}}],\"meshes\":[{\"primitives\":[{\"material\":0,\"attributes\":{\"POSITION\":0},\"indices\":1}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"},{\"bufferView\":1,\"componentType\":5121,\"count\":12,\"type\":\"SCALAR\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":48},{\"buffer\":0,\"byteOffset\":48,\"byteLength\":12}],\"buffers\":[{\"byteLength\":60,\"uri\":\"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAA/AAIBAAEDAAMCAQID\"}]}"))?
     let made = add_model(["model", "assets/old/Old Block.gltf", "game=g"])?
     assert made.contains("\"wrote\":\"g/assets/old_block.ts\"") && made.contains("\"name\":\"Old Rock\"") && made.contains("\"nodes\":[\"block\"]")
     let script = std.sys.Fs.read_text("g/assets/old_block.ts")?
-    assert script.contains("file: \"old/Old Block.gltf\",\n  size: [1, 2, 0.5],\n") && script.contains("    \"Old Rock\": { is: \"\", like: \"\" },\n")
+    assert script.contains("file: \"old/Old Block.gltf\",\n  size: [1, 2, 0.5],\n") && script.contains("    \"Old Rock\": { is: \"\", like: \"\" },\n    \"Rug\": { threads: \"\" },\n")
     // The file says that of moss itself.
     assert !script.contains("Moss") && !script.contains("clips")
     // What someone filled in stays.

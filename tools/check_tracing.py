@@ -161,9 +161,9 @@ def scene(folder, case):
         box((.2, .25, 1.35), (.18, .5, .18), (.36, .38, .42))
     if case == "fabric":
         # Woven cloth, leather and untextured surfaces in the same frame.
-        materials[1]["extras"] = dict(fabric="wool")
-        materials[2]["extras"] = dict(fabric="leather")
-        materials[4]["extras"] = dict(fabric="denim")
+        materials[1]["extras"] = dict(fabric="wool", threads="hang")
+        materials[2]["extras"] = dict(fabric="leather", threads="hang")
+        materials[4]["extras"] = dict(fabric="denim", threads="hang")
     if case in ("coat", "glass"):
         # Clearcoat can reflect twice even without glass or water.
         materials[-1]["extensions"] = dict(KHR_materials_clearcoat=dict(clearcoatFactor=1, clearcoatRoughnessFactor=.05))

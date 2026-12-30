@@ -6,9 +6,9 @@ namespace ichor.scene
 @derive(std.Json) pub struct Pictures { pub color: str = "", pub normal: str = "", pub rough: str = "", pub metal: str = "", pub packed: str = "", pub glow: str = "", pub opacity: str = "", pub stones: str = "" }
 
 /// What a game says about a material of a model file, by its name in the file. `is` is a word of `MATTERS`, `like` what it sounds like and
-/// `fabric` what it is woven or knitted of. `normal` says which way green goes in its picture of directions, `alpha` is the alphaMode of glTF
+/// `fabric` what it is woven or knitted of, with how its threads run as `Threads.read` takes that. `normal` says which way green goes in its picture of directions, `alpha` is the alphaMode of glTF
 /// in small letters, and `bright` multiplies the light that it gives off.
-@derive(std.Json) pub struct Said { pub name: str, pub is: str = "", pub like: str = "", pub fabric: str = "", pub pictures: Pictures = Pictures {}, pub normal: str = "", pub alpha: str = "", pub bright: f64 = 1.0, pub vertex_colors: bool = true }
+@derive(std.Json) pub struct Said { pub name: str, pub is: str = "", pub like: str = "", pub fabric: str = "", pub threads: str = "", pub bolt: Vec<f64> = [], pub pictures: Pictures = Pictures {}, pub normal: str = "", pub alpha: str = "", pub bright: f64 = 1.0, pub vertex_colors: bool = true }
 
 /// A model file with what a game states about it. It is turned by degrees around y, clockwise from above, and then gets the size `size`, or
 /// keeps its own. `hidden` are nodes that are left out with all that is below them, and `clips` those that run while it plays.
@@ -44,6 +44,10 @@ fn Opened.hear(mut o: Opened, path: str, said: [Said]) needs { std.sys.Fs } fail
                 e.fabric = x.fabric.clone()
                 e.fabrics = .None
             }
+            if x.threads != "" || x.bolt.len() > 0 {
+                e.threads = x.threads.clone()
+                e.bolt = x.bolt.clone()
+            }
             if !x.vertex_colors { e.vertex_colors = false }
             o.g.materials[i].extras = .Some(e)
             o.dress(path, i, x)?
@@ -58,6 +62,8 @@ fn Opened.hear(mut o: Opened, path: str, said: [Said]) needs { std.sys.Fs } fail
         check_word(path, of, "shines", e.shines, SHINES)?
         check_word(path, of, "relief", e.relief, RELIEFS)?
         if e.fabric != "" && fabric_number(e.fabric) == 0 { fail no_fabric(path, e.fabric) }
+        if is_unthreaded(e) && said.any(|x| x.name == o.g.materials[i].name && x.fabric != "") { fail BadFile { path: path.clone(), why: "nothing says how the threads of $of run. $SAY_THREADS" } }
+        if Threads.read(e.threads, e.bolt) is .None { fail BadFile { path: path.clone(), why: "$of says how its threads run in no way that there is. $SAY_THREADS" } }
     }
 }
 
@@ -67,6 +73,9 @@ pub fn Scene.mute_materials(s: Scene) -> Vec<str> {
     for i in s.instances { shows[s.meshes[i.mesh.to_u64()].material.to_u64()] = true }
     [s.material_names[i].clone() for i in 0..shows.len() if shows[i] && s.material_likes[i] == ""]
 }
+
+/// Whether it is woven or knitted and nobody says how its threads run.
+fn is_unthreaded(e: GMaterialExtras) -> bool { (e.fabric != "" || e.fabrics is .Some(_)) && e.threads == "" && e.bolt.len() == 0 }
 
 fn no_extras() -> GMaterialExtras { GMaterialExtras { gloss: .None, strands: .None, fabrics: .None } }
 

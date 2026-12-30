@@ -416,12 +416,14 @@ test "a game says what the materials of a model from a file are made of" { provi
     let corners: Vec<u8> = [if (i == 14 || i == 30) { 128 } else if (i == 15 || i == 31) { 63 } else { 0 } for i in 0..36]
     std.sys.Fs.write("a.bin", corners)?
     let s = Scene.new()
-    s.add_model_file("a", FileModel { file: "a.gltf", said: [Said { name: "Coat", fabric: "wool" }] })?
+    s.add_model_file("a", FileModel { file: "a.gltf", said: [Said { name: "Coat", fabric: "wool", threads: "hang" }] })?
+    let bare = try { let _ = s.add_model_file("d", FileModel { file: "a.gltf", said: [Said { name: "Coat", fabric: "wool" }] })?; "" } catch { BadFile { why, .. } => why, _ => ? }
+    assert bare.contains("nothing says how the threads of its material \"Coat\" run") && bare.contains("\"threads\": \"flat\"")
     assert [s.materials[i].fabric for i in 0..s.materials.len() if s.material_names[i] == "Coat"] == [fabric_number("wool")]
     let told = try { let _ = s.add_model_file("b", FileModel { file: "a.gltf", said: [Said { name: "Cloak", fabric: "wool" }] })?; "" } catch { BadFile { why, .. } => why, _ => ? }
     assert told == "it has no material \"Cloak\". It has \"Coat\""
     let wrong = try { let _ = s.add_model_file("c", FileModel { file: "a.gltf", said: [Said { name: "Coat", fabric: "tin" }] })?; "" } catch { BadFile { why, .. } => why, _ => ? }
-    assert wrong.starts_with("there is no fabric tin. The fabrics are shirt, ")
+    assert wrong.starts_with("there is no fabric tin. The fabrics are cotton, ")
     std.sys.Fs.write("b.gltf", std.bytes.of_str(triangle.replace("\"name\":\"Coat\"", "\"name\":\"Coat\",\"extras\":{\"fabric\":\"tin\"}")))?
     let odd = try { s.add_gltf("b.gltf")?; "" } catch { BadFile { why, .. } => why, _ => ? }
     assert odd == wrong

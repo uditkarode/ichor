@@ -1476,8 +1476,12 @@ declare module "ichor" {
     readonly is?: "plain" | "leaves" | "trunk" | "twigs" | "wood" | "paint" | "wall" | "road" | "sidewalk" | "curb" | "ground" | "glass" | "pane" | "door" | "curtain" | "awning" | "decal"
     /** How it sounds. */
     readonly like?: "stone" | "plaster" | "brick" | "wood" | "glass" | "metal" | "fabric" | "ceramic" | "plastic" | "rubber" | "grass"
-    /** What it is woven or knitted of. */
+    /** What it is woven or knitted of. Then `bolt` or `threads` says how its threads run, unless the file does. */
     readonly fabric?: Fabric
+    /** How many meters of cloth 1 is in its texture coordinates, across and down. The warp runs up in the picture, or is turned clockwise from there by the degrees of a third number. */
+    readonly bolt?: readonly [wide: number, high: number, turn?: number]
+    /** For a mesh whose picture stretches: `flat` lays its pieces flat, and the warp runs up in the picture. With `hang` it runs up each piece as it stands, as in clothes. */
+    readonly threads?: "flat" | "hang"
     /** Pictures for it, as paths in assets/, for files that name none or others. */
     readonly pictures?: FilePictures
     /**
@@ -1655,16 +1659,16 @@ declare module "ichor" {
   }
   export type EngineMaterial = "oak" | "walnut" | "pine" | "steel" | "brass" | "iron" | "paper" | "leather" | "plaster" | "brick" | "concrete" | "tiles" | "glass" | "rubber" | "cloth" | "plastic" | "paint"
   /**
-   * What cloth is made of. It says how it takes the light and which threads or stitches one sees up close: "shirt" is plain cotton, "twill" that
+   * What cloth is made of. It says how it takes the light and which threads or stitches one sees up close: "cotton" is that of shirts and tablecloths, "twill" that
    * of chinos, "jersey" that of T-shirts, "rib" that of cuffs, "knit" that of sweaters, "fleece" that of hoodies, "wool" that of coats, and "nylon"
    * that of rain jackets and padded ones. Its color is that of the material. For a model from a file, `materials` says it for each of
    * its materials. While the game runs, `ichor do material NAME fabric=wool` changes it and keeps it in `materials.json`.
    * @example
    * export default model({ size: [0.5, 0.15, 0.4], parts: [{ box: [0.5, 0.15, 0.4], swell: 0.02, material: { color: "#7a2f2a", fabric: "corduroy" } }] })
    * // assets/scarecrow.ts, for assets/scarecrow.glb with the materials Coat and Trousers
-   * export default model({ size: [0.7, 1.8, 0.4], file: "scarecrow.glb", materials: { Coat: { fabric: "wool" }, Trousers: { fabric: "denim" } } })
+   * export default model({ size: [0.7, 1.8, 0.4], file: "scarecrow.glb", materials: { Coat: { fabric: "wool", threads: "hang" }, Trousers: { fabric: "denim", threads: "hang" } } })
    */
-  export type Fabric = "shirt" | "twill" | "denim" | "jersey" | "rib" | "knit" | "fleece" | "wool" | "corduroy" | "nylon" | "satin" | "linen" | "leather"
+  export type Fabric = "cotton" | "twill" | "denim" | "jersey" | "rib" | "knit" | "fleece" | "wool" | "corduroy" | "nylon" | "satin" | "linen" | "leather" | "silk"
   /** The materials of the engine, and those of the game. */
   export type MaterialName = EngineMaterial | keyof Materials
   export interface Material { readonly color?: Color; readonly of?: MaterialName; /** From 0 for a mirror to 1 for chalk. */ readonly rough?: number; readonly metal?: boolean; readonly fabric?: Fabric; /** The light that it gives off, in lux on its own surface: 500 for the screen of a phone, 15000 for a frosted bulb, 300000 for the lens of a flashlight. */ readonly glow?: number; /** Degrees that the light goes into, for a lamp that shines one way: 25 for a flashlight. `ichor help beam` has one. */ readonly beam?: number }
