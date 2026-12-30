@@ -21,9 +21,9 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
             let o: Order = load(s.order(i))
             o.state = raw
             o.recording = s.recording()
-            o.stamp = s.calls.stamp
-            o.checkpoint = s.calls.checkpoint
-            o.labels = s.labels
+            o.steps.stamp = s.calls.stamp
+            o.steps.checkpoint = s.calls.checkpoint
+            o.steps.labels = s.labels
             store(s.order(i), o)
         }
         ichor.gpu.Device { raw, queue: s.queue, residency: 0, fence: 0, timers: s.timers, inactive_hidden: true }
@@ -354,8 +354,8 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         }
         assert at >= room.address
         let _ = Call.c4(s.calls.build_accels, o.commands, meshes.len(), builds, ranges)
-        o.mesh_room = room.raw
-        o.mesh_at = at
+        o.steps.mesh_room = room.raw
+        o.steps.mesh_at = at
         store(cmd.raw, o)
         stamp(cmd.raw, timer, true)
     }
@@ -412,9 +412,9 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         // Placement reads instance data and addresses, never the mesh
         // structures. If its rows fit ahead of the refits, the barrier
         // before the scene build can wait for both jobs together.
-        if o.recording.dispatches.any() || (o.mesh_room != 0 && !rows_fit(o, room, rows, count)) { s.barrier(mut d, o.commands) }
+        if o.recording.dispatches.any() || (o.steps.mesh_room != 0 && !rows_fit(o, room, rows, count)) { s.barrier(mut d, o.commands) }
         o.recording.dispatches = Dispatches {}
-        o.mesh_room = 0
+        o.steps.mesh_room = 0
         // Placement changes the pipeline and push constants but
         // uses the same layout and leaves the frame descriptor alone.
         o.recording.pipeline = 0
@@ -459,13 +459,14 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
     }
 
     fn begin_pass(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, label: str, timer: u64) -> ichor.gpu.Pass {
-        let o: Order = load(cmd.raw)
-        if o.mesh_room != 0 { o = load<State>(dev.raw).ordered(cmd.raw) }
-        mark(o, label, timer)
-        if !shares_time(o) { write_time(mut o, cmd.raw, timer, false) }
-        o.recording.commands = o.commands
-        o.timer = timer
-        store(cmd.raw, o)
+        let at = steps_at(cmd.raw)
+        let steps: Steps = load(at)
+        if steps.mesh_room != 0 { steps = load<State>(dev.raw).ordered(cmd.raw).steps }
+        let recording: Recording = load(cmd.raw)
+        mark_step(steps, recording.commands, label, timer)
+        if !shares_time(steps, recording.dispatches) { write_time(mut steps, cmd.raw, timer, false) }
+        steps.timer = timer
+        store(at, steps)
         ichor.gpu.Pass { raw: cmd.raw }
     }
 
@@ -483,11 +484,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let _ = Call.c3(o.dispatch_indirect, o.commands, h.buffer, h.offset + args_at)
     }
 
-    fn barrier(pass: ichor.gpu.Pass) {
-        let o: Recording = load(pass.raw)
-        o.dispatches.separate()
-        store(pass.raw, o)
-    }
+    fn barrier(pass: ichor.gpu.Pass) { separate_group(pass.raw) }
 
     fn copy_texture_to_buffer(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, t: ichor.gpu.Texture, b: ichor.gpu.Buffer) {
         let s: State = load(dev.raw)
@@ -552,11 +549,12 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
     }
 
     fn end_pass(pass: ichor.gpu.Pass, dev: ichor.gpu.Device) {
-        let o: Order = load(pass.raw)
-        o.recording.dispatches.separate()
-        let timer = o.timer
-        write_time(mut o, pass.raw, timer, true)
-        store(pass.raw, o)
+        separate_group(pass.raw)
+        let at = steps_at(pass.raw)
+        let steps: Steps = load(at)
+        let timer = steps.timer
+        write_time(mut steps, pass.raw, timer, true)
+        store(at, steps)
     }
 
     fn commit(cmd: ichor.gpu.Cmd) {

@@ -6,14 +6,18 @@ priv const LABEL_BYTES: u64 = 64
 @repr(C) @derive(Copy) priv struct CheckpointData { kind: u32 = 1000206000, next: u64 = 0, stage: u32 = 0, marker: u64 = 0 }
 
 /// Notes that the card has come to this pass.
-fn mark(o: Order, label: str, timer: u64) needs { Sys, Call, std.Unsafe } {
+fn mark_step(o: Steps, commands: u64, label: str, timer: u64) needs { Sys, Call, std.Unsafe } {
     if o.checkpoint == 0 { return }
     // The passes without a timer share the last place.
     let at = o.labels + std.num.min(timer, ichor.gpu.TIMER_SLOTS / 2) * LABEL_BYTES
     let n = std.num.min(label.len(), LABEL_BYTES - 1)
     let _ = Sys.put_bytes(at, label, n)
     store(at + n, 0u8)
-    let _ = Call.c2(o.checkpoint, o.commands, at)
+    let _ = Call.c2(o.checkpoint, commands, at)
+}
+
+fn mark(o: Order, label: str, timer: u64) needs { Sys, Call, std.Unsafe } {
+    mark_step(o.steps, o.commands, label, timer)
 }
 
 /// The passes that had begun and had not ended when the card stopped.

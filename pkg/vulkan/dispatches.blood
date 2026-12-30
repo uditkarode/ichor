@@ -35,7 +35,7 @@ fn State.recording(s: State) -> Recording {
 /// Dispatches in a group may overlap. A pass boundary or an explicit
 /// barrier starts a new group, but the first consumer determines the
 /// stages we need to wait for. Empty groups leave no work behind.
-@derive(Copy, Eq) struct Dispatches {
+@repr(C) @derive(Copy, Eq) struct Dispatches {
     earlier: u64 = 0
     current: u64 = 0
 }
@@ -44,6 +44,14 @@ fn Dispatches.separate(mut c: Dispatches) {
     if c.current == 0 { return }
     c.earlier = c.current
     c.current = 0
+}
+
+/// Dispatches is the first member of Recording, itself the first
+/// member of Order. Neither the pipeline nor its bindings change.
+fn separate_group(at: u64) needs { std.Unsafe } {
+    let g: Dispatches = load(at)
+    g.separate()
+    store(at, g)
 }
 
 fn Dispatches.any(c: Dispatches) -> bool { (c.earlier | c.current) != 0 }
