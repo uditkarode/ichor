@@ -1,12 +1,12 @@
 import { each, model } from "ichor"
 
-/** A board on the wall with three hooks of brass. */
+/** A board on the wall with two hooks of brass. */
 export default model({
-  size: [0.9, 0.16, 0.11],
+  size: [0.5, 0.16, 0.11],
   made_of: "wood",
   parts: [
-    { box: [0.9, 0.09, 0.02], round: 0.004, at: [0, 0.05, 0.045], material: "walnut" },
-    each([-0.32, 0, 0.32], x => ({
+    { box: [0.5, 0.09, 0.02], round: 0.004, at: [0, 0.05, 0.045], material: "walnut" },
+    each([-0.15, 0.15], x => ({
       at: [x, 0, 0],
       parts: [
         { cylinder: [0.019, 0.006], at: [0, 0.095, 0.035], turn: [0, 90, 0], round: 0.001, material: "brass" },
