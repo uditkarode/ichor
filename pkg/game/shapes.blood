@@ -1,12 +1,13 @@
 /// The model files in the assets/ of a game, which places can put by their name.
 namespace ichor.game
 
-/// A model file. `len` and `modified` are those of the file when it was measured, `size` is what it had then, `why` is some text
+/// A model file. `len` and `modified` are those of the file when it was measured, `size` is what it had then, `from` is where the middle of
+/// its bottom is in it, `why` is some text
 /// when it can't be read, `clips` are the names of its clips, and `missing` is what somebody has to state before it can be shown.
-@derive(std.Json) priv struct Shaped { file: str, len: u64, modified: i64, size: Vec<f64> = [], why: str = "", clips: Vec<str> = [], missing: Vec<str> = [] }
+@derive(std.Json) priv struct Shaped { file: str, len: u64, modified: i64, size: Vec<f64> = [], from: Vec<f64> = [], why: str = "", clips: Vec<str> = [], missing: Vec<str> = [] }
 
 /// The version of how files are measured, for the list that is kept in out/.
-priv const SHAPED: str = "models-2.json"
+priv const SHAPED: str = "models-3.json"
 /// Folders in assets/ whose files are figures, movements and garments.
 priv const NOT_MODELS: [str; 3] = ["figures", "clips", "clothes"]
 /// How many folders inside each other are looked through. Packages of models have theirs two or three deep.
@@ -50,6 +51,7 @@ pub fn put_model_files(mut j: std.json.Writer, game: str) needs { std.sys.Fs } f
         try {
             let c = ichor.scene.look_into(std.path.join(folder, file))?
             now.size = [c.size.x.to_f64(), c.size.y.to_f64(), c.size.z.to_f64()]
+            now.from = [c.from_origin.x.to_f64(), c.from_origin.y.to_f64(), c.from_origin.z.to_f64()]
             now.clips = [x.0.clone() for x in c.clips]
             now.missing = c.missing.clone()
         } catch { ichor.scene.BadFile { path, why } => { now.why = if path.ends_with(file) { why.clone() } else { "$path: $why" } }, _ => ? }
@@ -64,10 +66,12 @@ pub fn put_model_files(mut j: std.json.Writer, game: str) needs { std.sys.Fs } f
     for x in all {
         j.begin_object()
         j.field_str("file", x.file)
-        j.key("size")
-        j.begin_array()
-        for n in x.size { j.f64(n) }
-        j.end_array()
+        for list in [("size", x.size.clone()), ("from", x.from.clone())] {
+            j.key(list.0)
+            j.begin_array()
+            for n in list.1 { j.f64(n) }
+            j.end_array()
+        }
         j.field_str("why", x.why)
         for list in [("clips", x.clips.clone()), ("missing", x.missing.clone())] {
             j.key(list.0)

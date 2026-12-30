@@ -7,6 +7,10 @@ const face = { of: "plastic", color: "#1b1c1e", rough: 0.5 } as const
 
 export default model({
   size: [w, h, d],
+  hold: { grip: "two_hands", at: [0, 0.15, 0] },
+  weight: 8,
+  made_of: "metal",
+  stands: "floor",
   words: "pc, pc tower, desktop computer, server, computer case, workstation",
   parts: [
     each([-1, 1], x => each([-1, 1], z => ({ cylinder: [0.014, 0.014], round: 0.003, at: [x * 0.07, 0, z * 0.17], material: "rubber" }))),
@@ -20,7 +24,7 @@ export default model({
     { parts: [{ lathe: [[0.0125, 0], [0.0125, 0.003], [0.0105, 0.0042], [0.0105, 0.002], [0, 0.002]], round: 0.0005, material: "steel" }, { cylinder: [0.009, 0.0035], round: 0.001, material: metal }], at: [0.055, 0.337, front - 0.0205], turn: [0, -90, 0] },
     { cylinder: [0.0022, 0.0012], round: 0.0004, at: [0.032, 0.337, front - 0.0215], turn: [0, -90, 0], material: { color: "#4aa8ff", glow: 3000 } },
     each([0, 1], i => [
-      { box: [0.016, 0.0072, 0.001], round: 0.0004, at: [-0.012 - i * 0.022, 0.3335, front - 0.0222], material: "steel" },
+      { box: [0.016, 0.0072, 0.001], round: 0.0004, at: [-0.012 - i * 0.022, 0.3335, front - 0.0222], grain: "x", material: "steel" },
       { box: [0.0135, 0.005, 0.001], at: [-0.012 - i * 0.022, 0.3346, front - 0.0226], material: { color: "#0d1a2c" } },
     ]),
     each(2, i => ({ cylinder: [0.0035, 0.001], at: [-0.058 - i * 0.013, 0.337, front - 0.0216], turn: [0, -90, 0], material: { color: i === 0 ? "#2f6f3a" : "#8a2f4a" } })),
@@ -34,7 +38,7 @@ export default model({
       { cylinder: [0.041, 0.001], at: [0.035, 0.32, 0], turn: [0, 90, 0], material: { color: "#060606", rough: 0.9 } },
       { box: [0.15, 0.086, 0.002], round: 0.0008, at: [0, 0.025, 0], material: { color: "#8d8f90", rough: 0.4, metal: true } },
       { box: [0.026, 0.02, 0.002], round: 0.001, at: [-0.045, 0.055, 0.001], material: { color: "#101010" } },
-      each(5, i => ({ box: [0.1, 0.014, 0.0015], round: 0.0006, at: [-0.03, 0.135 + i * 0.0195, 0.0003], material: "steel" })),
+      each(5, i => ({ box: [0.1, 0.014, 0.0015], round: 0.0006, at: [-0.03, 0.135 + i * 0.0195, 0.0003], grain: "x", material: "steel" })),
     ], at: [0, 0, d / 2 + 0.0005] },
   ],
 })

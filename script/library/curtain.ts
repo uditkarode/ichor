@@ -13,6 +13,9 @@ const half = [...folds(-0.0022), ...folds(0.0022).reverse()]
 
 export default model({
   size: [w, h, d],
+  weight: 2.5,
+  made_of: "fabric",
+  stands: "wall",
   words: "red curtain, drapes, window curtain, stage curtain, curtains",
   parts: [
     // Two halves that are open in the middle, on rings on a rod.

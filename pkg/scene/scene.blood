@@ -94,6 +94,8 @@ pub const BEAM_SHIFT: u32 = 20
     /// The place of what it is woven or knitted of in `FABRICS`, or 0. With a texture each place has its own, 16 times that in its red.
     pub fabric: u32 = 0
     pub fabric_texture: u32 = NO_TEXTURE
+    /// How well tires hold on it, beside dry asphalt.
+    pub grip: f32 = 1.0
     pub threads: Threads = Threads.Unsaid
     /// How many meters above it shadows on a person begin, for a scan whose surface has pits and steps that people do not have.
     pub pits: f32 = 0.0

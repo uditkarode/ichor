@@ -236,7 +236,7 @@ test "the loudness of a full tone is that of the standard" {
 
 test "a stuff has a word and a number" {
     let words: [str; 11] = ["stone", "plaster", "brick", "wood", "glass", "metal", "fabric", "grass", "plastic", "ceramic", "rubber"]
-    for i in 0..STUFFS.len() { assert Stuff.read(words[i]) == .Some(STUFFS[i]) }
+    for i in 0..STUFFS.len() { assert Stuff.read(words[i]) == .Some(STUFFS[i]) && STUFFS[i].word() == words[i] }
     assert Stuff.read("glass door") is .None
     assert Stuff.Wood.word() == "wood"
     assert Stuff.from_index(Stuff.Plants.index().to_u64()) == .Plants

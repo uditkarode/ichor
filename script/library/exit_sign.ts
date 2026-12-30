@@ -5,6 +5,9 @@ const white = { color: "#eaf6ee", rough: 0.4, glow: 900 } as const
 
 export default model({
   size: [w, h, d],
+  weight: 1.2,
+  made_of: "plastic",
+  stands: "wall",
   words: "emergency exit sign, exit light, green sign",
   parts: [
     { box: [w, h, 0.034], round: 0.006, at: [0, 0, d / 2 - 0.017], material: { of: "plastic", color: "#cfd1cf", rough: 0.4 } },

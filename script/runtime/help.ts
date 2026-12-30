@@ -91,7 +91,8 @@ export function help(word: string, text: string, names: string): object {
   }
   const told = (e: Entry): object => {
     const code = e.code.split("\n")
-    return { name: e.name, ...(e.about ? { about: e.about } : {}), ...(e.example ? { example: e.example } : {}), code: code.length > LONGEST ? [...code.slice(0, LONGEST), "..."].join("\n") : e.code, ...valuesOf(e.code, names) }
+    const more = /\bextends (\w+)/.exec(code[0]!)?.[1], from = more && all.find(x => x.name === more)
+    return { name: e.name, ...(e.about ? { about: e.about } : {}), ...(e.example ? { example: e.example } : {}), ...(from ? { also_has: `${from.members.map(m => m.name).join(", ")}: ichor help ${from.name}` } : {}), code: code.length > LONGEST ? [...code.slice(0, LONGEST), "..."].join("\n") : e.code, ...valuesOf(e.code, names) }
   }
   const exact = all.filter(e => e.name.toLowerCase() === w)
   // A function such as kind says little without what it takes.

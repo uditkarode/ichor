@@ -426,7 +426,7 @@ fn Opened.make_plain(mut o: Opened, path: str) needs { std.sys.Fs } fails { std.
     o.plain_materials(path)?
     for m in 0..o.g.meshes.len() {
         let parts: Vec<GPrimitive> = []
-        let solid = o.g.nodes.any(|n| is_solid(n) && n.mesh == .Some(m))
+        let solid = o.g.nodes.any(|n| is_for_cloth(n) && n.mesh == .Some(m))
         // Lines and points come before triangles in the list of modes.
         for p in o.g.meshes[m].primitives.clone() { if p.mode >= 4 && p.mode <= 6 { parts.append_move(o.plain_parts(p, path, solid)?) } }
         o.g.meshes[m].primitives = parts

@@ -5,6 +5,9 @@ const base = { of: "concrete", color: "#8f897c" } as const
 
 export default model({
   size: [0.5, 1.72, 0.5],
+  weight: 180,
+  made_of: "stone",
+  stands: "floor",
   words: "bust, sculpture, marble bust, marble statue, monument",
   parts: [
     // A pedestal with moldings and a plate with a name.

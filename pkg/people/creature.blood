@@ -98,15 +98,17 @@ priv const FLANK: f32 = 0.42
 /// How near a mouth comes to what it eats, takes or lies on, as a part of the height of the shoulders.
 priv const TOUCHES: f32 = 0.05
 
-priv fn CreatureFacts.lying(b: CreatureFacts) -> f32 { LYING[if b.legs.any(|l| l.front) { 0 } else { 1 }] * b.shoulder.to_f32() }
+/// Whether it has front legs too, and does not go on two.
+priv fn CreatureFacts.four(b: CreatureFacts) -> bool { b.legs.any(|l| l.front) }
+priv fn CreatureFacts.lying(b: CreatureFacts) -> f32 { LYING[if b.four() { 0 } else { 1 }] * b.shoulder.to_f32() }
 
 /// How high the eyes are while it creeps, lies, sleeps or is dead, in its own clip or as `Wild.habits` makes it.
 pub fn CreatureFacts.eyes_in(b: CreatureFacts, does: str) -> f64 {
     for c in b.clips { if c.does == does { return c.eyes } }
     match does {
         "lie" => b.eye_height - std.f64.max(b.hips_height - b.lying().to_f64(), 0.0)
-        // The nose points to the ground, and the eyes are above it.
-        "sleep" => std.f64.min(b.eyes_in("lie"), (TOUCHES * b.shoulder.to_f32() + vec_of(b.eyes).distance(vec_of(b.mouth))).to_f64())
+        // Four legs: the nose is on the ground, and the eyes are above it. A bird sleeps with its head up.
+        "sleep" => if !b.four() { b.eyes_in("lie") } else { std.f64.min(b.eyes_in("lie"), (TOUCHES * b.shoulder.to_f32() + vec_of(b.eyes).distance(vec_of(b.mouth))).to_f64()) }
         "die" => b.eye_height * std.f32.cos(TIPS).to_f64() + b.wide * FLANK.to_f64()
         _ => b.eye_height
     }
@@ -230,7 +232,7 @@ pub fn Creature.new(skeleton: ichor.scene.Skeleton, move facts: CreatureFacts, m
     for does in ["walk", "trot", "run"] { if find(facts.clips, does) is .Some(i) { gaits.push(i) } }
     let rest = frames(skeleton, skeleton.rest)
     let (front, back) = (0.0f32, 0.0f32)
-    let four = facts.legs.any(|l| l.front)
+    let four = facts.four()
     if four {
         front = rest.at[facts.legs[0].bones[0]].z
         back = rest.at[facts.legs[facts.legs.len() - 1].bones[0]].z
@@ -399,12 +401,13 @@ priv fn Wild.on_the_spot(mut w: Wild, b: Creature, s: ichor.scene.Skeleton, now:
     (out, stands)
 }
 
-/// How much of its idle clip is not seen while it lies, bows or calls without a clip for that. In the idle clip its nose may be on
+/// How much of its idle clip is not seen while it lies, bows, calls or is dead without a clip for that. In the idle clip its nose may be on
 /// the ground, and what is made here begins from the pose at rest, as the heights of `CreatureFacts` do.
 priv fn Wild.calm(w: Wild, stunt: Option<Stunt>) -> f32 {
-    let calls = 0.0f32
-    if stunt is .Some(x) { if x.habit == .Some(.Bark) || x.habit == .Some(.Howl) || x.habit == .Some(.Attack) { calls = x.shown(0.18, 0.3) } }
-    std.f32.clamp(std.f32.max(calls, std.f32.max(w.lies.at, w.bows.at)), 0.0, 1.0)
+    let much = 0.0f32
+    if stunt is .Some(x) { if x.habit == .Some(.Bark) || x.habit == .Some(.Howl) || x.habit == .Some(.Attack) { much = x.shown(0.18, 0.3) } }
+    for x in [w.lies.at, w.bows.at, w.falls.at] { much = std.f32.max(much, x) }
+    std.f32.min(much, 1.0)
 }
 
 /// Whether the foot of a leg is on the ground in a clip, some seconds after its beginning.
@@ -479,7 +482,7 @@ priv fn Wild.habits(mut w: Wild, b: Creature, mut f: Frames, stunt: Option<Stunt
     w.falls.go(if (down && !has(b.facts.clips, "die")) || is(habit, .Die) { 1.0 } else { 0.0 }, 5.5, dt)
     let bows = false
     if stunt is .Some(x) { if habit is .Some(h) {
-        bows = (h == .Eat || h == .Drink || h == .Sniff || h == .Sleep || h == .Take) && !ends
+        bows = (h == .Eat || h == .Drink || h == .Sniff || h == .Take || (h == .Sleep && b.four)) && !ends
         if bows && w.bows.at < 0.02 {
             let floor = if x.to is .Some(p) { std.f32.max(p.y - origin.y, 0.0) } else { 0.0 }
             let still = if b.idle == .Some(w.clip) { b.rest.clone() } else { Frames { turns: f.turns.clone(), at: f.at.clone() } }

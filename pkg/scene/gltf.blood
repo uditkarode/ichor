@@ -146,8 +146,8 @@ priv fn picture_of(t: GTexture) -> Option<u64> {
 /// for each place. How its threads run is `bolt`, with the meters that 1 is in the texture coordinates across and down and the degrees that the
 /// warp is turned clockwise from up in the picture, or else `threads`: "flat" or "hang", as in `Threads`. `stones` is a map of the single stones
 /// of a wall or of paving, which tools/stones.py makes. Without `vertex_colors` the colors of the corners in its meshes mean something else and
-/// don't show.
-@derive(std.Json) priv struct GMaterialExtras { is: str = "", like: str = "", layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, gray: f64 = 0.0, finished: bool = false, relief: str = "", solid: str = "", fabric: str = "", fabrics: Option<GTextureRef>, threads: str = "", bolt: Vec<f64> = [], stones: Option<GTextureRef> = .None, vertex_colors: bool = true, scanned: bool = false }
+/// don't show. `grip` is that of `Material`.
+@derive(std.Json) priv struct GMaterialExtras { is: str = "", like: str = "", layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0, gray: f64 = 0.0, finished: bool = false, relief: str = "", solid: str = "", fabric: str = "", fabrics: Option<GTextureRef>, threads: str = "", bolt: Vec<f64> = [], stones: Option<GTextureRef> = .None, vertex_colors: bool = true, scanned: bool = false, grip: f64 = 1.0 }
 @derive(std.Json) priv struct GSkin { joints: Vec<u64>, @std.Json(rename: "inverseBindMatrices") inverse_bind: Option<u64>, extras: Option<GFit> }
 @derive(std.Json) priv struct GTarget { node: Option<u64>, path: str }
 @derive(std.Json) priv struct GChannel { sampler: u64, target: GTarget }
@@ -398,11 +398,11 @@ priv fn corners(g: GFile, files: [std.bytes.Bytes], accessor: u64) -> Vec<u32> {
 /// Whether garments fit the figure in a glTF file: it has a solid for cloth to lie on, and none of its materials has clothes of its own.
 pub fn takes_clothes(text: str) -> bool {
     let .Some(g) = (try std.json.decode<GFile>(text)).ok() else { return false }
-    g.nodes.any(|n| is_solid(n)) && !g.materials.any(|m| if m.extras is .Some(e) { e.layer == "body" || e.layer == "cloth" } else { false })
+    g.nodes.any(|n| is_for_cloth(n)) && !g.materials.any(|m| if m.extras is .Some(e) { e.layer == "body" || e.layer == "cloth" } else { false })
 }
 
 /// Whether a mesh is only there for cloth to lie on.
-fn is_solid(n: GNode) -> bool { if n.extras is .Some(e) { e.solid == "cloth" } else { false } }
+fn is_for_cloth(n: GNode) -> bool { if n.extras is .Some(e) { e.solid == "cloth" } else { false } }
 
 priv fn solid_in(g: GFile, files: [std.bytes.Bytes], m: GMesh, slot: [u32]) -> RigSolid {
     let out = RigSolid { points: [], triangles: [], joints: [], weights: [] }
@@ -692,6 +692,7 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
     let first_material = s.materials.len()
     for m in g.materials {
         let made = material(mut s, g, o.pictures, m)
+        if m.extras is .Some(e) { made.grip = e.grip.to_f32() }
         let _ = s.add_material_like(m.name, made, if m.extras is .Some(e) { e.like.clone() } else { "" })
     }
     let plain = s.materials.len()
@@ -701,7 +702,7 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
     let ranges: Vec<(u64, u64)> = []
     let attributes: Map<u64, u64> = Map.new()
     let solid: Set<u64> = Set.new()
-    for n in g.nodes { if is_solid(n) { if n.mesh is .Some(m) { let _ = solid.insert(m) } } }
+    for n in g.nodes { if is_for_cloth(n) { if n.mesh is .Some(m) { let _ = solid.insert(m) } } }
     for at in 0..g.meshes.len() {
         let m = g.meshes[at]
         let first = s.meshes.len()
@@ -770,7 +771,7 @@ fn Scene.add_opened(mut s: Scene, o: Opened) {
         let owner = below.whole ?? owner
         if node.mesh is .Some(m) && node.skin is .Some(k) {
             let (bones, slot) = skeleton(g, files, g.skins[k])
-            if is_solid(node) {
+            if is_for_cloth(node) {
                 let solid = solid_in(g, files, g.meshes[m], slot)
                 solid.arrange()
                 solids.push((k, move solid))

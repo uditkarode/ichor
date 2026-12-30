@@ -241,8 +241,20 @@ test "the head of one that lies is not in the ground, wherever its idle clip has
     let (smells, lies, sleeps, eats) = (eyes_and_mouth(c, .None, false), eyes_and_mouth(c, .Some(.Lie), false), eyes_and_mouth(c, .Some(.Sleep), false), eyes_and_mouth(c, .Some(.Eat), false))
     assert smells.1 < 0.35
     assert (lies.0 - facts_of().eyes_in("lie").to_f32()).abs() < 0.01
+    assert (eyes_and_mouth(c, .None, true).0 - facts_of().eyes_in("die").to_f32()).abs() < 0.01
     assert sleeps.1 > 0.0 && sleeps.1 < 0.06
     assert eats.1 > 0.0 && eats.1 < 0.2
+}
+
+test "one with two legs sleeps with its head up" {
+    let facts = facts_of()
+    facts.legs = [facts.legs[2].clone(), facts.legs[3].clone()]
+    for c in mut facts.clips { c.contacts = [c.contacts[2].clone(), c.contacts[3].clone()] }
+    let told = facts.eyes_in("sleep").to_f32()
+    let c = cast_of(dog(), move facts)
+    let (sleeps, lies) = (eyes_and_mouth(c, .Some(.Sleep), false), eyes_and_mouth(c, .Some(.Lie), false))
+    assert (sleeps.0 - told).abs() < 0.01 && (sleeps.0 - lies.0).abs() < 0.01
+    assert told > 0.45 && told < facts_of().eye_height.to_f32()
 }
 
 test "a foot is held where it stands as long as the clip says that it is on the ground" {

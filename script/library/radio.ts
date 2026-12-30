@@ -6,10 +6,14 @@ const wood = "walnut"
 
 export default model({
   size: [w, h, d],
+  hold: { grip: "two_hands", at: [0, 0.1, 0] },
+  weight: 2.5,
+  made_of: "wood",
+  stands: "floor",
   words: "old radio, vintage radio, music player, tuner",
   parts: [
     // A case of wood with a round-cornered front, on four feet.
-    { outline: [[-w / 2, 0.01], [w / 2, 0.01], [w / 2, 0.198], [-w / 2, 0.198]], holes: [[[-w / 2 + 0.012, 0.022], [w / 2 - 0.012, 0.022], [w / 2 - 0.012, 0.186], [-w / 2 + 0.012, 0.186]]], depth: 0.112, corners: 0.024, round: 0.003, at: [0, 0, 0.0055], material: wood },
+    { outline: [[-w / 2, 0.01], [w / 2, 0.01], [w / 2, 0.198], [-w / 2, 0.198]], holes: [[[-w / 2 + 0.012, 0.022], [w / 2 - 0.012, 0.022], [w / 2 - 0.012, 0.186], [-w / 2 + 0.012, 0.186]]], depth: 0.112, corners: 0.024, round: 0.003, at: [0, 0, 0.0055], grain: "x", material: wood },
     { box: [w - 0.02, 0.17, 0.008], at: [0, 0.02, 0.054], material: { of: "plastic", color: "#2a211a", rough: 0.7 } },
     each([-1, 1], x => each([-1, 1], z => ({ lathe: [[0.008, 0], [0.01, 0.011]], at: [x * 0.12, 0, z * 0.036 + 0.004], material: "brass" }))),
     // Cloth over the speaker, and bars of brass across it.

@@ -1624,7 +1624,7 @@ test "only load pictures of instances, future copies, cutouts and indexed sets" 
         s.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
     }
     let mesh = s.add_box(math.Vec3.ONE, part)
-    s.copied.push(ichor.scene.Model { name: "part", size: math.Vec3.ONE, middle: math.Vec3.ZERO, material: part, pieces: [(mesh, math.Transform.IDENTITY)] })
+    s.copied.push(ichor.scene.Model { name: "part", size: math.Vec3.ONE, middle: math.Vec3.ZERO, pieces: [(mesh, math.Transform.IDENTITY)] })
     let pictures = shown_pictures(s, shown_materials(s), 25)
     for i in 0..pictures.len() { assert pictures[i] == (i != 6 && i != 23) }
 }
@@ -1671,7 +1671,7 @@ test "a material used only by future copies still reserves its per-pixel storage
         s.instances.push(ichor.scene.Instance { mesh: box, object, to_world: math.Transform.IDENTITY })
         let material = s.add_material("copy", ichor.scene.Material { flags: ichor.scene.MATERIAL_PERSON | ichor.scene.MATERIAL_GLASS })
         let mesh = s.add_box(math.Vec3.ONE, material)
-        s.copied.push(ichor.scene.Model { name: "cube", size: math.Vec3.ONE, middle: math.Vec3.ZERO, material, pieces: [(mesh, math.Transform.IDENTITY)] })
+        s.copied.push(ichor.scene.Model { name: "cube", size: math.Vec3.ONE, middle: math.Vec3.ZERO, pieces: [(mesh, math.Transform.IDENTITY)] })
         let w = World.load(dev, move s, 64, "shaders")?
         assert w.glass && w.skin && w.layers && w.lifted_panes
         assert w.camera_omits == 57

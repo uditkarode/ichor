@@ -18,7 +18,7 @@ priv fn facing(heading: f32) -> math.Quat { math.Quat.from_rotation_y(-heading) 
 test "whoever and whatever stands on a platform goes with it, without sliding" {
     let m = rails()?
     let deck = m.add_thing(Thing { name: "deck", forms: [deck_of(3.0, 0.2, 3.0)], at: math.Vec3.new(-10.0, 0.1, 0.0) })?
-    let box = m.add_thing(Thing { name: "box", forms: [deck_of(0.4, 0.4, 0.4)], mode: .Loose, at: math.Vec3.new(-9.0, 0.3, 0.0) })?
+    let box = m.add_thing(Thing { name: "box", forms: [Form { weight: .Some(6.0), ..deck_of(0.4, 0.4, 0.4) }], mode: .Loose, at: math.Vec3.new(-9.0, 0.3, 0.0) })?
     let p = Pawn.new(math.Vec3.new(-10.5, 0.3, 0.4))
     for _ in 0..60 {
         m.walk(mut p, math.Vec3.ZERO, 0.0, TICK)?

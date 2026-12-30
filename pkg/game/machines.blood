@@ -2,7 +2,7 @@
 namespace ichor.game
 
 /// How a thing drives, as script/runtime/vehicles.ts hands it over.
-@derive(std.Json) pub struct Drives { pub wheels: Vec<WheelMade>, pub speed: f64, pub speeds_up: f64, pub steers: f64, pub grip: f64 }
+@derive(std.Json) pub struct Drives { pub wheels: Vec<WheelMade>, pub speed: f64, pub speeds_up: f64, pub steers: f64, pub grip: f64, pub leans: bool = false }
 @derive(std.Json) pub struct WheelMade { pub at: Vec<f64>, pub radius: f64, pub wide: f64, pub steers: bool }
 
 /// A part of the scene that is a wheel: its thing, the number of the wheel, and where the part is on the thing.
@@ -12,25 +12,12 @@ namespace ichor.game
 /// it stays where it is for someone on foot.
 @derive(Copy) pub struct Riding { pub thing: Option<u64>, pub heading: f32, pub back: f32, pub up: f32 }
 
-/// The part of the radius of its wheels that is free below a car.
-priv const CLEARANCE: f32 = 0.8
-
-/// The body of something on wheels: what is lower than its floor belongs to the wheels, which the physics have by themselves.
-fn lifted(f: ichor.motion.Form, d: Drives) -> ichor.motion.Form {
-    let low: f32 = 1.0e9
-    for w in d.wheels { low = std.f32.min(low, w.at[1].to_f32() + w.radius.to_f32() * (CLEARANCE - 1.0)) }
-    let cut: fn(math.Vec3, math.Vec3, f32) -> (math.Vec3, math.Vec3) = { size, middle, low =>
-        let (a, b) = (std.f32.max(middle.y - size.y * 0.5, low), std.f32.max(middle.y + size.y * 0.5, low + 0.1))
-        (math.Vec3.new(size.x, b - a, size.z), math.Vec3.new(middle.x, (a + b) * 0.5, middle.z))
-    }
-    let (size, middle) = cut(f.size, f.middle, low)
-    let solids: Vec<ichor.scene.Solid> = []
-    for s in f.solids {
-        if s.middle.y + s.size.y * 0.5 < low + 0.05 { continue }
-        let (own, at) = cut(s.size, s.middle, low)
-        solids.append_move([ichor.scene.Solid { size: own, middle: at, corners: [math.Vec3.new(c.x, std.f32.max(c.y, low), c.z) for c in s.corners], round: s.round }])
-    }
-    ichor.motion.Form { size, middle, corners: [math.Vec3.new(c.x, std.f32.max(c.y, low), c.z) for c in f.corners], round: f.round, solids: move solids, kind: f.kind, movers: f.movers.clone() }
+/// Takes the wheels out of what is solid of something, since the physics have them by themselves.
+fn put_on_wheels(mut f: ichor.motion.Form, b: ichor.scene.Bulk) {
+    f.size = b.size
+    f.middle = b.middle
+    f.corners = b.corners.clone()
+    f.solids = b.solids.clone()
 }
 
 /// Lets a thing drive that was just added. `movers` are its parts in the scene, for each of its forms.
@@ -40,6 +27,7 @@ fn Stage.equip(mut st: Stage, mut m: ichor.motion.Motion, thing: u64, d: Drives,
     r.speeds_up = d.speeds_up.to_f32()
     r.steers = d.steers.to_f32()
     r.grip = d.grip.to_f32()
+    r.leans = d.leans
     m.add_rig(move r)
     st.parked.push(false)
     for n in 0..movers.len() {
