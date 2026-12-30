@@ -516,8 +516,13 @@ pub fn World.place_unseen(mut w: World, mover: u64, to_world: math.Transform, ow
     w.movers[mover].own = own
 }
 
+/// What the shaders get as the place in the last frame of something that was put to `t`: one without axes, since nothing of that frame belongs to it.
+priv fn no_place(t: math.Transform) -> math.Transform { math.Transform { x_axis: math.Vec3.ZERO, y_axis: math.Vec3.ZERO, z_axis: math.Vec3.ZERO, translation: t.translation } }
+
+priv fn Mover.was_put(mut m: Mover) { if m.was != m.now { m.was = no_place(m.now) } }
+
 /// Says that a mover did not go to where `World.place` has it now, but was put there.
-pub fn World.was_put(mut w: World, mover: u64) { w.movers[mover].was = w.movers[mover].now }
+pub fn World.was_put(mut w: World, mover: u64) { w.movers[mover].was_put() }
 
 /// Lets the camera's own rays meet something again.
 pub fn World.unhide(mut w: World, mover: u64) { w.movers[mover].own = false }
@@ -525,15 +530,32 @@ pub fn World.unhide(mut w: World, mover: u64) { w.movers[mover].own = false }
 /// Puts a figure somewhere for the next frame, in the pose that `ichor.scene.Skeleton.matrices` made of its bones. It moves there from where it was,
 /// unless it was `placed`.
 pub fn World.place_figure(mut w: World, figure: u64, to_world: math.Transform, bones: [u32], shown: bool, placed: bool, own: Own) {
-    if !w.figures[figure].shown || placed {
-        w.figures[figure].stale = true
-        w.figures[figure].stood = to_world
-    }
+    w.figures[figure].goes(to_world, shown, placed)
     w.figures[figure].bones = [b for b in bones]
-    w.figures[figure].to_world = to_world
-    w.figures[figure].shown = shown
     w.figures[figure].own = own
     w.bodies.follow(figure, bones, to_world, w.figures[figure].stale)
+}
+
+priv fn Bender.goes(mut f: Bender, to_world: math.Transform, shown: bool, placed: bool) {
+    if !f.shown { f.stood = to_world } else if placed && f.stood != to_world { f.stood = no_place(to_world) }
+    if !f.shown || placed { f.stale = true }
+    f.to_world = to_world
+    f.shown = shown
+}
+
+test "what is put somewhere else has no place in the last frame, and what goes there or is put where it is has one" {
+    let (here, there) = (math.Transform.from_translation(math.Vec3.ONE), math.Transform.from_rotation_y(1.0))
+    for (to, placed, was) in [(there, false, here), (there, true, no_place(there)), (here, true, here)] {
+        let f = Bender { levels: (0, 1), source_shift: 0, pivots: [], bones: [], was: [], to_world: here, stood: here, shown: true, stale: false, level: 0 }
+        f.goes(to, true, placed)
+        assert f.stood == was && f.to_world == to && f.stale == placed
+        f.remember()
+        assert f.stood == to
+        let m = Mover { now: to, was: here, mask: 1, shown: true }
+        if placed { m.was_put() }
+        assert m.was == was
+    }
+    assert no_place(there).x_axis == math.Vec3.ZERO
 }
 
 // A figure can move as a whole even when its pose hasn't changed.
