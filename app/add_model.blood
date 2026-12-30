@@ -35,6 +35,12 @@ fn add_model(args: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError } 
         j.field_str("entry", entry)
     }
     j.field_str("next", "Fill in what is empty, or take the line out where it is of no use. ichor help model tells what the fields mean")
+    j.key("hold")
+    j.begin_object()
+    j.field_str("grip", "How a hand has it, when someone carries it: ${std.text.join([g.0.clone() for g in ichor.people.GRIPS], ", ")}")
+    j.field_str("at", "The point of the model that the hand has, or the one between two hands")
+    j.field_str("thumb", "The side of it that is at the thumb, for around, flat and handle: top, bottom, front, back, left or right. For ahead it is front when the fingers go around what looks ahead, as around a flashlight, or top when they go around a grip below it, as that of a drill. The other grips need none")
+    j.end_object()
     if c.missing.len() > 0 { put_names(mut j, "missing", c.missing) }
     if c.spare.len() > 0 { put_names(mut j, "unread", c.spare) }
     j.key("materials")
@@ -72,7 +78,9 @@ priv fn entry_for(file: str, c: ichor.scene.Contents) -> str {
         export default model({
           file: ${std.json.encode(file)},
           size: ${rounded_size(c.size)},
-        $materials$clips  // Nodes that nobody shall see.
+        $materials$clips  // How a hand has it, when someone carries it.
+          hold: { grip: "", at: [], thumb: "" },
+          // Nodes that nobody shall see.
           hidden: [],
           credit: "",
         })
@@ -87,6 +95,8 @@ test "add model lists what a file has and leaves open what nobody has stated" { 
     assert made.contains("\"wrote\":\"g/assets/old_block.ts\"") && made.contains("\"name\":\"Old Rock\"") && made.contains("\"nodes\":[\"block\"]")
     let script = std.sys.Fs.read_text("g/assets/old_block.ts")?
     assert script.contains("file: \"old/Old Block.gltf\",\n  size: [1, 2, 0.5],\n") && script.contains("    \"Old Rock\": { is: \"\", like: \"\" },\n    \"Rug\": { threads: \"\" },\n")
+    // How it is held is left open too, and the answer tells the choices.
+    assert script.contains("  hold: { grip: \"\", at: [], thumb: \"\" },\n") && made.contains("two_hands, ahead, blade\"") && made.contains("For ahead it is front when the fingers go around what looks ahead, as around a flashlight, or top when they go around a grip below it")
     // The file says that of moss itself.
     assert !script.contains("Moss") && !script.contains("clips")
     // What someone filled in stays.
