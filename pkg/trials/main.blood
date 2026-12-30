@@ -42,7 +42,7 @@ priv fn often(dev: ichor.gpu.Device, g: Given) -> u8 needs { ichor.gpu.Gpu, std.
         if by > 0.0 { cloth.sheets[0].moved(math.Transform.from_rotation_translation(math.Quat.from_rotation_y(by * 0.1), math.Vec3.new(by * 0.003, by * 0.005, by * -0.002))) }
         let r = Room.new(dev, move cloth, g.word("shaders", "shaders"), pace_of(g))?
         let (held, now): (Vec<u32>, Vec<u32>) = ([], [])
-        let (most, since, crossed, first, lost, full, heard, pairs, stopped, stuck, zones, largest, tries, cuts, deep) = (0.0f32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, -1.0f32)
+        let (most, since, crossed, first, lost, full, heard, pairs, stopped, stuck, zones, largest, tries, work, cuts, deep) = (0.0f32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, -1.0f32)
         for f in 0..(g.num("seconds", 2.0) * r.pace).round().to_u32() {
             act(mut r, name, g, mut held)
             r.frame()?
@@ -59,6 +59,7 @@ priv fn often(dev: ichor.gpu.Device, g: Given) -> u8 needs { ichor.gpu.Gpu, std.
             zones += r.sheets.searches.zones
             largest = std.num.max(largest, r.sheets.searches.largest)
             tries = std.num.max(tries, r.sheets.searches.tries)
+            work = std.num.max(work, r.sheets.searches.work)
             if g.num("cuts", 0.0) > 0.0 {
                 let through_ = r.crossings()
                 if through_ > 0 { std.sys.Stdio.write_out("frame ${f + 1}: goes through itself at $through_ places\n")? }
@@ -70,7 +71,7 @@ priv fn often(dev: ichor.gpu.Device, g: Given) -> u8 needs { ichor.gpu.Gpu, std.
             pairs = std.num.max(pairs, r.sheets.searches.most_pairs)
             for p in points { for v in [p.x, p.y, p.z] { now.push(v.to_bits()) } }
         }
-        std.sys.Stdio.write_out("${k + 1}: longest $most, too long since frame $since, at most $crossed points beside a crossing, since frame $first, lost $lost, fullest list $full, heard $heard, pairs $pairs, stopped $stopped, stuck $stuck, zones $zones with up to $largest points, tried $tries times more, through itself at the end of $cuts frames, $deep mm inside of a solid at most, moving at the end ${r.sheets.moving(0).0}/${r.sheets.moving(0).1}, ${times_of(r.spent, [])}")?
+        std.sys.Stdio.write_out("${k + 1}: longest $most, too long since frame $since, at most $crossed points beside a crossing, since frame $first, lost $lost, fullest list $full, heard $heard, pairs $pairs, stopped $stopped, stuck $stuck, zones $zones with up to $largest points, tried $tries times more, work on them $work, through itself at the end of $cuts frames, $deep mm inside of a solid at most, moving at the end ${r.sheets.moving(0).0}/${r.sheets.moving(0).1}, ${times_of(r.spent, [])}")?
         if since > 0 { bad += 1 }
         if k == from_ { one = now.clone() } else {
             let same: u64 = 0

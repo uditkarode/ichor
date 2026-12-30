@@ -2240,6 +2240,9 @@ KERNEL_LINE(sheet_move) {
 // Two sides with less room between them than this share of how thick they are must not come any closer. Zones grow so often at most in a small step until that is so.
 #define ZONE_ROOM 0.02f
 #define ZONE_MOST 64u
+// One thread looks after all zones, so there is only so much of that in a frame: pairs that it looks at, and points that it moves four times as much. Cloth that lies crumpled on itself would
+// need more. When it is used up, pairs stay as the rounds leave them until the next frame.
+#define ZONE_WORK 32768u
 // Whether the two sides of a pair still come closer with hardly any room left between them, so that they would soon be through each other. `from_` is the side of the states after the step,
 // and `since` how many seconds of the turn have passed then.
 bool pair_breaks(FRAME, uint from_, SheetMeet m, float since) {
@@ -2452,38 +2455,56 @@ void move_zones(FRAME, uint from_, float since, float share) {
 KERNEL_LINE(sheet_zone) {
     if (px.x > 0u) return;
     bool ends = (push.c & 2u) != 0u;
-    uint count = F.plan[0].stops < push.d ? 0u : min(F.plan[0].stuck, STUCK_MOST), from_ = sheet_side(F, push.a & 1u);
+    uint count = F.plan[0].stops < push.d ? 0u : min(F.plan[0].stuck, STUCK_MOST), from_ = sheet_side(F, push.a & 1u), left = 0u, tries = 0u, work = F.held[HELD_WORK];
     float since = F.dt * float(push.a >> 8), share = asfloat(push.b);
     if (F.plan[0].stuck != 0u) F.plan[0].stuck = 0u;
+    if (work >= ZONE_WORK) {
+        if (ends) left = count;
+        count = 0u;
+    }
     for (uint k = 1u; k < count; k++) {
         uint one = F.stuck[k], at = k;
         for (; at > 0u && F.stuck[at - 1u] > one; at--) F.stuck[at] = F.stuck[at - 1u];
         F.stuck[at] = one;
     }
+    work += count * (count / 16u + 1u);
     for (uint k = 0u; k < count; k++) zone_joins(F, from_, F.stuck[k]);
-    if (count != 0u) move_zones(F, from_, since, share);
-    if (!ends || F.plan[0].zoned == 0u) return;
+    if (count != 0u) {
+        move_zones(F, from_, since, share);
+        work += 4u * F.plan[0].zoned;
+    }
 
-    uint left = 0u, tries = 0u;
-    bool goes_on = count != 0u;
+    bool goes_on = ends && count != 0u;
     while (goes_on) {
         goes_on = false;
         left = 0u;
         tries++;
-        for (uint k = 0u, had = F.plan[0].zoned; k < had; k++) {
+        uint broke = 0u;
+        for (uint k = 0u, had = F.plan[0].zoned; k < had && work < ZONE_WORK; k++) {
             uint i = F.stuck[STUCK_MOST + k];
             if (F.rests[F.bundle_of[i]].listed == 0u || (F.meet_counts[i] & MEETS_NONE) != 0u) continue;
             uint meets = F.at_turn[i].meets, own = meets & 255u, all_ = own + (meets >> 16);
+            work += all_ + 1u;
             for (uint l = 0u; l < all_; l++) {
                 uint slot = l < own ? i * PAIRS_MOST + l : F.hears[i * HEARS_MOST + l - own] >> 2;
                 if (!pair_breaks(F, from_, F.meets[slot], since + F.dt)) continue;
+                broke++;
                 if (zone_joins(F, from_, slot)) goes_on = true;
                 else if (l < own) left++;
             }
         }
-        if (tries == ZONE_MOST) break;
-        if (goes_on) move_zones(F, from_, since, share);
+        if (goes_on) {
+            move_zones(F, from_, since, share);
+            work += 4u * F.plan[0].zoned;
+        }
+        if (tries == ZONE_MOST || work >= ZONE_WORK) {
+            left = max(max(left, broke), 1u);
+            break;
+        }
     }
+    if (work != F.held[HELD_WORK]) atomic_add(F.held[HELD_WORK], work - F.held[HELD_WORK]);
+    if (left != 0u) atomic_add(F.held[HELD_STUCK], left);
+    if (!ends || F.plan[0].zoned == 0u) return;
     uint many = 0u, largest = 0u;
     for (uint k = 0u; k < F.plan[0].zoned; k++) {
         uint top = F.stuck[STUCK_MOST + k], size = 0u;
@@ -2495,7 +2516,6 @@ KERNEL_LINE(sheet_zone) {
     for (uint k = 0u; k < F.plan[0].zoned; k++) F.zones[F.stuck[STUCK_MOST + k]].top = 0u;
     F.plan[0].zoned = 0u;
     atomic_add(F.held[HELD_ZONES], many);
-    atomic_add(F.held[HELD_STUCK], left);
     atomic_most(F.held[HELD_LARGEST], largest);
     atomic_most(F.held[HELD_TRIES], tries);
 }
