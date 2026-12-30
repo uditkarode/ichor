@@ -39,6 +39,10 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.F
         dress(g)?
         return 0
     }
+    if name == "kept" {
+        kept()?
+        return 0
+    }
     let dev = ichor.gpu.Gpu.open(Set.new(), g.word("keeps", "build"))?
     defer ichor.gpu.Gpu.close(dev)
     if name == "check" { return if check(dev, g.word("shaders", "shaders"), g.word("only", ""), g.word("film", ""))? == 0 { 0 } else { 1 } }
