@@ -17,6 +17,9 @@ CLIPS = {"man": "man", "woman": "woman", "child": "woman"}
 TRUNK = ("Spine", "Spine1", "Spine2")
 # Degrees that a shoulder may lie off the way of the standard one to count as raised, and a hand off its forearm to count as bent.
 MOST_RAISED, MOST_BENT = 35, 45
+# Where the joint of a shoulder is that a body lacks: how far from the middle between both arms to its arm, and how much higher, as a
+# share of the height of the body.
+MADE_SHOULDER, MADE_HIGHER = 0.35, 0.01
 SIDES = (("L", 1.0), ("R", -1.0))
 
 
@@ -277,7 +280,7 @@ def arm(body, rig, std, at, made, s, shoulders):
     if name("Clavicle") in rig.of:
         at[name("Clavicle")] = rig.at[rig.of[name("Clavicle")]]
     else:
-        at[name("Clavicle")] = shoulders + (at[name("UpperArm")] - shoulders) * 0.35 + [0, 0.01 * body.height, 0]
+        at[name("Clavicle")] = shoulders + (at[name("UpperArm")] - shoulders) * MADE_SHOULDER + [0, MADE_HIGHER * body.height, 0]
         made.append(name("Clavicle"))
     way = lambda p: sum(np.linalg.norm(p(name(b)) - p(name(a))) for a, b in (("UpperArm", "Forearm"), ("Forearm", "Hand")))
     at |= {b: rig.at[rig.of[b]] for b in std.names if b.startswith(name("Finger")) and b in rig.of}

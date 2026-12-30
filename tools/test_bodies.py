@@ -397,6 +397,17 @@ class Bodies(Case):
             body = Body()
         self.assertTrue(self.check(body, SAID | {"bones": SAID["bones"] | {"leftShoulder": None}})["ok"])
 
+    def test_a_shoulder_that_is_made_is_told(self):
+        line = lambda s: f"{s}Shoulder, so it is put at 35% of the way from the middle between both arms to {s}UpperArm, and 1% of the height of the body above that. It does not rise with the arm"
+        for gone in ([], ["right"], ["left", "right"]):
+            lacks = self.check(said=SAID | {"bones": SAID["bones"] | {f"{s}Shoulder": None for s in gone}})["lacks"]
+            self.assertEqual([x for x in lacks if "Shoulder" in x], [line(s) for s in gone])
+        self.add(self.folder / "man.glb")
+        at, high = self.figure()[1], 1.78
+        np.testing.assert_allclose(at["L Clavicle"], [0.35 * 0.17, 1.4 + 0.01 * high, -0.02], atol=2e-3)
+        lacks = self.check(said=SAID | {"bones": SAID["bones"] | {"rightToes": None}})["lacks"]
+        self.assertIn("rightToes, so its feet bend where those of most people do", lacks)
+
     def test_a_hand_with_few_knuckles_says_where_it_points(self):
         for bones, points in (([], "the farthest of what moves with it"), (["leftIndexProximal"], "leftIndexProximal")):
             gone = {f"left{f}Proximal": None for f in ("Index", "Middle", "Ring", "Little") if f"left{f}Proximal" not in bones}
@@ -763,6 +774,11 @@ class Clips(Case):
         self.assertNotIn("notes", self.add(self.body(SALUTE, "hello", said)))
         notes = self.add(self.body(SALUTE, "hello", said | {"mood": "glad", "hight": "seat"}))["notes"]
         self.assertEqual(notes, ["moves.glb: left out mood, hight in the extras of the clip 'hello'. It can say does, speed, loops, way, height, stands there"])
+
+    def test_a_shoulder_that_is_made_is_told(self):
+        bones = {b: n for b, n in SAID["bones"].items() if b != "leftShoulder"}
+        notes = self.add(self.body(SALUTE, said={"bones": bones}), name="hello", does="salutes", speed=0.0, loops="no")["notes"]
+        self.assertEqual(notes, ["the file lacks leftShoulder, so it is put at 35% of the way from the middle between both arms to leftUpperArm, and 1% of the height of the body above that"])
 
     def test_a_hand_without_knuckles_says_where_it_points(self):
         bones = {b: n for b, n in SAID["bones"].items() if "Proximal" not in b or "Thumb" in b}

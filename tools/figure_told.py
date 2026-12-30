@@ -12,6 +12,7 @@ import numpy as np
 
 import licenses
 from figure_bones import MORE, REQUIRED, STANDARD, Rig
+from figure_fit import MADE_HIGHER, MADE_SHOULDER
 from figure_read import Refused, inside, opened
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -606,6 +607,12 @@ def hands(bones):
     return out
 
 
+def shoulders(bones):
+    """Where the shoulders are that nobody states."""
+    where = f"so it is put at {MADE_SHOULDER:.0%} of the way from the middle between both arms to"
+    return [f"{s}Shoulder, {where} {s}UpperArm, and {MADE_HIGHER:.0%} of the height of the body above that" for s in ("left", "right") if f"{s}Shoulder" not in bones]
+
+
 def lacking(model, told):
     """What a body could have beside what it needs, and what follows from doing without it."""
     has, out = told.bones, []
@@ -615,9 +622,11 @@ def lacking(model, told):
         out.append("bones of the fingers, so its hands keep the shape that they have")
     elif lost := [b for b in fingers if b not in has]:
         out.append(f"the fingers {', '.join(lost)}, which keep the shape that they have")
-    for b, what in (("neck", "so the skin of its neck is shared out by height"), ("leftShoulder", "so its shoulders do not rise with the arms"), ("leftToes", "so its feet bend where those of most people do")):
-        if b not in has:
-            out.append(f"{b.replace('left', 'left and right ')}, {what}")
+    if "neck" not in has:
+        out.append("neck, so the skin of its neck is shared out by height")
+    out += [f"{x}. It does not rise with the arm" for x in shoulders(has)]
+    if toes := [b for b in ("leftToes", "rightToes") if b not in has]:
+        out.append(f"{' and '.join(toes)}, so its feet bend where those of most people do")
     if not all(b in has for b in ("chest", "upperChest")):
         out.append(f"{' and '.join(b for b in ('chest', 'upperChest') if b not in has)}, so the skin of its trunk is shared out by height")
     if not all(b in has for b in ("leftEye", "rightEye")):
