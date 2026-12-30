@@ -2066,8 +2066,9 @@ priv fn Renderer.aim_clouds(mut r: Renderer, seconds: f32, fresh: bool) {
     if r.clouds.part == 0 { r.clouds.shift[r.clouds.out] = r.drift() }
 }
 
-/// Draws the clouds' shadows before `prepare`, and their picture after it.
-priv fn Renderer.draw_clouds(mut r: Renderer, w: Work, fresh: bool) needs { ichor.gpu.Gpu } {
+/// Draws the next part of the clouds, alongside prepare when it
+/// leaves the light above and below them alone.
+priv fn Renderer.draw_clouds(mut r: Renderer, w: Work, fresh: bool, together: bool, mut group: Vec<Task>) needs { ichor.gpu.Gpu } {
     if r.look.clouds <= 0.0 { return }
     if r.settings.low && !fresh && r.steady >= CLOUD_MAP_PARTS && r.frame % 2 == 1 { return }
     let .Some(kernel) = r.kernels.made.get_view("draw_clouds") else { return }
@@ -2089,11 +2090,17 @@ priv fn Renderer.draw_clouds(mut r: Renderer, w: Work, fresh: bool) needs { icho
     if r.cloud_done[r.clouds.out] != .Some(picture) {
         let same = r.cloud_done[r.clouds.new] == .Some(picture)
         r.cloud_done[r.clouds.out] = .None
-        let name = if same { "copy_clouds" } else { "draw_clouds" }
-        let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, name, r.steps.len())
-        for i in 0..grids { ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [r.clouds.part + i, stride, if same { 1 } else { 0 }, 0], side, side) }
-        ichor.gpu.Gpu.end_pass(pass, r.dev)
-        r.steps.push(name.clone())
+        if together {
+            for i in 0..grids {
+                group.push(Task { name: "draw_clouds", push: [r.clouds.part + i, stride, if same { 1 } else { 0 }, 0], over: .Threads { width: side, height: side } })
+            }
+        } else {
+            let name = if same { "copy_clouds" } else { "draw_clouds" }
+            let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, name, r.steps.len())
+            for i in 0..grids { ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [r.clouds.part + i, stride, if same { 1 } else { 0 }, 0], side, side) }
+            ichor.gpu.Gpu.end_pass(pass, r.dev)
+            r.steps.push(name.clone())
+        }
     }
     r.clouds.part += parts
     if r.clouds.part >= CLOUD_MAP_PARTS {
@@ -2168,9 +2175,12 @@ priv fn Renderer.steps_sky(mut r: Renderer, w: Work, fresh: bool) needs { ichor.
             r.shadow = .Some(now)
         }
     }
-    let groups: Vec<Vec<Task>> = [[task_with("prepare", r.reuse_sky_light(), 1, 1), task("place_lamps", std.num.max(r.world.lamp_count, r.world.lamps_near), 1)]]
-    r.run(w, "prepare", groups)
-    r.draw_clouds(w, fresh)
+    let reuse = r.reuse_sky_light()
+    let groups: Vec<Vec<Task>> = [[task_with("prepare", reuse, 1, 1), task("place_lamps", std.num.max(r.world.lamp_count, r.world.lamps_near), 1)]]
+    let together = reuse != 0 && !r.apart
+    if !together { r.run(w, "prepare", groups) }
+    r.draw_clouds(w, fresh, together, mut groups[0])
+    if together { r.run(w, "prepare", groups) }
 }
 
 /// Makes room for rain and finds out what it falls on, when it begins or everything is new. Returns whether that is so.
@@ -3640,5 +3650,28 @@ test "the light above and below the clouds lasts until the sky, cover or city li
         let _ = r.finish(w)?
         r.start_over()?
         assert r.reuse_sky_light() == 0
+    }
+}
+
+test "clouds can draw alongside prepare only when their light is ready" {
+    provide { ichor.gpu.NoCard, std.sys.Host } {
+        let dev = ichor.gpu.Gpu.open(Set.new(), "")?
+        defer ichor.gpu.Gpu.close(dev)
+        let scene = ichor.scene.Scene.new()
+        let view_ = scene.view
+        let world = World.load(dev, move scene, 64, "shaders")?
+        let r = Renderer.new(dev, move world, view_, Settings { width: 160, height: 96, own_denoiser: true }, "shaders")?
+        r.look.clouds = 0.55
+        r.look.wind = 8.0
+        let _ = r.draw(0.016)?
+        assert r.steps.contains("draw_clouds")
+        let _ = r.draw(0.016)?
+        assert r.clouds.part != 0 && r.steps.contains("prepare") && !r.steps.contains("draw_clouds")
+        r.look.warmth += 0.01
+        let _ = r.draw(0.016)?
+        assert r.steps.contains("draw_clouds")
+        r.look.sun_height += 0.002
+        let _ = r.draw(0.016)?
+        assert r.steps.contains("sky_map") && r.steps.contains("draw_clouds")
     }
 }
