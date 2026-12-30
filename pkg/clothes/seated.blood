@@ -77,7 +77,7 @@ test "what was draped on someone is on them, and not on an arm or a leg that is 
             let points = d.sheets[n].points.clone()
             let fit = d.fit(n).settled(points, stands)
             assert fit.seats.len() == outfit[n].0.sits.len() && [x.limb for x in fit.sleeves] == limbs
-            assert fit.off(points, stands).len() == 0
+            for x in fit.off(points, stands) { std.test.fail_msg("${x.0} is ${x.1} m away") }
             // The other limb is where it was, and with it the piece that goes around it.
             let elsewhere = stands.clone()
             for k in 0..3u64 { elsewhere.limbs[limbs[0].to_u64()][k] = elsewhere.limbs[limbs[0].to_u64()][k].add(math.Vec3.Z.scale(0.4)) }

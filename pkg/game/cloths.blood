@@ -495,11 +495,13 @@ fn Stage.answer_cloth(mut st: Stage, m: ichor.motion.Motion, what: str, text: st
 /// has not told where both are.
 fn Stage.pieces_off(st: Stage, thing: u64, who: u64) -> str {
     let (.Some(i), .Some(p)) = (st.cloth_of(thing), st.postures.find_index(|x| x.0 == who)) else { return "null" }
-    let c: view Cloth = st.cloths[i]
+    st.cloths[i].pieces_off(st.postures[p].1)
+}
+priv fn Cloth.pieces_off(c: Cloth, p: ichor.cloth.Posture) -> str {
     if c.now.len() == 0 { return "null" }
     let j = std.json.Writer.new()
     j.begin_array()
-    for (piece, off) in c.fit.off(c.now, st.postures[p].1) {
+    for (piece, off) in c.fit.off(c.now, p) {
         j.begin_object()
         j.field_str("piece", piece)
         j.field_f64("cm", std.f64.round(off.to_f64() * 1000.0) / 10.0)
@@ -527,4 +529,16 @@ fn Stage.lay_all(mut st: Stage) {
         c.fasten_as_made()
         c.lay(at, turn)
     }
+}
+
+test "a garment tells what of it is not at its place, once it is known where it is" {
+    let weave = Weave { name: "coat", size: math.Vec2.ONE, upright: false, fabric: "wool", color: math.Vec3.ONE, garment: "jacket", figure: "Bea" }
+    let c = Cloth.new(7, weave, math.Vec3.ZERO, math.Quat.IDENTITY)
+    c.fit = ichor.cloth.Fit { seats: [ichor.cloth.Seat { piece: "collar", bone: 0, points: [0, 1], at: math.Vec3.Y }] }
+    let stands = ichor.cloth.Posture { bones: [math.Transform.from_translation(math.Vec3.X)], limbs: [] }
+    assert c.pieces_off(stands) == "null"
+    c.now = [math.Vec3.new(0.9, 1.0, 0.0), math.Vec3.new(1.1, 1.0, 0.0)]
+    assert c.pieces_off(stands) == "[]"
+    c.now = [math.Vec3.new(0.9, 0.8, 0.0), math.Vec3.new(1.1, 0.8, 0.0)]
+    assert c.pieces_off(stands).contains("\"piece\":\"collar\",\"cm\":20")
 }

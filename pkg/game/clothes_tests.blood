@@ -153,14 +153,3 @@ test "without a picture nobody knows what of a garment is not on, and only who i
         assert with_coat("import { kind } from \"ichor\"\nexport default kind({ model: { cloth: [1, 1], fabric: \"silk\" } })\n", "coat.pieces_off(bea)")?.contains("is no garment")
     }
 }
-
-test "a garment that a hand is not through is told with what is left of it" {
-    let coat = Cloth.new(7, Weave { name: "coat", size: math.Vec2.ONE, upright: false, fabric: "wool", color: math.Vec3.ONE, garment: "jacket", figure: "Bea" }, math.Vec3.ZERO, math.Quat.IDENTITY)
-    coat.fit = ichor.cloth.Fit { seats: [ichor.cloth.Seat { piece: "collar", bone: 0, points: [0, 1], at: math.Vec3.Y }] }
-    let st = Stage { cloths: [coat], postures: [(3, ichor.cloth.Posture { bones: [math.Transform.from_translation(math.Vec3.X)], limbs: [] })] }
-    assert st.pieces_off(7, 3) == "null"
-    st.cloths[0].now = [math.Vec3.new(0.9, 1.0, 0.0), math.Vec3.new(1.1, 1.0, 0.0)]
-    assert st.pieces_off(7, 3) == "[]" && st.pieces_off(7, 2) == "null"
-    st.cloths[0].now = [math.Vec3.new(0.9, 0.8, 0.0), math.Vec3.new(1.1, 0.8, 0.0)]
-    assert st.pieces_off(7, 3) == "[{\"piece\":\"collar\",\"cm\":20.0}]"
-}

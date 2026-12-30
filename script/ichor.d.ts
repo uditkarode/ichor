@@ -706,7 +706,7 @@ declare module "ichor" {
     readonly grips: Grips
     /**
      * For a garment that is a thing: what of it is not where it belongs on someone, with the centimeters that are left. It is on when nothing is: what holds it
-     * lies at its place, and hands and feet are out of its sleeves and legs, or up to 8 cm inside. `null` while there is no picture that moves cloth, as in ichor try.
+     * lies at its place, and hands and feet are through its sleeves and legs to within 8 cm. `null` while there is no picture that moves cloth, as in ichor try.
      * @example
      * if (coat.pieces_off(self)?.length === 0) self.wear([...self.wears, { garment: "jacket", thing: "coat", as_it_is: true }])
      */
