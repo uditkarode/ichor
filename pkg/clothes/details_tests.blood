@@ -366,6 +366,24 @@ test "what is folded below a seam ends with it, and shows softly where no stitch
     }
 }
 
+test "puckers end some millimeters after the last stitches, also in a wide fold" {
+    provide { std.sys.Host } {
+        let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+        let r = Relief.new(g)
+        let i = g.find("waistband") ?? 0
+        let count: u64 = 0
+        for h in g.hems {
+            if h.edge.piece != i || h.fold < 0.03 { continue }
+            count += 1
+            let b = r.bands[band_with(r, i, h.edge.edge)]
+            let spread: fn(Band, f32) -> f32 = { b, d => let sum: f32 = 0.0; for k in 0..400u32 { let v = b.pucker(0.02 + k.to_f32() * 0.002, d); sum += v * v / 400.0 }; std.f32.sqrt(sum) }
+            let (near, far_) = (spread(b, h.sewing.inset + 0.003), spread(b, h.fold * 0.75))
+            if near < 0.0001 || far_ > near * 0.2 { std.test.fail_msg("puckers are $near m high beside the stitches, and $far_ m far from them") }
+        }
+        assert count == 1
+    }
+}
+
 test "the hem is twisted like a rope: ridges 1 to 2 mm high and 6 to 20 mm apart, and a fold that goes in and out with them" {
     provide { std.sys.Host } {
         let g = load_garment("assets/clothes/jeans/jeans.garment.json")?

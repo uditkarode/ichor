@@ -719,8 +719,9 @@ fn Band.pucker(b: Band, s: f32, d: f32) -> f32 {
     let far_up = std.f32.max(d - f.wide * (0.35 + 0.9 * chance(b.seed + 91, ridge.to_i64())), 0.0) / 0.006
     let rope = 1.55 * high * std.f32.pow(up, 0.7) * std.f32.exp(-far_up * far_up) - 0.5
     let wave = loose + (rope + 0.35 * loose - loose) * f.twist
-    // Cloth is held where it is stitched, and stands up between and beside that.
-    let here = if d < 0.0 { 0.75 * std.f32.exp(d / 0.008) } else if d <= f.wide { 1.0 } else { 0.8 * std.f32.exp((f.wide - d) / 0.009) }
+    // Cloth is held where it is stitched, and stands up between and beside that. In a fold that goes on far beyond its last row it lies flat again.
+    let end = std.f32.min(f.wide, f.sewing.inset + f.sewing.gap * (std.num.max(f.sewing.rows, 1) - 1).to_f32() + 0.004)
+    let here = if d < 0.0 { 0.75 * std.f32.exp(d / 0.008) } else if d <= end { 1.0 } else { (if end < f.wide { 1.0f32 } else { 0.8 }) * std.f32.exp((end - d) / 0.009) }
     for k in 0..f.sewing.rows {
         let off = (d - f.sewing.inset - f.sewing.gap * k.to_f32()) / 0.0016
         here *= 1.0 - 0.45 * std.f32.exp(-off * off)
