@@ -17,6 +17,7 @@ from unittest import mock
 import numpy as np
 from PIL import Image
 
+import hair
 import people_labels
 import poses
 import scans
@@ -173,6 +174,23 @@ class Laid(Case):
         self.assertGreater(green[high > 1.5].min(), 200)
         self.assertLess(green[high < 1.3].max(), 50)
         self.assertEqual(a[..., 2].max(), 0)
+
+
+class Hair(unittest.TestCase):
+    def test_skin_behind_hair_has_none(self):
+        across, down = (x.ravel() for x in np.meshgrid(np.linspace(0, 1, 12), np.linspace(0, 1, 12)))
+        skin = np.column_stack([across * 0.03, down * 0.03, 0 * across])
+        # Skin has the left half of the picture, and a sheet that hangs 2 mm in front of it the right half.
+        pos, uv = np.concatenate([skin, skin + (0, 0, 0.002)]), np.concatenate([np.column_stack([x + across * 0.4, down]) for x in (0.05, 0.55)])
+        share = hair.hair_at(pos, uv, np.repeat([[0.0, 1.0]], 64, 0).repeat(32, 1))
+        self.assertEqual(share[:144].max(), 0)
+        self.assertGreater(share[144:].min(), 0.3)
+
+    def test_the_shade_under_hair_ends_with_the_paint(self):
+        uv, tris = np.array([[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]), np.array([[0, 1, 2], [0, 2, 3]])
+        much = hair.covered(Image.new("RGB", (64, 64)), uv, tris, np.ones(4), np.repeat([[0.0, 1.0]], 64, 0).repeat(32, 1))[..., 0]
+        self.assertEqual(much[:, :32].max(), 0)
+        self.assertGreater(much[10:54, 35:54].min(), 0.95)
 
 
 class Bodies(Case):

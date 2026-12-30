@@ -315,32 +315,34 @@ def linear(img):
     return (np.asarray(img.convert("RGB")).astype(np.float32) / 255) ** 2.2
 
 
-def cover(pos, nor, uv, tris, img, hair, ways, style, change=None, seed=1, details=DETAILS):
+def cover(pos, nor, uv, tris, img, hair, painted, ways, style, change=None, seed=1, details=DETAILS):
     """Hair for any surface with y up, in meters. `img` is its color texture, `uv` has its origin at the top left, `hair` says for each
-    vertex from 0 to 1 whether there is hair, `ways` which way it runs, as `Surface` has it, and `style` is one of STYLES, with values
-    that `change` replaces. Returns a small texture with the colors of the strands; for each of `details` the positions, normals,
-    tangents with four numbers, uv, triangles, and the vertex of the surface that each vertex moves with; and the color
-    texture with the hair darker, as it is between strands. The material needs extras
+    vertex from 0 to 1 whether there is hair, `painted` is a picture of that, `ways` which way it runs, as `Surface` has it, and
+    `style` is one of STYLES, with values that `change` replaces. Returns a small texture with the colors of the strands; for each
+    of `details` the positions, normals, tangents with four numbers, uv, triangles, and the vertex of the surface that each vertex
+    moves with; and the color texture with the hair darker, as it is between strands. The material needs extras
     {"layer": "strands"}."""
     rng = np.random.default_rng(seed)
     if "color" in (change or {}):
-        img = recolored(img, uv, tris, hair, change["color"])
+        img = recolored(img, covered(img, uv, tris, hair, painted), change["color"])
     s = Surface(pos, nor, uv, tris, linear(img), hair, ways, rng)
     strands = groom(s, style, change or {}, rng)
     made = []
     for much in details:
         p, n, along, at, from_, t = ribbons(strands, *much)
         made.append((p, n, np.column_stack([along, np.ones(len(along))]), at, t, from_))
-    return color_picture(strands), made, shaded(img, uv, tris, hair, (change or {}).get("under", 0.72) * s.gaps)
+    return color_picture(strands), made, shaded(img, covered(img, uv, tris, hair, painted), (change or {}).get("under", 0.72) * s.gaps)
 
 
 # --- Figures
 
 
 def hair_at(pos, uv, share):
-    """How much hair there is at each vertex, out of a picture. Its edge gets a few millimeters wide."""
+    """How much hair there is at each vertex, out of a picture. Its edge gets a few millimeters wide on the side of the hair, so
+    that skin which hair hangs in front of has none."""
     at = np.clip((uv % 1 * share.shape[0]).astype(int), 0, share.shape[0] - 1)
-    return share[at[:, 1], at[:, 0]][cKDTree(pos).query(pos, 24)[1]].mean(1)
+    own = share[at[:, 1], at[:, 0]]
+    return np.minimum(own, own[cKDTree(pos).query(pos, 24)[1]].mean(1))
 
 
 def image_of(g, material):
@@ -443,9 +445,10 @@ def grow(path):
     img = picture(path.parent / image_of(g, part["material"])["uri"]).convert("RGB")
     look = who.material(told_of(g, part))
     labels = who.labels(look["labels"])
-    where = hair_at(pos, uv, labels.share(len(labels.at), part=(None, "whorl"), **{"is": "hair"}))
+    painted = labels.share(len(labels.at), part=(None, "whorl"), **{"is": "hair"})
+    where = hair_at(pos, uv, painted)
     change |= whorl_in(pos, labels.which(part="whorl")[labels.of(uv)])
-    colors, levels, scalp = cover(pos, nor, uv, tris, img, where, people_labels.ways(who.folder / look["strands"], WAYS), style, change, sum(path.stem.encode()))
+    colors, levels, scalp = cover(pos, nor, uv, tris, img, where, painted, people_labels.ways(who.folder / look["strands"], WAYS), style, change, sum(path.stem.encode()))
     out = put_on(g, data, path, part, (colors, scalp))
     # Hair makes somebody taller.
     said = g["skins"][0]["extras"]
@@ -493,7 +496,7 @@ def grow_scan(path):
     img = picture(path.parent / image_of(g, part["material"])["uri"]).convert("RGB")
     # A scan without a skeleton is some way off, and has one mesh for all distances.
     details = DETAILS if "skins" in g else DETAILS[1:2]
-    colors, levels, scalp = cover(pos @ turn, nor @ turn, uv, read(part["indices"]).reshape(-1, 3).astype(np.int64), img, green[at[:, 1], at[:, 0]], ways, style, change, sum(path.stem.encode()), details)
+    colors, levels, scalp = cover(pos @ turn, nor @ turn, uv, read(part["indices"]).reshape(-1, 3).astype(np.int64), img, green[at[:, 1], at[:, 0]], green, ways, style, change, sum(path.stem.encode()), details)
     out = put_on(g, data, path, part, (colors, scalp))
     for mesh, (p, n, along, *more) in zip(g["meshes"], levels):
         strands = strands_of(out, (p @ turn.T, n @ turn.T, np.column_stack([along[:, :3] @ turn.T, along[:, 3]]), *more))
@@ -504,8 +507,8 @@ def grow_scan(path):
     return f"{path.stem}: {style}, {[len(x[4]) for x in levels]} triangles"
 
 
-def covered(img, uv, tris, hair):
-    """How much hair there is at each point of a picture."""
+def covered(img, uv, tris, hair, painted):
+    """How much hair there is at each point of a picture, and none where none is `painted`."""
     size = 1024
     out = Image.new("L", (size, size))
     pen = ImageDraw.Draw(out)
@@ -513,17 +516,18 @@ def covered(img, uv, tris, hair):
     corners = (uv[tris] - np.floor(uv[tris].min(1, keepdims=True))) * size
     for points, h in zip(corners, smooth(hair[tris].mean(1) * 1.6 - 0.6)):
         pen.polygon([tuple(p) for p in points], fill=int(h * 255))
-    return np.asarray(out.resize(img.size, Image.BILINEAR))[..., None] / np.float32(255)
+    edge = Image.fromarray(ndimage.gaussian_filter(np.asarray(painted, np.float32), len(painted) / 500)).resize(img.size, Image.BILINEAR)
+    return np.asarray(out.resize(img.size, Image.BILINEAR))[..., None] / np.float32(255) * np.clip(np.asarray(edge) * 2 - 1, 0, 1)[..., None]
 
 
-def shaded(img, uv, tris, hair, much):
-    """A color texture with the hair darker by the share `much`, as it is between strands."""
-    return Image.fromarray((np.asarray(img.convert("RGB")) * (1 - much * covered(img, uv, tris, hair))).astype(np.uint8))
+def shaded(img, share, much):
+    """A color texture with the hair, of which each point has a `share`, darker by `much`, as it is between strands."""
+    return Image.fromarray((np.asarray(img.convert("RGB")) * (1 - much * share)).astype(np.uint8))
 
 
-def recolored(img, uv, tris, hair, color):
+def recolored(img, share, color):
     """A color texture whose hair has another color, with less than all of the light and dark that it had."""
-    share, light = covered(img, uv, tris, hair), (np.asarray(img.convert("RGB")) / np.float32(255)) ** 2.2
+    light = (np.asarray(img.convert("RGB")) / np.float32(255)) ** 2.2
     lum = light.mean(2, keepdims=True)
     own = np.clip(lum / np.median(lum[share > 0.9]), 0.25, 3.0) ** 0.8
     light = light * (1 - share) + share * own * np.float32(color)
