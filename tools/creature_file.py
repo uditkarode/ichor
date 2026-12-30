@@ -8,11 +8,11 @@ import json
 import numpy as np
 
 import licenses
-from figure_read import Refused
+from figure_read import Refused, no_glass
 
 FRONTS = {"+x": (1.0, 0.0, 0.0), "-x": (-1.0, 0.0, 0.0), "+z": (0.0, 0.0, 1.0), "-z": (0.0, 0.0, -1.0)}
 ENDS, SIDES, BENDS = ("front", "hind"), ("left", "right"), ("ahead", "back")
-# What a material is. Hide neither shines like metal nor glows.
+# What a material is. Only a thing shines like metal or lets light through, and only eyes and things glow.
 MATERIALS = ("hide", "hair", "eyes", "mouth", "thing", "nothing")
 IS = "what it is: hide for skin, short fur, feathers, claws and horn, hair for sheets with pictures of long hair, eyes, mouth for teeth and tongue, a thing that it wears, or nothing to leave it out"
 # The clips in which the feet carry it over the ground, those that go somewhere, and all that a clip can do.
@@ -333,6 +333,8 @@ class Told:
             look = self.model.looks[has[n][0].look] if n != NO_MATERIAL else None
             if look and "color" in look.lost and out[n] != "nothing":
                 self.no(f"materials.{n}", f'needs the picture of its color: {look.lost["color"]}. "nothing" leaves the material out')
+            if look and out[n] == "thing" and (why := no_glass(look)):
+                self.no(f"materials.{n}", why)
         return out
 
     def all_clips(self):

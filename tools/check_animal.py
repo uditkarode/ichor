@@ -16,6 +16,7 @@ import sys
 import tempfile
 
 import numpy as np
+from PIL import Image
 from scipy.spatial.transform import Rotation
 
 import creature_add
@@ -319,6 +320,46 @@ def left_out(t):
     assert t.says(TOLD)["notes"] == ["boxes.glb: left out lines and points of 1 mesh: skin. They have no surface"]
 
 
+def light_through(t):
+    """Light goes through a thing as the model says, and what else lets some through goes without and is told."""
+
+    def lets(material, much=1, **more):
+        def change(g):
+            corners = g["accessors"][g["meshes"][0]["primitives"][0]["attributes"]["POSITION"]]
+            g["accessors"].append({k: v for k, v in corners.items() if k not in ("min", "max")} | {"type": "VEC2"})
+            for p in g["meshes"][0]["primitives"]:
+                p["attributes"]["TEXCOORD_0"] = len(g["accessors"]) - 1
+            g |= {"images": [{"uri": "holes.png"}], "textures": [{"source": 0}]}
+            m = g["materials"][material]
+            m["pbrMetallicRoughness"] |= {"metallicFactor": 0, "baseColorTexture": {"index": 0}}
+            m |= {"extensions": {"KHR_materials_transmission": {"transmissionFactor": much}}} | more
+
+        model(t.path)
+        changed(t.path, change)
+
+    def made():
+        g = json.loads((t.game / "assets/figures/boxes/boxes.gltf").read_text())
+        through = {m["extras"]["layer"]: m.get("extensions", {}).get("KHR_materials_transmission") for m in g["materials"]}
+        assert ("KHR_materials_transmission" in g.get("extensionsUsed", [])) == any(through.values())
+        return through, {m["extras"]["layer"]: m.get("alphaMode") for m in g["materials"]}
+
+    Image.fromarray(np.dstack([np.full((16, 16, 3), 90), np.tile(np.arange(16) * 17, (16, 1))]).astype(np.uint8)).save(t.path.parent / "holes.png")
+    lets(1)
+    assert "notes" not in t.says(TOLD) and made()[0] == {"hide": None, "thing": {"transmissionFactor": 1.0}}
+    for much, more, words in (
+        (0.4, {}, "lets 40% of the light through"), (1, {"emissiveFactor": [0, 1, 0]}, "is glass and gives off light"), (1, {"alphaMode": "MASK"}, "is glass with holes"),
+    ):  # fmt: skip
+        lets(1, much, **more)
+        t.refuses(TOLD, "materials.collar", words)
+    lets(1, 0, alphaMode="MASK")
+    assert "notes" not in t.says(TOLD) and made() == ({"hide": None, "thing": None}, {"hide": None, "thing": "MASK"})
+    lets(0, 0.4, alphaMode="MASK")
+    for word in ("hide", "hair", "eyes", "mouth"):
+        assert t.says(but("materials", "coat", to={"is": word}))["notes"] == ['boxes.glb: left out the light through 1 material: coat. Here it goes only through what is a "thing"']
+        assert made() == ({word: None, "thing": None}, {word: "MASK", "thing": None})
+    assert "notes" not in t.says(but("materials", "coat", to={"is": "nothing"}))
+
+
 def lost_pictures(t):
     """Pictures that can't be had are told, and that of a color is needed."""
 
@@ -369,7 +410,7 @@ def lent(t):
 
 
 def main():
-    for check in (first_time, whole, one_missing, wrong, other_ways, on_the_ground, that_goes, poses, left_out, lost_pictures, lent):
+    for check in (first_time, whole, one_missing, wrong, other_ways, on_the_ground, that_goes, poses, left_out, light_through, lost_pictures, lent):
         with tempfile.TemporaryDirectory() as folder:
             check(Trial(pathlib.Path(folder)))
         print("ok", check.__name__, flush=True)

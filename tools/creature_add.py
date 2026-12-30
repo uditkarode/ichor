@@ -44,6 +44,9 @@ def make(model, told, to, name, find, sheet):
     model.parts = [p for p in model.parts if words[-1 if p.look is None else p.look] != "nothing"]
     if not model.parts:
         raise told.refused([Refused("materials leaves everything out")])
+    clear = [n for k, n in enumerate(names) if words[k] not in (None, "thing", "nothing") and model.looks[k].passes > 0]
+    if clear:
+        model.left_out.append(figure_read.left_out(model.path.name, "the light through", "material", clear, 'Here it goes only through what is a "thing"'))
     own = creature.Creature(model, told)
     own.words = words
     slips = {m.label: (m.speed, m.ground_speed()) for m in own.clips if m.does in creature_file.GAITS}

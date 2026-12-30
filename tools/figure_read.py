@@ -59,6 +59,20 @@ class Look:
         self.alpha, self.cutoff, self.two_sided, self.passes, self.passes_by_picture, self.extras = "OPAQUE", 0.5, False, 0.0, False, {}
 
 
+def no_glass(look):
+    """Why the engine can't show the light that goes through a material, or an empty text. There it goes through all of a material or through none
+    of it, and glass does nothing else."""
+    # No light goes through metal.
+    if look.passes <= 0 or (look.metallic >= 1 and look.metal is None):
+        return ""
+    part = "as much light through as a picture says" if look.passes_by_picture else f"{look.passes:.0%} of the light through" if look.passes < 1 else "light through where it is no metal" if look.metallic > 0 else ""
+    if part:
+        return f"lets {part}, and here light goes through all of a material or through none of it. Give it the transmission 1 and no metal in the model, or the transmission 0"
+    if max(look.glow) > 0:
+        return "is glass and gives off light, and glass here only lets light through. Take its transmission or its emission out of the model"
+    return "is glass with holes, which can't be shown. Take its transmission or its holes out of the model" if look.alpha == "MASK" else ""
+
+
 class Part:
     """A mesh with one material. `joints` are nodes, and `inverse` has where each of them was when the skin was bound."""
 
