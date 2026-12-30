@@ -121,7 +121,8 @@ priv fn read_sealed(file: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.I
 /// How many versions of a shader keep their files. Counting rays needs a second one beside the usual.
 priv const VERSIONS: u64 = 2
 
-/// Writes what the driver made of a `version` of a shader to a file in `folder`, and drops all but the newest `VERSIONS` of that shader.
+/// Writes what the driver made of a `version` of a shader to a file in `folder`, and drops all but the `VERSIONS` of that shader that
+/// were used last.
 ///
 /// With a file for each, a new state of the shaders costs only those that changed, and engines that run at the same time can add to
 /// one folder.
@@ -147,8 +148,11 @@ priv fn State.versions_folder(s: State) -> str needs { std.Unsafe } { std.path.j
 
 /// The driver looks into the cache first, and checks by itself whether what is there still fits.
 priv fn State.begin_making(s: State, mut d: Desk, shader: str, version: u64) -> Making needs { Sys, Call, std.Unsafe, std.sys.Fs } {
-    let kept: Vec<u8> = try { read_sealed(std.path.join(s.versions_folder(), "$shader.$version"))? } catch { _ => [] }
+    let file = std.path.join(s.versions_folder(), "$shader.$version")
+    let kept: Vec<u8> = try { read_sealed(file)? } catch { _ => [] }
     let had = kept.len()
+    // `keep_version` goes by this time.
+    if had > 0 { try { std.sys.Fs.set_times(file, .Omit, .Now)? } catch { _ => {} } }
     let cache = s.new_cache(mut d, kept)
     if cache == 0 && had > 0 {
         had = 0
