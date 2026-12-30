@@ -12,7 +12,7 @@ priv fn track(name: str, curb: f32) -> Motion fails { MotionError } {
         s.instances.push(ichor.scene.Instance { mesh: step, object: ground, to_world: math.Transform.from_translation(math.Vec3.new(0.0, curb * 0.5, -40.0)) })
     }
     let w = Motion.new(s, [], [0], [])?
-    let _ = w.add_thing(Thing { name: "car", forms: [Form { size: math.Vec3.new(1.8, 1.1, 4.1), middle: math.Vec3.new(0.0, 0.8, 0.0) }], mode: .Loose, weight: .Some(1200.0), at: math.Vec3.ZERO })?
+    let _ = w.add_thing(Thing { name: "car", forms: [Form { white: 0.2, size: math.Vec3.new(1.8, 1.1, 4.1), middle: math.Vec3.new(0.0, 0.8, 0.0) }], mode: .Loose, weight: .Some(1200.0), at: math.Vec3.ZERO })?
     let wheels = [Wheel { at: math.Vec3.new(x.0, 0.3, x.1), radius: 0.3, steers: x.1 < 0.0 } for x in [(-0.75f32, -1.25f32), (0.75f32, -1.25f32), (-0.75f32, 1.25f32), (0.75f32, 1.25f32)]]
     w.add_rig(Rig { thing: 0, wheels: move wheels })
     w

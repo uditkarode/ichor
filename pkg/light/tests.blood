@@ -27,7 +27,7 @@ test "a lamp gives what its lumen say, and walls add to it" { provide { std.sys.
         let s = room(of)
         s.add_lamp(math.Vec3.new(0.0, 2.0, 0.0), 1000.0)
         let m = motion_of(s)?
-        let l = Light.new(s, NIGHT)
+        let l = Light.new(s, NIGHT)?
         given.push(l.lux(m, math.Vec3.new(0.0, 0.5, 0.0)))
     }
     // 1000 lumen to all sides are 79.6 candelas, and one and a half meters make 35 lux of that.
@@ -39,10 +39,10 @@ test "what stands in the way of a lamp makes a shadow, until it goes" { provide 
     let s = room("#101010")
     s.add_lamp(math.Vec3.new(-1.5, 1.2, 0.0), 1000.0)
     let m = motion_of(s)?
-    let l = Light.new(s, NIGHT)
+    let l = Light.new(s, NIGHT)?
     let at = math.Vec3.new(1.5, 1.0, 0.0)
     let lit = l.lux(m, at)
-    let screen = m.add_thing(ichor.motion.Thing { name: "screen", forms: [ichor.motion.Form { size: math.Vec3.new(0.05, 2.0, 1.0), middle: math.Vec3.new(0.0, 1.0, 0.0) }], at: math.Vec3.ZERO })?
+    let screen = m.add_thing(ichor.motion.Thing { name: "screen", forms: [ichor.motion.Form { white: 0.2, size: math.Vec3.new(0.05, 2.0, 1.0), middle: math.Vec3.new(0.0, 1.0, 0.0) }], at: math.Vec3.ZERO })?
     let dark = l.lux(m, at)
     assert lit > 6.0 && dark < lit * 0.3
     m.set_mode(screen, .Gone)?
@@ -56,8 +56,8 @@ test "a thing that shines gives light where it is" { provide { std.sys.MemFs } {
     let m = motion_of(s)?
     let torch = s.add_model("torch", math.Vec3.splat(0.1), [ichor.scene.ModelPart { shape: .Ball(0.05), finish: ichor.scene.Finish { glow: 20000.0 } }])?
     let (object, movers) = s.place_model(torch, .None, math.Transform.IDENTITY)
-    let n = m.add_thing(ichor.motion.Thing { name: "torch", object, forms: [ichor.motion.Form { size: torch.size, middle: torch.middle, round: true, movers }], mode: .Thin, at: math.Vec3.new(-1.0, 1.0, 0.0) })?
-    let l = Light.new(s, NIGHT)
+    let n = m.add_thing(ichor.motion.Thing { name: "torch", object, forms: [ichor.motion.Form { white: 0.2, size: torch.size, middle: torch.middle, round: true, movers }], mode: .Thin, at: math.Vec3.new(-1.0, 1.0, 0.0) })?
+    let l = Light.new(s, NIGHT)?
     let near = l.lux(m, math.Vec3.new(-0.5, 1.05, 0.0))
     // A twentieth of a meter of radius is 628 lumen, and half a meter away that is 200 lux.
     assert near > 180.0 && near < 230.0
@@ -70,13 +70,13 @@ test "a thing that shines gives light where it is" { provide { std.sys.MemFs } {
 test "the sky is bright outside, and some of it comes in" { provide { std.sys.MemFs } {
     let s = room("plaster")
     let m = motion_of(s)?
-    let l = Light.new(s, Sky { sun_height: 0.8, sun_heading: 0.0, clouds: 0.0 })
+    let l = Light.new(s, Sky { sun_height: 0.8, sun_heading: 0.0, clouds: 0.0 })?
     let outside = l.lux(m, math.Vec3.new(-8.0, 1.0, 8.0))
     let inside = l.lux(m, math.Vec3.new(0.0, 1.0, 0.0))
     let corner = l.lux(m, math.Vec3.new(-1.7, 1.0, -1.2))
     assert outside > 60000.0 && outside < 130000.0
     assert inside > 200.0 && inside < 12000.0 && corner > 100.0 && corner < 12000.0
     // The same place has the same light, whoever asked before.
-    let other = Light.new(s, Sky { sun_height: 0.8, sun_heading: 0.0, clouds: 0.0 })
+    let other = Light.new(s, Sky { sun_height: 0.8, sun_heading: 0.0, clouds: 0.0 })?
     assert other.lux(m, math.Vec3.new(-1.7, 1.0, -1.2)) == corner
 } }

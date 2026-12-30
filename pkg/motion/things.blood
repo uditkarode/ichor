@@ -22,6 +22,8 @@ pub struct Form {
     /// The meters of the box around it along x, y and z, and where the middle of that box is.
     pub size: math.Vec3
     pub middle: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// The share of light that it sends back: see `white_of`.
+    pub white: f32
     /// Corners for a hull that is closer to it than the box.
     pub corners: Vec<math.Vec3> = []
     /// Whether it is a ball.
@@ -122,7 +124,7 @@ priv fn place_thing(mut m: Motion, t: Thing) -> u64 fails { bbox3d.WorldError } 
         for x in bulks { volume += x.1 }
         let def = bbox3d.ShapeDef {
             density: weight / std.f32.max(volume, 1.0e-6), filter: filter_as(t.mode), user_data: index + 1, enable_hit_events: true
-            material: bbox3d.SurfaceMaterial { restitution: if f.round { 0.35 } else { 0.05 }, rolling_resistance: if f.round { 0.02 } else { 0.0 }, ..surface(f.kind) }
+            material: bbox3d.SurfaceMaterial { restitution: if f.round { 0.35 } else { 0.05 }, rolling_resistance: if f.round { 0.02 } else { 0.0 }, ..surface(f.kind, f.white) }
         }
         let made: Vec<bbox3d.ShapeId> = []
         for x in bulks {

@@ -30,7 +30,7 @@ fn lifted(f: ichor.motion.Form, d: Drives) -> ichor.motion.Form {
         let (own, at) = cut(s.size, s.middle, low)
         solids.append_move([ichor.scene.Solid { size: own, middle: at, corners: [math.Vec3.new(c.x, std.f32.max(c.y, low), c.z) for c in s.corners], round: s.round }])
     }
-    ichor.motion.Form { size, middle, corners: [math.Vec3.new(c.x, std.f32.max(c.y, low), c.z) for c in f.corners], round: f.round, solids: move solids, kind: f.kind, movers: f.movers.clone() }
+    ichor.motion.Form { white: f.white, size, middle, corners: [math.Vec3.new(c.x, std.f32.max(c.y, low), c.z) for c in f.corners], round: f.round, solids: move solids, kind: f.kind, movers: f.movers.clone() }
 }
 
 /// Lets a thing drive that was just added. `movers` are its parts in the scene, for each of its forms.

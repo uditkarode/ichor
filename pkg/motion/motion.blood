@@ -149,7 +149,7 @@ priv fn join(points: [math.Vec3]) -> (Vec<math.Vec3>, Vec<u32>) {
 
 /// The scenery's triangles near the start, as one mesh, and the materials that its triangles have. `cloth` asks for the cloth
 /// in place of what is solid.
-priv fn scenery(s: ichor.scene.Scene, kinds: [u8], cloth: bool) -> (Option<bbox3d.Mesh>, Vec<bbox3d.SurfaceMaterial>) {
+priv fn scenery(s: ichor.scene.Scene, kinds: [u8], hues: [u64], cloth: bool) -> (Option<bbox3d.Mesh>, Vec<bbox3d.SurfaceMaterial>) {
     let ids: Vec<u64> = []
     let points: Vec<bbox3d.Vec3> = []
     let of: Vec<u8> = []
@@ -171,7 +171,7 @@ priv fn scenery(s: ichor.scene.Scene, kinds: [u8], cloth: bool) -> (Option<bbox3
         if near.distance(s.view.eye) > (if s.land is .Some(_) { SOLID_WITHIN * 8.0 } else { SOLID_WITHIN }) { continue }
         let places = [i.to_world.transform_point3(position(s, mesh.first_vertex.to_u64() + k)) for k in 0..mesh.vertices.to_u64()]
         let joined = join(places)
-        let id = surface_id(kinds[mesh.material.to_u64()], s, m, s.material_names[mesh.material.to_u64()])
+        let id = surface_id(kinds[mesh.material.to_u64()], hues[mesh.material.to_u64()], s.material_names[mesh.material.to_u64()])
         let at: u64 = 0
         while at < ids.len() && ids[at] != id { at += 1 }
         // A triangle has one byte for its material.
@@ -191,12 +191,12 @@ priv fn scenery(s: ichor.scene.Scene, kinds: [u8], cloth: bool) -> (Option<bbox3
             of.push(at.to_u8())
         }
     }
-    if !cloth { add_land(s, kinds, mut points, mut indices, mut of, mut ids) }
+    if !cloth { add_land(s, kinds, hues, mut points, mut indices, mut of, mut ids) }
     (bbox3d.Mesh.from_triangles(points, indices, bbox3d.MeshOptions { material_indices: move of, use_median_split: true }), [bbox3d.SurfaceMaterial { user_material_id: id } for id in ids])
 }
 
 /// Adds the ground of a land with what stands on it that is solid. Of what is behind the end of the land, only a little counts.
-priv fn add_land(s: ichor.scene.Scene, kinds: [u8], mut points: Vec<bbox3d.Vec3>, mut indices: Vec<u32>, mut of: Vec<u8>, mut ids: Vec<u64>) {
+priv fn add_land(s: ichor.scene.Scene, kinds: [u8], hues: [u64], mut points: Vec<bbox3d.Vec3>, mut indices: Vec<u32>, mut of: Vec<u8>, mut ids: Vec<u64>) {
     let .Some(l) = s.land else { return }
     let end = l.half + 12.0
     for drawn in [true, false] { for i in if drawn { s.instances } else { s.unseen } {
@@ -206,7 +206,7 @@ priv fn add_land(s: ichor.scene.Scene, kinds: [u8], mut points: Vec<bbox3d.Vec3>
             if m.flags & ichor.scene.MATERIAL_LAND == 0 || m.depth != 0.0 { continue }
             if mesh.bounds.min.x > end || mesh.bounds.max.x < -end || mesh.bounds.min.z > end || mesh.bounds.max.z < -end { continue }
         }
-        let id = surface_id(kinds[mesh.material.to_u64()], s, m, s.material_names[mesh.material.to_u64()])
+        let id = surface_id(kinds[mesh.material.to_u64()], hues[mesh.material.to_u64()], s.material_names[mesh.material.to_u64()])
         let at: u64 = 0
         while at < ids.len() && ids[at] != id { at += 1 }
         if at == 256 { at = 255 } else if at == ids.len() { ids.push(id) }
@@ -245,8 +245,12 @@ priv fn area(s: ichor.scene.Scene, i: ichor.scene.Instance) -> f32 {
 }
 
 /// Solid shapes for everything in the scene. `props` says how many of the last loose objects are props, by name, count
-/// and shape. `kinds` is a small number for each material of the scene, which knocks and rays give back.
-pub fn Motion.new(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8], chairs: [Chair]) -> Motion fails { MotionError } { try { build(s, props, kinds, chairs)? } catch { e => fail told(e) } }
+/// and shape. `kinds` is a small number for each material of the scene, which knocks and rays give back. `Scene.find_colors` has to have
+/// looked at the pictures, since rays of light tell how white something is.
+pub fn Motion.new(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8], chairs: [Chair]) -> Motion fails { MotionError } {
+    let hues = try { hues_of(s)? } catch { ichor.scene.BadFile { path, why } => fail MotionError { what: "$path: $why" } }
+    try { build(s, props, kinds, hues, chairs)? } catch { e => fail told(e) }
+}
 
 /// Something to sit on: `hips` is on top of its seat, where someone who sits there has them, and `heading` the way they face,
 /// in radians clockwise from north.
@@ -303,16 +307,17 @@ priv fn parts_of(s: ichor.scene.Scene, instances: [u32], center: math.Vec3, chai
     out
 }
 
-fn surface(kind: u8) -> bbox3d.SurfaceMaterial { bbox3d.SurfaceMaterial { user_material_id: kind.to_u64() } }
+/// `white` is the share of light that it sends back, which nobody asks of people and of what rolls around.
+fn surface(kind: u8, white: f32 = 0.0) -> bbox3d.SurfaceMaterial { bbox3d.SurfaceMaterial { user_material_id: kind.to_u64() | hue_of(white) } }
 
 /// Knocks slower than this are not heard.
 priv const KNOCKS_FROM: f32 = 0.35
 
-priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8], chairs: [Chair]) -> Motion fails { bbox3d.WorldError } {
+priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8], hues: [u64], chairs: [Chair]) -> Motion fails { bbox3d.WorldError } {
     let w = bbox3d.World.new(bbox3d.WorldDef { gravity: bbox3d.Vec3 { x: 0.0, y: -9.81, z: 0.0 }, hit_event_threshold: KNOCKS_FROM })?
     let triangles: u64 = 0
     for (cloth, filter) in [(false, bbox3d.Filter { category_bits: SCENERY }), (true, bbox3d.Filter { category_bits: SHADE, mask_bits: 0 })] {
-        let (all, materials) = scenery(s, kinds, cloth)
+        let (all, materials) = scenery(s, kinds, hues, cloth)
         let .Some(mesh) = all else { continue }
         if !cloth { triangles = mesh.triangle_count() }
         let ground = w.create_body(bbox3d.BodyDef {})?
