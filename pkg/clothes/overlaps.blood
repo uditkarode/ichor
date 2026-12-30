@@ -69,7 +69,7 @@ fn Made.lay_collars(mut m: Made, g: Garment, l: Layout, s: Stand, field: Field) 
         let below = ichor.cloth.Sheet { points: m.sheet.points.clone() }
         for k in 0..g.panels.len() { if g.panels[k].limb() == Limb.Trunk { for t in 0..m.cuts[k].corners.len() { below.triangles.push(m.sheet.triangles[m.cuts[k].first.to_u64() + t]) } } }
         let f = field.clone()
-        f.wear(below)
+        f.wear(below, [])
         for k in 0..m.cuts[i].flat.len() {
             if c.beyond(g.panels[i].seen(m.cuts[i].flat[k])) < 0.004 { continue }
             let at = m.cuts[i].points[k].to_u64()

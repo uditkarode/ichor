@@ -39,12 +39,38 @@ pub fn layers_of(outfit: [(Garment, bool)]) -> Vec<u64> {
     out
 }
 
+/// The leaf of a collar lies on the shoulders about so far above where these meet the neck, in meters.
+priv const COLLAR_LIES: f32 = 0.04
+
 /// The same body with a garment on it, for tapes that go around both.
 priv fn Body.wear(mut b: Body, sheet: ichor.cloth.Sheet, g: Garment, cuts: [Cut]) {
     for i in 0..g.panels.len() {
         let first = cuts[i].first.to_u64()
         for t in sheet.triangles[first..first + cuts[i].corners.len()] { b.worn.push(([sheet.points[t.points[0].to_u64()], sheet.points[t.points[1].to_u64()], sheet.points[t.points[2].to_u64()]], g.panels[i].limb())) }
     }
+}
+
+/// The way out from the part of the body that a garment is around, for each of its triangles. Above the arms cloth lies on the shoulders and not around them, so
+/// there the way goes up as well, and so it does beneath a collar. `underarm` is how high that begins.
+priv fn Body.ways_out(b: Body, sheet: ichor.cloth.Sheet, g: Garment, cuts: [Cut], underarm: f32) -> Vec<math.Vec3> {
+    let out: Vec<math.Vec3> = std.Vec.filled(sheet.triangles.len(), math.Vec3.ZERO)
+    for i in 0..cuts.len() {
+        if i >= g.panels.len() && g.patches[i - g.panels.len()].sewn.len() == 0 { continue }
+        let limb = g.panels[if i < g.panels.len() { i } else { g.patches[i - g.panels.len()].sewn[0].on.to_u64() }].limb()
+        for t in cuts[i].first.to_u64()..cuts[i].first.to_u64() + cuts[i].corners.len() {
+            let c = sheet.triangles[t].points
+            let p = sheet.points[c[0].to_u64()].add(sheet.points[c[1].to_u64()]).add(sheet.points[c[2].to_u64()]).scale(1.0 / 3.0)
+            out[t] = p.sub(match limb {
+                .Trunk => b.spine(std.f32.min(p.y, underarm))
+                .Head => at_height([b.joints.neck, b.joints.head], p.y - COLLAR_LIES)
+                .LeftLeg => b.leg_bone(0, p.y)
+                .RightLeg => b.leg_bone(1, p.y)
+                .LeftArm => b.arm_bone(0, p)
+                .RightArm => b.arm_bone(1, p)
+            })
+        }
+    }
+    out
 }
 
 /// How high the upper end of a garment is above the floor.
@@ -148,7 +174,7 @@ pub fn Body.drape(b: Body, outfit: [(Garment, bool)], size: f32, before: Option<
             t.made[i].lay_collars(own, t.layouts[i], s, field)
             lies[i] = d
         }
-        if k + 1 < layers.len() { field.wear(t.made[i].sheet); skin.wear(t.made[i].sheet, t.garments[i], t.made[i].cuts) }
+        if k + 1 < layers.len() { field.wear(t.made[i].sheet, skin.ways_out(t.made[i].sheet, t.garments[i], t.made[i].cuts, s.low + s.underarm)); skin.wear(t.made[i].sheet, t.garments[i], t.made[i].cuts) }
     }
     Drape { sheets: [x.sheet.clone() for x in t.made], garments: t.garments.clone(), cuts: [x.cuts.clone() for x in t.made], size, outfit: [(o.0.clone(), o.1) for o in outfit], rooms, lies }
 }

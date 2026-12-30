@@ -148,6 +148,14 @@ fn at_height(joints: [math.Vec3], y: f32) -> math.Vec3 {
 fn Body.spine(b: Body, y: f32) -> math.Vec3 { if y < b.joints.pelvis.y { math.Vec3.new(b.joints.pelvis.x, y, b.joints.pelvis.z) } else { at_height([b.joints.pelvis, b.joints.neck], y) } }
 fn Body.leg_bone(b: Body, side: u64, y: f32) -> math.Vec3 { let l = b.joints.legs[side]; at_height([l[0], l[1], l[2], b.joints.toes[side]], y) }
 
+/// The place of the bones of an arm that is nearest to `p`.
+fn Body.arm_bone(b: Body, side: u64, p: math.Vec3) -> math.Vec3 {
+    let a = b.joints.arms[side]
+    let on: fn(math.Vec3, math.Vec3, math.Vec3) -> math.Vec3 = { a, b, p => let way = b.sub(a); a.add(way.scale(std.f32.clamp(p.sub(a).dot(way) / way.dot(way), 0.0, 1.0))) }
+    let (upper, lower) = (on(a[0], a[1], p), on(a[1], a[2], p))
+    if upper.distance(p) < lower.distance(p) { upper } else { lower }
+}
+
 /// What a tape touches around the trunk or a leg at a height, from the origin on with x to the left and y to the front.
 fn Body.level(b: Body, y: f32, inside: math.Vec3) -> Vec<math.Vec2> { b.ring(math.Vec3.new(0.0, y, 0.0), math.Vec3.Y, math.Vec3.X, inside) }
 

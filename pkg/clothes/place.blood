@@ -168,20 +168,35 @@ fn Stand.place(s: Stand, limb: Limb, high: f32, turn: f32, long: f32, gap: f32) 
     (body.0.lerp(flat, share), body.1.lerp(out, share).normalize_or_zero())
 }
 
-/// Trousers that are too narrow for a foot are put on above it, with folds from the knee on, and not stretched around it. These are the heights of the lower end
-/// of each leg of a garment as its pieces have it, and on this body.
-fn Stand.hems(s: Stand, g: Garment, l: Layout) -> [(f32, f32); 2] {
-    let out: [(f32, f32); 2] = [(0.0, 0.0), (0.0, 0.0)]
+/// The height of the lower end of a leg of a garment as its pieces have it, that on this body, and that above which nothing is moved up.
+@derive(Copy) priv struct Raised { hem: f32, to: f32, top: f32 }
+
+/// Folds don't make a leg shorter than this share of its length.
+priv const SHORTEST: f32 = 0.4
+
+/// Legs that are too narrow for a foot are put on above it, with folds from the knee on or from where they begin below it, and not stretched around it.
+fn Stand.hems(s: Stand, g: Garment, l: Layout) -> [Raised; 2] {
+    let out: [Raised; 2] = [Raised { hem: 0.0, to: 0.0, top: 0.0 }, Raised { hem: 0.0, to: 0.0, top: 0.0 }]
     for k in 0..2u64 {
         let limb: Limb = if k == 0 { .LeftLeg } else { .RightLeg }
-        let hem = s.knees[k]
-        for i in 0..g.panels.len() { if g.panels[i].limb() == limb { for q in g.panels[i].border(0.02).0 { hem = std.f32.min(hem, g.panels[i].lies(q).y + l.high[i]) } } }
-        out[k] = (hem, hem)
+        let (hem, top) = (s.knees[k], -std.f32.MAX)
+        for i in 0..g.panels.len() { if g.panels[i].limb() == limb { for q in g.panels[i].border(0.02).0 { let y = g.panels[i].lies(q).y + l.high[i]; hem = std.f32.min(hem, y); top = std.f32.max(top, y) } } }
+        top = std.f32.min(top, s.knees[k])
+        out[k] = Raised { hem, to: hem, top }
+        if top <= hem { continue }
         let t = s.legs[k].clone()
-        let high = std.f32.min(s.ankles[k] + 0.04, s.knees[k])
-        while high > hem {
+        // How many times as long as the garment the way around the leg is, with the room that cloth needs.
+        let tight: fn(Tube, Layout, Limb, f32) -> f32 = { t, l, limb, high =>
             let i = std.num.min((std.f32.max(high - t.low, 0.0) / SECTION).to_u64(), t.rings.len() - 1)
-            if around(t.rings[i]) + 2.0 * std.f32.PI * GAP > l.rings.whole(limb, high) * 0.5 { out[k] = (hem, high + SECTION); break }
+            (around(t.rings[i]) + 2.0 * std.f32.PI * GAP) / (l.rings.whole(limb, high) * 0.5)
+        }
+        // Where the leg is thinnest the foot begins. What is snug there already stretches as much around the foot.
+        let steps = ((s.knees[k] - s.ankles[k]) / SECTION).to_u64()
+        let thin = [s.ankles[k] + i.to_f32() * SECTION for i in 0..=steps].fold(s.knees[k]) { n, y => if tight(t, l, limb, y) * l.rings.whole(limb, y) < tight(t, l, limb, n) * l.rings.whole(limb, n) { y } else { n } }
+        let snug = std.f32.max(tight(t, l, limb, thin), 1.0)
+        let high = thin
+        while high > hem {
+            if tight(t, l, limb, high) > snug { out[k].to = std.f32.min(high + SECTION, top - (top - hem) * SHORTEST); break }
             high -= SECTION
         }
     }
@@ -240,7 +255,7 @@ fn Made.placed(m: Made, g: Garment, l: Layout, s: Stand, field: Field) -> Vec<ma
             let q = p.lies(flat)
             let (high, turn, long) = l.place(on, limb, q)
             let gap = GAP + LAYER * ranks[i].to_f32() + g.over_itself(i.to_u32(), m.cuts[i].flat[k])
-            let (place, way) = if collar is .Some(c) { c.place(q, gap) } else { s.place(limb, raised(limb, high, s, hems), turn, long, gap) }
+            let (place, way) = if collar is .Some(c) { c.place(q, gap) } else { s.place(limb, raised(limb, high, hems), turn, long, gap) }
             sum[at] = sum[at].add(place)
             out[at] = out[at].add(way)
             count[at] += 1.0
@@ -610,11 +625,10 @@ fn draw_on(sheet: ichor.cloth.Sheet, cuts: [Cut], move layers: Layers, steps: St
 }
 
 /// The height on this body for one of the pieces, see `Stand.hems`.
-priv fn raised(limb: Limb, high: f32, s: Stand, hems: [(f32, f32); 2]) -> f32 {
+priv fn raised(limb: Limb, high: f32, hems: [Raised; 2]) -> f32 {
     if limb != Limb.LeftLeg && limb != Limb.RightLeg { return high }
-    let k: u64 = if limb == Limb.LeftLeg { 0 } else { 1 }
-    let ((from_, to), knee) = (hems[k], s.knees[k])
-    if high >= knee || from_ == to { high } else { knee - (knee - high) * (knee - to) / (knee - from_) }
+    let r = hems[if limb == Limb.LeftLeg { 0 } else { 1 }]
+    if high >= r.top || r.hem == r.to { high } else { r.top - (r.top - high) * (r.top - r.to) / (r.top - r.hem) }
 }
 
 /// A collar is too narrow to be folded over in large triangles, so it is put on anew, up from where its seam lies now and over onto what is below it.

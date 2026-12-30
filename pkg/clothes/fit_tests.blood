@@ -619,11 +619,43 @@ test "a shirt lies outside of a skirt, or inside of it when it is tucked in" {
             // Of all places of the outer one that are near the inner one, none is beneath it.
             let empty = Field.of(b.points, b.triangles)
             for i in 0..empty.far.len() { empty.far[i] = REACH }
-            empty.wear(inner)
+            empty.wear(inner, [])
             let (near, beneath) = (0u64, 0u64)
             for p in outer.points { let far = empty.look(p).0; if far < REACH * 0.9 { near += 1; if far < 0.0 { beneath += 1 } } }
             if near < 50 || beneath * 100 > near { std.test.fail_msg("tucked $tucked: $beneath of $near points are beneath") }
             for x in d.lies { if x.deep > 0.0 || x.strain > 0.05 { std.test.fail_msg("tucked $tucked: ${x.deep} deep, strain ${x.strain}, most ${x.most}") } }
+        }
+    }
+}
+
+/// A tube of jersey around the left lower leg of a body with these measures, `wide` around and from `low` to `high` above the floor.
+priv fn leg_tube(m: Measures, order: u32, wide: f32, low: f32, high: f32) -> Garment needs { std.test.Asserts } {
+    let measures = std.text.join(["\"${x.0}\": ${m.get(x.0) ?? 0.0}" for x in MEASURES], ", ")
+    let (w, h) = (wide * 100.0, (high - low) * 100.0)
+    let r = check_garment("{\"ichor\": \"garment 1\", \"title\": \"Tube $order\", \"source\": \"the tests\", \"license\": \"CC0\", \"order\": $order, \"fabric\": \"jersey\", \"dye\": \"#ff8000\", \"made_for\": {$measures}, \"ease\": {},
+        \"pattern\": {\"units_in_meter\": 100, \"panels\": {\"tube\": {\"vertices\": [[0, 0], [$w, 0], [$w, $h], [0, $h]], \"edges\": [{\"endpoints\": [0, 1]}, {\"endpoints\": [1, 2]}, {\"endpoints\": [2, 3]}, {\"endpoints\": [3, 0]}], \"open\": [0, 2], \"around\": \"leftLowerLeg\", \"side\": \"front\"}},
+          \"stitches\": [[{\"panel\": \"tube\", \"edge\": 1}, {\"panel\": \"tube\", \"edge\": 3}]]}, \"sits\": [{\"panel\": \"tube\", \"edge\": 2, \"at\": \"knee\", \"above\": ${high - (m.get("knee_height") ?? 0.0)}}]}")
+    if r.faults.len() > 0 { std.test.fail_msg(std.text.join(["${f.at}: ${f.why}" for f in r.faults], "\n")) }
+    r.garment
+}
+
+test "a tube that is snug on the lower leg stays as high as it sits, and a wider one lies over it" {
+    provide { std.sys.Host } {
+        let b = plain_body_in(1.8, 1.0, true)
+        let m = b.measures()
+        let (ankle, calf, knee) = (m.get("ankle_height") ?? 0.0, m.get("calf") ?? 0.0, m.get("knee_height") ?? 0.0)
+        let (snug, wide) = (leg_tube(m, 5, calf * 0.95, ankle + 0.02, ankle + 0.26), leg_tube(m, 10, calf + 0.08, ankle + 0.02, knee - 0.02))
+        let d = match try b.drape([(snug, false), (wide, false)], SIZE, .None) { .Ok(d) => d, .Err(f) => { std.test.fail_msg("${f.at}: ${f.why}"); return } }
+        let ends: fn(ichor.cloth.Sheet) -> (f32, f32) = { s => (s.points.fold(std.f32.MAX) { a, p => std.f32.min(a, p.y) } - 0.0072, s.points.fold(-std.f32.MAX) { a, p => std.f32.max(a, p.y) } - 0.0072) }
+        for (i, low, high) in [(0u64, ankle + 0.02, ankle + 0.26), (1, ankle + 0.02, knee - 0.02)] {
+            let (own, top) = ends(d.sheets[i])
+            if (top - high).abs() > 0.02 || (own - low).abs() > 0.03 || d.lies[i].strain > 0.05 { std.test.fail_msg("tube $i lies from $own to $top m and not from $low to $high, strain ${d.lies[i].strain}") }
+        }
+        for p in d.sheets[1].points {
+            let near = d.sheets[0].points.fold(d.sheets[0].points[0]) { n, q => if q.distance(p) < n.distance(p) { q } else { n } }
+            if near.distance(p) > 0.02 { continue }
+            let bone = b.leg_bone(0, p.y)
+            if p.distance(bone) < near.distance(bone) - 0.004 { std.test.fail_msg("at ${p.y} the wide tube is ${near.distance(bone) - p.distance(bone)} m beneath the snug one") }
         }
     }
 }

@@ -140,7 +140,8 @@ priv fn wide_of(g: Garment, l: Layout, to: Measures, kind: Limb) -> Vec<(f32, f3
     }
     for i in 1..all.len() {
         let (p, q) = (all[i - 1].clone(), all[i].clone())
-        if p.long == 0.0 || q.long == 0.0 || p.part != q.part { continue }
+        // Pieces that end between two girths have the same way around for both.
+        if p.long == 0.0 || q.long == 0.0 || p.part != q.part || p.high - q.high < 0.01 { continue }
         let (was, is_) = (q.long - p.long, q.long * q.wider - p.long * p.wider)
         let curves = if was == 0.0 { 1.0 } else { std.f32.clamp(is_ / was, 0.0, 1.0) }
         for k in 1..PLACES {
