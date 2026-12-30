@@ -6,7 +6,7 @@ const ink = { color: "#37503a", rough: 0.8 } as const
 
 export default model({
   size: [w, h, d],
-  hold: { grip: "flat", thumb: "back" },
+  hold: { grip: "flat", thumb: "back", palm: "bottom" },
   weight: 0.1,
   made_of: "fabric",
   stands: "floor",

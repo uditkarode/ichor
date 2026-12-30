@@ -380,7 +380,7 @@ declare module "ichor" {
     weight?: number
     /** What most of it is made of, for how it sounds and what comes off it where it is hit. What is solid needs it, unless all of its materials are the same, as with one that is all oak. A box is plastic by default. */
     made_of?: Stuff
-    /** How a hand has it, for what is carried. */
+    /** How a hand has it, for what is carried or worn. A model of the `forms` that a kind can have says its own, unless the kind says one for all. */
     hold?: Hold
     /** How wide the opening at its top is that one drinks from, in meters: 0.08 for a cup, 0.03 for a bottle. `act("drink")` needs it. */
     rim?: number
@@ -408,6 +408,7 @@ declare module "ichor" {
    * hold: { grip: "around", thumb: "top" }                       // a bottle
    * hold: { grip: "handle", at: [0, 0.35, 0], thumb: "left" }    // a suitcase, whose left side goes ahead
    * hold: { grip: "two_hands", at: [0, 0.2, 0] }                 // a crate
+   * hold: { grip: "flat", thumb: "back", palm: "bottom" }        // a book that lies on its back cover
    */
   export interface Hold {
     /**
@@ -420,6 +421,8 @@ declare module "ichor" {
     readonly at?: Vec3
     /** The side of it that is at the thumb. "around", "flat", "handle" and "ahead" need it. The thumb looks up, and for "handle" ahead. For "ahead" it is "front" when the fingers go around what looks ahead, as around a flashlight, and "top" when they go around a grip below it that slopes back a little, as that of a drill. */
     readonly thumb?: Side
+    /** The side of it that lies on the palm, so that the one across from it is to be seen. "flat" needs it. */
+    readonly palm?: Side
     /** How thick it is there in meters, for the fingers. As thick as the whole model by default, and 0.022 for "handle". */
     readonly thick?: number
     /** Whether the player holds up what hangs by its handle, such as a lantern, so that a view out of their eyes shows it. Without this, and for everybody else, it hangs beside the leg. */

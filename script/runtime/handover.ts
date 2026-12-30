@@ -82,9 +82,9 @@ export interface MaterialMade {
   like: string | null
 }
 
-/** How a hand has a thing: see `Load` in pkg/people/hands.blood. `thumb` is the way to the side of it that is at the thumb, `at` a point of its model, and
- * `rim` how wide the opening is that one drinks from, or 0. */
-export interface HoldMade { grip: string; thumb: V3; at: V3 | null; thick: number | null; raised: boolean; rim: number }
+/** How a hand has a thing: see `Load` in pkg/people/hands.blood. `thumb` is the way to the side of it that is at the thumb, `palm` to the one of
+ * something flat that lies on the palm, `at` a point of its model, and `rim` how wide the opening is that one drinks from, or 0. */
+export interface HoldMade { grip: string; thumb: V3; palm: V3 | null; at: V3 | null; thick: number | null; raised: boolean; rim: number }
 
 /** Things and characters in the order that the host's numbers count them in. */
 /** Those with `spare` are not in the world until a rule spawns them, and come after all others. */
