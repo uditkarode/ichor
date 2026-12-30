@@ -213,10 +213,16 @@ def house(b, f, long, look, rng, units=(), miter=(0.0, 0.0), lift=None, solid=Tr
 SHOWN = {}
 
 
+# How wide the front of a shop with a door is at least, in meters.
+WITH_DOOR = 2.68
+
+
 def shop_front(b, f, a, top, name, rng, high=None, cloth=None, shut=False, dark=False, door=1, far=False):
     """The wooden front of a shop below `top`, or lower with `high`: two pilasters, a board with the name and a cornice, and between them windows
-    with a door at the left end (0), the right end (1) or nowhere (None). `shut` shops have a blind of steel in front.
+    with a door at the left end (0), the right end (1) or nowhere (None). `shut` shops have a blind of steel in front of all that.
     The engine takes the 2048 strongest lamps of a scene and their number costs time in every frame, so `far` shops have few."""
+    if door not in (0, 1, None):
+        raise SystemExit(f"the door of the shop {name} is {door!r}. It can be 0 for the left end, 1 for the right end, or None")
     (a0, a1), high = a, high or top
     wood = f"wood_{name}"
     goods = f"window_{SHOPS[name][4]}" + ("_dark" if dark or shut else "")
@@ -237,19 +243,21 @@ def shop_front(b, f, a, top, name, rng, high=None, cloth=None, shut=False, dark=
         for x in [(a0 + a1) / 2] if far else np.linspace(a0 + 0.5, a1 - 0.5, max(round((a1 - a0) / 1.5), 2)):
             sign_lamp(b, f, x, board)
     i0, i1 = a0 + 0.24, a1 - 0.24
+    if shut:
+        b.box("roller_a" if rng.random() < 0.5 else "roller_b", f, (i0, i1), (0.0, under), (-0.07, -0.06), skip="aAhHo", uv=lambda x, y, z: np.stack([(x - i0) / 3.0, 1 - y / 3.0], 1))
+        return
     # The door, and the windows beside it.
     gap = 0.98
     parts, way = [(i0, i1)], None
-    if door is not None and i1 - i0 > 2.2:
+    if door is not None:
+        if a1 - a0 < WITH_DOOR:
+            raise SystemExit(f"the front of the shop {name} is {a1 - a0:.2f} m wide, and with a door it needs {WITH_DOOR} m. Make it wider, or say \"door\": None")
         way = (i0, i0 + gap) if door == 0 else (i1 - gap, i1)
         parts = [(i0 + gap, i1) if door == 0 else (i0, i1 - gap)]
         if parts[0][1] - parts[0][0] > 3.4:
             m = sum(parts[0]) / 2
             parts = [(parts[0][0], m), (m, parts[0][1])]
     deep = 0.78
-    if shut:
-        b.box("roller_a" if rng.random() < 0.5 else "roller_b", f, (i0, i1), (0.0, under), (-0.07, -0.06), skip="aAhHo", uv=lambda x, y, z: np.stack([(x - i0) / 3.0, 1 - y / 3.0], 1))
-        return
     for x0, x1 in parts:
         SHOWN.setdefault(name, []).append((f, x0, x1, 0.52))
         b.box(wood, f, (x0, x1), (0.0, 0.50), (-0.10, 0.02), skip="oh")

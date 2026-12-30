@@ -453,6 +453,21 @@ class Cafe(Case):
         with self.refused("behind a window is no 'office'. Say one of: home, shop, dark"):
             honore_facades.inner_pane(Bag(), "office", pane)
 
+    def test_a_shop_is_wide_enough_for_its_door(self):
+        def windows(wide, **more):
+            """Where the front of a shop has glass."""
+            self.patch(honore_quarter, "SHOWN", {})
+            honore_quarter.shop_front(Bag(), Frame((0, 0, 0), (1, 0, 0), (0, 0, 1)), (0, wide), 4.0, "cheese", np.random.default_rng(1), **more)
+            return [(round(x0, 2), round(x1, 2)) for _, x0, x1, _ in honore_quarter.SHOWN.get("cheese", [])]
+
+        self.assertEqual([windows(3, door=k) for k in (0, 1, None)], [[(1.22, 2.76)], [(0.24, 1.78)], [(0.24, 2.76)]])
+        for more in ({"door": 0}, {"door": 1}, {}):
+            with self.subTest(more), self.refused("the front of the shop cheese is 2.60 m wide, and with a door it needs 2.68 m", '"door": None'):
+                windows(2.6, **more)
+        self.assertEqual([windows(2.6, door=None), windows(2.6, shut=True)], [[(0.24, 2.36)], []])
+        with self.refused("the door of the shop cheese is 'left'. It can be 0 for the left end, 1 for the right end, or None"):
+            windows(3, door="left")
+
     def test_leaves_and_hems_say_what_holds_them(self):
         b = Bag()
         b.quad("leaf", (0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), pivot=(0, 0.5, 0))
