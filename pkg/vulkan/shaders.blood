@@ -28,18 +28,40 @@ pub fn compiled(source: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } f
 priv fn spirv(source: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { ichor.gpu.GpuError } {
     let name = "$CACHE/${hash(source)}"
     try {
-        if !std.sys.Fs.exists("$name.spv")? {
-            std.sys.Fs.make_dir_all(CACHE)?
-            std.sys.Fs.write("$name.slang", std.bytes.of_str(source))?
-            let c = std.sys.command("slangc")
-            c.args = ["$name.slang", "-target", "spirv", "-fvk-use-entrypoint-name", "-fvk-use-scalar-layout", "-o", "$name.spv"]
-            let _ = std.sys.Process.run(c)?
+        if std.sys.Fs.exists("$name.spv")? {
+            let kept = std.sys.Fs.read("$name.spv")?
+            if is_whole(kept) { return kept }
         }
-        std.sys.Fs.read("$name.spv")?
+        std.sys.Fs.make_dir_all(CACHE)?
+        std.sys.Fs.write("$name.slang", std.bytes.of_str(source))?
+        run_slangc(name)?
     } catch {
         std.sys.Nonzero { output } => { fail ichor.gpu.GpuError { what: "$name.slang does not compile: ${std.text.from_utf8_lossy(output.stderr)}" } }
         std.sys.IoError { path, kind } => { fail ichor.gpu.GpuError { what: "$path: $kind. The shaders need slangc on the path, or $name.spv from a machine that has it" } }
+        _ => ?
     }
+}
+
+/// Compiles `name.slang` to `name.spv`. On a full disk slangc leaves what still fitted, so its file gets that name only when it is whole.
+priv fn run_slangc(name: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { ichor.gpu.GpuError, std.sys.Nonzero, std.sys.IoError } {
+    let new = "$name.${std.sys.Process.pid()}.spv"
+    errdefer drop_file(new)
+    let c = std.sys.command("slangc")
+    c.args = ["$name.slang", "-target", "spirv", "-fvk-use-entrypoint-name", "-fvk-use-scalar-layout", "-o", new.clone()]
+    let _ = std.sys.Process.run(c)?
+    let bytes = std.sys.Fs.read(new)?
+    if !is_whole(bytes) { fail ichor.gpu.GpuError { what: "slangc wrote only a part of $name.spv. Is the disk full?" } }
+    std.sys.Fs.rename(new, "$name.spv")?
+    bytes
+}
+
+priv fn drop_file(path: str) needs { std.sys.Fs } { try { std.sys.Fs.remove(path)? } catch { _ => {} } }
+
+/// Whether SPIR-V goes on to the end of a function, which is what every module ends with.
+priv fn is_whole(bytes: [u8]) -> bool {
+    let n = bytes.len()
+    if n < 24 || n % 4 != 0 { return false }
+    bytes[0..4] == [3u8, 2, 35, 7] && bytes[n - 4..n] == [FUNCTION_END.to_u8(), 0, 1, 0]
 }
 
 /// Index the SPIR-V once for all the batches of pipelines made from it.
@@ -56,11 +78,52 @@ fn State.compile(s: State, source: str) -> u64 needs { Sys, Call, std.Unsafe, st
 /// The file for `keep_pipelines`.
 priv fn State.pipelines_file(s: State) -> str needs { std.Unsafe } { std.path.join(c_text(s.keeps, 4096), "pipelines.bin") }
 
+/// The bytes at the end of a kept file: how many come before them, and the sum of those.
+priv const SEAL: u64 = 16
+
+/// A sum of the first `count` bytes that changes with each of them and with their order.
+priv fn sum_of(bytes: [u8], count: u64) -> u64 {
+    let h: u64 = 0xcbf2_9ce4_8422_2325
+    let at: u64 = 0
+    while at + 8 <= count {
+        let word: u64 = 0
+        for i in 0..8u64 { word |= bytes[at + i].to_u64() << (i * 8).to_u32() }
+        h = (h ^ word).wrapping_mul(0x100_0000_01b3)
+        h ^= h >> 32
+        at += 8
+    }
+    for i in at..count { h = (h ^ bytes[i].to_u64()).wrapping_mul(0x100_0000_01b3) }
+    h
+}
+
+/// Writes bytes that have room for the seal at their end.
+priv fn write_sealed(file: str, move bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let count = bytes.len() - SEAL
+    let seal = [count, sum_of(bytes, count)]
+    for i in 0..SEAL { bytes[count + i] = ((seal[i / 8] >> (i % 8 * 8).to_u32()) & 255).to_u8() }
+    std.sys.Fs.write(file, bytes)?
+}
+
+/// What `write_sealed` wrote. A file that is not as it was written is thrown away, and nothing comes back.
+priv fn read_sealed(file: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(file)? { return [] }
+    let bytes = std.sys.Fs.read(file)?
+    if bytes.len() >= SEAL {
+        let count = bytes.len() - SEAL
+        let seal = [0u64, 0]
+        for i in 0..SEAL { seal[i / 8] |= bytes[count + i].to_u64() << (i % 8 * 8).to_u32() }
+        if seal[0] == count && seal[1] == sum_of(bytes, count) {
+            bytes.truncate(count)
+            return bytes
+        }
+    }
+    std.sys.Fs.remove(file)?
+    []
+}
+
 /// What the driver made of the shaders when they last ran here. It checks by itself whether that still fits.
 fn State.open_pipelines(s: State) -> u64 needs { Sys, Call, std.Unsafe, std.sys.Fs } {
-    let bytes: Vec<u8> = []
-    let file = s.pipelines_file()
-    try { if std.sys.Fs.exists(file)? { bytes = std.sys.Fs.read(file)? } } catch { _ => {} }
+    let bytes: Vec<u8> = try { read_sealed(s.pipelines_file())? } catch { _ => [] }
     let data = Sys.allocate(1, bytes.len() + 1)
     let _ = Sys.put_bytes(data, bytes, bytes.len())
     let d = s.desk()
@@ -85,9 +148,9 @@ fn State.keep_pipelines(s: State) needs { Sys, Call, std.Unsafe, std.sys.Fs } {
     if count == m.kept { return }
     // Let the driver write the file bytes directly. Pipeline caches
     // are opaque and need neither word conversion nor padding.
-    let bytes: Vec<u8> = std.Vec.filled(count, 0u8)
+    let bytes: Vec<u8> = std.Vec.filled(count + SEAL, 0u8)
     if Call.pipeline_bytes(s.calls.pipeline_cache_data, s.device, s.pipelines, size, mut bytes) != 0 || load<u64>(size) != count { return }
-    try { std.sys.Fs.write(s.pipelines_file(), bytes)? } catch { _ => { return } }
+    try { write_sealed(s.pipelines_file(), move bytes)? } catch { _ => { return } }
     m.kept = count
     store(s.moving, m)
 }
