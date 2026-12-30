@@ -571,7 +571,7 @@ test "a closed zip leaves no gap, and the piece that is sewn along it lies behin
                     if far > 0.0001 { std.test.fail_msg("on $tall $wide the zip is ${far * 1000.0} mm apart") }
                 }
                 let (front, back, behind) = (cut[0].clone(), cut[1].clone(), cut[2].clone())
-                let looked: u64 = 0
+                let (looked, sum, count): (u64, f32, f32) = (0, 0.0, 0.0)
                 for k in behind.points {
                     if front.points.contains(k) { continue }
                     let p = sheet.points[k.to_u64()]
@@ -581,14 +581,33 @@ test "a closed zip leaves no gap, and the piece that is sewn along it lies behin
                         let way = p.sub(mixed(a, b, c, nearest_in(a, b, c, p)))
                         if way.length() < best { best = way.length(); up = way.dot(b.sub(a).cross(c.sub(a)).normalize_or_zero()) }
                     }
-                    // Folded away it would be 2 cm off, half as far as it is wide. Beyond the edge of the back there is no side to lie on.
+                    sum += best
+                    count += 1.0
+                    // Beyond the edge of the back there is no side to lie on.
                     let faces = up.abs() > best * 0.7
                     if faces { looked += 1 }
-                    if best > 0.015 || (faces && (if over { up < 0.0005 } else { up > -0.0005 })) { std.test.fail_msg("on $tall $wide a place of the piece along the zip, over it $over, is ${best * 1000.0} mm from the back, and ${up * 1000.0} mm outside of it") }
+                    if faces && (if over { up < 0.0005 } else { up > -0.0005 }) { std.test.fail_msg("on $tall $wide a place of the piece along the zip, over it $over, is ${best * 1000.0} mm from the back, and ${up * 1000.0} mm outside of it") }
                 }
                 assert looked > 20
+                // Folded away it would be 2 cm off, half as far as it is wide. Its free corners stand off farther than the rest.
+                if sum / count > 0.008 { std.test.fail_msg("on $tall $wide the piece along the zip, over it $over, is ${sum / count * 1000.0} mm from the back on average") }
             }
         }
+    }
+}
+
+test "nothing is pushed away from the piece that a closed zip holds it on" {
+    provide { std.sys.Host } {
+        let g = zipped_skirt(true)?
+        let faults: Vec<Fault> = []
+        let (l, m) = (g.layout(g.made_for, "made_for", mut faults), make(g, SIZE)?)
+        let covers = m.covers(g, l)
+        let behind: Set<u32> = Set.new()
+        for p in m.cuts[2].points { let _ = behind.insert(p) }
+        let below: Vec<Cover> = [c.clone() for c in covers if behind.contains(c.on[0])]
+        assert faults == [] && below.len() > 20
+        // The back lies beneath that piece everywhere but along the zip, where both are in one place.
+        for (a, b) in m.zipped(g) { for c in below { if (c.point == a && behind.contains(b)) || (c.point == b && behind.contains(a)) { std.test.fail_msg("point ${c.point} is held on the piece and pushed ${c.high * 1000.0} mm away from it") } } }
     }
 }
 

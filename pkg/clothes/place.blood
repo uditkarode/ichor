@@ -712,6 +712,7 @@ fn Made.off_skin(m: Made, g: Garment) -> Vec<f32> {
 fn Made.covers(m: Made, g: Garment, l: Layout) -> Vec<Cover> {
     let out: Vec<Cover> = []
     let ranks = g.ranks() ?? []
+    let pairs = m.zipped(g)
     for i in 0..m.cuts.len() {
         if m.cuts[i].corners.len() == 0 { continue }
         // The piece that it lies on or beneath, and how its places are found there.
@@ -721,6 +722,8 @@ fn Made.covers(m: Made, g: Garment, l: Layout) -> Vec<Cover> {
         if o.to_u64() >= g.panels.len() { continue }
         let own: Set<u32> = Set.new()
         for p in m.cuts[o.to_u64()].points { let _ = own.insert(p) }
+        // A closed zip holds the points along it on those of the other side.
+        for (a, b) in pairs { if own.contains(a) || own.contains(b) { let _ = own.insert(a); let _ = own.insert(b) } }
         let high = LAYER * g.layers_up(o, i.to_u32())
         for k in 0..m.cuts[i].flat.len() {
             let point = m.cuts[i].points[k]
