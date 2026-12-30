@@ -12,8 +12,9 @@ import { sorted } from "./defs.js"
 import type { Data, Files, KindDef, ModelDef, PlaceDef, TestDef } from "./defs.js"
 import { isButton } from "./buttons.js"
 import { forEffects, makesEffects } from "./effects.js"
+import { holdOf, missingFacts, SIDES, takeFacts, told as factOf } from "./facts.js"
 import { saidOf, unlit } from "./handover.js"
-import type { Base, Filling, MaterialMade, ModelMade } from "./handover.js"
+import type { Base, Filling, HoldMade, MaterialMade, ModelMade } from "./handover.js"
 import { drivesMade, factsOf, lampsOff, seatAll, takeVehicles, withWheels } from "./vehicles.js"
 import { host } from "./host.js"
 import type { V3 } from "./host.js"
@@ -85,7 +86,11 @@ const EXPLORES = 60
 const laidOut = new Set<string>()
 /** Where a thing is while someone carries it. */
 const BELOW: [number, number, number] = [0, -60, 0]
-const gripOf = (k: KindDef): Filling["things"][number]["grip"] => typeof k.carry === "string" ? k.carry : null
+/** How a hand has a thing of a kind, for each model that it can have. A model without a `hold` has that of the first one. */
+function holdsOf(k: KindDef, forms: readonly string[]): HoldMade[] {
+  const { files } = game(), first = holdOf(files, k, k.model)
+  return first ? forms.map(f => { const m = f.replace(unlit(""), ""), h = holdOf(files, k, m) ?? first; return { grip: h.grip, thumb: SIDES[h.thumb ?? "top"], at: h.at ?? null, thick: h.thick ?? null, raised: h.raised ?? false, rim: factOf(files, k, m, "rim") ?? 0 } }) : []
+}
 const tenth = (x: number): number => Math.round(x * 10) / 10
 
 const game = (): Loaded => { if (!loaded) throw new Refusal("no game is loaded"); return loaded }
@@ -112,6 +117,15 @@ function hidden(made: Record<string, unknown>): Refusal[] {
     })
   }
   return out
+}
+
+/** The player is seen from outside, and nobody says who they are. */
+function missingFigure(files: Files, library: Library): Refusal[] {
+  const { figure, view = "eyes" } = files.game.player ?? {}
+  if (figure !== undefined) return []
+  const seen = view !== "eyes" || [...files.places.values()].some(p => ((p as { view?: string }).view ?? "eyes") !== "eyes")
+  if (!seen) return []
+  return [new Refusal("the player is seen from outside, and game.ts does not say who they are: with `figure`", { at: "game.ts", valid: [...library.figures, "none"], example: `player: { figure: "${library.figures[0] ?? "none"}" }` })]
 }
 
 /** What the types can't tell about a game. */
@@ -174,9 +188,10 @@ const calls: Record<string, (text: string) => unknown> = {
     plainKinds(files, library)
     if ([...files.kinds.values()].some(k => k.aim) && !files.kinds.has(FLASH)) { files.kinds.set(FLASH, { model: FLASH, body: "thin", most: 6 }); files.plain.add(FLASH) }
     takeUsed(files, library, Object.keys(made))
-    takeVehicles(files.kinds, m => (typeof m === "string" ? files.models.get(m)?.size ?? library.models[m] ?? null : m.box))
+    problems.push(...takeFacts(files))
+    problems.push(...takeVehicles(files))
     loaded = { files, library, paths: Object.keys(made) }
-    problems.push(...takeSounds(files, library.sounds), ...hidden(made), ...wrong(files))
+    problems.push(...takeSounds(files, library.sounds), ...hidden(made), ...wrong(files), ...missingFigure(files, library), ...missingFacts(files))
     loadProblems = [...rustProblems, ...problems.map(told)]
     const known = knownPlaces(files)
     return {
@@ -218,7 +233,8 @@ const calls: Record<string, (text: string) => unknown> = {
       const kind = files.kinds.get(t.kind)
       if (!kind) continue
       models.add(t.model)
-      things.push({ name: t.name, kind: t.kind, model: t.model, body: kind.body ?? "still", weight: kind.weight ?? null, grip: gripOf(kind), worn: wornOf(kind), at: BELOW, turn: [0, 0, 0, 1], shown: true, forms: formsOf(t.kind, t.model) })
+      const forms = formsOf(t.kind, t.model)
+      things.push({ name: t.name, kind: t.kind, model: t.model, body: kind.body ?? "still", weight: kind.weight ?? null, made_of: kind.made_of ?? null, holds: holdsOf(kind, forms), worn: wornOf(kind), at: BELOW, turn: [0, 0, 0, 1], shown: true, forms })
     }
     for (const [n, p] of Object.entries(def.things)) {
       const at = placed.get(n)
@@ -226,9 +242,9 @@ const calls: Record<string, (text: string) => unknown> = {
       if (!at || things.some(t => t.name === n)) continue
       const kind = files.kinds.get(p.put)
       if (!kind) { people.push({ name: n, kind: p.put, figure: files.characters.get(p.put)!.figure, at: at.at, heading: at.heading }); continue }
-      const model = modelName(p.put, kind.model)
+      const model = modelName(p.put, kind.model), forms = formsOf(p.put, model, p.where["state"])
       models.add(model)
-      things.push({ name: n, kind: p.put, model, body: kind.body ?? "still", weight: kind.weight ?? null, grip: gripOf(kind), worn: wornOf(kind), at: at.at, turn: at.turn, shown: true, forms: formsOf(p.put, model, p.where["state"]), ...drivesOf(kind, model) })
+      things.push({ name: n, kind: p.put, model, body: kind.body ?? "still", weight: kind.weight ?? null, made_of: kind.made_of ?? null, holds: holdsOf(kind, forms), worn: wornOf(kind), at: at.at, turn: at.turn, shown: true, forms, ...drivesOf(kind) })
     }
     // Spare ones of the kinds that rules spawn here.
     spares = { things: {}, people: {}, models: {} }
@@ -238,7 +254,7 @@ const calls: Record<string, (text: string) => unknown> = {
       ;(k ? spares.things : spares.people)[kind] = at
       if (k) { spares.models[kind] = model; models.add(model) }
       for (let i = 0; i < most; i++) {
-        if (k) things.push({ name: `${kind} spare ${i}`, kind, model, spare: true, body: k.body ?? "still", weight: k.weight || null, grip: gripOf(k), worn: wornOf(k), at: BELOW, turn: [0, 0, 0, 1], shown: true, forms: formsOf(kind, model), ...drivesOf(k, model) })
+        if (k) things.push({ name: `${kind} spare ${i}`, kind, model, spare: true, body: k.body ?? "still", weight: k.weight ?? null, made_of: k.made_of ?? null, holds: holdsOf(k, formsOf(kind, model)), worn: wornOf(k), at: BELOW, turn: [0, 0, 0, 1], shown: true, forms: formsOf(kind, model), ...drivesOf(k) })
         else people.push({ name: `${kind} spare ${i}`, kind, figure: files.characters.get(kind)!.figure, at: laid!.start.at, heading: 0, spare: true })
       }
     }
@@ -250,13 +266,11 @@ const calls: Record<string, (text: string) => unknown> = {
       if (/\.show\(/.test(text)) for (const m of modelsIn(text)) models.add(m)
     }
     const { figure } = files.game.player ?? {}
-    // All views but that out of the player's eyes show them.
-    const seen = (files.game.player?.view ?? def.view ?? "eyes") !== "eyes" || (def.view ?? "eyes") !== "eyes"
     const plain = (m: string): ModelMade => (m.startsWith("box of ") ? boxMade(files, m) : modelMade(files.models.get(m), m, library.models[m]!))
     const drivers = new Map([...files.kinds].flatMap(([n, k]) => (k.drives ? [[modelName(n, k.model), k] as const] : [])))
-    const made = (m: string): ModelMade => { const k = drivers.get(m), x = plain(m), f = k && factsOf(k, m, x.size); return f ? withWheels(x, f, m.startsWith("box of ")) : x }
+    const made = (m: string): ModelMade => { const k = drivers.get(m), x = plain(m), f = k && factsOf(k); return f ? withWheels(x, f, m.startsWith("box of ")) : x }
     const lit = [...models].filter(m => !m.endsWith(unlit("")))
-    filling = { models: [...lit.map(made), ...lit.filter(m => all.has(unlit(m))).map(m => ({ ...made(m), name: unlit(m), off: m }))], things, people, player: figure === "none" ? null : figure ?? (seen ? library.figures[0] ?? null : null) }
+    filling = { models: [...lit.map(made), ...lit.filter(m => all.has(unlit(m))).map(m => ({ ...made(m), name: unlit(m), off: m }))], things, people, player: figure === undefined || figure === "none" ? null : figure }
     filled = once(() => mark(`${name} ${JSON.stringify([things, people])}`))
     if (scripts().some(f => makesEffects(host.file(`${f}.js`)))) {
       const { models: more, ...others } = forEffects()
@@ -738,24 +752,20 @@ function formsOf(kind: string, own: string, state: Record<string, Data> = {}): s
 }
 
 /** What the engine has to hear of how a kind drives, when it does. */
-function drivesOf(def: KindDef, model: string): { drives?: object } {
-  const { files, library } = game()
-  const made = def.drives ? drivesMade(def, model, typeof def.model === "string" ? files.models.get(model)?.size ?? library.models[model]! : def.model.box) : null
-  return made ? { drives: made } : {}
-}
+const drivesOf = (def: KindDef): { drives?: object } => { const drives = drivesMade(def); return drives ? { drives } : {} }
 
 /** A model that a kind describes as a box has the kind's name. */
 const modelName = (kind: string, m: string | { box: [number, number, number] }): string => (typeof m === "string" ? m : `box of ${kind}`)
 function boxMade(files: Files, name: string): ModelMade {
   const m = files.kinds.get(name.slice(7))!.model as { box: [number, number, number]; color?: string }
-  return { name, size: m.box, file: null, turn: 0, parts: [{ box: m.box, round: 0.004, material: { color: m.color ?? "#9a9a96", rough: 0.7 } }] }
+  return { name, size: m.box, made_of: "plastic", file: null, turn: 0, parts: [{ box: m.box, round: 0.004, material: { color: m.color ?? "#9a9a96", rough: 0.7 } }] }
 }
 /** The materials that files in assets/ describe. */
 const materialsMade = (files: Files): MaterialMade[] => [...files.materials].map(([name, m]) => ({
-  name, of: m.of ?? null, pictures: m.pictures ?? null, wide: m.wide ?? null, color: m.color ?? null, rough: m.rough ?? null, metal: m.metal ?? null, fabric: m.fabric ?? null, glow: m.glow ?? null, beam: m.beam ?? null, like: m.like ?? null,
+  name, of: m.of ?? null, pictures: m.pictures ?? null, wide: m.wide ?? null, color: m.color ?? null, rough: m.rough ?? null, metal: m.metal ?? null, fabric: m.fabric ?? null, glow: m.glow ?? null, beam: m.beam ?? null, grain: m.grain ?? null, grip: m.grip ?? null, like: m.like ?? null,
 }))
 /** A model as the engine makes it. One without a definition is a file of the library, with the size `size`. */
-const modelMade = (def: ModelDef | undefined, name: string, size: [number, number, number]): ModelMade => ({ name, size: def?.size ?? size, file: def?.file ?? null, turn: def?.turn ?? 0, parts: def?.parts ?? null, said: saidOf(def?.materials), hidden: def?.hidden ?? [], clips: def?.clips ?? [], vessel: def?.vessel ?? false })
+const modelMade = (def: ModelDef | undefined, name: string, size: [number, number, number]): ModelMade => ({ name, size: def?.size ?? size, file: def?.file ?? null, turn: def?.turn ?? 0, parts: def?.parts ?? null, weight: def?.weight ?? null, made_of: def?.made_of ?? null, said: saidOf(def?.materials), hidden: def?.hidden ?? [], clips: def?.clips ?? [], vessel: def?.vessel ?? false })
 
 /**
  * The world of a place at its first moment. `keep` is a state that goes on, as after a change of the files, and `kept` a saved

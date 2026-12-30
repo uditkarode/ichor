@@ -6,6 +6,11 @@ const thick = 0.0026
 
 export default model({
   size: [w, h, d],
+  hold: { grip: "flat", thumb: "back" },
+  weight: 0.6,
+  made_of: "fabric",
+  stands: "floor",
+  body: "thin",
   words: "novel, diary, red book, closed book, old book",
   parts: [
     // It lies on its back cover, with the spine on the left.

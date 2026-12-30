@@ -5,6 +5,9 @@ const metal = { color: "#a6a8a7", rough: 0.42, metal: true } as const
 
 export default model({
   size: [w, h, d],
+  weight: 2,
+  made_of: "metal",
+  stands: "wall",
   words: "air vent, air duct, ventilation grille, ventilation shaft, grate, air grille",
   parts: [
     // A frame with slats that lean, and the dark of the duct behind them.

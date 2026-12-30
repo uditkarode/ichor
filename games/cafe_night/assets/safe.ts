@@ -5,6 +5,7 @@ const WALL = 0.05
 /** Open at its front, with a shelf where things stand. */
 export default model({
   size: [0.62, 0.8, 0.56],
+  made_of: "metal",
   top: 0.4,
   parts: [
     { box: [WALL, 0.8, 0.56], at: [-0.285, 0, 0], material: "steel" },

@@ -4,6 +4,11 @@ const gold = "brass"
 
 export default model({
   size: [0.032, 0.0026, 0.032],
+  hold: { grip: "flat", at: [0, 0.0013, 0], thumb: "back" },
+  weight: 0.015,
+  made_of: "metal",
+  stands: "floor",
+  body: "thin",
   words: "gold coin, token, golden coin, money",
   parts: [
     // The rim with its fine cuts, a ring of beads, and a crown.

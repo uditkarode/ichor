@@ -154,23 +154,81 @@ fn run_bake(dev: ichor.gpu.Device, mut bake: Bake, name: str, textures: ichor.gp
     out
 }
 
-/// How much of each piece its texture leaves standing, as bits.
-priv fn measure(dev: ichor.gpu.Device, mut bake: Bake, s: ichor.scene.Scene, textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer, pieces: [Piece]) -> Vec<u32> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    let words: Vec<u32> = Vec.with_capacity(pieces.len() * WORK_WORDS)
-    for p in pieces {
-        let corners: [u32; 3] = [p.a, p.b, p.c]
-        for v in corners {
-            words.push(s.attributes[v.to_u64() * ichor.scene.ATTRIBUTE_WORDS + 2])
-            words.push(s.attributes[v.to_u64() * ichor.scene.ATTRIBUTE_WORDS + 3])
+/// A stand-in needs just the material and the three texture coordinates.
+/// Reuse the 91 texture samples of a matching cut. Keep the original
+/// order for the draw that decides which pieces stand for them.
+priv fn cover_work(s: ichor.scene.Scene, pieces: [Piece], mut ids: Vec<u32>) -> Vec<u32> {
+    let cuts: Map<Cut, u32> = Map.new()
+    let work: Vec<u32> = Vec.with_capacity(pieces.len() * WORK_WORDS)
+    for i in 0..pieces.len() {
+        let p = pieces[i]
+        let cut = Cut.of(s, s.meshes[p.mesh.to_u64()].material, p.a, p.b, p.c)
+        let id = work.len() / WORK_WORDS
+        // Stop looking once fewer than one in sixteen pieces repeat.
+        // Only make a list of indices after finding the first match.
+        if id < 1024 || (i - id) * 16 >= i {
+            if cuts.lookup(cut) is .Some(had) {
+                if ids.len() == 0 {
+                    ids = Vec.with_capacity(pieces.len())
+                    for k in 0..i { ids.push(k.to_u32()) }
+                }
+                ids.push(had)
+                continue
+            }
+            if id < 65536 { cuts.insert(cut, id.to_u32()) }
         }
-        words.push(s.meshes[p.mesh.to_u64()].material)
-        words.push(0)
+        cut.write(mut work)
+        if ids.len() != 0 { ids.push(id.to_u32()) }
     }
-    let work = upload(dev, words)?
-    let none: [u32; 4] = [0; 4]
-    let out = run_bake(dev, mut bake, "measure_cover", textures, materials, work, none, pieces.len().to_u32(), 1)?
-    ichor.gpu.Gpu.free_buffer(dev, work)
+    work
+}
+
+/// Bound temporary uploads to 32 MiB and stay below the dispatch
+/// limit even after dividing every large triangle into four.
+priv const COVER_BATCH: u64 = 1048576
+
+priv fn measure(dev: ichor.gpu.Device, mut bake: Bake, s: ichor.scene.Scene, textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer, pieces: [Piece]) -> Vec<u32> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let out: Vec<u32> = []
+    let start = 0u64
+    while start < pieces.len() {
+        let end = std.num.min(start + COVER_BATCH, pieces.len())
+        let ids: Vec<u32> = []
+        let words = cover_work(s, pieces[start..end], mut ids)
+        let work = upload(dev, words)?
+        defer ichor.gpu.Gpu.free_buffer(dev, work)
+        let count = (words.len() / WORK_WORDS).to_u32()
+        let cover = run_bake(dev, mut bake, "measure_cover", textures, materials, work, [0; 4], count, 1)?
+        if ids.len() == 0 {
+            if start == 0 && end == pieces.len() { return cover }
+            out.append_move(move cover)
+        } else {
+            for id in ids { out.push(cover[id.to_u64()]) }
+        }
+        start = end
+    }
     out
+}
+
+test "a cutout shares its cover only with matching texture coordinates and material" {
+    let s = ichor.scene.Scene.new()
+    let m = s.add_material("leaf", ichor.scene.Material { base_texture: 0 })
+    let other = s.add_material("other cutoff", ichor.scene.Material { base_texture: 0, cutoff: 0.8 })
+    let leaf = s.add_box(math.Vec3.ONE, m)
+    let dark = s.add_box(math.Vec3.ONE, other)
+    let a = Piece { mesh: leaf, a: 0, b: 1, c: 2 }
+    for i in 0..4 {
+        s.attributes[i * ichor.scene.ATTRIBUTE_WORDS + 2] = i.to_u32()
+        s.attributes[i * ichor.scene.ATTRIBUTE_WORDS + 3] = 10 + i.to_u32()
+    }
+    let ids: Vec<u32> = []
+    let other_cut = Piece { c: 3, ..a }
+    let darker = Piece { mesh: dark, ..a }
+    let unique = cover_work(s, [a, other_cut, darker], mut ids)
+    assert ids.len() == 0
+    let words = cover_work(s, [a, other_cut, a, darker, a], mut ids)
+    assert ids == [0u32, 1, 0, 2, 0] && words == unique
+    assert words.len() == WORK_WORDS * 3
+    assert words[0..WORK_WORDS] == [0u32, 10, 1, 11, 2, 12, m, 0]
 }
 
 priv fn longest_side(s: ichor.scene.Scene, p: Piece) -> f32 {

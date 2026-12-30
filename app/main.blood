@@ -48,13 +48,18 @@ const USAGE: str = """
         refuses a game with mistakes, unless anyway=1 is there. Only what the game uses goes inside, and the answer tells what
         takes up the room. TECHNICAL.md tells what for=windows and for=linux need. DLSS and DLSS 5 go inside when they have been
         fetched, and NVIDIA has rules for that, which the answer tells. dlss=0 leaves them out.
-    ichor add character from=FILE_OR_FOLDER_OR_ZIP game=FOLDER moves=man|woman|animal [name=NAME] [height=METERS] [legs=NUMBER]
-        Makes a figure for a game out of a model of a person: glTF, GLB, VRM, FBX, OBJ or USD, with or without bones. All
-        clips of the library then fit it. The answer tells what was guessed, and has a picture of the figure in poses.
-    ichor add clip from=FILE game=FOLDER [name=NAME] [clip=CLIP] [begin=SECONDS] [end=SECONDS] [loop=yes|no]
-        Makes a movement for all figures of a game out of the animation of any person in an FBX, glTF, GLB, VRM or BVH file.
-        The game plays it with self.act("NAME") or self.stance("NAME"). The answer tells how long it is, when feet are on the
-        ground and whether it can go on without a jump, and has a picture of it in steps.
+    ichor add character FILE name=NAME [game=.] [height=METERS] [moves=animal]
+        Makes a figure for a game out of a model of a person in a glTF, GLB or VRM file, which all clips of the library then
+        fit. What the file does not say itself, such as which node is the left hand and which material is skin, is in
+        MODEL.body.json beside it. When that is missing, this writes it with empty fields and tells what goes into each. The
+        answer has a picture of the figure in poses. With moves=animal it is an animal. ichor help bodies tells more.
+    ichor check body FILE [height=METERS]
+        Tells whether add character would take a model of a person, and all that is missing or wrong. It changes nothing.
+    ichor add clip FILE name=NAME does="WHAT SOMEONE DOES" speed=METERS_A_SECOND loops=yes|no [game=.] [way=WAY] [clip=CLIP]
+            [begin=SECONDS] [end=SECONDS] [rest=SECONDS]
+        Makes a movement for all people of a game out of the animation of a person in a glTF, GLB or VRM file. Its bones are
+        told as those of a body are. The game plays it with self.act("NAME"), and with way= also with self.stance("NAME").
+        The answer tells when its feet are on the ground and how much they slide, and has a picture of it in steps.
     ichor add model FILE [game=.] [name=NAME]
         Writes the script of a glTF file in the assets/ of a game, with empty fields for what only a person can know: what each
         material is and how it sounds, which clips play and which nodes nobody shall see. The answer lists all materials,
@@ -329,8 +334,9 @@ priv fn add_props(mut s: ichor.scene.Scene) -> Vec<(str, u64, ichor.motion.PropS
     out
 }
 
-priv fn open_session(dev: ichor.gpu.Device, scene: str, list: Option<str>, loose: str, count: u64, move settings: ichor.render.Settings) -> Session needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
-    let s = ichor.scene.load_model(scene)?
+priv fn open_session(dev: ichor.gpu.Device, scene: str, list: Option<str>, loose: str, count: u64, move settings: ichor.render.Settings) -> Session needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
+    let (s, missing) = ichor.scene.open_as_is(scene)?
+    if missing.len() > 0 { std.sys.Stdio.eprintln("This is as near as $scene can be shown. Before a game can take it:\n  ${std.text.join(missing, "\n  ")}") }
     // The scene names its own list, by the path from its file.
     let own = if s.props == "" { "" } else { std.path.normalize(std.path.join(std.path.parent(scene) ?? ".", s.props)) }
     let props_ = list ?? own

@@ -68,6 +68,8 @@ priv fn settle_glass(mut m: GMaterial, path: str, i: u64) fails { BadFile } {
         let share = if t.texture is .Some(_) { "as much light through as a picture says" } else if t.factor < 1.0 { "${percent(t.factor)} of the light through" } else if e.spec_gloss is .None && p.metallic > 0.0 { "light through where it is no metal" } else { "" }
         if share != "" { fail BadFile { path: path.clone(), why: "${called(m, i)} lets $share, and here all of it goes through glass and none through anything else. Say is: \"glass\" for it if one looks through it, and alpha: \"opaque\" if not, in the materials of the model" } }
     }
+    let (glows, thin) = (m.emissive.any(|x| x > 0.0) && (e.strength.clone() ?? GStrength {}).strength > 0.0, (e.thin.clone() ?? GThin {}).factor > 0.0)
+    if glows || thin { fail BadFile { path: path.clone(), why: "${called(m, i)} is glass and ${if glows { "gives off light" } else { "passes light on as thin cloth does" }}, and glass here only lets light through. Say ${if glows { "bright: 0 for it to keep the glass, or " } else { "" }}is: \"plain\" and alpha: \"opaque\" to keep its light, in the materials of the model" } }
     e.transmission = .Some(GTransmission { factor: 1.0 })
     m.extensions = .Some(e)
 }

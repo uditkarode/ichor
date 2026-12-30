@@ -32,7 +32,7 @@ pub layer NoCard: Gpu {
     fn new_bending_meshes(dev: Device, geometries: [TriangleGeometry], parts: [u32]) -> Vec<Accel> fails { GpuError } { [Accel { raw: 1, handle: 1 } for _ in parts] }
     fn bend_meshes(cmd: Cmd, dev: Device, meshes: [Accel], fresh: u64, room: Buffer, timer: u64) {}
     fn new_scene_accel(dev: Device, meshes: [Accel], instances: Buffer, groups: Buffer, most: u32) -> Accel fails { GpuError } { Accel { raw: 1, handle: 1 } }
-    fn build_scene(cmd: Cmd, dev: Device, scene: Accel, count: u32, fit: bool, timer: u64) {}
+    fn build_scene(cmd: Cmd, dev: Device, scene: Accel, count: u32, fit: bool, room: Buffer, timer: u64) {}
     fn free_accel(dev: Device, a: Accel) {}
     fn free_completed(dev: Device, scene: Accel, buffers: [Buffer]) {}
 
@@ -42,7 +42,7 @@ pub layer NoCard: Gpu {
     fn dispatch_indirect(pass: Pass, pipeline: Pipeline, frame: Buffer, frame_at: u64, push: [u32], args: Buffer, args_at: u64) {}
     fn barrier(pass: Pass) {}
     fn copy_texture_to_buffer(cmd: Cmd, dev: Device, t: Texture, b: Buffer) {}
-    fn copy_buffer_to_texture(cmd: Cmd, dev: Device, b: Buffer, at: u64, t: Texture, mip: u32) {}
+    fn copy_buffer_to_texture(cmd: Cmd, dev: Device, b: Buffer, offsets: [u64], t: Texture) {}
     fn copy_buffers(cmd: Cmd, dev: Device, copies: [BufferCopy]) {}
     fn end_pass(pass: Pass, dev: Device) {}
     fn commit(cmd: Cmd) {}

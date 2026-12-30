@@ -1,0 +1,39 @@
+{
+ "about": "rooster with a pale neck and a dark blue tail",
+ "front": "+z",
+ "stands": "bind",
+ "shoulder": 0.3,
+ "hips": "bip001_spine_06",
+ "spine": null,
+ "chest": "bip001_spine_06",
+ "neck": ["bip001_spine1_031", "bip001_neck_032"],
+ "head": "bip001_head_033",
+ "jaw": null,
+ "tail": ["bone003_051", "bone004_052"],
+ "wings": {"left": ["bone001_047", "bone002_048"], "right": ["bone0001_045", "bone0002_046"]},
+ "eyes": [-1.231, 0.772, -0.45],
+ "mouth": [-1.231, 0.747, -0.395],
+ "legs": [
+  {
+   "end": "hind",
+   "side": "left",
+   "bones": ["bip001_l_thigh_07", "bip001_l_calf_08", "bip001_l_horselink_09", "bip001_l_foot_010"],
+   "joints": ["bip001_l_thigh_07", "bip001_l_calf_08", "bip001_l_horselink_09"],
+   "bend": "ahead"
+  },
+  {
+   "end": "hind",
+   "side": "right",
+   "bones": ["bip001_r_thigh_019", "bip001_r_calf_020", "bip001_r_horselink_021", "bip001_r_foot_022"],
+   "joints": ["bip001_r_thigh_019", "bip001_r_calf_020", "bip001_r_horselink_021"],
+   "bend": "ahead"
+  }
+ ],
+ "materials": {"material": {"is": "hide"}},
+ "clips": {"Chicken-Free01_TempMotion": {"does": "idle", "loops": true}},
+ "borrow": null,
+ "gaits": ["walk"],
+ "speeds": {"walk": 0.6, "trot": 0.823, "run": 3.774, "creep": 0.36},
+ "source": "https://sketchfab.com/3d-models/f0acb761248b489689ef87c726d43959",
+ "license": "CC BY 4.0"
+}

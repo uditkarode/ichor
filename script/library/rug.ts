@@ -12,6 +12,10 @@ const diamond = (r: number, y: number, color: Color): Part => ({ outline: [[-r *
 
 export default model({
   size: [w, h, d],
+  weight: 9,
+  made_of: "fabric",
+  stands: "rug",
+  body: "thin",
   words: "carpet, persian rug, red carpet, floor mat, mat",
   parts: [
     { box: [2.28, 0.0095, d], round: 0.004, material: wool("#5c1f1b") },

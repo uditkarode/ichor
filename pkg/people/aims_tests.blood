@@ -42,8 +42,10 @@ priv fn hand_of(a: Actor, c: Cast, name: str) -> math.Vec3 {
 }
 
 /// Heading 0 is north, which is -z, and so is the front of a thing. Its right is at +x.
-priv const GUN: Aiming = Aiming { at: math.Vec3 { x: 3.06, y: 1.38, z: 1.7 }, turn: math.Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }, grip: math.Vec3 { x: 0.0, y: 0.0, z: 0.12 }, rest: math.Vec3 { x: 0.0, y: 0.0, z: -0.1 }, much: 1.0 }
-priv fn with_gun(x: Aiming) -> State { State { at: math.Vec3.new(3.0, 0.0, 2.0), heading: 0.0, load: .Some(Load.of(math.Vec3.new(0.05, 0.2, 0.7), "")), aim: .Some(x) } }
+priv const GUN: Aiming = Aiming { at: math.Vec3 { x: 3.06, y: 1.38, z: 1.7 }, turn: math.Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }, grip: math.Vec3 { x: 0.0, y: 0.0, z: 0.12 }, rest: math.Vec3 { x: 0.0, y: 0.0, z: -0.1 }, much: 1.0, long: true }
+/// A flashlight.
+priv fn lamp_ahead() -> Load { Load.new(math.Vec3.new(0.04, 0.04, 0.2), .Ahead, math.Vec3.Y) }
+priv fn with_gun(x: Aiming) -> State { State { at: math.Vec3.new(3.0, 0.0, 2.0), heading: 0.0, load: .Some(Load.new(math.Vec3.new(0.05, 0.2, 0.7), .Ahead, math.Vec3.Y)), aim: .Some(x) } }
 
 test "what someone aims with is where the rules have it, with both hands on it, and goes down with them" {
     let c = cast_in(1.0)
@@ -62,23 +64,23 @@ test "what someone aims with is where the rules have it, with both hands on it, 
 
 test "a left hand that has something else stays away from what is aimed" {
     let c = cast_in(1.0)
-    let short = Aiming { rest: math.Vec3.new(0.0, -0.02, 0.12), ..GUN }
-    let lamp = Load.of(math.Vec3.new(0.04, 0.04, 0.2), "")
+    let short = Aiming { rest: math.Vec3.new(0.0, -0.02, 0.12), long: false, ..GUN }
+    let lamp = lamp_ahead()
     let both = after_a_second(c, with_gun(short))
-    // Something that is as large as what two hands carry is aimed with one hand, too, when the other one has a lamp.
-    let large = after_a_second(c, State { left: .Some(lamp), load: .Some(Load.of(math.Vec3.new(0.09, 0.3, 0.56), "")), ..with_gun(Aiming { alone: true, ..GUN }) })
-    let .Some(ahead) = large.wears(c, .LeftHand, lamp.size, math.Vec3.ZERO) else { std.test.fail_msg("nothing is in their left hand"); return }
+    // What two hands carry is aimed with one hand, too, when the other one has a lamp.
+    let large = after_a_second(c, State { left: .Some(lamp), load: .Some(Load.new(math.Vec3.new(0.09, 0.3, 0.56), .Both, math.Vec3.Y)), ..with_gun(Aiming { alone: true, ..GUN }) })
+    let .Some(ahead) = large.wears(c, .LeftHand, lamp.size, math.Vec3.ZERO, false) else { std.test.fail_msg("nothing is in their left hand"); return }
     assert ahead.turn.mul_vec3(math.Vec3.NEG_Z).z < -0.9
     let one = after_a_second(c, State { left: .Some(lamp), ..with_gun(Aiming { alone: true, ..short }) })
     let at = short.at.add(short.rest)
     assert hand_of(both, c, "L Hand").distance(at) < 0.16 && hand_of(one, c, "L Hand").distance(at) > 0.2
-    let .Some(there) = one.wears(c, .LeftHand, lamp.size, math.Vec3.ZERO) else { std.test.fail_msg("nothing is in their left hand"); return }
+    let .Some(there) = one.wears(c, .LeftHand, lamp.size, math.Vec3.ZERO, false) else { std.test.fail_msg("nothing is in their left hand"); return }
     assert there.at.distance(hand_of(one, c, "L Hand")) < 0.2
     // Its front points ahead.
     assert there.turn.mul_vec3(math.Vec3.NEG_Z).z < -0.9
 }
 
-priv fn place_worn(a: Actor, c: Cast, on: WornOn, size: math.Vec3) -> math.Vec3 { if a.wears(c, on, size, math.Vec3.ZERO) is .Some(p) { p.at } else { math.Vec3.ZERO } }
+priv fn place_worn(a: Actor, c: Cast, on: WornOn, size: math.Vec3) -> math.Vec3 { if a.wears(c, on, size, math.Vec3.ZERO, false) is .Some(p) { p.at } else { math.Vec3.ZERO } }
 
 test "what is worn goes with its bone, on figures of all sizes" {
     for size in [0.7f32, 1.0, 1.15] {
@@ -90,18 +92,28 @@ test "what is worn goes with its bone, on figures of all sizes" {
         let on_head: fn(math.Vec3, ichor.scene.Place) -> math.Vec3 = { p, h => h.turn.conjugate().mul_vec3(p.sub(h.at)) }
         let hat = on_head(place_worn(a, c, .Head, math.Vec3.new(0.3, 0.12, 0.3)), head)
         assert hat.y > 0.09 * size && hat.y < 0.25 * size && hat.x.abs() < 0.01
-        // A mask is before the eyes, which are 7 centimeters before the bone.
+        // The same thing at the forehead is before it.
+        let lamp = on_head(place_worn(a, c, .Forehead, math.Vec3.new(0.3, 0.12, 0.3)), head)
+        assert lamp.z > hat.z + 0.1 * size && lamp.x.abs() < 0.01
+        // Glasses are before the eyes, which are 7 centimeters before the bone, and a mask of that size is lower.
+        let glasses = on_head(place_worn(a, c, .Eyes, math.Vec3.new(0.15, 0.05, 0.04)), head)
         let mask = on_head(place_worn(a, c, .Face, math.Vec3.new(0.15, 0.05, 0.04)), head)
-        assert mask.z > 0.08 * size && mask.z < 0.16 * size && (mask.y - 0.063 * size).abs() < 0.02
+        assert glasses.z > 0.08 * size && glasses.z < 0.16 * size && (glasses.y - 0.063 * size).abs() < 0.02 && (glasses.y - mask.y - 0.031 * size).abs() < 0.002
         // They face -z, so their back is at the other side, and their right is at +x.
         let pack = place_worn(a, c, .Back, math.Vec3.new(0.3, 0.4, 0.16))
         assert pack.z > 2.0 + 0.1 * size && pack.y < 1.46 * size && pack.y > 1.0 * size
         let belt = place_worn(a, c, .Belt, math.Vec3.new(0.05, 0.2, 0.1))
         assert belt.x > 3.0 + 0.12 * size && (belt.y - 0.9 * size).abs() < 0.12
         // It is moved to its right, up and to its front.
-        let .Some(moved) = a.wears(c, .Belt, math.Vec3.new(0.05, 0.2, 0.1), math.Vec3.new(0.1, 0.2, 0.3)) else { continue }
+        let .Some(moved) = a.wears(c, .Belt, math.Vec3.new(0.05, 0.2, 0.1), math.Vec3.new(0.1, 0.2, 0.3), false) else { continue }
         assert moved.at.distance(belt.add(math.Vec3.new(0.1, 0.2, -0.3))) < 0.02
-        assert a.wears(c, .LeftHand, math.Vec3.splat(0.1), math.Vec3.ZERO) is .None
+        assert a.wears(c, .LeftHand, math.Vec3.splat(0.1), math.Vec3.ZERO, false) is .None
+        // Something long, as a sword, has its front up on the back and down at the belt.
+        let sword = math.Vec3.new(0.12, 0.04, 0.9)
+        for (on, up) in [(WornOn.Back, 0.7f32), (WornOn.Belt, -0.7)] {
+            let (Option.Some(across), Option.Some(flat)) = (a.wears(c, on, sword, math.Vec3.ZERO, true), a.wears(c, on, sword, math.Vec3.ZERO, false)) else { std.test.fail_msg("it is not there"); return }
+            assert across.turn.mul_vec3(math.Vec3.NEG_Z).y / up > 1.0 && flat.turn.mul_vec3(math.Vec3.NEG_Z).y.abs() < 0.1
+        }
     }
 }
 
@@ -115,8 +127,8 @@ priv fn in_picture(v: View, p: math.Vec3) -> math.Vec3 {
 test "someone's own eyes have what they hold in the picture, with their hands on it, and no wall in between" {
     let c = cast_in(1.0)
     let at = math.Vec3.new(3.0, 0.0, 2.0)
-    for (size, grip) in [(math.Vec3.new(0.07, 0.25, 0.07), ""), (math.Vec3.new(0.4, 0.3, 0.3), ""), (math.Vec3.new(0.25, 0.03, 0.25), "level")] {
-        let load = Load.of(size, grip)
+    for (size, grip) in [(math.Vec3.new(0.07, 0.25, 0.07), Grip.Around), (math.Vec3.new(0.4, 0.3, 0.3), .Both), (math.Vec3.new(0.25, 0.03, 0.25), .Level)] {
+        let load = Load.new(size, grip, math.Vec3.Y)
         let was: f32 = 0.0
         for room in [10.0f32, 0.3] {
             let v = View { eye: at.add(math.Vec3.new(0.0, 1.64, 0.0)), way: math.Vec3.NEG_Z, room }
@@ -134,7 +146,7 @@ test "someone's own eyes have what they hold in the picture, with their hands on
 
 test "what someone wears, aims with and has in their eyes goes on from a saved moment" {
     let c = cast_in(1.0)
-    let lamp = Load.of(math.Vec3.new(0.04, 0.04, 0.2), "")
+    let lamp = lamp_ahead()
     let v = View { eye: math.Vec3.new(3.0, 1.64, 2.0), way: math.Vec3.NEG_Z }
     let a = after_a_second(c, State { left: .Some(lamp), view: .Some(v), ..with_gun(Aiming { alone: true, ..GUN }) })
     let out = ichor.scene.Tape.blank()
@@ -150,20 +162,34 @@ test "what someone wears, aims with and has in their eyes goes on from a saved m
     }
 }
 
-test "a lamp that shines one way is held with its light to where someone looks, whichever way its model is built" {
+test "a flashlight points its front to where someone looks, and a sword has it up, both with the hand on their handle" {
     let c = cast_in(1.0)
     let at = math.Vec3.new(3.0, 0.0, 2.0)
-    for (size, shines, how) in [(math.Vec3.new(0.05, 0.2, 0.05), math.Vec3.Y, ""), (math.Vec3.new(0.05, 0.05, 0.2), math.Vec3.NEG_Z, ""), (math.Vec3.new(0.2, 0.05, 0.05), math.Vec3.X, ""), (math.Vec3.new(0.06, 0.18, 0.08), math.Vec3.NEG_Z, ""), (math.Vec3.new(0.14, 0.2, 0.16), math.Vec3.Z, "by_handle")] {
-        let load = Load.of(size, how).shining(shines)
+    for (size, grip, handle) in [(math.Vec3.new(0.05, 0.05, 0.2), Grip.Ahead, 0.02f32), (math.Vec3.new(0.4, 0.05, 0.05), .Ahead, 0.0), (math.Vec3.new(0.12, 0.04, 0.9), .Blade, 0.36)] {
+        let load = Load { at: .Some(math.Vec3.new(0.0, 0.0, handle)), ..Load.new(size, grip, math.Vec3.Y) }
         for looks in [Option<math.Vec3>.None, Option<math.Vec3>.Some(at.add(math.Vec3.new(6.0, 1.6, -10.0)))] {
             let a = after_a_second(c, State { at, heading: 0.0, load: .Some(load), looks })
             let .Some(p) = a.held(c) else { std.test.fail_msg("nothing is in their hand"); return }
-            let way = p.turn.mul_vec3(shines)
-            assert way.dot(math.Vec3.NEG_Z) > 0.8 && way.y.abs() < 0.25
-            if looks is .Some(_) && how == "" { assert way.x > 0.3 }
-            // What has a top keeps it up.
-            if shines.y == 0.0 { assert p.turn.mul_vec3(math.Vec3.Y).y > 0.95 }
-            assert hand_of(a, c, "R Hand").distance(p.at) < 0.25
+            let way = p.turn.mul_vec3(math.Vec3.NEG_Z)
+            if grip == .Ahead {
+                assert way.dot(math.Vec3.NEG_Z) > 0.8 && way.y.abs() < 0.25 && p.turn.mul_vec3(math.Vec3.Y).y > 0.95
+                if looks is .Some(_) { assert way.x > 0.3 }
+            } else { assert way.y > 0.6 }
+            assert hand_of(a, c, "R Hand").distance(p.at.add(p.turn.mul_vec3(math.Vec3.new(0.0, 0.0, handle)))) < 0.16
         }
     }
+}
+
+test "what hangs from the hand is before the eyes when it is a lantern, and beside the leg when it is a case" {
+    let c = cast_in(1.0)
+    let at = math.Vec3.new(3.0, 0.0, 2.0)
+    let v = View { eye: at.add(math.Vec3.new(0.0, 1.64, 0.0)), way: math.Vec3.NEG_Z }
+    let size = math.Vec3.new(0.16, 0.3, 0.16)
+    let case_ = Load { at: .Some(math.Vec3.new(0.0, 0.14, 0.0)), ..Load.new(size, .Handle, math.Vec3.NEG_Z) }
+    let height: fn(Cast, Load, View, math.Vec3) -> (f32, f32) = { c, l, v, at =>
+        let .Some(p) = after_a_second(c, State { at, heading: 0.0, load: .Some(l), view: .Some(v) }).held(c) else { return (0.0, 0.0) }
+        (p.at.y, p.turn.mul_vec3(math.Vec3.Y).y)
+    }
+    let (low, high) = (height(c, case_, v, at), height(c, Load { raised: true, ..case_ }, v, at))
+    assert low.0 < 0.8 && high.0 > low.0 + 0.3 && low.1 > 0.999 && high.1 > 0.999
 }

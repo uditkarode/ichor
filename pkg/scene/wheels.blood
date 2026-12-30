@@ -4,14 +4,14 @@ namespace ichor.scene
 /// Where a wheel is on a model: its middle, its radius, and how wide it is. Its axle goes from left to right.
 @derive(Copy) pub struct Hub { pub at: math.Vec3, pub radius: f32, pub wide: f32 = 0.3 }
 
-/// Refuses a model that has no part of its own for one of its wheels, or one for a wheel that it does not have. Without any hubs its wheels
-/// don't turn, and it can be in one piece.
+/// Refuses a model in which nothing says that it is one of its wheels, or something says so of a wheel that it does not have. Without any
+/// hubs its wheels don't turn, and it can be in one piece.
 pub fn Model.need_wheels(m: Model, hubs: [Hub]) fails { BadFile } {
     if hubs.len() == 0 { return }
     let there = [w ?? 0 for w in m.wheels if w is .Some(_)]
     let missing = [n for n in 0..hubs.len() if !there.contains(n)]
-    if missing.len() > 0 { fail BadFile { path: m.name.clone(), why: "it drives on ${hubs.len()} wheels, and no node of it says wheel: ${std.text.join(["$n" for n in missing], ", ")}. Each wheel needs a node of its own with its number in extras.wheel, in the order of drives.wheels" } }
-    if there.any(|n| n >= hubs.len()) { fail BadFile { path: m.name.clone(), why: "a node of it says wheel: ${there.len() - 1}, and it drives on ${hubs.len()} wheels, which count from 0" } }
+    if missing.len() > 0 { fail BadFile { path: m.name.clone(), why: "it drives on ${hubs.len()} wheels, and nothing in it says wheel: ${std.text.join(["$n" for n in missing], ", ")}. In a model out of parts the parts of the first of drives.wheels say wheel: 0, and in a model file its node does, in its extras. With wheels_turn: false in its drives they are only drawn" } }
+    for n in there { if n >= hubs.len() { fail BadFile { path: m.name.clone(), why: "something in it says wheel: $n, and it drives on ${hubs.len()} wheels, which count from 0" } } }
 }
 
 /// Puts the pieces of one model on another one.

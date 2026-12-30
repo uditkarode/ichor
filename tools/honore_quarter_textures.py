@@ -92,9 +92,9 @@ MATERIALS = {
     "soffit": {"color": (0.30, 0.28, 0.25), "rough": 0.9},
     "shop_floor": {"color": (0.17, 0.11, 0.07), "rough": 0.5},
     "shop_ceiling": {"color": (0.45, 0.43, 0.40), "rough": 0.9},
-    "shop_strip": {"color": (0.6, 0.6, 0.6), "glow": glow(3000, 700), "shines": "night"},
-    "sign_lamp": {"color": (0.4, 0.4, 0.4), "glow": glow(2900, 9000), "shines": "night"},
-    "front_spot": {"color": (0.35, 0.35, 0.35), "glow": glow(2700, 16000), "shines": "night"},
+    "shop_strip": {"color": (0.6, 0.6, 0.6), "rough": 0.6, "glow": glow(3000, 700), "shines": "night"},
+    "sign_lamp": {"color": (0.4, 0.4, 0.4), "rough": 0.6, "glow": glow(2900, 9000), "shines": "night"},
+    "front_spot": {"color": (0.35, 0.35, 0.35), "rough": 0.6, "glow": glow(2700, 16000), "shines": "night"},
     "roller_a": {"rough": 0.55, "maps": {"color": "roller_a", "normal": "roller_normal"}},
     "roller_b": {"rough": 0.55, "maps": {"color": "roller_b", "normal": "roller_normal"}},
     "hotel_sign": {"rough": 0.4, "maps": {"color": "hotel_sign", "glow": "hotel_sign"}, "glow": glow((1.0, 0.98, 0.92), 160), "shines": "night"},
@@ -108,7 +108,7 @@ MATERIALS = {
     # The ground.
     "setts": {"rough": 0.8, "maps": {"color": "setts", "normal": "setts_normal"}, "project": flat_on_ground(2.4)},
     "road_paint": {"rough": 0.8, "maps": {"color": "road_paint"}, "project": flat_on_ground(2.0)},
-    "manhole": {"rough": 0.6, "maps": {"color": "manhole", "normal": "manhole_normal"}},
+    "manhole": {"color": (1.014, 1, 0.9775), "rough": 0.6, "maps": {"color": "manhole", "normal": "manhole_normal"}},
     "grate": {"rough": 0.6, "maps": {"color": "grate", "normal": "grate_normal"}},
     "soil": {"color": (0.045, 0.032, 0.022), "rough": 1.0},
     # What stands in the street.
@@ -124,7 +124,7 @@ MATERIALS = {
     "advert": {"rough": 0.3, "coat": 0.03, "maps": {"color": "advert", "glow": "advert_lit"}, "glow": glow((1.0, 1.0, 1.0), POSTER), "shines": "night"},
     "magazines": {"rough": 0.4, "maps": {"color": "magazines", "glow": "magazines_lit"}, "glow": glow((1.0, 0.95, 0.86), 16), "shines": "night"},
     "signal_off": {"color": (0.03, 0.02, 0.01), "rough": 0.2},
-    "signal_go": {"color": (0.02, 0.10, 0.05), "rough": 0.2, "glow": glow((0.25, 1.5, 0.8), 3000), "shines": "dims"},
+    "signal_go": {"color": (0.02, 0.10, 0.05), "rough": 0.2, "glow": glow((0.25, 1.5, 0.8), 9000), "shines": "dims"},
     "no_parking": {"rough": 0.4, "maps": {"color": "no_parking"}},
     "blue_sign": {"rough": 0.4, "maps": {"color": "blue_sign"}},
 }
@@ -133,7 +133,7 @@ for _name, (_kelvin, _strength) in WINDOWS.items():
     # The same rooms after closing time.
     MATERIALS[f"window_{_name}_dark"] = {"color": (0.9, 0.9, 0.9), "rough": 0.7, "maps": {"color": f"window_{_name}"}}
 for _name, (_, _back, _, _, _) in SHOPS.items():
-    MATERIALS[f"wood_{_name}"] = {"color": linear(_back), "rough": 0.45, "coat": 0.15}
+    MATERIALS[f"wood_{_name}"] = {"color": linear(_back), "rough": 0.5, "coat": 0.15}
     MATERIALS[f"sign_{_name}"] = {"rough": 0.45, "coat": 0.15, "maps": {"color": f"sign_{_name}"}}
 
 

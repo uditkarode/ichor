@@ -98,13 +98,13 @@ MATERIALS = {
     "pane": {"color": (0.05, 0.056, 0.060), "rough": 0.03, "metal": 1.0},
     "display": {"color": (0.008, 0.010, 0.010), "rough": 0.6, "mirror": 0.01},
     "windowpane": {"color": (0.88, 0.92, 0.90), "rough": 0.03, "glass": True},
-    "tubelight": {"color": (0.8, 0.8, 0.8), "glow": (3.2, 3.3, 3.0)},
+    "tubelight": {"color": (0.8, 0.8, 0.8), "rough": 0.6, "glow": (7.97, 4.57, 1.745)},
     "blind": {"color": (0.38, 0.38, 0.35), "rough": 0.9},
     "shutter": {"color": (0.33, 0.35, 0.35), "rough": 0.35, "maps": {"color": "shutter"}},
     "film": {"color": (0.40, 0.66, 0.74), "rough": 0.45, "maps": {"color": "film"}, "size": 2.1},
     "film_ochre": {"color": (0.42, 0.26, 0.10), "rough": 0.45, "maps": {"color": "film"}, "size": 2.1},
     "plate": {"rough": 0.2, "maps": {"color": "plate"}},
-    "lit_wall": {"color": (0.26, 0.18, 0.11), "rough": 0.8, "glow": (0.03, 0.022, 0.013)},
+    "lit_wall": {"color": (0.26, 0.18, 0.11), "rough": 0.8, "glow": (0.09, 0.0492, 0.01845)},
     "dark": {"color": (0.01, 0.01, 0.01), "rough": 0.9},
     "black": {"color": (0.012, 0.012, 0.013), "rough": 0.4},
     "drainpipe": {"color": (0.005, 0.005, 0.0045), "rough": 0.7, "mirror": 0.005},
@@ -118,15 +118,15 @@ MATERIALS = {
     "slabs_near": {"color": (0.90, 0.90, 0.88), "rough": 0.6, "mirror": 0.028, "maps": {"color": "walk_near", "normal": "walk_near_normal"}, "project": on_walk_part(1.0, 16 / 3, 16 / 3)},
     "slabs_mid": {"color": (0.90, 0.90, 0.88), "rough": 0.6, "mirror": 0.028, "maps": {"color": "walk_mid", "normal": "walk_mid_normal"}, "project": on_walk_part(1.0 + 16 / 3, 32 / 3, 8.0)},
     "slabs_far": {"color": (0.90, 0.90, 0.88), "rough": 0.9, "mirror": 0.012, "maps": {"color": "walk"}, "project": on_walk},
-    "frame": {"color": (2.0, 2.05, 1.95), "rough": 1.0, "coat": 0.3, "maps": {"color": "anodized", "shine": "anodized_shine"}, "size": 0.7},
-    "frame_side": {"color": (0.55, 0.58, 0.57), "rough": 1.0, "coat": 0.3, "maps": {"color": "anodized", "shine": "anodized_shine"}, "size": 0.7},
+    "frame": {"color": (2.0, 2.05, 1.95), "rough": 0.3, "maps": {"color": "anodized"}, "size": 0.7},
+    "frame_side": {"color": (0.55, 0.58, 0.57), "rough": 0.3, "maps": {"color": "anodized"}, "size": 0.7},
     "panel": {"color": (0.115, 0.128, 0.115), "rough": 0.45},
     "word_beer": {"color": (0.62, 0.16, 0.12), "rough": 0.35, "cut": True, "maps": {"color": "word_beer"}},
     "glass": {"color": (0.93, 0.95, 0.94), "rough": 0.03, "glass": True},
     "steel": {"color": (0.56, 0.55, 0.53), "rough": 0.3, "metal": 1.0},
-    "neon": {"color": (0.8, 0.8, 0.8), "glow": (6.0, 4.2, 0.8)},
-    "bright": {"color": (0.75, 0.76, 0.78), "rough": 0.5, "glow": (2.6, 2.7, 2.75)},
-    "word_white": {"color": (0.9, 0.82, 0.84), "rough": 0.4, "glow": (2.6, 1.7, 2.0), "cut": True, "maps": {"color": "word_white"}},
+    "neon": {"color": (0.8, 0.8, 0.8), "rough": 0.6, "glow": (18.0, 9.39, 1.135)},
+    "bright": {"color": (0.75, 0.76, 0.78), "rough": 0.5},
+    "word_white": {"color": (0.9, 0.82, 0.84), "rough": 0.4, "glow": (7.8, 3.8, 2.84), "cut": True, "maps": {"color": "word_white"}},
     "word_gold": {"color": (0.85, 0.60, 0.08), "rough": 0.35, "cut": True, "maps": {"color": "word_gold"}},
     "terracotta": {"color": (0.36, 0.09, 0.04), "rough": 0.8},
     "leaf": {"color": (0.09, 0.16, 0.03), "rough": 0.6, "thin": 0.45},
@@ -136,7 +136,7 @@ MATERIALS = {
     "bus_green": {"color": (0.03, 0.22, 0.17), "rough": 0.5, "coat": 0.05},
     "bus_white": {"color": (0.55, 0.58, 0.58), "rough": 0.5, "coat": 0.05},
     "bus_glass": {"color": (0.012, 0.014, 0.015), "rough": 0.03},
-    "bus_lamps": {"color": (0.02, 0.02, 0.02), "rough": 0.3, "glow": (22.0, 6.0, 0.4), "maps": {"glow": "destination"}},
+    "bus_lamps": {"color": (0.02, 0.02, 0.02), "rough": 0.3, "glow": (66.0, 13.41, 0.5676), "maps": {"glow": "destination"}},
     "bus_light": {"color": (0.7, 0.7, 0.7), "rough": 0.15},
     "canvas": {"color": (0.118, 0.0052, 0.0105), "rough": 0.9, "mirror": 0.012, "thin": 0.25, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
     "canvas_hem": {"color": (1.35, 0.095, 0.105), "rough": 0.9, "mirror": 0.012, "thin": 0.25, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
@@ -166,7 +166,7 @@ MATERIALS = {
     "meter": {"rough": 0.4, "maps": {"color": "meter"}},
     "zone": {"rough": 0.4, "maps": {"color": "zone"}},
     "poster_shop": {"rough": 0.12, "maps": {"color": "poster_shop"}},
-    "led_green": {"color": (0.1, 0.3, 0.2), "glow": (0.75, 2.3, 1.35)},
+    "led_green": {"color": (0.1, 0.3, 0.2), "rough": 0.6, "glow": (2.25, 5.14, 1.916)},
     "napkin": {"color": (0.80, 0.79, 0.77), "rough": 0.9},
     "pole": {"rough": 0.45, "maps": {"color": "pole"}, "size": 1.0},
     "signback": {"color": (0.17, 0.155, 0.145), "rough": 0.6},
@@ -539,7 +539,6 @@ def anodized(save):
         d.line([(x, y), (x + r * np.cos(a), y + r * np.sin(a))], fill=int(rng.uniform(40, 160)), width=1)
     scratch = np.asarray(im).astype(np.float32) / 255
     save("anodized", picture(color + 0.04 * scratch[..., None]), "bc7", True)
-    save("anodized_shine", shine(np.clip(0.40 + 0.07 * cloud + 0.25 * (scuff - 1) + 0.1 * scratch, 0.2, 0.8), np.zeros((n, n))), "bc7", False)
 
 
 def brushed(save):

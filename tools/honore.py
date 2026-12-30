@@ -44,6 +44,9 @@ SETTINGS = {
     "exposure": -0.54, "local": 0.0, "balance": 0.7,
 }
 
+# Where someone can stand: on the terrace, below the camera.
+START = [0.0, 0.0, 0.0]
+
 STREET = -16.2  # the houses across the street
 CORNER = -35.2  # where they begin
 CURB = -2.81
@@ -53,6 +56,11 @@ s = np.sin(np.radians(-2.66))
 c = np.cos(np.radians(-2.66))
 # Along the front of the café, away from the camera, and out of it towards the street.
 CAFE = Frame((2.45, 0, 0), (s, 0, -c), (-c, 0, -s))
+# What a material can say in the tables of MATERIALS.
+SAYS = set("color rough metal maps size project glow shines coat mirror thin cut glass depth index around drink".split())
+MAPS = {"color", "normal", "shine", "glow"}
+# What can be said of a material of a prop, in place of what the prop has.
+PAINTS = set("color rough metal glow shines map".split())
 MATERIALS = honore_night.materials(honore_textures.MATERIALS | honore_quarter_textures.MATERIALS | chairs.MATERIALS | pharmacy.MATERIALS)
 
 
@@ -486,11 +494,12 @@ def awning(b):
     v = np.linspace(0, 1, 14)[:, None]
     a = np.linspace(a0, a1, 420)[None]
     wave = lambda a, v: v * (0.005 * np.sin(a * 5.1) + 0.002 * np.sin(a * 13 + 1.7))
-    b.sheet("canvas_hem", f.at(a, 3.38 - 0.52 * v, bar[1] + 0.035 + wave(a, v)))
-    b.sheet("canvas_lining", f.at(a, 3.38 - 0.52 * v, bar[1] + 0.032 + wave(a, v)))
+    swings = np.cross(f.out, f.up)
+    b.sheet("canvas_hem", f.at(a, 3.38 - 0.52 * v, bar[1] + 0.035 + wave(a, v)), hem=(f.at(a, 3.38, bar[1] + 0.035), swings))
+    b.sheet("canvas_lining", f.at(a, 3.38 - 0.52 * v, bar[1] + 0.032 + wave(a, v)), hem=(f.at(a, 3.38, bar[1] + 0.032), swings))
     for x in np.arange(a1 - 0.1, a0 + 2.4, -2.45):
         i, j = np.linspace(x, x - 2.3, 60)[None], np.linspace(0.06, 0.96, 12)[:, None]
-        b.sheet("hem_front", f.at(i, 3.38 - 0.52 * j, bar[1] + 0.038 + wave(i, j)), grid01(12, 60))
+        b.sheet("hem_front", f.at(i, 3.38 - 0.52 * j, bar[1] + 0.038 + wave(i, j)), grid01(12, 60), hem=(f.at(i, 3.38, bar[1] + 0.038), swings))
     b.tube("canvas_tube", f.at(np.linspace(a0, a1, 60), 3.43, bar[1] + 0.02), 0.045, 14)
     # The ceiling between the canvas and the house, which lets no light through.
     b.box("ceiling", f, (a0, a1), (3.87, 3.9), (0.0, 1.02), skip="aA")
@@ -529,9 +538,9 @@ def awning(b):
     y2 = j * 1.87 / (3.0 + (2.72 - i) * 0.74 - low)
     b.sheet("print_flank", e.at(i, low + j * 1.87, 0.02 * np.sin(i * 2.2) * np.sin(np.pi * y2) + 0.006 * np.sin(i * 26 + 5 * y2) * (1 - y2) ** 2 + pucker(i, 9.0, j * 1.87) - 0.004), np.stack(np.broadcast_arrays(i / 2.72, 1 - j), 2))
     hang = lambda x, y: 0.028 * (1 - y) * np.sin(x * 9) + 0.010 * np.sin(x * 23) * (1 - y) + 0.02 + 0.003 * np.sin(x * 76 + 2 * np.sin(x * 8)) * y ** 2
-    b.sheet("canvas_flank", e.at(x, 2.24 + 0.31 * y + 0.006 * np.sin(x * 9 + 1) * (1 - y), hang(x, y)))
+    b.sheet("canvas_flank", e.at(x, 2.24 + 0.31 * y + 0.006 * np.sin(x * 9 + 1) * (1 - y), hang(x, y)), hem=(e.at(x, 2.55, hang(x, 1)), np.cross(e.out, e.up)))
     i, j = np.linspace(0.25, 2.3, 60)[None], np.linspace(0.04, 0.96, 10)[:, None]
-    b.sheet("print_hem", e.at(i, 2.24 + 0.31 * j, hang(i, j) - 0.003), np.stack(np.broadcast_arrays((i - 0.25) / 2.05, 1 - (j - 0.04) / 0.92), 2))
+    b.sheet("print_hem", e.at(i, 2.24 + 0.31 * j, hang(i, j) - 0.003), np.stack(np.broadcast_arrays((i - 0.25) / 2.05, 1 - (j - 0.04) / 0.92), 2), hem=(e.at(i, 2.55, hang(i, 1) - 0.003), np.cross(e.out, e.up)))
     b.box("roller", e, (-0.05, 2.73), (2.5, 2.56), (-0.02, 0.03), edge=0.01)
     b.tube("canvas_tube", [e.at(2.72, 3.0, 0), e.at(1.96, 3.56, 0.0), e.at(-0.05, 5.05, 0)], 0.028, 10)
     b.tube("rod", [e.at(2.73, 2.98, 0.0), e.at(1.86, 3.86, 0.0), e.at(1.0, 4.7, 0.0)], 0.015, 8)
@@ -664,7 +673,7 @@ def terrace(b):
         petal = rng.random() < 0.22 + 1.5 * q[1]
         size = rng.uniform(0.007, 0.013) if petal else rng.uniform(0.008, 0.018)
         d, u = unit(rng.normal(size=3)) * size, unit(rng.normal(size=3)) * size
-        b.quad("petal" if petal else "leaf", p - d - u, p + d - u, p + d + u, p - d + u)
+        b.quad("petal" if petal else "leaf", p - d - u, p + d - u, p + d + u, p - d + u, pivot=p - d)
     b.tube("cable", [(x, y + pharmacy.HALF, -12.14), (x + 0.4, y + 0.85, -12.2), (-0.44, 6.15, -12.3)], 0.005, 5)
     # A machine for parking tickets.
     k = Frame((-0.60, 0, -12.1), (1, 0, 0), (0, 0, 1))
@@ -759,21 +768,30 @@ def mat_model():
 # Tables: x and z. The first is on the right, next to the camera.
 TABLES = [(1.28, -3.90), (-0.74, -2.80), (-0.72, -4.50), (1.06, -5.20), (0.86, -8.35), (-0.78, -5.98), (1.40, -6.45)]
 
-# Chairs that nobody sits on, and stools: x, z and where they face, clockwise from the street.
-CHAIRS = [(0.69, -1.60, -2), (0.10, -7.6, -80), (1.6, -8.3, -90), (-1.3, -7.6, 85), (0.10, -3.44, -88)]
+# Chairs that nobody sits on, and stools: x, z and where they face, clockwise from the street. A chair has the number of the table in front.
+CHAIRS = [(0.69, -1.60, -2, None), (0.10, -7.6, -80, None), (1.6, -8.3, -90, 4), (-1.3, -7.6, 85, None), (0.10, -3.44, -88, None)]
 STOOLS = [(1.04, -3.52), (-0.98, -2.62), (0.47, -7.0), (0.55, -7.7)]
 
 
 # Guests whose chair stands otherwise than straight below them.
 SEATS = {"hood": (-0.377, -2.076, -37.6), "black": (1.81, -3.415, -48)}
+# The number of the table that each guest sits at.
+AT_TABLE = {
+    "cap": 0, "black": 0, "hood": 1, "shirt": 1, "gray": 2, "dark": 2, "green": 3, "blond": 3, "back": 3, "lady": 4, "guest": 4,
+    "tank": 5, "specs": 5, "hat": 5, "long": 5, "bun": 6, "tail": 6,
+}
+
+
+# How far behind the middle of a chair guests sit, in meters.
+BEHIND = 0.02
 
 
 def places():
-    """Where the chairs are and which way they face."""
+    """Where the chairs are, which way they face, and the table in front of each."""
     for p in honore_people.PLACED:
         if p["seat"] > 0:
             a = np.radians(p["heading"])
-            yield seats.clear(OUT / "people", p, SEATS.get(p["name"], (p["at"][0] + 0.02 * np.sin(a), p["at"][1] - 0.02 * np.cos(a), p["heading"])))
+            yield *seats.clear(OUT / "people", p, SEATS.get(p["name"], (p["at"][0] + BEHIND * np.sin(a), p["at"][1] - BEHIND * np.cos(a), p["heading"]))), AT_TABLE[p["name"]]
     yield from CHAIRS
 
 
@@ -789,14 +807,17 @@ FAR = 4.0
 
 
 def furniture(s):
+    sitters = [p["name"] for p in honore_people.PLACED if p["seat"] > 0]
+    if wrong := sorted(set(sitters) ^ set(AT_TABLE)):
+        raise SystemExit(f"AT_TABLE in tools/honore.py has to say of each guest who sits, and of nobody else, at which table that is: {', '.join(wrong)}")
     tables = [s.add("table", table_model, "table", (x, 0, z), 20) for x, z in TABLES]
     seats_ = []
-    for i, (x, z, turn) in enumerate(places()):
-        kind = 0 if (x, z, turn) == CHAIRS[0] else (i + 1) % chairs.KINDS
+    for i, (x, z, turn, k) in enumerate(places()):
+        kind = 0 if (x, z, turn, k) == CHAIRS[0] else (i + 1) % chairs.KINDS
         far = np.hypot(x, z) > FAR
-        seats_.append(s.add(f"chair_{kind}{'_far' if far else ''}", lambda: chairs.chair(kind, far), "chair", (x, 0, z), turn))
-    sitters = [p["name"] for p in honore_people.PLACED if p["seat"] > 0]
+        seats_.append(s.add(f"chair_{kind}{'_far' if far else ''}", lambda: chairs.chair(kind, far), "chair", (x, 0, z), turn, says=chairs.told(BEHIND, chairs.SEAT, None if k is None else tables[k])))
     of, free = dict(zip(sitters, seats_)), seats_[len(sitters):]
+    s.chairs |= of
     stools = []
     for i, (x, z) in enumerate(STOOLS):
         kind = i % chairs.STOOLS
@@ -897,6 +918,8 @@ class Scene:
         self.g = Gltf("tools/honore.py")
         self.g.g |= {"meshes": [], "nodes": [], "materials": [], "textures": [], "images": [], "cameras": [], "extensionsUsed": ["MSFT_texture_dds"]}
         self.materials, self.models, self.count = {}, {}, {}
+        # The chair of each guest who sits.
+        self.chairs = {}
 
     def texture(self, name):
         for i, x in enumerate(self.g.g["images"]):
@@ -910,18 +933,22 @@ class Scene:
         if name in self.materials:
             return self.materials[name]
         x = MATERIALS[name]
-        m = {"name": name, "pbrMetallicRoughness": {"baseColorFactor": [*x.get("color", (1, 1, 1)), 1.0], "metallicFactor": x.get("metal", 0.0), "roughnessFactor": x.get("rough", 0.6)}}
+        if wrong := sorted(set(x) - SAYS):
+            raise SystemExit(f"the material {name} says {', '.join(wrong)}, which nothing reads. It can say {', '.join(sorted(SAYS))}")
+        if "rough" not in x:
+            raise SystemExit(f"the material {name} does not say how rough it is. Give it `rough`, from 0 to 1")
         maps = x.get("maps", {})
+        if wrong := sorted(set(maps) - MAPS):
+            raise SystemExit(f"the material {name} has a picture for {', '.join(wrong)}, which nothing reads. There can be one for {', '.join(sorted(MAPS))}")
+        if "color" not in x and "color" not in maps:
+            raise SystemExit(f"the material {name} does not say which color it has. Give it `color`, or a picture of it in `maps`")
+        m = {"name": name, "pbrMetallicRoughness": {"baseColorFactor": [*x.get("color", (1, 1, 1)), 1.0], "metallicFactor": x.get("metal", 0.0), "roughnessFactor": x["rough"]}}
         if "color" in maps:
             m["pbrMetallicRoughness"]["baseColorTexture"] = self.texture(maps["color"])
         if "shine" in maps:
             m["pbrMetallicRoughness"]["metallicRoughnessTexture"] = self.texture(maps["shine"])
         if "normal" in maps:
             m["normalTexture"] = self.texture(maps["normal"])
-        if "glow" in x:
-            m["emissiveFactor"] = list(x["glow"])
-            if "glow" in maps:
-                m["emissiveTexture"] = self.texture(maps["glow"])
         e = {}
         extras = {}
         if x.get("glass"):
@@ -943,6 +970,10 @@ class Scene:
                 e["KHR_materials_pbrSpecularGlossiness"]["diffuseTexture"] = self.texture(maps["color"])
         if e:
             m["extensions"] = e
+        if "glow" in x:
+            facts.light(m, x["glow"])
+            if "glow" in maps:
+                m["emissiveTexture"] = self.texture(maps["glow"])
         if x.get("cut"):
             m["alphaMode"] = "MASK"
         if "shines" in x:
@@ -955,7 +986,8 @@ class Scene:
 
     def mesh(self, bag):
         out = []
-        for name, (pos, nor, uv, tris) in bag.merged().items():
+        for name, piece in bag.merged().items():
+            pos, nor, uv, tris = piece
             x = MATERIALS[name]
             uv = x["project"](pos, nor) if "project" in x else uv / x.get("size", 1.0)
             keep = np.linalg.norm(np.cross(pos[tris[:, 1]] - pos[tris[:, 0]], pos[tris[:, 2]] - pos[tris[:, 0]]), axis=1) > 1e-12
@@ -970,6 +1002,9 @@ class Scene:
                 "indices": self.g.add(tris.astype(np.uint32).ravel(), "SCALAR", 5125),
                 "material": self.material(name),
             })
+            for key, points in (("_PIVOT", piece.pivot), ("_ALONG", piece.along)):
+                if points is not None:
+                    out[-1]["attributes"][key] = self.g.floats(points, "VEC3")
         self.g.g["meshes"].append({"primitives": out})
         return len(self.g.g["meshes"]) - 1
 
@@ -981,7 +1016,7 @@ class Scene:
         if self.count[name] > 1:
             name = f"{name}_{self.count[name]}"
         a = -np.radians(turn) / 2
-        extras = {"is": facts.node(is_, name)} | says | ({"on": on} if on else {})
+        extras = {"is": facts.node(is_, name)} | ({"table": True} if is_ == "table" else {}) | says | ({"on": on} if on else {})
         self.g.g["nodes"].append({"name": name, "mesh": mesh, "translation": [float(v) for v in at], "rotation": [0.0, float(np.sin(a)), 0.0, float(np.cos(a))], "scale": [size] * 3, "extras": extras})
         return name
 
@@ -1005,17 +1040,25 @@ class Scene:
         name = name or model
         if name not in self.models:
             self.models[name] = self.borrow(model, paint)
-        mesh, says = self.models[name]
-        return self.node(name, mesh, says["is"], at, turn, size, on, says)
+        mesh, says, below = self.models[name]
+        name = self.node(name, mesh, says["is"], at, turn, size, on, says)
+        if below:
+            nodes = self.g.g["nodes"]
+            nodes[-1]["children"] = list(range(len(nodes), len(nodes) + len(below)))
+            nodes += [{"name": f"{name}_{part}", "mesh": mesh, "translation": place} for part, mesh, place in below]
+        return name
 
     def borrow(self, model, paint, kind="props"):
-        """Takes a model with its buffer and its pictures into this file. Returns its mesh, and what its node says."""
+        """Takes a model with its buffer and its pictures into this file. Returns its mesh, what its node says, and the wheels below
+        it: how they are called, their mesh and where they are. They do not say `wheel` here, since nothing in this scene drives."""
         folder = ROOT / "assets" / kind / model
         g = json.loads((folder / f"{model}.gltf").read_text())
         names = [m["name"] for m in g["materials"]]
         paint = {f"{model}_{key}": x for key, x in paint.items()}
         if wrong := [k for k in paint if k not in names]:
             raise SystemExit(f"{model} has no material {', '.join(wrong)} to paint. It has {', '.join(names)}")
+        if wrong := sorted({k for x in paint.values() for k in x} - PAINTS):
+            raise SystemExit(f"the paint of {model} says {', '.join(wrong)}, which nothing reads. It can say {', '.join(sorted(PAINTS))}")
         data = (folder / g["buffers"][0]["uri"]).read_bytes()
         mine = self.g.g
         while len(self.g.data) % 4:
@@ -1039,18 +1082,22 @@ class Scene:
                 pbr["baseColorFactor"] = [*x.get("color", pbr["baseColorFactor"][:3]), 1.0]
                 pbr["metallicFactor"], pbr["roughnessFactor"] = x.get("metal", pbr["metallicFactor"]), x.get("rough", pbr["roughnessFactor"])
                 if "glow" in x:
-                    m |= {"emissiveFactor": list(x["glow"]), "extras": m["extras"] | {"shines": x["shines"]}}
+                    facts.light(m, x["glow"])
+                if "shines" in x:
+                    m["extras"]["shines"] = x["shines"]
                 if "map" in x:
                     m["emissiveTexture"] = self.texture(x["map"])
             mine["materials"].append(m)
-        mesh = json.loads(json.dumps(g["meshes"][g["nodes"][0]["mesh"]]))
-        for p in mesh["primitives"]:
-            p["attributes"] = {k: v + accessors for k, v in p["attributes"].items()}
-            p["indices"] += accessors
-            p["material"] += materials
-        mine["meshes"].append(mesh)
+        first = len(mine["meshes"])
+        for mesh in g["meshes"]:
+            for p in mesh["primitives"]:
+                p["attributes"] = {k: v + accessors for k, v in p["attributes"].items()}
+                p["indices"] += accessors
+                p["material"] += materials
+            mine["meshes"].append(mesh)
         mine["extensionsUsed"] = sorted({*mine["extensionsUsed"], *g.get("extensionsUsed", [])})
-        return len(mine["meshes"]) - 1, g["nodes"][0].get("extras", {})
+        whole, *wheels = g["nodes"]
+        return first + whole["mesh"], whole.get("extras", {}), [(n["name"].removeprefix(f"{model}_"), first + n["mesh"], n["translation"]) for n in wheels]
 
     def camera(self):
         yaw, pitch, roll = (np.radians(v) for v in (YAW, PITCH, ROLL))
@@ -1064,7 +1111,11 @@ class Scene:
     def people(self):
         for p in (*honore_people.PLACED, *honore_night.guests(CAFE)):
             a = -np.radians(p["heading"]) / 2
-            extras = {"person": p["figure"], "clip": p["clip"], "time": p.get("time", 0.0), "pace": p.get("pace", 0.0), "seat": p.get("seat", 0.0), "dye": list(p["dye"]), "keeps": p["keeps"], "hair": list(p["hair"])}
+            extras = {"person": p["figure"], "clip": p["clip"], "time": p.get("time", 0.0), "pace": p.get("pace", 0.0), "dye": list(p["dye"]), "keeps": p["keeps"], "hair": list(p["hair"])}
+            if p["seat"] > 0:
+                if p["name"] not in self.chairs:
+                    raise SystemExit(f"{p['name']} sits, and no chair is for them. Name them in AT_TABLE of tools/honore.py or tools/honore_night.py")
+                extras |= {"sits": p["seat"], "chair": self.chairs[p["name"]]}
             self.g.g["nodes"].append({"name": p["name"], "translation": [p["at"][0], 0.0, p["at"][1]], "rotation": [0.0, float(np.sin(a)), 0.0, float(np.cos(a))], "extras": extras})
 
     def walkers(self):
@@ -1074,17 +1125,20 @@ class Scene:
             self.g.g["nodes"].append({"name": p["name"], "translation": [p["at"][0], 0.0, p["at"][1]], "extras": extras})
 
     def scans(self):
-        """People out of scans. The engine lets bodies that are `alive` breathe and shift a little."""
+        """People out of scans. The engine lets bodies that are `alive` breathe and shift a little, about the points that a scan has for it."""
         for name, (x, z), heading in honore_people.SCANNED:
             if name not in self.models:
                 self.models[name] = self.borrow(name, {}, "scans")
+                if "alive" not in self.models[name][1]:
+                    raise SystemExit(f"assets/scans/{name}/{name}.gltf does not say in the `alive` of its node where hips and neck are. Make it again with: uv run tools/scans.py {name}")
             a = -np.radians(heading) / 2
-            self.g.g["nodes"].append({"name": name, "mesh": self.models[name][0], "translation": [float(x), 0.0, float(z)], "rotation": [0.0, float(np.sin(a)), 0.0, float(np.cos(a))], "extras": {"alive": 1}})
+            self.g.g["nodes"].append({"name": name, "mesh": self.models[name][0], "translation": [float(x), 0.0, float(z)], "rotation": [0.0, float(np.sin(a)), 0.0, float(np.cos(a))], "extras": {"alive": self.models[name][1]["alive"]}})
 
     def save(self):
         OUT.mkdir(parents=True, exist_ok=True)
-        extras = {"settings": [{"name": k, "value": v} for k, v in SETTINGS.items()]}
-        self.g.g["scenes"], self.g.g["scene"] = [{"nodes": list(range(len(self.g.g["nodes"]))), "extras": extras}], 0
+        extras = {"settings": [{"name": k, "value": v} for k, v in SETTINGS.items()], "start": START, "outside": "town"}
+        below = {c for n in self.g.g["nodes"] for c in n.get("children", [])}
+        self.g.g["scenes"], self.g.g["scene"] = [{"nodes": [i for i in range(len(self.g.g["nodes"])) if i not in below], "extras": extras}], 0
         names = [n["name"] for n in self.g.g["nodes"]]
         if twice := sorted({n for n in names if names.count(n) > 1}):
             raise SystemExit(f"these nodes have the same name: {', '.join(twice)}. Give one of each two another")

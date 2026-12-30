@@ -31,9 +31,15 @@ def box_of(g, n):
     x, y, z, w = n.get("rotation", [0, 0, 0, 1])
     if abs(x) + abs(z) > 1e-6:
         raise SystemExit(f"{n['name']} leans, and the lists have only things that stand upright")
-    prims = [g["accessors"][p["attributes"]["POSITION"]] for p in g["meshes"][n["mesh"]]["primitives"]]
-    low = np.min([p["min"] for p in prims], axis=0) * n.get("scale", [1, 1, 1])
-    high = np.max([p["max"] for p in prims], axis=0) * n.get("scale", [1, 1, 1])
+    low, high = [], []
+    for part in (n, *(g["nodes"][c] for c in n.get("children", []))):
+        if part is not n and part.keys() & {"rotation", "scale", "children"}:
+            raise SystemExit(f"{part['name']} is turned, scaled or has others below it, which this tool does not read below {n['name']}")
+        for p in g["meshes"][part["mesh"]]["primitives"]:
+            a, at = g["accessors"][p["attributes"]["POSITION"]], np.array(part["translation"] if part is not n else [0, 0, 0])
+            low.append(at + a["min"])
+            high.append(at + a["max"])
+    low, high = np.min(low, axis=0) * n.get("scale", [1, 1, 1]), np.max(high, axis=0) * n.get("scale", [1, 1, 1])
     t, a, m = n.get("translation", [0, 0, 0]), 2 * math.atan2(y, w), (low + high) / 2
     b = dict(x=t[0] + m[0] * math.cos(a) + m[2] * math.sin(a), z=t[2] - m[0] * math.sin(a) + m[2] * math.cos(a), wide=high[0] - low[0], deep=high[2] - low[2], low=t[1] + low[1], high=t[1] + high[1], turn=-math.degrees(a))
     if n["extras"]["is"] == "tree":
@@ -45,7 +51,8 @@ def box_of(g, n):
 
 def things_of(g, file):
     """What stands in a scene that is open as `g`, each with what goes with it."""
-    nodes = {n["name"]: n for n in g["nodes"] if "mesh" in n and "person" not in n.get("extras", {}) and "alive" not in n.get("extras", {})}
+    below = {c for n in g["nodes"] for c in n.get("children", [])}
+    nodes = {n["name"]: n for i, n in enumerate(g["nodes"]) if i not in below and "mesh" in n and "person" not in n.get("extras", {}) and "alive" not in n.get("extras", {})}
     for name, n in nodes.items():
         if "is" not in n.get("extras", {}):
             facts.refuse(f"{file}: the node {name} does not say what it is. Give it extras.is, one of: {', '.join(facts.NODES)}")
@@ -54,11 +61,11 @@ def things_of(g, file):
             facts.refuse(f"{file}: {name} is on {n['extras']['on']}, and there is no such node")
     things = {name: box_of(g, n) | {"kind": n["extras"]["is"], "with": []} for name, n in nodes.items() if n["extras"]["is"] not in STAYS}
     for name, n in nodes.items():
-        below = n["extras"].get("on")
-        while below and below not in things:
-            below = nodes[below]["extras"].get("on")
-        if below and name not in things:
-            things[below]["with"].append(box_of(g, n))
+        under = n["extras"].get("on")
+        while under and under not in things:
+            under = nodes[under]["extras"].get("on")
+        if under and name not in things:
+            things[under]["with"].append(box_of(g, n))
     return sorted(things.values(), key=lambda t: (t["kind"], round(t["z"], 1), t["x"]))
 
 

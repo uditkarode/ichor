@@ -24,14 +24,17 @@ const row = (board: number): { x: number; thick: number; high: number; deep: num
 
 export default model({
   size: [w, h, d],
+  weight: 90,
+  made_of: "wood",
+  stands: "floor",
   words: "bookshelf, shelf with books, books, shelf of books, library shelf",
   parts: [
     each([-1, 1], x => ({ box: [0.026, h - 0.05, d - 0.02], round: 0.002, at: [x * (w / 2 - 0.02), 0, 0.01], material: "walnut" })),
     // A moulding on top, and a plinth.
-    { box: [w, 0.022, d], round: 0.005, at: [0, h - 0.022, 0], material: "walnut" },
-    { box: [w - 0.02, 0.03, d - 0.015], round: 0.009, at: [0, h - 0.05, 0.006], material: "walnut" },
-    { box: [w - 0.01, 0.085, d - 0.01], round: 0.005, at: [0, 0, 0.004], material: "walnut" },
-    each(boards, y => ({ box: [w - 0.06, 0.024, d - 0.03], round: 0.003, at: [0, y - 0.004, 0.012], material: "walnut" })),
+    { box: [w, 0.022, d], round: 0.005, at: [0, h - 0.022, 0], grain: "x", material: "walnut" },
+    { box: [w - 0.02, 0.03, d - 0.015], round: 0.009, at: [0, h - 0.05, 0.006], grain: "x", material: "walnut" },
+    { box: [w - 0.01, 0.085, d - 0.01], round: 0.005, at: [0, 0, 0.004], grain: "x", material: "walnut" },
+    each(boards, y => ({ box: [w - 0.06, 0.024, d - 0.03], round: 0.003, at: [0, y - 0.004, 0.012], grain: "x", material: "walnut" })),
     { box: [w - 0.05, h - 0.12, 0.008], at: [0, 0.08, d / 2 - 0.009], material: "walnut" },
     each(boards, (y, board) => each(row(board), b => ({
       at: [-(b.x + b.thick / 2), y + 0.02, -d / 2 + 0.045 + b.deep / 2], turn: [0, 0, b.lean],

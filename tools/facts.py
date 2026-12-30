@@ -4,13 +4,14 @@
 """Writes into glTF files what their materials are, in the `extras` that the engine reads, and has the words for what things are.
 
 Run it with: uv run tools/facts.py LIST FILE.gltf...
-A list is one of tools/facts_*.txt: street, cafe or props. Each line has the name of a material, and then:
-  is=WORD     what it is, which each material has to say
-  like=WORD   what it sounds like
+A list is one of tools/facts_*.txt: alley, street, cafe or props. Each line has the name of a material, and then:
+  is=WORD     what it is, and
+  like=WORD   what it sounds like, which each material has to say
   varnish=N   a layer of clear varnish that is this rough
   base=R,G,B  what the color in its picture is multiplied with
   rough=N     how rough it is, from 0 to 1, where a picture does not say more
   gray=N      for a floor outside, the share of its color that feet, wheels and weather have taken, from 0 to 1
+  finished    for walls, floors and painted wood: its pictures show weather, wear and gloss already, and the engine adds none
   relief=WORD what its bumps do: shadows for casting some in the sun, carved for being there as triangles
   glow=R,G,B  the light that it gives off, in kilocandelas for each square meter
 A line [NAME] begins the materials of the model with that name. Whatever is unknown, missing or said twice is refused.
@@ -42,7 +43,7 @@ MATERIALS = {
     "ground": "any other floor outside: a court, a path, gravel",
     "pane": "the glass of a window or a door between a room and the open, see-through or with a picture of the room behind it",
     "door": "the leaf of a door between a room and the open, whatever it is made of",
-    "glass": "all other glass that one looks through, and what is drunk out of it",
+    "glass": "all other glass that one looks through, and what is drunk out of it. Frosted glass that glows is plain",
     "curtain": "curtains and blinds",
     "awning": "cloth that is stretched over a frame",
     "decal": "paint, dirt or a crack on another surface, which throws no shadow",
@@ -86,13 +87,17 @@ NODES = {
 # What something can sound like. pkg/sound/stuff.blood reads these words.
 SOUNDS = ("stone", "plaster", "brick", "wood", "glass", "metal", "fabric", "grass", "plastic", "ceramic", "rubber")
 
+# What each material has to say.
+NEEDED = {"is": ("what it is", MATERIALS), "like": ("what it sounds like", SOUNDS)}
 # What the bumps of a material can do. pkg/scene/wear.blood reads these words.
 RELIEFS = ("shadows", "carved")
 
 NUMBERS = {"varnish": 1, "base": 3, "rough": 1, "gray": 1, "glow": 3}
 # Those of them that go from 0 to 1.
 SHARES = ("varnish", "rough", "gray")
-KEYS = ("is", "like", "relief", *NUMBERS)
+KEYS = ("is", "like", "relief", "finished", *NUMBERS)
+# What the engine adds weather, wear and gloss to, unless it is finished.
+AGES = ("wall", "paint", "road", "sidewalk", "curb", "ground")
 
 
 def refuse(text):
@@ -125,8 +130,10 @@ def bumps(w, of):
 def fact(text, of, place):
     """One word of a line, as its key and its value."""
     key, _, value = text.partition("=")
-    if key not in KEYS or not value:
-        refuse(f"{place}: {of} has \"{text}\". What can be said is {', '.join(f'{k}={k[0].upper()}' if k in NUMBERS else f'{k}=WORD' for k in KEYS)}")
+    if text == "finished":
+        return key, True
+    if key not in KEYS or key == "finished" or not value:
+        refuse(f"{place}: {of} has \"{text}\". What can be said is {', '.join(k if k == 'finished' else f'{k}={k[0].upper()}' if k in NUMBERS else f'{k}=WORD' for k in KEYS)}")
     if key not in NUMBERS:
         return key, {"is": material, "like": sound, "relief": bumps}[key](value, f"{of} ({place})")
     try:
@@ -160,9 +167,14 @@ def parse(text, file):
         facts = [fact(x, name, place) for x in said]
         if twice := {k for k, _ in facts if sum(k == other for other, _ in facts) > 1}:
             refuse(f"{place}: {name} says {', '.join(sorted(twice))} twice")
-        if "is" not in dict(facts):
-            refuse(f"{place}: {name} does not say what it is. The words are {', '.join(MATERIALS)}")
-        out[model][name] = dict(facts)
+        for key, (what, words) in NEEDED.items():
+            if key not in dict(facts):
+                refuse(f"{place}: {name} does not say {what}. Add {key}= with one of: {', '.join(words)}")
+        out[model][name] = facts = dict(facts)
+        if "finished" in facts and facts["is"] not in AGES:
+            refuse(f"{place}: {name} is finished, which only {', '.join(AGES)} can be. Nothing else gets weather, wear or gloss from the engine")
+        if "finished" in facts and "gray" in facts:
+            refuse(f"{place}: {name} is finished, so it keeps the color of its picture, and gray takes some of it. Leave one of the two out")
     return out
 
 
@@ -173,20 +185,24 @@ def read(name):
     return parse(path.read_text(), f"tools/{path.name}")
 
 
+def light(m, glow):
+    """Lets a material give off light, in kilocandelas for each square meter. A factor goes up to 1, and what is more is its strength."""
+    most = max(1.0, *glow)
+    m["emissiveFactor"] = [x / most for x in glow]
+    m.get("extensions", {}).pop("KHR_materials_emissive_strength", None)
+    if most > 1:
+        m.setdefault("extensions", {})["KHR_materials_emissive_strength"] = {"emissiveStrength": most}
+
+
 def put(m, facts):
     """Writes what holds for a material into it."""
-    m["extras"] = m.get("extras", {}) | {k: facts[k] for k in ("is", "like", "relief") if k in facts}
+    m["extras"] = m.get("extras", {}) | {k: facts[k] for k in (*NEEDED, "relief", "finished") if k in facts}
     if "gray" in facts:
         m["extras"]["gray"] = facts["gray"][0]
     if "varnish" in facts:
         m.setdefault("extensions", {})["KHR_materials_clearcoat"] = {"clearcoatFactor": 1.0, "clearcoatRoughnessFactor": facts["varnish"][0]}
     if "glow" in facts:
-        # A factor goes up to 1, and what is more is its strength.
-        most = max(1.0, *facts["glow"])
-        m["emissiveFactor"] = [x / most for x in facts["glow"]]
-        m.get("extensions", {}).pop("KHR_materials_emissive_strength", None)
-        if most > 1:
-            m.setdefault("extensions", {})["KHR_materials_emissive_strength"] = {"emissiveStrength": most}
+        light(m, facts["glow"])
     gloss = m.get("extensions", {}).get("KHR_materials_pbrSpecularGlossiness")
     if "rough" in facts:
         if gloss is not None:
@@ -200,18 +216,21 @@ def put(m, facts):
 
 def tell(g, facts, file, source):
     """Writes facts into the materials of a glTF file that is open as `g`, and returns the names that it does not have. A material
-    that does not say afterwards what it is, or with an unknown word, is refused. `file` and `source` are where the materials and
-    the facts are, for messages."""
+    that does not say afterwards what it is and what it sounds like, or that says it with an unknown word, is refused. `file` and
+    `source` are where the materials and the facts are, for messages."""
     names = [m.get("name", f"number {i}, which has no name") for i, m in enumerate(g["materials"])]
     for name, m in zip(names, g["materials"]):
         if name in facts:
             put(m, facts[name])
-    if silent := [n for n, m in zip(names, g["materials"]) if "is" not in m.get("extras", {})]:
-        refuse(f"{file}: nothing says what these materials are: {', '.join(silent)}. Add a line for each to {source}, such as \"{silent[0]} is=plain\". The words are {', '.join(MATERIALS)}")
+    for key, (what, words) in NEEDED.items():
+        if silent := [n for n, m in zip(names, g["materials"]) if key not in m.get("extras", {})]:
+            refuse(f"{file}: nothing says {what}, for these materials: {', '.join(silent)}. Add a line for each to {source}, such as \"{silent[0]} is=plain like=stone\". The words for {key}= are {', '.join(words)}")
     for name, m in zip(names, g["materials"]):
         material(m["extras"]["is"], f"{name} of {file}")
-        if "like" in m["extras"]:
-            sound(m["extras"]["like"], f"{name} of {file}")
+        sound(m["extras"]["like"], f"{name} of {file}")
+        # The engine draws glass clear, and its own light and what it spreads would be lost.
+        if m["extras"]["is"] == "glass" and (any(m.get("emissiveFactor", ())) or "KHR_materials_diffuse_transmission" in m.get("extensions", {})):
+            refuse(f"{file}: {name} is glass, which one looks through, and it glows or spreads light. Say is=plain in {source}, which is right for frosted glass and the covers of lamps, or take its light away")
     if used := {k for m in g["materials"] for k in m.get("extensions", {})}:
         g["extensionsUsed"] = sorted({*g.get("extensionsUsed", []), *used})
     return sorted(set(facts) - set(names))
@@ -235,8 +254,6 @@ def main(name, files):
             refuse(f"{source} says nothing about {path.stem}. It has {', '.join(k for k in lists if k)}")
         absent = set(tell(g, facts, path, source))
         missing = absent if missing is None else missing & absent
-        if not g["asset"].get("generator", "").startswith("ichor "):
-            g["asset"]["generator"] = f"ichor tools/facts.py, from {g['asset'].get('generator', 'another program')}"
         part = path.with_name(path.name + ".part")
         part.write_text(json.dumps(g))
         os.replace(part, path)
