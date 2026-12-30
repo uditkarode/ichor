@@ -9,13 +9,18 @@ pub fn main() -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Env,
     }
 }
 
-priv fn report(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.Fs } {
+pub fn report(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.Fs } {
     try { start(args)? } catch {
         ichor.gpu.GpuError { what, .. } => wrong(what)
         std.sys.IoError { path, kind } => wrong("$path: $kind")
         ichor.scene.BadFile { path, why } => wrong("$path: $why")
         std.Malformed { .. } => wrong("a number or a file could not be read")
     }
+}
+
+fn pace_of(g: Given) -> ichor.render.SheetPace {
+    let usual = ichor.render.SheetPace {}
+    ichor.render.SheetPace { step: g.num("step", usual.step), turn: g.num("turn", usual.turn.to_f32()).to_u32(), find: g.num("find", usual.find) }
 }
 
 priv fn wrong(what: str) -> u8 needs { std.sys.Stdio } {
@@ -34,17 +39,26 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.F
         dress(g)?
         return 0
     }
+    if name == "kept" {
+        kept()?
+        return 0
+    }
     let dev = ichor.gpu.Gpu.open(Set.new(), g.word("keeps", "build"))?
     defer ichor.gpu.Gpu.close(dev)
-    if name == "check" { return if check(dev, g.word("shaders", "shaders"), g.word("only", ""))? == 0 { 0 } else { 1 } }
+    if name == "check" { return if check(dev, g.word("shaders", "shaders"), g.word("only", ""), g.word("film", ""))? == 0 { 0 } else { 1 } }
+    if name == "worn" { return worn(dev, g)? }
+    if name == "walk" { return walk(dev, g)? }
     if name == "rest" {
         rest(dev, g)?
         return 0
     }
     let .Some(cloth) = scene(name, g) else { fail ichor.gpu.GpuError { what: "there is no trial called $name" } }
-    let r = Room.new(dev, move cloth, g.word("shaders", "shaders"), ichor.render.SheetPace { step: 1.0 / g.num("steps", 7200.0), turn: g.num("turn", 4.0).to_u32(), find: g.num("find", 1.0 / 120.0) })?
+    let r = Room.new(dev, move cloth, g.word("shaders", "shaders"), pace_of(g))?
     defer r.close()
     r.pace = g.num("pace", 60.0)
+    let timed = g.num("parts", 0.0) > 0.0
+    r.sheets.time_parts(timed)
+    let parts: Vec<(str, f64)> = []
     r.wind = math.Vec3.new(g.num("wind", 0.0), 0.0, 0.0)
     let film: Vec<u32> = []
     let frames = (g.num("seconds", 2.0) * r.pace).round().to_u64()
@@ -58,6 +72,7 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.F
     for f in 0..frames {
         act(mut r, name, g, mut held)
         r.frame()?
+        if timed { add_parts(mut parts, r.sheets.part_times(dev)) }
         let now = r.points(0)
         if path != "" { for p in now { for v in [p.x, p.y, p.z] { film.push(v.to_bits()) } } }
         if (f + 1) % each == 0 {
@@ -72,23 +87,19 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, std.sys.Stdio, std.sys.F
                 energy += heavy[i] * (0.5 * v * v + 9.81 * now[i].y)
             }
             let (most, mean) = stretch(r.cloth.sheets[0], now)
-            let through_ = if g.num("cuts", 1.0) > 0.0 { cuts(now, corners_, now, corners_, true) } else { 0 }
+            let through_ = if g.num("cuts", 1.0) > 0.0 { r.crossings() } else { 0 }
             worst = std.num.max(worst, through_)
             let (push, _) = if r.cloth.solids.len() > 0 { r.sheets.push_on(0) } else { (math.Vec3.ZERO, math.Vec3.ZERO) }
             std.sys.Stdio.write_out("${f + 1} y ${low.y} ${high.y} fast $fast energy $energy stretch $most $mean cuts $through_ push ${push.y} awake ${r.sheets.awake(0)} bad $bad ms ${r.spent[f]}\n")?
         }
         last = move now
     }
-    let sum: f64 = 0.0
-    for v in r.spent { sum += v }
-    std.sys.Stdio.write_out("points ${r.cloth.sheets[0].points.len()} mean ms ${sum / r.spent.len().to_f64()} most cuts $worst\n")?
+    std.sys.Stdio.write_out("points ${r.cloth.sheets[0].points.len()} most cuts $worst softest ${r.sheets.softest} limpest ${r.sheets.limpest}\n${times_of(r.spent, parts)}")?
     if path != "" {
         let head: Vec<u32> = [frames.to_u32(), r.cloth.sheets[0].points.len().to_u32(), r.cloth.sheets[0].triangles.len().to_u32()]
         for t in r.cloth.sheets[0].triangles { for p in t.points { head.push(p) } }
         head.append_move(move film)
-        let bytes: Vec<u8> = Vec.with_capacity(head.len() * 4)
-        for w in head { for k in 0..4u32 { bytes.push(((w >> (8 * k)) & 255).to_u8()) } }
-        std.sys.Fs.write(path, bytes)?
+        write_words(path, head)?
     }
     0
 }

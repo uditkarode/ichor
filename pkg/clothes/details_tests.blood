@@ -248,8 +248,37 @@ test "cloth that was never washed or worn has the color of its dye" {
         let i = g.find("back_left") ?? 0
         let p = g.piece(i)
         let at = math.Vec2.new(0.0, 0.4)
-        let c = g.color_at(r, i, p, at, p.bolt(at, true), Crest {})
+        let c = p.after(g.gone_at(r, i, p, at, p.bolt(at, true), Crest {}))
         assert (c.x - g.dye.x).abs() < 0.003 && (c.y - g.dye.y).abs() < 0.004 && (c.z - g.dye.z).abs() < 0.006
+    }
+}
+
+test "a worn garment gets new dyes without being worn again, and its threads keep their color" {
+    provide { std.sys.Host } {
+        provide { std.tasks.PoolTasks } {
+            let g = load_garment("assets/clothes/jeans/jeans.garment.json")?
+            let w = g.worn(Folds {}, 1024)
+            assert w.gone.len() == w.width * w.height && w.of.len() == w.gone.len()
+            let blue = g.painted(w)
+            // The seam of the hem is worn, and gives white cotton back in any color.
+            let red = math.Vec3.new(0.3, 0.02, 0.02)
+            for i in 0..g.panels.len() { g.panels[i].dye = red }
+            let new = g.painted(w)
+            let (cloth, turned, threads) = (0u64, 0u64, 0u64)
+            for i in 0..w.of.len() {
+                let of_ = w.of[i].to_u64()
+                if of_ < g.panels.len() {
+                    cloth += 1
+                    if new.rgb[i * 3] > new.rgb[i * 3 + 2] && blue.rgb[i * 3] <= blue.rgb[i * 3 + 2] { turned += 1 }
+                } else {
+                    for k in 0..3u64 { if new.rgb[i * 3 + k] != blue.rgb[i * 3 + k] { std.test.fail_msg("a place of number $of_ got another color") } }
+                    if of_ >= g.pieces() && of_ < 255 { threads += 1 }
+                }
+            }
+            if turned * 100 < cloth * 98 || threads < 1000 { std.test.fail_msg("$turned of $cloth places turned red, and there are $threads places with threads") }
+            let bare = g.panels[0].after(1.0)
+            assert red.y < 0.03 && bare.y > 0.5
+        }
     }
 }
 

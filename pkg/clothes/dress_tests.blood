@@ -48,6 +48,11 @@ test "a figure is dressed in a pose of its own, and how its clothes lie is kept"
         d.keep("/kept", s, solid)?
         let .Some(again) = cached("/kept", s, solid, outfit)? else { std.test.fail_msg("it was not kept"); return }
         assert again.sheets[0].points == d.sheets[0].points && again.sheets[0].triangles.len() == d.sheets[0].triangles.len() && again.bones == d.bones && again.lies[0].strain == d.lies[0].strain
+        // The points by themselves are the same, and so is the sheet that is only sewn.
+        let .Some(l) = lies_in(std.path.join("/kept", kept_name(s, solid, outfit)))? else { std.test.fail_msg("it was not kept"); return }
+        assert l.points.len() == 1 && l.points[0] == d.sheets[0].points && l.bones == d.bones
+        let sewn = sewn_for(s, solid, [skirt.clone()])?
+        assert sewn.sheets[0].points.len() == d.sheets[0].points.len() && [t.points for t in sewn.sheets[0].triangles] == [t.points for t in d.sheets[0].triangles]
         // Another garment, another way to wear it, and another body are not the same.
         let other = skirt.clone()
         other.digest += 1
@@ -56,6 +61,15 @@ test "a figure is dressed in a pose of its own, and how its clothes lie is kept"
         solid.points[0].x += 0.001
         assert cached("/kept", s, solid, outfit)? is .None
         solid.points[0].x -= 0.001
+        // What a hand holds has a bone of its own, and the clothes stay the same.
+        let more = s.clone()
+        more.names.push("Cup".clone())
+        more.parents.push(5)
+        more.rest.push(s.rest[5])
+        more.inverse_bind.push(math.Transform.IDENTITY)
+        assert kept_name(more, solid, outfit) == kept_name(s, solid, outfit)
+        let (longer, posed) = (more.poses_of(d.bones), s.poses_of(d.bones))
+        assert longer.len() == more.names.len() && [p.turn for p in longer[0..posed.len()]] == [p.turn for p in posed] && longer[posed.len()].at == s.rest[5].at
         // A file that was not written to its end is made anew.
         let name = std.path.join("/kept", kept_name(s, solid, outfit))
         let bytes = std.sys.Fs.read(name)?

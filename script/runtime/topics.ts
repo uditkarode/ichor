@@ -260,6 +260,19 @@ export default translation({ begin: "Commencer", found: count => \`\${count} sur
 // in a screen
 <text>{world.texts.found(2)}</text>`
 
+const CLOTH = `// kinds/shawl.ts
+export default kind({
+  model: { cloth: [1.4, 1.4], fabric: "silk", color: "#8a2f3c" },
+  state: { color: "#8a2f3c" as Color },
+  pose: ({ self }) => ({ color: self.color }),
+})`
+const PINCH = `// game.ts: keys: { pinch: "click" }, player: { view: "angle", figure: "none" }. In places/NAME.ts:
+on: {
+  press({ world, key }) { if (key === "pinch") world.grip("fingers", { by: "pointer" }) },
+  release({ world, key }) { if (key === "pinch") world.release("fingers") },
+},
+// It hangs from the pointer at the point that this was at, and the wheel brings it nearer.`
+
 const EVERY = ["middle", "north", "east", "south", "west"]
 
 export function topic(word: string, library: Library, scenes: Readonly<Record<string, Scene>>): object | null {
@@ -341,6 +354,19 @@ things: { desk: put("desk", { in: "office", against: "east" }), lamp: put("desk_
   if (/^(day|time of day|daytime|morning|evening|sunset|sunrise|fog)$/.test(w)) return {
     ok: true, about: "The time of day and the weather are parts of the look, which a rule can change in each tick. Fog is thickest in low places: fog: 0.004 fills a valley, and hills stand out of it.",
     example: DAY,
+  }
+  if (/^(cloths?|fabrics?|textiles?|curtains?|flags?|towels?|blankets?|tablecloths?|drapes?|sheets?|grips?|pinch|zips?|buttoned|fasten(ings?|s|ed)?)$/.test(w)) return {
+    ok: true,
+    about: "A kind whose model is { cloth: [wide, long], fabric, color } is a piece of real cloth. It falls, folds, slides, gets caught on corners and hooks, and colors the light that goes through it. What is solid in the place holds it up by itself: walls, things, and people as they move.",
+    kind: CLOTH,
+    put: 'put("shawl", { on: "lamp" }) lays it over a thing, and { at: [0, 2, 0] } lets it fall from there. shawl.put(...) in a rule does so again, flat and with nothing that holds it but what it `hangs` by.',
+    hang: 'hangs: "top" in the model lets it begin upright and held there. self.release("top") takes it down.',
+    grips: "Any number of grips at once, each with a name: self.grip(\"left\", { at: \"top_left\", by: player, bone: \"left_hand\" }), self.release(\"left\"), and self.grips for their names. `ichor help Grip` tells about strength and shift.",
+    with_the_mouse: PINCH,
+    look: 'pose: ({ self }) => ({ fabric: self.fabric, color: self.color }) changes it while it runs. `ichor help Fabric` lists the fabrics.',
+    fastenings: 'fastens: { zip: ["left", "right"], button: [[0.1, 0.9], [0.9, 0.9]] } in the model, and fastened: { zip: self.zip, button: true } in the pose, with self.zip from 0 to 1.',
+    ask: "self.at is its middle as it lies now, self.rests whether it lies still, and world.pointer.over and world.ray meet it where it is. All of that comes from the picture, a few frames late.",
+    in_a_test: "Without a picture a cloth stays flat where it was put. Rules, grips and their names work as always, and so do lines to it.",
   }
   if (/^(sounds?|loops?|audio|music|recordings?|wav|ogg|mp3)$/.test(w)) return {
     ok: true,
@@ -458,7 +484,7 @@ export default kind({ model: { box: [0.5, 0.04, 0.35], color: "#9aa0a6" }, body:
     aim: "ichor help aiming", worn: "ichor help worn",
   }
   if (/^(patterns?|sewing|tailors?|seams?|garment_files?)$/.test(w)) return patternHelp()
-  if (/^(clothes|clothing|garments?|outfits?|wear(s|ing)?|dress(ed|ing)?|shirts?|trousers|jackets?|cloth)$/.test(w)) return clothesHelp(library)
+  if (/^(clothes|clothing|garments?|outfits?|wear(s|ing)?|dress(ed|ing)?|shirts?|trousers|jackets?)$/.test(w)) return clothesHelp(library)
   if (/^(worn|hats?|helmets?|masks?|glasses|backpacks?|rucksacks?|holsters?|belts?|headlamps?|equip(ment)?)$/.test(w)) return {
     ok: true, clothes: "ichor help clothes tells about shirts, trousers and all else that is cloth", about: '`worn` in a kind is where on someone it is: "head", "face", "back", "belt" or "left_hand". It is among their `items` as any other thing, and shows there and shines while their hands do something else.', example: WORN,
     on_and_off: "The use key and pickUp put it on, and so does give. drop takes it off.",

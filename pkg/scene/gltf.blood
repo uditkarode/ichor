@@ -53,7 +53,7 @@ namespace ichor.scene
 }
 /// Someone who sits or stands at a node and looks along its -z, as `Placed` has it. `way` has x and z of each corner. What is below a node that
 /// `swings` hangs from its top and moves in the wind, and a mesh that is `loose` can be pushed.
-@derive(std.Json) priv struct GNodeExtras { person: str = "", clip: str = "", time: f64 = 0.0, pace: f64 = 1.0, seat: f64 = 0.0, dye: Vec<f64> = [], keeps: f64 = 1.0, hair: Vec<f64> = [], alive: f64 = 0.0, swings: f64 = 0.0, loose: f64 = 0.0, walk: str = "", way: Vec<f64> = [], solid: bool = false }
+@derive(std.Json) priv struct GNodeExtras { person: str = "", clip: str = "", time: f64 = 0.0, pace: f64 = 1.0, seat: f64 = 0.0, dye: Vec<f64> = [], keeps: f64 = 1.0, hair: Vec<f64> = [], alive: f64 = 0.0, swings: f64 = 0.0, loose: f64 = 0.0, walk: str = "", way: Vec<f64> = [], solid: str = "" }
 @derive(std.Json) priv struct GSetting { name: str, value: f64 }
 @derive(std.Json) priv struct GSceneExtras { settings: Vec<GSetting> = [] }
 @derive(std.Json) priv struct GScene { nodes: Vec<u64> = [], extras: Option<GSceneExtras> }
@@ -94,7 +94,8 @@ priv fn picture_of(t: GTexture) -> Option<u64> {
 /// How much of the usual 0.04 what is no metal mirrors.
 @derive(std.Json) priv struct GSpecular { @std.Json(rename: "specularFactor") factor: f64 = 1.0 }
 @derive(std.Json) priv struct GIndex { ior: f64 = 1.5 }
-@derive(std.Json) priv struct GThin { @std.Json(rename: "diffuseTransmissionFactor") factor: f64 = 0.0 }
+/// The color is that of the cloth where the file has none.
+@derive(std.Json) priv struct GThin { @std.Json(rename: "diffuseTransmissionFactor") factor: f64 = 0.0, @std.Json(rename: "diffuseTransmissionColorFactor") color: Option<Vec<f64>> = .None }
 @derive(std.Json) priv struct GStrength { @std.Json(rename: "emissiveStrength") strength: f64 = 1.0 }
 /// A color that shows without any light on it.
 @derive(std.Json) priv struct GUnlit {}
@@ -239,7 +240,11 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
             out.specular_texture = use_texture(mut s, g, pictures, p.specular_texture, true)
         }
         if e.specular is .Some(x) { mirrors *= x.factor.to_f32() }
-        if e.thin is .Some(x) { if x.factor > 0.0 { out.flags |= MATERIAL_CLOTH } }
+        if e.thin is .Some(x) { if x.factor > 0.0 {
+            out.flags |= MATERIAL_CLOTH
+            out.passes = x.factor.to_f32()
+            if x.color is .Some(c) { out.passes_color = .Some(vec3_or(c, math.Vec3.ONE)) }
+        } }
         if e.strength is .Some(x) { out.emissive = out.emissive.scale(x.strength.to_f32()) }
         if e.coat is .Some(x) {
             out.coat = x.factor.to_f32()
@@ -385,7 +390,7 @@ pub fn takes_clothes(text: str) -> bool {
 }
 
 /// Whether a mesh is only there for cloth to lie on.
-fn is_solid(n: GNode) -> bool { if n.extras is .Some(e) { e.solid } else { false } }
+fn is_solid(n: GNode) -> bool { if n.extras is .Some(e) { e.solid == "cloth" } else { false } }
 
 priv fn solid_in(g: GFile, files: [std.bytes.Bytes], m: GMesh, slot: [u32]) -> RigSolid {
     let out = RigSolid { points: [], triangles: [], joints: [], weights: [] }
@@ -802,9 +807,9 @@ test "walls, ground and what asks for it have shadows in their joints" {
 }
 
 test "garments fit a figure with a solid and without clothes of its own" {
-    let figure: fn(str, str) -> str = { layer, solid => "{\"materials\":[{\"extras\":{\"layer\":\"skin\"}},{\"extras\":{\"layer\":\"$layer\"}}],\"nodes\":[{\"mesh\":0,\"skin\":0},{\"mesh\":1,\"skin\":0,\"extras\":{\"solid\":$solid}}]}" }
-    assert takes_clothes(figure("eyes", "true")) && !takes_clothes(figure("eyes", "false"))
-    assert !takes_clothes(figure("body", "true")) && !takes_clothes(figure("cloth", "true")) && !takes_clothes("no file")
+    let figure: fn(str, str) -> str = { layer, solid => "{\"materials\":[{\"extras\":{\"layer\":\"skin\"}},{\"extras\":{\"layer\":\"$layer\"}}],\"nodes\":[{\"mesh\":0,\"skin\":0},{\"mesh\":1,\"skin\":0,\"extras\":{\"solid\":\"$solid\"}}]}" }
+    assert takes_clothes(figure("eyes", "cloth")) && !takes_clothes(figure("eyes", "yes"))
+    assert !takes_clothes(figure("body", "cloth")) && !takes_clothes(figure("cloth", "cloth")) && !takes_clothes("no file")
 }
 
 test "a model says what its clothes are made of" {
@@ -842,4 +847,14 @@ test "the specular factor scales what a surface mirrors" {
     let g = std.json.decode<GFile>("{\"materials\":[{\"pbrMetallicRoughness\":{\"metallicFactor\":0}},{\"pbrMetallicRoughness\":{\"metallicFactor\":0},\"extensions\":{\"KHR_materials_specular\":{\"specularFactor\":0.5}}}]}")?
     let m = [material(mut s, g, [], x) for x in g.materials]
     assert (m[0].specular.y - 0.04).abs() < 1.0e-6 && (m[1].specular.y - 0.02).abs() < 1.0e-6
+}
+
+test "a model says how much light its thin cloth passes on, and in which color" {
+    let s = Scene.new()
+    let thin = "\"extensions\":{\"KHR_materials_diffuse_transmission\":"
+    let g = std.json.decode<GFile>("{\"materials\":[{$thin{\"diffuseTransmissionFactor\":0.25}}},{$thin{\"diffuseTransmissionFactor\":0.5,\"diffuseTransmissionColorFactor\":[1,0.5,0]}},\"extras\":{\"fabric\":\"cotton\"}},{$thin{}}},{}]}")?
+    let m = [material(mut s, g, [], x) for x in g.materials]
+    assert [x.is_thin() for x in m] == [true, true, false, false]
+    assert m[0].passes == 0.25 && m[0].passes_color is .None && !m[0].opens()
+    assert m[1].passes_color == .Some(math.Vec3.new(1.0, 0.5, 0.0)) && m[1].opens()
 }

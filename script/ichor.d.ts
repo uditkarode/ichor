@@ -237,8 +237,8 @@ declare module "ichor" {
   export function kind<const S extends Record<string, Data> = {}>(def: KindDef<S, State<NoInfer<S>>>): Kind<State<S>>
   export interface Kind<S> { readonly kind: S }
   export interface KindDef<S, T> {
-    /** A model from assets/ or the library, or a box with a color until there is one. */
-    model: ModelName | BoxModel
+    /** A model from assets/ or the library, a box with a color until there is one, or a piece of cloth: `ichor help cloth`. */
+    model: ModelName | BoxModel | ClothModel
     /** What the player reads. The file name by default. */
     label?: string | ((e: Event) => string)
     state?: S
@@ -307,6 +307,61 @@ declare module "ichor" {
   }
   export type WornPlace = "head" | "face" | "back" | "belt" | "left_hand"
   export interface BoxModel { readonly box: Vec3; readonly color?: Color }
+  /**
+   * A piece of real cloth. It falls, folds and slides as heavy and as stiff as its fabric is, lies on whatever is solid, gets caught on
+   * corners and hooks, and lets light through. It needs a picture to move: without one, as in `ichor try`, it stays as it was put.
+   * `put` lays it down flat, and with `on` it falls over that. A saved game keeps where it was put and what holds it, and not its folds.
+   * @example
+   * // kinds/shawl.ts
+   * export default kind({
+   *   model: { cloth: [1.4, 1.4], fabric: "silk", color: "#8a2f3c" },
+   *   state: { fabric: "silk" as Fabric },
+   *   pose: ({ self }) => ({ fabric: self.fabric }),
+   * })
+   * // kinds/curtain.ts
+   * export default kind({ model: { cloth: [1.8, 2.3], fabric: "linen", hangs: "top" }, on: { use({ self }) { self.release("top") } } })
+   * // In a place: things: { shawl: put("shawl", { on: "lamp" }), curtain: put("curtain", { in: "hall", against: "north", height: 0.2 }) }
+   */
+  export interface ClothModel {
+    /** Meters across it and up along its warp, from 0.05 to 12. It lies with its upper edge to its front. */
+    readonly cloth: readonly [wide: number, long: number]
+    readonly fabric: Fabric
+    readonly color?: Color
+    /** It begins upright, held by these parts: a curtain by its "top", a flag by its "left" edge, a towel by [0.5, 1]. Each one is a grip that `release` lets go by the name of the part, and by "point_1", "point_2" and so on for points. */
+    readonly hangs?: ClothPart | readonly ClothPart[]
+    /** Pairs of parts that its pose closes with `fastened`: a zip between two edges, or a button from one point to another. */
+    readonly fastens?: Readonly<Record<string, readonly [ClothPart, ClothPart]>>
+  }
+  /** A point of a cloth, from [0, 0] at its lower left corner to [1, 1] at the upper right one as one faces it, or a corner or a whole edge by its name. */
+  export type ClothPart = readonly [across: number, up: number] | "top" | "bottom" | "left" | "right" | "top_left" | "top_right" | "bottom_left" | "bottom_right"
+  /**
+   * What takes hold of a cloth, how, and where. Any number of grips can be at one cloth, and each lets go with `release` and its name. With the
+   * same name again it goes on: `self.grip("hem", { by: other })` hands it over.
+   * @example
+   * self.grip("left", { at: "top_left", by: player, bone: "left_hand" })
+   * self.grip("nail", { at: [0.5, 1], by: [0, 2.1, -1.9] })
+   * self.grip("rail", { at: "top" })
+   */
+  export interface Grip {
+    /** The part of the cloth, or a point of the world for what of the cloth is nearest to that. */
+    readonly at?: ClothPart | Vec3
+    /** Who or what holds it: someone, a thing, a point of the world, or a spot. Without it the part stays in the air where it is. */
+    readonly by?: Person | Thing | ThingName | Spot | Vec3
+    /** What of someone holds it. "right_hand" by default. */
+    readonly bone?: "right_hand" | "left_hand" | "head" | "chest" | "hips" | "right_foot" | "left_foot"
+    /** Meters beside the middle of what holds it: to its right, up and to its front. */
+    readonly shift?: Vec3
+    /** Newtons. When something pulls harder, the cloth slips out. A hand has 40 by default, and all else holds whatever comes. */
+    readonly strength?: number
+  }
+  /** What a line takes hold of: see `grip` of the world. */
+  export interface LineGrip {
+    /** "pointer" is the mouse over the world, or the middle of the picture in a view without one. */
+    readonly by?: "pointer" | { readonly from: Vec3 | Thing | Person | Spot; readonly to: Vec3 | Thing | Person | Spot }
+    /** Meters to bring it nearer along the line, or farther below 0. They add up. While the pointer holds something, the wheel does that too. */
+    readonly nearer?: number
+    readonly strength?: number
+  }
   export interface Pose {
     /** Degrees around its hinge, clockwise from above. The hinge is that of the model, or its middle. */
     turn?: number
@@ -327,6 +382,11 @@ declare module "ichor" {
     play?: number
     /** An effect that goes on for as long as the pose has it, on top of the thing and as wide as that: `effect: self.burns ? "fire" : null`. `ichor help effects` lists them all. */
     effect?: EffectName | PoseEffect | null
+    /** For a cloth: another fabric and another color. It goes on as it lies, as heavy and as stiff as the new one. */
+    fabric?: Fabric
+    color?: Color
+    /** For a cloth: how far each of its `fastens` is closed, from false or 0 to true or 1. A zip closes along its length, from the lower or left end on. */
+    fastened?: Readonly<Record<string, number | boolean>>
   }
 
   /**
@@ -484,6 +544,14 @@ declare module "ichor" {
      * in mirrors, but everyone goes through them, and what glows in them lights nothing else.
      */
     show(copies: Copies, how: { readonly model: ModelName }): void
+    /** For a cloth: lets someone or something take hold of it, or goes on with the grip that has this name. `ichor help Grip` has examples. */
+    grip(name: string, how: Grip): void
+    /** For a cloth: lets a grip go, or all of them. */
+    release(name?: string): void
+    /** For a cloth: the names of its grips. */
+    readonly grips: readonly string[]
+    /** Whether it lies still, for a cloth and for loose things. Where a cloth is, `at` tells: its middle as it lies now. */
+    readonly rests: boolean
   }
   /**
    * Hundreds of places for one model, out of a function that is written for that: `ichor help kernels`. Some loaves on a shelf are
@@ -741,8 +809,20 @@ declare module "ichor" {
     readonly prompt: string | null
     /** The camera: other views, zoom, shake, focus, fade and bars. */
     readonly camera: Camera
-    /** What the mouse points at in a view with a pointer: a place in the world, and the thing or the person there. */
-    readonly pointer: { readonly at: Vec3 | null; readonly over: Thing | Character | null } | null
+    /** What the mouse points at in a view with a pointer: a place in the world, and the thing or the person there. `moved` is how far it went since the last tick, as shares of the picture to the right and down. */
+    readonly pointer: { readonly at: Vec3 | null; readonly over: Thing | Character | null; readonly moved: readonly [right: number, down: number] } | null
+    /**
+     * Takes hold of the first cloth on a line, such as the one that the pointer is at, and returns it, or null when there is none. What it holds
+     * stays as far away on the line as it is, and goes where the line goes. With the same name again the grip goes on.
+     * @example
+     * // game.ts: keys: { pinch: "click" }. In a place:
+     * press({ world, key }) { if (key === "pinch") world.grip("fingers", { by: "pointer" }) },
+     * release({ world, key }) { if (key === "pinch") world.release("fingers") },
+     */
+    grip(name: string, how: LineGrip): Thing | null
+    /** Lets go what a grip of the world holds, or all of them. */
+    release(name?: string): void
+    readonly grips: readonly string[]
     /** How fast time goes: 0.3 is slow motion, and 1 as always. The camera and the screens keep their own time. */
     speed(times: number, how?: { readonly seconds?: number }): void
     /** Begins a cutscene of this place. */
@@ -838,14 +918,26 @@ declare module "ichor" {
    * world.camera.shake(1, { seconds: 0.4 })
    * world.camera.focus("safe"); self.after(2, "look_away")   // later: world.camera.focus(null)
    * world.camera.fade("#000000", { seconds: 0.5 })           // and back: world.camera.fade(null)
+   * world.camera.show("angle", { at: "lamp", far: 3 })       // looks at a thing and not at the player
    */
   export interface Camera {
     readonly view: View
     /** The way that it looks in the views from outside, in degrees. */
     readonly turn: number
+    /** How many degrees it looks down there, and from how many meters away. */
+    readonly down: number
+    readonly far: number
     readonly at: Vec3
-    /** Goes to another view, or to the same one with other numbers. They are those of `camera_far` and so on in game.ts. 1 second by default, and 0 cuts. */
-    show(view: View, how?: { readonly seconds?: number; readonly far?: number; readonly turn?: number; readonly down?: number; readonly fov?: number }): void
+    /**
+     * Goes to another view, or to the same one with other numbers. They are those of `camera_far` and so on in game.ts. 1 second by default, and 0 cuts.
+     * `at` is what "above", "angle" and "side" look at in place of the player.
+     */
+    show(view: View, how?: { readonly seconds?: number; readonly far?: number; readonly turn?: number; readonly down?: number; readonly fov?: number; readonly at?: Body | ThingName | Spot | Vec3 }): void
+    /**
+     * Turns such a view around what it looks at by so many degrees, clockwise and up over it, at once and without a cut. For a mouse in a `tick`:
+     * `if (player.isDown("turn") && world.pointer) world.camera.orbit(-world.pointer.moved[0] * 220, world.pointer.moved[1] * 90)`
+     */
+    orbit(turn: number, up?: number): void
     /** 2 shows everything twice as large, and 1 ends it. */
     zoom(times: number, how?: { readonly seconds?: number }): void
     /** 1 is a door that slams near by, and 3 an explosion. It fades by itself. */
@@ -1606,6 +1698,12 @@ declare module "ichor" {
     metal?: boolean
     /** What it is woven or knitted of. Its threads run up and down, as they do in clothes. */
     fabric?: Fabric
+    /**
+     * Whether it is a single layer of its `fabric`, which light gets through, for curtains, flags and lampshades. A lamp behind red silk makes a room red, and
+     * denim keeps nearly all of it back. The light is weaker behind two layers: a box or an outline has two, its front and its back, and a lathe has one when
+     * its line of points only goes up, as for a lampshade. Without `thin`, cloth covers something and lets no light through.
+     */
+    thin?: boolean
     /** The light that it gives off, in lux on its own surface: 500 for the screen of a phone, 15000 for a frosted bulb, 300000 for the lens of a flashlight. */
     glow?: number
     /** Degrees that the light goes into, for a lamp that shines one way: 12 for a searchlight, 25 for a flashlight, 40 for a headlight, 60 for a lamp over a stage. It is as much light as without, so it is brighter there. The flat side of the part looks where the beam goes. */
@@ -1635,7 +1733,7 @@ declare module "ichor" {
   export type Fabric = "cotton" | "twill" | "denim" | "jersey" | "rib" | "knit" | "fleece" | "wool" | "corduroy" | "nylon" | "satin" | "linen" | "leather" | "silk"
   /** The materials of the engine, and those of the game. */
   export type MaterialName = EngineMaterial | keyof Materials
-  export interface Material { readonly color?: Color; readonly of?: MaterialName; /** From 0 for a mirror to 1 for chalk. */ readonly rough?: number; readonly metal?: boolean; readonly fabric?: Fabric; /** The light that it gives off, in lux on its own surface: 500 for the screen of a phone, 15000 for a frosted bulb, 300000 for the lens of a flashlight. */ readonly glow?: number; /** Degrees that the light goes into, for a lamp that shines one way: 25 for a flashlight. `ichor help beam` has one. */ readonly beam?: number }
+  export interface Material { readonly color?: Color; readonly of?: MaterialName; /** From 0 for a mirror to 1 for chalk. */ readonly rough?: number; readonly metal?: boolean; readonly fabric?: Fabric; /** Whether it is a single layer of its fabric, which light gets through. */ readonly thin?: boolean; /** The light that it gives off, in lux on its own surface: 500 for the screen of a phone, 15000 for a frosted bulb, 300000 for the lens of a flashlight. */ readonly glow?: number; /** Degrees that the light goes into, for a lamp that shines one way: 25 for a flashlight. `ichor help beam` has one. */ readonly beam?: number }
 
   // ---------------------------------------------------------------------------------------------------------------
   // Screens
