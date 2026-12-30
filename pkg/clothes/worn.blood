@@ -92,8 +92,8 @@ priv fn wander2(seed: u32, x: f32, y: f32) -> f32 {
     low * (1.0 - b) + high * b
 }
 
-/// What the seams and hems near a place do to it.
-fn Relief.rubbed(r: Relief, piece: u32, p: math.Vec2) -> Rubbed {
+/// What the seams and hems near a place do to it. `thick` is how thick its cloth is.
+fn Relief.rubbed(r: Relief, piece: u32, p: math.Vec2, thick: f32) -> Rubbed {
     let out = Rubbed { crest: 0.0, layers: 0.0, step: 0.0, edge: 0.0, held: 0.0 }
     let g = r.grids[piece.to_u64()]
     let c = p.sub(g.low).scale(1.0 / SQUARE)
@@ -104,7 +104,8 @@ fn Relief.rubbed(r: Relief, piece: u32, p: math.Vec2) -> Rubbed {
         let (s, d) = b.line.nearest(p, n.first.to_u64(), n.last.to_u64())
         // Rubbing is never even.
         let some = 0.62 + 0.38 * wander(b.seed + 300, s / 0.013) + 0.2 * wander(b.seed + 301, s / 0.0031)
-        if f.waves > 0.0 { out.crest += b.pucker(s, d) / (f.waves * 0.5) }
+        // Puckers are rubbed by as much as they stand out: a flat waistband has few pale places, and the rope of a hem has many.
+        if f.waves > 0.0 { out.crest += b.pucker(s, d) / thick }
         if f.rise > 0.0 && d >= 0.0 {
             // Where two bands cross, twice as much cloth lies below.
             out.layers += smooth_step(f.wide + 0.001, f.wide - 0.001, d) * (0.75 + 0.5 * wander(b.seed + 302, s / 0.021))
@@ -218,7 +219,7 @@ priv fn Garment.color_row(g: Garment, r: Relief, finder: Finder, folds: Folds, a
 }
 
 /// How far from the middle of a worn line half of its wear is gone, in meters.
-priv const LINE: f32 = 0.0015
+priv const LINE: f32 = 0.0026
 
 fn Folds.crest(f: Folds, finder: Finder, piece: u32, at: math.Vec2) -> Crest {
     let s = finder.spot(piece, at)
@@ -243,7 +244,7 @@ fn Folds.crest(f: Folds, finder: Finder, piece: u32, at: math.Vec2) -> Crest {
 fn Garment.color_at(g: Garment, r: Relief, piece: u32, p: Panel, at: math.Vec2, bolt: math.Vec2, fold: Crest) -> math.Vec3 {
     let w = g.wash
     if p.fabric == "leather" { return p.dye.scale(1.0 + 0.10 * wander2(5, bolt.x / 0.004, bolt.y / 0.004) + 0.07 * wander2(6, bolt.x / 0.013, bolt.y / 0.017)) }
-    let b = r.rubbed(piece, at)
+    let b = r.rubbed(piece, at, thickness(p.fabric))
     // Single slubs are in the threads themselves, as the shaders draw them. Here are those of many threads side by side, which run along the warp.
     let streaks = 0.6 * wander2(31 + piece, bolt.x / 0.0017, bolt.y / 0.045) + 0.5 * wander2(32 + piece, bolt.x / 0.0046, bolt.y / 0.11)
     let clouds = 0.6 * wander2(21 + piece, bolt.x / 0.05, bolt.y / 0.07) + 0.4 * wander2(22 + piece, bolt.x / 0.017, bolt.y / 0.025)
@@ -252,7 +253,7 @@ fn Garment.color_at(g: Garment, r: Relief, piece: u32, p: Panel, at: math.Vec2, 
     let creases: f32 = 0.0
     for c in r.ridges { if c.piece == piece { creases += c.amount * c.rubbed(at) } }
     let rub = 0.26 * b.crest + 0.17 * std.f32.min(b.layers, 2.2) + 0.24 * b.step + 0.46 * b.edge - 0.20 * b.held
-    let faded = w.fade * (0.82 + 0.55 * marks) + w.uneven * (rub * (0.55 + 0.45 * std.f32.clamp(marks, 0.0, 1.0)) + 0.34 * marks + 0.62 * creases + 0.08 * streaks + 0.16 * fold.broad * (0.8 + 0.35 * clouds) + 0.62 * fold.line * (0.75 + 0.45 * wander2(24 + piece, bolt.x / 0.006, bolt.y / 0.006))) + 0.03 * clouds
+    let faded = w.fade * (0.82 + 0.55 * marks) + w.uneven * (rub * (0.55 + 0.45 * std.f32.clamp(marks, 0.0, 1.0)) + 0.34 * marks + 0.62 * creases + 0.08 * streaks + 0.16 * fold.broad * (0.8 + 0.35 * clouds) + 0.44 * fold.line * std.f32.max(0.62 + 0.5 * wander2(24 + piece, bolt.x / 0.013, bolt.y / 0.013) + 0.35 * wander2(25 + piece, bolt.x / 0.004, bolt.y / 0.004), 0.0)) + 0.03 * clouds
     let left = std.f32.exp(-5.5 * std.f32.clamp(faded, 0.0, 1.05))
     let c = math.Vec3.new(dyed(p.dye.x, CLEAN.x, left), dyed(p.dye.y, CLEAN.y, left), dyed(p.dye.z, CLEAN.z, left))
     r.thread_at(piece, at) ?? c
@@ -298,7 +299,7 @@ test "a fold is worn in a thin line along its crest, and cloth that is only roun
     let folds = Folds.found(points, corners, laid)
     for y in [0.03f32, 0.037, 0.045] {
         let lines = [folds.crest(finder, 0, math.Vec2.new(slant * (y - 0.04) + off, y)).line for off in [0.0f32, 0.006, -0.006, 0.03]]
-        if !(lines[0] > 0.8 && lines[1] < 0.1 && lines[2] < 0.1 && lines[3] == 0.0) { std.test.fail_msg("$lines at $y") }
+        if !(lines[0] > 0.8 && lines[1] < 0.2 && lines[2] < 0.2 && lines[3] == 0.0) { std.test.fail_msg("$lines at $y") }
     }
     let leg = Folds.found([p.extend(std.f32.sqrt(0.0064 - p.x * p.x)) for p in places], corners, laid)
     for x in [-0.03f32, 0.0, 0.021] { assert leg.crest(finder, 0, math.Vec2.new(x, 0.04)).line < 0.02 }
