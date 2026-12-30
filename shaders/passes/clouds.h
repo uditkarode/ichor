@@ -70,8 +70,7 @@ KERNEL(bake_weather) {
 }
 
 // How much of the sun gets through the clouds to each place on the ground around the camera.
-KERNEL(cast_cloud_shadows) {
-    float2 ground = ((float2(px) + 0.5f) / CLOUD_SHADOW_SIDE - 0.5f) * CLOUD_SHADOW_WIDTH;
+float ground_shadow(FRAME, float2 ground, bool thick) {
     float3 d = normalize(float3(F.sun_direction.x, max(F.sun_direction.y, 0.03f), F.sun_direction.z));
     float near_ = reach_height(d, 0.9f), far_ = min(reach_height(d, CLOUD_TOP), near_ + 40.0f), dt = (far_ - near_) / 32.0f, depth = 0.0f;
     float layer = smoothstep(0.65f, 1.0f, F.clouds);
@@ -83,10 +82,22 @@ KERNEL(cast_cloud_shadows) {
         float h = height_above(p);
         if (h >= ceiling) break;
         depth += cloud_extinction(F, ground + p.xz + F.cloud_shadow_shift, h, true) * dt;
+        // exp(-18) rounds to zero even with subnormals in the R16F map.
+        if (thick && depth >= 18.0f) return 0.0f;
     }
     float t = reach_height(d, CIRRUS_HEIGHT);
     depth += cirrus_depth(F, ground + d.xz * t + F.cloud_shadow_shift) / max(d.y, 0.12f);
-    tex_write(F.cloud_shadow_out, px, float4(exp(-depth)));
+    return exp(-depth);
+}
+
+KERNEL(cast_cloud_shadows) {
+    float2 ground = ((float2(px) + 0.5f) / CLOUD_SHADOW_SIDE - 0.5f) * CLOUD_SHADOW_WIDTH;
+    // Keep the inner loop free of the extra test on sparse days.
+    // As in cloud_ceiling, check if a column can reach full cover.
+    float through;
+    if (F.clouds * 1.2f >= 0.55f) through = ground_shadow(F, ground, true);
+    else through = ground_shadow(F, ground, false);
+    tex_write(F.cloud_shadow_out, px, float4(through));
 }
 
 // In an 8 by 8 block the low pair of bits picks the quadrant. Four consecutive
