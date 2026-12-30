@@ -125,6 +125,14 @@ build/ichor do set look=night
 build/ichor do set look=dusk
 ```
 
+### The cloth and the clothes
+
+Both need the pictures of the threads: `uv run tools/fabrics.py`.
+
+`./build/ichor play game=games/cloth` is a cloth and a round lamp. The left mouse button pinches the cloth and drags it, the wheel takes the hand nearer or farther, and the right button turns the view. `F` changes the fabric, `C` the color, and `R` drops the cloth anew.
+
+`./build/ichor play game=games/wardrobe` has two people in jeans, a T-shirt and a jacket of real cloth. `1`, `2` and `3` are whole outfits, `J`, `T` and `K` take a single piece off or put it on, `C` changes the color of the shirt, and `X` says whose clothes the keys change. The bodies are not in git: the figures `bare_man` and `plain` go into `games/wardrobe/assets/figures`.
+
 ### Take a photo
 
 A photo looks better than the live picture, because Ichor spends more time on it. While Ichor is open, run this:
