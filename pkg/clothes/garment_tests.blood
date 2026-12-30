@@ -188,3 +188,22 @@ test "indigo wears by its measured colors, a new dye is a plain color, and what 
         assert read_garment(tube("").replace("#ff8000", "indigo")).garment.panels[1].indigo
     }
 }
+
+test "a garment names the places that it is held at" {
+    let read = read_garment(tube(", \"grips\": {\"top\": {\"panel\": \"front\", \"edge\": 2, \"from\": 0.4, \"to\": 0.6}, \"side\": {\"panel\": \"back\", \"edge\": 1}, \"middle\": {\"panel\": \"front\", \"at\": [20, 30]}}"))
+    assert read.faults == [] && [h.name.clone() for h in read.garment.grips] == ["top", "side", "middle"]
+    let (top, side, middle) = (read.garment.grips[0].clone(), read.garment.grips[1].clone(), read.garment.grips[2].clone())
+    let .Along { side: along } = top.at else { std.test.fail_msg("it is an edge"); return }
+    assert along == Side { piece: 0, edge: 2 } && top.from_ == 0.4 && top.to == 0.6
+    assert side.from_ == 0.0 && side.to == 1.0
+    let .Spot { piece, at } = middle.at else { std.test.fail_msg("it is a spot"); return }
+    assert piece == 0 && at.distance(math.Vec2.new(0.2, 0.3)) < 1.0e-6
+    for x in [
+        ("[]", "grips"), ("{\"top\": {\"panel\": \"frnt\", \"edge\": 2}}", "grips.top.panel"), ("{\"top\": {\"panel\": \"front\", \"edge\": 7}}", "grips.top.edge")
+        ("{\"top\": {\"panel\": \"front\", \"edge\": 2, \"from\": 0.6, \"to\": 0.6}}", "grips.top.to"), ("{\"top\": {\"panel\": \"front\", \"at\": [20, 30], \"to\": 0.5}}", "grips.top")
+        ("{\"the top\": {\"panel\": \"front\", \"edge\": 2}}", "grips.the top"), ("{\"top\": {\"panel\": \"front\", \"edge\": 2, \"with\": 1}}", "grips.top.with")
+    ] {
+        let at = faults_of(tube(", \"grips\": ${x.0}"))
+        if at.len() != 1 || at[0] != x.1 { std.test.fail_msg("${x.0} is refused at ${std.text.join(at, "; ")}") }
+    }
+}

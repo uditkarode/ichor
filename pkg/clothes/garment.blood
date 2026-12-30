@@ -173,6 +173,9 @@ pub struct Patch { pub what: str, pub piece: Panel, pub sewn: Vec<Sewn>, pub sew
 /// close what has two places by its name. `thread` is around the hole of a button, and that of the rows beside it when it is left out.
 pub struct Fastening { pub name: str, pub kind: str, pub at: Hold, pub to: Option<Hold> = .None, pub size: f32, pub of: str, pub pin: str = "", pub face: str = "ringed", pub dye: Option<math.Vec3> = .None, pub thread: Option<math.Vec3> = .None, pub closed: f32 = 1.0 }
 
+/// A place that hands, hooks and nails hold a garment at: a spot of a piece, or an edge from one share of its length to another. Games call it by its name.
+pub struct Handle { pub name: str, pub at: Hold, pub from_: f32 = 0.0, pub to: f32 = 1.0 }
+
 /// Where a garment is worn off: a spot of a piece with its width, height and turn in radians, or all along an edge.
 pub struct Mark { pub what: str, pub at: Hold, pub size: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }, pub turn: f32 = 0.0, pub amount: f32 }
 
@@ -208,6 +211,7 @@ pub struct Garment {
     pub patches: Vec<Patch> = []
     pub tacks: Vec<Tack> = []
     pub fastenings: Vec<Fastening> = []
+    pub grips: Vec<Handle> = []
     pub wear: Vec<Mark> = []
     /// A number of the text of its file, which is another one as soon as anything in there changes, or 0 for a garment that has no file.
     pub digest: u64 = 0
@@ -366,8 +370,8 @@ pub struct Reading { pub garment: Garment, pub faults: Vec<Fault>, pub numbers: 
 /// Where each seam and so on of a garment is in the lists of its file, since those that are wrong are left out.
 pub struct Numbers { pub seams: Vec<u64> = [], pub hems: Vec<u64> = [], pub creases: Vec<u64> = [], pub tacks: Vec<u64> = [], pub fastenings: Vec<u64> = [] }
 
-priv const TOP: [str; 23] = [
-    "ichor", "title", "source", "license", "order", "tucked", "fabric", "dye", "wash", "made_for", "ease", "pattern", "sits", "sewing", "hems", "creases", "patches", "tacks", "fastenings", "wear"
+priv const TOP: [str; 24] = [
+    "ichor", "title", "source", "license", "order", "tucked", "fabric", "dye", "wash", "made_for", "ease", "pattern", "sits", "sewing", "hems", "creases", "patches", "tacks", "fastenings", "grips", "wear"
     // What the files of GarmentCode have beside their pattern.
     "properties", "parameters", "parameter_order"
 ]
@@ -948,6 +952,7 @@ priv fn Reader.details(mut r: Reader, v: std.json.Value, known: Known, places: [
         if g.fastenings.any(|f| f.name == name) { r.wrong("$at.name", "there is another one called $name", "a name of its own for each") }
         if holds[0] is .Some(h) { r.numbers.fastenings.push(i); g.fastenings.push(Fastening { name, kind, at: h, to: holds[1], size, of, pin, face, dye, thread: r.color(list[i], at, "thread"), closed }) }
     }
+    r.grips(v, known, mut g)
     let list = r.items(v, "", "wear", "places that are worn off")
     for i in 0..list.len() {
         let at = "wear[$i]"
@@ -958,6 +963,26 @@ priv fn Reader.details(mut r: Reader, v: std.json.Value, known: Known, places: [
         let .Some(h) = r.hold(list[i], at, known) else { continue }
         let size = if h is .Spot { .. } { r.pair(list[i], at, "size", "[width, height] on the piece", .None) } else { r.pair(list[i], at, "size", "[0, how far from the edge]", .Some(math.Vec2.ZERO)) }
         g.wear.push(Mark { what, at: h, size: size.scale(known.unit), turn, amount })
+    }
+}
+
+/// Reads the places that games take hold of the garment at.
+priv fn Reader.grips(mut r: Reader, v: std.json.Value, known: Known, mut g: Garment) {
+    let .Some(all) = v.get_view("grips") else { return }
+    let .Object { keys, values } = all else {
+        r.wrong("grips", "it is ${told(all)}", "an object with places by their names, such as {\"collar\": {\"panel\": NAME, \"edge\": NUMBER}}")
+        return
+    }
+    for i in 0..keys.len() {
+        let at = "grips.${keys[i]}"
+        if !is_plain(keys[i]) { r.wrong(at, "the name has other signs than letters, digits, _ and -", "a name such as collar") }
+        if g.grips.any(|h| h.name == keys[i]) { r.wrong(at, "there are two of that name", "a name of its own for each place") }
+        if !r.object(values[i], at, ["panel", "at", "edge", "from", "to"]) { continue }
+        let (from_, to) = (r.number(values[i], at, "from", 0.0, 1.0, .Some(0.0)).to_f32(), r.number(values[i], at, "to", 0.0, 1.0, .Some(1.0)).to_f32())
+        if from_ >= to { r.wrong("$at.to", "it is not beyond \"from\"", "a larger share of the edge") }
+        let .Some(h) = r.hold(values[i], at, known) else { continue }
+        if h is .Spot { .. } && (values[i].get_view("from") is .Some(_) || values[i].get_view("to") is .Some(_)) { r.wrong(at, "a spot has no length", "\"from\" and \"to\" only with \"edge\"") }
+        g.grips.push(Handle { name: keys[i].clone(), at: h, from_, to })
     }
 }
 

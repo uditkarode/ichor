@@ -222,7 +222,7 @@ priv fn Garment.look_patches(g: Garment, whole: [bool], mut out: Vec<Fault>) {
     }
 }
 
-/// Buttons, tacks and creases that are not on the piece that they name.
+/// Buttons, tacks, creases and grips that are not on the piece that they name.
 priv fn Garment.look_places(g: Garment, numbers: Numbers, whole: [bool], mut out: Vec<Fault>) {
     let spots: Vec<(str, u32, math.Vec2)> = []
     for i in 0..g.fastenings.len() {
@@ -231,6 +231,7 @@ priv fn Garment.look_places(g: Garment, numbers: Numbers, whole: [bool], mut out
         if g.fastenings[i].to is .Some(.Spot { piece, at: p }) { spots.push(("$at.to", piece, p)) }
     }
     for i in 0..g.tacks.len() { spots.push(("tacks[${numbers.tacks[i]}].at", g.tacks[i].piece, g.tacks[i].at)) }
+    for h in g.grips { if h.at is .Spot { piece, at: p } { spots.push(("grips.${h.name}.at", piece, p)) } }
     for i in 0..g.creases.len() { for x in [("from", g.creases[i].a), ("to", g.creases[i].b)] { spots.push(("creases[${numbers.creases[i]}].${x.0}", g.creases[i].piece, x.1)) } }
     for s in spots {
         if !whole[s.1.to_u64()] { continue }
