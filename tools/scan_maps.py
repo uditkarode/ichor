@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12,<3.13"
-# dependencies = ["open3d==0.20.0", "etcpak==0.9.15", "meshoptimizer==0.2.30a0", "pillow==13.0.0", "numpy", "scipy"]
+# dependencies = ["open3d==0.20.0", "etcpak==0.9.15", "meshoptimizer==0.2.30a0", "numba", "pillow==13.0.0", "numpy", "scipy"]
 # ///
 """Makes the maps that tools/scans.py needs of a scanned person. A scan is one mesh with one color texture; this makes the rest.
 

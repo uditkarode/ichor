@@ -2,8 +2,8 @@
 # requires-python = ">=3.12,<3.14"
 # dependencies = ["etcpak==0.9.15", "meshoptimizer==0.2.30a0", "numba", "pillow==13.0.0", "numpy", "scipy", "ufbx==0.0.13"]
 # ///
-"""Tests how tools/scans.py, tools/seated.py, tools/walkers.py and tools/poses.py use what tools/labels/people says about a scan, on a sheet
-of cloth and skin that is made here.
+"""Tests how tools/scans.py, tools/scan_maps.py, tools/seated.py, tools/walkers.py and tools/poses.py use what tools/labels/people says
+about a scan, on a sheet of cloth and skin that is made here.
 
 Run it with: uv run tools/test_scans.py [NAME OF A TEST ...]
 """
@@ -108,10 +108,43 @@ class Prepared(Case):
         self.assertEqual([s.bones[s.bone[at(h)]] for h in (1.5, 0.9)], ["head", "upperChest"])
         np.testing.assert_allclose(s.along[at(0.9)], (0, -1, 0))
 
-    def test_leaves_the_floor_away(self):
+    def test_leaves_away_what_is_dropped(self):
+        lowest = lambda s: s.pos[np.unique(s.tris)][:, 1].min()
+        # The lowest of eight rows is floor. The phone above it stays, since it leaves a hole in the hand that holds it.
+        self.assertAlmostEqual(lowest(scans.prepared("One", False)), 0.2, places=5)
+        for part, drop, low in (("stand", True, 0.4), ("stand", False, 0.2), ("floor", False, 0.2)):
+            with self.subTest(part=part, drop=drop), mock.patch.dict(KINDS, phone={"is": "thing", "part": part} | ({"drop": True} if drop else {})):
+                self.label()
+                self.assertAlmostEqual(lowest(scans.prepared("One", False)), low, places=5)
+
+    def test_closes_the_hand_that_held_something(self):
+        self.label(rows=("hair", "skin", "skin", "skin", "vest", "vest", "vest", "floor"))
+        labels, said = self.folder / "One/One.png", self.folder / "One/One.json"
+        a = np.array(Image.open(labels))
+        a[16:24, 24:40] = COLORS["phone"]
+        Image.fromarray(a).save(labels)
+        said.write_text(json.dumps(json.loads(said.read_text()) | {"#608020": KINDS["phone"]}))
         s = scans.prepared("One", False)
-        # The lowest of eight rows is floor. What else is dropped stays for the tools that bend the scan.
-        self.assertAlmostEqual(s.pos[np.unique(s.tris)][:, 1].min(), 0.2, places=5)
+        area = lambda s: np.linalg.norm(np.cross(s.pos[s.tris[:, 1]] - s.pos[s.tris[:, 0]], s.pos[s.tris[:, 2]] - s.pos[s.tris[:, 0]]), axis=1).sum() / 2
+        whole, count = area(s), len(s.pos)
+        first, colors = scans.empty_hands(s)
+        self.assertLess(area(scans.Scan(s.pos, None, None, s.tris[:first], None, None)), 0.95 * whole)
+        self.assertAlmostEqual(area(s), whole, places=6)
+        self.assertEqual({s.labels.kinds[k]["is"] for k in s.kind[count:]}, {"skin"})
+        # The phone and the rim of the skin around it are green in the picture, and the patch is not.
+        a = np.full((64, 64, 3), (220, 160, 130), np.uint8)
+        a[16:25, 24:41] = 0, 200, 0
+        np.testing.assert_allclose(colors(Image.fromarray(a))[count:], np.tile([220, 160, 130], (len(s.pos) - count, 1)), atol=0.01)
+
+    def test_hands_that_hold_nothing(self):
+        self.label(rows=("hair", "skin", "skin", "skin", "vest", "vest", "vest", "floor"))
+        s = scans.prepared("One", False)
+        tris, pos = s.tris.copy(), s.pos.copy()
+        # Vertices at the rim of a shoe can be of the floor, and stay.
+        s.kind[tris[0]] = np.flatnonzero(s.labels.which(part="floor"))[0]
+        self.assertEqual(scans.empty_hands(s)[0], len(tris))
+        np.testing.assert_array_equal(s.tris, tris)
+        np.testing.assert_array_equal(s.pos, pos)
 
     def test_labels_of_another_layout(self):
         self.label(high=32)

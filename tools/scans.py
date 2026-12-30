@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12,<3.14"
-# dependencies = ["etcpak==0.9.15", "meshoptimizer==0.2.30a0", "pillow==13.0.0", "numpy", "scipy"]
+# dependencies = ["etcpak==0.9.15", "meshoptimizer==0.2.30a0", "numba", "pillow==13.0.0", "numpy", "scipy"]
 # ///
 """Makes people in assets/scans out of HSRD-100, photogrammetry scans of people in their clothes by Digital Reality Lab (CC BY 4.0).
 
@@ -21,9 +21,12 @@ import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage, sparse
 from scipy.sparse.csgraph import connected_components, dijkstra
+from scipy.sparse.linalg import splu
+from scipy.spatial import cKDTree
 
 import garments
 import hair
+import patches
 import people_labels
 import props
 from pack import Gltf, put, tangents, to_dds
@@ -42,6 +45,8 @@ PEOPLE = """HSR0015-Body-009 HSR0027-Body-025 HSR0028-Body-010 HSR0040-Body-012 
 HSR0161-Body-015""".split()
 # Those who sit so near to a camera that their threads show. tools/scan_maps.py makes a relief of them.
 NEAR = "HSR0161-Body-012 HSR0040-Body-086 HSR0042-Body-008 HSR0028-Body-028".split()
+# What someone holds. Where the labels drop it, it leaves a hole in the hand, so it stays until that is closed.
+HELD = ("handle", "phone")
 
 
 class Scan:
@@ -276,9 +281,9 @@ def most(s, labels):
 
 
 def prepared(name, shaped=True):
-    """The scan without the scanner's floor, with a picture `WIDE` across that has no faults, in the shape that tools/scan_maps.py gave it. `who`
-    has what tools/labels/people says about it, `labels` what is where, `kind` the number of that for each vertex, and `along` the way
-    of the bone that it moves with."""
+    """The scan without what its labels drop, except what is `HELD`, with a picture `WIDE` across that has no faults, in the shape that
+    tools/scan_maps.py gave it. `who` has what tools/labels/people says about it, `labels` what is where, `kind` the number of that
+    for each vertex, and `along` the way of the bone that it moves with."""
     who = people_labels.Scanned(name)
     look, s = who.material("scan"), taken(name)
     labels, bones = who.labels(look["labels"]), who.labels(look["bones"], people_labels.check_bone)
@@ -291,10 +296,59 @@ def prepared(name, shaped=True):
     s.along = np.array([who.along(b) for b in s.bones])[s.bone]
     if shaped:
         s.pos = np.load(made(name, "shape.npy")).astype(float)
-    keep = ~labels.which(part="floor")[labels.of(s.uv[s.corners].mean(1))]
+    keep = ~(labels.which(drop=True) & ~labels.which(part=HELD))[labels.of(s.uv[s.corners].mean(1))]
     s.tris, s.corners = s.tris[keep], s.corners[keep]
     s.picture = filled(s.picture.resize((WIDE, WIDE), Image.LANCZOS), s.uv, s.corners)
     return s
+
+
+def clear_of(s, rim, reach=0.01, count=16):
+    """For each vertex of a rim those of the same kind that are nearest to it, but farther than `reach` from all of the rim."""
+    far = cKDTree(s.pos[rim]).query(s.pos)[0] > reach
+    used, out = np.bincount(s.tris.ravel(), minlength=len(s.pos)) > 0, np.zeros((len(rim), count), int)
+    for k in np.unique(s.kind[rim]):
+        same = used & (s.kind == k)
+        there = np.flatnonzero(same & far if (same & far).any() else same)
+        nearest = cKDTree(s.pos[there]).query(s.pos[rim[s.kind[rim] == k]], np.arange(1, count + 1))[1]
+        out[s.kind[rim] == k] = there[np.minimum(nearest, len(there) - 1)]
+    return out
+
+
+def empty_hands(s):
+    """Takes away what someone holds and the labels drop, and closes the holes with patches of what is around them. Returns the
+    number of the first new triangle, and what gives each vertex the color that a picture has there, for `Relaid.picture`."""
+    gone, count = s.labels.which(drop=True, part=HELD)[s.kind][s.tris].any(1), len(s.pos)
+    if not gone.any():
+        return len(s.tris), lambda picture: None
+    held, tris, corners = s.tris[gone], s.tris[~gone], s.corners[~gone]
+    s.tris, s.corners = tris, corners
+    rims = np.intersect1d(held, tris)
+    # Light goes from a thing to the skin beside it, and with it some of its color.
+    beside = clear_of(s, rims)
+    pos, new, new_corners, nearest = [s.pos], [tris], [corners], [np.arange(count)]
+    for rim in patches.loops(tris, count):
+        if np.isin(rim, rims).any():
+            p, t = patches.patch(s.pos[rim], 0.006)
+            n, at = len(rim), sum(map(len, pos))
+            pos.append(p[n:])
+            new.append(np.concatenate([rim, at + np.arange(len(p) - n)])[t])
+            new_corners.append(np.full_like(t, len(s.uv)))
+            nearest.append(rim[cKDTree(p[:n]).query(p[n:])[1]])
+    x, y = s.uv[corners.ravel()].T
+    s.pos, s.tris, s.corners, s.uv = np.concatenate(pos), np.concatenate(new), np.concatenate(new_corners), np.concatenate([s.uv, [[0, 0]]])
+    s.kind, s.bone, s.along = (a[np.concatenate(nearest)] for a in (s.kind, s.bone, s.along))
+    flow = patches.laplacian(s.tris, len(s.pos))[count:]
+
+    def colors(picture):
+        a = np.asarray(picture).astype(np.float32)
+        there = a[(y * a.shape[0]).astype(int).clip(0, a.shape[0] - 1), (x * a.shape[1]).astype(int).clip(0, a.shape[1] - 1)]
+        c = np.stack([np.bincount(tris.ravel(), k, len(s.pos)) for k in there.T], 1) / np.maximum(np.bincount(tris.ravel(), minlength=len(s.pos)), 1)[:, None]
+        c[rims] = c[beside].mean(1)
+        if len(s.pos) > count:
+            c[count:] = splu(flow[:, count:].tocsc()).solve(-(flow[:, :count] @ c[:count]))
+        return c
+
+    return len(tris), colors
 
 
 class Relaid(Layout):
@@ -451,9 +505,12 @@ def make(name):
     said, look = s.who.said["figures"], s.who.material("scan")
     if name not in said:
         raise Refused(f"{short(s.who.path)}: `figures` does not say how {name} looks as it was scanned. It has {listed(said)}")
-    picture = tanned(with_darks(unlit(s.picture, map_of(name, "light"))), bare(s.labels))
-    new = Relaid(s)
-    picture, gloss = new.picture(picture), new.picture(map_of(name, "gloss")).resize((WIDE // 2, WIDE // 2), Image.BOX)
+    pictures = tanned(with_darks(unlit(s.picture, map_of(name, "light"))), bare(s.labels)), map_of(name, "gloss")
+    first, colors = empty_hands(s)
+    around = [colors(p) for p in pictures]
+    new = Relaid(s, first)
+    picture, gloss = (new.picture(p, c) for p, c in zip(pictures, around))
+    gloss = gloss.resize((WIDE // 2, WIDE // 2), Image.BOX)
 
     nor = props.normals(s.pos, s.tris)
     key, back = np.unique(np.stack([s.tris.ravel(), s.corners.ravel()], 1), axis=0, return_inverse=True)
