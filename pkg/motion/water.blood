@@ -2,7 +2,7 @@
 namespace ichor.motion
 
 /// Meters of water above the feet from which someone swims, and those above the place of a swimmer: of one who gets on, who lies in the
-/// water, and of one who stays, who is upright.
+/// water, and of one who stays, who is upright. They are for a pawn of `size` 1.
 priv const SWIMS_FROM: f32 = 1.25
 pub const AFLOAT: f32 = 0.87
 pub const TREADS: f32 = 1.35
@@ -91,14 +91,14 @@ fn float(mut m: Motion, dt: f32) fails { bbox3d.WorldError } {
 fn depth_at(m: Motion, at: math.Vec3) -> f32 { if m.water_at(at.x, at.z) is .Some(y) { std.f32.max(y - at.y, 0.0) } else { 0.0 } }
 
 /// Whether a pawn swims from now on: it begins where the water is deep, and ends where the feet are on ground.
-fn Pawn.swims_in(p: Pawn, deep: f32) -> bool { if p.swims { deep > AFLOAT - 0.35 && !(p.on_ground && deep < AFLOAT + 0.05) } else { deep > SWIMS_FROM } }
+fn Pawn.swims_in(p: Pawn, deep: f32) -> bool { if p.swims { deep > (AFLOAT - 0.35) * p.size && !(p.on_ground && deep < AFLOAT * p.size + 0.05) } else { deep > SWIMS_FROM * p.size } }
 
 /// The speed of a swimmer after `dt`: `goal` along the surface, down while they dive, and up to the surface otherwise.
 fn Pawn.stroke(p: Pawn, v: math.Vec3, goal: math.Vec3, deep: f32, dt: f32) -> math.Vec3 {
     let more = math.Vec3.new(goal.x - v.x, 0.0, goal.z - v.z)
     let most = STROKE * dt
     let out = v.add(if more.length() > most { more.normalize_or_zero().scale(most) } else { more })
-    let rests = if goal.length_sq() > 0.04 { AFLOAT } else { TREADS }
+    let rests = (if goal.length_sq() > 0.04 { AFLOAT } else { TREADS }) * p.size
     let want = if p.dives { -DIVES } else { std.f32.clamp((deep - rests) * 3.0, -1.0, RISES) }
     out.y += (want - out.y) * (1.0 - std.f32.exp(-4.0 * dt))
     out
