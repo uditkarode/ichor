@@ -33,7 +33,7 @@ SHARED_CONST Weave WEAVES[FABRICS] = {
     {1.000f, 0.950f, 0.276f, 0.471f, 1.000f, 1.000f, 0.312f, 6.000f, 0.078f},  // satin
     {1.000f, 0.650f, 0.424f, 0.405f, 1.000f, 0.385f, 0.347f, 1.143f, 0.068f},  // linen
     {0.0f, 0.5f, 0.5f, 0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 0.153f},  // leather
-    {1.000f, 0.500f, 0.320f, 0.400f, 1.000f, 0.600f, 0.312f, 3.000f, 0.060f},  // silk
+    {0.900f, 0.500f, 0.450f, 0.500f, 1.000f, 0.500f, 0.312f, 2.000f, 0.060f},  // silk
 };
 bool is_cloth(uint fabric) { return fabric != NO_FABRIC && fabric != FABRIC_LEATHER && fabric < FABRICS; }
 

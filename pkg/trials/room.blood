@@ -1,0 +1,42 @@
+/// A room for cloth on the graphics card, which nobody draws. Tests put cloth and solids into it, let time pass, and look at where the points are.
+namespace ichor.trials
+
+pub struct Room {
+    pub dev: ichor.gpu.Device
+    pub sheets: ichor.render.Sheets
+    pub cloth: ichor.cloth.Cloth
+    /// Frames a second, and seconds since the start.
+    pub pace: f32 = 60.0
+    pub time: f32 = 0.0
+    pub wind: math.Vec3 = math.Vec3.ZERO
+    pub gravity: math.Vec3 = math.Vec3 { x: 0.0, y: -9.81, z: 0.0 }
+    /// Milliseconds that the card worked, for each frame.
+    pub spent: Vec<f64> = []
+}
+
+/// `shaders` is their folder.
+pub fn Room.new(dev: ichor.gpu.Device, move cloth: ichor.cloth.Cloth, shaders: str, pace: ichor.render.SheetPace) -> Room needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let sheets = ichor.render.Sheets.load(dev, shaders, cloth, ichor.render.SheetOut {}, 1, pace)?
+    sheets.watch(true)
+    Room { dev, sheets: move sheets, cloth: move cloth }
+}
+
+/// Moves on by one frame and waits for the card. What moves in the room is moved before that.
+pub fn Room.frame(mut r: Room) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let seconds = 1.0 / r.pace
+    r.time += seconds
+    let cmd = ichor.gpu.Gpu.begin(r.dev)
+    let _ = r.sheets.step(cmd, r.dev, ichor.render.SheetMoment { seconds, gravity: r.gravity, wind: r.wind, wind_way: r.wind.scale(r.time), time: r.time }, 0)
+    ichor.gpu.Gpu.commit(cmd)
+    ichor.gpu.Gpu.wait(cmd)?
+    let (from_, to) = ichor.gpu.Gpu.gpu_span(cmd)
+    ichor.gpu.Gpu.release(cmd)
+    r.spent.push((to - from_) * 1000.0)
+}
+
+pub fn Room.run(mut r: Room, seconds: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } { for _ in 0..(seconds * r.pace).round().to_u64() { r.frame()? } }
+
+/// Where the points of a sheet are now, in the order of `Sheet.points`.
+pub fn Room.points(r: Room, sheet: u32) -> Vec<math.Vec3> needs { ichor.gpu.Gpu } { r.sheets.newest_points(sheet) }
+
+pub fn Room.close(r: Room) needs { ichor.gpu.Gpu } { r.sheets.free(r.dev) }

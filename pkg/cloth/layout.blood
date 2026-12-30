@@ -1,0 +1,754 @@
+/// Lays all sheets and solid meshes of a world out as the solver reads them: `shaders/core/sheets.h` has the structs that these words are.
+///
+/// Forces of the cloth are linear in the points as far as they can be, so all that depends on rest shapes and fabrics is worked out here, once.
+namespace ichor.cloth
+
+/// How a step of the solver may be used up. A step of `t` seconds carries a stiffness as long as `t` squared times the largest stiffness over mass of any way
+/// to swing stays below 4, and these are the shares of it for stretching, for bending, and for both losses.
+priv const STRETCH_MOST: f32 = 1.8
+priv const BEND_MOST: f32 = 1.5
+priv const STRETCH_LOSS_MOST: f32 = 0.5
+priv const BEND_LOSS_MOST: f32 = 0.2
+
+/// Kilograms of a cubic meter of air, and the push of the air on a square meter across it over half of its density times its speed squared.
+priv const AIR: f32 = 1.2
+priv const AIR_PUSH: f32 = 1.3
+
+/// Radians in a second at which the losses of `Fabric` are measured.
+priv const LOSS_SWING: f32 = 18.85
+
+pub const POINT_WORDS: u64 = 14
+pub const FAN_WORDS: u64 = 2
+/// So many neighbours go around a point in one ring, and with each of them the stiffness of the triangle up to the next one.
+pub const RING: u64 = 8
+pub const STIFF_WORDS: u64 = 8
+pub const EDGE_WORDS: u64 = 3
+pub const BEND_WORDS: u64 = 3
+pub const CREASE_WORDS: u64 = 5
+pub const NO_POINT: u32 = 0xffff_ffff
+/// The rank of points between pieces of different ones.
+priv const MIXED: u32 = 0xffff
+
+pub struct Layout {
+    /// Points of cloth. Those of solid meshes come after them.
+    pub cloth_points: u32 = 0
+    pub all_points: u32 = 0
+    /// The first point of each sheet, and one past the last. Likewise for solid meshes, by the solids that have one.
+    pub sheets: Vec<(u32, u32)> = []
+    pub solids: Vec<(u32, u32)> = []
+    /// For each sheet, the number that each of its points has among all.
+    pub order: Vec<Vec<u32>> = []
+    /// Where the points of cloth begin, in the order of the solver.
+    pub places: Vec<math.Vec3> = []
+    pub points: Vec<u32> = []
+    pub fans: Vec<u32> = []
+    /// One ring for each point of cloth, and after those the further ones of points that need more.
+    pub rings: Vec<u32> = []
+    pub stiff: Vec<u32> = []
+    priv more_rings: Vec<u32> = []
+    priv more_stiff: Vec<u32> = []
+    pub edges: Vec<u32> = []
+    pub bends: Vec<u32> = []
+    pub creases: Vec<u32> = []
+    /// The longest edge of anything that is close to cloth.
+    pub longest: f32 = 0.0
+    /// The most that cloth can be thick at a point.
+    pub thickest: f32 = 0.0
+    /// The share of the stiffness of the triangle that had to give the most of it, for whoever wants to know if a mesh is too fine.
+    pub softest: f32 = 1.0
+}
+
+/// What a point gathers from its triangles and folds.
+struct Around {
+    fans: Vec<(u32, u32)> = []
+    stiff: Vec<Stiff> = []
+    /// Its edges: the other end, and the corners across from it on both sides.
+    edges: Vec<(u32, u32, u32)> = []
+    bends: Vec<(u32, f32, f32)> = []
+    creases: Vec<([u32; 4], f32)> = []
+    mass: f32 = 0.0
+    thick: f32 = 0.0
+    grips: f32 = 0.0
+    slides: f32 = 0.0
+    air: f32 = 0.0
+    area: f32 = 0.0
+    rank: u32 = NO_POINT
+}
+
+/// A triangle for one of its corners: the changes of the shares of the two others over the bolt, and its stiffness times its area.
+@derive(Copy) struct Stiff { b: math.Vec2, c: math.Vec2, weft: f32, warp: f32, both: f32, shear: f32 }
+
+/// The changes of the shares of the three corners over the place on the bolt.
+priv fn Triangle.slopes(t: Triangle) -> [math.Vec2; 3] {
+    let (u, v) = (t.bolt[1].sub(t.bolt[0]), t.bolt[2].sub(t.bolt[0]))
+    let k = 1.0 / (u.x * v.y - u.y * v.x)
+    let (b, c) = (math.Vec2.new(v.y * k, -v.x * k), math.Vec2.new(-u.y * k, u.x * k))
+    [math.Vec2.new(-b.x - c.x, -b.y - c.y), b, c]
+}
+
+/// The largest of the three numbers that a symmetric matrix stretches by, from its diagonal and what is beside it: xx, yy, zz, xy, xz, yz.
+priv fn largest_stretch(m: [f64; 6]) -> f64 {
+    let beside = m[3] * m[3] + m[4] * m[4] + m[5] * m[5]
+    let mean = (m[0] + m[1] + m[2]) / 3.0
+    let (a, b, c) = (m[0] - mean, m[1] - mean, m[2] - mean)
+    let p = ((a * a + b * b + c * c + 2.0 * beside) / 6.0).sqrt()
+    if p < 1.0e-30 { return mean }
+    let half = (a * (b * c - m[5] * m[5]) - m[3] * (m[3] * c - m[5] * m[4]) + m[4] * (m[3] * m[5] - b * m[4])) / (2.0 * p * p * p)
+    mean + 2.0 * p * (std.f64.acos(std.num.clamp(half, -1.0, 1.0)) / 3.0).cos()
+}
+
+/// The largest stiffness over mass of a triangle of cloth that weighs `weight` for each square meter. No way in which a whole sheet of such triangles swings
+/// has more (Irons and Treharne 1971).
+priv fn swiftest(slopes: [math.Vec2; 3], weft: f32, warp: f32, both: f32, shear: f32, weight: f32) -> f64 {
+    let (xx, yy, xy): (f64, f64, f64) = (0.0, 0.0, 0.0)
+    for s in slopes {
+        xx += s.x.to_f64() * s.x.to_f64()
+        yy += s.y.to_f64() * s.y.to_f64()
+        xy += s.x.to_f64() * s.y.to_f64()
+    }
+    // How far strain along x, along y and in shear goes with the pull of each of them on the three masses, between two roots of the stiffness.
+    let (kx, ky, kb, ks) = (weft.to_f64(), warp.to_f64(), both.to_f64(), shear.to_f64())
+    // The root of the stiffness of weft and warp, which `both` ties together.
+    let d = std.f64.max(kx * ky - kb * kb, 0.0).sqrt()
+    let t = (kx + ky + 2.0 * d).sqrt()
+    let (rx, ry, rb, rs) = ((kx + d) / t, (ky + d) / t, kb / t, ks.sqrt())
+    let g: [f64; 6] = [xx, yy, xx + yy, 0.0, xy, xy]
+    let ax = [rx * g[0] + rb * g[3], rx * g[3] + rb * g[1], rx * g[4] + rb * g[5]]
+    let ay = [rb * g[0] + ry * g[3], rb * g[3] + ry * g[1], rb * g[4] + ry * g[5]]
+    let m: [f64; 6] = [ax[0] * rx + ax[1] * rb, ay[0] * rb + ay[1] * ry, rs * g[2] * rs, ax[0] * rb + ax[1] * ry, ax[2] * rs, ay[2] * rs]
+    3.0 / weight.to_f64() * largest_stretch(m)
+}
+
+/// Stiffness that is lowered to what a step carries: that of weft and warp, both and shear, and the share that is left of the largest of them.
+struct Carried { weft: f32, warp: f32, both: f32, shear: f32, swift: f64, share: f32 }
+
+priv fn no_more_than(f: Fabric, most: f32) -> (f32, f32, f32, f32) {
+    let (weft, warp) = (std.f32.min(f.weft, most), std.f32.min(f.warp, most))
+    (weft, warp, f.both * std.f32.sqrt(weft / f.weft * (warp / f.warp)), std.f32.min(f.shear, most))
+}
+
+priv fn carried(slopes: [math.Vec2; 3], f: Fabric, step: f32) -> Carried {
+    let limit = STRETCH_MOST.to_f64() / (step.to_f64() * step.to_f64())
+    let largest = std.f32.max(f.weft, std.f32.max(f.warp, f.shear))
+    let (low, high) = (0.0f32, largest)
+    let k = no_more_than(f, largest)
+    let swift = swiftest(slopes, k.0, k.1, k.2, k.3, f.weight)
+    if swift > limit {
+        for _ in 0..24 {
+            let middle = 0.5 * (low + high)
+            k = no_more_than(f, middle)
+            if swiftest(slopes, k.0, k.1, k.2, k.3, f.weight) > limit { high = middle } else { low = middle }
+        }
+        k = no_more_than(f, low)
+        swift = swiftest(slopes, k.0, k.1, k.2, k.3, f.weight)
+        high = low
+    }
+    Carried { weft: k.0, warp: k.1, both: k.2, shear: k.3, swift, share: high / largest }
+}
+
+/// What a fold sees of cloth that is curved: `across` times the curvature across it, less `along` times the one along it, and `twist` times what they share. Its
+/// corners stand on it at different places, which is where the last two come from.
+@derive(Copy) struct Sees { long: f32, across: f32, along: f32, twist: f32 }
+
+/// How stiff the three edges of a triangle have to be as hinges, so that cloth of such triangles bends along the warp, the bias and the weft as `f` says. The first
+/// edge runs from the first corner to the second. One without a fold is `None`.
+priv fn hinges(t: Triangle, edges: [Option<Sees>; 3], f: Fabric) -> [f32; 3] {
+    let r = std.f32.sqrt(0.5)
+    let ways: [(math.Vec2, f32); 4] = [(math.Vec2.new(0.0, 1.0), f.bend_warp), (math.Vec2.new(1.0, 0.0), f.bend_weft), (math.Vec2.new(r, r), f.bend_bias), (math.Vec2.new(r, -r), f.bend_bias)]
+    let area = t.bolt_area().abs()
+    let gives: [[f64; 3]; 3] = [[0.0; 3]; 3]
+    for e in 0..3 {
+        let .Some(sees) = edges[e] else { continue }
+        let (a, b, c) = (t.bolt[e], t.bolt[(e + 1) % 3], t.bolt[(e + 2) % 3])
+        let along = b.sub(a).scale(1.0 / a.distance(b))
+        let off = c.sub(a).sub(along.scale(c.sub(a).dot(along)))
+        let across = off.scale(1.0 / off.length())
+        for w in 0..4 {
+            let (x, y) = (ways[w].0.dot(across), ways[w].0.dot(along))
+            let curved = (sees.long * (sees.across * x * x - sees.along * y * y + sees.twist * x * y)).to_f64()
+            // Triangles that lean to the other side make up for the difference between the two at 45 degrees.
+            gives[std.num.min(w, 2)][e] += curved * curved / (area * ways[w].1).to_f64() * (if w < 2 { 1.0 } else { 0.5 })
+        }
+    }
+    // The best fit where no hinge is below zero is that of one of the seven sets of hinges, with the others at zero.
+    let best: [f32; 3] = [0.0; 3]
+    let least: f64 = 1.0e30
+    for set in 1..8u64 {
+        let m: [[f64; 4]; 3] = [[0.0; 4]; 3]
+        for i in 0..3 {
+            let on = (set >> i) & 1 == 1
+            for j in 0..3 {
+                if on && (set >> j) & 1 == 1 { for r in 0..3 { m[i][j] += gives[r][i] * gives[r][j] } }
+            }
+            if on { for r in 0..3 { m[i][3] += gives[r][i] } } else { m[i][i] = 1.0 }
+        }
+        let x = solve_three(m)
+        if x[0] < 0.0 || x[1] < 0.0 || x[2] < 0.0 { continue }
+        let off: f64 = 0.0
+        for r in 0..3 {
+            let d = gives[r][0] * x[0] + gives[r][1] * x[1] + gives[r][2] * x[2] - 1.0
+            off += d * d
+        }
+        if off < least - 1.0e-9 {
+            least = off
+            best = [x[0].to_f32(), x[1].to_f32(), x[2].to_f32()]
+        }
+    }
+    best
+}
+
+/// Three equations with three unknowns, the last column on the right side. Where they say nothing about one, it is 0.
+priv fn solve_three(m: [[f64; 4]; 3]) -> [f64; 3] {
+    let a = m
+    for i in 0..3 {
+        let top = i
+        for r in i + 1..3 { if a[r][i].abs() > a[top][i].abs() { top = r } }
+        let row = a[top]
+        a[top] = a[i]
+        a[i] = row
+        if a[i][i].abs() < 1.0e-9 { continue }
+        for r in 0..3 {
+            if r == i { continue }
+            let k = a[r][i] / a[i][i]
+            for c in 0..4 { a[r][c] -= k * a[i][c] }
+        }
+    }
+    let x: [f64; 3] = [0.0; 3]
+    for i in 0..3 { if a[i][i].abs() >= 1.0e-9 { x[i] = a[i][3] / a[i][i] } }
+    x
+}
+
+/// The cotangents of the angles at the two ends of the edge of a triangle that begins at one of its corners.
+priv fn cotangents(t: Triangle, k: u64) -> (f32, f32) {
+    let (a, b, c) = (t.bolt[k], t.bolt[(k + 1) % 3], t.bolt[(k + 2) % 3])
+    let twice = 2.0 * t.bolt_area().abs()
+    (b.sub(a).dot(c.sub(a)) / twice, a.sub(b).dot(c.sub(b)) / twice)
+}
+
+priv fn corner_of(t: Triangle, a: u32, b: u32) -> Option<u64> {
+    for k in 0..3 { if t.points[k] == a && t.points[(k + 1) % 3] == b { return .Some(k) } }
+    .None
+}
+
+/// Neighbours in space get numbers that are close to each other, so that the card finds them in the same part of its memory: the order of Morton 1966.
+priv fn in_space(points: [math.Vec3]) -> Vec<u32> {
+    let low = math.Vec3.splat(std.f32.INFINITY)
+    let high = math.Vec3.splat(std.f32.NEG_INFINITY)
+    for p in points {
+        low = low.min(p)
+        high = high.max(p)
+    }
+    let size = high.sub(low)
+    let k = 1023.0 / std.f32.max(std.f32.max(size.x, std.f32.max(size.y, size.z)), 1.0e-6)
+    let keys: Vec<(u64, u32)> = []
+    for i in 0..points.len() {
+        let q = points[i].sub(low).scale(k)
+        keys.push((spread(q.x.to_u64()) | (spread(q.y.to_u64()) << 1) | (spread(q.z.to_u64()) << 2), i.to_u32()))
+    }
+    keys.sort_by { a, b => if a.0 < b.0 || (a.0 == b.0 && a.1 < b.1) { Ordering.Less } else { Ordering.Greater } }
+    let out = std.Vec.filled(points.len(), 0u32)
+    for i in 0..keys.len() { out[keys[i].1.to_u64()] = i.to_u32() }
+    out
+}
+
+/// Ten bits with two empty ones after each.
+priv fn spread(v: u64) -> u64 {
+    let x = v & 0x3ff
+    x = (x | (x << 16)) & 0xff_0000_ff
+    x = (x | (x << 8)) & 0x0f00_f00f
+    x = (x | (x << 4)) & 0xc30c_30c3
+    (x | (x << 2)) & 0x4924_9249
+}
+
+/// `step` is the longest step in seconds that the solver takes for stretching, and `turn` that for bending.
+pub fn Cloth.layout(cloth: Cloth, step: f32, turn: f32) -> Layout {
+    let l = Layout {}
+    for n in 0..cloth.sheets.len() { l.add_sheet(cloth, n, step, turn) }
+    l.rings.append_move(std.mem.replace(mut l.more_rings, []))
+    l.stiff.append_move(std.mem.replace(mut l.more_stiff, []))
+    l.cloth_points = l.places.len().to_u32()
+    l.all_points = l.cloth_points
+    for s in cloth.solids {
+        match s.shape {
+            .Mesh { mesh } => l.add_solid(cloth.meshes[mesh.to_u64()])
+            _ => l.solids.push((l.all_points, l.all_points))
+        }
+    }
+    l
+}
+
+priv fn Layout.add_sheet(mut l: Layout, cloth: Cloth, number: u64, step: f32, turn: f32) {
+    let s: view Sheet = cloth.sheets[number]
+    let order = in_space(s.points)
+    let around: Vec<Around> = [Around {} for _ in 0..s.points.len()]
+    let opposite: Map<u64, Vec<(u32, u32)>> = Map.new()
+    let (loss, squeezed): (f32, f32) = (std.f32.INFINITY, 1.0)
+    for i in 0..s.triangles.len() {
+        let t = s.triangles[i]
+        let f = cloth.fabrics[t.fabric.to_u64()]
+        let area = t.bolt_area().abs()
+        let slopes = t.slopes()
+        let k = carried(slopes, f, step)
+        l.softest = std.f32.min(l.softest, k.share)
+        squeezed = std.f32.min(squeezed, f.squeezed)
+        loss = std.f32.min(loss, std.f32.min(f.damp_stretch, STRETCH_LOSS_MOST / (k.swift * step.to_f64()).to_f32()))
+        let size = area * t.layers
+        for c in 0..3 {
+            let p = t.points[c].to_u64()
+            let (b, d) = ((c + 1) % 3, (c + 2) % 3)
+            around[p].fans.push((t.points[b], t.points[d]))
+            around[p].stiff.push(Stiff { b: slopes[b], c: slopes[d], weft: k.weft * size, warp: k.warp * size, both: k.both * size, shear: k.shear * size })
+            around[p].air += f.air * AIR * AIR_PUSH * 0.25 / 3.0 * area
+            around[p].mass += f.weight * size / 3.0
+            around[p].area += area
+            around[p].thick += f.thickness * t.layers * area
+            around[p].grips += f.grips * area
+            around[p].slides += f.slides * area
+            around[p].rank = if around[p].rank == NO_POINT || around[p].rank == t.rank { t.rank } else { MIXED }
+            let edge = edge_key(t.points[c], t.points[b])
+            let there = opposite.remove(edge) ?? []
+            there.push((t.points[c], t.points[d]))
+            opposite.insert(edge, move there)
+            l.longest = std.f32.max(l.longest, s.points[p].distance(s.points[t.points[b].to_u64()]))
+        }
+    }
+    add_edges(opposite, mut around)
+    add_folds(s, cloth.fabrics, mut around, turn)
+    l.put(around, order, number.to_u32(), s.points, .Some((loss, squeezed)))
+    l.sheets.push((l.places.len().to_u32() - s.points.len().to_u32(), l.places.len().to_u32()))
+    l.order.push([p + l.places.len().to_u32() - s.points.len().to_u32() for p in order])
+}
+
+/// Tells both ends of each edge about it. An edge with more than two triangles is there once for each pair.
+priv fn add_edges(opposite: Map<u64, Vec<(u32, u32)>>, mut around: Vec<Around>) {
+    for (key, there) in opposite.entries() {
+        let (a, b) = ((key >> 32).to_u32(), (key & 0xffff_ffff).to_u32())
+        let n: u64 = 0
+        while n < there.len() {
+            let left = there[n].1
+            let right = if n + 1 < there.len() { there[n + 1].1 } else { NO_POINT }
+            around[a.to_u64()].edges.push((b, left, right))
+            around[b.to_u64()].edges.push((a, left, right))
+            n += 2
+        }
+    }
+}
+
+/// A fold as a spring between its four points: how much the way in which their weighted places add up is held.
+struct Hinge { points: [u32; 4], weights: [f32; 4], stiff: f32, turned: f32, loss: f32 }
+
+/// A fold with its two triangles, and which corner of each it begins at.
+@derive(Copy) struct Sides { fold: Fold, left: (u64, u64), right: (u64, u64) }
+
+/// Where a corner stands on an edge of its triangle, from the beginning of the edge, how high above it, and how long the edge is.
+priv fn stands(t: Triangle, k: u64) -> (f32, f32, f32) {
+    let (a, b, c) = (t.bolt[k], t.bolt[(k + 1) % 3], t.bolt[(k + 2) % 3])
+    let long = a.distance(b)
+    (c.sub(a).dot(b.sub(a)) / long, 2.0 * t.bolt_area().abs() / long, long)
+}
+
+priv fn Sides.sees(f: Sides, s: Sheet) -> Sees {
+    let (x, high, long) = stands(s.triangles[f.left.0], f.left.1)
+    let (from_end, low, other) = stands(s.triangles[f.right.0], f.right.1)
+    let y = other - from_end
+    Sees { long: 0.5 * (long + other), across: 0.5 * (high + low), along: 0.5 * (x * (long - x) / high + y * (other - y) / low), twist: x - y }
+}
+
+/// `stiff` is what the triangles on both sides want of it.
+priv fn hinge_of(s: Sheet, fabrics: [Fabric], f: Sides, stiff: f32) -> Hinge {
+    let (t, u) = (s.triangles[f.left.0], s.triangles[f.right.0])
+    let (ta, tb) = cotangents(t, f.left.1)
+    let (ub, ua) = cotangents(u, f.right.1)
+    let area = t.bolt_area().abs() + u.bolt_area().abs()
+    let long = f.sees(s).long
+    let (g, h) = (fabrics[t.fabric.to_u64()], fabrics[u.fabric.to_u64()])
+    let weight = 0.5 * (g.weight * t.layers + h.weight * u.layers)
+    let bend = 0.25 * (g.bend_warp + g.bend_weft + h.bend_warp + h.bend_weft) * 0.5 * (t.layers + u.layers)
+    // Yarns that rub on each other take the same share of the energy from waves of all lengths. Rubbing between neighbours does that too, since bent cloth
+    // swings four times as fast in waves half as long.
+    let spread = 0.5 * (g.damp_bend + h.damp_bend) * LOSS_SWING * std.f32.sqrt(bend / weight)
+    Hinge {
+        points: [f.fold.a, f.fold.b, f.fold.c, f.fold.d]
+        weights: [tb + ub, ta + ua, -ta - tb, -ua - ub]
+        stiff, turned: 2.0 * std.f32.sin(f.fold.angle * 0.5) * long
+        loss: 2.0 / 3.0 * spread * weight * area / (long * long)
+    }
+}
+
+priv fn add_folds(s: Sheet, fabrics: [Fabric], mut around: Vec<Around>, step: f32) {
+    let known: Map<u64, (u32, u32)> = Map.new()
+    for i in 0..s.triangles.len() { for k in 0..3 { known.insert((s.triangles[i].points[k].to_u64() << 32) | s.triangles[i].points[(k + 1) % 3].to_u64(), (i.to_u32(), k.to_u32())) } }
+    let folds: Vec<Sides> = []
+    for f in s.folds {
+        // Where three triangles meet at an edge, the corners across from it tell which two a fold is about.
+        let (left, right): (Option<(u64, u64)>, Option<(u64, u64)>) = (.None, .None)
+        if known.lookup((f.a.to_u64() << 32) | f.b.to_u64()) is .Some(t) { left = beside(s, t, f.a, f.b, f.c) }
+        if known.lookup((f.b.to_u64() << 32) | f.a.to_u64()) is .Some(t) { right = beside(s, t, f.b, f.a, f.d) }
+        if left is .Some(l) { if right is .Some(r) { folds.push(Sides { fold: f, left: l, right: r }) } }
+    }
+    // What each edge of each triangle sees, and how many folds share it.
+    let edges: Vec<[Option<Sees>; 3]> = std.Vec.filled(s.triangles.len(), [.None; 3])
+    let shared: Vec<[f32; 3]> = std.Vec.filled(s.triangles.len(), [0.0; 3])
+    for f in folds {
+        let sees = f.sees(s)
+        for (t, k) in [f.left, f.right] {
+            edges[t][k] = .Some(sees)
+            shared[t][k] += 1.0
+        }
+    }
+    let wants = [hinges(s.triangles[i], edges[i], fabrics[s.triangles[i].fabric.to_u64()]) for i in 0..s.triangles.len()]
+    let hinges: Vec<Hinge> = []
+    for f in folds {
+        let stiff: f32 = 0.0
+        for (t, k) in [f.left, f.right] { stiff += wants[t][k] * s.triangles[t].layers / shared[t][k] }
+        hinges.push(hinge_of(s, fabrics, f, stiff))
+    }
+    // What a step carries: the sum of all pulls at a point over its mass bounds how fast it swings.
+    let (sums, losses) = (std.Vec.filled(s.points.len(), 0.0f32), std.Vec.filled(s.points.len(), 0.0f32))
+    for h in hinges {
+        let all_ = h.weights[0].abs() + h.weights[1].abs() + h.weights[2].abs() + h.weights[3].abs()
+        for m in 0..4 { sums[h.points[m].to_u64()] += h.stiff * h.weights[m].abs() * all_ }
+        for m in 0..2 { losses[h.points[m].to_u64()] += 2.0 * h.loss }
+    }
+    for h in hinges {
+        let (keep, keep_loss): (f32, f32) = (1.0, 1.0)
+        for m in 0..4 { keep = std.f32.min(keep, BEND_MOST * around[h.points[m].to_u64()].mass / (step * step * sums[h.points[m].to_u64()])) }
+        for m in 0..2 { keep_loss = std.f32.min(keep_loss, BEND_LOSS_MOST * around[h.points[m].to_u64()].mass / (step * losses[h.points[m].to_u64()])) }
+        let stiff = h.stiff * keep
+        for m in 0..4 {
+            let p = h.points[m].to_u64()
+            for n in 0..4 { if n != m { around[p].pull(h.points[n], stiff * h.weights[m] * h.weights[n], 0.0) } }
+            if h.turned != 0.0 { around[p].creases.push((h.points, stiff * h.weights[m] * h.turned)) }
+        }
+        around[h.points[0].to_u64()].pull(h.points[1], 0.0, h.loss * keep_loss)
+        around[h.points[1].to_u64()].pull(h.points[0], 0.0, h.loss * keep_loss)
+    }
+}
+
+/// The triangle at the edge from `a` to `b` whose third corner is `c`, and the corner of it where the edge begins. `guess` is one at that edge.
+priv fn beside(s: Sheet, guess: (u32, u32), a: u32, b: u32, c: u32) -> Option<(u64, u64)> {
+    if s.triangles[guess.0.to_u64()].points[((guess.1 + 2) % 3).to_u64()] == c { return .Some((guess.0.to_u64(), guess.1.to_u64())) }
+    for i in 0..s.triangles.len() { if corner_of(s.triangles[i], a, b) is .Some(k) { if s.triangles[i].points[(k + 2) % 3] == c { return .Some((i, k)) } } }
+    .None
+}
+
+priv fn Around.pull(mut a: Around, to: u32, bend: f32, loss: f32) {
+    for i in 0..a.bends.len() {
+        if a.bends[i].0 == to {
+            a.bends[i] = (to, a.bends[i].1 + bend, a.bends[i].2 + loss)
+            return
+        }
+    }
+    a.bends.push((to, bend, loss))
+}
+
+/// Writes points and all around them down, in their new order. `cloth` has how much of its stretch a sheet loses and what is left of its stiffness when it is
+/// squeezed, which is none for solids.
+priv fn Layout.put(mut l: Layout, around: [Around], order: [u32], owner: u32, places: [math.Vec3], cloth: Option<(f32, f32)>) {
+    let first = l.places.len().to_u32()
+    let old = std.Vec.filled(order.len(), 0u64)
+    for i in 0..order.len() { old[order[i].to_u64()] = i }
+    for i in old {
+        let a: view Around = around[i]
+        l.places.push(places[i])
+        l.points.push((if a.mass > 0.0 { 1.0 / a.mass } else { 0.0f32 }).to_bits())
+        l.points.push(count_from(l.fans.len() / FAN_WORDS, a.fans.len()))
+        l.points.push(count_from(l.edges.len() / EDGE_WORDS, a.edges.len()))
+        l.points.push(count_from(l.bends.len() / BEND_WORDS, rounded_up(a.bends.len())))
+        l.points.push(count_from(l.creases.len() / CREASE_WORDS, a.creases.len()))
+        l.points.push(owner)
+        l.points.push(a.rank)
+        // The mean over the triangles, of which each point has a third.
+        let thick = a.thick / std.f32.max(a.area, 1.0e-20)
+        l.thickest = std.f32.max(l.thickest, thick)
+        l.points.push(thick.to_bits())
+        l.points.push((a.grips / std.f32.max(a.area, 1.0e-20)).to_bits())
+        l.points.push((a.slides / std.f32.max(a.area, 1.0e-20)).to_bits())
+        for f in a.fans { for v in [f.0, f.1] { l.fans.push(first + order[v.to_u64()]) } }
+        let (loss, squeezed) = cloth ?? (0.0, 0.0)
+        l.points.push(if cloth is .Some { l.put_rings(a, order, first, i.to_u32()) } else { 0 })
+        for v in [loss, squeezed, a.air / std.f32.max(a.area, 1.0e-20)] { l.points.push(v.to_bits()) }
+        for e in a.edges { for v in [e.0, e.1, e.2] { l.edges.push(if v == NO_POINT { NO_POINT } else { first + order[v.to_u64()] }) } }
+        for b in a.bends {
+            l.bends.push(first + order[b.0.to_u64()])
+            l.bends.push(b.1.to_bits())
+            l.bends.push(b.2.to_bits())
+        }
+        for _ in a.bends.len()..rounded_up(a.bends.len()) { for v in [first + order[i], 0, 0] { l.bends.push(v) } }
+        for c in a.creases {
+            for v in c.0 { l.creases.push(first + order[v.to_u64()]) }
+            l.creases.push(c.1.to_bits())
+        }
+    }
+}
+
+/// The card reads the folds of a point in groups as large as a ring.
+priv fn rounded_up(count: u64) -> u64 { (count + RING - 1) / RING * RING }
+
+/// Puts the neighbours of a point in rings, so that each triangle is between one and the next, or between the last and the first of a ring. Gives where those after
+/// the first ring begin among `more_rings`, and how many there are.
+priv fn Layout.put_rings(mut l: Layout, a: Around, order: [u32], first: u32, me: u32) -> u32 {
+    let rings: Vec<[(u32, Option<u64>); 8]> = [[(me, .None); 8]]
+    let (at, left): (u64, Vec<bool>) = (0, std.Vec.filled(a.fans.len(), true))
+    loop {
+        // A row of triangles begins at a border, if it has one.
+        let begin: Option<u64> = .None
+        for i in 0..a.fans.len() { if left[i] && (begin is .None || !a.fans.any(|f| f.1 == a.fans[i].0)) { begin = .Some(i) } }
+        let .Some(next) = begin else { break }
+        if at >= RING - 1 {
+            rings.push([(me, .None); 8])
+            at = 0
+        }
+        rings[rings.len() - 1][at] = (a.fans[next].0, .None)
+        let now: Option<u64> = .Some(next)
+        while now is .Some(i) {
+            left[i] = false
+            let (from_, to) = a.fans[i]
+            let k = rings.len() - 1
+            if at == RING - 1 && rings[k][0].0 != to {
+                rings.push([(me, .None); 8])
+                rings[k + 1][0] = (from_, .Some(i))
+                rings[k + 1][1] = (to, .None)
+                at = 1
+            } else {
+                rings[k][at].1 = .Some(i)
+                if at < RING - 1 { rings[k][at + 1] = (to, .None) }
+                at += 1
+            }
+            now = .None
+            for j in 0..a.fans.len() { if left[j] && a.fans[j].0 == to { now = .Some(j) } }
+            // The last triangle closed the ring.
+            if now is .Some && at == RING {
+                rings.push([(me, .None); 8])
+                rings[k + 1][0] = (to, .None)
+                at = 0
+            }
+        }
+        at += 1
+    }
+    let begins = l.more_rings.len() / RING
+    for n in 0..rings.len() {
+        for (to, triangle) in rings[n] {
+            let words: [f32; 8] = if triangle is .Some(i) {
+                let q = a.stiff[i]
+                [q.b.x, q.b.y, q.c.x, q.c.y, q.weft, q.warp, q.both, q.shear]
+            } else { [0.0; 8] }
+            if n == 0 { l.rings.push(first + order[to.to_u64()]) } else { l.more_rings.push(first + order[to.to_u64()]) }
+            for v in words { if n == 0 { l.stiff.push(v.to_bits()) } else { l.more_stiff.push(v.to_bits()) } }
+        }
+    }
+    count_from(begins, rings.len() - 1)
+}
+
+/// Where a list begins, and in the upper 8 bits how long it is.
+priv fn count_from(first: u64, count: u64) -> u32 {
+    assert first < 1 << 24 && count < 256
+    first.to_u32() | (count.to_u32() << 24)
+}
+
+/// The points of a solid and what is around them. Of a mesh that keeps its shape, large triangles become many, since cloth looks for the points of what is
+/// near it. One that bends keeps its points in their order, since someone else writes them.
+priv fn Layout.add_solid(mut l: Layout, mesh: SolidMesh) {
+    let first = l.all_points
+    let (points, triangles) = if mesh.bends { (mesh.points.clone(), mesh.triangles.clone()) } else { finer(mesh, SOLID_EDGE) }
+    let order = if mesh.bends { [i.to_u32() for i in 0..points.len()] } else { in_space(points) }
+    let around: Vec<Around> = [Around {} for _ in 0..points.len()]
+    let opposite: Map<u64, Vec<(u32, u32)>> = Map.new()
+    for t in triangles {
+        for c in 0..3 {
+            let (a, b, d) = (t[c], t[(c + 1) % 3], t[(c + 2) % 3])
+            around[a.to_u64()].fans.push((b, d))
+            let there = opposite.remove(edge_key(a, b)) ?? []
+            there.push((a, d))
+            opposite.insert(edge_key(a, b), move there)
+            l.longest = std.f32.max(l.longest, points[a.to_u64()].distance(points[b.to_u64()]))
+        }
+    }
+    add_edges(opposite, mut around)
+    l.put(around, order, l.solids.len().to_u32(), points, .None)
+    l.all_points += points.len().to_u32()
+    l.solids.push((first, l.all_points))
+}
+
+/// Meters that an edge of a solid may have.
+priv const SOLID_EDGE: f32 = 0.02
+
+/// The same shape with its vertices welded and all edges shorter than `most`.
+fn finer(mesh: SolidMesh, most: f32) -> (Vec<math.Vec3>, Vec<[u32; 3]>) {
+    let (of, points) = weld(mesh.points)
+    let triangles: Vec<[u32; 3]> = []
+    for t in mesh.triangles {
+        let p: [u32; 3] = [of[t[0].to_u64()], of[t[1].to_u64()], of[t[2].to_u64()]]
+        if p[0] != p[1] && p[1] != p[2] && p[2] != p[0] { triangles.push(p) }
+    }
+    loop {
+        // Each long edge gets a point in its middle, for both of its triangles.
+        let middle: Map<u64, u32> = Map.new()
+        for t in triangles {
+            for k in 0..3 {
+                let (a, b) = (points[t[k].to_u64()], points[t[(k + 1) % 3].to_u64()])
+                let key = edge_key(t[k], t[(k + 1) % 3])
+                if a.distance(b) <= most || middle.contains(key) { continue }
+                middle.insert(key, points.len().to_u32())
+                points.push(a.add(b).scale(0.5))
+            }
+        }
+        if middle.len() == 0 { return (move points, move triangles) }
+        let next: Vec<[u32; 3]> = Vec.with_capacity(triangles.len() * 2)
+        for t in triangles {
+            let m = [middle.lookup(edge_key(t[k], t[(k + 1) % 3])) for k in 0..3]
+            let count: u32 = (if m[0].is_some() { 1 } else { 0 }) + (if m[1].is_some() { 1 } else { 0 }) + (if m[2].is_some() { 1 } else { 0 })
+            if count == 0 { next.push(t) } else if count == 3 {
+                let (x, y, z) = (m[0].unwrap_or(0), m[1].unwrap_or(0), m[2].unwrap_or(0))
+                for piece in [[t[0], x, z], [x, t[1], y], [z, y, t[2]], [x, y, z]] { next.push(piece) }
+            } else {
+                // Turned so that the first edge has a middle and, of two, the third has none.
+                let k: u64 = 0
+                while m[k].is_none() || (count == 2 && m[(k + 1) % 3].is_none()) { k += 1 }
+                let (a, b, c, x) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3], m[k].unwrap_or(0))
+                if count == 1 { for piece in [[a, x, c], [x, b, c]] { next.push(piece) } } else {
+                    let y = m[(k + 1) % 3].unwrap_or(0)
+                    for piece in [[x, b, y], [a, x, y], [a, y, c]] { next.push(piece) }
+                }
+            }
+        }
+        triangles = move next
+    }
+}
+
+/// The energy of all folds for points at `places`, in the order of the solver.
+priv fn Layout.bending_energy(l: Layout, places: [math.Vec3]) -> f64 {
+    let sum: f64 = 0.0
+    for i in 0..places.len() {
+        let list = l.points[i * POINT_WORDS + 3]
+        for k in 0..(list >> 24).to_u64() {
+            let at = ((list & 0xff_ffff).to_u64() + k) * BEND_WORDS
+            sum -= 0.25 * f32.from_bits(l.bends[at + 1]).to_f64() * places[l.bends[at].to_u64()].sub(places[i]).length_sq().to_f64()
+        }
+    }
+    sum
+}
+
+/// Lays the points of a sheet around a cylinder with this radius, with its axis square to `way`.
+priv fn rolled(s: Sheet, order: [u32], way: math.Vec3, radius: f32) -> Vec<math.Vec3> {
+    let out = std.Vec.filled(s.points.len(), math.Vec3.ZERO)
+    for i in 0..s.points.len() {
+        let along = s.points[i].dot(way)
+        out[order[i].to_u64()] = s.points[i].sub(way.scale(along)).add(way.scale(radius * (along / radius).sin())).add(math.Vec3.new(0.0, radius * (along / radius).cos(), 0.0))
+    }
+    out
+}
+
+test "cloth that is rolled up takes the energy that its stiffness against bending says, whichever way it is rolled" {
+    let f = Fabric { bend_warp: 40.0e-6, bend_weft: 20.0e-6, bend_bias: 25.0e-6, weight: 0.2 }
+    let s = grid(1.0, 1.0, 0.02, 0)
+    let cloth = Cloth { sheets: [move s], fabrics: [f] }
+    let l = cloth.layout(1.0 / 7200.0, 1.0 / 1800.0)
+    let r = std.f32.sqrt(0.5)
+    let ways: [(math.Vec3, f32); 4] = [(math.Vec3.new(0.0, 0.0, 1.0), 40.0e-6), (math.Vec3.new(1.0, 0.0, 0.0), 20.0e-6), (math.Vec3.new(r, 0.0, r), 25.0e-6), (math.Vec3.new(r, 0.0, -r), 25.0e-6)]
+    for (way, bend) in ways {
+        // Half of the stiffness times the curvature squared, for one square meter. Folds at the border are missing.
+        let energy = l.bending_energy(rolled(cloth.sheets[0], l.order[0], way, 0.5))
+        let want = (0.5 * bend * 4.0).to_f64()
+        assert (energy / want - 1.0).abs() < 0.03
+    }
+    // Turned and moved, flat cloth has none.
+    let turn = math.Transform.from_rotation_translation(math.Quat.from_axis_angle(math.Vec3.new(r, r, 0.0), 0.7), math.Vec3.new(0.3, 0.2, 0.1))
+    assert l.bending_energy([turn.transform_point3(p) for p in l.places]).abs() < 3.0e-8
+}
+
+/// The triangles in the rings of a point, as the two corners beside it.
+priv fn Layout.ring_triangles(l: Layout, i: u64) -> Vec<(u32, u32)> {
+    let more = l.points[i * POINT_WORDS + 10]
+    let blocks: Vec<u64> = [i]
+    for k in 0..(more >> 24).to_u64() { blocks.push(l.cloth_points.to_u64() + (more & 0xff_ffff).to_u64() + k) }
+    let out: Vec<(u32, u32)> = []
+    for b in blocks {
+        for k in 0..RING {
+            let stiff = l.stiff[(b * RING + k) * STIFF_WORDS..(b * RING + k + 1) * STIFF_WORDS]
+            if stiff[4] != 0 { out.push((l.rings[b * RING + k], l.rings[b * RING + (k + 1) % RING])) }
+        }
+    }
+    out
+}
+
+test "all triangles of a point are in its rings once, however many it has" {
+    // Fans of 3 to 20 triangles around one point, open and closed.
+    for n in 3..21u32 {
+        for closed in [false, true] {
+            let s = Sheet { points: [math.Vec3.ZERO] }
+            for k in 0..n + 1 {
+                let a = k.to_f32() / n.to_f32() * 6.0
+                s.points.push(math.Vec3.new(a.cos(), 0.0, -a.sin()))
+            }
+            let count = if closed { n } else { n - 1 }
+            for k in 0..count {
+                let t = Triangle { points: [0, 1 + k, 1 + (k + 1) % n], bolt: [math.Vec2.ZERO; 3] }
+                for c in 0..3 { t.bolt[c] = math.Vec2.new(s.points[t.points[c].to_u64()].x, -s.points[t.points[c].to_u64()].z) }
+                s.triangles.push(t)
+            }
+            s.fold_edges()
+            let cloth = Cloth { sheets: [move s], fabrics: [Fabric {}] }
+            let l = cloth.layout(1.0 / 7200.0, 1.0 / 1800.0)
+            let me = l.order[0][0].to_u64()
+            let there = l.ring_triangles(me)
+            assert there.len() == count.to_u64()
+            for t in cloth.sheets[0].triangles { assert there.contains((l.order[0][t.points[1].to_u64()], l.order[0][t.points[2].to_u64()])) }
+        }
+    }
+}
+
+test "a step carries the stiffness that is left" {
+    let f = Fabric { warp: 7000.0, weft: 2000.0, both: 300.0, shear: 46.0, weight: 0.112 }
+    let step: f32 = 1.0 / 7200.0
+    let fine = Cloth { sheets: [grid(0.1, 0.1, 0.01, 0)], fabrics: [f] }
+    let t = fine.sheets[0].triangles[0]
+    let k = carried(t.slopes(), f, step)
+    assert k.weft < 2000.0 && k.warp < 7000.0 && k.shear == 46.0 && k.share < 1.0
+    assert (k.swift * (step * step).to_f64() - 1.8).abs() < 1.0e-3
+    // A square right triangle that stretches one way: twice the slope squared, and shear that joins in.
+    let one = swiftest(t.slopes(), 100.0, 0.0, 0.0, 0.0, 0.1)
+    assert (one / (3.0 / 0.1 * 100.0 * 2.0 / 0.0001) - 1.0).abs() < 1.0e-3
+    // Large triangles of the same cloth keep all of it.
+    let coarse = grid(1.0, 1.0, 0.1, 0)
+    assert carried(coarse.triangles[0].slopes(), f, step).share == 1.0
+}
+
+test "points weigh what the cloth weighs, and those of solids nothing" {
+    let ball = SolidMesh { points: [math.Vec3.ZERO, math.Vec3.new(0.01, 0.0, 0.0), math.Vec3.new(0.0, 0.01, 0.0), math.Vec3.new(0.0, 0.0, 0.01)], triangles: [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]] }
+    let cloth = Cloth { sheets: [grid(0.5, 0.4, 0.05, 1)], fabrics: [Fabric {}, Fabric { weight: 0.3, thickness: 0.001 }], solids: [Solid { shape: .Ground }, Solid { shape: .Mesh { mesh: 0 } }], meshes: [move ball] }
+    let l = cloth.layout(1.0 / 7200.0, 1.0 / 1800.0)
+    let sum: f32 = 0.0
+    for i in 0..l.places.len() {
+        let light = f32.from_bits(l.points[i * POINT_WORDS])
+        if i >= l.cloth_points.to_u64() {
+            assert light == 0.0 && l.points[i * POINT_WORDS + 5] == 1
+            continue
+        }
+        sum += 1.0 / light
+        assert (f32.from_bits(l.points[i * POINT_WORDS + 7]) - 0.001).abs() < 1.0e-6
+    }
+    assert (sum - 0.06).abs() < 1.0e-5 && l.solids == [(99u32, 99u32), (99, 103)] && l.all_points == 103
+}
+
+test "a large solid gets a closed mesh of small triangles" {
+    let v: Vec<math.Vec3> = []
+    for i in 0..8u32 { v.push(math.Vec3.new((i & 1).to_f32(), ((i >> 1) & 1).to_f32() * 0.1, ((i >> 2) & 1).to_f32() * 0.3)) }
+    let box = SolidMesh { points: move v, triangles: [[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4], [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]] }
+    let (points, triangles) = finer(box, 0.02)
+    let sides: Map<u64, u32> = Map.new()
+    let area: f32 = 0.0
+    for t in triangles {
+        let (a, b, c) = (points[t[0].to_u64()], points[t[1].to_u64()], points[t[2].to_u64()])
+        let n = b.sub(a).cross(c.sub(a))
+        area += 0.5 * n.length()
+        assert n.dot(a.add(b).add(c).scale(1.0 / 3.0).sub(math.Vec3.new(0.5, 0.05, 0.15))) > 0.0
+        for k in 0..3 {
+            assert points[t[k].to_u64()].distance(points[t[(k + 1) % 3].to_u64()]) <= 0.02
+            let key = edge_key(t[k], t[(k + 1) % 3])
+            sides.insert(key, (sides.lookup(key) ?? 0) + 1)
+        }
+    }
+    assert (area - 0.86).abs() < 1.0e-3
+    for (_, count) in sides.entries() { assert count == 2 }
+}
