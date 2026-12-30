@@ -42,13 +42,15 @@ priv fn spirv(source: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fail
     }
 }
 
-/// Memory with the number of bytes of SPIR-V and then these. `MICROMAPS` is defined in the source where the card has them.
+/// Index the SPIR-V once for all the batches of pipelines made from it.
 fn State.compile(s: State, source: str) -> u64 needs { Sys, Call, std.Unsafe, std.sys.Fs, std.sys.Process } fails { ichor.gpu.GpuError } {
     let bytes = spirv(source_for(source, s.has.micromaps))?
-    let out = s.life.host(bytes.len() + 8)
-    store(out, bytes.len())
-    let _ = Sys.put_bytes(out + 8, bytes, bytes.len())
-    out
+    if bytes.len() < 20 || bytes.len() % 4 != 0 { fail ichor.gpu.GpuError { what: "incomplete SPIR-V" } }
+    let code = s.life.host(bytes.len())
+    let _ = Sys.put_bytes(code, bytes, bytes.len())
+    let words: Vec<u32> = std.Vec.filled(bytes.len() / 4, 0)
+    let _ = Sys.get_words(mut words, code, bytes.len())
+    Parts.new(move words).keep(s.life, code)
 }
 
 /// The file for `keep_pipelines`.
@@ -93,21 +95,26 @@ fn State.keep_pipelines(s: State) needs { Sys, Call, std.Unsafe, std.sys.Fs } {
 /// A compute pipeline for each entry of what `compile` returned. The driver takes about a second for a new one, so all threads
 /// share the work.
 fn State.pipelines_of(s: State, compiled: ichor.gpu.Shaders, entries: [str]) -> Vec<ichor.gpu.Pipeline> needs { Sys, Call, std.Unsafe, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
-    let bytes: u64 = load(compiled.raw)
-    let words: Vec<u32> = std.Vec.filled(bytes / 4, 0)
-    let _ = Sys.get_words(mut words, compiled.raw + 8, bytes)
-    let parts = Parts.new(move words, compiled.specialization is .Some)
-    let codes = std.tasks.par_map_dynamic(entries, 1, |e| parts.entry(e))
+    if entries.len() == 0 { return [] }
+    let specialized = compiled.specialization is .Some
+    let codes: Vec<Module> = Vec.with_capacity(entries.len())
+    let largest = 0u64
+    for name in entries {
+        let .Some(m) = module_of(compiled.raw, name) else { fail ichor.gpu.GpuError { what: "no shader named $name" } }
+        codes.push(m)
+        largest = std.num.max(largest, m.size)
+    }
+    // vkCreateShaderModule consumes the code before returning.
+    let code = Sys.allocate(1, largest)
+    defer { Sys.free(code) }
     let d = s.desk()
     let modules: Vec<u64> = []
     defer { for i in 0..modules.len() { let _ = Call.c3(s.calls.free_module, s.device, modules[i], 0) } }
     for i in 0..entries.len() {
-        let size = codes[i].len() * 4
-        let code = Sys.allocate(1, size + 4)
-        let _ = Sys.put_words(code, codes[i], size)
+        let size = codes[i].size
+        write_module(codes[i], code, specialized)
         let made = d.result()
         let answer = Call.c4(s.calls.new_module, s.device, d.put(ModuleInfo { size, code }), 0, made)
-        Sys.free(code)
         check(answer, "the shader ${entries[i]}")?
         modules.push(load(made))
     }
@@ -131,7 +138,7 @@ fn State.pipelines_of(s: State, compiled: ichor.gpu.Shaders, entries: [str]) -> 
     let m: Moving = load(s.moving)
     m.made += entries.len().to_u32()
     store(s.moving, m)
-    [ichor.gpu.Pipeline { raw: load(orders[i].1), row_width: row_width(codes[i]) } for i in 0..orders.len()]
+    [ichor.gpu.Pipeline { raw: load(orders[i].1), row_width: codes[i].width } for i in 0..orders.len()]
 }
 
 /// The most that shaders can read of the frame block.
